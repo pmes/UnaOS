@@ -33,3 +33,47 @@ yuv.rs to_rgba_within     width x height x 4            the budget (planes and R
 Left as they were, infallible, for a caller that has its own room: yuv::to_rgba, Yuv420::from_picture, Picture::to_i420 (sizes of a picture
 already held).
 Divisions: none by a stream's number.
+
+## h264_core (STRIA.ELF, and the host's gneiss_pal; hevc_core and h264enc_core share parts. No kernel link in this tree)
+
+Budget { max_pixels, max_bytes }, DEFAULT one frame of level 6.2 (139,264 macroblocks) and 1 GiB. Held at once, a macroblock: 673 bytes a
+picture kept (384 of samples, 289 of motion), 130 of records for the picture being decoded, 384 an output frame not yet taken. A picture is
+begun only when it and its output frame fit. A refusal is Error::Unsupported(budget::OVER_BUDGET) (`Error::over_budget`); a frame dropped at
+output is said by the next answer or `Decoder::take_lost`.
+
+ps.rs parse_sps       width, height in macroblocks      each at most 1,024 before any product, area at most 139,264 (MaxFS of level
+                                                        6.2). was: 1,024 x 1,024 (SR2072), and the doubling for fields overflowed
+decoder.rs picture    pictures held                     the budget, before Picture::new and PicState::new, which reserve. was: infallible
+decoder.rs            pictures in the buffer            max_num_ref_frames at most 16, dpb_frames 1..16; sliding_window drops a long-term
+                                                        one when no short-term is left. was: long-term frames past the count stayed
+dpb.rs Outbox         output frames nobody takes        counted in the budget. was: no bound in one chunk
+ps.rs                 bit depths, log2 lengths, POC     each held to its range as ue(v) before anything is added. was: added first,
+                      type, VUI reorder and dpb sizes   overflow at 2^32 - 2
+ps.rs scaling_list    delta_scale                       -128..127, else refused. was: overflow
+ps.rs crop_rect       four crop offsets                 saturating, then held inside the picture. was: overflow
+ps.rs parse_pps       init QP, QP offsets               saturating, then 0..51 and -12..12
+ps.rs parse_pps       slice groups (FMO)                at most 8 read; the map types' lists by the bits left. More than one group is
+                                                        refused by name, so no map is made. was: 2^20 reads past the end for type 6
+ps.rs slice header    first_mb, ids, idc fields         ranges; reference counts at most 32, list changes and markings at most 66 each
+ps.rs parse_weights   denominators, weights, offsets    0..7 and -128..127, else refused. was: overflow in weighted_sample
+ps.rs hrd_parameters  cpb_cnt                           at most 32, else the VUI is dropped
+decoder.rs gap        frame_num gap                     only the last max_num_ref_frames (at most 16) frames are made, the count goes on
+                                                        without a loop; the previous number is taken in the new count. was: 65,535
+                                                        rounds, and an underflow after a parameter set with a shorter count
+dpb.rs PocState       picture order counts              i64, one past 32 bits is refused. was: overflow (sums of 255 offsets)
+inter.rs              POC distances                     saturating, clamped -128..127; the divisor is refused at 0
+dpb.rs lists          reference indices                 asked against the list where read (mb.rs); an empty entry is an error
+decoder.rs slice_data macroblock addresses              below the picture's, and each decoded once a picture. was: slices over one another,
+                                                        the area squared from ten bytes a macroblock
+mb.rs                 mb_type, sub types, intra modes,  ranges where read. intra_chroma_pred_mode was cut to 8 bits before it was asked
+                      coded block pattern, mb_qp_delta
+cavlc.rs              coefficient counts, runs          tables; a run past the block is an error; level_prefix at most 32
+cabac.rs              levels, renormalisation           prefix 14, suffix bounded; `overran` asked after every macroblock, the end bit too
+transform.rs          a level after scaling             i64, then the 16 bits 8.5 holds it to. was: i32, overflow from 2^29 up
+inter.rs              vectors past the reference        rows and columns clamped to the picture; the components wrap in i16
+deblock.rs            alpha, beta, QP                   clamp(0, 51) at the table
+nal.rs                NAL lengths, avcC                 `get`; units walked one at a time. was: a list of them, 6 times the input
+nal.rs unescape       RBSP                              no longer than the unit, room taken fallibly by the decoder
+decoder.rs sei        payload type and size             `get` over the RBSP; HRD notes nobody takes stop at 4,096. was: no bound
+Parameter sets are kept beside the budget: 32 of at most 1.1 KB and 256 of at most 0.7 KB. avcC's sets are copied, no longer than it.
+Divisions: dist_scale_factor (asked), direct_8x8 and MaxDpbMbs (max(1)), frame_num % 2^n (n at least 4), cycle lengths (asked for 0).

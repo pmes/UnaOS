@@ -2267,6 +2267,10 @@ dependencies = [
 [[package]]
 name = "h264_core"
 version = "0.1.0"
+dependencies = [
+ "demux_core",
+ "h264enc_core",
+]
 
 [[package]]
 name = "h264enc_core"

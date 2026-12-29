@@ -49,6 +49,13 @@ impl LevelScale {
     }
 }
 
+/// CODECSIZE (SR10631): a coefficient after scaling. 8.5.9 .. 8.5.13 hold every one of a conforming 8-bit stream to 16 bits;
+/// a level read from a damaged one can be past 2^29, and the sums of the transforms are taken in i32.
+#[inline]
+fn held(v: i64) -> i32 {
+    v.clamp(i16::MIN as i64, i16::MAX as i64) as i32
+}
+
 /// 8.5.12.1: scale the 4x4 block `c` in place with LevelScale4x4 `ls` (the list for qP % 6).
 /// With `skip_dc` the c_00 entry is left alone (Intra_16x16 luma and chroma blocks, whose DC was
 /// produced by 8.5.10 / 8.5.11).
@@ -58,7 +65,8 @@ pub fn scale4(c: &mut [i32; 16], ls: &[i32; 16], qp: i32, skip_dc: bool) {
         if c[i] == 0 {
             continue;
         }
-        c[i] = if qp >= 24 { (c[i] * ls[i]) << (q6 - 4) } else { (c[i] * ls[i] + (1 << (3 - q6))) >> (4 - q6) };
+        let v = c[i] as i64 * ls[i] as i64;
+        c[i] = held(if qp >= 24 { v << (q6 - 4) } else { (v + (1 << (3 - q6))) >> (4 - q6) });
     }
 }
 
@@ -69,7 +77,8 @@ pub fn scale8(c: &mut [i32; 64], ls: &[i32; 64], qp: i32) {
         if c[i] == 0 {
             continue;
         }
-        c[i] = if qp >= 36 { (c[i] * ls[i]) << (q6 - 6) } else { (c[i] * ls[i] + (1 << (5 - q6))) >> (6 - q6) };
+        let v = c[i] as i64 * ls[i] as i64;
+        c[i] = held(if qp >= 36 { v << (q6 - 6) } else { (v + (1 << (5 - q6))) >> (6 - q6) });
     }
 }
 
@@ -77,7 +86,9 @@ pub fn scale8(c: &mut [i32; 64], ls: &[i32; 64], qp: i32) {
 /// the block's spatial position (dcY_ij belongs to the block in row i, column j). `ls00` is
 /// LevelScale4x4(qP % 6, 0, 0) of the intra luma list.
 pub fn luma_dc(c: &[i32; 16], ls00: i32, qp: i32) -> [i32; 16] {
-    let mut t = [0i32; 16];
+    let mut t = [0i64; 16];
+    let c = c.map(|v| v as i64);
+    let ls00 = ls00 as i64;
     // f = A c A, A = [[1,1,1,1],[1,1,-1,-1],[1,-1,-1,1],[1,-1,1,-1]] (8-320); rows first.
     for i in 0..4 {
         let (a, b, cc, d) = (c[i * 4], c[i * 4 + 1], c[i * 4 + 2], c[i * 4 + 3]);
@@ -86,7 +97,7 @@ pub fn luma_dc(c: &[i32; 16], ls00: i32, qp: i32) -> [i32; 16] {
         t[i * 4 + 2] = a - b - cc + d;
         t[i * 4 + 3] = a - b + cc - d;
     }
-    let mut f = [0i32; 16];
+    let mut f = [0i64; 16];
     for j in 0..4 {
         let (a, b, cc, d) = (t[j], t[4 + j], t[8 + j], t[12 + j]);
         f[j] = a + b + cc + d;
@@ -95,20 +106,18 @@ pub fn luma_dc(c: &[i32; 16], ls00: i32, qp: i32) -> [i32; 16] {
         f[12 + j] = a - b + cc - d;
     }
     let q6 = qp / 6;
-    for v in f.iter_mut() {
-        *v = if qp >= 36 { (*v * ls00) << (q6 - 6) } else { (*v * ls00 + (1 << (5 - q6))) >> (6 - q6) };
-    }
-    f
+    f.map(|v| held(if qp >= 36 { (v * ls00) << (q6 - 6) } else { (v * ls00 + (1 << (5 - q6))) >> (6 - q6) }))
 }
 
 /// 8.5.11 for ChromaArrayType 1: c = [[c0, c1], [c2, c3]] -> dcC (same layout), with
 /// dcC = ((f * LevelScale4x4(qP % 6, 0, 0)) << (qP / 6)) >> 5.
 pub fn chroma_dc(c: &[i32; 4], ls00: i32, qp: i32) -> [i32; 4] {
+    let c = c.map(|v| v as i64);
     let f = [c[0] + c[1] + c[2] + c[3], c[0] - c[1] + c[2] - c[3], c[0] + c[1] - c[2] - c[3], c[0] - c[1] - c[2] + c[3]];
     let q6 = qp / 6;
     let mut d = [0i32; 4];
     for k in 0..4 {
-        d[k] = ((f[k] * ls00) << q6) >> 5;
+        d[k] = held(((f[k] * ls00 as i64) << q6) >> 5);
     }
     d
 }

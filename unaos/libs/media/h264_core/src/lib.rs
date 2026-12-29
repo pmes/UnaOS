@@ -37,7 +37,8 @@
 //!
 //! Refused by name ([`Error::Unsupported`]): field pictures and MBAFF (interlace), FMO (slice
 //! groups), data partitioning and SP/SI slices (Extended profile), 4:0:0, 4:2:2 and 4:4:4 chroma,
-//! bit depths above 8, and the lossless transform bypass. Not attempted: error concealment of
+//! bit depths above 8, the lossless transform bypass, and a picture past the caller's [`Budget`] (CODECSIZE, LEDGER
+//! SR10631: nothing a stream states sizes a buffer before it is held to a level and to that). Not attempted: error concealment of
 //! missing slices (an absent macroblock stays unfilled) and the SVC / MVC extensions (their NAL
 //! unit types are ignored, the base layer decodes).
 
@@ -55,6 +56,7 @@ use alloc::vec::Vec;
 extern crate std;
 
 pub mod bits;
+pub mod budget;
 pub mod cabac;
 pub mod cavlc;
 pub mod deblock;
@@ -91,11 +93,19 @@ impl core::fmt::Display for Error {
     }
 }
 
+impl Error {
+    /// The picture was refused for its size against the caller's [`Budget`], not for what it says.
+    pub fn over_budget(&self) -> bool {
+        *self == Error::Unsupported(budget::OVER_BUDGET)
+    }
+}
+
 #[cfg(feature = "std")]
 impl std::error::Error for Error {}
 
 pub type Result<T> = core::result::Result<T, Error>;
 
+pub use budget::Budget;
 pub use decoder::Decoder;
 
 /// A decoded frame in output order, cropped (7.4.2.1.1): 8-bit Y, Cb, Cr planes (4:2:0 for h264_core; hevc_core: `chroma`), each
@@ -122,30 +132,31 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// The cropped planes of a decoded picture.
-    pub fn from_picture(p: &picture::Picture) -> Frame {
+    /// The cropped planes of a decoded picture, or [`budget::NO_MEMORY`].
+    pub fn from_picture(p: &picture::Picture) -> Result<Frame> {
         let (x0, y0, w, h) = p.crop;
         let crop = |pl: &picture::Plane, x0: usize, y0: usize, w: usize, h: usize| {
-            let mut v = Vec::with_capacity(w * h);
+            let mut v = Vec::new();
+            v.try_reserve_exact(w * h).map_err(|_| Error::Unsupported(budget::NO_MEMORY))?;
             for r in 0..h {
                 let o = (y0 + r) * pl.w + x0;
                 v.extend_from_slice(&pl.data[o..o + w]);
             }
-            v
+            Ok(v)
         };
         let (x0, y0, w, h) = (x0 as usize, y0 as usize, w as usize, h as usize);
-        Frame {
+        Ok(Frame {
             width: w as u32,
             height: h as u32,
             planes: [
-                crop(&p.planes[0], x0, y0, w, h),
-                crop(&p.planes[1], x0 / 2, y0 / 2, w / 2, h / 2),
-                crop(&p.planes[2], x0 / 2, y0 / 2, w / 2, h / 2),
+                crop(&p.planes[0], x0, y0, w, h)?,
+                crop(&p.planes[1], x0 / 2, y0 / 2, w / 2, h / 2)?,
+                crop(&p.planes[2], x0 / 2, y0 / 2, w / 2, h / 2)?,
             ],
             poc: p.poc,
             tag: p.tag,
             full_range: p.full_range, bit_depth: 8, planes16: None, chroma: ChromaFormat::Yuv420, bit_depth_c: 8,
-        }
+        })
     }
 
     /// Width and height of plane `p`.

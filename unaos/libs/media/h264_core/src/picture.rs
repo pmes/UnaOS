@@ -10,6 +10,9 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::budget::filled;
+use crate::Result;
+
 /// x / y of luma4x4BlkIdx in 4x4 units (6.4.3, inverse 4x4 luma block scanning).
 pub const BLK_X: [usize; 16] = [0, 1, 0, 1, 2, 3, 2, 3, 0, 1, 0, 1, 2, 3, 2, 3];
 pub const BLK_Y: [usize; 16] = [0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3];
@@ -100,6 +103,11 @@ impl Plane {
         Plane { data: vec![fill; w * h], w, h }
     }
 
+    /// [`Self::new`], or [`crate::budget::NO_MEMORY`].
+    pub fn try_new(w: usize, h: usize, fill: u8) -> Result<Plane> {
+        Ok(Plane { data: filled(w * h, fill)?, w, h })
+    }
+
     /// The sample at (x, y) with the coordinates clamped into the plane (8.4.2.2.1 / 8.4.2.2.2
     /// reference sample padding).
     #[inline]
@@ -126,9 +134,18 @@ pub struct Motion {
 }
 
 impl Motion {
+    /// Bytes a macroblock takes: sixteen blocks of two vectors, two indices and two ids, and the intra flag.
+    const MB: usize = 16 * (size_of::<[Mv; 2]>() + size_of::<[i8; 2]>() + size_of::<[i32; 2]>()) + 1;
+
     pub fn new(mb_w: usize, mb_h: usize) -> Motion {
         let n = mb_w * mb_h * 16;
         Motion { w4: mb_w * 4, mv: vec![[Mv::ZERO; 2]; n], ref_idx: vec![[-1; 2]; n], ref_id: vec![[-1; 2]; n], mb_intra: vec![true; mb_w * mb_h] }
+    }
+
+    /// [`Self::new`], or [`crate::budget::NO_MEMORY`].
+    pub fn try_new(mb_w: usize, mb_h: usize) -> Result<Motion> {
+        let n = mb_w * mb_h * 16;
+        Ok(Motion { w4: mb_w * 4, mv: filled(n, [Mv::ZERO; 2])?, ref_idx: filled(n, [-1; 2])?, ref_id: filled(n, [-1; 2])?, mb_intra: filled(mb_w * mb_h, true)? })
     }
 }
 
@@ -169,13 +186,16 @@ pub struct Picture {
 }
 
 impl Picture {
-    pub fn new(mb_w: usize, mb_h: usize, id: i32) -> Picture {
+    /// Bytes a macroblock of a picture takes: its samples (16 x 16 and two of 8 x 8) and its motion.
+    pub const MB: usize = 384 + Motion::MB;
+
+    pub fn new(mb_w: usize, mb_h: usize, id: i32) -> Result<Picture> {
         let (w, h) = (mb_w * 16, mb_h * 16);
-        Picture {
-            planes: [Plane::new(w, h, 0), Plane::new(w / 2, h / 2, 128), Plane::new(w / 2, h / 2, 128)],
+        Ok(Picture {
+            planes: [Plane::try_new(w, h, 0)?, Plane::try_new(w / 2, h / 2, 128)?, Plane::try_new(w / 2, h / 2, 128)?],
             mb_w,
             mb_h,
-            motion: Motion::new(mb_w, mb_h),
+            motion: Motion::try_new(mb_w, mb_h)?,
             id,
             top_poc: 0,
             bottom_poc: 0,
@@ -191,7 +211,7 @@ impl Picture {
             tag: 0,
             crop: (0, 0, w as u32, h as u32),
             full_range: false,
-        }
+        })
     }
 
     pub fn is_ref(&self) -> bool {
@@ -213,8 +233,11 @@ pub struct PicState {
 }
 
 impl PicState {
-    pub fn new(mb_w: usize, mb_h: usize) -> PicState {
+    /// Bytes a macroblock takes.
+    pub const MB: usize = size_of::<MbInfo>() + 16 * (1 + size_of::<[[u8; 2]; 2]>());
+
+    pub fn new(mb_w: usize, mb_h: usize) -> Result<PicState> {
         let n = mb_w * mb_h * 16;
-        PicState { info: vec![MbInfo::default(); mb_w * mb_h], intra_modes: vec![2; n], mvd: vec![[[0; 2]; 2]; n] }
+        Ok(PicState { info: filled(mb_w * mb_h, MbInfo::default())?, intra_modes: filled(n, 2)?, mvd: filled(n, [[0; 2]; 2])? })
     }
 }

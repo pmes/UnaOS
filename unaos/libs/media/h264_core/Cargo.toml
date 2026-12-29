@@ -15,3 +15,9 @@ description = "H264CORE (SR133): a from-specification H.264 / AVC decoder (ITU-T
 default = []
 # `std` only adds `std::error::Error` for `Error`; the decoder itself never needs it.
 std = []
+
+# CODECSIZE (LEDGER SR10631): the fixture hashes and the mutation run read their files through UnaOS's own demuxer, and the encoder
+# writes the streams no film of the tree has. Test-only.
+[dev-dependencies]
+demux_core = { path = "../demux_core" }
+h264enc_core = { path = "../h264enc_core" }

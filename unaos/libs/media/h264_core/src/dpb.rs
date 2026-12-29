@@ -9,6 +9,7 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
+use crate::budget::{Budget, OVER_BUDGET};
 use crate::picture::{Picture, RefState};
 use crate::ps::{Mmco, SliceHeader, SliceType, Sps};
 use crate::{Error, Frame, Result};
@@ -39,15 +40,19 @@ pub struct PocResult {
 
 impl PocState {
     /// 8.2.1.1 .. 8.2.1.3 for a frame.
-    pub fn compute(&self, sps: &Sps, sh: &SliceHeader) -> PocResult {
-        let max_frame_num = 1i32 << sps.log2_max_frame_num;
-        let fnum = sh.frame_num as i32;
+    ///
+    /// CODECSIZE (SR10631): the sums are taken in i64 (each term is a stream's 32-bit number); 8.2.1 holds a conforming
+    /// stream's counts to 32 bits, so one past them is refused.
+    pub fn compute(&self, sps: &Sps, sh: &SliceHeader) -> Result<PocResult> {
+        let max_frame_num = 1i64 << sps.log2_max_frame_num;
+        let fnum = sh.frame_num as i64;
         let mut res = PocResult::default();
+        let fit = |v: i64| i32::try_from(v).map_err(|_| Error::Invalid("picture order count past 32 bits"));
         match sps.poc_type {
             0 => {
-                let (prev_msb, prev_lsb) = if sh.idr { (0, 0) } else { (self.prev_poc_msb, self.prev_poc_lsb) };
-                let max_lsb = 1i32 << sps.log2_max_poc_lsb;
-                let lsb = sh.poc_lsb as i32;
+                let (prev_msb, prev_lsb) = if sh.idr { (0, 0) } else { (self.prev_poc_msb as i64, self.prev_poc_lsb as i64) };
+                let max_lsb = 1i64 << sps.log2_max_poc_lsb;
+                let lsb = sh.poc_lsb as i64;
                 let msb = if lsb < prev_lsb && prev_lsb - lsb >= max_lsb / 2 {
                     prev_msb + max_lsb
                 } else if lsb > prev_lsb && lsb - prev_lsb > max_lsb / 2 {
@@ -55,42 +60,43 @@ impl PocState {
                 } else {
                     prev_msb
                 };
-                res.msb = msb;
-                res.lsb = lsb;
-                res.top = msb + lsb;
-                res.bottom = res.top + sh.delta_poc_bottom;
+                res.msb = fit(msb)?;
+                res.lsb = sh.poc_lsb as i32;
+                res.top = fit(msb + lsb)?;
+                res.bottom = fit(msb + lsb + sh.delta_poc_bottom as i64)?;
             }
             _ => {
-                let prev_off = if self.prev_mmco5 { 0 } else { self.prev_frame_num_offset };
+                let prev_off = if self.prev_mmco5 { 0 } else { self.prev_frame_num_offset as i64 };
                 let off = if sh.idr {
                     0
-                } else if self.prev_frame_num as i32 > fnum {
+                } else if self.prev_frame_num as i64 > fnum {
                     prev_off + max_frame_num
                 } else {
                     prev_off
                 };
-                res.frame_num_offset = off;
+                res.frame_num_offset = fit(off)?;
                 if sps.poc_type == 1 {
-                    let n = sps.offset_for_ref_frame.len() as i32;
+                    let n = sps.offset_for_ref_frame.len() as i64;
                     let mut abs = if n != 0 { off + fnum } else { 0 };
                     if sh.nal_ref_idc == 0 && abs > 0 {
                         abs -= 1;
                     }
-                    let mut expected = 0;
+                    let mut expected = 0i64;
                     if abs > 0 {
-                        let delta_cycle: i32 = sps.offset_for_ref_frame.iter().sum();
+                        let delta_cycle: i64 = sps.offset_for_ref_frame.iter().map(|&v| v as i64).sum();
                         let cycle = (abs - 1) / n;
                         let in_cycle = (abs - 1) % n;
-                        expected = cycle.wrapping_mul(delta_cycle);
+                        // under 2^31 cycles of 255 offsets of 32 bits: under 2^63 only when saturated
+                        expected = cycle.saturating_mul(delta_cycle);
                         for i in 0..=in_cycle as usize {
-                            expected = expected.wrapping_add(sps.offset_for_ref_frame[i]);
+                            expected = expected.saturating_add(sps.offset_for_ref_frame[i] as i64);
                         }
                     }
                     if sh.nal_ref_idc == 0 {
-                        expected += sps.offset_for_non_ref_pic;
+                        expected = expected.saturating_add(sps.offset_for_non_ref_pic as i64);
                     }
-                    res.top = expected + sh.delta_poc[0];
-                    res.bottom = res.top + sps.offset_for_top_to_bottom_field + sh.delta_poc[1];
+                    res.top = fit(expected.saturating_add(sh.delta_poc[0] as i64))?;
+                    res.bottom = fit(res.top as i64 + sps.offset_for_top_to_bottom_field as i64 + sh.delta_poc[1] as i64)?;
                 } else {
                     let t = if sh.idr {
                         0
@@ -99,12 +105,21 @@ impl PocState {
                     } else {
                         2 * (off + fnum)
                     };
-                    res.top = t;
-                    res.bottom = t;
+                    res.top = fit(t)?;
+                    res.bottom = res.top;
                 }
             }
         }
-        res
+        Ok(res)
+    }
+
+    /// The state after the frames of a frame_num gap up to `frame_num` (8.2.5.2, POC types 1 and 2), whose counts nobody
+    /// reads: what [`Self::compute`] and [`Self::finish`] leave when run for each. A gap is under one cycle, so frame_num
+    /// wraps at most once in it.
+    pub fn skip_to(&mut self, frame_num: u32, max_frame_num: u32) {
+        let off = if self.prev_mmco5 { 0 } else { self.prev_frame_num_offset };
+        let wraps = self.prev_frame_num > frame_num;
+        *self = PocState { prev_frame_num_offset: if wraps { off.saturating_add(max_frame_num as i32) } else { off }, prev_frame_num: frame_num, ..PocState::default() };
     }
 
     /// Carry a finished picture's values forward (8.2.1: prevPicOrderCntMsb / Lsb come from the
@@ -129,6 +144,56 @@ impl PocState {
 
     pub fn reset(&mut self) {
         *self = PocState::default();
+    }
+}
+
+/// CODECSIZE (SR10631): the output frames not yet taken, counted with the pictures against the budget.
+#[derive(Default)]
+pub struct Outbox {
+    frames: VecDeque<Frame>,
+    bytes: u64,
+    pub budget: Budget,
+    /// Why a frame was dropped instead of queued: the decoder's next answer.
+    pub lost: Option<Error>,
+}
+
+impl Outbox {
+    pub fn new(budget: Budget) -> Outbox {
+        Outbox { budget, ..Outbox::default() }
+    }
+
+    fn size(f: &Frame) -> u64 {
+        f.planes.iter().map(|p| p.capacity() as u64).sum()
+    }
+
+    /// The cropped copy of `p`, `held` bytes of pictures being kept beside the queue.
+    fn push(&mut self, p: &Picture, held: u64) {
+        let need = p.crop.2 as u64 * p.crop.3 as u64 * 3 / 2;
+        if held + self.bytes + need > self.budget.max_bytes {
+            self.lost = Some(Error::Unsupported(OVER_BUDGET));
+            return;
+        }
+        match self.frames.try_reserve(1).map_err(|_| Error::Unsupported(crate::budget::NO_MEMORY)).and_then(|()| Frame::from_picture(p)) {
+            Ok(f) => {
+                self.bytes += Self::size(&f);
+                self.frames.push_back(f);
+            }
+            Err(e) => self.lost = Some(e),
+        }
+    }
+
+    pub fn pop(&mut self) -> Option<Frame> {
+        let f = self.frames.pop_front()?;
+        self.bytes -= Self::size(&f);
+        Some(f)
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    pub fn clear(&mut self) {
+        *self = Outbox::new(self.budget);
     }
 }
 
@@ -263,17 +328,25 @@ impl Dpb {
         Ok(())
     }
 
+    /// Bytes of the pictures held.
+    pub fn bytes(&self) -> u64 {
+        self.pics.iter().map(|p| (p.mb_w * p.mb_h * Picture::MB) as u64).sum()
+    }
+
     fn count_refs(&self) -> usize {
         self.pics.iter().filter(|p| p.is_ref()).count()
     }
 
     /// 8.2.5.3: when the reference frames fill max_num_ref_frames, the short-term frame with the
     /// smallest FrameNumWrap is marked unused.
+    ///
+    /// CODECSIZE (SR10631): a non-conforming stream may leave no short-term frame to drop (8.2.5.3 requires one); the first
+    /// long-term one goes then, so the reference frames are never more than max_num_ref_frames, at most 16.
     pub fn sliding_window(&mut self, sps: &Sps, cur_frame_num: u32) {
         let max = 1u32 << sps.log2_max_frame_num;
         while self.count_refs() >= (sps.max_num_ref_frames as usize).max(1) {
-            let victim = (0..self.pics.len()).filter(|&i| self.pics[i].reference == RefState::Short).min_by_key(|&i| Self::wrap(&self.pics[i], cur_frame_num, max));
-            match victim {
+            let short = (0..self.pics.len()).filter(|&i| self.pics[i].reference == RefState::Short).min_by_key(|&i| Self::wrap(&self.pics[i], cur_frame_num, max));
+            match short.or_else(|| self.pics.iter().position(|p| p.is_ref())) {
                 Some(i) => self.pics[i].reference = RefState::Unused,
                 None => break,
             }
@@ -362,15 +435,8 @@ impl Dpb {
         if !cur_long {
             cur.reference = RefState::Short;
         }
-        // A non-conforming stream may exceed max_num_ref_frames: drop the oldest short-term frames.
-        let limit = (sps.max_num_ref_frames as usize).max(1);
-        while self.count_refs() + 1 > limit {
-            let victim = (0..self.pics.len()).filter(|&i| self.pics[i].reference == RefState::Short).min_by_key(|&i| Self::wrap(&self.pics[i], sh.frame_num, max));
-            match victim {
-                Some(i) => self.pics[i].reference = RefState::Unused,
-                None => break,
-            }
-        }
+        // A non-conforming stream may exceed max_num_ref_frames: drop the oldest.
+        self.sliding_window(sps, sh.frame_num);
     }
 
     /// Drop frames neither waiting for output nor used for reference.
@@ -380,9 +446,10 @@ impl Dpb {
 
     /// C.4.5.3 "bumping": output the frame with the smallest PicOrderCnt that waits for output.
     /// Returns false when nothing waits.
-    pub fn bump(&mut self, out: &mut VecDeque<Frame>) -> bool {
+    pub fn bump(&mut self, out: &mut Outbox) -> bool {
+        let held = self.bytes();
         let Some(i) = (0..self.pics.len()).filter(|&i| self.pics[i].output_needed).min_by_key(|&i| self.pics[i].poc) else { return false };
-        out.push_back(Frame::from_picture(&self.pics[i]));
+        out.push(&self.pics[i], held);
         self.pics[i].output_needed = false;
         if !self.pics[i].is_ref() {
             self.pics.remove(i);
@@ -391,18 +458,18 @@ impl Dpb {
     }
 
     /// Output everything (end of stream, or before an IDR / MMCO 5 picture, C.4.4).
-    pub fn flush(&mut self, out: &mut VecDeque<Frame>) {
+    pub fn flush(&mut self, out: &mut Outbox) {
         while self.bump(out) {}
         self.prune();
     }
 
     /// Store a finished, marked picture (C.4.5.1 / C.4.5.2), bumping as the buffer requires.
-    pub fn store(&mut self, cur: Picture, out: &mut VecDeque<Frame>) {
+    pub fn store(&mut self, cur: Picture, out: &mut Outbox) {
         self.prune();
         if !cur.is_ref() && self.pics.len() >= self.size {
             let min_waiting = self.pics.iter().filter(|p| p.output_needed).map(|p| p.poc).min();
             if cur.output_needed && min_waiting.is_none_or(|m| cur.poc < m) {
-                out.push_back(Frame::from_picture(&cur));
+                out.push(&cur, self.bytes() + (cur.mb_w * cur.mb_h * Picture::MB) as u64);
                 return;
             }
         }
