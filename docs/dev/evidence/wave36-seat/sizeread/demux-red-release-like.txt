@@ -1,0 +1,14 @@
+test a_clap_of_a_large_denominator_is_refused ... ok
+RED a_block_group_does_not_list_every_track: HANG, stopped after 10 s: SIZES file=2600062 B
+RED a_box_size_that_wraps_is_not_a_slice: exit status: 101: SIZES file=32 B | thread 'a_box_size_that_wraps_is_not_a_slice' (19261) panicked at unaos/libs/media/demux_core/src/mime.rs:132:46: | slice index starts at 32 but ends at 0
+RED a_chunk_does_not_search_every_run: HANG, stopped after 10 s: SIZES file=6400208 B
+RED a_cue_of_endless_hours_is_not_a_time: exit status: 101: SIZES file=29 B | thread 'a_cue_of_endless_hours_is_not_a_time' (20414) panicked at unaos/libs/media/demux_core/tests/sizes_demux.rs:215:9: | assertion `left == right` failed |   left: Some(-8906399934979244032) |  right: None
+RED a_ds64_table_is_not_read_per_chunk: HANG, stopped after 10 s: SIZES file=3000048 B
+RED a_frame_at_the_end_of_time_has_an_end: exit status: 101: SIZES file=155 B | thread 'a_frame_at_the_end_of_time_has_an_end' (21628) panicked at unaos/libs/media/demux_core/tests/sizes_demux.rs:230:13: | a range ends before it starts: [(9223372036854775807, -9223372036853775809)]
+RED a_property_is_not_copied_per_association: HANG, stopped after 10 s: SIZES file=5226466 B
+RED a_run_of_ten_million_empty_samples_is_refused: signal: 6 (SIGABRT): SIZES file=256 B | memory allocation of 560000000 bytes failed
+RED a_stripped_prefix_is_not_multiplied_by_empty_laces: signal: 6 (SIGABRT): SIZES file=276310 B | memory allocation of 262144 bytes failed
+RED an_item_is_not_the_file_65535_times: signal: 6 (SIGABRT): SIZES file=65698 B | memory allocation of 269099008 bytes failed
+RED chapters_over_the_same_bytes_are_bounded: signal: 6 (SIGABRT): SIZES file=145897 B | memory allocation of 262140 bytes failed
+RED extents_that_take_no_bytes_are_bounded: signal: 6 (SIGABRT): SIZES file=52144 B | memory allocation of 1048576 bytes failed
+test result: FAILED. 1 passed; 12 failed; 0 ignored; 0 measured; 1 filtered out; finished in 40.82s
