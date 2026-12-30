@@ -12,7 +12,7 @@ log = "0.4"
 # (Cortex::ignite_layer_blocking). Tiny by design.
 pollster = "1.0"
 serde = { version = "1.0", default-features = false, features = ["derive"], optional = true }
-wgpu = "30.0"
+wgpu = "31.0"
 
 [features]
 default = []
