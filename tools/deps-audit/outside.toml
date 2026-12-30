@@ -17,7 +17,7 @@
 #     held = the reason, needs = which of the three, releases = who releases it, since = the date it was held
 # NO ROW: a test's answers that lie in the tree, made once with an outside program that no build and no test runs. The one
 # known to be older than its program: audio_core/tests/data/opus, made by libopus 1.5.2's fixed-point decoder, to which
-# audio_core is bit-exact. libopus 1.6.1 changed that arithmetic (7 of the 18 decodes are equal; t06 differs by at most 5 of
+# audio_core is bit-exact. libopus 1.6.1 changed that arithmetic (6 of the 18 decodes are equal; t06 differs by at most 5 of
 # 32768): following it means changing the decoder, not a pin.
 asked = "2026-12-30"
 failed = "2026-12-30: busybox"

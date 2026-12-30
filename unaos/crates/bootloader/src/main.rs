@@ -217,7 +217,7 @@ fn read_boot_volume_serial() -> (u32, &'static str) {
         Ok(p) => p,
         Err(_) => return (0, "no BlockIO on the loaded-image device"),
     };
-    // uefi 0.41: `read_blocks` takes `&mut self` (the firmware updates the media struct during the
+    // uefi 0.41 and later: `read_blocks` takes `&mut self` (the firmware updates the media struct during the
     // call), so the three media facts are copied out before the borrow of `media()` ends.
     let media = bio.media();
     let bs = media.block_size() as usize;
