@@ -47,3 +47,5 @@ tokio = { version = "1.53", features = ["rt", "sync", "time", "macros", "test-ut
 av1_core = { path = "../../unaos/libs/media/av1_core", features = ["std"] }
 # DEMUX-TEST-KIT (LEDGER SR1488; SR1511): the counting source and the generated films, in this crate's tests only.
 demux_core = { path = "../../unaos/libs/media/demux_core", features = ["testkit"] }
+# CODECSIZE (LEDGER SR10637): tests/stria_ahead.rs runs STRIA.ELF's picture worker (its own file, by path) against a decoder of its own.
+budget_core = { path = "../../unaos/libs/sys/budget_core", features = ["std"] }

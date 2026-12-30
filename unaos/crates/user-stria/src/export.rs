@@ -29,7 +29,7 @@ use timeline_core::export_presets::PRESETS;
 use timeline_core::face::notes;
 
 use crate::face::{name, stem, Edit};
-use crate::sys::{now_ms, sys, unlink};
+use crate::sys::{now_ms, unlink};
 use crate::{caption, Line, Play, Win};
 
 /// The keys are read, and the count painted, this often (ms), between two pictures.
@@ -124,7 +124,7 @@ impl Watch {
         }
         self.at = now;
         loop {
-            let ev = sys(una_abi::SYS_INPUT_POLL, 0, 0, 0, 0);
+            let ev = crate::input::next();
             if ev < 0 {
                 break;
             }
@@ -152,7 +152,9 @@ pub fn run(e: &mut Edit, win: &mut Win, line: &str) -> End {
     let t = now_ms();
     e.p.set_playing(false);
     e.f.scan.drop_picture();
+    crate::input::exporting(true);
     let r = export(e, win, line, &mut w);
+    crate::input::exporting(false);
     e.p.lent_back();
     e.f.dirty = true;
     let ok = r.is_ok();

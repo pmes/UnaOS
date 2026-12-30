@@ -266,8 +266,11 @@ impl FirstPicture for First {
         let (tw, th) = self.dec.track_size();
         let fr = yuv_core::scale::fit(tw.max(1), th.max(1), self.w.max(1), self.h.max(1));
         let mut px = alloc::vec![crate::ui::OPAQUE; fr.w * fr.h];
-        let mut dst = Dst { px: &mut px, stride: fr.w, w: fr.w, h: fr.h };
-        match self.dec.decode(&p.data, p.keyframe, 0, &|_| 0, &|_| true, &mut dst) {
+        let mut show = |_, draw: &mut dyn FnMut(&mut Dst)| {
+            draw(&mut Dst { px: &mut px, stride: fr.w, w: fr.w, h: fr.h });
+            true
+        };
+        match self.dec.decode(&p.data, p.keyframe, 0, &|_| 0, &|_| true, &mut show) {
             Ok(Out::Shown(_)) if !self.dec.stood_in() => {
                 self.pic = Some((fr.w, fr.h, px));
                 Ok(Some(Rgba { w: 1, h: 1, rgba: Vec::new() })) // found: it is in `pic`

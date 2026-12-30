@@ -25,7 +25,7 @@ use timeline_core::render::{self, Next};
 use timeline_core::schedule::Frac;
 use timeline_core::view::fnv1a;
 use timeline_core::{Timebase, TransitionKind};
-use una_abi::{input_ev_payload, input_ev_type, INPUT_EV_CLOSE_REQ, INPUT_EV_KEY_DOWN, KEY_ESC, SYS_INPUT_POLL, SYS_SBRK};
+use una_abi::{input_ev_payload, input_ev_type, INPUT_EV_CLOSE_REQ, INPUT_EV_KEY_DOWN, KEY_ESC, SYS_SBRK};
 
 use crate::edl::play::Tap;
 use crate::media::VDec;
@@ -141,7 +141,7 @@ fn heap_kib() -> (usize, usize) {
 /// Esc and the window's close still quit while a leg runs.
 fn drain_input() {
     for _ in 0..32 {
-        let ev = sys(SYS_INPUT_POLL, 0, 0, 0, 0);
+        let ev = crate::input::next();
         if ev < 0 {
             return;
         }

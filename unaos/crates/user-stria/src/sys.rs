@@ -96,7 +96,7 @@ pub const THREAD_STACK: usize = 256 << 10;
 /// The live worker's stack: one at a time.
 static STACK: AtomicUsize = AtomicUsize::new(0);
 
-fn on_worker() -> bool {
+pub fn on_worker() -> bool {
     let (here, low) = (0u8, STACK.load(Ordering::Acquire));
     low != 0 && (&here as *const u8 as usize).wrapping_sub(low) < THREAD_STACK
 }

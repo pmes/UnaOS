@@ -15,7 +15,7 @@
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use budget_core::{Account, Budget, Live};
+use budget_core::{Account, Budget, Held, Live};
 
 /// STRIAHOME R5.1(d): the side allowance every admission adds, an ESTIMATE (not measured until the self-test's
 /// `live_kib=` / `edl_heap_peak_kib=` print it): the audio decoder's state (Vorbis setup and codebooks; at most two audio runs open) and the sinc's tables, the
@@ -82,34 +82,37 @@ fn free() -> usize {
     if n == 0 { 0 } else { 1 << n.ilog2() }
 }
 
-/// Nobody waits any more for the packet being decoded: a seek, or the film's end. Every decoder's meter asks it.
+/// Nobody waits any more for the packet the worker decodes: a seek ([`cancel`]), or the film's end ([`leave`]).
 static CANCEL: AtomicBool = AtomicBool::new(false);
+static LEAVE: AtomicBool = AtomicBool::new(false);
 
 pub fn cancel(on: bool) {
     CANCEL.store(on, Ordering::Release);
+}
+/// Apart from `cancel`: the worker clears that one when it takes the seek up.
+pub fn leave(on: bool) {
+    LEAVE.store(on, Ordering::Release);
+}
+
+/// Every decoder's meter asks this: on the worker the film's, on the window's thread the events' (input.rs).
+fn stop() -> bool {
+    if crate::sys::on_worker() {
+        CANCEL.load(Ordering::Acquire) || LEAVE.load(Ordering::Acquire) || crate::sys::ended()
+    } else {
+        crate::input::busy()
+    }
 }
 
 /// What a picture decoder opened now may make and hold. Its work is set for each packet (media.rs `VDec`).
 pub fn decoder() -> Budget {
     ROOM.refill(room().saturating_sub(SIDE) as u64);
     let live = Live { free, keep: 0, account: Some(&ROOM) };
-    Budget::new(1 << 26, una_abi::USER_WINDOW_BYTES as u64, 0).with_live(live).with_stop(|| CANCEL.load(Ordering::Acquire))
+    Budget::new(1 << 26, una_abi::USER_WINDOW_BYTES as u64, 0).with_live(live).with_stop(stop)
 }
 
-/// Bytes of a picture kept, drawn on [`ROOM`] while this lives.
-pub struct Held(u64);
-
-impl Held {
-    /// `None`: the account or the heap has not the room.
-    pub fn new(n: usize) -> Option<Held> {
-        (free() >= n && ROOM.draw(n as u64)).then_some(Held(n as u64))
-    }
-}
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        ROOM.give(self.0);
-    }
+/// `n` bytes of a picture kept, drawn on [`ROOM`] while the answer lives. `None`: the account or the heap has not the room.
+pub fn held(n: usize) -> Option<Held> {
+    if free() >= n { ROOM.hold(n as u64) } else { None }
 }
 
 /// `n` times `v`, or `None` where the heap has not the room.
@@ -120,18 +123,26 @@ pub fn filled<T: Clone>(n: usize, v: T) -> Option<Vec<T>> {
     Some(o)
 }
 
-/// CODECSIZE (SR10636): what a person is told when a film or an edit is not shown whole: every such sentence is here.
+/// CODECSIZE (SR10636, SR10637): what a person is told when a film or an edit is not shown whole: every such sentence is here, and
+/// each is true in every case that shows it.
 pub mod words {
-    /// A film: packets over their share of work were left out.
-    pub const FILM_WORK: &str = "Some pictures of this film take too much work to decode and are left out.";
-    /// A film: its pictures became too large in mid-play, and the bars stand for them.
-    pub const FILM_LARGE: &str = "This film's pictures need more memory than there is. A test picture is shown.";
-    /// A film: its pictures became of a kind no decoder here has.
-    pub const FILM_KIND: &str = "This film has pictures that Stria cannot decode. A test picture is shown.";
-    /// STRIAEDLBADPKT: at the end of an edit that went on past damaged packets.
-    pub const EDIT_DAMAGED: &str = "Parts of this edit are damaged and could not be shown or heard.";
-    /// The same when nothing was damaged: a decoder was refused the room or the work.
-    pub const EDIT_LARGE: &str = "Parts of this edit need more memory or work than there is, and could not be shown.";
+    /// A film, while it lasts: a packet over its share of work was left out, and the last picture stood. Cleared at the next
+    /// keyframe that decodes.
+    pub const FILM_WORK: &str = "Some pictures of this film are too heavy for Stria and are skipped. The picture may look wrong for a moment.";
+    /// A film, while the bars stand: the decoder found no room for its pictures.
+    pub const FILM_ROOM: &str = "This film needs more memory than Stria has. Colour bars stand in for the picture.";
+    /// A film, while the bars stand: a picture of more than 64 Mpx.
+    pub const FILM_LARGE: &str = "The pictures of this film are larger than Stria can decode. Colour bars stand in for them.";
+    /// A film, while the bars stand: its pictures became of a kind no decoder here has.
+    pub const FILM_KIND: &str = "Stria cannot decode part of this film. Colour bars stand in for the picture.";
+    /// A film from its open to its end: no decoder took its video track. The sound plays.
+    pub const FILM_NONE: &str = "Stria cannot decode the picture of this film. Colour bars stand in for it.";
+    /// A film not opened: the kernel gave no thread to decode on, or the heap no stack for it.
+    pub const FILM_THREAD: &str = "Stria could not start this film: there is no memory or no thread left for it. Close something and open it again.";
+    /// STRIAEDLBADPKT: at the end of an edit that went on past packets of which some would not decode.
+    pub const EDIT_DAMAGED: &str = "Some parts of this edit could not be decoded, and were not shown or heard.";
+    /// The same when each of them was refused the memory or the work.
+    pub const EDIT_LARGE: &str = "Some pictures of this edit need more memory or work than Stria has for them, and were not shown.";
 }
 
 /// THE rule: `cost` against `room` (the program's `room()`, or a caller's override). `Err((need, room))` refuses.

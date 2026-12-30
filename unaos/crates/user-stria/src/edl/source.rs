@@ -379,7 +379,10 @@ impl VideoRun for VRun {
                 Ok(Some(pl)) => return Ok(Some(self.hand(pl))),
                 Ok(None) => continue,
                 Err(e) => {
-                    self.damaged.refused(Some(pts - self.origin), &e);
+                    // stopped for a person's act (input.rs): the last picture stands, and nothing is damaged
+                    if !e.stopped {
+                        self.damaged.refused(Some(pts - self.origin), &e);
+                    }
                     return Ok(Some(self.hold(pts)));
                 }
             }
@@ -390,6 +393,7 @@ impl VideoRun for VRun {
                 match dec.decode_pic(&[], 0) {
                     Ok(Some(pl)) => return Ok(Some(self.hand(pl))),
                     Ok(None) => {}
+                    Err(e) if e.stopped => {}
                     Err(e) => self.damaged.refused(None, &e),
                 }
             }

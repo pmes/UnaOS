@@ -4832,6 +4832,7 @@ dependencies = [
  "anyhow",
  "av1_core",
  "bandy",
+ "budget_core",
  "demux_core",
  "export_core",
  "fit_core",

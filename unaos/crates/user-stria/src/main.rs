@@ -74,6 +74,7 @@ mod budget;
 mod edl;
 mod export;
 mod face;
+mod input;
 mod media;
 mod playback;
 mod poster;
@@ -97,7 +98,7 @@ use sys::{exit, now_ms, sleep_ms, sys, write};
 use una_abi::{
     input_ev_payload, input_ev_type, input_ev_xy, win_info_surface_va, AUDIO_POS_PLAYED, AUDIO_POS_UNDERRUNS, AUDIO_WRITE_MAX, BUS_FRAME_MAX, BUS_HDR_LEN, BUS_KIND_REPLY,
     BUS_MAGIC, BUS_VERB_NOTICE, CURSOR_ARROW, CURSOR_HAND, EAGAIN, INPUT_EV_ACTION, INPUT_EV_BUTTON, INPUT_EV_CLOSE_REQ, INPUT_EV_KEY_DOWN, INPUT_EV_MOUSE_ABS, INPUT_EV_WIN_RESIZE, KEY_DOWN,
-    KEY_ESC, KEY_LEFT, KEY_RIGHT, KEY_UP, MRECV_NOWAIT, SYS_AUDIO_CLOSE, SYS_AUDIO_OPEN, SYS_AUDIO_POS, SYS_AUDIO_WRITE, SYS_CURSOR_SHAPE, SYS_INPUT_POLL,
+    KEY_ESC, KEY_LEFT, KEY_RIGHT, KEY_UP, MRECV_NOWAIT, SYS_AUDIO_CLOSE, SYS_AUDIO_OPEN, SYS_AUDIO_POS, SYS_AUDIO_WRITE, SYS_CURSOR_SHAPE,
     SYS_WIN_CREATE, SYS_WIN_CREATE2, SYS_WIN_PRESENT, SYS_WIN_PRESENT_ROWS, SYS_WIN_RESURFACE, SYS_WIN_SET_TITLE, WIN_F_RESIZABLE,
 };
 
@@ -540,8 +541,10 @@ pub struct Session {
     behind: bool,
     base: (u64, u64),
     slow_at: Option<u64>,
-    /// SR10636: when the window said that the film is not shown whole, and the words.
-    part_at: Option<(u64, &'static str)>,
+    /// SR10636: that the film is not shown whole now, and why; and when the window said so, each reason once.
+    part: Option<&'static str>,
+    part_at: Option<u64>,
+    parts: Vec<&'static str>,
     pub note: Option<String>,
     /// STRIAHOME C3: the open's admission, `need` against `room` (bytes; the open line's `need_kib=` / `room_kib=`).
     pub need: usize,
@@ -619,7 +622,9 @@ impl Session {
             behind: false,
             base: (0, 0),
             slow_at: None,
+            part: None,
             part_at: None,
+            parts: Vec::new(),
             note: None,
             need: held.saturating_add(budget::SIDE),
             room,
@@ -683,10 +688,10 @@ impl Session {
                     alloc::format!("{}x{} needs {} MiB; the room is {} MiB.", v.width, v.height, need >> 20, room >> 20),
                 ));
             }
-            // no decoder fits: the labelled test picture in its place, the sound playing (the kernel Player's SWAPBACKVPLAY B956)
+            // no decoder fits: the colour bars in its place, the sound playing (the kernel Player's SWAPBACKVPLAY B956)
             let dec = VDec::open(&v).unwrap_or_else(|(dec, why)| {
                 let _ = why; // on the wire (`swap stand-in`)
-                s.note = Some(alloc::format!("No decoder for {}: a test picture is shown.", s.v_codec.to_ascii_uppercase()));
+                s.note = Some(String::from(budget::words::FILM_NONE));
                 dec
             });
             let first = d.track_index(v.id).map_or(Ok(None), |i| d.first_pts(i));
@@ -718,7 +723,8 @@ impl Session {
             return Err(refuse(alloc::format!("nothing-to-play ({})", why), why));
         }
         if let Some((dec, v, vpts0)) = video {
-            s.pics = Some(Pictures::new(Pics::new(d, dec, v, vpts0, s.frame_ms), size, s.room.saturating_sub(s.need)));
+            let pics = Pictures::new(Pics::new(d, dec, v, vpts0, s.frame_ms), size, s.room.saturating_sub(s.need));
+            s.pics = Some(pics.ok_or_else(|| refuse(String::from("no-thread"), String::from(budget::words::FILM_THREAD)))?);
         }
         Ok(s)
     }
@@ -736,6 +742,7 @@ impl Session {
             parts.push(ui::clock_text(self.dur_ms));
         }
         parts.extend(self.note.clone());
+        parts.extend(self.part.map(String::from));
         parts.join("   ")
     }
 
@@ -872,19 +879,6 @@ impl Session {
         }
         if fail {
             self.audio_fail();
-        }
-    }
-
-    /// The worker is told the clock; without one, packets are decoded here until a picture waits or about one picture's time
-    /// has gone, the clock read again after each, so a picture is judged against the time it is ready at.
-    fn pull_video(&mut self, win: &mut Win) {
-        let t0 = now_ms();
-        while self.pics.as_mut().is_some_and(|p| p.pass(self.media_ms, win.dst())) {
-            let now = now_ms();
-            self.clock(now);
-            if now.saturating_sub(t0) >= self.frame_ms {
-                break;
-            }
         }
     }
 
@@ -1038,11 +1032,10 @@ impl Session {
     pub fn seek(&mut self, ms: u64) {
         let ms = if self.dur_ms > 0 { ms.min(self.dur_ms.saturating_sub(1)) } else { ms };
         if let Some(p) = self.pics.as_mut() {
-            let key = p.seek(ms);
+            p.seek(ms); // the worker says it on the wire
             self.skip_until = ms;
             self.still = !self.playing;
             self.last_shown = None;
-            Line::new(b":: STRIA: seek to_ms=").dec(ms as i64).put(b" key_ms=").dec(key.unwrap_or(-1)).put(b" ::").wire();
         }
         self.media_ms = ms;
         self.since = now_ms();
@@ -1057,7 +1050,7 @@ impl Session {
     /// The window has a new surface, black: the pictures already waiting went with the old one. While the film plays the next
     /// picture fills it; a still one is decoded again.
     fn resized(&mut self, size: (usize, usize)) {
-        let gone = self.pics.as_mut().map_or(0, |p| p.resized(size, !self.playing));
+        let gone = self.pics.as_mut().map_or(0, |p| p.resized(size));
         if self.playing {
             self.dropped += gone;
         } else if self.has_video() {
@@ -1338,7 +1331,7 @@ pub extern "C" fn _start() -> ! {
         while k < 32 {
             let ev = match later.pop_front() {
                 Some(ev) => ev as i64,
-                None => sys(SYS_INPUT_POLL, 0, 0, 0, 0),
+                None => input::next(),
             };
             if ev < 0 {
                 break;
@@ -1512,7 +1505,9 @@ pub extern "C" fn _start() -> ! {
         let t0 = now_ms();
         s.feed_audio();
         let t1 = now_ms();
-        s.pull_video(&mut win);
+        if let Some(p) = &s.pics {
+            p.tell(s.media_ms);
+        }
         s.snd_ms += t1.saturating_sub(t0);
         let t2 = now_ms();
         let shown = s.show_due(&mut win);
@@ -1535,15 +1530,20 @@ pub extern "C" fn _start() -> ! {
             picture = true;
             Line::new(b":: STRIA: slow frames=").dec(s.shown as i64).put(b"/").dec((s.shown + s.passed()) as i64).put(b" late_max_ms=").dec(s.late_max as i64).put(b" ::").wire();
         }
-        // SR10636: a film refused or cut short in mid-play says so, once: over the picture, then beside its name
-        if let (None, Some(w)) = (s.part_at, s.counts().say) {
-            s.part_at = Some((now, w));
-            s.note = Some(s.note.take().map_or(String::from(w), |n| alloc::format!("{}  {}", n, w)));
+        // SR10636: a film not shown whole says so: once a reason over the picture, and beside its name while it lasts
+        let part = s.counts().say;
+        if s.part != part {
+            s.part = part;
             win.label.facts = s.facts();
-            (picture, dirty) = (true, true);
-            Line::new(b":: STRIA: note ").put(w.as_bytes()).put(b" ::").wire();
+            dirty = true;
+            if let Some(w) = part.filter(|w| !s.parts.contains(w)) {
+                s.parts.push(w);
+                s.part_at = Some(now);
+                picture = true;
+            }
+            Line::new(b":: STRIA: note ").put(part.unwrap_or("none").as_bytes()).put(b" ::").wire();
         }
-        if let Some((_, w)) = s.part_at.filter(|(t, _)| picture && now.saturating_sub(*t) < SLOW_SAY_MS) {
+        if let Some(w) = s.part.filter(|_| picture && s.part_at.is_some_and(|t| now.saturating_sub(t) < SLOW_SAY_MS)) {
             caption(&mut win, w);
         } else if picture && s.slow_at.is_some_and(|t| now.saturating_sub(t) < SLOW_SAY_MS) {
             caption(&mut win, SLOW_WORDS);
