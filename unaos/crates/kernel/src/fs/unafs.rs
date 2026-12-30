@@ -691,8 +691,10 @@ fn handle_kind_name(handle: block::BlockHandle) -> &'static str {
 
 /// UNAFSBIND: the handle the live cached mount is riding, or `None` if no mount is currently bound.
 /// A read-only peek (masked, like every `MOUNT` touch); it never triggers the lazy bind.
-pub fn mount_bound_handle() -> Option<block::BlockHandle> { #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) { return None; } } #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _tk = lockcensus::Take::peek(&MOUNT); // F39UNAFSLOCKONE (B1125): the peek censused (:639 untouched; LINE-NEUTRAL). TRASHLOCK (B523): RENDERWEDGE's bounded pre-wait (B520 :793's shape) — the render task never spins unbounded on MOUNT here; past MOUNT_BOUND_MS `[render] wait-timeout what=unafs-mount` and "none bound". ⚠ SAME-LINE fold: :639's `MOUNT.lock()` keeps its line and column
-    crate::arch::without_interrupts(|| MOUNT.lock().as_ref().map(|b| b.handle))
+pub fn mount_bound_handle() -> Option<block::BlockHandle> {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    let _tk = lockcensus::Take::peek(&MOUNT); // F39UNAFSLOCKONE (B1125): the peek censused
+    mount_look(|b| b.map(|b| b.handle)).flatten()
 }
 
 /// UNAFSBIND: the lazy bind — locate, mount and NAME the volume [`with_unafs`] will serve.
@@ -906,6 +908,9 @@ enum Attempt<R> {
     /// The transaction hit a transient `Busy` and left NOTHING durable behind; the cached mount has
     /// already been marked stale inside the hold, so a fresh attempt starts from the committed root.
     Restart,
+    /// Another task took the mount first: wait again. Nothing was touched.
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    Held,
 }
 
 /// Run `f` against the one coherent mount, mounting on demand.
@@ -922,8 +927,8 @@ enum Attempt<R> {
 /// UNAFSTXN: `f` is `FnMut` rather than `FnOnce` because a transaction that dies on a transient
 /// `Busy` is RESTARTED — see [`with_unafs`]'s restart loop and [`TXN_BUSY_ATTEMPTS`].
 fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #[cfg(all(target_arch = "x86_64", feature = "wc"))] tk: &lockcensus::Take) -> Attempt<R> {
-    attempt_span(arm, || { #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) { return Attempt::Settled(Err(MountError::Busy)); } } #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _rel = tk.release(); // RENDERWEDGE (B520): the RENDER task's acquire of the mount is bounded (MOUNT_BOUND_MS) — f28's wedge was this masked spin with no bound; past it `[render] wait-timeout what=unafs-mount` and a clean Busy (nothing was touched). Every other caller is unchanged. ⚠ SAME-LINE fold: line :794's `MOUNT.lock()` keeps its line and column (its `#[track_caller]` site)
-        let mut guard = MOUNT.lock(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { tk.took(); }                         let _own = crate::lockowner::own(crate::lockowner::UNAFS); #[cfg(all(target_arch = "x86_64", feature = "wc"))] if splitwrite::ticket_foreign() { return Attempt::Restart; } #[cfg(target_arch = "x86_64")] mount_poison_check(&mut *guard); // POISON2 (B846) MOUNTPOISON: a dead holder's mark discards the in-RAM instance before anything reads it (file tail; LINE-NEUTRAL, before this comment). UNAFSWRITE (B825): another task's commit is writing with MOUNT released — leave MOUNT untouched and restart (LINE-NEUTRAL, before this comment). STACKGUARD2 (B403): the holder, released if it overflows mid-transaction
+    attempt_span(arm, || { #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _rel = tk.release(); // SAVEBOUND (SR10860): the caller waited for the mount BEFORE this mask (`renderwedge::Turn`); in here it is tried once, so nobody spins masked on it, and the render task never
+        #[cfg(all(target_arch = "x86_64", feature = "wc"))] let mut guard = match MOUNT.try_lock() { Some(g) => g, None => return Attempt::Held }; #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] let mut guard = MOUNT.lock(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { tk.took(); } let _own = crate::lockowner::own(crate::lockowner::UNAFS); #[cfg(all(target_arch = "x86_64", feature = "wc"))] if splitwrite::ticket_foreign() { return Attempt::Restart; } #[cfg(target_arch = "x86_64")] mount_poison_check(&mut *guard); // POISON2 (B846) MOUNTPOISON: a dead holder's mark discards the in-RAM instance before anything reads it (file tail; LINE-NEUTRAL, before this comment). UNAFSWRITE (B825): another task's commit is writing with MOUNT released — leave MOUNT untouched and restart (LINE-NEUTRAL, before this comment). STACKGUARD2 (B403): the holder, released if it overflows mid-transaction
         // UNAFSTXN: open the attempt's contention window, INSIDE the hold. Clearing it before the
         // acquire would be an SMP bug: a core waiting on `MOUNT` would wipe the latch belonging to
         // the transaction currently running under it. Under the lock the flag is serialized with
@@ -1036,11 +1041,11 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
 /// attempt's own `without_interrupts` span: the F1–F4 rule that no masked span may wait on a driver
 /// lock is not weakened by this loop, it is what the loop is built out of.
 #[track_caller] pub fn with_unafs<R>(f: impl FnMut(&mut KernelUnaFS) -> R) -> Result<R, MountError> { with_unafs_arm(f, false) } #[track_caller] #[inline(always)] fn with_unafs_arm<R>(mut f: impl FnMut(&mut KernelUnaFS) -> R, read: bool) -> Result<R, MountError> { // UNAFSREADUNMASKED (B1035): with_unafs = the masked arm; with_unafs_read (file tail) = the same loop, read = true (LINE-NEUTRAL, code first)
-    let start = crate::arch::now_cycles(); let _np = crate::drivers::block::NoPark::hold(); // BLKBUSY (SR10274): an attempt runs masked under MOUNT, so no claim inside it parks (its 8 restarts stay as before). LINE-NEUTRAL
+    let start = crate::arch::now_cycles(); #[cfg(target_arch = "x86_64")] let _save = crate::drivers::diskcmd::saving(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let turn = crate::video::renderwedge::Turn::new(); let _np = crate::drivers::block::NoPark::hold(); // BLKBUSY (SR10274): an attempt runs masked under MOUNT, so no claim inside it parks (its 8 restarts stay as before). LINE-NEUTRAL
     let budget = crate::arch::hw_wait_budget();
     let mut restarts: u32 = 0;
-    for _ in 0..TXN_BUSY_ATTEMPTS {
-        #[cfg(all(target_arch = "x86_64", feature = "wc"))] if !splitwrite::ticket_wait() { break; } if let Err(e) = prebind() { note_txn_restarts(restarts, true); return Err(e); } match { let t_mask = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::open_at(t_mask);                                                                                                                                   let arm = attempt_arm(read); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let a = with_unafs_attempt(&mut f, arm, &tk);                 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] let a = with_unafs_attempt(&mut f, arm); note_attempt(arm, t_mask); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { drop(tk); }                                 a } { // HIDSTALL (B485): the attempt's IRQ-masked span, on the stall line as `masked_ms=`
+    loop {
+        #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let t0 = crate::arch::now_cycles(); let mine = splitwrite::ticket_wait(&turn); crate::drivers::diskcmd::drawing_waited(t0); if !mine { break; } } if let Err(e) = prebind() { note_txn_restarts(restarts, true); return Err(e); } match { #[cfg(all(target_arch = "x86_64", feature = "wc"))] let t_wait = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let t0 = crate::arch::now_cycles(); let free = turn.wait(&MOUNT, crate::video::renderwedge::W_UNAFS); crate::drivers::diskcmd::drawing_waited(t0); if !free { break; } } let t_mask = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::open_at(t_wait);                                                                                                                                   let arm = attempt_arm(read); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let a = with_unafs_attempt(&mut f, arm, &tk);                 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] let a = with_unafs_attempt(&mut f, arm); note_attempt(arm, t_mask); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { drop(tk); }                                 a } { // HIDSTALL (B485): the attempt's IRQ-masked span, on the stall line as `masked_ms=`
             Attempt::Settled(out) => {
                 if restarts > 0 {
                     note_txn_restarts(restarts, true);
@@ -1052,10 +1057,16 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
                 writeheal::tell();
                 return out;
             }
+            #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+            Attempt::Held => continue,
             Attempt::Restart => {}
         }
         restarts += 1;
-        if crate::arch::now_cycles().wrapping_sub(start) >= budget {
+        if restarts >= TXN_BUSY_ATTEMPTS || crate::arch::now_cycles().wrapping_sub(start) >= budget {
+            break;
+        }
+        #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+        if turn.over() {
             break;
         }
         if crate::arch::irqs_masked() {
@@ -4532,12 +4543,15 @@ pub mod splitwrite {
     }
 
     /// :900 fold — wait (bounded) until no other task holds the ticket; `false` = the bound passed.
-    pub(super) fn ticket_wait() -> bool {
+    pub(super) fn ticket_wait(turn: &crate::video::renderwedge::Turn) -> bool {
         if !ticket_foreign() {
             return true;
         }
         let t0 = now_us();
         while ticket_foreign() {
+            if turn.over() {
+                return false; // SAVEBOUND (SR10860): the render task's one bound
+            }
             if now_us().saturating_sub(t0) >= TICKET_BOUND_MS * 1000 {
                 return false;
             }
@@ -4653,6 +4667,7 @@ pub mod splitwrite {
         if !ticket_take(me) {
             return Err(MountError::Busy);
         }
+        #[cfg(target_arch = "x86_64")] let _save = crate::drivers::diskcmd::saving(); // SAVEBOUND (SR10860): all its commits are one save
         let _np = crate::drivers::block::NoPark::hold(); // BLKBUSY (SR10274): no park while this task owns the commit ticket (`write_phase` runs outside `with_unafs_arm`'s own hold); a refused write phase answers as before (`Flip::Whole`)
         let out = run(&mut f);
         TICKET.store(0, Ordering::Release);
@@ -6309,9 +6324,12 @@ pub fn bind_now() -> Result<(), MountError> {
     }
     let start = crate::arch::now_cycles();
     let budget = crate::arch::hw_wait_budget();
+    #[cfg(target_arch = "x86_64")] let _save = crate::drivers::diskcmd::saving(); // SAVEBOUND (SR10860)
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    let turn = crate::video::renderwedge::Turn::new();
     for _ in 0..TXN_BUSY_ATTEMPTS {
         #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-        if !splitwrite::ticket_wait() {
+        if !splitwrite::ticket_wait(&turn) {
             break;
         }
         prebind()?;
@@ -7394,14 +7412,29 @@ pub fn carries_volume(handle: block::BlockHandle) -> Option<bool> {
     Some(yes)
 }
 
+/// A look at the mount, or at its absence. `None`: this is the task that draws, and the mount stayed held for its bound. Nobody
+/// spins on it here with interrupts masked that came in without.
+fn mount_look<R>(f: impl Fn(Option<&BoundMount>) -> R) -> Option<R> {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    {
+        let turn = crate::video::renderwedge::Turn::new();
+        loop {
+            if !turn.wait(&MOUNT, crate::video::renderwedge::W_UNAFS) && crate::drivers::diskcmd::on_render() {
+                return None;
+            }
+            if let Some(r) = crate::arch::without_interrupts(|| MOUNT.try_lock().map(|g| f(g.as_ref()))) {
+                return Some(r);
+            }
+        }
+    }
+    #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+    Some(crate::arch::without_interrupts(|| f(MOUNT.lock().as_ref())))
+}
+
 /// The live mount's handle and the commit generation it holds in RAM (`fs::mountcache::root_here`), `Some(None)` when
 /// there is none; `None` when the mount is contended and could not be looked at.
 pub fn live_generation() -> Option<Option<(block::BlockHandle, u64)>> {
-    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-    if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) {
-        return None;
-    }
-    Some(crate::arch::without_interrupts(|| MOUNT.lock().as_ref().map(|b| (b.handle, b.fs.root_generation()))))
+    mount_look(|b| b.map(|b| (b.handle, b.fs.root_generation())))
 }
 
 /// The commit generation on the disk behind `handle`, read beside any mount; `None` when it carries no UnaFS volume.
@@ -7418,11 +7451,7 @@ pub fn disk_generation(handle: block::BlockHandle) -> Result<Option<u64>, MountE
 /// The live mount's handle and the USB disk it was opened on (`fs::mountcache`), `Some(None)` when there is none; `None`
 /// when the mount is contended and could not be looked at.
 pub fn live_disk() -> Option<Option<(block::BlockHandle, Option<crate::fs::mountcache::DiskId>)>> {
-    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-    if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) {
-        return None;
-    }
-    Some(crate::arch::without_interrupts(|| MOUNT.lock().as_ref().map(|b| (b.handle, b.fs.device().sector_device().disk))))
+    mount_look(|b| b.map(|b| (b.handle, b.fs.device().sector_device().disk)))
 }
 
 // =====================================================================================================================

@@ -591,11 +591,16 @@ fn with_ctrl<R>(lba: u64, bytes: usize, f: impl FnOnce(&mut Ctrl) -> Result<R, N
     let open = !crate::arch::irqs_masked();
     // if open { irqwait_yield(); }   (NVMEIRQWAIT Z49; retired by NVMEPREEMPTOFF Z52)
     let at_once = diskcmd::on_render(); // SDHOLD (SR10844): the task that draws never waits for a held disk
+    if diskcmd::save_over() {
+        return Err(if at_once { NvmeErr::Busy } else { NvmeErr::Io }); // SAVEBOUND (SR10860): nothing is sent
+    }
+    let t0 = crate::arch::now_cycles();
     crate::drivers::block::hold::with(
         T_HOLD_MS,
         at_once,
         || CTRL.try_take(),
         |spun| {
+            diskcmd::queued(t0);
             let n = BUSY_REFUSED.fetch_add(1, Ordering::Relaxed) + 1;
             if n <= 4 {
                 serial_println!("[nvme] busy refused lba={} waited_ms={} bound_ms={} n={}", lba, spun / cycles_ms(1).max(1), T_HOLD_MS, n);
@@ -612,6 +617,7 @@ fn with_ctrl<R>(lba: u64, bytes: usize, f: impl FnOnce(&mut Ctrl) -> Result<R, N
                 }
                 c.sleep_ok = open;
                 let h = health();
+                diskcmd::queued(t0);
                 let until = h.out(bytes);
                 c.until = until;
                 if core::mem::take(&mut lent.stale) {
@@ -621,7 +627,7 @@ fn with_ctrl<R>(lba: u64, bytes: usize, f: impl FnOnce(&mut Ctrl) -> Result<R, N
                 let r = if h.is_left() { settle(c) } else { Ok(()) };
                 c.until = until;
                 let r = r.and_then(|()| f(c));
-                h.back();
+                h.done(bytes);
                 r
             }
             None => Err(NvmeErr::Io),

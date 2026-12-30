@@ -15,6 +15,8 @@
 //! * DISKBOUND (SR10860): all of it, waits, reset and second try, ends inside [`CALL_MS`]; then the caller has its error.
 //!   What is not back by then is left as it is ([`Health::leave`]) and the next caller goes on with it before anything else,
 //!   the DMA buffer untouched until the controller is quiet.
+//! * SAVEBOUND (SR10860): what one save (or read) of a program costs in all, over every command it needs, is bounded too:
+//!   [`Saving`]. The task that draws has [`RENDER_CALL_MS`] for the whole of an ask, its wait for the root's lock included.
 //! * A reset has the time the HARDWARE needs (`ahci::T_READY_MS`, NVMe's `CAP.TO`), which may be longer than a call: it goes on
 //!   across calls ([`Health::resetting`]), each caller waits its share on the one that is under way, and none starts it again.
 //! * A flush is never sent again (FLUSHDOUBT, SR10861), nor is a command the device ANSWERED with an error. A reset may have
@@ -119,6 +121,88 @@ impl Until {
     }
 }
 
+/// SAVEBOUND (SR10860): the most a disk may keep ONE save waiting, over all its commands, resets and turns behind others: the time
+/// beyond [`fair_ms`], which a disk that is well never exceeds. Then the save's next command is refused unsent, and it fails.
+pub const SAVE_MS: u64 = 20_000;
+/// No command begins with less than this left: a disk that is only slow would be reset for it.
+const LAST_MS: u64 = TROUBLE_CALL_MS;
+
+/// What one command of `bytes` (0: a flush) may take before the wait for it counts: a spinning disk that is well needs less, also
+/// behind another program's commands. For the task that draws a seek and a turn.
+fn fair_ms(bytes: usize) -> u64 {
+    match bytes {
+        _ if on_render() => 20,
+        0 => 1_000,
+        n => 100 + data_ms(n),
+    }
+}
+
+struct Op {
+    tid: AtomicU64,
+    spent: AtomicU64,
+}
+static OPS: [Op; 64] = [const { Op { tid: AtomicU64::new(0), spent: AtomicU64::new(0) } }; 64];
+
+fn op() -> Option<&'static Op> {
+    let t = me();
+    OPS.iter().find(|o| o.tid.load(Relaxed) == t)
+}
+
+/// The current task's save, from here to the drop; one inside another is part of it. With 64 tasks at it already the bound is
+/// each command's alone.
+#[must_use = "the save ends when this is dropped"]
+pub struct Saving(Option<&'static Op>);
+
+pub fn saving() -> Saving {
+    if op().is_some() {
+        return Saving(None);
+    }
+    let o = OPS.iter().find(|o| o.tid.compare_exchange(0, me(), AcqRel, Relaxed).is_ok());
+    if let Some(o) = o {
+        o.spent.store(0, Relaxed);
+    }
+    Saving(o)
+}
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        if let Some(o) = self.0 {
+            o.tid.store(0, Release);
+        }
+    }
+}
+
+fn save_left() -> u64 {
+    op().map_or(u64::MAX, |o| (if on_render() { RENDER_CALL_MS } else { SAVE_MS }).saturating_sub(o.spent.load(Relaxed)))
+}
+
+/// Has the current save used up its time? Then the disk is not asked again for it.
+pub fn save_over() -> bool {
+    save_left() < if on_render() { 10 } else { LAST_MS }
+}
+
+fn waited(t0: u64, fair: u64) {
+    if let Some(o) = op() {
+        o.spent.fetch_add(ms_since(t0).saturating_sub(fair), Relaxed);
+    }
+}
+
+/// The current save waited since `t0` (TSC cycles) for its turn at the disk.
+pub fn queued(t0: u64) {
+    waited(t0, 100);
+}
+
+/// The task that draws waited since `t0` for the root's lock. (Any other save waits for the one before it, which has its own end.)
+pub fn drawing_waited(t0: u64) {
+    if on_render() {
+        waited(t0, 0);
+    }
+}
+
+fn ms_since(t0: u64) -> u64 {
+    crate::arch::now_cycles().wrapping_sub(t0) / cycles_ms(1).max(1)
+}
+
 /// What one disk has been like. All of it is changed only by the task that has the disk out.
 pub struct Health {
     strikes: AtomicU32,
@@ -180,11 +264,18 @@ impl Health {
         self.out_since.store(crate::arch::now_cycles().max(1), Relaxed);
         let m = self.missed_at.load(Relaxed);
         let trouble = m != 0 && crate::arch::now_cycles().wrapping_sub(m) < cycles_ms(TROUBLE_MS);
-        Until::after(match () {
+        let call = match () {
             _ if on_render() => RENDER_CALL_MS,
-            _ if trouble => TROUBLE_CALL_MS + data_ms(bytes),
-            _ => CALL_MS + data_ms(bytes),
-        })
+            _ if trouble => TROUBLE_CALL_MS,
+            _ => CALL_MS,
+        };
+        let data = if on_render() { 0 } else { data_ms(bytes) };
+        Until::after(call.min(save_left()) + data)
+    }
+    /// It comes back from the caller that had it out for `bytes`.
+    pub fn done(&self, bytes: usize) {
+        waited(self.out_since.load(Relaxed), fair_ms(bytes));
+        self.back();
     }
     pub fn back(&self) {
         self.out_since.store(0, Relaxed);
@@ -387,6 +478,9 @@ impl<T: Copy> Drop for Lent<'_, T> {
 
 /// The scheduler's word (`fs::task_dead`): task `tid` never runs again.
 pub fn task_dead(tid: u64) {
+    for o in OPS.iter() {
+        let _ = o.tid.compare_exchange(tid, 0, AcqRel, Relaxed);
+    }
     #[cfg(feature = "ahci")]
     crate::drivers::ahci::dongle::task_dead(tid);
     #[cfg(feature = "nvme")]

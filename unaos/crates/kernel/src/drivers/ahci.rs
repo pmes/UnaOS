@@ -1362,11 +1362,16 @@ pub mod dongle {
     /// touches the DMA buffer before (BUFFEROWNED, SR10862).
     pub(super) fn with_port<R>(port_ix: usize, lba: u64, bytes: usize, f: impl FnOnce(&AhciPort) -> Result<R, PortErr>) -> Result<R, PortErr> {
         let render = on_render();
+        if diskcmd::save_over() {
+            return Err(if render { PortErr::Busy } else { PortErr::Io }); // SAVEBOUND (SR10860): nothing is sent
+        }
+        let t0 = crate::arch::now_cycles();
         crate::drivers::block::hold::with(
             T_HOLD_MS,
             render,
             || PORTS[port_ix].try_take(),
             |spun| {
+                diskcmd::queued(t0);
                 if render {
                     RENDER_SPIN_US.store(cycles_to_us(spun), Relaxed);
                     let n = RENDER_REFUSED.fetch_add(1, Relaxed) + 1;
@@ -1388,13 +1393,14 @@ pub mod dongle {
                     return Err(PortErr::Io);
                 }
                 let h = health(p.port);
+                diskcmd::queued(t0);
                 p.until = h.out(bytes);
                 let th = crate::arch::now_cycles();
                 if core::mem::take(&mut lent.stale) {
                     h.holder_died(); // its command may still be on the port
                 }
                 let r = if h.is_left() { super::settle(&p) } else { Ok(()) }.and_then(|()| f(&p));
-                h.back();
+                h.done(bytes);
                 let held = cycles_to_us(crate::arch::now_cycles().wrapping_sub(th));
                 drop(lent);
                 LAST_HOLD_US.store(held, Relaxed);
