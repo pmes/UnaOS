@@ -217,7 +217,8 @@ struct Parked {
 }
 
 /// The address field while it has the keys. AETHERLOAD (SR10735): an address the page supplied is shown by [`elide::address`] here too, all
-/// of it selected, until the person edits it or places the caret ([`Omni::touched`]): from there it is the text as it is edited.
+/// of it selected, until the caret is placed ([`Omni::touched`]). Then its text is shown, but until the person edits it no part of it without
+/// its registrable domain ([`Omni::view`]); from the first edit on it is the person's text, around the caret, with a line under it.
 struct Omni {
     /// The page's address without its user-info ([`elide::bare`]), which is what is copied, or what the person made of it.
     buf: Buffer,
@@ -238,6 +239,27 @@ impl Omni {
     fn touched(&self) -> bool {
         let s = self.buf.selections()[0];
         s.start() != 0 || s.end() != self.buf.len() || s.head != 0 || self.edited()
+    }
+    /// The part of `text`, the page's address, that is shown in `room` px: the one with the caret, as far as the whole registrable domain
+    /// ([`elide::site`]) stays in view, which is returned; the caret may be outside. `None`: there is no room for the domain.
+    fn view(&self, fonts: &Fonts, text: &str, caret: Option<usize>, room: f32) -> Option<(usize, usize)> {
+        let (s0, s1) = elide::site(text);
+        let (from, to) = elide::window(text, 0, s1);
+        if from > s0 {
+            return None;
+        }
+        let m = |b: usize| fonts.ui().measure(&text[from..b], FontSel::default(), font());
+        let (first, last) = ((m(s1) - room + 2.0).max(0.0), m(s0));
+        if first > last {
+            return None;
+        }
+        let mut sc = self.scroll.get();
+        if let Some(c) = caret.filter(|c| (from..=to).contains(c)).map(m) {
+            sc = sc.max(c - room + 2.0).min(c);
+        }
+        self.from.set(from);
+        self.scroll.set(sc.clamp(first, last));
+        Some((s0, s1))
     }
 }
 
@@ -602,10 +624,10 @@ pub fn newtab_html(app: &App) -> String {
     let ch = &app.ch;
     let mut s = String::from(
         "<!doctype html><title>New Tab</title><style>body{margin:8px;font-size:12px}h1{font-size:16px;margin:2px 0 6px}\
-h2{font-size:13px;margin:10px 0 2px}ul{margin:0;padding-left:16px}li{margin:1px 0}p{margin:2px 0}</style>\
+h2{font-size:13px;margin:10px 0 2px}ul{margin:0;padding-left:16px}li{margin:1px 0;overflow-wrap:anywhere}p{margin:2px 0}</style>\
 <h1>Aether</h1><p>Type a path or a search in the address bar (Ctrl+L).</p>",
     );
-    let list = |s: &mut String, head: &str, items: &mut dyn Iterator<Item = (String, String)>| {
+    let list = |s: &mut String, head: &str, whose: bool, items: &mut dyn Iterator<Item = (String, String)>| {
         let mut any = false;
         for (url, title) in items {
             if !any {
@@ -614,22 +636,33 @@ h2{font-size:13px;margin:10px 0 2px}ul{margin:0;padding-left:16px}li{margin:1px 
                 s.push_str("</h2><ul>");
                 any = true;
             }
-            let label = if title.trim().is_empty() { elide::address_text(&url) } else { title };
+            let titled = !title.trim().is_empty();
+            // Nothing in a title turns what stands beside it.
+            let turns = |c: char| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+            let label = if titled { title.replace(turns, "") } else { elide::address_text(&url) };
             s.push_str("<li><a href=\"");
             s.push_str(&esc_attr(&url));
             s.push_str("\">");
             s.push_str(&esc_attr(&label));
-            s.push_str("</a></li>");
+            s.push_str("</a>");
+            // AETHERLOAD (SR10735): a title is the page's word, and may be an address; beside it stands whose page it is.
+            if titled && whose {
+                s.push_str(" (");
+                s.push_str(&esc_attr(&elide::site_text(&url)));
+                s.push(')');
+            }
+            s.push_str("</li>");
         }
         if any {
             s.push_str("</ul>");
         }
     };
-    list(&mut s, "Bookmarks", &mut ch.bookmarks.items().iter().map(|b| (b.url.clone(), b.title.clone())));
-    list(&mut s, "Recently visited", &mut ch.visits.iter().rev().take(12).cloned());
+    list(&mut s, "Bookmarks", true, &mut ch.bookmarks.items().iter().map(|b| (b.url.clone(), b.title.clone())));
+    list(&mut s, "Recently visited", true, &mut ch.visits.iter().rev().take(12).cloned());
     list(
         &mut s,
         "On this volume",
+        false,
         &mut [("file:///system/doc/welcome.html", "Welcome to Aether"), ("file:///system/doc/keys.html", "Aether keys")]
             .into_iter()
             .map(|(u, t)| (String::from(u), String::from(t))),
@@ -1124,7 +1157,9 @@ fn omni_enter(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
     if t.is_empty() {
         return;
     }
-    let (kind, target): (&[u8], String) = if t.starts_with('/') {
+    let (kind, target): (&[u8], String) = if !o.edited() {
+        (b"url", text.clone()) // the page's address leads there again, whatever it looks like
+    } else if t.starts_with('/') {
         (b"path", String::from(t))
     } else {
         match omnibox::resolve(t, &app.ch.search) {
@@ -1555,9 +1590,13 @@ pub fn input(app: &mut App, page: &mut Page, fonts: &mut Fonts, ev: u64) -> Opti
                     let (g, inset) = (geo(&app.ch), app.ch.field_x());
                     if let Some(o) = app.ch.omni.as_mut() {
                         let text = o.buf.text().to_string();
-                        let x = (app.ch.ptr.0 - g.omni.0 - inset) as f32 + o.scroll.get();
-                        let at = caret_at(fonts, &text, o.from.get(), x);
-                        o.buf.set_cursor(at);
+                        // In the page's address the click counts in the part that is shown from now on.
+                        let room = (g.omni.1 - FIELD_PAD - inset).max(8) as f32;
+                        if o.edited() || fonts.part(Part::Bar, || o.view(fonts, &text, None, room)).is_some() {
+                            let x = (app.ch.ptr.0 - g.omni.0 - inset) as f32 + o.scroll.get();
+                            let at = caret_at(fonts, &text, o.from.get(), x);
+                            o.buf.set_cursor(at);
+                        }
                     } else {
                         app.ch.focus_omni();
                     }
@@ -1828,6 +1867,18 @@ fn label_at(cv: &mut Canvas, fonts: &Fonts, s: &str, x: f32, top: i32, h: i32, i
 #[allow(clippy::too_many_arguments)]
 fn label(cv: &mut Canvas, fonts: &Fonts, s: &str, x: f32, top: i32, h: i32, ink: u32, x0: i32, x1: i32) -> f32 {
     label_at(cv, fonts, s, x, top, h, ink, x0, x1, font())
+}
+
+/// An address in the field: `site`, whose page it is, in the field's ink and the rest dim. Without one all of it is as `site` is.
+#[allow(clippy::too_many_arguments)]
+fn site_label(cv: &mut Canvas, fonts: &Fonts, s: &str, x: f32, top: i32, h: i32, sk: &Skin, site: Option<(usize, usize)>, x0: i32, x1: i32) {
+    let at = |b: usize| (x + fonts.ui().measure(&s[..b], FontSel::default(), font())) as i32;
+    let (a, b) = site.map_or((x0, x1), |(a, b)| (at(a).clamp(x0, x1.max(x0)), at(b).clamp(x0, x1.max(x0))));
+    for (ink, x0, x1) in [(sk.dim, x0, a), (sk.field_ink, a, b), (sk.dim, b, x1)] {
+        if x0 < x1 {
+            label(cv, fonts, s, x, top, h, ink, x0, x1);
+        }
+    }
 }
 
 /// An address in the body size, in `w` px.
@@ -2207,16 +2258,25 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
             field_wire(&s);
             let w = fonts.ui().measure(&s, FontSel::default(), font());
             cv.fill(tx0, ft + 4, (w as i32).clamp(0, (x1 - tx0).max(0)), fh - 8, sk.field_sel);
-            label(cv, fonts, &s, tx0 as f32, ft, fh, sk.field_ink, tx0, x1);
+            site_label(cv, fonts, &s, tx0 as f32, ft, fh, &sk, fonts.3.site(&ch.url, &s), tx0, x1);
+            cv.fill(tx0, ft + 5, 1, fh - 10, sk.accent);
+        }
+        Some(o) if !o.edited() && o.view(fonts, &o.buf.text().to_string(), Some(o.buf.selections()[0].head), (x1 - tx0).max(8) as f32).is_none() => {
+            field_wire(elide::NONE);
+            label(cv, fonts, elide::NONE, tx0 as f32, ft, fh, sk.field_ink, tx0, x1);
             cv.fill(tx0, ft + 5, 1, fh - 10, sk.accent);
         }
         Some(o) => {
             let text = o.buf.text().to_string();
             field_wire(&text);
             let sel = o.buf.selections()[0];
-            // FONTSIZE (SR10610): of a long address the part around the caret is shaped, and no more.
-            let (from, to) = elide::window(&text, o.from.get(), sel.head);
+            let own = o.edited();
+            // FONTSIZE (SR10610): of a long address the part around the caret is shaped, and no more. Of the page's, the part of
+            // [`Omni::view`], just set.
+            let (from, to) = if own { elide::window(&text, o.from.get(), sel.head) } else { elide::shown(&text, o.from.get()) };
             o.from.set(from);
+            let site = if own { None } else { Some(elide::site(&text)).filter(|s| s.1 > s.0).map(|s| (s.0 - from, s.1 - from)) };
+            let seen = (from..=to).contains(&sel.head);
             let text = &text[from..to];
             let (caret, s0, s1) = {
                 let mut t = fonts.ui();
@@ -2225,13 +2285,15 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
             };
             let vw = (x1 - tx0).max(8) as f32;
             let mut sc = o.scroll.get();
-            if caret - sc > vw - 2.0 {
-                sc = caret - vw + 2.0;
+            if own {
+                if caret - sc > vw - 2.0 {
+                    sc = caret - vw + 2.0;
+                }
+                if caret < sc {
+                    sc = caret;
+                }
+                o.scroll.set(sc.max(0.0));
             }
-            if caret < sc {
-                sc = caret;
-            }
-            o.scroll.set(sc.max(0.0));
             let ox = tx0 as f32 - sc;
             if !sel.is_empty() {
                 let (a, b) = ((ox + s0) as i32, (ox + s1) as i32);
@@ -2240,10 +2302,14 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
                     cv.fill(a, ft + 4, b - a, fh - 8, sk.field_sel);
                 }
             }
-            label(cv, fonts, text, ox, ft, fh, sk.field_ink, tx0, x1);
+            site_label(cv, fonts, text, ox, ft, fh, &sk, site, tx0, x1);
             let cx = (ox + caret) as i32;
-            if cx >= tx0 && cx <= x1 {
+            if seen && cx >= tx0 && cx <= x1 {
                 cv.fill(cx, ft + 5, 1, fh - 10, sk.accent);
+            }
+            if own {
+                // The sign that this is the person's text and no page's address: it takes no room, so it is there at every width.
+                cv.fill(tx0, ft + fh - 4, x1 - tx0, 2, sk.dim);
             }
         }
         None if ch.url.is_empty() => {
@@ -2252,7 +2318,7 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
         None => {
             let s = address(fonts, &ch.url, (x1 - tx0) as f32);
             field_wire(&s);
-            label(cv, fonts, &s, tx0 as f32, ft, fh, sk.field_ink, tx0, x1);
+            site_label(cv, fonts, &s, tx0 as f32, ft, fh, &sk, fonts.3.site(&ch.url, &s), tx0, x1);
         }
     }
     // Over all that the field shows ([`Chrome::mark`]).

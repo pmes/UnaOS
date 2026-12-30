@@ -131,3 +131,10 @@ Screens  sent on to http://mail.example-xxx...:pw@10.0.2.100/spoofed under a fie
 Tests    elf_text 10, elf_chrome 66 passed. With the focused field drawing the raw address the gate failed: "the field with the keys:
          https://mail.example-xxxx:secret@evil.example/there" (and the long-host test with it).
 Not run  the five sentences in QEMU but the lookup's; TLS in a worker; aarch64; metal; ./arroyo check or gates.
+
+Round 6 (review L26-L31), 2026-12-30, host only; the QEMU lane was not run
+Tests    elf_text 10, elf_chrome 72 passed (six new). With the field's view free to follow the caret, the_real_host_stays_in_view_under_the_caret
+         failed; with the lookup's clock started before the permit, a_wait_for_a_permit_is_no_answer failed; no other did. Enter's own road
+         for the untouched address switched off alone made no test fail: the encoded address is no search either.
+Checked  both arches type-checked.
+Not run  the lane; the look of the dim address and the line on a screen; aarch64; metal; ./arroyo check or gates.

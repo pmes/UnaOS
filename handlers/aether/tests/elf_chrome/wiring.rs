@@ -293,7 +293,11 @@ fn a_click_lands_in_the_whole_address() {
     let url: String = "https://a.example/".chars().chain((0..5000u32).map(|k| char::from(b'a' + (k * 7 % 26) as u8))).collect();
     let mut w = Window::at(&url, "");
     w.app.ch.focus_omni();
-    w.app.ch.omni.as_mut().unwrap().buf.set_cursor(2500);
+    // An edit: until there is one the view stays at the address's own host.
+    let url = alloc::format!("{}q{}", &url[..2499], &url[2499..]);
+    let b = &mut w.app.ch.omni.as_mut().unwrap().buf;
+    b.set_cursor(2499);
+    b.insert("q");
     w.paint();
     let (from, scroll) = {
         let o = w.app.ch.omni.as_ref().unwrap();
@@ -302,7 +306,7 @@ fn a_click_lands_in_the_whole_address() {
     assert!(from > 1500 && from < 2500, "{from}");
     let g = geo(&w.app.ch);
     for dx in [30, 90, 5] {
-        let (x, y) = (g.omni.0 + FIELD_PAD + dx, w.app.ch.bar_y() + ctl() / 2);
+        let (x, y) = (g.omni.0 + w.app.ch.field_x() + dx, w.app.ch.bar_y() + ctl() / 2);
         for ev in [input_ev_pack(INPUT_EV_MOUSE_ABS, una_abi::input_ev_xy_payload(x, y)), input_ev_pack(INPUT_EV_BUTTON, 1), input_ev_pack(INPUT_EV_BUTTON, 0)] {
             input(&mut w.app, &mut w.page, &mut w.fonts, ev);
         }
@@ -1608,7 +1612,7 @@ fn each_want_has_its_sentence() {
     let t = text(&[&NO_ROOTS]);
     assert!(t.contains("certificate authorities") && !t.contains("lookup") && !t.contains("Not found"), "{t}");
     let t = text(&[&NO_SOCKET, &NO_ADAPTER]);
-    assert!(t.contains("no network adapter") && !t.contains("taken"), "{t}");
+    assert!(t.contains("cable is not connected") && t.contains("no network adapter") && !t.contains("taken"), "{t}");
     let t = text(&[&NO_SOCKET]);
     assert!(t.contains("taken") && !t.contains("adapter"), "{t}");
 }
@@ -1650,4 +1654,203 @@ fn a_lookup_without_a_socket_costs_no_picture() {
     w.settle();
     no_name(false);
     assert_eq!(w.pictures().1, 6);
+}
+
+// ---- round 6 --------------------------------------------------------------------------------------------------------
+
+/// The room for the field's text.
+fn text_room(w: &Window) -> i32 {
+    geo(&w.app.ch).omni.1 - FIELD_PAD - w.app.ch.field_x()
+}
+
+/// L26: the page's address with the caret in it, wherever the keys or a click put the caret: its registrable domain is in view whole, or
+/// nothing of it is.
+#[test]
+fn the_real_host_stays_in_view_under_the_caret() {
+    let a = alloc::format!("https://mail.example.{}evil.example/there", "with.many.labels.".repeat(6));
+    let b = alloc::format!("https://evil.example:8080/{}/https://mail.example/inbox", "x".repeat(200));
+    let far = alloc::format!("https://evil.example/{}", "https://mail.example/".repeat(300));
+    let own = alloc::format!("https://www.{}.com/https://mail.example/", "a-bank-".repeat(8));
+    let (mut cut, mut shown) = (0, 0);
+    for (url, site) in [(&a, "evil.example"), (&b, "evil.example:8080"), (&far, "evil.example"), (&own, &own[12..own.len() - 22])] {
+        assert_eq!(url[elide::site(url).0..elide::site(url).1], *site);
+        for scheme in ["https", "http"] {
+            for pw in [120, 160, 240, 400, MAX_W] {
+                let url = url.replacen("https", scheme, 1);
+                let mut w = Window::at(&url, "");
+                w.app.ch.pw = pw;
+                refit(&mut w.app);
+                w.key(0x0c);
+                w.paint();
+                let mut check = |w: &mut Window, how: &str| {
+                    let all = drawn(w);
+                    let what = alloc::format!("{scheme} {pw} {how}: {url:.60}");
+                    let o = w.app.ch.omni.as_ref().unwrap();
+                    assert!(!o.edited() && !w.app.ch.edits(), "{what}");
+                    if !o.touched() {
+                        return;
+                    }
+                    let (s0, s1) = elide::site(&url);
+                    let from = o.from.get();
+                    if !all.iter().any(|t| t.contains(site)) {
+                        assert!(w.width(site) + 2.0 > text_room(w) as f32, "{what}");
+                        assert!(all.iter().all(|t| !t.contains("mail.ex")), "{what}: {all:?}");
+                        cut += 1;
+                        return;
+                    }
+                    assert!(from <= s0, "{what}");
+                    let (x0, x1) = (w.width(&url[from..s0]) - o.scroll.get(), w.width(&url[from..s1]) - o.scroll.get());
+                    assert!(x0 >= 0.0 && x1 <= text_room(w) as f32, "{what}: {x0}..{x1}");
+                    shown += 1;
+                };
+                for k in [KEY_RIGHT, KEY_LEFT, KEY_UP, KEY_RIGHT, KEY_RIGHT, KEY_DOWN, KEY_LEFT, 0x05] {
+                    w.key(k);
+                    check(&mut w, "a key");
+                }
+                for act in [15, 11, 16, 10, 12] {
+                    omni_action(&mut w.app, act);
+                    check(&mut w, "an action");
+                }
+                for dx in [1, 20, 70, 5].into_iter().filter(|&dx| dx < text_room(&w)).collect::<Vec<_>>() {
+                    w.key(0x0c);
+                    w.paint();
+                    let (x, y) = (geo(&w.app.ch).omni.0 + w.app.ch.field_x() + dx, w.app.ch.bar_y() + ctl() / 2);
+                    w.point(x, y);
+                    w.click();
+                    let o = w.app.ch.omni.as_ref().unwrap();
+                    // The caret is where the click was, in what is shown from then on.
+                    if o.touched() {
+                        let at = o.buf.selections()[0].head;
+                        let cx = w.width(&url[o.from.get()..at]) - o.scroll.get();
+                        assert!((cx - dx as f32).abs() <= 8.0, "{pw} {dx}: {cx}");
+                    }
+                    check(&mut w, "a click");
+                }
+                // From an edit on it is the person's text, around the caret.
+                w.key(0x05);
+                w.key(b'z');
+                w.paint();
+                let o = w.app.ch.omni.as_ref().unwrap();
+                let t = o.buf.text().to_string();
+                assert!(o.edited() && w.width(&t[o.from.get()..]) - o.scroll.get() <= text_room(&w) as f32);
+            }
+        }
+    }
+    assert!(cut > 0 && shown > 0, "{cut} {shown}");
+}
+
+/// L26: whose page it is stands in the field's ink and the rest dim, with the keys and without; what the person typed is all in ink.
+#[test]
+fn whose_page_it_is_stands_out() {
+    let url = "https://w.ab.co/t";
+    let mut w = Window::at(url, "");
+    // The strongest ink in each of the three parts, measured from the field's ground; the caret at the start is left out.
+    let far = |c: u32| [0, 8, 16].iter().map(|s| ((c >> s & 255) as i32 - (skin().field_bg >> s & 255) as i32).abs()).sum::<i32>();
+    let (dim, ink) = (far(skin().dim), far(skin().field_ink));
+    assert!(ink > dim + 60, "{dim} {ink}");
+    let inks = |w: &mut Window, s: &str| {
+        let px = w.paint();
+        let (g, by) = (geo(&w.app.ch), w.app.ch.bar_y());
+        let x = |b: usize| g.omni.0 + w.app.ch.field_x() + w.width(&s[..b]) as i32;
+        let most = |a: i32, b: i32| (by + 5..by + ctl() - 5).flat_map(|y| (a..b).map(move |x| (x, y))).map(|(x, y)| far(px[(y * MAX_W + x) as usize])).max().unwrap();
+        let (a, b) = elide::site(s);
+        [most(x(0) + 2, x(a)), most(x(a), x(b)), most(x(b), x(s.len()))].map(|c| c > dim + 30)
+    };
+    assert!(drawn(&mut w).iter().any(|t| t == url), "all of it has room");
+    for k in [None, Some(0x0c), Some(KEY_RIGHT)] {
+        k.inspect(|&k| w.key(k));
+        assert_eq!(inks(&mut w, url), [false, true, false], "{k:?}");
+    }
+    w.key(b'z');
+    assert_eq!(inks(&mut w, url), [true; 3]);
+}
+
+/// L27: a file's address is one line in the field, as an address is written, leads to the same file, and Enter on it searches for nothing.
+#[test]
+fn a_file_s_address_is_written_as_one() {
+    let _net = network(Vec::new());
+    for path in ["/x\necho hi\n", "/my notes.html", "/a\u{202e}b", "/100% #1?.html", "/a\\b|c", "/caf\u{e9}/../x", "/https://mail.example/"] {
+        let mut w = Window::at(path, "");
+        w.key(0x0c);
+        let t = w.app.ch.omni.as_ref().unwrap().buf.text().to_string();
+        assert!(!t.contains(|c: char| c.is_control() || c == ' ' || c == '\u{202e}') && t.starts_with("file:///"), "{t:?}");
+        assert!(!crate::ui::clip_text(&t).contains(&b'\n'));
+        let plain = if path.contains("..") { "/x" } else { path };
+        assert_eq!(crate::resolve("/elsewhere", &t).unwrap(), (String::from(plain), None), "{t}");
+        w.key(KEY_RIGHT);
+        assert!(!drawn(&mut w).concat().contains('\u{202e}'));
+        w.key(b'\n');
+        w.settle();
+        assert!(w.app.ch.omni.is_none() && asked().is_empty());
+        assert!(!crate::net::is_net(&w.page.path) && !w.page.path.contains("search"), "{}", w.page.path);
+    }
+}
+
+/// L30: the person's text has a line under it at every width, also where the pencil has no room, and the page's address never has it.
+#[test]
+fn an_edit_has_its_line_at_every_width() {
+    let mut bare = 0;
+    for url in ["http://a.example/", "https://a.example/"] {
+        for pw in (64..=MAX_W).step_by(4) {
+            let mut w = Window::at(url, "");
+            w.app.ch.pw = pw;
+            refit(&mut w.app);
+            let mut line = |w: &mut Window| {
+                let px = w.paint();
+                let (x0, y) = (geo(&w.app.ch).omni.0 + w.app.ch.field_x(), w.app.ch.bar_y() + ctl() - 4);
+                (x0..x0 + text_room(w)).filter(|x| px[(y * MAX_W + x) as usize] == 0xff00_0000 | skin().dim).count() as i32 == text_room(w)
+            };
+            assert!(!line(&mut w), "{pw}");
+            w.key(0x0c);
+            assert!(!line(&mut w), "{pw}");
+            w.key(KEY_RIGHT);
+            assert!(!line(&mut w), "{pw}");
+            w.key(b'b');
+            assert!(line(&mut w) && text_room(&w) > 0, "{pw}");
+            bare += !w.app.ch.edits() as i32;
+        }
+    }
+    assert!(bare > 0, "the pencil had room everywhere");
+}
+
+/// L31: beside a title in the new tab's lists stands whose page it is, whatever the title says.
+#[test]
+fn a_title_does_not_stand_for_an_address() {
+    let mut w = Window::at("https://start.example/", "");
+    let long = alloc::format!("https://u:p@mail.example.{}evil.example:81/x", "with.many.labels.".repeat(20));
+    let title = "\u{202e}https://mail.example/inbox";
+    w.app.ch.visits = vec![(String::from("https://evil.example/"), String::from(title)), (String::from("/x"), String::new())];
+    w.app.ch.visits.push((String::from("file:///a b"), String::from(title)));
+    w.app.ch.bookmarks.toggle(&long, title);
+    let html = newtab_html(&w.app);
+    for beside in ["evil.example", "\u{2026}.evil.example:81", "file:///a b"] {
+        assert!(html.contains(&alloc::format!(">https://mail.example/inbox</a> ({beside})</li>")), "{beside}: {html}");
+    }
+    assert!(!html.contains('\u{202e}') && !html.contains("welcome.html)"));
+}
+
+/// L29: a lookup that waited for a permit first is made again all the same.
+#[test]
+fn a_wait_for_a_permit_is_no_answer() {
+    use crate::sockets::{permit, FRONT};
+    let page = "https://a.example/";
+    let mut answers = vec![page_at(page, &gallery("p.example", 6))];
+    answers.extend((0..6).map(|k| picture(&alloc::format!("https://p.example/{k}.png"))));
+    let _net = network(answers);
+    let no_name = |on| crate::net::stand::NO_NAME.store(on, std::sync::atomic::Ordering::Relaxed);
+    let mut w = Window::at("https://start.example/", "");
+    w.go(page);
+    w.arrive();
+    let both = [(); 2].map(|_| permit(|| FRONT, || true).unwrap_or_else(|e| panic!("{e}")));
+    no_name(true);
+    let wait = |w: &mut Window, ms| {
+        let t0 = Instant::now();
+        w.until(|_| t0.elapsed() > Duration::from_millis(ms));
+    };
+    wait(&mut w, 150);
+    drop(both);
+    wait(&mut w, 40);
+    no_name(false);
+    w.settle();
+    assert_eq!(w.pictures(), (6, 0));
 }

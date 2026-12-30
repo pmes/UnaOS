@@ -239,7 +239,7 @@ const LOOKUPS: u32 = 4;
 const LOOKUP_MS: u64 = if cfg!(test) { 20 } else { 250 };
 const AT_ONCE_MS: u64 = 50;
 
-/// Whether the machine has no network adapter that works: its lookup says so before it looks for a socket or sends anything.
+/// Whether the machine has no network: no adapter that works, and on aarch64 also no cable or no address (net_phy.rs `lookup`). Its lookup says so before it looks for a socket or sends anything.
 fn no_adapter() -> bool {
     #[cfg(test)]
     return stand::NO_ADAPTER.load(Ordering::Relaxed);
@@ -257,7 +257,7 @@ pub fn why(code: i64) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match code {
         EMFILE => ("No connection is free", "every network connection this computer has is taken. Closing Aether, or another program that uses the network, frees some.", "no connection is free: "),
         BUSY => ("No connection is free", "Aether's own connections are all in use by other pages. Close one of them, or wait until it is loaded, and try again.", "no connection is free: "),
-        una_abi::ENODEV => ("No network", "this computer has no network adapter that works.", "no network: "),
+        una_abi::ENODEV => ("No network", "this computer is not connected to a network: the network cable is not connected, or there is no network adapter that works, or the network gave no address.", "no network: "),
         NO_STORE => ("Cannot check who this is", "the list of certificate authorities this computer trusts is missing or could not be read, and without it no https page is opened.", "no certificates: "),
         una_abi::ENOENT => ("Not found", "the lookup of its name failed. There is no such name, or the network gave no answer, or no connection was free to ask.", "not found: "),
         _ => return None,
@@ -471,10 +471,10 @@ impl Contact {
     fn lookup(&self, mut f: impl FnMut() -> Result<[u8; 4], i64>) -> Result<[u8; 4], i64> {
         let mut wait = LOOKUP_MS;
         for left in (0..=LOOKUPS).rev() {
-            let t0 = clock();
-            let r = {
+            let (r, t0) = {
                 let _one = self.permit()?;
-                self.patient(&mut f)
+                let t0 = clock(); // the wait for the permit is no answer of the network's
+                (self.patient(&mut f), t0)
             };
             if r != Err(una_abi::ENOENT) || self.sub.is_none() || left == 0 || clock() - t0 >= AT_ONCE_MS {
                 return r;
