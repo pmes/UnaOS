@@ -35,3 +35,14 @@ GORED tracks.rs: 'if rep.bytes > crate::net::MAX_BODY as u64' -> 'if rep.bytes >
     test a_text_track_past_its_room_is_an_error ... FAILED
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.55s
     reverted, bytes equal: True
+
+GORED tiff.rs: 'self.tables.map_or(0, |t| t.1 as u64)' -> '0'
+    test a_tables_bytes_are_counted_for_every_tile ... FAILED
+    RED a_tables_bytes_are_counted_for_every_tile: HANG, stopped after 20 s: SIZES file=17302063 B
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 20.08s
+    reverted, bytes equal: True
+GORED tiff.rs: 'match self.predictor {' -> 'match one(&self.r, &self.e, 317).unwrap_or(1) {'
+    test a_directory_is_not_gone_over_for_every_tile ... FAILED
+    RED a_directory_is_not_gone_over_for_every_tile: HANG, stopped after 20 s: SIZES file=8720146 B
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 20.04s
+    reverted, bytes equal: True
