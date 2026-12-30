@@ -13,7 +13,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Rel
 use super::{fd, proc, proc::ProcInfo, vm, PAGE};
 
 const TITLE: &str = "Memory is almost full";
-const BUTTON: &str = "Stop it";
+const BUTTON: &str = "Stop";
 
 fn using(name: &str, held: u64, all: u64) -> String {
     alloc::format!("{} is using {} MB of {} MB.", name, Num(held >> 20), Num(all >> 20))
