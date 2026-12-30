@@ -1,4 +1,4 @@
-# FONTCORE KAT generator: reads the container's fonts with fontTools (4.66.1, the independent oracle) and
+# FONTCORE KAT generator: reads the container's fonts with fontTools (4.69.1, the independent oracle) and
 # writes tests/data/kat_data.rs. Usage: python3 oracle/gen_kat.py > tests/data/kat_data.rs
 import hashlib
 from fontTools.ttLib import TTFont

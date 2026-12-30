@@ -1,4 +1,4 @@
-# AETHERFONT (SR61) `name` table KATs: every record fontTools 4.66.1 decodes (toUnicode) for name IDs 1, 2, 4, 6,
+# AETHERFONT (SR61) `name` table KATs: every record fontTools 4.69.1 decodes (toUnicode) for name IDs 1, 2, 4, 6,
 # 16, 17 of the container's outline fonts, per face of a collection. Writes tests/data/name_kat.tsv:
 #   path \t face \t sha256 \t platformID \t platEncID \t langID \t nameID \t value (\\t \\n escaped)
 # Usage: python3 oracle/gen_name_kat.py > tests/data/name_kat.tsv

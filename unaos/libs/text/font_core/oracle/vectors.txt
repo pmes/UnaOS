@@ -3,7 +3,7 @@
 https://www.unicode.org/Public/18.0.0/ucd/LineBreak.txt  ae8cf1970c73f3f1a12d77852df96c4b2b1723ca8b388e36bb5739250c6849de  oracle/gen_ucd.py -> src/ucd/linebreak.rs
 https://www.unicode.org/Public/18.0.0/ucd/auxiliary/LineBreakTest.txt  fd9ff9eca411080085b41471bba79ae19d9db2e16924f9770b8509f1affd3f95  tests/linebreak.rs (full, fetched) + oracle/filter_lbtest.py -> tests/data/lbtest_subset.txt
 # Fonts: the container's /usr/share/fonts (DejaVu 2.37, Liberation 2.x, TLWG Loma) — identified by sha256 in tests/data/kat_data.rs.
-# Table oracle: fontTools 4.66.1 (pip), oracle/gen_kat.py -> tests/data/kat_data.rs.
+# Table oracle: fontTools 4.69.1 (pip), oracle/gen_kat.py -> tests/data/kat_data.rs.
 # Pixel/width/line oracle: headless Chromium 1194 (/opt/pw-browsers), oracle/chromium_oracle.js, oracle/chromium_lines.js,
 #   frozen slices via oracle/capture_kats.py -> tests/data/chrome_kats.rs and tests/data/chrome_lines.tsv.
 # FONTBIDI (SR56) UCD 18.0.0 inputs — oracle/gen_ucd.py -> src/ucd/*.rs (data only); conformance files fetched at test time (tests/common vector_file, SKIP offline).
@@ -33,8 +33,8 @@ https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoS
 https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansThai/unhinted/ttf/NotoSansThai-Regular.ttf  d4303fe9c63ebb72759ca8b6d2040c8ae81689f7d08d7b91c656154382b49313  tests/complex_shape.rs, tests/fontbidi_oracle.rs
 https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoNastaliqUrdu/unhinted/ttf/NotoNastaliqUrdu-Regular.ttf  6decda3b03f6366dbd75e3a22544d248ca686b582f897fae8a7dc027302812e3  tests/complex_shape.rs, tests/fontbidi_oracle.rs
 https://raw.githubusercontent.com/harfbuzz/harfbuzz/main/src/ms-use/IndicShapingInvalidCluster.txt  02024d4289864665721e14ec99eb320ce187f289514b793449b4f6a8ddaf5944  Microsoft's Indic_Shaping_Invalid_Cluster data -> oracle/gen_ucd.py -> src/ucd/vowel_constraints.rs
-# Glyph-level shaping oracle: HarfBuzz 14.5.0 via uharfbuzz 0.56.2 (pip, test-time only) -> oracle/gen_shape_kat.py -> tests/data/hb_shape_kat.tsv
-# Synthetic font tests/data/fontbidi_synth.ttf (20 KB, DejaVu Sans subset + feaLib features): oracle/make_synthetic_font.py (fontTools 4.66.1)
+# Glyph-level shaping oracle: HarfBuzz 15.0.0 via uharfbuzz 0.57.0 (pip, test-time only) -> oracle/gen_shape_kat.py -> tests/data/hb_shape_kat.tsv
+# Synthetic font tests/data/fontbidi_synth.ttf (20 KB, DejaVu Sans subset + feaLib features): oracle/make_synthetic_font.py (fontTools 4.69.1)
 # Paragraph oracle: Chromium 1194 -> oracle/run_fontbidi.sh -> tests/data/fontbidi_chrome.tsv (measureText + grapheme visual order)
 # FONTHINT (SR62): FreeType 2.13.2 source (the freetype2/ tree inside the freetype-sys 0.24.0 crate) — read as the
 #   reference for the light auto-hinter; oracle/gen_autofit.py reads its src/autofit/{afblue.dat,afscript.h,afranges.c,

@@ -778,10 +778,10 @@ how = "release; its decodes are in the tree"
 
 [[outside]]
 name = "HarfBuzz, by uharfbuzz (font_core answers)"
-pinned = "0.56.2"
+pinned = "0.57.0"
 latest = "0.57.0"
 file = "unaos/libs/text/font_core/oracle/vectors.txt"
-at = "uharfbuzz 0.56.2"
+at = "uharfbuzz 0.57.0"
 read = "https://pypi.org/pypi/uharfbuzz/json"
 probe = "page"
 match = '"version": ?"(\d+\.\d+\.\d+)"'
@@ -789,10 +789,10 @@ how = "release; its answers are in the tree"
 
 [[outside]]
 name = "fontTools (font_core answers)"
-pinned = "4.66.1"
+pinned = "4.69.1"
 latest = "4.69.1"
 file = "unaos/libs/text/font_core/oracle/vectors.txt"
-at = "fontTools 4.66.1"
+at = "fontTools 4.69.1"
 read = "https://pypi.org/pypi/fonttools/json"
 probe = "page"
 match = '"version": ?"(\d+\.\d+\.\d+)"'

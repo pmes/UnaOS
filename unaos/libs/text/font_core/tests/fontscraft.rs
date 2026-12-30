@@ -417,7 +417,7 @@ fn ramp_png() {
 
 // ------------------------------------------------------------------------------------------------ FONTS2 (B650)
 
-/// FONTS2 (rmbp-ledger B650): `MVAR` moves the metrics of an instance — the numbers are fontTools 4.66.1's
+/// FONTS2 (rmbp-ledger B650): `MVAR` moves the metrics of an instance — the numbers are fontTools 4.69.1's
 /// instancer on the pinned files (docs/dev/evidence/fonts2/RESUME.md): Inter's underline (`undo`, `unds`) at `wght`
 /// 400 / 700 / 900, Noto Sans' x-height (`xhgt`) 536 → 546. No vendored face carries `hasc`/`hdsc`/`hlgp`, so the
 /// line box is the same at every weight, and the engine's line metrics are those of the REGULAR instance.

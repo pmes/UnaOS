@@ -5,7 +5,7 @@
 //!
 //! StandardEncoding is font_core's (`font_core::type1::standard_encoding_name`, one table for both crates). The
 //! tables below are GENERATED, not typed: the PDF3 generator (`gen_tables.py`, sha256
-//! 6c1608d2c462311e9829c67ebe7c83ec6f908d4e7854e047b66fd87b0a65b722, kept in the arc's scratch) reads fontTools 4.53.1's
+//! 6c1608d2c462311e9829c67ebe7c83ec6f908d4e7854e047b66fd87b0a65b722, kept in the arc's scratch) reads fontTools 4.69.1's
 //! AGLFN 1.7 / legacy AGL and MacRoman, and CPython's cp1252 codec; WinAnsi follows Annex D (codes 160 = space,
 //! 173 = hyphen, the unused codes above 32 = bullet), MacRoman Annex D (202 = space, 240 undefined).
 
