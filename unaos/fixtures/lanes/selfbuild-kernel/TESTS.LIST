@@ -1,0 +1,7 @@
+# `UNAOS_SELFBUILD_KERNEL=<commit> UNAOS_SELFBUILD_LIST=selfbuild-kernel ./arroyo test-selfbuild 25000` (LEDGER SR10884): UnaOS builds its own parts.
+listbusy @60
+writeyield @120
+selfbuild8 @3600
+selfbuild9 @3600
+selfbuild10 @7200
+selfbuild11 @14400

@@ -10686,20 +10686,23 @@ test_selfhost() {
 # can carry, and `/lib` is a directory of the UnaFS root. `esp_x86` lays the card (UNAOS_UNAFS=1), the lane's own list
 # (fixtures/lanes/selfbuild/TESTS.LIST) rides the ESP through UNAOS_BOOTLIST_STAGE, and the kernel's own list runner (BOOTLIST
 # B817) runs it at `[desktop] built`: no typist, no `tests-at-boot` battery beside it. The guest has NO NIC (`-nic none`).
-# Knobs: UNAOS_SELFBUILD_MEM (guest RAM, default 6G), UNAOS_SELFBUILD_NOBUILD=1 (boot the card already laid), UNAOS_SELFBUILD_BUILDONLY=1 (lay it, no boot).
-# VERDICT: the seven wire lines, read with awk. Fewer than seven = TRUNCATED, never a pass; a rung that prints SKIP or FAIL, or an
-# `oom` probe (the kernel's own rung-6 verdict calls that PASS), is NOT-ALL-OK. rc 0 only when all seven PASS with no `oom`/`skip`.
+# Knobs: UNAOS_SELFBUILD_MEM (guest RAM, default 6G), UNAOS_SELFBUILD_NOBUILD=1 (boot the card already laid), UNAOS_SELFBUILD_BUILDONLY=1 (lay it, no boot),
+# UNAOS_SELFBUILD_LIST=<folder of fixtures/lanes> (default selfbuild; selfbuild-kernel = rungs 8 to 11, SR10884). The rungs wanted are those the list names.
+# VERDICT: the wire line of each rung listed, read with awk. Fewer = TRUNCATED, never a pass; a rung that prints SKIP or FAIL, or an
+# `oom` probe (the kernel's own rung-6 verdict calls that PASS), is NOT-ALL-OK. rc 0 only when all PASS with no `oom`/`skip`.
 test_selfbuild() {
-    local secs="${1:-3600}" p code="" vars="" t0 t=0 qpid n
+    local secs="${1:-3600}" p code="" vars="" t0 t=0 qpid n list want
+    list="${WORKSPACE_DIR}/fixtures/lanes/${UNAOS_SELFBUILD_LIST:-selfbuild}"
+    want="$(awk '/^selfbuild[0-9]*( |$)/ { s[$1] = 1 } END { c = 0; for (k in s) c++; print c }' "$list/TESTS.LIST")" || return 1
     if [ -z "${UNAOS_SELFBUILDLANE:-}" ]; then   # re-exec: `_feats` is composed at script load (test_selfhost's note)
         exec env -u UNAOS_TESTS_AT_BOOT UNAOS_SELFBUILDLANE=1 UNAOS_WITNESS=1 UNAOS_LOGIN=1 UNAOS_LINUXABI=1 UNAOS_UNAFS=1 UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_AHCIROOT=1 \
-             UNAOS_NOSRC=1 UNAOS_BOOTLIST_STAGE="${WORKSPACE_DIR}/fixtures/lanes/selfbuild" "$0" test-selfbuild "$secs"
+             UNAOS_NOSRC=1 UNAOS_BOOTLIST_STAGE="$list" "$0" test-selfbuild "$secs"
     fi
     local tgt="${WORKSPACE_DIR}/target" mem="${UNAOS_SELFBUILD_MEM:-6G}"
     local card="${tgt}/unaos-x86-card.img" log="${tgt}/serial-selfbuild.log" vcopy="${tgt}/OVMF_VARS-selfbuild.fd"
     if [ -z "${UNAOS_SELFBUILD_NOBUILD:-}" ]; then
         # esp_x86 lays the flight's TESTS.LIST last, over the carried one: this lane's list is the one its card must hold.
-        bootlist_stage() { cp "${WORKSPACE_DIR}/fixtures/lanes/selfbuild/TESTS.LIST" "$1/TESTS.LIST" && echo "   SELFBUILDLANE: TESTS.LIST = fixtures/lanes/selfbuild (${1#${WORKSPACE_DIR}/})"; }
+        bootlist_stage() { cp "$list/TESTS.LIST" "$1/TESTS.LIST" && echo "   SELFBUILDLANE: TESTS.LIST = ${list#${WORKSPACE_DIR}/} (${1#${WORKSPACE_DIR}/})"; }
         esp_x86   # never `esp_x86 || …`: that turns `set -e` off inside it, and a kernel that did not compile leaves a card with the old one
     fi
     [ -z "${UNAOS_SELFBUILD_BUILDONLY:-}" ] || return 0
@@ -10727,17 +10730,17 @@ test_selfbuild() {
     kill "$qpid" 2>/dev/null || true; wait "$qpid" 2>/dev/null || true
     [ -n "${typist:-}" ] && { kill "$typist" 2>/dev/null || true; wait "$typist" 2>/dev/null || true; }
     [ -s "$log" ] || { echo -e "${COLOR_RED}✖ test-selfbuild: no serial bytes at ${log} — NO VERDICT (QEMU: target/selfbuild-qemu.out)${COLOR_RESET}"; return 4; }
-    awk 'match($0, /:: SELFBUILD[1-7]: /) { print "  " substr($0, RSTART) }' "$log"
-    n="$(awk 'match($0, /:: SELFBUILD[1-7]: /) { s[substr($0, RSTART + 12, 1)] = 1 } END { c = 0; for (k in s) c++; print c }' "$log")"
-    if [ "$n" -ne 7 ]; then
-        echo -e "${COLOR_RED}❌ SELFBUILDLANE: lines=${n}/7 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> TRUNCATED (rc=1)${COLOR_RESET}"; return 1
+    awk 'match($0, /:: SELFBUILD[0-9]+: /) { print "  " substr($0, RSTART) }' "$log"
+    n="$(awk 'match($0, /:: SELFBUILD[0-9]+: /) { s[substr($0, RSTART + 12, RLENGTH - 14)] = 1 } END { c = 0; for (k in s) c++; print c }' "$log")"
+    if [ "$n" -ne "$want" ]; then
+        echo -e "${COLOR_RED}❌ SELFBUILDLANE: lines=${n}/${want} qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> TRUNCATED (rc=1)${COLOR_RESET}"; return 1
     fi
     local legs=""; awk 'index($0, ":: SELFBUILD6: ") { s = index($0, " lld_dyn=skip(window)") } END { exit !s }' "$log" && legs="1 leg NOT RUN: rung 6 lld_dyn, the toolchain's own rust-lld (skip(window), QUEUE LOWIMAGE)"
     # each rung's LAST line is judged (the list runs rung 1 twice: the first verb after the sign-in can meet a busy volume)
-    if awk 'match($0, /:: SELFBUILD[1-7]: /) { t = substr($0, RSTART); sub(/ lld_dyn=skip\(window\)/, "", t); r[substr($0, RSTART + 12, 1)] = t } END { for (k in r) if (r[k] !~ /-> PASS ::/ || r[k] ~ /=(oom|skip|fail)/) bad = 1; exit bad }' "$log"; then
-        echo -e "${COLOR_GREEN}✅ SELFBUILDLANE: lines=7/7 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> ${legs:+EVERY LEG THAT RAN IS OK; }${legs:-ALL-OK}${COLOR_RESET}"
+    if awk 'match($0, /:: SELFBUILD[0-9]+: /) { t = substr($0, RSTART); sub(/ lld_dyn=skip\(window\)/, "", t); r[substr($0, RSTART + 12, RLENGTH - 14)] = t } END { for (k in r) if (r[k] !~ /-> PASS ::/ || r[k] ~ /=(oom|skip|fail)/) bad = 1; exit bad }' "$log"; then
+        echo -e "${COLOR_GREEN}✅ SELFBUILDLANE: lines=${n}/${want} qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> ${legs:+EVERY LEG THAT RAN IS OK; }${legs:-ALL-OK}${COLOR_RESET}"
     else
-        echo -e "${COLOR_RED}❌ SELFBUILDLANE: lines=7/7 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> NOT-ALL-OK (rc=1)${COLOR_RESET}"; return 1
+        echo -e "${COLOR_RED}❌ SELFBUILDLANE: lines=${n}/${want} qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> NOT-ALL-OK (rc=1)${COLOR_RESET}"; return 1
     fi
 }
 
