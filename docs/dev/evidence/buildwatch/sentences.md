@@ -69,8 +69,8 @@ From `unaos/libs/sys/aule_core/src/words.rs` and the key sheet in `keys.rs`, for
 | (long line: {n} more characters) | after a line that is cut |
 | Nothing in the log yet. / There is nothing in this log. | an empty log: the build runs / is over |
 | The log has not been started yet. / This step did not run, so it has no log. | `l` on a step that has not begun: the build runs / is over |
-| It was shown on the terminal where it was started. No log was kept. | a build's screen, and `l` on such a step: it was started on a terminal |
-| Its output did not go to a file. No log was kept. | a build's screen, and `l` on such a step: its output went into a pipe or to /dev/null |
+| The output goes to the terminal where the build was started. No log is kept. | a build's screen, and `l` on such a step: it was started on a terminal |
+| The output does not go to a file. No log is kept. | a build's screen, and `l` on such a step: its output went into a pipe or to /dev/null |
 | This step keeps no log. | `l` on any other step without one |
 | The log is not there any more. | the file is gone |
 | This log is outside the build's folder and is not opened from here. | a link, or a name that is a path |
@@ -83,4 +83,5 @@ From `unaos/libs/sys/aule_core/src/words.rs` and the key sheet in `keys.rs`, for
 | The view could not be built. The builds themselves are not touched by this. | standard error, cargo could not build it (run-watch.sh) |
 | This is the last one that was built. | after the sentence before, when an earlier view is there |
 | Builds   {n} running in this tree | first line of the short form, which run-watch.sh prints while the view must not be built |
-| This is the short form. The full view will be built when no build is running in this tree. | its last line |
+| This is the short form, for this tree only. For the full view, run ./arroyo watch again when no build is running here. | its last line |
+| This view was built from older source. It is built anew the next time ./arroyo watch starts while no build is running here. | standard error, the view is older than its source while a build of this tree runs |

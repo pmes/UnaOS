@@ -238,6 +238,8 @@ file lists JOBS, ranked, and a ledger row that is a record rather than a job sta
 · NEW 2026-12-30 (SR10700) BUILDWATCH-EMPTYLOG (W55): `kernel8-test` when QEMU never came up, and `test` when the builder fails, leave an empty serial log where the base has none; `_run_boot_none` is not reached there. Text and status are the same.
 · NEW 2026-12-30 (SR10700) BUILDWATCH-VIEWBUILD (W56): run-watch.sh's cargo can hold up a cargo of another worktree for the time of its dependency resolution, and a source saved while it compiles is older than the `touch` after it, so the old view stays until the next edit.
 · NEW 2026-12-30 (SR10700) BUILDWATCH-NOVERDICT: a test verb that ends with 4 (no verdict) or 3 and 5 (cut short) reads "failed", as any status but 0 does (`model::state`), though its step says no result. The test that asked for "no result" matched the header's words, not the row. Say it in the row.
+· NEW 2026-12-30 (SR10700) BUILDWATCH-SHORTFORM (W59): the short form of run-watch.sh checks less than the program: it does not hold the caller's file against the device and inode in the link's name, and takes any process with the run's pid and "arroyo" in its arguments for the build.
+· NEW 2026-12-30 (SR10700) BUILDWATCH-TESTGAPS (W61): `what_the_script_says_is_in_the_one_table` lets an `echo` with a `$` pass and does not look at `say="..."`; the short form has no test with a half-written last line.
 · NEW 2026-12-29 (SR10700) BUILDWATCH-MAC: the writer under bash 3.2, `/dev/fd/1 -ef`, no /proc (so no log in a file), `ps -eo args`, `stty`, and whether a process lives (no /proc: the view says "not known") were not tried on macOS.
 
 ## 6. NEEDS PETER (not jobs until he rules)

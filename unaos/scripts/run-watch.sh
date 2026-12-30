@@ -3,7 +3,7 @@
 #
 # The program that is there is started as it is, when nothing of its source is newer. cargo runs only when it is missing or older, and
 # never while a build of this tree goes on: all cargos of one user share a lock, and that build would wait and say so in its output.
-# Then this script itself prints the short form of `--once`, from the record.
+# Then the older program is started, and with none there this script itself prints the short form of `--once`, from the record.
 # Its own target folder: with the shared one cargo would wait for the very build a person wants to look at.
 # The terminal is put back HERE as well as in the program: a signal ends the program without its last lines, and a shell trap
 # still runs. `--once` prints the list and always exits 0: it reports, it does not judge.
@@ -46,7 +46,7 @@ clock() { # <unix s>   14:02, or 12-28 14:02 for another day than today
 where() { # <run folder> <kind> <words> <log's name> <went>
     local p say=""
     case "$4" in
-        "") case "$5" in terminal) say="It was shown on the terminal where it was started. No log was kept." ;; caller) say="Its output did not go to a file. No log was kept." ;; *) say="This step keeps no log." ;; esac ;;
+        "") case "$5" in terminal) say="The output goes to the terminal where the build was started. No log is kept." ;; caller) say="The output does not go to a file. No log is kept." ;; *) say="This step keeps no log." ;; esac ;;
         .*|*[!A-Za-z0-9._+-]*) say="This log is outside the build's folder and is not opened from here." ;;
         *)  p="$1/$4"
             if [ ! -f "$p" ]; then say="The log is not there any more."
@@ -69,7 +69,7 @@ function logs(what, words, s) {
     else out(what, words, err[s], went[s])
 }
 $NF != "." { next }
-$1 == "run" { asked = verb = v("verb"); if (v("args") != "") verb = verb " " v("args"); branch = v("branch"); sha = v("sha") (v("dirty") == 1 ? "+" : ""); at = $2; began = $3 }
+$1 == "run" { asked = verb = v("verb"); if (v("args") != "") verb = verb " " v("args"); branch = v("branch"); sha = v("sha") (v("dirty") == 1 ? "+" : ""); at = $2 + 0; began = $3 }
 $1 == "plan" { n = split(v("steps"), p, ","); for (i = 1; i <= n; i++) if (!(p[i] in known)) { known[p[i]]; planned++ } }
 $1 == "output" && whole == "" { whole = v("log") }
 $1 == "step" { s = v("name"); if (!(s in known)) { known[s]; planned++ } if (!(s in ended)) order[++steps] = s; delete ended[s]; delete verdict[s]
@@ -81,7 +81,7 @@ END {
     for (s in open) if (open[s] > last) { last = open[s]; now_in = s }
     for (i = 1; i <= steps; i++) { s = order[i]; if (s in ended) done++
         if (verdict[s] == "fail" || bad[s] != "") { failed++; if (red == "") red = s } else if (verdict[s] == "pass") passed++; else if (verdict[s] == "notrun") not_run++ }
-    if (branch == "" || branch == "-" || branch == "HEAD") branch = tree
+    if (branch == "" || branch == "-" || branch == "HEAD") branch = shown(tree)
     if (planned > 1) { full = int(done * 8 / planned); bar = substr("########", 1, full) substr("--------", 1, 8 - full); bar = "[" bar "] " done + 0 " of " planned " steps" }
     spent = (up != "" && began != "-" && up >= began) ? up - began : now - at
     name = red (bad[red] != "" ? ": " bad[red] : "")
@@ -96,9 +96,12 @@ stale() { [ ! -x "$BIN" ] || [ -n "$(find "$U/libs/sys/aule_core" "$U/../tools/a
 if stale; then
     here=(); while IFS= read -r d; do here+=("$d"); done < <(running_here)
     if [ "${#here[@]}" -gt 0 ]; then
-        short_form "${here[@]}"
-        echo "This is the short form. The full view will be built when no build is running in this tree."
-        exit 0
+        if [ -x "$BIN" ]; then echo "This view was built from older source. It is built anew the next time ./arroyo watch starts while no build is running here." >&2
+        else
+            short_form "${here[@]}"
+            echo "This is the short form, for this tree only. For the full view, run ./arroyo watch again when no build is running here."
+            exit 0
+        fi
     else
         echo "Building the view. This can take a minute." >&2
         # --locked --offline: to look at a build changes no file of the tree and asks no server.

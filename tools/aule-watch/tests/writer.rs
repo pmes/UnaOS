@@ -520,7 +520,7 @@ fn what_the_script_says_is_in_the_one_table() {
     use aule_core::words as w;
     let script = include_str!("../../../unaos/scripts/run-watch.sh");
     for said in script.lines().filter_map(|l| l.split_once("echo \"")).map(|(_, r)| r.split('"').next().unwrap()) {
-        assert!([w::BUILDING_VIEW, w::VIEW_NOT_BUILT, w::VIEW_LAST, w::VIEW_LATER].contains(&said) || said.contains('$'), "{said}");
+        assert!([w::BUILDING_VIEW, w::VIEW_NOT_BUILT, w::VIEW_LAST, w::VIEW_LATER, w::VIEW_OLDER].contains(&said) || said.contains('$'), "{said}");
     }
 }
 
@@ -648,13 +648,10 @@ fn the_view_is_built_only_when_it_must_be_and_never_beside_a_build() {
         old(&bin);
         let mut c = t.cmd("arroyo", "slow", &["check"]).spawn().unwrap();
         wait("step two", || in_step_two(&t.unaos()));
-        for missing in [false, true] {
-            if missing {
-                fs::remove_file(&bin).unwrap();
-            }
-            let (out, err) = watch();
-            assert!(out.starts_with("Builds   1 running in this tree\ncheck ") && out.ends_with(&lines(&[w::VIEW_LATER])) && err.is_empty(), "{out}{err}");
-        }
+        assert_eq!(watch(), ("VIEW\n".into(), lines(&[w::VIEW_OLDER]))); // an older view is there: that one
+        fs::remove_file(&bin).unwrap();
+        let (out, err) = watch();
+        assert!(out.starts_with("Builds   1 running in this tree\ncheck ") && out.ends_with(&lines(&[w::VIEW_LATER])) && err.is_empty(), "{out}{err}");
         let sleep = child_of(c.id());
         signal("KILL", c.id()); // it is gone without an end in its record: no build runs
         c.wait().unwrap();
@@ -762,6 +759,17 @@ fn the_short_form_says_what_the_program_says() {
             let (out, once) = (String::from_utf8(o.stdout).unwrap(), t.once());
             let plain = |s: &str| s.lines().skip(1).map(|l| l.trim_end().to_string()).collect::<Vec<_>>();
             assert_eq!(plain(&out), plain(&once), "{body:?} {}", String::from_utf8_lossy(&o.stderr));
+            // Every field of every line spoiled, one kind of line at a time, the times too: nothing of it reaches the terminal as it is.
+            let good = fs::read_to_string(run.join("record")).unwrap();
+            for kind in ["run", "plan", "output", "step", "log", "result", "step-end"] {
+                let spoil = |l: &str| match l.strip_prefix(kind).filter(|r| r.starts_with('\t')) {
+                    Some(r) => format!("{kind}{}\t.\n", r.strip_suffix("\t.").unwrap().replace('\t', "\u{1f}\u{1b}[2J\t") + "\u{1f}\u{1b}[2J"),
+                    None => format!("{l}\n"),
+                };
+                fs::write(run.join("record"), good.lines().map(spoil).collect::<String>()).unwrap();
+                let o = Command::new("bash").args(["-c", &sh]).output().unwrap();
+                assert!(o.stdout.iter().all(|&b| b == b'\n' || (b' '..=b'~').contains(&b)), "{kind}: {}", String::from_utf8_lossy(&o.stdout).escape_debug());
+            }
         }
     });
 }

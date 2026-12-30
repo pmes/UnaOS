@@ -37,8 +37,8 @@ pub const TOO_LONG: &str = "This record is too long. Only its first part and its
 pub const UNREADABLE: &str = "This record is in a form this program does not know. A newer version may read it.";
 pub const NO_LOG: &str = "This step keeps no log.";
 /// Of a step, and of a build. Its text is in front of the person who started it, and nowhere else.
-pub const ON_THE_TERMINAL: &str = "It was shown on the terminal where it was started. No log was kept.";
-pub const TO_THE_CALLER: &str = "Its output did not go to a file. No log was kept.";
+pub const ON_THE_TERMINAL: &str = "The output goes to the terminal where the build was started. No log is kept.";
+pub const TO_THE_CALLER: &str = "The output does not go to a file. No log is kept.";
 pub const LOG_NOT_BEGUN: &str = "The log has not been started yet.";
 pub const LOG_NEVER: &str = "This step did not run, so it has no log.";
 pub const LOG_EMPTY: &str = "There is nothing in this log.";
@@ -62,7 +62,9 @@ pub const BUILDING_VIEW: &str = "Building the view. This can take a minute.";
 pub const VIEW_NOT_BUILT: &str = "The view could not be built. The builds themselves are not touched by this.";
 /// After the sentence before it, when an earlier program is there.
 pub const VIEW_LAST: &str = "This is the last one that was built.";
-pub const VIEW_LATER: &str = "This is the short form. The full view will be built when no build is running in this tree.";
+pub const VIEW_LATER: &str = "This is the short form, for this tree only. For the full view, run ./arroyo watch again when no build is running here.";
+/// A build runs, so the program that is there is used although its source has changed.
+pub const VIEW_OLDER: &str = "This view was built from older source. It is built anew the next time ./arroyo watch starts while no build is running here.";
 /// Its first line, after the number.
 pub const RUNNING_HERE: &str = "running in this tree";
 pub const NO_MORE_ABOVE: &str = "No line further up looks like an error.";

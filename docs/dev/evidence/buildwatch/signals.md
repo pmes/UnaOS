@@ -22,9 +22,9 @@ arroyo never stands between a step and its output.
 
 | stdout is | the step | the record and the view |
 |---|---|---|
-| a terminal | runs on it | begin, end, exit code. "It was shown on the terminal where it was started. No log was kept." |
+| a terminal | runs on it | begin, end, exit code. "The output goes to the terminal where the build was started. No log is kept." |
 | a regular file (`check > log 2>&1`) | writes into it | the file and its size at the step's begin and end: the live log is that part of it. At the end the run keeps its own copy, 64 MB at most |
-| a pipe, or anything else | writes into it | begin, end, exit code. "Its output did not go to a file. No log was kept." |
+| a pipe, or anything else | writes into it | begin, end, exit code. "The output does not go to a file. No log is kept." |
 
 The legs of kernel-features and the gates write their own logs in every case, and these are live: the run has a second name for each.
 A test verb's serial log is live too: it is made, empty, before QEMU starts, so that the run can hold it. When nothing opened it, it goes away
