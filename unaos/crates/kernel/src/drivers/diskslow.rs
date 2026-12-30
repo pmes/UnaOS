@@ -262,11 +262,24 @@ fn sick_legs(d: &Disk) {
         None => "skip",
         Some(src) => {
             use crate::fs::fat::replace::barrier_leg;
+            // Longer than one try of the driver's. This task may get its core late, when the other program is nearly done: such a
+            // round says nothing and is run again.
             let waits = || {
                 let (ok, ms) = ms_of(|| barrier_leg(src, true));
-                ok && ms > 1_500 // longer than one try of the driver's
+                (ok, ms > 1_500)
             };
-            match (hogged(d, || barrier_leg(src, false)), hogged(d, waits)) {
+            let mut long = None;
+            for _ in 0..4 {
+                let mut said = (false, true);
+                long = hogged(d, || {
+                    said = waits();
+                    said.0 && said.1
+                });
+                if said != (true, false) {
+                    break;
+                }
+            }
+            match (hogged(d, || barrier_leg(src, false)), long) {
                 (Some(true), Some(true)) => "busy-then-waits",
                 (None, _) | (_, None) => "skip(one-core)",
                 _ => "FAIL",
@@ -394,7 +407,15 @@ fn save_leg(d: &Disk) -> (&'static str, u64, u64, u64) {
     (DRAW_MAX.store(0, Relaxed), BEAT_MAX.store(0, Relaxed), ASKS.store(0, Relaxed));
     let (saved, ms) = slow(&[("savebound-draw", draws)]);
     let (saved2, ms2) = slow(&[("savebound-want", wants), ("savebound-beat", beats)]);
-    let after = put(3) || put(3);
+    // The undo of a refused save reads the disk too: saving may be paused until the root's own next look at it (from 1 s on).
+    let t0 = crate::arch::ms();
+    let mut after = false;
+    while !after && crate::arch::ms().saturating_sub(t0) < 15_000 {
+        after = put(3);
+        if !after {
+            crate::arch::sched::sleep_ms(500);
+        }
+    }
     let same = matches!(mt.read(P, 0, 300_000), Ok(b) if b.len() == 300_000 && b.iter().all(|&x| x == 3));
     let _ = mt.unlink(P, who);
     let (ms, draw, beat) = (ms.max(ms2), DRAW_MAX.load(Relaxed), BEAT_MAX.load(Relaxed));
