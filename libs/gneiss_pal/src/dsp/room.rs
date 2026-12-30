@@ -89,8 +89,13 @@ pub struct Film {
 impl Film {
     /// `picture`: its core's `picture_work`, asked for the size its track states.
     pub fn new(w: u32, h: u32, picture: fn(u32, u32) -> u64) -> Film {
+        Film::within(host(), w, h, picture)
+    }
+
+    /// [`Film::new`] in the room its caller states; the work is the film's own share all the same.
+    pub fn within(room: Budget, w: u32, h: u32, picture: fn(u32, u32) -> u64) -> Film {
         // a track may state no size, or too small a one
-        Film { room: host(), allow: Allowance::new(picture(w.clamp(1920, 16_384), h.clamp(1088, 16_384))), from: Instant::now() }
+        Film { room, allow: Allowance::new(picture(w.clamp(1920, 16_384), h.clamp(1088, 16_384))), from: Instant::now() }
     }
 
     /// The next packet's budget.

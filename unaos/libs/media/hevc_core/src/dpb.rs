@@ -285,9 +285,10 @@ impl Dpb {
     }
 }
 
-/// The largest PicOrderCntVal a picture may have, either way: any two differ by less than 2^31, so no difference of two wraps.
-/// A stream that never starts over passes it after 200 days at 60 pictures a second.
-pub(crate) const MAX_POC: i64 = 1 << 30;
+/// The largest PicOrderCntVal a picture may have, either way. A missing reference may stand 2^19 past it, and any two of all these differ by
+/// less than 2^31, so no difference of two wraps (LEDGER SR2109: at 2^30 the two ends did). A stream that never starts over passes it
+/// after 100 days at 60 pictures a second, and is refused.
+pub(crate) const MAX_POC: i64 = 1 << 29;
 
 impl Rps {
     /// HEVCREXTSCC (SR357): the set with the current picture (PicOrderCntVal `poc`) as a reference when `on`
