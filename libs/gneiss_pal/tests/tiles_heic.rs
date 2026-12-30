@@ -157,54 +157,74 @@ fn a_grid_of_two_hundred_million_pixels_is_shown_smaller() {
     assert_eq!(decode_heif(&photo(20_000, 16_000)).err(), Some(Error::TooLarge));
 }
 
+/// Sixteen tiles of 2,048 by 2,048.
+fn large_grid() -> Vec<u8> {
+    let [v, s, p, i] = flat(2048, 2048);
+    let own = ItemSpec { kind: *b"grid", data: build::grid_data(4, 4, 8192, 8192), props: vec![build::ispe(8192, 8192)], dimg: vec![2; 16], construction: 1 };
+    let tile = ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&i), props: vec![build::hvcc(&build::hvcc_record(&[&v, &s, &p])), build::ispe(2048, 2048)], ..Default::default() };
+    build::still(1, &[own, tile])
+}
+
 /// HEVCJOIN (SR10778): the canvas of a grid of 8,192 by 8,192 is 268 MB, and was made in a room of 1 MB before its first tile was refused.
 #[test]
 fn a_canvas_past_the_room_is_not_made() {
-    let make = || {
-        let [v, s, p, i] = flat(2048, 2048);
-        let own = ItemSpec { kind: *b"grid", data: build::grid_data(4, 4, 8192, 8192), props: vec![build::ispe(8192, 8192)], dimg: vec![2; 16], construction: 1 };
-        let tile = ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&i), props: vec![build::hvcc(&build::hvcc_record(&[&v, &s, &p])), build::ispe(2048, 2048)], ..Default::default() };
-        build::still(1, &[own, tile])
-    };
     // under a ceiling of 1 MB a canvas that is tried for is another answer: `OutOfMemory`
-    within("a_canvas_past_the_room_is_not_made", 10, 1, make, |b| {
+    within("a_canvas_past_the_room_is_not_made", 10, 1, large_grid, |b| {
         assert_eq!(decode_heif_within(b, hevc_core::Budget::for_host_of(1 << 30).with_bytes(1 << 20)).err(), Some(Error::TooLarge));
     });
-    assert!(decode_heif(&make()).is_ok_and(|p| (p.width, p.height) == (8192, 8192)));
+}
+
+/// A test of its own: what stands after `within` runs in its child too, under its clock, and an unoptimised build takes longer than that (SR10870).
+#[test]
+fn a_canvas_with_room_is_made() {
+    assert!(decode_heif(&large_grid()).is_ok_and(|p| (p.width, p.height) == (8192, 8192)));
+}
+
+/// A photo of one item, coded 8,192 by `h`, in a box of 8,192 by 8,192.
+fn largest_box(h: u32) -> Vec<u8> {
+    let [v, s, p, i] = flat(8192, h);
+    let tile = ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&i), props: vec![build::hvcc(&build::hvcc_record(&[&v, &s, &p])), build::ispe(8192, 8192)], ..Default::default() };
+    build::still(1, &[tile])
 }
 
 /// HEVCJOIN (SR10785): a box of 8,192 by 8,192 is the largest there is, and the 64 beside a box let its stream be 8,256 high: 68 million pixels were
 /// decoded, and then refused. Now they are refused before a plane is made; the box's own size is shown.
 #[test]
 fn a_stream_past_the_largest_box_is_refused_before_it_is_made() {
-    let photo = |h: u32| {
-        let [v, s, p, i] = flat(8192, h);
-        let tile = ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&i), props: vec![build::hvcc(&build::hvcc_record(&[&v, &s, &p])), build::ispe(8192, 8192)], ..Default::default() };
-        build::still(1, &[tile])
-    };
-    let room = hevc_core::Budget::for_host_of(8 << 30);
     // under a ceiling of 32 MB a plane that is tried for is another answer, or none
-    within("a_stream_past_the_largest_box_is_refused_before_it_is_made", 20, 32, || photo(8256), |b| {
-        assert_eq!(decode_heif_within(b, room).err(), Some(Error::TooLarge));
+    within("a_stream_past_the_largest_box_is_refused_before_it_is_made", 20, 32, || largest_box(8256), |b| {
+        assert_eq!(decode_heif_within(b, hevc_core::Budget::for_host_of(8 << 30)).err(), Some(Error::TooLarge));
     });
-    assert!(decode_heif_within(&photo(8192), room).is_ok_and(|p| (p.width, p.height) == (8192, 8192)));
+}
+
+#[test]
+fn a_stream_of_the_largest_box_is_shown() {
+    assert!(decode_heif_within(&largest_box(8192), hevc_core::Budget::for_host_of(8 << 30)).is_ok_and(|p| (p.width, p.height) == (8192, 8192)));
+}
+
+/// A photo of one item, coded 10,592 by `coded`, its last `cut` rows not shown, in a box `shown` high.
+fn wide(coded: u32, cut: u32, shown: u32) -> Vec<u8> {
+    let [v, s, p, i] = flat_cut(10592, coded, cut);
+    let tile = ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&i), props: vec![build::hvcc(&build::hvcc_record(&[&v, &s, &p])), build::ispe(10592, shown)], ..Default::default() };
+    build::still(1, &[tile])
+}
+
+fn read(b: &[u8]) -> Result<(u32, u32), Error> {
+    decode_heif_within(b, hevc_core::Budget::for_host_of(8 << 30)).map(|p| (p.width, p.height))
 }
 
 /// SR10789: 10,592 by 6,334 is under the most pixels a picture may have, by a hair, and its 6,336 rows of blocks are over it: it is shown. Were all of
-/// them shown, or were there a row of tree blocks more, it is refused.
+/// them shown, it is refused.
 #[test]
 fn the_rows_a_picture_is_coded_in_are_not_what_is_shown() {
-    let photo = |coded: u32, cut: u32, shown: u32| {
-        let [v, s, p, i] = flat_cut(10592, coded, cut);
-        let tile = ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&i), props: vec![build::hvcc(&build::hvcc_record(&[&v, &s, &p])), build::ispe(10592, shown)], ..Default::default() };
-        build::still(1, &[tile])
-    };
-    let read = |b: &[u8]| decode_heif_within(b, hevc_core::Budget::for_host_of(8 << 30)).map(|p| (p.width, p.height));
     const { assert!(10592 * 6334 <= gneiss_pal::dsp::image::MAX_PIXELS && 10592 * 6336 > gneiss_pal::dsp::image::MAX_PIXELS) };
-    assert_eq!(read(&photo(6336, 2, 6334)), Ok((10592, 6334)));
-    assert_eq!(read(&photo(6336, 0, 6336)), Err(Error::TooLarge), "the box is over");
-    assert_eq!(read(&photo(6336, 0, 6334)), Err(Error::TooLarge), "the box is not, and what it shows is");
-    within("the_rows_a_picture_is_coded_in_are_not_what_is_shown", 20, 32, || photo(6368, 34, 6334), |b| {
-        assert_eq!(read(b), Err(Error::TooLarge), "a row of tree blocks more: before a plane is made");
-    });
+    assert_eq!(read(&wide(6336, 2, 6334)), Ok((10592, 6334)));
+    assert_eq!(read(&wide(6336, 0, 6336)), Err(Error::TooLarge), "the box is over");
+    assert_eq!(read(&wide(6336, 0, 6334)), Err(Error::TooLarge), "the box is not, and what it shows is");
+}
+
+/// And a row of tree blocks more is refused before a plane is made.
+#[test]
+fn a_row_of_blocks_more_is_refused_before_it_is_made() {
+    within("a_row_of_blocks_more_is_refused_before_it_is_made", 20, 32, || wide(6368, 34, 6334), |b| assert_eq!(read(b), Err(Error::TooLarge)));
 }
