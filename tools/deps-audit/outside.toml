@@ -290,10 +290,10 @@ how = "SHA-256"
 
 [[outside]]
 name = "all-MiniLM-L6-v2 F16 weights (test)"
-pinned = "0.1.0"
+pinned = "0.1.1"
 latest = "0.1.1"
 file = "unaos/libs/ml/infer_core/vectors.txt"
-at = "embed-minilm-fp16-0.1.0.tgz"
+at = "embed-minilm-fp16-0.1.1.tgz"
 read = "https://registry.npmjs.org/@lat.md%2fembed-minilm-fp16"
 probe = "page"
 match = '"latest": ?"(\d+\.\d+\.\d+)"'
@@ -334,14 +334,14 @@ how = "commit id and SHA-256; the 38 files compared byte-equal at the 51.0.1 tag
 
 [[outside]]
 name = "NIST ACVP vectors"
-pinned = "commit 975de31eb83d"
+pinned = "1.1.0.44"
 latest = "1.1.0.44"
 file = "unaos/libs/sys/crypto_core/kat/vectors.txt"
-at = "975de31eb83d87039ec88934fdc47d8c312b892d"
+at = "c719d09ba78c58c8a2083f0967c23fafb2e088bc"
 read = "https://github.com/usnistgov/ACVP-Server.git"
 probe = "tags"
 match = 'v(\d+\.\d+\.\d+\.\d+)'
-how = "commit id and SHA-256; 2 of 8 files differ at v1.1.0.44"
+how = "commit id of the tag and SHA-256"
 
 [[outside]]
 name = "rust-cssparser vectors"
