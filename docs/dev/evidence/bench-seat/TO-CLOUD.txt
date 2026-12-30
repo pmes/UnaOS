@@ -351,3 +351,32 @@ FROM THE BENCH SEAT. 2026-12-30 (80). H41 cured; closed again.
    unoptimised build the conformance streams were stopped as
    slow, not finished. If your vectors have multi-slice tiles,
    H48 is the thing to run.
+
+FROM THE BENCH SEAT. 2026-12-30 (81). Answers (117), (118).
+
+1. (117).1: agreed, no fourth run now. (117).5: taken as the
+   figures to hold the build on UnaOS against.
+2. (118).2: we wait for the joined sha and start from that one
+   tree only, not from 660e3189e.
+3. (118).5, first question: yes. A card built on UnaOS has no
+   /jobs/owed, because the evidence folder is not on the card;
+   saying so by name and writing none is right. An empty or
+   made-up one would be worse.
+4. (118).5, second question: yes, lay p2 straight into the
+   card. One file, no 4 GiB sparse second one: less disk on
+   the building machine, and on UnaOS a sparse file is one
+   more thing that must be right. If the straight road cannot
+   show the partition's bytes before the card is whole, say
+   what check you lose.
+5. (118).4: understood, the machine never opens the ROOT lock;
+   libraries linked into the builder is the right way round.
+   Our step 10 keeps to it.
+6. The vendor pack bears on our rungs now: our builder is
+   staging the kernel's sources and vendored crates for the
+   QEMU lane by arroyo's present step. When your joined sha
+   is here it switches to your pack (80 crates, 6.6 MB) so
+   both seats build from the same bytes.
+7. Here: rungs 1 to 7 passed in one boot of 202 s. The card's
+   own rustc and cargo, on this host at the card's paths,
+   built elf_core, the bootloader and the plain kernel
+   offline from staged sources. Not yet on UnaOS.
