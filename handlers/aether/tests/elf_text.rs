@@ -155,10 +155,108 @@ fn a_long_text_is_shaped_no_further_than_it_shows() {
         let all = (0..=short.len()).min_by(|&a, &b| (width(&short[..a]) - x).abs().total_cmp(&(width(&short[..b]) - x).abs())).unwrap();
         assert_eq!(elide::nearest(short, x, &mut width), all, "{x}");
     }
-    // The browser hands its long texts over that way.
-    let chrome = include_str!("../../../unaos/crates/user-aether/src/chrome.rs");
-    for has in ["elide::middle(&ch.url", "elide::window(&text", "elide::nearest(text", "let s = elide::head(s);"] {
-        assert!(chrome.contains(has), "{has}");
+}
+
+/// F40: what is shown of an address: never the user-info, always the scheme and the whole host, or its end.
+#[test]
+fn an_address_shows_whose_it_is() {
+    let fonts = Fonts::new(txt::load().0);
+    let show = |s: &str, base: Option<&str>, w: f32| {
+        let t = elide::address(s, base, w, &mut |s| fonts.ui().measure(s, FontSel::default(), 13.0));
+        let wide = fonts.ui().measure(&t, FontSel::default(), 13.0);
+        assert!(wide <= w && t.chars().count() <= elide::MOST + 32, "{wide} px of {w}: {t}");
+        t
+    };
+    let x = "x".repeat(5000);
+    let login = "/accounts/login";
+    // What fits is whole, and a long path loses its middle.
+    assert_eq!(show(URL, None, 600.0), URL);
+    let t = show(&format!("https://bank.example/{x}"), None, 300.0);
+    assert!(t.starts_with("https://bank.example/xx") && t.contains("x\u{2026}x"), "{t}");
+    // User-info, of any length, with a path of any length, an `@` in it, and in every spelling the parser takes.
+    for said in ["https://bank.example-X@evil.example/", "https:bank.example-X@evil.example/", "HTTPS:\\\\bank.example-X@evil.example\\", " ht\ttps:/\n/bank.example@X@evil.example/", "https://bank.example:X@evil.example:443/"] {
+        for rest in [String::new(), format!("{x}{login}"), format!("{x}@bank.example{login}"), format!("?{x}#@{login}"), format!("{}{login}", "x".repeat(100_000))] {
+            for user in ["", "x", &x] {
+                let t = show(&(said.replace('X', user) + &rest), None, 300.0);
+                assert!(t.starts_with("https://evil.example/"), "{said} {t}");
+                assert!(rest.is_empty() && t == "https://evil.example/" || t.contains('\u{2026}') && (t.ends_with("login") || t.ends_with('x')), "{t}");
+            }
+        }
     }
-    assert!(include_str!("../../../unaos/crates/user-aether/src/paint.rs").contains("crate::elide::middle(s"));
+    // A host of 300 characters, and one that is only wider than the place: its end, from a dot on.
+    let long = format!("{}evil.example", "accounts.bank.example.".repeat(13));
+    assert!(long.len() > 290);
+    for (host, w) in [(long.as_str(), 300.0), ("accounts.bank.example.evil.example", 180.0), ("accounts.bank.example.evil.example", 160.0)] {
+        for rest in ["", "/", login, &format!("/{x}")] {
+            let t = show(&format!("https://{host}{rest}"), None, w);
+            assert!(t.starts_with("https://\u{2026}.") && t.trim_end_matches("/\u{2026}").ends_with(".evil.example"), "{t}");
+            assert_eq!(t.ends_with("/\u{2026}"), rest.len() > 1, "{t}");
+        }
+    }
+    let t = show(&format!("https://{long}:8443/"), None, 300.0);
+    assert!(t.ends_with(".evil.example:8443"), "{t}");
+    // One label too wide for any place, and hardly any place: still the end, and the scheme.
+    let t = show(&format!("https://{}.example/", "a".repeat(3000)), None, 200.0);
+    assert!(t.starts_with("https://\u{2026}aa") && t.ends_with("a.example"), "{t}");
+    let t = show("https://bank.example.evil.example/", None, 90.0);
+    assert!(t.starts_with("https://\u{2026}") && "bank.example.evil.example".ends_with(t.trim_start_matches("https://\u{2026}")) && t.len() > 12, "{t}");
+    // Another alphabet: as the parser writes it, which is what the address field showed before.
+    let t = show("https://b\u{fc}cher.example/\u{fc}", None, 600.0);
+    assert_eq!(t, "https://xn--bcher-kva.example/%C3%BC");
+    assert_eq!(show("https://xn--bcher-kva.example/", None, 600.0), "https://xn--bcher-kva.example/");
+    // Right to left, and the characters that turn text around: in the path as percent signs, and the host stands.
+    let t = show("https://evil.example/\u{202e}elpmaxe.knab//:sptth/\u{5d0}\u{5d1}", None, 600.0);
+    assert!(t.starts_with("https://evil.example/%E2%80%AEelpmaxe") && t.is_ascii(), "{t}");
+    // `data:` and `file:` have no host to show.
+    let t = show(&format!("data:text/html,https://bank.example/{}", x.repeat(200)), None, 300.0);
+    assert!(t.starts_with("data:text/html,") && t.contains('\u{2026}'), "{t}");
+    assert_eq!(show("data:text/plain,a@b", None, 600.0), "data:text/plain,a@b");
+    assert_eq!(show("file:///system/doc/a b@c#d.html", None, 600.0), "file:///system/doc/a b@c#d.html");
+    let t = show(&format!("file:///system/{x}/end.html"), None, 300.0);
+    assert!(t.starts_with("file:///system/x") && t.ends_with("/end.html"), "{t}");
+    // A link counts from its page.
+    assert_eq!(show("keys.html", Some("file:///system/doc/welcome.html"), 600.0), "file:///system/doc/keys.html");
+    assert_eq!(show("//u@evil.example/a", Some("https://bank.example/b"), 600.0), "https://evil.example/a");
+    assert_eq!(show("../c?d", Some("https://me@bank.example/a/b"), 600.0), "https://bank.example/c?d");
+    // What is no address is plain text.
+    assert_eq!(show("https://exa mple/", None, 600.0), "https://exa mple/");
+    let t = show(&format!("no address {x} end"), None, 300.0);
+    assert!(t.starts_with("no address") && t.ends_with(" end"), "{t}");
+    // Five megabytes of user-info: read through once, shaped not at all.
+    let vast = format!("https://{}@evil.example{login}", "x".repeat(5_000_000));
+    let t0 = std::time::Instant::now();
+    assert_eq!(show(&vast, None, 600.0), "https://evil.example/accounts/login");
+    println!("5 MB of user-info: {} ms", t0.elapsed().as_millis());
+    // For a line of a page: all of it, but the user-info.
+    assert_eq!(elide::address_text("https://u:p@evil.example/a?b"), "https://evil.example/a?b");
+}
+
+/// What is left out before an address is parsed never touches its host.
+#[test]
+fn a_shortened_address_has_the_same_host() {
+    let bits = ["https:", "http:", "foo:", "ht\ttp:", "/", "//", "\\", "@", ":", "?", "#", "a.example", "evil.example", "b", " ", "\n", "data:", "81", "xxxxxxxxxxxxxxxxxxxx"];
+    let mut r = 0x2545_f491_4f6c_dd1du64;
+    let mut next = |n: usize| {
+        r ^= r << 13;
+        r ^= r >> 7;
+        r ^= r << 17;
+        (r >> 20) as usize % n
+    };
+    let mut parsed = 0;
+    for _ in 0..20_000 {
+        let mut s: String = (0..next(9)).map(|_| bits[next(bits.len())]).collect();
+        s += &["/", "?", "#", "x", "@"][next(5)].repeat(1 + next(2));
+        s += &"y".repeat(2100 + next(300));
+        s += ["", "@bank.example/", "/@c", ":80"][next(4)];
+        let base = [None, Some("https://page.example/p")][next(2)];
+        let t = elide::address(&s, base, 1e9, &mut |s| s.len() as f32);
+        let Ok(u) = html_core::url::Url::parse_str_with_base(&s, base) else { continue };
+        let Some(_) = u.host().filter(|_| u.scheme() != "file" && u.scheme().len() <= 16) else { continue };
+        parsed += 1;
+        let host = u.host_str();
+        let whole = format!("{}://{host}", u.scheme());
+        assert!(host.len() > 1000 || t.starts_with(&whole) && !t[whole.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '.' || c == '@'), "{s:?}: {t}");
+    }
+    println!("{parsed} addresses");
+    assert!(parsed > 5000);
 }

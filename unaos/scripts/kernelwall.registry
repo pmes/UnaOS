@@ -1279,7 +1279,7 @@ targetspec unaos/x86_64-base.json sha256=75978f62839f69a52c7df4f811e541a0bc87e92
 targetspec unaos/x86_64-unaos.json sha256=75978f62839f69a52c7df4f811e541a0bc87e92ba6e221bbb4af91ff8efd6417 -- its link keys (linker, flavor, pre/post link args and objects)
 targetspec unaos/x86_64-unknown-none.json sha256=8d627f69dcb66943112ac4558b5dcdeb6f1176f590663d8c323a00ef5d25259e -- its link keys (linker, flavor, pre/post link args and objects)
 
-raise crate:font_core ceiling=1096791 ledger=SR10619 -- exec-fontsize +120796: budgets against hostile fonts and their tests (SR10610)
+raise crate:font_core ceiling=1097447 ledger=SR10619 -- exec-fontsize +121452: budgets against hostile fonts and their tests (SR10610)
 raise crate:prefs_core ceiling=121987 ledger=SR10548 -- r39 +107: exec-platform: notifications are drawn by a ring-3 program (SR10297)
 raise crate:type_core ceiling=10489 ledger=SR10549 -- r39 +870: exec-striacut: the media player and the editor leave the kernel (SR10301)
 raise fs/attrsys.rs ceiling=10492 ledger=SR10553 -- r39 +2252: exec-wcverify: windows past 288 pixels and memory kept for each program (SR10268)

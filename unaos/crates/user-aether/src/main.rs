@@ -1,5 +1,5 @@
-#![no_std]
-#![no_main]
+#![cfg_attr(not(test), no_std)]
+#![cfg_attr(not(test), no_main)]
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
@@ -78,6 +78,13 @@
 // fetches the page's icon once (`favicon`, pixel_core) for the tab's favicon tile.
 
 extern crate alloc;
+// The host's test of the whole program (handlers/aether/Cargo.toml `elf_chrome`) has no font8x8 to link: a grid of blanks.
+#[cfg(test)]
+extern crate self as font8x8;
+#[cfg(test)]
+pub mod legacy {
+    pub static BASIC_LEGACY: [[u8; 8]; 128] = [[0; 8]; 128];
+}
 
 mod net; // AETHERNET (LEDGER SR110): http:// and https:// pages — the net module's head has the mechanism
 mod paint;
@@ -104,7 +111,7 @@ use una_abi::{
 
 use sys::{exit, now_ms, sleep_ms, sys, write};
 
-#[global_allocator]
+#[cfg_attr(not(test), global_allocator)]
 static HEAP: vein_ring3::heap::Heap = vein_ring3::heap::Heap::sbrk(); // MEMROOM (R8): the private copy moved to vein_ring3::heap (archived under wip/memroom/)
 
 /// The compositor's window ceiling (FB_WIN_MAX_W/H on x86): the surface is always this stride.
@@ -282,10 +289,17 @@ struct App {
     /// The Tab-focused link (index into `Page::links`).
     focus: Option<usize>,
     find: Option<ui::Find>,
-    flash: Option<(String, u64)>,
+    flash: Option<Flash>,
     /// AETHERMETAL4 (SR109): the active tab's session history (the host model), and the chrome.
     hist: chrome::history::SessionHistory,
     ch: chrome::Chrome,
+}
+
+/// What the status line says for a while.
+struct Flash {
+    text: String,
+    address: Option<(String, Option<String>)>,
+    until: u64,
 }
 
 impl App {
@@ -309,7 +323,12 @@ impl App {
         }
     }
     fn flash(&mut self, s: String) {
-        self.flash = Some((s, now_ms() + FLASH_MS));
+        self.flash = Some(Flash { text: s, address: None, until: now_ms() + FLASH_MS });
+        self.dirty = true;
+    }
+    /// `text`, then an address (relative to `base` when there is one), shown by [`elide::address`].
+    fn flash_address(&mut self, text: &str, address: String, base: Option<String>) {
+        self.flash = Some(Flash { text: String::from(text), address: Some((address, base)), until: now_ms() + FLASH_MS });
         self.dirty = true;
     }
     /// Forget the per-page interaction (a new page, a relayout).
@@ -487,7 +506,7 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
             alloc::format!(
                 "<!doctype html><title>Aether</title><style>body{{color:#5a1010}}</style><h1>Not found</h1>\
 <p>The page <code>{}</code> could not be read from the {} (code {}).</p><p>Backspace goes back.</p>",
-                esc(path),
+                esc(&elide::address_text(path)),
                 if net::is_net(path) { "network" } else { "volume" }, // AETHERMETAL5: the omnibox's URLs and searches fetch
                 e
             ),
@@ -518,7 +537,11 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
     l.put(b" path=").put(cut(page.path.as_bytes(), 72)).put(b" lines=").dec(page.lines as i64);
     l.put(b" hist=").dec(app.hist.index() as i64 + 1).put(b"/").dec(app.hist.len() as i64).put(b" ::");
     l.wire();
-    app.flash(if read { page.path.clone() } else { alloc::format!("not found: {}", path) });
+    match (read, chrome::url_of(&page.path)) {
+        (true, url) if url.is_empty() => app.flash(page.path.clone()),
+        (true, url) => app.flash_address("", url, None),
+        _ => app.flash_address("not found: ", chrome::url_of(path), None),
+    }
     chrome::loaded(app, page, read);
     if read && page.path != chrome::NEWTAB {
         favicon(app, page); // AETHERSIDETABS2 (SR143): the tab's favicon tile, one fetch per page load
@@ -578,7 +601,7 @@ fn follow(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, href: &str, ho
     match resolve(&page.path, href) {
         Err(r) => {
             Line::new(b":: AETHER: nav -> FAIL reason=").put(r).put(b" how=").put(how).put(b" href=").put(cut(href.as_bytes(), 64)).put(b" ::").wire();
-            app.flash(alloc::format!("cannot open {}", href));
+            app.flash_address("cannot open ", String::from(href), chrome::base_of(page));
         }
         Ok((path, frag)) if path == page.path && frag.is_some() => {
             // Same document: scroll to the element with that id (its first text box); a same-document entry (SR109).
@@ -652,7 +675,7 @@ fn focus_next(app: &mut App, page: &Page) {
             Line::new(b":: AETHER: focus -> FAIL reason=not-painted href=").put(cut(h.as_bytes(), 48)).put(b" ::").wire();
         }
     }
-    app.flash(h);
+    app.flash_address("", h, chrome::base_of(page));
 }
 
 /// Ctrl+C / Cmd+C: the selection to the compositor's clipboard (SYS_CLIP_SET).
@@ -731,18 +754,18 @@ fn overlay(app: &App, page: &Page, cv: &mut paint::Canvas, fonts: &txt::Fonts) {
         } else {
             alloc::format!("Find: {}_  {}/{}", f.q, f.cur + 1, f.hits.len())
         };
-        paint::status(cv, fonts, &s, !f.q.is_empty() && f.hits.is_empty());
+        paint::status(cv, fonts, &s, None, !f.q.is_empty() && f.hits.is_empty());
     } else if let Some(l) = app.hover {
-        paint::status(cv, fonts, &ui::href(page.doc, l), false);
-    } else if let Some((s, _)) = &app.flash {
-        paint::status(cv, fonts, s, false);
+        paint::status(cv, fonts, "", Some((&ui::href(page.doc, l), chrome::base_of(page).as_deref())), false);
+    } else if let Some(f) = &app.flash {
+        paint::status(cv, fonts, &f.text, f.address.as_ref().map(|(a, b)| (a.as_str(), b.as_deref())), false);
     } else if let Some(v) = &page.pdf {
-        paint::status(cv, fonts, &v.status(app.scroll, app.h - paint::status_h()), false); // PDF4KERNEL (B999): "Page p / n"
+        paint::status(cv, fonts, &v.status(app.scroll, app.h - paint::status_h()), None, false); // PDF4KERNEL (B999): "Page p / n"
     }
 }
 
-#[no_mangle]
-#[link_section = ".text.entry"]
+#[cfg_attr(not(test), no_mangle)]
+#[cfg_attr(not(test), link_section = ".text.entry")]
 pub extern "C" fn _start() -> ! {
     let _ = &APP_NOTE;
     let base = landmark_base();
@@ -1037,7 +1060,7 @@ pub extern "C" fn _start() -> ! {
             app.reset_view(); // the text boxes moved: selection offsets and the hover are stale
             find_refresh(&mut app, &page, false);
         }
-        if app.flash.as_ref().is_some_and(|(_, t)| now_ms() >= *t) {
+        if app.flash.as_ref().is_some_and(|f| now_ms() >= f.until) {
             app.flash = None;
             app.dirty = true;
         }
@@ -1107,6 +1130,7 @@ fn report(path: &[u8], read: bool, p: &Page, cv: &paint::Canvas, ms: u64, total_
     let _ = p.doc;
 }
 
+#[cfg(not(test))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     write(b":: AETHER: panic ::\n");
@@ -1116,7 +1140,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 /// EXECNAME (B322, R82): the launch declaration — it opens a window (SYS_WIN_CREATE), so a bare `aether` detaches
 /// like `bg`. Kept by the x86 link script under a PT_NOTE header; read by `midden_core::app_note_flags`.
 #[used]
-#[link_section = ".note.unaos.app"]
+#[cfg_attr(not(test), link_section = ".note.unaos.app")]
 static APP_NOTE: una_abi::AppNote = una_abi::AppNote::new(una_abi::APP_FLAG_WINDOWED);
 
 /// ONEINSTANCE (rmbp-ledger B734): Aether is a single-instance program — a second `aether <url>` (or a glass launch with

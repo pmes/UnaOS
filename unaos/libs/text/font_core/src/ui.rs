@@ -360,9 +360,11 @@ impl<'a> Engine<'a> {
         self.frame.as_ref().or(self.standing.as_ref())
     }
 
-    /// A text was measured, or drawn, or one row of it: what the records age by when nobody tells the time.
-    fn asked(&mut self) {
-        if self.clock.tick() {
+    /// `text` was measured, or drawn, or one row of it: what the records age by when nobody tells the time. One character alone is a
+    /// grid's cell: the kernel's shell in a window draws its lines so.
+    fn asked(&mut self, text: &[u8]) {
+        let one = text.len() <= 4 && core::str::from_utf8(text).map_or(text.len(), |s| s.chars().count()) <= 1;
+        if if one { self.clock.cell() } else { self.clock.tick() } {
             self.forgive();
         }
     }
@@ -625,7 +627,7 @@ impl<'a> Engine<'a> {
     /// Shape `text` in `style` (bidi, script runs, per-cluster fallback, variable instances, features, tracking),
     /// cached. `None` when no face of the role (or sans) is loaded.
     fn shape_run(&mut self, text: &[u8], style: Style) -> Option<usize> {
-        self.asked();
+        self.asked(text);
         let size_64 = floor(style.size * 64.0 + 0.5) as u32;
         let left_out = self.trust.iter().filter(|t| !t.trusted()).count();
         if left_out != self.left_out {
@@ -779,7 +781,7 @@ impl<'a> Engine<'a> {
     pub fn measure(&mut self, text: &[u8], style: Style) -> f32 {
         let name = self.width_key(text, &style);
         if let Some(&w) = self.widths.get(&name) {
-            self.asked();
+            self.asked(text);
             // The records may have been forgotten just now, and the widths with them.
             if self.widths.contains_key(&name) && self.left_out == self.trust.iter().filter(|t| !t.trusted()).count() {
                 return w;
@@ -1037,6 +1039,7 @@ impl<'a> Engine<'a> {
     /// face of the style's stack whose cmap has it (the primary's .notdef when none does); its pen origin is
     /// (`x`, `baseline`). Pixels go to `put` like [`Engine::draw_with`]. Returns the advance in px.
     pub fn draw_char_with(&mut self, c: char, style: Style, x: f32, baseline: f32, ink: u32, put: &mut dyn FnMut(i32, i32, u8)) -> f32 {
+        self.asked(b" ");
         let stack = self.stack(style.role, style.bold);
         let Some(&first) = stack.first() else { return 0.0 };
         let (face, gid) = stack

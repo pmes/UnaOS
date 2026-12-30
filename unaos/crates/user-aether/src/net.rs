@@ -100,7 +100,10 @@ pub fn is_net(s: &str) -> bool {
 
 /// `aether <url>`: argv[1] when it is an http(s) URL — the page to open after the first one is reported.
 pub fn arg_url() -> Option<String> {
+    #[cfg(target_os = "none")]
     let a = una_abi::args()?;
+    #[cfg(not(target_os = "none"))]
+    let a: Vec<&[u8]> = Vec::new(); // a host's test has none
     let u = core::str::from_utf8(a.get(1)?).ok()?;
     if is_net(u) { Some(String::from(u)) } else { None }
 }

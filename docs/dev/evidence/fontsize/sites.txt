@@ -64,8 +64,9 @@ WHAT IS REMEMBERED (src/trust.rs), and for how long. "Once" was the word of roun
  put no face out is kept 80 minutes. The clock is the caller's (Engine::set_now: AETHER.ELF, una, midden, lumen, the hosts).
  WHEN NOBODY TELLS THE TIME (the kernel), or the time stands still for 65,536 questions, the questions asked are the clock: a record is
  forgotten after 1,024 (FORGET_ASKED), then 2,048 ... at most 65,536. Every text measured or drawn and every row of one counts, so a
- face comes back while the screen is used; a hostile one costs its strikes again as often. A console's cell does not count (F32): a
- screen of them is 20,000. So a screen that draws cells and no text at all gets no face back until something draws or measures a text.
+ face comes back while the screen is used; a hostile one costs its strikes again as often. A console's cell, and a text of one
+ character (the kernel's shell in a window draws its lines so), is a 64th of a question (CELLS; F32, F39): a screen of 20,000 is some 312
+ questions, so a screen of cells alone gets a face back too, after three or four screens, then seven, ever later.
  A heap with no room is no strike: nothing is drawn, nothing kept, Stats::no_room counts it, the next draw tries again.
  Advances, line metrics and widths of texts are kept in the engine (16,384 of each, some 340 KiB of heap for the widths; then all go),
  whoever asks. The hosts share one Book of records
@@ -119,10 +120,23 @@ SITES OF ROUND 4 (the review of 76125c9c2; W = the test in tests/sizes_work.rs)
  F21 budget.rs a line's budget           about one glyph's for each character               W a_line_of_dense_glyphs_has_four_times_its_need
  raster.rs Rasterizer::new and signed_area have the form they had on 48f9cd707 (blank, empty when refused), so svg_core is as it was.
 
+SITES OF ROUND 7 (the review of 0c13c27ba; W = tests/sizes_work.rs, A = handlers/aether/tests/elf_text.rs, C = handlers/aether/tests/elf_chrome)
+ F39 trust.rs Clock::cell                a cell, a text of one character: 1/64 question     W a_cell_is_a_64th_of_a_question
+ F40 AETHER.ELF elide.rs address         no user-info; the scheme and the whole host, or    A an_address_shows_whose_it_is
+                                         the host's end; the rest cut in its middle. Of a   A a_shortened_address_has_the_same_host
+                                         long address only the ends of what follows the     C every_place_shows_the_real_host
+                                         host are parsed
+     used by: the address field when it is not edited, a tab's label and letter without a title, the status line (a link under the
+     pointer, a link with the keys, what was loaded, "not found", "cannot open", "download: cannot read"), the new-tab page's lists,
+     the error page and that of a refused PDF. The field while it is edited holds the whole text.
+ F41 AETHER.ELF chrome.rs                the whole program is a host test, which paints     C the_header_is_drawn_when_the_page_has_spent_
+                                         and clicks its header. On a host sys() answers       its_allowance, a_click_lands_in_the_whole_address
+                                         -ENOSYS and makes no call
+
 SITES OF ROUND 6 (the review of 1483eae0e; W = tests/sizes_work.rs, A = handlers/aether/tests/elf_text.rs)
- F32 ui.rs draw_char_with                a console's cell ages no record                    W cells_do_not_age_a_record
- F33 trust.rs forgive                    the date is kept with the record: one comparison   W cells_do_not_age_a_record (back at the 1,024th
-                                         a face at every question, and nothing else         text, to the one)
+ F32 ui.rs draw_char_with                a console's cell is a 64th of a question (F39)     W a_cell_is_a_64th_of_a_question
+ F33 trust.rs forgive                    the date is kept with the record: one comparison   W a_cell_is_a_64th_of_a_question
+                                         a face at every question, and nothing else
  F34 ui.rs width_key, Run                bold_weight is in the key; 16,384 widths           W a_kept_width_knows_the_bold_weight
  F35 AETHER.ELF's status line, titles    a share each, which does not grow; painted again   A a_spent_share_does_not_repaint_without_end
                                          after two seconds, not at once

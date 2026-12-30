@@ -167,7 +167,8 @@ pub fn key(parts: &[u64], text: &[u8]) -> u64 {
 /// The time records age by. A caller that tells the time ([`Clock::set`]) is believed. For one that never does, or whose time stands
 /// still for [`STILL`] questions, the questions it asks are the clock: so many of them ([`FORGET_ASKED`]) are [`FORGET_MS`], few enough
 /// that a screen that hardly changes gets its face back while it is looked at, and enough that a hostile font's strikes are spread thin.
-/// A cell of a console is no question: a screen of them is 20,000, and would bring a hostile font back at every few lines of output.
+/// A console's cell, and a text of one character, is a 64th of a question ([`CELLS`]): a screen of them is 20,000, and would bring a
+/// hostile font back at every few lines of output; and a screen that draws nothing else gets its face back too.
 #[derive(Default)]
 pub(crate) struct Clock {
     now: u64,
@@ -175,11 +176,15 @@ pub(crate) struct Clock {
     /// Questions since the time last moved.
     still: u64,
     looked: u64,
+    /// Characters asked for one at a time since the last whole question.
+    cells: u32,
 }
 
 /// A record is forgotten after so many questions when nobody tells the time.
 pub const FORGET_ASKED: u64 = 1024;
 const STILL: u64 = 1 << 16;
+/// So many characters asked for one at a time are one question.
+pub const CELLS: u32 = 64;
 /// How often the records are looked at when the time is told. When it is not, at every question: one comparison for each face.
 const LOOK_MS: u64 = 1000;
 
@@ -196,6 +201,15 @@ impl Clock {
         self.told = Some(ms);
         self.now = self.now.saturating_add(moved);
         self.due()
+    }
+    /// One character of a grid.
+    #[inline]
+    pub fn cell(&mut self) -> bool {
+        self.cells += 1;
+        self.cells >= CELLS && {
+            self.cells = 0;
+            self.tick()
+        }
     }
     /// One more question. `true` when the records are to be looked at.
     #[inline]

@@ -472,6 +472,11 @@ pub fn url_of(path: &str) -> String {
     }
 }
 
+/// What a page's relative links count from: its address, but for the new-tab page.
+pub fn base_of(page: &Page) -> Option<String> {
+    Some(url_of(&page.path)).filter(|u| !u.is_empty())
+}
+
 /// The page's `<title>`, whitespace collapsed.
 fn title_of(page: &Page) -> String {
     let doc = page.doc;
@@ -514,7 +519,7 @@ h2{font-size:13px;margin:10px 0 2px}ul{margin:0;padding-left:16px}li{margin:1px 
                 s.push_str("</h2><ul>");
                 any = true;
             }
-            let label = if title.trim().is_empty() { url.clone() } else { title };
+            let label = if title.trim().is_empty() { elide::address_text(&url) } else { title };
             s.push_str("<li><a href=\"");
             s.push_str(&esc_attr(&url));
             s.push_str("\">");
@@ -904,7 +909,7 @@ pub fn download(app: &mut App, path: &str, how: &[u8]) {
         Ok((b, _)) => b,
         Err(e) => {
             fail(&mut l, b"unreadable", e);
-            app.flash(alloc::format!("download: cannot read {}", path));
+            app.flash_address("download: cannot read ", url, None);
             return;
         }
     };
@@ -1208,9 +1213,9 @@ fn hit(ch: &Chrome, x: i32, y: i32) -> Hot {
     Hot::None
 }
 
-/// The byte offset in `text` nearest x (field px from the text's origin).
-fn caret_at(fonts: &Fonts, text: &str, x: f32) -> usize {
-    fonts.part(Part::Bar, || elide::nearest(text, x, &mut |s| fonts.ui().measure(s, FontSel::default(), font())))
+/// The byte offset in `text`, shown from byte `from` on, nearest x (field px from the shown part's origin).
+fn caret_at(fonts: &Fonts, text: &str, from: usize, x: f32) -> usize {
+    fonts.part(Part::Bar, || elide::place(text, from, x, &mut |s| fonts.ui().measure(s, FontSel::default(), font())))
 }
 
 /// A left click released on `h` (the press started on it too).
@@ -1379,8 +1384,7 @@ pub fn input(app: &mut App, page: &mut Page, fonts: &mut Fonts, ev: u64) -> Opti
                     if let Some(o) = app.ch.omni.as_mut() {
                         let text = o.buf.text().to_string();
                         let x = (app.ch.ptr.0 - g.omni.0 - FIELD_PAD) as f32 + o.scroll.get();
-                        let (a, b) = elide::shown(&text, o.from.get());
-                        let at = a + caret_at(fonts, &text[a..b], x);
+                        let at = caret_at(fonts, &text, o.from.get(), x);
                         o.buf.set_cursor(at);
                     } else {
                         app.ch.focus_omni();
@@ -1639,6 +1643,29 @@ fn label(cv: &mut Canvas, fonts: &Fonts, s: &str, x: f32, top: i32, h: i32, ink:
     label_at(cv, fonts, s, x, top, h, ink, x0, x1, font())
 }
 
+/// An address in the body size, in `w` px.
+fn address(fonts: &Fonts, s: &str, w: f32) -> String {
+    elide::address(s, None, w, &mut |s| fonts.ui().measure(s, FontSel::default(), font()))
+}
+
+/// What a tab says in `w` px: its title, or without one its address.
+fn tab_label(fonts: &Fonts, tab: &tabs::Tab, w: f32) -> String {
+    if tab.title.trim().is_empty() && !tab.url.is_empty() {
+        address(fonts, &tab.url, w)
+    } else {
+        fit(fonts, tab.label(), w)
+    }
+}
+
+/// A tab's letter: without a title the real host's ([`elide::address`]), not the user-info's.
+fn tab_letter(tab: &tabs::Tab) -> char {
+    if tab.title.trim().is_empty() && !tab.url.is_empty() {
+        tabs::Tab { url: elide::address_text(&tab.url), ..tab.clone() }.initial()
+    } else {
+        tab.initial()
+    }
+}
+
 /// `s` cut (with an ellipsis) to fit `w` px.
 fn fit(fonts: &Fonts, s: &str, w: f32) -> String {
     let mut t = fonts.ui();
@@ -1717,7 +1744,7 @@ fn tab_tile(cv: &mut Canvas, ch: &Chrome, fonts: &Fonts, sk: &Skin, t: &tabs::Ta
     }
     rrect(cv, x, y, s, s, TILE_R, if on { sk.tile } else { sk.tile_dim }, false);
     let mut letter = [0u8; 4];
-    let letter: &str = t.initial().encode_utf8(&mut letter);
+    let letter: &str = tab_letter(t).encode_utf8(&mut letter);
     let lw = fonts.ui().measure(letter, FontSel::default(), font_small());
     label_at(cv, fonts, letter, x as f32 + (s as f32 - lw) / 2.0, y, s, sk.bar, x, x + s, font_small());
 }
@@ -1759,7 +1786,7 @@ fn paint_side(ch: &Chrome, cv: &mut Canvas, fonts: &Fonts, sk: &Skin) {
                 let t0 = tx + SIDE_TILE + TILE_GAP;
                 let t1 = if hov { cw - cbox } else { bx + bw - 6 };
                 if t1 > t0 + 4 {
-                    let s = fit(fonts, t.label(), (t1 - t0) as f32);
+                    let s = tab_label(fonts, t, (t1 - t0) as f32);
                     label(cv, fonts, &s, t0 as f32, y, rh, if on { sk.ink } else { sk.dim }, t0, t1);
                 }
                 if hov {
@@ -1901,7 +1928,7 @@ fn paint_tabs(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
         let t0 = tile_x + TILE + TILE_GAP;
         let t1 = if show_close { close_x(tx, tw) - GAP } else { tx + tw - TAB_PAD };
         if t1 > t0 + 4 {
-            let s = fit(fonts, tab.label(), (t1 - t0) as f32);
+            let s = tab_label(fonts, tab, (t1 - t0) as f32);
             label(cv, fonts, &s, t0 as f32, TAB_TOP, body_h, if on { sk.ink } else { sk.dim }, t0, t1);
         }
         if show_close {
@@ -2017,7 +2044,7 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
             label(cv, fonts, PLACEHOLDER, tx0 as f32, ft, fh, sk.dim, tx0, x1);
         }
         None => {
-            let s = elide::middle(&ch.url, (x1 - tx0) as f32, &mut |s| fonts.ui().measure(s, FontSel::default(), font()));
+            let s = address(fonts, &ch.url, (x1 - tx0) as f32);
             label(cv, fonts, &s, tx0 as f32, ft, fh, sk.field_ink, tx0, x1);
         }
     }
@@ -2200,3 +2227,8 @@ fn restyle(app: &mut App) {
     l.put(b" bar=").dec(b.reload as i64).dec(b.star as i64).dec(b.zoom as i64);
     l.wire();
 }
+
+/// FONTSIZE (SR10610): the header painted and clicked on the host, by handlers/aether's test `elf_chrome`, which is this whole program.
+#[cfg(test)]
+#[path = "../../../../handlers/aether/tests/elf_chrome/wiring.rs"]
+mod wiring;

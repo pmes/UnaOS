@@ -474,7 +474,8 @@ pub fn outline(cv: &mut Canvas, x: i32, y: i32, w: i32, h: i32, c: u32) {
 
 /// The status line: `s` in the small face on the theme's status band at the window's foot (the hovered href, the
 /// find bar, a flash); `accent` turns it to the alert band (the find bar with no match).
-pub fn status(cv: &mut Canvas, fonts: &Fonts, s: &str, accent: bool) {
+/// An `address` (and what it is relative to) follows `s`, shown by [`crate::elide::address`].
+pub fn status(cv: &mut Canvas, fonts: &Fonts, s: &str, address: Option<(&str, Option<&str>)>, accent: bool) {
     let th = crate::theme::cur();
     let (y, sh) = (cv.h - status_h(), status_h());
     cv.fill(0, y, cv.w, sh, if accent { th.status_alert } else { th.status_bg });
@@ -484,7 +485,15 @@ pub fn status(cv: &mut Canvas, fonts: &Fonts, s: &str, accent: bool) {
     let mut t = fonts.ui();
     let (a, _, _) = t.line_metrics(sel, crate::chrome::font());
     // FONTSIZE (SR10610): a link may be megabytes long.
-    let s = crate::elide::middle(s, (cv.w - 8) as f32, &mut |s| t.measure(s, sel, crate::chrome::font()));
+    let w = (cv.w - 8) as f32;
+    let mut width = |s: &str| t.measure(s, sel, crate::chrome::font());
+    let s = match address {
+        None => crate::elide::middle(s, w, &mut width),
+        Some((a, base)) => {
+            let room = w - width(s);
+            (String::from(s) + &crate::elide::address(a, base, room, &mut width)).into()
+        }
+    };
     t.draw(4.0, (y + 2) as f32 + a, &s, sel, crate::chrome::font(), ink, &mut |gx, gy, cov| cv.blend(gx, gy, ink, cov));
 }
 

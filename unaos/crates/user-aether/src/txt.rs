@@ -80,6 +80,11 @@ impl Why {
 
 /// Load the faces. `Err` = the font8x8 grid (the `Txt` it carries draws with it).
 pub fn load() -> (Txt, Option<Why>) {
+    load_by(&|path| vein_ring3::files::read_whole(path, FACE_MAX))
+}
+
+/// [`load`], the files read by `read`.
+pub fn load_by(read: &dyn Fn(&[u8]) -> Result<Vec<u8>, i64>) -> (Txt, Option<Why>) {
     let mut eng = Engine::new(CACHE);
     let mut bytes = 0usize;
     let mut faces = 0usize;
@@ -94,7 +99,7 @@ pub fn load() -> (Txt, Option<Why>) {
             let n = d.len() + file.len();
             p[..d.len()].copy_from_slice(d);
             p[d.len()..n].copy_from_slice(file);
-            match vein_ring3::files::read_whole(&p[..n], FACE_MAX) {
+            match read(&p[..n]) {
                 Ok(v) if !v.is_empty() => {
                     got = Some(v);
                     dir = Some(d);

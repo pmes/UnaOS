@@ -6,7 +6,7 @@
 
 mod sizes_kit;
 use font_core::raster::{Rasterizer, Refused};
-use font_core::trust::{Answer, Book, FORGET_ASKED, FORGET_MS, STRIKES};
+use font_core::trust::{Answer, Book, CELLS, FORGET_ASKED, FORGET_MS, STRIKES};
 use font_core::ui::{Engine, Role, Style};
 use font_core::{counted, Allowance, Direction, Font, FrameBudget, GlyphCache, ShapeOptions};
 use sizes_kit::{make::*, within};
@@ -242,7 +242,8 @@ fn a_console_does_not_read_an_advance_again() {
         println!("console of 20,000 cells, an advance {name}: steps {d:?}, strikes {}", e.strikes(0));
         assert!(d[0] > 0 && d[0] < 80_000_000 && d[1] == 0 && d[2] == 0, "{d:?}");
         assert_eq!(e.strikes(0) > 0, struck);
-        // Nobody tells the time, as in the kernel: a cell is no question, or a screen of them would bring back what was struck.
+        // Nobody tells the time, as in the kernel: a cell is a 64th of a question, so what was struck is back after
+        // three or four screens of them, then seven.
         let mut e = Engine::new(2 << 20);
         e.add_face("mono", Role::Mono, false, Font::parse(&b).unwrap());
         let mut d = Vec::new();
@@ -254,7 +255,7 @@ fn a_console_does_not_read_an_advance_again() {
             d.push(e.steps(0) - before);
         }
         println!("  with no clock: {d:?}");
-        assert!(d[1..].iter().all(|&n| n == 0), "cells brought it back: {d:?}");
+        assert!(d[1..].iter().filter(|&&n| n > 0).count() <= 2, "cells bring it back too often: {d:?}");
     }
 }
 /// F13: what is drawn from the cache does not pay for what is made again: 70 texts, more than the cache of runs holds, each shaped at
@@ -375,7 +376,7 @@ fn nobody_tells_the_time() {
                 if told {
                     e.set_now(777);
                 }
-                e.measure(b"A", INK);
+                e.measure(b"AA", INK);
                 asked += 1;
                 assert!(asked < 1 << 20, "until restart");
             }
@@ -388,32 +389,38 @@ fn nobody_tells_the_time() {
         assert!(told || waits[0] <= FORGET_ASKED && waits[1] <= 2 * FORGET_ASKED + 2 && waits[2] <= 4 * FORGET_ASKED + 2);
     }
 }
-/// F32: a console's cells do not age a hostile face's record; texts do. F33: it is looked at in every question, so it comes back at
-/// the very one.
+/// F32, F39: a console's cell, and a text of one character (the kernel's shell in a window draws its lines so), ages a hostile face's
+/// record by a 64th of a question, and a text by a whole one: neither brings it back at every few lines, and each alone does in the end.
 #[test]
-fn cells_do_not_age_a_record() {
+fn a_cell_is_a_64th_of_a_question() {
     let b = costly("tall-edges");
-    let mut e = Engine::new(2 << 20);
-    e.add_face("bad", Role::Sans, false, Font::parse(&b).unwrap());
     let good = plain();
-    e.add_face("good", Role::Mono, false, Font::parse(&good).unwrap());
-    let mut asked = 0;
-    while e.trusted(0) {
-        draw(&mut e, "A", Style { size: 20.0 + asked as f32, ..INK }, 1e6);
-        asked += 1;
+    let mono = Style { role: Role::Mono, ..INK };
+    for (name, weight) in [("cells", CELLS as u64), ("texts of one character", CELLS as u64), ("texts of one long character", CELLS as u64), ("texts", 1)] {
+        let mut e = Engine::new(2 << 20);
+        e.add_face("bad", Role::Sans, false, Font::parse(&b).unwrap());
+        e.add_face("good", Role::Mono, false, Font::parse(&good).unwrap());
+        let mut k = 0;
+        while e.trusted(0) {
+            draw(&mut e, "AA", Style { size: 20.0 + k as f32, ..INK }, 1e6);
+            k += 1;
+        }
+        let before = e.steps(0);
+        let mut asked = 0u64;
+        while !e.trusted(0) {
+            let c = char::from(33 + (asked % 94) as u8);
+            let _ = match name {
+                "cells" => e.draw_char_with(c, mono, 0.0, 14.0, 0, &mut |_, _, _| ()),
+                "texts of one character" => e.draw_with(c.encode_utf8(&mut [0; 4]).as_bytes(), mono, 0.0, 14.0, None, None, 0, &mut |_, _, _| ()),
+                "texts of one long character" => e.measure("\u{416}".as_bytes(), mono),
+                _ => e.measure(b"AA", mono),
+            };
+            asked += 1;
+            assert!(asked <= FORGET_ASKED * weight, "{name}: until restart");
+        }
+        println!("{name}: back after {asked}");
+        assert!(asked > (FORGET_ASKED - 16) * weight && e.steps(0) == before, "{name}: {asked}");
     }
-    let before = e.steps(0);
-    for k in 0..200_000u32 {
-        e.draw_char_with(char::from(33 + (k % 94) as u8), Style { role: Role::Mono, ..INK }, 0.0, 14.0, 0, &mut |_, _, _| ());
-    }
-    assert!(!e.trusted(0) && e.steps(0) == before);
-    let mut texts = 0;
-    while !e.trusted(0) {
-        e.measure(b"A", Style { role: Role::Mono, ..INK });
-        texts += 1;
-    }
-    println!("back after {texts} texts");
-    assert!((FORGET_ASKED - 1..=FORGET_ASKED).contains(&texts));
 }
 /// F34: another `bold_weight` is another width, of a text measured before too.
 #[test]
