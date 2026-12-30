@@ -28,3 +28,7 @@ audio-check: passed=0 not_run=0 failed=0
 timeline_core: passed=1907 not_run=1 failed=0
 stria: passed=1888 not_run=24 failed=1
 FAILED stria::striaentryusage_bare_word_refused_with_usage
+aether: passed=3904 not_run=66 failed=0
+unafs_bench: passed=0 not_run=0 failed=0
+stria-view: passed=391 not_run=0 failed=0
+nle: passed=65 not_run=1 failed=0
