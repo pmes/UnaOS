@@ -4156,7 +4156,8 @@ build_selfbuild4_x86() {
 # * LLD.LNX = LLVM's `lld` at the toolchain's own LLVM release (rustc -vV: LLVM 23.1.8), built here from the release source
 #   tarball (sha256 pinned below) as ONE static-PIE binary (WINDOW2/R85: -fPIE + -static-pie; glibc: the host has no musl C++ runtime; no zlib/zstd, no
 #   plugins, X86 only), stripped. It is a multi-flavour driver: `LLD.LNX -flavor gnu …` is ld.lld. Built ONCE (target/LLD.LNX is
-#   kept; ~1960 ninja steps, about an hour on 4 idle cores; UNAOS_SELFBUILD5_LLD=0 opts out). `UNAOS_LLD_LNX=<path>` stages an operator-supplied static ld.lld
+#   kept; ~1960 ninja steps, about an hour on 4 idle cores), and ONLY WHEN ASKED: UNAOS_SELFBUILD5_LLD=1 (SR10825). Without it an image
+#   carries the LLD.LNX that is there, or none, and one line says which. `UNAOS_LLD_LNX=<path>` stages an operator-supplied static ld.lld
 #   instead; no egress / no cmake+ninja = LLD.LNX absent = `tests selfbuild5` reports lld=skip.
 # * target/LIB/rust (staged as /lib/rust): RUST.LNX's own objects from a rebuild of crates/user-linux-rust whose linker is a
 #   recording wrapper around the toolchain's rust-lld, the std rlibs it links (lib.rmeta dropped, --strip-debug), the musl crt
@@ -4185,9 +4186,14 @@ build_selfbuild5_x86() {
     if [ -n "${UNAOS_LLD_LNX:-}" ] && [ -f "${UNAOS_LLD_LNX}" ]; then
         cp "$UNAOS_LLD_LNX" "$lld"
     fi
-    if [ "${UNAOS_SELFBUILD5_LLD:-1}" = "0" ]; then   # SR10822: no LLVM fetch, no build; a LLD.LNX of an older release stays where it is
-        _sb5_lld_ok "$lld" || _sb_skip 5 "LLD.LNX ${SELFBUILD_LLVM_VER}" "UNAOS_SELFBUILD5_LLD=0"
-    elif ! _sb5_lld_ok "$lld"; then
+    if _sb5_lld_ok "$lld"; then :
+    elif [ "${UNAOS_SELFBUILD5_LLD:-0}" != "1" ]; then   # SR10825: no image or test verb starts an LLVM build by itself
+        if [ -s "$lld" ]; then
+            echo "   SELFBUILD5: LLD.LNX ${SELFBUILD_LLVM_VER} not built, the image carries the older LLD.LNX that is there; UNAOS_SELFBUILD5_LLD=1 builds it (about an hour)"
+        else
+            _sb_skip 5 "LLD.LNX ${SELFBUILD_LLVM_VER}" "not asked for, the image is built without it; UNAOS_SELFBUILD5_LLD=1 builds it (about an hour)"
+        fi
+    else
         rm -f "$lld"
         local ld="$sb/lld" src="$sb/lld/llvm-project-${SELFBUILD_LLVM_VER}.src"
         mkdir -p "$ld"
