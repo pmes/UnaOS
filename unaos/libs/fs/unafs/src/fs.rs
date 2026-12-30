@@ -470,8 +470,11 @@ struct LoadedState {
     grow_lag: bool,
 }
 
-/// A clock someone set this far behind a volume takes the volume's times back with it (seconds).
-const A_DAY: u64 = 86_400;
+const SECOND: u64 = 1_000_000_000;
+/// A clock someone set this far behind a volume takes the volume's times back with it (nanoseconds, as every bound here).
+const A_DAY: u64 = 86_400 * SECOND;
+/// The most folders [`UnaFS::no_room_under`] remembers one by one; past it the answer is yes for every folder.
+const NO_ROOM_MOST: usize = 64;
 
 /// The most changed inodes numbered one by one; past it the whole view gets a new number.
 const CHANGES_MOST: usize = 16384;
@@ -575,8 +578,10 @@ pub struct UnaFS<D: BlockDevice> {
     last: Stamp,
     /// How often it was rounded up to a whole second since the clock was last above it ([`whole`](Self::whole)).
     rounded: u8,
-    /// What this mount has said about its times: 1 = the clock is behind, 2 = files without room.
+    /// What this mount has said about its times: 1 = the clock is behind, 2 = files without room past the cap, 4 = a file without room.
     said: u8,
+    /// The folders of the files that were written without room for exact times in this mount; 0 = any.
+    no_room: BTreeSet<u64>,
     /// UNAFSWRITE2 (B844): the held blocks (block, bytes), newest copy per block. Every read of a write_fresh-class block
     /// looks here first ([`read_held`]); a commit writes them before its barrier, a [`stage`](Self::stage) copies them
     /// into its capture; cleared where a commit LANDS (`commit_flip`) and by `txn_unwind`.
@@ -1424,6 +1429,7 @@ impl<D: BlockDevice> UnaFS<D> {
             last: Stamp::default(),
             rounded: 0,
             said: 0,
+            no_room: BTreeSet::new(),
             root: RootRecord {
                 generation: 0,
                 imap_block: 0,
@@ -1634,6 +1640,7 @@ impl<D: BlockDevice> UnaFS<D> {
             last: loaded.root.last,
             rounded: 0,
             said: 0,
+            no_room: BTreeSet::new(),
             root: loaded.root,
             active_slot: loaded.active_slot,
             imap_tree: loaded.imap_tree,
@@ -2152,10 +2159,10 @@ impl<D: BlockDevice> UnaFS<D> {
             self.rounded = 0;
             self.last = now.at;
         } else if self.last != Stamp::default() {
-            let behind = self.last.secs.saturating_sub(now.at.secs);
-            if behind >= 2 + self.rounded as u64 && self.said & 1 == 0 {
+            let behind = self.last.since(now.at);
+            if behind >= (2 + self.rounded as u64) * SECOND && self.said & 1 == 0 {
                 self.said |= 1;
-                crate::warnlog::warn(&format!("[UNAFS] :: the clock is {behind} s behind the last file time of this volume; a file brought in with its own date may look older than what was built from it, and a build may miss it"));
+                crate::warnlog::warn(&format!("[UNAFS] :: the clock is {} s behind the last file time of this volume; a file brought in with its own date may look older than what was built from it, and a build may miss it", behind / SECOND));
             }
             if now.sure && behind >= A_DAY {
                 crate::warnlog::warn("[UNAFS] :: file times of this volume go back with the clock: files changed from now on look older than those before it");
@@ -2176,7 +2183,7 @@ impl<D: BlockDevice> UnaFS<D> {
         let now = crate::clock::read();
         if now.fine && self.last == Stamp::default() {
             let own = Stamp { secs: inode.ctime, ns: inode.ctime_ns }.max(Stamp { secs: inode.mtime, ns: inode.mtime_ns });
-            if own.secs.saturating_sub(now.at.secs) < 2 {
+            if own.since(now.at) < 2 * SECOND {
                 self.last = own;
             }
         }
@@ -2203,6 +2210,30 @@ impl<D: BlockDevice> UnaFS<D> {
             self.last = Stamp { secs: next, ns: 0 };
         }
         next
+    }
+
+    /// `inode` is written without room for exact times: remembered by its folder, and the first of a mount said by name.
+    fn note_no_room(&mut self, inode: &Inode) {
+        let full = self.no_room.len() >= NO_ROOM_MOST && !self.no_room.contains(&inode.parent);
+        self.no_room.insert(if full { 0 } else { inode.parent });
+        if self.said & 4 == 0 {
+            self.said |= 4;
+            crate::warnlog::warn(&format!("[UNAFS] :: {} (inode {}) has no room for exact times: its attributes fill its record. A build that reads or makes it may miss an edit, or compile again with nothing changed", inode.name.as_deref().unwrap_or("a file"), inode.id));
+        }
+    }
+
+    /// Was a file anywhere below the folder `dir` written without room for exact times in this mount? A build there can miss an edit.
+    pub fn no_room_under(&mut self, dir: u64) -> bool {
+        let at: Vec<u64> = self.no_room.iter().copied().collect();
+        at.into_iter().any(|mut id| {
+            for _ in 0..64 {
+                if id == dir || id == 0 {
+                    break;
+                }
+                id = self.read_inode(id).map_or(0, |i| if i.parent == id { 0 } else { i.parent });
+            }
+            id == dir
+        }) || self.no_room.contains(&0)
     }
 
     /// Stamp every time (creation).
@@ -3207,6 +3238,7 @@ impl<D: BlockDevice> UnaFS<D> {
             && (inode.ctime_ns, inode.mtime_ns, inode.atime_ns) != (0, 0, 0)
             && !inode.ns_fits(inode.meta_bytes().len(), self.superblock.spill_capable())?
         {
+            self.note_no_room(inode);
             let mut i = inode.clone();
             for (secs, ns) in [(&mut i.ctime, &mut i.ctime_ns), (&mut i.mtime, &mut i.mtime_ns), (&mut i.atime, &mut i.atime_ns)] {
                 (*secs, *ns) = (self.whole(Stamp { secs: *secs, ns: *ns }), 0);

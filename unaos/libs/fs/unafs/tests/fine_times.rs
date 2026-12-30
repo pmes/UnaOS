@@ -131,6 +131,95 @@ fn a_clock_set_back_by_a_day_is_followed() {
     assert_eq!(mtime(&mut fs, a), Stamp { secs: T - 86_401, ns: 2 });
 }
 
+/// The clock goes back by 1 s, 10 s or 2 hours between two builds: the edit after it is newer than the outputs, what is built from it is
+/// newer still, and so is the next edit 3 s later, with a restart between or without.
+#[test]
+fn every_edit_after_a_clock_set_back_is_built() {
+    let _g = at(0, true);
+    for back in [1i64, 10, 7200] {
+        for (sure, restart) in [(true, false), (true, true), (false, false), (false, true)] {
+            set(5);
+            SURE.store(sure, SeqCst);
+            let (mut fs, root) = volume();
+            let src = fs.create_file(root, "src".into()).unwrap();
+            let out = fs.create_file(root, "out".into()).unwrap();
+            fs.write_data(out, 0, b"built").unwrap();
+            set(-back * 1_000_000_000);
+            for edit in 0..3i64 {
+                if restart {
+                    fs = again(fs);
+                }
+                fs.write_data(src, 0, &[edit as u8]).unwrap();
+                assert!(mtime(&mut fs, src) > mtime(&mut fs, out), "{back} s back, sure={sure} restart={restart}: edit {edit} not built");
+                fs.write_data(out, 0, &[edit as u8]).unwrap();
+                assert!(mtime(&mut fs, out) > mtime(&mut fs, src), "built again with nothing changed");
+                set((-back + 3 * (edit + 1)) * 1_000_000_000);
+            }
+        }
+    }
+}
+
+/// The bounds are held to the nanosecond, not to the whole seconds of the two times.
+#[test]
+fn a_bound_is_not_met_a_nanosecond_early() {
+    let _g = at(0, true);
+    unafs::warnlog::set_warn_hook(|l| SAID.lock().unwrap().push(l.into()));
+    let said = |w: &str| SAID.lock().unwrap().iter().filter(|l| l.contains(w)).count();
+    let day = 86_400_000_000_000i64;
+    for (back, says, follows) in [(1_001_000_000, 0, false), (1_999_999_998, 0, false), (2_000_000_000, 1, false), (day - 1, 1, false), (day, 1, true)] {
+        set(0);
+        let (mut fs, root) = volume();
+        let a = fs.create_file(root, "a".into()).unwrap();
+        let (last, before) = (fs.last_stamp(), said("behind the last file time"));
+        set(i64::from(last.ns) - back);
+        fs.write_data(a, 0, b"1").unwrap();
+        assert_eq!((said("behind the last file time") - before, fs.last_stamp() < last), (says, follows), "{back} ns back");
+    }
+}
+
+/// What fills an inode is attributes. A file made without them has room for exact times whatever its name, its pieces and its kept
+/// versions, and still has it with the rows that say who may use it.
+#[test]
+fn a_file_starts_with_room_and_only_attributes_take_it() {
+    let _g = at(7, true);
+    unafs::warnlog::set_warn_hook(|l| SAID.lock().unwrap().push(l.into()));
+    let mut fs = UnaFS::format(MemDevice::new(), 64).unwrap();
+    let root = fs.superblock().root_inode;
+    let target = fs.mkdir(root, "target".into()).unwrap();
+    let (deps, other) = (fs.mkdir(target, "deps".into()).unwrap(), fs.mkdir(root, "other".into()).unwrap());
+    let name = "n".repeat(255);
+    let id = fs.create_file(deps, name).unwrap();
+    assert_ne!(mtime(&mut fs, id).ns, 0, "at birth");
+    for n in 0..400u64 {
+        fs.write_data(id, n * 3 * BLK as u64, &[1; 16]).unwrap();
+    }
+    fs.set_attribute(id, "owner".into(), AttributeValue::String("p".repeat(64))).unwrap();
+    for g in 0..8 {
+        fs.set_attribute(id, format!("grants:{}{g}", "q".repeat(63)), AttributeValue::Int(3)).unwrap();
+    }
+    fs.write_data(id, 0, &[2; 16]).unwrap();
+    let i = fs.read_inode(id).unwrap();
+    assert!(i.chunks.len() > 200, "{} pieces", i.chunks.len());
+    assert!(i.ns_fits(i.meta_bytes().len(), true).unwrap() && mtime(&mut fs, id).ns != 0);
+    // The most a ring of versions can take of the record is its stored form.
+    let mut ring = i.clone();
+    ring.versions = vec![0; 8 * BLK];
+    assert!(ring.ns_fits(ring.meta_bytes().len(), true).unwrap(), "with a ring of versions");
+
+    assert!(!fs.no_room_under(target) && !fs.no_room_under(root));
+    let said = |w: &str| SAID.lock().unwrap().iter().filter(|l| l.contains(w)).count();
+    let full = fs.create_file(deps, "full".into()).unwrap();
+    fs.write_data(full, 0, &[1]).unwrap();
+    fill(&mut fs, full);
+    set(9);
+    for n in 0..3 {
+        fs.write_data(full, 0, &[n]).unwrap();
+    }
+    assert_eq!(said("full (inode"), 1, "said once, by name");
+    assert!(fs.no_room_under(target) && fs.no_room_under(deps) && fs.no_room_under(root) && !fs.no_room_under(other));
+    assert!(!again(fs).no_room_under(target), "asked of this mount only");
+}
+
 static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Set back by less, the times go on from the last one, and each mount says once how far the clock is behind.

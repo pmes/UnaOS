@@ -281,16 +281,27 @@ exceptions named in 3 and 4 (`UnaFS::stamp`). "The last time" is that of §R12a;
 1. The clock is past the last time: the clock's time.
 2. It is not: one nanosecond after the last. While the clock stands still or is behind, N changes move the volume N ns, no more.
 3. The clock was set back, or lost. The times go on from the last one by rule 2: an edit is never missed for it. The volume is then
-   ahead of the clock by what it was set back, until the clock has caught up, and each mount says once by how many seconds.
+   ahead of the clock by what it was set back, until the clock has caught up. Once a mount the log says by how many seconds, at the first
+   change that finds the clock 2 s or more behind (and 1 s more for each round-up of rule 4 in force).
    Exception: a clock that a person or a time server set lies 86,400 s or more behind the last time. Then the volume's times were wrong
    and not late: the clock's time is given, the last time goes back to it, and the log says so. Files stamped before that look newer
    than edits after it. A clock that runs from a battery only, or from nothing, never does this.
-4. The inode has no room for the 24 bytes (few extents, and attributes that nearly fill the block): the next whole second, 0 ns, and
+   Every bound here is measured in nanoseconds between the two times, never by their seconds alone.
+4. The inode has no room for the 24 bytes: the next whole second, 0 ns, and
    the last time becomes that. **The cap:** this is done twice at most until the clock is past the last time again. Any
    further change of such a file gets the whole second the volume stands at, 0 ns, and moves the last time only by rule 2's
    nanosecond. With the clock in second S: the first such change gets S+1, the second S+2, all others S+2 again. So such files never put the volume
    2 s ahead (beside rule 2's nanoseconds), however many they are and however long it goes on. After the cap the order AMONG such files,
    and between one of them and a file with nanoseconds in the same second, is lost, and each mount says so once.
+   **What that costs a build**, both ways (the cloud's lane, 2026-12-30, 12 rounds each): outputs AND source without room, 11 of 12 edits
+   missed; dep-info without room beside a source with it, 12 of 12 builds with nothing changed compiled again. So the first such write of
+   a mount is logged by the file's name with that consequence, and a Linux program that asks `statfs` of a folder is told, in its terminal,
+   when any file below it was written without room in this mount (`UnaFS::no_room_under`).
+   **When it happens.** Only attributes take the room: extents go to blocks of their own, and so does the ring of versions. A file made
+   without attributes always starts with room, whatever its name, and keeps it with 400 extents, a ring of versions, an owner and eight
+   grants (test `a_file_starts_with_room_and_only_attributes_take_it`). It takes about 3.6 KB of attributes: 13 texts of 250 bytes, or as many
+   vectors of 62 numbers. A file that is given such attributes as it is made (`create_files_batch`) can start without room.
+   In a build's target folder on UnaOS 0 of 68 files had none.
 5. A clock with whole seconds only (an embedder's `set_clock_hook`): its seconds as they are, in no order, nothing recorded.
 
 What a volume ahead of the clock costs: a source brought in with its own date (`cp -p`, `tar`, `rsync`) after a build can be older than

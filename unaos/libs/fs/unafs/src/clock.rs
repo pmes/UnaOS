@@ -39,6 +39,14 @@ pub struct Stamp {
     pub ns: u32,
 }
 
+impl Stamp {
+    /// Nanoseconds from `earlier` to this; 0 when that is later.
+    pub fn since(self, earlier: Stamp) -> u64 {
+        let ns = |t: Stamp| t.secs as u128 * 1_000_000_000 + t.ns as u128;
+        u64::try_from(ns(self).saturating_sub(ns(earlier))).unwrap_or(u64::MAX)
+    }
+}
+
 /// One reading of the clock, seconds and nanoseconds together (two readings could lie either side of a second).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Now {

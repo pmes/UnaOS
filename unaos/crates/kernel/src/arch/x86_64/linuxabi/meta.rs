@@ -190,16 +190,30 @@ fn linkat(p: &LinuxProc, from: (i64, u64), to: (i64, u64), flags: u64) -> i64 {
     if sys::stat_full(&t, &p.principal).is_ok() { -EEXIST } else { -EPERM }
 }
 
-/// `struct statfs` of the UnaFS volume.
-fn room(p: &LinuxProc, native: bool, buf: u64) -> i64 {
-    if !native {
-        return -ENOSYS;
-    }
-    let r = sys::pin(|| crate::fs::unafs::with_unafs_read(|fs| (fs.superblock().block_count, fs.free_blocks())).map_err(mount));
-    let (all, free) = match r {
+/// `struct statfs` of the UnaFS volume, asked by the name or the open file `at` (`None`: another volume). When a file below that folder
+/// was written without room for exact times, the terminal is told, once a boot (SR10806).
+fn room(p: &LinuxProc, at: Option<Result<String, u64>>, buf: u64) -> i64 {
+    static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    let Some(at) = at else { return -ENOSYS };
+    let r = sys::pin(|| {
+        crate::fs::unafs::with_unafs_read(|fs| {
+            let id = match &at {
+                Ok(name) => fs.resolve_path(name).unwrap_or(0),
+                Err(id) => *id,
+            };
+            (fs.superblock().block_count, fs.free_blocks(), fs.no_room_under(id))
+        })
+        .map_err(mount)
+    });
+    let (all, free, inexact) = match r {
         Ok(x) => x,
         Err(e) => return sys::obj_errno(e),
     };
+    if inexact && !SAID.swap(true, core::sync::atomic::Ordering::AcqRel) {
+        let t = "a file here has no room for exact times (too many attributes): a build may miss an edit, or compile again with nothing changed\n";
+        serial_print!("[linuxabi] {}", t);
+        fd::out_push(t.as_bytes());
+    }
     let mut s = [0u8; 120];
     // f_type ("UNAF"), f_bsize, f_blocks, f_bfree, f_bavail, f_files, f_ffree, f_fsid, f_namelen, f_frsize
     for (i, v) in [0x554E_4146, ::unafs::BLOCK_SIZE, all, free, free, 0, 0, 0, 255, ::unafs::BLOCK_SIZE].into_iter().enumerate() {
@@ -216,14 +230,18 @@ fn statfs(p: &LinuxProc, path: u64, buf: u64) -> i64 {
     if let Err(e) = sys::stat_full(&full, &p.principal) {
         return e;
     }
-    let native = crate::fs::bootdisk::live_table().volume_name(&full).is_ok_and(|v| v == "native");
-    room(p, native, buf)
+    let mt = crate::fs::bootdisk::live_table();
+    let native = mt.volume_name(&full).is_ok_and(|v| v == "native");
+    room(p, native.then(|| vfs::native_volume_abs(&mt, &full).map_err(|_| 0)), buf)
 }
 
 fn fstatfs(p: &LinuxProc, fdn: u64, buf: u64) -> i64 {
     let Some(d) = sys::get(p, fdn) else { return -EBADF };
-    let native = matches!(&*fd::lk(&d.k), Kind::File { pin, .. } | Kind::Dir { pin, .. } if matches!(pin.key, ObjKey::Native(_)));
-    room(p, native, buf)
+    let at = match &*fd::lk(&d.k) {
+        Kind::File { pin, .. } | Kind::Dir { pin, .. } => native_id(pin).map(Err),
+        _ => None,
+    };
+    room(p, at, buf)
 }
 
 /// `getrandom(buf, len, flags)`: at most 32 MiB - 1 a call, as Linux; a short count is a legal answer.
