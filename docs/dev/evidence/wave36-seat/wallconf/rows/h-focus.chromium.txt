@@ -1,0 +1,63 @@
+blurs() | one | one at the end: keys c field  false BODY
+blurs() | one | page at the end: keys ab field b true j
+blurs() | one | two at the end: keys d field  true BODY
+blurs() | page | one at the end: keys c field c false BODY
+blurs() | page | page at the end: keys ab field  true j
+blurs() | page | two at the end: keys d field  true BODY
+blurs() | two | one at the end: keys c field c false BODY
+blurs() | two | page at the end: keys ab field b true j
+blurs() | two | two at the end: keys d field  true BODY
+field.focus() | one | one at the end: keys abcd field abcd true field
+field.focus() | one | page at the end: keys  field  true i
+field.focus() | one | two at the end: keys  field  false BODY
+field.focus() | page | one at the end: keys  field  false BODY
+field.focus() | page | page at the end: keys abcd field bcda true field
+field.focus() | page | two at the end: keys  field  false BODY
+field.focus() | two | one at the end: keys  field  false BODY
+field.focus() | two | page at the end: keys  field  true j
+field.focus() | two | two at the end: keys abcd field abcd true field
+frames_of(parent, 0) | one | one at the end: keys abcd field c true BODY
+frames_of(parent, 0) | one | page at the end: keys  field  true i
+frames_of(parent, 0) | one | two at the end: keys  field  false BODY
+frames_of(parent, 0) | page | one at the end: keys abcd field c true BODY
+frames_of(parent, 0) | page | page at the end: keys  field  true i
+frames_of(parent, 0) | page | two at the end: keys  field  false BODY
+frames_of(parent, 0) | two | one at the end: keys abcd field c true BODY
+frames_of(parent, 0) | two | page at the end: keys  field  true i
+frames_of(parent, 0) | two | two at the end: keys  field  false BODY
+frames_of(parent, 1) | one | one at the end: keys  field  false BODY
+frames_of(parent, 1) | one | page at the end: keys  field  true j
+frames_of(parent, 1) | one | two at the end: keys abcd field  true BODY
+frames_of(parent, 1) | page | one at the end: keys  field  false BODY
+frames_of(parent, 1) | page | page at the end: keys  field  true j
+frames_of(parent, 1) | page | two at the end: keys abcd field  true BODY
+frames_of(parent, 1) | two | one at the end: keys  field  false BODY
+frames_of(parent, 1) | two | page at the end: keys  field  true j
+frames_of(parent, 1) | two | two at the end: keys abcd field  true BODY
+parent.focus() | one | one at the end: keys  field  false BODY
+parent.focus() | one | page at the end: keys abcd field b true BODY
+parent.focus() | one | two at the end: keys  field  false BODY
+parent.focus() | page | one at the end: keys  field  false BODY
+parent.focus() | page | page at the end: keys abcd field b true BODY
+parent.focus() | page | two at the end: keys  field  false BODY
+parent.focus() | two | one at the end: keys  field  false BODY
+parent.focus() | two | page at the end: keys abcd field b true BODY
+parent.focus() | two | two at the end: keys  field  false BODY
+top.focus(); field.focus() | one | one at the end: keys abcd field abcd true field
+top.focus(); field.focus() | one | page at the end: keys  field  true i
+top.focus(); field.focus() | one | two at the end: keys  field  false BODY
+top.focus(); field.focus() | page | one at the end: keys  field  false BODY
+top.focus(); field.focus() | page | page at the end: keys abcd field bcda true field
+top.focus(); field.focus() | page | two at the end: keys  field  false BODY
+top.focus(); field.focus() | two | one at the end: keys  field  false BODY
+top.focus(); field.focus() | two | page at the end: keys  field  true j
+top.focus(); field.focus() | two | two at the end: keys abcd field abcd true field
+window.focus() | one | one at the end: keys abcd field c true BODY
+window.focus() | one | page at the end: keys  field  true i
+window.focus() | one | two at the end: keys  field  false BODY
+window.focus() | page | one at the end: keys  field  false BODY
+window.focus() | page | page at the end: keys abcd field b true BODY
+window.focus() | page | two at the end: keys  field  false BODY
+window.focus() | two | one at the end: keys  field  false BODY
+window.focus() | two | page at the end: keys  field  true j
+window.focus() | two | two at the end: keys abcd field  true BODY
