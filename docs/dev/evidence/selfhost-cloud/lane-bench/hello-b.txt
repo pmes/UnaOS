@@ -1,0 +1,61 @@
+# hello-b: una-lane at 87bbb60ef, the layer read at 9c41ff594
+
+ANSWERED AS UNAOS DOES, where Linux would answer otherwise (in order of first use): 12 kinds, 230 calls
+  stat                          185  rust-lld 54, rustc 131
+      first at 0.004 s, rustc[2610]: fstat "/root/.rustup/toolchains/nightly-2026-10-26-x86_64-unknown-linux-gnu/lib/librustc_driver-aaa8b10abbb2de39.so" -> 0   (sys.rs:407)
+  stat.mode                       5  rust-lld 3, rustc 2
+      first at 0.004 s, rustc[2610]: fstat "/root/.rustup/toolchains/nightly-2026-10-26-x86_64-unknown-linux-gnu/lib/librustc_driver-aaa8b10abbb2de39.so": shown as a program -> 0   (sys.rs:407)
+  set_robust_list                 8  hostld 1, rust-lld 2, rustc 5
+      first at 0.008 s, rustc[2610]: set_robust_list(0x7f7f203c19a0, 0x18) -> 0   (sys.rs:1184)
+  rseq                            3  hostld 1, rust-lld 1, rustc 1
+      first at 0.008 s, rustc[2610]: rseq(0x7f7f203c1fe0, 0x20, 0x0) -> ENOSYS   (sys.rs: no arm)
+  rlimit                          8  hostld 1, rust-lld 1, rustc 6
+      first at 0.012 s, rustc[2610]: limit of resource 3 -> 0   (sys.rs:1147)
+  path./proc/sys/vm/overcommit_memory        1  rustc 1
+      first at 0.012 s, rustc[2610]: open "/proc/sys/vm/overcommit_memory" -> ENOENT   (^shell.rs:7637)
+  path./sys/kernel/mm/transparent_hugepage/enabled        1  rustc 1
+      first at 0.012 s, rustc[2610]: open "/sys/kernel/mm/transparent_hugepage/enabled" -> ENOENT   (^shell.rs:7637)
+  path./proc/self/maps            1  rustc 1
+      first at 0.015 s, rustc[2610]: openat "/proc/self/maps" -> ENOENT   (^shell.rs:7637)
+  path./proc/self/statm           1  rustc 1
+      first at 0.016 s, rustc[2610]: openat "/proc/self/statm" -> ENOENT   (^shell.rs:7637)
+  console                        15  rustc 15
+      first at 0.016 s, rustc[2610]: ioctl(fd 2, TCGETS) on the console -> 0   (sys.rs:1024)
+  path./proc/self/cgroup          1  rustc 1
+      first at 0.018 s, rustc[2610]: openat "/proc/self/cgroup" -> ENOENT   (^shell.rs:7637)
+  clone.vfork                     1  rustc 1
+      first at 0.084 s, rustc[2610]: clone3(flags 0x100004100): a plain fork -> 0   (thread.rs:323)
+
+WAIVED: Linux answered, where UnaOS would answer otherwise: 0 kinds, 0 calls
+
+PROCESSES: 3 programs started; at once at most 2 processes, 5 threads (4 not the first of their process)
+      189 MiB resident     483 MiB mapped   3 threads  exit 0    rustc hello.rs -Clinker=hostld -Zunstable-options -Clinke
+       90 MiB resident     353 MiB mapped   2 threads  exit 0    rust-lld 57 arguments, -o hello
+        0 MiB resident       1 MiB mapped   1 threads  exit -    hostld 50 arguments, -o hello
+  sum of all at one moment (sampled): 180 MiB resident
+
+UNSHAPED, not judged by this run:
+  loader                      2  programs started that ask for an interpreter; the host's own ld.so loads them; UnaOS's ldso_core refuses a glibc program by name (SR2144) and carries its own bounds
+  mmap-address                0  mmap calls that hint an address; UnaOS ignores the hint and places maps in its two windows
+  resident-budget             0  sysinfo calls; UnaOS bounds resident pages by its heap share and frame pool; see the peak below
+  signal-mask                 0  mask changes in a process of more than one thread; UnaOS keeps one mask for the whole process (signal.rs)
+  signal-delivery             0  handlers that ran and returned; UnaOS enters a handler at a system call's end only; a fault is never delivered to one
+  dir-order                   8  directory reads; the order of names is the volume's
+  unlinked-open               0  unlinks of a file some process has open or mapped; UnaOS names an open file by its path: later reads find nothing
+  renamed-open                0  renames of a file some process has open or mapped; the same
+  pipe-partial-write          0  writes over 4096 bytes into a pipe; UnaOS takes what fits and returns; Linux waits until all is written
+  futex-shared                1  futex calls without the private flag; UnaOS keys a futex by address space: one shared by two processes never wakes
+  futex-realtime              0  futex waits with a deadline on the real-time clock; UnaOS compares it with its uptime; Linux with the date
+  vfork-memory                0  vfork, or clone with CLONE_VM and CLONE_VFORK; UnaOS gives a plain fork: the child cannot tell the parent of a failed execve through memory
+  socketpair-stream           0  socketpairs that are not SOCK_STREAM; UnaOS serves them as a byte stream, without message bounds
+  iov-clamp                   0  readv and writev calls; UnaOS stops at the first element over 1 MiB
+  wait4-rusage                0  wait4 calls that ask for resource use; UnaOS does not write it
+  sleep-absolute              0  clock_nanosleep calls with a flag; UnaOS reads the time as a span
+  fsync                       0  fsync and fdatasync calls; no device flush there: what a power cut would lose cannot be shown here
+  msync                       0  msync calls; UnaOS writes the pages and flushes no device
+  o-sync                      0  opens with O_SYNC or O_DSYNC; UnaOS drops the flag
+  exec-self                   0  execve of /proc/self/exe; answered by Linux, as UnaOS answers it
+
+HAND-WRITTEN: 148 lines of hand.tsv stand for 126 of the 138 calls served; 98 say the answer is not Linux's
+RUN: exit 0 after 0.2 s; 1915 calls asked, 3 vDSO images patched
+una-lane: exit=0 NOT JUDGED: loader=2 mmap-address=0 resident-budget=0 signal-mask=0 signal-delivery=0 dir-order=8 unlinked-open=0 renamed-open=0 pipe-partial-write=0 futex-shared=1 futex-realtime=0 vfork-memory=0 socketpair-stream=0 iov-clamp=0 wait4-rusage=0 sleep-absolute=0 fsync=0 msync=0 o-sync=0 exec-self=0
