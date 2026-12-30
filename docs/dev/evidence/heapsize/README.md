@@ -249,4 +249,37 @@ The copy step of metal.md, pasted, copied the first file and printed STOP for th
 | `echo x; K8_FEATS="${K8_FEATS},heapgrow"` in `kernel8()` | RED |
 | the same after `   # "; ` on another line | RED |
 | a second command after the allowed feature line | RED |
+| `pick` gives a held board 256 MiB (closing round) | RED |
+| one more call of `pick` (closing round) | RED |
 | the call of `k8_card_check` replaced by `:` | NO VERDICT (exit 2) |
+
+# Closing round: the card itself in QEMU raspi4b
+
+The runs above were test builds. This is the card file of `UNAOS_TESTF=0 UNAOS_HEAPPROBE=1 ./arroyo kernel8` with
+image-line-pi.env at 1920x1200, and the `kernel8.img` of the same build, both copied and booted with `qemu-system-aarch64
+-machine raspi4b -kernel … -drive if=sd,…`: not through `kernel8-test`, which adds the features `tests-at-boot` and `census`.
+No spec was replayed. The card check on that file is the card's own answer, since it is the card's file:
+
+```
+card check: UnaOS-pi4-card.img heapgrow=0 heapprobe=2 control=1 -> PASS
+```
+
+An image of `kernel8-test` normally says `heapgrow=1 … -> FAIL`, because that verb arms the big heap; that is what the check is
+for. With `UNAOS_HEAPGROW=0` it says PASS as well: the check reads what is in the file, not what the file is called.
+
+```
+[heap] source=mailbox ram_mib=960 window=[0x2000000,0x5000000) mib=48 why=held free_kb=3816 at=desktop
+[heapprobe] readback 1 UNCHANGED bytes=0xd000000 since_desktop_s=60 usb=0 net=0 WEAK: no-usb-device-in-use no-network-lease
+[heapprobe] readback 2 UNCHANGED bytes=0xd000000 since_desktop_s=120 usb=0 net=0 WEAK: no-usb-device-in-use no-network-lease
+[heapprobe] readback 3 UNCHANGED bytes=0xd000000 since_desktop_s=180 usb=0 net=0 WEAK: no-usb-device-in-use no-network-lease
+```
+
+It went on to `readback 16`, 960 s after the desktop, all UNCHANGED, with no panic, until these lines were read.
+
+**What an earlier boot of the card file changed.** The first card boot (code of 68cce61cf, 23 readbacks, 1,380 s, no panic)
+printed `user=0 … WEAK: nobody-logged-in` in every line, and its screen showed the desktop with five windows and no account
+form: the Pi's boot never runs the accounts service (pi-queue PILOGINSERVICE). No line on the board could have been without
+WEAK. So `user=` is gone from the line, and the lines with `user=1` in round 3 above are from test builds of the older code.
+
+**Free heap at the desktop**, one boot each: 2,080 kB (first card boot), 3,816 kB (second), 5,469 kB (the same card without
+`UNAOS_QUARRY`). The board adds the network and USB, which QEMU does not have; whether it fits there has not been seen.

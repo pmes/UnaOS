@@ -1,116 +1,84 @@
-# The one measuring boot of the Pi 4 (HEAPPROBE, LEDGER SR10721)
+# One test boot of the Pi 4
 
-**The question.** The kernel heap has 48 MiB, from 32 to 80 MiB. We want to give it 256 MiB, from 32 to 288 MiB. Does the
-firmware, or a device, write in the 208 MiB it would newly take? QEMU cannot answer this. One boot of the real board can.
+**Why.** UnaOS on the Pi works with a small piece of memory. We want to give it a larger one. First we must know that nothing
+else in the board writes there. This boot looks once a minute and writes the answer to the serial line.
 
-**What the boot does.** It prints what the firmware says about memory. It fills the free part of that range with a pattern.
-From the desktop on it reads the range back every minute and prints one numbered line each time, for as long as the board is
-on. The last line is the strongest. The heap stays at 48 MiB. Programs have 192 MiB less than usual on this boot. The card
-carries no list of typed tests, so no test windows open by themselves after the desktop; the tests built into the kernel
-still draw on the screen before it.
+**This card is for this test only.** Do not install from it. Do not use it for daily work.
 
-**What can go wrong.** If the firmware does use that memory, the pattern overwrites it, and the board may stop or lose its
-picture. That is an answer too: keep the capture and switch off. The probe writes nothing to the card. The rest of the
-image does write to it (logs, settings), as every image does.
+You need the Pi, its card, a USB keyboard, a USB mouse, a network cable to your router, and the serial probe on the computer
+that records. It takes about 40 minutes. Paste each command as it stands. If you do not see what is written, stop and tell the seat.
 
-## 1. Build and stage (the seat does this)
+## Write the card
 
-From `unaos/`:
+1. Put the Pi's card in the computer.
 
-    set -a; . scripts/image-line-pi.env; set +a
-    UNAOS_HEAPPROBE=1 UNAOS_FBW=1920 UNAOS_FBH=1200 ./arroyo kernel8
+       lsblk -o NAME,SIZE,LABEL,MOUNTPOINTS /dev/mmcblk0
 
-The card build writes `target/UnaOS-pi4-card.img`. The test verbs write `target/UnaOS-pi4-qemu.img`, which must never go on a
-card. The build deletes the old card file first and ends with this line; without `PASS` there is no card file:
+   *You will see* one card. Its size must be the Pi card's, and no label may be `UNAOS-ORIN`.
+2. Write the card. **This erases all of it.**
 
-    card check: UnaOS-pi4-card.img heapgrow=0 heapprobe=<not 0> control=<not 0> -> PASS
+       ~/unaos-bench/tools/flash-pi4.sh "$(ls -t ~/unaos-bench/flash/pi4/UnaOS-pi4-heapprobe-*.img | head -1)"
 
-Then look at the FILE yourself, and copy it only if it is right. Paste this as one piece:
+   *You will see* `FLASH VERIFIED` at the end.
+3. Put the card in the Pi. Leave the Pi without power.
 
-    SRC=target/UnaOS-pi4-card.img
-    IMG=~/unaos-bench/flash/pi4/UnaOS-pi4-heapprobe-$(date -u +%Y%m%dT%H%MZ)-$(git rev-parse --short=7 HEAD).img
-    test -s "$SRC" \
-      && LC_ALL=C grep -a -o -F '[heapprobe] mailbox' "$SRC" \
-      && ! LC_ALL=C grep -a -o -F '[heap] heapgrow image' "$SRC" \
-      && cp "$SRC" "$IMG" && sha256sum "$IMG" || echo "STOP: not a probe card, nothing to stage"
+## Start the recording
 
-It must print `[heapprobe] mailbox` (the probe is in the file), must not print `[heap] heapgrow image` (the big test heap is
-not), and must end with the checksum. If it says STOP, do not go on.
+4. Put the last recording aside.
 
-Write the boot's question in `~/unaos-bench/PLAYBOOK-pi4.md`, run `~/unaos-bench/tools/stage-pi4.sh "$IMG"`, and add the
-line it asks for to `~/unaos-bench/flash/pi4/MANIFEST`. The card tool refuses an image that has no line there.
+       cd ~/unaos-bench/capture && if [ -e pi4-heapprobe ]; then mv -v pi4-heapprobe pi4-heapprobe-until-$(date +%Y%m%dT%H%M%S); fi
 
-## 2. Write the card
+   *You will see* one line about a renamed folder, or nothing the first time.
+5. Plug the serial probe into the computer and the Pi. Check that nobody else is listening.
 
-**This erases the whole card.** Put in the Pi's card, and look before you write:
+       ls /dev/ttyACM0 && lsof /dev/ttyACM0
 
-    lsblk -o NAME,SIZE,LABEL,MOUNTPOINTS /dev/mmcblk0
+   *You will see* only `/dev/ttyACM0`. More lines mean that something else holds it.
+6. Start the recording. Leave this window open until step 15.
 
-The size must be the Pi card's, and the label must not be `UNAOS-ORIN`. The tool does not check which card it is. Then, with
-the full path of the staged image:
+       python3 ~/unaos-bench/tools/line-butler.py /dev/ttyACM0 ~/unaos-bench/capture/pi4-heapprobe
 
-    ~/unaos-bench/tools/flash-pi4.sh ~/unaos-bench/flash/pi4/UnaOS-pi4-heapprobe-<stamp>-<git7>.img
+   *You will see* nothing: it just waits. If the prompt comes back, it is not recording.
+7. Open a second window and watch the recording there.
 
-It must end with `FLASH VERIFIED`.
+       tail -f ~/unaos-bench/capture/pi4-heapprobe/raw.log
 
-## 3. Boot
+   *You will see* `=== line-butler holds /dev/ttyACM0 @ …`. That line means it is recording.
 
-Do only what is listed here. The heap is small on this boot (about 5.7 MB was free at the desktop in QEMU), and opening
-windows or programs can use it up and stop the board before the answer.
+## Boot
 
-1. **Before power-on**, plug in the serial probe, a USB keyboard, a USB mouse, and a network cable to a router that gives out
-   addresses. Later does not count for the cable. Leave everything plugged in until the end.
-2. Check that the serial capture is running. Switch the board on from cold.
-3. For some time the screen shows boot text and test windows that open and close by themselves. Do nothing until that stops.
-4. The card is new, so it asks you to make an account: a name and a password, typed twice. Any will do for this boot. Do not
-   use a password you use elsewhere.
-5. At the desktop, move the pointer around for a few seconds, about once a minute. Open nothing.
-6. Go on for **ten minutes after you made the account**. Longer is better. Each minute the capture gets one more line that
-   starts `[heapprobe] readback`. The first comes one minute after the serial line `:: DESK: desktop armed`, not after you
-   see the desktop.
-7. Switch off, and read the last line.
+8. Plug the keyboard, the mouse and the network cable into the Pi. Later is too late for the cable. Leave all three in.
+9. Switch the Pi on.
+   *You will see* new lines in the second window within a minute, the first ones starting with `MESS:`. If none come, pull the
+   power and tell the seat.
+10. Wait, and touch nothing.
+    *You will see* boot text, then a desktop with several windows that opened by themselves: Console, Quarry, Shell, 3D, Pulse.
+    If that has not come after 15 minutes, go to step 14.
+11. If the screen asks you to make an account, make one: any name, any password, but not one you use elsewhere.
+    *You will see*, most likely, no such question. That is normal on the Pi today.
+12. Look at the clock. For **fifteen minutes** from now, move the pointer a little about once a minute. Open nothing and close
+    nothing: memory is very short on this boot.
+    *You will see* the pointer stop for up to a second each minute. That is expected: it is the test reading memory.
+13. Look at the second window.
+    *You will see* a line with `[heapprobe] readback` for each minute.
+14. Pull the Pi's power. The card may be left in any state.
+15. Press Ctrl-C in both windows.
 
-If the last lines say `memory allocation of … failed`, that is the small heap, not the answer. Keep the capture and boot again.
-How long this board takes to reach the desktop with this image has not been measured. If there is no desktop after 10 minutes,
-or no `readback` line 3 minutes after `:: DESK: desktop armed`, stop. That boot gave no answer. Keep the capture.
+## Read the answer
 
-## 4. Read
+16. Show the lines of this boot.
 
-    awk 'index($0,"[heapprobe]") || index($0,"[heap]") || index($0,"[frames]")' <the capture>
+        LC_ALL=C awk 'index($0,"[heapprobe] image end="){n=0} index($0,"[heapprobe] readback"){a[n++]=$0} END{for(i=0;i<n;i++)print a[i]; if(!n)print "NO READBACK IN THE LAST BOOT"}' ~/unaos-bench/capture/pi4-heapprobe/raw.log
 
-If the capture holds older boots, read only the last one.
+    *You will see* about fifteen lines or more. Look at the **last ten**.
 
-First check two lines. If either is different, the boot measured something else; keep the capture and tell the seat.
+- **All ten say `UNCHANGED`, and none says `WEAK`: good.** Nothing wrote there. The larger memory may go ahead. Tell the seat.
+- **All ten say `UNCHANGED`, but some say `WEAK`: something was missing.** The end of the line names it. Put it right and do it all again from step 1:
+  - `no-usb-device-in-use`: plug the keyboard and mouse in before power-on, in other sockets. If only one line of the ten says
+    this, it does not matter: count it as good.
+  - `no-network-lease`: check the cable and the router, before power-on.
+- **Any line says `CHANGED`: stop.** Something else uses that memory. Leave the Pi off. Send that line to the seat.
+- **Anything else** (`OURS`, `SKIP`, `NO READBACK`, fewer than ten lines, or the Pi stopped by itself): no answer yet. Tell the
+  seat before you try again.
 
-    [heap] source=dtb ram_mib=… window=[0x2000000,0x5000000) mib=48 why=held … at=boot
-    [heapprobe] filled bytes=0xd000000 range=[0x2000000,0x12000000); …
-
-A different range means the firmware reserved something there and the test moved. A smaller `bytes=` means no free 256 MiB was
-found, or the board reported less than 900 MiB. The `filled [` lines show what was measured. `why=fallback`, or `capped=1` on
-the `[frames] pool` line, means the board's memory list could not be read.
-
-Then the answer: the **last** line that starts `[heapprobe] readback`.
-
-    awk 'index($0,"[heapprobe] readback")' <the capture> | tail -1
-
-The number after `readback` counts the minutes. `since_desktop_s=` is the time since the desktop was armed. `user=1` means
-somebody had logged in, `usb=1` that a keyboard, a mouse or a stick was in use, `net=1` that the cable was in and a router had
-given an address. Those three are only what was true at that readback, so look at the earlier lines too.
-
-| Last line | What it means | What next |
-|---|---|---|
-| `UNCHANGED … user=1 usb=1 net=1`, and at least ten lines in a row before it say the same | No write was seen in that time, with a person logged in, a USB device in use and a network address leased. | The heap may grow, by a seat order (QUEUE HEAPMETAL). |
-| `UNCHANGED … WEAK: …`, or fewer than ten such lines | No write was seen, but something was not running, and the line names it; or the time was short. | Fix it, and boot again. |
-| `CHANGED first=… words=… at_readback=…` | The memory itself changed: the firmware, a device, or a fault of our own that had already reached memory. `first=`, `words=`, `want=` and `got=` are from the readback that first saw it (`at_readback=`) and stay in every later line. `now_words=` and `now_last=` are from this readback. `WEAK` does not matter here. | The heap must not grow over that address. Keep the capture. |
-| `OURS first=… words=…` | One of our own cores wrote there, and the write was still in its cache: a fault of our own, not the firmware. | The heap must not grow yet. Keep the capture. |
-| `SKIP` | Nothing was free to fill. | No answer. Tell the seat. |
-| no `readback` line | The board stopped, or was switched off too early. | No answer, unless it stopped by itself: then the last line matters. |
-
-`ours_words=` in a CHANGED line counts writes of the `OURS` kind seen in the same boot.
-
-**What UNCHANGED does not say.** The probe sees a write only if it comes between the fill and a readback and changes the
-word. It does not see memory the firmware only reads, a write that was over before the fill, or something that writes less
-often than the board was on.
-
-Keep the whole capture. The lines before the heap (`memory`, `reserved-memory`, `memreserve`, `dtb`, `mailbox`,
-`framebuffer`, `image end`) are the board's memory map, which we have not recorded before.
+Keep the folder `~/unaos-bench/capture/pi4-heapprobe`. Before the Pi is used again, write a normal image to the card.
