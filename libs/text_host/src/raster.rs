@@ -16,7 +16,8 @@
 
 use crate::Face;
 use font_core::path::{OutlineSink, Path, PathCmd};
-use font_core::raster::{Rasterizer, RenderMode, Scaled};
+use font_core::raster::{Rasterizer, Refused, RenderMode, Scaled};
+use font_core::trust::Book;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -213,8 +214,13 @@ fn skew(p: &Path, k: f32) -> Path {
 
 /// Rasterizes one glyph of `face` at `size` px with its origin at x phase `sub` quarters.
 pub fn rasterize(face: &Face, gid: u16, size: f32, sub: u8) -> Option<GlyphMask> {
+    drawn(face, gid, size, sub).ok().flatten()
+}
+
+/// [`rasterize`], or that the heap had no room, which is no answer to keep.
+fn drawn(face: &Face, gid: u16, size: f32, sub: u8) -> Result<Option<GlyphMask>, Refused> {
     if !(size > 0.0 && size <= 4096.0) {
-        return None;
+        return Ok(None);
     }
     let upem = face.font.units_per_em.max(1) as f32;
     // FONTHINT (SR62): installed faces get fontconfig's hintslight as Chromium applies it (FreeType
@@ -230,10 +236,13 @@ pub fn rasterize(face: &Face, gid: u16, size: f32, sub: u8) -> Option<GlyphMask>
     let in_px = hinted.is_some();
     let (mut path, unit) = match hinted {
         Some(p) => (p, size / upem),
-        None => (face.font.glyph_path(gid)?, 1.0),
+        None => match book(|b| b.glyph_path(face.id, &face.font, gid, over_key(gid, size))) {
+            Some(p) => (p, 1.0),
+            None => return missing(face, gid, size, sub),
+        },
     };
     if path.is_empty() {
-        return None;
+        return Ok(None);
     }
     if face.synth_bold {
         path = embolden(&path, upem / 24.0 * unit);
@@ -243,25 +252,48 @@ pub fn rasterize(face: &Face, gid: u16, size: f32, sub: u8) -> Option<GlyphMask>
     }
     let scale = if in_px { 1.0 } else { size / upem };
     let sub_x = sub as f32 / 4.0;
-    let x0 = (sub_x + path.x_min * scale).floor() as i32 - 1;
-    let x1 = (sub_x + path.x_max * scale).ceil() as i32 + 1;
-    let y0 = (-path.y_max * scale).floor() as i32 - 1;
-    let y1 = (-path.y_min * scale).ceil() as i32 + 1;
-    let (w, h) = ((x1 - x0).max(1) as usize, (y1 - y0).max(1) as usize);
+    // The box and the steps go by the size asked for, not by where the font puts its points (LEDGER SR10610).
+    let Some((x0, y0, w, h)) = font_core::raster::glyph_box(&path, scale, size, sub_x, 0.0) else { return Ok(None) };
     if w * h > 1 << 22 {
-        return None;
+        return Ok(None);
     }
-    let mut r = Rasterizer::new(w, h);
+    let mut r = match Rasterizer::for_glyph(w, h, size) {
+        Ok(r) => r,
+        Err(why) => return over(why, face, gid, size, sub),
+    };
     r.mode = RenderMode::SkiaAaa;
     {
         let mut s = Scaled { r: &mut r, scale, ox: sub_x - x0 as f32, oy: -(y0 as f32) };
         path.replay(&mut s);
     }
-    let data = r.finish();
+    book(|b| b.pay(r.steps()));
+    let data = match r.finish() {
+        Ok(d) => d,
+        Err(why) => return over(why, face, gid, size, sub),
+    };
     if data.iter().all(|&v| v == 0) {
-        return None;
+        return Ok(None);
     }
-    Some(GlyphMask { left: x0, top: y0, w: w as u32, h: h as u32, data })
+    Ok(Some(GlyphMask { left: x0, top: y0, w: w as u32, h: h as u32, data }))
+}
+
+/// What a glyph the font has no sound outline for, or one past its budget, is drawn as: the face's glyph 0.
+fn missing(face: &Face, gid: u16, size: f32, sub: u8) -> Result<Option<GlyphMask>, Refused> {
+    if gid == 0 || gid >= face.font.num_glyphs { Ok(None) } else { drawn(face, 0, size, sub) }
+}
+
+/// [`missing`] for a glyph past its drawing budget, which the face's record remembers (FONTSIZE, SR10610); nothing at all when it was
+/// the heap that had no room.
+fn over(why: Refused, face: &Face, gid: u16, size: f32, sub: u8) -> Result<Option<GlyphMask>, Refused> {
+    if why == Refused::NoRoom {
+        return Err(why);
+    }
+    book(|b| b.strike(face.id, over_key(gid, size)));
+    missing(face, gid, size, sub)
+}
+
+fn over_key(gid: u16, size: f32) -> u64 {
+    font_core::trust::key(&[gid as u64, size.to_bits() as u64], b"")
 }
 
 /// The light-hinted outline of a glyph in pixels (y up), through a per-face auto-hinter.
@@ -283,9 +315,32 @@ type Key = (u32, u16, u32, u8);
 
 thread_local! {
     static GLYPHS: std::cell::RefCell<HashMap<Key, Option<Rc<GlyphMask>>>> = std::cell::RefCell::new(HashMap::new());
+    /// What is remembered of every face, whoever asks: glyphs here, texts in [`crate::line`] and in Aether, advances in [`Face::advance_em`].
+    static BOOK: std::cell::RefCell<Book> = std::cell::RefCell::new(Book::default());
+    static FORGOTTEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 const GLYPH_CAP: usize = 32_768;
+
+/// This thread's record of its faces, told the time first. Not to be asked again from inside `f`.
+pub fn book<R>(f: impl FnOnce(&mut Book) -> R) -> R {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let now = START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64;
+    BOOK.with(|b| {
+        let mut b = b.borrow_mut();
+        if b.set_now(now) {
+            // Glyphs kept in place of what went over are to be tried again.
+            GLYPHS.with(|g| g.borrow_mut().clear());
+            FORGOTTEN.with(|n| n.set(n.get() + 1));
+        }
+        f(&mut b)
+    })
+}
+
+/// Grows whenever a record was forgotten: a cache of shaped texts made before is to go.
+pub fn forgotten() -> u64 {
+    FORGOTTEN.with(|n| n.get())
+}
 
 /// The cached coverage of a glyph (size quantized to 1/64 px).
 pub fn glyph(face: &Face, gid: u16, size: f32, sub: u8) -> Option<Rc<GlyphMask>> {
@@ -294,7 +349,16 @@ pub fn glyph(face: &Face, gid: u16, size: f32, sub: u8) -> Option<Rc<GlyphMask>>
     if let Some(g) = GLYPHS.with(|c| c.borrow().get(&key).cloned()) {
         return g;
     }
-    let g = rasterize(face, gid, size_64 as f32 / 64.0, sub & 3).map(Rc::new);
+    let size = size_64 as f32 / 64.0;
+    let (trusted, known, open) = book(|b| {
+        let (trusted, known) = (b.trusted(face.id), b.knows(face.id, over_key(gid, size)));
+        (trusted, known, !trusted || b.open())
+    });
+    if !trusted || !open {
+        return None;
+    }
+    // No room on the heap: nothing now, and nothing kept.
+    let g = if known { missing(face, gid, size, sub & 3) } else { drawn(face, gid, size, sub & 3) }.ok()?.map(Rc::new);
     GLYPHS.with(|c| {
         let mut c = c.borrow_mut();
         if c.len() >= GLYPH_CAP {

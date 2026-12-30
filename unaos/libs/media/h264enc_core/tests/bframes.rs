@@ -111,7 +111,7 @@ fn check(name: &str, cfg: Config, n: usize, src: &dyn Fn(usize) -> [Vec<u8>; 3],
     assert_eq!(order.iter().map(|&i| aus[i].pts).collect::<Vec<_>>(), (dp..n as u64 + dp).collect::<Vec<_>>(), "{name}: pts = display + depth");
     assert!(aus.iter().any(|a| a.pts != a.dts + dp), "{name}: nothing was reordered");
 
-    let mut dec = Decoder::new();
+    let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
     let mut frames = Vec::new();
     for (i, a) in aus.iter().enumerate() {
         dec.decode_annexb(&a.annexb()).unwrap_or_else(|e| panic!("{name}: AU {i}: {e:?}"));

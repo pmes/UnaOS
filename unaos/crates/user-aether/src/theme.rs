@@ -50,6 +50,8 @@ pub struct Theme {
     /// The status line's band, its band when it alerts (the find bar with no match), its top rule and its ink.
     pub status_bg: u32,
     pub status_alert: u32,
+    /// FONTSIZE (SR10610): the mark on the header of a page that is not secure.
+    pub warn: u32,
     pub status_rule: u32,
     pub status_ink: u32,
     /// The focused link's outline (the accent: the focused control's ring, as in the kernel kit).
@@ -85,6 +87,7 @@ impl Theme {
             look: l,
             status_bg: status,
             status_alert: mix(p.tok(Tok::InkCritical), status, 1, 2),
+            warn: l.tok(Tok::InkCritical),
             status_rule: p.tok(Tok::LineSubtle),
             status_ink: p.tok(Tok::TextPrimary),
             focus: p.accent,

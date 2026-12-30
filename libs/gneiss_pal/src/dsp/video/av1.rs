@@ -23,6 +23,7 @@ use av1_core::image::{Planes, StreamDecoder};
 
 pub struct Av1Decoder {
     inner: StreamDecoder,
+    film: crate::dsp::room::Film,
     timebase: crate::dsp::demux::Timebase,
     open: Option<crate::dsp::demux::colour::Colour>, // AV1INBANDSWITCH (SR373): the open's colour (`Track::colour`), what a header switch merges under
 }
@@ -30,6 +31,7 @@ pub struct Av1Decoder {
 fn map_err(e: av1_core::Error) -> DecodeError {
     match e {
         av1_core::Error::Unsupported(s) => DecodeError::Unsupported(format!("AV1 {s} (AVCODEC: owed)")),
+        av1_core::Error::Refused(r) => super::over(r, format!("AV1: {}", r.words())),
         other => DecodeError::Corrupt(format!("AV1: {other}")),
     }
 }
@@ -38,7 +40,8 @@ impl Av1Decoder {
     /// `track.config` is the av1C record (MP4) or CodecPrivate (Matroska); empty is allowed when
     /// the stream carries its own sequence header.
     pub fn new(track: &Track) -> Result<Av1Decoder, DecodeError> {
-        Ok(Av1Decoder { inner: StreamDecoder::new(&track.config).map_err(map_err)?, timebase: track.timebase, open: track.colour })
+        let mut film = crate::dsp::room::Film::new(track.width, track.height, av1_core::picture_work);
+        Ok(Av1Decoder { inner: StreamDecoder::with_budget(&track.config, film.packet()).map_err(map_err)?, film, timebase: track.timebase, open: track.colour })
     }
 }
 
@@ -47,7 +50,10 @@ impl VideoDecoder for Av1Decoder {
         "av1 (AVCODEC)"
     }
     fn decode(&mut self, pkt: &Packet) -> Result<Option<Frame>, DecodeError> {
-        let planes = self.inner.decode_temporal_unit(&pkt.data).map_err(map_err)?;
+        self.inner.dec.set_budget(self.film.packet());
+        let r = self.inner.decode_temporal_unit(&pkt.data);
+        self.film.spent(self.inner.dec.work_done());
+        let planes = r.map_err(map_err)?;
         Ok(Some(self.inband(planes_frame(planes, self.timebase.to_ns(pkt.pts))?))) // AV1INBANDSWITCH (SR373): a mid-stream header switch re-picks
     }
     fn reset(&mut self) {
@@ -149,8 +155,8 @@ mod tests {
         let f = planes_frame(p.clone(), 0).unwrap();
         let now = f.to_rgba_colour(None, Chroma::Bilinear);
         assert_eq!(now, f.to_rgba_colour(Some(&colour(1, Some(false))), Chroma::Bilinear));
-        assert_ne!(now, planes_to_rgba(&p, Upsampling::Bilinear).rgba);
-        assert_eq!(f.to_rgba_colour(Some(&colour(6, Some(false))), Chroma::Bilinear), planes_to_rgba(&p, Upsampling::Bilinear).rgba);
+        assert_ne!(now, planes_to_rgba(&p, Upsampling::Bilinear, &budget_core::Budget::for_host()).unwrap().rgba);
+        assert_eq!(f.to_rgba_colour(Some(&colour(6, Some(false))), Chroma::Bilinear), planes_to_rgba(&p, Upsampling::Bilinear, &budget_core::Budget::for_host()).unwrap().rgba);
         println!("av1playercolour: planes == kernel colour_rgba_av1 ({n} cases: 8/10-bit, SD/HD, 4 colours); untagged HD bt709");
     }
 

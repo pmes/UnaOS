@@ -14,6 +14,7 @@
 //! | [`header`]        | §6.2 uncompressed header, §6.3 compressed header, Annex B index   |
 //! | [`probs`]         | §10.5 defaults, §8.4 backward adaptation                          |
 //! | [`modeinfo`]      | §6.4 mode info + §9.3 contexts, §6.4.22 MV prediction             |
+//! | [`budget`]        | what one decoder may hold and do (LEDGER SR10633)                 |
 //! | [`decoder`]       | §8 frame decode: refs, tiles, partitions, tokens, reconstruction  |
 //! | [`intra`]         | §8.5.1 intra prediction                                           |
 //! | [`inter`]         | §8.5.2 inter prediction, reference scaling, 8-tap filters         |
@@ -46,12 +47,14 @@ extern crate std;
 
 pub mod bits;
 pub mod bool_decoder;
+pub use budget_core as budget;
 pub mod consts;
 pub mod decoder;
 pub mod frame;
 pub mod header;
 pub mod inter;
 pub mod intra;
+pub mod limits;
 pub mod loopfilter;
 pub mod modeinfo;
 pub mod probs;
@@ -67,6 +70,29 @@ pub enum Error {
     Invalid(&'static str),
     /// A valid stream this decoder refuses by name (profiles 1 and 3: 4:2:2 / 4:4:0 / 4:4:4).
     Unsupported(&'static str),
+    /// CODECSIZE (SR10633): perhaps a good stream, but past the caller's [`Budget`], out of memory, or stopped.
+    Refused(Refused),
+}
+
+impl From<Refused> for Error {
+    fn from(r: Refused) -> Error {
+        Error::Refused(r)
+    }
+}
+
+impl Error {
+    /// Whether the frame was refused for what it would take, not for what it says, and by which limit.
+    pub fn refusal(&self) -> Option<Refused> {
+        match self {
+            Error::Refused(r) => Some(*r),
+            _ => None,
+        }
+    }
+
+    /// The frame was refused by the caller's [`Budget`].
+    pub fn over_budget(&self) -> bool {
+        self.refusal().is_some_and(|r| r != Refused::Memory)
+    }
 }
 
 impl core::fmt::Display for Error {
@@ -75,6 +101,7 @@ impl core::fmt::Display for Error {
             Error::Truncated => f.write_str("vp9: truncated"),
             Error::Invalid(s) => write!(f, "vp9: invalid ({s})"),
             Error::Unsupported(s) => write!(f, "vp9: unsupported ({s})"),
+            Error::Refused(r) => write!(f, "vp9: {}", r.words()),
         }
     }
 }
@@ -84,6 +111,8 @@ impl std::error::Error for Error {}
 
 pub type Result<T> = core::result::Result<T, Error>;
 
+pub use budget_core::{Budget, Refused};
+pub use limits::picture_work;
 pub use decoder::Decoder;
 pub use header::superframe_frames;
 
@@ -107,17 +136,18 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub fn from_buf(b: &frame::FrameBuf) -> Frame {
-        let crop = |p: usize| {
+    pub fn from_buf(b: &frame::FrameBuf, m: &budget::Meter) -> Result<Frame> {
+        let crop = |p: usize| -> Result<Vec<u16>> {
             let (w, h) = b.plane_size(p);
             let pl = &b.planes[p];
-            let mut v = Vec::with_capacity(w * h);
-            for r in 0..h {
-                v.extend_from_slice(&pl.data[r * pl.stride..r * pl.stride + w]);
+            let mut v = m.room(w * h)?;
+            for r in m.steps(h, w as u64 * limits::SHOW) {
+                let r = r?;
+                v.extend_from_slice(&pl.data[r * pl.stride..r * pl.stride + w]); // bounded: the picture held already; for hosts and tests
             }
-            v
+            Ok(v)
         };
-        Frame {
+        Ok(Frame {
             width: b.width,
             height: b.height,
             render_width: b.render_width,
@@ -127,8 +157,8 @@ impl Frame {
             ss_y: b.ss_y,
             color_space: b.color_space,
             color_range: b.color_range,
-            planes: [crop(0), crop(1), crop(2)],
-        }
+            planes: [crop(0)?, crop(1)?, crop(2)?],
+        })
     }
 
     /// Width and height of plane `p`.
@@ -143,7 +173,7 @@ impl Frame {
     /// Planes reduced to 8 bits (`>> (bit_depth - 8)`), for display.
     pub fn to_8bit(&self) -> [Vec<u8>; 3] {
         let s = self.bit_depth - 8;
-        let f = |p: &Vec<u16>| p.iter().map(|&v| (v >> s) as u8).collect::<Vec<u8>>();
+        let f = |p: &Vec<u16>| p.iter().map(|&v| (v >> s) as u8).collect::<Vec<u8>>(); // bounded: the picture held already; for hosts and tests
         [f(&self.planes[0]), f(&self.planes[1]), f(&self.planes[2])]
     }
 
@@ -153,10 +183,10 @@ impl Frame {
         let mut out = Vec::new();
         for p in &self.planes {
             if self.bit_depth == 8 {
-                out.extend(p.iter().map(|&v| v as u8));
+                out.extend(p.iter().map(|&v| v as u8)); // bounded: the picture held already; for hosts and tests
             } else {
                 for &v in p {
-                    out.extend_from_slice(&v.to_le_bytes());
+                    out.extend_from_slice(&v.to_le_bytes()); // bounded: the picture held already; for hosts and tests
                 }
             }
         }

@@ -1345,3 +1345,7 @@ pub mod surfhold {
         BYTES.load(Ordering::Acquire) > BOUND
     }
 }
+
+/// PIXELSIZE (LEDGER SR10623): what one job sized by a file may take of this heap: `(free, keep, cap)`: the bytes free now, how
+/// many of them stay free, the most it is promised. A third of the aarch64 heap of 48 MiB, half of the x86 one.
+pub const ROOM: (fn() -> usize, u64, u64) = if cfg!(target_arch = "aarch64") { (heap_free, 16 << 20, 16 << 20) } else { (heap_free, 64 << 20, 128 << 20) };

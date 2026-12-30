@@ -4,7 +4,7 @@
 //! - Faces: each family of the list resolved as an installed family ([`crate::installed_face`]: Chromium's
 //!   Linux resolution, css-fonts-4 §5.2 selection, Blink's synthesis), then fontconfig's `sans`, then a
 //!   per-character platform face ([`crate::platform_fallback`]) for whatever the list does not cover.
-//! - Shaping: `font_core::shape_fallback` — UAX #9 bidi (paragraph direction from the first strong
+//! - Shaping: `font_core::trust::Book::shape`, `shape_fallback` with a record of each face — UAX #9 bidi (paragraph direction from the first strong
 //!   character), per-cluster fallback, GSUB/GPOS, kerning, ligatures — glyphs in visual order.
 //! - Painting: [`crate::raster::draw_glyph`] (Skia analytic AA, quarter-pixel x phases, whole-pixel
 //!   baselines, Skia's A8 pre-blend for the ink) composited source-over into a premultiplied buffer.
@@ -13,7 +13,7 @@
 use crate::db::{Slant, Style};
 use crate::Face;
 use font_core::bidi::Direction;
-use font_core::shape::{shape_fallback, ShapeOptions};
+use font_core::shape::ShapeOptions;
 
 /// What a line of text asks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -100,7 +100,8 @@ impl TextStyle {
         let mut pen = 0.0f32;
         if !fonts.is_empty() && !text.is_empty() {
             let opts = ShapeOptions { kerning: true, ligatures: true };
-            for (fi, g) in shape_fallback(&fonts, text, &opts, Direction::Auto) {
+            let ids: Vec<u32> = faces.iter().map(|f| f.id).collect();
+            for (fi, g) in crate::raster::book(|b| b.shape(&ids, &fonts, text, &opts, Direction::Auto, &[], &|_, _| true)).0 {
                 let face = faces[fi];
                 let k = self.size / face.font.units_per_em.max(1) as f32;
                 let adv = g.x_advance as f32 * k;

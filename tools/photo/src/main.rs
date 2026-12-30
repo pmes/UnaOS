@@ -142,7 +142,7 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let img = match pixel_core::decode(&bytes) {
+    let img = match pixel_core::decode_first_frame_within(&bytes, &pixel_core::Budget::for_host()) {
         Ok(i) => i,
         Err(e) => {
             println!("photo: refused Decode {{ error: {e:?} }}");

@@ -6,12 +6,13 @@
 //! §14, §18), the loop filter (§15, §20.? `loop_filter_frame`) and the reference-buffer updates
 //! (§9.7–§9.8).
 
-use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::bool_decoder::BoolDecoder;
+use crate::budget::{Budget, Meter};
 use crate::consts::*;
 use crate::idct::{idct_add, iwht};
+use crate::limits;
 use crate::loopfilter;
 use crate::predict::{self, CWS, RefPlane, WS};
 use crate::tables::*;
@@ -28,8 +29,16 @@ pub struct Plane {
 }
 
 impl Plane {
-    fn new(w: usize, h: usize) -> Plane {
-        Plane { data: vec![0; w * h], stride: w, width: w, height: h }
+    fn new(m: &Meter, w: usize, h: usize) -> Result<Plane> {
+        Ok(Plane { data: m.filled(w * h, 0)?, stride: w, width: w, height: h })
+    }
+    /// The top left `w x h` samples packed tight, in place.
+    pub(crate) fn crop(mut self, w: usize, h: usize) -> Vec<u8> {
+        for r in 1..h {
+            self.data.copy_within(r * self.stride..r * self.stride + w, r * w);
+        }
+        self.data.truncate(w * h);
+        self.data
     }
     fn as_ref(&self) -> RefPlane<'_> {
         RefPlane { data: &self.data, stride: self.stride, w: self.width as i32, h: self.height as i32 }
@@ -45,12 +54,15 @@ pub struct FrameBuffer {
 }
 
 impl FrameBuffer {
-    fn new(mb_cols: usize, mb_rows: usize) -> FrameBuffer {
-        FrameBuffer {
-            y: Plane::new(mb_cols * 16, mb_rows * 16),
-            u: Plane::new(mb_cols * 8, mb_rows * 8),
-            v: Plane::new(mb_cols * 8, mb_rows * 8),
-        }
+    /// The bytes of a macroblock's samples (16 x 16 and two of 8 x 8).
+    const MB: usize = 384;
+
+    fn new(m: &Meter, mb_cols: usize, mb_rows: usize) -> Result<FrameBuffer> {
+        Ok(FrameBuffer {
+            y: Plane::new(m, mb_cols * 16, mb_rows * 16)?,
+            u: Plane::new(m, mb_cols * 8, mb_rows * 8)?,
+            v: Plane::new(m, mb_cols * 8, mb_rows * 8)?,
+        })
     }
 }
 
@@ -199,7 +211,14 @@ pub struct Decoder {
     mode_lf_deltas: [i32; 4],
     segment_map: Vec<u8>,
     mbs: Vec<MbInfo>,
+    /// Per macroblock of the frame being decoded: its filter level, and whether its inner edges are filtered.
+    lf: Vec<(u8, bool)>,
+    /// Per macroblock column: the token contexts of the row above.
+    above_ctx: Vec<[u8; 9]>,
+    /// CODECSIZE (SR10630): at most five (three references, the shown picture, the one being decoded), each made when a
+    /// frame first needs it, so a still holds one.
     bufs: Vec<FrameBuffer>,
+    meter: Meter,
     last: usize,
     golden: usize,
     altref: usize,
@@ -209,11 +228,6 @@ pub struct Decoder {
     overran: bool,
 }
 
-impl Default for Decoder {
-    fn default() -> Self {
-        Self::new()
-    }
-}
 
 /// A decoded picture, borrowed from the decoder: the visible `width × height` window of
 /// macroblock-aligned planes.
@@ -240,13 +254,13 @@ impl Picture<'_> {
     pub fn to_i420(&self) -> Vec<u8> {
         let (w, h) = (self.width as usize, self.height as usize);
         let (cw, ch) = (self.chroma_width() as usize, self.chroma_height() as usize);
-        let mut out = Vec::with_capacity(w * h + 2 * cw * ch);
+        let mut out = Vec::with_capacity(w * h + 2 * cw * ch); // bounded: the picture held already; for hosts and tests
         for r in 0..h {
-            out.extend_from_slice(&self.y[r * self.y_stride..r * self.y_stride + w]);
+            out.extend_from_slice(&self.y[r * self.y_stride..r * self.y_stride + w]); // bounded: in the room made above
         }
         for p in [self.u, self.v] {
             for r in 0..ch {
-                out.extend_from_slice(&p[r * self.uv_stride..r * self.uv_stride + cw]);
+                out.extend_from_slice(&p[r * self.uv_stride..r * self.uv_stride + cw]); // bounded: in the room made above
             }
         }
         out
@@ -254,7 +268,9 @@ impl Picture<'_> {
 }
 
 impl Decoder {
-    pub fn new() -> Decoder {
+    /// CODECSIZE (SR10630): a decoder that never holds more than `budget` nor does more work a call: a frame past it is an
+    /// [`Error::over_budget`], before anything is taken or done for it.
+    pub fn with_budget(budget: Budget) -> Decoder {
         Decoder {
             width: 0,
             height: 0,
@@ -272,7 +288,10 @@ impl Decoder {
             mode_lf_deltas: [0; 4],
             segment_map: Vec::new(),
             mbs: Vec::new(),
+            lf: Vec::new(),
+            above_ctx: Vec::new(),
             bufs: Vec::new(),
+            meter: Meter::new(budget),
             last: NO_BUF,
             golden: NO_BUF,
             altref: NO_BUF,
@@ -282,16 +301,33 @@ impl Decoder {
         }
     }
 
-    /// Whether the last [`Decoder::decode`] read past the end of partition 0 or of a token
-    /// partition (zero padding stood in for the missing bytes). A video decoder (libvpx) carries
-    /// on; libwebp calls the same condition "Premature end-of-file" and refuses the image.
+    /// Whether the last [`Decoder::decode`] needed a byte past the end of partition 0 or of a token
+    /// partition: libwebp's "Premature end-of-file", which refuses the image. A frame that uses more bits than a
+    /// partition has is refused by `decode` itself; this is the narrower case of the last eight bits.
     pub fn overran(&self) -> bool {
         self.overran
     }
 
-    /// Forget every reference (after a seek: the next frame must be a key frame).
+    /// Forget every reference (after a seek: the next frame must be a key frame). The budget stays, and so does its having
+    /// run out of work.
     pub fn reset(&mut self) {
-        *self = Decoder::new();
+        let new = Decoder::with_budget(self.budget());
+        self.meter = core::mem::replace(self, new).meter;
+        self.meter.release_to(0);
+    }
+
+    pub fn budget(&self) -> Budget {
+        self.meter.budget()
+    }
+
+    /// Another budget from the next frame on. A decoder whose work had run out goes on only through this.
+    pub fn set_budget(&mut self, budget: Budget) {
+        self.meter.set(budget);
+    }
+
+    /// The work of the last [`Decoder::decode`], in [`Budget::max_work`]'s units.
+    pub fn work_done(&self) -> u64 {
+        self.meter.spent()
     }
 
     pub fn width(&self) -> u32 {
@@ -321,56 +357,45 @@ impl Decoder {
     /// Decode one compressed frame. Returns the picture when the frame is shown
     /// (`show_frame` = 1), `None` for a hidden (alt-ref) frame.
     pub fn decode(&mut self, data: &[u8]) -> Result<Option<Picture<'_>>> {
+        self.meter.begin(self.held_bytes())?;
+        let r = self.frame(data);
+        self.meter.release_to(self.held_bytes());
+        Ok(if r? { self.picture() } else { None })
+    }
+
+    /// One frame of the call going on: whether it is shown.
+    fn frame(&mut self, data: &[u8]) -> Result<bool> {
+        self.meter.prepay(data.len(), limits::IN)?; // read all through the macroblocks, each a step
         let tag = parse_tag(data)?;
         let hdr_len = if tag.key_frame { 10 } else { 3 };
-        if tag.key_frame {
-            let (w, h) = (tag.width as usize, tag.height as usize);
-            if w != self.width || h != self.height || self.bufs.is_empty() {
-                self.allocate(w, h);
-            }
-        } else if self.last == NO_BUF {
+        if !tag.key_frame && self.last == NO_BUF {
             return Err(Error::Malformed("vp8 inter frame without a key frame"));
         }
+        // first_part_size has 19 bits, a partition's size 24: no sum here can wrap.
         let first_end = hdr_len + tag.first_part_size;
-        if first_end > data.len() {
-            return Err(Error::Truncated);
-        }
-        let mut bd = BoolDecoder::new(&data[hdr_len..first_end]);
+        let mut bd = BoolDecoder::new(data.get(hdr_len..first_end).ok_or(Error::Truncated)?);
         let mut h = Header { key: tag.key_frame, ..Header::default() };
         self.read_header(&mut bd, &mut h);
         let nparts = 1usize << bd.literal(2);
         // Token partitions (§9.5): (n-1) 3-byte little-endian sizes, then the partitions.
-        let sizes_at = first_end;
-        let mut p = sizes_at + 3 * (nparts - 1);
-        if p > data.len() {
-            return Err(Error::Truncated);
-        }
-        let mut parts: Vec<BoolDecoder> = Vec::with_capacity(nparts);
-        for i in 0..nparts {
-            let size = if i + 1 < nparts {
-                let s = sizes_at + 3 * i;
-                data[s] as usize | (data[s + 1] as usize) << 8 | (data[s + 2] as usize) << 16
-            } else {
-                data.len() - p
+        let mut p = first_end + 3 * (nparts - 1);
+        let sizes = data.get(first_end..p).ok_or(Error::Truncated)?;
+        let mut parts: [BoolDecoder; 8] = core::array::from_fn(|_| BoolDecoder::new(&[]));
+        for (i, part) in parts[..nparts].iter_mut().enumerate() {
+            let end = match sizes.get(3 * i..3 * i + 3) {
+                Some(s) => p + (s[0] as usize | (s[1] as usize) << 8 | (s[2] as usize) << 16),
+                None => data.len(),
             };
-            let end = (p + size).min(data.len());
-            parts.push(BoolDecoder::new(&data[p..end]));
+            *part = BoolDecoder::new(data.get(p..end).ok_or(Error::Truncated)?);
             p = end;
         }
+        let parts = &mut parts[..nparts];
         let saved = self.read_header_tail(&mut bd, &mut h);
-
-        let cur = self.free_buffer();
-        let mut fb = core::mem::take(&mut self.bufs[cur]);
-        let lf = self.decode_macroblocks(&mut bd, &mut parts, &h, tag.version, &mut fb);
-        self.overran = bd.eof() || parts.iter().any(|p| p.eof());
-        if h.filter_level > 0 {
-            self.loop_filter(&mut fb, &h, &lf);
-        }
-        self.bufs[cur] = fb;
-
+        let r = if bd.past() { Err(Error::Truncated) } else { self.decode_frame(&mut bd, parts, &h, &tag) };
         if let Some(p) = saved {
             self.probs = p;
         }
+        let cur = r?;
         // Reference updates (§9.7, in the reference decoder's order: alt-ref copy, golden copy,
         // then the refreshes).
         if h.key {
@@ -400,33 +425,90 @@ impl Decoder {
         }
         if tag.show_frame {
             self.shown = cur;
-            Ok(self.picture())
+            Ok(true)
         } else {
             // A hidden frame leaves the shown picture alone unless it overwrote its buffer.
-            Ok(None)
+            Ok(false)
         }
     }
 
-    fn allocate(&mut self, w: usize, h: usize) {
-        self.width = w;
-        self.height = h;
-        self.mb_cols = w.div_ceil(16);
-        self.mb_rows = h.div_ceil(16);
-        self.bufs = (0..5).map(|_| FrameBuffer::new(self.mb_cols, self.mb_rows)).collect();
-        self.segment_map = vec![0; self.mb_cols * self.mb_rows];
-        self.mbs = vec![MbInfo::default(); (self.mb_cols + 1) * (self.mb_rows + 1)];
-        self.last = NO_BUF;
-        self.golden = NO_BUF;
-        self.altref = NO_BUF;
-        self.shown = NO_BUF;
+    /// The frame's macroblocks and its loop filter, into a buffer no reference points at: its index.
+    fn decode_frame(&mut self, bd: &mut BoolDecoder, parts: &mut [BoolDecoder], h: &Header, tag: &FrameTag) -> Result<usize> {
+        let (w, ht) = (tag.width as usize, tag.height as usize);
+        if h.key && (w != self.width || ht != self.height || self.bufs.is_empty()) {
+            self.allocate(w, ht)?;
+        }
+        let cur = self.free_buffer()?;
+        let mut fb = core::mem::take(&mut self.bufs[cur]);
+        let mut lf = core::mem::take(&mut self.lf);
+        let r = self.decode_macroblocks(bd, parts, h, tag.version, &mut fb, &mut lf);
+        self.overran = bd.eof() || parts.iter().any(|p| p.eof());
+        let r = r.and_then(|()| {
+            if h.filter_level > 0 {
+                self.loop_filter(&mut fb, h, &lf)?;
+            }
+            Ok(())
+        });
+        self.bufs[cur] = fb;
+        self.lf = lf;
+        r.map(|()| cur)
     }
 
-    /// A buffer no reference slot (nor the shown picture) points at.
-    fn free_buffer(&self) -> usize {
-        (0..self.bufs.len())
-            .find(|&i| i != self.last && i != self.golden && i != self.altref && i != self.shown)
-            .or_else(|| (0..self.bufs.len()).find(|&i| i != self.last && i != self.golden && i != self.altref))
-            .unwrap_or(0)
+    /// Bytes held with `bufs` frame buffers of `cols x rows` macroblocks (at most 1,024 a side: 14-bit sizes).
+    pub(crate) fn need(cols: usize, rows: usize, bufs: usize) -> u64 {
+        let (mbs, info) = (cols * rows, (cols + 1) * (rows + 1) * size_of::<MbInfo>());
+        (mbs * (FrameBuffer::MB * bufs + 1 + size_of::<(u8, bool)>()) + info + cols * 9 + 5 * size_of::<FrameBuffer>()) as u64
+    }
+
+    /// The buffers of a new frame size but the frame buffers, which [`Self::free_buffer`] makes. A refusal leaves the
+    /// decoder with no size and no reference: the next frame must be a key frame.
+    fn allocate(&mut self, w: usize, h: usize) -> Result<()> {
+        let (cols, rows) = (w.div_ceil(16), h.div_ceil(16));
+        // The header has been read into `self` by now: only what the old size held is dropped, and dropped first.
+        (self.width, self.height, self.mb_cols, self.mb_rows) = (0, 0, 0, 0);
+        (self.last, self.golden, self.altref, self.shown) = (NO_BUF, NO_BUF, NO_BUF, NO_BUF);
+        (self.bufs, self.segment_map, self.mbs, self.lf, self.above_ctx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        self.meter.release_to(0);
+        self.meter.output((cols * rows * 256) as u64)?;
+        self.meter.hold_total(Self::need(cols, rows, 1))?;
+        self.segment_map = self.meter.filled(cols * rows, 0)?;
+        self.mbs = self.meter.filled((cols + 1) * (rows + 1), MbInfo::default())?;
+        self.lf = self.meter.filled(cols * rows, (0, false))?;
+        self.above_ctx = self.meter.filled(cols, [0; 9])?;
+        self.bufs = self.meter.room(5)?;
+        (self.width, self.height, self.mb_cols, self.mb_rows) = (w, h, cols, rows);
+        Ok(())
+    }
+
+    /// A buffer no reference slot (nor the shown picture) points at, made if there is none yet. Four slots name a
+    /// buffer, so the fifth is always free.
+    fn free_buffer(&mut self) -> Result<usize> {
+        let held = [self.last, self.golden, self.altref, self.shown];
+        if let Some(i) = (0..self.bufs.len()).find(|i| !held.contains(i)) {
+            return Ok(i);
+        }
+        self.meter.hold_total(Self::need(self.mb_cols, self.mb_rows, self.bufs.len() + 1))?;
+        self.bufs.push(FrameBuffer::new(&self.meter, self.mb_cols, self.mb_rows)?); // bounded: five buffers, each asked for
+        Ok(self.bufs.len() - 1)
+    }
+
+    /// The most units of work between two asks so far ([`crate::budget::STEP`]).
+    pub fn widest_step(&self) -> u64 {
+        self.meter.widest()
+    }
+
+    /// Bytes of picture buffers and macroblock records held now.
+    pub fn held_bytes(&self) -> u64 {
+        let planes: usize = self.bufs.iter().map(|b| b.y.data.capacity() + b.u.data.capacity() + b.v.data.capacity()).sum();
+        (planes + self.segment_map.capacity() + self.mbs.capacity() * size_of::<MbInfo>() + self.lf.capacity() * size_of::<(u8, bool)>() + self.above_ctx.capacity() * 9 + self.bufs.capacity() * size_of::<FrameBuffer>()) as u64
+    }
+
+    /// The shown picture as owned planes, cropped in place: no second copy is taken.
+    pub(crate) fn into_shown(mut self) -> Option<crate::Yuv420> {
+        let (w, h) = (self.width, self.height);
+        let b = core::mem::take(self.bufs.get_mut(self.shown)?);
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        Some(crate::Yuv420 { width: w as u32, height: h as u32, y: b.y.crop(w, h), u: b.u.crop(cw, ch), v: b.v.crop(cw, ch) })
     }
 
     /// The header up to the token-partition count (§19.2).
@@ -504,7 +586,7 @@ impl Decoder {
             self.sign_bias[ALTREF_FRAME as usize] = bd.flag();
         }
         h.refresh_probs = bd.flag();
-        let saved = if h.refresh_probs { None } else { Some(self.probs.clone()) };
+        let saved = if h.refresh_probs { None } else { Some(self.probs.clone()) }; // bounded: an array of the header's, no heap
         h.refresh_last = h.key || bd.flag();
         // Token probability updates (§13.4).
         for i in 0..4 {
@@ -596,8 +678,9 @@ impl Decoder {
         level
     }
 
-    /// Parse modes, decode residuals and reconstruct every macroblock into `fb`. Returns the
-    /// per-macroblock (filter level, filter inner edges) pairs for the loop filter.
+    /// Parse modes, decode residuals and reconstruct every macroblock into `fb`, its (filter level, filter inner
+    /// edges) pair into `lf`. A partition that has given every bit it has ends the frame (as libvpx's
+    /// `vp8dx_bool_error` does): the zeros past it are not a picture.
     fn decode_macroblocks(
         &mut self,
         bd: &mut BoolDecoder,
@@ -605,16 +688,19 @@ impl Decoder {
         h: &Header,
         version: u8,
         fb: &mut FrameBuffer,
-    ) -> Vec<(u8, bool)> {
+        lf: &mut [(u8, bool)],
+    ) -> Result<()> {
         let dq = self.dequant_factors(h);
         let (cols, rows) = (self.mb_cols, self.mb_rows);
         let ms = cols + 1;
+        // Cleared for every frame, however short it is (C19).
         // The border entries (row -1, column -1) stay "intra, DC_PRED, zero motion".
-        for m in self.mbs.iter_mut() {
-            *m = MbInfo::default();
+        let clear = self.meter.steps(rows + 1, limits::CLEAR * ms as u64);
+        for (row, paid) in self.mbs.chunks_mut(ms).zip(clear) {
+            paid?;
+            row.fill(MbInfo::default());
         }
-        let mut lf = vec![(0u8, false); cols * rows];
-        let mut above_ctx = vec![[0u8; 9]; cols];
+        self.above_ctx.fill([0; 9]);
         let bilinear = version != 0;
         let full_pixel = version == 3;
         let nparts = parts.len();
@@ -622,6 +708,7 @@ impl Decoder {
             let mut left_ctx = [0u8; 9];
             let part = &mut parts[r % nparts];
             for c in 0..cols {
+                self.meter.charge(1, limits::MB)?;
                 let idx = (r + 1) * ms + c + 1;
                 // --- Modes (§19.3) ---
                 if self.seg_update_map {
@@ -639,19 +726,24 @@ impl Decoder {
                 let has_y2 = mb.ymode != B_PRED && mb.ymode != SPLITMV;
                 let mut coeffs = [[0i16; 16]; 25];
                 let mut nonzero = false;
+                let mut above = self.above_ctx[c];
                 if !skip {
-                    nonzero = self.read_residual(part, &mut above_ctx[c], &mut left_ctx, has_y2, &dq[segment], &mut coeffs);
+                    nonzero = self.read_residual(part, &mut above, &mut left_ctx, has_y2, &dq[segment], &mut coeffs);
                 } else {
                     // A skipped macroblock leaves its neighbours' token contexts at zero; the Y2
                     // context only when it has a Y2 block (§13.3).
                     let keep_y2 = !has_y2;
-                    let (a8, l8) = (above_ctx[c][8], left_ctx[8]);
-                    above_ctx[c] = [0; 9];
+                    let (a8, l8) = (above[8], left_ctx[8]);
+                    above = [0; 9];
                     left_ctx = [0; 9];
                     if keep_y2 {
-                        above_ctx[c][8] = a8;
+                        above[8] = a8;
                         left_ctx[8] = l8;
                     }
+                }
+                self.above_ctx[c] = above;
+                if bd.past() || part.past() {
+                    return Err(Error::Truncated);
                 }
                 if has_y2 && nonzero {
                     let dcs = iwht(&coeffs[24]);
@@ -678,7 +770,7 @@ impl Decoder {
                 lf[r * cols + c] = (level as u8, inner);
             }
         }
-        lf
+        Ok(())
     }
 
     fn read_kf_modes(&self, bd: &mut BoolDecoder, idx: usize, ms: usize) -> MbInfo {
@@ -1091,9 +1183,10 @@ impl Decoder {
 
     /// §15: every macroblock in raster order — left edge, inner vertical edges, top edge, inner
     /// horizontal edges.
-    fn loop_filter(&self, fb: &mut FrameBuffer, h: &Header, lf: &[(u8, bool)]) {
+    fn loop_filter(&self, fb: &mut FrameBuffer, h: &Header, lf: &[(u8, bool)]) -> Result<()> {
         let mut cache = [None; 64];
-        for r in 0..self.mb_rows {
+        for r in self.meter.steps(self.mb_rows, self.mb_cols as u64 * limits::FILTER) {
+            let r = r?;
             for c in 0..self.mb_cols {
                 let (level, inner) = lf[r * self.mb_cols + c];
                 if level == 0 {
@@ -1150,6 +1243,7 @@ impl Decoder {
                 }
             }
         }
+        Ok(())
     }
 }
 

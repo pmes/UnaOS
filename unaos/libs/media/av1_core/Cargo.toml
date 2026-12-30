@@ -12,6 +12,8 @@ description = "AVCODEC (SR24): a from-spec AV1 decoder (intra / AVIF first) and 
 # AV1COLOURONE (ledger SR340): the ONE exception is yuv_core, Stria's shared integer YCbCr->RGB kernel (no_std, no alloc,
 # zero deps), which `image::planes_to_rgba_with` converts with — the kernel gneiss_pal's Player uses, never a second copy.
 [dependencies]
+# BUDGETCORE (SR10636): the caller's room and the count against it (no_std, zero deps).
+budget_core = { path = "../../sys/budget_core" }
 yuv_core = { path = "../yuv_core" }
 
 [features]
@@ -20,7 +22,7 @@ default = []
 std = []
 
 # HEIFONE-RETIRE (LEDGER SR318): the AVIF KATs read their files' `av01` items through demux_core's HEIF reader (THE item
-# walk; av1_core's own retired). Test-only; the crate itself keeps NO dependencies (demux_core dev-depends on av1_core
+# walk; av1_core's own retired). Test-only; the crate itself links budget_core and yuv_core only (demux_core dev-depends on av1_core
 # the same way).
 [dev-dependencies]
 demux_core = { path = "../demux_core" }

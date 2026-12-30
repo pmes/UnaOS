@@ -61,6 +61,9 @@ pub const QE: [(u16, u8, u8, u8); 47] = [
     (0x5601, 46, 46, 0),
 ];
 
+/// Bytes of 1 bits fed past the end before a decoder is [`MqDecoder::starved`].
+const STARVED: u32 = 64;
+
 /// An MQ decoder over one byte slice (E.3: INITDEC, BYTEIN, DECODE, RENORMD).
 pub struct MqDecoder<'a> {
     data: &'a [u8],
@@ -70,12 +73,14 @@ pub struct MqDecoder<'a> {
     clow: u32,
     a: u32,
     ct: u32,
+    /// How many times the coder was fed from past the end of its data.
+    starved: u32,
 }
 
 impl<'a> MqDecoder<'a> {
     /// INITDEC.
     pub fn new(data: &'a [u8]) -> Self {
-        let mut d = MqDecoder { data, bp: 0, chigh: data.first().copied().unwrap_or(0xFF) as u32, clow: 0, a: 0, ct: 0 };
+        let mut d = MqDecoder { data, bp: 0, chigh: data.first().copied().unwrap_or(0xFF) as u32, clow: 0, a: 0, ct: 0, starved: 0 };
         d.byte_in();
         d.chigh = ((d.chigh << 7) & 0xFFFF) | ((d.clow >> 9) & 0x7F);
         d.clow = (d.clow << 7) & 0xFFFF;
@@ -87,6 +92,12 @@ impl<'a> MqDecoder<'a> {
     /// The bytes consumed so far (the read position of the coder).
     pub fn position(&self) -> usize {
         self.bp
+    }
+
+    /// The data ended long ago (the last decisions of a good stream read a few bytes past it): what is decoded now is
+    /// nothing the file says, and there is no end to it.
+    pub fn starved(&self) -> bool {
+        self.starved > STARVED
     }
 
     fn at(&self, i: usize) -> Option<u8> {
@@ -104,6 +115,7 @@ impl<'a> MqDecoder<'a> {
                     self.ct = 7;
                 }
                 _ => {
+                    self.starved = self.starved.saturating_add(1);
                     self.clow += 0xFF00;
                     self.ct = 8;
                 }
@@ -114,7 +126,10 @@ impl<'a> MqDecoder<'a> {
                     self.bp += 1;
                     self.clow += (b as u32) << 8;
                 }
-                None => self.clow += 0xFF00,
+                None => {
+                    self.starved = self.starved.saturating_add(1);
+                    self.clow += 0xFF00
+                }
             }
             self.ct = 8;
         }

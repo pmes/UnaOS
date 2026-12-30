@@ -32,6 +32,8 @@ use alloc::vec::Vec;
 type Fixed = i32;
 
 const MAX_HINTS: usize = 96;
+/// Charstring operators one hint map counts as, of the 100,000 a glyph has: 1,562 maps (SR10616).
+const MAP_OPS: u32 = 64;
 const MAX_HINT_EDGES: usize = MAX_HINTS * 2;
 const MIN_COUNTER: Fixed = 0x8000; // cf2_doubleToFixed(0.5)
 const ICF_TOP: Fixed = 880 << 16;
@@ -193,7 +195,7 @@ fn blues_init(p: &HintPrivate, scale: Fixed) -> Blues {
             let mut j = 0;
             while j + 1 < fob.len() {
                 let ffe = to_f(fob[j + 1]);
-                let diff = sub(flat, ffe).abs();
+                let diff = sub(flat, ffe).wrapping_abs();
                 if diff < min_diff && diff < cs_units_per_pixel {
                     z.cs_flat = ffe;
                     min_diff = diff;
@@ -205,7 +207,7 @@ fn blues_init(p: &HintPrivate, scale: Fixed) -> Blues {
             }
             if fb.len() >= 2 {
                 let ffe = to_f(fb[1]);
-                let diff = sub(flat, ffe).abs();
+                let diff = sub(flat, ffe).wrapping_abs();
                 if diff < min_diff && diff < cs_units_per_pixel {
                     z.cs_flat = ffe;
                 }
@@ -215,7 +217,7 @@ fn blues_init(p: &HintPrivate, scale: Fixed) -> Blues {
             let mut j = 2;
             while j < fb.len() {
                 let ffe = to_f(fb[j]);
-                let diff = sub(flat, ffe).abs();
+                let diff = sub(flat, ffe).wrapping_abs();
                 if diff < min_diff && diff < cs_units_per_pixel {
                     z.cs_flat = ffe;
                     min_diff = diff;
@@ -239,7 +241,7 @@ fn blues_init(p: &HintPrivate, scale: Fixed) -> Blues {
         }
     }
     for z in b.zones.iter_mut() {
-        z.ds_flat = if z.bottom { round(mulf(z.cs_flat, scale) - b.boost) } else { round(mulf(z.cs_flat, scale) + b.boost) };
+        z.ds_flat = if z.bottom { round(sub(mulf(z.cs_flat, scale), b.boost)) } else { round(add(mulf(z.cs_flat, scale), b.boost)) };
     }
     b
 }
@@ -269,7 +271,7 @@ fn blues_capture(b: &Blues, bottom: &mut Hint, top: &mut Hint) -> bool {
                 let ds_new = if b.suppress_overshoot {
                     z.ds_flat
                 } else if sub(top.cs, z.cs_bottom) >= b.blue_shift {
-                    round(top.ds).max(z.ds_flat + int_to_fixed(1))
+                    round(top.ds).max(add(z.ds_flat, int_to_fixed(1)))
                 } else {
                     round(top.ds)
                 };
@@ -688,6 +690,8 @@ struct GlyphPath {
     offset_start0: (Fixed, Fixed),
     offset_start1: (Fixed, Fixed),
     b: Builder,
+    /// Hint maps built: one costs up to its stems times its edges, so it is paid for as [`MAP_OPS`] operators.
+    maps: u32,
     /// Diagnostics: every hint map built, in FreeType's `cf2_hintmap_dump` units.
     trace: Option<Vec<alloc::string::String>>,
 }
@@ -714,6 +718,7 @@ impl GlyphPath {
     }
 
     fn build_map(&mut self, c: &mut Ctx) {
+        self.maps += 1;
         self.ensure_initial(c);
         let mut m = HintMap::new(self.map.scale);
         m.build(Some(&self.initial), c.stems, c.vstems, c.mask, c.blues);
@@ -867,6 +872,9 @@ pub fn hint_cff_traced(font: &Font, gid: u16, size: f32, trace: bool) -> (Option
 
 fn hint_cff_inner(font: &Font, gid: u16, size: f32, log: Option<&mut Vec<alloc::string::String>>) -> Option<Outline> {
     let Outlines::Cff(cff) = &font.outlines else { return None };
+    if !(size > 0.0 && size < 2000.0) {
+        return None;
+    }
     if (cff.font_matrix_scale * font.units_per_em as f32 - 1.0).abs() > 1e-4 {
         return None; // a non-default FontMatrix is applied after the engine; not modelled
     }
@@ -895,6 +903,7 @@ fn hint_cff_inner(font: &Font, gid: u16, size: f32, log: Option<&mut Vec<alloc::
         offset_start0: (0, 0),
         offset_start1: (0, 0),
         b: Builder::default(),
+        maps: 0,
         trace: log.as_ref().map(|_| Vec::new()),
     };
     let mut it = Interp { stack: Vec::with_capacity(48), x: 0, y: 0, have_width: false, depth: 0, ops: 0, seac: false };
@@ -991,7 +1000,7 @@ impl Interp {
             vals[11] = self.y;
         }
         if conditional_last {
-            let last_is_x = sub(vals[10], self.x).abs() > sub(vals[11], self.y).abs();
+            let last_is_x = sub(vals[10], self.x).wrapping_abs() > sub(vals[11], self.y).wrapping_abs();
             let last = self.arg(idx);
             if last_is_x {
                 vals[12] = add(vals[10], last);
@@ -1026,7 +1035,7 @@ impl Interp {
         let mut p = 0usize;
         loop {
             self.ops += 1;
-            if self.ops > 100_000 {
+            if self.ops + gp.maps * MAP_OPS > 100_000 {
                 return None;
             }
             if p >= cs.len() {
@@ -1261,6 +1270,7 @@ impl Interp {
                         if cm.set_counts(bits) {
                             cm.mask[..bytes].copy_from_slice(mbytes);
                         }
+                        gp.maps += 1;
                         gp.ensure_initial(c);
                         let mut tmp = HintMap::new(gp.map.scale);
                         let initial = gp.initial.clone();

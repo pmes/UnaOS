@@ -4,6 +4,7 @@
 //! formats 0 and 3, and the full Type 2 charstring operator set except `seac`-style accented `endchar`
 //! (owed — needs the Standard Encoding table) and the deprecated `random`.
 
+use crate::budget::{Work, DICT, DICT_BYTES, LOOK, OP, OUTLINE};
 use crate::path::OutlineSink;
 use crate::reader::{u16_at, u8_at, Reader};
 
@@ -219,7 +220,10 @@ fn delta_array<const N: usize>(ops: &[f64], out: &mut [i32; N], count: &mut u8) 
     *count = n as u8;
 }
 
-fn parse_private<'a>(cff: &'a [u8], size: usize, off: usize) -> Option<Private<'a>> {
+fn parse_private<'a>(cff: &'a [u8], size: usize, off: usize, work: &Work) -> Option<Private<'a>> {
+    if size > DICT_BYTES || !work.take_each(size, DICT) {
+        return None;
+    }
     let data = cff.get(off..off.checked_add(size)?)?;
     let mut d = Dict { r: Reader::new(data) };
     let mut ops = [0f64; MAX_OPERANDS];
@@ -286,7 +290,7 @@ impl<'a> Cff<'a> {
         let tops = Index::parse(&mut r)?;
         let strings = Index::parse(&mut r)?;
         let gsubrs = Index::parse(&mut r)?;
-        let top = tops.get(0)?;
+        let top = tops.get(0).filter(|t| t.len() <= DICT_BYTES)?;
         let mut d = Dict { r: Reader::new(top) };
         let mut ops = [0f64; MAX_OPERANDS];
         let mut n = 0;
@@ -318,7 +322,7 @@ impl<'a> Cff<'a> {
         let mut r = Reader::at(data, cs_off?)?;
         let charstrings = Index::parse(&mut r)?;
         let private = match priv_rng {
-            Some((size, off)) => parse_private(data, size, off)?,
+            Some((size, off)) => parse_private(data, size, off, &Work::new(OUTLINE))?,
             None => Private::default(),
         };
         let (fd_array, fd_select) = match (fd_array_off, fd_select_off) {
@@ -404,13 +408,16 @@ impl<'a> Cff<'a> {
         self.charstrings.len()
     }
 
-    fn private_for(&self, gid: u16) -> Option<Private<'a>> {
+    fn private_for(&self, gid: u16, work: &Work) -> Option<Private<'a>> {
         let fd = match self.fd_select {
             FdSelect::None => return Some(self.private),
             FdSelect::F0(s) => *s.get(gid as usize)? as usize,
             FdSelect::F3(s, nr) => {
                 let mut found = None;
                 for i in 0..nr as usize {
+                    if !work.take_each(4, LOOK) {
+                        return None;
+                    }
                     let first = u16_at(s, i * 3)?;
                     let fd = *s.get(i * 3 + 2)?;
                     let next = u16_at(s, i * 3 + 3)?;
@@ -422,14 +429,14 @@ impl<'a> Cff<'a> {
                 found?
             }
         };
-        let fdict = self.fd_array.get(fd)?;
+        let fdict = self.fd_array.get(fd).filter(|d| d.len() <= DICT_BYTES && work.take_each(d.len(), DICT))?;
         let mut d = Dict { r: Reader::new(fdict) };
         let mut ops = [0f64; MAX_OPERANDS];
         let mut n = 0;
         while d.r.remaining() > 0 {
             let op = d.next(&mut ops, &mut n)?;
             if op == 18 && n >= 2 {
-                return parse_private(self.data, ops[0] as usize, ops[1] as usize);
+                return parse_private(self.data, ops[0] as usize, ops[1] as usize, work);
             }
         }
         Some(Private::default())
@@ -442,17 +449,21 @@ impl<'a> Cff<'a> {
             return None;
         }
         let cs = self.charstrings.get(gid as usize)?;
-        let p = self.private_for(gid)?;
+        let p = self.private_for(gid, &Work::new(OUTLINE))?;
         Some((cs, p.subrs, self.gsubrs, p.hint))
     }
 
     /// Emit the outline of `gid`; returns the charstring's advance width (font units) on success.
     pub fn outline(&self, gid: u16, sink: &mut impl OutlineSink) -> Option<f32> {
+        self.outline_in(gid, sink, &Work::new(OUTLINE))
+    }
+
+    pub(crate) fn outline_in(&self, gid: u16, sink: &mut impl OutlineSink, work: &Work) -> Option<f32> {
         if gid >= self.num_glyphs.max(self.charstrings.len() as u16) {
             return None;
         }
         let cs = self.charstrings.get(gid as usize)?;
-        let private = self.private_for(gid)?;
+        let private = self.private_for(gid, work)?;
         let mut st = CsState {
             stack: [0.0; 48],
             sp: 0,
@@ -465,7 +476,7 @@ impl<'a> Cff<'a> {
             done: false,
             transient: [0.0; 32],
             depth: 0,
-            ops: 0,
+            work,
         };
         let mut sink = Tracking { inner: sink };
         st.run(cs, &private, &self.gsubrs, &mut sink)?;
@@ -490,7 +501,7 @@ fn bias(n: usize) -> i32 {
     }
 }
 
-struct CsState {
+struct CsState<'w> {
     stack: [f32; 48],
     sp: usize,
     x: f32,
@@ -502,10 +513,10 @@ struct CsState {
     done: bool,
     transient: [f32; 32],
     depth: u8,
-    ops: u32,
+    work: &'w Work,
 }
 
-impl CsState {
+impl CsState<'_> {
     fn push(&mut self, v: f32) -> Option<()> {
         if self.sp >= self.stack.len() {
             return None;
@@ -563,8 +574,7 @@ impl CsState {
         }
         let mut r = Reader::new(cs);
         while r.remaining() > 0 && !self.done {
-            self.ops += 1;
-            if self.ops > 100_000 {
+            if !self.work.take(OP) {
                 return None;
             }
             let b0 = r.u8()?;

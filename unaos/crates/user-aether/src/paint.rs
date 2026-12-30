@@ -58,7 +58,7 @@ impl Canvas {
         }
     }
 
-    fn blend(&mut self, x: i32, y: i32, ink: u32, a: u8) {
+    pub(crate) fn blend(&mut self, x: i32, y: i32, ink: u32, a: u8) {
         if x >= self.clip.0 && y >= self.clip.1 && x < self.clip.2 && y < self.clip.3 {
             let i = (y * self.w + x) as usize;
             self.px[i] = font_core::ui::blend(self.px[i], ink, a);
@@ -474,16 +474,27 @@ pub fn outline(cv: &mut Canvas, x: i32, y: i32, w: i32, h: i32, c: u32) {
 
 /// The status line: `s` in the small face on the theme's status band at the window's foot (the hovered href, the
 /// find bar, a flash); `accent` turns it to the alert band (the find bar with no match).
-pub fn status(cv: &mut Canvas, fonts: &Fonts, s: &str, accent: bool) {
+/// An `address` (and what it is relative to) follows `s`, shown by [`crate::elide::address`].
+pub fn status(cv: &mut Canvas, fonts: &Fonts, s: &str, address: Option<(&str, Option<&str>)>, accent: bool) {
     let th = crate::theme::cur();
     let (y, sh) = (cv.h - status_h(), status_h());
     cv.fill(0, y, cv.w, sh, if accent { th.status_alert } else { th.status_bg });
     cv.fill(0, y, cv.w, 1, th.status_rule);
     let sel = FontSel::default();
     let ink = th.status_ink;
-    let mut t = fonts.0.borrow_mut();
+    let mut t = fonts.ui();
     let (a, _, _) = t.line_metrics(sel, crate::chrome::font());
-    t.draw(4.0, (y + 2) as f32 + a, s, sel, crate::chrome::font(), ink, &mut |gx, gy, cov| cv.blend(gx, gy, ink, cov));
+    // FONTSIZE (SR10610): a link may be megabytes long.
+    let w = (cv.w - 8) as f32;
+    let mut width = |s: &str| t.measure(s, sel, crate::chrome::font());
+    let s = match address {
+        None => crate::elide::middle(s, w, &mut width),
+        Some((a, base)) => {
+            let room = w - width(s);
+            (alloc::string::String::from(s) + &fonts.3.show(a, base, room, &mut width)).into()
+        }
+    };
+    t.draw(4.0, (y + 2) as f32 + a, &s, sel, crate::chrome::font(), ink, &mut |gx, gy, cov| cv.blend(gx, gy, ink, cov));
 }
 
 // ---- AETHER-ELFCAPTION (SR434): a push button's caption ------------------------------------------------------

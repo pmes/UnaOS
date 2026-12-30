@@ -13,8 +13,17 @@ use svg_core::raster::Mask;
 use svg_core::stroke::{Cap, Join, StrokeStyle, normalize_dashes};
 
 use super::colour::Colour;
+use crate::budget::{Kept, Meter};
 use crate::doc::Document;
 use crate::object::{Dict, Object};
+
+/// The longest dash array kept (a longer one is not a dash pattern anybody drew).
+pub const MAX_DASH: usize = 4096;
+
+/// A font dictionary, shared by the saved states and counted once.
+pub type SharedFont = Rc<Kept<Dict>>;
+
+const NO_FONT: &Dict = &Dict(Vec::new());
 
 /// The text state parameters (§9.3.1, Table 104).
 #[derive(Clone, Debug)]
@@ -25,8 +34,8 @@ pub struct TextState {
     pub h_scale: f64,
     pub leading: f64,
     /// The /Font resource name `Tf` selected, and that font's dictionary (empty when absent).
-    pub font_name: Vec<u8>,
-    pub font: Dict,
+    pub font_name: Rc<[u8]>,
+    pub font: Option<SharedFont>,
     pub size: f64,
     pub render_mode: u8,
     pub rise: f64,
@@ -39,12 +48,19 @@ impl Default for TextState {
             word_spacing: 0.0,
             h_scale: 1.0,
             leading: 0.0,
-            font_name: Vec::new(),
-            font: Dict::new(),
+            font_name: Rc::from(&b""[..]),
+            font: None,
             size: 0.0,
             render_mode: 0,
             rise: 0.0,
         }
+    }
+}
+
+impl TextState {
+    /// The font's dictionary (empty when absent).
+    pub fn font(&self) -> &Dict {
+        self.font.as_ref().map_or(NO_FONT, |f| f)
     }
 }
 
@@ -55,12 +71,14 @@ pub struct GState {
     /// The pattern space's parent: the CTM at the start of the current content stream (page or form).
     pub base: Transform,
     /// The clipping region as a device-space coverage mask; `None` = the whole page.
-    pub clip: Option<Rc<Mask>>,
+    pub clip: Option<Rc<Kept<Mask>>>,
+    /// The clip could not be made: nothing is painted, rather than too much.
+    pub hidden: bool,
     pub line_width: f64,
     pub cap: Cap,
     pub join: Join,
     pub miter_limit: f64,
-    pub dash: Vec<f64>,
+    pub dash: Rc<[f64]>,
     pub dash_phase: f64,
     pub fill: Colour,
     pub stroke: Colour,
@@ -70,7 +88,7 @@ pub struct GState {
     /// The blend mode (§11.3.5; PDFTRANSPARENCY SR327), applied by `Interp::paint` through svg_core's `fe::blend`.
     pub blend: BlendMode,
     /// The soft mask (§11.6.5.2) as a device-space mask multiplied into every paint; `None` = no mask.
-    pub soft_mask: Option<Rc<Mask>>,
+    pub soft_mask: Option<Rc<Kept<Mask>>>,
     pub text: TextState,
 }
 
@@ -80,11 +98,12 @@ impl GState {
             ctm,
             base: ctm,
             clip: None,
+            hidden: false,
             line_width: 1.0,
             cap: Cap::Butt,
             join: Join::Miter,
             miter_limit: 10.0,
-            dash: Vec::new(),
+            dash: Rc::from(&[][..]),
             dash_phase: 0.0,
             fill: Colour::black(),
             stroke: Colour::black(),
@@ -115,14 +134,22 @@ impl GState {
     /// The stroke as svg_core draws it. Width 0 is the thinnest line the device can draw (§8.4.3.2): one pixel.
     pub fn stroke_style(&self, ctm: &Transform) -> StrokeStyle {
         let width = if self.line_width > 0.0 { self.line_width } else { 1.0 / ctm.mean_scale().max(1e-9) };
-        let dash = normalize_dashes(self.dash.clone()).map(|d| (d, self.dash_phase));
+        let dash = normalize_dashes(self.dash.to_vec()).map(|d| (d, self.dash_phase));
         StrokeStyle { width, cap: self.cap, join: self.join, miter_limit: self.miter_limit.max(1.0), dash }
+    }
+
+    /// Set the dash array.
+    pub fn set_dash(&mut self, a: &[Object], phase: f64, num: impl Fn(&Object) -> Option<f64>) {
+        if a.len() <= MAX_DASH {
+            self.dash = a.iter().filter_map(num).collect::<Vec<f64>>().into();
+            self.dash_phase = phase;
+        }
     }
 
     /// Apply an ExtGState dictionary. /BM sets the blend mode (an unrecognised one is refused by name and drawn
     /// Normal); /SMask /None clears the soft mask, and an /SMask dictionary is RETURNED for the interpreter to render
     /// (`Interp::soft_mask`, PDFTRANSPARENCY SR327).
-    pub fn apply_ext(&mut self, d: &Dict, doc: &Document, refused: &mut Vec<&'static str>) -> Option<Dict> {
+    pub fn apply_ext(&mut self, d: &Dict, doc: &Document, m: &Rc<Meter>, refused: &mut Vec<&'static str>) -> Option<Dict> {
         let num = |k: &[u8]| d.get(k).map(|o| doc.get(o)).and_then(|o| o.as_f64());
         if let Some(v) = num(b"LW") {
             self.line_width = v.abs();
@@ -145,15 +172,15 @@ impl GState {
         if let Some(Object::Array(a)) = d.get(b"D").map(|o| doc.get(o)) {
             if let (Some(arr), Some(ph)) = (a.first().map(|o| doc.get(o)), a.get(1).and_then(|o| doc.get(o).as_f64())) {
                 if let Some(arr) = arr.as_array() {
-                    self.dash = arr.iter().filter_map(|o| doc.get(o).as_f64()).collect();
-                    self.dash_phase = ph;
+                    self.set_dash(arr, ph, |o| doc.get(o).as_f64());
                 }
             }
         }
         if let Some(Object::Array(a)) = d.get(b"Font").map(|o| doc.get(o)) {
             if let (Some(Object::Dict(f)), Some(sz)) = (a.first().map(|o| doc.get(o)), a.get(1).and_then(|o| doc.get(o).as_f64())) {
-                self.text.font = f;
-                self.text.font_name = Vec::new();
+                let held = f.weight().held();
+                self.text.font = m.keep(f, held).map(Rc::new);
+                self.text.font_name = Rc::from(&b""[..]);
                 self.text.size = sz;
             }
         }

@@ -65,9 +65,9 @@ impl Wb {
         }
         let (gn, gd) = (n[1].0 as u64, n[1].1 as u64);
         let q = |(cn, cd): (u32, u32)| {
-            let num = gn * cd as u64 * ONE as u64;
-            let den = gd * cn as u64;
-            ((num + den / 2) / den).min(u32::MAX as u64) as u32
+            let num = gn as u128 * cd as u128 * ONE as u128;
+            let den = gd as u128 * cn as u128;
+            ((num + den / 2) / den).min(u32::MAX as u128) as u32
         };
         Wb::fenced([q(n[0]), ONE, q(n[2])], WbSource::AsShotNeutral)
     }

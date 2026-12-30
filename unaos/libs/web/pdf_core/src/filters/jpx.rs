@@ -22,6 +22,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::mq::MqDecoder;
+use crate::budget::{Meter, cost};
 use crate::{Error, MAX_DECODED};
 
 /// The colour space the JP2 colr box names: what §7.4.9 uses when the image dictionary has no /ColorSpace.
@@ -41,6 +42,8 @@ pub struct Image {
     pub h: usize,
     pub comps: usize,
     pub space: Space,
+    /// The data ended before the picture did: what is missing is blurred, or grey.
+    pub part: bool,
     pub data: Vec<u8>, pub icc: Option<Vec<u8>>, // PDFICC (SR358): `icc` is the colr box's ICC profile (METH 2 / 3), which render::image converts through icc_core
 }
 
@@ -83,10 +86,48 @@ fn pow2(e: i32) -> f32 {
     f32::from_bits(((e.clamp(-126, 127) + 127) as u32) << 23)
 }
 
-/// Decode a JPXDecode stream: a JP2 file (boxes) or a raw codestream.
-pub fn decode(data: &[u8]) -> Result<Image, Error> {
+/// Decode a JPXDecode stream: a JP2 file (boxes) or a raw codestream. Paid for by `m`. Nothing stays held: the caller counts
+/// the image it gets.
+pub fn decode_in(data: &[u8], m: &Meter) -> Result<Image, Error> {
+    decode_reduced(data, 0, m)
+}
+
+/// [`decode_in`] without the `less` highest resolution levels: each halves the picture, and is neither decoded nor held.
+/// More than some component of some tile has is [`Error::Unsupported`].
+pub fn decode_reduced(data: &[u8], less: usize, m: &Meter) -> Result<Image, Error> {
+    let mark = m.held();
+    let r = whole(data, less, m);
+    m.release_to(mark);
+    r
+}
+
+/// The size and the components the codestream says it has; `None`: it has no header.
+pub fn size(data: &[u8]) -> Option<(usize, usize, usize)> {
+    let cs = if data.starts_with(&JP2_SIGNATURE) { boxes(data).ok()?.0 } else { data };
+    if !cs.starts_with(&[0xFF, 0x4F, 0xFF, 0x51]) {
+        return None;
+    }
+    let s = siz(segment(cs, 2).ok()?.1).ok()?;
+    Some((s.x1 - s.x0, s.y1 - s.y0, s.comps.len()))
+}
+
+/// `n` zero samples, held on `m`.
+fn floats(n: usize, m: &Meter) -> Result<Vec<f32>, Error> {
+    let mut v = Vec::new();
+    if !m.hold(n.saturating_mul(4)) || !m.spend_n(n, 1) || v.try_reserve_exact(n).is_err() {
+        return Err(Error::TooLarge);
+    }
+    v.resize(n, 0.0);
+    Ok(v)
+}
+
+fn paid(ok: bool) -> Result<(), Error> {
+    if ok { Ok(()) } else { Err(Error::TooLarge) }
+}
+
+fn whole(data: &[u8], less: usize, m: &Meter) -> Result<Image, Error> {
     let (cs, space, ycc, icc) = if data.starts_with(&JP2_SIGNATURE) { boxes(data)? } else { (data, Space::Unknown, false, None) };
-    let mut img = codestream(cs)?;
+    let mut img = codestream(cs, less, m)?;
     img.space = space; img.icc = icc.map(<[u8]>::to_vec);
     if ycc && img.comps >= 3 {
         sycc_to_rgb(&mut img);
@@ -321,7 +362,8 @@ fn spcod(s: &[u8], scod: u8) -> Result<Cod, Error> {
 fn quant(s: &[u8]) -> Result<Qcd, Error> {
     let sq = *s.first().ok_or(syn("JPX: short QCD"))?;
     let (style, guard) = (sq & 0x1F, (sq >> 5) as u32);
-    let rest = &s[1..];
+    // 33 resolution levels have 97 subbands; what is written after those is never looked at.
+    let rest = &s[1..s.len().min(1 + 2 * 97)];
     let steps = match style {
         0 => rest.iter().map(|&b| ((b >> 3) as u32, 0)).collect(),
         1 | 2 => {
@@ -418,7 +460,7 @@ struct Plane {
     data: Vec<f32>,
 }
 
-fn codestream(cs: &[u8]) -> Result<Image, Error> {
+fn codestream(cs: &[u8], less: usize, budget: &Meter) -> Result<Image, Error> {
     if !cs.starts_with(&[0xFF, 0x4F, 0xFF, 0x51]) {
         return Err(syn("JPX: no SOC / SIZ"));
     }
@@ -432,6 +474,7 @@ fn codestream(cs: &[u8]) -> Result<Image, Error> {
         if m == 0xFF90 {
             break;
         }
+        paid(budget.spend(cost::PRECINCT * nc as u64))?;
         have_cod |= m == 0xFF52;
         have_qcd |= m == 0xFF5C;
         marker(m, body, &mut main, nc)?;
@@ -441,7 +484,11 @@ fn codestream(cs: &[u8]) -> Result<Image, Error> {
         return Err(syn("JPX: no COD / QCD"));
     }
     let ntiles = siz.ntx * siz.nty;
+    paid(budget.hold(ntiles * core::mem::size_of::<Option<(Coding, Vec<u8>)>>()))?;
+    // One tile's own copy of the parameters.
+    let own = nc * (core::mem::size_of::<Cod>() + core::mem::size_of::<Qcd>() + 97 * 8 + 2);
     let mut tiles: Vec<Option<(Coding, Vec<u8>)>> = (0..ntiles).map(|_| None).collect();
+    let mut part = false;
     // The tile-parts (A.4.2): SOT, the tile-part header, SOD, the data up to Psot (0: to the end).
     while at + 12 <= cs.len() && be16(cs, at)? == 0xFF90 {
         let lsot = be16(cs, at + 2)?;
@@ -451,10 +498,19 @@ fn codestream(cs: &[u8]) -> Result<Image, Error> {
             return Err(syn("JPX: tile index"));
         }
         let end = if psot == 0 {
-            if cs.ends_with(&[0xFF, 0xD9]) { cs.len() - 2 } else { cs.len() }
+            // The end mark; a writer may have put a line end or some zeros after it.
+            let tail = cs.len().saturating_sub(TAIL).max(at + 12);
+            let eoc = cs[tail..].windows(2).rposition(|w| w == [0xFF, 0xD9]).map(|p| tail + p);
+            let eoc = eoc.filter(|&p| cs[p + 2..].iter().all(|b| b.is_ascii_whitespace() || *b == 0));
+            part |= eoc.is_none();
+            eoc.unwrap_or(cs.len())
         } else {
+            part |= at.saturating_add(psot) > cs.len();
             at.saturating_add(psot).min(cs.len())
         };
+        if tiles[isot].is_none() {
+            paid(budget.hold(own) && budget.spend(cost::PRECINCT * nc as u64))?;
+        }
         let slot = tiles[isot].get_or_insert_with(|| (main.fresh(), Vec::new()));
         let mut p = at + 2 + lsot;
         let mut data_at = None;
@@ -464,10 +520,12 @@ fn codestream(cs: &[u8]) -> Result<Image, Error> {
                 break;
             }
             let (m, body, next) = segment(cs, p)?;
+            paid(budget.spend(cost::PRECINCT * nc as u64))?;
             marker(m, body, &mut slot.0, nc)?;
             p = next;
         }
         if let Some(d) = data_at.filter(|&d| d <= end) {
+            paid(budget.spend(cost::PACKET + (end - d) as u64 / 8) && budget.grow(&mut slot.1, end - d) && budget.hold(end - d))?;
             slot.1.extend_from_slice(&cs[d..end]);
         }
         if end <= at {
@@ -475,33 +533,44 @@ fn codestream(cs: &[u8]) -> Result<Image, Error> {
         }
         at = end;
     }
-    let mut planes: Vec<Plane> = siz
+    part |= tiles.iter().any(Option::is_none) || (at < cs.len() && be16(cs, at) != Ok(0xFFD9));
+    let planes: Result<Vec<Plane>, Error> = siz
         .comps
         .iter()
         .map(|c| {
             let (x0, y0) = (siz.x0.div_ceil(c.dx), siz.y0.div_ceil(c.dy));
-            let (w, h) = (siz.x1.div_ceil(c.dx) - x0, siz.y1.div_ceil(c.dy) - y0);
-            Plane { x0, y0, w, h, data: vec![0.0; w * h] }
+            let (x1, y1) = (siz.x1.div_ceil(c.dx), siz.y1.div_ceil(c.dy));
+            let (x0, y0) = (cpow(x0, less), cpow(y0, less));
+            let (w, h) = (cpow(x1, less) - x0, cpow(y1, less) - y0);
+            Ok(Plane { x0, y0, w, h, data: floats(w * h, budget)? })
         })
         .collect();
+    let mut planes = planes?;
     for (t, slot) in tiles.iter().enumerate() {
         if let Some((co, body)) = slot {
-            decode_tile(&siz, t, co, body, &mut planes)?;
+            let mark = budget.held();
+            decode_tile(&siz, t, co, body, less, &mut planes, budget)?;
+            budget.release_to(mark);
         }
     }
     // DC level shift (G.1.2; a signed component is shifted into the same unsigned range), clamp, to 8 bits, and the
     // subsampled components replicated onto the image grid.
-    let (w, h) = (siz.x1 - siz.x0, siz.y1 - siz.y0);
-    let mut data = vec![0u8; w * h * nc];
+    let (x0, y0) = (cpow(siz.x0, less), cpow(siz.y0, less));
+    let (w, h) = (cpow(siz.x1, less) - x0, cpow(siz.y1, less) - y0);
+    if w == 0 || h == 0 {
+        return Err(Error::Unsupported("JPX resolution level"));
+    }
+    paid(budget.room(w * h * nc + w * 8) && budget.spend_n(w * h * nc, cost::PLANE))?;
+    let mut data = svg_core::budget::zeroed(w * h * nc).ok_or(Error::TooLarge)?;
     for (c, (comp, pl)) in siz.comps.iter().zip(&planes).enumerate() {
         if pl.w == 0 || pl.h == 0 {
             continue;
         }
         let maxv = ((1u32 << comp.depth) - 1) as f32;
         let shift = (1u32 << (comp.depth - 1)) as f32;
-        let xs: Vec<usize> = (0..w).map(|x| ((siz.x0 + x) / comp.dx).clamp(pl.x0, pl.x0 + pl.w - 1) - pl.x0).collect();
+        let xs: Vec<usize> = (0..w).map(|x| ((x0 + x) / comp.dx).clamp(pl.x0, pl.x0 + pl.w - 1) - pl.x0).collect();
         for y in 0..h {
-            let py = ((siz.y0 + y) / comp.dy).clamp(pl.y0, pl.y0 + pl.h - 1) - pl.y0;
+            let py = ((y0 + y) / comp.dy).clamp(pl.y0, pl.y0 + pl.h - 1) - pl.y0;
             let row = &pl.data[py * pl.w..(py + 1) * pl.w];
             for (x, &px) in xs.iter().enumerate() {
                 let s = ((row[px] + shift).clamp(0.0, maxv) + 0.5) as u32;
@@ -514,7 +583,7 @@ fn codestream(cs: &[u8]) -> Result<Image, Error> {
             }
         }
     }
-    Ok(Image { w, h, comps: nc, space: Space::Unknown, data, icc: None })
+    Ok(Image { w, h, comps: nc, space: Space::Unknown, part, data, icc: None })
 }
 
 /// sYCC (colr enumeration 18) to sRGB on the 8-bit samples: the ICT equations about a 128 chroma midpoint.
@@ -598,10 +667,14 @@ fn band_coord(x: usize, nb: usize, o: usize) -> usize {
     (-((-a).div_euclid(b))).max(0) as usize
 }
 
-fn tcomp(cod: &Cod, qcd: &Qcd, comp: &Comp, rect: (usize, usize, usize, usize), count: &mut usize) -> Result<TComp, Error> {
+#[allow(clippy::too_many_arguments)]
+fn tcomp(cod: &Cod, qcd: &Qcd, comp: &Comp, rect: (usize, usize, usize, usize), less: usize, count: &mut usize, m: &Meter) -> Result<TComp, Error> {
     let (tx0, ty0, tx1, ty1) = rect;
     let (x0, y0, x1, y1) = (tx0.div_ceil(comp.dx), ty0.div_ceil(comp.dy), tx1.div_ceil(comp.dx), ty1.div_ceil(comp.dy));
     let nl = cod.levels;
+    if less > nl {
+        return Err(Error::Unsupported("JPX resolution level"));
+    }
     let mut res = Vec::with_capacity(nl + 1);
     for r in 0..=nl {
         let s = nl - r;
@@ -613,6 +686,9 @@ fn tcomp(cod: &Cod, qcd: &Qcd, comp: &Comp, rect: (usize, usize, usize, usize), 
         if *count > MAX_BLOCKS {
             return Err(Error::TooLarge);
         }
+        // Three bands a precinct, each with two tag trees of its own.
+        let per = 3 * (core::mem::size_of::<PBand>() + 32);
+        paid(m.spend(cost::PRECINCT + (pw * ph) as u64 * 3 * cost::PRECINCT) && m.hold(pw * ph * per))?;
         let kinds: &[u8] = if r == 0 { &[0] } else { &[1, 2, 3] };
         let nb = if r == 0 { nl } else { nl - r + 1 };
         let mut bands = Vec::with_capacity(kinds.len());
@@ -652,7 +728,7 @@ fn tcomp(cod: &Cod, qcd: &Qcd, comp: &Comp, rect: (usize, usize, usize, usize), 
                 pow2(comp.depth as i32 + gain - eps as i32) * (1.0 + mu as f32 / 2048.0)
             };
             let (w, h) = (bx1 - bx0, by1 - by0);
-            bands.push(Band { kind, x0: bx0, y0: by0, w, h, mb, delta, coef: vec![0.0; w * h] });
+            bands.push(Band { kind, x0: bx0, y0: by0, w, h, mb, delta, coef: floats(if r + less > nl { 0 } else { w * h }, m)? });
         }
         // Precincts in band coordinates (B.6): 2^PPx (r = 0) or 2^(PPx - 1); code-blocks on their own grid (B.7).
         let (ppxb, ppyb) = if r == 0 { (ppx, ppy) } else { (ppx - 1, ppy - 1) };
@@ -676,6 +752,9 @@ fn tcomp(cod: &Cod, qcd: &Qcd, comp: &Comp, rect: (usize, usize, usize, usize), 
                     if *count > MAX_BLOCKS {
                         return Err(Error::TooLarge);
                     }
+                    // A block, and its share of the two trees (8 bytes a node, 4/3 nodes a leaf).
+                    paid(m.hold(cw * ch * (core::mem::size_of::<Block>() + 24)) && m.spend_n(cw * ch, cost::BLOCK))?;
+                    blocks.try_reserve_exact(cw * ch).map_err(|_| Error::TooLarge)?;
                     for gy in gy0..gy0 + ch {
                         for gx in gx0..gx0 + cw {
                             blocks.push(Block {
@@ -701,7 +780,7 @@ fn tcomp(cod: &Cod, qcd: &Qcd, comp: &Comp, rect: (usize, usize, usize, usize), 
     Ok(TComp { x0, y0, x1, y1, dx: comp.dx, dy: comp.dy, cod: cod.clone(), res })
 }
 
-fn decode_tile(siz: &Siz, t: usize, co: &Coding, body: &[u8], planes: &mut [Plane]) -> Result<(), Error> {
+fn decode_tile(siz: &Siz, t: usize, co: &Coding, body: &[u8], less: usize, planes: &mut [Plane], m: &Meter) -> Result<(), Error> {
     let (p, q) = (t % siz.ntx, t / siz.ntx);
     let tx0 = (siz.tx0 + p * siz.tw).max(siz.x0);
     let ty0 = (siz.ty0 + q * siz.th).max(siz.y0);
@@ -710,34 +789,41 @@ fn decode_tile(siz: &Siz, t: usize, co: &Coding, body: &[u8], planes: &mut [Plan
     let mut count = 0;
     let mut comps = Vec::with_capacity(siz.comps.len());
     for (c, comp) in siz.comps.iter().enumerate() {
-        comps.push(tcomp(&co.cod[c], &co.qcd[c], comp, (tx0, ty0, tx1, ty1), &mut count)?);
+        comps.push(tcomp(&co.cod[c], &co.qcd[c], comp, (tx0, ty0, tx1, ty1), less, &mut count, m)?);
     }
     // Tier-2: the packets in progression order; a packet that runs past the data ends the tile.
-    let order = packets(co, &comps, tx0, ty0)?;
+    let order = packets(co, &comps, tx0, ty0, m)?;
     let mut at = 0;
     for &(l, r, c, k) in &order {
         let style = comps[c].cod.style;
-        match read_packet(body, at, co, l, &mut comps[c].res[r], k, style) {
+        // Every packet looks at each block of its precinct, though two bits can say there is nothing for any of them.
+        let blocks: usize = comps[c].res[r].precs.get(k).map_or(0, |p| p.iter().map(|b| b.blocks.len()).sum());
+        paid(m.spend(cost::PACKET + blocks as u64 * cost::HEADER))?;
+        match read_packet(body, at, co, l, &mut comps[c].res[r], k, style, m) {
             Some(next) => at = next,
             None => break,
         }
     }
+    paid(!m.spent())?;
     // Tier-1, dequantisation and the inverse wavelet per component.
     let mut out: Vec<Vec<f32>> = Vec::with_capacity(comps.len());
     for tc in comps.iter_mut() {
         let (style, rev) = (tc.cod.style, tc.cod.reversible);
-        for res in tc.res.iter_mut() {
+        let keep = tc.res.len() - less;
+        for res in tc.res[..keep].iter_mut() {
             let Res { bands, precs, .. } = res;
             for pb in precs.iter() {
                 for (bi, b) in pb.iter().enumerate() {
                     let band = &mut bands[bi];
                     for blk in &b.blocks {
+                        let n = (blk.x1 - blk.x0) * (blk.y1 - blk.y0);
+                        paid(m.spend(cost::BLOCK + (n as u64 + 100) * blk.passes as u64 * cost::PASS))?;
                         t1_block(blk, band, style, rev);
                     }
                 }
             }
         }
-        out.push(idwt(tc));
+        out.push(idwt(tc, keep, m)?);
     }
     // The component transform (Annex G) over the first three components.
     if co.mct && comps.len() >= 3 {
@@ -764,13 +850,14 @@ fn decode_tile(siz: &Siz, t: usize, co: &Coding, body: &[u8], planes: &mut [Plan
     }
     // Composition into the component planes.
     for (tc, (data, pl)) in comps.iter().zip(out.iter().zip(planes.iter_mut())) {
-        let tw = tc.x1 - tc.x0;
-        if tc.x0 < pl.x0 || tc.y0 < pl.y0 {
+        let top = &tc.res[tc.res.len() - 1 - less];
+        let tw = top.x1 - top.x0;
+        if top.x0 < pl.x0 || top.y0 < pl.y0 {
             continue;
         }
-        for y in 0..tc.y1 - tc.y0 {
-            let py = tc.y0 + y - pl.y0;
-            let px = tc.x0 - pl.x0;
+        for y in 0..top.y1 - top.y0 {
+            let py = top.y0 + y - pl.y0;
+            let px = top.x0 - pl.x0;
             if py >= pl.h || px + tw > pl.w {
                 continue;
             }
@@ -781,11 +868,13 @@ fn decode_tile(siz: &Siz, t: usize, co: &Coding, body: &[u8], planes: &mut [Plan
 }
 
 /// The packet sequence (B.12.1): (layer, resolution, component, precinct).
-fn packets(co: &Coding, comps: &[TComp], tx0: usize, ty0: usize) -> Result<Vec<(usize, usize, usize, usize)>, Error> {
+fn packets(co: &Coding, comps: &[TComp], tx0: usize, ty0: usize, m: &Meter) -> Result<Vec<(usize, usize, usize, usize)>, Error> {
     let nprec: usize = comps.iter().flat_map(|t| t.res.iter()).map(|r| r.pw * r.ph).sum();
     if (nprec as u64) * (co.layers as u64) > MAX_PACKETS as u64 {
         return Err(Error::TooLarge);
     }
+    // The sequence, and the sort keys of the position orders.
+    paid(m.hold(nprec * co.layers * 32) && m.room(nprec * 40) && m.spend((nprec * co.layers) as u64 * 5 + nprec as u64 * cost::PACKET))?;
     let maxr = comps.iter().map(|t| t.res.len()).max().unwrap_or(0);
     let mut out = Vec::with_capacity(nprec * co.layers);
     match co.prog {
@@ -987,7 +1076,8 @@ fn raw_pass(style: u8, k: u32) -> bool {
 }
 
 /// Read one packet at `at` (precinct `k` of `res`, layer `layer`): the offset after it, or None when the data ran out.
-fn read_packet(d: &[u8], mut at: usize, co: &Coding, layer: usize, res: &mut Res, k: usize, style: u8) -> Option<usize> {
+#[allow(clippy::too_many_arguments)]
+fn read_packet(d: &[u8], mut at: usize, co: &Coding, layer: usize, res: &mut Res, k: usize, style: u8, m: &Meter) -> Option<usize> {
     if at >= d.len() {
         return None;
     }
@@ -1059,9 +1149,15 @@ fn read_packet(d: &[u8], mut at: usize, co: &Coding, layer: usize, res: &mut Res
     for (bi, bk, seg, len) in parts {
         let blk = &mut res.precs[k][bi].blocks[bk];
         while blk.segs.len() <= seg {
+            if !m.hold(48) {
+                return None;
+            }
             blk.segs.push(Vec::new());
         }
         let have = d.len().saturating_sub(at).min(len);
+        if !m.hold(2 * have) || !m.spend(cost::BLOCK + have as u64 / 8) {
+            return None;
+        }
         blk.segs[seg].extend_from_slice(&d[at..at + have]);
         if have < len {
             return None;
@@ -1118,6 +1214,8 @@ impl Coder<'_> {
 }
 
 const SIG: u8 = 1;
+/// How far before the end of the data its end mark is looked for.
+const TAIL: usize = 64;
 const NEG: u8 = 2;
 const VISIT: u8 = 4;
 const REFINED: u8 = 8;
@@ -1427,15 +1525,16 @@ fn sr1d(x: &mut [f32], i0: usize, reversible: bool) {
     }
 }
 
-/// 2D_SR (F.3.2) over every resolution: interleave the four bands, then HOR_SR on the rows and VER_SR on the columns.
-fn idwt(tc: &TComp) -> Vec<f32> {
+/// 2D_SR (F.3.2) over the first `keep` resolutions: interleave the four bands, then HOR_SR on the rows and VER_SR on the columns.
+fn idwt(tc: &mut TComp, keep: usize, m: &Meter) -> Result<Vec<f32>, Error> {
     let rev = tc.cod.reversible;
-    let mut a = tc.res[0].bands[0].coef.clone();
+    let mut a = core::mem::take(&mut tc.res[0].bands[0].coef);
     let mut aw = tc.res[0].x1 - tc.res[0].x0;
-    for r in 1..tc.res.len() {
+    for r in 1..keep {
         let (lo, rs) = (&tc.res[r - 1], &tc.res[r]);
         let (w, h) = (rs.x1 - rs.x0, rs.y1 - rs.y0);
-        let mut out = vec![0.0f32; w * h];
+        paid(m.spend(cost::PACKET) && m.spend_n(w * h, cost::WAVELET) && m.room(h * 4))?;
+        let mut out = floats(w * h, m)?;
         let get = |data: &[f32], bw: usize, bx0: usize, by0: usize, u: usize, v: usize| -> f32 {
             let (x, y) = ((u / 2).wrapping_sub(bx0), (v / 2).wrapping_sub(by0));
             if x < bw { data.get(y.wrapping_mul(bw).wrapping_add(x)).copied().unwrap_or(0.0) } else { 0.0 }
@@ -1466,8 +1565,10 @@ fn idwt(tc: &TComp) -> Vec<f32> {
                 out[v * w + u] = col[v];
             }
         }
+        // The level below is dropped here; its bytes were counted when it was made.
+        m.free(a.len() * 4);
         a = out;
         aw = w;
     }
-    a
+    Ok(a)
 }

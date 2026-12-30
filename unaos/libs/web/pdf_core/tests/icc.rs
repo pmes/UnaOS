@@ -6,7 +6,6 @@
 mod common;
 
 use common::PdfBuilder;
-use pdf_core::Document;
 use pdf_core::render::{Rendered, TextLog};
 
 fn render(resources: &str, content: &str, extra: &[(u32, &str, Vec<u8>)]) -> Rendered {
@@ -19,7 +18,7 @@ fn render(resources: &str, content: &str, extra: &[(u32, &str, Vec<u8>)]) -> Ren
         b.stream(*n, d, data);
     }
     let bytes = b.classic();
-    let doc = Document::parse(&bytes).unwrap();
+    let doc = common::host::parse(&bytes).unwrap();
     let pages = doc.pages().unwrap();
     pages[0].render(&doc, 72.0, &mut TextLog::default()).unwrap()
 }
@@ -96,7 +95,7 @@ fn jpx_colr_icc_is_applied() {
     let mut colr = vec![2, 0, 0];
     colr.extend(&profile);
     let file = jp2(&cs, 4, 4, 3, &colr);
-    let d = pdf_core::filters::jpx::decode(&file).unwrap();
+    let d = common::host::jpx(&file).unwrap();
     assert_eq!(d.icc.as_deref(), Some(&profile[..]), "METH 2 surfaces the profile");
     // No /ColorSpace: the colr profile rules (§8.9.5).
     let r = render(

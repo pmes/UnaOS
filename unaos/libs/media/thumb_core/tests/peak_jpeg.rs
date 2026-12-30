@@ -63,7 +63,7 @@ fn amberthumbs_jpeg_before_and_after() {
     for (name, bytes) in files {
         let len = bytes.len();
         // Before: the full road, as thumb_core made a JPEG's picture until SR1490 (the pixel cap on the file's size).
-        let (before, tb, pb) = measure(|| match pixel_core::decode_first_frame(&bytes) {
+        let (before, tb, pb) = measure(|| match pixel_core::decode_first_frame_within(&bytes, &pixel_core::Budget::for_host()) {
             Ok(img) if (img.width as u64) * (img.height as u64) <= caps.max_pixels => {
                 scale::into_box(img.width, img.height, &img.rgba, caps.box_w, caps.box_h).map(|pic| Thumb::Still { pic, length_ns: None }).unwrap_or(Thumb::Nothing(thumb_core::Why::Unreadable))
             }

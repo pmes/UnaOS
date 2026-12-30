@@ -5,7 +5,8 @@
 //!        [--libyuv] (oracle-only: Chromium/libyuv coefficient quantisation)
 //!        [--yuv <out.yuv>]   (raw planes, 16-bit LE per sample, Y then U then V)
 
-use av1_core::image::{decode_item_planes, decode_obus, planes_to_rgba_with, Conversion, Filters, Upsampling};
+use budget_core::Budget;
+use av1_core::image::{decode_item_planes_within, decode_obus_within, planes_to_rgba_with, Conversion, Filters, Upsampling};
 use std::process::ExitCode;
 
 fn crc32(data: &[u8]) -> u32 {
@@ -469,7 +470,7 @@ fn mp4_mode(args: &[String]) -> ExitCode {
         }
         i += 1;
     }
-    let mut dec = av1_core::image::StreamDecoder::new(if av1c.len() >= 4 { &av1c } else { &[] }).expect("av1C");
+    let mut dec = av1_core::image::StreamDecoder::with_budget(if av1c.len() >= 4 { &av1c } else { &[] }, Budget::for_host()).expect("av1C");
     let mut pts = 0u64;
     for (n, s) in samples.iter().enumerate() {
         let p = match dec.decode_temporal_unit(s) {
@@ -505,7 +506,7 @@ fn mp4_mode(args: &[String]) -> ExitCode {
         }
         if let Some(pre) = &png_prefix {
             if only.as_ref().map(|o| o.contains(&n)).unwrap_or(true) {
-                let img = planes_to_rgba_with(&p, Upsampling::Bilinear, Conversion::Exact);
+                let img = planes_to_rgba_with(&p, Upsampling::Bilinear, Conversion::Exact, &Budget::for_host()).expect("RGBA");
                 std::fs::write(format!("{pre}{n:03}.png"), png_rgba(img.w, img.h, &img.rgba)).expect("write png");
             }
         }
@@ -558,7 +559,7 @@ fn ivf_mode(args: &[String]) -> ExitCode {
         }
         i += 1;
     }
-    let mut dec = av1_core::image::StreamDecoder::new(&[]).unwrap();
+    let mut dec = av1_core::image::StreamDecoder::with_budget(&[], Budget::for_host()).unwrap();
     dec.filters = filters;
     let mut n = 0usize;
     let mut matched = 0usize;
@@ -597,7 +598,7 @@ fn ivf_mode(args: &[String]) -> ExitCode {
                 println!("   tools: {:?}", p.stats);
             }
             if let Some(pre) = &png_prefix {
-                let img = planes_to_rgba_with(p, Upsampling::Bilinear, Conversion::Exact);
+                let img = planes_to_rgba_with(p, Upsampling::Bilinear, Conversion::Exact, &Budget::for_host()).expect("RGBA");
                 std::fs::write(format!("{pre}{n:03}.png"), png_rgba(img.w, img.h, &img.rgba)).expect("write png");
             }
             if let Some(pre) = &yuv_prefix {
@@ -672,7 +673,7 @@ fn main() -> ExitCode {
         i += 1;
     }
     let t0 = std::time::Instant::now();
-    let planes = if args[1].ends_with(".obu") { decode_obus(&input, &[], filters).map_err(|e| e.to_string()) } else { heif_planes(&input, filters) };
+    let planes = if args[1].ends_with(".obu") { decode_obus_within(&input, &[], filters, Budget::for_host()).map_err(|e| e.to_string()) } else { heif_planes(&input, filters) };
     let planes = match planes {
         Ok(p) => p,
         Err(e) => {
@@ -726,7 +727,7 @@ fn main() -> ExitCode {
         }
         std::fs::write(path, raw).expect("write yuv");
     }
-    let mut img = planes_to_rgba_with(&planes, up, conv);
+    let mut img = planes_to_rgba_with(&planes, up, conv, &Budget::for_host()).expect("RGBA");
     if planes.color_primaries == 12 && planes.transfer_characteristics == 13 {
         // ORACLE ONLY: Chromium colour-manages Display P3 content into the sRGB output profile;
         // do the same (sRGB EOTF, P3-D65 -> sRGB linear matrix, sRGB OETF) so the comparison
@@ -739,7 +740,7 @@ fn main() -> ExitCode {
 }
 
 /// HEIFONE-RETIRE (LEDGER SR318): an AVIF file's primary `av01` item to planes. demux_core's HEIF reader (THE item walk;
-/// av1_core's own retired) finds the item and av1_core's `decode_item_planes` decodes its forwarded fields. A `grid`
+/// av1_core's own retired) finds the item and av1_core's `decode_item_planes_within` decodes its forwarded fields. A `grid`
 /// primary is refused by name: av1-check checks ONE coded item's planes (gneiss_pal's `decode_heif` composites grids).
 fn heif_planes(file: &[u8], filters: Filters) -> Result<av1_core::image::Planes, String> {
     use demux_core::heif::{self, ItemKind};
@@ -752,5 +753,5 @@ fn heif_planes(file: &[u8], filters: Filters) -> Result<av1_core::image::Planes,
     }
     let data = h.data(file, item).map_err(|e| format!("heif: {e:?}"))?;
     let nclx = item.nclx.map(|n| (n.colour_primaries, n.transfer_characteristics, n.matrix_coefficients, n.full_range));
-    decode_item_planes(&data, item.av1c.as_deref(), item.ispe, nclx, filters).map_err(|e| e.to_string())
+    decode_item_planes_within(&data, item.av1c.as_deref(), item.ispe, nclx, filters, Budget::for_host()).map_err(|e| e.to_string())
 }

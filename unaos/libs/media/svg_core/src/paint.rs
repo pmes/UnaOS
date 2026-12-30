@@ -49,33 +49,32 @@ fn spread_t(t: f64, s: Spread) -> f64 {
 }
 
 fn stops_at(stops: &[Stop], t: f64) -> [f32; 4] {
-    if t <= stops[0].offset {
-        return premul(stops[0].color);
+    let (Some(first), Some(last)) = (stops.first(), stops.last()) else { return [0.0; 4] };
+    if t <= first.offset {
+        return premul(first.color);
     }
-    let last = stops[stops.len() - 1];
     if t >= last.offset {
         return premul(last.color);
     }
-    for w in stops.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        if t >= a.offset && t < b.offset {
-            let span = b.offset - a.offset;
-            if span <= 0.0 {
-                return premul(b.color);
-            }
-            let f = ((t - a.offset) / span) as f32;
-            let mut c = [0f32; 4];
-            for k in 0..4 {
-                c[k] = a.color[k] + (b.color[k] - a.color[k]) * f;
-            }
-            return premul(c);
+    // DOCSIZE (SR10654): the offsets rise, so the pair around `t` is searched for, not walked to: a gradient of a hundred
+    // thousand stops costs a pixel seventeen steps.
+    let k = stops.partition_point(|s| s.offset <= t);
+    if let (Some(a), Some(b)) = (k.checked_sub(1).and_then(|k| stops.get(k)), stops.get(k)) {
+        let f = ((t - a.offset) / (b.offset - a.offset)) as f32;
+        let mut c = [0f32; 4];
+        for k in 0..4 {
+            c[k] = a.color[k] + (b.color[k] - a.color[k]) * f;
         }
+        return premul(c);
     }
     premul(last.color)
 }
 
 fn sample(pix: &Pixmap, x: i64, y: i64, repeat: bool) -> [f32; 4] {
     let (w, h) = (pix.w as i64, pix.h as i64);
+    if w == 0 || h == 0 {
+        return [0.0; 4];
+    }
     // Tiles wrap; a placed image clamps to its edge pixels (the drawn rectangle bounds it).
     let (x, y) = if repeat { (x.rem_euclid(w), y.rem_euclid(h)) } else { (x.clamp(0, w - 1), y.clamp(0, h - 1)) };
     let i = ((y * w + x) * 4) as usize;
@@ -149,7 +148,7 @@ impl Shader {
                     let mut o = [0f32; 4];
                     for (j, wyj) in wy.iter().enumerate() {
                         for (i, wxi) in wx.iter().enumerate() {
-                            let p = sample(pix, x0 as i64 - 1 + i as i64, y0 as i64 - 1 + j as i64, *repeat);
+                            let p = sample(pix, (x0 as i64).saturating_add(i as i64 - 1), (y0 as i64).saturating_add(j as i64 - 1), *repeat);
                             let wgt = wxi * wyj;
                             for ch in 0..4 {
                                 o[ch] += p[ch] * wgt;
@@ -168,9 +167,11 @@ impl Shader {
                 let (ax, ay) = ((fu - x0) as f32, (fv - y0) as f32);
                 let (x0, y0) = (x0 as i64, y0 as i64);
                 let c00 = sample(pix, x0, y0, *repeat);
-                let c10 = sample(pix, x0 + 1, y0, *repeat);
-                let c01 = sample(pix, x0, y0 + 1, *repeat);
-                let c11 = sample(pix, x0 + 1, y0 + 1, *repeat);
+                // A point past the integers saturates there (SR10653: `+ 1` was a panic in a checked build).
+                let (x1, y1) = (x0.saturating_add(1), y0.saturating_add(1));
+                let c10 = sample(pix, x1, y0, *repeat);
+                let c01 = sample(pix, x0, y1, *repeat);
+                let c11 = sample(pix, x1, y1, *repeat);
                 let mut o = [0f32; 4];
                 for k in 0..4 {
                     let top = c00[k] + (c10[k] - c00[k]) * ax;

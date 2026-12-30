@@ -1782,7 +1782,7 @@ fn make_bitmap_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         Bitmap { w, h, rgba: Rc::new(bytes) }
     } else if src.as_object().is_some_and(|o| matches!(vm.heap.get(o).kind, Kind::TypedArray(_))) {
         let bytes = super::net::buffer_bytes(vm, &src).unwrap_or_default();
-        match crate::images::decode_raster(&bytes) {
+        match crate::images::decode_now(&bytes) {
             Some(i) => Bitmap { w: i.width() as usize, h: i.height() as usize, rgba: Rc::new(i.into_raw()) },
             None => return throw_dom(vm, "InvalidStateError", "Failed to execute 'createImageBitmap' on 'Window': The source image could not be decoded."),
         }

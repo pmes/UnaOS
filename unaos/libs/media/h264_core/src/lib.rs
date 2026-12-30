@@ -37,7 +37,8 @@
 //!
 //! Refused by name ([`Error::Unsupported`]): field pictures and MBAFF (interlace), FMO (slice
 //! groups), data partitioning and SP/SI slices (Extended profile), 4:0:0, 4:2:2 and 4:4:4 chroma,
-//! bit depths above 8, and the lossless transform bypass. Not attempted: error concealment of
+//! bit depths above 8, the lossless transform bypass, and a picture past the caller's [`Budget`] (CODECSIZE, LEDGER
+//! SR10631: nothing a stream states sizes a buffer before it is held to a level and to that). Not attempted: error concealment of
 //! missing slices (an absent macroblock stays unfilled) and the SVC / MVC extensions (their NAL
 //! unit types are ignored, the base layer decodes).
 
@@ -55,6 +56,7 @@ use alloc::vec::Vec;
 extern crate std;
 
 pub mod bits;
+pub use budget_core as budget;
 pub mod cabac;
 pub mod cavlc;
 pub mod deblock;
@@ -62,6 +64,7 @@ pub mod decoder;
 pub mod dpb;
 pub mod inter;
 pub mod intra;
+pub mod limits;
 pub mod mb;
 pub mod nal;
 pub mod picture;
@@ -79,6 +82,8 @@ pub enum Error {
     /// A valid stream this decoder refuses by name (interlace, FMO, 4:2:2 / 4:4:4, high bit
     /// depth, Extended-profile data partitioning and SP/SI slices).
     Unsupported(&'static str),
+    /// CODECSIZE (SR10631): perhaps a good stream, but past the caller's [`Budget`], out of memory, or stopped.
+    Refused(Refused),
 }
 
 impl core::fmt::Display for Error {
@@ -87,7 +92,29 @@ impl core::fmt::Display for Error {
             Error::Truncated => f.write_str("h264: truncated"),
             Error::Invalid(s) => write!(f, "h264: invalid ({s})"),
             Error::Unsupported(s) => write!(f, "h264: unsupported ({s})"),
+            Error::Refused(r) => write!(f, "h264: {}", r.words()),
         }
+    }
+}
+
+impl From<Refused> for Error {
+    fn from(r: Refused) -> Error {
+        Error::Refused(r)
+    }
+}
+
+impl Error {
+    /// Whether the picture was refused for what it would take, not for what it says, and by which limit.
+    pub fn refusal(&self) -> Option<Refused> {
+        match self {
+            Error::Refused(r) => Some(*r),
+            _ => None,
+        }
+    }
+
+    /// The picture was refused by the caller's [`Budget`].
+    pub fn over_budget(&self) -> bool {
+        self.refusal().is_some_and(|r| r != Refused::Memory)
     }
 }
 
@@ -96,6 +123,8 @@ impl std::error::Error for Error {}
 
 pub type Result<T> = core::result::Result<T, Error>;
 
+pub use budget_core::{Budget, Refused};
+pub use limits::picture_work;
 pub use decoder::Decoder;
 
 /// A decoded frame in output order, cropped (7.4.2.1.1): 8-bit Y, Cb, Cr planes (4:2:0 for h264_core; hevc_core: `chroma`), each
@@ -122,30 +151,30 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// The cropped planes of a decoded picture.
-    pub fn from_picture(p: &picture::Picture) -> Frame {
+    /// The cropped planes of a decoded picture, when `meter` and the heap have the room.
+    pub fn from_picture(p: &picture::Picture, meter: &budget::Meter) -> Result<Frame> {
         let (x0, y0, w, h) = p.crop;
         let crop = |pl: &picture::Plane, x0: usize, y0: usize, w: usize, h: usize| {
-            let mut v = Vec::with_capacity(w * h);
+            let mut v = meter.room(w * h)?;
             for r in 0..h {
                 let o = (y0 + r) * pl.w + x0;
-                v.extend_from_slice(&pl.data[o..o + w]);
+                v.extend_from_slice(&pl.data[o..o + w]); // bounded: in the room made above
             }
-            v
+            Ok::<_, Error>(v)
         };
         let (x0, y0, w, h) = (x0 as usize, y0 as usize, w as usize, h as usize);
-        Frame {
+        Ok(Frame {
             width: w as u32,
             height: h as u32,
             planes: [
-                crop(&p.planes[0], x0, y0, w, h),
-                crop(&p.planes[1], x0 / 2, y0 / 2, w / 2, h / 2),
-                crop(&p.planes[2], x0 / 2, y0 / 2, w / 2, h / 2),
+                crop(&p.planes[0], x0, y0, w, h)?,
+                crop(&p.planes[1], x0 / 2, y0 / 2, w / 2, h / 2)?,
+                crop(&p.planes[2], x0 / 2, y0 / 2, w / 2, h / 2)?,
             ],
             poc: p.poc,
             tag: p.tag,
             full_range: p.full_range, bit_depth: 8, planes16: None, chroma: ChromaFormat::Yuv420, bit_depth_c: 8,
-        }
+        })
     }
 
     /// Width and height of plane `p`.
@@ -156,9 +185,9 @@ impl Frame {
     /// The planar I420 bytes (Y, then Cb, then Cr) — the layout of the reference decoder's output
     /// YUV file.
     pub fn i420(&self) -> Vec<u8> {
-        let mut v = Vec::with_capacity(self.planes.iter().map(|p| p.len()).sum());
+        let mut v = Vec::with_capacity(self.planes.iter().map(|p| p.len()).sum()); // bounded: the picture held already; for hosts and tests
         for p in &self.planes {
-            v.extend_from_slice(p);
+            v.extend_from_slice(p); // bounded: in the room made above
         }
         v
     }

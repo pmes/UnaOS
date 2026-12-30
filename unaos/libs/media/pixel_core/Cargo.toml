@@ -23,7 +23,10 @@ raw_core = { path = "../raw_core" }
 yuv_core = { path = "../yuv_core" }
 
 [features]
-default = []
+default = ["host"]
+# PIXELSIZE (SR10620): the names that take a host's room unasked (`Budget::for_host`, `decode`, `zlib_decompress`, ...). The
+# kernel and the ring-3 programs build without it, so none of them can.
+host = []
 # The `svg` format: sniff `<svg`/`<?xml`, render with svg_core at the intrinsic (or a requested) size.
 svg = ["dep:svg_core"]
 # Host convenience: plain `decode` of an SVG draws its <text> with the system fonts (loaded once).

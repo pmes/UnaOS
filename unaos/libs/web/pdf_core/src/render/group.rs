@@ -15,12 +15,14 @@ use alloc::vec::Vec;
 
 use svg_core::fe::{BlendMode, IRect};
 use svg_core::geom::Transform;
-use svg_core::raster::{FLATTEN_TOL, FillRule, Mask, Pixmap, div255, fill_polys};
+use svg_core::budget::cost as px;
+use svg_core::raster::{FillRule, Pixmap, div255};
 
 use super::colour::ColourSpace;
 use super::function::Function;
 use super::state::refuse;
-use super::{Interp, blend, rect_path};
+use super::{Interp, Parts, blend, rect_path};
+use crate::budget::Kept;
 use crate::object::{Dict, Object, Stream};
 
 fn to8(v: f32) -> u8 {
@@ -29,27 +31,29 @@ fn to8(v: f32) -> u8 {
 
 impl Interp<'_, '_> {
     /// Run `f` with the canvas replaced by `init`; return what it drew and put the canvas back.
-    fn offscreen(&mut self, init: Pixmap, f: impl FnOnce(&mut Self)) -> Pixmap {
+    fn offscreen(&mut self, init: Kept<Pixmap>, f: impl FnOnce(&mut Self)) -> Kept<Pixmap> {
         let saved = core::mem::replace(&mut self.canvas, init);
         f(self);
         core::mem::replace(&mut self.canvas, saved)
     }
 
     /// Run a form under a group's initial state (§11.6.6: blend Normal, CA = ca = 1, no soft mask), the clip kept or not.
-    fn initial_run(&mut self, m: Transform, bbox: Option<[f64; 4]>, data: &[u8], res: Dict, keep_clip: bool) {
-        let saved = (self.gs.blend, self.gs.fill_alpha, self.gs.stroke_alpha, self.gs.soft_mask.take(), self.gs.clip.clone());
+    fn initial_run(&mut self, p: Parts, keep_clip: bool) {
+        let saved = (self.gs.blend, self.gs.fill_alpha, self.gs.stroke_alpha, self.gs.soft_mask.take(), self.gs.clip.clone(), self.gs.hidden);
         self.gs.blend = BlendMode::Normal;
         self.gs.fill_alpha = 1.0;
         self.gs.stroke_alpha = 1.0;
         if !keep_clip {
             self.gs.clip = None;
+            self.gs.hidden = false;
         }
-        self.nested(m, bbox, data, res);
+        self.nested(p);
         self.gs.blend = saved.0;
         self.gs.fill_alpha = saved.1;
         self.gs.stroke_alpha = saved.2;
         self.gs.soft_mask = saved.3;
         self.gs.clip = saved.4;
+        self.gs.hidden = saved.5;
     }
 
     /// The device pixel bounds of a form's /BBox under `m` x CTM (the whole canvas without one).
@@ -58,8 +62,7 @@ impl Interp<'_, '_> {
         let all = IRect { x0: 0, y0: 0, x1: w, y1: h };
         let Some(b) = bbox else { return all };
         let ctm = self.gs.ctm.then_pre(&m);
-        let polys = rect_path(b[0], b[1], b[2] - b[0], b[3] - b[1]).transform(&ctm).flatten(FLATTEN_TOL);
-        match fill_polys(&polys, FillRule::NonZero, w, h, true) {
+        match self.region(&rect_path(b[0], b[1], b[2] - b[0], b[3] - b[1]).transform(&ctm), FillRule::NonZero) {
             Some(c) => IRect { x0: c.x, y0: c.y, x1: c.x + c.w, y1: c.y + c.h },
             None => IRect { x0: 0, y0: 0, x1: 0, y1: 0 },
         }
@@ -67,8 +70,9 @@ impl Interp<'_, '_> {
 
     /// A form XObject whose /Group has /S /Transparency: drawn into its own canvas, composited back once with the
     /// current ca, soft mask and blend mode.
-    pub(super) fn group(&mut self, s: &Stream, g: &Dict) {
-        let Some((m, bbox, data, res)) = self.form_parts(s) else { return };
+    pub(super) fn group(&mut self, s: Stream, g: &Dict) {
+        let Some(parts) = self.form_parts(s) else { return };
+        let (m, bbox) = (parts.m, parts.bbox);
         let flag = |k: &[u8]| matches!(g.get(k).map(|o| self.doc.get(o)), Some(Object::Bool(true)));
         let (isolated, knockout) = (flag(b"I"), flag(b"K"));
         if knockout {
@@ -77,8 +81,16 @@ impl Interp<'_, '_> {
         let (alpha, mask, mode) = (self.gs.fill_alpha, self.gs.soft_mask.clone(), self.gs.blend);
         // A non-isolated group under a non-Normal blend mode composites as isolated (owed: the backdrop-removal form).
         let isolated = isolated || mode != BlendMode::Normal;
-        let init = if isolated { Pixmap::new(self.canvas.w, self.canvas.h) } else { self.canvas.clone() };
-        let mut layer = self.offscreen(init, |it| it.initial_run(m, bbox, &data, res, true));
+        // A page of pixels made (or copied) here, and gone over once more to put it back.
+        let (w, h) = (self.canvas.w, self.canvas.h);
+        if !self.m.spend_n(w * h, 3 * px::COMPOSITE) {
+            return;
+        }
+        let Some(mut init) = self.m.layer(w, h) else { return };
+        if !isolated {
+            init.data.copy_from_slice(&self.canvas.data);
+        }
+        let mut layer = self.offscreen(init, |it| it.initial_run(parts, true));
         let op = (alpha.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
         let k_at = |p: usize| match &mask {
             Some(mk) => div255(op * mk.data[p] as u32),
@@ -96,7 +108,7 @@ impl Interp<'_, '_> {
                 }
             }
         } else if mode == BlendMode::Normal {
-            self.canvas.draw_pixmap(&layer, alpha, mask.as_deref());
+            self.canvas.draw_pixmap(&layer, alpha, mask.as_ref().map(|k| &***k));
         } else {
             for p in 0..layer.w * layer.h {
                 let k = k_at(p);
@@ -108,7 +120,7 @@ impl Interp<'_, '_> {
                 }
             }
             let r = self.device_rect(m, bbox);
-            blend::composite(&mut self.canvas, &layer, r, mode);
+            blend::composite(&mut self.canvas, &layer, r, mode, &self.m);
         }
     }
 
@@ -120,24 +132,29 @@ impl Interp<'_, '_> {
             refuse(&mut self.refused, "soft mask");
             return;
         };
-        let Some((m, bbox, data, res)) = self.form_parts(&g) else {
+        let group = g.dict.get(b"Group").map(|o| doc.get(o));
+        let Some(parts) = self.form_parts(g) else {
             refuse(&mut self.refused, "soft mask");
             return;
         };
         let s = d.get(b"S").map(|o| doc.get(o));
         let alpha = matches!(s.as_ref().and_then(Object::as_name), Some(b"Alpha"));
         let (w, h) = (self.canvas.w, self.canvas.h);
-        let mut init = Pixmap::new(w, h);
+        // A mask that cannot be made hides what it was to mask.
+        let (true, Some(mut init), Some(mut mask)) = (self.m.spend_n(w * h, px::COVER), self.m.layer(w, h), self.m.mask(w, h)) else {
+            self.gs.hidden = true;
+            return;
+        };
         if !alpha {
             let bc: Vec<f64> = match d.get(b"BC").map(|o| doc.get(o)) {
-                Some(Object::Array(a)) => a.iter().filter_map(|x| doc.get(x).as_f64()).collect(),
+                Some(Object::Array(a)) => a.iter().take(super::colour::MAX_COMPS).filter_map(|x| doc.get(x).as_f64()).collect(),
                 _ => Vec::new(),
             };
             let rgb = if bc.is_empty() {
                 [0.0; 3]
             } else {
-                let group_cs = match g.dict.get(b"Group").map(|o| doc.get(o)) {
-                    Some(Object::Dict(gd)) => gd.get(b"CS").and_then(|o| ColourSpace::parse(o, &res, doc)),
+                let group_cs = match &group {
+                    Some(Object::Dict(gd)) => gd.get(b"CS").and_then(|o| ColourSpace::parse(o, &parts.res, doc)),
                     _ => None,
                 };
                 let cs = group_cs.unwrap_or(match bc.len() {
@@ -152,10 +169,10 @@ impl Interp<'_, '_> {
                 c.copy_from_slice(&px);
             }
         }
-        let pix = self.offscreen(init, |it| it.initial_run(m, bbox, &data, res, false));
+        let pix = self.offscreen(init, |it| it.initial_run(parts, false));
         // /TR (a function; /Identity or absent = none) as a 256-entry table on the 8-bit mask value.
         let tr = match d.get(b"TR").map(|o| doc.get(o)) {
-            Some(o) if o.as_name().is_none() => Function::parse(&o, doc),
+            Some(o) if o.as_name().is_none() => Function::parse(&o, doc).filter(|f| self.m.spend_n(256, f.weight().1)),
             _ => None,
         };
         let mut lut = [0u8; 256];
@@ -165,7 +182,6 @@ impl Interp<'_, '_> {
                 None => i as u8,
             };
         }
-        let mut mask = Mask::new(w, h, 0);
         for (p, mv) in mask.data.iter_mut().enumerate() {
             let c = &pix.data[p * 4..p * 4 + 4];
             let v = if alpha { c[3] } else { to8((0.30 * c[0] as f32 + 0.59 * c[1] as f32 + 0.11 * c[2] as f32) / 255.0) };

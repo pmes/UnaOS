@@ -6,12 +6,13 @@
 //! `value` holds the not-yet-consumed bits left-aligned in a 64-bit window; its top byte plays the
 //! role of the spec's two-byte `value` compared against `split << 8` (the comparison only ever looks
 //! at the high byte, so a wider window is the same arithmetic with fewer refills). Reading past the
-//! end of the partition feeds zero bytes, as the reference decoder does.
+//! end of the partition feeds zero bytes, as the reference decoder does; [`BoolDecoder::past`] says that it did, and the
+//! decoder asks it after every macroblock, so the zeros are never a frame.
 //!
 //! [`BoolDecoder::eof`] (ANIMWEBP) records libwebp's `eof_`: set the first time a read needs a byte
 //! the partition does not have (fewer than 8 real bits left in the window at the start of a read),
 //! or at once for an empty partition. libvpx ignores it; libwebp turns it into "Premature end-of-file"
-//! — `decode_key_frame_strict` is that WebP contract.
+//! — `decode_key_frame_within` is that WebP contract.
 
 pub struct BoolDecoder<'a> {
     data: &'a [u8],
@@ -69,6 +70,12 @@ impl<'a> BoolDecoder<'a> {
     /// Whether any read so far reached past the end of the partition (libwebp's `eof_`).
     pub fn eof(&self) -> bool {
         self.eof
+    }
+
+    /// CODECSIZE (SR10630): whether the reads so far used more bits than the partition has: what was read is padding.
+    #[inline]
+    pub fn past(&self) -> bool {
+        (self.bits as i64) < 8 * (self.pos as i64 - self.data.len() as i64)
     }
 
     #[inline]

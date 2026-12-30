@@ -3,9 +3,11 @@
 //! sourcing samples via the get-source-sample rule (§7.17.6: CDEF output inside the stripe,
 //! deblocked-only output for the two lines above and below).
 
+use crate::budget::Meter;
 use crate::decode::{round2, FrameState, Plane};
 use crate::obu::FrameHeader;
 use crate::tables::*;
+use crate::{limits, Result};
 
 struct Src<'p> {
     cur: &'p Plane,  // UpscaledCurrFrame
@@ -34,15 +36,18 @@ impl Src<'_> {
 }
 
 /// Returns LrFrame from UpscaledCurrFrame (`cur`) and UpscaledCdefFrame (`cdef`).
-pub fn lr_frame(fs: &FrameState, h: &FrameHeader, cur: &[Plane; 3], cdef: &[Plane; 3]) -> [Plane; 3] {
-    let mut out = [cdef[0].clone(), cdef[1].clone(), cdef[2].clone()];
+pub fn lr_frame(m: &Meter, fs: &FrameState, h: &FrameHeader, cur: &[Plane; 3], cdef: &[Plane; 3]) -> Result<[Plane; 3]> {
+    let mut out = Plane::copies(m, cdef)?;
     if !h.uses_lr {
-        return out;
+        return Ok(out);
     }
     let mut y = 0;
     while y < h.frame_height as usize {
         let mut x = 0;
         while x < h.upscaled_width as usize {
+            if x % (MI_SIZE * limits::RUN) == 0 {
+                m.charge((h.upscaled_width as usize - x).div_ceil(MI_SIZE).min(limits::RUN), limits::RESTORE)?;
+            }
             for plane in 0..fs.num_planes {
                 if h.frame_restoration_type[plane] != RESTORE_NONE as u32 {
                     let row = y >> MI_SIZE_LOG2;
@@ -54,7 +59,7 @@ pub fn lr_frame(fs: &FrameState, h: &FrameHeader, cur: &[Plane; 3], cdef: &[Plan
         }
         y += MI_SIZE;
     }
-    out
+    Ok(out)
 }
 
 #[allow(clippy::too_many_arguments)]

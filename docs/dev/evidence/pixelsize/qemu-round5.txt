@@ -1,0 +1,238 @@
+QEMU x86, fifth round, at 4, 2 and 1 processors (UNAOS_WC FACET QUARRY FTDIRX): the lines of the viewer, the wallpaper, Quick Look and the heap.
+The boot battery runs before the volumes are mounted at 1 and 2, and IMGVIEW is skipped there: so each was run a second time without the battery
+(UNAOS_TESTS_AT_BOOT=), `mkdir /home` and `tests imgview` typed at its shell. The whole lane is red at every count, as before this work: 83 of its
+102 witnesses at 4 (81 at 6 in the fourth round), 62 at 2; at 1 it gave no count. The 4 run was built before a sign's close was tied to its window's id.
+== 4 processors
+:: [midden] cmd="write 0 0" -> Host verb=write ::
+:: SCHED-X86 PLACE: aps=3 rsvc=c1 svc=c3 worker=[c2,-,-] xhci=[c2,-] tier=exclusive pool=1 sched=all-cores ::
+:: SCHED-X86: usb-pump task dispatched on core 3 ::
+:: SCHED-X86: input task dispatched on core 3 ::
+:: SCHED-X86: RENDER on core 1 + INPUT/usb-pump on core 3 (3 AP(s) dispatching) — OS on its own scheduler ::
+:: SCHED-X86: BSP entered run loop cpu=0 ::
+:: SCHED-X86: render task dispatched on core 1 — panel owned by the scheduler ::
+:: SCHED-X86 PLACE-CHECK: actual=c1 arg=c1 published=c1 pool=1 collide=0 tier=exclusive verdict=PARTIAL ::
+[wallpaper] probe try=1 found=0 kept=generated on=worker cpu=2 ms=779
+:: SCHED-X86 PLACE: aps=3 rsvc=c1 svc=c2 worker=[c3,-,-] xhci=[c3,-] tier=exclusive pool=1 sched=all-cores ::
+:: SCHED-X86: usb-pump task dispatched on core 2 ::
+:: HEAP: size=268435456 used=43382624 free=225052832 largest=222134272 -> PASS ::
+[wallpaper] probe try=2 found=0 kept=generated on=worker cpu=3 ms=1
+:: SCHED-X86: usb-pump task dispatched on core 0 ::
+:: SCHED-X86 PLACE: aps=3 rsvc=c1 svc=c0 worker=[c2,c3,-] xhci=[c2,c3] tier=exclusive pool=2 sched=all-cores ::
+[wallpaper] probe try=3 found=0 kept=generated on=worker cpu=2 ms=291
+:: SCHED-X86 PLACE: aps=3 rsvc=c1 svc=c2 worker=[c3,-,-] xhci=[c3,-] tier=exclusive pool=1 sched=all-cores ::
+:: SCHED-X86: usb-pump task dispatched on core 2 ::
+[wallpaper] probe try=4 found=0 kept=generated on=worker cpu=3 ms=1
+[wallpaper] probe try=5 found=0 kept=generated on=worker cpu=3 ms=3
+:: HEAP: size=268435456 used=53571680 free=214863776 largest=211779584 -> PASS ::
+[wallpaper] regen epoch=0->1 src=procedural
+[wallpaper] regen epoch=0->2 kept=generated reason=accent-only
+[wallpaper] regen epoch=1->2 src=procedural
+:: HEAP: size=268435456 used=58003416 free=210432040 largest=203587584 -> PASS ::
+[wallpaper] regen epoch=2->4 kept=generated reason=accent-only
+[facet] open path=/home/IVTEST/IVTESTA.PNG ihdr=64x64 depth=8 colour=6 interlaced=0 bytes=16516 idat-chunks=1 -> DECODING
+[facet] decoded rows=64 inflate=OK ms=34
+[facet] present win=5 scale=1/1 src=64x64 shown=64x64 title=IVTESTA.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=2 colour=rgba -> PASS ::
+[facet] browse next n=2 -> /home/IVTEST/IVTESTB.PNG
+[facet] closed win=5 paints=4
+[facet] open path=/home/IVTEST/IVTESTB.PNG ihdr=16x16 depth=4 colour=3 interlaced=0 bytes=272 idat-chunks=1 -> DECODING
+[facet] decoded rows=16 inflate=OK ms=38
+[facet] present win=5 scale=1/1 src=16x16 shown=32x32 title=IVTESTB.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTB.PNG WxH=16x16 zoom=100 fit=0 browse_n=2 colour=pal -> PASS ::
+[facet] open SKIP reason=already-shown win=5 path=/home/IVTEST/IVTESTB.PNG
+[facet] browse prev n=2 -> /home/IVTEST/IVTESTA.PNG
+[facet] closed win=5 paints=5
+[facet] open path=/home/IVTEST/IVTESTA.PNG ihdr=64x64 depth=8 colour=6 interlaced=0 bytes=16516 idat-chunks=1 -> DECODING
+[facet] decoded rows=64 inflate=OK ms=14
+[facet] present win=5 scale=1/1 src=64x64 shown=64x64 title=IVTESTA.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=2 colour=rgba -> PASS ::
+[facet] closed win=5 paints=6
+[facet] refuse path=/home/IVTEST/IVTESTC.PNG reason=pixel_core-unknown-format
+[facet] decode refused reason=pixel_core-unknown-format path=/home/IVTEST/IVTESTC.PNG
+[facet] closed win=5 paints=6
+[facet] open path=/home/IVTEST/IVTESTA.PNG ihdr=64x64 depth=8 colour=6 interlaced=0 bytes=16516 idat-chunks=1 -> DECODING
+[facet] decoded rows=64 inflate=OK ms=48
+[facet] present win=5 scale=1/1 src=64x64 shown=64x64 title=IVTESTA.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=3 colour=rgba -> PASS ::
+[facet] open path=/home/IVTEST/IVTESTB.PNG ihdr=16x16 depth=4 colour=3 interlaced=0 bytes=272 idat-chunks=1 -> DECODING
+[facet] decoded rows=16 inflate=OK ms=13
+[facet] present win=6 scale=1/1 src=16x16 shown=32x32 title=IVTESTB.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTB.PNG WxH=16x16 zoom=100 fit=0 browse_n=3 colour=pal -> PASS ::
+[facet] closed win=5 paints=8
+[facet] late close: old surface held=1 next picture kept=1 old surface freed=1
+[facet] closed win=6 paints=8
+[facet] open path=/home/IVTEST/IVTESTA.PNG ihdr=64x64 depth=8 colour=6 interlaced=0 bytes=16516 idat-chunks=1 -> DECODING
+[facet] decoded rows=64 inflate=OK ms=30
+[facet] present win=5 scale=1/1 src=64x64 shown=64x64 title=IVTESTA.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=3 colour=rgba -> PASS ::
+[facet] road shown=1 busy=0 ms=49
+[facet] closed win=5 paints=9
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=150 fit=1 browse_n=2 colour=rgba pal=1 refusal-window=1 -> PASS ::
+[wallpaper] regen epoch=4->8 kept=generated reason=accent-only
+:: HEAP: size=268435456 used=58698208 free=209737248 largest=203587584 -> PASS ::
+== 2 processors, the battery
+:: [midden] cmd="write 0 0" -> Host verb=write ::
+:: SCHED-X86: 1 AP(s) dispatching — the render/service split needs 2 distinct cores; GUI stays inline on the BSP ::
+[wallpaper] probe try=1 found=0 kept=generated on=worker cpu=1 ms=302
+:: HEAP: size=268435456 used=28356936 free=240078520 largest=236253184 -> PASS ::
+:: IMGVIEW: path=- -> SKIP reason=folder-check-failed path=/home/IVTEST err=NoSuchVolume ::
+[wallpaper] regen epoch=0->10 kept=generated reason=accent-only
+[wallpaper] probe try=2 found=0 kept=generated on=worker cpu=1 ms=0
+:: HEAP: size=268435456 used=33406480 free=235028976 largest=232157184 -> PASS ::
+[wallpaper] probe try=3 found=0 kept=generated on=worker cpu=1 ms=2
+[wallpaper] probe try=4 found=0 kept=generated on=worker cpu=1 ms=2
+[wallpaper] probe try=5 found=0 kept=generated on=worker cpu=1 ms=1
+:: [midden] cmd="tests imgview" -> Host verb=tests ::
+[facet] raw path=ram w=64 h=32 compression=1 preview=ok demosaic_ms=14 k=1
+[facet] raw path=ram w=64 h=32 compression=1 preview=ok demosaic_ms=10 k=2
+[facet] raw path=ram w=64 h=2 compression=32767 preview=ok demosaic_ms=10 k=1
+[quarry] quicklook path=/system/test-f/TEST.WAV type=audio/wav via=stria ms=14
+[quarry] quicklook path=/system/test-f/TEST.FLAC type=audio/flac via=stria ms=10
+[quarry] quicklook path=/system/test-f/TEST.OPUS type=audio/ogg via=stria ms=10
+[quarry] quicklook path=/system/test-f/TEST.OGG type=audio/ogg via=stria ms=13
+[quarry] quicklook path=/system/test-f/TEST.MP3 type=audio/mpeg via=stria ms=9
+[quarry] quicklook path=/system/test-f/TEST.AAC type=audio/aac via=stria ms=13
+[quarry] quicklook path=/system/test-f/TEST.M4A type=audio/mp4 via=stria ms=23
+[quarry] quicklook path=/system/test-f/TEST.AIF type=audio/aiff via=stria ms=12
+[facet] open path=/system/test-f/TEST.PNG ihdr=320x240 depth=8 colour=6 interlaced=0 bytes=58618 idat-chunks=1 -> DECODING
+[quarry] quicklook path=/system/test-f/TEST.PNG type=image/png via=facet ms=137
+[facet] open path=/system/test-f/APNG.PNG ihdr=16x16 depth=8 colour=2 interlaced=0 bytes=568 idat-chunks=1 -> DECODING
+[quarry] quicklook path=/system/test-f/APNG.PNG type=image/png via=facet ms=47
+[quarry] quicklook path=/system/test-f/TEST.JPG type=image/jpeg via=facet ms=153
+[quarry] quicklook path=/system/test-f/TEST.GIF type=image/gif via=facet ms=33
+[quarry] quicklook path=/system/test-f/LOSSLESS.WEBP type=image/webp via=facet ms=127
+[quarry] quicklook path=/system/test-f/LOSSY.WEBP type=image/webp via=facet ms=427
+[quarry] quicklook path=/system/test-f/ANIM.WEBP type=image/webp via=facet ms=18
+[quarry] quicklook path=/system/test-f/TEST.BMP type=image/bmp via=facet ms=21
+[quarry] quicklook path=/system/test-f/TEST.QOI type=image/qoi via=facet ms=16
+[quarry] quicklook path=/system/test-f/TEST.SVG type=text/plain via=fileview ms=16
+[quarry] quicklook path=/system/test-f/TEST.TXT type=text/plain via=fileview ms=10
+[quarry] quicklook path=/system/test-f/TEST.MD type=text/markdown via=markdown ms=12
+[quarry] quicklook path=/system/test-f/TEST.JSON type=application/json via=json ms=11
+[quarry] quicklook path=/system/test-f/TEST.CSV type=text/plain via=fileview ms=11
+[quarry] quicklook path=/system/test-f/TEST.WEBM type=video/webm via=stria ms=7
+[quarry] quicklook path=/system/test-f/TEST.MP4 type=video/mp4 via=stria ms=12
+[quarry] quicklook path=/system/test-f/ANIM.WEBP type=image/webp via=facet ms=11
+:: TESTS: ran=0 pass=0 fail=0 failed=[] skipped=[] ::
+== 2 processors, typed
+[wallpaper] probe try=1 found=0 kept=generated on=worker cpu=1 ms=240
+[wallpaper] probe try=2 found=0 kept=generated on=worker cpu=1 ms=30
+[wallpaper] probe try=3 found=0 kept=generated on=worker cpu=1 ms=10
+[wallpaper] probe try=4 found=0 kept=generated on=worker cpu=1 ms=1
+[wallpaper] probe try=5 found=0 kept=generated on=worker cpu=1 ms=10
+:: [midden] cmd="tests imgview" -> Host verb=tests ::
+:: TESTS: run imgview ::
+:: IMGVIEW: path=- -> SKIP reason=folder-not-made path=/home/IVTEST err=NoSuchPath ::
+:: TESTS: ran=1 pass=0 fail=0 failed=[] skipped=[imgview] ::
+:: [midden] cmd="mkdir /home" -> Host verb=mkdir ::
+:: [midden] cmd="tests imgview" -> Host verb=tests ::
+:: TESTS: run imgview ::
+[facet] open path=/home/IVTEST/IVTESTA.PNG ihdr=64x64 depth=8 colour=6 interlaced=0 bytes=16516 idat-chunks=1 -> DECODING
+[facet] decoded rows=64 inflate=OK ms=20
+:: HEAP: size=268435456 used=31141160 free=237294296 largest=236875776 -> PASS ::
+[facet] present win=1 scale=1/1 src=64x64 shown=64x64 title=IVTESTA.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=2 colour=rgba -> PASS ::
+[facet] browse next n=2 -> /home/IVTEST/IVTESTB.PNG
+[facet] closed win=1 paints=4
+[facet] open path=/home/IVTEST/IVTESTB.PNG ihdr=16x16 depth=4 colour=3 interlaced=0 bytes=272 idat-chunks=1 -> DECODING
+[facet] decoded rows=16 inflate=OK ms=37
+[facet] present win=1 scale=1/1 src=16x16 shown=32x32 title=IVTESTB.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTB.PNG WxH=16x16 zoom=100 fit=0 browse_n=2 colour=pal -> PASS ::
+[facet] open SKIP reason=already-shown win=1 path=/home/IVTEST/IVTESTB.PNG
+[facet] browse prev n=2 -> /home/IVTEST/IVTESTA.PNG
+[facet] closed win=1 paints=5
+[facet] open path=/home/IVTEST/IVTESTA.PNG ihdr=64x64 depth=8 colour=6 interlaced=0 bytes=16516 idat-chunks=1 -> DECODING
+[facet] decoded rows=64 inflate=OK ms=23
+[facet] present win=1 scale=1/1 src=64x64 shown=64x64 title=IVTESTA.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=2 colour=rgba -> PASS ::
+[facet] closed win=1 paints=6
+[facet] refuse path=/home/IVTEST/IVTESTC.PNG reason=pixel_core-unknown-format
+[facet] decode refused reason=pixel_core-unknown-format path=/home/IVTEST/IVTESTC.PNG
+[facet] closed win=1 paints=6
+[facet] open path=/home/IVTEST/IVTESTA.PNG ihdr=64x64 depth=8 colour=6 interlaced=0 bytes=16516 idat-chunks=1 -> DECODING
+[facet] decoded rows=64 inflate=OK ms=22
+[facet] present win=1 scale=1/1 src=64x64 shown=64x64 title=IVTESTA.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=3 colour=rgba -> PASS ::
+[facet] open path=/home/IVTEST/IVTESTB.PNG ihdr=16x16 depth=4 colour=3 interlaced=0 bytes=272 idat-chunks=1 -> DECODING
+[facet] decoded rows=16 inflate=OK ms=11
+[facet] present win=2 scale=1/1 src=16x16 shown=32x32 title=IVTESTB.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTB.PNG WxH=16x16 zoom=100 fit=0 browse_n=3 colour=pal -> PASS ::
+[facet] closed win=1 paints=8
+[facet] late close: old surface held=1 next picture kept=1 old surface freed=1
+[facet] closed win=2 paints=8
+[facet] open path=/home/IVTEST/IVTESTA.PNG ihdr=64x64 depth=8 colour=6 interlaced=0 bytes=16516 idat-chunks=1 -> DECODING
+[facet] decoded rows=64 inflate=OK ms=19
+[facet] road shown=1 busy=1 ms=58
+[facet] closed win=1 paints=8
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=150 fit=1 browse_n=2 colour=rgba pal=1 refusal-window=1 -> PASS ::
+:: TESTS: ran=1 pass=14 fail=0 failed=[] skipped=[] ::
+[facet] present win=1 scale=1/1 src=64x64 shown=64x64 title=IVTESTA.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=3 colour=rgba -> PASS ::
+== 1 processor, the battery
+:: [midden] cmd="write 0 0" -> Host verb=write ::
+:: SCHED-X86: 0 AP(s) dispatching — the render/service split needs 2 distinct cores; GUI stays inline on the BSP ::
+:: HEAP: size=268435456 used=17293728 free=251141728 largest=248422400 -> PASS ::
+:: IMGVIEW: path=- -> SKIP reason=folder-check-failed path=/home/IVTEST err=NoSuchVolume ::
+[wallpaper] probe try=1 found=0 kept=generated on=worker cpu=0 ms=67116
+[aside] wallpaper turns=2
+[wallpaper] regen epoch=0->10 kept=generated reason=accent-only
+[wallpaper] probe try=2 found=0 kept=generated on=worker cpu=0 ms=1
+[wallpaper] probe try=3 found=0 kept=generated on=worker cpu=0 ms=1
+[wallpaper] probe try=4 found=0 kept=generated on=worker cpu=0 ms=1
+[wallpaper] probe try=5 found=0 kept=generated on=worker cpu=0 ms=0
+== 1 processor, typed
+[wallpaper] probe try=1 found=0 kept=generated on=worker cpu=0 ms=245
+[aside] wallpaper turns=2
+[wallpaper] probe try=2 found=0 kept=generated on=worker cpu=0 ms=6
+[wallpaper] probe try=3 found=0 kept=generated on=worker cpu=0 ms=0
+[wallpaper] probe try=4 found=0 kept=generated on=worker cpu=0 ms=1
+[wallpaper] probe try=5 found=0 kept=generated on=worker cpu=0 ms=1
+:: [midden] cmd="tests imgview" -> Host verb=tests ::
+:: TESTS: run imgview ::
+:: IMGVIEW: path=- -> SKIP reason=folder-not-made path=/home/IVTEST err=NoSuchPath ::
+:: TESTS: ran=1 pass=0 fail=0 failed=[] skipped=[imgview] ::
+:: [midden] cmd="mkdir /home" -> Host verb=mkdir ::
+:: [midden] cmd="tests imgview" -> Host verb=tests ::
+:: TESTS: run imgview ::
+[facet] open path=/home/IVTEST/IVTESTA.PNG ihdr=64x64 depth=8 colour=6 interlaced=0 bytes=16516 idat-chunks=1 -> DECODING
+[facet] decoded rows=64 inflate=OK ms=11
+:: HEAP: size=268435456 used=21584568 free=246850888 largest=246624256 -> PASS ::
+[facet] present win=1 scale=1/1 src=64x64 shown=64x64 title=IVTESTA.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=2 colour=rgba -> PASS ::
+[facet] browse next n=2 -> /home/IVTEST/IVTESTB.PNG
+[facet] closed win=1 paints=4
+[facet] open path=/home/IVTEST/IVTESTB.PNG ihdr=16x16 depth=4 colour=3 interlaced=0 bytes=272 idat-chunks=1 -> DECODING
+[facet] decoded rows=16 inflate=OK ms=19
+[facet] present win=1 scale=1/1 src=16x16 shown=32x32 title=IVTESTB.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTB.PNG WxH=16x16 zoom=100 fit=0 browse_n=2 colour=pal -> PASS ::
+[facet] open SKIP reason=already-shown win=1 path=/home/IVTEST/IVTESTB.PNG
+[facet] browse prev n=2 -> /home/IVTEST/IVTESTA.PNG
+[facet] closed win=1 paints=5
+[facet] open path=/home/IVTEST/IVTESTA.PNG ihdr=64x64 depth=8 colour=6 interlaced=0 bytes=16516 idat-chunks=1 -> DECODING
+[facet] decoded rows=64 inflate=OK ms=12
+[facet] present win=1 scale=1/1 src=64x64 shown=64x64 title=IVTESTA.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=2 colour=rgba -> PASS ::
+[facet] closed win=1 paints=6
+[facet] refuse path=/home/IVTEST/IVTESTC.PNG reason=pixel_core-unknown-format
+[facet] decode refused reason=pixel_core-unknown-format path=/home/IVTEST/IVTESTC.PNG
+[facet] closed win=1 paints=6
+[facet] open path=/home/IVTEST/IVTESTA.PNG ihdr=64x64 depth=8 colour=6 interlaced=0 bytes=16516 idat-chunks=1 -> DECODING
+[facet] decoded rows=64 inflate=OK ms=14
+[facet] present win=1 scale=1/1 src=64x64 shown=64x64 title=IVTESTA.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=3 colour=rgba -> PASS ::
+[facet] open path=/home/IVTEST/IVTESTB.PNG ihdr=16x16 depth=4 colour=3 interlaced=0 bytes=272 idat-chunks=1 -> DECODING
+[facet] decoded rows=16 inflate=OK ms=7
+[facet] present win=2 scale=1/1 src=16x16 shown=32x32 title=IVTESTB.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTB.PNG WxH=16x16 zoom=100 fit=0 browse_n=3 colour=pal -> PASS ::
+[facet] closed win=1 paints=8
+[facet] late close: old surface held=1 next picture kept=1 old surface freed=1
+[facet] closed win=2 paints=8
+[facet] open path=/home/IVTEST/IVTESTA.PNG ihdr=64x64 depth=8 colour=6 interlaced=0 bytes=16516 idat-chunks=1 -> DECODING
+[facet] decoded rows=64 inflate=OK ms=7
+[facet] present win=1 scale=1/1 src=64x64 shown=64x64 title=IVTESTA.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=3 colour=rgba -> PASS ::
+[aside] facet-open turns=2
+[facet] road shown=1 busy=0 ms=31
+[facet] closed win=1 paints=9
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=150 fit=1 browse_n=2 colour=rgba pal=1 refusal-window=1 -> PASS ::
+:: TESTS: ran=1 pass=15 fail=0 failed=[] skipped=[] ::

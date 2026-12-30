@@ -289,14 +289,14 @@ impl Edit {
             Some(c) => match (ed.timeline.source(c.src).cloned(), self.p.reels.seq(c.src)) {
                 (None, _) => Err(EditError::NoSource),
                 (Some(s), None) => {
-                    self.f.notes.error = Some(alloc::format!("seqrate: {} is not an image sequence", s.reel));
+                    self.f.notes.error = Some(alloc::format!("Reel {} is not made of numbered pictures.", s.reel));
                     return;
                 }
                 (Some(s), Some(q)) => match timeline_core::seq::rerate(timeline_core::seq::source_rate(&s), None, q.files(), ed.timeline.tb) {
                     Ok(Some((rate, dur))) => ed.set_seq_rate(c.src, rate, dur),
                     Ok(None) => Ok(()),
                     Err(()) => {
-                        self.f.notes.error = Some(alloc::format!("seqrate: too fine for {}", s.reel));
+                        self.f.notes.error = Some(alloc::format!("The frame rate of reel {} does not fit this edit.", s.reel));
                         return;
                     }
                 },

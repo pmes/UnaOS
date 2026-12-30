@@ -21,6 +21,7 @@ use crate::dsp::demux::{Packet, Timebase, Track};
 
 pub struct HevcDecoder {
     dec: hevc_core::Decoder,
+    film: crate::dsp::room::Film,
     timebase: Timebase,
     /// Samples are length-prefixed (an hvcC was present) rather than Annex B.
     length_prefixed: bool,
@@ -29,6 +30,7 @@ pub struct HevcDecoder {
 
 fn map_err(e: hevc_core::Error) -> DecodeError {
     match e {
+        hevc_core::Error::Refused(r) => super::over(r, &e),
         hevc_core::Error::Unsupported(_) => DecodeError::Unsupported(format!("{e}")),
         _ => DecodeError::Corrupt(format!("{e}")),
     }
@@ -40,12 +42,13 @@ pub use hevc_core::ps::hvcc_reorder_depth;
 
 impl HevcDecoder {
     pub fn new(track: &Track) -> Result<HevcDecoder, DecodeError> {
-        let mut dec = hevc_core::Decoder::new(); // COLOURONE422 (SR359): to_frame carries every format and depth; no 4:2:0-only opt-in
+        let mut film = crate::dsp::room::Film::new(track.width, track.height, hevc_core::picture_work);
+        let mut dec = hevc_core::Decoder::with_budget(film.packet()); // COLOURONE422 (SR359): to_frame carries every format and depth; no 4:2:0-only opt-in
         let length_prefixed = !track.config.is_empty();
         if length_prefixed {
             dec.configure_hvcc(&track.config).map_err(map_err)?;
         }
-        Ok(HevcDecoder { dec, timebase: track.timebase, length_prefixed, ready: VecDeque::new() })
+        Ok(HevcDecoder { dec, film, timebase: track.timebase, length_prefixed, ready: VecDeque::new() })
     }
 
     fn collect(&mut self) {
@@ -64,6 +67,7 @@ impl VideoDecoder for HevcDecoder {
         if pkt.data.is_empty() {
             return Ok(self.ready.pop_front());
         }
+        self.dec.set_budget(self.film.packet());
         self.dec.set_tag(self.timebase.to_ns(pkt.pts));
         let r = if self.length_prefixed {
             self.dec.decode_sample(&pkt.data)
@@ -72,6 +76,7 @@ impl VideoDecoder for HevcDecoder {
             self.dec.end_access_unit();
             r
         };
+        self.film.spent(self.dec.work_done());
         self.collect();
         r.map_err(map_err)?;
         Ok(self.ready.pop_front())
@@ -93,7 +98,7 @@ impl VideoDecoder for HevcDecoder {
 /// (`configure_hvcc`, `Decoder::profile_tier_level`) — what `dsp::video::profile_level` formats. `None` when the record
 /// carries no SPS that parses.
 pub fn hvcc_ptl(hvcc: &[u8]) -> Option<hevc_core::ps::Ptl> {
-    let mut d = hevc_core::Decoder::new();
+    let mut d = hevc_core::Decoder::with_budget(hevc_core::Budget::for_host());
     d.configure_hvcc(hvcc).ok()?;
     d.profile_tier_level()
 }
@@ -120,7 +125,7 @@ mod tests {
         let sub = [(2, 2), (2, 2), (2, 1), (1, 1)][idc as usize];
         e.pcm_cu_fmt(0, 5, bdy, bdc, y, cb, cr, sub);
         s.extend(nal(19, &e.finish().out));
-        let mut d = hevc_core::Decoder::new();
+        let mut d = hevc_core::Decoder::with_budget(hevc_core::Budget::for_host());
         d.decode_annexb(&s).expect("decode");
         d.flush();
         super::to_frame(d.take_frames().remove(0))

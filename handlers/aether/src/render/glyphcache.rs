@@ -78,7 +78,7 @@ pub(super) fn key(text: &str, adv: &Advancer, x: f32, baseline: f32, color: (u8,
         color,
         x: x.to_bits(),
         baseline: baseline.to_bits(),
-        generation: crate::fonts::webfont::generation(),
+        generation: crate::fonts::webfont::generation() << 32 | crate::fonts::raster::forgotten(),
     }
 }
 

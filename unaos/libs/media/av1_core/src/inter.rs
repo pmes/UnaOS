@@ -51,7 +51,7 @@ static WEDGE_CODEBOOK: [[[u8; 3]; 16]; 3] = [
 fn master_masks() -> Vec<[[u8; 64]; 64]> {
     let w = MASK_MASTER_SIZE;
     let h = MASK_MASTER_SIZE;
-    let mut m = vec![[[0u8; 64]; 64]; 6];
+    let mut m = vec![[[0u8; 64]; 64]; 6]; // bounded: its size stands here
     for j in 0..w {
         let mut shift = (MASK_MASTER_SIZE / 4) as isize;
         let mut i = 0;
@@ -91,7 +91,10 @@ fn block_shape(bsize: usize) -> usize {
 
 /// WedgeMasks[ bsize ][ sign ][ wedge ] written into `out` (stride 128).
 pub fn wedge_mask(bsize: usize, sign: usize, wedge: usize, out: &mut [u8]) {
-    let m = master_masks();
+    wedge_mask_from(&master_masks(), bsize, sign, wedge, out)
+}
+
+fn wedge_mask_from(m: &[[[u8; 64]; 64]], bsize: usize, sign: usize, wedge: usize, out: &mut [u8]) {
     let w = 4 * NUM_4X4_BLOCKS_WIDE[bsize] as usize;
     let h = 4 * NUM_4X4_BLOCKS_HIGH[bsize] as usize;
     let cb = WEDGE_CODEBOOK[block_shape(bsize)][wedge];
@@ -199,7 +202,7 @@ fn block_inter_prediction(
             f1 = 5;
         }
     }
-    let mut intermediate = vec![0i32; inter_h * w];
+    let mut intermediate = vec![0i32; inter_h * w]; // bounded: one block, 128 a side and its filter's rows, scaled by 2 at most
     for r in 0..inter_h {
         let yy = (y >> 10) + r as i32 - 3;
         for c in 0..w {
@@ -409,7 +412,7 @@ impl<'a, 'f> Dec<'a, 'f> {
 
     /// predict_inter( plane, x, y, w, h, candRow, candCol ) (§7.11.3.1)
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn predict_inter(&mut self, plane: usize, x: usize, y: usize, w: usize, h: usize, cand_row: usize, cand_col: usize) {
+    pub(crate) fn predict_inter(&mut self, plane: usize, x: usize, y: usize, w: usize, h: usize, cand_row: usize, cand_col: usize) -> crate::Result<()> {
         let ci = self.fs.mi(cand_row, cand_col);
         let cand_refs = self.fs.ref_frames[ci];
         let is_compound = cand_refs[1] as i32 > INTRA;
@@ -421,9 +424,9 @@ impl<'a, 'f> Dec<'a, 'f> {
                 self.local_valid = v;
             }
         }
-        let mut preds: [Vec<i32>; 2] = [vec![0; w * h], Vec::new()];
+        let mut preds: [Vec<i32>; 2] = [vec![0; w * h], Vec::new()]; // bounded: one block, 128x128
         if is_compound {
-            preds[1] = vec![0; w * h];
+            preds[1] = vec![0; w * h]; // bounded: one block, 128x128
         }
         let mut global_valid = false;
         for ref_list in 0..1 + is_compound as usize {
@@ -452,6 +455,10 @@ impl<'a, 'f> Dec<'a, 'f> {
             let (start_x, start_y, step_x, step_y) = self.scale_mv(plane, ref_idx, x, y, mv);
             if ref_idx >= 0 && (step_x != 1 << SCALE_SUBPEL_BITS || step_y != 1 << SCALE_SUBPEL_BITS) {
                 self.fs.stats.scaled_ref_blocks += 1;
+                self.meter.charge(w * h, crate::limits::PREDICT)?;
+            }
+            if ref_list == 1 {
+                self.meter.charge(w * h, crate::limits::PREDICT)?;
             }
             let mut pred = core::mem::take(&mut preds[ref_list]);
             {
@@ -476,7 +483,10 @@ impl<'a, 'f> Dec<'a, 'f> {
         // masks
         if self.compound_type == COMPOUND_WEDGE && plane == 0 {
             let mut m = core::mem::take(&mut self.mask);
-            wedge_mask(self.mi_size, self.wedge_sign, self.wedge_index, &mut m);
+            if self.wedge_masters.is_empty() {
+                self.wedge_masters = master_masks();
+            }
+            wedge_mask_from(&self.wedge_masters, self.mi_size, self.wedge_sign, self.wedge_index, &mut m);
             self.mask = m;
         } else if self.compound_type == COMPOUND_INTRA {
             self.intra_mode_variant_mask(w, h);
@@ -526,6 +536,7 @@ impl<'a, 'f> Dec<'a, 'f> {
         if self.motion_mode == OBMC {
             self.overlapped_motion_compensation(plane, w, h);
         }
+        Ok(())
     }
 
     /// The intra mode variant mask process (§7.11.3.13).
@@ -658,7 +669,7 @@ impl<'a, 'f> Dec<'a, 'f> {
         let pred_x = (x4 * 4) >> sub_x;
         let pred_y = (y4 * 4) >> sub_y;
         let (start_x, start_y, step_x, step_y) = self.scale_mv(plane, ref_idx, pred_x, pred_y, mv);
-        let mut obmc_pred = vec![0i32; pred_w * pred_h];
+        let mut obmc_pred = vec![0i32; pred_w * pred_h]; // bounded: half a block, 128x64
         {
             let rg = self.ref_geom(plane, ref_idx);
             let filters = self.fs.interp_filters[ci];

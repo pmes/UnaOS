@@ -18,7 +18,7 @@ use pdf_core::crypt::Cipher;
 use pdf_core::sig::cms::{self, Hash, Key, PrivateKey, Remote, Scheme, SecretKey, SignerKey, SigningKey, parse_key};
 use pdf_core::sig::{Chain, Changes, SignRequest, SubFilter, Trust, Verdict, probe_line};
 use pdf_core::write::Edit;
-use pdf_core::{Document, Error};
+use pdf_core::Error;
 use tls_core::CertError;
 use tls_core::x509::build::{self, CertSpec};
 use tls_core::x509::verify::TrustStore;
@@ -161,7 +161,7 @@ fn signed(subfilter: &str, p: Option<u8>) -> Vec<u8> {
 }
 
 fn verdict(pdf: &[u8], trust: Option<&Trust<'_>>) -> Verdict {
-    let doc = Document::parse(pdf).unwrap();
+    let doc = common::host::parse(pdf).unwrap();
     let sigs = doc.signatures(pdf);
     assert_eq!(sigs.len(), 1);
     assert_eq!(sigs[0].field, "Sig1");
@@ -171,7 +171,7 @@ fn verdict(pdf: &[u8], trust: Option<&Trust<'_>>) -> Verdict {
 #[test]
 fn valid_detached_pkcs7_sha256_rsa() {
     let pdf = signed("adbe.pkcs7.detached", None);
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     let sig = &doc.signatures(&pdf)[0];
     assert_eq!(sig.subfilter, b"adbe.pkcs7.detached");
     assert_eq!(sig.name.as_deref(), Some("PDFSIG KAT Signer"));
@@ -231,7 +231,7 @@ fn byte_range_short_of_eof_is_refused() {
     // The last length stops inside the final %%EOF: the signed span is not the whole revision.
     let pdf = sign_pdf(unsigned("adbe.pkcs7.detached", None), &k.leaf, &[&k.leaf_der, &k.ca_der], 2);
     assert_eq!(verdict(&pdf, None), Verdict::Refused("byte range"));
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     assert_eq!(probe_line(&doc, &pdf), "sigs=1 Sig1:refused(byte-range)");
 }
 
@@ -249,7 +249,7 @@ fn incremental_fill_after_certification() {
         }
         v => panic!("{v:?}"),
     }
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     assert_eq!(probe_line(&doc, &pdf), "sigs=1 Sig1:signed+chain-unchecked+modified-allowed");
 
     // /DocMDP P=1 permits nothing.
@@ -277,7 +277,7 @@ fn unknown_subfilters_refused_by_name() {
 #[test]
 fn unsigned_file_has_no_signatures() {
     let pdf = common::annot_pdf("", &[("", "")], &[]);
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     assert!(doc.signatures(&pdf).is_empty());
     assert_eq!(probe_line(&doc, &pdf), "sigs=0");
 }
@@ -327,8 +327,8 @@ fn rsa_chain() -> [&'static [u8]; 2] {
 /// Sign `pdf` (opened with `pw` when given) and return the new file.
 fn sign(pdf: &[u8], pw: Option<&[u8]>, req: &SignRequest<'_>) -> Result<Vec<u8>, Error> {
     let doc = match pw {
-        Some(p) => Document::parse_with_password(pdf, p).unwrap(),
-        None => Document::parse(pdf).unwrap(),
+        Some(p) => common::host::parse_with_password(pdf, p).unwrap(),
+        None => common::host::parse(pdf).unwrap(),
     };
     doc.sign(pdf, req, &ENTROPY)
 }
@@ -336,8 +336,8 @@ fn sign(pdf: &[u8], pw: Option<&[u8]>, req: &SignRequest<'_>) -> Result<Vec<u8>,
 /// Every signature's (field, verdict) with the CA as the one anchor.
 fn verdicts(pdf: &[u8], pw: Option<&[u8]>) -> Vec<(String, Verdict)> {
     let doc = match pw {
-        Some(p) => Document::parse_with_password(pdf, p).unwrap(),
-        None => Document::parse(pdf).unwrap(),
+        Some(p) => common::host::parse_with_password(pdf, p).unwrap(),
+        None => common::host::parse(pdf).unwrap(),
     };
     let mut store = TrustStore::new();
     store.add_der(&keys().ca_der).unwrap();
@@ -359,7 +359,7 @@ fn sign_unsigned_rsa_trusted() {
     assert_eq!(v.len(), 1);
     assert_eq!(v[0].0, "Signature1");
     assert!(trusted_whole(&v[0].1), "{:?}", v[0].1);
-    let doc = Document::parse(&out).unwrap();
+    let doc = common::host::parse(&out).unwrap();
     let sig = &doc.signatures(&out)[0];
     assert_eq!(sig.subfilter, b"adbe.pkcs7.detached");
     assert_eq!(sig.name.as_deref(), Some("PDFSIGN KAT Signer"));
@@ -397,7 +397,7 @@ fn second_signature_keeps_first() {
 fn sign_encrypted_file() {
     let chain = rsa_chain();
     for cipher in [Cipher::Aes128, Cipher::Aes256] {
-        let enc = Document::parse(&blank(true)).unwrap().save_encrypted(b"user", b"owner", -4, cipher, &[3; 32]);
+        let enc = common::host::parse(&blank(true)).unwrap().save_encrypted(b"user", b"owner", -4, cipher, &[3; 32]);
         let out = sign(&enc, Some(b"user"), &request("Sig1", SignerKey::Rsa(&keys().leaf, Hash::Sha256), &chain)).unwrap();
         assert!(out.starts_with(&enc), "{cipher:?}: the signature covers the encrypted file's bytes");
         let v = verdicts(&out, Some(b"user"));
@@ -415,7 +415,7 @@ fn certify_then_fill() {
         let mut r = request("Sig1", SignerKey::Rsa(&keys().leaf, Hash::Sha256), &chain);
         r.certify = Some(p);
         let signed = sign(&blank(true), None, &r).unwrap();
-        let doc = Document::parse(&signed).unwrap();
+        let doc = common::host::parse(&signed).unwrap();
         let form = doc.form().unwrap();
         let name = form.fields.iter().find(|f| f.name == "Name").unwrap();
         let mut edit = Edit::new(&doc);
@@ -457,7 +457,7 @@ fn deterministic_output() {
     let chain = rsa_chain();
     let r = request("Sig1", SignerKey::Rsa(&keys().leaf, Hash::Sha256), &chain);
     assert_eq!(sign(&blank(true), None, &r).unwrap(), sign(&blank(true), None, &r).unwrap());
-    let enc = Document::parse(&blank(true)).unwrap().save_encrypted(b"user", b"owner", -4, Cipher::Aes128, &[3; 32]);
+    let enc = common::host::parse(&blank(true)).unwrap().save_encrypted(b"user", b"owner", -4, Cipher::Aes128, &[3; 32]);
     assert_eq!(sign(&enc, Some(b"user"), &r).unwrap(), sign(&enc, Some(b"user"), &r).unwrap());
 }
 
@@ -489,7 +489,7 @@ fn cades_subfilter() {
     let mut r = request("Signature1", SignerKey::Rsa(&keys().leaf, Hash::Sha256), &chain);
     r.subfilter = SubFilter::CadesDetached;
     let out = sign(&blank(false), None, &r).unwrap();
-    let doc = Document::parse(&out).unwrap();
+    let doc = common::host::parse(&out).unwrap();
     assert_eq!(doc.signatures(&out)[0].subfilter, b"ETSI.CAdES.detached");
     assert!(trusted_whole(&verdicts(&out, None)[0].1));
 }
@@ -498,7 +498,7 @@ fn cades_subfilter() {
 
 /// Every signature's verdict with `anchor` as the one trust anchor.
 fn verdicts_under(pdf: &[u8], anchor: &[u8]) -> Vec<Verdict> {
-    let doc = Document::parse(pdf).unwrap();
+    let doc = common::host::parse(pdf).unwrap();
     let mut store = TrustStore::new();
     store.add_der(anchor).unwrap();
     let trust = Trust { store: &store, at: AT };
@@ -538,7 +538,7 @@ fn ed25519_signer() {
     let chain = [k.ed_der.as_slice(), k.ca_der.as_slice()];
     let out = signed_trusted(SignerKey::Ed25519(&k.ed), &chain);
     // RFC 8419: id-sha512 with ABSENT parameters as the digest algorithm, id-Ed25519 as the signature algorithm.
-    let doc = Document::parse(&out).unwrap();
+    let doc = common::host::parse(&out).unwrap();
     let cms = &doc.signatures(&out)[0].contents;
     let sha512_absent = [0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03];
     assert!(cms.windows(13).any(|w| w == sha512_absent), "digest algorithm sha512, no parameters");

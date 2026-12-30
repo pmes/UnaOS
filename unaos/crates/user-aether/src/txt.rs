@@ -16,9 +16,9 @@
 // weight >= 600 the bold face), the core's own line breaker (`layout_core::lines`, the host's algorithm) on top.
 
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{RefCell, RefMut};
 use font_core::ui::{Engine, Role, Style as FStyle};
-use font_core::Font;
+use font_core::{Allowance, Font, FrameBudget};
 use layout_core::{Adv, FontSel};
 
 /// Where the builder stages the faces (KERNELFONT's `video::text::DIR` / `DIR_CARD`, Lumen's `txt::DIRS`).
@@ -35,6 +35,8 @@ const NAMES: [&str; 4] = ["dejavu-sans", "dejavu-sans-bold", "dejavu-mono", "dej
 const FACE_MAX: usize = 4 * 1024 * 1024;
 /// The glyph cache bound (bytes): a page uses a handful of sizes x four faces.
 const CACHE: usize = 1024 * 1024;
+/// The browser's own text has a cache of its own: three sizes of the regular face.
+const BAR_CACHE: usize = 256 * 1024;
 
 pub struct Txt {
     eng: Option<Engine<'static>>,
@@ -78,6 +80,11 @@ impl Why {
 
 /// Load the faces. `Err` = the font8x8 grid (the `Txt` it carries draws with it).
 pub fn load() -> (Txt, Option<Why>) {
+    load_by(&|path| vein_ring3::files::read_whole(path, FACE_MAX))
+}
+
+/// [`load`], the files read by `read`.
+pub fn load_by(read: &dyn Fn(&[u8]) -> Result<Vec<u8>, i64>) -> (Txt, Option<Why>) {
     let mut eng = Engine::new(CACHE);
     let mut bytes = 0usize;
     let mut faces = 0usize;
@@ -92,7 +99,7 @@ pub fn load() -> (Txt, Option<Why>) {
             let n = d.len() + file.len();
             p[..d.len()].copy_from_slice(d);
             p[d.len()..n].copy_from_slice(file);
-            match vein_ring3::files::read_whole(&p[..n], FACE_MAX) {
+            match read(&p[..n]) {
                 Ok(v) if !v.is_empty() => {
                     got = Some(v);
                     dir = Some(d);
@@ -142,6 +149,18 @@ pub fn load() -> (Txt, Option<Why>) {
 }
 
 impl Txt {
+    /// The same faces under an engine of its own: its own cache of `cap` bytes, records and allowance.
+    fn apart(&self, cap: usize) -> Txt {
+        let eng = self.eng.as_ref().map(|e| {
+            let mut own = Engine::new(cap);
+            for s in e.slots() {
+                own.add_face(s.name, s.role, s.bold, s.font);
+            }
+            own
+        });
+        Txt { eng, ..*self }
+    }
+
     fn fstyle(&self, sel: FontSel, size: f32) -> FStyle {
         let role = if sel.family == layout_core::MONO && self.mono { Role::Mono } else { Role::Sans };
         FStyle::new(role, sel.weight >= 600, size)
@@ -172,19 +191,12 @@ impl Txt {
     /// AETHER-CAPTIONEXTENTS (SR453): (ascent, descent) in px UNROUNDED — the primary face's browser line metrics as
     /// `Engine::line_metrics` scales them, before [`Txt::line_metrics`] rounds them: the host render/mod.rs
     /// `text_extents` on this ring, what a push button's caption centres its line by; the font8x8 grid is (8, 2).
-    /// AETHER-CAPTIONFACE (SR457): read from the face and instance the run DRAWS with — `Engine::primary_instance` of
+    /// AETHER-CAPTIONFACE (SR457): read from the face and instance the run DRAWS with — `Engine::style_metrics` of
     /// `sel`'s style (the weight's face, bold at weight >= 600, at its draw `wght` / `opsz`), not the role's regular
     /// slot: the host's `text_extents` reads the weight's face it draws, as Chrome reads the used font's metrics.
     pub fn extents(&self, sel: FontSel, size: f32) -> (f32, f32) {
         let fs = self.fstyle(sel, size);
-        match self.eng.as_ref().and_then(|e| e.primary_instance(&fs)) {
-            Some(f) => {
-                let (a, d, _) = f.line_metrics();
-                let s = size / f.units_per_em.max(1) as f32;
-                (a as f32 * s, -(d as f32) * s)
-            }
-            None => (8.0, 2.0),
-        }
+        self.eng.as_ref().and_then(|e| e.style_metrics(&fs)).map_or((8.0, 2.0), |(a, d, _)| (a, d))
     }
 
     /// The x-height in px (OS/2 sxHeight of the role's regular face; half the size without one).
@@ -247,7 +259,74 @@ impl Txt {
 
 /// `layout_core::Fonts` over [`Txt`]. The engine's run and glyph caches mutate on every measure, and the core
 /// shares one provider across its formatter (`&self`), so the engine sits in a `RefCell`.
-pub struct Fonts(pub RefCell<Txt>);
+///
+/// FONTSIZE (LEDGER SR10610): the page's text is the first; the browser's own ([`Fonts::ui`]: the address bar, the tabs, the menu, the
+/// status line) is drawn by an engine apart, with its own cache and allowance, so nothing a page does can leave the address blank.
+///
+/// The last is what the browser shows of its addresses, kept from paint to paint.
+pub struct Fonts(pub RefCell<Txt>, RefCell<Txt>, RefCell<[Allowance; 5]>, pub crate::elide::Addresses);
+
+/// Who draws: each has an allowance for the new font work of one frame, and what is put off comes in a later turn of the main loop,
+/// so the keys and the pointer are read in between. The browser's own parts do not grow, and what they put off has the window painted
+/// again every two seconds at most.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Part {
+    /// The page's layout, and its paint.
+    Layout,
+    Paint,
+    /// The browser's text that a page has a say in: the status line's link, the tabs' titles.
+    Status,
+    Names,
+    /// The address and the browser's own words.
+    Bar,
+}
+
+impl Fonts {
+    pub fn new(t: Txt) -> Self {
+        let ui = t.apart(BAR_CACHE);
+        Fonts(RefCell::new(t), RefCell::new(ui), RefCell::new([FrameBudget::frame, FrameBudget::frame, FrameBudget::steady, FrameBudget::steady, FrameBudget::steady].map(|f| Allowance::new(f()))), Default::default())
+    }
+    /// A new page starts with a frame's budget again.
+    pub fn new_page(&self) {
+        let mut a = self.2.borrow_mut();
+        for p in [Part::Layout, Part::Paint] {
+            a[p as usize] = Allowance::new(FrameBudget::frame());
+        }
+    }
+    /// The browser's own text, never the page's.
+    pub fn ui(&self) -> RefMut<'_, Txt> {
+        self.1.borrow_mut()
+    }
+    fn of(&self, p: Part) -> &RefCell<Txt> {
+        if matches!(p, Part::Layout | Part::Paint) { &self.0 } else { &self.1 }
+    }
+    /// `draw` on the allowance of `p`. Parts of one engine do not nest.
+    pub fn part<R>(&self, p: Part, draw: impl FnOnce() -> R) -> R {
+        self.begin(p);
+        let r = draw();
+        self.end(p);
+        r
+    }
+    pub fn begin(&self, p: Part) {
+        if let Some(e) = self.of(p).borrow_mut().eng.as_mut() {
+            e.set_now(crate::now_ms());
+            e.begin_frame(self.2.borrow()[p as usize].frame());
+        }
+    }
+    pub fn end(&self, p: Part) {
+        if let Some(f) = self.of(p).borrow_mut().eng.as_mut().and_then(Engine::end_frame) {
+            self.2.borrow_mut()[p as usize].done(&f, crate::now_ms());
+        }
+    }
+    /// Whether to lay out again now, and whether to paint again, for what was put off: said one time.
+    pub fn owed_layout(&self) -> bool {
+        self.2.borrow_mut()[Part::Layout as usize].owed(crate::now_ms())
+    }
+    pub fn owed_paint(&self) -> bool {
+        let now = crate::now_ms();
+        self.2.borrow_mut()[Part::Paint as usize..].iter_mut().fold(false, |o, a| a.owed(now) || o)
+    }
+}
 
 impl layout_core::Fonts for Fonts {
     fn has_face(&self, _sel: FontSel) -> bool {

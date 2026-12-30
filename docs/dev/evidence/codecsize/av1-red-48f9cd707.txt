@@ -1,0 +1,34 @@
+test the_film_in_the_tree_decodes_as_before ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.71s
+test a_small_frame_is_read ... ok
+RED more_grain_points_than_the_format_has_are_refused: exit status: 101: SIZES file=89 B | thread 'more_grain_points_than_the_format_has_are_refused' (1127724) panicked at unaos/libs/media/av1_core/tests/sizes_av1.rs:183:9: | assertion failed: read(b).is_err()
+RED a_tile_group_past_the_last_tile_is_refused: exit status: 101: SIZES file=102 B | thread 'a_tile_group_past_the_last_tile_is_refused' (1127702) panicked at unaos/libs/media/av1_core/src/decode.rs:650:47: | index out of bounds: the len is 2 but the index is 
+RED grain_points_that_do_not_rise_are_refused: exit status: 101: SIZES file=63 B | thread 'grain_points_that_do_not_rise_are_refused' (1127727) panicked at unaos/libs/media/av1_core/src/filmgrain.rs:151:35: | attempt to divide by zero
+RED grain_of_a_frame_that_is_no_reference_is_refused: exit status: 101: SIZES file=138 B | thread 'grain_of_a_frame_that_is_no_reference_is_refused' (1127728) panicked at unaos/libs/media/av1_core/tests/sizes_av1.rs:195:9: | assertion failed: matches!(read(b),
+RED a_chroma_block_that_is_not_there_is_refused: exit status: 101: SIZES file=14 B | thread 'a_chroma_block_that_is_not_there_is_refused' (1127694) panicked at unaos/libs/media/av1_core/src/decode.rs:1190:28: | index out of bounds: the len is 22 but the index 
+test more_grain_points_than_the_format_has_are_refused ... FAILED
+test a_tile_group_past_the_last_tile_is_refused ... FAILED
+test grain_points_that_do_not_rise_are_refused ... FAILED
+test grain_of_a_frame_that_is_no_reference_is_refused ... FAILED
+test a_chroma_block_that_is_not_there_is_refused ... FAILED
+RED a_cdf_tile_past_the_last_is_refused: exit status: 101: SIZES file=52 B | thread 'a_cdf_tile_past_the_last_is_refused' (1127692) panicked at unaos/libs/media/av1_core/tests/sizes_av1.rs:161:9: | assertion failed: read(b).is_err()
+test a_cdf_tile_past_the_last_is_refused ... FAILED
+RED a_tile_given_twice_is_refused: exit status: 101: SIZES file=75 B | thread 'a_tile_given_twice_is_refused' (1127705) panicked at unaos/libs/media/av1_core/tests/sizes_av1.rs:151:9: | assertion failed: read(b).is_err()
+test a_tile_given_twice_is_refused ... FAILED
+RED more_tile_columns_than_the_format_has_are_refused: exit status: 101: SIZES file=644 B | thread 'more_tile_columns_than_the_format_has_are_refused' (1127725) panicked at unaos/libs/media/av1_core/tests/sizes_av1.rs:173:9: | assertion failed: read(b).is_err(
+test more_tile_columns_than_the_format_has_are_refused ... FAILED
+RED a_frame_a_row_past_the_highest_level_is_refused: signal: 6 (SIGABRT) (core dumped): SIZES file=59 B | memory allocation of 75502080 bytes failed
+test a_frame_a_row_past_the_highest_level_is_refused ... FAILED
+RED a_frame_past_every_level_is_refused: signal: 6 (SIGABRT) (core dumped): SIZES file=59 B | memory allocation of 8631928832 bytes failed
+test a_frame_past_every_level_is_refused ... FAILED
+RED a_unit_of_empty_obus_is_walked_in_place: signal: 6 (SIGABRT) (core dumped): SIZES file=8388608 B | memory allocation of 25165824 bytes failed
+test a_unit_of_empty_obus_is_walked_in_place ... FAILED
+RED a_frame_shown_again_and_again_is_refused: signal: 6 (SIGABRT) (core dumped): SIZES file=7119 B | memory allocation of 2097152 bytes failed
+test a_frame_shown_again_and_again_is_refused ... FAILED
+RED a_reference_of_another_scale_is_refused: signal: 6 (SIGABRT) (core dumped): SIZES file=4199 B | memory allocation of 520095744 bytes failed
+test a_reference_of_another_scale_is_refused ... FAILED
+RED a_tile_ends_with_its_bytes: exit status: 101: SIZES file=25 B | thread 'a_tile_ends_with_its_bytes' (1127711) panicked at unaos/libs/media/av1_core/tests/sizes_av1.rs:139:28: | called `Result::unwrap_err()` on an `Ok` value: Planes { width: 4096, height: 2
+test a_tile_ends_with_its_bytes ... FAILED
+test result: FAILED. 3 passed; 14 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.44s
+error: test failed, to rerun pass `-p av1_core --test sizes_av1`
+error: 1 target failed:

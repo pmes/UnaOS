@@ -72,13 +72,13 @@ fn picture(src: &Arc<Counted>, len: u64, caps: &Caps) -> Thumb {
         let limits = pixel_core::jpeg::ScaleLimits { max_coef_bytes: caps.coef_bytes, max_out_pixels: caps.jpeg_out_pixels };
         match pixel_core::jpeg::decode_scaled(&bytes, at_least, limits) {
             Ok(s) => s.image,
-            Err(pixel_core::Error::TooLarge) => return Thumb::Nothing(Why::TooLarge),
+            Err(e) if e.is_too_large() => return Thumb::Nothing(Why::TooLarge),
             Err(_) => return Thumb::Nothing(Why::Unreadable),
         }
     } else {
-        match pixel_core::decode_first_frame(&bytes) {
+        match pixel_core::decode_first_frame_within(&bytes, &pixel_core::Budget::for_host()) {
             Ok(i) => i,
-            Err(pixel_core::Error::TooLarge) => return Thumb::Nothing(Why::TooLarge),
+            Err(e) if e.is_too_large() => return Thumb::Nothing(Why::TooLarge),
             Err(_) => return Thumb::Nothing(Why::Unreadable),
         }
     };

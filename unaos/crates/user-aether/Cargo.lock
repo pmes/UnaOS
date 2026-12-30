@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "budget_core"
+version = "0.1.0"
+
+[[package]]
 name = "crypto_core"
 version = "0.1.0"
 
@@ -148,6 +152,7 @@ version = "0.1.0"
 name = "user-aether"
 version = "0.1.0"
 dependencies = [
+ "crypto_core",
  "css_core",
  "edit_core",
  "font8x8",
@@ -190,6 +195,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "vp8_core"
 version = "0.1.0"
 dependencies = [
+ "budget_core",
  "yuv_core",
 ]
 

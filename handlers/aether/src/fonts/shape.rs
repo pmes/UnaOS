@@ -1,5 +1,5 @@
 //! Shaping and measuring (AETHERFONT M2): every width Aether lays out with comes from
-//! `font_core::shape_fallback` over the run's face stack — bidi (UAX #9) runs in visual order, script runs,
+//! `font_core`'s `shape_fallback` (through text_host's record of each face) over the run's face stack — bidi (UAX #9) runs in visual order, script runs,
 //! per-grapheme-cluster fallback, GSUB (ligatures, contextual forms) and GPOS (kerning, marks), HarfBuzz-
 //! identical on FONTBIDI's KATs. Results are cached in em per (selection, text, direction, ligatures).
 //!
@@ -9,7 +9,8 @@
 
 use super::{run_faces, Face, FontSel};
 use font_core::bidi::Direction;
-use font_core::shape::{shape_fallback, ShapeOptions};
+use font_core::shape::ShapeOptions;
+use font_core::trust::Answer;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -51,7 +52,7 @@ fn dir_code(d: Direction) -> u8 {
 
 /// Shapes `text` in `sel` with paragraph direction `dir` (cached).
 pub fn shape(sel: &FontSel, text: &str, dir: Direction, ligatures: bool) -> Rc<Shaped> {
-    let generation = super::webfont::generation();
+    let generation = super::webfont::generation() << 32 | super::raster::forgotten(); // FONTSIZE (SR10610): a face whose record aged out is asked again
     let key: Key = (*sel, text.to_string(), dir_code(dir), ligatures);
     if let Some(s) = CACHE.with(|c| {
         let c = c.borrow();
@@ -62,9 +63,13 @@ pub fn shape(sel: &FontSel, text: &str, dir: Direction, ligatures: bool) -> Rc<S
     super::webfont::lazy_used(sel, text); let faces = run_faces(sel, text); // AETHERFONTFACELAZYLOAD (SR1253): the cache miss records the used family / style / code points (no allocation when no declared family is listed)
     let fonts: Vec<&font_core::Font> = faces.iter().map(|f| &f.font).collect();
     let opts = ShapeOptions { kerning: true, ligatures };
-    let mut out = Shaped::default();
+    let (mut out, mut keep) = (Shaped::default(), true);
     if !fonts.is_empty() {
-        for (fi, g) in if super::webfont::any_ranged(&faces) { super::webfont::shape_ranged(&faces, &fonts, text, &opts, dir) } else { shape_fallback(&fonts, text, &opts, dir) } { // AETHERFONTFACEURANGESHAPING (SR1260): a ranged web face draws only its unicode-range; range-less runs take the existing call
+        let ids: Vec<u32> = faces.iter().map(|f| f.id).collect();
+        let ranged = super::webfont::any_ranged(&faces);
+        let (glyphs, how) = super::raster::book(|b| b.shape(&ids, &fonts, text, &opts, dir, &[], &|i, c| !ranged || super::webfont::face_allows(faces[i], c)));
+        keep = how != Answer::PutOff; // FONTSIZE (SR10610): this frame's budget is spent, the next one shapes it
+        for (fi, g) in glyphs { // AETHERFONTFACEURANGESHAPING (SR1260): a ranged web face draws only its unicode-range; range-less runs take the existing call
             let face = faces[fi];
             let upem = face.font.units_per_em.max(1) as f32;
             let s = ShapedGlyph {
@@ -80,6 +85,9 @@ pub fn shape(sel: &FontSel, text: &str, dir: Direction, ligatures: bool) -> Rc<S
         }
     }
     let rc = Rc::new(out);
+    if !keep {
+        return rc;
+    }
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if c.0 != generation || c.1.len() >= CACHE_CAP {

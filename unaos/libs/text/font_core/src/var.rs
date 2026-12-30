@@ -21,6 +21,7 @@
 //! it instanced; every function here is a pure read of the table bytes. Nothing allocates per glyph beyond the
 //! delta vectors; a malformed table yields no deltas (the default instance), never a panic.
 
+use crate::budget::{Work, AXIS, DELTA, ITEM, LIST, LOOK, PASS, SEGMENTS};
 use crate::reader::{i16_at, slice, u16_at, u32_at, Reader};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -94,7 +95,8 @@ impl<'a> Fvar<'a> {
         let axes_off = u16_at(d, 4)? as usize;
         let axis_count = u16_at(d, 8)?;
         let axis_size = u16_at(d, 10)? as usize;
-        if axis_size < 20 || axis_count == 0 {
+        // `gvar` and the variation stores are held to as many; a style asks for its axes at every glyph.
+        if axis_size < 20 || axis_count == 0 || axis_count as usize > MAX_REGION_AXES {
             return None;
         }
         slice(d, axes_off, axis_count as usize * axis_size)?;
@@ -221,7 +223,7 @@ impl<'a> Avar<'a> {
         }
         let Some(count) = u16_at(self.data, off) else { return n };
         let count = count as usize;
-        if count < 3 {
+        if !(3..=SEGMENTS).contains(&count) {
             return n;
         }
         let pair = |k: usize| -> Option<(f32, f32)> {
@@ -264,6 +266,9 @@ pub fn region_scalar(axes: &[(f32, f32, f32)], coords: &[f32]) -> f32 {
     s
 }
 
+/// The axes a variation region or a `gvar` tuple may have. `fvar` faces have a handful; more is not read (SR10613).
+const MAX_REGION_AXES: usize = 64;
+
 /// An ItemVariationStore (`HVAR`, `MVAR`, `GDEF`, …).
 #[derive(Clone, Copy, Debug)]
 pub struct ItemVariationStore<'a> {
@@ -283,6 +288,9 @@ impl<'a> ItemVariationStore<'a> {
         let regions = d.get(rl..)?;
         let region_axes = u16_at(regions, 0)?;
         let region_count = u16_at(regions, 2)?;
+        if region_axes as usize > MAX_REGION_AXES {
+            return None;
+        }
         slice(regions, 4, region_axes as usize * region_count as usize * 6)?;
         Some(ItemVariationStore { data: d, regions, region_axes, region_count, data_count: u16_at(d, 6)? })
     }
@@ -313,6 +321,10 @@ impl<'a> ItemVariationStore<'a> {
 
     /// The interpolated delta of item (`outer`, `inner`) at `coords`. 0 for an index outside the store.
     pub fn delta(&self, outer: u16, inner: u16, coords: &[f32]) -> f32 {
+        self.delta_in(outer, inner, coords, &Work::new(ITEM))
+    }
+
+    pub(crate) fn delta_in(&self, outer: u16, inner: u16, coords: &[f32], work: &Work) -> f32 {
         if outer >= self.data_count || outer == 0xFFFF {
             return 0.0;
         }
@@ -325,7 +337,8 @@ impl<'a> ItemVariationStore<'a> {
         let long = wdc & 0x8000 != 0;
         let words = (wdc & 0x7FFF) as usize;
         let nreg = nreg as usize;
-        if words > nreg {
+        // A row costs its regions; one that names more than the store has names some twice.
+        if words > nreg || nreg > self.region_count as usize || !work.take_each(nreg, LOOK) {
             return 0.0;
         }
         let row = if long { words * 4 + (nreg - words) * 2 } else { words * 2 + (nreg - words) };
@@ -349,6 +362,9 @@ impl<'a> ItemVariationStore<'a> {
                 continue;
             }
             let Some(ri) = u16_at(ivd, 6 + 2 * k) else { return 0.0 };
+            if !work.take_each(1 + self.region_axes as usize, AXIS) {
+                return 0.0;
+            }
             let s = self.region(ri, coords);
             if s != 0.0 {
                 sum += d as f32 * s;
@@ -417,6 +433,10 @@ impl<'a> Hvar<'a> {
 
     /// The advance-width delta of `gid` at `coords`, in font units (fractional).
     pub fn advance_delta(&self, gid: u16, coords: &[f32]) -> f32 {
+        self.advance_delta_in(gid, coords, &Work::new(ITEM))
+    }
+
+    pub(crate) fn advance_delta_in(&self, gid: u16, coords: &[f32], work: &Work) -> f32 {
         let (outer, inner) = match &self.advance_map {
             Some(m) => match m.get(gid as u32) {
                 Some(e) => e,
@@ -424,7 +444,7 @@ impl<'a> Hvar<'a> {
             },
             None => (0, gid),
         };
-        self.store.delta(outer, inner, coords)
+        self.store.delta_in(outer, inner, coords, work)
     }
 }
 
@@ -485,11 +505,11 @@ impl<'a> Mvar<'a> {
 
     /// The table carries `tag`.
     pub fn has(&self, tag: [u8; 4]) -> bool {
-        self.record(tag).is_some()
+        self.record(tag, &Work::new(ITEM)).is_some()
     }
 
-    fn record(&self, tag: [u8; 4]) -> Option<(u16, u16)> {
-        for i in 0..self.rec_count {
+    fn record(&self, tag: [u8; 4], work: &Work) -> Option<(u16, u16)> {
+        for i in (0..self.rec_count).take_while(|_| work.take(PASS)) {
             let o = 12 + i * self.rec_size;
             if slice(self.data, o, 4)? == tag {
                 return Some((u16_at(self.data, o + 4)?, u16_at(self.data, o + 6)?));
@@ -500,8 +520,12 @@ impl<'a> Mvar<'a> {
 
     /// The delta of metric `tag` at `coords`, in fractional font units (0 for a tag the table does not carry).
     pub fn delta(&self, tag: [u8; 4], coords: &[f32]) -> f32 {
-        match self.record(tag) {
-            Some((outer, inner)) => self.store.delta(outer, inner, coords),
+        self.delta_in(tag, coords, &Work::new(ITEM))
+    }
+
+    pub(crate) fn delta_in(&self, tag: [u8; 4], coords: &[f32], work: &Work) -> f32 {
+        match self.record(tag, work) {
+            Some((outer, inner)) => self.store.delta_in(outer, inner, coords, work),
             None => 0.0,
         }
     }
@@ -527,7 +551,7 @@ const SHARED_POINT_NUMBERS: u16 = 0x8000;
 const COUNT_MASK: u16 = 0x0FFF;
 
 /// Packed point numbers: `None` = every point.
-fn read_points(r: &mut Reader) -> Option<Option<Vec<u16>>> {
+fn read_points(r: &mut Reader, work: &Work) -> Option<Option<Vec<u16>>> {
     let b0 = r.u8()? as usize;
     let count = if b0 == 0 {
         return Some(None);
@@ -536,6 +560,9 @@ fn read_points(r: &mut Reader) -> Option<Option<Vec<u16>>> {
     } else {
         b0
     };
+    if !work.take(LIST) || !work.take_each(count, PASS) {
+        return None;
+    }
     let mut pts = Vec::with_capacity(count);
     let mut last = 0u16;
     while pts.len() < count {
@@ -693,68 +720,21 @@ impl<'a> Gvar<'a> {
     /// needed to infer untouched points; pass `None` for a composite (no inference: untouched means zero).
     /// `None` when the glyph has no variation data or no tuple applies.
     pub fn deltas(&self, gid: u16, n: usize, outline: Option<(&[(f32, f32)], &[usize])>, coords: &[f32]) -> Option<Vec<(f32, f32)>> {
-        if coords.iter().all(|&c| c == 0.0) {
+        self.deltas_in(gid, n, outline, coords, &Work::new(ITEM))
+    }
+
+    pub(crate) fn deltas_in(&self, gid: u16, n: usize, outline: Option<(&[(f32, f32)], &[usize])>, coords: &[f32], work: &Work) -> Option<Vec<(f32, f32)>> {
+        self.glyph_data(gid)?;
+        if coords.iter().all(|&c| c == 0.0) || !work.take_each(n, LOOK) {
             return None;
         }
-        let gd = self.glyph_data(gid)?;
-        let tvc = u16_at(gd, 0)?;
-        let count = (tvc & COUNT_MASK) as usize;
-        let data_off = u16_at(gd, 2)? as usize;
-        let mut ser = Reader::at(gd, data_off)?;
-        let shared_pts = if tvc & SHARED_POINT_NUMBERS != 0 { read_points(&mut ser)? } else { None };
-        let ac = self.axis_count as usize;
         let mut out: Vec<(f32, f32)> = vec![(0.0, 0.0); n];
         let mut any = false;
-        let mut hdr = 4usize;
-        let mut peak = [0f32; 64];
-        let mut ist = [0f32; 64];
-        let mut ien = [0f32; 64];
-        if ac > 64 {
-            return None;
-        }
-        for _ in 0..count {
-            let size = u16_at(gd, hdr)? as usize;
-            let ti = u16_at(gd, hdr + 2)?;
-            let mut p = hdr + 4;
-            if ti & EMBEDDED_PEAK_TUPLE != 0 {
-                for (k, slot) in peak.iter_mut().enumerate().take(ac) {
-                    *slot = self.tuple(gd, p, k);
-                }
-                p += 2 * ac;
-            } else {
-                let idx = (ti & TUPLE_INDEX_MASK) as usize;
-                if idx >= self.shared_count as usize {
-                    return None;
-                }
-                for (k, slot) in peak.iter_mut().enumerate().take(ac) {
-                    *slot = self.tuple(self.shared, idx * ac * 2, k);
-                }
-            }
-            let inter = if ti & INTERMEDIATE_REGION != 0 {
-                for k in 0..ac {
-                    ist[k] = self.tuple(gd, p, k);
-                    ien[k] = self.tuple(gd, p + 2 * ac, k);
-                }
-                p += 4 * ac;
-                true
-            } else {
-                false
-            };
-            hdr = p;
-            let chunk_start = ser;
-            let scalar = self.tuple_scalar(&peak[..ac], if inter { Some((&ist[..ac], &ien[..ac])) } else { None }, coords);
-            // Advance the serialized-data cursor past this tuple whatever its scalar.
-            let mut chunk = chunk_start;
-            if chunk.skip(size).is_none() {
+        self.walk(gid, coords, work, &mut |mut r, pts, scalar| {
+            let npts = pts.as_ref().map_or(n, |v| v.len());
+            if !work.take_each(n + npts, DELTA) {
                 return None;
             }
-            ser = chunk;
-            if scalar == 0.0 {
-                continue;
-            }
-            let mut r = chunk_start;
-            let pts = if ti & PRIVATE_POINT_NUMBERS != 0 { read_points(&mut r)? } else { shared_pts.clone() };
-            let npts = pts.as_ref().map_or(n, |v| v.len());
             let xs = read_deltas(&mut r, npts)?;
             let ys = read_deltas(&mut r, npts)?;
             any = true;
@@ -796,7 +776,132 @@ impl<'a> Gvar<'a> {
                     }
                 }
             }
-        }
+            Some(())
+        })?;
         if any { Some(out) } else { None }
+    }
+
+    /// Each tuple of `gid` that applies at `coords`: its own packed deltas, its point numbers (`None` = all of them), its scalar.
+    fn walk(&self, gid: u16, coords: &[f32], work: &Work, each: &mut dyn FnMut(Reader, &Option<Vec<u16>>, f32) -> Option<()>) -> Option<()> {
+        let gd = self.glyph_data(gid)?;
+        let tvc = u16_at(gd, 0)?;
+        let count = (tvc & COUNT_MASK) as usize;
+        let data_off = u16_at(gd, 2)? as usize;
+        let mut ser = Reader::at(gd, data_off)?;
+        let shared_pts = if tvc & SHARED_POINT_NUMBERS != 0 { read_points(&mut ser, work)? } else { None };
+        let ac = self.axis_count as usize;
+        let mut hdr = 4usize;
+        let mut peak = [0f32; 64];
+        let mut ist = [0f32; 64];
+        let mut ien = [0f32; 64];
+        if ac > MAX_REGION_AXES {
+            return None;
+        }
+        for _ in 0..count {
+            // A tuple is paid for whatever its scalar: its axes, then (below) the points it moves (SR10613).
+            if !work.take_each(1 + ac, AXIS) {
+                return None;
+            }
+            let size = u16_at(gd, hdr)? as usize;
+            let ti = u16_at(gd, hdr + 2)?;
+            let mut p = hdr + 4;
+            if ti & EMBEDDED_PEAK_TUPLE != 0 {
+                for (k, slot) in peak.iter_mut().enumerate().take(ac) {
+                    *slot = self.tuple(gd, p, k);
+                }
+                p += 2 * ac;
+            } else {
+                let idx = (ti & TUPLE_INDEX_MASK) as usize;
+                if idx >= self.shared_count as usize {
+                    return None;
+                }
+                for (k, slot) in peak.iter_mut().enumerate().take(ac) {
+                    *slot = self.tuple(self.shared, idx * ac * 2, k);
+                }
+            }
+            let inter = if ti & INTERMEDIATE_REGION != 0 {
+                for k in 0..ac {
+                    ist[k] = self.tuple(gd, p, k);
+                    ien[k] = self.tuple(gd, p + 2 * ac, k);
+                }
+                p += 4 * ac;
+                true
+            } else {
+                false
+            };
+            hdr = p;
+            let chunk_start = ser;
+            let scalar = self.tuple_scalar(&peak[..ac], if inter { Some((&ist[..ac], &ien[..ac])) } else { None }, coords);
+            // Advance the serialized-data cursor past this tuple whatever its scalar.
+            let mut chunk = chunk_start;
+            let own = chunk.bytes(size)?;
+            ser = chunk;
+            if scalar == 0.0 {
+                continue;
+            }
+            // The tuple's own bytes and no more: tuples that read past their size would all read the same ones.
+            let mut r = Reader::new(own);
+            let private;
+            let pts = if ti & PRIVATE_POINT_NUMBERS != 0 {
+                private = read_points(&mut r, work)?;
+                &private
+            } else {
+                &shared_pts
+            };
+            each(r, pts, scalar)?;
+        }
+        Some(())
+    }
+
+    /// How far the advance of `gid` moves: the second phantom point's delta less the first's, for a glyph of `n` points without them.
+    /// Nothing else is unpacked, so a glyph of a thousand points costs about what one of ten does. (No inference: a phantom point
+    /// that is not named does not move.) FONTSIZE (LEDGER SR10610).
+    pub(crate) fn advance_delta_in(&self, gid: u16, n: usize, coords: &[f32], work: &Work) -> f32 {
+        let mut at = [0f32; 2];
+        let mut wanted: Vec<(usize, usize)> = Vec::new();
+        let done = self.walk(gid, coords, work, &mut |mut r, pts, scalar| {
+            // Where the two stand in the list of deltas, ascending.
+            wanted.clear();
+            let count = match pts {
+                None => {
+                    wanted.extend([(n, 0), (n + 1, 1)]);
+                    n + 4
+                }
+                Some(list) => {
+                    if !work.take_each(list.len(), LOOK) {
+                        return None;
+                    }
+                    wanted.extend(list.iter().enumerate().filter(|&(_, &p)| p as usize == n || p as usize == n + 1).map(|(k, &p)| (k, p as usize - n)));
+                    list.len()
+                }
+            };
+            let (mut dx, mut k, mut next) = ([0f32; 2], 0usize, 0usize);
+            while next < wanted.len() && k < count {
+                if !work.take(PASS) {
+                    return None;
+                }
+                let ctl = r.u8()?;
+                let run = ((ctl & 0x3F) as usize + 1).min(count - k);
+                let size = [1, 2, 0, 4][(ctl >> 6) as usize];
+                let own = r.bytes(run * size)?;
+                while let Some(&(p, which)) = wanted.get(next).filter(|w| w.0 < k + run) {
+                    let mut v = Reader::at(own, (p - k) * size)?;
+                    dx[which] += match size {
+                        0 => 0,
+                        1 => v.i8()? as i32,
+                        2 => v.i16()? as i32,
+                        _ => v.i32()?,
+                    } as f32;
+                    next += 1;
+                    if !work.take(LOOK) {
+                        return None;
+                    }
+                }
+                k += run;
+            }
+            at = [at[0] + dx[0] * scalar, at[1] + dx[1] * scalar];
+            Some(())
+        });
+        if done.is_some() { at[1] - at[0] } else { 0.0 }
     }
 }

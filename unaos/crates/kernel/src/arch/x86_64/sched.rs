@@ -10708,3 +10708,121 @@ const _: () = {
 fn spawn_stack_size(name: &str) -> usize {
     DEEP_TASKS.iter().find(|t| t.0 == name).map_or(TASK_STACK_SIZE, |t| t.1)
 }
+
+// ── PIXELSIZE (LEDGER SR10623): the one processor's own road ──
+
+/// On a machine of ONE processor the desktop is the boot loop itself: no scheduler runs beside it, so a task spawned there
+/// never would. `aside` is one job with a stack of its own that such a loop [`turn`](aside::turn)s: it runs until it
+/// [`pause`](aside::pause)s, where it holds no lock, and goes on from there at the next turn. `current` stays null while it
+/// runs, so nothing preempts it, and what waits by yielding polls as it does in the loop.
+pub mod aside {
+    use super::{build_initial_frame, percpu, switch_context, AtomicBool, AtomicU32, AtomicU64, Ordering, RENDER_PATH_STACK_SIZE, SCHED};
+
+    /// A job is on its way; it is running now; its stack pointer while it is not, and the loop's while it is.
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    static ON: AtomicBool = AtomicBool::new(false);
+    static AT: AtomicU64 = AtomicU64::new(0);
+    static BACK: AtomicU64 = AtomicU64::new(0);
+    /// The turns of this job; when this one began.
+    static TURNS: AtomicU32 = AtomicU32::new(0);
+    static SINCE: AtomicU64 = AtomicU64::new(0);
+    static JOB: crate::sync::Mutex<Option<(&'static str, fn(usize))>> = crate::sync::Mutex::new(None);
+    /// Made for the first job and kept. Its lowest bytes are [`MARK`]s.
+    static STACK: crate::sync::Mutex<Option<&'static mut [u8]>> = crate::sync::Mutex::new(None);
+    const MARK: u8 = 0xA5;
+
+    /// Is this a machine whose one processor runs no scheduler?
+    fn alone() -> bool {
+        crate::arch::smp::online_aps().is_empty() && SCHED[percpu::this_cpu().cpu_index as usize].current.load(Ordering::Acquire) == 0
+    }
+
+    /// Begin `f(0)` at the next turn. `None`: not on this machine; `false`: another job is on its way, or there is no memory.
+    pub fn start(name: &'static str, f: fn(usize)) -> Option<bool> {
+        if !alone() {
+            return None;
+        }
+        if BUSY.load(Ordering::Acquire) {
+            return Some(false);
+        }
+        let mut g = STACK.lock();
+        if g.is_none() {
+            let mut v: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
+            if v.try_reserve_exact(RENDER_PATH_STACK_SIZE).is_err() {
+                return Some(false);
+            }
+            v.resize(RENDER_PATH_STACK_SIZE, 0);
+            v[..64].fill(MARK);
+            *g = Some(v.leak());
+        }
+        let Some(stack) = g.as_mut() else { return Some(false) };
+        *JOB.lock() = Some((name, f));
+        AT.store(build_initial_frame(stack, body), Ordering::Release);
+        BUSY.store(true, Ordering::Release);
+        Some(true)
+    }
+
+    /// Let the job run until it pauses or ends, when it is one `of` wants turned here. Called by the loop where it holds no
+    /// lock such a job takes.
+    pub fn turn(of: fn(&str) -> bool) {
+        if !BUSY.load(Ordering::Acquire) || !alone() || !JOB.lock().is_some_and(|(n, _)| of(n)) || ON.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        SINCE.store(crate::arch::ms(), Ordering::Release);
+        TURNS.fetch_add(1, Ordering::AcqRel);
+        change(&BACK, AT.load(Ordering::Acquire));
+        ON.store(false, Ordering::Release);
+        assert!(STACK.lock().as_ref().is_some_and(|s| s[..64].iter().all(|b| *b == MARK)), "aside: the job overran its stack");
+    }
+
+    /// How long this turn has lasted (ms); 0 outside the job.
+    pub fn ran() -> u64 {
+        if on() { crate::arch::ms().saturating_sub(SINCE.load(Ordering::Acquire)) } else { 0 }
+    }
+
+    /// Is this the job?
+    pub fn on() -> bool {
+        ON.load(Ordering::Acquire) && alone()
+    }
+
+    /// The job gives the loop its turn.
+    pub fn pause() {
+        if on() {
+            change(&AT, BACK.load(Ordering::Acquire));
+        }
+    }
+
+    /// To the context saved as `to`, this one saved in `from`.
+    fn change(from: &AtomicU64, to: u64) {
+        let was = x86_64::instructions::interrupts::are_enabled();
+        x86_64::instructions::interrupts::disable();
+        // SAFETY: `to` was saved by the other side's `change`, or built by `start` on a stack that is never freed, and is
+        // used once: `ON` lets one side run at a time, on the one processor there is.
+        unsafe { switch_context(from.as_ptr(), to) };
+        if was {
+            x86_64::instructions::interrupts::enable();
+        }
+    }
+
+    extern "C" fn body() -> ! {
+        // SAFETY: as `task_trampoline`: the direction flag clear for string operations.
+        unsafe { core::arch::asm!("cld", options(nomem, nostack, preserves_flags)) };
+        x86_64::instructions::interrupts::enable();
+        let job = *JOB.lock();
+        if let Some((name, f)) = job {
+            f(0);
+            let n = TURNS.swap(0, Ordering::AcqRel);
+            if n > 1 {
+                serial_println!("[aside] {} turns={}", name, n);
+            }
+        }
+        BUSY.store(false, Ordering::Release);
+        static OVER: AtomicU64 = AtomicU64::new(0);
+        change(&OVER, BACK.load(Ordering::Acquire));
+        unreachable!("aside: an ended job was turned");
+    }
+}
+
+/// PIXELSIZE (SR10623): does `cpu` run tasks (the boot core does once it has joined)?
+pub fn dispatches(cpu: usize) -> bool {
+    SCHED.get(cpu).is_some_and(|c| c.scheduler_rsp.load(Ordering::Acquire) != 0)
+}

@@ -171,8 +171,10 @@ impl Source for OggOpus {
 pub trait Packets: Send {
     fn next_packet(&mut self) -> Option<Vec<u8>>;
     /// DEMUX-READ-SPANS (SR1426): the last [`Packets::next_packet`] answered `None` because its source failed (a read
-    /// fault, nothing consumed), not because the stream ended: the block is refused as `Error::Io` and asked again.
-    fn fault(&self) -> bool { false }
+    /// fault: `Error::Io`; no memory), nothing consumed, not because the stream ended: the block is refused so and asked again.
+    fn fault(&self) -> Option<Error> { None }
+    /// DEMUXSIZE (SR10603): samples (48 kHz) of silence to give before the next packet; asked again before each one until it is 0.
+    fn silence(&mut self) -> usize { 0 }
     /// VPLAYAUDIO (rmbp B475): samples (48 kHz) to cut from the END of the last returned packet's output — Matroska
     /// `DiscardPadding` (RFC 9559 §5.1.3.5.6). 0 = none.
     fn discard(&self) -> u64 { 0 }
@@ -180,6 +182,8 @@ pub trait Packets: Send {
     /// counted from the track's first packet, pre-skip included); `Some((its start, its byte offset))`. `None` = no
     /// index here (nothing moved).
     fn seek_packet(&mut self, _at: u64) -> Option<(u64, u64)> { None }
+    /// Whether the last [`Packets::seek_packet`]'s place is the packet's own, to the sample (else as near as the times say).
+    fn exact(&self) -> bool { true }
     /// The decoded length (48 kHz, pre-skip included, the end padding cut) when the index knows it.
     fn total(&self) -> Option<u64> { None }
     /// The index that answers [`Packets::seek_packet`] (`matroska`).
@@ -219,7 +223,16 @@ impl Source for OpusPackets {
     fn block(&mut self, pcm: &mut Pcm) -> Result<bool> {
         let ch = self.head.channels;
         loop {
-            let Some(p) = self.src.next_packet() else { return if self.src.fault() { Err(Error::Io) } else { Ok(false) } }; // DEMUX-READ-SPANS (SR1426)
+            let quiet = self.src.silence();
+            if quiet > 0 {
+                let s = (self.skip as usize).min(quiet);
+                self.skip -= s as u64;
+                if quiet == s { continue; }
+                pcm.set_int(ch, quiet - s, 16);
+                return Ok(true);
+            }
+            let fault = self.src.fault();
+            let Some(p) = self.src.next_packet() else { return self.src.fault().or(fault).map_or(Ok(false), Err) }; // DEMUX-READ-SPANS (SR1426)
             let n = match self.dec.decode(Some(&p), &mut self.buf, 5760) {
                 Ok(n) => n,
                 Err(_) => self.dec.decode(None, &mut self.buf, 960)?, // a corrupt packet: conceal one 20 ms frame
@@ -241,16 +254,16 @@ impl Source for OpusPackets {
     /// first 80 ms restarts from the top with the pre-skip.
     fn seek(&mut self, t: u64) -> Result<Option<SeekPoint>> {
         let want = (t + self.skip0).saturating_sub(SEEK_PREROLL);
-        let Some((start, byte)) = self.src.seek_packet(want) else { return Ok(None) };
+        let Some((start, byte)) = self.src.seek_packet(want) else { return self.src.fault().map_or(Ok(None), Err) }; // DEMUXSIZE (SR10603)
         self.dec = OpusDecoder::new(self.head.channels);
         self.dec.decode_gain = self.head.output_gain as i32;
         let table = self.src.table();
         if start >= self.skip0 {
             self.skip = 0;
             let sample = start - self.skip0;
-            return Ok(Some(SeekPoint { byte, sample, exact: true, table, landed: sample }));
+            return Ok(Some(SeekPoint { byte, sample, exact: self.src.exact(), table, landed: sample }));
         }
-        let Some((_, byte)) = self.src.seek_packet(0) else { return Ok(None) };
+        let Some((_, byte)) = self.src.seek_packet(0) else { return self.src.fault().map_or(Ok(None), Err) };
         self.skip = self.skip0;
         Ok(Some(SeekPoint { byte, sample: 0, exact: true, table, landed: 0 }))
     }

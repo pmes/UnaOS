@@ -66,7 +66,8 @@ pub fn timestamp(s: &str) -> Option<i64> {
         return None;
     }
     let ms = num(ms)?;
-    Some(((h * 3600 + m * 60 + sec) * 1000 + ms) * 1_000_000)
+    // DEMUXSIZE (SR10605): hours of any length; a time that does not fit is no timestamp
+    h.checked_mul(3600)?.checked_add(m * 60 + sec)?.checked_mul(1000)?.checked_add(ms)?.checked_mul(1_000_000)
 }
 
 /// `start --> end settings` → (start, end, settings).

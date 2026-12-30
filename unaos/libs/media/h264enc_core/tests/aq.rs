@@ -56,7 +56,7 @@ fn fnv(aus: &[Vec<u8>]) -> u64 {
 /// encoder after every frame. Returns the samples and the decoded frames' luma.
 fn run(cfg: Config, each: &mut dyn FnMut(usize, &Encoder)) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     let mut enc = Encoder::new(cfg).unwrap();
-    let mut dec = Decoder::new();
+    let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
     let (mut samples, mut lumas) = (Vec::new(), Vec::new());
     for t in 0..N {
         let p = scene(t);

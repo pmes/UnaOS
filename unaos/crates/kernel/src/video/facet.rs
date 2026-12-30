@@ -58,8 +58,8 @@
 //! 3 (palette), 4 (grey+alpha) and 6 (RGBA), and **all five** filter types. `prtscr` itself only ever
 //! emits depth-8 truecolour with filter 0 (see `video/png.rs`'s `push_row`), but the card also holds
 //! PNGs written elsewhere, so decoding only what we encode would be a viewer that works on exactly
-//! the files we could already have shown. Adam7 interlacing is REFUSED by name rather than decoded
-//! wrong — it needs seven passes and a second address arithmetic, and no file on this medium has it.
+//! the files we could already have shown. An Adam7 picture is `pixel_core`'s to
+//! average (`png::interlaced`, PIXELSIZE SR10623).
 //!
 //! Alpha is composited against nothing: the colour channels are shown and the alpha channel is
 //! dropped. Stated rather than hidden, because a viewer that silently premultiplies is lying about
@@ -78,7 +78,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::selfhost::inflate::{self, ByteSource, InflateError, Sink};
 use crate::video::wm;
@@ -109,21 +109,33 @@ static PAINTS: AtomicUsize = AtomicUsize::new(0);
 // whatever is on the medium, and its IHDR is four bytes that claim a size. Nothing below trusts a
 // claimed dimension before it has been multiplied out and checked.
 
-/// The largest PNG file Facet will open. A full-panel `prtscr` capture is ~6.9 MB (stored deflate,
-/// `1 + width*3` per row); 64 MiB is ~9x that, which covers a 4K RGBA capture from elsewhere and
-/// still refuses a file that could only be a mistake. The file is STREAMED, so this bounds WORK and
-/// the IDAT index, not a buffer.
-const MAX_FILE: u64 = 64 * 1024 * 1024;
+/// The largest file Facet will open, of any format. PIXELSIZE (SR10623): a file is read by ranges, or counted in [`budget`]
+/// with what is made of it, so this is the medium's bound and not the heap's.
+const MAX_FILE: u64 = 1 << 30;
 
 /// The largest image dimension Facet will accept from an IHDR. PNG allows 2^31-1 in each axis; at
 /// depth 16 RGBA one scanline of that is 16 GB, and [`RowSink`] allocates two scanlines. 16384 is
 /// 8x the bench panel's long edge and bounds a scanline at 128 KB.
 const MAX_DIM: u32 = 16384;
 
-/// IDAT chunks Facet will index. The encoder in `video/png.rs` writes ONE, and every writer in
-/// practice writes a handful; a file with more than this is either pathological or an attack on the
-/// index vector, and it is refused by name.
-const MAX_IDAT: usize = 4096;
+/// PIXELSIZE (SR10623): one picture's budget: what the heap can give now, and seconds, since no caller of a decode is the
+/// desktop's pass ([`service`], `quarry::quicklook`, `wallpaper` each run it on a task of its own).
+///
+/// `stop` is asked every millisecond or so of the decode: true ends it.
+fn budget(stop: fn() -> bool) -> pixel_core::Budget {
+    pixel_core::show_on(crate::allocator::ROOM).with_stop(stop)
+}
+/// The error of a job [`budget`]'s flag ended: nobody is told.
+fn stopped() -> FacetError {
+    over(pixel_core::Over(pixel_core::Limit::Stopped))
+}
+fn over(o: pixel_core::Over) -> FacetError {
+    FacetError::Pixel(o.into())
+}
+
+/// IDAT chunks Facet will index: the encoder in `video/png.rs` writes ONE, others one for each 8 KiB, which is this many in the
+/// largest file. (The index is counted in the budget.)
+const MAX_IDAT: usize = (MAX_FILE >> 13) as usize;
 
 /// Bytes per VFS read while streaming the IDAT payload.
 ///
@@ -212,8 +224,8 @@ impl Ihdr {
 pub enum FacetError {
     /// The VFS declined the path, or the path is a directory.
     Vfs(String),
-    /// Zero bytes, or more than [`MAX_FILE`].
-    Size(u64),
+    /// Zero bytes, or more than the second, the caller's cap or [`MAX_FILE`].
+    Size(u64, u64),
     /// The first eight bytes are not the PNG signature.
     NotPng,
     /// The file ends inside a chunk header, a chunk payload, or the IHDR.
@@ -221,8 +233,6 @@ pub enum FacetError {
     /// IHDR is malformed: a zero dimension, a dimension over [`MAX_DIM`], an undefined colour type, a
     /// depth that colour type may not carry, a compression/filter method other than 0.
     BadIhdr(&'static str),
-    /// Adam7. Refused by name — see the module header.
-    Interlaced,
     /// A palette image whose PLTE is missing, malformed, or too short for an index the image uses.
     BadPalette(&'static str),
     /// No IDAT chunk at all, or more than [`MAX_IDAT`] of them.
@@ -242,16 +252,42 @@ pub enum FacetError {
 }
 
 impl FacetError {
+    /// Why, for the person who asked to see the picture.
+    pub fn says(&self) -> String {
+        use pixel_core::{Error as P, Limit as L};
+        const MEMORY: &str = "there is not enough free memory to open it";
+        String::from(match self {
+            FacetError::Vfs(s) => match s.as_str() {
+                "eacces" => "you may not read this file",
+                "enoent" | "no-such-volume" => "the file is not there any more",
+                "eisdir" => "it is a folder",
+                "backend(no memory to hold it)" | "backend(no-memory)" => MEMORY,
+                "backend(busy)" => "the disk is busy; try again",
+                _ => "the file could not be read",
+            },
+            FacetError::Size(0, _) => "the file is empty",
+            FacetError::Size(..) => "the file is too large",
+            FacetError::NotPng | FacetError::Pixel(P::UnknownFormat) => "it is not a kind of picture that can be shown here",
+            FacetError::Pixel(P::Unsupported(s)) => return alloc::format!("this kind of picture cannot be shown here ({})", s),
+            FacetError::Truncated | FacetError::Pixel(P::Truncated) => "the end of the file is missing",
+            FacetError::OutOfMemory(_) | FacetError::Pixel(P::OutOfMemory | P::OverBudget(L::Bytes | L::Memory | L::Pixels)) => MEMORY,
+            FacetError::Pixel(P::OverBudget(L::Work)) => "it would take too long to open",
+            FacetError::Pixel(P::OverBudget(L::Stopped)) => "it is not wanted any more",
+            FacetError::Pixel(P::TooLarge) => "the picture is too large",
+            FacetError::NoWindow(_) => "its window could not be opened",
+            _ => "the file is damaged",
+        })
+    }
+
     /// The `reason=` token for the refusal line. Stable, lower-case, hyphenated — a token a spec or
     /// an `awk` can match on, not prose.
     pub fn reason(&self) -> String {
         match self {
             FacetError::Vfs(s) => alloc::format!("vfs-{}", s),
-            FacetError::Size(n) => alloc::format!("too-large({} bytes, max {})", n, MAX_FILE),
+            FacetError::Size(n, max) => alloc::format!("too-large({} bytes, max {})", n, max),
             FacetError::NotPng => String::from("not-png"),
             FacetError::Truncated => String::from("truncated"),
             FacetError::BadIhdr(w) => alloc::format!("bad-ihdr({})", w),
-            FacetError::Interlaced => String::from("interlaced-adam7-over-3Mpx"),
             FacetError::BadPalette(w) => alloc::format!("bad-palette({})", w),
             FacetError::BadIdat(w) => alloc::format!("bad-idat({})", w),
             // The decoder's own sentence, HYPHENATED: `inflate_reason` writes prose ("zlib trailer
@@ -622,6 +658,10 @@ impl<'a> RowSink<'a> {
 }
 
 impl Sink for RowSink<'_> {
+    /// Its rows end, and were charged.
+    fn most(&self) -> u64 {
+        u64::MAX
+    }
     fn push(&mut self, byte: u8) -> Result<(), ()> {
         if self.err.is_some() {
             return Err(());
@@ -659,7 +699,7 @@ impl Sink for RowSink<'_> {
     }
 }
 
-// ── Pixel conversion (shared by the row sink and the Adam7 sink) ────────────────────────────────
+// ── Pixel conversion ────────────────────────────────
 
 /// Read the `n`-th sample of the `x`-th pixel out of the unfiltered scanline, normalised to 8
 /// bits. Sub-byte depths are unpacked MSB-first, which is PNG's order (§7.2); depth 16 keeps the
@@ -784,6 +824,7 @@ fn index_chunks(
     mt: &crate::fs::pathauth::Actor,
     path: &str,
     size: u64,
+    b: &pixel_core::Budget,
 ) -> Result<(Ihdr, Vec<Span>, Vec<u8>, Option<Span>), FacetError> {
     let head = mt.read(path, 0, 8).map_err(|e| FacetError::Vfs(vfs_why(e)))?;
     if head.len() < 8 || head[..8] != SIGNATURE[..] {
@@ -800,6 +841,8 @@ fn index_chunks(
         if at + 8 > size {
             return Err(FacetError::Truncated);
         }
+        b.spend(pixel_core::cost::READ).map_err(over)?; // PIXELSIZE (SR10626): a file of empty chunks is 4 million reads
+        b.go_on().map_err(over)?;
         let hdr = mt.read(path, at, 8).map_err(|e| FacetError::Vfs(vfs_why(e)))?;
         if hdr.len() < 8 {
             return Err(FacetError::Truncated);
@@ -827,10 +870,10 @@ fn index_chunks(
             }
             b"IDAT" => {
                 if spans.len() >= MAX_IDAT {
-                    return Err(FacetError::BadIdat("more than 4096 chunks"));
+                    return Err(FacetError::BadIdat("too many chunks"));
                 }
                 if len > 0 {
-                    spans.push(Span { off: data_at, len: len as usize });
+                    b.push(&mut spans, Span { off: data_at, len: len as usize }).map_err(over)?;
                 }
             }
             b"iCCP" => {
@@ -863,116 +906,16 @@ fn index_chunks(
 // ── Adam7 ───────────────────────────────────────────────────────────────────────────────────────
 
 /// PNG §8.2's seven passes: `(x0, y0, dx, dy)`.
+#[cfg(feature = "witness")]
 const ADAM7: [(usize, usize, usize, usize); 7] =
     [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)];
 
 /// Pixels per row and rows of pass `p` for a `w x h` image (either may be 0: the pass is empty and
 /// carries no filter bytes at all).
+#[cfg(feature = "witness")]
 fn adam7_dims(p: usize, w: usize, h: usize) -> (usize, usize) {
     let (x0, y0, dx, dy) = ADAM7[p];
     ((w + dx - 1 - x0.min(w + dx - 1)) / dx, (h + dy - 1 - y0.min(h + dy - 1)) / dy)
-}
-
-/// The interlaced counterpart of [`RowSink`]: each pass is its own little image with its own filter
-/// chain, scattered into the full-size `px` (k = 1 only — an interlaced image cannot be reduced
-/// row by row, which is why it is refused over the base cap).
-struct Adam7Sink<'a> {
-    ihdr: Ihdr,
-    palette: &'a [u8],
-    bpp: usize,
-    pass: usize,
-    pw: usize,
-    ph: usize,
-    row_bytes: usize,
-    row: usize,
-    cur: Vec<u8>,
-    prev: Vec<u8>,
-    fill: usize,
-    filter: Option<u8>,
-    px: &'a mut [u32],
-    done: bool,
-    err: Option<FacetError>,
-}
-
-impl<'a> Adam7Sink<'a> {
-    fn new(ihdr: Ihdr, palette: &'a [u8], px: &'a mut [u32]) -> Result<Self, FacetError> {
-        let bpp = ihdr.filter_unit().ok_or(FacetError::BadIhdr("colour type"))?;
-        let max = ihdr.row_bytes().ok_or(FacetError::BadIhdr("scanline overflow"))?;
-        let (mut cur, mut prev) = (Vec::new(), Vec::new());
-        if cur.try_reserve_exact(max).is_err() || prev.try_reserve_exact(max).is_err() {
-            return Err(FacetError::OutOfMemory(max * 2));
-        }
-        cur.resize(max, 0);
-        prev.resize(max, 0);
-        let mut s = Self {
-            ihdr, palette, bpp, pass: 0, pw: 0, ph: 0, row_bytes: 0, row: 0, cur, prev, fill: 0,
-            filter: None, px, done: false, err: None,
-        };
-        s.enter_pass(0);
-        Ok(s)
-    }
-
-    /// Move to the first non-empty pass at or after `p`; `done` when there is none.
-    fn enter_pass(&mut self, mut p: usize) {
-        while p < 7 {
-            let (pw, ph) = adam7_dims(p, self.ihdr.width as usize, self.ihdr.height as usize);
-            if pw > 0 && ph > 0 {
-                self.pass = p;
-                self.pw = pw;
-                self.ph = ph;
-                self.row = 0;
-                self.row_bytes = (pw * self.ihdr.bits_per_pixel().unwrap_or(8)).div_ceil(8);
-                for v in self.prev.iter_mut() {
-                    *v = 0;
-                }
-                return;
-            }
-            p += 1;
-        }
-        self.done = true;
-    }
-}
-
-impl Sink for Adam7Sink<'_> {
-    fn push(&mut self, byte: u8) -> Result<(), ()> {
-        if self.err.is_some() {
-            return Err(());
-        }
-        if self.done {
-            self.err = Some(FacetError::RowCount { got: self.ihdr.height + 1, want: self.ihdr.height });
-            return Err(());
-        }
-        let Some(f) = self.filter else {
-            self.filter = Some(byte);
-            return Ok(());
-        };
-        self.cur[self.fill] = byte;
-        self.fill += 1;
-        if self.fill < self.row_bytes {
-            return Ok(());
-        }
-        let n = self.row_bytes;
-        if let Err(e) = unfilter(f, &mut self.cur[..n], &self.prev[..n], self.bpp) {
-            self.err = Some(e);
-            return Err(());
-        }
-        let (x0, y0, dx, dy) = ADAM7[self.pass];
-        let y = y0 + self.row * dy;
-        let w = self.ihdr.width as usize;
-        for i in 0..self.pw {
-            let (r, g, b) = pix_rgb(&self.ihdr, self.palette, &self.cur[..n], i);
-            self.px[y * w + x0 + i * dx] = 0xFF00_0000 | ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
-        }
-        core::mem::swap(&mut self.cur, &mut self.prev);
-        self.fill = 0;
-        self.filter = None;
-        self.row += 1;
-        if self.row >= self.ph {
-            let p = self.pass + 1;
-            self.enter_pass(p);
-        }
-        Ok(())
-    }
 }
 
 // ── Decoding ────────────────────────────────────────────────────────────────────────────────────
@@ -1007,22 +950,31 @@ pub fn decode_into<S: ByteSource>(
     out_h: usize,
     px: &mut [u32],
     xf16: Option<&icc_core::Transform>,
+    budget: &pixel_core::Budget,
 ) -> Result<Decoded, FacetError> {
-    if ihdr.interlaced {
-        if k != 1 || out_w != ihdr.width as usize || out_h != ihdr.height as usize {
-            return Err(FacetError::Interlaced);
-        }
-        let mut sink = Adam7Sink::new(ihdr, palette, px)?;
-        let r = inflate::zlib_inflate(src, &mut sink);
-        if let Some(e) = sink.err.clone() {
-            return Err(e);
-        }
-        r.map_err(FacetError::Inflate)?;
-        if !sink.done {
-            return Err(FacetError::RowCount { got: 0, want: ihdr.height });
-        }
-        return Ok(Decoded { ihdr, k, out_w, out_h, rows: ihdr.height });
-    }
+    // PIXELSIZE (SR10623): the rows IHDR asks for, held two at a time, are charged as work; what the stream has beside them (a
+    // block of nothing is ten bits) is charged as it is read.
+    let row = ihdr.row_bytes().ok_or(FacetError::BadIhdr("scanline overflow"))? as u64;
+    budget.spend(pixel_core::cost::png_rows(row, ihdr.width as u64, ihdr.height as u64)).map_err(over)?;
+    let beside = 2 * row + 12 * out_w as u64 + (64 << 10);
+    budget.take(beside).map_err(over)?;
+    let mut src = pixel_core::Metered::new(src, budget);
+    let r = decode_rows(ihdr, palette, &mut src, k, out_w, out_h, px, xf16);
+    budget.give(beside);
+    src.over.map_or(r, |o| Err(over(o)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decode_rows<S: ByteSource>(
+    ihdr: Ihdr,
+    palette: &[u8],
+    src: &mut S,
+    k: usize,
+    out_w: usize,
+    out_h: usize,
+    px: &mut [u32],
+    xf16: Option<&icc_core::Transform>,
+) -> Result<Decoded, FacetError> {
     let mut sink = RowSink::new(ihdr, palette, k, out_w, out_h, px, xf16)?;
     let r = inflate::zlib_inflate(src, &mut sink);
     // The sink's own error outranks the decoder's: `SinkRejected` is what the decoder says when THIS
@@ -1098,8 +1050,12 @@ pub fn request_open(path: &str) {
 
 /// Log Out: a picture asked for and not opened yet, or a key not acted on, is not the next person's.
 pub fn session_end() {
+    ERA.fetch_add(1, Ordering::SeqCst);
     *PENDING.lock() = None;
     CMDS.lock().clear();
+    OPENS.ask(true, |a| *a = None);
+    super::wallpaper::session_end();
+    close(); // one that a decode minted after the windows were closed: [`mint`] sees the new era, or this sees its window
 }
 
 /// Why the last open was refused; "" = it opened (a fixture clears it first with `take`).
@@ -1139,19 +1095,105 @@ fn push_cmd(c: Cmd) {
 ///
 /// Chained from [`super::quarry::live::service`], which is already drained from both places this
 /// desktop services furniture, so Facet needs no drain site of its own.
+///
+/// PIXELSIZE (SR10623): a picture is opened on a task of its own ([`open_job`]): seconds of a large one are not the desktop's,
+/// and without a core for it it waits. While it runs nothing else of the viewer does, so what it shares with a pass it has
+/// alone; another picture asked for ends it.
+///
+/// Where there is no core at all for it ([`super::wallpaper::breathe`]) it runs in slices from here, between the passes.
 pub fn service() {
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::sched::aside::turn(|_| true);
+    if anim::stepping() && !OPENS.busy() {
+        return;
+    }
+    let era = ERA.load(Ordering::SeqCst); // before the request is read: a request of a session that ends now is refused
     let want = PENDING_POSTED.take(&PENDING); // SVCLATCH (B462): a quiet pass is two atomic loads, no lock
-    if let Some(p) = want {
-        open_path(&p);
-    }
     let cmds: Vec<Cmd> = CMDS_POSTED.take_vec(&CMDS); // SVCLATCH (B462)
-    for c in cmds {
-        apply(c);
+    let step = cmds.iter().map(|c| (*c == Cmd::Next) as i32 - (*c == Cmd::Prev) as i32).sum::<i32>();
+    let delete = !OPENS.busy() && cmds.contains(&Cmd::Delete); // (not of a picture that is not up yet)
+    // (A second double-click on what is being opened does not begin it again.)
+    let want = want.filter(|w| !(OPENS.busy() && !OPENS.unwanted() && *NOW.lock() == *w));
+    if want.is_some() || step != 0 || delete {
+        OPENS.ask(true, |a| match a {
+            Some(a) if want.is_none() && a.era == era => a.step += step,
+            _ => *a = Some(Ask { path: want, step, delete, era }),
+        });
     }
+    let busy = OPENS.pass();
+    let waits = OPENS.waiting();
+    if busy && waits.is_none() {
+        // a request no job has taken yet, and another task's pass is with it: the keys for what is up wait for the next one
+        if OPENS.owes() {
+            cmds.into_iter().filter(|c| !matches!(c, Cmd::Next | Cmd::Prev | Cmd::Delete)).for_each(push_cmd);
+        }
+        return;
+    }
+    cmds.into_iter().for_each(apply); // (what is up is the person's until another begins to be opened)
     if DRAG_ON.load(Ordering::Relaxed) {
         drag_poll();
     }
-    anim::tick(); // QUARRY2 (B336): step an animated image's frames
+    match waits {
+        Some(_) => OPENS.while_waiting(still_waiting),
+        None => anim::tick(), // QUARRY2 (B336): step an animated image's frames
+    }
+}
+
+/// A picture asked for that no core has taken yet: the sign says that it is being opened, [`open_path_in`] takes the sign over
+/// when one does, and closing it takes the request back. Where none ever will, a sentence says so. (P43: no job runs, and none begins
+/// from another task's pass, while this puts its window up: [`super::wallpaper::Road::while_waiting`].)
+fn still_waiting(ms: u64, never: bool) {
+    let sign = SIGN.load(Ordering::Acquire);
+    if sign != wm::WIN_NONE && WIN.load(Ordering::Acquire) != sign {
+        SIGN.store(wm::WIN_NONE, Ordering::Release);
+        return OPENS.ask(true, |a| *a = None);
+    }
+    let late = never && ms > super::wallpaper::NO_CORE_MS;
+    if !late && (ms <= SIGN_MS || sign != wm::WIN_NONE) {
+        return;
+    }
+    let mut ask = (String::new(), 0, 0, false);
+    OPENS.ask(false, |a| {
+        if let Some(q) = a {
+            // A step is counted from what is up, which the sign replaces.
+            let path = q.path.get_or_insert_with(|| Some(NOW.lock().clone()).filter(|n| !n.is_empty()).unwrap_or_else(shown));
+            ask = (path.clone(), q.step, q.era, q.delete);
+        }
+        if late {
+            *a = None;
+        }
+    });
+    let (path, step, era, delete) = ask;
+    if delete && !late {
+        return; // the picture stays up until it goes
+    }
+    let name = if step == 0 { title_of(&path) } else { String::from("the next picture") };
+    if late {
+        SIGN.store(wm::WIN_NONE, Ordering::Release);
+        show_message(&path, &alloc::format!("Cannot {} {}", if delete { "delete" } else { "show" }, name), super::wallpaper::NO_CORE, era);
+    } else {
+        if let Some(id) = show_message(&path, &alloc::format!("Opening {}...", name), "", era) {
+            SIGN.store(id, Ordering::Release);
+        }
+    }
+}
+
+/// What the viewer's task is to do: open `path` (`None`: what is up, or was being opened), or the file `step` places on from
+/// it; or put it in the Trash. `era`: the [`ERA`] it was asked in.
+struct Ask {
+    path: Option<String>,
+    step: i32,
+    delete: bool,
+    era: u32,
+}
+static OPENS: super::wallpaper::Road<Ask> = super::wallpaper::Road::new("facet-open", open_job);
+/// The picture being opened, or that was when another key came.
+static NOW: crate::sync::Mutex<String> = crate::sync::Mutex::new(String::new());
+/// Moved by each Log Out ([`session_end`]): a picture asked for before it gets no window after it ([`mint`]).
+static ERA: AtomicU32 = AtomicU32::new(0);
+
+fn open_job(_: usize) {
+    OPENS.work(go);
 }
 
 /// Is Facet's window live?
@@ -1165,17 +1207,30 @@ pub fn shown() -> String {
 }
 
 /// Close the window and free the surface and the base image.
+///
+/// PIXELSIZE (SR10626): another task may open the next picture while `wm::close` waits here, so this frees the surface of the
+/// window it closed and no other.
 pub fn close() {
     let _ = LISTED.lock().take();
-    let id = WIN.swap(wm::WIN_NONE, Ordering::Relaxed);
-    if id == wm::WIN_NONE {
-        return;
+    if let Some(c) = close_begin() {
+        close_end(c);
     }
+}
+
+/// The window is nobody's any more: its id and its surface. (Under [`SURF`]: a surface is seated only by an open whose own
+/// [`close`] found no window, so this one is that window's.)
+fn close_begin() -> Option<(wm::WinId, usize)> {
+    let s = SURF.lock();
+    let id = WIN.swap(wm::WIN_NONE, Ordering::AcqRel);
+    (id != wm::WIN_NONE).then(|| (id, s.as_ptr() as usize))
+}
+
+fn close_end((id, surf): (wm::WinId, usize)) {
     DRAG_ON.store(false, Ordering::Relaxed);
     // `wm::close` FIRST — the row must stop naming the buffer before the buffer goes away. It spins
     // on the drain barrier, so it is called with no lock of ours held.
     wm::close(id);
-    closed_free(); // WMCLOSEHOOK (rmbp-ledger B1038): the view, the surface, the shown name and the animation, ONE fn (file tail) this close and wm's close hook both run
+    closed_free(surf); // WMCLOSEHOOK (rmbp-ledger B1038): the view, the surface, the shown name and the animation, ONE fn (file tail) this close and wm's close hook both run
     serial_println!("[facet] closed win={} paints={}", id, PAINTS.load(Ordering::Relaxed));
 }
 
@@ -1199,16 +1254,19 @@ fn colour_name(c: u8) -> &'static str {
     }
 }
 
-static LISTED: crate::sync::Mutex<Option<(String, Vec<(String, Option<crate::fs::vfs::VfsTime>)>)>> = crate::sync::Mutex::new(None);
+/// The last listing: the folder, its names, and the [`ERA`] it was read in.
+static LISTED: crate::sync::Mutex<Option<(String, Vec<(String, Option<crate::fs::vfs::VfsTime>)>, u32)>> = crate::sync::Mutex::new(None);
 
 /// `(folder, sorted image names with their file times)` for `path`'s folder — PNG only (no JPEG
 /// decoder exists in this tree). Case-insensitive order, so Next/Prev are stable.
 /// SIBLINGSBUSY (SR10697): a folder whose disk is in use for the moment is not an empty folder: the window's last listing of
-/// the same folder answers. It goes with the window ([`close`]), so no other person's names are kept.
+/// the same folder answers. It goes with the window ([`closed_free`]) and answers in its own [`ERA`] only, so no other person's
+/// names are kept, by a pass that was reading when that person logged out either.
 fn siblings(path: &str) -> (String, Vec<(String, Option<crate::fs::vfs::VfsTime>)>) {
     let cut = path.rfind('/').unwrap_or(0);
     let dir = if cut == 0 { String::from("/") } else { String::from(&path[..cut]) };
     let mut v: Vec<(String, Option<crate::fs::vfs::VfsTime>)> = Vec::new();
+    let era = ERA.load(Ordering::SeqCst);
     match crate::fs::pathauth::Actor::person().map_err(crate::fs::vfs::VfsError::from).and_then(|a| a.read_dir(&dir)) {
         Ok(ents) => {
             for e in ents {
@@ -1223,14 +1281,18 @@ fn siblings(path: &str) -> (String, Vec<(String, Option<crate::fs::vfs::VfsTime>
             if !is_open() {
                 let _ = LISTED.lock().take(); // no window yet: a listing left by an earlier one is not this one's
             }
-            if let Some((_, l)) = LISTED.lock().as_ref().filter(|(d, _)| busy && *d == dir) {
+            if let Some((_, l, _)) = LISTED.lock().as_ref().filter(|(d, _, e)| busy && *d == dir && *e == era && ERA.load(Ordering::SeqCst) == era) {
                 v = l.clone();
             }
             return (dir, v);
         }
     }
     v.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
-    *LISTED.lock() = Some((dir.clone(), v.clone()));
+    let mut l = LISTED.lock(); // under it: a Log Out after this look takes what is put here ([`close`])
+    if ERA.load(Ordering::SeqCst) == era {
+        *l = Some((dir.clone(), v.clone(), era));
+    }
+    drop(l);
     (dir, v)
 }
 
@@ -1255,8 +1317,8 @@ fn layout(v: &mut View) -> (i32, i32, i64, i64) {
 fn render(v: &mut View) {
     let (ox, oy, zw, zh) = layout(v);
     let mut s = SURF.lock();
-    if s.len() != v.vw * v.vh {
-        return;
+    if s.len() != v.vw * v.vh || v.px.len() != v.bw * v.bh {
+        return; // (its next frame is being made in those words, and is shown when it is)
     }
     let z = v.zoom.max(1) as i64;
     for y in 0..v.vh {
@@ -1332,17 +1394,38 @@ fn refresh(v: &mut View) {
 }
 
 /// Mint the window over the already-filled [`SURF`] (`vw x vh`). Centred in the work area.
-fn mint(title: &str, vw: usize, vh: usize) -> Result<wm::WinId, FacetError> {
-    let pi = crate::video::panel_info_nonblocking().ok_or(FacetError::NoWindow("panel-busy"))?;
-    let (pw, ph) = (pi.width, pi.height);
+/// The surface is the window's from here on: freed by who closes it, or here when there will be none.
+fn mint(title: &str, vw: usize, vh: usize, era: u32) -> Result<wm::WinId, FacetError> {
+    mint_row(title, vw, vh, era).map_err(|(e, base)| {
+        if base != 0 {
+            closed_free(base);
+        }
+        e
+    })
+}
+
+/// The error's number: the surface no window names (0: a window did, and its closing frees it).
+fn mint_row(title: &str, vw: usize, vh: usize, era: u32) -> Result<wm::WinId, (FacetError, usize)> {
+    let (base, len) = {
+        let s = SURF.lock();
+        (s.as_ptr() as usize, s.len())
+    };
+    let no = |why: &'static str| Err((FacetError::NoWindow(why), base));
+    if len != vw * vh {
+        return no("surface"); // never a row over fewer words than it says
+    }
+    if ERA.load(Ordering::SeqCst) != era {
+        return no("signed-out");
+    }
+    let (pw, ph, _) = crate::video::panel_wh_held(); // PIXELSIZE (SR10623): a picture that is made is shown, whoever has the panel
+    let (pw, ph) = (pw as usize, ph as usize);
     let Some((_scale, ow, oh)) = wm::spawn_geometry(vw, vh) else {
-        return Err(FacetError::NoWindow("geometry-unavailable"));
+        return no("geometry-unavailable");
     };
     let wtop = crate::ui_status::top_chrome_h(pw, ph);
     let ox = pw.saturating_sub(ow) / 2;
     let oy = wtop
         + ph.saturating_sub(wtop).saturating_sub(crate::ui_status::chrome_h(ph)).saturating_sub(oh) / 2;
-    let base = SURF.lock().as_ptr() as usize;
     let id = wm::create_at(
         OWNER,
         base,
@@ -1355,39 +1438,73 @@ fn mint(title: &str, vw: usize, vh: usize) -> Result<wm::WinId, FacetError> {
         oy + wm::TITLE_H() + wm::BORDER(),
     );
     if id == wm::WIN_NONE {
-        return Err(FacetError::NoWindow("create-failed"));
+        return no("create-failed");
     }
-    WIN.store(id, Ordering::Relaxed);
+    WIN.store(id, Ordering::SeqCst);
     wm::winid_register_close_hook(&WIN, "facet", close_hook); // WMCLOSEHOOK (rmbp-ledger B1038): a close behind facet's back runs `closed_free` (file tail)
+    if ERA.load(Ordering::SeqCst) != era {
+        close();
+        return Err((FacetError::NoWindow("signed-out"), 0));
+    }
+    if wm::info(id).is_none() && WIN.compare_exchange(id, wm::WIN_NONE, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        return no("closed"); // behind our back, before the hook knew this window
+    }
     wm::focus_changed(OWNER);
     Ok(id)
 }
 
+/// PIXELSIZE (SR10623): when the picture now being made was asked for (0: none is); the window that says so, while it does.
+static SINCE: AtomicU64 = AtomicU64::new(0);
+static SIGN: AtomicU32 = AtomicU32::new(wm::WIN_NONE);
+static SIGNED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// A picture that takes longer has a sign that it is being opened.
+const SIGN_MS: u64 = 300;
+
+/// The stop flag of what [`open_path_in`] does, asked on its own task: another picture was chosen, the person logged out, or the
+/// sign's window was closed. The first time it is asked after [`SIGN_MS`] it puts the sign up.
+fn unwanted() -> bool {
+    super::wallpaper::breathe();
+    let since = SINCE.load(Ordering::Acquire);
+    if since == 0 {
+        return false;
+    }
+    let sign = SIGN.load(Ordering::Acquire);
+    if OPENS.unwanted() || (sign != wm::WIN_NONE && WIN.load(Ordering::Acquire) != sign) {
+        return true;
+    }
+    if crate::arch::ms().saturating_sub(since) > SIGN_MS && !SIGNED.swap(true, Ordering::AcqRel) {
+        let path = NOW.lock().clone();
+        if let Some(id) = show_message(&path, &alloc::format!("Opening {}...", title_of(&path)), "", ERA.load(Ordering::SeqCst)) {
+            SIGN.store(id, Ordering::Release);
+        }
+    }
+    false
+}
+
+/// Take the sign down.
+fn sign_off() {
+    if SIGN.swap(wm::WIN_NONE, Ordering::AcqRel) != wm::WIN_NONE {
+        close();
+    }
+}
+
 /// M3 — a decode failure is shown IN a window: the file name and the reason.
-fn show_message(path: &str, reason: &str) {
+/// Its window, though it may be closed again by now.
+fn show_message(path: &str, l1: &str, l2: &str, era: u32) -> Option<wm::WinId> {
     close();
     let (vw, vh) = (460usize, 64usize);
     let mut surf: Vec<u32> = Vec::new();
-    if surf.try_reserve_exact(vw * vh).is_err() {
-        return;
-    }
+    surf.try_reserve_exact(vw * vh).ok()?;
     surf.resize(vw * vh, crate::video::theme::opaque(crate::video::theme::surface_content()));
     let face = crate::video::text::Face::Body;
     let ch = face.cell_h();
-    let l1 = alloc::format!("Cannot show {}", title_of(path));
-    let l2 = alloc::format!("reason: {}", reason);
     crate::video::text::draw_text(&mut surf, vw, vw - 8, vh, 8, 8, l1.as_bytes(), crate::video::theme::text_primary(), false, face);
     crate::video::text::draw_text(&mut surf, vw, vw - 8, vh, 8, 8 + ch + 4, l2.as_bytes(), crate::video::theme::ink_critical(), false, face);
-    *SURF.lock() = surf;
-    match mint(&title_of(path), vw, vh) {
-        Ok(id) => {
-            *SHOWN.lock() = String::from(path);
-            let _ = wm::present(id);
-        }
-        Err(_) => {
-            *SURF.lock() = Vec::new();
-        }
-    }
+    seat(surf);
+    let id = mint(&title_of(path), vw, vh, era).ok()?;
+    *SHOWN.lock() = String::from(path);
+    let _ = wm::present(id);
+    Some(id)
 }
 
 /// What a successful open reports.
@@ -1406,13 +1523,26 @@ struct Opened {
 /// A failure is a `[facet] refuse` line, a `[facet] decode refused reason=` line AND a message
 /// window — never nothing.
 pub fn open_path(path: &str) {
+    OPENS.begin();
+    open_path_in(path, ERA.load(Ordering::SeqCst))
+}
+
+fn open_path_in(path: &str, era: u32) {
     if shown() == path && is_open() && VIEW.lock().is_some() {
         let id = WIN.load(Ordering::Relaxed);
         wm::focus_changed(OWNER);
         serial_println!("[facet] open SKIP reason=already-shown win={} path={}", id, path);
         return;
     }
-    let r = open_inner(path);
+    *NOW.lock() = String::from(path);
+    SIGNED.store(SIGN.load(Ordering::Acquire) != wm::WIN_NONE, Ordering::Release); // ([`still_waiting`] put it up)
+    SINCE.store(crate::arch::ms().max(1), Ordering::Release);
+    let r = open_inner(path, era);
+    SINCE.store(0, Ordering::Release);
+    sign_off();
+    if r.is_ok() || !OPENS.unwanted() {
+        NOW.lock().clear(); // else it is where the next step of a browse is counted from
+    }
     #[cfg(feature = "witness")]
     {
         *LAST_WHY.lock() = Some(r.as_ref().err().map(|e| e.reason()).unwrap_or_default());
@@ -1429,87 +1559,68 @@ pub fn open_path(path: &str) {
                 o.browse_n, colour_name(o.ihdr.colour)
             );
         }
+        Err(e) if e == stopped() => serial_println!("[facet] open stopped path={}", path),
         Err(e) => {
             let why = e.reason();
             serial_println!("[facet] refuse path={} reason={}", path, why);
             serial_println!("[facet] decode refused reason={} path={}", why, path);
-            show_message(path, &why);
+            show_message(path, &alloc::format!("Cannot show {}", title_of(path)), &e.says(), era);
         }
     }
 }
 
 /// [`open_path`]'s body, so every failure is one `?` and the caller owns the wire format.
-fn open_inner(path: &str) -> Result<Opened, FacetError> {
+fn open_inner(path: &str, era: u32) -> Result<Opened, FacetError> {
     let t0 = crate::arch::ms();
     let mt = crate::fs::pathauth::Actor::at_glass().map_err(FacetError::Vfs)?; // QUARRYPRINCIPAL C4 (SR10298): as the person
     let st = mt.stat(path).map_err(|e| FacetError::Vfs(vfs_why(e)))?;
     if matches!(st.kind, crate::fs::vfs::NodeKind::Dir) {
         return Err(FacetError::Vfs(String::from("eisdir")));
     }
-    if st.size == 0 || (st.size > MAX_FILE && !raw::takes(&mt, path, st.size)) {
-        return Err(FacetError::Size(st.size));
+    if st.size == 0 || st.size > MAX_FILE {
+        return Err(FacetError::Size(st.size, MAX_FILE));
     }
-    if let Some(d) = anim::probe(&mt, path) { close(); return anim::open_frames(path, st.size, d); } // QUARRY2 (B336) + FACETANIM (B358): GIF / animated WebP / APNG stream through the pixel_core adapter
+    // One canvas, and one base image at a time: the old window and its base go BEFORE the decode, so the peak is a single
+    // base (a failed decode then shows the message window in its place), and the budget is asked for after they went.
+    // (The sign that this is being opened stays.)
+    if SIGN.load(Ordering::Acquire) == wm::WIN_NONE {
+        close();
+    }
+    if let Some(d) = anim::probe(&mt, path) { return anim::open_frames(path, st.size, d, era); } // QUARRY2 (B336) + FACETANIM (B358): GIF / animated WebP / APNG stream through the pixel_core adapter
     // PIXELCORE (SR25): a file whose first eight bytes are not the PNG signature goes to
     // `pixel_core::decode` whole (JPEG, GIF frame 0, BMP, QOI, WebP lossless) and is box-reduced into
     // the same base image; a PNG keeps the streaming path below unchanged.
+    let b = budget(unwanted);
     let (ihdr, k, bw, bh, px) = if is_foreign(&mt, path)? {
-        let (ihdr, k, bw, bh, px) = if raw::takes(&mt, path, st.size) { raw::develop(&mt, path, st.size, BASE_W, BASE_H)? } else { decode_foreign(&mt, path, st.size, BASE_W, BASE_H)? };
+        let r = if raw::takes(&mt, path, st.size) { raw::develop(&mt, path, st.size, BASE_W, BASE_H, unwanted)? } else { decode_foreign(&mt, path, st.size, BASE_W, BASE_H, unwanted)? };
         serial_println!(
             "[facet] open path={} pixel_core={}x{} bytes={} -> DECODED ms={}",
-            path, ihdr.width, ihdr.height, st.size, crate::arch::ms().saturating_sub(t0)
+            path, r.0.width, r.0.height, st.size, crate::arch::ms().saturating_sub(t0)
         );
-        close();
-        (ihdr, k, bw, bh, px)
+        r
     } else {
-        let (ihdr, spans, palette, iccp) = index_chunks(&mt, path, st.size)?;
-        let (k, bw, bh) = fit(ihdr.width, ihdr.height, BASE_W, BASE_H).ok_or(FacetError::NoWindow("fit"))?;
-        if ihdr.interlaced && k != 1 {
-            return Err(FacetError::Interlaced);
+        let r = png_file(&mt, path, st.size, BASE_W, BASE_H, &b);
+        match &r {
+            Ok(r) => serial_println!("[facet] decoded rows={} inflate=OK ms={}", r.0.height, crate::arch::ms().saturating_sub(t0)),
+            Err(e) => serial_println!("[facet] decoded rows=0 inflate={} ms={}", e.reason(), crate::arch::ms().saturating_sub(t0)),
         }
-        serial_println!(
-            "[facet] open path={} ihdr={}x{} depth={} colour={} interlaced={} bytes={} idat-chunks={} -> DECODING",
-            path, ihdr.width, ihdr.height, ihdr.depth, ihdr.colour, ihdr.interlaced as u8, st.size, spans.len()
-        );
-        // One canvas, and one base image at a time: the old window and its base go BEFORE the decode, so
-        // the peak is a single base (a failed decode then shows the message window in its place).
-        close();
-        let mut px: Vec<u32> = Vec::new();
-        if px.try_reserve_exact(bw * bh).is_err() {
-            return Err(FacetError::OutOfMemory(bw * bh * 4));
-        }
-        px.resize(bw * bh, crate::video::theme::OPAQUE_BLACK);
-        let mut src = IdatSource::new(&mt, path, &spans);
-        let ic = png_icc_xf(&mt, path, iccp); // KERNEL-PNG16-ICC (LEDGER SR380): the transform BEFORE the decode, so a 16-bit row converts before its cut
-        let x16 = ic.xf.as_ref().filter(|_| ihdr.depth == 16 && !ihdr.interlaced);
-        let r = decode_into(ihdr, &palette, &mut src, k, bw, bh, &mut px, x16);
-        let d = match (r, src.io_error.take()) {
-            (Err(FacetError::Inflate(InflateError::TruncatedInput)), Some(io)) => {
-                serial_println!("[facet] decoded rows=0 inflate=vfs-{} ms={}", io, crate::arch::ms().saturating_sub(t0));
-                return Err(FacetError::Vfs(io));
-            }
-            (r, _) => r,
-        };
-        match &d {
-            Ok(d) => serial_println!("[facet] decoded rows={} inflate=OK ms={}", d.rows, crate::arch::ms().saturating_sub(t0)),
-            Err(e) => {
-                serial_println!("[facet] decoded rows=0 inflate={} ms={}", e.reason(), crate::arch::ms().saturating_sub(t0));
-            }
-        }
-        d?;
-        png_icc(path, &ic, x16.is_some(), &mut px); // KERNEL-PNG-ICC (B974): the held base rows, converted once (SR380: unless the 16-bit rows were)
-        (ihdr, k, bw, bh, px)
+        r?
     };
 
-    open_base(path, st.size, ihdr, k, bw, bh, px) // QUARRY2 (B336): the window body, shared with the animated-frame open (`anim::open_frames`)
+    open_base(path, st.size, ihdr, k, bw, bh, px, era) // QUARRY2 (B336): the window body, shared with the animated-frame open (`anim::open_frames`)
 }
 
 /// The window body over a decoded BASE image (`bw x bh`, reduction `k` against the file): fit, mint,
 /// present. Split out of [`open_inner`] by QUARRY2 so an animated image's frame 0 opens through the
 /// same body.
-fn open_base(path: &str, bytes: u64, ihdr: Ihdr, k: usize, bw: usize, bh: usize, px: Vec<u32>) -> Result<Opened, FacetError> {
-    let pi = crate::video::panel_info_nonblocking().ok_or(FacetError::NoWindow("panel-busy"))?;
-    let (pw, ph) = (pi.width, pi.height);
+#[allow(clippy::too_many_arguments)]
+fn open_base(path: &str, bytes: u64, ihdr: Ihdr, k: usize, bw: usize, bh: usize, px: Vec<u32>, era: u32) -> Result<Opened, FacetError> {
+    if unwanted() {
+        return Err(stopped());
+    }
+    sign_off();
+    let (pw, ph, _) = crate::video::panel_wh_held();
+    let (pw, ph) = (pw as usize, ph as usize);
     let win_w = CEIL_W.min(pw.saturating_sub(2 * wm::BORDER()).max(1));
     let win_h = CEIL_H.min(ph.saturating_sub(wm::TITLE_H() + 2 * wm::BORDER()).max(1));
     // Fit-to-window: reduce when larger than the window, never enlarge on open; the window takes the
@@ -1526,7 +1637,7 @@ fn open_base(path: &str, bytes: u64, ihdr: Ihdr, k: usize, bw: usize, bh: usize,
         return Err(FacetError::OutOfMemory(vw * vh * 4));
     }
     surf.resize(vw * vh, BG);
-    *SURF.lock() = surf;
+    seat(surf);
     let mut v = View {
         path: String::from(path),
         px,
@@ -1547,17 +1658,16 @@ fn open_base(path: &str, bytes: u64, ihdr: Ihdr, k: usize, bw: usize, bh: usize,
         info: false,
     };
     render(&mut v);
-    let id = match mint(&title_for(&v), vw, vh) {
-        Ok(id) => id,
-        Err(e) => {
-            *SURF.lock() = Vec::new();
-            return Err(e);
-        }
-    };
+    let id = mint(&title_for(&v), vw, vh, era)?;
     *SHOWN.lock() = String::from(path);
     let fit_flag = zf < 100;
     let out = Opened { id, ihdr, k, zoom: zf, fit: fit_flag, browse_n: list.len(), out_w: vw, out_h: vh };
     *VIEW.lock() = Some(v);
+    if WIN.load(Ordering::SeqCst) != id {
+        *VIEW.lock() = None; // closed while this was written, from another task, which frees the surface
+        SHOWN.lock().clear();
+        return Err(FacetError::NoWindow("closed"));
+    }
     let _ = wm::present(id);
     PAINTS.fetch_add(1, Ordering::Relaxed);
     Ok(out)
@@ -1565,74 +1675,62 @@ fn open_base(path: &str, bytes: u64, ihdr: Ihdr, k: usize, bw: usize, bh: usize,
 
 // ── PIXELCORE: every other format pixel_core decodes ───────────────────────────────────────────
 
-/// The largest NON-PNG file Facet will open. Unlike a PNG (streamed, never held), a JPEG/GIF/BMP/QOI/
-/// WebP is read whole and decoded whole by `pixel_core::decode`, so this bounds a real buffer: the file
-/// plus its RGBA (`MAX_PIXELS`-bounded by pixel_core) sit on the heap together for the decode.
-const MAX_FOREIGN: u64 = 16 * 1024 * 1024;
-
 /// Is `path` something other than a PNG (first eight bytes are not the signature)?
 fn is_foreign(mt: &crate::fs::pathauth::Actor, path: &str) -> Result<bool, FacetError> {
     let head = mt.read(path, 0, 8).map_err(|e| FacetError::Vfs(vfs_why(e)))?;
     Ok(head.len() < 8 || head[..8] != SIGNATURE)
 }
 
-/// Read `path` whole, `pixel_core::decode_first_frame` it (FACETANIM: a still; an animation that reaches
-/// here — the adapter refused it — shows frame 0 without compositing the rest), and
-/// box-reduce the RGBA by `fit`'s integer `k` into `0xFFRRGGBB` base pixels. Alpha is dropped, exactly
-/// as the PNG path drops it. Returns `(synthetic Ihdr: depth 8 colour 6, k, out_w, out_h, px)`.
+/// `path` through `pixel_core` (FACETANIM: a still; an animation that reaches here — the adapter refused it — shows frame 0
+/// without compositing the rest), averaged as it is decoded into `0xFFRRGGBB` base pixels, the file read by ranges where its
+/// format allows it (PIXELSIZE SR10623, `raw::show`). Alpha is dropped, exactly as the PNG path drops it. Returns `(synthetic Ihdr: depth 8 colour 6, k, out_w, out_h, px)`.
 fn decode_foreign(
     mt: &crate::fs::pathauth::Actor,
     path: &str,
     size: u64,
     bw: usize,
     bh: usize,
+    stop: fn() -> bool,
 ) -> Result<(Ihdr, usize, usize, usize, Vec<u32>), FacetError> {
-    if size > MAX_FOREIGN {
-        return Err(FacetError::Size(size));
-    }
-    let mut bytes: Vec<u8> = Vec::new();
-    if bytes.try_reserve_exact(size as usize).is_err() {
-        return Err(FacetError::OutOfMemory(size as usize));
-    }
-    while (bytes.len() as u64) < size {
-        let want = core::cmp::min(CHUNK as u64, size - bytes.len() as u64) as usize;
-        let b = mt.read(path, bytes.len() as u64, want).map_err(|e| FacetError::Vfs(vfs_why(e)))?;
-        if b.is_empty() {
-            return Err(FacetError::Vfs(String::from("short-read")));
-        }
-        bytes.extend_from_slice(&b);
-    }
-    let mut img = pixel_core::decode_first_frame(&bytes).map_err(FacetError::Pixel)?; icc_open(path, &mut img);
-    drop(bytes);
-    reduce_rgba(&img, bw, bh)
+    raw::show(&raw::Src::Vfs(mt, path, stop), 0, size, bw, bh)
 }
 
-/// Box-reduce a decoded RGBA image by `fit`'s integer `k` into `0xFFRRGGBB` base pixels (alpha dropped).
-/// Shared by [`decode_foreign`] and RAWCORE's preview path (`raw::preview`).
-fn reduce_rgba(img: &pixel_core::Image, bw: usize, bh: usize) -> Result<(Ihdr, usize, usize, usize, Vec<u32>), FacetError> {
-    let ihdr = Ihdr { width: img.width, height: img.height, depth: 8, colour: 6, interlaced: false };
-    let (k, ow, oh) = fit(img.width, img.height, bw, bh).ok_or(FacetError::NoWindow("fit"))?;
-    let mut px: Vec<u32> = Vec::new();
-    if px.try_reserve_exact(ow * oh).is_err() {
-        return Err(FacetError::OutOfMemory(ow * oh * 4));
+/// A decoded picture, already as small as it is shown, as base words (alpha dropped), its profile applied.
+fn shown_as(path: &str, mut r: pixel_core::Reduced) -> (Ihdr, usize, usize, usize, Vec<u32>) {
+    let icc = r.icc.take();
+    let mut s = shown_as_is(r);
+    icc_open(path, icc, &mut s.4);
+    s
+}
+fn shown_as_is(r: pixel_core::Reduced) -> (Ihdr, usize, usize, usize, Vec<u32>) {
+    let mut px = r.px;
+    px.iter_mut().for_each(|p| *p |= 0xFF00_0000);
+    (Ihdr { width: r.full.0, height: r.full.1, depth: 8, colour: 6, interlaced: false }, r.denom as usize, r.width as usize, r.height as usize, px)
+}
+
+/// A streamed PNG before its first row: its chunks, the scale it is shown at and the words it is made in, as many as `b` bears
+/// (PIXELSIZE SR10623: a box a quarter smaller is tried until they are).
+#[allow(clippy::type_complexity)]
+fn png_start(mt: &crate::fs::pathauth::Actor, path: &str, size: u64, bw: usize, bh: usize, b: &pixel_core::Budget) -> Result<(Ihdr, Vec<Span>, Vec<u8>, Option<Span>, usize, usize, usize, Vec<u32>), FacetError> {
+    let (ihdr, spans, palette, iccp) = index_chunks(mt, path, size, b)?;
+    if ihdr.interlaced {
+        return Ok((ihdr, spans, palette, iccp, 1, 0, 0, Vec::new())); // [`png_file`] makes it
     }
-    let iw = img.width as usize;
-    let n = (k * k) as u32;
-    for oy in 0..oh {
-        for ox in 0..ow {
-            let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
-            for sy in oy * k..oy * k + k {
-                for sx in ox * k..ox * k + k {
-                    let p = &img.rgba[(sy * iw + sx) * 4..(sy * iw + sx) * 4 + 3];
-                    r += p[0] as u32;
-                    g += p[1] as u32;
-                    b += p[2] as u32;
-                }
-            }
-            px.push(0xFF00_0000 | ((r / n) << 16) | ((g / n) << 8) | (b / n));
+    let (mut w, mut h) = (bw, bh);
+    loop {
+        let (k, ow, oh) = fit(ihdr.width, ihdr.height, w, h).ok_or(FacetError::NoWindow("fit"))?;
+        match b.filled(ow * oh, crate::video::theme::OPAQUE_BLACK) {
+            Ok(px) => return Ok((ihdr, spans, palette, iccp, k, ow, oh, px)),
+            Err(e) if w < 64 || h < 64 => return Err(over(e)),
+            Err(_) => (w, h) = (w * 3 / 4, h * 3 / 4),
         }
     }
-    Ok((ihdr, k, ow, oh, px))
+}
+
+/// May every pixel of the file go through its profile (a tagged 16-bit PNG, before the cut to 8 bits)? Else its base does.
+fn icc_rows(i: &Ihdr, b: &pixel_core::Budget) -> bool {
+    let n = i.width as u64 * i.height as u64 * pixel_core::cost::ICC_PIXEL;
+    n <= b.left() / 2 && b.spend(n).is_ok()
 }
 
 // ── Commands ────────────────────────────────────────────────────────────────────────────────────
@@ -1640,8 +1738,8 @@ fn reduce_rgba(img: &pixel_core::Image, bw: usize, bh: usize) -> Result<(Ihdr, u
 /// The pointer in viewport coordinates when it is over the content, else the viewport centre.
 fn anchor_point(vw: usize, vh: usize) -> (i32, i32) {
     let id = WIN.load(Ordering::Relaxed);
-    if let (Some(pi), Some(info)) = (crate::video::panel_info_nonblocking(), wm::info(id)) {
-        let (x, y) = crate::pal::cursor::pos(pi.width as i32, pi.height as i32);
+    if let ((pw, ph, _), Some(info)) = (crate::video::panel_wh_held(), wm::info(id)) {
+        let (x, y) = crate::pal::cursor::pos(pw as i32, ph as i32);
         let sc = info.scale.max(1) as i32;
         let (cx, cy) = ((x - info.x as i32) / sc, (y - info.y as i32) / sc);
         if x >= info.x as i32 && y >= info.y as i32 && cx < vw as i32 && cy < vh as i32 {
@@ -1669,8 +1767,8 @@ fn step_down(z: u32) -> u32 {
     ZSTEPS.iter().rev().copied().find(|&s| s < z).unwrap_or(ZSTEPS[0])
 }
 
-/// Neighbour of the shown file in its folder: `(path, count)`, wrapping; `None` when it is alone.
-fn neighbour(path: &str, forward: bool) -> (Option<String>, usize) {
+/// The file `step` places on from `path` in its folder: `(path, count)`, wrapping; `None` when it is alone.
+fn neighbour(path: &str, step: i32) -> (Option<String>, usize) {
     let (dir, list) = siblings(path);
     let leaf = title_of(path);
     let n = list.len();
@@ -1680,46 +1778,58 @@ fn neighbour(path: &str, forward: bool) -> (Option<String>, usize) {
     if n < 2 {
         return (None, n);
     }
-    let j = if forward { (i + 1) % n } else { (i + n - 1) % n };
+    let j = (i as i64 + step as i64).rem_euclid(n as i64) as usize;
     (Some(join_path(&dir, &list[j].0)), n)
 }
 
-/// Apply one queued command.
+/// Do one request ([`Ask`]), here.
+fn go(a: Ask) {
+    let from = a.path.unwrap_or_else(|| Some(NOW.lock().clone()).filter(|n| !n.is_empty()).unwrap_or_else(shown));
+    if from.is_empty() {
+        return;
+    }
+    if a.delete {
+        let (nb, _) = neighbour(&from, 1);
+        match crate::fs::trash::trash(&from) {
+            Ok(_) => {
+                serial_println!("[facet] trash path={} -> ok", from);
+                match nb {
+                    Some(p) => open_path_in(&p, a.era),
+                    None => close(),
+                }
+            }
+            Err(e) => {
+                serial_println!("[facet] trash path={} -> refused {}", from, e);
+                if e == crate::fs::trash::NO_TRASH_REASON {
+                    // REMFAT F11 (SR10272): a card has no Trash; the image is kept and the viewer stays open on it.
+                    let _ = crate::callout::post(b"facet", b"The card has no Trash", crate::fs::trash::card_refusal_line(&from).as_bytes(), b"", 0, b""); // REMFAT C3: the line true for this card (read-only, its root, or writable)
+                }
+            }
+        }
+        return;
+    }
+    if a.step == 0 {
+        return open_path_in(&from, a.era);
+    }
+    match neighbour(&from, a.step) {
+        (Some(p), n) => {
+            serial_println!("[facet] browse {} n={} -> {}", if a.step > 0 { "next" } else { "prev" }, n, p);
+            open_path_in(&p, a.era);
+        }
+        (None, n) => {
+            serial_println!("[facet] browse n={} -> none (alone in folder)", n);
+            open_path_in(&from, a.era); // it was being opened when the key came, or is up
+        }
+    }
+}
+
+/// Apply one queued command to the picture that is up.
 fn apply(c: Cmd) {
     if !is_open() {
         return;
     }
-    let path = shown();
     match c {
-        Cmd::Next | Cmd::Prev => {
-            let (nb, n) = neighbour(&path, c == Cmd::Next);
-            match nb {
-                Some(p) => {
-                    serial_println!("[facet] browse {} n={} -> {}", if c == Cmd::Next { "next" } else { "prev" }, n, p);
-                    open_path(&p);
-                }
-                None => serial_println!("[facet] browse n={} -> none (alone in folder)", n),
-            }
-        }
-        Cmd::Delete => {
-            let (nb, _) = neighbour(&path, true);
-            match crate::fs::trash::trash(&path) {
-                Ok(_) => {
-                    serial_println!("[facet] trash path={} -> ok", path);
-                    match nb {
-                        Some(p) => open_path(&p),
-                        None => close(),
-                    }
-                }
-                Err(e) => {
-                    serial_println!("[facet] trash path={} -> refused {}", path, e);
-                    if e == crate::fs::trash::NO_TRASH_REASON {
-                        // REMFAT F11 (SR10272): a card has no Trash; the image is kept and the viewer stays open on it.
-                        let _ = crate::callout::post(b"facet", b"The card has no Trash", crate::fs::trash::card_refusal_line(&path).as_bytes(), b"", 0, b""); // REMFAT C3: the line true for this card (read-only, its root, or writable)
-                    }
-                }
-            }
-        }
+        Cmd::Next | Cmd::Prev | Cmd::Delete => {} // [`service`] made an [`Ask`] of it
         _ => {
             let mut g = VIEW.lock();
             let Some(v) = g.as_mut() else { return };
@@ -1939,7 +2049,7 @@ fn selftest_result() -> Result<(u32, u32, String), &'static str> {
 
     // Leg A — decode at 1:1 and checksum the pixels.
     let mut px = [0u32; W * H];
-    let d = decode_into(ihdr, &[], &mut SliceSource::new(&idat), 1, W, H, &mut px, None)
+    let d = decode_into(ihdr, &[], &mut SliceSource::new(&idat), 1, W, H, &mut px, None, &budget(|| false))
         .map_err(|_| "decode of the five-filter fixture failed")?;
     if d.rows != H as u32 {
         return Err("the five-filter fixture decoded the wrong number of rows");
@@ -1977,7 +2087,7 @@ fn selftest_result() -> Result<(u32, u32, String), &'static str> {
     // The witness carries `reason()`'s OWN string — the exact token `[facet] refuse path=… reason=`
     // would print — rather than a category invented here, so this leg covers the wire format too and
     // a reader can match the fixture's text against a real refusal's.
-    let reason = match decode_into(ihdr, &[], &mut SliceSource::new(&bad), 1, W, H, &mut px2, None) {
+    let reason = match decode_into(ihdr, &[], &mut SliceSource::new(&bad), 1, W, H, &mut px2, None, &budget(|| false)) {
         Err(e) => e.reason(),
         Ok(_) => return Err("a corrupted IDAT decoded successfully — the trailer is not checked"),
     };
@@ -2023,11 +2133,9 @@ fn selftest_result() -> Result<(u32, u32, String), &'static str> {
             }
         }
         let z = zlib_stored(&inter);
-        let ih = Ihdr { width: W as u32, height: H as u32, depth: 8, colour: 2, interlaced: true };
-        let mut pa = [0u32; W * H];
-        decode_into(ih, &[], &mut SliceSource::new(&z), 1, W, H, &mut pa, None)
+        let r = pixel_core::png::interlaced((W as u32, H as u32, 8, 2), &[], z.len() as u64, || SliceSource::new(&z), (W as u32, H as u32), &budget(|| false))
             .map_err(|_| "decode of the Adam7 fixture failed")?;
-        let s7 = pa.iter().fold(0u32, |a, p| a.wrapping_mul(31).wrapping_add(*p));
+        let s7 = r.px.iter().fold(0u32, |a, p| a.wrapping_mul(31).wrapping_add(*p));
         if s7 != want {
             return Err("the Adam7 fixture decoded the wrong PIXELS");
         }
@@ -2068,48 +2176,56 @@ fn zlib_stored(raw: &[u8]) -> Vec<u8> {
 // surface. This is `open_inner`'s decode half verbatim (stat, chunk index, `fit`, `decode_into` over
 // the `IdatSource`) with the window half dropped, so the wallpaper path shares every filter and every
 // refusal with the viewer instead of growing a second PNG reader. `cap` bounds the FILE (the brief's
-// 4 MB); `bw x bh` bounds the decode. Returns `(pixels 0x00RRGGBB, out_w, out_h, src_w, src_h)`.
+// 4 MB); `bw x bh` bounds the decode, and `stop` ends it (nobody wants it now). Returns `(pixels 0x00RRGGBB, out_w, out_h, src_w, src_h)`.
 pub fn decode_file(path: &str, cap: u64, bw: usize, bh: usize) -> Result<(Vec<u32>, usize, usize, u32, u32), FacetError> {
-    decode_file_as(&crate::fs::pathauth::Actor::at_glass().map_err(FacetError::Vfs)?, path, cap, bw, bh) // QUARRYPRINCIPAL C4 (SR10298): as the person
+    decode_file_as(&crate::fs::pathauth::Actor::at_glass().map_err(FacetError::Vfs)?, path, cap, bw, bh, || false) // QUARRYPRINCIPAL C4 (SR10298): as the person
 }
 
 /// [`decode_file`] as `mt`'s principal.
-pub fn decode_file_as(mt: &crate::fs::pathauth::Actor, path: &str, cap: u64, bw: usize, bh: usize) -> Result<(Vec<u32>, usize, usize, u32, u32), FacetError> {
+pub fn decode_file_as(mt: &crate::fs::pathauth::Actor, path: &str, cap: u64, bw: usize, bh: usize, stop: fn() -> bool) -> Result<(Vec<u32>, usize, usize, u32, u32), FacetError> {
     let st = mt.stat(path).map_err(|e| FacetError::Vfs(vfs_why(e)))?;
     if matches!(st.kind, crate::fs::vfs::NodeKind::Dir) {
         return Err(FacetError::Vfs(String::from("eisdir")));
     }
-    if st.size == 0 || (st.size > cap.min(MAX_FILE) && !raw::takes(mt, path, st.size)) {
-        return Err(FacetError::Size(st.size));
+    let cap = cap.min(MAX_FILE);
+    if st.size == 0 || (st.size > cap && !raw::takes(mt, path, st.size)) {
+        return Err(FacetError::Size(st.size, cap));
     }
     // RAWCORE (B444): a camera raw's FAST path — its embedded JPEG (Quick Look, the wallpaper), never the strip.
     if raw::takes(mt, path, st.size) {
-        let (ihdr, _k, out_w, out_h, px) = raw::preview(mt, path, st.size, bw, bh)?;
+        let (ihdr, _k, out_w, out_h, px) = raw::preview(mt, path, st.size, bw, bh, stop)?;
         return Ok((px, out_w, out_h, ihdr.width, ihdr.height));
     }
     // FACETANIM (B358): a non-PNG picture (JPEG, GIF, WebP, ...) is its FIRST FRAME only —
     // `decode_first_frame` never composites (or keeps) frames 1..N of an animation.
-    if is_foreign(mt, path)? {
-        let (ihdr, _k, out_w, out_h, px) = decode_foreign(mt, path, st.size, bw, bh)?;
-        return Ok((px, out_w, out_h, ihdr.width, ihdr.height));
+    let (ihdr, _k, out_w, out_h, px) = if is_foreign(mt, path)? { decode_foreign(mt, path, st.size, bw, bh, stop)? } else { png_file(mt, path, st.size, bw, bh, &budget(stop))? };
+    Ok((px, out_w, out_h, ihdr.width, ihdr.height))
+}
+
+/// A PNG made as small as it is shown while it is read, its profile applied.
+fn png_file(mt: &crate::fs::pathauth::Actor, path: &str, size: u64, bw: usize, bh: usize, b: &pixel_core::Budget) -> Result<(Ihdr, usize, usize, usize, Vec<u32>), FacetError> {
+    let (ihdr, spans, palette, iccp, k, w, h, mut px) = png_start(mt, path, size, bw, bh, b)?;
+    serial_println!(
+        "[facet] open path={} ihdr={}x{} depth={} colour={} interlaced={} bytes={} idat-chunks={} -> DECODING",
+        path, ihdr.width, ihdr.height, ihdr.depth, ihdr.colour, ihdr.interlaced as u8, size, spans.len()
+    );
+    let ic = png_icc_xf(mt, path, iccp); // KERNEL-PNG16-ICC (LEDGER SR380): the transform BEFORE the decode, so a 16-bit row converts before its cut
+    if ihdr.interlaced {
+        // PIXELSIZE (SR10623): its pixels come in seven passes; `pixel_core` averages them at any scale.
+        let len = spans.iter().map(|s| s.len as u64).sum();
+        let r = pixel_core::png::interlaced((ihdr.width, ihdr.height, ihdr.depth, ihdr.colour), &palette, len, || IdatSource::new(mt, path, &spans), (bw as u32, bh as u32), b).map_err(FacetError::Pixel)?;
+        let mut s = shown_as_is(r);
+        png_icc(path, &ic, false, &mut s.4);
+        return Ok((ihdr, s.1, s.2, s.3, s.4));
     }
-    let (ihdr, spans, palette, iccp) = index_chunks(mt, path, st.size)?;
-    let (k, out_w, out_h) = fit(ihdr.width, ihdr.height, bw, bh).ok_or(FacetError::NoWindow("fit"))?;
-    let mut px: Vec<u32> = Vec::new();
-    if px.try_reserve_exact(out_w * out_h).is_err() {
-        return Err(FacetError::OutOfMemory(out_w * out_h * 4));
-    }
-    px.resize(out_w * out_h, 0);
     let mut src = IdatSource::new(mt, path, &spans);
-    let ic = png_icc_xf(mt, path, iccp); // KERNEL-PNG16-ICC (LEDGER SR380)
-    let x16 = ic.xf.as_ref().filter(|_| ihdr.depth == 16 && !ihdr.interlaced);
-    let r = decode_into(ihdr, &palette, &mut src, k, out_w, out_h, &mut px, x16);
-    match (r, src.io_error.take()) {
+    let x16 = ic.xf.as_ref().filter(|_| ihdr.depth == 16 && icc_rows(&ihdr, b));
+    match (decode_into(ihdr, &palette, &mut src, k, w, h, &mut px, x16, b), src.io_error.take()) {
         (Err(FacetError::Inflate(InflateError::TruncatedInput)), Some(io)) => Err(FacetError::Vfs(io)),
         (Err(e), _) => Err(e),
-        (Ok(d), _) => {
-            png_icc(path, &ic, x16.is_some(), &mut px); // KERNEL-PNG-ICC (B974)
-            Ok((px, out_w, out_h, d.ihdr.width, d.ihdr.height))
+        (Ok(_), _) => {
+            png_icc(path, &ic, x16.is_some(), &mut px); // KERNEL-PNG-ICC (B974): the held base rows, converted once (SR380: unless the 16-bit rows were)
+            Ok((ihdr, k, w, h, px))
         }
     }
 }
@@ -2209,11 +2325,11 @@ pub fn imgview_selftest() {
     apply(Cmd::ZoomIn);
     let (_, list) = siblings(&pa);
     let n = list.len();
-    apply(Cmd::Next);
+    go(Ask { path: None, step: 1, delete: false, era: ERA.load(Ordering::SeqCst) });
     let browsed = n >= 2 && shown() != pa && is_open();
     open_path(&pb);
     let pal_ok = shown() == pb && view(&|v| v.src_w == 16 && v.ihdr.colour == 3 && v.px[0] == crate::video::theme::fixture::OPAQUE_GREEN);
-    apply(Cmd::Prev);
+    go(Ask { path: None, step: -1, delete: false, era: ERA.load(Ordering::SeqCst) });
     let back = shown() != pb && is_open();
     // A refused file shows a message window, not nothing.
     let junk = alloc::format!("{}/IVTESTC.PNG", home);
@@ -2221,12 +2337,36 @@ pub fn imgview_selftest() {
         open_path(&junk);
         is_open() && shown() == junk && VIEW.lock().is_none()
     };
+    // PIXELSIZE (SR10626): A is up, its close is under way on another task, B is opened, and only then does that close end.
+    open_path(&pa);
+    let late = close_begin();
+    open_path(&pb);
+    let (id, base) = (WIN.load(Ordering::Acquire), SURF.lock().as_ptr() as usize);
+    let held = LEAVING.lock().iter().any(|v| late.is_some_and(|l| l.1 == v.as_ptr() as usize));
+    if let Some(l) = late {
+        close_end(l);
+    }
+    let kept = late.is_some() && WIN.load(Ordering::Acquire) == id && wm::info(id).is_some() && shown() == pb
+        && { let s = SURF.lock(); s.as_ptr() as usize == base && !s.is_empty() } && view(&|v| v.src_w == 16);
+    let freed = LEAVING.lock().is_empty();
+    serial_println!("[facet] late close: old surface held={} next picture kept={} old surface freed={}", held as u8, kept as u8, freed as u8);
+    close();
+    let late_ok = held && kept && freed && !is_open() && SURF.lock().is_empty();
+    // PIXELSIZE (SR10623): by the person's road: asked for, made on the viewer's task, put up by it.
+    request_open(&pa);
+    let t0 = crate::arch::ms();
+    let up = || shown() == pa && VIEW.lock().as_ref().is_some_and(|v| v.src_w == 64);
+    while !up() && crate::arch::ms().saturating_sub(t0) < 5_000 {
+        service();
+        anim::nap(5);
+    }
+    serial_println!("[facet] road shown={} busy={} ms={}", up() as u8, OPENS.busy() as u8, crate::arch::ms().saturating_sub(t0));
     close();
     let closed = !is_open();
     let _ = fx.close(&mt);
-    let ok = opened && zoomed && fitted && browsed && pal_ok && back && junk_ok && closed;
+    let ok = opened && zoomed && fitted && browsed && pal_ok && back && junk_ok && closed && late_ok;
     if !ok {
-        serial_println!("[imgview] opened={} zoomed={} fitted={} browsed={} pal={} back={} junk={} closed={}", opened, zoomed, fitted, browsed, pal_ok, back, junk_ok, closed);
+        serial_println!("[imgview] opened={} zoomed={} fitted={} browsed={} pal={} back={} junk={} closed={} late={}", opened, zoomed, fitted, browsed, pal_ok, back, junk_ok, closed, late_ok);
     }
     serial_println!(
         ":: IMGVIEW: path={} WxH=64x64 zoom={} fit={} browse_n={} colour=rgba pal={} refusal-window={} -> {} ::",
@@ -2250,16 +2390,15 @@ pub fn win() -> wm::WinId {
 pub mod raw;
 
 /// KERNEL-FACET-ICC (LEDGER SR367): convert a decoded still tagged with an embedded ICC profile (`pixel_core::Image::icc`)
-/// to sRGB through icc_core's ONE entry, `apply_icc_to_srgb` (the host Facet's conversion, the same crate), before the box
-/// reduction; one `[image] icc <converted|srgb|refused:<why>>` line per open (`srgb`: untagged, or an sRGB profile; a
+/// to sRGB through icc_core's ONE entry, `apply_icc_to_srgb` (the host Facet's conversion, the same crate), after the box
+/// reduction (PIXELSIZE SR10623: as the streamed PNG and the frames, so its cost is the glass's and not the file's); one `[image] icc <converted|srgb|refused:<why>>` line per open (`srgb`: untagged, or an sRGB profile; a
 /// refusal keeps the decoded pixels, sRGB assumed). Its verdict rule is [`icc_xform`], shared with the streamed PNG
 /// (`png_icc`) and the animated frames (KERNEL-PNG-ICC / KERNEL-ANIM-ICC, B974); RAW previews come through here.
-fn icc_open(path: &str, img: &mut pixel_core::Image) {
-    let n = img.icc.as_ref().map_or(0, |p| p.len());
-    let icc = img.icc.take();
+fn icc_open(path: &str, icc: Option<Vec<u8>>, px: &mut [u32]) {
+    let n = icc.as_ref().map_or(0, |p| p.len());
     let (xf, verdict) = icc_xform(icc.as_deref()); // KERNEL-PNG-ICC (B974): the one verdict rule, `apply_icc_to_srgb`'s two steps
     if let Some(xf) = &xf {
-        xf.apply_rgba(&mut img.rgba);
+        icc_xrgb(xf, px);
     }
     serial_println!("[image] icc {} bytes={} path={}", verdict, n, path);
 }
@@ -2370,18 +2509,39 @@ fn narrow16(v: u16) -> u8 {
 // after the drain with no wm lock held, runs [`close_hook`], which frees what [`close`] frees through [`closed_free`].
 
 /// What a close frees, on either door. FACETANIM (B358): the animation ends with its window.
-fn closed_free() {
-    *VIEW.lock() = None;
-    *SURF.lock() = Vec::new();
+///
+/// PIXELSIZE (SR10626): `surf` is the surface of the window that is gone. When the next picture has its own by now, only that
+/// surface goes: the view, the name and the animation are the next one's.
+fn closed_free(surf: usize) {
+    let (mut view, mut s, mut l) = (VIEW.lock(), SURF.lock(), LEAVING.lock());
+    if s.as_ptr() as usize != surf {
+        l.retain(|v| v.as_ptr() as usize != surf);
+        return;
+    }
+    *view = None;
+    *s = Vec::new();
     SHOWN.lock().clear();
+    let _ = LISTED.lock().take();
     anim::stop();
 }
 
-/// wm's close hook: free only the buffer the closed row seated, and only while no reopen has published a new `WIN`.
-fn close_hook(_id: wm::WinId, surf: usize) {
-    let seated = WIN.load(Ordering::Acquire) == wm::WIN_NONE && SURF.lock().as_ptr() as usize == surf;
-    if seated {
-        DRAG_ON.store(false, Ordering::Relaxed);
-        closed_free();
+/// Surfaces of windows still being closed when the next picture was put up: each is freed by who closes its window.
+static LEAVING: crate::sync::Mutex<Vec<Vec<u32>>> = crate::sync::Mutex::new(Vec::new());
+
+/// `surf` is the next window's. One that is there still has a row that names it.
+fn seat(surf: Vec<u32>) {
+    let (mut view, mut s, mut l) = (VIEW.lock(), SURF.lock(), LEAVING.lock());
+    *view = None;
+    let old = core::mem::replace(&mut *s, surf);
+    if !old.is_empty() {
+        l.push(old);
     }
+}
+
+/// wm's close hook: free only the buffer the closed row seated.
+fn close_hook(_id: wm::WinId, surf: usize) {
+    if surf != 0 && SURF.lock().as_ptr() as usize == surf {
+        DRAG_ON.store(false, Ordering::Relaxed);
+    }
+    closed_free(surf);
 }

@@ -80,9 +80,11 @@ impl<'a> CmapSubtable<'a> {
     }
 
     /// Every (code point, glyph) pair this subtable maps, in code point order (format 4/6/12/0 only).
-    /// Used by the KATs to compare whole-table contents with the fontTools oracle.
+    /// Used by the KATs to compare whole-table contents with the fontTools oracle. A code point is given ONCE: ranges that
+    /// overlap, or go back, are taken from where the last one ended (LEDGER SR2069).
     pub fn for_each(&self, mut f: impl FnMut(u32, u16)) {
         let d = self.data;
+        let mut next = 0u32; // the first code point not given yet
         match self.format {
             0 => {
                 for cp in 0..256u32 {
@@ -95,10 +97,9 @@ impl<'a> CmapSubtable<'a> {
                 let seg2 = match u16_at(d, 6) { Some(v) => v as usize, None => return };
                 for s in 0..seg2 / 2 {
                     let (Some(end), Some(start)) = (u16_at(d, 14 + 2 * s), u16_at(d, 16 + seg2 + 2 * s)) else { return };
-                    if start > end {
-                        continue;
-                    }
-                    for cp in start as u32..=end as u32 {
+                    let from = next.max(start as u32);
+                    next = next.max(end as u32 + 1);
+                    for cp in from..=end as u32 {
                         if cp == 0xFFFF {
                             break;
                         }
@@ -124,7 +125,9 @@ impl<'a> CmapSubtable<'a> {
                     if e < s || e - s > 0x10_FFFF {
                         continue;
                     }
-                    for cp in s..=e {
+                    let (from, e) = (next.max(s), e.min(0x10_FFFF));
+                    next = next.max(e + 1);
+                    for cp in from..=e {
                         if let Some(g) = self.glyph(cp) {
                             f(cp, g)
                         }
@@ -190,7 +193,7 @@ impl<'a> Cmap<'a> {
     pub fn parse(data: &'a [u8]) -> Option<Self> {
         let count = u16_at(data, 2)?;
         slice(data, 4, count as usize * 8)?;
-        Some(Cmap { data, count })
+        Some(Cmap { data, count: count.min(crate::budget::TABLES) })
     }
     pub fn len(&self) -> usize {
         self.count as usize

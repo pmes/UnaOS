@@ -138,10 +138,15 @@ fn filter_line(d: &mut [u8], q0: usize, step: usize, bs: u8, alpha: i32, beta: i
     }
 }
 
-/// Deblock a decoded frame of `mb_w` x `mb_h` macroblocks.
+/// Deblock a decoded frame of `mb_w` x `mb_h` macroblocks (h264enc_core's own pictures).
 pub fn deblock_picture(planes: &mut [Plane; 3], mo: &Motion, info: &[MbInfo], slices: &[SliceDeblock], mb_w: usize, mb_h: usize, chroma_qp_offset: [i32; 2]) {
+    (0..mb_h).for_each(|y| deblock_row(planes, mo, info, slices, mb_w, y, chroma_qp_offset));
+}
+
+/// Deblock row `mby` of a decoded frame of `mb_w` macroblocks a row: every row in its order is the picture.
+pub fn deblock_row(planes: &mut [Plane; 3], mo: &Motion, info: &[MbInfo], slices: &[SliceDeblock], mb_w: usize, mby: usize, chroma_qp_offset: [i32; 2]) {
     let w4 = mb_w * 4;
-    for addr in 0..mb_w * mb_h {
+    for addr in mby * mb_w..(mby + 1) * mb_w {
         let cur = &info[addr];
         if cur.slice == u32::MAX {
             continue;
@@ -150,7 +155,7 @@ pub fn deblock_picture(planes: &mut [Plane; 3], mo: &Motion, info: &[MbInfo], sl
         if sp.disable == 1 {
             continue;
         }
-        let (mbx, mby) = (addr % mb_w, addr / mb_w);
+        let mbx = addr % mb_w;
         let usable = |n: usize| info[n].slice != u32::MAX && (sp.disable != 2 || info[n].slice == cur.slice);
         let left = mbx > 0 && usable(addr - 1);
         let top = mby > 0 && usable(addr - mb_w);

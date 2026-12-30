@@ -14,10 +14,12 @@
 //! This is the reference decoder's generic per-plane path (vp9_filter_block_plane_non420), which it
 //! uses for 4:4:0 / 4:2:2 and which builds the same edges as its 4:2:0 / 4:4:4 mask paths.
 
+use crate::budget::Meter;
 use crate::consts::*;
 use crate::frame::FrameBuf;
 use crate::header::{LoopFilterParams, Segmentation};
 use crate::tables::UV_TXSIZE_LOOKUP;
+use crate::{limits, Result};
 
 /// What the loop filter needs from one 8x8 mode-info unit.
 #[derive(Clone, Copy, Debug, Default)]
@@ -86,12 +88,13 @@ fn thresholds(sharpness: u8) -> [Thresh; 64] {
 }
 
 /// Filter the whole frame. `cells` is the mi_rows x mi_cols grid.
-pub fn filter_frame(fb: &mut FrameBuf, cells: &[LfCell], sharpness: u8) {
+pub fn filter_frame(m: &Meter, fb: &mut FrameBuf, cells: &[LfCell], sharpness: u8) -> Result<()> {
     let th = thresholds(sharpness);
     let bd = fb.bit_depth;
     let (mi_rows, mi_cols) = (fb.mi_rows, fb.mi_cols);
     for mi_row in (0..mi_rows).step_by(8) {
         for mi_col in (0..mi_cols).step_by(8) {
+            m.charge((mi_rows - mi_row).min(8) * (mi_cols - mi_col).min(8), limits::FILTER)?;
             for plane in 0..3 {
                 let (ssx, ssy) = if plane == 0 { (0, 0) } else { (fb.ss_x as usize, fb.ss_y as usize) };
                 let p = &mut fb.planes[plane];
@@ -99,6 +102,7 @@ pub fn filter_frame(fb: &mut FrameBuf, cells: &[LfCell], sharpness: u8) {
             }
         }
     }
+    Ok(())
 }
 
 fn filter_block_plane(buf: &mut [u16], stride: usize, cells: &[LfCell], mi_rows: usize, mi_cols: usize, mi_row: usize, mi_col: usize, ssx: usize, ssy: usize, th: &[Thresh; 64], bd: u8) {

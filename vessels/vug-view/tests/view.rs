@@ -78,7 +78,7 @@ fn cube_front_view_pixels_and_png() {
     assert_eq!(f.pixel(W - 1, 0), rgba(BACKGROUND));
     // The PNG round trip (pixel_core's encoder and decoder).
     let png = pixel_core::png::encode::encode_rgba(f.width, f.height, &f.rgba).expect("encode");
-    let back = pixel_core::png::decode(&png).expect("decode");
+    let back = pixel_core::png::decode(&png, &pixel_core::Budget::for_host()).expect("decode");
     assert_eq!((back.width, back.height), (W, H));
     assert_eq!(back.rgba, f.rgba);
     let out = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("vug-cube-front.png");

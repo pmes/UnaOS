@@ -12,7 +12,7 @@
 
 mod common;
 
-use pixel_core::{Error, blend_nonpremult, decode};
+use pixel_core::{Error, blend_nonpremult, decode_within};
 
 #[test]
 fn blend_matches_chromium_readout() {
@@ -146,7 +146,7 @@ fn webp_offsets_blend_dispose() {
             f(2, 0, 4, 2, false, false, HALF_BLUE),   // no-blend: copied as is
         ],
     );
-    let img = decode(&file).unwrap();
+    let img = decode_within(&file, &pixel_core::Budget::for_host()).unwrap();
     assert_eq!((img.width, img.height, img.loop_count), (6, 4, Some(0)));
     let fr = img.frames.as_ref().unwrap();
     assert_eq!(fr.len(), 4);
@@ -177,7 +177,7 @@ fn webp_key_frames_and_disposed_rect_copy() {
     // A translucent first frame is a key frame: copied, not blended over transparent (blending
     // would round 255 down to 254 at alpha 3).
     let faint = [0, 255, 255, 3];
-    let img = decode(&anim(2, 2, 1, &[f(0, 0, 2, 2, true, false, faint), f(0, 0, 2, 2, true, false, faint)])).unwrap();
+    let img = decode_within(&anim(2, 2, 1, &[f(0, 0, 2, 2, true, false, faint), f(0, 0, 2, 2, true, false, faint)]), &pixel_core::Budget::for_host()).unwrap();
     let fr = img.frames.as_ref().unwrap();
     assert_eq!(img.loop_count, None, "loop count 1 = play once");
     assert_eq!(px(&fr[0].rgba, 2, 0, 0), faint);
@@ -185,7 +185,7 @@ fn webp_key_frames_and_disposed_rect_copy() {
     assert_eq!(px(&fr[1].rgba, 2, 1, 1), blend_nonpremult(faint, faint));
     // Inside the rectangle the previous frame disposed, the new frame is COPIED (libwebp/Blink
     // `FindBlendRangeAtRow`); outside it, blended over what is there.
-    let img = decode(&anim(
+    let img = decode_within(&anim(
         4,
         2,
         3,
@@ -194,14 +194,14 @@ fn webp_key_frames_and_disposed_rect_copy() {
             f(0, 0, 2, 2, true, true, GREEN),
             f(0, 0, 4, 2, true, false, faint),
         ],
-    ))
+    ), &pixel_core::Budget::for_host())
     .unwrap();
     let fr = img.frames.as_ref().unwrap();
     assert_eq!(img.loop_count, Some(2), "loop count 3 = two extra plays");
     assert_eq!(px(&fr[2].rgba, 4, 0, 0), faint, "inside the disposed rect: copied");
     assert_eq!(px(&fr[2].rgba, 4, 3, 1), blend_nonpremult(faint, RED), "outside: blended over red");
     // A previous frame that was full-canvas AND disposed makes the next one a key frame.
-    let img = decode(&anim(2, 2, 0, &[f(0, 0, 2, 2, true, true, RED), f(0, 0, 2, 2, true, false, faint)])).unwrap();
+    let img = decode_within(&anim(2, 2, 0, &[f(0, 0, 2, 2, true, true, RED), f(0, 0, 2, 2, true, false, faint)]), &pixel_core::Budget::for_host()).unwrap();
     assert_eq!(px(&img.frames.as_ref().unwrap()[1].rgba, 2, 1, 0), faint);
 }
 
@@ -210,20 +210,20 @@ fn webp_structural_refusals() {
     let f = |x, y, w, h, c| F { x, y, w, h, ms: 0, blend: true, dispose: false, c };
     // A frame leaving the canvas refuses the file (libwebp IsValidExtendedFormat).
     let bad = anim(4, 4, 0, &[f(0, 0, 4, 4, RED), f(2, 2, 4, 4, RED)]);
-    assert_eq!(decode(&bad).unwrap_err(), Error::Malformed("webp ANMF frame outside the canvas"));
+    assert_eq!(decode_within(&bad, &pixel_core::Budget::for_host()).unwrap_err(), Error::Malformed("webp ANMF frame outside the canvas"));
     // A single-frame animation is a still (frames = None), as GIF's is.
-    let one = decode(&anim(4, 4, 0, &[f(0, 0, 4, 4, GREEN)])).unwrap();
+    let one = decode_within(&anim(4, 4, 0, &[f(0, 0, 4, 4, GREEN)]), &pixel_core::Budget::for_host()).unwrap();
     assert!(one.frames.is_none());
     assert!(one.rgba.chunks(4).all(|p| p == GREEN));
     // A file cut inside the last frame keeps the complete frames before it.
     let full = anim(4, 4, 0, &[f(0, 0, 4, 4, RED), f(0, 0, 2, 2, GREEN), f(0, 0, 4, 4, GREEN)]);
     let cut = &full[..full.len() - 3];
-    let img = decode(cut).unwrap();
+    let img = decode_within(cut, &pixel_core::Budget::for_host()).unwrap();
     assert_eq!(img.frames.as_ref().unwrap().len(), 2);
     // ANMF in a file without the VP8X animation flag.
     let mut noflag = full.clone();
     noflag[20] = 0x10;
-    assert!(matches!(decode(&noflag), Err(Error::Malformed(_))));
+    assert!(matches!(decode_within(&noflag, &pixel_core::Budget::for_host()), Err(Error::Malformed(_))));
 }
 
 #[test]
@@ -237,11 +237,11 @@ fn chromium_pinned_animations() {
             continue;
         };
         if f[1] == "REFUSED" {
-            assert!(decode(&bytes).is_err(), "{}: Chromium refuses it; so must pixel_core", f[0]);
+            assert!(decode_within(&bytes, &pixel_core::Budget::for_host()).is_err(), "{}: Chromium refuses it; so must pixel_core", f[0]);
             checked += 1;
             continue;
         }
-        let img = decode(&bytes).unwrap_or_else(|e| panic!("{}: {e}", f[0]));
+        let img = decode_within(&bytes, &pixel_core::Budget::for_host()).unwrap_or_else(|e| panic!("{}: {e}", f[0]));
         let frames = img.frames.clone().unwrap_or_else(|| vec![pixel_core::Frame { delay_ms: 0, rgba: img.rgba.clone() }]);
         let mut c = pixel_core::crc::Crc32::new();
         frames.iter().for_each(|fr| c.update(&fr.rgba));
@@ -366,7 +366,7 @@ fn apng_dispose_blend_offsets() {
             p(3, 3, 1, 1, 0, 1, HALF_BLUE), // OVER red
         ],
     );
-    let img = decode(&file).unwrap();
+    let img = decode_within(&file, &pixel_core::Budget::for_host()).unwrap();
     assert_eq!((img.width, img.height, img.loop_count), (4, 4, Some(0)));
     let fr = img.frames.as_ref().unwrap();
     assert_eq!(fr.len(), 4);
@@ -385,7 +385,7 @@ fn apng_dispose_blend_offsets() {
     assert_eq!(px(&fr[3].rgba, 4, 2, 2), RED);
     // OVER onto a transparent pixel takes the source as is; SOURCE copies translucency.
     let file = apng(2, 1, 1, false, GREEN, &[p(0, 0, 2, 1, 1, 0, RED), p(0, 0, 1, 1, 0, 1, HALF_BLUE)]);
-    let img = decode(&file).unwrap();
+    let img = decode_within(&file, &pixel_core::Budget::for_host()).unwrap();
     assert_eq!(img.loop_count, None, "num_plays 1 = play once");
     let fr = img.frames.as_ref().unwrap();
     assert_eq!(px(&fr[0].rgba, 2, 0, 0), RED, "the IDAT (green) is not part of the animation");
@@ -400,12 +400,12 @@ fn apng_delays_plays_and_refusals() {
     (fs[0].num, fs[0].den) = (32767, 65534);
     (fs[1].num, fs[1].den) = (50, 0);
     (fs[2].num, fs[2].den) = (1, 90);
-    let img = decode(&apng(2, 2, 3, true, CLEAR, &fs)).unwrap();
+    let img = decode_within(&apng(2, 2, 3, true, CLEAR, &fs), &pixel_core::Budget::for_host()).unwrap();
     let d: Vec<u32> = img.frames.as_ref().unwrap().iter().map(|f| f.delay_ms).collect();
     assert_eq!(d, [500, 500, 11]);
     assert_eq!(img.loop_count, Some(2), "num_plays 3 = two extra plays");
     // A frame outside the canvas ends the animation at the frames before it.
-    let img = decode(&apng(2, 2, 0, true, CLEAR, &[p(0, 0, 2, 2, 0, 0, RED), p(0, 0, 2, 2, 0, 0, GREEN), p(1, 1, 2, 2, 0, 0, RED)]))
+    let img = decode_within(&apng(2, 2, 0, true, CLEAR, &[p(0, 0, 2, 2, 0, 0, RED), p(0, 0, 2, 2, 0, 0, GREEN), p(1, 1, 2, 2, 0, 0, RED)]), &pixel_core::Budget::for_host())
         .unwrap();
     assert_eq!(img.frames.as_ref().unwrap().len(), 2);
     // A sequence-number break (a duplicated fdAT) does the same.
@@ -414,7 +414,7 @@ fn apng_delays_plays_and_refusals() {
     file[s + 7] = 9; // last fcTL's sequence number
     let fix = pixel_core::crc::crc32(&file[s..s + 30]);
     file[s + 30..s + 34].copy_from_slice(&fix.to_be_bytes());
-    let img = decode(&file).unwrap();
+    let img = decode_within(&file, &pixel_core::Budget::for_host()).unwrap();
     assert_eq!(img.frames.as_ref().unwrap().len(), 2);
     // No acTL: a plain PNG, the fcTL/fdAT ignored.
     let mut file = apng(2, 2, 0, false, GREEN, &[p(0, 0, 2, 2, 0, 0, RED), p(0, 0, 2, 2, 0, 0, RED)]);
@@ -422,7 +422,7 @@ fn apng_delays_plays_and_refusals() {
     file[a..a + 4].copy_from_slice(b"acTx"); // an unknown ancillary chunk now
     let fix = pixel_core::crc::crc32(&file[a..a + 12]);
     file[a + 12..a + 16].copy_from_slice(&fix.to_be_bytes());
-    let img = decode(&file).unwrap();
+    let img = decode_within(&file, &pixel_core::Budget::for_host()).unwrap();
     assert!(img.frames.is_none());
     assert!(img.rgba.chunks(4).all(|p| p == GREEN));
 }

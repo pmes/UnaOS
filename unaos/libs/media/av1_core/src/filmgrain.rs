@@ -6,6 +6,9 @@
 
 use crate::obu::FilmGrainParams;
 use crate::tables::GAUSSIAN_SEQUENCE;
+use crate::budget::Meter;
+use crate::limits;
+use crate::Result;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -29,6 +32,7 @@ impl Rng {
 /// The film grain synthesis process (§7.18.3) on output planes `y`, `u`, `v` of a `w` x `h` frame.
 #[allow(clippy::too_many_arguments)]
 pub fn apply(
+    m: &Meter,
     g: &FilmGrainParams,
     bit_depth: u32,
     mono: bool,
@@ -40,14 +44,15 @@ pub fn apply(
     y: &mut [u16],
     u: &mut [u16],
     v: &mut [u16],
-) {
+) -> Result<()> {
+    m.charge(1, limits::GRAIN_TEMPLATES)?;
     let num_planes = if mono { 1 } else { 3 };
     let grain_center = 128i32 << (bit_depth - 8);
     let grain_min = -grain_center;
     let grain_max = (256i32 << (bit_depth - 8)) - 1 - grain_center;
     let mut rng = Rng(g.grain_seed as u32);
     // ---- generate grain (§7.18.3.3)
-    let mut luma_grain = vec![[0i32; 82]; 73];
+    let mut luma_grain = vec![[0i32; 82]; 73]; // bounded: its size stands here
     let shift = 12 - bit_depth + g.grain_scale_shift as u32;
     for row in luma_grain.iter_mut() {
         for v in row.iter_mut() {
@@ -76,8 +81,8 @@ pub fn apply(
     }
     let chroma_w = if sub_x != 0 { 44 } else { 82 };
     let chroma_h = if sub_y != 0 { 38 } else { 73 };
-    let mut cb_grain = vec![vec![0i32; chroma_w]; chroma_h];
-    let mut cr_grain = vec![vec![0i32; chroma_w]; chroma_h];
+    let mut cb_grain = vec![vec![0i32; chroma_w]; chroma_h]; // bounded: 82x73
+    let mut cr_grain = vec![vec![0i32; chroma_w]; chroma_h]; // bounded: 82x73
     if !mono {
         rng.0 = g.grain_seed as u32 ^ 0xb524;
         for row in cb_grain.iter_mut() {
@@ -174,7 +179,10 @@ pub fn apply(
     let stripes = (h + 1) / 2 / 16 + 2;
     let sw = [w + 64, (w >> sub_x) + 64, (w >> sub_x) + 64];
     let sh = [34usize, 34 >> sub_y, 34 >> sub_y];
-    let mut noise_stripe: Vec<[Vec<i32>; 3]> = (0..stripes).map(|_| [vec![0; sw[0] * sh[0]], vec![0; sw[1] * sh[1]], vec![0; sw[2] * sh[2]]]).collect();
+    let mut noise_stripe: Vec<[Vec<i32>; 3]> = m.room(stripes)?;
+    for _ in 0..stripes {
+        noise_stripe.push([m.filled(sw[0] * sh[0], 0)?, m.filled(sw[1] * sh[1], 0)?, m.filled(sw[2] * sh[2], 0)?]); // bounded: in the room asked for above
+    }
     let mut luma_num = 0usize;
     let mut yy = 0usize;
     while yy < (h + 1) / 2 {
@@ -183,6 +191,7 @@ pub fn apply(
         rng.0 ^= ((luma_num * 173 + 105) & 255) as u32;
         let mut xx = 0usize;
         while xx < (w + 1) / 2 {
+            m.charge(32 * 32, limits::GRAIN_STRIPE)?;
             let rand = rng.get(8) as usize;
             let offset_x = rand >> 4;
             let offset_y = rand & 15;
@@ -233,8 +242,9 @@ pub fn apply(
         let pw = (w + psx) >> psx;
         let ph = (h + psy) >> psy;
         let stride = sw[plane];
-        let mut img = vec![0i32; pw * ph];
-        for y2 in 0..ph {
+        let mut img = m.filled(pw * ph, 0i32)?;
+        for y2 in m.steps(ph, pw as u64 * limits::GRAIN_IMAGE) {
+            let y2 = y2?;
             let ln = y2 >> (5 - psy);
             let i = y2 - (ln << (5 - psy));
             for x2 in 0..pw {
@@ -255,6 +265,7 @@ pub fn apply(
         }
         noise_image[plane] = img;
     }
+    noise_stripe.into_iter().flatten().for_each(|v| m.give_back(v));
     // blend
     let (min_value, max_luma, max_chroma) = if g.clip_to_restricted_range {
         let min_v = 16i32 << (bit_depth - 8);
@@ -270,7 +281,8 @@ pub fn apply(
     if !mono {
         let cw = (w + sub_x as usize) >> sub_x;
         let ch = (h + sub_y as usize) >> sub_y;
-        for y2 in 0..ch {
+        for y2 in m.steps(ch, cw as u64 * limits::GRAIN_CHROMA) {
+            let y2 = y2?;
             for x2 in 0..cw {
                 let luma_x = x2 << sub_x;
                 let luma_y = y2 << sub_y;
@@ -306,7 +318,8 @@ pub fn apply(
         }
     }
     if g.num_y_points > 0 {
-        for y2 in 0..h {
+        for y2 in m.steps(h, w as u64 * limits::GRAIN_LUMA) {
+            let y2 = y2?;
             for x2 in 0..w {
                 let orig = y[y2 * w + x2] as i32;
                 let noise = round2(scale_lut(0, orig) * noise_image[0][y2 * w + x2], scaling_shift);
@@ -314,6 +327,8 @@ pub fn apply(
             }
         }
     }
+    noise_image.into_iter().for_each(|v| m.give_back(v));
+    Ok(())
 }
 
 #[cfg(test)]

@@ -240,7 +240,7 @@ fn light_autohint_matches_freetype_per_glyph() {
                 } else if std::env::var("FONTHINT_FAILS").map(|v| p.contains(&v)).unwrap_or(false) {
                     eprintln!("FAIL {} gid {g} size {size} style {} npts {}/{}", p, h.style_name(&f, g), o.points.len(), r.points.len());
                 }
-                let bm = rasterize_path_px(&o.to_path_26_6(), 0.0, 0.0, RenderMode::Exact);
+                let bm = rasterize_path_px(&o.to_path_26_6(), *size, 0.0, 0.0, RenderMode::Exact);
                 let (mx, mean) = bitmap_diff(bm.as_ref(), r);
                 if mx == 0 {
                     be += 1;

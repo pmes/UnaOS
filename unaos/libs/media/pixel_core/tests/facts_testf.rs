@@ -20,7 +20,7 @@ fn testf_image_facts_match_the_decoder() {
         };
         seen += 1;
         let f = pixel_core::facts_of(&b).unwrap_or_else(|| panic!("{name}: no facts"));
-        let img = pixel_core::decode(&b).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let img = pixel_core::decode_within(&b, &pixel_core::Budget::for_host()).unwrap_or_else(|e| panic!("{name}: {e}"));
         let frames = img.frames.as_ref().map_or(1, |f| f.len());
         eprintln!("{name}: {}x{} animated={} (decoded {}x{} frames={})", f.width, f.height, f.animated, img.width, img.height, frames);
         assert_eq!((f.width, f.height), (img.width, img.height), "{name}");

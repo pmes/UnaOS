@@ -41,7 +41,7 @@ fn read(p: &str) -> Result<Vec<u8>, String> {
 
 fn decode(p: &str) -> Result<pixel_core::Image, String> {
     let bytes = read(p)?;
-    pixel_core::decode(&bytes).map_err(|e| format!("{p}: {e}"))
+    pixel_core::decode_within(&bytes, &pixel_core::Budget::for_host()).map_err(|e| format!("{p}: {e}"))
 }
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -71,7 +71,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 (Some(n), Some(f)) => f.get(n).ok_or("no such frame")?.rgba.clone(),
                 _ => img.rgba.clone(),
             };
-            let s = pixel_core::decode(&read(shot)?).map_err(|e| format!("{shot}: {e}"))?;
+            let s = pixel_core::decode_within(&read(shot)?, &pixel_core::Budget::for_host()).map_err(|e| format!("{shot}: {e}"))?;
             if s.width < img.width || s.height < img.height {
                 return Err(format!("screenshot {}x{} smaller than image {}x{}", s.width, s.height, img.width, img.height));
             }
@@ -163,7 +163,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let theirs = read(args.get(2).ok_or("missing .i420")?)?;
             let b = read(input)?;
             let vp8 = riff_chunk(&b, b"VP8 ").ok_or("no VP8 chunk")?;
-            let y = vp8_core::decode_key_frame(vp8).map_err(|e| e.to_string())?;
+            let y = vp8_core::decode_key_frame_within(vp8, &budget_core::Budget::for_host()).map_err(|e| e.to_string())?;
             let ours: Vec<u8> = [y.y.as_slice(), &y.u, &y.v].concat();
             if ours.len() != theirs.len() {
                 return Err(format!("size {} vs chromium {}", ours.len(), theirs.len()));
@@ -237,7 +237,7 @@ fn run(args: &[String]) -> Result<(), String> {
         Some(input) if !input.starts_with("--") => {
             let bytes = read(input)?;
             let fmt = pixel_core::sniff(&bytes);
-            let img = pixel_core::decode(&bytes).map_err(|e| format!("{input}: {e}"))?;
+            let img = pixel_core::decode_within(&bytes, &pixel_core::Budget::for_host()).map_err(|e| format!("{input}: {e}"))?;
             println!(
                 "{input}: {:?} {}x{} frames={} loop={:?} orientation={}",
                 fmt.unwrap(),

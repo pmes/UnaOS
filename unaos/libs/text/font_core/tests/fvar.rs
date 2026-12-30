@@ -317,3 +317,72 @@ fn inter_variable_instances_when_present() {
     let bold = f.instance(&user);
     assert!(bold.advance(h) > f.advance(h), "wght 700 widens H: {} vs {}", bold.advance(h), f.advance(h));
 }
+
+/// FONTSIZE F37 (LEDGER SR10614): an advance without `HVAR` unpacks only a glyph's two horizontal phantom points. For every glyph of
+/// every variable face in the tree, with its `HVAR` hidden, that is what the whole computation gives, to the bit; and `HVAR` itself
+/// says the same within a unit.
+#[test]
+fn phantom_advances_are_the_whole_computations() {
+    let mut faces = Vec::new();
+    let mut dirs = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../fonts"))];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "ttf" || x == "otf" || x == "ttc") {
+                faces.push(p);
+            }
+        }
+    }
+    faces.sort();
+    let mut seen = 0;
+    for p in faces {
+        let bytes = std::fs::read(&p).unwrap();
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        let with = Font::parse(&bytes).unwrap();
+        if !with.is_variable() || with.gvar.is_none() {
+            continue;
+        }
+        seen += 1;
+        let mut hidden = bytes.clone();
+        let n = u16::from_be_bytes([hidden[4], hidden[5]]) as usize;
+        for r in 0..n {
+            if &hidden[12 + 16 * r..16 + 16 * r] == b"HVAR" {
+                hidden[12 + 16 * r..16 + 16 * r].copy_from_slice(b"XVAR");
+            }
+        }
+        let without = Font::parse(&hidden).unwrap();
+        assert!(with.hvar.is_some() && without.hvar.is_none() && without.gvar.is_some(), "{name}");
+        let font_core::Outlines::Glyf(glyf) = &without.outlines else { panic!("{name}: no glyf") };
+        let axes = with.with_normalized(&[1.0; 8]).coords().len();
+        let (mut moved, mut off, mut far) = (0, 0, 0f32);
+        // Each axis at both ends and between, and all of them together.
+        let mut at: Vec<Vec<f32>> = [-1.0, -0.4, 0.3, 1.0].iter().map(|&v| vec![v; axes]).collect();
+        for a in 0..axes {
+            for v in [-1.0, -0.55, 0.45, 1.0] {
+                let mut c = vec![0.0; axes];
+                c[a] = v;
+                at.push(c);
+            }
+        }
+        for c in &at {
+            let (h, g) = (with.with_normalized(c), without.with_normalized(c));
+            for gid in 0..with.num_glyphs {
+                let n = glyf.var_point_count(gid).unwrap();
+                let whole = without.gvar.as_ref().unwrap().deltas(gid, n + 4, None, g.coords()).map_or(0.0, |d| d[n + 1].0 - d[n].0);
+                let new = g.advance_delta(gid);
+                assert_eq!(new, whole, "{name} glyph {gid} at {c:?}");
+                moved += (new != 0.0) as usize;
+                let d = (new - h.advance_delta(gid)).abs();
+                off += (d > 1.0) as usize;
+                far = far.max(d);
+            }
+        }
+        println!("{name}: {} glyphs at {} places, {moved} advances moved; from HVAR at most {far}, {off} by more than a unit", with.num_glyphs, at.len());
+        // A monospaced face hardly moves any.
+        assert!(moved > if name.contains("Mono") { 0 } else { 1000 }, "{name}");
+        assert_eq!(off, 0, "{name}");
+    }
+    assert_eq!(seen, 3);
+}

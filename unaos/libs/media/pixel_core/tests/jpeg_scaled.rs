@@ -109,7 +109,7 @@ fn jpegdctscale_full_decode_pinned_before_any_change() {
     let record = std::env::var_os("JPEG_PIN_RECORD").is_some();
     let mut n = 0;
     for (name, bytes) in cases().into_iter().chain(in_tree()) {
-        let img = pixel_core::decode(&bytes).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let img = pixel_core::decode_within(&bytes, &pixel_core::Budget::for_host()).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let d = digest(&img);
         if record {
             println!("    (\"{name}\", 0x{d:016x}),");
@@ -131,7 +131,7 @@ fn jpegdctscale_the_writer_is_a_real_jpeg() {
         if name.starts_with("cmyk") || name.starts_with("ycck") {
             continue; // CMYK conventions differ between decoders (no ICC either side).
         }
-        let img = pixel_core::decode(&bytes).unwrap();
+        let img = pixel_core::decode_within(&bytes, &pixel_core::Budget::for_host()).unwrap();
         let Some((w, h, want)) = common::reference(&bytes) else { panic!("{name}: the image crate refused it") };
         assert_eq!((img.width, img.height), (w, h), "{name}");
         let p = common::psnr_rgb(&img.rgba, &want);
@@ -149,7 +149,7 @@ fn jpegdctscale_full_decode_time() {
         let mut t: Vec<std::time::Duration> = (0..7)
             .map(|_| {
                 let s = std::time::Instant::now();
-                let img = pixel_core::decode(&b).unwrap();
+                let img = pixel_core::decode_within(&b, &pixel_core::Budget::for_host()).unwrap();
                 std::hint::black_box(&img);
                 s.elapsed()
             })
@@ -226,7 +226,7 @@ fn jpegdctscale_sizes_and_cropped_edges() {
     for (w, h) in [(1usize, 1usize), (7, 3), (9, 17), (17, 9), (101, 77), (203, 157), (64, 64), (65, 63)] {
         for content in [photo as Content, checker, gradient, noise] {
             let bytes = write(&Spec::new(w, h, GREY, content));
-            let full = pixel_core::decode(&bytes).unwrap();
+            let full = pixel_core::decode_within(&bytes, &pixel_core::Budget::for_host()).unwrap();
             for s in [2usize, 4, 8] {
                 let at = (w.div_ceil(s) as u32, h.div_ceil(s) as u32);
                 let got = decode_scaled(&bytes, at, ROOMY).unwrap();
@@ -274,7 +274,7 @@ fn jpegdctscale_carries_the_same_facts() {
     for o in 1..=8u8 {
         for smp in [S420, S444] {
             let bytes = with_meta(&write(&Spec { orientation: Some(o), ..Spec::new(160, 120, smp, photo) }));
-            let full = pixel_core::decode(&bytes).unwrap();
+            let full = pixel_core::decode_within(&bytes, &pixel_core::Budget::for_host()).unwrap();
             let sc = decode_scaled(&bytes, (20, 15), ROOMY).unwrap();
             assert_eq!(sc.denom, 8);
             assert_eq!(full.orientation, o);
@@ -283,7 +283,7 @@ fn jpegdctscale_carries_the_same_facts() {
         }
     }
     for (name, bytes) in in_tree() {
-        let full = pixel_core::decode(&bytes).unwrap();
+        let full = pixel_core::decode_within(&bytes, &pixel_core::Budget::for_host()).unwrap();
         let sc = decode_scaled(&bytes, (1, 1), ROOMY).unwrap();
         assert_eq!((sc.image.orientation, &sc.image.icc, &sc.image.text), (full.orientation, &full.icc, &full.text), "{name}");
     }
@@ -292,7 +292,7 @@ fn jpegdctscale_carries_the_same_facts() {
 #[test]
 fn jpegdctscale_at_one_is_the_full_decode() {
     for (name, bytes) in cases().into_iter().chain(in_tree()) {
-        let full = pixel_core::decode(&bytes).unwrap();
+        let full = pixel_core::decode_within(&bytes, &pixel_core::Budget::for_host()).unwrap();
         let at = (full.width, full.height);
         if scale_for(full.width, full.height, at) != 1 {
             continue; // a picture of under 8 pixels a side is covered by 1/8 already
@@ -310,7 +310,7 @@ fn jpegdctscale_hostile_same_refusals() {
     let good = write(&Spec::new(203, 157, S420, photo));
     let prog = write(&Spec { progressive: true, ..Spec::new(203, 157, S420, photo) });
     let same = |b: &[u8], what: &str| {
-        let full = pixel_core::decode_jpeg(b).map(|_| ());
+        let full = pixel_core::decode_jpeg_within(b, &pixel_core::Budget::for_host()).map(|_| ());
         let sc = decode_scaled(b, (25, 19), ROOMY).map(|_| ());
         assert_eq!(full, sc, "{what}");
     };
@@ -356,7 +356,7 @@ fn jpegdctscale_hostile_same_refusals() {
     b[sof + 5..sof + 9].copy_from_slice(&[0xEA, 0x60, 0xEA, 0x60]);
     cases.push(("60000 x 60000 lie", b));
     for (name, b) in &cases {
-        let full = pixel_core::decode_jpeg(b).map(|_| ());
+        let full = pixel_core::decode_jpeg_within(b, &pixel_core::Budget::for_host()).map(|_| ());
         let sc = decode_scaled(b, (1, 1), ScaleLimits { max_coef_bytes: 96 << 20, max_out_pixels: 1 << 25 }).map(|_| ());
         assert!(full.is_err() && sc.is_err(), "{name}: {full:?} / {sc:?}");
         if *name != "60000 x 60000 lie" {
@@ -444,7 +444,7 @@ fn jpegdctscale_against_the_fancy_full_decode_reported() {
     for (name, smp) in [("420", S420), ("422", S422), ("444", S444), ("grey", GREY)] {
         for (cn, content) in [("photo", photo as Content), ("gradient", gradient), ("checker", checker), ("noise", noise)] {
             let bytes = write(&Spec::new(203, 157, smp, content));
-            let full = pixel_core::decode(&bytes).unwrap();
+            let full = pixel_core::decode_within(&bytes, &pixel_core::Budget::for_host()).unwrap();
             for s in [2usize, 4, 8] {
                 let got = decode_scaled(&bytes, ((203usize.div_ceil(s)) as u32, (157usize.div_ceil(s)) as u32), ROOMY).unwrap();
                 let want = box_of(&full, s);

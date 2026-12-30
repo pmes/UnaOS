@@ -39,6 +39,9 @@ impl<'a> SymbolDecoder<'a> {
         if sz == 0 {
             return Err(Error::Truncated);
         }
+        if sz > i32::MAX as usize / 8 {
+            return Err(Error::Invalid("tile size"));
+        }
         let mut s = SymbolDecoder {
             data,
             bitpos: 0,
@@ -105,6 +108,12 @@ impl<'a> SymbolDecoder<'a> {
         symbol
     }
 
+    /// The tile's bytes are used up and more were read: SymbolMaxBits may not be under -14 when the tile ends (§8.2.4), and
+    /// it only falls. A tile is refused here, not decoded from padding to its last block.
+    pub fn past(&self) -> bool {
+        self.symbol_max_bits < -14
+    }
+
     /// read_bool(): a symbol from a fresh equiprobable cdf (never adapted).
     pub fn read_bool(&mut self) -> u32 {
         let mut cdf = [1u16 << 14, 1 << 15, 0];
@@ -139,7 +148,7 @@ impl<'a> SymbolDecoder<'a> {
     /// The conformance check of exit_symbol(): returns false when the padding is wrong (the
     /// trailing one bit must sit at trailingBitPosition and only zeros follow).
     pub fn exit_check(&self) -> bool {
-        if self.symbol_max_bits < -14 {
+        if self.past() {
             return false;
         }
         // get_position() is relative to the tile data start here.

@@ -1,0 +1,438 @@
+FONTSIZE (LEDGER SR10610-SR10619): every place in unaos/libs/text/font_core where a number read from a font sizes work or
+memory, and its bound. Read at 48f9cd707, cured on exec-fontsize. "steps" are paid from a budget (src/budget.rs); a budget
+that is spent ends the walk. T = the test in tests/sizes_font.rs, red on 48f9cd707 (hang past 2 s, abort at the ceiling, or
+panic) and green here; "by reading" = no test of its own.
+
+BUDGETS (round 5)             value                                    largest real need, share of the budget (a)
+One currency, the step; what each kind of work pays is in budget.rs, set from the times in softfloat/timing.txt. Each budget is at
+least four times the largest real need, and grows with what was asked for.
+ components, one glyph        1,024 records                            2.7% (28)
+ outline, one glyph           1,200,000 steps                          21.3% (NotoNaskhArabic-Bold glyph 1382)
+ drawing, one glyph           2,000,000 + 50,000 px + 96 px^2          13 px 18.8%, 26 px 19.3%, 32 px 19.7%, 64 px 18.3%, 200 px 17.6%,
+                              (px: the size asked for)                 1000 px 13.4%, 2000 px 13.5% (NotoSansCuneiform, NotoNastaliqUrdu);
+                                                                       the missing glyph after it has a quarter of both
+ box of a glyph               48 em^2 of the size asked, + 4,096 px;   23.3% (11.17 em^2, NotoNastaliqUrdu); 7.84 and 3.50 ems.
+                              32 ems left and right, 16 up and down;   2^26 is memory, not time: four times that box up to 1,180 px,
+                              at most 2^26 px                          the box itself up to 2,450 px
+ one advance or metric        400,000 steps                            0.3% (InterVariable without its HVAR: 1,262)
+ new glyphs of one line       4 glyphs + (3,200,000 + 20,000 px        6 glyphs 8.6%, 60 7.9%, 1,000 6.1%, 4,000 6.1%, every
+                              + 96 px^2) a character                   glyph another one; a strip painter's rows share one.
+                                                                       Dense CJK, synthetic (b): 94 new glyphs 13.4% to 18.2%, 6 to 100 px
+ all new work of one frame    a caller's FrameBudget: 2^27 steps for   a page of 50 lines of 60 costly glyphs: two frames
+                              a desktop's frame, 2^30 for a layout or
+                              a paint of a host's document; twice as
+                              much after a frame that put something
+                              off, 4 times over (2^31) and 2 (2^32),
+                              and the first size after one that did not
+ all new work over time       FrameBudget::standing: holds 2^28       una, midden, lumen (an engine's own allowance)
+                              steps, given back 2^17 a ms
+ shaping steps, one face      3,000,000 + 100,000 a character          1 character 8.6%, 6: 15.5%, 40: 13.2%, 200: 14.1%, 1,000: 10.7%,
+  of one call                                                          4,000: 11.5%, 10,000: 9.5% (NotoSansGrantha)
+ glyphs added, one call       2,048 + 16 a character                   6.4%
+ lookups of a run's plan      16,384                                   168
+ a caller's own canvas        the caller's (Rasterizer::with_budget);  964 SVG files of the host at 24, 256 and 2,048 px: 11,684,000
+                              else 2^25 + 24 a pixel, 2^26 px          steps on 1025 x 1025 px, 20% (Rasterizer::new)
+ tables, cmap subtables       256 of each looked at                    21 and 5
+ avar segments of an axis     256, else no map                         8
+ a CFF DICT                   4,096 bytes                              not measured: no CFF face on the host but this crate's own
+ variation axes, region axes  64                                       2
+ a layout question outside    2^22                                     15 lookups
+ auto-hinter, all styles      2^24                                     round 1: 148,019
+ auto-hinter, one style       2^23; its outlines 16 glyphs' budgets    round 1: 2,250 components, 2,753 points
+ a reference letter becomes   64 glyphs                                -
+ name strings decoded         2^20 bytes                               15,312
+(a) tests/sizes_work.rs the_largest_real_use. THE CORPUS: 303 files. The build host's font directories (/usr/share/fonts, 295 faces:
+    Noto 271, Liberation 16, DejaVu 8; /usr/share/gtksourceview-5, 1), the tree's fonts/, this crate's tests/data, and the variable
+    ones again with HVAR hidden, so that an advance is read from gvar. Every glyph at 6, 9, 13, 18, 26, 32, 40, 64, 100 and 200 px,
+    every fourth at 400, every 32nd and the heaviest three at 1000 and 2000; a variable face at its default, 70% and 100% of the way
+    up, and at its least; texts of 1 to 10,000 of a face's own characters; pages of them through ui::Engine at 13 to 200 px from a
+    cache too small for them, after which no face has a strike. The kernel's text is 9 to 32 CSS px.
+    NOT IN IT, for the host has none: a CJK face, an emoji face, a large CFF face, a Type 1 face in use.
+(b) tests/sizes_work.rs a_line_of_dense_glyphs_has_four_times_its_need, from the format and not from a real face: 94 glyphs of thirty
+    strokes that cross the em box, 660 points, half of them on curves, three gvar tuples that move every point, advances in HVAR.
+    Without HVAR an advance of it is 409 steps, and 94 characters shape in 0.3% of their budget (a_dense_face_without_hvar_is_no_strike).
+
+WHAT IS REMEMBERED (src/trust.rs), and for how long. "Once" was the word of round 3; it did not hold (review F12, F13, F15).
+ A glyph, an advance, a metric or a text past a budget is a STRIKE of its face and is not tried again while the record stands: the
+ glyph is the missing glyph, the advance is hmtx's, the text goes to the next face of the chain, or without one is laid out character
+ by character. At 8 strikes (STRIKES) the face is out and is not looked at.
+ A line is a strike too when its budget is spent, or when one face's bitmaps for it overflow the cache and are more than eight
+ times the line's area or in several boxes past 16 em^2. A face that has things past a quarter of a budget made again runs up a debt;
+ past 2^28 steps and eight whole budgets of the thing it is out. A glyph drawn from the cache pays nothing back.
+ A record is forgotten 10 minutes (FORGET_MS) after its last new strike; each wait with a strike in it is twice as long as the last, up
+ to 2^6 times. So a hostile face costs its strikes again after each wait: 10 minutes, then 20, 40 ... some eleven hours. A debt that
+ put no face out is kept 80 minutes. The clock is the caller's (Engine::set_now: AETHER.ELF, una, midden, lumen, the hosts).
+ WHEN NOBODY TELLS THE TIME (the kernel), or the time stands still for 65,536 questions, the questions asked are the clock: a record is
+ forgotten after 1,024 (FORGET_ASKED), then 2,048 ... at most 65,536. Every text measured or drawn and every row of one counts, so a
+ face comes back while the screen is used; a hostile one costs its strikes again as often. A console's cell, and a text of one
+ character (the kernel's shell in a window draws its lines so), is a 64th of a question (CELLS; F32, F39): a screen of 20,000 is some 312
+ questions, so a screen of cells alone gets a face back too, after three or four screens, then seven, ever later.
+ A heap with no room is no strike: nothing is drawn, nothing kept, Stats::no_room counts it, the next draw tries again.
+ Advances, line metrics and widths of texts are kept in the engine (16,384 of each, some 340 KiB of heap for the widths; then all go),
+ whoever asks. The hosts share one Book of records
+ between glyphs (text_host raster.rs), texts (line.rs, Aether fonts/shape.rs) and advances.
+ What only a struck face has is still drawn from it, character by character, until it is out.
+ Left: the first making of anything is free of debt, so new costly things cost what they cost, and only a FrameBudget bounds their
+ sum; the kernel hands in none (QUEUE FONTSIZE-KERNEL). A face that stays under a quarter of each budget and in boxes of real sizes, on
+ a screen whose glyphs do not fit the cache, costs up to some 4 times the densest real face at each redraw. Map entries (advances,
+ widths, records) cannot fail softly on a full heap; they are bounded in number, but text_host keeps one small record for each web
+ font a process ever loaded, as it keeps the font.
+
+LONG RUNS OF MARKS (F18). layout_core hands Fonts::measure a whole word (lines.rs place_unit) and whole runs, and AETHER.ELF hands
+ those to Engine::measure uncut, so a word of 20,000 marks is one shaping call. The budget grows with it (100,000 steps a character), but
+ each mark's look back for its base grew with the run: its square. Now the marks between are passed in one step (ot.rs mark_to_base_or_lig,
+ `passed`): 20,000 marks of one, two or four kinds on Noto Sans take 0.5% to 0.6% of the budget, and no strike. Arabic joining looks both ways
+ only from a letter, so it is linear in the run (round 1's note that it was quadratic was wrong).
+
+FreeType and HarfBuzz hold hostile fonts by the same kind of counts; no figure here is copied from either.
+
+SITES OF ROUND 2 (the review of b1cf9f9ca; W = the test in tests/sizes_work.rs, on the work counted, red on b1cf9f9ca)
+ F1  ot.rs reverse chaining             each subtable pays, in the loop and when nested     W reverse_chaining_pays, _ends
+     ot.rs, layout.rs every other type  read for the same: subtables, rules, ligatures and their components, records, sequences,
+                                        class and coverage lists, back and ahead, mark to base, cursive, kern pairs all pay
+     ot.rs subtables, rules             passed over by the range of the coverage, or by the glyph beside, before they are tried
+ F2  raster.rs a glyph's box, budget    by the size asked for, not the font's box           W a_glyph_costs_by_the_size_asked_for
+ F3  complex.rs would_substitute        each lookup number pays; a spent budget ends it     W a_consonant_pays
+ F4  glyf.rs component records          each pays before it is read; 1,024 at most          W component_records_are_paid_for
+     glyf.rs points of nested glyphs    pay again for each level that carries them          by reading
+ F5  raster.rs Rasterizer               no canvas without a budget; None past it            W a_canvas_ends_on_its_budget
+     its callers                        text_host: a glyph's budget and box; aether canvas, svg_core (and so pdf_core): a caller's
+ F6  var.rs shared point numbers        pay by their count                                  W shared_point_numbers_are_paid_for
+ F7  raster.rs pieces of a curve        pay wherever they lie                               W flat_curves_pay
+ F8  complex.rs matra reordering, shape.rs kern fallback, cff.rs FDSelect and DICT, hint/autofit.rs lists     by reading
+ F9  the shaping budget is in steps timed on the soft-float build
+ F10 shape.rs fallback list             a budget for each face                              W a_face_does_not_starve_the_next
+ Opening a face: tables and cmap subtables looked at 256, avar and DICT bounded; softfloat/timing.txt has the times.
+
+SITES OF ROUND 4 (the review of 76125c9c2; W = the test in tests/sizes_work.rs)
+ F12 ui.rs an advance at every cell      kept, and asked of the record first                W a_console_does_not_read_an_advance_again
+     ui.rs line_metrics, fit_size(_mean) the same; one budget for the three metrics
+     var.rs MVAR records                 65,535 passed over for each tag: each pays         by reading
+     text_host Face::metrics             read at every run of text: kept for each face      by reading
+ F13 trust.rs debt paid back by hits     time only                                          W hits_do_not_pay_back
+ F15 a frame's or a document's new work  FrameBudget                                        W a_frame_ends_on_its_budget; aether
+                                                                                            text_put_off_is_finished_by_ticks
+ F16 raster.rs, ui.rs, cache.rs, text_host   Refused::NoRoom beside Refused::Over           W no_room_is_not_a_strike
+     trust.rs until restart              ages out                                           W a_record_ages_out
+ F17 ot.rs marks renamed after a ligature    each pays                                      W relabelled_marks_are_paid_for
+ F18 ot.rs a mark's look back for its base   linear in the run                              W a_long_run_of_marks_is_no_strike
+ F19 ui.rs can_draw_ui_text, can_draw_console_text                                          W whether_latin_can_be_drawn
+ F21 budget.rs a line's budget           about one glyph's for each character               W a_line_of_dense_glyphs_has_four_times_its_need
+ raster.rs Rasterizer::new and signed_area have the form they had on 48f9cd707 (blank, empty when refused), so svg_core is as it was.
+
+SITES OF ROUND 12 (the review of 0fcd6035b; C = handlers/aether/tests/elf_chrome)
+ F56 chrome.rs save_page, main.rs        Ctrl+S makes no request: a page of the network is     C saving_a_page_makes_no_request
+     Page::source, read_volume           saved as the bytes it came as (4 MiB at most, held
+                                         with the page, a second copy for a PDF). One that
+                                         did not load: "not saved, did not load"
+ F57 net.rs Elf::refused, connecting,    a part of a page waits 4 s for a connection. A host   C a_silent_host_is_asked_once
+     new_page                            and port without an answer (name, connection, TLS,
+                                         30 s of silence) is not asked again for that page.
+                                         STILL TRUE: pictures load on the window's one
+                                         thread, before the layout; 30 silent hosts are 2
+                                         minutes, 30 that connect and say nothing are 15.
+                                         The name's own wait is the kernel's. QUEUE ELFPICTHREAD
+ F58 chrome.rs in_note, input            a press on the note puts it away and is spent, with   C a_press_on_the_note_is_not_the_page_s
+                                         its release
+ F59 main.rs subresource, net.rs         the comments; an `https` address that sends to        C an_address_that_sends_to_itself_is_a_loop
+     Elf::next_hop                       itself is followed 20 times, then "too many"
+ F60 net.rs Sub, Elf::context            a part of a page: cross-site when its site is not     C a_picture_carries_no_cookie_of_a_visit
+     (fetchseq.rs: site_of made public)  the page's, no navigation, so only `SameSite=None`
+                                         cookies go; the next navigation counts from the
+                                         page. http_core's cookie rule was right and is
+                                         unchanged
+
+SITES OF ROUND 11 (the review of 67d152181; C = handlers/aether/tests/elf_chrome)
+ F52 main.rs subresource                 the one road of what a page holds. On a page that     C an_https_page_asks_for_nothing_over_http
+     net.rs fetch_sub, upgraded,         came over `https`: `http` becomes `https`, same       C an_http_page_is_as_it_was
+     Elf::next_hop                       host, path, query and named port; every redirect
+                                         too; what does not answer there has failed.
+     Roads (every caller of `fetch` in the program was read):
+       <img>                             main.rs image_inputs -> subresource; alt text
+       <input type=image>                main.rs image_inputs -> subresource; alt text
+       the icon, declared or /favicon.ico  main.rs favicon -> subresource; the letter tile
+     It loads no style sheet, script, font, frame, media or script fetch. `load` fetches the page itself. Reading the
+     volume alone: a link that saves, a file beside the page. (As of round 11 Ctrl+S on a page of the network fetched it
+     again and followed any redirect; this list missed it. Round 12, F56.)
+     Seen, not changed: a page from the network may name a picture by a `file:` address, and the volume is read for it.
+ F53 chrome.rs Hot::Warn, paint_note     the pointer on the mark, or a click, shows under the  C the_mark_says_what_it_means
+                                         bar, whole, on as many lines as it takes: "Not
+                                         secure: others on the network can read and change
+                                         this page." The sentence is the owner's to approve
+ F54 main.rs Page::own, chrome.rs marked a page the browser wrote has no mark; each tab keeps  C the_browser_s_own_pages_are_not_marked
+                                         its own answer. The settings are a line at the foot,
+                                         no page. A PDF that does not open keeps its mark:
+                                         its bytes did come over `http`
+ F55 chrome.rs bar, wide, mark           a field with the keys: the buttons leave until 8 em   C what_is_typed_is_always_seen
+                                         are free; under 3 em the menu button leaves too, and
+                                         last the mark; the zoom badge is not shown. In every
+                                         window the compositor makes (160 px up) the mark
+                                         stays. Beside the side column under 160 px: not held
+
+SITES OF ROUND 10 (the review of 194500eb5; A = handlers/aether/tests/elf_text.rs, C = handlers/aether/tests/elf_chrome)
+ F46 chrome.rs insecure, Glyph::Warn     a page that is neither `https` nor a file has a    C a_page_that_is_not_secure_is_marked
+                                         triangle with an exclamation mark, drawn in the
+                                         palette's critical ink at the field's left, in 14
+                                         px no text enters, last of the bar; only the menu
+                                         a person opens can stand over it. The glyph is the
+                                         owner's to approve
+ F47 chrome.rs focus_omni                all is selected and the start is on view, after    C a_focused_field_shows_the_start
+                                         "select all" too
+ F48 psl_core registrable_domain_with    none for a name with an empty label (`a.com..`);   psl_core a_name_with_an_empty_label_has_no_...
+                                         for cookies such a name counts as a public suffix  A an_odd_address_is_cheap_and_whole
+ F49 elide.rs no_user, Addresses         1,024 characters of what does not parse, without   A an_odd_address_is_cheap_and_whole
+                                         its user-info; 8 MiB of addresses are kept
+ F50 elide.rs wraps                      any scheme around another of the web or with `//`  A no_form_of_an_address_deceives
+ F51 chrome.rs menu_rows                 Back, Forward, Reload are the menu's first rows    C back_is_the_menu_s_first_row
+                                         when the bar lacks them
+
+SITES OF ROUND 9 (the seat's decision on F42; A = handlers/aether/tests/elf_text.rs, C = handlers/aether/tests/elf_chrome; AETHER.ELF alone)
+ F42 elide.rs Address::show              a registrable domain is shown whole or not at      A a_registrable_domain_is_whole_or_not_there
+                                         all: the path goes, then the scheme, then the
+                                         labels before it, then all but an ellipsis. So
+                                         too what does not parse and has a `.` or `:`
+     chrome.rs Chrome::bar               the zoom pair, star, Reload, Forward and Back      C the_field_has_room_for_whose_page_it_is
+                                         leave the bar, in that order, for as much as the
+                                         page's domain needs; the last three are then rows
+                                         of the menu. The status line has the window's width
+ This replaces what round 8 says of F42 below.
+
+SITES OF ROUND 8 (the review of 7ef67b32a; A = handlers/aether/tests/elf_text.rs, C = handlers/aether/tests/elf_chrome; AETHER.ELF alone)
+ F42 elide.rs Address::show              a host is cut at dots, never inside its            A a_host_is_cut_between_labels
+                                         registrable domain (psl_core's list; an IP         C a_host_that_ends_like_another_looks_different
+                                         address is one piece). Then the scheme goes:
+                                         `...//host`. Then the domain is cut at its left
+                                         behind a mark of its own, `[...]`: what stands
+                                         after that mark can still be read as another name
+ F43 elide.rs Address::plain, Addresses  a host of over 1,024 bytes is not parsed           A a_long_host_does_not_hold_the_browser
+                                         ("https: address too long to show"); the parser
+                                         is not given the user-info; 32 addresses, 1 MiB,
+                                         are kept taken apart (the last one always). Of
+                                         over 64 KiB after the host only the ends are
+                                         parsed, or `/` when they have `..` in them
+ F44 elide.rs volume_path, escaped       a file's path decoded, without `.` and `..`; the   A no_form_of_an_address_deceives
+                                         characters that turn or hide text as percent
+                                         signs, in every form
+ F45 elide.rs no_user, wraps             what does not parse loses what stands before an    A no_form_of_an_address_deceives
+                                         `@` in its first part; `blob:`, `view-source:`,
+                                         `filesystem:` and x:http(s): show the address
+                                         inside by the same rule, four deep
+
+SITES OF ROUND 7 (the review of 0c13c27ba; W = tests/sizes_work.rs, A = handlers/aether/tests/elf_text.rs, C = handlers/aether/tests/elf_chrome)
+ F39 trust.rs Clock::cell                a cell, a text of one character: 1/64 question     W a_cell_is_a_64th_of_a_question
+ F40 AETHER.ELF elide.rs address         no user-info; the scheme and the whole host, or    A an_address_shows_whose_it_is
+                                         the host's end; the rest cut in its middle. Of a   A a_shortened_address_has_the_same_host
+                                         long address only the ends of what follows the     C every_place_shows_the_real_host
+                                         host are parsed
+     used by: the address field when it is not edited, a tab's label and letter without a title, the status line (a link under the
+     pointer, a link with the keys, what was loaded, "not found", "cannot open", "download: cannot read"), the new-tab page's lists,
+     the error page and that of a refused PDF. The field while it is edited holds the whole text.
+ F41 AETHER.ELF chrome.rs                the whole program is a host test, which paints     C the_header_is_drawn_when_the_page_has_spent_
+                                         and clicks its header. On a host sys() answers       its_allowance, a_click_lands_in_the_whole_address
+                                         -ENOSYS and makes no call
+
+SITES OF ROUND 6 (the review of 1483eae0e; W = tests/sizes_work.rs, A = handlers/aether/tests/elf_text.rs)
+ F32 ui.rs draw_char_with                a console's cell is a 64th of a question (F39)     W a_cell_is_a_64th_of_a_question
+ F33 trust.rs forgive                    the date is kept with the record: one comparison   W a_cell_is_a_64th_of_a_question
+                                         a face at every question, and nothing else
+ F34 ui.rs width_key, Run                bold_weight is in the key; 16,384 widths           W a_kept_width_knows_the_bold_weight
+ F35 AETHER.ELF's status line, titles    a share each, which does not grow; painted again   A a_spent_share_does_not_repaint_without_end
+                                         after two seconds, not at once
+ F36 AETHER.ELF's status line, address   1,024 characters of a text are looked at (its      A a_long_text_is_shaped_no_further_than_it_shows
+     field, caret_at                     elide.rs): a link and an address show both ends,
+                                         a field the part around the caret; a click
+                                         measures some 15 places and not all
+ F37 var.rs an advance from gvar         equal to the whole computation, and to HVAR        tests/fvar.rs
+                                                                                            phantom_advances_are_the_whole_computations
+
+SITES OF ROUND 5 (the review of 5d74ffe44; W = the test in tests/sizes_work.rs)
+ F14 a fit loop measures every prefix    widths kept in the engine                          W prefixes_are_measured_one_time
+ F22 AETHER.ELF's header in the page's   an engine, cache and allowances apart (txt.rs     handlers/aether/tests/elf_text.rs, which runs
+     frame                               Fonts::ui, Part); a label is cut at 1,024          txt.rs itself; chrome.rs by its text
+                                         characters before it is measured
+ F24 the kernel's frame of 16 ms         FrameBudget::standing                              W an_allowance_is_filled_by_time (the kernel: no use yet)
+ F26 ui.rs draw_char_with's copies       a box past 16 em^2 is left blank in a cell         W a_vast_glyph_is_not_copied_into_cells
+ F27 var.rs an advance from gvar         the phantom points only; kept outside the text's   W a_dense_face_without_hvar_is_no_strike,
+                                         budget; a struck face's own characters are drawn   a_struck_face_still_gives_its_own_characters
+ F28 budget.rs next                      back to the first size; at the largest, again      W a_frame_grows_and_shrinks
+                                         after a wait of eight times the work
+ F29 trust.rs Clock                      questions when no time is told or it stands        W nobody_tells_the_time, a_record_ages_out
+ F31 raster.rs w + 2                     checked                                            by reading
+ F23, F25, F30 are the kernel's: QUEUE FONTSIZE-KERNEL and softfloat/timing.txt.
+
+SITES OF ROUND 1 (where a bound reads "steps", "components + points" or "raster budget", its value is the table's above)
+SITE                                      WAS                                          BOUND NOW
+glyf.rs load, load_raw                    depth 8, no count                            components + points  T a_compound_of_compounds
+glyf.rs load_raw coordinates              sums past 32 bits in mul_fix                 2^20 units, else no hinting   by reading, fuzz
+var.rs Gvar::deltas                       tuples read past their size, no count        own bytes only + gvar work    T tuples_over_the_same_bytes
+var.rs ItemVariationStore::delta          regions x axes, both the font's              64 axes, rows <= regions, steps  T a_variation_region_of_many_axes
+raster.rs line, quad, curve               points x rows                                raster budget        T a_zigzag_of_small_units
+raster.rs box of a path                   i32 +1 / difference overflow                 i64, try_reserve     T a_path_past_the_integers (dev build)
+raster.rs a glyph malformed or past budget   nothing drawn                             glyph 0 is drawn     T a_glyph_past_its_budget
+cmap.rs for_each formats 4, 12, 13        overlapping ranges listed each time          each code once, <= 0x10FFFF  T overlapping_cmap_groups, _segments
+font.rs unicode_map                       infallible growth                            try_reserve          (same tests)
+font.rs face_count                        32 bits of the file                          offsets that fit     T a_collection_has_no_more_faces
+name.rs records                           65,535 records x 64 KiB                      name bytes           T names_over_the_same_bytes
+name.rs values, family_names              each compared with each                      a set                T many_family_names
+layout.rs features of a language          each index, each lookup, each time           a set of each + steps  T a_feature_named_twice
+layout.rs FeatureVariations               records x conditions, for every feature      found once a plan + steps  T feature_variations_over_one_set
+layout.rs lookup subtables                count sized the Vec                          offsets that are there + steps  (rules tests)
+ot.rs contextual lookups                  depth 6, no count                            steps                T a_lookup_that_calls_itself
+ot.rs rule and ligature sets              subtables x rules                            steps                T rules_named_many_times
+ot.rs Multiple substitution               no cap                                       growth, before the glyphs are read  T one_letter_does_not_become
+ot.rs, shape.rs positions                 i32 sums                                     saturating           by reading, dev-build fuzz
+ot.rs propagate_attachments               marks x glyphs between                       running sums         by reading
+complex.rs would_substitute               subtables x rules, for each consonant        steps                T rules_asked_of_a_consonant
+hint/coverage.rs                          ranges over the same glyphs, nested lookups  sets + steps         T coverage_ranges
+hint/coverage.rs apply_single             as Multiple substitution                     64 glyphs            T a_reference_letter
+hint/autofit.rs reference outlines        letters x components                         per style            (same budget)
+hint/autofit.rs segments                  1,000 a dimension (was there)                loops are n^2; the CJK innermost loop runs once a pair   by reading
+hint/autofit.rs scaled coordinates        26.6 sums                                    2^28, else no hinting  by reading, dev-build fuzz
+hint/cff_hint.rs hint maps                100,000 operators, each a map of 96 stems    a map counts 64 operators  T hint_maps
+hint/cff_hint.rs fixed point              abs(), +, - on extreme values                wrapping             by reading, dev-build fuzz
+type1.rs /Subrs count                     65,536 slots from a word                     entries that fit     by reading
+
+READ, BOUND ALREADY THERE
+cff.rs        charstrings: stack 48, subroutine depth 10, the outline's steps; INDEX and DICT by the bytes there
+hint/cff_hint.rs   the same three; hint masks at most 96 bits, checked
+type1.rs      stack 64, depth 10, 100,000 operators, seac inside the same counts; the parser moves forward only
+fvar, avar, MVAR, DeltaSetIndexMap   arrays checked against the table; at most MAX_AXES coordinates
+layout.rs     Coverage and ClassDef by binary search; GDEF; PairPos class tables by index
+kern          at most 64 subtables, pairs by binary search
+ui.rs, cache.rs    glyph cache bounded in bytes, 64 runs, 255 faces
+bidi, script, normalize, grapheme, linebreak   read no font bytes
+There is no TrueType bytecode interpreter and no colour glyph layer (COLR, SVG, sbix) in the crate.
+
+RUNS OF ROUND 1
+tests/sizes_font.rs     21 of 21 here, optimised and dev build. On 48f9cd707: 18 red optimised, and a_path_past_the_integers
+                        red in the dev build; a_small_substitution is the control, green on both.
+tests/sizes_fuzz.rs     optimised, 20,000 cases for each of six faces, no panic, abort or case past 2 s (slowest 1,177 ms, some
+                        fifty calls). Dev build (overflow checks), 3,000 each: all of four faces; Inter 2,044 and Noto Sans
+                        2,183, the clock was over: the rest NOT RUN.
+tests/shipped_same.rs   the eight hashes of each of the four tree faces are those recorded on 48f9cd707. By hand: the same
+                        hashes over the 295 host faces, before and after, byte for byte the same file.
+The crate's suite       at 220b4d14f, optimised, with no network: 91 passed, 1 failed, 1 ignored. The failure
+                        (tests/raster.rs coverage_integrates_to_the_outline_area) is the same, with the same numbers, on
+                        48f9cd707: QUEUE KATRASTERSHARE. Tests whose files are not on the host print SKIP.
+Kernel type check       at the same sources: x86_64 with wc, and the arm-pi-image leg (a placeholder stood in for the
+                        user blob, which a check does not run).
+
+RUNS OF ROUND 2 (2026-12-29)
+tests/sizes_work.rs     9 of 9 here. On b1cf9f9ca, with counters that change nothing put in a copy of it (and the canvas test's
+                        calls in its older form): 9 of 9 red.
+tests/shipped_same.rs   the hashes of the four tree faces and of the 295 host faces are those of 48f9cd707.
+tests/shipped_scripts.rs   400 texts of each face's own characters, 298 files: the same hashes as b1cf9f9ca.
+tests/sizes_fuzz.rs     optimised, 20,000 cases for each of six faces, no panic, abort or case past 2 s (slowest 498 ms). Dev build,
+                        20 s a face: four faces whole, Inter 106 and Noto Sans 163 of 300, the rest NOT RUN.
+Callers                 svg_core, pdf_core: their suites pass. text_host: 85 passed, 1 failed (db.rs
+                        resolution_and_fallback_vs_fontconfig: the order of the host's own fontconfig list; not run on the base).
+                        aether: type-checked with its tests, not run.
+The crate's suite       at 68ef9eadf, optimised, with no network: 100 passed, 1 failed (KATRASTERSHARE, as in round 1), 4 ignored.
+Kernel type check       at 68ef9eadf's sources: x86_64 with wc, and the arm-pi-image leg, a placeholder for the user blob.
+
+RUNS OF ROUND 3 (2026-12-29)
+tests/sizes_work.rs     12 of 12; the three new ones have no older form to be red on (Engine had no record of a face).
+tests/sizes_font.rs     21 of 21.
+The crate's suite       optimised, no network: 103 passed, 1 failed (coverage_integrates_to_the_outline_area, KATRASTERSHARE, as before), 4 ignored.
+tests/shipped_same.rs   the hashes of the four tree faces and of the 295 host faces are those of 48f9cd707.
+tests/shipped_scripts.rs   298 files: the same hashes as b1cf9f9ca.
+tests/sizes_fuzz.rs     optimised, 20,000 cases for each of five faces and 19,737 of 20,000 for Inter (the clock was over, the rest
+                        NOT RUN), no panic, abort or case past 2 s (slowest 448 ms). Dev build not run this round.
+Callers                 svg_core, pdf_core: their suites pass. text_host: 85 passed, 1 failed (db.rs
+                        resolution_and_fallback_vs_fontconfig, the order of the host's own fontconfig list); the same failure with the
+                        same lists on 48f9cd707. aether: type-checked, its tests not run.
+
+RUNS OF ROUND 12 (2026-12-29)
+AETHER.ELF              handlers/aether/tests/elf_text.rs 10 passed; elf_chrome 34 passed. The host's clock stands still: the 4 s are
+                        read from the deadline, not waited for. The write to the Desktop is not exercised, only what it is given.
+Type checks             aether: x86_64 and aarch64. Not run in a kernel, on a machine or against a server; ledger-check and the aether
+                        library's tests not run.
+
+RUNS OF ROUND 11 (2026-12-29)
+AETHER.ELF              handlers/aether/tests/elf_text.rs 10 passed; elf_chrome 29 passed. The network of the test is a list of answers
+                        (elf_chrome/stand.rs): no socket, no TLS. Least room for typed text from 160 px up: 38 px.
+Type checks             aether: x86_64 and aarch64. Not run in a kernel, on a machine or against a server; the new tests were not run
+                        on 67d152181, which lacks the names they use. ledger-check and the aether library's tests not run.
+
+RUNS OF ROUND 10 (2026-12-29)
+AETHER.ELF              handlers/aether/tests/elf_text.rs 10 passed; elf_chrome 24 passed; psl_core 3 passed. Dev build: 4 MB that do not
+                        parse, 19 ms the first time, then 0.3 ms.
+Type checks             aether: x86_64 and aarch64. Not run in a kernel or on a machine; nobody has looked at the mark on a screen.
+
+RUNS OF ROUND 9 (2026-12-29)
+AETHER.ELF              handlers/aether/tests/elf_text.rs 9 passed; elf_chrome 21 passed. The field's text, tabs at the top, 11 px, a window
+                        of 288 px (its largest): 114 px with Back, Forward, Reload and the star, 192 with Back alone, 222 with
+                        none. Three domains of 32 characters take 173 to 181 px in Noto Sans, 12 more with the mark for labels before
+                        them. A window of 160 px, the narrowest the compositor makes, has 94 px: such a domain cannot fit there and is
+                        the lone mark. Nor beside the open side column, or in a much larger face.
+Type checks             aether: x86_64 and aarch64. Not run in a kernel or on a machine, nor with DejaVu Sans.
+
+RUNS OF ROUND 8 (2026-12-29)
+AETHER.ELF              handlers/aether/tests/elf_text.rs 9 passed; elf_chrome 20 passed. Dev build: 5 MB of user-info, one showing 23 ms;
+                        1 MB of path 2 ms the first time; five hosts of some 90,000 characters and four other long ones 6 ms.
+Type checks             aether: x86_64 and aarch64. Not run in a kernel or on a machine. font_core and the kernel were not touched, and
+                        their tests and checks not run again.
+
+RUNS OF ROUND 7 (2026-12-29)
+The crate's suite       optimised, no network: 123 passed, 1 failed (coverage_integrates_to_the_outline_area, KATRASTERSHARE, as before),
+                        4 ignored. In it tests/sizes_work.rs 31 of 31 (2 ignored) and tests/sizes_font.rs 21 of 21.
+tests/shipped_same.rs, shipped_scripts.rs   the same hashes: the tree's faces, 295 and 298 host files.
+tests/sizes_fuzz.rs     optimised, 20,000 cases for each of six faces, no panic, abort or case past 2 s (slowest 424 ms). Dev build not run.
+AETHER.ELF              handlers/aether/tests/elf_text.rs 6 passed; elf_chrome 19 passed, 3 of them the header's (wiring.rs), the others the
+                        shared files' own. 8,047 addresses of odd parts, each some 2,200 characters long: the host shown is the
+                        parser's. 5 MB of user-info: 0.9 to 1.5 s for one showing in the DEV build, the host sharing its processors; an
+                        optimised build was not timed. Every paint that shows such an address costs this again.
+Callers                 svg_core, pdf_core pass; text_host 85 passed, 1 failed; aether, the library's tests: 3,467 passed, 2 failed, 1
+                        ignored: the failures are those of round 6, which 48f9cd707 has too. vein_ring3 36 passed.
+Type checks             the kernel: x86_64 with wc, and the arm-pi-image leg, a placeholder for the user blob. aether, una, midden, lumen,
+                        elessar: x86_64 and aarch64. AETHER.ELF did not compile at 2d417c6ad (a name the host's test has from std and
+                        the program has not); it does at the commit after it. Not run in a kernel or on a machine.
+kernelwall              34 findings, as many as on 48f9cd707. ledger-check: rc=1, no finding on SR10610 to SR10619.
+
+RUNS OF ROUND 6 (2026-12-29)
+The crate's suite       optimised, no network: 123 passed, 1 failed (coverage_integrates_to_the_outline_area, KATRASTERSHARE, as before),
+                        4 ignored. In it tests/sizes_work.rs 31 of 31 (2 ignored, not run again: no budget or cost changed) and
+                        tests/sizes_font.rs 21 of 21.
+tests/fvar.rs           phantom_advances_are_the_whole_computations: Inter (2,937 glyphs at 12 places), JetBrains Mono (1,743 at 8), Noto
+                        Sans (3,877 at 8), HVAR hidden: equal to the whole computation, and to HVAR with nothing between them.
+tests/shipped_same.rs, shipped_scripts.rs   the same hashes: the tree's faces, 295 and 298 host files.
+tests/sizes_fuzz.rs     optimised, 20,000 cases for each of six faces, no panic, abort or case past 2 s (slowest 1,230 ms, the machine shared
+                        with other builds). A first run ended on its time after 19,357 cases of Inter and 19,935 of Noto Sans; this is
+                        the second, with more time. Dev build not run.
+AETHER.ELF's text       handlers/aether/tests/elf_text.rs, on the host: 4 passed. A status line whose share is spent: 10 paints in 20 s of
+                        told time. A link of 5,000,000 characters: 3,100 characters measured, in 30 calls, to elide it and find a click.
+Callers                 svg_core, pdf_core pass; text_host 85 passed, 1 failed; aether, the library's tests: 3,467 passed, 2 failed, 1
+                        ignored: the failures are those of round 5, which 48f9cd707 has too.
+Type checks             the kernel: x86_64 with wc, and the arm-pi-image leg, a placeholder for the user blob. aether, una, midden, lumen,
+                        elessar: x86_64 and aarch64. Not run in a kernel or on a machine. softfloat/timing.txt is of round 5.
+kernelwall              34 findings, as many as on 48f9cd707. ledger-check: rc=1, no finding on SR10610 to SR10619.
+
+RUNS OF ROUND 5 (2026-12-29)
+The crate's suite       optimised, no network: 120 passed, 1 failed (coverage_integrates_to_the_outline_area, KATRASTERSHARE, as before),
+                        4 ignored. In it tests/sizes_work.rs 29 of 29 (2 ignored, run by hand) and tests/sizes_font.rs 21 of 21.
+                        The new tests of sizes_work.rs were not run on an older sha: they ask for what round 5 added.
+tests/shipped_same.rs   the hashes of the four tree faces and of the 295 host faces are those of 48f9cd707.
+tests/shipped_scripts.rs   298 files: the same hashes as b1cf9f9ca.
+tests/sizes_fuzz.rs     optimised, 20,000 cases for each of six faces, no panic, abort or case past 2 s (slowest 306 ms). Dev build not run.
+AETHER.ELF's text       handlers/aether/tests/elf_text.rs, on the host: 2 passed. A page that spent its paint allowance, and titles that
+                        spent theirs, leave the address drawn whole, the same pixels as alone; the page's own engine draws it blank.
+Callers                 svg_core, pdf_core: their suites pass. text_host: 85 passed, 1 failed (resolution_and_fallback_vs_fontconfig, as on
+                        48f9cd707). aether, the library's tests: 3,467 passed, 2 failed, 1 ignored; the two
+                        (audit_text_cjk_breaks_between_ideographs, line_break_facts_hyphen_and_cjk_across_boundary) fail on 48f9cd707 too.
+Type checks             the kernel: x86_64 with wc, and the arm-pi-image leg, a placeholder for the user blob. aether, una, midden, lumen:
+                        x86_64 and aarch64. Not run in a kernel or on a machine.
+kernelwall              34 findings, as many as on 48f9cd707. ledger-check: rc=1, no finding on SR10610 to SR10619.
+
+RUNS OF ROUND 4 (2026-12-29)
+The crate's suite       optimised, no network: 113 passed, 1 failed (coverage_integrates_to_the_outline_area, KATRASTERSHARE, as before),
+                        4 ignored. In it tests/sizes_work.rs 22 of 22 (2 ignored, run by hand; the_largest_real_use one edit earlier, before Engine::style_metrics) and tests/sizes_font.rs 21 of 21.
+                        The new tests of sizes_work.rs were not run on an older sha: they ask for what round 4 added.
+tests/shipped_same.rs   the hashes of the four tree faces and of the 295 host faces are those of 48f9cd707.
+tests/shipped_scripts.rs   298 files: the same hashes as b1cf9f9ca.
+tests/sizes_fuzz.rs     optimised, 20,000 cases for each of six faces, no panic, abort or case past 2 s (slowest 212 ms). Dev build not run.
+Callers                 svg_core, pdf_core: their suites pass. text_host: 85 passed, 1 failed (resolution_and_fallback_vs_fontconfig, as on
+                        48f9cd707). aether, the library's tests: 3,467 passed, 2 failed, 1 ignored; the two
+                        (audit_text_cjk_breaks_between_ideographs, line_break_facts_hyphen_and_cjk_across_boundary) fail on 48f9cd707
+                        too. AETHER.ELF: type-checked for x86_64, not run; aarch64 not checked.
+Kernel type check       x86_64 with wc, and the arm-pi-image leg, a placeholder for the user blob. Not run in a kernel or on a machine.
+kernelwall              34 findings, as many as on 48f9cd707. ledger-check: rc=1, no finding on SR10610 to SR10619.

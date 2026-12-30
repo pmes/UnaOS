@@ -6,8 +6,10 @@
 //! found by its family names (name IDs 1 and 16, every language), full name (4) and PostScript name (6) —
 //! what fontconfig indexes and what CSS `font-family` / `@font-face local()` match against.
 
+use crate::budget::{Work, NAME_BYTES};
 use crate::reader::{slice, u16_at};
 use crate::Font;
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -60,11 +62,13 @@ fn decode(platform: u16, encoding: u16, raw: &[u8]) -> Option<String> {
 }
 
 /// Every record of the font's `name` table that decodes (formats 0 and 1; language-tag records of format 1
-/// keep their numeric language id). Empty when the table is missing or malformed.
+/// keep their numeric language id). Empty when the table is missing or malformed. Records may share string bytes; past
+/// [`NAME_BYTES`] decoded the rest are not read (LEDGER SR2069).
 pub fn records(font: &Font) -> Vec<NameRecord> {
     let mut out = Vec::new();
     let Some(t) = font.table(b"name") else { return out };
     let (Some(count), Some(storage)) = (u16_at(t, 2), u16_at(t, 4)) else { return out };
+    let work = Work::new(NAME_BYTES);
     for i in 0..count as usize {
         let r = 6 + 12 * i;
         let (Some(platform), Some(encoding), Some(language), Some(name_id), Some(len), Some(off)) =
@@ -73,6 +77,9 @@ pub fn records(font: &Font) -> Vec<NameRecord> {
             break;
         };
         let Some(raw) = slice(t, storage as usize + off as usize, len as usize) else { continue };
+        if !work.take(raw.len()) {
+            break;
+        }
         if let Some(value) = decode(platform, encoding, raw) {
             out.push(NameRecord { platform, encoding, language, name_id, value });
         }
@@ -107,25 +114,19 @@ pub fn values(font: &Font, name_id: u16) -> Vec<String> {
         })
         .collect();
     v.sort_by_key(|(rank, _)| *rank);
-    let mut out: Vec<String> = Vec::new();
-    for (_, s) in v {
-        if !out.iter().any(|o| o == &s) {
-            out.push(s);
-        }
-    }
-    out
+    once(v.into_iter().map(|(_, s)| s))
 }
 
 /// The family names a font answers to: legacy family (ID 1) first, then the typographic family (ID 16),
 /// all languages — fontconfig's `family` list for the face.
 pub fn family_names(font: &Font) -> Vec<String> {
-    let mut v = values(font, FAMILY);
-    for s in values(font, TYPOGRAPHIC_FAMILY) {
-        if !v.iter().any(|o| o == &s) {
-            v.push(s);
-        }
-    }
-    v
+    once(values(font, FAMILY).into_iter().chain(values(font, TYPOGRAPHIC_FAMILY)))
+}
+
+/// Each string where it first stands.
+fn once(v: impl Iterator<Item = String>) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    v.filter(|s| seen.insert(s.clone())).collect()
 }
 
 /// The English family name to display (ID 1).

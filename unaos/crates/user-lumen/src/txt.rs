@@ -15,7 +15,7 @@
 
 use alloc::vec::Vec;
 use font_core::ui::{Engine, Role, Style};
-use font_core::Font;
+use font_core::{Font, FrameBudget};
 use vein_ring3::files;
 
 /// Where the builder stages the faces (KERNELFONT's `video::text::DIR` / `DIR_CARD`).
@@ -146,10 +146,17 @@ pub fn load() -> Result<Txt, Why> {
             t.adv[k][(c - 0x20) as usize] = t.eng.measure(&[c], st);
         }
     }
+    t.eng.set_allowance(Some(FrameBudget::standing())); // FONTSIZE (SR10610)
     Ok(t)
 }
 
 impl Txt {
+    /// FONTSIZE (LEDGER SR10610): the time, by which the faces' records age and the allowance for new glyphs fills again. `true` when
+    /// glyphs were left blank for want of it and there is some now: draw again.
+    pub fn turn(&mut self, now_ms: u64) -> bool {
+        self.eng.set_now(now_ms);
+        self.eng.owed()
+    }
     pub fn name(&self) -> &'static str {
         NAMES[0]
     }

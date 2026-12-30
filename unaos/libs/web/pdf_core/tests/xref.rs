@@ -33,7 +33,7 @@ fn check_one_page(doc: &Document) {
 #[test]
 fn classic_table() {
     let pdf = one_page().classic();
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     assert_eq!(doc.xref_kind(), XrefKind::Table);
     assert_eq!(doc.version(), "1.4");
     check_one_page(&doc);
@@ -43,7 +43,7 @@ fn classic_table() {
 fn classic_table_with_19_byte_rows() {
     let pdf = one_page().classic();
     let s = common::replace_bytes(&common::replace_bytes(&pdf, b" n \n", b" n\n"), b" f \n", b" f\n");
-    let doc = Document::parse(&s).unwrap();
+    let doc = common::host::parse(&s).unwrap();
     assert_eq!(doc.xref_kind(), XrefKind::Table);
     check_one_page(&doc);
 }
@@ -51,7 +51,7 @@ fn classic_table_with_19_byte_rows() {
 #[test]
 fn xref_stream_and_object_stream() {
     let pdf = one_page().compressed();
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     assert_eq!(doc.xref_kind(), XrefKind::Stream);
     check_one_page(&doc);
     // Object 5 lives in the object stream.
@@ -62,7 +62,7 @@ fn xref_stream_and_object_stream() {
 #[test]
 fn hybrid_xrefstm() {
     let pdf = one_page().hybrid();
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     assert_eq!(doc.xref_kind(), XrefKind::Table);
     check_one_page(&doc);
 }
@@ -79,7 +79,7 @@ fn incremental_update_replaces_a_page() {
         1,
         8,
     );
-    let doc = Document::parse(&upd).unwrap();
+    let doc = common::host::parse(&upd).unwrap();
     assert_eq!(doc.xref_kind(), XrefKind::Table);
     let pages = doc.pages().unwrap();
     assert_eq!(pages.len(), 1);
@@ -90,7 +90,7 @@ fn incremental_update_replaces_a_page() {
     // An update over a compressed base.
     let base = one_page().compressed();
     let upd = incremental(&base, &[(3, Body::Plain(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 50 60] >>".to_vec()))], 1, 9);
-    let pages = Document::parse(&upd).unwrap().pages().unwrap();
+    let pages = common::host::parse(&upd).unwrap().pages().unwrap();
     assert_eq!(pages[0].media_box, [0.0, 0.0, 50.0, 60.0]);
 }
 
@@ -100,7 +100,7 @@ fn broken_startxref_reconstructs() {
     let at = pdf.windows(9).rposition(|w| w == b"startxref").unwrap();
     let mut broken = pdf[..at].to_vec();
     broken.extend_from_slice(b"startxref\n999999999\n%%EOF\n");
-    let doc = Document::parse(&broken).unwrap();
+    let doc = common::host::parse(&broken).unwrap();
     assert_eq!(doc.xref_kind(), XrefKind::Rebuilt);
     check_one_page(&doc);
 }
@@ -112,7 +112,7 @@ fn shifted_offsets_reconstruct() {
     let mut shifted = pdf[..15].to_vec();
     shifted.extend_from_slice(b"% junk inserted by a broken tool\n");
     shifted.extend_from_slice(&pdf[15..]);
-    let doc = Document::parse(&shifted).unwrap();
+    let doc = common::host::parse(&shifted).unwrap();
     assert_eq!(doc.xref_kind(), XrefKind::Rebuilt);
     check_one_page(&doc);
 }
@@ -123,7 +123,7 @@ fn compressed_without_xref_reconstructs_through_the_object_stream() {
     let at = pdf.windows(9).rposition(|w| w == b"startxref").unwrap();
     let mut broken = pdf[..at].to_vec();
     broken.extend_from_slice(b"%%EOF\n");
-    let doc = Document::parse(&broken).unwrap();
+    let doc = common::host::parse(&broken).unwrap();
     assert_eq!(doc.xref_kind(), XrefKind::Rebuilt);
     check_one_page(&doc);
 }
@@ -133,7 +133,7 @@ fn prev_loop_terminates() {
     let pdf = one_page().classic();
     let xref = common::startxref_of(&pdf);
     let s = common::replace_bytes(&pdf, b"trailer\n<<", format!("trailer\n<< /Prev {xref}").as_bytes());
-    let doc = Document::parse(&s).unwrap();
+    let doc = common::host::parse(&s).unwrap();
     assert_eq!(doc.xref_kind(), XrefKind::Table);
     check_one_page(&doc);
 }
@@ -143,26 +143,26 @@ fn encrypt_is_refused_by_name() {
     let mut b = one_page();
     b.obj(9, "<< /Filter /Standard /V 1 /R 2 >>");
     b.trailer_extra = "/Encrypt 9 0 R".into();
-    assert_eq!(Document::parse(&b.classic()).err(), Some(Error::Encrypted));
-    assert_eq!(Document::parse(&b.compressed()).err(), Some(Error::Encrypted));
+    assert_eq!(common::host::parse(&b.classic()).err(), Some(Error::Encrypted));
+    assert_eq!(common::host::parse(&b.compressed()).err(), Some(Error::Encrypted));
 }
 
 #[test]
 fn free_and_missing_objects_are_null() {
-    let doc = Document::parse(&one_page().classic()).unwrap();
+    let doc = common::host::parse(&one_page().classic()).unwrap();
     assert_eq!(doc.resolve(Ref { num: 40, generation: 0 }).unwrap(), Object::Null);
     assert_eq!(doc.resolve(Ref { num: 0, generation: 65535 }).unwrap(), Object::Null);
 }
 
 #[test]
 fn garbage_is_an_error_not_a_panic() {
-    assert!(Document::parse(b"").is_err());
+    assert!(common::host::parse(b"").is_err());
     // A catalog with no xref and no /Pages: reconstruction finds it, the page tree is missing.
-    let doc = Document::parse(b"%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n").unwrap();
+    let doc = common::host::parse(b"%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n").unwrap();
     assert_eq!(doc.xref_kind(), XrefKind::Rebuilt);
     assert_eq!(doc.pages().err(), Some(Error::Missing));
     let pdf = one_page().classic();
     for cut in (0..pdf.len()).step_by(17) {
-        let _ = Document::parse(&pdf[..cut]).and_then(|d| d.pages());
+        let _ = common::host::parse(&pdf[..cut]).and_then(|d| d.pages());
     }
 }

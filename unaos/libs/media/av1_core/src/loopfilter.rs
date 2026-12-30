@@ -2,11 +2,13 @@
 //! filter size, adaptive strength (segment / delta-lf / ref & mode deltas), masks, the narrow
 //! 4-tap filter and the wide 6/8/16 filters.
 
+use crate::budget::Meter;
 use crate::decode::{round2, FrameState};
 use crate::obu::FrameHeader;
 use crate::tables::*;
+use crate::{limits, Result};
 
-pub fn loop_filter_frame(fs: &mut FrameState, h: &FrameHeader) {
+pub fn loop_filter_frame(m: &Meter, fs: &mut FrameState, h: &FrameHeader) -> Result<()> {
     for plane in 0..fs.num_planes {
         if plane == 0 || h.loop_filter_level[1 + plane] != 0 {
             for pass in 0..2 {
@@ -14,6 +16,7 @@ pub fn loop_filter_frame(fs: &mut FrameState, h: &FrameHeader) {
                 let col_step = if plane == 0 { 1 } else { 1 << fs.ss_x };
                 let mut row = 0;
                 while row < fs.mi_rows {
+                    m.charge(fs.mi_cols.div_ceil(col_step), limits::DEBLOCK)?;
                     let mut col = 0;
                     while col < fs.mi_cols {
                         edge(fs, h, plane, pass, row, col);
@@ -24,6 +27,7 @@ pub fn loop_filter_frame(fs: &mut FrameState, h: &FrameHeader) {
             }
         }
     }
+    Ok(())
 }
 
 fn edge(fs: &mut FrameState, h: &FrameHeader, plane: usize, pass: usize, row: usize, col: usize) {

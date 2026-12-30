@@ -26,14 +26,16 @@
 //! [`apply_css_filter`] is the same machinery as a library call on any premultiplied layer, for Aether's
 //! CSS `filter` on HTML boxes.
 
+use crate::budget::{Budget, Kept, Meter, cost};
 use crate::color::{self, ParsedColor};
 use crate::fe::{self, BlendMode, CompositeOp, EdgeMode, IRect, Light, Lighting, TransferFn};
 use crate::fmath::{ceil, floor, sin_cos, sqrt};
 use crate::geom::{Path, Rect, Transform, number_list, parse_par, view_box_transform};
 use crate::paint::Shader;
-use crate::raster::{FillRule, Pixmap, fill_coverage};
+use crate::raster::{FillRule, Pixmap, fill_coverage_in};
 use crate::render::{Ctx, Renderer};
 use crate::style::{self, Axis, Unit, parse_length};
+use alloc::rc::Rc;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -45,7 +47,7 @@ pub enum Outcome {
     /// The element renders nothing.
     Nothing,
     /// The filtered element as a canvas-sized premultiplied layer (clip-path, mask and opacity still apply).
-    Layer(Pixmap),
+    Layer(Kept<Pixmap>),
 }
 
 /// One entry of the `filter` property's value.
@@ -64,6 +66,7 @@ pub enum FilterFn {
 
 /// Parse a `filter` value: `none` → empty; any invalid entry voids the whole value (`None`).
 /// `font_size` and the viewport resolve the lengths of `blur()` / `drop-shadow()`; `current` is `currentColor`.
+#[inline(never)]
 pub fn parse_filter(v: &str, font_size: f64, vw: f64, vh: f64, current: color::Color) -> Option<Vec<FilterFn>> {
     let v = v.trim();
     if v == "none" {
@@ -290,6 +293,9 @@ where
         return Outcome::Unfiltered;
     }
     let st = &ectx.style;
+    if !r.m.level() || !r.m.spend_n(value.len(), 40) {
+        return Outcome::Nothing;
+    }
     let Some(ops) = parse_filter(value, st.font_size, ectx.vw, ectx.vh, st.color) else { return Outcome::Unfiltered };
     // Unresolvable references are skipped.
     let ops: Vec<FilterFn> = ops
@@ -340,16 +346,18 @@ where
     {
         return Outcome::Nothing;
     }
-    if wr.2 <= wr.0 || wr.3 <= wr.1 {
+    // A skew that is nearly flat turns the canvas into a raster of any size at all (SR10653): `layer` refuses it.
+    let (ww, wh) = (wr.2.saturating_sub(wr.0), wr.3.saturating_sub(wr.1));
+    if ww <= 0 || wh <= 0 {
         return Outcome::Nothing;
     }
-    let (ww, wh) = ((wr.2 - wr.0) as usize, (wr.3 - wr.1) as usize);
+    let (ww, wh) = (ww as usize, wh as usize);
     let wft = Transform::translate(-wr.0 as f64, -wr.1 as f64).mul(&ft);
     // SourceGraphic.
-    let mut src = Pixmap::new(ww, wh);
+    let Some(mut src) = r.m.layer(ww, wh) else { return Outcome::Nothing };
     {
         let mut sub = r.sub(ww, wh);
-        let cctx = Ctx { ts: wft, ..ectx.clone() };
+        let cctx = ectx.boxed(wft, ectx.style.clone());
         f(&mut sub, &cctx, &mut src);
     }
     r.filtering.push(node);
@@ -360,7 +368,7 @@ where
                 let fnode = r.doc.by_id(id).unwrap();
                 run_filter(r, fnode, bbox, ectx, wft, ww, wh, cur)
             }
-            _ => Some(run_function(op, wft, cur)),
+            _ => run_function(op, wft, cur, &r.m),
         };
         match next {
             Some(n) => cur = n,
@@ -372,7 +380,7 @@ where
     }
     r.filtering.pop();
     // Into device space.
-    let mut layer = Pixmap::new(r.w, r.h);
+    let Some(mut layer) = r.group() else { return Outcome::Nothing };
     if axis {
         for y in 0..wh {
             let dy = y as i64 + wr.1;
@@ -398,8 +406,8 @@ where
         q.line_to(ww as f64, wh as f64);
         q.line_to(0.0, wh as f64);
         q.close();
-        let sh = Shader::Image { inv, pix: cur, smooth: true, repeat: false, cubic: None };
-        if let Some(c) = fill_coverage(&q.transform(&place), FillRule::NonZero, r.w, r.h, true) {
+        let sh = Shader::Image { inv, pix: cur.take(), smooth: true, repeat: false, cubic: None };
+        if let Some(c) = fill_coverage_in(&q.transform(&place), FillRule::NonZero, r.w, r.h, true, &r.m) {
             r.paint_coverage(&mut layer, &c, &sh, 1.0);
         }
     }
@@ -431,41 +439,67 @@ pub fn apply_css_filter(layer: &Pixmap, value: &str, cx: &CssFilterContext) -> O
         return None;
     }
     let t = Transform::scale(cx.scale, cx.scale);
-    let mut cur = layer.clone();
-    for op in &ops {
-        cur = run_function(op, t, cur);
+    // Out of the budget the layer stays as it was, like a filter that is not understood.
+    let m = Meter::new(Budget::unstated());
+    if !m.room(layer.data.len()) {
+        return None;
     }
-    Some(cur)
+    let mut cur = m.keep(layer.try_clone()?, layer.data.len())?;
+    for op in &ops {
+        cur = run_function(op, t, cur, &m)?;
+    }
+    Some(cur.take())
 }
 
-/// A CSS filter function on the whole working raster, in sRGB.
-fn run_function(op: &FilterFn, wft: Transform, src: Pixmap) -> Pixmap {
+/// What blurring a `w` x `h` region with boxes `dx`, `dy` costs: each line is padded by four boxes, four channels, thrice.
+fn blur_cost(w: usize, h: usize, dx: usize, dy: usize) -> u64 {
+    let axis = |n: usize, lines: usize, d: usize| if d > 1 { (n as u64 + 4 * d as u64 + 4).saturating_mul(lines as u64).saturating_mul(cost::BLUR) } else { 0 };
+    axis(w, h, dx).saturating_add(axis(h, w, dy)).saturating_add((w * h) as u64 * 4)
+}
+
+/// A CSS filter function on the whole working raster, in sRGB. `None`: the budget ran out.
+#[inline(never)]
+fn run_function(op: &FilterFn, wft: Transform, src: Kept<Pixmap>, m: &Rc<Meter>) -> Option<Kept<Pixmap>> {
     let b = IRect { x0: 0, y0: 0, x1: src.w, y1: src.h };
+    let (n, bytes) = (src.w * src.h, src.data.len());
     let (kx, ky) = (wft.a.abs(), wft.d.abs());
-    match op {
+    let ok = match op {
+        FilterFn::Blur(sd) => m.spend(blur_cost(src.w, src.h, fe::box_size(sd * kx), fe::box_size(sd * ky))),
+        FilterFn::DropShadow { sd, .. } => m.spend(blur_cost(src.w, src.h, fe::box_size(sd * kx), fe::box_size(sd * ky))) && m.spend_n(n, cost::FE * 2),
+        FilterFn::Matrix(_) => m.spend_n(n, cost::FE),
+        FilterFn::Transfer(_) => m.spend(4 * cost::TABLE) && m.spend_n(n, cost::FE),
+        FilterFn::Url(_) => true,
+    };
+    // The most any of them holds beside its input: the shadow, its offset and its colour.
+    if !ok || !m.room(bytes.checked_mul(3)?) {
+        return None;
+    }
+    let out = match op {
         FilterFn::Blur(sd) => {
             let mut o = src;
             fe::blur(&mut o, &b, fe::box_size(sd * kx), fe::box_size(sd * ky));
-            o
+            return Some(o);
         }
         FilterFn::DropShadow { color, alpha, dx, dy, sd } => drop_shadow(&src, &b, &b, *sd * kx, *sd * ky, dx * wft.a, dy * wft.d, fe::color_in_space(*color, *alpha, false)),
         FilterFn::Matrix(m) => fe::color_matrix(&src, &b, m),
         FilterFn::Transfer(t) => fe::component_transfer(&src, &b, &[t[0].table(), t[1].table(), t[2].table(), t[3].table()]),
-        FilterFn::Url(_) => src,
-    }
+        FilterFn::Url(_) => return Some(src),
+    };
+    drop(src);
+    m.keep(m.got(out)?, bytes)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn drop_shadow(src: &Pixmap, in_b: &IRect, b: &IRect, sx: f64, sy: f64, dx: f64, dy: f64, c: [f32; 4]) -> Pixmap {
-    let mut a = fe::alpha_only(src);
+fn drop_shadow(src: &Pixmap, in_b: &IRect, b: &IRect, sx: f64, sy: f64, dx: f64, dy: f64, c: [f32; 4]) -> Option<Pixmap> {
+    let mut a = fe::alpha_only(src)?;
     let all = IRect { x0: 0, y0: 0, x1: src.w, y1: src.h };
     fe::clip_to(&mut a, in_b);
     fe::blur(&mut a, &all, fe::box_size(sx), fe::box_size(sy));
-    let a = fe::offset(&a, &all, dx, dy);
-    let mut out = fe::colorize(&a, c);
+    let a = fe::offset(&a, &all, dx, dy)?;
+    let mut out = fe::colorize(&a, c)?;
     fe::over_into(&mut out, src, &all);
     fe::clip_to(&mut out, b);
-    out
+    Some(out)
 }
 
 /// How far (working pixels) a filter can move content: the sum over its primitives of what each reads around a
@@ -482,8 +516,11 @@ fn reach(r: &Renderer, op: &FilterFn, bbox: Option<Rect>, k: f64) -> Option<f64>
             let obb = r.doc.nodes[f].attr("primitiveUnits").map(|v| v.trim() == "objectBoundingBox").unwrap_or(false);
             let u = if obb { bbox.map(|b| b.w.max(b.h)).unwrap_or(0.0) } else { 1.0 } * k;
             let mut total = 0.0;
-            for p in r.doc.elements(f) {
+            for p in r.kids(f) {
                 let nd = &r.doc.nodes[p];
+                if !r.m.spend(200 + nd.attrs.iter().map(|a| a.value.len() as u64).sum::<u64>().saturating_mul(cost::TEXT)) {
+                    return Some(0.0);
+                }
                 let nums = |a: &str| nd.attr(a).map(number_list_partial).unwrap_or_default().iter().fold(0.0f64, |m, v| m.max(v.abs()));
                 total += match nd.name() {
                     "feGaussianBlur" => blur(nums("stdDeviation") * u / k),
@@ -519,6 +556,7 @@ fn obb_frac(s: &str) -> Option<f64> {
 }
 
 /// The filter region in the element's user space; `None` when the filter renders nothing.
+#[inline(never)]
 fn filter_region(r: &Renderer, f: usize, bbox: Option<Rect>, ectx: &Ctx) -> Option<Rect> {
     let chain = filter_chain(r, f);
     let obb = chain_attr(r, &chain, "filterUnits").map(|v| v.trim() != "userSpaceOnUse").unwrap_or(true);
@@ -572,7 +610,9 @@ const UNBOUNDED: Rect = Rect { x: -1e9, y: -1e9, w: 2e9, h: 2e9 };
 
 /// A primitive's result.
 struct Res {
-    img: Pixmap,
+    /// `None` once nothing can name it any more: only the last result can be meant without a name.
+    img: Option<Kept<Pixmap>>,
+    named: bool,
     linear: bool,
     /// The subregion, working pixels (float) and rounded out within the filter region.
     sub: Rect,
@@ -586,7 +626,7 @@ enum In {
     Res(usize),
 }
 
-struct Run<'r, 'a> {
+struct Run<'r, 'a, 'c> {
     r: &'r mut Renderer<'a>,
     w: usize,
     h: usize,
@@ -597,8 +637,8 @@ struct Run<'r, 'a> {
     obb: bool,
     region: Rect,
     region_px: IRect,
-    vctx: Ctx,
-    source: Pixmap,
+    vctx: &'c Ctx,
+    source: Kept<Pixmap>,
     results: Vec<Res>,
     names: Vec<(String, usize)>,
 }
@@ -626,12 +666,13 @@ fn num_pair(r: &Renderer, n: usize, a: &str) -> Option<Option<(f64, f64)>> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_filter(r: &mut Renderer, f: usize, bbox: Option<Rect>, ectx: &Ctx, ft: Transform, w: usize, h: usize, source: Pixmap) -> Option<Pixmap> {
+#[inline(never)]
+fn run_filter(r: &mut Renderer, f: usize, bbox: Option<Rect>, ectx: &Ctx, ft: Transform, w: usize, h: usize, source: Kept<Pixmap>) -> Option<Kept<Pixmap>> {
     let region_user = filter_region(r, f, bbox, ectx)?;
     let chain = filter_chain(r, f);
     let obb = chain_attr(r, &chain, "primitiveUnits").map(|v| v.trim() == "objectBoundingBox").unwrap_or(false);
     // The primitives: this filter's own children.
-    let prims: Vec<usize> = r.doc.elements(f).filter(|&c| {
+    let prims: Vec<usize> = r.kids(f).filter(|&c| {
         let nd = &r.doc.nodes[c];
         nd.is_svg_element() && nd.name().starts_with("fe")
     }).collect();
@@ -643,23 +684,21 @@ fn run_filter(r: &mut Renderer, f: usize, bbox: Option<Rect>, ectx: &Ctx, ft: Tr
     }
     // SourceGraphic is not clipped to the region (a blur near the region's edge still sees the content
     // outside it); only the filter's result is.
-    let mut run = Run { r, w, h, ft, bbox, obb, region, region_px, vctx: ectx.clone(), source, results: Vec::new(), names: Vec::new() };
+    let mut run = Run { r, w, h, ft, bbox, obb, region, region_px, vctx: ectx, source, results: Vec::new(), names: Vec::new() };
     for &p in &prims {
-        if !run.primitive(p) {
-            // An unknown element name (fe*) is a filter error: the element renders nothing.
-            return None;
-        }
+        // `None`: an unknown element name (fe*) is a filter error, and the element renders nothing; or the budget ran out.
+        run.primitive(p)?;
     }
     let last = run.results.pop()?;
-    let mut img = last.img;
-    if last.linear {
-        fe::convert(&mut img, false);
+    let mut img = last.img?;
+    if last.linear && !fe::convert_in(&mut img, false, &run.r.m) {
+        return None;
     }
     // Every result is already cropped to its subregion within the region (or, uncropped, unbounded).
     Some(img)
 }
 
-impl Run<'_, '_> {
+impl Run<'_, '_, '_> {
     fn input(&self, a: Option<&str>) -> In {
         let prev = if self.results.is_empty() { In::Source } else { In::Res(self.results.len() - 1) };
         match a.map(|s| s.trim()) {
@@ -678,19 +717,39 @@ impl Run<'_, '_> {
     }
 
     /// The input image converted to the operating colour space, its pixel bounds and subregion.
-    fn image(&self, i: In, linear: bool) -> (Pixmap, IRect, Rect) {
-        let (mut img, lin, px, sub) = match i {
-            In::Source => (self.source.clone(), false, self.region_px, self.region),
+    fn image(&self, i: In, linear: bool) -> Option<(Pixmap, IRect, Rect)> {
+        let m = &self.r.m;
+        // A primitive holds at most five rasters of its own at once: two inputs, what it makes, and two between.
+        if !m.spend_n(self.w * self.h, cost::LAYER * 4) || !m.room(self.source.data.len().checked_mul(5)?) {
+            return None;
+        }
+        let (img, lin, px, sub) = match i {
+            In::Source => (self.source.try_clone(), false, self.region_px, self.region),
             In::SourceAlpha => (fe::alpha_only(&self.source), false, self.region_px, self.region),
             In::Res(k) => {
                 let r = &self.results[k];
-                (r.img.clone(), r.linear, r.px, r.sub)
+                (r.img.as_ref()?.try_clone(), r.linear, r.px, r.sub)
             }
         };
-        if lin != linear {
-            fe::convert(&mut img, linear);
+        let mut img = m.got(img)?;
+        if lin != linear && !fe::convert_in(&mut img, linear, m) {
+            return None;
         }
-        (img, px, sub)
+        Some((img, px, sub))
+    }
+
+    /// An empty raster for a primitive to fill.
+    fn blank(&self) -> Option<Pixmap> {
+        let m = &self.r.m;
+        if !m.spend_n(self.w * self.h, cost::LAYER * 2) || !m.room(self.source.data.len().checked_mul(2)?) {
+            return None;
+        }
+        m.got(Pixmap::try_new(self.w, self.h))
+    }
+
+    /// `each` units for every pixel of `b`.
+    fn pay(&self, b: &IRect, each: u64) -> Option<()> {
+        self.r.m.spend_n((b.x1 - b.x0) * (b.y1 - b.y0), each).then_some(())
     }
 
     fn sub_of(&self, i: In) -> Rect {
@@ -701,6 +760,7 @@ impl Run<'_, '_> {
     }
 
     /// x / y / width / height of a primitive → its subregion (working pixels).
+    #[inline(never)]
     fn subregion(&self, n: usize, inputs: &[In], tile: bool) -> Rect {
         let mut def = if inputs.is_empty() || tile || inputs.iter().any(|i| !matches!(i, In::Res(_))) {
             self.region
@@ -728,7 +788,7 @@ impl Run<'_, '_> {
                     _ => f * b.h,
                 })
             } else {
-                Some(self.r.len(l, axis, &self.vctx, &st))
+                Some(self.r.len(l, axis, self.vctx, &st))
             }
         };
         let x = val("x", Axis::X).unwrap_or(du.x);
@@ -761,17 +821,58 @@ impl Run<'_, '_> {
         v * if self.obb { self.bbox.map(|b| b.h).unwrap_or(0.0) } else { 1.0 } * self.ft.d
     }
 
-    fn push(&mut self, n: usize, img: Pixmap, linear: bool, sub: Rect, px: IRect) {
+    fn push(&mut self, n: usize, img: Pixmap, linear: bool, sub: Rect, px: IRect) -> Option<()> {
         let mut img = img;
         fe::clip_to(&mut img, &px);
-        self.results.push(Res { img, linear, sub, px });
-        if let Some(name) = self.r.doc.nodes[n].attr("result").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        if let Some(last) = self.results.last_mut().filter(|r| !r.named) {
+            last.img = None;
+        }
+        let bytes = img.data.len();
+        let img = Some(self.r.m.keep(img, bytes)?);
+        let name = self.r.doc.nodes[n].attr("result").map(|s| s.trim()).filter(|s| !s.is_empty());
+        self.results.push(Res { img, named: name.is_some(), linear, sub, px });
+        if let Some(name) = name {
             self.names.push((name.to_string(), self.results.len() - 1));
         }
+        Some(())
     }
 
-    /// Evaluate one primitive; `false` for an unknown primitive element.
-    fn primitive(&mut self, n: usize) -> bool {
+    /// Evaluate one primitive; `None` for an unknown primitive element, and when the budget is out.
+    #[inline(never)]
+    fn primitive(&mut self, n: usize) -> Option<()> {
+        // Its attributes and its children's are read here; an input's name is looked for among those given so far.
+        let text = |k: usize| self.r.doc.nodes[k].attrs.iter().map(|a| a.value.len() as u64 + 5).sum::<u64>();
+        let read = self.r.kids(n).fold(text(n), |t, k| t.saturating_add(text(k)).saturating_add(20 * self.names.len() as u64 + 20));
+        if !self.r.m.spend(cost::ELEMENT + 40 * self.names.len() as u64 + read.saturating_mul(cost::TEXT)) || !self.r.m.room(read.saturating_mul(16) as usize) {
+            return None;
+        }
+        // The one primitive that draws elements again, in a small frame; the others hold tables.
+        if self.r.doc.nodes[n].name() == "feImage" { self.image_primitive(n) } else { self.pixel_primitive(n) }
+    }
+
+    #[inline(never)]
+    fn image_primitive(&mut self, n: usize) -> Option<()> {
+        let linear = self.linear(n);
+        let sub = self.subregion(n, &[], false);
+        let px = self.px_of(&sub);
+        let mut img = match self.fe_image(n, &sub) {
+            Some(o) => o,
+            None => self.blank()?,
+        };
+        // The image is sRGB.
+        if linear && !fe::convert_in(&mut img, true, &self.r.m) {
+            return None;
+        }
+        self.push(n, img, linear, sub, px)
+    }
+
+    #[inline(never)]
+    fn linear(&self, n: usize) -> bool {
+        self.r.doc_style(n).filters_linear
+    }
+
+    #[inline(never)]
+    fn pixel_primitive(&mut self, n: usize) -> Option<()> {
         let name = self.r.doc.nodes[n].name().to_string();
         let st = self.r.doc_style(n);
         let linear = st.filters_linear;
@@ -782,7 +883,7 @@ impl Run<'_, '_> {
                 let ins = one(self);
                 let sub = self.subregion(n, &ins, false);
                 let px = self.px_of(&sub);
-                let (mut img, _, _) = self.image(ins[0], linear);
+                let (mut img, _, _) = self.image(ins[0], linear)?;
                 let sd = num_pair(self.r, n, "stdDeviation").unwrap_or(Some((0.0, 0.0))).unwrap_or((0.0, 0.0));
                 if sd.0 < 0.0 || sd.1 < 0.0 || (sd.0 == 0.0 && sd.1 == 0.0) {
                     // Disabled: the result is the input.
@@ -791,46 +892,53 @@ impl Run<'_, '_> {
                     let (dx, dy) = (fe::box_size(sx), fe::box_size(sy));
                     // Blur only what can reach the subregion.
                     let reach = |b: &IRect| IRect { x0: b.x0.saturating_sub(3 * dx), y0: b.y0.saturating_sub(3 * dy), x1: b.x1 + 3 * dx, y1: b.y1 + 3 * dy }.intersect(&all);
-                    fe::blur(&mut img, &reach(&px), dx, dy);
+                    let b = reach(&px);
+                    if !self.r.m.spend(blur_cost(b.x1 - b.x0, b.y1 - b.y0, dx, dy)) {
+                        return None;
+                    }
+                    fe::blur(&mut img, &b, dx, dy);
                 }
-                self.push(n, img, linear, sub, px);
+                self.push(n, img, linear, sub, px)?;
             }
             "feOffset" => {
                 let ins = one(self);
                 let sub = self.subregion(n, &ins, false);
                 let px = self.px_of(&sub);
-                let (img, _, _) = self.image(ins[0], linear);
+                let (img, _, _) = self.image(ins[0], linear)?;
                 let dx = self.ux(num_attr(self.r, n, "dx", 0.0));
                 let dy = self.uy(num_attr(self.r, n, "dy", 0.0));
-                let o = fe::offset(&img, &px, dx, dy);
-                self.push(n, o, linear, sub, px);
+                self.pay(&px, cost::FE)?;
+                let o = fe::offset(&img, &px, dx, dy)?;
+                self.push(n, o, linear, sub, px)?;
             }
             "feFlood" => {
                 let sub = self.subregion(n, &[], false);
                 let px = self.px_of(&sub);
-                let mut img = Pixmap::new(self.w, self.h);
+                let mut img = self.blank()?;
                 let c = st.flood_color;
                 fe::flood(&mut img, &px, fe::color_in_space([c.r, c.g, c.b], c.a * st.flood_opacity as f32, linear));
-                self.push(n, img, linear, sub, px);
+                self.push(n, img, linear, sub, px)?;
             }
             "feMerge" => {
-                let nodes: Vec<usize> = self.r.doc.elements(n).filter(|&k| self.r.doc.nodes[k].is_svg("feMergeNode")).collect();
+                let nodes: Vec<usize> = self.r.kids(n).filter(|&k| self.r.doc.nodes[k].is_svg("feMergeNode")).collect();
                 let ins: Vec<In> = nodes.iter().map(|&k| self.input_of(k, "in")).collect();
                 let sub = self.subregion(n, &ins, false);
                 let px = self.px_of(&sub);
-                let mut acc = Pixmap::new(self.w, self.h);
+                let mut acc = self.blank()?;
                 for &i in &ins {
-                    let (img, _, _) = self.image(i, linear);
+                    let (img, _, _) = self.image(i, linear)?;
+                    self.pay(&px, cost::SOLID)?;
                     fe::over_into(&mut acc, &img, &px);
                 }
-                self.push(n, acc, linear, sub, px);
+                self.push(n, acc, linear, sub, px)?;
             }
             "feComposite" | "feBlend" => {
                 let ins = [self.input_of(n, "in"), self.input_of(n, "in2")];
                 let sub = self.subregion(n, &ins, false);
                 let px = self.px_of(&sub);
-                let (s, _, _) = self.image(ins[0], linear);
-                let (d, _, _) = self.image(ins[1], linear);
+                let (s, _, _) = self.image(ins[0], linear)?;
+                let (d, _, _) = self.image(ins[1], linear)?;
+                self.pay(&px, cost::FE * 2)?;
                 let nd = &self.r.doc.nodes[n];
                 let o = if name == "feBlend" {
                     let m = nd.attr("mode").and_then(BlendMode::parse).unwrap_or(BlendMode::Normal);
@@ -849,14 +957,14 @@ impl Run<'_, '_> {
                         _ => CompositeOp::Over,
                     };
                     fe::composite(&s, &d, &px, op)
-                };
-                self.push(n, o, linear, sub, px);
+                }?;
+                self.push(n, o, linear, sub, px)?;
             }
             "feColorMatrix" => {
                 let ins = one(self);
                 let sub = self.subregion(n, &ins, false);
                 let px = self.px_of(&sub);
-                let (img, _, _) = self.image(ins[0], linear);
+                let (img, _, _) = self.image(ins[0], linear)?;
                 let nd = &self.r.doc.nodes[n];
                 let vals = nd.attr("values").and_then(number_list);
                 let m = match nd.attr("type").map(|s| s.trim()).unwrap_or("matrix") {
@@ -882,16 +990,17 @@ impl Run<'_, '_> {
                         _ => fe::IDENTITY_MATRIX,
                     },
                 };
-                let o = fe::color_matrix(&img, &px, &m);
-                self.push(n, o, linear, sub, px);
+                self.pay(&px, cost::FE)?;
+                let o = fe::color_matrix(&img, &px, &m)?;
+                self.push(n, o, linear, sub, px)?;
             }
             "feComponentTransfer" => {
                 let ins = one(self);
                 let sub = self.subregion(n, &ins, false);
                 let px = self.px_of(&sub);
-                let (img, _, _) = self.image(ins[0], linear);
+                let (img, _, _) = self.image(ins[0], linear)?;
                 let mut fns = [TransferFn::Identity, TransferFn::Identity, TransferFn::Identity, TransferFn::Identity];
-                let kids: Vec<usize> = self.r.doc.elements(n).collect();
+                let kids: Vec<usize> = self.r.kids(n).collect();
                 for k in kids {
                     let kn = &self.r.doc.nodes[k];
                     let slot = match kn.name() {
@@ -917,15 +1026,19 @@ impl Run<'_, '_> {
                         _ => TransferFn::Identity,
                     };
                 }
+                if !self.r.m.spend(4 * cost::TABLE) {
+                    return None;
+                }
                 let t = [fns[0].table(), fns[1].table(), fns[2].table(), fns[3].table()];
-                let o = fe::component_transfer(&img, &px, &t);
-                self.push(n, o, linear, sub, px);
+                self.pay(&px, cost::FE)?;
+                let o = fe::component_transfer(&img, &px, &t)?;
+                self.push(n, o, linear, sub, px)?;
             }
             "feMorphology" => {
                 let ins = one(self);
                 let sub = self.subregion(n, &ins, false);
                 let px = self.px_of(&sub);
-                let (img, ib, _) = self.image(ins[0], linear);
+                let (img, ib, _) = self.image(ins[0], linear)?;
                 let dilate = self.r.doc.nodes[n].attr("operator").map(|s| s.trim() == "dilate").unwrap_or(false);
                 let rad = num_pair(self.r, n, "radius").unwrap_or(Some((0.0, 0.0))).unwrap_or((0.0, 0.0));
                 let o = if rad.0 < 0.0 || rad.1 < 0.0 || (rad.0 == 0.0 && rad.1 == 0.0) {
@@ -933,36 +1046,46 @@ impl Run<'_, '_> {
                 } else {
                     let rx = crate::fmath::round(self.ux(rad.0).abs()) as usize;
                     let ry = crate::fmath::round(self.uy(rad.1).abs()) as usize;
-                    fe::morphology(&img, &ib, &px, rx.min(self.w), ry.min(self.h), dilate)
+                    let (rx, ry) = (rx.min(self.w), ry.min(self.h));
+                    // The window's side for each pixel, along each axis: the rows read are `ry` more on either side.
+                    let wide = IRect { y0: px.y0.saturating_sub(ry), y1: (px.y1 + ry).min(self.h), ..px };
+                    self.pay(&wide, cost::FE + (2 * rx as u64 + 1) * cost::SOLID)?;
+                    self.pay(&px, cost::FE + (2 * ry as u64 + 1) * cost::SOLID)?;
+                    fe::morphology(&img, &ib, &px, rx, ry, dilate)?
                 };
-                self.push(n, o, linear, sub, px);
+                self.push(n, o, linear, sub, px)?;
             }
             "feTile" => {
                 let ins = one(self);
                 let sub = self.subregion(n, &ins, true);
                 let px = self.px_of(&sub);
-                let (img, ib, _) = self.image(ins[0], linear);
-                let o = fe::tile(&img, &ib, &px);
-                self.push(n, o, linear, sub, px);
+                let (img, ib, _) = self.image(ins[0], linear)?;
+                self.pay(&px, cost::FE)?;
+                let o = fe::tile(&img, &ib, &px)?;
+                self.push(n, o, linear, sub, px)?;
             }
             "feDropShadow" => {
                 let ins = one(self);
                 let sub = self.subregion(n, &ins, false);
                 let px = self.px_of(&sub);
-                let (img, ib, _) = self.image(ins[0], linear);
+                let (img, ib, _) = self.image(ins[0], linear)?;
                 let sd = num_pair(self.r, n, "stdDeviation").unwrap_or(Some((2.0, 2.0))).unwrap_or((2.0, 2.0));
                 let (sx, sy) = if sd.0 < 0.0 || sd.1 < 0.0 { (0.0, 0.0) } else { (self.ux(sd.0).abs(), self.uy(sd.1).abs()) };
                 let dx = self.ux(num_attr(self.r, n, "dx", 2.0));
                 let dy = self.uy(num_attr(self.r, n, "dy", 2.0));
                 let c = st.flood_color;
                 let col = fe::color_in_space([c.r, c.g, c.b], c.a * st.flood_opacity as f32, linear);
-                let o = drop_shadow(&img, &ib, &px, sx, sy, dx, dy, col);
-                self.push(n, o, linear, sub, px);
+                if !self.r.m.spend(blur_cost(self.w, self.h, fe::box_size(sx), fe::box_size(sy))) {
+                    return None;
+                }
+                self.pay(&all, cost::FE * 2)?;
+                let o = drop_shadow(&img, &ib, &px, sx, sy, dx, dy, col)?;
+                self.push(n, o, linear, sub, px)?;
             }
             "feTurbulence" => {
                 let sub = self.subregion(n, &[], false);
                 let px = self.px_of(&sub);
-                let mut img = Pixmap::new(self.w, self.h);
+                let mut img = self.blank()?;
                 let nd = &self.r.doc.nodes[n];
                 let bf = match nd.attr("baseFrequency").map(number_list) {
                     None => Some((0.0, 0.0)),
@@ -989,16 +1112,18 @@ impl Run<'_, '_> {
                         None
                     };
                     // baseFrequency is not scaled by primitiveUnits (Chromium); the seed is truncated (spec).
-                    fe::turbulence(&mut img, &px, &map, seed as i64, fx, fy, octaves.min(32), fractal, tile);
+                    let octaves = octaves.min(32);
+                    self.pay(&px, cost::FE + 4 * octaves as u64 * cost::NOISE)?;
+                    fe::turbulence(&mut img, &px, &map, seed as i64, fx, fy, octaves, fractal, tile, &self.r.m)?;
                 }
-                self.push(n, img, linear, sub, px);
+                self.push(n, img, linear, sub, px)?;
             }
             "feDisplacementMap" => {
                 let ins = [self.input_of(n, "in"), self.input_of(n, "in2")];
                 let sub = self.subregion(n, &ins, false);
                 let px = self.px_of(&sub);
-                let (s, sb, _) = self.image(ins[0], linear);
-                let (m, _, _) = self.image(ins[1], linear);
+                let (s, sb, _) = self.image(ins[0], linear)?;
+                let (m, _, _) = self.image(ins[1], linear)?;
                 let sel = |a: &str| match self.r.doc.nodes[n].attr(a).map(|s| s.trim()) {
                     Some("R") => 0,
                     Some("G") => 1,
@@ -1006,39 +1131,35 @@ impl Run<'_, '_> {
                     _ => 3,
                 };
                 let scale = num_attr(self.r, n, "scale", 0.0);
-                let o = fe::displacement(&s, &m, &px, &sb, self.ux(scale), self.uy(scale), sel("xChannelSelector"), sel("yChannelSelector"));
-                self.push(n, o, linear, sub, px);
+                self.pay(&px, cost::FE)?;
+                let o = fe::displacement(&s, &m, &px, &sb, self.ux(scale), self.uy(scale), sel("xChannelSelector"), sel("yChannelSelector"))?;
+                self.push(n, o, linear, sub, px)?;
             }
             "feConvolveMatrix" => {
                 let ins = one(self);
                 let sub = self.subregion(n, &ins, false);
                 let px = self.px_of(&sub);
-                let (img, ib, _) = self.image(ins[0], linear);
-                let o = self.convolve(n, &img, &ib, &px).unwrap_or_else(|| Pixmap::new(self.w, self.h));
-                self.push(n, o, linear, sub, px);
+                let (img, ib, _) = self.image(ins[0], linear)?;
+                let o = match self.convolve(n, &img, &ib, &px) {
+                    Some(o) => o,
+                    None => self.blank()?,
+                };
+                self.push(n, o, linear, sub, px)?;
             }
             "feDiffuseLighting" | "feSpecularLighting" => {
                 let ins = one(self);
                 let sub = self.subregion(n, &ins, false);
                 let px = self.px_of(&sub);
-                let (img, _, _) = self.image(ins[0], linear);
-                let o = self.lighting(n, &name, &img, &px, &st, linear).unwrap_or_else(|| Pixmap::new(self.w, self.h));
-                self.push(n, o, linear, sub, px);
+                let (img, _, _) = self.image(ins[0], linear)?;
+                let o = match self.lighting(n, &name, &img, &px, &st, linear) {
+                    Some(o) => o,
+                    None => self.blank()?,
+                };
+                self.push(n, o, linear, sub, px)?;
             }
-            "feImage" => {
-                let sub = self.subregion(n, &[], false);
-                let px = self.px_of(&sub);
-                let img = self.fe_image(n, &sub).unwrap_or_else(|| Pixmap::new(self.w, self.h));
-                // The image is sRGB.
-                let mut img = img;
-                if linear {
-                    fe::convert(&mut img, true);
-                }
-                self.push(n, img, linear, sub, px);
-            }
-            _ => return false,
+            _ => return None,
         }
-        true
+        Some(())
     }
 
     fn convolve(&self, n: usize, img: &Pixmap, ib: &IRect, px: &IRect) -> Option<Pixmap> {
@@ -1059,7 +1180,7 @@ impl Run<'_, '_> {
             }
         };
         let kernel = nd.attr("kernelMatrix").and_then(number_list)?;
-        if kernel.len() != order.0 * order.1 {
+        if order.0.checked_mul(order.1) != Some(kernel.len()) {
             return None;
         }
         let divisor = match nd.attr("divisor") {
@@ -1086,12 +1207,13 @@ impl Run<'_, '_> {
         let preserve_alpha = nd.attr("preserveAlpha").map(|s| s.trim() == "true").unwrap_or(false);
         let bias = num_attr(self.r, n, "bias", 0.0);
         let c = fe::Convolve { order, kernel: &kernel, divisor, bias, target, edge, preserve_alpha };
-        Some(fe::convolve(img, ib, px, &c))
+        self.pay(px, cost::FE + (kernel.len() as u64).saturating_mul(cost::KERNEL))?;
+        fe::convolve(img, ib, px, &c)
     }
 
     fn lighting(&self, n: usize, name: &str, img: &Pixmap, px: &IRect, st: &style::Style, linear: bool) -> Option<Pixmap> {
         let r = &*self.r;
-        let light_node = r.doc.elements(n).find(|&k| matches!(r.doc.nodes[k].name(), "feDistantLight" | "fePointLight" | "feSpotLight"))?;
+        let light_node = r.kids(n).find(|&k| matches!(r.doc.nodes[k].name(), "feDistantLight" | "fePointLight" | "feSpotLight"))?;
         let ln = &r.doc.nodes[light_node];
         let na = |a: &str, d: f64| num_attr(r, light_node, a, d);
         // Positions: user space → working pixels; z scales by the mean of the axis scales.
@@ -1139,15 +1261,21 @@ impl Run<'_, '_> {
         };
         let c = fe::color_in_space([st.lighting_color.r, st.lighting_color.g, st.lighting_color.b], 1.0, linear);
         let color = [c[0] as f64 * 255.0, c[1] as f64 * 255.0, c[2] as f64 * 255.0];
-        Some(fe::lighting(img, px, &light, kind, surface, color))
+        self.pay(px, cost::LIGHT)?;
+        fe::lighting(img, px, &light, kind, surface, color)
     }
 
+    #[inline(never)]
     /// feImage: an element (`#id`) or a `data:` image, placed in the subregion `sub` (working pixels).
     fn fe_image(&mut self, n: usize, sub: &Rect) -> Option<Pixmap> {
         let inv = self.ft.invert()?;
         let dst = sub.transform(&inv);
-        let href = self.r.doc.nodes[n].href()?.trim().to_string();
-        let mut out = Pixmap::new(self.w, self.h);
+        let doc = self.r.doc;
+        let href = doc.nodes[n].href()?.trim();
+        if !self.r.m.level() || !self.r.m.spend_n(href.len(), cost::TEXT) {
+            return None;
+        }
+        let mut out = self.blank()?;
         if let Some(id) = href.strip_prefix('#') {
             let target = self.r.doc.by_id(id)?;
             let tn = &self.r.doc.nodes[target];
@@ -1162,49 +1290,48 @@ impl Run<'_, '_> {
                 Transform::translate(dst.x, dst.y)
             };
             let parent = tn.parent.unwrap_or(target);
-            let style = self.r.doc_style(parent);
-            let ctx = Ctx { ts: self.ft.mul(&t), vw: self.vctx.vw, vh: self.vctx.vh, style, ctx_fill: None, ctx_stroke: None, ctx_elem: None };
+            let ctx = Ctx::bare(self.ft.mul(&t), self.vctx.vw, self.vctx.vh, self.r.doc_style(parent));
             let mut sub_r = self.r.sub(self.w, self.h);
             sub_r.render(target, &ctx, &mut out);
             return Some(out);
         }
         // A data: image (an external file is never fetched).
-        let (mime, data) = crate::image::parse_data_url(&href)?;
+        let (is_svg, data) = crate::image::parse_data_url(href, &self.r.m)?;
+        let data = self.r.m.keep(data, href.len())?;
         let par = self.r.doc.nodes[n].attr("preserveAspectRatio").map(parse_par).unwrap_or_default();
-        if mime.contains("svg") {
-            let svg = crate::Svg::parse(&data).ok()?;
+        if is_svg {
+            let m = self.r.m.clone();
+            let mark = m.held();
+            let svg = match crate::Svg::parse_with(&data, &m) {
+                Ok(s) => s,
+                Err(_) => {
+                    m.release_to(mark);
+                    return None;
+                }
+            };
             let (iw, ih) = svg.size_f();
             let vb = svg.view_box.unwrap_or(Rect::new(0.0, 0.0, iw, ih));
             let t = self.ft.mul(&view_box_transform(&Rect::new(0.0, 0.0, iw, ih), &par, dst.x, dst.y, dst.w, dst.h));
             let t = t.mul(&view_box_transform(&vb, &svg.par, 0.0, 0.0, iw, ih));
-            let mut rr = Renderer::new(&svg.doc, &svg.props, self.r.opts, self.w, self.h);
+            // As deep as an `<image>`'s, and from the same budget (it began again at the top: SR10652).
+            let mut rr = Renderer::with_meter(&svg.doc, &svg.props, self.r.opts, self.w, self.h, m.clone());
+            rr.depth = self.r.depth + 4;
             svg.render_into(&mut rr, t, vb, &mut out);
+            m.release_to(mark);
             return Some(out);
         }
         let dec = self.r.opts.image_decoder?;
-        let img = dec(&data)?;
-        if img.width == 0 || img.height == 0 || img.rgba.len() < img.width * img.height * 4 {
-            return None;
-        }
-        let (iw, ih) = (img.width as f64, img.height as f64);
+        let pic = crate::render::raster_image(dec, &data, &self.r.m)?;
+        let (iw, ih) = pic.size;
         let it = self.ft.mul(&view_box_transform(&Rect::new(0.0, 0.0, iw, ih), &par, dst.x, dst.y, dst.w, dst.h));
-        let inv = it.invert()?;
-        let mut pix = Pixmap::new(img.width, img.height);
-        for (d, s) in pix.data.chunks_exact_mut(4).zip(img.rgba.chunks_exact(4)) {
-            let a = s[3] as u32;
-            for c in 0..3 {
-                d[c] = crate::raster::div255(s[c] as u32 * a) as u8;
-            }
-            d[3] = s[3];
-        }
         let mut q = Path::new();
         q.move_to(0.0, 0.0);
         q.line_to(iw, 0.0);
         q.line_to(iw, ih);
         q.line_to(0.0, ih);
         q.close();
-        let sh = Shader::Image { inv, pix, smooth: true, repeat: false, cubic: None };
-        if let Some(c) = fill_coverage(&q.transform(&it), FillRule::NonZero, self.w, self.h, true) {
+        let sh = pic.shader(&it, true, None)?;
+        if let Some(c) = fill_coverage_in(&q.transform(&it), FillRule::NonZero, self.w, self.h, true, &self.r.m) {
             self.r.paint_coverage(&mut out, &c, &sh, 1.0);
         }
         Some(out)

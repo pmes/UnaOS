@@ -13,7 +13,7 @@ use hevc_core::tables::*;
 use hevc_core::{Decoder, Frame};
 
 fn decode(stream: &[u8]) -> Vec<Frame> {
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
     d.decode_annexb(stream).expect("decode");
     d.flush();
     d.take_frames()

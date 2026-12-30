@@ -115,7 +115,7 @@ pub fn package(rel: &str) -> Option<Package> {
 
 /// Decode a whole Annex B stream (every frame, flushed at the end).
 pub fn decode_all(stream: &[u8]) -> Result<Vec<h264_core::Frame>, h264_core::Error> {
-    let mut d = h264_core::Decoder::new();
+    let mut d = h264_core::Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
     let mut frames = Vec::new();
     for u in h264_core::nal::annexb_units(stream) {
         d.decode_nal(u)?;

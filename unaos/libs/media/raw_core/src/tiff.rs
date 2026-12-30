@@ -102,17 +102,28 @@ impl<'a> Reader<'a> {
         Some(if self.le { u32::from_le_bytes(a) } else { u32::from_be_bytes(a) })
     }
 
-    /// The entries of the IFD at `off` and its next-IFD pointer.
+    /// The entries of the IFD at `off` and its next-IFD pointer. PIXELSIZE (SR2067): at most [`crate::MAX_ENTRIES`], and of
+    /// two with one tag the first (TIFF 6.0 §2 has a tag once): an entry names work (a string, another IFD), so a
+    /// thousand of one tag are not a thousand times it.
     pub fn ifd(&self, off: usize) -> Result<(Vec<Entry>, u32), Error> {
         let n = self.u16(off).ok_or(Error::Truncated)? as usize;
         let end = off + 2 + n * 12;
         if end + 4 > self.b.len() {
             return Err(Error::Truncated);
         }
+        if n > crate::MAX_ENTRIES {
+            return Err(Error::Malformed("IFD entries"));
+        }
         let mut v = Vec::new();
         v.try_reserve_exact(n).map_err(|_| Error::OutOfMemory)?;
+        let mut seen = crate::zeroed::<u64>(1024)?;
         for i in 0..n {
             let e = off + 2 + i * 12;
+            let t = self.u16(e).unwrap_or(0) as usize;
+            if seen[t / 64] >> (t % 64) & 1 == 1 {
+                continue;
+            }
+            seen[t / 64] |= 1 << (t % 64);
             v.push(Entry { tag: self.u16(e).unwrap_or(0), typ: self.u16(e + 2).unwrap_or(0), count: self.u32(e + 4).unwrap_or(0), at: e + 8 });
         }
         Ok((v, self.u32(end).unwrap_or(0)))
@@ -151,13 +162,13 @@ impl<'a> Reader<'a> {
         Some((self.u32(s)?, self.u32(s + 4)?))
     }
 
-    /// An ASCII entry up to its first NUL, trimmed. Bytes outside ASCII are dropped.
+    /// An ASCII entry up to its first NUL (or [`crate::MAX_ASCII`] bytes), trimmed. Bytes outside ASCII are dropped.
     pub fn ascii(&self, e: &Entry) -> Option<String> {
         if e.typ != 2 {
             return None;
         }
         let (s, l) = self.value_span(e)?;
-        let raw = &self.b[s..s + l];
+        let raw = &self.b[s..s + l.min(crate::MAX_ASCII)];
         let raw = raw.split(|&c| c == 0).next().unwrap_or(&[]);
         let t: String = raw.iter().filter(|c| c.is_ascii() && !c.is_ascii_control()).map(|&c| c as char).collect();
         let t = String::from(t.trim());
@@ -278,9 +289,9 @@ fn read_ifd(r: &Reader, ents: &[Entry], info: &mut RawInfo, queue: &mut Vec<u32>
                 d.curve = Some([0, 1, 2, 3].map(|i| u(i).map(|v| ((v >> 2) & 0xfff) as u16).unwrap_or(0)));
             }
             tag::SONY_BLACK => {
-                let v: Vec<u32> = (0..e.count.min(4)).filter_map(|i| u(i)).collect();
+                let v: Vec<u64> = (0..e.count.min(4)).filter_map(|i| u(i).map(u64::from)).collect();
                 if !v.is_empty() {
-                    d.black = Some((v.iter().sum::<u32>() / v.len() as u32) as u16);
+                    d.black = Some((v.iter().sum::<u64>() / v.len() as u64) as u16);
                 }
             }
             tag::SONY_WHITE => d.white = u(0).map(|v| v as u16),
@@ -405,7 +416,7 @@ pub fn parse(head: &[u8]) -> Result<RawInfo, Error> {
         if cr2_raw && (d.width == 0 || d.height == 0) {
             // The geometry is the lossless JPEG's SOF3 — read here when the strip lies in the head, else by the decoder.
             if let Some((o, _)) = d.strip {
-                if let Some(f) = head.get(o as usize..).and_then(|b| crate::cr2::frame(b).ok()) {
+                if let Some(f) = head.get(o as usize..).and_then(|b| crate::cr2::frame(&b[..b.len().min(crate::cr2::HEAD)]).ok()) {
                     let (w, h) = f.dims();
                     (d.width, d.height, d.bits) = (w, h, f.bits as u16);
                 }

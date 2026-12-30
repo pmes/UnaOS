@@ -15,7 +15,7 @@
 //! * the **EXIF facts** — Make/Model, the EXIF IFD's exposure, ISO, focal length, lens, DateTimeOriginal.
 //!
 //! Every offset in the file is attacker-shaped: each read is bounds-checked against the slice it is given,
-//! the IFD walk is bounded ([`MAX_IFDS`]) with a visited set, and claimed dimensions are fenced
+//! the IFD walk is bounded ([`MAX_IFDS`], [`MAX_ENTRIES`], the first entry of a tag wins) with a visited set, and claimed dimensions are fenced
 //! ([`MAX_PIXELS`]) before any allocation. Allocation of image-sized buffers is fallible.
 //!
 //! The output surface is pixel_core's: straight RGBA8, row-major, sRGB-encoded ([`color`]).
@@ -120,6 +120,19 @@ pub fn mime_of(head: &[u8]) -> Option<&'static str> {
         Fmt::Nef => MIME_NEF,
         Fmt::Tiff => MIME_TIFF,
     })
+}
+
+/// PIXELSIZE (SR2067): most entries one IFD holds (a camera's largest are near a hundred).
+pub const MAX_ENTRIES: usize = 1024;
+/// Most bytes of one ASCII value read (a lens's name is under a hundred).
+pub const MAX_ASCII: usize = 256;
+
+/// `s` copied, reserved fallibly.
+pub(crate) fn copied<T: Copy>(s: &[T]) -> Result<alloc::vec::Vec<T>, Error> {
+    let mut v = alloc::vec::Vec::new();
+    v.try_reserve_exact(s.len()).map_err(|_| Error::OutOfMemory)?;
+    v.extend_from_slice(s);
+    Ok(v)
 }
 
 /// A zeroed `Vec<T>` of `n`, reserved fallibly.

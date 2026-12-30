@@ -4020,7 +4020,7 @@ crypto_core = { path = "../../libs/sys/crypto_core" }
 # PIXELCORE (SR25): the still-image decoders UnaOS owns — PNG/JPEG/GIF/BMP/QOI/WebP-lossless — AND the one
 # inflater + the SHOTZIP PNG encoder, moved here from `selfhost/inflate.rs` and `video/png.rs` (both now
 # re-exports). no_std + alloc, zero deps; arch-neutral; the same crate Aether (via gneiss_pal) links.
-pixel_core = { path = "../../libs/media/pixel_core" }
+pixel_core = { path = "../../libs/media/pixel_core", default-features = false }
 # KERNEL-FACET-ICC (LEDGER SR367): Facet's ONE ICC engine (no_std + alloc, its one dep libm);
 # pulled only by `facet` (the viewer converts a decoded still's `Image::icc` through `apply_icc_to_srgb`).
 icc_core = { path = "../../libs/media/icc_core", optional = true }

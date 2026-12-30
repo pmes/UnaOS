@@ -259,10 +259,10 @@ const PIXEL_TUS: [&[u8]; 4] = [&NLEFXE_66K, &NLEFXE_66I, &NLEFXG_16K, &NLEFXG_16
 fn av1_pictures(file: Vec<u8>) -> Vec<view::Still> {
     let mut d = Demuxer::open(file).unwrap();
     let t = d.video_track().unwrap().clone();
-    let mut dec = av1_core::image::StreamDecoder::new(&t.config).unwrap();
+    let mut dec = av1_core::image::StreamDecoder::with_budget(&t.config, av1_core::Budget::for_host_of(16 << 30)).unwrap();
     let mut out = Vec::new();
     while let Some(p) = d.next_packet() {
-        let img = av1_core::image::planes_to_rgba(&dec.decode_temporal_unit(&p.data).unwrap(), av1_core::image::Upsampling::Bilinear);
+        let img = av1_core::image::planes_to_rgba(&dec.decode_temporal_unit(&p.data).unwrap(), av1_core::image::Upsampling::Bilinear, &av1_core::Budget::for_host_of(16 << 30)).unwrap();
         out.push(view::Still { width: img.w, height: img.h, rgba: img.rgba });
     }
     out
@@ -299,7 +299,7 @@ fn stated_colour_kat() {
     let t = d.video_track().unwrap().clone();
     let c = t.colour.expect("the colr");
     let data = d.next_packet().unwrap().data;
-    let mut dec = vp8_core::Decoder::new();
+    let mut dec = vp8_core::Decoder::with_budget(vp8_core::Budget::for_host_of(16 << 30));
     let p = dec.decode(&data).unwrap().unwrap();
     let (m, full) = yuv_core::pick(Some(c.matrix), c.full_range, t.width, t.height);
     let pic = yuv_core::Picture { w: 64, h: 48, y: &p.y[..], u: &p.u[..], v: &p.v[..], y_stride: p.y_stride, uv_stride: p.uv_stride, ss: (1, 1), mono: false, bit_depth: 8, full };

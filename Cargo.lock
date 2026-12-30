@@ -54,6 +54,7 @@ dependencies = [
  "crypto_core",
  "css_core",
  "directories",
+ "edit_core",
  "font_core",
  "futures-util",
  "gl_core",
@@ -66,6 +67,7 @@ dependencies = [
  "js_core",
  "kvstore_core",
  "layout_core",
+ "palette_core",
  "pdf_core",
  "pixel_core",
  "psl_core",
@@ -78,6 +80,9 @@ dependencies = [
  "tls_core",
  "tokio",
  "type_core",
+ "una-abi",
+ "vein_core",
+ "vein_ring3",
 ]
 
 [[package]]
@@ -366,6 +371,7 @@ name = "av1-check"
 version = "0.1.0"
 dependencies = [
  "av1_core",
+ "budget_core",
  "demux_core",
 ]
 
@@ -387,6 +393,7 @@ dependencies = [
 name = "av1_core"
 version = "0.1.0"
 dependencies = [
+ "budget_core",
  "demux_core",
  "yuv_core",
 ]
@@ -537,6 +544,10 @@ dependencies = [
  "memchr",
  "serde_core",
 ]
+
+[[package]]
+name = "budget_core"
+version = "0.1.0"
 
 [[package]]
 name = "built"
@@ -2106,6 +2117,7 @@ dependencies = [
  "audio_core",
  "av1_core",
  "bandy",
+ "budget_core",
  "chrono",
  "demux_core",
  "futures-core",
@@ -2267,6 +2279,11 @@ dependencies = [
 [[package]]
 name = "h264_core"
 version = "0.1.0"
+dependencies = [
+ "budget_core",
+ "demux_core",
+ "h264enc_core",
+]
 
 [[package]]
 name = "h264enc_core"
@@ -3723,6 +3740,7 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 name = "pixel-check"
 version = "0.1.0"
 dependencies = [
+ "budget_core",
  "pixel_core",
  "vp8_core",
 ]
@@ -4820,6 +4838,7 @@ dependencies = [
  "anyhow",
  "av1_core",
  "bandy",
+ "budget_core",
  "demux_core",
  "export_core",
  "fit_core",
@@ -4831,6 +4850,7 @@ dependencies = [
  "text_host",
  "timeline_core",
  "tokio",
+ "una-abi",
 ]
 
 [[package]]
@@ -5586,6 +5606,8 @@ dependencies = [
 name = "vp8_core"
 version = "0.1.0"
 dependencies = [
+ "budget_core",
+ "demux_core",
  "yuv_core",
 ]
 
@@ -5593,6 +5615,7 @@ dependencies = [
 name = "vp9_core"
 version = "0.1.0"
 dependencies = [
+ "budget_core",
  "demux_core",
 ]
 

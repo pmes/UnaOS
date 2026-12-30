@@ -1,0 +1,103 @@
+AT 48f9cd707's sources: sizes_pixel and sizes_sites
+test a_refined_coefficient_stays_in_its_type ... FAILED
+test a_small_animation_is_read ... ok
+test frames_times_the_canvas_is_refused_by_name ... FAILED
+test empty_scans_do_not_walk_the_picture_each has been running for over 60 seconds
+test empty_scans_do_not_walk_the_picture_each ... FAILED
+RED a_refined_coefficient_stays_in_its_type: exit status: 101: SIZES file=131 B | thread 'a_refined_coefficient_stays_in_its_type' (1031338) panicked at unaos/libs/media/pixel_core/src/jpeg.rs:839:25: | attempt to add with overflow
+RED frames_times_the_canvas_is_refused_by_name: exit status: 101: SIZES file=3020 B | thread 'frames_times_the_canvas_is_refused_by_name' (1031340) panicked at unaos/libs/media/pixel_core/tests/sizes_pixel.rs:55:9: | assertion `left != right` failed: the memor
+RED empty_scans_do_not_walk_the_picture_each: HANG, stopped after 60 s: SIZES file=500109 B
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 60.06s
+test the_zero_stream_is_a_stream ... ok
+test a_short_stream_is_not_given_a_gigabyte ... FAILED
+test a_baseline_scan_without_its_table_is_refused ... FAILED
+test a_qoi_that_cannot_hold_its_picture_is_not_given_its_buffer ... FAILED
+test a_png_that_cannot_hold_its_picture_is_not_given_its_buffer ... FAILED
+test webp_frames_times_the_canvas_is_refused_by_name ... FAILED
+test a_gif_frame_costs_its_data_and_not_its_claim ... FAILED
+test prefix_groups_are_counted_before_they_are_made ... FAILED
+test png_frames_times_the_canvas_is_refused_by_name ... FAILED
+test a_webp_frame_is_its_headers_size_before_it_is_decoded ... FAILED
+test a_profile_in_half_a_million_pieces has been running for over 60 seconds
+test a_restart_interval_that_never_comes_ends_the_scan has been running for over 60 seconds
+test a_strip_of_one_byte_does_not_inflate_half_a_gigabyte has been running for over 60 seconds
+test profile_chunks_do_not_each_inflate_a_megabyte has been running for over 60 seconds
+test refinements_that_say_nothing_are_counted has been running for over 60 seconds
+test runs_of_empty_blocks_are_stepped_over has been running for over 60 seconds
+test text_chunks_do_not_each_inflate_ten_megabytes has been running for over 60 seconds
+test refinements_that_say_nothing_are_counted ... FAILED
+test a_restart_interval_that_never_comes_ends_the_scan ... FAILED
+test runs_of_empty_blocks_are_stepped_over ... FAILED
+test profile_chunks_do_not_each_inflate_a_megabyte ... FAILED
+test a_profile_in_half_a_million_pieces ... FAILED
+test text_chunks_do_not_each_inflate_ten_megabytes ... FAILED
+test a_strip_of_one_byte_does_not_inflate_half_a_gigabyte ... FAILED
+RED a_short_stream_is_not_given_a_gigabyte: exit status: 101: SIZES file=9 B | thread 'a_short_stream_is_not_given_a_gigabyte' (1033913) panicked at unaos/libs/media/pixel_core/tests/sizes_sites.rs:65:48: | called `Result::unwrap()` on an `Err` value: OutOfMem
+RED a_baseline_scan_without_its_table_is_refused: exit status: 101: SIZES file=104 B | thread 'a_baseline_scan_without_its_table_is_refused' (1033920) panicked at unaos/libs/media/pixel_core/src/jpeg.rs:210:28: | index out of bounds: the len is 0 but the index
+RED a_qoi_that_cannot_hold_its_picture_is_not_given_its_buffer: exit status: 101: SIZES file=31 B | thread 'a_qoi_that_cannot_hold_its_picture_is_not_given_its_buffer' (1033916) panicked at unaos/libs/media/pixel_core/tests/sizes_sites.rs:217:9: | assertion `l
+RED a_png_that_cannot_hold_its_picture_is_not_given_its_buffer: exit status: 101: SIZES file=70 B | thread 'a_png_that_cannot_hold_its_picture_is_not_given_its_buffer' (1033917) panicked at unaos/libs/media/pixel_core/tests/sizes_sites.rs:109:9: | assertion `l
+RED webp_frames_times_the_canvas_is_refused_by_name: exit status: 101: SIZES file=9290 B | thread 'webp_frames_times_the_canvas_is_refused_by_name' (1033951) panicked at unaos/libs/media/pixel_core/tests/sizes_sites.rs:302:9: | assertion `left == right` failed
+RED a_gif_frame_costs_its_data_and_not_its_claim: signal: 6 (SIGABRT) (core dumped): SIZES file=30020 B | memory allocation of 65535000 bytes failed
+RED prefix_groups_are_counted_before_they_are_made: signal: 6 (SIGABRT) (core dumped): SIZES file=48738 B | memory allocation of 1024 bytes failed
+RED png_frames_times_the_canvas_is_refused_by_name: exit status: 101: SIZES file=39881 B | thread 'png_frames_times_the_canvas_is_refused_by_name' (1033932) panicked at unaos/libs/media/pixel_core/tests/sizes_sites.rs:129:9: | assertion `left == right` failed 
+RED a_webp_frame_is_its_headers_size_before_it_is_decoded: exit status: 101: SIZES file=4690 B | thread 'a_webp_frame_is_its_headers_size_before_it_is_decoded' (1033950) panicked at unaos/libs/media/pixel_core/tests/sizes_sites.rs:295:9: | 536881468 bytes of a
+RED refinements_that_say_nothing_are_counted: HANG, stopped after 60 s: SIZES file=320108 B
+RED a_restart_interval_that_never_comes_ends_the_scan: HANG, stopped after 60 s: SIZES file=24114 B
+RED runs_of_empty_blocks_are_stepped_over: HANG, stopped after 60 s: SIZES file=320108 B
+RED profile_chunks_do_not_each_inflate_a_megabyte: HANG, stopped after 60 s: SIZES file=6523070 B
+RED a_profile_in_half_a_million_pieces: HANG, stopped after 60 s: SIZES file=7600118 B
+RED text_chunks_do_not_each_inflate_ten_megabytes: HANG, stopped after 60 s: SIZES file=6502470 B
+RED a_strip_of_one_byte_does_not_inflate_half_a_gigabyte: HANG, stopped after 60 s: SIZES file=3250009 B
+test result: FAILED. 1 passed; 16 failed; 0 ignored; 0 measured; 0 filtered out; finished in 61.68s
+
+AT 8cc6f305d's sources: sizes_round2 (without .stepped() and without a_heap_that_shrinks_meanwhile_is_asked_again: that
+interface was not there; every_format_decodes_on_a_kernel_stack is green there too)
+test the_viewer_closes_before_it_decodes ... FAILED
+test a_new_page_drops_the_old_pages_pictures_first ... FAILED
+test every_format_decodes_on_a_kernel_stack ... ok
+test a_webp_profile_is_counted ... FAILED
+test pictures_opened_in_turn_leave_the_kernel_its_room ... FAILED
+test a_picture_in_an_svg_is_held_to_its_callers_budget ... FAILED
+test an_animation_that_would_take_the_desktop_is_refused ... FAILED
+thread 'the_viewer_closes_before_it_decodes' (1048105) panicked at unaos/libs/media/pixel_core/tests/sizes_round2.rs:148:5:
+thread 'a_new_page_drops_the_old_pages_pictures_first' (1048099) panicked at unaos/libs/media/pixel_core/tests/sizes_round2.rs:157:5:
+thread 'a_webp_profile_is_counted' (1048101) panicked at unaos/libs/media/pixel_core/tests/sizes_kit/mod.rs:130:20:
+RED a_webp_profile_is_counted: exit status: 101: SIZES file=8388668 B | thread 'a_webp_profile_is_counted' (1048114) panicked at unaos/libs/media/pixel_core/tests/sizes_round2.rs:76:9: | 8390076 bytes held
+thread 'pictures_opened_in_turn_leave_the_kernel_its_room' (1048104) panicked at unaos/libs/media/pixel_core/tests/sizes_kit/mod.rs:130:20:
+RED pictures_opened_in_turn_leave_the_kernel_its_room: exit status: 101: SIZES file=0 B | thread 'pictures_opened_in_turn_leave_the_kernel_its_room' (1048113) panicked at unaos/libs/media/pixel_core/tests/sizes_round2.rs:58:9: | 251 MiB held of 256
+thread 'a_picture_in_an_svg_is_held_to_its_callers_budget' (1048100) panicked at unaos/libs/media/pixel_core/tests/sizes_kit/mod.rs:130:20:
+RED a_picture_in_an_svg_is_held_to_its_callers_budget: exit status: 101: SIZES file=141130 B | thread 'a_picture_in_an_svg_is_held_to_its_callers_budget' (1048115) panicked at unaos/libs/media/pixel_core/tests/sizes_round2.rs:98:9: | 33911071 bytes held
+thread 'an_animation_that_would_take_the_desktop_is_refused' (1048102) panicked at unaos/libs/media/pixel_core/tests/sizes_round2.rs:113:5:
+test result: FAILED. 1 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.19s
+
+AT 8cc6f305d's sources: raw_core's sizes_raw (MAX_ENTRIES written as 1024: the name was not there; a_small_frame_is_read and
+a_sliced_strip_is_read_twice_at_most are green there too)
+test a_neutral_of_large_ratios_has_a_gain ... FAILED
+test a_craw_block_of_fifteen_deltas_is_read ... FAILED
+test a_small_frame_is_read ... ok
+test four_large_black_levels_have_a_mean ... FAILED
+test a_slice_does_not_hold_a_window_each ... FAILED
+test a_prediction_stays_in_its_type ... FAILED
+test mutated_raws ... FAILED
+test a_sliced_strip_is_read_twice_at_most ... ok
+test a_private_block_is_decrypted_once ... FAILED
+test a_repeated_exif_entry_is_read_once ... FAILED
+test a_frame_without_bytes_is_truncated ... FAILED
+test an_ifd_of_thousands_is_refused ... FAILED
+RED four_large_black_levels_have_a_mean: exit status: 101: SIZES file=42 B | thread 'four_large_black_levels_have_a_mean' (1029142) panicked at /home/pmes/.rustup/toolchains/nightly-2026-10-26-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/iter
+RED a_slice_does_not_hold_a_window_each: exit status: 101: SIZES file=131119 B | thread 'a_slice_does_not_hold_a_window_each' (1029132) panicked at unaos/libs/media/raw_core/tests/sizes_raw.rs:45:9: | assertion `left != right` failed: the memory ran out before
+RED a_prediction_stays_in_its_type: exit status: 101: SIZES file=66047 B | thread 'a_prediction_stays_in_its_type' (1029126) panicked at unaos/libs/media/raw_core/src/cr2.rs:224:17: | attempt to add with overflow
+RED mutated_raws: exit status: 101: SIZES file=0 B | thread 'mutated_raws' (1029141) panicked at unaos/libs/media/raw_core/src/decode.rs:380:59: | index out of bounds: the len is 16 but the index is 16
+RED a_private_block_is_decrypted_once: exit status: 101: SIZES file=1048992 B | thread 'a_private_block_is_decrypted_once' (1029134) panicked at unaos/libs/media/raw_core/tests/sizes_raw.rs:112:9: | 31459236 bytes of allocation
+RED a_repeated_exif_entry_is_read_once: exit status: 101: SIZES file=100740 B | thread 'a_repeated_exif_entry_is_read_once' (1029133) panicked at unaos/libs/media/raw_core/tests/sizes_raw.rs:90:9: | 207979716 bytes of allocation
+RED a_frame_without_bytes_is_truncated: HANG, stopped after 5 s: SIZES file=47 B
+RED an_ifd_of_thousands_is_refused: exit status: 101: SIZES file=24720 B | thread 'an_ifd_of_thousands_is_refused' (1029136) panicked at unaos/libs/media/raw_core/tests/sizes_raw.rs:97:39: | called `Result::unwrap_err()` on an `Ok` value: RawInfo { le: true, i
+test result: FAILED. 2 passed; 10 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.88s
+
+AT e72211508's sources: pixel_core's sizes_round3 (Budget::host written as DEFAULT)
+RED a_cr2_of_tables_costs_a_few_of_them: exit status: 101: SIZES file=4128894 B | 3801408 bytes of allocation
+RED a_cr2_is_its_jpegs_size: exit status: 101: SIZES file=439 B | 1073628883 bytes of allocation
+RED a_gif_of_dots_costs_its_dots: HANG, stopped after 60 s: SIZES file=11500020 B
+All three fail (the two CR2 tests in one run, the GIF in another).
+tests/reduced.rs calls names that were not there. decode_reduced_within, which it is about, is what e72211508 lacked: it refused the
+24-megapixel JPEGs at both kernels' figures.

@@ -58,9 +58,9 @@ fn parse_app_res(text: &str) -> Result<Vec<(String, String)>, String> {
 
 /// Render `svg` at `px` square and encode it as an RGBA PNG.
 fn icon_png(svg: &[u8], px: u32) -> Result<Vec<u8>, String> {
-    let doc = svg_core::Svg::parse(svg).map_err(|e| format!("icon.svg: {e:?}"))?;
+    let doc = svg_core::Svg::parse_within(svg, &svg_core::Budget::for_host()).map_err(|e| format!("icon.svg: {e:?}"))?;
     let opts = svg_core::Options { fonts: None, image_decoder: None, languages: Vec::new() };
-    let rgba = doc.render_rgba(px, px, &opts).map_err(|e| format!("icon.svg at {px}: {e:?}"))?;
+    let rgba = doc.render_within(px, px, &opts, &svg_core::Budget::for_host()).map_err(|e| format!("icon.svg at {px}: {e:?}"))?.into_straight();
     pixel_core::png::encode::encode_rgba(px, px, &rgba).map_err(|e| format!("png {px}: {e:?}"))
 }
 
@@ -270,7 +270,7 @@ mod tests {
         assert_eq!(mc::res_str(got, mc::RES_KEY_DROPTYPES), Some("text/*\nimage/png"));
         for (px, key) in mc::RES_ICON_SIZES {
             let png = mc::res_get(got, key).unwrap();
-            let im = pixel_core::decode_png(png).unwrap();
+            let im = pixel_core::decode_png_within(png, &pixel_core::Budget::for_host()).unwrap();
             assert_eq!((im.width, im.height), (px, px));
             let c = ((px / 2) * px + px / 2) as usize * 4;
             assert_eq!(&im.rgba[c..c + 4], &[255, 255, 255, 255], "{px}: the centre is the white disc");

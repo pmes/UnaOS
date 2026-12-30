@@ -34,6 +34,10 @@ use alloc::vec::Vec;
 
 pub mod anim;
 pub mod bmp;
+pub mod budget;
+pub use budget::{Budget, Heap, Limit, Over};
+pub mod cost;
+pub use cost::{play_on, show_on, still_of, still_on};
 pub mod crc;
 pub mod deflate { pub use crate::png::encode::zlib_compress as compress; } // PDFWRITE (SR325): the one compressor, SHOTZIP's
 pub mod facts;
@@ -44,11 +48,18 @@ pub mod jpeg;
 pub mod png;
 pub mod qoi;
 pub mod raw;
+mod rect;
+pub mod reduce;
+pub use reduce::{Reduced, decode_reduced_from, decode_reduced_within};
+pub mod source;
+pub use source::Source;
+mod steps;
 #[cfg(feature = "svg")]
 pub mod svg;
+pub mod tiff;
 pub mod webp;
 
-pub use anim::{Animation, FrameInfo, decode_first_frame};
+pub use anim::{Animation, FrameInfo, decode_first_frame_within};
 
 /// One composited animation frame: the whole canvas as it looks while this frame is displayed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,9 +107,24 @@ pub enum Error {
     Checksum(&'static str),
     /// The claimed dimensions exceed [`MAX_DIM`] / [`MAX_PIXELS`] — refused before allocating.
     TooLarge,
+    /// PIXELSIZE (SR10620): the decode is over its [`Budget`], at this limit (memory the machine had not is `OutOfMemory`).
+    OverBudget(Limit),
     /// The allocator declined an image-sized buffer. Every image-sized allocation goes through
     /// `try_reserve` so a kernel heap (48 MiB) answers with this instead of an allocation panic.
     OutOfMemory,
+}
+
+impl From<Over> for Error {
+    fn from(o: Over) -> Error {
+        if o.0 == Limit::Memory { Error::OutOfMemory } else { Error::OverBudget(o.0) }
+    }
+}
+
+impl Error {
+    /// The picture is too large, for this crate or for the caller's budget, and may be a good one.
+    pub fn is_too_large(&self) -> bool {
+        matches!(self, Error::TooLarge | Error::OverBudget(_) | Error::OutOfMemory)
+    }
 }
 
 impl core::fmt::Display for Error {
@@ -111,6 +137,7 @@ impl core::fmt::Display for Error {
             Error::Inflate(e) => write!(f, "inflate: {}", inflate::inflate_reason(*e)),
             Error::Checksum(s) => write!(f, "checksum mismatch: {s}"),
             Error::TooLarge => f.write_str("dimensions too large"),
+            Error::OverBudget(l) => Over(*l).fmt(f),
             Error::OutOfMemory => f.write_str("out of memory"),
         }
     }
@@ -159,46 +186,47 @@ pub fn sniff(bytes: &[u8]) -> Option<Format> {
     }
 }
 
-/// Decode any supported format, chosen by [`sniff`].
+/// [`decode_within`] in a host's room ([`Budget::for_host`]). Every caller states its room; this name and [`jpeg::decode`] stay
+/// only until the last two that do not (svg_core's tests, pdf_core's render/image.rs) do, and behind the feature `host`.
+#[cfg(any(test, feature = "host"))]
 pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
+    decode_within(bytes, &Budget::for_host())
+}
+
+/// Decode any supported format, chosen by [`sniff`], within the caller's `budget` (every frame of an animation is kept, and counted).
+pub fn decode_within(bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
     let Some(format) = sniff(bytes) else {
         // RAWCORE (B444): a TIFF container — a camera raw developed by raw_core, or a plain TIFF's preview.
-        return if raw::is_raw(bytes) { raw::decode(bytes) } else { Err(Error::UnknownFormat) };
+        return if raw::is_raw(bytes) { raw::decode_within(bytes, budget) } else { Err(Error::UnknownFormat) };
     };
     match format {
-        Format::Png => decode_png(bytes),
-        Format::Jpeg => decode_jpeg(bytes),
-        Format::Gif => decode_gif(bytes),
-        Format::Bmp => decode_bmp(bytes),
-        Format::Qoi => decode_qoi(bytes),
-        Format::WebP => decode_webp(bytes),
+        Format::Png => png::decode(bytes, budget),
+        Format::Jpeg => jpeg::decode_within(bytes, budget),
+        Format::Gif => gif::decode(bytes, budget),
+        Format::Bmp => bmp::decode(bytes, budget),
+        Format::Qoi => qoi::decode(bytes, budget),
+        Format::WebP => webp::decode(bytes, budget),
         #[cfg(feature = "svg")]
-        Format::Svg => svg::decode(bytes),
+        Format::Svg => svg::decode_within(bytes, budget),
     }
 }
 
-pub fn decode_png(bytes: &[u8]) -> Result<Image, Error> {
-    png::decode(bytes)
+/// PIXELSIZE (SR10620): a PNG or a JPEG within `budget`.
+pub fn decode_png_within(bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
+    png::decode(bytes, budget)
 }
-pub fn decode_jpeg(bytes: &[u8]) -> Result<Image, Error> {
-    jpeg::decode(bytes)
+pub fn decode_jpeg_within(bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
+    jpeg::decode_within(bytes, budget)
+}
+/// A camera's frame, on `heap` ([`still_on`]): `drivers/xhci/uvc.rs` may name this crate no more often than it did.
+pub fn decode_jpeg_on(bytes: &[u8], heap: impl Into<Heap>) -> Result<Image, Error> {
+    jpeg::decode_within(bytes, &still_on(heap.into()))
 }
 /// JPEG-DCT-SCALE (SR1489): a JPEG at 1/2, 1/4 or 1/8 of its size, the smallest that still covers `at_least`
-/// ([`jpeg::decode_scaled`]); `decode_jpeg` and `decode` are unchanged.
+/// ([`jpeg::decode_scaled`]); [`decode_jpeg_within`] is unchanged.
+#[cfg(any(test, feature = "host"))]
 pub fn decode_jpeg_scaled(bytes: &[u8], at_least: (u32, u32), limits: jpeg::ScaleLimits) -> Result<jpeg::Scaled, Error> {
     jpeg::decode_scaled(bytes, at_least, limits)
-}
-pub fn decode_gif(bytes: &[u8]) -> Result<Image, Error> {
-    gif::decode(bytes)
-}
-pub fn decode_bmp(bytes: &[u8]) -> Result<Image, Error> {
-    bmp::decode(bytes)
-}
-pub fn decode_qoi(bytes: &[u8]) -> Result<Image, Error> {
-    qoi::decode(bytes)
-}
-pub fn decode_webp(bytes: &[u8]) -> Result<Image, Error> {
-    webp::decode(bytes)
 }
 
 impl Image {
@@ -209,7 +237,8 @@ impl Image {
 
     /// Rotate/flip the pixels (and every frame) so the image displays upright per its EXIF
     /// orientation tag (EXIF 2.3 §4.6.4 A, tag 0x0112), then reset `orientation` to 1.
-    /// Orientations 5..=8 swap width and height.
+    /// Orientations 5..=8 swap width and height. When the allocator has no room for the turned copy the picture stays as
+    /// stored and `orientation` still says so (PIXELSIZE SR10620).
     pub fn apply_orientation(&mut self) {
         let o = self.orientation;
         if !(2..=8).contains(&o) {
@@ -217,13 +246,22 @@ impl Image {
             return;
         }
         let (w, h) = (self.width, self.height);
-        let (ow, oh, rgba) = orient_rgba(w, h, &self.rgba, o);
-        self.rgba = rgba;
+        // Every turned copy first, so a refusal part way leaves no frame turned and another not.
+        let Ok((ow, oh, rgba)) = try_orient_rgba(w, h, &self.rgba, o) else { return };
         if let Some(frames) = self.frames.as_mut() {
-            for f in frames.iter_mut() {
-                f.rgba = orient_rgba(w, h, &f.rgba, o).2;
+            let mut turned = Vec::new();
+            if turned.try_reserve_exact(frames.len()).is_err() {
+                return;
+            }
+            for f in frames.iter() {
+                let Ok(t) = try_orient_rgba(w, h, &f.rgba, o) else { return };
+                turned.push(t.2);
+            }
+            for (f, t) in frames.iter_mut().zip(turned) {
+                f.rgba = t;
             }
         }
+        self.rgba = rgba;
         self.width = ow;
         self.height = oh;
         self.orientation = 1;
@@ -234,12 +272,22 @@ impl Image {
 /// `w x h` straight-RGBA picture displayed upright. 5..=8 swap the sides; anything outside 2..=8 is the identity.
 /// THUMB-ORIENTATION (SR1496): the ONE place pixels are turned: [`Image::apply_orientation`], Facet's
 /// `Raster::oriented` and thumb_core's small pictures all call it (R104).
+/// Its copy is taken infallibly: for a picture the caller has already made small; [`try_orient_rgba`] for any other.
 pub fn orient_rgba(w: u32, h: u32, rgba: &[u8], o: u8) -> (u32, u32, Vec<u8>) {
+    try_orient_rgba(w, h, rgba, o).expect("room for a turned picture of the caller's own size")
+}
+
+/// PIXELSIZE (SR10620): [`orient_rgba`], or [`Error::OutOfMemory`]; pixels short of `w x h` are [`Error::Truncated`].
+pub fn try_orient_rgba(w: u32, h: u32, rgba: &[u8], o: u8) -> Result<(u32, u32, Vec<u8>), Error> {
+    let budget = Budget::new(0, u64::MAX, 0); // as large as the picture the caller holds
     if !(2..=8).contains(&o) {
-        return (w, h, rgba.to_vec());
+        return Ok((w, h, budget.copied(rgba)?));
+    }
+    if (w as u64 * h as u64).checked_mul(4).is_none_or(|n| n > rgba.len() as u64) {
+        return Err(Error::Truncated);
     }
     let (w, h) = (w as usize, h as usize);
-    let mut out = alloc::vec![0u8; rgba.len()];
+    let mut out = budget.zeroed(rgba.len())?;
     let ow = if o >= 5 { h } else { w };
     for y in 0..h {
         for x in 0..w {
@@ -258,7 +306,7 @@ pub fn orient_rgba(w: u32, h: u32, rgba: &[u8], o: u8) -> (u32, u32, Vec<u8>) {
             out[d..d + 4].copy_from_slice(&rgba[s..s + 4]);
         }
     }
-    if o >= 5 { (h as u32, w as u32, out) } else { (w as u32, h as u32, out) }
+    Ok(if o >= 5 { (h as u32, w as u32, out) } else { (w as u32, h as u32, out) })
 }
 
 /// Integer non-premultiplied `src-over` of one straight-RGBA pixel onto another — libwebp
@@ -315,21 +363,19 @@ pub(crate) fn loop_from_plays(plays: u32) -> Option<u16> {
 
 /// Check claimed dimensions and return the RGBA byte length, or refuse.
 pub(crate) fn rgba_len(width: u32, height: u32) -> Result<usize, Error> {
-    if width == 0 || height == 0 {
-        return Err(Error::Malformed("zero dimension"));
-    }
-    if width > MAX_DIM || height > MAX_DIM || (width as u64) * (height as u64) > MAX_PIXELS {
+    sides(width, height)?;
+    if (width as u64) * (height as u64) > MAX_PIXELS {
         return Err(Error::TooLarge);
     }
     Ok(width as usize * height as usize * 4)
 }
 
-/// A zeroed buffer of `len` bytes, reserved fallibly.
-pub(crate) fn zeroed(len: usize) -> Result<Vec<u8>, Error> {
-    let mut v = Vec::new();
-    v.try_reserve_exact(len).map_err(|_| Error::OutOfMemory)?;
-    v.resize(len, 0);
-    Ok(v)
+/// The sides alone, of a picture that is never held whole.
+pub(crate) fn sides(width: u32, height: u32) -> Result<(), Error> {
+    if width == 0 || height == 0 {
+        return Err(Error::Malformed("zero dimension"));
+    }
+    if width > MAX_DIM || height > MAX_DIM { Err(Error::TooLarge) } else { Ok(()) }
 }
 
 /// A whole-slice [`inflate::ByteSource`].
@@ -353,31 +399,88 @@ impl inflate::ByteSource for SliceSource<'_> {
     }
 }
 
-/// A [`inflate::Sink`] that keeps the first `cap` bytes and counts (but drops) any excess, so a
-/// stream with trailing garbage past the image still gets its Adler-32 checked.
-pub(crate) struct CappedSink {
-    pub(crate) out: Vec<u8>,
+/// A [`inflate::Sink`] that keeps the first `cap` bytes and refuses the next, which stops the inflater there
+/// (PIXELSIZE SR10621: it dropped the excess and went on, to 512 MiB).
+struct CappedSink<'b> {
+    out: Vec<u8>,
     cap: usize,
+    budget: &'b Budget,
+    paid: usize,
+    over: bool,
 }
 
-impl inflate::Sink for CappedSink {
+impl inflate::Sink for CappedSink<'_> {
     #[inline]
     fn push(&mut self, byte: u8) -> Result<(), ()> {
-        if self.out.len() < self.cap {
-            self.out.push(byte);
+        if self.out.len() >= self.cap {
+            return Err(());
         }
+        if self.out.len() >= self.paid {
+            if self.budget.spend(4096 * cost::DEFLATE_OUT).is_err() {
+                self.over = true;
+                return Err(());
+            }
+            self.paid += 4096;
+        }
+        self.out.push(byte);
         Ok(())
     }
 }
 
 /// Inflate one zlib stream (RFC 1950) into at most `cap` bytes, through the ONE inflater
-/// ([`inflate::zlib_inflate`]) the kernel also uses.
+/// ([`inflate::zlib_inflate`]) the kernel also uses. A stream that ends within `cap` has its Adler-32 checked; one with
+/// more is stopped at the first byte past it and answers its first `cap` (libpng's "extra compressed data"), so a caller
+/// that must tell the two apart passes one more than it wants. What is reserved is held to what `data` can inflate to.
+#[cfg(any(test, feature = "host"))]
 pub fn zlib_decompress(data: &[u8], cap: usize) -> Result<Vec<u8>, Error> {
-    let mut src = SliceSource::new(data);
-    let mut sink = CappedSink { out: Vec::new(), cap };
-    sink.out.try_reserve_exact(cap.min(1 << 28)).map_err(|_| Error::OutOfMemory)?;
-    inflate::zlib_inflate(&mut src, &mut sink).map_err(Error::Inflate)?;
-    Ok(sink.out)
+    zlib_within(data, cap, &Budget::for_host())
+}
+
+pub(crate) fn zlib_within(data: &[u8], cap: usize, budget: &Budget) -> Result<Vec<u8>, Error> {
+    budget.take(inflate::WINDOW as u64)?;
+    let mut src = Metered::new(SliceSource::new(data), budget);
+    let mut sink = CappedSink { out: budget.empty(cap.min(inflate::most_from(data.len())))?, cap, budget, paid: 0, over: false };
+    let r = inflate::zlib_inflate(&mut src, &mut sink);
+    budget.give(inflate::WINDOW as u64);
+    let e = match r {
+        _ if src.over.is_some() || sink.over => src.over.unwrap_or(Over(budget.go_on().err().map_or(Limit::Work, |o| o.0))).into(),
+        Err(inflate::InflateError::OutOfMemory) => Error::OutOfMemory,
+        // `CappedSink` refuses a byte it can pay for when it is full.
+        Ok(_) | Err(inflate::InflateError::SinkRejected) => return Ok(sink.out),
+        Err(e) => Error::Inflate(e),
+    };
+    budget.free(sink.out);
+    Err(e)
+}
+
+/// Bytes of DEFLATE charged to `budget` before they are read, whatever they make (a block of nothing is ten bits). When it
+/// has no more the bytes end, and `over` says so.
+pub struct Metered<'b, S> {
+    src: S,
+    paid: u32,
+    budget: &'b Budget,
+    pub over: Option<Over>,
+}
+
+impl<'b, S> Metered<'b, S> {
+    pub fn new(src: S, budget: &'b Budget) -> Self {
+        Metered { src, paid: 0, budget, over: None }
+    }
+}
+
+impl<S: inflate::ByteSource> inflate::ByteSource for Metered<'_, S> {
+    #[inline]
+    fn next(&mut self) -> Option<u8> {
+        if self.paid == 0 {
+            if let Err(e) = self.budget.spend(4096 * cost::DEFLATE_IN) {
+                self.over = Some(e);
+                return None;
+            }
+            self.paid = 4096;
+        }
+        self.paid -= 1;
+        self.src.next()
+    }
 }
 
 /// Read a big-endian u32 at `i` (caller has bounds-checked).

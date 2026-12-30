@@ -107,7 +107,7 @@ fn craw_block_round_trip_and_binner() {
 
 #[test]
 fn curve_knees() {
-    let c = raw_core::decode::sony_curve(Some([1000, 2000, 3000, 3500]));
+    let c = raw_core::decode::sony_curve(Some([1000, 2000, 3000, 3500])).unwrap();
     assert_eq!(c[1000], 1000);
     assert_eq!(c[1001], 1002);
     assert_eq!(c[2001], 1000 + 2000 + 4);
@@ -182,7 +182,7 @@ fn craw_delta_block_by_layout() {
     assert_eq!(d.coding(), "craw");
     let mut out = [0u16; 32];
     d.row(&row, &mut out).unwrap();
-    let curve = raw_core::decode::sony_curve(None);
+    let curve = raw_core::decode::sony_curve(None).unwrap();
     for i in 0..16 {
         assert_eq!(out[2 * i], curve[(even[i] as usize) << 1] >> 2, "even column {}", 2 * i);
         assert_eq!(out[2 * i + 1], curve[500 << 1] >> 2, "odd column {}", 2 * i + 1);

@@ -64,7 +64,7 @@ fn intra_vectors_decode_to_pinned_planes() {
         assert_eq!((p.width, p.height, p.bit_depth), (pin.1, pin.2, pin.3), "{name}: geometry");
         assert_eq!(h, pin.4, "{name}: decoded planes changed (FNV-1a 64 0x{h:016x})");
         // The RGBA face is total: one pixel per luma sample.
-        let img = planes_to_rgba(&p, Upsampling::Bilinear);
+        let img = planes_to_rgba(&p, Upsampling::Bilinear, &av1_core::Budget::for_host_of(16 << 30)).unwrap();
         assert_eq!(img.rgba.len(), (img.w * img.h * 4) as usize);
         checked += 1;
     }
@@ -77,7 +77,7 @@ fn stream_decoder_matches_the_still_path() {
     // record (as demux_core's HEIF reader hands it), decodes to the same planes as the AVIF path.
     let Some(file) = fetch("kodim23_yuv420_8bpc") else { return };
     let item = common::avif_item(&file).unwrap();
-    let mut d = av1_core::image::StreamDecoder::new(item.av1c.as_deref().unwrap()).unwrap();
+    let mut d = av1_core::image::StreamDecoder::with_budget(item.av1c.as_deref().unwrap(), av1_core::Budget::for_host_of(16 << 30)).unwrap();
     let p = d.decode_temporal_unit(&item.data).unwrap();
     let pin = PINNED.iter().find(|x| x.0 == "kodim23_yuv420_8bpc").unwrap();
     assert_eq!(fnv64(&[&p.y, &p.u, &p.v]), pin.4);
@@ -116,30 +116,30 @@ fn colourone_av1_planes_convert_as_gneiss_pal_does() {
     let p8 = planes(2, 2, 8, (1, 1), false, (vec![120; 4], vec![140], vec![100]), 1, false);
     let p10 = planes(2, 2, 10, (1, 1), false, (vec![400; 4], vec![600], vec![300]), 9, false);
     for up in [Upsampling::Nearest, Upsampling::Bilinear] {
-        assert_eq!(planes_to_rgba(&p8, up).rgba[..4], [71, 133, 146, 255], "{up:?}");
-        assert_eq!(planes_to_rgba(&p10, up).rgba[..4], [9, 128, 145, 255], "{up:?}");
+        assert_eq!(planes_to_rgba(&p8, up, &av1_core::Budget::for_host_of(16 << 30)).unwrap().rgba[..4], [71, 133, 146, 255], "{up:?}");
+        assert_eq!(planes_to_rgba(&p10, up, &av1_core::Budget::for_host_of(16 << 30)).unwrap().rgba[..4], [9, 128, 145, 255], "{up:?}");
     }
     // The stills convention is unchanged: 2 (unspecified) is BT.601 -> (76, 139, 145), 10 is BT.2020's Kr / Kb.
     let p2 = planes(2, 2, 8, (1, 1), false, (vec![120; 4], vec![140], vec![100]), 2, false);
-    assert_eq!(planes_to_rgba(&p2, Upsampling::Nearest).rgba[..3], [76, 139, 145]);
+    assert_eq!(planes_to_rgba(&p2, Upsampling::Nearest, &av1_core::Budget::for_host_of(16 << 30)).unwrap().rgba[..3], [76, 139, 145]);
     let p10cl = planes(2, 2, 10, (1, 1), false, (vec![400; 4], vec![600], vec![300]), 10, false);
-    assert_eq!(planes_to_rgba(&p10cl, Upsampling::Nearest).rgba[..3], [9, 128, 145]);
+    assert_eq!(planes_to_rgba(&p10cl, Upsampling::Nearest, &av1_core::Budget::for_host_of(16 << 30)).unwrap().rgba[..3], [9, 128, 145]);
 }
 
 #[test]
 fn colourone_av1_bilinear_mono_and_the_libyuv_oracle() {
     // 4x2 8-bit 4:2:0 BT.709 limited, Y 120, Cb (100, 180), Cr 128: bilinear 9-3-3-1 gives Cb 100 / 120 / 160 / 180 per column.
     let p = planes(4, 2, 8, (1, 1), false, (vec![120; 8], vec![100, 180], vec![128; 2]), 1, false);
-    let img = planes_to_rgba(&p, Upsampling::Bilinear);
+    let img = planes_to_rgba(&p, Upsampling::Bilinear, &av1_core::Budget::for_host_of(16 << 30)).unwrap();
     let want = [[121, 127, 62], [121, 123, 104], [121, 114, 189], [121, 110, 231]];
     for (col, w) in want.iter().enumerate() {
         assert_eq!(img.rgba[col * 4..][..3], w[..], "col {col}");
     }
     // Monochrome 10-bit limited Y 502 is grey 127 (no chroma planes).
     let m = planes(2, 2, 10, (1, 1), true, (vec![502; 4], vec![], vec![]), 1, false);
-    assert_eq!(planes_to_rgba(&m, Upsampling::Bilinear).rgba[..4], [127, 127, 127, 255]);
+    assert_eq!(planes_to_rgba(&m, Upsampling::Bilinear, &av1_core::Budget::for_host_of(16 << 30)).unwrap().rgba[..4], [127, 127, 127, 255]);
     // ORACLE ONLY: libyuv's quantised chroma (BT.2020 Cb -> B capped at 128/64 in 8-bit units) through the same loop.
     let o = planes(2, 2, 8, (1, 1), false, (vec![120; 4], vec![170], vec![128]), 9, false);
-    assert_eq!(planes_to_rgba_with(&o, Upsampling::Nearest, Conversion::Exact).rgba[..3], [121, 113, 211]);
-    assert_eq!(planes_to_rgba_with(&o, Upsampling::Nearest, Conversion::Libyuv).rgba[..3], [121, 113, 205]);
+    assert_eq!(planes_to_rgba_with(&o, Upsampling::Nearest, Conversion::Exact, &av1_core::Budget::for_host_of(16 << 30)).unwrap().rgba[..3], [121, 113, 211]);
+    assert_eq!(planes_to_rgba_with(&o, Upsampling::Nearest, Conversion::Libyuv, &av1_core::Budget::for_host_of(16 << 30)).unwrap().rgba[..3], [121, 113, 205]);
 }

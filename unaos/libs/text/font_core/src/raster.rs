@@ -16,9 +16,11 @@
 //! (`SkScan_AAAPath.cpp`, `snapY`) does and therefore what Chromium on Linux draws (the M2 oracle measured
 //! it: Chromium's vertical edge coverage comes in exact quarters while horizontal coverage is continuous).
 
+use crate::budget::{
+    GlyphWork, Work, CANVAS, CANVAS_PER_PIXEL, CANVAS_PIXELS, COLUMN, EDGE, EMS_X, EMS_Y, GLYPH_EM2, GLYPH_MARGIN, OUTLINE, PER_SQUARE_PX, PIXELS, PIXEL, RASTER, RASTER_PER_PX, ROW,
+};
 use crate::fmath::{ceil, floor, round, sqrt};
 use crate::path::OutlineSink;
-use alloc::vec;
 use alloc::vec::Vec;
 
 /// An 8-bit coverage bitmap of one glyph. `left`/`top` place its top-left pixel relative to the glyph
@@ -52,6 +54,15 @@ pub enum RenderMode {
     SkiaAaa,
 }
 
+/// Why there is no drawing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// It is past its budget, or larger than a canvas may be: the same the next time.
+    Over,
+    /// The heap had no room for it. That says nothing of the font, and it can be asked for again.
+    NoRoom,
+}
+
 /// Accumulation canvas.
 pub struct Rasterizer {
     w: usize,
@@ -62,13 +73,50 @@ pub struct Rasterizer {
     /// Set when points are snapped to 1/64 px like a FreeType outline (default true).
     pub snap_26_6: bool,
     pub mode: RenderMode,
+    /// What the edges may still cost; one that is spent takes no more of them.
+    work: Work,
 }
 
 const FLATTEN_TOL: f32 = 1.0 / 32.0;
 
 impl Rasterizer {
+    /// [`Rasterizer::with_budget`] for a caller that has none of its own, on a small one that follows the canvas asked for. One that
+    /// cannot be had is blank, and stays so.
     pub fn new(w: usize, h: usize) -> Self {
-        Rasterizer { w, h, acc: vec![0.0; (w + 2) * h], cur: (0.0, 0.0), start: (0.0, 0.0), snap_26_6: true, mode: RenderMode::Exact }
+        Self::with_budget(w, h, CANVAS + CANVAS_PER_PIXEL * (w as u64).saturating_mul(h as u64).min(CANVAS_PIXELS)).unwrap_or_else(|_| Self::on(0, 0, Vec::new(), 0))
+    }
+
+    /// A canvas for a caller's own polygons (a glyph has [`Rasterizer::for_glyph`]) that may cost `steps`: 200 an edge or a piece of a
+    /// curve, 100 for each row and each column it passes. Refused past [`CANVAS_PIXELS`] or when the heap has no room. There is no
+    /// canvas without a budget; when it is spent there is no drawing.
+    pub fn with_budget(w: usize, h: usize, steps: u64) -> Result<Self, Refused> {
+        (w as u64).checked_mul(h as u64).filter(|&a| a <= CANVAS_PIXELS).ok_or(Refused::Over)?;
+        Self::over(w, h, steps)
+    }
+
+    /// The canvas of one glyph asked for at `size` px an em, its box from [`glyph_box`].
+    pub fn for_glyph(w: usize, h: usize, size: f32) -> Result<Self, Refused> {
+        Self::of_glyph(w, h, size, glyph_steps(size))
+    }
+
+    /// The canvas of one glyph on a budget of `steps`, its pixels paid for before they are asked of the heap.
+    fn of_glyph(w: usize, h: usize, size: f32, steps: u64) -> Result<Self, Refused> {
+        let most = (GLYPH_EM2 * size * size) as u64 + GLYPH_MARGIN;
+        let pay = (w as u64).checked_mul(h as u64).filter(|&a| a <= PIXELS.min(most)).ok_or(Refused::Over)? * PIXEL;
+        Self::over(w, h, steps.checked_sub(pay).ok_or(Refused::Over)?)
+    }
+
+    fn over(w: usize, h: usize, steps: u64) -> Result<Self, Refused> {
+        Ok(Self::on(w, h, zeroed(w.checked_add(2).and_then(|w| w.checked_mul(h)).ok_or(Refused::Over)?)?, steps))
+    }
+
+    fn on(w: usize, h: usize, acc: Vec<f32>, steps: u64) -> Self {
+        Rasterizer { w, h, acc, cur: (0.0, 0.0), start: (0.0, 0.0), snap_26_6: true, mode: RenderMode::Exact, work: Work::new(steps) }
+    }
+
+    /// The steps paid so far.
+    pub fn steps(&self) -> u64 {
+        self.work.count().0
     }
 
     pub fn width(&self) -> usize {
@@ -84,6 +132,10 @@ impl Rasterizer {
 
     /// Deposit one straight edge (pixel coordinates, y down).
     pub fn line(&mut self, p0: (f32, f32), p1: (f32, f32)) {
+        // Paid wherever it lies: one that crosses no row was looked at all the same.
+        if !self.work.take(EDGE) {
+            return;
+        }
         if !(p0.0.is_finite() && p0.1.is_finite() && p1.0.is_finite() && p1.1.is_finite()) {
             return;
         }
@@ -105,6 +157,12 @@ impl Rasterizer {
         }
         let dxdy = (b.0 - a.0) / (b.1 - a.1);
         let wf = self.w as f32;
+        // Its rows, and the columns of the canvas it crosses in them all: a straight edge passes each once.
+        let at = |y: f32| (a.0 + (y - a.1) * dxdy).clamp(0.0, wf);
+        let cross = (at(yb) - at(ya)).abs();
+        if !self.work.take((2 + (yb - ya) as usize) * ROW + cross as usize * COLUMN) {
+            return;
+        }
         let mut y = ya;
         let mut row = floor(ya) as usize;
         while y < yb && row < self.h {
@@ -157,13 +215,24 @@ impl Rasterizer {
         }
     }
 
+    /// A curve that lies above the canvas, below it or right of it leaves no mark on it.
+    fn off(&self, p: &[(f32, f32)]) -> bool {
+        p.iter().all(|p| p.1 < -1.0) || p.iter().all(|p| p.1 > self.h as f32 + 1.0) || p.iter().all(|p| p.0 > self.w as f32)
+    }
+
     fn quad(&mut self, p0: (f32, f32), p1: (f32, f32), p2: (f32, f32)) {
+        if !self.work.take(EDGE) || self.off(&[p0, p1, p2]) {
+            return;
+        }
         let ddx = p0.0 - 2.0 * p1.0 + p2.0;
         let ddy = p0.1 - 2.0 * p1.1 + p2.1;
         let dev = sqrt(ddx * ddx + ddy * ddy) * 0.25;
         let n = (ceil(sqrt(dev / FLATTEN_TOL)) as usize).clamp(1, 256);
         let mut prev = p0;
         for k in 1..=n {
+            if self.work.spent() {
+                return;
+            }
             let t = k as f32 / n as f32;
             let mt = 1.0 - t;
             let p = (
@@ -176,6 +245,9 @@ impl Rasterizer {
     }
 
     fn cubic(&mut self, p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32)) {
+        if !self.work.take(EDGE) || self.off(&[p0, p1, p2, p3]) {
+            return;
+        }
         let d1 = ((p0.0 - 2.0 * p1.0 + p2.0), (p0.1 - 2.0 * p1.1 + p2.1));
         let d2 = ((p1.0 - 2.0 * p2.0 + p3.0), (p1.1 - 2.0 * p2.1 + p3.1));
         let m = (d1.0 * d1.0 + d1.1 * d1.1).max(d2.0 * d2.0 + d2.1 * d2.1);
@@ -183,6 +255,9 @@ impl Rasterizer {
         let n = (ceil(sqrt(dev / FLATTEN_TOL)) as usize).clamp(1, 256);
         let mut prev = p0;
         for k in 1..=n {
+            if self.work.spent() {
+                return;
+            }
             let t = k as f32 / n as f32;
             let mt = 1.0 - t;
             let a = mt * mt * mt;
@@ -199,9 +274,13 @@ impl Rasterizer {
     }
 
     /// The signed area covered in each pixel (the running sum of the accumulation row, before the nonzero
-    /// rule): its total is the outline's exact signed area in px², whatever the contours' overlap.
+    /// rule): its total is the outline's exact signed area in px², whatever the contours' overlap. Empty when the edges passed
+    /// the canvas's budget (what is there is not the drawing) or the heap has no room.
     pub fn signed_area(&self) -> Vec<f32> {
-        let mut out = vec![0f32; self.w * self.h];
+        if self.work.spent() {
+            return Vec::new();
+        }
+        let Ok(mut out) = zeroed(self.w * self.h) else { return Vec::new() };
         for y in 0..self.h {
             let mut s = 0.0f32;
             for x in 0..self.w {
@@ -213,18 +292,23 @@ impl Rasterizer {
     }
 
     /// Resolve the accumulation into coverage bytes (nonzero rule).
-    pub fn finish(&self) -> Vec<u8> {
-        let mut out = vec![0u8; self.w * self.h];
-        for y in 0..self.h {
-            let mut s = 0.0f32;
-            for x in 0..self.w {
-                s += self.acc[y * (self.w + 2) + x];
-                let a = s.abs();
-                let v = (a * 256.0) as i32;
-                out[y * self.w + x] = v.clamp(0, 255) as u8;
+    pub fn finish(&self) -> Result<Vec<u8>, Refused> {
+        if self.work.spent() {
+            return Err(Refused::Over);
+        }
+        let mut out = zeroed(self.w * self.h)?;
+        for (row, acc) in out.chunks_exact_mut(self.w.max(1)).zip(self.acc.chunks_exact(self.w + 2)) {
+            let (mut s, mut v) = (0.0f32, 0u8);
+            for (o, &a) in row.iter_mut().zip(acc) {
+                // No edge in this cell (0.0 or -0.0): the sum stands, and no float is touched.
+                if a.to_bits() << 1 != 0 {
+                    s += a;
+                    v = ((s.abs() * 256.0) as i32).clamp(0, 255) as u8;
+                }
+                *o = v;
             }
         }
-        out
+        Ok(out)
     }
 }
 
@@ -293,54 +377,90 @@ pub fn rasterize_glyph_mode(
     sub_y: f32,
     mode: RenderMode,
 ) -> Option<GlyphBitmap> {
-    let path = font.glyph_path(gid)?;
-    if path.is_empty() || size.is_nan() || size <= 0.0 || size > 4096.0 {
+    if size.is_nan() || size <= 0.0 || size > 4096.0 {
         return None;
     }
-    let scale = size / font.units_per_em as f32;
-    // Pixel bounds of the control box (control points bound the curve), with a 1 px margin for snapping.
-    let x0 = floor(sub_x + path.x_min * scale) as i32 - 1;
-    let x1 = ceil(sub_x + path.x_max * scale) as i32 + 1;
-    let y0 = floor(sub_y - path.y_max * scale) as i32 - 1;
-    let y1 = ceil(sub_y - path.y_min * scale) as i32 + 1;
-    let w = (x1 - x0).max(1) as usize;
-    let h = (y1 - y0).max(1) as usize;
-    if w * h > 1 << 22 {
-        return None;
+    rasterize_glyph_on(font, gid, size, sub_x, sub_y, mode).bitmap
+}
+
+/// The steps one glyph asked for at `size` px an em may be drawn in.
+pub(crate) fn glyph_steps(size: f32) -> u64 {
+    let px = ceil(size.clamp(0.0, 4096.0)) as u64;
+    RASTER + (RASTER_PER_PX + PER_SQUARE_PX * px) * px
+}
+
+/// A glyph drawn: its bitmap, the steps it took, and why it is not what was asked for, if it is not.
+pub(crate) struct Drawn {
+    pub bitmap: Option<GlyphBitmap>,
+    pub steps: u64,
+    pub refused: Option<Refused>,
+}
+
+/// [`rasterize_glyph_mode`] with its account. A glyph the font has but whose outline is malformed or past its budget is drawn as
+/// the missing glyph (SR2068), on a quarter of the budget.
+pub(crate) fn rasterize_glyph_on(font: &crate::Font, gid: u16, size: f32, sub_x: f32, sub_y: f32, mode: RenderMode) -> Drawn {
+    let steps = glyph_steps(size);
+    // `Err(None)`: malformed.
+    let draw = |gid: u16, steps: u64, points: u64| -> (Result<Option<GlyphBitmap>, Option<Refused>>, u64) {
+        let work = GlyphWork { steps: Work::new(points), ..GlyphWork::new() };
+        let path = font.glyph_path_in(gid, &work);
+        let read = work.steps.count().0;
+        match path {
+            None => (Err((work.steps.spent() || work.components.spent()).then_some(Refused::Over)), read),
+            Some(p) if p.is_empty() => (Ok(None), read),
+            Some(p) => {
+                let (b, drawn) = rasterize_path(&p, size / font.units_per_em as f32, size, sub_x, sub_y, mode, steps);
+                (b.map_err(Some), read + drawn)
+            }
+        }
+    };
+    let (b, spent) = draw(gid, steps, OUTLINE);
+    match b {
+        Ok(bitmap) => Drawn { bitmap, steps: spent, refused: None },
+        Err(why) if gid != 0 && gid < font.num_glyphs && why != Some(Refused::NoRoom) => {
+            let (b, more) = draw(0, steps / 4, OUTLINE / 4);
+            Drawn { bitmap: b.ok().flatten(), steps: spent + more, refused: why }
+        }
+        Err(why) => Drawn { bitmap: None, steps: spent, refused: why },
     }
-    let mut r = Rasterizer::new(w, h);
+}
+
+/// Where `path`, at `scale` px a unit and asked for at `size` px an em, is drawn: (left, top, width, height) of its control box
+/// (control points bound the curve) with 1 px for snapping, no further than [`EMS_X`] and [`EMS_Y`] ems from its origin. The font
+/// says where the points are; the size asked for says how many pixels that is worth. `None` when nothing of it is there.
+pub fn glyph_box(path: &crate::Path, scale: f32, size: f32, sub_x: f32, sub_y: f32) -> Option<(i32, i32, usize, usize)> {
+    let (ex, ey) = (ceil(EMS_X * size) as i64 + 2, ceil(EMS_Y * size) as i64 + 2);
+    let x0 = (floor(sub_x + path.x_min * scale) as i64).saturating_sub(1).max(-ex);
+    let x1 = (ceil(sub_x + path.x_max * scale) as i64).saturating_add(1).min(ex);
+    let y0 = (floor(sub_y - path.y_max * scale) as i64).saturating_sub(1).max(-ey);
+    let y1 = (ceil(sub_y - path.y_min * scale) as i64).saturating_add(1).min(ey);
+    (x0 < x1 && y0 < y1).then(|| (x0 as i32, y0 as i32, (x1 - x0) as usize, (y1 - y0) as usize))
+}
+
+/// A path at `scale` px a unit, and the steps it took: `Ok(None)` when none of it is in its box or the
+/// box is past [`PIXELS`].
+fn rasterize_path(path: &crate::Path, scale: f32, size: f32, sub_x: f32, sub_y: f32, mode: RenderMode, steps: u64) -> (Result<Option<GlyphBitmap>, Refused>, u64) {
+    let Some((left, top, w, h)) = glyph_box(path, scale, size, sub_x, sub_y) else { return (Ok(None), 0) };
+    if w as u64 * h as u64 > PIXELS {
+        return (Ok(None), 0);
+    }
+    let mut r = match Rasterizer::of_glyph(w, h, size, steps) {
+        Ok(r) => r,
+        Err(why) => return (Err(why), 0),
+    };
     r.mode = mode;
-    {
-        let mut s = Scaled { r: &mut r, scale, ox: sub_x - x0 as f32, oy: sub_y - y0 as f32 };
-        path.replay(&mut s);
-    }
-    let data = r.finish();
-    Some(trim(GlyphBitmap { left: x0, top: y0, width: w as u32, height: h as u32, data }))
+    path.replay(&mut Scaled { r: &mut r, scale, ox: sub_x - left as f32, oy: sub_y - top as f32 });
+    let b = r.finish().map(|data| trim(GlyphBitmap { left, top, width: w as u32, height: h as u32, data }));
+    (b.map(Some), steps - r.work.left())
 }
 
 /// Rasterize a path given in PIXELS (y up, origin at the pen position) — e.g. a hinted outline from
-/// [`crate::hint::Outline::to_path_26_6`] — with the origin at subpixel offset (`sub_x`, `sub_y`).
-pub fn rasterize_path_px(path: &crate::Path, sub_x: f32, sub_y: f32, mode: RenderMode) -> Option<GlyphBitmap> {
-    if path.is_empty() {
+/// [`crate::hint::Outline::to_path_26_6`], asked for at `size` px an em — with the origin at subpixel offset (`sub_x`, `sub_y`).
+pub fn rasterize_path_px(path: &crate::Path, size: f32, sub_x: f32, sub_y: f32, mode: RenderMode) -> Option<GlyphBitmap> {
+    if path.is_empty() || size.is_nan() {
         return None;
     }
-    let x0 = floor(sub_x + path.x_min) as i32 - 1;
-    let x1 = ceil(sub_x + path.x_max) as i32 + 1;
-    let y0 = floor(sub_y - path.y_max) as i32 - 1;
-    let y1 = ceil(sub_y - path.y_min) as i32 + 1;
-    let w = (x1 - x0).max(1) as usize;
-    let h = (y1 - y0).max(1) as usize;
-    if w * h > 1 << 22 {
-        return None;
-    }
-    let mut r = Rasterizer::new(w, h);
-    r.mode = mode;
-    {
-        let mut s = Scaled { r: &mut r, scale: 1.0, ox: sub_x - x0 as f32, oy: sub_y - y0 as f32 };
-        path.replay(&mut s);
-    }
-    let data = r.finish();
-    Some(trim(GlyphBitmap { left: x0, top: y0, width: w as u32, height: h as u32, data }))
+    rasterize_path(path, 1.0, size, sub_x, sub_y, mode, glyph_steps(size)).0.ok().flatten()
 }
 
 /// [`rasterize_glyph_mode`] with a [`Hinting`](crate::hint::Hinting) mode. `Slight` hints TrueType outlines with
@@ -359,13 +479,30 @@ pub fn rasterize_glyph_hinted(
 ) -> Option<GlyphBitmap> {
     // FONTSCRAFT (B640): the auto-hinter reads the stored (default-master) points; an instanced variable face draws
     // its varied outline unhinted (DESIGN-LANGUAGE §2.2: no hinting at scale >= 2) rather than the wrong master.
-    if hinting == crate::hint::Hinting::None || !hinter.hintable || font.is_instanced() {
-        return rasterize_glyph_mode(font, gid, size, sub_x, sub_y, mode);
+    if size.is_nan() || size <= 0.0 || size > 4096.0 {
+        return None;
     }
-    match hinter.hint(font, gid, size) {
-        Some(o) => rasterize_path_px(&o.to_path_26_6(), sub_x, sub_y, mode),
-        None => rasterize_glyph_mode(font, gid, size, sub_x, sub_y, mode),
+    rasterize_glyph_hinted_on(font, hinter, gid, size, sub_x, sub_y, mode, hinting).bitmap
+}
+
+/// [`rasterize_glyph_hinted`] with its account, the hinter's own work not in it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rasterize_glyph_hinted_on(font: &crate::Font, hinter: &mut crate::hint::autofit::AutoHinter, gid: u16, size: f32, sub_x: f32, sub_y: f32, mode: RenderMode, hinting: crate::hint::Hinting) -> Drawn {
+    let hinted = if hinting == crate::hint::Hinting::None || !hinter.hintable || font.is_instanced() { None } else { hinter.hint(font, gid, size) };
+    let Some(path) = hinted.map(|o| o.to_path_26_6()) else { return rasterize_glyph_on(font, gid, size, sub_x, sub_y, mode) };
+    if path.is_empty() {
+        return Drawn { bitmap: None, steps: 0, refused: None };
     }
+    let (b, steps) = rasterize_path(&path, 1.0, size, sub_x, sub_y, mode, glyph_steps(size));
+    Drawn { refused: b.as_ref().err().copied(), bitmap: b.ok().flatten(), steps }
+}
+
+/// `n` zeroes, if the heap has room for them.
+fn zeroed<T: Copy + Default>(n: usize) -> Result<Vec<T>, Refused> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n).map_err(|_| Refused::NoRoom)?;
+    v.resize(n, T::default());
+    Ok(v)
 }
 
 /// Drop all-zero border rows/columns.
@@ -393,7 +530,10 @@ fn trim(b: GlyphBitmap) -> GlyphBitmap {
         r -= 1;
     }
     let (nw, nh) = (r - l, bt - t);
-    let mut data = Vec::with_capacity(nw * nh);
+    let mut data = Vec::new();
+    if data.try_reserve_exact(nw * nh).is_err() {
+        return b;
+    }
     for y in t..bt {
         data.extend_from_slice(&b.data[y * w + l..y * w + r]);
     }
@@ -403,6 +543,7 @@ fn trim(b: GlyphBitmap) -> GlyphBitmap {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
 
     fn fill(r: &mut Rasterizer, pts: &[(f32, f32)]) {
         for i in 0..pts.len() {
@@ -414,7 +555,7 @@ mod tests {
     fn unit_square_is_full() {
         let mut r = Rasterizer::new(4, 4);
         fill(&mut r, &[(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)]);
-        let c = r.finish();
+        let c = r.finish().unwrap();
         assert_eq!(&c[4..8], &[0, 255, 255, 0]);
         assert_eq!(&c[8..12], &[0, 255, 255, 0]);
         assert_eq!(&c[0..4], &[0, 0, 0, 0]);
@@ -425,7 +566,7 @@ mod tests {
         // A square from x=0.5..1.5 covers half of pixels 0 and 1.
         let mut r = Rasterizer::new(3, 1);
         fill(&mut r, &[(0.5, 0.0), (1.5, 0.0), (1.5, 1.0), (0.5, 1.0)]);
-        let c = r.finish();
+        let c = r.finish().unwrap();
         assert_eq!(c, vec![128, 128, 0]);
     }
 
@@ -434,12 +575,12 @@ mod tests {
         // Right triangle covering exactly half of a 1x1 pixel: area 0.5 → 128.
         let mut r = Rasterizer::new(2, 1);
         fill(&mut r, &[(0.0, 0.0), (1.0, 1.0), (0.0, 1.0)]);
-        let c = r.finish();
+        let c = r.finish().unwrap();
         assert_eq!(c, vec![128, 0]);
         // A triangle spanning 4 px wide, 1 px tall: areas 1/8, 3/8, 5/8, 7/8 of each pixel.
         let mut r = Rasterizer::new(4, 1);
         fill(&mut r, &[(0.0, 0.0), (4.0, 1.0), (0.0, 1.0)]);
-        let c = r.finish();
+        let c = r.finish().unwrap();
         assert_eq!(c, vec![224, 160, 96, 32]);
     }
 
@@ -450,12 +591,12 @@ mod tests {
         let sq = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (0.0, 1.0)];
         fill(&mut r, &sq);
         fill(&mut r, &[(1.0, 0.0), (3.0, 0.0), (3.0, 1.0), (1.0, 1.0)]);
-        assert_eq!(r.finish(), vec![255, 255, 255]);
+        assert_eq!(r.finish().unwrap(), vec![255, 255, 255]);
         // A counter-wound inner square punches a hole.
         let mut r = Rasterizer::new(3, 1);
         fill(&mut r, &[(0.0, 0.0), (3.0, 0.0), (3.0, 1.0), (0.0, 1.0)]);
         fill(&mut r, &[(1.0, 0.0), (1.0, 1.0), (2.0, 1.0), (2.0, 0.0)]);
-        assert_eq!(r.finish(), vec![255, 0, 255]);
+        assert_eq!(r.finish().unwrap(), vec![255, 0, 255]);
     }
 
     #[test]
@@ -464,11 +605,11 @@ mod tests {
         let pts = [(0.0, 0.3), (1.0, 0.3), (1.0, 1.3), (0.0, 1.3)];
         let mut r = Rasterizer::new(1, 2);
         fill(&mut r, &pts);
-        assert_eq!(r.finish(), vec![179, 76]);
+        assert_eq!(r.finish().unwrap(), vec![179, 76]);
         let mut r = Rasterizer::new(1, 2);
         r.mode = RenderMode::SkiaAaa;
         fill(&mut r, &pts);
-        assert_eq!(r.finish(), vec![192, 64]);
+        assert_eq!(r.finish().unwrap(), vec![192, 64]);
     }
 
     #[test]
@@ -484,7 +625,7 @@ mod tests {
             })
             .collect();
         fill(&mut r, &pts);
-        let sum: f64 = r.finish().iter().map(|&v| v as f64 / 255.0).sum();
+        let sum: f64 = r.finish().unwrap().iter().map(|&v| v as f64 / 255.0).sum();
         let want = core::f64::consts::PI * 100.0;
         assert!((sum - want).abs() / want < 0.004, "{sum} vs {want}");
     }

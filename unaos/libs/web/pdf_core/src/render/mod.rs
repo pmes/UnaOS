@@ -27,17 +27,18 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use svg_core::fe::{BlendMode, IRect};
-use svg_core::geom::{Path, Transform};
+use svg_core::geom::{Path, Seg, Transform};
 use svg_core::paint::{Shader, premul};
-use svg_core::raster::{Coverage, FLATTEN_TOL, FillRule, Mask, div255, fill_polys, paint_coverage};
-use svg_core::stroke::stroke_polys;
+use svg_core::raster::{Coverage, FLATTEN_TOL, FillRule, div255, fill_polys_in, paint_coverage_in};
+use svg_core::stroke::stroke_polys_in;
 
 pub use svg_core::raster::Pixmap;
 
 use self::colour::{Colour, ColourSpace};
 use self::image::Img;
 use self::state::{GState, TextMatrices, TextState, refuse};
-use crate::content::{Op, ops};
+use crate::budget::{Kept, Limits, Meter, cost};
+use crate::content::{Op, each_in};
 use crate::doc::{Document, Page};
 use crate::object::{Dict, Object, Stream};
 use crate::{Error, MAX_DEPTH};
@@ -49,7 +50,8 @@ pub const MAX_FORM_DEPTH: usize = 16;
 pub struct Rendered {
     /// Opaque RGBA (white paper first, so premultiplied and straight agree).
     pub pixmap: Pixmap,
-    /// Features met and not drawn as the file asks, by name, each once (e.g. "JPXDecode", "soft mask").
+    /// Features met and not drawn as the file asks, by name, each once (e.g. "JPXDecode", "soft mask"); "budget" when
+    /// something was left out because it would have cost too much.
     pub refused: Vec<&'static str>,
 }
 
@@ -75,8 +77,8 @@ pub struct TextRun<'a> {
 /// A Type 3 glyph to draw: its content stream, its resources (empty: the caller's), and glyph space -> text space.
 #[derive(Clone, Debug, Default)]
 pub struct Type3Glyph {
-    pub proc_: Vec<u8>,
-    pub resources: Dict,
+    pub proc_: Rc<[u8]>,
+    pub resources: Rc<Dict>,
     pub m: [f64; 6],
 }
 
@@ -122,7 +124,32 @@ impl TextSink for TextLog {
 
 impl Page {
     /// Render the page's CropBox at `dpi` (72 = one pixel per point), /Rotate applied clockwise.
+    ///
+    /// Within the document's budget ([`crate::Budget::read`] and [`crate::Budget::draw`], the whole of both for each
+    /// page): when it runs out, the page is what was drawn so far, and `refused` says "budget".
     pub fn render(&self, doc: &Document, dpi: f64, sink: &mut dyn TextSink) -> Result<Rendered, Error> {
+        let whole = Limits { work: doc.budget().page_work(), ..doc.budget().draw };
+        self.render_on(doc, dpi, sink, &Meter::owned(whole))
+    }
+
+    /// [`Page::render`] for a caller that draws several pages in one go: `sum` is what they may all cost together, and
+    /// this one is paid from what is left of it. The pictures the caller keeps are its own to hold there.
+    pub fn render_on(&self, doc: &Document, dpi: f64, sink: &mut dyn TextSink, sum: &Meter) -> Result<Rendered, Error> {
+        let _turn = doc.turn_of(sum.left());
+        let mut limits = doc.budget().draw;
+        limits.work = limits.work.min(sum.left());
+        limits.mem = limits.mem.min(sum.spare());
+        let m = Meter::new(limits);
+        m.set_aside(doc.budget().pictures.min(sum.left() - limits.work));
+        let r = self.draw(doc, dpi, sink, &m);
+        sum.spend(m.used().0.saturating_add(doc.meter().used().0).min(sum.left()));
+        r
+    }
+
+    fn draw(&self, doc: &Document, dpi: f64, sink: &mut dyn TextSink, m: &Rc<Meter>) -> Result<Rendered, Error> {
+        if let Some(why) = &self.lost {
+            return Err(why.clone());
+        }
         let s = dpi / 72.0;
         if !(s > 0.0 && s.is_finite()) {
             return Err(Error::Unsupported("render dpi"));
@@ -137,10 +164,11 @@ impl Page {
         let (w, h) = if self.rotate == 90 || self.rotate == 270 { (ph, pw) } else { (pw, ph) };
         let base = self.device(dpi);
         let (w, h) = (w as usize, h as usize);
-        let mut canvas = Pixmap::new(w, h);
+        let mut canvas = m.layer(w, h).ok_or(Error::TooLarge)?;
         canvas.data.fill(255);
         let mut it = Interp {
             doc,
+            m: m.clone(),
             canvas,
             gs: GState::new(base),
             stack: Vec::new(),
@@ -150,13 +178,31 @@ impl Page {
             pending_clip: None,
             text: TextMatrices::default(),
             text_clip: None,
-            res: self.resources.clone(),
+            res: Rc::new(self.resources.clone()),
             refused: Vec::new(),
+            unread: 0,
             sink,
             depth: 0,
         };
-        it.run(&ops(&self.contents)); it.annots(self, base);
-        Ok(Rendered { pixmap: it.canvas, refused: it.refused })
+        let failures = doc.file().failures();
+        let own = doc.contents_of(self);
+        // The page's own copy is the caller's; one read now is ours.
+        if matches!(own, alloc::borrow::Cow::Borrowed(_)) || m.hold(own.len()) {
+            it.run(&own);
+        }
+        it.annots(self, base);
+        let failures = doc.file().failures().wrapping_sub(failures);
+        if failures != it.unread {
+            // Not a picture, which is a grey box: words or a drawing are missing, and nothing on the page would say so.
+            return Err(Error::Read);
+        }
+        if failures > 0 {
+            refuse(&mut it.refused, "file not read");
+        }
+        if m.stopped().is_some() || doc.meter().stopped().is_some() {
+            refuse(&mut it.refused, "budget");
+        }
+        Ok(Rendered { pixmap: it.canvas.take(), refused: it.refused })
     }
 
     /// PDF4ANNOTS (SR343): the page's initial CTM at `dpi` — default user space onto the rendered pixmap (the CropBox's
@@ -184,7 +230,9 @@ pub fn png(p: &Pixmap) -> Result<Vec<u8>, &'static str> {
 
 struct Interp<'d, 's> {
     doc: &'d Document,
-    canvas: Pixmap,
+    /// DOCSIZE (SR10655): what this page's drawing may cost ([`crate::Budget::draw`]).
+    m: Rc<Meter>,
+    canvas: Kept<Pixmap>,
     gs: GState,
     stack: Vec<GState>,
     /// The current path, in user space.
@@ -197,10 +245,24 @@ struct Interp<'d, 's> {
     /// Text rendering modes 4-7: glyph outlines (device space) added to the clip at ET.
     text_clip: Option<Path>,
     /// The current content stream's resources.
-    res: Dict,
+    res: Rc<Dict>,
     refused: Vec<&'static str>,
+    /// How often the file could not be read for a picture.
+    unread: u32,
     sink: &'s mut dyn TextSink,
     depth: usize,
+}
+
+/// A form ready to run: its /Matrix, /BBox, decoded content and resources, counted while they are held.
+struct Parts {
+    m: Transform,
+    bbox: Option<[f64; 4]>,
+    data: Kept<Vec<u8>>,
+    res: Rc<Dict>,
+}
+
+fn path_bytes(p: &Path) -> usize {
+    p.segs.capacity() * core::mem::size_of::<Seg>()
 }
 
 fn nums(op: &Op) -> Vec<f64> {
@@ -224,25 +286,48 @@ fn matrix(doc: &Document, o: Option<&Object>) -> Option<Transform> {
 }
 
 impl Interp<'_, '_> {
-    fn run(&mut self, list: &[Op]) {
-        for op in list {
+    /// The operators of `data`, one at a time, until they end or the budget does.
+    fn run(&mut self, data: &[u8]) {
+        let doc = self.doc;
+        for op in each_in(data, doc.meter()) {
+            if !self.m.spend(cost::OP) {
+                break;
+            }
             self.op(op);
         }
     }
 
-    fn resource(&self, cat: &[u8], name: &[u8]) -> Option<Object> {
-        let table = self.doc.get(self.res.get(cat)?);
-        let o = table.as_dict()?.get(name)?.clone();
-        Some(self.doc.get(&o))
+    /// Room for `n` more segments of the current path.
+    fn more(&mut self, n: usize) -> bool {
+        self.m.grow(&mut self.path.segs, n)
     }
 
-    fn op(&mut self, op: &Op) {
-        let n = nums(op);
+    fn resource(&self, cat: &[u8], name: &[u8]) -> Option<Object> {
+        self.find(cat, name).ok().filter(|o| *o != Object::Null)
+    }
+
+    /// The resource of that name (null: there is none), or why it could not be read.
+    fn find(&self, cat: &[u8], name: &[u8]) -> Result<Object, crate::Error> {
+        // Every key before it is compared, each time.
+        let get = |d: &Dict, k: &[u8]| {
+            if !self.m.spend_n(d.len(), cost::KEY) {
+                return Err(crate::Error::TooLarge);
+            }
+            d.get(k).map_or(Ok(Object::Null), |o| self.doc.fetch(o))
+        };
+        match get(&self.res, cat)? {
+            Object::Dict(d) => get(&d, name),
+            _ => Ok(Object::Null),
+        }
+    }
+
+    fn op(&mut self, mut op: Op) {
+        let mut n = nums(&op);
         let name = op.operands.first().and_then(Object::as_name).map(<[u8]>::to_vec);
         match op.operator.as_slice() {
             // --- graphics state (§8.4.4)
             b"q" => {
-                if self.stack.len() < MAX_DEPTH {
+                if self.stack.len() < MAX_DEPTH && self.m.spend(cost::SAVE) {
                     self.stack.push(self.gs.clone());
                 }
             }
@@ -260,44 +345,43 @@ impl Interp<'_, '_> {
             b"M" if n.len() == 1 => self.gs.miter_limit = n[0],
             b"d" => {
                 if let (Some(a), Some(ph)) = (op.operands.first().and_then(Object::as_array), op.operands.get(1).and_then(Object::as_f64)) {
-                    self.gs.dash = a.iter().filter_map(Object::as_f64).collect();
-                    self.gs.dash_phase = ph;
+                    self.gs.set_dash(a, ph, Object::as_f64);
                 }
             }
             b"gs" => {
                 if let Some(Object::Dict(d)) = name.and_then(|nm| self.resource(b"ExtGState", &nm)) {
-                    if let Some(sm) = self.gs.apply_ext(&d, self.doc, &mut self.refused) {
+                    if let Some(sm) = self.gs.apply_ext(&d, self.doc, &self.m, &mut self.refused) {
                         self.soft_mask(&sm);
                     }
                 }
             }
             // --- path construction (§8.5.2)
-            b"m" if n.len() == 2 => {
+            b"m" if n.len() == 2 && self.more(1) => {
                 self.path.move_to(n[0], n[1]);
                 self.cur = (n[0], n[1]);
                 self.start = self.cur;
             }
-            b"l" if n.len() == 2 => {
+            b"l" if n.len() == 2 && self.more(1) => {
                 self.path.line_to(n[0], n[1]);
                 self.cur = (n[0], n[1]);
             }
-            b"c" if n.len() == 6 => {
+            b"c" if n.len() == 6 && self.more(1) => {
                 self.path.cubic_to((n[0], n[1]), (n[2], n[3]), (n[4], n[5]));
                 self.cur = (n[4], n[5]);
             }
-            b"v" if n.len() == 4 => {
+            b"v" if n.len() == 4 && self.more(1) => {
                 self.path.cubic_to(self.cur, (n[0], n[1]), (n[2], n[3]));
                 self.cur = (n[2], n[3]);
             }
-            b"y" if n.len() == 4 => {
+            b"y" if n.len() == 4 && self.more(1) => {
                 self.path.cubic_to((n[0], n[1]), (n[2], n[3]), (n[2], n[3]));
                 self.cur = (n[2], n[3]);
             }
-            b"h" => {
+            b"h" if self.more(1) => {
                 self.path.close();
                 self.cur = self.start;
             }
-            b"re" if n.len() == 4 => {
+            b"re" if n.len() == 4 && self.more(5) => {
                 self.path.extend(&rect_path(n[0], n[1], n[2], n[3]));
                 self.cur = (n[0], n[1]);
                 self.start = self.cur;
@@ -318,12 +402,16 @@ impl Interp<'_, '_> {
             b"CS" | b"cs" => {
                 if let Some(o) = op.operands.first() {
                     if let Some(sp) = ColourSpace::parse(o, &self.res, self.doc) {
-                        *self.colour_mut(op.operator == b"CS") = Colour::of(sp);
+                        let held = sp.weight().0;
+                        let Some(lease) = self.m.keep((), held) else { return };
+                        *self.colour_mut(op.operator == b"CS") = Colour::of(sp, Some(lease));
                     }
                 }
             }
             b"SC" | b"SCN" | b"sc" | b"scn" => {
-                let pat = op.operands.last().and_then(Object::as_name).map(<[u8]>::to_vec);
+                let pat = op.operands.last().and_then(Object::as_name).map(Rc::from);
+                n.truncate(colour::MAX_COMPS);
+                n.shrink_to_fit();
                 let c = self.colour_mut(op.operator[0] == b'S');
                 if !n.is_empty() {
                     c.comps = n;
@@ -331,13 +419,13 @@ impl Interp<'_, '_> {
                 c.pattern = pat;
             }
             b"G" | b"g" if n.len() == 1 => {
-                *self.colour_mut(op.operator == b"G") = Colour { space: Rc::new(ColourSpace::Gray), comps: n, pattern: None };
+                *self.colour_mut(op.operator == b"G") = Colour::device(ColourSpace::Gray, n);
             }
             b"RG" | b"rg" if n.len() == 3 => {
-                *self.colour_mut(op.operator == b"RG") = Colour { space: Rc::new(ColourSpace::Rgb), comps: n, pattern: None };
+                *self.colour_mut(op.operator == b"RG") = Colour::device(ColourSpace::Rgb, n);
             }
             b"K" | b"k" if n.len() == 4 => {
-                *self.colour_mut(op.operator == b"K") = Colour { space: Rc::new(ColourSpace::Cmyk), comps: n, pattern: None };
+                *self.colour_mut(op.operator == b"K") = Colour::device(ColourSpace::Cmyk, n);
             }
             // --- shadings, XObjects, inline images
             b"sh" => {
@@ -346,23 +434,32 @@ impl Interp<'_, '_> {
                 }
             }
             b"Do" => {
-                if let Some(Object::Stream(s)) = name.and_then(|nm| self.resource(b"XObject", &nm)) {
-                    match s.dict.name(b"Subtype") {
-                        Some(b"Form") => self.form(&s),
+                let failures = self.doc.file().failures();
+                match name.map(|nm| self.find(b"XObject", &nm)) {
+                    Some(Ok(Object::Stream(s))) => match s.dict.name(b"Subtype") {
+                        Some(b"Form") => self.form(s),
                         Some(b"Image") => {
-                            if let Some(img) = image::xobject(&s, &self.res, self.doc) {
-                                self.draw_image(img);
-                            }
+                            let shown = self.shown();
+                            let img = image::xobject(&s, &self.res, self.doc, &self.m, shown, &mut self.refused);
+                            self.unread += self.doc.file().failures().wrapping_sub(failures);
+                            self.draw_image(img);
                         }
                         _ => {}
+                    },
+                    // It is there and was not read: where a picture would be.
+                    Some(Err(_)) => {
+                        self.unread += self.doc.file().failures().wrapping_sub(failures);
+                        self.draw_image(Img::Refused("object not read"))
                     }
+                    _ => {}
                 }
             }
             b"BI" => {
-                if let (Some(Object::Dict(d)), Some(Object::String(data))) = (op.operands.first(), op.operands.get(1)) {
-                    if let Some(img) = image::inline(d, data, &self.res, self.doc) {
-                        self.draw_image(img);
-                    }
+                let mut given = op.operands.drain(..);
+                if let (Some(Object::Dict(d)), Some(Object::String(data))) = (given.next(), given.next()) {
+                    let shown = self.shown();
+                    let img = image::inline(d, data, &self.res, self.doc, &self.m, shown, &mut self.refused);
+                    self.draw_image(img);
                 }
             }
             // --- text (§9.3, §9.4)
@@ -386,11 +483,14 @@ impl Interp<'_, '_> {
             b"Tf" if n.len() == 1 => {
                 if let Some(nm) = name {
                     let font = match self.resource(b"Font", &nm) {
-                        Some(Object::Dict(d)) => d,
-                        _ => Dict::new(),
+                        Some(Object::Dict(d)) => {
+                            let held = d.weight().held();
+                            self.m.keep(d, held).map(Rc::new)
+                        }
+                        _ => None,
                     };
                     let t: &mut TextState = &mut self.gs.text;
-                    t.font_name = nm;
+                    t.font_name = nm.into();
                     t.font = font;
                     t.size = n[0];
                 }
@@ -452,9 +552,12 @@ impl Interp<'_, '_> {
         let col = if stroke { &self.gs.stroke } else { &self.gs.fill };
         if let Some(p) = col.pattern.clone() {
             let o = self.resource(b"Pattern", &p)?;
-            return shading::pattern(&o, self.gs.base, &self.res, self.doc, &mut self.refused);
+            return shading::pattern(&o, self.gs.base, &self.res, self.doc, &self.m, &mut self.refused);
         }
         if matches!(*col.space, ColourSpace::Pattern(_)) {
+            return None;
+        }
+        if !self.m.spend(col.space.weight().1) {
             return None;
         }
         let c = col.rgb();
@@ -463,7 +566,13 @@ impl Interp<'_, '_> {
 
     /// Composite a coverage region through the clip and the soft mask, under the blend mode (Normal: source-over).
     fn paint(&mut self, mut c: Coverage, sh: &Shader, opacity: f32) {
+        if self.gs.hidden {
+            return;
+        }
         for m in [&self.gs.clip, &self.gs.soft_mask].into_iter().flatten() {
+            if !self.m.spend_n(c.w * c.h, cost::MASK) {
+                return;
+            }
             for yy in 0..c.h {
                 for xx in 0..c.w {
                     let i = yy * c.w + xx;
@@ -473,18 +582,30 @@ impl Interp<'_, '_> {
             }
         }
         if self.gs.blend != BlendMode::Normal {
-            let mut layer = Pixmap::new(self.canvas.w, self.canvas.h);
-            paint_coverage(&mut layer, &c, sh, opacity);
+            let Some(mut layer) = self.m.layer(self.canvas.w, self.canvas.h) else { return };
+            paint_coverage_in(&mut layer, &c, sh, opacity, &self.m);
             let r = IRect { x0: c.x, y0: c.y, x1: c.x + c.w, y1: c.y + c.h };
-            blend::composite(&mut self.canvas, &layer, r, self.gs.blend);
+            blend::composite(&mut self.canvas, &layer, r, self.gs.blend, &self.m);
             return;
         }
-        paint_coverage(&mut self.canvas, &c, sh, opacity);
+        paint_coverage_in(&mut self.canvas, &c, sh, opacity, &self.m);
+    }
+
+    /// The pixels a device-space path covers.
+    fn region(&self, device: &Path, rule: FillRule) -> Option<Coverage> {
+        let polys = device.flatten_in(FLATTEN_TOL, &self.m)?;
+        fill_polys_in(&polys, rule, self.canvas.w, self.canvas.h, true, false, &self.m)
+    }
+
+    /// Fill a path given in the space of `t`.
+    fn fill_through(&mut self, path: &Path, t: &Transform, sh: &Shader) {
+        if let Some(d) = path.transform_in(t, &self.m) {
+            self.fill_device(&d, FillRule::NonZero, sh, self.gs.fill_alpha);
+        }
     }
 
     fn fill_device(&mut self, device: &Path, rule: FillRule, sh: &Shader, opacity: f32) {
-        let polys = device.flatten(FLATTEN_TOL);
-        if let Some(c) = fill_polys(&polys, rule, self.canvas.w, self.canvas.h, true) {
+        if let Some(c) = self.region(device, rule) {
             self.paint(c, sh, opacity);
         }
     }
@@ -492,8 +613,8 @@ impl Interp<'_, '_> {
     fn stroke_user(&mut self, path: &Path, ts: &Transform) {
         let Some(sh) = self.shader(true) else { return };
         let st = self.gs.stroke_style(ts);
-        let polys = stroke_polys(path, &st, ts);
-        if let Some(c) = fill_polys(&polys, FillRule::NonZero, self.canvas.w, self.canvas.h, true) {
+        let Some(polys) = stroke_polys_in(path, &st, ts, &self.m) else { return };
+        if let Some(c) = fill_polys_in(&polys, FillRule::NonZero, self.canvas.w, self.canvas.h, true, false, &self.m) {
             self.paint(c, &sh, self.gs.stroke_alpha);
         }
     }
@@ -508,22 +629,31 @@ impl Interp<'_, '_> {
         let ctm = self.gs.ctm;
         if let Some(rule) = fill {
             if let Some(sh) = self.shader(false) {
-                self.fill_device(&path.transform(&ctm), rule, &sh, self.gs.fill_alpha);
+                if let Some(d) = path.transform_in(&ctm, &self.m) {
+                    self.fill_device(&d, rule, &sh, self.gs.fill_alpha);
+                }
             }
         }
         if stroke {
             self.stroke_user(&path, &ctm);
         }
         if let Some(rule) = self.pending_clip.take() {
-            self.clip_device(&path.transform(&ctm), rule);
+            match path.transform_in(&ctm, &self.m) {
+                Some(d) => self.clip_device(&d, rule),
+                None => self.gs.hidden = true,
+            }
         }
     }
 
     /// Intersect the clip with a device-space path.
     fn clip_device(&mut self, device: &Path, rule: FillRule) {
         let (w, h) = (self.canvas.w, self.canvas.h);
-        let mut mask = Mask::new(w, h, 0);
-        if let Some(c) = fill_polys(&device.flatten(FLATTEN_TOL), rule, w, h, true) {
+        // A clip that cannot be made hides everything until it is restored; one that covers nothing does so too.
+        let Some(mut mask) = self.m.mask(w, h) else {
+            self.gs.hidden = true;
+            return;
+        };
+        if let Some(c) = self.region(device, rule) {
             mask.union_coverage(&c);
         }
         if let Some(old) = &self.gs.clip {
@@ -535,7 +665,7 @@ impl Interp<'_, '_> {
     /// `sh`: the shading over the current clip (its /BBox when it has one), in shading space = the CTM.
     fn shade(&mut self, o: &Object) {
         let ctm = self.gs.ctm;
-        let Some(p) = shading::shading(o, ctm, &self.res, self.doc, &mut self.refused) else { return };
+        let Some(p) = shading::shading(o, ctm, &self.res, self.doc, &self.m, &mut self.refused) else { return };
         let area = match p.bbox {
             Some(b) => rect_path(b[0], b[1], b[2] - b[0], b[3] - b[1]).transform(&ctm),
             None => rect_path(0.0, 0.0, self.canvas.w as f64, self.canvas.h as f64),
@@ -543,26 +673,35 @@ impl Interp<'_, '_> {
         self.fill_device(&area, FillRule::NonZero, &p.shader, self.gs.fill_alpha);
     }
 
+    /// The pixels an image would cover, across and down.
+    fn shown(&self) -> (f64, f64) {
+        let t = &self.gs.ctm;
+        let long = |a: f64, b: f64| svg_core::fmath::sqrt(a * a + b * b);
+        (long(t.a, t.b), long(t.c, t.d))
+    }
+
     /// An image fills the unit square of user space (§8.3.4): image row 0 at the top (y = 1).
     fn draw_image(&mut self, img: Img) {
         let ctm = self.gs.ctm;
-        let polys = rect_path(0.0, 0.0, 1.0, 1.0).transform(&ctm).flatten(FLATTEN_TOL);
-        let Some(mut c) = fill_polys(&polys, FillRule::NonZero, self.canvas.w, self.canvas.h, true) else { return };
-        let to_image = |pix: &Pixmap| ctm.then_pre(&Transform::new(1.0 / pix.w as f64, 0.0, 0.0, -1.0 / pix.h as f64, 0.0, 1.0)).invert();
+        let Some(mut c) = self.region(&rect_path(0.0, 0.0, 1.0, 1.0).transform(&ctm), FillRule::NonZero) else { return };
+        let to_image = |(w, h): (f64, f64)| ctm.then_pre(&Transform::new(1.0 / w, 0.0, 0.0, -1.0 / h, 0.0, 1.0)).invert();
         match img {
             Img::Refused(name) => {
                 refuse(&mut self.refused, name);
                 self.paint(c, &Shader::Solid(shading::REFUSED_GREY), self.gs.fill_alpha);
             }
-            Img::Pix { pix, smooth } => {
-                let Some(inv) = to_image(&pix) else { return };
-                let sh = Shader::Image { inv, pix, smooth, repeat: false, cubic: None };
+            Img::Pix { pix, size, smooth } => {
+                let Some(inv) = to_image(size) else { return };
+                let sh = pix.map(|pix| Shader::Image { inv, pix, smooth, repeat: false, cubic: None });
                 self.paint(c, &sh, self.gs.fill_alpha);
             }
-            Img::Stencil { pix, smooth } => {
-                let Some(inv) = to_image(&pix) else { return };
+            Img::Stencil { pix, size, smooth } => {
+                let Some(inv) = to_image(size) else { return };
                 let Some(fill) = self.shader(false) else { return };
-                let mask = Shader::Image { inv, pix, smooth, repeat: false, cubic: None };
+                let mask = pix.map(|pix| Shader::Image { inv, pix, smooth, repeat: false, cubic: None });
+                if !self.m.spend_n(c.w * c.h, svg_core::budget::cost::IMAGE) {
+                    return;
+                }
                 for yy in 0..c.h {
                     for xx in 0..c.w {
                         let i = yy * c.w + xx;
@@ -580,38 +719,51 @@ impl Interp<'_, '_> {
 
     /// A form XObject (§8.10): its /Matrix, its /BBox clip, its own resources; a transparency group ([`group`]) draws
     /// into its own canvas.
-    fn form(&mut self, s: &Stream) {
+    fn form(&mut self, s: Stream) {
+        if self.depth >= MAX_FORM_DEPTH || !self.m.level() || !self.m.spend(cost::FORM) {
+            return;
+        }
         if let Object::Dict(g) = self.doc.get(s.dict.get(b"Group").unwrap_or(&Object::Null)) {
             if matches!(self.doc.get(g.get(b"S").unwrap_or(&Object::Null)).as_name(), Some(b"Transparency")) {
                 return self.group(s, &g);
             }
         }
-        let Some((m, bbox, data, res)) = self.form_parts(s) else { return };
-        self.nested(m, bbox, &data, res);
+        if let Some(p) = self.form_parts(s) {
+            self.nested(p);
+        }
     }
 
     /// A form's /Matrix, /BBox, decoded content and resources (the caller's when it has none).
-    fn form_parts(&self, s: &Stream) -> Option<(Transform, Option<[f64; 4]>, Vec<u8>, Dict)> {
-        let dec = self.doc.decode(s).ok()?;
-        let d = &s.dict;
+    fn form_parts(&self, s: Stream) -> Option<Parts> {
+        let dec = self.doc.decode(&s).ok()?;
+        let Stream { dict: d, data, .. } = s;
+        drop(data);
         let m = matrix(self.doc, d.get(b"Matrix")).unwrap_or(Transform::IDENTITY);
         let bbox: Option<[f64; 4]> = self.doc.get(d.get(b"BBox").unwrap_or(&Object::Null)).as_array().and_then(|a| {
             let v: Vec<f64> = a.iter().filter_map(|x| self.doc.get(x).as_f64()).collect();
             (v.len() == 4).then(|| [v[0].min(v[2]), v[1].min(v[3]), v[0].max(v[2]), v[1].max(v[3])])
         });
-        let res = match d.get(b"Resources").map(|o| self.doc.get(o)) {
-            Some(Object::Dict(r)) => r,
-            _ => self.res.clone(),
+        let (res, held) = match d.get(b"Resources").map(|o| self.doc.get(o)) {
+            Some(Object::Dict(r)) => {
+                let held = r.weight().held();
+                (Rc::new(r), held)
+            }
+            _ => (self.res.clone(), 0),
         };
-        Some((m, bbox, dec.data, res))
+        let held = held + dec.data.len();
+        Some(Parts { m, bbox, data: self.m.keep(dec.data, held)?, res })
     }
 
     /// Run a content stream (a form or a Type 3 glyph) under `m` x CTM, isolated: the graphics state, the path, the
     /// text matrices and the resources come back as they were.
-    fn nested(&mut self, m: Transform, bbox: Option<[f64; 4]>, data: &[u8], res: Dict) {
-        if self.depth >= MAX_FORM_DEPTH {
+    fn nested(&mut self, p: Parts) {
+        let Parts { m, bbox, data, res } = p;
+        if self.depth >= MAX_FORM_DEPTH || !self.m.level() || !self.m.spend(cost::SAVE) {
             return;
         }
+        // The caller's paths wait meanwhile.
+        let waiting = path_bytes(&self.path) + self.text_clip.as_ref().map_or(0, path_bytes);
+        let Some(_waiting) = self.m.keep((), waiting) else { return };
         let saved_gs = self.gs.clone();
         let saved_stack = self.stack.len();
         let saved_path = core::mem::take(&mut self.path);
@@ -626,7 +778,7 @@ impl Interp<'_, '_> {
         self.gs.base = self.gs.ctm;
         let saved_res = core::mem::replace(&mut self.res, res);
         self.depth += 1;
-        self.run(&ops(data));
+        self.run(&data);
         self.depth -= 1;
         self.res = saved_res;
         self.stack.truncate(saved_stack);
@@ -639,13 +791,16 @@ impl Interp<'_, '_> {
 
     /// Show one string through the sink: paint what it returns, then advance Tm.
     fn show(&mut self, bytes: &[u8]) {
+        if !self.m.spend(cost::OP) {
+            return;
+        }
         let g = {
             let t = &self.gs.text;
             let run = TextRun {
                 tm: self.text.tm,
                 ctm: self.gs.ctm,
                 font_name: &t.font_name,
-                font: &t.font,
+                font: t.font(),
                 size: t.size,
                 char_spacing: t.char_spacing,
                 word_spacing: t.word_spacing,
@@ -661,21 +816,29 @@ impl Interp<'_, '_> {
             let ts = self.gs.ctm.then_pre(&self.text.tm);
             if matches!(mode, 0 | 2 | 4 | 6) {
                 if let Some(sh) = self.shader(false) {
-                    self.fill_device(&g.outline.transform(&ts), FillRule::NonZero, &sh, self.gs.fill_alpha);
+                    self.fill_through(&g.outline, &ts, &sh);
                 }
             }
             if matches!(mode, 1 | 2 | 5 | 6) {
                 self.stroke_user(&g.outline, &ts);
             }
             if mode >= 4 {
-                self.text_clip.get_or_insert_with(Path::new).extend(&g.outline.transform(&ts));
+                let Some(d) = g.outline.transform_in(&ts, &self.m) else { return };
+                let t = self.text_clip.get_or_insert_with(Path::new);
+                if self.m.grow_beside(&mut t.segs, d.segs.len(), path_bytes(&d)) {
+                    t.extend(&d);
+                }
             }
         }
         if mode != 3 && mode != 7 {
             for t3 in &g.type3 {
                 let m = Transform::new(t3.m[0], t3.m[1], t3.m[2], t3.m[3], t3.m[4], t3.m[5]);
                 let res = if t3.resources.is_empty() { self.res.clone() } else { t3.resources.clone() };
-                self.nested(self.text.tm.then_pre(&m), None, &t3.proc_, res);
+                if !self.m.spend(cost::FORM) {
+                    return;
+                }
+                let Some(data) = self.m.keep(t3.proc_.to_vec(), t3.proc_.len()) else { return };
+                self.nested(Parts { m: self.text.tm.then_pre(&m), bbox: None, data, res });
             }
         }
         self.text.advance(g.advance);
@@ -688,11 +851,15 @@ impl Interp<'_, '_> {
 impl Interp<'_, '_> {
     fn annots(&mut self, page: &Page, base: Transform) {
         self.stack.clear();
+        let res = Rc::new(page.resources.clone());
         for (a, s) in crate::annots::appearance::painted(page, self.doc) {
+            if self.m.spent() || self.doc.meter().spent() {
+                break;
+            }
             self.gs = GState::new(base.then_pre(&a));
             self.gs.base = base;
-            self.res = page.resources.clone();
-            self.form(&s);
+            self.res = res.clone();
+            self.form(s);
         }
     }
 }

@@ -99,6 +99,13 @@ impl ChaCha20 {
         ChaCha20 { key: *key, nonce: *nonce, counter, buf: [0; 64], used: 64 }
     }
 
+    /// The stream from its byte `at` on (below 256 GiB): a file read or written from the middle.
+    pub fn at(key: &[u8; 32], nonce: &[u8; 12], at: u64) -> Self {
+        let mut s = Self::new(key, nonce, (at / 64) as u32);
+        s.apply_keystream(&mut [0u8; 64][..(at % 64) as usize]);
+        s
+    }
+
     /// XOR the next `data.len()` keystream bytes into `data`.
     pub fn apply_keystream(&mut self, data: &mut [u8]) {
         let mut i = 0;
@@ -122,5 +129,22 @@ impl Drop for ChaCha20 {
     fn drop(&mut self) {
         self.key.zeroize();
         self.buf.zeroize();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stream_from_its_middle_is_the_same_stream() {
+        let (key, nonce) = ([7u8; 32], [9u8; 12]);
+        let mut whole = [0u8; 400];
+        ChaCha20::new(&key, &nonce, 0).apply_keystream(&mut whole);
+        for at in [0usize, 1, 63, 64, 65, 128, 399] {
+            let mut part = [0u8; 400];
+            ChaCha20::at(&key, &nonce, at as u64).apply_keystream(&mut part[at..]);
+            assert_eq!(part[at..], whole[at..], "{at}");
+        }
     }
 }
