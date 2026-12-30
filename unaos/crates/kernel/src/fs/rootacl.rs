@@ -96,6 +96,10 @@ pub fn stamp(mt: &MountTable) -> (usize, usize) {
 /// inherits) is refused to `anon` for write, create-beside, attribute set and unlink, read by `anon`, and written by
 /// the administrator's principal; then removed.
 pub fn selftest() {
+    if crate::tests::unjudged("rootacl-rows", 0) {
+        store_open_leg(None); // the path door's wall needs no row
+        return;
+    }
     let mt = crate::shell::vfs_mount_table();
     let (trees, _) = stamp(&mt);
     let owner = if stamped(&mt, "/system") { SYSTEM_OWNER } else { "none" };
@@ -110,13 +114,12 @@ pub fn selftest() {
     }
     let mut fx = fixture::Fx::names_in(TREES[1], KERNEL_PRINCIPAL);
     let made = fx.file_at(&mt, F, b"rootacl");
-    let anon = "anon";
     let tok = |r: bool| if r { "refused" } else { "ADMITTED" };
-    let w = matches!(mt.write(F, 0, b"x", anon), Err(VfsError::Denied));
-    let c = matches!(mt.create(G, NodeKind::File, anon), Err(VfsError::Denied));
-    let a = matches!(mt.set_attr(F, una_abi::attr_keys::OPENER, AttrValue::Str("X".into()), anon), Err(VfsError::Denied));
-    let u = matches!(mt.unlink(F, anon), Err(VfsError::Denied));
-    let r = mt.open_read(F, anon).is_ok();
+    let w = matches!(mt.write(F, 0, b"x", "anon"), Err(VfsError::Denied));
+    let c = matches!(mt.create(G, NodeKind::File, "anon"), Err(VfsError::Denied));
+    let a = matches!(mt.set_attr(F, una_abi::attr_keys::OPENER, AttrValue::Str("X".into()), "anon"), Err(VfsError::Denied));
+    let u = matches!(mt.unlink(F, "anon"), Err(VfsError::Denied));
+    let r = mt.open_read(F, "anon").is_ok();
     #[cfg(feature = "login")] let mut nb = [0u8; crate::fs::users::NAME_MAX];
     #[cfg(feature = "login")] let admin = crate::fs::users::admin_name(&mut nb).and_then(|n| core::str::from_utf8(&nb[..n]).ok().map(String::from));
     #[cfg(not(feature = "login"))] let admin: Option<String> = None;
@@ -193,21 +196,19 @@ fn machine_store_leg(mt: &MountTable) -> bool {
     let dir = machine_store_dir();
     let made_dir = mt.stat(&dir).is_err() && mt.create(&dir, NodeKind::Dir, KERNEL_PRINCIPAL).is_ok();
     let owned = stamp_store(mt, &dir);
-    let general = alloc::format!("{}/general", dir);
     let scratch = alloc::format!("{}/machinestore-probe", dir);
-    let anon_new = alloc::format!("{}/machinestore-anon", dir);
+    let fresh = alloc::format!("{}/machinestore-anon", dir);
     // FIXTURESAFE (SR10275): the probe names in the machine store's folder are made by this run or not at all: when any
     // is already there the leg SKIPs and touches nothing. The write probe targets the fixture's own scratch file, never
     // the person's `general` store (before, `general` itself took the anon write and a truncate back).
     let plant = alloc::format!("{}/machinestore-plant", dir);
-    if let Some(n) = [&scratch, &anon_new, &plant].iter().find(|n| fixture::taken(&mt, n)) {
+    if let Some(n) = [&scratch, &fresh, &plant].iter().find(|n| fixture::taken(&mt, n)) {
         if made_dir {
             let _ = mt.remove_dir(&dir, KERNEL_PRINCIPAL);
         }
         serial_println!(":: MACHINESTORE: owner={} write=- create=- read=- plant=- boot=- fat-create=- fat-rename=- -> SKIP reason={} ::", if owned { SYSTEM_OWNER } else { "none" }, fixture::taken_why(&mt, n));
         return false;
     }
-    let _ = general;
     let target = scratch;
     let laid = mt.create(&target, NodeKind::File, KERNEL_PRINCIPAL).is_ok() && mt.write(&target, 0, b"probe\n", KERNEL_PRINCIPAL).is_ok();
     let size = mt.stat(&target).map(|s| s.size as u64).unwrap_or(0);
@@ -215,9 +216,9 @@ fn machine_store_leg(mt: &MountTable) -> bool {
     if we >= 0 {
         let _ = mt.truncate(&target, size, KERNEL_PRINCIPAL);
     }
-    let ce = path_write_as(&anon_new, una_abi::PATH_W_TRUNC, 0, b"x", "anon");
+    let ce = path_write_as(&fresh, una_abi::PATH_W_TRUNC, 0, b"x", "anon");
     if ce >= 0 {
-        let _ = mt.unlink(&anon_new, KERNEL_PRINCIPAL);
+        let _ = mt.unlink(&fresh, KERNEL_PRINCIPAL);
     }
     let read = mt.open_read(&target, "anon").is_ok();
     // MACHINESTOREPLANT (rmbp-ledger B1156): plant as `anon` before the stamp (the folder's row lifted at kernel authority),

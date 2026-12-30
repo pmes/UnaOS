@@ -53,7 +53,22 @@ fn said(name: &str) -> bool {
         "verdicts" if cfg!(feature = "tests-at-boot") => ("VERDICTS", "tests=at-boot"),
         // The build was told to stage no sample files.
         "testf" if option_env!("UNAOS_TESTF") == Some("0") => ("TESTF", "samples=not-staged"),
-        "prefsbusy" if settings_elsewhere() => ("PREFSBUSY", "settings=not-on-fat"),
+        "prefsbusy" if native_root() => ("PREFSBUSY", "settings=not-on-fat"),
+        // A disk that takes no writes keeps no setting and no program.
+        "prefsbusy" if refuses(&crate::prefs::path()) => ("PREFSBUSY", "settings=refuse-writes"),
+        "uninstall" if refuses(&crate::prefs::path()) => ("UNINSTALL", "settings=refuse-writes"),
+        "dockpin" if refuses(&crate::prefs::path()) => ("DOCKPIN", "settings=refuse-writes"),
+        "reask" if refuses(&crate::prefs::path()) => ("REASK", "settings=refuse-writes"),
+        "textscale2" if refuses(&crate::prefs::path()) => ("TEXTSCALE2", "settings=refuse-writes"),
+        "settingsmap-legs" if refuses(&crate::prefs::path()) => ("SETTINGSMAP", "legs=reload,switch settings=refuse-writes"),
+        "textedit" if refuses("/") => ("TEXTEDIT", "volume=refuses-writes"),
+        // Parts of the desktop this image is built without.
+        "keychars-field" if cfg!(not(feature = "quarry")) => ("KEYCHARS", "leg=field quarry=absent"),
+        "textscale" if cfg!(not(feature = "quarry")) => ("TEXTSCALE", "quarry=absent"),
+        "appmenu-lock" if cfg!(not(feature = "login")) => ("APPMENU2", "leg=lock-screen accounts=absent"),
+        // The owner rows this one asks about are kept on a native root only.
+        "rootacl-rows" if !native_root() => ("ROOTACL", "root=not-native"),
+        "settings-users" if cfg!(not(feature = "login")) => ("SETTINGS-USERS", "accounts=absent"),
         _ => return false,
     };
     serial_println!(":: {}: {} -> NOT RUN ::", word, why);
@@ -72,8 +87,13 @@ fn root_disk(port: u8) -> bool {
     own
 }
 
-/// Are the settings on another disk than the FAT volume whose loan `tests prefsbusy` takes?
-fn settings_elsewhere() -> bool {
+/// Does the volume that holds `path` take no writes?
+fn refuses(path: &str) -> bool {
+    crate::fs::vfs::home_unwritable(&crate::shell::vfs_mount_table(), path).is_some()
+}
+
+/// Is the root the native volume? (Then the settings are on another disk than the FAT volume whose loan `tests prefsbusy` takes.)
+fn native_root() -> bool {
     crate::shell::vfs_mount_table().volume_name("/").is_ok_and(|n| n == "native")
 }
 

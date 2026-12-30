@@ -2352,26 +2352,20 @@ pub fn battery_selftest(pw: usize, ph: usize) {
     let slot = batt_slot(bw);
     let clock_x = clock_slot(bw).unwrap_or(0);
     let seat_ok = match slot {
-        Some(x0) => bell_slot(bw) == Some(x0 + BATT_ITEM_W() + strip::PAD()) && clock_x > x0 && x0 >= TITLE_X0() + CELL_W(), // MENUBARSLOTS (B499): one PAD left of the bell, its right neighbour in the flow
+        Some(x0) => bell_slot(bw) == Some(x0 + BATT_ITEM_W() + ITEM_GAP()) && clock_x > x0 && x0 >= TITLE_X0() + CELL_W(), // MENUBARSLOTS (B499): one ITEM_GAP left of the bell, its right neighbour in the flow
         None => false,
     };
 
     // Leg 6 — the repaint discipline. `compose` returns `true` iff it painted.
-    let _ = compose(); // settle: this pass owes the item it has just been given
-    let _ = compose(); // and the signature is now stored
+    // A pass can decline for reasons that have nothing to do with damage (a contended panel, a busy winmenu registry: both
+    // return `false` and re-ask next composite). So the paint this item owes is waited for, and then the NEGATIVE control is
+    // asked once and the POSITIVE one is given retries.
+    let _ = (0..8).any(|_| compose());
+    let _ = compose(); // and the signature is stored
     status::inject(Some(status::Battery { percent: 82, charging: true, minutes: Some(99), ma: 1041, mv: 12290 }));
     let jitter_paint = compose();
     status::inject(Some(status::Battery { percent: 83, ..want }));
-    let mut change_paint = false;
-    for _ in 0..4 {
-        // A pass can decline for reasons that have nothing to do with damage (a contended panel, a
-        // busy winmenu registry — both return `false` and re-ask next composite), so the POSITIVE
-        // control is given the retries the negative one must not have.
-        if compose() {
-            change_paint = true;
-            break;
-        }
-    }
+    let change_paint = (0..4).any(|_| compose());
     let damage_ok = !jitter_paint && change_paint;
 
     status::restore_state(saved_model);

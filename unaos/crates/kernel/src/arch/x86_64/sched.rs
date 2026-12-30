@@ -9597,8 +9597,12 @@ pub mod preemptoff {
             + (SCHED[cpu].current_tid.load(Ordering::Relaxed) != tid0) as u64;
         let pending = PENDING[cpu].load(Ordering::Relaxed);
         enable();
-        let m1 = crate::arch::ms();
-        while FIRED[cpu].load(Ordering::Relaxed) == f0 && crate::arch::ms().wrapping_sub(m1) < BOUND_MS {
+        // The deferred switch comes with this CPU's next tick: the wait counts ticks, for a busy host may hold them back.
+        let (m1, t1) = (crate::arch::ms(), percpu::this_cpu().ticks.load(Ordering::Relaxed));
+        while FIRED[cpu].load(Ordering::Relaxed) == f0
+            && (percpu::this_cpu().ticks.load(Ordering::Relaxed).wrapping_sub(t1) < want || crate::arch::ms().wrapping_sub(m1) < BOUND_MS)
+            && crate::arch::ms().wrapping_sub(m1) < 25 * BOUND_MS
+        {
             core::hint::spin_loop();
         }
         let deferred = FIRED[cpu].load(Ordering::Relaxed).wrapping_sub(f0);

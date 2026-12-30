@@ -2233,9 +2233,7 @@ pub fn selftest_users() {
     let gone = !user_list().iter().any(|x| x.0 == T);
     let rr = users_delete("root");
     users_say("delete", "root", rr.is_ok(), rr.err().unwrap_or("deleted"));
-    let me = user_name();
-    let rs = match me.as_deref() { Some(m) => { let r = users_delete(m); users_say("delete", m, r.is_ok(), r.err().unwrap_or("deleted")); r.is_err() } None => true };
-    let refused = n(&U_REFUSED) - r0;
+    let rs = user_name().is_none_or(|m| { let r = users_delete(&m); users_say("delete", &m, r.is_ok(), r.err().unwrap_or("deleted")); r.is_err() });
     let ok = if root {
         listed >= 1 && add.is_ok() && present && del.is_ok() && gone && rr == Err("root-row") && rs
     } else {
@@ -2243,7 +2241,7 @@ pub fn selftest_users() {
     };
     serial_println!(
         ":: SETTINGS-USERS: listed={} added={} deleted={} refused={} -> {} ::",
-        listed, n(&U_ADDED) - a0, n(&U_DELETED) - d0, refused, if ok { "PASS" } else { "FAIL" }
+        listed, n(&U_ADDED) - a0, n(&U_DELETED) - d0, n(&U_REFUSED) - r0, if ok { "PASS" } else { "FAIL" }
     );
 }
 
@@ -2251,7 +2249,7 @@ pub fn selftest_users() {
 #[cfg(feature = "witness")]
 pub fn selftest_all() {
     selftest();
-    selftest_users();
+    if !crate::tests::unjudged("settings-users", 0) { selftest_users(); }
     selftest_prefsui(); resetfollow_leg(); reset_word_leg(); resetq_leg(); // RESETREPAINT-QUEUED (rmbp-ledger B1201): the follower's queued-reset leg (file tail). SETTINGS-RESET-FOLLOW (rmbp-ledger B1190): the unset-follow leg (file tail). LINE-NEUTRAL fold, code first
 }
 

@@ -5127,7 +5127,9 @@ fn vugres_present_outcome(slot: usize, id: usize, outcome: crate::video::wm::Pre
 fn vugres_backstop() {
     let now = crate::arch::ms();
     let act = VUGRES_ACTIVITY.load(Ordering::Relaxed);
-    for slot in 0..crate::arch::memory::user_slots() {
+    // The fixture's slot is past every live one (WINDOWCAP3).
+    let fix = VUGRES_FIX_SLOT.load(Ordering::Relaxed);
+    for slot in (0..crate::arch::memory::user_slots()).chain((fix != usize::MAX).then_some(fix)) {
         let t0 = VUGRES_RESUME_MS[slot].load(Ordering::Acquire);
         if t0 == 0 || now.saturating_sub(t0) < VUGRES_BOUND_MS {
             continue;
@@ -5249,7 +5251,7 @@ fn vugres_selftest(cpu: usize) {
     {
         let fb = *crate::video::WRITER.lock();
         if !fb.is_ready() {
-            serial_println!("[vugres] selftest -> SKIP (framebuffer not ready)");
+            serial_println!("[vugres] selftest -> SKIP reason=no-panel");
             return;
         }
     }
@@ -5360,17 +5362,10 @@ fn vugres_selftest(cpu: usize) {
     clear_input_parked(slot);
     clear_hidden(slot);
     vugres_clear(bslot);
-    if pos_ok && neg_ok {
-        serial_println!("[vugres] selftest pos={} neg={} -> PASS", pos_ok, neg_ok);
-    } else {
-        serial_println!(
-            "[vugres] selftest pos={} neg={} armed={} done={} -> FAIL",
-            pos_ok,
-            neg_ok,
-            armed,
-            VUGRES_FIX_DONE.load(Ordering::Acquire)
-        );
-    }
+    serial_println!(
+        "[vugres] selftest pos={} neg={} armed={} done={} -> {}",
+        pos_ok, neg_ok, armed, VUGRES_FIX_DONE.load(Ordering::Acquire), if pos_ok && neg_ok { "PASS" } else { "FAIL" }
+    );
 }
 
 /// VUGPAUSE-2/x86: the synthetic futex key for `slot`'s input ring.
@@ -19233,9 +19228,9 @@ fn dmg_refuse_witness(demo_cpu: usize) {
     let id_a = own_a.trailing_zeros() as u64;
     // The HIGHEST free row. `sys_win_create` scans lowest-first, so this row cannot be allocated to the
     // prober's two windows while lower rows remain free — it is free at plant time and provably stays so.
-    let Some(id_free) = (0..win_rows().min(DMG_MASK_ROWS)).rev().find(|&i| occ_a & (1 << i) == 0).map(|i| i as u64).filter(|_| DMG_MASK_ROWS as u32 - occ_a.count_ones() >= 3) else { // DMGYIELD: and the lowest-first argument needs THREE free rows here, not one — the prober's two plus this one strictly above them. Re-derived on `occ_a` rather than inherited from the entry count, because a co-tenant may have created a window while the owner was coming up.
+    let Some(id_free) = (0..DMG_MASK_ROWS).rev().find(|&i| occ_a & (1 << i) == 0).map(|i| i as u64).filter(|_| DMG_MASK_ROWS as u32 - occ_a.count_ones() >= 3) else { // DMGYIELD: and the lowest-first argument needs THREE free rows here, not one — the prober's two plus this one strictly above them. Re-derived on `occ_a` rather than inherited from the entry count, because a co-tenant may have created a window while the owner was coming up.
         serial_println!(
-            ":: DMG-REFUSE: fewer than 3 free window rows once the owner has its own — the prober's two plus a free row to probe -EBADF with do not fit (occupied={:#04x}) — refusal witness NOT RUN ::",
+            ":: DMG-REFUSE: fewer than 3 free window rows once the owner has its own — the prober takes two and probes -EBADF on one (occupied={:#04x}) — refusal witness NOT RUN ::",
             occ_a
         );
         dmg_release_go(owner.slot);

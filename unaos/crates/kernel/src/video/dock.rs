@@ -2387,26 +2387,18 @@ pub fn dockid_selftest() {
         }
     }
     for r in rows[..n].iter() {
-        if fixed_rank(r.owner_asid).is_some() {
-            continue;
-        }
-        if tile_slot(r.id, wm::winid_gen(r.id)).is_none() {
-            set_ok = false; // a live window with no tile
-        }
+        // a live window with no tile fails; the Trash is a tile with no window
+        set_ok &= r.id == TRASH_PIN_ID || fixed_rank(r.owner_asid).is_some() || tile_slot(r.id, wm::winid_gen(r.id)).is_some();
     }
     // Leg 5 — furniture is anchored: every pinned owner in the model carries its constant rank, and
     // the model is sorted by it (so the tail really is the tail).
     let mut furniture_ok = true;
-    let mut last = 0u64;
+    let mut last = (0, 0);
     for r in rows[..n].iter() {
-        let k = order_key(r);
-        if k < last {
-            furniture_ok = false;
-        }
+        let k = (dock2_group(r), order_key(r)); // DOCK2 (B394): the ranks order a tile inside its group
+        // a pin with no fixed rank would float on arrival order
+        furniture_ok &= k >= last && (pin_word(r.id).is_none() || fixed_rank(r.owner_asid).is_some());
         last = k;
-        if pin_word(r.id).is_some() && fixed_rank(r.owner_asid).is_none() {
-            furniture_ok = false; // a pin with no fixed rank would float on arrival order
-        }
     }
 
     // Leg 6 — PINCOUNT: FOUR pins, ONE count, FIVE readers. The two COUNT-ONLY readers must report
