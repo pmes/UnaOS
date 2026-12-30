@@ -50,7 +50,7 @@ fn a_small_frame_is_read() {
 fn a_frame_past_every_level_is_refused() {
     within("a_frame_past_every_level_is_refused", 20, 256, || key(65_536, 65_536, 4), |b| {
         // No level is asked since SR10635: this is past the decoder's own default, whatever the caller has.
-        assert!(matches!(Decoder::with_budget(Budget::for_host_of(16 << 30)).decode(b), Err(Error::Unsupported(_))));
+        assert!(matches!(Decoder::with_budget(Budget::for_host_of(16 << 30)).decode(b), Err(Error::Refused(_))));
     });
 }
 

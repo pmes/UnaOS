@@ -55,7 +55,7 @@ fn the_largest_frame_is_refused_by_the_budget_or_the_heap() {
         let of = |max_pixels, max_bytes| Decoder::with_budget(Budget { max_pixels, max_bytes, ..Budget::for_host_of(16 << 30) }).decode(b).unwrap_err();
         assert!(of(65_536 * 544 - 1, u64::MAX).over_budget());
         assert!(of(u64::MAX, 100 << 20).over_budget());
-        assert_eq!(of(u64::MAX, u64::MAX), Error::Unsupported("out of memory"));
+        assert_eq!(of(u64::MAX, u64::MAX), Error::Refused(Refused::Memory));
     });
 }
 
@@ -105,7 +105,7 @@ fn a_frame_shown_again_is_counted() {
 #[test]
 fn a_reset_keeps_the_budget() {
     let film = film();
-    let mut d = Decoder::with_budget(Budget::of_bytes(1000));
+    let mut d = Decoder::with_budget(Budget::of_free(u64::MAX, 0, 1000, 5 << 35));
     d.reset();
     assert!(d.decode(&film[0]).unwrap_err().over_budget());
     let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
@@ -178,4 +178,14 @@ fn a_real_film_at_8k_is_far_from_the_work() {
         most = most.max(d.work_done());
     }
     assert!(4 * (35_651_584 / (320 * 240)) * most <= Budget::for_host_of(16 << 30).max_work, "{most}");
+}
+
+/// Whoever stops the decoder is answered within one step (budget_core's rule), whatever the picture's size: each is a superblock,
+/// a row of cells or of samples, or one frame's headers.
+#[test]
+fn no_stretch_of_work_goes_unasked() {
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
+    film().iter().for_each(|p| drop(d.decode(p).unwrap()));
+    let widest = d.widest_step();
+    assert!(widest > 0 && 8 * widest <= vp9_core::budget::STEP, "{widest}");
 }

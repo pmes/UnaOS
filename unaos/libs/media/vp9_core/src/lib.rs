@@ -70,20 +70,21 @@ pub enum Error {
     Invalid(&'static str),
     /// A valid stream this decoder refuses by name (profiles 1 and 3: 4:2:2 / 4:4:0 / 4:4:4).
     Unsupported(&'static str),
+    /// CODECSIZE (SR10633): perhaps a good stream, but past the caller's [`Budget`], out of memory, or stopped.
+    Refused(Refused),
 }
 
 impl From<Refused> for Error {
     fn from(r: Refused) -> Error {
-        Error::Unsupported(r.words())
+        Error::Refused(r)
     }
 }
 
 impl Error {
-    /// Whether the frame was refused for what it would take, not for what it says, and by which limit. (It rides in
-    /// [`Error::Unsupported`] so that a caller's whole match still holds.)
+    /// Whether the frame was refused for what it would take, not for what it says, and by which limit.
     pub fn refusal(&self) -> Option<Refused> {
         match self {
-            Error::Unsupported(s) => Refused::of(s),
+            Error::Refused(r) => Some(*r),
             _ => None,
         }
     }
@@ -99,10 +100,8 @@ impl core::fmt::Display for Error {
         match self {
             Error::Truncated => f.write_str("vp9: truncated"),
             Error::Invalid(s) => write!(f, "vp9: invalid ({s})"),
-            Error::Unsupported(s) => match self.refusal() {
-                Some(r) => write!(f, "vp9: {}", r.words()),
-                None => write!(f, "vp9: unsupported ({s})"),
-            },
+            Error::Unsupported(s) => write!(f, "vp9: unsupported ({s})"),
+            Error::Refused(r) => write!(f, "vp9: {}", r.words()),
         }
     }
 }
@@ -142,7 +141,8 @@ impl Frame {
             let (w, h) = b.plane_size(p);
             let pl = &b.planes[p];
             let mut v = m.room(w * h)?;
-            for r in 0..h {
+            for r in m.steps(h, w as u64 * limits::SHOW) {
+                let r = r?;
                 v.extend_from_slice(&pl.data[r * pl.stride..r * pl.stride + w]);
             }
             Ok(v)

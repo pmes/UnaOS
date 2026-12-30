@@ -14,22 +14,23 @@ use crate::modeinfo::ModeInfo;
 ///
 /// The work of one `w` by `h` picture with every tool on, of one bit a pixel: what a caller multiplies for a picture's share.
 pub const fn picture_work(w: u32, h: u32) -> u64 {
-    HEADER + (w.div_ceil(8) as u64 * h.div_ceil(8) as u64) * (MI + FILTER) + w as u64 * h as u64 * SHOW + w as u64 * h as u64 / 8 * IN
+    HEADER + (w.div_ceil(8) as u64 * h.div_ceil(8) as u64) * (MI + CELL + FILTER) + w as u64 * h as u64 * 3 * SHOW + w as u64 * h as u64 / 8 * IN
 }
 
-// Measured optimised (SR10635) on the two films in the tree, of 0.07 bits a sample: 23 to 26 ns a sample, counted 43 to 50; a
-// denser stream costs more.
+// Counts of basic steps (budget_core's unit), the dearest tools assumed; fixed, whatever a build does in a second.
 /// A frame's headers, its probabilities copied and adapted, its counts.
 pub(crate) const HEADER: u64 = 100_000;
-/// An 8x8 block of the tile decode: modes, tokens, prediction, transforms.
+/// An 8x8 block of the tile decode: modes, tokens, and for each of 96 samples a prediction of eight taps both ways and a transform.
 pub(crate) const MI: u64 = 2_000;
-/// An 8x8 block of the loop filter.
+/// Its cell for the loop filter.
+pub(crate) const CELL: u64 = 10;
+/// An 8x8 block of the loop filter (96 samples, seven steps each).
 pub(crate) const FILTER: u64 = 700;
 /// A sample of the picture given out.
 pub(crate) const SHOW: u64 = 1;
 /// A sample predicted from a second reference, or from one of another scale, beside what a block costs anyway.
 pub(crate) const PREDICT: u64 = 10;
-/// A byte of the compressed data.
+/// A byte of the compressed data: as many as 8 symbols, each some twelve steps.
 pub(crate) const IN: u64 = 100;
 
 /// What a decoder takes whatever the frame's size: the contexts, the counts, the scratch of one block.

@@ -75,7 +75,7 @@ impl Decoder {
     pub fn reset(&mut self) {
         let new = Decoder::with_budget(self.budget());
         self.meter = core::mem::replace(self, new).meter;
-        self.meter.held(0);
+        self.meter.release_to(0);
     }
 
     pub fn budget(&self) -> Budget {
@@ -92,6 +92,11 @@ impl Decoder {
         self.meter.spent()
     }
 
+    /// The most units of work between two asks so far ([`crate::budget::STEP`]).
+    pub fn widest_step(&self) -> u64 {
+        self.meter.widest()
+    }
+
     /// The bytes held between frames, a buffer in several slots counted once.
     pub fn held_bytes(&self) -> u64 {
         let all = || self.refs.iter().chain([&self.prev]).flatten();
@@ -102,10 +107,9 @@ impl Decoder {
     /// Decode one chunk; returns the picture it presents, if any.
     pub fn decode(&mut self, chunk: &[u8]) -> Result<Option<Frame>> {
         let Some(f) = self.decode_shared(chunk)? else { return Ok(None) };
-        self.meter.bytes(self.held_bytes() + limits::picture(f.width, f.height, f.ss_x, f.ss_y))?;
-        self.meter.charge(f.width as usize * f.height as usize, limits::SHOW)?;
+        self.meter.hold_total(self.held_bytes() + limits::picture(f.width, f.height, f.ss_x, f.ss_y))?;
         let r = Frame::from_buf(&f, &self.meter).map(Some);
-        self.meter.held(self.held_bytes());
+        self.meter.release_to(self.held_bytes());
         r
     }
 
@@ -120,7 +124,7 @@ impl Decoder {
                 break;
             }
         }
-        self.meter.held(self.held_bytes());
+        self.meter.release_to(self.held_bytes());
         shown
     }
 
@@ -128,13 +132,14 @@ impl Decoder {
     pub fn decode_frame(&mut self, data: &[u8]) -> Result<Option<Arc<FrameBuf>>> {
         self.meter.begin()?;
         let r = self.frame(data);
-        self.meter.held(self.held_bytes());
+        self.meter.release_to(self.held_bytes());
         r
     }
 
     /// A frame of the call going on.
     fn frame(&mut self, data: &[u8]) -> Result<Option<Arc<FrameBuf>>> {
-        self.meter.charge(data.len(), limits::IN)?;
+        self.meter.release_to(self.held_bytes()); // what the frame before this one gave back
+        self.meter.prepay(data.len(), limits::IN)?; // read all through the tiles, each superblock a step
         self.meter.charge(1, limits::HEADER)?;
         let last_key = self.last_key;
         let last_intra_only = self.intra_only;
@@ -156,7 +161,7 @@ impl Decoder {
         let (bd, ssx, ssy) = (self.hs.bit_depth, self.hs.ss_x, self.hs.ss_y);
 
         self.meter.pixels(h.width as u64 * h.height as u64)?;
-        self.meter.bytes(self.held_bytes() + limits::frame(h.width, h.height, ssx, ssy, h.show_frame))?;
+        self.meter.hold_total(self.held_bytes() + limits::frame(h.width, h.height, ssx, ssy, h.show_frame))?;
 
         // Active references and their scale factors.
         let mut refs: [Option<Arc<FrameBuf>>; 3] = [None, None, None];
@@ -180,7 +185,7 @@ impl Decoder {
         let mi_cols = h.width.div_ceil(8) as usize;
         let mi_rows = h.height.div_ceil(8) as usize;
         if h.width != self.width || h.height != self.height || self.last_seg_map.len() != mi_cols * mi_rows {
-            self.last_seg_map = Vec::new();
+            self.meter.give_back(core::mem::take(&mut self.last_seg_map));
             self.last_seg_map = self.meter.filled(mi_cols * mi_rows, 0)?;
         }
         self.width = h.width;
@@ -222,20 +227,22 @@ impl Decoder {
             let mut fd = FrameDecoder::new(&self.meter, &h, &ch, &fc, &mut self.counts, &seg, &self.last_seg_map, &mut cur_seg_map, &mut cur, &refs, &sfs, prev.as_deref())?;
             fd.decode_tiles(&data[cend..])?;
             if self.hs.lf.level != 0 {
-                self.meter.charge(fd.grid.len(), limits::FILTER)?;
                 let lvl = loopfilter::levels(&self.hs.lf, &seg);
                 let mut cells: Vec<LfCell> = self.meter.room(fd.grid.len())?;
-                cells.extend(fd.grid.iter().map(|&i| {
-                    let m = fd.mis.get(i as usize).copied().unwrap_or_default();
-                    LfCell {
-                        level: lvl[m.segment_id as usize][m.ref_frame[0].max(0) as usize][loopfilter::mode_delta_index(m.mode)],
-                        sb_type: m.sb_type,
-                        tx_size: m.tx_size,
-                        skip_inter: m.skip && m.is_inter(),
-                    }
-                }));
+                for row in fd.grid.chunks(mi_cols) {
+                    self.meter.charge(row.len(), limits::CELL)?;
+                    cells.extend(row.iter().map(|&i| {
+                        let m = fd.mis.get(i as usize).copied().unwrap_or_default();
+                        LfCell {
+                            level: lvl[m.segment_id as usize][m.ref_frame[0].max(0) as usize][loopfilter::mode_delta_index(m.mode)],
+                            sb_type: m.sb_type,
+                            tx_size: m.tx_size,
+                            skip_inter: m.skip && m.is_inter(),
+                        }
+                    }));
+                }
                 drop(fd);
-                loopfilter::filter_frame(&mut cur, &cells, self.hs.lf.sharpness);
+                loopfilter::filter_frame(&self.meter, &mut cur, &cells, self.hs.lf.sharpness)?;
             }
         }
 
