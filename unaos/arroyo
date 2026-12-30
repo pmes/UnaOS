@@ -4153,19 +4153,19 @@ build_selfbuild4_x86() {
 # SELFBUILD5 (B357): UnaOS LINKS a Rust program. Three products, each proven on the HOST kernel before it is staged:
 # * SYSKAT5.LNX = crates/user-linux-hello/c/syskat5.c (mremap grow/move/FIXED/DONTUNMAP, the alternate signal stack at delivery,
 #   getcpu, madvise(MADV_HUGEPAGE), sched_yield).
-# * LLD.LNX = LLVM's `lld` at the toolchain's own LLVM release (rustc -vV: LLVM 22.1.8), built here from the release source
+# * LLD.LNX = LLVM's `lld` at the toolchain's own LLVM release (rustc -vV: LLVM 23.1.8), built here from the release source
 #   tarball (sha256 pinned below) as ONE static-PIE binary (WINDOW2/R85: -fPIE + -static-pie; glibc: the host has no musl C++ runtime; no zlib/zstd, no
 #   plugins, X86 only), stripped. It is a multi-flavour driver: `LLD.LNX -flavor gnu …` is ld.lld. Built ONCE (target/LLD.LNX is
-#   kept; ~1960 ninja steps, about an hour on 4 idle cores). `UNAOS_LLD_LNX=<path>` stages an operator-supplied static ld.lld
+#   kept; ~1960 ninja steps, about an hour on 4 idle cores; UNAOS_SELFBUILD5_LLD=0 opts out). `UNAOS_LLD_LNX=<path>` stages an operator-supplied static ld.lld
 #   instead; no egress / no cmake+ninja = LLD.LNX absent = `tests selfbuild5` reports lld=skip.
 # * target/LIB/rust (staged as /lib/rust): RUST.LNX's own objects from a rebuild of crates/user-linux-rust whose linker is a
 #   recording wrapper around the toolchain's rust-lld, the std rlibs it links (lib.rmeta dropped, --strip-debug), the musl crt
 #   objects + libc.a + libunwind.a from the target's self-contained dir, and link.rsp = that exact ld.lld line with /lib/rust
 #   paths (`-flavor` and `-o` left to the caller). Host proof: LLD.LNX links the SAME response file (host paths) into a binary that
 #   prints `rust ok …`, or LIB/rust is not staged.
-SELFBUILD_LLVM_VER="22.1.8"
+SELFBUILD_LLVM_VER="23.1.8"
 SELFBUILD_LLVM_URL="https://github.com/llvm/llvm-project/releases/download/llvmorg-${SELFBUILD_LLVM_VER}/llvm-project-${SELFBUILD_LLVM_VER}.src.tar.xz"
-SELFBUILD_LLVM_SHA256="922f1817a0df7b1489272d18134ee0087a8b068828f87ac63b9861b1a9965888"
+SELFBUILD_LLVM_SHA256="3c29e3e3f31b01df916fabbbf3590bb1901e6e88f96daa1891f9722a33916433"
 build_selfbuild5_x86() {
     local sb="${WORKSPACE_DIR}/target/selfbuild" c="$WORKSPACE_DIR/crates/user-linux-hello/c" rs="$WORKSPACE_DIR/crates/user-linux-rust"
     mkdir -p "$sb"
@@ -4185,12 +4185,14 @@ build_selfbuild5_x86() {
     if [ -n "${UNAOS_LLD_LNX:-}" ] && [ -f "${UNAOS_LLD_LNX}" ]; then
         cp "$UNAOS_LLD_LNX" "$lld"
     fi
-    if ! _sb5_lld_ok "$lld"; then
+    if [ "${UNAOS_SELFBUILD5_LLD:-1}" = "0" ]; then   # SR10822: no LLVM fetch, no build; a LLD.LNX of an older release stays where it is
+        _sb5_lld_ok "$lld" || _sb_skip 5 "LLD.LNX ${SELFBUILD_LLVM_VER}" "UNAOS_SELFBUILD5_LLD=0"
+    elif ! _sb5_lld_ok "$lld"; then
         rm -f "$lld"
         local ld="$sb/lld" src="$sb/lld/llvm-project-${SELFBUILD_LLVM_VER}.src"
         mkdir -p "$ld"
         echo "   SELFBUILD5: building static ld.lld ${SELFBUILD_LLVM_VER} (once; target/LLD.LNX is kept)"
-        if { [ -f "$ld/src.tar.xz" ] || curl -fsSL -o "$ld/src.tar.xz" "$SELFBUILD_LLVM_URL"; } \
+        if { echo "${SELFBUILD_LLVM_SHA256}  $ld/src.tar.xz" | sha256sum -c --quiet - >/dev/null 2>&1 || curl -fsSL -o "$ld/src.tar.xz" "$SELFBUILD_LLVM_URL"; } \
             && echo "${SELFBUILD_LLVM_SHA256}  $ld/src.tar.xz" | sha256sum -c --quiet - \
             && { [ -d "$src/lld" ] || tar xJf "$ld/src.tar.xz" -C "$ld" --exclude='*/test/*' --exclude='*/unittests/*' \
                    "llvm-project-${SELFBUILD_LLVM_VER}.src/llvm" "llvm-project-${SELFBUILD_LLVM_VER}.src/lld" "llvm-project-${SELFBUILD_LLVM_VER}.src/cmake" \
@@ -4311,12 +4313,12 @@ PY
 #   pinned rust-std tarball), fixtures/rustc/hello.rs, and pm/libpm.so (fixtures/rustc/pm.rs built by that rustc under ldrun) +
 #   pm/user.rs. Host proofs: rustc --version; hello.rs compiled (relocation-model=static, crt-static: an ET_EXEC the shim runs)
 #   and run; user.rs compiled against libpm.so and run.
-SELFBUILD6_RUSTC_DATE="2026-07-15"
-SELFBUILD6_RUSTC_COMMIT="da80ed070"
+SELFBUILD6_RUSTC_DATE="2026-12-30"   # rust-toolchain.toml's own nightly (SR10822); the SHA-256s are the xz_hash rows of that date's channel manifest
+SELFBUILD6_RUSTC_COMMIT="86e1353db"
 SELFBUILD6_RUSTC_URL="https://static.rust-lang.org/dist/${SELFBUILD6_RUSTC_DATE}/rustc-nightly-x86_64-unknown-linux-musl.tar.xz"
-SELFBUILD6_RUSTC_SHA256="706b319322fe2d737c6c56ac5bf7ec0a4ce2e76c49c12220099c0a3f41aa4c10"
+SELFBUILD6_RUSTC_SHA256="cca441208b2266fa389a58d4c0358d2c6380af43eb5b3f441a8093cb1dee8ade"
 SELFBUILD6_STD_URL="https://static.rust-lang.org/dist/${SELFBUILD6_RUSTC_DATE}/rust-std-nightly-x86_64-unknown-linux-musl.tar.xz"
-SELFBUILD6_STD_SHA256="778d9ca7f9cfed6accc3174e2f75a7a0d670e62d8e010f5cbff59b8af35eaae1"
+SELFBUILD6_STD_SHA256="20a76848f5e38655bedbc692b8a11d6ab671c89fb30779b2494e3024001fa2a5"
 build_selfbuild6_x86() {
     local sb="${WORKSPACE_DIR}/target/selfbuild/sb6" core="$WORKSPACE_DIR/libs/sys/ldso_core"
     local dyn="${WORKSPACE_DIR}/target/LIB/dyn" rlib="${WORKSPACE_DIR}/target/LIB/rustc"

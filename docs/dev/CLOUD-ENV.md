@@ -15,8 +15,8 @@ It runs once per new session, one directory above the repository, before the fir
 set -e
 cd UnaOS
 # the toolchain the tree pins, with the pieces build-std needs, and the two kernel targets
-rustup toolchain install nightly-2026-10-26 --component rust-src,llvm-tools --profile minimal
-rustup target add x86_64-unknown-none aarch64-unknown-none --toolchain nightly-2026-10-26
+rustup toolchain install --no-self-update nightly-2026-12-30 --component rust-src,llvm-tools --profile minimal
+rustup target add x86_64-unknown-none aarch64-unknown-none --toolchain nightly-2026-12-30
 # the QEMU battery (./arroyo test, test-arm, kernel8-test) and the image tools
 sudo apt-get update -qq
 sudo apt-get install -y -qq qemu-system-x86 qemu-system-arm qemu-utils mtools dosfstools \

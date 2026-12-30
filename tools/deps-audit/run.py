@@ -41,6 +41,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.dont_write_bytecode = True  # no __pycache__ beside the tool
 import outside  # noqa: E402  (SR10820: the pins that are not crates)
 
 ROOT = HERE.parent.parent

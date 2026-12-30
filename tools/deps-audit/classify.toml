@@ -277,7 +277,7 @@ verdict = "NOT WANTED"
 replacement = "test operand, never in a product binary; the product primitive is CRYPTOCORE SR27 `crypto_core` (tls_core feature `cryptocore`)"
 
 [chicken_wire.rsa]
-capability = "RSA signature verify (0.10 pre-release, R83 pre-release clause) — tls_core `test-provider` oracle only"
+capability = "RSA signature verify — tls_core `test-provider` oracle only"
 verdict = "NOT WANTED"
 replacement = "test operand, never in a product binary; the product primitive is CRYPTOCORE SR27 `crypto_core` (tls_core feature `cryptocore`)"
 
