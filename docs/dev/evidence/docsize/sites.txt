@@ -1,0 +1,151 @@
+DOCSIZE (SR10650 to SR10661; cites SR2073). Every place in svg_core and pdf_core where a number, a name or a reference
+in the file sizes an allocation, a loop, an index or a recursion, and what bounds it now. Base 48f9cd707, branch exec-docsize.
+
+"Paid": counted on a Meter (svg_core/src/budget.rs) BEFORE it is done. "Held": its bytes are counted while they live.
+A unit of work is about a nanosecond of one core of the bench host in a release build with hardware floating point.
+The kernel is built with soft float, so its times are longer than the ones here; that was NOT measured.
+
+BUDGETS
+  svg_core  PICTURE  work 75,000,000 for the parse and again for the render; 128 MiB (16 MiB on aarch64); stack 32 KiB
+            HOSTED   work 900,000,000; 512 MiB; 256 KiB
+            DEFAULT  PICTURE where target_os = "none" (kernel, ring-3 programs), HOSTED elsewhere
+  pdf_core  PAGE     read 250,000,000 / 12 MiB / 128 KiB; draw 430,000,000 / 14 MiB / 128 KiB; one filter stage 8 MiB
+            HOSTED   8,000,000,000 / 2 GiB / 512 KiB for each; one filter stage 512 MiB (MAX_DECODED)
+            DEFAULT  PAGE where target_os = "none", HOSTED elsewhere
+Measured on this host, release, load average 5 to 13 (examples/svgcost.rs, examples/pdfcost.rs): the worst hostile
+picture 71 to 97 ms to parse and 87 to 90 ms to draw; the worst hostile PDF page 540 to 770 ms.
+
+== svg_core: files read
+  read whole: budget color css fe filter fmath fonts geom image lib marker paint raster render stroke style text xml
+  not read: none of src/. font_core, which text and path filling call, is another builder's.
+
+== svg_core: sites
+xml.rs     nodes, attributes            paid and held; a node is some 300 bytes for `<a/>`'s four
+           attribute names, namespaces  each search for a double or a binding paid
+           entity expansion             MAX_EXPANSION as before, and paid
+           `&#` without an end          looked for within the length of a reference, not to the end of the value
+           closing elements             taken off the end of the open list, not searched for
+css.rs     rules times selectors        a declaration block is shared, not copied for each selector of its list
+           descendant combinators       each step of the match paid
+style.rs   rules times elements         each try and each copied value paid
+           inherited values             names to 1,024 bytes, dash lists to 512 numbers
+           url() fallbacks              8 behind each other (was a stack frame each)
+geom.rs    path data                    segments paid and held; an arc is five cubics at most
+           flattening                   1,000 points a curve, paid, allocated fallibly
+render.rs  use, symbol, pattern, clip, mask, marker, nested svg
+                                        every visit of an element is paid in one place, however it was reached; cycles
+                                        by the list of active elements; depth MAX_DEPTH and the stack allowance
+           href chains                  64 links, each paid, cycle checked
+           transforms                   `9e307` is 300 digits written out: capped; singular and infinite ones draw nothing
+           layers and masks             held; cleared and composited pixels paid; a clip with no room hides the element
+           the canvas                   fallible; BadSize when it does not fit
+           <image>                      weighed by its header before the decoder sees it; a nested picture draws from
+                                        this picture's budget; the data: address is paid each time
+image.rs   header sizes                 read with checked offsets; unknown bytes are not handed on
+stroke.rs  dashes                       100,000 a stroke, counted before one is made, else the line is solid
+           joins and caps               points paid; room for the most a join can add (1,003)
+marker.rs  vertices                     paid and held; only the marker's own rectangle is composited
+paint.rs   gradient stops               binary search; offsets saturate
+raster.rs  edges                        paid by the rows and columns each crosses; the area paid; bands of rows when the
+                                        whole region does not fit; every buffer asked of the heap first
+filter.rs  the working raster           fallible and held; at most five a primitive; results nobody can name are dropped
+           blur, morphology, convolution, turbulence, lighting
+                                        paid by pixel, and by kernel entry, octave and window side
+           feImage                      the depth and the budget of the picture it is in
+fe.rs      offsets, tile sizes, seeds   saturating or checked; the noise tables are on the heap (37 KB)
+text.rs    characters, spans, positions paid and held
+fonts.rs   name records                 read only when better than the one there is (65,535 may name one 64 KiB string)
+color.rs   colour values                linear in the value, whose bytes the cascade paid for
+Left: fonts.rs fallback_for opens every face the CALLER registered for a character none has; the kernel registers few.
+
+== pdf_core: files read
+  read whole: annots/* budget content crypt doc filters.rs filters/{ccitt,jpx,mq} filters/jbig2.rs filters/jbig2/* font/*
+              lexer lib object render/* sig.rs sig/cms.rs write/{builder,fonts,mod,serialize} xref
+  not read: none of src/. tls_core and crypto_core were read only for the bounds named under sig.rs; icc_core and
+            font_core for the size of what they return.
+
+== pdf_core: sites
+lexer.rs, object.rs, content.rs
+           tokens, strings, names       paid and held
+           arrays, dictionaries         a slot grown by a quarter, both copies counted; a repeated key sorted, not searched
+           nesting                      MAX_DEPTH and the stack allowance
+           /Length                      checked against the file; the search for `endstream` paid
+           inline images                the search for EI paid; the operands of one operator held at a time
+xref.rs    /Index, /W, /Size            rows made only while the data lasts; entries held; MAX_OBJECTS
+           /Prev and XRefStm chains     visited set, paid
+           recovery                     one pass; `trailer` dictionaries read over the file's length 8 times at most
+doc.rs     references                   MAX_DEPTH links, each lookup paid
+           object cache, object streams held; dropped and read again when they do not fit
+           page tree                    visited set, MAX_PAGES, paid; inherited lists shared; contents that do not fit the
+                                        list are read when the page is drawn (Document::contents_of)
+filters.rs chain                        16 stages
+           Flate, LZW, A85, AHx, RL     output grown in steps, each paid, never past the stage's cap
+           predictors                   columns, colours and bits checked; in place
+ccitt.rs   rows, columns                no more rows than the picture has; each paid by its width
+jbig2      symbols, instances, heights  end with the data (the arithmetic coder says when it is starved); each paid
+           bitmaps                      held, 2^20 a side; referred symbols shared, 2^20 a segment
+jpx.rs     tiles, components, levels, precincts, code-blocks, passes, layers
+                                        each counted and paid before it is made; samples held
+mq.rs      reading past the end         starved after 64 bytes
+font/*     code maps                    entries held; the walk down the ranges paid for each code
+           glyph names, CIDs            256 bytes a name; font_core walks its tables from the start for each glyph, so the
+                                        square is paid, and a font too large for that has CIDs read as glyph numbers
+           outlines, Type 3 procedures  65,536 commands; cached, held, dropped when over a third of the reading memory
+           widths                       end at CID 65,535
+render/*   forms, patterns, soft masks, Type 3
+                                        each entry paid, MAX_FORM_DEPTH, the stack allowance; the operators paid
+           q                            MAX_DEPTH, paid
+           clips, layers, canvas        held; a clip that cannot be made hides what it was to clip
+           functions                    4,096 parts, 64 inputs or outputs, sample table sizes checked, paid by weight
+           colour spaces                64 components, paid by weight; a profile held
+           images                       w x h checked and held before a sample is made; each drawing paid again
+           DCT                          pixel_core::jpeg::decode_scaled within what is left; else a half, a quarter, an
+                                        eighth of the size; else missing
+           dash arrays                  4,096 numbers, then svg_core's stroke
+annots/*   annotations, fields, names, outlines
+                                        visited sets, MAX_ANNOTS, MAX_FIELDS, paid; appearances held one at a time
+crypt.rs   key derivation               the file chooses no count: 50 rounds of MD5 (R2 to R4), at most 287 rounds of
+                                        Algorithm 2.B (R5, R6); key lengths 5 to 32 bytes; each string and byte paid
+sig.rs     /ByteRange, /Contents        ranges checked against the file; hashing paid
+           certificates                 tls_core: chains 6 deep, 64 signature checks; crypto_core: RSA to 8,192 bits
+           no budget                    the verdict is Refused("budget") or Changes::Unknown, never a good one
+write/*    object numbers               a table in runs when the numbers are sparse
+           a subset's cmap              8,189 segments (8,191 characters overflowed its 16-bit length)
+           shared glyph bytes           copied to four times the font; 2^20 components
+Left: what one glyph's outline costs inside font_core cannot be seen from here; a flat 40,000 units is paid for each
+distinct glyph. font_core's own bound for a glyph comes with exec-fontsize.
+
+WHAT THE PROGRAMS SHOW ABOUT SIGNATURES today: nothing. By search, no program calls Document::signatures or Signature::verify
+outside a unit test (handlers/aether/src/pdf/sign.rs). No person is told that a signature is good.
+
+CALLERS, by reading
+  AETHER.ELF, a PDF   net::BODY_MAX 4 MiB from the network, 4 MiB from a volume; user-aether/src/pdf.rs now names Budget::PAGE;
+                      visible pages are drawn when they are shown; a page past the budget shows what was drawn. Its stack is
+                      256 KiB here (1 MiB with SR10595), so PAGE allows 128 KiB.
+  AETHER.ELF, an SVG  its pixel_core has no `svg` feature: an SVG picture is not decoded. svg_core runs there for CSS and SVG
+                      filters (layout_core::effects), on the default, PICTURE.
+  Kernel, UNAOS_SVG   video/facet.rs reads up to 16 MiB, then pixel_core::decode_first_frame, then Svg::parse and render_rgba,
+                      on the default, PICTURE: fixed 128 or 16 MiB, not the free heap. pixel_core/src/svg.rs is another
+                      builder's; the request is in QUEUE (SVGCALLERBUDGET).
+
+TESTS that fail on 48f9cd707 (svg_core/tests/sizes_svg.rs, pdf_core/tests/sizes_pdf.rs; children under a memory cap)
+  svg_core: 41 of 44, by hang, abort, stack overflow or panic, the cloud seat's among them. The three that pass there are
+    two controls (a_hundred_uses_are_drawn, every_case_has_a_test) and transform_digits, a slow square that ends inside the
+    150 s limit (it did not end inside 20 s); tests/budget.rs counts its work.
+  pdf_core: 37 of 40 (three controls): the cloud seat's three findings, and a_difference_past_all_codes a_fax_of_endless_rows a_jpx_of_tiny_tiles
+    a_code_looked_for_in_every_range a_book_for_each_code a_name_for_each_code a_page_as_large_as_it_says a_run_length_bomb
+    a_string_of_many_codes a_bomb_in_a_bomb an_image_of_few_bytes appearances_that_are_one clips_the_size_of_the_page
+    dashes_past_counting functions_of_functions groups_of_groups inline_images_of_few_bytes pages_that_share_their_contents
+    titles_that_are_one widgets_of_one_field a_value_that_holds_itself widths_past_the_last_cid
+    a_save_is_as_long_as_its_objects a_dictionary_of_many_keys a_tint_paid_for_each_pixel forms_of_forms
+    soft_masks_of_soft_masks type_3_glyphs_of_glyphs a_jbig2_region_of_every_size a_layer_for_each_square
+    a_polygon_of_long_edges a_shift_past_all_bits a_jpeg_of_few_bytes an_lzw_bomb
+  Already bounded on the base, so not listed as findings: a sample table of 2^62 entries.
+
+OUTPUT UNCHANGED, base against branch, by hash of the pixels, text and annotations
+  svg_core: 172 pictures, 172 equal.   pdf_core: 242 documents, 476 lines, 0 differ (hosted budget).
+  Under PAGE the 206 of those that draw say "budget" nowhere.
+
+MUTATION RUN by hand, fixed seed, against pixel_core of exec-pixelsize and font_core of exec-fontsize: 156,060 documents in
+300 s, no panic, none past its budget. Against THIS branch's pixel_core the same run stops in pixel_core/src/jpeg.rs:210 (a
+sequential scan with Ah not 0): SR10622, cured on exec-pixelsize. The two belong in one image.
