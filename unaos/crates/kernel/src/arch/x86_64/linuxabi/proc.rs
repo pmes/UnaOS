@@ -421,12 +421,16 @@ pub fn clone(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, a: [u64; 6]) ->
 // execve
 // ---------------------------------------------------------------------------------------------
 
-fn read_strv(p: &LinuxProc, mut va: u64, max_n: usize, max_bytes: usize) -> Result<Vec<String>, i64> {
+/// What the arguments and the environment of a program may take together, each string with its end and its pointer: they
+/// lie in the 512 KiB of the stack that a program starts with, and count as its memory (SR10805).
+const ARG_BYTES: usize = 384 << 10;
+
+/// The strings at `va`; `left` is what may still be taken.
+fn read_strv(p: &LinuxProc, mut va: u64, left: &mut usize) -> Result<Vec<String>, i64> {
     let mut v = Vec::new();
     if va == 0 {
         return Ok(v);
     }
-    let mut total = 0usize;
     loop {
         let mut b = [0u8; 8];
         if !p.asp.copy_in(va, &mut b) {
@@ -437,10 +441,7 @@ fn read_strv(p: &LinuxProc, mut va: u64, max_n: usize, max_bytes: usize) -> Resu
             return Ok(v);
         }
         let Some(s) = p.asp.read_cstr(ptr, 32768) else { return Err(-EFAULT) };
-        total += s.len() + 1;
-        if v.len() >= max_n || total > max_bytes {
-            return Err(-E2BIG);
-        }
+        *left = left.checked_sub(s.len() + 9).ok_or(-E2BIG)?;
         v.push(String::from_utf8_lossy(&s).into_owned());
         va += 8;
     }
@@ -451,11 +452,12 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
         Ok(f) => f,
         Err(e) => return e,
     };
-    let args = match read_strv(p, argv_va, 256, 256 * 1024) {
+    let mut left = ARG_BYTES;
+    let args = match read_strv(p, argv_va, &mut left) {
         Ok(v) => v,
         Err(e) => return e,
     };
-    let envs = match read_strv(p, envp_va, 256, 256 * 1024) {
+    let envs = match read_strv(p, envp_va, &mut left) {
         Ok(v) => v,
         Err(e) => return e,
     };

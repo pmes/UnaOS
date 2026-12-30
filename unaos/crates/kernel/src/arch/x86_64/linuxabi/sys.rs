@@ -954,9 +954,11 @@ fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
     }
 }
 
-fn rlimit(res: u64) -> [u8; 16] {
+/// The limits in force, soft and hard: the stack is 8 MiB, no core file is written (SR10805).
+pub fn rlimit(res: u64) -> [u8; 16] {
     let (cur, max) = match res {
-        3 => (8u64 << 20, u64::MAX),
+        3 => (8u64 << 20, 8 << 20),
+        4 => (0, 0),
         7 => (MAX_FD as u64, MAX_FD as u64),
         _ => (u64::MAX, u64::MAX),
     };
@@ -1151,7 +1153,7 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
             if a[3] != 0 && !p.asp.copy_out(a[3], &rlimit(a[1]), false) {
                 return -EFAULT;
             }
-            0
+            if a[2] != 0 { super::sys2::setrlimit(p, a[1], a[2]) } else { 0 }
         }
         99 => {
             let mut s = [0u8; 112];

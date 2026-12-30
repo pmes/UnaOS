@@ -17,6 +17,7 @@ use alloc::sync::Arc;
 const ENOENT: i64 = 2;
 const EBADF: i64 = 9;
 const EFAULT: i64 = 14;
+const EPERM: i64 = 1;
 const EINVAL: i64 = 22;
 const ENOSYS: i64 = 38;
 const ENOTSOCK: i64 = 88;
@@ -29,6 +30,30 @@ pub fn is_self_exe(p: &LinuxProc, va: u64) -> bool {
 
 /// `readlink(path, buf, sz)` (89) / `readlinkat(dirfd, path, buf, sz)` (267). `/proc/self/exe` = the image path; every other
 /// existing path is "not a symlink" (`-EINVAL`, the VFS has no symlinks), a missing one `-ENOENT`.
+/// `chmod`'s answer (SR10805). The volume keeps no mode: the person may read and write what is theirs, and `stat` calls a file
+/// executable by its contents. A mode that takes the owner's read or write away would not hold, so it is refused. The execute bit
+/// is not judged: a copy sets it on the file while that is still empty.
+fn chmod(mode: u64) -> i64 {
+    if mode & 0o600 == 0o600 { 0 } else { -EPERM }
+}
+
+/// `chown`'s: every file is user 0's and group 0's to a Linux program; -1 leaves one as it is.
+fn chown(uid: u64, gid: u64) -> i64 {
+    if [uid, gid].iter().all(|i| matches!(*i as u32, 0 | u32::MAX)) { 0 } else { -EPERM }
+}
+
+/// `setrlimit(res, new)`: no limit can be moved, so only the one in force is granted.
+pub fn setrlimit(p: &LinuxProc, res: u64, new: u64) -> i64 {
+    let mut b = [0u8; 16];
+    if res > 15 {
+        return -EINVAL;
+    }
+    if !p.asp.copy_in(new, &mut b) {
+        return -EFAULT;
+    }
+    if b == super::sys::rlimit(res) { 0 } else { -EPERM }
+}
+
 pub fn readlink(p: &mut LinuxProc, nr: u64, a: [u64; 6]) -> i64 {
     let (dirfd, path, buf, sz) = if nr == 89 { (super::sys::AT_FDCWD, a[0], a[1], a[2]) } else { (a[0] as i64, a[1], a[2], a[3]) };
     if (sz as i64) <= 0 {
@@ -100,20 +125,24 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, nr: u64, a: [u64; 6]) -> 
         }
         203 => 0,                             // sched_setaffinity: accepted (pinned anyway)
         135 => 0,                             // personality: PER_LINUX
-        160 => 0,                             // setrlimit: accepted
+        160 => setrlimit(p, a[0], a[1]),
         90 | 268 => {
-            // chmod / fchmodat: the VFS keeps no mode bits — accepted when the path exists
-            let (dirfd, path) = if nr == 90 { (super::sys::AT_FDCWD, a[0]) } else { (a[0] as i64, a[1]) };
+            let (dirfd, path, mode) = if nr == 90 { (super::sys::AT_FDCWD, a[0], a[1]) } else { (a[0] as i64, a[1], a[2]) };
             match super::sys::resolve(p, dirfd, path) {
-                Ok(full) => super::sys::stat_full(&full, &p.principal).map_or_else(|e| e, |_| 0), // PATHAUTH3 R2.3 (SR10269): as the program's person
+                Ok(full) => super::sys::stat_full(&full, &p.principal).map_or_else(|e| e, |_| chmod(mode)), // PATHAUTH3 R2.3 (SR10269): as the program's person
                 Err(e) => e,
             }
         }
-        91 | 93 => {
-            // fchmod / fchown: accepted on an open descriptor
-            if p.fds.get(a[0] as usize).is_some_and(|s| s.is_some()) { 0 } else { -EBADF }
+        91 | 93 if super::sys::get(p, a[0]).is_none() => -EBADF,
+        91 => chmod(a[1]),
+        93 => chown(a[1], a[2]),
+        92 | 94 | 260 => {
+            let (dirfd, path, uid, gid) = if nr == 260 { (a[0] as i64, a[1], a[2], a[3]) } else { (super::sys::AT_FDCWD, a[0], a[1], a[2]) };
+            match super::sys::resolve(p, dirfd, path) {
+                Ok(full) => super::sys::stat_full(&full, &p.principal).map_or_else(|e| e, |_| chown(uid, gid)),
+                Err(e) => e,
+            }
         }
-        92 | 94 | 260 => 0, // chown / lchown / fchownat: one user, accepted
         157 => match a[0] {
             15 => 0, // PR_SET_NAME
             16 => put(p, a[1], b"linuxabi\0\0\0\0\0\0\0\0"),

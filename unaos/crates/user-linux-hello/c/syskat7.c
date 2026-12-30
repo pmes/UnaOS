@@ -14,6 +14,7 @@
  *           54 AT_FDCWD with the upper half of the register clear names the working folder
  *           58 59 fcntl record locks: refused, told, granted beside, waited for, given up
  *           60 61 existence before permission: mkdir, open O_EXCL, unlink, rmdir, rename
+ *           62 63 64 limits, modes and owners granted hold; execve with 2,001 arguments
  *   clock   55 REALTIME is a real date and agrees with a file written now   56 MONOTONIC does not go back   57 a bad id is -EINVAL
  * Prints "syskat7 ok threads=64 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok clock=ok clock_ns=<per call> checks=<n>" and exits 0.
  */
@@ -288,6 +289,18 @@ static void t_dev(const char *file)
     /* existence is answered before permission: a folder that is there is EEXIST, a name that is not is ENOENT */
     CHECK(g_dv, 60, S2(79, two, sizeof two) > 0 && S2(83, two, 0755) == -17 && S2(83, "/home", 0755) == -17 && S2(83, "/", 0755) == -17);
     CHECK(g_dv, 61, S3(2, "/home", 0100 | 0200, 0644) == -17 && S1(87, "/no-such-name") == -2 && S1(84, "/no-such-name") == -2 && S2(82, "/no-such-name", "/no-such-too") == -2);
+    {
+        /* what cannot be kept is refused and what is granted holds: limits, modes, owners; many arguments reach a program */
+        static const char *many[2002];
+        i64 lim[2], q, st = 1;
+        CHECK(g_dv, 62, S4(302, 0, 7, 0, lim) == 0 && S4(302, 0, 7, lim, 0) == 0 && S2(160, 7, lim) == 0);
+        CHECK(g_dv, 63, S2(90, file, 0644) == 0 && S2(4, file, a) == 0 && ((u32)a[3] & 0600) == 0600 && S3(92, file, -1, -1) == 0 && S3(92, "/no-such-name", 0, 0) == -2);
+        for (n = 0; n < 2001; n++) many[n] = "0123456789abcdef";
+        many[0] = self; many[1] = "args";
+        q = S0(57);
+        if (q == 0) { S3(59, self, many, envp); S1(231, 99); }
+        CHECK(g_dv, 64, q > 0 && S4(61, q, &st, 0, 0) == q && (st & 0xffff) == (2001 & 0xff) << 8);
+    }
 g_dv_end:
     S1(87, file);
 }
@@ -311,6 +324,7 @@ void cmain(u64 *sp)
     u64 t0, ns;
     self = (const char *)sp[1];
     envp = (char **)(sp + sp[0] + 2);
+    if (sp[0] > 1000 && ((const char *)sp[2])[0] == 'a') S1(231, sp[0] & 0xff);
     if (sp[0] > 1 && (S2(72, 70, 1) >= 0 || ((const char *)sp[2])[0] == 's')) S1(231, child((const char *)sp[2]));
     t_threads();
     t_sigmask();
