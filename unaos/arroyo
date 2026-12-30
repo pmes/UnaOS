@@ -15928,6 +15928,7 @@ case "${1:-}" in
         ;;
     fonts-fetch)   # SR10828: the only verb that fetches the Noto faces; a media build does so only with UNAOS_FONTS_FETCH=1
         UNAOS_FONTS_FETCH=1 ensure_kfont_noto
+        [ "$(kfont_noto_missing)" = 0 ] || exit 1   # asked for and not here: the media build may go on without them, this verb may not
         ;;
     twoboot)
         # TWOBOOT (B526): the two-boot fold leg — boot 1 on a fresh volume through the first-user form to the desktop, boot 2
