@@ -148,7 +148,12 @@ Round 7 (merge of exec-sockclose 78fdd7c90), 2026-12-30, ./arroyo test-aether-pa
     connections the server still has     0
     permits out at one time, most        3        connections the server had, most  3
     aether-pages: 70 steps, all seen -> PASS
-Tests    elf_text 10, elf_chrome 73 passed (at first one of them failed on a wrong expectation of its own: the next page's icon is asked for too).
+Tests    elf_text 10, elf_chrome 73 passed (at first one of them failed: the next page's icon is asked for too; it could still fail
+         now and then, see round 8).
 Linked   AETHER.ELF and STRIA.ELF, x86_64 and aarch64.
 Not run  the sentences for -23, -24 and -19 in QEMU (host tests only); TLS in a worker; aarch64; metal; ./arroyo check or gates;
          test-sockclose on the merged tree.
+
+Round 8 (review L32, L36), 2026-12-30, host only
+Found    a_socket_is_kept_for_the_page failed once: a picture made way for a page although the page's worker had just started and only not
+         taken it yet (parts.rs `may_wait`). Cured; then elf_chrome ran five times.

@@ -1598,7 +1598,7 @@ fn an_edit_has_its_sign() {
 /// L21, L22: a page that did not come for want of certificates or of a network says that, and not that connections or its name are at fault.
 #[test]
 fn each_want_has_its_sentence() {
-    use crate::net::stand::{NO_ADAPTER, NO_ROOTS, NO_SOCKET};
+    use crate::net::stand::{NO_ADAPTER, NO_PLACE, NO_ROOTS, NO_SOCKET};
     use std::sync::atomic::Ordering::Relaxed;
     let _net = network(Vec::new());
     let mut w = Window::at("https://start.example/", "");
@@ -1613,6 +1613,8 @@ fn each_want_has_its_sentence() {
     assert!(t.contains("certificate authorities") && !t.contains("lookup") && !t.contains("Not found"), "{t}");
     let t = text(&[&NO_ADAPTER]);
     assert!(t.contains("cable is not connected") && t.contains("no network adapter") && !t.contains("taken"), "{t}");
+    let t = text(&[&NO_PLACE]);
+    assert!(t.contains("could not be looked up just now") && !t.contains("taken") && !t.contains("Not found"), "{t}");
     let t = text(&[&NO_SOCKET]);
     assert!(t.contains("taken") && !t.contains("adapter"), "{t}");
 }
@@ -1640,7 +1642,7 @@ fn a_lookup_without_a_socket_costs_no_picture() {
     answers.extend((0..6).map(|k| picture(&alloc::format!("https://p.example/{k}.png"))));
     let _net = network(answers);
     let no_name = |on| crate::net::stand::NO_NAME.store(on, std::sync::atomic::Ordering::Relaxed);
-    let no_socket = |on| crate::net::stand::NO_SOCKET.store(on, std::sync::atomic::Ordering::Relaxed);
+    let no_socket = |on| crate::net::stand::NO_PLACE.store(on, std::sync::atomic::Ordering::Relaxed);
     let mut w = Window::at("https://start.example/", "");
     w.open(page);
     no_socket(true);

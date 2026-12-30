@@ -86,7 +86,7 @@ pub mod legacy {
     pub static BASIC_LEGACY: [[u8; 8]; 128] = [[0; 8]; 128];
 }
 
-mod sockets; // AETHERLOAD (SR10736): the program's sockets, two at most
+mod sockets; // AETHERLOAD (SR10736): the program's sockets, `SOCKETS` at most
 mod parts; // AETHERLOAD (LEDGER SR10730): the page's pictures and icon, fetched and decoded by worker threads
 mod thread; // AETHERLOAD (SR10730): the threads and the lock
 mod net; // AETHERNET (LEDGER SR110): http:// and https:// pages — the net module's head has the mechanism

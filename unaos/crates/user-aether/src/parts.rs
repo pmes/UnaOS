@@ -555,7 +555,8 @@ pub fn may_wait(slot: usize) -> bool {
     let mut road = ROAD.lock();
     let Some((id, want)) = road.doing[slot] else { return false };
     let rank = rank_of((id, want));
-    let no_hand = road.hands.iter().all(|h| *h == Hand::Busy) && road.recs.iter().any(Rec::front);
+    // A worker that runs and has nothing yet takes the page next.
+    let no_hand = road.hands.iter().all(|h| *h == Hand::Busy) && road.doing.iter().all(Option::is_some) && road.recs.iter().any(Rec::front);
     if above[rank] || no_hand && rank < sockets::FRONT {
         road.yields[slot] = true;
         return false;

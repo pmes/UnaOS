@@ -236,6 +236,10 @@ fn trust_by(page: bool, load: impl FnOnce() -> Result<(TrustStore, bool), i64>) 
 /// The code of a page that needs the certificate store when there is none to be had; no errno.
 pub const NO_STORE: i64 = -10_001;
 
+/// The code of a lookup that found no free place in the kernel for [`LOOKUP_MS`]; no errno (-EAGAIN is a page's that got no thread).
+pub const NO_LOOKUP: i64 = -10_002;
+const LOOKUP_MS: u64 = if cfg!(test) { 300 } else { 10_000 };
+
 /// What the browser says of a page of the network that failed with `code`: the heading, the sentence, and what stands before the address on
 /// the status line. Wording for the owner. Each is what is known and no more. The kernel tells a program that has all it may have ([`EMFILE`]) from
 /// a machine that is full ([`ENFILE`]) and from no network; [`BUSY`] is this program's own count. `None`: only the code is known.
@@ -243,6 +247,7 @@ pub fn why(code: i64) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match code {
         ENFILE => ("No connection is free", "every network connection this computer has is taken. Closing Aether, or another program that uses the network, frees some.", "no connection is free: "),
         EMFILE | BUSY => ("No connection is free", "Aether's own connections are all in use by other pages. Close one of them, or wait until it is loaded, and try again.", "no connection is free: "),
+        NO_LOOKUP => ("Not looked up", "its name could not be looked up just now, because too many names are being looked up. Try again in a moment.", "not looked up: "),
         una_abi::ENODEV => ("No network", "this computer is not connected to a network: the network cable is not connected, or there is no network adapter that works, or the network gave no address.", "no network: "),
         NO_STORE => ("Cannot check who this is", "the list of certificate authorities this computer trusts is missing or could not be read, and without it no https page is opened.", "no certificates: "),
         una_abi::ENOENT => ("Not found", "the lookup of its name failed. There is no such name, or the network gave no answer.", "not found: "),
@@ -444,11 +449,26 @@ impl Contact {
         }
     }
 
-    /// `f` looks a name up, with a permit. The kernel has 4 sockets for the lookups of all programs and says -EAGAIN when it waited in vain
-    /// for one: the machine is full, and nothing was asked of the network.
+    /// `f` looks a name up, with a permit. The kernel has 4 places for the lookups of all programs and says -EAGAIN when it waited about 2 s
+    /// in vain for one; nothing was asked of the network. It is asked again for [`LOOKUP_MS`], within what the page may take; then the
+    /// answer is [`NO_LOOKUP`]. No permit is held between.
     fn lookup(&self, mut f: impl FnMut() -> Result<[u8; 4], i64>) -> Result<[u8; 4], i64> {
-        let _one = self.permit()?;
-        self.patient(|| f().map_err(|e| if e == una_abi::EAGAIN { ENFILE } else { e }))
+        let till = clock() + LOOKUP_MS;
+        loop {
+            let r = {
+                let _one = self.permit()?;
+                f()
+            };
+            if r != Err(una_abi::EAGAIN) {
+                return r;
+            }
+            if clock() >= till || !tick() {
+                return Err(NO_LOOKUP);
+            }
+            crate::sys::sleep_ms(100);
+            #[cfg(test)]
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 
     /// `f` connects: for a part of a page, in [`SUB_CONNECT_MS`] at most.
@@ -691,7 +711,7 @@ fn fetch_by(n: &mut Net, url: &str, by: &Asker, sub: Option<Sub>) -> Result<part
     // after that, a connection cut in the answer too, is that picture's alone. That no socket was free, or that the picture made way for a
     // page, says nothing of the host (SR10736).
     if let Err(f) = &out {
-        if matches!(f.code, EMFILE | ENFILE | BUSY) || parts::yields() {
+        if matches!(f.code, EMFILE | ENFILE | BUSY | NO_LOOKUP) || parts::yields() {
             if io.at.trying {
                 io.at.found(None);
             }
