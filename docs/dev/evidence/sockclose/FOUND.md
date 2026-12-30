@@ -42,15 +42,16 @@ Read from the source, not run. Paths are under `unaos/crates/kernel/src/`. The c
 ## The cure's design
 - Closing frees the slot at once (generation moves on). A connected TCP socket goes to a second table, `closing`, of 8 places with
   buffer sets of their own, until the peer has answered: FIN if everything received was read, reset if not (the peer must not think it
-  was taken), reset after 10 s without an answer. Closing table full: the one nearest its end is dropped, TIME-WAIT first.
+  was taken), reset after 10 s without an answer. Round 2: closing connections share 40 places with the live
+  sockets, and one is reset, never dropped, when a new socket needs the place (SR10745).
   So the socket set can never be full when a slot is free.
 - `SYS_CLOSE` takes the handle by compare-and-swap, closes only if slot, owner and generation are the caller's, and answers 0 or
   `-EBADF`. The number and the argument are as they were; una-abi is not touched.
-- The end of a program uses the same road, without waiting. x86's idle service sends its FINs; on aarch64 the main loop's 5 s clock now
-  polls the stack, so a dead program's FIN leaves within about 5 s, or at the next socket call.
+- The end of a program uses the same road, without waiting. x86's idle service sends its FINs; on aarch64 the `net-tick` task polls the
+  stack from a program's first socket on (round 2; round 1 said the main loop did, but that call was compiled in no kernel).
 
 ## The limit (SR10741)
-- 32 slots for the machine, 6 for one program, 28 for all programs together, so 4 are always the kernel's (DNS, SNTP).
+- 32 slots for the machine, 6 for one program, 24 for all programs together (28 in round 1), 4 for their lookups, 4 always the kernel's (DNS, SNTP).
   32 because aarch64 keeps one bit per slot in a `u32` (`LOOKUPS`); 6 because the handle table has room for 7.
 - Cost on x86, from `nm -S` of a kernel built with `netring3,smolnet,witness`: TCP rings 163840, UDP data 65536, UDP metadata
   12288, socket storage 17056, the stack itself 4984 bytes: 263704 in all (257.5 KiB), always there. One slot is 6944 bytes in the

@@ -9240,17 +9240,13 @@ fn sys_socket(domain: u64, ty: u64, proto: u64) -> i64 {
         return EACCES; // no process-scoped socket in the shared kernel window (no teardown to free it)
     }
     let is_tcp = ty == 1;
-    let opened = if is_tcp {
-        crate::smolnet::stack_open_tcp(row)
-    } else {
-        crate::smolnet::stack_open(row)
-    };
-    let Some(sid) = opened else {
-        return EMFILE; // the persistent socket set is full (too many concurrent sockets) / no NIC
+    let sid = match crate::smolnet::Sock::open(row, is_tcp) {
+        Ok(sid) => sid,
+        Err(why) => return why.errno(), // SR10747: -EMFILE its own limit, -ENFILE a full machine, -ENODEV no network
     };
     let Some(h) = handle_install(row, HANDLE_RESERVING) else {
         crate::smolnet::stack_close(sid); // no handle slot — release the socket we just claimed (no leak)
-        return EAGAIN;
+        return EMFILE;
     };
     // Publish kind + rights, then the live value LAST (Release) — a resolver that sees the live value
     // also sees Socket + its rights. Value = the GEN-FENCED socket-id `(gen << 32) | (sid + 1)` (never
@@ -9525,8 +9521,8 @@ fn sys_sock_recv(handle: u64, buf_ptr: u64, buf_len: u64) -> i64 {
     }
     let cap = (buf_len as usize).min(crate::smolnet::TCP_MAX_CHUNK);
     let mut kbuf = [0u8; crate::smolnet::TCP_MAX_CHUNK];
-    match crate::smolnet::stack_recv(sid, &mut kbuf[..cap]) {
-        crate::smolnet::RecvOutcome::Data(n) => {
+    match sid.recv(&mut kbuf[..cap]) {
+        Some(crate::smolnet::RecvOutcome::Data(n)) => {
             // Copy the stream bytes out through the WRITE seam (`n <= cap <= buf_len`, a subrange of the
             // range validated above — `copy_to_user` re-checks and cannot fail here).
             if let Err(e) = copy_to_user(buf_ptr, &kbuf[..n]) {
@@ -9534,8 +9530,9 @@ fn sys_sock_recv(handle: u64, buf_ptr: u64, buf_len: u64) -> i64 {
             }
             n as i64
         }
-        crate::smolnet::RecvOutcome::WouldBlock => EAGAIN,
-        crate::smolnet::RecvOutcome::Eof => 0,
+        Some(crate::smolnet::RecvOutcome::WouldBlock) => EAGAIN,
+        Some(crate::smolnet::RecvOutcome::Eof) => 0,
+        None => EBADF, // closed under the wait
     }
 }
 
@@ -9590,7 +9587,7 @@ fn sys_accept(handle: u64) -> i64 {
                 // No handle slot free, so nothing could ever name this connection: close it (SOCKCLOSE SR10740; the
                 // aarch64 rule). It was left open, unreachable, until the program ended.
                 crate::smolnet::stack_close(conn_sid);
-                return EAGAIN;
+                return EMFILE;
             };
             handle_set_kind(row, h, KIND_SOCKET);
             // Derive, don't mint: intersect with the listener handle's CURRENT rights so an attenuated
@@ -9602,6 +9599,7 @@ fn sys_accept(handle: u64) -> i64 {
             h as i64
         }
         crate::smolnet::AcceptOutcome::Pending => EAGAIN,
+        crate::smolnet::AcceptOutcome::NoSocket(why) => why.errno(), // the connection waits on the listener (SR10747)
         crate::smolnet::AcceptOutcome::NotListening => EINVAL,
     }
 }
@@ -14140,9 +14138,16 @@ fn sys_recv_for(row: usize) -> i64 {
     if row >= XFER_SLOT_TX.len() {
         return EAGAIN; // defensive; a real ring-3 caller always has an in-range row
     }
+    let mut none = EAGAIN;
     for k in 0..NXFER {
         let tx = XFER_SLOT_TX[row][k].load(Ordering::Acquire);
         if tx == 0 || tx == HANDLE_RESERVING {
+            continue;
+        }
+        // SOCKLIMIT (SR10746): a socket waits in the inbox while the receiver has all it may have. Asked before the claim: it may sleep.
+        #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+        if XFER_SLOT_KIND[row][k].load(Ordering::Acquire) == KIND_SOCKET && !crate::smolnet::Sock::room(row) {
+            none = EMFILE;
             continue;
         }
         // Claim-to-consume (tx-exact): losing means a racing retract/teardown owns the slot — move on.
@@ -14210,7 +14215,7 @@ fn sys_recv_for(row: usize) -> i64 {
         handle_set(row, h, target);
         return h as i64;
     }
-    EAGAIN
+    none
 }
 
 /// SYS_CAP XREVOKE(transfer id): the SENDER invalidates a transfer it made. Single-level: the received
@@ -15230,12 +15235,12 @@ fn handle_get(slot: usize, idx: usize) -> Option<u64> {
 
 /// Clear (0 = Empty) the handle at `HANDLES[slot][idx]` AND its rights + kind sidecars — consumed when its
 /// child is reaped in `sys_wait`, revoked by `sys_cap_revoke`, or released when a failed `sys_spawn` unwinds
-/// its reservation. Clears the value first (Empty => `handle_resolve` bails before reading rights/kind),
-/// then the rights and kind, mirroring the aarch64 twin's `handle_clear`, so a dropped capability never
-/// leaves a stale rights/kind word behind an Empty slot for a later re-install to inherit.
+/// its reservation. SOCKCLOSE (SR10744): the entry
+/// is RESERVING while it is wiped (it resolves to nothing and `handle_install` passes it by) and 0 only when all of it is
+/// clean. It was freed first, so another thread of the program could take it, and the wipe then hit the new handle.
 fn handle_clear(slot: usize, idx: usize) {
     debug_assert!(slot < HANDLES.len() && idx < NHANDLE, "handle_clear: out of range");
-    HANDLES[slot][idx].store(0, Ordering::Release);
+    HANDLES[slot][idx].store(HANDLE_RESERVING, Ordering::Release);
     HANDLE_RIGHTS[slot][idx].store(0, Ordering::Release);
     HANDLE_KIND[slot][idx].store(KIND_EMPTY, Ordering::Release);
     // U7x: if this was a RECEIVED (transferred) capability, dropping the handle ends the transfer — free
@@ -15255,6 +15260,7 @@ fn handle_clear(slot: usize, idx: usize) {
     if dn != 0 {
         deriv_drop(dn);
     }
+    HANDLES[slot][idx].store(0, Ordering::Release);
 }
 
 /// SYS_SPAWN(): instantiate the pre-staged program (HELLO.BIN) in a fresh slot, run it ring-3 as a

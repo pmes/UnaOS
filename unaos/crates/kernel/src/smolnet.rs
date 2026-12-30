@@ -371,12 +371,17 @@ const DNS_QUERY: &[u8] = &[
 const NSOCK: usize = 32;
 /// SOCKLIMIT (SR10741): sockets one program may hold; its next `SYS_SOCKET` answers -EMFILE. Its handle table has room for 7.
 pub const ROW_MAX: usize = 6;
-/// Sockets all programs together may hold: the rest is the kernel's (DNS, SNTP), so programs never take the machine's names away.
-const RING3_MAX: usize = NSOCK - 4;
-/// SOCKCLOSE (SR10740): TCP connections whose socket is closed and whose goodbye is not over (the FIN is out, the peer's answer
-/// is awaited). They hold a stream-buffer set and a place in the socket set, never a `reg` slot.
+/// Sockets all programs together may hold, and lookups under way for them at once ([`LOOKUP_OWNER`], SR10746): the last four
+/// slots are the kernel's own (its DNS, SNTP), whatever programs do.
+const RING3_MAX: usize = NSOCK - 8;
+const LOOKUP_MAX: usize = 4;
+/// The owner of a socket that carries a program's name lookup: no handle names it, and it counts as no program's.
+const LOOKUP_OWNER: usize = usize::MAX - 1;
+/// SOCKCLOSE (SR10740): places for TCP connections whose socket is closed and whose goodbye is not over (the FIN is out, the
+/// peer's answer is awaited), beside a full table. They hold a stream-buffer set and a place in the socket set, never a `reg`
+/// slot. A socket that closes brings its own place with it, so any number may close at once; an open looks for room ([`make_room`]).
 const NCLOSE: usize = 8;
-/// Stream-buffer sets: one per slot, one per closing connection.
+/// Stream-buffer sets, and the most sockets live and closing together.
 const NTCP: usize = NSOCK + NCLOSE;
 /// The socket set: every slot, every closing connection, the DHCP client.
 const NSET: usize = NTCP + 1;
@@ -418,7 +423,7 @@ const PING_MAX_MS: i64 = 5_000;
 static DHCP_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 
 // --- static socket-set + per-socket packet-buffer storage (all BSS, `&'static mut`) ---
-// SOCK-5: NSOCK ring-3 socket slots + NCLOSE closing connections + ONE reserved slot for the kernel-internal DHCP client
+// SOCK-5: NSOCK socket slots + NCLOSE places for closing connections + ONE reserved slot for the kernel-internal DHCP client
 // socket (which never appears in `reg`, so `stack_open*` still sees exactly NSOCK free slots).
 static mut SOCK_SET_STORAGE: [SocketStorage<'static>; NSET] = [SocketStorage::EMPTY; NSET];
 static mut UDP_RX_META: [[udp::PacketMetadata; UDP_PKTS]; NSOCK] =
@@ -482,7 +487,7 @@ struct SmolStack {
     /// established socket already owns. `true` = the `TCP_RX_DATA`/`TCP_TX_DATA[i]` set is borrowed.
     tcp_buf_used: [bool; NTCP],
     /// SOCKCLOSE (SR10740): the closed connections still saying goodbye.
-    closing: [Option<Closing>; NCLOSE],
+    closing: [Option<Closing>; NTCP],
     /// SOCK-7: the port each reg slot listens on (recorded by `stack_listen`), so `stack_accept`'s
     /// re-arm knows which port to re-listen on after peeling an accepted connection. `0` = not a listener.
     listen_port: [u16; NSOCK],
@@ -622,7 +627,7 @@ fn ensure_stack(guard: &mut Option<SmolStack>) -> bool {
         dev,
         reg: [None; NSOCK],
         tcp_buf_used: [false; NTCP],
-        closing: [None; NCLOSE],
+        closing: [None; NTCP],
         listen_port: [0; NSOCK],
         dhcp: Some(dhcp_handle),
     };
@@ -760,11 +765,16 @@ static WAIT_MORE_MS: AtomicI64 = AtomicI64::new(0);
 
 /// Until when a closed connection waits for its peer's last words (SOCKCLOSE SR10743); 0 = none does.
 static CLOSING_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
+/// Its share of the ring (SR10748): so much of each second is the closing connections', the rest the other engine's. A peer
+/// that never answers, or a program that closes in a loop, no longer shuts that engine out; the last words it takes in its
+/// share are sent again.
+const CLOSING_SHARE_MS: i64 = 750;
 
 /// `e1000::service_net` asks: are the frames in the ring a waiter's?
 pub fn waiting() -> bool {
     let now = now_ms();
-    WAIT_UNTIL_MS.iter().chain([&WAIT_MORE_MS, &CLOSING_UNTIL_MS]).any(|w| now < w.load(Ordering::Acquire))
+    WAIT_UNTIL_MS.iter().chain([&WAIT_MORE_MS]).any(|w| now < w.load(Ordering::Acquire))
+        || (now < CLOSING_UNTIL_MS.load(Ordering::Acquire) && now.rem_euclid(1_000) < CLOSING_SHARE_MS)
 }
 
 /// A wait to `deadline` begins; [`wait_over`] ends it with the place this returns.
@@ -926,27 +936,54 @@ pub fn init() -> bool {
     ok
 }
 
-/// SOCKLIMIT (SR10741): a free slot `owner` may have: a program within [`ROW_MAX`] and [`RING3_MAX`], the kernel any.
-fn slot_for(stack: &SmolStack, owner: usize) -> Option<usize> {
-    if owner != usize::MAX {
-        let held = |mine: &dyn Fn(usize) -> bool| stack.reg.iter().flatten().filter(|(_, o, _)| mine(*o)).count();
-        if held(&|o| o == owner) >= ROW_MAX || held(&|o| o != usize::MAX) >= RING3_MAX {
-            return None;
+/// SOCKLIMIT (SR10747): why no socket was given. A program can tell its own limit from a full machine from no network.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refused {
+    NoNetwork,
+    Program,
+    Machine,
+}
+
+impl Refused {
+    /// -ENODEV, -EMFILE, -ENFILE.
+    pub fn errno(self) -> i64 {
+        match self {
+            Refused::NoNetwork => una_abi::ENODEV,
+            Refused::Program => -24,
+            Refused::Machine => -23,
         }
     }
-    stack.reg.iter().position(|s| s.is_none())
+}
+
+/// Sockets in use whose owner is `mine`.
+fn held(stack: &SmolStack, mine: impl Fn(usize) -> bool) -> usize {
+    stack.reg.iter().flatten().filter(|(_, o, _)| mine(*o)).count()
+}
+
+/// SOCKLIMIT (SR10741): a free slot `owner` may have: a program within [`ROW_MAX`] and [`RING3_MAX`], programs' lookups within
+/// [`LOOKUP_MAX`], the kernel any.
+fn slot_for(stack: &SmolStack, owner: usize) -> Result<usize, Refused> {
+    if owner < LOOKUP_OWNER && held(stack, |o| o == owner) >= ROW_MAX {
+        return Err(Refused::Program);
+    }
+    if (owner < LOOKUP_OWNER && held(stack, |o| o < LOOKUP_OWNER) >= RING3_MAX) || (owner == LOOKUP_OWNER && held(stack, |o| o == owner) >= LOOKUP_MAX) {
+        return Err(Refused::Machine);
+    }
+    stack.reg.iter().position(|s| s.is_none()).ok_or(Refused::Machine)
 }
 
 /// Allocate a UDP socket in the persistent set, owned by HANDLES row `owner`. Builds the
 /// socket from the free slot's STATIC packet buffers and records the smoltcp handle.
 /// Returns the socket-id (the `reg` index) or `None` if all `NSOCK` slots are in use, `owner` is at its limit, or there is no NIC.
 pub fn stack_open(owner: usize) -> Option<usize> {
-    let mut g = STACK.lock();
-    if !ensure_stack(&mut g) {
-        return None;
-    }
-    let stack = g.as_mut().unwrap();
+    Sock::open(owner, false).ok()
+}
+
+fn open_udp(stack: &mut SmolStack, owner: usize) -> Result<usize, Refused> {
     let sid = slot_for(stack, owner)?;
+    if !make_room(stack) {
+        return Err(Refused::Machine);
+    }
     // SAFETY: `sid` is a free `reg` slot, so buffer set `sid` is not borrowed by any live
     // socket; borrow its four static buffers `&'static mut` disjointly (distinct statics,
     // distinct indices) to build the socket, which then OWNS the borrows until removed.
@@ -983,7 +1020,7 @@ pub fn stack_open(owner: usize) -> Option<usize> {
     );
     let handle = stack.sockets.add(socket);
     stack.reg[sid] = Some((handle, owner, SockKind::Udp)); kernel_owner_note(sid, owner);
-    Some(sid)
+    Ok(sid)
 }
 
 /// NETDEVLOCK (LEDGER SR10339): one caller's claim on a socket: slot, owning row, generation. Every wait in this file sleeps
@@ -1000,6 +1037,32 @@ pub struct Sock {
 impl Sock {
     pub fn of(row: usize, sid: usize, generation: u32) -> Sock {
         Sock { sid, row: Some(row), generation }
+    }
+
+    /// A new socket of `owner`'s (its slot, [`stack_open`] and [`stack_open_tcp`]), or why there is none.
+    pub fn open(owner: usize, tcp: bool) -> Result<usize, Refused> {
+        let mut g = STACK.lock();
+        if !ensure_stack(&mut g) {
+            return Err(Refused::NoNetwork);
+        }
+        let stack = g.as_mut().ok_or(Refused::NoNetwork)?;
+        if tcp { open_tcp(stack, owner) } else { open_udp(stack, owner) }
+    }
+
+    /// [`stack_recv`] for a program. `None`: the socket was closed under the wait, by another thread or its program's end. That is
+    /// no end of stream: the caller would take a cut answer for a whole one (SR10747).
+    pub fn recv(self, out: &mut [u8]) -> Option<RecvOutcome> {
+        recv_or_gone(self, out)
+    }
+
+    /// [`resolve`] for a program.
+    pub fn lookup(host: &str) -> Result<Option<[u8; 4]>, ()> {
+        lookup(host, true)
+    }
+
+    /// SOCKLIMIT (SR10746): may `row` be handed one more socket?
+    pub fn room(row: usize) -> bool {
+        STACK.lock().as_ref().is_none_or(|stack| held(stack, |o| o == row) < ROW_MAX)
     }
 }
 
@@ -1151,31 +1214,43 @@ fn hang_up(stack: &mut SmolStack, handle: SocketHandle, buf: usize) -> bool {
     }
     let reset = sock.recv_queue() > 0;
     if reset { sock.abort() } else { sock.close() }
-    let at = match stack.closing.iter().position(|c| c.is_none()) {
-        Some(i) => i,
-        None => closing_evict(stack),
-    };
-    let wait = if reset { RESET_MS } else { CLOSE_MS };
-    stack.closing[at] = Some(Closing { handle, buf, until: now_ms() + wait, reset });
+    let until = now_ms() + if reset { RESET_MS } else { CLOSE_MS };
+    // There is a free place: as many places as buffer sets, and this connection's set is in none of them.
+    if let Some(c) = stack.closing.iter_mut().find(|c| c.is_none()) {
+        *c = Some(Closing { handle, buf, until, reset });
+    }
     closing_claim(stack);
     kick();
     true
 }
 
-/// The table is full: the connection nearest its end gives up its place. One in TIME-WAIT has said and heard everything;
-/// any other is forgotten, and smoltcp answers what its peer still sends with a reset (no socket matches it).
-fn closing_evict(stack: &mut SmolStack) -> usize {
-    let mut at = 0;
-    let mut best = (true, i64::MAX);
-    for i in 0..NCLOSE {
-        let Some(c) = stack.closing[i] else { return i };
-        let key = (stack.sockets.get::<tcp::Socket>(c.handle).state() != tcp::State::TimeWait, c.until);
-        if key < best {
-            (at, best) = (i, key);
-        }
+/// SOCKCLOSE (SR10745): room in the socket set for one more, and with it a free stream-buffer set: `NTCP` places for the live
+/// sockets and the closing connections. With none left the closing connection nearest its end goes: one in TIME-WAIT has said
+/// and heard everything; any other is reset, and this poll sends the reset. False: the reset could not leave, so nothing was
+/// forgotten and there is no room yet.
+fn make_room(stack: &mut SmolStack) -> bool {
+    let full = |s: &SmolStack| s.reg.iter().flatten().count() + s.closing.iter().flatten().count() >= NTCP;
+    if !full(stack) {
+        return true;
     }
-    closing_drop(stack, at);
-    at
+    let over = |s: &SmolStack, c: &Closing| s.sockets.get::<tcp::Socket>(c.handle).state() == tcp::State::TimeWait;
+    let next = (0..NTCP).filter_map(|i| stack.closing[i].map(|c| ((!over(stack, &c), c.until), i))).min();
+    let Some(((open, _), i)) = next else { return false };
+    if !open {
+        closing_drop(stack, i);
+    } else if let Some(c) = stack.closing[i] {
+        closing_reset(stack, i, c);
+        poll_now(stack);
+    }
+    !full(stack)
+}
+
+/// Closing connection `i` is reset; it keeps its place until the reset has left, or for `RESET_MS`.
+fn closing_reset(stack: &mut SmolStack, i: usize, c: Closing) {
+    stack.sockets.get_mut::<tcp::Socket>(c.handle).abort();
+    if !c.reset {
+        stack.closing[i] = Some(Closing { until: now_ms() + RESET_MS, reset: true, ..c });
+    }
 }
 
 fn closing_drop(stack: &mut SmolStack, i: usize) {
@@ -1187,22 +1262,21 @@ fn closing_drop(stack: &mut SmolStack, i: usize) {
 
 /// Before a poll: a peer that did not answer in time, or that still sends to a socket nobody reads, gets a reset.
 fn closing_due(stack: &mut SmolStack, now: i64) {
-    for i in 0..NCLOSE {
+    for i in 0..NTCP {
         let Some(c) = stack.closing[i] else { continue };
-        let sock = stack.sockets.get_mut::<tcp::Socket>(c.handle);
+        let sock = stack.sockets.get::<tcp::Socket>(c.handle);
         let late = now >= c.until;
         if late && (c.reset || sock.state() == tcp::State::TimeWait) {
             closing_drop(stack, i);
         } else if !c.reset && (late || sock.recv_queue() > 0) {
-            sock.abort();
-            stack.closing[i] = Some(Closing { until: now + RESET_MS, reset: true, ..c });
+            closing_reset(stack, i, c);
         }
     }
 }
 
 /// After a poll: a connection that is over (closed, and a reset it owed has left) gives its place and its buffers back.
 fn closing_done(stack: &mut SmolStack) {
-    for i in 0..NCLOSE {
+    for i in 0..NTCP {
         let Some(c) = stack.closing[i] else { continue };
         let sock = stack.sockets.get::<tcp::Socket>(c.handle);
         if sock.state() == tcp::State::Closed && sock.remote_endpoint().is_none() {
@@ -1219,13 +1293,13 @@ fn closing_claim(stack: &SmolStack) {
     CLOSING_UNTIL_MS.store(stack.closing.iter().flatten().filter(open).map(|c| c.until).max().unwrap_or(0), Ordering::Release);
 }
 
-/// SOCKCLOSE (SR10740): sockets `row` holds, sockets in use, connections still closing.
+/// SOCKCLOSE (SR10740): sockets `row` holds, sockets all programs hold, connections still closing.
 pub fn sock_use(row: usize) -> (usize, usize, usize) {
     let g = STACK.lock();
     let Some(stack) = g.as_ref() else { return (0, 0, 0) };
     (
-        stack.reg.iter().flatten().filter(|(_, owner, _)| *owner == row).count(),
-        stack.reg.iter().flatten().count(),
+        held(stack, |o| o == row),
+        held(stack, |o| o < LOOKUP_OWNER),
         stack.closing.iter().flatten().count(),
     )
 }
@@ -1348,7 +1422,8 @@ pub fn reassign_owner(sid: usize, generation: u32, from_row: usize, new_row: usi
     let Some(stack) = g.as_mut() else { return false };
     match stack.reg[sid] {
         Some((handle, owner, kind))
-            if owner == from_row && SOCK_GEN[sid].load(Ordering::Acquire) == generation =>
+            if owner == from_row && SOCK_GEN[sid].load(Ordering::Acquire) == generation
+                && (new_row == from_row || held(stack, |o| o == new_row) < ROW_MAX) => // SR10746: the receiver's own limit
         {
             stack.reg[sid] = Some((handle, new_row, kind));
             true
@@ -1394,19 +1469,19 @@ pub enum AcceptOutcome {
     /// socket-id and streams on it (`send`/`sock_recv`); the caller's listener handle stays valid.
     Connected(usize),
     /// No inbound connection yet — still LISTENING at budget exhaustion (ring 3: `-EAGAIN`, re-drive
-    /// accept). Also returned when a handshake completed but no reg slot / buffer set is free to peel it
-    /// into (NSOCK back-pressure): the established connection stays buffered in the listener socket and
-    /// is peeled by a later accept once a slot frees — never lost.
+    /// accept).
     Pending,
+    /// A peer is connected, and there is no socket for it: the program's own limit, or a full machine (ring 3: `-EMFILE`,
+    /// `-ENFILE`). The connection stays buffered in the listener socket and is peeled by a later accept — never lost.
+    NoSocket(Refused),
     /// The socket is not armed for listen (never listened / already connected+closed / gone / wrong-kind).
     /// Ring 3: `-EINVAL`.
     NotListening,
 }
 
 /// SOCK-7: claim a free TCP stream-buffer set index (decoupled from the reg-slot index). `None` if all
-/// `NTCP` sets are in use. INVARIANT: the count of used buffer sets equals the count of TCP sockets, live
-/// (≤ the used reg slots) and closing (≤ `NCLOSE`) — so whenever a reg slot is free a buffer set is free too (the
-/// peel + re-arm never starves). Under the `STACK` lock (the caller holds it).
+/// `NTCP` sets are in use. INVARIANT: the count of used buffer sets equals the count of TCP sockets, live and closing, so
+/// after [`make_room`] a set is free. Under the `STACK` lock (the caller holds it).
 fn alloc_tcp_buf(stack: &mut SmolStack) -> Option<usize> {
     let idx = stack.tcp_buf_used.iter().position(|&u| !u)?;
     stack.tcp_buf_used[idx] = true;
@@ -1445,17 +1520,16 @@ fn build_tcp_socket(buf: usize) -> tcp::Socket<'static> {
 /// reg-slot index) and records the handle kind-tagged `Tcp(buf)`. Returns the socket-id (the `reg`
 /// index) or `None` if all slots / buffer sets are in use / no NIC.
 pub fn stack_open_tcp(owner: usize) -> Option<usize> {
-    let mut g = STACK.lock();
-    if !ensure_stack(&mut g) {
-        return None;
-    }
-    let stack = g.as_mut().unwrap();
+    Sock::open(owner, true).ok()
+}
+
+fn open_tcp(stack: &mut SmolStack, owner: usize) -> Result<usize, Refused> {
     let sid = slot_for(stack, owner)?;
-    let buf = alloc_tcp_buf(stack)?;
+    let buf = if make_room(stack) { alloc_tcp_buf(stack) } else { None }.ok_or(Refused::Machine)?;
     let socket = build_tcp_socket(buf);
     let handle = stack.sockets.add(socket);
     stack.reg[sid] = Some((handle, owner, SockKind::Tcp(buf))); kernel_owner_note(sid, owner);
-    Some(sid)
+    Ok(sid)
 }
 
 /// Look up a TCP registry slot: the handle iff `sid` is present AND kind-tagged `Tcp`. `None` = free /
@@ -1564,7 +1638,11 @@ pub fn stack_send(sock: impl Into<Sock>, data: &[u8]) -> Result<usize, bool> {
 /// connection, then return the first stream bytes copied into `out`, `WouldBlock` if none arrived
 /// within the budget, or `Eof` once the peer's FIN is delivered and the rx ring is drained.
 pub fn stack_recv(sock: impl Into<Sock>, out: &mut [u8]) -> RecvOutcome {
-    let s: Sock = sock.into();
+    recv_or_gone(sock.into(), out).unwrap_or(RecvOutcome::Eof)
+}
+
+/// `None`: `s` is not the caller's socket (any more).
+fn recv_or_gone(s: Sock, out: &mut [u8]) -> Option<RecvOutcome> {
     // A closure that tries a dequeue; `Some(outcome)` stops the pump.
     let try_recv = |sock: &mut tcp::Socket, out: &mut [u8]| -> Option<RecvOutcome> {
         match sock.recv_slice(out) {
@@ -1585,18 +1663,18 @@ pub fn stack_recv(sock: impl Into<Sock>, out: &mut [u8]) -> RecvOutcome {
         if let Some(stack) = g.as_mut() {
             if let Some(handle) = tcp_handle(stack, s) {
                 if let Some(o) = try_recv(stack.sockets.get_mut::<tcp::Socket>(handle), out) {
-                    return o;
+                    return Some(o);
                 }
             } else {
-                return RecvOutcome::Eof; // gone / wrong-kind
+                return None; // or the wrong kind
             }
         } else {
-            return RecvOutcome::Eof;
+            return None;
         }
     }
     // Then pump chunked (lock released between chunks) until data / EOF / budget.
-    tcp_pump_chunked(s, RECV_MS, RecvOutcome::Eof, |sock| try_recv(sock, out))
-        .unwrap_or(RecvOutcome::WouldBlock)
+    tcp_pump_chunked(s, RECV_MS, None, |sock| try_recv(sock, out).map(Some))
+        .unwrap_or(Some(RecvOutcome::WouldBlock))
 }
 
 // =============================================================================
@@ -1694,20 +1772,21 @@ fn peel_and_rearm(stack: &mut SmolStack, lsid: usize) -> AcceptOutcome {
         return AcceptOutcome::NotListening;
     }
     // Need a fresh reg slot for the peeled connection...
-    let Some(conn_sid) = slot_for(stack, owner) else {
-        return AcceptOutcome::Pending; // back-pressure (a full table, or the program's own limit): buffered, peeled later
+    let conn_sid = match slot_for(stack, owner) {
+        Ok(sid) => sid,
+        Err(why) => return AcceptOutcome::NoSocket(why), // back-pressure: buffered, peeled later
     };
-    // ...and a fresh buffer set for the re-armed listener. (Invariant: a free slot ⇒ a free buffer.)
-    let Some(new_buf) = alloc_tcp_buf(stack) else {
-        return AcceptOutcome::Pending;
+    // ...and a fresh buffer set for the re-armed listener.
+    let Some(new_buf) = (if make_room(stack) { alloc_tcp_buf(stack) } else { None }) else {
+        return AcceptOutcome::NoSocket(Refused::Machine);
     };
     // Build + arm the replacement listener on the SAME port, into a fresh smoltcp socket.
     let new_listener = build_tcp_socket(new_buf);
     // SOCK-7 review NOTE-3 (zeolite rider): `SOCK_SET_STORAGE` is an EXACT fit — `NSOCK` ring-3
-    // slots + `NCLOSE` closing connections + 1 reserved DHCP socket — and `SocketSet::add` PANICS when full. This `add` is the
+    // slots + `NCLOSE` places for closing connections + 1 reserved DHCP socket — and `SocketSet::add` PANICS when full. This `add` is the
     // occupancy PEAK: the re-armed listener is inserted while the established socket is still in
     // the set (about to be repurposed as the peeled connection), so nothing is removed first. The
-    // peel guard above (a free reg slot ⇒ a free buffer set ⇒ room) keeps it within capacity today;
+    // peel guard above ([`make_room`]) keeps it within capacity today;
     // assert the invariant so a future `NSOCK`/reserved-socket change trips HERE in a debug build
     // rather than panicking smoltcp in the field.
     debug_assert!(
@@ -1978,7 +2057,7 @@ pub fn witness_tick6() {
                 WITNESS7_CONN.store(conn_sid, Ordering::Relaxed);
                 WITNESS6_STATE.store(if state == 1 { 2 } else { 4 }, Ordering::Relaxed);
             }
-            AcceptOutcome::Pending => { /* still listening — poll again next pass */ }
+            AcceptOutcome::Pending | AcceptOutcome::NoSocket(_) => { /* still listening — poll again next pass */ }
             AcceptOutcome::NotListening => {
                 // The listener vanished / never armed — re-arm from scratch on the next pass.
                 stack_close(lsid);
@@ -2306,11 +2385,27 @@ const DNS_TXID: u16 = 0x5344;
 /// `crate::net_dns::parse_a`. The four address octets, or `None` on no NIC / query-build failure / no reply / a malformed /
 /// no-answer / server-error reply. The socket is always closed before returning.
 pub fn resolve(host: &str) -> Option<[u8; 4]> {
+    lookup(host, false).ok().flatten()
+}
+
+/// `ring3` (SR10746): a program asked ([`Sock::lookup`]), so the socket is one of [`LOOKUP_MAX`], never of the kernel's four; with
+/// all of them out it waits for one as long as a lookup may take. `Err`: none came free, and nothing was asked.
+fn lookup(host: &str, ring3: bool) -> Result<Option<[u8; 4]>, ()> {
     let server = dns_server();
-    let (s, txid) = lookup_open()?;
+    let owner = if ring3 { LOOKUP_OWNER } else { usize::MAX };
+    let end = now_ms() + 2 * crate::net_dns::RESEND_MS;
+    let (s, txid) = loop {
+        if let Some(l) = lookup_open(owner) {
+            break l;
+        }
+        if !ring3 || now_ms() >= end || crate::arch::sched::current_kill_armed() {
+            return Err(());
+        }
+        rest();
+    };
     let Some(q) = crate::net_dns::Lookup::new(host, server, txid) else {
         close_own(s);
-        return None;
+        return Ok(None);
     };
     let mut got = None;
     for _ in 0..2 {
@@ -2335,10 +2430,10 @@ pub fn resolve(host: &str) -> Option<[u8; 4]> {
         }
     }
     close_own(s);
-    match got {
+    Ok(match got {
         Some(crate::net_dns::Dns::Resolved(ip)) => Some(ip),
         _ => None, // malformed / no A record / server error — the caller falls back
-    }
+    })
 }
 
 /// A live lookup's transaction id with bit 16 set (0 = the slot is no lookup).
@@ -2357,11 +2452,11 @@ fn udp_port(stack: &SmolStack, sid: usize) -> Option<u16> {
 /// A UDP socket for one lookup, bound to a port no other socket holds, and a transaction id no live lookup has. Both start
 /// from the kernel's random pool (READSIDE13's design; two lookups at once used to share one port and one id, and the first
 /// socket got both answers).
-fn lookup_open() -> Option<(Sock, u16)> {
+fn lookup_open(owner: usize) -> Option<(Sock, u16)> {
     let mut r = [0u8; 4];
     crate::rand::drbg_fill(&mut r);
     let (p0, t0) = (u16::from_le_bytes([r[0], r[1]]) as u32, u16::from_le_bytes([r[2], r[3]]));
-    let sid = stack_open(usize::MAX)?;
+    let sid = stack_open(owner)?;
     let s = Sock::from(sid);
     let bound = {
         let mut g = STACK.lock();
@@ -2955,7 +3050,7 @@ const DEAD: u64 = u64::MAX;
 
 /// Called under `STACK` as the slot is filled.
 fn kernel_owner_note(sid: usize, owner: usize) {
-    let tid = if owner == usize::MAX { crate::arch::sched::current_id().unwrap_or(0) } else { 0 };
+    let tid = if owner >= LOOKUP_OWNER { crate::arch::sched::current_id().unwrap_or(0) } else { 0 };
     KERNEL_TID[sid].store(tid, Ordering::Release);
 }
 
@@ -3155,9 +3250,10 @@ pub mod wit {
     }
 }
 
-// SOCKCLOSE (SR10742): the two ring-3 programs of `tests sockclose`. One page each, position-independent, entered at the first
+// SOCKCLOSE (SR10742, SR10749): the three ring-3 programs of `tests sockclose`. One page each, position-independent, entered at the first
 // byte. The peer is the lane's stand-in server (`./arroyo test-sockclose`, scripts/sockclose-lane.py): it answers "hi?\n" with
-// "yes\n" and then waits for the program to hang up. A failed step ends the program with -(step * 1000 + rounds done).
+// "yes\n" and then waits for the program to hang up. The first round reads one byte of the answer and closes on the rest (a reset);
+// every other round says "bye\n" and closes at once: the server counts them. A failed step ends the program with -(step * 1000 + rounds done).
 #[cfg(feature = "witness")]
 core::arch::global_asm!(
     r#"
@@ -3204,16 +3300,30 @@ unaos_sockclose_cycle:
     mov eax, 46                               // SYS_SOCK_RECV(handle, buf, 64)
     mov rdi, r13
     lea rsi, [rsp - 256]
+    mov edx, 1
+    test r12d, r12d
+    jz .Lsc_take
     mov edx, 64
+.Lsc_take:
     syscall
     mov ebx, 4                                // step 4: the answer
-    cmp rax, 4
+    cmp rax, 1
     je .Lsc_close
+    cmp rax, 4
+    je .Lsc_bye
     cmp rax, -11
     jne .Lsc_fail
     dec r15d
     jnz .Lsc_recv
     jmp .Lsc_fail
+.Lsc_bye:
+    mov eax, 45                               // SYS_SEND(handle, "bye\n", 4), and no wait
+    mov rdi, r13
+    lea rsi, [rip + .Lsc_last]
+    mov edx, 4
+    syscall
+    cmp rax, 4
+    jne .Lsc_fail
 .Lsc_close:
     mov eax, 17                               // SYS_CLOSE(handle)
     mov rdi, r13
@@ -3263,6 +3373,8 @@ unaos_sockclose_cycle:
     .byte 10, 0, 2, 100, 80, 0, 0, 0
 .Lsc_hi:
     .ascii "hi?\n"
+.Lsc_last:
+    .ascii "bye\n"
     .globl unaos_sockclose_cycle_end
 unaos_sockclose_cycle_end:
 
@@ -3328,29 +3440,133 @@ unaos_sockclose_hold:
     .byte 0
     .globl unaos_sockclose_hold_end
 unaos_sockclose_hold_end:
+
+    // Two threads of one program, on two cores where there are two, each open, bind and close a datagram socket {turns} times, so
+    // that one takes the handle the other just gave back. Then sockets until one is refused: the exit status is (opened * 256 +
+    // the refusal's errno), or -(step * 1000 + turns left) of the first failure.
+    .balign 16
+    .globl unaos_sockclose_race
+unaos_sockclose_race:
+    and rsp, -16
+    lea rbx, [rsp - 1024]                     // the second thread's result
+    mov eax, 21                               // SYS_THREAD_SPAWN(entry, sp, arg, a sibling core)
+    lea rdi, [rip + .Lsr_thread]
+    lea rsi, [rsp - 4096]
+    mov rdx, rbx
+    mov r10d, 1
+    syscall
+    mov r14, rax
+    mov rdi, -9000
+    test rax, rax
+    js .Lsr_exit
+    call .Lsr_turns
+    mov r15, rax
+    mov eax, 23                               // SYS_THREAD_JOIN
+    mov rdi, r14
+    syscall
+    test rax, rax
+    mov rdi, -8000
+    jnz .Lsr_exit
+    mov rdi, r15
+    test rdi, rdi
+    jnz .Lsr_exit
+    mov rdi, [rbx]
+    test rdi, rdi
+    jnz .Lsr_exit
+    xor r12d, r12d
+.Lsr_open:
+    mov eax, 40
+    mov edi, 2
+    mov esi, 2
+    xor edx, edx
+    syscall
+    test rax, rax
+    js .Lsr_full
+    inc r12d
+    jmp .Lsr_open
+.Lsr_full:
+    mov rdi, r12
+    shl rdi, 8
+    sub rdi, rax
+.Lsr_exit:
+    mov eax, 2
+    syscall
+    ud2
+.Lsr_thread:
+    mov r15, rdi
+    mov qword ptr [r15], -7000
+    call .Lsr_turns
+    mov [r15], rax
+    mov eax, 22                               // SYS_THREAD_EXIT
+    syscall
+    ud2
+.Lsr_turns:
+    mov r12d, {turns}
+.Lsr_turn:
+    mov eax, 40                               // SYS_SOCKET(AF_INET, SOCK_DGRAM, 0)
+    mov edi, 2
+    mov esi, 2
+    xor edx, edx
+    syscall
+    mov r8d, 1000                             // step 1: a socket
+    test rax, rax
+    js .Lsr_bad
+    mov r13, rax
+    mov eax, 41                               // SYS_BIND(handle, 49300)
+    mov rdi, r13
+    mov esi, 49300
+    syscall
+    mov r8d, 2000                             // step 2: its handle still names it
+    test rax, rax
+    jnz .Lsr_bad
+    mov eax, 17
+    mov rdi, r13
+    syscall
+    mov r8d, 3000                             // step 3: closed
+    test rax, rax
+    jnz .Lsr_bad
+    dec r12d
+    jnz .Lsr_turn
+    xor eax, eax
+    ret
+.Lsr_bad:
+    lea rax, [r8 + r12]
+    neg rax
+    ret
+    .globl unaos_sockclose_race_end
+unaos_sockclose_race_end:
 "#,
     rounds = const sockclose::ROUNDS,
+    turns = const sockclose::TURNS,
 );
 
 /// `tests sockclose` (SR10742): ring-3 programs against the lane's server. One opens, uses and closes more sockets in turn than the
 /// table has slots; one is killed inside a receive with every socket it may have; several end holding theirs, more in all than
-/// the table has. No slot may stay taken, and every connection must be let go. No server there: SKIP, which the lane refuses.
+/// the table has; two threads of one open and close through one handle table; programs holding every socket programs may have are
+/// killed together, and while they live one more is told that the machine is full (-ENFILE), not that it is at its own limit
+/// (-EMFILE). No slot may stay taken, and every connection must be let go. No server there: SKIP, which the lane refuses.
 #[cfg(feature = "witness")]
 pub mod sockclose {
-    use super::{close_own, e1000, sock_gen, sock_use, stack_close, stack_connect, stack_open_tcp, ConnectOutcome, Sock, NSOCK, ROW_MAX};
+    use super::{close_own, e1000, sock_gen, sock_use, stack_close, stack_connect, stack_open_tcp, ConnectOutcome, Sock, NSOCK, RING3_MAX, ROW_MAX};
     use crate::arch::ms;
     use crate::arch::sched::sleep_ticks;
     use crate::arch::syscall::{bg_kill, bg_poll, spawn_user_image_bg, BgPoll};
 
     pub const ROUNDS: usize = NSOCK + 8;
     const ENDS: usize = NSOCK / ROW_MAX + 1;
+    pub const TURNS: usize = 500;
+    /// Programs that hold every socket programs may have.
+    const CROWD: usize = RING3_MAX / ROW_MAX;
     const EMFILE: usize = 24;
+    const ENFILE: i64 = 23;
 
     unsafe extern "C" {
         static unaos_sockclose_cycle: u8;
         static unaos_sockclose_cycle_end: u8;
         static unaos_sockclose_hold: u8;
         static unaos_sockclose_hold_end: u8;
+        static unaos_sockclose_race: u8;
+        static unaos_sockclose_race_end: u8;
     }
 
     fn image(from: *const u8, to: *const u8) -> alloc::vec::Vec<u8> {
@@ -3407,6 +3623,7 @@ pub mod sockclose {
         let mut hold = image(&raw const unaos_sockclose_hold, &raw const unaos_sockclose_hold_end);
 
         let (cycled, cycle_left) = run(&cycle, 60_000);
+        let (threads, race_left) = run(&image(&raw const unaos_sockclose_race, &raw const unaos_sockclose_race_end), 60_000);
 
         // Ends holding all it may have, again and again: a slot kept once each time would run the table dry.
         let want = (ROW_MAX * 256 + EMFILE) as i64;
@@ -3430,6 +3647,28 @@ pub mod sockclose {
             kill_left = left(slot);
         }
 
+        // Every socket programs may have, held by CROWD of them: one more program gets none, and is told why. Then all of them are
+        // killed: more connections at once than there are places beside a full table.
+        let mut crowd = [None; CROWD];
+        for c in crowd.iter_mut() {
+            *c = spawn_user_image_bg(&hold).ok().map(|(pid, slot, _)| (pid, slot));
+        }
+        wait(30_000, || sock_use(0).1 == RING3_MAX);
+        let full = sock_use(0).1;
+        if let Some(mode) = hold.last_mut() {
+            *mode = 0;
+        }
+        let (refused, _) = run(&hold, 30_000);
+        let before = sock_use(0).2;
+        let (mut crowd_left, mut together) = (0, 0);
+        for &(pid, slot) in crowd.iter().flatten() {
+            let _ = bg_kill(pid, slot);
+        }
+        for &(_, slot) in crowd.iter().flatten() {
+            crowd_left += left(slot);
+            together = together.max(sock_use(0).2);
+        }
+
         // Another program's socket, and an older generation of the same slot: refused, untouched.
         let mut foreign = "none";
         let (mine, other) = (crate::procslot::ROW_ID_MAX, crate::procslot::ROW_ID_MAX - 1);
@@ -3442,11 +3681,13 @@ pub mod sockclose {
 
         let quiet = wait(15_000, || sock_use(0).2 == 0);
         let (_, used, closing) = sock_use(0);
-        let ok = cycled == ROUNDS as i64 && cycle_left == 0 && ends == ENDS && end_left == 0
+        let ok = cycled == ROUNDS as i64 && cycle_left == 0 && threads == want && race_left == 0
+            && full == RING3_MAX && refused == ENFILE && crowd_left == 0 && together > super::NCLOSE && ends == ENDS && end_left == 0
             && held == ROW_MAX && kill_left == 0 && foreign == "refused" && quiet && used == used0;
         serial_println!(
-            ":: SOCKCLOSE: table={} per_program={} cycled={} want={} left={} ended_holding={}/{} last={} left={} killed_holding={} left={} kill=\"{}\" foreign={} in_use={}->{} closing={} ms={} -> {} ::",
-            NSOCK, ROW_MAX, cycled, ROUNDS, cycle_left, ends, ENDS, last, end_left, held, kill_left as isize, said, foreign, used0, used, closing,
+            ":: SOCKCLOSE: table={} per_program={} cycled={} want={} left={} ended_holding={}/{} last={} left={} killed_holding={} left={} kill=\"{}\" threads={}/{} left={} crowd={} next={} closing={}->{} left={} foreign={} in_use={}->{} closing={} ms={} -> {} ::",
+            NSOCK, ROW_MAX, cycled, ROUNDS, cycle_left, ends, ENDS, last, end_left, held, kill_left as isize, said,
+            threads, want, race_left, full, refused, before, together, crowd_left, foreign, used0, used, closing,
             ms().saturating_sub(t0), if ok { "PASS" } else { "FAIL" }
         );
     }

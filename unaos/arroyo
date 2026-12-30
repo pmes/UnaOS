@@ -10892,6 +10892,34 @@ test_sockclose() {
     return "$rc"
 }
 
+# SOCKCLOSE (LEDGER SR10749): `./arroyo test-sockclose-arm [secs]` — the same on aarch64: QEMU `virt`, whose EL0 verdict task runs the
+# programs at boot (nothing is typed), the stack on virtio-net, the same server, isolation look and wire judge.
+# Serial: target/serial-sockclose-arm.log; the server's log and the capture: target/sockclose-arm/.
+test_sockclose_arm() {
+    local secs="${1:-240}" d="${WORKSPACE_DIR}/target/sockclose-arm" log="${WORKSPACE_DIR}/target/serial-sockclose-arm.log" py srv="" vm="" port="" qmp=4664 rc=0
+    if [ -z "${UNAOS_SOCKCLOSE_LANE:-}" ]; then
+        if [ -n "${UNAOS_NET:-}${UNAOS_USBNET:-}${UNAOS_QEMU_EXTRA:-}" ]; then
+            echo -e "${COLOR_RED}✖ test-sockclose-arm: UNAOS_NET, UNAOS_USBNET or UNAOS_QEMU_EXTRA is set — refused: the guest must be isolated${COLOR_RESET}"; return 3
+        fi
+        exec env -u UNAOS_TESTS_AT_BOOT UNAOS_SOCKCLOSE_LANE=1 UNAOS_GICV3=1 UNAOS_VIRT_EL0=1 UNAOS_VNET=1 UNAOS_WITNESS=1 UNAOS_TESTF=0 "$0" test-sockclose-arm "$secs"
+    fi
+    py="$(command -v python3)"; prepare_aarch64
+    mkdir -p "$d"; : > "$d/port"; : > "$d/server.log"; : > "$log"; rm -f "$d/net.pcap"
+    "$py" -I "${WORKSPACE_DIR}/scripts/sockclose-lane.py" serve --port-file "$d/port" --log "$d/server.log" & srv=$!
+    while [ ! -s "$d/port" ]; do kill -0 "$srv" 2>/dev/null || { echo -e "${COLOR_RED}✖ test-sockclose-arm: the server did not start${COLOR_RESET}"; return 1; }; sleep 0.1; done
+    port="$(cat "$d/port")"
+    while lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do qmp=$((qmp + 1)); done
+    qemu-system-aarch64 -machine virt,virtualization=on ${GICV3_ARG} -cpu cortex-a72 -smp 4 -m 1G \
+        -drive if=pflash,format=raw,readonly=on,file="$AAVMF_PATH" -drive format=raw,file=fat:rw:"$ESP_DIR_ARM" \
+        -serial "file:${log}" -device ramfb -display none -no-reboot -no-shutdown \
+        -netdev "user,id=n0,restrict=on,dhcpstart=10.0.2.20,guestfwd=tcp:10.0.2.100:80-cmd:${py} -I ${WORKSPACE_DIR}/scripts/sockclose-lane.py relay ${port}" \
+        -device virtio-net-device,netdev=n0 -object filter-dump,id=sc0,netdev=n0,file="$d/net.pcap" -S -qmp "tcp:127.0.0.1:${qmp},server,nowait" & vm=$!
+    "$py" "${WORKSPACE_DIR}/scripts/sockclose-lane.py" drive --at-boot --qmp "$qmp" --secs "$secs" --serial "$log" --server-log "$d/server.log" --pcap "$d/net.pcap" || rc=$?
+    kill "$vm" "$srv" 2>/dev/null || true; wait "$vm" "$srv" 2>/dev/null || true
+    if [ "$rc" -eq 0 ]; then echo -e "${COLOR_GREEN}✅ test-sockclose-arm${COLOR_RESET}"; else echo -e "${COLOR_RED}❌ test-sockclose-arm (rc ${rc}); serial: ${log}${COLOR_RESET}"; fi
+    return "$rc"
+}
+
 # SPLASHGATE: `./arroyo test-splash [secs]` — THE SHIPPED POLARITY, BOOTED, so the boot splash stops
 # being a thing no gate in this repo has ever been able to see.
 #
@@ -15691,6 +15719,9 @@ case "${1:-}" in
         ;;
     test-sockclose)
         test_sockclose "${2:-420}"   # SOCKCLOSE (SR10742): not a leg of `check`
+        ;;
+    test-sockclose-arm)
+        test_sockclose_arm "${2:-240}"   # SOCKCLOSE (SR10749): not a leg of `check`
         ;;
     test-splash|test_splash)
         # SPLASHGATE: the SHIPPED-polarity leg — the only x86 QEMU verb this script does NOT arm

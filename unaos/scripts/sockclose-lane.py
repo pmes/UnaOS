@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""SOCKCLOSE (LEDGER SR10742): the host side of `./arroyo test-sockclose`, whose guest reaches no other machine.
+"""SOCKCLOSE (LEDGER SR10742): the host side of `./arroyo test-sockclose` and `test-sockclose-arm`, whose guest reaches no other machine.
 
-serve  a server on 127.0.0.1: answers "hi?\\n" with "yes\\n", then waits for the other end to hang up
+serve  a server on 127.0.0.1: answers "hi?\\n" with "yes\\n", counts "bye\\n", then waits for the other end to hang up
 relay  one guest connection (QEMU's guestfwd runs it): stdin/stdout to the server and back
 check  -- the arguments of a QEMU: "isolated", or why not (exit 3)
-drive  looks at the running QEMU, lets it go, types the first-user form and the test's name, waits for its line, judges it and the wire
+drive  looks at the running QEMU, lets it go, types the first-user form and the test's name (--at-boot: the boot runs it, nothing
+       is typed), waits for its line, judges it and the wire
 judge  a capture alone: every connection the guest opened to the server, and how the guest ended it
 """
 import argparse, os, re, select, socket, struct, sys, threading, time
@@ -15,14 +16,15 @@ LINE = ":: SOCKCLOSE: "
 
 
 def serve(a):
-    log, lock, count = open(a.log, "w", buffering=1), threading.Lock(), [0, 0, 0]
+    log, lock, count = open(a.log, "w", buffering=1), threading.Lock(), [0, 0, 0, 0]
 
     def say(what, step):
         with lock:
             count[0] += step
             count[1] = max(count[0], count[1])
             count[2] += step > 0
-            log.write("%s now=%d most=%d served=%d\n" % (what, *count))
+            count[3] += what == "bye"
+            log.write("%s now=%d most=%d served=%d byes=%d\n" % (what, *count))
 
     def one(c):
         say("open", 1)
@@ -33,6 +35,8 @@ def serve(a):
                     break
                 if b.endswith(b"?\n"):
                     c.sendall(b"yes\n")
+                if b.endswith(b"bye\n"):
+                    say("bye", 0)
         except OSError:
             pass
         c.close()
@@ -119,7 +123,7 @@ def judge(path):
     silent = sorted(p for p, s in c.items() if not s & {"guest fin", "guest rst"})
     print("WIRE: guest_connections=%d ended_by_fin=%d ended_by_reset=%d never_ended=%d%s" % (
         len(c), fin, rst, len(silent), " ports=%s" % silent if silent else ""), flush=True)
-    return bool(c) and not silent
+    return bool(c) and not silent and rst > 0
 
 
 def drive(a):
@@ -166,13 +170,14 @@ def drive(a):
 
     with open(os.path.join(HERE, "typist.sh")) as f:
         word = [q.qcode(c) for c in re.search(r'^TYPIST_TEST_PW="([a-z-]+)"', f.read(), re.M)[1]]
-    ok = bool(see("[login] installer: first-user form open"))
-    if ok:
+    typed = not a.at_boot
+    ok = bool(see("[login] installer: first-user form open" if typed else LINE))
+    if ok and typed:
         keys([q.qcode(c) for c in "una"] + ["tab"] + word + ["tab"] + word + ["ret"])
         if see("[login] recovery words shown", "[desktop] built") == "[login] recovery words shown":
             keys(["ret"])
         ok = bool(see("[desktop] built"))
-    if ok:
+    if ok and typed:
         time.sleep(30)  # the start-up self-tests of the process model end first: they count programs and handles too
         w, h = map(int, re.search(r"\[display\] gop (\d+)x(\d+)", log()).groups())
         at = [q.move_event("abs", ax, v * q.ABS_MAX // size) for ax, v, size in (("x", 802, 1280), ("y", 762, 800))]
@@ -181,7 +186,7 @@ def drive(a):
             time.sleep(0.15)
         print("panel %dx%d (the tile is known for 1280x800)" % (w, h), flush=True)
         ok = bool(see("[dock] press"))
-    if ok:
+    if ok and typed:
         keys([q.qcode(c) for c in "tests sockclose"] + ["ret"])
         ok = bool(see(LINE))
     if not ok:
@@ -199,7 +204,9 @@ def drive(a):
     with open(a.server_log) as f:
         last = (f.read().splitlines() or ["nothing"])[-1]
     print("SERVER: last line: " + last, flush=True)
-    ok = judge(a.pcap) and ok and " now=0 " in last
+    byes = re.search(r"byes=(\d+)", last)
+    rounds = re.search(re.escape(LINE) + r".* want=(\d+) ", log())  # every round but the first says its last words and closes at once
+    ok = judge(a.pcap) and ok and " now=0 " in last and bool(byes and rounds) and int(byes[1]) == int(rounds[1]) - 1
     print("sockclose-lane: -> " + ("PASS" if ok else "FAIL"), flush=True)
     return 0 if ok else 1
 
@@ -214,6 +221,7 @@ def main():
     sub.add_parser("check").add_argument("args", nargs=argparse.REMAINDER)
     sub.add_parser("judge").add_argument("pcap")
     d = sub.add_parser("drive")
+    d.add_argument("--at-boot", action="store_true")
     d.add_argument("--qmp", type=int, required=True)
     d.add_argument("--secs", type=int, required=True)
     for n in ("--serial", "--server-log", "--pcap"):
