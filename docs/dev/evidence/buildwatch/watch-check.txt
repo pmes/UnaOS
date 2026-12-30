@@ -1,0 +1,23 @@
+# `./arroyo watch --once` beside one whole `./arroyo check > check.log 2>&1` at e0dcac275, 2026-12-29 21:55 to 00:03, UNAOS_TEST_FETCH unset
+# Three of 27 looks, as printed: early, middle, after the end.
+-- 20 s in, 187G free, check.log 16 lines
+$ ./arroyo watch --once
+Builds   1 running, 0 failed, ended early or gave no result today
+check          exec-buildwatch          e0dcac27  running        [--------] 3 of 56 steps  20 s           since 21:55         in kernel-x86_64
+
+-- 3927 s in, 188G free, check.log 1748 lines
+$ ./arroyo watch --once
+Builds   1 running, 0 failed, ended early or gave no result today
+check          exec-buildwatch          e0dcac27  running        [#-------] 9 of 56 steps  1 h 5 min      since 21:55         in kernel-features, 54 of 98
+
+-- 7693 s in, 186G free, check.log 96584 lines
+$ ./arroyo watch --once
+Builds   0 running, 1 failed, ended early or gave no result today
+check          exec-buildwatch          e0dcac27  failed         [#######-] 52 of 56 steps 2 h 8 min      ended 00:03         first to fail: host-tests   50 passed   4 not run   2 failed
+
+# The check: rc=1, 2 h 8 min, 52 of 56 steps begun and ended. Its last line:
+# ❌ check FAILED — a host gate is red or missing (./arroyo gates rc=1; see target/gates/<name>.log)
+# host-tests, rc=101: matrix --test about, 3 of 3 failed, "No such file or directory" for media vectors that are not on this disk. cargo stops at the first
+#   red suite, so the suites after it in that line did not run. aule, aule-watch and aule_core ran before it and passed.
+# gate-deps, rc=1: 91 crates, 37 failing (newer versions on crates.io).
+# Not reached: test-roots, fc2, lba32, ledgers.
