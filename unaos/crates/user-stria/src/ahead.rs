@@ -265,6 +265,8 @@ impl Pics {
         }
         self.dec.reset();
         (self.top, self.ahead) = (None, None);
+        // what the look-ahead met lies behind now: the pictures did not stop there
+        (self.n.said, self.n.cut) = (None, false);
         self.n.dropped += (to - at) / self.frame_ms.max(1);
         self.n.seen_ms = to;
         Line::new(b":: STRIA: jump from_ms=").dec(at as i64).put(b" to_ms=").dec(to as i64).put(b" ::").wire();

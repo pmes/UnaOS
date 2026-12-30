@@ -358,6 +358,51 @@ fn a_recording_behind_another_goes_on_or_ends_the_film() {
     }
 }
 
+/// A file one byte of which does not read, once it is told where.
+struct Bad(Vec<u8>, std::sync::atomic::AtomicU64);
+
+impl demux_core::ReadAt for Bad {
+    fn len(&self) -> u64 {
+        self.0.len() as u64
+    }
+    fn read_at(&self, at: u64, b: &mut [u8]) -> Result<usize, demux_core::ReadFault> {
+        if (at..at + b.len() as u64).contains(&self.1.load(std::sync::atomic::Ordering::SeqCst)) {
+            return Err(demux_core::ReadFault::Gone("bad".into()));
+        }
+        let n = b.len().min(self.0.len() - at as usize);
+        b[..n].copy_from_slice(&self.0[at as usize..][..n]);
+        Ok(n)
+    }
+}
+
+/// R4 of the review of 5ee63d501: the packet after a leap of 20 s is looked at ahead of its time and does not read; then the clock is
+/// far on, and a jump goes past it. The pictures did not stop, and nothing says so any more.
+#[test]
+fn a_jump_past_a_fault_takes_the_stop_back() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    // two pictures, a leap, then 18 more; larger than a read-ahead, so each is read by itself
+    let samples = (0..21i64).map(|i| SampleSpec { data: [vec![i as u8, 0], vec![0x55; 40 << 10]].concat(), dts: i * 1000, pts: if i < 2 { i } else { i + 500 } * 1000, duration: 1000, keyframe: i % 10 == 0 }).collect();
+    let spec = TrackSpec::test_pattern(1, W as u16, H as u16, 25);
+    let file = mkv(&[MediaTrack { spec, samples }], &MkvOptions::default());
+    let whole = demux_core::Demuxer::open(file.clone()).unwrap();
+    let file = std::sync::Arc::new(Bad(file, u64::MAX.into()));
+    let d = demux_core::Demuxer::open_at(file.clone(), Default::default()).unwrap();
+    file.1.store(whole.samples()[3].offset + 1_000, std::sync::atomic::Ordering::SeqCst);
+    let vt = d.video_track().unwrap().clone();
+    let mut p = Pictures::new(Pics::new(d, media::VDec::default(), vt, 0, 40), (W, H), 1 << 30).unwrap();
+    // the three buffers are full, and the third is the picture after the leap
+    let t = Instant::now();
+    while p.counts().decoded < 3 && t.elapsed() < Duration::from_secs(10) {
+        sys::sleep_ms(1);
+    }
+    let n = p.counts();
+    assert_eq!((n.decoded, n.said, n.cut), (3, Some(words::PICTURES_DAMAGED), true));
+    let got = Win::new().play(&mut p, 21_500, 1, 20);
+    let n = p.counts();
+    assert_eq!((p.done(), n.said, n.cut), (true, None, false));
+    assert_eq!(got.last(), Some(&(520 * 40, 20)), "{got:?}");
+}
+
 #[test]
 fn no_thread_is_no_film() {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
