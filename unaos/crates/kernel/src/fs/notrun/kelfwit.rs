@@ -47,6 +47,33 @@ pub fn kelfstage_selftest() {
         serial_println!(":: KELFSTAGE: -> SKIP reason={} (an image is staged; the fixture leaves it) ::", n);
         return;
     }
+    // The fallback trial: the loader's A->B fallback marks `why=trial` with no stage; the kernel promotes a trial only
+    // when it is running slot B; an older loader keeps ABIMAGE's rule; the loader's next decision on that record is ELF.
+    let cases: [(&str, bool, bool, Option<u8>, bool); 5] = [
+        ("fallback-nostage", false, true, Some(1), true),
+        ("fallback-staged", true, true, Some(1), true),
+        ("torn-new-ran-A", true, true, Some(0), false),
+        ("old-loader", true, true, None, true),
+        ("no-trial", true, false, Some(1), false),
+    ];
+    let mut case_ok = 0u32;
+    for (name, st, tr, booted, want) in cases {
+        let got = abimage::should_promote(st, tr, booted);
+        case_ok += (got == want) as u32;
+        serial_println!("[kelfstage] case={} promote={} -> {}", name, got as u8, if got == want { "ok" } else { "WRONG" });
+    }
+    let d = abslot::decide(None, Some(abslot::REC_TRIAL));
+    let fallback_ok = case_ok == 5 && d.slot == abslot::Slot::Elf && d.why == abslot::Why::Normal;
+    if crate::fs::bootfat::no_update().is_some() {
+        // This disk's boot partition takes no writes: nothing can be staged on it, so only the rules and the cuts are judged.
+        let cut = kelfstage_cuts();
+        serial_println!(":: KELFSTAGE: rows: boot=refuses-writes -> NOT RUN ::");
+        serial_println!(
+            ":: KELFSTAGE: boot=refuses-writes fallback_trial={} cuts={} halts={} healed={}/{} keyed={} unreadable={} -> {} ::",
+            if fallback_ok { "ok" } else { "bad" }, cut.cuts, cut.halts, cut.healed, cut.cuts, cut.keyed as u8, cut.unreadable as u8, if fallback_ok && cut.pass() { "PASS" } else { "FAIL" }
+        );
+        return;
+    }
     let before = kelf_record().ok().flatten(); // BUSYLEFT (SR10242): an unreadable record fails the legs below
     let a_before = before.as_deref().and_then(|r| kelfsha::find(r, kelfsha::SLOT_A));
     let src = alloc::format!("/boot/{}", abslot::ELF);
@@ -88,23 +115,6 @@ pub fn kelfstage_selftest() {
         }
         _ => false,
     };
-    // The fallback trial: the loader's A->B fallback marks `why=trial` with no stage; the kernel promotes a trial only
-    // when it is running slot B; an older loader keeps ABIMAGE's rule; the loader's next decision on that record is ELF.
-    let cases: [(&str, bool, bool, Option<u8>, bool); 5] = [
-        ("fallback-nostage", false, true, Some(1), true),
-        ("fallback-staged", true, true, Some(1), true),
-        ("torn-new-ran-A", true, true, Some(0), false),
-        ("old-loader", true, true, None, true),
-        ("no-trial", true, false, Some(1), false),
-    ];
-    let mut case_ok = 0u32;
-    for (name, st, tr, booted, want) in cases {
-        let got = abimage::should_promote(st, tr, booted);
-        case_ok += (got == want) as u32;
-        serial_println!("[kelfstage] case={} promote={} -> {}", name, got as u8, if got == want { "ok" } else { "WRONG" });
-    }
-    let d = abslot::decide(None, Some(abslot::REC_TRIAL));
-    let fallback_ok = case_ok == 5 && d.slot == abslot::Slot::Elf && d.why == abslot::Why::Normal;
     let cleaned = abimage::unstage().is_ok();
     let after_r = kelf_record();
     let after = after_r.clone().ok().flatten();

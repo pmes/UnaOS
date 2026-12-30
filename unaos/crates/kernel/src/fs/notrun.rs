@@ -13,10 +13,18 @@ mod updwit;
 /// `tests kelfstage`.
 #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "wc", feature = "witness"))]
 mod kelfwit;
+/// `tests deskfloor`.
+#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "wc", feature = "witness"))]
+mod floorwit;
 
-/// `tests::call` and the partition fixture ask through this (`pathwit::ensure`): no file of an ordinary image names this one.
+/// `tests::call` and the partition fixture ask this through `pathwit`: no file of an ordinary image names this one. `port`:
+/// the disk the fixture would use.
+pub fn unjudged(name: &str, port: u8) -> bool {
+    if name == "install" { root_disk(port) } else { said(name) }
+}
+
+/// Without a sign-in to wait for, the fixtures below are registered with `pathwit`'s own.
 pub fn ensure() {
-    *crate::tests::UNJUDGED.lock() = Some(|name, port| if name == "install" { root_disk(port) } else { said(name) });
     #[cfg(not(feature = "login"))]
     register();
 }
@@ -28,6 +36,7 @@ pub fn register() {
         crate::tests::register_root("abimage", updwit::abimage_selftest);
         crate::tests::register_root("kelfstage", kelfwit::kelfstage_selftest);
         crate::tests::register_root("updateui", updwit::updateui_selftest);
+        crate::tests::register("deskfloor", floorwit::selftest);
     }
     // the card's type registry may be built already, and then nothing of this boot stamps it
     crate::tests::register_root("rootacl", crate::fs::rootacl::selftest);

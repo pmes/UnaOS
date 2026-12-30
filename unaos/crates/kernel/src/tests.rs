@@ -124,12 +124,13 @@ impl DiskTurn {
 }
 /// r44: what a fixture needs before it runs, by its name (a session at the desktop); the turn it runs in, if it needs one.
 pub static BEFORE: crate::sync::Mutex<Option<fn(&str) -> Option<DiskTurn>>> = crate::sync::Mutex::new(None);
-/// NOTRUN (LEDGER SR10716): what says that this image cannot judge a fixture (its name, the disk port it would use).
-pub static UNJUDGED: crate::sync::Mutex<Option<fn(&str, u8) -> bool>> = crate::sync::Mutex::new(None);
-/// Asked before a fixture runs: `true` = it said `NOT RUN` and why.
-pub fn unjudged(name: &str, port: u8) -> bool {
-    let f = *UNJUDGED.lock();
-    f.is_some_and(|f| f(name, port))
+/// NOTRUN (LEDGER SR10716): asked before a fixture runs, by its name and the disk port it would use: `true` = this image
+/// cannot judge it, and it said `NOT RUN` and why.
+pub fn unjudged(_n: &str, _p: u8) -> bool {
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    return crate::fs::pathwit::unjudged(_n, _p);
+    #[allow(unreachable_code)]
+    false
 }
 /// The turn, for a fixture that must wait for one of [`DISK`] to end first and so asks from its own body (F36, SR10477).
 pub fn disk_turn(name: &str) -> Option<DiskTurn> {
@@ -3191,7 +3192,7 @@ fn softydots_selftest() {
     let was = look::current();
     let _ = look::set(look::Look::Softy, "tests");
     wm::composite();
-    let Some(d) = taskbar::dots_probe(pw, ph) else {
+    let Some(d) = one_face(|| taskbar::dots_probe(pw, ph), |d| d.as_ref().is_none_or(|d| d.cam_on == d.accent && d.disk_on == d.warn)) else {
         let _ = look::set(was, "tests");
         serial_println!(":: SOFTYDOTS: -> SKIP :: reason=panel-too-small {}x{}", pw, ph);
         return;
@@ -3201,7 +3202,7 @@ fn softydots_selftest() {
     let disk = d.disk_on == d.warn && d.disk_off != d.warn;
     let pulse = d.pip_off == d.pip && d.pip_on != d.pip_off && d.pulse_live != Some(false);
     #[allow(unused_mut)]
-    let mut lock_word: alloc::string::String = alloc::string::String::from("skip(no-login)");
+    let mut lock_word: alloc::string::String = "skip(no-login)".into();
     #[allow(unused_mut)]
     let mut lock_ok: Option<bool> = None;
     #[cfg(feature = "login")]
@@ -3212,10 +3213,10 @@ fn softydots_selftest() {
         let mut nb = [0u8; crate::fs::users::NAME_MAX];
         let is_una = |nb: &mut [u8; crate::fs::users::NAME_MAX]| matches!(crate::fs::users::whoami(nb), Some(k) if &nb[..k] == NAME);
         if !is_una(&mut nb) {
-            lock_word = alloc::string::String::from("skip(session-not-fixture-user)"); #[cfg(feature = "autolock_fixture")] { if cred.is_none() { lock_word = alloc::string::String::from("skip(fixture-credential)"); } } // AUTOLOCK4 (B885): knob on, no staged pair (NAME empty, so this arm) names its own reason after AUTOLOCK3's SKIP line.
+            lock_word = "skip(session-not-fixture-user)".into(); #[cfg(feature = "autolock_fixture")] { if cred.is_none() { lock_word = "skip(fixture-credential)".into(); } } // AUTOLOCK4 (B885): knob on, no staged pair (NAME empty, so this arm) names its own reason after AUTOLOCK3's SKIP line.
         } else if lock::active() || login::is_open() {
-            lock_word = alloc::string::String::from("skip(screen-up)");
-        } else if autolock_credential(NAME, PW).is_none() { lock_word = alloc::string::String::from("skip(credential-not-fixture)"); } else { // AUTOLOCK4 (B885): AUTOLOCK2's guard (`users::verify`, the screen's one verdict) BEFORE the lock and any typing, both knob states; a human's `una` SKIPs, never locked (FLIGHT37 §7). LINE-NEUTRAL fold, code first.
+            lock_word = "skip(screen-up)".into();
+        } else if autolock_credential(NAME, PW).is_none() { lock_word = "skip(credential-not-fixture)".into(); } else { // AUTOLOCK4 (B885): AUTOLOCK2's guard (`users::verify`, the screen's one verdict) BEFORE the lock and any typing, both knob states; a human's `una` SKIPs, never locked (FLIGHT37 §7). LINE-NEUTRAL fold, code first.
             let entered = login::lock() && lock::active();
             // A pass that another core's refuses is owed, not done: up to 2 s for the band to leave.
             let t0 = crate::arch::ms();
@@ -5130,10 +5131,11 @@ fn tickless_selftest() {
     tally(pass);
 }
 
-/// Two paints compared (`probe`) say nothing when a word of one fell to the bitmap face because the font lock was busy
+/// Two paints compared, or a text measured and then painted (`probe`), say nothing when a word of one fell to the bitmap
+/// face because the font lock was busy
 /// (`text::contended`, FONTLOCKBUSY): compared again then, at most 16 times. A difference with the font to itself stands.
 #[cfg(all(feature = "witness", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-fn one_face<T>(probe: fn() -> T, ok: fn(&T) -> bool) -> T {
+fn one_face<T>(probe: impl Fn() -> T, ok: impl Fn(&T) -> bool) -> T {
     let mut n = 0;
     loop {
         let busy = crate::video::text::contended();
@@ -5142,7 +5144,7 @@ fn one_face<T>(probe: fn() -> T, ok: fn(&T) -> bool) -> T {
         n += 1;
         if ok(&r) || fell == 0 || n == 16 {
             if n > 1 {
-                serial_println!("[scrollview] compared n={} times, words in the other face the last time={}", n, fell);
+                serial_println!("[tests] compared n={} other_face={}", n, fell);
             }
             return r;
         }
@@ -7188,7 +7190,7 @@ fn textscale_selftest() {
             _ => true,
         };
         fits &= fit;
-        match crate::video::settings::textscale::probe() {
+        match one_face(crate::video::settings::textscale::probe, |p| p.as_ref().is_none_or(|p| p.tt + p.tc == 0)) {
             Some(p) => {
                 serial_println!(
                     "[textscale] step css={} cap={} eff={} line={} row={} win_h={} runs={} hits={} tt={} tc={} kit={} clipped={} stacked={}",
@@ -9037,7 +9039,7 @@ fn memroom_images() -> [MrVec<u8>; 3] {
 /// Launch `img`: `(pid, bg handle, usermem slot)`.
 fn memroom_launch(img: &[u8], tag: &'static str) -> Option<(u64, u64, usize)> {
     match crate::arch::syscall::spawn_user_image_bg_argv(img, &[tag]) {
-        Ok((pid, h, _)) => Some((pid, h, crate::usermem::last_begun())),
+        Ok((pid, h, _)) => Some((pid, h, h as usize - cfg!(target_arch = "aarch64") as usize)), // its own slot (an ASID is slot + 1): the last one begun may be another program's
         Err(why) => {
             serial_println!("[memroom] run={} refused={}", tag, why);
             None

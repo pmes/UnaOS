@@ -4155,17 +4155,17 @@ pub fn selftest_map() {
         && key::NOTIFY_DND_FROM == super::notifypane::KEY_DND_FROM && key::NOTIFY_DND_UNTIL == super::notifypane::KEY_DND_UNTIL;
     // The search leg: the hardest row (most keys; the first such in table order), or the first row no text reaches.
     let mut hard: Option<(usize, String)> = None;
-    let mut unreached: Option<usize> = None;
+    let mut unreached = None;
     for i in 0..MAP.len() {
         match reach(i) {
             Some(q) => { if hard.as_ref().map_or(true, |(_, h)| q.len() > h.len()) { hard = Some((i, q)); } }
-            None => { if unreached.is_none() { unreached = Some(i); } }
+            None => unreached = unreached.or(Some(i)),
         }
     }
     let search = match (unreached, &hard) {
         (Some(i), _) => alloc::format!("bad({}:none)", MAP[i].label),
         (None, Some((i, q))) => alloc::format!("ok({}:{})", MAP[*i].label, q.len()),
-        (None, None) => String::from("bad(empty)"),
+        (None, None) => "bad(empty)".into(),
     };
     // The live leg: type the hardest row's text into the open window's search field and press Return.
     let live = match (&hard, unreached) {
@@ -4177,13 +4177,19 @@ pub fn selftest_map() {
                 for b in q.bytes() { search_key(crate::pal::Event::Key(b)); }
                 search_key(crate::pal::Event::Key(0x0D));
                 let r = MAP[*i];
-                let (found, strip, sel, stop) = STATE.lock().as_ref().map_or((None, true, usize::MAX, false), |x| (x.found, x.strip, x.sel, match stop_in_row(x, r.row, r.ctrl) { Some(k) => !x.strip && x.kf == k, None => x.strip })); // PICKERKEYS (B768): the row's control holds the stop
-                let ok = if r.tab < TABS {
-                    cur_tab() == r.tab && found == Some((r.tab as u8, r.row as u8)) && stop
-                        && (!tab_ctrls(r.tab).contains(&r.ctrl) || (!strip && sel == r.ctrl))
-                } else {
-                    strip && found.is_none() && cur_tab() == tab0
+                let at = || {
+                    let t = cur_tab();
+                    STATE.lock().as_ref().is_some_and(|x| if r.tab < TABS {
+                        // PICKERKEYS (B768): the ring's stop is the row's control, once the tab is painted
+                        t == r.tab && x.found == Some((t as u8, r.row as u8)) && stop_in_row(x, r.row, r.ctrl).map_or(x.strip, |k| !x.strip && x.kf == k)
+                            && (!tab_ctrls(t).contains(&r.ctrl) || !x.strip && x.sel == r.ctrl)
+                    } else {
+                        x.strip && x.found.is_none() && t == tab0
+                    })
                 };
+                let end = crate::arch::ms() + 2_000;
+                while !at() && crate::arch::ms() < end { crate::arch::sched::yield_now(); }
+                let ok = at();
                 if let Some(x) = STATE.lock().as_mut() { x.query.clear(); x.search = false; x.found = None; }
                 if cur_tab() != tab0 { switch_tab(tab0); }
                 if !was_open { close(); }

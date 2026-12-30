@@ -32,6 +32,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicPtr, Ordering};
 
 use crate::fs::vfs::{MountTable, NodeKind, KERNEL_PRINCIPAL};
 
@@ -52,26 +53,26 @@ pub struct Apps {
     pub restore: fn(&str) -> Result<(), String>,
 }
 
-static APPS: core::sync::atomic::AtomicPtr<Apps> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+static APPS: AtomicPtr<Apps> = AtomicPtr::new(core::ptr::null_mut());
 
 fn apps() -> Option<&'static Apps> {
     // SAFETY: the only store is `ensure`'s, of a `&'static Apps`.
-    unsafe { APPS.load(core::sync::atomic::Ordering::Acquire).as_ref() }
+    unsafe { APPS.load(Ordering::Acquire).as_ref() }
 }
 
 /// Put (`Some(value)`) or remove (`None`) a pairing record and flush: `(done, still dirty)`.
 type Bond = fn(&[u8], Option<&[u8]>) -> (bool, bool);
-static BOND: core::sync::atomic::AtomicPtr<()> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+static BOND: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 
 /// The record store registers its half when it loads (idempotent; one atomic store).
 #[allow(dead_code)] // no registrant on a build without the record store
 pub fn on_bond(f: Bond) {
-    BOND.store(f as *mut (), core::sync::atomic::Ordering::Release);
+    BOND.store(f as *mut (), Ordering::Release);
 }
 
 #[allow(dead_code)]
 fn bond(key: &[u8], val: Option<&[u8]>) -> Option<(bool, bool)> {
-    let p = BOND.load(core::sync::atomic::Ordering::Acquire);
+    let p = BOND.load(Ordering::Acquire);
     if p.is_null() {
         serial_println!("[pathauth] store=bond not-made reason=record-store-not-loaded");
         return None;
@@ -81,9 +82,12 @@ fn bond(key: &[u8], val: Option<&[u8]>) -> Option<(bool, bool)> {
     Some(f(key, val))
 }
 
+/// NOTRUN (SR10716): what this image cannot judge, asked before the first fixture is registered too.
+pub use crate::fs::notrun::unjudged;
+
 /// Register `tests pathauth` once (`tests::ensure_shellux`).
 pub fn ensure(a: &'static Apps) {
-    use core::sync::atomic::{AtomicBool, Ordering};
+    use core::sync::atomic::AtomicBool;
     APPS.store(a as *const Apps as *mut Apps, Ordering::Release);
     static DONE: AtomicBool = AtomicBool::new(false);
     if !DONE.swap(true, Ordering::AcqRel) {
@@ -225,14 +229,14 @@ fn wait_task(_: usize) {
         let _turn = crate::tests::disk_turn("pathauth"); // SR10505: `whole` returned and gave its turn back; FATREPLACE counts this volume's clusters
         selftest();
     }
-    ON_ITS_TASK.store(false, core::sync::atomic::Ordering::Release);
+    ON_ITS_TASK.store(false, Ordering::Release);
     crate::arch::sched::exit();
 }
 
 /// The witness runs on a task of its own now, opening and closing sessions as it goes: a fixture that needs one waits.
 static ON_ITS_TASK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 pub fn on_its_task() -> bool {
-    ON_ITS_TASK.load(core::sync::atomic::Ordering::Acquire)
+    ON_ITS_TASK.load(Ordering::Acquire)
 }
 
 /// `tests pathauth` (see the module note).

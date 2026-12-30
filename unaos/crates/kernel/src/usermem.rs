@@ -179,7 +179,6 @@ pub fn slot_begin(s: usize) {
     if s >= N {
         return;
     }
-    LAST_BEGUN.store(s, Release);
     for c in 0..3 {
         CAP[c][s].store(CAP_NEXT[c].swap(0, AcqRel), Release);
     }
@@ -750,13 +749,10 @@ pub fn fill(b: &mut [u8], a: core::fmt::Arguments) -> usize {
 }
 
 // ── tests memroom's read-outs (no behaviour) ───────────────────────────────────────────────────────────────────
-static LAST_BEGUN: AtomicUsize = AtomicUsize::new(SLOT_NONE);
 static LAST_WHY: AtomicUsize = AtomicUsize::new(usize::MAX);
 static OOM_ENDS: AtomicU64 = AtomicU64::new(0);
 static LEAKED: AtomicU64 = AtomicU64::new(0);
 
-/// The slot the latest `slot_begin` opened.
-pub fn last_begun() -> usize { LAST_BEGUN.load(Acquire) }
 /// The reason word of the latest refusal of slot `s` (`SLOT_NONE` = any slot), `-` if the latest was another's.
 pub fn last_why(s: usize) -> &'static str {
     let v = LAST_WHY.load(Acquire);

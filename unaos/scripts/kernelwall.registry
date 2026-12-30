@@ -191,7 +191,7 @@ file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesy
 file fs/fat/replace.rs KERNEL size=81790 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
 file fs/openobj.rs KERNEL size=17171 mods=0 mentions=0 tokens=0 ledger=SR10269 -- the open-object table: a descriptor holds the object it opened, not a name
 file fs/pathauth.rs KERNEL size=43215 mods=0 mentions=0 tokens=0 ledger=SR10692 -- the ring-3 path door: one body on both arches, always as the caller
-file fs/pathwit.rs KERNEL size=60390 mods=0 mentions=0 tokens=0 ledger=SR10257 -- the path door's self-test (test images only)
+file fs/pathwit.rs KERNEL size=60277 mods=0 mentions=0 tokens=0 ledger=SR10257 -- the path door's self-test (test images only)
 file fs/volbind.rs KERNEL size=6626 mods=0 mentions=0 tokens=0 ledger=SR10538 -- a removable volume is bound to the session present when it was connected
 file stacks.rs KERNEL size=6827 mods=0 mentions=0 tokens=0 ledger=SR10277 -- the kernel stack verdict: high-water and overrun of every task
 file fs/fatperf.rs KERNEL size=639 mods=0 mentions=0 tokens=0 -- FAT listing and launch timing (filesystem instrument)
@@ -543,6 +543,7 @@ file fs/glasswit.rs WITNESS ledger=SR10433 -- `tests glassauth`: the desktop fil
 file fs/heldwit.rs WITNESS ledger=SR10434 -- `tests heldhome`: set-aside homes, closed and given back
 file fs/heldwit/latewit.rs WITNESS ledger=SR10711 -- the login screen's test legs, and the session a desktop fixture needs
 file fs/notrun.rs WITNESS ledger=SR10716 -- the fixtures an image cannot judge say so
+file fs/notrun/floorwit.rs WITNESS ledger=SR10994 -- `tests deskfloor`: a window opened after the desktop came to the front, with a banner up
 file fs/notrun/kelfwit.rs WITNESS ledger=SR10991 -- `tests kelfstage`: the boot record across a stage, a promotion and every power cut
 file fs/notrun/updwit.rs WITNESS ledger=SR10718 -- `tests updateui`: the pane, and what it says when a stage stops
 raise arch/aarch64/syscall.rs ceiling=558739 ledger=SR10278 -- r39 +16461, exec-fatreplace +6094, exec-fatmove +3061, exec-vugf2 +380, exec-pathauth +7286, exec-fixturesafe +5777, review-802058341 +370, exec-heldhome+exec-guardpage +28816, exec-readside +7485, the join +14, the join -19, exec-netlock +69: the owner-table fences of the FAT replace and of a relocated entry, and the dialog drop at tenant teardown; the descriptor surface and the bus verbs ask the one path-authority core as the caller; the ring-3 boot battery's names are in its own folder, and its disk rungs run only in a test-lane boot or by a typed command; a deleted file's durable owner row goes after the delete, and only while the slot has no other owner; a syscall that meets a busy volume says so, and an owned FAT file keeps its owner row; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); a raw lock named to the lock registry; one namespace hold in an open, not two (SR10429)
@@ -607,7 +608,7 @@ raise shelltask.rs ceiling=21253 ledger=SR10365 -- exec-heldhome +8, exec-quarry
 raise video/crystal.rs ceiling=37678 ledger=SR10366 -- exec-guardpage +479: the menu test measures how long a press takes to show
 raise video/launcher.rs ceiling=25495 ledger=SR10367 -- exec-heldhome +1350, exec-quarryprincipal +255: file names only for the person who may see them, walked in steps; the file roads of the desktop act as the person logged in (SR10298)
 raise video/quarry/toolbar.rs ceiling=14785 ledger=SR10368 -- exec-heldhome +3331: the search field shows only what the asker may see
-raise video/settings.rs ceiling=194039 ledger=SR10369 -- exec-readers -23, r39 +354, r16 +119, r14 +37, exec-heldhome +10726, exec-quarryprincipal +67, exec-unafsreplace +1: Settings > Users > Kept Folders; the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
+raise video/settings.rs ceiling=194030 ledger=SR10369 -- exec-readers -23, r39 +354, r16 +119, r14 +37, exec-heldhome +10726, exec-quarryprincipal +67, exec-unafsreplace +1: Settings > Users > Kept Folders; the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
 raise video/wallpaper.rs ceiling=21769 ledger=SR10370 -- exec-guardpage +36, exec-quarryprincipal +188: two tasks run on stacks that hold them; the file roads of the desktop act as the person logged in (SR10298)
 raise video/wincap.rs ceiling=4326 ledger=SR10371 -- exec-guardpage +75: no more programs than guarded stacks
 raise video/quarry/undo.rs ceiling=12065 ledger=SR10376 -- r39 +258, r14 +1196, exec-maskedbind +339, exec-quarryprincipal +125: a half-finished move says so in one sentence, and nothing offers to delete the file; the file roads of the desktop act as the person logged in (SR10298)
@@ -620,7 +621,7 @@ raise crate:vein_core ceiling=107624 ledger=SR10691 -- r40 +518, exec-aetherdeep
 raise tests.rs ceiling=307693 ledger=SR10397 -- r40 +1571, r39 +19137, r37 +1351, r24 +10, r18 +125, r17 +123, r16 +22, r15 +284, r14 +815, exec-readside+exec-quarryprincipal +9556, exec-unafsreplace +326, exec-kernelhangs +326, exec-netlock and SR10431: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262); the test verbs of the three cures; the Trash fixture waits for its turn +118
 raise video/login.rs ceiling=109471 ledger=SR10399 -- r40 +928, r39 +7595, r30 -1724, r28 +211, r27 +2124, exec-readside +8534: the login screen says why no account can be read yet, instead of offering to make one (SR10256)
 raise fs/bootdisk.rs ceiling=56951 ledger=SR10398 -- r40 +731, r39 +4, r23 +1070, r22 +24, r21 +2255, r20 +49, r19 +131, r14 +70, exec-readside +9422, exec-unafsreplace +6, exec-kernelhangs +115: each disk answers present, absent or busy when the root is sought (SR10256); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262); a file read waits for a busy disk and a failed one is an error, never zeros or an empty file; the disk registries cannot stop a core; a volume a failed write closed opens again (SR10336, SR10337, SR10338)
-raise tests.rs ceiling=307753 ledger=SR10749 -- exec-sockclose +60: sockets: the row that runs `tests sockclose`
+raise tests.rs ceiling=307741 ledger=SR10749 -- exec-sockclose +60: sockets: the row that runs `tests sockclose`
 raise fs/attrfacts.rs ceiling=18605 ledger=SR10400 -- r39 +2029, r14 +104, exec-readside+exec-quarryprincipal +3348: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298)
 raise install/ahciroot.rs ceiling=6552 ledger=SR10401 -- exec-readside +1160, exec-unafsreplace +2: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
 raise install/selfguard.rs ceiling=11702 ledger=SR10403 -- exec-readside +1175: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
@@ -1302,9 +1303,9 @@ raise video/rowstore.rs ceiling=2375 ledger=SR10562 -- r39 +52: exec-wcverify: w
 raise video/softy/mod.rs ceiling=5575 ledger=SR10563 -- r39 +58: exec-platform: notifications are drawn by a ring-3 program (SR10297)
 raise video/softy/startmenu.rs ceiling=23275 ledger=SR10564 -- r39 +17: exec-platform: notifications are drawn by a ring-3 program (SR10297)
 raise video/text.rs ceiling=43405 ledger=SR10470 -- r39 +303: the join of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10297, SR10301)
-raise video/wm.rs ceiling=474492 ledger=SR10276 -- r40 +527, r39 +37273: the join of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10297, SR10301)
+raise video/wm.rs ceiling=474477 ledger=SR10276 -- r40 +527, r39 +37273: the join of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10297, SR10301)
 file frames.rs KERNEL size=18553 mods=0 mentions=0 tokens=0 ledger=SR10566 -- frames kept for one program and given back at its end: physical memory
-file usermem.rs KERNEL size=19473 mods=0 mentions=0 tokens=0 ledger=SR10268 -- what each program holds of memory, what it may still take, and the words when it runs out
+file usermem.rs KERNEL size=19338 mods=0 mentions=0 tokens=0 ledger=SR10268 -- what each program holds of memory, what it may still take, and the words when it runs out
 file video/layers.rs KERNEL size=12078 mods=0 mentions=0 tokens=0 ledger=SR10567 -- the desktop program's surfaces as window rows: window server
 mitem video/wm.rs::layers kernel -- the window table and its surfaces (window server)
 mitem video/wm.rs::surface kernel -- the window table and its surfaces (window server)

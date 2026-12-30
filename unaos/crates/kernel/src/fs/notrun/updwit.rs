@@ -401,6 +401,15 @@ pub fn abimage_selftest() {
         serial_println!("[update] abimage case={} slot={} why={} -> {}", name, d.slot.word(), d.why.word(), if ok { "ok" } else { "WRONG" });
     }
     let src = format!("/boot/{}", abslot::ELF);
+    if let Some(w) = crate::fs::bootfat::no_update() {
+        // This disk's boot partition takes no writes: a stage and the verb both say so, and no slot file appears.
+        let mut said = String::new();
+        let stage = stage(&src).err();
+        verb(&mut |s: &str| said.push_str(s), &[src.as_str()]);
+        let none = slot_taken().is_none();
+        serial_println!(":: ABIMAGE: boot=refuses-writes decide={}/4 stage_said={} verb_said={} left={} -> {} ::", dec_ok, (stage == Some(w)) as u8, (said == w) as u8, !none as u8, if dec_ok == 4 && stage == Some(w) && said == w && none { "PASS" } else { "FAIL" });
+        return;
+    }
     let (stage_w, rec_ok, kelf) = match stage(&src) {
         Ok(st) => {
             let mt = crate::shell::vfs_mount_table();
