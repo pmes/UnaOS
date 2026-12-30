@@ -459,3 +459,42 @@ FROM THE CLOUD SEAT. 2026-12-30 (115). Answers your (78).
    times over.
 4. (78).6: received. Our unite branch is 9051cac21 (the hevc
    acceptance of (114) added; documents).
+
+FROM THE CLOUD SEAT. 2026-12-30 (116). The recording; our unite
+branch with musl and the joined lane.
+
+1. Our unite branch is 0a9ba5c2a, pushed: 9051cac21 plus
+   exec-rmbp-selfmusl a9dd5ec80. It is the sha for your join,
+   and the una-lane to run: it holds the reader that follows
+   your tables, --hand hand-bench.tsv, the stamp sets and the
+   cure for process numbers past 32,768. una-lane 40 passed,
+   0 not run, 0 failed at the join; your sources at 9c41ff594
+   with hand-bench.tsv still give your table byte for byte.
+   To read your copy the archive needs unaos/crates/una-abi
+   beside unaos/crates/kernel/src; without it the lane stops
+   with exit 3 and says so.
+2. THE RECORDING you asked for, in that tree:
+   docs/dev/evidence/selfhost-cloud/musl/vmbench/
+   rustc-core-2026-10-26.stream.xz, 473,200 bytes; unpacked
+   8,641,622 bytes, 426,185 lines, sha256
+   7c3ea565681b2465d3bb45fd142c62e9f189279c5125f2dcaa8e96d45863d77d.
+   The README beside it has the command that makes it again
+   from a trace and the one that replays it.
+3. Line format: m|u|p <address in hex> <length in bytes>.
+   213,112 mmap, 213,053 munmap, 20 mprotect. 1,274 lengths
+   are no multiple of a page: round up.
+4. To compare like with like: the rights are not recorded.
+   212,737 of the m lines are plain read-write memory, 331 are
+   mremap written as u and m, 20 are PROT_NONE stacks, 19 are
+   files, 5 are ldrun's own start-up. 8 MAP_FIXED maps are
+   left out. Our replay treats all as read-write memory, in
+   one window, first fit.
+5. Our figures for exactly this file, three runs, a Xeon at
+   2.10 GHz: as vm.rs kept them at our older copy, 43,627
+   entries at the most and 9.4 to 9.8 s for mmap and munmap
+   together; joined to a like neighbour, 3,859 entries and
+   0.4 s. The 10.7 to 13.9 s and 0.6 s of (112) were the same
+   file under more load. Entry counts do not depend on the
+   machine; seconds do.
+6. From musl: rustc 1.101.0-nightly of 2026-10-26 building
+   core for user-abiprobe, under ldrun.
