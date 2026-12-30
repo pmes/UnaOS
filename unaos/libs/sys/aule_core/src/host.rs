@@ -70,6 +70,8 @@ pub trait Host {
     fn stat(&mut self, tree: u32, run: &str, file: &str) -> Result<Stat, Refused>;
     /// Bytes from an offset; a short read is an answer.
     fn read(&mut self, tree: u32, run: &str, file: &str, at: u64, buf: &mut [u8]) -> Result<usize, Refused>;
+    /// Where that file is, in full, for a person who wants to open it with another program. Only of a file that [`Host::stat`] would take.
+    fn place(&mut self, tree: u32, run: &str, file: &str) -> Result<String, Refused>;
     fn alive(&mut self, p: &Process) -> Alive;
     fn now(&mut self) -> Now;
 }

@@ -176,6 +176,15 @@ impl Host for Files {
         f.read(buf).map_err(|e| why(&e))
     }
 
+    fn place(&mut self, tree: u32, run: &str, file: &str) -> Result<String, Refused> {
+        self.open(tree, run, file)?;
+        let own = self.runs.get(tree as usize).ok_or(Refused::Gone)?.join(run).join(file);
+        // The caller's own file by its own name; by the link in the run's folder when that name cannot be shown.
+        let there = own.canonicalize().map_err(|e| why(&e))?;
+        let there = there.to_str().filter(|p| aule_core::clean::pasted(p).is_some());
+        Ok(there.map_or_else(|| own.to_string_lossy().into_owned(), str::to_string))
+    }
+
     fn alive(&mut self, p: &Process) -> Alive {
         if p.boot.is_empty() || p.pid == 0 || self.boot.is_empty() {
             return Alive::Unknown;
@@ -286,6 +295,13 @@ mod tests {
         let link = format!("output.{}-{}.log", m.dev(), m.ino());
         symlink(d.0.join("secret"), run.join(&link)).unwrap();
         assert_eq!(f.stat(0, RUN, &link).unwrap().len, 1);
+        assert_eq!(f.place(0, RUN, &link).unwrap(), d.0.join("secret").to_str().unwrap()); // its own name
+        assert_eq!(f.place(0, RUN, "a.log").unwrap(), run.join("a.log").to_str().unwrap());
+        assert_eq!((f.place(0, RUN, "link.log"), f.place(0, RUN, "none.log")), (Err(Refused::Outside), Err(Refused::Gone)));
+        fs::rename(d.0.join("secret"), d.0.join("se\u{1b}[2Jcret")).unwrap();
+        fs::remove_file(run.join(&link)).unwrap();
+        symlink(d.0.join("se\u{1b}[2Jcret"), run.join(&link)).unwrap();
+        assert_eq!(f.place(0, RUN, &link).unwrap(), run.join(&link).to_str().unwrap()); // a name that cannot be shown
         let other = format!("output.{}-{}.log", m.dev(), m.ino() + 1);
         symlink(d.0.join("secret"), run.join(&other)).unwrap();
         assert_eq!(f.stat(0, RUN, &other), Err(Refused::Gone));

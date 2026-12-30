@@ -146,6 +146,8 @@ pub struct Run {
     pub plan: Vec<String>,
     /// In the order they began. A second one of a name is a second try; the later one counts.
     pub steps: Vec<Step>,
+    /// The file its output was sent to, for a step that names no log of its own.
+    pub output: Option<String>,
     pub end: Option<End>,
     pub damaged: u32,
     pub partial: bool,

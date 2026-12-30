@@ -3,6 +3,7 @@
 //! The view: three screens as rows of characters. A face draws the rows, hands in keys and calls [`View::turn`] every second.
 
 use crate::board::{Board, Entry};
+use crate::clean::pasted;
 use crate::host::{Host, Refused, Stat};
 use crate::keys::{Act, KEYS, Key, act};
 use crate::log::{Log, Source};
@@ -117,6 +118,8 @@ impl Source for OneLog<'_> {
 struct Open {
     title: String,
     file: String,
+    /// Where that is, or why it cannot be said.
+    place: String,
     part: Part,
     /// The step's other output, in a file of its own; `l` changes to it and back.
     other: Option<(String, Part)>,
@@ -153,7 +156,7 @@ impl View {
         View { width: 100, height: 30, ..View::default() }
     }
     pub fn resize(&mut self, width: usize, height: usize) {
-        (self.width, self.height) = (width.clamp(20, 1000), height.clamp(6, 1000));
+        (self.width, self.height) = (width.clamp(20, 1000), height.clamp(7, 1000));
     }
     /// Looks for new runs: every few seconds.
     pub fn scan(&mut self, host: &mut dyn Host) {
@@ -179,7 +182,7 @@ impl View {
         self.board.runs.get(self.index())
     }
     fn body(&self) -> usize {
-        self.height.saturating_sub(5).max(1)
+        self.height.saturating_sub(6).max(1)
     }
 
     fn with_log(&mut self, host: &mut dyn Host, f: impl FnOnce(&mut Log, &mut dyn Source, usize)) {
@@ -219,6 +222,10 @@ impl View {
                 {
                     o.other = Some((core::mem::replace(&mut o.file, file), core::mem::replace(&mut o.part, part)));
                     (o.log, o.left, o.errors) = (Log::new(), 0, !o.errors);
+                }
+                let place = self.log.as_ref().zip(self.entry()).map(|(o, e)| place(host, e, &o.file).unwrap_or_else(|why| why.to_string()));
+                if let (Some(o), Some(place)) = (self.log.as_mut(), place) {
+                    o.place = place;
                 }
                 self.with_log(host, |log, src, _| {
                     log.turn(src);
@@ -327,8 +334,9 @@ impl View {
                     title.push_str(" / ");
                     title.push_str(&name);
                 }
+                let place = place(host, e, &file).unwrap_or_else(|why| why.to_string());
                 self.chosen = Some((e.tree, e.id.clone()));
-                self.log = Some(Open { title, file, part, other, errors, log: Log::new(), left: 0 });
+                self.log = Some(Open { title, file, place, part, other, errors, log: Log::new(), left: 0 });
                 self.with_log(host, |log, src, _| {
                     log.turn(src);
                 });
@@ -352,9 +360,16 @@ impl View {
     }
 
     /// `./arroyo watch --once`: the list as lines of text.
-    pub fn plain(&self) -> Vec<String> {
+    /// Under a build that runs, where its live log is; under one with a red step, where that step's log is.
+    pub fn plain(&self, host: &mut dyn Host) -> Vec<String> {
         let mut out = vec![self.title().text()];
-        out.extend(self.board.runs.iter().map(|e| self.run_row(e).text()));
+        for e in &self.board.runs {
+            out.push(self.run_row(e).text());
+            let live = if e.state == State::Running { e.run.open() } else { None };
+            out.extend(live.into_iter().flat_map(|step| logs(host, e, Red { step, result: None }, words::LIVE_LOG)));
+            let red = e.run.reds(e.state).first().copied();
+            out.extend(red.into_iter().flat_map(|r| logs(host, e, r, &words::failed_log(&name_of(&e.run, r)))));
+        }
         out.extend(self.below().iter().map(Row::text));
         out
     }
@@ -448,6 +463,7 @@ impl View {
             let mut out = words::first_red(&name_of(r, *red));
             if t.planned > 1 {
                 out.push_str("   ");
+                out += words::STEPS_COUNTED;
                 out += &words::counts(t.passed as u64, t.not_run as u64, t.failed as u64);
             }
             return out;
@@ -616,7 +632,7 @@ impl View {
         };
         let title = Row::of(Tone::Strong, &o.title).and(Tone::Strong, if o.errors { words::ERROR_OUTPUT } else { "" });
         let state = Row::of(Tone::Dim, state).and(Tone::Dim, if o.other.is_some() { words::OTHER_OUTPUT } else { "" });
-        let head = vec![title, Row::of(Tone::Plain, &head), state, Row::default()];
+        let head = vec![title, Row::of(Tone::Dim, &o.place), Row::of(Tone::Plain, &head), state, Row::default()];
         let list = o.log.rows(self.body()).into_iter().map(|l| {
             let (mark, tone) = if l.red { ("!", Tone::Bad) } else { ("", Tone::Plain) };
             let text: String = l.text.chars().skip(o.left).collect();
@@ -641,6 +657,41 @@ fn bar(done: usize, of: usize, width: usize) -> String {
     s.extend(core::iter::repeat_n('-', width.saturating_sub(full)));
     s.push(']');
     s
+}
+
+/// The path of one log of a run, to be pasted; or the sentence that says why there is none.
+fn place(host: &mut dyn Host, e: &Entry, file: &str) -> Result<String, &'static str> {
+    if !log_name_ok(file) {
+        return Err(words::LOG_OUTSIDE);
+    }
+    let path = host.place(e.tree, &e.id, file).map_err(words::refused)?;
+    pasted(&path).ok_or(words::PATH_ODD)
+}
+
+/// The lines that say where the text of that step, or of that result in it, is.
+fn logs(host: &mut dyn Host, e: &Entry, red: Red, what: &str) -> Vec<String> {
+    let Some(step) = e.run.steps.get(red.step) else { return Vec::new() };
+    let own = red.result.and_then(|r| step.results.get(r)?.log.as_ref());
+    let whole = || e.run.output.as_ref().filter(|_| step.err.is_none() && step.went == Went::NotSaid);
+    // Such a sentence needs no "live log:" before it.
+    let said = |what: &str, why: &str| ["    ", if what == words::LIVE_LOG { "" } else { what }, why].concat();
+    let mut out = Vec::new();
+    let mut say = |what: &str, file: &str| {
+        out.push(match place(host, e, file) {
+            Ok(path) => ["    ", what, &path].concat(),
+            Err(why) => said(what, why),
+        });
+    };
+    if let Some(f) = own.or(step.log.as_ref()).or_else(whole) {
+        say(what, f);
+    }
+    if let Some(f) = step.err.as_ref().filter(|_| own.is_none()) {
+        say(if step.log.is_some() { words::ERROR_LOG } else { what }, f);
+    }
+    if out.is_empty() {
+        out.push(said(what, words::no_log(step.went)));
+    }
+    out
 }
 
 fn name_of(run: &Run, red: Red) -> String {

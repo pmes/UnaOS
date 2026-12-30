@@ -330,7 +330,7 @@ fn no_record_can_panic_or_reach_the_screen_unclean() {
                 assert!(!t.chars().any(char::is_control) && !t.contains('\u{202e}'), "{t:?}");
             }
         }
-        v.plain();
+        v.plain(&mut h);
         assert!(h.asked.iter().all(|f| f == "record" || log_name_ok(f)), "{:?}", h.asked);
     }
 }
@@ -394,6 +394,9 @@ impl Host for Fake {
         buf[..n].copy_from_slice(&f[from..from + n]);
         Ok(n)
     }
+    fn place(&mut self, tree: u32, run: &str, file: &str) -> Result<String, Refused> {
+        self.get(tree, run, file).map(|_| format!("/t{tree}/{run}/{file}"))
+    }
     fn alive(&mut self, _: &Process) -> Alive {
         self.alive
     }
@@ -429,11 +432,14 @@ fn running_builds_come_first_then_todays_bad_ones_then_the_newest() {
     let mut v = View::new();
     v.resize(200, 40);
     v.scan(&mut h);
-    let lines = v.plain();
-    assert_eq!(lines[0], "Builds   2 running, 2 failed, ended early or gave no result today");
-    let verbs: Vec<&str> = lines[1..].iter().map(|l| l.split(' ').next().unwrap()).collect();
+    let lines = v.plain(&mut h);
+    assert_eq!(lines[0], "Builds   2 running now, 2 went wrong today");
+    let (rows, logs): (Vec<&String>, Vec<&String>) = lines[1..].iter().partition(|l| !l.starts_with(' '));
+    // No file is there: that is said, under each that runs and each that failed.
+    assert_eq!(logs.len(), 4, "{logs:?}");
+    let verbs: Vec<&str> = rows.iter().map(|l| l.split(' ').next().unwrap()).collect();
     assert_eq!(verbs, ["runs-red", "runs", "red", "stopped", "new-green", "green", "yesterday-red"]);
-    assert!(lines[1].contains("running") && lines[1].contains("first to fail: a") && lines[1].contains("1 of 2 steps") && lines[1].contains("since ") && lines[3].contains("ended "), "{}", lines[1]);
+    assert!(["running", "first to fail: a   steps: 0 passed   0 not run   1 failed", "1 of 2 steps", "since "].iter().all(|w| rows[0].contains(w)) && rows[2].contains("ended "), "{}", rows[0]);
     assert!(!lines.join("").contains('%') && !lines.join("").contains('\u{1b}'));
 }
 
@@ -504,6 +510,7 @@ fn a_run_that_ends_between_two_looks_is_not_called_dead() {
         fn runs(&mut self, t: u32) -> Vec<String> { self.0.runs(t) }
         fn stat(&mut self, t: u32, r: &str, f: &str) -> Result<Stat, Refused> { self.0.stat(t, r, f) }
         fn read(&mut self, t: u32, r: &str, f: &str, at: u64, b: &mut [u8]) -> Result<usize, Refused> { self.0.read(t, r, f, at, b) }
+        fn place(&mut self, t: u32, r: &str, f: &str) -> Result<String, Refused> { self.0.place(t, r, f) }
         fn alive(&mut self, _: &Process) -> Alive {
             self.1 += 1;
             self.0.put(1, ID, "record", Rec::new("check").all(&green()).0.as_bytes());
@@ -527,7 +534,7 @@ fn too_many_runs_are_said_to_be_too_many() {
     }
     let mut v = View::new();
     v.scan(&mut h);
-    assert_eq!(v.plain().last().unwrap(), "Showing the newest 200 of 209 builds.");
+    assert_eq!(v.plain(&mut h).last().unwrap(), "Showing the newest 200 of 209 builds.");
     assert!(v.board.runs.iter().all(|e| e.id != id(0)));
     v.press(&mut h, Key::End);
     assert!(v.paint().iter().any(|r| r.chosen));
@@ -540,7 +547,7 @@ fn two_runs_in_one_worktree_are_two_rows() {
     h.put(1, "20261229T140211Z-8", "record", Rec::new("gates").all(&A).0.as_bytes());
     let mut v = View::new();
     v.scan(&mut h);
-    assert_eq!(v.plain().len(), 3);
+    assert_eq!(v.plain(&mut h).len(), 3);
 }
 
 #[test]
@@ -834,6 +841,7 @@ fn a_record_that_may_not_be_read_is_said() {
         fn runs(&mut self, t: u32) -> Vec<String> { self.0.runs(t) }
         fn stat(&mut self, _: u32, _: &str, _: &str) -> Result<Stat, Refused> { Err(Refused::Denied) }
         fn read(&mut self, _: u32, _: &str, _: &str, _: u64, _: &mut [u8]) -> Result<usize, Refused> { Err(Refused::Denied) }
+        fn place(&mut self, t: u32, r: &str, f: &str) -> Result<String, Refused> { self.0.place(t, r, f) }
         fn alive(&mut self, _: &Process) -> Alive { Alive::Unknown }
         fn now(&mut self) -> Now { self.0.now() }
     }
@@ -842,5 +850,43 @@ fn a_record_that_may_not_be_read_is_said() {
     let mut v = View::new();
     v.scan(&mut h);
     v.turn(&mut h);
-    assert_eq!(v.plain()[1..], ["1 more build is there, but you may not read it."]);
+    assert_eq!(v.plain(&mut h)[1..], ["1 more build is there, but you may not read it."]);
+}
+
+#[test]
+fn every_build_that_runs_or_failed_says_where_its_log_is() {
+    let mut h = Fake::default();
+    h.put(1, ID, "a.log", b"x");
+    h.put(1, ID, "b.log", b"x");
+    h.put(1, ID, "all.log", b"x");
+    let mut under = |lines: &[&str]| {
+        h.put(1, ID, "record", Rec::new("check").all(lines).0.as_bytes());
+        let mut v = View::new();
+        v.scan(&mut h);
+        v.plain(&mut h)[2..].to_vec()
+    };
+    let at = |f: &str| format!("/t1/{ID}/{f}");
+    assert_eq!(under(&["step name=a log=a.log"]), [format!("    live log: {}", at("a.log"))]);
+    assert_eq!(under(&["step name=a log=a.log err=b.log"]), [format!("    live log: {}", at("a.log")), format!("    its error output: {}", at("b.log"))]);
+    assert_eq!(under(&["step name=a err=b.log"]), [format!("    live log: {}", at("b.log"))]);
+    assert_eq!(under(&["output log=all.log", "step name=a"]), [format!("    live log: {}", at("all.log"))]); // a step that names none
+    assert_eq!(under(&["step name=a out=terminal"]), [format!("    {}", words::ON_THE_TERMINAL)]);
+    assert_eq!(under(&["step name=a out=caller"]), [format!("    {}", words::TO_THE_CALLER)]);
+    assert_eq!(under(&["step name=a log=gone.log"]), [format!("    {}", words::LOG_GONE)]);
+    assert_eq!(under(&["step name=a log=../b.log"]), [format!("    {}", words::LOG_OUTSIDE)]);
+    let red = ["step name=k of=2", "result step=k name=leg v=fail log=a.log", "step-end name=k v=fail rc=1"];
+    let failed = format!("    log of k: leg, which failed: {}", at("a.log"));
+    assert_eq!(under(&[&red[..], &["step name=z log=b.log"]].concat()), [format!("    live log: {}", at("b.log")), failed.clone()]);
+    assert_eq!(under(&[&red[..], &["end rc=1 done=0"]].concat()), [failed]);
+    assert!(under(&green()).is_empty());
+    // The live view shows the path of the log that is open.
+    h.put(1, ID, "record", Rec::new("check").add("step name=a log=a.log err=b.log").0.as_bytes());
+    let mut v = View::new();
+    v.scan(&mut h);
+    v.press(&mut h, Key::Char('l'));
+    assert!(text(&v).lines().nth(1).unwrap().contains(&at("a.log")), "{}", text(&v));
+    v.press(&mut h, Key::Char('l'));
+    assert!(text(&v).lines().nth(1).unwrap().contains(&at("b.log")), "{}", text(&v));
+    assert_eq!(crate::clean::pasted("/a/it's here").unwrap(), r"'/a/it'\''s here'");
+    assert_eq!(crate::clean::pasted("/a\nb"), None);
 }

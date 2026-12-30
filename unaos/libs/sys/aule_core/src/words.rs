@@ -62,8 +62,9 @@ pub const BUILDING_VIEW: &str = "Building the view. This can take a minute.";
 pub const VIEW_NOT_BUILT: &str = "The view could not be built. The builds themselves are not touched by this.";
 /// After the sentence before it, when an earlier program is there.
 pub const VIEW_LAST: &str = "This is the last one that was built.";
-pub const VIEW_KEPT: &str = "A build is running here, so the view is not built anew now. This is the last one that was built.";
-pub const VIEW_LATER: &str = "A build is running here, so the view cannot be built now. Try again when the build has ended.";
+pub const VIEW_LATER: &str = "This is the short form. The full view will be built when no build is running in this tree.";
+/// Its first line, after the number.
+pub const RUNNING_HERE: &str = "running in this tree";
 pub const NO_MORE_ABOVE: &str = "No line further up looks like an error.";
 
 pub fn state(s: State) -> &'static str {
@@ -148,7 +149,7 @@ fn some(n: u64, one: &str, more: &str) -> String {
 }
 
 pub fn count_line(running: usize, bad: usize) -> String {
-    format!("{running} running, {bad} failed, ended early or gave no result today")
+    format!("{running} running now, {bad} went wrong today")
 }
 pub fn counts(passed: u64, not_run: u64, failed: u64) -> String {
     format!("{passed} passed   {not_run} not run   {failed} failed")
@@ -176,6 +177,15 @@ pub fn features(f: &str) -> String {
 pub fn first_red(name: &str) -> String {
     format!("first to fail: {name}")
 }
+/// Before the counts of a build's steps, where they stand beside one step's name.
+pub const STEPS_COUNTED: &str = "steps: ";
+/// Before a path, alone at the end of its line, to be copied from there.
+pub const LIVE_LOG: &str = "live log: ";
+pub fn failed_log(step: &str) -> String {
+    format!("log of {step}, which failed: ")
+}
+pub const ERROR_LOG: &str = "its error output: ";
+pub const PATH_ODD: &str = "The path of this log has characters that cannot be shown here.";
 pub fn now_in(step: &str) -> String {
     format!("in {step}")
 }

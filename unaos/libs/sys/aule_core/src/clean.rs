@@ -80,6 +80,15 @@ pub(crate) fn counted(bytes: &[u8], max: usize, name: bool) -> (String, usize, u
     (out, more, work)
 }
 
+/// A path as a person can paste it into a shell, or nothing when it holds what [`clean`] would change.
+pub fn pasted(path: &str) -> Option<String> {
+    if path.is_empty() || field(path.as_bytes(), 4096) != path {
+        return None;
+    }
+    let plain = path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-+,@%=:".contains(&b));
+    Some(if plain { path.into() } else { ["'", &path.replace('\'', "'\\''"), "'"].concat() })
+}
+
 /// [`clean`] for a short field: cut, with `…` where it was cut.
 pub fn field(bytes: &[u8], max: usize) -> String {
     let (mut s, more, _) = counted(bytes, max, true);

@@ -478,7 +478,7 @@ fn an_exec_goes_on_with_its_run_and_a_nested_arroyo_does_not_end_it() {
 #[test]
 fn a_boot_verb_keeps_its_serial_log_and_counts_its_skipped_lines() {
     here("a_boot_verb_keeps_its_serial_log_and_counts_its_skipped_lines", || {
-        for (args, word) in [(&["test"][..], "passed in part"), (&["test", "4"], "no result"), (&["test", "1"], "failed")] {
+        for (args, word) in [(&["test"][..], "passed in part"), (&["test", "4"], "failed"), (&["test", "1"], "failed")] {
             let t = Fixture::new(&format!("boot{}", args.len() + args.last().unwrap().len()));
             // The caller sends the output to a file: that file is the step's log, by a second name.
             let out = t.0.join("mine.txt");
@@ -487,7 +487,7 @@ fn a_boot_verb_keeps_its_serial_log_and_counts_its_skipped_lines() {
             assert!(fs::read_to_string(run.join("boot.log")).unwrap().contains("SKIP"));
             assert_eq!(fs::read_to_string(run.join("output.log")).unwrap(), "serial\n");
             let said = t.once();
-            assert!(said.contains(word), "{args:?}: {said}");
+            assert!(said.lines().nth(1).unwrap().contains(word), "{args:?}: {said}");
             fs::remove_file(t.unaos().join("target/serial.log")).unwrap(); // the next run does; this one's stays
             assert!(run.join("boot.log").exists());
             let _ = fs::remove_dir_all(&t.0);
@@ -520,7 +520,7 @@ fn what_the_script_says_is_in_the_one_table() {
     use aule_core::words as w;
     let script = include_str!("../../../unaos/scripts/run-watch.sh");
     for said in script.lines().filter_map(|l| l.split_once("echo \"")).map(|(_, r)| r.split('"').next().unwrap()) {
-        assert!([w::BUILDING_VIEW, w::VIEW_NOT_BUILT, w::VIEW_LAST, w::VIEW_KEPT, w::VIEW_LATER].contains(&said), "{said}");
+        assert!([w::BUILDING_VIEW, w::VIEW_NOT_BUILT, w::VIEW_LAST, w::VIEW_LATER].contains(&said) || said.contains('$'), "{said}");
     }
 }
 
@@ -648,9 +648,13 @@ fn the_view_is_built_only_when_it_must_be_and_never_beside_a_build() {
         old(&bin);
         let mut c = t.cmd("arroyo", "slow", &["check"]).spawn().unwrap();
         wait("step two", || in_step_two(&t.unaos()));
-        assert_eq!(watch(), ("VIEW\n".into(), lines(&[w::VIEW_KEPT])));
-        fs::remove_file(&bin).unwrap();
-        assert_eq!(watch(), (String::new(), lines(&[w::VIEW_LATER])));
+        for missing in [false, true] {
+            if missing {
+                fs::remove_file(&bin).unwrap();
+            }
+            let (out, err) = watch();
+            assert!(out.starts_with("Builds   1 running in this tree\ncheck ") && out.ends_with(&lines(&[w::VIEW_LATER])) && err.is_empty(), "{out}{err}");
+        }
         let sleep = child_of(c.id());
         signal("KILL", c.id()); // it is gone without an end in its record: no build runs
         c.wait().unwrap();
@@ -672,6 +676,92 @@ fn a_serial_log_that_nothing_opened_is_not_there() {
             fs::write(t.unaos().join("arroyo"), [BEFORE, &ARROYO[from..to], &after].concat()).unwrap();
             let o = t.run("arroyo", "", &[]);
             assert_eq!(String::from_utf8_lossy(&o.stdout), if found { "found\n" } else { "none\n" }, "{qemu}");
+        }
+    });
+}
+
+/// The short form the script prints without the program, line for line beside the program's own `--once`.
+#[test]
+fn the_short_form_says_what_the_program_says() {
+    use aule_core::words as w;
+    here("the_short_form_says_what_the_program_says", || {
+        let script = include_str!("../../../unaos/scripts/run-watch.sh");
+        // Each output of the running build: a pipe, a file, a file each, a terminal, a file whose name must be quoted and one that cannot be shown.
+        for (to, name) in [("pipe", ""), ("one", "k.log"), ("two", "k.log"), ("one", "it's a log"), ("one", "k\u{1b}[2J.log"), ("tty", "")] {
+            let t = Fixture::new(&format!("short{to}{}", name.len()));
+            fs::write(t.unaos().join("scripts/run-watch.sh"), script).unwrap();
+            let f = |n: &str| fs::File::create(t.0.join(n)).unwrap();
+            let mut tty = None;
+            let mut child = None;
+            if to == "tty" {
+                let mut c = Command::new("python3");
+                c.args(["-c", "import pty,sys; pty.spawn(sys.argv[1:])"]).arg(t.unaos().join("arroyo")).arg("check").env("CASE", "slow").stdin(Stdio::null()).stdout(Stdio::null());
+                OWN.iter().for_each(|v| { c.env_remove(v); });
+                tty = Some(c.spawn().unwrap());
+            } else {
+                let mut c = t.cmd("arroyo", "slow", &["check"]);
+                if to != "pipe" {
+                    c.stdout(f(name));
+                    let one = fs::OpenOptions::new().append(true).open(t.0.join(name)).unwrap();
+                    c.stderr(if to == "two" { f("err.log") } else { one });
+                }
+                child = Some(c.spawn().unwrap());
+            }
+            wait("step two", || in_step_two(&t.unaos()));
+            let o = Command::new("bash").arg(t.unaos().join("scripts/run-watch.sh")).arg(t.unaos()).output().unwrap();
+            let once = t.once();
+            let pid = fs::read_to_string(t.only_run().join("record")).unwrap();
+            let pid: u32 = pid.split("\tpid=").nth(1).unwrap().split('\t').next().unwrap().parse().unwrap();
+            let sleep = child_of(pid);
+            signal("KILL", pid);
+            signal("KILL", sleep);
+            child.iter_mut().chain(tty.iter_mut()).for_each(|c| { c.wait().unwrap(); });
+            let out = String::from_utf8(o.stdout).unwrap();
+            assert!(o.status.success() && o.stderr.is_empty(), "{}", String::from_utf8_lossy(&o.stderr));
+            let mask = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").replace(" 1 s ", " 0 s ").replace(" 2 s ", " 0 s ");
+            let (short, full): (Vec<&str>, Vec<&str>) = (out.lines().collect(), once.lines().collect());
+            assert_eq!(short[0], format!("Builds   1 {}", w::RUNNING_HERE));
+            assert_eq!(short.last(), Some(&w::VIEW_LATER));
+            let same: Vec<String> = short[1..short.len() - 1].iter().map(|l| mask(l)).collect();
+            assert_eq!(same, full[1..].iter().map(|l| mask(l)).collect::<Vec<_>>(), "{to} {name}");
+            let first = short[2].trim();
+            match (to, name) {
+                ("pipe", _) => assert_eq!(first, w::TO_THE_CALLER),
+                ("tty", _) => assert_eq!(first, w::ON_THE_TERMINAL),
+                (_, "k.log") => assert_eq!(first, format!("live log: {}", t.0.join(name).display())),
+                (_, "it's a log") => assert_eq!(first, format!("live log: '{}/it'\\''s a log'", t.0.display())),
+                _ => assert!(first.starts_with("live log: ") && first.contains("/target/runs/"), "{first}"),
+            }
+        }
+        // More than a stopped fixture shows: a red step, a leg of many, a step tried again, a branch without a name; no process is asked.
+        let t = Fixture::new("shortread");
+        let run = t.unaos().join("target/runs/20260101T000000Z-1");
+        fs::create_dir_all(&run).unwrap();
+        for l in ["a.log", "b.log", "leg.log"] {
+            fs::write(run.join(l), "x").unwrap();
+        }
+        let me = fs::read_to_string("/proc/self/stat").unwrap_or_else(|_| not_run("no /proc here"));
+        let started = me.rsplit(')').next().unwrap().split_whitespace().nth(19).unwrap().to_string();
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        let space: String = fs::read_link("/proc/self/ns/pid").unwrap().to_string_lossy().chars().filter(char::is_ascii_digit).collect();
+        let head = format!("run verb=check args=a~b branch=HEAD sha=0123abcd dirty=1 pid={} proc={}:{space}:{started}", std::process::id(), boot.trim());
+        for body in [
+            &["plan steps=a,b,c,d", "step name=a log=a.log", "step-end name=a v=fail rc=1", "step name=b log=b.log of=3", "result step=b name=x v=pass"][..],
+            &["plan steps=a,b", "step name=a of=9", "result step=a name=x v=pass", "log name=a log=leg.log"],
+            &["plan steps=a,b", "step name=a", "result step=a name=leg v=fail log=leg.log", "step-end name=a v=fail rc=1", "step name=b out=terminal"],
+            &["plan steps=a", "step name=a log=a.log", "step-end name=a v=fail rc=1", "step name=a log=b.log"],
+            &["output log=a.log", "step name=check"],
+            &["step name=a log=gone.log"],
+        ] {
+            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - 100;
+            let line = |l: &str| format!("{}\t{at}\t-\t{}\t.\n", l.split(' ').next().unwrap(), l.split(' ').skip(1).collect::<Vec<_>>().join("\t").replace('~', " "));
+            fs::write(run.join("record"), format!("una-run\t1\n{}{}", line(&head), body.iter().map(|l| line(l)).collect::<String>())).unwrap();
+            let from = script.find("short_form() {").unwrap();
+            let sh = format!("U='{}'\n{}\nshort_form '{}'", t.unaos().display(), &script[from..script.find("stale() {").unwrap()], run.display());
+            let o = Command::new("bash").args(["-c", &sh]).output().unwrap();
+            let (out, once) = (String::from_utf8(o.stdout).unwrap(), t.once());
+            let plain = |s: &str| s.lines().skip(1).map(|l| l.trim_end().to_string()).collect::<Vec<_>>();
+            assert_eq!(plain(&out), plain(&once), "{body:?} {}", String::from_utf8_lossy(&o.stderr));
         }
     });
 }

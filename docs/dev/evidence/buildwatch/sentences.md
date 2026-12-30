@@ -5,7 +5,7 @@ From `unaos/libs/sys/aule_core/src/words.rs` and the key sheet in `keys.rs`, for
 | sentence or word | where it shows |
 |---|---|
 | Builds / Keys / What failed / Steps | titles |
-| {n} running, {n} failed, ended early or gave no result today | first line of the list; the second number is failed, stopped, gone and no result |
+| {n} running now, {n} went wrong today | first line of the list; the second number is failed, stopped, gone and no result. Was: "{n} running, {n} failed, ended early or gave no result today" |
 | No builds found. A build shows up here when it starts, unless its record is turned off. | the list is empty |
 | Showing the newest {n} of {n} builds. | under a list that is cut |
 | {n} more build is there, but you may not read it. / {n} more builds are there, but you may not read them. | under the list, when a record is refused |
@@ -25,7 +25,11 @@ From `unaos/libs/sys/aule_core/src/words.rs` and the key sheet in `keys.rs`, for
 | features: {list} | a build's screen, when it was built with features |
 | + | after the commit |
 | + after the commit: files had been changed since that commit. | a build's screen, when the + is there |
-| first to fail: {step} | row of a build with a red step |
+| first to fail: {step}   steps: {n} passed   {n} not run   {n} failed | row of a build with a red step |
+| live log: {path} | `--once`, under a build that runs; in the live view the path alone, under the log's title |
+| log of {step}, which failed: {path} | `--once`, under a build with a red step |
+| its error output: {path} | the same, when that went to a file of its own |
+| The path of this log has characters that cannot be shown here. | in place of a path |
 | in {step} / it was in {step} | row of a running build / of one that was stopped or is gone |
 | last time this took {t} | a running step, when an earlier build like this one passed it |
 | no output for {t} / no output for {t}, last time this took {t} | a running step, after 60 seconds without output |
@@ -78,5 +82,5 @@ From `unaos/libs/sys/aule_core/src/words.rs` and the key sheet in `keys.rs`, for
 | Building the view. This can take a minute. | standard error, each time it is built (run-watch.sh) |
 | The view could not be built. The builds themselves are not touched by this. | standard error, cargo could not build it (run-watch.sh) |
 | This is the last one that was built. | after the sentence before, when an earlier view is there |
-| A build is running here, so the view is not built anew now. This is the last one that was built. | standard error, the view is older than its source while a build of this tree runs |
-| A build is running here, so the view cannot be built now. Try again when the build has ended. | the same, and there is no earlier view |
+| Builds   {n} running in this tree | first line of the short form, which run-watch.sh prints while the view must not be built |
+| This is the short form. The full view will be built when no build is running in this tree. | its last line |

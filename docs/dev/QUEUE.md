@@ -235,6 +235,9 @@ file lists JOBS, ranked, and a ledger row that is a record rather than a job sta
 · NEW 2026-12-29 (SR10700) BUILDWATCH-STEPS: `battery`, `twoboot`, `knoboff`, `kernel8` and the esp verbs are one step each, so they read "passed in part" at best, and on a terminal or in a pipe they keep no log of their own output (only a test verb's serial log).
 · NEW 2026-12-29 (SR10700) BUILDWATCH-GATELOG: a run holds `target/gates/<n>.log` by a second name; a later run with UNAOS_WATCH=0, or an older arroyo, writes into that same file, and the old run then shows the new text (view only). Cure: the run's own copy at the step's end, without the view calling it a new log.
 · NEW 2026-12-29 (SR10700) BUILDWATCH-FULLDISK: tests/writer.rs unwraps every file it makes, so a full disk turns it red; it should print NOT RUN.
+· NEW 2026-12-30 (SR10700) BUILDWATCH-EMPTYLOG (W55): `kernel8-test` when QEMU never came up, and `test` when the builder fails, leave an empty serial log where the base has none; `_run_boot_none` is not reached there. Text and status are the same.
+· NEW 2026-12-30 (SR10700) BUILDWATCH-VIEWBUILD (W56): run-watch.sh's cargo can hold up a cargo of another worktree for the time of its dependency resolution, and a source saved while it compiles is older than the `touch` after it, so the old view stays until the next edit.
+· NEW 2026-12-30 (SR10700) BUILDWATCH-NOVERDICT: a test verb that ends with 4 (no verdict) or 3 and 5 (cut short) reads "failed", as any status but 0 does (`model::state`), though its step says no result. The test that asked for "no result" matched the header's words, not the row. Say it in the row.
 · NEW 2026-12-29 (SR10700) BUILDWATCH-MAC: the writer under bash 3.2, `/dev/fd/1 -ef`, no /proc (so no log in a file), `ps -eo args`, `stty`, and whether a process lives (no /proc: the view says "not known") were not tried on macOS.
 
 ## 6. NEEDS PETER (not jobs until he rules)

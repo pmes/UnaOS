@@ -25,7 +25,7 @@ fn main() {
     view.scan(&mut host);
     if once {
         let mut out = std::io::stdout().lock();
-        for line in view.plain() {
+        for line in view.plain(&mut host) {
             if writeln!(out, "{line}").is_err() {
                 break; // the reader of the pipe has gone
             }

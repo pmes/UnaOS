@@ -197,8 +197,12 @@ fn take(run: &mut Run, l: &Line, results: &mut usize) {
                 s.part = Part { from: l.num("from").unwrap_or(0), to: None };
             }
         }
+        b"output" => run.output = run.output.take().or(l.log()),
         b"kept" => {
             let (old, cut) = (l.text("old"), l.num("cut").unwrap_or(0));
+            if run.output.as_ref() == Some(&old) {
+                run.output = l.log();
+            }
             for s in &mut run.steps {
                 for (log, part) in [(&mut s.log, &mut s.part), (&mut s.err, &mut s.err_part)] {
                     if log.as_ref() != Some(&old) {
