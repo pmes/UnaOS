@@ -208,3 +208,10 @@ QEMU, KVM, 6 GB, pool 5,778 MiB. Lane rB (short list), all of its rungs:
 keptpages, selfbuild2 to 5 PASS; syskat7 checks=89 (66 to 68: the joined ranges).
 desktop_program in this boot was STAT.ELF, which asks the frames for nothing of its own: that word says little here. LUMEN.ELF was added after.
 INPUTSTALL failed in the first minute: hid_gap_max_ms=1835, the pump's core was running xhci-poll.
+
+RED for group B, the same tests (with LUMEN.ELF) on the old rule: `rule` keeps no reserve and Linux gets half, and the one that asks is ended
+[linuxmem] /apps/STAT.ELF pid=84 runs=true held_kb=0 refused=0
+[linuxmem] /apps/LUMEN.ELF pid=86 runs=true held_kb=7932 refused=2
+[linuxabi] memory full: pid=1 ended, held_mib=16 pool_pages=738861 free_mib=2886
+:: LINUXMEM: held_mib=2864 forked=2 half_mib=1432 half_forked=15 heap_paid_kb=5899 frames_back=yes after=ok desktop_program=refused-memory largest_ends=fail -> FAIL ::
+LUMEN.ELF was refused memory twice, and the small program (16 MiB) was ended beside the large one. (Two lines changed for this run, usermem.rs `rule` and oom.rs; restored.)
