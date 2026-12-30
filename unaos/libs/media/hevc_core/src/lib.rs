@@ -13,6 +13,7 @@
 //! | [`ps`]          | 7.3.3 profile_tier_level, 7.3.2.1-3 VPS / SPS / PPS, 7.3.4 scaling lists, 7.3.7 st_ref_pic_set, E.2 VUI / HRD, 6.5 scans and tiles |
 //! | [`slice`]       | 7.3.6 slice segment header, pred_weight_table, lists modification, entry points |
 //! | [`tables`]      | the constant tables (9.3.2.2 init values, 8.4.4.2.6, 8.6.2, 8.6.4.2, 8-10, 8-12) |
+//! | [`budget`]      | what a stream may ask: a picture's size, the bytes held, the work of a call (SR2080) |
 //! | [`cabac`]       | 9.3 CABAC over h264_core's engine: initialisation, WPP storage, binarizations   |
 //! | [`ctu`]         | 7.3.8 slice segment data: SAO syntax, coding quadtree, coding unit, transform tree, residual coding; 8.6.1 QP |
 //! | [`intra`]       | 8.4.2 / 8.4.3 intra modes, 8.4.4.2 reference samples, filtering, planar / DC / angular |
@@ -82,6 +83,7 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+pub mod budget;
 pub mod cabac;
 pub mod ctu;
 pub mod deblock;
@@ -100,6 +102,7 @@ pub mod slice;
 pub mod tables;
 pub mod transform;
 
+pub use budget::Budget;
 pub use decoder::Decoder;
 pub use h264_core::Frame;
 

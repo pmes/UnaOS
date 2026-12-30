@@ -8,6 +8,17 @@ named test seen red, the file put back and compared byte for byte.
 |---|---|---|---|---|---|
 | SR2077 | thumb_core strip.rs `window` | the rate a sound says | `strip::MAX_RATE`, 768,000: past it the windows are shorter in time, 192,000 frames each | the window's buffer | a_window_is_held_to_its_bytes, a_strip_is_drawn_at_any_rate |
 | SR2078 | aether net/mod.rs `body_within`, for `network_document`, `post_document_from`, `text_of`, `fetch_bytes_p` | the length a server states, or none | `MAX_BODY`, 10 MiB as before | a stated length before the first byte; every piece before it is kept (a piece is 16 KiB decoded, 16 wait in the channel) | sizes_net.rs, 9 |
+| SR2080 | hevc_core decoder.rs `start_picture` | a picture's width by height | `Budget::max_pixels`, 142,606,336 | the scans, the planes and every per-block list | a_picture_past_every_level_is_refused, an_8k_picture_is_decoded_by_default |
+| SR2080 | decoder.rs `start_picture`, `decode_segment`; dpb.rs `ask_missing` | pictures held: references, waiting frames, up to 16 missing references, slices | `Budget::max_bytes`, 4 GiB, over all held at once | each of them | missing_references_are_held_to_the_budget |
+| SR2080 | decoder.rs `decode_nal`, `start_picture`, `decode_segment`; ctu.rs `decode` | pictures and slices of a film | `Budget::max_work`, 2^31 samples, and 2^22 more a byte of the film; ONE count from the decoder's making to its end, and once it is out the film is over | each unit, picture and CTB | a_film_of_small_pictures_ends |
+| SR2080 | ps.rs `Geometry::new` | explicit tile widths and heights | their sum, in u64, under the picture's CTBs | the row and column lists | a_tile_wider_than_the_picture_is_refused |
+| SR2080 | decoder.rs `start_picture`, picture.rs `same_shape` | an SPS of another size, format or depth | the stored pictures are shown and dropped | the reference set | a_reference_of_another_format_is_refused |
+| SR2080 | inter.rs `predict_pu` | (none: a VALID grey P picture panicked in every build) | one plane is predicted | - | a_grey_p_picture_is_decoded |
+| SR2080 | ps.rs, slice.rs: init_qp, the pcm sizes, merge level, transform-skip size, chroma offset depth and lists, SAO scales, act offsets, slice_qp_delta, num_long_term_pics, chroma weight denominator, abs_delta_rps | each a bare ue or se | the Recommendation's own range | the sum or shift it enters | a_quantiser_past_its_range_is_refused, a_parameter_past_its_range_is_refused |
+| SR2080 | decoder.rs `picture_order`; dpb.rs `apply_rps` | PicOrderCntVal, delta_poc_msb_cycle_lt | 2^30 either way, in i64 | every difference of two | a_picture_order_past_every_stream_is_refused, a_long_term_picture_past_every_stream_is_refused |
+| SR2080 | decoder.rs `start_picture`, ps.rs `hvcc_reorder_depth` | sps_max_num_reorder_pics, sps_max_dec_pic_buffering | 16 pictures wait at most (a stream that says more is decoded) | the wait | a_reorder_depth_past_the_dpb_does_not_keep_every_picture |
+| SR2080 | slice.rs entry points, ps.rs VPS timing sets | 21,120 and 1,024 of them from a few bytes | the end of the bytes | each | a_header_is_not_read_past_its_bytes |
+| SR2080 | ctu.rs `next_rice` | StatCoeff | u64 | the product | a_rice_parameter_of_31_has_a_next |
 
 ## Who asks again, and where the answer is kept
 
@@ -16,11 +27,35 @@ named test seen red, the file put back and compared byte for byte.
 - SR2078: a page asks for each of its sheets, scripts and fonts once a load, and never again at a redraw (the loader's deduplication);
   only a person's reload asks again, and each refusal then costs 10 MiB at most. Nothing is remembered between loads: what a server
   answers next is not known from what it answered last.
+- SR2080: a player goes on to the next packet after a refusal; a picture past the pixels or the bytes is refused again at once, before
+  anything is made, and a film past its work is refused at every packet after. Thumbnails: the cache of SR2077. Facet decodes a file once when it is opened.
 
 ## Seen in Aether and not cured here
 
 - SR2079, `handlers/aether/src/api/fetch.rs` with `js/net.rs`: the page's own `fetch()` streams its answer piece by piece and keeps none
-  itself (a body checked by `integrity`, and a synchronous request, stop at 64 MiB as they come: right). But the queue to the page
-  (`NetState::new`, a std `channel()`) has no bound and nothing waits for the reader: an endless answer that the page never reads took
-  192 MiB in under a second. Test: `handlers/aether/tests/sizes_fetch.rs`, ignored, with a control.
+  itself (a body checked by `integrity`, and a synchronous request, stop at 64 MiB as they come: right). Nothing waits for the reader: an endless
+  answer that the page never reads took 192 MiB in under a second. Test: `handlers/aether/tests/sizes_fetch.rs`, ignored, with a control.
+  The road, for who takes it: `spawn_http`'s thread reads `resp.chunk()` and calls `Poster::post("data", ..)`, which sends into the page's one queue,
+  `NetState::new`'s std `channel()`. That queue has no bound in messages or bytes. `js::net`'s turn takes up to 512 messages and dispatches each to the
+  prelude, which enqueues it into the response body's ReadableStream whether or not the page has a reader, so the second, unbounded queue is the
+  stream's own. Two bounds are missing. (1) Bytes posted and not yet taken by the page, for each operation: the thread adds them before it posts, waits
+  while they are over a mark (the network's own channel holds 16 pieces of 16 KiB) and looks at `cancelled()` while it waits; the page's turn takes them
+  off. (2) That turn must take them off only when the STREAM wants more: `controller.desiredSize` above 0, or its `pull` called. All a page has to do is
+  what it does: read the body, or `abort()` it, or go away. `res.text()` of an endless answer grows by the page's own wish and is another matter. XMLHttpRequest's
+  asynchronous road runs on the same thread and queue, and it has no reader to wait for: it needs a cap instead.
 - The cap of 10 MiB is what it was. A whole Chinese or Japanese font can be larger; the cap is Aether's to set, not this cure's.
+
+## hevc_core's room, and what was read
+
+No default: `Decoder::new(Budget)`. Who states what: gneiss_pal `HevcDecoder::new` and `hvcc_ptl` (Stria's and Matrix's films, the info line)
+`Budget::for_host()`; gneiss_pal `heic_tile` (Facet, Matrix, Aether pictures) `for_host()` with `max_pixels` its own `MAX_PIXELS`, 67,108,864; play-check's
+tests `for_host()`. No kernel and no ring-3 program links the crate.
+
+8K at 4:2:0 and ten bits is 5.6 bytes a sample held (two a sample of the planes, 41 a 4x4 block): 0.2 GB a picture. The room is 4 GiB
+over everything held: five times a phone's three pictures, over twice the seven of level 6.2's DPB; so the four-times rule holds for a phone's or a
+camera's own file and not for an 8K stream with every reference the level allows. HEVC has no reduced decoding to serve a larger picture by.
+
+Read line by line for item 7: cabac.rs, ctu.rs, palette.rs, intra.rs, inter.rs, transform.rs, deblock.rs, sao.rs, and the rest of the crate with
+them. What they index is bounded by the parameter sets' ranges above, the picture's own block grid, and the availability process; an
+entropy decoder past its bytes is caught at every coding unit (`finish_cu`). Not bounded in number, and small: the notes of generated pictures and of
+hash verdicts (4 to 24 bytes a picture) grow until they are taken. The bit reader, the arithmetic decoder and the NAL framing are h264_core's.

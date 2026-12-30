@@ -64,7 +64,7 @@ fn hvcc_record_and_length_prefixed_samples_decode_like_annexb() {
     let body = unit_payload(&slice);
     let mut sample = (body.len() as u32).to_be_bytes().to_vec();
     sample.extend(&body);
-    let mut d = Decoder::new();
+    let mut d = Decoder::new(hevc_core::Budget::for_host());
     d.configure_hvcc(&rec).unwrap();
     d.decode_sample(&sample).unwrap();
     d.flush();
@@ -73,7 +73,7 @@ fn hvcc_record_and_length_prefixed_samples_decode_like_annexb() {
     stream.extend(&s);
     stream.extend(&p);
     stream.extend(&slice);
-    let mut d = Decoder::new();
+    let mut d = Decoder::new(hevc_core::Budget::for_host());
     d.decode_annexb(&stream).unwrap();
     d.flush();
     assert_eq!(a, d.take_frames());

@@ -39,3 +39,104 @@ GORED mod.rs: 'piece.len() > cap - body.len()' -> 'false && cap < body.len()'
     test result: FAILED. 3 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.12s
     error: test failed, to rerun pass `-p aether --test sizes_net`
     reverted, bytes equal: True
+
+SR2080
+GORED ps.rs: 'explicit.iter().map(|&n| n as u64).sum()' -> 'explicit.iter().fold(0u32, |a, &n| a.wrapping_add(n)) as u64'
+    test a_tile_wider_than_the_picture_is_refused ... FAILED
+    RED a_tile_wider_than_the_picture_is_refused: exit status: 101: SIZES file=102 B | thread 'a_tile_wider_than_the_picture_is_refused' (25946) panicked at unaos/libs/media/hevc_core/src/ps.rs:1068:29: | attempt to add with overflow
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.01s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED decoder.rs: '|d| !d.pic.same_shape(&pic)' -> '|_| false'
+    test a_reference_of_another_format_is_refused ... FAILED
+    RED a_reference_of_another_format_is_refused: exit status: 101: SIZES file=1153 B | thread 'a_reference_of_another_format_is_refused' (26244) panicked at unaos/libs/media/hevc_core/src/inter.rs:577:43: | min > max. min = 0, max = -1
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.03s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED ps.rs: 'if !(-74..=25).contains(&qp)' -> 'if false'
+    test a_quantiser_past_its_range_is_refused ... FAILED
+    RED a_quantiser_past_its_range_is_refused: exit status: 101: SIZES file=89 B | thread 'a_quantiser_past_its_range_is_refused' (26359) panicked at unaos/libs/media/hevc_core/src/ps.rs:920:17: | attempt to add with overflow
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.02s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED inter.rs: '== h264_core::ChromaFormat::Mono { 1 }' -> '== h264_core::ChromaFormat::Mono { 3 }'
+    test a_grey_p_picture_is_decoded ... FAILED
+    RED a_grey_p_picture_is_decoded: exit status: 101: SIZES file=1123 B | thread 'a_grey_p_picture_is_decoded' (26485) panicked at unaos/libs/media/hevc_core/src/inter.rs:577:43: | min > max. min = 0, max = -1
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.02s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED ps.rs: 'ue_max(&mut r, 4, "log2_parallel_merge_level_minus2")? + 2' -> 'r.ue() + 2'
+    test a_parameter_past_its_range_is_refused ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED decoder.rs: '(o.max_num_reorder_pics.min(MAX_DPB), latency, o.max_dec_pic_buffering_minus1.mi' -> '(o.max_num_reorder_pics, latency, o.max_dec_pic_buffering_mi'
+    test a_reorder_depth_past_the_dpb_does_not_keep_every_picture ... FAILED
+    RED a_reorder_depth_past_the_dpb_does_not_keep_every_picture: exit status: 101: SIZES file=565 B | thread 'a_reorder_depth_past_the_dpb_does_not_keep_every_picture' (6537) panicked at unaos/libs/media/hevc_core/tests/sizes_hevc.rs:497:9: | they leave as others come
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.02s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED dpb.rs: 'let far = p as i64 + poc as i64 - cycle as i64 * max_lsb as i64 - (poc & (max_ls' -> 'let far = (p + poc - cycle * max_lsb - (poc & (max_lsb - 1))'
+    test a_long_term_picture_past_every_stream_is_refused ... FAILED
+    RED a_long_term_picture_past_every_stream_is_refused: exit status: 101: SIZES file=182 B | thread 'a_long_term_picture_past_every_stream_is_refused' (6776) panicked at unaos/libs/media/hevc_core/src/dpb.rs:145:38: | attempt to multiply with overflow
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.02s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED slice.rs: '                if r.overran() {\n                    return Err(Error::Truncated' -> '                if false {\n                    return Err(Er'
+    test a_header_is_not_read_past_its_bytes ... FAILED
+    RED a_header_is_not_read_past_its_bytes: HANG, stopped after 10 s: SIZES file=1140047 B
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 10.01s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED decoder.rs: 'if (poc as i64).abs() > MAX_POC' -> 'if false'
+    test decoder::hevcbudget_tests::a_picture_order_past_every_stream_is_refused ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+    error: test failed, to rerun pass `-p hevc_core --lib`
+    reverted, bytes equal: True
+GORED ctu.rs: 'abs as u64 <= 3u64 << rice' -> 'abs <= 3 * (1 << rice)'
+    test ctu::a_rice_parameter_of_31_has_a_next ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+    error: test failed, to rerun pass `-p hevc_core --lib`
+    reverted, bytes equal: True
+GORED ps.rs: '            if r.overran() {\n                return Err(Error::Truncated); // 1,' -> '            if false {\n                return Err(Error::Tru'
+    test a_header_is_not_read_past_its_bytes ... FAILED
+    RED a_header_is_not_read_past_its_bytes: HANG, stopped after 10 s: SIZES file=1140047 B
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 10.02s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED decoder.rs: 'self.dpb.meter.picture(sps.width, sps.height)?;' -> ''
+    test a_long_term_picture_past_every_stream_is_refused ... ok
+    test a_picture_past_every_level_is_refused ... FAILED
+    RED a_picture_past_every_level_is_refused: signal: 6 (SIGABRT): SIZES file=86 B | memory allocation of 536870912 bytes failed
+    test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 1.26s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED dpb.rs: 'self.meter.hold(self.bytes(), more)?;' -> ''
+    test missing_references_are_held_to_the_budget ... FAILED
+    RED missing_references_are_held_to_the_budget: signal: 6 (SIGABRT): SIZES file=88 B | memory allocation of 4177920 bytes failed
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.25s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED decoder.rs: '        self.dpb.meter.spend((w * h) as u64 * (PASSES + self.dpb.forward.len() a' -> ''
+    test a_film_of_small_pictures_ends ... FAILED
+    RED a_film_of_small_pictures_ends: HANG, stopped after 60 s: SIZES file=280071 B
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 60.02s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED budget.rs: '            self.over = true;' -> ''
+    test budget::the_count_is_one_for_the_whole_film ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+    error: test failed, to rerun pass `-p hevc_core --lib`
+    reverted, bytes equal: True
