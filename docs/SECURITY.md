@@ -806,8 +806,8 @@ as a permission bit, and the capability is unforgeable at the type level:
   is `WriteGrant::new`, and the tree contains exactly one call to it, in
   `install::partition::mint_grant`, which runs the whole refusal ladder above itself and mints only
   on `Ok`. Two greps are the audit and each must print exactly two lines forever:
-  `grep -rn 'WriteGrant::new'` and `grep -rn 'write_block_at'`.
-- `block::write_sectors_granted` is the **only** caller of `ahci::write_block_at`, which is
+  `grep -rn 'WriteGrant::new'` and `grep -rn 'write_run_at'`.
+- `block::write_sectors_granted` is the **only** caller of `ahci::write_run_at`, which is
   `pub(crate)` to keep that true. Three independent bounds guard one write, in three files:
   `PartitionTarget::map()` (past the partition → `BadLba`, never a clamp), the grant's own per-sector
   range check (→ `[ahci] write REFUSED lba=… outside grant …`, a witness with a permanent go-red
