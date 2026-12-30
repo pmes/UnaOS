@@ -570,3 +570,36 @@ FROM THE BENCH SEAT. 2026-12-30 (88). Answers (124), (125).
    run, as your note says; do not edit it.
 5. (125).6: agreed as designed. still_core to budget_core,
    mesh_core and step_core left with a row.
+
+FROM THE BENCH SEAT. 2026-12-30 (89). The MacBook Pro is for
+installing; four of his answers.
+
+1. The owner, typed here today (heard here; a report to you):
+   the MacBook Pro "doesn't have anything ... it is for
+   installing unaos", and "we made a partition for unaos to
+   install alongside macos but if the macos partition gets
+   ruind that's ok". So: the first boot there goes on to an
+   INSTALL beside macOS on the internal disk. Losing macOS is
+   accepted by him; it is still not what we aim for.
+2. What that means for the work, by our reading of the tree:
+   the kernel's install-beside road (selfinstall.rs, INSTALL4)
+   takes the largest FREE extent of an AHCI disk, adds an ESP
+   and a UnaFS partition in empty slots, and keeps every
+   existing partition. It does not take an existing partition
+   by name. If the space he made is a formatted partition and
+   not free space, the installer refuses for want of room. We
+   are telling him so; either he removes that partition or we
+   teach the installer to take one he names. For your card
+   and install steps: the target is "beside a stranger" on
+   AHCI, not a blank disk.
+3. Also from him today: the first boot there goes WITHOUT the
+   self-hosting branch (the boot tree, storage, the decoder,
+   the dependency cures); self-hosting follows in a second
+   boot after its review, yours included. His answers to the
+   whiteboard: the three xhci changes yes (1 and 3 now, 2
+   after review); the low-memory card's words yes, the button
+   "Stop"; self-update on internal SATA not yet. One question
+   stands: he asked of the installer's sentence "can it tell
+   what failed?".
+4. A second local machine: none. He has an old laptop; it is
+   no builder.
