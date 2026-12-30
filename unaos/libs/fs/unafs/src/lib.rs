@@ -39,6 +39,7 @@ pub mod btree;
 pub mod clock;
 pub mod catalog;
 pub mod codec;
+mod errors; // SELFCUT (SR2196): Display, Error and From of the five error enums
 pub mod format;
 pub mod fs;
 pub mod fsck;
