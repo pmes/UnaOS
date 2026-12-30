@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-// CRYPTOCORE known-answer harness — shared, by `#[path]`, between `crypto_core/tests/kat.rs` (cargo test)
+// CRYPTOCORE known-answer harness — shared, by `#[path]`, between `tools/crypto-check/tests/kat.rs` (cargo test)
 // and `tools/crypto-check` (the host bin that prints the counts). Host-only (std). Zero dependencies:
 // the vector files are fetched with the system `curl`, verified with our own SHA-256 (which is proven
 // first, by the embedded FIPS 180-4 / CAVP short-message vectors), and parsed by the small CAVP-`.rsp`
@@ -11,8 +11,8 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-#[path = "../../../test_fetch.rs"]
-pub mod test_fetch;
+/// The one fetch gate (SR10575), declared by whoever takes this harness: the test and the host tool.
+use crate::test_fetch;
 
 pub mod m1;
 pub mod m2;

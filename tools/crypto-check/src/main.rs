@@ -10,6 +10,8 @@
 // reported SKIPPED when offline (CRYPTO_OFFLINE=1 forces that). CRYPTO_SLOW=1 adds the 1,000,000-step
 // X25519 iteration. Exit status: 0 when nothing failed (skips are not failures), 1 otherwise.
 
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 #[path = "../../../unaos/libs/sys/crypto_core/kat/mod.rs"]
 mod kat;
 
