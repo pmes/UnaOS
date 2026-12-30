@@ -10731,9 +10731,10 @@ test_selfbuild() {
     if [ "$n" -ne 7 ]; then
         echo -e "${COLOR_RED}❌ SELFBUILDLANE: lines=${n}/7 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> TRUNCATED (rc=1)${COLOR_RESET}"; return 1
     fi
+    local legs=""; awk 'index($0, ":: SELFBUILD6: ") { s = index($0, " lld_dyn=skip(window)") } END { exit !s }' "$log" && legs="1 leg NOT RUN: rung 6 lld_dyn, the toolchain's own rust-lld (skip(window), QUEUE LOWIMAGE)"
     # each rung's LAST line is judged (the list runs rung 1 twice: the first verb after the sign-in can meet a busy volume)
-    if awk 'match($0, /:: SELFBUILD[1-7]: /) { t = substr($0, RSTART); sub(/ lld_dyn=skip(\(window\))?/, "", t); r[substr($0, RSTART + 12, 1)] = t } END { for (k in r) if (r[k] !~ /-> PASS ::/ || r[k] ~ /=(oom|skip|fail)/) bad = 1; exit bad }' "$log"; then
-        echo -e "${COLOR_GREEN}✅ SELFBUILDLANE: lines=7/7 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> ALL-OK${COLOR_RESET}"
+    if awk 'match($0, /:: SELFBUILD[1-7]: /) { t = substr($0, RSTART); sub(/ lld_dyn=skip\(window\)/, "", t); r[substr($0, RSTART + 12, 1)] = t } END { for (k in r) if (r[k] !~ /-> PASS ::/ || r[k] ~ /=(oom|skip|fail)/) bad = 1; exit bad }' "$log"; then
+        echo -e "${COLOR_GREEN}✅ SELFBUILDLANE: lines=7/7 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> ${legs:+EVERY LEG THAT RAN IS OK; }${legs:-ALL-OK}${COLOR_RESET}"
     else
         echo -e "${COLOR_RED}❌ SELFBUILDLANE: lines=7/7 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> NOT-ALL-OK (rc=1)${COLOR_RESET}"; return 1
     fi

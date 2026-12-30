@@ -82,7 +82,7 @@ fn probe(tag: &str, path: &str, argv: &[&str], ms: u64, want: &str) -> Probe {
         Err(e) => {
             serial_println!("[selfbuild6] {}: load: {}", tag, e);
             p.verdict = if e.starts_with("skip(window)") || super::ldso::LAST_WINDOW_REFUSAL.load(Ordering::Relaxed) == 1 {
-                String::from("skip")
+                String::from("skip(window)")
             } else if oom {
                 alloc::format!("oom rss_mib={}", rss_mib)
             } else {
@@ -192,7 +192,7 @@ pub fn selftest() {
     let ok_or = |p: &Probe| p.verdict == "ok" || p.verdict.starts_with("oom");
     let verdict = if any_fail {
         "FAIL"
-    } else if dynp.verdict == "ok" && (lld.verdict == "ok" || lld.verdict == "skip") && ver.verdict == "ok" && ok_or(&hello) && ok_or(&pm) {
+    } else if dynp.verdict == "ok" && (lld.verdict == "ok" || lld.verdict.starts_with("skip")) && ver.verdict == "ok" && ok_or(&hello) && ok_or(&pm) {
         "PASS"
     } else {
         "SKIP"
