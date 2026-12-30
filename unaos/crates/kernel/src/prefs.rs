@@ -3394,7 +3394,7 @@ fn notices() {
 /// One card (NOTIFY's stack); a build without the desktop has no screen to say it on, the serial lines stand alone there.
 fn notice(title: &[u8], line: &[u8]) -> bool {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-    return short::held(|| crate::video::postbox::post_full(b"system", title, line, b"", crate::video::postbox::ACT_NONE, &[]));
+    return short::held(|| crate::video::notify::post_full(b"system", title, line, b"", crate::video::notify::ACT_NONE, &[]));
     #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
     {
         let _ = (title, line);

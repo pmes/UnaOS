@@ -559,13 +559,7 @@ pub fn alert() {
     ALERT_OWED.store(true, Ordering::Release);
 }
 
-/// What of the bar's a press beside an open popup layer is on: the bell (it is told by itself), a status item (the popup goes
-/// and the item opens on the one press, SMALLFIX4), or neither.
-pub enum BarSpot {
-    Bell,
-    Item(&'static str),
-    None,
-}
+pub use super::wm::layers::BarSpot;
 pub fn bar_spot(x: i32, y: i32) -> BarSpot {
     let Some((pw, ph)) = panel().filter(|_| x >= 0 && y >= 0) else { return BarSpot::None };
     let (px, py) = (x as usize, y as usize);
@@ -601,9 +595,9 @@ pub fn bell_press_at(x: i32, y: i32) -> bool {
     false
 }
 
-/// One pass (`wmcap::service`): file what was posted, tell the program, run the action a press asked for.
+/// One pass (`deskprog::service`): file what was posted, tell the program, run the action a press asked for.
 pub fn service() {
-    let wake = |kind: u8, p: &[u8]| super::wmcap::event(kind, p);
+    let wake = |kind: u8, p: &[u8]| super::deskprog::event(kind, p);
     for n in drain() {
         let n = {
             let mut j = journal();
@@ -745,7 +739,7 @@ pub fn display_service() {
     let d = wire::Display { local_min: 0, ..display() };
     let moved = core::mem::replace(&mut *LAST.lock(), Some(d)).is_some_and(|was| was != d);
     if moved {
-        let _ = super::wmcap::event(una_abi::SHELL_EV_DISPLAY, &[]);
+        let _ = super::deskprog::event(una_abi::SHELL_EV_DISPLAY, &[]);
     }
 }
 
@@ -819,3 +813,7 @@ pub fn current_is_glass() -> bool {
     }
     false
 }
+
+/// The desktop program's fixtures, registered by the test suite from here.
+#[cfg(feature = "witness")]
+pub use super::elessarapp::*;

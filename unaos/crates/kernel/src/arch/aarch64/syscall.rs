@@ -26683,12 +26683,18 @@ pub fn ring3_owner_live(owner: u64) -> bool {
 // `user:` principal — a program of a closed session, or an unstamped one, is uid 0 and refused. The arm is
 // folded onto the `SYS_CLOSE` dispatch line (code before its `//`); the body is appended here at the TAIL.
 // =====================================================================================================
+/// Is `asid` the program that serves the keyring now?
+#[cfg(all(feature = "lumen", feature = "busreg"))]
+fn keyring_holder(asid: u64) -> bool {
+    matches!(crate::bus_route::fulfiller_row(holocron_core::wire::VERB_UNLOCK), Some((r, g)) if r as u64 == asid && r < ASID_GEN.len() && ASID_GEN[r].load(Ordering::Acquire) == g)
+}
+
 #[cfg(feature = "lumen")]
 fn sys_ringkey(op: u64, a1: u64, a2: u64) -> i64 {
     let asid = current_asid();
     let uid = ringkey_uid(asid);
     #[cfg(feature = "busreg")]
-    let holder = matches!(crate::bus_route::fulfiller_row(holocron_core::wire::VERB_UNLOCK), Some((r, g)) if r as u64 == asid && r < ASID_GEN.len() && ASID_GEN[r].load(Ordering::Acquire) == g);
+    let holder = keyring_holder(asid);
     #[cfg(not(feature = "busreg"))]
     let holder = false;
     match op {
@@ -26756,7 +26762,7 @@ fn sys_pathio(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
         return EFAULT;
     }
     #[cfg(all(feature = "quarry", feature = "stria", feature = "desktop_firmware"))] // STRIACUT (SR10301): Quick Look's poster record
-    if let Some(r) = crate::video::quarry::live::poster::take_write(nr, &inb, current_asid(), slot_gen(current_asid() as usize)) { return r; }
+    if let Some(r) = crate::callout::path(nr, &inb, current_asid(), slot_gen(current_asid() as usize)) { return r; }
     let cap = if nr == una_abi::SYS_PATH_READ { (a3 as usize).min(una_abi::PATH_IO_MAX) } else { 0 };
     let principal = attrsurf_principal_of(&current_principal());
     acl_reask(); // READSIDEFIX (SR10249): this surface can meet the hold, so it asks again first (the one pacing)
@@ -26788,7 +26794,7 @@ fn sys_kdf(a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     // on the heap pool for `m` (`usermem`, What::Kdf) — refused = -ENOMEM, said.
     let asid = current_asid();
     #[cfg(feature = "busreg")]
-    let holder = matches!(crate::bus_route::fulfiller_row(holocron_core::wire::VERB_UNLOCK), Some((r, g)) if r as u64 == asid && r < ASID_GEN.len() && ASID_GEN[r].load(Ordering::Acquire) == g);
+    let holder = keyring_holder(asid);
     #[cfg(not(feature = "busreg"))]
     let holder = { let _ = asid; false };
     let r = crate::keyring::kdf_for(&inb, super::xwin::current_slot().unwrap_or(crate::usermem::SLOT_NONE), holder);

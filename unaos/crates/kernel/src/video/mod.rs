@@ -1249,15 +1249,6 @@ pub mod launcher;
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 pub mod mediakeys;
 
-/// NOTIFY (B418): post a notification from anywhere (a driver, the net stack, the panic marker) — QUEUE ONLY, no heap,
-/// no `wm`; a no-op on a build without the notification module. `act` is a `postbox::ACT_*` code (0 = no button).
-#[allow(unused_variables)]
-pub fn notify(app: &[u8], title: &[u8], line: &[u8], label: &[u8], act: u8, arg: &[u8]) -> bool {
-    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-    return postbox::post_full(app, title, line, label, act, arg);
-    #[allow(unreachable_code)]
-    false
-}
 // STATUSTRAY (B426, MACPARITY row 3): the status items' menus (input, network, volume, battery, clock) through the SHARD dropdown's panel mode. Same gate as crystal/status; at the tail so no line above moves.
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 pub mod statusmenu;
@@ -1301,4 +1292,9 @@ pub mod wmcap;
 pub mod elessarapp;
 // POSTBOX (SHELLPLAT S3): the posts' queue, journal and actions, and the desktop program's side of them.
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-pub mod postbox;
+pub mod notify;
+// DESKPROG and BEZEL (SR10297, SR10673): the desktop program's life and ops, and the levels' word to it, out of wmcap.rs.
+#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+pub mod deskprog;
+#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+pub mod bezel;

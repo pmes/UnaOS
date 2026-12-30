@@ -172,9 +172,12 @@ fn kill_task(_: usize) {
     *DYING.lock() = None;
 }
 
-/// Log Out (`fs::users::logout`): the next pass drops what was made for the person, and the run in hand.
-pub fn forget() {
-    FORGET.store(true, Ordering::Release);
+/// Log Out: the next pass drops what was made with the person's rights, and the run in hand.
+fn at_logout(s: crate::fs::pathauth::Logout) -> Option<&'static pathauth_core::Notice> {
+    if matches!(s, crate::fs::pathauth::Logout::Over) {
+        FORGET.store(true, Ordering::Release);
+    }
+    None
 }
 static FORGET: AtomicBool = AtomicBool::new(false);
 
@@ -282,6 +285,7 @@ fn run(s: &mut State, now: u64) -> Result<(), &'static str> {
     let mut body = Vec::new();
     let max = HEAD + LINES_MAX + j.want.map_or(0, |(w, h)| w * h * 4);
     body.try_reserve_exact(max).map_err(|_| "no-memory")?;
+    crate::fs::pathauth::on_logout(at_logout); // before anything of the person's is read
     *INBOX.lock() = (Writer::Starting, max, body);
     let size = j.want.map(|(w, h)| alloc::format!("{}x{}", w, h));
     let argv: &[&str] = match &size {

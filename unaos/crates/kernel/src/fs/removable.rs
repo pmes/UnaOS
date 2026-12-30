@@ -327,7 +327,7 @@ fn reconcile() {
         // mount the stick sees the same answer. The name departs: every path under it answers -ENODEV until a
         // replug of the same stick takes the name back.
         say_pull(v);
-        serial_println!("[volumes] unmounted /volumes/{} reason=detached slot={} ::", v.name, v.slot_id); crate::video::notify(b"quarry", b"Disk ejected", alloc::format!("{} was removed", v.name).as_bytes(), b"", 0, b""); // NOTIFY (B418): the detach is a notification
+        serial_println!("[volumes] unmounted /volumes/{} reason=detached slot={} ::", v.name, v.slot_id); crate::callout::post(b"quarry", b"Disk ejected", alloc::format!("{} was removed", v.name).as_bytes(), b"", 0, b""); // NOTIFY (B418): the detach is a notification
         changed = true;
     }
     REFUSED.lock().retain(|d| d.here());
@@ -379,7 +379,7 @@ fn reconcile() {
                     "[volumes] mounted /volumes/{} source={} slot={} fs={} removable=1 ::",
                     uniq, src.name(), d.slot_id, kind
                 );
-                crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume
+                crate::callout::post(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume
                 changed = true;
             }
             Err(e) => {
@@ -397,7 +397,7 @@ fn reconcile() {
                         "[volumes] mounted /volumes/{} source={} slot={} fs=exfat removable=1 ::",
                         uniq, src.name(), d.slot_id
                     );
-                    crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); // NOTIFY (B418)
+                    crate::callout::post(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); // NOTIFY (B418)
                     changed = true;
                     continue;
                 }
@@ -885,7 +885,7 @@ fn resolve_overdue() {
     };
     for v in dropped {
         serial_println!("[volumes] not mounted /volumes/{} reason=resolve-task-never-ran waited_ms>{} slot={} :: The disk could not be checked and was not mounted.", v.name, RESOLVE_START_MS, v.slot_id);
-        crate::video::notify(b"quarry", b"Disk not mounted", b"The disk could not be checked and was not mounted.", b"", 0, b"");
+        crate::callout::post(b"quarry", b"Disk not mounted", b"The disk could not be checked and was not mounted.", b"", 0, b"");
     }
 }
 
@@ -953,7 +953,7 @@ fn resolve_task(_: usize) {
         if let Some(b) = bound {
             b.say();
             serial_println!("[volumes] mounted /volumes/{} source={} slot={} fs={} removable=1 ::", v.name, v.source().name(), v.slot_id, v.fs);
-            crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", v.name).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, v.name).as_bytes());
+            crate::callout::post(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", v.name).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, v.name).as_bytes());
         } else {
             say_pull(&v);
             serial_println!("[volumes] not mounted /volumes/{} reason=pulled-during-check slot={} ::", v.name, v.slot_id);

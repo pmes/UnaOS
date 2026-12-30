@@ -17,9 +17,16 @@
 //! - **Place.** Inside the panel and below the menu bar, whatever was asked: the in-use lights stay visible.
 //!
 //! Kernel because: it routes the person's presses and decides what covers what. What a layer SHOWS is its program's.
-use super::*;
+use super::{
+    clear_modal_top, close, close_owner, create_inner, layer_back, lock_veiled, move_set, outer_box, overlay_open, present, reassert_modal_top, row, row_mut,
+    set_modal_top, surface, table, work_top, Mutex, Table, WinId, Window, MODAL_WIN, WIN_NONE,
+};
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{AcqRel, Acquire, Release}};
-use notice_core::wire::{MORE, POPUP};
+
+/// `LAYER_SET`'s band with this bit holds the move for the last one of a set; with [`POPUP`], a press beside the layer is told
+/// to its owner. `deskprog.rs` asserts that the program's side spells them the same.
+pub const MORE: u64 = 0x100;
+pub const POPUP: u64 = 0x200;
 
 /// Layers one program may have open.
 pub const MAX: usize = 8;
@@ -262,10 +269,16 @@ fn popup() -> Option<Hit> {
     let open = |r: &&Window| live(r) && r.presented && !lock_veiled(r);
     t.rows.iter().filter(open).find_map(|r| es.iter().find(|e| e.id == r.id && e.popup).map(|e| Hit { id: r.id, owner: r.owner_asid, row: e.row, x: -1, y: -1 }))
 }
+/// What of the bar's a press beside an open popup layer is on: the bell (it is told by itself), a status item (the popup goes
+/// and the item opens on the one press, SMALLFIX4), or neither.
+pub enum BarSpot {
+    Bell,
+    Item(&'static str),
+    None,
+}
 fn beside(mask: u8, x: i32, y: i32) -> bool {
-    use crate::video::postbox::{bar_spot, BarSpot};
     let Some(h) = popup() else { return false };
-    let spot = bar_spot(x, y);
+    let spot = crate::callout::bar_spot(x, y);
     if let BarSpot::Bell = spot {
         return false;
     }
@@ -337,7 +350,7 @@ pub fn pressed_within(ms: u64) -> bool {
 /// A layer's pixels onto `dst` at `(cx, cy)`: `cols` x `rows` source pixels, 1:1, blended over the veil.
 pub(super) fn paint(dst: &crate::video::FrameBuffer, r: &Window, ox: usize, oy: usize, cols: usize, rows: usize) {
     const RUN: usize = 64;
-    let back = desktop::live_back();
+    let back = layer_back();
     let (cx, cy) = (r.x as isize - ox as isize, r.y as isize - oy as isize);
     let i = dst.info();
     let (mut src, mut under) = ([0u32; RUN], [0u32; RUN]);
@@ -349,10 +362,7 @@ pub(super) fn paint(dst: &crate::video::FrameBuffer, r: &Window, ox: usize, oy: 
                 *p = unsafe { core::ptr::read_unaligned((r.surf + y * r.stride + (x + k) * 4) as *const u32) };
             }
             if src[..n].iter().any(|p| p >> 24 != 0xFF) {
-                match back.as_ref() {
-                    Some(b) => b.soft(&mut under[..n], r.x + x, r.y + y),
-                    None => under[..n].fill(crate::video::theme::DESKTOP_BG),
-                }
+                back(&mut under[..n], r.x + x, r.y + y);
                 for (p, u) in src[..n].iter_mut().zip(&under) {
                     *p = mix(*p, *u);
                 }

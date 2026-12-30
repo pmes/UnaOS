@@ -662,7 +662,7 @@ pub fn refuse(r: Refusal) -> i64 {
             };
             (tn, ln)
         };
-        if crate::video::notify(b"", &t[..tn], &l[..ln], b"", 0, b"") {
+        if crate::callout::post(b"", &t[..tn], &l[..ln], b"", 0, b"") {
             CARDS.fetch_add(1, Relaxed);
         }
     }
@@ -684,8 +684,7 @@ pub fn on_exit(s: usize, status: i64, faulted: bool) -> Option<u64> {
         return None;
     }
     OOM_ENDS.fetch_add(1, Relaxed);
-    #[cfg(feature = "lumen")]
-    crate::keyring::note_oom_end(s); // SBRKCEIL R8, 2: Holocron's backstop
+    crate::callout::oom_end(s); // SBRKCEIL R8, 2: Holocron's backstop
     Some((HELD[0][s].load(Acquire) + HELD[1][s].load(Acquire)) >> 10)
 }
 
@@ -702,7 +701,7 @@ pub fn closed_card(name: &str) {
     let (mut t, mut l) = ([0u8; 64], [0u8; 48]);
     let tn = fill(&mut t, format_args!("{} ran out of memory and closed", short(name)));
     let ln = fill(&mut l, format_args!("Close other apps, then open it again."));
-    if crate::video::notify(b"", &t[..tn], &l[..ln], b"", 0, b"") {
+    if crate::callout::post(b"", &t[..tn], &l[..ln], b"", 0, b"") {
         CARDS.fetch_add(1, Relaxed);
     }
 }

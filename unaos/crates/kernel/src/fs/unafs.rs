@@ -4217,7 +4217,7 @@ pub mod diskfull {
         LAST_TOAST_MS.store(now, Ordering::Relaxed);
         TOASTS.fetch_add(1, Ordering::Relaxed);
         #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-        let how = if crate::video::postbox::disk_full(vol, kb / 1024, &crate::fs::trash::trash_dir()) { "posted" } else { "dropped" };
+        let how = if crate::video::notify::disk_full(vol, kb / 1024, &crate::fs::trash::trash_dir()) { "posted" } else { "dropped" };
         #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
         let how = "headless";
         serial_println!("[fs] full toast vol={} free_mb={} -> {}", vol, kb / 1024, how);

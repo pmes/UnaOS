@@ -1209,7 +1209,7 @@ pub fn heap_free() -> usize {
 // With no close in flight a free pays one load. `HELD` is a leaf: taken IRQ-masked, nothing allocated, freed or printed
 // under it, and never held together with the heap lock.
 pub mod surfhold {
-    use super::*;
+    use super::{arch, heap_bounds, null_mut, AtomicUsize, GlobalAlloc, Layout, Mutex, Ordering, ALLOCATOR, HEAP_SIZE};
 
     /// Surfaces named at once; one more widens the last entry to cover both (it can only keep more, never less).
     const MAX: usize = 32;

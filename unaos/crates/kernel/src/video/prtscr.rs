@@ -619,7 +619,7 @@ fn finish(verdict: Result<Shot, Refusal>) {
             why.report();
             #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
             if let Refusal::NotYours(w) = &why {
-                let _ = crate::video::postbox::post_full(b"system", pathauth_core::SHOT_NOT_SAVED.as_bytes(), alloc::format!("{}.", w).as_bytes(), b"", crate::video::postbox::ACT_NONE, &[]);
+                let _ = crate::video::notify::post_full(b"system", pathauth_core::SHOT_NOT_SAVED.as_bytes(), alloc::format!("{}.", w).as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
             }
         }
     }
@@ -686,7 +686,7 @@ fn end_for_logout(login: u32, dl: u64) -> Option<Ended> {
 
 /// A capture that landed: what was written, where, and how big.
 pub struct Shot {
-    /// Who asked for it (`postbox::person` at the press), for [`announce`].
+    /// Who asked for it (`notify::person` at the press), for [`announce`].
     pub who: u32,
     pub name: String,
     pub width: u32,
@@ -1178,7 +1178,7 @@ struct Job {
     /// Whose capture this is (QUARRYPRINCIPAL C6, SR10298): every byte of a routed capture is written, and an unfinished
     /// file unlinked, as this principal. Moved with the job between passes, never shared.
     who: Actor,
-    /// Whose press it was (`postbox::person` then): its post is theirs alone.
+    /// Whose press it was (`notify::person` then): its post is theirs alone.
     asked: u32,
     fs: Option<FatFs>, vol: VolId, owner: Option<String>, // SCREENSHOTFAT (B556): `fs` is `None` when the capture writes the native home (rung 0, no FAT mounted); `vol` is the target's identity either way; `owner` the HOMEPRIV row stamped on the file
     panel: FrameBuffer,
@@ -2634,10 +2634,10 @@ fn native_readback(shot: &Shot) -> bool {
 pub fn announce(shot: &Shot) {
     #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
     let to = {
-        // A toast is ONE line under a 24-char title (`postbox::TL`/`LL`; `Screenshot saved to Desktop` is 27), so the title
+        // A toast is ONE line under a 24-char title (`notify::TL`/`LL`; `Screenshot saved to Desktop` is 27), so the title
         // says what and the line says WHERE — the file home-relative (`~/Desktop/Screenshot 2026-10-06 at 14.57.18.png`,
         // 46 of 52); the wire keeps the whole path.
-        if crate::video::postbox::post_for(shot.who, b"system", b"Screenshot saved", home_rel(&shot.path).as_bytes(), b"Open", crate::video::postbox::ACT_OPEN_FILE, shot.path.as_bytes()) { "toast" } else { "toast-dropped" } /* NOTIFYCENTER (B622): the post carries an open-file action */ // DIALOG2 (B404): THE router — information -> toast
+        if crate::video::notify::post_for(shot.who, b"system", b"Screenshot saved", home_rel(&shot.path).as_bytes(), b"Open", crate::video::notify::ACT_OPEN_FILE, shot.path.as_bytes()) { "toast" } else { "toast-dropped" } /* NOTIFYCENTER (B622): the post carries an open-file action */ // DIALOG2 (B404): THE router — information -> toast
     };
     #[cfg(not(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))))]
     let to = "no-glass";
@@ -2648,7 +2648,7 @@ pub fn announce(shot: &Shot) {
 static ASKED_BY: AtomicU32 = AtomicU32::new(0);
 fn person() -> u32 {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-    return crate::video::postbox::person();
+    return crate::video::notify::person();
     #[allow(unreachable_code)]
     0
 }

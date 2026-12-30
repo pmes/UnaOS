@@ -778,7 +778,7 @@ pub fn reopen_after_logout() {
         return;
     }
     drop_submit();
-    #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::video::desktopbuild::logout_census(); crate::video::wmcap::end("logout") /* ELESSAR (SR10297): the desktop program ends before the session's sweep */; users::logout(); crate::video::postbox::session_closed(); // MEMLINE-LOGOUT (B1032): the census's BEFORE at the Log Out's first line (the session as held). LINE-NEUTRAL append, code first
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::video::desktopbuild::logout_census(); crate::video::deskprog::end("logout") /* ELESSAR (SR10297): the desktop program ends before the session's sweep */; users::logout(); crate::video::notify::session_closed(); // MEMLINE-LOGOUT (B1032): the census's BEFORE at the Log Out's first line (the session as held). LINE-NEUTRAL append, code first
     take_down(); // LOGOUTUI: an alert left up by an earlier refusal goes with the session (no-op with no window)
     let (closed, kernel) = wm::close_all_furniture(); // LOGOUTDESK (R69): the desktop closes down COMPLETELY — every row, kernel furniture included
     crate::video::desktopbuild::teardown("logout"); // DESKTOPBUILT (R93): the desktop object goes with the session; the next login builds it fresh
@@ -2057,19 +2057,19 @@ pub fn refused_alert(reason: &'static str) {
 #[cfg(feature = "loginst")]
 fn notice_fixture() {
     let dwas = crate::video::dialog::headless(true);
-    let held = crate::video::postbox::fixture_hold();
+    let held = crate::video::notify::fixture_hold();
     FORM.lock().state = State::Closed;
-    let t0 = crate::video::postbox::queued();
+    let t0 = crate::video::notify::queued();
     let _ = crate::video::dialog::notice(b"Fixture-A", b"first line\nsecond line");
-    let to_toast = crate::video::postbox::queued() == t0 + 1 && !crate::video::dialog::is_up();
+    let to_toast = crate::video::notify::queued() == t0 + 1 && !crate::video::dialog::is_up();
     let _ = crate::video::dialog::notice(b"Storage read-only", b"changes were not saved");
     crate::video::dialog::open_now();
     let to_dialog = crate::video::dialog::is_up();
     crate::video::dialog::answer(crate::video::dialog::Answer::Default);
     let dismissed = !crate::video::dialog::is_up();
     let screen = is_open();
-    crate::video::postbox::fixture_drain();
-    crate::video::postbox::fixture_hold_restore(held);
+    crate::video::notify::fixture_drain();
+    crate::video::notify::fixture_hold_restore(held);
     crate::video::dialog::headless(dwas);
     let ok = to_toast && to_dialog && dismissed && !screen;
     serial_println!(
@@ -2190,7 +2190,7 @@ pub fn post_keyring_words() {
     } else {
         (b"Your keyring did not open", crate::usermem::fill(&mut l, format_args!("It needs {} MB in one piece and this computer could not set that aside. You are signed in; your keyring stays locked.", m.div_ceil(1024))))
     };
-    let posted = crate::video::notify(b"system", title, &l[..n], b"", 0, b"");
+    let posted = crate::callout::post(b"system", title, &l[..n], b"", 0, b"");
     serial_println!("[login] keyring words posted={} m_kib={} busy={}", posted, m, busy);
 }
 
@@ -2393,14 +2393,14 @@ pub fn field_rect_panel() -> Option<(usize, usize, usize, usize)> {
 //
 // Flight 22: every notice was the login screen's `State::Alert`; CONSOLEFIX made the session notice non-modal.
 // DIALOG2 deleted that window kind: an error is the alert widget (`video/dialog.rs`, app-modal to its owner,
-// focus taken only by the person's own act) and information a post (`video/postbox.rs`; the desktop program shows it, never focused). The
+// focus taken only by the person's own act) and information a post (`video/notify.rs`; the desktop program shows it, never focused). The
 // service below is theirs; the login screen is only the screen.
 
 /// The notice service (the storage passes, beside `users::service`): the dialog's open/slide/countdown and the
 /// posts, on the same window-safe pass.
 pub fn notice_service() {
     #[cfg(feature = "lumen")] crate::keyring::holocron_backstop(); // MEMROOM (SBRKCEIL R8, 2): Holocron closed by memory is started again here
-    #[cfg(target_arch = "x86_64")] { crate::video::panicscreen::register(); crate::video::panicscreen::next_boot_service(); } crate::video::dialog::service(); crate::video::wmcap::service(); crate::video::notifypane::service(); /* ELESSAR (SR10297) */ // PANICSCREEN (B406): `tests panicscreen` and the previous boot's panic line + dialog, once. DIALOG (B395): the alert's open/slide/countdown and the toast's show/expire, on the same window-safe pass
+    #[cfg(target_arch = "x86_64")] { crate::video::panicscreen::register(); crate::video::panicscreen::next_boot_service(); } crate::video::dialog::service(); crate::video::deskprog::service(); crate::video::notifypane::service(); /* ELESSAR (SR10297) */ // PANICSCREEN (B406): `tests panicscreen` and the previous boot's panic line + dialog, once. DIALOG (B395): the alert's open/slide/countdown and the toast's show/expire, on the same window-safe pass
 }
 
 /// `tests notice` (CONSOLEFIX M2, on DIALOG2's surfaces): an ERROR alert (owned by nobody the console is) and an
@@ -2411,12 +2411,12 @@ pub fn notice_typing_fixture() {
     let was = HEADLESS.swap(true, Ordering::Relaxed);
     let prev_state = FORM.lock().state;
     let dwas = crate::video::dialog::headless(true);
-    let held = crate::video::postbox::fixture_hold();
+    let held = crate::video::notify::fixture_hold();
     FORM.lock().state = State::Session;
     let _ = crate::video::dialog::notice(b"Storage read-only", b"fixture.elf");
     crate::video::dialog::open_now();
     let _ = crate::video::dialog::notice(b"Fixture notice", b"fixture.elf");
-    let up = crate::video::dialog::is_up() && crate::video::postbox::queued() == 1;
+    let up = crate::video::dialog::is_up() && crate::video::notify::queued() == 1;
     let modal = users::screen_up() || users::secret_input();
     const LINE: &[u8] = b"echo typed-through-notice\r\x1b";
     let mut got = [0u8; 32];
@@ -2431,7 +2431,7 @@ pub fn notice_typing_fixture() {
     let flash = !crate::video::dialog::is_up();
     crate::video::dialog::answer(crate::video::dialog::Answer::Default);
     let closed = !crate::video::dialog::is_up();
-    crate::video::postbox::fixture_hold_restore(held);
+    crate::video::notify::fixture_hold_restore(held);
     crate::video::dialog::headless(dwas);
     FORM.lock().state = prev_state;
     HEADLESS.store(was, Ordering::Relaxed);
@@ -2450,10 +2450,10 @@ pub fn notice_typing_fixture() {
 /// notice that is queued with its first line.
 fn dialog_fixture() {
     let (anatomy, right, esc, modal, theft, confirm) = crate::video::dialog::fixture();
-    let held = crate::video::postbox::fixture_hold();
-    let toast = crate::video::postbox::post(b"holocron", b"holocron start: ok\nsecond line dropped")
-        && matches!(&crate::video::postbox::fixture_take()[..], [n] if n.line() == b"holocron start: ok");
-    crate::video::postbox::fixture_hold_restore(held);
+    let held = crate::video::notify::fixture_hold();
+    let toast = crate::video::notify::post(b"holocron", b"holocron start: ok\nsecond line dropped")
+        && matches!(&crate::video::notify::fixture_take()[..], [n] if n.line() == b"holocron start: ok");
+    crate::video::notify::fixture_hold_restore(held);
     let ok = anatomy && right && esc && modal && theft == 0 && confirm && toast;
     serial_println!(
         ":: DIALOG: anatomy={} default={} esc={} modal={} focus_theft={} confirm={} toast={} -> {} ::",

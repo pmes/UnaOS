@@ -142,7 +142,7 @@ video/quarry/ops.rs|remtrash_legs|table|1|a fixture: its own files, or volume na
 video/quarry/ops.rs|restore_refused_now|unafs|1|is the volume read-only: a flag, no path
 video/quarry/ops.rs|selftest|Actor::kernel|1|a fixture: its own files, or volume names; no person's file is shown
 video/quarry/ops.rs|selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
-video/quarry/poster.rs|load|Actor::kernel|1|the media program's own image under `/apps`, the system tree; the person's file is read by the program, as the person
+video/quarry/live/poster.rs|load|Actor::kernel|1|the media program's own image under `/apps`, the system tree; the person's file is read by the program, as the person
 video/quarry/quicklook.rs|preview_set|type-of|2|a fixture: its own files, or volume names; no person's file is shown
 video/renderwedge.rs|run_bounded|fixture-mark|1|asks whether the fixture that called it is marked
 video/renderwedge.rs|tramp|fixture-mark|1|a marked fixture's bounded leg keeps the mark; an image without `witness` never marks
@@ -167,5 +167,5 @@ video/textedit.rs|selftest|principal|1|a fixture: its own files, or volume names
 video/textedit.rs|selftest|table|4|a fixture: its own files, or volume names; no person's file is shown
 video/wallpaper.rs|load_default|Actor::kernel|1|K9: the machine's own /WALL.PNG
 video/wallpaper.rs|probe|table|1|K9: is any volume mounted yet
-video/wmcap.rs|apps_bound|table|1|is `/apps` there yet; no file is read
-video/wmcap.rs|image|table|1|the desktop program's own image, which is started only when its digest is the one this kernel was built with
+video/deskprog.rs|apps_bound|table|1|is `/apps` there yet; no file is read
+video/deskprog.rs|image|table|1|the desktop program's own image, which is started only when its digest is the one this kernel was built with

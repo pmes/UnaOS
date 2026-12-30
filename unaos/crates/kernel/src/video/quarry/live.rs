@@ -4590,7 +4590,6 @@ pub mod iconview;
 pub mod quicklook;
 /// STRIACUT (SR10301): a film's first picture and facts, made by the media program.
 #[cfg(all(feature = "stria", any(target_arch = "x86_64", all(target_arch = "aarch64", any(feature = "baremetal", feature = "tegra_el0", feature = "virt_el0")))))]
-#[path = "poster.rs"]
 pub mod poster;
 /// A build that carries no media program, or no ring 3: the card shows what the volume's attributes say.
 #[cfg(not(all(feature = "stria", any(target_arch = "x86_64", all(target_arch = "aarch64", any(feature = "baremetal", feature = "tegra_el0", feature = "virt_el0"))))))]
@@ -4609,7 +4608,6 @@ pub mod poster {
     #[allow(dead_code)] // the shape of poster.rs's
     pub enum Facts { Wait, Made(Vec<String>), No(&'static str), NoProgram(&'static str) }
     pub fn facts(_: &(&str, u64, i64)) -> Facts { Facts::NoProgram("no-media-program-in-this-build") }
-    pub fn forget() {}
     pub fn service() {}
 }
 

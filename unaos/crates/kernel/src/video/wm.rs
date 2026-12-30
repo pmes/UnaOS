@@ -34445,7 +34445,10 @@ pub(super) fn composite_owed() {
 // LOCK ORDER: WINDOWS > TABLE; `RUNS` is a leaf, taken IRQ-masked and never with TABLE held.
 // =================================================================================================
 pub mod surface {
-    use super::*;
+    use super::{
+        box_changed, create_inner, frame_set, on_panel, outer_box, pace_copies_stale, pace_prime, pace_reap, pace_row_swapped, row, row_mut, table, work_h, work_top,
+        BlitGuard, WinId, Window, BLIT_ACTIVE, BORDER, DRAG_WIN, RS_G, RS_ZONE, TITLE_H, WIN_NONE,
+    };
     use crate::arch::memory as va;
     use crate::frames;
     use crate::usermem::{self as um, Ask, Grant, Pool, What, Why};
@@ -34557,7 +34560,7 @@ pub mod surface {
         }
         #[cfg(target_arch = "x86_64")]
         if pub_seq != FORGIVE_SEQ.load(Ordering::Acquire)
-            && (BLIT_DEBT_TAINT.load(Ordering::Acquire) || BLIT_FORGIVEN_CORE.iter().any(|c| c.load(Ordering::Acquire) != 0))
+            && (super::BLIT_DEBT_TAINT.load(Ordering::Acquire) || super::BLIT_FORGIVEN_CORE.iter().any(|c| c.load(Ordering::Acquire) != 0))
         {
             return false;
         }
@@ -35688,4 +35691,14 @@ pub fn caption_reads(id: WinId, text: &[u8]) -> bool {
         let w = r.bar_words(&mut b);
         n > 0 && w.len() == n + 3 + text.len() && w[..n] == r.title[..n] && w.ends_with(text)
     })
+}
+
+#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+/// What a translucent layer pixel lies over: the desktop's own picture, or its plain colour.
+fn layer_back() -> impl Fn(&mut [u32], usize, usize) {
+    let back = desktop::live_back();
+    move |run, x, y| match back.as_ref() {
+        Some(b) => b.soft(run, x, y),
+        None => run.fill(crate::video::theme::DESKTOP_BG),
+    }
 }

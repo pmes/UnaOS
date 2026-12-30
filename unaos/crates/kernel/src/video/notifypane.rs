@@ -104,7 +104,7 @@ pub fn stored_sound() -> bool {
             r.choose(key, v);
         }
     }
-    !r.quiet(super::postbox::local_min()) && r.of(b"system").sound
+    !r.quiet(super::notify::local_min()) && r.of(b"system").sound
 }
 
 /// Failed store writes said so far (a fixture).
@@ -119,7 +119,7 @@ pub fn service() {
         _ => return,
     };
     for (key, v) in owed {
-        let taken = super::wmcap::event(notice_core::wire::EV_CHOICE, &rules::choice(&key, &v));
+        let taken = super::deskprog::event(notice_core::wire::EV_CHOICE, &rules::choice(&key, &v));
         #[cfg(feature = "witness")]
         let skip = FAIL_NEXT.swap(false, Ordering::AcqRel);
         #[cfg(not(feature = "witness"))]
@@ -129,7 +129,7 @@ pub fn service() {
         serial_println!("[notifypane] set {}={} taken={} saved={}", key, word, taken as u8, saved as u8);
         if !saved && !FAILING.swap(true, Ordering::AcqRel) {
             SAID.fetch_add(1, Ordering::Relaxed);
-            super::wmcap::alert(
+            super::deskprog::alert(
                 "Choice not saved",
                 if taken { "It is in use now, but it could not be written to the disk and will be gone after you log out." } else { "It could not be written to the disk and is not in use." },
             );

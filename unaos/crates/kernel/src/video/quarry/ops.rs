@@ -1302,7 +1302,7 @@ pub fn restore_refused_now(path: &str) -> Option<&'static str> {
 /// QVBAR: a greyed Restore's toast (TOASTCAP's card, BP-video-17 — never a second dialog) and its status line.
 fn refused_toast(path: &str, seq: u64, why: &str) {
     serial_println!("[quarry] version refused path={} seq={} greyed=1 reason={}", path, seq, why);
-    let _ = crate::video::postbox::post_full(b"Quarry", pathauth_core::VERSION_KEPT.as_bytes(), alloc::format!("{}.", why).as_bytes(), b"", crate::video::postbox::ACT_NONE, &[]);
+    let _ = crate::video::notify::post_full(b"Quarry", pathauth_core::VERSION_KEPT.as_bytes(), alloc::format!("{}.", why).as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
     say(alloc::format!("{}: {}.", pathauth_core::VERSION_NOT_RESTORED, why));
 }
 
@@ -1403,7 +1403,7 @@ pub fn version_press(path: &str, seq: u64, restore: bool) {
                 let date = version_date(when);
                 let title = alloc::format!("Restored the version from {}", date);
                 serial_println!("[quarry] version restored path={} seq={} from={}", path, seq, date);
-                let _ = crate::video::postbox::post_full(b"Quarry", title.as_bytes(), leaf(path).as_bytes(), b"", crate::video::postbox::ACT_NONE, &[]);
+                let _ = crate::video::notify::post_full(b"Quarry", title.as_bytes(), leaf(path).as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
                 refresh(Some(&leaf(path)));
                 say(title);
                 super::getinfo::open_versions(path);
@@ -2218,7 +2218,7 @@ fn do_delete_card(paths: Vec<String>) {
         }
         CardPress::Deleted { ok, n, partial, first_err } => {
             let (title, line, status) = deleted_lines(&paths, ok, n, &partial, &first_err);
-            let _ = crate::video::postbox::post_full(b"Quarry", title.as_bytes(), line.as_bytes(), b"", crate::video::postbox::ACT_NONE, &[]); // no Undo: nothing on a card can be restored
+            let _ = crate::video::notify::post_full(b"Quarry", title.as_bytes(), line.as_bytes(), b"", crate::video::notify::ACT_NONE, &[]); // no Undo: nothing on a card can be restored
             super::dragdrop::marks_clear();
             say(status);
             refresh(None);

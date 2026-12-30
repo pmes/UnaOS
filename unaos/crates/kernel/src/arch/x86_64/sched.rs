@@ -3714,7 +3714,7 @@ pub fn exit() -> ! {
     x86_64::instructions::interrupts::disable();
     let cpu = percpu::this_cpu().cpu_index as usize;
     let raw = SCHED[cpu].current.load(Ordering::Acquire) as *mut Task;
-    assert!(!raw.is_null(), "exit: no current task"); #[cfg(feature = "lumen")] crate::keyring::kdf_task_gone(unsafe { (*raw).id } as u64); // MEMROOM: a task that ends while it is the SYS_KDF waiter leaves the waiter word (condition 2). SAME-LINE fold
+    assert!(!raw.is_null(), "exit: no current task"); crate::callout::task_gone(unsafe { (*raw).id } as u64); // MEMROOM: a task that ends while it is the SYS_KDF waiter leaves the waiter word (condition 2). SAME-LINE fold
     unsafe {
         // WINX-7: signal completion to any joiner FIRST — before the address space is torn down and
         // before the state flip. This is the single terminus every task reaches (a kernel thread via
@@ -6603,7 +6603,7 @@ fn run() -> ! {
 /// Teardown MIRRORS `exit`: restore the kernel CR3 first (this task ran under its own CR3, which is
 /// still live on this core; that `mov cr3` full-flush retires the slot's user TLB entries) BEFORE the
 /// slot is freed, so no core is left standing on a dead or reused root.
-fn reap_killed(task: Box<Task>) { let tid = task.id; #[cfg(feature = "lumen")] crate::keyring::kdf_task_gone(tid as u64); // APSTACK (SR10238): `tid` is named on the `[stack] ap-room` line at the tail. MEMROOM: a killed SYS_KDF waiter leaves the one waiter word (condition 2). LINE-NEUTRAL fold, code first
+fn reap_killed(task: Box<Task>) { let tid = task.id; crate::callout::task_gone(tid as u64); // APSTACK (SR10238): `tid` is named on the `[stack] ap-room` line at the tail. MEMROOM: a killed SYS_KDF waiter leaves the one waiter word (condition 2). LINE-NEUTRAL fold, code first
     // WINX-7: post the completion here too. A REAPED task never runs `exit()` — the scheduler drops
     // it where it stands — so without this a joiner parked on a killed thread would wait forever,
     // which is the one way a `kill` could leave a process MORE stuck than before it was killed.
@@ -8952,7 +8952,7 @@ fn term_release_edge(s: usize, cr3: u64, id: u64) {
         let mut t = TermBuf { b: &mut b, n: 0 };
         let _ = core::fmt::Write::write_fmt(&mut t, format_args!("{} stopped: {}", name, CauseFmt(w)));
         let len = t.n;
-        let _ = crate::video::notify(b"", &b[..len], b"", b"", 0, b""); // M3: the one toast (queue only)
+        let _ = crate::callout::post(b"", &b[..len], b"", b"", 0, b""); // M3: the one toast (queue only)
     }
 }
 

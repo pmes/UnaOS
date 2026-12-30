@@ -4525,7 +4525,7 @@ fn empty_trash_service() {
 
 /// READSIDE10 (SR10256): a refused Empty, said on a card.
 fn trash_notice(line: &str) {
-    let _ = crate::video::postbox::post_full(b"Trash", b"Trash not emptied", line.as_bytes(), b"", crate::video::postbox::ACT_NONE, &[]);
+    let _ = crate::video::notify::post_full(b"Trash", b"Trash not emptied", line.as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
 }
 
 /// Toasts `Trash emptied` posted this boot — `tests trashtoast`'s `empty=` leg.
@@ -4536,7 +4536,7 @@ static EMPTIED_TOASTS: AtomicU64 = AtomicU64::new(0);
 /// entries that reach into the Trash (nothing there can be undone), zero the tile's state, and post ONE toast
 /// `Trash emptied` with no action. Returns `(items, bytes, ms, journal entries dropped)`.
 pub(crate) fn empty_trash_now() -> Result<(usize, u64, u64, usize), alloc::string::String> {
-    let who = crate::video::postbox::person(); // whose toast it is: the delete may outlast their session
+    let who = crate::video::notify::person(); // whose toast it is: the delete may outlast their session
     empty_trash_finish(who, crate::fs::trash::empty_counted())
 }
 
@@ -4555,7 +4555,7 @@ pub(crate) fn empty_trash_finish(who: u32, r: Result<(usize, u64, u64), alloc::s
     PASS_OWED.store(true, Ordering::Release);
     let line = alloc::format!("{} {}, {} erased", n, if n == 1 { "item" } else { "items" }, size_words(bytes));
     EMPTIED_TOASTS.fetch_add(1, Ordering::Relaxed);
-    let _ = crate::video::postbox::post_for(who, b"Trash", b"Trash emptied", line.as_bytes(), b"", crate::video::postbox::ACT_NONE, &[]);
+    let _ = crate::video::notify::post_for(who, b"Trash", b"Trash emptied", line.as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
     Ok((n, bytes, ms, dropped))
 }
 
@@ -5504,6 +5504,6 @@ pub fn menu_key(ev: crate::pal::Event) -> bool {
 pub(crate) fn card_no_trash(path: &str, toast: bool) {
     serial_println!("[dock] drop path={} -> refused card-no-trash", path);
     if toast {
-        let _ = crate::video::notify(b"dock", b"The card has no Trash", crate::fs::trash::card_refusal_line(path).as_bytes(), b"", 0, b""); // REMFAT C3: the line true for this card (read-only, its root, or writable)
+        let _ = crate::callout::post(b"dock", b"The card has no Trash", crate::fs::trash::card_refusal_line(path).as_bytes(), b"", 0, b""); // REMFAT C3: the line true for this card (read-only, its root, or writable)
     }
 }

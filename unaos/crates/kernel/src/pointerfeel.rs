@@ -276,7 +276,7 @@ fn run() {
     GAP_MAX_STEP.store(0, Relaxed); reset_class(); reset_xfer(); reset_tap(); // F39HIDPLACE (B1103): the tap reading starts clear. PUMPHOLE (B541). TPSTREAM (B624): the window's transfer census starts at zero
     ARMED.store(true, core::sync::atomic::Ordering::Release);
     serial_println!("[ptrfeel] move one finger on the trackpad for {} s (waiting up to {} s for the first touch)", WINDOW_MS / 1000, TOUCH_WAIT_MS / 1000);
-    let _ = crate::video::notify(b"pointerfeel", b"Trackpad test", b"Move one finger on the trackpad for 5 seconds", b"", 0, b"");
+    let _ = crate::callout::post(b"pointerfeel", b"Trackpad test", b"Move one finger on the trackpad for 5 seconds", b"", 0, b"");
     let t0 = crate::arch::ms();
     loop {
         let s = START_MS.load(Relaxed);

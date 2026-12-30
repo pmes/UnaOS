@@ -993,7 +993,7 @@ impl Model {
             }
             None => h = strip::fnv1a(h, 0),
         }
-        h = strip::fnv1a_u64(h, super::postbox::bar_sig()); // NOTIFY (B418): the bell's badge and lit state are drawn, so they are in the test
+        h = strip::fnv1a_u64(h, super::notify::bar_sig()); // NOTIFY (B418): the bell's badge and lit state are drawn, so they are in the test
         h = strip::fnv1a_u64(h, tray_sig(&self.tray)); #[cfg(feature = "uvc")] { h = strip::fnv1a_u64(h, camdot::sig()); } #[cfg(feature = "uac")] { h = strip::fnv1a_u64(h, micdot::sig()); } // CAMDOT (B702): the camera dot's drawn state, so it repaints the bar the pass the count moves; LINE-NEUTRAL append, code first. // STATUSTRAY (B426): the tray's DRAWN state
         strip::seal(h)
     }
@@ -3126,7 +3126,7 @@ pub fn volatile_rects(pw: usize, ph: usize) -> (Option<strip::Rect>, Option<stri
 // MENUBARSLOTS (B499): between the battery and the clock, the Mac's control-centre place ([`flow_slot`]; reserved
 // whether or not the board has a battery, as the battery item reserves its own), inside the status area `volatile_rects` already masks. The glyph is ours (a 12-cell bell); the badge is
 // the unread count in accent ink (`9+` past nine). Lit (active ink) while the Center is open or anything is
-// unread. The press cell is [`bell_box_abs`], read by `postbox::bell_press_at` — the first furniture arm.
+// unread. The press cell is [`bell_box_abs`], read by `notify::bell_press_at` — the first furniture arm.
 
 // MENUSCRAFT (B642): the bell is the kit's glyph now ([`status_glyphs_row`]); its cell is one icon hit box, from the
 // status-item table ([`STATUS`]) like every other item's.
@@ -3466,8 +3466,8 @@ fn status_glyphs_row(out: &mut [u32], w: usize, h: usize, j: usize, tray: &Optio
         let o = Ico { bx, by: by - j as i32, g: g as i32 };
         match glyph {
             Glyph::Bell => {
-                let open = super::postbox::center_open();
-                let unread = super::postbox::unread() > 0;
+                let open = super::notify::center_open();
+                let unread = super::notify::unread() > 0;
                 let lit = open || unread;
                 o.bell(out, w, if lit { theme::title_text_active() } else { ink }, open, unread);
             }

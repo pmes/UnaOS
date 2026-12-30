@@ -1049,8 +1049,6 @@ pub fn logout() -> (usize, usize) {
         s.1 = 0;
         s.2 = 0; SESSION_GEN.fetch_add(1, core::sync::atomic::Ordering::AcqRel); // SESSIONGEN (B462): under SESSION_LOCAL
     }
-    #[cfg(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-    crate::video::quarry::live::poster::forget(); // STRIACUT (SR10301): Quick Look's last picture was read with this person's rights
     // SO37 ON THE WIRE. The epoch printed is the one now LIVE, i.e. the one that has just been opened by
     // this logout — so `epoch=N` says "every stamp carrying N-1 or older is refused from here on", and a
     // boot's session boundaries are countable on serial with no fixture armed. This is the ONE string SO37
@@ -2890,7 +2888,7 @@ pub fn screen_notice_from(owner: u64, body: &[u8]) {
     {
         let mut t = [0u8; crate::video::wm::MAX_TITLE];
         let n = crate::video::wm::app_name_of(owner, &mut t);
-        let _ = crate::video::postbox::post_program(owner, if n == 0 { b"Program" } else { &t[..n] }, body, None); // DIALOG M3 (B395): an app's bus notice (the holocron client's start/answer line) is a one-line TOAST, never a dialog
+        let _ = crate::callout::program_post(owner, if n == 0 { b"Program" } else { &t[..n] }, body); // DIALOG M3 (B395): an app's bus notice (the holocron client's start/answer line) is a one-line TOAST, never a dialog
     }
     #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
     let _ = (owner, body);
@@ -4941,8 +4939,7 @@ pub fn stopped_say() {
     }
     for n in mine {
         serial_println!("[users] told uid={} \"{}\" \"{}\"", uid, n.title, n.text);
-        #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-        let _ = crate::video::postbox::post(n.title.as_bytes(), n.text.as_bytes());
+        crate::callout::post(b"system", n.title.as_bytes(), n.text.as_bytes(), b"", 0, b"");
     }
 }
 

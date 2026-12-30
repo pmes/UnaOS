@@ -311,7 +311,7 @@ fn paint_notes(s: &mut Surf, w: usize, pad: usize) -> usize {
     let ui = Face::Ui;
     let ch = ui.cell_h();
     p::text(s, pad, pad, w - 2 * pad, b"Notifications", k::TEXT(), true, ui);
-    let n = crate::video::postbox::unread();
+    let n = crate::video::notify::unread();
     let mut buf = [0u8; 48];
     let line: &[u8] = if crate::video::notifypane::dnd() {
         b"Do not disturb is on"
@@ -740,8 +740,8 @@ pub fn open(kind: u8, by: &str) -> bool {
     KIND.store(kind, Ordering::Release);
     // SOFTY2: `shadow=` is the band's width (0 = no room for the elev.2 shadow); the calendar names notify's unread count.
     if kind == 2 {
-        serial_println!("[softy] {} open by={} win={} {}x{} at={},{} shadow={} notify_unread={}", word(kind), by, id, w, h, x, y, m, crate::video::postbox::unread());
-        crate::video::postbox::request_center(true); // SOFTY3 (B651): the calendar opens the Center beside it (the desktop program's)
+        serial_println!("[softy] {} open by={} win={} {}x{} at={},{} shadow={} notify_unread={}", word(kind), by, id, w, h, x, y, m, crate::video::notify::unread());
+        crate::video::notify::request_center(true); // SOFTY3 (B651): the calendar opens the Center beside it (the desktop program's)
     } else {
         serial_println!("[softy] {} open by={} win={} {}x{} at={},{} shadow={}", word(kind), by, id, w, h, x, y, m);
     }
@@ -761,7 +761,7 @@ pub fn close(by: &str) -> bool {
     *ST.lock() = None; // after the row is gone
     serial_println!("[softy] {} close by={}", word(kind), by);
     if kind == 2 {
-        crate::video::postbox::request_center(false); // SOFTY3 (B651): the calendar's Center closes with it
+        crate::video::notify::request_center(false); // SOFTY3 (B651): the calendar's Center closes with it
     }
     true
 }
@@ -920,7 +920,7 @@ pub fn service() {
         // What the open flyout shows that can move under it: the minute and notify's count (the calendar), the
         // tray's facts (quick settings).
         let sig = match st.kind {
-            2 => minute ^ (crate::video::postbox::unread() as u64) << 40 ^ (crate::video::notifypane::dnd() as u64) << 63,
+            2 => minute ^ (crate::video::notify::unread() as u64) << 40 ^ (crate::video::notifypane::dnd() as u64) << 63,
             3 => {
                 let (n, ip, v, b) = qfacts();
                 let ipw = ip.map(|a| u32::from_be_bytes(a) as u64).unwrap_or(0);

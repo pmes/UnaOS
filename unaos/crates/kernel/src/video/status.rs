@@ -622,7 +622,7 @@ static VOL_MUTED: AtomicU8 = AtomicU8::new(0);
 pub fn bezel_indicator() -> bool {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     {
-        return crate::video::wmcap::level::pending() != crate::video::wmcap::level::K_NONE;
+        return crate::video::bezel::pending() != crate::video::bezel::K_NONE;
     }
     #[allow(unreachable_code)]
     false
@@ -631,7 +631,7 @@ pub fn bezel_indicator() -> bool {
 /// Drop the bezel a fixture's key armed (a test's key must not flash on the glass).
 pub fn bezel_disarm() {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-    crate::video::wmcap::level::arm(crate::video::wmcap::level::K_NONE);
+    crate::video::bezel::arm(crate::video::bezel::K_NONE);
 }
 
 /// `(level, muted)`.
@@ -668,7 +668,7 @@ pub fn volkey_usage(usage: u8) -> Option<(u8, bool)> {
     #[cfg(not(all(target_arch = "x86_64", feature = "hda")))]
     let written = false;
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-    crate::video::wmcap::level::arm_volume(muted); // BEZEL (B405): the next desktop pass shows the amp's level
+    crate::video::bezel::arm_volume(muted); // BEZEL (B405): the next desktop pass shows the amp's level
     Some((key, written))
 }
 

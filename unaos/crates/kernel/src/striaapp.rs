@@ -64,12 +64,10 @@ pub fn selftest() {
     }
     let mt = crate::shell::vfs_mount_table();
     let Some(clip) = crate::fs::volumes::testf_find(&mt, CLIP) else {
-        why("no-clip (system/test-f/TEST.WEBM is not staged: builder/testf.list's row, or the arm card's copy)");
+        why("no-clip");
         return verdict(window, 0, "none", 0, "SKIP");
     };
-    let t_sight = crate::arch::ms();
     crate::fs::appres::sight(IMAGE);
-    let sight_ms = crate::arch::ms().saturating_sub(t_sight);
     crate::serial_line::line_watch_arm(REPORT);
     crate::serial_line::tail_arm();
     let t_spawn = crate::arch::ms();
@@ -105,8 +103,8 @@ pub fn selftest() {
     let tail = crate::serial_line::tail_take();
     let killed = sc::bg_kill(pid, slot);
     serial_println!(
-        "[striaapp] pid={} slot={} entry={:#x} clip={} sight_ms={} spawn_ms={} report_ms={} wait_ms={} kill={} tail={:?}",
-        pid, slot, entry, clip, sight_ms, spawn_ms, took, WAIT_MS, killed, tail.as_deref()
+        "[striaapp] pid={} slot={} entry={:#x} clip={} spawn_ms={} report_ms={} wait_ms={} kill={} tail={:?}",
+        pid, slot, entry, clip, spawn_ms, took, WAIT_MS, killed, tail.as_deref()
     );
     if !hit {
         why("no-end-line");

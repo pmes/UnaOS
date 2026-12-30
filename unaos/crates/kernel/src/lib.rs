@@ -351,3 +351,5 @@ pub mod hw;
 pub mod frames; // BIGWIN F1: the physical-frames allocator (granule bitmaps, split-granule page maps), both arches. Tail statement, so no existing line moves.
 // MEMROOM (SR10268, BP-ring3-20): the budget every ring-3-sized kernel allocation asks first (window, test cap, global term per pool). Tail statement, so no existing line moves.
 pub mod usermem;
+// CALLOUT (SR10671): the kernel's calls out to desktop code, by registered function. Tail statement, so no existing line moves.
+pub mod callout;

@@ -9722,3 +9722,28 @@ fn play_plain(console: &mut Console, args: &[&str], path: &str) {
 fn play_plain(console: &mut Console, _: &[&str], _: &str) {
     console.println("play: this build has no media program");
 }
+
+/// CALLOUT (SR10671): what the kernel calls out to, registered once at boot after the frames are up and before the first
+/// ring-3 spawn; then the ring KDF's memory is taken.
+pub fn callouts() {
+    use crate::callout as c;
+    #[cfg(feature = "lumen")]
+    {
+        c::on_task_gone(crate::keyring::kdf_task_gone);
+        c::on_oom_end(crate::keyring::note_oom_end);
+        crate::keyring::kdf_arm();
+    }
+    c::on_pass(crate::prefs::tick);
+    c::on_spawn(crate::prefs::tick_spawn);
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    {
+        c::on_posts(crate::video::deskprog::pass);
+        c::on_desk_work(crate::video::deskprog::work);
+        c::on_desk_op(crate::video::deskprog::op_for_holder);
+        c::on_post(crate::video::notify::post_full);
+        c::on_program_post(|owner, name, text| crate::video::notify::post_program(owner, name, text, None));
+        c::on_bar_spot(crate::video::notify::bar_spot);
+    }
+    #[cfg(all(feature = "quarry", feature = "stria", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    c::on_path(crate::video::quarry::live::poster::take_write);
+}

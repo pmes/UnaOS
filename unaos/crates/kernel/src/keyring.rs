@@ -453,7 +453,7 @@ pub fn holocron_backstop() {
     if n >= HOLO_RESTART_MAX {
         if !HOLO_STOPPED_SAID.swap(true, AcqRel) {
             serial_println!("[holocron] restart after oom -> refused restarts={} max={} (stays stopped until the next login)", n, HOLO_RESTART_MAX);
-            let _ = crate::video::notify(b"system", b"Keyring stopped", b"Your keyring stopped: there is not enough memory to run it. Quit some apps, then log out and log in again.", b"", 0, b"");
+            let _ = crate::callout::post(b"system", b"Keyring stopped", b"Your keyring stopped: there is not enough memory to run it. Quit some apps, then log out and log in again.", b"", 0, b"");
         }
         return;
     }
@@ -463,7 +463,7 @@ pub fn holocron_backstop() {
     let started = HOLO_SLOT.load(Acquire) != 0;
     serial_println!("[holocron] restart after oom -> {} restarts={} max={}", if started { "started (ring locked)" } else { "not started" }, n + 1, HOLO_RESTART_MAX);
     if started {
-        let _ = crate::video::notify(b"system", b"Keyring restarted", b"It ran out of memory. Unlock it again to use your passwords.", b"", 0, b"");
+        let _ = crate::callout::post(b"system", b"Keyring restarted", b"It ran out of memory. Unlock it again to use your passwords.", b"", 0, b"");
     }
 }
 

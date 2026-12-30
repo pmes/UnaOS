@@ -127,7 +127,7 @@ pub fn service() {
     };
     let delivered = push(owner, una_abi::input_ev_pack(una_abi::INPUT_EV_MENU_PICK, id as u64));
     if delivered {
-        super::wmcap::level::arm_transport(on != (k == 2)); // what the press lands on; F7 and F9 show the state they leave
+        super::bezel::arm_transport(on != (k == 2)); // what the press lands on; F7 and F9 show the state they leave
     }
     serial_println!("[media] key={} owner={} delivered={}", name, owner, delivered);
 }

@@ -86,7 +86,7 @@ pub fn wmcap_selftest() {
 
 #[cfg(feature = "witness")]
 pub fn postbox_selftest() {
-    use crate::video::postbox as pb;
+    use crate::video::notify as pb;
     let (inq, live) = (pb::fixture_hold(), pb::journal_hold(64));
     let mut posted = pb::post_full(b"pbquiet", b"Quiet", b"one", b"", pb::ACT_NONE, b"") & pb::post_full(b"pbquiet", b"Quiet", b"two", b"", pb::ACT_NONE, b"");
     let file = |read_at: Option<usize>| {
@@ -151,7 +151,7 @@ pub fn postbox_selftest() {
 
 #[cfg(all(feature = "witness", feature = "login"))]
 pub fn elessar_selftest() {
-    use crate::video::{postbox as pb, wm::layers, wmcap};
+    use crate::video::{notify as pb, wm::layers, deskprog, bezel, wmcap};
     use notice_core::lay;
     let ms = crate::arch::ms;
     // The program's own service runs here too: on a boot lane this may be the very pass that drives it.
@@ -161,7 +161,7 @@ pub fn elessar_selftest() {
             if ms().saturating_sub(t0) > bound {
                 return false;
             }
-            wmcap::service();
+            deskprog::service();
             #[cfg(target_arch = "x86_64")]
             crate::arch::sched::sleep_ms(5);
             #[cfg(target_arch = "aarch64")]
@@ -177,25 +177,25 @@ pub fn elessar_selftest() {
     // Held before the program starts: it shows what the boot has posted so far, and the legs count cards.
     pb::strays(true);
     let live = pb::journal_hold(64);
-    let mine = !wmcap::session_open();
+    let mine = !deskprog::session_open();
     if mine {
-        wmcap::begin();
+        deskprog::begin();
     }
-    let holder = until(60_000, &mut || wmcap::ready() && wmcap::life().0);
+    let holder = until(60_000, &mut || wmcap::ready() && deskprog::life().0);
     say("holder", holder);
     // What the program may not do now: read marks, a post's action and input rects while the glass is locked, and an action
     // nobody pressed for.
     let asks = [(una_abi::SHELL_OP_LAYER_INPUT, 0), (una_abi::SHELL_OP_POST_READ, notice_core::wire::HOW_CLEAR), (una_abi::SHELL_OP_POST_ACT, 0)];
-    wmcap::TEST_LOCK.store(true, core::sync::atomic::Ordering::Release);
-    let locked = asks.iter().all(|&(op, a)| wmcap::ask(op, 0, a, 0) == una_abi::EACCES);
-    wmcap::TEST_LOCK.store(false, core::sync::atomic::Ordering::Release);
+    deskprog::TEST_LOCK.store(true, core::sync::atomic::Ordering::Release);
+    let locked = asks.iter().all(|&(op, a)| deskprog::ask(op, 0, a, 0) == una_abi::EACCES);
+    deskprog::TEST_LOCK.store(false, core::sync::atomic::Ordering::Release);
     layers::press_forget();
-    let nopress = wmcap::ask(una_abi::SHELL_OP_POST_ACT, 1, 0, 0) == una_abi::EACCES;
+    let nopress = deskprog::ask(una_abi::SHELL_OP_POST_ACT, 1, 0, 0) == una_abi::EACCES;
     say("locked", locked && nopress);
     // Who else may ask (BIG.ELF, x86; on aarch64 bits b20..b22 of the window-verb fixture ask the same), and the pin.
     let (mut pin, mut flip) = ("fail", "minted");
     let (mut others, mut spawn, mut verb) = ("n/a", "n/a", "n/a");
-    if let Ok((_held, mut b)) = wmcap::image() {
+    if let Ok((_held, mut b)) = deskprog::image() {
         pin = wmcap::judge(&b).map_or_else(|e| e.0, |_| "ok");
         let mid = b.len() / 2;
         b[mid] ^= 1;
@@ -214,7 +214,7 @@ pub fn elessar_selftest() {
     say("refusals", asked && pin == "ok" && flip == "refused");
 
     // Four posts: three cards, one waiting; a press on the oldest card's button runs its action and lets the fourth in.
-    let _ = wmcap::event(una_abi::SHELL_EV_RESYNC, &[]);
+    let _ = deskprog::event(una_abi::SHELL_EV_RESYNC, &[]);
     let _ = until(8_000, &mut || pb::unread() == 0 && up() == 0);
     let app = b"elfixture";
     let mark = |n: usize| move |f: fn(&pb::Note) -> bool| pb::journal().v.iter().filter(|p| f(p)).count() == n;
@@ -272,13 +272,13 @@ pub fn elessar_selftest() {
     say("center", opened && closed);
 
     // A program that asks but takes nothing is ended; what was posted meanwhile is listed, never shown as a card.
-    let (_, n0, h0) = wmcap::life();
+    let (_, n0, h0) = deskprog::life();
     let t0 = ms();
-    let _ = wmcap::event(una_abi::SHELL_EV_SESSION, &[0xFF]);
+    let _ = deskprog::event(una_abi::SHELL_EV_SESSION, &[0xFF]);
     let _ = pb::post_full(app, b"Gap", b"posted while it hung", b"", pb::ACT_NONE, b"") && pb::post_full(app, b"Gap", b"and another", b"", pb::ACT_NONE, b"");
-    let ended = until(6_000, &mut || wmcap::life().2 == h0 + 1);
+    let ended = until(6_000, &mut || deskprog::life().2 == h0 + 1);
     let hang_ms = ms().saturating_sub(t0);
-    let again = until(20_000, &mut || wmcap::ready() && wmcap::life() == (true, n0 + 1, h0 + 1));
+    let again = until(20_000, &mut || wmcap::ready() && deskprog::life() == (true, n0 + 1, h0 + 1));
     let hang = ended && again && (2_000..4_000).contains(&hang_ms);
     say("hang", hang);
     let listed = until(3_000, &mut || pb::unread() == 2);
@@ -287,8 +287,8 @@ pub fn elessar_selftest() {
     say("gap", gap);
 
     // One key's level: one bezel, gone after its time. One dialog: one tone asked for.
-    wmcap::level::arm(wmcap::level::K_BRIGHT);
-    wmcap::level::service();
+    bezel::arm(bezel::K_BRIGHT);
+    bezel::service();
     let one = until(2_000, &mut || up() == 1);
     let t0 = ms();
     let bezel = one && until(4_000, &mut || up() == 0) && ms().saturating_sub(t0) >= 1_000;
@@ -302,7 +302,7 @@ pub fn elessar_selftest() {
     let _ = until(2_000, &mut || up() == 0);
     use notice_core::rules::{choice, KEY_DND};
     use prefs_core::PrefValue as V;
-    let set = |k: &str, v: V| wmcap::event(notice_core::wire::EV_CHOICE, &choice(k, &v));
+    let set = |k: &str, v: V| deskprog::event(notice_core::wire::EV_CHOICE, &choice(k, &v));
     let post = |a: &[u8]| pb::post_full(a, b"Rule", b"a rule's post", b"", pb::ACT_NONE, b"");
     let has = |a: &[u8]| pb::journal().v.iter().any(|p| p.app() == a);
     let chosen = set("notify.eloff.allow", V::Bool(false)) & set("notify.elctr.style", V::Str("center".into())) & set("notify.elmute.sound", V::Bool(false));
@@ -347,9 +347,9 @@ pub fn elessar_selftest() {
     pb::journal_restore(live);
     pb::strays(false);
     if mine {
-        wmcap::end("fixture");
+        deskprog::end("fixture");
     } else {
-        let _ = wmcap::event(una_abi::SHELL_EV_RESYNC, &[]);
+        let _ = deskprog::event(una_abi::SHELL_EV_RESYNC, &[]);
     }
     let over = !mine || wmcap::holder().is_none();
     let w = |b: bool| if b { "ok" } else { "fail" };
@@ -371,7 +371,7 @@ pub fn login_selftest() {
 /// `tests elessar-login`: see the head of this file. It leaves the second session open.
 #[cfg(all(feature = "witness", feature = "loginst", feature = "facet", target_arch = "x86_64"))]
 pub fn login_selftest() {
-    use crate::video::{crystal::login, postbox as pb, wm::layers, wmcap};
+    use crate::video::{crystal::login, notify as pb, wm::layers, deskprog, bezel, wmcap};
     use crate::video::{dialog, facet, prtscr};
     // The first session is another person's; the second is the lane's own account's, and stays open.
     const A: (&[u8], &[u8]) = (b"elother", b"elother-pw");
@@ -384,12 +384,12 @@ pub fn login_selftest() {
                 return false;
             }
             crate::video::desktopbuild::service(); // this task may be the one that carries both
-            wmcap::service();
+            deskprog::service();
             crate::arch::sched::sleep_ms(5);
         }
         true
     };
-    let running = || crate::video::desktopbuild::built() && wmcap::session_open() && wmcap::ready() && wmcap::life().0;
+    let running = || crate::video::desktopbuild::built() && deskprog::session_open() && wmcap::ready() && deskprog::life().0;
     let post = |t: &[u8]| pb::post_full(b"ellogin", t, b"the first session's", b"", pb::ACT_NONE, b"");
     let mine = || pb::journal().v.iter().filter(|p| p.app() == b"ellogin").count();
     // A stored "Open" of `path`, run by its own service pass: why the viewer refused it ("" = it opened).
@@ -436,19 +436,19 @@ pub fn login_selftest() {
     prtscr::request();
     let shooting = until(30_000, &mut || prtscr::capturing());
     let late = post(b"Late"); // in the queue as the session closes
-    let (epoch, _) = wmcap::epochs();
+    let (epoch, _) = deskprog::epochs();
     login::reopen_after_logout();
     let (rows, posts, waiting) = (layers::open_rows(), mine(), pb::queued());
     let ended = asked && !dialog::is_up() && !dialog::pending(MACHINE) && dialog::kept() == 2;
     let nobody = crate::fs::pathauth::Actor::person().is_err();
-    let out = rows == 0 && wmcap::holder().is_none() && posts == 0 && waiting == 0 && !wmcap::session_open() && login::is_open();
-    let order = wmcap::epochs().1 == epoch && wmcap::epochs().0 != epoch; // ended while its session was still open
+    let out = rows == 0 && wmcap::holder().is_none() && posts == 0 && waiting == 0 && !deskprog::session_open() && login::is_open();
+    let order = deskprog::epochs().1 == epoch && deskprog::epochs().0 != epoch; // ended while its session was still open
     // The logout ended the capture (QUARRYPRINCIPAL C6): it runs no further, and one that had just finished is the person's who pressed.
     let whose = pb::waiting_for(b"Screenshot saved");
     let shot = shooting && !prtscr::capturing() && whose.is_none_or(|w| w == who) && who != 0;
     pb::fixture_crossed(who, b"ellogin", b"Crossed");
     let second = login::sign_in(B.0, B.1);
-    let again = second && until(90_000, &mut || running()) && wmcap::life().1 == 1;
+    let again = second && until(90_000, &mut || running()) && deskprog::life().1 == 1;
     let machines = until(5_000, &mut || { dialog::service(); dialog::pending(MACHINE) });
     dialog::answer(dialog::Answer::Default);
     dialog::service();

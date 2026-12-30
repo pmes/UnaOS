@@ -68,7 +68,7 @@ impl PropWords {
     const fn empty() -> Self {
         PropWords { words: [0; MAX_WORDS], n: 0, total_len: 0, found: false }
     }
-    fn capture(d: &[u8], off: usize, len: usize) -> Self {
+    fn words_of(d: &[u8], off: usize, len: usize) -> Self {
         let mut p = PropWords { words: [0; MAX_WORDS], n: 0, total_len: len, found: true };
         let mut o = off;
         while p.n < MAX_WORDS && o + 4 <= off + len {
@@ -194,7 +194,7 @@ impl<'a> Fdt<'a> {
         let mut out = PropWords::empty();
         self.for_each_prop(|e| {
             if !out.found && e.path == path && e.name == prop {
-                out = PropWords::capture(self.d, e.val_off, e.val_len);
+                out = PropWords::words_of(self.d, e.val_off, e.val_len);
             }
         });
         out
@@ -647,7 +647,7 @@ pub fn jb1a_dump(dtb_addr: u64, dtb_size: usize, ram_gib_mask: u64) {
                 let interesting = name.windows(4).any(|q| q == b"bpmp")
                     || name.windows(5).any(|q| q == b"shmem");
                 if interesting {
-                    let words = PropWords::capture(blob, e.val_off, e.val_len);
+                    let words = PropWords::words_of(blob, e.val_off, e.val_len);
                     serial_println!(
                         ":: tegra: JB1a — resv {} reg{} ::",
                         core::str::from_utf8(p).unwrap_or("?"),
@@ -691,7 +691,7 @@ pub fn reserved_carveouts(dtb_addr: u64, dtb_size: usize, out: &mut [(u64, u64)]
         if !(p.len() > 16 && &p[..16] == b"/reserved-memory") {
             return;
         }
-        let words = PropWords::capture(blob, e.val_off, e.val_len);
+        let words = PropWords::words_of(blob, e.val_off, e.val_len);
         // Each reg entry is [base_hi, base_lo, size_hi, size_lo]; a node may carry several. Skip
         // zero-size entries.
         let mut i = 0usize;
@@ -1432,7 +1432,7 @@ pub fn jd1_dump(dtb_addr: u64, dtb_size: usize, ram_gib_mask: u64) {
                     || name.windows(7).any(|q| q == b"display")
                     || name.windows(11).any(|q| q == b"framebuffer");
                 if interesting {
-                    let words = PropWords::capture(blob, e.val_off, e.val_len);
+                    let words = PropWords::words_of(blob, e.val_off, e.val_len);
                     serial_println!(
                         ":: tegra: JD1 — resv {} reg{} ::",
                         core::str::from_utf8(p).unwrap_or("?"),
@@ -1477,7 +1477,7 @@ pub fn nvdisplay_base(dtb_addr: u64, dtb_size: usize, ram_gib_mask: u64) -> Opti
     if plen == 0 {
         return None;
     }
-    let reg = fdt.prop_at(&path[..plen], b"reg"); #[cfg(feature = "jd1dc")] nvdisplay_reg_census(&fdt, &path[..plen], &reg); // JD1-DC-REG: `reg` on this node is MULTI-ENTRY (the DRIVE OS T234 binding declares four — nvdisplay, dpaux0, hdacodec, mipical) and the two lines below take entry[0] and never say so, while `total_len` — the property's TRUE byte length, captured at `PropWords::capture` and the one datum that would reveal it — is discarded silently. This gated call prints total_len, the entry count it implies, every captured (addr,size) pair and the `reg-names` byte list, so a capture PROVES entry[0] is `nvdisplay` instead of assuming it. APPENDED to this line, never a new one: knob-off it is cfg-erased and not one `core::panic::Location` below moves.
+    let reg = fdt.prop_at(&path[..plen], b"reg"); #[cfg(feature = "jd1dc")] nvdisplay_reg_census(&fdt, &path[..plen], &reg); // JD1-DC-REG: `reg` on this node is MULTI-ENTRY (the DRIVE OS T234 binding declares four — nvdisplay, dpaux0, hdacodec, mipical) and the two lines below take entry[0] and never say so, while `total_len` — the property's TRUE byte length, captured at `PropWords::words_of` and the one datum that would reveal it — is discarded silently. This gated call prints total_len, the entry count it implies, every captured (addr,size) pair and the `reg-names` byte list, so a capture PROVES entry[0] is `nvdisplay` instead of assuming it. APPENDED to this line, never a new one: knob-off it is cfg-erased and not one `core::panic::Location` below moves.
     if reg.n < 4 {
         return None;
     }
@@ -1545,7 +1545,7 @@ pub fn cpu_affinities(dtb_addr: u64, dtb_size: usize, ram_gib_mask: u64, out: &m
         if leaf.len() < 4 || &leaf[..4] != b"cpu@" || leaf.iter().any(|&b| b == b'/') {
             return;
         }
-        let words = PropWords::capture(blob, e.val_off, e.val_len);
+        let words = PropWords::words_of(blob, e.val_off, e.val_len);
         let mpidr = if ac == 2 && words.n >= 2 {
             ((words.words[0] as u64) << 32) | words.words[1] as u64
         } else if words.n >= 1 {
@@ -1670,7 +1670,7 @@ pub fn node_ids(dtb_addr: u64, dtb_size: usize, ram_gib_mask: u64, node_name: &[
     // `pick` above drops silently at TWO caps and neither is visible in its output: `PropWords`
     // stops capturing at `MAX_WORDS` (= 20 words = 10 [phandle,id] pairs, whatever the property),
     // and the loop stops again at `out.len()` (9 clocks / 4 resets / 4 power-domains). Only
-    // `p.total_len` — the property's TRUE byte length, kept by `PropWords::capture` — knows how many
+    // `p.total_len` — the property's TRUE byte length, kept by `PropWords::words_of` — knows how many
     // entries the DTB actually declared. This project has already been bitten by exactly this class
     // in exactly this function: the `XusbIds.clocks` comment above records the JB5 finding, where an
     // 8-slot cap dropped `usb@3610000`'s ninth clock without a word on the wire.
@@ -1903,7 +1903,7 @@ pub fn mem_banks(dtb_addr: u64, dtb_size: usize, reserved: bool, out: &mut [(u64
             }
             return;
         }
-        let words = PropWords::capture(blob, e.val_off, e.val_len);
+        let words = PropWords::words_of(blob, e.val_off, e.val_len);
         if words.total_len > MAX_WORDS * 4 {
             *capped = true;
         }

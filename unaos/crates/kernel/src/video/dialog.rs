@@ -205,7 +205,7 @@ pub fn post(mut d: Dlg) -> bool {
         return false;
     }
     g.pend = Some(d);
-    if !HEADLESS.load(Ordering::Relaxed) { super::postbox::alert(); } // an alert sounds (latched; the desktop program decides, by the rule of `system`)
+    if !HEADLESS.load(Ordering::Relaxed) { super::notify::alert(); } // an alert sounds (latched; the desktop program decides, by the rule of `system`)
     true
 }
 
@@ -613,7 +613,7 @@ fn kept_due() {
         return;
     }
     let Some(mut g) = ST.try_lock() else { return };
-    let who = super::postbox::person(); // under ST: the session's end empties ST again after it has cleared this
+    let who = super::notify::person(); // under ST: the session's end empties ST again after it has cleared this
     if who == 0 || g.cur.is_some() || g.pend.is_some() {
         return;
     }
@@ -623,7 +623,7 @@ fn kept_due() {
     drop(g);
     drop(k);
     serial_println!("[dialog] again title={} reason=login", core::str::from_utf8(d.title()).unwrap_or("?"));
-    if !HEADLESS.load(Ordering::Relaxed) { super::postbox::alert(); }
+    if !HEADLESS.load(Ordering::Relaxed) { super::notify::alert(); }
 }
 /// A fixture starts with nothing up, waiting or kept.
 #[cfg(feature = "witness")]
@@ -954,9 +954,9 @@ pub fn notice_kept(who: u32, title: &[u8], text: &[u8]) -> bool {
 
 fn route(title: &[u8], text: &[u8], keep: Option<u32>) -> bool {
     if title == b"Program stopped" {
-        let glass = super::postbox::current_is_glass();
+        let glass = super::notify::current_is_glass();
         serial_println!("[dialog] program-stopped glass={} -> {}", glass as u8, if glass { "dialog" } else { "toast" });
-        return if glass { post_program_stopped(text) } else { super::postbox::post(title, text) };
+        return if glass { post_program_stopped(text) } else { super::notify::post(title, text) };
     }
     let kind = kind_of(title);
     if let Some(i) = SORTED.iter().position(|e| e.0 == title) {
@@ -976,7 +976,7 @@ fn route(title: &[u8], text: &[u8], keep: Option<u32>) -> bool {
         }
         Kind::Info => {
             TO_TOAST.fetch_add(1, Ordering::Relaxed);
-            super::postbox::post(title, text)
+            super::notify::post(title, text)
         }
     }
 }
@@ -1040,7 +1040,7 @@ pub fn bus_fulfil(verb: u8, owner: u64, body: &[u8]) -> i64 {
     let ix = match verb { una_abi::BUS_VERB_DIALOG => 0, una_abi::BUS_VERB_SHEET => 1, _ => 2 };
     BUS_POSTED[ix].fetch_add(1, Ordering::Relaxed);
     if verb == una_abi::BUS_VERB_TOAST {
-        let posted = super::postbox::post_program(owner, title, r.message, (r.nb > 0).then(|| (r.buttons[r.nb as usize - 1], r.token, r.nb - 1))); return if posted { 0 } else { -16 }; // REFUSALUI (B468): the default button rides the toast; its press answers the poster
+        let posted = super::notify::post_program(owner, title, r.message, (r.nb > 0).then(|| (r.buttons[r.nb as usize - 1], r.token, r.nb - 1))); return if posted { 0 } else { -16 }; // REFUSALUI (B468): the default button rides the toast; its press answers the poster
     }
     let mut d = Dlg::new(Icon::Caution, title, r.message, r.info, &r.buttons[..(r.nb.max(1) as usize)]);
     d.owner = owner;
@@ -1086,11 +1086,11 @@ fn reply(owner: u64, tg: u64, token: u8, ix: u8, word: &str) -> bool {
 pub fn fixture2() -> (u32, u32, u32) {
     let was = HEADLESS.swap(true, Ordering::Relaxed);
     let saved = { let mut g = ST.lock(); (g.cur.take(), g.pend.take(), core::mem::replace(&mut g.win, wm::WIN_NONE), g.deadline) };
-    let tsaved = super::postbox::fixture_hold();
+    let tsaved = super::notify::fixture_hold();
     // every SORTED row: an error opens the alert (and is answered), information queues a toast
     let (mut errs, mut infos) = (0u32, 0u32);
     for (title, kind) in SORTED.iter() {
-        let (d0, t0) = (TO_DIALOG.load(Ordering::Relaxed), super::postbox::queued());
+        let (d0, t0) = (TO_DIALOG.load(Ordering::Relaxed), super::notify::queued());
         let _ = notice(title, b"fixture line");
         open_pending();
         match kind {
@@ -1102,10 +1102,10 @@ pub fn fixture2() -> (u32, u32, u32) {
                 answer(Answer::Default);
             }
             Kind::Info => {
-                if !is_up() && super::postbox::queued() == t0 + 1 {
+                if !is_up() && super::notify::queued() == t0 + 1 {
                     infos += 1;
                 }
-                super::postbox::fixture_drain();
+                super::notify::fixture_drain();
             }
         }
     }
@@ -1129,14 +1129,14 @@ pub fn fixture2() -> (u32, u32, u32) {
             }
             answer(Answer::Cancel);
         }
-        let t0 = super::postbox::queued();
-        if bus_fulfil(una_abi::BUS_VERB_TOAST, 0x4242, &b[..n]) == 0 && super::postbox::queued() == t0 + 1 && !is_up() {
+        let t0 = super::notify::queued();
+        if bus_fulfil(una_abi::BUS_VERB_TOAST, 0x4242, &b[..n]) == 0 && super::notify::queued() == t0 + 1 && !is_up() {
             verbs += 1;
         }
-        super::postbox::fixture_drain();
+        super::notify::fixture_drain();
     }
     let malformed = bus_fulfil(una_abi::BUS_VERB_DIALOG, 0x4242, &[1, 3, b'x']) == -22;
-    super::postbox::fixture_hold_restore(tsaved);
+    super::notify::fixture_hold_restore(tsaved);
     {
         let mut g = ST.lock();
         g.cur = saved.0;
@@ -1265,7 +1265,7 @@ pub fn refused_by(what: &[u8], why: &[u8], owner: u64) -> bool {
             d.user = user;
             d.owner = owner;
             LAST_REF_OWNER.store(owner, Ordering::Relaxed);
-            d.keep = Some(super::postbox::person()); // recorded as seen once it is queued: their next login shows it
+            d.keep = Some(super::notify::person()); // recorded as seen once it is queued: their next login shows it
             let p = post(d);
             if p {
                 crate::prefs::decide(dom, who, "-", "seen"); // REASK (B681): its one answer (OK), kept
@@ -1274,7 +1274,7 @@ pub fn refused_by(what: &[u8], why: &[u8], owner: u64) -> bool {
         }
         Kind::Info => {
             REF_TOASTS.fetch_add(1, Ordering::Relaxed);
-            let p = super::postbox::post(what, why);
+            let p = super::notify::post(what, why);
             if p {
                 crate::prefs::decide(dom, who, "-", "seen"); // REASK (B681): FWPIN's toast, said once
             }
@@ -1306,7 +1306,7 @@ pub const REASK_LEGS: [(&[u8], &[u8]); 3] = [
 pub fn reask_refusals() -> u32 {
     let was = HEADLESS.swap(true, Ordering::Relaxed);
     let saved = { let mut g = ST.lock(); (g.cur.take(), g.pend.take(), core::mem::replace(&mut g.win, wm::WIN_NONE), g.deadline) };
-    let tsaved = super::postbox::fixture_hold();
+    let tsaved = super::notify::fixture_hold();
     let rsaved = REF_LAST.lock().1;
     let mut shown = 0u32;
     for (i, (what, why)) in REASK_LEGS.iter().enumerate() {
@@ -1319,8 +1319,8 @@ pub fn reask_refusals() -> u32 {
             }
         }
     }
-    super::postbox::fixture_drain();
-    super::postbox::fixture_hold_restore(tsaved);
+    super::notify::fixture_drain();
+    super::notify::fixture_hold_restore(tsaved);
     {
         let mut g = ST.lock();
         g.cur = saved.0;
@@ -1357,7 +1357,7 @@ pub fn refusalui_selftest() {
     }
     let was = HEADLESS.swap(true, Ordering::Relaxed);
     let saved = { let mut g = ST.lock(); (g.cur.take(), g.pend.take(), core::mem::replace(&mut g.win, wm::WIN_NONE), g.deadline) };
-    let tsaved = super::postbox::fixture_hold();
+    let tsaved = super::notify::fixture_hold();
     let rsaved = REF_LAST.lock().1;
     REF_LAST.lock().1 = 0;
     // an alert leg: `what` is up as an app-modal alert, answered
@@ -1374,30 +1374,30 @@ pub fn refusalui_selftest() {
     let opener = alert_leg(WHAT_OPENER, b"preferred=/apps/EVIL.ELF refused=not-a-registrant");
     let rootacl = alert_leg(WHAT_SYSTEM_FILES, b"attr-set path=/system/types refused=system-tree principal=anon");
     // fwpin: information — a toast, no alert
-    // UIREDS26 (B589): the router's OWN toast count, not `postbox::queued()` — NOTIFY's live pass drains that queue
-    // (`postbox::drain`) between two reads, which read as a second showing.
+    // UIREDS26 (B589): the router's OWN toast count, not `notify::queued()` — NOTIFY's live pass drains that queue
+    // (`notify::drain`) between two reads, which read as a second showing.
     let t0 = REF_TOASTS.load(Ordering::Relaxed);
     let fwpin = if refused(WHAT_FIRMWARE, b"b43-ucode reason=unpinned") && REF_TOASTS.load(Ordering::Relaxed) == t0 + 1 && !is_up() { "toast" } else { "FAIL" };
     // once: the same refusal again shows nothing
     let repeat = if !refused(WHAT_FIRMWARE, b"b43-ucode reason=unpinned") && REF_TOASTS.load(Ordering::Relaxed) == t0 + 1 { "once" } else { "SHOWN-TWICE" };
-    super::postbox::fixture_drain();
+    super::notify::fixture_drain();
     // the TOAST verb: its queued entry carries the button; NOTIFY's press answers the poster with the token
     let mut toast_action = "FAIL";
     let mut b = [0u8; 96];
     if let Some(n) = una_abi::dialog_body(7, b"Saved", b"fixture", &[b"Undo"], &mut b) {
-        let (q0, r0) = (super::postbox::queued(), REPLIED.load(Ordering::Relaxed));
-        if bus_fulfil(una_abi::BUS_VERB_TOAST, 0x4242, &b[..n]) == 0 && super::postbox::queued() == q0 + 1 && !is_up() {
+        let (q0, r0) = (super::notify::queued(), REPLIED.load(Ordering::Relaxed));
+        if bus_fulfil(una_abi::BUS_VERB_TOAST, 0x4242, &b[..n]) == 0 && super::notify::queued() == q0 + 1 && !is_up() {
             // the button's press, as `POST_ACT` runs it: the post's own stored action
-            let n = super::postbox::fixture_take().pop();
-            let pressed = n.is_some_and(|n| n.act == super::postbox::ACT_ANSWER && n.has_button() && { super::postbox::run_action(&n); true });
+            let n = super::notify::fixture_take().pop();
+            let pressed = n.is_some_and(|n| n.act == super::notify::ACT_ANSWER && n.has_button() && { super::notify::run_action(&n); true });
             if pressed && REPLIED.load(Ordering::Relaxed) == r0 + 1 {
                 toast_action = "answered";
             }
         }
-        super::postbox::fixture_drain();
+        super::notify::fixture_drain();
     }
-    let queued = super::postbox::queued();
-    super::postbox::fixture_hold_restore(tsaved);
+    let queued = super::notify::queued();
+    super::notify::fixture_hold_restore(tsaved);
     {
         let mut g = ST.lock();
         g.cur = saved.0;
