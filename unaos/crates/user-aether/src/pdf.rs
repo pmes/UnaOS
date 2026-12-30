@@ -126,6 +126,11 @@ impl Volume {
         Ok(Volume { path, len: 0, own: Some(own), was: None })
     }
 
+    #[cfg(test)]
+    pub fn of(own: crate::spool::Own) -> Volume {
+        Volume { path: String::new(), len: 0, own: Some(own), was: None }
+    }
+
     /// How long one of our own may become.
     pub fn most(&self) -> u64 {
         self.own.as_ref().map_or(0, |o| o.most)
@@ -134,8 +139,9 @@ impl Volume {
     /// `b` at the end of the file; it is sealed in its place first.
     pub fn append(&mut self, b: &mut [u8], req: &mut Vec<u8>) -> Result<(), i64> {
         use una_abi::{PATH_IO_HDR_LEN, PATH_IO_MAX};
-        if let Some(own) = &self.own {
-            own.seal(self.len, b);
+        // Never in clear: with the key gone nothing is written.
+        if self.own.as_ref().is_some_and(|own| !own.seal(self.len, b)) {
+            return Err(una_abi::EIO);
         }
         let need = PATH_IO_HDR_LEN + self.path.len() + PATH_IO_MAX;
         if req.len() < need {
@@ -177,10 +183,7 @@ impl pdf_core::source::Source for Volume {
     }
     fn read_at(&self, at: u64, out: &mut [u8]) -> bool {
         let ok = vein_ring3::files::read(vein_ring3::files::Files::Path, self.path.as_bytes(), at, out) == out.len() as i64;
-        if let (true, Some(own)) = (ok, &self.own) {
-            own.seal(at, out);
-        }
-        ok
+        ok && self.own.as_ref().is_none_or(|own| own.seal(at, out))
     }
 }
 

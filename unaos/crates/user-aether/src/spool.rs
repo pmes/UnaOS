@@ -200,12 +200,14 @@ impl Own {
         Ok((path, Own { no: s.made, most, next: COUNT }))
     }
 
-    /// Seal, or open, the bytes that stand at `at` of the file.
-    pub fn seal(&self, at: u64, b: &mut [u8]) {
-        let Some(key) = &state().key else { return };
+    /// Seal, or open, the bytes that stand at `at` of the file. `false`: the key is gone and `b` is as it was, so it must not be written.
+    #[must_use]
+    pub fn seal(&self, at: u64, b: &mut [u8]) -> bool {
+        let Some(key) = &state().key else { return false };
         let mut nonce = [0u8; 12];
         nonce[..4].copy_from_slice(&self.no.to_le_bytes());
         ChaCha20::at(key, &nonce, at).apply_keystream(b);
+        true
     }
 
     /// It is `len` long now.
@@ -227,4 +229,17 @@ impl Own {
         }
         say("removed", s.left.len());
     }
+}
+
+/// S54: a file of ours is never written in clear. (No test makes a key.)
+#[test]
+fn without_a_key_nothing_is_sealed_or_written() {
+    let own = || Own { no: 1, most: 100, next: COUNT };
+    let mut b = *b"%PDF-1.7";
+    assert!(!own().seal(0, &mut b));
+    assert_eq!(&b, b"%PDF-1.7");
+    let mut v = crate::pdf::Volume::of(own());
+    assert_eq!(v.append(&mut b, &mut Vec::new()), Err(una_abi::EIO));
+    assert_eq!(v.len, 0);
+    core::mem::forget(v); // its end would ask the kernel
 }
