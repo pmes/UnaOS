@@ -3985,10 +3985,11 @@ SELFBUILD_TCC_URL="https://github.com/TinyCC/tinycc.git"
 SELFBUILD_TCC_REV="43c7708b85681a2fd4451c8a541af4494a8919b2"
 SELFBUILD_BB_URL="https://github.com/mirror/busybox.git"
 SELFBUILD_BB_REV="371fe9f71d445d18be28c82a2a6d82115c8af19d"
-# SELFBUILD3 (B353): musl 1.2.5 (MIT) — tag v1.2.5 is this commit on every mirror; git.musl-libc.org and musl.libc.org are refused by
-# the egress proxy, so a GitHub mirror carries the fetch (the commit id pins the bytes). Built here, staged as DATA under /lib.
+# SELFBUILD3 (B353): musl 1.2.6 (MIT; 1.2.5 until 2026-12-30, SR10819) — tag v1.2.6 is this commit on git.musl-libc.org and on the mirror;
+# musl's own hosts were refused by an egress proxy, so a GitHub mirror carries the fetch (the commit id pins the bytes). Staged as DATA under /lib.
+SELFBUILD_MUSL_VER="1.2.6"
 SELFBUILD_MUSL_URL="https://github.com/kraj/musl.git"
-SELFBUILD_MUSL_REV="0784374d561435f7c787a555aeab8ede699ed298"
+SELFBUILD_MUSL_REV="9fa28ece75d8a2191de7c5bb53bed224c5947417"
 _selfbuild_fetch() { # dir url rev
     [ -d "$1/.git" ] && [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" = "$3" ] && return 0
     rm -rf "$1" && mkdir -p "$1" && git -C "$1" init -q && git -C "$1" fetch -q --depth 1 "$2" "$3" && git -C "$1" checkout -q FETCH_HEAD
@@ -3998,6 +3999,8 @@ _selfbuild_fetch() { # dir url rev
 #   SELFBUILD<n>: not staged <product> reason=<tool missing: X | musl target missing | fetch failed <url> | sha256 mismatch <url> |
 #                                             build failed <step> | host proof failed <step> | needs <product> | UNAOS_…=0>
 # and build_selfbuild_x86 ends with `SELFBUILD: staged=[…] not_staged=[…]`, so the image's build log names the cause.
+# SR10819: a product built from an older pin is stale, not present: each product is rebuilt when the checkout beside it is not at the pin.
+_sb_at() { [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" = "$2" ]; } # dir rev
 _sb_skip() { # n product reason
     echo "   SELFBUILD$1: not staged $2 reason=$3"
 }
@@ -4039,13 +4042,13 @@ build_selfbuild_x86() {
     # SELFBUILD3 (B353): the musl libc as DATA under /lib (crt1.o crti.o crtn.o libc.a + include/), built before tcc so tcc's
     # libtcc1.a can be compiled against it. No egress = no LIB = `tests selfbuild3` reports libc=none tcc_libc=skip.
     local lib="${WORKSPACE_DIR}/target/LIB"
-    if [ ! -f "$lib/libc.a" ]; then
+    if [ ! -f "$lib/libc.a" ] || ! grep -q -s -F "$SELFBUILD_MUSL_REV" "$lib/MUSL.TXT"; then   # SR10819: MUSL.TXT names the commit it was built from
         if _selfbuild_fetch "$sb/musl" "$SELFBUILD_MUSL_URL" "$SELFBUILD_MUSL_REV" \
             && ( cd "$sb/musl" && ./configure --prefix="$sb/musl-out" --disable-shared CC="$_LNX_CC" "${_LNX_TOOLS[@]}" CFLAGS="-O2" >/dev/null && make -s -j"$(_ncpu)" >/dev/null 2>&1 && make -s install >/dev/null 2>&1 ); then
             rm -rf "$lib" && mkdir -p "$lib/include" "$lib/tcc/include" \
                 && cp "$sb/musl-out/lib/crt1.o" "$sb/musl-out/lib/crti.o" "$sb/musl-out/lib/crtn.o" "$sb/musl-out/lib/libc.a" "$lib/" \
                 && cp -r "$sb/musl-out/include/." "$lib/include/" \
-                && printf 'musl 1.2.5 (%s, MIT) built by arroyo build_selfbuild_x86 for tcc: TCC.LNX -static -o prog prog.c\n' "$SELFBUILD_MUSL_REV" > "$lib/MUSL.TXT"
+                && printf 'musl %s (%s, MIT) built by arroyo build_selfbuild_x86 for tcc: TCC.LNX -static -o prog prog.c\n' "$SELFBUILD_MUSL_VER" "$SELFBUILD_MUSL_REV" > "$lib/MUSL.TXT"
         else
             _sb_skip 3 LIB "$(_sb_fetch_why "$sb/musl" "$SELFBUILD_MUSL_URL" "$SELFBUILD_MUSL_REV" "musl configure/make" make gcc)"; rm -rf "$lib"
         fi
@@ -4054,7 +4057,7 @@ build_selfbuild_x86() {
     # headers {B}/../include (musl) then {B}/include (tcc's own) — so on UnaOS a bare `TCC.LNX -static -o prog prog.c` links musl, and
     # on the host `-B target/LIB/tcc` points the SAME binary at the staged tree (the host proof below). Rebuilt when LIB lacks libtcc1.a.
     if ! _lnx_hostruns 1; then :   # LNXCROSS (B1012): a darwin host cannot run TCC.LNX (libtcc1.a, the LIB proof): TCC.LNX + LIB refused by name
-    elif [ ! -f "${WORKSPACE_DIR}/target/TCC.LNX" ] || { [ -f "$lib/libc.a" ] && [ ! -f "$lib/tcc/libtcc1.a" ]; } || LC_ALL=C grep -a -q -F /apps/LIB/tcc "${WORKSPACE_DIR}/target/TCC.LNX"; then  # ROOTDISK (B390, R94): a TCC.LNX configured for /apps/LIB is rebuilt for /lib
+    elif [ ! -f "${WORKSPACE_DIR}/target/TCC.LNX" ] || ! _sb_at "$sb/tinycc" "$SELFBUILD_TCC_REV" || { [ -f "$lib/libc.a" ] && [ ! -f "$lib/tcc/libtcc1.a" ]; } || LC_ALL=C grep -a -q -F /apps/LIB/tcc "${WORKSPACE_DIR}/target/TCC.LNX"; then  # ROOTDISK (B390, R94): a TCC.LNX configured for /apps/LIB is rebuilt for /lib
         if _selfbuild_fetch "$sb/tinycc" "$SELFBUILD_TCC_URL" "$SELFBUILD_TCC_REV" \
             && ( cd "$sb/tinycc" && ./configure --cc="$_LNX_CC" --extra-cflags="-O2 -fno-pie" --extra-ldflags="-static -no-pie" \
                    --tccdir=/lib/tcc --crtprefix='{B}/..' --libpaths='{B}:{B}/..' --sysincludepaths='{B}/../include:{B}/include' --config-musl >/dev/null \
