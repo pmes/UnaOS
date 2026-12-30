@@ -55,12 +55,19 @@ pub fn decode_heif_until(bytes: &[u8], asker: &std::sync::Arc<super::room::Asker
 /// The answer to a caller who went away.
 pub const GONE: Error = Error::Unsupported("heif: stopped, nobody waits for it");
 
+/// Refusals that are whole sentences, for a person: Facet shows them as they stand (SR10760).
+pub const MIRRORED: &str = "This picture is stored mirrored, and UnaOS cannot show mirrored pictures of this kind yet.";
+pub const ODD_PARTS: &str = "This picture is very large, and UnaOS cannot make the parts it is stored in smaller yet.";
+
 /// One go of [`decode_heif`].
 #[cfg(any(feature = "hevc", feature = "av1"))]
 fn heif_once(bytes: &[u8]) -> Result<Image, Error> {
     use demux_core::heif::{self, ItemKind, Transform};
     let h = heif::parse_heif(bytes).map_err(heic_demux_err)?;
     let primary = h.item(h.primary).ok_or(Error::Malformed("heif: primary item missing"))?;
+    if primary.transforms.iter().any(|t| matches!(t, Transform::Imir(_))) {
+        return Err(Error::Unsupported(MIRRORED)); // before the work
+    }
     let mut room = still_room(primary.ispe, 1, (0, 0));
     let (mut by, mut full) = (1, (0, 0));
     let (mut w, mut ht, mut rgba) = match primary.kind {
@@ -85,16 +92,22 @@ fn heif_once(bytes: &[u8]) -> Result<Image, Error> {
             let mut canvas = Vec::new();
             canvas.try_reserve_exact(gw * gh * 4).map_err(|_| Error::OutOfMemory)?;
             canvas.resize(gw * gh * 4, 0);
+            // READFIX (SR10760): the items by their numbers, the first of a number first: there may be 65,536 tiles to find among as many
+            let mut by_id = Vec::new();
+            by_id.try_reserve_exact(h.items.len()).map_err(|_| Error::OutOfMemory)?;
+            by_id.extend(h.items.iter().enumerate().map(|(i, t)| (t.id, i)));
+            by_id.sort_unstable();
             let mut size: Option<(u32, u32)> = None;
             for (i, &id) in primary.dimg.iter().enumerate() {
-                let tile = h.item(id).ok_or(Error::Malformed("heif: grid tile item missing"))?;
-                if !matches!(tile.kind, ItemKind::Hvc1 | ItemKind::Av01) {
-                    return Err(Error::Unsupported("heif: grid tile is not an hvc1 / av01 item"));
-                }
                 let (col, row) = (i % g.columns as usize, i / g.columns as usize);
                 // READFIX (SR10752): a tile that begins at the picture's edge or past it shows nothing, and is not decoded
                 if size.is_some_and(|(tw, th)| col as u64 * tw as u64 >= g.width as u64 || row as u64 * th as u64 >= g.height as u64) {
                     continue;
+                }
+                let found = by_id.get(by_id.partition_point(|e| e.0 < id)).filter(|e| e.0 == id);
+                let tile = found.map(|e| &h.items[e.1]).ok_or(Error::Malformed("heif: grid tile item missing"))?;
+                if !matches!(tile.kind, ItemKind::Hvc1 | ItemKind::Av01) {
+                    return Err(Error::Unsupported("heif: grid tile is not an hvc1 / av01 item"));
                 }
                 let (tw, th, px) = heif_tile(&h, bytes, tile, primary.nclx, &mut room)?;
                 if *size.get_or_insert((tw, th)) != (tw, th) {
@@ -148,7 +161,7 @@ fn heif_once(bytes: &[u8]) -> Result<Image, Error> {
                 }
                 (w, ht, rgba) = (img.width, img.height, img.rgba);
             }
-            Transform::Imir(_) => return Err(Error::Unsupported("heif: a mirrored picture (imir) is not read yet")),
+            Transform::Imir(_) => return Err(Error::Unsupported(MIRRORED)),
         }
     }
     Ok(Image { width: w, height: ht, rgba, frames: None, loop_count: None, orientation: 1, icc: None, text: Vec::new() })
@@ -158,7 +171,7 @@ fn heif_once(bytes: &[u8]) -> Result<Image, Error> {
 #[cfg(any(feature = "hevc", feature = "av1"))]
 fn halved(tw: usize, th: usize, mut px: Vec<u8>) -> Result<(usize, usize, Vec<u8>), Error> {
     if tw % 2 != 0 || th % 2 != 0 {
-        return Err(Error::TooLarge); // its neighbours would share a pixel
+        return Err(Error::Unsupported(ODD_PARTS)); // its neighbours would share a pixel
     }
     let (w, h) = (tw / 2, th / 2);
     for y in 0..h {
@@ -212,10 +225,28 @@ fn still_room(stated: Option<(u32, u32)>, tiles: u64, tile: (u32, u32)) -> budge
     host.with_output(pixels).with_bytes(host.max_bytes.min(48 * pixels + (64 << 20))).with_work(work)
 }
 
-/// `room` for one item: a tile reaches past a small grid, and an HEVC picture past what it shows by a coding tree block.
+/// `room` for one item: the size its own box says, be it a tile that reaches past a small grid or one of a large grid (SR2114, SR10760); an
+/// HEVC picture reaches `past` what it shows by a coding tree block. The bytes are 48 a pixel of it, and `beside`.
 #[cfg(any(feature = "hevc", feature = "av1"))]
-fn item_room(room: &budget_core::Budget, ispe: Option<(u32, u32)>, past: u64) -> budget_core::Budget {
-    ispe.filter(|&(w, _)| w != 0).map_or(*room, |(w, h)| room.with_output(room.max_output.max((w as u64 + past) * (h as u64 + past))))
+fn item_room(room: &budget_core::Budget, ispe: Option<(u32, u32)>, past: u64, beside: u64) -> budget_core::Budget {
+    ispe.filter(|&(w, _)| w != 0).map_or(*room, |(w, h)| {
+        let n = (w as u64 + past) * (h as u64 + past);
+        room.with_output(n).with_bytes(room.max_bytes.min(48 * n + beside))
+    })
+}
+
+/// READFIX (SR10760): what is done with an item's bytes beside decoding them, each time it is listed: its extents put together, its
+/// lengths gone through.
+#[cfg(any(feature = "hevc", feature = "av1"))]
+fn pay_for_bytes(item: &demux_core::heif::Item, room: &mut budget_core::Budget) -> Result<(), Error> {
+    let mut pay = |n: u64| {
+        room.max_work = room.max_work.checked_sub(n).ok_or(refused(budget_core::Refused::Work))?;
+        Ok(())
+    };
+    let extents = item.extents.as_deref().unwrap_or(&[]);
+    pay(16 * extents.len() as u64)?;
+    let record = item.hvcc.as_ref().or(item.av1c.as_ref()).map_or(0, |r| r.len() as u64);
+    pay(extents.iter().fold(record, |n, e| n.saturating_add(e.1 as u64)))
 }
 
 /// A good picture perhaps, and not for here: said so, never "malformed".
@@ -242,6 +273,7 @@ fn heif_tile(
     room: &mut budget_core::Budget,
 ) -> Result<(u32, u32, Vec<u8>), Error> {
     use demux_core::heif::ItemKind;
+    pay_for_bytes(item, room)?;
     match item.kind {
         #[cfg(feature = "hevc")]
         ItemKind::Hvc1 => heic_tile(h, bytes, item, fallback, room),
@@ -273,7 +305,7 @@ fn avif_tile(
     }
     let nclx = item.nclx.or(fallback).map(|n| (n.colour_primaries, n.transfer_characteristics, n.matrix_coefficients, n.full_range));
     let data = h.data(bytes, item).map_err(heic_demux_err)?;
-    let own = item_room(room, ispe, 0);
+    let own = item_room(room, ispe, 0, 64 << 20);
     let p = decode_item_planes_within(&data, item.av1c.as_deref(), ispe, nclx, Filters::default(), own).map_err(avif_err)?;
     heic_dims(p.width, p.height)?;
     room.max_work = room.max_work.saturating_sub(p.stats.work);
@@ -302,13 +334,14 @@ fn heic_tile(
     room: &mut budget_core::Budget,
 ) -> Result<(u32, u32, Vec<u8>), Error> {
     // SR10637: held to `room`, whose work it uses up, as `avif_tile`
-    let mut d = hevc_core::Decoder::with_budget(item_room(room, item.ispe, 64)); // COLOURONE422 (SR359): to_frame carries 4:2:2 / 4:4:4 and both depths; no 4:2:0-only opt-in
+    let mut d = hevc_core::Decoder::with_budget(item_room(room, item.ispe, 64, 1 << 20)); // COLOURONE422 (SR359): to_frame carries 4:2:2 / 4:4:4 and both depths; no 4:2:0-only opt-in
     let rec = item.hvcc.as_deref().ok_or(Error::Malformed("heic: hvc1 item has no hvcC"))?;
     if let Some((w, ht)) = item.ispe {
         heic_dims(w, ht)?;
     }
     let nclx = item.nclx.or(fallback);
     d.configure_hvcc(rec).map_err(heic_hevc_err)?;
+    room.max_work = room.max_work.saturating_sub(d.work_done());
     d.decode_sample(&h.data(bytes, item).map_err(heic_demux_err)?).map_err(heic_hevc_err)?;
     d.flush();
     if let Some(e) = d.take_lost() {
@@ -651,8 +684,8 @@ mod heic_tests {
     #[test]
     fn a_refusal_has_no_ledger_tag() {
         assert_eq!(heic_hevc_err(hevc_core::Error::Unsupported("bit depth above 16 (HEVCREXT-TOOLS)")), Error::Unsupported("bit depth above 16"));
-        assert_eq!(plain("a mirrored picture (imir) is not read yet"), "a mirrored picture (imir) is not read yet");
         assert_eq!(plain("chroma (4:4:4)"), "chroma (4:4:4)");
+        assert_eq!(halved(3, 2, vec![0; 24]).err(), Some(Error::Unsupported(ODD_PARTS)));
     }
 
     #[test]
@@ -662,7 +695,7 @@ mod heic_tests {
         assert_eq!(decode_heif(&build::still(1, &[jpeg])), Err(Error::Unsupported("heif: the primary item is jpeg")));
         // imir is owed.
         let e = decode_heif(&build::still(1, &[tile(false, vec![build::imir(0)])])).unwrap_err();
-        assert_eq!(e, Error::Unsupported("heif: a mirrored picture (imir) is not read yet"));
+        assert_eq!(e, Error::Unsupported(MIRRORED));
         // A grid whose dimg count disagrees with rows x columns.
         let grid = ItemSpec { kind: *b"grid", data: build::grid_data(2, 2, 120, 90), dimg: vec![2], construction: 1, ..Default::default() };
         let e = decode_heif(&build::still(1, &[grid, tile(false, vec![])])).unwrap_err();
@@ -788,7 +821,7 @@ mod avif_tests {
             assert_eq!(px(&r, y, 3 - x), px(&base, x, y));
         }
         let e = decode_heif(&build::avif(1, &[tile(true, vec![build::imir(1)])])).unwrap_err();
-        assert_eq!(e, Error::Unsupported("heif: a mirrored picture (imir) is not read yet"));
+        assert_eq!(e, Error::Unsupported(MIRRORED));
     }
 
     #[test]

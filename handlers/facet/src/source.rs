@@ -187,6 +187,8 @@ impl std::fmt::Display for SourceError {
         match self {
             SourceError::UnknownFormat => f.write_str("unknown format"),
             SourceError::Foreign(name) => write!(f, "{name}: no UnaOS decoder reads {name} yet (refused, no fallback)"),
+            // a whole sentence is for a person as it stands (SR10760)
+            SourceError::Decode { reason, .. } if reason.ends_with('.') => f.write_str(reason),
             SourceError::Decode { format, reason } => write!(f, "{format}: {reason}"),
             // a person reads these two; the log has the format beside them
             SourceError::TooLarge { .. } => f.write_str("This picture is too large to open here."),
@@ -264,6 +266,7 @@ impl ImageSource for PixelCoreSource {
             pixel_core::Error::OutOfMemory | pixel_core::Error::Malformed("out of memory") => SourceError::NoMemory { format },
             pixel_core::Error::Malformed(m) if m.starts_with("over the budget") => SourceError::TooLarge { format },
             pixel_core::Error::Unsupported("heif: too much work for its size") => SourceError::TooLarge { format },
+            pixel_core::Error::Unsupported(s) if s.ends_with('.') => SourceError::Decode { format, reason: s.to_string() },
             e if e.is_too_large() => SourceError::TooLarge { format },
             e => SourceError::Decode { format, reason: e.to_string() },
         })
@@ -388,6 +391,15 @@ mod tests {
         let grid = ItemSpec { kind: *b"grid", data: build::grid_data(1, 1, 20_000, 20_000), dimg: vec![2], construction: 1, ..Default::default() };
         let e = PixelCoreSource.decode(&build::still(1, &[grid, tile])).unwrap_err();
         assert_eq!((e.clone(), e.to_string().as_str()), (SourceError::TooLarge { format: "heic" }, "This picture is too large to open here."));
+    }
+
+    /// SR10760: what a person reads is a sentence, with no format or box named before it.
+    #[test]
+    fn a_mirrored_heic_is_told_in_a_sentence() {
+        use gneiss_pal::dsp::demux::heif::build::{self, ItemSpec};
+        use gneiss_pal::dsp::image::{MIRRORED, heic_kat};
+        let one = ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&heic_kat::SLICE_FLAT), props: vec![build::imir(0)], ..Default::default() };
+        assert_eq!(PixelCoreSource.decode(&build::still(1, &[one])).unwrap_err().to_string(), MIRRORED);
     }
 
     #[test]

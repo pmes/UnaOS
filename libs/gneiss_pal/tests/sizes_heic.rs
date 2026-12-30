@@ -139,6 +139,54 @@ fn a_stream_larger_than_its_box_is_not_decoded() {
     });
 }
 
+/// A grid of `side` of tiles a side of 64 by 64, all one item: `before` in front of its picture.
+fn repeated(side: u8, before: &[u8], more: usize) -> Vec<u8> {
+    let [v, s, p, i] = flat(64, 64);
+    let px = side as u32 * 64;
+    let own = ItemSpec { kind: *b"grid", data: build::grid_data(side, side, px, px), props: vec![build::ispe(px, px)], dimg: vec![2 + more as u32; side as usize * side as usize], construction: 1 };
+    let tile = ItemSpec { kind: *b"hvc1", data: [before, &heic_kat::access_unit(&i)].concat(), props: vec![build::hvcc(&build::hvcc_record(&[&v, &s, &p])), build::ispe(64, 64)], ..Default::default() };
+    let mut all = vec![own];
+    all.extend(std::iter::repeat_n(ItemSpec { kind: *b"free", ..Default::default() }, more));
+    all.push(tile);
+    build::still(1, &all)
+}
+
+/// READFIX (SR10760): the bytes of a tile are copied and gone through each time it is listed: that is work, and counted.
+#[test]
+fn a_long_tile_listed_again_is_paid_for_again() {
+    assert!(decode_heif(&repeated(16, &[], 0)).is_ok_and(|p| (p.width, p.height) == (1024, 1024)));
+    within("a_long_tile_listed_again_is_paid_for_again", 60, 256, || repeated(16, &[0; 16 << 20], 0), |b| {
+        assert_eq!(decode_heif(b).err(), Some(Error::Unsupported("heif: too much work for its size")));
+    });
+}
+
+/// READFIX (SR10760): 65,025 tiles, the last of 65,000 items each, and but one outside the picture: 4 thousand million items were looked at.
+#[test]
+fn a_tile_is_found_without_a_walk() {
+    let make = || {
+        let mut b = repeated(255, &[], 65_000);
+        let at = b.windows(8).rposition(|w| w == [0, 0, 254, 254, 0x3f, 0xc0, 0x3f, 0xc0]).unwrap();
+        b[at + 4..at + 8].copy_from_slice(&[0, 64, 0, 64]);
+        b
+    };
+    within("a_tile_is_found_without_a_walk", 1, 128, make, |b| {
+        assert!(decode_heif(b).is_ok_and(|p| (p.width, p.height) == (64, 64)));
+    });
+}
+
+/// READFIX (SR10760; SR2114 for a tile): a tile whose box says 64 by 64 is held to that, however large the photo.
+#[test]
+fn a_tile_larger_than_its_box_is_not_decoded() {
+    let photo = |says: u32| {
+        let [v, s, p, i] = flat(2048, 2048);
+        let own = ItemSpec { kind: *b"grid", data: build::grid_data(1, 1, 2048, 2048), props: vec![build::ispe(2048, 2048)], dimg: vec![2], construction: 1 };
+        let tile = ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&i), props: vec![build::hvcc(&build::hvcc_record(&[&v, &s, &p])), build::ispe(says, says)], ..Default::default() };
+        build::still(1, &[own, tile])
+    };
+    assert!(decode_heif(&photo(2048)).is_ok());
+    assert_eq!(decode_heif(&photo(64)).err(), Some(Error::TooLarge));
+}
+
 /// SR2108: what goes in comes out, once and in the order it is shown: three groups of nine pictures decoded 0 4 2 1 3 8 6 5 7, each group begun by an IDR
 /// that lets go of all that wait, so packets give none and flushes several.
 #[test]

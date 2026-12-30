@@ -71,13 +71,13 @@ where the view is emptied (not on its early return: that window is not the one u
 
 ## exec-readfix and the cloud seat's trunk
 
-exec-readfix (SR10752 to SR10756) holds parts of af9c37e47, bbc8f3f5a, 5cc6aa21f, 3196b8182, ee9340290, 5ad33a339, 8fd5722ff and 388fa7afc, so git will show
+exec-readfix (SR10752 to SR10760) holds parts of af9c37e47, bbc8f3f5a, 5cc6aa21f, 3196b8182, ee9340290, 5ad33a339, 8fd5722ff and 388fa7afc, so git will show
 both sides with the same lines. Where they differ:
 
-- **hevc_core**: two budgets. This tree's (`budget_core`, `with_budget`, `Refused`) is the shared meter the cloud seat waits for; its own budget.rs and `Meter`
+- **hevc_core**: two budgets, and one rule: `apply_rps` asks before each picture it makes (`ask` here, `ask_missing` there). This tree's (`budget_core`, `with_budget`, `Refused`) is the shared meter the cloud seat waits for; its own budget.rs and `Meter`
   go. Keep from both: every range check, `same_shape`, MAX_POC 2^29, `next_rice`; and `limits::MADE`, which is only here.
 - **gneiss_pal image.rs**: the grid loop is this tree's (tiles past the edge passed over, `halved`), with the cloud's `imir`, ICC and HDR. The room of one item is
-  `item_room`, which answers its SR2114 already (87a65ab88 was not taken). If its Budget's words stay anywhere, "a picture larger than the
+  `item_room`, which since SR10760 answers its SR2114 for tiles too (87a65ab88 was not taken). If its Budget's words stay anywhere, "a picture larger than the
   budget's pixels (HEVC-BUDGET)" must become `Error::TooLarge`.
 - **video/hevc.rs, h264.rs**: no queue on either side; `within` takes a budget_core budget through `room::Film`.
 - **thumb_core strip.rs, step_core, still_core, vugface_core**: the cloud's files whole.
