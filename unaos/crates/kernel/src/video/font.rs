@@ -202,28 +202,30 @@ impl Face {
 const GLYPHS: usize = 0x5F;
 
 /// One atlas: per glyph, `CELL_H` rows of `CELL_W` alpha bytes. Built at COMPILE TIME from the
-/// crate's rodata — the table is 95 wide pointers per weight; the pixel data itself lives once
+/// crate's rodata — the table is a wide pointer per glyph row; the pixel data itself lives once
 /// in the crate's statics.
-const fn table(weight: FontWeight, size: RasterHeight) -> [&'static [&'static [u8]]; GLYPHS] {
+const fn table<const H: usize>(weight: FontWeight, size: RasterHeight) -> [[&'static [u8]; H]; GLYPHS] {
     // A raster this table can never hand out: `get_raster` is total over Basic Latin for the
     // weights this module enables, and the const evaluator proves it — a missing glyph is a
     // compile error, not a runtime blank.
-    let mut t: [&'static [&'static [u8]]; GLYPHS] = [&[]; GLYPHS];
+    let mut t: [[&'static [u8]; H]; GLYPHS] = [[&[]; H]; GLYPHS];
     let mut i = 0;
     while i < GLYPHS {
-        t[i] = match get_raster((0x20 + i as u8) as char, weight, size) {
-            Some(r) => r.raster(),
-            None => panic!("glyph missing from atlas"),
-        };
+        let Some(r) = get_raster((0x20 + i as u8) as char, weight, size) else { panic!("glyph missing from atlas") };
+        let (mut px, mut y) = (r.pixels(), 0);
+        while y < H {
+            (t[i][y], px) = px.split_at(r.width());
+            y += 1;
+        }
         i += 1;
     }
     t
 }
 
-static REGULAR: [&'static [&'static [u8]]; GLYPHS] = table(FontWeight::Regular, SIZE);
-static BOLD: [&'static [&'static [u8]]; GLYPHS] = table(FontWeight::Bold, SIZE);
-static CHROME_REGULAR: [&'static [&'static [u8]]; GLYPHS] = table(FontWeight::Regular, CHROME_SIZE);
-static CHROME_BOLD: [&'static [&'static [u8]]; GLYPHS] = table(FontWeight::Bold, CHROME_SIZE);
+static REGULAR: [[&'static [u8]; CELL_H]; GLYPHS] = table(FontWeight::Regular, SIZE);
+static BOLD: [[&'static [u8]; CELL_H]; GLYPHS] = table(FontWeight::Bold, SIZE);
+static CHROME_REGULAR: [[&'static [u8]; CHROME_CELL_H]; GLYPHS] = table(FontWeight::Regular, CHROME_SIZE);
+static CHROME_BOLD: [[&'static [u8]; CHROME_CELL_H]; GLYPHS] = table(FontWeight::Bold, CHROME_SIZE);
 
 const _: () = {
     // Both weights must share the advance, or mixed-weight layout arithmetic would shear.
@@ -243,10 +245,10 @@ const _: () = {
 pub fn glyph(ch: u8, bold: bool, face: Face) -> &'static [&'static [u8]] {
     let i = if (0x20..0x7f).contains(&ch) { (ch - 0x20) as usize } else { 0 };
     match (face, bold) {
-        (Face::Body, false) => REGULAR[i],
-        (Face::Body, true) => BOLD[i],
-        (Face::Chrome, false) => CHROME_REGULAR[i],
-        (Face::Chrome, true) => CHROME_BOLD[i],
+        (Face::Body, false) => &REGULAR[i],
+        (Face::Body, true) => &BOLD[i],
+        (Face::Chrome, false) => &CHROME_REGULAR[i],
+        (Face::Chrome, true) => &CHROME_BOLD[i],
     }
 }
 
@@ -446,8 +448,8 @@ pub fn draw_text(
 /// whether the face is anti-aliased, and asserting it would make this gate go red on a font update
 /// for a reason that is not the one it is about.
 const _: () = {
-    const fn coverage(size: RasterHeight) -> (bool, bool) {
-        let t = table(FontWeight::Regular, size);
+    const fn coverage<const H: usize>(size: RasterHeight) -> (bool, bool) {
+        let t = table::<H>(FontWeight::Regular, size);
         let (mut has_zero, mut has_mid) = (false, false);
         let mut i = 0;
         while i < GLYPHS {
@@ -472,11 +474,11 @@ const _: () = {
         (has_zero, has_mid)
     }
 
-    let (body_zero, body_mid) = coverage(SIZE);
+    let (body_zero, body_mid) = coverage::<CELL_H>(SIZE);
     assert!(body_zero, "FONTAA control: the body atlas scan saw no empty pixel — it read nothing");
     assert!(body_mid, "FONTAA: the body atlas has no partial coverage — this is a 1-bit face");
 
-    let (chrome_zero, chrome_mid) = coverage(CHROME_SIZE);
+    let (chrome_zero, chrome_mid) = coverage::<CHROME_CELL_H>(CHROME_SIZE);
     assert!(chrome_zero, "FONTAA control: the chrome atlas scan saw no empty pixel — it read nothing");
     assert!(chrome_mid, "FONTAA: the chrome atlas has no partial coverage — this is a 1-bit face");
 };

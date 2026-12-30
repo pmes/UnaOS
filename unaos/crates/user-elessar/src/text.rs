@@ -149,7 +149,7 @@ fn bitmap(sf: &mut Surf, (x, y): (f32, f32), to: f32, s: &[u8], ink: u32, w: Fon
             return;
         }
         let Some(g) = get_raster(c as char, w, r).or_else(|| get_raster('?', w, r)) else { return };
-        for (dy, row) in g.raster().iter().enumerate() {
+        for (dy, row) in g.rows().enumerate() {
             for (dx, &a) in row.iter().enumerate().filter(|(_, &a)| a != 0) {
                 if let Some(d) = sf.px.get_mut((top + dy) * sf.w + at + dx) {
                     *d = over(ink, a as u32, *d);

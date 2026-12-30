@@ -4038,7 +4038,7 @@ rast = { path = "../rast", optional = true }
 # the CHROME derivation can land on for the `theme::TITLE_HEIGHT` range the kit has today (26..=40).
 # The two lists must move together — a rung in `chrome_raster` without its feature here is a
 # compile error at the `RasterHeight` variant, which is the failure mode we want.
-noto-sans-mono-bitmap = { version = "0.3.2", default-features = false, features = ["regular", "bold", "size_16", "size_20", "size_24", "unicode-basic-latin"] }
+noto-sans-mono-bitmap = { version = "0.4.0", default-features = false, features = ["regular", "bold", "size_16", "size_20", "size_24", "unicode-basic-latin"] }
 
 [target.'cfg(target_arch = "aarch64")'.dependencies]
 unafs = { path = "../../libs/fs/unafs", default-features = false }
