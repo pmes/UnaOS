@@ -35,3 +35,26 @@ sockclose-lane: -> PASS
 LANE rc=0
 connects by number of SYNs sent, off the capture (count x SYNs):
 83 x 1
+
+# Round 2, both lanes once at df28d4b42, 2026-12-30
+Before that, from uncommitted trees: aarch64 once, ended by hand (the older NET6 fixture hung in a sleep no tick ends: SR10749), then once to PASS.
+
+## ./arroyo test-sockclose (x86_64)
+SERIAL: :: SOCKCLOSE: table=32 per_program=6 cycled=40 want=40 left=0 ended_holding=6/6 last=1560 left=0 killed_holding=6 left=0 kill="killed, row reaped" threads=1560/1560 left=0 crowd=24 next=23 closing=16->40 left=0 foreign=refused in_use=0->0 closing=0 ms=13038 -> PASS ::
+SERVER: last line: close now=0 most=21 served=107 byes=39
+WIRE: guest_connections=107 ended_by_fin=106 ended_by_reset=1 never_ended=0
+sockclose-lane: -> PASS
+LANE rc=0
+
+## ./arroyo test-sockclose-arm (aarch64, QEMU virt)
+SERIAL: :: SOCKCLOSE: arch=aarch64 table=32 per_program=6 cycled=40 want=40 left=0 ended_holding=6/6 last=1560 left=0 threads=1560/1560 left=0 crowd=24 next=23 closing=16->40 left=0 idle_polls=31 in_use=0->0 closing=0 ms=13898 -> PASS ::
+SERVER: last line: close now=0 most=19 served=101 byes=39
+WIRE: guest_connections=101 ended_by_fin=100 ended_by_reset=1 never_ended=0
+sockclose-lane: -> PASS
+LANE rc=0
+the older fixture in the same boot: :: NET6: el0 socket family over virtio-net — socket=true bind=true sendto=true recvfrom=false socket-tcp=false connect=false send=false sock_recv=false -> FAIL ::
+
+## kernelwall, the same tree
+GATE-KERNELWALL controls: edges=57 kernel-crate-edges-checked=33 kernel-crate-files-scanned=178 dirs=25 manifest-tables=6 build-sites=9 kernel-files-naming-app-code=2 mixed-items-named=1802 kernel-size=3597029 kernel-headroom=507605
+GATE-KERNELWALL closure: crates=68 via=23 includes=16 raised=895884 strict=off (unit: bytes, comments and whitespace removed)
+GATE-KERNELWALL: deps=45 kernel=25 app-debt=20 files=465 app-debt-files=279 app-debt-bytes=9211631 red=34
