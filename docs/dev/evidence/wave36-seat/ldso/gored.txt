@@ -164,3 +164,7 @@ restored
 test a_libc_that_needs_its_own_loader_is_refused ... FAILED
 test result: FAILED. 13 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
 restored
+== GO-RED own versions not looked at: the real rustc
+test the_real_rustc_and_cargo_work_under_the_loader ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+restored

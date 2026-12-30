@@ -64,3 +64,8 @@ The linker (`cc`) and the build scripts ran as ordinary host programs. `gcc-ld/l
 ldrun here: it says `lld-wrapper: executable has unexpected name`. A kernel must answer that link with the PROGRAM.
 Red before: `relocation R_X86_64_IRELATIVE (37) refused`; `undefined symbol __cpu_indicator_init`, and with two versions `from
 inside=2`; `DT_REL / DT_RELR refused`; SIGSEGV with the system's glibc.
+
+## SR2145: the test of that
+`tests/toolchain.rs` over `fixtures/gnu`. 7 s here. With llvm-objcopy hidden: `NOT RUN ldso_core::the_real_rustc_and_cargo_work_under_the_loader:
+llvm-objcopy absent`. With SR2142 taken out: `undefined symbol __cpu_indicator_init`. `for-bench.md` is the note for the kernel's side: what it must
+implement, the recipe of the relinked libc, the refusal table, the figures of the unafs build, the signal mask (SR2147).
