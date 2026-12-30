@@ -3006,7 +3006,7 @@ pub fn hover_selftest() {
     // raised over Quarry (flight 39: `[wc-fv] focus shell z=80`, every put read `Hover::None`); the tail's
     // `wm::focus_changed(saved_focus)` puts the saved owner back in front.
     let raised = wm::raise_one(id);
-    let (Some(info), Some(pi)) = (wm::info(id), crate::video::panel_info_nonblocking()) else {
+    let Some(pi) = crate::video::panel_info_nonblocking() else {
         serial_println!(":: QUARRYHOVER: rows=FAIL sidebar=FAIL toolbar=FAIL repaints=0 wheel_panes=0 -> FAIL :: reason=no-geometry ::");
         return;
     };
@@ -3016,23 +3016,17 @@ pub fn hover_selftest() {
     // List button — each at its centre, so the absolute report's rounding (<= 1 px) cannot miss. Each is read when it is
     // driven: a window opened a moment ago takes its font and its place after the open. The tree starts at its first row,
     // whatever folder the window opened on.
-    let (geom, scroll0) = {
-        let mut guard = MODEL.lock();
-        let Some(m) = guard.as_mut() else { return };
-        (m.geom, core::mem::replace(&mut m.tree_scroll, 0))
-    };
+    let Some(scroll0) = MODEL.lock().as_mut().map(|m| core::mem::take(&mut m.tree_scroll)) else { return };
     let put = |what: usize| {
-        let ((sx, sy), info) = {
-            let g = MODEL.lock().as_ref().map_or(geom, |m| m.geom);
-            let ti = g.tree_pane().inner();
-            let sr = sidebar::rect(&g);
-            let l = toolbar::layout(&g);
-            let pt = match what {
-                0 => (ti.x + ti.w / 2, ti.y + g.row_h() / 2),
-                1 => (sr.x + sr.w / 2, sr.y + g.ts + g.row_h() + g.row_h() / 2),
-                _ => (l.list.x + l.list.w / 2, l.list.y + l.list.h / 2),
-            };
-            (pt, wm::info(id).unwrap_or(info))
+        let g = MODEL.lock().as_ref().map(|m| m.geom);
+        let (Some(g), Some(info)) = (g, wm::info(id)) else { return ('-', false) };
+        let ti = g.tree_pane().inner();
+        let sr = sidebar::rect(&g);
+        let l = toolbar::layout(&g).list;
+        let (sx, sy) = match what {
+            0 => (ti.x + ti.w / 2, ti.y + g.row_h() / 2),
+            1 => (sr.x + sr.w / 2, sr.y + g.ts + g.row_h() + g.row_h() / 2),
+            _ => (l.x + l.w / 2, l.y + l.h / 2),
         };
         let sc = info.scale.max(1);
         let (px, py) = ((info.x + sx * sc) as i64, (info.y + sy * sc) as i64);
@@ -3046,9 +3040,6 @@ pub fn hover_selftest() {
         let (cx, cy) = crate::pal::cursor::pos(pw, ph);
         let landed = (cx as i64 - px).abs() <= 1 && (cy as i64 - py).abs() <= 1;
         hover_poll();
-        if hover_now() == Hover::None {
-            serial_println!("[quarryhover] target={} surface={},{} panel={},{} window={},{}", what, sx, sy, px, py, info.x, info.y);
-        }
         (cover, landed)
     };
     let p0 = HOVER_PAINTS.load(Ordering::Relaxed);
@@ -3071,11 +3062,11 @@ pub fn hover_selftest() {
     let (wheel_panes, wheel_hits) = {
         let mut guard = MODEL.lock();
         let Some(m) = guard.as_mut() else { return };
-        let g = geom;
+        let g = m.geom;
         let ti = g.tree_pane().inner();
         let li = g.list_pane().inner();
         let sr = sidebar::rect(&g);
-        let saved = (m.tree_scroll, m.tree_sel, m.list_scroll, m.list_sel, sidebar::scroll());
+        let saved = (m.tree_sel, m.list_scroll, m.list_sel, sidebar::scroll());
         let list_pt = (li.x + li.w / 2, li.y + g.row_h() + g.row_h() / 2);
         let legs: [(&str, (usize, usize), toolbar::View); 4] = [
             ("tree", (ti.x + ti.w / 2, ti.y + g.row_h() / 2), toolbar::View::List),
@@ -3110,10 +3101,10 @@ pub fn hover_selftest() {
             }
         }
         m.tree_scroll = scroll0;
-        m.tree_sel = saved.1;
-        m.list_scroll = saved.2;
-        m.list_sel = saved.3;
-        sidebar::set_scroll(saved.4);
+        m.tree_sel = saved.0;
+        m.list_scroll = saved.1;
+        m.list_sel = saved.2;
+        sidebar::set_scroll(saved.3);
         (n, names.join(","))
     };
     // Put the pointer back where it was (the same report; <= 1 px), clear the light, restore the focus owner.

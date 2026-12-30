@@ -550,6 +550,7 @@ pub fn memline_selftest() {
     let src = if builds0 >= 2 && !cfg!(feature = "tests-at-boot") {
         "logout"
     } else {
+        crate::allocator::heap_high_reset(); // the peak of this round trip, not of a fixture before it
         teardown("memline");
         build("memline");
         let t0 = crate::arch::ms();
@@ -564,12 +565,10 @@ pub fn memline_selftest() {
     let (used, high, furn, delta) = (MEM_USED.load(Relaxed), MEM_HIGH.load(Relaxed), MEM_FURN.load(Relaxed), MEM_DELTA.load(Relaxed)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let (delta, rl) = memcensus::report(MEM_FIRST_HIGH.load(Relaxed), high, delta, src); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let src = rl.as_str(); // MEMLINE2 (B821): the census lines; the delta scored is net of the count-once growth (raw printed beside). MEMLINEREBUILD (B1009): a rebuild scored net of the session's retained set; `src=` carries `retained_kb= leaked_kb=`. LINE-NEUTRAL append, code first
     let furn_read = furn != u64::MAX;
     let (high_kb, furn_kb) = (high / 1024, if furn_read { furn / 1024 } else { 0 });
-    let measured = builds >= 2 && high > 0 && furn_read;
-    let under = high_kb + furn_kb <= BAR_KB;
-    let pass = measured && delta <= 2;
+    let pass = builds > 1 && high > 0 && furn_read && delta < 3;
     serial_println!(
         ":: MEMLINE: heap_kb={} high_kb={} furniture_kb={} bar_kb={} under={} logout_delta_pct={} -> {} :: src={} builds={} first_high_kb={}",
-        used / 1024, high_kb, Kb(if furn_read { Some(furn_kb) } else { None }), BAR_KB, under as u8, delta, if pass { "PASS" } else { "FAIL" }, src, builds, MEM_FIRST_HIGH.load(Relaxed) / 1024
+        used / 1024, high_kb, Kb(if furn_read { Some(furn_kb) } else { None }), BAR_KB, (high_kb + furn_kb <= BAR_KB) as u8, delta, if pass { "PASS" } else { "FAIL" }, src, builds, MEM_FIRST_HIGH.load(Relaxed) / 1024
     );
 }
 

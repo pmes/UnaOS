@@ -295,7 +295,7 @@ file fs/bootstep.rs APP-DEBT ceiling=12444 owner=DESKTOP queue=KWOUT-DESKTOP rul
 file fs/removable.rs APP-DEBT ceiling=16185 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=0 tokens=0 -- mixed by the mention rule: names app code (video/notify.rs 5) (split owed: the kernel part stays)
 file hidstall.rs APP-DEBT ceiling=44117 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (video/lag.rs 3) (split owed: the kernel part stays)
 file input/gestures.rs APP-DEBT ceiling=4966 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the trackpad gesture recogniser: how the desktop behaves
-file loginfurn.rs APP-DEBT ceiling=5195 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the bare login
+file loginfurn.rs APP-DEBT ceiling=5175 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the bare login
 file main.rs APP-DEBT ceiling=172066 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=202 tokens=249 -- the kernel entry mixed with desktop, app and fixture ignition (split owed: boot stays kernel)
 file pal.rs APP-DEBT ceiling=29728 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=10 tokens=10 -- mixed by the mention rule: names app code (ui.rs 5, video/lag.rs 2, video/theme.rs 2, video/keymap.rs 1) (split owed: the kernel part stays)
 file pointerfeel.rs APP-DEBT ceiling=13816 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (video/lag.rs 3, video/notify.rs 1) (split owed: the kernel part stays)

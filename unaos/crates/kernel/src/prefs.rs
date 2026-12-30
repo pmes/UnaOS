@@ -3464,16 +3464,15 @@ mod latefix {
         reread();
         let dropped = laid && !kept_here();
         let is_held = held(D) && save_domain(D).is_err() && read_all(&domain_path(D)).as_deref() == Some(&bad[..]);
-        let fixed = write_all(&domain_path(D), b"[fixlate]\nlate = 7\n").is_ok();
-        for _ in 0..4 {
+        // Another fixture may have the disk for a moment.
+        let fix = (0..9).any(|_| {
+            let w = write_all(&domain_path(D), b"[fixlate]\nlate = 7\n").is_ok();
             damage_watch();
             reread();
-            if !held(D) {
-                break;
-            }
-        }
+            w && !held(D)
+        });
         FIXTURE_QUIET.store(false, Ordering::Release);
-        let lifted = fixed && !held(D) && get(D, K) == Some(PrefValue::Int(7)) && on_file() == Some(7);
+        let lifted = fix && !held(D) && get(D, K) == Some(PrefValue::Int(7)) && on_file() == Some(7);
         let _ = store_mt().unlink(&domain_path(D), crate::fs::vfs::KERNEL_PRINCIPAL);
         let t0 = crate::arch::ms();
         while ON_DISK.lock().iter().any(|x| x == D) && crate::arch::ms().wrapping_sub(t0) < 5_000 {
