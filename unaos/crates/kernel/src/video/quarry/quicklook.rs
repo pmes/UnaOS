@@ -563,24 +563,35 @@ fn make(k: &PicKey, stop: fn() -> bool) -> Result<(Vec<u32>, usize, usize), Stri
 
 /// Each pass: a picture nobody looks at any more (the panel was closed, the selection moved on) is not made to its end nor
 /// begun, and one that no core will ever make says so on its card.
+///
+/// P41: the locks here are taken in one order, [`PANEL`], [`PICS`], the road's request, as [`show`] takes them by way of
+/// [`picture_of`]; `looked_at` takes the first (and the columns' own), so it is asked with neither of the others held.
 #[cfg(feature = "facet")]
 fn make_or_stop() {
     let looked_at = |k: &PicKey| (super::is_open() && super::millercols::wants(&k.0)) || (is_open() && PANEL.lock().as_ref().is_some_and(|p| p.path == k.0));
-    if PICS.lock().now.clone().is_some_and(|k| !looked_at(&k)) && !MAKING.unwanted() {
+    let now = PICS.lock().now.clone();
+    if now.is_some_and(|k| !looked_at(&k)) && !MAKING.unwanted() {
         MAKING.ask(true, |_| {});
     }
     MAKING.pass();
     let Some((ms, never)) = MAKING.waiting() else { return };
+    let mut next = None;
+    MAKING.ask(false, |w| next = w.clone());
+    let Some(k) = next else { return };
+    let looked = looked_at(&k);
+    if looked && !(never && ms > crate::video::wallpaper::NO_CORE_MS) {
+        return;
+    }
+    let mut mine = false; // (another may be asked for since)
     MAKING.ask(false, |w| {
-        if w.as_ref().is_some_and(|k| !looked_at(k)) {
+        mine = w.as_ref() == Some(&k);
+        if mine {
             *w = None;
         }
-        if never && ms > crate::video::wallpaper::NO_CORE_MS {
-            if let Some(k) = w.take() {
-                made(&mut PICS.lock(), k, Err(String::from(crate::video::wallpaper::NO_CORE)));
-            }
-        }
     });
+    if mine && looked {
+        made(&mut PICS.lock(), k, Err(String::from(crate::video::wallpaper::NO_CORE)));
+    }
 }
 
 #[cfg(feature = "facet")]
