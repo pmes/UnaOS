@@ -4633,11 +4633,13 @@ pub(crate) mod sysimg {
         /// The status was read since the tab became visible.
         fresh: bool,
         owed: Owed,
-        /// The last action's outcome (a refusal), shown in the sentence row when nothing else is.
+        /// The last action's outcome (a refusal), shown in the sentence row.
         said: String,
+        /// The volume whose image fits only in place of the staged one, after the pane said so: a second press on it goes on.
+        asked: String,
     }
 
-    static M: crate::sync::Mutex<Model> = crate::sync::Mutex::new(Model { st: None, cands: Vec::new(), picking: false, fresh: false, owed: Owed::None, said: String::new() });
+    static M: crate::sync::Mutex<Model> = crate::sync::Mutex::new(Model { st: None, cands: Vec::new(), picking: false, fresh: false, owed: Owed::None, said: String::new(), asked: String::new() });
 
     /// The compact card's mark size (none: the System image rows need its height).
     pub fn card_mark(_full: usize) -> usize {
@@ -4653,10 +4655,10 @@ pub(crate) mod sysimg {
         };
         let (staged, note) = if let Some(s) = &st.staged {
             let when = if s.at == 0 { String::from("time unknown") } else { crate::clock::locale::fmt_stamp_in(&crate::clock::locale::current(), s.at) };
-            (format!("{} from {} · {}", s.sha, s.src, when), String::from(NOTE_STAGED))
+            (format!("{} from {} · {}", s.sha, s.src, when), String::from(if said.is_empty() { NOTE_STAGED } else { said }))
         } else if let Some(n) = st.set_aside {
             let boot = if n == 0 { String::from("boot unknown") } else { format!("boot {}", n) };
-            (String::from("set aside"), format!("The staged image did not reach the desktop and was set aside ({})", boot))
+            (String::from("set aside"), if said.is_empty() { format!("The staged image did not reach the desktop and was set aside ({})", boot) } else { String::from(said) })
         } else {
             (String::from("nothing staged"), String::from(said))
         };
@@ -4711,10 +4713,13 @@ pub(crate) mod sysimg {
                     m.picking = false;
                 } else if k == n && x % (VOL_W + 10) < SMALL_W {
                     m.picking = false;
+                    m.said.clear();
+                    m.asked.clear();
                 }
             } else if x < STAGE_W {
                 m.picking = true;
                 m.said.clear();
+                m.asked.clear();
                 m.fresh = false; // the list is read again on the pass
             }
         }
@@ -4735,10 +4740,15 @@ pub(crate) mod sysimg {
     /// `vols` (`None` = the removable volumes mounted now).
     pub fn run_in(src: &crate::fs::vfs::MountTable, vols: Option<&[String]>) {
         let owed = core::mem::replace(&mut M.lock().owed, Owed::None);
+        let asked = M.lock().asked.clone();
+        let mut ask = if matches!(owed, Owed::None) { asked.clone() } else { String::new() };
         let said = match owed {
-            Owed::Stage(v) => Some(match abimage::stage_from_in(src, &v) {
+            Owed::Stage(v) => Some(match abimage::stage_from_in(src, &v, asked == v) {
                 Ok(_) => String::new(),
-                Err(w) => w,
+                Err(w) => {
+                    if w == abimage::ONE_ROOM { ask = v; }
+                    w
+                }
             }),
             Owed::Remove => Some(match abimage::remove_set_aside() {
                 Ok(()) => String::from("The set-aside image was removed"),
@@ -4752,6 +4762,8 @@ pub(crate) mod sysimg {
             None => abimage::volumes(),
         };
         let mut m = M.lock();
+        m.picking |= !ask.is_empty(); // the volumes stay offered, with Cancel
+        m.asked = ask;
         m.st = Some(st);
         m.cands = cands;
         m.fresh = true;
@@ -4782,6 +4794,7 @@ pub(crate) mod sysimg {
         m.fresh = false;
         m.picking = false;
         m.said.clear();
+        m.asked.clear();
     }
 
     /// The settings service pass: while About is showing, read the status once and run any owed action.
@@ -4792,6 +4805,8 @@ pub(crate) mod sysimg {
             if !vis {
                 m.fresh = false;
                 m.picking = false;
+                m.said.clear();
+                m.asked.clear();
                 return;
             }
             !m.fresh || !matches!(m.owed, Owed::None)

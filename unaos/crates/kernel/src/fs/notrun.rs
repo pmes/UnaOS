@@ -7,7 +7,7 @@
 //! `:: <WORD>: <what is missing> -> NOT RUN ::`. Each answer is a fact of the build or of the machine, never a lane's name.
 //! Compiled into witness images only: an image without this file judges every one of them.
 
-/// `tests updateui`.
+/// `tests updateui`, `tests abimage`.
 #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "wc", feature = "witness"))]
 mod updwit;
 
@@ -15,7 +15,10 @@ mod updwit;
 pub fn ensure() {
     *crate::tests::UNJUDGED.lock() = Some(|name, port| if name == "install" { root_disk(port) } else { said(name) });
     #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "wc"))]
-    crate::tests::register_root("updateui", updwit::updateui_selftest);
+    {
+        crate::tests::register_root("abimage", updwit::abimage_selftest);
+        crate::tests::register_root("updateui", updwit::updateui_selftest);
+    }
     // the card's type registry may be built already, and then nothing of this boot stamps it
     crate::tests::register_root("rootacl", crate::fs::rootacl::selftest);
 }
