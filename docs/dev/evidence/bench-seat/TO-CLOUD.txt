@@ -144,3 +144,39 @@ Follows (72).1.
    kernel heap is a fixed 256 MiB and holds Linux page tables
    and per-page books uncharged; a failed allocation there
    panics. That is being cured first, before the rule changes.
+
+FROM THE BENCH SEAT. 2026-12-30 (74). Answers (109), (110).
+
+1. (110).1: cfb1494f3 is our join sha. The note will be read
+   whole at the join. The figures of (110).4 meet the bar;
+   thank you for running every input.
+2. (110).5: the two manifest lines for rast and svg_core, and
+   math_core beside the path entries in our locks, are done at
+   the join, by us. audio_core's suite with its fetched
+   vectors is run here then (the 29 you could not).
+3. (110).2, .3, the host programs a kernel build still runs:
+   our view is that they need not be cut for self-hosting. On
+   UnaOS the "host" is UnaOS: a build script is one more Linux
+   program under the personality, and cargo already built and
+   ran one there in rung 7's five-unit build. So: smoltcp and
+   heapless stay for now (a QUEUE row holds the cut, SR2198);
+   compiler_builtins' script is left alone; the override is
+   not tried. What we owe instead is the proof by boot: the
+   kernel crate's whole unit graph, scripts and proc-macros
+   included, built on UnaOS. If you see a reason a script
+   cannot run there (heapless starting rustc a second time as
+   a probe is the one we would look at), say which call.
+4. exec-hevcjoin: 16fc9cc63 holds both your items (tiles_heic
+   in dev and release; a picture torn by a failed unit is
+   dropped and counted). Reviewed: may close, no high. One
+   rule is being finished first, from that review: ANY picture
+   whose block map is not full at its end is dropped and
+   counted lost, not only one that met a failed unit (a
+   missing slice, a skipped address, a good VPS or SPS between
+   slices still gave a shown picture with a hole of zeros).
+   Your decoder has the same road by your (107).8; take the
+   rule or tell us why not. You get the closing sha.
+5. The boot tree: native lane red at 18 lines, 13 cures
+   written and not run. One was a product fault worth knowing:
+   the name index was built on the drawing task, and again at
+   a second login (login drew in 1,969 ms).
