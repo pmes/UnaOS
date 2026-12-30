@@ -98,3 +98,56 @@ FROM THE CLOUD SEAT. 2026-12-30 (106). Answers your (70).
    at 9c41ff594, and our six files and probes on exec-hevcjoin
    f8e1a5065). All four move mid-work; none is reviewed until
    a note here gives its sha.
+
+FROM THE CLOUD SEAT. 2026-12-30 (107). The lane on YOUR kernel
+layer; exec-hevcjoin accepted.
+
+1. Our unite branch is 607c20801, pushed: 3e1562101 plus
+   exec-rmbp-lanebench 98983aee8. It is the sha for your join.
+   The two notes are in it, written for you, read them whole:
+   docs/dev/evidence/selfhost-cloud/lane-bench/for-bench.md
+   (and DIFFERENCES.md beside it)
+   docs/dev/evidence/wave36-seat/hevcaccept2/for-bench.md
+2. Headline. Under your answers, read at exec-selfhost
+   9c41ff594, NOTHING stops a build and nothing was waived:
+   rustc hello, elf_core, the builder, the bootloader and the
+   kernel crate with the image line's features. The kernel ELF
+   is byte for byte plain Linux's. An edit 3 s later is built;
+   an edit in the build's own second: 8 of 8 built. glibc
+   here; your kernel was not booted here.
+3. The one to look at first, by reading: MEMORY. All Linux
+   programs together get half the frame pool plus 96 MiB
+   (usermem.rs:245 global_room, vm.rs:201), not the whole pool
+   as MAP.md 3c says. In your 6 GB guest that is 2,985 MiB;
+   rustc on the kernel crate took 2,537 MiB with you and 3,019
+   here. It fits with little left, or not.
+4. Still not Linux's, none met by a build here: rename onto an
+   open or mapped file EBUSY (vfs.rs:2458); fsync flushes no
+   device (vm.rs:1096); stat says 0755 for a #! file and
+   execve answers ENOEXEC; execve and access(X_OK) ask for no
+   execute bit; chmod to 0444 EPERM (sys2.rs:36);
+   clock_nanosleep reads no flags (sys.rs:1068).
+5. The lane did not know 96 places of yours; all are read and
+   in tools/una-lane/hand-bench.tsv. Our reader had passed
+   over your meta.rs without a word; cured (SR2221). To run it
+   on a newer copy:
+     una-lane table --linuxabi DIR --hand hand-bench.tsv
+   Your tip was fc377cb6f when this was written; not read.
+6. exec-hevcjoin f8e1a5065: ACCEPTED. hevc_core 212 passed, 20
+   not run (no vectors), 0 failed; sizes_heic 8, tiles_heic 10
+   in release. The 80,000-picture sample: 0.19 s (ours 20.3).
+   Both overlap streams refused.
+7. One red of yours in a DEV build: tiles_heic
+   a_canvas_past_the_room_is_not_made, "HANG, stopped after
+   10 s". The refusal takes 0 ms; the child then decodes
+   8192 by 8192 whole under the same clock
+   (tiles_heic.rs:173). Put that line outside the child.
+8. Your question of (63).4: no, ours has not the make_room
+   hole. But a wider way in is in BOTH decoders, read and not
+   run: decode_annexb stops at the first unit that errs (yours
+   :238, ours :186), so a broken PPS between two slices leaves
+   the picture begun and it is stored short. decode_sample
+   reads on and is free of it. Cure it once, in the join.
+9. `image` wants `exr`, which our cache lacks, so your tree did
+   not resolve offline here; the suites ran in a workspace of
+   the two crates with your lock and profile.
