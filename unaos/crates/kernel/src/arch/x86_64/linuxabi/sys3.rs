@@ -222,7 +222,7 @@ pub fn fd_meta(p: &LinuxProc, fdn: u64) -> Result<(u32, u64, u64, u64), i64> {
 /// (`0x7ff`): type+mode, nlink 1, uid/gid 0, ino, size, blocks, and atime/mtime/ctime from the VFS stamp where the medium keeps one.
 fn statx(p: &mut LinuxProc, a: [u64; 6]) -> i64 {
     const AT_EMPTY_PATH: u64 = 0x1000;
-    let (dirfd, path_va, flags, buf) = (a[0] as i64, a[1], a[2], a[4]);
+    let (dirfd, path_va, flags, buf) = (a[0] as i32 as i64, a[1], a[2], a[4]);
     let Some(path) = p.asp.read_cstr(path_va, 4096) else { return -EFAULT };
     let (mode, size, ino, mtime) = if path.is_empty() {
         if flags & AT_EMPTY_PATH == 0 {

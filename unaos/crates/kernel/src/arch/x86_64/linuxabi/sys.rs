@@ -140,6 +140,7 @@ pub fn resolve(p: &LinuxProc, dirfd: i64, va: u64) -> Result<String, i64> {
     if path.is_empty() {
         return Err(-ENOENT);
     }
+    let dirfd = dirfd as i32 as i64; // an `int`: busybox's cp passes AT_FDCWD with the upper half clear (SR10801)
     let base = if path.starts_with('/') || dirfd == AT_FDCWD {
         p.cwd.clone()
     } else {

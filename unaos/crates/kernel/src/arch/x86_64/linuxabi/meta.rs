@@ -83,6 +83,7 @@ fn set_times(pin: &ObjRef, who: &str, t: [Time; 2]) -> i64 {
 
 /// `utimensat(dirfd, path, times, flags)`; `path` NULL = the open file `dirfd` (`futimens`).
 fn utimensat(p: &LinuxProc, dirfd: i64, path: u64, va: u64, flags: u64) -> i64 {
+    let dirfd = dirfd as i32 as i64;
     if flags & !AT_SYMLINK_NOFOLLOW != 0 {
         return -EINVAL;
     }

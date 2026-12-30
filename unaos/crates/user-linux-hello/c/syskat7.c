@@ -11,6 +11,7 @@
  *   mtime   40 fstat, stat, statx by fd and by path give one time, a real one   41 faccessat2
  *   dev     50 /dev/null reads end and writes vanish, it is a character device   51 /dev/zero reads zeros
  *           52 rename over an existing file replaces it   53 a program shows an execute bit, a text file does not
+ *           54 AT_FDCWD with the upper half of the register clear names the working folder
  *   clock   55 REALTIME is a real date and agrees with a file written now   56 MONOTONIC does not go back   57 a bad id is -EINVAL
  * Prints "syskat7 ok threads=40 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok clock=ok clock_ns=<per call> checks=<n>" and exits 0.
  */
@@ -249,6 +250,8 @@ static void t_dev(const char *file)
     g = S4(257, -100, two, 01101, 0644);
     CHECK(g_dv, 52, f >= 0 && g >= 0 && S3(1, f, "old one", 7) == 7 && S3(1, g, "new", 3) == 3 && S1(3, f) == 0 && S1(3, g) == 0);
     CHECK(g_dv, 52, S2(82, two, file) == 0 && S2(4, file, a) == 0 && a[6] == 3 && S2(4, two, a) == -2);
+    /* the folder's descriptor is an int: the upper half of the register says nothing */
+    CHECK(g_dv, 54, S4(262, 0xffffff9cUL, "no-such-name", a, 0) == -2 && S4(257, 0xffffff9cUL, "no-such-name", 0, 0) == -2);
     CHECK(g_dv, 53, S2(4, file, a) == 0 && !((u32)a[3] & 0111) && S2(4, self, a) == 0 && ((u32)a[3] & 0111));
 g_dv_end:
     S1(87, file);
