@@ -71,5 +71,15 @@ futures-util = "0.3"
 directories = "6.0.0"
 
 # AETHERSTYLE (SR54): tests/style_time.rs verifies its fetched vectors with UnaOS's own SHA-256.
+# FONTSIZE (SR10610): AETHER.ELF's whole program as a host test: its header is painted and clicked (tests/elf_chrome/wiring.rs).
+[[test]]
+name = "elf_chrome"
+path = "../../unaos/crates/user-aether/src/main.rs"
+
 [dev-dependencies]
+una-abi = { path = "../../unaos/crates/una-abi" }
+vein_ring3 = { path = "../../unaos/libs/sys/vein_ring3" }
+vein_core = { path = "../../unaos/libs/sys/vein_core", default-features = false }
+edit_core = { path = "../../unaos/libs/text/edit_core" }
+palette_core = { path = "../../unaos/libs/sys/palette_core" }
 crypto_core = { path = "../../unaos/libs/sys/crypto_core" }

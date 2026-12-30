@@ -1,5 +1,5 @@
-#![no_std]
-#![no_main]
+#![cfg_attr(not(test), no_std)]
+#![cfg_attr(not(test), no_main)]
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
@@ -78,6 +78,13 @@
 // fetches the page's icon once (`favicon`, pixel_core) for the tab's favicon tile.
 
 extern crate alloc;
+// The host's test of the whole program (handlers/aether/Cargo.toml `elf_chrome`) has no font8x8 to link: a grid of blanks.
+#[cfg(test)]
+extern crate self as font8x8;
+#[cfg(test)]
+pub mod legacy {
+    pub static BASIC_LEGACY: [[u8; 8]; 128] = [[0; 8]; 128];
+}
 
 mod net; // AETHERNET (LEDGER SR110): http:// and https:// pages — the net module's head has the mechanism
 mod paint;
@@ -86,13 +93,13 @@ mod sys;
 mod theme;
 mod txt;
 mod ui;
+mod elide; // FONTSIZE (SR10610): how much of a long text is shaped to be shown
 mod chrome; // AETHERMETAL4 (SR109): the chrome (tabs, omnibox, history, bookmarks, downloads, zoom)
 mod store; // AETHERMETAL4 (SR109): the chrome's files under the home (SYS_WHOAMI + SYS_PATH_*)
 mod pdf; // PDF4KERNEL (rmbp-ledger B999): a PDF opens over pdf_core — the pdf module's head has the mechanism
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::cell::RefCell;
 use html_core::NodeId;
 use layout_core::hit::TextBox;
 use layout_core::{FontSel, NodeMap};
@@ -104,7 +111,7 @@ use una_abi::{
 
 use sys::{exit, now_ms, sleep_ms, sys, write};
 
-#[global_allocator]
+#[cfg_attr(not(test), global_allocator)]
 static HEAP: vein_ring3::heap::Heap = vein_ring3::heap::Heap::sbrk(); // MEMROOM (R8): the private copy moved to vein_ring3::heap (archived under wip/memroom/)
 
 /// The compositor's window ceiling (FB_WIN_MAX_W/H on x86): the surface is always this stride.
@@ -219,6 +226,10 @@ struct Page {
     links: Vec<NodeId>,
     /// PDF4KERNEL (B999): the open PDF this page shows instead of its (empty) document; dropped with the page.
     pdf: Option<pdf::View>,
+    /// FONTSIZE (SR10610): the browser wrote this page, because nothing came from `path`.
+    own: bool,
+    /// FONTSIZE (SR10610): the bytes a page of the network came as, which is what is saved.
+    source: Option<Vec<u8>>,
 }
 
 impl Page {
@@ -243,6 +254,8 @@ impl Page {
             box_link: Vec::new(),
             links,
             pdf: None,
+            own: false,
+            source: None,
         }
     }
 
@@ -282,10 +295,17 @@ struct App {
     /// The Tab-focused link (index into `Page::links`).
     focus: Option<usize>,
     find: Option<ui::Find>,
-    flash: Option<(String, u64)>,
+    flash: Option<Flash>,
     /// AETHERMETAL4 (SR109): the active tab's session history (the host model), and the chrome.
     hist: chrome::history::SessionHistory,
     ch: chrome::Chrome,
+}
+
+/// What the status line says for a while.
+struct Flash {
+    text: String,
+    address: Option<(String, Option<String>)>,
+    until: u64,
 }
 
 impl App {
@@ -309,7 +329,12 @@ impl App {
         }
     }
     fn flash(&mut self, s: String) {
-        self.flash = Some((s, now_ms() + FLASH_MS));
+        self.flash = Some(Flash { text: s, address: None, until: now_ms() + FLASH_MS });
+        self.dirty = true;
+    }
+    /// `text`, then an address (relative to `base` when there is one), shown by [`elide::address`].
+    fn flash_address(&mut self, text: &str, address: String, base: Option<String>) {
+        self.flash = Some(Flash { text: String::from(text), address: Some((address, base)), until: now_ms() + FLASH_MS });
         self.dirty = true;
     }
     /// Forget the per-page interaction (a new page, a relayout).
@@ -335,7 +360,10 @@ fn lay(p: &mut Page, fonts: &mut txt::Fonts, w: i32, h: i32) {
         p.doc_h = 0.0;
         return;
     }
+    // FONTSIZE (SR10610): on the allowance of the page's layouts.
+    fonts.begin(txt::Part::Layout);
     let tree = layout_core::layout(&style::Doc(p.doc), &p.sty, fonts, (w as f32, h as f32));
+    fonts.end(txt::Part::Layout);
     p.lines = tree.inline.values().map(|il| il.lines.len()).sum();
     p.blocks = tree
         .node_map
@@ -453,6 +481,11 @@ fn fetch(path: &str) -> Result<(Vec<u8>, String), i64> {
     if net::is_net(path) {
         return net::fetch(path); // AETHERNET (SR110): (body, final URL) off the network
     }
+    read_volume(path)
+}
+
+/// [`fetch`] for what must not make a request: the volume alone.
+fn read_volume(path: &str) -> Result<(Vec<u8>, String), i64> {
     let mut err = 0i64;
     let twin = alloc::format!("/boot{}", path);
     let tries: [&str; 2] = [path, if path.starts_with("/system/") { twin.as_str() } else { "" }];
@@ -474,9 +507,25 @@ fn fetch(path: &str) -> Result<(Vec<u8>, String), i64> {
     Err(err)
 }
 
+/// FONTSIZE (SR10610): THE road of everything a page holds, whatever its kind (this program has two: a picture, [`image_inputs`],
+/// and the page's icon, [`favicon`]): `href` resolved against the page at `page`, and fetched. What an `https` page
+/// holds is asked for over `https` or not at all (`net::fetch_sub`), so nothing on an `https` page came over `http`. A page of the
+/// volume has no mark either, and its `http` pictures are fetched as they are. None: `href` leads nowhere this program goes.
+fn subresource(page: &str, href: &str) -> Option<(String, Result<Vec<u8>, i64>)> {
+    let (src, _) = resolve(page, href).ok()?;
+    let got = if net::is_net(&src) { net::fetch_sub(page, &src) } else { read_volume(&src) };
+    Some((src, got.map(|(bytes, _)| bytes)))
+}
+
 /// Load `path` as the page (`push` = a new history entry; Back/Forward move along the list instead).
 fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how: &[u8], push: bool) {
     let fetched = if path == chrome::NEWTAB { Ok((chrome::newtab_html(app).into_bytes(), String::from(path))) } else { fetch(path) }; // SR109
+    let source = fetched.as_ref().ok().filter(|_| net::is_net(path)).and_then(|(b, _)| {
+        let mut v = Vec::new();
+        v.try_reserve_exact(b.len()).ok()?;
+        v.extend_from_slice(b);
+        Some(v)
+    });
     let (fetched, view) = pdf::take(path, fetched, fonts, app.w, app.h - paint::status_h()); // PDF4KERNEL (B999): a PDF opens as a pdf::View
     let (html, got, code) = match fetched {
         Ok((b, got)) => (String::from_utf8_lossy(&b).into_owned(), Some(got), 0),
@@ -484,7 +533,7 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
             alloc::format!(
                 "<!doctype html><title>Aether</title><style>body{{color:#5a1010}}</style><h1>Not found</h1>\
 <p>The page <code>{}</code> could not be read from the {} (code {}).</p><p>Backspace goes back.</p>",
-                esc(path),
+                esc(&elide::address_text(path)),
                 if net::is_net(path) { "network" } else { "volume" }, // AETHERMETAL5: the omnibox's URLs and searches fetch
                 e
             ),
@@ -495,9 +544,12 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
     let read = got.is_some();
     let mut new = Page::open(&html, got.unwrap_or_else(|| String::from(path)), app.w, app.h);
     new.pdf = view; // PDF4KERNEL (B999)
+    new.own = !read;
+    new.source = source;
     drop(html);
     let old = core::mem::replace(page, new);
     old.free(); image_inputs(page); // AETHERIMAGEINPUTELF (SR683): an image input's bitmap before lay, which sizes its box
+    fonts.new_page();
     lay(page, fonts, app.w, app.h);
     app.scroll = 0.0;
     app.find = None;
@@ -514,7 +566,11 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
     l.put(b" path=").put(cut(page.path.as_bytes(), 72)).put(b" lines=").dec(page.lines as i64);
     l.put(b" hist=").dec(app.hist.index() as i64 + 1).put(b"/").dec(app.hist.len() as i64).put(b" ::");
     l.wire();
-    app.flash(if read { page.path.clone() } else { alloc::format!("not found: {}", path) });
+    match (read, chrome::url_of(&page.path)) {
+        (true, url) if url.is_empty() => app.flash(page.path.clone()),
+        (true, url) => app.flash_address("", url, None),
+        _ => app.flash_address("not found: ", chrome::url_of(path), None),
+    }
     chrome::loaded(app, page, read);
     if read && page.path != chrome::NEWTAB {
         favicon(app, page); // AETHERSIDETABS2 (SR143): the tab's favicon tile, one fetch per page load
@@ -523,7 +579,7 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
 
 /// AETHERSIDETABS2 (SR143): the page's icon — the first `<link>` whose `rel` names an icon (`icon`, `shortcut icon`,
 /// `apple-touch-icon[-precomposed]`; `data:` skipped), else `/favicon.ico` on a network page's origin (the host
-/// engine's `net::favicon_url` rule) — fetched ONCE through `fetch` (the volume or AETHERNET), decoded by pixel_core
+/// engine's `net::favicon_url` rule) — fetched ONCE through `subresource` (the volume or AETHERNET), decoded by pixel_core
 /// (the still-image core http_core already links: PNG, JPEG, GIF, BMP, QOI, WebP; an ICO is refused, no icon), and
 /// handed to the chrome as `sidetabs::favicon_tile`'s 16 px tile for the active tab — or `None`, the letter tile.
 /// Wire: `:: AETHER: favicon -> PASS w=<w> h=<h> src=<url> ::` / `SKIP reason=none ::` (no icon declared: not a failure,
@@ -543,14 +599,14 @@ fn favicon(app: &mut App, page: &Page) {
     let href = declared.or_else(|| net::is_net(&page.path).then(|| String::from("/favicon.ico")));
     let id = app.ch.strip.active();
     let mut l = Line::new(b":: AETHER: favicon -> ");
-    let Some(src) = href.and_then(|h| resolve(&page.path, &h).ok()).map(|(p, _)| p) else {
+    let Some((src, got)) = href.and_then(|h| subresource(&page.path, &h)) else {
         app.ch.set_icon(id, None);
         l.put(b"SKIP reason=none ::").wire(); // AETHERLANE (rmbp-ledger B1004): a page with no icon is not a failure
         return;
     };
-    let tile = match fetch(&src) {
+    let tile = match got {
         Err(_) => Err(b"fetch" as &[u8]),
-        Ok((bytes, _)) => pixel_core::decode(&bytes)
+        Ok(bytes) => pixel_core::decode(&bytes)
             .ok()
             .and_then(|i| chrome::sidetabs::favicon_tile(i.width, i.height, &i.rgba).map(|t| (i.width, i.height, t)))
             .ok_or(b"decode" as &[u8]),
@@ -574,7 +630,7 @@ fn follow(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, href: &str, ho
     match resolve(&page.path, href) {
         Err(r) => {
             Line::new(b":: AETHER: nav -> FAIL reason=").put(r).put(b" how=").put(how).put(b" href=").put(cut(href.as_bytes(), 64)).put(b" ::").wire();
-            app.flash(alloc::format!("cannot open {}", href));
+            app.flash_address("cannot open ", String::from(href), chrome::base_of(page));
         }
         Ok((path, frag)) if path == page.path && frag.is_some() => {
             // Same document: scroll to the element with that id (its first text box); a same-document entry (SR109).
@@ -648,7 +704,7 @@ fn focus_next(app: &mut App, page: &Page) {
             Line::new(b":: AETHER: focus -> FAIL reason=not-painted href=").put(cut(h.as_bytes(), 48)).put(b" ::").wire();
         }
     }
-    app.flash(h);
+    app.flash_address("", h, chrome::base_of(page));
 }
 
 /// Ctrl+C / Cmd+C: the selection to the compositor's clipboard (SYS_CLIP_SET).
@@ -727,18 +783,18 @@ fn overlay(app: &App, page: &Page, cv: &mut paint::Canvas, fonts: &txt::Fonts) {
         } else {
             alloc::format!("Find: {}_  {}/{}", f.q, f.cur + 1, f.hits.len())
         };
-        paint::status(cv, fonts, &s, !f.q.is_empty() && f.hits.is_empty());
+        paint::status(cv, fonts, &s, None, !f.q.is_empty() && f.hits.is_empty());
     } else if let Some(l) = app.hover {
-        paint::status(cv, fonts, &ui::href(page.doc, l), false);
-    } else if let Some((s, _)) = &app.flash {
-        paint::status(cv, fonts, s, false);
+        paint::status(cv, fonts, "", Some((&ui::href(page.doc, l), chrome::base_of(page).as_deref())), false);
+    } else if let Some(f) = &app.flash {
+        paint::status(cv, fonts, &f.text, f.address.as_ref().map(|(a, b)| (a.as_str(), b.as_deref())), false);
     } else if let Some(v) = &page.pdf {
-        paint::status(cv, fonts, &v.status(app.scroll, app.h - paint::status_h()), false); // PDF4KERNEL (B999): "Page p / n"
+        paint::status(cv, fonts, &v.status(app.scroll, app.h - paint::status_h()), None, false); // PDF4KERNEL (B999): "Page p / n"
     }
 }
 
-#[no_mangle]
-#[link_section = ".text.entry"]
+#[cfg_attr(not(test), no_mangle)]
+#[cfg_attr(not(test), link_section = ".text.entry")]
 pub extern "C" fn _start() -> ! {
     let _ = &APP_NOTE;
     let base = landmark_base();
@@ -843,7 +899,7 @@ pub extern "C" fn _start() -> ! {
     // The page owns its arena (`Page::open`); a navigation frees it after the layout tree that borrows it.
     let mut page = Page::open(&html, String::from_utf8_lossy(path).into_owned(), app.w, app.h); image_inputs(&page); // AETHERIMAGEINPUTELF (SR683)
     drop(html);
-    let mut fonts = txt::Fonts(RefCell::new(txt));
+    let mut fonts = txt::Fonts::new(txt);
     radius_witness(&mut fonts); // KERNELRADIUSTWIN (SR9679): the elliptical-corner witness, before the page's own layout
     lay(&mut page, &mut fonts, app.w, app.h);
     justify_witness(&mut fonts); // AETHERJUSTIFYELF (SR9682): the justified-paragraph witness, once, after the page's own layout
@@ -1023,14 +1079,17 @@ pub extern "C" fn _start() -> ! {
             }
             k += 1;
         }
-        if app.relayout {
+        // FONTSIZE (SR10610): the last layout ran out of its frame's budget and put some text off.
+        let owed = fonts.owed_layout();
+        app.dirty |= owed | fonts.owed_paint(); // or a paint left glyphs blank
+        if app.relayout || owed {
             lay(&mut page, &mut fonts, app.w, app.h);
             app.relayout = false;
             app.scroll = app.scroll.clamp(0.0, app.max_scroll(&page));
             app.reset_view(); // the text boxes moved: selection offsets and the hover are stale
             find_refresh(&mut app, &page, false);
         }
-        if app.flash.as_ref().is_some_and(|(_, t)| now_ms() >= *t) {
+        if app.flash.as_ref().is_some_and(|f| now_ms() >= f.until) {
             app.flash = None;
             app.dirty = true;
         }
@@ -1045,11 +1104,12 @@ pub extern "C" fn _start() -> ! {
             if cv.w != app.w || cv.h != app.h {
                 cv = paint::Canvas::new(app.w, app.h);
             }
+            app.dirty = false;
             if let Some(v) = page.pdf.as_mut() {
                 v.paint(&mut cv, app.scroll); // PDF4KERNEL (B999): the pages in place of the (empty) document
             } else {
                 match page.tree.as_ref() {
-                    Some(t) => paint::paint(&mut cv, t, app.scroll, page.bg, &fonts, &page.inks, &marks(&app, &page)),
+                    Some(t) => fonts.part(txt::Part::Paint, || paint::paint(&mut cv, t, app.scroll, page.bg, &fonts, &page.inks, &marks(&app, &page))),
                     None => cv.fill(0, 0, cv.w, cv.h, page.bg),
                 }
             }
@@ -1058,9 +1118,8 @@ pub extern "C" fn _start() -> ! {
                 report(path, src.is_some(), &page, &cv, now_ms().saturating_sub(t_parse), now_ms().saturating_sub(t0)); fixed_selftest(&mut fonts); // AETHERELFFIXEDSTICKY (SR9728)
             }
             wheel_wire(&app, &page, &cv); // AETHERELFPANELSCROLL (SR9729)
-            overlay(&app, &page, &mut cv, &fonts);
+            fonts.part(txt::Part::Status, || overlay(&app, &page, &mut cv, &fonts));
             chrome::blit(&app, &cv, &fonts); // SR109: the chrome on top, the page under it
-            app.dirty = false;
         }
         if let Some(u) = start_url.take_if(|_| reported) {
             follow(&mut app, &mut page, &mut fonts, &u, b"argv");
@@ -1100,6 +1159,7 @@ fn report(path: &[u8], read: bool, p: &Page, cv: &paint::Canvas, ms: u64, total_
     let _ = p.doc;
 }
 
+#[cfg(not(test))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     write(b":: AETHER: panic ::\n");
@@ -1109,7 +1169,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 /// EXECNAME (B322, R82): the launch declaration — it opens a window (SYS_WIN_CREATE), so a bare `aether` detaches
 /// like `bg`. Kept by the x86 link script under a PT_NOTE header; read by `midden_core::app_note_flags`.
 #[used]
-#[link_section = ".note.unaos.app"]
+#[cfg_attr(not(test), link_section = ".note.unaos.app")]
 static APP_NOTE: una_abi::AppNote = una_abi::AppNote::new(una_abi::APP_FLAG_WINDOWED);
 
 /// ONEINSTANCE (rmbp-ledger B734): Aether is a single-instance program — a second `aether <url>` (or a glass launch with
@@ -1131,12 +1191,12 @@ fn open_arg(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts) {
 
 /// AETHERIMAGEINPUTELF (SR683): the host's `collect_image_urls` image-input leg (AETHERIMAGEINPUTFETCH SR461) on this ring.
 /// Every element layout_core's ONE `is_image_input` admits (at most 30, the host's cap), its trimmed `src` (empty and
-/// `data:` skipped) resolved against the page as `favicon` resolves its icon, read through the same `fetch` (the volume
-/// or AETHERNET) and decoded by pixel_core; the bitmaps replace `style`'s store ALWAYS (an empty map on a page with
+/// `data:` skipped) read through `subresource`, as `favicon` reads its icon (the volume or AETHERNET), and decoded by pixel_core; the bitmaps replace `style`'s store ALWAYS (an empty map on a page with
 /// none), before `lay`, so layout_core sizes the box by the decoded size (`ImgHost::img_intrinsic`) and paint.rs
 /// `image_blit` draws it; a failed or missing image leaves the AltText caption. Wire (only on a page with an image
 /// input): `:: AETHER: images -> n=<inputs> decoded=<k> fail=<n-k> ::`.
 fn image_inputs(page: &Page) {
+    net::new_page();
     let doc = page.doc;
     let mut got: alloc::collections::BTreeMap<usize, pixel_core::Image> = alloc::collections::BTreeMap::new();
     let (mut n, mut ok) = (0i64, 0i64); let mut failed = alloc::collections::BTreeSet::new(); // AETHERIMGALTELF (SR695): the admitted nodes that got no bitmap
@@ -1150,9 +1210,9 @@ fn image_inputs(page: &Page) {
         n += 1;
         let src = doc.element(id).and_then(|e| e.attr("src")).map(str::trim).filter(|s| !s.is_empty() && !s.starts_with("data:"));
         let img = src
-            .and_then(|s| resolve(&page.path, s).ok())
-            .and_then(|(p, _)| fetch(&p).ok())
-            .and_then(|(bytes, _)| pixel_core::decode(&bytes).ok())
+            .and_then(|s| subresource(&page.path, s))
+            .and_then(|(_, got)| got.ok())
+            .and_then(|bytes| pixel_core::decode(&bytes).ok())
             .filter(|i| i.width > 0 && i.height > 0 && i.rgba.len() >= (i.width as usize) * (i.height as usize) * 4);
         if let Some(i) = img {
             got.insert(id.0, i);

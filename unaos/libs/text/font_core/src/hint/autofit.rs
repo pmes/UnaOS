@@ -29,6 +29,7 @@
 //! features such as Arabic `isol` are not applied; feature styles apply their own single/alternate/multiple
 //! substitutions only, without GPOS y offsets) and multi-character blue clusters.
 
+use crate::budget::{GlyphWork, Work, MAX_26_6};
 use super::autofit_tables::{SCRIPTS, STYLES, STYLE_FALLBACK, STYLE_NONE_DFLT};
 use super::fixed::{corner_is_flat, div_fix, msb, mul_div, mul_fix, pix_round};
 use super::{Outline, TAG_CONIC, TAG_CUBIC, TAG_ON};
@@ -255,6 +256,8 @@ pub struct AutoHinter {
     styles: Vec<u16>,
     slots: Vec<Slot>,
     upem: i64,
+    /// The face has a Unicode cmap that maps something.
+    mapped: bool,
     /// False for faces with neither `glyf` nor `CFF ` outlines: those are rasterized unhinted.
     pub hintable: bool,
     /// Diagnostics: the segment and edge tables of the last glyph hinted (FreeType's `ftgrid` dump, for oracle
@@ -278,6 +281,7 @@ impl AutoHinter {
         let n = font.num_glyphs as usize;
         let mut styles = vec![STYLE_UNASSIGNED; n];
         let map = font.unicode_map();
+        let work = Work::new(crate::budget::STYLES);
         let lookup = |lo: u32, hi: u32| -> &[(u32, u16)] {
             let a = map.partition_point(|e| e.0 < lo);
             let b = map.partition_point(|e| e.0 <= hi);
@@ -286,7 +290,7 @@ impl AutoHinter {
         let mut dflt = None;
         for (ss, st) in STYLES.iter().enumerate() {
             if st.coverage != Coverage::Default {
-                gsub_coverage(font, ss, &mut styles, false);
+                gsub_coverage(font, ss, &mut styles, false, &work);
                 continue;
             }
             if st.script == super::autofit_tables::SCRIPT_LATN {
@@ -312,11 +316,11 @@ impl AutoHinter {
         }
         for (ss, st) in STYLES.iter().enumerate() {
             if st.coverage == Coverage::Default {
-                gsub_coverage(font, ss, &mut styles, false);
+                gsub_coverage(font, ss, &mut styles, false, &work);
             }
         }
         if let Some(d) = dflt {
-            gsub_coverage(font, d, &mut styles, true);
+            gsub_coverage(font, d, &mut styles, true, &work);
         }
         for s in styles.iter_mut() {
             if *s & STYLE_MASK == STYLE_UNASSIGNED {
@@ -327,6 +331,7 @@ impl AutoHinter {
         AutoHinter {
             styles,
             slots,
+            mapped: !map.is_empty(),
             upem: font.units_per_em.max(1) as i64,
             hintable: matches!(font.outlines, Outlines::Glyf(_) | Outlines::Cff(_)),
             last_debug: None,
@@ -345,7 +350,7 @@ impl AutoHinter {
             if let Slot::Pending = self.slots[style] {
                 let st = &STYLES[style];
                 self.slots[style] = match st.ws {
-                    WritingSystem::Latin => match latin_metrics_init(font, style, self.upem) {
+                    WritingSystem::Latin => match latin_metrics_init(font, style, self.upem, self.mapped) {
                         Some(m) => Slot::Latin(Box::new(m)),
                         None => {
                             // no blue zones: this style's glyphs fall back to `none` (af_latin_metrics_init_blues)
@@ -358,7 +363,7 @@ impl AutoHinter {
                         }
                     },
                     WritingSystem::Cjk | WritingSystem::Indic => {
-                        Slot::Cjk(Box::new(cjk_metrics_init(font, style, self.upem, st.ws == WritingSystem::Cjk)))
+                        Slot::Cjk(Box::new(cjk_metrics_init(font, style, self.upem, st.ws == WritingSystem::Cjk, self.mapped)))
                     }
                     WritingSystem::Dummy => Slot::Dummy,
                 };
@@ -405,7 +410,7 @@ impl AutoHinter {
             }
             return super::cff_hint::hint_cff(font, gid, size);
         }
-        let mut o = raw_outline(font, gid)?;
+        let mut o = raw_outline(font, gid, &GlyphWork::new())?;
         if !(size > 0.0 && size < 16384.0) {
             return None;
         }
@@ -414,6 +419,11 @@ impl AutoHinter {
         let scale = div_fix(size_26_6, self.upem);
         if o.points.is_empty() {
             return Some(o);
+        }
+        // Scaled past what a bitmap may be, the 26.6 sums below would not hold.
+        let most = o.points.iter().map(|p| p.0.abs().max(p.1.abs())).max().unwrap_or(0);
+        if most * scale >> 16 > MAX_26_6 {
+            return None;
         }
         let style = self.resolve(font, gid);
         let nonbase = self.styles.get(gid as usize).map(|s| s & NONBASE != 0).unwrap_or(false);
@@ -480,9 +490,21 @@ impl AutoHinter {
     }
 }
 
+/// What one style's reference glyphs may cost.
+struct StyleWork {
+    steps: Work,
+    glyphs: GlyphWork,
+}
+
+impl StyleWork {
+    fn new() -> Self {
+        StyleWork { steps: Work::new(crate::budget::STYLE), glyphs: GlyphWork::style() }
+    }
+}
+
 /// `af_shaper_get_coverage`: glyphs reachable through the style's GSUB lookups (all features of the script
 /// for a default style, the style's features otherwise) join the style when still unassigned.
-fn gsub_coverage(font: &Font, style: usize, styles: &mut [u16], default_script: bool) {
+fn gsub_coverage(font: &Font, style: usize, styles: &mut [u16], default_script: bool, work: &Work) {
     let Some(gsub) = font.gsub else { return };
     let t = &gsub.0;
     let st = &STYLES[style];
@@ -496,26 +518,26 @@ fn gsub_coverage(font: &Font, style: usize, styles: &mut [u16], default_script: 
         Coverage::Default => Vec::new(),
         Coverage::Features(f) => f.iter().filter_map(|s| s.as_bytes().try_into().ok()).collect(),
     };
-    let lookups = t.collect_lookups(&tags, if feats.is_empty() { None } else { Some(&feats) });
+    let lookups = t.collect_lookups_in(&tags, if feats.is_empty() { None } else { Some(&feats) }, work);
     if lookups.is_empty() {
         return;
     }
-    let mut glyphs = super::coverage::gsub_outputs(t, &lookups);
+    let mut glyphs = super::coverage::gsub_outputs_in(t, &lookups, work).sorted();
     if st.coverage != Coverage::Default {
         // only if the feature substitutes at least one blue character
         let found = st.blues.iter().any(|(s, _)| {
             s.chars().any(|ch| {
                 let g = font.glyph_index(ch);
-                lookups.iter().any(|&l| super::coverage::would_substitute(t, l, g))
+                lookups.iter().take_while(|_| !work.spent()).any(|&l| super::coverage::would_substitute_in(t, l, g, work))
             })
         });
         if !found {
             return;
         }
         if let Some(gpos) = font.gpos {
-            let pl = gpos.0.collect_lookups(&tags, Some(&feats));
-            let pin = super::coverage::gpos_inputs(&gpos.0, &pl);
-            glyphs.retain(|g| !pin.contains(g));
+            let pl = gpos.0.collect_lookups_in(&tags, Some(&feats), work);
+            let pin = super::coverage::gpos_inputs_in(&gpos.0, &pl, work);
+            glyphs.retain(|&g| !pin.contains(g));
         }
     }
     for g in glyphs {
@@ -529,7 +551,7 @@ fn gsub_coverage(font: &Font, style: usize, styles: &mut [u16], default_script: 
 /// The glyphs one blue (or standard) character gives in `style` (`af_shaper_get_cluster`): the cmap glyph for a
 /// default style; for a feature style the glyph(s) after the feature's lookups, or nothing when the feature does
 /// not change it.
-fn cluster_glyphs(font: &Font, style: usize, ch: char) -> Vec<u16> {
+fn cluster_glyphs(font: &Font, style: usize, ch: char, work: &StyleWork) -> Vec<u16> {
     let g = font.glyph_index(ch);
     let st = &STYLES[style];
     let Coverage::Features(feats) = st.coverage else {
@@ -537,16 +559,18 @@ fn cluster_glyphs(font: &Font, style: usize, ch: char) -> Vec<u16> {
     };
     let Some(gsub) = font.gsub else { return Vec::new() };
     let tags: Vec<[u8; 4]> = SCRIPTS[st.script].ot_tags.iter().filter_map(|s| s.as_bytes().try_into().ok()).collect();
+    let work = &work.steps;
+    let Some(sel) = gsub.0.select(&tags, &[], work) else { return Vec::new() };
     let mut lookups = Vec::new();
     for f in feats {
         let Ok(f): Result<[u8; 4], _> = f.as_bytes().try_into() else { continue };
-        if let Some(l) = gsub.0.feature_lookups(&tags, f) {
+        if let Some(l) = sel.lookups(f, work) {
             lookups.extend(l);
         }
     }
     lookups.sort_unstable();
     lookups.dedup();
-    let out = super::coverage::apply_single(&gsub.0, &lookups, g);
+    let out = super::coverage::apply_single_in(&gsub.0, &lookups, g, work);
     if out.len() == 1 && out[0] == g {
         Vec::new()
     } else {
@@ -556,9 +580,9 @@ fn cluster_glyphs(font: &Font, style: usize, ch: char) -> Vec<u16> {
 
 /// The `FT_LOAD_NO_SCALE` outline the autofitter starts from: raw TrueType points, translated by −pp1.x
 /// (`xMin − lsb`, almost always 0).
-fn raw_outline(font: &Font, gid: u16) -> Option<Outline> {
+fn raw_outline(font: &Font, gid: u16, work: &GlyphWork) -> Option<Outline> {
     let Outlines::Glyf(g) = &font.outlines else { return None };
-    let mut o = g.raw_outline(gid)?;
+    let mut o = g.raw_outline_in(gid, work)?;
     // pp1 = xMin − lsb of the glyph — or of its last component when that one is flagged USE_MY_METRICS (each
     // component without the flag restores the composite's own phantom points), recursively.
     let mut mg = gid;
@@ -590,14 +614,15 @@ fn chars_of(s: &str) -> impl Iterator<Item = Option<char>> + '_ {
     })
 }
 
-fn latin_metrics_init(font: &Font, style: usize, upem: i64) -> Option<LatinMetrics> {
+fn latin_metrics_init(font: &Font, style: usize, upem: i64, mapped: bool) -> Option<LatinMetrics> {
     let mut m = LatinMetrics { upem, style, axis: [LatinAxis::default(), LatinAxis::default()] };
-    if font.unicode_map().is_empty() {
+    if !mapped {
         // FT_Select_Charmap failed: metrics stay empty, which in FreeType still "succeeds" with no blues → fails.
         return None;
     }
-    init_widths(font, &mut m);
-    if !init_blues(font, &mut m) {
+    let work = &StyleWork::new();
+    init_widths(font, &mut m, work);
+    if !init_blues(font, &mut m, work) {
         return None;
     }
     Some(m)
@@ -609,12 +634,12 @@ fn latin_constant(upem: i64, c: i64) -> i64 {
 
 /// The standard stem widths of a style per dimension (`af_latin_metrics_init_widths`, shared by the CJK
 /// writing system): stems of the first reference character, sorted and clustered.
-fn std_widths(font: &Font, style: usize, upem: i64) -> [Vec<Width>; 2] {
+fn std_widths(font: &Font, style: usize, upem: i64, work: &StyleWork) -> [Vec<Width>; 2] {
     let sc = &SCRIPTS[STYLES[style].script];
     let mut gid = 0u16;
     for ch in chars_of(sc.standard) {
         let Some(ch) = ch else { continue };
-        let g = cluster_glyphs(font, style, ch);
+        let g = cluster_glyphs(font, style, ch, work);
         if g.len() > 1 {
             continue;
         }
@@ -625,7 +650,7 @@ fn std_widths(font: &Font, style: usize, upem: i64) -> [Vec<Width>; 2] {
     }
     let mut widths: [Vec<Width>; 2] = [Vec::new(), Vec::new()];
     if gid != 0 {
-        if let Some(o) = raw_outline(font, gid) {
+        if let Some(o) = raw_outline(font, gid, &work.glyphs) {
             if !o.points.is_empty() {
                 let mut h = Hints { upem, x_scale: 0x10000, y_scale: 0x10000, ..Default::default() };
                 h.reload(&o);
@@ -653,8 +678,8 @@ fn std_widths(font: &Font, style: usize, upem: i64) -> [Vec<Width>; 2] {
     widths
 }
 
-fn init_widths(font: &Font, m: &mut LatinMetrics) {
-    let mut widths = std_widths(font, m.style, m.upem);
+fn init_widths(font: &Font, m: &mut LatinMetrics, work: &StyleWork) {
+    let mut widths = std_widths(font, m.style, m.upem, work);
     for dim in [HORZ, VERT] {
         let ax = &mut m.axis[dim];
         ax.widths = core::mem::take(&mut widths[dim]);
@@ -713,7 +738,7 @@ fn sort_and_quantize_widths(t: &mut Vec<Width>, threshold: i64) {
     t.truncate(w);
 }
 
-fn init_blues(font: &Font, m: &mut LatinMetrics) -> bool {
+fn init_blues(font: &Font, m: &mut LatinMetrics, work: &StyleWork) -> bool {
     let upem = m.upem;
     let flat_threshold = upem / 14;
     let st = &STYLES[m.style];
@@ -731,11 +756,11 @@ fn init_blues(font: &Font, m: &mut LatinMetrics) -> bool {
             let Some(ch) = ch else { continue };
             let mut best_y_extremum = if is_top { i64::from(i32::MIN) } else { i64::from(i32::MAX) };
             let mut best_round = false;
-            for gid in cluster_glyphs(font, m.style, ch) {
+            for gid in cluster_glyphs(font, m.style, ch, work) {
             if gid == 0 {
                 continue;
             }
-            let Some(o) = raw_outline(font, gid) else { continue };
+            let Some(o) = raw_outline(font, gid, &work.glyphs) else { continue };
             if o.points.len() <= 2 {
                 continue;
             }
@@ -2277,12 +2302,13 @@ struct CjkMetrics {
     axis: [CjkAxis; 2],
 }
 
-fn cjk_metrics_init(font: &Font, style: usize, upem: i64, blues: bool) -> CjkMetrics {
+fn cjk_metrics_init(font: &Font, style: usize, upem: i64, blues: bool, mapped: bool) -> CjkMetrics {
     let mut m = CjkMetrics { upem, axis: [CjkAxis::default(), CjkAxis::default()] };
-    if font.unicode_map().is_empty() {
+    if !mapped {
         return m;
     }
-    let mut widths = std_widths(font, style, upem);
+    let work = &StyleWork::new();
+    let mut widths = std_widths(font, style, upem, work);
     for dim in [HORZ, VERT] {
         let ax = &mut m.axis[dim];
         ax.widths = core::mem::take(&mut widths[dim]);
@@ -2290,14 +2316,14 @@ fn cjk_metrics_init(font: &Font, style: usize, upem: i64, blues: bool) -> CjkMet
         ax.edge_distance_threshold = stdw / 5;
     }
     if blues {
-        cjk_init_blues(font, style, &mut m);
+        cjk_init_blues(font, style, &mut m, work);
     }
     m
 }
 
 /// `af_cjk_metrics_init_blues`: per blue string, the extreme point of every character before the `|` (the
 /// "fill" set) and after it (the "flat" set); reference = median fill, overshoot = median flat.
-fn cjk_init_blues(font: &Font, style: usize, m: &mut CjkMetrics) {
+fn cjk_init_blues(font: &Font, style: usize, m: &mut CjkMetrics, work: &StyleWork) {
     for &(string, props) in STYLES[style].blues {
         let horiz = props & CJK_PROP_HORIZ != 0;
         let top = props & CJK_PROP_TOP != 0;
@@ -2310,7 +2336,7 @@ fn cjk_init_blues(font: &Font, style: usize, m: &mut CjkMetrics) {
             }
             let mut it = tok.chars();
             let (Some(ch), None) = (it.next(), it.next()) else { continue };
-            let g = cluster_glyphs(font, style, ch);
+            let g = cluster_glyphs(font, style, ch, work);
             if g.len() > 1 {
                 continue;
             }
@@ -2318,7 +2344,7 @@ fn cjk_init_blues(font: &Font, style: usize, m: &mut CjkMetrics) {
             if gid == 0 {
                 continue;
             }
-            let Some(o) = raw_outline(font, gid) else { continue };
+            let Some(o) = raw_outline(font, gid, &work.glyphs) else { continue };
             if o.points.len() <= 2 {
                 continue;
             }
@@ -2460,7 +2486,7 @@ impl Hints {
                 }
             }
         }
-        // serifs: strokes wider at their ends
+        // serifs: strokes wider at their ends (a pair's own link goes with the innermost loop, so it runs once a pair)
         for i in 0..n {
             let Some(l1) = segs[i].link else { continue };
             if segs[l1].link != Some(i) || segs[l1].pos <= segs[i].pos {

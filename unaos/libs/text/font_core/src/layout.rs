@@ -3,6 +3,7 @@
 //! (extension); `GPOS` lookup types 2 (pair adjustment, formats 1 and 2) and 9 (extension); `GDEF` glyph
 //! classes; and the legacy `kern` table (format 0, Microsoft and Apple headers).
 
+use crate::budget::{Ids, Work, LAYOUT, LIST, TRY};
 use crate::reader::{i16_at, u16_at, u32_at};
 use alloc::vec::Vec;
 
@@ -151,22 +152,30 @@ impl<'a> LayoutTable<'a> {
     /// satisfied applies; `None` when none does (or there is no table). `coords` are the instance's normalized
     /// axis coordinates (the default instance is all zero, and a missing axis reads 0).
     pub fn selected_variation(&self, coords: &[f32]) -> Option<usize> {
+        self.selected_variation_in(coords, &Work::new(LAYOUT))
+    }
+
+    fn selected_variation_in(&self, coords: &[f32], work: &Work) -> Option<usize> {
         let t = self.fvars?;
         if u16_at(t, 0)? != 1 {
             return None;
         }
         let n = u32_at(t, 4)? as usize;
-        (0..n).find(|&i| {
-            let cs = u32_at(t, 8 + 8 * i).unwrap_or(0) as usize;
+        for i in 0..n {
+            // A record past the table's end ends the list; the count alone is 32 bits (SR10614).
+            let cs = u32_at(t, 8 + 8 * i).filter(|_| work.take(4))? as usize;
             // A zero (null) ConditionSet offset is a record that applies unconditionally.
-            cs == 0 || t.get(cs..).is_some_and(|c| condition_set_ok(c, coords))
-        })
+            if cs == 0 || t.get(cs..).is_some_and(|c| condition_set_ok(c, coords, work)) {
+                return Some(i);
+            }
+        }
+        None
     }
 
     /// The FeatureTableSubstitution table of the record selected at `coords`.
-    fn feature_substitution(&self, coords: &[f32]) -> Option<&'a [u8]> {
+    fn feature_substitution(&self, coords: &[f32], work: &Work) -> Option<&'a [u8]> {
         let t = self.fvars?;
-        let i = self.selected_variation(coords)?;
+        let i = self.selected_variation_in(coords, work)?;
         let off = u32_at(t, 12 + 8 * i)? as usize;
         let s = t.get(off..)?;
         (u16_at(s, 0)? == 1).then_some(s)
@@ -176,10 +185,13 @@ impl<'a> LayoutTable<'a> {
     /// alternate from `subst` (a FeatureTableSubstitution: substitutionCount, then records of featureIndex and an
     /// Offset32 to the alternate Feature table, from the substitution table's start) when it lists `fi`, else the
     /// FeatureList's own.
-    fn feature_table(&self, fi: u16, subst: Option<&'a [u8]>) -> Option<&'a [u8]> {
+    fn feature_table(&self, fi: u16, subst: Option<&'a [u8]>, work: &Work) -> Option<&'a [u8]> {
         if let Some(s) = subst {
             let n = u16_at(s, 4).unwrap_or(0) as usize;
             for k in 0..n {
+                if !work.take(1) {
+                    return None;
+                }
                 let rec = 6 + 6 * k;
                 if u16_at(s, rec) == Some(fi) {
                     if let Some(alt) = u32_at(s, rec + 2).and_then(|o| s.get(o as usize..)) {
@@ -191,10 +203,31 @@ impl<'a> LayoutTable<'a> {
         sub(self.features, 0, 2 + 6 * fi as usize + 4)
     }
 
-    /// The lookup indices of a Feature table.
-    fn feature_lookup_indices(f: &[u8], out: &mut Vec<u16>) {
+    /// The lookup indices of a Feature table, each once.
+    fn feature_lookup_indices(f: &[u8], seen: &mut Ids, out: &mut Vec<u16>, work: &Work) {
         let cnt = u16_at(f, 2).unwrap_or(0) as usize;
-        out.extend((0..cnt).filter_map(|k| u16_at(f, 4 + 2 * k)));
+        for l in (0..cnt).map_while(|k| u16_at(f, 4 + 2 * k).filter(|_| work.take(4))) {
+            if seen.insert(l) {
+                out.push(l);
+            }
+        }
+    }
+
+    /// The feature indices of LangSys `ls` (the required one last) whose tag is `want`ed, given once each to `f` with its table.
+    fn features_of(&self, ls: &[u8], subst: Option<&'a [u8]>, once: &mut Ids, work: &Work, want: impl Fn(&[u8]) -> bool, mut f: impl FnMut(Option<&'a [u8]>)) {
+        let req = u16_at(ls, 2).unwrap_or(0xFFFF);
+        let n = u16_at(ls, 4).unwrap_or(0) as usize;
+        let nf = u16_at(self.features, 0).unwrap_or(0);
+        let idxs = (0..n).map_while(|i| u16_at(ls, 6 + 2 * i)).chain((req != 0xFFFF).then_some(req));
+        for fi in idxs {
+            if !work.take(1) {
+                return;
+            }
+            let rec = 2 + 6 * fi as usize;
+            if fi < nf && self.features.get(rec..rec + 4).is_some_and(&want) && once.insert(fi) {
+                f(self.feature_table(fi, subst, work));
+            }
+        }
     }
 
     pub fn raw(&self) -> &'a [u8] {
@@ -234,28 +267,15 @@ impl<'a> LayoutTable<'a> {
             .or_else(|| self.find_script(*b"latn"));
         let Some(s) = s else { return out };
         let Some(ls) = sub(s, 0, 0) else { return out };
-        let req = u16_at(ls, 2).unwrap_or(0xFFFF);
-        let n = u16_at(ls, 4).unwrap_or(0) as usize;
-        let mut idxs: Vec<u16> = (0..n).filter_map(|i| u16_at(ls, 6 + 2 * i)).collect();
-        if req != 0xFFFF {
-            idxs.push(req);
-        }
-        let nf = u16_at(self.features, 0).unwrap_or(0);
-        let subst = self.feature_substitution(&[]); // FONTS2: the default instance's substitutions, if any apply at 0
-        for fi in idxs {
-            if fi >= nf {
-                continue;
+        let work = Work::new(LAYOUT);
+        let subst = self.feature_substitution(&[], &work); // FONTS2: the default instance's substitutions, if any apply at 0
+        let mut seen = Ids::new();
+        self.features_of(ls, subst, &mut Ids::new(), &work, |tag| features.iter().any(|t| t == tag), |f| {
+            if let Some(f) = f {
+                Self::feature_lookup_indices(f, &mut seen, &mut out, &work);
             }
-            let rec = 2 + 6 * fi as usize;
-            let Some(tag) = self.features.get(rec..rec + 4) else { continue };
-            if !features.iter().any(|t| t == tag) {
-                continue;
-            }
-            let Some(f) = self.feature_table(fi, subst) else { continue };
-            Self::feature_lookup_indices(f, &mut out);
-        }
+        });
         out.sort_unstable();
-        out.dedup();
         out
     }
 
@@ -285,72 +305,49 @@ impl<'a> LayoutTable<'a> {
     /// hold at `coords` replaces the Feature tables its FeatureTableSubstitution names (Inter's `opsz`-conditional
     /// alternates are this mechanism), so the lookups come from the alternate Feature table.
     pub fn feature_lookups_at(&self, scripts: &[Tag], feature: Tag, coords: &[f32]) -> Option<Vec<u16>> {
-        let ls = self.lang_sys(scripts)?;
-        let subst = self.feature_substitution(coords);
-        let req = u16_at(ls, 2).unwrap_or(0xFFFF);
-        let n = u16_at(ls, 4).unwrap_or(0) as usize;
-        let nf = u16_at(self.features, 0).unwrap_or(0);
-        let mut found = false;
-        let mut out = Vec::new();
-        let idxs = (0..n).filter_map(|i| u16_at(ls, 6 + 2 * i)).chain((req != 0xFFFF).then_some(req));
-        for fi in idxs {
-            if fi >= nf {
-                continue;
-            }
-            let rec = 2 + 6 * fi as usize;
-            if self.features.get(rec..rec + 4) != Some(&feature[..]) {
-                continue;
-            }
-            found = true;
-            let Some(f) = self.feature_table(fi, subst) else { continue };
-            Self::feature_lookup_indices(f, &mut out);
+        let work = Work::new(LAYOUT);
+        self.select(scripts, coords, &work)?.lookups(feature, &work)
+    }
+
+    /// The language system `scripts` resolve to at `coords`: found once, asked for every feature of a shaping plan.
+    pub(crate) fn select(&self, scripts: &[Tag], coords: &[f32], work: &Work) -> Option<Selected<'a>> {
+        if !work.take((scripts.len() + 3) * u16_at(self.scripts, 0).unwrap_or(0) as usize) {
+            return None;
         }
-        found.then_some(out)
+        Some(Selected { table: *self, ls: self.lang_sys(scripts)?, subst: self.feature_substitution(coords, work) })
     }
 
     /// `hb_ot_layout_collect_lookups` semantics: every lookup of `features` (all features when `None`, the
     /// required feature included) in the default and every named LangSys of each of `scripts` present in the
     /// table — no fallback script. Sorted, de-duplicated.
     pub fn collect_lookups(&self, scripts: &[Tag], features: Option<&[Tag]>) -> Vec<u16> {
+        self.collect_lookups_in(scripts, features, &Work::new(LAYOUT))
+    }
+
+    pub(crate) fn collect_lookups_in(&self, scripts: &[Tag], features: Option<&[Tag]>, work: &Work) -> Vec<u16> {
         let mut out = Vec::new();
-        let nf = u16_at(self.features, 0).unwrap_or(0);
-        let subst = self.feature_substitution(&[]); // FONTS2: the default instance
+        let (mut once, mut seen) = (Ids::new(), Ids::new());
+        let subst = self.feature_substitution(&[], work); // FONTS2: the default instance
         for &t in scripts {
+            if !work.take(u16_at(self.scripts, 0).unwrap_or(0) as usize) {
+                break;
+            }
             let Some(s) = self.find_script(t) else { continue };
-            let mut langs: Vec<&[u8]> = Vec::new();
-            if u16_at(s, 0).unwrap_or(0) != 0 {
-                if let Some(ls) = sub(s, 0, 0) {
-                    langs.push(ls);
-                }
-            }
+            // The default LangSys (byte 0), then the named ones (tag, offset).
             let nl = u16_at(s, 2).unwrap_or(0) as usize;
-            for i in 0..nl {
-                if let Some(ls) = sub(s, 0, 4 + 6 * i + 4) {
-                    langs.push(ls);
+            for at in core::iter::once(0).chain((0..nl).map(|i| 8 + 6 * i)) {
+                if !work.take(1) {
+                    break;
                 }
-            }
-            for ls in langs {
-                let req = u16_at(ls, 2).unwrap_or(0xFFFF);
-                let n = u16_at(ls, 4).unwrap_or(0) as usize;
-                let idxs = (0..n).filter_map(|i| u16_at(ls, 6 + 2 * i)).chain((req != 0xFFFF).then_some(req));
-                for fi in idxs {
-                    if fi >= nf {
-                        continue;
+                let Some(ls) = sub(s, 0, at) else { continue };
+                self.features_of(ls, subst, &mut once, work, |tag| features.is_none_or(|fs| fs.iter().any(|f| f == tag)), |f| {
+                    if let Some(f) = f {
+                        Self::feature_lookup_indices(f, &mut seen, &mut out, work);
                     }
-                    let rec = 2 + 6 * fi as usize;
-                    let Some(tag) = self.features.get(rec..rec + 4) else { continue };
-                    if let Some(fs) = features {
-                        if !fs.iter().any(|f| f == tag) {
-                            continue;
-                        }
-                    }
-                    let Some(f) = self.feature_table(fi, subst) else { continue };
-                    Self::feature_lookup_indices(f, &mut out);
-                }
+                });
             }
         }
         out.sort_unstable();
-        out.dedup();
         out
     }
 
@@ -359,7 +356,12 @@ impl<'a> LayoutTable<'a> {
     }
 
     pub fn lookup(&self, i: u16) -> Option<Lookup<'a>> {
-        if i as usize >= self.lookup_count() {
+        self.lookup_in(i, &Work::new(LAYOUT))
+    }
+
+    pub(crate) fn lookup_in(&self, i: u16, work: &Work) -> Option<Lookup<'a>> {
+        // Paid before the index is looked at: a list may name lookups that are not there.
+        if !work.take(LIST) || i as usize >= self.lookup_count() {
             return None;
         }
         let l = sub(self.lookups, 0, 2 + 2 * i as usize)?;
@@ -368,6 +370,10 @@ impl<'a> LayoutTable<'a> {
         let flag = u16_at(l, 2)?;
         let n = u16_at(l, 4)? as usize;
         let mark_set = if flag & LOOKUP_USE_MARK_FILTERING_SET != 0 { u16_at(l, 6 + 2 * n).unwrap_or(0) } else { 0 };
+        let n = n.min(l.len().saturating_sub(6) / 2); // the offsets that are there
+        if !work.take_each(n, 2) {
+            return None;
+        }
         let mut subtables = Vec::with_capacity(n);
         for k in 0..n {
             let Some(st) = sub(l, 0, 6 + 2 * k) else { continue };
@@ -389,14 +395,38 @@ impl<'a> LayoutTable<'a> {
     }
 }
 
+/// A table's language system and feature substitution, chosen for one plan ([`LayoutTable::select`]).
+pub(crate) struct Selected<'a> {
+    table: LayoutTable<'a>,
+    ls: &'a [u8],
+    subst: Option<&'a [u8]>,
+}
+
+impl Selected<'_> {
+    /// The lookups of `feature`, each once, in the order the font names them; `None` when the language has no such feature.
+    pub fn lookups(&self, feature: Tag, work: &Work) -> Option<Vec<u16>> {
+        let (mut found, mut out, mut seen) = (false, Vec::new(), Ids::new());
+        self.table.features_of(self.ls, self.subst, &mut Ids::new(), work, |tag| tag == feature, |f| {
+            found = true;
+            if let Some(f) = f {
+                LayoutTable::feature_lookup_indices(f, &mut seen, &mut out, work);
+            }
+        });
+        found.then_some(out)
+    }
+}
+
 /// FONTS2 (B650): a ConditionSet (conditionCount, Offset32 conditionOffsets from the set's start) holds at `coords`
 /// when EVERY condition does; an empty set always holds. Condition format 1 (OpenType 1.9, "Condition Table Format
 /// 1: Font Variation Axis Range"): axisIndex, filterRangeMinValue, filterRangeMaxValue (F2Dot14), satisfied when
 /// min <= coord <= max. A format this reader does not know (1.9.1's 2–5) is not satisfied, HarfBuzz's reading of an
 /// unknown condition.
-fn condition_set_ok(cs: &[u8], coords: &[f32]) -> bool {
+fn condition_set_ok(cs: &[u8], coords: &[f32], work: &Work) -> bool {
     let Some(n) = u16_at(cs, 0) else { return false };
     for k in 0..n as usize {
+        if !work.take(TRY) {
+            return false;
+        }
         let Some(c) = u32_at(cs, 2 + 4 * k).and_then(|o| cs.get(o as usize..)) else { return false };
         let ok = match u16_at(c, 0) {
             Some(1) => match (u16_at(c, 2), i16_at(c, 4), i16_at(c, 6)) {
@@ -482,6 +512,7 @@ pub fn ligature_subst(st: &[u8], gid: u16, next: impl Fn(usize) -> Option<u16>) 
     }
     let set = sub(st, 0, 6 + 2 * ci as usize)?;
     let nl = u16_at(set, 0)? as usize;
+    let work = Work::new(LAYOUT);
     'lig: for k in 0..nl {
         let Some(lig) = sub(set, 0, 2 + 2 * k) else { continue };
         let Some(lg) = u16_at(lig, 0) else { continue };
@@ -491,7 +522,7 @@ pub fn ligature_subst(st: &[u8], gid: u16, next: impl Fn(usize) -> Option<u16>) 
         }
         for j in 1..cc as usize {
             let Some(want) = u16_at(lig, 4 + 2 * (j - 1)) else { continue 'lig };
-            if next(j) != Some(want) {
+            if !work.take(1) || next(j) != Some(want) {
                 continue 'lig;
             }
         }
@@ -536,7 +567,7 @@ pub(crate) fn read_value(d: &[u8], off: usize, fmt: u16) -> Option<Value> {
 
 /// FONTSCRAFT (B640): a ValueRecord with its Device / VariationIndex deltas for `font`'s instance added (each
 /// rounded to the unit, as HarfBuzz does). Device offsets are from `base` (the PairPos / SinglePos subtable).
-pub(crate) fn read_value_var(font: &crate::Font, base: &[u8], off: usize, fmt: u16) -> Option<Value> {
+pub(crate) fn read_value_var(font: &crate::Font, base: &[u8], off: usize, fmt: u16, work: &Work) -> Option<Value> {
     let mut v = read_value(base, off, fmt)?;
     if fmt & 0xF0 == 0 || !font.is_instanced() {
         return Some(v);
@@ -552,14 +583,14 @@ pub(crate) fn read_value_var(font: &crate::Font, base: &[u8], off: usize, fmt: u
             continue;
         }
         let Some(dev) = base.get(o..) else { continue };
-        let d = crate::fmath::round(font.device_delta(dev)) as i32;
+        let d = crate::fmath::round(font.device_delta_in(dev, work)) as i32;
         let f = match bit {
             0x10 => &mut v.x_placement,
             0x20 => &mut v.y_placement,
             0x40 => &mut v.x_advance,
             _ => &mut v.y_advance,
         };
-        *f = (*f as i32 + d).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+        *f = (*f as i32).saturating_add(d).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
     }
     Some(v)
 }
@@ -623,8 +654,12 @@ pub fn pair_adjust(st: &[u8], first: u16, second: u16) -> Option<(Value, Value, 
 
 /// [`pair_adjust`] at `font`'s variation instance (VariationIndex device deltas added).
 pub fn pair_adjust_var(font: &crate::Font, st: &[u8], first: u16, second: u16) -> Option<(Value, Value, bool)> {
+    pair_adjust_in(font, st, first, second, &Work::new(LAYOUT))
+}
+
+pub(crate) fn pair_adjust_in(font: &crate::Font, st: &[u8], first: u16, second: u16, work: &Work) -> Option<(Value, Value, bool)> {
     let (o1, o2, vf1, vf2) = pair_records(st, first, second)?;
-    Some((read_value_var(font, st, o1, vf1)?, read_value_var(font, st, o2, vf2)?, vf2 != 0))
+    Some((read_value_var(font, st, o1, vf1, work)?, read_value_var(font, st, o2, vf2, work)?, vf2 != 0))
 }
 
 /// `GDEF`: glyph classes (1 base, 2 ligature, 3 mark, 4 component), mark attachment classes and (v1.2+) mark
@@ -698,7 +733,7 @@ impl<'a> Kern<'a> {
     }
 
     /// Format-0 subtables as (pairs data, pair count).
-    fn subtables(&self) -> Vec<(&'a [u8], usize)> {
+    pub(crate) fn subtables(&self) -> Vec<(&'a [u8], usize)> {
         let mut out = Vec::new();
         let d = self.data;
         let (n, mut off) = if self.apple {
@@ -736,9 +771,14 @@ impl<'a> Kern<'a> {
 
     /// Kerning between a glyph pair (font units), summed over subtables.
     pub fn pair(&self, left: u16, right: u16) -> i16 {
+        Self::pair_in(&self.subtables(), left, right)
+    }
+
+    /// [`Kern::pair`] over the `subtables` read once.
+    pub(crate) fn pair_in(subtables: &[(&[u8], usize)], left: u16, right: u16) -> i16 {
         let key = ((left as u32) << 16) | right as u32;
         let mut total: i32 = 0;
-        for (p, n) in self.subtables() {
+        for &(p, n) in subtables {
             let (mut lo, mut hi) = (0usize, n);
             while lo < hi {
                 let mid = (lo + hi) / 2;

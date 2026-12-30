@@ -76,6 +76,7 @@
 // `:: AETHER: zoom -> PASS pct=<p> w=<lw> h=<lh> ::`; `:: AETHER: bookmark -> PASS on=<0|1> n=<n> saved=<rc> ::`;
 // `:: AETHER: download -> PASS|FAIL how=<link|save> name=<n> bytes=<n> to=<path> rc=<rc> ::`.
 
+use alloc::borrow::Cow;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cell::Cell;
@@ -89,7 +90,7 @@ use una_abi::{
 
 use crate::paint::Canvas;
 use crate::sys::sys;
-use crate::txt::Fonts;
+use crate::txt::{Fonts, Part};
 use crate::{cursor_shape, cut, App, Line, Page, MAX_H, MAX_W};
 
 // ---- the host chrome's model, linked (handlers/aether/src/chrome/*.rs; std-free: core + alloc) ----------------
@@ -120,6 +121,7 @@ pub mod zoom;
 #[path = "../../../../handlers/aether/src/chrome/sidetabs.rs"]
 pub mod sidetabs;
 
+use crate::elide;
 use crate::store;
 use history::{SessionHistory, Traversal};
 use sidetabs::{SideHit, SideStrip, TabLayout};
@@ -158,6 +160,10 @@ const CTL_R: i32 = 6;
 /// The address field: its radius (a full pill), its text inset, the focus ring's width.
 fn field_r() -> i32 { ctl() / 2 }
 const FIELD_PAD: i32 = 10;
+/// FONTSIZE (SR10610): the room at the field's left for the mark of a page that is not secure ([`Glyph::Warn`]); no text enters it.
+const WARN_W: i32 = 14;
+/// What the mark means (the pointer on it, or a click).
+const NOT_SECURE: &str = "Not secure: others on the network can read and change this page.";
 const RING: i32 = 2;
 /// The drawn glyphs (chevrons, plus, minus, ×): half their extent and their stroke width.
 const GLYPH: f32 = 4.0;
@@ -166,11 +172,11 @@ const STROKE: f32 = 1.5;
 fn bar_inset() -> i32 { (bar_h() - ctl()) / 2 }
 /// The menu: one row's height, its inner padding, its radius, and its rows (its width is the widest row's, at least
 /// `scale::MENU_W`: `menu_need`; AETHERBAR SR192: the bar's optional controls follow `scale::Metrics::bar`, and the
-/// last row, Reload, is listed only when the bar lacks it: `Chrome::menu_n`).
+/// last rows, Reload, Forward and Back, are listed only when the bar lacks them, and then first: `Chrome::menu_rows`).
 fn menu_row(ch: &Chrome) -> i32 { ch.menu_m().row }
 const MENU_PAD: i32 = 4;
 const MENU_R: i32 = 8;
-const MENU: [(&str, &str); 11] = [
+const MENU: [(&str, &str); 13] = [
     ("New tab", "Ctrl+T"),
     ("Bookmark this page", "Ctrl+D"),
     ("Bookmarks and history", ""),
@@ -182,6 +188,8 @@ const MENU: [(&str, &str); 11] = [
     ("Close tab", "Ctrl+W"),
     ("Settings", ""),
     ("Reload", ""),
+    ("Forward", ""),
+    ("Back", ""),
 ];
 /// The side column's favicon / letter tile (the model's `FAVICON_PX`) and the group's colour dot.
 const SIDE_TILE: i32 = sidetabs::FAVICON_PX as i32;
@@ -211,6 +219,8 @@ struct Omni {
     saved: String,
     /// The field's horizontal scroll (keeps the caret visible), px.
     scroll: Cell<f32>,
+    /// The byte the shown part of a long address starts at ([`elide::window`]); the scroll counts from there.
+    from: Cell<usize>,
 }
 
 /// A place on the chrome the pointer can be over.
@@ -223,6 +233,8 @@ enum Hot {
     Back,
     Fwd,
     Omni,
+    /// FONTSIZE (SR10610): the mark of a page that is not secure.
+    Warn,
     Star,
     ZoomOut,
     ZoomIn,
@@ -267,6 +279,13 @@ pub struct Chrome {
     /// its widest row measured at the face (`menu_need`; 0 = `scale::MENU_W`).
     menu_top: usize,
     menu_w: Cell<i32>,
+    /// FONTSIZE (SR10610): the text the address field must hold to say whose the page is, px (as painted; [`Chrome::bar`]).
+    field: Cell<i32>,
+    /// FONTSIZE (SR10610): the active page is the browser's own ([`Page::own`]), and whether a click on the mark holds its note open.
+    own: bool,
+    note: bool,
+    /// Where the note was painted (x, y, w, h).
+    note_at: Cell<(i32, i32, i32, i32)>,
 }
 
 impl Chrome {
@@ -298,6 +317,10 @@ impl Chrome {
             icons: Vec::new(),
             menu_top: 0,
             menu_w: Cell::new(0),
+            field: Cell::new(0),
+            own: false,
+            note: false,
+            note_at: Cell::new((0, 0, 0, 0)),
         }
     }
 
@@ -359,7 +382,13 @@ impl Chrome {
 
     fn over(&self) -> bool {
         let (x, y) = self.ptr;
-        x >= 0 && y >= 0 && x < self.pw && y < self.ph && (y < self.page_y() || x < self.page_x() || self.in_menu(x, y))
+        x >= 0 && y >= 0 && x < self.pw && y < self.ph && (y < self.page_y() || x < self.page_x() || self.in_menu(x, y) || self.in_note(x, y))
+    }
+
+    /// Whether (x, y) is on the note a click holds open.
+    fn in_note(&self, x: i32, y: i32) -> bool {
+        let (nx, ny, nw, nh) = self.note_at.get();
+        self.note && self.mark() && x >= nx && x < nx + nw && y >= ny && y < ny + nh
     }
 
     /// AETHERSIDETABS2 (SR143): tab `id`'s favicon tile (`sidetabs::FAVICON_PX` square RGBA, what
@@ -441,12 +470,33 @@ impl Chrome {
         }
     }
 
-    /// Give the address field the keys, the URL selected.
+    /// The address field's inset at its left: the mark of a page that is not secure stands in it.
+    fn field_x(&self) -> i32 {
+        FIELD_PAD + if self.mark() { WARN_W } else { 0 }
+    }
+
+    /// Whether the page is marked: not secure, and not one the browser wrote.
+    fn marked(&self) -> bool {
+        !self.own && insecure(&self.url)
+    }
+
+    /// Whether the mark is on view: at every width, but where a field with the keys has the whole bar and still no room for both the
+    /// mark and what is typed.
+    fn mark(&self) -> bool {
+        self.marked() && (self.omni.is_none() || self.pw - self.page_x() - 2 * EDGE - 2 * FIELD_PAD - WARN_W >= type_min())
+    }
+
+    /// Whether the field stands over the menu button too: it has the keys, and no room for what is typed beside it.
+    fn wide(&self) -> bool {
+        self.omni.is_some() && self.pw - self.page_x() - 3 * EDGE - ctl() - FIELD_PAD - self.field_x() < type_min()
+    }
+
+    /// Give the address field the keys, the URL selected; its start is on view, because the page has the say over its end.
     fn focus_omni(&mut self) {
         let t = self.url.clone();
         let mut buf = Buffer::new(&t);
-        buf.set_selections(&[Selection::new(0, t.len())]);
-        self.omni = Some(Omni { buf, saved: t, scroll: Cell::new(0.0) });
+        buf.set_selections(&[Selection::new(t.len(), 0)]);
+        self.omni = Some(Omni { buf, saved: t, scroll: Cell::new(0.0), from: Cell::new(0) });
     }
 }
 
@@ -467,6 +517,17 @@ pub fn url_of(path: &str) -> String {
     } else {
         alloc::format!("file://{}", path)
     }
+}
+
+/// FONTSIZE (SR10610): whether the header marks the page at `url`: all but `https`, the volume's files and the browser's own page.
+fn insecure(url: &str) -> bool {
+    let is = |p: &str| url.get(..p.len()).is_some_and(|s| s.eq_ignore_ascii_case(p));
+    !url.is_empty() && !is("https:") && !is("file:")
+}
+
+/// What a page's relative links count from: its address, but for the new-tab page.
+pub fn base_of(page: &Page) -> Option<String> {
+    Some(url_of(&page.path)).filter(|u| !u.is_empty())
 }
 
 /// The page's `<title>`, whitespace collapsed.
@@ -511,7 +572,7 @@ h2{font-size:13px;margin:10px 0 2px}ul{margin:0;padding-left:16px}li{margin:1px 
                 s.push_str("</h2><ul>");
                 any = true;
             }
-            let label = if title.trim().is_empty() { url.clone() } else { title };
+            let label = if title.trim().is_empty() { elide::address_text(&url) } else { title };
             s.push_str("<li><a href=\"");
             s.push_str(&esc_attr(&url));
             s.push_str("\">");
@@ -601,6 +662,8 @@ pub fn loaded(app: &mut App, page: &Page, read: bool) {
         }
     }
     app.ch.url = url;
+    app.ch.own = page.own;
+    app.ch.note = false;
     app.dirty = true;
 }
 
@@ -684,6 +747,8 @@ fn unpark(app: &mut App, page: &mut Page, id: u64) -> bool {
         app.scroll = app.scroll.clamp(0.0, app.max_scroll(page));
     }
     app.ch.url = url_of(&page.path);
+    app.ch.own = page.own;
+    app.ch.note = false;
     true
 }
 
@@ -802,6 +867,8 @@ fn menu_item(app: &mut App, page: &mut Page, fonts: &mut Fonts, i: usize) {
         8 => close_tab(app, page, fonts),
         9 => app.flash(alloc::format!("settings: Principia {} = {}, aether.search", LAYOUT_PREF, app.ch.layout.as_str())),
         10 => reload(app, page, fonts),
+        11 => crate::forward(app, page, fonts),
+        12 => crate::back(app, page, fonts),
         _ => {}
     }
     let mut l = Line::new(b":: AETHER: menu -> PASS item=");
@@ -886,6 +953,20 @@ pub fn is_download(path: &str) -> bool {
 
 /// Save the volume file `path` in `<home>/Desktop` under the model's name.
 pub fn download(app: &mut App, path: &str, how: &[u8]) {
+    save(app, path, how, || crate::read_volume(path).map(|(b, _)| Cow::Owned(b)));
+}
+
+/// FONTSIZE (SR10610): save the page on view: one of the network as the bytes it came as, with no request; one of the volume is read
+/// again.
+fn save_page(app: &mut App, page: &Page) {
+    if crate::net::is_net(&page.path) {
+        save(app, &page.path, b"save", || page.source.as_deref().map(Cow::Borrowed).ok_or(una_abi::ENOENT));
+    } else {
+        download(app, &page.path, b"save");
+    }
+}
+
+fn save<'a>(app: &mut App, path: &str, how: &[u8], read: impl FnOnce() -> Result<Cow<'a, [u8]>, i64>) {
     let url = url_of(path);
     let mut l = Line::new(b":: AETHER: download -> ");
     let fail = |l: &mut Line, why: &[u8], code: i64| {
@@ -897,11 +978,11 @@ pub fn download(app: &mut App, path: &str, how: &[u8]) {
         app.flash(String::from("download: no home (no session)"));
         return;
     };
-    let bytes = match crate::fetch(path) {
-        Ok((b, _)) => b,
+    let bytes = match read() {
+        Ok(b) => b,
         Err(e) => {
             fail(&mut l, b"unreadable", e);
-            app.flash(alloc::format!("download: cannot read {}", path));
+            app.flash_address(if crate::net::is_net(path) { "not saved, did not load: " } else { "download: cannot read " }, url, None);
             return;
         }
     };
@@ -974,7 +1055,7 @@ fn omni_enter(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
                 // A scheme-less name: a file beside the page when the volume has one (`keys.html`), else the web.
                 // Only a VOLUME file is probed: beside a network page the name would resolve to a URL, and probing it would be
                 // a navigation of its own.
-                let beside = if has_scheme { None } else { crate::resolve(&page.path, &u).ok().map(|(p, _)| p).filter(|p| !crate::net::is_net(p) && crate::fetch(p).is_ok()) };
+                let beside = if has_scheme { None } else { crate::resolve(&page.path, &u).ok().map(|(p, _)| p).filter(|p| !crate::net::is_net(p) && crate::read_volume(p).is_ok()) };
                 match beside {
                     Some(_) => (b"file", u),
                     None if has_scheme => (b"url", u),
@@ -1014,7 +1095,7 @@ fn omni_key(app: &mut App, page: &mut Page, fonts: &mut Fonts, c: u8) {
                 KEY_DOWN => b.move_cursors(Motion::DocEnd, false),
                 0x01 | 0x0C => {
                     let n = b.len();
-                    b.set_selections(&[Selection::new(0, n)]);
+                    b.set_selections(&[Selection::new(n, 0)]); // as `focus_omni`
                 }
                 0x05 => b.move_cursors(Motion::DocEnd, false),
                 0x15 => {
@@ -1055,7 +1136,7 @@ fn omni_action(app: &mut App, a: u64) {
         }
         6 => {
             let n = b.len();
-            b.set_selections(&[Selection::new(0, n)]);
+            b.set_selections(&[Selection::new(n, 0)]); // as `focus_omni`
         }
         8 => b.move_cursors(Motion::Left, true),
         9 => b.move_cursors(Motion::Right, true),
@@ -1082,8 +1163,8 @@ fn omni_action(app: &mut App, a: u64) {
 struct Geo {
     tabs: Vec<(u64, i32, i32)>,
     plus: (i32, i32),
-    back: (i32, i32),
-    fwd: (i32, i32),
+    back: Option<(i32, i32)>,
+    fwd: Option<(i32, i32)>,
     reload: Option<(i32, i32)>,
     omni: (i32, i32),
     star: Option<(i32, i32)>,
@@ -1107,8 +1188,7 @@ fn geo(ch: &Chrome) -> Geo {
         (tabs, (plus_x, ctl()))
     };
     let x0 = ch.page_x();
-    let bw = w - x0;
-    let b = metrics().bar(bw); // AETHERBAR (SR192): the optional controls this bar carries at this face
+    let b = ch.bar(); // AETHERBAR (SR192): the optional controls this bar carries at this face
     let menu = w - EDGE - ctl();
     let mut r = menu - GAP;
     let (zout, zin) = if b.zoom {
@@ -1127,21 +1207,26 @@ fn geo(ch: &Chrome) -> Geo {
     } else {
         None
     };
-    let back = x0 + EDGE;
-    let fwd = back + ctl() + GAP;
-    let reload = b.reload.then_some((fwd + ctl() + GAP, ctl()));
-    let omni = reload.map_or(fwd, |r| r.0) + ctl() + EDGE;
+    let mut l = x0 + EDGE;
+    let mut left = |on: bool| {
+        let at = (l, ctl());
+        l += if on { ctl() + GAP } else { 0 };
+        on.then_some(at)
+    };
+    let (back, fwd, reload) = (left(b.back), left(b.fwd), left(b.reload));
+    let omni = if l > x0 + EDGE { l - GAP + EDGE } else { l };
+    let (r, menu) = if ch.wide() { (w - GAP, (w, 0)) } else { (r, (menu, ctl())) };
     Geo {
         tabs,
         plus,
-        back: (back, ctl()),
-        fwd: (fwd, ctl()),
+        back,
+        fwd,
         reload,
         omni: (omni, (r + GAP - EDGE - omni).max(scale::OMNI_MIN)),
         star,
         zout,
         zin,
-        menu: (menu, ctl()),
+        menu,
     }
 }
 
@@ -1161,7 +1246,7 @@ fn hit(ch: &Chrome, x: i32, y: i32) -> Hot {
         if x >= mx && x < mx + mw && y >= my && y < my + mh {
             let k = (y - my - MENU_PAD).div_euclid(menu_row(ch));
             let i = ch.menu_top + k.max(0) as usize; // AETHERBAR: the rows on view start at the scroll
-            return if k >= 0 && k < ch.menu_m().vis && i < ch.menu_n() { Hot::MenuItem(i) } else { Hot::None };
+            return ch.menu_rows().get(i).filter(|_| k >= 0 && k < ch.menu_m().vis).map_or(Hot::None, |&i| Hot::MenuItem(i));
         }
     }
     if y < 0 || y >= ch.ph || x < 0 || x >= ch.pw {
@@ -1193,8 +1278,11 @@ fn hit(ch: &Chrome, x: i32, y: i32) -> Hot {
     if y < by || y >= by + ctl() {
         return Hot::None;
     }
-    let opt = [(g.reload, Hot::Reload), (g.star, Hot::Star), (g.zout, Hot::ZoomOut), (g.zin, Hot::ZoomIn)];
-    for (r, h) in [(g.back, Hot::Back), (g.fwd, Hot::Fwd), (g.omni, Hot::Omni), (g.menu, Hot::Menu)]
+    if ch.mark() && within(x, (g.omni.0, ch.field_x())) {
+        return Hot::Warn;
+    }
+    let opt = [(g.back, Hot::Back), (g.fwd, Hot::Fwd), (g.reload, Hot::Reload), (g.star, Hot::Star), (g.zout, Hot::ZoomOut), (g.zin, Hot::ZoomIn)];
+    for (r, h) in [(g.omni, Hot::Omni), (g.menu, Hot::Menu)]
         .into_iter()
         .chain(opt.into_iter().filter_map(|(r, h)| r.map(|r| (r, h))))
     {
@@ -1205,17 +1293,9 @@ fn hit(ch: &Chrome, x: i32, y: i32) -> Hot {
     Hot::None
 }
 
-/// The byte offset in `text` nearest x (field px from the text's origin).
-fn caret_at(fonts: &Fonts, text: &str, x: f32) -> usize {
-    let mut t = fonts.0.borrow_mut();
-    let mut best = (0usize, f32::MAX);
-    for (i, _) in text.char_indices().chain(core::iter::once((text.len(), ' '))) {
-        let d = (t.measure(&text[..i], FontSel::default(), font()) - x).abs();
-        if d < best.1 {
-            best = (i, d);
-        }
-    }
-    best.0
+/// The byte offset in `text`, shown from byte `from` on, nearest x (field px from the shown part's origin).
+fn caret_at(fonts: &Fonts, text: &str, from: usize, x: f32) -> usize {
+    fonts.part(Part::Bar, || elide::place(text, from, x, &mut |s| fonts.ui().measure(s, FontSel::default(), font())))
 }
 
 /// A left click released on `h` (the press started on it too).
@@ -1250,6 +1330,7 @@ fn click(app: &mut App, page: &mut Page, fonts: &mut Fonts, h: Hot) {
         Hot::Side(SideHit::Close(id)) => click(app, page, fonts, Hot::Close(id)),
         Hot::Side(SideHit::Group(g)) => toggle_group(app, page, g),
         Hot::Side(SideHit::NewTab) => new_tab(app, page, fonts),
+        Hot::Warn => app.ch.note = !app.ch.note,
         Hot::Omni | Hot::None => {}
     }
 }
@@ -1257,6 +1338,19 @@ fn click(app: &mut App, page: &mut Page, fonts: &mut Fonts, h: Hot) {
 /// Every ring event, before main.rs's dispatch: `None` = the chrome took it; `Some(ev)` = main.rs handles `ev`.
 pub fn input(app: &mut App, page: &mut Page, fonts: &mut Fonts, ev: u64) -> Option<u64> {
     let p = input_ev_payload(ev);
+    // FONTSIZE (SR10610): a key, or a press anywhere but on the mark, puts the mark's note away.
+    let press = input_ev_type(ev) == INPUT_EV_BUTTON && p as u8 & 1 != 0 && app.buttons & 1 == 0;
+    if app.ch.note && (input_ev_type(ev) == INPUT_EV_KEY_DOWN || press && hit(&app.ch, app.ch.ptr.0, app.ch.ptr.1) != Hot::Warn) {
+        let on = press && !app.ch.menu && app.ch.in_note(app.ch.ptr.0, app.ch.ptr.1);
+        app.ch.note = false;
+        app.dirty = true;
+        if on {
+            // The press is spent, and so is its release.
+            app.buttons = p as u8;
+            app.ch.pressed = Some(Hot::None);
+            return None;
+        }
+    }
     match input_ev_type(ev) {
         INPUT_EV_KEY_DOWN if app.ch.menu && p as u8 == KEY_ESC => {
             app.ch.menu = false; // AETHERSIDETABS2 (SR143): Esc closes the menu first
@@ -1289,8 +1383,7 @@ pub fn input(app: &mut App, page: &mut Page, fonts: &mut Fonts, ev: u64) -> Opti
                     if page.path == NEWTAB {
                         Line::new(b":: AETHER: download -> FAIL reason=newtab how=save ::").wire();
                     } else {
-                        let path = page.path.clone();
-                        download(app, &path, b"save");
+                        save_page(app, page);
                     }
                 }
                 0x80 => zoom_step(app, 0),
@@ -1380,16 +1473,16 @@ pub fn input(app: &mut App, page: &mut Page, fonts: &mut Fonts, ev: u64) -> Opti
                 app.ch.pressed = Some(h);
                 if h == Hot::Omni {
                     // A press in the field focuses it (URL selected) or, when it has the keys, places the caret.
-                    let g = geo(&app.ch);
+                    let (g, inset) = (geo(&app.ch), app.ch.field_x());
                     if let Some(o) = app.ch.omni.as_mut() {
                         let text = o.buf.text().to_string();
-                        let x = (app.ch.ptr.0 - g.omni.0 - FIELD_PAD) as f32 + o.scroll.get();
-                        let at = caret_at(fonts, &text, x);
+                        let x = (app.ch.ptr.0 - g.omni.0 - inset) as f32 + o.scroll.get();
+                        let at = caret_at(fonts, &text, o.from.get(), x);
                         o.buf.set_cursor(at);
                     } else {
                         app.ch.focus_omni();
                     }
-                } else if app.ch.omni.is_some() {
+                } else if app.ch.omni.is_some() && h != Hot::Warn {
                     app.ch.omni = None; // a press elsewhere on the chrome gives the page its keys back
                 }
                 app.dirty = true;
@@ -1551,6 +1644,8 @@ enum Glyph {
     Reload,
     Dots,
     Down,
+    /// FONTSIZE (SR10610): a triangle with an exclamation mark in it: the page is not secure.
+    Warn,
 }
 
 /// The unit circle every 30 degrees (x right, y down), for the reload glyph's arc — no trigonometry in a no_std face.
@@ -1605,6 +1700,12 @@ fn glyph(cv: &mut Canvas, g: Glyph, cx: f32, cy: f32, c: u32) {
             seg(cv, ex, ey, ex - 2.9, ey + 0.8, STROKE, c);
             seg(cv, ex, ey, ex + 0.8, ey + 2.9, STROKE, c);
         }
+        Glyph::Warn => {
+            let (top, foot) = (cy - 5.0, cy + 4.0);
+            for (x0, y0, x1, y1) in [(cx, top, cx + 5.0, foot), (cx + 5.0, foot, cx - 5.0, foot), (cx - 5.0, foot, cx, top), (cx, cy - 1.5, cx, cy + 0.8), (cx, cy + 2.4, cx, cy + 2.4)] {
+                seg(cv, x0, y0, x1, y1, 1.2, c);
+            }
+        }
         Glyph::Dots => {
             for k in -1..=1 {
                 let y = cy + k as f32 * (a - 0.5);
@@ -1621,8 +1722,9 @@ fn glyph(cv: &mut Canvas, g: Glyph, cx: f32, cy: f32, c: u32) {
 /// Draw `s` at x, vertically centred on the band [top, top + h), clipped to [x0, x1), at `size`; returns the pen's end.
 #[allow(clippy::too_many_arguments)]
 fn label_at(cv: &mut Canvas, fonts: &Fonts, s: &str, x: f32, top: i32, h: i32, ink: u32, x0: i32, x1: i32, size: f32) -> f32 {
+    let s = elide::head(s);
     let sel = FontSel::default();
-    let mut t = fonts.0.borrow_mut();
+    let mut t = fonts.ui();
     let (a, d, _) = t.line_metrics(sel, size);
     let base = top as f32 + ((h as f32 + a - d) / 2.0);
     let base = font_core::fmath::floor(base);
@@ -1642,10 +1744,36 @@ fn label(cv: &mut Canvas, fonts: &Fonts, s: &str, x: f32, top: i32, h: i32, ink:
     label_at(cv, fonts, s, x, top, h, ink, x0, x1, font())
 }
 
+/// An address in the body size, in `w` px.
+fn address(fonts: &Fonts, s: &str, w: f32) -> String {
+    fonts.3.show(s, None, w, &mut |s| fonts.ui().measure(s, FontSel::default(), font()))
+}
+
+/// What a tab says in `w` px: its title, or without one its address.
+fn tab_label(fonts: &Fonts, tab: &tabs::Tab, w: f32) -> String {
+    if tab.title.trim().is_empty() && !tab.url.is_empty() {
+        address(fonts, &tab.url, w)
+    } else {
+        fit(fonts, tab.label(), w)
+    }
+}
+
+/// A tab's letter: without a title the real host's ([`elide::address`]), not the user-info's.
+fn tab_letter(fonts: &Fonts, tab: &tabs::Tab) -> char {
+    if tab.title.trim().is_empty() && !tab.url.is_empty() {
+        tabs::Tab { url: fonts.3.text(&tab.url), title: String::new(), ..*tab }.initial()
+    } else {
+        tab.initial()
+    }
+}
+
 /// `s` cut (with an ellipsis) to fit `w` px.
 fn fit(fonts: &Fonts, s: &str, w: f32) -> String {
-    let mut t = fonts.0.borrow_mut();
-    if t.measure(s, FontSel::default(), font()) <= w {
+    let mut t = fonts.ui();
+    let head = elide::head(s);
+    let whole = head.len() == s.len();
+    let s = head;
+    if whole && t.measure(s, FontSel::default(), font()) <= w {
         return String::from(s);
     }
     let mut out = String::new();
@@ -1717,8 +1845,8 @@ fn tab_tile(cv: &mut Canvas, ch: &Chrome, fonts: &Fonts, sk: &Skin, t: &tabs::Ta
     }
     rrect(cv, x, y, s, s, TILE_R, if on { sk.tile } else { sk.tile_dim }, false);
     let mut letter = [0u8; 4];
-    let letter: &str = t.initial().encode_utf8(&mut letter);
-    let lw = fonts.0.borrow_mut().measure(letter, FontSel::default(), font_small());
+    let letter: &str = tab_letter(fonts, t).encode_utf8(&mut letter);
+    let lw = fonts.ui().measure(letter, FontSel::default(), font_small());
     label_at(cv, fonts, letter, x as f32 + (s as f32 - lw) / 2.0, y, s, sk.bar, x, x + s, font_small());
 }
 
@@ -1759,7 +1887,7 @@ fn paint_side(ch: &Chrome, cv: &mut Canvas, fonts: &Fonts, sk: &Skin) {
                 let t0 = tx + SIDE_TILE + TILE_GAP;
                 let t1 = if hov { cw - cbox } else { bx + bw - 6 };
                 if t1 > t0 + 4 {
-                    let s = fit(fonts, t.label(), (t1 - t0) as f32);
+                    let s = tab_label(fonts, t, (t1 - t0) as f32);
                     label(cv, fonts, &s, t0 as f32, y, rh, if on { sk.ink } else { sk.dim }, t0, t1);
                 }
                 if hov {
@@ -1785,7 +1913,7 @@ fn paint_side(ch: &Chrome, cv: &mut Canvas, fonts: &Fonts, sk: &Skin) {
                 let count = alloc::format!("{}", ch.strip.group_tabs(gid).len());
                 let cx = (cw - 8 - ctl() / 2) as f32;
                 glyph(cv, if g.collapsed { Glyph::Fwd } else { Glyph::Down }, cx, (y + rh / 2) as f32, sk.dim);
-                let nw = fonts.0.borrow_mut().measure(&count, FontSel::default(), font_small());
+                let nw = fonts.ui().measure(&count, FontSel::default(), font_small());
                 let nx = cx - ctl() as f32 / 2.0 - nw;
                 label_at(cv, fonts, &count, nx, y, rh, sk.dim, 0, cw, font_small());
                 let t0 = bx + 10 + SIDE_TILE + TILE_GAP;
@@ -1831,15 +1959,16 @@ fn paint_menu(ch: &Chrome, cv: &mut Canvas, fonts: &Fonts, sk: &Skin) {
     rrect(cv, mx - 1, my - 1, mw + 2, mh + 2, MENU_R + 1, sk.field_line, false);
     rrect(cv, mx, my, mw, mh, MENU_R, sk.bar, false);
     let top = ch.menu_top;
-    for (i, (name, key)) in MENU.iter().enumerate().take(ch.menu_n()).skip(top).take(ch.menu_m().vis.max(1) as usize) {
-        let ry = my + MENU_PAD + (i - top) as i32 * menu_row(ch);
+    for (k, i) in ch.menu_rows().into_iter().skip(top).take(ch.menu_m().vis.max(1) as usize).enumerate() {
+        let (name, key) = MENU[i];
+        let ry = my + MENU_PAD + k as i32 * menu_row(ch);
         if ch.hot == Hot::MenuItem(i) {
             rrect(cv, mx + MENU_PAD, ry, mw - 2 * MENU_PAD, menu_row(ch), CTL_R, sk.ctl_hover, false);
         }
         let x1 = mx + mw - 2 * MENU_PAD;
         let mut t1 = x1;
         if !key.is_empty() {
-            let kw = fonts.0.borrow_mut().measure(key, FontSel::default(), font_small().min(ch.menu_m().face));
+            let kw = fonts.ui().measure(key, FontSel::default(), font_small().min(ch.menu_m().face));
             let kx = x1 as f32 - kw;
             label_at(cv, fonts, key, kx, ry, menu_row(ch), sk.dim, mx, x1, font_small().min(ch.menu_m().face));
             t1 = kx as i32 - GAP;
@@ -1852,10 +1981,19 @@ fn paint_menu(ch: &Chrome, cv: &mut Canvas, fonts: &Fonts, sk: &Skin) {
 /// Paint the header into `cv` (the whole window): in the top layout the strip and the toolbar across the top, in the
 /// side layout the column down the left and the toolbar over the page; then the open menu over everything.
 fn paint_chrome(app: &App, cv: &mut Canvas, fonts: &Fonts) {
+    // FONTSIZE (SR10610): the room the address needs decides what else the bar carries.
+    app.ch.field.set(fonts.part(Part::Bar, || field_need(&app.ch, fonts)));
+    let g = geo(&app.ch);
+    // FONTSIZE (SR10610): the titles are the pages' words and have their own allowance; the address has one that nothing else spends.
+    fonts.part(Part::Names, || paint_tabs(app, cv, fonts, &g));
+    fonts.part(Part::Bar, || paint_bar(app, cv, fonts, &g));
+}
+
+/// The strip or the side column.
+fn paint_tabs(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
     let ch = &app.ch;
     let sk = skin();
-    let g = geo(ch);
-    let (x0, bt, by) = (ch.page_x(), ch.bar_top(), ch.bar_y());
+    let (x0, bt) = (ch.page_x(), ch.bar_top());
     if ch.is_side() {
         paint_side(ch, cv, fonts, &sk);
     } else {
@@ -1894,7 +2032,7 @@ fn paint_chrome(app: &App, cv: &mut Canvas, fonts: &Fonts) {
         let t0 = tile_x + TILE + TILE_GAP;
         let t1 = if show_close { close_x(tx, tw) - GAP } else { tx + tw - TAB_PAD };
         if t1 > t0 + 4 {
-            let s = fit(fonts, tab.label(), (t1 - t0) as f32);
+            let s = tab_label(fonts, tab, (t1 - t0) as f32);
             label(cv, fonts, &s, t0 as f32, TAB_TOP, body_h, if on { sk.ink } else { sk.dim }, t0, t1);
         }
         if show_close {
@@ -1914,9 +2052,19 @@ fn paint_chrome(app: &App, cv: &mut Canvas, fonts: &Fonts) {
         }
         glyph(cv, Glyph::Plus, g.plus.0 as f32 + g.plus.1 as f32 / 2.0, TAB_TOP as f32 + body_h as f32 / 2.0, sk.dim);
     }
-    // The toolbar.
-    control(cv, ch, &sk, g.back, Hot::Back, app.hist.can_go(-1), Glyph::Back);
-    control(cv, ch, &sk, g.fwd, Hot::Fwd, app.hist.can_go(1), Glyph::Fwd);
+}
+
+/// The toolbar with the address field, and the open menu.
+fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
+    let ch = &app.ch;
+    let sk = skin();
+    let (x0, by) = (ch.page_x(), ch.bar_y());
+    if let Some(r) = g.back {
+        control(cv, ch, &sk, r, Hot::Back, app.hist.can_go(-1), Glyph::Back);
+    }
+    if let Some(r) = g.fwd {
+        control(cv, ch, &sk, r, Hot::Fwd, app.hist.can_go(1), Glyph::Fwd);
+    }
     if let Some(r) = g.reload {
         control(cv, ch, &sk, r, Hot::Reload, true, Glyph::Reload);
     }
@@ -1927,10 +2075,12 @@ fn paint_chrome(app: &App, cv: &mut Canvas, fonts: &Fonts) {
         control(cv, ch, &sk, r, Hot::ZoomIn, ch.zoom < zoom::LEVELS[zoom::LEVELS.len() - 1], Glyph::Plus);
     }
     // The menu button: washed while its menu is open.
-    if ch.menu {
+    if ch.menu && g.menu.1 > 0 {
         rrect(cv, g.menu.0, by, g.menu.1, ctl(), CTL_R, sk.ctl_press, false);
     }
-    control(cv, ch, &sk, g.menu, Hot::Menu, true, Glyph::Dots);
+    if g.menu.1 > 0 {
+        control(cv, ch, &sk, g.menu, Hot::Menu, true, Glyph::Dots);
+    }
     // The bookmark star: the font's own star (a filled one in the accent when the page is bookmarked).
     if let Some(star) = g.star {
         let on = !ch.url.is_empty() && ch.bookmarks.contains(&ch.url);
@@ -1941,7 +2091,7 @@ fn paint_chrome(app: &App, cv: &mut Canvas, fonts: &Fonts) {
             }
         }
         let s = if on { "\u{2605}" } else { "\u{2606}" };
-        let gw = fonts.0.borrow_mut().measure(s, FontSel::default(), font());
+        let gw = fonts.ui().measure(s, FontSel::default(), font());
         let ink = if on { sk.accent } else if enabled { sk.ink } else { sk.dim };
         label(cv, fonts, s, star.0 as f32 + (star.1 as f32 - gw) / 2.0, by, ctl(), ink, star.0, star.0 + star.1);
     }
@@ -1956,21 +2106,25 @@ fn paint_chrome(app: &App, cv: &mut Canvas, fonts: &Fonts) {
     rrect(cv, fx, ft, fw, fh, field_r(), if focused { sk.accent } else { sk.field_line }, false);
     rrect(cv, fx + 1, ft + 1, fw - 2, fh - 2, field_r() - 1, sk.field_bg, false);
     let mut x1 = fx + fw - FIELD_PAD;
-    if ch.zoom != 100 {
+    if ch.zoom != 100 && !focused {
         let z = alloc::format!("{}%", ch.zoom);
-        let zw = fonts.0.borrow_mut().measure(&z, FontSel::default(), font_small());
+        let zw = fonts.ui().measure(&z, FontSel::default(), font_small());
         let zx = (fx + fw - FIELD_PAD) as f32 - zw;
-        label_at(cv, fonts, &z, zx, ft, fh, sk.dim, fx, fx + fw - FIELD_PAD / 2, font_small());
+        label_at(cv, fonts, &z, zx, ft, fh, sk.dim, fx + ch.field_x(), fx + fw - FIELD_PAD / 2, font_small());
         x1 = zx as i32 - GAP;
     }
-    let tx0 = fx + FIELD_PAD;
+    let tx0 = fx + ch.field_x();
     match &ch.omni {
         Some(o) => {
             let text = o.buf.text().to_string();
             let sel = o.buf.selections()[0];
+            // FONTSIZE (SR10610): of a long address the part around the caret is shaped, and no more.
+            let (from, to) = elide::window(&text, o.from.get(), sel.head);
+            o.from.set(from);
+            let text = &text[from..to];
             let (caret, s0, s1) = {
-                let mut t = fonts.0.borrow_mut();
-                let m = |t: &mut crate::txt::Txt, b: usize| t.measure(&text[..b.min(text.len())], FontSel::default(), font());
+                let mut t = fonts.ui();
+                let m = |t: &mut crate::txt::Txt, b: usize| t.measure(&text[..b.clamp(from, to) - from], FontSel::default(), font());
                 (m(&mut *t, sel.head), m(&mut *t, sel.start()), m(&mut *t, sel.end()))
             };
             let vw = (x1 - tx0).max(8) as f32;
@@ -1990,7 +2144,7 @@ fn paint_chrome(app: &App, cv: &mut Canvas, fonts: &Fonts) {
                     cv.fill(a, ft + 4, b - a, fh - 8, sk.field_sel);
                 }
             }
-            label(cv, fonts, &text, ox, ft, fh, sk.field_ink, tx0, x1);
+            label(cv, fonts, text, ox, ft, fh, sk.field_ink, tx0, x1);
             let cx = (ox + caret) as i32;
             if cx >= tx0 && cx <= x1 {
                 cv.fill(cx, ft + 5, 1, fh - 10, sk.accent);
@@ -2000,13 +2154,61 @@ fn paint_chrome(app: &App, cv: &mut Canvas, fonts: &Fonts) {
             label(cv, fonts, PLACEHOLDER, tx0 as f32, ft, fh, sk.dim, tx0, x1);
         }
         None => {
-            let s = fit(fonts, &ch.url, (x1 - tx0) as f32);
+            let s = address(fonts, &ch.url, (x1 - tx0) as f32);
             label(cv, fonts, &s, tx0 as f32, ft, fh, sk.field_ink, tx0, x1);
         }
     }
+    // Over all that the field shows ([`Chrome::mark`]).
+    if ch.mark() {
+        glyph(cv, Glyph::Warn, (fx + FIELD_PAD + 3) as f32 + 0.5, ft as f32 + fh as f32 / 2.0 + 0.5, crate::theme::cur().warn);
+    }
     // The hairline between the header and the page.
     cv.fill(x0, ch.page_y() - 1, cv.w - x0, 1, sk.rule);
+    if ch.mark() && (ch.note || ch.hot == Hot::Warn) {
+        paint_note(ch, cv, fonts, &sk);
+    }
     paint_menu(ch, cv, fonts, &sk);
+}
+
+/// FONTSIZE (SR10610): what the mark means, whole at every width: under the bar, as many lines as it takes.
+fn paint_note(ch: &Chrome, cv: &mut Canvas, fonts: &Fonts, sk: &Skin) {
+    let (x, y, w) = (ch.page_x() + EDGE, ch.page_y(), (ch.pw - ch.page_x() - 2 * EDGE).max(1));
+    let (tx, tw) = (x + EDGE, (w - 2 * EDGE).max(1));
+    let (mut size, mut lines) = (font(), Vec::new());
+    for s in [font(), font_small()] {
+        size = s;
+        lines = note_lines(tw as f32, &mut |t| fonts.ui().measure(t, FontSel::default(), s));
+        if y + note_row(s) * lines.len() as i32 + 2 * MENU_PAD < ch.ph {
+            break;
+        }
+    }
+    let h = note_row(size) * lines.len() as i32 + 2 * MENU_PAD;
+    ch.note_at.set((x - 1, y - 1, w + 2, h + 2));
+    rrect(cv, x - 1, y - 1, w + 2, h + 2, MENU_R + 1, sk.field_line, false);
+    rrect(cv, x, y, w, h, MENU_R, sk.bar, false);
+    for (k, s) in lines.iter().enumerate() {
+        label_at(cv, fonts, s, tx as f32, y + MENU_PAD + k as i32 * note_row(size), note_row(size), sk.ink, tx, x + w, size);
+    }
+}
+
+fn note_row(size: f32) -> i32 {
+    (size * 1.35) as i32 + 1
+}
+
+/// [`NOT_SECURE`] in lines of at most `w` px, broken between words.
+fn note_lines(w: f32, width: &mut dyn FnMut(&str) -> f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in NOT_SECURE.split(' ') {
+        if let Some(last) = lines.last_mut() {
+            let more = alloc::format!("{last} {word}");
+            if width(&more) <= w {
+                *last = more;
+                continue;
+            }
+        }
+        lines.push(String::from(word));
+    }
+    lines
 }
 
 /// One frame onto the surface: the page canvas (logical px) scaled into the page's rectangle — right of the side
@@ -2119,11 +2321,79 @@ impl Chrome {
         metrics().menu(font(), self.menu_n() as i32, MENU_PAD, self.page_y(), self.ph)
     }
 
-    /// AETHERBAR (SR192): how many of `MENU`'s rows the menu lists — the last, Reload, only when the bar lacks it
-    /// (`scale::Metrics::bar`, the rule `geo` reads).
-    fn menu_n(&self) -> usize {
-        if metrics().bar(self.pw - self.page_x()).reload { MENU.len() - 1 } else { MENU.len() }
+    /// AETHERBAR (SR192): the rows of `MENU` the menu lists: the last three, Back, Forward and Reload, only when the bar lacks them
+    /// ([`Chrome::bar`], the rule `geo` reads), and then first, where they are on view in a window that holds fewer than its rows.
+    fn menu_rows(&self) -> Vec<usize> {
+        let b = self.bar();
+        let n = MENU.len();
+        let gone = [(b.back, n - 1), (b.fwd, n - 2), (b.reload, n - 3)];
+        gone.into_iter().filter(|g| !g.0).map(|g| g.1).chain(0..n - 3).collect()
     }
+
+    fn menu_n(&self) -> usize {
+        self.menu_rows().len()
+    }
+
+    /// FONTSIZE (SR10610): the controls the bar carries: those `scale::Metrics::bar` gives it, but the zoom pair, the star, Reload,
+    /// Forward and Back leave, in that order, as many as it takes for the field to hold the page's registrable domain. When it would
+    /// not hold it without them all, none leaves. A field with the keys keeps room for what is typed first of all.
+    fn bar(&self) -> Bar {
+        let bw = self.pw - self.page_x();
+        let m = metrics().bar(bw);
+        let all = Bar { zoom: m.zoom, star: m.star, reload: m.reload, fwd: true, back: true };
+        let mut b = all;
+        for step in 0..=5 {
+            match step {
+                0 => {}
+                1 => b.zoom = false,
+                2 => b.star = false,
+                3 => b.reload = false,
+                4 => b.fwd = false,
+                _ => b.back = false,
+            }
+            let left = b.back as i32 + b.fwd as i32 + b.reload as i32;
+            let n = left + b.star as i32 + 2 * b.zoom as i32;
+            let room = bw - 3 * EDGE - ctl() - n * (ctl() + GAP) - if left > 0 { EDGE - GAP } else { 0 } - FIELD_PAD - self.field_x();
+            let need = if self.omni.is_some() { self.field.get().max(type_room()) } else { self.field.get() };
+            if room >= need || step == 5 && self.omni.is_some() {
+                return b;
+            }
+        }
+        all
+    }
+}
+
+/// FONTSIZE (SR10610): what a field with the keys keeps for the typed text, px: this much while a button can leave the bar, and never
+/// less than [`type_min`], for which the menu button and then the mark leave.
+fn type_room() -> i32 {
+    (8.0 * font()) as i32
+}
+
+fn type_min() -> i32 {
+    (3.0 * font()) as i32
+}
+
+/// What the bar carries beside the field and the menu button ([`Chrome::bar`]).
+#[derive(Clone, Copy)]
+struct Bar {
+    zoom: bool,
+    star: bool,
+    reload: bool,
+    fwd: bool,
+    back: bool,
+}
+
+/// The text the field must hold, px: the page's registrable domain with its mark, and the zoom beside it.
+fn field_need(ch: &Chrome, fonts: &Fonts) -> i32 {
+    if ch.url.is_empty() {
+        return 0;
+    }
+    let least = fonts.3.least(&ch.url, &mut |s| fonts.ui().measure(s, FontSel::default(), font()));
+    if least == 0.0 {
+        return 0;
+    }
+    let zoom = if ch.zoom == 100 { 0 } else { fonts.ui().measure(&alloc::format!("{}%", ch.zoom), FontSel::default(), font_small()) as i32 + 1 + GAP };
+    least as i32 + 1 + zoom
 }
 
 /// AETHERBAR (SR192): the menu's widest listed row at the face — `paint_menu`'s own layout inverted: the name from
@@ -2131,9 +2401,9 @@ impl Chrome {
 fn menu_need(ch: &Chrome, fonts: &Fonts) -> i32 {
     let face = ch.menu_m().face;
     let small = font_small().min(face);
-    let mut t = fonts.0.borrow_mut();
+    let mut t = fonts.ui();
     let mut need = 0f32;
-    for (name, key) in MENU.iter().take(ch.menu_n()) {
+    for (name, key) in ch.menu_rows().into_iter().map(|i| MENU[i]) {
         let mut w = 5.0 * MENU_PAD as f32 + t.measure(name, FontSel::default(), face);
         if !key.is_empty() {
             w += GAP as f32 + t.measure(key, FontSel::default(), small);
@@ -2178,8 +2448,13 @@ fn restyle(app: &mut App) {
     l.dec(px).put(b" text_size=").put(step.as_bytes()).put(b" chrome_px=").dec((face + 0.5) as i64);
     l.put(b" chrome_h=").dec(m.chrome_h() as i64).put(b" status_h=").dec(m.status_h as i64);
     l.put(b" menu_row=").dec(app.ch.menu_m().row as i64);
-    let (mu, b) = (app.ch.menu_m(), m.bar(app.ch.pw - app.ch.page_x()));
+    let (mu, b) = (app.ch.menu_m(), app.ch.bar());
     l.put(b" menu_vis=").dec(mu.vis as i64).put(b" side_row=").dec(app.ch.side.row_h() as i64);
     l.put(b" bar=").dec(b.reload as i64).dec(b.star as i64).dec(b.zoom as i64);
     l.wire();
 }
+
+/// FONTSIZE (SR10610): the header painted and clicked on the host, by handlers/aether's test `elf_chrome`, which is this whole program.
+#[cfg(test)]
+#[path = "../../../../handlers/aether/tests/elf_chrome/wiring.rs"]
+mod wiring;

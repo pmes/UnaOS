@@ -42834,3 +42834,41 @@ mod border_radius_elliptical_clip_tests {
         assert!(a == b, "10px and 10px / 10px paint identically");
     }
 }
+
+// ---- FONTSIZE (LEDGER SR10610) ----
+#[cfg(test)]
+mod font_frames {
+    /// A page whose text costs more than its frames may is laid out and painted over several ticks, and ends as the page that had no
+    /// such bound. Each engine on its own thread, as the caches of shaped texts and glyphs are the thread's.
+    #[test]
+    fn text_put_off_is_finished_by_ticks() {
+        let words: String = (0..600).map(|k| format!("word{} kerned{} ", k * 7919 % 1009, k)).collect();
+        let html = format!("<body style='margin:8px'><p style='width:420px'>{words}</p><p id='after'>after</p>");
+        let run = |first: fn() -> font_core::FrameBudget| {
+            let html = html.clone();
+            std::thread::spawn(move || {
+                let mut e = crate::AetherEngine::new();
+                (e.width, e.height) = (500, 600);
+                e.surface = vec![255; 500 * 600 * 4];
+                e.font_first = first;
+                e.load_html("https://example.com/", &html, true);
+                e.render_frame();
+                let early = e.surface.clone();
+                let mut ticks = 0;
+                while e.tick() {
+                    e.render_frame();
+                    ticks += 1;
+                    assert!(ticks < 100, "it does not end");
+                }
+                (early, e.surface.clone(), ticks)
+            })
+            .join()
+            .unwrap()
+        };
+        let whole = run(font_core::FrameBudget::document);
+        let parts = run(|| font_core::FrameBudget::new(300_000));
+        println!("ticks {} and {}", whole.2, parts.2);
+        assert!(parts.2 > whole.2 && parts.0 != parts.1, "nothing was put off");
+        assert!(whole.1 == parts.1, "the page ends otherwise");
+    }
+}

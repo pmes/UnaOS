@@ -29,6 +29,10 @@
 extern crate alloc;
 
 pub mod bidi;
+mod budget;
+pub use budget::{Allowance, FrameBudget};
+#[doc(hidden)]
+pub mod counted;
 pub mod cache;
 pub mod cff;
 mod cff_strings;
@@ -50,6 +54,7 @@ pub mod raster;
 mod reader;
 pub mod script;
 pub mod shape;
+pub mod trust;
 pub mod type1;
 pub mod ui;
 pub mod ucd;

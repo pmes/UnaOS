@@ -37,6 +37,11 @@ pub struct AetherEngine {
     pub layout_tree: Option<layout::LayoutTree>,
     pub js_engine: Option<js::Engine>,
     pub needs_repaint: bool,
+    /// FONTSIZE (LEDGER SR10610): what new text and glyphs one layout or one paint may cost, and whether the last one put some off.
+    font: font_core::Allowance,
+    font_clock: std::time::Instant,
+    /// What a new document starts with.
+    font_first: fn() -> font_core::FrameBudget,
     pub damage_rects: Vec<(u32, u32, u32, u32)>, // x, y, w, h
     pub scroll_x: f64,
     pub scroll_y: f64,
@@ -142,6 +147,9 @@ impl AetherEngine {
             layout_tree: None,
             js_engine: None,
             needs_repaint: false,
+            font: font_core::Allowance::new(font_core::FrameBudget::document()),
+            font_clock: std::time::Instant::now(),
+            font_first: font_core::FrameBudget::document,
             damage_rects: Vec::new(),
             scroll_x: 0.0,
             scroll_y: 0.0,
@@ -270,11 +278,30 @@ impl AetherEngine {
         self.frames_painted = Some(key);
     }
 
+    /// FONTSIZE (LEDGER SR10610): bounds the new font work of the layout or paint that follows; `false` inside another's.
+    fn begin_fonts(&self) -> bool {
+        fonts::raster::book(|b| {
+            let first = !b.framed();
+            if first {
+                b.begin_frame(self.font.frame());
+            }
+            first
+        })
+    }
+
+    /// Texts and glyphs put off are asked for again at the next [`Self::tick`].
+    fn end_fonts(&mut self, framed: bool) {
+        if let Some(f) = framed.then(|| fonts::raster::book(|b| b.end_frame())).flatten() {
+            self.font.done(&f, self.font_clock.elapsed().as_millis() as u64);
+        }
+    }
+
     /// Rebuilds layout from the (possibly script-mutated) DOM and re-applies
     /// the page's stylesheets. The M3 mutation→relayout half-loop.
     pub fn relayout(&mut self) {
         let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         crate::css::set_page_scroll(self.document.as_ref(), self.scroll_x, self.scroll_y); let Some(document) = self.document.clone() else { return }; if js::cssom::take_style_dirty() { self.stylesheets = js::cssom::current_sheets(); } // AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): a script changed a style element: re-collect the sheets (StyleCache then cascades whole)
+        let framed = self.begin_fonts();
         // A script may have inserted media elements: register them (poster requests queue).
         let base = self.history.get(self.history_idx).cloned().unwrap_or_default();
         media::scan(&document, &base);
@@ -294,6 +321,7 @@ impl AetherEngine {
         let hover: Vec<html_core::NodeId> = self.hover_path.iter().map(|n| n.id()).collect();
         css::apply_stylesheets_scoped(&mut layout_tree, &self.stylesheets, &hover);
         layout::end_kept();
+        self.end_fonts(framed);
         self.layout_tree = Some(layout_tree);
         self.layout_epoch += 1; self.scroll_state_restyle(false);
         self.needs_repaint = true;
@@ -672,6 +700,11 @@ impl AetherEngine {
             }
         }
 
+        if self.font.owed(self.font_clock.elapsed().as_millis() as u64) && self.document.is_some() {
+            // FONTSIZE (SR10610): widths and glyphs of the last frame stand in for some: laid out on no kept box, and painted whole.
+            (self.layout_tree, self.last_snap, self.paint_diff) = (None, None, None);
+            self.relayout();
+        }
         let needs_repaint = self.needs_repaint;
         self.needs_repaint = false;
         needs_repaint
@@ -1969,10 +2002,13 @@ impl AetherEngine {
         // (MediaPoster) queues now, so its first frame is on the way as layout lands.
         media::scan(&document, url);
 
+        self.font = font_core::Allowance::new((self.font_first)());
+        let framed = self.begin_fonts();
         let mut layout_tree = layout::build_tree(&document, self.width as f32, self.height as f32);
         // AETHERPAINTPERF (SR130): a new document's first cascade is whole and records itself for the restyles after it.
         css::forget_restyle(); layout::forget_scroll(self.document.as_ref()); // AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): before the first cascade's restore_scroll, so no offset of the last document lands on this one
         css::apply_stylesheets_scoped(&mut layout_tree, &sheets, &[]);
+        self.end_fonts(framed);
         self.stylesheets = sheets;
         
         self.document = Some(document);
@@ -2041,6 +2077,7 @@ impl AetherEngine {
                 None => self.damage_rects.push((0, 0, self.width, self.height)),
             }
         }
+        let framed = self.begin_fonts();
         let damages = std::mem::take(&mut self.damage_rects);
         // AETHERFRAMES: nested documents paint first (their paint reuses the renderer's per-frame
         // records, which the top document's paint below then owns).
@@ -2066,6 +2103,7 @@ impl AetherEngine {
             }
         }
         
+        self.end_fonts(framed);
         crate::perf::end_frame(); // AETHERPAINTPERF (SR130): this frame's counts (the wire line under AETHER_PERF=1)
         if damages.is_empty() {
             vec![(0, 0, self.width, self.height)]

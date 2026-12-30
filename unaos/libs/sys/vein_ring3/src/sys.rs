@@ -35,6 +35,10 @@ unsafe fn sys4(n: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
 /// Raw syscall: the kernel's answer as a signed value (negative = errno).
 #[inline(never)]
 pub fn sys(n: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
+    // A host's test links this file too: UnaOS's numbers are other calls there, so none is made.
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
+        return una_abi::ENOSYS;
+    }
     unsafe { sys4(n, a0, a1, a2, a3) as i64 }
 }
 

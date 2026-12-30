@@ -1,6 +1,7 @@
 //! The font: table directory (OpenType spec, "Organization of an OpenType Font"), TrueType Collections,
 //! and the metric tables `head`, `hhea`, `maxp`, `hmtx`, `OS/2`, `post`.
 
+use crate::budget::{GlyphWork, Work, COMPONENT, ITEM, POINT, TABLES};
 use crate::cff::Cff;
 use crate::cmap::{Cmap, CmapSubtable};
 use crate::glyf::Glyf;
@@ -106,7 +107,8 @@ impl<'a> Font<'a> {
     /// Number of faces in the file (1 for a plain sfnt).
     pub fn face_count(data: &[u8]) -> u32 {
         match u32_at(data, 0) {
-            Some(TTCF) => u32_at(data, 8).unwrap_or(0),
+            // No more than the offsets the file has room for (SR10615).
+            Some(TTCF) => u32_at(data, 8).unwrap_or(0).min((data.len().saturating_sub(12) / 4) as u32),
             Some(_) => 1,
             None => 0,
         }
@@ -133,7 +135,8 @@ impl<'a> Font<'a> {
         if !matches!(sv, 0x0001_0000 | 0x4F54_544F | 0x7472_7565) {
             return Err(Error::BadMagic);
         }
-        let num_tables = u16_at(data, dir + 4).ok_or(Error::Truncated)?;
+        // Each table is looked for down the whole list, two dozen times.
+        let num_tables = u16_at(data, dir + 4).ok_or(Error::Truncated)?.min(TABLES);
         slice(data, dir + 12, num_tables as usize * 16).ok_or(Error::Truncated)?;
         let mut f = Font {
             data,
@@ -337,6 +340,10 @@ impl<'a> Font<'a> {
     /// The device delta of a VariationIndex table at `d` (Device table with deltaFormat 0x8000) for this instance,
     /// in font units; 0 for a hinting Device table, a static face or the default instance.
     pub fn device_delta(&self, d: &[u8]) -> f32 {
+        self.device_delta_in(d, &Work::new(ITEM))
+    }
+
+    pub(crate) fn device_delta_in(&self, d: &[u8], work: &Work) -> f32 {
         if !self.is_instanced() {
             return 0.0;
         }
@@ -345,7 +352,7 @@ impl<'a> Font<'a> {
             return 0.0;
         }
         match (u16_at(d, 0), u16_at(d, 2)) {
-            (Some(outer), Some(inner)) => store.delta(outer, inner, self.coords()),
+            (Some(outer), Some(inner)) => store.delta_in(outer, inner, self.coords(), work),
             _ => 0.0,
         }
     }
@@ -385,48 +392,63 @@ impl<'a> Font<'a> {
     }
 
     /// Every (code point, glyph) pair of the Unicode cmap, sorted by code point (empty when the face has no
-    /// Unicode cmap). The auto-hinter assigns glyphs to scripts from it.
+    /// Unicode cmap). The auto-hinter assigns glyphs to scripts from it. What the heap has no room for is left out.
     pub fn unicode_map(&self) -> Vec<(u32, u16)> {
         let mut v = Vec::new();
         if let Some(st) = self.best_cmap {
             if st.platform_id == 0 || (st.platform_id == 3 && (st.encoding_id == 1 || st.encoding_id == 10)) {
                 st.for_each(|cp, g| {
-                    if g != 0 {
+                    if g != 0 && v.try_reserve(1).is_ok() {
                         v.push((cp, g))
                     }
                 });
             }
         }
         v.sort_unstable();
-        v.dedup_by_key(|e| e.0);
         v
     }
 
     /// Advance width in font units (at this instance: `HVAR`'s delta, else `gvar`'s phantom points, rounded).
     pub fn advance(&self, gid: u16) -> u16 {
-        let i = (gid as usize).min(self.num_hmetrics as usize - 1);
-        let base = u16_at(self.hmtx, 4 * i).unwrap_or(0);
+        self.advance_in(gid, &Work::new(ITEM))
+    }
+
+    /// The advance as `hmtx` has it, whatever the instance.
+    pub(crate) fn advance_stored(&self, gid: u16) -> u16 {
+        u16_at(self.hmtx, 4 * (gid as usize).min(self.num_hmetrics as usize - 1)).unwrap_or(0)
+    }
+
+    /// Whether an advance here is read from the glyph's own variation data: `gvar`, and no `HVAR`.
+    pub(crate) fn advance_from_gvar(&self) -> bool {
+        self.is_instanced() && self.hvar.is_none() && self.gvar.is_some() && matches!(self.outlines, Outlines::Glyf(_))
+    }
+
+    pub(crate) fn advance_in(&self, gid: u16, work: &Work) -> u16 {
+        let base = self.advance_stored(gid);
         if !self.is_instanced() {
             return base;
         }
-        let d = self.advance_delta(gid);
+        let d = self.advance_delta_in(gid, work);
         crate::fmath::round(base as f32 + d).clamp(0.0, 65535.0) as u16
     }
 
     /// The advance's variation delta at this instance, fractional font units.
     pub fn advance_delta(&self, gid: u16) -> f32 {
+        self.advance_delta_in(gid, &Work::new(ITEM))
+    }
+
+    fn advance_delta_in(&self, gid: u16, work: &Work) -> f32 {
         if !self.is_instanced() {
             return 0.0;
         }
         if let Some(h) = &self.hvar {
-            return h.advance_delta(gid, self.coords());
+            return h.advance_delta_in(gid, self.coords(), work);
         }
         if let (Some(gv), Outlines::Glyf(g)) = (&self.gvar, &self.outlines) {
-            if let Some(n) = g.var_point_count(gid) {
-                if let Some(d) = gv.deltas(gid, n + 4, None, self.coords()) {
-                    // Phantom points 1 and 2 (no inference: an unreferenced phantom point does not move).
-                    return d[n + 1].0 - d[n].0;
-                }
+            // A composite's records are counted against what is left, and paid with its points.
+            let records = Work::new(work.left() / COMPONENT as u64);
+            if let Some(n) = g.var_point_count_in(gid, &records).filter(|_| work.take_each(records.count().0 as usize, COMPONENT) && work.take(POINT)) {
+                return gv.advance_delta_in(gid, n, self.coords(), work);
             }
         }
         0.0
@@ -445,23 +467,31 @@ impl<'a> Font<'a> {
 
     /// Emit a glyph outline (font units, y up). False if the glyph is missing or malformed.
     pub fn outline(&self, gid: u16, sink: &mut impl OutlineSink) -> bool {
+        self.outline_in(gid, sink, &GlyphWork::new())
+    }
+
+    fn outline_in(&self, gid: u16, sink: &mut impl OutlineSink, work: &GlyphWork) -> bool {
         if gid >= self.num_glyphs {
             return false;
         }
         match &self.outlines {
             Outlines::Glyf(g) => match (&self.gvar, self.is_instanced()) {
-                (Some(gv), true) => g.outline_var(gid, sink, Some((gv, self.coords()))),
-                _ => g.outline(gid, sink),
+                (Some(gv), true) => g.outline_in(gid, sink, Some((gv, self.coords())), work),
+                _ => g.outline_in(gid, sink, None, work),
             },
-            Outlines::Cff(c) => c.outline(gid, sink).is_some(),
+            Outlines::Cff(c) => c.outline_in(gid, sink, &work.steps).is_some(),
             Outlines::None => false,
         }
     }
 
     /// A glyph outline recorded as a [`Path`].
     pub fn glyph_path(&self, gid: u16) -> Option<Path> {
+        self.glyph_path_in(gid, &GlyphWork::new())
+    }
+
+    pub(crate) fn glyph_path_in(&self, gid: u16, work: &GlyphWork) -> Option<Path> {
         let mut p = Path::new();
-        if self.outline(gid, &mut p) { Some(p) } else { None }
+        if self.outline_in(gid, &mut p, work) { Some(p) } else { None }
     }
 
     /// The name of a glyph: `post` format 2.0 (with the Macintosh standard names) or 1.0, else the CFF charset.
@@ -507,18 +537,26 @@ impl<'a> Font<'a> {
     /// FONTS2 (B650): the `MVAR` delta of metric `tag` at this instance, in fractional font units — 0 for a static
     /// face, the default instance, a face without `MVAR`, or a tag the table does not carry.
     pub fn metric_delta(&self, tag: [u8; 4]) -> f32 {
+        self.metric_delta_in(tag, &Work::new(ITEM))
+    }
+
+    fn metric_delta_in(&self, tag: [u8; 4], work: &Work) -> f32 {
         if !self.is_instanced() {
             return 0.0;
         }
         match &self.mvar {
-            Some(m) => m.delta(tag, self.coords()),
+            Some(m) => m.delta_in(tag, self.coords(), work),
             None => 0.0,
         }
     }
 
     /// `v` moved by the rounded `MVAR` delta of `tag` at this instance (the spec: apply the delta, then round).
     fn metric(&self, v: i16, tag: [u8; 4]) -> i16 {
-        let d = self.metric_delta(tag);
+        self.metric_in(v, tag, &Work::new(ITEM))
+    }
+
+    fn metric_in(&self, v: i16, tag: [u8; 4], work: &Work) -> i16 {
+        let d = self.metric_delta_in(tag, work);
         if d == 0.0 {
             return v;
         }
@@ -530,11 +568,16 @@ impl<'a> Font<'a> {
     /// `hlgp` move whichever source was chosen, HarfBuzz's `hb_ot_metrics_get_position` rule — the tags name the
     /// OS/2 typo fields in the spec, and a face that varies its typo metrics means its line box to follow.
     pub fn line_metrics(&self) -> (i16, i16, i16) {
+        self.line_metrics_in(&Work::new(ITEM))
+    }
+
+    /// Past the budget each is what the table stores.
+    pub(crate) fn line_metrics_in(&self, work: &Work) -> (i16, i16, i16) {
         let (a, d, g) = match self.os2 {
             Some(o) if o.fs_selection & 0x80 != 0 => (o.typo_ascender, o.typo_descender, o.typo_line_gap),
             _ => (self.ascender, self.descender, self.line_gap),
         };
-        (self.metric(a, MVAR_HASC), self.metric(d, MVAR_HDSC), self.metric(g, MVAR_HLGP))
+        (self.metric_in(a, MVAR_HASC, work), self.metric_in(d, MVAR_HDSC, work), self.metric_in(g, MVAR_HLGP, work))
     }
 
     /// FONTS2 (B650): OS/2 `usWinAscent` / `usWinDescent` (the clipping box) at this instance (`hcla`, `hcld`).

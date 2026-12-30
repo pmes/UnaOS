@@ -289,7 +289,7 @@ pub fn take(
             let html = alloc::format!(
                 "<!doctype html><title>Aether</title><style>body{{color:#5a1010}}</style><h1>PDF refused</h1>\
 <p>The PDF <code>{}</code> could not be opened: open refused {} ({} bytes).</p><p>Backspace goes back.</p>",
-                crate::esc(&got),
+                crate::esc(&crate::elide::address_text(&got)),
                 r,
                 n
             );

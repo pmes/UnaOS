@@ -6,7 +6,8 @@
 use crate::fmath::{floor, round};
 use crate::hint::autofit::AutoHinter;
 use crate::hint::Hinting;
-use crate::raster::{rasterize_glyph_hinted, rasterize_glyph_mode, GlyphBitmap, RenderMode};
+use crate::raster::{rasterize_glyph_hinted_on, rasterize_glyph_on, GlyphBitmap, Refused, RenderMode};
+use crate::trust::{self, Trust};
 use crate::Font;
 use alloc::collections::BTreeMap;
 
@@ -37,6 +38,11 @@ pub struct GlyphCache {
     /// Hinting for glyphs fetched with [`GlyphCache::get`] (part of every key, so it may change at any time).
     pub hinting: Hinting,
     hinters: BTreeMap<u32, AutoHinter>,
+    /// What is remembered of each font that went over a budget; it outlives a cache that is full.
+    trust: BTreeMap<u32, Trust>,
+    clock: trust::Clock,
+    /// Glyphs the heap had no room for: neither kept nor held against the font, so each is tried again when it is asked for again.
+    pub no_room: u64,
     pub hits: u64,
     pub misses: u64,
 }
@@ -56,6 +62,9 @@ impl GlyphCache {
             mode: RenderMode::Exact,
             hinting: Hinting::None,
             hinters: BTreeMap::new(),
+            trust: BTreeMap::new(),
+            clock: trust::Clock::default(),
+            no_room: 0,
             hits: 0,
             misses: 0,
         }
@@ -70,10 +79,25 @@ impl GlyphCache {
     pub fn clear(&mut self) {
         self.map.clear();
         self.hinters.clear();
+        self.trust.clear();
+    }
+
+    /// The time in ms, for the faces' records to age by ([`trust::Trust::forgive`]). Without it the questions asked are the clock.
+    pub fn set_now(&mut self, ms: u64) {
+        if self.clock.set(ms) {
+            self.forgive();
+        }
+    }
+
+    fn forgive(&mut self) {
+        let now = self.clock.now();
+        for (&id, _) in self.trust.iter().filter(|(_, t)| t.forgive(now)) {
+            self.map.retain(|k, _| k.font != id);
+        }
     }
 
     /// The bitmap for `glyph` of font `font_id` at `size` px with subpixel steps (`sub_x`, `sub_y`).
-    /// `None` for glyphs without an outline.
+    /// `None` for glyphs without an outline, and for every glyph of a font that went over its budgets [`trust::STRIKES`] times.
     pub fn get(&mut self, font_id: u32, font: &Font, glyph: u16, size: f32, sub_x: u8, sub_y: u8) -> Option<&GlyphBitmap> {
         let key = CacheKey {
             font: font_id,
@@ -83,6 +107,9 @@ impl GlyphCache {
             sub_y: sub_y % SUBPIXEL_STEPS as u8,
             hinting: self.hinting,
         };
+        if self.clock.tick() {
+            self.forgive();
+        }
         if self.map.contains_key(&key) {
             self.hits += 1;
         } else {
@@ -90,17 +117,31 @@ impl GlyphCache {
             if self.map.len() >= self.cap {
                 self.map.clear();
             }
+            let name = trust::key(&[glyph as u64, key.size_64 as u64], b"");
+            match self.trust.get(&font_id) {
+                Some(t) if !t.trusted() || glyph == 0 && t.knows(name) => return None,
+                Some(t) if t.knows(name) => return self.get(font_id, font, 0, size, sub_x, sub_y),
+                _ => {}
+            }
             let step = 1.0 / SUBPIXEL_STEPS as f32;
             let size_q = key.size_64 as f32 / 64.0;
             let (sx, sy) = (key.sub_x as f32 * step, key.sub_y as f32 * step);
-            let bm = match self.hinting {
-                Hinting::None => rasterize_glyph_mode(font, glyph, size_q, sx, sy, self.mode),
+            let d = match self.hinting {
+                Hinting::None => rasterize_glyph_on(font, glyph, size_q, sx, sy, self.mode),
                 h => {
                     let hinter = self.hinters.entry(font_id).or_insert_with(|| AutoHinter::new(font));
-                    rasterize_glyph_hinted(font, hinter, glyph, size_q, sx, sy, self.mode, h)
+                    rasterize_glyph_hinted_on(font, hinter, glyph, size_q, sx, sy, self.mode, h)
                 }
             };
-            self.map.insert(key, bm);
+            match d.refused {
+                Some(Refused::Over) => self.trust.entry(font_id).or_default().strike(name, self.clock.now()),
+                Some(Refused::NoRoom) => {
+                    self.no_room += 1;
+                    return None;
+                }
+                None => {}
+            }
+            self.map.insert(key, d.bitmap);
         }
         self.map.get(&key).and_then(|b| b.as_ref())
     }

@@ -222,7 +222,7 @@ fn origin_key(url: &Url, port: u16) -> String {
 }
 
 /// psl_core's site (registrable domain, or the host itself for an IP / a bare suffix) of `url`.
-fn site_of(url: &Url) -> Option<String> {
+pub fn site_of(url: &Url) -> Option<String> {
     match url.host()? {
         Host::Domain(d) => Some(String::from(psl_core::site_host(d))),
         h => Some(alloc::format!("{}", h)),

@@ -72,7 +72,15 @@ pub struct Metrics {
 }
 
 impl Face {
+    /// Read from the font one time a face and thread (FONTSIZE, SR10610): an instance reads its variation tables for them, and a face
+    /// without an x-height the outline of its `x`, and layout asks at every run.
     pub fn metrics(&self) -> Metrics {
+        thread_local! {
+            static READ: std::cell::RefCell<HashMap<u32, Metrics>> = std::cell::RefCell::new(HashMap::new());
+        }
+        READ.with(|r| *r.borrow_mut().entry(self.id).or_insert_with(|| self.read_metrics()))
+    }
+    fn read_metrics(&self) -> Metrics {
         let f = &self.font;
         let (a, d, g) = f.line_metrics();
         let glyph_top =
@@ -98,9 +106,13 @@ impl Face {
         let g = self.font.glyph_index(c);
         (g != 0).then_some(g)
     }
+    fn advance(&self, g: u16) -> u16 {
+        // Only an instance reads tables for it.
+        if self.font.is_instanced() { raster::book(|b| b.advance(self.id, &self.font, g)) } else { self.font.advance(g) }
+    }
     /// Advance of glyph `g` in em.
     pub fn advance_em(&self, g: u16) -> f32 {
-        self.font.advance(g) as f32 / self.font.units_per_em.max(1) as f32
+        self.advance(g) as f32 / self.font.units_per_em.max(1) as f32
     }
 }
 
