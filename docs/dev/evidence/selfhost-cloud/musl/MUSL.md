@@ -70,12 +70,14 @@ for `statfs`, `faccessat2`, `rseq` and `/proc/self/maps` (h: 186 reads and 86 wr
 
 | kernel crate, one job | musl, trunk | musl, rung 7 | glibc, trunk |
 |---|---|---|---|
-| wall | 954 s | @W@ | 514 s |
-| largest rustc, resident / mapped | 3,049 / 3,399 MiB | @M@ | 2,981 / 3,823 MiB |
-| programs started, launchers and `ldrun` counted | 197 | @P@ | 111 |
-| calls answered | 2,398,440 | @C@ | 465,726 |
+| wall | 954 s | 1,118 s | 514 s |
+| largest rustc, resident / mapped | 3,049 / 3,399 MiB | 3,050 / 3,399 MiB | 2,981 / 3,823 MiB |
+| programs started, launchers and `ldrun` counted | 197 | 197 | 111 |
+| calls answered | 2,398,440 | 2,380,394 | 465,726 |
 
-The wall figures were taken while others used the machine. Resident memory of other rustcs: `core` 1,139 MiB, `timeline_core` 665, `clap_builder` (the largest of `vertex`) 390, `elf_core` 162.
+Both musl ELFs are the same file (sha256 7957c56f...); with glibc it was another tree, so not compared. The wall figures were taken while others used the machine.
+**The slowness is the toolchain's own**, not the lane's: `vertex` with no lane, one job, twice: glibc 83 and 86 s, musl 147 and 139 s, 1.7 times the processor time, nearly all of it in the program (`speed.txt`). That it is musl's malloc is likely and was not tried.
+ Resident memory of other rustcs: `core` 1,139 MiB, `timeline_core` 665, `clap_builder` (the largest of `vertex`) 390, `elf_core` 162.
 
 ## 4. File times
 

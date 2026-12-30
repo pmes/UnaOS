@@ -11,7 +11,7 @@ such tools, needed no repair.
 said "done" and handed you the old program, every time. The bench cured this the same day, and it is checked with both compilers.
 
 **What is left**
-- Speed. This compiler asks for memory in very many small pieces, and UnaOS keeps a long list of them. We found a small change that
+- Speed. This build of the compiler is about 1.7 times slower than its sister on any system. It also asks for memory in very many small pieces, and UnaOS keeps a long list of them. We found a small change that
   makes that list ten times shorter. The bench has it.
 - Memory. Building the kernel needs about 3 GB for one program. Your 16 GB MacBook Pro has room.
 - On USB sticks formatted for Windows (FAT), a change made within two seconds of a build is missed. That is the format's own limit,

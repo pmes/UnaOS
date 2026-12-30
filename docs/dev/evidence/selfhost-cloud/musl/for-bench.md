@@ -82,7 +82,8 @@ Trunk's answers:
 3. mkdir of the home itself EACCES. glibc: yes.
 4. none. The kernel crate builds: exit 0, 27,287,288 bytes.
 Silent: every edit is lost (stat by path). glibc: no.
-After rung 7: @RUNG7@
+After rung 7: 1 and 3, and nothing after them, to the end of
+the kernel crate. The same ELF, bit for bit.
 
 ## 5. The size of it (kernel crate, one job, under the lane)
 | | musl | glibc |
@@ -94,13 +95,16 @@ After rung 7: @RUNG7@
 | next: core | 1,139 MiB | 1,113 |
 | at once: processes / threads not first | 3 / 8 | 3 / 8 |
 vertex: largest rustc 390 MiB (clap_builder).
+The slowness is the toolchain's: vertex on plain Linux, no lane,
+takes glibc 83 and 86 s, musl 147 and 139 s, 1.7 times the
+processor time, nearly all inside the program. On UnaOS the maps
+(2.2) come on top.
 
 ## 6. How the lane and ldrun go together
 The lane stands in the host's kernel and sees every call of
 ldrun and of what it loads. Counted as the program's though they
 are ldrun's own (a glibc program): set_robust_list, rseq, one
 prlimit64, /proc/self/maps, some opens. Not seen: what your
-gates 7504 to 7507 would answer (ldrun calls itself), and the
-loader's memory, about 1 MB a process.
+gates 7504 to 7507 would answer (ldrun calls itself).
 A fault of the lane found here: it mixed up processes once the
 host's numbers began again at 32,768. Cured (86ea366fc).
