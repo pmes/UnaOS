@@ -1,0 +1,144 @@
+08-the-warm-bracket-page-4: 1280x800
+keys: PageDown
+
+VON MISES STRESS
+(MPA)
+ABOVE 247.0 MPA
+197.8 MPA
+PEAK 247.0 MPA AWAY FROM THE PLACES LEFT OUT (BELOW)
+148.6 MPA
+99.32 MPA
+50.08 MPA
+0.8416 MPA
+CIVIDIS: DARK BLUE
+LOW, YELLOW HIGH
+THE TOP COLOUR ALSO
+MARKS THE PLACES
+LEFT OUT (BELOW)
+SHAPE: AS DESIGNED
+(V: DEFORMED)
+[SWEPT EXTRUDE NEARL3]]]], [OPERAND 1 [EXTRUDE CAP_START 0 0]] AND [OPERAND 1 [EXTRUDE CAP_END 0 0]]
+AND THE RIM OF THE CONTACT ON [OPERAND 0 [OPERAND 0 [OPERAND 0 [EXTRUDE CAP_START 0 0]]]], [OPERAND 0
+[OPERAND 0 [OPERAND 0 [EXTRUDE CAP_END 0 0]]]], [OPERAND 0 [OPERAND 1 [EXTRUDE CAP_START 0 0]]] AND
+[OPERAND 0 [OPERAND 1 [EXTRUDE CAP_END 0 0]]] CARRY 78.8 % OF THE STRAIN ENERGY, OVER THE 50.0 % PAST
+WHICH THE REST SAYS TOO LITTLE (A FINER MESH LEAVES OUT LESS)
+BRACKET: LEFT OUT: THE ELEMENTS THAT REACH WITHIN 1 TO 2.27 MM OF THOSE PLACES (34.6 % OF BRACKET'S
+VOLUME, 78.8 % OF ITS STRAIN ENERGY); THE STRESS THERE GROWS AS THE MESH IS REFINED
+BRACKET: FATIGUE, LIFTNEAR AND LIFTFAR PUT ON AND TAKEN OFF, TIGHT AND HOT AND COLD STANDING: NOT
+GIVEN: THE STRESS IT WOULD BE READ FROM IS NOT A RELIABLE NUMBER
+BRACKET: MESH COARSER THAN ASKED: 1 ELEMENT EDGES ACROSS ON A FACE, A FACE, A FACE, A FACE, A FACE, A
+FACE, A FACE, A FACE, [OPERAND 1 [SWEPT EXTRUDE FARL1]], [OPERAND 0 [OPERAND 0 [OPERAND 1 [SWEPT
+EXTRUDE NEARL6]]]] (2 WANTED)
+EACH PART GROWS AS WARM AS IT IS, STUD EXPANDING 0.000012 PER K (BOLT-8-8, EN 1993-1-1 §3.2.6 (DESIGN
+VALUES OF MATERIAL COEFFICIENTS), RECALLED), BRACKET EXPANDING 0.0000236 PER K (AL-6061-T6, ASM
+HANDBOOK VOL. 2 (6061-T6, MEAN 20-100 C), RECALLED)
+HOTTEST 80.00 K AT (-14.000, 20.000, 10.000) MM, COLDEST 49.54 K AT (0.000, -20.000, 10.000) MM, EACH
+COUNTED FROM THE TEMPERATURE THE PART WAS MADE AT
+HEAT HOT PUTS 22.28 W INTO THE PART; HEAT COLD TAKES 22.28 W OUT OF IT; WHAT GOES IN IS WHAT COMES
+OUT, TO 7E-10 W
+BOLT-8-8 CONDUCTS 53.3 W/(M K) (RECALLED, EN 1993-1-2 (CARBON STEEL: 54 - 0.0333 T, AT 20 C));
+AL-6061-T6 CONDUCTS 167 W/(M K) (RECALLED, ASM HANDBOOK VOL. 2 (TYPICAL PROPERTIES, 6061-T6)): TAKEN
+THE SAME HOWEVER HOT IT IS
+THIS IS WHERE THE HEAT SETTLES, NOT HOW LONG THAT TAKES; WHAT A HOT FACE LOSES BY GLOWING IS NOT IN IT
+CONTACT C1 LETS 0.00000001402 W ACROSS FROM BRACKET TO STUD, BRACKET THE WARMER THERE BY -0.004810 K
+ON AVERAGE, AT 25420 W/(M² K) ON AVERAGE: 20000 WHERE IT IS PRESSED BY 20 MPA, AND AS THE 0.95TH POWER
+OF WHAT PRESSES IT ELSEWHERE (YOVANOVICH'S CORRELATION, RECALLED)
+THE TEMPERATURES AND WHAT PRESSES THE CONTACTS WERE WORKED OUT IN TURNS, 3 OF THEM, UNTIL THEY AGREED:
+THE LAST MOVED NO TEMPERATURE BY MORE THAN 0.10 % OF THEIR RANGE AND NO PRESSURE BY MORE THAN 0.10 %
+OF THE HIGHEST; WHAT PRESSES THEM IS AS IT IS WITH EVERY STEP ON, AND AT THE SWING'S OTHER END THE
+PARTS ARE TAKEN TO BE AS WARM
+THE STRESS IS OF THE TEMPERATURE AT EACH ELEMENT'S CORNERS AND STRAIGHT BETWEEN THEM, AN
+APPROXIMATION: INSIDE AN ELEMENT THAT IS UP TO 0.8344 K OFF, AND LESS ON A FINER MESH
+LINES 97-128 OF 140: PAGEDOWN / PAGEUP
+[panel] STUDY T1 OF STUD, BRACKET: LOADS PUT ON AND TAKEN
+[panel] OFF, BUT FOR WHAT STANDS; ELEMENT SIZE H 12 MM, 3
+[panel] SEGMENTS PER QUARTER TURN OF A CURVE; CONTACT C1:
+[panel] STUD AND BRACKET HOLD EACH OTHER BY FRICTION,
+[panel] COEFFICIENT 0.2, LETS 20000 W/(M² K) OF HEAT ACROSS
+[panel] WHERE 20 MPA PRESSES, MORE WHERE MORE DOES
+[panel] MATERIAL M1: BOLT-8-8 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 640 MPA, ULTIMATE 800 MPA, OF A BOLT TO 16 MM
+[panel] WIDE, 660 AND 830 MPA IN A WIDER ONE, RECALLED);
+[panel] BRACKET HAS M2: AL-6061-T6 (E 68.9 GPA, POISSON
+[panel] 0.33, YIELD 276 MPA, ULTIMATE 310 MPA, RECALLED)
+[panel] SUPPORT FLOOR: ROLLER ON [OPERAND 0 [OPERAND 0
+[panel] [SWEPT EXTRUDE HL0]]] OF STUD (PLANE, 280.0 MM²)
+[panel] SUPPORT A: POINT AT [-14 5 -10] MM HOLDING X Y
+[panel] SUPPORT B: POINT AT [14 5 -10] MM HOLDING Y
+[panel] LOAD TIGHT: A BOLT TIGHTENED TO 4000 N ALONG ON
+[panel] [OPERAND 0 [OPERAND 1 [SWEPT EXTRUDE CC]]] OF STUD,
+[panel] ITS THREAD TAKEN AS CUT (LEFT / RIGHT: ROLLED, OR
+[panel] NONE)
+[panel] LOAD LIFTNEAR: FORCE [0 0 1500] N ON [OPERAND 0
+[panel] [OPERAND 0 [OPERAND 1 [SWEPT EXTRUDE NEARL6]]]] OF
+[panel] BRACKET (PLANE, 224.0 MM²), IN STEP 3
+[panel] LOAD LIFTFAR: FORCE [0 0 1500] N ON [OPERAND 1
+[panel] [SWEPT EXTRUDE FARL1]] OF BRACKET (PLANE, 224.0
+[panel] MM²), IN STEP 3
+[panel] HEAT HOT: KEPT AT 80 K ON [OPERAND 0 [OPERAND 0
+[panel] [OPERAND 1 [SWEPT EXTRUDE NEARL6]]]] OF BRACKET, IN
+[panel] STEP 2 (PLANE, 224.0 MM²)
+[panel] HEAT COLD: LOSES 2000 W/(M² K) TO AIR AT 0 K ON
+[panel] [OPERAND 1 [SWEPT EXTRUDE FARL1]] OF BRACKET, IN
+[panel] STEP 2 (PLANE, 224.0 MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+the lowest factor of safety is 2.521 in stud away from the sharp inside corners at [operand 0 [operand 0 [swept extrude hl4]]] and [operand 1 [swept extrude nl2]] and the rim of the contact on [operand 0 [operand 0 [swept extrude hl2]]], [operand 0 [operand 0 [swept extrude hl6]]], [operand 1 [swept extrude nl0]] and [operand 1 [swept extrude nl4]]; none is given for bracket (below)
+lower still in the thread of bolt stud, which is not drawn: 2.269 against yield (below)
+put on in 3 steps: 1 tight, then 2 hot and cold, then 3 liftnear and liftfar; within a step all goes on together
+bolt stud (tight): tightened to 4000 N, 4000 N asked for
+bolt stud pulls with 4864 N after step 2, 5148 N after step 3: 1148 N more than it was tightened to
+bolt stud is pushed sideways too, with 17.98 N: it bends to carry that, which is not to be counted on in a real joint
+bolt stud in its thread, M6 x 1, cut; nothing on it says how it was made, so the worse is taken, the coarse pitch of its size (recalled): 20.12 mm² there, and the most it is stressed to by its pull, its push and its bending is 274.5 MPa: factor 2.269 against yield
+contact c1: 2148 N and 5148 N of clamp left between stud and bracket at its two ends, of the 4000 N and 4000 N after step 1, the least of it 0 MPa at (10.64, 1.412, 12.00) mm
+contact c1 has opened over 13.3 % of its face, where 6.84 % was open after step 1
+contact c1 has not slid as a whole: places creep, by 0.002303 mm at most in step 3; nothing pushes it along, and friction could carry 1459 N (its coefficient 0.2000 times the clamp)
+the figures here are of the joint bedded in: step 3 was put on and taken back 72 times before nothing in it slid on any more and its forces came back within 1.00 %
+not in it: the thread is not drawn, and what is said of it is worked out from what the shank carries; the nut is one piece with the bolt; the twist of tightening and what the parts settle afterwards are left out, and both take some of the pull away
+contact c1 between stud and bracket: 86.7 % of the face is pressed and the rest has opened, by 0.003532 mm at most; pressure 30.06 MPa on average, 0 to 144.1 MPa along the pressed part, highest at (7.000, -5.000, 12.00) mm; 7297 N in all
+where it presses hardest, the pressure at c1 changes by 33.7 % within one element: that figure still moves with the mesh; make the elements there smaller
+contact c1 by friction, coefficient 0.2000: nothing pushes or twists it along its face; 64.6 % of what is pressed slides a little and the rest sticks, the furthest 0.01413 mm at (-14.00, 5.000, 0) mm
+friction carries 1262 N of the 1459 N it could at c1, each place's own added up
+no coarser mesh was checked for the pressure of c1
+stud: peak stress 247.0 MPa away from the sharp inside corners at [operand 0 [operand 0 [swept extrude hl4]]] and [operand 1 [swept extrude nl2]] and the rim of the contact on [operand 0 [operand 0 [swept extrude hl2]]], [operand 0 [operand 0 [swept extrude hl6]]], [operand 1 [swept extrude nl0]] and [operand 1 [swept extrude nl4]]
+stud: the recovered and reported peaks agree within 3.96 % on the elements around the peak
+stud: the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=3)
+stud: factor of safety 2.521 away from the sharp inside corners at [operand 0 [operand 0 [swept extrude hl4]]] and [operand 1 [swept extrude nl2]] and the rim of the contact on [operand 0 [operand 0 [swept extrude hl2]]], [operand 0 [operand 0 [swept extrude hl6]]], [operand 1 [swept extrude nl0]] and [operand 1 [swept extrude nl4]] against yield 622.9 MPa (bolt-8-8 at 86.77 C, recalled): above 1 by more than the patch gap 3.96 % (no coarser mesh was checked): stud, away from those places, does not yield
+stud: no figure is given at the places named: round the corner and study again to get the part's figure (it can be higher than this one)
+stud: left out: the elements that reach within 1.75 mm of those places (39.9 % of stud's volume, 36.7 % of its strain energy); the stress there grows as the mesh is refined
+stud: fatigue, liftnear and liftfar put on and taken off, tight and hot and cold standing: factor 2.392 in the thread, which governs: 2.392 in the thread, 3.655 under the head, 3.043 in the plain shank
+stud: in the thread: factor 2.392 against 389.3 MPa borne for 1e6 cycles (bolt-8-8, derived: half the recalled ultimate), by Goodman's line to the ultimate 778.6 MPa (recalled): beyond 1e6 cycles by this figure
+stud: in the thread the stress swings by 7.695 MPa about 267.0 MPa, and what swings counts 3.800 times (cut thread)
+stud: under the head: factor 3.655 against 389.3 MPa borne for 1e6 cycles (bolt-8-8, derived: half the recalled ultimate), by Goodman's line to the ultimate 778.6 MPa (recalled): beyond 1e6 cycles by this figure
+stud: under the head the stress swings by 5.446 MPa about 188.0 MPa, and what swings counts 2.300 times
+stud: in the plain shank: factor 3.043 away from the sharp inside corners at [operand 0 [operand 0 [swept extrude hl4]]] and [operand 1 [swept extrude nl2]] and the rim of the contact on [operand 0 [operand 0 [swept extrude hl2]]], [operand 0 [operand 0 [swept extrude hl6]]], [operand 1 [swept extrude nl0]] and [operand 1 [swept extrude nl4]] against 389.3 MPa borne for 1e6 cycles (bolt-8-8, derived: half the recalled ultimate), by Goodman's line to the ultimate 778.6 MPa (recalled): beyond 1e6 cycles by this figure
+stud: it is read at (0.2412, 0.05997, 22.00) mm: the stress there swings by 8.838 MPa about 238.2 MPa
+stud: the highest stress of the whole swing is 247.0 MPa at (0.2412, 0.05997, 22.00) mm, with every load as written: factor 2.521 away from the sharp inside corners at [operand 0 [operand 0 [swept extrude hl4]]] and [operand 1 [swept extrude nl2]] and the rim of the contact on [operand 0 [operand 0 [swept extrude hl2]]], [operand 0 [operand 0 [swept extrude hl6]]], [operand 1 [swept extrude nl0]] and [operand 1 [swept extrude nl4]] against yield
+stud: the lower of the two factors governs: 2.269 against yield in the thread, not 2.392 in fatigue
+stud: bolt stud feels a swing of 298.4 N in its pull, from 4850 N to 5148 N
+stud: what swings in the thread and under the head is counted as many times as the table of threaded parts in Shigley's Mechanical Engineering Design says, and what stands is not (recalled, not checked against the book); a thread rolled is better than one cut
+stud: an estimate from the stress read, not a life to expect
+stud: what makes a real part last less, none of it counted here: surface finish, size, welds, corrosion
+stud: what makes it last more: a sharp notch counts for less in fatigue than its full stress, and a push is counted here as if it were a pull, one that stands as well as one that swings
+stud: a crack starts at just such places as those named: nothing is said of how long they last
+stud: what it bears swinging is taken as half its ultimate: a rule of thumb for polished steel bars, not a test of this steel
+stud: mesh coarser than asked: 1 element edges across on [operand 0 [operand 0 [swept extrude hl5]]], [operand 0 [operand 0 [swept extrude hl3]]], [operand 1 [swept extrude nl3]], [operand 1 [swept extrude nl1]] (2 wanted)
+stud: mesh coarser than asked: 2.499 element edges per quarter turn on [operand 0 [operand 1 [swept extrude cc]]] (4 wanted)
+bracket: factor of safety: not given: the elements left out near the sharp inside corners at [operand 0 [operand 0 [operand 0 [swept extrude leftl1]]]], [operand 0 [operand 0 [operand 1 [extrude cap_start 0 0]]]], [operand 0 [operand 0 [operand 1 [extrude cap_end 0 0]]]], [operand 0 [operand 0 [operand 1 [swept extrude nearl3]]]], [operand 1 [extrude cap_start 0 0]] and [operand 1 [extrude cap_end 0 0]] and the rim of the contact on [operand 0 [operand 0 [operand 0 [extrude cap_start 0 0]]]], [operand 0 [operand 0 [operand 0 [extrude cap_end 0 0]]]], [operand 0 [operand 1 [extrude cap_start 0 0]]] and [operand 0 [operand 1 [extrude cap_end 0 0]]] carry 78.8 % of the strain energy, over the 50.0 % past which the rest says too little (a finer mesh leaves out less)
+bracket: left out: the elements that reach within 1 to 2.27 mm of those places (34.6 % of bracket's volume, 78.8 % of its strain energy); the stress there grows as the mesh is refined
+bracket: fatigue, liftnear and liftfar put on and taken off, tight and hot and cold standing: not given: the stress it would be read from is not a reliable number
+bracket: mesh coarser than asked: 1 element edges across on a face, a face, a face, a face, a face, a face, a face, a face, [operand 1 [swept extrude farl1]], [operand 0 [operand 0 [operand 1 [swept extrude nearl6]]]] (2 wanted)
+each part grows as warm as it is, stud expanding 0.000012 per K (bolt-8-8, EN 1993-1-1 §3.2.6 (design values of material coefficients), recalled), bracket expanding 0.0000236 per K (al-6061-t6, ASM Handbook Vol. 2 (6061-T6, mean 20-100 C), recalled)
+hottest 80.00 K at (-14.000, 20.000, 10.000) mm, coldest 49.54 K at (0.000, -20.000, 10.000) mm, each counted from the temperature the part was made at
+heat hot puts 22.28 W into the part; heat cold takes 22.28 W out of it; what goes in is what comes out, to 7e-10 W
+bolt-8-8 conducts 53.3 W/(m K) (recalled, EN 1993-1-2 (carbon steel: 54 - 0.0333 T, at 20 C)); al-6061-t6 conducts 167 W/(m K) (recalled, ASM Handbook Vol. 2 (typical properties, 6061-T6)): taken the same however hot it is
+this is where the heat settles, not how long that takes; what a hot face loses by glowing is not in it
+contact c1 lets 0.00000001402 W across from bracket to stud, bracket the warmer there by -0.004810 K on average, at 25420 W/(m² K) on average: 20000 where it is pressed by 20 MPa, and as the 0.95th power of what presses it elsewhere (Yovanovich's correlation, recalled)
+the temperatures and what presses the contacts were worked out in turns, 3 of them, until they agreed: the last moved no temperature by more than 0.10 % of their range and no pressure by more than 0.10 % of the highest; what presses them is as it is with every step on, and at the swing's other end the parts are taken to be as warm
+the stress is of the temperature at each element's corners and straight between them, an approximation: inside an element that is up to 0.8344 K off, and less on a finer mesh
+stud is 86.77 C at its warmest, taking it to be made at 20 C, and 97.3 % of the strength of bolt-8-8 is left there, 622.9 MPa, as a bolt's (EN 1993-1-2 Annex D, recalled); every factor of stud is read against that, wherever it is
+bracket is 100.0 C at its warmest, taking it to be made at 20 C, and 95.0 % of the strength of al-6061-t6 is left there, 262.2 MPa, counted at 0.2 % of strain, after up to 2 hours there, and less after longer (EN 1999-1-2 Table 1a, recalled); every factor of bracket is read against that, wherever it is
+what a metal breaks at and what it bears swinging are taken to lose the same share as its yield, for want of tables of their own; between a table's points, and from the whole of it at 20 C to the first, the share runs straight
+29067 degrees of freedom, solved directly once and reduced to the 42 corners of the contact faces; the steps settled in 48 and 16 and 16 sweeps of them; 118.2 s in all

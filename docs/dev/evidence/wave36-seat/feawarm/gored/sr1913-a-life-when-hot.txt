@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/material_core/src/hot.rs
+- let swings = at <= SWINGS_TO + 1e-9;
++ let swings = at <= 1e3;
+cargo test --release -p doc_core --test study_hot no_life
+
+test a_hot_body_has_no_life_and_one_past_its_table_no_factor ... FAILED
+thread 'a_hot_body_has_no_life_and_one_past_its_table_no_factor' (1102) panicked at unaos/libs/cad/doc_core/tests/study_hot.rs:68:60:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.27s
+
+restored byte for byte

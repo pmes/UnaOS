@@ -197,6 +197,11 @@ impl Temperatures {
         Temps { at: self.bodies.get(i).unwrap_or(&self.at), ..self.whole() }
     }
 
+    /// MATERIAL-HOT (SR1913): the coldest and the warmest place of body `i` (K; of one body, 0).
+    pub fn range(&self, i: usize) -> [f64; 2] {
+        self.body(i).at.iter().fold([f64::INFINITY, f64::NEG_INFINITY], |x, &t| [x[0].min(t), x[1].max(t)])
+    }
+
     /// Per node of the bodies side by side, as a face draws them (one body: [`Temperatures::at`]).
     pub fn side_by_side(&self) -> Vec<f64> {
         if self.bodies.is_empty() { self.at.clone() } else { self.bodies.concat() }

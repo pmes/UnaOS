@@ -17,6 +17,13 @@ pub const MORE: &str = "what makes it last more: a sharp notch counts for less i
 pub const LESS_BESIDE: &str = "what makes a real part last less, none of it counted here: surface finish, size, welds, corrosion";
 /// [`MORE`] where a load stands beside the swinging ones.
 pub const MORE_BESIDE: &str = "what makes it last more: a sharp notch counts for less in fatigue than its full stress, and a push is counted here as if it were a pull, one that stands as well as one that swings";
+/// MATERIAL-BOLTS (SR1912): said wherever the endurance is worked out from the ultimate.
+pub const HALF: &str = "what it bears swinging is taken as half its ultimate: a rule of thumb for polished steel bars, not a test of this steel";
+
+fn thumb(m: &material_core::Material) -> Option<String> {
+    let derived = m.field(material_core::Field::Endurance).is_ok_and(|e| matches!(e.provenance(), material_core::Provenance::Derived { .. }));
+    derived.then(|| HALF.to_string())
+}
 /// The tail of a load's row that stands.
 pub(super) const STANDS: &str = ", stands while the others swing";
 
@@ -41,6 +48,8 @@ fn thousands(n: f64) -> String {
     out
 }
 
+const NO_STRESS: &str = "it holds no stress (above)";
+
 /// 1e6, 5e8: a figure's own cycles.
 fn cycles(n: f64) -> String {
     format!("{n:e}")
@@ -52,6 +61,9 @@ pub(super) fn lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyO
         return beside_lines(s, m, c, st, w, joint);
     }
     let head = format!("fatigue, {}", swing_words(c));
+    if s.settled.is_some_and(|x| x.free.is_some()) {
+        return vec![format!("{head}: not given: {NO_STRESS}")]; // FEA-WARM-SHARE (SR1907)
+    }
     if s.at_singular || s.trust.singular.is_some() || s.settled.is_some_and(|x| x.silent().is_some()) {
         return vec![format!("{head}: not given: the stress it would be read from is not a reliable number (above)")];
     }
@@ -75,6 +87,7 @@ pub(super) fn lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyO
     if places.is_some() {
         out.push("a crack starts at just such places as those named: nothing is said of how long they last".to_string());
     }
+    out.extend(thumb(m));
     out
 }
 
@@ -139,7 +152,7 @@ fn line_words(head: &str, figure: &str, f: &fea_core::Fatigue, m: &material_core
         Life::Beyond(n) => format!("beyond {} cycles by this figure", cycles(n)),
         Life::About(n) => format!("about {} cycles by this figure", thousands(n)),
         Life::Few => "under 1,000 cycles, where this rule does not reach".to_string(),
-        Life::Yields(y) => format!("no life is given: the stress passes the yield strength {} MPa the first time", plain(y)),
+        Life::Yields(y) => format!("no life is given: the stress passes the yield strength {} MPa the first time", mpa(y)),
     };
     format!(
         "{head}: factor {figure} against {} MPa borne for {} cycles ({lib}{origin}{limit}), by Goodman's line to the ultimate {} MPa{ultimate}: {life}",
@@ -178,6 +191,9 @@ fn beside_lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyOut, 
     let joint = joint.filter(|_| w.only.is_some());
     let head = format!("fatigue, {}", joint.map_or_else(|| who_swings(st, c), |j| joint::who_swings(j, c)));
     let silent = |x: Option<&fea_core::Settled>| x.is_some_and(|x| x.silent().is_some());
+    if s.settled.is_some_and(|x| x.free.is_some()) && w.settled.as_ref().is_some_and(|x| x.free.is_some()) {
+        return vec![format!("{head}: not given: {NO_STRESS}")]; // FEA-WARM-SHARE (SR1907)
+    }
     if s.at_singular || s.trust.singular.is_some() || w.singular || silent(s.settled) || silent(w.settled.as_ref()) {
         return vec![format!("{head}: not given: the stress it would be read from is not a reliable number")];
     }
@@ -195,6 +211,10 @@ fn beside_lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyOut, 
         }
         v
     });
+    // FEA-CREEP (SR1910): no life without what bounds it.
+    let line_words = |head: &str, figure: &str, f: &fea_core::Fatigue, m: &material_core::Material, lib: &str| -> String {
+        format!("{}{}", line_words(head, figure, f, m, lib), joint.and_then(joint::while_it_holds).unwrap_or_default())
+    };
     let away = |x: String| if places.is_empty() { x } else { format!("{x} away from {}", places.join(", and from ")) };
     let at = |p: &geom_core::Vec3| format!("({}, {}, {}) mm", num(p.x), num(p.y), num(p.z));
     // FEA-THREAD (SR1902): a bolt lasts as long as the weakest of its shank, its thread and the fillet under its head.
@@ -207,7 +227,7 @@ fn beside_lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyOut, 
     let (mut n, mut lowest_yield) = (n, b.against_yield);
     if let (Some(t), Some(h), Some((x, made))) = (thread, fillet, notches) {
         let (low, place) = [(t, "in the thread"), (h, "under the head")].into_iter().fold((n, "in the plain shank"), |a, b| if b.0 < a.0 { b } else { a });
-        out.push(format!("{head}: factor {} {place}, which governs: {} in the thread, {} under the head, {} in the plain shank", num(low), num(t), num(h), num(plain_n)));
+        out.push(format!("{head}: factor {} {place}, which governs: {} in the thread, {} under the head, {} in the plain shank{}", num(low), num(t), num(h), num(plain_n), joint.and_then(joint::while_it_holds).unwrap_or_default()));
         for (i, place, made) in [(0, "in the thread", format!(" ({} thread)", made.word())), (1, "under the head", String::new())] {
             if let Some(f) = of(i) {
                 out.push(line_words(place, &num(f.factor.unwrap_or(f64::INFINITY)), f, m, s.lib));
@@ -243,6 +263,7 @@ fn beside_lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyOut, 
     if !places.is_empty() {
         out.push("a crack starts at just such places as those named: nothing is said of how long they last".to_string());
     }
+    out.extend(thumb(m));
     out
 }
 

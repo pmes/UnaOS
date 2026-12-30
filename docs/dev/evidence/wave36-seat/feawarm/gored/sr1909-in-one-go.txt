@@ -1,0 +1,12 @@
+RED
+unaos/libs/cad/fea_core/src/bonded.rs
+-     gripped_apart(s)?;
+    if s.stepped() {
++     if s.stepped() {
+cargo test --release -p fea_core --test sweep -- --include-ignored a_shrink
+
+test a_shrink_fit_eases_with_the_warmth ... FAILED
+thread 'a_shrink_fit_eases_with_the_warmth' (30440) panicked at unaos/libs/cad/fea_core/tests/sweep.rs:468:17:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.26s
+
+restored byte for byte

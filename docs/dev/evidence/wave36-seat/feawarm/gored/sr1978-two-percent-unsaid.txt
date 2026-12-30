@@ -1,0 +1,12 @@
+RED
+unaos/libs/cad/fea_core/src/kinds.rs
+- bytes: peak,
++ bytes: peak - peak / 33,
+cargo test -p fea_core --test kinds_modal -- a_stop_holds_nothing the_stated_bytes
+
+test a_stop_holds_nothing ... ok
+test the_stated_bytes_are_the_counted_heap ... FAILED
+thread 'the_stated_bytes_are_the_counted_heap' (4910) panicked at unaos/libs/cad/fea_core/tests/kinds_modal.rs:281:9:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 5.30s
+
+restored byte for byte

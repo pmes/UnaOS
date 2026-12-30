@@ -1,0 +1,14 @@
+RED
+unaos/libs/cad/material_core/src/hot.rs
+-     if at > last.0 {
+        return None;
++     if at > last.0 {
+        return Some(last.1);
+cargo test --release -p fea_core --test hot
+
+test a_bar_held_at_both_ends_yields_where_its_hot_strength_says ... ok
+test as_warm_as_the_seat_asked_at_the_tables_end_and_when_cold ... FAILED
+thread 'as_warm_as_the_seat_asked_at_the_tables_end_and_when_cold' (29018) panicked at unaos/libs/cad/fea_core/tests/hot.rs:60:30:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+restored byte for byte

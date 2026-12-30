@@ -98,12 +98,22 @@ impl Said<'_> {
                     };
                     let figure = places.map(|x| x.away_words(&num(f), self.face)).unwrap_or_else(|| num(f));
                     let who = if left.is_some() { format!("{}, away from those places,", self.who) } else { self.who.to_string() };
-                    safety_words_of(&who, &figure, f, sf.strength.value, field, self.lib, sf.recalled, e, from)
+                    // MATERIAL-HOT (SR1913): what is left of it, and where.
+                    let (strength, lib) = match sf.strength.at {
+                        Some(at) => (num(sf.strength.value).parse().unwrap_or(sf.strength.value), format!("{} at {} C", self.lib, num(at))),
+                        None => (sf.strength.value, self.lib.to_string()),
+                    };
+                    safety_words_of(&who, &figure, f, strength, field, &lib, sf.recalled, e, from)
                 }
                 None => format!("{}: nothing is in tension", places.map(|x| x.away_words("no factor of safety", self.face)).unwrap_or_else(|| "no factor of safety".to_string())),
             },
+            Err(m @ material_core::MaterialError::Hot { .. }) => format!("no factor of safety: {}", m.to_string().trim_start_matches("Hot: ")), // MATERIAL-HOT (SR1913)
             Err(m) => format!("no factor of safety: {} states no strength ({m})", self.lib),
         });
+        // MATERIAL-BOLTS (SR1912)
+        if self.safety.as_ref().is_ok_and(|s| !self.at_singular && s.factor.is_some() && s.strength.basis == material_core::Basis::Typical) {
+            out.push(format!("the strength it is read against is a typical one of {}, not the least such a metal may have: a part can yield sooner", self.lib));
+        }
         if let Some(x) = places {
             out.push(x.after_words().to_string());
         }
@@ -146,16 +156,19 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
             let raw = s.solved.peak.singular.and_then(|_| s.solved.peak.sentences().pop());
             raw.into_iter().chain(said.peak_line()).chain(a.peak.sentences()).collect()
         }
+        // FEA-WARM-SHARE (SR1907): no stress, no peak to speak of.
+        Some(a) if a.settled.free.is_some() => Vec::new(),
         _ => s.solved.peak.sentences(),
     };
     out.extend(r.cost.floor_sentence());
     out.extend(said.safety_lines());
     if let Some((x, c)) = cache(view).and_then(|x| x.studies.iter().find(|x| x.id == s.id)).and_then(|x| Some((x, x.cycle?))) {
-        out.extend(fatigue::lines(&said, &x.material, c, x, s.solved.swing.first(), None)); // FEA-FATIGUE (SR1733)
+        out.extend(fatigue::lines(&said, s.solved.judged_as(0, &x.material), c, x, s.solved.swing.first(), None)); // FEA-FATIGUE (SR1733)
     }
     // FEA-THERMAL (SR1518): under a temperature the strength compared with is the source's, at room temperature.
     if let Some(out_t) = temperature_line(view, s, &lib) {
         out.push(out_t);
+        out.extend(doc_core::strength_lines(&s.solved.judged)); // MATERIAL-HOT (SR1913)
     }
     out.extend(s.solved.heat.iter().flat_map(|h| h.stress_lines())); // FEA-CONDUCTION (SR1736)
     // THREAD-CALLOUT (SR1671): a thread on the body is a note, and the mesh was the plain cylinder's.
@@ -166,7 +179,7 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         if strain {
             out.push(match s.zone.get(r.worst.node).copied().unwrap_or(false) {
                 true => "beyond linear: the stress passes the yield strength at the singular point; a linear study says nothing past yield".to_string(),
-                false => format!("beyond linear: the stress passes the yield strength {} MPa; a linear study says nothing past yield", plain(o.yield_strength)),
+                false => format!("beyond linear: the stress passes the yield strength {} MPa; a linear study says nothing past yield", mpa(o.yield_strength)),
             });
         }
         if disp {
@@ -202,7 +215,9 @@ pub(super) fn coarse_lines<X: Face>(view: &View<X>, mesh: &volmesh_core::VolMesh
 /// The legend's lines under the bar: the map, the zone (when singular), the shape.
 pub fn legend_notes<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     let mut out = vec!["cividis: dark blue low, yellow high".to_string()];
-    if s.singular {
+    if free(s) {
+        out.push("there is no stress to speak of: the colours show rounding".into());
+    } else if s.singular {
         out.push(match named(s) {
             true => "the top colour also marks the places left out (below)".into(),
             false => "the top colour also marks the zone around the singular point".into(),
@@ -369,8 +384,14 @@ pub fn layout<X: Face>(view: &View<X>) -> Layout {
         l.progress = Some((y, r.fraction));
         y += LINE_PX;
     }
-    for (s, crit) in status_lines(view) {
-        for line in wrap(&s.to_uppercase(), pcols) {
+    let words = status_lines(view);
+    let options = words.iter().filter(|x| x.0.starts_with("> ") || x.0.starts_with("  ")).count();
+    let mut said: Vec<(Vec<String>, bool)> = words.into_iter().map(|(s, crit)| (wrap(&s.to_uppercase(), pcols), crit)).collect();
+    if let Mode::Choose { at, .. } = view.study.mode {
+        fit_choice(&mut said, options, at, libm::floorf((h - 10.0 - y) / LINE_PX).max(0.0) as usize + 1, pcols);
+    }
+    for (lines, crit) in said {
+        for line in lines {
             l.runs.push(Run { x: x0 + 6.0, y, text: line, col: if crit { bad } else { ink }, halo: false });
             y += LINE_PX;
         }
@@ -423,6 +444,7 @@ pub fn layout<X: Face>(view: &View<X>) -> Layout {
         if px >= 0.0 && px < x0 && py >= 0.0 && py < h {
             l.ring = Some((px, py));
             let label = match read_peak(s) {
+                None if free(s) => "no stress to speak of (below)".to_string(),
                 None => "peak: not a reliable number (below)".to_string(),
                 Some((v, false)) => format!("peak {} MPa", num(v)),
                 Some((v, true)) => format!("peak {} MPa away from the places left out (below)", num(v)),
@@ -455,6 +477,28 @@ pub fn layout<X: Face>(view: &View<X>) -> Layout {
         }
     }
     l
+}
+
+/// MATERIAL-BOLTS (SR1912): a list longer than the `room` (lines) under the rows: the options nearest the one it stands `at` stay, and how many
+/// are out of sight each way is said.
+fn fit_choice(said: &mut Vec<(Vec<String>, bool)>, n: usize, at: usize, room: usize, cols: usize) {
+    let Some(first) = said.iter().position(|x| x.0.first().is_some_and(|w| w.starts_with("CHOOSE "))).map(|i| i + 1) else { return };
+    let tall = |said: &[(Vec<String>, bool)]| said.iter().map(|x| x.0.len()).sum::<usize>();
+    let note = |above: usize, below: usize| wrap(&format!("({above} more above, {below} more below)").to_uppercase(), cols);
+    let (mut above, mut below) = (0, 0);
+    while tall(said) + if above + below > 0 { note(above, below).len() } else { 0 } > room && n - above - below > 1 {
+        let left = n - above - below;
+        if at - above > left - 1 - (at - above) {
+            said.remove(first);
+            above += 1;
+        } else {
+            said.remove(first + left - 1);
+            below += 1;
+        }
+    }
+    if above + below > 0 {
+        said.insert(first + n - above - below, (note(above, below), false));
+    }
 }
 
 /// The legend's foot (surface px): its title, bar and notes.
@@ -508,11 +552,16 @@ fn read_peak(s: &Shown) -> Option<(f64, bool)> {
     let raw = || s.solved.peak.singular.is_none().then_some((s.solved.result.worst.von_mises, false));
     let Some((x, trust)) = ringed(s) else { return raw() };
     match x.silent() {
-        Some(Silent::Nothing | Silent::Loaded) => None,
+        Some(Silent::Nothing | Silent::Loaded | Silent::Free(_)) => None,
         // The mesh is too coarse there and the lines say so: the figure as it was, or none where it was none.
         Some(Silent::Gap) if x.places.is_empty() => raw(),
         _ => trust.singular.is_none().then_some((x.worst.von_mises, !x.places.is_empty())),
     }
+}
+
+/// FEA-WARM-SHARE (SR1907): the highest stress of all is a body's that grows freely: rounding, and so is every other's.
+fn free(s: &Shown) -> bool {
+    ringed(s).is_some_and(|x| x.0.free.is_some())
 }
 
 /// Whether any place is named and left out (SR1589).
@@ -667,8 +716,8 @@ pub fn force_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
 }
 
 /// FEA-THERMAL (SR1518): the line a study with a temperature carries after its safety line: the change, the expansion
-/// it used (source, recalled), and that the factor compares with the room-temperature strength (a weaker strength
-/// when hot is not modelled). None without a temperature (every other result's words unchanged).
+/// it used (source, recalled), and, where nothing is known to be lost, that the factor compares with the room-temperature strength (else
+/// doc_core `strength_lines` says what is left: SR1913). None without a temperature (every other result's words unchanged).
 fn temperature_line<X: Face>(view: &View<X>, s: &Shown, lib: &str) -> Option<String> {
     let st = cache(view)?.studies.iter().find(|x| x.id == s.id)?;
     let dt: f64 = st.loads.iter().filter_map(|(_, l)| if let fea_core::Load::Temperature { delta } = l { Some(*delta) } else { None }).reduce(|a, b| a + b)?;
@@ -676,8 +725,8 @@ fn temperature_line<X: Face>(view: &View<X>, s: &Shown, lib: &str) -> Option<Str
         Ok(a) => format!("expanding {} per K ({lib}{})", a.value(), if a.is_recalled() { ", recalled" } else { "" }),
         Err(_) => format!("by its expansions across and along its build axis ({lib})"),
     };
-    Some(format!(
-        "a uniform temperature change of {} K, {figure}: the factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled",
-        plain(dt)
-    ))
+    Some(match doc_core::any_hot(&s.solved.judged) {
+        true => format!("a uniform temperature change of {} K, {figure}", plain(dt)), // MATERIAL-HOT (SR1913)
+        false => format!("a uniform temperature change of {} K, {figure}: the factor of safety {}", plain(dt), doc_core::COLD_STRENGTH),
+    })
 }

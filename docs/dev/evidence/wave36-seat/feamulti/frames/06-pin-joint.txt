@@ -91,3 +91,5 @@ top: mesh coarser than asked: 3.783 element edges per quarter turn on [swept ext
 foot: factor of safety: not given: the elements left out near the held face [swept extrude footb] carry 57.2 % of the strain energy, over the 50.0 % past which the rest says too little (a finer mesh leaves out less)
 foot: left out: the elements that reach within 1.26 mm of those places (55.0 % of foot's volume, 57.2 % of its strain energy); the stress there grows as the mesh is refined
 28188 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 6 passes; 16.54 s in all
+
+[since SR1908: the highest pressure of this contact reads 157.4 MPa and not 117.0, the lowest 0 and not 0.03202; it still moves with the mesh, by 25.6 % in one element, and the screen says so]

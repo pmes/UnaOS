@@ -99,3 +99,5 @@ the stress is of the temperature at each element's corners and straight between 
 on the coarser mesh the hottest place is 60.00 K, the coldest 28.12 K and 11.50 W go through: apart from this by 0 K, 0.61 K and 0.23 W (2.09 %)
 each factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled
 16398 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 6 passes; 70.79 s in all
+
+[since SR1908: the highest pressure of this contact reads higher and the lowest lower than said here, and where it changes by over 5 % in one element the screen says that it still moves with the mesh; not solved again. The heat does not read it]

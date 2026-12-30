@@ -86,7 +86,7 @@ fn the_meshers_bimetal_strip_bends_as_timoshenko_says() {
     let da = (figure(&al, Field::Expansion) - figure(&st, Field::Expansion)) * 100.0;
     let q = figure(&st, Field::Young) / figure(&al, Field::Young);
     let want = 24.0 * da / (2.0 * (12.0 + (1.0 + q) * (1.0 + 1.0 / q)));
-    println!("curvature {k:.5e} against {want:.5e}: {:+.2} %; the energy error estimate {:.2} %", 100.0 * (k / want - 1.0), 100.0 * r.relative);
+    println!("curvature {k:.5e} against {want:.5e}: {:+.2} %; the energy error estimate {:.2} %", 100.0 * (k / want - 1.0), 100.0 * r.relative.expect("each holds the other back"));
     assert!((k / want - 1.0).abs() < 0.03);
 }
 

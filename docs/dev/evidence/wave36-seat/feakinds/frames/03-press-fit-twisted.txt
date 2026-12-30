@@ -88,3 +88,5 @@ sleeve: no figure is given at the places named
 sleeve: left out: the elements that reach within 1.56 mm of those places (33.6 % of sleeve's volume, 34.3 % of its strain energy); the stress there grows as the mesh is refined
 sleeve: mesh coarser than asked: 3.805 element edges per quarter turn on [swept extrude sleevei] (4 wanted)
 34281 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 1 pass; 3.727 s in all
+
+[since SR1908: the highest pressure of this contact reads 45.24 MPa and not 40.33, the lowest 18.38 and not 24.82; at the end of the face against a square rim it has no bound: it still moves with the mesh, by 10.9 % in one element, and the screen says so]

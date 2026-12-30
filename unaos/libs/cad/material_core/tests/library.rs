@@ -11,6 +11,21 @@ use material_core::{
 
 use Basis::{Minimum as Min, Typical as Typ};
 
+/// MATERIAL-BOLTS (SR1912): a property class says the least yield and ultimate; class a.b is by its name a x 100 MPa and b tenths of that.
+fn class(yields: f64, ultimate: f64) -> Vec<(Field, f64, Unit, Basis)> {
+    vec![
+        (Field::Density, 7850.0, Unit::KgPerM3, Typ),
+        (Field::Young, 210000.0, Unit::MPa, Typ),
+        (Field::Poisson, 0.3, Unit::One, Typ),
+        (Field::Yield, yields, Unit::MPa, Min),
+        (Field::Ultimate, ultimate, Unit::MPa, Min),
+        (Field::Expansion, 12.0, Unit::MicroPerK, Typ),
+        (Field::Endurance, 0.5 * ultimate, Unit::MPa, Typ),
+        (Field::Conductivity, 53.3, Unit::WPerMK, Typ),
+        (Field::SpecificHeat, 439.8, Unit::JPerKgK, Typ),
+    ]
+}
+
 /// (id, the present fields with (published figure, unit, basis)). Every isotropic field not listed must be absent.
 /// The figures are the ones the source names (src/library.rs); this table is the independent copy a typo in either
 /// would break.
@@ -64,11 +79,14 @@ fn expected() -> Vec<(&'static str, Vec<(Field, f64, Unit, Basis)>)> {
                 (Field::Poisson, 0.29, Unit::One, Typ),
                 (Field::Yield, 205.0, Unit::MPa, Min),
                 (Field::Ultimate, 515.0, Unit::MPa, Min),
+                (Field::Expansion, 17.2, Unit::MicroPerK, Typ),
                 (Field::Conductivity, 16.2, Unit::WPerMK, Typ),
                 (Field::SpecificHeat, 500.0, Unit::JPerKgK, Typ),
             ],
         ),
-        ("brass-c360", vec![(Field::Density, 0.307, Unit::LbPerIn3, Typ), (Field::Young, 14000.0, Unit::Ksi, Typ), (Field::Poisson, 0.32, Unit::One, Typ), (Field::Conductivity, 115.0, Unit::WPerMK, Typ), (Field::SpecificHeat, 380.0, Unit::JPerKgK, Typ)]),
+        ("brass-c360", vec![(Field::Density, 0.307, Unit::LbPerIn3, Typ), (Field::Young, 14000.0, Unit::Ksi, Typ), (Field::Poisson, 0.32, Unit::One, Typ), (Field::Yield, 170.0, Unit::MPa, Min), (Field::Ultimate, 380.0, Unit::MPa, Min), (Field::Expansion, 20.5, Unit::MicroPerK, Typ), (Field::Conductivity, 115.0, Unit::WPerMK, Typ), (Field::SpecificHeat, 380.0, Unit::JPerKgK, Typ)]),
+        ("bolt-8-8", class(640.0, 800.0)),
+        ("bolt-10-9", class(940.0, 1040.0)),
         ("pla", vec![(Field::Density, 1.24, Unit::GPerCm3, Typ)]),
         ("petg", vec![(Field::Density, 1.27, Unit::GPerCm3, Typ)]),
         ("abs", vec![(Field::Density, 1.04, Unit::GPerCm3, Typ)]),
@@ -132,7 +150,7 @@ fn no_builtin_figure_claims_checked() {
             }
         }
     }
-    assert_eq!(n, 41);
+    assert_eq!(n, 63);
     let s235 = Library::builtin().get("steel-s235").unwrap().clone();
     assert!(s235.stiffness().unwrap().recalled);
     assert!(s235.density().unwrap().recalled);
@@ -140,6 +158,27 @@ fn no_builtin_figure_claims_checked() {
         s235.field(Field::Yield).unwrap().line(),
         "235 MPa minimum — EN 1993-1-1 Table 3.1 (S235, t <= 40 mm) (recalled, not yet checked against the document)"
     );
+}
+
+/// MATERIAL-BOLTS (SR1912): the two bolt steels against what their class names say (8.8: 800 MPa and 0.8 of it; 10.9: 1000 MPa and 0.9 of it): the
+/// standard's own least figures are not under and pass by 4.5 % at the most. An 8.8 bolt over 16 mm wide has its own; no other metal is touched.
+#[test]
+fn a_bolt_steel_is_what_its_class_says_and_what_its_width_says() {
+    let lib = Library::builtin();
+    let three = |m: &Material| [Field::Yield, Field::Ultimate, Field::Endurance].map(|f| m.field(f).unwrap().value());
+    for (id, a, b, wide) in [("bolt-8-8", 800.0, 0.8, [660.0, 830.0, 415.0]), ("bolt-10-9", 1000.0, 0.9, [940.0, 1040.0, 520.0])] {
+        let m = lib.get(id).unwrap();
+        for d in [6.0, 16.0, 16.001, 24.0] {
+            let it = m.in_bolt(d);
+            assert_eq!(it.check(), Ok(()));
+            let [y, u, _] = three(&it);
+            assert!((1.0..1.045).contains(&(u / a)) && (1.0..1.045).contains(&(y / (a * b))), "{id}: {y} and {u}");
+            assert_eq!(three(&it), if d > 16.0 { wide } else { three(m) }, "{id} {d}");
+        }
+    }
+    for m in lib.iter().filter(|m| m.id != "bolt-8-8") {
+        assert_eq!(m.in_bolt(30.0), *m);
+    }
 }
 
 /// A figure checked against its document: the line names who and when, and a result built only from checked figures
@@ -207,7 +246,7 @@ fn library_lookup_and_add_refuse_by_name() {
     mine.id = "my-bar-stock".into();
     assert_eq!(lib.add(mine), Ok(()));
     assert_eq!(lib.get("my-bar-stock").unwrap().id, "my-bar-stock");
-    assert_eq!(lib.len(), 10);
+    assert_eq!(lib.len(), 12);
 }
 
 /// Every out-of-range user entry is refused by name, never stored.

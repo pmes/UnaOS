@@ -49,7 +49,7 @@ fn covered(label: &str, s: &StudyOut) {
     let peak = |r: &fea_core::StudyResult| r.nodal_von_mises.iter().copied().fold(0.0, f64::max);
     let (e_new, e_fine) = (new.result.energy, fine.energy);
     let (p_new, p_fine) = (peak(&new.result), peak(&fine));
-    let rho = new.result.estimate.relative;
+    let rho = new.result.estimate.relative.unwrap();
     let energy_bound = rho * rho / (1.0 - rho * rho);
     let peak_bound = new.result.estimate.peak_gap.abs();
     let de = (e_fine - e_new).abs() / e_fine;

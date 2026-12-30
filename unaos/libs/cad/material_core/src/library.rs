@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 
 use crate::MaterialError;
 use crate::field::{Basis, Provenance, Sourced};
-use crate::material::{Endurance, Isotropic, Material, Model};
+use crate::material::{Endurance, Isotropic, Material, Model, Wide};
 use crate::unit::Unit;
 
 /// A recalled figure; the starting set's literals are finite with non-empty sources, so `ok()` never drops one (the
@@ -36,6 +36,40 @@ fn iso(id: &'static str, m: Isotropic) -> Material {
     Material { id: Cow::Borrowed(id), model: Model::Isotropic(m) }
 }
 
+/// MATERIAL-BOLTS (SR1912): the steel of a bolt of a property class, by the least yield and ultimate (MPa) its standard asks; the rest as EN 1993 has every
+/// carbon steel. Half its ultimate as its endurance is the same rule of thumb as for the other steels, for a polished bar: what a thread does
+/// to it is fea_core's root.rs.
+fn bolt(id: &'static str, yields: f64, ultimate: f64, source: &'static str, of: &'static str, wide: Option<Wide>) -> Material {
+    use Basis::{Minimum as Min, Typical as Typ};
+    iso(
+        id,
+        Isotropic {
+            density: r(7850.0, Unit::KgPerM3, Typ, "EN 1991-1-1 Table A.4 (steel)"),
+            young: r(210000.0, Unit::MPa, Typ, EN1993),
+            poisson: r(0.3, Unit::One, Typ, EN1993),
+            yield_strength: r(yields, Unit::MPa, Min, source),
+            ultimate: r(ultimate, Unit::MPa, Min, source),
+            expansion: r(12.0, Unit::MicroPerK, Typ, EN1993),
+            endurance: half_ultimate(ultimate, Unit::MPa),
+            conductivity: r(53.3, Unit::WPerMK, Typ, EN1993_CONDUCTS),
+            specific_heat: r(439.8, Unit::JPerKgK, Typ, EN1993_HEAT),
+            of: Some(of),
+            wide,
+            hot: Some(&crate::hot::BOLTS),
+            warmed: None,
+        },
+    )
+}
+
+/// Class 8.8 over M16.
+fn over_m16() -> Option<Wide> {
+    let of = |v| r(v, Unit::MPa, Basis::Minimum, "ISO 898-1 (class 8.8, the least, bolts over M16)");
+    Some(Wide { over: 16.0, yield_strength: of(660.0)?, ultimate: of(830.0)?, endurance: half_ultimate(830.0, Unit::MPa)? })
+}
+
+const EN1993_CONDUCTS: &str = "EN 1993-1-2 (carbon steel: 54 - 0.0333 T, at 20 C)";
+const EN1993_HEAT: &str = "EN 1993-1-2 (carbon steel, 425 + 0.773 T and its two smaller terms, at 20 C)";
+const C360_ROD: &str = "ASTM B16 (C36000 rod, half hard H02, the least, 12 to 25 mm wide)";
 const EN1993: &str = "EN 1993-1-1 §3.2.6 (design values of material coefficients)";
 const EN1993_T31: &str = "EN 1993-1-1 Table 3.1 (S235, t <= 40 mm)";
 const SHIGLEY: &str = "Shigley's Mechanical Engineering Design (steels: 0.5 of the ultimate)";
@@ -45,7 +79,7 @@ const SS_HB: &str = "ASM Specialty Handbook: Stainless Steels (304, annealed)";
 
 /// The starting set, in display order.
 ///
-/// An endurance is present for the two steels (derived) and al-6061-t6 (recalled), absent for the rest. A conductivity
+/// An endurance is present for the carbon steels (derived) and al-6061-t6 (recalled), absent for the rest. A conductivity
 /// (SR1736, recalled) and a specific heat (SR1800, recalled) are present for every metal but steel-a36, for which none is recalled: they are
 /// not s235's copied.
 ///
@@ -54,8 +88,9 @@ const SS_HB: &str = "ASM Specialty Handbook: Stainless Steels (304, annealed)";
 /// | steel-s235 | none |
 /// | steel-a36 | none |
 /// | al-6061-t6 | none |
-/// | ss-304 | expansion |
-/// | brass-c360 | yield, ultimate, expansion |
+/// | ss-304 | none |
+/// | brass-c360 | none |
+/// | bolt-8-8, bolt-10-9 | none |
 /// | pla, petg, abs, pa6 | young, poisson, yield, ultimate, expansion |
 pub fn builtin_materials() -> Vec<Material> {
     use Basis::{Minimum as Min, Typical as Typ};
@@ -70,8 +105,10 @@ pub fn builtin_materials() -> Vec<Material> {
                 ultimate: r(360.0, Unit::MPa, Min, EN1993_T31),
                 expansion: r(12.0, Unit::MicroPerK, Typ, EN1993),
                 endurance: half_ultimate(360.0, Unit::MPa),
-                conductivity: r(53.3, Unit::WPerMK, Typ, "EN 1993-1-2 (carbon steel: 54 - 0.0333 T, at 20 C)"),
-                specific_heat: r(439.8, Unit::JPerKgK, Typ, "EN 1993-1-2 (carbon steel, 425 + 0.773 T and its two smaller terms, at 20 C)"),
+                conductivity: r(53.3, Unit::WPerMK, Typ, EN1993_CONDUCTS),
+                specific_heat: r(439.8, Unit::JPerKgK, Typ, EN1993_HEAT),
+                hot: Some(&crate::hot::CARBON),
+                ..Isotropic::default()
             },
         ),
         iso(
@@ -84,8 +121,8 @@ pub fn builtin_materials() -> Vec<Material> {
                 ultimate: r(58.0, Unit::Ksi, Min, "ASTM A36/A36M (tensile 58-80 ksi, the minimum)"),
                 expansion: r(6.5e-6, Unit::PerDegF, Typ, "AISC Steel Construction Manual (coefficient of expansion)"),
                 endurance: half_ultimate(58.0, Unit::Ksi),
-                conductivity: None,
-                specific_heat: None,
+                hot: Some(&crate::hot::CARBON),
+                ..Isotropic::default()
             },
         ),
         iso(
@@ -101,6 +138,8 @@ pub fn builtin_materials() -> Vec<Material> {
                     .map(|strength| Endurance { strength, cycles: 5e8, limit: false }),
                 conductivity: r(167.0, Unit::WPerMK, Typ, ASM_6061),
                 specific_heat: r(896.0, Unit::JPerKgK, Typ, ASM_6061),
+                hot: Some(&crate::hot::AL_6061),
+                ..Isotropic::default()
             },
         ),
         iso(
@@ -111,10 +150,11 @@ pub fn builtin_materials() -> Vec<Material> {
                 poisson: r(0.29, Unit::One, Typ, SS_HB),
                 yield_strength: r(205.0, Unit::MPa, Min, A240),
                 ultimate: r(515.0, Unit::MPa, Min, A240),
-                expansion: None,
-                endurance: None,
+                expansion: r(17.2, Unit::MicroPerK, Typ, "ASM Specialty Handbook: Stainless Steels (304, mean 0 to 100 C)"),
                 conductivity: r(16.2, Unit::WPerMK, Typ, SS_HB),
                 specific_heat: r(500.0, Unit::JPerKgK, Typ, SS_HB),
+                hot: Some(&crate::hot::STAINLESS),
+                ..Isotropic::default()
             },
         ),
         iso(
@@ -131,11 +171,17 @@ pub fn builtin_materials() -> Vec<Material> {
                     Provenance::Derived { rule: Cow::Borrowed("from the recalled moduli E and G") },
                 )
                 .ok(),
+                yield_strength: r(170.0, Unit::MPa, Min, C360_ROD),
+                ultimate: r(380.0, Unit::MPa, Min, C360_ROD),
+                expansion: r(20.5, Unit::MicroPerK, Typ, "Copper Development Association, C36000 data (mean 20 to 300 C)"),
+                of: Some("half hard rod to 25 mm wide"),
                 conductivity: r(115.0, Unit::WPerMK, Typ, "Copper Development Association, C36000 data"),
                 specific_heat: r(380.0, Unit::JPerKgK, Typ, "Copper Development Association, C36000 data"),
                 ..Isotropic::default()
             },
         ),
+        bolt("bolt-8-8", 640.0, 800.0, "ISO 898-1 (class 8.8, the least, bolts to M16)", "a bolt to 16 mm wide, 660 and 830 MPa in a wider one", over_m16()),
+        bolt("bolt-10-9", 940.0, 1040.0, "ISO 898-1 (class 10.9, the least)", "a bolt", None),
         iso(
             "pla",
             Isotropic {

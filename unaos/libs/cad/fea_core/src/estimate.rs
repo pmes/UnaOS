@@ -29,6 +29,10 @@
 //! shape functions, σ_h = D B u_e, S the compliance in the part frame ([`compliance`]), on Keast's 11-point rule (degree
 //! 4: exact on a straight T10, where the integrand is quadratic squared); η = sqrt(Σ η_e²); the relative error
 //! η / sqrt(|u|_E² + η²) with |u|_E² = uᵀ K u = 2 × the strain energy (Zienkiewicz & Zhu, IJNME 24 (1987) 337-357).
+//!
+//! OF A BODY THAT GROWS (FEA-WARM-SHARE, SR1907: warmed, or a tightened bolt with its shortening) uᵀ K u counts the growth nothing
+//! resists, and the share read low by it: there |u|_E² = Σ ∫ σ_h : S : σ_h dV on the same rule ([`stressed`]), the energy of what makes
+//! stress. Where nothing resists it at all there is no energy to take a share of, and none is given ([`FREE`]).
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -309,22 +313,22 @@ pub(crate) fn recover(a: &Active, gauss: &[(u32, crate::GaussStress)], tol: Tol)
     Ok((out, patches))
 }
 
-/// Per element ∫ (f − σ_h) : S : (f − σ_h) dV on Keast's 11-point rule, f(x, element, shape values) a caller field.
-pub(crate) fn energy_integral(
-    a: &Active,
-    u: &[Vec3],
-    d: &Voigt6,
-    s: &Voigt6,
-    f: &dyn Fn(Vec3, usize, &[f64; 10]) -> [f64; 6],
-    th: &Warm,
-) -> Result<Vec<f64>, FeaError> {
+/// One point of [`TET11`] in an element: where it is, its shape values, its share of the volume, σ_h and the free strain there.
+struct At {
+    x: Vec3,
+    n: [f64; 10],
+    dv: f64,
+    stress: [f64; 6],
+    free: [f64; 6],
+}
+
+/// `t` at each of an element's points, element by element.
+fn each_point(a: &Active, u: &[Vec3], d: &Voigt6, th: &Warm, t: &mut dyn FnMut(usize, &At)) -> Result<(), FeaError> {
     let m = a.order.nodes();
-    let mut out = vec![0.0f64; a.elements()];
     for e in 0..a.elements() {
         let coords = a.coords(e);
         let cell = a.cell(e);
         let ue: Vec<f64> = cell.iter().flat_map(|&i| [u[i].x, u[i].y, u[i].z]).collect();
-        let mut sum = 0.0;
         for (q, (p, w)) in TET11.points.iter().enumerate() {
             let xi = [p[1], p[2], p[3]];
             let sh = shape(a.order, xi);
@@ -337,23 +341,55 @@ pub(crate) fn energy_integral(
             for k in 0..m {
                 x += coords[k] * sh.n[k];
             }
-            let fv = f(x, e, &sh.n);
-            let mut diff = [0.0f64; 6];
-            let sh = crate::element::stress_of(d, &strain, &th.strain(e, xi));
-            for r in 0..6 {
-                diff[r] = fv[r] - sh[r];
-            }
-            let mut v = 0.0;
-            for i in 0..6 {
-                for j in 0..6 {
-                    v += diff[i] * s[i][j] * diff[j];
-                }
-            }
-            sum += w * bm.det_j / 6.0 * v;
+            let stress = crate::element::stress_of(d, &strain, &th.strain(e, xi));
+            t(e, &At { x, n: sh.n, dv: w * bm.det_j / 6.0, stress, free: th.strain(e, xi) });
         }
-        out[e] = sum;
     }
+    Ok(())
+}
+
+/// v : M : v.
+fn twice(m: &Voigt6, v: &[f64; 6]) -> f64 {
+    let mut t = 0.0;
+    for i in 0..6 {
+        for j in 0..6 {
+            t += v[i] * m[i][j] * v[j];
+        }
+    }
+    t
+}
+
+/// Per element ∫ (f − σ_h) : S : (f − σ_h) dV on Keast's 11-point rule, f(x, element, shape values) a caller field.
+pub(crate) fn energy_integral(
+    a: &Active,
+    u: &[Vec3],
+    d: &Voigt6,
+    s: &Voigt6,
+    f: &dyn Fn(Vec3, usize, &[f64; 10]) -> [f64; 6],
+    th: &Warm,
+) -> Result<Vec<f64>, FeaError> {
+    let mut out = vec![0.0f64; a.elements()];
+    each_point(a, u, d, th, &mut |e, p| {
+        let fv = f(p.x, e, &p.n);
+        let diff: [f64; 6] = core::array::from_fn(|r| fv[r] - p.stress[r]);
+        out[e] += p.dv * twice(s, &diff);
+    })?;
     Ok(out)
+}
+
+/// A growing body whose stress holds under this share of the energy its growth would hold if nothing could move is free: a ten millionth
+/// of that stress. What the arithmetic leaves in a free steel bar at 100 K is 1.6e-9 MPa of 252, this is 2.5e-5.
+pub const FREE: f64 = 1e-14;
+
+/// FEA-WARM-SHARE (SR1907): of a body that grows, 2 × the energy of what makes stress (∫ σ_h : S : σ_h dV); None where that is under [`FREE`]
+/// of 2 × what its growth would hold if nothing could move (∫ ε : D : ε dV).
+pub(crate) fn stressed(a: &Active, u: &[Vec3], d: &Voigt6, s: &Voigt6, th: &Warm) -> Result<Option<f64>, FeaError> {
+    let (mut held, mut locked) = (0.0f64, 0.0f64);
+    each_point(a, u, d, th, &mut |_, p| {
+        held += p.dv * twice(s, &p.stress);
+        locked += p.dv * twice(d, &p.free);
+    })?;
+    Ok(Some(held).filter(|&h| h > FREE * locked))
 }
 
 /// The per-element η_e² of the recovered field `rec` against σ_h.

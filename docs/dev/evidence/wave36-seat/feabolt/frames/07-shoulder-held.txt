@@ -85,3 +85,5 @@ sleeve: beyond linear: the stress passes this body's yield strength at a place l
 sleeve: mesh coarser than asked: 3.000 element edges per quarter turn on [swept extrude sleevei] (4 wanted)
 sleeve: mesh coarser than asked: 3.242 element edges per quarter turn on [swept extrude sleeveb] (4 wanted)
 6234 degrees of freedom, solved directly (envelope Cholesky); the contact settled in 1 pass; 1.418 s in all
+
+[since SR1908: no figure moves; the screen adds that each pressure is the mean of what presses round its place, its faces meeting at an edge]

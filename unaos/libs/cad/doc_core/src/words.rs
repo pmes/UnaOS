@@ -483,6 +483,7 @@ fn material_words(e: &material_core::MaterialError) -> String {
     use material_core::MaterialError as E;
     match e {
         E::MaterialField { id, field } => format!("{id} has no {} from a named source; choose another material, or add the figure with its source", figure(*field)),
+        E::Hot { .. } => alloc::string::ToString::to_string(e).trim_start_matches("Hot: ").into(),
         E::FieldNotInModel { id, field } => format!("{id} has no such figure as {}; choose another material", figure(*field)),
         E::NonPhysical { id, field, value } => format!("{id}'s {} is given as {value}, and it is greater than 0 in any material; correct it", figure(*field)),
         E::PoissonBounds { id, field, value } => format!("{id}'s {} is given as {value}, and it lies between -1 and 0.5; correct it", figure(*field)),

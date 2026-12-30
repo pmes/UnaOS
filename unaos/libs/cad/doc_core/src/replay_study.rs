@@ -118,6 +118,10 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     let shank = brep.resolve_face(face).ok().map(|f| &brep.faces[f as usize]);
                     let note = shank.and_then(|f| r.threads.iter().find(|t| t.on == *name && t.face == f.id)).map(|t| t.pitch);
                     let of = crate::ThreadOf::new(*thread, *pitch, note, shank, tol);
+                    // MATERIAL-BOLTS (SR1912): a class's strengths go by the bolt's width.
+                    let o = &mut outs[k].0;
+                    let m = if on == 0 { &mut o.material } else { &mut o.others[on - 1].material };
+                    *m = m.in_bolt(of.d);
                     outs[k].0.bolt_threads.push(of);
                     outs[k].0.bolts.push((item, fea_core::contact::Bolt { body: on, face: face.clone(), force: *force, step: step.max(1) }));
                     continue;

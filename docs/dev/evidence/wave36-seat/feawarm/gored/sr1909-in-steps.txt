@@ -1,0 +1,12 @@
+RED
+unaos/libs/cad/fea_core/src/steps.rs
+-     gripped_apart(s)?;
+
++ 
+cargo test --release -p fea_core --test joint_warm gripped
+
+test gripped_whatever_it_takes_it_is_refused ... FAILED
+thread 'gripped_whatever_it_takes_it_is_refused' (6551) panicked at unaos/libs/cad/fea_core/tests/joint_warm.rs:383:77:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.31s
+
+restored byte for byte

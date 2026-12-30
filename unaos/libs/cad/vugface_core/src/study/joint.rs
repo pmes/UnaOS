@@ -178,8 +178,9 @@ pub(super) fn lines(s: &Solved, j: &SolvedJoint) -> Vec<String> {
     }
     if j.rounds > 0 {
 let parts = if j.parts > 1 { format!("; places lift and land on the way, so it was gone through in {} steps each time, and half as many change nothing here by more than {}", j.parts, percent(fea_core::contact::PARTS_TELL, false)) } else { String::new() };
-        out.push(format!("the figures here are of the joint bedded in: step {last} was put on and taken back {} times before nothing in it slid on any more and its forces came back within {}{parts}", j.rounds, percent(fea_core::contact::REPEATS, false)));
+        out.push(format!("the figures here are of the joint bedded in: step {last} was put on and taken back {} times before {} and its forces came back within {}{parts}", j.rounds, if j.creeps.is_some() { "each round was as the one before it" } else { "nothing in it slid on any more" }, percent(fea_core::contact::REPEATS, false)));
     }
+    out.extend(creeps(s, j));
     for c in j.let_go.iter().filter_map(|&i| s.contacts.get(i)) {
         out.push(format!("contact {} lets go altogether each time the load comes: nothing holds {} and {} together for that moment, and whether the joint creeps along from one time to the next is not worked out; tighten it more", c.id, c.of[0], c.of[1]));
     }
@@ -187,6 +188,22 @@ let parts = if j.parts > 1 { format!("; places lift and land on the way, so it w
         out.push(NOT_IN_IT.to_string());
     }
     out
+}
+
+/// FEA-CREEP (SR1910): a contact that may creep by less than the mesh can tell from nought: how much at most, and what that would come to.
+fn creeps(s: &Solved, j: &SolvedJoint) -> Option<String> {
+    let k = j.creeps?;
+    let c = s.contacts.get(k.contact)?;
+    let mm = |x: f64| fea_core::kinds::sig4(x);
+    Some(format!(
+        "contact {}: whether it creeps cannot be told on this mesh: each time the load comes and goes {} goes to and fro over {} by {} mm and is left some {} mm further on, and such a mesh can be out by up to {} mm; after {} rounds that could be its whole stroke. A finer mesh says more; a shoulder or a pin makes sure",
+        c.id, c.of[1], c.of[0], mm(k.stroke), mm(k.read), mm(k.most()), plain(k.rounds())
+    ))
+}
+
+/// What goes with every figure of how long a part of such a joint lasts.
+pub(super) fn while_it_holds(j: &SolvedJoint) -> Option<String> {
+    j.creeps.map(|k| format!("; and this holds for {} rounds only, unless a finer mesh shows that the joint does not creep (above)", plain(k.rounds())))
 }
 
 /// Whether contact `i` has opened: what rounding leaves on it is no clamp.
@@ -217,7 +234,10 @@ fn clamp(c: &doc_core::SolvedContact, was: &fea_core::contact::StepContact, now:
     }
     let (open, before) = (1.0 - now.pressed / area, 1.0 - was.pressed / area);
     out.push(match (open > 1e-9, open > before + 1e-9) {
-        (false, _) => format!("contact {id} has not opened: it is pressed all over"),
+        (false, _) => match super::bonded::lifting(&c.answer) {
+            Some(w) => format!("contact {id} is pressed at every place, but {w}"),
+            None => format!("contact {id} has not opened: it is pressed all over"),
+        },
         (true, true) if last > tight => format!("contact {id} has opened over {} of its face, where {} was open after step {tight}", percent(open, false), percent(before, false)),
         _ => format!("contact {id} has not opened further: {} of its face is not pressed, as after step {tight}", percent(open, false)),
     });

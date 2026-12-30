@@ -1,0 +1,13 @@
+RED
+unaos/libs/cad/fea_core/src/thermal.rs
+- s.material.at(material_core::hot::MADE + warmth(s)[1])
++ s.material.at(material_core::hot::MADE)
+cargo test --release -p fea_core --test hot
+
+test a_bar_held_at_both_ends_yields_where_its_hot_strength_says ... FAILED
+test as_warm_as_the_seat_asked_at_the_tables_end_and_when_cold ... FAILED
+thread 'a_bar_held_at_both_ends_yields_where_its_hot_strength_says' (24956) panicked at unaos/libs/cad/fea_core/tests/hot.rs:48:9:
+thread 'as_warm_as_the_seat_asked_at_the_tables_end_and_when_cold' (24957) panicked at unaos/libs/cad/fea_core/tests/hot.rs:57:9:
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+restored byte for byte

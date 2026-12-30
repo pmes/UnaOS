@@ -1,0 +1,16 @@
+RED
+unaos/libs/cad/vugface_core/src/study/fatigue.rs
+- derived.then(|| HALF.to_string())
++ derived.then(String::new)
+cargo test -p vugface_core --test study_fatigue
+
+test a_moved_support_that_stands_by_hand ... ok
+test c_swings_the_loads_and_the_result_says_the_lower_factor ... FAILED
+test a_load_that_stands_beside_one_that_swings ... ok
+test aluminium_says_it_has_no_limit_and_past_yield_there_is_no_life ... ok
+test a_clamp_keeps_its_place_beside_the_figure ... ok
+test glued_bodies_each_have_their_own_and_a_contact_is_refused_in_words ... ok
+thread 'c_swings_the_loads_and_the_result_says_the_lower_factor' (25815) panicked at unaos/libs/cad/vugface_core/tests/study_fatigue.rs:63:5:
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.20s
+
+restored byte for byte

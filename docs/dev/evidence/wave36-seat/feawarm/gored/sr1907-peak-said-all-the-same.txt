@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/vugface_core/src/study/paint.rs
+- Some(a) if a.settled.free.is_some() => Vec::new(),
++ Some(a) if a.settled.free.is_some() => s.solved.peak.sentences(),
+cargo test -p vugface_core --test study_forces free
+
+test a_bar_free_to_grow_is_not_judged ... FAILED
+thread 'a_bar_free_to_grow_is_not_judged' (11010) panicked at unaos/libs/cad/vugface_core/tests/study_forces.rs:114:13:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.04s
+
+restored byte for byte

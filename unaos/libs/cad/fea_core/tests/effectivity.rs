@@ -82,7 +82,7 @@ fn lame_effectivity_rates_recovery_and_richardson() {
         let theta = e.eta / tr;
         println!(
             "| {} | {:.4} | {:.6e} | {:.6e} | {:.4} | {:.4e} | {:.4e} | {:?} |",
-            [10.0, 5.0, 2.5][i], r.size, e.eta, tr, theta, e.relative, tr / (e.energy_norm * e.energy_norm + tr * tr).sqrt(), e.patches
+            [10.0, 5.0, 2.5][i], r.size, e.eta, tr, theta, e.relative.unwrap(), tr / (e.energy_norm * e.energy_norm + tr * tr).sqrt(), e.patches
         );
         thetas.push(theta);
         etas.push(e.eta);

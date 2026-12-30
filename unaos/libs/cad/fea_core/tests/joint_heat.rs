@@ -167,6 +167,11 @@ fn a_ring_pressed_evenly_and_then_tipped() {
             if tipped {
                 s.loads.push((1, Load::Moment { face: top(), moment: Vec3::new(-0.1f64.sin(), 0.1f64.cos(), 0.0) * (load * arm) }));
             }
+            if !slides {
+                // FEA-GRIPS-UNLIKE (SR1909): gripped whatever it takes, a joint with heat across it is refused; with a friction it is answered.
+                assert!(matches!(run_warmed(&s, &heats, &mut |_| true), Err(FeaError::GripsUnlike { bodies: [0, 1] })));
+                s.contacts[0].mu = Some(0.2);
+            }
             let (_, t) = run_warmed(&s, &heats, &mut |_| true).unwrap();
             let hand = if tipped {
                 let c = load / (2.0 / 3.0 * (b.powi(3) - a.powi(3)));

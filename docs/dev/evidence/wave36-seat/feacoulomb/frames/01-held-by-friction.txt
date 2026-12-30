@@ -93,3 +93,5 @@ hub: no figure is given at the places named
 hub: left out: the elements that reach within 1.56 mm of those places (32.1 % of hub's volume, 34.3 % of its strain energy); the stress there grows as the mesh is refined
 hub: mesh coarser than asked: 3.075 element edges per quarter turn on [swept extrude hubi] (4 wanted)
 23373 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 7 passes; 10.99 s in all
+
+[since SR1908: the highest pressure of this contact reads 65.98 MPa and not 51.58, the lowest 22.62 and not 23.83; at the end of the face against a square rim it has no bound: it still moves with the mesh, by 21.8 % in one element, and the screen says so]

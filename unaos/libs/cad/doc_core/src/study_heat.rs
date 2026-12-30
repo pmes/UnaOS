@@ -18,6 +18,8 @@ pub struct HeatAnswer {
     /// FEA-WARMING (SR1800): how it got there, of a study with `time=` or `reach=`: then `temperatures` are those at the end, or (beside a
     /// stress) at the time the stress is highest.
     pub warming: Option<Way>,
+    /// MATERIAL-HOT (SR1913): each body as it is judged.
+    pub judged: Vec<Judged>,
 }
 
 /// FEA-WARMING (SR1800): the way to the end, and the stress along it.
@@ -71,6 +73,7 @@ impl HeatAnswer {
                 metals.push((lib.clone(), m));
             }
         }
+        let judged = s.judged(Some(&t));
         let mut lines = t.lines(&names, &metals);
         let bodies = s.bodies();
         lines.extend(s.contacts.iter().zip(&t.joints).map(|((i, _), x)| x.words(&i.id, &x.bodies.map(|b| bodies[b].clone()))));
@@ -80,7 +83,7 @@ impl HeatAnswer {
             (true, Some(_)) => "; what presses them is as it is with every step on, and at the swing's other end the parts are taken to be as warm",
         }));
         lines.extend(s.heats.iter().zip(&t.faces).filter(|(h, _)| matches!(h.1, fea_core::Heat::Rest { .. })).map(|(h, n)| alloc::format!("heat {} is on the {n} faces no other heat names", h.0.id)));
-        HeatAnswer { drawn: t.side_by_side(), lines, temperatures: t, coarse: None, warming: None }
+        HeatAnswer { drawn: t.side_by_side(), lines, temperatures: t, coarse: None, warming: None, judged }
     }
 
     /// Beside a stress: the temperatures, how the stress takes them, and the coarser mesh's.
@@ -89,7 +92,11 @@ impl HeatAnswer {
         out.splice(0..0, self.warming.iter().flat_map(|w| w.stress_lines()));
         out.push(self.temperatures.stress_line(self.coarse));
         out.extend(self.coarse.map(|c| self.temperatures.check_line(c)));
-        out.push(String::from("each factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled"));
+        // MATERIAL-HOT (SR1913)
+        if !any_hot(&self.judged) {
+            out.push(alloc::format!("each factor of safety {COLD_STRENGTH}"));
+        }
+        out.extend(strength_lines(&self.judged));
         out
     }
 }

@@ -473,6 +473,12 @@ pub fn plain(v: f64) -> String {
     format!("{v}")
 }
 
+/// MATERIAL-HOT (SR1913): a strength (MPa) as its source has it, a worked-out one to four figures.
+pub(crate) fn mpa(v: f64) -> String {
+    let t = plain(v);
+    if t.len() > 12 { num(v) } else { t }
+}
+
 /// A measured count: whole when it is within 1e-6 of a whole number, else four significant figures.
 pub fn count(v: f64) -> String {
     if (v - libm::round(v)).abs() <= 1e-6 { format!("{}", libm::round(v) as i64) } else { num(v) }

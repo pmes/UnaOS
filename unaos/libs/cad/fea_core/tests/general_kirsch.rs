@@ -64,9 +64,9 @@ fn kt(label: &str, m: &VolMesh, heywood: f64) -> (f64, usize, usize, f64, f64) {
     let w = r.worst.point;
     println!(
         "| {label} | {} | {} | {:.4} | {:+.3} % | {:.4} | ({:.2}, {:.2}, {:.2}) {} | {:.0} |",
-        r.cost.dofs, r.cost.bytes, k, 100.0 * (k / heywood - 1.0), r.estimate.relative, w.x, w.y, w.z, r.worst.on_support, ms
+        r.cost.dofs, r.cost.bytes, k, 100.0 * (k / heywood - 1.0), r.estimate.relative.unwrap(), w.x, w.y, w.z, r.worst.on_support, ms
     );
-    (k, r.cost.dofs, r.cost.bytes, r.estimate.relative, ms)
+    (k, r.cost.dofs, r.cost.bytes, r.estimate.relative.unwrap(), ms)
 }
 
 #[test]

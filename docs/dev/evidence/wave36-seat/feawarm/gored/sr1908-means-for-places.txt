@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+- places.as_ref().and_then(|x| x.at.get(&i).copied()).unwrap_or(m)
++ places.as_ref().and_then(|x| x.at.get(&i).map(|_| m)).unwrap_or(m)
+cargo test --release -p fea_core --test there -- --include-ignored a_tipped
+
+test a_tipped_rim_is_told_as_it_lifts_on_three_meshes ... FAILED
+thread 'a_tipped_rim_is_told_as_it_lifts_on_three_meshes' (15297) panicked at unaos/libs/cad/fea_core/tests/there.rs:119:17:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.12s
+
+restored byte for byte

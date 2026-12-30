@@ -123,3 +123,5 @@ bracket: fatigue, liftnear and liftfar put on and taken off, tight and cold stan
 bracket: mesh coarser than asked: 1 element edges across on a face, a face, a face, a face, a face, a face, a face, a face, [operand 1 [swept extrude farl1]], [operand 0 [operand 0 [operand 1 [swept extrude nearl6]]]] (2 wanted)
 a uniform temperature change of -60 K in step 2, -60 K in all, stud expanding 0.000012 per K (steel-s235, EN 1993-1-1 §3.2.6 (design values of material coefficients), recalled), bracket expanding 0.0000236 per K (al-6061-t6, ASM Handbook Vol. 2 (6061-T6, mean 20-100 C), recalled): each factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled
 29067 degrees of freedom, solved directly once and reduced to the 42 corners of the contact faces; the steps settled in 48 and 16 and 16 sweeps of them; 81.90 s in all
+
+[since SR1908: the highest pressure of this contact reads higher and the lowest lower than said here, and the screen says that they still move with the mesh; not solved again. The same bracket as in feabolt 01: 104.0 MPa then, 135.4 now]

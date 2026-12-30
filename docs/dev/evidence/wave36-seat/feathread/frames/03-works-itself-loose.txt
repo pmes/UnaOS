@@ -36,3 +36,6 @@ keys: x, r on feabolt's hold-down-bracket.vug (a steel bracket under one 6 mm bo
 [panel] WORSE
 
 every line of the result:
+
+
+[since SR1910: the screen adds that the bracket goes to and fro by 0.001821 mm each time, of which this is 2.9 %, that a coarse mesh alone can make so small a part of that where nothing pushes it along, and to halve the element size and see whether it falls. On curves of 5 segments a quarter turn and not 3 it was 0.0000217 mm, 1.4 %. See feawarm/frames/04]

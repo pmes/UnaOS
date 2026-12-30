@@ -1,0 +1,12 @@
+RED
+unaos/libs/cad/doc_core/src/study_hot.rs
+- material: m.at(MADE + warmth[1])
++ material: m.at(MADE)
+cargo test --release -p vug-view --test feawarm_frames -- --ignored worked_through
+
+test frames_the_warm_bracket_worked_through has been running for over 60 seconds
+test frames_the_warm_bracket_worked_through ... FAILED
+thread 'frames_the_warm_bracket_worked_through' (18926) panicked at vessels/vug-view/tests/feawarm_frames.rs:215:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 120.90s
+
+restored byte for byte

@@ -230,6 +230,18 @@ fn no_text_run_crosses_the_frame_or_the_panel_edge() {
         c.key("x");
         c.key("Return");
         cases.push((format!("chooser {size:?}"), c));
+        // MATERIAL-BOLTS (SR1912): wherever in the list one stands, it is in sight, and what is not is counted.
+        for (i, m) in material_core::builtin_materials().iter().enumerate() {
+            let mut c = open_at(&lug_body(), size);
+            c.key("x");
+            c.key("Return");
+            (0..i).for_each(|_| drop(c.key("Down")));
+            let l = study::layout(&c.v);
+            assert!(l.runs.iter().any(|r| r.text.starts_with(&format!("> {}", m.id.to_uppercase()))), "{size:?} {}", m.id);
+            let seen = l.runs.iter().filter(|r| r.text.contains("(E ") || r.text.contains(" (E")).count();
+            assert_eq!(size.1 == 480, l.runs.iter().any(|r| r.text.contains("MORE ABOVE")), "{size:?} {seen}");
+            cases.push((format!("chooser {i} {size:?}"), c));
+        }
         let mut r = open_at(&lug(5.0, 4).replace("support root study=t1 kind=fixed face=[swept extrude s1l2]\n", ""), size);
         r.key("x");
         r.key("r");

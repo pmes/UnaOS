@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+- z.side.iter_mut().zip(&closed).filter(|x| !x.1).for_each(|x| *x.0 = Vec3::ZERO);
++ 
+cargo test --release -p fea_core --test sweep tipped_open
+
+test a_ring_tipped_open_and_off ... FAILED
+thread 'a_ring_tipped_open_and_off' (3773) panicked at unaos/libs/cad/fea_core/tests/sweep.rs:101:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 1.03s
+
+restored byte for byte

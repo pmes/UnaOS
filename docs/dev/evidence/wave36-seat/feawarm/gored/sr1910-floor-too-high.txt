@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- pub const CREEPS: f64 = 0.01;
++ pub const CREEPS: f64 = 0.05;
+cargo test --release -p fea_core --test sweep --test edge_bolt -- --include-ignored rocked a_turn_on
+
+test a_turn_on_a_clamp_that_swings_stands_or_walks ... FAILED
+thread 'a_turn_on_a_clamp_that_swings_stands_or_walks' (14962) panicked at unaos/libs/cad/fea_core/tests/edge_bolt.rs:133:45:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 20.43s
+
+restored byte for byte

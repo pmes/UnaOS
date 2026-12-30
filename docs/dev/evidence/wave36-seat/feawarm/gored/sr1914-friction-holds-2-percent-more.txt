@@ -1,0 +1,12 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- ways: dirs.clone(), edge, mu: c.rubs(i) }
++ ways: dirs.clone(), edge, mu: c.rubs(i).map(|m| 1.02 * m) }
+cargo test --release -p doc_core --test study_corner -- --include-ignored a_block
+
+test a_block_in_a_corner_under_a_bolt_whose_head_slides has been running for over 60 seconds
+test a_block_in_a_corner_under_a_bolt_whose_head_slides ... FAILED
+thread 'a_block_in_a_corner_under_a_bolt_whose_head_slides' (12122) panicked at unaos/libs/cad/doc_core/tests/study_corner.rs:80:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 318.40s
+
+restored byte for byte

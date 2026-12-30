@@ -1,0 +1,15 @@
+RED
+unaos/libs/cad/fea_core/tests/kinds_modal.rs
+-     ON.with(|o| o.set(false));
+    assert!(matches!(e, Err(FeaError::Stopped
++     std::mem::forget(vec![0u8; 1]);
+    ON.with(|o| o.set(false));
+    assert!(matches!(e, Err(FeaError::Stopped
+cargo test -p fea_core --test kinds_modal -- a_stop_holds_nothing the_stated_bytes
+
+test a_stop_holds_nothing ... FAILED
+test the_stated_bytes_are_the_counted_heap ... ok
+thread 'a_stop_holds_nothing' (857) panicked at unaos/libs/cad/fea_core/tests/kinds_modal.rs:247:5:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 34.80s
+
+restored byte for byte

@@ -53,7 +53,7 @@ fn cantilever_against_its_finest_mesh() {
         let sr = mean(&mids, |j| est.recovered[j][2]) / 30.0 - 1.0;
         println!(
             "| {:.3} | {:.4e} | {:.4e} | {:.4} | {:+.4} % | {:+.4} % | {:+.3} % | {} |",
-            hs[k], est.eta, est.relative, theta, 100.0 * sa, 100.0 * sr, 100.0 * est.peak_gap, r.worst.on_support
+            hs[k], est.eta, est.relative.unwrap(), theta, 100.0 * sa, 100.0 * sr, 100.0 * est.peak_gap, r.worst.on_support
         );
         if k < 2 {
             thetas.push(theta);
@@ -129,7 +129,7 @@ fn kirsch_against_its_finest_mesh_and_where_the_estimate_points() {
         let fr = est.recovered_safety.as_ref().unwrap().factor.unwrap();
         println!(
             "| {} | {:.4e} | {:.4e} | {:.4} | {:.4} ({:+.3} %) | {:.4} ({:+.3} %) | {:.5} | {:.5} | {:+.3} % |",
-            hs[k], est.eta, est.relative, theta, ka, 100.0 * (ka / heywood - 1.0), kr, 100.0 * (kr / heywood - 1.0), fa, fr, 100.0 * est.peak_gap
+            hs[k], est.eta, est.relative.unwrap(), theta, ka, 100.0 * (ka / heywood - 1.0), kr, 100.0 * (kr / heywood - 1.0), fa, fr, 100.0 * est.peak_gap
         );
         // The five largest eta_e.
         let mut idx: Vec<usize> = (0..est.eta_e.len()).collect();

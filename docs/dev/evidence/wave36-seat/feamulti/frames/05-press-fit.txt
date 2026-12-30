@@ -86,3 +86,5 @@ sleeve: factor of safety 3.176 away from the rim of the contact on [swept extrud
 sleeve: no figure is given at the places named
 sleeve: left out: the elements that reach within 1.44 mm of those places (26.3 % of sleeve's volume, 32.4 % of its strain energy); the stress there grows as the mesh is refined
 26547 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 1 pass; 3.837 s in all
+
+[since SR1908: the highest pressure of this contact reads 31.37 MPa and not 29.78, the lowest 6.40 and not 14.60; at the end of the face against a square rim it has no bound: the screen says now that it still moves with the mesh, by 5.7 % in one element]

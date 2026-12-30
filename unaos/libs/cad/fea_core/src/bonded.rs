@@ -206,11 +206,12 @@ pub struct BondedResult {
     pub peak_displacement: Peak,
     pub reactions: Reactions,
     pub balance: Balance,
+    /// Of all the bodies ([`StudyResult::energy`], each its own).
     pub energy: f64,
     pub work: Work,
     pub cost: Cost,
-    /// The energy-norm error estimate over all the bodies: sqrt(Σ η²) / sqrt(|u|² + Σ η²).
-    pub relative: f64,
+    /// The energy-norm error estimate over all the bodies: sqrt(Σ η²) / sqrt(|u|² + Σ η²); None where every body grows freely (SR1907).
+    pub relative: Option<f64>,
     /// A figure of any body's material is recalled.
     pub recalled: bool,
     pub volume: f64,
@@ -290,6 +291,7 @@ pub fn run(s: &BondedStudy) -> Result<BondedResult, FeaError> {
 
 /// Run the study under `watch` ([`crate::run_watched`]'s rules, stages and refusals).
 pub fn run_watched(s: &BondedStudy, watch: &mut dyn FnMut(Progress) -> bool) -> Result<BondedResult, FeaError> {
+    gripped_apart(s)?;
     if s.stepped() {
         return steps::run(s, watch);
     }
@@ -312,6 +314,20 @@ pub fn run_watched(s: &BondedStudy, watch: &mut dyn FnMut(Progress) -> bool) -> 
         c.place(&a, &crate::support::frames(&w, &a)?, &parts.of, t.tol)?;
     }
     run_on(&t, Some(&c), watch)
+}
+
+/// FEA-GRIPS-UNLIKE (SR1909): two bodies that grip each other whatever it takes and grow by different amounts jam along the face, and read as
+/// pressed when they have come loose. MEASURED: an aluminium bolt in steel, 1 % past the warmth that lets it go, pulled with 265 N, by hand 0; a
+/// steel pin in aluminium, the same past its own, was pressed with 7.2 MPa. Warmed from place to place they always differ: heat that crosses a
+/// contact drops there.
+fn gripped_apart(s: &BondedStudy) -> Result<(), FeaError> {
+    for c in s.contacts.iter().filter(|c| !c.slides && c.mu.is_none() && c.bodies.iter().all(|&b| b < s.bodies.len())) {
+        let [a, b] = [Warm::of(&s.body(c.bodies[0]))?, Warm::of(&s.body(c.bodies[1]))?];
+        if a.unlike(&b) || s.heat.is_some() && (a.grows() || b.grows()) {
+            return Err(FeaError::GripsUnlike { bodies: c.bodies });
+        }
+    }
+    Ok(())
 }
 
 /// FEA-CONDUCTION (SR1736): the temperatures of bodies glued where they touch, each heat on its body, each body its own
@@ -564,7 +580,7 @@ fn results(
         _ => Vec::new(),
     };
     let mut bodies = Vec::with_capacity(studies.len());
-    let (mut eta2, mut volume, mut recalled) = (0.0f64, 0.0f64, recalled_in);
+    let (mut eta2, mut held, mut volume, mut recalled) = (0.0f64, 0.0f64, 0.0f64, recalled_in);
     let count = studies.len() as f64;
     for (i, (st, (v, coarse, gauss))) in studies.iter().zip(views).enumerate() {
         if !watch(Progress { stage: Stage::Recovering, fraction: Some(i as f64 / count), work: None }) {
@@ -590,8 +606,9 @@ fn results(
         }
         let (disp, pd) = result::displacement_of(&v, &u);
         let outside_linear = result::outside(st, &worst, &pd, diagonal);
-        let estimate = result::estimated(st, &v, &r.gauss, &disp, di, &th[i], energy, &worst, &suspect, None, rec)?;
+        let (estimate, energy) = result::estimated(st, &v, &r.gauss, &disp, di, &th[i], energy, &worst, &suspect, None, rec)?;
         eta2 += estimate.eta * estimate.eta;
+        held += energy;
         volume += r.volume;
         let elements = v.elements() as f64;
         let body_recalled = rec || safety.as_ref().is_ok_and(|x| x.strength.recalled);
@@ -625,8 +642,11 @@ fn results(
         bodies.push(BodyResult { result, settled });
     }
     let reactions = crate::reaction::said(w, &m.reactions, &m.balance)?;
-    let relative = libm::sqrt(eta2 / (2.0 * m.energy + eta2));
-    Ok(BondedResult { bodies, displacement, peak_displacement, reactions, balance: m.balance, energy: m.energy, work: m.work, cost, relative, recalled, volume, contacts, history: history.map(|h| alloc::boxed::Box::new(h.clone())) })
+    // FEA-WARM-SHARE (SR1907): the whole's own sum counts what grows freely; the bodies' do not.
+    let energy = if th.iter().any(Warm::grows) { held } else { m.energy };
+    let any = bodies.iter().any(|b| b.result.estimate.relative.is_some());
+    let relative = any.then(|| libm::sqrt(eta2 / (2.0 * energy + eta2)));
+    Ok(BondedResult { bodies, displacement, peak_displacement, reactions, balance: m.balance, energy, work: m.work, cost, relative, recalled, volume, contacts, history: history.map(|h| alloc::boxed::Box::new(h.clone())) })
 }
 
 /// What each body's bonds are to crate::settled: its glued faces, those glued to an unlike material (another stiffness or

@@ -116,7 +116,7 @@ fn a_tube_answers_the_logarithm_and_its_stress_settles_as_the_mesh_gets_finer() 
         let now = [miss(&m, &t.at, want), (t.into[0] - watts).abs() / watts, worst];
         println!(
             "h {h}: {} nodes, {:?} {} its; {:.2e} K, watts {:.6} for {watts:.6} ({:.1e}), apart {:.1e} of {:.1e} W; hoop at the bore {:.3} for {:.3}, outside {:.3} for {:.3}; worst {worst:.3}, axial {axial:.3} MPa; estimate {:.4}",
-            m.nodes.len(), t.road, t.iterations, now[0], t.into[0], now[1], t.apart, t.allowed, bore.0 / bore.1 as f64, st(a), outer.0 / outer.1 as f64, st(b), z.estimate.relative
+            m.nodes.len(), t.road, t.iterations, now[0], t.into[0], now[1], t.apart, t.allowed, bore.0 / bore.1 as f64, st(a), outer.0 / outer.1 as f64, st(b), z.estimate.relative.expect("it is stressed")
         );
         assert!((0..3).all(|i| now[i] < was[i]), "{now:?} after {was:?}");
         // Losing heat to air outside: the metal's resistance and the film's in series, on a round face.

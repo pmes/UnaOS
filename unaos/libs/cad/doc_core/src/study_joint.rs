@@ -90,16 +90,20 @@ pub struct SolvedJoint {
     /// FEA-WALK (SR1901): the contacts that let go altogether at one end of the swing, in the study's order.
     pub let_go: Vec<usize>,
     pub parts: usize,
+    /// FEA-CREEP (SR1910): the contact that may creep by less than the mesh can tell.
+    pub creeps: Option<fea_core::contact::Creep>,
 }
 
 impl SolvedJoint {
-    pub(super) fn of(s: &StudyOut, h: History) -> SolvedJoint {
+    /// `judged`: each body's material as strong as it is where it is warmest; what a notch counts for goes by the metal as it was made.
+    pub(super) fn of(s: &StudyOut, h: History, judged: &[Judged]) -> SolvedJoint {
         let names = s.bodies();
         let bolts = s.bolts.iter().zip(&s.bolt_threads).zip(h.bolts).map(|(((i, _), &thread), answer)| {
-            let m = if answer.body == 0 { &s.material } else { &s.others[answer.body - 1].material };
-            let read = |made: Made, p: f64| -> Option<[Notch; 2]> {
+            let made = if answer.body == 0 { &s.material } else { &s.others[answer.body - 1].material };
+            let m = &judged[answer.body].material;
+            let read = |how: Made, p: f64| -> Option<[Notch; 2]> {
                 let [on, off] = answer.shank.as_ref()?;
-                let kf = made.notch(m.field(material_core::Field::Ultimate).map_or(0.0, |u| u.value()));
+                let kf = how.notch(made.field(material_core::Field::Ultimate).map_or(0.0, |u| u.value()));
                 let swing = s.cycle.filter(|_| !off.is_empty()).map(|c| (c, &off[..]));
                 Some([notch(m, answer.d - DEEP * p, kf[0], on, swing)?, notch(m, answer.d, kf[1], on, swing)?])
             };
@@ -116,7 +120,7 @@ impl SolvedJoint {
                 bolts.chain(moved).chain(loads).chain(heats).collect()
             })
             .collect();
-        SolvedJoint { bolts, order, steps: h.steps, corners: h.corners, sweeps: h.sweeps, rounds: h.rounds, let_go: h.let_go, parts: h.parts }
+        SolvedJoint { bolts, order, steps: h.steps, corners: h.corners, sweeps: h.sweeps, rounds: h.rounds, let_go: h.let_go, parts: h.parts, creeps: h.creeps }
     }
 }
 

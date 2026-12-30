@@ -1,0 +1,107 @@
+07-hotter-than-its-table: 1280x800
+keys: x, r on a steel plate kept 400 K warm under an aluminium block pressed on it by 9000 N, free to slide, and cooled at its top
+
+VON MISES STRESS
+(MPA)
+ABOVE 116.9 MPA
+95.28 MPA
+73.68 MPA
+52.07 MPA
+30.47 MPA
+8.865 MPA
+PEAK 116.9 MPA AWAY FROM THE PLACES LEFT OUT (BELOW)
+CIVIDIS: DARK BLUE
+LOW, YELLOW HIGH
+THE TOP COLOUR ALSO
+MARKS THE PLACES
+LEFT OUT (BELOW)
+SHAPE: AS DESIGNED
+(V: DEFORMED)
+NO BODY HAS A FACTOR OF SAFETY THAT CAN BE GIVEN (BELOW)
+CONTACT C1 BETWEEN PLATE AND BLOCK: THE WHOLE FACE IS PRESSED; PRESSURE 45.00 MPA ON AVERAGE, 33.00 TO
+60.67 MPA ALONG THE PRESSED PART, HIGHEST AT (11.43, 10.00, 6.000) MM; 9000 N IN ALL
+WHERE IT PRESSES HARDEST, THE PRESSURE AT C1 CHANGES BY 7.03 % WITHIN ONE ELEMENT: THAT FIGURE STILL
+MOVES WITH THE MESH; MAKE THE ELEMENTS THERE SMALLER
+CONTACT C1 SLIDES WITHOUT FRICTION, AND ONLY BY A LITTLE: ITS NODES STAY WITH THE ONES THEY ARE DRAWN
+ON
+ON THE COARSER MESH THE AVERAGE PRESSURE OF C1 WAS 45.00 MPA (0.01 % AWAY) AND ITS HIGHEST 55.76 MPA
+(8.10 % AWAY)
+PLATE: PEAK STRESS 116.9 MPA AWAY FROM THE RIM OF THE CONTACT ON [EXTRUDE CAP_END 0 0]
+PLATE: THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 23.4 % ON THE ELEMENTS AROUND THE PEAK
+PLATE: THE PEAK CHANGED BY 6.37 % FROM A COARSER MESH WHOSE ELEMENTS ARE ON AVERAGE 2.02 TIMES AS
+LARGE
+PLATE: THE PEAK IS ESTIMATED TO BE WITHIN 23.4 % OF THE CONVERGED VALUE
+PLATE: FACTOR OF SAFETY: NOT GIVEN: THE HIGHEST STRESS, READ AWAY FROM THE RIM OF THE CONTACT ON
+[EXTRUDE CAP_END 0 0], IS AT [EXTRUDE CAP_START 0 0], [SWEPT EXTRUDE P3] AND [SWEPT EXTRUDE P4], AND
+IT DIFFERS BY 23.4 % FROM ITS OWN RECOVERED VALUE, OVER 20.0 %: THE MESH IS TOO COARSE THERE
+PLATE: LEFT OUT: THE ELEMENTS THAT REACH WITHIN 1.58 MM OF THOSE PLACES (17.1 % OF PLATE'S VOLUME,
+15.7 % OF ITS STRAIN ENERGY); THE STRESS THERE GROWS AS THE MESH IS REFINED
+PLATE: BEYOND LINEAR: THE STRESS PASSES THIS BODY'S YIELD STRENGTH; A LINEAR STUDY SAYS NOTHING PAST
+YIELD
+BLOCK: PEAK STRESS 51.11 MPA AWAY FROM THE RIM OF THE CONTACT ON [EXTRUDE CAP_START 0 0]
+BLOCK: THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 0.42 % ON THE ELEMENTS AROUND THE PEAK
+BLOCK: THE PEAK CHANGED BY 0.97 % FROM A COARSER MESH WHOSE ELEMENTS ARE ON AVERAGE 1.96 TIMES AS
+LARGE
+BLOCK: THE PEAK IS ESTIMATED TO BE WITHIN 0.42 % OF THE CONVERGED VALUE
+BLOCK: NO FACTOR OF SAFETY: HOW STRONG AL-6061-T6 IS AT 333 C IS NOT KNOWN HERE, ONLY TO 300 C
+BLOCK: NO FIGURE IS GIVEN AT THE PLACES NAMED
+BLOCK: LEFT OUT: THE ELEMENTS THAT REACH WITHIN 2.26 MM OF THOSE PLACES (15.1 % OF BLOCK'S VOLUME,
+13.8 % OF ITS STRAIN ENERGY); THE STRESS THERE GROWS AS THE MESH IS REFINED
+HOTTEST 400.0 K AT (13.571, 1.594, 0.000) MM, COLDEST 268.0 K AT (1.787, 1.863, 20.000) MM, EACH
+COUNTED FROM THE TEMPERATURE THE PART WAS MADE AT
+LINES 1-32 OF 57: PAGEDOWN / PAGEUP
+[panel] STUDY T1 OF PLATE, BLOCK: ELEMENT SIZE H 3 MM,
+[panel] CURVES AT THE MESHER'S OWN COUNT; CONTACT C1: PLATE
+[panel] AND BLOCK SLIDE ON EACH OTHER, LETS 20000 W/(M² K)
+[panel] OF HEAT ACROSS
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 235 MPA, ULTIMATE 360 MPA, RECALLED); BLOCK
+[panel] HAS M2: AL-6061-T6 (E 68.9 GPA, POISSON 0.33, YIELD
+[panel] 276 MPA, ULTIMATE 310 MPA, RECALLED)
+[panel] SUPPORT FOOT: ROLLER ON [EXTRUDE CAP_START 0 0] OF
+[panel] PLATE (PLANE, 200.0 MM²)
+[panel] SUPPORT A: POINT AT [0 0 0] MM HOLDING X Y
+[panel] SUPPORT B: POINT AT [20 0 0] MM HOLDING Y
+[panel] SUPPORT C: POINT AT [0 0 20] MM HOLDING X Y
+[panel] SUPPORT D: POINT AT [20 0 20] MM HOLDING Y
+[panel] LOAD DOWN: FORCE [0 0 -9000] N ON [EXTRUDE CAP_END 0
+[panel] 0] OF BLOCK (PLANE, 200.0 MM²)
+[panel] HEAT HOT: KEPT AT 400 K ON [EXTRUDE CAP_START 0 0]
+[panel] OF PLATE (PLANE, 200.0 MM²)
+[panel] HEAT COOL: LOSES 2000 W/(M² K) TO AIR AT 0 K ON
+[panel] [EXTRUDE CAP_END 0 0] OF BLOCK (PLANE, 200.0 MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+no body has a factor of safety that can be given (below)
+contact c1 between plate and block: the whole face is pressed; pressure 45.00 MPa on average, 33.00 to 60.67 MPa along the pressed part, highest at (11.43, 10.00, 6.000) mm; 9000 N in all
+where it presses hardest, the pressure at c1 changes by 7.03 % within one element: that figure still moves with the mesh; make the elements there smaller
+contact c1 slides without friction, and only by a little: its nodes stay with the ones they are drawn on
+on the coarser mesh the average pressure of c1 was 45.00 MPa (0.01 % away) and its highest 55.76 MPa (8.10 % away)
+plate: peak stress 116.9 MPa away from the rim of the contact on [extrude cap_end 0 0]
+plate: the recovered and reported peaks agree within 23.4 % on the elements around the peak
+plate: the peak changed by 6.37 % from a coarser mesh whose elements are on average 2.02 times as large
+plate: the peak is estimated to be within 23.4 % of the converged value
+plate: factor of safety: not given: the highest stress, read away from the rim of the contact on [extrude cap_end 0 0], is at [extrude cap_start 0 0], [swept extrude p3] and [swept extrude p4], and it differs by 23.4 % from its own recovered value, over 20.0 %: the mesh is too coarse there
+plate: left out: the elements that reach within 1.58 mm of those places (17.1 % of plate's volume, 15.7 % of its strain energy); the stress there grows as the mesh is refined
+plate: beyond linear: the stress passes this body's yield strength; a linear study says nothing past yield
+block: peak stress 51.11 MPa away from the rim of the contact on [extrude cap_start 0 0]
+block: the recovered and reported peaks agree within 0.42 % on the elements around the peak
+block: the peak changed by 0.97 % from a coarser mesh whose elements are on average 1.96 times as large
+block: the peak is estimated to be within 0.42 % of the converged value
+block: no factor of safety: how strong al-6061-t6 is at 333 C is not known here, only to 300 C
+block: no figure is given at the places named
+block: left out: the elements that reach within 2.26 mm of those places (15.1 % of block's volume, 13.8 % of its strain energy); the stress there grows as the mesh is refined
+hottest 400.0 K at (13.571, 1.594, 0.000) mm, coldest 268.0 K at (1.787, 1.863, 20.000) mm, each counted from the temperature the part was made at
+heat hot puts 107.2 W into the part; heat cool takes 107.2 W out of it; what goes in is what comes out, to 1e-10 W
+steel-s235 conducts 53.3 W/(m K) (recalled, EN 1993-1-2 (carbon steel: 54 - 0.0333 T, at 20 C)); al-6061-t6 conducts 167 W/(m K) (recalled, ASM Handbook Vol. 2 (typical properties, 6061-T6)): taken the same however hot it is
+this is where the heat settles, not how long that takes; what a hot face loses by glowing is not in it
+contact c1 lets 107.2 W across from plate to block, plate the warmer there by 26.80 K on average, at 20000 W/(m² K) over the whole face they share, pressed or open
+the stress is of the temperature at each element's corners and straight between them, an approximation: here nothing is lost by that
+on the coarser mesh the hottest place is 400.0 K, the coldest 268.0 K and 107.2 W go through: apart from this by 0 K, 0 K and 0 W
+plate is 420.0 C at its warmest, taking it to be made at 20 C, and 40.8 % of the strength of steel-s235 is left there, 95.88 MPa, counted at its proportional limit, where it stops being elastic (EN 1993-1-2 Table 3.1, recalled); every factor of plate is read against that, wherever it is
+plate is 32.0 % less stiff there too (EN 1993-1-2 Table 3.1, recalled), which is left out: it is worked out as stiff as at room temperature, so under loads it moves more than said, and held back from growing it is stressed less
+block: no factor of safety is given: how strong al-6061-t6 is at 333 C is not known here, only to 300 C
+what a metal breaks at and what it bears swinging are taken to lose the same share as its yield, for want of tables of their own; between a table's points, and from the whole of it at 20 C to the first, the share runs straight
+16398 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 1 pass; 1.700 s in all

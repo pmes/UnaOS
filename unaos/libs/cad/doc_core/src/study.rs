@@ -166,6 +166,8 @@ pub struct Solved {
     pub swing: Vec<SwingAnswer>,
     /// FEA-BOLT (SR1843): how a study in steps came to its answer.
     pub joint: Option<SolvedJoint>,
+    /// MATERIAL-HOT (SR1913): each body as it is judged.
+    pub judged: Vec<Judged>,
 }
 
 /// [`Solved::away`]: the settled figures and how far THEIR peak can be trusted.
@@ -327,7 +329,8 @@ pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut d
     }
     let reactions = fea_core::reaction::reactions(&s.study(mesh.mesh(), 0, tol), &result);
     let away = settled.zip(away).map(|(settled, peak)| Away { settled, peak });
-    Ok(Solved { mesh, result, peak, reactions, bodies: Vec::new(), away, contacts: Vec::new(), glued: false, heat, swing: swing.into_iter().collect(), joint: None })
+    let judged = s.judged(heat.as_ref().map(|h| &h.temperatures));
+    Ok(Solved { mesh, result, peak, reactions, bodies: Vec::new(), away, contacts: Vec::new(), glued: false, heat, swing: swing.into_iter().collect(), joint: None, judged })
 }
 
 /// FEA-PEAK-ESTIMATE (LEDGER SR1428): THE CHECK OF A SOLVED STUDY'S PEAK, on request: the same study on a mesh at twice
@@ -361,7 +364,7 @@ fn swing_of(s: &StudyOut, mesh: &BodyMesh, heat: Option<&HeatAnswer>, all: (&Stu
     let x = s.warmed(mesh.mesh(), Tol::DEFAULT, heat);
     let st = fea_core::swinging(&x, &s.stands, &s.support_stands)?;
     let own = fea_core::settle(&st, &w)?;
-    Ok(SwingAnswer::new(&s.material, &st, all, (&w, own.as_ref())))
+    Ok(SwingAnswer::new(&fea_core::thermal::judged(&x), &st, all, (&w, own.as_ref())))
 }
 
 /// SR1761: the coarser mesh's fatigue factors.
@@ -1270,6 +1273,9 @@ pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::For
 #[path = "study_heat.rs"]
 mod heat;
 pub use heat::HeatAnswer; // FEA-CONDUCTION (SR1736)
+#[path = "study_hot.rs"]
+mod hot;
+pub use hot::{COLD_STRENGTH, Judged, SAME_SHARE, any_hot, strength_lines}; // MATERIAL-HOT (SR1913)
 #[path = "study_swing.rs"]
 mod swing;
 pub use swing::SwingAnswer; // SR1761

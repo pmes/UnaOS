@@ -69,7 +69,11 @@ fn parts(whole: Option<usize>) -> Pieces {
 
 /// A quarter, tightened to `force` in step 1.
 fn quarter<'a>(p: &'a Pieces, m: &'a [Material; 3], mu: Option<f64>, force: f64) -> BondedStudy<'a> {
-    let mut s = p.study(&[&m[0], &m[1], &m[1], &m[2], &m[1], &m[1]]);
+    quarter_of(p, [&m[0], &m[1], &m[1], &m[2], &m[1], &m[1]], mu, force)
+}
+
+fn quarter_of<'a>(p: &'a Pieces, m: [&'a Material; 6], mu: Option<f64>, force: f64) -> BondedStudy<'a> {
+    let mut s = p.study(&m);
     for b in 0..6 {
         for on in [(|x: Vec3| x.x == 0.0) as fn(Vec3) -> bool, |x| x.y == 0.0] {
             s.supports.push((b, Support::Roller { face: name_where(&p.mesh[b], on) }));
@@ -317,4 +321,79 @@ fn what_is_left_out_of_a_bolt_is_its_share() {
         // Cold, its ends are held out of their own size as well, and they are what is left out.
         assert!(if by == 0.0 { (x.loaded_out / x.left_out - 1.0).abs() < 2e-3 } else { x.loaded_out > x.left_out && x.loaded_out <= 1.0 });
     }
+}
+
+/// FEA-WARM-SHARE (SR1907): a bolt's energy is that of its pull, N^2 L / (2 E A), and neither its shortening nor its warmth; one that has let go
+/// holds none, and says so, and so does what it held.
+#[test]
+fn a_bolt_has_the_energy_of_its_pull() {
+    let p = parts(None);
+    let f = 1000.0;
+    let [kb, kc] = springs(0.25, 4);
+    // Heads and pads grow with the shank they are glued to, or they would stress it by holding it back across: 22 less the pads' 2, on 20.
+    let (shank, clamped) = (made(EB, MORE * 1e6, 50.0), made(EC, LESS * 1e6, 50.0));
+    let stiff = made(2e11, MORE * 1e6, 50.0);
+    let opens = f * (1.0 / kb + 1.0 / kc) / ((MORE - LESS) * LC);
+    for by in [None, Some(0.5), Some(1.01)] {
+        let mut s = quarter_of(&p, [&shank, &stiff, &stiff, &clamped, &stiff, &stiff], None, f);
+        if let Some(share) = by {
+            warmed(&mut s, share * opens, 2);
+        }
+        let r = run(&s).unwrap();
+        let n = *r.history.as_ref().unwrap().bolts[0].forces.last().unwrap();
+        let hand = n * n / kb / 2.0;
+        let (bolt, sleeve) = (&r.bodies[0], &r.bodies[3]);
+        let free = |b: &fea_core::bonded::BodyResult| b.settled.as_ref().and_then(|x| x.free);
+        println!("{by:?}: pulls {n:.6} N; energy {:.6e}, by hand {hand:.6e}; share {:?}; free {:?} {:?}", bolt.result.energy, bolt.result.estimate.relative, free(bolt), free(sleeve));
+        if by == Some(1.01) {
+            assert!(free(bolt) == Some(fea_core::settled::Free::Bolt) && free(sleeve) == Some(fea_core::settled::Free::Warm));
+            assert!(bolt.factor().is_none() && sleeve.factor().is_none());
+            let said = bolt.settled.as_ref().unwrap().silent_words(&|_| String::new()).unwrap();
+            assert!(said.contains("it has come loose"), "{said}");
+        } else {
+            assert!((n - f * (1.0 - by.unwrap_or(0.0))).abs() < 1e-5 * f);
+            assert!((bolt.result.energy / hand - 1.0).abs() < 1e-4 && free(bolt).is_none() && free(sleeve).is_none());
+        }
+    }
+}
+
+/// FEA-GRIPS-UNLIKE (SR1909): the same joint gripping whatever it takes jams along its faces: 36.6 K past what opens it, 0 by hand, it pulled with
+/// 265 N, and 35 K gave 289 for 33. It is refused, both ways round and warmed or cooled; by friction and sliding it is on the hand's figure.
+#[test]
+fn gripped_whatever_it_takes_it_is_refused() {
+    let p = parts(None);
+    for (what, [ab, ac]) in [("steel in aluminium", [LESS, MORE]), ("aluminium in steel", [MORE, LESS])] {
+        let m = metals(ab, ac);
+        for by in [-20.0, 20.0, 35.0, 36.6, 60.0] {
+            let hand = (1000.0 + more(0.25, [ab, ac], by, by)).max(0.0);
+            for mu in [None, Some(0.2)] {
+                let mut s = quarter(&p, &m, mu, 1000.0);
+                warmed(&mut s, by, 2);
+                let got = forces(&s)[1];
+                assert!((got - hand).abs() < 5e-6 * hand.max(1000.0), "{what}, {by} K, {mu:?}: {got} for {hand}");
+            }
+            let mut s = quarter(&p, &m, None, 1000.0);
+            s.contacts.iter_mut().for_each(|c| c.slides = false);
+            warmed(&mut s, by, 2);
+            let e = run(&s).unwrap_err();
+            assert!(matches!(e, FeaError::GripsUnlike { bodies: [4, 3] }) && e.to_string().contains("come loose"), "{e}");
+            // And with a lift coming and going after it.
+            s.loads.push((1, Load::Force { face: name_where(&p.mesh[1], |x| x.z == 25.0), total: Vec3::Z * 10.0 }));
+            s.load_steps.push(3);
+            assert!(matches!(run_swung(&s, Cycle::ZeroToMax, &mut |_| true).unwrap_err(), FeaError::GripsUnlike { .. }));
+        }
+    }
+    // Not warmed, or warmed by nought, it is answered as ever; and two of one metal are.
+    let m = metals(LESS, MORE);
+    for by in [None, Some(0.0)] {
+        let mut s = quarter(&p, &m, None, 1000.0);
+        s.contacts.iter_mut().for_each(|c| c.slides = false);
+        by.into_iter().for_each(|b| warmed(&mut s, b, 2));
+        assert!((*forces(&s).last().unwrap() / 1000.0 - 1.0).abs() < 1e-5);
+    }
+    let one = made(EB, 12.0, 50.0);
+    let mut s = quarter_of(&p, [&one; 6], None, 1000.0);
+    s.contacts.iter_mut().for_each(|c| c.slides = false);
+    warmed(&mut s, 50.0, 2);
+    assert!((forces(&s)[1] / 1000.0 - 1.0).abs() < 1e-5);
 }

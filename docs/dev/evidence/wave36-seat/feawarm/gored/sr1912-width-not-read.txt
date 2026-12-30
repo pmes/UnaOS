@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/doc_core/src/replay_study.rs
+- *m = m.in_bolt(of.d);
++ *m = m.in_bolt(0.0);
+cargo test -p doc_core --test study_thread an_8_8
+
+test an_8_8_bolt_has_the_strengths_of_its_width ... FAILED
+thread 'an_8_8_bolt_has_the_strengths_of_its_width' (23771) panicked at unaos/libs/cad/doc_core/tests/study_thread.rs:249:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+restored byte for byte

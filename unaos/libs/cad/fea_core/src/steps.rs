@@ -120,6 +120,7 @@ pub(super) fn run(s: &BondedStudy, watch: &mut dyn FnMut(Progress) -> bool) -> R
 
 fn go(s: &BondedStudy, off: Option<f64>, watch: &mut dyn FnMut(Progress) -> bool) -> Result<(BondedResult, Option<BondedResult>), FeaError> {
     s.checked()?;
+    gripped_apart(s)?;
     let nodes = contact::split(s)?;
     let mut t = s.clone();
     t.bodies.iter_mut().zip(&nodes).for_each(|(b, n)| b.nodes = n);

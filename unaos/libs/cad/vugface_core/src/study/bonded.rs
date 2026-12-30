@@ -63,11 +63,12 @@ fn contact_lines(c: &doc_core::SolvedContact, in_steps: bool) -> Vec<String> {
     };
     let whole = share > 1.0 - 1e-9;
     let open = r.corners.iter().map(|k| k.gap).fold(0.0, f64::max);
-    let part = if whole { "the whole face is pressed".to_string() } else { format!("{} of the face is pressed and the rest has opened, by {} mm at most", fea_core::peak::percent(share, false), num(open)) };
+    let part = if let Some(w) = lifting(r) { format!("the whole face is pressed, but {w}") } else if whole { "the whole face is pressed".to_string() } else { format!("{} of the face is pressed and the rest has opened, by {} mm at most", fea_core::peak::percent(share, false), num(open)) };
     out.push(format!(
         "contact {id} between {a} and {b}: {part}; pressure {} MPa on average, {} to {} MPa along the pressed part, highest at ({}, {}, {}) mm; {} N in all",
         num(r.mean()), num(lo), num(hi), num(at.x), num(at.y), num(at.z), num(r.force)
     ));
+    out.extend(places(r, id));
     // FEA-RIM-AREA (SR1852)
     if r.thin > 0 {
         out.push(format!("{} of the face at {id} {} too thin to show a pressure; refine the face (a smaller element size, or more segments per quarter turn)", if r.thin == 1 { "1 corner".to_string() } else { format!("{} corners", r.thin) }, if r.thin == 1 { "is" } else { "are" }));
@@ -90,6 +91,21 @@ fn contact_lines(c: &doc_core::SolvedContact, in_steps: bool) -> Vec<String> {
         None => format!("no coarser mesh was checked for the pressure of {id}"),
     });
     out
+}
+
+/// FEA-PRESSURE-THERE (SR1908): a face pressed at every place the mesh has, whose rim has begun to lift between them.
+pub(super) fn lifting(r: &fea_core::contact::ContactResult) -> Option<String> {
+    r.lifting.map(|(at, _)| format!("at its rim, at ({}, {}, {}) mm, it has just begun to lift", num(at.x), num(at.y), num(at.z)))
+}
+
+/// How far a contact's highest and lowest pressures can be trusted.
+pub(super) fn places(r: &fea_core::contact::ContactResult, id: &str) -> Option<String> {
+    let steep = r.steep().unwrap_or(0.0);
+    match r.there {
+        false => Some(format!("each pressure given at {id} is the mean of what presses round its place: at a rim or an edge the highest is higher than said, and a rim that begins to lift still reads as pressed")),
+        true if steep > 0.05 => Some(format!("where it presses hardest, the pressure at {id} changes by {} within one element: that figure still moves with the mesh; make the elements there smaller", fea_core::peak::percent(steep, true))),
+        true => None,
+    }
 }
 
 /// The material row's tail: each further body's own material.
@@ -435,7 +451,7 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         out.extend(said.safety_lines().into_iter().map(own));
         // FEA-FATIGUE (SR1733)
         if let Some((st, c)) = study.and_then(|x| Some((x, x.cycle?))) {
-            let m = st.others.iter().find(|p| p.of == b.of).map_or(&st.material, |p| &p.material);
+            let m = s.solved.judged_as(i, &st.material); // MATERIAL-HOT (SR1913)
             out.extend(fatigue::lines(&said, m, c, st, swing.get(i), s.solved.joint.as_ref()).into_iter().map(own));
         }
         if let Some(o) = q.outside_linear.as_ref().filter(|o| matches!(o.tripped, fea_core::Tripped::Strain | fea_core::Tripped::Both)) {
@@ -450,6 +466,9 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         out.extend(coarse_lines(view, &b.mesh, &q.coarse).into_iter().map(own));
     }
     out.extend(temperature(view, s));
+    if s.solved.heat.is_none() {
+        out.extend(doc_core::strength_lines(&s.solved.judged)); // MATERIAL-HOT (SR1913)
+    }
     out.extend(s.solved.heat.iter().flat_map(|h| h.stress_lines())); // FEA-CONDUCTION (SR1736)
     out.extend(s.solved.heat_over_gaps()); // HEAT-JOINT (SR1798)
     // THREAD-CALLOUT (SR1671): said here as it is of one body.
@@ -488,10 +507,10 @@ fn temperature<X: Face>(view: &View<X>, s: &Shown) -> Option<String> {
             Err(_) => format!("{of} by its expansions across and along its build axis ({lib})"),
         })
         .collect();
-    Some(format!(
-        "{what}, {}: each factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled",
-        each.join(", ")
-    ))
+    Some(match doc_core::any_hot(&s.solved.judged) {
+        true => format!("{what}, {}", each.join(", ")), // MATERIAL-HOT (SR1913)
+        false => format!("{what}, {}: each factor of safety {}", each.join(", "), doc_core::COLD_STRENGTH),
+    })
 }
 
 /// FEA-GRIP (SR1735): THE LINES of a face that grips: the friction it needs, as a whole and at its worst place, and what that does

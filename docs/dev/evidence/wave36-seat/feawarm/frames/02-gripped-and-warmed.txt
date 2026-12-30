@@ -1,0 +1,30 @@
+02-gripped-and-warmed: 1280x800
+keys: x, r on feamulti's press-fit.vug (steel in aluminium), 60 K warmer, its contact as it was: nothing written of friction
+
+[panel] STUDY T1 OF SHAFT, SLEEVE: ELEMENT SIZE H 4 MM, 4
+[panel] SEGMENTS PER QUARTER TURN OF A CURVE; CONTACT C1:
+[panel] SHAFT AND SLEEVE GRIP EACH OTHER, 0.02 MM OF
+[panel] INTERFERENCE ON THE DIAMETER
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 235 MPA, ULTIMATE 360 MPA, RECALLED); SLEEVE
+[panel] HAS M2: AL-6061-T6 (E 68.9 GPA, POISSON 0.33, YIELD
+[panel] 276 MPA, ULTIMATE 310 MPA, RECALLED)
+[panel] SUPPORT B1: ROLLER ON [EXTRUDE CAP_START 0 0] OF
+[panel] SHAFT (PLANE, 150.7 MM²)
+[panel] SUPPORT B2: ROLLER ON [EXTRUDE CAP_START 0 0] OF
+[panel] SLEEVE (PLANE, 251.2 MM²)
+[panel] SUPPORT P1: POINT AT [4 0 0] MM HOLDING X Y
+[panel] SUPPORT P2: POINT AT [12 0 0] MM HOLDING Y
+[panel] LOAD WARM: A UNIFORM TEMPERATURE CHANGE OF 60 K
+[panel] + SUPPORT
+[panel] + LOAD
+[panel] CANNOT RUN: GRIPSUNLIKE: SHAFT AND SLEEVE GRIP EACH
+[panel] OTHER WHATEVER IT TAKES, AND WARMED THEY GROW BY
+[panel] DIFFERENT AMOUNTS. NO REAL PAIR OF FACES HOLDS THAT:
+[panel] THE JOINT WOULD READ AS PRESSED WHEN IT HAS COME
+[panel] LOOSE. GIVE IT THE FRICTION THE TWO FACES HAVE (MU=;
+[panel] DRY STEEL ON STEEL IS OFTEN PUT AT 0.15, FOR AN
+[panel] EXAMPLE, NOT A FIGURE FOR YOURS), OR LET THEM SLIDE
+[panel] (KIND=SLIDE); IF THEY ARE ONE PIECE, TAKE THE
+[panel] CONTACT OUT AND THEY ARE GLUED
+[status] cannot run: GripsUnlike: shaft and sleeve grip each other whatever it takes, and warmed they grow by different amounts. No real pair of faces holds that: the joint would read as pressed when it has come loose. Give it the friction the two faces have (mu=; dry steel on steel is often put at 0.15, for an example, not a figure for yours), or let them slide (kind=slide); if they are one piece, take the contact out and they are glued
