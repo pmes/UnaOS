@@ -4068,7 +4068,7 @@ unafs = { path = "../../libs/fs/unafs", default-features = false, optional = tru
 # GEODEDEP (SR160): the `.geode` v1 codec fs/geodew.rs uses, a normal dependency (was `#[path]`), pulled only by `unafs`.
 geode_core = { path = "../../libs/fs/geode_core", optional = true }
 x86_64 = "0.15.5"
-uart_16550 = "0.9.0"
+uart_16550 = "0.10.0"
 # SOCK-1: mature TCP/IP stack (0BSD, #![no_std], heap-optional). x86-only + optional so aarch64 and
 # knob-off x86 builds never compile it. default-features off; only the three features SOCK-1 uses:
 #   medium-ethernet — the e1000e is an Ethernet L2 device (built-in ARP neighbor discovery)
