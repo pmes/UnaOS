@@ -16,9 +16,8 @@ pub const fn picture_work(w: u32, h: u32) -> u64 {
 /// The macroblocks a side may have: past it a picture's numbers are refused as invalid (16,384 samples).
 pub(crate) const MAX_SIDE_MBS: u32 = 1024;
 
-// Measured optimised (SR10635): the film in the tree 8,000 ns a macroblock (of 2 bytes), h264enc_core's noise 24,000 to 50,000
-// (of 33 to 200 bytes).
-/// A macroblock read, predicted and put together, skipped or not.
+// Counts of basic steps (budget_core's unit), the dearest tools assumed; fixed, whatever a build does in a second.
+/// A macroblock read, predicted (each of its 384 samples from two references by six taps both ways) and put together, skipped or not.
 pub(crate) const MB: u64 = 7_000;
 /// A macroblock of a picture's end: the deblocking filter, the marks, a frame going out.
 pub(crate) const END: u64 = 2_000;
@@ -26,7 +25,7 @@ pub(crate) const END: u64 = 2_000;
 pub(crate) const SLICE: u64 = 20_000;
 /// A frame inferred by a gap in frame_num, its samples shared.
 pub(crate) const GAP: u64 = 1_000;
-/// A byte of the compressed data.
+/// A byte of the compressed data: its symbols (as many as 8 of CABAC, each some twenty steps).
 pub(crate) const IN: u64 = 150;
 
 #[cfg(test)]

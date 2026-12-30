@@ -82,6 +82,8 @@ pub enum Error {
     /// A valid stream this decoder refuses by name (interlace, FMO, 4:2:2 / 4:4:4, high bit
     /// depth, Extended-profile data partitioning and SP/SI slices).
     Unsupported(&'static str),
+    /// CODECSIZE (SR10631): perhaps a good stream, but past the caller's [`Budget`], out of memory, or stopped.
+    Refused(Refused),
 }
 
 impl core::fmt::Display for Error {
@@ -89,26 +91,23 @@ impl core::fmt::Display for Error {
         match self {
             Error::Truncated => f.write_str("h264: truncated"),
             Error::Invalid(s) => write!(f, "h264: invalid ({s})"),
-            Error::Unsupported(s) => match self.refusal() {
-                Some(r) => write!(f, "h264: {}", r.words()),
-                None => write!(f, "h264: unsupported ({s})"),
-            },
+            Error::Unsupported(s) => write!(f, "h264: unsupported ({s})"),
+            Error::Refused(r) => write!(f, "h264: {}", r.words()),
         }
     }
 }
 
 impl From<Refused> for Error {
     fn from(r: Refused) -> Error {
-        Error::Unsupported(r.words())
+        Error::Refused(r)
     }
 }
 
 impl Error {
-    /// Whether the picture was refused for what it would take, not for what it says, and by which limit. (It rides in
-    /// [`Error::Unsupported`] so that a caller's whole match still holds.)
+    /// Whether the picture was refused for what it would take, not for what it says, and by which limit.
     pub fn refusal(&self) -> Option<Refused> {
         match self {
-            Error::Unsupported(s) => Refused::of(s),
+            Error::Refused(r) => Some(*r),
             _ => None,
         }
     }

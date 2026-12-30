@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 use crate::bits::BitReader;
 use crate::budget::{Budget, Meter, Refused};
 use crate::cabac::Cabac;
-use crate::deblock::{deblock_picture, SliceDeblock};
+use crate::deblock::{deblock_row, SliceDeblock};
 use crate::dpb::{Dpb, Outbox, PocResult, PocState};
 use crate::limits;
 use crate::intra::{filter_8x8_edges, pred_16x16, pred_chroma, pred_nxn, Edges};
@@ -105,7 +105,7 @@ impl Decoder {
         self.poc.reset();
         self.cur = None;
         self.out.clear();
-        self.out.meter.held(0);
+        self.out.meter.release_to(self.held_bytes());
         self.prev_ref_frame_num = 0;
         self.dims = None;
     }
@@ -180,7 +180,7 @@ impl Decoder {
 
     /// What is not held any more goes back to the account.
     fn settle(&self) {
-        self.out.meter.held(self.held_bytes());
+        self.out.meter.release_to(self.held_bytes());
     }
 
     /// Why an output frame was dropped (past the budget, or no memory), once. [`Self::decode_nal`] and
@@ -189,10 +189,20 @@ impl Decoder {
         self.out.lost.take()
     }
 
-    /// Bytes of pictures, macroblock records and output frames held now.
+    /// Bytes of pictures, macroblock records, output frames and the unit read last held now.
     pub fn held_bytes(&self) -> u64 {
         let cur = self.cur.as_ref().map_or(0, |c| (c.pic.mb_w * c.pic.mb_h * (Picture::MB + PicState::MB)) as u64);
-        self.dpb.bytes() + self.out.bytes() + cur
+        self.dpb.bytes() + self.out.bytes() + cur + self.out.beside
+    }
+
+    /// Whether [`Self::next_frame`] has one.
+    pub fn frame_ready(&self) -> bool {
+        self.out.bytes() > 0
+    }
+
+    /// The most units of work between two asks so far ([`crate::budget::STEP`]).
+    pub fn widest_step(&self) -> u64 {
+        self.out.meter.widest()
     }
 
     /// The next frame in output order, if one is ready.
@@ -228,16 +238,21 @@ impl Decoder {
     fn rbsp_room(&mut self, n: usize) -> Result<()> {
         self.rbsp.clear();
         if self.rbsp.capacity() < n {
-            self.out.meter.take(n.max(self.rbsp.capacity() * 2))?;
+            let old = core::mem::take(&mut self.rbsp);
+            let room = n.max(old.capacity() * 2);
+            self.out.meter.give_back(old);
+            self.out.beside = 0;
+            self.rbsp = self.out.meter.room(room)?;
+            self.out.beside = self.rbsp.capacity() as u64;
         }
-        self.rbsp.try_reserve(n).map_err(|_| Refused::Memory.into())
+        Ok(())
     }
 
     fn nal(&mut self, data: &[u8]) -> Result<()> {
         if data.is_empty() {
             return Ok(());
         }
-        self.out.meter.charge(data.len(), limits::IN)?;
+        self.out.meter.prepay(data.len(), limits::IN)?; // read all through the slices, each macroblock a step
         let h = nal::parse_header(data[0])?;
         self.rbsp_room(data.len())?;
         match h.nal_type {
@@ -350,7 +365,8 @@ impl Decoder {
     /// An empty picture with the next id, when it is within the budget beside all that is held, with room for its records and,
     /// when those are gone, its output frame.
     fn picture(&self, mb_w: usize, mb_h: usize) -> Result<Picture> {
-        self.out.meter.bytes(self.held_bytes() + (mb_w * mb_h * (Picture::MB + PicState::MB.max(384))) as u64)?;
+        self.settle(); // what the pictures before this one gave back
+        self.out.meter.hold_total(self.held_bytes() + (mb_w * mb_h * (Picture::MB + PicState::MB.max(384))) as u64)?;
         Picture::new(&self.out.meter, mb_w, mb_h, self.next_id)
     }
 
@@ -403,11 +419,15 @@ impl Decoder {
     fn finish_picture(&mut self) {
         let Some(mut cur) = self.cur.take() else { return };
         let (mb_w, mb_h) = (cur.pic.mb_w, cur.pic.mb_h);
-        if let Err(e) = self.out.meter.charge(mb_w * mb_h, limits::END) {
-            self.out.lost = Some(e.into());
-            return;
+        for row in self.out.meter.steps(mb_h, mb_w as u64 * limits::END) {
+            match row {
+                Ok(y) => deblock_row(&mut cur.pic.planes, &cur.pic.motion, &cur.st.info, &cur.slices, mb_w, y, cur.pps.chroma_qp_offset),
+                Err(e) => {
+                    self.out.lost = Some(e.into());
+                    return;
+                }
+            }
         }
-        deblock_picture(&mut cur.pic.planes, &cur.pic.motion, &cur.st.info, &cur.slices, mb_w, mb_h, cur.pps.chroma_qp_offset);
         drop(cur.st);
         self.dpb.mark(&mut cur.pic, &cur.sh, &cur.sps);
         let mmco5 = cur.pic.mmco5;
@@ -428,7 +448,10 @@ impl Decoder {
             if cur.sh.idr && cur.sh.no_output_of_prior_pics {
                 self.dpb.pics.clear();
             } else {
+                let own = (mb_w * mb_h * Picture::MB) as u64;
+                self.out.beside += own;
                 self.dpb.flush(&mut self.out);
+                self.out.beside -= own;
             }
         }
         cur.pic.output_needed = true;

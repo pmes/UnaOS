@@ -34,7 +34,7 @@ fn a_picture_past_the_pixels_is_refused_before_it_is_made() {
     let s = stream(64, 48, 1);
     let mut d = Decoder::with_budget(Budget { max_pixels: 64 * 48 - 1, max_bytes: 1 << 20, ..Budget::for_host_of(16 << 30) });
     assert!(d.decode_annexb(&s).unwrap_err().over_budget());
-    assert_eq!(d.held_bytes(), 0);
+    assert!(d.held_bytes() < 64, "no more than the unit read");
     let mut d = Decoder::with_budget(Budget { max_pixels: 64 * 48, max_bytes: 1 << 20, ..Budget::for_host_of(16 << 30) });
     d.decode_annexb(&s).unwrap();
 }
@@ -44,10 +44,10 @@ fn a_budget_that_lets_a_picture_begin_lets_it_out() {
     let s = stream(64, 48, 1);
     let (mut no, mut yes) = (0, 0);
     for kb in 1..32 {
-        let mut d = Decoder::with_budget(Budget::of_bytes(kb * 1000));
+        let mut d = Decoder::with_budget(Budget::of_free(u64::MAX, 0, kb * 1000, 5 << 35));
         match d.decode_annexb(&s) {
             Err(e) => {
-                assert!(e.over_budget() && d.held_bytes() == 0);
+                assert!(e.over_budget() && d.held_bytes() < 64);
                 no += 1;
             }
             Ok(()) => {
@@ -64,7 +64,7 @@ fn a_budget_that_lets_a_picture_begin_lets_it_out() {
 #[test]
 fn frames_that_are_not_taken_are_counted() {
     let s = stream(64, 48, 200);
-    let budget = Budget::of_bytes(100_000);
+    let budget = Budget::of_free(u64::MAX, 0, 100_000, 5 << 35);
     let mut d = Decoder::with_budget(budget);
     assert!(d.decode_annexb(&s).unwrap_err().over_budget());
     assert!(d.held_bytes() <= budget.max_bytes);
@@ -81,7 +81,7 @@ fn frames_that_are_not_taken_are_counted() {
 /// A reset keeps the budget.
 #[test]
 fn a_reset_keeps_the_budget() {
-    let mut d = Decoder::with_budget(Budget::of_bytes(1000));
+    let mut d = Decoder::with_budget(Budget::of_free(u64::MAX, 0, 1000, 5 << 35));
     d.reset();
     assert!(d.decode_annexb(&stream(64, 48, 1)).unwrap_err().over_budget());
 }
@@ -168,4 +168,16 @@ fn a_real_film_at_8k_is_far_from_the_work() {
         }
     }
     assert!(most > 0 && 4 * (139_264 / 300) * most <= Budget::for_host_of(16 << 30).max_work, "{most}");
+}
+
+/// Whoever stops the decoder is answered within one step (budget_core's rule), whatever the picture's size: here 1,920 by 1,088,
+/// and by the sums the widest a picture can be.
+#[test]
+fn no_stretch_of_work_goes_unasked() {
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
+    d.decode_annexb(&film(1920, 1088, 2, 2)).unwrap();
+    d.flush();
+    assert_eq!(d.take_frames().len(), 2);
+    let widest = d.widest_step();
+    assert!(widest > 0 && widest * (1024 / 120 + 1) <= h264_core::budget::STEP, "{widest}");
 }

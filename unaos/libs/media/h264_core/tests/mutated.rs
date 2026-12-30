@@ -57,7 +57,7 @@ fn damaged_films_stay_in_their_budget() {
         made(Entropy::Cabac, true, 3, false, BiPred::Explicit),
     ];
     sizes_kit::within("damaged_films_stay_in_their_budget", mutate_kit::wall(secs), 24, Vec::new, |_| {
-        let budget = Budget { max_work: 1 << 27, ..Budget::of_bytes(12 << 20) };
+        let budget = Budget { max_work: 1 << 27, ..Budget::of_free(u64::MAX, 0, 12 << 20, 5 << 35) };
         mutate_kit::rounds(secs, |n| {
             let film = &films[(n % 4) as usize];
             let mut d = Decoder::with_budget(budget);

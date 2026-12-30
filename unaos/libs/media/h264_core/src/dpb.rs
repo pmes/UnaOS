@@ -154,13 +154,15 @@ pub struct Outbox {
     bytes: u64,
     /// The decoder's one count: pictures ask it too.
     pub meter: Meter,
+    /// Bytes held beside the pictures stored and the queue: the unit read, the picture being finished.
+    pub beside: u64,
     /// Why a frame was dropped instead of queued: the decoder's next answer.
     pub lost: Option<Error>,
 }
 
 impl Outbox {
     pub fn new(meter: Meter) -> Outbox {
-        Outbox { frames: VecDeque::new(), bytes: 0, meter, lost: None }
+        Outbox { frames: VecDeque::new(), bytes: 0, meter, beside: 0, lost: None }
     }
 
     fn size(f: &Frame) -> u64 {
@@ -170,7 +172,9 @@ impl Outbox {
     /// The cropped copy of `p`, `held` bytes of pictures being kept beside the queue.
     fn push(&mut self, p: &Picture, held: u64) {
         let need = p.crop.2 as u64 * p.crop.3 as u64 * 3 / 2;
-        let room = self.meter.bytes(held + self.bytes + need).and_then(|()| self.frames.try_reserve(1).map_err(|_| Refused::Memory));
+        let held = held + self.bytes + self.beside;
+        self.meter.release_to(held); // whatever has gone since the picture began
+        let room = self.meter.hold_total(held + need).and_then(|()| self.frames.try_reserve(1).map_err(|_| Refused::Memory));
         match room.map_err(Error::from).and_then(|()| Frame::from_picture(p, &self.meter)) {
             Ok(f) => {
                 self.bytes += Self::size(&f);
@@ -469,11 +473,19 @@ impl Dpb {
 
     /// Store a finished, marked picture (C.4.5.1 / C.4.5.2), bumping as the buffer requires.
     pub fn store(&mut self, cur: Picture, out: &mut Outbox) {
+        let own = if cur.blank.is_none() { (cur.mb_w * cur.mb_h * Picture::MB) as u64 } else { 0 };
+        out.beside += own;
+        self.place(cur, own, out);
+        out.beside -= own;
+    }
+
+    /// `own`: what `cur` holds, counted in [`Outbox::beside`] until it is in the list.
+    fn place(&mut self, cur: Picture, own: u64, out: &mut Outbox) {
         self.prune();
         if !cur.is_ref() && self.pics.len() >= self.size {
             let min_waiting = self.pics.iter().filter(|p| p.output_needed).map(|p| p.poc).min();
             if cur.output_needed && min_waiting.is_none_or(|m| cur.poc < m) {
-                out.push(&cur, self.bytes() + (cur.mb_w * cur.mb_h * Picture::MB) as u64);
+                out.push(&cur, self.bytes());
                 return;
             }
         }
@@ -488,6 +500,7 @@ impl Dpb {
             return;
         }
         self.pics.push(cur);
+        out.beside -= own;
         if let Some(r) = self.max_reorder {
             while self.pics.iter().filter(|p| p.output_needed).count() > r {
                 if !self.bump(out) {
@@ -495,5 +508,6 @@ impl Dpb {
                 }
             }
         }
+        out.beside += own;
     }
 }
