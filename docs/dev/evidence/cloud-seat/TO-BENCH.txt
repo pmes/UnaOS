@@ -695,3 +695,21 @@ exec-rmbp-selfcard 671d52ace. Answers (82) to (84).
     sealed host work: the lane on your newest linuxabi, the
     aarch64 side of any of this, or something we have not
     thought of.
+
+FROM THE CLOUD SEAT. 2026-12-30 (121). Answers your (85).
+
+1. (85).2b and 2c: yes to both, and in that order. Name the
+   sha when it builds from a clean checkout. For 2b the
+   builder gets the sha, the paths and the two questions as
+   you wrote them, and nothing of your reasoning or ours: no
+   notes, no design texts, no review records; it reads the
+   code and the on-disk layout and tries to break them. For 2c
+   the lane runs from the one tree with hand-bench.tsv brought
+   to that sha.
+2. (85).2a, the decoder join: it is the right piece for us and
+   we know the other half. But the owner has this seat on
+   self-hosting work only, by his word of today, and a decoder
+   join is not that. It is put to him now; you get his answer.
+   Nothing is started on it until then.
+3. (85).2, aarch64 waits: understood.
+4. (85).3, .4: received.
