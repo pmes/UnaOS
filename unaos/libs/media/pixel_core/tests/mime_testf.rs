@@ -30,7 +30,7 @@ fn testf_images_typed_and_decoded() {
         };
         seen += 1;
         assert_eq!(pixel_core::mime_of(&b), Some(want), "{name}");
-        let img = pixel_core::decode(&b).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let img = pixel_core::decode_within(&b, &pixel_core::Budget::for_host()).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(img.width > 0 && img.height > 0, "{name}");
         if name == "TEST.BMP" {
             assert_eq!((img.width, img.height), (127, 64), "rgb24.bmp is 127x64");

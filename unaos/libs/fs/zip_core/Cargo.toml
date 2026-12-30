@@ -10,7 +10,7 @@ description = "The ZIP container (APPNOTE.TXT methods 0 and 8, no ZIP64, no encr
 # `default-features = false`. Nothing here is a codec of its own: the inflater and the CRC-32 are pixel_core's
 # (`inflate::inflate_raw`, `crc::crc32`), the deflate encoder is git_core's (`deflate::deflate`).
 [dependencies]
-pixel_core = { path = "../../media/pixel_core" }
+pixel_core = { path = "../../media/pixel_core", default-features = false }
 git_core = { path = "../../vcs/git_core", default-features = false }
 
 [features]

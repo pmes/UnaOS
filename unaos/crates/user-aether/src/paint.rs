@@ -58,7 +58,7 @@ impl Canvas {
         }
     }
 
-    fn blend(&mut self, x: i32, y: i32, ink: u32, a: u8) {
+    pub(crate) fn blend(&mut self, x: i32, y: i32, ink: u32, a: u8) {
         if x >= self.clip.0 && y >= self.clip.1 && x < self.clip.2 && y < self.clip.3 {
             let i = (y * self.w + x) as usize;
             self.px[i] = font_core::ui::blend(self.px[i], ink, a);

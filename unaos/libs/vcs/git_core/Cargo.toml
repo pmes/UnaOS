@@ -21,7 +21,7 @@ http = ["std", "dep:http_core"]
 
 [dependencies]
 crypto_core = { path = "../../sys/crypto_core" }
-pixel_core = { path = "../../media/pixel_core" }
+pixel_core = { path = "../../media/pixel_core", default-features = false }
 http_core = { path = "../../net/http_core", features = ["host"], optional = true }
 
 # The tests link the crate with `std` (the on-disk Repository). A path self-reference — still zero

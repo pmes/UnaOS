@@ -327,8 +327,8 @@ fn apply_wall(path: &str) -> bool {
             return true;
         }
         let r = resolve_wall(path);
-        serial_println!("[settings] {}", crate::video::wallpaper::cmd(path, &r));
-        crate::video::wallpaper::active()
+        serial_println!("[settings] {}", crate::video::wallpaper::cmd(path, &r, false));
+        true
     }
     #[cfg(not(feature = "facet"))]
     { let _ = path; false }

@@ -1,0 +1,214 @@
+CODECSIZE (LEDGER SR10630-SR10642): every number a stream states that sizes a buffer, a loop, an index or a slice in the four video
+cores, and what bounds it. "was" is 48f9cd707; no "was" means the bound was already there. Paths are under unaos/libs/media/<crate>/src/.
+All four crates are `#![forbid(unsafe_code)]`, and yuv_core, the one crate they link, has no `unsafe` either: nothing reachable from
+stream bytes is unsafe.
+
+Two rules held throughout. The codec holds its OWN header: what a container said of the size is never asked. And a depth is not a bound:
+what is repeated is counted (macroblocks once a picture, tiles once a frame, every block's bits against the bytes that are left).
+READ means every line of the file was read for table indexes, neighbour accesses at a frame, tile or slice edge, vectors, offsets and loop
+bounds. Files that hold only constants (tables.rs, consts.rs) were read for their dimensions, not number by number.
+
+One budget (SR10636-SR10638) for every core: the crate unaos/libs/sys/budget_core. Budget { max_output, max_bytes, max_work, live, stop }: a
+frame's samples, the bytes held at one moment, the work of one call, the caller's heap, asked again at each allocation, with an Account several
+decoders draw on, and a question whether anybody still waits. Refused { Output, Bytes, Work, Memory, Stopped } says which: `Error::Refused`
+(vp8_core: `Error::Malformed` with its words, until pixel_core's webp.rs takes the variant), and `Error::refusal` in every core.
+A buffer grows through the Meter alone (`room`, `filled`, `copied`, `append`, `push`), and each growth asks max_bytes, the account and the live heap first.
+In every crate that links budget_core each line that takes a buffer says `// bounded: <by what>` or goes through the Meter; budget_core's test
+`buffers_beside_the_meter_say_their_bound` reads all they ship and holds it (SR10643, SR10648: GATE-BUFFERS; hevc_core: 156 lines open, a number in its Cargo.toml that is exact and goes up only with a line that says why).
+
+THE UNIT OF WORK IS A COUNT, NOT A TIME: one basic step on one item (a sample, coefficient or decoded symbol read, one add, multiply, compare or
+table look-up, written), or eight plain bytes cleared or copied. Costs are constants in each crate's limits.rs, the dearest tools assumed, and are not
+tuned to a build. Work is charged before it is done, and the stop is asked every 10^7 units at most (each core's tests hold it: AV1's widest
+stretch is 1.2 x 10^6, where a whole frame's restoration was one). A decoder out of work stays refused until `set_budget`. Many calls together:
+`Allowance`, on the caller's clock, which STRIA.ELF uses.
+
+  crate  units a pixel (`picture_work` of 1920x1080: every tool on)  a still of 8192x8192
+  vp8    13                                                          8.7 x 10^8
+  h264   55                                                          3.7 x 10^9
+  vp9    58                                                          3.9 x 10^9
+  hevc   149 (counted as 4:4:4)                                      9.9 x 10^9
+  av1    374                                                         2.5 x 10^10
+
+NO CORE HAS A DEFAULT. Who passes what:
+kernel: links vp8_core alone (pixel_core's lossy WebP, `decode_key_frame_strict`): 2^27 samples, 384 MiB, and 5 x 10^8 units (SR10640):
+  about a second by reckoning, not timed (QUEUE CODECSIZE-KERNEL-RATE has the sum). 12 Mpx takes half, 64 Mpx is refused. A host's build (feature
+  `host`) has four times a 64 Mpx still, 3.5 x 10^9. No heap is asked and nobody can stop it (QUEUE CODECSIZE-WEBP-BUDGET).
+STRIA.ELF: 2^26 pixels, 64 MiB, one account for all it has open; a packet 16 pictures' work (`picture_work` of the track, 1280x720 at least), the
+  film 64 at the start and 480 a second of the wall. A film decodes on a worker, and so does an edit (desk.rs, SR10639).
+host (gneiss_pal room.rs): one account for the process, half of the memory free (cgroup too; 12 GiB at most) when nobody draws on it. A film's
+  packet 16 pictures' work, 1920x1088 at least, the film 64 at the start and 480 a second (room.rs `Film`, SR10640). A still: the container's stated pixels (else 2^26), 48 bytes a pixel and 64 MiB, three pictures' work with a
+  tile's row and column past the edge and one 64x64 picture's a tile: 7.5 x 10^10 for 64 Mpx, 1.4 x 10^10 for 12 Mpx; and its caller's stop.
+  Who finds no memory waits its turn, 30 s in all for one asker (a page), ends when the asker goes, and not at all on a tab's own thread (SR10642).
+
+## vp8_core (kernel by default, through pixel_core's lossy WebP; STRIA.ELF)
+
+VP8 (RFC 6386) has no levels: the caller's Budget is the only limit of a frame's area. Held at once: 384 bytes a macroblock a frame buffer (at most five, each made when first needed), 88 a macroblock record, 4 of
+segment and filter level, 9 a column of token contexts. A refusal is Error::Malformed with the words of a `Refused`: the
+enum has no new variant because pixel_core matches it whole.
+
+decoder.rs parse_tag      width, height, 14 bits each   Decoder::allocate: pixels then bytes against the budget, then try_reserve.
+                                                        was: five frames taken at once, infallibly (SR2072: 2 GB from 74 bytes)
+decoder.rs decode         first_part_size, 19 bits      data.get
+decoder.rs decode         token partition sizes, 24 bit data.get, a size past the frame is Truncated. was: cut to what is there
+decoder.rs decode         partition count               1 << 2 bits, at most 8, a fixed array. was: a Vec a frame
+decoder.rs free_buffer    frame buffers                 at most five: four slots name one; each counted before it is made
+decoder.rs decode_macro.. macroblocks of a frame        the budget's area, and the partitions' bits: BoolDecoder::past after every
+                                                        macroblock is Truncated. was: zeros for ever, a whole frame from no bytes
+decoder.rs                segment id                    two tree bits, 0..3, arrays of 4
+decoder.rs dequant_fact.. quantiser indices             clamp(0, 127) at every lookup
+decoder.rs filter_level   filter level                  clamp(0, 63) after the segment's and after the deltas; the cache has 64 rows
+decoder.rs read_inter_..  neighbour counts              cnt[0] at most 5, others min(5); MODE_CONTEXTS has 6 rows
+decoder.rs read_mv        vector component              at most 1,023 + 8, doubled, in i16; sums wrap in i16 as libvpx's do
+predict.rs predict_inter  vector past the reference     each sample's row and column clamped into the plane
+decoder.rs recon_inter    reference index               one of three slots; an empty one falls back to `last`, which is set
+decoder.rs read_block     coefficient position          stops at 16; levels at most 2,048 + 67 by at most 157 x 2 in i32, kept as i16
+bool_decoder.rs tree      tree walk                     the trees are constants, each step goes down
+loopfilter.rs             samples across an edge        only edges with four samples on both sides are filtered
+lib.rs key_frame          the owned picture             the decoder's one buffer cropped in place. was: a second copy
+yuv.rs to_rgba_within     width x height x 4            the budget (planes and RGBA together), then try_reserve
+Left as they were, infallible, for a caller that has its own room: yuv::to_rgba, Yuv420::from_picture, Picture::to_i420 (sizes of a picture
+already held).
+Divisions: none by a stream's number.
+READ: decoder.rs, bool_decoder.rs (entropy), predict.rs (intra and inter), loopfilter.rs, idct.rs, yuv.rs, lib.rs.
+
+## h264_core (STRIA.ELF, and the host's gneiss_pal; hevc_core and h264enc_core share parts. No kernel link in this tree)
+
+No level is asked (round 1 held a frame to level 6.2). Held at once, a macroblock: 673 bytes a
+picture kept (384 of samples, 289 of motion), 130 of records for the picture being decoded, 384 an output frame not yet taken. A picture is
+begun only when it and its output frame fit. A refusal is Error::Unsupported with the words of a `Refused`; a frame dropped at
+output is said by the next answer or `Decoder::take_lost`.
+
+ps.rs parse_sps       width, height in macroblocks      each at most 1,024 before any product, the area by the budget. was: 1,024 x 1,024 (SR2072), and the doubling for fields overflowed
+decoder.rs picture    pictures held                     the budget, before Picture::new and PicState::new, which reserve. was: infallible
+decoder.rs            pictures in the buffer            max_num_ref_frames at most 16, dpb_frames 1..16; sliding_window drops a long-term
+                                                        one when no short-term is left. was: long-term frames past the count stayed
+dpb.rs Outbox         output frames nobody takes        counted in the budget. was: no bound in one chunk
+ps.rs                 bit depths, log2 lengths, POC     each held to its range as ue(v) before anything is added. was: added first,
+                      type, VUI reorder and dpb sizes   overflow at 2^32 - 2
+ps.rs scaling_list    delta_scale                       -128..127, else refused. was: overflow
+ps.rs crop_rect       four crop offsets                 saturating, then held inside the picture. was: overflow
+ps.rs parse_pps       init QP, QP offsets               saturating, then 0..51 and -12..12
+ps.rs parse_pps       slice groups (FMO)                at most 8 read; the map types' lists by the bits left. More than one group is
+                                                        refused by name, so no map is made. was: 2^20 reads past the end for type 6
+ps.rs slice header    first_mb, ids, idc fields         ranges; reference counts at most 32, list changes and markings at most 66 each
+ps.rs parse_weights   denominators, weights, offsets    0..7 and -128..127, else refused. was: overflow in weighted_sample
+ps.rs hrd_parameters  cpb_cnt                           at most 32, else the VUI is dropped
+decoder.rs gap        frame_num gap                     the last max_num_ref_frames (at most 16) are inferred and share the samples of ONE
+                                                        picture (Picture::inferred); the count goes on without a loop; the previous number is
+                                                        taken in the new count. was: 65,535 rounds, a whole picture each, and an underflow
+                                                        after a parameter set with a shorter count
+dpb.rs PocState       picture order counts              i64, one past 32 bits is refused. was: overflow (sums of 255 offsets)
+inter.rs              POC distances                     saturating, clamped -128..127; the divisor is refused at 0
+dpb.rs lists          reference indices                 asked against the list where read (mb.rs); an empty entry is an error
+decoder.rs slice_data macroblock addresses              below the picture's, and each decoded once a picture. was: slices over one another,
+                                                        the area squared from ten bytes a macroblock
+mb.rs                 mb_type, sub types, intra modes,  ranges where read. intra_chroma_pred_mode was cut to 8 bits before it was asked
+                      coded block pattern, mb_qp_delta
+cavlc.rs              coefficient counts, runs          tables; a run past the block is an error; level_prefix at most 32
+cabac.rs              levels, renormalisation           prefix 14, suffix bounded; `overran` asked after every macroblock, the end bit too
+transform.rs          a level after scaling             i64, then the 16 bits 8.5 holds it to. was: i32, overflow from 2^29 up
+inter.rs              vectors past the reference        rows and columns clamped to the picture; the components wrap in i16
+deblock.rs            alpha, beta, QP                   clamp(0, 51) at the table
+nal.rs                NAL lengths, avcC                 `get`; units walked one at a time. was: a list of them, 6 times the input
+nal.rs unescape       RBSP                              no longer than the unit, room taken fallibly by the decoder
+decoder.rs sei        payload type and size             `get` over the RBSP; HRD notes nobody takes stop at 4,096. was: no bound
+Parameter sets are kept beside the budget: 32 of at most 1.1 KB and 256 of at most 0.7 KB. avcC's sets are copied, no longer than it.
+Divisions: dist_scale_factor (asked), direct_8x8 and MaxDpbMbs (max(1)), frame_num % 2^n (n at least 4), cycle lengths (asked for 0).
+READ: decoder.rs, ps.rs, dpb.rs, nal.rs, bits.rs, picture.rs, mb.rs, cabac.rs and cavlc.rs (entropy), intra.rs, inter.rs, transform.rs,
+deblock.rs, lib.rs.
+
+## av1_core (STRIA.ELF, and the host's gneiss_pal: film and AVIF. No kernel link in this tree)
+
+No level is asked. A refusal is Error::Unsupported with the words of a `Refused`. limits.rs `frame` counts, before the first buffer, the largest of the frame's stages: padded planes, 75 bytes a 4x4
+block of records, 14 more with projected motion, the filters' copies (one after CDEF, one or three more with super-resolution and restoration),
+the picture given out and its grain (stripes and image, 13 bytes a pixel at 4:2:0); to it come the references held (one in several slots
+counted once) and the pictures of the same call. tests/budget_av1.rs plays the film with the heap capped at its least budget.
+
+obu.rs compute_image_size  frame width x height         the budget's pixels and bytes, before the first buffer. Round 1 refused past level 6.2, and
+                                                        with it good stills of level 31 (budget_av1.rs a_still_past_level_6_2_opens, 64 Mpx).
+                                                        was: 65,536 x 65,536 (SR2071, 8.6 GB from 57 bytes)
+obu.rs frame_size          size against the sequence's  NOT asked, though 6.8.4 requires it: libaom's super-resolution stream breaks it
+                                                        (704x528 in 704x522). The area and the budget hold the size
+decode.rs ref_fits         reference's size and format  2x and 1/16 a side (7.11.3.3), the sequence's subsampling and depth; asked of each
+                                                        block's references, since a header may name one no block uses. was: any ratio,
+                                                        the filter's rows counted by it (SR2071, 520 MB a block)
+decode.rs tile_group_range tg_start, tg_end             start is the next tile, end is not before it and under the frame's tiles (6.10.1).
+                                                        was: SR2071's panic; tiles given again and again; tiles never given
+obu.rs tile_info           tile columns and rows        64 each. was: 1,024 with their own widths
+obu.rs tile_info           context_update_tile_id       under the frame's tiles
+obu.rs grain_points        film grain points            14 and 10 at most, each value above the last (6.8.20). was: SR2071's division by 0
+obu.rs film_grain_params   film_grain_params_ref_idx    one of the frame's references
+decode.rs decode_partition chroma block of 4:2:2        BLOCK_INVALID is refused (6.10.4). was: index 22 in tables of 22, a panic from a
+                                                        random 4:2:2 tile
+symbol.rs past             a tile's bits                SymbolMaxBits under -14 is Truncated (8.2.4), asked after every block and tile.
+                                                        was: zeros for ever, a whole frame from one byte
+symbol.rs new              tile size                    at most i32::MAX / 8. was: overflow past 256 MB
+image.rs decode            show_existing_frame          each picture counted before it is made. was: a full copy for three bytes
+obu.rs Obus                OBUs of a unit               walked one at a time. was: a list, 16 times the bytes; the tile groups' list is
+                                                        now no longer than the tiles
+image.rs obus_colour       metadata OBUs                a list taken fallibly, at most some ten times the bytes
+decode.rs FrameState, Dec, mvpred.rs, filmgrain.rs, superres.rs, image.rs   buffers of a frame: all through `filled` or try_reserve
+inter.rs wedge_mask        master masks                 made once a frame. was: 24 KB made again for every wedge block
+decode.rs read_segment_id  segment id                   0..7, arrays of 8; predicted ids are minimums of the same
+decode.rs palettes         sizes 2..8, colours, caches  caches of 16, colours clamped to the depth, the colour map 64 x 64
+decode.rs coeffs           end of block, golomb         eob held to the block, golomb at most 32 bits, levels masked to 20 bits
+decode.rs contexts         above and left arrays        64 entries past the frame: a 128 block may overhang by 31
+decode.rs cdef_idx, delta q, delta lf                   3 bits; clamped 1..255 and -63..63
+mvpred.rs                  the stack of 10              8 at most from the scans; the extra search only under 2. Samples at most 8
+mvpred.rs projection       projected positions          inside the field and within 8 columns, else skipped; the divisor asked for > 0
+modeinfo.rs read_mv        vectors                      not refused past 2^14 (5.11.26 forbids it); every use is clamped, sums stay in i32
+inter.rs RefGeom           samples past the reference   rows and columns clamped into it, intra block copy into the decoded area
+inter.rs block_warp        filter offsets               only after setup_shear says the shear is in range; divisors are never 0 (the
+                                                        matrix's diagonal is 1 +- 1/8)
+inter.rs overlapped        neighbours                   inside the tile, sizes 2..16 blocks, masks up to 32
+predict.rs                 edges                        above and left clamped to the frame; 300 entries for at most 16 + 128
+transform.rs               quantisers, clamps           index clamped 0..255; coefficients clamped before each pass
+loopfilter.rs              samples across an edge       the filter is no longer than the transforms on both sides
+cdef.rs, restoration.rs, superres.rs                    each sample's row and column held to the frame or the stripe; units by min()
+Block scratch (up to 136 KB for a scaled 128 x 128) is taken infallibly; its size is the format's, not the stream's, and 2 MB of the count is
+for it. `planes_to_rgba` takes 4 bytes a pixel of a picture already held, infallibly.
+Divisions: scale by the frame's own sides (at least 1), restoration units (64 or more), denominators 9..16, grain (now rising), DC by w + h.
+READ: every file of src/ but tables.rs: obu.rs, bits.rs, symbol.rs and cdf.rs (entropy), decode.rs, modeinfo.rs, mvpred.rs, predict.rs, inter.rs,
+transform.rs, loopfilter.rs, cdef.rs, restoration.rs, superres.rs, filmgrain.rs, image.rs, refs.rs, avif.rs.
+
+## vp9_core (STRIA.ELF, and the host's gneiss_pal. No kernel link)
+
+No level is asked. A refusal is Error::Unsupported with the words of a `Refused`. limits.rs `frame` counts, before the first buffer: three 16-bit planes in whole 64 blocks and the motion vectors, both
+segment maps, the records of each 8x8 unit, the picture given out; to it come the references and the frame before (one in several slots counted
+once). tests/budget_vp9.rs plays the film with the heap capped at its least budget (1.5 MB). A caller of `decode_frame` that keeps the frame it
+was handed counts that frame itself.
+
+header.rs parse_uncompressed  frame width x height      the budget's pixels and bytes, before the tile loops. was: 65,536 x 65,536 (SR2072, 12 GB from 94
+                                                        bytes)
+bool_decoder.rs overran       a partition's bits        a bit past the end is Truncated, asked after the compressed header and in every block
+                                                        (vpx_reader_has_error's rule). was: only the header asked; a tile read zeros for
+                                                        ever, a frame of 4,096 x 2,176 from 32 bytes
+decoder.rs decode             frames of a superframe    8 at most; the frame shown before is let go before the next. was: held and not said
+decoder.rs block records      one per 8x8 unit          room for all, taken fallibly. was: grown by doubling
+frame.rs, decoder.rs, lib.rs  buffers of a frame        all through `filled` or `with_room`
+decoder.rs decode_tiles       tile sizes                each in what is left; 4 rows, 256 columns at most, their starts by the frame's own
+decoder.rs refs               slots, format, ratio      empty slots, another depth or subsampling are refused; 2x and 1/16 a side
+                                                        (inter.rs ScaleFactors), asked of each block's reference
+decoder.rs block writes       samples past the frame    planes are whole 64 blocks, a block never leaves its superblock
+decoder.rs contexts           above arrays              16 past the whole superblocks
+decoder.rs segment ids        0..7                      from a tree of 8 leaves or a map of them; feature data clamped where read
+decoder.rs decode_coefs       tokens                    1,024 at most; probabilities are 1..255, so the Pareto row is in its table
+modeinfo.rs                   candidates                held to the frame and the tile; a block overhangs by 3 units at most, so each
+                                                        clamp's low end is under its high one
+decoder.rs read_mv            vectors                   refused past 2^14
+inter.rs                      samples past the reference  clamped into its crop; the window is at most 135 x 135. The convolution reads by `get`
+intra.rs                      edges                     above and left inside the decoded frame; arrays of 32 and 80
+transform.rs                  coefficients              i64 from 32 bits: at most 2^61 after both passes
+loopfilter.rs                 samples across an edge    8 each side, never on the frame's own edge; levels clamped 0..63
+probs.rs                      counts                    under 2^32 at the area above; every denominator asked for 0
+Block scratch (up to 72 KB) is taken infallibly; its size is the format's.
+Divisions: scale by the frame's sides (1 at least), probabilities (asked), DC by the block's side.
+READ: header.rs, bits.rs, bool_decoder.rs and probs.rs (entropy), decoder.rs, modeinfo.rs, intra.rs, inter.rs, transform.rs, loopfilter.rs, frame.rs,
+lib.rs, consts.rs; tables.rs for its dimensions.
+
+## hevc_core (the host's gneiss_pal alone: film behind its feature, and HEIC. No kernel and no STRIA.ELF link) (SR10637)
+
+The budget is asked for a whole picture, its records and its reference store before the first of them is made (Decoder::with_budget, limits.rs),
+slice by slice for coding tree blocks, and row by row in the filters. Not whole: after that asking its buffers are taken infallibly; and a lost
+reference made up, a picture's hash and its output are charged for one picture at a time, so a stop waits for one of them.
+Its header numbers were not read again here: hevc_core is not one of this round's four crates (SR2070 is its row).

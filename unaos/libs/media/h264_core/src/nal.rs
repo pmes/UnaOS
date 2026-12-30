@@ -42,14 +42,14 @@ pub fn parse_header(b: u8) -> Result<NalHeader> {
 /// emulation_prevention_three_byte (a 0x03 after two zero bytes, 7.3.1) dropped.
 pub fn unescape(payload: &[u8], out: &mut Vec<u8>) {
     out.clear();
-    out.reserve(payload.len());
+    out.reserve(payload.len()); // bounded: the packet's bytes; a decoder asked for them first (`rbsp_room`)
     let mut zeros = 0usize;
     for &b in payload {
         if zeros >= 2 && b == 3 {
             zeros = 0;
             continue;
         }
-        out.push(b);
+        out.push(b); // bounded: in the room made above
         zeros = if b == 0 { zeros + 1 } else { 0 };
     }
 }
@@ -58,55 +58,54 @@ pub fn unescape(payload: &[u8], out: &mut Vec<u8>) {
 /// start code prefix, up to the next prefix, with trailing zero bytes (trailing_zero_8bits and the
 /// next start code's zero_byte) removed. Bytes before the first prefix are ignored.
 pub fn annexb_units(data: &[u8]) -> Vec<&[u8]> {
-    let mut starts = Vec::new();
-    let mut i = 0;
-    while i + 2 < data.len() {
-        if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
-            starts.push(i + 3);
-            i += 3;
-        } else {
-            i += 1;
+    annexb_iter(data).collect() // bounded: an entry for each three bytes of the packet, at most
+}
+
+/// [`annexb_units`] one at a time, so a stream of empty units makes no list of them (CODECSIZE, SR10631).
+pub fn annexb_iter(data: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let prefix = move |from: usize| (from..data.len().saturating_sub(2)).find(|&i| data[i..i + 3] == [0, 0, 1]);
+    let mut at = prefix(0).map(|i| i + 3);
+    core::iter::from_fn(move || {
+        loop {
+            let s = at?;
+            let next = prefix(s);
+            at = next.map(|i| i + 3);
+            let mut e = next.unwrap_or(data.len());
+            while e > s && data[e - 1] == 0 {
+                e -= 1;
+            }
+            if e > s {
+                return Some(&data[s..e]);
+            }
         }
-    }
-    let mut units = Vec::with_capacity(starts.len());
-    for (k, &s) in starts.iter().enumerate() {
-        let mut e = if k + 1 < starts.len() { starts[k + 1] - 3 } else { data.len() };
-        while e > s && data[e - 1] == 0 {
-            e -= 1;
-        }
-        if e > s {
-            units.push(&data[s..e]);
-        }
-    }
-    units
+    })
 }
 
 /// The NAL units of one length-prefixed sample (ISO/IEC 14496-15 §5.3.2): each unit is preceded
 /// by its size as a `len_size`-byte big-endian integer.
 pub fn length_prefixed_units(data: &[u8], len_size: usize) -> Result<Vec<&[u8]>> {
+    let mut units = Vec::new();
+    each_length_prefixed(data, len_size, |u| units.push(u))?; // bounded: an entry for each prefix in the packet; for avcC and tests, the decoder takes them one at a time
+    Ok(units)
+}
+
+/// [`length_prefixed_units`] handed to `f` one at a time (CODECSIZE, SR10631), up to the first bad length.
+pub fn each_length_prefixed<'a>(data: &'a [u8], len_size: usize, mut f: impl FnMut(&'a [u8])) -> Result<()> {
     if !(1..=4).contains(&len_size) || len_size == 3 {
         return Err(Error::Invalid("NAL length size not 1, 2 or 4"));
     }
-    let mut units = Vec::new();
     let mut p = 0;
     while p < data.len() {
-        if p + len_size > data.len() {
-            return Err(Error::Truncated);
-        }
-        let mut n = 0usize;
-        for k in 0..len_size {
-            n = (n << 8) | data[p + k] as usize;
-        }
+        let size = data.get(p..p + len_size).ok_or(Error::Truncated)?;
+        let n = size.iter().fold(0usize, |n, &b| (n << 8) | b as usize);
         p += len_size;
-        if p + n > data.len() {
-            return Err(Error::Truncated);
-        }
+        let unit = data.get(p..p + n).ok_or(Error::Truncated)?;
         if n > 0 {
-            units.push(&data[p..p + n]);
+            f(unit);
         }
         p += n;
     }
-    Ok(units)
+    Ok(())
 }
 
 /// AVCDecoderConfigurationRecord (ISO/IEC 14496-15 §5.3.3.1).
@@ -139,14 +138,14 @@ pub fn parse_avcc(d: &[u8]) -> Result<AvcConfig> {
         if *p + n > d.len() {
             return Err(Error::Truncated);
         }
-        let v = d[*p..*p + n].to_vec();
+        let v = d[*p..*p + n].to_vec(); // bounded: 16 bits, and the record's bytes
         *p += n;
         Ok(v)
     };
     let nsps = d[p] & 0x1f;
     p += 1;
     for _ in 0..nsps {
-        c.sps.push(take(&mut p)?);
+        c.sps.push(take(&mut p)?); // bounded: 31 sets of the record's own bytes
     }
     if p >= d.len() {
         return Err(Error::Truncated);
@@ -154,7 +153,7 @@ pub fn parse_avcc(d: &[u8]) -> Result<AvcConfig> {
     let npps = d[p];
     p += 1;
     for _ in 0..npps {
-        c.pps.push(take(&mut p)?);
+        c.pps.push(take(&mut p)?); // bounded: 255 sets of the record's own bytes
     }
     // High-profile records carry chroma_format / bit depth / SPS extensions after this; the SPS
     // itself is authoritative, so they are not read.

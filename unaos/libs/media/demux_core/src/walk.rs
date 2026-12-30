@@ -42,6 +42,11 @@ pub(crate) struct Record {
     /// Per track: the highest pts walked (ns), and the pts of the clean keyframes walked (see the cover rule).
     max: Vec<Option<i64>>,
     clean: Vec<Vec<i64>>,
+    /// DEMUXSIZE (SR10603): the latest Timestamp of the Clusters before `ts_to`.
+    last_ts: u64,
+    ts_to: u64,
+    /// DEMUXSIZE (SR10608): what the walk may still take, one room over all of it.
+    room: Option<crate::Room>,
     /// The walk reached the Segment's end.
     done: bool,
     /// A Cluster that would not validate (or a Timestamp that went back) stopped the walk: every later call answers it.
@@ -73,13 +78,17 @@ impl Demuxer {
 
     /// SR1534: true for a cue-less open by its head (the only open with a walk).
     pub fn cueless(&self) -> bool {
-        self.lazy.as_ref().is_some_and(|lz| !lz.visits.is_empty())
+        self.walked_lazy().is_some()
+    }
+    /// The state of that open; `None` for every other one (one held by Cluster that has Cues too: SR10603).
+    fn walked_lazy(&self) -> Option<&crate::Lazy> {
+        self.lazy.as_ref().filter(|lz| !lz.visits.is_empty() && self.index.is_empty())
     }
 
     /// SR1534: does the record answer `from_ns..to_ns` (ns on the tracks' clock) exactly? `Whole` on every open but a
     /// cue-less one; there `Whole` when `to_ns` is at or below the covered time (the cover rule), else `NotYet` with it.
     pub fn walked(&self, _from_ns: i64, to_ns: i64) -> Walked {
-        let Some(lz) = self.lazy.as_ref().filter(|lz| !lz.visits.is_empty()) else { return Walked::Whole };
+        let Some(lz) = self.walked_lazy() else { return Walked::Whole };
         let at_ns = lz.walk.covered(&self.video_tracks());
         if to_ns <= at_ns { Walked::Whole } else { Walked::NotYet { at_ns } }
     }
@@ -134,27 +143,31 @@ impl Demuxer {
 
     /// One Cluster: the next after the prefix (the head's first, then by the Segment's sizes), read and recorded.
     fn walk_one(&mut self, video: &[usize]) -> Result<(), Error> {
+        let kept = self.lazy.as_mut().and_then(|lz| lz.walk.room.take());
+        let mut room = kept.unwrap_or_else(|| self.fresh_room());
         let read = {
             let src = self.store.src();
-            let head_max = self.opts.head_max;
+            let opts = &self.opts;
             let lz = self.lazy.as_ref().ok_or(Error::Invalid("not an indexed open"))?;
             let SpanReader::Mkv(sp) = &lz.reader else { return Err(Error::Invalid("not a cue-less open")) };
             let next = match lz.walk.clusters.last() {
                 None => Some(lz.visits[0]),
-                Some(&(_, end)) => mkv::next_visit(&mut at::Fetch::source(src, head_max)?, sp, end as usize)?,
+                Some(&(_, end)) => mkv::next_visit(&mut at::Fetch::source(src, opts)?, sp, end as usize, None)?,
             };
             match next {
                 None => None,
                 Some(v) => {
-                    let last_ts = lz.visits.iter().filter(|x| x.pos < v.pos).map(|x| x.ts).max().unwrap_or(0);
+                    // DEMUXSIZE (SR10603): the Clusters since the last one walked, over the latest Timestamp before them
+                    let (from, to) = (lz.visits.partition_point(|x| x.pos < lz.walk.ts_to), lz.visits.partition_point(|x| x.pos < v.pos));
+                    let last_ts = lz.visits.get(from..to).into_iter().flatten().map(|x| x.ts).fold(lz.walk.last_ts, u64::max);
                     if v.ts < last_ts {
                         return Err(Error::Invalid(mkv::CLUSTERS_OUT_OF_ORDER));
                     }
-                    Some((v, mkv::load_cluster(&mut at::Fetch::source(src, head_max)?, sp, v.pos as usize)?))
+                    Some((v, last_ts, mkv::load_cluster(&mut at::Fetch::source(src, opts)?, sp, v.pos as usize, &mut room, None)?))
                 }
             }
         };
-        let Some((v, (per, end))) = read else {
+        let Some((v, last_ts, (per, end, _))) = read else {
             if let Some(lz) = self.lazy.as_mut() {
                 let w = &mut lz.walk;
                 w.done = true;
@@ -166,6 +179,9 @@ impl Demuxer {
             }
             return Ok(());
         };
+        if let Some(lz) = self.lazy.as_mut() {
+            lz.walk.room = Some(room);
+        }
         let tbs: Vec<_> = self.tracks.iter().map(|t| t.timebase).collect();
         self.add_visit(mkv::Visit { end: Some(end), ..v });
         let n = self.tracks.len();
@@ -191,13 +207,14 @@ impl Demuxer {
             }
         }
         w.clusters.push((v.pos, end));
+        (w.ts_to, w.last_ts) = (v.pos, last_ts);
         Ok(())
     }
 
     /// SR1534: track `track`'s picture times (ns) in `from_ns..to_ns`, sorted: from the record when the stretch is walked,
     /// `None` when it is not yet (never a partial list). Not a cue-less open: `None` (its own table answers).
     pub fn walked_times(&self, track: usize, from_ns: i64, to_ns: i64) -> Option<Vec<i64>> {
-        let lz = self.lazy.as_ref().filter(|lz| !lz.visits.is_empty())?;
+        let lz = self.walked_lazy()?;
         (self.walked(from_ns, to_ns) == Walked::Whole).then_some(())?;
         let mut v: Vec<i64> = lz.walk.pics.get(track).into_iter().flatten().copied().filter(|&p| p >= from_ns && p < to_ns).collect();
         v.sort_unstable();
@@ -207,7 +224,7 @@ impl Demuxer {
     /// SR1534: track `track`'s keyframe samples whose pts (ns) lie in `from_ns..to_ns`, in decode order: from the record
     /// when the stretch is walked, `None` when it is not yet. Not a cue-less open: `None`.
     pub fn walked_keys(&self, track: usize, from_ns: i64, to_ns: i64) -> Option<Vec<Sample>> {
-        let lz = self.lazy.as_ref().filter(|lz| !lz.visits.is_empty())?;
+        let lz = self.walked_lazy()?;
         (self.walked(from_ns, to_ns) == Walked::Whole).then_some(())?;
         let tb = self.tracks.get(track)?.timebase;
         Some(lz.walk.keys.get(track).into_iter().flatten().copied().filter(|s| (from_ns..to_ns).contains(&tb.to_ns(s.pts))).collect())
@@ -222,7 +239,7 @@ impl Demuxer {
     /// Cluster's end): `crate::facts::chapters_at` reads the top level after the Clusters from there. `None` until then
     /// and on every open but a cue-less one.
     pub fn walked_past(&self) -> Option<u64> {
-        let w = &self.lazy.as_ref().filter(|lz| !lz.visits.is_empty())?.walk;
+        let w = &self.walked_lazy()?.walk;
         if w.done { w.clusters.last().map(|c| c.1) } else { None }
     }
 

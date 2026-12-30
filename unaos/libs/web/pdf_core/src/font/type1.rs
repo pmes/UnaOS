@@ -15,15 +15,20 @@ use crate::Document;
 use font_core::type1::Type1Font;
 
 /// Read a `/FontFile` stream as a Type 1 program.
-pub fn load(doc: &Document, s: &Stream) -> Option<Type1Font> {
+pub fn load(doc: &Document, s: &Stream) -> Option<(Type1Font, usize)> {
     let data = doc.decode(s).ok()?.data;
+    // Decrypted, and its charstrings copied out of that.
+    if !doc.meter().room(4 * data.len()) || !doc.pay(data.len() as u64 * 2 * crate::budget::cost::IN) {
+        return None;
+    }
     let l1 = s.dict.int(b"Length1").and_then(|v| usize::try_from(v).ok()).unwrap_or(0);
     let l2 = s.dict.int(b"Length2").and_then(|v| usize::try_from(v).ok()).unwrap_or(0);
     let end = l1.checked_add(l2).filter(|&e| l1 > 0 && l2 > 0 && e <= data.len()).unwrap_or(data.len());
-    Type1Font::parse(&data[..end])
+    // Charstrings are a few bytes each, in lists of their own.
+    Some((Type1Font::parse(&data[..end])?, 4 * end))
 }
 
 /// The program's built-in encoding as a code -> name table.
 pub fn builtin_encoding(f: &Type1Font) -> Encoding {
-    Encoding::from_fn(|c| f.encoding_name(c).map(String::from))
+    Encoding::from_fn(|c| f.encoding_name(c).filter(|n| n.len() <= super::encoding::MAX_NAME).map(String::from))
 }

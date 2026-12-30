@@ -16,6 +16,9 @@ use alloc::vec::Vec;
 use crate::Document;
 use crate::object::Object;
 
+/// The longest glyph name kept.
+pub const MAX_NAME: usize = 256;
+
 /// A simple font's resolved code -> glyph name table (256 entries; `None` = .notdef / undefined).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Encoding {
@@ -76,9 +79,10 @@ impl Encoding {
                 Object::Name(n) => {
                     if let Some(c) = code {
                         if c < 256 {
-                            self.names[c] = Some(String::from_utf8_lossy(&n).into_owned());
+                            // A name of more than twice the 127 bytes a name may have names no glyph.
+                            self.names[c] = (n.len() <= MAX_NAME).then(|| String::from_utf8_lossy(&n).into_owned());
                         }
-                        code = Some(c + 1);
+                        code = c.checked_add(1);
                     }
                 }
                 _ => {}

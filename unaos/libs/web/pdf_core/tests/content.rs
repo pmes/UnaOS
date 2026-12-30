@@ -5,7 +5,7 @@ mod common;
 
 use common::PdfBuilder;
 use pdf_core::content::ops;
-use pdf_core::{Document, Object};
+use pdf_core::Object;
 
 #[test]
 fn operands_and_operators() {
@@ -48,7 +48,7 @@ fn a_page_with_an_inline_image() {
         .obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
         .obj(3, "<< /Type /Page /Contents 4 0 R >>")
         .stream(4, "/Filter /FlateDecode", &common::zlib_stored(content));
-    let doc = Document::parse(&b.compressed()).unwrap();
+    let doc = common::host::parse(&b.compressed()).unwrap();
     let p = doc.pages().unwrap();
     let o = ops(&p[0].contents);
     assert_eq!(o.len(), 4);

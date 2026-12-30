@@ -10,6 +10,7 @@
 //! Accepted: `fmt ` tag 1 (8-bit unsigned, 16 / 24 / 32-bit integer), tag 3 (32 / 64-bit float), and WAVE_FORMAT_EXTENSIBLE
 //! whose SubFormat is one of those with valid bits at or below the container (decoded at the container width), RF64 / BW64 with its `ds64` data size (STRIAWAVVALIDBITS, SR937) and a non-data chunk's 0xFFFFFFFF size from the ds64 table (STRIAWAVVALIDBITSNEXT, SR982); 1..=8 channels; a `data` size 0 / 0xFFFFFFFF (streamed) runs to the end of the file (STRIAIMPORTWAVWIDE, SR920); a file cut short opens to its cut through Demuxer::open_wav_partial (STRIAWAVPARTIAL, SR9951). Everything else is refused by name (`wav: ...`).
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -87,13 +88,19 @@ pub(crate) fn parse(f: &mut Fetch, partial: bool) -> Result<Parsed, Error> {
     let riff = f.get(0, 4)? == b"RIFF";
     let mut fmt: Option<(u16, bool, u16, u32)> = None;
     let mut p = 12usize;
+    let mut table: Option<BTreeMap<[u8; 4], usize>> = None; // DEMUXSIZE (SR10603): the ds64 table, read once
     loop {
-        if p + 8 > flen {
+        if p.checked_add(8).is_none_or(|e| e > flen) {
             return Err(Error::Invalid(if fmt.is_none() { "wav: no fmt chunk" } else { "wav: no samples" }));
         }
         let h: [u8; 8] = f.get(p, 8)?.try_into().map_err(|_| Error::Truncated)?;
         let id = &h[0..4];
-        let len = match le32(&h, 4) { 0xFFFF_FFFF if id != b"data" && !riff => rf64_table_len(&ds64_head(f)?, id)?, l => l as usize }; // STRIAWAVVALIDBITSNEXT (SR982): an RF64 / BW64 non-data chunk sized 0xFFFFFFFF takes its size from the ds64 table
+        let len = match le32(&h, 4) { 0xFFFF_FFFF if id != b"data" && !riff => {
+                if table.is_none() {
+                    table = Some(rf64_table(&ds64_head(f)?)?);
+                }
+                table.as_ref().and_then(|t| t.get(id)).copied().ok_or(MISS)?
+            }, l => l as usize }; // STRIAWAVVALIDBITSNEXT (SR982): an RF64 / BW64 non-data chunk sized 0xFFFFFFFF takes its size from the ds64 table
         let body = p + 8;
         match id {
             b"fmt " => {
@@ -112,7 +119,8 @@ pub(crate) fn parse(f: &mut Fetch, partial: bool) -> Result<Parsed, Error> {
                 if frames == 0 {
                     return Err(Error::Invalid("wav: no samples"));
                 }
-                let mut samples = Vec::with_capacity(frames.div_ceil(FRAMES) as usize);
+                let mut samples = Vec::new();
+                crate::grow(&mut samples, frames.div_ceil(FRAMES) as usize)?; // at most the data chunk's bytes / 1024
                 let mut at = 0u64;
                 while at < frames {
                     let n = FRAMES.min(frames - at);
@@ -176,26 +184,22 @@ fn rf64_data_len(data: &[u8]) -> Result<usize, Error> {
 /// STRIAWAVVALIDBITSNEXT (SR982): the 64-bit size of an RF64 / BW64 non-data chunk whose 32-bit size is 0xFFFFFFFF, read
 /// from the `ds64` chunk's table (EBU Tech 3306: tableLength u32 at offset 44, entries of chunkId[4] + chunkSize u64 from
 /// offset 48, inside the ds64 chunk). A size past `usize` is `usize::MAX`, which the walk then stops on.
-fn rf64_table_len(data: &[u8], id: &[u8]) -> Result<usize, Error> {
-    let miss = || Error::Invalid("wav: RF64 chunk size not in the ds64 table");
+/// DEMUXSIZE (SR10603): the whole table by chunk id (an id's first entry is its size).
+fn rf64_table(data: &[u8]) -> Result<BTreeMap<[u8; 4], usize>, Error> {
     if data.len() < 48 || &data[12..16] != b"ds64" || le32(data, 16) < 28 {
-        return Err(miss());
+        return Err(MISS);
     }
     let end = (20usize.saturating_add(le32(data, 16) as usize)).min(data.len());
     let n = le32(data, 44) as usize;
-    for i in 0..n {
-        let o = 48 + 12 * i;
-        if o + 12 > end {
-            break;
-        }
-        if &data[o..o + 4] == id {
-            let mut b = [0u8; 8];
-            b.copy_from_slice(&data[o + 4..o + 12]);
-            return Ok(usize::try_from(u64::from_le_bytes(b)).unwrap_or(usize::MAX));
-        }
+    let mut out = BTreeMap::new();
+    for e in data.get(48..end).unwrap_or(&[]).chunks_exact(12).take(n) {
+        let size = u64::from_le_bytes([e[4], e[5], e[6], e[7], e[8], e[9], e[10], e[11]]);
+        out.entry([e[0], e[1], e[2], e[3]]).or_insert(usize::try_from(size).unwrap_or(usize::MAX));
     }
-    Err(miss())
+    Ok(out)
 }
+
+const MISS: Error = Error::Invalid("wav: RF64 chunk size not in the ds64 table");
 
 // ---- STRIAWAVPARTIAL (LEDGER SR9951): a WAV cut short opens to its cut (named tail block) ----
 

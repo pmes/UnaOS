@@ -8,75 +8,107 @@
 //! end marker. Lossless and exact: the decoded RGBA IS the image. `channels` and `colorspace` are
 //! informative only (the spec says they do not change decoding); a 3-channel file keeps alpha 255.
 
-use crate::{Error, Image, be32};
+use crate::reduce::{Reduced, Reducer, each_denom};
+use crate::source::Feed;
+use crate::{Budget, Error, Image, be32, cost};
 
 /// Decode a QOI file to RGBA8.
-pub fn decode(b: &[u8]) -> Result<Image, Error> {
-    if b.len() < 14 + 8 || &b[0..4] != b"qoif" {
+pub fn decode(b: &[u8], budget: &Budget) -> Result<Image, Error> {
+    let mut b = Feed::new(&b, budget)?;
+    let (w, h) = header(&mut b)?;
+    let len = budget.canvas(w, h, 1)?;
+    holds(&b, w, h)?;
+    let mut out = budget.empty(len)?;
+    rows(&mut b, w, h, budget, |row| out.extend_from_slice(row))?;
+    Ok(Image::still(w, h, out))
+}
+
+/// PIXELSIZE (SR10620): at `1/k` ([`crate::reduce`]), one row held.
+pub(crate) fn decode_reduced(mut b: Feed, show: (u32, u32), budget: &Budget) -> Result<Reduced, Error> {
+    let (w, h) = header(&mut b)?;
+    holds(&b, w, h)?;
+    let made = each_denom(w, h, show, budget, |k| {
+        let mut out = Reducer::new(w as usize, h as usize, 1, k, budget)?;
+        rows(&mut b, w, h, budget, |row| out.row(row))?;
+        Ok(Some(out.done(budget)))
+    })?;
+    b.close(budget);
+    Ok(Reduced::of(made, (w, h), None, 1))
+}
+
+fn header(feed: &mut Feed) -> Result<(u32, u32), Error> {
+    let mut b = [0u8; 14];
+    if feed.len() < 14 + 8 || feed.copy(0, &mut b) < 14 || &b[0..4] != b"qoif" {
         return Err(Error::Malformed("qoi header"));
     }
-    let (w, h) = (be32(b, 4), be32(b, 8));
+    let (w, h) = (be32(&b, 4), be32(&b, 8));
     if !(3..=4).contains(&b[12]) || b[13] > 1 {
         return Err(Error::Malformed("qoi channels/colorspace"));
     }
-    let len = crate::rgba_len(w, h)?;
-    let mut out = crate::zeroed(len)?;
+    crate::sides(w, h)?;
+    Ok((w, h))
+}
+
+/// PIXELSIZE (SR10620): a byte makes at most a run of 62 pixels.
+fn holds(b: &Feed, w: u32, h: u32) -> Result<(), Error> {
+    if w as u64 * h as u64 > (b.len() as u64 - 22) * 62 { Err(Error::Truncated) } else { Ok(()) }
+}
+
+fn rows(b: &mut Feed, w: u32, h: u32, budget: &Budget, mut out: impl FnMut(&[u8])) -> Result<(), Error> {
+    budget.work(&[(w as u64 * h as u64, cost::PLAIN)])?;
+    let mut line = budget.zeroed(w as usize * 4)?;
     let mut index = [[0u8; 4]; 64];
     let mut px = [0u8, 0, 0, 255];
     let mut p = 14usize;
     let end = b.len() - 8;
-    let mut o = 0usize;
     let mut run = 0u32;
-    while o < len {
-        if run > 0 {
-            run -= 1;
-        } else {
-            if p >= end {
-                return Err(Error::Truncated);
-            }
-            let t = b[p];
-            p += 1;
-            match t {
-                0xFE => {
-                    if p + 3 > end {
-                        return Err(Error::Truncated);
-                    }
-                    px[..3].copy_from_slice(&b[p..p + 3]);
-                    p += 3;
-                }
-                0xFF => {
-                    if p + 4 > end {
-                        return Err(Error::Truncated);
-                    }
-                    px.copy_from_slice(&b[p..p + 4]);
-                    p += 4;
-                }
-                _ => match t >> 6 {
-                    0 => px = index[(t & 63) as usize],
-                    1 => {
-                        px[0] = px[0].wrapping_add((t >> 4) & 3).wrapping_sub(2);
-                        px[1] = px[1].wrapping_add((t >> 2) & 3).wrapping_sub(2);
-                        px[2] = px[2].wrapping_add(t & 3).wrapping_sub(2);
-                    }
-                    2 => {
-                        if p >= end {
+    let next = |b: &mut Feed, p: usize| if p >= end { Err(Error::Truncated) } else { b.get(p).ok_or(Error::Truncated) };
+    for _ in 0..h {
+        budget.go_on()?;
+        for o in line.chunks_exact_mut(4) {
+            if run > 0 {
+                run -= 1;
+            } else {
+                let t = next(b, p)?;
+                p += 1;
+                match t {
+                    0xFE => {
+                        if p + 3 > end || b.copy(p, &mut px[..3]) < 3 {
                             return Err(Error::Truncated);
                         }
-                        let dg = (t & 63).wrapping_sub(32);
-                        let n = b[p];
-                        p += 1;
-                        px[0] = px[0].wrapping_add(dg).wrapping_add(n >> 4).wrapping_sub(8);
-                        px[1] = px[1].wrapping_add(dg);
-                        px[2] = px[2].wrapping_add(dg).wrapping_add(n & 15).wrapping_sub(8);
+                        p += 3;
                     }
-                    _ => run = (t & 63) as u32, // this pixel plus `run` more
-                },
+                    0xFF => {
+                        if p + 4 > end || b.copy(p, &mut px) < 4 {
+                            return Err(Error::Truncated);
+                        }
+                        p += 4;
+                    }
+                    _ => match t >> 6 {
+                        0 => px = index[(t & 63) as usize],
+                        1 => {
+                            px[0] = px[0].wrapping_add((t >> 4) & 3).wrapping_sub(2);
+                            px[1] = px[1].wrapping_add((t >> 2) & 3).wrapping_sub(2);
+                            px[2] = px[2].wrapping_add(t & 3).wrapping_sub(2);
+                        }
+                        2 => {
+                            let n = next(b, p)?;
+                            let dg = (t & 63).wrapping_sub(32);
+                            p += 1;
+                            px[0] = px[0].wrapping_add(dg).wrapping_add(n >> 4).wrapping_sub(8);
+                            px[1] = px[1].wrapping_add(dg);
+                            px[2] = px[2].wrapping_add(dg).wrapping_add(n & 15).wrapping_sub(8);
+                        }
+                        _ => run = (t & 63) as u32, // this pixel plus `run` more
+                    },
+                }
+                let hsh = (px[0] as usize * 3 + px[1] as usize * 5 + px[2] as usize * 7 + px[3] as usize * 11) % 64;
+                index[hsh] = px;
             }
-            let hsh = (px[0] as usize * 3 + px[1] as usize * 5 + px[2] as usize * 7 + px[3] as usize * 11) % 64;
-            index[hsh] = px;
+            o.copy_from_slice(&px);
         }
-        out[o..o + 4].copy_from_slice(&px);
-        o += 4;
+        out(&line);
     }
-    Ok(Image::still(w, h, out))
+    budget.free(line);
+    Ok(())
 }

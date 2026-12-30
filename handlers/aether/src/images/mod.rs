@@ -3,6 +3,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+mod road;
+pub use road::loading;
+
 // Decoded images for the current page, keyed by ABSOLUTE url.
 // Thread-local like js::DOM_STATE — the engine, layout, and renderer all
 // run on one thread; callers populate it via `set_page` before load.
@@ -20,7 +23,7 @@ struct PageImages {
 
 /// Installs the current page's decoded images (see net::fetch_page).
 pub fn set_page(base_url: &str, images: Vec<(String, image::RgbaImage)>) {
-    forget_failed(); forget_env_upgrades(); STORE.with(|s| {
+    leave_page(); forget_failed(); forget_env_upgrades(); STORE.with(|s| {
         let mut s = s.borrow_mut();
         s.base_url = base_url.to_string();
         s.images = images.into_iter().map(|(k, v)| (k, Rc::new(v))).collect();
@@ -30,17 +33,13 @@ pub fn set_page(base_url: &str, images: Vec<(String, image::RgbaImage)>) {
 /// Resolves an `src` attribute against the page base and returns the
 /// decoded image. Misses are ledgered (img-missing) — honest gaps.
 pub fn get(src: &str) -> Option<Rc<image::RgbaImage>> {
-    // data: URIs decode synchronously (and cache) on first use.
-    if let Some(rest) = src.strip_prefix("data:") {
-        return STORE.with(|s| {
-            if let Some(img) = s.borrow().images.get(src) {
-                return Some(img.clone());
-            }
-            let decoded = decode_data_uri(rest)?;
-            let rc = Rc::new(decoded);
-            s.borrow_mut().images.insert(src.to_string(), rc.clone());
-            Some(rc)
-        });
+    if src.starts_with("data:") {
+        // CODECSIZE (SR10645): off this thread as every other, and one that failed is not asked again by a layout or a paint
+        let img = STORE.with(|s| s.borrow().images.get(src).cloned());
+        if img.is_none() && !failed(src) {
+            ask_data(src);
+        }
+        return img;
     }
     STORE.with(|s| {
         let s = s.borrow();
@@ -55,26 +54,53 @@ pub fn get(src: &str) -> Option<Rc<image::RgbaImage>> {
     })
 }
 
-/// Decodes the payload of a data: URI (base64 raster, or SVG in base64 or
-/// percent-encoded/plain form).
-fn decode_data_uri(rest: &str) -> Option<image::RgbaImage> {
+/// CODECSIZE (SR10642): [`decode_raster`] on the engine's own thread: it does not wait there for memory others hold.
+pub fn decode_now(bytes: &[u8]) -> Option<image::RgbaImage> {
+    gneiss_pal::dsp::room::until(&gneiss_pal::dsp::room::Asker::at_once(), || decode_raster(bytes))
+}
+
+/// CODECSIZE (SR10645): a `data:` picture goes the road of the fetched ones, under its whole url.
+fn ask_data(src: &str) {
+    if !LAZY_ASKED.lock().unwrap().get_or_insert_with(Default::default).insert((std::thread::current().id(), src.to_string())) {
+        return;
+    }
+    let url = src.to_string();
+    road::ask(vec![src.to_string()], false, Box::new(move |_| data_bytes(&url).ok_or_else(|| "not a data: url of a picture".into())));
+}
+
+/// Whether a `data:` picture of this thread's page is still to come: for who paints a page once and has no next tick.
+pub fn data_pending() -> bool {
+    let me = std::thread::current().id();
+    LAZY_ASKED.lock().unwrap().iter().flatten().any(|e| e.0 == me && e.1.starts_with("data:"))
+}
+
+/// A `data:` picture, here and now: for a thread that is no tab's.
+pub fn decode_data(url: &str) -> Option<image::RgbaImage> {
+    decode_as(url, &data_bytes(url)?)
+}
+
+/// The payload of a data: URI, base64 or percent-encoded (common for inline SVG).
+fn data_bytes(url: &str) -> Option<Vec<u8>> {
     use base64::Engine as _;
-    let (meta, payload) = rest.split_once(',')?;
-    let bytes = if meta.contains("base64") {
-        base64::engine::general_purpose::STANDARD.decode(payload.trim()).ok()?
+    let (meta, payload) = url.strip_prefix("data:")?.split_once(',')?;
+    if meta.contains("base64") {
+        base64::engine::general_purpose::STANDARD.decode(payload.trim()).ok()
     } else {
-        // Plain/percent-encoded payload (common for inline SVG).
-        percent_decode(payload).into_bytes()
+        Some(percent_decode(payload).into_bytes())
+    }
+}
+
+/// The picture at `url`: a `data:` one is what it says it is, SVG or not; another is looked at.
+fn decode_as(url: &str, bytes: &[u8]) -> Option<image::RgbaImage> {
+    let img = match url.strip_prefix("data:").and_then(|r| r.split_once(',')) {
+        Some((meta, _)) if meta.contains("svg") => decode_svg(bytes),
+        Some(_) => decode_raster(bytes),
+        None => decode_raster(bytes).or_else(|| decode_svg(bytes)),
     };
-    let decoded = if meta.contains("svg") {
-        decode_svg(&bytes)
-    } else {
-        decode_raster(&bytes)
-    };
-    if decoded.is_none() {
+    if img.is_none() && url.starts_with("data:") {
         crate::ledger::record_dom("img-data-uri-decode-failed");
     }
-    decoded
+    img
 }
 
 /// Decodes raster image bytes to straight RGBA.
@@ -109,6 +135,7 @@ pub fn decode_raster(bytes: &[u8]) -> Option<image::RgbaImage> {
     if is_avif(bytes) {
         return match gneiss_pal::dsp::image::decode_heif(bytes) {
             Ok(img) => image::RgbaImage::from_raw(img.width, img.height, img.rgba),
+            Err(gneiss_pal::dsp::image::GONE) => None, // the page went away: no fault of the picture's
             Err(e) => {
                 crate::ledger::record_dom(&format!("img-avif-refused:{e:?}"));
                 None
@@ -436,7 +463,7 @@ pub fn has(abs: &str) -> bool {
     STORE.with(|s| s.borrow().images.contains_key(abs))
 }
 
-/// Fetch and decode one lazy image off the engine thread (once per url while in flight); the result
+/// Fetch and decode one lazy image off the engine thread ([`road`]; once per url while in flight); the result
 /// lands in the page store at the engine's next [`take_lazy_loaded`]. A refused, failed or
 /// undecodable image is ledgered.
 pub fn request_lazy(abs: &str) {
@@ -447,38 +474,62 @@ pub fn request_lazy(abs: &str) {
             return;
         }
     }
-    let key = abs.to_string(); let me = std::thread::current().id(); let blob = url.starts_with("blob:").then(|| blob_bytes(&url)); // AETHERCONTENTEDITABLEBLOB (SR1271): a blob: url's bytes come from the store (this realm's origin), decoded on the same off-thread road
-    std::thread::Builder::new()
-        .name("aether-lazy-img".into())
-        .spawn(move || {
-            use std::io::Read;
-            let fetched = if let Some(b) = blob { b } else { (|| -> Result<Vec<u8>, String> {
-                let client = crate::net::blocking_client_builder().build().map_err(|e| e.to_string())?;
-                let mut resp = client.get(&url).send().map_err(|e| e.to_string())?;
-                let status = resp.status().as_u16();
-                if !(200..300).contains(&status) {
-                    return Err(format!("HTTP {status}"));
-                }
-                let mut body = Vec::new();
-                resp.read_to_end(&mut body).map_err(|e| e.to_string())?;
-                Ok(body)
-            })() };
-            match fetched {
-                Ok(bytes) => match decode_raster(&bytes).or_else(|| decode_svg(&bytes)) {
-                    Some(img) => LAZY_DONE.lock().unwrap().push((me, key, Some(img))),
-                    None => { crate::ledger::record_dom(&format!("img-lazy-decode-failed:{}", &key[..key.len().min(48)])); LAZY_DONE.lock().unwrap().push((me, key, None)) }
-                },
-                Err(e) => { crate::ledger::record_dom(&format!("img-lazy-fetch-failed:{}: {e}", &key[..key.len().min(48)])); LAZY_DONE.lock().unwrap().push((me, key, None)) }
-            }
-        })
-        .ok();
+    let blob = url.starts_with("blob:").then(|| blob_bytes(&url)); // AETHERCONTENTEDITABLEBLOB (SR1271): a blob: url's bytes come from the store (this realm's origin), decoded on the same off-thread road
+    road::ask(vec![abs.to_string()], false, Box::new(move |asker| match blob { // CODECSIZE (SR10642)
+        Some(b) => b,
+        None => lazy_bytes(&url, asker),
+    }));
+}
+
+/// A lazy image's bytes: at most 64 MiB of them, and no more once the page is left.
+fn lazy_bytes(url: &str, asker: &gneiss_pal::dsp::room::Asker) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let client = crate::net::blocking_client_builder().build().map_err(|e| e.to_string())?;
+    let mut resp = client.get(url).send().map_err(|e| e.to_string())?;
+    let status = resp.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err(format!("HTTP {status}"));
+    }
+    let mut body = Vec::new();
+    while !asker.gone() {
+        if resp.by_ref().take(1 << 16).read_to_end(&mut body).map_err(|e| e.to_string())? == 0 {
+            return Ok(body);
+        }
+        if body.len() > 64 << 20 {
+            return Err("over 64 MiB".into());
+        }
+    }
+    Err("the page was left".into())
+}
+
+/// CODECSIZE (SR10642): one of the pictures the page was loaded with, on the lazy ones' road: stored under each of `keys`,
+/// its bytes from `bytes`.
+pub(crate) fn ask_page(keys: Vec<String>, bytes: Box<dyn FnOnce(&gneiss_pal::dsp::room::Asker) -> Result<Vec<u8>, String> + Send>) {
+    {
+        let mut asked = LAZY_ASKED.lock().unwrap();
+        let asked = asked.get_or_insert_with(Default::default);
+        asked.extend(keys.iter().map(|k| (std::thread::current().id(), k.clone())));
+    }
+    road::ask(keys, true, bytes);
+}
+
+/// CODECSIZE (SR10642): the person pressed Stop: what is still to come of this page's pictures does not, and each settles as
+/// one that failed.
+pub fn stop() {
+    let me = std::thread::current().id();
+    let asked: Vec<String> = LAZY_ASKED.lock().unwrap().iter().flatten().filter(|e| e.0 == me).map(|e| e.1.clone()).collect();
+    road::end();
+    let mut done = LAZY_DONE.lock().unwrap();
+    let have: std::collections::HashSet<String> = done.iter().filter(|e| e.0 == me).map(|e| e.1.clone()).collect();
+    done.extend(asked.into_iter().filter(|k| !have.contains(k)).map(|k| (me, k, None)));
 }
 
 /// Install the lazy images decoded since the last call into this page's store; returns how many
 /// (the engine relayouts when any arrived).
 pub fn take_lazy_loaded() -> usize {
+    if !road::due() { return 0; }
     let done: Vec<(String, Option<image::RgbaImage>)> = take_own_lazy_done(); // AETHERIMGCOMPLETEPENDING (SR1220): this engine thread's settles only
-    let n = done.len();
+    let n = done.len(); if n > 0 { road::taken(); }
     if n > 0 { let mut settled = Vec::new(); if let Some(a) = LAZY_ASKED.lock().unwrap().as_mut() { for (k, _) in &done { a.remove(&(std::thread::current().id(), k.clone())); } } // AETHERIMGCOMPLETEPENDING (SR1220): ASKED is the in-flight set, a settled url may be asked again; AETHERIMGLOADEVENT (SR1217): each settled url, for its imgs' load / error
         STORE.with(|s| {
             let mut s = s.borrow_mut();
@@ -891,4 +942,16 @@ pub fn svg_tree(markup: &str) -> Option<resvg::usvg::Tree> {
 /// thread to decode as it decodes network bytes (sniffed), or the error a revoked / unknown url settles with.
 fn blob_bytes(url: &str) -> Result<Vec<u8>, String> {
     crate::api::blobstore::resolve(url, Some(&crate::js::net::page_origin())).map(|e| e.bytes.to_vec()).ok_or_else(|| "revoked or unknown blob URL".to_string())
+}
+
+// ---- CODECSIZE (LEDGER SR10637): a page that is left takes its images with it (named tail block) ----
+/// CODECSIZE (SR10637, SR10642): this thread's page is left: what is still fetched or decoded for it stops, and what it asked
+/// for is asked no more, so the next page may ask for the same.
+pub(crate) fn leave_page() {
+    let me = std::thread::current().id();
+    road::end();
+    LAZY_DONE.lock().unwrap().retain(|e| e.0 != me);
+    if let Some(a) = LAZY_ASKED.lock().unwrap().as_mut() {
+        a.retain(|e| e.0 != me);
+    }
 }

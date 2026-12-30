@@ -7,8 +7,12 @@
 //! derivations (9.3.3.1.1), CAVLC nC (9.2.1), intra mode prediction (8.3.1.1) and the deblocking
 //! filter (8.7.2) need from neighbours.
 
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+
+use crate::budget::Meter;
+use crate::Result;
 
 /// x / y of luma4x4BlkIdx in 4x4 units (6.4.3, inverse 4x4 luma block scanning).
 pub const BLK_X: [usize; 16] = [0, 1, 0, 1, 2, 3, 2, 3, 0, 1, 0, 1, 2, 3, 2, 3];
@@ -97,7 +101,12 @@ pub struct Plane {
 
 impl Plane {
     pub fn new(w: usize, h: usize, fill: u8) -> Plane {
-        Plane { data: vec![fill; w * h], w, h }
+        Plane { data: vec![fill; w * h], w, h } // bounded: the encoder's own size; a decoder calls `try_new`
+    }
+
+    /// [`Self::new`], when `m` and the heap have the room.
+    pub fn try_new(m: &Meter, w: usize, h: usize, fill: u8) -> Result<Plane> {
+        Ok(Plane { data: m.filled(w * h, fill)?, w, h })
     }
 
     /// The sample at (x, y) with the coordinates clamped into the plane (8.4.2.2.1 / 8.4.2.2.2
@@ -126,9 +135,18 @@ pub struct Motion {
 }
 
 impl Motion {
+    /// Bytes a macroblock takes: sixteen blocks of two vectors, two indices and two ids, and the intra flag.
+    const MB: usize = 16 * (size_of::<[Mv; 2]>() + size_of::<[i8; 2]>() + size_of::<[i32; 2]>()) + 1;
+
     pub fn new(mb_w: usize, mb_h: usize) -> Motion {
         let n = mb_w * mb_h * 16;
-        Motion { w4: mb_w * 4, mv: vec![[Mv::ZERO; 2]; n], ref_idx: vec![[-1; 2]; n], ref_id: vec![[-1; 2]; n], mb_intra: vec![true; mb_w * mb_h] }
+        Motion { w4: mb_w * 4, mv: vec![[Mv::ZERO; 2]; n], ref_idx: vec![[-1; 2]; n], ref_id: vec![[-1; 2]; n], mb_intra: vec![true; mb_w * mb_h] } // bounded: the encoder's own size; a decoder calls `try_new`
+    }
+
+    /// [`Self::new`], when `m` and the heap have the room.
+    pub fn try_new(m: &Meter, mb_w: usize, mb_h: usize) -> Result<Motion> {
+        let n = mb_w * mb_h * 16;
+        Ok(Motion { w4: mb_w * 4, mv: m.filled(n, [Mv::ZERO; 2])?, ref_idx: m.filled(n, [-1; 2])?, ref_id: m.filled(n, [-1; 2])?, mb_intra: m.filled(mb_w * mb_h, true)? })
     }
 }
 
@@ -146,6 +164,8 @@ pub struct Picture {
     pub mb_w: usize,
     pub mb_h: usize,
     pub motion: Motion,
+    /// The picture whose samples and motion stand for this one's: [`Self::inferred`].
+    pub blank: Option<Arc<Picture>>,
     /// Unique within the decoder's lifetime; what [`Motion::ref_id`] stores.
     pub id: i32,
     pub top_poc: i32,
@@ -169,13 +189,36 @@ pub struct Picture {
 }
 
 impl Picture {
-    pub fn new(mb_w: usize, mb_h: usize, id: i32) -> Picture {
+    /// Bytes a macroblock of a picture takes: its samples (16 x 16 and two of 8 x 8) and its motion.
+    pub const MB: usize = 384 + Motion::MB;
+
+    pub fn new(m: &Meter, mb_w: usize, mb_h: usize, id: i32) -> Result<Picture> {
         let (w, h) = (mb_w * 16, mb_h * 16);
+        let planes = [Plane::try_new(m, w, h, 0)?, Plane::try_new(m, w / 2, h / 2, 128)?, Plane::try_new(m, w / 2, h / 2, 128)?];
+        Ok(Self::of(planes, Motion::try_new(m, mb_w, mb_h)?, mb_w, mb_h, id))
+    }
+
+    /// CODECSIZE (SR10635): a frame inferred by a gap in frame_num. It has no samples of its own: a gap of ten holds the one
+    /// `blank` picture ten times.
+    pub fn inferred(blank: Arc<Picture>, id: i32) -> Picture {
+        let empty = || Plane { data: Vec::new(), w: 0, h: 0 };
+        let motion = Motion { w4: 0, mv: Vec::new(), ref_idx: Vec::new(), ref_id: Vec::new(), mb_intra: Vec::new() };
+        let (mb_w, mb_h) = (blank.mb_w, blank.mb_h);
+        Picture { non_existing: true, blank: Some(blank), ..Self::of([empty(), empty(), empty()], motion, mb_w, mb_h, id) }
+    }
+
+    /// What a later picture predicts from: the samples and the motion, its own or the shared ones.
+    pub fn source(&self) -> &Picture {
+        self.blank.as_deref().unwrap_or(self)
+    }
+
+    fn of(planes: [Plane; 3], motion: Motion, mb_w: usize, mb_h: usize, id: i32) -> Picture {
         Picture {
-            planes: [Plane::new(w, h, 0), Plane::new(w / 2, h / 2, 128), Plane::new(w / 2, h / 2, 128)],
+            planes,
             mb_w,
             mb_h,
-            motion: Motion::new(mb_w, mb_h),
+            motion,
+            blank: None,
             id,
             top_poc: 0,
             bottom_poc: 0,
@@ -189,7 +232,7 @@ impl Picture {
             idr: false,
             mmco5: false,
             tag: 0,
-            crop: (0, 0, w as u32, h as u32),
+            crop: (0, 0, mb_w as u32 * 16, mb_h as u32 * 16),
             full_range: false,
         }
     }
@@ -213,8 +256,11 @@ pub struct PicState {
 }
 
 impl PicState {
-    pub fn new(mb_w: usize, mb_h: usize) -> PicState {
+    /// Bytes a macroblock takes.
+    pub const MB: usize = size_of::<MbInfo>() + 16 * (1 + size_of::<[[u8; 2]; 2]>());
+
+    pub fn new(m: &Meter, mb_w: usize, mb_h: usize) -> Result<PicState> {
         let n = mb_w * mb_h * 16;
-        PicState { info: vec![MbInfo::default(); mb_w * mb_h], intra_modes: vec![2; n], mvd: vec![[[0; 2]; 2]; n] }
+        Ok(PicState { info: m.filled(mb_w * mb_h, MbInfo::default())?, intra_modes: m.filled(n, 2)?, mvd: m.filled(n, [[0; 2]; 2])? })
     }
 }

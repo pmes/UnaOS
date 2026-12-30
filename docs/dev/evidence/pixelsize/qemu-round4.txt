@@ -1,0 +1,92 @@
+QEMU, fourth round. The lines of the viewer, the wallpaper and the heap, whole. How each was run: QUEUE PIXELSIZE-REST.
+== x86
+:: WALLPAPER: src=procedural WxH=1280x800 scaled=1280x800 letterbox=0 ms=184 -> PASS ::
+[wallpaper] probe try=1 found=0 kept=generated on=worker cpu=2 ms=227
+:: HEAP: size=268435456 used=46553888 free=221881568 largest=221683712 -> PASS ::
+[wallpaper] probe try=2 found=0 kept=generated on=worker cpu=3 ms=1
+[wallpaper] probe try=3 found=0 kept=generated on=worker cpu=2 ms=1
+[wallpaper] probe try=4 found=0 kept=generated on=worker cpu=2 ms=312
+[wallpaper] probe try=5 found=0 kept=generated on=worker cpu=3 ms=1
+:: HEAP: size=268435456 used=58513016 free=209922440 largest=208027648 -> PASS ::
+[wallpaper] regen epoch=0->2 kept=generated reason=accent-only
+[wallpaper] regen epoch=2->4 kept=generated reason=accent-only
+:: HEAP: size=268435456 used=58842376 free=209593080 largest=208027648 -> PASS ::
+[wallpaper] regen epoch=4->8 kept=generated reason=accent-only
+[facet] open path=/home/IVTEST/IVTESTA.PNG ihdr=64x64 depth=8 colour=6 interlaced=0 bytes=16516 idat-chunks=1 -> DECODING
+[facet] decoded rows=64 inflate=OK ms=14
+[facet] present win=2 scale=1/1 src=64x64 shown=64x64 title=IVTESTA.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=2 colour=rgba -> PASS ::
+[facet] browse next n=2 -> /home/IVTEST/IVTESTB.PNG
+[facet] closed win=2 paints=4
+[facet] open path=/home/IVTEST/IVTESTB.PNG ihdr=16x16 depth=4 colour=3 interlaced=0 bytes=272 idat-chunks=1 -> DECODING
+[facet] decoded rows=16 inflate=OK ms=31
+[facet] present win=2 scale=1/1 src=16x16 shown=32x32 title=IVTESTB.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTB.PNG WxH=16x16 zoom=100 fit=0 browse_n=2 colour=pal -> PASS ::
+[facet] open SKIP reason=already-shown win=2 path=/home/IVTEST/IVTESTB.PNG
+[facet] browse prev n=2 -> /home/IVTEST/IVTESTA.PNG
+[facet] closed win=2 paints=5
+[facet] open path=/home/IVTEST/IVTESTA.PNG ihdr=64x64 depth=8 colour=6 interlaced=0 bytes=16516 idat-chunks=1 -> DECODING
+[facet] decoded rows=64 inflate=OK ms=21
+[facet] present win=2 scale=1/1 src=64x64 shown=64x64 title=IVTESTA.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=2 colour=rgba -> PASS ::
+[facet] closed win=2 paints=6
+[facet] refuse path=/home/IVTEST/IVTESTC.PNG reason=pixel_core-unknown-format
+[facet] decode refused reason=pixel_core-unknown-format path=/home/IVTEST/IVTESTC.PNG
+[facet] closed win=2 paints=6
+[facet] open path=/home/IVTEST/IVTESTA.PNG ihdr=64x64 depth=8 colour=6 interlaced=0 bytes=16516 idat-chunks=1 -> DECODING
+[facet] decoded rows=64 inflate=OK ms=32
+[facet] road shown=1 busy=1 ms=60
+[facet] closed win=2 paints=6
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=150 fit=1 browse_n=2 colour=rgba pal=1 refusal-window=1 -> PASS ::
+[facet] present win=2 scale=1/1 src=64x64 shown=64x64 title=IVTESTA.PNG
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=100 fit=0 browse_n=3 colour=rgba -> PASS ::
+== raspi4b
+:: HEAP: size=50331648 used=20548000 free=29783648 largest=25968640 -> PASS ::
+[wallpaper] probe try=1 found=0 on=worker cpu=2 ms=66
+:: HEAP: size=50331648 used=42130944 free=8200704 largest=3358720 -> PASS ::
+[wallpaper] probe try=2 found=0 on=worker cpu=2 ms=74
+[wallpaper] probe try=3 found=0 on=worker cpu=2 ms=33
+[wallpaper] probe try=4 found=0 on=worker cpu=2 ms=28
+[wallpaper] probe try=5 found=0 on=worker cpu=2 ms=50
+:: WALLPAPER: src=none WxH=0x0 scaled=0x0 letterbox=0 ms=0 -> PASS ::
+:: HEAP: size=50331648 used=44189824 free=6141824 largest=2211840 -> PASS ::
+:: HEAP: size=50331648 used=44242920 free=6088728 largest=2211840 -> PASS ::
+:: HEAP: size=50331648 used=44214320 free=6117328 largest=2211840 -> PASS ::
+:: HEAP: size=50331648 used=44215656 free=6115992 largest=2211840 -> PASS ::
+:: HEAP: size=50331648 used=44253360 free=6078288 largest=2211840 -> PASS ::
+:: HEAP: size=50331648 used=44223384 free=6108264 largest=2211840 -> PASS ::
+== raspi4b,_tests_imgview_and_facetanim_registered_for_the_run
+:: HEAP: size=50331648 used=21927320 free=28404328 largest=27017216 -> PASS ::
+:: WALLPAPER: src=procedural WxH=1920x1200 scaled=1920x1200 letterbox=0 ms=265 -> PASS ::
+[wallpaper] probe try=1 found=0 kept=generated on=worker cpu=2 ms=275
+[facet] decoded rows=0 inflate=pixel_core-over-budget:-memory ms=801
+[facet] closed win=3 paints=0
+[facet] refuse path=/home/IVTEST/IVTESTA.PNG reason=pixel_core-over-budget:-memory
+[facet] decode refused reason=pixel_core-over-budget:-memory path=/home/IVTEST/IVTESTA.PNG
+[facet] browse next n=2 -> /home/IVTEST/IVTESTB.PNG
+[facet] closed win=3 paints=0
+[facet] decoded rows=0 inflate=pixel_core-over-budget:-memory ms=278
+[facet] refuse path=/home/IVTEST/IVTESTB.PNG reason=pixel_core-over-budget:-memory
+[facet] decode refused reason=pixel_core-over-budget:-memory path=/home/IVTEST/IVTESTB.PNG
+[facet] closed win=4 paints=0
+[facet] decoded rows=0 inflate=pixel_core-over-budget:-memory ms=236
+[facet] refuse path=/home/IVTEST/IVTESTB.PNG reason=pixel_core-over-budget:-memory
+[facet] decode refused reason=pixel_core-over-budget:-memory path=/home/IVTEST/IVTESTB.PNG
+[facet] browse prev n=2 -> /home/IVTEST/IVTESTA.PNG
+[facet] closed win=4 paints=0
+[facet] decoded rows=0 inflate=pixel_core-over-budget:-memory ms=181
+[facet] refuse path=/home/IVTEST/IVTESTA.PNG reason=pixel_core-over-budget:-memory
+[facet] decode refused reason=pixel_core-over-budget:-memory path=/home/IVTEST/IVTESTA.PNG
+[facet] closed win=4 paints=0
+[facet] refuse path=/home/IVTEST/IVTESTC.PNG reason=pixel_core-over-budget:-memory
+[facet] decode refused reason=pixel_core-over-budget:-memory path=/home/IVTEST/IVTESTC.PNG
+[facet] closed win=5 paints=0
+[facet] decoded rows=0 inflate=pixel_core-over-budget:-memory ms=196
+[facet] refuse path=/home/IVTEST/IVTESTA.PNG reason=pixel_core-over-budget:-memory
+[facet] decode refused reason=pixel_core-over-budget:-memory path=/home/IVTEST/IVTESTA.PNG
+[facet] road shown=0 busy=0 ms=5000
+[facet] closed win=4 paints=0
+:: IMGVIEW: path=/home/IVTEST/IVTESTA.PNG WxH=64x64 zoom=0 fit=0 browse_n=2 colour=rgba pal=0 refusal-window=1 -> FAIL ::
+:: FACETANIM: gif=absent webp=absent apng=absent frames_held=0 -> SKIP ::
+=== KERNEL PANIC ===
+memory allocation of 1491968 bytes failed

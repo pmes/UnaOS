@@ -10,8 +10,16 @@ description = "H264CORE (SR133): a from-specification H.264 / AVC decoder (ITU-T
 # Recommendation itself. gneiss_pal's `dsp::video` (MP4 avc1/avc3, Matroska V_MPEG4/ISO/AVC) links it; the kernel may
 # link it by path.
 [dependencies]
+# BUDGETCORE (SR10636): the caller's room and the count against it (no_std, zero deps).
+budget_core = { path = "../../sys/budget_core" }
 
 [features]
 default = []
 # `std` only adds `std::error::Error` for `Error`; the decoder itself never needs it.
 std = []
+
+# CODECSIZE (LEDGER SR10631): the fixture hashes and the mutation run read their files through UnaOS's own demuxer, and the encoder
+# writes the streams no film of the tree has. Test-only.
+[dev-dependencies]
+demux_core = { path = "../demux_core" }
+h264enc_core = { path = "../h264enc_core" }

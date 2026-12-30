@@ -97,6 +97,13 @@ pub async fn render_headless_with(
         eprintln!("[pointer] {},{} -> {} cursor={}", x, y, what.as_deref().unwrap_or("-"), engine.cursor());
     }
     engine.render_frame();
+    // CODECSIZE (SR10645): a `data:` picture is asked for by the layout or the paint that first needs it, and comes at a tick
+    let t = std::time::Instant::now();
+    while crate::images::data_pending() && t.elapsed().as_secs() < 60 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        engine.tick();
+        engine.render_frame();
+    }
     // AETHERSELECT (SR69): a press at (x1, y1), a drag to (x2, y2), a release — the selection painted.
     if let Some((x1, y1, x2, y2)) = select {
         engine.press_at(x1, y1, 1, false);

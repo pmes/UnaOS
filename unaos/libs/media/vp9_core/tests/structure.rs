@@ -6,6 +6,7 @@
 //! presents only its last frame; profiles 1 and 3 are refused by name; the uncompressed header's
 //! fields land where §6.2 puts them.
 
+use vp9_core::Budget;
 use vp9_core::header::{parse_uncompressed, HeaderState};
 use vp9_core::{superframe_frames, Decoder, Error};
 
@@ -182,7 +183,7 @@ fn uncompressed_header_fields() {
 
 #[test]
 fn dc_key_frame_is_mid_grey() {
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     let f = d.decode(&key_frame_8x8(false)).unwrap().expect("shown");
     assert_eq!((f.width, f.height, f.bit_depth), (8, 8, 8));
     assert_eq!(f.plane_size(1), (4, 4));
@@ -193,7 +194,7 @@ fn dc_key_frame_is_mid_grey() {
 
 #[test]
 fn dc_key_frame_10bit_is_mid_grey() {
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     let f = d.decode(&key_frame_8x8(true)).unwrap().expect("shown");
     assert_eq!(f.bit_depth, 10);
     assert!(f.planes.iter().flatten().all(|&v| v == 512));
@@ -204,12 +205,12 @@ fn dc_key_frame_10bit_is_mid_grey() {
 /// show_existing_frame: one byte — marker 10, profile 00, show_existing 1, slot 000.
 #[test]
 fn show_existing_frame_represents_a_slot() {
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     let a = d.decode(&key_frame_8x8(false)).unwrap().unwrap();
     let b = d.decode(&[0b1000_1000]).unwrap().expect("re-presented");
     assert_eq!(a, b);
     // An empty slot cannot be shown.
-    assert!(matches!(Decoder::new().decode(&[0b1000_1000]), Err(Error::Invalid(_))));
+    assert!(matches!(Decoder::with_budget(Budget::for_host_of(16 << 30)).decode(&[0b1000_1000]), Err(Error::Invalid(_))));
 }
 
 /// Annex B: [key frame][show_existing] + index presents only the last frame.
@@ -229,7 +230,7 @@ fn superframe_index_splits_and_presents_the_last() {
     assert_eq!(frames.len(), 2);
     assert_eq!(frames[0], &k[..]);
     assert_eq!(frames[1], &s[..]);
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     let f = d.decode(&chunk).unwrap().expect("the last frame is shown");
     assert!(f.planes[0].iter().all(|&v| v == 128));
     // Without an index the chunk is one frame.
@@ -250,7 +251,7 @@ fn profiles_1_and_3_are_refused_by_name() {
 #[test]
 fn inter_frame_first_is_refused() {
     // marker 10, profile 0, show_existing 0, frame_type 1 (inter), show 1, error_res 0, ...
-    let r = Decoder::new().decode(&[0b1000_0110, 0, 0, 0, 0, 0, 0, 0]);
+    let r = Decoder::with_budget(Budget::for_host_of(16 << 30)).decode(&[0b1000_0110, 0, 0, 0, 0, 0, 0, 0]);
     assert!(r.is_err());
 }
 
@@ -277,7 +278,7 @@ fn vp9inbandcolour_header_codes_map_color_space() {
     // profile 2: color_space at bits 33-35 (the builder's 1 = BT.601)
     assert_eq!(header_codes(&key_frame_8x8(true)), Some((2, 2, 6, false)));
     // the patched frame still decodes, and the decoder's frame carries the same color_space
-    let f = Decoder::new().decode(&bt709).unwrap().expect("shown");
+    let f = Decoder::with_budget(Budget::for_host_of(16 << 30)).decode(&bt709).unwrap().expect("shown");
     assert_eq!((f.color_space, f.color_range), (2, 0));
     assert!(f.planes[0].iter().all(|&v| v == 128));
     // a superframe: the first key frame of it states the colour
@@ -323,7 +324,7 @@ fn vp9inbandswitch_second_key_frame_restates_colour_and_size() {
     assert_eq!(&k709[14..], VP9INBANDSWITCH_TAIL, "the bool-coded tail stria pins");
     assert_eq!(&k601[14..], VP9INBANDSWITCH_TAIL);
     assert_eq!((header_codes(&k709), header_codes(&k601)), (Some((2, 2, 1, false)), Some((2, 2, 6, false))));
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     let shown: Vec<_> = [k709.clone(), k601.clone(), vec![0b1000_1000], k709.clone()]
         .iter()
         .map(|c| d.decode(c).unwrap().expect("shown"))

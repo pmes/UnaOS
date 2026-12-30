@@ -132,7 +132,7 @@ impl Facet {
         if decoded.rgba.len() != decoded.width as usize * decoded.height as usize * 4 {
             return Err(format!("{path}: source returned a short pixel buffer"));
         }
-        let frames = decoded.frames.as_ref().map_or(1, |f| f.len() as u32);
+        let frames = decoded.frames.map_or(1, |n| n as u32);
         // The orientation Facet applies is the one ITS reader found (identical to the source's
         // report when both read the file; Facet's reader is the authority either way).
         let original = Raster::new(decoded.width, decoded.height, decoded.rgba).oriented(meta.orientation);

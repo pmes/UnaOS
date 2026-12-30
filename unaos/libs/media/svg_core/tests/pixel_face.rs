@@ -13,7 +13,7 @@ fn sniff_and_decode_intrinsic() {
     assert_eq!(&img.rgba[0..4], &[0, 0, 255, 255]);
     assert_eq!(&img.rgba[(4 * 4)..(4 * 4 + 4)], &[0, 0, 0, 0]); // x = 4 is past the blue half
     assert!(img.frames.is_none());
-    assert_eq!(pixel_core::svg::intrinsic_size(SVG).unwrap(), (8, 4));
+    assert_eq!(pixel_core::svg::intrinsic_size(SVG, &pixel_core::Budget::for_host()).unwrap(), (8, 4));
 }
 
 #[test]

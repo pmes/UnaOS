@@ -38,7 +38,7 @@ fn pdf(media: &str, extra_page: &str, resources: &str, content: &str, extra: &[(
 }
 
 fn render_pdf(bytes: &[u8]) -> (Rendered, TextLog) {
-    let doc = Document::parse(bytes).unwrap();
+    let doc = common::host::parse(bytes).unwrap();
     let pages = doc.pages().unwrap();
     let mut log = TextLog::default();
     let r = pages[0].render(&doc, 72.0, &mut log).unwrap();
@@ -454,8 +454,8 @@ fn transparency_refusals() {
 
 /// PDFWRITE (SR325): every PDF2 fixture saved through `Document::save` and re-parsed renders to the same pixels.
 fn assert_saved_renders_same(bytes: &[u8], r: &Rendered) {
-    let saved = Document::parse(bytes).unwrap().save();
-    let back = Document::parse(&saved).unwrap();
+    let saved = common::host::parse(bytes).unwrap().save();
+    let back = common::host::parse(&saved).unwrap();
     let again = back.pages().unwrap()[0].render(&back, 72.0, &mut TextLog::default()).unwrap();
     assert_eq!((again.pixmap.w, again.pixmap.h), (r.pixmap.w, r.pixmap.h));
     assert!(again.pixmap.data == r.pixmap.data, "the saved file renders differently");

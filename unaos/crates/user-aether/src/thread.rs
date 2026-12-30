@@ -75,6 +75,18 @@ impl<T> Lock<T> {
         }
         Held(self)
     }
+    /// [`Lock::lock`], given up after `n` waits of a millisecond: for a program's last steps, when the holder may have panicked.
+    pub fn lock_for(&self, n: u64) -> Option<Held<'_, T>> {
+        for _ in 0..n {
+            if !self.held.swap(true, Ordering::Acquire) {
+                return Some(Held(self));
+            }
+            sleep_ms(1);
+            #[cfg(test)]
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        None
+    }
 }
 
 impl<T> Deref for Held<'_, T> {

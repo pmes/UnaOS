@@ -56,7 +56,7 @@ fn encode_all(cfg: Config, n: usize, src: &dyn Fn(usize) -> [Vec<u8>; 3]) -> (Ve
 
 /// h264_core decodes the units (decoding order); its output-order pictures equal the reconstructions sorted by pts.
 fn decodes_to_recon(name: &str, aus: &[Access], recons: &[[Vec<u8>; 3]]) {
-    let mut dec = Decoder::new();
+    let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
     let mut frames = Vec::new();
     for (i, a) in aus.iter().enumerate() {
         dec.decode_annexb(&a.annexb()).unwrap_or_else(|e| panic!("{name}: AU {i}: {e:?}"));

@@ -11,6 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::function::Function;
+use crate::budget::{Kept, Meter, cost};
 use crate::doc::Document;
 use crate::object::{Dict, Object};
 
@@ -29,7 +30,7 @@ pub enum ColourSpace {
     /// Separation (n = 1) or DeviceN: n tints through `tint` into `alt`.
     Sep { n: usize, alt: Rc<ColourSpace>, tint: Option<Function> },
     /// Pattern, with the underlying space of an uncoloured pattern.
-    Pattern(Option<Rc<ColourSpace>>), Icc { n: usize, xf: Rc<icc_core::Transform> }, // PDFICC (SR358): ICCBased (or a JPX colr profile) through icc_core, n components
+    Pattern(Option<Rc<ColourSpace>>), Icc { n: usize, xf: Rc<icc_core::Transform>, held: usize }, // PDFICC (SR358): ICCBased (or a JPX colr profile) through icc_core, n components
 }
 
 /// A colour: its space, its components, and the pattern resource name when the space is Pattern.
@@ -37,18 +38,27 @@ pub enum ColourSpace {
 pub struct Colour {
     pub space: Rc<ColourSpace>,
     pub comps: Vec<f64>,
-    pub pattern: Option<Vec<u8>>,
+    pub pattern: Option<Rc<[u8]>>,
+    /// The bytes the space holds, counted while any graphics state has it.
+    _lease: Option<Rc<Kept<()>>>,
 }
+
+/// The most components a colour has (a DeviceN space of more is not read).
+pub const MAX_COMPS: usize = 64;
 
 impl Colour {
     /// Black in DeviceGray (the initial colour, §8.4.1).
     pub fn black() -> Colour {
-        Colour { space: Rc::new(ColourSpace::Gray), comps: vec![0.0], pattern: None }
+        Colour { space: Rc::new(ColourSpace::Gray), comps: vec![0.0], pattern: None, _lease: None }
+    }
+    /// A device space's colour.
+    pub fn device(space: ColourSpace, comps: Vec<f64>) -> Colour {
+        Colour { space: Rc::new(space), comps, pattern: None, _lease: None }
     }
     /// A new space with its initial colour (§8.6.8).
-    pub fn of(space: ColourSpace) -> Colour {
+    pub fn of(space: ColourSpace, lease: Option<Kept<()>>) -> Colour {
         let comps = space.initial();
-        Colour { space: Rc::new(space), comps, pattern: None }
+        Colour { space: Rc::new(space), comps, pattern: None, _lease: lease.map(Rc::new) }
     }
     /// Straight sRGB, each 0..=1.
     pub fn rgb(&self) -> [f32; 3] {
@@ -61,6 +71,24 @@ fn unit(v: f64) -> f64 {
 }
 
 impl ColourSpace {
+    /// The bytes it holds, and the work of taking one colour to RGB.
+    pub fn weight(&self) -> (usize, u64) {
+        match self {
+            ColourSpace::Gray | ColourSpace::Rgb | ColourSpace::Cmyk | ColourSpace::Lab | ColourSpace::Pattern(None) => (0, 10),
+            ColourSpace::Indexed { base, lookup, .. } => {
+                let (b, w) = base.weight();
+                (b + lookup.len(), w + cost::EVAL + 4 * base.n() as u64)
+            }
+            ColourSpace::Sep { n, alt, tint } => {
+                let (b, w) = alt.weight();
+                let (fb, fw) = tint.as_ref().map_or((0, 0), Function::weight);
+                (b + fb, w + fw + cost::EVAL + 4 * *n as u64)
+            }
+            ColourSpace::Pattern(Some(p)) => p.weight(),
+            ColourSpace::Icc { held, .. } => (*held, 300),
+        }
+    }
+
     /// The number of components a colour in this space has.
     pub fn n(&self) -> usize {
         match self {
@@ -131,7 +159,7 @@ impl ColourSpace {
                     [v, v, v]
                 }
             },
-            ColourSpace::Icc { n, xf } => icc_rgb(xf, c, *n), ColourSpace::Pattern(_) => [0.0, 0.0, 0.0],
+            ColourSpace::Icc { n, xf, .. } => icc_rgb(xf, c, *n), ColourSpace::Pattern(_) => [0.0, 0.0, 0.0],
         }
     }
 
@@ -142,7 +170,7 @@ impl ColourSpace {
 }
 
 fn parse_depth(o: &Object, res: &Dict, doc: &Document, depth: usize) -> Option<ColourSpace> {
-    if depth > MAX_CS_DEPTH {
+    if depth > MAX_CS_DEPTH || !doc.meter().level() || !doc.pay(cost::RESOLVE) {
         return None;
     }
     let o = doc.get(o);
@@ -179,15 +207,21 @@ fn parse_depth(o: &Object, res: &Dict, doc: &Document, depth: usize) -> Option<C
                 b"Indexed" | b"I" => {
                     let base = parse_depth(&arg(1)?, res, doc, depth + 1)?;
                     let hival = arg(2)?.as_int()?.clamp(0, 255) as usize;
-                    let lookup = match arg(3)? {
+                    let mut lookup = match arg(3)? {
                         Object::String(s) => s,
                         Object::Stream(s) => doc.decode(&s).ok()?.data,
                         _ => return None,
                     };
+                    // Only the entries an index can reach are kept.
+                    lookup.truncate((hival + 1) * base.n());
+                    lookup.shrink_to_fit();
                     Some(ColourSpace::Indexed { base: Rc::new(base), hival, lookup })
                 }
                 b"Separation" | b"DeviceN" => {
                     let n = if fam.as_name()? == b"Separation" { 1 } else { arg(1)?.as_array()?.len().max(1) };
+                    if n > MAX_COMPS {
+                        return None;
+                    }
                     let alt = parse_depth(&arg(2)?, res, doc, depth + 1)?;
                     let tint = arg(3).and_then(|f| Function::parse(&f, doc));
                     Some(ColourSpace::Sep { n, alt: Rc::new(alt), tint })
@@ -205,20 +239,25 @@ fn parse_depth(o: &Object, res: &Dict, doc: &Document, depth: usize) -> Option<C
 
 /// PDFICC (SR358): the colour space of an ICC profile with `n` components (the profile's own count when `n` is None),
 /// or None when icc_core refuses the profile or the counts disagree (the caller keeps its fallback).
-pub(crate) fn icc_space(profile: &[u8], n: Option<usize>) -> Option<ColourSpace> {
+pub(crate) fn icc_space(profile: &[u8], n: Option<usize>, m: &Meter) -> Option<ColourSpace> {
+    // Ten curves at most, each no longer than the profile's bytes, and tables of a fixed size (icc_core).
+    let held = 100_000 + 12 * profile.len();
+    if !m.room(held + profile.len()) || !m.spend(600_000 + 40 * profile.len() as u64) {
+        return None;
+    }
     let xf = icc_core::Transform::from_icc(profile).ok()?;
     let k = xf.channels();
     if n.is_some_and(|n| n != k) {
         return None;
     }
-    Some(ColourSpace::Icc { n: k, xf: Rc::new(xf) })
+    Some(ColourSpace::Icc { n: k, xf: Rc::new(xf), held })
 }
 
 /// PDFICC (SR358): an `[/ICCBased stream]` through its profile (§8.6.5.5), when icc_core takes it with /N components.
 fn icc_of(s: &Object, d: &Dict, doc: &Document) -> Option<ColourSpace> {
     let n = doc.get(d.get(b"N")?).as_int()?;
     let data = doc.decode(s.as_stream()?).ok()?.data;
-    icc_space(&data, Some(usize::try_from(n).ok()?))
+    icc_space(&data, Some(usize::try_from(n).ok()?), doc.meter())
 }
 
 /// PDFICC (SR358): one ICCBased colour to sRGB through its transform.

@@ -58,11 +58,11 @@ fn save_round_trips_every_xref_shape() {
     );
     let off = startxref_of(&classic);
     let broken = replace_bytes(&classic, format!("startxref\n{off}\n").as_bytes(), b"startxref\n7\n");
-    assert_eq!(Document::parse(&broken).unwrap().xref_kind(), XrefKind::Rebuilt);
+    assert_eq!(common::host::parse(&broken).unwrap().xref_kind(), XrefKind::Rebuilt);
     for (what, pdf) in [("classic", classic.clone()), ("compressed", b.compressed()), ("hybrid", b.hybrid()), ("update", update), ("rebuilt", broken)] {
-        let doc = Document::parse(&pdf).unwrap();
+        let doc = common::host::parse(&pdf).unwrap();
         let out = doc.save();
-        let back = Document::parse(&out).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let back = common::host::parse(&out).unwrap_or_else(|e| panic!("{what}: {e}"));
         assert_eq!(back.xref_kind(), XrefKind::Table, "{what}");
         assert!(out.starts_with(b"%PDF-1.4\n"), "{what}");
         assert!(!back.trailer().contains(b"Encrypt"));
@@ -76,8 +76,8 @@ fn save_round_trips_every_xref_shape() {
 fn save_drops_the_unreachable_and_object_streams() {
     let mut b = tree();
     b.obj(20, "<< /Orphan true >>");
-    let doc = Document::parse(&b.compressed()).unwrap();
-    let back = Document::parse(&doc.save()).unwrap();
+    let doc = common::host::parse(&b.compressed()).unwrap();
+    let back = common::host::parse(&doc.save()).unwrap();
     assert!(back.resolve(Ref { num: 20, generation: 0 }).unwrap().is_null());
     // The object-stream members are top-level objects now; no /ObjStm or /XRef stream survives.
     let out = doc.save();
@@ -94,8 +94,8 @@ fn crypt_filters_are_stripped_and_length_made_direct() {
         .obj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>")
         .stream(4, "/Filter /Crypt /DecodeParms << /Name /Identity >>", b"clear")
         .stream(5, "/Filter [/Crypt /AHx] /DecodeParms [<< /Name /Identity >> null]", b"414243>");
-    let doc = Document::parse(&b.classic()).unwrap();
-    let back = Document::parse(&doc.save()).unwrap();
+    let doc = common::host::parse(&b.classic()).unwrap();
+    let back = common::host::parse(&doc.save()).unwrap();
     let s4 = back.resolve(Ref { num: 4, generation: 0 }).unwrap();
     let s4 = s4.as_stream().unwrap();
     assert!(!s4.dict.contains(b"Filter") && !s4.dict.contains(b"DecodeParms"));
@@ -150,12 +150,12 @@ fn serializer_syntax_reads_back() {
 #[test]
 fn save_update_appends_an_edited_info() {
     for pdf in [tree().classic(), tree().compressed()] {
-        let doc = Document::parse(&pdf).unwrap();
+        let doc = common::host::parse(&pdf).unwrap();
         let mut e = Edit::new(&doc);
         e.set_info(b"Title", "Saved \u{dc}naOS");
         let out = e.save_update(&pdf).unwrap();
         assert!(out.starts_with(&pdf));
-        let back = Document::parse(&out).unwrap();
+        let back = common::host::parse(&out).unwrap();
         assert_eq!(back.info().title.as_deref(), Some("Saved \u{dc}naOS"));
         assert_eq!(back.info().author.as_deref(), Some("\u{c9}"));
         assert_eq!(doc.pages().unwrap(), back.pages().unwrap());
@@ -164,7 +164,7 @@ fn save_update_appends_an_edited_info() {
         assert!(tail.contains("xref\n6 1\n"), "{tail}");
         assert!(tail.contains(&format!("/Prev {}", startxref_of(&pdf))), "{tail}");
         // The same edit saved in full.
-        let full = Document::parse(&e.save()).unwrap();
+        let full = common::host::parse(&e.save()).unwrap();
         assert_eq!(full.info().title.as_deref(), Some("Saved \u{dc}naOS"));
         // No edit: nothing appended.
         assert!(Edit::new(&doc).save_update(&pdf).unwrap() == pdf);
@@ -177,21 +177,21 @@ fn save_update_adds_a_missing_info_and_refuses_a_rebuilt_xref() {
     b.info = None;
     b.objs.remove(&6);
     let pdf = b.classic();
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     let mut e = Edit::new(&doc);
     e.set_info(b"Title", "Fresh");
     let out = e.save_update(&pdf).unwrap();
-    let back = Document::parse(&out).unwrap();
+    let back = common::host::parse(&out).unwrap();
     assert_eq!(back.info().title.as_deref(), Some("Fresh"));
     assert_eq!(back.trailer().get(b"Info"), Some(&Object::Ref(Ref { num: 11, generation: 0 })));
     let off = startxref_of(&pdf);
     let broken = replace_bytes(&pdf, format!("startxref\n{off}\n").as_bytes(), b"startxref\n7\n");
-    let doc = Document::parse(&broken).unwrap();
+    let doc = common::host::parse(&broken).unwrap();
     assert!(matches!(Edit::new(&doc).save_update(&broken), Err(Error::Unsupported(_))));
 }
 
 fn render(pdf: &[u8], dpi: f64) -> Rendered {
-    let doc = Document::parse(pdf).unwrap();
+    let doc = common::host::parse(pdf).unwrap();
     let pages = doc.pages().unwrap();
     pages[0].render(&doc, dpi, &mut TextLog::default()).unwrap()
 }
@@ -217,7 +217,7 @@ fn pdf2_page_renders_the_same_after_save() {
         .stream(6, "/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Matrix [1 0 0 1 2 2]", b"0 0 1 rg 0 0 5 5 re f");
     let pdf = b.classic();
     let before = render(&pdf, 72.0);
-    let after = render(&Document::parse(&pdf).unwrap().save(), 72.0);
+    let after = render(&common::host::parse(&pdf).unwrap().save(), 72.0);
     assert_eq!(px(&before, 15, 15), [255, 0, 0, 255]);
     assert_eq!(px(&before, 4, 35), [0, 0, 255, 255]);
     assert!(before.pixmap.data == after.pixmap.data);
@@ -235,7 +235,7 @@ fn builder_page_renders_to_the_pinned_pixels() {
     let mut b = Builder::new();
     b.title("Builder page").page(p);
     let pdf = b.finish();
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     assert_eq!(doc.version(), "1.4");
     assert_eq!(doc.xref_kind(), XrefKind::Table);
     assert_eq!(doc.info().title.as_deref(), Some("Builder page"));
@@ -267,7 +267,7 @@ fn builder_images_jpeg_passthrough_and_length_check() {
     assert!(matches!(p.image(Image::Rgb { width: 2, height: 2, data: vec![0; 11] }, [1.0; 6]), Err(Error::Unsupported(_))));
     let mut b = Builder::new();
     b.page(p);
-    let doc = Document::parse(&b.finish()).unwrap();
+    let doc = common::host::parse(&b.finish()).unwrap();
     let page = &doc.pages().unwrap()[0];
     let xo = doc.get(page.resources.get(b"XObject").unwrap());
     let xo = xo.as_dict().unwrap();
@@ -295,7 +295,7 @@ fn from_rgba_prints_what_you_see() {
         [c(px[0]), c(px[1]), c(px[2]), 255]
     };
     let pdf = from_rgba(&[RgbaPage { width: 4, height: 3, rgba: &rgba }], 72.0).unwrap();
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     assert_eq!(doc.pages().unwrap()[0].media_box, [0.0, 0.0, 4.0, 3.0]);
     let r = render(&pdf, 72.0);
     assert_eq!((r.pixmap.w, r.pixmap.h), (4, 3));
@@ -306,7 +306,7 @@ fn from_rgba_prints_what_you_see() {
         }
     }
     let two = from_rgba(&[RgbaPage { width: 4, height: 3, rgba: &rgba }, RgbaPage { width: 2, height: 2, rgba: &rgba[..16] }], 144.0).unwrap();
-    let pages = Document::parse(&two).unwrap().pages().unwrap();
+    let pages = common::host::parse(&two).unwrap().pages().unwrap();
     assert_eq!(pages.len(), 2);
     assert_eq!(pages[0].media_box, [0.0, 0.0, 2.0, 1.5]);
     assert_eq!(pages[1].media_box, [0.0, 0.0, 1.0, 1.0]);
@@ -320,7 +320,7 @@ fn pixel_core_deflate_inflates_back() {
     for data in [Vec::new(), b"hello hello hello hello".to_vec(), long] {
         let z = pixel_core::deflate::compress(&data).unwrap();
         assert_eq!(&z[..2], &[0x78, 0x01]);
-        assert!(pdf_core::filters::flate(&z).unwrap() == data);
+        assert!(common::host::flate(&z).unwrap() == data);
     }
 }
 
@@ -334,7 +334,7 @@ const JBM: &str = "jetbrains-mono/JetBrainsMono-Variable.ttf";
 
 /// Page 0 through PDF2 with PDF3's GlyphSink at 72 dpi: the ink (255 - red) and the extracted text.
 fn glyph_render(pdf: &[u8]) -> (Vec<u8>, String) {
-    let doc = Document::parse(pdf).unwrap();
+    let doc = common::host::parse(pdf).unwrap();
     let page = &doc.pages().unwrap()[0];
     let fb = Fallback::default();
     let mut sink = GlyphSink::new(&doc, fb);
@@ -393,7 +393,7 @@ fn builder_text_round_trips_through_pdf3() {
     assert_eq!(text, s);
 
     // The font objects: Type0 / Identity-H over CIDFontType2, /CIDToGIDMap /Identity, a subset-tagged name.
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     let (prog, t0, cid) = embedded(&doc, 0, b"F0");
     assert_eq!(t0.name(b"Subtype"), Some(&b"Type0"[..]));
     assert_eq!(t0.name(b"Encoding"), Some(&b"Identity-H"[..]));
@@ -503,7 +503,7 @@ fn builder_text_font_shared_and_cff_refused() {
     }
     let pdf = b.finish();
     assert_eq!(String::from_utf8_lossy(&pdf).matches("/Subtype /Type0").count(), 1);
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     let pages = doc.pages().unwrap();
     let fonts: Vec<pdf_core::Dict> = pages.iter().map(|p| dict_at(&doc, p.resources.get(b"Font").unwrap())).collect();
     assert_eq!(fonts[0].get(b"F0"), fonts[1].get(b"F0"));

@@ -48,8 +48,8 @@ fn iccp(profile: &[u8]) -> Vec<u8> {
 #[test]
 fn png_iccp_surfaces() {
     let profile = icc_core::kat::adobe_rgb_v2();
-    let tagged = pixel_core::decode(&png_with(&[iccp(&profile)])).unwrap();
-    let plain = pixel_core::decode(&encoded(image::ImageFormat::Png)).unwrap();
+    let tagged = pixel_core::decode_within(&png_with(&[iccp(&profile)]), &pixel_core::Budget::for_host()).unwrap();
+    let plain = pixel_core::decode_within(&encoded(image::ImageFormat::Png), &pixel_core::Budget::for_host()).unwrap();
     assert_eq!(tagged.icc.as_deref(), Some(&profile[..]));
     assert_eq!((tagged.width, tagged.height, &tagged.rgba), (plain.width, plain.height, &plain.rgba), "surfaced, not applied");
     // The profile the decoder hands back is one icc_core reads.
@@ -59,12 +59,12 @@ fn png_iccp_surfaces() {
 #[test]
 fn png_cicp_wins_over_iccp() {
     let profile = icc_core::kat::adobe_rgb_v2();
-    let img = pixel_core::decode(&png_with(&[png_chunk(b"cICP", &[1, 13, 0, 1]), iccp(&profile)])).unwrap();
+    let img = pixel_core::decode_within(&png_with(&[png_chunk(b"cICP", &[1, 13, 0, 1]), iccp(&profile)]), &pixel_core::Budget::for_host()).unwrap();
     assert_eq!(img.icc, None, "cICP outranks iCCP (PNG 3rd ed. §11.3.2.6)");
     // A broken iCCP (method byte 1) is dropped as an ancillary chunk, never an error.
     let mut bad = b"x\0\x01".to_vec();
     bad.extend(pixel_core::deflate::compress(&profile).unwrap());
-    assert_eq!(pixel_core::decode(&png_with(&[png_chunk(b"iCCP", &bad)])).unwrap().icc, None);
+    assert_eq!(pixel_core::decode_within(&png_with(&[png_chunk(b"iCCP", &bad)]), &pixel_core::Budget::for_host()).unwrap().icc, None);
 }
 
 #[test]
@@ -84,8 +84,8 @@ fn jpeg_app2_chunks_join_in_order() {
     tagged.extend(app2(2, b)); // written out of order on purpose
     tagged.extend(app2(1, a));
     tagged.extend(&jpeg[2..]);
-    let img = pixel_core::decode(&tagged).unwrap();
-    let plain = pixel_core::decode(&jpeg).unwrap();
+    let img = pixel_core::decode_within(&tagged, &pixel_core::Budget::for_host()).unwrap();
+    let plain = pixel_core::decode_within(&jpeg, &pixel_core::Budget::for_host()).unwrap();
     assert_eq!(img.icc.as_deref(), Some(&profile[..]));
     assert_eq!(img.rgba, plain.rgba, "surfaced, not applied");
 }
@@ -114,8 +114,8 @@ fn webp_iccp_surfaces() {
     let mut file = b"RIFF".to_vec();
     file.extend((body.len() as u32).to_le_bytes());
     file.extend(body);
-    let img = pixel_core::decode(&file).unwrap();
-    let plain = pixel_core::decode(&webp).unwrap();
+    let img = pixel_core::decode_within(&file, &pixel_core::Budget::for_host()).unwrap();
+    let plain = pixel_core::decode_within(&webp, &pixel_core::Budget::for_host()).unwrap();
     assert_eq!(img.icc.as_deref(), Some(&profile[..]));
     assert_eq!(img.rgba, plain.rgba, "surfaced, not applied");
 }
@@ -123,7 +123,7 @@ fn webp_iccp_surfaces() {
 #[test]
 fn untagged_images_keep_icc_none_and_pins() {
     for fmt in [image::ImageFormat::Png, image::ImageFormat::Jpeg, image::ImageFormat::WebP, image::ImageFormat::Gif, image::ImageFormat::Bmp] {
-        let img = pixel_core::decode(&encoded(fmt)).unwrap();
+        let img = pixel_core::decode_within(&encoded(fmt), &pixel_core::Budget::for_host()).unwrap();
         assert_eq!(img.icc, None, "{fmt:?}");
     }
     // The in-tree WebP fixtures carry a REAL profile: the 456-byte v4 sRGB (para curves) libwebp's tools embed. It is
@@ -131,7 +131,7 @@ fn untagged_images_keep_icc_none_and_pins() {
     // (their digests stay pinned in webp_kat.rs).
     for name in ["cat-ll.webp", "grumpycat-ll.webp", "pal8v5-ll.webp"] {
         let b = std::fs::read(format!("{}/tests/fixtures/webp/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
-        let icc = pixel_core::decode(&b).unwrap().icc.expect(name);
+        let icc = pixel_core::decode_within(&b, &pixel_core::Budget::for_host()).unwrap().icc.expect(name);
         assert_eq!(icc.len(), 456, "{name}");
         assert!(icc_core::Profile::parse(&icc).unwrap().is_srgb(), "{name}");
     }
@@ -176,21 +176,21 @@ fn animation_surfaces_icc() {
     // Animated WebP: ICCP after VP8X, the flag set.
     let tagged_webp = webp_tagged(&facetanim("ANIM3.WEBP"), &profile);
     for (name, plain, tagged) in [("apng", apng.clone(), tagged_png), ("webp", facetanim("ANIM3.WEBP"), tagged_webp)] {
-        let mut a = pixel_core::Animation::new(&tagged[..]).unwrap();
+        let mut a = pixel_core::Animation::new_within(&tagged[..], pixel_core::Budget::for_host()).unwrap();
         assert_eq!(a.icc(), Some(&profile[..]), "{name}: Animation::icc");
-        assert_eq!(pixel_core::decode(&tagged).unwrap().icc.as_deref(), Some(&profile[..]), "{name}: decode agrees");
-        assert_eq!(pixel_core::Animation::new(&plain[..]).unwrap().icc(), None, "{name}: untagged");
+        assert_eq!(pixel_core::decode_within(&tagged, &pixel_core::Budget::for_host()).unwrap().icc.as_deref(), Some(&profile[..]), "{name}: decode agrees");
+        assert_eq!(pixel_core::Animation::new_within(&plain[..], pixel_core::Budget::for_host()).unwrap().icc(), None, "{name}: untagged");
         // Surfaced, not applied: every frame's canvas is the untagged file's.
-        let mut b = pixel_core::Animation::new(&plain[..]).unwrap();
+        let mut b = pixel_core::Animation::new_within(&plain[..], pixel_core::Budget::for_host()).unwrap();
         while let (Some(fa), Some(fb)) = (a.next_frame(), b.next_frame()) {
             assert_eq!(fa.unwrap(), fb.unwrap(), "{name}");
             assert!(a.canvas() == b.canvas(), "{name}: canvas moved");
         }
-        let f0 = pixel_core::decode_first_frame(&tagged).unwrap();
+        let f0 = pixel_core::decode_first_frame_within(&tagged, &pixel_core::Budget::for_host()).unwrap();
         assert_eq!(f0.icc.as_deref(), Some(&profile[..]), "{name}: decode_first_frame keeps the profile");
-        assert!(f0.rgba == pixel_core::decode_first_frame(&plain).unwrap().rgba, "{name}: rgba unchanged");
+        assert!(f0.rgba == pixel_core::decode_first_frame_within(&plain, &pixel_core::Budget::for_host()).unwrap().rgba, "{name}: rgba unchanged");
     }
-    assert_eq!(pixel_core::Animation::new(&facetanim("ANIM3.GIF")[..]).unwrap().icc(), None, "GIF carries none");
+    assert_eq!(pixel_core::Animation::new_within(&facetanim("ANIM3.GIF")[..], pixel_core::Budget::for_host()).unwrap().icc(), None, "GIF carries none");
 }
 
 #[test]
@@ -208,8 +208,8 @@ fn decode_first_frame_keeps_the_still_profile() {
     still_webp.extend(&webp[12..]);
     let still_webp = webp_tagged(&still_webp, &profile);
     for (name, b) in [("png", png), ("webp", still_webp)] {
-        let f0 = pixel_core::decode_first_frame(&b).unwrap();
-        let d = pixel_core::decode(&b).unwrap();
+        let f0 = pixel_core::decode_first_frame_within(&b, &pixel_core::Budget::for_host()).unwrap();
+        let d = pixel_core::decode_within(&b, &pixel_core::Budget::for_host()).unwrap();
         assert_eq!(f0.icc.as_deref(), Some(&profile[..]), "{name}");
         assert_eq!(f0.icc, d.icc, "{name}: decode agrees");
         assert!(f0.rgba == d.rgba, "{name}");
@@ -222,7 +222,7 @@ fn iccp_profile_is_the_decoders_rule() {
     let chunk = iccp(&profile);
     let data = &chunk[8..chunk.len() - 4];
     assert_eq!(pixel_core::png::iccp_profile(data).as_deref(), Some(&profile[..]));
-    assert_eq!(pixel_core::png::iccp_profile(data), pixel_core::decode(&png_with(&[chunk.clone()])).unwrap().icc);
+    assert_eq!(pixel_core::png::iccp_profile(data), pixel_core::decode_within(&png_with(&[chunk.clone()]), &pixel_core::Budget::for_host()).unwrap().icc);
     let mut bad = b"x\0\x01".to_vec();
     bad.extend(pixel_core::deflate::compress(&profile).unwrap());
     assert_eq!(pixel_core::png::iccp_profile(&bad), None, "method 1");

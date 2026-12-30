@@ -20,6 +20,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::budget::Meter;
+use crate::limits;
 use crate::cabac::{init_type, Contexts, Engine};
 use crate::inter::{amvp, int_mv, merge_motion, predict_pu, wrap_mv, InterCtx, Part, Pb, PRED_BI, PRED_L0, PRED_L1};
 use crate::intra::{chroma_mode, chroma_mode_422, luma_mode, predict_rext, IntraRext, DC};
@@ -47,6 +49,7 @@ pub struct Storage {
 }
 
 pub struct SliceDecoder<'a> {
+    meter: &'a Meter,
     sps: &'a Sps,
     pps: &'a Pps,
     geo: &'a Geometry,
@@ -98,7 +101,9 @@ pub struct SliceDecoder<'a> {
 }
 
 impl<'a> SliceDecoder<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
+        meter: &'a Meter,
         sps: &'a Sps,
         pps: &'a Pps,
         geo: &'a Geometry,
@@ -112,6 +117,7 @@ impl<'a> SliceDecoder<'a> {
     ) -> SliceDecoder<'a> {
         let slice_qp = sh.slice_qp(pps);
         SliceDecoder {
+            meter,
             sps,
             pps,
             geo,
@@ -215,7 +221,9 @@ impl<'a> SliceDecoder<'a> {
         }
         // qPY_PREV: SliceQpY at the first quantization group of a slice, a tile, or a wavefront row.
         self.reset_qp_prev = !self.sh.dependent_slice_segment_flag || self.first_in_tile(ts) || (wpp && self.row_start(ts, rs));
+        let tree = limits::samples(1 << (2 * g.log2_ctb), self.pic.chroma) as usize;
         loop {
+            self.meter.charge(tree, limits::SAMPLE)?;
             self.coding_tree_unit()?;
             let end = self.eng.terminate() == 1;
             if wpp && (rs % w == 1 || (w > 1 && rs > 1 && g.tile_id[ts as usize] != g.tile_id[g.rs_to_ts[rs as usize - 2] as usize])) {

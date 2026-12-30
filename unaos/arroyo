@@ -15356,7 +15356,7 @@ jobs_image() {
 # plants GATEREVIEW's table proved each gate catches) in a scratch copy of the tree, runs that gate through
 # `_gates_one` there, and needs a non-zero rc whose log names the plant. Witness (host):
 #   GATEPATH selftest: plants=<n> caught=<n> -> PASS
-GATES_SET="glassauth:unaos/scripts/glassauth-gate.sh charter:unaos/scripts/charter-check.sh arch:unaos/scripts/arch-check.py attrkeys:unaos/scripts/attrkeys-check.py status:tools/status-check.py prefs:tools/prefs-schema-check.py appearance:unaos/scripts/appearance-check.py deps:tools/deps-audit/run.py knob:unaos/scripts/knob-hygiene.sh verbs:unaos/scripts/verb-roots.sh banner:unaos/scripts/banner-cert.sh k8reach:unaos/scripts/k8-reach.py sanity:unaos/scripts/sanity-legs.py image-line:unaos/scripts/knob-parity.sh knob-parity-orin:unaos/scripts/knob-parity.sh knob-parity-pi:unaos/scripts/knob-parity.sh mbench-selftest:unaos/scripts/mbench.py specscore:unaos/scripts/orin-specscore.py blueprint:unaos/scripts/blueprint-check.py nonet:unaos/scripts/nonet-check.py nonetreach:unaos/scripts/nonet-reach.py neutral:tools/neutral-check.py firmware:tools/firmware-census.py locktype:unaos/scripts/lock-type.py oneface:unaos/scripts/oneface-check.py kernelwall:unaos/scripts/kernelwall-check.py knob-parity-zenbook:unaos/scripts/knob-parity.sh speccov:unaos/scripts/spec-coverage.sh"
+GATES_SET="glassauth:unaos/scripts/glassauth-gate.sh charter:unaos/scripts/charter-check.sh arch:unaos/scripts/arch-check.py attrkeys:unaos/scripts/attrkeys-check.py status:tools/status-check.py prefs:tools/prefs-schema-check.py appearance:unaos/scripts/appearance-check.py deps:tools/deps-audit/run.py knob:unaos/scripts/knob-hygiene.sh verbs:unaos/scripts/verb-roots.sh banner:unaos/scripts/banner-cert.sh k8reach:unaos/scripts/k8-reach.py sanity:unaos/scripts/sanity-legs.py image-line:unaos/scripts/knob-parity.sh knob-parity-orin:unaos/scripts/knob-parity.sh knob-parity-pi:unaos/scripts/knob-parity.sh mbench-selftest:unaos/scripts/mbench.py specscore:unaos/scripts/orin-specscore.py blueprint:unaos/scripts/blueprint-check.py nonet:unaos/scripts/nonet-check.py nonetreach:unaos/scripts/nonet-reach.py neutral:tools/neutral-check.py firmware:tools/firmware-census.py locktype:unaos/scripts/lock-type.py oneface:unaos/scripts/oneface-check.py kernelwall:unaos/scripts/kernelwall-check.py knob-parity-zenbook:unaos/scripts/knob-parity.sh speccov:unaos/scripts/spec-coverage.sh buffers:unaos/scripts/buffers-check.sh kernelhost:unaos/scripts/kernelhost-check.sh"
 # NEUTRAL (SR166 GATENEUTRAL, BP-shape-4, R16): no board name (orin/rmbp/pi4/jetson/tegra word parts) in an identifier or a
 # string of a shared kernel file (crates/kernel/src minus arch/); comments, `feature = "…"` gates, arch board-module paths
 # and ledger/round citations excepted; the ruled exceptions are tools/neutral.allow, one row + reason each, shrink-only.
@@ -15375,6 +15375,13 @@ GATES_SET="glassauth:unaos/scripts/glassauth-gate.sh charter:unaos/scripts/chart
 # frozen debt seed kernelwall.seed; APP-DEBT only shrinks (STRIA hard; other owners by a `raise` row naming a ledger row that
 # names the file, printed under DEBT GREW). Its own fixture self-test (one plant per RED tag) runs first; NO VERDICT rc 2 if
 # cargo tree or metadata fails offline.
+# KERNELHOST (SR10644 GATE-KERNELHOST): no resolution the kernel is built from turns on a feature that is a host's alone
+# (vp8_core's `host`: a WebP's work without the kernel's second), alone or with its whole workspace; read from `cargo tree`,
+# offline; NO VERDICT rc 2 if that fails, or a listed crate or feature is not there (kernelhost-check.sh).
+# BUFFERS (SR10648 GATE-BUFFERS): in a crate that links budget_core, a line that makes or grows a buffer asks the meter or says
+# its bound, and a crate's count of lines still to do (`# budget_core: open N` in its Cargo.toml) is exact; a higher
+# one is red unless a line `# raise: <reason>` came with it. The one gate that compiles: budget_core/tests/buffers.rs, one file
+# with no dependency, by rustc (~2 s; no cargo, no network). The crates it does not read it names.
 # SPECCOV (zenbook-ledger Z58 SPECCOVERAGE, BP-gates-15): every `:: TAG: … ->` verdict a typed lane's verbs print (verb -> its
 # register/defer fn -> that fn's same-file callee closure; tags by witness-owners.py's SITE, bodies by neutral-check.py's lex)
 # is named by a REQUIRE/OPTIONAL/FORBID/PENDING/COMPLETE/COUNT of the lane's spec or skipped there by `# COVERAGE-SKIP TAG why`;
@@ -15411,6 +15418,8 @@ _gates_one() { # $1 = repo root, $2 = gate name, $3 = log; prints the summary li
         nonet) e=("$R/unaos") ;;   # NONET (B672): the unaos dir (the walk reads crates/kernel/src)
         nonetreach) e=("$R/unaos") ;;   # NONETREACH (B697): the unaos dir (the walk reads crates/kernel/src; imports nonet-check.py beside it)
         locktype) e=("$R/unaos") ;;   # LOCKTYPE (SR188): the unaos dir (the walk reads crates/kernel/src; the lexer is tools/neutral-check.py, imported)
+        buffers) e=("$R") ;;   # BUFFERS (SR10648): the repo root (every crate under unaos/libs)
+        kernelhost) e=("$R") ;;   # KERNELHOST (SR10644): the repo root (cargo's resolution of unaos/, offline)
         kernelwall) e=("$R") ;;   # KERNELWALL (SR10264): the repo root (registry and seed in unaos/scripts, rulings and ledgers in docs/dev)
         neutral|firmware) e=("$R") ;;   # NEUTRAL / FIRMWARE (SR166): the repo root (tools/neutral.allow, unaos/firmware, the ledgers)
         *) e=() ;;
@@ -15454,6 +15463,8 @@ _gates_plant() { # $1 = scratch repo root, $2 = gate: plants the defect, prints 
         oneface)    printf '//! CHARTER: Stria — fulfiller\nconst EDIT_KEYS: [(u8, &str); 1] = [(0, "split")];\n' > "$K/video/zz_gateplant_oneface.rs"; echo zz_gateplant_oneface ;; # ONEFACE (SR1302): a second Stria key table in a kernel file (removed by the video/zz_gateplant_*.rs glob)
         kernelwall) printf 'pub fn kw_edit(t: &mut timeline_core::Timeline) { t.clear(); }\n' >> "$K/allocator.rs"; echo 'RED [mention.grew] KERNEL file allocator.rs' ;; # KERNELWALL (SR10264): the NLE6 shape on a REGISTERED kernel file — the heap's file calls the editor's timeline core (the call wall, no row form); allocator.rs is restored from the selftest's backup
         speccov)    printf 'COMPLETE :: ZZGATEPLANT: nothing ::\n' > "$C/unaos/scripts/specs/zz_gateplant.spec" && printf '# for v in platform:PLATFORM; do :; done # SPEC-%s: zz_gateplant.spec platform\n' COVERAGE >> "$C/unaos/arroyo"; echo zz_gateplant.spec ;; # SPECCOV (Z58): a marked lane whose spec scores none of its verb's verdicts (PLATFORM unscored; the planted comment carries its own `for v in` list, so it is no marker-drift); arroyo is restored from the selftest's backup, the planted spec is read by no later gate (speccov is the set's last row)
+        buffers)    printf 'pub fn zz_gateplant_buffers(a: &mut Vec<u8>, mut b: Vec<u8>) { a.append(&mut b); }\n' >> "$C/unaos/libs/media/vp8_core/src/yuv.rs"; echo zz_gateplant_buffers ;; # BUFFERS (SR10648): Vec's own `append`, once taken for the meter's; no later gate reads yuv.rs
+        kernelhost) sed -i 's|^pixel_core = { path = "../../libs/media/pixel_core", default-features = false }|pixel_core = { path = "../../libs/media/pixel_core" }|' "$C/unaos/crates/kernel/Cargo.toml"; echo 'RED [host] -p unaos-kernel: pixel_core' ;; # KERNELHOST (SR10644): the crate's defaults, which have the feature, left on; last in GATES_SET, so no restore is owed
         *) return 1 ;;
     esac
 }

@@ -4,7 +4,7 @@
 mod common;
 
 use common::PdfBuilder;
-use pdf_core::{Document, Error};
+use pdf_core::Error;
 
 #[test]
 fn page_tree_inheritance_two_levels() {
@@ -19,7 +19,7 @@ fn page_tree_inheritance_two_levels() {
         .stream(9, "", b"q")
         .stream(10, "/Filter /AHx", b"51>");
     for pdf in [b.classic(), b.compressed()] {
-        let doc = Document::parse(&pdf).unwrap();
+        let doc = common::host::parse(&pdf).unwrap();
         let p = doc.pages().unwrap();
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].media_box, [0.0, 0.0, 500.0, 400.0]);
@@ -41,7 +41,7 @@ fn page_tree_inheritance_two_levels() {
 fn page_defaults() {
     let mut b = PdfBuilder::new(1);
     b.obj(1, "<< /Type /Catalog /Pages 2 0 R >>").obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>").obj(3, "<< /Type /Page >>");
-    let p = Document::parse(&b.classic()).unwrap().pages().unwrap();
+    let p = common::host::parse(&b.classic()).unwrap().pages().unwrap();
     assert_eq!(p[0].media_box, [0.0, 0.0, 612.0, 792.0]);
     assert_eq!(p[0].rotate, 0);
 }
@@ -50,10 +50,10 @@ fn page_defaults() {
 fn kids_loop_is_refused() {
     let mut b = PdfBuilder::new(1);
     b.obj(1, "<< /Type /Catalog /Pages 2 0 R >>").obj(2, "<< /Type /Pages /Kids [3 0 R] >>").obj(3, "<< /Type /Pages /Kids [2 0 R] >>");
-    assert_eq!(Document::parse(&b.classic()).unwrap().pages().err(), Some(Error::Loop));
+    assert_eq!(common::host::parse(&b.classic()).unwrap().pages().err(), Some(Error::Loop));
     let mut b = PdfBuilder::new(1);
     b.obj(1, "<< /Type /Catalog /Pages 2 0 R >>").obj(2, "<< /Type /Pages /Kids [3 0 R 3 0 R] >>").obj(3, "<< /Type /Page >>");
-    assert_eq!(Document::parse(&b.classic()).unwrap().pages().err(), Some(Error::Loop));
+    assert_eq!(common::host::parse(&b.classic()).unwrap().pages().err(), Some(Error::Loop));
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn info_strings() {
         .obj(3, "<< /Title (\\376\\377\\000H\\000i) /Author (Caf\\351 \\200) /Subject <FEFF00E9> /Producer 4 0 R >>")
         .obj(4, "(indirect)");
     b.info = Some(3);
-    let doc = Document::parse(&b.classic()).unwrap();
+    let doc = common::host::parse(&b.classic()).unwrap();
     let i = doc.info();
     assert_eq!(i.title.as_deref(), Some("Hi"));
     assert_eq!(i.author.as_deref(), Some("Caf\u{E9} \u{2022}"));
@@ -97,7 +97,7 @@ fn outline_pdf() -> Vec<u8> {
 #[test]
 fn outline_tree_and_dests() {
     use pdf_core::annots::{Dest, LinkAction, View};
-    let doc = Document::parse(&outline_pdf()).unwrap();
+    let doc = common::host::parse(&outline_pdf()).unwrap();
     let o = doc.outlines().unwrap();
     let titles: Vec<&str> = o.iter().map(|i| i.title.as_str()).collect();
     assert_eq!(titles, ["Chapter 1", "Sec 1.1", "Sec 1\u{AE}2", "Deep", "Chapter 2"], "pre-order, UTF-16BE decoded");
@@ -120,7 +120,7 @@ fn outline_next_loop_refused() {
         .obj(10, "<< /Type /Outlines /First 11 0 R >>")
         .obj(11, "<< /Title (A) /Next 12 0 R >>")
         .obj(12, "<< /Title (B) /Next 11 0 R >>");
-    let doc = Document::parse(&b.classic()).unwrap();
+    let doc = common::host::parse(&b.classic()).unwrap();
     assert_eq!(doc.outlines(), Err(Error::Loop), "a broken /Next chain is refused by name");
 }
 
@@ -130,7 +130,7 @@ fn outline_absent_is_empty() {
     b.obj(1, "<< /Type /Catalog /Pages 2 0 R >>")
         .obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 100] >>")
         .obj(3, "<< /Type /Page /Parent 2 0 R >>");
-    assert_eq!(Document::parse(&b.classic()).unwrap().outlines(), Ok(Vec::new()));
+    assert_eq!(common::host::parse(&b.classic()).unwrap().outlines(), Ok(Vec::new()));
 }
 
 // =================================================================================================
@@ -152,7 +152,7 @@ fn outline_actions_refused_and_style() {
         .obj(14, "<< /Title (Next) /Next 15 0 R /A << /S /Named /N /NextPage >> /F 2 >>")
         .obj(15, "<< /Title (Print) /Next 16 0 R /A << /S /Named /N /Print >> /C [0 2 -1] >>")
         .obj(16, "<< /Title (Plain) /Dest [4 0 R /Fit] /C [1 0] >>");
-    let o = Document::parse(&b.classic()).unwrap().outlines().unwrap();
+    let o = common::host::parse(&b.classic()).unwrap().outlines().unwrap();
     assert_eq!(o.len(), 6);
     assert_eq!(o[0].action, Some(LinkAction::Refused("GoToR")), "/GoToR refused by name");
     assert_eq!(o[1].action, Some(LinkAction::Refused("Launch")), "/Launch refused by name");

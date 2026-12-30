@@ -51,6 +51,9 @@ struct Run {
     next: i64,
     size: (u32, u32),
     split: bool,
+    /// Every picture is "not yet" once before it is there (`asked`: it was).
+    slow: bool,
+    asked: bool,
     log: alloc::rc::Rc<core::cell::RefCell<Vec<(u32, i64)>>>,
 }
 
@@ -59,6 +62,10 @@ impl VideoRun for Run {
     fn pull(&mut self) -> Result<Option<Pic>, Error> {
         if self.next >= 100 {
             return Ok(None);
+        }
+        self.asked = self.slow && !self.asked;
+        if self.asked {
+            return Err(super::not_yet(SourceId(self.s)));
         }
         let p = Pic { s: self.s, t: self.next, w: self.size.0, h: self.size.1, split: self.split };
         self.log.borrow_mut().push((self.s, self.next));
@@ -129,6 +136,7 @@ struct Synth {
     /// STRIARENDER C5: the pictures' size (`None`: W x H), the split picture, the sizes a title card was asked at.
     size: Option<(u32, u32)>,
     split: bool,
+    slow: bool,
     titles: Vec<(u32, u32)>,
     pre: u32,
     /// STRIA-CHANNEL-MAP (SR1393): per source index `(delivered, facts)` channel counts (absent: 2, 2); the dup / silent
@@ -172,7 +180,7 @@ impl Source for Synth {
     }
     fn open_video(&mut self, src: SourceId, key_ns: i64, _: bool) -> Result<Run, Error> {
         self.opens.push((src.0, key_ns / TICK_NS));
-        Ok(Run { s: src.0, next: key_ns / TICK_NS, log: self.pulls.clone(), size: self.size.unwrap_or((W, H)), split: self.split })
+        Ok(Run { s: src.0, next: key_ns / TICK_NS, log: self.pulls.clone(), size: self.size.unwrap_or((W, H)), split: self.split, slow: self.slow, asked: false })
     }
     fn title(&mut self, _: &str, _: &crate::TitleStyle, w: u32, h: u32) -> crate::view::Still {
         self.titles.push((w, h));
@@ -303,6 +311,36 @@ fn striarender_speed_and_reverse_pick_by_source_tick() {
         assert_eq!(rgba, &flat(px(ids[0].0, 19 - t)), "reversed tick {t}");
     }
     assert!(rep.seeks >= 2, "a reverse refills from a keyframe: seeks={}", rep.seeks);
+}
+
+/// CODECSIZE (SR10639): a complete source whose pictures are decoded elsewhere says "not yet" from its pull: the step waits
+/// and goes on where it was. The same pictures come out, each pulled once: forward, backwards, through a dissolve.
+#[test]
+fn a_fixed_source_may_answer_not_yet() {
+    let (tl, _) = tl_of(&[(0, 5, 25, 0), (1, 23, 43, 20)], 1);
+    let mix = tl.add_transition(0, 20, crate::TransitionKind::Dissolve, 6).unwrap();
+    let rev = tl.set_reverse(0, 0, true).unwrap();
+    for (tl, name) in [(tl, "cut"), (mix, "dissolve"), (rev, "reverse")] {
+        let play = |slow: bool| {
+            let mut src = Synth { slow, ..Synth::default() };
+            let mut r = Renderer::new(&tl, 0..tl.end(), &src, &src, Budget::UNBOUNDED, Options::default()).unwrap();
+            let (mut f, mut waits) = (Frames::default(), 0);
+            for t in 0..tl.end() {
+                while let Video::Waiting { at } = r.video(&mut src, Some(t), &mut f).unwrap() {
+                    assert_eq!(at, t);
+                    waits += 1;
+                }
+            }
+            let mut pulls = src.pulls.borrow().clone();
+            pulls.sort(); // while one run of a mix waits, the other's next picture may come first
+            (f.0, pulls, src.opens, waits)
+        };
+        let (plain, slow) = (play(false), play(true));
+        assert_eq!((plain.0.len() as i64, plain.3), (tl.end(), 0), "{name}");
+        assert!(plain.0 == slow.0, "{name}: the same pictures");
+        assert_eq!((&plain.1, &plain.2), (&slow.1, &slow.2), "{name}: the same pulls and opens");
+        assert!(slow.3 >= slow.1.len(), "{name}");
+    }
 }
 
 #[test]

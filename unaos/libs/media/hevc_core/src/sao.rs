@@ -8,22 +8,25 @@
 //! slice_sao_chroma_flag; pcm (with pcm_loop_filter_disabled_flag) and transquant bypass samples are left as they are.
 //! HEVCREXTTOOLS (SR345): SaoOffsetVal arrives already shifted by log2_sao_offset_scale_luma / _chroma (ctu.rs `sao`).
 
-use crate::picture::{Picture, F_BYPASS, F_PCM, NO_SLICE};
+use crate::budget::{Meter, Refused};
+use crate::picture::{Picture, Plane, F_BYPASS, F_PCM, NO_SLICE};
 use crate::ps::{Geometry, Pps, Sps};
+use crate::{limits, Result};
 
 /// hPos / vPos of the two neighbours for SaoEoClass 0..3 (Table 8-13 of the 2013 numbering).
 const EO_POS: [[(i32, i32); 2]; 4] = [[(-1, 0), (1, 0)], [(0, -1), (0, 1)], [(-1, -1), (1, 1)], [(1, -1), (-1, 1)]];
 
-pub fn sao_picture(pic: &mut Picture, geo: &Geometry, sps: &Sps, pps: &Pps) {
+pub fn sao_picture(m: &Meter, pic: &mut Picture, geo: &Geometry, sps: &Sps, pps: &Pps) -> Result<()> {
     if !sps.sample_adaptive_offset_enabled_flag {
-        return;
+        return Ok(());
     }
     let nctb = pic.sao.len();
     let any = (0..nctb).any(|i| pic.ctb_slice[i] != NO_SLICE && pic.sao[i].type_idx.iter().any(|&t| t != 0));
     if !any {
-        return;
+        return Ok(());
     }
-    let src = [pic.planes[0].clone(), pic.planes[1].clone(), pic.planes[2].clone()];
+    let copy = |p: &Plane| Ok::<_, Refused>(Plane { data: m.copied(&p.data)?, w: p.w, h: p.h });
+    let src = [copy(&pic.planes[0])?, copy(&pic.planes[1])?, copy(&pic.planes[2])?];
     let pcm_lf_off = sps.pcm.is_some_and(|p| p.loop_filter_disabled);
     let log2 = geo.log2_ctb;
     for rs in 0..nctb {
@@ -31,6 +34,7 @@ pub fn sao_picture(pic: &mut Picture, geo: &Geometry, sps: &Sps, pps: &Pps) {
         if s == NO_SLICE {
             continue;
         }
+        m.charge(limits::samples(1 << (2 * log2), pic.chroma) as usize, limits::SAO)?;
         let info = pic.slices[s as usize];
         let params = pic.sao[rs];
         let (rx, ry) = (rs % geo.width_ctbs as usize, rs / geo.width_ctbs as usize);
@@ -111,4 +115,6 @@ pub fn sao_picture(pic: &mut Picture, geo: &Geometry, sps: &Sps, pps: &Pps) {
             }
         }
     }
+    src.into_iter().for_each(|p| m.give_back(p.data));
+    Ok(())
 }

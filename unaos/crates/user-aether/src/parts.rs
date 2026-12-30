@@ -30,7 +30,7 @@ use pixel_core::Image;
 use crate::net::{self, clock, Asker};
 use crate::sockets;
 use crate::thread::{self, Held, Lock, Thread, WORKERS};
-use crate::{chrome, style, Line, Page};
+use crate::{chrome, pdf, style, Line, Page};
 
 /// The workers that fetch pictures; the one after them is for pages alone.
 pub const HANDS: usize = WORKERS - 1;
@@ -70,12 +70,17 @@ pub struct Picture {
     pub img: Image,
 }
 
-/// A page off the network: its body, the address it came from in the end, and its `Content-Type`.
-pub type Fetched = (Vec<u8>, String, Option<String>);
+/// What became of a page: what came, and the address it came from in the end, or the code of what went wrong.
+pub struct Fetched {
+    pub got: Result<(pdf::Got, String), i64>,
+    /// Its `Content-Type`, as the server said it.
+    pub ctype: Option<String>,
+    /// SR10656: the answer was a PDF, and this is why it is not here.
+    pub lost: Option<&'static str>,
+}
 
 pub enum Got {
-    /// Or the code of what went wrong.
-    Page(Result<Fetched, i64>),
+    Page(Fetched),
     Picture(Picture),
     /// The icon's size and its tile.
     Icon(u32, u32, Vec<u8>),
@@ -142,6 +147,8 @@ struct Rec {
     hosts: Vec<(String, u16, Host)>,
     waits: Waits,
     bytes: u64,
+    /// The time its decoders took (`pixel_core::cost`): all of a page's pictures have `STILL_WORK` together (SR10624).
+    work: u64,
     pictures: usize,
     came: usize,
     taken: u64,
@@ -214,7 +221,7 @@ impl Rec {
     fn new(id: u64, url: String, by: Asker, queue: Vec<(Want, String)>, pictures: usize) -> Rec {
         let now = clock();
         let owed = queue.iter().map(|q| q.0).collect();
-        Rec { id, url, by, queue, owed, done: Vec::new(), hosts: Vec::new(), waits: Waits::default(), bytes: 0, pictures, came: 0, taken: now, ended: now }
+        Rec { id, url, by, queue, owed, done: Vec::new(), hosts: Vec::new(), waits: Waits::default(), bytes: 0, work: 0, pictures, came: 0, taken: now, ended: now }
     }
 }
 
@@ -238,13 +245,13 @@ pub fn fetch_page(url: &str, by: &Asker) -> u64 {
 }
 
 /// The page under `id`, once it came or failed.
-pub fn page(id: u64) -> Option<Result<Fetched, i64>> {
+pub fn page(id: u64) -> Option<Fetched> {
     let mut road = ROAD.lock();
     let d = road.rec(id)?.done.pop()?;
     road.recs.retain(|r| r.id != id);
     Some(match d.got {
         Ok(Got::Page(r)) => r,
-        _ => Err(una_abi::EAGAIN), // no thread was to be had
+        _ => Fetched { got: Err(una_abi::EAGAIN), ctype: None, lost: None }, // no thread was to be had
     })
 }
 
@@ -384,7 +391,12 @@ pub fn stop(id: u64) -> bool {
 
 /// The page is freed, and its parts with it.
 pub fn forget(id: u64) {
-    ROAD.lock().recs.retain(|r| r.id != id);
+    let gone = {
+        let mut road = ROAD.lock();
+        let k = road.recs.iter().position(|r| r.id == id);
+        k.map(|k| road.recs.remove(k))
+    };
+    drop(gone); // a PDF that nobody took removes its file here (spool.rs), and the lock is free
 }
 
 // ---- a worker's side ------------------------------------------------------------------------------------------------
@@ -402,7 +414,7 @@ pub fn work(slot: usize) {
         let got = if want == Want::Page { Ok(Got::Page(net.fetch_page(&src, &by))) } else { one(slot, &mut net, id, &page, want, &src) };
         let mut road = ROAD.lock();
         road.doing[slot] = None;
-        let again = matches!(got, Err(_) | Ok(Got::Page(Err(_)))) && road.yields[slot];
+        let again = matches!(got, Err(_) | Ok(Got::Page(Fetched { got: Err(_), .. }))) && road.yields[slot];
         if let Some(r) = road.rec(id) {
             if r.owed.contains(&want) {
                 if again {
@@ -480,12 +492,12 @@ fn decode(id: u64, bytes: &[u8]) -> Result<((u32, u32), Image), &'static [u8]> {
     let _one = alone();
     // A scaled JPEG is told how much it has: one that is not progressive needs little of it.
     let least = if part { JPEG_COEF / 8 } else { beside };
-    let beside = reserve(id, block(need), beside, least).ok_or(b"memory" as &[u8])?;
+    let (beside, room) = reserve(id, block(need), beside, least).ok_or(b"memory" as &[u8])?;
     let got = if part {
         let limits = pixel_core::jpeg::ScaleLimits { max_coef_bytes: beside, max_out_pixels: need / 4 };
-        pixel_core::decode_jpeg_scaled(bytes, window, limits).map(|s| s.image)
+        pixel_core::jpeg::decode_scaled_within(bytes, window, limits, &room).map(|s| s.image)
     } else {
-        pixel_core::anim::decode_first_frame(bytes)
+        pixel_core::decode_first_frame_within(bytes, &room)
     };
     let img = got.ok().filter(|i| i.width > 0 && i.height > 0 && i.rgba.len() as u64 == need && of(i.width, i.height) == need).map(|mut i| {
         (i.icc, i.text) = (None, Vec::new());
@@ -494,8 +506,9 @@ fn decode(id: u64, bytes: &[u8]) -> Result<((u32, u32), Image), &'static [u8]> {
     });
     let mut road = ROAD.lock();
     // A page that is gone has nothing to be charged to, and its picture is dropped by `work`.
-    if let (Some(_), Some(r)) = (&img, road.rec(id)) {
-        r.bytes += block(need);
+    if let Some(r) = road.rec(id) {
+        r.work += room.spent();
+        r.bytes += if img.is_some() { block(need) } else { 0 };
     }
     img.map(|i| ((w, h), i)).ok_or(b"decode")
 }
@@ -511,15 +524,19 @@ pub fn alone() -> Held<'static, ()> {
 }
 
 /// Whether there is room for a picture of `n` bytes on the page, and for its decoder until it is done: how much of `beside`, `least` or
-/// more. Not when the page is gone.
+/// more, and what the decoder is held to (PIXELSIZE SR10624): all the room there is now, and half of the time the page has left, so that
+/// one that takes for ever leaves the others theirs. Not when the page is gone.
 /// The caller decodes alone, so what an earlier decode took is counted or freed, its page gone or not.
-fn reserve(id: u64, n: u64, beside: u64, least: u64) -> Option<u64> {
+fn reserve(id: u64, n: u64, beside: u64, least: u64) -> Option<(u64, pixel_core::Budget)> {
     let mut road = ROAD.lock();
     let all: u64 = road.recs.iter().map(|r| r.bytes).sum();
     let more = net::TRUST_BYTES.load(Ordering::Relaxed).saturating_sub(TRUST_ROOM);
     let room = road.rec(id).is_some_and(|r| r.bytes + n <= PAGE_BYTES) && all + n <= ALL_BYTES;
-    let beside = beside.min(DECODE_BYTES.checked_sub(all + n + more)?);
-    (room && beside >= least).then_some(beside)
+    let left = DECODE_BYTES.checked_sub(all + n + more)?;
+    let beside = beside.min(left);
+    let budget = pixel_core::still_of(n + left);
+    budget.lap(pixel_core::cost::STILL_WORK.saturating_sub(road.rec(id).map_or(0, |r| r.work)) / 2);
+    (room && beside >= least).then_some((beside, budget))
 }
 
 fn release(id: u64, n: u64) {
@@ -600,7 +617,8 @@ pub fn host_is(id: u64, at: &(String, u16), now: Option<Host>) {
 /// Every page's parts are dropped and every worker has left.
 #[cfg(test)]
 pub fn rest() {
-    ROAD.lock().recs.clear();
+    let gone = core::mem::take(&mut ROAD.lock().recs);
+    drop(gone);
     for t in THREADS.lock().iter_mut() {
         *t = None;
     }
@@ -629,6 +647,12 @@ pub fn now(id: u64) -> (usize, u64) {
     let mut road = ROAD.lock();
     let busy = road.hands.iter().filter(|h| **h == Hand::Busy).count();
     (busy, road.rec(id).map_or(0, |r| r.bytes))
+}
+
+/// The time the page's decoders took.
+#[cfg(test)]
+pub fn spent(id: u64) -> u64 {
+    ROAD.lock().rec(id).map_or(0, |r| r.work)
 }
 
 #[cfg(test)]

@@ -96,7 +96,7 @@ pub const THREAD_STACK: usize = 256 << 10;
 /// The live worker's stack: one at a time.
 static STACK: AtomicUsize = AtomicUsize::new(0);
 
-fn on_worker() -> bool {
+pub fn on_worker() -> bool {
     let (here, low) = (0u8, STACK.load(Ordering::Acquire));
     low != 0 && (&here as *const u8 as usize).wrapping_sub(low) < THREAD_STACK
 }
@@ -139,6 +139,9 @@ static BODY: AtomicUsize = AtomicUsize::new(0);
 impl Thread {
     /// `None`: no room for the stack, or the kernel has no thread to give (said on the wire).
     pub fn spawn(body: extern "C" fn(usize) -> !, arg: usize) -> Option<Thread> {
+        if STACK.load(Ordering::Acquire) != 0 {
+            return None; // one at a time: its stack tells the worker from the window's thread
+        }
         let mut stack: Vec<u8> = Vec::new();
         stack.try_reserve_exact(THREAD_STACK).ok()?;
         let low = stack.as_ptr() as usize;

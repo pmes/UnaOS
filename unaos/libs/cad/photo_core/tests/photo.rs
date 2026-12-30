@@ -13,7 +13,7 @@ use sketch_core::{Constraint, Entity, EntityId, PointRef, dof, profiles, solve};
 
 fn run(s: &Spec) -> Result<Measured, Refusal> {
     let png = fixture::png(s);
-    let img = pixel_core::decode(&png).expect("pixel_core decodes the fixture PNG");
+    let img = pixel_core::decode_within(&png, &pixel_core::Budget::for_host()).expect("pixel_core decodes the fixture PNG");
     measure(&img, PhotoParams::new(5.0), Tol::DEFAULT)
 }
 
@@ -258,7 +258,7 @@ fn lens_photo_recovers_k1() {
 /// VUGPHOTOLENS (SR533): a perfect lens (k1 = 0) takes no term, and every number is bit-equal to the SR503 road.
 #[test]
 fn flat_photo_is_sr503() {
-    let img = pixel_core::decode(&fixture::png(&Spec::good())).expect("pixel_core decodes the fixture PNG");
+    let img = pixel_core::decode_within(&fixture::png(&Spec::good()), &pixel_core::Budget::for_host()).expect("pixel_core decodes the fixture PNG");
     let m = measure(&img, PhotoParams::new(5.0), Tol::DEFAULT).expect("the good photo measures");
     let f = measure_lens(&img, PhotoParams::new(5.0), Tol::DEFAULT, false).expect("the SR503 road measures");
     assert_eq!(m.k1, 0.0);
@@ -280,7 +280,7 @@ fn flat_photo_is_sr503() {
 #[test]
 fn side_photo_gives_thickness() {
     let first = run(&Spec::good()).expect("the good photo measures");
-    let img = pixel_core::decode(&fixture::side_png(&Spec::side(), PART_W, PART_T)).expect("pixel_core decodes the side PNG");
+    let img = pixel_core::decode_within(&fixture::side_png(&Spec::side(), PART_W, PART_T), &pixel_core::Budget::for_host()).expect("pixel_core decodes the side PNG");
     let s = measure_side(&first, &img, PhotoParams::new(5.0), Tol::DEFAULT).expect("the side photo measures");
     eprintln!(
         "photo: side thickness={:.3} sigma={:.4} length={:.3} paired={:.3} prims={:?}",
@@ -295,7 +295,7 @@ fn side_photo_gives_thickness() {
 #[test]
 fn side_photo_of_another_part_refuses() {
     let first = run(&Spec::good()).expect("the good photo measures");
-    let img = pixel_core::decode(&fixture::side_png(&Spec::side(), 40.0, PART_T)).expect("pixel_core decodes the side PNG");
+    let img = pixel_core::decode_within(&fixture::side_png(&Spec::side(), 40.0, PART_T), &pixel_core::Budget::for_host()).expect("pixel_core decodes the side PNG");
     match measure_side(&first, &img, PhotoParams::new(5.0), Tol::DEFAULT) {
         Err(e) => assert_eq!(e.name(), "NoSideMatch", "{e:?}"),
         Ok(s) => panic!("expected NoSideMatch, got length {} thickness {}", s.length_mm, s.thickness_mm),
@@ -328,7 +328,7 @@ fn predicted_raw(s: &Spec, l: f64, t: f64, z: f64) -> (f64, f64) {
 fn side_parallax_corrects_raised_photo() {
     let first = run(&Spec::good()).expect("the good photo measures");
     let s = Spec::side_raised();
-    let img = pixel_core::decode(&fixture::side_raised_png(&s, PART_W, PART_T, PART_H)).expect("pixel_core decodes the raised PNG");
+    let img = pixel_core::decode_within(&fixture::side_raised_png(&s, PART_W, PART_T, PART_H), &pixel_core::Budget::for_host()).expect("pixel_core decodes the raised PNG");
     let r = measure_side_raised(&first, &img, PhotoParams::new(5.0), Tol::DEFAULT).expect("the raised side photo measures");
     let p = r.parallax.expect("the raised road reports its parallax");
     let truth = fixture::camera(&s);
@@ -351,7 +351,7 @@ fn side_parallax_corrects_raised_photo() {
     assert!((p.camera.height_mm - truth.z).abs() < 0.01 * truth.z, "height {} vs {}", p.camera.height_mm, truth.z);
     assert!(nadir_mm < 1.0, "nadir off by {nadir_mm} mm");
 
-    let flat = pixel_core::decode(&fixture::side_png(&s, PART_W, PART_T)).expect("pixel_core decodes the side PNG");
+    let flat = pixel_core::decode_within(&fixture::side_png(&s, PART_W, PART_T), &pixel_core::Budget::for_host()).expect("pixel_core decodes the side PNG");
     let f = measure_side(&first, &flat, PhotoParams::new(5.0), Tol::DEFAULT).expect("the flat side photo measures");
     eprintln!("photo: side-parallax flat thickness={:.3} length={:.3} vs corrected {:.3}", f.thickness_mm, f.length_mm, r.thickness_mm);
     assert!((f.thickness_mm - r.thickness_mm).abs() < 0.05, "flat {} vs corrected {}", f.thickness_mm, r.thickness_mm);
@@ -369,12 +369,12 @@ fn side_parallax_corrects_raised_photo() {
 fn side_parallax_square_camera_takes_camera_mm() {
     let first = run(&Spec::good()).expect("the good photo measures");
     let s = Spec::side_square();
-    let img = pixel_core::decode(&fixture::side_raised_png(&s, PART_W, PART_T, PART_H)).expect("pixel_core decodes the raised PNG");
+    let img = pixel_core::decode_within(&fixture::side_raised_png(&s, PART_W, PART_T, PART_H), &pixel_core::Budget::for_host()).expect("pixel_core decodes the raised PNG");
     let params = PhotoParams { camera_mm: Some(400.0), ..PhotoParams::new(5.0) };
     let r = measure_side_raised(&first, &img, params, Tol::DEFAULT).expect("the square raised photo measures");
     let p = r.parallax.expect("the raised road reports its parallax");
     let (pl, pt) = predicted_raw(&s, PART_W, PART_T, PART_H);
-    let flat = pixel_core::decode(&fixture::side_png(&s, PART_W, PART_T)).expect("pixel_core decodes the side PNG");
+    let flat = pixel_core::decode_within(&fixture::side_png(&s, PART_W, PART_T), &pixel_core::Budget::for_host()).expect("pixel_core decodes the side PNG");
     let f = measure_side(&first, &flat, PhotoParams::new(5.0), Tol::DEFAULT).expect("the flat side photo measures");
     eprintln!(
         "photo: side-parallax square camera_mm=400 raw={:.3}x{:.3} predicted_raw={:.3}x{:.3} corrected={:.3}x{:.3} k={:.4} flat={:.3} tilt={:.2}",
@@ -434,7 +434,7 @@ fn side_parallax_cropped_photo_takes_principal_point() {
 #[test]
 fn lens_term_about_the_principal_point() {
     let s = Spec::lens();
-    let img = pixel_core::decode(&fixture::png(&s)).expect("pixel_core decodes the fixture PNG");
+    let img = pixel_core::decode_within(&fixture::png(&s), &pixel_core::Budget::for_host()).expect("pixel_core decodes the fixture PNG");
     let none = measure(&img, PhotoParams::new(5.0), Tol::DEFAULT).expect("the lens photo measures");
     let centre = Vec2::new(img.width as f64 * 0.5, img.height as f64 * 0.5);
     let at = measure(&img, PhotoParams { principal_px: Some(centre), ..PhotoParams::new(5.0) }, Tol::DEFAULT).expect("the lens photo measures about its centre");
@@ -482,7 +482,7 @@ fn lens_term_about_the_principal_point() {
 fn a_cropped_png_carries_its_principal_point() {
     let s = Spec::lens();
     let full = fixture::render(&s);
-    let img = pixel_core::decode(&fixture::crop_png(&full, 200, 40, 700, 560)).expect("pixel_core decodes the crop PNG");
+    let img = pixel_core::decode_within(&fixture::crop_png(&full, 200, 40, 700, 560), &pixel_core::Budget::for_host()).expect("pixel_core decodes the crop PNG");
     assert_eq!((img.width, img.height), (700, 560));
     let pp = photo_core::crop_principal(&img).expect("the crop carries its meta");
     assert_eq!(pp, Vec2::new(250.0, 320.0));
@@ -540,7 +540,7 @@ fn meta_itxt(key: &str, value: &str, compressed: bool) -> Vec<u8> {
 fn meta_crop() -> (Vec<u8>, pixel_core::Image) {
     let full = fixture::render(&Spec::lens());
     let png = fixture::crop_png(&full, 200, 40, 700, 560);
-    let img = pixel_core::decode(&png).expect("the tEXt crop decodes");
+    let img = pixel_core::decode_within(&png, &pixel_core::Budget::for_host()).expect("the tEXt crop decodes");
     (png, img)
 }
 
@@ -552,7 +552,7 @@ fn a_ztxt_crop_opens_cropped() {
     let mut d = photo_core::CROP_KEY.as_bytes().to_vec();
     d.extend_from_slice(&[0, 0]);
     d.extend_from_slice(&pixel_core::deflate::compress(b"200,40,900,720").expect("zlib"));
-    let img = pixel_core::decode(&meta_retext(&png, &meta_chunk(b"zTXt", &d))).expect("the zTXt crop decodes");
+    let img = pixel_core::decode_within(&meta_retext(&png, &meta_chunk(b"zTXt", &d)), &pixel_core::Budget::for_host()).expect("the zTXt crop decodes");
     assert_eq!(img.text, text_img.text);
     assert_eq!(img.rgba, text_img.rgba);
     let pp = photo_core::crop_principal(&img).expect("the zTXt carries the crop");
@@ -567,7 +567,7 @@ fn an_itxt_crop_opens_cropped_plain_and_compressed() {
     let (png, text_img) = meta_crop();
     for compressed in [false, true] {
         let c = meta_chunk(b"iTXt", &meta_itxt(photo_core::CROP_KEY, "200,40,900,720", compressed));
-        let img = pixel_core::decode(&meta_retext(&png, &c)).expect("the iTXt crop decodes");
+        let img = pixel_core::decode_within(&meta_retext(&png, &c), &pixel_core::Budget::for_host()).expect("the iTXt crop decodes");
         assert_eq!(img.text, text_img.text, "compressed={compressed}");
         assert_eq!(img.rgba, text_img.rgba);
         let pp = photo_core::crop_principal(&img).expect("the iTXt carries the crop");
@@ -593,11 +593,11 @@ fn meta_jpeg(com: &[u8]) -> Vec<u8> {
 /// cropped at (250, 320); a plain comment (no NUL) surfaces no pair.
 #[test]
 fn a_jpeg_com_crop_opens_cropped() {
-    let img = pixel_core::decode(&meta_jpeg(b"vug:crop\x00200,40,900,720")).expect("the hand-built JPEG decodes");
+    let img = pixel_core::decode_within(&meta_jpeg(b"vug:crop\x00200,40,900,720"), &pixel_core::Budget::for_host()).expect("the hand-built JPEG decodes");
     assert_eq!((img.width, img.height), (8, 8));
     let pp = photo_core::crop_principal(&img).expect("the COM carries the crop");
     assert_eq!(pp, Vec2::new(250.0, 320.0));
-    let plain = pixel_core::decode(&meta_jpeg(b"made by a camera")).expect("the plain-comment JPEG decodes");
+    let plain = pixel_core::decode_within(&meta_jpeg(b"made by a camera"), &pixel_core::Budget::for_host()).expect("the plain-comment JPEG decodes");
     assert!(plain.text.is_empty());
     assert_eq!(photo_core::crop_principal(&plain), None);
     eprintln!("photo: crop-meta-itxt jpeg={},{}", pp.x, pp.y);
@@ -614,8 +614,8 @@ fn the_first_crop_in_the_file_wins_whatever_its_chunk() {
     t.extend_from_slice(b"200,40,900,720");
     let text = meta_chunk(b"tEXt", &t);
     let itxt = meta_chunk(b"iTXt", &meta_itxt(photo_core::CROP_KEY, "0,0,700,560", false));
-    let first_text = pixel_core::decode(&meta_retext(&png, &[text.clone(), itxt.clone()].concat())).expect("decodes");
-    let first_itxt = pixel_core::decode(&meta_retext(&png, &[itxt, text].concat())).expect("decodes");
+    let first_text = pixel_core::decode_within(&meta_retext(&png, &[text.clone(), itxt.clone()].concat()), &pixel_core::Budget::for_host()).expect("decodes");
+    let first_itxt = pixel_core::decode_within(&meta_retext(&png, &[itxt, text].concat()), &pixel_core::Budget::for_host()).expect("decodes");
     assert_eq!(first_text.text.len(), 2);
     let a = photo_core::crop_principal(&first_text).expect("crop");
     let b = photo_core::crop_principal(&first_itxt).expect("crop");
@@ -653,20 +653,20 @@ fn xmp_jpeg(app1: &[u8]) -> Vec<u8> {
 #[test]
 fn a_jpeg_xmp_crop_opens_cropped() {
     let app1 = |packet: &str| [&b"http://ns.adobe.com/xap/1.0/\0"[..], packet.as_bytes()].concat();
-    let attr = pixel_core::decode(&xmp_jpeg(&app1(&xmp_packet("vug:crop=\"200,40,900,720\"", "")))).expect("decodes");
+    let attr = pixel_core::decode_within(&xmp_jpeg(&app1(&xmp_packet("vug:crop=\"200,40,900,720\"", ""))), &pixel_core::Budget::for_host()).expect("decodes");
     assert_eq!((attr.width, attr.height), (8, 8));
     assert_eq!(attr.text.len(), 1);
     assert_eq!(attr.text[0].0, pixel_core::png::XMP_KEY);
     let pp = photo_core::crop_principal(&attr).expect("the XMP attribute carries the crop");
     assert_eq!(pp, Vec2::new(250.0, 320.0));
-    let elem = pixel_core::decode(&xmp_jpeg(&app1(&xmp_packet("", "<vug:crop> 200,40,900,720 </vug:crop>")))).expect("decodes");
+    let elem = pixel_core::decode_within(&xmp_jpeg(&app1(&xmp_packet("", "<vug:crop> 200,40,900,720 </vug:crop>"))), &pixel_core::Budget::for_host()).expect("decodes");
     assert_eq!(photo_core::crop_principal(&elem), Some(Vec2::new(250.0, 320.0)));
     let none = xmp_packet("other:crop=\"0,0,700,560\" other:CreatorTool=\"a camera\"", "<other:crop>0,0,700,560</other:crop>");
-    let keyless = pixel_core::decode(&xmp_jpeg(&app1(&none))).expect("decodes");
+    let keyless = pixel_core::decode_within(&xmp_jpeg(&app1(&none)), &pixel_core::Budget::for_host()).expect("decodes");
     assert_eq!(keyless.text.len(), 1);
     assert_eq!(photo_core::crop_principal(&keyless), None);
     let ext = [&b"http://ns.adobe.com/xmp/extension/\0"[..], xmp_packet("vug:crop=\"200,40,900,720\"", "").as_bytes()].concat();
-    let extended = pixel_core::decode(&xmp_jpeg(&ext)).expect("decodes");
+    let extended = pixel_core::decode_within(&xmp_jpeg(&ext), &pixel_core::Budget::for_host()).expect("decodes");
     assert!(extended.text.is_empty());
     assert_eq!(photo_core::crop_principal(&extended), None);
     eprintln!("photo: crop-meta-xmp jpeg={},{}", pp.x, pp.y);
@@ -693,16 +693,16 @@ fn xmp_webp(packet: &str) -> Vec<u8> {
 /// (250, 320) with the same pixels as the plain file; a packet without it surfaces no crop.
 #[test]
 fn a_webp_xmp_crop_opens_cropped() {
-    let plain = pixel_core::decode(include_bytes!("../../../media/pixel_core/tests/fixtures/webp/pal8v5-ll.webp")).expect("the KAT decodes");
+    let plain = pixel_core::decode_within(include_bytes!("../../../media/pixel_core/tests/fixtures/webp/pal8v5-ll.webp"), &pixel_core::Budget::for_host()).expect("the KAT decodes");
     assert!(plain.text.is_empty());
-    let img = pixel_core::decode(&xmp_webp(&xmp_packet("vug:crop=\"200,40,900,720\"", ""))).expect("the XMP WebP decodes");
+    let img = pixel_core::decode_within(&xmp_webp(&xmp_packet("vug:crop=\"200,40,900,720\"", "")), &pixel_core::Budget::for_host()).expect("the XMP WebP decodes");
     assert_eq!((img.width, img.height), (plain.width, plain.height));
     assert_eq!(img.rgba, plain.rgba);
     assert_eq!(img.text.len(), 1);
     assert_eq!(img.text[0].0, pixel_core::png::XMP_KEY);
     let pp = photo_core::crop_principal(&img).expect("the XMP chunk carries the crop");
     assert_eq!(pp, Vec2::new(250.0, 320.0));
-    let keyless = pixel_core::decode(&xmp_webp(&xmp_packet("other:crop=\"0,0,700,560\"", ""))).expect("decodes");
+    let keyless = pixel_core::decode_within(&xmp_webp(&xmp_packet("other:crop=\"0,0,700,560\"", "")), &pixel_core::Budget::for_host()).expect("decodes");
     assert_eq!(keyless.text.len(), 1);
     assert_eq!(photo_core::crop_principal(&keyless), None);
     eprintln!("photo: crop-meta-xmp webp={},{}", pp.x, pp.y);
@@ -771,7 +771,7 @@ fn a_thin_side_off_the_lattice_is_kept() {
         let q = apply(&m.h, p).expect("h maps the outline");
         fixture::paper_to_part(&s, apply(&truth_inv, q).expect("the truth maps back"))
     };
-    let img = pixel_core::decode(&fixture::shim_png(&s)).expect("pixel_core decodes the shim PNG");
+    let img = pixel_core::decode_within(&fixture::shim_png(&s), &pixel_core::Budget::for_host()).expect("pixel_core decodes the shim PNG");
     let m = measure(&img, PhotoParams::new(5.0), Tol::DEFAULT).expect("the shim photo measures");
     let pts: Vec<Vec2> = m.loops[0].iter().map(|&p| to_part(&m, p)).collect();
     // VUGPHOTOSIDETHIN (SR651) diagnostic: the grid the measurement sees, through the public steps (the flat road; k1 below).
@@ -857,7 +857,7 @@ fn a_thin_side_on_a_lattice_line_is_kept() {
     use photo_core::{edges, grid, homography};
     let s = Spec::good();
     let truth_inv = homography::invert(&fixture::homography(&s)).expect("the true homography inverts");
-    let img = pixel_core::decode(&fixture::shim_on_line_png(&s)).expect("pixel_core decodes the on-line shim PNG");
+    let img = pixel_core::decode_within(&fixture::shim_on_line_png(&s), &pixel_core::Budget::for_host()).expect("pixel_core decodes the on-line shim PNG");
     // The rule through the public steps (the flat road: Spec::good has k1 = 0).
     let gray = edges::luma(&img).expect("luma");
     let el = edges::edgels(&gray);
@@ -950,10 +950,10 @@ fn a_thin_side_alongside_the_plate_edge_is_kept() {
         }
         (out, ink, spread, cut, g.width_px)
     };
-    let plain = pixel_core::decode(&fixture::photo_png()).expect("pixel_core decodes the good PNG");
+    let plain = pixel_core::decode_within(&fixture::photo_png(), &pixel_core::Budget::for_host()).expect("pixel_core decodes the good PNG");
     let (none, ..) = stretches(&plain);
     assert!(none.is_empty(), "the plain plate tripped the tone tell: {none:?}");
-    let img = pixel_core::decode(&fixture::shim_on_edge_png(&s)).expect("pixel_core decodes the edge shim PNG");
+    let img = pixel_core::decode_within(&fixture::shim_on_edge_png(&s), &pixel_core::Budget::for_host()).expect("pixel_core decodes the edge shim PNG");
     let (found, ink, spread, cut, width_px) = stretches(&img);
     let (x0, x1) = (fixture::SHIM_EDGE_TIP, fixture::SHIM_EDGE_TIP + fixture::SHIM_EDGE_L);
     let near = |q: Vec2| (q.y - fixture::SHIM_EDGE_Y).abs() <= 1.5 && q.x >= x0 - 1.5 && q.x <= x1 + 1.5;
@@ -1066,7 +1066,7 @@ fn a_thin_side_fits_two_parallel_lines() {
         let q = apply(&m.h, p).expect("h maps the outline");
         fixture::paper_to_part(&s, apply(&truth_inv, q).expect("the truth maps back"))
     };
-    let img = pixel_core::decode(&fixture::shim_png(&s)).expect("pixel_core decodes the shim PNG");
+    let img = pixel_core::decode_within(&fixture::shim_png(&s), &pixel_core::Budget::for_host()).expect("pixel_core decodes the shim PNG");
     let m = measure(&img, PhotoParams::new(5.0), Tol::DEFAULT).expect("the shim photo measures");
     let band = fit::BAND_SIGMA * m.sigma_mm;
     // Every outer line in paper mm and in part mm.
@@ -1164,7 +1164,7 @@ fn a_thin_side_off_the_axes_is_parallel() {
     // ROTATED: SR655's shim fixture turned to 5°, past HV_DEG of the paper's axes, the shim still inside its lattice cell
     // (paper y 37.65 to 35.91 in the 35..40 cell). At 11.5° it crosses the y = 35 line for ~2.5 mm: SR654's crossing case.
     let s = Spec { part_rot_deg: 5.0, ..Spec::good() };
-    let img = pixel_core::decode(&fixture::shim_png(&s)).expect("pixel_core decodes the turned shim PNG");
+    let img = pixel_core::decode_within(&fixture::shim_png(&s), &pixel_core::Budget::for_host()).expect("pixel_core decodes the turned shim PNG");
     let m = measure(&img, PhotoParams::new(5.0), Tol::DEFAULT).expect("the turned shim photo measures");
     let sides: Vec<usize> = m
         .shape
@@ -1209,7 +1209,7 @@ fn a_thin_side_off_the_axes_is_parallel() {
 
     // UN-ROTATED: SR655's fixture as is; both sides on an axis, so nothing new.
     let s0 = Spec::good();
-    let img0 = pixel_core::decode(&fixture::shim_png(&s0)).expect("pixel_core decodes the shim PNG");
+    let img0 = pixel_core::decode_within(&fixture::shim_png(&s0), &pixel_core::Budget::for_host()).expect("pixel_core decodes the shim PNG");
     let m0 = measure(&img0, PhotoParams::new(5.0), Tol::DEFAULT).expect("the shim photo measures");
     assert_eq!(m0.shape.thin[0].len(), 1, "the shim's thin pair at 1.5°: {:?}", m0.shape.thin);
     let cs0 = par_cons(&m0);

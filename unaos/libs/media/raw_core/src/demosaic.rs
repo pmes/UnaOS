@@ -209,7 +209,7 @@ pub fn bilinear_at(m: &[u16], w: usize, h: usize, cfa: &[u8; 4], x: usize, y: us
 
 /// Full-size bilinear demosaic of a `w x h` mosaic to RGBA8.
 pub fn bilinear_rgba(m: &[u16], w: usize, h: usize, cfa: &[u8; 4], tone: &Tone) -> Result<Vec<u8>, Error> {
-    if m.len() < w * h || w == 0 || h == 0 {
+    if w == 0 || h == 0 || w.checked_mul(h).is_none_or(|n| m.len() < n) {
         return Err(Error::Truncated);
     }
     let mut out = crate::zeroed::<u8>(w * h * 4)?;
@@ -229,7 +229,7 @@ pub fn bilinear_rgba(m: &[u16], w: usize, h: usize, cfa: &[u8; 4], tone: &Tone) 
 /// Full-size bilinear demosaic to LINEAR `f32` RGB, `black..white` -> `0.0..1.0` unclamped above white (lux's
 /// `RgbBuffer` contract).
 pub fn bilinear_linear(m: &[u16], w: usize, h: usize, cfa: &[u8; 4], black: u16, white: u16) -> Result<Vec<f32>, Error> {
-    if m.len() < w * h || w == 0 || h == 0 {
+    if w == 0 || h == 0 || w.checked_mul(h).is_none_or(|n| m.len() < n) {
         return Err(Error::Truncated);
     }
     let span = (white.saturating_sub(black)).max(1) as f32;

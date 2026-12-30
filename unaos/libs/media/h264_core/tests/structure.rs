@@ -8,6 +8,7 @@
 //! pictures are refused by name; the Exp-Golomb, emulation-prevention and framing helpers keep
 //! their contracts.
 
+use h264_core::Budget;
 use h264_core::bits::BitReader;
 use h264_core::tables::{CABAC_INIT_MN, RANGE_TAB_LPS, TRANS_IDX_LPS, TRANS_IDX_MPS};
 use h264_core::{nal, Decoder, Error, Frame};
@@ -225,7 +226,7 @@ fn skip_b(total: u32, poc: u32) -> Vec<u8> {
 }
 
 fn decode(stream: &[u8]) -> Result<Vec<Frame>, Error> {
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     d.decode_annexb(stream)?;
     d.flush();
     Ok(d.take_frames())
@@ -408,7 +409,7 @@ fn avcc_samples_decode_like_annexb() {
     avcc.push(1);
     avcc.extend_from_slice(&(strip(&pps_b).len() as u16).to_be_bytes());
     avcc.extend_from_slice(&strip(&pps_b));
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     d.configure_avcc(&avcc).unwrap();
     let mut got = Vec::new();
     for (tag, au) in [(0i64, pcm_idr(2, 2)), (40, skip_p(4, 2))] {
@@ -608,7 +609,7 @@ fn buffering_period_and_pic_timing_note() {
         flat_idr(3, 2),
     ]
     .concat();
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     d.decode_annexb(&s).unwrap();
     d.flush();
     let f = d.take_frames();
@@ -637,7 +638,7 @@ fn malformed_sei_notes_nothing_and_decodes() {
         flat_idr(3, 2),
     ]
     .concat();
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     d.decode_annexb(&s).unwrap();
     d.flush();
     assert_eq!(d.take_frames().len(), 1);
@@ -647,7 +648,7 @@ fn malformed_sei_notes_nothing_and_decodes() {
     let f = decode(&s).unwrap();
     assert_eq!(f.len(), 1);
     assert!(f[0].planes[0].iter().all(|&v| v == 128));
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     d.decode_annexb(&s).unwrap();
     assert!(d.take_hrd_notes().is_empty());
 }

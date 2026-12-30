@@ -16,6 +16,8 @@ pub struct Spec {
     /// (h, v) sampling of each component (1, 3 or 4 of them).
     pub sampling: Vec<(usize, usize)>,
     pub progressive: bool,
+    /// PIXELSIZE (SR10620): a progressive one's AC comes in three passes, the last two refinements, as cameras' tools write.
+    pub refine: bool,
     /// MCUs per restart interval (0: none).
     pub restart: usize,
     /// Adobe APP14 transform (Some(0): CMYK / RGB untouched; Some(2): YCCK).
@@ -29,7 +31,7 @@ pub struct Spec {
 
 impl Spec {
     pub fn new(w: usize, h: usize, sampling: &[(usize, usize)], content: Content) -> Spec {
-        Spec { w, h, sampling: sampling.to_vec(), progressive: false, restart: 0, adobe: None, orientation: None, quality: 85, dc_only: false, content }
+        Spec { w, h, sampling: sampling.to_vec(), progressive: false, refine: false, restart: 0, adobe: None, orientation: None, quality: 85, dc_only: false, content }
     }
 }
 
@@ -42,7 +44,7 @@ pub const CMYK: &[(usize, usize)] = &[(1, 1), (1, 1), (1, 1), (1, 1)];
 
 // ---- contents ----
 
-fn hash(x: usize, y: usize, c: usize) -> u32 {
+pub fn hash(x: usize, y: usize, c: usize) -> u32 {
     let mut s = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ (c as u32).wrapping_mul(0xC2B2_AE3D);
     s ^= s >> 15;
     s = s.wrapping_mul(0x2C1B_3C6D);
@@ -320,6 +322,39 @@ pub fn write(s: &Spec) -> Vec<u8> {
                             continue;
                         }
                     }
+                    if ah > 0 {
+                        // G.1.2.3: an earlier pass's coefficients send a bit each, among the new ones' runs.
+                        let at = |k: usize| b[ZZ[k]].abs() >> al;
+                        let last = (ss..=se).rev().find(|&k| at(k) == 1).unwrap_or(0);
+                        let (mut run, mut more) = (0u32, Vec::new());
+                        for k in ss..=se {
+                            if at(k) == 0 {
+                                run += 1;
+                                continue;
+                            }
+                            while run > 15 && k <= last {
+                                let (c, l) = ac[0xF0];
+                                bw.put(c as u32, l as u32);
+                                more.drain(..).for_each(|b| bw.put(b, 1));
+                                run -= 16;
+                            }
+                            if at(k) > 1 {
+                                more.push(at(k) as u32 & 1);
+                                continue;
+                            }
+                            let (c, l) = ac[((run << 4) | 1) as usize];
+                            bw.put(c as u32, l as u32);
+                            bw.put((b[ZZ[k]] > 0) as u32, 1);
+                            more.drain(..).for_each(|b| bw.put(b, 1));
+                            run = 0;
+                        }
+                        if run > 0 || !more.is_empty() {
+                            let (c, l) = ac[0x00];
+                            bw.put(c as u32, l as u32);
+                            more.drain(..).for_each(|b| bw.put(b, 1));
+                        }
+                        continue;
+                    }
                     let mut run = 0u32;
                     for k in ss.max(1)..=se {
                         let v = b[ZZ[k]] >> al;
@@ -355,8 +390,12 @@ pub fn write(s: &Spec) -> Vec<u8> {
         scan(&mut out, &all, 0, 0, 0, 1);
         scan(&mut out, &all, 0, 0, 1, 0);
         for ci in 0..nc {
-            scan(&mut out, &[ci], 1, 5, 0, 0);
-            scan(&mut out, &[ci], 6, 63, 0, 0);
+            let al = if s.refine { 2 } else { 0 };
+            scan(&mut out, &[ci], 1, 5, 0, al);
+            scan(&mut out, &[ci], 6, 63, 0, al);
+            for al in (0..al).rev() {
+                scan(&mut out, &[ci], 1, 63, al + 1, al);
+            }
         }
     } else {
         scan(&mut out, &all, 0, 63, 0, 0);

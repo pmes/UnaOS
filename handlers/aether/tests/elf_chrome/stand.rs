@@ -30,6 +30,8 @@ pub fn network(answers: Vec<Answer>) -> MutexGuard<'static, ()> {
     let g = ONE.lock().unwrap_or_else(|e| e.into_inner());
     crate::parts::rest();
     crate::sockets::tidy(false);
+    crate::spool::disk::format();
+    crate::spool::reset();
     *ANSWERS.lock().unwrap() = answers;
     ASKED.lock().unwrap().clear();
     SENT.lock().unwrap().clear();
@@ -89,7 +91,12 @@ impl Stand<'_, '_> {
     }
     /// The answer; a host that has none for this address cuts the connection. One that begins `stalls.` says nothing, until the program's
     /// own wait hook ends the wait; one that begins `slow.` takes 60 ms.
-    fn answer(&self) -> Result<Resp, Fail> {
+    /// Its body comes in pieces, by the program's own `Body`; one from `late.` stops half way until this load's time is over.
+    fn answer(&mut self) -> Result<Resp, Fail> {
+        // An answer that comes in and is longer than the memory there is.
+        if self.url.contains("//long.") {
+            return Err(fail("body-memory", una_abi::ENOMEM));
+        }
         if self.url.contains("//stalls.") {
             while tick() {
                 std::thread::sleep(std::time::Duration::from_millis(1));
@@ -101,6 +108,7 @@ impl Stand<'_, '_> {
         }
         let all = ANSWERS.lock().unwrap();
         let a = all.iter().find(|a| a.url == self.url).ok_or(fail("io", una_abi::EIO))?;
+        let whole = a.body.clone();
         let mut headers = Headers::new();
         if let Some(to) = &a.to {
             let _ = headers.set("Location", to);
@@ -108,7 +116,25 @@ impl Stand<'_, '_> {
         if let Some(c) = &a.cookie {
             let _ = headers.set("Set-Cookie", c);
         }
-        Ok(Resp { status: if a.to.is_some() { 302 } else { 200 }, headers, body: a.body.clone(), keep: false })
+        let status = if a.to.is_some() { 302 } else { 200 };
+        drop(all); // other hosts answer meanwhile
+        let mut body = Body::new(&mut self.elf.long, status, &headers);
+        let late = self.url.contains("//late.");
+        let (mut r, mut came) = (Ok(()), 0);
+        for piece in whole.chunks(30_000) {
+            if late && came > whole.len() / 2 {
+                while tick() {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+            came += piece.len();
+            r = body.add(piece.to_vec());
+            if r.is_err() {
+                break;
+            }
+        }
+        let body = body.done(r)?;
+        Ok(Resp { status, headers, body, keep: false })
     }
 }
 

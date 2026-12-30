@@ -82,7 +82,7 @@ pub fn table(make: Option<&str>, model: Option<&str>) -> Option<[i16; 9]> {
         return None;
     }
     let m = model?.trim();
-    let m = if m.len() >= 5 && m[..5].eq_ignore_ascii_case("SONY ") { m[5..].trim_start() } else { m };
+    let m = if m.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("SONY ")) { m[5..].trim_start() } else { m };
     SONY.iter().find(|(p, _)| m.len() >= p.len() && m.as_bytes()[..p.len()].eq_ignore_ascii_case(p.as_bytes())).map(|r| r.1)
 }
 

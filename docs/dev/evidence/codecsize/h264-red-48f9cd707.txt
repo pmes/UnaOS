@@ -1,0 +1,24 @@
+test the_film_in_the_tree_decodes_as_before ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.45s
+test a_level_past_its_range_stays_in_the_integers ... FAILED
+RED a_header_number_past_its_range_is_refused: exit status: 101: SIZES file=0 B | thread 'a_header_number_past_its_range_is_refused' (1059554) panicked at unaos/libs/media/h264_core/src/ps.rs:262:28: | attempt to add with overflow
+test a_header_number_past_its_range_is_refused ... FAILED
+RED a_height_past_the_integers_is_refused: exit status: 101: SIZES file=41 B | thread 'a_height_past_the_integers_is_refused' (1059555) panicked at unaos/libs/media/h264_core/src/ps.rs:143:9: | attempt to multiply with overflow
+test a_height_past_the_integers_is_refused ... FAILED
+test a_flat_picture_and_a_skipped_one_are_read ... ok
+RED a_macroblock_is_decoded_once: exit status: 101: SIZES file=0 B | thread 'a_macroblock_is_decoded_once' (1059562) panicked at unaos/libs/media/h264_core/tests/sizes_h264.rs:244:9: | assertion `left == right` failed |   left: Ok(1) |  right: Err(Invalid("sli
+test a_macroblock_is_decoded_once ... FAILED
+test a_small_picture_is_answered ... ok
+RED an_order_count_past_the_integers_is_refused: exit status: 101: SIZES file=0 B | thread 'an_order_count_past_the_integers_is_refused' (1059565) panicked at /rustc/01f6ddf7588f42ae2d7eb0a2f21d44e8e96674cf/library/core/src/iter/traits/accum.rs:204:1: | attemp
+test an_order_count_past_the_integers_is_refused ... FAILED
+RED a_weight_past_its_range_is_refused: exit status: 101: SIZES file=0 B | thread 'a_weight_past_its_range_is_refused' (1059567) panicked at unaos/libs/media/h264_core/src/inter.rs:489:28: | attempt to multiply with overflow
+test a_weight_past_its_range_is_refused ... FAILED
+RED a_frame_number_under_another_count_is_answered: exit status: 101: SIZES file=0 B | thread 'a_frame_number_under_another_count_is_answered' (1059566) panicked at unaos/libs/media/h264_core/src/decoder.rs:279:20: | attempt to subtract with overflow
+test a_frame_number_under_another_count_is_answered ... FAILED
+RED a_picture_past_every_level_is_refused: signal: 6 (SIGABRT) (core dumped): SIZES file=35 B | memory allocation of 268435456 bytes failed
+test a_picture_past_every_level_is_refused ... FAILED
+RED a_heap_that_is_full_is_an_answer: signal: 6 (SIGABRT) (core dumped): SIZES file=34 B | memory allocation of 4718592 bytes failed
+test a_heap_that_is_full_is_an_answer ... FAILED
+test result: FAILED. 2 passed; 9 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+error: test failed, to rerun pass `-p h264_core --test sizes_h264`
+error: 1 target failed:

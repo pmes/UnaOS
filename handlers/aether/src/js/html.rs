@@ -2214,9 +2214,9 @@ pub fn install(vm: &mut Vm) {
 // ---- AETHERIMGLOADEVENT (LEDGER SR1217): the img element's `load` / `error` — HTML §4.8.4.3 "update the image data" (named tail block) ----
 
 /// AETHERIMGLOADEVENT (SR1217): HTML §4.8.4.3 "update the image data" for `<img>` `el`, run where its source is set (the
-/// `src` setter and setAttribute, the parser, innerHTML): ONE element task, never sync. A data: URL that decodes or an
-/// image the store holds queues `load`; an undecodable data: URL, a present but empty / unresolvable `src` or a non-http
-/// url the store lacks queues `error`; an http(s) image not yet stored is asked of the one off-thread road
+/// `src` setter and setAttribute, the parser, innerHTML): ONE element task, never sync. An
+/// image the store holds queues `load`; a present but empty / unresolvable `src` or a url of no scheme it reads that
+/// the store lacks queues `error`; an http(s) or data: image not yet stored is asked of the one off-thread road
 /// (`images::request_lazy`; a `loading=lazy` one waits for the lazy pass) and settles in [`img_fetch_settled`].
 pub fn img_update_data(el: usize) {
     if !with_doc(|d| d.element(NodeId(el)).is_some_and(|e| e.is_html("img"))) {
@@ -2228,10 +2228,12 @@ pub fn img_update_data(el: usize) {
         }
         return;
     };
-    let ok = if abs.starts_with("data:") {
-        crate::images::get(&abs).is_some()
-    } else if crate::images::has(&abs) {
+    let ok = if crate::images::has(&abs) {
         true
+    } else if abs.starts_with("data:") {
+        crate::images::unfail(&abs); // CODECSIZE (SR10645): decoded off this thread; settles in [`img_fetch_settled`]
+        crate::images::get(&abs);
+        return;
     } else if abs.starts_with("http://") || abs.starts_with("https://") || abs.starts_with("blob:") { crate::images::unfail(&abs); // AETHERIMGLAZYBROKEN (SR1228): a src / srcset / picture mutation decides a new request: the lazy pass asks again
         if !dom::node_ref(el).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow())) {
             crate::images::request_lazy(&abs);

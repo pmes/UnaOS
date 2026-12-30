@@ -84,7 +84,7 @@ fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
 
 #[test]
 fn photo_opens_as_its_measured_sketch() {
-    let img = pixel_core::decode(&photo_core::fixture::photo_png()).expect("decodes");
+    let img = pixel_core::decode_within(&photo_core::fixture::photo_png(), &pixel_core::Budget::for_host()).expect("decodes");
     let m = photo_core::measure(&img, photo_core::PhotoParams::new(photo::PITCH_MM), sketch_core::Tol::DEFAULT).expect("measures");
     let vw = opened();
     let f = face(&vw);
@@ -173,7 +173,7 @@ fn rectangle() -> Viewer {
     let face = SketchFace::over(world_planes()[0].1, sk);
     let paper = Model::from_triangles(&[[-20.0, -20.0, 0.0], [70.0, -20.0, 0.0], [70.0, 50.0, 0.0], [-20.0, 50.0, 0.0]], &[[0, 1, 2], [0, 2, 3]]).expect("paper");
     let png = pixel_core::png::encode::encode_rgba(2, 2, &[255u8; 16]).expect("png");
-    let image = pixel_core::decode(&png).expect("decodes");
+    let image = pixel_core::decode_within(&png, &pixel_core::Budget::for_host()).expect("decodes");
     let mut vw = Viewer::new(paper, "rectangle", (W, H), Preset::Una);
     vw.view.top(&vw.model);
     vw.view.design.face = Some(face);
@@ -1465,14 +1465,14 @@ fn a_dragged_crop_saves_beside_the_photo_and_reopens_measured() {
     crop_drag(&mut vw, (40.0, 40.0), (600.0, 440.0));
     let [x, y, w, h] = photo::crop_rect(ph(&vw)).expect("the drag spans a rectangle");
     assert_eq!(ph(&vw).note.clone().unwrap_or_default(), format!("crop {x},{y} {w}x{h} px: Return keeps it, Esc cancels"));
-    let full = pixel_core::decode(&photo_core::fixture::photo_png()).expect("the fixture decodes");
+    let full = pixel_core::decode_within(&photo_core::fixture::photo_png(), &pixel_core::Budget::for_host()).expect("the fixture decodes");
     assert!((w, h) != (full.width, full.height), "the drag cuts the photo: {x},{y} {w}x{h}");
 
     assert!(key(&mut vw, "Return"));
     let out = dir.join("fixture.crop.png");
     let saved = std::fs::read(&out).expect("the crop is saved beside the photo");
     assert_eq!(saved, photo_core::fixture::crop_png(&full, x, y, w, h), "the cropped pixels with their crop pair, as PNG");
-    let img = pixel_core::decode(&saved).expect("the saved crop decodes");
+    let img = pixel_core::decode_within(&saved, &pixel_core::Budget::for_host()).expect("the saved crop decodes");
     assert_eq!((img.width, img.height), (w, h));
     let pair = img.text.iter().find(|(k, _)| k == photo_core::CROP_KEY).map(|(_, v)| v.clone());
     assert_eq!(pair, Some(format!("{x},{y},{},{}", full.width, full.height)));
@@ -1611,7 +1611,7 @@ fn a_saved_crop_outranks_a_stale_principal_pref_on_reopen() {
     assert_eq!(vw.title, "lens.crop.png", "the face re-opened the saved crop");
     assert_eq!(ph(&vw).prefs.principal_px, Some(stale), "the stale pref is still held");
     let saved = std::fs::read(&out).expect("the crop is saved beside the photo");
-    let img = pixel_core::decode(&saved).expect("the saved crop decodes");
+    let img = pixel_core::decode_within(&saved, &pixel_core::Budget::for_host()).expect("the saved crop decodes");
     assert_eq!(photo_core::crop_frame(&img), Some([200, 40, full.width, full.height]));
     let meta = photo_core::crop_principal(&img).expect("the saved crop states its principal point");
     assert_eq!((meta.x, meta.y), (250.0, 320.0));
@@ -1633,7 +1633,7 @@ fn a_saved_crop_outranks_a_stale_principal_pref_on_reopen() {
     assert_eq!(vw.title, "lens.crop.crop.png", "the face re-opened the crop of the crop");
     assert_eq!(ph(&vw).prefs.principal_px, Some(stale));
     let saved2 = std::fs::read(&out2).expect("the crop of the crop is saved");
-    let img2 = pixel_core::decode(&saved2).expect("it decodes");
+    let img2 = pixel_core::decode_within(&saved2, &pixel_core::Budget::for_host()).expect("it decodes");
     assert_eq!(photo_core::crop_frame(&img2), Some([210, 50, full.width, full.height]), "SR640's composed frame");
     let (_, _, bare2) = photo::open(&saved2, photo::PITCH_MM).expect("the crop of the crop measures with no pref");
     assert_eq!(measured(ph(&vw)), measured(&bare2), "the composed frame keeps the rank");
@@ -1666,7 +1666,7 @@ fn a_meta_free_crop_carries_the_principal_pref_on_reopen() {
     let out = dir.join("lens.crop.png");
     assert_eq!(vw.title, "lens.crop.png", "the face re-opened the saved crop");
     let saved = std::fs::read(&out).expect("the crop is saved beside the photo");
-    let img = pixel_core::decode(&saved).expect("the saved crop decodes");
+    let img = pixel_core::decode_within(&saved, &pixel_core::Budget::for_host()).expect("the saved crop decodes");
     let pair = img.text.iter().find(|(k, _)| k == photo_core::CROP_KEY).map(|(_, v)| v.clone());
     assert_eq!(pair, Some(format!("200,40,{},{},{},{}", full.width, full.height, pref.x, pref.y)), "the pref's point carried");
     assert_eq!(photo_core::crop_frame(&img), Some([200, 40, full.width, full.height]));
@@ -1726,7 +1726,7 @@ fn crop_sketched(tag: &str) -> (Viewer, std::path::PathBuf, [u32; 4], doc_core::
 fn a_sketched_line_survives_the_crop_at_the_same_paper_mm() {
     let (vw, dir, [x, y, w, h], doc, before, line) = crop_sketched("doc");
     let out = dir.join("fixture.crop.png");
-    let full = pixel_core::decode(&photo_core::fixture::photo_png()).expect("the fixture decodes");
+    let full = pixel_core::decode_within(&photo_core::fixture::photo_png(), &pixel_core::Budget::for_host()).expect("the fixture decodes");
     assert_eq!(std::fs::read(&out).expect("the crop is saved beside the photo"), photo_core::fixture::crop_png(&full, x, y, w, h));
     assert_eq!(vw.view.design.journal.doc, doc, "the document is carried, the line at the same paper mm");
     assert!(vw.view.design.journal.dirty(), "the journal stays dirty");

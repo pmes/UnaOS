@@ -67,7 +67,13 @@ struct Inner {
     peak: usize,
     /// Bytes sitting in the free lists (by class size) — with the bump tail, what the heap can hand out without SYS_SBRK.
     listed: usize,
+    /// The reserve ([`SizeClassHeap::reserve`]): what is left of it, `[kept, kept_end)`.
+    kept: usize,
+    kept_end: usize,
 }
+
+/// The largest block the reserve serves.
+const KEPT_MAX: usize = 256 * 1024;
 
 pub struct SizeClassHeap<G: Grow> {
     lock: AtomicBool,
@@ -118,7 +124,7 @@ const fn class_size(c: usize) -> usize {
 
 impl<G: Grow> SizeClassHeap<G> {
     pub const fn new(grow: G) -> Self {
-        SizeClassHeap { lock: AtomicBool::new(false), max_shift: MAX_SHIFT, inner: UnsafeCell::new(Inner { free: [null_mut(); CLASSES], top: 0, end: 0, live: 0, peak: 0, listed: 0 }), grow }
+        SizeClassHeap { lock: AtomicBool::new(false), max_shift: MAX_SHIFT, inner: UnsafeCell::new(Inner { free: [null_mut(); CLASSES], top: 0, end: 0, live: 0, peak: 0, listed: 0, kept: 0, kept_end: 0 }), grow }
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut Inner, &G) -> R) -> R {
@@ -175,7 +181,40 @@ impl<G: Grow> SizeClassHeap<G> {
         })
     }
 
+    /// SR10636: `bytes` set aside for the program's small allocations (256 KiB at most each), handed out only when nothing
+    /// else is left: a program whose large allocations are fallible is not ended by the next small one after they took the
+    /// rest. A block of it goes, once freed, to its class like any other. For a program's start; the bytes gotten, or 0.
+    pub fn reserve(&self, bytes: usize) -> usize {
+        self.with(|i, g| {
+            let p = g.grow(bytes) as usize;
+            if p == 0 {
+                return 0;
+            }
+            (i.kept, i.kept_end) = (p, p + bytes);
+            bytes
+        })
+    }
+
+    /// What is left of the reserve; [`spare`](Self::spare) does not count it.
+    pub fn reserved(&self) -> usize {
+        self.with(|i, _| i.kept_end - i.kept)
+    }
+
     fn take(i: &mut Inner, g: &G, c: usize) -> *mut u8 {
+        let p = Self::take_common(i, g, c);
+        if !p.is_null() || class_size(c) > KEPT_MAX {
+            return p;
+        }
+        let align = class_size(c).min(MAX_ALIGN);
+        let start = (i.kept + align - 1) & !(align - 1);
+        if start + class_size(c) > i.kept_end {
+            return null_mut();
+        }
+        i.kept = start + class_size(c);
+        start as *mut u8
+    }
+
+    fn take_common(i: &mut Inner, g: &G, c: usize) -> *mut u8 {
         let head = i.free[c];
         if !head.is_null() {
             // SAFETY: a free block's first word is the next pointer we stored in `put`.
@@ -423,6 +462,34 @@ mod tests {
             }
         }
         assert_eq!(h.grow.calls.get(), 1, "served from the working set, no further SYS_SBRK");
+    }
+
+    /// SR10636: large blocks take all there is, one of them is freed (it serves its own class alone), and small ones are
+    /// still served, from the reserve; a large one never is.
+    #[test]
+    fn the_reserve_serves_small_blocks_when_nothing_else_is_left() {
+        let h = arena(5 << 20);
+        assert_eq!(h.reserve(1 << 20), 1 << 20);
+        let (big, small) = (Layout::from_size_align(1 << 20, 8).unwrap(), Layout::from_size_align(5_000, 8).unwrap());
+        unsafe {
+            let first = h.alloc(big);
+            while !h.alloc(big).is_null() {}
+            h.dealloc(first, big);
+            let mut p = null_mut();
+            while h.reserved() == 1 << 20 {
+                p = h.alloc(small); // the tail between the large blocks, and the arena's last pieces
+                assert!(!p.is_null());
+            }
+            assert!(h.spare() < (1 << 20) + 8_192 && h.grow.len - h.grow.used.get() < GROW_MIN, "not touched while there was anything else");
+            assert_eq!(h.reserved(), (1 << 20) - 8_192);
+            assert!(h.alloc(Layout::from_size_align(KEPT_MAX + 1, 8).unwrap()).is_null());
+            h.dealloc(p, small);
+            assert_eq!(h.alloc(small), p, "it is its class's now");
+            while h.reserved() > 0 {
+                assert!(!h.alloc(small).is_null());
+            }
+            assert!(h.alloc(small).is_null());
+        }
     }
 
     #[test]

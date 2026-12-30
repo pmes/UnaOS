@@ -7,12 +7,12 @@
 
 mod common;
 
-use pixel_core::{Animation, Error, decode, decode_first_frame};
+use pixel_core::{Animation, Error, decode_within, decode_first_frame_within};
 
 /// Walk `bytes` through `Animation` and compare every frame with `decode`. Returns the frame count.
 fn check(name: &str, bytes: &[u8]) -> Option<usize> {
-    let full = decode(bytes);
-    let anim = Animation::new(bytes);
+    let full = decode_within(bytes, &pixel_core::Budget::for_host());
+    let anim = Animation::new_within(bytes, pixel_core::Budget::for_host());
     let img = match full {
         Ok(img) => img,
         Err(e) => {
@@ -53,9 +53,9 @@ fn check(name: &str, bytes: &[u8]) -> Option<usize> {
         assert_eq!(a.is_animated(), img.frames.is_some(), "{name}: is_animated");
         a.rewind();
     }
-    let f0 = decode_first_frame(bytes).unwrap_or_else(|e| panic!("{name}: decode_first_frame: {e}"));
+    let f0 = decode_first_frame_within(bytes, &pixel_core::Budget::for_host()).unwrap_or_else(|e| panic!("{name}: decode_first_frame: {e}"));
     assert_eq!((f0.width, f0.height), (img.width, img.height), "{name}: first-frame geometry");
-    assert!(f0.rgba == img.rgba, "{name}: decode_first_frame differs from decode().rgba");
+    assert!(f0.rgba == img.rgba, "{name}: decode_first_frame differs from decode_within(, &pixel_core::Budget::for_host()).rgba");
     assert!(f0.frames.is_none(), "{name}: decode_first_frame kept frames");
     Some(want.len())
 }
@@ -146,7 +146,7 @@ fn gif_disposal_previous_holds_one_extra_buffer_then_releases_it() {
     // f0 red at x0 (keep); f1 green at x1 (restore to previous); f2 blue at x0 (none).
     let b = gif(&[(0, RED, 1, 10), (1, GREEN, 3, 20), (0, BLUE, 0, 30)], Some(0));
     check("hand/disposal3.gif", &b).unwrap();
-    let mut a = Animation::new(&b).unwrap();
+    let mut a = Animation::new_within(&b, pixel_core::Budget::for_host()).unwrap();
     assert_eq!((a.frame_count(), a.loop_count()), (3, Some(0)));
     a.next_frame().unwrap().unwrap();
     assert_eq!((px(&a, 0), px(&a, 1), a.buffers_held()), ([255, 0, 0, 255], [0, 0, 0, 0], 1));
@@ -162,9 +162,9 @@ fn gif_disposal_previous_holds_one_extra_buffer_then_releases_it() {
 fn gif_disposal_background_and_first_frame() {
     let b = gif(&[(0, RED, 2, 10), (1, GREEN, 0, 10)], None);
     check("hand/disposal2.gif", &b).unwrap();
-    let f0 = decode_first_frame(&b).unwrap();
+    let f0 = decode_first_frame_within(&b, &pixel_core::Budget::for_host()).unwrap();
     assert_eq!(&f0.rgba[..], &[255, 0, 0, 255, 0, 0, 0, 0]);
-    let mut a = Animation::new(&b).unwrap();
+    let mut a = Animation::new_within(&b, pixel_core::Budget::for_host()).unwrap();
     a.next_frame();
     a.next_frame();
     assert_eq!((px(&a, 0), px(&a, 1)), ([0, 0, 0, 0], [0, 255, 0, 255]));
@@ -175,18 +175,18 @@ fn gif_disposal_background_and_first_frame() {
 fn gif_single_frame_is_a_still_and_a_broken_tail_ends_in_error() {
     let b = gif(&[(0, RED, 0, 10)], Some(0));
     assert_eq!(check("hand/one.gif", &b), Some(1));
-    let a = Animation::new(&b).unwrap();
+    let a = Animation::new_within(&b, pixel_core::Budget::for_host()).unwrap();
     assert_eq!((a.frame_count(), a.is_animated(), a.loop_count()), (1, false, None));
     // A second Image Descriptor cut off inside its header: decode refuses the file, the stream shows
     // frame 0 and then reports the break; decode_first_frame still answers frame 0.
     let mut cut = gif(&[(0, RED, 0, 10)], None);
     cut.pop();
     cut.extend_from_slice(&[0x2C, 1, 0]);
-    assert_eq!(decode(&cut).unwrap_err(), Error::Truncated);
-    let mut a = Animation::new(&cut).unwrap();
+    assert_eq!(decode_within(&cut, &pixel_core::Budget::for_host()).unwrap_err(), Error::Truncated);
+    let mut a = Animation::new_within(&cut, pixel_core::Budget::for_host()).unwrap();
     assert!(matches!(a.next_frame(), Some(Ok(_))));
     assert_eq!(a.next_frame(), Some(Err(Error::Truncated)));
-    assert_eq!(&decode_first_frame(&cut).unwrap().rgba[..4], &[255, 0, 0, 255]);
+    assert_eq!(&decode_first_frame_within(&cut, &pixel_core::Budget::for_host()).unwrap().rgba[..4], &[255, 0, 0, 255]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -382,7 +382,7 @@ fn staged_fixtures_are_three_frames_with_a_green_frame_one() {
         let (rw, rh, rpx) = common::reference(&bytes).unwrap_or_else(|| panic!("{name}: the image crate refused it"));
         assert_eq!((rw, rh), (8, 8), "{name}: second-opinion geometry");
         assert!(rpx.chunks_exact(4).all(|p| p == FX_RED), "{name}: second opinion's frame 0 is not solid red");
-        let mut a = Animation::new(&bytes[..]).unwrap();
+        let mut a = Animation::new_within(&bytes[..], pixel_core::Budget::for_host()).unwrap();
         assert_eq!((a.width(), a.height(), a.frame_count(), a.loop_count()), (8, 8, 3, Some(0)), "{name}");
         let at = |a: &Animation<&[u8]>, x: usize, y: usize| px(a, y * 8 + x);
         let f0 = a.next_frame().unwrap().unwrap();

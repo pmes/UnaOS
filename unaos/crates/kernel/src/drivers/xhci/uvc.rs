@@ -638,7 +638,7 @@ mod view {
                     let px = pix_of(cc, &copy);
                     let mut img: Option<pixel_core::Image> = None;
                     let (sw, sh) = match px {
-                        Pix::Mjpeg => match pixel_core::decode_jpeg(&copy) {
+                        Pix::Mjpeg => match pixel_core::decode_jpeg_on(&copy, crate::allocator::ROOM) {
                             Ok(i) => {
                                 let d = (i.width as usize, i.height as usize);
                                 img = Some(i);
@@ -1042,7 +1042,7 @@ fn fixture() {
     // MJPEG: a frame with no DHT, through the tree's decoder, then sampled down to 4x4.
     sc.check("mjpeg.pix", (pix_of(*b"YUY2", &MJPEG_NO_DHT) == Pix::Mjpeg) as u64, 1);
     let mut mjpeg_ok = false;
-    match pixel_core::decode_jpeg(&MJPEG_NO_DHT) {
+    match pixel_core::decode_jpeg_on(&MJPEG_NO_DHT, crate::allocator::ROOM) {
         Ok(img) => {
             sc.check("mjpeg.w", img.width as u64, 8);
             sc.check("mjpeg.h", img.height as u64, 8);

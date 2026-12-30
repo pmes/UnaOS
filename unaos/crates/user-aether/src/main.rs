@@ -99,6 +99,7 @@ mod ui;
 mod elide; // FONTSIZE (SR10610): how much of a long text is shaped to be shown
 mod chrome; // AETHERMETAL4 (SR109): the chrome (tabs, omnibox, history, bookmarks, downloads, zoom)
 mod store; // AETHERMETAL4 (SR109): the chrome's files under the home (SYS_WHOAMI + SYS_PATH_*)
+mod spool; // PDFRANGES (SR10656): where a network PDF too long to hold lies, sealed, while it is open
 mod pdf; // PDF4KERNEL (rmbp-ledger B999): a PDF opens over pdf_core — the pdf module's head has the mechanism
 
 use alloc::string::String;
@@ -532,8 +533,7 @@ fn read_volume(path: &str) -> Result<(Vec<u8>, String), i64> {
     let tries: [&str; 2] = [path, if path.starts_with("/system/") { twin.as_str() } else { "" }];
     for t in tries.iter().filter(|t| !t.is_empty()) {
         let r = match vein_ring3::files::read_whole(t.as_bytes(), PAGE_MAX) {
-            Err(e) if e == una_abi::E2BIG => pdf::widen(t), // PDF4KERNEL (B999): a PDF past PAGE_MAX; else refused whole (SR10236)
-            r => r,
+            r => r, // past PAGE_MAX refused whole (SR10236)
         };
         match r {
             Ok(v) if !v.is_empty() => return Ok((v, String::from(*t))),
@@ -562,8 +562,13 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
         Line::new(b":: AETHER: loading how=").put(how).put(b" path=").put(cut(path.as_bytes(), 72)).put(b" ::").wire();
         return;
     }
-    let fetched = if path == chrome::NEWTAB { Ok((chrome::newtab_html(app).into_bytes(), String::from(path))) } else { read_volume(path) }; // SR109
-    arrive(app, page, fonts, g, fetched, None);
+    page.pdf = None; // SR10656: its room, before another is read
+    let fetched = if path == chrome::NEWTAB {
+        parts::Fetched { got: Ok((pdf::Got::Bytes(chrome::newtab_html(app).into_bytes()), String::from(path))), ctype: None, lost: None } // SR109
+    } else {
+        pdf::read(path)
+    };
+    arrive(app, page, fonts, g, fetched);
 }
 
 /// AETHERLOAD (SR10735): the tab loads nothing any more, and its page stays. Whether it did.
@@ -587,20 +592,25 @@ fn stop(app: &mut App, page: &Page) -> bool {
 }
 
 /// The page `g` names is there, or has failed: it takes the place of the last one. It is shown without its pictures and its icon: they
-/// come later ([`frame`]). `ctype`: what the server said it is.
-fn arrive(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, g: Going, fetched: Result<(Vec<u8>, String), i64>, ctype: Option<String>) {
+/// come later ([`frame`]).
+fn arrive(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, g: Going, fetched: parts::Fetched) {
     let Going { path, how, entry, by, .. } = g;
     let path = path.as_str();
     if let Entry::Step(delta, _) = &entry {
         app.hist.go(*delta); // no other step was made meanwhile: each one cancels
     }
-    let source = fetched.as_ref().ok().filter(|_| net::is_net(path)).and_then(|(b, _)| {
-        let mut v = Vec::new();
-        v.try_reserve_exact(b.len()).ok()?;
-        v.extend_from_slice(b);
-        Some(v)
-    });
-    let (fetched, view) = pdf::take(path, fetched, ctype, fonts, app.w, app.h - paint::status_h()); // PDF4KERNEL (B999): a PDF opens as a pdf::View
+    page.pdf = None; // SR10656: this page's place is taken; its file goes, and its room, before another one is opened
+    let source = match &fetched.got {
+        Ok((pdf::Got::Bytes(b), _)) if net::is_net(path) => {
+            let mut v = Vec::new();
+            v.try_reserve_exact(b.len()).ok().map(|()| {
+                v.extend_from_slice(b);
+                v
+            })
+        }
+        _ => None,
+    };
+    let (fetched, view) = pdf::take(path, fetched, fonts, app.w, app.h - paint::status_h()); // PDF4KERNEL (B999): a PDF opens as a pdf::View
     let (html, got, code) = match fetched {
         Ok((b, got)) => (String::from_utf8_lossy(&b).into_owned(), Some(got), 0),
         Err(e) if net::is_net(path) && net::why(e).is_some() => {
@@ -965,7 +975,7 @@ fn page_input(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, ev: u64) {
                 app.focus = None;
                 app.dirty = true;
             }
-            KEY_ESC => exit(0),
+            KEY_ESC => quit(0),
             KEY_UP => app.scroll_to(app.scroll - STEP, page),
             KEY_DOWN => app.scroll_to(app.scroll + STEP, page),
             b' ' => app.scroll_to(app.scroll + page_step, page),
@@ -1088,7 +1098,7 @@ fn page_input(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, ev: u64) {
                 app.dirty = true;
             }
         }
-        INPUT_EV_CLOSE_REQ => exit(0), // the WM asks us to quit: nothing unsaved
+        INPUT_EV_CLOSE_REQ => quit(0), // the WM asks us to quit: nothing unsaved
         _ => {}
     }
 }
@@ -1100,11 +1110,7 @@ fn frame(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts) {
     chrome::parked_parts(app);
     if let Some(got) = app.going.as_ref().filter(|_| !app.pressed).and_then(|g| parts::page(g.id)) {
         if let Some(g) = app.going.take() {
-            let (fetched, ctype) = match got {
-                Ok((body, shown, ctype)) => (Ok((body, shown)), ctype),
-                Err(e) => (Err(e), None),
-            };
-            arrive(app, page, fonts, g, fetched, ctype);
+            arrive(app, page, fonts, g, got);
             app.calm = net::clock() + parts::LATE_MS;
         }
     }
@@ -1147,6 +1153,7 @@ pub extern "C" fn _start() -> ! {
         exit(1);
     }
     sys::WINDOW.store(win as u64, core::sync::atomic::Ordering::Relaxed);
+    pdf::begin(win); // SR10656: what an Aether that did not end well left on the disk, and how much memory there is with no page open
     let mut app = App {
         win,
         surf: (base + 0x5000) as *mut u8,
@@ -1279,8 +1286,9 @@ pub extern "C" fn _start() -> ! {
                 cv = paint::Canvas::new(app.w, app.h);
             }
             app.dirty = false;
+            let mut more = false;
             if let Some(v) = page.pdf.as_mut() {
-                v.paint(&mut cv, app.scroll); // PDF4KERNEL (B999): the pages in place of the (empty) document
+                more = v.paint(&mut cv, app.scroll, &fonts); // PDF4KERNEL (B999): the pages in place of the (empty) document
             } else {
                 match page.tree.as_ref() {
                     Some(t) => fonts.part(txt::Part::Paint, || paint::paint(&mut cv, t, app.scroll, page.bg, &fonts, &page.inks, &marks(&app, &page))),
@@ -1294,10 +1302,12 @@ pub extern "C" fn _start() -> ! {
             wheel_wire(&app, &page, &cv); // AETHERELFPANELSCROLL (SR9729)
             fonts.part(txt::Part::Status, || overlay(&app, &page, &mut cv, &fonts));
             chrome::blit(&app, &cv, &fonts); // SR109: the chrome on top, the page under it
+            app.dirty |= more; // DOCSIZE (SR10655): a PDF page waits for the next frame
         }
         if let Some(u) = start_url.take_if(|_| reported) {
             follow(&mut app, &mut page, &mut fonts, &u, b"argv", net::Asker::Person);
         }
+        spool::again();
         sleep_ms(16);
     }
 }
@@ -1333,10 +1343,17 @@ fn report(path: &[u8], read: bool, p: &Page, cv: &paint::Canvas, ms: u64, total_
     let _ = p.doc;
 }
 
+/// The one way out of a running browser: what it put on the disk for its open pages goes first (spool.rs, SR10656).
+fn quit(code: u64) -> ! {
+    spool::remove_all();
+    exit(code)
+}
+
 #[cfg(not(test))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     write(b":: AETHER: panic ::\n");
+    spool::remove_all();
     exit(vein_ring3::heap::exit_status(3)) // MEMROOM (§S5, CONDITIONS-R3 5): EXIT_OOM when the last allocation failed
 }
 

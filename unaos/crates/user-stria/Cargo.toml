@@ -37,6 +37,8 @@ codegen-units = 1
 [dependencies]
 una-abi = { path = "../una-abi" }
 demux_core = { path = "../../libs/media/demux_core" }
+# BUDGETCORE (SR10636): what a decoder may hold and do, out of this program's one room (src/budget.rs).
+budget_core = { path = "../../libs/sys/budget_core" }
 vp8_core = { path = "../../libs/media/vp8_core" }
 vp9_core = { path = "../../libs/media/vp9_core" }
 av1_core = { path = "../../libs/media/av1_core", optional = true }
@@ -58,7 +60,7 @@ font_core = { path = "../../libs/text/font_core" }
 # STRIACUT (SR10301): the one export sink (src/export.rs), over the render core.
 export_core = { path = "../../libs/media/export_core" }
 # STRIACUT (SR10301): image-sequence files (src/edl/seq.rs sniffs them); already in timeline_core's closure.
-pixel_core = { path = "../../libs/media/pixel_core" }
+pixel_core = { path = "../../libs/media/pixel_core", default-features = false }
 # STRIACUT (SR10301): THE poster rule (src/poster.rs, Quick Look's picture of a film). Its closure is linked already.
 thumb_core = { path = "../../libs/media/thumb_core" }
 

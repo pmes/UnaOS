@@ -14,10 +14,139 @@
 //!
 //! NOT decoded: 2-bit and 64-bit DIBs, OS/2 Huffman 1D and RLE24, embedded ICC profiles (V5).
 
-use crate::{Error, Image, le16, le32};
+use alloc::vec::Vec;
+
+use crate::reduce::{Reduced, Reducer, each_denom};
+use crate::source::{Feed, Source};
+use crate::{Budget, Error, Image, cost, le16, le32};
 
 /// Decode a BMP file to RGBA8.
-pub fn decode(b: &[u8]) -> Result<Image, Error> {
+pub fn decode(b: &[u8], budget: &Budget) -> Result<Image, Error> {
+    let (d, pix) = match headers(b, b.len())? {
+        Kind::Png(at) => return crate::png::decode(&b[at..], budget),
+        Kind::Jpeg(at) => return crate::jpeg::decode_within(&b[at..], budget),
+        Kind::Rows(d, at) => (d, &b[at..]),
+    };
+    let mut out = budget.zeroed(budget.canvas(d.w as u32, d.h as u32, 1)?)?;
+    budget.work(&[((d.w * d.h) as u64, cost::PLAIN), (b.len() as u64, cost::PLAIN)])?;
+    if d.rle {
+        rle(&mut Feed::new(&pix, budget)?, d.w, d.h, d.bpp, |x, r, i| {
+            let o = ((if d.top_down { r } else { d.h - 1 - r }) * d.w + x) * 4;
+            out[o..o + 4].copy_from_slice(&d.pal[i as usize]);
+        });
+    } else {
+        out.chunks_exact_mut(d.w * 4).enumerate().for_each(|(y, line)| {
+            let row = pix.get(d.at(y)..).unwrap_or(&[]);
+            d.row(&row[..d.stride().min(row.len())], line)
+        });
+    }
+    Ok(Image::still(d.w as u32, d.h as u32, out))
+}
+
+/// The most of a file its headers, masks and palette take, of any this decoder reads.
+const HEAD: usize = 4096;
+
+/// PIXELSIZE (SR10620): at `1/k` ([`crate::reduce`]), the file read a window at a time and one row held; of a run-length one
+/// a byte a pixel is held, and a bit.
+pub(crate) fn decode_reduced(src: &dyn Source, show: (u32, u32), budget: &Budget) -> Result<Reduced, Error> {
+    let len = usize::try_from(src.len()).map_err(|_| Error::TooLarge)?;
+    let mut head = budget.zeroed(len.min(HEAD))?;
+    if !src.read(0, &mut head) {
+        return Err(Error::Truncated);
+    }
+    let (d, off) = match headers(&head, len)? {
+        Kind::Rows(d, off) => (d, off),
+        Kind::Png(off) | Kind::Jpeg(off) => {
+            // (Never a BMP in a BMP in a BMP.)
+            let part = Part { src, at: off as u64 };
+            let mut magic = [0u8; 32];
+            let n = part.len().min(32) as usize;
+            if !part.read(0, &mut magic[..n]) || !matches!(crate::sniff(&magic[..n]), Some(crate::Format::Png | crate::Format::Jpeg)) {
+                return Err(Error::Malformed("bmp of a picture that is neither PNG nor JPEG"));
+            }
+            return crate::reduce::decode_reduced_from(&part, show, budget);
+        }
+    };
+    budget.free(head);
+    let mut feed = Feed::part(src, off as u64, (len - off) as u64, budget)?;
+    let (w, h) = (d.w, d.h);
+    let mut line = budget.zeroed(w * 4)?;
+    // A run-length one: its indices, and which pixels it draws.
+    let (mut idx, mut drawn) = (Vec::new(), Vec::new());
+    if d.rle {
+        budget.work(&[((w * h) as u64, cost::PLAIN), (feed.len() as u64, cost::PLAIN)])?;
+        idx = budget.zeroed(w * h)?;
+        drawn = budget.zeroed((w * h).div_ceil(8))?;
+        rle(&mut feed, w, h, d.bpp, |x, r, i| {
+            let o = (if d.top_down { r } else { h - 1 - r }) * w + x;
+            idx[o] = i;
+            drawn[o / 8] |= 1 << (o % 8);
+        });
+    }
+    let mut row = budget.zeroed(if d.rle { 0 } else { d.stride() })?;
+    let made = each_denom(w as u32, h as u32, show, budget, |k| {
+        let mut out = Reducer::new(w, h, 1, k, budget)?;
+        budget.work(&[(w as u64 * h as u64, 2 * cost::PLAIN)])?;
+        for y in 0..h {
+            budget.go_on()?;
+            line.fill(0);
+            if d.rle {
+                for (x, o) in line.chunks_exact_mut(4).enumerate() {
+                    let at = y * w + x;
+                    if drawn[at / 8] >> (at % 8) & 1 != 0 {
+                        o.copy_from_slice(&d.pal[idx[at] as usize]);
+                    }
+                }
+            } else {
+                let n = feed.copy(d.at(y), &mut row);
+                d.row(&row[..n], &mut line);
+            }
+            out.row(&line);
+        }
+        Ok(Some(out.done(budget)))
+    })?;
+    [line, row, idx, drawn].into_iter().for_each(|v| budget.free(v));
+    feed.close(budget);
+    Ok(Reduced::of(made, (w as u32, h as u32), None, 1))
+}
+
+/// A source from a place of it on: the picture a BMP is a wrapper of.
+struct Part<'a> {
+    src: &'a dyn Source,
+    at: u64,
+}
+
+impl Source for Part<'_> {
+    fn len(&self) -> u64 {
+        self.src.len() - self.at
+    }
+    fn read(&self, at: u64, out: &mut [u8]) -> bool {
+        self.src.read(self.at + at, out)
+    }
+    fn whole(&self) -> Option<&[u8]> {
+        self.src.whole().map(|w| &w[self.at as usize..])
+    }
+}
+
+/// What the headers say the pixel array is, and where it begins.
+enum Kind {
+    Png(usize),
+    Jpeg(usize),
+    Rows(Dib, usize),
+}
+
+struct Dib {
+    w: usize,
+    h: usize,
+    bpp: u16,
+    rle: bool,
+    top_down: bool,
+    masks: [u32; 4],
+    pal: [[u8; 4]; 256],
+}
+
+/// The headers of a file of `len` bytes, out of its first [`HEAD`] (or all).
+fn headers(b: &[u8], len: usize) -> Result<Kind, Error> {
     if b.len() < 26 || &b[0..2] != b"BM" {
         return Err(Error::Malformed("bmp header"));
     }
@@ -57,10 +186,12 @@ pub fn decode(b: &[u8]) -> Result<Image, Error> {
     let (w, h) = (width as u32, height.unsigned_abs());
     // BI_JPEG / BI_PNG: the pixel array IS a JPEG / PNG stream.
     if comp == 4 || comp == 5 {
-        let data = b.get(off..).ok_or(Error::Truncated)?;
-        return if comp == 5 { crate::png::decode(data) } else { crate::jpeg::decode(data) };
+        if off > len {
+            return Err(Error::Truncated);
+        }
+        return Ok(if comp == 5 { Kind::Png(off) } else { Kind::Jpeg(off) });
     }
-    let len = crate::rgba_len(w, h)?;
+    crate::sides(w, h)?;
     let (w, h) = (w as usize, h as usize);
 
     // Masks: inside a V2+ header (offset 40), or a 12/16-byte block after a 40-byte header.
@@ -100,59 +231,57 @@ pub fn decode(b: &[u8]) -> Result<Image, Error> {
         }
     }
 
-    let mut out = crate::zeroed(len)?;
-    let pix = b.get(off..).ok_or(Error::Truncated)?;
-    // Row `r` of the file is display row `dy(r)`.
-    let dy = |r: usize| if top_down { r } else { h - 1 - r };
-
-    match (comp, bpp) {
-        (1, 8) | (2, 4) => {
-            rle(pix, w, h, bpp, &pal, &mut out, dy)?;
-        }
-        (0 | 3 | 6, 1 | 4 | 8 | 16 | 24 | 32) => {
-            if bpp <= 8 && bitfields {
-                return Err(Error::Malformed("bmp bitfields on a palette image"));
-            }
-            let stride = (w * bpp as usize).div_ceil(32) * 4;
-            let ch: [(u32, u32); 4] = core::array::from_fn(|i| field(masks[i]));
-            for r in 0..h {
-                let row = match pix.get(r * stride..r * stride + stride) {
-                    Some(x) => x,
-                    None if r * stride < pix.len() => &pix[r * stride..],
-                    None => break, // short pixel array: remaining rows stay transparent
-                };
-                let o = dy(r) * w * 4;
-                for x in 0..w {
-                    let px: [u8; 4] = match bpp {
-                        1 | 4 | 8 => {
-                            let bit = x * bpp as usize;
-                            let Some(&byte) = row.get(bit / 8) else { break };
-                            let i = (byte >> (8 - bpp as usize - bit % 8)) & ((1u16 << bpp) - 1) as u8;
-                            pal[i as usize]
-                        }
-                        24 => {
-                            let Some(p) = row.get(x * 3..x * 3 + 3) else { break };
-                            [p[2], p[1], p[0], 255]
-                        }
-                        _ => {
-                            let v = if bpp == 16 {
-                                let Some(p) = row.get(x * 2..x * 2 + 2) else { break };
-                                u16::from_le_bytes([p[0], p[1]]) as u32
-                            } else {
-                                let Some(p) = row.get(x * 4..x * 4 + 4) else { break };
-                                u32::from_le_bytes([p[0], p[1], p[2], p[3]])
-                            };
-                            let a = if masks[3] == 0 { 255 } else { widen(v, ch[3]) };
-                            [widen(v, ch[0]), widen(v, ch[1]), widen(v, ch[2]), a]
-                        }
-                    };
-                    out[o + x * 4..o + x * 4 + 4].copy_from_slice(&px);
-                }
-            }
-        }
-        _ => return Err(Error::Unsupported("bmp compression / bit depth")),
+    if off > len {
+        return Err(Error::Truncated);
     }
-    Ok(Image::still(w as u32, h as u32, out))
+    let rle = match (comp, bpp) {
+        (1, 8) | (2, 4) => true,
+        (3 | 6, 1 | 4 | 8) => return Err(Error::Malformed("bmp bitfields on a palette image")),
+        (0 | 3 | 6, 1 | 4 | 8 | 16 | 24 | 32) => false,
+        _ => return Err(Error::Unsupported("bmp compression / bit depth")),
+    };
+    Ok(Kind::Rows(Dib { w, h, bpp, rle, top_down, masks, pal }, off))
+}
+
+impl Dib {
+    /// A stored row's bytes, and where row `y` from the top is in the pixel array.
+    fn stride(&self) -> usize {
+        (self.w * self.bpp as usize).div_ceil(32) * 4
+    }
+    fn at(&self, y: usize) -> usize {
+        (if self.top_down { y } else { self.h - 1 - y }) * self.stride()
+    }
+    /// A row out of its stored bytes, over what `out` holds: what a short pixel array leaves out stays as it is (transparent).
+    fn row(&self, row: &[u8], out: &mut [u8]) {
+        let (bpp, masks) = (self.bpp, &self.masks);
+        let ch: [(u32, u32); 4] = core::array::from_fn(|i| field(masks[i]));
+        for (x, o) in out.chunks_exact_mut(4).enumerate() {
+            let px: [u8; 4] = match bpp {
+                1 | 4 | 8 => {
+                    let bit = x * bpp as usize;
+                    let Some(&byte) = row.get(bit / 8) else { break };
+                    let i = (byte >> (8 - bpp as usize - bit % 8)) & ((1u16 << bpp) - 1) as u8;
+                    self.pal[i as usize]
+                }
+                24 => {
+                    let Some(p) = row.get(x * 3..x * 3 + 3) else { break };
+                    [p[2], p[1], p[0], 255]
+                }
+                _ => {
+                    let v = if bpp == 16 {
+                        let Some(p) = row.get(x * 2..x * 2 + 2) else { break };
+                        u16::from_le_bytes([p[0], p[1]]) as u32
+                    } else {
+                        let Some(p) = row.get(x * 4..x * 4 + 4) else { break };
+                        u32::from_le_bytes([p[0], p[1], p[2], p[3]])
+                    };
+                    let a = if masks[3] == 0 { 255 } else { widen(v, ch[3]) };
+                    [widen(v, ch[0]), widen(v, ch[1]), widen(v, ch[2]), a]
+                }
+            };
+            o.copy_from_slice(&px);
+        }
+    }
 }
 
 /// `(shift, bits)` of a contiguous channel mask.
@@ -179,33 +308,27 @@ fn widen(v: u32, (shift, bits): (u32, u32)) -> u8 {
     ((x * 255 + max / 2) / max) as u8
 }
 
-/// BI_RLE8 / BI_RLE4 (the run-length encodings of the DIB spec). Unwritten pixels stay transparent.
-fn rle(
-    p: &[u8],
-    w: usize,
-    h: usize,
-    bpp: u16,
-    pal: &[[u8; 4]; 256],
-    out: &mut [u8],
-    dy: impl Fn(usize) -> usize,
-) -> Result<(), Error> {
+/// BI_RLE8 / BI_RLE4 (the run-length encodings of the DIB spec): `draw(x, stored row, index)`. Unwritten pixels stay
+/// transparent.
+fn rle(p: &mut Feed, w: usize, h: usize, bpp: u16, mut draw: impl FnMut(usize, usize, u8)) {
     let (mut x, mut r, mut i) = (0usize, 0usize, 0usize);
     let mut put = |x: usize, r: usize, idx: u8| {
         if x < w && r < h {
-            let o = (dy(r) * w + x) * 4;
-            out[o..o + 4].copy_from_slice(&pal[idx as usize]);
+            draw(x, r, idx);
         }
     };
-    while i + 1 < p.len() && r < h {
-        let (n, c) = (p[i] as usize, p[i + 1]);
+    while r < h {
+        let (Some(n), Some(c)) = (p.get(i), p.get(i + 1)) else { break };
+        let n = n as usize;
         i += 2;
         if n > 0 {
             // Encoded run: `n` pixels of `c` (RLE4 alternates its two nibbles).
-            for k in 0..n {
+            // PIXELSIZE (SR10620): of a run past the row's end only its length counts.
+            for k in 0..n.min(w.saturating_sub(x)) {
                 let idx = if bpp == 8 { c } else if k % 2 == 0 { c >> 4 } else { c & 15 };
-                put(x, r, idx);
-                x += 1;
+                put(x + k, r, idx);
             }
+            x += n;
             continue;
         }
         match c {
@@ -215,11 +338,9 @@ fn rle(
             }
             1 => break,
             2 => {
-                if i + 1 >= p.len() {
-                    break;
-                }
-                x += p[i] as usize;
-                r += p[i + 1] as usize;
+                let (Some(a), Some(b)) = (p.get(i), p.get(i + 1)) else { break };
+                x += a as usize;
+                r += b as usize;
                 i += 2;
             }
             n => {
@@ -227,7 +348,7 @@ fn rle(
                 let n = n as usize;
                 let bytes = if bpp == 8 { n } else { n.div_ceil(2) };
                 for k in 0..n {
-                    let Some(&byte) = p.get(i + if bpp == 8 { k } else { k / 2 }) else { break };
+                    let Some(byte) = p.get(i + if bpp == 8 { k } else { k / 2 }) else { break };
                     let idx = if bpp == 8 { byte } else if k % 2 == 0 { byte >> 4 } else { byte & 15 };
                     put(x, r, idx);
                     x += 1;
@@ -236,5 +357,4 @@ fn rle(
             }
         }
     }
-    Ok(())
 }

@@ -10,10 +10,11 @@ use alloc::vec::Vec;
 
 use super::super::mq::MqDecoder;
 use super::{be16, be32, byte, generic, mmr_bitmap, region_info, Bitmap, Generic, BAD, MAX_SYMBOLS};
+use crate::budget::{Meter, cost};
 use crate::{Error, MAX_DECODED};
 
 /// 7.4.4 / 6.7.5: a pattern dictionary's patterns, cut from one collective bitmap of (GRAYMAX + 1) x HDPW columns.
-pub(super) fn pattern_dict(b: &[u8]) -> Result<Vec<Bitmap>, Error> {
+pub(super) fn pattern_dict(b: &[u8], m: &Meter) -> Result<Vec<Bitmap>, Error> {
     let f = byte(b, 0)?;
     let template = (f >> 1) & 3;
     let (pw, ph) = (byte(b, 1)? as usize, byte(b, 2)? as usize);
@@ -21,20 +22,26 @@ pub(super) fn pattern_dict(b: &[u8]) -> Result<Vec<Bitmap>, Error> {
     if pw == 0 || ph == 0 || n > MAX_SYMBOLS {
         return Err(BAD);
     }
+    if !m.spend(cost::SEGMENT) || !m.spend_n(n, cost::SYMBOL / 4) || !m.room(n * 64 + (1 << 16)) {
+        return Err(Error::TooLarge);
+    }
     let data = b.get(7..).unwrap_or(&[]);
     let all = if f & 1 != 0 {
-        mmr_bitmap(data, n * pw, ph)?
+        mmr_bitmap(data, n * pw, ph, m)?
     } else {
         let mut dec = MqDecoder::new(data);
         let mut cx = vec![0u8; 1 << 16];
         let at = [(-(pw as i32), 0), (-3, -1), (2, -2), (-2, -2)];
-        generic(&mut dec, &mut cx, n * pw, ph, &Generic { template, tpgdon: false, at }, None)?
+        generic(&mut dec, &mut cx, n * pw, ph, &Generic { template, tpgdon: false, at }, None, m)?
     };
-    (0..n).map(|k| all.columns(k * pw, pw)).collect()
+    let out = (0..n).map(|k| all.columns(k * pw, pw, m)).collect();
+    all.done(m);
+    out
 }
 
 /// Annex C.5: the grey-scale image, `bpp` bit planes decoded most significant first on one decoder and one context array
 /// (or one MMR plane), Gray-decoded; the values row by row.
+#[allow(clippy::too_many_arguments)]
 fn gray_image(
     data: &[u8],
     mmr: bool,
@@ -43,21 +50,28 @@ fn gray_image(
     bpp: u32,
     template: u8,
     skip: Option<&Bitmap>,
+    m: &Meter,
 ) -> Result<Vec<u32>, Error> {
-    let mut vals = vec![0u32; w * h];
+    let n = w.saturating_mul(h);
+    if !m.room(n.saturating_mul(4)) || !m.spend(cost::SEGMENT) || !m.spend_n(n, bpp as u64 * 4 * cost::PLACE + cost::PLACE) {
+        return Err(Error::TooLarge);
+    }
+    let mut vals = Vec::new();
+    vals.try_reserve_exact(n).map_err(|_| Error::TooLarge)?;
+    vals.resize(n, 0u32);
     if bpp == 0 {
         return Ok(vals);
     }
     let mut planes: Vec<Bitmap> = Vec::with_capacity(bpp as usize);
     if mmr {
-        planes.push(mmr_bitmap(data, w, h)?);
+        planes.push(mmr_bitmap(data, w, h, m)?);
     } else {
         let mut dec = MqDecoder::new(data);
         let mut cx = vec![0u8; 1 << 16];
         let at = [(if template <= 1 { 3 } else { 2 }, -1), (-3, -1), (2, -2), (-2, -2)];
         let g = Generic { template, tpgdon: false, at };
         for _ in 0..bpp {
-            planes.push(generic(&mut dec, &mut cx, w, h, &g, skip)?);
+            planes.push(generic(&mut dec, &mut cx, w, h, &g, skip, m)?);
         }
         // Decoded as GSPLANES[bpp - 1] first: index 0 here is the most significant plane.
         planes.reverse();
@@ -69,15 +83,16 @@ fn gray_image(
         }
     }
     for (j, p) in planes.iter().enumerate() {
-        for (v, &bit) in vals.iter_mut().zip(&p.data) {
-            *v |= (bit as u32) << j;
+        for (i, v) in vals.iter_mut().enumerate() {
+            *v |= p.get((i % w) as isize, (i / w) as isize) << j;
         }
     }
+    planes.into_iter().for_each(|p| p.done(m));
     Ok(vals)
 }
 
 /// 7.4.5 / 6.6.5: a halftone region over the referred pattern dictionary `pats`.
-pub(super) fn region(b: &[u8], pats: &[Bitmap]) -> Result<Bitmap, Error> {
+pub(super) fn region(b: &[u8], pats: &[Bitmap], m: &Meter) -> Result<Bitmap, Error> {
     let (w, h, ..) = region_info(b)?;
     let f = byte(b, 17)?;
     let mmr = f & 1 != 0;
@@ -99,15 +114,18 @@ pub(super) fn region(b: &[u8], pats: &[Bitmap]) -> Result<Bitmap, Error> {
     if gw.saturating_mul(gh).saturating_mul(first.w.saturating_mul(first.h)) > MAX_DECODED {
         return Err(Error::TooLarge);
     }
-    let mut out = Bitmap::new(w, h, def)?;
+    let mut out = Bitmap::new(w, h, def, m)?;
+    if !m.spend_n(gw.saturating_mul(gh), 3 * cost::EVAL) {
+        return Err(Error::TooLarge);
+    }
     let at = |mg: i64, ng: i64| ((gx + mg * ry + ng * rx) >> 8, (gy + mg * rx - ng * ry) >> 8);
     let skip = if f & 8 != 0 {
-        let mut s = Bitmap::new(gw, gh, 0)?;
+        let mut s = Bitmap::new(gw, gh, 0, m)?;
         for mg in 0..gh {
             for ng in 0..gw {
                 let (x, y) = at(mg as i64, ng as i64);
                 if x + pw <= 0 || x >= w as i64 || y + ph <= 0 || y >= h as i64 {
-                    s.data[mg * gw + ng] = 1;
+                    s.set(ng, mg);
                 }
             }
         }
@@ -115,12 +133,12 @@ pub(super) fn region(b: &[u8], pats: &[Bitmap]) -> Result<Bitmap, Error> {
     } else {
         None
     };
-    let vals = gray_image(b.get(38..).unwrap_or(&[]), mmr, gw, gh, bpp, template, skip.as_ref())?;
+    let vals = gray_image(b.get(38..).unwrap_or(&[]), mmr, gw, gh, bpp, template, skip.as_ref(), m)?;
     for mg in 0..gh {
         for ng in 0..gw {
             let (x, y) = at(mg as i64, ng as i64);
             let gi = (vals[mg * gw + ng] as usize).min(pats.len() - 1);
-            out.compose(&pats[gi], x, y, combop);
+            out.compose(&pats[gi], x, y, combop, m)?;
         }
     }
     Ok(out)

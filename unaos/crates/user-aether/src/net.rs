@@ -43,7 +43,7 @@
 //
 // SECURITY POLICY (SR86 AETHERORIGIN). Its CORS / CSP / mixed-content / SRI / Referrer modules live in
 // handlers/aether/src/security (std, host-only) and are not linked here. This program runs no script and fetches two kinds of
-// sub-resource, pictures and the page's icon; main.rs `subresource` decides for both, and its rule is [`fetch_sub`]
+// sub-resource, pictures and the page's icon; parts.rs `one` fetches both, and its rule is [`Worker::fetch_sub`]
 // (FONTSIZE, SR10610): what a page that came over `https` holds is asked for over `https` or not at all. The parts of SR86 that live in the shared cores ARE the ones used: the RFC 6265bis jar (cookie.rs) and the
 // redirect credential rule (redirect.rs). Nothing is re-implemented here, so there is no second switch.
 //
@@ -77,6 +77,7 @@ use tls_core::x509::TrustStore;
 use tls_core::CryptoProvider;
 
 use crate::parts::{self, Host};
+use crate::pdf::Got;
 use crate::sockets::{self, Permit, Sock, BUSY, EMFILE, ENFILE};
 use crate::thread::{self, Lock, WORKERS};
 use crate::Line;
@@ -97,8 +98,8 @@ pub mod stand;
 pub const MAX_PER_ORIGIN: usize = http_core::MAX_H1_PER_ORIGIN;
 /// Every navigation (all hops, DNS, connect, TLS, body) finishes inside this or ends `timeout`.
 pub const FETCH_MS: u64 = 30_000;
-/// The largest body read (still content-coded) and decoded; Aether's file pages stop at 1 MiB, the network at 4.
-pub(crate) const BODY_MAX: usize = 4 * 1024 * 1024; // PDF4KERNEL (B999): also pdf.rs's MAX_BYTES, ONE cap
+/// The largest body read, and the most one decodes to; Aether's file pages stop at 1 MiB, the network at 4.
+pub(crate) const BODY_MAX: usize = 4 * 1024 * 1024; // PDF4KERNEL (B999): a PDF off the network too (pdf.rs CAP)
 const UA: &str = "Mozilla/5.0 (UnaOS) Aether/1";
 const ACCEPT: &str = "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8";
 
@@ -279,6 +280,11 @@ pub fn clock() -> u64 {
 /// vein_ring3's wait hook, one for all threads: false (→ ECANCELED) once this worker's fetch has passed its deadline, what it fetches is
 /// no longer wanted, or the program ends. The window's thread waits for nothing.
 fn tick() -> bool {
+    has_time()
+}
+
+/// Whether the load this worker has under way may go on: its own time, and nobody else's (SR10656).
+pub fn has_time() -> bool {
     !thread::ended() && clock() < end().load(Ordering::Relaxed) && thread::me().is_some_and(parts::may_wait)
 }
 
@@ -319,19 +325,153 @@ struct Resp {
     keep: bool,
 }
 
+// ---- a PDF too long to hold (PDFRANGES, LEDGER SR10656) ---------------------------------------------------------
+
+/// The longest PDF taken off the network, onto the disk, and the most that all of them there take together (`spool::Own`).
+pub const SPOOL_MAX: u64 = 512 << 20;
+/// All of its loading ends inside this; no byte for [`FETCH_MS`] ends it sooner. (What came is not
+/// shown meanwhile: QUEUE PDFNETPROGRESS.)
+const SPOOL_MS: u64 = if cfg!(test) { 5_000 } else { 120_000 };
+
+/// What this navigation does with a PDF longer than [`BODY_MAX`], and what became of it.
+#[derive(Default)]
+struct Long {
+    /// It may go to the disk: the caller opens it from there.
+    may: bool,
+    began: u64,
+    file: Option<crate::pdf::Volume>,
+    /// The answer is a PDF, and why it is not all here.
+    why: Option<&'static str>,
+}
+
+/// An answer's body as it comes in: kept, or once it is too long for that and is a PDF, written to a file of its own.
+struct Body<'a> {
+    /// What is not on the disk (yet, when there is a file).
+    kept: Vec<u8>,
+    long: &'a mut Long,
+    ctype: String,
+    coded: bool,
+    whole: bool,
+    /// How long the answer says it is.
+    said: Option<u64>,
+    req: Vec<u8>,
+}
+
+impl<'a> Body<'a> {
+    fn new(long: &'a mut Long, status: u16, h: &Headers) -> Body<'a> {
+        (long.file, long.why) = (None, None);
+        let ctype = h.get("content-type").map(String::from).unwrap_or_default();
+        let said = h.get("content-length").and_then(|v| v.trim().parse().ok());
+        Body { kept: Vec::new(), long, ctype, coded: !encoding::content_codings(h).is_empty(), whole: status == 200, said, req: Vec::new() }
+    }
+
+    fn is_pdf(&self) -> bool {
+        self.long.file.is_some() || crate::pdf::is_pdf(&self.ctype, &self.kept)
+    }
+
+    fn add(&mut self, chunk: Vec<u8>) -> Result<(), Fail> {
+        if self.long.may && self.whole && self.is_pdf() {
+            // It is coming in: longer than a page may take, not for ever.
+            end().store((clock() + FETCH_MS).min(self.long.began + SPOOL_MS), Ordering::Relaxed);
+        }
+        let len = self.kept.len() + chunk.len();
+        if self.long.file.is_none() && len <= BODY_MAX {
+            self.kept.try_reserve(chunk.len()).map_err(|_| fail("body-memory", una_abi::ENOMEM))?;
+            self.kept.extend_from_slice(&chunk);
+            return Ok(());
+        }
+        if self.long.file.is_none() {
+            // Its first bytes say it is one, whatever its type says: no other answer goes to the disk.
+            let head = &self.kept[..self.kept.len().min(1024)];
+            if !self.long.may || !self.whole || self.coded || !head.windows(5).any(|w| w == b"%PDF-") {
+                return Err(fail("body-too-large", BODY_MAX as i64));
+            }
+            let said = self.said.unwrap_or(0);
+            if said > SPOOL_MAX {
+                return Err(fail("pdf-too-large", una_abi::E2BIG));
+            }
+            let f = self.long.file.insert(crate::pdf::Volume::spool().map_err(|why| fail(why, una_abi::EIO))?);
+            if said > f.most() {
+                return Err(fail("pdf-no-room", una_abi::E2BIG));
+            }
+            let mut kept = core::mem::take(&mut self.kept);
+            self.write(&mut kept)?;
+        }
+        // Whole pieces only: a chunk is one packet's 1,446 bytes, and each write is a commit of the volume (some 80 ms in QEMU).
+        self.kept.try_reserve(chunk.len()).map_err(|_| fail("body-memory", una_abi::ENOMEM))?;
+        self.kept.extend_from_slice(&chunk);
+        let whole = self.kept.len() / una_abi::PATH_IO_MAX * una_abi::PATH_IO_MAX;
+        if whole == 0 {
+            return Ok(());
+        }
+        let mut b = core::mem::take(&mut self.kept);
+        self.write(&mut b[..whole])?;
+        b.drain(..whole);
+        self.kept = b;
+        Ok(())
+    }
+
+    /// `b` is sealed where it stands, and written.
+    fn write(&mut self, b: &mut [u8]) -> Result<(), Fail> {
+        let Some(f) = &mut self.long.file else { return Ok(()) };
+        // The network is asked for the time only while it waits; behind a slow disk there is always a packet ready.
+        if !has_time() {
+            return Err(fail("timeout", vein_ring3::net::ECANCELED));
+        }
+        let len = f.len + b.len() as u64;
+        if len > SPOOL_MAX {
+            return Err(fail("pdf-too-large", una_abi::E2BIG));
+        }
+        if len > f.most() {
+            return Err(fail("pdf-no-room", una_abi::E2BIG));
+        }
+        // Still busy when the load's time ends: that is slow, not full.
+        f.append(b, &mut self.req).map_err(|e| fail(if e == una_abi::EAGAIN { "timeout" } else { "pdf-disk" }, e))
+    }
+
+    /// The body, or its failure told to the page that stands in for a PDF.
+    fn done(mut self, mut r: Result<(), Fail>) -> Result<Vec<u8>, Fail> {
+        let pdf = self.is_pdf();
+        if self.long.file.is_some() {
+            let mut rest = core::mem::take(&mut self.kept);
+            r = r.and_then(|()| self.write(&mut rest));
+        }
+        r.map(|()| self.kept).inspect_err(|f| {
+            self.long.file = None;
+            self.long.why = pdf.then_some(match f.why {
+                "body-too-large" if self.coded => "net-compressed",
+                "body-too-large" => "net-too-large",
+                "body-memory" => "net-memory",
+                "pdf-too-large" => "net-over-cap",
+                "pdf-no-room" => "net-no-room",
+                "pdf-no-home" => "net-no-home",
+                "pdf-disk" => "net-disk",
+                "timeout" => "net-timeout",
+                _ => "net-lost",
+            });
+        })
+    }
+}
+
 /// Send `head` and read one whole response over `t`.
-fn exchange<T: VeinTransport + ?Sized>(t: &mut T, head: &[u8], said_close: bool) -> Result<Resp, Fail> {
+fn exchange<T: VeinTransport + ?Sized>(t: &mut T, head: &[u8], said_close: bool, long: &mut Long) -> Result<Resp, Fail> {
     let mut c = Conn::new(Wire(t));
     c.send(head, &[]).map_err(|e| http_fail(&e))?;
     let (rh, framing) = c.read_head("GET").map_err(|e| http_fail(&e))?;
     let mut dec = BodyDecoder::new(framing);
-    let mut body = Vec::new();
-    while let Some(chunk) = c.read_body(&mut dec).map_err(|e| http_fail(&e))? {
-        if body.len() + chunk.len() > BODY_MAX {
-            return Err(fail("body-too-large", BODY_MAX as i64));
+    let mut body = Body::new(long, rh.status, &rh.headers);
+    let r = loop {
+        match c.read_body(&mut dec).map_err(|e| http_fail(&e)) {
+            Ok(Some(chunk)) => {
+                if let Err(e) = body.add(chunk) {
+                    break Err(e);
+                }
+            }
+            Ok(None) => break Ok(()),
+            Err(e) => break Err(e),
         }
-        body.extend_from_slice(&chunk);
-    }
+    };
+    let body = body.done(r)?;
     let keep = h1::keep_alive(&rh, framing, said_close) && c.buffered() == 0;
     Ok(Resp { status: rh.status, headers: rh.headers, body, keep })
 }
@@ -339,7 +479,7 @@ fn exchange<T: VeinTransport + ?Sized>(t: &mut T, head: &[u8], said_close: bool)
 /// One GET over HTTP/2 (the server chose `h2` by ALPN): the preface and SETTINGS exchange, one stream, the whole
 /// answer. A protocol failure (GOAWAY, RST_STREAM, a malformed frame) is `h2-protocol`; the transport's own errors
 /// keep their names (`timeout`, `io`).
-fn exchange_h2<T: VeinTransport + ?Sized>(t: &mut T, authority: &str, target: &str, h: &Headers) -> Result<Resp, Fail> {
+fn exchange_h2<T: VeinTransport + ?Sized>(t: &mut T, authority: &str, target: &str, h: &Headers, long: &mut Long) -> Result<Resp, Fail> {
     let h2_fail = |e: http_core::Error| match &e {
         http_core::Error::Io(s) if !s.starts_with("errno") => fail("h2-protocol", vein_ring3::tls::EPROTO),
         _ => http_fail(&e),
@@ -347,14 +487,20 @@ fn exchange_h2<T: VeinTransport + ?Sized>(t: &mut T, authority: &str, target: &s
     let mut c = H2Conn::handshake(Wire(t)).map_err(h2_fail)?;
     let id = c.send_request("GET", "https", authority, target, h, &[]).map_err(h2_fail)?;
     let (status, headers) = c.read_head(id).map_err(h2_fail)?;
-    let mut body = Vec::new();
-    while let Some(chunk) = c.read_data(id).map_err(h2_fail)? {
-        if body.len() + chunk.len() > BODY_MAX {
-            let _ = c.cancel(id);
-            return Err(fail("body-too-large", BODY_MAX as i64));
+    let mut body = Body::new(long, status, &headers);
+    let r = loop {
+        match c.read_data(id).map_err(h2_fail) {
+            Ok(Some(chunk)) => {
+                if let Err(e) = body.add(chunk) {
+                    let _ = c.cancel(id);
+                    break Err(e);
+                }
+            }
+            Ok(None) => break Ok(()),
+            Err(e) => break Err(e),
         }
-        body.extend_from_slice(&chunk);
-    }
+    };
+    let body = body.done(r)?;
     c.close_stream(id);
     Ok(Resp { status, headers, body, keep: false })
 }
@@ -373,6 +519,8 @@ struct Elf<'a> {
     crypto: &'a mut Option<Box<dyn CryptoProvider>>,
     trust: Option<Arc<TrustStore>>,
     at: Contact,
+    /// SR10656: what becomes of a PDF too long to hold; this load's own.
+    long: Long,
 }
 
 /// The host a fetch speaks to, and for whom.
@@ -552,7 +700,7 @@ impl fetchseq::Io for Elf<'_> {
     fn exchange(&mut self, c: &mut Sock, req: &Req) -> Result<(Resp, bool), Fail> {
         let c = c.tcp.as_mut().ok_or(fail("io", una_abi::EIO))?;
         self.at.reached();
-        exchange(c, &req.head, false).map(|r| {
+        exchange(c, &req.head, false, &mut self.long).map(|r| {
             let keep = r.keep;
             (r, keep)
         })
@@ -582,6 +730,7 @@ impl fetchseq::Io for Elf<'_> {
         let c = c.tcp.as_mut().ok_or(none)?;
         let store = self.trust.as_deref().ok_or(none)?;
         let ctx_tls = TlsContext { provider: self.crypto.as_deref().ok_or(none)?, store, clock: &vein_ring3::clock::SysClock };
+        let long = &mut self.long;
         let host = url.hostname();
         let authority = url.host_str();
         // NETDEBT2 (SR113): offer h2 first; the server's choice picks the exchange.
@@ -589,7 +738,7 @@ impl fetchseq::Io for Elf<'_> {
         let done = vein_ring3::tls::with_session_alpn(c, &host, &ctx_tls, vein_ring3::tls::ALPN_H2_HTTP1, |s, v| {
             at.reached();
             let h2 = s.is_h2();
-            let out = if h2 { exchange_h2(s, &authority, &req.target, &req.h) } else { exchange(s, &req.head, true) };
+            let out = if h2 { exchange_h2(s, &authority, &req.target, &req.h, long) } else { exchange(s, &req.head, true, long) };
             Session { out, ver: s.version(), cipher: s.cipher(), h2, issuer: v, late: None }
         });
         match done {
@@ -665,8 +814,8 @@ impl Worker {
 
     /// Fetch `url` (an absolute http/https URL) as a top-level navigation asked for by `by`: the final URL without its fragment is the
     /// page's path (its relative hrefs resolve against it). Writes the `:: AETHER: net` line, as every fetch does.
-    pub fn fetch_page(&mut self, url: &str, by: &Asker) -> Result<parts::Fetched, i64> {
-        fetch_by(&mut self.0, url, by, None)
+    pub fn fetch_page(&mut self, url: &str, by: &Asker) -> parts::Fetched {
+        fetch_by(&mut self.0, url, by, None, true)
     }
 
     /// FONTSIZE (SR10610): [`Worker::fetch_page`] for a part of the page `id` at `page` (a URL, or a path of the volume). When the page came over
@@ -683,9 +832,12 @@ impl Worker {
             to = Url::parse(url).map_err(|_| ()).and_then(upgraded).map_err(|_| una_abi::EINVAL)?.serialize(false);
         }
         parts::waits(id, true);
-        let r = fetch_by(&mut self.0, &to, &by, Some(Sub { page: id, secure, site }));
+        let r = fetch_by(&mut self.0, &to, &by, Some(Sub { page: id, secure, site }), false);
         parts::waits(id, false);
-        r.map(|(body, shown, _)| (body, shown))
+        match r.got? {
+            (Got::Bytes(body), shown) => Ok((body, shown)),
+            (Got::File(_), _) => Err(una_abi::EIO), // never: a part of a page is not put on the disk
+        }
     }
 }
 
@@ -694,11 +846,17 @@ pub fn asker(path: &str) -> Asker {
     Asker::Page(Url::parse(path).ok().as_ref().and_then(fetchseq::site_of))
 }
 
-fn fetch_by(n: &mut Net, url: &str, by: &Asker, sub: Option<Sub>) -> Result<parts::Fetched, i64> {
+/// `may`: a PDF longer than [`BODY_MAX`] comes as a file; for a page alone, never for a part of one.
+fn fetch_by(n: &mut Net, url: &str, by: &Asker, sub: Option<Sub>, may: bool) -> parts::Fetched {
     let t0 = clock();
     end().store(t0 + FETCH_MS, Ordering::Relaxed);
     vein_ring3::net::set_tick(Some(tick)); // the one hook of all threads: it is never taken away
-    let mut io = Elf { crypto: &mut n.crypto, trust: None, at: Contact { sub, asking: None, trying: false, reached: false } };
+    let mut io = Elf {
+        crypto: &mut n.crypto,
+        trust: None,
+        at: Contact { sub, asking: None, trying: false, reached: false },
+        long: Long { may, began: t0, ..Long::default() },
+    };
     // AETHERLIB (SR193): the model sequences the hops; the values below are the ones this line always read.
     let fetchseq::Nav { cur, out, hops, last } = {
         #[cfg(not(test))]
@@ -708,8 +866,9 @@ fn fetch_by(n: &mut Net, url: &str, by: &Asker, sub: Option<Sub>) -> Result<part
         nav
     };
     // AETHERLOAD (SR10734): a host is silent when its name, its connection or its handshake failed, or the time ran out. What went wrong
-    // after that, a connection cut in the answer too, is that picture's alone. That no socket was free, or that the picture made way for a
-    // page, says nothing of the host (SR10736).
+    // after that is that picture's alone: a connection cut in the answer, what the host said wrongly ("body-too-large", "http-framing",
+    // "truncated", "h2-protocol", "bad-request"), and that there was no memory for it ("body-memory"). That no socket was free, or that the
+    // picture made way for a page, says nothing of the host (SR10736).
     if let Err(f) = &out {
         if matches!(f.code, EMFILE | ENFILE | BUSY | NO_LOOKUP) || parts::yields() {
             if io.at.trying {
@@ -719,6 +878,7 @@ fn fetch_by(n: &mut Net, url: &str, by: &Asker, sub: Option<Sub>) -> Result<part
             io.at.found(Some(Host::Gone(f.code)));
         }
     }
+    let Long { file, mut why, .. } = io.long;
     let ctype = out.as_ref().ok().and_then(|r| r.headers.get("content-type")).map(String::from); // PDF4KERNEL (B999)
     // Undo the content codings (gzip/deflate/br; any other is a named refusal).
     let mut coding: &[u8] = b"identity";
@@ -734,7 +894,18 @@ fn fetch_by(n: &mut Net, url: &str, by: &Asker, sub: Option<Sub>) -> Result<part
         if codings.is_empty() {
             return Ok((r.status, r.body));
         }
-        encoding::decode(&codings, &r.body).map(|b| (r.status, b)).map_err(|e| http_fail(&http_core::Error::Decode(e)))
+        // SR10656: the one place a body is decoded in this program.
+        encoding::decode_within(&codings, r.body, BODY_MAX).map(|b| (r.status, b)).map_err(|e| {
+            let (said, f) = match e {
+                encoding::DecodeError::TooLarge => ("net-compressed", fail("body-too-large", BODY_MAX as i64)),
+                encoding::DecodeError::NoMemory => ("net-memory", fail("body-memory", una_abi::ENOMEM)),
+                e => ("net-lost", http_fail(&http_core::Error::Decode(e))),
+            };
+            if crate::pdf::is_pdf(r.headers.get("content-type").unwrap_or(""), b"") {
+                why = Some(said);
+            }
+            f
+        })
     });
     let ms = clock().saturating_sub(t0);
     let shown = match &cur {
@@ -745,7 +916,7 @@ fn fetch_by(n: &mut Net, url: &str, by: &Asker, sub: Option<Sub>) -> Result<part
     let mut l = Line::new(b":: AETHER: net url=");
     l.put(crate::cut(shown.as_bytes(), 80));
     l.put(b" status=").dec(out.as_ref().map_or(0, |(s, _)| *s as i64));
-    l.put(b" bytes=").dec(out.as_ref().map_or(0, |(_, b)| b.len() as i64));
+    l.put(b" bytes=").dec(out.as_ref().map_or(0, |(_, b)| file.as_ref().map_or(b.len() as i64, |f| f.len as i64)));
     l.put(b" ms=").dec(ms as i64);
     l.put(b" tls=").put(match last.as_ref().map(|h| h.tls) {
         Some(0x0304) => b"1.3" as &[u8],
@@ -772,9 +943,10 @@ fn fetch_by(n: &mut Net, url: &str, by: &Asker, sub: Option<Sub>) -> Result<part
         }
     }
     l.wire();
-    match out {
-        Ok((_, body)) => Ok((body, shown, ctype)),
+    let got = match out {
+        Ok((_, body)) => Ok((file.map_or(Got::Bytes(body), Got::File), shown)),
         Err(f) if f.why == "tls-no-trust-store" => Err(NO_STORE),
         Err(f) => Err(if f.code != 0 { f.code } else { una_abi::EIO }),
-    }
+    };
+    parts::Fetched { got, ctype, lost: why }
 }

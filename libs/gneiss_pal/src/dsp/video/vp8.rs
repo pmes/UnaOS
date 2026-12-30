@@ -13,12 +13,14 @@ use crate::dsp::demux::{Packet, Timebase, Track};
 
 pub struct Vp8Decoder {
     dec: vp8_core::Decoder,
+    film: crate::dsp::room::Film,
     timebase: Timebase,
 }
 
 impl Vp8Decoder {
     pub fn new(track: &Track) -> Result<Vp8Decoder, DecodeError> {
-        Ok(Vp8Decoder { dec: vp8_core::Decoder::new(), timebase: track.timebase })
+        let mut film = crate::dsp::room::Film::new(track.width, track.height, vp8_core::picture_work);
+        Ok(Vp8Decoder { dec: vp8_core::Decoder::with_budget(film.packet()), film, timebase: track.timebase })
     }
 }
 
@@ -33,12 +35,14 @@ impl VideoDecoder for Vp8Decoder {
             return Ok(None);
         }
         let pts_ns = self.timebase.to_ns(pkt.pts);
-        let pic = match self.dec.decode(&pkt.data) {
+        self.dec.set_budget(self.film.packet());
+        let r = self.dec.decode(&pkt.data).map(|p| p.map(|p| vp8_core::Yuv420::from_picture(&p)));
+        self.film.spent(self.dec.work_done());
+        let y = match r {
             Ok(Some(p)) => p,
             Ok(None) => return Ok(None),
-            Err(e) => return Err(DecodeError::Corrupt(format!("{e}"))),
+            Err(e) => return Err(e.refusal().map_or_else(|| DecodeError::Corrupt(e.to_string()), |r| super::over(r, &e))),
         };
-        let y = vp8_core::Yuv420::from_picture(&pic);
         let (y_stride, uv_stride) = (y.width as usize, y.chroma_width() as usize);
         Ok(Some(Frame { width: y.width, height: y.height, pts_ns, pixels: Pixels::I420 { y: y.y, u: y.u, v: y.v, y_stride, uv_stride } }))
     }

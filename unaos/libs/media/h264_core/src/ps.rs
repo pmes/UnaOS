@@ -11,6 +11,7 @@
 use alloc::vec::Vec;
 
 use crate::bits::BitReader;
+use crate::limits::MAX_SIDE_MBS;
 use crate::tables::{DEFAULT_4X4_INTER, DEFAULT_4X4_INTRA, DEFAULT_8X8_INTER, DEFAULT_8X8_INTRA};
 use crate::{Error, Result};
 
@@ -42,6 +43,10 @@ fn scaling_list(r: &mut BitReader, size: usize) -> ListSyntax {
     for j in 0..size {
         if next != 0 {
             let delta = r.se();
+            if !(-128..=127).contains(&delta) {
+                r.set_overran(); // delta_scale (7.4.2.1.1.1): the caller refuses the parameter set
+                break;
+            }
             next = (last + delta + 256).rem_euclid(256);
             if j == 0 && next == 0 {
                 return ListSyntax::Default;
@@ -146,13 +151,13 @@ impl Sps {
     /// The cropped frame rectangle (7.4.2.1.1, CropUnitX = 2, CropUnitY = 2 * (2 - frame_mbs_only)
     /// for 4:2:0): (x, y, width, height) in luma samples.
     pub fn crop_rect(&self) -> (u32, u32, u32, u32) {
-        let (w, h) = (self.width_mbs * 16, self.height_mbs() * 16);
+        let (w, h) = (self.width_mbs * 16, self.height_mbs() * 16); // parse_sps: at most 16,384 a side
         let cux = 2;
         let cuy = 2 * (2 - self.frame_mbs_only as u32);
-        let x0 = (cux * self.crop[0]).min(w.saturating_sub(2));
-        let x1 = w.saturating_sub(cux * self.crop[1]).max(x0 + 2);
-        let y0 = (cuy * self.crop[2]).min(h.saturating_sub(2));
-        let y1 = h.saturating_sub(cuy * self.crop[3]).max(y0 + 2);
+        let x0 = self.crop[0].saturating_mul(cux).min(w.saturating_sub(2));
+        let x1 = w.saturating_sub(self.crop[1].saturating_mul(cux)).max(x0 + 2);
+        let y0 = self.crop[2].saturating_mul(cuy).min(h.saturating_sub(2));
+        let y1 = h.saturating_sub(self.crop[3].saturating_mul(cuy)).max(y0 + 2);
         (x0, y0, x1 - x0, y1 - y0)
     }
 
@@ -238,8 +243,12 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
         if s.chroma_format_idc == 3 {
             r.bit(); // separate_colour_plane_flag
         }
-        s.bit_depth_luma = r.ue() + 8;
-        s.bit_depth_chroma = r.ue() + 8;
+        let depth = [r.ue(), r.ue()];
+        if depth[0] > 6 || depth[1] > 6 {
+            return Err(Error::Invalid("bit_depth_minus8 > 6"));
+        }
+        s.bit_depth_luma = depth[0] + 8;
+        s.bit_depth_chroma = depth[1] + 8;
         s.transform_bypass = r.flag();
         s.seq_scaling_present = r.flag();
         if s.seq_scaling_present {
@@ -259,17 +268,19 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
             s.scaling = resolve(&l4, &l8, None);
         }
     }
-    s.log2_max_frame_num = r.ue() + 4;
-    if s.log2_max_frame_num > 16 {
+    let n = r.ue();
+    if n > 12 {
         return Err(Error::Invalid("log2_max_frame_num_minus4 > 12"));
     }
+    s.log2_max_frame_num = n + 4;
     s.poc_type = r.ue();
     match s.poc_type {
         0 => {
-            s.log2_max_poc_lsb = r.ue() + 4;
-            if s.log2_max_poc_lsb > 16 {
+            let n = r.ue();
+            if n > 12 {
                 return Err(Error::Invalid("log2_max_pic_order_cnt_lsb_minus4 > 12"));
             }
+            s.log2_max_poc_lsb = n + 4;
         }
         1 => {
             s.delta_pic_order_always_zero = r.flag();
@@ -280,7 +291,7 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
                 return Err(Error::Invalid("num_ref_frames_in_pic_order_cnt_cycle > 255"));
             }
             for _ in 0..n {
-                s.offset_for_ref_frame.push(r.se());
+                s.offset_for_ref_frame.push(r.se()); // bounded: 255, asked above
             }
         }
         2 => {}
@@ -303,15 +314,17 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
     if r.overran() {
         return Err(Error::Truncated);
     }
-    if s.width_mbs > 1024 || s.height_mbs() > 1024 {
+    // ue(v) is at most 2^32 - 2, so the sides are asked before height_mbs() doubles one of them.
+    if s.width_mbs > MAX_SIDE_MBS || s.height_map_units > MAX_SIDE_MBS || s.height_mbs() > MAX_SIDE_MBS {
         return Err(Error::Invalid("picture larger than 16384 samples on a side"));
     }
+    // The area is the caller's budget's to refuse, when a picture is begun.
     if s.max_num_ref_frames > 16 {
         return Err(Error::Invalid("max_num_ref_frames > 16"));
     }
     if r.flag() {
         // vui_parameters (E.1.1). A damaged VUI loses only the reorder hints.
-        let save = s.clone();
+        let save = s.clone(); // bounded: one parameter set: 255 offsets at most
         vui(&mut r, &mut s);
         if r.overran() {
             s = save;
@@ -366,8 +379,12 @@ fn vui(r: &mut BitReader, s: &mut Sps) {
         r.ue();
         r.ue();
         r.ue();
-        s.max_num_reorder = Some(r.ue());
-        s.max_dec_frame_buffering = Some(r.ue());
+        let (reorder, held) = (r.ue(), r.ue());
+        if reorder > 16 || held > 16 {
+            r.set_overran(); // E.2.1: both are at most MaxDpbFrames, at most 16
+        }
+        s.max_num_reorder = Some(reorder);
+        s.max_dec_frame_buffering = Some(held);
     }
 }
 
@@ -439,11 +456,13 @@ pub fn parse_pps(rbsp: &[u8], chroma_format_idc: impl Fn(u32) -> u32) -> Result<
             6 => {
                 let n = r.ue() + 1;
                 let bits = 32 - (num_slice_groups - 1).leading_zeros();
-                for _ in 0..n.min(1 << 20) {
-                    r.u(bits);
+                if n > MAX_SIDE_MBS * MAX_SIDE_MBS || r.bits_left() < n as isize * bits as isize {
+                    return Err(Error::Invalid("pic_size_in_map_units_minus1"));
                 }
+                r.skip(n as usize * bits as usize);
             }
-            _ => {}
+            1 => {}
+            _ => return Err(Error::Invalid("slice_group_map_type > 6")),
         }
     }
     let l0 = r.ue() + 1;
@@ -453,7 +472,7 @@ pub fn parse_pps(rbsp: &[u8], chroma_format_idc: impl Fn(u32) -> u32) -> Result<
     }
     let weighted_pred = r.flag();
     let weighted_bipred_idc = r.u(2);
-    let pic_init_qp = 26 + r.se();
+    let pic_init_qp = r.se().saturating_add(26);
     r.se(); // pic_init_qs_minus26
     let cqo = r.se();
     let mut p = Pps {
@@ -578,23 +597,31 @@ impl SliceHeader {
     }
 }
 
-fn parse_weights(r: &mut BitReader, n: [u32; 2], lists: usize) -> PredWeights {
-    let luma_log2 = r.ue().min(7);
-    let chroma_log2 = r.ue().min(7);
+fn parse_weights(r: &mut BitReader, n: [u32; 2], lists: usize) -> Result<PredWeights> {
+    let luma_log2 = r.ue();
+    let chroma_log2 = r.ue();
+    if luma_log2 > 7 || chroma_log2 > 7 {
+        return Err(Error::Invalid("log2_weight_denom > 7"));
+    }
+    // 7.4.3.2: every weight and offset is in -128..=127, so a weighted sum of samples is in i32.
+    let pair = |r: &mut BitReader| {
+        let (w, o) = (r.se(), r.se());
+        if (-128..=127).contains(&w) && (-128..=127).contains(&o) { Ok((w, o)) } else { Err(Error::Invalid("prediction weight or offset outside -128..127")) }
+    };
     let mut w = PredWeights { luma_log2, chroma_log2, luma: [[(1 << luma_log2, 0); 32]; 2], chroma: [[[(1 << chroma_log2, 0); 2]; 32]; 2] };
     for l in 0..lists {
         for i in 0..n[l] as usize {
             if r.flag() {
-                w.luma[l][i] = (r.se(), r.se());
+                w.luma[l][i] = pair(r)?;
             }
             if r.flag() {
                 for c in 0..2 {
-                    w.chroma[l][i][c] = (r.se(), r.se());
+                    w.chroma[l][i][c] = pair(r)?;
                 }
             }
         }
     }
-    w
+    Ok(w)
 }
 
 /// slice_header (7.3.3). `sps_of` / `pps_of` look the parameter sets up by id.
@@ -608,12 +635,14 @@ pub fn parse_slice_header<'a>(
     let idr = nal_type == 5;
     let first_mb = r.ue();
     let st = r.ue();
+    if st > 9 {
+        return Err(Error::Invalid("slice_type > 9"));
+    }
     let slice_type = match st % 5 {
         0 => SliceType::P,
         1 => SliceType::B,
         2 => SliceType::I,
-        3 | 4 => return Err(Error::Unsupported("SP/SI slices (Extended profile)")),
-        _ => return Err(Error::Invalid("slice_type > 9")),
+        _ => return Err(Error::Unsupported("SP/SI slices (Extended profile)")),
     };
     let pps_id = r.ue();
     let pps = pps_of(pps_id).ok_or(Error::Invalid("slice refers to a missing PPS"))?;
@@ -714,13 +743,13 @@ pub fn parse_slice_header<'a>(
                     return Err(Error::Invalid("ref_pic_list_modification"));
                 }
                 let v = r.ue();
-                h.rplm[l].push((idc, v));
+                h.rplm[l].push((idc, v)); // bounded: 67, asked above
             }
         }
     }
     if (pps.weighted_pred && slice_type == SliceType::P) || (pps.weighted_bipred_idc == 1 && slice_type == SliceType::B) {
         let lists = if slice_type == SliceType::B { 2 } else { 1 };
-        h.weights = Some(parse_weights(r, h.num_ref_idx_active, lists));
+        h.weights = Some(parse_weights(r, h.num_ref_idx_active, lists)?);
     }
     if nal_ref_idc != 0 {
         // dec_ref_pic_marking (7.3.3.3)
@@ -748,7 +777,7 @@ pub fn parse_slice_header<'a>(
                     if r.overran() || h.mmcos.len() > 66 {
                         return Err(Error::Invalid("dec_ref_pic_marking"));
                     }
-                    h.mmcos.push(m);
+                    h.mmcos.push(m); // bounded: 67, asked above
                 }
             }
         }
@@ -759,7 +788,7 @@ pub fn parse_slice_header<'a>(
             return Err(Error::Invalid("cabac_init_idc > 2"));
         }
     }
-    h.qp = pps.pic_init_qp + r.se();
+    h.qp = pps.pic_init_qp.saturating_add(r.se());
     if !(0..=51).contains(&h.qp) {
         return Err(Error::Invalid("SliceQPY outside 0..51"));
     }
@@ -769,8 +798,8 @@ pub fn parse_slice_header<'a>(
             return Err(Error::Invalid("disable_deblocking_filter_idc > 2"));
         }
         if h.disable_deblocking != 1 {
-            h.alpha_offset = r.se() * 2;
-            h.beta_offset = r.se() * 2;
+            h.alpha_offset = r.se().saturating_mul(2);
+            h.beta_offset = r.se().saturating_mul(2);
             if !(-12..=12).contains(&h.alpha_offset) || !(-12..=12).contains(&h.beta_offset) {
                 return Err(Error::Invalid("slice_alpha_c0 / beta offset outside -6..6"));
             }
@@ -853,6 +882,9 @@ pub struct Hrd {
 
 fn hrd(r: &mut BitReader) -> Hrd {
     let cpb_cnt = r.ue() + 1;
+    if cpb_cnt > 32 {
+        r.set_overran(); // E.2.2: cpb_cnt_minus1 is at most 31; the VUI is dropped
+    }
     let bit_rate_scale = r.u(4);
     let cpb_size_scale = r.u(4);
     let mut h = Hrd { cpb_cnt, ..Hrd::default() };

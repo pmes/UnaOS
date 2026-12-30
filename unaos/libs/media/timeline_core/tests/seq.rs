@@ -4,7 +4,7 @@
 //! STRIAKSEQ (LEDGER SR9065): the image-sequence reel's shared rules (`timeline_core::seq`), the ONE copy Stria's loader and
 //! the kernel Player's EDL mode both call. The Player side (vplay.rs `seq_open` / `seq_frame`) is not reached by any host test.
 
-use timeline_core::seq::{decode, dir_shape, format, number};
+use timeline_core::seq::{Budget, decode, dir_shape, format, number};
 
 #[test]
 fn striakseq_format_table_names_six_formats() {
@@ -53,11 +53,11 @@ fn striakseq_dir_shape_reads_the_reel_directory() {
 
 #[test]
 fn striakseq_decode_turns_a_jpeg_upright() {
-    let img = decode(include_bytes!("../../../../../tools/eyes/suites/facet/fixtures/photo-o6.jpg")).unwrap();
+    let img = decode(include_bytes!("../../../../../tools/eyes/suites/facet/fixtures/photo-o6.jpg"), &Budget::for_host()).unwrap();
     assert_eq!((img.width, img.height), (32, 48), "a 48x32 stored card with EXIF 6 is 32x48 upright");
     assert_eq!(img.orientation, 1, "the orientation is applied, not reported");
     assert_eq!(img.rgba.len(), 32 * 48 * 4);
-    assert!(decode(b"not an image").is_err());
+    assert!(decode(b"not an image", &Budget::for_host()).is_err());
 }
 
 // ---- STRIAKSEQSOUND (LEDGER SR9103): the kept-frame set both faces keep (named tail block) ----

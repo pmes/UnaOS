@@ -167,7 +167,7 @@ pub fn predict(dst: &mut [u16], dst_stride: usize, pos: &BlockPos, a: &PredArgs)
             let b_w = (x1 - ex0 + 1) as usize;
             let b_h = (y1 - ey0 + 1) as usize;
             // Slack past the end: the convolution may read a row's worth beyond the window.
-            let mut mc: Vec<u16> = vec![0; b_w * (b_h + 1) + 16];
+            let mut mc: Vec<u16> = vec![0; b_w * (b_h + 1) + 16]; // bounded: one block's window, 135x136 and 16 samples
             for r in 0..b_h {
                 let sy = (ey0 + r as i32).clamp(0, fh - 1) as usize;
                 let row = &rplane.data[sy * rplane.stride..];
@@ -191,7 +191,7 @@ pub fn predict(dst: &mut [u16], dst_stride: usize, pos: &BlockPos, a: &PredArgs)
 fn convolve(src: &[u16], stride: usize, origin: isize, dst: &mut [u16], dst_off: usize, dst_stride: usize, kernel: &[[i16; 8]; 16], x0_q4: i32, xs: i32, y0_q4: i32, ys: i32, w: usize, h: usize, bit_depth: u8, avg: bool) {
     let max = (1i32 << bit_depth) - 1;
     let ih = ((((h as i32 - 1) * ys + y0_q4) >> 4) + 8) as usize;
-    let mut temp: Vec<i32> = vec![0; ih * w];
+    let mut temp: Vec<i32> = vec![0; ih * w]; // bounded: one block, 135x64
     let s = stride as isize;
     let px = |i: isize| -> i32 { if i < 0 { 0 } else { src.get(i as usize).copied().unwrap_or(0) as i32 } };
     for r in 0..ih {
@@ -246,7 +246,7 @@ mod tests {
     /// A whole-pixel MV copies the reference block exactly.
     #[test]
     fn integer_mv_copies() {
-        let mut r = FrameBuf::new(64, 64, 1, 1, 8);
+        let mut r = FrameBuf::new(&crate::budget::Meter::new(crate::Budget::for_host_of(1 << 30)), 64, 64, 1, 1, 8).unwrap();
         for (i, v) in r.planes[0].data.iter_mut().enumerate() {
             *v = (i % 251) as u16;
         }

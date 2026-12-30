@@ -727,7 +727,7 @@ impl<'a> SliceCtx<'a> {
                     }
                 }
                 mb.chroma_mode = match e {
-                    Entropy::Cavlc(r) => r.ue() as u8,
+                    Entropy::Cavlc(r) => r.ue().min(4) as u8,
                     Entropy::Cabac(c) => self.cabac_chroma_mode(c, addr),
                 };
                 if mb.chroma_mode > 3 {

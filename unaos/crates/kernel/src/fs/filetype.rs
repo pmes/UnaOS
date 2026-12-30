@@ -459,16 +459,18 @@ fn iso_walk(mt: &MountTable, path: &str, size: u64) -> Result<Option<&'static st
     let (mut ftyp, mut moov): (Option<Vec<u8>>, Option<Vec<u8>>) = (None, None);
     let mut off = 0u64;
     for _ in 0..ISO_WALK_BOXES {
-        if off + 8 > size {
+        // DEMUXSIZE (SR10609): `off` is what a 64-bit box size made it, up to 2^64 - 1: held against the file by subtraction
+        let left = size.saturating_sub(off);
+        if left < 8 {
             break;
         }
-        let hdr = mt.read(path, off, core::cmp::min(16, size - off) as usize)?;
+        let hdr = mt.read(path, off, core::cmp::min(16, left) as usize)?;
         let Some((ty, bsize, hl)) = demux_core::mime::iso_box_header(&hdr) else { return Ok(None) };
         let end = if bsize == 0 { size } else {
             let Some(e) = off.checked_add(bsize) else { return Ok(None) };
             e
         };
-        let body_len = end.min(size).saturating_sub(off + hl as u64);
+        let body_len = end.min(size).saturating_sub(off.saturating_add(hl as u64));
         match ty {
             type_core::ISO_FTYP if body_len <= 1024 => ftyp = Some(mt.read(path, off + hl as u64, body_len as usize)?),
             type_core::ISO_MOOV if body_len <= ISO_MOOV_CAP => {

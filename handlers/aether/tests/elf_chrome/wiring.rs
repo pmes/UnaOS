@@ -669,6 +669,18 @@ fn a_silent_host_is_asked_once() {
     }
 }
 
+/// S51: a picture there is no memory for says nothing of its host: the host's other pictures are asked for.
+#[test]
+fn a_picture_without_memory_does_not_silence_its_host() {
+    let page = "http://a.example/";
+    let of = |k| alloc::format!("http://long.example/{k}.png");
+    let html: String = (0..3).map(|k| alloc::format!("<img src={}>", of(k))).collect();
+    let _net = network(vec![page_at(page, &html)]);
+    let mut w = Window::at("http://start.example/", "");
+    w.load(page);
+    assert_eq!(asked()[1..4], [of(0), of(1), of(2)]);
+}
+
 /// F58: a press on the note is the browser's: it puts the note away and no link under it is followed. The next one is the page's.
 #[test]
 fn a_press_on_the_note_is_not_the_page_s() {
@@ -979,6 +991,8 @@ fn a_large_jpeg_is_made_smaller() {
     crate::net::TRUST_BYTES.store(0, std::sync::atomic::Ordering::Relaxed);
     assert_eq!(w.pictures(), (1, 0));
     assert_eq!(crate::parts::now(w.page.id).1, 4 << 20, "the heap's block for 1200 x 800");
+    let scaled = crate::parts::spent(w.page.id);
+    assert!(scaled > 0 && scaled < pixel_core::cost::STILL_WORK / 2, "{scaled}");
     let doc = w.page.doc;
     let img = doc.descendants(html_core::Document::ROOT).map(|id| crate::style::N { doc, id }).find(crate::style::img_fetched).unwrap();
     assert_eq!(crate::style::with_image(&img, |p| (p.size, p.img.width, p.img.height)), Some(((2400, 1600), 1200, 800)));
@@ -1863,4 +1877,134 @@ fn the_kernel_s_words_have_their_sentences() {
     assert!(says(-24).starts_with("Aether's own connections") && says(BUSY) == says(-24));
     assert!(says(-23).starts_with("every network connection this computer has is taken"));
     assert!(says(-19).contains("cable is not connected") && says(-19).contains("no network adapter"));
+}
+
+// ---- the join with the readers' branch (SR10656 on SR10735) ---------------------------------------------------------------
+
+/// A PDF of one page, `n` bytes long at least: the rest is a stream nobody asks for, of `fill`.
+fn long_pdf(n: usize, fill: u8) -> Vec<u8> {
+    let mut b = b"%PDF-1.4\n".to_vec();
+    let mut at = Vec::new();
+    let pad = alloc::format!("<< /Length {n} >>\nstream\n");
+    for (i, o) in ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>", &pad].iter().enumerate() {
+        at.push(b.len());
+        b.extend(alloc::format!("{} 0 obj\n{o}", i + 1).bytes());
+        if i == 3 {
+            b.extend(vec![fill; n]);
+            b.extend(b"\nendstream");
+        }
+        b.extend(b"\nendobj\n");
+    }
+    let xref = b.len();
+    b.extend(b"xref\n0 5\n0000000000 65535 f \n");
+    at.iter().for_each(|o| b.extend(alloc::format!("{o:010} 00000 n \n").bytes()));
+    b.extend(alloc::format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").bytes());
+    b
+}
+
+fn file_at(url: &str, body: Vec<u8>) -> Answer {
+    Answer { url: String::from(url), to: None, body, cookie: None }
+}
+
+/// What the workers brought for `ids`, each with the time it came, in the order they came.
+fn pages(ids: &[u64]) -> Vec<(u64, crate::parts::Fetched, Duration)> {
+    let (t0, mut got) = (Instant::now(), Vec::new());
+    while got.len() < ids.len() {
+        crate::parts::front(0);
+        crate::parts::tend();
+        got.extend(ids.iter().filter_map(|&id| crate::parts::page(id).map(|f| (id, f, t0.elapsed()))));
+        assert!(t0.elapsed().as_secs() < 60);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    got
+}
+
+/// L37: two tabs load a PDF each that is too long to hold, at the same time: each has its own file, sealed by a number of its own, and
+/// gets back what it was sent; each file goes with its tab and the other stays.
+#[test]
+fn two_long_pdfs_at_once() {
+    use pdf_core::source::Source;
+    let urls = ["http://a.example/1.pdf", "http://b.example/2.pdf"];
+    let sent = [long_pdf(5 << 20, b'a'), long_pdf(5 << 20, b'b')];
+    let _net = network(urls.iter().zip(&sent).map(|(u, b)| file_at(u, b.clone())).collect());
+    crate::spool::disk::WRITE_MS.store(2, std::sync::atomic::Ordering::Relaxed);
+    let ids = urls.map(|u| crate::parts::fetch_page(u, &Asker::Person));
+    let mut got = pages(&ids);
+    got.sort_by_key(|g| g.0);
+    let (files, most) = crate::spool::disk::files();
+    assert_eq!((files.len(), most), (2, 2), "both were being written");
+    assert!(files.iter().all(|(name, b)| name.starts_with("/home/x/.cache/aether/open/225-") && b.len() > 5 << 20));
+    assert!(!files.iter().any(|(_, b)| b.windows(5).any(|w| w == b"%PDF-") || b.windows(64).any(|w| w.iter().all(|c| *c == w[0]))), "in clear");
+    // One key, two nonces: where both hold the same bytes, the files differ.
+    assert!(files[0].1[..64] != files[1].1[..64] && sent[0][..64] == sent[1][..64]);
+    let mut tabs: Vec<_> = got.into_iter().map(|g| match g.1.got {
+        Ok((crate::pdf::Got::File(v), _)) => v,
+        _ => panic!("no file"),
+    }).collect();
+    for (v, sent) in tabs.iter().zip(&sent) {
+        let mut b = vec![0; v.len as usize];
+        assert!(v.read_at(0, &mut b) && b == *sent);
+        let mut b = [0; 100];
+        assert!(v.read_at(4_000_001, &mut b) && b == sent[4_000_001..4_000_101]);
+    }
+    drop(tabs.remove(0));
+    assert_eq!(crate::spool::disk::files().0.len(), 1);
+    let mut b = [0; 8];
+    assert!(tabs[0].read_at(0, &mut b) && b == *b"%PDF-1.4");
+    drop(tabs);
+    assert!(crate::spool::disk::files().0.is_empty());
+}
+
+/// L37: the time of one load is not the other's: the one whose host stops half way ends when its own is over, and its file with it, while
+/// the one that began later is still coming in and arrives.
+#[test]
+fn each_load_has_its_own_time() {
+    let (late, slow) = ("http://late.example/1.pdf", "http://b.example/2.pdf");
+    let _net = network(vec![file_at(late, long_pdf(9 << 20, b'a')), file_at(slow, long_pdf(5 << 20, b'b'))]);
+    let first = crate::parts::fetch_page(late, &Asker::Person);
+    crate::parts::tend();
+    std::thread::sleep(Duration::from_millis(3_000));
+    crate::spool::disk::WRITE_MS.store(20, std::sync::atomic::Ordering::Relaxed); // 160 writes: 3 s and more
+    let second = crate::parts::fetch_page(slow, &Asker::Person);
+    let got = pages(&[first, second]);
+    println!("{:?} {:?}", got[0].2, got[1].2);
+    assert_eq!((got[0].0, got[1].0), (first, second));
+    assert!(got[0].1.got.is_err() && got[0].1.lost == Some("net-timeout"));
+    assert!(matches!(got[1].1.got, Ok((crate::pdf::Got::File(_), _))));
+    assert_eq!(crate::spool::disk::files().0.len(), 1);
+}
+
+/// L37: names are the time's, so two loads that begin in one millisecond must not share one.
+#[test]
+fn no_two_files_have_one_name() {
+    let _net = network(Vec::new());
+    let made: Vec<_> = std::thread::scope(|s| (0..4).map(|_| s.spawn(|| (0..20).map(|_| crate::spool::Own::new().ok().unwrap().0).collect::<Vec<_>>())).collect::<Vec<_>>().into_iter().flat_map(|t| t.join().unwrap()).collect());
+    let one: std::collections::BTreeSet<_> = made.iter().collect();
+    assert_eq!((made.len(), one.len()), (80, 80));
+}
+
+/// L37: Esc on a long PDF that is coming in, and the program's end meanwhile: nothing stays on the disk, and nothing is written after.
+#[test]
+fn a_load_that_ends_leaves_no_file() {
+    let url = "http://a.example/1.pdf";
+    let _net = network(vec![file_at(url, long_pdf(6 << 20, b'a'))]);
+    crate::spool::disk::WRITE_MS.store(5, std::sync::atomic::Ordering::Relaxed);
+    let there = || !crate::spool::disk::files().0.is_empty();
+    let mut w = Window::at("http://start.example/", "");
+    w.go(url);
+    w.until(|_| there());
+    assert!(crate::stop(&mut w.app, &w.page));
+    w.until(|_| !there());
+    let id = crate::parts::fetch_page(url, &Asker::Person);
+    crate::parts::tend();
+    while !there() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    crate::spool::remove_all();
+    assert!(!there());
+    let got = pages(&[id]);
+    assert!(got[0].1.got.is_err() && got[0].1.lost == Some("net-disk") && !there());
+    // Nor is another one begun.
+    let id = crate::parts::fetch_page(url, &Asker::Person);
+    assert!(pages(&[id])[0].1.got.is_err() && !there());
 }

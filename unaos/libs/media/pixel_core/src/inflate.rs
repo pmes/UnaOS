@@ -22,8 +22,6 @@
 // fastest possible decoder — a real one would use a lookup table — but it is short enough to audit
 // line by line, which is what a self-hosting rung needs from its first decompressor.
 
-use alloc::boxed::Box;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::crc::Crc32;
@@ -57,6 +55,8 @@ pub enum InflateError {
     /// [`InflateError::TrailerMismatch`] so a PNG's refusal names the checksum that failed rather
     /// than borrowing gzip's wording for a container it never had.
     AdlerMismatch,
+    /// PIXELSIZE (SR10621): no room for the 32 KiB window.
+    OutOfMemory,
 }
 
 /// The hard ceiling on decompressed output, and the one bound this decoder needs that RFC 1951 does
@@ -78,6 +78,15 @@ pub enum InflateError {
 /// falsifiable claim either way: over it, the walk stops and says so by name.
 pub const MAX_OUTPUT: u64 = 512 * 1024 * 1024;
 
+/// PIXELSIZE (SR10621): the most bytes `n` bytes of DEFLATE can make: a match is at least 2 bits (a 1-bit length code, a
+/// 1-bit distance code) and at most 258 bytes, 1032 to the byte.
+pub const fn most_from(n: usize) -> usize {
+    n.saturating_mul(1032)
+}
+
+/// PIXELSIZE (SR10621): the dynamic blocks a stream may have whatever its length.
+const BLOCKS_FREE: u64 = 4096;
+
 /// A pull source of compressed bytes. `next()` returns `None` at end of input.
 pub trait ByteSource {
     fn next(&mut self) -> Option<u8>;
@@ -87,6 +96,17 @@ pub trait ByteSource {
 pub trait Sink {
     /// Consume one decompressed byte. `Err(())` aborts the whole inflate.
     fn push(&mut self, byte: u8) -> Result<(), ()>;
+    /// PIXELSIZE (SR10620): the bytes it may be given: more than [`MAX_OUTPUT`] for a sink that keeps its own budget of work.
+    fn most(&self) -> u64 {
+        MAX_OUTPUT
+    }
+}
+
+impl<S: ByteSource + ?Sized> ByteSource for &mut S {
+    #[inline]
+    fn next(&mut self) -> Option<u8> {
+        (**self).next()
+    }
 }
 
 // ── The bit reader ────────────────────────────────────────────────────────────────────────────
@@ -152,7 +172,7 @@ struct Huffman {
     /// `counts[len]` = how many symbols have a code of that bit length (index 0 unused).
     counts: [u16; 16],
     /// Symbols ordered by (code length, symbol) — the canonical order.
-    symbols: Vec<u16>,
+    symbols: [u16; 288],
 }
 
 impl Huffman {
@@ -188,7 +208,7 @@ impl Huffman {
         for len in 1..15 {
             offs[len + 1] = offs[len] + counts[len];
         }
-        let mut symbols = vec![0u16; used];
+        let mut symbols = [0u16; 288];
         for (sym, &l) in lengths.iter().enumerate() {
             if l != 0 {
                 symbols[offs[l as usize] as usize] = sym as u16;
@@ -240,37 +260,38 @@ const CLEN_ORDER: [usize; 19] = [
     16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
 ];
 
-const WINDOW: usize = 32 * 1024;
+pub(crate) const WINDOW: usize = 32 * 1024;
 
 /// The 32 KiB history window plus the running gzip trailer state. Every produced byte passes through
 /// here exactly once: into the window (so back-references can find it), into the CRC, and into the
 /// caller's sink.
 struct Window<'a, K: Sink> {
-    buf: Box<[u8; WINDOW]>,
+    buf: Vec<u8>,
     pos: usize,
     produced: u64,
     crc: Crc32,
+    most: u64,
     sink: &'a mut K,
 }
 
 impl<'a, K: Sink> Window<'a, K> {
-    fn new(sink: &'a mut K) -> Self {
-        Self {
-            buf: Box::new([0u8; WINDOW]),
-            pos: 0,
-            produced: 0,
-            crc: Crc32::new(),
-            sink,
-        }
+    /// PIXELSIZE (SR10621): the window is made on the heap and fallibly (a boxed array may cross the caller's stack first,
+    /// half of a kernel task's).
+    fn new(sink: &'a mut K) -> Result<Self, InflateError> {
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(WINDOW).map_err(|_| InflateError::OutOfMemory)?;
+        buf.resize(WINDOW, 0);
+        Ok(Self { buf, pos: 0, produced: 0, crc: Crc32::new(), most: sink.most(), sink })
     }
 
     #[inline]
     fn emit(&mut self, b: u8) -> Result<(), InflateError> {
         // The output budget, enforced at the ONE place every produced byte passes through — literal,
         // back-reference and stored-block bytes all land here, so there is no second path to miss.
-        if self.produced >= MAX_OUTPUT {
+        if self.produced >= self.most {
             return Err(InflateError::OutputBudget);
         }
+        crate::steps::tick(1);
         self.buf[self.pos] = b;
         self.pos = (self.pos + 1) & (WINDOW - 1);
         self.produced += 1;
@@ -348,7 +369,7 @@ pub fn gunzip<S: ByteSource, K: Sink>(
     }
 
     // --- RFC 1951 deflate stream ---
-    let mut win = Window::new(sink);
+    let mut win = Window::new(sink)?;
     deflate_body(&mut br, &mut win)?;
 
     // --- RFC 1952 §2.3.1 trailer: CRC32 then ISIZE, both little-endian ---
@@ -387,6 +408,8 @@ fn deflate_body<S: ByteSource, K: Sink>(
     br: &mut BitReader<'_, S>,
     win: &mut Window<'_, K>,
 ) -> Result<(), InflateError> {
+    let mut blocks = 0u64;
+    let mut fixed: Option<(Huffman, Huffman)> = None; // PIXELSIZE (SR10621): built once a stream; an empty fixed block is 10 bits
     loop {
         let last = br.bit()?;
         let btype = br.bits(2)?;
@@ -404,10 +427,21 @@ fn deflate_body<S: ByteSource, K: Sink>(
                 }
             }
             1 => {
-                let (lit, dist) = fixed_tables()?;
-                inflate_block(br, win, &lit, &dist)?;
+                if fixed.is_none() {
+                    fixed = Some(fixed_tables()?);
+                }
+                if let Some((lit, dist)) = &fixed {
+                    inflate_block(br, win, lit, dist)?;
+                }
             }
             2 => {
+                crate::steps::tick(512);
+                // PIXELSIZE (SR10621): its code tables are about a microsecond, and twelve bytes that make nothing can ask
+                // for them. No encoder's blocks are 32 bytes on average: the tables alone are longer.
+                blocks += 1;
+                if blocks > BLOCKS_FREE + br.consumed / 32 {
+                    return Err(InflateError::BadBlock);
+                }
                 let (lit, dist) = dynamic_tables(br)?;
                 inflate_block(br, win, &lit, &dist)?;
             }
@@ -479,6 +513,9 @@ impl<K: Sink> Sink for AdlerSink<'_, K> {
         }
         self.inner.push(byte)
     }
+    fn most(&self) -> u64 {
+        self.inner.most()
+    }
 }
 
 /// Decompress one zlib stream (RFC 1950) from `src`, pushing every decompressed byte into `sink`.
@@ -521,7 +558,7 @@ pub fn zlib_inflate<S: ByteSource, K: Sink>(
         return Err(InflateError::BadZlibHeader); // FDICT: we have no preset dictionary to supply
     }
 
-    let mut win = Window::new(&mut adler_sink);
+    let mut win = Window::new(&mut adler_sink)?;
     deflate_body(&mut br, &mut win)?;
     let produced = win.produced;
     drop(win);
@@ -575,7 +612,7 @@ fn dynamic_tables<S: ByteSource>(
 
     // The code-length alphabet encodes the two real tables back to back.
     let total = hlit + hdist;
-    let mut lengths = vec![0u8; total];
+    let mut lengths = [0u8; 286 + 30];
     let mut i = 0usize;
     while i < total {
         let sym = clen_tab.decode(br)?;
@@ -616,7 +653,7 @@ fn dynamic_tables<S: ByteSource>(
 
     let lit = Huffman::build(&lengths[..hlit], false)?;
     // A block that emits only literals legally carries a degenerate distance table.
-    let dist = Huffman::build(&lengths[hlit..], true)?;
+    let dist = Huffman::build(&lengths[hlit..total], true)?;
     Ok((lit, dist))
 }
 
@@ -663,7 +700,7 @@ pub struct RawReport {
 /// exactly what browsers do. There is no checksum to check: the container is the one that carries it.
 pub fn inflate_raw<S: ByteSource, K: Sink>(src: &mut S, sink: &mut K) -> Result<RawReport, InflateError> {
     let mut br = BitReader::new(src);
-    let mut win = Window::new(sink);
+    let mut win = Window::new(sink)?;
     deflate_body(&mut br, &mut win)?;
     Ok(RawReport { uncompressed: win.produced, compressed: br.consumed })
 }
@@ -681,5 +718,6 @@ pub fn inflate_reason(e: InflateError) -> &'static str {
         InflateError::SinkRejected => "tar walk rejected the stream",
         InflateError::BadZlibHeader => "not a zlib/DEFLATE stream",
         InflateError::AdlerMismatch => "zlib trailer adler-32 mismatch",
+        InflateError::OutOfMemory => "no room for the 32 KiB window",
     }
 }

@@ -68,6 +68,11 @@ pub fn family_name(font: &Font) -> Option<String> {
             continue;
         }
         let Some(bytes) = t.get(storage + off..storage + off + len) else { continue };
+        // Read only when it is better than the one there is: 65,535 records may name the same 64 KiB (SR10652).
+        let score = (if nid == 16 { 100 } else { 0 }) + (if pid == 3 { 10 } else { 0 }) + (if lid == 0x409 || pid != 3 { 5 } else { 0 });
+        if best.as_ref().is_some_and(|b| score <= b.0) {
+            continue;
+        }
         let s = match pid {
             0 | 3 => {
                 if pid == 3 && eid != 1 && eid != 10 && eid != 0 {
@@ -79,10 +84,7 @@ pub fn family_name(font: &Font) -> Option<String> {
             1 => bytes.iter().map(|&b| if b < 128 { b as char } else { '\u{fffd}' }).collect(),
             _ => continue,
         };
-        let score = (if nid == 16 { 100 } else { 0 }) + (if pid == 3 { 10 } else { 0 }) + (if lid == 0x409 || pid != 3 { 5 } else { 0 });
-        if best.as_ref().map(|b| score > b.0).unwrap_or(true) {
-            best = Some((score, s));
-        }
+        best = Some((score, s));
     }
     best.map(|b| b.1)
 }

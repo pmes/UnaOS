@@ -21,6 +21,7 @@
 //! | [`loopfilter`]| §7.14 deblocking                                             |
 //! | [`cdef`]      | §7.15 CDEF                                                   |
 //! | [`restoration`]| §7.17 loop restoration (Wiener, self-guided)               |
+//! | [`budget`]    | what one decoder may hold and do (CODECSIZE SR10632)         |
 //! | [`image`]     | Y'CbCr → RGBA and the `decode_item_planes` item decode       |
 //!
 //! What is NOT decoded yet (owed, see docs/dev/evidence/media-1004/AVCODEC2.md): superres
@@ -33,6 +34,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod avif;
+pub use budget_core as budget;
 pub mod bits;
 pub mod cdef;
 pub mod cdf;
@@ -40,6 +42,7 @@ pub mod decode;
 pub mod filmgrain;
 pub mod image;
 pub mod inter;
+pub mod limits;
 pub mod loopfilter;
 pub mod modeinfo;
 pub mod mvpred;
@@ -52,6 +55,8 @@ pub mod symbol;
 pub mod tables;
 pub mod transform;
 
+pub use budget_core::{Budget, Refused};
+pub use limits::picture_work;
 pub use image::Image;
 
 /// Every way a decode can fail.
@@ -63,6 +68,8 @@ pub enum Error {
     Invalid(&'static str),
     /// A valid feature this decoder does not implement yet (see the honest ceiling in the doc).
     Unsupported(&'static str),
+    /// CODECSIZE (SR10632): perhaps a good stream, but past the caller's [`Budget`], out of memory, or stopped.
+    Refused(Refused),
 }
 
 impl core::fmt::Display for Error {
@@ -71,7 +78,29 @@ impl core::fmt::Display for Error {
             Error::Truncated => write!(f, "truncated data"),
             Error::Invalid(s) => write!(f, "invalid: {s}"),
             Error::Unsupported(s) => write!(f, "unsupported: {s}"),
+            Error::Refused(r) => f.write_str(r.words()),
         }
+    }
+}
+
+impl From<Refused> for Error {
+    fn from(r: Refused) -> Error {
+        Error::Refused(r)
+    }
+}
+
+impl Error {
+    /// Whether the frame was refused for what it would take, not for what it says, and by which limit.
+    pub fn refusal(&self) -> Option<Refused> {
+        match self {
+            Error::Refused(r) => Some(*r),
+            _ => None,
+        }
+    }
+
+    /// The frame was refused by the caller's [`Budget`].
+    pub fn over_budget(&self) -> bool {
+        self.refusal().is_some_and(|r| r != Refused::Memory)
     }
 }
 

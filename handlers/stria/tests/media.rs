@@ -782,6 +782,45 @@ fn swapback_editor_renders_the_stand_in_span_and_reports_it() {
     println!("swapback: editor {after}");
 }
 
+// CODECSIZE (LEDGER SR10640, C39): one packet of a VP8 film asks for far more than its share of work (it says it is 8000 a side). As in
+// STRIA.ELF the packet is left out: the last picture stands, no stand-in is drawn, and the film goes on with the next packet,
+// also where the heavy one is the last, or the first.
+#[test]
+fn a_packet_too_heavy_is_left_out_and_the_film_goes_on() {
+    use stria::nle::{RenderSink, Sources, render};
+    struct Frames(Vec<Vec<u8>>);
+    impl RenderSink for Frames {
+        fn frame(&mut self, _: i64, _: u32, _: u32, rgba: &[u8]) {
+            self.0.push(rgba.to_vec());
+        }
+        fn pcm(&mut self, _: i64, _: u32, _: u16, _: &[f32]) {}
+    }
+    // a key frame `side` a side of `n` bytes, no choice made in its first half; `fill` is what its samples are read from
+    let key = |side: u16, fill: u8, n: usize| {
+        let tag = (1u32 << 4 | (n as u32 / 2) << 5).to_le_bytes();
+        let s = side.to_le_bytes();
+        [&tag[..3], &[0x9D, 0x01, 0x2A, s[0], s[1], s[0], s[1]], &vec![0; n / 2], &vec![fill; n / 2]].concat()
+    };
+    capture_logs();
+    for (k, heavy) in [2usize, 5, 0].into_iter().enumerate() {
+        let spec = build::TrackSpec { fourcc: *b"vp08", codec_id: "V_VP8", ..build::TrackSpec::test_pattern(1, 256, 256, 25) };
+        let samples = (0..6)
+            .map(|i| build::SampleSpec { data: if i == heavy { key(8000, 0, 1 << 19) } else { key(256, i as u8 * 37, 1 << 14) }, dts: i as i64 * 1000, pts: i as i64 * 1000, duration: 1000, keyframe: true })
+            .collect();
+        let file = build::mkv(&[build::MediaTrack { spec, samples }], &Default::default());
+        let (tl, src) = Sources::from_media("A", &file, 25).unwrap().unwrap();
+        let mut sink = Frames(Vec::new());
+        render(&tl, 0..6, &src, &mut sink).unwrap();
+        assert_eq!(sink.0.len(), 6, "heavy {heavy}");
+        for i in 1..6 {
+            assert_eq!(sink.0[i] == sink.0[i - 1], i == heavy, "heavy {heavy}: picture {i}");
+        }
+        let lines = my_log_lines("[STRIA] :: video decode:");
+        assert_eq!(lines.len(), k + 1, "{lines:?}"); // one a film
+        assert!(lines[k].starts_with(&format!("[STRIA] :: video decode: packet at {} left out: ", heavy as i64 * 40_000_000)), "{lines:?}");
+    }
+}
+
 // COLOURONE (LEDGER SR328): the Player's RGBA path (`media_bus`'s BusSink) converts a Main 10 picture from its 16-bit
 // samples (HEVCMAIN10-PLAYER) and by the Player's colour (`Player::colour`).
 

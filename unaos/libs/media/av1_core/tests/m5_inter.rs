@@ -45,7 +45,7 @@ fn check_vector(name: &str, frames: usize) -> Option<ToolStats> {
     let md5s = fetch(&format!("{name}.md5"))?;
     let want: Vec<String> = String::from_utf8(md5s).unwrap().lines().filter_map(|l| l.split_whitespace().next().map(String::from)).collect();
     assert_eq!(want.len(), frames, "{name}: reference frame count");
-    let mut dec = StreamDecoder::new(&[]).unwrap();
+    let mut dec = StreamDecoder::with_budget(&[], av1_core::Budget::for_host_of(16 << 30)).unwrap();
     let mut n = 0;
     let mut total = ToolStats::default();
     for (i, tu) in units.iter().enumerate() {
@@ -207,7 +207,7 @@ fn invalid_streams_never_panic() {
     let mut fed = 0;
     for v in vectors().into_iter().filter(|v| v.name.starts_with("invalid-")) {
         let Some(file) = fetch(&v.name) else { continue };
-        let mut dec = StreamDecoder::new(&[]).unwrap();
+        let mut dec = StreamDecoder::with_budget(&[], av1_core::Budget::for_host_of(16 << 30)).unwrap();
         for tu in ivf_frames(&file) {
             let _ = dec.decode_temporal_unit_all(tu);
             fed += 1;

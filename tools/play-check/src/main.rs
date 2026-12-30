@@ -659,7 +659,7 @@ mod tests {
         e.split_cu(0, false);
         e.dc_cu(1);
         s.extend(nal(19, &e.finish().out));
-        let mut d = hevc_core::Decoder::new();
+        let mut d = hevc_core::Decoder::with_budget(hevc_core::Budget::for_host());
         d.decode_annexb(&s).expect("decode");
         d.flush();
         let f = d.take_frames().remove(0);
@@ -705,7 +705,7 @@ mod tests {
         e.split_cu(0, false);
         e.dc_cu_fmt(1, 3);
         s.extend(nal(19, &e.finish().out));
-        let mut d = hevc_core::Decoder::new();
+        let mut d = hevc_core::Decoder::with_budget(hevc_core::Budget::for_host());
         d.decode_annexb(&s).expect("decode");
         d.flush();
         let f = d.take_frames().remove(0);

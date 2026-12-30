@@ -11,7 +11,7 @@ mod common;
 use common::annot_pdf;
 use pdf_core::annots::{Dest, FieldKind, LinkAction, View, flags};
 use pdf_core::render::{Rendered, TextLog};
-use pdf_core::{Document, Error, Object, Ref};
+use pdf_core::{Error, Object, Ref};
 
 fn fnv(data: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -23,7 +23,7 @@ fn fnv(data: &[u8]) -> u64 {
 }
 
 fn render(bytes: &[u8]) -> (Rendered, TextLog) {
-    let doc = Document::parse(bytes).unwrap();
+    let doc = common::host::parse(bytes).unwrap();
     let pages = doc.pages().unwrap();
     let mut log = TextLog::default();
     let r = pages[0].render(&doc, 72.0, &mut log).unwrap();
@@ -57,7 +57,7 @@ fn link_uri() {
         &[("/Annots [20 0 R]", "")],
         &[(20, "<< /Type /Annot /Subtype /Link /Rect [15 15 5 5] /Contents (go) /A << /S /URI /URI (https://unaos.org/a) >> >>", None)],
     );
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     let pages = doc.pages().unwrap();
     assert_eq!(pages[0].obj, Some(rf(3)));
     let a = pages[0].annots(&doc);
@@ -89,7 +89,7 @@ fn goto_page2() {
             (33, "<< /Limits [(m) (z)] /Names [(second) << /D [5 0 R /XYZ 10 20 0] >>] >>", None),
         ],
     );
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     let pages = doc.pages().unwrap();
     assert_eq!(pages[1].obj, Some(rf(5)));
     let a = pages[0].annots(&doc);
@@ -117,7 +117,7 @@ fn refused_actions_by_name() {
             (23, "<< /Subtype /Link /Rect [0 0 1 1] /A << /S /Named /N /NextPage >> >>", None),
         ],
     );
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     let a = doc.pages().unwrap()[0].annots(&doc);
     assert_eq!(a[0].link, Some(LinkAction::Refused("JavaScript")));
     assert_eq!(a[1].link, Some(LinkAction::Refused("GoToR")));
@@ -181,7 +181,7 @@ fn checkbox_as_on_off() {
     let (off, _) = render(&checkbox_pdf("Off"));
     assert_eq!(px(&off, 10, 30), [255, 0, 0, 255]);
     pin(&off, 0x48a97ddad40c7445);
-    let doc = Document::parse(&checkbox_pdf("On")).unwrap();
+    let doc = common::host::parse(&checkbox_pdf("On")).unwrap();
     let a = doc.pages().unwrap()[0].annots(&doc);
     assert_eq!(a[0].appearance.as_ref().unwrap().data, b"0 0 0 rg 0 0 20 20 re f");
 }
@@ -203,7 +203,7 @@ fn hidden_and_noview_not_painted() {
     assert_eq!(px(&r, 5, 35), [0, 0, 255, 255]);
     assert_eq!(px(&r, 25, 15), WHITE);
     assert_eq!(px(&r, 15, 35), WHITE);
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     let a = doc.pages().unwrap()[0].annots(&doc);
     assert_eq!((a[0].flags, a[1].flags, a[2].flags), (flags::HIDDEN, flags::NO_VIEW, flags::PRINT));
     assert_eq!((a[0].visible(), a[1].visible(), a[2].visible()), (false, false, true));
@@ -237,7 +237,7 @@ fn tree_pdf() -> Vec<u8> {
 #[test]
 fn field_tree_names_and_kinds() {
     let pdf = tree_pdf();
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     let form = doc.form().unwrap();
     let names: Vec<&str> = form.fields.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(names, ["person.name", "person.age", "agree", "colour", "pick", "sign"]);
@@ -328,7 +328,7 @@ fn fill_pdf() -> Vec<u8> {
 #[test]
 fn set_value_edits() {
     let pdf = fill_pdf();
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     let form = doc.form().unwrap();
     // Text: ONE edit of the merged field / widget (/V and /AP), then the new appearance at /Size (52).
     let e = form.set_value(&doc, &form.fields[0], "World").unwrap();
