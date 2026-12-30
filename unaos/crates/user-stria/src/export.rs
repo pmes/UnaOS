@@ -5,8 +5,8 @@
 // sink both faces link, and its header names this program. What is here is what a platform owes it: files written through
 // SYS_PATH_WRITE, the room, and the keys while it runs.
 //
-// `stria export` ends with 0: all of the edit is in it; 1: it was not made; 2: it was made, and parts of the edit were left out
-// (the wire says how many and why, and the window's line too).
+// `stria export` ends with 0: all of the edit is in it; 1: it was not made; 2: it was made, and parts of the edit were left out,
+// or are grey or silent (the wire says how many and why, and the window's line too).
 //
 // `export [<folder>] [<words>]` on the entry line, or `stria export <edl> [<folder> | <file>] [<words>]`: the words are export_core's
 // one table; the folder is `<the edit's name>-export` beside the edit when none is given; both marks set, their range. A name
@@ -106,8 +106,8 @@ impl Files for Folder {
 /// How an export ended.
 pub struct End {
     pub ok: bool,
-    /// What of the edit is not in it.
-    pub out: Option<said::LeftOut>,
+    /// All of the edit is in it: nothing was left out, grey or silent.
+    pub whole: bool,
     /// The window's close was asked for.
     pub quit: bool,
     /// The events it met and did not answer, for the main loop: a resize, a button that came up.
@@ -181,14 +181,14 @@ pub fn run(e: &mut Edit, win: &mut Win, line: &str) -> End {
     e.p.lent_back();
     e.f.dirty = true;
     let ok = r.is_ok();
-    let mut out = None;
+    let mut whole = false;
     match r {
         Ok((dir, rep, silent)) => {
             let left = e.p.reels.damaged.left();
-            out = Some(left);
+            whole = silent == 0 && left.word() == "none";
             Line::new(b":: STRIA: export done frames=").dec(rep.frames as i64).put(b" files=").dec(rep.files as i64).put(b" bytes=").dec(rep.bytes as i64).put(b" ms=").dec(now_ms().saturating_sub(t) as i64).put(b" left_out=").dec(left.n as i64).put(b" why=").put(left.word().as_bytes()).put(b" silent=").dec(silent as i64).put(b" ::").wire();
             let say = said::exported(rep.frames as u64, &dir, silent > 0, &left);
-            if silent > 0 || left.word() != "none" {
+            if !whole {
                 e.p.over = Some(say.clone());
             }
             e.f.notes.set(Some(say));
@@ -199,7 +199,7 @@ pub fn run(e: &mut Edit, win: &mut Win, line: &str) -> End {
             e.f.notes.error = Some(say);
         }
     }
-    End { ok, out, quit: w.quit, later: w.later }
+    End { ok, whole, quit: w.quit, later: w.later }
 }
 
 /// The export itself: its folder, what it wrote, the reels that were silent.
@@ -227,7 +227,7 @@ fn export(e: &mut Edit, win: &mut Win, line: &str, w: &mut Watch) -> Result<(Str
     tl.range_check(&marked).map_err(|why| Unmade { say: String::from(if tl.end_playing() == 0 { said::EXPORT_NONE } else { said::EXPORT_MARKS }), why })?;
     let range = match &c.range {
         Some(r) => {
-            let (a, b) = words::range_ticks(r, tl.fps()).map_err(|why| Unmade { why, say: String::from(said::EXPORT_RANGE) })?;
+            let (a, b) = words::range_ticks(r, tl.fps()).map_err(|why| Unmade { why, say: String::from(if tl.fps().is_some() { said::EXPORT_RANGE } else { said::EXPORT_FRAMES }) })?;
             a.max(0)..b.min(end)
         }
         None => marked.unwrap_or(0..end),

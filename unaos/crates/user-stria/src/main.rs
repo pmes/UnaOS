@@ -1313,7 +1313,7 @@ pub extern "C" fn _start() -> ! {
         let end = open_edl(&mut win, &path, None, None).ok().map(|p| export::run(&mut face::Edit::new(p), &mut win, &line));
         exit(match end.filter(|e| e.ok) {
             None => 1,
-            Some(e) if e.out.is_some_and(|o| o.word() != "none") => 2,
+            Some(e) if !e.whole => 2,
             Some(_) => 0,
         });
     }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! CODECSIZE (LEDGER SR10646, SR10649; reviews C48, C56, C57): an edit's sound and picture stay together when its pictures cannot keep up. The file
+//! CODECSIZE (LEDGER SR10646, SR10649; reviews C48, C56, C57, C62 to C64): an edit's sound and picture stay together when its pictures cannot keep up. The file
 //! STRIA.ELF plays by (`user-stria/src/edl/pace.rs`), itself, over a clock, a decoder and a sound device that are numbers here.
 
 extern crate alloc;
@@ -45,11 +45,11 @@ const PLENTY: usize = 1 << 20;
 /// `pics` pictures, the n-th decoded in `cost(n)` ms, one after another whether shown or passed over and one ahead of the clock,
 /// played as play.rs does.
 fn play(pics: u64, cost: impl Fn(u64) -> u64) -> Run {
-    play_in(PLENTY, pics, cost)
+    play_in(PLENTY, u64::MAX, pics, cost)
 }
 
-/// The same, with `cap` bytes for the pictures made ahead.
-fn play_in(cap: usize, pics: u64, cost: impl Fn(u64) -> u64) -> Run {
+/// The same, with `cap` bytes for the pictures made ahead, and none from `gone` (ms) on: another program has them.
+fn play_in(cap: usize, gone: u64, pics: u64, cost: impl Fn(u64) -> u64) -> Run {
     let frames = pics * PIC_MS * RATE;
     let (mut p, mut q, mut dev) = (Pace::start(0, 1), Queue::default(), Device::default());
     let mut run = Run { apart: 0, took_ms: 0, shown: 0, heard: Vec::new(), said: 0, stands: 0, stretches: Vec::new(), paused: None };
@@ -112,8 +112,9 @@ fn play_in(cap: usize, pics: u64, cost: impl Fn(u64) -> u64) -> Run {
                 if n == due {
                     store.due(media as i64);
                     (next, on_screen, run.shown) = (n + 1, n, run.shown + 1);
-                } else {
-                    assert!(store.keep(n as i64 * PIC_MS as i64, SIZE, &[n as u8; 16], |_| Some(())));
+                } else if !store.fit(n as i64 * PIC_MS as i64, SIZE, &[n as u8; 16], |_| (now < gone).then_some(())) {
+                    assert!(now >= gone);
+                    roomy = false;
                 }
             }
             second = match want(step(made), media as i64, if roomy { 1_000 } else { 0 }) {
@@ -139,8 +140,8 @@ fn play_in(cap: usize, pics: u64, cost: impl Fn(u64) -> u64) -> Run {
                 q.played(first_at.unwrap_or(0) + dev.played);
                 (dev, first_at) = (Device::default(), None);
                 q.closed();
-                if !ahead {
-                    roomy = store.open(cap, 26, SIZE, true);
+                if !ahead || !roomy {
+                    roomy = store.open(cap, 26, SIZE, true) && now < gone;
                 }
             }
             Turn::Go => {
@@ -205,15 +206,48 @@ fn an_edit_too_slow_plays_in_stretches_of_a_second_and_stays_together() {
     }
 }
 
-/// C56: no memory for a second of pictures: the first stand ends in a pause, on the picture that was due.
+/// C56, C64: no memory for a second of pictures: it goes on, and the second stand within ten seconds ends in a pause, on the
+/// picture that was due.
 #[test]
 fn without_room_for_a_second_it_stays_on_its_picture() {
-    let r = play_in(26 * 16, 200, |_| 5 * PIC_MS);
+    let r = play_in(26 * 16, u64::MAX, 200, |_| 5 * PIC_MS);
     let on = r.paused.expect("it went on");
-    assert_eq!((r.stands, r.said), (1, 0));
+    assert_eq!(r.stands, 2);
     assert!(r.apart <= LATE_MS + PIC_MS && r.heard.len() as u64 / RATE / PIC_MS <= on + 1, "picture {on}, {} ms heard", r.heard.len() as u64 / RATE);
     // with it, it plays
-    assert!(play_in(26 * 16 + 16, 200, |_| 5 * PIC_MS).paused.is_none());
+    assert!(play_in(26 * 16 + 16, u64::MAX, 200, |_| 5 * PIC_MS).paused.is_none());
+}
+
+/// C64: one late picture, however long, does not pause an edit that keeps up; nor do two far apart.
+#[test]
+fn one_late_picture_without_room_does_not_pause_the_edit() {
+    for late in [400, 3_000] {
+        let r = play_in(26 * 16, u64::MAX, 600, |n| if n == 50 || n == 500 { late } else { 10 });
+        whole(&r, 600);
+        assert_eq!((r.stands, r.paused), (2, None), "{late}");
+        let on = play_in(26 * 16, u64::MAX, 600, |n| if n == 50 || n == 150 { late } else { 10 }).paused;
+        assert!(on.is_some_and(|n| (150..=150 + LATE_MS / PIC_MS).contains(&n)), "{late}: twice in ten seconds: {on:?}");
+    }
+}
+
+/// C62: the memory goes while it plays from its store: the sound does not run on over one picture, and it ends paused.
+#[test]
+fn memory_taken_during_play_stops_sound_and_picture_together() {
+    let slow = |_| 2 * PIC_MS;
+    let with = play(400, slow);
+    assert!(with.paused.is_none() && with.stands > 3);
+    for gone in [3_000, 4_010, 5_500, 9_000] {
+        let r = play_in(PLENTY, gone, 400, slow);
+        let on = r.paused.expect("it went on");
+        assert!(r.apart <= LATE_MS + PIC_MS, "gone {gone}: the sound was {} ms past the picture", r.apart);
+        assert!(r.heard.iter().enumerate().all(|(i, f)| i as u32 == *f), "gone {gone}");
+        println!("gone {gone}: paused on {on}, {} stands", r.stands);
+    }
+    // one that keeps up but for a picture plays on without it
+    let r = play_in(PLENTY, 3_000, 600, |n| if n == 50 { 400 } else { 10 });
+    whole(&r, 600);
+    assert_eq!((r.stands, r.paused), (1, None));
+    assert!(r.apart <= LATE_MS + PIC_MS);
 }
 
 /// Pictures just as fast as they are due and always a little late: once, each was passed over for the next, and none shown.
@@ -281,6 +315,42 @@ fn a_store_keeps_pictures_smaller_before_it_keeps_none() {
         assert!(!s.keep(30, size, &px, |_| None));
     }
     assert!(!s.open(whole, 25, size, false));
+    // C63: the heap has less than the admission left over: what is kept goes to a half, then a quarter, before one is refused
+    for (heap, k) in [(25, 1), (10, 2), (3, 4), (1, 0)] {
+        let heap = heap * Store::<Taken>::cost(size, 1);
+        let used = std::rc::Rc::new(std::cell::Cell::new(0));
+        let hold = |n: usize| (used.get() + n <= heap).then(|| Taken::of(&used, n));
+        let mut s = Store::new();
+        assert!(s.open(PLENTY * 100, 25, size, false) && s.shrink() == 1);
+        let all = (0..25).all(|t| s.fit(t, size, &px, hold));
+        assert_eq!((all, if all { s.shrink() } else { 0 }), (k > 0, k), "{heap}");
+        if all {
+            let (t, z, got, passed) = s.due(24).unwrap();
+            assert_eq!((t, z, passed), (24, size, 24), "none was lost on the way");
+            assert!(got.iter().zip(&px).all(|(a, b)| a.abs_diff(*b) <= 1));
+            assert_eq!(used.get(), 0);
+        }
+        // the self-test's are kept at their own size, or not
+        let mut s = Store::new();
+        s.open(PLENTY * 100, 25, size, true);
+        assert_eq!((0..25).all(|t| s.fit(t, size, &px, hold)), k == 1);
+        assert_eq!(s.shrink(), 1);
+    }
+    let mut s = Store::<()>::new();
     assert!(!s.keep(0, size, &px[4..], |_| Some(())), "not that size");
     assert!(s.due(i64::MAX).is_none());
+}
+
+/// Bytes of a heap, given back when dropped.
+struct Taken(std::rc::Rc<std::cell::Cell<usize>>, usize);
+impl Taken {
+    fn of(used: &std::rc::Rc<std::cell::Cell<usize>>, n: usize) -> Taken {
+        used.set(used.get() + n);
+        Taken(used.clone(), n)
+    }
+}
+impl Drop for Taken {
+    fn drop(&mut self) {
+        self.0.set(self.0.get() - self.1);
+    }
 }

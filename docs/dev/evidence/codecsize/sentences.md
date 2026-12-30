@@ -1,7 +1,7 @@
 # What STRIA.ELF says when something is not whole
 
 For the owner to approve. Every sentence of `unaos/crates/user-stria/src/budget/words.rs`, and the few that stand elsewhere because
-they name a reel or a file. NEW: written or changed in round seven (LEDGER SR10649). No other text here changed in it.
+they name a reel or a file. NEW: written or changed in round seven (LEDGER SR10649); NEW 8: in round eight. No other text here changed in them.
 Nobody has seen these in a window yet.
 
 ## A film
@@ -59,8 +59,9 @@ After "This edit stopped. " when it was playing; alone when it did not open.
 
 | Sentence | Exactly when |
 |---|---|
-| This edit plays with pauses, because its pictures are not ready in time. (NEW) | once an edit, 6 s: in the middle of play the clock stood for its pictures twice with less than 10 s of play between, or stood 2 s. The wait for the first picture after a start, a seek or a change of the edit does not count |
-| This edit is paused. Its pictures are not ready in time, and there is not enough memory to prepare them first. You can still step through it. (NEW) | the clock stood in the middle of play and a second of pictures, even at a quarter of their sides, has no room; over the picture until it is left |
+| This edit had to pause, because its pictures were not ready in time. It may pause again. (NEW 8) | once an edit, 6 s: in the middle of play the clock stood for its pictures twice with less than 10 s of play between, or stood 2 s. The wait for the first picture after a start, a seek or a change of the edit does not count |
+| Some pictures of this edit are shown less sharp, because there is not enough memory to prepare them at full size. (NEW 8) | once an edit, 6 s: the pictures made ahead are kept at a half or a quarter of their sides, and it plays from them. It waits for the sentence above to go |
+| This edit is paused, because there is not enough memory to prepare its pictures in time. Close another program, then open the edit again. (NEW 8) | the clock stood twice with less than 10 s of play between, and a second of pictures, even at a quarter of their sides, has no room, at the start or since another program took it; over the picture until it is left |
 | Some parts of this edit are damaged and were not shown or heard. | at the end: since the last start or move packets did not decode, all for damage |
 | Some pictures of this edit are too large, or take too much work, for Stria and were not shown. (NEW) | the same, all refused memory or work |
 | Stria could not show or play some parts of this edit. | the same, for more than one reason, for a kind no decoder here has, or files of numbered pictures that did not decode |
@@ -70,7 +71,7 @@ After "This edit stopped. " when it was playing; alone when it did not open.
 | Sentence | Exactly when |
 |---|---|
 | Not saved: an EDL file holds nine tracks of a kind at most. (NEW) | a tenth video or sound track has a clip |
-| Not saved: a reel's name must be 1 to 8 letters without spaces. (NEW) | a reel's name is empty, longer, or has a space |
+| Not saved: a reel's name must be 1 to 8 letters or digits without spaces, and not BL. (NEW 8) | a reel's name is empty, longer, has a space, or is BL, the format's own word for black |
 | Not saved: a transition is longer than 999 frames. (NEW) | that |
 | Not saved: this edit has something in it that an EDL file cannot hold. | any other refusal of the writer |
 | Not saved: NAME (WHY). The file is as it was. | a write was refused and the file kept what it had. WHY: "you may not write there", "the disk is full", or "it could not be written" (NEW) for every other code |
@@ -87,11 +88,13 @@ After "This edit stopped. " when it was playing; alone when it did not open.
 | N pictures or pieces of sound were left out, because they are damaged. (NEW) | packets did not decode in the pass that wrote the export, all for damage |
 | N pictures or pieces of sound were left out, because they are too large, or take too much work, for Stria. (NEW) | the same, all refused memory or work |
 | N pictures or pieces of sound were left out, because Stria could not read or show them. (NEW) | the same, for more than one reason or a kind no decoder here has, or files of numbered pictures that did not decode |
+| The sound of one or more clips stops early, because it is damaged. (NEW 8) | after one of the three above: eight pieces of a clip's sound in a row did not decode, and it is silent from there. That silence is counted in N, a piece for a piece |
 | There is not enough memory to export this edit. | not begun: the encoder and the pictures are over the room |
 | There is nothing to export. | not begun: no clip plays, or the range has nothing of the edit |
 | The marks are past the end of this edit. (NEW) | not begun: that |
 | This kind of export makes more than one file. Give it the name of a folder. | not begun: a movie's name with a kind that is many files |
 | Give the range as two times, like 00:00:10:00..00:00:20:00. (NEW) | not begun: the typed range is not one |
+| This edit's frame rate takes no times here. Set marks, or give the range as two frame numbers, like 250..500. (NEW 8) | the same, where the edit's frame rate is no whole number (29.97) |
 | Stria does not know the word X. (NEW) | not begun: a word typed after `export` |
 | The export was stopped. | Escape, or the window's close |
 | The export could not go on. (NEW), then a sentence from "An edit that does not open, or stops" | a clip or a file failed on the way |

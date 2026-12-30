@@ -258,9 +258,11 @@ pub struct Player {
     roomy: bool,
     /// The tick of the last picture made, and where in the renderer's steps the next is looked for.
     made: (Option<i64>, usize),
-    /// Until when (ms) the window says that the edit plays with pauses; it says so once an edit.
-    slow_until: u64,
+    /// What the window says over the picture, and until when (ms). That the edit had to pause, and that its pictures are shown
+    /// softer, it says once an edit each.
+    note: (u64, &'static str),
     slow_said: bool,
+    soft_said: bool,
     pub gain: i32,
     parts: Parts,
     /// The size policy the last picture was drawn by, as the wire last said it.
@@ -402,8 +404,9 @@ impl Player {
             store: Store::new(),
             roomy: true,
             made: (None, 0),
-            slow_until: 0,
+            note: (0, ""),
             slow_said: false,
+            soft_said: false,
             gain: 256,
             parts,
             fit_said: SizePolicy::Letterbox,
@@ -715,9 +718,10 @@ impl Player {
     }
 
     /// The clock has stood in the middle of play: room for a second's pictures, out of what the admission left over (what the
-    /// sequences keep is theirs). The self-test compares pictures, so its are kept at their own size.
+    /// sequences keep is theirs), and no more than the heap has now. The self-test compares pictures, so its are kept at their
+    /// own size.
     fn make_room(&mut self) {
-        let spare = self.adm.room.saturating_sub(self.adm.need).saturating_sub(self.reels.seqs.len().saturating_mul(super::seq::KEPT_BYTES));
+        let spare = self.adm.room.saturating_sub(self.adm.need).saturating_sub(self.reels.seqs.len().saturating_mul(super::seq::KEPT_BYTES)).min(budget::room().saturating_sub(budget::SIDE));
         let (now, to) = (self.now_t, self.now_t.saturating_add(self.second()));
         let n = self.r.steps().iter().filter(|s| s.kind == Kind::Video && s.out_t > now && s.out_t <= to).count();
         self.roomy = self.store.open(spare, n + 1, self.r.size(), self.tap.is_some());
@@ -741,11 +745,14 @@ impl Player {
             };
             let mut kept = true;
             let v = if t <= now {
-                // due already: straight to the window, and what is kept from before it is passed over
-                self.dropped += self.store.due(now).map_or(0, |d| d.3 + 1);
+                // due already: straight to the window
                 let mut sink = WinOut { win: &mut *win, tl: &self.st.timeline, said: &mut self.fit_said, tap: self.tap.as_mut(), shown: false, note };
                 let v = self.r.video(&mut self.reels, Some(t), &mut sink)?;
                 shown |= sink.shown;
+                if matches!(v, Video::Shown(_)) {
+                    // and what is kept from before it is passed over; while it is waited for, that is shown (C70)
+                    self.dropped += self.store.due(now).map_or(0, |d| d.3 + 1);
+                }
                 v
             } else {
                 let mut sink = Keep { store: &mut self.store, kept: true };
@@ -765,11 +772,10 @@ impl Player {
                 }
             }
             if !kept {
-                // another program took the memory: while the clock stands that is the end of it, else the picture is passed over
+                // another program took the memory, and a quarter of the sides does not fit either: this picture is passed over,
+                // and from here only the clock's is made, so when that one is late the clock and the sound stand (C62)
                 self.dropped += 1;
-                if self.pace.stands() {
-                    self.roomy = false;
-                }
+                self.roomy = false;
                 break;
             }
             if now_ms().saturating_sub(t0) >= MAKE_MS {
@@ -877,7 +883,7 @@ impl Player {
         self.now_t = self.clock(now);
         self.st.seek(self.now_t);
         let before = self.r.report().dropped;
-        let note = (now < self.slow_until).then_some(budget::words::EDIT_SLOW);
+        let note = (now < self.note.0).then_some(self.note.1);
         let (mut second, mut shown) = (Second::Made, false);
         let v = if self.pace.ahead() {
             self.from_store(win, note).map(|(v, s, m)| {
@@ -914,7 +920,7 @@ impl Player {
             Turn::On => {}
             Turn::Stand => {
                 self.stand();
-                if !was {
+                if !was || !self.roomy {
                     self.make_room();
                 }
             }
@@ -929,9 +935,14 @@ impl Player {
                 return true;
             }
         }
-        if !self.slow_said && self.roomy && self.pace.slow(now) {
+        if !self.soft_said && !self.pace.stands() && self.store.shrink() > 1 && now >= self.note.0 {
+            self.soft_said = true;
+            self.note = (now + crate::SLOW_SAY_MS, budget::words::EDIT_SOFT);
+            self.say = Some(String::from(budget::words::EDIT_SOFT));
+        }
+        if !self.slow_said && (self.roomy || !self.pace.soon()) && self.pace.slow(now) {
             self.slow_said = true;
-            self.slow_until = now + crate::SLOW_SAY_MS;
+            self.note = (now + crate::SLOW_SAY_MS, budget::words::EDIT_SLOW);
             self.say = Some(String::from(budget::words::EDIT_SLOW)); // over the picture that stands
             Line::new(b":: STRIA: edl slow out_t=").dec(self.now_t).put(b" shown=").dec(self.shown as i64).put(b" ::").wire();
         }
@@ -1012,7 +1023,7 @@ struct Keep<'a> {
 
 impl FrameSink for Keep<'_> {
     fn present(&mut self, out_t: i64, w: u32, h: u32, rgba: &[u8]) {
-        self.kept = self.store.keep(out_t, (w, h), rgba, budget::held);
+        self.kept = self.store.fit(out_t, (w, h), rgba, budget::held);
     }
 }
 

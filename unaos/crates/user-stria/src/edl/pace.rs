@@ -6,8 +6,8 @@
 //! the speed they can, and its sound with them. It begins so as well: with its first picture.
 //!
 //! And it does not play in crumbs. After a stand it goes on when all the pictures of the next second are made ([`want`],
-//! [`Store`]), so what is heard between two stands is a second or more. Where there is no memory for that second it stays on
-//! its picture, paused.
+//! [`Store`]), so what is heard between two stands is a second or more. Where there is no memory for that second it goes on
+//! without it, and when it stands again within ten seconds it stays on its picture, paused.
 //!
 //! No calls to the kernel here (play.rs makes them); handlers/stria/tests/stria_pace.rs compiles this file.
 
@@ -29,7 +29,7 @@ pub enum Turn {
     Stand,
     /// The pictures are there: the clock and the sound go on.
     Go,
-    /// There is no memory to make a second of pictures first: the edit stays on this one, paused.
+    /// It goes on standing, and there is no memory to make a second of pictures first: the edit stays on this one, paused.
     Pause,
 }
 
@@ -52,7 +52,8 @@ pub struct Pace {
     ahead: bool,
     /// When it last went on after that.
     went: Option<u64>,
-    /// It stood again too soon.
+    /// This stand, or the last, came too soon after that; and one of them did.
+    soon: bool,
     again: bool,
 }
 
@@ -79,7 +80,8 @@ impl Pace {
             if rate != 1 || self.stands() || now.saturating_sub(since) < LATE_MS {
                 return Turn::On;
             }
-            self.again |= self.went.is_some_and(|t| now.saturating_sub(t) < AGAIN_MS);
+            self.soon = self.went.is_some_and(|t| now.saturating_sub(t) < AGAIN_MS);
+            self.again |= self.soon;
             (self.stood, self.ahead) = (Some(now), true);
             return Turn::Stand;
         }
@@ -89,7 +91,7 @@ impl Pace {
         }
         match second {
             Second::Making if self.ahead => return Turn::On,
-            Second::NoRoom if self.ahead => return Turn::Pause,
+            Second::NoRoom if self.soon => return Turn::Pause, // one late picture is not enough (C64)
             _ => {}
         }
         self.stood = None;
@@ -97,6 +99,11 @@ impl Pace {
             self.went = Some(now);
         }
         Turn::Go
+    }
+
+    /// It stands again so soon that without room for a second it is paused.
+    pub fn soon(&self) -> bool {
+        self.stands() && self.soon
     }
 
     /// Whether the edit plays with pauses, as the window says it.
@@ -125,6 +132,25 @@ struct Ready<H> {
     _held: H,
 }
 
+impl<H> Ready<H> {
+    /// It at its own size, kept at one over `k`; `keep` made the room of `out`.
+    fn whole(&self, k: usize, out: &mut Vec<u8>) {
+        out.clear();
+        if k == 1 {
+            self.pieces.iter().for_each(|c| out.extend_from_slice(c));
+            return;
+        }
+        let (w, h) = (self.size.0 as usize, self.size.1 as usize);
+        let kw = w.div_ceil(k);
+        for y in 0..h {
+            for x in 0..w {
+                let at = (y / k * kw + x / k) * 4;
+                out.extend_from_slice(&self.pieces[at / PIECE][at % PIECE..][..4]);
+            }
+        }
+    }
+}
+
 /// Pictures (RGBA) made and not shown yet, in their order. `H`: what holds a picture's bytes in the program's account.
 pub struct Store<H> {
     pics: VecDeque<Ready<H>>,
@@ -133,13 +159,14 @@ pub struct Store<H> {
     cap: usize,
     /// Each is kept at one over this of its sides.
     shrink: usize,
+    exact: bool,
     /// The one on its way to the window.
     whole: Vec<u8>,
 }
 
 impl<H> Store<H> {
     pub fn new() -> Store<H> {
-        Store { pics: VecDeque::new(), bytes: 0, cap: 0, shrink: 1, whole: Vec::new() }
+        Store { pics: VecDeque::new(), bytes: 0, cap: 0, shrink: 1, exact: false, whole: Vec::new() }
     }
 
     /// What a picture takes, kept at one over `k` of its sides.
@@ -157,7 +184,7 @@ impl<H> Store<H> {
     /// Empty, for `n` pictures of `size` in `cap` bytes; `exact`: only at their own size. `false`: they do not fit.
     pub fn open(&mut self, cap: usize, n: usize, size: (u32, u32), exact: bool) -> bool {
         self.clear();
-        self.cap = cap;
+        (self.cap, self.exact) = (cap, exact);
         let fits = |k: &usize| Self::cost(size, *k).saturating_mul(n).saturating_add(Self::one(size)) <= cap;
         let k = SHRINK.into_iter().take(if exact { 1 } else { SHRINK.len() }).find(fits);
         self.shrink = k.unwrap_or(1);
@@ -181,18 +208,44 @@ impl<H> Store<H> {
         self.try_keep(out_t, size, px, hold).is_some()
     }
 
+    /// The same, and where there is no memory for it, all of them at the next smaller size before it gives up.
+    pub fn fit(&mut self, out_t: i64, size: (u32, u32), px: &[u8], hold: impl Fn(usize) -> Option<H>) -> bool {
+        loop {
+            if self.keep(out_t, size, px, &hold) {
+                return true;
+            }
+            let Some(k) = SHRINK.into_iter().find(|k| *k > self.shrink && !self.exact) else { return false };
+            let (mut old, from) = (core::mem::take(&mut self.pics), self.shrink);
+            (self.bytes, self.shrink) = (0, k);
+            while let Some(p) = old.pop_front() {
+                // its own bytes are given back before the smaller ones are asked for
+                let (out_t, size) = (p.out_t, p.size);
+                p.whole(from, &mut self.whole);
+                drop(p);
+                let px = core::mem::take(&mut self.whole);
+                self.put(out_t, size, &px, &hold);
+                self.whole = px;
+            }
+        }
+    }
+
     fn try_keep(&mut self, out_t: i64, size: (u32, u32), px: &[u8], hold: impl FnOnce(usize) -> Option<H>) -> Option<()> {
-        let (w, h, k) = (size.0 as usize, size.1 as usize, self.shrink);
+        let (w, h) = (size.0 as usize, size.1 as usize);
         if w == 0 || h == 0 || px.len() != w.checked_mul(h)?.checked_mul(4)? {
             return None;
         }
+        self.whole.clear();
+        self.whole.try_reserve_exact(px.len()).ok()?;
+        self.put(out_t, size, px, hold)
+    }
+
+    fn put(&mut self, out_t: i64, size: (u32, u32), px: &[u8], hold: impl FnOnce(usize) -> Option<H>) -> Option<()> {
+        let (w, h, k) = (size.0 as usize, size.1 as usize, self.shrink);
         let cost = Self::cost(size, k);
         let bytes = self.bytes.checked_add(cost)?;
         if bytes.checked_add(Self::one(size))? > self.cap {
             return None;
         }
-        self.whole.clear();
-        self.whole.try_reserve_exact(px.len()).ok()?;
         self.pics.try_reserve(1).ok()?;
         let held = hold(cost)?;
         let (kw, kh) = (w.div_ceil(k), h.div_ceil(k));
@@ -233,20 +286,8 @@ impl<H> Store<H> {
             last = self.pics.pop_front();
             self.bytes -= last.as_ref().map_or(0, |p| p.cost);
         }
-        let (p, k) = (last?, self.shrink);
-        self.whole.clear(); // `keep` made its room
-        if k == 1 {
-            p.pieces.iter().for_each(|c| self.whole.extend_from_slice(c));
-        } else {
-            let (w, h) = (p.size.0 as usize, p.size.1 as usize);
-            let kw = w.div_ceil(k);
-            for y in 0..h {
-                for x in 0..w {
-                    let at = (y / k * kw + x / k) * 4;
-                    self.whole.extend_from_slice(&p.pieces[at / PIECE][at % PIECE..][..4]);
-                }
-            }
-        }
+        let p = last?;
+        p.whole(self.shrink, &mut self.whole);
         Some((p.out_t, p.size, &self.whole, n as u64 - 1))
     }
 }

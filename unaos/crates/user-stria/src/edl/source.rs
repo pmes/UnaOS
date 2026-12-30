@@ -43,6 +43,8 @@ pub struct Damaged {
     other: Arc<AtomicU64>,
     /// The clips no decoder here takes, a run each.
     grey: Arc<AtomicU64>,
+    /// The clips whose sound was given up as damaged before its end.
+    cut: Arc<AtomicU64>,
 }
 
 impl Damaged {
@@ -57,7 +59,7 @@ impl Damaged {
             (_, 0) if large == n => Cause::Large,
             _ => Cause::Mixed,
         };
-        LeftOut { n, why, grey: self.grey.load(Relaxed) > 0 }
+        LeftOut { n, why, grey: self.grey.load(Relaxed) > 0, cut: self.cut.load(Relaxed) > 0 }
     }
     /// A sequence's file that did not decode: why is only in words.
     fn file(&self) {
@@ -68,6 +70,10 @@ impl Damaged {
         self.large.fetch_add(e.large as u64, Relaxed);
         self.other.fetch_add((e.unsupported && !e.large) as u64, Relaxed);
         self.note(b"picture", pts_ns, &e.why);
+    }
+    /// Sound that is silent since it was given up, by the block.
+    fn silent(&self, blocks: usize) {
+        self.all.fetch_add(blocks as u64, Relaxed);
     }
     fn note(&self, half: &[u8], pts_ns: Option<i64>, why: &str) {
         let n = self.all.fetch_add(1, Relaxed) + 1;
@@ -584,6 +590,8 @@ pub struct ARun {
     /// The last good block's frames: what a damaged one is silent for; the damaged ones in a row.
     block: usize,
     bad: u32,
+    /// The frames of silence since it was given up that are not a whole block yet.
+    silent: usize,
 }
 
 /// The damaged blocks in a row after which a clip's sound is silent to its end: a PCM unit that cannot be cut out is not
@@ -614,6 +622,12 @@ impl AudioRun for ARun {
                 // the run's first time
                 let k = out.len() / ch;
                 out[..k * ch].fill(0.0);
+                if self.bad >= BAD_MAX {
+                    // each block of it is left out as the ones before were (C67)
+                    self.silent += k;
+                    self.damaged.silent(self.silent / self.block.max(1));
+                    self.silent %= self.block.max(1);
+                }
                 return Ok(Some((self.first.take(), k)));
             };
             let mut n = 0;
@@ -629,6 +643,7 @@ impl AudioRun for ARun {
                     self.bad += 1;
                     if self.bad >= BAD_MAX {
                         self.src = None;
+                        self.damaged.cut.fetch_add(1, Relaxed);
                         continue;
                     }
                 }
@@ -668,7 +683,7 @@ impl AudioRun for ARun {
         }
     }
     fn stood_in(&self) -> bool {
-        self.src.is_none()
+        self.src.is_none() && self.bad < BAD_MAX // sound given up as damaged is not of a kind Stria cannot play
     }
 }
 
@@ -694,7 +709,7 @@ impl Source for Reels {
         let a = r.audio.as_ref().ok_or(Error::NoStream(src, Kind::Audio))?;
         let (origin, rate, mut ch) = (a.origin, a.rate, a.channels as usize);
         if !a.plays {
-            return Ok(ARun { src: None, pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(origin), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0 });
+            return Ok(ARun { src: None, pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(origin), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0, silent: 0 });
         }
         let mut s = audio_core::container::open_demuxed(r.demux.share()).map_err(|e| Error::Decode(alloc::format!("{:?}", e)))?;
         ch = (s.info().channels as usize).max(1); // what the decoder delivers (`channels()`), not what the container said
@@ -705,7 +720,7 @@ impl Source for Reels {
             Ok(None) => origin,
             Err(e) => return Err(Error::Decode(alloc::format!("{:?}", e))),
         };
-        Ok(ARun { src: Some(s), pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(first), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0 })
+        Ok(ARun { src: Some(s), pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(first), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0, silent: 0 })
     }
     fn title(&mut self, text: &str, style: &TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
         self.titles().card(text, style, w, h)

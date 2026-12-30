@@ -56,9 +56,13 @@ pub const EDIT_SHORT: &str = "A clip runs past the end of its file.";
 pub const EDIT_WAY: &str = "This edit uses clips in a way that Stria cannot play.";
 /// While it plays, once an edit: in the middle of play the clock stood for its pictures again within 10 s, or for 2 s
 /// (edl/pace.rs `slow`). The wait for the first picture after a start or a move does not count.
-pub const EDIT_SLOW: &str = "This edit plays with pauses, because its pictures are not ready in time.";
-/// It stood, and there is no memory to make a second of its pictures first: it is paused on the picture that was due.
-pub const EDIT_STILL: &str = "This edit is paused. Its pictures are not ready in time, and there is not enough memory to prepare them first. You can still step through it.";
+pub const EDIT_SLOW: &str = "This edit had to pause, because its pictures were not ready in time. It may pause again.";
+/// While it plays, once an edit: the pictures made ahead are kept at a half or a quarter of their sides, for there is no
+/// memory for them whole.
+pub const EDIT_SOFT: &str = "Some pictures of this edit are shown less sharp, because there is not enough memory to prepare them at full size.";
+/// It stood again within 10 s, and there is no memory to make a second of its pictures first, even at a quarter of their
+/// sides: it is paused on the picture that was due.
+pub const EDIT_STILL: &str = "This edit is paused, because there is not enough memory to prepare its pictures in time. Close another program, then open the edit again.";
 pub const EDIT_TEXT: &str = "This file is not an edit: it is not plain text.";
 /// At the end of an edit: since it was last started or moved, packets of its clips would not decode, and all of those were
 /// damaged. The editor's small pictures are not counted.
@@ -85,7 +89,7 @@ pub fn edl(e: &EdlError) -> String {
 pub fn unwritten(e: &EdlError) -> &'static str {
     match e {
         EdlError::Channel { .. } => "Not saved: an EDL file holds nine tracks of a kind at most.",
-        EdlError::Reel => "Not saved: a reel's name must be 1 to 8 letters without spaces.",
+        EdlError::Reel => "Not saved: a reel's name must be 1 to 8 letters or digits without spaces, and not BL.",
         EdlError::Transition { .. } => "Not saved: a transition is longer than 999 frames.",
         _ => "Not saved: this edit has something in it that an EDL file cannot hold.",
     }
@@ -99,6 +103,8 @@ pub const EXPORT_FOLDER: &str = "This kind of export makes more than one file. G
 pub const EXPORT_MARKS: &str = "The marks are past the end of this edit.";
 /// The range typed after `export` is not one.
 pub const EXPORT_RANGE: &str = "Give the range as two times, like 00:00:10:00..00:00:20:00.";
+/// The same where the edit's frame rate is no whole number (29.97): it takes no times.
+pub const EXPORT_FRAMES: &str = "This edit's frame rate takes no times here. Set marks, or give the range as two frame numbers, like 250..500.";
 /// An export that a person ended: Escape, or the window's close.
 pub const EXPORT_STOPPED: &str = "The export was stopped.";
 /// One that a fault ended; why stands beside it.
@@ -135,6 +141,9 @@ pub fn exported(frames: u64, dir: &str, silent: bool, out: &LeftOut) -> String {
         };
         s.push_str(&format!(" {} {what} left out, {why}.", out.n));
     }
+    if out.cut {
+        s.push_str(" The sound of one or more clips stops early, because it is damaged.");
+    }
     s
 }
 
@@ -145,6 +154,8 @@ pub struct LeftOut {
     pub why: Cause,
     /// A clip has no decoder here: it is grey from end to end, and not in `n`.
     pub grey: bool,
+    /// The sound of a clip was given up as damaged: silent from there to its end, and that in `n`.
+    pub cut: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {
