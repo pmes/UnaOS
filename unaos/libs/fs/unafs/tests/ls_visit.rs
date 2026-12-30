@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 
-//! MEMROOM (SBRKCEIL D1): `ls_visit` streams a directory in 64 KiB pieces and must visit exactly what `ls`
-//! returns, in order, including entries that straddle a piece boundary, and stop when asked.
+//! MEMROOM (SBRKCEIL D1): `ls_visit` streams a directory in 64 KiB pieces and visits exactly what `ls`
+//! returns, in order, including entries that straddle a piece boundary, and stops when asked.
 
 use std::collections::BTreeMap;
 use unafs::{BLOCK_SIZE, BatchFile, BlockDevice, FileKind, MemDevice, UnaFS};
