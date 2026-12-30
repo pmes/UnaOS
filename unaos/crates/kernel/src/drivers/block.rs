@@ -3721,7 +3721,9 @@ pub fn hold_ahci_grant_for_boot(g: WriteGrant) -> bool {
 #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
 pub fn flush_ahci_port(port: u8) -> Result<(), BlockError> {
     let ix = ahci_ix_of_port(port).ok_or(BlockError::NotReady)?;
-    crate::drivers::ahci::flush_at(ix).map_err(ahci_err)
+    crate::drivers::ahci::flush_at(ix).map_err(ahci_err)?;
+    flush_done();
+    Ok(())
 }
 
 /// AHCIROOT: THE plain SATA port write. -EPERM unless the live grant names this port and covers
@@ -4110,7 +4112,9 @@ pub fn nvme_run_census() -> (u32, u32) {
 /// completes it as a no-op, NVMe 1.4).
 #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
 pub fn flush_nvme() -> Result<(), BlockError> {
-    crate::drivers::nvme::flush().map_err(nvme_err)
+    crate::drivers::nvme::flush().map_err(nvme_err)?;
+    flush_done();
+    Ok(())
 }
 
 /// NVMEBOOT: the NVMe root's standing write refusal, as [`handle_write_veto`] reports it (the root-granted
@@ -6121,4 +6125,59 @@ pub fn park_plain() -> bool {
     }
     #[cfg(not(target_arch = "x86_64"))]
     false
+}
+
+// ===================== DISKFLUSH (LEDGER SR10842) — the one barrier call =====================
+
+/// What a barrier that answered can say.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Barrier {
+    /// Every write that answered before the call is on the medium.
+    Durable,
+    /// The writes reached the disk in order. It was not asked to empty its cache, so it may still hold them there.
+    IssueOrderOnly,
+}
+
+/// Flushes the SSD drivers saw complete without an error.
+#[cfg(target_arch = "x86_64")]
+static FLUSHES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+#[cfg(target_arch = "x86_64")]
+#[allow(dead_code)]
+pub fn flush_done() {
+    FLUSHES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+}
+#[cfg(all(target_arch = "x86_64", feature = "witness"))]
+pub fn flushes_done() -> u64 {
+    FLUSHES.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// The one flush of the block layer: the device's own command, answered when it completed. `Busy`: nothing was sent.
+/// * SATA, NVMe: FLUSH CACHE EXT, Flush.
+/// * The SD hosts of the Mac and the Pi: a write there answers after the card finished programming and said so (CMD13), and
+///   neither driver turns a card's cache on, so there is nothing left to send.
+/// * USB: SYNCHRONIZE CACHE lives in `drivers/xhci/mod.rs` and is not written yet; the Orin's SD writer does not wait for
+///   programming (QUEUE ORINSDFLUSH). Both say so by [`Barrier::IssueOrderOnly`].
+pub fn barrier(handle: BlockHandle) -> Result<Barrier, BlockError> {
+    match handle {
+        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
+        BlockHandle::Ahci { port } => flush_ahci_port(port).map(|()| Barrier::Durable),
+        #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+        BlockHandle::Nvme => match nvme_info() {
+            Some(_) => flush_nvme().map(|()| Barrier::Durable),
+            None => Err(BlockError::NotReady),
+        },
+        #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
+        BlockHandle::Sdhc => sdhc_info().map(|_| Barrier::Durable).ok_or(BlockError::NotReady),
+        BlockHandle::Usb => usb_info().map(|_| Barrier::IssueOrderOnly).ok_or(BlockError::NotReady),
+        BlockHandle::Global => {
+            info().ok_or(BlockError::NotReady)?;
+            #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+            if BACKEND.load(Ordering::Acquire) == BACKEND_SD {
+                return Ok(Barrier::Durable);
+            }
+            Ok(Barrier::IssueOrderOnly)
+        }
+        #[allow(unreachable_patterns)]
+        _ => Ok(Barrier::IssueOrderOnly),
+    }
 }

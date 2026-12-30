@@ -662,24 +662,24 @@ impl ChainVolume for FatSwapVol<'_> {
     }
 }
 
-/// What the FAT source can promise about a barrier (the per-device table in the FATREPLACE ledger row).
+/// What the FAT source can promise about a barrier: `block::barrier`'s word for the disk under it, without asking the disk.
 pub(crate) fn barrier_kind_of(source: BlockSource) -> BarrierKind {
     match source {
         #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
         BlockSource::Ahci(_) => BarrierKind::Durable,
         #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
         BlockSource::Nvme => BarrierKind::Durable,
+        #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
+        BlockSource::Sdhc => BarrierKind::Durable,
         _ => BarrierKind::IssueOrderOnly,
     }
 }
 
 fn barrier_of(source: BlockSource) -> Result<(), Fault<FatError>> {
-    match source {
-        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
-        BlockSource::Ahci(port) => crate::drivers::block::flush_ahci_port(port).map_err(|_| dev(FatError::Io)),
-        #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
-        BlockSource::Nvme => crate::drivers::block::flush_nvme().map_err(|_| dev(FatError::Io)),
-        _ => Ok(()),
+    match crate::drivers::block::barrier(super::handle_of(source)) {
+        Ok(_) => Ok(()),
+        Err(crate::drivers::block::BlockError::Busy) => Err(Fault::Busy),
+        Err(_) => Err(dev(FatError::Io)),
     }
 }
 

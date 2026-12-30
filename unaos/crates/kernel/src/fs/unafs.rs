@@ -359,36 +359,45 @@ impl SectorDevice for SdSectorDevice {
         r
     }
 
-    /// LOAD-BEARING CONTRACT (K8a commit ordering — lens B, 2026-07-16):
-    /// this flush is a deliberate NO-OP because every `write_sector` above is
-    /// SYNCHRONOUS-TO-MEDIUM — the emmc2 block layer busy-waits CMD24 program
-    /// completion and checks CMD13 status before returning, so by the time
-    /// the crate's commit calls `flush()` as its pre-root-flip "barrier",
-    /// every fresh block is already on the card. The CoW guarantee ("old tree
-    /// or new tree, never a hybrid") rests on exactly this property. If a
-    /// future storage path introduces a write cache, write-back queueing, or
-    /// DMA-deferred completion, this method MUST become a real drain/flush —
-    /// otherwise the root flip can reach the medium before the tree it points
-    /// at, and commit ordering silently breaks.
+    /// LOAD-BEARING CONTRACT (K8a commit ordering, lens B, 2026-07-16): the commit calls `flush()` before its root flip and
+    /// counts on every fresh block being on the medium by then: "old tree or new tree, never a hybrid". DISKFLUSH (SR10842):
+    /// that is `block::barrier`. Where it answers `IssueOrderOnly` (a USB stick, an Orin's SD card) the promise does NOT hold
+    /// over a lost power supply, and the log says so once ([`barrier_said`]).
     fn flush(&mut self) -> Result<(), SectorError> {
         #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
         writeheal::refuse_flush()?;
-        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let block::BlockHandle::Ahci { port } = self.handle { return block::flush_ahci_port(port).map_err(|e| { note_sector_busy(&e); writeheal::refused(self.handle, &e); SectorError::Io(alloc::string::String::from("ahci: FLUSH CACHE EXT failed")) }); } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if self.handle == block::BlockHandle::Nvme { return block::flush_nvme().map_err(|e| { note_sector_busy(&e); writeheal::refused(self.handle, &e); SectorError::Io(alloc::string::String::from("nvme: FLUSH failed")) }); } // AHCIROOT (B332): a SATA SSD HAS a write cache — this is the real drain the note above demands
-        Ok(())
+        match block::barrier(self.handle) {
+            Ok(b) => {
+                barrier_said(self.handle, b);
+                Ok(())
+            }
+            Err(e) => {
+                note_sector_busy(&e);
+                writeheal::refused(self.handle, &e);
+                Err(SectorError::Io(format!("the disk did not flush: {:?}", e)))
+            }
+        }
     }
 
     /// UNWINDPOISON (SR10338): the flush after a root record that landed. A busy port or controller is asked again within a
     /// bound (`block::landed`), then it is a failed flush. Never latched as busy: nothing is run again for it.
     fn flush_landed(&mut self) -> Result<(), SectorError> {
-        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
-        if let block::BlockHandle::Ahci { port } = self.handle {
-            return block::landed(|| block::flush_ahci_port(port)).map_err(|_| SectorError::Io(String::from("ahci: FLUSH CACHE EXT failed")));
+        #[cfg(target_arch = "x86_64")]
+        {
+            let handle = self.handle;
+            block::landed(|| block::barrier(handle).map(|b| barrier_said(handle, b)))
+                .map_err(|e| SectorError::Io(format!("the disk did not flush: {:?}", e)))
         }
-        #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
-        if self.handle == block::BlockHandle::Nvme {
-            return block::landed(block::flush_nvme).map_err(|_| SectorError::Io(String::from("nvme: FLUSH failed")));
-        }
+        #[cfg(not(target_arch = "x86_64"))]
         self.flush()
+    }
+}
+
+/// DISKFLUSH (SR10842): once a boot, the UnaFS disk whose cache is not flushed.
+fn barrier_said(handle: block::BlockHandle, b: block::Barrier) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if b == block::Barrier::IssueOrderOnly && !SAID.swap(true, Ordering::Relaxed) {
+        serial_println!("[unafs] disk {:?} is not asked to empty its cache: a save is in order on it, and may be lost if its power goes", handle);
     }
 }
 
