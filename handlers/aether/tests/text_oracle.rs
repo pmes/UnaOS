@@ -169,7 +169,15 @@ fn text_widths_vs_chromium_frozen() {
     let judged: Vec<bool> = rows
         .iter()
         .map(|r| {
-            let named = ["FreeSans", "FreeSerif"].into_iter().filter(|f| r.family.contains(f)).all(loopback::test_fetch::has_font);
+            let named = ["Liberation Sans", "Liberation Serif", "Liberation Mono", "DejaVu Sans Mono", "DejaVu Sans", "DejaVu Serif", "FreeSans", "FreeSerif"]
+                .into_iter()
+                .find(|f| r.family.contains(f))
+                .unwrap_or(match r.family.as_str() { // what it was there
+                    "monospace" => "DejaVu Sans Mono",
+                    f if f.contains("sans-serif") => "Liberation Sans",
+                    _ => "Liberation Serif",
+                });
+            let named = loopback::test_fetch::has_font(named);
             let thai = !r.text.contains(|c| ('\u{E00}'..='\u{E7F}').contains(&c)) || loopback::test_fetch::has_font("Loma");
             let far_east = r.text.chars().filter(|c| ('\u{3000}'..='\u{9FFF}').contains(c)).all(loopback::test_fetch::has_font_with);
             named && thai && far_east
@@ -188,6 +196,38 @@ fn text_widths_vs_chromium_frozen() {
     let n = fz.iter().filter(|r| judged[r.1]).count();
     println!("text oracle widths: {}/{n} within 0.5 px, worst {worst:.4} px; not judged: {}", n - bad.len(), fz.len() - n);
     assert!(bad.is_empty(), "widths off by more than 0.5 px:\n{}", bad.join("\n"));
+}
+
+/// SR2097: the same strings in two faces of the tree, by `@font-face`, so they are judged on every machine: Chromium's widths of
+/// tests/data/tree_widths.tsv. A string is judged in a face that has all its characters. (Inter is left out: Chromium sets its optical
+/// size by itself, which Aether does not, owed AETHER-HOSTWGHT-OPSZ-AUTO.)
+#[test]
+fn text_widths_in_the_trees_faces_vs_chromium_frozen() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let rule = |n: &str, f: &str| format!("@font-face {{ font-family: {n}; src: url(file://{}/fonts/{f}); font-weight: 100 900 }}", root.display());
+    let css = rule("noto-sans", "noto-sans/NotoSans-Variable.ttf") + &rule("jetbrains-mono", "jetbrains-mono/JetBrainsMono-Variable.ttf");
+    let mut e = aether::AetherEngine::new();
+    e.load_html("file:///widths.html", &format!("<!doctype html><html><head><style>{css}</style></head><body></body></html>"), true);
+    let rows = rows();
+    let (mut n, mut worst, mut bad) = (0, 0.0f32, Vec::new());
+    for l in include_str!("data/tree_widths.tsv").lines().filter(|l| !l.starts_with('#')) {
+        let f: Vec<&str> = l.split('\t').collect();
+        let (size, text, cw) = (f[1].parse::<f32>().unwrap(), &rows[f[2].parse::<usize>().unwrap()].text, f[3].parse::<f32>().unwrap());
+        let sel = FontSel::new(fonts::intern_family_list(fonts::parse_family_list(f[0]).unwrap()), 400, false);
+        let face = fonts::face(&sel).unwrap();
+        assert_eq!(face.family, f[0], "the tree's face");
+        if text.chars().any(|c| face.font.glyph_index(c) == 0) {
+            continue;
+        }
+        let aw = Advancer::new(sel, size, 0.0).str(text);
+        (n, worst) = (n + 1, worst.max((aw - cw).abs()));
+        if (aw - cw).abs() > 0.5 {
+            bad.push(format!("{} {size}px {text:?}: aether {aw:.3} chromium {cw:.3}", f[0]));
+        }
+    }
+    println!("tree widths: {}/{n} within 0.5 px, worst {worst:.4} px", n - bad.len());
+    assert!(bad.is_empty(), "widths off by more than 0.5 px:\n{}", bad.join("\n"));
+    assert_eq!(n, 324, "the strings that these faces have: 45 and 36, in four sizes");
 }
 
 fn rgba_of(path: &Path) -> (u32, u32, Vec<u8>) {

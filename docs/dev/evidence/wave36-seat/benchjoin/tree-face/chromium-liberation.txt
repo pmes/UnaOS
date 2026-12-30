@@ -1,0 +1,53 @@
+liberation 158.0.8127.36
+aethersee              r:8,8,164.4,17 b:8,26,174.5,17 u:8,44,234.3,17
+svg_text_ink           s:0,0,200,100 red=917
+svg_bbox               10,99.96875
+svg_hit                t
+svg_paints             1 blue=256 (5,30)=(255, 255, 255)
+abs_inline             a:50,1,10,10 s:50,1,16,17
+first_letter           p:0,0,400,55
+bold                   a:0,0,79.14,17 b:0,18,86.23,17
+lh_normal              d:0,0,400,18
+tab0                   a:0,0,8.906,17
+ch                     d:0,0,88.98,1
+text_top               r:0,15,10,10 v:18,11,10,10
+nowrap                 311
+minmax                 fl:0,0,73.33,36 fc:0,0,65.98,36 ib:0,36,73.33,36 ic:0,36,65.98,36
+abs_root               a:16,0,10,10 n:0,18,400,10 p:0,0,400,18
+abs_para               a:33.81,16,10,10 p:0,16,400,18
+hyphen                 k:0,21,50.67,17
+link_whole             l:0,21,72.05,17
+clamp_flex             f:0,0,100,100 p:0,100,100,100
+clamp_none             l:0,0,100,100
+overline               ov:0,0,400,23 ou:0,43,400,23 tu2:0,86,400,23 ts2:0,129,400,23 po:0,215,400,23 | ov [] | ou [-2, -1, 19, 20] | tu2 [19, 20] | ts2 [11, 12] | po [-2, -1]
+underline              ua:0,0,400,23 uo:0,43,400,23 | ua [19, 20] | uo [22, 23]
+inherit                io:0,0,65,22 ia:0,43,65,22 iu:0,86,65,22 | io [21, 22] | ia [19, 20] | iu [21, 22]
+svg_base               s:17.8,15,20,10
+svg_block              s:0,18,20,10
+svg_inline             s:40.92,0,16,16
+cells                  a:0,0,21.34,36 b:100,18,6.688,14
+wrapped                76,37,40
+textarea               0,28,56
+ib_gap                 b:24.45,4,20,10
+counters               o:13.36,0,8,17 i:26.7,18,8,17
+tab2                   a:0,0,17.8,17
+carried_code           0,21,40,1
+range_word             31.140625,35.59375,31.140625,35.59375
+deco_16_overline       u:0,20,53.31,17 | u [-1]
+deco_16_underline      u:0,20,53.31,17 | u [15]
+deco_16_line-through   u:0,20,53.31,17 | u [9]
+deco_20_overline       u:0,20,66.64,22 | u [-2, -1]
+deco_20_underline      u:0,20,66.64,22 | u [19, 20]
+deco_20_line-through   u:0,20,66.64,22 | u [11, 12]
+deco_30_overline       u:0,20,99.97,33 | u [-3, -2, -1]
+deco_30_underline      u:0,20,99.97,33 | u [29, 30, 31]
+deco_30_line-through   u:0,20,99.97,33 | u [17, 18, 19]
+deco_thick_overline    u:0,20,66.64,22 | u [-4, -3, -2, -1]
+deco_thick_underline   u:0,20,66.64,22 | u [20, 21, 22, 23]
+deco_thick_line-through u:0,20,66.64,22 | u [10, 11, 12, 13]
+deco_offset_overline   u:0,20,66.64,22 | u [-2, -1]
+deco_offset_underline  u:0,20,66.64,22 | u [23, 24]
+deco_offset_line-through u:0,20,66.64,22 | u [11, 12]
+scheme_light_dark      b0:0,3,46.38,21 f0:0,39,128,21 bn:0,111,46.38,21 t:0,152,400,23 | b0 light=638 dark=0 field=0 black=79 | f0 light=0 dark=0 field=0 black=0 | bn light=638 dark=0 field=0 black=79 | t light=2 dark=0 field=0 black=104 canvas=(255, 255, 255)
+scheme_normal          b0:0,3,46.38,21 f0:0,39,128,21 bn:0,111,46.38,21 t:0,152,400,23 | b0 light=638 dark=0 field=0 black=79 | f0 light=0 dark=0 field=0 black=0 | bn light=638 dark=0 field=0 black=79 | t light=2 dark=0 field=0 black=104 canvas=(255, 255, 255)
+scheme_dark            b0:0,3,46.38,21 f0:0,39,128,21 bn:0,111,46.38,21 t:0,152,400,23 | b0 light=0 dark=748 field=0 black=80 | f0 light=0 dark=0 field=2394 black=2526 | bn light=638 dark=0 field=0 black=151 | t light=4 dark=0 field=0 black=9437 canvas=(18, 18, 18)
