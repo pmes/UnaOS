@@ -38,7 +38,7 @@ impl Av1Decoder {
     /// `track.config` is the av1C record (MP4) or CodecPrivate (Matroska); empty is allowed when
     /// the stream carries its own sequence header.
     pub fn new(track: &Track) -> Result<Av1Decoder, DecodeError> {
-        Ok(Av1Decoder { inner: StreamDecoder::new(&track.config).map_err(map_err)?, timebase: track.timebase, open: track.colour })
+        Ok(Av1Decoder { inner: StreamDecoder::with_budget(&track.config, budget_core::Budget::for_host()).map_err(map_err)?, timebase: track.timebase, open: track.colour })
     }
 }
 
@@ -149,8 +149,8 @@ mod tests {
         let f = planes_frame(p.clone(), 0).unwrap();
         let now = f.to_rgba_colour(None, Chroma::Bilinear);
         assert_eq!(now, f.to_rgba_colour(Some(&colour(1, Some(false))), Chroma::Bilinear));
-        assert_ne!(now, planes_to_rgba(&p, Upsampling::Bilinear).rgba);
-        assert_eq!(f.to_rgba_colour(Some(&colour(6, Some(false))), Chroma::Bilinear), planes_to_rgba(&p, Upsampling::Bilinear).rgba);
+        assert_ne!(now, planes_to_rgba(&p, Upsampling::Bilinear, &budget_core::Budget::for_host()).unwrap().rgba);
+        assert_eq!(f.to_rgba_colour(Some(&colour(6, Some(false))), Chroma::Bilinear), planes_to_rgba(&p, Upsampling::Bilinear, &budget_core::Budget::for_host()).unwrap().rgba);
         println!("av1playercolour: planes == kernel colour_rgba_av1 ({n} cases: 8/10-bit, SD/HD, 4 colours); untagged HD bt709");
     }
 

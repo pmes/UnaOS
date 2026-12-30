@@ -18,7 +18,7 @@ pub struct Vp8Decoder {
 
 impl Vp8Decoder {
     pub fn new(track: &Track) -> Result<Vp8Decoder, DecodeError> {
-        Ok(Vp8Decoder { dec: vp8_core::Decoder::new(), timebase: track.timebase })
+        Ok(Vp8Decoder { dec: vp8_core::Decoder::with_budget(budget_core::Budget::for_host()), timebase: track.timebase })
     }
 }
 

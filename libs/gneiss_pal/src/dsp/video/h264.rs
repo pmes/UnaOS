@@ -78,7 +78,7 @@ pub(crate) fn to_frame(mut f: h264_core::Frame) -> Frame {
 
 impl H264Decoder {
     pub fn new(track: &Track) -> Result<H264Decoder, DecodeError> {
-        let mut dec = h264_core::Decoder::new();
+        let mut dec = h264_core::Decoder::with_budget(budget_core::Budget::for_host());
         let length_prefixed = !track.config.is_empty();
         if length_prefixed {
             dec.configure_avcc(&track.config).map_err(map_err)?;

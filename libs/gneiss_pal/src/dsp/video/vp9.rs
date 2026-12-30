@@ -25,7 +25,7 @@ impl Vp9Decoder {
     pub fn new(track: &Track) -> Result<Vp9Decoder, DecodeError> {
         // vpcC (MP4) / CodecPrivate (WebM) carry profile and bit depth; the bitstream's own
         // header is authoritative, so a profile the decoder refuses is reported at decode time.
-        Ok(Vp9Decoder { dec: vp9_core::Decoder::new(), timebase: track.timebase, open: track.colour, inband: Default::default() })
+        Ok(Vp9Decoder { dec: vp9_core::Decoder::with_budget(budget_core::Budget::for_host()), timebase: track.timebase, open: track.colour, inband: Default::default() })
     }
 }
 

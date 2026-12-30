@@ -14,3 +14,4 @@ path = "src/main.rs"
 pixel_core = { path = "../../unaos/libs/media/pixel_core" }
 # VP8CORE (SR40): the lossy-WebP plane comparison (--compare-i420) scores vp8_core directly.
 vp8_core = { path = "../../unaos/libs/media/vp8_core" }
+budget_core = { path = "../../unaos/libs/sys/budget_core", features = ["std"] }
