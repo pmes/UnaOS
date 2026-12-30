@@ -215,3 +215,23 @@ RED for group B, the same tests (with LUMEN.ELF) on the old rule: `rule` keeps n
 [linuxabi] memory full: pid=1 ended, held_mib=16 pool_pages=738861 free_mib=2886
 :: LINUXMEM: held_mib=2864 forked=2 half_mib=1432 half_forked=15 heap_paid_kb=5899 frames_back=yes after=ok desktop_program=refused-memory largest_ends=fail -> FAIL ::
 LUMEN.ELF was refused memory twice, and the small program (16 MiB) was ended beside the large one. (Two lines changed for this run, usermem.rs `rule` and oom.rs; restored.)
+
+== Group C and D of the memory work: the person is told, and the four tests together (SR10809). QEMU, KVM, 6 GB, lane rC (short list)
+[linuxabi] memory low: card=true pid=1 MEMHOG.LNX is using 4,860 MB of 5,046 MB.
+[linuxmem] /apps/LUMEN.ELF pid=99 runs=true held_kb=9992 refused=0
+[linuxmem] MEMHOG.LNX was stopped: the memory for programs is full. It held 5,024 MB.
+[linuxmem] the card's button after 11471 ms: stopping
+[linuxmem] MEMHOG.LNX was stopped from the memory card.
+[linuxmem] card: posted=1 said=1 stopped=true listed=3 gone=true ms=11977
+:: LINUXMEM: held_mib=5024 forked=1 half_mib=2512 half_forked=15 heap_paid_kb=5901 frames_back=yes after=ok desktop_program=ok largest_ends=ok card=ok -> PASS ::
+:: TESTS: ran=1 pass=3 fail=1 failed=[linuxmem] skipped=[] ::
+The list counts linuxmem as failed: the desktop's own INPUTSTALL line failed in the same minute (below). keptpages and selfbuild4 passed.
+The card was posted, not looked at: nobody has seen it on a screen. The press is the button's action called by the test, not a click.
+Input gaps of 200 ms and more, with their time and the task the input pump's core ran:
+[hid] gap ended at_ms=2549 pass_ms=0 wait_ms=891 who=xhci-poll:8      (the USB controller is being set up)
+[hid] gap ended at_ms=21029 pass_ms=0 wait_ms=548 who=usb-pump:3      (sign-in, and the desktop starting)
+[hid] gap ended at_ms=21751 pass_ms=0 wait_ms=232 who=usb-pump:3
+[hid] gap ended at_ms=21971 pass_ms=2 wait_ms=218 who=usb-pump:3
+[hid] gap ended at_ms=22503 pass_ms=0 wait_ms=325 who=usb-pump:3
+[hid] gap ended at_ms=23312 pass_ms=0 wait_ms=287 who=usb-pump:3
+None while Linux programs filled the memory, or later.
