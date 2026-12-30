@@ -359,6 +359,17 @@ impl<T> Road<T> {
         let waits = self.owed.load(Ordering::Acquire) && !self.runs.load(Ordering::Acquire);
         waits.then(|| (crate::arch::ms().saturating_sub(self.since.load(Ordering::Acquire)), self.never.load(Ordering::Acquire)))
     }
+    /// `f` over what [`waiting`](Self::waiting) says, while no job of this road can begin and no other pass is in here; not at
+    /// all where one has begun, or nothing waits any more.
+    pub fn while_waiting(&self, f: impl FnOnce(u64, bool)) {
+        if self.runs.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        if self.owed.load(Ordering::Acquire) {
+            f(crate::arch::ms().saturating_sub(self.since.load(Ordering::Acquire)), self.never.load(Ordering::Acquire));
+        }
+        self.runs.store(false, Ordering::Release);
+    }
     pub fn busy(&self) -> bool {
         self.runs.load(Ordering::Acquire) || self.owed.load(Ordering::Acquire)
     }

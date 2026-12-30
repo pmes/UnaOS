@@ -1130,14 +1130,14 @@ pub fn service() {
         drag_poll();
     }
     match waits {
-        Some((ms, never)) => still_waiting(ms, never),
+        Some(_) => OPENS.while_waiting(still_waiting),
         None => anim::tick(), // QUARRY2 (B336): step an animated image's frames
     }
 }
 
 /// A picture asked for that no core has taken yet: the sign says that it is being opened, [`open_path_in`] takes the sign over
-/// when one does, and closing it takes the request back. Where none ever will, a sentence says so. (No job runs: this pass is
-/// what starts them.)
+/// when one does, and closing it takes the request back. Where none ever will, a sentence says so. (P43: no job runs, and none begins
+/// from another task's pass, while this puts its window up: [`super::wallpaper::Road::while_waiting`].)
 fn still_waiting(ms: u64, never: bool) {
     let sign = SIGN.load(Ordering::Acquire);
     if sign != wm::WIN_NONE && WIN.load(Ordering::Acquire) != sign {
