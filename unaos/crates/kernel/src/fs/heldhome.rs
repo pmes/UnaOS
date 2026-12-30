@@ -20,16 +20,16 @@ use alloc::string::String;
 
 /// What a native set-aside home's top folder remembers. Shown to an administrator, never trusted.
 #[cfg(feature = "unafs")]
-pub const KEY_NAME: &str = "una:held-name";
+pub const KEY_NAME: &str = una_abi::attr_keys_held::NAME;
 /// The owner row the seal replaced (`none` for a folder without one).
 #[cfg(feature = "unafs")]
-pub const KEY_ROW: &str = "una:held-row";
+pub const KEY_ROW: &str = una_abi::attr_keys_held::ROW;
 #[cfg(feature = "unafs")]
-pub const KEY_UID: &str = "una:held-uid";
+pub const KEY_UID: &str = una_abi::attr_keys_held::UID;
 #[cfg(feature = "unafs")]
-pub const KEY_STORE: &str = "una:held-store";
+pub const KEY_STORE: &str = una_abi::attr_keys_held::STORE;
 #[cfg(feature = "unafs")]
-pub const KEY_TIME: &str = "una:held-time";
+pub const KEY_TIME: &str = una_abi::attr_keys_held::TIME;
 
 /// Set the home at `from` aside as `to` (`None`: it already lies aside, close it where it is). `was` = the folder's own
 /// owner row; `uid` = the account it belonged to. All of it lands in one commit or none does.

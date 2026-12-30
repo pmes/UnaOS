@@ -3804,3 +3804,21 @@ pub const fn input_ev_layer_ptr(ev: u64) -> (u16, i32, i32) {
 pub const SYS_WIN_SET_TITLE: u64 = 81;
 pub const WIN_TITLE_MAX: usize = 48;
 const _: () = assert!(SYS_WIN_SET_TITLE == SYS_SHELL + 1);
+
+// =================================================================================================
+// HELDHOME (LEDGER SR10305) — what a home folder that was set aside remembers. The spellings are on disks already.
+// =================================================================================================
+pub mod attr_keys_held {
+    /// What every key below starts with.
+    pub const PREFIX: &str = "una:held-";
+    /// The name the folder had.
+    pub const NAME: &str = "una:held-name";
+    /// The owner row the seal replaced (`none` for a folder without one).
+    pub const ROW: &str = "una:held-row";
+    /// The account it belonged to.
+    pub const UID: &str = "una:held-uid";
+    /// The accounts store that account was in.
+    pub const STORE: &str = "una:held-store";
+    /// When it was set aside, unix seconds.
+    pub const TIME: &str = "una:held-time";
+}

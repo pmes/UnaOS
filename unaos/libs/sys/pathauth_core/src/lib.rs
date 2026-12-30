@@ -1399,7 +1399,7 @@ pub fn inner_link(dir: u64, entry: &str, child: u64, parent: u64, name: Option<&
 /// Must this attribute of an object inside a kept folder go before the folder is anybody's? The rows always; what the
 /// Trash wrote unless the folder goes back to its own person; what was remembered of an earlier setting-aside.
 pub fn inner_strip(key: &str, put_back: bool) -> bool {
-    key == "owner" || key.starts_with("grants:") || key.starts_with("una:held-") || (!put_back && key.starts_with(trash_keys()))
+    key == "owner" || key.starts_with("grants:") || key.starts_with(una_abi::attr_keys_held::PREFIX) || (!put_back && key.starts_with(trash_keys()))
 }
 
 /// What every key the Trash writes starts with: the registry's own key without its last word.
@@ -1745,7 +1745,7 @@ mod tests {
         for n in ["", ".", "..", "a/b", "a\0", "a\n", "\u{85}"] {
             assert_eq!(inner_link(10, n, 11, 10, None, true), Err("bad-name"), "{n:?}");
         }
-        for k in ["owner", "grants:user:x#1", una_abi::attr_keys::TRASH_ORIGIN, una_abi::attr_keys::TRASH_TIME, una_abi::attr_keys::TRASH_BY, "una:held-name"] {
+        for k in ["owner", "grants:user:x#1", una_abi::attr_keys::TRASH_ORIGIN, una_abi::attr_keys::TRASH_TIME, una_abi::attr_keys::TRASH_BY, una_abi::attr_keys_held::NAME] {
             assert!(inner_strip(k, false), "{k}");
         }
         assert!(trash_keys().ends_with("trash-"));
