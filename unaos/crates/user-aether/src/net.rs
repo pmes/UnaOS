@@ -60,6 +60,7 @@
 
 use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -140,29 +141,36 @@ fn crypto() -> Option<Box<dyn CryptoProvider>> {
 
 /// The certificate store: read by all threads, written by none. AETHERLOAD (SR10737): there is one, because it may take 12 MiB (with
 /// the staged intermediates) of the program's 64. Or the reader's errno when there is none.
-type Trust = Result<&'static TrustStore, i64>;
+type Trust = Result<Arc<TrustStore>, i64>;
 
 /// A store once loaded, or that the volume has none (-ENOENT), holds until the program ends; after any other answer, a busy volume's say,
-/// the next https fetch reads again.
-static TRUST: Lock<Option<Trust>> = Lock::new(None);
+/// the next https fetch reads again. With `false` its intermediates could not be read: the store serves, and the next page reads again.
+static TRUST: Lock<Option<(Trust, bool)>> = Lock::new(None);
 /// What it takes of the heap, for the pictures' budget (parts.rs): what the heap grew by, because the blocks its files were read into serve
 /// nothing but requests of their own size afterwards (heap.rs).
 pub static TRUST_BYTES: AtomicU64 = AtomicU64::new(0);
 
 /// The store: loaded once, by a worker when the program starts ([`Worker::warm`]); an https fetch before that waits for it here. The
 /// window's thread never does.
-fn trust(p: &dyn CryptoProvider) -> Trust {
-    trust_by(|| {
+/// `page`: it is for a page, and not for a part of one.
+fn trust(p: &dyn CryptoProvider, page: bool) -> Trust {
+    trust_by(page, || {
         use vein_ring3::trust::{self, INTERS_MAX, INTERS_PATH, ROOTS_MAX, ROOTS_PATH};
         // `vein_ring3::trust::load`'s files and rules, in less memory: with that one the heap grew by 41 MiB for the same store.
         let (mut s, _) = trust::parse(&whole(ROOTS_PATH, ROOTS_MAX)?).map_err(|f| f.errno())?;
-        match whole(INTERS_PATH, INTERS_MAX) {
-            Ok(text) => pool(&mut s, core::str::from_utf8(&text).unwrap_or("")),
-            Err(una_abi::ENOENT) => {}
-            Err(e) => Line::new(b":: AETHER: trust inters=unread code=").dec(e).put(b" -> no intermediate pool ::").wire(),
-        }
+        let all = match whole(INTERS_PATH, INTERS_MAX) {
+            Ok(text) => {
+                pool(&mut s, core::str::from_utf8(&text).unwrap_or(""));
+                true
+            }
+            Err(una_abi::ENOENT) => true,
+            Err(e) => {
+                Line::new(b":: AETHER: trust inters=unread code=").dec(e).put(b" -> no intermediate pool until the next page ::").wire();
+                false
+            }
+        };
         s.ct = trust::load_ct(p);
-        Ok(s)
+        Ok((s, all))
     })
 }
 
@@ -190,10 +198,12 @@ fn whole(path: &str, max: usize) -> Result<Vec<u8>, i64> {
     Ok(v)
 }
 
-fn trust_by(load: impl FnOnce() -> Result<TrustStore, i64>) -> Trust {
+fn trust_by(page: bool, load: impl FnOnce() -> Result<(TrustStore, bool), i64>) -> Trust {
     let mut at = TRUST.lock();
-    if let Some(t) = *at {
-        return t;
+    if let Some((t, all)) = &*at {
+        if *all || !page {
+            return t.clone();
+        }
     }
     let (t0, room) = (clock(), parts::alone());
     // (live, live and free)
@@ -202,20 +212,56 @@ fn trust_by(load: impl FnOnce() -> Result<TrustStore, i64>) -> Trust {
         (live, live + crate::HEAP.spare())
     };
     let was = heap();
-    let t: Trust = load().map(|s| &*Box::leak(Box::new(s)));
+    let (t, all): (Trust, bool) = match load() {
+        Ok((s, all)) => (Ok(Arc::new(s)), all),
+        Err(e) => (Err(e), true),
+    };
     // What another worker's fetch took meanwhile is counted too: a few MiB at most, on the safe side.
     let now = heap();
     let (live, grown) = (now.0.saturating_sub(was.0) as u64, now.1.saturating_sub(was.1) as u64);
     TRUST_BYTES.fetch_max(live.max(grown), Ordering::Relaxed);
     drop(room);
-    let (roots, inters) = t.map_or((0, 0), |s| (s.anchors.len(), s.intermediates.len()));
+    let (roots, inters) = t.as_ref().map_or((0, 0), |s| (s.anchors.len(), s.intermediates.len()));
     let mut l = Line::new(b":: AETHER: trust roots=");
-    l.dec(roots as i64).put(b" inters=").dec(inters as i64).put(b" kib=").dec(live as i64 / 1024).put(b" grown=").dec(grown as i64 / 1024).put(b" peak=").dec(crate::HEAP.usage().1 as i64 / 1024).put(b" ms=").dec(clock().saturating_sub(t0) as i64).put(b" code=").dec(t.err().unwrap_or(0)).put(b" ::");
+    l.dec(roots as i64).put(b" inters=").dec(inters as i64).put(b" kib=").dec(live as i64 / 1024).put(b" grown=").dec(grown as i64 / 1024).put(b" peak=").dec(crate::HEAP.usage().1 as i64 / 1024).put(b" ms=").dec(clock().saturating_sub(t0) as i64).put(b" code=").dec(*t.as_ref().err().unwrap_or(&0)).put(b" ::");
     l.wire();
-    if matches!(t, Ok(_) | Err(una_abi::ENOENT)) {
-        *at = Some(t);
+    match (&t, &*at) {
+        (Err(_), Some((old, _))) => return old.clone(), // the one without its intermediates still serves
+        (Ok(_) | Err(una_abi::ENOENT), _) => *at = Some((t.clone(), all)),
+        _ => {}
     }
     t
+}
+
+/// A lookup that found nothing is made this many times more for a part of a page, the first after this long, each after twice as long; not
+/// one that took [`AT_ONCE_MS`], which the network answered.
+const LOOKUPS: u32 = 4;
+const LOOKUP_MS: u64 = if cfg!(test) { 20 } else { 250 };
+const AT_ONCE_MS: u64 = 50;
+
+/// Whether the machine has no network adapter that works: its lookup says so before it looks for a socket or sends anything.
+fn no_adapter() -> bool {
+    #[cfg(test)]
+    return stand::NO_ADAPTER.load(Ordering::Relaxed);
+    #[cfg(not(test))]
+    return vein_ring3::net::resolve("localhost") == Err(una_abi::ENODEV);
+}
+
+/// The code of a page that needs the certificate store when there is none to be had; no errno.
+pub const NO_STORE: i64 = -10_001;
+
+/// What the browser says of a page of the network that failed with `code`: the heading, the sentence, and what stands before the address on
+/// the status line. Wording for the owner. Each is what is known and no more: a lookup says the same for a name there is not and for a
+/// machine that has no socket left for it. `None`: only the code is known.
+pub fn why(code: i64) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match code {
+        EMFILE => ("No connection is free", "every network connection this computer has is taken. Closing Aether, or another program that uses the network, frees some.", "no connection is free: "),
+        BUSY => ("No connection is free", "Aether's own connections are all in use by other pages. Close one of them, or wait until it is loaded, and try again.", "no connection is free: "),
+        una_abi::ENODEV => ("No network", "this computer has no network adapter that works.", "no network: "),
+        NO_STORE => ("Cannot check who this is", "the list of certificate authorities this computer trusts is missing or could not be read, and without it no https page is opened.", "no certificates: "),
+        una_abi::ENOENT => ("Not found", "the lookup of its name failed. There is no such name, or the network gave no answer, or no connection was free to ask.", "not found: "),
+        _ => return None,
+    })
 }
 
 /// The cookies, for every thread: taken for the reading of a request's and for the storing of an answer's.
@@ -334,7 +380,7 @@ struct Req {
 /// `fetchseq::Io` over vein_ring3 (sockets, SYS_RESOLVE, TLS) and http_core (framing, the jar, the redirect rule).
 struct Elf<'a> {
     crypto: &'a mut Option<Box<dyn CryptoProvider>>,
-    trust: Option<&'static TrustStore>,
+    trust: Option<Arc<TrustStore>>,
     at: Contact,
 }
 
@@ -398,11 +444,17 @@ impl Contact {
     /// `f` asks the kernel for a socket; other programs may hold the last one, which is waited for [`sockets::WAIT_MS`] at most. Only
     /// a connection says so: a lookup that finds none answers -ENOENT, as for a name there is not, and is not asked again. (To ask the
     /// kernel for a socket to tell the two apart cost a socket each time, QUEUE SOCKCLOSE.)
+    ///
+    /// The kernel says the same where there is no adapter; its lookup knows better.
     fn patient<T>(&self, mut f: impl FnMut() -> Result<T, i64>) -> Result<T, i64> {
         let till = clock() + sockets::WAIT_MS;
+        let mut asked = self.sub.is_some();
         loop {
             match f() {
                 Err(EMFILE) => {
+                    if !core::mem::replace(&mut asked, true) && no_adapter() {
+                        return Err(una_abi::ENODEV);
+                    }
                     if clock() >= till || !tick() {
                         return Err(EMFILE);
                     }
@@ -411,6 +463,34 @@ impl Contact {
                 r => return r,
             }
         }
+    }
+
+    /// `f` looks a name up, with a permit. AETHERLOAD (SR10736): where the machine has no socket for it the kernel says "no such name" and
+    /// says it at once, so a part of a page asks [`LOOKUPS`] times more, about 4 s in all, before its host is held to be gone for the page;
+    /// the other parts of that host wait for what it finds, and meanwhile no permit is held.
+    fn lookup(&self, mut f: impl FnMut() -> Result<[u8; 4], i64>) -> Result<[u8; 4], i64> {
+        let mut wait = LOOKUP_MS;
+        for left in (0..=LOOKUPS).rev() {
+            let t0 = clock();
+            let r = {
+                let _one = self.permit()?;
+                self.patient(&mut f)
+            };
+            if r != Err(una_abi::ENOENT) || self.sub.is_none() || left == 0 || clock() - t0 >= AT_ONCE_MS {
+                return r;
+            }
+            let till = clock() + wait;
+            while clock() < till {
+                if !tick() {
+                    return Err(ECANCELED);
+                }
+                crate::sys::sleep_ms(10);
+                #[cfg(test)]
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            wait *= 2;
+        }
+        Err(una_abi::ENOENT)
     }
 
     /// `f` connects: for a part of a page, in [`SUB_CONNECT_MS`] at most.
@@ -451,8 +531,7 @@ impl fetchseq::Io for Elf<'_> {
 
     fn resolve(&mut self, host: &str) -> Result<[u8; 4], i64> {
         self.at.refused()?;
-        let _one = self.at.permit()?;
-        self.at.patient(|| vein_ring3::net::resolve(host))
+        self.at.lookup(|| vein_ring3::net::resolve(host))
     }
 
     fn connect(&mut self, ip: [u8; 4], port: u16) -> Result<Sock, i64> {
@@ -509,7 +588,7 @@ impl fetchseq::Io for Elf<'_> {
         // Loading the store is no wait for the network: neither the fetch's time nor the page's runs.
         let (t0, page) = (clock(), self.at.sub.as_ref().map(|s| s.page));
         page.inspect(|id| parts::waits(*id, false));
-        let t = trust(p); // VEINTLS: /system/trust/roots.pem, the intermediates, the CT list
+        let t = trust(p, self.at.sub.is_none()); // VEINTLS: /system/trust/roots.pem, the intermediates, the CT list
         page.inspect(|id| parts::waits(*id, true));
         end().fetch_add(clock().saturating_sub(t0), Ordering::Relaxed);
         // `vein_ring3::TlsSetup::verify`'s order: the provider, the store, the clock.
@@ -523,7 +602,7 @@ impl fetchseq::Io for Elf<'_> {
     fn tls_exchange(&mut self, c: &mut Sock, url: &Url, req: &Req) -> Result<Session<Resp, vein_ring3::Verified>, (&'static str, i64)> {
         let none = ("tls-no-context", 0);
         let c = c.tcp.as_mut().ok_or(none)?;
-        let store = self.trust.ok_or(none)?;
+        let store = self.trust.as_deref().ok_or(none)?;
         let ctx_tls = TlsContext { provider: self.crypto.as_deref().ok_or(none)?, store, clock: &vein_ring3::clock::SysClock };
         let host = url.hostname();
         let authority = url.host_str();
@@ -599,7 +678,7 @@ impl Worker {
     pub fn warm(&mut self) {
         self.0.crypto = crypto();
         if let Some(p) = &self.0.crypto {
-            let _ = trust(p.as_ref()); // the next https fetch reads it again if it must
+            let _ = trust(p.as_ref(), true); // the next https fetch reads it again if it must
         }
     }
     pub fn give_back(self) {
@@ -717,6 +796,7 @@ fn fetch_by(n: &mut Net, url: &str, by: &Asker, sub: Option<Sub>) -> Result<part
     l.wire();
     match out {
         Ok((_, body)) => Ok((body, shown, ctype)),
+        Err(f) if f.why == "tls-no-trust-store" => Err(NO_STORE),
         Err(f) => Err(if f.code != 0 { f.code } else { una_abi::EIO }),
     }
 }

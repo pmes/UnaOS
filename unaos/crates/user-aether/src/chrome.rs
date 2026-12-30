@@ -163,6 +163,8 @@ fn field_r() -> i32 { ctl() / 2 }
 const FIELD_PAD: i32 = 10;
 /// FONTSIZE (SR10610): the room at the field's left for the mark of a page that is not secure ([`Glyph::Warn`]); no text enters it.
 const WARN_W: i32 = 14;
+/// AETHERLOAD (SR10735): the room before a text that the person types, for the sign that it is that ([`Glyph::Edit`]).
+const EDIT_W: i32 = 14;
 /// What the mark means (the pointer on it, or a click).
 const NOT_SECURE: &str = "Not secure: others on the network can read and change this page.";
 const RING: i32 = 2;
@@ -214,15 +216,29 @@ struct Parked {
     h: i32,
 }
 
-/// The address field while it has the keys.
+/// The address field while it has the keys. AETHERLOAD (SR10735): an address the page supplied is shown by [`elide::address`] here too, all
+/// of it selected, until the person edits it or places the caret ([`Omni::touched`]): from there it is the text as it is edited.
 struct Omni {
+    /// The page's address without its user-info ([`elide::bare`]), which is what is copied, or what the person made of it.
     buf: Buffer,
-    /// The URL it showed when focused (Esc puts it back).
+    /// The page's address, as in `buf` when the field got the keys (Esc puts it back).
     saved: String,
     /// The field's horizontal scroll (keeps the caret visible), px.
     scroll: Cell<f32>,
     /// The byte the shown part of a long address starts at ([`elide::window`]); the scroll counts from there.
     from: Cell<usize>,
+}
+
+impl Omni {
+    /// The text is not the page's address any more.
+    fn edited(&self) -> bool {
+        self.buf.text().to_string() != self.saved
+    }
+    /// The field shows its text and its caret, and not the page's address in the form for showing.
+    fn touched(&self) -> bool {
+        let s = self.buf.selections()[0];
+        s.start() != 0 || s.end() != self.buf.len() || s.head != 0 || self.edited()
+    }
 }
 
 /// A place on the chrome the pointer can be over.
@@ -474,7 +490,17 @@ impl Chrome {
 
     /// The address field's inset at its left: the mark of a page that is not secure stands in it.
     fn field_x(&self) -> i32 {
+        self.sign_x() + if self.edits() { EDIT_W } else { 0 }
+    }
+
+    /// Where the page's mark ends in the field, and what is typed, with its sign, begins.
+    fn sign_x(&self) -> i32 {
         FIELD_PAD + if self.mark() { WARN_W } else { 0 }
+    }
+
+    /// Whether the sign of an edit is on view: the text is the person's and not the page's address, and there is room for both.
+    fn edits(&self) -> bool {
+        self.omni.as_ref().is_some_and(Omni::edited) && self.pw - self.page_x() - 2 * EDGE - FIELD_PAD - self.sign_x() - EDIT_W >= type_min()
     }
 
     /// Whether the page is marked: not secure, and not one the browser wrote.
@@ -499,23 +525,17 @@ impl Chrome {
     fn show(&mut self, url: String, own: bool) {
         (self.url, self.own, self.note) = (url, own, false);
         let Some(o) = &mut self.omni else { return };
-        let edited = o.buf.text().to_string() != o.saved;
-        if edited {
-            o.saved = self.url.clone();
-        } else if o.saved != self.url {
+        let url = elide::bare(&self.url);
+        if o.edited() {
+            o.saved = url;
+        } else if o.saved != url {
             self.focus_omni();
-        }
-        if let (true, Some(o)) = (crate::PAGES_LANE, &self.omni) {
-            let text = o.buf.text().to_string();
-            let mut l = Line::new(b":: AETHER: field at commit edited=");
-            l.dec(edited as i64).put(b" text=").put(cut(text.as_bytes(), 64)).put(b" page=").put(cut(self.url.as_bytes(), 64)).put(b" ::");
-            l.wire();
         }
     }
 
     /// Give the address field the keys, the URL selected; its start is on view, because the page has the say over its end.
     fn focus_omni(&mut self) {
-        let t = self.url.clone();
+        let t = elide::bare(&self.url);
         let mut buf = Buffer::new(&t);
         buf.set_selections(&[Selection::new(t.len(), 0)]);
         self.omni = Some(Omni { buf, saved: t, scroll: Cell::new(0.0), from: Cell::new(0) });
@@ -1337,7 +1357,7 @@ fn hit(ch: &Chrome, x: i32, y: i32) -> Hot {
     if y < by || y >= by + ctl() {
         return Hot::None;
     }
-    if ch.mark() && within(x, (g.omni.0, ch.field_x())) {
+    if ch.mark() && within(x, (g.omni.0, ch.sign_x())) {
         return Hot::Warn;
     }
     let opt = [(g.back, Hot::Back), (g.fwd, Hot::Fwd), (g.reload, Hot::Reload), (g.star, Hot::Star), (g.zout, Hot::ZoomOut), (g.zin, Hot::ZoomIn)];
@@ -1693,6 +1713,7 @@ fn seg(cv: &mut Canvas, x0: f32, y0: f32, x1: f32, y1: f32, wd: f32, c: u32) {
 /// The glyphs the toolbar and the strip draw as strokes (the font's `<` / `+` read as text, not as controls).
 #[derive(Clone, Copy)]
 enum Glyph {
+    Edit,
     Back,
     Fwd,
     Plus,
@@ -1764,6 +1785,12 @@ fn glyph(cv: &mut Canvas, g: Glyph, cx: f32, cy: f32, c: u32) {
             for (x0, y0, x1, y1) in [(cx, top, cx + 5.0, foot), (cx + 5.0, foot, cx - 5.0, foot), (cx - 5.0, foot, cx, top), (cx, cy - 1.5, cx, cy + 0.8), (cx, cy + 2.4, cx, cy + 2.4)] {
                 seg(cv, x0, y0, x1, y1, 1.2, c);
             }
+        }
+        // A pencil over a line.
+        Glyph::Edit => {
+            seg(cv, cx - 1.8, cy + 1.4, cx + 3.0, cy - 3.4, 2.4, c);
+            seg(cv, cx - 3.6, cy + 3.2, cx - 1.8, cy + 1.4, 1.0, c);
+            seg(cv, cx - 0.4, cy + 4.0, cx + 4.0, cy + 4.0, 1.0, c);
         }
         Glyph::Dots => {
             for k in -1..=1 {
@@ -2174,8 +2201,18 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
     }
     let tx0 = fx + ch.field_x();
     match &ch.omni {
+        Some(o) if !o.touched() => {
+            (o.scroll.set(0.0), o.from.set(0));
+            let s = if ch.url.is_empty() { String::new() } else { address(fonts, &ch.url, (x1 - tx0) as f32) };
+            field_wire(&s);
+            let w = fonts.ui().measure(&s, FontSel::default(), font());
+            cv.fill(tx0, ft + 4, (w as i32).clamp(0, (x1 - tx0).max(0)), fh - 8, sk.field_sel);
+            label(cv, fonts, &s, tx0 as f32, ft, fh, sk.field_ink, tx0, x1);
+            cv.fill(tx0, ft + 5, 1, fh - 10, sk.accent);
+        }
         Some(o) => {
             let text = o.buf.text().to_string();
+            field_wire(&text);
             let sel = o.buf.selections()[0];
             // FONTSIZE (SR10610): of a long address the part around the caret is shaped, and no more.
             let (from, to) = elide::window(&text, o.from.get(), sel.head);
@@ -2214,6 +2251,7 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
         }
         None => {
             let s = address(fonts, &ch.url, (x1 - tx0) as f32);
+            field_wire(&s);
             label(cv, fonts, &s, tx0 as f32, ft, fh, sk.field_ink, tx0, x1);
         }
     }
@@ -2221,12 +2259,28 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
     if ch.mark() {
         glyph(cv, Glyph::Warn, (fx + FIELD_PAD + 3) as f32 + 0.5, ft as f32 + fh as f32 / 2.0 + 0.5, crate::theme::cur().warn);
     }
+    if ch.edits() {
+        let x = fx + ch.sign_x();
+        if ch.mark() {
+            cv.fill(x - 2, ft + 5, 1, fh - 10, sk.field_line); // the mark is the page's, and what is right of this the person's
+        }
+        glyph(cv, Glyph::Edit, x as f32 + 5.5, ft as f32 + fh as f32 / 2.0, sk.dim);
+    }
     // The hairline between the header and the page.
     cv.fill(x0, ch.page_y() - 1, cv.w - x0, 1, sk.rule);
     if ch.mark() && (ch.note || ch.hot == Hot::Warn) {
         paint_note(ch, cv, fonts, &sk);
     }
     paint_menu(ch, cv, fonts, &sk);
+}
+
+/// In the lane of `test-aether-pages`: what the address field shows, when that has changed.
+fn field_wire(s: &str) {
+    static LAST: crate::thread::Lock<String> = crate::thread::Lock::new(String::new());
+    if crate::PAGES_LANE && *LAST.lock() != s {
+        *LAST.lock() = String::from(s);
+        Line::new(b":: AETHER: field shows=").put(cut(s.as_bytes(), 96)).put(b" ::").wire();
+    }
 }
 
 /// FONTSIZE (SR10610): what the mark means, whole at every width: under the bar, as many lines as it takes.

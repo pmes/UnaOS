@@ -44,19 +44,28 @@ pub fn sent() -> Vec<(String, String, u64)> {
     core::mem::take(&mut *SENT.lock().unwrap())
 }
 
+/// The machine has no network adapter; and it has no certificate store.
+pub static NO_ADAPTER: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+pub static NO_ROOTS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 /// What `n` threads at once are told of the certificate store when reading it answers `code` (0: there is one), and how often it was read.
 /// `anew`: the program has just started.
 pub fn stores(n: usize, code: i64, anew: bool) -> (Vec<Result<usize, i64>>, usize) {
+    stores_by(n, code, anew, true, true)
+}
+
+/// [`stores`]; `all`: its intermediates can be read too; `page`: a page asks.
+pub fn stores_by(n: usize, code: i64, anew: bool, all: bool, page: bool) -> (Vec<Result<usize, i64>>, usize) {
     if anew {
         *TRUST.lock() = None;
     }
     let reads = core::sync::atomic::AtomicUsize::new(0);
     let one = || {
-        trust_by(|| {
+        trust_by(page, || {
             reads.fetch_add(1, Ordering::Relaxed);
-            if code == 0 { Ok(TrustStore::from_pem("").0) } else { Err(code) }
+            if code == 0 { Ok((TrustStore::from_pem("").0, all)) } else { Err(code) }
         })
-        .map(|s| s as *const TrustStore as usize)
+        .map(|s| Arc::as_ptr(&s) as usize)
     };
     let all = std::thread::scope(|s| (0..n).map(|_| s.spawn(one)).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect());
     (all, reads.into_inner())
@@ -124,8 +133,7 @@ impl Io for Stand<'_, '_> {
     }
     fn resolve(&mut self, _: &str) -> Result<[u8; 4], i64> {
         self.elf.at.refused()?;
-        let _one = self.elf.at.permit()?;
-        self.elf.at.patient(|| match () {
+        self.elf.at.lookup(|| match () {
             _ if NO_NAME.load(Ordering::Relaxed) => Err(una_abi::ENOENT),
             _ if NO_SOCKET.load(Ordering::Relaxed) => Err(EMFILE),
             _ => Ok([0; 4]),
@@ -154,7 +162,7 @@ impl Io for Stand<'_, '_> {
         self.answer().map(|r| (r, self.url.contains("//keeps.")))
     }
     fn tls_ready(&mut self) -> Result<(), Gate> {
-        Ok(())
+        if NO_ROOTS.load(Ordering::Relaxed) { Err(Gate::NoTrustStore(una_abi::ENOENT)) } else { Ok(()) }
     }
     fn tls_exchange(&mut self, _: &mut Sock, _: &Url, _: &()) -> Result<Session<Resp, ()>, (&'static str, i64)> {
         // A host that does not speak TLS: the handshake fails.

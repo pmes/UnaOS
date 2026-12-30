@@ -112,3 +112,22 @@ Peak     the lane's own line for the heap's peak took kernel lines too in that r
          27,293 off the same log.
 Tests    elf_text 10, elf_chrome 60 passed. With the cures of L10, L15 and L16 switched off, their three tests failed and no other.
 Not run  TLS in a worker; the two "No connection is free" pages in QEMU; aarch64; metal; ./arroyo check or gates.
+
+Round 5 (review L20-L25), 2026-12-30, the same lane once, without the trust files: 63 steps seen, last line FAIL for SOCKCLOSE alone
+    the page takes the last one's place   4.89 s  :: AETHER: nav -> PASS how=omnibox path=http://10.0.2.100/slow/1 lines=5 hist=3/3 ::
+    the field then                       shows http://10.0.2.100
+    Esc in the field                      0.00 s  :: AETHER: omnibox -> PASS how=esc text=http://10.0.2.100/slow/1 ::
+    the page takes the last one's place   4.51 s  :: AETHER: nav -> PASS how=omnibox path=http://10.0.2.100/slow/2 lines=5 hist=4/4 ::
+    the field then                       shows abc
+    Esc in the field                      0.00 s  :: AETHER: omnibox -> PASS how=esc text=http://10.0.2.100/slow/2 ::
+    closed                                0.00 s  [sysmenu] quit owner=0x2 answer=closed after_ms=50
+    the program has ended (2.1 s)         0.00 s  :: BGRUN: jobs — pid=89 exit=0 reaped ::
+    the program's page                    1.34 s  :: AETHER: nav -> PASS how=argv path=http://10.0.2.100/next lines=65 hist=2/2 ::
+    the page it is sent to                4.96 s  :: AETHER: nav -> PASS how=omnibox path=http://mail.example-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:pw@10.0.2.100/spoofed lines=5 hist=3/3 ::
+    the field then                       shows http://10.0.2.100
+    Esc in the field                      0.00 s  :: AETHER: omnibox -> PASS how=esc text=http://10.0.2.100/spoofed ::
+Screens  sent on to http://mail.example-xxx...:pw@10.0.2.100/spoofed under a field with the keys, the field shows http://10.0.2.100, selected,
+         with the page's mark; "abc" typed stands right of the mark, a thin line and a grey pencil.
+Tests    elf_text 10, elf_chrome 66 passed. With the focused field drawing the raw address the gate failed: "the field with the keys:
+         https://mail.example-xxxx:secret@evil.example/there" (and the long-host test with it).
+Not run  the five sentences in QEMU but the lookup's; TLS in a worker; aarch64; metal; ./arroyo check or gates.

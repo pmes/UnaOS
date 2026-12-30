@@ -9,6 +9,7 @@
              /             twelve pictures: eight that come after 0.2 s, four that never do (/stall/<k>.png), and lines to scroll
              /next         a short page          /silent       takes the request and never answers
              /slow/<k>     a short page, after 5 s
+             /spoof        sends on, after 5 s, to /spoofed at this address with a user-info that reads as another host
              /panic        three pictures; at /plant-panic.png an AETHER.ELF built with UNAOS_AETHER_PAGES=1 panics in the worker
   relay  PORT
          One connection of the guest, on stdin and stdout, to the server. QEMU starts one for each (`guestfwd=...-cmd:`).
@@ -40,6 +41,7 @@ LINES = "".join("<p>line %d</p>" % k for k in range(60))
 GALLERY = "".join("<p><img alt=x width=40 height=30 src=/%s/%d.png> %d</p>" % ("pic" if k < 8 else "stall", k, k) for k in range(12))
 PAGES = {
     "/": page("Gallery", GALLERY + LINES),
+    "/spoofed": page("Your mail", "<p>Not that of mail.example.</p>"),
     "/next": page("Next", "<p>The next page.</p>" + LINES),
     "/panic": page("Panic", "".join("<p><img alt=x width=40 height=30 src=/%s.png></p>" % s for s in ("pic/0", "plant-panic", "pic/1")) + LINES),
 }
@@ -79,6 +81,13 @@ def serve(a):
                     pass
                 return
             code, ctype, body = 200, "text/html", PAGES.get(self.path.split("?")[0])
+            if self.path == "/spoof":
+                time.sleep(5)
+                self.send_response(302)
+                self.send_header("Location", "http://mail.example-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:pw@%s/spoofed" % HOST)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if self.path.startswith("/slow/"):
                 time.sleep(5)
                 body = page("Slow", "<p>A page that took its time.</p>")
@@ -268,6 +277,18 @@ class Op:
                 break
         self.see("the person answers", "[netgrant] answer=always", secs=5)
 
+    def shows(self):
+        """All the address field has shown since the start."""
+        return re.findall(r":: AETHER: field shows=(.*) ::", self.log())
+
+    def showing(self, what, text):
+        """The field shows an address now: its host, or its start, as much as it has room for."""
+        now = self.shows()[-1]
+        part = now.split("\u2026")[0]
+        if not part or part not in text and text not in now:
+            self.miss("%s: %s and not %s" % (what, now, text))
+        self.note(what, "shows " + now)
+
     def first_user(self):
         """A fresh card: the first-user form, with the test user's password of typist.sh, and the words a keyed root shows once."""
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "typist.sh")) as f:
@@ -376,12 +397,28 @@ class Op:
             s.served("/slow/%d" % k, 0)
             s.keys("ctrl", "l")
             s.text(typed)
-            s.see("the page takes the last one's place", ":: AETHER: field at commit edited=%d text=%s page=%s " % (k - 1, typed or to, to), secs=20)
+            s.see("the page takes the last one's place", ":: AETHER: nav -> PASS", " path=%s " % to, secs=20)
             time.sleep(1)
+            s.showing("the field then", typed or to)
             s.shot("commit-%s" % (typed or "untouched"))
             s.keys("esc")
             s.see("Esc in the field", ":: AETHER: omnibox -> PASS how=esc text=%s " % to, secs=5)
         s.quit("closed")
+        # The same, sent on to an address whose user-info reads as another host: the field never shows it.
+        s.launch(home + "next")
+        s.see("the program's page", ":: AETHER: nav -> PASS", "/next", secs=60)
+        s.go(home + "spoof")
+        s.served("/spoof", 0)
+        s.keys("ctrl", "l")
+        s.see("the page it is sent to", ":: AETHER: nav -> PASS", "@" + HOST, secs=20)
+        time.sleep(1)
+        s.showing("the field then", HOST)
+        s.shot("spoof")
+        s.keys("esc")
+        s.see("Esc in the field", ":: AETHER: omnibox -> PASS how=esc text=%sspoofed " % home, secs=5)
+        s.quit("closed")
+        if "mail.example" in "".join(s.shows()):
+            raise Missed("the field showed a user-info")
         # Names there are not: more of them than the machine has sockets, and the network is still there.
         s.launch(home + "next")
         s.see("the program's page", ":: AETHER: nav -> PASS", "/next", secs=60)

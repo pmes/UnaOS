@@ -1286,6 +1286,7 @@ fn no_socket_is_no_silent_host() {
 /// L2 of the review: the certificate store is loaded once, whoever asks first.
 #[test]
 fn one_store_for_all_threads() {
+    let _net = network(Vec::new());
     let stores = crate::net::stand::stores;
     let (all, reads) = stores(4, 0, true);
     assert!(reads == 1 && all[0].is_ok() && all.iter().all(|s| *s == all[0]));
@@ -1451,4 +1452,202 @@ fn the_store_takes_from_the_pictures() {
         assert_eq!(w.pictures(), shown);
     }
     bytes(0);
+}
+
+// ---- round 5 --------------------------------------------------------------------------------------------------------
+
+/// Every text the browser draws now: the page, the status line and the header.
+fn drawn(w: &mut Window) -> Vec<String> {
+    crate::txt::DRAWN.with_borrow_mut(Vec::clear);
+    let mut cv = Canvas::new(w.app.w, w.app.h);
+    if let Some(t) = w.page.tree.as_ref() {
+        crate::paint::paint(&mut cv, t, 0.0, w.page.bg, &w.fonts, &w.page.inks, &crate::marks(&w.app, &w.page));
+    }
+    w.paint();
+    crate::txt::DRAWN.with_borrow_mut(core::mem::take)
+}
+
+/// L20, the gate: on every road by which an address a page supplied is drawn, its user-info is not in any text drawn, and its host is.
+#[test]
+fn no_user_info_is_ever_drawn() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let said = "https://mail.example-xxxx:secret@evil.example/there";
+    let (start, link) = ("https://a.example/", alloc::format!("<a href=\"{said}\">x</a>"));
+    let pdf = "https://mail.example-xxxx:secret@evil.example/broken.pdf";
+    let _net = network(vec![page_at(start, &link), sent_on("https://go.example/", said), page_at(said, "<p>there"), page_at(pdf, "%PDF-1.4 broken")]);
+    let check = |w: &mut Window, road: &str| {
+        let all = drawn(w);
+        for t in &all {
+            assert!(!t.contains("mail.") && !t.contains("secret") && !t.contains("@evil"), "{road}: {t}");
+        }
+        assert!(all.concat().contains("evil.exam"), "{road}: {all:?}");
+    };
+    for side in [false, true] {
+        let mut w = Window::at("https://start.example/", "");
+        if side {
+            w.app.ch.layout = TabLayout::Side;
+            refit(&mut w.app);
+        }
+        w.open(start);
+        w.app.hover = Some(w.page.links[0]);
+        w.app.flash = None;
+        check(&mut w, "a link under the pointer");
+        w.app.hover = None;
+        w.app.flash_address("cannot open ", String::from(said), base_of(&w.page));
+        check(&mut w, "a link that is not opened");
+        w.go(said);
+        check(&mut w, "what loads");
+        w.key(0x0c);
+        w.arrive();
+        // Its address came under a field with the keys that nothing was done in; the status line's own is taken away.
+        w.app.flash = None;
+        check(&mut w, "the field with the keys");
+        let bare = "https://evil.example/there";
+        assert_eq!(w.app.ch.omni.as_ref().unwrap().buf.text().to_string(), bare, "what is copied");
+        w.key(KEY_RIGHT);
+        check(&mut w, "the caret placed");
+        w.key(KEY_ESC);
+        check(&mut w, "the field, the tab without a title");
+        // By a redirect.
+        w.open(start);
+        w.go("https://go.example/");
+        w.key(0x0c);
+        w.arrive();
+        w.app.flash = None;
+        assert!(w.page.path.contains("mail.example"));
+        check(&mut w, "sent there");
+        w.key(KEY_ESC);
+        w.app.flash_address("", w.page.path.clone(), None);
+        check(&mut w, "the page's address on the status line");
+        // The browser's own lists.
+        w.app.ch.visits = vec![(String::from(said), String::new())];
+        w.app.ch.bookmarks.toggle(said, "");
+        w.open(NEWTAB);
+        check(&mut w, "the lists of the new tab");
+        // The pages the browser writes when one does not come.
+        let stand = [None, Some(&crate::net::stand::NO_NAME), Some(&crate::net::stand::NO_SOCKET), Some(&crate::net::stand::NO_ROOTS)];
+        for (k, on) in stand.into_iter().enumerate() {
+            let to = alloc::format!("https://mail.example-xxxx:secret@evil.example/gone{k}");
+            on.inspect(|on| on.store(true, Relaxed));
+            w.open(&to);
+            on.inspect(|on| on.store(false, Relaxed));
+            assert!(w.page.own);
+            check(&mut w, &alloc::format!("a page that failed, {k}"));
+            w.app.flash = None;
+            check(&mut w, "its text");
+        }
+        w.open(pdf);
+        check(&mut w, "a PDF that is refused");
+    }
+}
+
+/// L20: a host too long for the field comes under the keys in the form for showing, its registrable domain whole or not at all; all of it is
+/// selected, what is typed replaces it, and what is copied is the address.
+#[test]
+fn a_long_host_is_not_shown_by_its_start() {
+    let long = alloc::format!("https://mail.example.{}evil.example/there", "with.many.labels.".repeat(6));
+    let _net = network(vec![page_at(&long, "<p>there")]);
+    let mut w = Window::at("https://start.example/", "");
+    w.go(&long);
+    w.key(0x0c);
+    w.arrive();
+    w.app.flash = None;
+    let all = drawn(&mut w).concat();
+    assert!(all.contains("evil.example") && !all.contains("mail"), "{all}");
+    let o = w.app.ch.omni.as_ref().unwrap();
+    assert!(!o.touched() && o.buf.text().to_string() == long);
+    // Selected again after a step, it is shown so again.
+    w.key(KEY_RIGHT);
+    assert!(w.app.ch.omni.as_ref().unwrap().touched());
+    w.key(0x0c);
+    assert!(!drawn(&mut w).concat().contains("mail"));
+    w.key(b'b');
+    assert_eq!(in_field(&w).0, "b");
+}
+
+/// L25: beside a text the person typed stands the sign of an edit, never beside the page's address; the page's mark stays, to the left of it.
+#[test]
+fn an_edit_has_its_sign() {
+    for (url, marked) in [("http://a.example/", true), ("https://a.example/", false)] {
+        let mut w = Window::at(url, "");
+        assert!(!w.app.ch.edits());
+        w.key(0x0c);
+        assert!(!w.app.ch.edits());
+        let before = w.app.ch.field_x();
+        w.key(b'b');
+        assert!(w.app.ch.edits() && w.app.ch.mark() == marked && w.app.ch.field_x() == before + EDIT_W);
+        let with = w.paint();
+        // The page's mark is where it was, and only it is the page's note.
+        let g = geo(&w.app.ch);
+        let y = w.app.ch.bar_y() + ctl() / 2;
+        assert_eq!(hit(&w.app.ch, g.omni.0 + FIELD_PAD + 2, y) == Hot::Warn, marked);
+        assert!(hit(&w.app.ch, g.omni.0 + w.app.ch.sign_x() + 2, y) == Hot::Omni);
+        let dim = 0xff00_0000 | skin().dim;
+        let x0 = g.omni.0 + w.app.ch.sign_x();
+        let n = (w.app.ch.bar_y() + 3..w.app.ch.bar_y() + ctl() - 3).flat_map(|y| (x0..x0 + EDIT_W - 2).map(move |x| (x, y))).filter(|&(x, y)| with[(y * MAX_W + x) as usize] == dim).count();
+        assert!(n >= 8, "{n}");
+        w.key(KEY_ESC);
+        assert!(!w.app.ch.edits());
+    }
+}
+
+/// L21, L22: a page that did not come for want of certificates or of a network says that, and not that connections or its name are at fault.
+#[test]
+fn each_want_has_its_sentence() {
+    use crate::net::stand::{NO_ADAPTER, NO_ROOTS, NO_SOCKET};
+    use std::sync::atomic::Ordering::Relaxed;
+    let _net = network(Vec::new());
+    let mut w = Window::at("https://start.example/", "");
+    let mut text = |on: &[&std::sync::atomic::AtomicBool]| {
+        on.iter().for_each(|b| b.store(true, Relaxed));
+        w.open("https://a.example/");
+        on.iter().for_each(|b| b.store(false, Relaxed));
+        assert!(w.page.own);
+        w.page.doc.text_content(html_core::Document::ROOT)
+    };
+    let t = text(&[&NO_ROOTS]);
+    assert!(t.contains("certificate authorities") && !t.contains("lookup") && !t.contains("Not found"), "{t}");
+    let t = text(&[&NO_SOCKET, &NO_ADAPTER]);
+    assert!(t.contains("no network adapter") && !t.contains("taken"), "{t}");
+    let t = text(&[&NO_SOCKET]);
+    assert!(t.contains("taken") && !t.contains("adapter"), "{t}");
+}
+
+/// L23: a store whose intermediates could not be read serves, and the next page reads again, a part of a page does not; one that cannot be read
+/// at all then takes nothing away.
+#[test]
+fn a_store_without_its_intermediates_is_read_again() {
+    let stores = crate::net::stand::stores_by;
+    let _net = network(Vec::new());
+    let (first, _) = stores(1, 0, true, false, true);
+    assert!(first[0].is_ok());
+    assert_eq!(stores(1, 0, false, true, false), (first.clone(), 0));
+    assert_eq!(stores(1, una_abi::EIO, false, true, true), (first.clone(), 1));
+    let (whole, reads) = stores(1, 0, false, true, true);
+    assert!(whole[0].is_ok() && whole != first && reads == 1);
+    assert_eq!(stores(1, 0, false, true, true), (whole, 0));
+}
+
+/// L24: where the machine has no socket for a lookup for a moment, no picture of the host is lost; a name there is not is given up soon.
+#[test]
+fn a_lookup_without_a_socket_costs_no_picture() {
+    let page = "https://a.example/";
+    let mut answers = vec![page_at(page, &gallery("p.example", 6))];
+    answers.extend((0..6).map(|k| picture(&alloc::format!("https://p.example/{k}.png"))));
+    let _net = network(answers);
+    let no_name = |on| crate::net::stand::NO_NAME.store(on, std::sync::atomic::Ordering::Relaxed);
+    let mut w = Window::at("https://start.example/", "");
+    w.open(page);
+    no_name(true);
+    let t0 = Instant::now();
+    w.until(|_| t0.elapsed() > Duration::from_millis(100));
+    assert_eq!(w.pictures().1, 0);
+    no_name(false);
+    w.settle();
+    assert_eq!(w.pictures(), (6, 0));
+    w.open(page);
+    no_name(true);
+    w.settle();
+    no_name(false);
+    assert_eq!(w.pictures().1, 6);
 }

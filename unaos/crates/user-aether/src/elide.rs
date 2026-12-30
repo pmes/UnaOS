@@ -85,6 +85,14 @@ pub fn address_text(s: &str) -> String {
     address(s, None, 0.0, &mut |_| 0.0)
 }
 
+/// The address `s` as a person may copy or edit it: whole, but never with the user-info.
+pub fn bare(s: &str) -> String {
+    match authority(s, None).and_then(|(a, b)| s[a..b].rfind('@').map(|i| (a, a + i + 1))) {
+        Some((a, host)) => alloc::format!("{}{}", &s[..a], &s[host..]),
+        None => String::from(s),
+    }
+}
+
 /// The addresses shown lately, taken apart: the header and the status line are painted again and again.
 #[derive(Default)]
 pub struct Addresses(RefCell<Vec<(String, Option<String>, Rc<Address>)>>);
