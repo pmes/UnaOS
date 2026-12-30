@@ -3,56 +3,52 @@
 # The JVT conformance suite of ITU-T H.264.1: each zip holds a bitstream and the reference decoder's
 # decoded YUV (I420, cropped, output order), which every decoded frame must equal byte for byte.
 #
-# PIN OWED: www.itu.int answered 403 at the authoring seat's egress proxy (2026-10-13), so these
-# rows carry `-` instead of a digest and the package names follow the suite's naming without having
-# been listed. tests/common/mod.rs fetches a `-` row unverified and prints `UNPINNED <path> <sha256>`;
-# the first seat with access replaces each `-` with that digest (and corrects any name that 404s,
-# which the harness reports as SKIP).
+# Fetched and pinned 2026-12-30. The suite now lies in AVCv1/ and FRExt/; HCAFR1_HHI.zip is there as HCAFR1_HHI_C.zip.
 #
 # Baseline (CAVLC): I/P, multiple slices, nal_ref_idc variants, multiple IDRs, non-reference frames,
 # several parameter sets, constrained intra, I_PCM, multiple reference frames, per-MB QP.
-- jvt/BA1_Sony_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/BA1_Sony_D.zip
-- jvt/BA2_Sony_F.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/BA2_Sony_F.zip
-- jvt/BA_MW_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/BA_MW_D.zip
-- jvt/BANM_MW_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/BANM_MW_D.zip
-- jvt/BA1_FT_C.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/BA1_FT_C.zip
-- jvt/NL1_Sony_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/NL1_Sony_D.zip
-- jvt/NL2_Sony_H.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/NL2_Sony_H.zip
-- jvt/SVA_BA1_B.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/SVA_BA1_B.zip
-- jvt/SVA_NL1_B.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/SVA_NL1_B.zip
-- jvt/MIDR_MW_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/MIDR_MW_D.zip
-- jvt/NRF_MW_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/NRF_MW_E.zip
-- jvt/MPS_MW_A.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/MPS_MW_A.zip
-- jvt/CI_MW_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CI_MW_D.zip
-- jvt/LS_SVA_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/LS_SVA_D.zip
-- jvt/CVPCMNL1_SVA_C.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CVPCMNL1_SVA_C.zip
-- jvt/MR1_BT_A.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/MR1_BT_A.zip
-- jvt/BAMQ1_JVC_C.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/BAMQ1_JVC_C.zip
+399eae2eb03f82fc291bdc4fe9cedd110b40a96368ffe1e1bcf9ff6436fa9df7 jvt/BA1_Sony_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/BA1_Sony_D.zip
+7ee27c0879fd43d3203cc14d5f2381e737bfb287fc6bdc4b64ff77f16c574397 jvt/BA2_Sony_F.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/BA2_Sony_F.zip
+f85d0c1e6a8317ecff19bf11d1496b327ee11e391de27453031062ea62241843 jvt/BA_MW_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/BA_MW_D.zip
+b50e2e7ca2a355087e9d993174626a027cea2da5f84f704cc0b2c6cb9145dfbd jvt/BANM_MW_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/BANM_MW_D.zip
+f21e1b0b7b820ac6f078bc5e9aa3284e068d2fdf1192e6c5c42509a070b8bb84 jvt/BA1_FT_C.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/BA1_FT_C.zip
+1b26bfe8d05cf54b95e410779e48f90cc55305186e0c6184b5ea28ce9dc1b02d jvt/NL1_Sony_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/NL1_Sony_D.zip
+201e351e9c9680d514029cf4ec11a3009368d6955ec082cff9c244c6c03b818c jvt/NL2_Sony_H.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/NL2_Sony_H.zip
+1d19e5339d677ba6920912e7ca2d0a2889ff61fe0c4bbf0167da371fa855061b jvt/SVA_BA1_B.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/SVA_BA1_B.zip
+571504481df461f11c4f028df8754d06d1f5dc24171c571b9b4808b0cb595dbf jvt/SVA_NL1_B.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/SVA_NL1_B.zip
+69e7d04bd4b782f93401b12b79d58a96b39319d932743af8bc7134c752d6b577 jvt/MIDR_MW_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/MIDR_MW_D.zip
+c48f067fe8ac1309b99292d024324a0a7561bf28312a133995a42d7a98ae9835 jvt/NRF_MW_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/NRF_MW_E.zip
+dd96a4e890224097f4f7d8e4c3b47aba3bb986e86b6374d6a50af44453841575 jvt/MPS_MW_A.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/MPS_MW_A.zip
+6e41825983037e3af50a3e4add6ac9dbde3ea6f41ab6f77cc432de22a2920d49 jvt/CI_MW_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CI_MW_D.zip
+b34a28852630abe770b680dbd7e0c619a01eacfffd2d928ab4aff3bc76746796 jvt/LS_SVA_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/LS_SVA_D.zip
+4d7d78a590acaf36f197d746c122281f3c0629abcb964471215b17e8c39f41d8 jvt/CVPCMNL1_SVA_C.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CVPCMNL1_SVA_C.zip
+a76d4e199e6ffb27292d1a07c516e5adea251e63e3f756de490c153b23d4684d jvt/MR1_BT_A.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/MR1_BT_A.zip
+4d37b02cd96ce57f91db306bcd29976ac26b88efbc1c8b3322101f7914378303 jvt/BAMQ1_JVC_C.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/BAMQ1_JVC_C.zip
 # Main (CABAC, B slices, weighted prediction, cropping, chroma QP offset, CABAC I_PCM).
-- jvt/CABA1_SVA_B.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CABA1_SVA_B.zip
-- jvt/CABA2_Sony_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CABA2_Sony_E.zip
-- jvt/CABA3_SVA_B.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CABA3_SVA_B.zip
-- jvt/CABA3_TOSHIBA_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CABA3_TOSHIBA_E.zip
-- jvt/CACQP3_Sony_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CACQP3_Sony_D.zip
-- jvt/CAPCM1_Sand_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CAPCM1_Sand_E.zip
-- jvt/CABAST3_Sony_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CABAST3_Sony_E.zip
-- jvt/CVBS3_Sony_C.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CVBS3_Sony_C.zip
-- jvt/CVWP1_TOSHIBA_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CVWP1_TOSHIBA_E.zip
-- jvt/CVWP2_TOSHIBA_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CVWP2_TOSHIBA_E.zip
-- jvt/CAWP1_TOSHIBA_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CAWP1_TOSHIBA_E.zip
-- jvt/MR2_TANDBERG_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/MR2_TANDBERG_E.zip
-- jvt/CVSE2_Sony_B.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CVSE2_Sony_B.zip
-- jvt/CVFC1_Sony_C.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CVFC1_Sony_C.zip
+d0cf94006df2319a6c98683a6013f85ea5a1c0d382c796523b751c263e8c8989 jvt/CABA1_SVA_B.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CABA1_SVA_B.zip
+bfa6862fea1bd761d501ce4613d00ae08839dc9eda711e91b2ab214186e4578c jvt/CABA2_Sony_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CABA2_Sony_E.zip
+375996d3de61bf6f7a58f48c46a477804636d118fe743501eef48c04fb3993cf jvt/CABA3_SVA_B.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CABA3_SVA_B.zip
+7ed0d82ebd6fc96fe3b1b2daf0969360140833e180c8fb217e8c8ad817d40178 jvt/CABA3_TOSHIBA_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CABA3_TOSHIBA_E.zip
+c8efdbc5d0af62b99d1e357717c26eb34ed13f3cf8bacb04a60bf87a0bd2a054 jvt/CACQP3_Sony_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CACQP3_Sony_D.zip
+41fcf69567a11a6a80a1a966d64295b5c81568f4b69345e4c97e33d7cf7eeffe jvt/CAPCM1_Sand_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CAPCM1_Sand_E.zip
+8271a1756ccfd7b434f189e1aaa8144d3ca026531f4d2b58759ae7300c1c9d68 jvt/CABAST3_Sony_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CABAST3_Sony_E.zip
+4cdb6b8d5346192094794b968590aa256c36d8dddcf22b2890e8f4a73f8d8b03 jvt/CVBS3_Sony_C.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CVBS3_Sony_C.zip
+4402349be955730a67401e218c6fd20874e1bba4f33ea5c5123e25a80682c6ba jvt/CVWP1_TOSHIBA_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CVWP1_TOSHIBA_E.zip
+65e5b208b67328a4fa442c34b456fe1c622fad77713d30837e0a25181c2ee087 jvt/CVWP2_TOSHIBA_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CVWP2_TOSHIBA_E.zip
+f68cbc4590176c80a9652b2da9835f64d09a8613c976b345e5c2f2ed4b2e821a jvt/CAWP1_TOSHIBA_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CAWP1_TOSHIBA_E.zip
+a1fef6ee3e9709360033cc5d0a1a39a36827c4a28f4fc9693904db5a87e5a374 jvt/MR2_TANDBERG_E.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/MR2_TANDBERG_E.zip
+0d19398d5a8bc02d5df0906bd3d7c52e6341e992037eb67c73fc782852fbe17d jvt/CVSE2_Sony_B.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CVSE2_Sony_B.zip
+99aa2f1501cd1ca8af1a292bb1f1f1cb49e6189a3131bc5bc8168b3dd322905a jvt/CVFC1_Sony_C.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CVFC1_Sony_C.zip
 # High (FRExt: 8x8 transform and Intra_8x8, CAVLC and CABAC, scaling matrices).
-- jvt/FRExt/FRExt1_Panasonic_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FRExt/FRExt1_Panasonic_D.zip
-- jvt/FRExt/FRExt2_Panasonic_C.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FRExt/FRExt2_Panasonic_C.zip
-- jvt/FRExt/HCAFR1_HHI.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FRExt/HCAFR1_HHI.zip
-- jvt/FRExt/HPCV_BRCM_A.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FRExt/HPCV_BRCM_A.zip
-- jvt/FRExt/HPCVNL_BRCM_A.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FRExt/HPCVNL_BRCM_A.zip
-- jvt/FRExt/HPCADQ_BRCM_B.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FRExt/HPCADQ_BRCM_B.zip
-- jvt/FRExt/HPCALQ_BRCM_B.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FRExt/HPCALQ_BRCM_B.zip
+832ea7fae6fe6296c3f0377585a24cb3bf73fbfb51a3adbd852cf571a95ae16d jvt/FRExt/FRExt1_Panasonic_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FRExt/FRExt1_Panasonic_D.zip
+856a09639c813435f5ca3f8915af18107eb5d084f9b6549d0cfe0aef01472476 jvt/FRExt/FRExt2_Panasonic_C.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FRExt/FRExt2_Panasonic_C.zip
+d0d83d03aef6065715c0f91d1b31a6c445c1d4ae58aac2505f856a1a54962f94 jvt/FRExt/HCAFR1_HHI.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FRExt/HCAFR1_HHI_C.zip
+2d68dde9e6a533a77d1db84bdf75948eed99712e435857317952b3cf33c8e447 jvt/FRExt/HPCV_BRCM_A.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FRExt/HPCV_BRCM_A.zip
+c10d99f463417a75e0e21b7435f6c0755b2d332b214b0871b79de990d179a7c1 jvt/FRExt/HPCVNL_BRCM_A.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FRExt/HPCVNL_BRCM_A.zip
+008368755656a8613a79e42c9a1907b833da3a19030b4320e9cea930a850ccdc jvt/FRExt/HPCADQ_BRCM_B.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FRExt/HPCADQ_BRCM_B.zip
+078673f744f82756736712f719083cc4fd70e1e0263a486f3a816872d8c36638 jvt/FRExt/HPCALQ_BRCM_B.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FRExt/HPCALQ_BRCM_B.zip
 # Refused by name: MBAFF, field pictures, FMO, 4:2:2.
-- jvt/CAMA1_Sony_C.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CAMA1_Sony_C.zip
-- jvt/CVFI1_Sony_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/CVFI1_Sony_D.zip
-- jvt/FM1_BT_B.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FM1_BT_B.zip
-- jvt/FRExt/Hi422FR1_SONY_A.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FRExt/Hi422FR1_SONY_A.zip
+e2aaf99d934f60a5410d400696290fcc894fcb916c268703d61adade1ca854eb jvt/CAMA1_Sony_C.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CAMA1_Sony_C.zip
+880545a19b8a9c002c26dabccfd679ebbea624bc7d1104d6a8aa653d96913f7b jvt/CVFI1_Sony_D.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/CVFI1_Sony_D.zip
+9e8de6bc7e87eef28f603a089438eb50c7af542d3958253cbf2c1f1ef05e816f jvt/FM1_BT_B.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/AVCv1/FM1_BT_B.zip
+00160408cfcb21e3636d47d1f17833cf1ebe7a4b8dc2c8fadef897f509fc1d81 jvt/FRExt/Hi422FR1_SONY_A.zip https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/FRExt/Hi422FR1_SONY_A.zip

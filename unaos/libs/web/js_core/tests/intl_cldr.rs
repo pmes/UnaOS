@@ -1,6 +1,6 @@
 //! INTLCLDR (LEDGER SR137): known answers of the CLDR-driven Intl services, one test per family across six or
-//! more locales. Every expected value is read off the CLDR 49.1 data by hand (the JSON of unicode-org/cldr-json
-//! 49.1.0 and the collation rules of unicode-org/cldr release-49-1), not taken from another engine.
+//! more locales. Every expected value is read off the CLDR 46 data by hand (the JSON of unicode-org/cldr-json
+//! 46.0.0 and the collation rules of unicode-org/cldr release-46), not taken from another engine; CLDR 49.1 changes none of them.
 
 use js_core::vm::{NullHost, Value, Vm};
 
