@@ -4220,7 +4220,7 @@ build_selfbuild5_x86() {
                  -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_LIBPFM=OFF \
                  -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF -DLLVM_ENABLE_BINDINGS=OFF \
                  -DLLVM_ENABLE_ASSERTIONS=OFF -DLLVM_BUILD_TOOLS=OFF -DLLVM_ENABLE_RTTI=OFF -DLLVM_APPEND_VC_REV=OFF -DCMAKE_SKIP_RPATH=ON >/dev/null \
-            && ninja -C "$bd" lld >/dev/null; then
+            && ( ulimit -v "${UNAOS_LLD_VMEM_KB:-8000000}"; exec ninja -j "${UNAOS_LLD_JOBS:-4}" -C "$bd" lld >/dev/null ); then   # SR10829: at most 4 jobs and 8 GB of address space each, unless told
             strip -o "$bd/LLD.LNX" "$bd/bin/lld"
         fi
         if _sb5_lld_ok "$bd/LLD.LNX"; then   # SR10826: the staged file is replaced only by one that passed its own check
