@@ -572,29 +572,47 @@ impl AddrSpace {
             }
             flush();
             let mut stop = None; // what the pages after this one are told without an ask
-            for (i, (va, e)) in dirty.into_iter().enumerate() {
+            let mut i = 0;
+            while i < dirty.len() {
                 if ended(i) {
                     stop = Some(Miss::Busy); // they stay changed, and the Log Out writes them
                 }
+                let va = dirty[i].0;
                 let off = v.foff + (va - v.start);
                 if off >= size {
-                    continue;
+                    break;
                 }
-                let len = (size - off).min(PAGE) as usize;
-                let bytes = unsafe { core::slice::from_raw_parts((e & ADDR) as *const u8, len) };
+                // SELFBUILD7 (SR10795): pages that follow one another go home in one write: each write is a commit of the
+                // volume, and a linker's output is a thousand pages.
+                let run = 1 + dirty[i..].windows(2).take(HOME_RUN - 1).take_while(|w| w[1].0 == w[0].0 + PAGE).count();
+                let len = (size - off).min(run as u64 * PAGE) as usize;
+                let run = len.div_ceil(PAGE as usize);
                 let r = match stop {
                     Some(why) => Err(why),
-                    None => super::filewait::home_write(pin, off, bytes, wait.as_deref_mut()),
+                    None => {
+                        let mut bytes = Vec::with_capacity(len);
+                        for (_, e) in &dirty[i..i + run] {
+                            let n = (len - bytes.len()).min(PAGE as usize);
+                            // SAFETY: the entry's frame is this space's own while `self` is borrowed (nothing unmaps it), whole
+                            // and readable through the identity map; `n` is at most one page.
+                            bytes.extend_from_slice(unsafe { core::slice::from_raw_parts((e & ADDR) as *const u8, n) });
+                        }
+                        super::filewait::home_write(pin, off, &bytes, wait.as_deref_mut())
+                    }
                 };
                 if let Err(why) = r {
                     if why != Miss::Disk {
                         stop = Some(why);
                     }
-                    home.miss(why, 1, &pin.path);
-                    unsafe { *self.leaf_slot(va) |= DIRTY };
+                    home.miss(why, run, &pin.path);
+                    for (va, _) in &dirty[i..i + run] {
+                        // SAFETY: as where the bit was cleared above: the leaf is resident and this space's.
+                        unsafe { *self.leaf_slot(*va) |= DIRTY };
+                    }
                 } else {
-                    n += 1;
+                    n += run as u64;
                 }
+                i += run;
             }
         }
         WRITEBACK_PAGES.fetch_add(n, Ordering::Relaxed);
@@ -936,6 +954,20 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
 /// F66 (SR10523): the bytes of memory filled between two [`crate::fs::diskwait::pause`]s.
 pub(super) const STEP: u64 = 1 << 20;
 
+/// The most pages of a mapped file written home in one write.
+const HOME_RUN: usize = 256;
+
+/// Forget the translations of `pages` whose entries changed: one by one when they are few, all of them otherwise, none for none
+/// (an allocator's `madvise(DONTNEED)` often finds nothing there). Every thread of a process runs on this core.
+fn flush_of(pages: &[(u64, u64)]) {
+    if pages.len() > 32 {
+        return flush();
+    }
+    for (va, _) in pages {
+        x86_64::instructions::tlb::flush(x86_64::VirtAddr::new_truncate(*va));
+    }
+}
+
 /// Write back, unmap and forget `[lo, hi)`. `false` = a changed page of a mapped file did not reach the disk but may: NOTHING was
 /// unmapped (LNXZEROPAGE SR10336: the pages are the only copy; the caller answers -EIO and the program may try again).
 #[must_use]
@@ -943,11 +975,12 @@ pub(super) fn unmap_range(p: &mut LinuxProc, lo: u64, hi: u64) -> bool {
     if !p.asp.may_go(lo, hi) {
         return false;
     }
-    for (va, _) in p.asp.leaf_range(lo, hi) {
-        p.asp.drop_page(va);
+    let pages = p.asp.leaf_range(lo, hi);
+    for (va, _) in &pages {
+        p.asp.drop_page(*va);
     }
     p.asp.vm.remove(lo, hi);
-    flush();
+    flush_of(&pages);
     true
 }
 
@@ -982,10 +1015,11 @@ pub fn mprotect(p: &mut LinuxProc, addr: u64, len: u64, prot: u64) -> i64 {
     }
     let r = r || w || x;
     p.asp.vm.protect(addr, end, r, w, x);
-    for (va, e) in p.asp.leaf_range(addr, end) {
-        p.asp.reprotect(va, e, r, w, x);
+    let pages = p.asp.leaf_range(addr, end);
+    for (va, e) in &pages {
+        p.asp.reprotect(*va, *e, r, w, x);
     }
-    flush();
+    flush_of(&pages);
     0
 }
 
@@ -1004,11 +1038,12 @@ pub fn madvise(p: &mut LinuxProc, addr: u64, len: u64, advice: u64) -> i64 {
         }
         let vmas: Vec<(u64, u64)> = p.asp.vm.vmas.iter().filter(|v| v.end > addr && v.start < end).map(|v| (v.start.max(addr), v.end.min(end))).collect();
         for (a, b) in vmas {
-            for (va, _) in p.asp.leaf_range(a, b) {
-                p.asp.drop_page(va);
+            let pages = p.asp.leaf_range(a, b);
+            for (va, _) in &pages {
+                p.asp.drop_page(*va);
             }
+            flush_of(&pages);
         }
-        flush();
     }
     0
 }
