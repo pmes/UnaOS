@@ -92,3 +92,13 @@ GORED read.rs: 'if self.compressed.len() as u64 != self.size => return' -> 'if f
     test a_stored_entry_is_compared_before_it_is_copied ... FAILED
     RED a_stored_entry_is_compared_before_it_is_copied: signal: 6 (SIGABRT): SIZES file=8388708 B | memory allocation of 8388608 bytes failed
     reverted, bytes equal: True
+
+GORED image.rs: '(w as u64 + 64).saturating_mul(ht as u64 + 64).min(MAX_PIXELS as u64)' -> '((w + ht) as u64).max(MAX_PIXELS as u64)'
+    test a_stream_larger_than_its_box_is_not_decoded ... FAILED
+    RED a_stream_larger_than_its_box_is_not_decoded: signal: 6 (SIGABRT): SIZES file=1455 B | memory allocation of 8388608 bytes failed
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.03s
+    reverted, bytes equal: True
+GORED image.rs: '(w as u64 + 64).saturating_mul(ht as u64 + 64)' -> '(w as u64).saturating_mul(ht as u64)'
+    test a_photo_is_decoded_in_its_boxs_room ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+    reverted, bytes equal: True

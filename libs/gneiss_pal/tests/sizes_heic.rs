@@ -126,16 +126,15 @@ fn tiles_outside_the_picture_are_not_decoded() {
     });
 }
 
-/// A photo whose box says 64 by 64 and whose stream says 2,048 by 2,048: the face was told of 100 KB, and holds what the stream says.
+/// A photo whose box says 64 by 64 and whose stream says 2,048 by 2,048 (SR2114): the face was told of the box, and the stream is held to it.
 #[test]
-#[ignore = "red: LEDGER SR2114"]
 fn a_stream_larger_than_its_box_is_not_decoded() {
     let make = || {
         let [v, s, p, i] = flat(2048, 2048);
         build::still(1, &[ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&i), props: vec![build::hvcc(&build::hvcc_record(&[&v, &s, &p])), build::ispe(64, 64)], ..Default::default() }])
     };
     within("a_stream_larger_than_its_box_is_not_decoded", 60, 16, make, |b| {
-        assert!(decode_heif(b).is_err());
+        assert_eq!(decode_heif(b).err(), Some(Error::Unsupported("a picture larger than the budget's pixels (HEVC-BUDGET)")));
     });
 }
 
@@ -183,4 +182,21 @@ fn a_reordered_film_loses_no_picture() {
     assert!(none > 0 && last.len() > 1, "{none} packets gave none, and the end {}", last.len());
     out.extend(last);
     assert_eq!((fed, out.iter().map(|f| f.pts_ns / 1_000_000).collect::<Vec<_>>()), (27, (0..27).collect::<Vec<_>>()));
+}
+
+/// SR2114 on good input: photos of every small shape and one of 12 million pixels are decoded in the room their box gives: coded sizes go up to the next
+/// whole block, 8 at the least and 32 here, and the window cuts them back.
+#[test]
+fn a_photo_is_decoded_in_its_boxs_room() {
+    let photo = |w: u32, h: u32| {
+        let (cw, ch) = (w.next_multiple_of(32), h.next_multiple_of(32));
+        let mut u = flat(cw, ch);
+        let window = SpsCfg { width: cw, height: ch, log2_ctb: 5, conf_win: Some([0, (cw - w) / 2, 0, (ch - h) / 2]), ..Default::default() };
+        u[1] = hevc_core::nal::annexb_units(&sps(&window))[0].to_vec();
+        build::still(1, &[ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&u[3]), props: vec![build::hvcc(&build::hvcc_record(&[&u[0], &u[1], &u[2]])), build::ispe(w, h)], ..Default::default() }])
+    };
+    for (w, h) in [(2, 2), (2, 1000), (34, 30), (512, 512), (4032, 3024)] {
+        let p = decode_heif(&photo(w, h)).unwrap_or_else(|e| panic!("{w} by {h}: {e}"));
+        assert_eq!((p.width, p.height), (w, h));
+    }
 }
