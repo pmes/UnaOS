@@ -49,7 +49,7 @@ use super::idl::{arg, num};
 use js_core::vm::*;
 use serde_json::json;
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -67,8 +67,10 @@ pub enum Owner {
 struct Ent {
     peer: Option<u64>,
     owner: Owner,
-    /// (serialized data, comma-separated port ids) received while in transit.
-    pending: Vec<(String, String)>,
+    /// AETHER-PORT-LOST (LEDGER SR2052): HTML 9.4.4, the port message queue: (serialized data, comma-separated port ids), of the port
+    /// and not of the realm that has it. The realm is told that there is something and takes it from here; what it did not take
+    /// goes with the port.
+    pending: VecDeque<(String, String)>,
     /// AETHER-ID-OWNER (SR1770), in transit only: the realm that shipped it, until a message of that realm carries it.
     by: Option<Owner>,
     /// AETHER-ID-OWNER (SR1770), in transit only: the realm the message that carries it is for. No other may adopt it.
@@ -145,12 +147,16 @@ pub fn here() -> Owner {
     }
 }
 
-/// Queues one message task for `port` on `owner`'s event loop; false when the owner is gone or in transit.
-fn deliver(owner: Owner, port: u64, data: &str, ports: &str) -> bool {
+/// Tells `owner` that there is one more message for `port` (a port in transit has nobody to tell: who adopts it is told).
+fn tell(owner: Owner, port: u64) {
     match owner {
-        Owner::Doc(d) => super::broadcast::post(d, "port-message", json!({ "port": port, "data": data, "ports": ports }).to_string()),
-        Owner::Worker(w) => crate::workers::dedicated::deliver_port(w, port, data, ports),
-        Owner::Transit => false,
+        Owner::Doc(d) => {
+            super::broadcast::post(d, "port-message", json!({ "port": port }).to_string());
+        }
+        Owner::Worker(w) => {
+            crate::workers::dedicated::deliver_port(w, port);
+        }
+        Owner::Transit => {}
     }
 }
 
@@ -245,7 +251,7 @@ fn id_arg(vm: &mut Vm, ctx: &CallCtx, i: usize) -> JsResult<u64> {
     Ok(if n.is_finite() && n >= 0.0 { n as u64 } else { 0 })
 }
 
-/// `__port(op, …)`: `pair()` → `[a, b]`; `post(id, data, ports)`; `ship(id, backlogJson)`; `adopt(id)`;
+/// `__port(op, …)`: `pair()` → `[a, b]`; `post(id, data, ports)`; `take(id)` → `[data, ports]` or null; `ship(id, backlogJson)`; `adopt(id)`;
 /// `close(id)`.
 fn port_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let op = str_arg(vm, ctx, 0)?;
@@ -256,8 +262,8 @@ fn port_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             let owner = here();
             {
                 let mut r = reg();
-                r.insert(a, Ent { peer: Some(b), owner, pending: Vec::new(), by: None, to: None });
-                r.insert(b, Ent { peer: Some(a), owner, pending: Vec::new(), by: None, to: None });
+                r.insert(a, Ent { peer: Some(b), owner, pending: VecDeque::new(), by: None, to: None });
+                r.insert(b, Ent { peer: Some(a), owner, pending: VecDeque::new(), by: None, to: None });
             }
             let arr = vm.new_array(vec![num(a as f64), num(b as f64)]);
             Ok(Value::Object(arr))
@@ -268,16 +274,23 @@ fn port_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             let ports = str_arg(vm, ctx, 3)?;
             let mut r = reg();
             let Some(peer) = r.get(&id).filter(|e| e.owner == here()).and_then(|e| e.peer) else { return Ok(Value::Undefined) };
-            let Some(to) = r.get(&peer).map(|e| e.owner) else { return Ok(Value::Undefined) };
-            let ports = carry_in(&mut r, &ports, (to != Owner::Transit).then_some(to));
+            // Whom it will reach is known when it is taken.
+            let ports = carry_in(&mut r, &ports, None);
             let Some(pe) = r.get_mut(&peer) else { return Ok(Value::Undefined) };
-            // Delivered under the lock: an adopt that re-owns the peer cannot interleave and reorder.
-            if pe.owner == Owner::Transit {
-                pe.pending.push((data, ports));
-            } else {
-                deliver(pe.owner, peer, &data, &ports);
-            }
+            pe.pending.push_back((data, ports));
+            tell(pe.owner, peer);
             Ok(Value::Undefined)
+        }
+        "take" => {
+            let id = id_arg(vm, ctx, 1)?;
+            let taken = {
+                let mut r = reg();
+                let next = r.get_mut(&id).filter(|e| e.owner == here()).and_then(|e| e.pending.pop_front());
+                next.map(|(data, ports)| { let ports = bind_in(&mut r, &ports, None, Some(here())); (data, ports) })
+            };
+            let Some((data, ports)) = taken else { return Ok(Value::Null) };
+            let (data, ports) = (super::idl::s(&data), super::idl::s(&ports));
+            Ok(Value::Object(vm.new_array(vec![data, ports])))
         }
         "ship" => {
             let id = id_arg(vm, ctx, 1)?;
@@ -288,7 +301,7 @@ fn port_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             if let Some(e) = r.get_mut(&id).filter(|e| e.owner == here()) {
                 (e.owner, e.by, e.to) = (Owner::Transit, Some(here()), None);
                 let later = std::mem::take(&mut e.pending);
-                e.pending = backlog;
+                e.pending = backlog.into();
                 e.pending.extend(later);
             }
             Ok(Value::Undefined)
@@ -303,10 +316,7 @@ fn port_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             if let Some(e) = r.get_mut(&id).filter(|e| e.owner == Owner::Transit && (e.to == Some(owner) || e.by == Some(owner))) {
                 (e.owner, e.by, e.to) = (owner, None, None);
                 peer = e.peer.unwrap_or(0);
-                for (data, ports) in std::mem::take(&mut e.pending) {
-                    let ports = bind_in(&mut r, &ports, None, Some(owner));
-                    deliver(owner, id, &data, &ports);
-                }
+                (0..e.pending.len()).for_each(|_| tell(owner, id));
             }
             Ok(num(peer as f64))
         }
@@ -599,13 +609,16 @@ pub const PRELUDE: &str = r#"
     hide('MessagePort', MessagePort);
     hide('MessageChannel', MessageChannel);
 
-    // A message for port `id` arrived on this realm's event loop (inbox / worker command): queued until the port
-    // is started, dispatched as its own task after any backlog.
-    hide('__port_deliver', function (id, text, csv) {
+    // There is a message for port `id` (inbox / worker command): it is taken from the port's own queue, so a port that went on
+    // meanwhile has it still (SR2052). Kept here until the port is started, dispatched as its own task after any backlog.
+    hide('__port_deliver', function (id) {
         var p = portOf(id);
         if (!p) { return; }
         var s = ST.get(p);
         if (s.closed) { return; }
+        var m = __port('take', id);
+        if (m === null) { return; }
+        var text = m[0], csv = m[1];
         if (s.started && s.q.length === 0) { dispatch(p, text, csv); return; }
         s.q.push([text, csv]);
         if (s.started) { schedule(p, s); }
@@ -647,7 +660,7 @@ pub const PRELUDE: &str = r#"
         writable: true, configurable: true, enumerable: false,
     });
     if (typeof __inbox_on === 'function') {
-        __inbox_on('port-message', function (m) { __port_deliver(m.port, m.data, m.ports); });
+        __inbox_on('port-message', function (m) { __port_deliver(m.port); });
         __inbox_on('port-unentangled', function (m) { __port_unentangled(m.port); });
     }
 })();

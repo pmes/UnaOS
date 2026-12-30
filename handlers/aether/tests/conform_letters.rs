@@ -70,7 +70,7 @@ fn g_every_kind_of_letter_has_a_row() {
         body.lines().filter_map(|l| l.strip_prefix("    ")).filter(|l| l.starts_with(|c: char| c.is_ascii_uppercase())).map(|l| l.chars().take_while(|c| c.is_ascii_alphanumeric()).collect()).collect()
     };
     // To the page: `Message` and `Navigate` in the row's own rows (c-*, d-navigate, f-nested) and below, the others below.
-    assert_eq!(kinds(include_str!("../src/frame_mail.rs"), "Mail").join(" "), "Message Navigate Loaded NotUsed Copied Wrote Focus Failed Console");
+    assert_eq!(kinds(include_str!("../src/frame_mail.rs"), "Mail").join(" "), "Message Navigate Loaded NotUsed Copied Wrote Open Focus Failed Console");
     // To the frame: what the person did there, the size, in front or not, and that there is something to look at. What each says is
     // seen by `the_frame_is_told_no_more` below.
     assert_eq!(kinds(include_str!("../src/remote_frame.rs"), "Order").join(" "), "Event Key Tab Wheel SelectAll Copy Paste Leave Focus Shown Size Look Wake");
@@ -89,7 +89,9 @@ fn g_an_answer_nobody_asked_for_does_nothing() {
         put(from, to, engine, Mail::Wrote("taken".into(), false));
         put(from, to, engine, Mail::Wrote("taken".into(), true));
         put(from, to, engine, Mail::Focus);
+        put(from, to, engine, Mail::Open { url: "http://letters.localhost/tab".into(), origin: "http://letters.localhost".into() });
         quiet(&mut e);
+        assert!(e.take_new_tabs().is_empty(), "nobody clicked in {from}");
         assert_eq!(eval(&mut e, "[scrollY, document.activeElement.nodeName, document.hasFocus(), got.length].join()"), "0,BODY,true,0", "{from} {to} {engine}");
         assert!(e.take_copied().is_none() && e.clipboard_written().is_none());
     }
@@ -102,7 +104,10 @@ fn g_an_answer_nobody_asked_for_does_nothing() {
     put(j, i, ej, Mail::Wrote("of the other".into(), true));
     put(i, i, ej, Mail::Wrote("of the other".into(), true));
     put(i, j, ej, Mail::Focus);
+    put(j, i, ej, Mail::Open { url: "http://letters.localhost/tab".into(), origin: "null".into() });
+    put(i, i, ej, Mail::Open { url: "http://letters.localhost/tab".into(), origin: "null".into() });
     quiet(&mut e);
+    assert!(e.take_new_tabs().is_empty(), "the person clicked in the other");
     assert_eq!((eval(&mut e, "document.activeElement.id").as_str(), e.clipboard_written().is_none()), ("i", true));
 }
 
@@ -133,13 +138,32 @@ fn g_the_engine_before_is_not_heard() {
     eval(&mut e, "loads = 0");
     assert_ne!(who().2[0], old);
     let was = lines();
-    for mail in [Mail::Loaded, Mail::Failed("not true".into()), Mail::Navigate { url: "http://letters.localhost/x".into(), origin: "null".into() }, Mail::Copied(1, "x".into()), Mail::Wrote("x".into(), true), Mail::NotUsed(1), Mail::Focus] {
+    for mail in [Mail::Loaded, Mail::Failed("not true".into()), Mail::Navigate { url: "http://letters.localhost/x".into(), origin: "null".into() }, Mail::Copied(1, "x".into()), Mail::Wrote("x".into(), true), Mail::NotUsed(1), Mail::Focus, Mail::Open { url: "http://letters.localhost/tab".into(), origin: "null".into() }] {
         put(i, i, old, mail);
     }
     quiet(&mut e);
     eval(&mut e, "i.contentWindow.postMessage('one', '*')");
     quiet(&mut e);
     assert_eq!((eval(&mut e, "got.join() + loads"), lines() - was), ("null new one0".into(), 0));
+    assert!(e.take_new_tabs().is_empty());
+}
+
+/// SR2046: no two origins of nobody's have one name, in one page or in two; the names are the page's record of its frames, by which a
+/// letter is let through. That a frame's own engine has the same name for itself: `frame_identity` `a_frame_is_known_by_one_name`.
+#[test]
+fn g_a_nameless_origin_has_a_name_of_its_own() {
+    let names = || {
+        let _e = two();
+        who().1.map(|w| frames::get(frames::by_wid(w).unwrap()).unwrap().origin)
+    };
+    let mut all: Vec<String> = names().into_iter().chain(std::thread::spawn(names).join().unwrap()).collect();
+    for n in &all {
+        let hex = n.strip_prefix("null#").expect(n);
+        assert!(hex.len() == 32 && hex.chars().all(|c| c.is_ascii_hexdigit()), "{n}");
+    }
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), 4, "{all:?}");
 }
 
 /// A frame says who it is; the page has it written down.
@@ -280,7 +304,6 @@ fn i_boxes_in_boxes_do_not_end_the_program() {
 /// A port that is given away takes with it what was sent to it (HTML 9.4.3, 9.4.5: its message queue moves along), however far that
 /// had come. Written so that no engine's pace decides: the message is on its way when the port goes, always.
 #[test]
-#[ignore = "LEDGER SR2052: a message on its way to a port is lost when the port is handed on"]
 fn c_a_port_takes_its_messages_along() {
     let f = attr("<script>onmessage = e => { e.ports[0].onmessage = m => top.postMessage('the port heard ' + m.data, '*'); top.postMessage('has it', '*') }</script>");
     let mut e = load(&format!("<iframe id=i sandbox=allow-scripts srcdoc=\"{f}\"></iframe>"));
