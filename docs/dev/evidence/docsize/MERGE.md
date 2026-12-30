@@ -1,6 +1,6 @@
 # Merging exec-docsize with exec-pixelsize and exec-fontsize
 
-DOCSIZE (LEDGER SR10650-SR10661). Made and tried against exec-pixelsize `c6291cf98` and exec-fontsize `a0e53bda7`. One merge, all
+DOCSIZE (LEDGER SR10650-SR10661). Made and tried against exec-pixelsize `78c29b02d` and exec-fontsize `a0e53bda7`. One merge, all
 three and the patch: until then a progressive JPEG over some 2.2 Mpx is a grey box in AETHER.ELF, and the panic of SR10622 can be
 reached from a PDF.
 

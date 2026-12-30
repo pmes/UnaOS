@@ -201,11 +201,18 @@ A FILE READ BY RANGES (round 5, tests/ranges.rs), in AETHER.ELF's room, counted 
   Data that ends early is named "picture incomplete": ten lines of digests.txt (five made documents whose data is
   short) changed: named, and the part that did not come is marked grey.
 
+ROUND 6. Scans in AETHER.ELF's room (tests/scans.rs) differ by at most 14 again: 200 dpi 10.8, 300 dpi 7.4, 600 dpi 6.3, JBIG2 9.5, JBIG2
+  by MMR 13.6; a 1920x1080 screenshot one for one is a named grey box there and 11.7 in 32 MiB (QUEUE PDFWIDECANVAS). Lying files whose
+  tables serve read 64 MiB at most; those whose tables do not, 163.8 MB of the 164.2 that one pass can come to by the prices.
+  SCRATCH JOIN with exec-pixelsize 78c29b02d, exec-fontsize a0e53bda7 and after-pixelsize.patch: svg_core's and pdf_core's tests and
+  sizes_round2 end ok; kernel (svg,facet,quarry,wc) and AETHER.ELF type-check for both architectures, here and in the join. Mutated
+  documents: 300 s, run to its end, no panic, none over the budget: 98,147, 63,620 with a page.
+  The spool: qemu-spool.txt. Not on metal; aarch64 type-checked only.
+
 SCRATCH JOIN, round 5: exec-pixelsize c6291cf98, exec-fontsize a0e53bda7 and after-pixelsize.patch as it is now.
   svg_core's and pdf_core's tests and pixel_core's sizes_round2 end ok, among them an 18 MB JPEG in a PDF, in clear and under AES, read by
   ranges in 24 MiB. Kernel (svg,facet,quarry,wc) and AETHER.ELF type-check for both architectures. Mutated documents: 65,181,
   42,174 with a page, 300 s, run to its end, no panic, none over the budget.
-  NOT RUN: the spool (user-aether/src/spool.rs) has no host test and was not on QEMU or metal; it is type-checked.
 
 SCRATCH JOIN, round 4: this branch, exec-pixelsize c6291cf98, exec-fontsize 194500eb5 and after-pixelsize.patch.
   svg_core's and pdf_core's own tests end ok there, a_shape_of_200_000_edges_is_drawn through font_core's with_budget, the 12

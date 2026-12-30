@@ -1,0 +1,84 @@
+THE SPOOL IN QEMU x86 (DOCSIZE round 6, LEDGER SR10656), code of fc09fb2fc. unaos/crates/user-aether/src/spool.rs.
+
+The system image is `./arroyo twoboot --stage`'s (UnaFS root, UNAOS_BUSREG, LOGIN, WC, NETRING3), started by a command of its own: q35,
+KVM, 6 processors, 1 GiB, and as its only network `-netdev user,restrict=on,guestfwd=tcp:10.0.2.100:80-cmd:<script>`: a script on this
+host that answers with one of two made PDFs of 6,621,750 and 8,014,590 bytes; nothing else can be reached. The disk was opened with
+cache=unsafe: with the host's flushes a first load took 178 s on this busy host. Typed and clicked through QMP and the serial door.
+Lines as printed, chosen with awk. `ls1` is the shell's own `ls -l`. Two parts: in the first the start after the login (case d) was
+refused by the shell, "The disk is busy. Try again. (-EAGAIN)", while other builds ran on the host; it was asked again in the second,
+on the same guest, still running.
+What `hexdump <file> 0 64` showed on the screen while the file was open (a PDF begins 25 50 44 46):
+  00000000: 8e e2 d4 44 d0 62 e0 bc 3f 94 e4 46 df 3a 16 c8
+  00000010: 3c 4f 6c 6c df 98 26 4d 70 28 b7 b9 27 7a da 8f
+  00000020: e3 7b 6d 53 76 19 b2 11 fa f5 d4 84 87 17 84 0a
+  00000030: 57 b4 10 f2 b0 92 8d ef 08 a2 42 f4 ab 9b 9b 96
+NOT as asked: the window's close button (c2) does not have the file removed. The kernel ends the program there without a word to it
+(QUEUE SPOOLLOGOUT); the next start removes it. Quit in the menu (c1) asks, and the file goes.
+Found by the first runs and cured before this one: a write and a commit for each packet; a disk busy for 2 s ended the load; the limit
+of 120 s did not hold behind a slow disk; a file whose removal met a busy disk was forgotten. That last cure was not met again here.
+
+== a: open, and what is on the disk
+[06:30:10Z] [pathwrite] path=/home/una/.cache/aether/open/224-0-69943 principal=user:una#6186891 flags=0x3 off=0 bytes=32768 -> ok=32768
+[06:31:03Z] :: AETHER: net url=http://10.0.2.100/a.pdf status=200 bytes=6621750 ms=86938 tls=off proto=h1 hops=0 conn=new coding=identity -> PASS ::
+[06:31:03Z] :: AETHER: pdf -> PASS pages=60 page=1/60 dpi=49 w=272 h=204 painted=5548 bytes=6621750 ::
+[06:31:08Z] :: ls1: /home/una/.cache/aether/open: 224-0-69943 (1 file, 0 dir) sizes: 6621750 ::
+
+== b: its tab closed
+[06:31:17Z] [pathwrite] path=/home/una/.cache/aether/open/224-0-69943 principal=user:una#6186891 flags=0x4 off=0 bytes=0 -> ok=0
+[06:31:17Z] :: AETHER: spool removed files=0 left=0 ::
+[06:31:19Z] :: ls1: /home/una/.cache/aether/open:  (0 file, 0 dir) sizes:  ::
+
+== c1: Quit in the menu
+[06:31:59Z] [pathwrite] path=/home/una/.cache/aether/open/224-0-178418 principal=user:una#6186891 flags=0x3 off=0 bytes=32768 -> ok=32768
+[06:32:32Z] :: AETHER: net url=http://10.0.2.100/a.pdf status=200 bytes=6621750 ms=64034 tls=off proto=h1 hops=0 conn=new coding=identity -> PASS ::
+[06:32:33Z] :: AETHER: pdf -> PASS pages=60 page=1/60 dpi=49 w=272 h=204 painted=5548 bytes=6621750 ::
+[06:32:36Z] :: ls1: /home/una/.cache/aether/open: 224-0-178418 (1 file, 0 dir) sizes: 6621750 ::
+[06:33:04Z] [sysmenu] quit owner=0x3 win=1 pid=47 request=sent bound_ms=3000
+[06:33:04Z] [sysmenu] quit owner=0x3 win=1 route=menu -> close-request
+[06:33:04Z] [pathwrite] path=/home/una/.cache/aether/open/224-0-178418 principal=user:una#6186891 flags=0x4 off=0 bytes=0 -> ok=0
+[06:33:04Z] :: AETHER: spool removed-all files=1 left=0 ::
+[06:33:04Z] [sysmenu] quit owner=0x3 answer=closed after_ms=50
+[06:33:08Z] :: ls1: /home/una/.cache/aether/open:  (0 file, 0 dir) sizes:  ::
+
+== c2: the window's close button, and the next start
+[06:33:51Z] [pathwrite] path=/home/una/.cache/aether/open/224-0-290476 principal=user:una#6186891 flags=0x3 off=0 bytes=32768 -> ok=32768
+[06:34:25Z] :: AETHER: net url=http://10.0.2.100/a.pdf status=200 bytes=6621750 ms=64344 tls=off proto=h1 hops=0 conn=new coding=identity -> PASS ::
+[06:34:26Z] :: AETHER: pdf -> PASS pages=60 page=1/60 dpi=49 w=272 h=204 painted=5548 bytes=6621750 ::
+[06:34:29Z] :: ls1: /home/una/.cache/aether/open: 224-0-290476 (1 file, 0 dir) sizes: 6621750 ::
+[06:34:32Z] [wm-act] close win=1 owner=0x3 at (30,63) -> settle=killed, row reaped
+[06:34:38Z] :: ls1: /home/una/.cache/aether/open: 224-0-290476 (1 file, 0 dir) sizes: 6621750 ::
+[06:34:42Z] [pathwrite] path=/home/una/.cache/aether/open/224-0-290476 principal=user:una#6186891 flags=0x4 off=0 bytes=0 -> ok=0
+[06:34:42Z] :: AETHER: spool swept files=0 left=0 ::
+[06:34:47Z] :: ls1: /home/una/.cache/aether/open:  (0 file, 0 dir) sizes:  ::
+
+== d: Log Out, log in, start
+[06:35:28Z] [pathwrite] path=/home/una/.cache/aether/open/224-0-387488 principal=user:una#6186891 flags=0x3 off=0 bytes=32768 -> ok=32768
+[06:36:37Z] :: AETHER: net url=http://10.0.2.100/b.pdf status=200 bytes=8014590 ms=102773 tls=off proto=h1 hops=0 conn=new coding=identity -> PASS ::
+[06:36:38Z] :: AETHER: pdf -> PASS pages=40 page=1/40 dpi=49 w=272 h=204 painted=5548 bytes=8014590 ::
+[06:36:41Z] :: ls1: /home/una/.cache/aether/open: 224-0-387488 (1 file, 0 dir) sizes: 8014590 ::
+[06:36:46Z] [users] logout epoch=2 ended=1 windows=1 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+[06:37:10Z] :: ls1: /home/una/.cache/aether/open: ERR /home/una/.cache/aether/open: The disk is busy. Try again. (-EAGAIN) ::
+[06:38:19Z] :: ls1: /home/una/.cache/aether/open: 224-0-387488 (1 file, 0 dir) sizes: 8014590 ::
+
+
+== d, second half: Aether started after the login
+[06:41:46Z] [pathwrite] path=/home/una/.cache/aether/open/224-0-387488 principal=user:una#6186891 flags=0x4 off=0 bytes=0 -> ok=0
+[06:41:46Z] :: AETHER: spool swept files=0 left=0 ::
+[06:41:51Z] :: ls1: /home/una/.cache/aether/open:  (0 file, 0 dir) sizes:  ::
+
+== e: the guest is killed with the file open; the next boot
+[06:42:28Z] [pathwrite] path=/home/una/.cache/aether/open/224-0-807641 principal=user:una#6186891 flags=0x3 off=0 bytes=32768 -> ok=32768
+[06:43:02Z] :: AETHER: net url=http://10.0.2.100/a.pdf status=200 bytes=6621750 ms=63643 tls=off proto=h1 hops=0 conn=new coding=identity -> PASS ::
+[06:43:02Z] :: AETHER: pdf -> PASS pages=60 page=1/60 dpi=49 w=272 h=204 painted=5548 bytes=6621750 ::
+[06:43:06Z] :: ls1: /home/una/.cache/aether/open: 224-0-807641 (1 file, 0 dir) sizes: 6621750 ::
+
+== f: a second Aether starts beside it
+[06:43:09Z] :: AETHER: spool swept files=0 left=1 ::
+[06:43:17Z] :: ls1: /home/una/.cache/aether/open: 224-0-807641 (1 file, 0 dir) sizes: 6621750 ::
+
+== e, next boot
+[06:48:25Z] :: ls1: /home/una/.cache/aether/open: 224-0-807641 (1 file, 0 dir) sizes: 6621750 ::
+[06:48:30Z] [pathwrite] path=/home/una/.cache/aether/open/224-0-807641 principal=user:una#6186891 flags=0x4 off=0 bytes=0 -> ok=0
+[06:48:30Z] :: AETHER: spool swept files=0 left=0 ::
+[06:48:36Z] :: ls1: /home/una/.cache/aether/open:  (0 file, 0 dir) sizes:  ::
+

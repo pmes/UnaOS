@@ -40,14 +40,13 @@ pub fn fulfil(nr: u64, inb: &[u8], caller: &str, cap: usize) -> Result<(Vec<u8>,
     }
     let r = write_as(q.path, q.flags, q.off, q.data, caller);
     if r >= 0 {
-        // PDFRANGES (SR10656): a file is named once, at its beginning, not again for each 32 KiB after it (a long one is thousands of
-        // writes, and a line on a real port some 10 ms).
+        // PDFRANGES (SR10656): a file is named at its first write, not at each 32 KiB (a line is some 10 ms on a real port).
         if q.off == 0 {
             serial_println!("[pathwrite] path={} principal={} flags={:#x} off={} bytes={} -> ok={}", q.path, caller, q.flags, q.off, q.data.len(), r);
         }
         Ok((Vec::new(), r))
     } else {
-        // A busy volume (EAGAIN) refuses nobody: the caller asks again within the same millisecond or so.
+        // A busy volume refuses nobody: the caller asks again.
         if r != una_abi::EAGAIN {
             serial_println!("[pathwrite] path={} principal={} flags={:#x} off={} bytes={} -> errno={}", q.path, caller, q.flags, q.off, q.data.len(), r);
         }

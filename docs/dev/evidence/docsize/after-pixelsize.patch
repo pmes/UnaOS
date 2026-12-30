@@ -245,7 +245,7 @@ diff --git a/unaos/libs/web/pdf_core/src/render/image.rs b/unaos/libs/web/pdf_co
  use crate::budget::{Kept, Meter, cost};
  use crate::doc::Document;
  use crate::filters;
-@@ -133,13 +134,20 @@
+@@ -134,13 +135,20 @@
      let bytes = || m.lend(coming, || filters::decode_in(s, &|o| doc.get(o), doc.budget().stream, m));
      let mut size = None;
      let mut pix = match coded {
@@ -267,7 +267,7 @@ diff --git a/unaos/libs/web/pdf_core/src/render/image.rs b/unaos/libs/web/pdf_co
              } else {
                  jpx_pix(&dec.data, d, res, doc, m, shown, &mut size, named)?
              }
-@@ -565,7 +573,7 @@
+@@ -570,7 +578,7 @@
  }
  
  /// DCTDecode. The JPEG's own size wins over /Width /Height. `size`: the whole picture's in the pixels it has.
@@ -276,7 +276,7 @@ diff --git a/unaos/libs/web/pdf_core/src/render/image.rs b/unaos/libs/web/pdf_co
      let spare = m.spare() as u64 / (1 + masked as u64);
      let (img, denom, full) = jpeg_at(data, said, shown, spare, m)?;
      if denom > 1 {
-@@ -576,42 +584,22 @@
+@@ -581,42 +589,22 @@
  }
  
  /// THE one call of the JPEG decoder: the picture within `spare` bytes and what is left of the work, the 1/`denom` it is made at,
@@ -451,7 +451,7 @@ diff --git a/unaos/libs/web/pdf_core/tests/ranges.rs b/unaos/libs/web/pdf_core/t
 diff --git a/unaos/libs/web/pdf_core/tests/scans.rs b/unaos/libs/web/pdf_core/tests/scans.rs
 --- a/unaos/libs/web/pdf_core/tests/scans.rs
 +++ b/unaos/libs/web/pdf_core/tests/scans.rs
-@@ -297,11 +297,6 @@
+@@ -307,11 +307,6 @@
  /// (QUEUE row PDFJPEGWORK): judged as soon as that is in the tree.
  #[test]
  fn a_progressive_jpeg_of_12_megapixels_is_shown() {
