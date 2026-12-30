@@ -12,15 +12,19 @@
 # Read from cargo's own resolution, offline, in two selections: the kernel alone (`-p unaos-kernel`, as arroyo builds it), and
 # every member of its workspace in one build. Both with all features and for every target, so no knob is left out.
 #
+# ldso_core's `host` is on by default (the kernel turns defaults off): the loader's own process, `std`. pixel_core's `svg-std`
+# draws an SVG's text with the system's fonts, `std` too.
+#
 # RED (rc 1): `RED [host] <selection>: <crate> <features>`. NO VERDICT (rc 2): cargo failed, or the kernel or a crate of the
-# list is not in the resolution: a list that names nothing would be green for ever.
+# list is not in the resolution, or the crate has no feature of that name (C61, a rename): a list that names nothing would be
+# green for ever.
 set -u
 R="$(cd "${1:-$(dirname "$0")/../..}" && pwd)" || exit 2
-HOST_ONLY="vp8_core:host" # <crate>:<feature>, one a word
+HOST_ONLY="vp8_core:host ldso_core:host pixel_core:svg-std" # <crate>:<feature>, one a word
 bad=0; seen=0
 for sel in "-p unaos-kernel" "--workspace"; do
     # shellcheck disable=SC2086
-    if ! t="$(cd "$R/unaos" && cargo tree --offline $sel --all-features --target all -e normal,build --prefix none -f '{p}|{f}' 2>&1)"; then
+    if ! t="$(cd "$R/unaos" && cargo tree --offline --locked $sel --all-features --target all -e normal,build --prefix none -f '{p}|{f}' 2>&1)"; then
         echo "$t" | tail -5; echo "KERNELHOST: NO VERDICT — cargo tree $sel failed"; exit 2
     fi
     case "$t" in *"unaos-kernel v"*) ;; *) echo "KERNELHOST: NO VERDICT — no unaos-kernel in the resolution of $sel"; exit 2 ;; esac
@@ -29,6 +33,11 @@ for sel in "-p unaos-kernel" "--workspace"; do
         has="$(printf '%s\n' "$t" | awk -F'|' -v c="$c" 'index($1, c " v") == 1 { sub(/ \(\*\)$/, "", $2); print $2 }' | sort -u)"
         if [ -z "$has" ] && ! printf '%s\n' "$t" | awk -v c="$c" 'index($0, c " v") == 1 { f = 1 } END { exit !f }'; then
             echo "KERNELHOST: NO VERDICT — $c is not in the resolution of $sel"; exit 2
+        fi
+        # a feature that was renamed is not one that is off
+        d="$(printf '%s\n' "$t" | awk -v c="$c" 'index($0, c " v") == 1 { sub(/^[^(]*\(/, ""); sub(/\).*/, ""); print; exit }')"
+        if ! awk -v f="$f" '/^\[/ { on = ($0 ~ /^\[features\]/); next } on { k = $0; sub(/[ \t]*=.*/, "", k); gsub(/"/, "", k); if (k == f) { y = 1 } } END { exit !y }' "$d/Cargo.toml" 2>/dev/null; then
+            echo "KERNELHOST: NO VERDICT — $c has no feature \`$f\` any more ($d/Cargo.toml): name the one that took its place in HOST_ONLY"; exit 2
         fi
         seen=$((seen + 1))
         case ",$(printf '%s' "$has" | tr '\n' ',')," in

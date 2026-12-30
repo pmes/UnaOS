@@ -1099,8 +1099,9 @@ mod tests {
         }
     }
 
-    /// The rule beside the meter (the crate's own words). A crate that has more to do says how many lines it may still
-    /// have, in a line of its Cargo.toml, `# budget_core: open 9`: it only goes down, and nothing here has to change for it.
+    /// The rule beside the meter (the crate's own words). A crate that has more to do says how many lines it still has,
+    /// in a line of its Cargo.toml, `# budget_core: open 9`. The number is exact: a line more is red, and so is a line
+    /// fewer until the number says so (C55). `unaos/scripts/buffers-check.sh` runs this test for `./arroyo gates`.
     #[cfg(feature = "std")]
     #[test]
     fn buffers_beside_the_meter_say_their_bound() {
@@ -1115,9 +1116,8 @@ mod tests {
             };
             let name = krate.file_name().unwrap().to_string_lossy().into_owned();
             let open = toml.lines().find_map(|l| l.strip_prefix("# budget_core: open ")?.trim().parse::<usize>().ok());
-            // a dependency, not a test's; or the crate comes by another (hevc_core's by h264_core) and says so
-            let links = toml.split("[dev-dependencies]").next().is_some_and(|t| t.lines().any(|l| l.starts_with("budget_core")));
-            if !links && open.is_none() {
+            // or the crate comes by another (hevc_core's by h264_core) and says so
+            if !links(&toml) && open.is_none() {
                 continue;
             }
             let (mut found, mut todo): (Vec<String>, _) = (Vec::new(), within(&krate.join("src")));
@@ -1132,7 +1132,10 @@ mod tests {
             read += 1;
             let may = open.unwrap_or(0);
             println!("{name}: {} of {may} lines without a bound", found.len());
-            if found.len() > may {
+            if found.len() < may {
+                over.push(format!("{name}: {} lines are open and its Cargo.toml says {may}: write `# budget_core: open {}`", found.len(), found.len()));
+            } else if found.len() > may {
+                over.push(format!("{name}: {} lines are open and its Cargo.toml says {may}:", found.len()));
                 over.extend(found);
             }
         }
@@ -1140,21 +1143,49 @@ mod tests {
         assert!(over.is_empty(), "say `// bounded: <by what>`, or ask the meter:\n{}", over.join("\n"));
     }
 
-    /// What makes or grows a buffer.
+    /// Is budget_core in `toml` as a dependency of what the crate ships, in any of the ways to write one?
+    #[cfg(feature = "std")]
+    fn links(toml: &str) -> bool {
+        let mut ships = false;
+        toml.lines().map(str::trim).any(|l| {
+            if let Some(h) = l.strip_prefix('[') {
+                let h = h.split(']').next().unwrap_or("");
+                let own = |h: &str| h == "dependencies" || h.ends_with(".dependencies");
+                ships = own(h) || h.rsplit_once('.').is_some_and(|(h, _)| own(h));
+                return ships && h.ends_with("dependencies.budget_core");
+            }
+            let key = l.split(['=', '.']).next().unwrap_or("").trim().trim_matches('"');
+            ships && !l.starts_with('#') && (key == "budget_core" || l.replace(' ', "").contains("package=\"budget_core\""))
+        })
+    }
+
+    /// What makes or grows a buffer. `+=` with a borrow or a literal (blank by then) after it is a `String`'s.
     #[cfg(feature = "std")]
     const MAKES: &[&str] = &[
-        "vec!", "format!", "with_capacity(", ".to_vec()", ".into_vec()", ".to_string()", ".to_owned()", ".into_owned()", ".clone()", ".cloned().collect", ".collect(", ".collect::<",
+        "vec!", "format!", "write!(", "writeln!(", "with_capacity(", ".to_vec()", ".into_vec()", ".to_string()", ".to_owned()", ".into_owned()", ".into()",
+        ".clone()", ".cloned()", ".clone_from(", ".clone_into(", ".collect(", ".collect::<", ".unzip(", ".unzip::<", ".partition(", ".partition::<",
         ".resize(", ".resize_with(", ".extend(", ".extend_from_slice(", ".extend_from_within(", ".append(", ".push(", ".push_str(", ".push_back(",
-        ".push_front(", ".insert(", ".insert_str(", ".entry(", ".reserve(", ".reserve_exact(", ".split_off(", ".concat()", ".join(", ".repeat(",
+        ".push_front(", ".insert(", ".insert_str(", ".entry(", ".reserve(", ".reserve_exact(", ".try_reserve(", ".try_reserve_exact(", ".split_off(", ".splice(",
+        ".concat()", ".join(", ".repeat(", ".replace(", ".replacen(", ".to_uppercase()", ".to_lowercase()", ".to_ascii_uppercase()", ".to_ascii_lowercase()",
         ".into_boxed_slice(", "::from_iter(", "String::from(", "Vec::from(", "Box::new(", "Box::from(", "Rc::new(", "Rc::from(", "Arc::new(", "Arc::from(",
+        "Box::default(", "Rc::default(", "Arc::default(", "::new_uninit", "::new_zeroed", "::make_mut(", "+= &", "+=  ",
+        // a method by its type's name: called so, or handed on (`.map(Vec::clone)`)
+        "Vec::push", "Vec::append", "Vec::extend", "Vec::insert", "Vec::resize", "Vec::reserve", "VecDeque::push", "String::push", "String::insert", "String::extend",
+        "::clone(", "::clone)", "::clone,", "::to_vec", "::to_owned", "::to_string", "::into)", "::into(", "Vec::from)", "String::from)", "Box::new)", "Rc::new)", "Arc::new)",
     ];
 
     /// The lines (from 0) of what `text` ships that make or grow a buffer, do not ask a meter, and do not say their bound.
     #[cfg(feature = "std")]
     fn unsaid(text: &str) -> Vec<usize> {
         let code = shipped(text);
-        // the meter's own two of those names take the list first
-        let asks = |l: &str, at: usize, m: &str| matches!(m, ".push(" | ".append(") && l[at + m.len()..].starts_with("&mut ");
+        let word = |l: &str, w: &str| l.strip_suffix(w).is_some_and(|b| !b.ends_with(|c: char| c.is_alphanumeric() || c == '_'));
+        // the meter's own two of those names take the list first; `a.append(&mut b)` is `Vec`'s (C55). And a line written to
+        // the formatter of a `Display` is its caller's.
+        let asks = |l: &str, at: usize, m: &str| match m {
+            ".push(" | ".append(" => l[at + m.len()..].starts_with("&mut ") && (word(&l[..at], "m") || word(&l[..at], "meter")),
+            "write!(" | "writeln!(" => l[at + m.len()..].starts_with("f,"),
+            _ => false,
+        };
         let makes = |l: &str| MAKES.iter().any(|m| l.match_indices(m).any(|(at, _)| !asks(l, at, m)));
         code.lines().zip(text.lines()).enumerate().filter(|(_, (c, l))| makes(c) && !l.contains("// bounded: ")).map(|(i, _)| i).collect()
     }
@@ -1250,6 +1281,23 @@ fn i() { ('\\'', '\"', b.clone()) }
 fn j() { Box::new(format!(\"{}\", 1)) }
 ";
         assert_eq!(unsaid(src), [2, 5, 6, 8, 10, 11]);
+        // C55: each of these is a line of its own
+        let grows = "all.append(&mut row)|sum.push(&mut x)|a.get(1).cloned()|i.unzip()|i.partition(f)|s.replace(a, b)|let s: String = t.into()|s.to_uppercase()\
+            |write!(s, \"{x}\")|s += &t|s += \"t\"|Vec::push(&mut v, x)|i.map(Vec::clone)|Rc::make_mut(&mut r)|Arc::make_mut(&mut r)|Box::<[u8]>::new_uninit_slice(n)\
+            |i.map(ToOwned::to_owned)|i.map(Into::into)|v.try_reserve(n)";
+        for l in grows.split('|') {
+            assert_eq!(unsaid(l), [0], "{l}");
+        }
+        for l in ["m.append(&mut a, &b)", "self.m.push(&mut a, 1)", "self.meter.push(&mut a, 1)", "write!(f, \"x\")", "n += 1", "core::mem::replace(&mut a, b)"] {
+            assert!(unsaid(l).is_empty(), "{l}");
+        }
+        for t in ["[dependencies]\nbudget_core = { path = \"x\" }", "[dependencies.budget_core]\npath = \"x\"", "[dev-dependencies]\na = \"1\"\n[dependencies]\nbudget_core.path = \"x\"",
+            "[target.'cfg(unix)'.dependencies]\nbudget_core = { path = \"x\" }", "[dependencies]\nmeter = { package = \"budget_core\", path = \"x\" }"] {
+            assert!(links(t), "{t}");
+        }
+        for t in ["[dev-dependencies]\nbudget_core = { path = \"x\" }", "[dev-dependencies.budget_core]\npath = \"x\"", "[package]\nname = \"budget_core\"", "[dependencies]\n# budget_core = 1"] {
+            assert!(!links(t), "{t}");
+        }
     }
 
     #[cfg(feature = "std")]

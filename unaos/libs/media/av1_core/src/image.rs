@@ -669,7 +669,7 @@ pub fn obus_colour(obus: &[u8]) -> Option<(ColorConfig, Vec<Metadata>)> {
     let seq = SequenceHeader::parse(of(OBU_SEQUENCE_HEADER_T).next()?.payload).ok()?;
     let mut meta = Vec::new();
     for m in of(OBU_METADATA_T).filter_map(|o| parse_metadata(o.payload).ok()) {
-        meta.try_reserve(1).ok()?;
+        meta.try_reserve(1).ok()?; // bounded: one more; the packet's metadata
         meta.push(m); // bounded: room for one was asked for above; the packet's metadata
     }
     Some((seq.color_config, meta))

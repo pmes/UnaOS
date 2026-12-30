@@ -66,7 +66,7 @@ impl Decoder {
             last_key: false,
             intra_only: false,
             started: false,
-            counts: Box::default(),
+            counts: Box::default(), // bounded: one, its size is its type's
         }
     }
 

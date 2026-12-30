@@ -423,7 +423,7 @@ impl Decoder {
             match row {
                 Ok(y) => deblock_row(&mut cur.pic.planes, &cur.pic.motion, &cur.st.info, &cur.slices, mb_w, y, cur.pps.chroma_qp_offset),
                 Err(e) => {
-                    self.out.lost = Some(e.into());
+                    self.out.lost = Some(e.into()); // bounded: an error, no buffer
                     return;
                 }
             }

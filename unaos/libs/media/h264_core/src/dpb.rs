@@ -174,7 +174,7 @@ impl Outbox {
         let need = p.crop.2 as u64 * p.crop.3 as u64 * 3 / 2;
         let held = held + self.bytes + self.beside;
         self.meter.release_to(held); // whatever has gone since the picture began
-        let room = self.meter.hold_total(held + need).and_then(|()| self.frames.try_reserve(1).map_err(|_| Refused::Memory));
+        let room = self.meter.hold_total(held + need).and_then(|()| self.frames.try_reserve(1).map_err(|_| Refused::Memory)); // bounded: one more, its bytes held first
         match room.map_err(Error::from).and_then(|()| Frame::from_picture(p, &self.meter)) {
             Ok(f) => {
                 self.bytes += Self::size(&f);
