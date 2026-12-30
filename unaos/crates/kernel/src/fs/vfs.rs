@@ -2429,6 +2429,7 @@ impl VfsBackend for NativeBackend {
     /// else Bob, moving Alice's file over his own, would have it for good, a write grant on it being enough.
     fn rename_over(&self, from_rel: &str, to_rel: &str, principal: &str, who: &str, keep: Keep) -> Result<(), VfsError> {
         use ::unafs::inode::AttributeValue;
+        let mut held = None;
         crate::fs::unafs::with_unafs_write(|fs| {
             let (from, to) = (native_abs(from_rel), native_abs(to_rel));
             let id = fs.resolve_path(&from).map_err(native_miss)?;
@@ -2452,7 +2453,10 @@ impl VfsBackend for NativeBackend {
                     native_write_or_say(fs, dparent, p, pathauth_core::Want::Leave(row.as_deref()), Some(&native_parent_abs(to_rel)))?; // the replaced entry leaves its folder, as in `unlink`
                 }
                 native_read_gate(fs, old, who, Some(&to))?;
-                if crate::fs::openobj::native_pins(old).0 != 0 {
+                // RENAMEOPEN (SR10883): a program's rename lets the open file live on without a name. A person's save would keep its
+                // versions, and those stay with the name: refused as before, and so is a file that has some.
+                held = (crate::fs::openobj::native_pins(old).0 != 0).then_some(old);
+                if held.is_some() && !(keep == Keep::Program && fs.versions(old).is_ok_and(|v| v.is_empty()) && crate::fs::openobj::ORPHANS_READY.load(core::sync::atomic::Ordering::Acquire)) {
                     // PATHAUTH3 R2.5 (SR10269): an open object lives until its last close, and this step frees the one it replaces.
                     serial_println!("[openobj] rename-over refused id={} path={} reason=open", old, to);
                     return Err(VfsError::Backend(IN_USE));
@@ -2479,9 +2483,14 @@ impl VfsBackend for NativeBackend {
                     rows.extend(dst.attributes.iter().filter(|(k, _)| access(k)).map(|(k, v)| (k.clone(), Some(v.clone()))));
                 }
             }
+            if let Some(old) = held.filter(|&old| crate::fs::openobj::native_begin_unlink(old)) {
+                return native_replace_open(fs, old, id, (sparent, &sleaf), (dparent, &dleaf), &rows);
+            }
+            held = None;
             crate::fs::unafs::diskfull::rename_root(fs, self.volume_name(), (sparent, &sleaf), (dparent, &dleaf), &rows, keeps)
         })
         .map_err(unafs_err).and_then(|r| { crate::fs::unafs::diskfull::after_hold(); r })
+        .inspect_err(|_| if let Some(old) = held { crate::fs::openobj::native_set_state(old, crate::fs::openobj::State::Live) }) // nothing landed: it has its name still
     }
 
     /// RMDIR (SO18): the native volume can remove a directory. **This method is the whole of the
@@ -5958,6 +5967,47 @@ fn native_unlink_pinned(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, parent_
     }
     serial_println!("[openobj] orphan id={} grants-dropped={}", id, grants.len());
     Ok(())
+}
+
+/// RENAMEOPEN (LEDGER SR10883): `from` lands on the name `to`, whose file `old` somebody has open: `old` goes to `/var/orphans` as at an
+/// unlink ([`native_unlink_pinned`]) and `id` takes the name with the access `rows`, in one commit. A crash leaves the one or the other
+/// under the name, never none. A failure stages nothing: the mount is read again from the disk.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_replace_open(fs: &mut crate::fs::unafs::KernelUnaFS, old: u64, id: u64, from: (u64, &str), to: (u64, &str), rows: &[(String, Option<::unafs::inode::AttributeValue>)]) -> Result<(), VfsError> {
+    use crate::fs::openobj;
+    use ::unafs::{fs::FileSystemError, inode::AttributeValue};
+    fs.set_autocommit(false);
+    let mut step = || -> Result<(), FileSystemError> {
+        let (od, ol) = (fs.resolve_path(openobj::ORPHANS)?, openobj::orphan_leaf(old));
+        fs.rename(to.0, to.1, od, &ol)?;
+        fs.rename(from.0, from.1, to.0, to.1)?;
+        for (k, v) in rows {
+            match v {
+                Some(v) => fs.set_attribute(id, k.clone(), v.clone())?,
+                None => { fs.remove_attribute(id, k)?; }
+            }
+        }
+        fs.set_attribute(old, String::from("owner"), AttributeValue::String(String::from(KERNEL_PRINCIPAL)))?;
+        let grants: Vec<String> = fs.read_inode(old)?.attributes.keys().filter(|k| k.starts_with("grants:")).cloned().collect();
+        for g in &grants {
+            fs.remove_attribute(old, g)?;
+        }
+        if !openobj::native_mark_orphan(old) {
+            fs.unlink(od, &ol)?; // the last holder closed it meanwhile
+        }
+        #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+        fs.commit()?; // under `wc` the commit is `with_unafs_write`'s, as in `set_attrs`
+        Ok(())
+    };
+    let r = step();
+    if r.is_err() {
+        crate::fs::unafs::request_mount_discard();
+    }
+    fs.set_autocommit(true);
+    r.map_err(|e| {
+        serial_println!("[openobj] rename-over of an open file failed id={} reason={:?}", old, e);
+        VfsError::Backend(if matches!(e, FileSystemError::NoSpace) { "nospace" } else { "unafs-rename" })
+    })
 }
 
 /// PATHAUTH3 R2.5 (SR10269): free the queued orphans `ids` (their last pins went). The count freed.

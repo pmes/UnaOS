@@ -26,6 +26,7 @@
  *           72 a sleep that a signal ends says -EINTR and what was left   73 a file without the execute bit, and a folder, are
  *           -EACCES to execve, the file to access(X_OK) too   74 a `#!` file runs its program with the line's argument and its own
  *           name   75 fsync of a file is 0, of a pipe -EINVAL, of no descriptor -EBADF; sync and syncfs answer 0
+ *           77 a rename onto a file that is open and mapped: the name is the new file's, the descriptor and the map keep the old bytes
  *           76 chmod 0444 is -EPERM (on UnaOS only: the volume keeps no mode)
  *   clock   55 REALTIME is a real date and agrees with a file written now   56 MONOTONIC does not go back   57 a bad id is -EINVAL
  * Prints "syskat7 ok threads=64 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok ask=ok clock=ok clock_ns=<per call> checks=<n>" and exits 0.
@@ -423,6 +424,8 @@ static int unaos(void)
 
 static void t_ask(const char *file)
 {
+    static char buf[8];
+    static i64 sb[18];
     i64 f = -1, pid, t[2], r[2], pi[1], b[8];
     int st = -1;
     int *pf = (int *)pi;
@@ -463,6 +466,22 @@ static void t_ask(const char *file)
     pid = S0(57);
     if (pid == 0) { const char *w[4] = { "zero", "one", "two", 0 }; S3(59, file, w, envp); S1(231, 99); }
     CHECK(g_as, 74, pid > 0 && S4(61, pid, &st, 0, 0) == pid && st == 9 << 8);
+    {
+        char g[300];
+        u64 n = slen(file);
+        i64 o, m;
+        for (u64 i = 0; i <= n; i++) g[i] = file[i];
+        g[n] = '2'; g[n + 1] = 0;
+        o = S4(257, -100, file, 01102, 0644);
+        f = S4(257, -100, g, 01102, 0644);
+        CHECK(g_as, 77, n < 290 && o >= 0 && f >= 0 && S3(1, o, "old", 3) == 3 && S3(1, f, "newer", 5) == 5);
+        m = sc6(9, 0, 4096, 1, 2, o, 0);
+        CHECK(g_as, 77, m > 0 && *(volatile char *)m == 'o' && S2(82, g, file) == 0 && S2(4, g, sb) == -2);
+        CHECK(g_as, 77, S4(17, o, buf, 8, 0) == 3 && buf[0] == 'o' && *(volatile char *)(m + 2) == 'd' && S2(5, o, sb) == 0 && sb[6] == 3);
+        CHECK(g_as, 77, S2(4, file, sb) == 0 && sb[6] == 5 && S4(18, o, "OLD", 3, 0) == 3 && S1(3, o) == 0 && S1(3, f) == 0);
+        f = S3(2, file, 0, 0);
+        CHECK(g_as, 77, f >= 0 && S4(17, f, buf, 8, 0) == 5 && buf[0] == 'n' && S1(3, f) == 0 && S2(11, m, 4096) == 0);
+    }
     if (unaos()) CHECK(g_as, 76, S2(90, file, 0444) == -1);
 g_as_end:
     S1(3, pf[0]);
