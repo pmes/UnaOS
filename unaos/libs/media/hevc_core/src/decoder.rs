@@ -79,6 +79,8 @@ pub struct Decoder {
     lost: Option<Error>,
     /// The unit under decoding was not looked into yet.
     unread: bool,
+    /// The picture under decoding has all its slices, and waits for the work its end costs (SR10777).
+    whole: bool,
     /// The bytes of `rbsp`, which a slice under decoding has out of here.
     rbsp_bytes: u64,
     /// The decoded picture buffer: references and pictures waiting for output (HEVCINTER); in it the caller's budget and the count against
@@ -145,6 +147,7 @@ impl Decoder {
             chroma_420_only: false,
             lost: None,
             unread: false,
+            whole: false,
             rbsp_bytes: 0,
             dpb: Dpb::new(budget),
         }
@@ -198,6 +201,7 @@ impl Decoder {
     /// Forget every picture (after a seek); parameter sets and the hvcC configuration stay.
     pub fn reset(&mut self) {
         self.cur = None;
+        self.whole = false;
         self.dpb.clear();
         self.lists_log.clear();
         self.hashes.clear();
@@ -343,11 +347,16 @@ impl Decoder {
     }
 
     fn nal(&mut self, data: &[u8]) -> Result<()> {
+        if self.whole {
+            self.finish_picture();
+        }
         let r = self.nal_within(data);
         // A picture one of whose slices was refused is dropped: what follows would be decoded over a hole (SR10775). One that was refused before
-        // it began ends the picture before it, which is whole.
+        // it began ends the picture before it, which is whole; where the call's work is out there is none left for its filters, and it is kept
+        // until there is (SR10777).
         if let (Err(Error::Refused(_)), Ok(NalHeader { nal_type: 0..=9 | 16..=21, layer_id: 0, .. })) = (&r, nal::parse_header(data)) {
             if self.unread && data.get(2).is_some_and(|b| b & 0x80 != 0) {
+                self.whole = true;
                 self.finish_picture();
             } else {
                 self.cur = None;
@@ -649,6 +658,10 @@ impl Decoder {
     }
 
     fn finish_picture(&mut self) {
+        if self.whole && self.cur.is_some() && self.dpb.meter.prepay(0, 0) == Err(Refused::Work) {
+            return;
+        }
+        self.whole = false;
         let Some(mut cur) = self.cur.take() else { return };
         if let Err(e) = self.filter(&mut cur) {
             self.lost = Some(e);

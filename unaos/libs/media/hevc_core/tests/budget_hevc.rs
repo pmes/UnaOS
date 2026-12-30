@@ -413,6 +413,46 @@ fn a_picture_with_a_slice_too_long_to_read_is_dropped() {
     }
 }
 
+/// HEVCJOIN (SR10777): the next picture's first slice is past the call's work. The picture before it is whole, and there is no work left for its
+/// filters: it is kept until there is. The slices of the refused one are nobody's.
+#[test]
+fn a_whole_picture_waits_for_the_work_its_end_costs() {
+    let slice = |poc_lsb, segment| {
+        let mut e = CabacEnc::new(common::slice_header(&common::SliceCfg { nal_type: 1, slice_type: 2, poc_lsb, segment, ..Default::default() }), 0, 26);
+        for k in 0..2 {
+            e.split_cu(0, false);
+            e.dc_cu(1);
+            if k == 0 {
+                e.terminate(0);
+            }
+        }
+        nal(1, &e.finish().out)
+    };
+    let cfg = SpsCfg { width: 32, height: 32, log2_ctb: 4, log2_max_tb: 4, ..Default::default() };
+    let first = [vps(false), sps(&cfg), pps(&PpsCfg { init_qp: 26, ..Default::default() }), slice(0, None), slice(0, Some((2, 2, None)))].concat();
+    let both = [&first[..], &slice(1, None), &[0x55; 1 << 20]].concat();
+    let host = Budget::for_host_of(64 << 20);
+    let mut d = Decoder::new(host);
+    d.decode_annexb(&first).unwrap();
+    let tight = host.with_work(d.work_done() + 100);
+    d.flush();
+    let want = d.take_frames();
+    assert_eq!(want.len(), 1);
+    for flushed in [false, true] {
+        let mut d = Decoder::new(tight);
+        assert_eq!(d.decode_annexb(&both), Err(Error::Refused(Refused::Work)));
+        if flushed {
+            d.flush();
+            assert!(d.take_frames().is_empty() && d.take_lost().is_none());
+        }
+        d.set_budget(host);
+        assert!(d.decode_annexb(&slice(1, Some((2, 2, None)))).is_err());
+        d.flush();
+        let got = d.take_frames();
+        assert_eq!(got.iter().map(|f| (f.poc, &f.planes)).collect::<Vec<_>>(), want.iter().map(|f| (f.poc, &f.planes)).collect::<Vec<_>>());
+    }
+}
+
 /// A heap that has not the room now, whatever the budget says, is a refusal before a plane is taken: for a picture, and for a lost reference.
 #[test]
 fn a_heap_that_ran_out_is_a_refusal() {
