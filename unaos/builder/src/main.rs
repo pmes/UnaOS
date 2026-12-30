@@ -19,6 +19,7 @@ mod test_fetch;
 
 use std::process::{Command, Stdio};
 
+mod elf_out;
 mod src_along;
 mod vm_image;
 mod witness_owners;
