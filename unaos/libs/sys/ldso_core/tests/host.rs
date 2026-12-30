@@ -17,6 +17,12 @@ fn have(tool: &str) -> bool {
 }
 
 fn musl_self_contained() -> Option<PathBuf> {
+    // An unpacked musl toolchain, as tests/musl.rs takes it, has the same folder.
+    if let Some(p) = std::env::var_os("UNAOS_MUSL_TOOLCHAIN") {
+        let tri = "x86_64-unknown-linux-musl";
+        let p = Path::new(&p).join(format!("rust-std-nightly-{tri}/rust-std-{tri}/lib/rustlib/{tri}/lib/self-contained"));
+        return p.join("libc.a").exists().then_some(p);
+    }
     let out = Command::new("rustc").args(["--print", "sysroot"]).output().ok()?;
     let root = String::from_utf8(out.stdout).ok()?;
     let p = Path::new(root.trim()).join("lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained");
