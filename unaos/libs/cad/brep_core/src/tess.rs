@@ -92,6 +92,8 @@ fn pieces(span: f64, step: f64) -> Result<usize, Refusal> {
 enum PassErr {
     Refuse(Refusal),
     Retry(Id),
+    /// A flat face's outlines, of so many points, cross as drawn: finer, and this said if none is fine enough.
+    Crossed(Id, usize),
 }
 
 impl From<Refusal> for PassErr {
@@ -265,8 +267,9 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
                     rings.push(ring);
                 }
                 let got = earcut(&rings[0], &rings[1..]).map_err(|e| match e {
-                    EarFail::Undecided => Refusal::Undecidable,
-                    EarFail::Stuck => Refusal::Triangulation { face: f.id },
+                    EarFail::Undecided => PassErr::Refuse(Refusal::Undecidable),
+                    // NEAR-OUTLINES (SR1999): two outlines of the face nearer each other than the chord cross as drawn: finer.
+                    EarFail::Stuck => PassErr::Crossed(f.id, rings.iter().map(Vec::len).sum()),
                 })?;
                 for t in got {
                     tris.push(t);
@@ -970,13 +973,22 @@ pub fn tessellate(b: &Brep, chord: f64, tol: Tol) -> Result<Tessellation, Refusa
             // SLANTED-ROUND (SR1813): never handed on; finer, as a pass that does not close.
             Ok(_) => last = None,
             Err(PassErr::Refuse(r)) => return Err(r),
-            Err(PassErr::Retry(id)) => last = Some(id),
+            Err(PassErr::Retry(id)) => last = Some(Refusal::ChordUnreachable { face: id }),
+            Err(PassErr::Crossed(face, n)) => {
+                last = Some(Refusal::Triangulation { face });
+                if n > CROSSED {
+                    break;
+                }
+            }
         }
         step *= 0.5;
         fine *= 0.25;
     }
-    Err(last.map_or(Refusal::Unsupported(THINNER), |face| Refusal::ChordUnreachable { face }))
+    Err(last.unwrap_or(Refusal::Unsupported(THINNER)))
 }
+
+/// NEAR-OUTLINES (LEDGER SR1999): a face whose outlines cross as drawn is drawn finer only while it has no more points than this: its clipping goes as their square.
+const CROSSED: usize = 1500;
 
 /// SLANTED-ROUND (LEDGER SR1813): metal left thinner than the finest mesh tried (over a hole that all but breaks out).
 pub const THINNER: &str = "the metal left beside a cut is thinner than the mesh can be made, so its two sides run together: ask for a finer mesh, or move the cut to \

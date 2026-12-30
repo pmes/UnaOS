@@ -306,6 +306,9 @@ impl Refusal {
             Refusal::ObliqueArc => "a round outline is pushed along a slant, which makes no round wall; push it square to its sketch".into(),
             Refusal::ProfileCrossesAxis => "the outline lies on both sides of the line it is turned about; keep it on one side".into(),
             Refusal::Degenerate(_) => "a length or a direction there comes to nothing; check the figures".into(),
+            // NEAR-OUTLINES (SR1999).
+            Refusal::Triangulation { .. } => "two edges of a face run so close to each other there that the face cannot be drawn between them; move one of them further off, or onto the \
+                                              other".into(),
             _ => "the shape could not be made there; change its size or its place a little".into(),
         }
     }

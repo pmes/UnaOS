@@ -448,3 +448,10 @@ Where a piece of the rim is missing the old sentence stands.
 |---|---|
 | M8 x 1.25 is tapped in a hole 6.647 to 6.75 mm wide, and this one is 9 mm; bore it 6.75 mm | M8 x 1.25 is tapped in a hole 6.647 to 6.8 mm wide (8 - 1.25 is 6.75, and the drill charts give 6.8), and this one is 9 mm; bore it 6.8 mm |
 | the same for M10 x 1.25 to 8.75 mm, M12 x 1.25 to 10.75 mm | to 8.8 mm, to 10.8 mm, each with its reason. Every other size as it was |
+
+## R. Two outlines very near each other (SR1999)
+
+| was said | is said now |
+|---|---|
+| the shape could not be made there; change its size or its place a little: a flat face with two outlines nearer than the mesh's chord | it is drawn finer, and builds, down to about a thousandth of a millimetre |
+| the same, nearer than that | two edges of a face run so close to each other there that the face cannot be drawn between them; move one of them further off, or onto the other |
