@@ -29,3 +29,21 @@ the callers' ranges: 345680082 equal
 sqrtf: all 4294967296 equal
 [sinf]
 sinf: all 4294967296 equal
+[cosf]
+cosf: all 4294967296 equal
+[expf]
+expf: all 4294967296 equal
+[exp2f]
+exp2f: all 4294967296 equal
+[log2f]
+log2f: all 4294967296 equal
+[cbrtf]
+cbrtf: all 4294967296 equal
+[floorf]
+floorf: all 4294967296 equal
+[ceilf]
+ceilf: all 4294967296 equal
+[roundf]
+roundf: all 4294967296 equal
+[fabsf]
+fabsf: all 4294967296 equal
