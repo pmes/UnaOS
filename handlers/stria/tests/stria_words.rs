@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! CODECSIZE (LEDGER SR10649; reviews C59, C60): what STRIA.ELF says of an edit or an export that is not whole. The file its
+//! sentences stand in (`user-stria/src/budget/words.rs`), itself.
+
+extern crate alloc;
+
+#[path = "../../../unaos/crates/user-stria/src/budget/words.rs"]
+#[allow(dead_code)]
+mod words;
+
+use timeline_core::edl::{parse, write, EdlError};
+use words::{exported, unwritten, LeftOut, Why, EDIT_DAMAGED, EDIT_LARGE, EDIT_MIXED};
+
+const NONE: LeftOut = LeftOut { n: 0, why: Why::Damaged, grey: false };
+
+#[test]
+fn an_export_says_what_is_not_in_it_how_much_and_why() {
+    assert_eq!(exported(240, "/a", false, &NONE), "Exported 240 frames to /a.");
+    let of = |n, why, grey| exported(1, "/a", false, &LeftOut { n, why, grey });
+    assert_eq!(of(12, Why::Damaged, false), "Exported 1 frame to /a. 12 pictures or pieces of sound were left out, because they are damaged.");
+    assert_eq!(of(1, Why::Damaged, false), "Exported 1 frame to /a. 1 picture or piece of sound was left out, because it is damaged.");
+    assert_eq!(of(2, Why::Large, false), "Exported 1 frame to /a. 2 pictures or pieces of sound were left out, because they are too large, or take too much work, for Stria.");
+    assert_eq!(of(1, Why::Large, false), "Exported 1 frame to /a. 1 picture or piece of sound was left out, because it is too large, or takes too much work, for Stria.");
+    assert_eq!(of(3, Why::Mixed, false), "Exported 1 frame to /a. 3 pictures or pieces of sound were left out, because Stria could not read or show them.");
+    assert_eq!(of(0, Why::Damaged, true), "Exported 1 frame to /a. Stria cannot show the picture of one or more clips, so they are grey.");
+    assert_eq!(exported(1, "/a", true, &NONE), "Exported 1 frame to /a. Stria cannot play the sound of one or more reels, so they are silent.");
+}
+
+#[test]
+fn an_edits_end_and_the_wire_name_the_same_cause() {
+    let of = |n, why, grey| LeftOut { n, why, grey };
+    for (l, say, word) in [
+        (NONE, None, "none"),
+        (of(1, Why::Damaged, false), Some(EDIT_DAMAGED), "damaged"),
+        (of(1, Why::Large, false), Some(EDIT_LARGE), "large"),
+        (of(1, Why::Mixed, false), Some(EDIT_MIXED), "mixed"),
+        (of(0, Why::Damaged, true), Some(EDIT_MIXED), "mixed"),
+        (of(4, Why::Damaged, true), Some(EDIT_MIXED), "mixed"),
+    ] {
+        assert_eq!((l.played(), l.word()), (say, word), "{l:?}");
+    }
+}
+
+/// The writer's own refusals, from edits it refuses.
+#[test]
+fn an_edit_that_is_not_saved_says_what_to_change() {
+    let text = "TITLE: T\nFCM: NON-DROP FRAME\n001  A V C 00:00:00:00 00:00:01:00 00:00:00:00 00:00:01:00\n";
+    let tl = parse(text, 25).unwrap();
+    let mut long = tl.clone();
+    long.sources[0].reel = "NINELETTR".into();
+    let e = write(&long, "T").unwrap_err();
+    assert_eq!((&e, unwritten(&e)), (&EdlError::Reel, "Not saved: a reel's name must be 1 to 8 letters without spaces."));
+    let mut many = tl.clone();
+    many.tracks.extend((0..9).map(|_| tl.tracks[0].clone()));
+    let e = write(&many, "T").unwrap_err();
+    println!("ten tracks: {e:?}");
+    assert_eq!(unwritten(&EdlError::Channel { line: 0 }), "Not saved: an EDL file holds nine tracks of a kind at most.");
+    assert_eq!(unwritten(&EdlError::Transition { line: 0 }), "Not saved: a transition is longer than 999 frames.");
+}

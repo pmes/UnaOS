@@ -1310,8 +1310,12 @@ pub extern "C" fn _start() -> ! {
     let armed = selftest::trigger();
     if let Some((path, line)) = export_args() {
         // `stria export <edl> …`: the export, then out
-        let ok = open_edl(&mut win, &path, None, None).is_ok_and(|p| export::run(&mut face::Edit::new(p), &mut win, &line).ok);
-        exit(if ok { 0 } else { 1 });
+        let end = open_edl(&mut win, &path, None, None).ok().map(|p| export::run(&mut face::Edit::new(p), &mut win, &line));
+        exit(match end.filter(|e| e.ok) {
+            None => 1,
+            Some(e) if e.out.is_some_and(|o| o.word() != "none") => 2,
+            Some(_) => 0,
+        });
     }
     let mut menu = playback::Menu::default();
     let mut later: VecDeque<u64> = VecDeque::new(); // events an export met and left

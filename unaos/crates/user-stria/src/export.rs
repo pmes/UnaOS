@@ -5,6 +5,9 @@
 // sink both faces link, and its header names this program. What is here is what a platform owes it: files written through
 // SYS_PATH_WRITE, the room, and the keys while it runs.
 //
+// `stria export` ends with 0: all of the edit is in it; 1: it was not made; 2: it was made, and parts of the edit were left out
+// (the wire says how many and why, and the window's line too).
+//
 // `export [<folder>] [<words>]` on the entry line, or `stria export <edl> [<folder> | <file>] [<words>]`: the words are export_core's
 // one table; the folder is `<the edit's name>-export` beside the edit when none is given; both marks set, their range. A name
 // that ends in .mp4 or .mkv is ONE file, the movie with its sound in it (the kernel's `nle export <edl> <out>`). The
@@ -13,8 +16,8 @@
 // The volume's free space is not asked before it starts: no call answers it to a program (QUEUE STRIAEXPORTFREE). A volume
 // that fills stops the export, and what it wrote is removed.
 //
-// Wire: `:: STRIA: export dir=<d> <words> ticks=<n> ::`, `:: STRIA: export done frames=<n> files=<n> bytes=<n> ms=<n> ::`,
-// `:: STRIA: export stopped why=<w> ::`.
+// Wire: `:: STRIA: export dir=<d> <words> ticks=<n> ::`, `:: STRIA: export done frames=<n> files=<n> bytes=<n> ms=<n> left_out=<n>
+// why=<none|damaged|large|mixed> silent=<n> ::`, `:: STRIA: export stopped why=<w> ::`.
 
 use alloc::boxed::Box;
 use alloc::rc::Rc;
@@ -103,6 +106,8 @@ impl Files for Folder {
 /// How an export ended.
 pub struct End {
     pub ok: bool,
+    /// What of the edit is not in it.
+    pub out: Option<said::LeftOut>,
     /// The window's close was asked for.
     pub quit: bool,
     /// The events it met and did not answer, for the main loop: a resize, a button that came up.
@@ -159,7 +164,7 @@ impl Unmade {
     }
 }
 
-/// What the person typed, as export_core or the edit refused it: one sentence for both.
+/// What the person typed, as export_core refused it, or a sentence of budget.rs: one for both.
 impl From<String> for Unmade {
     fn from(why: String) -> Unmade {
         Unmade { say: why.clone(), why }
@@ -176,18 +181,25 @@ pub fn run(e: &mut Edit, win: &mut Win, line: &str) -> End {
     e.p.lent_back();
     e.f.dirty = true;
     let ok = r.is_ok();
+    let mut out = None;
     match r {
         Ok((dir, rep, silent)) => {
-            Line::new(b":: STRIA: export done frames=").dec(rep.frames as i64).put(b" files=").dec(rep.files as i64).put(b" bytes=").dec(rep.bytes as i64).put(b" ms=").dec(now_ms().saturating_sub(t) as i64).put(b" ::").wire();
-            let quiet = if silent > 0 { "; a reel's sound has no decoder here and is silent" } else { "" };
-            e.f.notes.set(Some(alloc::format!("export: {} frames, {} KiB in {}{}", rep.frames, rep.bytes.div_ceil(1024), dir, quiet)));
+            let left = e.p.reels.damaged.left();
+            out = Some(left);
+            Line::new(b":: STRIA: export done frames=").dec(rep.frames as i64).put(b" files=").dec(rep.files as i64).put(b" bytes=").dec(rep.bytes as i64).put(b" ms=").dec(now_ms().saturating_sub(t) as i64).put(b" left_out=").dec(left.n as i64).put(b" why=").put(left.word().as_bytes()).put(b" silent=").dec(silent as i64).put(b" ::").wire();
+            let say = said::exported(rep.frames as u64, &dir, silent > 0, &left);
+            if silent > 0 || left.word() != "none" {
+                e.p.over = Some(say.clone());
+            }
+            e.f.notes.set(Some(say));
         }
         Err(Unmade { why, say }) => {
             Line::new(b":: STRIA: export stopped why=").put(why.as_bytes()).put(b" ::").wire();
+            e.p.over = Some(say.clone());
             e.f.notes.error = Some(say);
         }
     }
-    End { ok, quit: w.quit, later: w.later }
+    End { ok, out, quit: w.quit, later: w.later }
 }
 
 /// The export itself: its folder, what it wrote, the reels that were silent.
@@ -196,7 +208,10 @@ fn export(e: &mut Edit, win: &mut Win, line: &str, w: &mut Watch) -> Result<(Str
     if typed.first().is_some_and(|n| movie(n) == Some("mkv")) {
         typed.push("mkv"); // the name says the container, as the word would
     }
-    let mut c = words::parse(&typed, &PRESETS, Road::Face, None).map_err(|r| alloc::format!("{}", r))?;
+    let mut c = words::parse(&typed, &PRESETS, Road::Face, None).map_err(|r| match &r {
+        words::Refusal::Unknown(x) => Unmade { why: alloc::format!("{}", r), say: alloc::format!("Stria does not know the word {}.", x) },
+        words::Refusal::Said(s) => Unmade::from(s.clone()),
+    })?;
     let one = c.dir.as_deref().is_some_and(|d| movie(d).is_some());
     if one {
         if c.video != "h264" {
@@ -209,10 +224,10 @@ fn export(e: &mut Edit, win: &mut Win, line: &str, w: &mut Watch) -> Result<(Str
     let tl = &e.p.st.timeline;
     let (tb, end) = (tl.tb, tl.end_playing());
     let marked = if c.all { None } else { tl.export_range() };
-    tl.range_check(&marked)?;
+    tl.range_check(&marked).map_err(|why| Unmade { say: String::from(if tl.end_playing() == 0 { said::EXPORT_NONE } else { said::EXPORT_MARKS }), why })?;
     let range = match &c.range {
         Some(r) => {
-            let (a, b) = words::range_ticks(r, tl.fps())?;
+            let (a, b) = words::range_ticks(r, tl.fps()).map_err(|why| Unmade { why, say: String::from(said::EXPORT_RANGE) })?;
             a.max(0)..b.min(end)
         }
         None => marked.unwrap_or(0..end),
@@ -248,8 +263,8 @@ fn export(e: &mut Edit, win: &mut Win, line: &str, w: &mut Watch) -> Result<(Str
         Ok((rep, silent)) => Ok((dir, rep, silent)),
         Err((mut u, Some((x, kind)))) => {
             let (why, say) = match x.stop(kind) {
-                Ok(left) => (left.words(), (!left.kept.is_empty()).then_some(said::EXPORT_PART)),
-                Err(code) => (alloc::format!("its files could not be removed (code {})", code), Some(said::EXPORT_LEFT)),
+                Ok(left) => (left.words(), (!left.kept.is_empty()).then(|| said::export_part(&dir))),
+                Err(code) => (alloc::format!("its files could not be removed (code {})", code), Some(String::from(said::EXPORT_LEFT))),
             };
             u.why = alloc::format!("{}; {}", u.why, why);
             if let Some(w) = say {
@@ -261,12 +276,13 @@ fn export(e: &mut Edit, win: &mut Win, line: &str, w: &mut Watch) -> Result<(Str
     }
 }
 
-/// One pass over `range` into `x`; `(k, n)`: pass `k` of `n`. A failed one hands `x` back to be stopped.
+/// One pass over `range` into `x`; `(k, n)`: pass `k` of `n`. What it leaves out is counted from its start. A failed one hands `x` back to be stopped.
 #[allow(clippy::type_complexity)]
 fn pass<F: Files>(e: &mut Edit, win: &mut Win, w: &mut Watch, range: &Range<i64>, mut x: Export<F>, (k, n): (u8, u8)) -> Result<(Report, u32), (Unmade, Option<(Export<F>, export_core::Why)>)>
 where
     F::Error: Code,
 {
+    e.p.reels.anew();
     let mut r = match e.p.lent(range.clone()) {
         Ok(r) => r,
         Err(why) => return Err((why.into(), None)),
@@ -292,10 +308,13 @@ where
         DriveFail::Stopped => Unmade::told("stopped", said::EXPORT_STOPPED),
         DriveFail::Render(e) => {
             let why = alloc::format!("{}", DriveFail::<&str>::Render(e.clone()));
-            Unmade { why, say: alloc::format!("{} {}", said::EXPORT_STOPPED, crate::edl::play::render_refusal(e).say) }
+            Unmade { why, say: alloc::format!("{} {}", said::EXPORT_FAULT, crate::edl::play::render_refusal(e).say) }
         }
         DriveFail::Export(Fail::Write(c)) => Unmade { why: alloc::format!("could not write ({})", c.code()), say: String::from(c.said()) },
-        DriveFail::Export(Fail::Codec(c)) => Unmade { why: alloc::format!("{}", c), say: String::from(said::EXPORT_MADE) },
+        DriveFail::Export(Fail::Codec(c)) => {
+            let say = if matches!(c, export_core::Codec::AacCap { .. }) { said::EXPORT_SOUND } else { said::EXPORT_MADE };
+            Unmade { why: alloc::format!("{}", c), say: String::from(say) }
+        }
         DriveFail::Export(Fail::Mux(s)) => Unmade { why: s, say: String::from(said::EXPORT_MADE) },
     };
     Err((u, Some((x, kind))))

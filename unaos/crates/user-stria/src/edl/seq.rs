@@ -190,6 +190,11 @@ impl Seq {
         self.bad.iter().any(|b| b.0 == n && stamp(&self.path(n)) == Ok(b.1))
     }
 
+    /// No file is known bad.
+    pub fn forget(&mut self) {
+        self.bad.clear();
+    }
+
     /// Remember file `n` as bad: `false` when it already was.
     pub fn skip(&mut self, n: u64, e: &Error) -> bool {
         if self.skipped(n) {

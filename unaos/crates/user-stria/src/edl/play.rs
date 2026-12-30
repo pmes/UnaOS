@@ -24,12 +24,15 @@ use una_abi::{AUDIO_POS_PLAYED, AUDIO_RATE_MAX, AUDIO_RATE_MIN, AUDIO_WRITE_MAX,
 use super::source::Reels;
 use crate::sys::{now_ms, sys};
 use crate::face::meters::Meters;
-use super::pace::{Pace, Queue, Turn};
+use super::pace::{want, Pace, Queue, Second, Store, Turn};
 use crate::{bar, budget, media, ui, Line, Refusal, Win, AUDIO_WAIT_MS, DRAIN_MS};
 
 /// The most decode runs the core holds at once: `live`, `mix` and `STACK_UNDER` (2) stack slots
 /// (timeline_core render/video.rs `Runs`).
 const RUNS_MAX: usize = 4;
+
+/// How long (ms) a pass makes pictures ahead, beside what it waits for one (desk.rs).
+const MAKE_MS: u64 = 8;
 
 /// What the self-test reads of a live play (R2.3's taps): every picture presented `(out_t, fnv1a of its RGBA)` before
 /// the fit, the frames the sound sink took and an FNV-1a 64 over the bytes it took.
@@ -211,6 +214,7 @@ pub fn render_refusal(e: render::Error) -> Refusal {
 fn schedule_words(e: &timeline_core::schedule::ScheduleError) -> &'static str {
     match e {
         timeline_core::schedule::ScheduleError::OutOfSource { .. } => budget::words::EDIT_SHORT,
+        timeline_core::schedule::ScheduleError::NoKeyframe(_) => budget::words::EDIT_CLIP, // no picture, or no sound, in it
         _ => budget::words::EDIT_WAY,
     }
 }
@@ -249,8 +253,14 @@ pub struct Player {
     queue: Queue,
     /// The programme's frames counted when the clock last went on, where no stream takes them.
     counted: u64,
-    /// Until when (ms) the window says that the edit is slowed.
+    /// The pictures made ahead, once the clock has stood in the middle of play, and whether a second of them has room.
+    store: Store<budget_core::Held>,
+    roomy: bool,
+    /// The tick of the last picture made, and where in the renderer's steps the next is looked for.
+    made: (Option<i64>, usize),
+    /// Until when (ms) the window says that the edit plays with pauses; it says so once an edit.
     slow_until: u64,
+    slow_said: bool,
     pub gain: i32,
     parts: Parts,
     /// The size policy the last picture was drawn by, as the wire last said it.
@@ -277,6 +287,8 @@ pub struct Player {
     pub audio_ok: bool,
     pub tap: Option<Tap>,
     pub stopped: Option<String>,
+    /// Said over the still picture until it is left: the band's line has one row, and cuts a long sentence off.
+    pub over: Option<String>,
     /// Why it stopped, or that parts were damaged, in words for the window: main.rs takes it once.
     pub say: Option<String>,
 }
@@ -387,7 +399,11 @@ impl Player {
             pace: Pace::start(now_ms(), 1),
             queue: Queue::default(),
             counted: 0,
+            store: Store::new(),
+            roomy: true,
+            made: (None, 0),
             slow_until: 0,
+            slow_said: false,
             gain: 256,
             parts,
             fit_said: SizePolicy::Letterbox,
@@ -405,6 +421,7 @@ impl Player {
             audio_ok: false,
             tap: None,
             stopped: None,
+            over: None,
             say: None,
         })
     }
@@ -480,7 +497,7 @@ impl Player {
                 self.adm.budget_b = self.adm.room.saturating_sub(sm.outside).saturating_sub(sm.slack);
             }
         }
-        (self.stopped, self.still, self.drawing) = (None, true, None);
+        (self.stopped, self.still, self.drawing, self.over) = (None, true, None, None);
         let t = self.st.playhead;
         if self.playing {
             self.restart(t, now_ms());
@@ -498,7 +515,7 @@ impl Player {
         if self.playing {
             self.restart(t, now_ms());
         } else {
-            (self.now_t, self.ended, self.still) = (t.clamp(0, self.end), false, true);
+            (self.now_t, self.ended, self.still, self.over) = (t.clamp(0, self.end), false, true, None);
         }
     }
 
@@ -581,7 +598,7 @@ impl Player {
             }
         };
         self.drawing = Some(Drawing { t, turned });
-        let mut sink = WinOut { win, tl: &self.st.timeline, said: &mut self.fit_said, tap: None, shown: false, note: None };
+        let mut sink = WinOut { win, tl: &self.st.timeline, said: &mut self.fit_said, tap: None, shown: false, note: self.over.as_deref() };
         let v = self.r.video(&mut self.reels, Some(t), &mut sink);
         let shown = sink.shown;
         match v {
@@ -620,6 +637,9 @@ impl Player {
         (self.t0, self.now_t, self.wall0) = (t, t, now);
         (self.first_at, self.fed, self.taken, self.finished, self.sound_end, self.opened) = (None, 0, 0, None, self.rate != 1, false);
         (self.pace, self.queue, self.counted) = (Pace::start(now, self.rate), Queue::default(), 0);
+        self.store.clear();
+        self.made = (None, 0);
+        self.over = None;
         if let Some(m) = self.meters.as_mut() {
             m.open();
         }
@@ -633,6 +653,7 @@ impl Player {
         self.stopped = Some(words);
         self.say = Some(stop_words(e));
         self.playing = false;
+        self.store.clear();
         self.audio_stop();
     }
 
@@ -677,6 +698,96 @@ impl Player {
         self.audio_stop();
         self.queue.closed();
         (self.first_at, self.fed, self.finished, self.opened) = (None, 0, None, false);
+    }
+
+    /// A second, in ticks.
+    fn second(&self) -> i64 {
+        ticks(1_000_000_000, self.tb).max(1)
+    }
+
+    /// The next picture the renderer has not made: its tick.
+    fn next_step(&mut self) -> Option<i64> {
+        let (made, from) = self.made;
+        let steps = self.r.steps();
+        let i = (from..steps.len()).find(|&i| steps[i].kind == Kind::Video && made.is_none_or(|m| steps[i].out_t > m));
+        self.made.1 = i.unwrap_or(steps.len());
+        i.map(|i| steps[i].out_t)
+    }
+
+    /// The clock has stood in the middle of play: room for a second's pictures, out of what the admission left over (what the
+    /// sequences keep is theirs). The self-test compares pictures, so its are kept at their own size.
+    fn make_room(&mut self) {
+        let spare = self.adm.room.saturating_sub(self.adm.need).saturating_sub(self.reels.seqs.len().saturating_mul(super::seq::KEPT_BYTES));
+        let (now, to) = (self.now_t, self.now_t.saturating_add(self.second()));
+        let n = self.r.steps().iter().filter(|s| s.kind == Kind::Video && s.out_t > now && s.out_t <= to).count();
+        self.roomy = self.store.open(spare, n + 1, self.r.size(), self.tap.is_some());
+        let mut l = Line::new(b":: STRIA: edl ahead out_t=");
+        l.dec(now).put(b" pictures=").dec(n as i64).put(b" room_kib=").dec((spare / 1024) as i64).put(b" shrink=");
+        if self.roomy { l.dec(self.store.shrink() as i64) } else { l.put(b"none") };
+        l.put(b" ::").wire();
+    }
+
+    /// The pass's picture out of those made ahead, and more of them made. What [`Renderer::video`] would say of the clock's
+    /// tick, whether the window changed, and how the next second is.
+    fn from_store(&mut self, win: &mut Win, note: Option<&'static str>) -> Result<(Video, bool, Second), render::Error> {
+        let (t0, now, second) = (now_ms(), self.now_t, self.second());
+        let (mut state, mut shown) = (Second::Making, false);
+        loop {
+            let next = self.next_step();
+            // without the room only the picture under the clock is made
+            let Some(t) = want(next, now, if self.roomy { second } else { 0 }) else {
+                state = if self.roomy { Second::Made } else { Second::NoRoom };
+                break;
+            };
+            let mut kept = true;
+            let v = if t <= now {
+                // due already: straight to the window, and what is kept from before it is passed over
+                self.dropped += self.store.due(now).map_or(0, |d| d.3 + 1);
+                let mut sink = WinOut { win: &mut *win, tl: &self.st.timeline, said: &mut self.fit_said, tap: self.tap.as_mut(), shown: false, note };
+                let v = self.r.video(&mut self.reels, Some(t), &mut sink)?;
+                shown |= sink.shown;
+                v
+            } else {
+                let mut sink = Keep { store: &mut self.store, kept: true };
+                let v = self.r.video(&mut self.reels, Some(t), &mut sink)?;
+                kept = sink.kept;
+                v
+            };
+            match v {
+                Video::Shown(at) | Video::Skipped(at) => {
+                    self.made.0 = Some(at);
+                    self.reels.stepped();
+                }
+                Video::Waiting { .. } => break,
+                Video::NotDue | Video::End => {
+                    self.made.0 = Some(t);
+                    continue;
+                }
+            }
+            if !kept {
+                // another program took the memory: while the clock stands that is the end of it, else the picture is passed over
+                self.dropped += 1;
+                if self.pace.stands() {
+                    self.roomy = false;
+                }
+                break;
+            }
+            if now_ms().saturating_sub(t0) >= MAKE_MS {
+                break;
+            }
+        }
+        let mut sink = WinOut { win, tl: &self.st.timeline, said: &mut self.fit_said, tap: self.tap.as_mut(), shown: false, note };
+        if let Some((at, (w, h), px, passed)) = self.store.due(now) {
+            sink.present(at, w, h, px);
+            self.dropped += passed;
+        }
+        shown |= sink.shown;
+        let v = match self.next_step() {
+            Some(at) if at <= now => Video::Waiting { at },
+            None if self.store.is_empty() => Video::End,
+            _ => Video::NotDue,
+        };
+        Ok((v, shown, state))
     }
 
     /// One pass of the program's loop. `true` = the window's picture changed.
@@ -767,9 +878,21 @@ impl Player {
         self.st.seek(self.now_t);
         let before = self.r.report().dropped;
         let note = (now < self.slow_until).then_some(budget::words::EDIT_SLOW);
-        let mut sink = WinOut { win, tl: &self.st.timeline, said: &mut self.fit_said, tap: self.tap.as_mut(), shown: false, note };
-        let v = self.r.video(&mut self.reels, Some(self.now_t), &mut sink);
-        let shown = sink.shown;
+        let (mut second, mut shown) = (Second::Made, false);
+        let v = if self.pace.ahead() {
+            self.from_store(win, note).map(|(v, s, m)| {
+                (shown, second) = (s, m);
+                v
+            })
+        } else {
+            let mut sink = WinOut { win, tl: &self.st.timeline, said: &mut self.fit_said, tap: self.tap.as_mut(), shown: false, note };
+            let v = self.r.video(&mut self.reels, Some(self.now_t), &mut sink);
+            shown = sink.shown;
+            if let Ok(Video::Shown(at) | Video::Skipped(at)) = v {
+                self.made.0 = Some(at);
+            }
+            v
+        };
         self.dropped += self.r.report().dropped - before;
         let v = match v {
             Ok(v) => v,
@@ -786,12 +909,28 @@ impl Player {
         if !self.owed {
             self.reels.stepped();
         }
-        match self.pace.seen(now, self.owed, self.rate) {
+        let was = self.pace.ahead();
+        match self.pace.seen(now, self.owed, second, self.rate) {
             Turn::On => {}
-            Turn::Stand => self.stand(),
+            Turn::Stand => {
+                self.stand();
+                if !was {
+                    self.make_room();
+                }
+            }
             Turn::Go => (self.t0, self.wall0, self.counted) = (self.now_t, now, self.taken),
+            Turn::Pause => {
+                self.playing = false;
+                self.audio_stop();
+                self.store.clear();
+                self.say = Some(String::from(budget::words::EDIT_STILL));
+                self.over = self.say.clone(); // a resize draws the picture again
+                Line::new(b":: STRIA: edl paused out_t=").dec(self.now_t).put(b" why=room ::").wire();
+                return true;
+            }
         }
-        if self.pace.say(now) {
+        if !self.slow_said && self.roomy && self.pace.slow(now) {
+            self.slow_said = true;
             self.slow_until = now + crate::SLOW_SAY_MS;
             self.say = Some(String::from(budget::words::EDIT_SLOW)); // over the picture that stands
             Line::new(b":: STRIA: edl slow out_t=").dec(self.now_t).put(b" shown=").dec(self.shown as i64).put(b" ::").wire();
@@ -820,7 +959,7 @@ impl Player {
                 self.rate = 1;
                 self.audio_stop();
                 self.now_t = self.end;
-                self.say = self.reels.damaged.say().map(String::from);
+                self.say = self.reels.damaged.left().played().map(String::from);
                 let mut l = Line::new(b":: STRIA: edl end shown=");
                 l.dec(self.shown as i64).put(b" dropped=").dec(self.dropped as i64).put(b" refusals=").dec(self.refusals_said as i64);
                 l.put(b" damaged=").dec(self.reels.damaged.count() as i64);
@@ -853,6 +992,7 @@ impl crate::Play for Player {
         } else {
             self.playing = false;
             self.audio_stop();
+            self.store.clear();
             self.still |= core::mem::take(&mut self.owed); // the picture it stopped before
         }
     }
@@ -864,6 +1004,18 @@ impl crate::Play for Player {
     }
 }
 
+/// The sink of the pictures made ahead.
+struct Keep<'a> {
+    store: &'a mut Store<budget_core::Held>,
+    kept: bool,
+}
+
+impl FrameSink for Keep<'_> {
+    fn present(&mut self, out_t: i64, w: u32, h: u32, rgba: &[u8]) {
+        self.kept = self.store.keep(out_t, (w, h), rgba, budget::held);
+    }
+}
+
 /// The window's sink: the picture fitted into the window's picture rect, its rows presented.
 struct WinOut<'a> {
     win: &'a mut Win,
@@ -872,7 +1024,7 @@ struct WinOut<'a> {
     tap: Option<&'a mut Tap>,
     shown: bool,
     /// Said over the picture.
-    note: Option<&'static str>,
+    note: Option<&'a str>,
 }
 
 impl WinOut<'_> {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! CODECSIZE (LEDGER SR10646; review C48): an edit's sound and picture stay together when its pictures cannot keep up. The file
+//! CODECSIZE (LEDGER SR10646, SR10649; reviews C48, C56, C57): an edit's sound and picture stay together when its pictures cannot keep up. The file
 //! STRIA.ELF plays by (`user-stria/src/edl/pace.rs`), itself, over a clock, a decoder and a sound device that are numbers here.
 
 extern crate alloc;
@@ -9,7 +9,7 @@ extern crate alloc;
 #[path = "../../../unaos/crates/user-stria/src/edl/pace.rs"]
 mod pace;
 
-use pace::{Pace, Queue, Turn, FRAME, LATE_MS};
+use pace::{want, Pace, Queue, Second, Store, Turn, FRAME, LATE_MS};
 
 const RATE: u64 = 48; // frames a millisecond
 const PIC_MS: u64 = 40;
@@ -32,17 +32,31 @@ struct Run {
     heard: Vec<u32>,
     said: u32,
     stands: u32,
+    /// How long (ms) the clock went between a `Go` after a stand and the next stand.
+    stretches: Vec<u64>,
+    /// It gave up for want of room, with this picture on screen.
+    paused: Option<u64>,
 }
+
+/// The pictures here are 2 by 2 pixels, each byte the picture's number.
+const SIZE: (u32, u32) = (2, 2);
+const PLENTY: usize = 1 << 20;
 
 /// `pics` pictures, the n-th decoded in `cost(n)` ms, one after another whether shown or passed over and one ahead of the clock,
 /// played as play.rs does.
 fn play(pics: u64, cost: impl Fn(u64) -> u64) -> Run {
+    play_in(PLENTY, pics, cost)
+}
+
+/// The same, with `cap` bytes for the pictures made ahead.
+fn play_in(cap: usize, pics: u64, cost: impl Fn(u64) -> u64) -> Run {
     let frames = pics * PIC_MS * RATE;
     let (mut p, mut q, mut dev) = (Pace::start(0, 1), Queue::default(), Device::default());
-    let mut run = Run { apart: 0, took_ms: 0, shown: 0, heard: Vec::new(), said: 0, stands: 0 };
+    let mut run = Run { apart: 0, took_ms: 0, shown: 0, heard: Vec::new(), said: 0, stands: 0, stretches: Vec::new(), paused: None };
     let (mut fed, mut first_at, mut media, mut wall0, mut t0) = (0u64, None::<u64>, 0u64, 0u64, 0u64);
     let (mut decoded, mut ready_at) = (0u64, Some(cost(0))); // pictures made, and when the one under way is
     let (mut next, mut on_screen) = (0u64, 0u64);
+    let (mut store, mut roomy, mut made, mut went) = (Store::<()>::new(), true, 0u64, None);
     for now in 0..pics * 10_000 {
         // the device plays a millisecond
         if dev.open {
@@ -78,25 +92,67 @@ fn play(pics: u64, cost: impl Fn(u64) -> u64) -> Run {
         if ready_at.is_some_and(|t| t <= now) {
             (decoded, ready_at) = (decoded + 1, None);
         }
-        if ready_at.is_none() && decoded < pics && decoded <= media / PIC_MS + 1 {
-            ready_at = Some(now + cost(decoded)); // one ahead of the clock
+        let ahead = p.ahead();
+        let step = |n: u64| (n < pics).then_some((n * PIC_MS) as i64);
+        let ask = want(step(made), media as i64, if roomy { 1_000 } else { 0 });
+        let further = if ahead { ask.is_some_and(|t| decoded * PIC_MS <= t as u64) } else { decoded <= media / PIC_MS + 1 }; // else one ahead of the clock
+        if ready_at.is_none() && decoded < pics && further {
+            ready_at = Some(now + cost(decoded));
         }
         let due = (media / PIC_MS).min(pics - 1);
-        let owed = next < pics && due >= next && decoded <= due;
-        if next < pics && due >= next && decoded > due {
+        let (mut owed, mut second) = (next < pics && due >= next && decoded <= due, Second::Made);
+        if ahead {
+            // play.rs `from_store`: the picture of the clock to the window, the ones after it kept
+            while let Some(t) = want(step(made), media as i64, if roomy { 1_000 } else { 0 }) {
+                let n = t as u64 / PIC_MS;
+                if decoded <= n {
+                    break;
+                }
+                made = n + 1;
+                if n == due {
+                    store.due(media as i64);
+                    (next, on_screen, run.shown) = (n + 1, n, run.shown + 1);
+                } else {
+                    assert!(store.keep(n as i64 * PIC_MS as i64, SIZE, &[n as u8; 16], |_| Some(())));
+                }
+            }
+            second = match want(step(made), media as i64, if roomy { 1_000 } else { 0 }) {
+                Some(_) => Second::Making,
+                None if roomy => Second::Made,
+                None => Second::NoRoom,
+            };
+            if let Some((t, size, px, _)) = store.due(media as i64) {
+                let n = t as u64 / PIC_MS;
+                assert_eq!((size, px), (SIZE, &[n as u8; 16][..]));
+                (next, on_screen, run.shown) = (n + 1, n, run.shown + 1);
+            }
+            owed = made < pics && made <= due;
+        } else if next < pics && due >= next && decoded > due {
             (next, on_screen, run.shown) = (due + 1, due, run.shown + 1);
+            made = next;
         }
-        match p.seen(now, owed, 1) {
+        match p.seen(now, owed, second, 1) {
             Turn::On => {}
             Turn::Stand => {
                 run.stands += 1;
+                run.stretches.extend(went.map(|t| now - t));
                 q.played(first_at.unwrap_or(0) + dev.played);
                 (dev, first_at) = (Device::default(), None);
                 q.closed();
+                if !ahead {
+                    roomy = store.open(cap, 26, SIZE, true);
+                }
             }
-            Turn::Go => (t0, wall0) = (media, now),
+            Turn::Go => {
+                (t0, wall0) = (media, now);
+                went = ahead.then_some(now);
+            }
+            Turn::Pause => {
+                run.paused = Some(on_screen);
+                return run;
+            }
         }
-        run.said += p.say(now) as u32;
+        run.said += (run.said == 0 && p.slow(now)) as u32;
         run.apart = run.apart.max(media.saturating_sub((on_screen + 1) * PIC_MS));
         if next == pics && fed == frames && q.given() && dev.held.is_empty() {
             run.took_ms = now;
@@ -134,16 +190,30 @@ fn an_edit_that_keeps_up_never_stands() {
     assert!(r.shown >= 99 && r.took_ms < 100 * PIC_MS + 100, "{} {}", r.shown, r.took_ms);
 }
 
+/// C56: and once it has stood, it is never heard for less than a second at a time.
 #[test]
-fn an_edit_twice_too_slow_takes_twice_as_long_and_stays_together() {
-    for cost in [2 * PIC_MS, 5 * PIC_MS, 1_000] {
-        let r = play(100, |_| cost);
-        whole(&r, 100);
+fn an_edit_too_slow_plays_in_stretches_of_a_second_and_stays_together() {
+    for cost in [PIC_MS + 5, 2 * PIC_MS, 5 * PIC_MS, 1_000] {
+        let r = play(200, |_| cost);
+        whole(&r, 200);
         assert!(r.apart <= LATE_MS + PIC_MS, "cost {cost}: the sound was {} ms past the picture", r.apart);
-        assert!(r.took_ms <= 100 * cost + 2_000, "cost {cost}: {} ms", r.took_ms);
-        assert!(r.shown >= 100 * PIC_MS / (LATE_MS + PIC_MS), "cost {cost}: {} shown", r.shown);
-        assert_eq!(r.said, 1, "the window says it once");
+        assert!(r.took_ms <= 200 * cost + 4_000, "cost {cost}: {} ms", r.took_ms);
+        assert!(r.shown >= 150, "cost {cost}: {} shown", r.shown);
+        assert!(!r.stretches.is_empty() || cost == PIC_MS + 5, "cost {cost}: one stand");
+        assert!(r.stretches.iter().all(|t| *t >= 1_000), "cost {cost}: {:?}", r.stretches);
+        println!("cost {cost}: {} stands, stretches {:?}, {} ms, {} shown", r.stands, r.stretches, r.took_ms, r.shown);
     }
+}
+
+/// C56: no memory for a second of pictures: the first stand ends in a pause, on the picture that was due.
+#[test]
+fn without_room_for_a_second_it_stays_on_its_picture() {
+    let r = play_in(26 * 16, 200, |_| 5 * PIC_MS);
+    let on = r.paused.expect("it went on");
+    assert_eq!((r.stands, r.said), (1, 0));
+    assert!(r.apart <= LATE_MS + PIC_MS && r.heard.len() as u64 / RATE / PIC_MS <= on + 1, "picture {on}, {} ms heard", r.heard.len() as u64 / RATE);
+    // with it, it plays
+    assert!(play_in(26 * 16 + 16, 200, |_| 5 * PIC_MS).paused.is_none());
 }
 
 /// Pictures just as fast as they are due and always a little late: once, each was passed over for the next, and none shown.
@@ -154,21 +224,63 @@ fn a_picture_that_is_always_a_little_late_is_shown() {
     assert!(r.apart <= LATE_MS + PIC_MS && r.shown > 20, "{} {}", r.apart, r.shown);
 }
 
+/// C57: the sentence is for an edit that goes on standing. A slow start or move, one slow picture, and two far apart are not.
 #[test]
-fn one_heavy_picture_is_one_stand() {
+fn the_window_speaks_of_pauses_only_when_they_go_on() {
+    assert_eq!(play(100, |n| if n == 0 { 5_000 } else { 10 }).said, 0, "a long way to the first picture");
     let r = play(100, |n| if n == 50 { 400 } else { 10 });
     whole(&r, 100);
     assert_eq!((r.stands, r.said), (1, 0));
+    // the store it then plays from takes the second of these: a second one that late is not even seen
+    let r = play(600, |n| if n == 50 || n == 100 { 400 } else { 10 });
+    assert_eq!((r.stands, r.said), (1, 0));
+    let r = play(600, |n| if n == 50 || n == 500 { 1_500 } else { 10 });
+    whole(&r, 600);
+    assert_eq!((r.stands, r.said), (2, 0), "more than ten seconds apart");
+    let r = play(600, |n| if n == 50 || n == 200 { 1_500 } else { 10 });
+    assert_eq!((r.stands, r.said), (2, 1), "twice in ten seconds");
     let r = play(100, |n| if n == 50 { 3_000 } else { 10 });
-    whole(&r, 100);
-    assert_eq!((r.stands, r.said), (1, 1));
+    assert_eq!((r.stands, r.said), (1, 1), "a long one");
+    assert_eq!(play(200, |_| 2 * PIC_MS).said, 1);
 }
 
 #[test]
 fn it_begins_with_its_first_picture_and_the_shuttle_does_not_stand() {
     let mut p = Pace::start(0, 1);
     assert!(p.stands());
-    assert_eq!((p.seen(5_000, true, 1), p.seen(5_001, false, 1), p.stands()), (Turn::On, Turn::Go, false));
+    let first = (p.seen(5_000, true, Second::Making, 1), p.slow(5_000), p.seen(5_001, false, Second::Making, 1), p.stands(), p.ahead());
+    assert_eq!(first, (Turn::On, false, Turn::Go, false, false));
     let mut p = Pace::start(0, 4);
-    assert_eq!((p.stands(), p.seen(0, true, 4), p.seen(9_000, true, 4)), (false, Turn::On, Turn::On));
+    assert_eq!((p.stands(), p.seen(0, true, Second::Made, 4), p.seen(9_000, true, Second::Made, 4)), (false, Turn::On, Turn::On));
+}
+
+#[test]
+fn what_is_made_next() {
+    assert_eq!(want(Some(40), 100, 1_000), Some(100), "past already: the newest due");
+    assert_eq!((want(Some(1_100), 100, 1_000), want(Some(1_101), 100, 1_000), want(None, 100, 1_000)), (Some(1_100), None, None));
+}
+
+/// Pictures kept at a part of their size where a whole second does not fit, and given back at their own.
+#[test]
+fn a_store_keeps_pictures_smaller_before_it_keeps_none() {
+    let size = (1_000, 601);
+    let px: Vec<u8> = (0..1_000 * 601).flat_map(|i| [(i % 1_000 / 4) as u8, (i / 1_000 / 4) as u8, 7, 255]).collect();
+    let whole = px.len().next_power_of_two();
+    let mut s = Store::<()>::new();
+    for k in [1usize, 2, 4] {
+        let cap = 25 * Store::<()>::cost(size, k) + whole;
+        assert!(s.open(cap, 25, size, false) && s.shrink() == k, "{k}: {}", s.shrink());
+        assert_eq!(s.open(cap, 25, size, true), k == 1);
+        s.open(cap, 25, size, false);
+        assert!((0..25).all(|t| s.keep(t, size, &px, |_| Some(()))));
+        assert!(!s.keep(25, size, &px, |_| Some(())), "the 26th");
+        let (t, z, got, passed) = s.due(3).unwrap();
+        assert_eq!((t, z, got.len(), passed), (3, size, px.len(), 3));
+        assert!(got.iter().zip(&px).all(|(a, b)| a.abs_diff(*b) <= if k == 1 { 0 } else { 1 }), "{k}");
+        assert!((26..30).all(|t| s.keep(t, size, &px, |_| Some(()))), "what was shown made room");
+        assert!(!s.keep(30, size, &px, |_| None));
+    }
+    assert!(!s.open(whole, 25, size, false));
+    assert!(!s.keep(0, size, &px[4..], |_| Some(())), "not that size");
+    assert!(s.due(i64::MAX).is_none());
 }

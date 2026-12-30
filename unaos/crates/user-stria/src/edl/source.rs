@@ -18,7 +18,7 @@ use demux_core::{Demuxer, Track};
 use timeline_core::render::{NOT_YET, AudioFacts, AudioRun, Error, Event, Facts, Picture, Source, VideoFacts, VideoRun};
 use timeline_core::{Kind, SourceId, SourceIndex, Timebase, Timeline, TitleStyle};
 
-use crate::budget::words;
+use crate::budget::words::{self, LeftOut, Why};
 use crate::media::{self, Planes, VDec};
 use crate::reader::{seek, table_cost, FileAt, Found, Given};
 use super::seq::{Decoded, File, Seq};
@@ -39,27 +39,34 @@ pub struct Pic {
 pub struct Damaged {
     all: Arc<AtomicU64>,
     large: Arc<AtomicU64>,
-    /// Of a kind no decoder here has.
-    kind: Arc<AtomicU64>,
+    /// Of a kind no decoder here has, or for a reason that is not known.
+    other: Arc<AtomicU64>,
+    /// The clips no decoder here takes, a run each.
+    grey: Arc<AtomicU64>,
 }
 
 impl Damaged {
     pub fn count(&self) -> u64 {
         self.all.load(Relaxed)
     }
-    /// What a person is told of them at the edit's end (budget.rs `words`); `None`: nothing was left out.
-    pub fn say(&self) -> Option<&'static str> {
-        let (all, large, kind) = (self.count(), self.large.load(Relaxed), self.kind.load(Relaxed));
-        match (all, large, kind) {
-            (0, _, 0) => None,
-            (_, 0, 0) => Some(words::EDIT_DAMAGED),
-            (_, _, 0) if large == all => Some(words::EDIT_LARGE),
-            _ => Some(words::EDIT_MIXED),
-        }
+    /// What a person is told of them (budget.rs `words`).
+    pub fn left(&self) -> LeftOut {
+        let (n, large, other) = (self.count(), self.large.load(Relaxed), self.other.load(Relaxed));
+        let why = match (large, other) {
+            (0, 0) => Why::Damaged,
+            (_, 0) if large == n => Why::Large,
+            _ => Why::Mixed,
+        };
+        LeftOut { n, why, grey: self.grey.load(Relaxed) > 0 }
+    }
+    /// A sequence's file that did not decode: why is only in words.
+    fn file(&self) {
+        self.other.fetch_add(1, Relaxed);
+        self.all.fetch_add(1, Relaxed);
     }
     fn refused(&self, pts_ns: Option<i64>, e: &media::Refused) {
         self.large.fetch_add(e.large as u64, Relaxed);
-        self.kind.fetch_add((e.unsupported && !e.large) as u64, Relaxed);
+        self.other.fetch_add((e.unsupported && !e.large) as u64, Relaxed);
         self.note(b"picture", pts_ns, &e.why);
     }
     fn note(&self, half: &[u8], pts_ns: Option<i64>, why: &str) {
@@ -303,8 +310,10 @@ impl Reels {
         self.desk.is_some()
     }
     /// The edit starts, or starts from another place: what is left out is counted from here. A run given up counts on by itself.
+    /// A sequence's file known bad is tried again, and counted again.
     pub fn anew(&mut self) {
         self.damaged = Damaged::default();
+        self.seqs.iter_mut().for_each(Seq::forget);
     }
     /// A pass of the window's loop begins (desk.rs).
     pub fn pass(&self) {
@@ -500,7 +509,7 @@ impl Film {
             Ok(d) => self.dec = Some(d),
             Err(why) => {
                 self.none.store(true, Relaxed);
-                self.damaged.kind.fetch_add(1, Relaxed); // the whole clip
+                self.damaged.grey.fetch_add(1, Relaxed); // the whole clip
                 if !self.said.swap(true, Relaxed) {
                     Line::new(b":: STRIA: edl standin reel=").put(self.name.as_bytes()).put(b" why=").put(crate::ui::fit(&why, 80).as_bytes()).put(b" ::").wire();
                 }
@@ -711,7 +720,11 @@ impl Source for Reels {
         self.seq(src).is_some_and(|q| q.skipped(n))
     }
     fn seq_skip(&mut self, src: SourceId, n: u64, e: &Error) -> bool {
-        self.seq_mut(src).is_some_and(|q| q.skip(n, e))
+        let new = self.seq_mut(src).is_some_and(|q| q.skip(n, e));
+        if new {
+            self.damaged.file();
+        }
+        new
     }
     fn seq_kept(&mut self, src: SourceId, n: u64, _: usize) -> Option<(u32, u32, Vec<u8>)> {
         self.seq_mut(src)?.kept(n)
