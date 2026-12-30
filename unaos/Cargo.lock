@@ -543,6 +543,13 @@ name = "una-abi"
 version = "0.1.0"
 
 [[package]]
+name = "una-card"
+version = "0.1.0"
+dependencies = [
+ "amber_core",
+]
+
+[[package]]
 name = "una-res"
 version = "0.1.0"
 dependencies = [
@@ -558,6 +565,15 @@ dependencies = [
  "crypto_core",
  "libm",
  "thiserror",
+]
+
+[[package]]
+name = "unafs_stage"
+version = "0.1.0"
+dependencies = [
+ "jobs_core",
+ "type_registry_core",
+ "unafs",
 ]
 
 [[package]]
@@ -577,7 +593,10 @@ dependencies = [
  "git_core",
  "tar_core",
  "una-abi",
+ "una-card",
  "una-res",
+ "unafs",
+ "unafs_stage",
  "x86_core",
 ]
 
