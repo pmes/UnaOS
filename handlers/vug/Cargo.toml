@@ -7,7 +7,7 @@ license = "LGPL-3.0-or-later"
 [dependencies]
 gtk4 = { version = "0.11.4", features = ["v4_12"] }
 glib = "0.22"
-epoxy = "0.1.0"
+epoxy = "0.2.0"
 euclase = { path = "../../libs/euclase" }
 log = "0.4"
 gl = "0.14"
