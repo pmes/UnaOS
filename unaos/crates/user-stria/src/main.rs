@@ -18,8 +18,8 @@
 // THE LOOP (mirrors handlers/stria/src/media.rs's `Player::tick` and the kernel's vplay.rs job/consumer split): drain the
 // input ring and the mailbox; advance the CLOCK; feed the sound (SYS_AUDIO_WRITE until -EAGAIN, the unaccepted tail kept);
 // show the picture that is due (SYS_WIN_PRESENT_ROWS); sleep until the next one is (at most 10 ms; 1 ms while behind). The
-// pictures are decoded ahead on another core (ahead.rs); a film that leaves no room for them is decoded here, into the
-// window's own surface, for at most about one picture's time per pass.
+// pictures are decoded ahead on another core (ahead.rs), those of a film that leaves no room for them too: that worker draws
+// into the window's own surface, lent to it for as long as one picture is drawn.
 //
 // THE CLOCK. Master = the sound (handlers/stria media.rs:18 "master clock = audio when an audio track decodes and an
 // output exists, else wall"): `base_ms + SYS_AUDIO_POS(PLAYED) * 1000 / rate` — frames the HDA ring has PLAYED, capped
@@ -957,6 +957,7 @@ impl Session {
             return None;
         }
         let was = core::mem::replace(&mut self.told, now);
+        self.untell([was[2], was[3]].map(|w| w.filter(|_| !now.contains(&w))));
         let mut new = now;
         new.iter_mut().zip(was).filter(|(n, w)| **n == *w).for_each(|(n, _)| *n = None);
         if was[0] != now[0] {
@@ -968,6 +969,11 @@ impl Session {
             None => {}
         }
         Some(new)
+    }
+
+    /// These sentences, of a stop or an end, are not so any more: they leave the picture before their 6 s.
+    fn untell(&mut self, gone: [Option<&'static str>; 2]) {
+        self.telling = self.telling.filter(|t| !gone.contains(&Some(t.1)));
     }
 
     /// Both halves done: the pictures shown or passed, the sound played out (or gone).
@@ -1082,6 +1088,7 @@ impl Session {
             self.still = !self.playing;
             self.last_shown = None;
         }
+        self.untell([self.told[2], self.told[3]]);
         self.media_ms = ms;
         self.since = now_ms();
         self.ended = false;
