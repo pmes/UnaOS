@@ -1,0 +1,687 @@
+./arroyo host-tests, once, offline, on a656c0a5a (the merge of exec-benchowed into the cloud trunk), 2026-12-30, 4 cores with four other
+executors at work, some three hours and a quarter:
+
+aether: passed=3845 not_run=57 failed=2
+aether-shell: passed=19 not_run=0 failed=0
+aethervideo-check: passed=1 not_run=0 failed=0
+amber_bytes: passed=17 not_run=1 failed=0
+amber_core: passed=10 not_run=1 failed=0
+audio-check: passed=0 not_run=0 failed=0
+audio_core: passed=91 not_run=29 failed=0
+aule: passed=4 not_run=0 failed=0
+av1-check: passed=0 not_run=0 failed=0
+av1_core: passed=40 not_run=14 failed=0
+bandy: passed=255 not_run=0 failed=0
+brep_core: passed=369 not_run=0 failed=0
+comscan: passed=98 not_run=1 failed=0
+crypto-check: passed=0 not_run=0 failed=0
+crypto_core: passed=29 not_run=7 failed=0
+css_core: passed=22 not_run=0 failed=0
+demux_core: passed=153 not_run=8 failed=1
+diag_core: passed=10 not_run=0 failed=0
+doc_core: passed=400 not_run=30 failed=0
+doc_host: passed=3 not_run=0 failed=0
+edit_core: passed=30 not_run=0 failed=0
+elessar: passed=1 not_run=0 failed=0
+elf_core: passed=5 not_run=1 failed=0
+euclase: passed=20 not_run=3 failed=0
+exfat_core: passed=5 not_run=6 failed=0
+export_core: passed=39 not_run=2 failed=0
+eyes: passed=0 not_run=0 failed=0
+facet: passed=43 not_run=0 failed=0
+facet-view: passed=5 not_run=0 failed=0
+fea_core: passed=262 not_run=30 failed=0
+fit_core: passed=1 not_run=0 failed=0
+font_core: passed=51 not_run=13 failed=0
+foreman: passed=42 not_run=0 failed=0
+geode: passed=4 not_run=0 failed=0
+geode_core: passed=3 not_run=0 failed=0
+geom_core: passed=81 not_run=0 failed=0
+git_core: passed=34 not_run=0 failed=0
+gl_core: passed=16 not_run=0 failed=0
+gneiss_pal: passed=140 not_run=2 failed=0
+h264_core: passed=10 not_run=42 failed=0
+h264enc_core: passed=144 not_run=0 failed=0
+helm: passed=24 not_run=0 failed=0
+hevc_core: passed=162 not_run=21 failed=0
+holocron: passed=9 not_run=0 failed=0
+holocron-cli: passed=0 not_run=1 failed=0
+holocron_core: passed=49 not_run=0 failed=0
+html_core: passed=12 not_run=9 failed=0
+http_core: passed=44 not_run=6 failed=0
+ibus: passed=12 not_run=0 failed=0
+icc_core: passed=25 not_run=1 failed=0
+infer_core: passed=24 not_run=4 failed=0
+jobs_core: passed=9 not_run=0 failed=0
+jpegenc_core: passed=9 not_run=0 failed=0
+js_core: passed=57 not_run=3 failed=0
+keyname_core: passed=2 not_run=0 failed=0
+kvstore_core: passed=8 not_run=0 failed=0
+layout_core: passed=445 not_run=0 failed=0
+ldso_core: passed=7 not_run=1 failed=0
+lumen: passed=0 not_run=0 failed=0
+lux: passed=9 not_run=0 failed=0
+make_core: passed=75 not_run=1 failed=0
+material_core: passed=19 not_run=0 failed=0
+matrix: passed=181 not_run=26 failed=0
+matrix-view: passed=7 not_run=0 failed=0
+matrix_core: passed=0 not_run=0 failed=0
+mesh_core: passed=30 not_run=0 failed=0
+mica: passed=4 not_run=0 failed=0
+midden: passed=3 not_run=0 failed=0
+midden_core: passed=42 not_run=0 failed=0
+nle: passed=65 not_run=1 failed=0
+palette_core: passed=0 not_run=0 failed=0
+pca9685: passed=17 not_run=0 failed=0
+pdf_core: passed=180 not_run=0 failed=0
+pdfprobe: passed=0 not_run=0 failed=0
+phonolite: passed=2 not_run=0 failed=0
+photo: passed=4 not_run=0 failed=0
+photo_core: passed=33 not_run=0 failed=0
+pixel-check: passed=0 not_run=0 failed=0
+pixel_core: passed=63 not_run=16 failed=0
+play-check: passed=9 not_run=2 failed=0
+prefs_core: passed=62 not_run=0 failed=3
+principia: passed=31 not_run=0 failed=0
+probe_core: passed=20 not_run=0 failed=0
+psl_core: passed=2 not_run=0 failed=0
+pulse: passed=1 not_run=0 failed=0
+pump_core: passed=25 not_run=0 failed=0
+quartzite: passed=62 not_run=2 failed=0
+raw_core: passed=14 not_run=0 failed=0
+resonance: passed=21 not_run=0 failed=0
+sbc_core: passed=9 not_run=0 failed=0
+scan: passed=18 not_run=0 failed=0
+scan_core: passed=53 not_run=0 failed=0
+sentinel: passed=0 not_run=0 failed=0
+sketch_core: passed=20 not_run=0 failed=0
+sonde: passed=7 not_run=0 failed=0
+step_core: passed=56 not_run=0 failed=0
+still_core: passed=12 not_run=2 failed=0
+stria: passed=1886 not_run=24 failed=3
+stria-view: passed=391 not_run=0 failed=0
+svg_core: passed=46 not_run=3 failed=0
+syntax_core: passed=14 not_run=0 failed=0
+tabula: passed=48 not_run=0 failed=0
+text_host: passed=87 not_run=0 failed=0
+thumb_core: passed=65 not_run=12 failed=0
+timeline_core: passed=1907 not_run=1 failed=0
+tls_core: passed=52 not_run=10 failed=0
+trackcolour_core: passed=1 not_run=0 failed=0
+trash_core: passed=12 not_run=0 failed=0
+type_core: passed=9 not_run=0 failed=0
+type_registry_core: passed=3 not_run=0 failed=0
+una: passed=6 not_run=0 failed=0
+una-abi: passed=23 not_run=0 failed=0
+una-card: passed=0 not_run=2 failed=0
+una-installer: passed=54 not_run=0 failed=0
+una-res: passed=2 not_run=0 failed=0
+unafs: passed=276 not_run=1 failed=0
+unafs-cli: passed=4 not_run=0 failed=0
+unafs_bench: passed=0 not_run=0 failed=0
+usage_core: passed=129 not_run=0 failed=0
+usbnet_core: passed=13 not_run=0 failed=0
+vaire: passed=64 not_run=0 failed=0
+vein: passed=36 not_run=0 failed=0
+vein_core: passed=57 not_run=0 failed=0
+vein_ring3: passed=16 not_run=2 failed=0
+vertex: passed=1 not_run=0 failed=0
+volmesh_core: passed=106 not_run=10 failed=0
+vp8_core: passed=8 not_run=19 failed=0
+vp9_core: passed=24 not_run=34 failed=0
+vug-view: passed=177 not_run=71 failed=0
+vugface_core: passed=177 not_run=0 failed=0
+wifi_core: passed=13 not_run=0 failed=0
+yuv_core: passed=34 not_run=1 failed=0
+zip_core: passed=11 not_run=0 failed=0
+unaos-builder: passed=3 not_run=2 failed=0
+net: passed=29 not_run=0 failed=0
+rast: passed=7 not_run=0 failed=0
+temple_core: passed=6 not_run=0 failed=0
+host tests: passed=14153 not_run=535 failed=9 crates=137 no_tests=11 (audio-check, av1-check, crypto-check, eyes, lumen, matrix_core, palette_core, pdfprobe, pixel-check, sentinel, unafs_bench)
+
+FAILED aether::a_page_load
+FAILED aether::an_idle_callback_gets_a_deadline
+FAILED demux_core::paged_is_the_default_and_no_caller_outside_reads_an_empty_accessor
+FAILED prefs_core::schema::tests::the_table_is_sorted_unique_and_well_formed
+FAILED prefs_core::every_key_referenced_in_the_tree_is_declared
+FAILED prefs_core::the_committed_schema_document_is_the_generated_one
+FAILED stria::striaentryusage_bare_word_refused_with_usage
+FAILED stria::a_two_hour_cueless_reel_adds_by_its_head
+FAILED stria::playerface_one_open_one_parse_by_the_reads
+
+NOT RUN aether::engine_tests::tests::header_band_measure: ignored
+NOT RUN aether::a_window_of_another_origin_is_not_sealed: ignored, LEDGER SR2043: a window of another origin can be sealed, which the standard refuses (HTML 7.2.3.6)
+NOT RUN aether::c_a_sender_chooses_no_prototype: ignored, LEDGER SR2041: a key named __proto__ in a message is made the prototype of what arrives (HTML 2.7.7: a property)
+NOT RUN aether::c_another_origins_blob_is_no_script: ignored, LEDGER SR2042: another origin's blob: address runs as a script, a module and a sheet (File API 8.3.4)
+NOT RUN aether::d_a_sandboxed_frame_of_the_pages_origin_sends_nobody: ignored, LEDGER SR2045: a sandboxed frame of the page's own origin sends the page and the frame beside it elsewhere (HTML 7.4.2.1)
+NOT RUN aether::e_a_data_document_is_not_secure: ignored, LEDGER SR2048: a data: document says that it is a secure context (HTML 8.1.3.5)
+NOT RUN aether::e_an_embedder_policy_is_kept: ignored, LEDGER SR2047: a page's Cross-Origin-Embedder-Policy is not kept (HTML 7.1.7.3)
+NOT RUN aether::f_nobodys_documents_do_not_send_each_other: ignored, LEDGER SR2046: two documents of nobody's origin, in different sites' frames, send each other elsewhere (HTML 7.4.2.1)
+NOT RUN aether::the_rule_reads_a_scheme_as_the_standard_does: ignored, AETHER-ELF-REACH-MERGE: may_name reads the scheme after a plain trim until reach::scheme arrives with exec-aetherfile
+NOT RUN aether::wpt_apis_clipboard: wpt clipboard-apis: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_apis_close_watcher: wpt close-watcher: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_apis_css_typed_om: wpt css/css-typed-om: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_apis_dialog: wpt html/semantics/interactive-elements/the-dialog-element: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_apis_fullscreen: wpt fullscreen: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_apis_intersection_observer: wpt intersection-observer: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_apis_popovers: wpt html/semantics/popovers: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_apis_resize_observer: wpt resize-observer: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_apis_web_animations: wpt web-animations: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_compression: wpt compression: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_console: wpt console: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_custom_elements: wpt custom-elements: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_encoding: wpt encoding: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_fetch_api: wpt fetch/api: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_fileapi: wpt FileAPI: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_html_browsers_browsing_the_web: wpt html/browsers/browsing-the-web: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_html_browsers_history: wpt html/browsers/history: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_html_browsers_the_window_object: wpt html/browsers/the-window-object: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_html_infrastructure_urls: wpt html/infrastructure/urls: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_html_semantics_embedded_content: wpt html/semantics/embedded-content: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_html_semantics_grouping_content: wpt html/semantics/grouping-content: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_html_semantics_interactive_elements: wpt html/semantics/interactive-elements: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_html_semantics_scripting_1: wpt html/semantics/scripting-1: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_html_semantics_tabular_data: wpt html/semantics/tabular-data: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_html_semantics_text_level_semantics: wpt html/semantics/text-level-semantics: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_indexeddb: wpt IndexedDB: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_performance_timeline: wpt performance-timeline: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_pointerevents: wpt pointerevents: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_resource_timing: wpt resource-timing: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_selection: wpt selection: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_shadow_dom: wpt shadow-dom: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_streams: wpt streams: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_uievents: wpt uievents: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_url: wpt url: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_webcryptoapi: wpt WebCryptoAPI: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt2_webstorage: wpt webstorage: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_dom_collections: wpt dom/collections: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_dom_events: wpt dom/events: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_dom_lists: wpt dom/lists: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_dom_nodes: wpt dom/nodes: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_dom_ranges: wpt dom/ranges: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_dom_traversal: wpt dom/traversal: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_eventsource: wpt eventsource: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_html_dom: wpt html/dom: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_html_semantics_forms: wpt html/semantics/forms: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_html_webappapis: wpt html/webappapis: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_websockets: wpt websockets: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN aether::wpt_xhr: wpt xhr: skipped in a debug build (run with --release, or set AETHER_WPT=1)
+NOT RUN amber_bytes::card_end_to_end: oracle `fsck.fat` not installed
+NOT RUN amber_core::fsck_fat_and_mkfs_vfat_agree_with_the_format: oracle `fsck.fat` not installed
+NOT RUN audio_core::aac_fetched_streams: https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.adts is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN audio_core::heaac_vs_ffmpeg: https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-audio-implicit-he-aac-v1.aac is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN audio_core::testf_audio_facts_match_the_decoder: TEST.WAV is not staged (unaos/target/testf)
+NOT RUN audio_core::flac_subset: https://raw.githubusercontent.com/ietf-wg-cellar/flac-test-files/main/subset/01%20-%20blocksize%204096.flac is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN audio_core::flac_subset_big: the big files are decoded only with AUDIO_CORE_BIG=1
+NOT RUN audio_core::probe_chromium_frames: ignored
+NOT RUN audio_core::lossy_vs_chromium: https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/bear-opus.ogg is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN audio_core::vs_reference_library: AUDIO_CORE_LIBREF is not set (a folder of libvorbis's own decodes)
+NOT RUN audio_core::testf_audio_typed: TEST.WAV is not staged (unaos/target/testf)
+NOT RUN audio_core::testf_m4a_decodes_aac: TEST.M4A is not staged (unaos/target/testf)
+NOT RUN audio_core::mp3fast_cost_two_hours: ignored
+NOT RUN audio_core::mp3_iso_compliance: https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-compl.bit is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN audio_core::aac_beside_video: TEST.M4A is not staged
+NOT RUN audio_core::mp3_beside_video: TEST.MP3 is not staged
+NOT RUN audio_core::mp4_byte_identical: TEST.M4A is not staged
+NOT RUN audio_core::lossless_vs_chromium: https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx_s16le.wav is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN audio_core::flac_mutations_never_panic: https://raw.githubusercontent.com/ietf-wg-cellar/flac-test-files/main/subset/01%20-%20blocksize%204096.flac is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN audio_core::lossless_mutations_never_panic: https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx_s16le.wav is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN audio_core::mp3_mutations_never_panic: https://raw.githubusercontent.com/lieff/minimp3/master/vectors/l3-compl.bit is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN audio_core::flac_subset_seek: https://raw.githubusercontent.com/ietf-wg-cellar/flac-test-files/main/subset/01%20-%20blocksize%204096.flac is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN audio_core::ogg_adts_long_streams: TEST.OGG is not staged (unaos/builder/testf.list)
+NOT RUN audio_core::testf_flac: TEST.FLAC is not staged (unaos/builder/testf.list)
+NOT RUN audio_core::testf_m4a: TEST.M4A is not staged (unaos/builder/testf.list)
+NOT RUN audio_core::testf_mp3: TEST.MP3 is not staged (unaos/builder/testf.list)
+NOT RUN audio_core::testf_ogg_adts: TEST.OGG is not staged (unaos/builder/testf.list)
+NOT RUN audio_core::testf_wav_aiff_pcm: TEST.WAV is not staged (unaos/builder/testf.list)
+NOT RUN audio_core::mp4_aac_mp3_beside_video: TEST.M4A is not staged
+NOT RUN audio_core::webm_opus_discard_padding_and_seek: TEST.OPUS is not staged
+NOT RUN audio_core::webm_vorbis_index_seek: TEST.WEBM is not staged
+NOT RUN av1_core::av1inbandsize_new_sequence_decodes_at_the_new_size: av1-1-b8-01-size-66x66 is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN av1_core::avif_container_public_vectors: white_1x1 is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN av1_core::intra_vectors_decode_to_pinned_planes: white_1x1 is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN av1_core::stream_decoder_matches_the_still_path: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN av1_core::film_grain_is_frame_exact: av1-1-b8-23-film_grain-50 is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN av1_core::inter_quantizers_are_frame_exact: av1-1-b8-00-quantizer-00 is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN av1_core::inter_sizes_are_frame_exact: av1-1-b8-01-size-16x16 is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN av1_core::intra_block_copy_extreme_dv_is_frame_exact: av1-1-b8-16-intra_only-intrabc-extreme-dv is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN av1_core::intra_block_copy_monochrome_avif: Monochrome is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN av1_core::invalid_streams_never_panic: invalid-bug-1814 is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN av1_core::layered_avif_decodes_its_top_layer: fruits_2layer_thumbsize is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN av1_core::reference_management_is_frame_exact: av1-1-b8-04-cdfupdate is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN av1_core::resolution_changes_are_frame_exact: av1-1-b8-03-sizeup is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN av1_core::scalable_streams_are_frame_exact: av1-1-b8-22-svc-L1T2 is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN comscan::the_v6_socket_road_collects_a_loopback_responders_answer: no IPv6 loopback
+NOT RUN crypto_core::m1_hashes_macs_kdfs: SHA224LongMsg.rsp is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN crypto_core::m2_aead: chacha20poly1305-boringssl.txt is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN crypto_core::m3_curves: wycheproof-x25519_test.json is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN crypto_core::m4_argon2_drbg_ct: blake2b-kat.txt is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN crypto_core::m5_p384: KeyPair.rsp is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN crypto_core::m6_rsa_verify: SigVer15_186-3.rsp is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN crypto_core::m7_sha3_mlkem: acvp-sha3-224.json is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN demux_core::testf_container_facts: TEST.MP4: not fetched
+NOT RUN demux_core::testf_containers_typed: TEST.M4A: not fetched (unaos/target/testf)
+NOT RUN demux_core::testf_m4a_demuxes: TEST.M4A: not fetched (unaos/target/testf)
+NOT RUN demux_core::testf_m4a_seek_track: TEST.M4A: not staged
+NOT RUN demux_core::measure_a_seek_to_the_end_of_the_two_hour_8_mbps_film: ignored
+NOT RUN demux_core::testf_video_decodes: TEST.WEBM: not fetched
+NOT RUN demux_core::testf_webm_opus_sound: TEST.OPUS: not fetched
+NOT RUN demux_core::testf_webm_vorbis_sound: TEST.WEBM: not fetched
+NOT RUN doc_core::a_uniform_pressure_on_the_whole_parts: ignored, release: three documents, the largest 458,000 DOF (1.1 GB), one at a time
+NOT RUN doc_core::one_load_each_on_two_meshes: ignored, release: ten solves, the largest 458,000 DOF, one at a time
+NOT RUN doc_core::the_mitred_elbow_meshes_at_both_sizes: ignored, release: two meshes
+NOT RUN doc_core::the_stress_where_two_rounds_meet_agrees_on_two_meshes: ignored, release: two solves, about 160,000 DOF the larger
+NOT RUN doc_core::a_cross_drilled_shaft_in_tension: ignored, release: 153,000 and 259,000 degrees of freedom, one at a time, about 700 MB
+NOT RUN doc_core::the_cross_parts_study: ignored, release: five studies of the SR1520 shaft
+NOT RUN doc_core::the_factor_of_a_small_cross_hole_goes_to_three: ignored, release: six meshes, one at a time, the largest 934,000 degrees of freedom, about six minutes in all
+NOT RUN doc_core::a_cut_wider_than_half_the_shaft_is_studied: ignored, release: about 224,000 elements
+NOT RUN doc_core::a_rounded_keyway_root_measured: ignored, release: the keyed shaft with its root rounded
+NOT RUN doc_core::the_keyed_shafts_study: ignored, release: the keyed shaft documents studied, h 4 to 2
+NOT RUN doc_core::the_radial_slot_studies: ignored
+NOT RUN doc_core::a_lifted_study_gives_the_answer_it_gave: ignored, release: the shaft twice and the enclosure (132,610 T10), each solved
+NOT RUN doc_core::measure_the_arithmetic_and_the_cutting: ignored, measures
+NOT RUN doc_core::measure_the_kept_parts: ignored, measures
+NOT RUN doc_core::measure_the_meshing: ignored, measures
+NOT RUN doc_core::measure_the_meshing_of_every_kept_part: ignored, measures
+NOT RUN doc_core::digest_of_the_bracket: ignored, prints a digest
+NOT RUN doc_core::the_stress_on_a_countersink_s_knife_edge_settles: ignored, release: four solves, the largest 15,000 T10
+NOT RUN doc_core::the_stress_on_the_edge_of_a_hole_half_its_shaft_settles: ignored, release: four solves, the largest 42,000 T10
+NOT RUN doc_core::the_stress_on_the_edge_of_a_hole_three_quarters_of_its_shaft_settles: ignored, release: four solves, the largest 24,000 T10
+NOT RUN doc_core::the_shelled_enclosure_is_studied: ignored
+NOT RUN doc_core::a_stress_is_not_read_where_an_elements_map_vanishes: ignored, release: 26,526 DOF
+NOT RUN doc_core::the_same_fit_on_a_finer_mesh_and_its_check: ignored, release: 9,663 DOF and its coarser mesh, four studies
+NOT RUN doc_core::a_longer_shrink_fit_holds_to_mu_p_a_r: ignored, release: 14 long, three segments a quarter turn, ten studies of 6 to 15 solves
+NOT RUN doc_core::a_plate_with_a_hole_in_tension_levels: ignored, release: three levels
+NOT RUN doc_core::every_studied_document_is_inside_its_forecast: ignored, release: nine studied documents meshed, the largest about 130,000 T10
+NOT RUN doc_core::the_ten_parts_studied: ignored, release: twelve studies, some minutes
+NOT RUN doc_core::at_the_sr1522_study_fields_the_cure_takes_no_action: ignored, release: the shaft at quarter 4 is about 170,000 nodes, meshed twice
+NOT RUN doc_core::the_relaxed_enclosure_against_a_finer_one_that_needs_no_relax: ignored, release: two enclosure meshes of about 130,000 and 176,000 T10, each solved
+NOT RUN doc_core::where_the_cure_moves_nodes_the_peak_with_and_without_it: ignored, release: the shaft at h 4 meshed twice and solved twice
+NOT RUN elf_core::tests::real_images_when_present: STORMFAULT_VUG is not set (a built image, by the arroyo lines)
+NOT RUN euclase::quad::tests::gpu_clear_shows_around_the_quad: quad GPU test: no adapter in this environment (No suitable graphics adapter found; noop not requested, vulkan drivers/libraries could not be loaded, metal support not compiled in, dx12 not requested, gl not requested, webgpu not requested)
+NOT RUN euclase::quad::tests::gpu_row_order_top_row_stays_on_top: quad GPU test: no adapter in this environment (No suitable graphics adapter found; noop not requested, vulkan drivers/libraries could not be loaded, metal support not compiled in, dx12 not requested, gl not requested, webgpu not requested)
+NOT RUN euclase::quad::tests::gpu_srgb_bytes_round_trip: quad GPU test: no adapter in this environment (No suitable graphics adapter found; noop not requested, vulkan drivers/libraries could not be loaded, metal support not compiled in, dx12 not requested, gl not requested, webgpu not requested)
+NOT RUN exfat_core::a_damaged_entry_set_is_skipped_and_counted: EXFAT_FIXTURE is not set (tests/mkfixture.sh makes an image)
+NOT RUN exfat_core::contiguous_and_chained_reads: EXFAT_FIXTURE is not set (tests/mkfixture.sh makes an image)
+NOT RUN exfat_core::locate_through_mbr_and_backup_boot_region: EXFAT_FIXTURE is not set (tests/mkfixture.sh makes an image)
+NOT RUN exfat_core::lookup_is_case_blind_through_the_upcase_table: EXFAT_FIXTURE is not set (tests/mkfixture.sh makes an image)
+NOT RUN exfat_core::mount_label_geometry: EXFAT_FIXTURE is not set (tests/mkfixture.sh makes an image)
+NOT RUN exfat_core::readdir_and_names: EXFAT_FIXTURE is not set (tests/mkfixture.sh makes an image)
+NOT RUN export_core::fitmeasure_margin_matrix: ignored, slow: the STRIAEXPORT-FIT margin matrix (C1); figures pinned in docs/dev/evidence/wave36-seat/striaexportfit/
+NOT RUN export_core::fitmeasure_table: ignored, slow: the STRIAEXPORT-FIT measure; figures pinned in docs/dev/evidence/wave36-seat/striaexportfit/
+NOT RUN fea_core::the_peak_at_a_bond_edge_grows_and_the_peak_read_settles: ignored, release measure: up to about 84,000 DOF, one solve at a time
+NOT RUN fea_core::hertz_as_the_mesh_is_refined: ignored, release: 13,950 to 40,734 DOF, up to 12 passes
+NOT RUN fea_core::smoothed_aggregation_beside_the_same_bodies_glued: ignored, release: up to 98,000 DOF, one size at a time
+NOT RUN fea_core::the_direct_road_on_a_solid_contact: ignored, release: 41,154 DOF on the direct road, the estimate at 146,334
+NOT RUN fea_core::the_work_of_a_hertz_pass: ignored, release: 34,821 DOF, stopped before the factor
+NOT RUN fea_core::what_one_factor_saves_on_hertz: ignored, release: 11,439 to 34,821 DOF on the direct road, twice
+NOT RUN fea_core::hertz_pushed_sideways_on_a_finer_mesh: ignored, release: 8 cells a millimetre
+NOT RUN fea_core::a_ring_pressed_evenly_and_then_tipped: ignored, release: 10,725 DOF, four cases with their turns
+NOT RUN fea_core::the_warmth_that_lets_a_tipped_rim_lift: ignored, release: 16,170 and 23,814 DOF, four solves of each
+NOT RUN fea_core::a_buckle_near_a_held_face_is_reported_full: ignored, release measure (SR1514): cargo test --release -p fea_core --test kinds_buckling -- --ignored
+NOT RUN fea_core::a_pulled_rod_past_the_static_road_is_checked: ignored, release measure (SR1519): cargo test --release -p fea_core --test kinds_buckling -- --ignored
+NOT RUN fea_core::a_lifted_mesh_gives_the_answer_it_gave: ignored, release: four meshes solved, the largest 50,923 T10
+NOT RUN fea_core::a_mended_mesh_gives_the_answer_it_gave: ignored, release: six meshes solved twice
+NOT RUN fea_core::the_long_lip_wall_stretches_exactly: ignored, release: the 320 mm lip wall meshed and solved, about 300k DOF
+NOT RUN fea_core::the_estimate_covers_kirsch_at_h5: ignored, 31,941 DOF: over 60 s in the dev profile; release 2.06 s solve (E = A 3.24 % against 1.18 %, measured)
+NOT RUN fea_core::the_corner_grows_and_the_figure_away_from_it_holds: ignored, release: the bracket at h 5, 2.5 and 1.25 (656,196 DOF, about 2 GB, 80 s)
+NOT RUN fea_core::the_keyed_shaft_meshes_and_solves: ignored, release: the keyed shaft at h 2 with 4 pieces per quarter turn
+NOT RUN fea_core::lames_thick_sphere_converges: ignored, release: the octant at three sizes, the largest 673,860 DOF (about 2 GB by the 295k-DOF figure)
+NOT RUN fea_core::sr1469_precond: ignored
+NOT RUN fea_core::sr1470_every_result_holds: ignored
+NOT RUN fea_core::sr1470_crossover: ignored
+NOT RUN fea_core::thin: ignored
+NOT RUN fea_core::sr1491_kinds: ignored
+NOT RUN fea_core::sr1495_cost: ignored
+NOT RUN fea_core::sr1501_profile: ignored
+NOT RUN fea_core::sr1502_measure: ignored
+NOT RUN fea_core::sr1503_measure: ignored
+NOT RUN fea_core::sr1505_zone_cost: ignored
+NOT RUN fea_core::sr1519_measure: ignored, release measure (SR1519)
+NOT RUN fea_core::a_thin_strip_converges_toward_plate_theory: ignored
+NOT RUN font_core::bidi_character_test_txt_in_full: BidiCharacterTest.txt is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN font_core::bidi_test_txt_in_full: BidiTest.txt is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN font_core::complex_scripts_match_harfbuzz: NotoSansArabic-Regular.ttf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN font_core::chromium_oracle_rasters: chromium_oracle_rasters: set FONTBIDI_ORACLE_DIR (see oracle/run_fontbidi.sh)
+NOT RUN font_core::frozen_widths_and_visual_order: NotoSansArabic-Regular.ttf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN font_core::oracle_static_instances: FONTSCRAFT_ORACLE_DIR unset
+NOT RUN font_core::light_autohint_matches_freetype_per_glyph: python3 freetype-py not available
+NOT RUN font_core::kernelfont2_noto_script_faces_draw: fonts-noto-core not installed
+NOT RUN font_core::login_mock_vs_chromium_rasters: login_mock_vs_chromium_rasters: set KERNELFONT_ORACLE_DIR (oracle/run_kernelfont.sh)
+NOT RUN font_core::line_break_test_in_full: LineBreakTest.txt is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN font_core::chromium_oracle: chromium_oracle: set FONTCORE_ORACLE_DIR (see oracle/run.sh)
+NOT RUN font_core::grapheme_break_test_in_full: GraphemeBreakTest.txt is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN font_core::normalization_test_in_full: NormalizationTest.txt is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN gneiss_pal::public_avif_vectors_decode_through_heif_as_through_av1_core: white_1x1 is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN gneiss_pal::minilm_matches_the_reference_on_20_sentences: minilm golden: all-MiniLM-L6-v2 is not installed in /root/.cache/unaos/models/all-MiniLM-L6-v2 — run `tools/una-models fetch all-MiniLM-L6-v2`
+NOT RUN h264_core::ba1_ft_c: jvt/BA1_FT_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ba2_sony_f: jvt/BA2_Sony_F.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ba_mw_d: jvt/BA_MW_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ba1_sony_d: jvt/BA1_Sony_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::bamq1_jvc_c: jvt/BAMQ1_JVC_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::caba2_sony_e: jvt/CABA2_Sony_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::banm_mw_d: jvt/BANM_MW_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::caba1_sva_b: jvt/CABA1_SVA_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::caba3_sva_b: jvt/CABA3_SVA_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::caba3_toshiba_e: jvt/CABA3_TOSHIBA_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cabast3_sony_e: jvt/CABAST3_Sony_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cacqp3_sony_d: jvt/CACQP3_Sony_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::capcm1_sand_e: jvt/CAPCM1_Sand_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cawp1_toshiba_e: jvt/CAWP1_TOSHIBA_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::chroma_422_is_refused_by_name: jvt/FRExt/Hi422FR1_SONY_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ci_mw_d: jvt/CI_MW_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvfc1_sony_c: jvt/CVFC1_Sony_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvpcmnl1_sva_c: jvt/CVPCMNL1_SVA_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvse2_sony_b: jvt/CVSE2_Sony_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvwp1_toshiba_e: jvt/CVWP1_TOSHIBA_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::field_pictures_are_refused_by_name: jvt/CVFI1_Sony_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvbs3_sony_c: jvt/CVBS3_Sony_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::fmo_is_refused_by_name: jvt/FM1_BT_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::cvwp2_toshiba_e: jvt/CVWP2_TOSHIBA_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::frext2_panasonic_c: jvt/FRExt/FRExt2_Panasonic_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::frext1_panasonic_d: jvt/FRExt/FRExt1_Panasonic_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hcafr1_hhi: jvt/FRExt/HCAFR1_HHI.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hpcadq_brcm_b: jvt/FRExt/HPCADQ_BRCM_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hpcalq_brcm_b: jvt/FRExt/HPCALQ_BRCM_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hpcv_brcm_a: jvt/FRExt/HPCV_BRCM_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::hpcvnl_brcm_a: jvt/FRExt/HPCVNL_BRCM_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::mbaff_is_refused_by_name: jvt/CAMA1_Sony_C.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::ls_sva_d: jvt/LS_SVA_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::midr_mw_d: jvt/MIDR_MW_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::mr1_bt_a: jvt/MR1_BT_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::mps_mw_a: jvt/MPS_MW_A.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::nl2_sony_h: jvt/NL2_Sony_H.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::mr2_tandberg_e: jvt/MR2_TANDBERG_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::nrf_mw_e: jvt/NRF_MW_E.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::nl1_sony_d: jvt/NL1_Sony_D.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::sva_ba1_b: jvt/SVA_BA1_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN h264_core::sva_nl1_b: jvt/SVA_NL1_B.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::amp_a_samsung_7: hevc/AMP_A_Samsung_7.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::amvp_a_mtk_4: hevc/AMVP_A_MTK_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::cip_a_panasonic_3: hevc/CIP_A_Panasonic_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::dblk_a_main10_vixs_4: hevc/DBLK_A_MAIN10_VIXS_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::dblk_a_sony_3: hevc/DBLK_A_SONY_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::ltrpsps_a_qualcomm_1: hevc/LTRPSPS_A_Qualcomm_1.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::merge_a_ti_3: hevc/MERGE_A_TI_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::merge_f_mtk_4: hevc/MERGE_F_MTK_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::mvedge_a_qualcomm_3: hevc/MVEDGE_A_qualcomm_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::initqp_b_main10_sony_1: hevc/INITQP_B_Main10_Sony_1.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::mvclip_a_qualcomm_3: hevc/MVCLIP_A_qualcomm_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::poc_a_bossen_3: hevc/POC_A_Bossen_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::rps_a_docomo_5: hevc/RPS_A_docomo_5.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::sao_a_mediatek_4: hevc/SAO_A_MediaTek_4.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::tmvp_a_ms_3: hevc/TMVP_A_MS_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::verdict_per_vector_panic_text_is_verbatim: SKIP X
+NOT RUN hevc_core::wp_a_main10_toshiba_3: hevc/WP_A_MAIN10_Toshiba_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wp_a_toshiba_3: hevc/WP_A_Toshiba_3.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wpp_a_ericsson_main_2: hevc/WPP_A_ericsson_MAIN_2.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::wpp_a_ericsson_main10_2: hevc/WPP_A_ericsson_MAIN10_2.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN hevc_core::rext_vectors_decode_or_are_refused_by_name: hevc/rext/ADJUST_IPRED_ANGLE_A_RExt_Mitsubishi_2.zip is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN holocron-cli::cli_daemon_bus_and_agent: ssh-add -l: OpenSSH is not installed here
+NOT RUN html_core::html5lib_tokenizer_pi_off: https://raw.githubusercontent.com/html5lib/html5lib-tests/9329e64694e7835d0dcff9811e22856ef6ad16f9/tokenizer/contentModelFlags.test is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN html_core::html5lib_tokenizer_pi_on: https://raw.githubusercontent.com/html5lib/html5lib-tests/c777c408b61078ea2eb4acefc2535f54dbc8b28a/tokenizer/contentModelFlags.test is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN html_core::html5lib_tree_construction: https://raw.githubusercontent.com/html5lib/html5lib-tests/9329e64694e7835d0dcff9811e22856ef6ad16f9/tree-construction/adoption01.dat is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN html_core::fuzz_1000_mutants_no_panic: https://raw.githubusercontent.com/html5lib/html5lib-tests/9329e64694e7835d0dcff9811e22856ef6ad16f9/tree-construction/adoption01.dat is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN html_core::chromium_domparser_on_html5lib_corpus: https://raw.githubusercontent.com/html5lib/html5lib-tests/9329e64694e7835d0dcff9811e22856ef6ad16f9/tree-construction/adoption01.dat is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN html_core::wpt_idna_v2: UNAOS_WPT_DIR is not set
+NOT RUN html_core::wpt_setters: UNAOS_WPT_DIR is not set
+NOT RUN html_core::wpt_toascii: UNAOS_WPT_DIR is not set
+NOT RUN html_core::wpt_urltestdata: UNAOS_WPT_DIR is not set
+NOT RUN http_core::http_state_parser_suite: the http-state suite (abarth/http-state) is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN http_core::hpack_test_case_vectors: http2jp/hpack-test-case is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN http_core::online_api_anthropic_com: an answer of api.anthropic.com is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN http_core::online_connect_proxy: a file of raw.githubusercontent.com by way of HTTPS_PROXY is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN http_core::wpt_idna_v2: https://raw.githubusercontent.com/web-platform-tests/wpt/564b9b1eb1387ef42456f1cba77d2d38599fad61/url/resources/IdnaTestV2.json is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN http_core::wpt_urltestdata: https://raw.githubusercontent.com/web-platform-tests/wpt/564b9b1eb1387ef42456f1cba77d2d38599fad61/url/resources/urltestdata.json is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN icc_core::hdr_cost: ignored, a measurement: what it costs
+NOT RUN infer_core::malformed_onnx_and_model_heads_never_panic: minilm-f16 is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN infer_core::minilm_matches_the_reference_on_100_sentences: minilm-onnx is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN infer_core::f16_model_file_is_the_rounded_onnx_weights: minilm-f16 is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN infer_core::ids_equal_hf_tokenizers_on_2000_strings: minilm-onnx is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN js_core::perf: ignored
+NOT RUN js_core::test262_parse: test262 is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN js_core::test262_run: test262 is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN ldso_core::dyn_probe: rustup target x86_64-unknown-linux-musl absent
+NOT RUN make_core::measure_what_is_seen: ignored, measures
+NOT RUN matrix::about_a_slow_file_says_nothing_and_ends: audio_core's vector lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3 is not here
+NOT RUN matrix::about_in_the_window_by_keys_alone: audio_core's vector lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3 is not here
+NOT RUN matrix::about_over_real_files: audio_core's vector lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3 is not here
+NOT RUN matrix::browsercard_big_frames: ignored, writes the frames for Peter into CARD_FRAMES
+NOT RUN matrix::browsercard_big_measure: ignored, rests on CARD_TREE/big and prints how long its card took
+NOT RUN matrix::browsercard_frames: ignored, writes the frames for Peter into CARD_FRAMES
+NOT RUN matrix::filewindow_walk_probe: ignored, opens WALK_TREE, waits for its card's sizes and, with BY_SIZE set, shows it by size
+NOT RUN matrix::films_a_screen_of_them: ignored, a measurement: FILMS as a folder of 153
+NOT RUN matrix::films_alone: ignored, a measurement: FILMS
+NOT RUN matrix::films_by_makers: ignored, a measurement: makers
+NOT RUN matrix::films_make_way: ignored, a measurement: how soon a film makes way
+NOT RUN matrix::write_to_readonly_dir_surfaces_loud_denial: running as root, mode bits do not deny
+NOT RUN matrix::thumbheic_cards: ignored
+NOT RUN matrix::freshgrid_idle_measure: ignored, a measurement: a window left alone
+NOT RUN matrix::browsergrid_measure: ignored, a measurement: 5,000 photos as a grid
+NOT RUN matrix::makers_measure: ignored, a measurement: FILMS, FILMS_HOME
+NOT RUN matrix::newwindow_measure: ignored, a measurement: the first frames of a new window
+NOT RUN matrix::thumbfast_cache_sweep: ignored
+NOT RUN matrix::thumbfast_dropped_making_still_runs: ignored
+NOT RUN matrix::thumbfast_first_screens: ignored
+NOT RUN matrix::thumbremakecost_folder_of_5000: ignored
+NOT RUN matrix::thumbremakecost_per_kind: ignored
+NOT RUN matrix::amberthumbs_host_picture_film_sound_text: audio_core's vector lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3 is not here
+NOT RUN matrix::trashbysize_measure: ignored, a measurement: a tree of a million entries
+NOT RUN matrix::usagereveal_frames: ignored
+NOT RUN matrix::walk_probe: ignored, walks WALK_TREE and prints what it cost
+NOT RUN nle::cli_completions_values: zsh is not here to read its completions (No such file or directory (os error 2))
+NOT RUN pixel_core::chromium_pinned_animations: anim/count-down-color-test.webp: not in /home/user/exec/benchjoin/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+NOT RUN pixel_core::stream_equals_full_composite_on_the_animwebp_corpus: anim/count-down-color-test.webp: not in /home/user/exec/benchjoin/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+NOT RUN pixel_core::stream_equals_full_composite_on_every_gif_webp_png_vector: no *.gif under gif/ in /home/user/exec/benchjoin/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+NOT RUN pixel_core::testf_image_facts_match_the_decoder: TEST.PNG: not fetched
+NOT RUN pixel_core::jpeg_refusals_and_orientation: jpeg/testimgari.jpg: not in /home/user/exec/benchjoin/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+NOT RUN pixel_core::jpeg_second_opinion_psnr: no *.jpg under jpeg/ in /home/user/exec/benchjoin/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+NOT RUN pixel_core::jpegdctscale_full_decode_time: ignored
+NOT RUN pixel_core::bmp_second_opinion_and_top_down: no *.bmp under bmp/ in /home/user/exec/benchjoin/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+NOT RUN pixel_core::gif_animation_metadata: gif/animation-speed.gif: not in /home/user/exec/benchjoin/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+NOT RUN pixel_core::gif_first_frame_second_opinion: no *.gif under gif/ in /home/user/exec/benchjoin/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+NOT RUN pixel_core::qoi_exact_against_png_sources: no *.png under pngsuite/ in /home/user/exec/benchjoin/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+NOT RUN pixel_core::testf_images_typed_and_decoded: TEST.PNG: not fetched (unaos/target/testf)
+NOT RUN pixel_core::chromium_pinned_digests: jpeg/16bit-qtables.jpg: not in /home/user/exec/benchjoin/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+NOT RUN pixel_core::pngsuite_matches_second_opinion: no *.png under pngsuite/ in /home/user/exec/benchjoin/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+NOT RUN pixel_core::alph_raw_and_every_filter_round_trip: webp/lossy_alpha_4.webp: not in /home/user/exec/benchjoin/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+NOT RUN pixel_core::vp8l_identical_to_second_opinion: no *.webp under webp/ in /home/user/exec/benchjoin/unaos/libs/media/pixel_core/tests/vectors (run fetch-vectors.sh)
+NOT RUN play-check::compressed_tracks_play_as_chromium_decodes_them: bear-opus.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN play-check::vectors_match_chromium_media_time: av1.mp4: not fetched (run `cargo test -p demux_core --release` online first)
+NOT RUN quartzite::child_asks_once_when_it_begins_to_listen: ignored, run by surfaceresend_a_surface_asks_for_its_picture, on a screen of its own
+NOT RUN quartzite::child_says_its_state_whole_and_only_while_it_listens: ignored, run by surfaceleave_a_surface_says_how_the_person_has_it, on a screen of its own
+NOT RUN still_core::write_them: ignored, writes the files into STILL_OUT for ico-chromium.sh
+NOT RUN still_core::against_another_reader: ignored, TIFF_ORACLE: a folder with ImageMagick's RGBA of each file
+NOT RUN stria::filefacts_cost_two_hours_adts_walked: ignored
+NOT RUN stria::filefacts_cost_two_hours_mp3_counted: ignored
+NOT RUN stria::av1inbandsize_player_presents_the_new_size_once: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::av1inbandswitch_player_repicks_bt601_after_the_header_switch: kids_720p is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::av1playercolour_sd_reel_colr_709_wins_and_untagged_is_bt601: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::av1playercolour_untagged_720p_converts_bt709_by_the_size_default: kids_720p is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::adoptpng_two_size_reel_exports_png_frames_at_their_own_size: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::nlerawexport_adopt_reel_letterboxed_raw_planar: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::nlesizepolicy_two_size_reel_under_each_policy: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::nlesizeswitch_two_size_reel_runs_and_exports_at_the_first_size: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::striagrademore_size_switch_bars_stay_black: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::striakopacityrunline_adopt_keeps_its_size_on_the_kept_ticks: kodim23_yuv420_8bpc is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN stria::striaseqinfo_repaint_reads_no_file: the no-read leg: a 0o000 file reads here (root); the striaseqthree_kept unit tests carry it
+NOT RUN stria::striaseqthree_scrub_keeps_several_frames: the no-read leg: a 0o000 file reads here (root); the striaseqthree_kept unit tests carry it
+NOT RUN stria::measure_play_from_the_start_never_waits_and_is_never_later: ignored
+NOT RUN stria::measure_the_players_open_and_far_seek_on_the_two_hour_films: ignored
+NOT RUN stria::playerface_profile: ignored
+NOT RUN stria::playerface_profile_one_each: ignored
+NOT RUN stria::playerface_live_profile: ignored
+NOT RUN stria::playerface_pic_cost_h264_720p: ignored
+NOT RUN stria::playerface_pic_cost_pattern_720p: ignored
+NOT RUN stria::playerface_pic_cost_steady: ignored
+NOT RUN stria::playerface_seek_profile: ignored
+NOT RUN stria::playerface_sound_profile: ignored
+NOT RUN svg_core::pinned_digests: no vectors at /home/user/exec/benchjoin/unaos/libs/media/svg_core/../../../../target/svg-vectors (run fetch-vectors.sh)
+NOT RUN svg_core::chromium_oracle: set SVGCORE_VECTORS and SVGCORE_ORACLE_DIR to run the Chromium oracle
+NOT RUN svg_core::unaos/libs/media/svg_core/src/lib.rs - (line 24): ignored
+NOT RUN thumb_core::about_a_cover_in_the_tag: audio_core's vector lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3 is not here
+NOT RUN thumb_core::about_costs_what_it_says: audio_core's vector lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3 is not here
+NOT RUN thumb_core::about_cut_short_and_let_go_of: audio_core's vector lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3 is not here
+NOT RUN thumb_core::about_what_each_kind_says: audio_core's vector lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3 is not here
+NOT RUN thumb_core::heifhdr_frame: ignored, writes a frame for Peter
+NOT RUN thumb_core::heifhdr_ten_bits_measure: ignored, a measurement over HDR_TEN's files
+NOT RUN thumb_core::heificc_cost: ignored, a measurement: what converting a small picture costs
+NOT RUN thumb_core::amberthumbs_jpeg_before_and_after: ignored
+NOT RUN thumb_core::amberthumbs_cancel_stops_within_one_read: audio_core's vector lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3 is not here
+NOT RUN thumb_core::amberthumbs_sound_2h_strip_reads_its_windows_only: audio_core's vector lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3 is not here
+NOT RUN thumb_core::amberthumbs_sound_in_a_container_and_its_budget: audio_core's vector lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3 is not here
+NOT RUN thumb_core::thumbsound_opus_vorbis_and_flac_show_something: audio_core's vector lossy/chromium-bear-opus.ogg is not here
+NOT RUN timeline_core::render::lies::renderguard_zero_fill_cost_at_1080p: ignored, a timing: run once, in release
+NOT RUN tls_core::hybrid_against_openssl35_s_server: OPENSSL 3.5 S_SERVER: set OPENSSL35=/path/to/openssl-3.5 (tests/oracle/build_openssl35.sh builds one)
+NOT RUN tls_core::trust_store_from_pem_bundle: trust bundle /home/user/exec/benchjoin/unaos/libs/sys/tls_core/../../../../system/trust/roots.pem: absent, skipped
+NOT RUN tls_core::wycheproof_ecdsa_p256_sha256_through_the_trait: wycheproof ecdsa_secp256r1_sha256_test.json is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN tls_core::oracle_captured_public_chains: CAPTURED: system/trust/roots.pem absent (run tools/trust-bundle)
+NOT RUN tls_core::oracle_public_hosts: a handshake with nine public hosts is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN tls_core::online_tls12_only_through_the_egress_gateway: an answer of api.anthropic.com by way of HTTPS_PROXY is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN tls_core::log_list_signature_vs_openssl: https://raw.githubusercontent.com/chromium/chromium/750ecf97c4cafe8acf7bb4ec645fe3fbafc776c4/components/certificate_transparency/data/log_list.json is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN tls_core::merkle_inclusion_vectors_and_python_trees: https://raw.githubusercontent.com/transparency-dev/merkle/fbbcd741c3d1c69d8498487baa8edc9e5824847c/testdata/inclusion/0/empty-root.json is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN tls_core::real_embedded_scts_verify_and_meet_chrome_policy: https://raw.githubusercontent.com/chromium/chromium/750ecf97c4cafe8acf7bb4ec645fe3fbafc776c4/components/certificate_transparency/data/log_list.json is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN tls_core::unaos/libs/sys/tls_core/src/lib.rs - cryptocore_provider (line 57): ignored
+NOT RUN una-card::una_card_4kn_table_offsets: mkfs.vfat/mcopy not installed
+NOT RUN una-card::una_card_table_is_the_dry_run: mkfs.vfat/mcopy not installed
+NOT RUN unafs::bench_rows: ignored
+NOT RUN vein_ring3::public_api_anthropic_com: an answer of api.anthropic.com is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vein_ring3::the_staged_bundle_parses: BUNDLE: system/trust/roots.pem absent (run tools/trust-bundle)
+NOT RUN volmesh_core::the_sweep_of_cross_holes: ignored, release: twenty-two meshes, the largest 125,000 T10, each with mending off and on
+NOT RUN volmesh_core::the_long_lip_wall_meshes: ignored, release: the 320 mm lip wall at h 4, about 40 s
+NOT RUN volmesh_core::every_pointed_cone_settles: ignored, release: 288 small meshes
+NOT RUN volmesh_core::the_survey_of_edges_from_40_to_60_degrees: ignored, release: 528 meshes, about four minutes
+NOT RUN volmesh_core::the_survey_of_edges_from_60_to_70_degrees: ignored, release: 324 meshes, about two minutes
+NOT RUN volmesh_core::the_shafts_curved_faces_converge: ignored, release: two shaft meshes, 2 and 4 pieces per quarter turn (sr1522 evidence pins the figures)
+NOT RUN volmesh_core::the_floor_filleted_enclosure_meshes: ignored, release: the floor-filleted enclosure, about 130,000 T10
+NOT RUN volmesh_core::the_l_80_mm_long_meshes: ignored, release: the L 80 mm long, about 30,000 T10
+NOT RUN volmesh_core::the_lift_and_the_mend_keep_every_heavy_mesh: ignored, release: the shaft three times, the L 80 and the enclosure, each meshed twice
+NOT RUN volmesh_core::the_stepped_shaft_whose_rounds_invert_is_untouched: ignored, release: two meshes of the shaft, 28 rounds between them (about 140 s unoptimised)
+NOT RUN vp8_core::comprehensive_003: vp8/vp80-00-comprehensive-003.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_004: vp8/vp80-00-comprehensive-004.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_002: vp8/vp80-00-comprehensive-002.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_001: vp8/vp80-00-comprehensive-001.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_005: vp8/vp80-00-comprehensive-005.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_008: vp8/vp80-00-comprehensive-008.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_009: vp8/vp80-00-comprehensive-009.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_007: vp8/vp80-00-comprehensive-007.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_006: vp8/vp80-00-comprehensive-006.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_010: vp8/vp80-00-comprehensive-010.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_011: vp8/vp80-00-comprehensive-011.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_014: vp8/vp80-00-comprehensive-014.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_012: vp8/vp80-00-comprehensive-012.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_013: vp8/vp80-00-comprehensive-013.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_015: vp8/vp80-00-comprehensive-015.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_016: vp8/vp80-00-comprehensive-016.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_017: vp8/vp80-00-comprehensive-017.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::comprehensive_018: vp8/vp80-00-comprehensive-018.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp8_core::libvpx_vp8_set: vp8/vp80-01-intra-1400.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::bilinear: vp9/vp90-2-06-bilinear.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::deltaq: vp9/vp90-2-03-deltaq.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::droppable_1: vp9/vp90-2-12-droppable_1.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::frame_parallel: vp9/vp90-2-07-frame_parallel.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::intra_only: vp9/vp90-2-16-intra-only.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::lf_deltas: vp9/vp90-2-09-lf_deltas.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::aq2: vp9/vp90-2-09-aq2.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::profile1_yuv444_is_refused_by_name: vp9/vp91-2-04-yuv444.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::profile2_12bit: vp9/vp92-2-20-12bit-yuv420.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::big_superframe: vp9/vp90-2-20-big_superframe-01.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::quantizer_63: vp9/vp90-2-00-quantizer-63.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::profile2_10bit: vp9/vp92-2-20-10bit-yuv420.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::quantizer_00_lossless: vp9/vp90-2-00-quantizer-00.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::resize_18: vp9/vp90-2-18-resize.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::resize: vp9/vp90-2-05-resize.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::quantizer_32: vp9/vp90-2-00-quantizer-32.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::resize_inter_320x180: vp9/vp90-2-21-resize_inter_320x180_5_1-2.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::segkey: vp9/vp90-2-15-segkey.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::resize_fp_tiles_1_2: vp9/vp90-2-14-resize-fp-tiles-1-2.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::sharpness_4: vp9/vp90-2-01-sharpness-4.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::show_existing_frame: vp9/vp90-2-10-show-existing-frame.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::show_existing_frame2: vp9/vp90-2-10-show-existing-frame2.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::size_08x08: vp9/vp90-2-02-size-08x08.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::size_130x132: vp9/vp90-2-02-size-130x132.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::size_226x226: vp9/vp90-2-03-size-226x226.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::size_66x66: vp9/vp90-2-02-size-66x66.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::size_351x287: vp9/vp90-2-11-size-351x287.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::size_196x198: vp9/vp90-2-03-size-196x198.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::show_existing_frame_17: vp9/vp90-2-17-show-existing-frame.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::skip: vp9/vp90-2-19-skip.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::svc_1280x720_3: vp9/vp90-2-22-svc_1280x720_3.ivf is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::tile_4x1: vp9/vp90-2-08-tile-4x1.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::tile_4x4: vp9/vp90-2-08-tile-4x4.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vp9_core::tile_1x2_frame_parallel: vp9/vp90-2-08-tile_1x2_frame_parallel.webm is not here, and is fetched only with UNAOS_TEST_FETCH=1
+NOT RUN vug-view::the_frames_of_bodies_glued_where_they_touch: ignored, writes the frames; release
+NOT RUN vug-view::frames_a_layered_bar_rings_and_buckles: ignored, release: two studies of a layered bar and their coarser meshes
+NOT RUN vug-view::frames_the_key_help_whole: ignored, writes the committed frames
+NOT RUN vug-view::frames_a_pitch_refused: ignored, writes frames
+NOT RUN vug-view::frames_the_rim_after_the_hole: ignored, writes frames
+NOT RUN vug-view::frames_the_rounds_that_meet: ignored, writes frames
+NOT RUN vug-view::frames_a_contact_made_from_the_screen: ignored, release: writes the frames; 26,526 DOF
+NOT RUN vug-view::frames_the_contacts: ignored, release: a press fit and a pin joint, up to about 60,000 DOF
+NOT RUN vug-view::frames_a_bracket_held_down: ignored, about a minute: a bolted bracket tightened, pulled along, lifted, and lifted until it opens
+NOT RUN vug-view::frames_a_bracket_that_slides: ignored, about half a minute: the bracket pulled along harder than friction holds
+NOT RUN vug-view::frames_a_shouldered_shaft_is_turned: ignored, about two minutes: a shaft with a shoulder, turned until it slips
+NOT RUN vug-view::frames_the_time_of_a_heat_study_is_asked: ignored, writes a frame
+NOT RUN vug-view::frames_a_brake_disc: ignored, release: a brake disc braked hard, the stress on the way
+NOT RUN vug-view::frames_a_heat_sink_on_its_plate: ignored, release: a heat sink on a chip's plate through a joint, settled and warming
+NOT RUN vug-view::frames_a_joint_held_by_friction: ignored, release: a hub pressed on a shaft, held by friction, and twisted past it
+NOT RUN vug-view::frames_a_ring_in_water: ignored, release: a hot ring dropped in water, the stress on the way
+NOT RUN vug-view::frames_a_steady_load_beside_a_swinging_one: ignored, release: a plate with a hole, one load standing and one swinging
+NOT RUN vug-view::frames_heat_through_a_part: ignored, release: a heat sink under a chip, and a hot bore
+NOT RUN vug-view::frames_a_plate_whose_loads_swing: ignored, release: a plate with a hole, its loads swinging
+NOT RUN vug-view::frames_a_twisted_press_fit_says_the_friction_it_needs: ignored, release: a sleeve on a shaft, twisted
+NOT RUN vug-view::frames_a_bracket_whose_load_swings: ignored, about two minutes: the bracket's lift coming and going, its bolt tight and loose
+NOT RUN vug-view::frames_an_aluminium_bracket_in_the_cold: ignored, about two minutes: the bracket's lift coming and going, twice
+NOT RUN vug-view::frames_heat_through_a_joint_that_half_opens: ignored, seconds: writes two frames
+NOT RUN vug-view::frames_a_refused_offer: ignored, writes frames
+NOT RUN vug-view::frames_of_two_refusals: ignored, writes frames
+NOT RUN vug-view::frames_the_floor_filleted_enclosure_studied: ignored, release: the floor-filleted enclosure's study is about 130,000 T10
+NOT RUN vug-view::frames_the_shelled_enclosure_said_and_studied: ignored, release: the shelled enclosure's study is about 70,000 T10
+NOT RUN vug-view::frames_a_dimension_refused: ignored, writes frames
+NOT RUN vug-view::frames_the_stepped_shaft_plain_and_filleted: ignored, release: the filleted shaft's study is about 166,000 degrees of freedom
+NOT RUN vug-view::frames_the_filleted_enclosure_said_and_refused: ignored, release: the filleted enclosure's forecast reads a surface of about 100,000 triangles
+NOT RUN vug-view::frames_the_thin_walled_enclosure: ignored, release: the enclosure's study is about 350,000 degrees of freedom
+NOT RUN vug-view::frames_the_knob: ignored, writes frames
+NOT RUN vug-view::frames_the_rod: ignored, writes frames
+NOT RUN vug-view::frames_the_seat: ignored, writes frames
+NOT RUN vug-view::frames_the_valve_body: ignored, writes frames
+NOT RUN vug-view::frames_the_fourth_ten: ignored, writes frames
+NOT RUN vug-view::frames_the_half_round_flat: ignored, writes frames
+NOT RUN vug-view::frames_the_oil_hole_across_a_round: ignored, writes frames
+NOT RUN vug-view::frames_the_tee_and_the_manifold: ignored, writes frames
+NOT RUN vug-view::frames_the_cross_drilled_shaft: ignored, writes the committed frame
+NOT RUN vug-view::frames_the_keyed_shaft_studied: ignored, release: 30,060 T10
+NOT RUN vug-view::frames_the_parts_in_full: ignored, writes the committed frames
+NOT RUN vug-view::frames_the_plate_with_a_hole_studied: ignored, release: 53,727 DOF
+NOT RUN vug-view::frames_the_ten_parts_as_first_drawn: ignored, writes the committed frames
+NOT RUN vug-view::frames_the_threads: ignored, writes the committed frames
+NOT RUN vug-view::frames_a_refusal_at_the_pull: ignored, writes frames
+NOT RUN vug-view::frames_a_refusal_in_the_panel: ignored, writes frames
+NOT RUN vug-view::frames_the_cross_drilled_end: ignored, writes frames
+NOT RUN vug-view::frames_the_oil_hole: ignored, writes frames
+NOT RUN vug-view::frames_the_third_ten: ignored, writes frames
+NOT RUN vug-view::frames_the_wide_boss: ignored, writes frames
+NOT RUN vug-view::frames_the_adapter: ignored, writes frames
+NOT RUN vug-view::frames_the_fifth_ten: ignored, writes frames
+NOT RUN vug-view::frames_of_item_1: ignored, writes frames
+NOT RUN vug-view::frames_of_item_2: ignored, writes frames
+NOT RUN vug-view::frames_of_item_3: ignored, writes frames
+NOT RUN vug-view::frames_of_item_4: ignored, writes frames
+NOT RUN vug-view::frames_of_item_5: ignored, writes frames
+NOT RUN vug-view::frames_of_item_1: ignored, writes frames
+NOT RUN vug-view::frames_of_item_2: ignored, writes frames
+NOT RUN vug-view::frames_of_item_3: ignored, writes frames
+NOT RUN vug-view::frames_of_item_4: ignored, writes frames
+NOT RUN vug-view::frames_the_walls_in_the_documents_words: ignored, release: the forecast reads the enclosures' surfaces (up to about 100,000 triangles)
+NOT RUN vug-view::frames_a_block_with_its_top_rounded: ignored, release: about 120,000 degrees of freedom
+NOT RUN vug-view::frames_the_parts_cut_across_a_cone: ignored, release: four parts, the largest about 250,000 degrees of freedom
+NOT RUN vug-view::frames_the_parts_the_mesher_now_takes: ignored, release: four parts, the lip wall about 300,000 degrees of freedom
+NOT RUN vug-view::frames_the_shafts_cut_across: ignored, release: two shafts, about 150,000 degrees of freedom the larger
+NOT RUN vug-view::frames_a_slot_typed: ignored, writes frames
+NOT RUN vug-view::frames_the_parts: ignored, writes frames
+NOT RUN vug-view::frames_cuts_across_a_rounding: ignored, writes frames
+NOT RUN vug-view::frames_the_rounding_tool_s_words: ignored, writes frames
+NOT RUN yuv_core::scale::box_kats::resamplearea_cost: ignored, a timing: run once, in release
+NOT RUN unaos-builder::kernelfont_tests::noto_faces_stage_ten_of_ten: no Noto script face on this host (ensure_kfont_noto installs fonts-noto-core)
+NOT RUN unaos-builder::veintls_tests::trust_bundle_stages_and_pin_holds: system/trust/roots.pem absent (tools/trust-bundle)

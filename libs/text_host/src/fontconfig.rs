@@ -6,13 +6,18 @@
 //!   directories (`conf.d/*.conf` in name order, `ignore_missing`);
 //! - **family aliases**: `<alias><family>F</family><prefer>…</prefer><accept>…</accept><default>…</default>`
 //!   rules in configuration order, which [`Config::expand`] applies to a family list exactly as fontconfig's
-//!   pattern substitution does (prefer → before the matched family, accept → after it, default → at the end).
+//!   pattern substitution does (prefer → before the matched family, accept → after it, default → at the end);
+//! - **family edits** (TEXT-HOST-SANS, LEDGER SR2091): `<match target="pattern">` rules whose tests are all on `family` (equal or not,
+//!   `qual` any, all or first) and whose edits put families before, after, for, or at an end of what matched. The stock fonts.conf says
+//!   by one of them that `sans` is `sans-serif`. They run among the aliases, in the order the files have them.
 //!
 //! - **hinting** (FONTHINT, SR62): `<match>` rules whose tests are only `family` (and `pixelsize`
 //!   comparisons) and whose edits set `hinting` / `hintstyle` / `autohint` ([`Config::hint_mode`]), plus the
 //!   `target="pattern"` `hintstyle` default (10-hinting-slight.conf) — what Chromium reads per face.
 //!
 //! Other `<match>` edits (lang tests, rgba), `<selectfont>`, `<cachedir>` and bindings are not evaluated.
+//!
+//! A configuration is input like any other: at most [`MAX_RULES`] family rules are kept and no list grows past [`MAX_FAMILIES`].
 
 use std::path::{Path, PathBuf};
 
@@ -46,11 +51,55 @@ pub struct Alias {
     pub default: Vec<String>,
 }
 
+/// How many aliases and family edits are kept, of all files together; the stock files of a Linux have 364.
+pub const MAX_RULES: usize = 4096;
+/// How long the family list may get by the rules; the longest of the stock files is 112.
+pub const MAX_FAMILIES: usize = 1024;
+
+/// Where an `<edit name="family">` puts its families (fonts.dtd: with a test on the same property it is about the value that matched).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// `assign`: in place of the family that matched.
+    Matched,
+    /// `assign_replace`: in place of the whole list.
+    All,
+    /// `prepend`, `append`: before it, after it.
+    Before,
+    After,
+    /// `prepend_first`, `append_last`: before all, after all.
+    First,
+    Last,
+}
+
+/// One `<test name="family">`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Qual {
+    Any,
+    All,
+    First,
+}
+
+/// A `<match target="pattern">` that asks for families alone and edits them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FamilyEdit {
+    /// (qual, whether the family must NOT be it, the family). All must hold.
+    pub tests: Vec<(Qual, bool, String)>,
+    pub edits: Vec<(Place, Vec<String>)>,
+}
+
+/// A rule that changes a family list.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FamilyRule {
+    Alias(Alias),
+    Edit(FamilyEdit),
+}
+
 /// The parsed configuration.
 #[derive(Clone, Debug, Default)]
 pub struct Config {
     pub dirs: Vec<PathBuf>,
-    pub aliases: Vec<Alias>,
+    /// In configuration order ([`MAX_RULES`] at most).
+    pub family_rules: Vec<FamilyRule>,
     /// Files read, in order (for diagnostics).
     pub files: Vec<PathBuf>,
     /// Per-font hinting rules in configuration order.
@@ -343,17 +392,28 @@ impl Config {
                     };
                     let family = e.elements().find(|x| x.name == "family").map(|x| x.text()).unwrap_or_default();
                     if !family.is_empty() {
-                        self.aliases.push(Alias {
+                        self.push_rule(FamilyRule::Alias(Alias {
                             family,
                             prefer: fams("prefer"),
                             accept: fams("accept"),
                             default: fams("default"),
-                        });
+                        }));
                     }
                 }
-                "match" => self.read_hint_match(e),
+                "match" => {
+                    self.read_hint_match(e);
+                    if let Some(x) = family_edit(e) {
+                        self.push_rule(FamilyRule::Edit(x));
+                    }
+                }
                 _ => {}
             }
+        }
+    }
+
+    fn push_rule(&mut self, r: FamilyRule) {
+        if self.family_rules.len() < MAX_RULES {
+            self.family_rules.push(r);
         }
     }
 
@@ -450,23 +510,114 @@ impl Config {
         m
     }
 
-    /// Applies every alias rule, in configuration order, to a family list (fontconfig compares family names
-    /// case- and space-insensitively). A rule fires once, at the first family that matches it.
+    /// Applies every family rule, in configuration order, to a family list (fontconfig compares family names
+    /// case- and space-insensitively). A rule fires once, at the first family that matches it, so rules that lead to each other end.
     pub fn expand(&self, families: &[&str]) -> Vec<String> {
+        self.expand_by(families, true)
+    }
+
+    /// [`Config::expand`]; `last` false leaves out what a `<match>` appends at the very end: the generic family a name that no rule knows
+    /// is given (49-sansserif.conf).
+    pub(crate) fn expand_by(&self, families: &[&str], last: bool) -> Vec<String> {
         let mut list: Vec<String> = families.iter().map(|s| s.to_string()).collect();
-        for a in &self.aliases {
-            let Some(pos) = list.iter().position(|f| family_eq(f, &a.family)) else { continue };
-            let mut out: Vec<String> = Vec::with_capacity(list.len() + a.prefer.len() + a.accept.len());
-            out.extend(list[..pos].iter().cloned());
-            out.extend(a.prefer.iter().cloned());
-            out.push(list[pos].clone());
-            out.extend(a.accept.iter().cloned());
-            out.extend(list[pos + 1..].iter().cloned());
-            out.extend(a.default.iter().cloned());
-            list = out;
+        for rule in &self.family_rules {
+            match rule {
+                FamilyRule::Alias(a) => {
+                    let Some(mut at) = list.iter().position(|f| family_eq(f, &a.family)) else { continue };
+                    for (place, new) in [(Place::Before, &a.prefer), (Place::After, &a.accept), (Place::Last, &a.default)] {
+                        put(&mut list, &mut at, place, new);
+                    }
+                }
+                FamilyRule::Edit(e) => {
+                    let mut at = None;
+                    let holds = e.tests.iter().all(|(qual, not, name)| {
+                        let is = |f: &String| family_eq(f, name) != *not;
+                        let hit = match qual {
+                            Qual::Any => list.iter().position(is),
+                            Qual::All => list.iter().all(is).then_some(0),
+                            Qual::First => list.first().filter(|f| is(f)).map(|_| 0),
+                        };
+                        at = at.or(hit);
+                        hit.is_some()
+                    });
+                    let Some(mut at) = at.filter(|_| holds) else { continue };
+                    for (place, new) in e.edits.iter().filter(|(p, _)| last || *p != Place::Last) {
+                        put(&mut list, &mut at, *place, new);
+                    }
+                }
+            }
         }
         list
     }
+}
+
+/// `new` at `place` of a list whose matched family is at `at`, which stays with it (after an assignment: with the first of `new`). Not
+/// done when the list would pass [`MAX_FAMILIES`].
+fn put(list: &mut Vec<String>, at: &mut usize, place: Place, new: &[String]) {
+    if new.is_empty() || list.len() + new.len() > MAX_FAMILIES {
+        return;
+    }
+    let here = match place {
+        Place::Matched => *at..*at + 1,
+        Place::All => 0..list.len(),
+        Place::Before => *at..*at,
+        Place::After => *at + 1..*at + 1,
+        Place::First => 0..0,
+        Place::Last => list.len()..list.len(),
+    };
+    match place {
+        Place::Before | Place::First => *at += new.len(),
+        Place::All => *at = 0,
+        _ => {}
+    }
+    list.splice(here, new.iter().cloned());
+}
+
+/// A `<match>` of the pattern as a rule on families: None when it tests anything else, tests by another comparison, edits no family, or
+/// edits it by an expression or a mode that is not read here.
+fn family_edit(e: &Element) -> Option<FamilyEdit> {
+    if e.attr("target").is_some_and(|t| t != "pattern") {
+        return None;
+    }
+    let strings = |x: &Element| -> Option<Vec<String>> {
+        let v: Vec<String> = x.elements().filter(|s| s.name == "string").map(Element::text).collect();
+        (!v.is_empty() && v.len() == x.elements().count()).then_some(v)
+    };
+    let mut r = FamilyEdit { tests: Vec::new(), edits: Vec::new() };
+    for x in e.elements() {
+        match (x.name.as_str(), x.attr("name")) {
+            ("test", Some("family")) => {
+                let qual = match x.attr("qual").unwrap_or("any") {
+                    "any" => Qual::Any,
+                    "all" => Qual::All,
+                    "first" => Qual::First,
+                    _ => return None,
+                };
+                let not = match x.attr("compare").unwrap_or("eq") {
+                    "eq" => false,
+                    "not_eq" => true,
+                    _ => return None,
+                };
+                let [name] = <[String; 1]>::try_from(strings(x)?).ok()?;
+                r.tests.push((qual, not, name));
+            }
+            ("test", _) => return None,
+            ("edit", Some("family")) => {
+                let place = match x.attr("mode").unwrap_or("assign") {
+                    "assign" => Place::Matched,
+                    "assign_replace" => Place::All,
+                    "prepend" => Place::Before,
+                    "append" => Place::After,
+                    "prepend_first" => Place::First,
+                    "append_last" => Place::Last,
+                    _ => return None,
+                };
+                r.edits.push((place, strings(x)?));
+            }
+            _ => {}
+        }
+    }
+    (!r.tests.is_empty() && !r.edits.is_empty()).then_some(r)
 }
 
 /// fontconfig's family comparison: case-insensitive, ignoring spaces (FcStrCmpIgnoreBlanksAndCase).
@@ -521,12 +672,74 @@ mod tests {
         assert_eq!(c.dirs[0], PathBuf::from("/usr/share/fonts"));
         assert!(c.dirs[1].ends_with("fonts"));
         assert_eq!(c.dirs[2], PathBuf::from("/etc/fonts/rel & dir"));
-        assert_eq!(c.aliases.len(), 3);
+        assert_eq!(c.family_rules.len(), 3);
         // prefer goes before the matched family, accept after it, default at the very end;
         // a later rule sees the families earlier rules inserted.
         assert_eq!(c.expand(&["sans-serif"]), ["A Sans", "B", "C", "E", "sans-serif", "D"]);
         assert!(family_eq("DejaVu Sans", "dejavusans"));
         assert!(parse_xml("<a><b></a>").is_none());
+    }
+
+    fn config(rules: &str) -> Config {
+        let mut c = Config::default();
+        c.read_str(&format!("<fontconfig>{rules}</fontconfig>"), Path::new("/etc/fonts"));
+        c
+    }
+
+    /// TEXT-HOST-SANS (SR2091): the stock rule for `sans`, each mode of fonts.dtd, and the rules that are left out.
+    #[test]
+    fn family_edits_kat() {
+        let sans = r#"<match target="pattern"><test qual="any" name="family"><string>sans</string></test>
+            <edit name="family" mode="assign" binding="same"><string>sans-serif</string></edit></match>
+            <alias><family>sans-serif</family><prefer><family>A</family></prefer></alias>"#;
+        assert_eq!(config(sans).expand(&["X", "Sans", "Y"]), ["X", "A", "sans-serif", "Y"], "assign: in its place, and the next rule sees it");
+        let by = |mode: &str| {
+            let c = config(&format!(r#"<match><test name="family"><string>b</string></test><edit name="family" mode="{mode}"><string>1</string><string>2</string></edit></match>"#));
+            c.expand(&["a", "b", "c", "b"]).join(" ")
+        };
+        for (mode, want) in [
+            ("assign", "a 1 2 c b"),
+            ("assign_replace", "1 2"),
+            ("prepend", "a 1 2 b c b"),
+            ("append", "a b 1 2 c b"),
+            ("prepend_first", "1 2 a b c b"),
+            ("append_last", "a b c b 1 2"),
+            ("delete", "a b c b"),
+        ] {
+            assert_eq!(by(mode), want, "{mode}");
+        }
+        // Two edits of one rule are both about the family that matched.
+        let two = config(r#"<match><test name="family"><string>b</string></test><edit name="family" mode="prepend"><string>1</string></edit><edit name="family"><string>2</string></edit><edit name="family" mode="append"><string>3</string></edit></match>"#);
+        assert_eq!(two.expand(&["a", "b", "c"]), ["a", "1", "2", "3", "c"]);
+        // 49-sansserif.conf: a name no generic is beside gets one, at the end.
+        let not = |g: &str| format!(r#"<test qual="all" name="family" compare="not_eq"><string>{g}</string></test>"#);
+        let c = config(&format!(r#"<match target="pattern">{}{}<edit name="family" mode="append_last"><string>sans-serif</string></edit></match>"#, not("sans-serif"), not("serif")));
+        assert_eq!(c.expand(&["X", "Y"]), ["X", "Y", "sans-serif"]);
+        assert_eq!(c.expand(&["X", "serif"]), ["X", "serif"]);
+        assert_eq!(c.expand_by(&["X", "Y"], false), ["X", "Y"]);
+        // Left out whole: a test on something else, another comparison, another target, a value that is no text.
+        let edit = r#"<edit name="family" mode="append"><string>Z</string></edit>"#;
+        for rule in [
+            format!(r#"<match><test name="lang"><string>ja</string></test><test name="family"><string>X</string></test>{edit}</match>"#),
+            format!(r#"<match><test name="family" compare="contains"><string>X</string></test>{edit}</match>"#),
+            format!(r#"<match target="scan"><test name="family"><string>X</string></test>{edit}</match>"#),
+            r#"<match><test name="family"><string>X</string></test><edit name="family" mode="append"><name>style</name></edit></match>"#.to_string(),
+        ] {
+            assert_eq!(config(&rule).expand(&["X"]), ["X"], "{rule}");
+        }
+    }
+
+    /// TEXT-HOST-SANS (SR2091): rules that lead to each other end, and neither the rules nor the list grow without end.
+    #[test]
+    fn family_rules_end() {
+        let to = |a: &str, b: &str| format!(r#"<match><test name="family"><string>{a}</string></test><edit name="family"><string>{b}</string></edit></match>"#);
+        assert_eq!(config(&(to("a", "b") + &to("b", "a"))).expand(&["a"]), ["a"]);
+        assert_eq!(config(&(to("b", "a") + &to("a", "b"))).expand(&["a"]), ["b"]);
+        assert_eq!(config(&to("a", "a").repeat(9)).expand(&["a"]), ["a"]);
+        // Forty rules, a thousand families each: 40,001, were there no end.
+        let more: String = (0..40).map(|_| r#"<alias><family>a</family><accept>"#.to_string() + &"<family>a</family>".repeat(1000) + "</accept></alias>").collect();
+        assert!(config(&more).expand(&["a"]).len() <= MAX_FAMILIES);
+        assert_eq!(config(&to("a", "b").repeat(MAX_RULES + 5)).family_rules.len(), MAX_RULES);
     }
 
     #[test]

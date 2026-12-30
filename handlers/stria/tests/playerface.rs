@@ -520,8 +520,8 @@ fn playerface_one_open_one_parse_by_the_reads() {
         if name == "pattern+pcm mkv" {
             // NOCUES-PLAYER (SR1535): a cue-less Matroska opens by its head; after it the Player reads only Clusters (the head's
             // first for the reel's origin, DEMUX-NOCUES-LOADMIN; the first stretch walked, media/walkgate.rs FIRST_WALK_NS),
-            // through the core's 64 KiB fetch windows: pinned exactly
-            assert_eq!((walk_calls, walked), (48, 673_056), "{name}: the Clusters read at open (pinned)");
+            // through the core's fetch windows, small after a jump and growing (SR1681; 48 calls, 673,056 B before it): pinned exactly
+            assert_eq!((walk_calls, walked), (57, 552_224), "{name}: the Clusters read at open (pinned)");
         }
     }
 }
