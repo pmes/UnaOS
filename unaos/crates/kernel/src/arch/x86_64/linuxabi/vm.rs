@@ -64,6 +64,8 @@ const EAGAIN: i64 = 11;
 
 // ---- counters (the `tests selfbuild3` kernel line) ----
 pub static PEAK_RESIDENT: AtomicU64 = AtomicU64::new(0);
+/// The most entries a process's range list had.
+pub static VMAS_PEAK: AtomicU64 = AtomicU64::new(0);
 pub static FAULTS_ANON: AtomicU64 = AtomicU64::new(0);
 pub static FAULTS_FILE: AtomicU64 = AtomicU64::new(0);
 pub static WRITEBACK_PAGES: AtomicU64 = AtomicU64::new(0);
@@ -95,7 +97,9 @@ impl Vma {
     }
 }
 
-/// The VMA list of one address space, sorted by `start`, never overlapping.
+/// The VMA list of one address space: one vector sorted by `start`, never overlapping. A page is looked up by halving, a range by two
+/// halvings and the entries between them. Private memory without a file that touches the like is one entry (LEDGER SR10809): musl's
+/// malloc has 43,684 maps at one time in the `rustc` that builds `core`, and they are 3,859 entries. The list grows only in [`grow`](Self::grow).
 #[derive(Clone, Default)]
 pub struct Vm {
     pub vmas: Vec<Vma>,
@@ -115,6 +119,18 @@ impl Vm {
         self.vmas.get(i).filter(|v| v.start <= va)
     }
 
+    /// Room for what one call may add (two cuts and an entry); `false` = no memory, nothing changed.
+    #[must_use]
+    pub fn grow(&mut self) -> bool {
+        self.vmas.try_reserve(3).is_ok()
+    }
+
+    /// The entries that have a page in `[lo, hi)`.
+    fn over(&self, lo: u64, hi: u64) -> &[Vma] {
+        let i = self.vmas.partition_point(|v| v.end <= lo);
+        &self.vmas[i..self.vmas.partition_point(|v| v.start < hi).max(i)]
+    }
+
     /// Cut the VMA that strictly contains `a` into `[start, a)` and `[a, end)`.
     fn split(&mut self, a: u64) {
         let i = self.vmas.partition_point(|v| v.end <= a);
@@ -129,25 +145,46 @@ impl Vm {
         }
     }
 
+    /// May `b`, which starts where `a` ends, be one entry with it?
+    fn like(a: &Vma, b: &Vma) -> bool {
+        a.end == b.start && (a.r, a.w, a.x) == (b.r, b.w, b.x) && !a.shared && !b.shared && a.file.is_none() && b.file.is_none()
+    }
+
+    /// Entry `i` into the one before it, when they are alike.
+    fn join(&mut self, i: usize) {
+        if i > 0 && i < self.vmas.len() && Self::like(&self.vmas[i - 1], &self.vmas[i]) {
+            self.vmas[i - 1].end = self.vmas.remove(i).end;
+        }
+    }
+
     pub fn remove(&mut self, lo: u64, hi: u64) {
         self.split(lo);
         self.split(hi);
-        self.vmas.retain(|v| v.end <= lo || v.start >= hi);
+        let i = self.vmas.partition_point(|v| v.end <= lo);
+        let j = self.vmas.partition_point(|v| v.start < hi).max(i);
+        self.vmas.drain(i..j);
     }
 
     pub fn insert(&mut self, v: Vma) {
         let i = self.vmas.partition_point(|x| x.start < v.start);
-        self.vmas.insert(i, v);
+        if i > 0 && Self::like(&self.vmas[i - 1], &v) {
+            self.vmas[i - 1].end = v.end;
+            self.join(i);
+        } else if i < self.vmas.len() && Self::like(&v, &self.vmas[i]) {
+            self.vmas[i].start = v.start;
+        } else {
+            self.vmas.insert(i, v);
+        }
     }
 
     pub fn overlaps(&self, lo: u64, hi: u64) -> bool {
-        self.vmas.iter().any(|v| v.start < hi && v.end > lo)
+        !self.over(lo, hi).is_empty()
     }
 
     /// First fit of `len` bytes in `[lo, hi)`.
     pub(super) fn gap(&self, len: u64, lo: u64, hi: u64) -> Option<u64> {
         let mut cur = lo;
-        for v in self.vmas.iter().filter(|v| v.end > lo && v.start < hi) {
+        for v in self.over(lo, hi) {
             if v.start >= cur && v.start - cur >= len {
                 return Some(cur);
             }
@@ -160,7 +197,7 @@ impl Vm {
     fn holes(&self, lo: u64, hi: u64) -> Vec<(u64, u64)> {
         let mut out = Vec::new();
         let mut cur = lo;
-        for v in self.vmas.iter().filter(|v| v.end > lo && v.start < hi) {
+        for v in self.over(lo, hi) {
             if v.start > cur {
                 out.push((cur, v.start));
             }
@@ -175,10 +212,15 @@ impl Vm {
     fn protect(&mut self, lo: u64, hi: u64, r: bool, w: bool, x: bool) {
         self.split(lo);
         self.split(hi);
-        for v in self.vmas.iter_mut().filter(|v| v.start >= lo && v.end <= hi) {
+        let i = self.vmas.partition_point(|v| v.end <= lo);
+        let j = self.vmas.partition_point(|v| v.start < hi).max(i);
+        for v in &mut self.vmas[i..j] {
             v.r = r;
             v.w = w;
             v.x = x;
+        }
+        for k in (i..=j).rev() {
+            self.join(k);
         }
     }
 }
@@ -509,26 +551,30 @@ impl AddrSpace {
 
     /// Set the hardware dirty bit after the kernel stored into a user page (MAP_SHARED write-back sees it).
     pub(super) fn mark_dirty(&self, va: u64) {
-        if self.vm.vmas.iter().any(|v| v.shared && v.file.is_some()) {
+        if self.vm.find(va).is_some_and(|v| v.shared && v.file.is_some()) {
             if let Some(slot) = self.leaf_at(va) {
                 unsafe { *slot |= DIRTY };
             }
         }
     }
 
+    /// Take the leaf of a resident page out: the frame it held, to be freed once the translation is forgotten.
+    fn cut_page(&self, va: u64, e: u64) -> Option<u64> {
+        let slot = self.leaf_at(va)?;
+        unsafe { *slot = 0 };
+        (e & OWN != 0).then(|| {
+            self.held.set(self.held.get() - 1);
+            e & ADDR
+        })
+    }
+
     /// Drop one page (present or PROT_NONE-resident) and free its frame. `false` = nothing there.
     pub(super) fn drop_page(&self, va: u64) -> bool {
         let va = va & !(PAGE - 1);
-        let Some(e) = self.raw_leaf(va) else { return false };
-        if e & U == 0 || e & (P | SWN) == 0 {
-            return false;
-        }
-        let Some(slot) = self.leaf_at(va) else { return false };
-        unsafe { *slot = 0 };
-        if e & OWN != 0 {
-            self.held.set(self.held.get() - 1);
-            free_frame(e & ADDR);
-        }
+        let Some(e) = self.raw_leaf(va).filter(|e| e & U != 0 && e & (P | SWN) != 0 && self.leaf_at(va).is_some()) else { return false };
+        let f = self.cut_page(va, e);
+        x86_64::instructions::tlb::flush(x86_64::VirtAddr::new_truncate(va));
+        f.into_iter().for_each(free_frame);
         true
     }
 
@@ -556,7 +602,7 @@ impl AddrSpace {
         if who.is_empty() {
             return Home::default();
         }
-        let shared: Vec<Vma> = self.vm.vmas.iter().filter(|v| v.shared && v.end > lo && v.start < hi && v.file.as_ref().is_some_and(|f| only.is_none_or(|k| f.key == *k))).cloned().collect();
+        let shared: Vec<Vma> = self.vm.over(lo, hi).iter().filter(|v| v.shared && v.file.as_ref().is_some_and(|f| only.is_none_or(|k| f.key == *k))).cloned().collect();
         let mut n = 0u64;
         let mut home = Home::default();
         // F66 (SR10523): a program's own call (`msync`, `munmap`) stops when the program is being ended. The Log Out does not.
@@ -916,7 +962,7 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
         return -EINVAL;
     }
     let Some(len) = page_up(len) else { return -ENOMEM };
-    if p.asp.vm.vmas.len() >= VMAS_MOST {
+    if p.asp.vm.vmas.len() >= VMAS_MOST || !p.asp.vm.grow() {
         return -ENOMEM;
     }
     let (r, w, x) = (prot & 1 != 0, prot & 2 != 0, prot & 4 != 0);
@@ -965,6 +1011,7 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
     };
     let r = r || w || x; // x86: write and execute imply read
     p.asp.vm.insert(Vma { start: base, end: base + len, r, w, x, shared, file, foff: off });
+    VMAS_PEAK.fetch_max(p.asp.vm.vmas.len() as u64, Ordering::Relaxed);
     if flags & 0x8000 != 0 {
         // MAP_POPULATE: back it now (best effort, within the budget).
         let mut a = base;
@@ -1011,14 +1058,29 @@ impl Stale {
     }
 }
 
-/// Drop every page of `[lo, hi)`.
+/// Drop every page of `[lo, hi)`, some hundred at a time: their entries, then the translations, and only then the frames, which are
+/// another program's from that moment on.
 fn drop_pages(asp: &AddrSpace, lo: u64, hi: u64) {
-    let mut stale = Stale::new();
-    for (va, _) in asp.leaves(lo, hi) {
-        asp.drop_page(va);
-        stale.add(va);
+    let (mut out, mut from) = ([0u64; 256], lo);
+    loop {
+        let (mut n, mut stale) = (0, Stale::new());
+        for (va, e) in asp.leaves(from, hi) {
+            from = va + PAGE;
+            stale.add(va);
+            if let Some(f) = asp.cut_page(va, e) {
+                out[n] = f;
+                n += 1;
+                if n == out.len() {
+                    break;
+                }
+            }
+        }
+        stale.flush();
+        out[..n].iter().for_each(|f| free_frame(*f));
+        if n < out.len() {
+            return;
+        }
     }
-    stale.flush();
 }
 
 /// Write back, unmap and forget `[lo, hi)`. `false` = a changed page of a mapped file did not reach the disk but may: NOTHING was
@@ -1040,6 +1102,9 @@ pub fn munmap(p: &mut LinuxProc, addr: u64, len: u64) -> i64 {
     }
     let Some(len) = page_up(len) else { return -EINVAL };
     let Some(end) = addr.checked_add(len) else { return -EINVAL };
+    if !p.asp.vm.grow() {
+        return -ENOMEM;
+    }
     if unmap_range(p, addr, end.min(CANON_MAX)) { 0 } else { -EIO }
 }
 
@@ -1059,7 +1124,7 @@ pub fn mprotect(p: &mut LinuxProc, addr: u64, len: u64, prot: u64) -> i64 {
     if w && x {
         return -EACCES;
     }
-    if end > CANON_MAX || p.asp.vm.vmas.len() >= VMAS_MOST || !mapped_all(p, addr, end) {
+    if end > CANON_MAX || (p.asp.vm.vmas.len() >= VMAS_MOST || !p.asp.vm.grow()) || !mapped_all(p, addr, end) {
         return -ENOMEM;
     }
     let r = r || w || x;
@@ -1086,7 +1151,7 @@ pub fn madvise(p: &mut LinuxProc, addr: u64, len: u64, advice: u64) -> i64 {
         if !p.asp.writeback(addr, end, Some(&mut Wait::new())).is_all() {
             return -EIO;
         }
-        let vmas: Vec<(u64, u64)> = p.asp.vm.vmas.iter().filter(|v| v.end > addr && v.start < end).map(|v| (v.start.max(addr), v.end.min(end))).collect();
+        let vmas: Vec<(u64, u64)> = p.asp.vm.over(addr, end).iter().map(|v| (v.start.max(addr), v.end.min(end))).collect();
         for (a, b) in vmas {
             drop_pages(&p.asp, a, b);
         }
@@ -1160,7 +1225,7 @@ pub fn brk(p: &mut LinuxProc, want: u64) -> i64 {
     }
     let Some(end) = page_up(want) else { return p.brk as i64 };
     let cur_end = p.brk_mapped;
-    if end > cur_end && p.asp.vm.overlaps(cur_end, end) {
+    if !p.asp.vm.grow() || (end > cur_end && p.asp.vm.overlaps(cur_end, end)) {
         return p.brk as i64; // SELFBUILD4: a MAP_FIXED mapping sits where the heap would grow (Linux refuses too)
     }
     if end > cur_end {

@@ -18,6 +18,9 @@
  *           49 a time set by descriptor (cp -p, tar) is kept exactly
  *           65 no name under /dev is changed (on UnaOS only)
  *           62 63 64 limits, modes and owners granted hold; execve with 2,001 arguments
+ *           66 two maps side by side: the middle of both unmapped, the ends keep their bytes, the hole is not mapped
+ *           67 half of such a map made read-only: a store there is refused, beside it not; made writable again, and a page of it moved
+ *           68 3,000 maps of a page, every second one unmapped, the rest keep their bytes, all unmapped
  *   clock   55 REALTIME is a real date and agrees with a file written now   56 MONOTONIC does not go back   57 a bad id is -EINVAL
  * Prints "syskat7 ok threads=64 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok clock=ok clock_ns=<per call> checks=<n>" and exits 0.
  */
@@ -362,6 +365,33 @@ static void t_dev(const char *file)
             CHECK(g_dv, 65, S4(257, -100, "/dev/new", 0101, 0644) == -13 && S2(82, file, "/dev/new") == -13 && S2(4, "/dev/new", a) == -2);
             CHECK(g_dv, 65, S2(4, "/dev/null", a) == 0 && ((u32)a[3] & 0170000) == 0020000);
         }
+    }
+    {
+        i64 z = S3(2, "/dev/zero", 0, 0), b, m;
+        unsigned char v[8];
+        b = sc6(9, 0, 16 * 4096, 0, 0x22, -1, 0); /* a free place */
+        CHECK(g_dv, 66, z >= 0 && b > 0 && S2(11, b, 16 * 4096) == 0);
+        CHECK(g_dv, 66, sc6(9, b, 4 * 4096, 3, 0x32, -1, 0) == b && sc6(9, b + 4 * 4096, 4 * 4096, 3, 0x32, -1, 0) == b + 4 * 4096);
+        for (int i = 0; i < 8; i++) *(volatile char *)(b + i * 4096) = (char)(i + 1);
+        CHECK(g_dv, 66, S2(11, b + 2 * 4096, 4 * 4096) == 0);
+        for (int i = 0; i < 8; i++) CHECK(g_dv, 66, i > 1 && i < 6 ? S3(27, b + i * 4096, 4096, v) == -12 : *(volatile char *)(b + i * 4096) == i + 1);
+        CHECK(g_dv, 66, S3(0, z, b + 3 * 4096, 1) == -14);
+        CHECK(g_dv, 67, sc6(9, b + 2 * 4096, 4 * 4096, 3, 0x32, -1, 0) == b + 2 * 4096 && *(volatile char *)(b + 2 * 4096) == 0);
+        CHECK(g_dv, 67, S3(10, b + 4 * 4096, 4 * 4096, 1) == 0 && S3(0, z, b + 7 * 4096, 1) == -14 && S3(0, z, b + 3 * 4096, 1) == 1);
+        CHECK(g_dv, 67, *(volatile char *)(b + 7 * 4096) == 8 && S3(10, b + 4 * 4096, 4 * 4096, 3) == 0 && S3(0, z, b + 6 * 4096, 1) == 1);
+        CHECK(g_dv, 67, *(volatile char *)(b + 6 * 4096) == 0 && *(volatile char *)(b + 7 * 4096) == 8 && *(volatile char *)b == 1);
+        m = sc6(25, b + 7 * 4096, 4096, 2 * 4096, 1, 0, 0);
+        CHECK(g_dv, 67, m > 0 && *(volatile char *)m == 8 && *(volatile char *)(m + 4096) == 0 && *(volatile char *)(b + 4096) == 2);
+        CHECK(g_dv, 67, S2(11, m, 2 * 4096) == 0 && S2(11, b, 7 * 4096) == 0);
+        static i64 at[3000];
+        for (int i = 0; i < 3000; i++) {
+            at[i] = sc6(9, 0, 4096, 3, 0x22, -1, 0);
+            if (at[i] > 0) *(volatile int *)at[i] = i;
+        }
+        for (int i = 0; i < 3000; i += 2) if (at[i] <= 0 || S2(11, at[i], 4096)) at[1] = 0;
+        for (int i = 1; i < 3000; i += 2) if (at[i] <= 0 || *(volatile int *)at[i] != i || S2(11, at[i], 4096)) at[1] = 0;
+        CHECK(g_dv, 68, at[1] > 0);
+        S1(3, z);
     }
 g_dv_end:
     S1(87, file);

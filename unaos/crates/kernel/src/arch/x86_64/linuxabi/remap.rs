@@ -80,6 +80,9 @@ pub fn mremap(p: &mut LinuxProc, old: u64, old_len: u64, new_len: u64, flags: u6
         return -EINVAL;
     }
     let Some(old_end) = old.checked_add(old_len).filter(|e| *e <= CANON_MAX) else { return -EINVAL };
+    if !p.asp.vm.grow() {
+        return -ENOMEM;
+    }
     let Some(v) = p.asp.vm.find(old).cloned() else { return -EFAULT };
     if old_end > v.end {
         return -EFAULT; // Linux: the old range must lie in ONE mapping

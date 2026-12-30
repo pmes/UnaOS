@@ -178,3 +178,24 @@ Wire lines of round 2 (SELFBUILD7), 2026-12-30. QEMU with KVM, 6 GB, 6 cores, no
 [selfbuild7] :: LINUXABI: path=cargo-edited exit=0 syscalls=46 enosys=[] ms=262 -> PASS ::
 :: SELFBUILD7: fionbio=fail std_found=0/1 lld_dyn=skip(window) hello_warm_ms=53864 cargo_version=ok cargo_build=ok ran=ok unchanged=ok edit_3s=fail edit_same_second=fail threads_max=64 sigmask=fail eintr=fail cloexec=fail mtime=fail -> FAIL ::
 :: TESTS: ran=1 pass=11 fail=2 failed=[selfbuild7] skipped=[] ::
+
+== Group A of the memory work: Linux programs off the kernel heap (SR10809), commit e6a2ca41d
+QEMU, KVM, 6 GB, pool 5,778 MiB. Lane rA (short list), all of its rungs:
+:: LINUXMEM: held_mib=2879 forked=0 heap_paid_kb=5586 frames_back=yes after=ok -> PASS ::
+[linuxabi] resident limit: resident=737411 pages tables=1450 limit=1479168 pages (5778 MiB; pool in use 738861) va=0x10183fff000 -> refused
+:: SELFBUILD7: fionbio=ok std_found=3/3 lld_dyn=skip(window) hello_warm_ms=45982 cargo_version=ok cargo_build=ok ran=ok unchanged=ok edit_3s=ok edit_same_second=ok threads_max=64 sigmask=per-thread eintr=ok cloexec=ok mtime=ok -> PASS ::
+keptpages, selfbuild2 to 5 PASS. One line of another owner failed in selfbuild3's minute: INPUTSTALL hid_gap_max_ms=913 (so in 16 of the 17 earlier lane logs that were kept).
+
+RED, the seven files of linuxabi as they were at 9a2f41318 under the new test:
+:: LINUXMEM: held_mib=0 forked=0 half_mib=0 half_forked=15 heap_paid_kb=120306 frames_back=yes after=ok -> FAIL ::
+The first run ended at its first fork: the program's own stack page became copy-on-write and there was no frame for its copy
+(fault err=0x7 syscall=57). The kernel heap paid 117 MiB for one program. It did not come to the panic.
+
+What the kernel crate's rustc costs the 256 MiB heap (the other seat's figures: 3,019 MiB resident, 772,864 pages; before = by reckoning)
+                                before group A                          after
+  its data pages                96 MiB (the first 24,576)               0
+  its page tables               5.9 MiB                                 0 (frames, charged)
+  the set of its frames         about 10 MiB                            0 (a bit in the page table)
+  one fork of it                about 45 to 60 MiB                      0 (a count array of 2.8 MiB, made once a boot)
+  its ranges, 43,684 maps       2.8 MiB, 5.5 while the list doubles     0.3 MiB (3,859 entries by their count)
+  three programs at once        up to 288 MiB of data pages alone       0
