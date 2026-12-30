@@ -75,22 +75,3 @@ fn picture() -> bool {
     #[cfg(not(all(feature = "facet", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))))]
     false
 }
-
-/// Two paints compared (`probe`) say nothing when a word of one fell to the bitmap face because the font lock was busy
-/// (`text::contended`, FONTLOCKBUSY): compared again then, at most 16 times. A difference with the font to itself stands.
-#[cfg(all(feature = "witness", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-pub fn one_face<T>(probe: fn() -> T, ok: fn(&T) -> bool) -> T {
-    let mut n = 0;
-    loop {
-        let busy = crate::video::text::contended();
-        let r = probe();
-        let fell = crate::video::text::contended() - busy;
-        n += 1;
-        if ok(&r) || fell == 0 || n == 16 {
-            if n > 1 {
-                serial_println!("[scrollview] compared n={} times, words in the other face the last time={}", n, fell);
-            }
-            return r;
-        }
-    }
-}

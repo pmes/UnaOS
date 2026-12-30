@@ -5130,6 +5130,25 @@ fn tickless_selftest() {
     tally(pass);
 }
 
+/// Two paints compared (`probe`) say nothing when a word of one fell to the bitmap face because the font lock was busy
+/// (`text::contended`, FONTLOCKBUSY): compared again then, at most 16 times. A difference with the font to itself stands.
+#[cfg(all(feature = "witness", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+fn one_face<T>(probe: fn() -> T, ok: fn(&T) -> bool) -> T {
+    let mut n = 0;
+    loop {
+        let busy = crate::video::text::contended();
+        let r = probe();
+        let fell = crate::video::text::contended() - busy;
+        n += 1;
+        if ok(&r) || fell == 0 || n == 16 {
+            if n > 1 {
+                serial_println!("[scrollview] compared n={} times, words in the other face the last time={}", n, fell);
+            }
+            return r;
+        }
+    }
+}
+
 /// SCROLLVIEW (rmbp-ledger B764) — `tests scrollview`: wm's one scroll model, measured. (1) A 10 000-px extent in a
 /// 56 x 300 viewport of a 72-px-stride surface (sentinels around it) scrolled 200 steps of a fixed pseudo-random walk
 /// (small moves, moves past a viewport, runs into both ends): each step's offset is the independent clamp, the
@@ -5248,10 +5267,10 @@ fn scrollview_selftest() {
     }
     // (3) Quarry's list, (4) the Hardware list.
     #[cfg(feature = "quarry")]
-    let quarry = crate::fs::notrun::one_face(crate::video::quarry::live::scrollview_probe, |r| r.is_ok());
+    let quarry = one_face(crate::video::quarry::live::scrollview_probe, |r| r.is_ok());
     #[cfg(not(feature = "quarry"))]
     let quarry: Result<usize, &'static str> = Err("no-quarry");
-    let hw = crate::fs::notrun::one_face(crate::video::settings::scrollview_probe, |r| r.is_ok());
+    let hw = one_face(crate::video::settings::scrollview_probe, |r| r.is_ok());
     let word = |r: &Result<usize, &'static str>| -> alloc::string::String { match r { Ok(_) => alloc::string::String::from("ok"), Err(e) => alloc::format!("FAIL({})", e) } };
     serial_println!(
         "[scrollview] extent=10000 viewport={}x{} stride={} steps={} clamps={} full_strips={} max_repaint_px={} max_blit_px={} thumb_min={} quarry_steps={} hw_steps={}",
@@ -5889,10 +5908,10 @@ fn sinkall_pause(sink: &str) -> u64 {
 fn scrollpanes_legs() -> (alloc::string::String, bool) {
     let word = |r: &Result<usize, &'static str>| -> alloc::string::String { match r { Ok(_) => alloc::string::String::from("ok"), Err(e) => alloc::format!("FAIL({})", e) } };
     #[cfg(feature = "quarry")]
-    let [tree, icons, columns, overlay, sidebar, cols] = crate::fs::notrun::one_face(crate::video::quarry::live::scrollpanes_probe, |r| r.iter().all(|r| r.is_ok()));
+    let [tree, icons, columns, overlay, sidebar, cols] = one_face(crate::video::quarry::live::scrollpanes_probe, |r| r.iter().all(|r| r.is_ok()));
     #[cfg(not(feature = "quarry"))]
     let [tree, icons, columns, overlay, sidebar, cols]: [Result<usize, &'static str>; 6] = [Err("no-quarry"); 6];
-    let [tabs, types] = crate::fs::notrun::one_face(crate::video::settings::scrollpanes_probe, |r| r.iter().all(|r| r.is_ok()));
+    let [tabs, types] = one_face(crate::video::settings::scrollpanes_probe, |r| r.iter().all(|r| r.is_ok()));
     let all = [&tree, &icons, &columns, &tabs, &types, &overlay, &sidebar, &cols];
     serial_println!(
         "[scrollview] panes tree_steps={} icons_steps={} columns_steps={} tabs_steps={} types_steps={} overlay_legs={} sidebar_steps={} cols_steps={}",
