@@ -32,10 +32,10 @@ fn film(w: u32, h: u32, n: usize, gop: u32) -> Vec<u8> {
 #[test]
 fn a_picture_past_the_pixels_is_refused_before_it_is_made() {
     let s = stream(64, 48, 1);
-    let mut d = Decoder::with_budget(Budget { max_pixels: 64 * 48 - 1, max_bytes: 1 << 20, ..Budget::DEFAULT });
+    let mut d = Decoder::with_budget(Budget { max_pixels: 64 * 48 - 1, max_bytes: 1 << 20, ..Budget::for_host_of(16 << 30) });
     assert!(d.decode_annexb(&s).unwrap_err().over_budget());
     assert_eq!(d.held_bytes(), 0);
-    let mut d = Decoder::with_budget(Budget { max_pixels: 64 * 48, max_bytes: 1 << 20, ..Budget::DEFAULT });
+    let mut d = Decoder::with_budget(Budget { max_pixels: 64 * 48, max_bytes: 1 << 20, ..Budget::for_host_of(16 << 30) });
     d.decode_annexb(&s).unwrap();
 }
 
@@ -92,10 +92,10 @@ fn a_reset_keeps_the_budget() {
 fn skipped_pictures_are_counted_and_a_decoder_that_ran_out_stays_out() {
     let (one, many) = (film(256, 256, 1, 30), film(256, 256, 30, 30));
     assert!(many.len() - one.len() < 29 * 32, "{} bytes for 29 pictures", many.len() - one.len());
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     d.decode_annexb(&many).unwrap();
     assert!(d.work_done() > 29 * 256 * 1000, "{}", d.work_done());
-    let budget = Budget { max_work: d.work_done() / 4, ..Budget::DEFAULT };
+    let budget = Budget { max_work: d.work_done() / 4, ..Budget::for_host_of(16 << 30) };
     let mut d = Decoder::with_budget(budget);
     assert_eq!(d.decode_annexb(&many).unwrap_err().refusal(), Some(Refused::Work));
     assert!(d.work_done() <= budget.max_work);
@@ -121,10 +121,10 @@ fn pictures_begun_and_not_decoded_are_counted() {
         b.extend((u.len() as u32).to_be_bytes());
         b.extend(u);
     }
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     assert_eq!(d.decode_sample(&b).unwrap_err().refusal(), None);
     assert!(d.work_done() > 40 * 256 * 1000, "{}", d.work_done());
-    let budget = Budget { max_work: d.work_done() / 4, ..Budget::DEFAULT };
+    let budget = Budget { max_work: d.work_done() / 4, ..Budget::for_host_of(16 << 30) };
     let mut d = Decoder::with_budget(budget);
     assert_eq!(d.decode_sample(&b).unwrap_err().refusal(), Some(Refused::Work));
     assert!(d.work_done() <= budget.max_work && d.take_frames().len() < 12);
@@ -138,17 +138,17 @@ fn a_refusal_says_which() {
     }
     let s = stream(128, 96, 1);
     let of = [
-        Budget { max_pixels: 100, ..Budget::DEFAULT },
-        Budget { max_bytes: 100, ..Budget::DEFAULT },
-        Budget { max_work: 20_000, ..Budget::DEFAULT },
-        Budget { live: Some(Live { free: none, keep: 0 }), ..Budget::DEFAULT },
+        Budget { max_pixels: 100, ..Budget::for_host_of(16 << 30) },
+        Budget { max_bytes: 100, ..Budget::for_host_of(16 << 30) },
+        Budget { max_work: 20_000, ..Budget::for_host_of(16 << 30) },
+        Budget { live: Some(Live { free: none, keep: 0, account: None }), ..Budget::for_host_of(16 << 30) },
     ];
     let of = of.map(|b| Decoder::with_budget(b).decode_annexb(&s).unwrap_err());
     assert_eq!(of.clone().map(|e| e.refusal().unwrap()), [Refused::Pixels, Refused::Bytes, Refused::Work, Refused::Memory]);
     assert_eq!(of.clone().map(|e| e.over_budget()), [true, true, true, false]);
     let words = ["h264: over the decode budget: pixels", "h264: over the decode budget: bytes held", "h264: over the decode budget: work", "h264: out of memory"];
     assert_eq!(of.map(|e| e.to_string()), words);
-    let bad = Decoder::new().decode_nal(&[0x67, 0]).unwrap_err();
+    let bad = Decoder::with_budget(Budget::for_host_of(16 << 30)).decode_nal(&[0x67, 0]).unwrap_err();
     assert_eq!(bad.refusal(), None);
 }
 
@@ -158,7 +158,7 @@ fn a_real_film_at_8k_is_far_from_the_work() {
     let film = include_bytes!("../../demux_core/tests/data/wpt/test-v-128k-320x240-24fps-8kfr.mp4");
     let mut m = demux_core::Demuxer::open(film.to_vec()).unwrap();
     let t = m.video_track().unwrap().clone();
-    let (mut d, mut most) = (Decoder::new(), 0);
+    let (mut d, mut most) = (Decoder::with_budget(Budget::for_host_of(16 << 30)), 0);
     d.configure_avcc(&t.config).unwrap();
     while let Some(p) = m.next_packet() {
         if p.track == t.id {
@@ -167,5 +167,5 @@ fn a_real_film_at_8k_is_far_from_the_work() {
             d.take_frames();
         }
     }
-    assert!(most > 0 && 4 * (139_264 / 300) * most <= Budget::DEFAULT.max_work, "{most}");
+    assert!(most > 0 && 4 * (139_264 / 300) * most <= Budget::for_host_of(16 << 30).max_work, "{most}");
 }

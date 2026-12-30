@@ -3,13 +3,15 @@
 //
 //! CODECSIZE (LEDGER SR10631, SR10635): H.264's own numbers for [`crate::budget`].
 
-use crate::budget::Budget;
-
 /// The largest real use assumed: a film at the most level 6.2 holds (139,264 macroblocks a picture, 8,192 by 4,352; five
 /// references, the picture being decoded and one going out: 633 MB; an access unit of 10 MB: 2.8 x 10^9 of work). No level is
 /// asked: a picture past 6.2 opens where the caller's budget has the room. The host hands over an access unit a call; one
 /// that hands over a whole film at once counts it whole.
-pub const DEFAULT: Budget = Budget { max_pixels: 1 << 28, max_bytes: 3 << 30, max_work: 1 << 34, live: None };
+///
+/// The work of one `w` by `h` picture with every tool on, of one bit a pixel: what a caller multiplies for a picture's share.
+pub const fn picture_work(w: u32, h: u32) -> u64 {
+    (w.div_ceil(16) as u64 * h.div_ceil(16) as u64) * (MB + END + 200) + w as u64 * h as u64 / 8 * IN
+}
 
 /// The macroblocks a side may have: past it a picture's numbers are refused as invalid (16,384 samples).
 pub(crate) const MAX_SIDE_MBS: u32 = 1024;
@@ -30,15 +32,19 @@ pub(crate) const IN: u64 = 150;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::budget::Budget;
+
+    /// The host's, with memory to spare.
+    const HOST: Budget = Budget::for_host_of(u64::MAX);
     use crate::picture::{PicState, Picture};
 
-    /// Four times a film at the top of level 6.2 fits the default: its samples, its bytes, the work of an access unit of 10 MB.
+    /// Four times a film at the top of level 6.2 fits a host's budget: its samples, its bytes, the work of an access unit of 10 MB.
     #[test]
-    fn the_default_is_four_times_the_largest_real_use() {
+    fn a_host_has_four_times_the_largest_real_use() {
         let mbs = 139_264u64;
-        assert!(4 * mbs * 256 <= DEFAULT.max_pixels);
+        assert!(4 * mbs * 256 <= HOST.max_pixels);
         let held = mbs * (6 * Picture::MB + PicState::MB + 384) as u64;
-        assert!(4 * held <= DEFAULT.max_bytes, "{held}");
-        assert!(4 * (mbs * (MB + END + Picture::MB as u64 / 8 + 60) + (10 << 20) * IN) <= DEFAULT.max_work);
+        assert!(4 * held <= HOST.max_bytes, "{held}");
+        assert!(4 * (mbs * (MB + END + Picture::MB as u64 / 8 + 60) + (10 << 20) * IN) <= HOST.max_work);
     }
 }

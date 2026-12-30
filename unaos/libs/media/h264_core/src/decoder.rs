@@ -63,18 +63,7 @@ pub struct Decoder {
     rbsp: Vec<u8>, hrd: HrdNotes,
 }
 
-impl Default for Decoder {
-    fn default() -> Self {
-        Decoder::new()
-    }
-}
-
 impl Decoder {
-    /// A decoder within [`Budget::DEFAULT`].
-    pub fn new() -> Decoder {
-        Self::with_budget(Budget::DEFAULT)
-    }
-
     /// CODECSIZE (SR10631): a decoder that never holds more than `budget` nor does more work a call: a picture past it is an
     /// [`Error::over_budget`], before anything is taken or done for it.
     pub fn with_budget(budget: Budget) -> Decoder {
@@ -116,6 +105,7 @@ impl Decoder {
         self.poc.reset();
         self.cur = None;
         self.out.clear();
+        self.out.meter.held(0);
         self.prev_ref_frame_num = 0;
         self.dims = None;
     }
@@ -143,10 +133,9 @@ impl Decoder {
     /// [`flush`]: Decoder::flush
     pub fn decode_annexb(&mut self, data: &[u8]) -> Result<()> {
         self.out.meter.begin()?;
-        for u in nal::annexb_iter(data) {
-            self.unit(u)?;
-        }
-        Ok(())
+        let r = nal::annexb_iter(data).try_for_each(|u| self.unit(u));
+        self.settle();
+        r
     }
 
     /// Decode one length-prefixed sample (one access unit, ISO/IEC 14496-15) and finish its
@@ -157,12 +146,13 @@ impl Decoder {
         nal::each_length_prefixed(data, self.nal_length_size, |_| ())?;
         let mut first_err = None;
         nal::each_length_prefixed(data, self.nal_length_size, |u| {
-            // A unit past the work is the last one looked at.
-            if first_err.as_ref().and_then(Error::refusal) == Some(Refused::Work) {
+            // A unit past the work, or that the caller stopped, is the last one looked at.
+            let last = |e: &Error| matches!(e.refusal(), Some(Refused::Work | Refused::Stopped));
+            if first_err.as_ref().is_some_and(last) {
                 return;
             }
             if let Err(e) = self.unit(u) {
-                if e.refusal() == Some(Refused::Work) {
+                if last(&e) {
                     first_err = None;
                 }
                 first_err.get_or_insert(e);
@@ -178,12 +168,19 @@ impl Decoder {
     /// The current access unit is complete: finish its picture.
     pub fn end_access_unit(&mut self) {
         self.finish_picture();
+        self.settle();
     }
 
     /// End of stream: finish the current picture and output every frame still held.
     pub fn flush(&mut self) {
         self.finish_picture();
         self.dpb.flush(&mut self.out);
+        self.settle();
+    }
+
+    /// What is not held any more goes back to the account.
+    fn settle(&self) {
+        self.out.meter.held(self.held_bytes());
     }
 
     /// Why an output frame was dropped (past the budget, or no memory), once. [`Self::decode_nal`] and
@@ -200,18 +197,22 @@ impl Decoder {
 
     /// The next frame in output order, if one is ready.
     pub fn next_frame(&mut self) -> Option<Frame> {
-        self.out.pop()
+        let f = self.out.pop();
+        self.settle();
+        f
     }
 
     /// Every frame ready for output, in output order.
     pub fn take_frames(&mut self) -> Vec<Frame> {
-        core::iter::from_fn(|| self.out.pop()).collect()
+        core::iter::from_fn(|| self.next_frame()).collect()
     }
 
     /// Decode one NAL unit (header byte first, no start code or length prefix).
     pub fn decode_nal(&mut self, data: &[u8]) -> Result<()> {
         self.out.meter.begin()?;
-        self.unit(data)
+        let r = self.unit(data);
+        self.settle();
+        r
     }
 
     /// One unit of the call going on.

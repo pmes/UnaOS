@@ -13,7 +13,7 @@ fn the_film_in_the_tree_decodes_as_before() {
     let mut d = Demuxer::open(FILM.to_vec()).unwrap();
     let t = d.video_track().unwrap().clone();
     assert_eq!(t.codec, Codec::Avc);
-    let mut dec = h264_core::Decoder::new();
+    let mut dec = h264_core::Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
     dec.configure_avcc(&t.config).unwrap();
     let (mut h, mut n) = (0xcbf2_9ce4_8422_2325u64, 0u32);
     let mut take = |dec: &mut h264_core::Decoder| {
@@ -50,7 +50,7 @@ fn made_streams_decode_as_before() {
             units.extend(e.push(&f).unwrap().into_iter().flat_map(|a| a.nals));
         }
         units.extend(e.flush().unwrap().into_iter().flat_map(|a| a.nals));
-        let mut d = h264_core::Decoder::new();
+        let mut d = h264_core::Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
         units.iter().for_each(|u| d.decode_nal(u).unwrap());
         d.flush();
         let f = d.take_frames();

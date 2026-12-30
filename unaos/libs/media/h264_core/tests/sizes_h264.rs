@@ -7,6 +7,7 @@
 
 #[path = "../../demux_core/tests/sizes_kit/mod.rs"]
 mod sizes_kit;
+use h264_core::Budget;
 use h264_core::Decoder;
 use sizes_kit::within;
 
@@ -59,7 +60,7 @@ fn stream(w: u32, h: u32, fields: bool) -> Vec<u8> {
 #[test]
 fn a_small_picture_is_answered() {
     within("a_small_picture_is_answered", 10, 32, || stream(4, 4, false), |b| {
-        let mut d = Decoder::new();
+        let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
         let _ = d.decode_annexb(b);
         d.flush();
         assert_eq!(d.take_frames().len(), 1, "the picture was started");
@@ -69,14 +70,14 @@ fn a_small_picture_is_answered() {
 #[test]
 fn a_picture_past_every_level_is_refused() {
     within("a_picture_past_every_level_is_refused", 20, 256, || stream(1024, 1024, false), |b| {
-        assert!(Decoder::new().decode_annexb(b).is_err());
+        assert!(Decoder::with_budget(Budget::for_host_of(16 << 30)).decode_annexb(b).is_err());
     });
 }
 
 #[test]
 fn a_height_past_the_integers_is_refused() {
     within("a_height_past_the_integers_is_refused", 10, 32, || stream(4, 1 << 31, true), |b| {
-        assert!(Decoder::new().decode_annexb(b).is_err());
+        assert!(Decoder::with_budget(Budget::for_host_of(16 << 30)).decode_annexb(b).is_err());
     });
 }
 
@@ -169,7 +170,7 @@ fn skipped(say: &Say, frame_num: u32, n: u32, weights: &[u32]) -> Vec<u8> {
 }
 
 fn answer(b: &[u8]) -> h264_core::Result<usize> {
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     d.decode_annexb(b)?;
     d.flush();
     Ok(d.take_frames().len())
@@ -251,7 +252,7 @@ fn a_macroblock_is_decoded_once() {
 fn a_gap_is_one_picture_however_long() {
     within("a_gap_is_one_picture_however_long", 20, 10, Vec::new, |_| {
         let say = Say { sps: Some((4, 16)), frame_num_bits: 8, ..Say::default() };
-        let mut d = Decoder::new();
+        let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
         d.decode_annexb(&[sets(&say, 60, 34), flat(&say, 0, 2040), skipped(&say, 100, 2040, &[]), skipped(&say, 200, 2040, &[])].concat()).unwrap();
         d.flush();
         let f = d.take_frames();

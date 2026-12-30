@@ -10,6 +10,8 @@ description = "H264CORE (SR133): a from-specification H.264 / AVC decoder (ITU-T
 # Recommendation itself. gneiss_pal's `dsp::video` (MP4 avc1/avc3, Matroska V_MPEG4/ISO/AVC) links it; the kernel may
 # link it by path.
 [dependencies]
+# BUDGETCORE (SR10636): the caller's room and the count against it (no_std, zero deps).
+budget_core = { path = "../../sys/budget_core" }
 
 [features]
 default = []

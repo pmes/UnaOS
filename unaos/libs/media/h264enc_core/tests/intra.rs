@@ -81,7 +81,7 @@ fn m1_smooth_pattern_qp26_decodes_to_the_reconstruction_within_35db() {
     let img = smooth(64, 48);
     let (enc, au) = encode_intra(&img, 26);
     assert!(au.keyframe);
-    let mut dec = Decoder::new();
+    let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
     let f = decode_one(&mut dec, &au);
     assert_decode_is_recon(&f, &enc, 64, 48);
     for c in 0..3 {
@@ -98,7 +98,7 @@ fn m1_flat_frame_decodes_bit_exact_to_the_source() {
     // reconstruct exactly (level 5 / 20 / 10 -> +-16); every later block predicts the value itself.
     let img = flat(64, 48, [144, 144, 112]);
     let (enc, au) = encode_intra(&img, 26);
-    let mut dec = Decoder::new();
+    let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
     let f = decode_one(&mut dec, &au);
     assert_decode_is_recon(&f, &enc, 64, 48);
     for c in 0..3 {
@@ -112,7 +112,7 @@ fn m1_qp_16_and_40_decode_to_the_reconstruction_and_bytes_fall_with_qp() {
     let mut sizes = Vec::new();
     for qp in [16u8, 26, 40] {
         let (enc, au) = encode_intra(&img, qp);
-        let mut dec = Decoder::new();
+        let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
         let f = decode_one(&mut dec, &au);
         assert_decode_is_recon(&f, &enc, 64, 48);
         let db = psnr(&f.planes[0], &img.p[0]);
@@ -126,7 +126,7 @@ fn m1_qp_16_and_40_decode_to_the_reconstruction_and_bytes_fall_with_qp() {
 fn m1_cropped_frame_50x34_decodes_to_50x34() {
     let img = smooth(50, 34);
     let (enc, au) = encode_intra(&img, 26);
-    let mut dec = Decoder::new();
+    let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
     let f = decode_one(&mut dec, &au);
     assert_decode_is_recon(&f, &enc, 50, 34);
     assert_eq!((f.plane_size(1)), (25, 17));
@@ -207,7 +207,7 @@ fn m1_textured_frame_takes_intra4x4_and_decodes_to_the_reconstruction() {
     let img = textured(64, 48);
     for qp in [16u8, 26, 40] {
         let (enc, au) = encode_intra(&img, qp);
-        let mut dec = Decoder::new();
+        let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
         let f = decode_one(&mut dec, &au);
         assert_decode_is_recon(&f, &enc, 64, 48);
         let mut rbsp = Vec::new();
@@ -247,7 +247,7 @@ fn m1_deblock_slice_header_reads_back_idc0() {
     let img = textured(64, 48);
     let mut enc = Encoder::new(Config { width: 64, height: 48, qp: 32, gop: 1, deblock: true, ..Default::default() }).unwrap();
     let au = enc.encode(&img.yuv()).unwrap();
-    let mut dec = Decoder::new();
+    let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
     let f = decode_one(&mut dec, &au);
     assert_decode_is_recon(&f, &enc, 64, 48);
     let mut rbsp = Vec::new();
@@ -276,7 +276,7 @@ fn cabac_every_intra_scene_decodes_to_the_reconstruction() {
                 let cv_au = cv.encode(&img.yuv()).unwrap();
                 let mut enc = Encoder::new(Config { entropy: h264enc_core::Entropy::Cabac, ..base }).unwrap();
                 let au = enc.encode(&img.yuv()).unwrap();
-                let mut dec = Decoder::new();
+                let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
                 let f = decode_one(&mut dec, &au);
                 assert_decode_is_recon(&f, &enc, img.w, img.h);
                 assert_eq!(enc.reconstruction(), cv.reconstruction(), "{name} qp {qp}: the entropy coder moved the reconstruction");
@@ -309,7 +309,7 @@ fn t8x8_every_intra_scene_decodes_to_the_reconstruction() {
                     let off_au = off.encode(&img.yuv()).unwrap();
                     let mut enc = Encoder::new(Config { transform8x8: true, ..base }).unwrap();
                     let au = enc.encode(&img.yuv()).unwrap();
-                    let mut dec = Decoder::new();
+                    let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
                     let f = decode_one(&mut dec, &au);
                     assert_decode_is_recon(&f, &enc, img.w, img.h);
                     if enc.reconstruction() != off.reconstruction() {

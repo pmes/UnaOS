@@ -149,7 +149,6 @@ impl PocState {
 }
 
 /// CODECSIZE (SR10631): the output frames not yet taken, counted with the pictures against the budget.
-#[derive(Default)]
 pub struct Outbox {
     frames: VecDeque<Frame>,
     bytes: u64,
@@ -161,7 +160,7 @@ pub struct Outbox {
 
 impl Outbox {
     pub fn new(meter: Meter) -> Outbox {
-        Outbox { meter, ..Outbox::default() }
+        Outbox { frames: VecDeque::new(), bytes: 0, meter, lost: None }
     }
 
     fn size(f: &Frame) -> u64 {
@@ -192,7 +191,7 @@ impl Outbox {
     }
 
     pub fn clear(&mut self) {
-        *self = Outbox::new(core::mem::take(&mut self.meter));
+        (self.frames, self.bytes, self.lost) = (VecDeque::new(), 0, None);
     }
 }
 

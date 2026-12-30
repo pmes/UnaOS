@@ -78,7 +78,7 @@ struct Run {
 /// the encoder's reconstruction byte for byte.
 fn run(cfg: Config, src: &dyn Fn(usize) -> [Vec<u8>; 3], decode: bool) -> Run {
     let mut enc = Encoder::new(cfg).unwrap();
-    let mut dec = Decoder::new();
+    let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
     let mut r = Run { sizes: Vec::new(), qps: Vec::new() };
     for t in 0..N {
         let p = src(t);
