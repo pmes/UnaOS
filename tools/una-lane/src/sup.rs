@@ -137,7 +137,8 @@ impl Sup<'_> {
 
     // ---- who asks ----
     pub fn tgid(&mut self, tid: u32) -> u32 {
-        if let Some(p) = self.tgid.get(&tid) {
+        // the host gives a dead thread's number out again: remembered only while that thread is there
+        if let Some(p) = self.tgid.get(&tid).filter(|p| std::fs::metadata(format!("/proc/{p}/task/{tid}")).is_ok()) {
             return *p;
         }
         let p = status(tid).get("Tgid").and_then(|v| v.parse().ok()).unwrap_or(tid);

@@ -48,7 +48,12 @@ fn probe() -> Result<&'static PathBuf, &'static String> {
 
 /// `(exit code, name=value lines, all it printed)`
 fn lane_in(bin: &Path, home: &Path, case: &str, args: &[String], opts: &[&str]) -> (i32, BTreeMap<String, i64>, String) {
-    let o = Command::new(LANE).arg("run").arg("--home").arg(home).args(opts).arg("--").arg(bin.join("probe")).arg(case).args(args)
+    // `reuse` hands out process numbers: in a space of its own
+    let mut c = Command::new(if case == "reuse" { "unshare" } else { LANE });
+    if case == "reuse" {
+        c.args(["--pid", "--fork", "--mount-proc", LANE]);
+    }
+    let o = c.arg("run").arg("--home").arg(home).args(opts).arg("--").arg(bin.join("probe")).arg(case).args(args)
         .current_dir(home).stdin(Stdio::null()).output().unwrap();
     let s = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     let v = s.lines().filter_map(|l| l.split_once('=')).filter(|(k, _)| k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
@@ -385,4 +390,13 @@ fn stamps_on_fat_are_whole_seconds_and_say_so() {
     assert_eq!(r.at("a_sec") % 2, 0);
     // and neither set is on by itself
     ask("stamps", &[], &[]).unwrap().is("set", -38);
+}
+
+/// A long build passes the end of the host's process numbers, and they begin again: what the lane knew of a number is of somebody else.
+#[test]
+fn a_number_used_again_is_another_process() {
+    let Some(r) = ask("reuse", &[], &["--waive", "path.*,open.write"]) else { return };
+    for (k, v) in [("same_number", 1), ("fstat", 0), ("size", 1)] {
+        r.is(k, v);
+    }
 }

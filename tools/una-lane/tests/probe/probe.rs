@@ -84,8 +84,11 @@ fn word(b: &[u8], at: usize, n: usize) -> i64 {
     v
 }
 
-/// A thread that sleeps `ms` and ends itself.
+static mut NAMES: [u8; 390] = [0; 390];
+
+/// A thread that asks the lane one thing, sleeps and ends itself.
 unsafe extern "C" fn sleeper() -> ! {
+    s3(63, (&raw mut NAMES) as u64, 0, 0);
     let t = [0u64, 400_000_000];
     s3(35, t.as_ptr() as u64, 0, 0);
     s3(60, 0, 0, 0);
@@ -280,6 +283,28 @@ extern "C" fn main(sp: *const u64) -> ! {
             say("below_given", (at(b"a\0", &mut b) < ahead) as i64);
             t[3] = 1_000_000_000;
             say("odd", sys(280, [CWD, b"a\0".as_ptr() as u64, t.as_ptr() as u64, 0, 0, 0]));
+        }
+        "reuse" => {
+            // a thread's number, once the thread has ended, becomes a process's
+            let t = thread(0);
+            let ms = [0u64, 800_000_000];
+            s3(35, ms.as_ptr() as u64, 0, 0);
+            let (mut n, mut v) = ([0u8; 8], t - 1);
+            for i in (0..8).rev() {
+                n[i] = b'0' + (v % 10) as u8;
+                v /= 10;
+            }
+            let f = open(b"/proc/sys/kernel/ns_last_pid\0", 1);
+            s3(1, f as u64, n.as_ptr() as u64, 8);
+            s3(3, f as u64, 0, 0);
+            if fork() == 0 {
+                say("same_number", (s3(39, 0, 0, 0) == t) as i64);
+                let f = open(b"plain\0", 0) as u64;
+                say("fstat", s3(5, f, bp, 0));
+                say("size", word(&b, 48, 8));
+                s3(231, 0, 0, 0);
+            }
+            sys(61, [u64::MAX, 0, 0, 0, 0, 0]);
         }
         "paths" => {
             say("null", open(b"/dev/null\0", 0));
