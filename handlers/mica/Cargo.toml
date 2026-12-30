@@ -17,4 +17,6 @@ path = "src/main.rs"
 jobs_core = { path = "../../unaos/libs/sys/jobs_core" }
 # The store: the UnaFS library `tools/unafs` wraps (host FileDevice + the in-memory MemDevice).
 unafs = { path = "../../unaos/libs/fs/unafs" }
+# SELFSTAGE (SR2226): filling a volume with the jobs, which the card's builder does with the same code.
+unafs_stage = { path = "../../unaos/libs/fs/unafs_stage", features = ["std"] }
 anyhow = "1.0"

@@ -7,6 +7,7 @@ members = [
     "libs/elessar",
     "libs/resonance",
     "unaos/libs/fs/unafs",
+    "unaos/libs/fs/unafs_stage", # SELFSTAGE (SR2226): what a card's volume is filled with, one code for tools/unafs, mica and the builder
     "unaos/libs/media/demux_core",
     "libs/input/ibus",
     "unaos/libs/sys/helm",

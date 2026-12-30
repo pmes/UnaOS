@@ -20,7 +20,8 @@ use clap::{Parser, Subcommand};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
-use unafs::{AttributeValue, BatchFile, BlockDevice, FileDevice, FileSystem, UnaFS, parse_value};
+use unafs::{AttributeValue, BatchFile, FileDevice, FileSystem, parse_value};
+use unafs_stage::{host::put_tree, volume::stage_filetypes};
 
 mod dump;
 
@@ -751,98 +752,6 @@ fn run_bench_batch(source: &str, out_dir: &str, size_mb: u64) -> Result<()> {
     );
     println!("Images left at:\n  {}\n  {}", perop_img.display(), batch_img.display());
     Ok(())
-}
-
-/// `mkdir -p` inside the vault: every missing component of `path` is made; returns the final id.
-fn mkdir_p<D: BlockDevice>(fs: &mut UnaFS<D>, path: &str) -> Result<u64> {
-    let mut at = String::new();
-    let mut parent = fs.resolve_path("/").context("No root")?;
-    for c in path.split('/').filter(|c| !c.is_empty()) {
-        at.push('/');
-        at.push_str(c);
-        parent = match fs.resolve_path(&at) {
-            Ok(id) => id,
-            Err(_) => fs.mkdir(parent, c.to_string()).with_context(|| format!("mkdir {at}"))?,
-        };
-    }
-    Ok(parent)
-}
-
-/// ROOTDISK2 (B401): the recursive `put` — the CONTENTS of host directory `src` into vault directory
-/// `dest` (made if missing). A file of the same name is replaced (unlink + create, so the old blocks are
-/// released); a directory is merged. One commit per directory, so a large tree (LIB/rustc, ~420 MB) never
-/// stages more than one directory's files. Returns (directories made or merged, files, bytes).
-fn put_tree(fs: &mut FileSystem, src: &Path, dest: &str) -> Result<(usize, usize, u64)> {
-    fs.set_autocommit(false);
-    let mut queue = std::collections::VecDeque::new();
-    queue.push_back((src.to_path_buf(), dest.trim_end_matches('/').to_string()));
-    let (mut dirs, mut files, mut bytes) = (0usize, 0usize, 0u64);
-    while let Some((host, vault)) = queue.pop_front() {
-        let dir_id = mkdir_p(fs, if vault.is_empty() { "/" } else { &vault })?;
-        dirs += 1;
-        let mut rows: Vec<_> = std::fs::read_dir(&host)
-            .with_context(|| format!("read_dir {}", host.display()))?
-            .collect::<std::io::Result<Vec<_>>>()?;
-        rows.sort_by_key(|e| e.file_name());
-        let existing = fs.ls(dir_id).map_err(|e| anyhow::anyhow!("ls {vault}: {e:?}"))?;
-        for e in rows {
-            let ft = e.file_type()?;
-            let name = e.file_name().to_string_lossy().to_string();
-            if ft.is_symlink() {
-                continue; // never followed (the scan_tree rule)
-            }
-            if ft.is_dir() {
-                queue.push_back((e.path(), format!("{}/{}", vault, name)));
-            } else if ft.is_file() {
-                if let Some(old) = existing.iter().find(|x| x.name == name) {
-                    if old.kind == unafs::FileKind::Directory {
-                        anyhow::bail!("{vault}/{name} is a directory in the vault and a file on the host");
-                    }
-                    fs.unlink(dir_id, &name).map_err(|e| anyhow::anyhow!("replace {vault}/{name}: {e:?}"))?;
-                }
-                let data = std::fs::read(e.path()).with_context(|| format!("read {}", e.path().display()))?;
-                let fid = fs.create_file(dir_id, name.clone()).with_context(|| format!("create {vault}/{name}"))?;
-                if !data.is_empty() {
-                    fs.write_data(fid, 0, &data).with_context(|| format!("write {vault}/{name}"))?;
-                }
-                files += 1;
-                bytes += data.len() as u64;
-            }
-        }
-        fs.commit().with_context(|| format!("commit {vault}"))?;
-    }
-    fs.set_autocommit(true);
-    Ok((dirs, files, bytes))
-}
-
-/// CARDREGISTRY (rmbp-ledger B833): the registry onto the volume as the kernel's first build leaves it — `TYPES_DIR`
-/// (with `/system`), every compiled-in type's object not already there created WITH its keys in ONE
-/// `create_files_batch` (the crate fn the kernel's `fs/vfs.rs` batch create calls; BP-storage-7), then the stamp on
-/// the directory. Values from `type_registry_core` (`fresh_objects`, `stamp`), the kernel's own. A present object is
-/// left as it is. `(types, created, stamp)`.
-fn stage_filetypes<D: BlockDevice>(fs: &mut UnaFS<D>) -> Result<(usize, usize, String)> {
-    use type_registry_core as trc;
-    let dir = mkdir_p(fs, trc::TYPES_DIR)?;
-    let present: Vec<String> = fs.ls(dir).map_err(|e| anyhow::anyhow!("ls {}: {e:?}", trc::TYPES_DIR))?.into_iter().map(|e| e.name).collect();
-    let objs = trc::fresh_objects();
-    let n = objs.len();
-    let batch: Vec<BatchFile> = objs
-        .into_iter()
-        .filter(|(leaf, _)| !present.iter().any(|p| p == leaf))
-        .map(|(name, keys)| BatchFile {
-            name,
-            data: Vec::new(),
-            attributes: keys.into_iter().map(|(k, v)| (k.to_string(), AttributeValue::String(v))).collect(),
-        })
-        .collect();
-    let created = batch.len();
-    if created > 0 {
-        fs.create_files_batch(dir, batch).map_err(|e| anyhow::anyhow!("filetypes batch: {e}"))?;
-    }
-    let stamp = trc::stamp();
-    fs.set_attribute(dir, trc::STAMP_KEY.to_string(), AttributeValue::String(stamp.clone()))
-        .context("filetypes stamp")?;
-    Ok((n, created, stamp))
 }
 
 /// Split a vault path into (parent path, entry name). "/a/b/c" -> ("/a/b", "c").
@@ -1613,7 +1522,7 @@ fn run_bench_map(out_dir: &str, sizes: &str, version: u32, files: u64) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use unafs::MemDevice;
+    use unafs::{MemDevice, UnaFS};
 
     #[test]
     fn filetypes_stage_matches_the_core() {
