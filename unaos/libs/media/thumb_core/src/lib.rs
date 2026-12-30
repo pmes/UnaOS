@@ -125,9 +125,9 @@ impl Caps {
     pub fn film_peak(&self) -> u64 {
         self.film_bytes.saturating_add(self.max_pixels.saturating_mul(4).saturating_mul(2)).saturating_add(self.boxed())
     }
-    /// A sound's: the bytes read and one window's samples (at most [`strip::MAX_CHANNELS`] channels of f32 at 192 kHz).
+    /// A sound's: the bytes read and one window's samples (at most [`strip::MAX_CHANNELS`] channels of f32 at [`strip::MAX_RATE`]).
     pub fn sound_peak(&self) -> u64 {
-        self.sound_bytes.saturating_add(192_000 * strip::MAX_CHANNELS as u64 * 4 * self.window_ms as u64 / 1000)
+        self.sound_bytes.saturating_add(strip::MAX_RATE as u64 * strip::MAX_CHANNELS as u64 * 4 * self.window_ms as u64 / 1000)
     }
     fn boxed(&self) -> u64 {
         self.box_w as u64 * self.box_h as u64 * 4
@@ -163,7 +163,9 @@ pub enum Thumb {
     /// A picture, or a film's poster with the film's length.
     Still { pic: Rgba, length_ns: Option<u64> },
     /// A sound's strip (one height 0..=255 per window) and its length.
-    Strip { peaks: Vec<u8>, length_ns: Option<u64> },
+    /// `window_us`: how long a stretch of the sound each height was drawn of, in microseconds: [`Caps::window_ms`], or less where the
+    /// sound is faster than [`strip::MAX_RATE`] (LEDGER SR2115).
+    Strip { peaks: Vec<u8>, length_ns: Option<u64>, window_us: u32 },
     /// A sound's length only (no way to seek into it within the cap).
     Length(u64),
     /// No picture: the card's words only.

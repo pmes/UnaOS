@@ -115,8 +115,8 @@ impl Dpb {
     /// 8.3.2 for the current picture (PicOrderCntVal `poc`) whose first slice header is `sh`. An IRAP picture with
     /// NoRaslOutputFlag 1 first marks every picture unused. A picture of StCurrBefore / StCurrAfter / LtCurr that is
     /// not in the DPB is generated (8.3.3.2, [`Dpb::generate_missing`] at the picture geometry `geo`; HEVCINTERCIP
-    /// SR688); missing Foll pictures are allowed.
-    pub fn apply_rps(&mut self, sh: &SliceHeader, sps: &Sps, geo: &Geometry, poc: i32, irap_no_rasl: bool) -> Result<Rps> {
+    /// SR688); missing Foll pictures are allowed. `ask` is asked before each is made (SR10757).
+    pub fn apply_rps(&mut self, sh: &SliceHeader, sps: &Sps, geo: &Geometry, poc: i32, irap_no_rasl: bool, ask: &mut dyn FnMut() -> Result<()>) -> Result<Rps> {
         if irap_no_rasl {
             self.unmark_all();
         }
@@ -139,9 +139,18 @@ impl Dpb {
             let mut p = lt.poc_lsb as i32;
             let msb = lt.delta_poc_msb_cycle.is_some();
             if msb {
-                p += poc - cycle * max_lsb - (poc & (max_lsb - 1));
+                // 33 cycles of 2^20 by 2^16: taken where it cannot wrap, and held to what a picture of the stream may have.
+                let far = p as i64 + poc as i64 - cycle as i64 * max_lsb as i64 - (poc & (max_lsb - 1)) as i64;
+                if far.abs() > MAX_POC {
+                    return Err(Error::Invalid("delta_poc_msb_cycle_lt"));
+                }
+                p = far as i32;
             }
             if lt.used { lt_curr.push((p, msb)) } else { lt_foll.push((p, msb)) }
+        }
+        // A.4.2: a DPB holds 16 pictures at most. Every one of the set that is missing is made (8.3.3.2), a whole picture each.
+        if before.len() + after.len() + st_foll.len() + sh.long_term.len() > 16 {
+            return Err(Error::Invalid("reference picture set holds more than 16 pictures"));
         }
         let find_lt = |pics: &[DpbPic], (p, msb): (i32, bool)| {
             pics.iter().position(|d| d.is_ref() && if msb { d.pic.poc == p } else { d.pic.poc & (max_lsb - 1) == p })
@@ -149,7 +158,10 @@ impl Dpb {
         let mut keep_lt = Vec::new();
         let mut lt_curr_poc = Vec::new();
         for &e in lt_curr.iter() {
-            let i = find_lt(&self.pics, e).unwrap_or_else(|| self.generate_missing(e.0, true, sps, geo));
+            let i = match find_lt(&self.pics, e) {
+                Some(i) => i,
+                None => ask().map(|_| self.generate_missing(e.0, true, sps, geo))?,
+            };
             keep_lt.push(i);
             lt_curr_poc.push(self.pics[i].pic.poc);
         }
@@ -163,7 +175,10 @@ impl Dpb {
         };
         let mut keep_st = Vec::new();
         for &p in before.iter().chain(after.iter()) {
-            keep_st.push(find_st(&self.pics, p).unwrap_or_else(|| self.generate_missing(p, false, sps, geo)));
+            keep_st.push(match find_st(&self.pics, p) {
+                Some(i) => i,
+                None => ask().map(|_| self.generate_missing(p, false, sps, geo))?,
+            });
         }
         for &p in st_foll.iter() {
             if let Some(i) = find_st(&self.pics, p) {
@@ -178,18 +193,6 @@ impl Dpb {
             }
         }
         Ok(Rps { st_curr_before: before, st_curr_after: after, lt_curr: lt_curr_poc, curr: None })
-    }
-
-    /// CODECSIZE (SR10637): how many pictures [`Self::apply_rps`] will make for `sh`: the references it uses that are not here (a
-    /// long-term one told by its low bits alone).
-    pub fn missing(&self, sh: &SliceHeader, sps: &Sps, poc: i32, irap_no_rasl: bool) -> usize {
-        let mask = (1i32 << sps.log2_max_poc_lsb) - 1;
-        let here = |p: i32, m: i32| !irap_no_rasl && self.pics.iter().any(|d| d.is_ref() && d.pic.poc & m == p & m);
-        let short = sh.rps(sps).map_or(0, |r| {
-            let of = |d: &[i32], u: &[bool]| d.iter().zip(u).filter(|&(&d, &u)| u && !here(poc + d, -1)).count();
-            of(&r.delta_poc_s0, &r.used_s0) + of(&r.delta_poc_s1, &r.used_s1)
-        });
-        short + sh.long_term.iter().filter(|l| l.used && !here(l.poc_lsb as i32, mask)).count()
     }
 
     fn ref_index(&self, poc: i32) -> Option<usize> {
@@ -275,6 +278,11 @@ impl Dpb {
         }
     }
 }
+
+/// The largest PicOrderCntVal a picture may have, either way. A missing reference may stand 2^19 past it, and any two of all these differ by
+/// less than 2^31, so no difference of two wraps (LEDGER SR2109: at 2^30 the two ends did). A stream that never starts over passes it
+/// after 100 days at 60 pictures a second, and is refused.
+pub(crate) const MAX_POC: i64 = 1 << 29;
 
 impl Rps {
     /// HEVCREXTSCC (SR357): the set with the current picture (PicOrderCntVal `poc`) as a reference when `on`

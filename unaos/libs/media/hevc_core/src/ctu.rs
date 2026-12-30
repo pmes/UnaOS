@@ -924,9 +924,7 @@ impl<'a> SliceDecoder<'a> {
                         first_rem = false;
                     }
                     abs[k] = abs[k].saturating_add(r).min(cap);
-                    if abs[k] > 3 * (1 << rice) {
-                        rice = if persistent { rice + 1 } else { (rice + 1).min(4) };
-                    }
+                    rice = next_rice(abs[k], rice, persistent);
                 }
                 if abs[k] >= 2 {
                     first2 = 0;
@@ -1240,6 +1238,23 @@ impl<'a> SliceDecoder<'a> {
             self.stat_coeff[sb_type] = s - 1;
         }
     }
+}
+
+/// cRiceParam after a level of `abs` (9.3.3.11). StatCoeff can start it at 31, whose three times 2^31 is past u32 (SR2080).
+fn next_rice(abs: u32, rice: u32, persistent: bool) -> u32 {
+    if abs as u64 <= 3u64 << rice {
+        rice
+    } else if persistent {
+        rice + 1
+    } else {
+        (rice + 1).min(4)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_rice_parameter_of_31_has_a_next() {
+    assert_eq!((next_rice(1 << 22, 31, true), next_rice(4, 0, true), next_rice(3, 0, true), next_rice(49, 4, false)), (31, 1, 0, 4));
 }
 
 /// sig_coeff_flag ctxInc (9.3.4.2.5); HEVCREXTTOOLS (SR345): `ts_ctx` is transform_skip_context_enabled_flag with

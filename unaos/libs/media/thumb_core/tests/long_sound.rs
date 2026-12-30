@@ -87,7 +87,7 @@ fn twelve_hours_of_pcm_make_a_strip_within_the_caps() {
     MOST.store(before, Relaxed);
     let t = make(Kind::Sound, src.clone(), &Caps::HOST, &Arc::new(AtomicBool::new(false)), &mut TestHost::new());
     let (held, read) = (MOST.load(Relaxed) - before, src.read.load(Relaxed));
-    let Thumb::Strip { peaks, length_ns } = t else { panic!("{t:?}") };
+    let Thumb::Strip { peaks, length_ns, .. } = t else { panic!("{t:?}") };
     assert_eq!((peaks.len(), length_ns), (Caps::HOST.windows as usize, Some(HOURS * 3600 * 1_000_000_000)));
     // each window is as loud as the hour it lies in
     assert!(peaks[0] > 0 && peaks[39] > 4 * peaks[0] && peaks.windows(2).all(|w| w[0] <= w[1]), "{peaks:?}");

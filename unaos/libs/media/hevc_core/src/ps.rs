@@ -272,6 +272,9 @@ pub fn parse_vps(rbsp: &[u8]) -> Result<Vps> {
         }
         let n = ue_max(&mut r, 1024, "vps_num_hrd_parameters")?;
         for i in 0..n {
+            if r.overran() {
+                return Err(Error::Truncated); // 1,024 sets are not read from nothing (SR2080)
+            }
             r.ue(); // hrd_layer_set_idx
             let cprms = if i > 0 { r.flag() } else { true };
             let h = parse_hrd(&mut r, cprms, v.max_sub_layers_minus1 as u32);
@@ -446,10 +449,7 @@ pub fn parse_st_rps(r: &mut BitReader, idx: usize, num_sets: usize, sets: &[StRp
         }
         let rf = &sets[idx - delta_idx];
         let sign = r.flag();
-        let abs = r.ue() as i32 + 1;
-        if abs > 1 << 15 {
-            return Err(Error::Invalid("abs_delta_rps_minus1"));
-        }
+        let abs = ue_max(r, (1 << 15) - 1, "abs_delta_rps_minus1")? as i32 + 1;
         let delta_rps = if sign { -abs } else { abs };
         let n = rf.num_delta_pocs();
         let mut used = vec![false; n + 1];
@@ -762,8 +762,8 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
     if r.flag() {
         let bl = r.u(4) + 1;
         let bc = r.u(4) + 1;
-        let lmin = r.ue() + 3;
-        let lmax = lmin + r.ue();
+        let lmin = ue_max(&mut r, 2, "log2_min_pcm_luma_coding_block_size_minus3")? + 3;
+        let lmax = lmin + ue_max(&mut r, 2, "log2_diff_max_min_pcm_luma_coding_block_size")?;
         s.pcm = Some(Pcm { bit_depth_luma: bl, bit_depth_chroma: bc, log2_min_cb: lmin, log2_max_cb: lmax, loop_filter_disabled: r.flag() });
         if bl > s.bit_depth_luma || bc > s.bit_depth_chroma || lmax > 5.min(s.log2_ctb) {
             return Err(Error::Invalid("pcm parameters"));
@@ -909,7 +909,12 @@ pub fn parse_pps(rbsp: &[u8]) -> Result<Pps> {
     p.cabac_init_present_flag = r.flag();
     p.num_ref_idx_l0_default_active = ue_max(&mut r, 14, "num_ref_idx_l0_default_active_minus1")? + 1;
     p.num_ref_idx_l1_default_active = ue_max(&mut r, 14, "num_ref_idx_l1_default_active_minus1")? + 1;
-    p.init_qp = 26 + r.se();
+    // 7.4.3.3.1: -(26 + QpBdOffsetY) .. 25; the depth is the SPS's, so the widest (16 bits) here and the slice's own check of SliceQpY.
+    let qp = r.se();
+    if !(-74..=25).contains(&qp) {
+        return Err(Error::Invalid("init_qp_minus26"));
+    }
+    p.init_qp = 26 + qp;
     p.constrained_intra_pred_flag = r.flag();
     p.transform_skip_enabled_flag = r.flag();
     p.cu_qp_delta_enabled_flag = r.flag();
@@ -962,7 +967,7 @@ pub fn parse_pps(rbsp: &[u8]) -> Result<Pps> {
         p.scaling_list = Some(ScalingList::parse(&mut r)?);
     }
     p.lists_modification_present_flag = r.flag();
-    p.log2_parallel_merge_level = r.ue() + 2;
+    p.log2_parallel_merge_level = ue_max(&mut r, 4, "log2_parallel_merge_level_minus2")? + 2;
     p.slice_segment_header_extension_present_flag = r.flag();
     if r.flag() {
         let range = r.flag();
@@ -973,20 +978,24 @@ pub fn parse_pps(rbsp: &[u8]) -> Result<Pps> {
         if range {
             let e = &mut p.range_ext;
             if p.transform_skip_enabled_flag {
-                e.log2_max_transform_skip_block_size_minus2 = r.ue();
+                e.log2_max_transform_skip_block_size_minus2 = ue_max(&mut r, 3, "log2_max_transform_skip_block_size_minus2")?;
             }
             e.cross_component_prediction_enabled_flag = r.flag();
             e.chroma_qp_offset_list_enabled_flag = r.flag();
             if e.chroma_qp_offset_list_enabled_flag {
-                e.diff_cu_chroma_qp_offset_depth = r.ue();
+                e.diff_cu_chroma_qp_offset_depth = ue_max(&mut r, 3, "diff_cu_chroma_qp_offset_depth")?;
                 let n = ue_max(&mut r, 5, "chroma_qp_offset_list_len_minus1")? + 1;
                 for _ in 0..n {
-                    e.cb_qp_offset_list.push(r.se());
-                    e.cr_qp_offset_list.push(r.se());
+                    let (cb, cr) = (r.se(), r.se());
+                    if !(-12..=12).contains(&cb) || !(-12..=12).contains(&cr) {
+                        return Err(Error::Invalid("cb_qp_offset_list / cr_qp_offset_list"));
+                    }
+                    e.cb_qp_offset_list.push(cb);
+                    e.cr_qp_offset_list.push(cr);
                 }
             }
-            e.log2_sao_offset_scale_luma = r.ue();
-            e.log2_sao_offset_scale_chroma = r.ue();
+            e.log2_sao_offset_scale_luma = ue_max(&mut r, 6, "log2_sao_offset_scale_luma")?;
+            e.log2_sao_offset_scale_chroma = ue_max(&mut r, 6, "log2_sao_offset_scale_chroma")?;
         }
         // HEVCREXTSCC (SR357): the SCC body, unless multilayer / 3D bodies (not read) come first.
         if p.scc_extension_flag {
@@ -1039,12 +1048,13 @@ impl Geometry {
                     v.push(((i + 1) * total) / n - (i * total) / n);
                 }
             } else {
-                let sum: u32 = explicit.iter().sum();
-                if sum >= total {
+                // Each is at most 2^32 - 1 and there are 21 at most: the sum is taken where it cannot wrap (SR2080).
+                let sum: u64 = explicit.iter().map(|&n| n as u64).sum();
+                if sum >= total as u64 {
                     return Err(Error::Invalid("tile sizes exceed the picture"));
                 }
                 v.extend_from_slice(explicit);
-                v.push(total - sum);
+                v.push(total - sum as u32);
             }
             Ok(v)
         };
@@ -1135,8 +1145,12 @@ pub fn hvcc_reorder_depth(hvcc: &[u8]) -> Option<u32> {
     let mut rbsp = Vec::new();
     crate::nal::unescape(nal.get(2..)?, &mut rbsp);
     let sps = parse_sps(&rbsp).ok()?;
-    Some(sps.highest_ordering().max_num_reorder_pics)
+    Some(sps.highest_ordering().max_num_reorder_pics.min(MAX_DPB))
 }
+
+/// A.4.2: the most pictures a DPB holds at any level. A stream may state more and is decoded all the same ([`crate::Decoder::set_strict_levels`]
+/// refuses it); no more than these wait their turn (LEDGER SR2080: a depth of 2^32 kept every picture of the stream).
+pub const MAX_DPB: u32 = 16;
 
 // ---------------------------------------------------------------- screen content coding extension (HEVCREXTSCC)
 
@@ -1214,9 +1228,9 @@ fn parse_pps_scc(r: &mut BitReader) -> Result<PpsScc> {
     let mut e = PpsScc { curr_pic_ref_enabled_flag: r.flag(), residual_adaptive_colour_transform_enabled_flag: r.flag(), ..Default::default() };
     if e.residual_adaptive_colour_transform_enabled_flag {
         e.slice_act_qp_offsets_present_flag = r.flag();
-        let y = r.se() - 5;
-        let cb = r.se() - 5;
-        let cr = r.se() - 3;
+        let y = r.se().saturating_sub(5);
+        let cb = r.se().saturating_sub(5);
+        let cr = r.se().saturating_sub(3);
         e.act_qp_offset = [y, cb, cr];
         if e.act_qp_offset.iter().any(|v| !(-12..=12).contains(v)) {
             return Err(Error::Invalid("PpsActQpOffset outside -12..12"));

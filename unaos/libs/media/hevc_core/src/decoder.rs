@@ -22,12 +22,12 @@ use alloc::vec::Vec;
 use crate::budget::{Budget, Meter, Refused};
 use crate::ctu::{SliceDecoder, Storage};
 use crate::deblock::deblock_picture;
-use crate::dpb::{Dpb, RefList, Rps};
+use crate::dpb::{Dpb, RefList, Rps, MAX_POC};
 use crate::inter::InterCtx;
 use crate::limits;
 use crate::nal::{self, NalHeader, AUD_NUT, CRA_NUT, EOB_NUT, EOS_NUT, PPS_NUT, SPS_NUT, SUFFIX_SEI_NUT, VPS_NUT};
 use crate::picture::{Picture, SliceInfo};
-use crate::ps::{parse_pps, parse_sps, parse_vps, Geometry, Pps, Sps, Vps};
+use crate::ps::{parse_pps, parse_sps, parse_vps, Geometry, Pps, Sps, Vps, MAX_DPB};
 use crate::sao::sao_picture;
 use crate::sei::{self, HashCheck, PictureHash};
 use crate::slice::{parse_slice_header, peek_pps_id, SliceHeader, SliceType};
@@ -236,19 +236,24 @@ impl Decoder {
 
     /// Decode one length-prefixed sample (one access unit, ISO/IEC 14496-15) and finish its picture.
     pub fn decode_sample(&mut self, data: &[u8]) -> Result<()> {
-        let units = nal::length_prefixed_units(data, self.nal_length_size)?;
         self.meter.begin(self.held_bytes())?;
-        let mut first_err = None;
-        for u in units {
+        self.meter.prepay(data.len(), limits::PREFIX)?;
+        nal::each_length_prefixed(data, self.nal_length_size, |_| {})?; // every length is right before the first unit is decoded
+        let (mut first_err, mut over) = (None, false);
+        nal::each_length_prefixed(data, self.nal_length_size, |u| {
+            if over {
+                return;
+            }
             if let Err(e) = self.unit(u) {
                 // a unit past the work, or that the caller stopped, is the last one looked at
                 if matches!(e.refusal(), Some(Refused::Work | Refused::Stopped)) {
                     first_err = Some(e);
-                    break;
+                    over = true;
+                } else {
+                    first_err.get_or_insert(e);
                 }
-                first_err.get_or_insert(e);
             }
-        }
+        })?;
         self.end_access_unit();
         match first_err.or_else(|| self.take_lost()) {
             Some(e) => Err(e),
@@ -356,6 +361,9 @@ impl Decoder {
     }
 
     fn decode_rbsp(&mut self, h: &NalHeader, rbsp: &[u8]) -> Result<()> {
+        if matches!(h.nal_type, VPS_NUT | SPS_NUT | PPS_NUT) {
+            self.meter.charge(1, limits::SET)?;
+        }
         match h.nal_type {
             0..=9 | 16..=21 => self.decode_slice(h, rbsp),
             VPS_NUT => {
@@ -415,12 +423,13 @@ impl Decoder {
         if nal.is_rasl() && self.skip_rasl {
             return Ok(());
         }
+        self.meter.charge(1, limits::SLICE)?;
         let pps_id = peek_pps_id(rbsp, nal)? as usize;
         if first {
             let pps = self.pps.get(pps_id).cloned().flatten().ok_or(Error::Invalid("slice references a missing PPS"))?;
             let sps = self.sps.get(pps.sps_id as usize).cloned().flatten().ok_or(Error::Invalid("PPS references a missing SPS"))?;
             let sh = parse_slice_header(rbsp, nal, &sps, &pps, None)?;
-            let poc = self.picture_order(nal, &sh, &sps);
+            let poc = self.picture_order(nal, &sh, &sps)?;
             if self.strict_levels {
                 crate::level::check_level(&sps, &pps)?;
             }
@@ -453,7 +462,7 @@ impl Decoder {
     }
 
     /// 8.3.1 PicOrderCntVal, NoRaslOutputFlag and the prevTid0Pic bookkeeping of the picture starting with `sh`.
-    fn picture_order(&mut self, nal: &NalHeader, sh: &SliceHeader, sps: &Sps) -> i32 {
+    fn picture_order(&mut self, nal: &NalHeader, sh: &SliceHeader, sps: &Sps) -> Result<i32> {
         let irap = nal.is_irap();
         let no_rasl = irap && (nal.is_idr() || nal.is_bla() || self.first_picture || nal.nal_type != CRA_NUT);
         if irap {
@@ -475,6 +484,9 @@ impl Decoder {
             }
         };
         let poc = msb + lsb;
+        if (poc as i64).abs() > MAX_POC {
+            return Err(Error::Invalid("PicOrderCntVal past 2^29")); // prevTid0Pic stays, so the sums above never pass 2^31
+        }
         if nal.temporal_id == 0 && !nal.is_rasl() && !nal.is_radl() && !nal.is_slnr() {
             self.prev_tid0_poc = poc;
         }
@@ -487,20 +499,21 @@ impl Decoder {
             self.dpb.clear();
         }
         self.first_picture = false;
-        poc
+        Ok(poc)
     }
 
     fn start_picture(&mut self, nal: &NalHeader, sh: &SliceHeader, sps: Sps, pps: Pps, poc: i32) -> Result<()> {
         let chroma = sps.chroma_format().ok_or(Error::Unsupported("separate colour planes (HEVCREXT)"))?;
         self.meter.output(sps.width as u64 * sps.height as u64)?;
-        let geo = Geometry::new(&sps, &pps)?;
-        // This picture, those that stand in for lost references, and beside them the copy SAO reads or the frame going out.
-        let lost = self.dpb.missing(sh, &sps, poc, nal.is_irap() && self.skip_rasl);
         let n = limits::samples(sps.width as u64 * sps.height as u64, chroma);
-        let need = limits::made(&sps, &geo, chroma) * (1 + lost as u64) + 3 * n;
         self.settle();
+        self.meter.fits(2 * n)?; // the tables of the geometry are smaller than its planes
+        let geo = Geometry::new(&sps, &pps)?;
+        // This picture, and beside it the copy SAO reads or the frame going out.
+        let one = limits::made(&sps, &geo, chroma);
+        let need = one + 3 * n;
         self.meter.hold_total(self.held_bytes() + need)?;
-        self.meter.prepay(lost, n * limits::SAMPLE)?;
+        self.meter.prepay(n as usize, limits::MADE)?;
         let mut pic = Picture::with_chroma(sps.width as usize, sps.height as usize, &geo, chroma);
         pic.poc = poc;
         pic.tag = self.tag;
@@ -519,10 +532,23 @@ impl Decoder {
         }
         pic.crop = (x0, y0, pic.width - cw, pic.height - chh);
         let o = sps.highest_ordering();
-        let latency = if o.max_latency_increase_plus1 != 0 { o.max_num_reorder_pics + o.max_latency_increase_plus1 - 1 } else { 0 };
-        self.bump = (o.max_num_reorder_pics, latency, o.max_dec_pic_buffering_minus1 + 1);
+        let latency = if o.max_latency_increase_plus1 != 0 { o.max_num_reorder_pics.saturating_add(o.max_latency_increase_plus1 - 1) } else { 0 };
+        self.bump = (o.max_num_reorder_pics.min(MAX_DPB), latency, o.max_dec_pic_buffering_minus1.min(MAX_DPB) + 1);
+        // 7.4.2.4.2: another SPS may be activated only where the DPB is emptied. A stream that changes its size, format or depth
+        // elsewhere refers to pictures that cannot stand for its own: they are shown, and none is kept (SR2080).
+        if self.dpb.pics.iter().any(|d| !d.pic.same_shape(&pic)) {
+            self.bump_all();
+            self.dpb.clear();
+        }
         // 8.3.2 (an IRAP with NoRaslOutputFlag 1 marks every picture unused), then C.5.2.2: make room in the DPB.
-        let rps = self.dpb.apply_rps(sh, &sps, &geo, poc, nal.is_irap() && self.skip_rasl)?.with_curr(pps.scc.curr_pic_ref_enabled_flag, poc);
+        // Each picture that stands in for a lost reference is asked for where it is made (SR10757).
+        let mut all = self.held_bytes() + need;
+        let mut ask = || {
+            all += one;
+            self.meter.hold_total(all)?;
+            Ok(self.meter.prepay(n as usize, limits::SAMPLE + limits::MADE)?)
+        };
+        let rps = self.dpb.apply_rps(sh, &sps, &geo, poc, nal.is_irap() && self.skip_rasl, &mut ask)?.with_curr(pps.scc.curr_pic_ref_enabled_flag, poc);
         let (reorder, latency, max_dec) = self.bump;
         // HEVCSCCTAIL (SR365, HEVCREXT-SCC-DPB; SPEC-CHECK): C.5.2.2 with the current picture's own slot when it is a
         // reference of its own slices (pps_curr_pic_ref_enabled_flag).
@@ -533,10 +559,12 @@ impl Decoder {
     }
 
     fn decode_segment(&mut self, sh: SliceHeader, rbsp: &[u8]) -> Result<()> {
-        self.meter.charge(1, limits::SLICE)?;
+        let held = self.held_bytes();
         let Some(cur) = self.cur.as_mut() else {
             return Err(Error::Invalid("no picture"));
         };
+        let n = limits::samples((cur.pic.width * cur.pic.height) as u64, cur.pic.chroma);
+        self.meter.hold_total(held + 3 * n + limits::SLICE_BYTES)?;
         let (slice_idx, addr_rs) = if sh.dependent_slice_segment_flag {
             if cur.pic.slices.is_empty() {
                 self.cur = None;
@@ -635,5 +663,25 @@ impl Decoder {
     /// absent here stayed grey: the DPB was empty or the nearest picture did not fit).
     pub fn take_concealed(&mut self) -> Vec<crate::dpb::Concealed> {
         core::mem::take(&mut self.dpb.concealed)
+    }
+}
+
+#[cfg(test)]
+mod hevcbudget_tests {
+    use super::*;
+
+    /// SR2080: PicOrderCntVal stops at 2^29, and the sum that reaches it does not wrap.
+    #[test]
+    fn a_picture_order_past_every_stream_is_refused() {
+        let nal = NalHeader { nal_type: 1, layer_id: 0, temporal_id: 0 };
+        let sps = Sps { log2_max_poc_lsb: 16, ..Default::default() };
+        let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
+        d.first_picture = false;
+        d.prev_tid0_poc = (1 << 29) - 65_536;
+        let sh = |lsb| SliceHeader { pic_order_cnt_lsb: lsb, ..Default::default() };
+        assert_eq!(d.picture_order(&nal, &sh(32_768), &sps), Ok((1 << 29) - 32_768));
+        assert_eq!(d.picture_order(&nal, &sh(0), &sps), Ok(1 << 29));
+        assert!(d.picture_order(&nal, &sh(1), &sps).is_err());
+        assert!(d.picture_order(&nal, &sh(1), &sps).is_err(), "a refused picture moves nothing");
     }
 }

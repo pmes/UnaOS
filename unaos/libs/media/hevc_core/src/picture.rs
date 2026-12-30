@@ -174,6 +174,11 @@ impl Picture {
         }
     }
 
+    /// The two pictures' samples can stand for one another: the size, the format and the depths are the same.
+    pub(crate) fn same_shape(&self, o: &Picture) -> bool {
+        (self.width, self.height, self.chroma, self.bit_depth, self.bit_depth_c) == (o.width, o.height, o.chroma, o.bit_depth, o.bit_depth_c)
+    }
+
     #[inline]
     pub fn idx4(&self, x: usize, y: usize) -> usize {
         (y >> 2) * self.w4 + (x >> 2)

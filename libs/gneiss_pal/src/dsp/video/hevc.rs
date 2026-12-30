@@ -13,8 +13,6 @@
 //! `check_supported`) are `DecodeError::Unsupported` with the decoder's own reason; COLOURONE422 (SR359): 4:2:2 / 4:4:4 and
 //! unequal luma / chroma depths reach the Player (hevc_core's 4:2:0-only opt-in is no longer set).
 
-use std::collections::VecDeque;
-
 use super::h264::to_frame;
 use super::{DecodeError, Frame, VideoDecoder};
 use crate::dsp::demux::{Packet, Timebase, Track};
@@ -25,7 +23,6 @@ pub struct HevcDecoder {
     timebase: Timebase,
     /// Samples are length-prefixed (an hvcC was present) rather than Annex B.
     length_prefixed: bool,
-    ready: VecDeque<Frame>,
 }
 
 fn map_err(e: hevc_core::Error) -> DecodeError {
@@ -42,19 +39,18 @@ pub use hevc_core::ps::hvcc_reorder_depth;
 
 impl HevcDecoder {
     pub fn new(track: &Track) -> Result<HevcDecoder, DecodeError> {
-        let mut film = crate::dsp::room::Film::new(track.width, track.height, hevc_core::picture_work);
+        HevcDecoder::within(track, crate::dsp::room::host())
+    }
+
+    /// [`HevcDecoder::new`] in the room its caller states.
+    pub fn within(track: &Track, room: budget_core::Budget) -> Result<HevcDecoder, DecodeError> {
+        let mut film = crate::dsp::room::Film::within(room, track.width, track.height, hevc_core::picture_work);
         let mut dec = hevc_core::Decoder::with_budget(film.packet()); // COLOURONE422 (SR359): to_frame carries every format and depth; no 4:2:0-only opt-in
         let length_prefixed = !track.config.is_empty();
         if length_prefixed {
             dec.configure_hvcc(&track.config).map_err(map_err)?;
         }
-        Ok(HevcDecoder { dec, film, timebase: track.timebase, length_prefixed, ready: VecDeque::new() })
-    }
-
-    fn collect(&mut self) {
-        while let Some(f) = self.dec.next_frame() {
-            self.ready.push_back(to_frame(f));
-        }
+        Ok(HevcDecoder { dec, film, timebase: track.timebase, length_prefixed })
     }
 }
 
@@ -65,7 +61,7 @@ impl VideoDecoder for HevcDecoder {
 
     fn decode(&mut self, pkt: &Packet) -> Result<Option<Frame>, DecodeError> {
         if pkt.data.is_empty() {
-            return Ok(self.ready.pop_front());
+            return Ok(self.dec.next_frame().map(to_frame));
         }
         self.dec.set_budget(self.film.packet());
         self.dec.set_tag(self.timebase.to_ns(pkt.pts));
@@ -74,23 +70,21 @@ impl VideoDecoder for HevcDecoder {
         } else {
             let r = self.dec.decode_annexb(&pkt.data);
             self.dec.end_access_unit();
-            r
+            r.and(self.dec.take_lost().map_or(Ok(()), Err))
         };
         self.film.spent(self.dec.work_done());
-        self.collect();
         r.map_err(map_err)?;
-        Ok(self.ready.pop_front())
+        // one a packet: the others wait in the core's queue, which its budget counts (SR2108)
+        Ok(self.dec.next_frame().map(to_frame))
     }
 
     fn flush(&mut self) -> Vec<Frame> {
         self.dec.flush();
-        self.collect();
-        self.ready.drain(..).collect()
+        self.dec.take_frames().into_iter().map(to_frame).collect()
     }
 
     fn reset(&mut self) {
         self.dec.reset();
-        self.ready.clear();
     }
 }
 

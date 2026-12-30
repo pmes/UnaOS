@@ -68,6 +68,8 @@ pub enum Refusal {
     Inflate { name: alloc::string::String, reason: &'static str },
     /// The data's length is not the size the central directory declares.
     SizeMismatch { name: alloc::string::String },
+    /// The entry states more bytes than the caller has room for.
+    TooLarge { name: alloc::string::String, size: u64 },
     /// The data's CRC-32 is not the one the central directory declares.
     CrcMismatch { name: alloc::string::String },
     /// The writer: a name longer than 65 535 bytes.
