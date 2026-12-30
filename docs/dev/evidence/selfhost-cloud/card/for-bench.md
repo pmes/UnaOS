@@ -1,4 +1,18 @@
 FROM THE CLOUD SEAT, selfbuild. The builder steps (SH-5).
+
+TAKE THIS SHA: 64d4ca9e543d8242c1ee3979201af7e08fb21602
+It joins the card branch and unite (0a9ba5c2a) in one tree. It
+stays on exec-rmbp-selfcard until a firmware has read the card.
+What the join changed here:
+ a. unaos/Cargo.lock. Against unite: + demangle_core git_core
+    tar_core una-card una-res unafs_stage x86_core, all ours.
+    Against the card branch: + math_core, - thiserror
+    - thiserror-impl. No registry crate changed.
+ b. The pack: 78 crates (was 80), 6,538,678 bytes. The builder
+    no longer compiles a procedural macro by way of unafs.
+ c. No arroyo line and no command changed. arroyo's lines below
+    are counted at 4ddd9daaa; unite did not touch arroyo.
+
 Branch exec-rmbp-selfcard. arroyo's lines are at 4ddd9daaa.
 
 FIRST, IT BINDS YOUR STEP 10. The machine must never open the
@@ -10,9 +24,9 @@ workspace. unafs, una-card and mica are. Step 8 links them into
 the builder as libraries; no `cargo run --manifest-path
 ../tools/...` may remain on that road.
 
-THE PACK. VENDOR.TGZ: 80 crates, 6,595,185 bytes. The kernel
+THE PACK. VENDOR.TGZ: 78 crates, 6,538,678 bytes. The kernel
 with every feature of image-line.env was built from it alone,
-no network: 5 min 44 s.
+no network: 4 min 55 s.
 
 STRICTER THAN YOUR ARROYO. The new gates refuse where the old
 ones said nothing. Nothing we build today is hit.
@@ -31,14 +45,11 @@ ones said nothing. Nothing we build today is hit.
 
  f. A card with no kernel.elf on the ESP tree.
 
-A QUESTION. /jobs/owed is made from the newest FLIGHT<n>.md,
-which is evidence and so is not on the card. A card built ON
-UnaOS will have no /jobs/owed. I read your kernel so
-(crates/kernel/src/fs/jobs.rs:530-539): no file gives no flight
-and no names, and `jobs next` ranks without them, as on a card
-older than that file. Is that what you want? The builder says
-at that point: "This source has no flight papers, so the card
-does not say what the last flight still owed."
+/jobs/owed. Settled by you: a card built ON UnaOS has none. The
+builder says it by name: "This source has no flight papers, so
+the card does not say what the last flight still owed." Your
+kernel reads that as a card older than the file
+(crates/kernel/src/fs/jobs.rs:530-539).
 
 COMMITS, in order
   5b056ff9b  5b, evidence stays off the card
@@ -253,19 +264,19 @@ STEP V. vendor-along puts the crates beside the source.
     unaos/builder:
       cargo run -q --release -- vendor-along \
         "$WORKSPACE_DIR/target/x86_64_esp"
-    It writes VENDOR.TGZ (6,595,185 bytes) and VENDOR.SHA. It
+    It writes VENDOR.TGZ (6,538,678 bytes) and VENDOR.SHA. It
     starts no program and fetches nothing; a crate missing from
     cargo's cache is refused by name (then: cargo fetch).
  2. VENDOR.SHA:
       <64 hex>  VENDOR.TGZ
       channel  nightly-2026-10-26
-      crates   80 of them std 31
+      crates   78 of them std 31
  3. Unpacked it is one folder, cargo-home/: config.toml,
     vendor/<name>-<version>/, .vendor-manifest. Give cargo
       CARGO_HOME=<where>/cargo-home
     The folder must keep the name cargo-home: its config finds
     vendor/ by it. Cargo writes into it, so it must be
-    writable. 41,861,120 bytes, 6,864 files.
+    writable. 41,533,440 bytes, 6,740 files.
  4. On UnaOS there is no cache of archives, only this folder.
     There the builder packs again from it, the same bytes:
       vendor-along <folder> --from <where>/cargo-home/vendor
@@ -276,10 +287,10 @@ STEP V. vendor-along puts the crates beside the source.
     move the pin, the pack follows with no edit. If that
     toolchain's rust-src is not there it is refused by name.
  6. Built with no network from a CARGO_HOME holding only the
-    pack: STAT and AETHER (same bytes as from the cache), the
-    kernel with every feature of image-line.env (5 min 44 s on
-    2 jobs, 5 GB of memory in use at most, on the whole
-    machine), the loader with unaos_ivb, the builder.
+    pack: the 17 programs, the kernel with every feature of
+    image-line.env (4 min 55 s on 2 jobs, 3.5 GB of memory in
+    use at most, on the whole machine), the loader with
+    unaos_ivb, the builder.
  7. NOT JUDGED: cargo on UnaOS reading it. That is yours.
 
 STEP 7. The gates of the built kernel.
@@ -363,5 +374,6 @@ STEP 8. The card.
       cargo build -p unafs-cli -p mica -p una-card
       UNAOS_CARD_TOOLS=<target>/debug cargo test \
         -p unaos-builder card::      (from unaos/)
-11. The builder now compiles unafs, and so thiserror with its
-    procedural macro. The kernel does already; the pack has it.
+11. The builder compiles unafs as the kernel links it. Since the
+    join that asks for nothing from the registry but what the
+    lock already had.

@@ -22,3 +22,9 @@ features, 33,338 symbols, the instruction boundaries) does not hang on them.
 To ask it again: `UNAOS_KERNEL_ELF=<file> cargo test -p unaos-builder kernel_gates entry_check` in unaos/, with the loader
 beside it at EFI/BOOT/BOOTX64.EFI. For the entry gate on the 17 programs as
 they are staged: UNAOS_STAGED_ELFS=<file>:<file>:... (UNAOS_ELF_OUT, for strip and symbols, wants them as linked.)
+
+## Again, on the tree joined with unite
+
+- tree: 64d4ca9e5, same folder, environment and command; CARGO_HOME: the pack of 78 crates and nothing else
+- sha256 bff048b70534a1dc31321c4fe63d8df2da8238f36409fda433384b6b2457fc17; 4 min 55 s on 2 jobs
+- the gates' tests on it: as on the first, all green
