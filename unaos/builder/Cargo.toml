@@ -20,6 +20,8 @@ amber_core = { path = "../libs/sys/amber_core" }
 elf_core = { path = "../libs/sys/elf_core" }
 demangle_core = { path = "../libs/sys/demangle_core" }
 una-res = { path = "../../tools/una-res" }
+# SELFELFS (SR2187): the ring-3 window's numbers, from the one place that has them.
+una-abi = { path = "../crates/una-abi" }
 
 [dev-dependencies]
 # A FAT reader that is not ours, to read the image back with.

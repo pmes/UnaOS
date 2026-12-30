@@ -576,6 +576,7 @@ dependencies = [
  "fatfs",
  "git_core",
  "tar_core",
+ "una-abi",
  "una-res",
 ]
 
