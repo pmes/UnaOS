@@ -76,6 +76,7 @@
 // `:: AETHER: zoom -> PASS pct=<p> w=<lw> h=<lh> ::`; `:: AETHER: bookmark -> PASS on=<0|1> n=<n> saved=<rc> ::`;
 // `:: AETHER: download -> PASS|FAIL how=<link|save> name=<n> bytes=<n> to=<path> rc=<rc> ::`.
 
+use alloc::borrow::Cow;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cell::Cell;
@@ -283,6 +284,8 @@ pub struct Chrome {
     /// FONTSIZE (SR10610): the active page is the browser's own ([`Page::own`]), and whether a click on the mark holds its note open.
     own: bool,
     note: bool,
+    /// Where the note was painted (x, y, w, h).
+    note_at: Cell<(i32, i32, i32, i32)>,
 }
 
 impl Chrome {
@@ -317,6 +320,7 @@ impl Chrome {
             field: Cell::new(0),
             own: false,
             note: false,
+            note_at: Cell::new((0, 0, 0, 0)),
         }
     }
 
@@ -378,7 +382,13 @@ impl Chrome {
 
     fn over(&self) -> bool {
         let (x, y) = self.ptr;
-        x >= 0 && y >= 0 && x < self.pw && y < self.ph && (y < self.page_y() || x < self.page_x() || self.in_menu(x, y))
+        x >= 0 && y >= 0 && x < self.pw && y < self.ph && (y < self.page_y() || x < self.page_x() || self.in_menu(x, y) || self.in_note(x, y))
+    }
+
+    /// Whether (x, y) is on the note a click holds open.
+    fn in_note(&self, x: i32, y: i32) -> bool {
+        let (nx, ny, nw, nh) = self.note_at.get();
+        self.note && self.mark() && x >= nx && x < nx + nw && y >= ny && y < ny + nh
     }
 
     /// AETHERSIDETABS2 (SR143): tab `id`'s favicon tile (`sidetabs::FAVICON_PX` square RGBA, what
@@ -943,6 +953,20 @@ pub fn is_download(path: &str) -> bool {
 
 /// Save the volume file `path` in `<home>/Desktop` under the model's name.
 pub fn download(app: &mut App, path: &str, how: &[u8]) {
+    save(app, path, how, || crate::read_volume(path).map(|(b, _)| Cow::Owned(b)));
+}
+
+/// FONTSIZE (SR10610): save the page on view: one of the network as the bytes it came as, with no request; one of the volume is read
+/// again.
+fn save_page(app: &mut App, page: &Page) {
+    if crate::net::is_net(&page.path) {
+        save(app, &page.path, b"save", || page.source.as_deref().map(Cow::Borrowed).ok_or(una_abi::ENOENT));
+    } else {
+        download(app, &page.path, b"save");
+    }
+}
+
+fn save<'a>(app: &mut App, path: &str, how: &[u8], read: impl FnOnce() -> Result<Cow<'a, [u8]>, i64>) {
     let url = url_of(path);
     let mut l = Line::new(b":: AETHER: download -> ");
     let fail = |l: &mut Line, why: &[u8], code: i64| {
@@ -954,11 +978,11 @@ pub fn download(app: &mut App, path: &str, how: &[u8]) {
         app.flash(String::from("download: no home (no session)"));
         return;
     };
-    let bytes = match crate::fetch(path) {
-        Ok((b, _)) => b,
+    let bytes = match read() {
+        Ok(b) => b,
         Err(e) => {
             fail(&mut l, b"unreadable", e);
-            app.flash_address("download: cannot read ", url, None);
+            app.flash_address(if crate::net::is_net(path) { "not saved, did not load: " } else { "download: cannot read " }, url, None);
             return;
         }
     };
@@ -1031,7 +1055,7 @@ fn omni_enter(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
                 // A scheme-less name: a file beside the page when the volume has one (`keys.html`), else the web.
                 // Only a VOLUME file is probed: beside a network page the name would resolve to a URL, and probing it would be
                 // a navigation of its own.
-                let beside = if has_scheme { None } else { crate::resolve(&page.path, &u).ok().map(|(p, _)| p).filter(|p| !crate::net::is_net(p) && crate::fetch(p).is_ok()) };
+                let beside = if has_scheme { None } else { crate::resolve(&page.path, &u).ok().map(|(p, _)| p).filter(|p| !crate::net::is_net(p) && crate::read_volume(p).is_ok()) };
                 match beside {
                     Some(_) => (b"file", u),
                     None if has_scheme => (b"url", u),
@@ -1317,8 +1341,15 @@ pub fn input(app: &mut App, page: &mut Page, fonts: &mut Fonts, ev: u64) -> Opti
     // FONTSIZE (SR10610): a key, or a press anywhere but on the mark, puts the mark's note away.
     let press = input_ev_type(ev) == INPUT_EV_BUTTON && p as u8 & 1 != 0 && app.buttons & 1 == 0;
     if app.ch.note && (input_ev_type(ev) == INPUT_EV_KEY_DOWN || press && hit(&app.ch, app.ch.ptr.0, app.ch.ptr.1) != Hot::Warn) {
+        let on = press && !app.ch.menu && app.ch.in_note(app.ch.ptr.0, app.ch.ptr.1);
         app.ch.note = false;
         app.dirty = true;
+        if on {
+            // The press is spent, and so is its release.
+            app.buttons = p as u8;
+            app.ch.pressed = Some(Hot::None);
+            return None;
+        }
     }
     match input_ev_type(ev) {
         INPUT_EV_KEY_DOWN if app.ch.menu && p as u8 == KEY_ESC => {
@@ -1352,8 +1383,7 @@ pub fn input(app: &mut App, page: &mut Page, fonts: &mut Fonts, ev: u64) -> Opti
                     if page.path == NEWTAB {
                         Line::new(b":: AETHER: download -> FAIL reason=newtab how=save ::").wire();
                     } else {
-                        let path = page.path.clone();
-                        download(app, &path, b"save");
+                        save_page(app, page);
                     }
                 }
                 0x80 => zoom_step(app, 0),
@@ -2153,6 +2183,7 @@ fn paint_note(ch: &Chrome, cv: &mut Canvas, fonts: &Fonts, sk: &Skin) {
         }
     }
     let h = note_row(size) * lines.len() as i32 + 2 * MENU_PAD;
+    ch.note_at.set((x - 1, y - 1, w + 2, h + 2));
     rrect(cv, x - 1, y - 1, w + 2, h + 2, MENU_R + 1, sk.field_line, false);
     rrect(cv, x, y, w, h, MENU_R, sk.bar, false);
     for (k, s) in lines.iter().enumerate() {

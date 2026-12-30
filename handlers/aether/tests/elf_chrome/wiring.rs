@@ -314,16 +314,16 @@ fn a_click_lands_in_the_whole_address() {
 
 // ---- round 11 -------------------------------------------------------------------------------------------------------
 
-use crate::net::stand::{asked, network, Answer};
+use crate::net::stand::{asked, network, sent, Answer};
 
 fn page_at(url: &str, html: &str) -> Answer {
-    Answer { url: String::from(url), to: None, body: html.as_bytes().to_vec() }
+    Answer { url: String::from(url), to: None, body: html.as_bytes().to_vec(), cookie: None }
 }
 fn sent_on(url: &str, to: &str) -> Answer {
-    Answer { url: String::from(url), to: Some(String::from(to)), body: Vec::new() }
+    Answer { url: String::from(url), to: Some(String::from(to)), body: Vec::new(), cookie: None }
 }
 fn picture(url: &str) -> Answer {
-    Answer { url: String::from(url), to: None, body: pixel_core::png::encode::encode_rgba(2, 2, &[200; 16]).unwrap() }
+    Answer { url: String::from(url), to: None, body: pixel_core::png::encode::encode_rgba(2, 2, &[200; 16]).unwrap(), cookie: None }
 }
 
 impl Window {
@@ -378,7 +378,7 @@ fn an_https_page_asks_for_nothing_over_http() {
     ];
     for (kind, tag) in kinds {
         for (named, answers, asks, comes) in &cases {
-            let copy = |a: &Answer| Answer { url: a.url.clone(), to: a.to.clone(), body: a.body.clone() };
+            let copy = |a: &Answer| Answer { url: a.url.clone(), to: a.to.clone(), body: a.body.clone(), cookie: a.cookie.clone() };
             let html = alloc::format!("<p>text</p>{}", tag.replace('@', named));
             let mut all: Vec<Answer> = answers.iter().map(copy).collect();
             all.push(page_at(page, &html));
@@ -535,4 +535,147 @@ fn what_is_typed_is_always_seen() {
         }
     }
     println!("the least room for typed text from 160 px up: {least} px");
+}
+
+// ---- round 12 -------------------------------------------------------------------------------------------------------
+
+/// F56: Ctrl+S asks for nothing: the bytes that made the page are what is saved, whatever its server would say now. A page that did
+/// not load says so.
+#[test]
+fn saving_a_page_makes_no_request() {
+    let url = "https://a.example/report";
+    let mut net = vec![page_at(url, "<p>as it came")];
+    let one = network(core::mem::take(&mut net));
+    let mut w = Window::at("https://start.example/", "");
+    w.app.ch.home = Some(String::from("/home/x"));
+    w.load(url);
+    assert_eq!(w.page.source.as_deref(), Some(b"<p>as it came".as_slice()));
+    drop(one);
+    let _two = network(vec![sent_on(url, "http://a.example/report"), page_at("http://a.example/report", "<p>other")]);
+    let save = input_ev_pack(INPUT_EV_KEY_DOWN, 0x13);
+    w.send(save);
+    // A host has no Desktop to look on, so the road ends at the name; what it would write is what `save` is given.
+    assert_eq!(asked(), [""; 0]);
+    let mut given = Vec::new();
+    save_with(&mut w.app, url, w.page.source.as_deref(), &mut given);
+    assert_eq!(given, b"<p>as it came");
+    // One that did not load.
+    w.load("https://gone.example/");
+    assert_eq!(asked(), ["https://gone.example/"]);
+    w.send(save);
+    assert_eq!(asked(), [""; 0]);
+    assert!(w.app.flash.as_ref().unwrap().text.starts_with("not saved, did not load"));
+}
+
+/// What the read step of a save yields.
+fn save_with(app: &mut App, path: &str, held: Option<&[u8]>, given: &mut Vec<u8>) {
+    save(app, path, b"test", || {
+        let b = held.ok_or(una_abi::ENOENT)?;
+        given.extend_from_slice(b);
+        Ok(Cow::Borrowed(b))
+    });
+}
+
+/// F57: a host that gives no answer is asked once for a page's parts, with a short wait; the other hosts are asked, another port of it
+/// too, and the next page asks again.
+#[test]
+fn a_silent_host_is_asked_once() {
+    let page = "https://a.example/";
+    let mut html = String::new();
+    for k in 0..12 {
+        html.push_str(&alloc::format!("<img src=http://drops.example/{k}.png><img src=http://quiet.example/{k}.png>"));
+    }
+    html.push_str("<img src=http://drops.example:8443/x.png><img src=https://b.example/p.png><img src=https://b.example/none.png><img src=https://c.example/p.png>");
+    html.push_str("<link rel=icon href=http://drops.example/i.png>");
+    let _net = network(vec![page_at(page, &html), picture("https://b.example/p.png"), picture("https://c.example/p.png")]);
+    let mut w = Window::at("https://start.example/", "");
+    let want = [
+        page,
+        "https://drops.example/0.png",
+        "https://quiet.example/0.png",
+        "https://drops.example:8443/x.png",
+        "https://b.example/p.png",
+        "https://b.example/none.png",
+        "https://c.example/p.png",
+    ];
+    for _ in 0..2 {
+        w.load(page);
+        assert_eq!(asked(), want);
+        assert_eq!(w.pictures(), (2, 26));
+        assert!(!w.icon());
+        let waits: Vec<u64> = sent().iter().map(|s| s.2).collect();
+        assert!(waits[0] == crate::net::FETCH_MS && waits[1..].iter().all(|&w| w <= 5_000), "{waits:?}");
+    }
+}
+
+/// F58: a press on the note is the browser's: it puts the note away and no link under it is followed. The next one is the page's.
+#[test]
+fn a_press_on_the_note_is_not_the_page_s() {
+    let mut w = Window::at("http://a.example/", "");
+    w.paint();
+    w.point(geo(&w.app.ch).omni.0 + FIELD_PAD + 3, w.app.ch.bar_y() + ctl() / 2);
+    w.click();
+    w.paint();
+    let (x, y, nw, nh) = w.app.ch.note_at.get();
+    let (px, py) = (x + nw / 2, y + nh / 2);
+    assert!(w.app.ch.note && py > w.app.ch.page_y());
+    let mut to_page = |w: &mut Window, ev: u64| input(&mut w.app, &mut w.page, &mut w.fonts, ev).is_some();
+    let (down, up) = (input_ev_pack(INPUT_EV_BUTTON, 1), input_ev_pack(INPUT_EV_BUTTON, 0));
+    assert!(!to_page(&mut w, input_ev_pack(INPUT_EV_MOUSE_ABS, una_abi::input_ev_xy_payload(px, py))));
+    assert!(!to_page(&mut w, down) && !w.app.ch.note);
+    assert!(!to_page(&mut w, up));
+    assert!(to_page(&mut w, input_ev_pack(INPUT_EV_MOUSE_ABS, una_abi::input_ev_xy_payload(px, py))));
+    assert!(to_page(&mut w, down));
+}
+
+/// F59: an `https` picture that sends to itself is asked again, as often as any redirect.
+#[test]
+fn an_address_that_sends_to_itself_is_a_loop() {
+    let (page, pic) = ("https://a.example/", "https://b.example/p.png");
+    let _net = network(vec![page_at(page, &alloc::format!("<img src={pic}>")), sent_on(pic, pic)]);
+    let mut w = Window::at("https://start.example/", "");
+    w.load(page);
+    let n = asked().iter().filter(|u| *u == pic).count();
+    assert_eq!(n, http_core::redirect::MAX_REDIRECTS + 1);
+    assert_eq!(w.pictures(), (0, 1));
+}
+
+/// F60: another site's pictures carry only the cookies that site gave for such use, the second as the first, and what the page's own
+/// site gets, and the next page, is as if they had not been asked for.
+#[test]
+fn a_picture_carries_no_cookie_of_a_visit() {
+    let bank = "https://bank60.example/";
+    let with = |url: &str, c: &str| Answer { cookie: Some(String::from(c)), ..page_at(url, "<p>text<img src=/own.png>") };
+    let evil = "https://evil60.example/";
+    let pics = "<img src=https://bank60.example/1.png><img src=https://bank60.example/2.png>";
+    let _net = network(vec![
+        with(bank, "strict=1; SameSite=Strict; Secure"),
+        with("https://bank60.example/lax", "lax=1; SameSite=Lax; Secure"),
+        with("https://bank60.example/plain", "plain=1"),
+        with("https://bank60.example/none", "none=1; SameSite=None; Secure"),
+        page_at(evil, pics),
+        picture("https://bank60.example/own.png"),
+        Answer { cookie: Some(String::from("sly=1; Secure")), ..picture("https://bank60.example/1.png") },
+        picture("https://bank60.example/2.png"),
+    ]);
+    let mut w = Window::at("https://start.example/", "");
+    for p in ["", "lax", "plain", "none"] {
+        w.load(&alloc::format!("{bank}{p}"));
+    }
+    let of = |url: &str| {
+        let all = sent();
+        let mut c: Vec<String> = all.iter().rfind(|s| s.0 == url).unwrap().1.split("; ").map(String::from).collect();
+        c.sort();
+        c.join(" ")
+    };
+    assert_eq!(of("https://bank60.example/own.png"), "lax=1 none=1 plain=1 strict=1");
+    w.load(evil);
+    let all = sent();
+    for p in ["1.png", "2.png"] {
+        assert_eq!(all.iter().find(|s| s.0.ends_with(p)).unwrap().1, "none=1", "{p}");
+    }
+    // From there to the bank: a visit from another site.
+    w.load(bank);
+    let first = sent().into_iter().find(|s| s.0 == bank).unwrap().1;
+    assert!(first.contains("lax=1") && !first.contains("strict=1") && !first.contains("sly"), "{first}");
 }

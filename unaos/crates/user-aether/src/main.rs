@@ -228,6 +228,8 @@ struct Page {
     pdf: Option<pdf::View>,
     /// FONTSIZE (SR10610): the browser wrote this page, because nothing came from `path`.
     own: bool,
+    /// FONTSIZE (SR10610): the bytes a page of the network came as, which is what is saved.
+    source: Option<Vec<u8>>,
 }
 
 impl Page {
@@ -253,6 +255,7 @@ impl Page {
             links,
             pdf: None,
             own: false,
+            source: None,
         }
     }
 
@@ -478,6 +481,11 @@ fn fetch(path: &str) -> Result<(Vec<u8>, String), i64> {
     if net::is_net(path) {
         return net::fetch(path); // AETHERNET (SR110): (body, final URL) off the network
     }
+    read_volume(path)
+}
+
+/// [`fetch`] for what must not make a request: the volume alone.
+fn read_volume(path: &str) -> Result<(Vec<u8>, String), i64> {
     let mut err = 0i64;
     let twin = alloc::format!("/boot{}", path);
     let tries: [&str; 2] = [path, if path.starts_with("/system/") { twin.as_str() } else { "" }];
@@ -500,19 +508,24 @@ fn fetch(path: &str) -> Result<(Vec<u8>, String), i64> {
 }
 
 /// FONTSIZE (SR10610): THE road of everything a page holds, whatever its kind (this program has two: a picture, [`image_inputs`],
-/// and the page's icon, [`favicon`]): `href` resolved against the page at `page`, and fetched. What a page that came over `https`
-/// holds is asked for over `https` or not at all (`net::fetch_secure`), so nothing on a page without the header's mark came over
-/// `http`. None: `href` leads nowhere this program goes.
+/// and the page's icon, [`favicon`]): `href` resolved against the page at `page`, and fetched. What an `https` page
+/// holds is asked for over `https` or not at all (`net::fetch_sub`), so nothing on an `https` page came over `http`. A page of the
+/// volume has no mark either, and its `http` pictures are fetched as they are. None: `href` leads nowhere this program goes.
 fn subresource(page: &str, href: &str) -> Option<(String, Result<Vec<u8>, i64>)> {
     let (src, _) = resolve(page, href).ok()?;
-    let secure = page.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("https:"));
-    let got = if secure && net::is_net(&src) { net::fetch_secure(&src) } else { fetch(&src) };
+    let got = if net::is_net(&src) { net::fetch_sub(page, &src) } else { read_volume(&src) };
     Some((src, got.map(|(bytes, _)| bytes)))
 }
 
 /// Load `path` as the page (`push` = a new history entry; Back/Forward move along the list instead).
 fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how: &[u8], push: bool) {
     let fetched = if path == chrome::NEWTAB { Ok((chrome::newtab_html(app).into_bytes(), String::from(path))) } else { fetch(path) }; // SR109
+    let source = fetched.as_ref().ok().filter(|_| net::is_net(path)).and_then(|(b, _)| {
+        let mut v = Vec::new();
+        v.try_reserve_exact(b.len()).ok()?;
+        v.extend_from_slice(b);
+        Some(v)
+    });
     let (fetched, view) = pdf::take(path, fetched, fonts, app.w, app.h - paint::status_h()); // PDF4KERNEL (B999): a PDF opens as a pdf::View
     let (html, got, code) = match fetched {
         Ok((b, got)) => (String::from_utf8_lossy(&b).into_owned(), Some(got), 0),
@@ -532,6 +545,7 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
     let mut new = Page::open(&html, got.unwrap_or_else(|| String::from(path)), app.w, app.h);
     new.pdf = view; // PDF4KERNEL (B999)
     new.own = !read;
+    new.source = source;
     drop(html);
     let old = core::mem::replace(page, new);
     old.free(); image_inputs(page); // AETHERIMAGEINPUTELF (SR683): an image input's bitmap before lay, which sizes its box
@@ -1182,6 +1196,7 @@ fn open_arg(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts) {
 /// `image_blit` draws it; a failed or missing image leaves the AltText caption. Wire (only on a page with an image
 /// input): `:: AETHER: images -> n=<inputs> decoded=<k> fail=<n-k> ::`.
 fn image_inputs(page: &Page) {
+    net::new_page();
     let doc = page.doc;
     let mut got: alloc::collections::BTreeMap<usize, pixel_core::Image> = alloc::collections::BTreeMap::new();
     let (mut n, mut ok) = (0i64, 0i64); let mut failed = alloc::collections::BTreeSet::new(); // AETHERIMGALTELF (SR695): the admitted nodes that got no bitmap

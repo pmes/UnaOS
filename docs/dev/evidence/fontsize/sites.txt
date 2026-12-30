@@ -120,17 +120,40 @@ SITES OF ROUND 4 (the review of 76125c9c2; W = the test in tests/sizes_work.rs)
  F21 budget.rs a line's budget           about one glyph's for each character               W a_line_of_dense_glyphs_has_four_times_its_need
  raster.rs Rasterizer::new and signed_area have the form they had on 48f9cd707 (blank, empty when refused), so svg_core is as it was.
 
+SITES OF ROUND 12 (the review of 0fcd6035b; C = handlers/aether/tests/elf_chrome)
+ F56 chrome.rs save_page, main.rs        Ctrl+S makes no request: a page of the network is     C saving_a_page_makes_no_request
+     Page::source, read_volume           saved as the bytes it came as (4 MiB at most, held
+                                         with the page, a second copy for a PDF). One that
+                                         did not load: "not saved, did not load"
+ F57 net.rs Elf::refused, connecting,    a part of a page waits 4 s for a connection. A host   C a_silent_host_is_asked_once
+     new_page                            and port without an answer (name, connection, TLS,
+                                         30 s of silence) is not asked again for that page.
+                                         STILL TRUE: pictures load on the window's one
+                                         thread, before the layout; 30 silent hosts are 2
+                                         minutes, 30 that connect and say nothing are 15.
+                                         The name's own wait is the kernel's. QUEUE ELFPICTHREAD
+ F58 chrome.rs in_note, input            a press on the note puts it away and is spent, with   C a_press_on_the_note_is_not_the_page_s
+                                         its release
+ F59 main.rs subresource, net.rs         the comments; an `https` address that sends to        C an_address_that_sends_to_itself_is_a_loop
+     Elf::next_hop                       itself is followed 20 times, then "too many"
+ F60 net.rs Sub, Elf::context            a part of a page: cross-site when its site is not     C a_picture_carries_no_cookie_of_a_visit
+     (fetchseq.rs: site_of made public)  the page's, no navigation, so only `SameSite=None`
+                                         cookies go; the next navigation counts from the
+                                         page. http_core's cookie rule was right and is
+                                         unchanged
+
 SITES OF ROUND 11 (the review of 67d152181; C = handlers/aether/tests/elf_chrome)
  F52 main.rs subresource                 the one road of what a page holds. On a page that     C an_https_page_asks_for_nothing_over_http
-     net.rs fetch_secure, upgraded,      came over `https`: `http` becomes `https`, same       C an_http_page_is_as_it_was
+     net.rs fetch_sub, upgraded,         came over `https`: `http` becomes `https`, same       C an_http_page_is_as_it_was
      Elf::next_hop                       host, path, query and named port; every redirect
                                          too; what does not answer there has failed.
      Roads (every caller of `fetch` in the program was read):
        <img>                             main.rs image_inputs -> subresource; alt text
        <input type=image>                main.rs image_inputs -> subresource; alt text
        the icon, declared or /favicon.ico  main.rs favicon -> subresource; the letter tile
-     It loads no style sheet, script, font, frame, media or script fetch. The other callers fetch the page itself (load) or
-     read the volume (download, a file beside the page).
+     It loads no style sheet, script, font, frame, media or script fetch. `load` fetches the page itself. Reading the
+     volume alone: a link that saves, a file beside the page. (As of round 11 Ctrl+S on a page of the network fetched it
+     again and followed any redirect; this list missed it. Round 12, F56.)
      Seen, not changed: a page from the network may name a picture by a `file:` address, and the volume is read for it.
  F53 chrome.rs Hot::Warn, paint_note     the pointer on the mark, or a click, shows under the  C the_mark_says_what_it_means
                                          bar, whole, on as many lines as it takes: "Not
@@ -318,6 +341,12 @@ tests/sizes_fuzz.rs     optimised, 20,000 cases for each of five faces and 19,73
 Callers                 svg_core, pdf_core: their suites pass. text_host: 85 passed, 1 failed (db.rs
                         resolution_and_fallback_vs_fontconfig, the order of the host's own fontconfig list); the same failure with the
                         same lists on 48f9cd707. aether: type-checked, its tests not run.
+
+RUNS OF ROUND 12 (2026-12-29)
+AETHER.ELF              handlers/aether/tests/elf_text.rs 10 passed; elf_chrome 34 passed. The host's clock stands still: the 4 s are
+                        read from the deadline, not waited for. The write to the Desktop is not exercised, only what it is given.
+Type checks             aether: x86_64 and aarch64. Not run in a kernel, on a machine or against a server; ledger-check and the aether
+                        library's tests not run.
 
 RUNS OF ROUND 11 (2026-12-29)
 AETHER.ELF              handlers/aether/tests/elf_text.rs 10 passed; elf_chrome 29 passed. The network of the test is a list of answers
