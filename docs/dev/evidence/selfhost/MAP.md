@@ -64,7 +64,22 @@ rustc. A pipe holds 64 KiB. The host-side list comes from the cloud's exec-rmbp-
 
 ### b. An offline build
 Needs: every crate on the disk. Exists: no vendor folder. The kernel workspace has 87 packages, 45 from the registry, 32 MB unpacked, none from
-git. rust-src for build-std is 80 MB. The host-side list comes from the cloud's exec-rmbp-selfsurf.
+git. rust-src for build-std is 80 MB.
+
+The two lists side by side, for the x86_64 kernel, the bootloader and the builder (ours by `cargo tree --offline --locked`,
+2026-12-30; the cloud's is `docs/dev/evidence/selfhost-cloud/offline.md` at 715290e13):
+
+| | the cloud | here |
+|---|---|---|
+| the lock, `unaos/Cargo.lock` | 45 crates, 17 MB, 34 MB on disk | 45 crates, 17.2 MB, 31.7 MiB on disk |
+| used by the three | 40 crates, "14.1 MiB" | 40 crates, 14.2 MB, **without** the feature `smolnet` |
+| used by the three, as `./arroyo esp-x86` builds them | not counted | **45 crates, 17.2 MB** |
+
+The five: `smoltcp` 0.14.0 (2.19 MB), `heapless` 0.9.3 (0.66 MB), `managed` 0.8.0 (0.07 MB), `hash32` 0.3.1 (0.03 MB),
+`stable_deref_trait` 1.2.1 (0.02 MB): 2.97 MB in all, the network stack and what it brings.
+Why they differ: the cloud read the features out of `builder/src/main.rs` by the `is_ok()` lines, and says so. `smolnet` is on
+unless told not to (`UNAOS_NOSMOLNET`, line 1182, an `is_err()` line). So the image line needs all 45. The rest of the
+difference, 32 against 17 MB, was ours: disk blocks and not bytes.
 
 ### c. Memory
 rustc on the kernel crate, on the host, peaked at **2597736 KiB (2.5 GiB)** RSS in one process, over 118 s with 6 threads, release
