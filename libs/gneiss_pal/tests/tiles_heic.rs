@@ -167,3 +167,20 @@ fn a_canvas_past_the_room_is_not_made() {
     });
     assert!(decode_heif(&make()).is_ok_and(|p| (p.width, p.height) == (8192, 8192)));
 }
+
+/// HEVCJOIN (SR10785): a box of 8,192 by 8,192 is the largest there is, and the 64 beside a box let its stream be 8,256 high: 68 million pixels were
+/// decoded, and then refused. Now they are refused before a plane is made; the box's own size is shown.
+#[test]
+fn a_stream_past_the_largest_box_is_refused_before_it_is_made() {
+    let photo = |h: u32| {
+        let [v, s, p, i] = flat(8192, h);
+        let tile = ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&i), props: vec![build::hvcc(&build::hvcc_record(&[&v, &s, &p])), build::ispe(8192, 8192)], ..Default::default() };
+        build::still(1, &[tile])
+    };
+    let room = hevc_core::Budget::for_host_of(8 << 30);
+    // under a ceiling of 32 MB a plane that is tried for is another answer, or none
+    within("a_stream_past_the_largest_box_is_refused_before_it_is_made", 20, 32, || photo(8256), |b| {
+        assert_eq!(decode_heif_within(b, room).err(), Some(Error::TooLarge));
+    });
+    assert!(decode_heif_within(&photo(8192), room).is_ok_and(|p| (p.width, p.height) == (8192, 8192)));
+}

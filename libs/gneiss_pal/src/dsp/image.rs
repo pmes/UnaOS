@@ -240,7 +240,8 @@ fn still_room(host: budget_core::Budget, stated: Option<(u32, u32)>, tiles: u64,
 #[cfg(any(feature = "hevc", feature = "av1"))]
 fn item_room(room: &budget_core::Budget, ispe: Option<(u32, u32)>, past: u64, beside: u64) -> budget_core::Budget {
     ispe.filter(|&(w, _)| w != 0).map_or(*room, |(w, h)| {
-        let n = (w as u64 + past).saturating_mul(h as u64 + past);
+        // and never past what any picture may be: a box at the edge has no room beside it (SR2114, SR10785)
+        let n = (w as u64 + past).saturating_mul(h as u64 + past).min(MAX_PIXELS as u64);
         room.with_output(n).with_bytes(room.max_bytes.min(n.saturating_mul(48).saturating_add(beside)))
     })
 }
