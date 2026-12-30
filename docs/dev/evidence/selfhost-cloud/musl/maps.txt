@@ -6,4 +6,5 @@
   cargo: 1 runs, {'mmap': 4634, 'munmap': 4047, 'mprotect': 8, 'mremap': 1}, anonymous by size {'<=16K': 2293, '<=128K': 1434, '<=4K': 868, '>1M': 8, '<=1M': 22}, most alive at once 2509 (that run: {'mmap': 4634, 'munmap': 4047, 'mprotect': 8, 'mremap': 1})
   rust-lld: 2 runs, {'mmap': 798, 'munmap': 246, 'mprotect': 8, 'mremap': 1}, anonymous by size {'<=16K': 366, '<=128K': 170, '<=4K': 208, '<=1M': 13}, most alive at once 444 (that run: {'mmap': 646, 'munmap': 199, 'mprotect': 4, 'mremap': 1})
   rustc: 11 runs, {'mmap': 245586, 'munmap': 245026, 'mprotect': 66, 'mremap': 347}, anonymous by size {'<=16K': 106959, '<=128K': 30672, '<=4K': 104946, '>1M': 352, '<=1M': 2442}, most alive at once 43684 (that run: {'mmap': 212789, 'munmap': 212722, 'mprotect': 20, 'mremap': 331})
-maps alive at most 43627; the list alone: 213112 mmap 5.6 s, 213053 munmap 5.1 s
+as vm.rs keeps them: entries at most 43627; the list alone: 213112 mmap 7.2 s, 213053 munmap 6.7 s
+joined to a neighbour: entries at most 3859; the list alone: 213112 mmap 0.0 s, 213053 munmap 0.6 s
