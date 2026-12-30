@@ -19,7 +19,25 @@ fn fair(r: &Result<usize, VfsError>) -> bool {
     }
 }
 
-/// `:: LISTBUSY: names=4 list=<n|refusal> window=<n|refusal> cleared=4 -> PASS|FAIL|SKIP ::`
+/// The listing a Linux program gets while one entry is busy three times: its names, and how many entries were asked about. An
+/// entry that answered is not asked again (SR10808). `None` = no such programs on this kernel.
+fn program(_dir: &str, _who: &str, _busy: &str) -> Option<(usize, u32)> {
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    {
+        use crate::arch::linuxabi::{names, sys};
+        use core::sync::atomic::Ordering::Relaxed;
+        names::forget();
+        let before = sys::ASKS.load(Relaxed);
+        inject(_busy, 3);
+        let n = sys::list_dir(_dir, _who).map_or(0, |v| v.iter().filter(|(e, _)| NAMES.contains(&e.as_str())).count());
+        inject_clear();
+        return Some((n, sys::ASKS.load(Relaxed) - before));
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+/// `:: LISTBUSY: names=4 list=<n|refusal> window=<n|refusal> program=<(n, asks)> cleared=4 -> PASS|FAIL|SKIP ::`
 pub fn selftest() {
     let mt = crate::shell::vfs_mount_table();
     let Some((who, home)) = crate::fs::pathauth::session_principal().zip(crate::prefs::home()) else {
@@ -43,9 +61,10 @@ pub fn selftest() {
     inject(&busy, 1);
     let two = window();
     inject_clear();
+    let three = program(&dir, &who, &busy);
     let clear = (list(), window());
     let _ = fx.close(&mt);
     let whole = clear.0 == Ok(NAMES.len()) && clear.1 == Ok(NAMES.len());
-    let pass = made == NAMES.len() && whole && fair(&one) && fair(&two);
-    serial_println!(":: LISTBUSY: names={} list={:?} window={:?} cleared={:?} -> {} ::", made, one, two, clear, if pass { "PASS" } else { "FAIL" });
+    let pass = made == NAMES.len() && whole && fair(&one) && fair(&two) && three.is_none_or(|t| t == (NAMES.len(), NAMES.len() as u32));
+    serial_println!(":: LISTBUSY: names={} list={:?} window={:?} program={:?} cleared={:?} -> {} ::", made, one, two, three, clear, if pass { "PASS" } else { "FAIL" });
 }

@@ -139,3 +139,42 @@ Wire lines of round 2 (SELFBUILD7), 2026-12-30. QEMU with KVM, 6 GB, 6 cores, no
 [selfbuild7] :: LINUXABI: path=cargo-edited exit=0 syscalls=46 enosys=[] ms=335 -> PASS ::
 :: SELFBUILD7: fionbio=ok std_found=3/3 lld_dyn=skip(window) hello_warm_ms=33817 cargo_version=ok cargo_build=ok ran=ok unchanged=ok edit_3s=ok edit_same_second=ok threads_max=64 sigmask=fail eintr=fail cloexec=fail mtime=fail -> FAIL ::
 :: TESTS: ran=1 pass=13 fail=2 failed=[selfbuild7] skipped=[] ::
+
+== RED on purpose: stat, lstat, fstat and newfstatat give zero times (as before SR10796). Both edits are missed, exit 0. By itself in the same boot: E0463, open of the library folder -11 after 33 s (SR10808) ==
+:: LISTBUSY: names=4 list=Err(Backend("busy")) window=Err(Backend("busy")) cleared=(Ok(4), Ok(4)) -> PASS ::
+[selfbuild7] syskat6 fail fionbio=ok fionread=ok cloexec=ok utimens=fail(41) link=ok statfs=ok random=ok checks=46 fail=41
+[selfbuild7] syskat7 fail threads=64 sigmask=ok eintr=ok cloexec=ok mtime=fail(40) dev=ok clock=fail(55) clock_ns=550 checks=51
+[selfbuild7] hello: none_kept=1:135720ms cold=1:122992ms warm=1:53864ms
+[selfbuild7] rustc: [1m[91merror[E0463][0m[1m: can't find crate for `std`[0m
+[selfbuild7] rustc:   [1m[94m|[0m
+[selfbuild7] rustc:   [1m[94m= [0m[1mnote[0m: the `x86_64-unknown-linux-musl` target may not be installed
+[selfbuild7] rustc:   [1m[94m= [0m[1mhelp[0m: consider downloading the target with `rustup target add x86_64-unknown-linux-musl`
+[selfbuild7] rustc:   [1m[94m= [0m[1mhelp[0m: consider building the standard library from source with `cargo build -Zbuild-std`
+[selfbuild7] rustc: 
+[selfbuild7] rustc: [1m[91merror[0m[1m: aborting due to 1 previous error[0m
+[selfbuild7] rustc: 
+[selfbuild7] rustc: [1mFor more information about this error, try `rustc --explain E0463`.[0m
+[linuxabi]   ms=383479 pid=1 open(2) rc=-11 path=/lib/rustc/lib/rustlib/x86_64-unknown-linux-musl/lib
+[selfbuild7] rustc run=1/1 ok=0 ms=40592
+[selfbuild7] cargo-version: cargo 1.101.0-nightly (cad07cf8e 2026-10-23)
+[selfbuild7] :: LINUXABI: path=cargo-version exit=0 syscalls=343 enosys=[] ms=5138 -> PASS ::
+[selfbuild7] cargo-build: [1m[92m   Compiling[0m app v0.1.0 (/home/una/SELFBLD7/ws/app)
+[selfbuild7] :: LINUXABI: path=cargo-build exit=0 syscalls=18370 enosys=[324,326] ms=301082 -> PASS ::
+[selfbuild7] cargo-ran: cargo built this: sum=55 macro=55 script=55
+[selfbuild7] :: LINUXABI: path=cargo-ran exit=0 syscalls=46 enosys=[] ms=343 -> PASS ::
+[selfbuild7] times: inodes=68 without_room=0
+[selfbuild7] cargo-unchanged: [1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 22.83s
+[selfbuild7] cargo-unchanged: nothing-built
+[selfbuild7] :: LINUXABI: path=cargo-unchanged exit=0 syscalls=1367 enosys=[324,326] ms=25751 -> PASS ::
+[selfbuild7] edit later: last_write=1798656345.874000000 source=1798656350.686000000
+[selfbuild7] cargo-again: [1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 22.62s
+[selfbuild7] :: LINUXABI: path=cargo-again exit=0 syscalls=1288 enosys=[324,326] ms=24825 -> PASS ::
+[selfbuild7] cargo-edited: cargo built this: sum=55 macro=55 script=55
+[selfbuild7] :: LINUXABI: path=cargo-edited exit=0 syscalls=46 enosys=[] ms=356 -> PASS ::
+[selfbuild7] edit anew: last_write=1798656375.196000000 source=1798656375.196000004
+[selfbuild7] cargo-again: [1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 25.77s
+[selfbuild7] :: LINUXABI: path=cargo-again exit=0 syscalls=1294 enosys=[324,326] ms=27872 -> PASS ::
+[selfbuild7] cargo-edited: cargo built this: sum=55 macro=55 script=55
+[selfbuild7] :: LINUXABI: path=cargo-edited exit=0 syscalls=46 enosys=[] ms=262 -> PASS ::
+:: SELFBUILD7: fionbio=fail std_found=0/1 lld_dyn=skip(window) hello_warm_ms=53864 cargo_version=ok cargo_build=ok ran=ok unchanged=ok edit_3s=fail edit_same_second=fail threads_max=64 sigmask=fail eintr=fail cloexec=fail mtime=fail -> FAIL ::
+:: TESTS: ran=1 pass=11 fail=2 failed=[selfbuild7] skipped=[] ::

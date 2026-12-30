@@ -224,6 +224,8 @@ pub fn stat_meta(path: &str, who: &str) -> super::names::Seen {
 
 fn ask_meta(path: &str, who: &str) -> super::names::Seen {
     use crate::fs::vfs::NodeKind;
+    #[cfg(feature = "witness")]
+    ASKS.fetch_add(1, Ordering::Relaxed);
     let mt = crate::fs::bootdisk::live_table();
     match vfs(|mt| mt.open_read(path, who)) { // PATHAUTH2 (SR10257): as the program's person; no ENOENT oracle on another home
         Ok(s) => {
@@ -235,19 +237,52 @@ fn ask_meta(path: &str, who: &str) -> super::names::Seen {
     }
 }
 
+/// The entries `es` of `dir` that `who` may read (PATHAUTH3 R2.7, as `MountTable::list_as`), each asked for by itself and each wait
+/// for a busy disk its own. `list_as` begins again at the first name when one of them meets a busy disk; a compiler's library
+/// folder takes 1.5 s to ask about, so beside another reader it never came to its end and `open` said -EAGAIN after 30 s
+/// (LISTBUSY, SR10808). An answer is kept as `stat`'s is (`names.rs`): it is the same question.
+fn show(dir: &str, who: &str, es: Vec<crate::fs::vfs::DirEnt>, v: &mut Vec<(String, bool)>) -> Result<(), i64> {
+    let _quiet = crate::fs::pathauth::QuietDoubts::hold();
+    let mut hidden = 0;
+    for e in es {
+        if who != crate::fs::vfs::KERNEL_PRINCIPAL && e.name != "." && e.name != ".." {
+            match stat_meta(&alloc::format!("{}/{}", dir.trim_end_matches('/'), e.name), who) {
+                Ok(_) => {}
+                Err(n) if n == -EAGAIN || n == -EIO => return Err(n), // never a short listing
+                Err(_) => {
+                    hidden += 1;
+                    continue;
+                }
+            }
+            if let Some(i) = super::proc::cur_info() {
+                i.wait_t0.store(0, Ordering::Release); // an entry answered is a step: the next one's wait begins anew
+            }
+        }
+        v.push((e.name, matches!(e.kind, crate::fs::vfs::NodeKind::Dir)));
+    }
+    if hidden != 0 {
+        serial_println!("[pathauth] list filtered path={} hidden={} principal={}", dir, hidden, who);
+    }
+    Ok(())
+}
+
+/// `tests listbusy`: the asks about names made so far.
+#[cfg(feature = "witness")]
+pub static ASKS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 /// A directory listing: `.`, `..`, the backend's entries, and the first components of deeper mount prefixes.
-fn list_dir(path: &str, who: &str) -> Result<Vec<(String, bool)>, i64> {
+pub fn list_dir(path: &str, who: &str) -> Result<Vec<(String, bool)>, i64> {
     use crate::fs::vfs::NodeKind;
     let mt = crate::fs::bootdisk::live_table();
     let mut v: Vec<(String, bool)> = Vec::new();
     v.push((String::from("."), true));
     v.push((String::from(".."), true));
-    match vfs(|mt| mt.list_as(path, who)) { // PATHAUTH2 (SR10257): as the program's person
-        Ok(es) => {
-            for e in es {
-                v.push((e.name, matches!(e.kind, NodeKind::Dir)));
-            }
-        }
+    let folder = vfs(|mt| match mt.open_read(path, who)?.kind { // PATHAUTH2 (SR10257): as the program's person
+        NodeKind::Dir => mt.read_dir(path),
+        NodeKind::File => Err(crate::fs::vfs::VfsError::NotADirectory),
+    });
+    match folder {
+        Ok(es) => show(path, who, es, &mut v)?,
         Err(e) if !crate::fs::vfs::is_disk(&e) && (path == "/" || mount_ancestor(&mt, path)) => {} // LNXZEROPAGE (SR10336): a folder the disk did not give is not an empty one, and never a short listing
         Err(e) => return Err(seen_errno(e)),
     }

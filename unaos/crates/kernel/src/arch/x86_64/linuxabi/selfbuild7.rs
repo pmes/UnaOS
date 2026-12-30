@@ -22,8 +22,14 @@ use alloc::string::String;
 const KAT: &str = "/apps/SYSKAT6.LNX";
 const KAT7: &str = "/apps/SYSKAT7.LNX";
 const CARGO: &str = "/lib/rustc/bin/cargo";
-/// Compiles in one run of the fixture.
-const RUNS: u32 = 3;
+/// Compiles in one run of the fixture: 3, or what `UNAOS_SELFBUILD_RUNS` said when the kernel was built (100 for the owed long run).
+const RUNS: u32 = match option_env!("UNAOS_SELFBUILD_RUNS") {
+    Some(n) => match u32::from_str_radix(n, 10) {
+        Ok(n) => n,
+        Err(_) => 3,
+    },
+    None => 3,
+};
 
 fn exists(path: &str) -> bool {
     super::sys::vfs(|mt| mt.stat(path)).is_ok()
