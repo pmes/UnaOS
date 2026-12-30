@@ -1,0 +1,13 @@
+sr1998-1-the-chains-refusal-stands
+unaos/libs/cad/brep_core/src/fillet/mod.rs
+- Err(_) if one_rim => {}
++ Err(_) if false => {}
+cargo test -p brep_core --test rim_opened every_arc
+rc=101 RED; undone, bytes the same (sha256 d4364c3767467116)
+
+test every_arc_listed_where_the_seam_parts_them ... FAILED
+thread 'every_arc_listed_where_the_seam_parts_them' (17497) panicked at unaos/libs/cad/brep_core/tests/rim_opened.rs:228:64:
+Round(3.0): CornerNotBlended { vertex: Id(21), reason: "partial" }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.06s
+error: test failed, to rerun pass `-p brep_core --test rim_opened`
+error: 1 target failed:

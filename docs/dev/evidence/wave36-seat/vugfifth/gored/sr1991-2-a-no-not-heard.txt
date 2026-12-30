@@ -1,0 +1,14 @@
+sr1991-2-a-no-not-heard
+unaos/libs/cad/brep_core/src/meshwork.rs
+- if self.watch.as_mut().is_none_or(|w| w(share)) { Ok(()) } else { Err(Stopped) }
++ if self.watch.as_mut().is_none_or(|w| w(share) || true) { Ok(()) } else { Err(Stopped) }
+cargo test -p doc_core --test mesh_work
+rc=101 RED; undone, bytes the same (sha256 71259ddf656083a8)
+
+test stopped_anywhere ... FAILED
+thread 'stopped_anywhere' (14654) panicked at unaos/libs/cad/doc_core/tests/mesh_work.rs:77:9:
+assertion `left == right` failed: at question 0
+  left: Ok(Some(Tessellation { mesh: Mesh { positions: [Vec3 { x: 50.0, y: 0.0, z: 0.0 }, Vec3 { x: 4.769696007084728, y: 1.4999999999999993, z: 0.0 }, Vec3 { x: 4.769696007084728, y: -1.5000000000000016, z: 0.0 }, Vec3 { x: 6.4, y: -1.5, z: 0.0 }, Vec3 { x: 6.4, y: 1.5, z: 0.0 }, Vec3 { x: 50.0, y: 0.0, z: 4.0 }, Vec3 { x: 11.44639984779247, y: 3.602767064973329, z: 4.0 }, Vec3 { x: 6.99133914189
+test result: FAILED. 0 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out; finished in 3.17s
+error: test failed, to rerun pass `-p doc_core --test mesh_work`
+error: 1 target failed:

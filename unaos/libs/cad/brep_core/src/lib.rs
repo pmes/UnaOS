@@ -70,6 +70,7 @@ pub mod lean; // SLANTED-ROUND (SR1813)
 pub mod torcut; // CUT-TORUS (SR1720)
 pub mod ballcut; // CUT-BALL-FACE (SR1930)
 mod earcut;
+pub mod meshwork;
 // VUGBREP3 (SR502): fillets and chamfers.
 pub mod fillet;
 pub mod mass;
@@ -109,7 +110,7 @@ pub use names::{EdgeRef, NameRefusal, OP_WORDS, ROLE_WORDS, Ref, RefKind, Source
 pub use sweep::sweep;
 pub use taper::extrude_tapered;
 pub use surface::{Intersection, Surface, SurfaceKind, intersect};
-pub use tess::{Tessellation, tessellate};
+pub use tess::{Tessellation, mesh_forecast, tessellate, tessellate_counted, tessellate_watched};
 pub use topo::{Brep, CoEdge, Edge, Entity, Face, Id, Loop, Name, OpKind, Role, Shell, Solid, UvBox, Vertex};
 pub use validate::{Report, validate};
 pub use shell::{SHELL_CHORD, SHELL_SAMPLE, shell, shell_words}; // SHELL (SR1552)
@@ -306,6 +307,9 @@ impl Refusal {
             Refusal::ObliqueArc => "a round outline is pushed along a slant, which makes no round wall; push it square to its sketch".into(),
             Refusal::ProfileCrossesAxis => "the outline lies on both sides of the line it is turned about; keep it on one side".into(),
             Refusal::Degenerate(_) => "a length or a direction there comes to nothing; check the figures".into(),
+            // NEAR-OUTLINES (SR1999).
+            Refusal::Triangulation { .. } => "two edges of a face run so close to each other there that the face cannot be drawn between them; move one of them further off, or onto the \
+                                              other".into(),
             _ => "the shape could not be made there; change its size or its place a little".into(),
         }
     }

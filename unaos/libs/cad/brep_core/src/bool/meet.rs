@@ -198,6 +198,24 @@ pub(super) fn wrap(a: f64) -> f64 {
     if r < 0.0 { r + TAU } else { r }
 }
 
+/// LINE-IN-FLAT (LEDGER SR1996): whether edge curve `c` lies in a flat that round face `face` only touches, along an edge of its own (the wall of a drafted web, and the
+/// rounding of its foot). They meet on that line alone, where the round's edge does, and step 2 has found that.
+fn touches_flat(c: &Curve, face: &Face, tol: Tol) -> bool {
+    let (Surface::Cylinder { f, r }, Some(uv)) = (face.surface, face.uv) else { return false };
+    let flat = match c {
+        Curve::Conic(k) => k.p,
+        Curve::Ellipse { f, .. } => *f,
+        _ => return false,
+    };
+    let off = (flat.o - f.o).dot(flat.z);
+    let foot = f.o + flat.z * off;
+    let (x, y, _) = f.local(foot);
+    let u = libm::atan2(y, x);
+    let at = |v: f64| libm::fabs(libm::remainder(u - v, TAU)) <= tol.lin / r;
+    let long = uv.v1 - uv.v0;
+    libm::fabs(libm::fabs(off) - r) + libm::fabs(flat.z.dot(f.z)) * long <= tol.lin && (at(uv.u0) || at(uv.u1))
+}
+
 /// The parameters strictly inside edge `ei` (of operand `k`) where it crosses face `fo` of the other operand, each with `true` where it only
 /// touches it (WIDE-BOSS, SR1757: the caller says which touch it takes).
 /// `split` holds the points already splitting the edge (step 2): a crossing there is owned by step 2. An edge lying
@@ -224,6 +242,9 @@ pub(super) fn edge_meets(
         m => m,
     };
     if let Meet::Open = meet {
+        if touches_flat(&e.curve, face, tol) {
+            return Ok(out);
+        }
         let why = match (&face.surface, &e.curve) {
             (Surface::Sphere { .. }, _) => BALL_NEAR,
             (_, Curve::Torus(k)) if k.major == 0.0 => BALL_NEAR, // BALL-FACE-POLE (SR1933): a scallop's edge on a ball
@@ -381,7 +402,7 @@ pub(super) fn circle_circle3(f1: &Frame, r1: f64, f2: &Frame, r2: f64, tol: Tol)
     Ok(ts.into_iter().map(|(t, tg)| (c1.point(t), tg)).filter(|(p, _)| on_circle(f2, r2, *p, tol)).collect())
 }
 
-/// Where two edge curves cross (lines and circles, a circle and a cut wall's edge; any other curve kind: none. CUT-CROSS SR1562: a cross section's edge that
+/// Where two edge curves cross (lines and circles, a circle and a cut wall's edge, a line and a conic; any other curve kind: none. CUT-CROSS SR1562: a cross section's edge that
 /// meets an edge of the other body comes within Tol of a face that edge borders, and step 3 refuses it there).
 pub(super) fn edge_cross(c1: &Curve, c2: &Curve, tol: Tol) -> Result<Vec<(Vec3, bool)>, Refusal> {
     match (c1, c2) {
@@ -406,6 +427,11 @@ pub(super) fn edge_cross(c1: &Curve, c2: &Curve, tol: Tol) -> Result<Vec<(Vec3, 
         (Curve::Circle { f, r }, e @ (Curve::Ellipse { .. } | Curve::CylCyl(_))) | (e @ (Curve::Ellipse { .. } | Curve::CylCyl(_)), Curve::Circle { f, r }) => {
             let Meet::At(ts) = curve_surface(e, &Surface::Plane { f: *f }, tol)? else { return Ok(Vec::new()) };
             Ok(ts.into_iter().map(|(t, touch)| (e.point(t), touch)).filter(|p| on_circle(f, *r, p.0, tol)).collect())
+        }
+        // LINE-IN-FLAT (SR1996): a rounding's edge along a leaning flat, and that flat's edge on a cone: where the line meets the cone.
+        (l @ Curve::Line { .. }, e @ Curve::Conic(k)) | (e @ Curve::Conic(k), l @ Curve::Line { .. }) => {
+            let Meet::At(ts) = curve_surface(l, &Surface::Cone { f: k.f, r0: k.r0, k: k.k }, tol)? else { return Ok(Vec::new()) };
+            Ok(ts.into_iter().map(|(t, touch)| (l.point(t), touch)).filter(|p| curve_dist(e, p.0) <= tol.lin).collect())
         }
         _ => Ok(Vec::new()),
     }

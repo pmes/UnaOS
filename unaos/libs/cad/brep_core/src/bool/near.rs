@@ -310,7 +310,27 @@ pub(super) fn along_wall(l: &Curve, e: &Curve, tol: Tol) -> Result<Vec<(Vec3, bo
         Curve::CylCyl(x) => Surface::Cylinder { f: x.f, r: x.r },
         _ => return Ok(Vec::new()),
     };
-    let Meet::At(ts) = curve_surface(l, &by, tol)? else { return Ok(Vec::new()) };
+    let ts = match (curve_surface(l, &by, tol)?, l, e) {
+        (Meet::At(ts), ..) => ts,
+        // LINE-IN-FLAT (LEDGER SR1996): a line in the ellipse's own flat (a rounding's edge on a leaning web, and that web's edge on its boss): where the ellipse, drawn as a
+        // round, meets it.
+        (Meet::On, Curve::Line { o, dir }, Curve::Ellipse { f, a, b }) => {
+            let ((x, y, _), (p, q)) = (f.local(*o), (dir.dot(f.x) / a, dir.dot(f.y) / b));
+            let (x, y) = (x / a, y / b);
+            let (n, m) = (p * p + q * q, p * x + q * y);
+            // How far off the round's middle the line passes, as a part of its radius.
+            let off = libm::fabs(p * y - q * x) / libm::sqrt(n);
+            if libm::fabs(off - 1.0) * a.min(*b) <= tol.lin {
+                vec![(-m / n, true)]
+            } else if off > 1.0 {
+                Vec::new()
+            } else {
+                let root = libm::sqrt((1.0 - off * off) / n);
+                vec![(-m / n - root, false), (-m / n + root, false)]
+            }
+        }
+        _ => return Ok(Vec::new()),
+    };
     Ok(ts.into_iter().map(|(t, touch)| (l.point(t), touch)).filter(|p| curve_dist(e, p.0) <= tol.lin).collect())
 }
 

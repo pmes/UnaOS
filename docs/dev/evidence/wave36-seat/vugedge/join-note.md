@@ -90,3 +90,12 @@ What brep_core's own mesher gives: the face laid out as a cut rounding is, nodes
 - brep_core's own mesher divides such an edge as it does a ring's section (src/tess.rs `ring_nodes`).
 - **On a taper (SR1936)** the edge is `Curve::ConeCyl(c)` with `c.span` `Some((lo, hi))`: t is then the angle about the CONE's axis (c.g), not the cylinder's, and `eval` gives no number outside the span. ConeCyl is refused by the
   mesher as it is (UnsupportedCurve), and doc_core's `unread` stops this one before it with its own words. The field is new: ConeCyl is named nowhere in volmesh_core or fea_core, and both compile.
+
+# For the mesh executor: feet, drafted rims, and a stop (SR1988, SR1989, SR1991)
+
+- **No new kind of face or edge.** What a web's foot, a vane's foot and a drafted rim hand over is planes, cylinders, cones and rings, with lines, circles, ellipses and the crossings of two rounds already known.
+- **Where they stand is new.** A `Curve::Ellipse` between two BLEND cylinders of one radius: the mitre at a sharp corner, upright walls or leaning; on a drafted block it runs over 180 degrees less the corner's own angle, not a quarter. A blend's face may be over a quarter of a turn, or under. A ring blend meets a CONE wall along a circle (a drafted plate's round corner). A foot's
+  face ends on a boss in a `Curve::CylCyl` or, on a drafted one, a `Curve::ConeCyl`, and may have a rim on its floor shorter than its edge on the wall, or in two pieces.
+- volmesh_core and fea_core were not touched and compile. No study of such a part was run here.
+- **A stop.** `brep_core::tessellate_watched(b, chord, tol, watch)` gives `None` when the watch says no; `mesh_forecast` gives the work beforehand, in looks (src/meshwork.rs), not seconds. volmesh_core src/bonded.rs 469 calls `tessellate` at 0.05 mm with no watch, inside a study whose own stop is not heard there (SR2121).
+- **A finer try.** A flat face whose outlines cross as drawn is drawn finer now, while it has no more than 1,500 points, where it was refused at once (SR1999). `Refusal::Triangulation` is still what is left.

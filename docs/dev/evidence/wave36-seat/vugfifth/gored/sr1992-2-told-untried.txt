@@ -1,0 +1,17 @@
+sr1992-2-told-untried
+unaos/libs/cad/doc_core/src/order.rs
+- if r.failures.is_empty() && r.bodies
++ if true || r.bodies
+cargo test -p doc_core --test join_order
+rc=101 RED; undone, bytes the same (sha256 9caddfec15ca224d)
+
+test which_line_is_named ... FAILED
+test eight_at_most ... FAILED
+thread 'which_line_is_named' (32100) panicked at unaos/libs/cad/doc_core/tests/join_order.rs:72:5:
+assertion `left == right` failed
+  left: ("line 21, far: it does not touch a yet, so the body would be in 2 pieces; line 31, short, reaches both: move line 21 to below line 31", 1)
+thread 'eight_at_most' (32097) panicked at unaos/libs/cad/doc_core/tests/join_order.rs:99:5:
+1 line 21, far: it does not touch a yet, so the body would be in 2 pieces; line 31, b0, reaches both: move line 21 to below line 31
+test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+error: test failed, to rerun pass `-p doc_core --test join_order`
+error: 1 target failed:

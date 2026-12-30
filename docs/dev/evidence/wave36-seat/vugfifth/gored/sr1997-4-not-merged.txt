@@ -1,0 +1,24 @@
+sr1997-4-not-merged
+unaos/libs/cad/brep_core/src/bool/regularise.rs
+- if bx.u1 - bx.u0 >= TAU - tol.ang {
+                return None;
+            }
+            // Each
++ if bx.u1 - bx.u0 >= 0.0 {
+                return None;
+            }
+            // Each
+cargo test -p brep_core --test tie_on_round end_to_end
+rc=101 RED; undone, bytes the same (sha256 4f4445ae20501c01)
+
+test end_to_end::on_into_a_hub ... FAILED
+test end_to_end::two_parts_of_one_ring_are_one_face ... FAILED
+thread 'end_to_end::on_into_a_hub' (10949) panicked at unaos/libs/cad/brep_core/tests/tie_on_round.rs:309:21:
+assertion `left == right` failed
+  left: 2
+thread 'end_to_end::two_parts_of_one_ring_are_one_face' (10950) panicked at unaos/libs/cad/brep_core/tests/tie_on_round.rs:283:21:
+assertion `left == right` failed: one way
+  left: (2, 9)
+test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.38s
+error: test failed, to rerun pass `-p brep_core --test tie_on_round`
+error: 1 target failed:

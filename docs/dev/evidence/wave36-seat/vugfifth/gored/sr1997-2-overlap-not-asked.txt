@@ -1,0 +1,13 @@
+sr1997-2-overlap-not-asked
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- if cut == [false, false] && next_on_ring(fa, fb, tol) =>
++ if cut == [false, false] || next_on_ring(fa, fb, tol) =>
+cargo test -p brep_core --test tie_on_round end_to_end
+rc=101 RED; undone, bytes the same (sha256 c708765b3205311e)
+
+test end_to_end::two_that_overlap_stay_refused ... FAILED
+thread 'end_to_end::two_that_overlap_stay_refused' (11395) panicked at unaos/libs/cad/brep_core/tests/tie_on_round.rs:321:13:
+joined: Err(Undecided { a: Cylinder, b: Torus, why: Tangent })
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.32s
+error: test failed, to rerun pass `-p brep_core --test tie_on_round`
+error: 1 target failed:

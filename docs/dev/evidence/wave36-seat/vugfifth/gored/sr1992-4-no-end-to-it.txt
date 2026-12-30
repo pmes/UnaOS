@@ -1,0 +1,13 @@
+sr1992-4-no-end-to-it
+unaos/libs/cad/doc_core/src/order.rs
+- TRIES: usize = 8
++ TRIES: usize = 80
+cargo test -p doc_core --test join_order
+rc=101 RED; undone, bytes the same (sha256 9caddfec15ca224d)
+
+test eight_at_most ... FAILED
+thread 'eight_at_most' (32237) panicked at unaos/libs/cad/doc_core/tests/join_order.rs:99:5:
+9 line 21, far: it does not touch a yet, so the body would be in 2 pieces; line 111, bridge, reaches both: move line 21 to below line 111
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+error: test failed, to rerun pass `-p doc_core --test join_order`
+error: 1 target failed:

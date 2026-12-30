@@ -1,0 +1,13 @@
+sr1995-2-no-bend-for-an-ellipse
+unaos/libs/cad/brep_core/src/classify.rs
+- Some(w.cross(k.c - k.at(k.start)) / libm::pow(w.mag(), 3.0))
++ Some(w.mag()).filter(|_| false)
+cargo test -p brep_core --test tie_on_round
+rc=101 RED; undone, bytes the same (sha256 2cdec67b72b07eb6)
+
+test a_cove_cut_off_at_a_slope ... FAILED
+thread 'a_cove_cut_off_at_a_slope' (31694) panicked at unaos/libs/cad/brep_core/tests/tie_on_round.rs:97:107:
+called `Result::unwrap()` on an `Err` value: Contact { what: "tangent curves meet", a: Id(26), b: Id(26) }
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.79s
+error: test failed, to rerun pass `-p brep_core --test tie_on_round`
+error: 1 target failed:

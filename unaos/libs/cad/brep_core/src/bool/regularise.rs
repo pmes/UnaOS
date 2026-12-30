@@ -256,6 +256,28 @@ fn merge_pair(
             }
             Some(Sub { k: p.k, src: p.src, surface: p.surface, reversed: rp, uv: Some(bx), loops: vec![lp], sample: p.sample, normal: p.normal, parts, trim: false })
         }
+        // ONE-RING (LEDGER SR1997): one ring's two parts, one of each operand and neither cut, that meet along a whole circle about the tube.
+        (Surface::Torus { f, major, minor }, Surface::Torus { f: g, .. }, Some(up), Some(uq)) => {
+            let ([lp], [lq], [_]) = (&oriented(p, fp)[..], &oriented(q, fq)[..], shared) else { return None };
+            if p.k == q.k || rp != rq || f.z.dot(g.z) <= 0.0 || libm::fabs(up.v0 - uq.v0).max(libm::fabs(up.v1 - uq.v1)) > tol.lin / minor {
+                return None;
+            }
+            let wide = uq.u1 - uq.u0;
+            let (x, y, _) = f.local(q.surface.point((uq.u0 + uq.u1) * 0.5, (uq.v0 + uq.v1) * 0.5));
+            let from = libm::atan2(y, x) - wide * 0.5;
+            let meets = |a: f64, b: f64| libm::fabs(libm::remainder(a - b, TAU)) <= tol.lin / (major + minor);
+            let bx = if meets(from, up.u1) { UvBox { u1: up.u1 + wide, ..up } } else if meets(from + wide, up.u0) { UvBox { u0: up.u0 - wide, ..up } } else { return None };
+            if bx.u1 - bx.u0 >= TAU - tol.ang {
+                return None;
+            }
+            // Each loop from after the shared circle round to it.
+            let open = |l: &Vec<(u32, bool)>| -> Option<Vec<(u32, bool)>> {
+                let i = l.iter().position(|c| c.0 == shared[0])?;
+                Some(l[i + 1..].iter().chain(&l[..i]).copied().collect())
+            };
+            let lp = open(lp)?.into_iter().chain(open(lq)?).collect();
+            Some(Sub { k: p.k, src: p.src, surface: p.surface, reversed: rp, uv: Some(bx), loops: vec![lp], sample: p.sample, normal: p.normal, parts, trim: false })
+        }
         _ => None,
     }
 }
