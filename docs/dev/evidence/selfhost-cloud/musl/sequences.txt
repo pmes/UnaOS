@@ -1,0 +1,72 @@
+
+== the first thread of a process: its creator
+  19639  rt_sigprocmask(SIG_BLOCK, ~[RTMIN RT_1 RT_2], [], 8) = 0
+  19639  rt_sigprocmask(SIG_SETMASK, [], NULL, 8) = 0
+  19639  rt_sigprocmask(SIG_UNBLOCK, [RT_1 RT_2], NULL, 8) = 0
+  19639  membarrier(MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED, 0) = 0
+  19639  mprotect(0x7fab83ff8000, 2129920, PROT_READ|PROT_WRITE) = 0
+  19639  rt_sigprocmask(SIG_BLOCK, ~[RTMIN RT_1 RT_2], [], 8) = 0
+  19639  clone(child_stack=0x7fab841f8578, flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID|0x400000 <unfinished ...>
+  19639  <... clone resumed>, parent_tid=[19640], tls=0x7fab841ffb00, child_tidptr=0x7fab8539afa8) = 19640
+
+== a later thread: its creator (mmap PROT_NONE and mprotect make the stack)
+  19644  fcntl(8<pipe:[155977]>, F_SETFL, O_RDONLY|O_LARGEFILE) = 0
+  19644  mmap(NULL, 17866752, PROT_NONE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7f43d8aec000
+  19644  mprotect(0x7f43d8aee000, 17858560, PROT_READ|PROT_WRITE) = 0
+  19644  rt_sigprocmask(SIG_BLOCK, ~[RTMIN RT_1 RT_2], [], 8) = 0
+  19644  clone(child_stack=0x7f43d9bee578, flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID|0x400000, parent_tid=[19647], tls=0
+  19644  rt_sigprocmask(SIG_SETMASK, [], NULL, 8) = 0
+
+== that kind of thread, all but its own work: head and end
+  19647  rt_sigprocmask(SIG_SETMASK, [], NULL, 8) = 0
+  19647  prctl(PR_SET_NAME, "rustc") = 0
+  19647  <... mmap resumed>) = 0x7f43daeae000
+  19647  <... munmap resumed>) = 0
+  19647  rt_sigprocmask(SIG_BLOCK, ~[RTMIN RT_1 RT_2], [], 8) = 0
+  19647  futex(0x7f43d9bf5b38, FUTEX_WAKE_PRIVATE, 1) = 1
+  19647  exit(0 <unfinished ...>
+  19647  <... exit resumed>) = ?
+
+== pthread_join: the word all threads share as CLONE_CHILD_CLEARTID (the thread list lock), futex WITHOUT the private flag
+  19641  futex(0x7fba1c8f4fa8, FUTEX_WAIT, 19643, NULL <unfinished ...>
+  19644  futex(0x7f43daf9afa8, FUTEX_WAIT, 19647, NULL) = -1 EAGAIN (Resource temporarily unavailable)
+
+== posix_spawn (cargo asks rustc -vV)
+  19638  pipe2([7<pipe:[155902]>, 8<pipe:[155902]>], O_CLOEXEC) = 0
+  19638  pipe2([9<pipe:[155905]>, 10<pipe:[155905]>], O_CLOEXEC) = 0
+  19638  rt_sigprocmask(SIG_BLOCK, ~[], [], 8) = 0
+  19638  pipe2([11<pipe:[155908]>, 12<pipe:[155908]>], O_CLOEXEC) = 0
+  19638  clone(child_stack=0x7f9a081f6238, flags=CLONE_VM|CLONE_VFORK|SIGCHLD <unfinished ...>
+  19639  close(11<pipe:[155908]>) = 0
+  19639  rt_sigaction(SIGPIPE, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER, sa_restorer=0x7f9a0b18e1fc}, NULL, 8) = 0
+  19639  dup2(6</dev/null>, 0</dev/zero>) = 0</dev/null>
+  19639  dup2(8<pipe:[155902]>, 1<S/tr/2026-10-26-elf_core.log>) = 1<pipe:[155902]>
+  19639  dup2(10<pipe:[155905]>, 2<S/tr/2026-10-26-elf_core.log>) = 2<pipe:[155905]>
+  19639  fcntl(12<pipe:[155908]>, F_SETFD, FD_CLOEXEC) = 0
+  19639  rt_sigprocmask(SIG_SETMASK, [], NULL, 8) = 0
+  19639  execve("S/t/2026-10-26/sys/bin/rustc", ["rustc", "-vV"], ...
+  19638  <... clone resumed>) = 19639
+  19638  close(12<pipe:[155908]>) = 0
+  19638  read(11<pipe:[155908]>, "", 4) = 0
+  19638  close(11<pipe:[155908]>) = 0
+  19638  rt_sigprocmask(SIG_SETMASK, [], NULL, 8) = 0
+
+== fork and execve (cargo starts rustc for a crate)
+  19678  socketpair(AF_UNIX, SOCK_SEQPACKET|SOCK_CLOEXEC, 0, [18<socket:[155480]>, 19<socket:[155481]>]) = 0
+  19678  rt_sigprocmask(SIG_BLOCK, ~[RTMIN RT_1 RT_2], [], 8) = 0
+  19678  rt_sigprocmask(SIG_BLOCK, ~[], ~[KILL STOP RTMIN RT_1 RT_2], 8) = 0
+  19678  fork( <unfinished ...>
+  19679  set_tid_address(0x7f9a0b1a8fa8) = 19679
+  19679  rt_sigprocmask(SIG_SETMASK, ~[KILL STOP RTMIN RT_1 RT_2], NULL, 8) = 0
+  19679  rt_sigprocmask(SIG_SETMASK, [], NULL, 8) = 0
+  19679  close(18<socket:[155480]>) = 0
+  19679  dup2(13</dev/null>, 0</dev/zero>) = 0</dev/null>
+  19679  dup2(15<pipe:[155474]>, 1<S/tr/2026-10-26-elf_core.log>) = 1<pipe:[155474]>
+  19679  dup2(17<pipe:[155477]>, 2<S/tr/2026-10-26-elf_core.log>) = 2<pipe:[155477]>
+  19679  chdir("/home/user/exec/selfmusl") = 0
+  19679  rt_sigaction(SIGPIPE, {sa_handler=SIG_DFL, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7f9a0b18e1fc}, {sa_handler=SIG_IGN, sa_mask=[], sa_flags=SA_RESTORER|SA_RESTART, sa_restorer=0x7f9
+  19679  fcntl(6<pipe:[155470]>, F_GETFD) = 0x1 (flags FD_CLOEXEC)
+  19679  fcntl(6<pipe:[155470]>, F_SETFD, 0) = 0
+  19679  fcntl(8<pipe:[155470]>, F_GETFD) = 0x1 (flags FD_CLOEXEC)
+  19679  fcntl(8<pipe:[155470]>, F_SETFD, 0) = 0
+  19679  execve("S/t/2026-10-26/sys/bin/rustc", ["rustc", "--crate-name", "elf_core", "--edition=2021", "unaos/libs/sys/elf_core/src/lib.rs", "--error-format=json", "--json=diagnostic-rendered-ansi,artifacts,f

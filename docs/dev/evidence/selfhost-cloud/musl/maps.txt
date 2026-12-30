@@ -1,0 +1,9 @@
+== vertex
+  cargo: 1 runs, {'mmap': 6379, 'munmap': 5734, 'mremap': 2, 'mprotect': 39}, anonymous by size {'<=16K': 3214, '<=128K': 1823, '<=4K': 1262, '<=1M': 32, '>1M': 39}, most alive at once 3271 (that run: {'mmap': 6379, 'munmap': 5734, 'mremap': 2, 'mprotect': 39})
+  rust-lld: 9 runs, {'mmap': 6093, 'munmap': 1710, 'mprotect': 36, 'mremap': 13}, anonymous by size {'<=16K': 2729, '<=128K': 1507, '<=4K': 1440, '<=1M': 112}, most alive at once 587 (that run: {'mmap': 787, 'munmap': 197, 'mprotect': 4, 'mremap': 4})
+  rustc: 41 runs, {'mmap': 495315, 'munmap': 492978, 'mprotect': 391, 'mremap': 399}, anonymous by size {'<=16K': 160623, '<=128K': 164355, '<=4K': 158181, '>1M': 580, '<=1M': 9979}, most alive at once 6155 (that run: {'mmap': 124987, 'munmap': 124923, 'mprotect': 37, 'mremap': 65})
+== abiprobe (builds core)
+  cargo: 1 runs, {'mmap': 4634, 'munmap': 4047, 'mprotect': 8, 'mremap': 1}, anonymous by size {'<=16K': 2293, '<=128K': 1434, '<=4K': 868, '>1M': 8, '<=1M': 22}, most alive at once 2509 (that run: {'mmap': 4634, 'munmap': 4047, 'mprotect': 8, 'mremap': 1})
+  rust-lld: 2 runs, {'mmap': 798, 'munmap': 246, 'mprotect': 8, 'mremap': 1}, anonymous by size {'<=16K': 366, '<=128K': 170, '<=4K': 208, '<=1M': 13}, most alive at once 444 (that run: {'mmap': 646, 'munmap': 199, 'mprotect': 4, 'mremap': 1})
+  rustc: 11 runs, {'mmap': 245586, 'munmap': 245026, 'mprotect': 66, 'mremap': 347}, anonymous by size {'<=16K': 106959, '<=128K': 30672, '<=4K': 104946, '>1M': 352, '<=1M': 2442}, most alive at once 43684 (that run: {'mmap': 212789, 'munmap': 212722, 'mprotect': 20, 'mremap': 331})
+maps alive at most 43627; the list alone: 213112 mmap 5.6 s, 213053 munmap 5.1 s
