@@ -158,9 +158,9 @@ pub mod words {
 
     /// An edit not opened, as OPEN_ROOM.
     pub const EDIT_ROOM: &str = "This edit needs more memory than Stria has.";
-    /// An edit not opened: a clip in it states a size over the limit, or none.
+    /// An edit not opened: a clip in it states a size over the limit.
     pub const EDIT_SIZE: &str = "The pictures of a clip in this edit are too large for Stria.";
-    /// An edit not opened: the renderer refused it for another reason.
+    /// An edit not opened: the renderer refused it for another reason, or a clip states no size.
     pub const EDIT_CLIP: &str = "A clip in this edit cannot be played.";
     pub const EDIT_TEXT: &str = "This file is not an edit: it is not plain text.";
     /// At the end of an edit that went on past packets of which some would not decode: all of those were damaged.

@@ -170,10 +170,13 @@ mod tests {
 
     fn wait(f: impl Fn() -> bool) -> bool {
         let t = Instant::now();
-        while !f() && t.elapsed() < Duration::from_secs(10) {
+        while t.elapsed() < Duration::from_secs(10) {
+            if f() {
+                return true;
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
-        f()
+        false
     }
 
     #[test]
@@ -229,13 +232,16 @@ mod tests {
     fn a_tab_that_closes_ends_its_road() {
         let (tell, told) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
+            let (begin, begun) = std::sync::mpsc::channel();
             ask(vec!["https://road.test/t.png".into()], true, Box::new(move |a: &Asker| {
+                begin.send(()).map_err(|e| e.to_string())?;
                 while !a.gone() {
                     std::thread::sleep(Duration::from_millis(1));
                 }
                 tell.send(()).map_err(|e| e.to_string())?;
                 Err("gone".into())
             }));
+            begun.recv().unwrap();
         });
         told.recv_timeout(Duration::from_secs(10)).expect("its worker was told");
     }

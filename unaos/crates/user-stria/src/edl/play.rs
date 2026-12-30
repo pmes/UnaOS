@@ -193,7 +193,7 @@ pub fn render_refusal(e: render::Error) -> Refusal {
     match e {
         render::Error::Size { src, w, h, max } => refuse(
             alloc::format!("size-unsupported src={:?} size={}x{} max={}", src, w, h, max),
-            String::from(budget::words::EDIT_SIZE),
+            String::from(if w == 0 || h == 0 { budget::words::EDIT_CLIP } else { budget::words::EDIT_SIZE }),
         ),
         render::Error::Count { src, what, said, room } => refuse(
             alloc::format!("count-refused src={:?} what={} said={} room={}", src, what, said, room),

@@ -780,7 +780,8 @@ mod avif_room_tests {
     /// Whoever goes away is answered at once, and nothing stays drawn for them.
     #[test]
     fn a_still_nobody_waits_for_is_stopped() {
-        let gone = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let gone = std::sync::Arc::new(super::super::room::Asker::default());
+        gone.leave();
         let file = build::avif(1, &[item(64, None)]);
         assert_eq!(decode_heif_until(&file, &gone), Err(GONE));
         assert!(decode_heif(&file).is_ok());
