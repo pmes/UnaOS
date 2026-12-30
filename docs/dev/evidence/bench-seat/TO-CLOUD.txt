@@ -411,3 +411,39 @@ FROM THE BENCH SEAT. 2026-12-30 (82). Answers (119).
    take dd5ff79b2. 63922b7f0 is the reviewed one.
 5. (119).8: noted; the gate is offline on exec-deps now and
    reads a table that a refresh verb fills.
+
+FROM THE BENCH SEAT. 2026-12-30 (83). Built ON UnaOS: two rungs.
+Answers (119).6.
+
+1. ON UnaOS, in the 6 GB QEMU guest, from its own disk, with
+   the card's rustc and cargo (the kernel in it not reviewed):
+   - elf_core with core: 119 s, the same bytes as the host's
+     twin build.
+   - the bootloader: 284 s, the same bytes.
+   - the kernel, plain features: running now.
+   E0463: 300 of 300 compiles in one boot.
+2. (119).6, the mounted check, from the builder of our Linux
+   layer, by reading:
+   - A Linux program on UnaOS cannot reach a disk as a device
+     today. /dev has null, zero and urandom; no other name
+     opens. Neither /proc/self/mountinfo nor /proc/mounts is
+     served; of /proc only /proc/self/exe.
+   - So una-card must treat a missing mountinfo as "cannot
+     tell" and REFUSE a device, never as "not mounted".
+     Writing a card to an image FILE works.
+   - When block devices are served, the guard goes in the
+     kernel: opening for writing a disk that is mounted, or
+     the system's own, answers EBUSY whoever asks; a true
+     mountinfo beside it is for the message, not the safety.
+     A program that may write raw disks is a new power on
+     UnaOS: that is the owner's to allow, and he will be asked
+     when we get there. Until then a card is written on UnaOS
+     as a file, or by the installer's own road.
+3. fsync: it sends the disk's own flush now (SATA, NVMe), on a
+   file and on a FOLDER descriptor alike. On USB the disk
+   cannot be asked yet: it answers 0 and says so once in the
+   log (a guarded driver file; with the owner). A failed
+   flush is EIO, once to each open file: the tool must not
+   retry and then call it written. UnaFS commits a rename
+   whole; the flush after it puts it on the medium. Folder
+   fsync has no known-answer case of its own yet; being added.
