@@ -151,3 +151,19 @@ fn a_grid_of_two_hundred_million_pixels_is_shown_smaller() {
     assert_eq!((p.width, p.height), (8192, 8092), "one that fits is whole");
     assert_eq!(decode_heif(&photo(20_000, 16_000)).err(), Some(Error::TooLarge));
 }
+
+/// HEVCJOIN (SR10778): the canvas of a grid of 8,192 by 8,192 is 268 MB, and was made in a room of 1 MB before its first tile was refused.
+#[test]
+fn a_canvas_past_the_room_is_not_made() {
+    let make = || {
+        let [v, s, p, i] = flat(2048, 2048);
+        let own = ItemSpec { kind: *b"grid", data: build::grid_data(4, 4, 8192, 8192), props: vec![build::ispe(8192, 8192)], dimg: vec![2; 16], construction: 1 };
+        let tile = ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&i), props: vec![build::hvcc(&build::hvcc_record(&[&v, &s, &p])), build::ispe(2048, 2048)], ..Default::default() };
+        build::still(1, &[own, tile])
+    };
+    // under a ceiling of 1 MB a canvas that is tried for is another answer: `OutOfMemory`
+    within("a_canvas_past_the_room_is_not_made", 10, 1, make, |b| {
+        assert_eq!(decode_heif_within(b, hevc_core::Budget::for_host_of(1 << 30).with_bytes(1 << 20)).err(), Some(Error::TooLarge));
+    });
+    assert!(decode_heif(&make()).is_ok_and(|p| (p.width, p.height) == (8192, 8192)));
+}

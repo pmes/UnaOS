@@ -94,7 +94,12 @@ fn heif_once(bytes: &[u8], host: budget_core::Budget) -> Result<Image, Error> {
             let (gw, gh) = (g.width.div_ceil(by) as usize, g.height.div_ceil(by) as usize);
             // one room for the whole grid: a tile listed again is paid for again
             let one = h.item(primary.dimg.first().copied().unwrap_or(0)).and_then(|t| t.ispe).unwrap_or((512, 512));
-            room = still_room(host, Some((g.width, g.height)), primary.dimg.len() as u64, one).less((gw * gh * 4) as u64);
+            room = still_room(host, Some((g.width, g.height)), primary.dimg.len() as u64, one);
+            // HEVCJOIN (SR10778): the canvas is asked of the room before it is made
+            if (gw * gh * 4) as u64 > room.max_bytes {
+                return Err(Error::TooLarge);
+            }
+            room = room.less((gw * gh * 4) as u64);
             let mut canvas = Vec::new();
             canvas.try_reserve_exact(gw * gh * 4).map_err(|_| Error::OutOfMemory)?;
             canvas.resize(gw * gh * 4, 0);
