@@ -122,7 +122,7 @@ impl Clock {
     pub fn next(&mut self, real: i64, by_us: bool, room: bool, shift: i64, sure: bool) -> Option<i64> {
         let (s, word) = if by_us || real > self.began {
             self.seq.stamp(real + shift, sure, room)
-        } else if real > self.ended {
+        } else if real >= self.ended {
             let r = self.before.stamp(real + shift, sure, room);
             if r.1 == Word::SetBack || self.before.last > self.seq.last {
                 self.seq = Seq { last: self.before.last + BETWEEN, ..self.before };
@@ -139,6 +139,13 @@ impl Clock {
 
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64)
+}
+
+/// The tick the host dates its files by: up to some ms behind [`now`], and no file written from now on is dated before it.
+fn tick() -> i64 {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { libc::clock_gettime(libc::CLOCK_REALTIME_COARSE, &mut t) };
+    t.tv_sec * SEC + t.tv_nsec
 }
 
 pub fn mtime(m: &std::fs::Metadata) -> i64 {
@@ -180,13 +187,17 @@ impl Sup<'_> {
         let mut w = old.split(' ').map(|x| x.parse::<i64>().unwrap_or(0));
         let mut w = || w.next().unwrap_or(0);
         let (last, ended, rounded) = (w(), w(), w());
-        self.clock = Clock::start(Seq { last, rounded }, ended, now());
+        self.clock = Clock::start(Seq { last, rounded }, ended, tick());
         self.stamps_end().then_some(()).ok_or(format!("{h}: its file system keeps no user attributes, which --set stamps-ns needs"))
     }
 
     /// The volume's last stamp, kept for the next run. (Theirs keeps no count of the round-ups over a mount; the runs of the lane are one boot.)
     pub fn stamps_end(&mut self) -> bool {
-        !self.rising() || set_attr(&self.cfg.home, LAST, &format!("{} {} {}", self.clock.seq.last, now(), self.clock.seq.rounded))
+        if !self.rising() {
+            return true;
+        }
+        self.settle(None);
+        set_attr(&self.cfg.home, LAST, &format!("{} {} {}", self.clock.seq.last, tick(), self.clock.seq.rounded))
     }
 
     /// The program opened `path` for writing, or gave a file that name.
@@ -393,6 +404,7 @@ mod tests {
         assert!(a > last && b > last && a != b);
         assert!(next(began + 1, true).unwrap() > a.max(b));
         assert_eq!(next(ended - 1, false), None);
+        assert!(next(ended, false).unwrap() > last); // in the very tick the run before ended
         assert_eq!(Clock::start(Seq { last, rounded: 1 }, ended, began).next(11 * SEC + 100, false, false, 0, true), Some(13 * SEC));
     }
 

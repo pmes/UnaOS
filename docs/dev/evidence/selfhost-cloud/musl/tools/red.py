@@ -14,6 +14,7 @@ SETS={'stamps':(['-p','una-lane'],[
 ('stamped one at a time, when asked',T+'stamps.rs','self.settle(file.then_some(path));','self.clock.written.clear(); self.settle(file.then_some(path));'),
 ('UTIME_OMIT read as now',T+'stamps.rs','[_, OMIT] => mtime(&m),','[_, OMIT] => now(),'),
 ('by descriptor as before',T+'shape.rs','if let Some(set) = self.cfg.stamps {\n                (mtime','if let Some(set) = self.cfg.stamps.filter(|_| !by_fd) {\n                (mtime'),
+('the tick a run ends in is before it',T+'stamps.rs','} else if real >= self.ended {','} else if real > self.ended {'),
 ('another volume in the sequence',T+'stamps.rs','if !path.starts_with(&self.cfg.home) {','if false {'),
 ('FAT with nanoseconds',T+'stamps.rs','div_euclid(2 * SEC) as u64 * 2, 0); // kept','div_euclid(SEC) as u64, real.rem_euclid(SEC) as u32); // kept'),
 ('FAT says nothing',T+'shape.rs','                eprintln!("una-lane: a Linux program writes','                format!("una-lane: a Linux program writes'),
