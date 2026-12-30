@@ -35,11 +35,11 @@ Pools of 8 and 16 GB are estimates. Native programs' own holdings come off the L
   Proposed: one card when Linux first meets its limit, "<program> is using almost all memory", with the held figure, and one line in the terminal it runs in. The wording is the owner's to see.
 * **Stop the build:** Ctrl-C in its terminal, or sign out. Both only set kill flags. Not measured under pressure.
 
-**Who goes first.** (1) kept file pages; (2) the Linux program that asks; (3) a native ask past `R/2` is refused with its card. No native program is ever ended for a Linux one.
+**Who goes first (as built, `linuxabi/oom.rs`).** (1) kept file pages; (2) the LARGEST Linux program, whoever asks (a tie: the newest); the one that asked waits for its pages; (3) a native ask past `R/2` is refused with its card. No native program is ever ended for a Linux one.
 What holds this up: Linux's term subtracts `R`, native's subtracts `R/2`, both under the one `BUDGET` lock, so no order of asks lets Linux into the reserve.
 **Refused how.** Linux programs get memory at first touch, so there is often no call to answer. Today the program then ends with SIGSEGV and no reason in its terminal (`vm.rs:877`).
 Proposed: `mmap`, `brk` and `mremap` of private writable memory larger than the room plus the kept pages answer ENOMEM; a touch past the limit ends the program with SIGKILL and the sentence "out of memory: it held N MiB".
-Weak point: the one that asks may be a small program (cargo) beside the large one (rustc). With one job that is rare. Ending the largest instead is the alternative; I would start without it.
+Decided by the review: the largest is ended, not the one that asks, which may be a small program (cargo) beside the large one (rustc).
 
 ## 4. Kept file pages
 They count in `HL`. A Linux ask takes them back before it is refused (`vm.rs:347`), 256 at a time, oldest file first.
@@ -60,5 +60,5 @@ Under 1 GiB of pool the reserve would be half or more of it: there `R = T/2`, to
 7. Sign out during test 3: over within the 2 s bound, next login opens its key.
 8. Then the real one: the kernel crate's rustc in the 6 GB guest, with the peak said.
 
-## For the reader to decide
-`R`'s size; asker or largest; whether native asks may take the reserve to `R/2` or further; the lock order in 4.
+## As built
+Measured in the 6 GB guest at 68382f36c: Linux held 5,024 MiB (2,879 before). See RUNS2.txt, group B.
