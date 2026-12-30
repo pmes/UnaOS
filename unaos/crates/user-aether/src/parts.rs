@@ -23,6 +23,7 @@
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 use html_core::Document;
 use pixel_core::Image;
 
@@ -155,6 +156,10 @@ impl Rec {
         self.done.push(Done { want, src, got });
         self.ended = clock();
     }
+    /// It is the page the tab on view waits for, and no worker has it.
+    fn front(&self) -> bool {
+        self.id == FRONT.load(Ordering::Relaxed) && self.queue.first().is_some_and(|q| q.0 == Want::Page)
+    }
     /// The queued parts `which` names have failed.
     fn fail(&mut self, why: &'static [u8], which: impl Fn(&str) -> bool) {
         for (want, src) in core::mem::take(&mut self.queue) {
@@ -185,7 +190,7 @@ struct Road {
     recs: Vec<Rec>,
     hands: [Hand; WORKERS],
     doing: [Option<(u64, Want)>; WORKERS],
-    /// The worker's picture makes way for a page that waits for a socket.
+    /// What the worker does makes way for a page that waits.
     yields: [bool; WORKERS],
     /// The kernel had no thread: not asked again before this.
     again: u64,
@@ -211,6 +216,13 @@ impl Rec {
         let owed = queue.iter().map(|q| q.0).collect();
         Rec { id, url, by, queue, owed, done: Vec::new(), hosts: Vec::new(), waits: Waits::default(), bytes: 0, pictures, came: 0, taken: now, ended: now }
     }
+}
+
+/// The number of the page the tab on view waits for (0: none), which goes before every other.
+static FRONT: AtomicU64 = AtomicU64::new(0);
+
+pub fn front(id: u64) {
+    FRONT.store(id, Ordering::Relaxed);
 }
 
 /// AETHERLOAD (SR10737): the certificate store is to be loaded, by a worker.
@@ -390,7 +402,7 @@ pub fn work(slot: usize) {
         let got = if want == Want::Page { Ok(Got::Page(net.fetch_page(&src, &by))) } else { one(slot, &mut net, id, &page, want, &src) };
         let mut road = ROAD.lock();
         road.doing[slot] = None;
-        let again = got.is_err() && road.yields[slot];
+        let again = matches!(got, Err(_) | Ok(Got::Page(Err(_)))) && road.yields[slot];
         if let Some(r) = road.rec(id) {
             if r.owed.contains(&want) {
                 if again {
@@ -410,12 +422,13 @@ pub fn work(slot: usize) {
     net.give_back();
 }
 
-/// The next page, or part of the page begun last; `None`: the worker leaves.
+/// The next page (the one the tab on view waits for first), or part of the page begun last; `None`: the worker leaves.
 fn next(slot: usize) -> Option<(u64, String, Asker, Want, String)> {
     let mut road = ROAD.lock();
     road.recs.iter_mut().for_each(Rec::spent);
     let waits = |pages: bool| road.recs.iter().rposition(|r| r.queue.first().is_some_and(|q| (q.0 == Want::Page) == pages));
-    if let Some(k) = waits(true).or_else(|| waits(false).filter(|_| slot < HANDS)).filter(|_| !thread::ended()) {
+    let front = road.recs.iter().position(Rec::front);
+    if let Some(k) = front.or_else(|| waits(true)).or_else(|| waits(false).filter(|_| slot < HANDS)).filter(|_| !thread::ended()) {
         let r = &mut road.recs[k];
         let (want, src) = r.queue.remove(0);
         let job = (r.id, r.url.clone(), r.by.clone(), want, src);
@@ -465,11 +478,11 @@ fn decode(id: u64, bytes: &[u8]) -> Result<((u32, u32), Image), &'static [u8]> {
         _ => block(need),
     };
     let _one = alone();
-    if !reserve(id, block(need), beside) {
-        return Err(b"memory");
-    }
+    // A scaled JPEG is told how much it has: one that is not progressive needs little of it.
+    let least = if part { JPEG_COEF / 8 } else { beside };
+    let beside = reserve(id, block(need), beside, least).ok_or(b"memory" as &[u8])?;
     let got = if part {
-        let limits = pixel_core::jpeg::ScaleLimits { max_coef_bytes: JPEG_COEF, max_out_pixels: need / 4 };
+        let limits = pixel_core::jpeg::ScaleLimits { max_coef_bytes: beside, max_out_pixels: need / 4 };
         pixel_core::decode_jpeg_scaled(bytes, window, limits).map(|s| s.image)
     } else {
         pixel_core::anim::decode_first_frame(bytes)
@@ -497,13 +510,16 @@ pub fn alone() -> Held<'static, ()> {
     DECODING.lock()
 }
 
-/// Whether there is room for a picture of `n` bytes on the page, and `beside` for its decoder until it is done; not when the page is gone.
+/// Whether there is room for a picture of `n` bytes on the page, and for its decoder until it is done: how much of `beside`, `least` or
+/// more. Not when the page is gone.
 /// The caller decodes alone, so what an earlier decode took is counted or freed, its page gone or not.
-fn reserve(id: u64, n: u64, beside: u64) -> bool {
+fn reserve(id: u64, n: u64, beside: u64, least: u64) -> Option<u64> {
     let mut road = ROAD.lock();
     let all: u64 = road.recs.iter().map(|r| r.bytes).sum();
-    let more = net::TRUST_BYTES.load(core::sync::atomic::Ordering::Relaxed).saturating_sub(TRUST_ROOM);
-    road.rec(id).is_some_and(|r| r.bytes + n <= PAGE_BYTES) && all + n <= ALL_BYTES && all + n + beside + more <= DECODE_BYTES
+    let more = net::TRUST_BYTES.load(Ordering::Relaxed).saturating_sub(TRUST_ROOM);
+    let room = road.rec(id).is_some_and(|r| r.bytes + n <= PAGE_BYTES) && all + n <= ALL_BYTES;
+    let beside = beside.min(DECODE_BYTES.checked_sub(all + n + more)?);
+    (room && beside >= least).then_some(beside)
 }
 
 fn release(id: u64, n: u64) {
@@ -519,12 +535,28 @@ fn wanted(slot: usize) -> bool {
     road.rec(id).is_some_and(|r| r.owed.contains(&want)) && !thread::ended()
 }
 
-/// The wait hook's question (net.rs `tick`): may the worker in `slot` wait on.
+/// How soon what this worker does gets a socket (sockets.rs).
+pub fn rank() -> usize {
+    thread::me().and_then(|slot| ROAD.lock().doing[slot]).map_or(sockets::PART, rank_of)
+}
+
+fn rank_of((id, want): (u64, Want)) -> usize {
+    match want {
+        Want::Page if id == FRONT.load(Ordering::Relaxed) => sockets::FRONT,
+        Want::Page => sockets::PAGE,
+        _ => sockets::PART,
+    }
+}
+
+/// The wait hook's question (net.rs `tick`): may the worker in `slot` wait on. Not when something that goes before it waits for a socket,
+/// or the page of the tab on view for a worker.
 pub fn may_wait(slot: usize) -> bool {
-    let page = sockets::page_waits();
+    let above = [sockets::waits_above(sockets::PART), sockets::waits_above(sockets::PAGE), false];
     let mut road = ROAD.lock();
     let Some((id, want)) = road.doing[slot] else { return false };
-    if page && want != Want::Page {
+    let rank = rank_of((id, want));
+    let no_hand = road.hands.iter().all(|h| *h == Hand::Busy) && road.recs.iter().any(Rec::front);
+    if above[rank] || no_hand && rank < sockets::FRONT {
         road.yields[slot] = true;
         return false;
     }

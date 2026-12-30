@@ -10863,18 +10863,20 @@ test_ptr() {
 # log. UNAOS_AETHER_PAGES=1 builds AETHER.ELF with the lane's witnesses and the planted panic (user-aether main.rs `PAGES_LANE`): build
 # AETHER.ELF again before it goes on any other medium (every other verb that stages it does). UNAOS_PAGES_FILE=<name>=<path> serves one
 # more file at http://10.0.2.100/<name>. The desktop lights in QEMU as test-zenbook's does: its platform knob (which takes WITNESS), a
-# fresh card, the first-user form typed with typist.sh's test password; tests-at-boot stays off. UNAOS_TESTF=0:
-# the builder gets its media samples with curl on this host, and this lane fetches nothing.
+# fresh card, the first-user form typed with typist.sh's test password; tests-at-boot stays off. UNAOS_TESTF=0
+# (on the builder's own line too) and cargo --offline: the builder gets its media samples with curl on this host, and this lane fetches
+# nothing.
 # Serial: target/serial-aether-pages.log; the server's log and the screens: target/aether-pages/.
 test_aether_pages() {
     local secs="${1:-900}" d="${WORKSPACE_DIR}/target/aether-pages" log="${WORKSPACE_DIR}/target/serial-aether-pages.log" py srv="" bld="" port="" qmp=4524 rc=0
-    if [ -z "${UNAOS_AETHER_PAGES:-}" ]; then
-        if [ -n "${UNAOS_NET:-}${UNAOS_USBNET:-}${UNAOS_QEMU_EXTRA:-}" ]; then
-            echo -e "${COLOR_RED}✖ test-aether-pages: UNAOS_NET, UNAOS_USBNET or UNAOS_QEMU_EXTRA is set — refused: the guest must be isolated${COLOR_RESET}"; return 3
-        fi
-        exec env -u UNAOS_TESTS_AT_BOOT -u UNAOS_QMP_SHOT UNAOS_AETHER_PAGES=1 UNAOS_WC=1 UNAOS_LOGIN=1 UNAOS_WITNESS=1 UNAOS_CENSUS=1 \
+    if [ -n "${UNAOS_NET:-}${UNAOS_USBNET:-}${UNAOS_QEMU_EXTRA:-}" ]; then # on both entries
+        echo -e "${COLOR_RED}✖ test-aether-pages: UNAOS_NET, UNAOS_USBNET or UNAOS_QEMU_EXTRA is set — refused: the guest must be isolated${COLOR_RESET}"; return 3
+    fi
+    if [ "${UNAOS_AETHER_PAGES_ENTRY:-}" != 2 ]; then
+        exec env -u UNAOS_TESTS_AT_BOOT -u UNAOS_QMP_SHOT UNAOS_AETHER_PAGES_ENTRY=2 UNAOS_NETRING3=1 CARGO_NET_OFFLINE=true UNAOS_AETHER_PAGES=1 UNAOS_WC=1 UNAOS_LOGIN=1 UNAOS_WITNESS=1 UNAOS_CENSUS=1 \
             UNAOS_PLATFORM=zenbook_um5606w UNAOS_QEMU_FULL=1 UNAOS_TESTF=0 "$0" test-aether-pages "$secs"
     fi
+    export CARGO_NET_OFFLINE=true UNAOS_AETHER_PAGES=1 UNAOS_TESTF=0 # whatever the caller had set
     py="$(command -v python3)"; mkdir -p "$d"; : > "$d/port"; : > "$d/server.log"; : > "$log"; rm -f "${WORKSPACE_DIR}/target/sdcard.img"
     build_user_aether_x86
     build_user_hello_x86
@@ -10885,7 +10887,7 @@ test_aether_pages() {
     port="$(cat "$d/port")"
     while lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do qmp=$((qmp + 1)); done
     (cd "$WORKSPACE_DIR/builder" && exec setsid env UNAOS_NET=isolated UNAOS_NET_FWD="${py} -I ${WORKSPACE_DIR}/scripts/aether-pages.py relay ${port}" \
-        UNAOS_QEMU_EXTRA="-S -qmp tcp:127.0.0.1:${qmp},server,nowait" UNAOS_SERIAL_LOG="$log" UNAOS_TEST_SECS="$((secs + 900))" cargo run --release) & bld=$!
+        UNAOS_QEMU_EXTRA="-S -qmp tcp:127.0.0.1:${qmp},server,nowait" UNAOS_SERIAL_LOG="$log" UNAOS_TEST_SECS="$((secs + 900))" UNAOS_TESTF=0 cargo run --offline --release) & bld=$!
     while ! lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do
         kill -0 "$bld" 2>/dev/null || { kill "$srv" 2>/dev/null || true; echo -e "${COLOR_RED}✖ test-aether-pages: the builder ended before QEMU ran${COLOR_RESET}"; return 1; }
         sleep 1

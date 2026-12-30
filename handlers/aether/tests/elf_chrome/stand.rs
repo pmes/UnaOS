@@ -44,18 +44,26 @@ pub fn sent() -> Vec<(String, String, u64)> {
     core::mem::take(&mut *SENT.lock().unwrap())
 }
 
-/// The certificate stores that `n` threads at once were given.
-pub fn stores(n: usize) -> Vec<usize> {
+/// What `n` threads at once are told of the certificate store when reading it answers `code` (0: there is one), and how often it was read.
+/// `anew`: the program has just started.
+pub fn stores(n: usize, code: i64, anew: bool) -> (Vec<Result<usize, i64>>, usize) {
+    if anew {
+        *TRUST.lock() = None;
+    }
+    let reads = core::sync::atomic::AtomicUsize::new(0);
     let one = || {
-        let src = crypto_core::drbg::GetrandomEntropy::new(|b: &mut [u8]| {
-            b.iter_mut().enumerate().for_each(|(i, b)| *b = i as u8);
-            b.len() as isize
-        });
-        let p = tls_core::cryptocore_provider::CryptoCoreProvider::with_entropy(Box::new(src)).unwrap();
-        trust(&p) as *const Trust as usize
+        trust_by(|| {
+            reads.fetch_add(1, Ordering::Relaxed);
+            if code == 0 { Ok(TrustStore::from_pem("").0) } else { Err(code) }
+        })
+        .map(|s| s as *const TrustStore as usize)
     };
-    std::thread::scope(|s| (0..n).map(|_| s.spawn(one)).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect())
+    let all = std::thread::scope(|s| (0..n).map(|_| s.spawn(one)).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect());
+    (all, reads.into_inner())
 }
+
+/// A lookup of a name there is not, as the kernel answers it.
+pub static NO_NAME: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 struct Stand<'a, 'b> {
     elf: &'a mut Elf<'b>,
@@ -117,7 +125,11 @@ impl Io for Stand<'_, '_> {
     fn resolve(&mut self, _: &str) -> Result<[u8; 4], i64> {
         self.elf.at.refused()?;
         let _one = self.elf.at.permit()?;
-        self.elf.at.patient(|| if NO_SOCKET.load(Ordering::Relaxed) { Err(EMFILE) } else { Ok([0; 4]) })
+        self.elf.at.patient(|| match () {
+            _ if NO_NAME.load(Ordering::Relaxed) => Err(una_abi::ENOENT),
+            _ if NO_SOCKET.load(Ordering::Relaxed) => Err(EMFILE),
+            _ => Ok([0; 4]),
+        })
     }
     fn connect(&mut self, _: [u8; 4], _: u16) -> Result<Sock, i64> {
         self.elf.at.reached = false;

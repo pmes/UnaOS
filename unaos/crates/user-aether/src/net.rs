@@ -76,7 +76,7 @@ use tls_core::x509::TrustStore;
 use tls_core::CryptoProvider;
 
 use crate::parts::{self, Host};
-use crate::sockets::{self, Permit, Sock, EMFILE};
+use crate::sockets::{self, Permit, Sock, BUSY, EMFILE};
 use crate::thread::{self, Lock, WORKERS};
 use crate::Line;
 
@@ -139,46 +139,84 @@ fn crypto() -> Option<Box<dyn CryptoProvider>> {
 }
 
 /// The certificate store: read by all threads, written by none. AETHERLOAD (SR10737): there is one, because it may take 12 MiB (with
-/// the staged intermediates) of the program's 64.
-struct Trust {
-    store: Option<TrustStore>,
-    /// The reader's errno when there is none.
-    code: i64,
-}
+/// the staged intermediates) of the program's 64. Or the reader's errno when there is none.
+type Trust = Result<&'static TrustStore, i64>;
 
-static TRUST: Lock<Option<&'static Trust>> = Lock::new(None);
-/// What it takes of the heap, for the pictures' budget (parts.rs).
+/// A store once loaded, or that the volume has none (-ENOENT), holds until the program ends; after any other answer, a busy volume's say,
+/// the next https fetch reads again.
+static TRUST: Lock<Option<Trust>> = Lock::new(None);
+/// What it takes of the heap, for the pictures' budget (parts.rs): what the heap grew by, because the blocks its files were read into serve
+/// nothing but requests of their own size afterwards (heap.rs).
 pub static TRUST_BYTES: AtomicU64 = AtomicU64::new(0);
 
 /// The store: loaded once, by a worker when the program starts ([`Worker::warm`]); an https fetch before that waits for it here. The
 /// window's thread never does.
-fn trust(p: &dyn CryptoProvider) -> &'static Trust {
+fn trust(p: &dyn CryptoProvider) -> Trust {
+    trust_by(|| {
+        use vein_ring3::trust::{self, INTERS_MAX, INTERS_PATH, ROOTS_MAX, ROOTS_PATH};
+        // `vein_ring3::trust::load`'s files and rules, in less memory: with that one the heap grew by 41 MiB for the same store.
+        let (mut s, _) = trust::parse(&whole(ROOTS_PATH, ROOTS_MAX)?).map_err(|f| f.errno())?;
+        match whole(INTERS_PATH, INTERS_MAX) {
+            Ok(text) => pool(&mut s, core::str::from_utf8(&text).unwrap_or("")),
+            Err(una_abi::ENOENT) => {}
+            Err(e) => Line::new(b":: AETHER: trust inters=unread code=").dec(e).put(b" -> no intermediate pool ::").wire(),
+        }
+        s.ct = trust::load_ct(p);
+        Ok(s)
+    })
+}
+
+/// The certificates of `text` into the store's untrusted pool, one after the other, so that their bytes are never all there twice.
+fn pool(s: &mut TrustStore, text: &str) {
+    let _ = s.intermediates.try_reserve_exact(text.matches("-----BEGIN CERTIFICATE-----").count());
+    for one in text.split_inclusive("-----END CERTIFICATE-----") {
+        s.add_intermediates_pem(one);
+    }
+}
+
+/// The file whole, or the refusal, in one buffer of its size (`read_whole` takes a second one of twice that for the last piece, QUEUE
+/// WHOLEREAD2).
+fn whole(path: &str, max: usize) -> Result<Vec<u8>, i64> {
+    use vein_ring3::files;
+    let size = match files::stat(path.as_bytes()) {
+        Ok(s) if s.kind == 0 && s.size <= max as u64 => s.size as usize,
+        _ => return files::read_whole(path.as_bytes(), max),
+    };
+    let mut v = Vec::new();
+    v.try_reserve_exact(size).map_err(|_| una_abi::ENOMEM)?;
+    v.resize(size, 0);
+    let n = files::read_whole_into(path.as_bytes(), &mut v)?;
+    v.truncate(n);
+    Ok(v)
+}
+
+fn trust_by(load: impl FnOnce() -> Result<TrustStore, i64>) -> Trust {
     let mut at = TRUST.lock();
     if let Some(t) = *at {
         return t;
     }
     let (t0, room) = (clock(), parts::alone());
-    let was = crate::HEAP.usage().0;
-    let t = match vein_ring3::trust::load() {
-        Ok((mut s, _)) => {
-            s.ct = vein_ring3::trust::load_ct(p);
-            Trust { store: Some(s), code: 0 }
-        }
-        Err(f) => Trust { store: None, code: f.errno() },
+    // (live, live and free)
+    let heap = || {
+        let live = crate::HEAP.usage().0;
+        (live, live + crate::HEAP.spare())
     };
+    let was = heap();
+    let t: Trust = load().map(|s| &*Box::leak(Box::new(s)));
     // What another worker's fetch took meanwhile is counted too: a few MiB at most, on the safe side.
-    let bytes = crate::HEAP.usage().0.saturating_sub(was) as u64;
-    TRUST_BYTES.store(bytes, Ordering::Relaxed);
+    let now = heap();
+    let (live, grown) = (now.0.saturating_sub(was.0) as u64, now.1.saturating_sub(was.1) as u64);
+    TRUST_BYTES.fetch_max(live.max(grown), Ordering::Relaxed);
     drop(room);
-    let (roots, inters) = t.store.as_ref().map_or((0, 0), |s| (s.anchors.len(), s.intermediates.len()));
+    let (roots, inters) = t.map_or((0, 0), |s| (s.anchors.len(), s.intermediates.len()));
     let mut l = Line::new(b":: AETHER: trust roots=");
-    l.dec(roots as i64).put(b" inters=").dec(inters as i64).put(b" kib=").dec(bytes as i64 / 1024).put(b" ms=").dec(clock().saturating_sub(t0) as i64).put(b" code=").dec(t.code).put(b" ::");
+    l.dec(roots as i64).put(b" inters=").dec(inters as i64).put(b" kib=").dec(live as i64 / 1024).put(b" grown=").dec(grown as i64 / 1024).put(b" peak=").dec(crate::HEAP.usage().1 as i64 / 1024).put(b" ms=").dec(clock().saturating_sub(t0) as i64).put(b" code=").dec(t.err().unwrap_or(0)).put(b" ::");
     l.wire();
-    *at = Some(Box::leak(Box::new(t)));
-    at.unwrap_or(&NO_TRUST)
+    if matches!(t, Ok(_) | Err(una_abi::ENOENT)) {
+        *at = Some(t);
+    }
+    t
 }
-
-static NO_TRUST: Trust = Trust { store: None, code: 0 };
 
 /// The cookies, for every thread: taken for the reading of a request's and for the storing of an answer's.
 static JAR: Lock<Option<CookieJar>> = Lock::new(None);
@@ -296,7 +334,7 @@ struct Req {
 /// `fetchseq::Io` over vein_ring3 (sockets, SYS_RESOLVE, TLS) and http_core (framing, the jar, the redirect rule).
 struct Elf<'a> {
     crypto: &'a mut Option<Box<dyn CryptoProvider>>,
-    trust: Option<&'static Trust>,
+    trust: Option<&'static TrustStore>,
     at: Contact,
 }
 
@@ -354,16 +392,17 @@ impl Contact {
 
     /// A socket's permit. A page's document goes before what other pages hold.
     fn permit(&self) -> Result<Permit, i64> {
-        sockets::permit(self.sub.is_none(), tick)
+        sockets::permit(parts::rank, tick)
     }
 
-    /// `f` asks the kernel for a socket; other programs may hold the last one, which is waited for [`sockets::WAIT_MS`] at most. A lookup
-    /// that finds none says "no answer", so the kernel is asked whether it had one.
+    /// `f` asks the kernel for a socket; other programs may hold the last one, which is waited for [`sockets::WAIT_MS`] at most. Only
+    /// a connection says so: a lookup that finds none answers -ENOENT, as for a name there is not, and is not asked again. (To ask the
+    /// kernel for a socket to tell the two apart cost a socket each time, QUEUE SOCKCLOSE.)
     fn patient<T>(&self, mut f: impl FnMut() -> Result<T, i64>) -> Result<T, i64> {
         let till = clock() + sockets::WAIT_MS;
         loop {
             match f() {
-                Err(e) if e == EMFILE || e == una_abi::ENOENT && sockets::none_free() => {
+                Err(EMFILE) => {
                     if clock() >= till || !tick() {
                         return Err(EMFILE);
                     }
@@ -473,11 +512,8 @@ impl fetchseq::Io for Elf<'_> {
         let t = trust(p); // VEINTLS: /system/trust/roots.pem, the intermediates, the CT list
         page.inspect(|id| parts::waits(*id, true));
         end().fetch_add(clock().saturating_sub(t0), Ordering::Relaxed);
-        self.trust = Some(t);
         // `vein_ring3::TlsSetup::verify`'s order: the provider, the store, the clock.
-        if t.store.is_none() {
-            return Err(Gate::NoTrustStore(t.code)); // BUSYACCOUNTS (SR10241): the gate carries the reader's errno, so an unreadable store already says so
-        }
+        self.trust = Some(t.map_err(Gate::NoTrustStore)?); // BUSYACCOUNTS (SR10241): the gate carries the reader's errno, so an unreadable store already says so
         if !vein_ring3::clock::is_set() {
             return Err(Gate::NoClock(una_abi::EAGAIN));
         }
@@ -487,7 +523,7 @@ impl fetchseq::Io for Elf<'_> {
     fn tls_exchange(&mut self, c: &mut Sock, url: &Url, req: &Req) -> Result<Session<Resp, vein_ring3::Verified>, (&'static str, i64)> {
         let none = ("tls-no-context", 0);
         let c = c.tcp.as_mut().ok_or(none)?;
-        let store = self.trust.and_then(|t| t.store.as_ref()).ok_or(none)?;
+        let store = self.trust.ok_or(none)?;
         let ctx_tls = TlsContext { provider: self.crypto.as_deref().ok_or(none)?, store, clock: &vein_ring3::clock::SysClock };
         let host = url.hostname();
         let authority = url.host_str();
@@ -563,7 +599,7 @@ impl Worker {
     pub fn warm(&mut self) {
         self.0.crypto = crypto();
         if let Some(p) = &self.0.crypto {
-            trust(p.as_ref());
+            let _ = trust(p.as_ref()); // the next https fetch reads it again if it must
         }
     }
     pub fn give_back(self) {
@@ -618,7 +654,7 @@ fn fetch_by(n: &mut Net, url: &str, by: &Asker, sub: Option<Sub>) -> Result<part
     // after that, a connection cut in the answer too, is that picture's alone. That no socket was free, or that the picture made way for a
     // page, says nothing of the host (SR10736).
     if let Err(f) = &out {
-        if f.code == EMFILE || parts::yields() {
+        if f.code == EMFILE || f.code == BUSY || parts::yields() {
             if io.at.trying {
                 io.at.found(None);
             }

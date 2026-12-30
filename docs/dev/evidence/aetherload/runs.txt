@@ -87,3 +87,28 @@ Tests    elf_text 10, elf_chrome 54 passed. pictures_come_in_batches had failed 
          at once.
 Builds   AETHER.ELF type-checked for both arches; STRIA.ELF linked for x86_64.
 Not run  TLS in a worker; 200 reloads; aarch64; a large PDF; metal; ./arroyo check or gates.
+
+Round 4 (review L10-L19), 2026-12-29, x86_64 under TCG, the same isolated guest, UNAOS_TESTF=0, cargo offline
+Lane     run twice, whole both times: 55 steps seen, last line FAIL for SOCKCLOSE alone. In the first run the kernel had no SYS_RESOLVE
+         (code -38), so its lookups said nothing; UNAOS_NETRING3=1 is in the lane since. From the second run:
+    the program's page                    1.28 s  :: AETHER: nav -> PASS how=argv path=http://10.0.2.100/next lines=65 hist=2/2 ::
+    the page takes the last one's place   4.92 s  :: AETHER: field at commit edited=0 text=http://10.0.2.100/slow/1 page=http://10.0.2.100/slow/1 ::
+    Esc in the field                      0.00 s  :: AETHER: omnibox -> PASS how=esc text=http://10.0.2.100/slow/1 ::
+    the page takes the last one's place   4.55 s  :: AETHER: field at commit edited=1 text=abc page=http://10.0.2.100/slow/2 ::
+    Esc in the field                      0.00 s  :: AETHER: omnibox -> PASS how=esc text=http://10.0.2.100/slow/2 ::
+    closed                                0.03 s  [sysmenu] quit owner=0x2 answer=closed after_ms=50
+    the program has ended (2.1 s)         0.00 s  :: BGRUN: jobs — pid=88 exit=0 reaped ::
+    the program's page                    1.10 s  :: AETHER: nav -> PASS how=argv path=http://10.0.2.100/next lines=65 hist=2/2 ::
+    a name there is not                   1.91 s  :: AETHER: net url=http://none0.example/ status=0 bytes=0 ms=2004 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=dns code=-2 ::
+    a name there is not                   2.09 s  :: AETHER: net url=http://none1.example/ status=0 bytes=0 ms=2000 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=dns code=-2 ::
+    a name there is not                   2.09 s  :: AETHER: net url=http://none2.example/ status=0 bytes=0 ms=2001 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=dns code=-2 ::
+    a name there is not                   2.09 s  :: AETHER: net url=http://none3.example/ status=0 bytes=0 ms=2001 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=dns code=-2 ::
+    a name there is not                   2.09 s  :: AETHER: net url=http://none4.example/ status=0 bytes=0 ms=2003 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=dns code=-2 ::
+    a page after five lost names          0.09 s  :: AETHER: nav -> PASS how=omnibox path=http://10.0.2.100/next?after lines=65 hist=8/8 ::
+Screens  the field untouched shows the new address over the new page with its mark; typed text stays beside the page's mark.
+Store    before: 16,077 KiB live, the heap grown by 41,652, peak 37,835. After: 14,024, 20,736, 26,861; over eight starts 20,736 to 21,514
+         grown and 27,293 at most as the peak.
+Peak     the lane's own line for the heap's peak took kernel lines too in that run (32,359,480); its pattern was cured after it and read
+         27,293 off the same log.
+Tests    elf_text 10, elf_chrome 60 passed. With the cures of L10, L15 and L16 switched off, their three tests failed and no other.
+Not run  TLS in a worker; the two "No connection is free" pages in QEMU; aarch64; metal; ./arroyo check or gates.

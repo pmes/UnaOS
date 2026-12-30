@@ -493,6 +493,26 @@ impl Chrome {
         self.omni.is_some() && self.pw - self.page_x() - 3 * EDGE - ctl() - FIELD_PAD - self.field_x() < type_min()
     }
 
+    /// AETHERLOAD (SR10735): the page at `url` is on view from now: its address and its mark with it, whatever the person was doing in the
+    /// field. A field that has the keys and shows the last page's address untouched shows this one's, selected; what was typed or cut in it
+    /// stays, as an edit whose Esc leads to this page's address. The mark is the page's and never the typed text's.
+    fn show(&mut self, url: String, own: bool) {
+        (self.url, self.own, self.note) = (url, own, false);
+        let Some(o) = &mut self.omni else { return };
+        let edited = o.buf.text().to_string() != o.saved;
+        if edited {
+            o.saved = self.url.clone();
+        } else if o.saved != self.url {
+            self.focus_omni();
+        }
+        if let (true, Some(o)) = (crate::PAGES_LANE, &self.omni) {
+            let text = o.buf.text().to_string();
+            let mut l = Line::new(b":: AETHER: field at commit edited=");
+            l.dec(edited as i64).put(b" text=").put(cut(text.as_bytes(), 64)).put(b" page=").put(cut(self.url.as_bytes(), 64)).put(b" ::");
+            l.wire();
+        }
+    }
+
     /// Give the address field the keys, the URL selected; its start is on view, because the page has the say over its end.
     fn focus_omni(&mut self) {
         let t = self.url.clone();
@@ -663,15 +683,22 @@ pub fn loaded(app: &mut App, page: &Page, read: bool) {
             l.wire();
         }
     }
-    app.ch.url = url;
-    app.ch.own = page.own;
-    app.ch.note = false;
+    app.ch.show(url, page.own);
     app.dirty = true;
 }
 
 /// A same-document history step (main.rs): what the active entry's URL is now.
 pub fn traverse(app: &mut App, page: &mut Page, fonts: &mut crate::txt::Fonts, delta: i32) {
     let how: &[u8] = if delta < 0 { b"back" } else { b"fwd" };
+    // AETHERLOAD (SR10735): a step whose page is still on its way counts: Back twice is two entries, Back and Forward none.
+    let delta = match app.going.as_ref().map(|g| &g.entry) {
+        Some(Entry::Step(d, _)) if d + delta == 0 => {
+            crate::cancel(app);
+            return;
+        }
+        Some(Entry::Step(d, _)) => d + delta,
+        _ => delta,
+    };
     match app.hist.go(delta) {
         Some(Traversal::CrossDocument { url }) => {
             app.hist.go(-delta); // AETHERLOAD (SR10735): the step is made when the page is there (`traversed`)

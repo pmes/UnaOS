@@ -603,12 +603,19 @@ fn arrive(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, g: Going, fetc
     let (fetched, view) = pdf::take(path, fetched, ctype, fonts, app.w, app.h - paint::status_h()); // PDF4KERNEL (B999): a PDF opens as a pdf::View
     let (html, got, code) = match fetched {
         Ok((b, got)) => (String::from_utf8_lossy(&b).into_owned(), Some(got), 0),
-        // SR10736 (wording for the owner).
-        Err(e) if net::is_net(path) && e == sockets::EMFILE => (
+        // SR10736 (wording for the owner). Each sentence is what is known and no more: a lookup says the same for a name there is not and for
+        // a machine that has no socket left for it.
+        Err(e) if net::is_net(path) && [sockets::EMFILE, sockets::BUSY, una_abi::ENOENT].contains(&e) => (
             alloc::format!(
-                "<!doctype html><title>Aether</title><style>body{{color:#5a1010}}</style><h1>No connection is free</h1>\
-<p>The page <code>{}</code> was not loaded: other pages and programs are using all the network connections there are. Try again in a moment.</p><p>Backspace goes back.</p>",
-                esc(&elide::address_text(path))
+                "<!doctype html><title>Aether</title><style>body{{color:#5a1010}}</style><h1>{}</h1>\
+<p>The page <code>{}</code> was not loaded: {}</p><p>Backspace goes back.</p>",
+                if e == una_abi::ENOENT { "Not found" } else { "No connection is free" },
+                esc(&elide::address_text(path)),
+                match e {
+                    sockets::EMFILE => "every network connection this computer has is taken. Closing Aether, or another program that uses the network, frees some.",
+                    sockets::BUSY => "Aether's own connections are all in use by other pages. Close one of them, or wait until it is loaded, and try again.",
+                    _ => "the lookup of its name failed. There is no such name, or the network gave no answer, or no connection was free to ask.",
+                }
             ),
             None,
             e,
@@ -655,7 +662,7 @@ fn arrive(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, g: Going, fetc
     match (read, chrome::url_of(&page.path)) {
         (true, url) if url.is_empty() => app.flash(page.path.clone()),
         (true, url) => app.flash_address("", url, None),
-        _ => app.flash_address(if code == sockets::EMFILE { "no connection is free: " } else { "not found: " }, chrome::url_of(path), None),
+        _ => app.flash_address(if [sockets::EMFILE, sockets::BUSY].contains(&code) { "no connection is free: " } else { "not found: " }, chrome::url_of(path), None),
     }
     app.ch.set_icon(app.ch.strip.active(), None); // the last page's; this one's is on its way
     chrome::loaded(app, page, read);
@@ -1093,6 +1100,7 @@ fn page_input(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, ev: u64) {
 
 /// The page brought up to date for this frame: the one the tab was loading, its parts that came, and a layout when something asks for one.
 fn frame(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts) {
+    parts::front(app.going.as_ref().map_or(0, |g| g.id));
     parts::tend();
     chrome::parked_parts(app);
     if let Some(got) = app.going.as_ref().filter(|_| !app.pressed).and_then(|g| parts::page(g.id)) {

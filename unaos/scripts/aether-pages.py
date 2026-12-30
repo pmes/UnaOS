@@ -8,6 +8,7 @@
          request. `--file` serves one more file at /NAME (a large PDF, say).
              /             twelve pictures: eight that come after 0.2 s, four that never do (/stall/<k>.png), and lines to scroll
              /next         a short page          /silent       takes the request and never answers
+             /slow/<k>     a short page, after 5 s
              /panic        three pictures; at /plant-panic.png an AETHER.ELF built with UNAOS_AETHER_PAGES=1 panics in the worker
   relay  PORT
          One connection of the guest, on stdin and stdout, to the server. QEMU starts one for each (`guestfwd=...-cmd:`).
@@ -77,8 +78,11 @@ def serve(a):
                 while self.connection.recv(4096):  # until the guest closes
                     pass
                 return
-            code, ctype, body = 200, "text/html", PAGES.get(self.path)
-            if self.path.startswith("/pic/"):
+            code, ctype, body = 200, "text/html", PAGES.get(self.path.split("?")[0])
+            if self.path.startswith("/slow/"):
+                time.sleep(5)
+                body = page("Slow", "<p>A page that took its time.</p>")
+            elif self.path.startswith("/pic/"):
                 time.sleep(0.2)
                 ctype, body = "image/png", png(int(re.sub(r"\D", "", self.path) or 0))
             elif self.path == "/plant-panic.png":
@@ -363,6 +367,31 @@ class Op:
         s.see("a new address ends the loading", ":: AETHER: loading stopped", secs=20)
         s.see("the new page came", ":: AETHER: nav -> PASS", "/next")
         s.quit("closed")
+        # The keys go to the field while a page loads: at its commit the field shows its address, or keeps what was typed and Esc shows it.
+        s.launch(home + "next")
+        s.see("the program's page", ":: AETHER: nav -> PASS", "/next", secs=60)
+        for k, typed in ((1, ""), (2, "abc")):
+            to = home + "slow/%d" % k
+            s.go(to)
+            s.served("/slow/%d" % k, 0)
+            s.keys("ctrl", "l")
+            s.text(typed)
+            s.see("the page takes the last one's place", ":: AETHER: field at commit edited=%d text=%s page=%s " % (k - 1, typed or to, to), secs=20)
+            time.sleep(1)
+            s.shot("commit-%s" % (typed or "untouched"))
+            s.keys("esc")
+            s.see("Esc in the field", ":: AETHER: omnibox -> PASS how=esc text=%s " % to, secs=5)
+        s.quit("closed")
+        # Names there are not: more of them than the machine has sockets, and the network is still there.
+        s.launch(home + "next")
+        s.see("the program's page", ":: AETHER: nav -> PASS", "/next", secs=60)
+        for k in range(5):
+            s.go("http://none%d.example/" % k)
+            s.see("a name there is not", ":: AETHER: net url=http://none%d.example/" % k, "-> FAIL reason=dns code=-2 ", secs=60)
+        s.shot("no-name")
+        s.go(home + "next?after")
+        s.see("a page after five lost names", ":: AETHER: nav -> PASS", "/next?after", secs=60)
+        s.quit("closed")
         # 3. The guest is cut off: first this host by its own door, which reaches nobody if it stands open; only then an outside address.
         s.launch("http://10.0.2.2:%d/next" % a.port)
         s.see("this host's own port is refused", ":: AETHER: net url=http://10.0.2.2:", "-> FAIL reason=", secs=60)
@@ -390,10 +419,11 @@ class Op:
         time.sleep(3)
         s.shot("panic")
         s.gone("and the program with it", "3")
-        held = max(int(m) for m in re.findall(r":: AETHER: sockets used=(\d+)", s.log()))
-        s.note("sockets at one time, program", "most=%d" % held)
+        held = max(int(m) for m in re.findall(r":: AETHER: sockets used=\d+ permits_most=(\d+)", s.log()))
+        s.note("permits out at one time, most", "%d (the program's own count of its sockets, not the kernel's)" % held)
+        s.note("the heap's peak", "%s KiB" % max((int(m) for m in re.findall(r":: AETHER: [^\n]* (?:heap_kib|peak)=(\d+)", s.log())), default=0))
         if held > 2:
-            raise Missed("more than two sockets")
+            raise Missed("more than two permits")
         if left:
             raise Missed("the program had closed its sockets and the server still had %d open connections (QUEUE SOCKCLOSE)" % left)
 

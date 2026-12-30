@@ -970,7 +970,9 @@ fn a_large_jpeg_is_made_smaller() {
     b.extend([0xff, 0xd9]);
     let _net = network(vec![page_at(page, "<img src=/p.jpg>"), Answer { body: b, ..picture("https://a.example/p.jpg") }]);
     let mut w = Window::at("https://start.example/", "");
+    crate::net::TRUST_BYTES.store(28 << 20, std::sync::atomic::Ordering::Relaxed); // beside a store with the staged intermediates
     w.load(page);
+    crate::net::TRUST_BYTES.store(0, std::sync::atomic::Ordering::Relaxed);
     assert_eq!(w.pictures(), (1, 0));
     assert_eq!(crate::parts::now(w.page.id).1, 4 << 20, "the heap's block for 1200 x 800");
     let doc = w.page.doc;
@@ -1275,7 +1277,7 @@ fn no_socket_is_no_silent_host() {
     w.open(next);
     none_left(false);
     let text = w.page.doc.text_content(html_core::Document::ROOT);
-    assert!(w.page.own && text.contains("No connection is free") && !text.contains("Not found"), "{text}");
+    assert!(w.page.own && text.contains("No connection is free") && text.contains("Closing Aether") && !text.contains("moment"), "{text}");
     assert!(w.app.flash.as_ref().unwrap().text.starts_with("no connection is free"));
     w.open(next);
     assert_eq!(w.page.path, next);
@@ -1284,6 +1286,169 @@ fn no_socket_is_no_silent_host() {
 /// L2 of the review: the certificate store is loaded once, whoever asks first.
 #[test]
 fn one_store_for_all_threads() {
-    let all = crate::net::stand::stores(4);
-    assert!(all.iter().all(|s| *s == all[0]));
+    let stores = crate::net::stand::stores;
+    let (all, reads) = stores(4, 0, true);
+    assert!(reads == 1 && all[0].is_ok() && all.iter().all(|s| *s == all[0]));
+    assert_eq!(stores(1, una_abi::EIO, false), (vec![all[0]], 0));
+}
+
+/// L14: a volume that was busy when the program started is read again; one that has no store is not.
+#[test]
+fn a_store_that_could_not_be_read_is_read_again() {
+    let stores = crate::net::stand::stores;
+    let _net = network(Vec::new());
+    assert_eq!(stores(1, una_abi::EAGAIN, true), (vec![Err(una_abi::EAGAIN)], 1));
+    let (now, reads) = stores(1, 0, false);
+    assert!(now[0].is_ok() && reads == 1);
+    assert_eq!(stores(1, una_abi::ENOENT, true), (vec![Err(una_abi::ENOENT)], 1));
+    assert_eq!(stores(1, 0, false), (vec![Err(una_abi::ENOENT)], 0));
+}
+
+/// What the address field shows: its text while it has the keys, else the page's address; and whether the page's mark is on view.
+fn in_field(w: &Window) -> (String, bool) {
+    let ch = &w.app.ch;
+    (ch.omni.as_ref().map_or_else(|| ch.url.clone(), |o| o.buf.text().to_string()), ch.mark())
+}
+
+/// L10: when a page takes the place of another, its address and its mark come with it, whatever the person does in the field.
+#[test]
+fn address_mark_and_page_change_together() {
+    let (safe, bare) = ("https://slow.example/", "http://slow.example/");
+    let _net = network(vec![page_at(safe, "<p>safe"), page_at(bare, "<p>bare")]);
+    for (old, new, marked) in [(safe, bare, true), (bare, safe, false)] {
+        let mut w = Window::at("https://start.example/", "");
+        let shown = |s: &str, m| (String::from(s), m);
+        // The field first, then the page: untouched, or with the caret moved, it shows the new address, selected.
+        for moved in [false, true] {
+            w.open(old);
+            w.go(new);
+            w.key(0x0c);
+            if moved {
+                w.key(KEY_RIGHT);
+            }
+            assert_eq!(in_field(&w), shown(old, !marked));
+            w.arrive();
+            assert_eq!((w.page.path.as_str(), in_field(&w)), (new, shown(new, marked)));
+            let o = w.app.ch.omni.as_ref().unwrap();
+            assert_eq!(o.buf.selections()[0], edit_core::Selection::new(new.len(), 0));
+            let focused = w.paint();
+            w.key(KEY_ESC);
+            assert_eq!(in_field(&w), shown(new, marked));
+            // The picture is the one of a field focused after the page came.
+            w.key(0x0c);
+            let again = w.paint();
+            assert!(header(&w, &focused) == header(&w, &again));
+            w.key(KEY_ESC);
+        }
+        // What was typed stays, before and after the page came; the mark is the page's; Esc leads to its address.
+        w.open(old);
+        w.go(new);
+        w.key(0x0c);
+        w.key(b'b');
+        w.arrive();
+        assert_eq!((w.page.path.as_str(), in_field(&w)), (new, shown("b", marked)));
+        w.key(b'c');
+        assert_eq!(in_field(&w), shown("bc", marked));
+        w.key(KEY_ESC);
+        assert_eq!(in_field(&w), shown(new, marked));
+        // A part of the old address is an edit too, and an emptied field.
+        for keys in [&[KEY_RIGHT, 0x08][..], &[0x08]] {
+            w.open(old);
+            w.go(new);
+            w.key(0x0c);
+            keys.iter().for_each(|k| w.key(*k));
+            let edit = in_field(&w).0;
+            assert!(edit != old);
+            w.arrive();
+            assert_eq!(in_field(&w), shown(&edit, marked));
+            w.key(KEY_ESC);
+            assert_eq!(in_field(&w), shown(new, marked));
+        }
+        // The page first, then the field; and Esc before the page came.
+        w.open(old);
+        w.go(new);
+        w.key(0x0c);
+        w.key(KEY_ESC);
+        assert_eq!(in_field(&w), shown(old, !marked));
+        w.arrive();
+        assert_eq!(in_field(&w), shown(new, marked));
+        w.key(0x0c);
+        assert_eq!(in_field(&w), shown(new, marked));
+        w.key(KEY_ESC);
+    }
+}
+
+/// L15: Back twice while a page loads is two entries, Back and Forward none, and more than there are changes nothing.
+#[test]
+fn steps_add_up_while_a_page_loads() {
+    let urls = ["https://slow.example/1", "https://slow.example/2", "https://slow.example/3"];
+    let _net = network(urls.iter().map(|u| page_at(u, "<p>x")).collect());
+    let mut w = Window::at("https://start.example/", "");
+    urls.iter().for_each(|u| w.open(u));
+    let step = |w: &mut Window, d| traverse(&mut w.app, &mut w.page, &mut w.fonts, d);
+    let entry = |w: &Window| w.app.hist.current().map(|e| e.url.clone()).unwrap();
+    step(&mut w, -1);
+    step(&mut w, -1);
+    w.arrive();
+    assert_eq!((w.page.path.as_str(), entry(&w).as_str()), (urls[0], urls[0]));
+    step(&mut w, 1);
+    step(&mut w, 1);
+    step(&mut w, 1);
+    w.arrive();
+    assert_eq!((w.page.path.as_str(), entry(&w).as_str()), (urls[2], urls[2]));
+    step(&mut w, -1);
+    step(&mut w, 1);
+    assert!(w.app.going.is_none() && w.page.path == urls[2] && entry(&w) == urls[2]);
+}
+
+/// L16: pages that never answer, in as many tabs as there are workers, make way for the page of the tab on view, and are asked for again.
+#[test]
+fn the_tab_on_view_goes_first() {
+    let page = "https://b.example/";
+    let _net = network(vec![page_at(page, "<p>b")]);
+    let mut w = Window::at("https://start.example/", "");
+    for k in 0..crate::thread::WORKERS + 1 {
+        w.go(&alloc::format!("https://stalls.example/{k}"));
+        w.until(|_| asked().iter().any(|u| u.ends_with(&alloc::format!("/{k}"))));
+        new_tab(&mut w.app, &mut w.page, &mut w.fonts);
+    }
+    let t0 = Instant::now();
+    w.open(page);
+    assert_eq!(w.page.path, page);
+    assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
+    asked();
+    w.until(|_| asked().iter().any(|u| u.starts_with("https://stalls.example/")));
+    assert!(crate::sockets::now().2 <= crate::sockets::SOCKETS);
+}
+
+/// L11, L12: a name that is not found is asked once, holds no socket, and the page says no more than is known.
+#[test]
+fn a_failed_lookup_holds_nothing() {
+    let _net = network(Vec::new());
+    let mut w = Window::at("https://start.example/", "");
+    let no_name = |on| crate::net::stand::NO_NAME.store(on, std::sync::atomic::Ordering::Relaxed);
+    no_name(true);
+    for k in 0..6 {
+        w.open(&alloc::format!("https://none{k}.example/"));
+        assert_eq!(crate::sockets::now().0, 0);
+    }
+    no_name(false);
+    let text = w.page.doc.text_content(html_core::Document::ROOT);
+    assert!(w.page.own && text.contains("Not found") && text.contains("no connection was free to ask"), "{text}");
+}
+
+/// L13: what the store takes beyond its room comes off the pictures' budget.
+#[test]
+fn the_store_takes_from_the_pictures() {
+    let page = "https://a.example/";
+    let body = pixel_core::png::encode::encode_rgba(1536, 1536, &vec![7; 1536 * 1536 * 4]).unwrap(); // a block of 16 MiB, and as much to decode
+    let _net = network(vec![page_at(page, &gallery("p.example", 1)), Answer { body, ..picture("https://p.example/0.png") }]);
+    let mut w = Window::at("https://start.example/", "");
+    let bytes = |n| crate::net::TRUST_BYTES.store(n, std::sync::atomic::Ordering::Relaxed);
+    for (store, shown) in [(12 << 20, (1, 0)), ((12 << 20) + 1, (0, 1))] {
+        bytes(store);
+        w.load(page);
+        assert_eq!(w.pictures(), shown);
+    }
+    bytes(0);
 }
