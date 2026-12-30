@@ -1399,7 +1399,7 @@ impl<'a> SliceDecoder<'a> {
         }
     }
 
-    /// HEVCREXTSCC 8.6.8: the transform unit's three residuals through the inverse YCgCo-R, then added (ChromaArrayType 3:
+    /// HEVCREXTSCC 8.6.8: the transform unit's three residuals through the inverse YCgCo-R (lossless) or YCgCo (lossy), then added (ChromaArrayType 3:
     /// every component at (x0, y0), nTbS 1 << log2).
     fn act_finish(&mut self, x0: usize, y0: usize, log2: u32) {
         self.act = false;
@@ -1428,6 +1428,11 @@ impl<'a> SliceDecoder<'a> {
             let (xr, yr) = (pb.x + (mv[0] >> 2), pb.y + (mv[1] >> 2));
             let (xe, ye) = (xr + pb.w - 1 + ox, yr + pb.h - 1 + oy);
             if !self.avail(pb.x, pb.y, xr - ox, yr - oy) || !self.avail(pb.x, pb.y, xe, ye) {
+                return false;
+            }
+            // HEVCJOIN (SR10776): and it lies wholly left of the coding unit or wholly above it: availability goes by blocks of 4x4, and takes the
+            // unit's own first one, or its first prediction block, for decoded.
+            if xe >= pb.xc && ye >= pb.yc {
                 return false;
             }
             let l = self.sps.log2_ctb;

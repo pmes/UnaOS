@@ -129,8 +129,13 @@ fn ibc_stream(mvd: [i32; 2]) -> (Vec<u8>, [Vec<u8>; 3]) {
 /// HEVCSCCTAIL (SR365): [`ibc_stream`], with `wp` the PPS's weighted_pred_flag and a pred_weight_table whose one entry
 /// (the current picture) carries no flags.
 fn ibc_stream_wp(mvd: [i32; 2], wp: bool) -> (Vec<u8>, [Vec<u8>; 3]) {
+    ibc_stream_idc(mvd, wp, 1)
+}
+
+/// [`ibc_stream_wp`] with motion_vector_resolution_control_idc `mv_res_idc`.
+fn ibc_stream_idc(mvd: [i32; 2], wp: bool, mv_res_idc: u32) -> (Vec<u8>, [Vec<u8>; 3]) {
     let cfg = SpsCfg { width: 32, height: 16, log2_ctb: 4, log2_max_tb: 4, pcm: Some((8, 8, 3, 4, true)), ..Default::default() };
-    let scc = SpsScc { curr_pic_ref: true, mv_res_idc: 1, ..Default::default() };
+    let scc = SpsScc { curr_pic_ref: true, mv_res_idc, ..Default::default() };
     let mut s = vps(false);
     s.extend(nal(33, &sps_rbsp_scc(&cfg, &InterSps { max_dec_pic_buffering_minus1: 1, ..Default::default() }, Some(&scc))));
     let pi = PpsInter { weighted_pred: wp, ..Default::default() };
@@ -478,4 +483,237 @@ fn i_the_current_picture_takes_a_dpb_slot_of_its_own() {
         frames.extend(d.take_frames());
         assert_eq!(frames.iter().map(|f| (f.poc, f.planes[0][0])).collect::<Vec<_>>(), vec![(0, 10), (1, 20)], "curr_pic_ref {curr}");
     }
+}
+
+// ---- HEVCJOIN (LEDGER SR10779): the rules of SR10774 that only the conformance streams showed, each by a stream made by hand ----
+
+fn refused_region(s: &[u8]) {
+    match decode(s) {
+        Err(Error::Unsupported(m)) => assert!(m.contains("HEVCREXT-SCC"), "{m}"),
+        other => panic!("expected a refusal by name, got {:?}", other.map(|f| f.len())),
+    }
+}
+
+/// Rule 1: a vector to the current picture is in whole samples with use_integer_mv_flag 0 too. In quarters (-16, 0) is 4 samples: the block itself.
+#[test]
+fn j_a_vector_to_the_current_picture_is_in_whole_samples() {
+    let (s, want) = ibc_stream_idc([-16, 0], false, 0);
+    let f = &decode(&s).expect("decode")[0];
+    for c in 0..3 {
+        assert_eq!(f.planes[c], want[c], "plane {c}");
+    }
+}
+
+/// Rule 4: tu_residual_act_flag is read for an NxN intra unit whose four intra_chroma_pred_mode are 4. The levels and the sums are (a)'s, in the
+/// first of four 4x4 blocks.
+#[test]
+fn k_act_of_an_nxn_unit_with_four_derived_chroma_modes() {
+    let r = PpsRext { transquant_bypass: true, ..Default::default() };
+    let mut s = hdr(&cfg444(8, 8), &InterSps::default(), &SpsScc::default(), &pps_qp(26), &r, &PpsScc { act: Some((false, [0; 3])), ..Default::default() });
+    let mut e = CabacEnc::new(idr_slice_header(false, false, false, true), 0, 26);
+    e.decision(TRANSQUANT_BYPASS, 1);
+    e.decision(PART_MODE, 0); // NxN
+    (0..4).for_each(|_| e.prev_intra(true));
+    (0..4).for_each(|_| e.mpm_idx(1));
+    (0..4).for_each(|_| e.chroma_dm());
+    e.cbf_chroma(0, true);
+    e.cbf_chroma(0, true);
+    for k in 0..4 {
+        e.cbf_chroma(1, k == 0);
+        e.cbf_chroma(1, k == 0);
+        e.cbf_luma(1, k == 0);
+        if k == 0 {
+            e.decision(TU_ACT, 1);
+            dc(&mut e, 0, false, 10);
+            dc(&mut e, 15, true, 6);
+            dc(&mut e, 15, true, -4);
+        }
+    }
+    s.extend(nal(19, &e.finish().out));
+    let f = &decode(&s).expect("decode")[0];
+    for (c, want) in [(0, 141), (1, 137), (2, 133)] {
+        for i in 0..64 {
+            assert_eq!(f.planes[c][i], if i == 0 { want } else { 128 }, "plane {c} sample {i}");
+        }
+    }
+}
+
+/// Rule 5: a lossy unit's colour transform has no lifting: G = Y + Cg, B = Y - Cg - Co, R = Y - Cg + Co.
+#[test]
+fn l_act_of_a_lossy_unit_has_no_lifting() {
+    let ps = PpsScc { act: Some((false, [0; 3])), ..Default::default() };
+    let mut s = hdr(&cfg444(8, 8), &InterSps::default(), &SpsScc::default(), &pps_qp(26), &PpsRext::default(), &ps);
+    let mut e = CabacEnc::new(idr_slice_header(false, false, false, true), 0, 26);
+    act_cu_head(&mut e, false);
+    e.cbf_chroma(0, true);
+    e.cbf_chroma(0, true);
+    e.cbf_luma(0, true);
+    e.decision(TU_ACT, 1);
+    dc(&mut e, 3, false, 9);
+    dc(&mut e, 15, true, 5);
+    dc(&mut e, 15, true, -4);
+    s.extend(nal(19, &e.finish().out));
+    let [y, cg, co] = [9, 5, -4].map(|l| dc_residual_8x8(l, 26));
+    assert!(cg > 1 && co < -1, "{cg} {co}: with lifting the sums would be the same");
+    let f = &decode(&s).expect("decode")[0];
+    for (c, want) in [y + cg, y - cg - co, y - cg + co].into_iter().enumerate() {
+        assert!(f.planes[c].iter().all(|&v| v as i32 == 128 + want), "plane {c}: {want}, {:?}", &f.planes[c][..8]);
+    }
+}
+
+/// An IDR picture of 8x8 pcm samples, then one 8x8 unit that predicts from it: from list 0 by `a` alone, or by `a` and from list 1 by `b`.
+/// `curr`: the PPS lets the current picture be referred to, and it stands second in each list.
+fn one_8x8(curr: bool, a: [i32; 2], b: Option<[i32; 2]>) -> Vec<u8> {
+    let cfg = SpsCfg { width: 8, height: 8, log2_ctb: 4, log2_max_tb: 3, pcm: Some((8, 8, 3, 3, true)), ..Default::default() };
+    let x = InterSps { max_dec_pic_buffering_minus1: 2, ..Default::default() };
+    let mut s = hdr(&cfg, &x, &SpsScc { curr_pic_ref: true, ..Default::default() }, &pps_qp(26), &PpsRext::default(), &PpsScc { curr_pic_ref: curr, ..Default::default() });
+    let y: Vec<u16> = (0..64).map(|i| ((i % 8) * (i % 8) * 4 + (i / 8) * 3) as u16).collect();
+    let mut e = CabacEnc::new(idr_slice_header(false, false, false, true), 0, 26);
+    e.part_mode_2nx2n();
+    e.pcm_samples_fmt(3, 8, 8, &y, &[90; 16], &[150; 16], (2, 2));
+    s.extend(nal(19, &e.finish().out));
+    let slice_type = if b.is_some() { 0 } else { 1 };
+    let n = if curr { 2 } else { 1 };
+    let sl = SliceCfg { num_ref: Some((n, n)), five_minus_max_num_merge_cand: 4, deblocking_disabled: true, slice_type, ..p_slice(1, vec![(-1, true)]) };
+    let mut e = CabacEnc::new(slice_header(&sl), init_type(slice_type), 26);
+    e.cu_skip(0, false);
+    e.pred_inter();
+    e.part_mode_2nx2n();
+    e.merge_flag(false);
+    if b.is_some() {
+        e.pred_bi(1);
+    }
+    for v in [Some(a), b].into_iter().flatten() {
+        e.ref_idx(0, n);
+        e.mvd(v);
+        e.mvp_flag(0);
+    }
+    e.rqt_root_cbf(false);
+    s.extend(nal(1, &e.finish().out));
+    s
+}
+
+/// Rule 6: where the current picture may be referred to, an 8x8 block of two different vectors, neither of whole samples, keeps the first alone.
+#[test]
+fn m_an_8x8_block_of_two_fractional_vectors_keeps_the_first() {
+    let last = |s: &[u8]| decode(s).expect("decode").pop().unwrap().planes;
+    let (a, b) = ([5, 0], [-6, 0]);
+    let one = last(&one_8x8(true, a, None));
+    assert_eq!(last(&one_8x8(true, a, Some(b))), one);
+    assert_ne!(last(&one_8x8(false, a, Some(b))), one, "two are two where the current picture is no reference");
+    assert_ne!(last(&one_8x8(true, a, Some([-8, 0]))), last(&one_8x8(true, a, None)), "and where one is whole");
+    assert_eq!(last(&one_8x8(true, a, Some([-8, 0]))), last(&one_8x8(false, a, Some([-8, 0]))));
+}
+
+/// Rule 7: a collocated block that was copied from its own picture gives its vector, as one to a long-term picture. The second picture's right half
+/// takes it as its predictor for the current picture, with no difference: a predictor of nothing would point at the block itself.
+#[test]
+fn n_the_vector_of_a_copied_block_is_a_predictor_in_the_next_picture() {
+    let cfg = SpsCfg { width: 32, height: 16, log2_ctb: 4, log2_max_tb: 4, pcm: Some((8, 8, 3, 4, true)), ..Default::default() };
+    let x = InterSps { max_dec_pic_buffering_minus1: 2, temporal_mvp: true, ..Default::default() };
+    let mut s = hdr(&cfg, &x, &SpsScc { curr_pic_ref: true, ..Default::default() }, &pps_qp(26), &PpsRext::default(), &PpsScc { curr_pic_ref: true, ..Default::default() });
+    let half = |sl: &SliceCfg, v: u16, refs: u32, mvd: [i32; 2]| {
+        let mut e = CabacEnc::new(slice_header(sl), 1, 26);
+        e.split_cu(0, false);
+        e.cu_skip(0, false);
+        e.decision(PRED_MODE, 1);
+        e.pcm_samples_fmt(4, 8, 8, &[v; 256], &[v + 1; 64], &[v + 2; 64], (2, 2));
+        e.terminate(0);
+        e.split_cu(0, false);
+        e.cu_skip(0, false);
+        e.pred_inter();
+        e.part_mode_2nx2n();
+        e.merge_flag(false);
+        e.ref_idx(refs - 1, refs);
+        e.mvd(mvd);
+        e.mvp_flag(0);
+        e.rqt_root_cbf(false);
+        nal(sl.nal_type, &e.finish().out)
+    };
+    let base = SliceCfg { slice_type: 1, five_minus_max_num_merge_cand: 4, deblocking_disabled: true, ..Default::default() };
+    s.extend(half(&SliceCfg { nal_type: 19, ..base.clone() }, 40, 1, [-16, 0]));
+    let second = SliceCfg { nal_type: 1, poc_lsb: 1, neg: vec![(-1, true)], num_ref: Some((2, 1)), sps_tmvp: true, tmvp: true, ..base };
+    s.extend(half(&second, 200, 2, [0, 0]));
+    let f = decode(&s).expect("decode");
+    for (f, v) in f.iter().zip([40, 200]) {
+        for c in 0..3 {
+            assert!(f.planes[c].iter().all(|&p| p == v + c as u8), "plane {c} of {v}");
+        }
+    }
+    assert_eq!(f.len(), 2);
+}
+
+/// HEVCJOIN (SR10776): four 8x8 units of 4:4:4, three pcm, the last copied by `mv`.
+fn corner(mv: [i32; 2]) -> Vec<u8> {
+    let cfg = SpsCfg { width: 16, height: 16, log2_ctb: 4, log2_max_tb: 3, chroma_format_idc: 3, pcm: Some((8, 8, 3, 3, true)), ..Default::default() };
+    let x = InterSps { max_dec_pic_buffering_minus1: 1, ..Default::default() };
+    let mut s = hdr(&cfg, &x, &SpsScc { curr_pic_ref: true, ..Default::default() }, &pps_qp(26), &PpsRext::default(), &PpsScc { curr_pic_ref: true, ..Default::default() });
+    let sl = SliceCfg { nal_type: 19, slice_type: 1, five_minus_max_num_merge_cand: 4, deblocking_disabled: true, ..Default::default() };
+    let mut e = CabacEnc::new(slice_header(&sl), 1, 26);
+    e.split_cu(0, true);
+    for k in 0..3 {
+        e.cu_skip(0, false);
+        e.decision(PRED_MODE, 1);
+        e.part_mode_2nx2n();
+        let p = [60 + 30 * k; 64];
+        e.pcm_samples_fmt(3, 8, 8, &p, &p, &p, (1, 1));
+    }
+    e.cu_skip(0, false);
+    e.pred_inter();
+    e.part_mode_2nx2n();
+    e.merge_flag(false);
+    e.mvd(mv);
+    e.mvp_flag(0);
+    e.rqt_root_cbf(false);
+    s.extend(nal(19, &e.finish().out));
+    s
+}
+
+/// HEVCJOIN (SR10776): availability goes by blocks of 4x4, so a block copied from 5 up and 5 left ended in its own first one, and took 3x3 samples of
+/// itself that were not decoded. It has to lie wholly left of its unit or wholly above it.
+#[test]
+fn o_a_block_is_not_copied_from_itself() {
+    for (mv, v) in [([-8, -8], 60), ([0, -8], 90), ([-8, 0], 120)] {
+        let f = &decode(&corner(mv)).expect("decode")[0];
+        for y in 8..16 {
+            assert!(f.planes[0][y * 16 + 8..y * 16 + 16].iter().all(|&p| p == v), "{mv:?}");
+        }
+    }
+    for mv in [[-5, -5], [-4, -4], [-7, -7]] {
+        refused_region(&corner(mv));
+    }
+}
+
+/// The same for the second half of a unit: the first is predicted, and has not its residual yet.
+#[test]
+fn p_a_half_is_not_copied_from_the_other_half_of_its_unit() {
+    let stream = |second: [i32; 2]| {
+        let cfg = SpsCfg { width: 32, height: 16, log2_ctb: 4, log2_max_tb: 4, pcm: Some((8, 8, 3, 4, true)), ..Default::default() };
+        let x = InterSps { max_dec_pic_buffering_minus1: 1, ..Default::default() };
+        let mut s = hdr(&cfg, &x, &SpsScc { curr_pic_ref: true, ..Default::default() }, &pps_qp(26), &PpsRext::default(), &PpsScc { curr_pic_ref: true, ..Default::default() });
+        let sl = SliceCfg { nal_type: 19, slice_type: 1, five_minus_max_num_merge_cand: 4, deblocking_disabled: true, ..Default::default() };
+        let mut e = CabacEnc::new(slice_header(&sl), 1, 26);
+        e.split_cu(0, false);
+        e.cu_skip(0, false);
+        e.decision(PRED_MODE, 1);
+        e.pcm_samples_fmt(4, 8, 8, &[77; 256], &[77; 64], &[77; 64], (2, 2));
+        e.terminate(0);
+        e.split_cu(0, false);
+        e.cu_skip(0, false);
+        e.pred_inter();
+        e.decision(PART_MODE, 0);
+        e.decision(PART_MODE + 1, 1); // 2NxN
+        for mvd in [[-16, 0], second] {
+            e.merge_flag(false);
+            e.mvd(mvd);
+            e.mvp_flag(0);
+        }
+        e.rqt_root_cbf(false);
+        s.extend(nal(19, &e.finish().out));
+        s
+    };
+    // the second's predictor is the first's vector: no difference is 16 to the left
+    let f = &decode(&stream([0, 0])).expect("decode")[0];
+    assert!(f.planes.iter().all(|p| p.iter().all(|&v| v == 77)));
+    refused_region(&stream([16, -8]));
 }
