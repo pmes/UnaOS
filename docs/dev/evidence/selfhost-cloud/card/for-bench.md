@@ -1,6 +1,15 @@
 FROM THE CLOUD SEAT, selfbuild. The builder steps (SH-5).
 Branch exec-rmbp-selfcard. arroyo's lines are at 4ddd9daaa.
 
+FIRST, IT BINDS YOUR STEP 10. The machine must never open the
+ROOT lock (Cargo.lock at the top): cargo wants every crate of a
+lock present even to build one member, and that one is 441
+crates, 594 MB, over the kernel's 512 MiB. So nothing a card
+build starts on the machine may be a member of the root
+workspace. unafs, una-card and mica are. Step 8 links them into
+the builder as libraries; no `cargo run --manifest-path
+../tools/...` may remain on that road.
+
 COMMITS, in order
   5b056ff9b  5b, evidence stays off the card
   132596b77  the 20 tests that cannot be built from a card
@@ -15,6 +24,18 @@ COMMITS, in order
   a2b2f5374  3, strip and symbols
   b87561163  lock: una-abi for the builder
   598995534  3, user-elfs
+  659cc8a2c  3, notes and mutants. Says 36 mutants were red; one
+             of them had not compiled.
+  003338954  3, the 17 programs compared. Says the same.
+  77ee1ceb5  the emoji test, and that count made true (36 red)
+  78aea750a  the commit's date on the card's files
+  d63c3674c  twins, the core. Says 104 bytes may differ; it is
+             120, and f8b165da0 corrects it.
+  452aede49  twins, una-card: resalt, and a device as OUT
+  f8b165da0  twins, notes and row
+  5201ba8f4  tar_core reads cargo's archives
+  15d87fcf8  V, vendor-along
+  359d10474  V, its tests
 
 USB. Your storage faults (47).3 are not cured yet, so:
  a. The BUILD's working files (target folders, staging folder,
@@ -183,3 +204,38 @@ THE CARD, after your reading of 4ddd9daaa (your (52)).
       dates          the commit's, UTC, if --date is given;
                      else 1980-01-01    the same
       all else                          the same
+
+STEP V. vendor-along puts the crates beside the source.
+ 1. In place of nothing: arroyo has no such line. One new line
+    after pack_source_along (arroyo:10131), run in
+    unaos/builder:
+      cargo run -q --release -- vendor-along \
+        "$WORKSPACE_DIR/target/x86_64_esp"
+    It writes VENDOR.TGZ (6,595,185 bytes) and VENDOR.SHA. It
+    starts no program and fetches nothing; a crate missing from
+    cargo's cache is refused by name (then: cargo fetch).
+ 2. VENDOR.SHA:
+      <64 hex>  VENDOR.TGZ
+      channel  nightly-2026-10-26
+      crates   80 of them std 31
+ 3. Unpacked it is one folder, cargo-home/: config.toml,
+    vendor/<name>-<version>/, .vendor-manifest. Give cargo
+      CARGO_HOME=<where>/cargo-home
+    The folder must keep the name cargo-home: its config finds
+    vendor/ by it. Cargo writes into it, so it must be
+    writable. 41,861,120 bytes, 6,864 files.
+ 4. On UnaOS there is no cache of archives, only this folder.
+    There the builder packs again from it, the same bytes:
+      vendor-along <folder> --from <where>/cargo-home/vendor
+ 5. std's own 31 crates come from rust-src. Where it is:
+    UNAOS_RUST_SRC=<...>/lib/rustlib/src/rust/library if set,
+    for UnaOS, which has no rustup; else RUSTUP_HOME (or
+    ~/.rustup) and the channel in rust-toolchain.toml. When you
+    move the pin, the pack follows with no edit. If that
+    toolchain's rust-src is not there it is refused by name.
+ 6. Built with no network from a CARGO_HOME holding only the
+    pack: STAT and AETHER (same bytes as from the cache), the
+    kernel with every feature of image-line.env (5 min 44 s on
+    2 jobs, 5 GB of memory in use at most, on the whole
+    machine), the loader with unaos_ivb, the builder.
+ 7. NOT JUDGED: cargo on UnaOS reading it. That is yours.
