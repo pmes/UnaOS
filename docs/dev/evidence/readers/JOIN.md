@@ -4,6 +4,11 @@ For whoever merges exec-readers with exec-join. Taken from the review of 5ee63d5
 281b69eda; the places were looked up again with `git merge-tree` on the tree this file came with. Nothing here was built joined. Line numbers are the merged tree's
 and move: go by the names. If exec-join has moved on, run `git merge-tree` first and read what it adds.
 
+exec-docsize ee475f916 was merged after this was written: the same files conflict. What it adds here: `load` in Aether's main.rs reads by
+`pdf::fetch`, which opens a PDF of the volume by its path, so nothing but an address that `net::link` or `net::given` let through may
+come to `load`; and in Aether's net.rs `go(url, may, sub)` is the one road, with `"body-memory"` in the list of failures that do not mark a
+host as silent.
+
 **Taking git's result and curing only the marked conflicts does not give a right tree.** Do J1, J2 and J3 by hand.
 
 ## What git does not mark
@@ -52,8 +57,8 @@ where the view is emptied (not on its early return: that window is not the one u
 - **user-aether/src/net.rs**: exec-join's `pageaddr` and what it exports (`is_net` too), and exec-readers' `stand` for the test. `is_net_scheme` stays exported
   only if something still uses it. handlers/aether's test `elf_chrome` may need `reach` and `pageaddr` as well.
 - **scripts/kernelwall.registry**: exec-join's rows and its stricter checker. No side's sizes are right for the joined tree, so the gate is run there and its lines
-  read. The seat's decision for picture work stands: no ceiling is raised for facet, wallpaper, quicklook, millercols, filetype
-  or pixel_core (LEDGER SR10750, QUEUE KWALL-PICTURE-DEBT). To look at: settings, shell, fat, allocator, font_core; vp8_core (54568 in exec-join's
+  read. The seat's decision for picture work stands: no ceiling is raised for facet, wallpaper, quicklook, millercols, filetype,
+  pixel_core or svg_core (LEDGER SR10750, SR10751, QUEUE KWALL-PICTURE-DEBT). To look at: settings, shell, fat, allocator, font_core; vp8_core (54568 in exec-join's
   row; the review counts 74585 here, which would be a raise); pixel_core's features (`svg`, not `default,svg`). **budget_core needs the
   owner's ruling**: exec-join's SR10696 leaves no seat form for new app debt, so the row with `ceiling=40000` in OWED.md does not serve.
 
