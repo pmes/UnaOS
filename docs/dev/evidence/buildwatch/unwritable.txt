@@ -1,0 +1,5 @@
+$ chmod 555 target/runs; ./arroyo gates
+rc=1   (with the record: see gates.txt)
+runs before 3, after 3
+the two outputs, line by line:
+same

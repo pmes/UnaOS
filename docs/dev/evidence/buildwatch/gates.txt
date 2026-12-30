@@ -1,0 +1,8 @@
+$ ./arroyo gates > gates.log 2>&1
+rc=1
+GATES: 26 run 25 green -> FAIL  (logs: target/gates/)
+$ ./arroyo watch --once
+Builds   0 running, 2 failed today
+gates          exec-buildwatch          75275136  failed         [##########] 26 of 26  1 min          17:19       first red: gate-deps   25 passed   0 not run   1 failed
+gates          exec-buildwatch          c8dbf26a+ failed         [##########] 26 of 26  2 min          17:06       first red: gate-deps   25 passed   0 not run   1 failed
+rc=0

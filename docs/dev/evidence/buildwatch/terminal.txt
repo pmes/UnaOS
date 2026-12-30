@@ -1,0 +1,192 @@
+### the list
+Builds   0 running, 2 failed today
+
+gates          exec-buildwatch          75275136  failed         [##########] 26 of 26  1 min          17:19       first red: gate-deps   25 passed
+gates          exec-buildwatch          c8dbf26a+ failed         [##########] 26 of 26  2 min          17:06       first red: gate-deps   25 passed
+gates          exec-buildwatch          75275136  stopped        [----------] 2 of 26   5 s            17:19       it was in gate-attrkeys
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Enter opens a build   l its live log   ? keys   q quit
+### Enter
+gates          exec-buildwatch          75275136  failed         [##########] 26 of 26
+buildwatch   started 17:18, took 1 min
+25 passed   0 not run   1 failed
+gate-deps failed (exit code 1).
+features: ehcihid,kbdwit,sdw,sdhcblk,smolnet,sdwrite
+
+What is red
+! gate-deps                            gate=deps rc=1 deps-audit --check (policy any): 91 crates, 37 failing
+
+Steps
+  gate-charter                         passed          0 s
+  gate-arch                            passed          1 s
+  gate-attrkeys                        passed          7 s
+  gate-status                          passed          1 s
+  gate-prefs                           passed          7 s
+  gate-appearance                      passed          11 s
+! gate-deps                            failed          0 s            gate=deps rc=1 deps-audit --check (policy any): 91 crates, 37 failing
+  gate-knob                            passed          1 s
+  gate-verbs                           passed          0 s
+  gate-banner                          passed          0 s
+  gate-k8reach                         passed          0 s
+  gate-sanity                          passed          5 s
+  gate-image-line                      passed          0 s
+  gate-knob-parity-orin                passed          0 s
+  gate-knob-parity-pi                  passed          0 s
+  gate-mbench-selftest                 passed          3 s
+  gate-specscore                       passed          0 s
+  gate-blueprint                       passed          2 s
+  gate-nonet                           passed          2 s
+Enter or l opens the log   Esc back   ? keys
+### l
+gates / gate-deps
+12 KB, 0 lines that look like errors, last output 48 s ago
+showing new lines as they come
+
+      facet-view (vessels/facet-view/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+      lumen (vessels/lumen/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+      matrix-view (vessels/matrix-view/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+      phonolite (vessels/phonolite/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+      pulse (vessels/pulse/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+      stria-view (vessels/stria-view/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+      una (vessels/una/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+      una-installer (vessels/una-installer/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+      vug-view (vessels/vug-view/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+  BEHIND toml (latest stable 1.2.3+spec-1.1.0):
+      facet (handlers/facet/Cargo.toml): lock resolved 1.1.8+spec-1.1.0 < 1.2.3+spec-1.1.0
+      vaire (handlers/vaire/Cargo.toml): lock resolved 1.1.8+spec-1.1.0 < 1.2.3+spec-1.1.0
+      eyes (tools/eyes/Cargo.toml): lock resolved 1.1.8+spec-1.1.0 < 1.2.3+spec-1.1.0
+  BEHIND uart_16550 (latest stable 0.10.0):
+      unaos-kernel (unaos/crates/kernel/Cargo.toml): requirement `0.9.0` does not admit 0.10.0 (major)
+  BEHIND uefi (latest stable 0.42.0):
+      orin-xhci-repro (tools/orin-xhci-repro/Cargo.toml): requirement `0.41.0` does not admit 0.42.0 (major)
+      bootloader (unaos/crates/bootloader/Cargo.toml): requirement `0.41.0` does not admit 0.42.0 (major)
+  BEHIND wgpu (latest stable 31.0.1):
+      euclase (libs/euclase/Cargo.toml): requirement `30.0` does not admit 31.0.1 (major)
+  BEHIND zune-core (latest stable 0.5.6):
+      lux (libs/lux/Cargo.toml): lock resolved 0.5.3 < 0.5.6
+  BEHIND zune-jpeg (latest stable 0.5.19):
+      lux (libs/lux/Cargo.toml): lock resolved 0.5.15 < 0.5.19
+  deps-audit --check (policy any): 91 crates, 37 failing
+f first red line   n next   N previous   Esc back   ? keys
+### f
+gates / gate-deps
+12 KB, 0 lines that look like errors, last output 49 s ago
+showing new lines as they come
+
+      facet-view (vessels/facet-view/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+      lumen (vessels/lumen/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+      matrix-view (vessels/matrix-view/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+      phonolite (vessels/phonolite/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+      pulse (vessels/pulse/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+      stria-view (vessels/stria-view/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+      una (vessels/una/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+      una-installer (vessels/una-installer/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+      vug-view (vessels/vug-view/Cargo.toml): lock resolved 1.54.1 < 1.55.1
+  BEHIND toml (latest stable 1.2.3+spec-1.1.0):
+      facet (handlers/facet/Cargo.toml): lock resolved 1.1.8+spec-1.1.0 < 1.2.3+spec-1.1.0
+      vaire (handlers/vaire/Cargo.toml): lock resolved 1.1.8+spec-1.1.0 < 1.2.3+spec-1.1.0
+      eyes (tools/eyes/Cargo.toml): lock resolved 1.1.8+spec-1.1.0 < 1.2.3+spec-1.1.0
+  BEHIND uart_16550 (latest stable 0.10.0):
+      unaos-kernel (unaos/crates/kernel/Cargo.toml): requirement `0.9.0` does not admit 0.10.0 (major)
+  BEHIND uefi (latest stable 0.42.0):
+      orin-xhci-repro (tools/orin-xhci-repro/Cargo.toml): requirement `0.41.0` does not admit 0.42.0 (major)
+      bootloader (unaos/crates/bootloader/Cargo.toml): requirement `0.41.0` does not admit 0.42.0 (major)
+  BEHIND wgpu (latest stable 31.0.1):
+      euclase (libs/euclase/Cargo.toml): requirement `30.0` does not admit 31.0.1 (major)
+  BEHIND zune-core (latest stable 0.5.6):
+      lux (libs/lux/Cargo.toml): lock resolved 0.5.3 < 0.5.6
+  BEHIND zune-jpeg (latest stable 0.5.19):
+      lux (libs/lux/Cargo.toml): lock resolved 0.5.15 < 0.5.19
+  deps-audit --check (policy any): 91 crates, 37 failing
+No line in this log looks like an error.
+### Esc
+gates          exec-buildwatch          75275136  failed         [##########] 26 of 26
+buildwatch   started 17:18, took 1 min
+25 passed   0 not run   1 failed
+gate-deps failed (exit code 1).
+features: ehcihid,kbdwit,sdw,sdhcblk,smolnet,sdwrite
+
+What is red
+! gate-deps                            gate=deps rc=1 deps-audit --check (policy any): 91 crates, 37 failing
+
+Steps
+  gate-charter                         passed          0 s
+  gate-arch                            passed          1 s
+  gate-attrkeys                        passed          7 s
+  gate-status                          passed          1 s
+  gate-prefs                           passed          7 s
+  gate-appearance                      passed          11 s
+! gate-deps                            failed          0 s            gate=deps rc=1 deps-audit --check (policy any): 91 crates, 37 failing
+  gate-knob                            passed          1 s
+  gate-verbs                           passed          0 s
+  gate-banner                          passed          0 s
+  gate-k8reach                         passed          0 s
+  gate-sanity                          passed          5 s
+  gate-image-line                      passed          0 s
+  gate-knob-parity-orin                passed          0 s
+  gate-knob-parity-pi                  passed          0 s
+  gate-mbench-selftest                 passed          3 s
+  gate-specscore                       passed          0 s
+  gate-blueprint                       passed          2 s
+  gate-nonet                           passed          2 s
+Enter or l opens the log   Esc back   ? keys
+### ?
+Keys
+
+Up, Down             move
+Page Up, Page Down   move by a page
+Home, End            go to the start, the end; in a log, End shows new lines as they come
+Left, Right          in a log, see the rest of long lines
+Enter                open
+Esc                  back
+l                    open the live log
+f                    first red line
+n, N                 next, previous red line
+?                    these keys
+q                    quit; the builds go on
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Esc back
+### q status 0 modes back: True screen back: True
+### TERM status 143 modes back: True screen back: True
+### HUP status 129 modes back: True screen back: True
+### INT status 130 modes back: True screen back: True
+### ctrl-c status 0 modes back: True screen back: True
+### KILL-program status 137 modes back: True screen back: True
