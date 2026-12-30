@@ -7,7 +7,7 @@
 mod spans_src;
 
 use demux_core::build::{self, MkvOptions};
-use demux_core::{Demuxer, OpenOptions, Packet};
+use demux_core::{Demuxer, Near, Next, OpenOptions, Packet};
 use spans_src::Src;
 
 fn opts(window_max: u32) -> OpenOptions {
@@ -129,7 +129,7 @@ fn held(f: Vec<u8>) -> Demuxer {
 }
 
 fn hurt(d: &Demuxer) -> bool {
-    d.damage().expect("by Cluster").load(std::sync::atomic::Ordering::Relaxed)
+    d.damage().expect("by Cluster").any()
 }
 
 /// Damage in the middle: the film goes on at the next good Cluster, says so once it was met, and is not an error; a seek past it lands.
@@ -318,11 +318,98 @@ fn an_error_names_its_cause() {
         (Error::Unsupported("no memory for the file's tables"), Why::Memory),
         (big("Tracks", 5 << 20, 1 << 20), Why::Memory),
         (big("Tracks", 65 << 20, 64 << 20), Why::TooLarge),
-        (big("count of Clusters", 5000, 4000), Why::TooLarge),
-        (Error::Unsupported("a sample table larger than 1 GiB"), Why::TooLarge),
+        (big("count of Clusters", 5000, 4000), Why::TooMany),
+        (Error::Unsupported("a sample table larger than 1 GiB"), Why::TooMany),
         (Error::Unsupported("encrypted Matroska track"), Why::Kind),
         (Error::UnknownFormat, Why::Kind),
     ] {
         assert_eq!(e.why(), why, "{e}");
     }
+}
+
+/// `f` with `len` bytes of 0xFF where an element begins: read as an element of no stated size that covers all that follows.
+fn ff(f: &[u8], at: usize, len: usize) -> Vec<u8> {
+    let mut f = f.to_vec();
+    f[at..at + len].fill(0xFF);
+    f
+}
+
+/// D30 of the review of a42ea0561: 0xFF bytes over an element's head, `A3 FF`, and a Block whose size covers the next Clusters: the film goes
+/// on, it is said, and seeks past the damage land, in the same open.
+#[test]
+fn ff_damage_does_not_end_the_film() {
+    for unknown in [true, false] {
+        let good = film(&MkvOptions { cluster_blocks: 25, unknown_size_cluster: unknown, unknown_size_segment: unknown, duration: !unknown, ..Default::default() }, 25);
+        let at = clusters(&good);
+        let all = packets(&mut held(good.clone()), usize::MAX);
+        let k = at.len() / 2;
+        let whole = Demuxer::open(good.clone()).expect("opens");
+        let block = whole.samples().iter().find(|s| s.track_index == 1 && s.offset as usize > at[k] + 5000).expect("a block").offset as usize;
+        let head = (block - 12..block).rev().find(|&i| good[i] == 0xA3).expect("its head");
+        let mut one = good.clone();
+        one[head + 1] = 0xFF;
+        let mut swallows = good.clone(); // a size of 8 bytes that ends inside a Block three Clusters on
+        swallows[head + 1..head + 9].copy_from_slice(&(0x0100_0000_0000_0000 | (at[k + 3] + 700 - head - 9) as u64).to_be_bytes());
+        for (name, f) in [("an element's head", ff(&good, head, 2)), ("a sector", ff(&good, head, 512)), ("a Cluster's head", ff(&good, at[k], 64)), ("a Block of no size", one), ("a Block over Clusters", swallows)] {
+            let name = format!("{name}, unknown sizes {unknown}");
+            let mut d = held(f);
+            let got = packets(&mut d, usize::MAX);
+            assert!(got.len() >= all.len() - 60 && got.len() < all.len(), "{name}: {} of {}", got.len(), all.len());
+            assert_eq!(got.last(), all.last(), "{name}");
+            let other = got.iter().filter(|p| !all.iter().any(|q| (q.pts, q.track, &q.data) == (p.pts, p.track, &p.data))).count();
+            assert!(other <= 1, "{name}: {other} packets that are not the film's");
+            assert!(hurt(&d) && !d.damage().expect("by Cluster").much(), "{name}");
+            for t in [9_500_000_000i64, 1_500_000_000, 8_000_000_000] {
+                assert_eq!(d.try_seek_track(0, t), Ok(Some(t / 1_000_000_000 * 1_000_000_000)), "{name}");
+                assert_eq!(d.try_next_packet().expect("reads").map(|p| p.pts / 1_000_000_000), Some(t / 1_000_000_000), "{name}");
+            }
+        }
+        // every Cluster damaged but the first and the last ones: much of the file
+        let mut f = good.clone();
+        at[2..at.len() - 2].iter().for_each(|&a| f[a..a + 64].fill(0xFF));
+        let mut d = held(f);
+        assert_eq!(packets(&mut d, usize::MAX).last(), all.last());
+        assert!(d.damage().expect("by Cluster").much());
+    }
+}
+
+/// Two browser recordings put end to end: the second one is met too, and nothing is said to be damaged.
+#[test]
+fn a_recording_put_behind_another_is_played() {
+    let one = film(&MkvOptions { unknown_size_cluster: true, unknown_size_segment: true, duration: false, ..Default::default() }, 25);
+    let all = packets(&mut held(one.clone()), usize::MAX);
+    let mut d = held([&one[..], &one[..]].concat());
+    let got = packets(&mut d, usize::MAX);
+    assert_eq!(got.len(), 2 * all.len());
+    let what = |v: &[Packet]| v.iter().map(|p| (p.track, p.pts, p.data.clone())).collect::<Vec<_>>();
+    assert!(what(&got[..all.len()]) == what(&all) && what(&got[all.len()..]) == what(&all));
+    assert!(!hurt(&d));
+}
+
+/// A tag some tool put behind the film is not part of it.
+#[test]
+fn a_short_tail_is_no_damage() {
+    let mut f = film(&MkvOptions { unknown_size_cluster: true, unknown_size_segment: true, ..Default::default() }, 25);
+    let all = packets(&mut held(f.clone()), usize::MAX);
+    f.extend([&b"TAG"[..], &[0x20; 125]].concat());
+    let mut d = held(f);
+    assert!(packets(&mut d, usize::MAX) == all);
+}
+
+/// A track that ended long before: a search that goes back `within` bytes at most says so, its cursor in the target's Cluster; and the
+/// search forward stops at the time asked.
+#[test]
+fn a_track_that_ended_is_not_looked_for_through_the_film() {
+    let pcm: Vec<i16> = (0..48_000).map(|i| i as i16).collect();
+    let f = build::mkv(&[build::test_pattern_track(1, 160, 120, 25, 250, 25), build::pcm16_track(2, 48_000, 1, &pcm, 960)], &MkvOptions { cluster_blocks: 10, ..Default::default() });
+    let mut d = held(f);
+    let near = d.try_seek_near(1, 9_000_000_000, 200).expect("reads");
+    assert_eq!(near, Near::Far);
+    assert!((8_000_000_000..=9_000_000_000).contains(&d.try_next_packet().expect("reads").expect("a picture").pts));
+    let Next::Later(t) = d.try_next_until(1, 9_100_000_000).expect("reads") else { panic!("no sound is there") };
+    assert!(t > 9_100_000_000 && t < 10_000_000_000);
+    assert_eq!(d.try_next_until(1, i64::MAX), Ok(Next::End));
+    let Near::Key(k) = d.try_seek_near(1, 9_000_000_000, u64::MAX).expect("reads") else { panic!("a sound") };
+    assert!((900_000_000..1_000_000_000).contains(&k));
+    assert!(matches!(d.try_next_until(1, 0), Ok(Next::Sample(_))));
 }

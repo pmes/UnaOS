@@ -22,6 +22,7 @@ use thumb_core::{FirstPicture, Rgba};
 
 use crate::media::{self, Dst, Out, Sound, VDec};
 use crate::reader::{self, Found, Src};
+use crate::words;
 use crate::sys::{append, attr_int, attrs, now_ms, sleep_ms, stat};
 use crate::{budget, Line};
 
@@ -155,30 +156,45 @@ fn one_line(s: &str) -> String {
 
 /// The facts (one a line) and the picture of the file at `path`.
 fn look(path: &str, w: usize, h: usize) -> (String, Option<Picture>) {
-    let unread = |e: i64| (alloc::format!("Could not read it (code {}).", e), None);
+    // the sentence, and its cause on the wire
+    let no = |say: &str, why: String| {
+        Line::new(b":: STRIA: look refused why=").put(crate::ui::fit(&why, 120).as_bytes()).put(b" ::").wire();
+        (String::from(say), None)
+    };
     let room = budget::room();
     let src = match Found::new(path).and_then(|f| f.open()) {
         Ok(s) => s,
-        Err(e) => return unread(e),
+        Err(e) => return no(if e == una_abi::E2BIG { words::OPEN_LONG } else { words::OPEN_READ }, alloc::format!("code {}", e)),
     };
     let head = match src.head(16) {
         Ok(h) => h,
-        Err(_) => return (String::from("The file could not be read."), None),
+        Err(e) => return no(words::OPEN_READ, e),
     };
     if demux_core::probe(&head).is_none() {
-        let Some(snd) = src.sound().ok().and_then(|d| Sound::new(d).ok()) else { return (String::from("Not a format Stria plays."), None) };
+        let snd = match src.sound().map_err(|e| (audio_core::container::why(&e), alloc::format!("{:?}", e))).and_then(|d| Sound::new(d).map_err(|e| (demux_core::Why::Kind, e))) {
+            Ok(s) => s,
+            Err((w, e)) => {
+                let read = w == demux_core::Why::Unread || src.file.as_ref().is_some_and(|f| f.fault() != 0);
+                return no(if read { words::OPEN_READ } else if w == demux_core::Why::Memory { words::OPEN_ROOM } else { words::OPEN_KIND }, e);
+            }
+        };
         return (sound_lines(&snd, sound_ms(path, &src, &snd)), None);
     }
     let mut d = match src.demux(room, false) {
         Ok(d) => d,
-        Err(e) => return (String::from(reader::say(&e)), None),
+        Err(e) => return no(reader::say(&e), alloc::format!("{}", e)),
     };
     let Some(vt) = d.video_track().cloned() else {
-        let words = match audio_core::container::open_demuxed(d.share()).map(audio_core::Decoder::from_source) {
-            Ok(s) => Sound::new(s).map_or_else(|e| e, |s| sound_lines(&s, d.duration_ns() / 1_000_000)),
-            Err(e) => String::from(reader::say_sound(&e)),
+        if d.audio_track().is_none() {
+            return no(words::OPEN_NOTHING, String::from("no-tracks"));
+        }
+        return match audio_core::container::open_demuxed(d.share()).map(audio_core::Decoder::from_source) {
+            Ok(s) => Sound::new(s).map_or_else(|e| no(words::OPEN_NOTHING, e), |s| (sound_lines(&s, d.duration_ns() / 1_000_000), None)),
+            Err(e) => no(match reader::say_sound(&e) {
+                words::FILM_MUTE | words::SOUND_NOT_FOUND => words::OPEN_NOTHING,
+                w => w,
+            }, alloc::format!("{:?}", e)),
         };
-        return (words, None);
     };
     let sound = d.audio_track().map_or("none", |a| media::tok(&a.codec));
     let fps = match rate(&mut d, &vt) {
@@ -196,7 +212,8 @@ fn look(path: &str, w: usize, h: usize) -> (String, Option<Picture>) {
         Ok(d) => d,
         Err(e) => {
             lines.push('\n');
-            lines.push_str(&e);
+            lines.push_str(words::FILM_NONE_STILL);
+            Line::new(b":: STRIA: look no decoder why=").put(crate::ui::fit(&e, 120).as_bytes()).put(b" ::").wire();
             return (lines, None);
         }
     }, w, h, pic: None };

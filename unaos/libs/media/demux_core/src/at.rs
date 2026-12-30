@@ -410,23 +410,39 @@ impl crate::Demuxer {
     /// DEMUXSIZE (SR10603): the next sample of track `ti` from the cursor on, the cursor moved past it; the other tracks' before it are
     /// passed over, their bytes never read (a sound beside a film's pictures). `Err`: a read fault, as [`crate::Demuxer::try_next_packet`]'s.
     pub fn try_next_of(&mut self, ti: usize) -> Result<Option<crate::Sample>, Error> {
+        Ok(match self.try_next_until(ti, i64::MAX)? {
+            crate::Next::Sample(s) => Some(s),
+            _ => None,
+        })
+    }
+
+    /// DEMUXSIZE (SR10603): [`Demuxer::try_next_of`] that stops once a Cluster beginning past `until` (ns) was read and held none
+    /// ([`crate::Demuxer::by_cluster`]): a track that is silent for long is not
+    /// looked for through the whole film at once. Asked with a later `until`, the search goes on.
+    pub fn try_next_until(&mut self, ti: usize, until: i64) -> Result<crate::Next, Error> {
+        use crate::Next;
         loop {
             if let Some(pg) = self.paged.as_mut() {
-                let Some(s) = pg.pick(&self.tracks, self.store.src())? else { return Ok(None) };
+                let Some(s) = pg.pick(&self.tracks, self.store.src())? else { return Ok(Next::End) };
                 pg.step(s.track_index, self.store.src());
                 if s.track_index == ti {
-                    return Ok(Some(s));
+                    return Ok(Next::Sample(s));
                 }
                 continue;
             }
             while let Some(&s) = self.order.get(self.pos) {
                 self.pos += 1;
                 if s.track_index == ti {
-                    return Ok(Some(s));
+                    return Ok(Next::Sample(s));
+                }
+            }
+            if until < i64::MAX {
+                if let Some(t) = self.window_time().filter(|&t| t > until) {
+                    return Ok(Next::Later(t));
                 }
             }
             if self.lazy.is_none() || !self.load_next()? {
-                return Ok(None);
+                return Ok(Next::End);
             }
         }
     }

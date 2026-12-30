@@ -113,6 +113,10 @@ pub enum Why {
     Damaged,
     /// Whole, and nothing this crate reads.
     Kind,
+    /// Over a limit on how many parts a file may have (samples, tracks, Clusters), however small the file.
+    TooMany,
+    /// A track that is declared, and no packet of it was met.
+    Missing,
 }
 
 impl Error {
@@ -123,11 +127,13 @@ impl Error {
             Error::UnknownFormat => Why::Kind,
             // a header over the open's own `head_max` (a face sets it by its memory) and not over the default one
             Error::TooBig { what, asked, cap } if ["moov", "moof", "Cues", "Info", "Tracks", "SeekHead", "EBML header", "lace table"].contains(what) && *asked <= at::HEAD_MAX && *cap < at::HEAD_MAX => Why::Memory,
+            Error::TooBig { what, .. } if what.starts_with("count of ") => Why::TooMany,
             Error::TooBig { .. } => Why::TooLarge,
             e if *e == NO_ROOM => Why::Memory,
             Error::Unsupported("too many false Clusters" | "the index's spans lie inside each other") => Why::Damaged,
-            Error::Unsupported("a sample table larger than 1 GiB" | "more than 512 tracks" | "Matroska lace table longer than 256 KiB") => Why::TooLarge,
-            e if *e == SPILL => Why::TooLarge,
+            Error::Unsupported("a sample table larger than 1 GiB" | "more than 512 tracks") => Why::TooMany,
+            Error::Unsupported("Matroska lace table longer than 256 KiB") => Why::TooLarge,
+            e if *e == SPILL => Why::TooMany,
             Error::Unsupported(_) => Why::Kind,
         }
     }
@@ -956,7 +962,7 @@ impl Demuxer {
     pub fn load_at(&mut self, track_index: usize, target_ns: i64) -> Result<(), Error> {
         let Some(lz) = self.lazy.as_ref() else { return Ok(()) };
         if !lz.visits.is_empty() {
-            return self.load_at_probed(track_index, target_ns).inspect_err(|e| self.note_span_error(e)); // SR1475
+            return self.load_at_probed(track_index, target_ns, u64::MAX).map(drop).inspect_err(|e| self.note_span_error(e)); // SR1475
         }
         let own = self.index.iter().any(|x| x.track_index == track_index);
         let best = self
@@ -1348,9 +1354,9 @@ impl Demuxer {
         lz.spans.retain(|_| i.next().is_some_and(stays));
     }
 
-    /// DEMUXSIZE (SR10603): set once damage was passed over (by Cluster it does not end the film): by this demuxer or any
-    /// [`Demuxer::share`] of it, at the open too. `None`: another kind of open, where damage is an error or ends the stream.
-    pub fn damage(&self) -> Option<Arc<core::sync::atomic::AtomicBool>> {
+    /// DEMUXSIZE (SR10603): the damage passed over (by Cluster it does not end the film) by this demuxer or any [`Demuxer::share`]
+    /// of it, at the open too. `None`: another kind of open, where damage is an error or ends the stream.
+    pub fn damage(&self) -> Option<mkv::Damage> {
         match &self.lazy.as_ref()?.reader {
             SpanReader::Mkv(sp) => sp.probe.as_ref().filter(|p| p.trust).map(|p| p.hurt.clone()),
             _ => None,
@@ -1464,7 +1470,8 @@ impl Demuxer {
     /// Cluster by Cluster until it holds the reference track's keyframe at or before the target (the one the full walk's
     /// seek lands on). DEMUX-NOCUES-LOADMIN (SR1532): a target before the first Cluster's Timestamp loads the head's first
     /// Cluster with no probe (no Cluster can start earlier: every resync starts at or after it).
-    fn load_at_probed(&mut self, track_index: usize, target_ns: i64) -> Result<(), Error> {
+    /// DEMUXSIZE (SR10603): `false`: no such keyframe within `within` bytes back; the window is then the target's own Cluster.
+    fn load_at_probed(&mut self, track_index: usize, target_ns: i64, within: u64) -> Result<bool, Error> {
         self.thin();
         let cued = if self.index.is_empty() { None } else { self.cued(track_index, target_ns)? };
         let (v, found) = {
@@ -1472,7 +1479,7 @@ impl Demuxer {
             let SpanReader::Mkv(sp) = &lz.reader else { return Err(Error::Invalid("not a cue-less open")) };
             let first = lz.visits[0];
             if i128::from(target_ns) < i128::from(first.ts) * i128::from(sp_scale(sp)) {
-                return self.load_first_visit();
+                return self.load_first_visit().map(|()| true);
             }
             let target = (target_ns.max(0) as u64) / sp_scale(sp);
             let mut found = Vec::new();
@@ -1504,6 +1511,7 @@ impl Demuxer {
         // The bytes from `known` up to the Cluster in hand were scanned: every Cluster there is a visit. Each scan back is twice
         // the last, so all of them together read what the walk covers a bounded number of times.
         let (mut known, mut step) = (u64::MAX, 0usize);
+        let (landed, mut far) = (v.pos, false);
         let mut has_key = tb.is_none() || self.order.iter().any(is_key);
         let end = loop {
             if has_key || k == 0 {
@@ -1514,6 +1522,10 @@ impl Demuxer {
                 let (pos, end) = lz.spans[k];
                 (pos, lz.visits[0].pos, if end == u64::MAX { 0 } else { (end - pos) as usize })
             };
+            if landed.saturating_sub(pos) > within {
+                far = true;
+                break Ok(());
+            }
             let near = self.lazy.as_ref().is_some_and(|lz| lz.spans[k - 1].1 == pos || lz.spans[k - 1].0 >= known);
             if !near {
                 step = step.saturating_mul(2).max(size).max(64 * 1024);
@@ -1559,8 +1571,16 @@ impl Demuxer {
             o.append(&mut self.order);
             self.order = o;
         }
+        if far && end.is_ok() {
+            let k = self.lazy.as_ref().map_or(0, |lz| lz.visits.partition_point(|v| v.pos < landed));
+            let per = self.read_cluster(k, &mut room)?;
+            self.order = merge(&self.tracks, per)?;
+            if let Some(lz) = self.lazy.as_mut() {
+                lz.loaded = k..k + 1;
+            }
+        }
         self.keep_room(room);
-        end
+        end.map(|()| !far)
     }
 }
 
@@ -1740,6 +1760,28 @@ fn take(pot: &mut usize, cap: usize, more: usize, bare: usize) -> Result<(), Err
 
 // ---- DEMUXSIZE (LEDGER SR10603): a Matroska held a Cluster at a time (named tail block) ----
 
+pub use mkv::Damage;
+
+/// What [`Demuxer::try_seek_near`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Near {
+    /// The keyframe at or before the target: its time, the cursor on it.
+    Key(i64),
+    /// None before the target at all: the cursor is at the start.
+    Nowhere,
+    /// None as near as was asked: the cursor is at the start of the target's Cluster.
+    Far,
+}
+
+/// What [`Demuxer::try_next_until`] met.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    Sample(Sample),
+    /// No sample of the track up to a Cluster that begins at this time, past the one asked.
+    Later(i64),
+    End,
+}
+
 /// The Clusters from the start on that are read for a track's first sample before the end of the film is asked whether it has any.
 const FIRST_CLUSTERS: usize = 64;
 /// How many stretches of the film are then asked.
@@ -1753,6 +1795,13 @@ impl Demuxer {
     /// [`Demuxer::try_seek_track`], [`Demuxer::key_time`] and [`Demuxer::try_next_of`] answer it whatever its length.
     pub fn by_cluster(&self) -> bool {
         self.opts.by_cluster && self.lazy.as_ref().is_some_and(|lz| !lz.visits.is_empty())
+    }
+
+    /// When the last Cluster of the window begins (ns); `None`: none is loaded, or it is another kind of open.
+    pub(crate) fn window_time(&self) -> Option<i64> {
+        let lz = self.lazy.as_ref().filter(|lz| !lz.visits.is_empty() && !lz.loaded.is_empty())?;
+        let SpanReader::Mkv(sp) = &lz.reader else { return None };
+        Some(lz.visits.get(lz.loaded.end - 1)?.ts.saturating_mul(sp.scale()).min(i64::MAX as u64) as i64)
     }
 
     /// DEMUXSIZE (SR10603): [`Demuxer::seek_track`] that names what failed (then the cursor stays or the window is another: seek again).
@@ -1777,6 +1826,22 @@ impl Demuxer {
             self.rewind();
         }
         Ok(found)
+    }
+
+    /// DEMUXSIZE (SR10603): [`Demuxer::try_seek_track`] that gives up `within` bytes before the target: a track that ended long ago is not
+    /// looked for through the whole film. A [`Demuxer::by_cluster`] open only; another one's tables answer at once.
+    pub fn try_seek_near(&mut self, ti: usize, target_ns: i64, within: u64) -> Result<Near, Error> {
+        if ti < self.tracks.len() && self.by_cluster() {
+            if !self.load_at_probed(ti, target_ns, within).inspect_err(|e| self.note_span_error(e))? {
+                return Ok(Near::Far);
+            }
+            if let Some(at) = self.seek_in_hand(ti, target_ns) {
+                return Ok(Near::Key(at));
+            }
+            self.rewind();
+            return Ok(Near::Nowhere);
+        }
+        Ok(self.try_seek_track(ti, target_ns)?.map_or(Near::Nowhere, Near::Key))
     }
 
     /// DEMUXSIZE (SR10603): the time of track `ti`'s keyframe at or before `target_ns` (else its first), in ns, on every open; the cursor

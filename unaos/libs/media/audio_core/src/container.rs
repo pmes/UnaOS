@@ -23,7 +23,7 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use demux_core::{Codec as DCodec, Demuxer, Format as DFormat, Sample, TrackKind};
+use demux_core::{Codec as DCodec, Demuxer, Format as DFormat, Near, Next, Sample, TrackKind};
 
 use crate::io::Read;
 use crate::{Codec, Format, Info, Pcm, SeekPoint};
@@ -264,10 +264,18 @@ impl MkvTrack {
             MkvTrack::Clusters(c) => c.packet(),
         }
     }
-    fn failed(&self) -> bool {
+    /// DEMUXSIZE (SR10603): the frames of silence before the next packet; asked before each one.
+    fn silence(&mut self) -> usize {
         match self {
-            MkvTrack::List(l) => l.failed,
-            MkvTrack::Clusters(c) => c.failed,
+            MkvTrack::List(_) => 0,
+            MkvTrack::Clusters(c) => c.silence(),
+        }
+    }
+    /// Why the last packet, or the silence before it, was not to be had; `None`: it was, or the track ended.
+    fn failed(&self) -> Option<Error> {
+        match self {
+            MkvTrack::List(l) => l.failed.then_some(Error::Io),
+            MkvTrack::Clusters(c) => c.failed.clone(),
         }
     }
     fn last_discard(&self) -> u64 {
@@ -307,16 +315,16 @@ fn ns_to(ns: u64, rate: u64) -> u64 { ((ns as u128 * rate as u128 + 500_000_000)
 
 impl crate::opus::Packets for MkvTrack {
     fn next_packet(&mut self) -> Option<Vec<u8>> { self.packet().map(|p| p.to_vec()) }
-    fn fault(&self) -> bool { self.failed() } // DEMUX-READ-SPANS (SR1426)
+    fn silence(&mut self) -> usize { MkvTrack::silence(self) }
+    fn fault(&self) -> Option<Error> { self.failed() } // DEMUX-READ-SPANS (SR1426)
     fn discard(&self) -> u64 { self.last_discard() }
     /// `None` with `fault` set: the search did not read (DEMUXSIZE SR10603).
     fn seek_packet(&mut self, at: u64) -> Option<(u64, u64)> {
         let r = self.seek_to(at);
-        let failed = match self {
-            MkvTrack::List(l) => &mut l.failed,
-            MkvTrack::Clusters(c) => &mut c.failed,
-        };
-        *failed = r.is_err();
+        match self {
+            MkvTrack::List(l) => l.failed = r.is_err(),
+            MkvTrack::Clusters(c) => c.failed = r.as_ref().err().cloned(),
+        }
         r.ok().flatten()
     }
     fn exact(&self) -> bool { MkvTrack::exact(self) }
@@ -396,7 +404,13 @@ impl Source for MkvVorbis {
     }
     fn block(&mut self, pcm: &mut Pcm) -> Result<bool> {
         loop {
-            let Some(p) = self.tr.packet() else { return if self.tr.failed() { Err(Error::Io) } else { Ok(false) } }; // DEMUX-READ-SPANS (SR1426)
+            let quiet = self.tr.silence();
+            if quiet > 0 {
+                pcm.set_float(self.dec.setup.channels as usize, quiet);
+                return Ok(true);
+            }
+            let failed = self.tr.failed();
+            let Some(p) = self.tr.packet() else { return self.tr.failed().or(failed).map_or(Ok(false), Err) }; // DEMUX-READ-SPANS (SR1426)
             let n = self.dec.decode(p, &mut self.out).unwrap_or(0); // a corrupt packet decodes to nothing (OggVorbis's rule)
             let n = n.saturating_sub(self.tr.last_discard() as usize); // DiscardPadding: the tail is padding
             if n == 0 { continue; }
@@ -804,8 +818,19 @@ struct ByCluster {
     /// Packets already met, to be played next.
     queue: alloc::collections::VecDeque<Sample>,
     buf: Vec<u8>,
-    failed: bool,
+    failed: Option<Error>,
     last_discard: u64,
+    /// The next packet, read ahead: its padding, its place in the sound's own count once it is played.
+    ready: Option<(Vec<u8>, u64, u64)>,
+    /// Where the next packet starts, or the silence before it.
+    place: u64,
+    /// The last packet, and by how much its time was past its place.
+    before: Option<Before>,
+    /// Frames of silence still to give, and the most this open may yet.
+    quiet: u64,
+    quiet_max: u64,
+    /// A seek ended where there is no sound: the packets before `place` are passed over.
+    amid: bool,
     /// The last seek's place is exact: counted from the first packet, or on a grid wider than the times' tick.
     exact: bool,
 }
@@ -815,13 +840,44 @@ struct Met {
     s: Sample,
     at: u64,
     len: u64,
+    /// [`Before::late`] of it.
+    late: Option<i64>,
 }
+
+/// The packet before the one in hand: what [`ByCluster::hole`] holds the next one's time against. `end`: the file's byte after it. `late`:
+/// by how much the time of its Block's first packet was past that one's place; `None`: that packet was not met. (The times of the
+/// others are a DefaultDuration apart, or none, and may be far off.)
+struct Before {
+    data: Vec<u8>,
+    len: u64,
+    end: u64,
+    late: Option<i64>,
+}
+
+impl Before {
+    /// `s` lies in the same Block.
+    fn block_of(&self, s: &Sample) -> bool {
+        self.end == s.offset
+    }
+}
+
+/// A track with no packet for this long is silent meanwhile: what comes next is looked for as the film goes on, not at once.
+const WAIT_NS: i64 = 5_000_000_000;
+/// The bytes of the film a search for the sound goes back over: a sound that ended long before is not looked for through all of it.
+const AFAR: u64 = 16 << 20;
+/// The most silence between two seeks (s): times that lie do not make a small file play for ever.
+const QUIET_MAX_S: u64 = 86_400;
+/// The silence of one block.
+const QUIET: u64 = 4096;
 
 /// How far before its target a search lands, and the packets it takes at least (the last one met ends it too).
 const BEFORE_NS: i64 = 150_000_000;
 const TAKEN: usize = 8;
 /// The packets the open takes the skew from.
 const FIRST: usize = 64;
+
+/// Declared, and no packet of it met where one was looked for.
+const NONE_MET: &str = "matroska: no audio packets were found";
 
 /// The times of a sound whose packets cannot be found by them.
 const LOST: Error = Error::Invalid("matroska: a sound's times cannot be searched");
@@ -857,7 +913,9 @@ pub fn why(e: &Error) -> demux_core::Why {
         Error::Io => Why::Unread,
         Error::Eof | Error::Invalid(_) | Error::Checksum(_) => Why::Damaged,
         Error::Unsupported(m) if *m == NO_LIST => Why::Memory,
-        Error::Unsupported(m) if *m == TOO_BIG || *m == TOO_MANY => Why::TooLarge,
+        Error::Unsupported(m) if *m == TOO_BIG => Why::TooLarge,
+        Error::Unsupported(m) if *m == TOO_MANY => Why::TooMany,
+        Error::Unsupported(m) if *m == NONE_MET => Why::Missing,
         Error::Unsupported(m) => demux_core::Error::Unsupported(m).why(),
     }
 }
@@ -867,12 +925,15 @@ impl ByCluster {
         if rate == 0 {
             return Err(Error::Unsupported("matroska: a sound of no rate"));
         }
-        if d.by_cluster() && d.first_pts(ti).map_err(err)?.is_none() {
-            return Err(Error::Invalid("matroska: no audio packets"));
+        let mut begin = i64::MIN;
+        if d.by_cluster() {
+            let Some(p) = d.first_pts(ti).map_err(err)? else { return Err(Error::Unsupported(NONE_MET)) };
+            begin = d.tracks()[ti].to_ns(p);
         }
-        let mut t = ByCluster { d, ti, rate: rate as u64, step: step.max(1), len_of, skew: [0; 2], ends: false, total: 0, first: u64::MAX, last: None, trims: step > 0, queue: Default::default(), buf: Vec::new(), failed: false, last_discard: 0, exact: true };
-        let met = t.meet(i64::MIN, i64::MIN, FIRST)?;
-        let Some(m) = met.first() else { return Err(Error::Invalid("matroska: no audio packets")) };
+        let mut t = ByCluster { d, ti, rate: rate as u64, step: step.max(1), len_of, skew: [0; 2], ends: false, total: 0, first: u64::MAX, last: None, trims: step > 0, queue: Default::default(), buf: Vec::new(), failed: None, last_discard: 0, ready: None, place: 0, before: None, quiet: 0, quiet_max: QUIET_MAX_S * rate as u64, amid: false, exact: true };
+        t.top(begin)?;
+        let met = t.meet(i64::MIN, FIRST)?;
+        let Some(m) = met.first() else { return Err(Error::Unsupported(NONE_MET)) };
         t.first = m.s.offset;
         if step == 0 {
             // PCM: the packets are of one length, or on no grid
@@ -881,13 +942,22 @@ impl ByCluster {
         t.settle(&met);
         t.skew = [t.apart(&met, false).0, t.apart(&met, true).0];
         t.total = match t.length() {
-            Ok(n) => n,
+            Ok(Some(n)) => n,
             Err(e @ (Error::Io | LOST)) => return Err(e),
-            Err(_) => t.samples_of(t.d.duration_ns().min(i64::MAX as u64) as i64).saturating_sub(t.skew[t.ends as usize]).max(0) as u64,
+            // it ends long before the film does, or its end does not read: silence up to the film's
+            Ok(None) | Err(_) => t.samples_of(t.d.duration_ns().min(i64::MAX as u64) as i64).saturating_sub(t.skew[t.ends as usize]).max(0) as u64,
         };
         t.queue.clear();
-        t.d.rewind();
+        t.top(begin)?;
         Ok(t)
+    }
+    /// The cursor before the first packet, which begins at `begin` (ns): by its Cluster when that is far into the film.
+    fn top(&mut self, begin: i64) -> Result<()> {
+        if self.d.by_cluster() && begin > 60_000_000_000 {
+            return self.d.load_at(self.d.tracks().len(), begin).map_err(err); // of no track: the Cluster of that time
+        }
+        self.d.rewind();
+        Ok(())
     }
     fn samples_of(&self, ns: i64) -> i64 {
         ((ns as i128 * self.rate as i128 + 500_000_000).div_euclid(1_000_000_000)).clamp(i64::MIN as i128, i64::MAX as i128) as i64
@@ -895,24 +965,45 @@ impl ByCluster {
     fn ns(&self, s: &Sample) -> i64 {
         self.d.tracks()[self.ti].to_ns(s.pts)
     }
-    fn next(&mut self) -> Result<Option<Sample>> {
-        match self.queue.pop_front() {
-            Some(s) => Ok(Some(s)),
-            None => self.d.try_next_of(self.ti).map_err(err),
-        }
+    /// Where the time of a packet of `len` frames says it starts.
+    fn start(&self, s: &Sample, len: u64) -> i64 {
+        self.samples_of(self.ns(s)).saturating_sub(if self.ends { len as i64 } else { 0 })
     }
-    /// The packets from the one at or before `from` (ns) to the first at or after `to`, at least `least` of them.
-    fn meet(&mut self, from: i64, to: i64, least: usize) -> Result<Vec<Met>> {
+    /// The hole in the sound before a packet of `len` frames whose time is `late` frames past its place, or 0: what the times jump by
+    /// from the Block before (its own lateness is the file's clock, or its rounding), past a tenth of a second. Two packets of unlike
+    /// lengths are timed by their starts or their ends.
+    fn hole(&self, before: Option<&Before>, s: &Sample, len: u64, late: i64) -> u64 {
+        let Some((b, was)) = before.filter(|b| !b.block_of(s)).and_then(|b| Some((b, b.late?))) else { return 0 };
+        let jump = late.saturating_sub(was);
+        if jump > (self.rate / 10 + len.abs_diff(b.len)) as i64 { self.grid(jump) } else { 0 }
+    }
+    fn grid(&self, n: i64) -> u64 {
+        (n.max(0) as u64).saturating_add(self.step / 2) / self.step * self.step
+    }
+    /// The packets from the cursor to the first at or after `to`, at least `least` of them; a hole that reaches past `to` ends them too.
+    fn meet(&mut self, to: i64, least: usize) -> Result<Vec<Met>> {
         self.queue.clear();
-        self.d.try_seek_track(self.ti, from).map_err(err)?;
         let (mut met, mut at): (Vec<Met>, u64) = (Vec::new(), 0);
-        let mut prev: Option<Vec<u8>> = None;
-        while let Some(s) = self.next()? {
+        let mut before: Option<Before> = None;
+        loop {
+            let until = met.last().map_or(i64::MAX, |m: &Met| self.ns(&m.s).max(to).saturating_add(WAIT_NS));
+            let s = match self.d.try_next_until(self.ti, until).map_err(err)? {
+                Next::Sample(s) => s,
+                Next::Later(_) | Next::End => break,
+            };
             let p = self.d.try_packet_at(&s).map_err(err)?.data;
-            let len = (self.len_of)(&p, prev.as_deref());
-            prev = Some(p);
+            let len = (self.len_of)(&p, before.as_ref().map(|b| &b.data[..]));
+            let mut late = self.start(&s, len).saturating_sub(at as i64);
+            let hole = self.hole(before.as_ref(), &s, len, late);
+            (at, late) = (at.saturating_add(hole), late.saturating_sub(hole as i64));
+            let late = match &before {
+                Some(b) if b.block_of(&s) => b.late,
+                None if s.offset != self.first && self.first != u64::MAX => None, // it may lie inside its Block
+                _ => Some(late),
+            };
+            before = Some(Before { data: p, len, end: s.offset + s.size as u64, late });
             met.try_reserve(1).map_err(|_| Error::Unsupported(NO_LIST))?;
-            met.push(Met { s, at, len });
+            met.push(Met { s, at, len, late });
             at = at.saturating_add(len);
             if self.last == Some(s.offset) || met.len() >= least && self.ns(&s) >= to {
                 break;
@@ -959,41 +1050,114 @@ impl ByCluster {
         let (at, step) = (self.apart(met, self.ends).0.saturating_sub(self.skew[self.ends as usize]).max(0) as u64, self.step);
         at.saturating_add(step / 2) / step * step
     }
-    /// The decoded length: where the last packet ends, its padding cut.
-    fn length(&mut self) -> Result<u64> {
-        let Some(end) = self.d.try_seek_track(self.ti, i64::MAX).map_err(err)? else { return Err(Error::Invalid("matroska: no audio packets")) };
+    /// The decoded length: where the last packet ends, its padding cut. `None`: that is not near the film's end.
+    fn length(&mut self) -> Result<Option<u64>> {
+        let end = match self.d.try_seek_near(self.ti, i64::MAX, AFAR).map_err(err)? {
+            Near::Key(at) => at,
+            Near::Far => return Ok(None),
+            Near::Nowhere => return Err(Error::Unsupported(NONE_MET)),
+        };
         let mut back = Back::new(end, self.d.file_len());
         let met = loop {
-            let met = self.meet(back.from()?, i64::MAX, 1)?; // to its last: frames of one block have one time
+            if self.d.try_seek_near(self.ti, back.from()?, AFAR).map_err(err)? == Near::Far {
+                return Ok(None);
+            }
+            let met = self.meet(i64::MAX, 1)?; // to its last: frames of one block have one time
             // the first one met is a start, not a length: one more before it when it is alone
             if met.len() > 1 || met.first().is_none_or(|m| m.s.offset == self.first) {
                 break met;
             }
         };
-        let Some(l) = met.last() else { return Err(Error::Invalid("matroska: no audio packets")) };
+        let Some(l) = met.last() else { return Err(Error::Unsupported(NONE_MET)) };
         self.last = Some(l.s.offset);
         let cut = if self.trims { ns_to(l.s.discard_ns, self.rate) } else { 0 };
-        Ok(self.base(&met).saturating_add(l.at + l.len).saturating_sub(cut))
+        Ok(Some(self.base(&met).saturating_add(l.at + l.len).saturating_sub(cut)))
     }
-    /// The next packet; a read fault answers `None` with `failed` set and the packet kept.
-    fn packet(&mut self) -> Option<&[u8]> {
-        self.failed = false;
-        let s = match self.next() {
-            Ok(s) => s?,
-            Err(_) => {
-                self.failed = true;
-                return None;
-            }
-        };
-        match self.d.try_packet_at(&s) {
-            Ok(p) => self.buf = p.data,
-            Err(_) => {
-                self.queue.push_front(s);
-                self.failed = true;
-                return None;
-            }
+    /// The next packet starts at `place`.
+    fn stand(&mut self, place: u64) {
+        (self.place, self.quiet, self.quiet_max, self.amid) = (place, 0, QUIET_MAX_S * self.rate, false);
+        (self.ready, self.before, self.failed, self.last_discard) = (None, None, None, 0);
+    }
+    /// The frames of silence before the next packet, a block of them at most: DEMUXSIZE (SR10603): a sound that goes on after a hole
+    /// (a damaged part passed over, a stretch with no packet) begins again when its times say, beside its pictures.
+    fn silence(&mut self) -> usize {
+        self.failed = None;
+        if self.quiet == 0 && self.ready.is_none() {
+            self.failed = self.look().err();
         }
-        self.last_discard = ns_to(s.discard_ns, self.rate);
+        let n = self.quiet.min(QUIET);
+        (self.quiet, self.place) = (self.quiet - n, self.place.saturating_add(n));
+        n as usize
+    }
+    /// The next packet into `ready`, or the silence before it into `quiet`; neither at the end. On a fault what was met is kept.
+    fn look(&mut self) -> Result<()> {
+        let skew = self.skew[self.ends as usize];
+        let mut wait = WAIT_NS + 1_000_000_000; // each stretch of silence is a second at least
+        loop {
+            let s = match self.queue.pop_front() {
+                Some(s) => s,
+                None => {
+                    let now = (self.place as i128 + skew as i128) * 1_000_000_000 / self.rate as i128;
+                    let until = (now + wait as i128).clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+                    match self.d.try_next_until(self.ti, if self.quiet_max == 0 || wait == i64::MAX { i64::MAX } else { until }).map_err(err)? {
+                        Next::Sample(s) => s,
+                        Next::End => return Ok(()),
+                        Next::Later(t) => {
+                            // a packet is written near its time: silence up to a while before that Cluster
+                            let to = self.samples_of(t.saturating_sub(WAIT_NS)).saturating_sub(skew);
+                            if self.owe(to.saturating_sub(self.place.min(i64::MAX as u64) as i64)) {
+                                return Ok(());
+                            }
+                            wait = i64::MAX; // no way on but to the next packet
+                            continue;
+                        }
+                    }
+                }
+            };
+            let data = match self.d.try_packet_at(&s) {
+                Ok(p) => p.data,
+                Err(e) => {
+                    self.queue.push_front(s);
+                    return Err(err(e));
+                }
+            };
+            let len = (self.len_of)(&data, self.before.as_ref().map(|b| &b.data[..]));
+            let mut late = self.start(&s, len).saturating_sub(skew).saturating_sub(self.place.min(i64::MAX as u64) as i64);
+            if core::mem::take(&mut self.amid) {
+                if late < 0 {
+                    self.amid = true;
+                    continue; // it was over, or half so, where the seek ended
+                }
+                self.before = Some(Before { data: Vec::new(), len, end: u64::MAX, late: Some(0) });
+            }
+            if self.hole(self.before.as_ref(), &s, len, late) > 0 && self.owe(late) {
+                late = late.saturating_sub(self.quiet as i64);
+                if let Some(b) = self.before.as_mut() {
+                    b.late = Some(late); // the silence is before this packet: when it is met again there is no hole
+                }
+                self.queue.push_front(s);
+                return Ok(());
+            }
+            let late = match &self.before {
+                Some(b) if b.block_of(&s) => b.late,
+                _ => Some(late),
+            };
+            // `packet` hands it out; what is after it starts where it ends
+            self.ready = Some((data.clone(), ns_to(s.discard_ns, self.rate), len));
+            self.before = Some(Before { data, len, end: s.offset + s.size as u64, late });
+            return Ok(());
+        }
+    }
+    /// `late` frames of silence are owed; `false`: none, or no more may be.
+    fn owe(&mut self, late: i64) -> bool {
+        self.quiet = self.grid(late).min(self.quiet_max);
+        self.quiet_max -= self.quiet;
+        self.quiet > 0
+    }
+    /// The packet [`ByCluster::silence`] met; `None`: the end, or `failed` says.
+    fn packet(&mut self) -> Option<&[u8]> {
+        let (data, discard, len) = self.ready.take()?;
+        (self.buf, self.last_discard, self.place) = (data, discard, self.place.saturating_add(len));
         Some(&self.buf)
     }
     /// The last packet that starts at or before `at` is the next one, or (`overlap`) the one before it is: where the packet starts, and
@@ -1005,7 +1169,14 @@ impl ByCluster {
         let least = overlap as usize;
         let mut back = Back::new(ns, self.d.file_len());
         let (met, base) = loop {
-            let met = self.meet(back.from()?, ns.saturating_add(3_000_000), TAKEN)?;
+            if self.d.try_seek_near(self.ti, back.from()?, AFAR).map_err(err)? == Near::Far {
+                // no sound here, nor for long before: silence from `at` to the next packet there is
+                self.queue.clear();
+                self.stand(at);
+                (self.amid, self.exact) = (true, false);
+                return Ok(Some((at, 0)));
+            }
+            let met = self.meet(ns.saturating_add(3_000_000), TAKEN)?;
             let base = self.base(&met);
             // long packets: the search began inside the one asked for
             if met.first().is_none_or(|m| m.s.offset == self.first) || met.get(least).is_some_and(|m| base + m.at <= at) {
@@ -1017,8 +1188,9 @@ impl ByCluster {
         }
         let k = met.iter().rposition(|m| base + m.at <= at).unwrap_or(0).max(least);
         let from = k - overlap as usize;
-        self.last_discard = 0;
-        self.failed = false;
+        self.stand(base + met[k].at);
+        let skew = self.skew[self.ends as usize].saturating_add(base.min(i64::MAX as u64) as i64);
+        self.before = Some(Before { data: Vec::new(), len: met[from].len, end: met[from].s.offset, late: met[from].late.map(|l| l.saturating_sub(skew)) });
         self.exact = met[0].s.offset == self.first || self.step.saturating_mul(1000) > self.rate; // a tick is 1 ms, but where a file says
         self.queue = met[from..].iter().map(|m| m.s).collect();
         Ok(Some((base + met[k].at, met[from].s.offset)))
@@ -1054,7 +1226,13 @@ impl Source for MkvPcm {
     }
     fn block(&mut self, pcm: &mut Pcm) -> Result<bool> {
         let (bits, float, be, ch) = (self.bits, self.float, self.big_endian, self.ch as usize);
-        let Some(p) = self.t.packet() else { return if self.t.failed { Err(Error::Io) } else { Ok(false) } };
+        let quiet = self.t.silence();
+        if quiet > 0 {
+            pcm.set_float(ch, quiet);
+            return Ok(true);
+        }
+        let failed = self.t.failed.clone();
+        let Some(p) = self.t.packet() else { return failed.map_or(Ok(false), Err) };
         let bps = bits as usize / 8;
         pcm.set_float(ch, p.len() / (bps * ch));
         for (i, f) in p.chunks_exact(bps * ch).enumerate() {

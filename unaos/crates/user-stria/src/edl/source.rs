@@ -195,13 +195,13 @@ impl Reels {
                     // condition 4: this reel's cost against the room, with the reels already open, before reading it
                     let over = |need: usize| err(
                         alloc::format!("over-room reel={} need_kib={} room_kib={}", s.reel, need / 1024, room / 1024),
-                        alloc::string::String::from(crate::reader::NO_MEMORY_EDIT),
+                        String::from(crate::words::EDIT_ROOM),
                     );
                     let unread = |e: i64| if e == una_abi::E2BIG {
                         // the film's words for the same cap (main.rs `Session::open`)
-                        err(alloc::format!("over-file-cap reel={} cap_kib={}", s.reel, crate::FILE_CAP / 1024), alloc::format!("{}: Over the {} MiB file cap.", path, crate::FILE_CAP >> 20))
+                        err(alloc::format!("over-file-cap reel={} cap_kib={}", s.reel, crate::FILE_CAP / 1024), alloc::format!("{}: {}", path, crate::words::OPEN_LONG))
                     } else {
-                        err(alloc::format!("reel-read reel={} code={}", s.reel, e), alloc::format!("Could not read {} (code {}).", path, e))
+                        err(alloc::format!("reel-read reel={} code={}", s.reel, e), alloc::format!("{}: {}", path, crate::words::OPEN_READ))
                     };
                     let found = Found::new(&path).map_err(unread)?;
                     let cost = found.cost();
@@ -259,7 +259,7 @@ impl Reels {
         for r in &reels.reels {
             let code = r.file.as_ref().map_or(0, |f| f.fault());
             if code != 0 {
-                return Err(err(alloc::format!("reel-read reel={} code={}", r.name, code), alloc::format!("Could not read {} (code {}).", r.path, code)));
+                return Err(err(alloc::format!("reel-read reel={} code={}", r.name, code), alloc::format!("{}: {}", r.path, crate::words::OPEN_READ)));
             }
         }
         Ok(reels)
@@ -267,7 +267,7 @@ impl Reels {
 
     /// DEMUXSIZE (SR10603): a reel's demuxer went on past damage.
     pub fn passed_over(&self) -> bool {
-        self.reels.iter().filter_map(|r| r.demux.damage()).any(|d| d.load(core::sync::atomic::Ordering::Relaxed))
+        self.reels.iter().filter_map(|r| r.demux.damage()).any(|d| d.any())
     }
 
     /// The program's glyphs, read on the first ask.
@@ -455,7 +455,8 @@ impl AudioRun for ARun {
                 Ok(false) => return Ok(None),
                 Ok(true) if self.pcm.frames == 0 => continue,
                 Ok(true) => n = self.pcm.frames,
-                Err(e @ audio_core::Error::Io) => return Err(Error::Demux(alloc::format!("{}", e))), // the file, not a packet
+                // the file, or the memory for it, not a packet
+                Err(e) if !matches!(audio_core::container::why(&e), demux_core::Why::Damaged | demux_core::Why::Kind) => return Err(Error::Demux(alloc::format!("{}", e))),
                 // STRIAEDLBADPKT: past audio_core's own concealing, a block that does not decode is silence for as long as
                 // the last good one, and the next is tried
                 Err(e) => {

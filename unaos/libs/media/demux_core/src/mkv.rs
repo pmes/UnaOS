@@ -29,7 +29,7 @@
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use crate::at::Fetch;
 use crate::read::Reader;
@@ -276,7 +276,7 @@ pub(crate) fn parse(f: &mut Fetch) -> Result<Parsed, Error> {
                 p = e.end;
             }
             ID_CLUSTER => {
-                p = parse_cluster(f, &e, seg.end, scale, &mut tracks, None, &mut room, &mut 0)?;
+                p = parse_cluster(f, &e, seg.end, scale, &mut tracks, None, &mut room, &mut 0, false)?;
             }
             _ => {
                 if e.unknown {
@@ -427,23 +427,33 @@ fn parse_track(data: &[u8], te: &El) -> Result<TrackState, Error> {
 /// Parse one Cluster; returns where the next Segment child starts.
 /// DEMUX-MKV-NOCUES (SR1474): `peek` = each track's sample count before this Cluster: the parse stops once every track
 /// has one more (or after [`PEEK_BLOCKS`] blocks): the next Cluster's first block per track, for the durations.
-/// `at`: the element in hand; on an error, the one that is damaged: the samples before it stand (DEMUXSIZE SR10603).
-fn parse_cluster(f: &mut Fetch, cl: &El, seg_end: usize, scale: u64, tracks: &mut [TrackState], peek: Option<&[usize]>, room: &mut Room, at: &mut usize) -> Result<usize, Error> {
+/// `at`: the element in hand, or the one before it when what begins here is none; on an error, where the next Cluster may be looked
+/// for from: the samples before it stand (DEMUXSIZE SR10603).
+/// `strict` (by Cluster): only the Segment and a Cluster may be of unknown size (RFC 9559 §4.5), and an element that is none of a
+/// Cluster's is one only when another begins where it ends; else the bytes are damaged. A new file's head ends a Cluster of
+/// unknown size.
+#[allow(clippy::too_many_arguments)]
+fn parse_cluster(f: &mut Fetch, cl: &El, seg_end: usize, scale: u64, tracks: &mut [TrackState], peek: Option<&[usize]>, room: &mut Room, at: &mut usize, strict: bool) -> Result<usize, Error> {
     let mut cluster_ts: u64 = 0;
     let mut blocks = 0usize;
     let mut p = cl.body;
     let end = cl.end;
+    let mut before = p;
     while p < end {
-        *at = p;
+        *at = before;
         if cl.unknown {
             // An unknown-size Cluster ends at the next Segment-level element.
             let mut r = Reader::new(f.get(p, (seg_end - p).min(4))?);
             let id = read_id(&mut r)?;
-            if SEGMENT_CHILDREN.contains(&id) {
+            if SEGMENT_CHILDREN.contains(&id) || strict && (id == ID_EBML || id == ID_SEGMENT) {
                 return Ok(p);
             }
         }
         let e = el_at(f, p, end)?;
+        if strict && (e.unknown || !CLUSTER_CHILDREN.contains(&e.id) && !begins(f, e.end, end, true)?) {
+            return Err(Error::Invalid("damage in a Cluster"));
+        }
+        (*at, before) = (p, p);
         match e.id {
             ID_CLUSTER_TIMESTAMP => cluster_ts = uint_at(f, &e)?,
             ID_SIMPLE_BLOCK => {
@@ -458,6 +468,9 @@ fn parse_cluster(f: &mut Fetch, cl: &El, seg_end: usize, scale: u64, tracks: &mu
                 while q < e.end {
                     let c = el_at(f, q, e.end)?; // DEMUXSIZE (SR10603): walked with no list held
                     q = c.end;
+                    if strict && c.unknown {
+                        return Err(Error::Invalid("damage in a Cluster"));
+                    }
                     match c.id {
                         ID_BLOCK => blk = Some(c),
                         ID_BLOCK_DURATION => dur = Some(uint_at(f, &c)?),
@@ -499,6 +512,21 @@ fn parse_cluster(f: &mut Fetch, cl: &El, seg_end: usize, scale: u64, tracks: &mu
         }
     }
     Ok(end)
+}
+
+/// What a Cluster holds (RFC 9559 §5.1.3), with CRC-32 and Void.
+const CLUSTER_CHILDREN: [u32; 9] =
+    [ID_CLUSTER_TIMESTAMP, ID_SIMPLE_BLOCK, ID_BLOCK_GROUP, ID_POSITION, ID_PREV_SIZE, ID_CRC32, ID_VOID, 0x5854, 0xAF]; // SilentTracks, EncryptedBlock
+
+/// DEMUXSIZE (SR10603): an element of the Segment (`inside`: or of a Cluster) or a new file's head begins at `at`, or the parent ends
+/// there (`end`).
+fn begins(f: &mut Fetch, at: usize, end: usize, inside: bool) -> Result<bool, Error> {
+    let n = end.saturating_sub(at).min(4);
+    if n == 0 {
+        return Ok(true);
+    }
+    let id = soft(f.get(at, n).and_then(|b| read_id(&mut Reader::new(b))))?;
+    Ok(id.is_some_and(|id| SEGMENT_CHILDREN.contains(&id) || matches!(id, ID_EBML | ID_SEGMENT | ID_VOID) || inside && CLUSTER_CHILDREN.contains(&id)))
 }
 
 /// One (Simple)Block: header, lacing, frames → samples. `key` is `None` for a SimpleBlock (its
@@ -884,7 +912,7 @@ pub(crate) fn load_span(f: &mut Fetch, sp: &Spans, from: usize, to: usize, last:
         let e = el_at(f, p, sp.seg_end)?;
         if e.id == ID_CLUSTER {
             let at = p;
-            p = parse_cluster(f, &e, sp.seg_end, sp.scale, &mut ts, None, room, &mut 0)?;
+            p = parse_cluster(f, &e, sp.seg_end, sp.scale, &mut ts, None, room, &mut 0, false)?;
             room.read(p - at)?; // DEMUXSIZE (SR10608)
         } else if e.unknown {
             return Err(Error::Unsupported("unknown-size element other than Segment/Cluster"));
@@ -1065,18 +1093,41 @@ pub(crate) struct Probe {
     /// DEMUXSIZE (SR10603): a by-Cluster open ([`crate::OpenOptions::by_cluster`]): a Cluster where the one before it ends is one whatever
     /// its first block is, as the whole walk takes it; and damage is passed over, not the end.
     pub trust: bool,
-    /// Damage was passed over ([`crate::Demuxer::damage`]): one flag for every reader of the open.
-    pub hurt: Arc<AtomicBool>,
+    /// Damage was passed over ([`crate::Demuxer::damage`]): one record for every reader of the open.
+    pub hurt: Damage,
 }
 
 impl Spans {
     fn trust(&self) -> bool {
         self.probe.as_ref().is_some_and(|p| p.trust)
     }
-    fn hurt(&self) {
+    /// The bytes `from..to` were passed over.
+    fn hurt(&self, from: usize, to: usize) {
         if let Some(p) = &self.probe {
-            p.hurt.store(true, Relaxed);
+            p.hurt.add(from as u64, to as u64, self.seg_end as u64);
         }
+    }
+}
+
+/// DEMUXSIZE (SR10603): the damage a by-Cluster open and every [`crate::Demuxer::share`] of it passed over. Reading it twice adds nothing.
+#[derive(Clone, Default, Debug)]
+pub struct Damage(Arc<(AtomicBool, AtomicU64)>);
+
+impl Damage {
+    fn add(&self, from: u64, to: u64, file: u64) {
+        // the 64ths of the file whose middle was passed over
+        let part = |i: u64| (file as u128 * (2 * i as u128 + 1) / 128) as u64;
+        let bits = (0..64).filter(|&i| (from..to).contains(&part(i))).fold(0u64, |b, i| b | 1 << i);
+        self.0.1.fetch_or(bits, Relaxed);
+        self.0.0.store(true, Relaxed);
+    }
+    /// Damage was met.
+    pub fn any(&self) -> bool {
+        self.0.0.load(Relaxed)
+    }
+    /// More than a tenth of the file was passed over.
+    pub fn much(&self) -> bool {
+        self.0.1.load(Relaxed).count_ones() > 6
     }
 }
 
@@ -1164,7 +1215,7 @@ fn cluster_in(f: &mut Fetch, p: usize, sp: &Spans, scan: bool) -> Result<Option<
             let n = (seg_end - cl.end).min(4);
             let b = if scan { f.peek::<4>(cl.end).map(|(b, _)| b) } else { f.get(cl.end, n).map(|g| { let mut b = [0; 4]; b[..n].copy_from_slice(g); b }) };
             let Some(b) = soft(b)? else { return Ok(None) };
-            if !read_id(&mut Reader::new(&b[..n])).is_ok_and(|id| SEGMENT_CHILDREN.contains(&id)) {
+            if !read_id(&mut Reader::new(&b[..n])).is_ok_and(|id| SEGMENT_CHILDREN.contains(&id) || pr.trust && (id == ID_EBML || id == ID_SEGMENT)) {
                 return Ok(None);
             }
         }
@@ -1246,14 +1297,16 @@ pub(crate) fn next_visit(f: &mut Fetch, sp: &Spans, pos: usize) -> Result<Option
     }
 }
 
-/// The next Cluster after the damaged bytes at `at`. A tail of zeros is no damage.
+/// The next Cluster after the damaged bytes at `at`. A tail of zeros is no damage, nor is a short one of anything (a tag some tool put
+/// behind the film).
 fn over_damage(f: &mut Fetch, sp: &Spans, at: usize) -> Result<Option<Visit>, Error> {
     let v = resync(f, at, sp.seg_end, sp, true)?;
-    if v.is_some() || !f.all_zero(at)? {
-        sp.hurt();
+    if v.is_some() || sp.seg_end - at > TAIL && !f.all_zero(at)? {
+        sp.hurt(at, v.map_or(sp.seg_end, |v| v.pos as usize));
     }
     Ok(v)
 }
+const TAIL: usize = 4096;
 
 /// [`next_visit`] to the first element that is not well formed: `pos` is where it is.
 fn step(f: &mut Fetch, sp: &Spans, pos: &mut usize) -> Result<Option<Visit>, Error> {
@@ -1273,7 +1326,18 @@ fn step(f: &mut Fetch, sp: &Spans, pos: &mut usize) -> Result<Option<Visit>, Err
                 return Err(Error::Invalid(NOT_A_CLUSTER));
             }
             if e.end > e.body {
-                sp.hurt(); // a Cluster that states no time cannot be played
+                sp.hurt(*pos, e.end); // a Cluster that states no time cannot be played
+            }
+        }
+        if sp.trust() {
+            // DEMUXSIZE (SR10603): recordings put end to end: the next one's head is passed over and its Segment gone into
+            if e.id == ID_SEGMENT {
+                *pos = e.body;
+                continue;
+            }
+            let known = SEGMENT_CHILDREN.contains(&e.id) || matches!(e.id, ID_EBML | ID_VOID | ID_CRC32);
+            if !known && (e.unknown || !begins(f, e.end, sp.seg_end, false)?) {
+                return Ok(None); // damage that looks like an element
             }
         }
         if e.unknown {
@@ -1475,14 +1539,20 @@ pub(crate) fn load_cluster(f: &mut Fetch, sp: &Spans, pos: usize, room: &mut Roo
         return Err(Error::Invalid(NOT_A_CLUSTER));
     }
     let mut at = e.body;
-    let (end, mut last) = match parse_cluster(f, &e, sp.seg_end, sp.scale, &mut ts, None, room, &mut at) {
+    let strict = sp.trust();
+    let (end, mut last) = match parse_cluster(f, &e, sp.seg_end, sp.scale, &mut ts, None, room, &mut at, strict) {
         Err(x) if sp.trust() && damage(&x) => {
             // DEMUXSIZE (SR10603): what is before the damage is played, and the film goes on at the Cluster's own end when an element of
             // the Segment begins there, else at the next Cluster there is
-            sp.hurt();
-            let n = (sp.seg_end - e.end).min(4);
-            let good = !e.unknown && (n == 0 || soft(f.get(e.end, n).and_then(|b| read_id(&mut Reader::new(b))))?.is_some_and(|id| SEGMENT_CHILDREN.contains(&id)));
+            let good = !e.unknown && begins(f, e.end, sp.seg_end, false)?;
             let end = if good { e.end } else { resync(f, at, sp.seg_end, sp, true)?.map_or(sp.seg_end, |v| v.pos as usize) };
+            sp.hurt(at, end);
+            // a Block that reached over the next Cluster was damage too
+            for t in &mut ts {
+                let n = t.samples.partition_point(|s| s.offset + s.size as u64 <= end as u64);
+                t.samples.truncate(n);
+                t.has_duration.truncate(n);
+            }
             (end, false)
         }
         r => (r?, true),
@@ -1494,7 +1564,7 @@ pub(crate) fn load_cluster(f: &mut Fetch, sp: &Spans, pos: usize, room: &mut Roo
         let Some(n) = soft(el_at(f, q, sp.seg_end))? else { break };
         if n.id == ID_CLUSTER {
             last = false;
-            match parse_cluster(f, &n, sp.seg_end, sp.scale, &mut ts, Some(&counts), room, &mut at) {
+            match parse_cluster(f, &n, sp.seg_end, sp.scale, &mut ts, Some(&counts), room, &mut at, strict) {
                 Err(x) if sp.trust() && damage(&x) => {} // its own load says so
                 r => {
                     r?;
@@ -1562,7 +1632,7 @@ fn probed_open(
         tracks: tracks.iter().map(|t| t.track.bare()).collect(),
         default_durations: tracks.iter().map(|t| t.default_duration).collect(),
         declared,
-        probe: Some(Probe { window: opts.resync_window as usize, max: opts.resync_max, numbers: tracks.iter().map(|t| t.track.id as u64).collect(), trust: opts.by_cluster, hurt: Arc::default() }),
+        probe: Some(Probe { window: opts.resync_window as usize, max: opts.resync_max, numbers: tracks.iter().map(|t| t.track.id as u64).collect(), trust: opts.by_cluster, hurt: Damage::default() }),
     };
     let first = match cluster_at(f, first_cluster, &sp)? {
         Some(v) => v,

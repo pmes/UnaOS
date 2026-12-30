@@ -691,6 +691,7 @@ impl Sound {
     /// `rebuild` reopens a decoder at the top (the caller's container share).
     pub fn seek(&mut self, ms: u64, rebuild: &dyn Fn() -> Option<audio_core::Decoder>) {
         self.eos = false;
+        self.said = None;
         self.phase = 0;
         self.skip = 0;
         match self.dec.seek(ms) {
@@ -714,7 +715,7 @@ impl Sound {
         let n = match self.dec.next_i32(&mut self.buf) {
             Ok(n) => n,
             Err(e) => {
-                self.said = Some(crate::reader::say_sound(&e));
+                self.said = Some(crate::reader::say_sound_stop(&e));
                 0
             }
         };

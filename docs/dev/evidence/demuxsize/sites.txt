@@ -188,7 +188,8 @@ demux_core frags.rs, moof_at.rs, runs.rs, mp4.rs
   Frags::block        p = the box's end, past its head, up to the block's end
   rows, head          the boxes of a moof and a traf: p, q = the box's end
   trun                k += n, n >= 1 (a window holds at least one row)
-  count_dts, key_at   bisections of [lo, hi): lo = mid + 1 or hi = mid
+  count_dts           a bisection of [lo, hi): lo = mid + 1 or hi = mid
+  key_at              (corrected in round 7: no bisection) over the blocks' list once, and it may read a block a turn
   Top, moof, boxes_partial, open's walks   p = the box's end, at least 8 bytes on (a size under 8 is refused or ends the walk)
   build_table         over stsc once, forward; samples and chunks counted against their boxes
 demux_core fragment.rs, wav.rs   over lists in hand; j += 1 stops at a frame already gone
@@ -211,3 +212,27 @@ ROUND 6, audio_core mkv_long, the 3 h film in eight ways, bytes read at the open
   Clusters of 20 MiB (45 GB), no Cues, no Duration      33,443,073 /  15,041,987
   Clusters of 20 MiB (45 GB) of no size, no Cues       169,669,521 / 172,109,204
 Last run (host, debug): demux_core, audio_core and thumb_core, 59 suites, 364 passed, 3 failed (thumb_core's vectors not staged, as before), 4 ignored.
+
+ROUND 7 (review of a42ea0561: D30-D37).
+Loops round 6 left out:
+  lib.rs Demuxer::cued     over the whole Cue list, once a seek; the list is no longer than the Cues' bytes
+  frags.rs Frags::key_at   see above
+Loops added or changed:
+  mkv.rs parse_cluster     as before; an element of no size is now an error, so p always moves by a stated size
+  mkv.rs load_cluster      the damage's end is a Cluster found at or after the element before the damage, which is past this Cluster's head
+  mkv.rs step              a Segment: pos = its body, past its head; else the element's end
+  mkv.rs Damage::add       64 turns
+  lib.rs load_at_probed    as before, and it ends `within` bytes back
+  at.rs try_next_until     a sample taken; or it answers Later; or one Cluster forward; or the end
+  container.rs ByCluster::look   a packet passed over (forward); or, after a Later that owes no silence, asked once more with no time to stop at
+  container.rs ByCluster::meet   one packet a turn, to `to`, a Later or the end
+  container.rs silence     a block of 4,096 frames of what is owed; what may be owed between two seeks is 24 h
+D31's hole: a packet's time is past its place by a tenth of a second (and the difference of two packets' lengths) more than the first packet
+of the Block before was. Within one Block nothing is judged.
+BYTES (audio_core mkv_long, a 3 h film of 4.49 GB whose sound ends after 10 s or 2 h 15 min, debug): the open of the sound reads 33,452,348 B
+(58,051,053 when the Clusters state no size), a minute of silence 28,025,856, a seek 36,706,620 (81,272,461) at most.
+Last run (host, debug, 19 min 56 s): demux_core, audio_core and thumb_core, 59 suites, 371 passed, 3 failed, 4 ignored. The three are thumb_core's
+`thumbs` cases whose vectors are not staged here (on the base too). Type-checked: kernel and user-stria on both arches, export_core,
+timeline_core, gneiss_pal, stria, facet. Not run: the player, any boot. Kernel road: `probe`, `each`, `first`, `box_at`, `box_head`, `read_id`,
+`read_vint` cut out of a42ea0561 and of this tree and compared: the same text; mime.rs, read.rs, mp4.rs, audio_core/src/lib.rs and
+unaos/crates/kernel are not in the diff.

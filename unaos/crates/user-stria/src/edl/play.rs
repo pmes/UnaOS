@@ -188,34 +188,35 @@ pub fn guard_probe<S: render::Source>(tl: &Timeline, end: i64, src: &S) -> Resul
     Renderer::new(tl, 0..end, src, src, Budget::bytes(0), opt).map(drop).map_err(render_refusal)
 }
 
-/// A render core error as the open's refusal: RENDERGUARD's two by name, the rest `render-refused (..)`.
+/// A render core error as the open's refusal: RENDERGUARD's two by name, the rest `render-refused (..)`; each in the words that
+/// are true of it.
 pub fn render_refusal(e: render::Error) -> Refusal {
+    use crate::words as w;
+    use render::Error as E;
+    let (say, reason) = match &e {
+        E::Size { src, w: x, h: y, max } => (if *x == 0 || *y == 0 { w::EDIT_CLIP } else { w::EDIT_SIZE }, alloc::format!("size-unsupported src={:?} size={}x{} max={}", src, x, y, max)),
+        E::Count { src, what, said, room } => (w::EDIT_CLIP, alloc::format!("count-refused src={:?} what={} said={} room={}", src, what, said, room)),
+        E::Schedule(s) => (schedule_words(s), alloc::format!("render-refused ({:?})", e)),
+        E::Room { .. } => (w::EDIT_ROOM, alloc::format!("render-refused ({:?})", e)),
+        E::Demux(_) => (w::EDIT_FILE, alloc::format!("render-refused ({:?})", e)),
+        E::Short(_) => (w::EDIT_SHORT, alloc::format!("render-refused ({:?})", e)),
+        E::NoSource(_) | E::NoStream(..) | E::Decode(_) => (w::EDIT_CLIP, alloc::format!("render-refused ({:?})", e)),
+        _ => (w::EDIT_WAY, alloc::format!("render-refused ({:?})", e)),
+    };
+    refuse(reason, String::from(say))
+}
+
+/// Why the scheduler does not take an edit.
+fn schedule_words(e: &timeline_core::schedule::ScheduleError) -> &'static str {
     match e {
-        render::Error::Size { src, w, h, max } => refuse(
-            alloc::format!("size-unsupported src={:?} size={}x{} max={}", src, w, h, max),
-            alloc::format!("A reel says it is {}x{}: larger than {} a side (or empty) is not played.", w, h, max),
-        ),
-        render::Error::Count { src, what, said, room } => refuse(
-            alloc::format!("count-refused src={:?} what={} said={} room={}", src, what, said, room),
-            alloc::format!("A reel's {} says {} where {} fit: not played.", what, said, room),
-        ),
-        e => refuse(alloc::format!("render-refused ({:?})", e), alloc::format!("render: {:?}", e)),
+        timeline_core::schedule::ScheduleError::OutOfSource { .. } => crate::words::EDIT_SHORT,
+        _ => crate::words::EDIT_WAY,
     }
 }
 
-/// STRIAEDLBADPKT: what the window says at the end of an edit that went on past damaged packets.
-const DAMAGED_WORDS: &str = "Parts of this edit are damaged and could not be shown or heard.";
-
 /// STRIAEDLBADPKT: why an edit could not go on, for the person at the window (the wire has the error itself).
 fn stop_words(e: &render::Error) -> String {
-    let why = match e {
-        render::Error::Demux(_) => "a file it uses could not be read",
-        render::Error::Decode(_) => "a clip in it could not be opened",
-        render::Error::Short(_) => "a clip runs past the end of its file",
-        render::Error::Room { .. } => "there is not enough memory",
-        _ => "a clip in it cannot be played",
-    };
-    alloc::format!("This edit stopped: {}.", why)
+    alloc::format!("This edit stopped. {}", render_refusal(e.clone()).say)
 }
 
 pub struct Player {
@@ -279,14 +280,14 @@ impl Player {
     /// read and demuxed (`reader::Given`), shared, not read again and not counted again. `pic`: the window's picture area.
     pub fn open(path: &str, room: Option<usize>, given: Option<crate::reader::Given>, pic: (u32, u32)) -> Result<Player, Refusal> {
         let room = room.unwrap_or_else(budget::room);
-        let text = crate::face::save::read(path, crate::FILE_CAP).map_err(|e| refuse(alloc::format!("read code={}", e), alloc::format!("Could not read it (code {}).", e)))?;
-        let text = core::str::from_utf8(&text).map_err(|_| refuse(String::from("edl-not-utf8"), String::from("The EDL is not UTF-8 text.")))?;
-        let st = EditorState::open(text, 25).map_err(|e| refuse(alloc::format!("edl-refused ({:?})", e), alloc::format!("edl: {:?}", e)))?;
+        let text = crate::face::save::read(path, crate::FILE_CAP).map_err(|e| refuse(alloc::format!("read code={}", e), String::from(crate::words::OPEN_READ)))?;
+        let text = core::str::from_utf8(&text).map_err(|_| refuse(String::from("edl-not-utf8"), String::from(crate::words::EDIT_TEXT)))?;
+        let st = EditorState::open(text, 25).map_err(|e| refuse(alloc::format!("edl-refused ({:?})", e), crate::words::edl(&e)))?;
         let tl: &Timeline = &st.timeline;
         let dir = path.rfind('/').map(|i| &path[..i]).unwrap_or("");
         let mut reels = Reels::load(tl, dir, given, room).map_err(|e| refuse(e.reason, e.say))?;
         let end = tl.end_playing();
-        let (steps, runs, files) = weigh(tl, end, &reels).map_err(|e| refuse(alloc::format!("schedule-refused ({:?})", e), alloc::format!("schedule: {:?}", e)))?;
+        let (steps, runs, files) = weigh(tl, end, &reels).map_err(|e| refuse(alloc::format!("schedule-refused ({:?})", e), String::from(schedule_words(&e))))?;
         // the programme size: the first scheduled video reel's (the core's rule, render.rs `Renderer::new`)
         let prog = steps
             .iter()
@@ -306,14 +307,14 @@ impl Player {
         let Some(sm) = sm else {
             return Err(refuse(
                 alloc::format!("over-room need_kib=overflow room_kib={}", room / 1024),
-                String::from(crate::reader::NO_MEMORY_EDIT),
+                String::from(crate::words::EDIT_ROOM),
             ));
         };
         let need = sm.need;
         if let Err((need, room)) = budget::admit(need, room) {
             return Err(refuse(
                 alloc::format!("over-room need_kib={} room_kib={}", need / 1024, room / 1024),
-                String::from(crate::reader::NO_MEMORY_EDIT),
+                String::from(crate::words::EDIT_ROOM),
             ));
         }
         // need <= room, and need = outside + core with core >= slack (slack is c + 3(c - raw) <= 4c <= core): no underflow
@@ -493,7 +494,7 @@ impl Player {
         let sm = sums(self.parts.files, &self.parts.vids, self.adm.runs, self.parts.prog, None);
         let need = enc.zip(sm.as_ref()).and_then(|(e, s)| budget::add(e, s.need)).unwrap_or(usize::MAX);
         if budget::admit(need, self.adm.room).is_err() {
-            return Err(String::from("there is not enough free memory for it"));
+            return Err(String::from(crate::words::EXPORT_ROOM));
         }
         let sm = sm.expect("need is a sum of it");
         self.lent_b = self.adm.room.saturating_sub(sm.outside).saturating_sub(sm.slack).saturating_sub(enc.unwrap_or(0));
@@ -710,7 +711,7 @@ impl Player {
                 self.audio_stop();
                 self.now_t = self.end;
                 if self.reels.damaged.count() > 0 || self.reels.passed_over() {
-                    self.say = Some(String::from(DAMAGED_WORDS));
+                    self.say = Some(String::from(crate::words::EDIT_DAMAGED));
                 }
                 let mut l = Line::new(b":: STRIA: edl end shown=");
                 l.dec(self.shown as i64).put(b" dropped=").dec(self.dropped as i64).put(b" refusals=").dec(self.refusals_said as i64);

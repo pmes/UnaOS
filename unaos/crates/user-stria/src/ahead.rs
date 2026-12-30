@@ -217,6 +217,7 @@ impl Pics {
         self.dec.reset();
         // a seek whose table would not read leaves the cursor where it was: no picture from there is shown as `ms`
         self.n.eos = key.is_err();
+        self.n.said = None;
         self.n.cut |= key.is_err();
         if let Err(e) = &key {
             self.n.said = Some(reader::say_stop(e));

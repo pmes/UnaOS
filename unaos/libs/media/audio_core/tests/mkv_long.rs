@@ -56,8 +56,10 @@ struct Way {
     duration: bool,
     sized: bool,
     cluster: usize,
+    /// The sound's length in s; past it the film has pictures alone.
+    sound: u64,
 }
-const CUED: Way = Way { cues: true, points_at: None, duration: true, sized: true, cluster: CLUSTER };
+const CUED: Way = Way { cues: true, points_at: None, duration: true, sized: true, cluster: CLUSTER, sound: FILM_S };
 const BARE: Way = Way { cues: false, duration: false, ..CUED };
 const FPS: u64 = 24;
 const PACK: u64 = 1024;
@@ -98,8 +100,9 @@ fn cluster(i: u64, w: &Way, o: &mut Vec<u8>) {
     let mut p = (i * CLUSTER_S * RATE).div_ceil(PACK);
     for k in i * CLUSTER_S * FPS..(i + 1) * CLUSTER_S * FPS {
         block(1, ms(k, FPS), k % (10 * FPS) == 0, 13_000, &mut |o| o.extend((k as u32).to_be_bytes()));
-        while p * PACK * FPS < (k + 1) * RATE && p * PACK < TOTAL {
-            let n = PACK.min(TOTAL - p * PACK);
+        let all = w.sound * RATE;
+        while p * PACK * FPS < (k + 1) * RATE && p * PACK < all {
+            let n = PACK.min(all - p * PACK);
             block(2, ms(p * PACK, RATE), true, n as usize * 2, &mut |o| o.extend((p * PACK..p * PACK + n).flat_map(|f| (f as i16).to_le_bytes())));
             p += 1;
         }
@@ -249,8 +252,114 @@ fn a_matroska_of_four_gibibytes_is_held_a_cluster_at_a_time() {
         assert!(at_open < 4 << 20 && playing < 6 << 20, "{way:?}: {at_open} {playing}");
         // the Clusters from the keyframe on are read for their headers, twice, and the search's own
         assert!(most < (40 << 20) * (way.cluster as u64).div_ceil(1 << 21) && read_open < 30 * way.cluster as u64 + (10 << 20), "{way:?}: {most} B read by a seek, {read_open} at the open");
-        assert!(!d.damage().expect("by Cluster").load(Relaxed), "{way:?}");
+        assert!(!d.damage().expect("by Cluster").any(), "{way:?}");
     }
+}
+
+/// D33 of the review of a42ea0561: a sound of 10 s in a film of 3 h: neither the open nor a seek reads the film for it, and past its end it
+/// is silent beside the pictures.
+#[test]
+fn a_sound_much_shorter_than_its_film_is_opened_and_sought_in_few_reads() {
+    for way in [CUED, BARE, Way { sized: false, ..BARE }, Way { sound: 9 * 3600 / 4, ..CUED }] {
+        let way = Way { sound: way.sound.min(9 * 3600 / 4) / if way.sound == FILM_S { 810 } else { 1 }, ..way };
+        let film = long(way);
+        let d = Demuxer::open_indexed_at(film.clone(), player()).unwrap_or_else(|e| panic!("{way:?}: {e}"));
+        film.read.store(0, Relaxed);
+        let mut s = open_demuxed(d.share()).expect("the sound opens");
+        let open = film.read.swap(0, Relaxed);
+        let frames = s.info().frames.expect("a length");
+        assert!(frames.abs_diff(TOTAL) < RATE, "{way:?}: {frames}");
+        let end = way.sound * RATE;
+        let from = end.saturating_sub(2 * RATE) / PACK * PACK;
+        assert_eq!(s.seek(from).expect("seeks").expect("a place").sample, from);
+        assert!(hear(&mut *s, from, end) >= end);
+        film.read.store(0, Relaxed);
+        // a minute past its end, a block at a time: silence, as the film goes on
+        let (mut pcm, mut n) = (Pcm::default(), 0);
+        while n < 60 * RATE {
+            assert!(s.block(&mut pcm).expect("a block"));
+            assert!(pcm.flt[0].iter().all(|&x| x == 0.0));
+            n += pcm.frames as u64;
+        }
+        let silent = film.read.swap(0, Relaxed);
+        let p = s.seek((FILM_S - 1800) * RATE).expect("seeks").expect("a place");
+        assert_eq!((p.sample, p.exact), ((FILM_S - 1800) * RATE, false));
+        assert!(s.block(&mut pcm).expect("a block") && pcm.flt[0].iter().all(|&x| x == 0.0));
+        let sought = film.read.load(Relaxed);
+        eprintln!("DEMUXSIZE a sound of {} s, {way:?}: {open} B read at the open, {silent} B by a minute of silence, {sought} B by a seek", way.sound);
+        assert!(open < 96 << 20 && silent < 48 << 20 && sought < 128 << 20, "{way:?}: {open} {silent} {sought}");
+        // to the film's end, and there it ends
+        s.seek((FILM_S - 20) * RATE).expect("seeks").expect("a place");
+        let mut n = 0;
+        while s.block(&mut pcm).expect("a block") {
+            n += pcm.frames as u64;
+        }
+        assert!((10 * RATE..=20 * RATE).contains(&n), "{n}");
+    }
+}
+
+/// D31 of the same review: a Cluster passed over: the sound is silent for as long, and goes on beside its pictures.
+#[test]
+fn a_sound_waits_for_its_pictures_over_a_skipped_cluster() {
+    for unknown in [false, true] {
+        let pcm: Vec<i16> = (0..960_000).map(|i| (i as i16) | 1).collect();
+        let o = MkvOptions { cluster_blocks: 75, unknown_size_cluster: unknown, unknown_size_segment: unknown, ..Default::default() };
+        let mut f = build::mkv(&[build::test_pattern_track(1, 160, 120, 25, 500, 25), build::pcm16_track(2, 48_000, 1, &pcm, 960)], &o);
+        let at: Vec<usize> = (0..f.len() - 4).filter(|&i| f[i..i + 4] == [0x1F, 0x43, 0xB6, 0x75]).collect();
+        // two holes: a Cluster's head and all of it, and two in a row
+        for k in [4, 9, 10] {
+            f[at[k]..at[k + 1]].fill(0xFF);
+        }
+        let mut s = by_cluster(&f, u64::MAX).expect("opens").0;
+        assert_eq!(s.info().frames, Some(960_000));
+        let (mut p, mut out) = (Pcm::default(), Vec::new());
+        while s.block(&mut p).expect("a block") {
+            out.extend(p.flt[0][..p.frames].iter().map(|x| (x * 32768.0) as i16));
+        }
+        assert_eq!(out.len(), 960_000);
+        let lost = out.iter().filter(|&&x| x == 0).count();
+        assert!((3 * 24_000..3 * 72_000).contains(&lost), "{lost} frames silent");
+        assert!(out.iter().zip(&pcm).all(|(a, b)| *a == 0 || a == b), "unknown sizes {unknown}: a frame is not at its time");
+        let gone = out.iter().position(|&x| x == 0).unwrap();
+        // into the hole, and past it
+        for t in [gone as u64 + 30_000, 700_000, gone as u64 - 5] {
+            let q = s.seek(t).expect("seeks").expect("a place").sample as usize;
+            assert!(q as u64 <= t);
+            let mut v = Vec::new();
+            while v.len() < 60_000 && s.block(&mut p).expect("a block") {
+                v.extend(p.flt[0][..p.frames].iter().map(|x| (x * 32768.0) as i16));
+            }
+            assert!(v[..] == out[q..q + v.len()], "unknown sizes {unknown}: from {t}");
+        }
+    }
+    // Opus and Vorbis: as long as the whole one
+    for (name, f) in sounds().into_iter().filter(|s| s.0.contains("plain") && !s.0.starts_with("pcm")) {
+        let mut f = f;
+        let at: Vec<usize> = (0..f.len() - 4).filter(|&i| f[i..i + 4] == [0x1F, 0x43, 0xB6, 0x75]).collect();
+        assert!(at.len() > 4, "{name}: {} Clusters", at.len());
+        let k = at.len() / 2;
+        let total = by_cluster(&f, u64::MAX).expect("opens").0.info().frames.unwrap();
+        f[at[k]..at[k] + 40].fill(0xFF);
+        let mut s = by_cluster(&f, u64::MAX).expect("opens").0;
+        assert_eq!(s.info().frames, Some(total), "{name}");
+        let (mut p, mut n, mut quiet) = (Pcm::default(), 0, 0u64);
+        while s.block(&mut p).expect("a block") {
+            n += p.frames as u64;
+            let still = if p.float { p.flt[0][..p.frames].iter().all(|&x| x == 0.0) } else { p.int[0][..p.frames].iter().all(|&x| x == 0) };
+            quiet += if still { p.frames as u64 } else { 0 };
+        }
+        eprintln!("DEMUXSIZE {name}: {n} frames of {total}, {quiet} silent");
+        assert!(n.abs_diff(total) < 4800, "{name}: {n} of {total}");
+        assert!(quiet > 4800, "{name}");
+    }
+}
+
+/// D32 of the same review: a sound of which no packet was met is not called damaged.
+#[test]
+fn a_sound_not_found_is_not_called_damaged() {
+    let f = build::mkv(&[build::test_pattern_track(1, 160, 120, 25, 250, 25), build::pcm16_track(2, 48_000, 1, &[], 960)], &MkvOptions::default());
+    let Err(e) = by_cluster(&f, u64::MAX) else { panic!("no sound is there") };
+    assert_eq!(audio_core::container::why(&e), demux_core::Why::Missing);
 }
 
 /// Bytes in hand that are not said to be: a file. Its call `fail` fails.
@@ -330,12 +439,13 @@ fn sounds() -> Vec<(String, Vec<u8>)> {
         ("plain, times of the ends", MkvOptions::default()),
         ("laced", MkvOptions { lace: 4, cluster_blocks: 7, ..Default::default() }),
         ("unknown sizes, no Duration", MkvOptions { unknown_size_cluster: true, unknown_size_segment: true, duration: false, ..Default::default() }),
+        ("laced by eight", MkvOptions { lace: 8, cluster_blocks: 7, ..Default::default() }),
         ("cut at its end", MkvOptions { discard_last_ns: 7_000_000, ..Default::default() }),
     ] {
         let (head, pk) = opus();
         v.push((format!("opus, {how}"), sound("A_OPUS", head, 48_000, 2, &pk, 6, &o)));
         for name in ["v01", "v02"] {
-            if how == "laced" {
+            if how.starts_with("laced") {
                 continue; // the writer gives a Vorbis lace no times of its own
             }
             let (cfg, rate, ch, pk) = vorbis(&format!("vorbis/{name}.ogg"), how == "plain, times of the ends");
