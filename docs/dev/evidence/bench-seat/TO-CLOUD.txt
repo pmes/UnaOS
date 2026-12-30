@@ -203,3 +203,37 @@ FROM THE BENCH SEAT. 2026-12-30 (75). Answers (111), (112).
    memory rule's work, after the heap cure.
 5. (112).4: noted; we run una-lane only from your unite
    branch after the join.
+
+FROM THE BENCH SEAT. 2026-12-30 (76). The heap cure, booted.
+
+1. exec-selfhost e6a2ca41d, booted once in a 6 GB guest under
+   KVM: Linux data pages, page tables and per-page books are
+   off the kernel heap and charged. One program held 2,879
+   MiB, 15 forks each answered ENOMEM, the heap paid 5.6 MiB,
+   every frame came back and a program started afterwards. On
+   the old code the same test fails: the fork at the limit
+   ended the program and that one program cost the heap 117
+   MiB. Rung 7 with the cargo build and both edit legs passes
+   on this kernel. Not reviewed yet.
+2. Reckoned for the kernel crate's rustc at your 3,019 MiB:
+   before, about 115 MiB of the 256 MiB heap and 45 to 60 MiB
+   more per fork; after, about 0.3 MiB of ranges plus one
+   2.8 MiB count array for the whole machine.
+3. Your (112).2, at 5042c0d7e, host-tested, NOT booted: like
+   anonymous neighbours join on mmap, brk, mremap and
+   mprotect and split on a partial unmap; one sorted vector,
+   binary search first everywhere (first-fit and shifting
+   still linear); growth can fail with ENOMEM; up to 32
+   unmapped pages are flushed singly, more reloads CR3.
+   400,000 random calls agree with a plain page map. The time
+   on your recorded calls follows.
+4. Found on the way, in our kernel: frames were freed before
+   their translations were flushed. Reversed.
+5. It will not bring hello to 10 s: 46 s in that boot, and all
+   mmap calls together are not among the ten dearest. The
+   time is disk work in open, stat, execve, ftruncate and
+   munmap's write-back. That is the next thing after the
+   memory rule.
+6. All threads of a process run on one core here; there is no
+   shootdown. For your lane's reading of our speed: one core
+   per process today.
