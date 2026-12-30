@@ -69,7 +69,7 @@ pub(crate) struct Level {
 }
 
 /// The work of reading the pages of a file that is not in memory for the first time: some ten thousand of them, far apart.
-const FIRST_LOOK: u64 = 1_000_000_000;
+pub(crate) const FIRST_LOOK: u64 = 1_000_000_000;
 
 /// Bytes a set's entry is counted as, its nodes with it.
 const SEEN: usize = 32;
@@ -117,15 +117,25 @@ impl Document {
     /// Page `i`, read now. Its `contents` are left in the file: [`Document::contents_of`] and the renderer read them.
     pub fn page(&self, i: usize) -> Result<Page, Error> {
         let _turn = self.turn();
-        let ix = self.index()?;
-        let why = ix.why.clone().unwrap_or(Error::Missing);
-        let leaf = match ix.leaves.get(i) {
-            Some(l) if l.node != LOST => *l,
-            _ if i < ix.count() => return Err(why),
-            _ => return Err(Error::Missing),
-        };
-        let (d, inherit) = self.leaf(&ix, &leaf)?;
-        self.page_of(d, leaf.obj, inherit, None)
+        self.all_read(|| {
+            let ix = self.index()?;
+            let why = ix.why.clone().unwrap_or(Error::Missing);
+            let leaf = match ix.leaves.get(i) {
+                Some(l) if l.node != LOST => *l,
+                _ if i < ix.count() => return Err(why),
+                _ => return Err(Error::Missing),
+            };
+            let (d, inherit) = self.leaf(&ix, &leaf)?;
+            self.page_of(d, leaf.obj, inherit, None)
+        })
+    }
+
+    /// `f`, or [`Error::Read`] when the file did not give all it was asked for meanwhile: much of what is not there is null, and
+    /// that is not what the file says.
+    fn all_read<T>(&self, f: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+        let before = self.file().failures();
+        let r = f();
+        if self.file().failures() == before { r } else { Err(Error::Read) }
     }
 
     /// Every page in order, for a caller with room for them all; else an error, never
@@ -133,6 +143,10 @@ impl Document {
     /// the third for [`Document::page_refs`] and [`Document::page_count`] too.
     pub fn pages(&self) -> Result<Vec<Page>, Error> {
         let _turn = self.turn();
+        self.all_read(|| self.list_all())
+    }
+
+    fn list_all(&self) -> Result<Vec<Page>, Error> {
         let ix = self.index()?;
         if let Some(why) = &ix.hard {
             return Err(why.clone());
@@ -188,13 +202,17 @@ impl Document {
         let mark = self.meter().held() - self.cached();
         // Every page is looked at once, wherever it is in the file: that is paid for beside the work of a call.
         self.meter().set_aside(if self.file().in_memory() { 0 } else { FIRST_LOOK });
+        let failures = self.file().failures();
         let built = self.meter().lend(FIRST_LOOK, || self.build()).map(Rc::new);
         self.meter().set_aside(0);
         if built.is_err() {
             // What was held for it is not; what was read meanwhile still is.
             self.meter().release_to(mark + self.cached());
         }
-        // A tree that cannot be read now will not be later: it is not walked again each time a page is asked for.
+        // A tree that cannot be read now will not be later: it is not walked again each time a page is asked for. (A disk may.)
+        if built.is_err() && self.file().failures() != failures {
+            return Err(Error::Read);
+        }
         *self.index.borrow_mut() = Some(built.clone());
         built
     }
@@ -316,6 +334,8 @@ impl Document {
                         }
                     }
                 }
+                // A damaged file names a page that did not come with it.
+                Ok(Object::Null) if self.damaged() && kid.as_ref().is_some() => self.lose(ix, 1, Error::Missing, false, &level.inherit),
                 // What is not a dictionary is no page.
                 Ok(_) => true,
                 Err(e) => self.lose(ix, 1, e, false, &level.inherit),
@@ -352,6 +372,7 @@ impl Document {
         if let Some(old) = self.opened.borrow_mut().take() {
             self.meter().free(old.held);
         }
+        let failures = self.file().failures();
         // From the root down.
         let mut way = Vec::new();
         let mut at = n;
@@ -371,7 +392,11 @@ impl Document {
             level = next?;
         }
         let level = Rc::new(level);
-        *self.opened.borrow_mut() = Some(level.clone());
+        if self.file().failures() == failures {
+            *self.opened.borrow_mut() = Some(level.clone());
+        } else {
+            self.meter().free(level.held);
+        }
         Ok(level)
     }
 

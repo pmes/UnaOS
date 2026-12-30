@@ -180,15 +180,25 @@ impl Page {
             text_clip: None,
             res: Rc::new(self.resources.clone()),
             refused: Vec::new(),
+            unread: 0,
             sink,
             depth: 0,
         };
+        let failures = doc.file().failures();
         let own = doc.contents_of(self);
         // The page's own copy is the caller's; one read now is ours.
         if matches!(own, alloc::borrow::Cow::Borrowed(_)) || m.hold(own.len()) {
             it.run(&own);
         }
         it.annots(self, base);
+        let failures = doc.file().failures().wrapping_sub(failures);
+        if failures != it.unread {
+            // Not a picture, which is a grey box: words or a drawing are missing, and nothing on the page would say so.
+            return Err(Error::Read);
+        }
+        if failures > 0 {
+            refuse(&mut it.refused, "file not read");
+        }
         if m.stopped().is_some() || doc.meter().stopped().is_some() {
             refuse(&mut it.refused, "budget");
         }
@@ -237,6 +247,8 @@ struct Interp<'d, 's> {
     /// The current content stream's resources.
     res: Rc<Dict>,
     refused: Vec<&'static str>,
+    /// How often the file could not be read for a picture.
+    unread: u32,
     sink: &'s mut dyn TextSink,
     depth: usize,
 }
@@ -422,18 +434,23 @@ impl Interp<'_, '_> {
                 }
             }
             b"Do" => {
+                let failures = self.doc.file().failures();
                 match name.map(|nm| self.find(b"XObject", &nm)) {
                     Some(Ok(Object::Stream(s))) => match s.dict.name(b"Subtype") {
                         Some(b"Form") => self.form(s),
                         Some(b"Image") => {
                             let shown = self.shown();
                             let img = image::xobject(&s, &self.res, self.doc, &self.m, shown, &mut self.refused);
+                            self.unread += self.doc.file().failures().wrapping_sub(failures);
                             self.draw_image(img);
                         }
                         _ => {}
                     },
                     // It is there and was not read: where a picture would be.
-                    Some(Err(_)) => self.draw_image(Img::Refused("object not read")),
+                    Some(Err(_)) => {
+                        self.unread += self.doc.file().failures().wrapping_sub(failures);
+                        self.draw_image(Img::Refused("object not read"))
+                    }
                     _ => {}
                 }
             }

@@ -74,7 +74,7 @@ pub struct File {
     blocks: RefCell<Vec<Block>>,
     clock: Cell<u64>,
     read: Cell<u64>,
-    failed: Cell<bool>,
+    failed: Cell<u32>,
 }
 
 impl core::fmt::Debug for File {
@@ -93,7 +93,7 @@ pub(crate) struct Window<'a> {
 impl File {
     pub fn new(src: Box<dyn Source>) -> Result<Rc<File>, Error> {
         let len = usize::try_from(src.len()).ok().filter(|&n| n <= isize::MAX as usize).ok_or(Error::TooLarge)?;
-        Ok(Rc::new(File { src, len, blocks: RefCell::new(Vec::new()), clock: Cell::new(0), read: Cell::new(0), failed: Cell::new(false) }))
+        Ok(Rc::new(File { src, len, blocks: RefCell::new(Vec::new()), clock: Cell::new(0), read: Cell::new(0), failed: Cell::new(0) }))
     }
 
     pub fn len(&self) -> usize {
@@ -120,6 +120,11 @@ impl File {
 
     /// The source did not give bytes that are inside its length.
     pub fn failed(&self) -> bool {
+        self.failed.get() > 0
+    }
+
+    /// How often it did not: a call that began at another number than it ended at has not seen all it asked for.
+    pub(crate) fn failures(&self) -> u32 {
         self.failed.get()
     }
 
@@ -136,7 +141,7 @@ impl File {
         if self.src.read_at(at as u64, out) {
             return Ok(());
         }
-        self.failed.set(true);
+        self.failed.set(self.failed.get().wrapping_add(1));
         Err(Error::Read)
     }
 
@@ -403,7 +408,12 @@ impl<'a> Feed<'a> {
         }
         p.read += n;
         if let Some(o) = &mut p.open {
-            o.open(&mut p.buf, p.read == p.far.len);
+            if !o.open(&mut p.buf, p.read == p.far.len, self.m) {
+                p.buf.clear();
+                self.i = 0;
+                self.err = Some(Error::TooLarge);
+                return false;
+            }
         }
         self.i = 0;
         true

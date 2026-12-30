@@ -112,7 +112,9 @@ fn too_large_is_an_error() {
     assert!(matches!(d.pages().unwrap()[0].render(&d, 72.0, &mut TextLog::default()), Err(Error::TooLarge)));
     let mut none = ROOM;
     none.read.work = 1000;
-    assert!(matches!(Document::parse_within(&b, b"", &none), Err(Error::TooLarge)));
+    // This one has no table: that is what is wrong with it, whatever there is no work for. One with a table is too large.
+    assert_eq!(Document::parse_within(&b, b"", &none).err(), Some(Error::Missing));
+    assert_eq!(Document::parse_within(&common::everything().classic(), b"", &none).err(), Some(Error::TooLarge));
     assert_eq!(*d.budget(), ROOM);
 }
 

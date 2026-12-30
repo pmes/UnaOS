@@ -93,6 +93,8 @@ pub mod cost {
     /// Going to a place in the file, and a byte read there: a disk that gives some 250 MB a second.
     pub const SEEK: u64 = 20_000;
     pub const READ: u64 = 4;
+    /// A byte of a file read through once for its objects: read, searched for two words, its share of the way there.
+    pub const PASSED: u64 = READ + 2 * FIND + 1;
     /// A byte out of a filter, a byte into one, and starting one.
     pub const OUT: u64 = 8;
     pub const IN: u64 = 8;

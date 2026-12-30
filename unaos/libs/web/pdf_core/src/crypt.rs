@@ -512,24 +512,31 @@ impl StreamKey {
 }
 
 impl Opening {
-    /// The next bytes, in place (they may become a few more or fewer). `last`: there are none after them.
-    pub fn open(&mut self, b: &mut Vec<u8>, last: bool) {
+    /// The next bytes, in place (they may become a few more or fewer). `last`: there are none after them. `false`: there was no
+    /// memory for them.
+    pub fn open(&mut self, b: &mut Vec<u8>, last: bool, m: &crate::budget::Meter) -> bool {
         match self {
             Opening::Clear => {}
             Opening::Rc4(s) => s.apply(b),
             Opening::Aes { aes, iv, held } => {
+                // At most one piece and the 31 bytes kept from the last; `b` gets no more than went in and those.
+                let n = held.len() + b.len();
+                if !m.room(2 * n) || held.try_reserve(b.len()).is_err() || b.try_reserve(held.len()).is_err() {
+                    m.note(crate::budget::Stop::Memory);
+                    return false;
+                }
                 held.append(b);
                 if iv.is_none() {
                     match held.first_chunk::<16>() {
                         Some(first) => *iv = Some(*first),
-                        None => return,
+                        None => return true,
                     }
                     held.drain(..16);
                 }
-                let Some(prev) = iv else { return };
+                let Some(prev) = iv else { return true };
                 let n = if last { held.len() / 16 * 16 } else { held.len().saturating_sub(16) / 16 * 16 };
                 b.extend(held.drain(..n));
-                let Some(next) = b.last_chunk::<16>().copied() else { return };
+                let Some(next) = b.last_chunk::<16>().copied() else { return true };
                 if cbc::decrypt(aes, prev, b).is_err() {
                     b.clear();
                 }
@@ -539,6 +546,7 @@ impl Opening {
                 }
             }
         }
+        true
     }
 }
 

@@ -498,8 +498,12 @@ fn codestream(cs: &[u8], less: usize, budget: &Meter) -> Result<Image, Error> {
             return Err(syn("JPX: tile index"));
         }
         let end = if psot == 0 {
-            part |= !cs.ends_with(&[0xFF, 0xD9]);
-            if cs.ends_with(&[0xFF, 0xD9]) { cs.len() - 2 } else { cs.len() }
+            // The end mark; a writer may have put a line end or some zeros after it.
+            let tail = cs.len().saturating_sub(TAIL).max(at + 12);
+            let eoc = cs[tail..].windows(2).rposition(|w| w == [0xFF, 0xD9]).map(|p| tail + p);
+            let eoc = eoc.filter(|&p| cs[p + 2..].iter().all(|b| b.is_ascii_whitespace() || *b == 0));
+            part |= eoc.is_none();
+            eoc.unwrap_or(cs.len())
         } else {
             part |= at.saturating_add(psot) > cs.len();
             at.saturating_add(psot).min(cs.len())
@@ -1210,6 +1214,8 @@ impl Coder<'_> {
 }
 
 const SIG: u8 = 1;
+/// How far before the end of the data its end mark is looked for.
+const TAIL: usize = 64;
 const NEG: u8 = 2;
 const VISIT: u8 = 4;
 const REFINED: u8 = 8;

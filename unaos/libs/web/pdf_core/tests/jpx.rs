@@ -755,6 +755,23 @@ fn decoded(cs: &[u8]) -> Image {
 // ---------------------------------------------------------------------------------------------------------------
 // Round trips through the test-side encoder
 
+/// A last tile-part "to the end of the data" (Psot 0) whose data has a line end or zeros after its end mark is whole; one that
+/// has none, or other bytes after it, was cut off.
+#[test]
+fn an_end_mark_with_a_little_after_it_ends_the_picture() {
+    let mut cs = encode(&img(32, 32, 1, |x, y, _| x * 5 + y * 3), &Enc::new(32, 32, 1, 1));
+    let sot = cs.windows(2).position(|w| w == [0xFF, 0x90]).unwrap();
+    cs[sot + 6..sot + 10].fill(0);
+    let whole = decoded(&cs);
+    assert!(!whole.part);
+    for after in [&b"\n"[..], b"\r\n", &[0; 9]] {
+        let d = decoded(&[&cs[..], after].concat());
+        assert!(!d.part && d == whole, "{after:?}");
+    }
+    assert!(decoded(&cs[..cs.len() - 2]).part);
+    assert!(decoded(&[&cs[..], b"junk"].concat()).part);
+}
+
 #[test]
 fn one_bitplane_8x8_reversible() {
     // Samples 127 / 128 / 129: with no decomposition the coefficients are -1 / 0 / 1, ONE bit-plane, ONE pass.

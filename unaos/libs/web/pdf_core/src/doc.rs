@@ -78,6 +78,8 @@ pub struct Document {
     entries: BTreeMap<u32, XrefEntry>,
     /// There was no room for all of them: an object that is not there is refused, not null.
     short: Cell<bool>,
+    /// Its tables are wrong, and it is what was found without them.
+    damaged: bool,
     trailer: Dict,
     kind: XrefKind,
     version: String,
@@ -138,7 +140,8 @@ impl Document {
         // What the parse could not pay for is not "missing": the whole answer is unknown.
         match r {
             Err(_) if meter.spent() => Err(Error::TooLarge),
-            Ok(d) if d.meter.spent() => Err(Error::TooLarge),
+            // One that was put together again is shown as far as it was found.
+            Ok(d) if d.meter.spent() && d.kind != XrefKind::Rebuilt => Err(Error::TooLarge),
             Ok(d) => {
                 d.turns.set(0);
                 Ok(d)
@@ -169,7 +172,11 @@ impl Document {
         };
         // Half of the work at most, and then three quarters of what is left, so that a file whose tables cost too much is still
         // opened by what was found of it.
-        if let Ok(loaded) = meter.within(meter.left() / 2, || xref::load_in(file, meter, limit.stream)) {
+        let (all, half) = (meter.left(), meter.left() / 2);
+        let loaded = meter.within(half, || xref::load_in(file, meter, limit.stream));
+        // Its tables were read to where they are wrong, or lead nowhere; not to where the work or the room ended.
+        let damaged = all - meter.left() < half && meter.stopped().is_none() && !loaded.as_ref().is_ok_and(|l| l.short);
+        if let Ok(loaded) = loaded {
             let mut doc = Document::new(file, loaded.entries, loaded.trailer, loaded.kind, version.clone(), limit, meter)?;
             doc.short.set(loaded.short);
             if doc.is_encrypted() {
@@ -184,7 +191,15 @@ impl Document {
         if meter.spent() {
             return Err(Error::TooLarge);
         }
-        Document::rebuild(file, version, password, limit, meter)
+        match Document::rebuild(file, version, password, limit, meter) {
+            Ok(mut d) => {
+                d.damaged = damaged;
+                Ok(d)
+            }
+            // Too long to be put together again is not what is wrong with it.
+            Err(Error::TooLarge) if damaged => Err(Error::Missing),
+            e => e,
+        }
     }
 
     fn new(
@@ -204,6 +219,7 @@ impl Document {
             file: file.clone(),
             entries,
             short: Cell::new(false),
+            damaged: false,
             trailer,
             kind,
             version,
@@ -313,10 +329,18 @@ impl Document {
 
     /// The reconstruction path: scan for objects, add every object stream's members, find /Root.
     fn rebuild(file: &Rc<File>, version: String, password: &[u8], limit: &Budget, meter: &mut Meter) -> Result<Document, Error> {
-        let (entries, trailer, short) = meter.within(meter.left() / 4 * 3, || match file.whole() {
-            Some(b) => xref::reconstruct_in(b, meter),
-            None => xref::reconstruct_file(file, meter),
+        // One pass over a file that is not in memory is paid for beside the work of a call.
+        let once = if file.in_memory() { 0 } else { (file.len() as u64).saturating_mul(cost::PASSED).min(crate::tree::FIRST_LOOK) };
+        let keep = meter.left() / 4;
+        meter.set_aside(once);
+        let found = meter.lend(once, || {
+            meter.within(meter.left() - keep, || match file.whole() {
+                Some(b) => xref::reconstruct_in(b, meter),
+                None => xref::reconstruct_file(file, meter),
+            })
         });
+        meter.set_aside(0);
+        let (entries, trailer, short) = found;
         let mut doc = Document::new(file, entries, trailer, XrefKind::Rebuilt, version, limit, meter)?;
         doc.short.set(short);
         match doc.find_root(password) {
@@ -377,6 +401,12 @@ impl Document {
         &self.trailer
     }
 
+    /// The file is damaged: its objects were looked for without its tables, from its first byte as far as one pass goes. A page
+    /// that is lost may not be in it.
+    pub fn damaged(&self) -> bool {
+        self.damaged
+    }
+
     /// How many objects the cross-reference names.
     pub fn object_count(&self) -> usize {
         self.entries.len()
@@ -416,6 +446,7 @@ impl Document {
         if !self.busy.borrow_mut().insert(r.num) {
             return Err(Error::Loop);
         }
+        let failures = self.file.failures();
         let out = self.load(r, depth);
         self.busy.borrow_mut().remove(&r.num);
         let obj = out?;
@@ -424,8 +455,8 @@ impl Document {
             return Err(Error::TooLarge);
         }
         let w = obj.weight();
-        // A large one is read again the next time.
-        if self.limit.read.mem / 8 >= w.held() && self.cache_room(w.held()) {
+        // A large one is read again the next time, and one that something was not read for (its length).
+        if failures == self.file.failures() && self.limit.read.mem / 8 >= w.held() && self.cache_room(w.held()) {
             let kept = self.copy(&obj, &w)?;
             if let Some((_, old)) = self.cache.borrow_mut().insert((r.num, r.generation), (kept, w)) {
                 self.meter.free(old.held());
@@ -489,6 +520,7 @@ impl Document {
         if self.objstms.borrow().contains_key(&num) {
             return Ok(());
         }
+        let failures = self.file.failures();
         let obj = self.resolve_depth(Ref { num, generation: 0 }, depth + 1)?;
         let Object::Stream(s) = obj else { return Err(Error::Syntax("object stream is not a stream", 0)) };
         let n = s.dict.get(b"N").map(|o| self.get(o)).and_then(|o| o.as_int()).unwrap_or(0);
@@ -509,6 +541,9 @@ impl Document {
                 }
                 _ => break,
             }
+        }
+        if failures != self.file.failures() {
+            return Err(Error::Read);
         }
         let held = data.len() + pairs.len() * 16;
         if self.meter.spent() || !self.cache_room(held) {

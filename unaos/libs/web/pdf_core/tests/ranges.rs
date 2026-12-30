@@ -155,23 +155,38 @@ fn a_file_of_300_megabytes_is_shown() {
 /// was white.)
 #[test]
 fn a_large_jpeg_is_shown() {
-    let (w, h) = (4000, 3000);
+    large_jpeg(4000, 3000, 96, 5 * MIB..8 * MIB, "a_large_jpeg_is_shown", false);
+}
+
+/// One of 15 MB and more, longer than all there is to draw with: it is read by ranges, out of its cipher too.
+#[test]
+fn a_jpeg_longer_than_the_room_is_shown() {
+    large_jpeg(6000, 4500, 98, 15 * MIB..30 * MIB, "a_jpeg_longer_than_the_room_is_shown", false);
+    large_jpeg(6000, 4500, 98, 15 * MIB..30 * MIB, "a_jpeg_longer_than_the_room_is_shown (encrypted)", true);
+}
+
+fn large_jpeg(w: usize, h: usize, quality: u8, size: std::ops::Range<usize>, name: &str, sealed: bool) {
     let mix = |c: usize, x: usize, y: usize, w: usize, h: usize| (photo(c, x, y, w, h) as usize * 7 / 8 + noise(c, x, y, w, h) as usize / 8) as u8;
-    let jpeg = write(&Spec { quality: 96, ..Spec::new(w, h, GREY, mix) });
+    let jpeg = write(&Spec { quality: quality.into(), ..Spec::new(w, h, GREY, mix) });
     eprintln!("a JPEG of {} bytes", jpeg.len());
-    assert!((5 * MIB..8 * MIB).contains(&jpeg.len()), "{}", jpeg.len());
+    assert!(size.contains(&jpeg.len()), "{}", jpeg.len());
     let mut b = common::PdfBuilder::new(1);
     b.obj(1, "<</Type/Catalog/Pages 2 0 R>>").obj(2, "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 600 450]>>");
     b.obj(3, "<</Type/Page/Parent 2 0 R/Contents 4 0 R/Resources<</XObject<</a 5 0 R>>>>>>").stream(4, "", b"600 0 0 450 0 0 cm /a Do");
     b.stream(5, &format!("/Subtype/Image/Width {w}/Height {h}/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/DCTDecode"), &jpeg);
-    let d = Document::parse_source(disk(b.classic()), b"", &ROOM).unwrap();
+    let mut b = b.classic();
+    if sealed {
+        b = Document::parse(&b, &Budget::for_host()).unwrap().save_encrypted(b"", b"owner", -4, Cipher::Aes256, &[7; 32]);
+    }
+    let d = Document::parse_source(disk(b), b"", &ROOM).unwrap();
     let (r, held) = peak(|| draw(&d, 0, 96.0));
     assert!(held <= ROOM.read.mem + ROOM.draw.mem, "{held}");
     if cfg!(not(feature = "joined-pixelsize")) {
         // pixel_core here keeps the samples of the whole picture.
-        assert_eq!(r.refused, ["image too large"]);
+        assert!(r.refused.contains(&"image too large"), "{:?}", r.refused);
         assert!((100..160).contains(&r.pixmap.data[0]), "a grey box, not a white page");
-        let _ = std::io::Write::write_all(&mut std::io::stdout(), b"NOT RUN pdf_core::a_large_jpeg_is_shown: it is a named grey box until the JPEG reader of exec-pixelsize is here\n");
+        let not = format!("NOT RUN pdf_core::{name}: it is a named grey box until the JPEG reader of exec-pixelsize is here\n");
+        let _ = std::io::Write::write_all(&mut std::io::stdout(), not.as_bytes());
         return;
     }
     assert!(r.refused.is_empty(), "{:?}", r.refused);
@@ -198,7 +213,102 @@ fn what_is_not_read_is_said() {
     }
 }
 
-/// Files of 300 MB that lie about what is where: each is refused or shown after a bounded number of bytes, a fifth of it at most.
+/// A disk that goes away, or one bad place on it, after the document was opened: a page whose words cannot be read is an error, a
+/// picture that cannot is a named box, and both are there again when the disk is.
+#[test]
+fn a_disk_that_fails_later_is_said() {
+    let mut b = common::PdfBuilder::new(1);
+    b.obj(1, "<</Type/Catalog/Pages 2 0 R>>").obj(2, "<</Type/Pages/Kids[3 0 R 6 0 R]/Count 2/MediaBox[0 0 40 40]>>");
+    b.obj(3, "<</Type/Page/Parent 2 0 R/Contents 4 0 R/Resources<</XObject<</a 5 0 R>>>>>>").stream(4, "", b"40 0 0 40 0 0 cm /a Do");
+    b.stream(5, "/Subtype/Image/Width 8/Height 8/ColorSpace/DeviceGray/BitsPerComponent 8", &[0; 64]);
+    b.obj(6, &format!("<</Type/Page/Parent 2 0 R/Contents 7 0 R/Junk({})>>", "j".repeat(MIB)));
+    b.stream(7, "", &[b"0 g 0 0 40 40 re f".to_vec(), vec![b' '; MIB]].concat());
+    let b = b.classic();
+    let find = |w: &[u8]| b.windows(w.len()).position(|x| x == w).unwrap() as u64;
+    let words = find(b"7 0 obj");
+    // The bytes that cannot be read.
+    let bad = Rc::new(std::cell::RefCell::new(0..0));
+    let (len, no) = (b.len() as u64, bad.clone());
+    let src = Disk { len, read: Rc::default(), at: move |at, out: &mut [u8]| {
+        out.copy_from_slice(&b[at as usize..][..out.len()]);
+        let no = no.borrow();
+        no.end <= at || no.start >= at + out.len() as u64
+    } };
+    let d = Document::parse_source(Box::new(src), b"", &ROOM).unwrap();
+    assert_eq!(d.pages_lost(), Ok(0));
+    let drawn = |i: usize| d.page(i).and_then(|p| p.render(&d, 72.0, &mut TextLog::default())).map(|r| (r.pixmap.data[(20 * 40 + 20) * 4], r.refused));
+    *bad.borrow_mut() = 0..len;
+    assert_eq!(drawn(1), Err(Error::Read), "the stick is gone");
+    *bad.borrow_mut() = words + MIB as u64 / 2..words + MIB as u64 / 2 + 1;
+    assert_eq!(drawn(1), Err(Error::Read), "one place in the words");
+    *bad.borrow_mut() = 0..0;
+    assert_eq!(drawn(1), Ok((0, vec![])), "it is there again");
+    assert_eq!(drawn(0), Ok((0, vec![])));
+}
+
+/// The same for a picture alone: a grey box, and a name.
+#[test]
+fn a_picture_the_disk_does_not_give_is_a_named_box() {
+    let mut b = common::PdfBuilder::new(1);
+    b.obj(1, "<</Type/Catalog/Pages 2 0 R>>").obj(2, "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 40 40]>>");
+    b.obj(3, "<</Type/Page/Parent 2 0 R/Contents 4 0 R/Resources<</XObject<</a 5 0 R>>>>>>").stream(4, "", b"40 0 0 40 0 0 cm /a Do");
+    b.stream(5, "/Subtype/Image/Width 1024/Height 1024/ColorSpace/DeviceGray/BitsPerComponent 8", &vec![0; MIB]);
+    let b = b.classic();
+    let from = b.windows(7).position(|x| x == b"5 0 obj").unwrap() as u64 + MIB as u64 / 2;
+    let src = Disk { len: b.len() as u64, read: Rc::default(), at: move |at, out: &mut [u8]| {
+        out.copy_from_slice(&b[at as usize..][..out.len()]);
+        at + out.len() as u64 <= from || at > from + 9
+    } };
+    let d = Document::parse_source(Box::new(src), b"", &ROOM).unwrap();
+    let r = draw(&d, 0, 72.0);
+    assert!(r.refused.contains(&"file not read"), "{:?}", r.refused);
+    assert!((100..160).contains(&r.pixmap.data[(20 * 40 + 20) * 4]));
+}
+
+/// 100 MB of which the end did not come, from a writer that puts each length after its stream: the pages that are there are
+/// shown; without its catalog it is damaged, never too large.
+#[test]
+fn a_large_file_that_was_cut_off_is_damaged() {
+    let file = |catalog: bool, size: u64| {
+        let mut p = Pieces::default();
+        // A page in each 1.1 MB, and ten that did not come.
+        let n = size * 9 / (10 * MIB as u64);
+        let mut at = p.put(0, b"%PDF-1.7\n".to_vec());
+        if catalog {
+            let kids: String = (0..n + 10).map(|i| format!("{} 0 R ", 10 + 3 * i)).collect();
+            at = p.put(at, format!("1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Count {}/MediaBox[0 0 40 40]/Kids[{kids}]>>\nendobj\n", n + 10).into_bytes());
+        }
+        for i in 0..n {
+            let num = 10 + 3 * i;
+            at = p.put(at, format!("{num} 0 obj\n<</Type/Page/Parent 2 0 R/Contents {} 0 R>>\nendobj\n{} 0 obj\n<</Length {} 0 R>>stream\n0 g 0 0 40 40 re f", num + 1, num + 1, num + 2).into_bytes());
+            let end = (i + 1) * size / n;
+            // The last one is cut off in its stream.
+            if i + 1 < n {
+                at = p.put(end, format!("\nendstream\nendobj\n{} 0 obj\n{}\nendobj\n", num + 2, 18 + end - at).into_bytes());
+            }
+        }
+        p.open(size)
+    };
+    let (src, read) = file(true, 100 * MIB as u64);
+    let (d, held) = peak(|| Document::parse_source(src, b"", &ROOM).unwrap());
+    eprintln!("cut off at 100 MB: {} read, {held} held, damaged: {}", read.get(), d.damaged());
+    assert!(held <= ROOM.read.mem + 2 * MIB, "{held}");
+    assert_eq!((d.page_count(), d.pages_lost()), (Ok(100), Ok(10)));
+    for i in [0, 40, 88] {
+        assert_eq!(draw(&d, i, 72.0).pixmap.data[(20 * 40 + 20) * 4], 0, "page {i}");
+    }
+    // Longer than the pass: what was come to is shown, and the rest is not called too large.
+    let (src, read) = file(true, 400 * MIB as u64);
+    let d = Document::parse_source(src, b"", &ROOM).unwrap();
+    eprintln!("cut off at 400 MB: {} read", read.get());
+    assert!(d.damaged());
+    assert_eq!(draw(&d, 0, 72.0).pixmap.data[(20 * 40 + 20) * 4], 0);
+    for size in [100, 400] {
+        assert_eq!(Document::parse_source(file(false, size * MIB as u64).0, b"", &ROOM).err(), Some(Error::Missing), "{size} MB");
+    }
+}
+
+/// Files of 300 MB that lie about what is where: each is refused or shown after a bounded number of bytes, half of it at most.
 #[test]
 fn a_file_that_lies_is_read_a_bounded_number_of_times() {
     let len = 300 * MIB as u64;
@@ -270,7 +380,8 @@ fn a_file_that_lies_is_read_a_bounded_number_of_times() {
         let (r, held) = peak(|| Document::parse_source(src, b"", &ROOM));
         let opened = read.replace(0);
         eprintln!("{name}: {opened} bytes read, {held} held, {:?}", r.as_ref().err());
-        assert!(opened <= 64 * MIB as u64, "{name}: {opened} read");
+        // Where its tables are of no use it is read through once: 11 units a byte of a thousand million, and those of one call.
+        assert!(opened <= 160 * MIB as u64, "{name}: {opened} read");
         assert!(held <= ROOM.read.mem + 2 * MIB, "{name}: {held} held");
         if let Ok(d) = r {
             let (_, held) = peak(|| d.page(0).and_then(|p| p.render(&d, 72.0, &mut TextLog::default())).map(|r| r.refused));
