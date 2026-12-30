@@ -198,7 +198,7 @@ pub fn selftest() {
 #[cfg(all(target_arch = "x86_64", feature = "witness"))]
 pub fn eject_selftest() {
     use crate::drivers::block::{barrier, publish_usb_geometry_lun, unpublish_usb_geometry, usb_disk, usb_publish_gen, Barrier, BlockHandle};
-    use crate::fs::removable::{as_if_written, eject, ejected_says, mounted_names, service, unplug_target, Kept};
+    use crate::fs::removable::{as_if_written, eject, ejected_says, mark_leg, mounted_names, service, unplug_target, Kept};
     service();
     let Some((name, disk)) = unplug_target().and_then(|(n, ix)| Some((n, usb_disk(ix)?))) else {
         serial_println!(":: EJECTSAID: -> SKIP reason=no-removable-fat-volume ::");
@@ -221,15 +221,17 @@ pub fn eject_selftest() {
         back &= mounted_names().iter().any(|n| *n == name);
         kept
     };
+    let (dirty_mark, part_way) = mark_leg(&name);
     let unwritten = again(false);
     let written = again(true);
     let real = matches!(barrier(BlockHandle::Usb), Ok(Barrier::Durable));
     let want = if real { Kept::Safe } else { Kept::Unconfirmed };
     let told = written.is_some_and(|k| ejected_says(&name, k).contains("You can remove it") == (k == Kept::Safe));
-    let pass = unwritten == Some(Kept::Safe) && written == Some(want) && told && back;
+    let pass = unwritten == Some(Kept::Safe) && written == Some(want) && told && back && dirty_mark && part_way;
     serial_println!(
-        ":: EJECTSAID: unwritten={} written={} told={} back={} -> {} ::",
+        ":: EJECTSAID: unwritten={} written={} told={} back={} unread_mark={} part_way={} -> {} ::",
         unwritten.map_or("gone", |k| k.word()), written.map_or("gone", |k| k.word()),
-        if told { "ok" } else { "FAIL" }, if back { "ok" } else { "FAIL" }, if pass { "PASS" } else { "FAIL" }
+        if told { "ok" } else { "FAIL" }, if back { "ok" } else { "FAIL" },
+        if dirty_mark { "dirtied" } else { "FAIL" }, if part_way { "owed" } else { "FAIL" }, if pass { "PASS" } else { "FAIL" }
     );
 }

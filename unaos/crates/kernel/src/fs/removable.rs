@@ -359,7 +359,7 @@ fn reconcile() {
             Ok(fs) => {
                 let (name, _) = crate::fs::bootdisk::sanitize_label(&fs.label_raw());
                 let fp = fs.volume_fingerprint();
-                let st = Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), unsaid: AtomicBool::new(false), came_dirty: AtomicBool::new(came_dirty) });
+                let st = Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), said_dirty: AtomicBool::new(false), unsaid: AtomicBool::new(false), came_dirty: AtomicBool::new(came_dirty) });
                 let kind = match fs.kind() {
                     fat::FatKind::Fat16 => "fat16",
                     fat::FatKind::Fat32 => "fat32",
@@ -392,7 +392,7 @@ fn reconcile() {
                     continue;
                 }
                 if let Some(Ok(name)) = ex.as_ref() {
-                    let vol = RemVol { ix: *ix, slot_id: d.slot_id, disk: *d, name: String::new(), fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), unsaid: AtomicBool::new(false), came_dirty: AtomicBool::new(false) }), mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 };
+                    let vol = RemVol { ix: *ix, slot_id: d.slot_id, disk: *d, name: String::new(), fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), said_dirty: AtomicBool::new(false), unsaid: AtomicBool::new(false), came_dirty: AtomicBool::new(false) }), mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 };
                     let Some(uniq) = enter(vol, name, &fixed, None, pass) else { continue };
                     serial_println!(
                         "[volumes] mounted /volumes/{} source={} slot={} fs=exfat removable=1 ::",
@@ -544,6 +544,8 @@ struct VolState {
     writes: AtomicU64,
     /// This mount cleared FAT[1]'s clean bit on disk (at its first write) and owes setting it back.
     marked: AtomicBool,
+    /// MARKDIRTY (SR10864): a mount that came dirty has seen to it that the disk says so (it never sets the bit back).
+    said_dirty: AtomicBool,
     /// EJECTSAID (SR10843): the disk has not yet said that what this mount wrote is on the medium.
     unsaid: AtomicBool,
     /// The volume arrived with the clean bit already clear (another OS's unsafe pull, or ours): it stays
@@ -594,6 +596,11 @@ fn fat1_locate(disk: DiskId, fs: &fat::FatFs) -> Result<Option<Fat1>, crate::dri
         wide,
         disk,
     }))
+}
+
+/// [`fat1_locate`] once more, for a disk whose boot sector did not read when it was mounted.
+fn fat1_again(ix: usize) -> Option<Fat1> {
+    fat1_locate(crate::fs::mountcache::usb_id(ix)?, &fat::mount_source(source_of_ix(ix)).ok()?).ok()?
 }
 
 /// Where the clean bit is, and whether the disk came in dirty (or could not say, so it is checked too). `None`: the disk is busy, so neither is known.
@@ -783,9 +790,19 @@ impl RemFat {
                 self.st.marked.store(false, Ordering::Release);
             }
         }
+        // MARKDIRTY (SR10864): the bit, or its place, could not be read at the mount, so it may still say "clean".
+        if self.st.came_dirty.load(Ordering::Acquire) && !self.st.said_dirty.load(Ordering::Acquire) && self.inner.write_veto().is_none() {
+            let said = self.fat1.or_else(|| fat1_again(self.ix)).is_some_and(|f1| fat1_set(self.ix, &f1, false).is_ok());
+            self.st.said_dirty.store(said, Ordering::Release);
+        }
         let r = f();
-        if r.is_ok() {
-            self.st.writes.fetch_add(1, Ordering::AcqRel);
+        match &r {
+            Ok(_) => {
+                self.st.writes.fetch_add(1, Ordering::AcqRel);
+            }
+            // It may have failed part-way: the disk holds something it was not asked about.
+            Err(crate::fs::vfs::VfsError::Backend(w)) if *w != crate::fs::vfs::BUSY => self.st.unsaid.store(true, Ordering::Release),
+            Err(_) => {}
         }
         r
     }
@@ -904,6 +921,28 @@ pub fn as_if_written(name: &str) {
     if let Some(v) = MOUNTED.lock().iter().find(|v| v.name == name) {
         v.st.writes.fetch_add(1, Ordering::AcqRel);
     }
+}
+
+/// `tests ejectsaid` (MARKDIRTY SR10864), no file is written: `name` as a disk whose clean mark could not be read at the mount,
+/// its bit saying "clean": `(the first write clears it, a write that failed part-way is owed a flush)`. As found afterwards.
+#[cfg(feature = "witness")]
+pub fn mark_leg(name: &str) -> (bool, bool) {
+    use crate::fs::vfs::{FatBackend, VfsError, KERNEL_PRINCIPAL};
+    let Some((source, ix, fat1, st)) = MOUNTED.lock().iter().find(|v| v.name == name).map(|v| (v.source(), v.ix, v.fat1, v.st.clone())) else {
+        return (false, false);
+    };
+    let Some(f1) = fat1 else { return (false, false) };
+    let was = st.came_dirty.swap(true, Ordering::AcqRel);
+    let clean = fat1_clean(ix, &f1) == Ok(true);
+    let rem = RemFat { inner: FatBackend::new_source(name, KERNEL_PRINCIPAL, true, source), ix, fat1: None, st: st.clone() } /* as if its place had not been read */;
+    let _ = rem.mutate(|| Err::<(), _>(VfsError::Unsupported));
+    let marked = clean && fat1_clean(ix, &f1) == Ok(false) && !st.unsaid.load(Ordering::Acquire);
+    let _ = rem.mutate(|| Err::<(), _>(VfsError::Backend("io")));
+    let owed = st.unsaid.swap(false, Ordering::AcqRel);
+    let back = fat1_set(ix, &f1, clean).is_ok();
+    st.said_dirty.store(false, Ordering::Release);
+    st.came_dirty.store(was, Ordering::Release);
+    (marked && back, owed)
 }
 
 /// `tests unplug`: the last pull `(name, dirty)`.
