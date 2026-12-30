@@ -55,6 +55,28 @@ fn a_long_line_of_short_dashes_is_bounded() {
     within("a_long_line_of_short_dashes_is_bounded", 10, 256, make, draw);
 }
 
+/// READFIX (SR10756; the cloud seat's SR2111): each attribute was looked for among all before it.
+#[test]
+fn a_tag_of_many_names_is_bounded() {
+    let make = || format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9' {}><rect width='9' height='9'/></svg>", (0..200_000).map(|k| format!("a{k}='' ")).collect::<String>()).into_bytes();
+    within("a_tag_of_many_names_is_bounded", 5, 512, make, |b| {
+        // XML that is no picture, and a picture
+        assert_eq!(svg_core::xml::Document::parse(b).map(|d| d.nodes.len()), Ok(3));
+        let p = Svg::parse(b).unwrap().render_rgba(16, 16, &Options::default()).unwrap();
+        assert_eq!(p[3], 255);
+    });
+}
+
+/// A name written twice is an error however many others stand between.
+#[test]
+fn a_double_among_many_names_is_found() {
+    let tag = |last: usize| format!("<a {}/>", (0..40).chain([last]).map(|k| format!("a{k}='' ")).collect::<String>()).into_bytes();
+    assert!(svg_core::xml::Document::parse(&tag(40)).is_ok());
+    for k in [0, 7, 39] {
+        assert_eq!(svg_core::xml::Document::parse(&tag(k)).err(), Some(svg_core::xml::Error::Malformed("duplicate attribute")));
+    }
+}
+
 macro_rules! bounded {
     ($($name:ident)*) => {
         $(#[test]

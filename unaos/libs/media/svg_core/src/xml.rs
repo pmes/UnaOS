@@ -110,7 +110,8 @@ pub enum Error {
 const MAX_DEPTH: usize = 256;
 const MAX_ENTITY_DEPTH: usize = 8;
 const MAX_EXPANSION: usize = 4 << 20;
-const MAX_NODES: usize = 1 << 20;
+/// A tag's attributes that are looked through for each one more; a drawing's or a model's tag has fewer.
+const WALKED: usize = 16;
 /// Entities declared; HTML's own set is 253.
 const MAX_ENTITIES: usize = 4096;
 /// Entity text may be this many times the file (and 64 KiB): Illustrator's namespaces are read once each.
@@ -490,20 +491,20 @@ impl Parser<'_> {
             let raw = &s[i + 1..i + 1 + e];
             i += e + 2;
             let v = self.attr_value(raw, 0)?;
-            // Looking for a double is a walk over those so far.
-            if !self.m.spend_n(raw_attrs.len() + 4, 6 + aname.len() as u64 / 16) || !self.m.hold(v.len() + core::mem::size_of::<Attr>()) || !self.m.grow(&mut raw_attrs, 1) {
+            // Looking for a double is a walk over those so far; past [`WALKED`] of them all are sorted once, below (SR10756).
+            if !self.m.spend_n(raw_attrs.len().min(WALKED) + 4, 6 + aname.len() as u64 / 16) || !self.m.hold(v.len() + core::mem::size_of::<Attr>()) || !self.m.grow(&mut raw_attrs, 1) {
                 return Err(Error::TooLarge);
             }
-            if raw_attrs.iter().any(|(n, _)| n == aname) {
+            if raw_attrs.iter().take(WALKED).any(|(n, _)| n == aname) {
                 return Err(Error::Malformed("duplicate attribute"));
             }
             raw_attrs.push((self.text(aname)?, v)); names += aname.len();
         }
+        if raw_attrs.len() > WALKED {
+            self.no_doubles(&raw_attrs[WALKED..], names)?;
+        }
         if self.stack.len() > MAX_DEPTH {
             return Err(Error::TooDeep);
-        }
-        if self.nodes.len() > MAX_NODES {
-            return Err(Error::TooLarge);
         }
         if self.stack.len() == 1 && self.nodes[0].children.iter().any(|&c| matches!(self.nodes[c].kind, Kind::Element { .. })) {
             return Err(Error::Malformed("more than one root element"));
@@ -549,6 +550,20 @@ impl Parser<'_> {
             self.close_top();
         }
         Ok(i)
+    }
+
+    /// No name twice among `attrs`, whose names and more are `names` bytes long: each comparison reads one name at the most.
+    fn no_doubles(&self, attrs: &[(String, String)], names: usize) -> Result<(), Error> {
+        let n = attrs.len();
+        let deep = n.ilog2() as u64 + 1;
+        let mut all: Vec<&str> = self.m.list(n).ok_or(Error::TooLarge)?;
+        // a name of the file's is in some `deep` comparisons, and is no longer than the shorter of two
+        if !self.m.spend_n(n, 12 * deep) || !self.m.spend_n(names / 8, 2 * deep) {
+            return Err(Error::TooLarge);
+        }
+        all.extend(attrs.iter().map(|(n, _)| n.as_str()));
+        all.sort_unstable();
+        if all.windows(2).any(|w| w[0] == w[1]) { Err(Error::Malformed("duplicate attribute")) } else { Ok(()) }
     }
 
     fn attr_value(&mut self, raw: &str, edepth: usize) -> Result<String, Error> {

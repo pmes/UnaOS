@@ -5,9 +5,8 @@
 //! `<components><component objectid= transform=/>…</components>`, and `<build>` of `<item objectid= transform=/>`.
 //!
 //! VUG3MF (LEDGER SR486). The container is zip_core's; the XML is svg_core's reader (`svg_core::xml`, the one
-//! no_std XML reader in the tree). Its DOM is capped at 2^20 nodes, whitespace text included, so a model past roughly
-//! half a million vertex and triangle elements refuses as [`ThreeMfError::Xml`] with `TooLarge` (VUG-3MF-XMLPULL owes
-//! a streaming reader). [`read`] finds the model part through the `_rels/.rels` relationship of type
+//! no_std XML reader in the tree). Its DOM is held to 1 GiB, some 500 bytes a vertex or triangle element, so a model past roughly
+//! a million triangles refuses as [`ThreeMfError::Xml`] with `TooLarge` (SR10756; VUG-3MF-XMLPULL owes a streaming reader). [`read`] finds the model part through the `_rels/.rels` relationship of type
 //! [`MODEL_REL`] (falling back to `3D/3dmodel.model`), reads the objects of type `model`, ignores `support`,
 //! `solidsupport`, `surface` and `other` by name into [`ThreeMf::ignored`], composes components through their
 //! transforms, and scales every length to millimetres by the model's `unit`. A `transform` is the spec's 12 numbers

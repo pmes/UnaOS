@@ -79,7 +79,7 @@ impl Budget {
         Budget { pixels: 1 << 28, mem: 512 << 20, work: 900_000_000, stack: 256 << 10, live: None }
     }
 
-    /// XML that is not a picture (3MF models, XMP), read by a hosted program: held by its node count and its memory.
+    /// XML that is not a picture (3MF models, XMP), read by a hosted program: held by its memory.
     pub const fn xml_for_host() -> Budget {
         Budget { pixels: 0, mem: 1 << 30, work: 1 << 34, stack: 32 << 10, live: None }
     }
