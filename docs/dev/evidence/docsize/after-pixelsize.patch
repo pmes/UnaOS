@@ -1,3 +1,4 @@
+diff --git a/unaos/libs/media/pixel_core/src/svg.rs b/unaos/libs/media/pixel_core/src/svg.rs
 --- a/unaos/libs/media/pixel_core/src/svg.rs
 +++ b/unaos/libs/media/pixel_core/src/svg.rs
 @@ -6,17 +6,19 @@
@@ -122,6 +123,7 @@
 +    budget.take(rgba.len() as u64)?;
      Ok(Image::still(w, h, rgba))
  }
+diff --git a/unaos/libs/media/svg_core/examples/svgcost.rs b/unaos/libs/media/svg_core/examples/svgcost.rs
 --- a/unaos/libs/media/svg_core/examples/svgcost.rs
 +++ b/unaos/libs/media/svg_core/examples/svgcost.rs
 @@ -30,7 +30,7 @@
@@ -133,6 +135,7 @@
          let opts = Options { image_decoder: Some(dec), ..Options::default() };
          let t = Instant::now();
          let r = s.render_with(s.size().0, s.size().1, &opts, &m);
+diff --git a/unaos/libs/media/svg_core/src/render.rs b/unaos/libs/media/svg_core/src/render.rs
 --- a/unaos/libs/media/svg_core/src/render.rs
 +++ b/unaos/libs/media/svg_core/src/render.rs
 @@ -1738,7 +1738,7 @@
@@ -144,6 +147,7 @@
  
  /// The grey a picture is drawn as when it cannot be shown.
  const NO_PICTURE: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
+diff --git a/unaos/libs/media/svg_core/tests/budget.rs b/unaos/libs/media/svg_core/tests/budget.rs
 --- a/unaos/libs/media/svg_core/tests/budget.rs
 +++ b/unaos/libs/media/svg_core/tests/budget.rs
 @@ -58,8 +58,9 @@
@@ -167,6 +171,7 @@
          let url = b64(&b);
          for s in [
              format!("<image x='50' y='50' width='40' height='30' href='data:image/png;base64,{url}'/>"),
+diff --git a/unaos/libs/media/svg_core/tests/doors.rs b/unaos/libs/media/svg_core/tests/doors.rs
 --- a/unaos/libs/media/svg_core/tests/doors.rs
 +++ b/unaos/libs/media/svg_core/tests/doors.rs
 @@ -11,7 +11,6 @@
@@ -177,6 +182,7 @@
      "unaos/libs/web/layout_core/src/effects.rs",
  ];
  const DOORS: &[&str] = &["Svg::parse(", ".render_rgba(", "Renderer::new(", "apply_css_filter(", "Document::parse(", "Document::parse_qualified("];
+diff --git a/unaos/libs/media/svg_core/tests/pixel_face.rs b/unaos/libs/media/svg_core/tests/pixel_face.rs
 --- a/unaos/libs/media/svg_core/tests/pixel_face.rs
 +++ b/unaos/libs/media/svg_core/tests/pixel_face.rs
 @@ -13,7 +13,7 @@
@@ -188,6 +194,7 @@
  }
  
  #[test]
+diff --git a/unaos/libs/media/svg_core/tests/sizes_svg.rs b/unaos/libs/media/svg_core/tests/sizes_svg.rs
 --- a/unaos/libs/media/svg_core/tests/sizes_svg.rs
 +++ b/unaos/libs/media/svg_core/tests/sizes_svg.rs
 @@ -20,7 +20,7 @@
@@ -199,6 +206,7 @@
      let opts = Options { image_decoder: Some(dec), ..Options::default() };
      let _ = Svg::parse(b).map(|s| s.render_rgba(s.size().0, s.size().1, &opts));
  }
+diff --git a/unaos/libs/web/pdf_core/Cargo.toml b/unaos/libs/web/pdf_core/Cargo.toml
 --- a/unaos/libs/web/pdf_core/Cargo.toml
 +++ b/unaos/libs/web/pdf_core/Cargo.toml
 @@ -28,5 +28,3 @@
@@ -207,9 +215,68 @@
  std = []
 -# Compiled in by the merge with exec-pixelsize (docs/dev/evidence/docsize/after-pixelsize.patch), whose JPEG decoder one test needs.
 -joined-pixelsize = []
+diff --git a/unaos/libs/web/pdf_core/src/filters.rs b/unaos/libs/web/pdf_core/src/filters.rs
+--- a/unaos/libs/web/pdf_core/src/filters.rs
++++ b/unaos/libs/web/pdf_core/src/filters.rs
+@@ -164,6 +164,15 @@
+     }
+ }
+ 
++/// The stream's one filter is its image codec.
++pub(crate) fn only_codec(stream: &Stream, resolve: &dyn Fn(&Object) -> Object) -> bool {
++    match resolve(stream.dict.get(b"Filter").unwrap_or(&Object::Null)) {
++        Object::Name(_) => true,
++        Object::Array(a) => a.len() == 1,
++        _ => false,
++    }
++}
++
+ /// The full name of a filter that is an image codec.
+ fn codec(name: &[u8]) -> Option<&'static [u8]> {
+     Some(match name {
+diff --git a/unaos/libs/web/pdf_core/src/render/image.rs b/unaos/libs/web/pdf_core/src/render/image.rs
 --- a/unaos/libs/web/pdf_core/src/render/image.rs
 +++ b/unaos/libs/web/pdf_core/src/render/image.rs
-@@ -576,43 +576,23 @@
+@@ -26,6 +26,7 @@
+ use super::colour::ColourSpace;
+ use super::shading::REFUSED_GREY;
+ use super::state::refuse;
++use crate::source::Placed;
+ use crate::budget::{Kept, Meter, cost};
+ use crate::doc::Document;
+ use crate::filters;
+@@ -133,13 +134,20 @@
+     let bytes = || m.lend(coming, || filters::decode_in(s, &|o| doc.get(o), doc.budget().stream, m));
+     let mut size = None;
+     let mut pix = match coded {
++        Some(b"DCTDecode") if s.far.is_some() && filters::only_codec(s, &|o| doc.get(o)) => {
++            // Read where it is, as long as it may be: a decoder may go over it more than once, for its scans or for a smaller scale.
++            m.lend(coming.saturating_mul(4), || {
++                let from = Placed::new(s, m).map_err(refusal)?.ok_or("DCTDecode")?;
++                jpeg_pix(&from, (w, h), shown, masks, m, &mut size).map_err(|e| from.failed().map_or(e, refusal))
++            })?
++        }
+         Some(name @ (b"DCTDecode" | b"JPXDecode")) => {
+             let dec = bytes().map_err(refusal)?;
+             // The coded bytes live beside the pixels made of them.
+             let _held = m.keep((), dec.data.len()).ok_or(TOO_LARGE)?;
+             if name == b"DCTDecode" {
+                 // The JPEG's own size wins over /Width /Height (the dictionary is sometimes stale).
+-                jpeg_pix(&dec.data, (w, h), shown, masks, m, &mut size)?
++                jpeg_pix(&dec.data.as_slice(), (w, h), shown, masks, m, &mut size)?
+             } else {
+                 jpx_pix(&dec.data, d, res, doc, m, shown, &mut size, named)?
+             }
+@@ -565,7 +573,7 @@
+ }
+ 
+ /// DCTDecode. The JPEG's own size wins over /Width /Height. `size`: the whole picture's in the pixels it has.
+-fn jpeg_pix(data: &[u8], said: (usize, usize), shown: (f64, f64), masked: bool, m: &Rc<Meter>, size: &mut Option<(f64, f64)>) -> Result<Kept<Pixmap>, &'static str> {
++fn jpeg_pix(data: &dyn pixel_core::Source, said: (usize, usize), shown: (f64, f64), masked: bool, m: &Rc<Meter>, size: &mut Option<(f64, f64)>) -> Result<Kept<Pixmap>, &'static str> {
+     let spare = m.spare() as u64 / (1 + masked as u64);
+     let (img, denom, full) = jpeg_at(data, said, shown, spare, m)?;
+     if denom > 1 {
+@@ -576,42 +584,22 @@
  }
  
  /// THE one call of the JPEG decoder: the picture within `spare` bytes and what is left of the work, the 1/`denom` it is made at,
@@ -243,8 +310,14 @@
 -        }
 -    }
 -    Err(TOO_LARGE)
+-}
+-
+-/// A byte of entropy-coded data, a pixel written out, and one gone over by one scan.
+-const JPEG_BYTE: u64 = 10;
+-const JPEG_PIXEL: u64 = 25;
+-const JPEG_SCAN: u64 = 5;
 +/// and its full size.
-+fn jpeg_at(data: &[u8], (w, h): (usize, usize), shown: (f64, f64), spare: u64, m: &Rc<Meter>) -> Result<(Pixmap, u32, (u32, u32)), &'static str> {
++fn jpeg_at(data: &dyn pixel_core::Source, (w, h): (usize, usize), shown: (f64, f64), spare: u64, m: &Rc<Meter>) -> Result<(Pixmap, u32, (u32, u32)), &'static str> {
 +    // Whole while it is a quarter of the room, as any picture; else no less than twice what is shown of it.
 +    let whole = (w as u64).saturating_mul(h as u64).saturating_mul(4) <= spare / 4;
 +    let show = if whole { (u32::MAX, u32::MAX) } else { ((shown.0 * 2.0) as u32, (shown.1 * 2.0) as u32) };
@@ -254,20 +327,96 @@
 +        Some(l) => pixel_core::Budget::on_heap(pixels, pixel_core::Heap { free: l.free, keep: l.keep as u64, cap: spare }, m.left()),
 +        None => pixel_core::Budget::new(pixels, spare, m.left()),
 +    };
-+    let r = pixel_core::decode_reduced_within(data, show, &budget);
++    let r = pixel_core::decode_reduced_from(data, show, &budget);
 +    m.spend(budget.spent());
 +    let pix = |r: pixel_core::Reduced| (Pixmap { w: r.width as usize, h: r.height as usize, data: r.rgba() }, r.denom, r.full);
 +    r.map(pix).map_err(|e| if e.is_too_large() { TOO_LARGE } else { "DCTDecode" })
- }
++}
  
--/// A byte of entropy-coded data, a pixel written out, and one gone over by one scan.
--const JPEG_BYTE: u64 = 10;
--const JPEG_PIXEL: u64 = 25;
--const JPEG_SCAN: u64 = 5;
--
  /// JPXDecode (PDFJPX SR335): `filters::jpx` decodes the samples and `raw` maps them, so this file stays the one place
  /// samples become colour. §8.9.5: /ColorSpace wins when present, else the JP2 colr space, else the component count;
- /// /BitsPerComponent and /Decode are ignored; /SMaskInData 1 or 2 takes the channel after the colour channels as the
+diff --git a/unaos/libs/web/pdf_core/src/source.rs b/unaos/libs/web/pdf_core/src/source.rs
+--- a/unaos/libs/web/pdf_core/src/source.rs
++++ b/unaos/libs/web/pdf_core/src/source.rs
+@@ -420,6 +420,77 @@
+     }
+ }
+ 
++/// A stream that is still in the file, for a decoder that asks for its bytes by their place: a picture longer than the memory
++/// there is to draw it with. Out of its cipher it comes from its first byte on, so going back costs the way again.
++pub(crate) struct Placed<'a> {
++    far: &'a Far,
++    m: &'a Meter,
++    /// The stream decrypted, and how far it was read.
++    feed: Option<RefCell<(Feed<'a>, u64)>>,
++    err: RefCell<Option<Error>>,
++}
++
++impl<'a> Placed<'a> {
++    pub fn new(s: &'a Stream, m: &'a Meter) -> Result<Option<Placed<'a>>, Error> {
++        let Some(far) = &s.far else { return Ok(None) };
++        let feed = if far.key.is_some() { Some(RefCell::new((Feed::new(s, m)?, 0))) } else { None };
++        Ok(Some(Placed { far, m, feed, err: RefCell::new(None) }))
++    }
++
++    /// Why bytes were not given.
++    pub fn failed(&self) -> Option<Error> {
++        self.err.take()
++    }
++
++    fn fill(&self, at: u64, mut out: &mut [u8]) -> Result<(), Error> {
++        let Some(feed) = &self.feed else {
++            let at = self.far.at + usize::try_from(at).map_err(|_| Error::TooLarge)?;
++            return self.far.file.read(at, out, self.m).map(|_| ());
++        };
++        let (feed, now) = &mut *feed.borrow_mut();
++        if at < *now {
++            feed.rewind();
++            *now = 0;
++        }
++        while !out.is_empty() {
++            let b = feed.chunk();
++            if b.is_empty() {
++                // What the padding took off the end is past the picture's.
++                out.fill(0);
++                return feed.failed().map_or(Ok(()), Err);
++            }
++            // On the way to `at`, or there.
++            let n = if *now < at {
++                b.len().min(usize::try_from(at - *now).unwrap_or(usize::MAX))
++            } else {
++                let n = b.len().min(out.len());
++                let (part, rest) = out.split_at_mut(n);
++                part.copy_from_slice(&b[..n]);
++                out = rest;
++                n
++            };
++            feed.took(n);
++            *now += n as u64;
++        }
++        Ok(())
++    }
++}
++
++impl pixel_core::Source for Placed<'_> {
++    fn len(&self) -> u64 {
++        self.far.len as u64
++    }
++    fn read(&self, at: u64, out: &mut [u8]) -> bool {
++        match self.fill(at, out) {
++            Ok(()) => true,
++            Err(e) => {
++                self.err.replace(Some(e));
++                false
++            }
++        }
++    }
++}
++
+ impl Stream {
+     /// How many bytes it is encoded in.
+     pub fn coded_len(&self) -> usize {
+diff --git a/unaos/libs/web/pdf_core/tests/digests.txt b/unaos/libs/web/pdf_core/tests/digests.txt
 --- a/unaos/libs/web/pdf_core/tests/digests.txt
 +++ b/unaos/libs/web/pdf_core/tests/digests.txt
 @@ -38,8 +38,8 @@
@@ -281,22 +430,25 @@
  glyphs 0 72 dc6687626d2c8e4d dc6687626d2c8e4d
  glyphs 0 131 7e8431bed0424c09 7e8431bed0424c09
  type_3_glyphs 0 72 6d139b452033e0c5 6d139b452033e0c5
+diff --git a/unaos/libs/web/pdf_core/tests/ranges.rs b/unaos/libs/web/pdf_core/tests/ranges.rs
 --- a/unaos/libs/web/pdf_core/tests/ranges.rs
 +++ b/unaos/libs/web/pdf_core/tests/ranges.rs
-@@ -167,13 +167,6 @@
-     let d = Document::parse_source(disk(b.classic()), b"", &ROOM).unwrap();
+@@ -181,14 +181,6 @@
+     let d = Document::parse_source(disk(b), b"", &ROOM).unwrap();
      let (r, held) = peak(|| draw(&d, 0, 96.0));
      assert!(held <= ROOM.read.mem + ROOM.draw.mem, "{held}");
 -    if cfg!(not(feature = "joined-pixelsize")) {
 -        // pixel_core here keeps the samples of the whole picture.
--        assert_eq!(r.refused, ["image too large"]);
+-        assert!(r.refused.contains(&"image too large"), "{:?}", r.refused);
 -        assert!((100..160).contains(&r.pixmap.data[0]), "a grey box, not a white page");
--        let _ = std::io::Write::write_all(&mut std::io::stdout(), b"NOT RUN pdf_core::a_large_jpeg_is_shown: it is a named grey box until the JPEG reader of exec-pixelsize is here\n");
+-        let not = format!("NOT RUN pdf_core::{name}: it is a named grey box until the JPEG reader of exec-pixelsize is here\n");
+-        let _ = std::io::Write::write_all(&mut std::io::stdout(), not.as_bytes());
 -        return;
 -    }
      assert!(r.refused.is_empty(), "{:?}", r.refused);
      let px: Vec<u8> = r.pixmap.data.chunks(4).map(|p| p[0]).collect();
      assert!(px.iter().max().unwrap() - px.iter().min().unwrap() > 100);
+diff --git a/unaos/libs/web/pdf_core/tests/scans.rs b/unaos/libs/web/pdf_core/tests/scans.rs
 --- a/unaos/libs/web/pdf_core/tests/scans.rs
 +++ b/unaos/libs/web/pdf_core/tests/scans.rs
 @@ -297,11 +297,6 @@
