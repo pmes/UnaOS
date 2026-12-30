@@ -1,5 +1,5 @@
 //! Unicode character data for the lexer, String.prototype (case mapping, normalization) and RegExp (property
-//! escapes, case folding). Every table under this module is generated from UCD 17.0.0 by tools/gen_unicode.py.
+//! escapes, case folding). Every table under this module is generated from UCD 18.0.0 by tools/gen_unicode.py.
 
 #![allow(clippy::unreadable_literal)]
 

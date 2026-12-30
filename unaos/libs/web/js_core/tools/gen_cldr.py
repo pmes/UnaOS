@@ -638,7 +638,7 @@ UI = None
 
 
 def unified_ideograph_ranges():
-    """P_UNIFIED_IDEOGRAPH of src/unicode/props.rs (UCD 17.0.0) — the table the collator's implicit weights read."""
+    """P_UNIFIED_IDEOGRAPH of src/unicode/props.rs (UCD 18.0.0) — the table the collator's implicit weights read."""
     src = open(os.path.join(HERE, '..', 'src', 'unicode', 'props.rs'), encoding='utf-8').read()
     m = re.search(r'pub static P_UNIFIED_IDEOGRAPH: \[u32; \d+\] = \[(.*?)\];', src, re.S)
     nums = [int(x) for x in re.findall(r'\d+', m.group(1))]

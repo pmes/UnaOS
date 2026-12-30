@@ -1,18 +1,18 @@
-# UCD 17.0.0 inputs of tools/gen_unicode.py: FETCH <file> <sha256> <url>
-# unicode-org/unicodetools pinned at 6661370193d31b1cfb28a5b854ee8a894a95edbf (unicode.org is not reachable from the build cloud).
-FETCH UnicodeData.txt 2e1efc1dcb59c575eedf5ccae60f95229f706ee6d031835247d843c11d96470c https://raw.githubusercontent.com/unicode-org/unicodetools/6661370193d31b1cfb28a5b854ee8a894a95edbf/unicodetools/data/ucd/17.0.0/UnicodeData.txt
-FETCH DerivedCoreProperties.txt 24c7fed1195c482faaefd5c1e7eb821c5ee1fb6de07ecdbaa64b56a99da22c08 https://raw.githubusercontent.com/unicode-org/unicodetools/6661370193d31b1cfb28a5b854ee8a894a95edbf/unicodetools/data/ucd/17.0.0/DerivedCoreProperties.txt
-FETCH PropList.txt 130dcddcaadaf071008bdfce1e7743e04fdfbc910886f017d9f9ac931d8c64dd https://raw.githubusercontent.com/unicode-org/unicodetools/6661370193d31b1cfb28a5b854ee8a894a95edbf/unicodetools/data/ucd/17.0.0/PropList.txt
-FETCH Scripts.txt 9f5e50d3abaee7d6ce09480f325c706f485ae3240912527e651954d2d6b035bf https://raw.githubusercontent.com/unicode-org/unicodetools/6661370193d31b1cfb28a5b854ee8a894a95edbf/unicodetools/data/ucd/17.0.0/Scripts.txt
-FETCH ScriptExtensions.txt ec2107e58825a1586acee8e0911ce18260394ac8b87e535ca325f1ccbeb06bc6 https://raw.githubusercontent.com/unicode-org/unicodetools/6661370193d31b1cfb28a5b854ee8a894a95edbf/unicodetools/data/ucd/17.0.0/ScriptExtensions.txt
-FETCH CaseFolding.txt ff8d8fefbf123574205085d6714c36149eb946d717a0c585c27f0f4ef58c4183 https://raw.githubusercontent.com/unicode-org/unicodetools/6661370193d31b1cfb28a5b854ee8a894a95edbf/unicodetools/data/ucd/17.0.0/CaseFolding.txt
-FETCH SpecialCasing.txt efc25faf19de21b92c1194c111c932e03d2a5eaf18194e33f1156e96de4c9588 https://raw.githubusercontent.com/unicode-org/unicodetools/6661370193d31b1cfb28a5b854ee8a894a95edbf/unicodetools/data/ucd/17.0.0/SpecialCasing.txt
-FETCH DerivedNormalizationProps.txt 71fd6a206a2c0cdd41feb6b7f656aa31091db45e9cedc926985d718397f9e488 https://raw.githubusercontent.com/unicode-org/unicodetools/6661370193d31b1cfb28a5b854ee8a894a95edbf/unicodetools/data/ucd/17.0.0/DerivedNormalizationProps.txt
-FETCH PropertyValueAliases.txt 64e9a5f76f7a1e8b5a47d6a1f9a26522a251208f5276bdfa1559dac7cf2e827a https://raw.githubusercontent.com/unicode-org/unicodetools/6661370193d31b1cfb28a5b854ee8a894a95edbf/unicodetools/data/ucd/17.0.0/PropertyValueAliases.txt
-FETCH PropertyAliases.txt 4441f573caf952ffece1d7c892e7715bd7136dfc26f96eb6f268bf1e474715fb https://raw.githubusercontent.com/unicode-org/unicodetools/6661370193d31b1cfb28a5b854ee8a894a95edbf/unicodetools/data/ucd/17.0.0/PropertyAliases.txt
-FETCH CompositionExclusions.txt 2f239196ef3b5b61db5cc476e9bd80f534d15aa1b74e1be1dea5d042a344c85f https://raw.githubusercontent.com/unicode-org/unicodetools/6661370193d31b1cfb28a5b854ee8a894a95edbf/unicodetools/data/ucd/17.0.0/CompositionExclusions.txt
-FETCH emoji-data.txt 2cb2bb9455cda83e8481541ecf5b6dfda66a3bb89efa3fa7c5297eccf607b72b https://raw.githubusercontent.com/unicode-org/unicodetools/6661370193d31b1cfb28a5b854ee8a894a95edbf/unicodetools/data/ucd/17.0.0/emoji/emoji-data.txt
-FETCH DerivedBinaryProperties.txt 13dd09d35a9377e33eb388a01e6581d4bfec6b2685316078c341982fa444071a https://raw.githubusercontent.com/unicode-org/unicodetools/6661370193d31b1cfb28a5b854ee8a894a95edbf/unicodetools/data/ucd/17.0.0/extracted/DerivedBinaryProperties.txt
-FETCH DerivedGeneralCategory.txt d62e5bab70ca74f099343f71224fa051cb1fdd61a1ab45c0488c44cfc0b6102e https://raw.githubusercontent.com/unicode-org/unicodetools/6661370193d31b1cfb28a5b854ee8a894a95edbf/unicodetools/data/ucd/17.0.0/extracted/DerivedGeneralCategory.txt
-FETCH emoji-sequences.txt 12cc8267dc33cbd11ed32bcf6fc5dc2ad9c7a77bae1bdfba2f41b1b9b3ead8dd https://raw.githubusercontent.com/unicode-org/unicodetools/6661370193d31b1cfb28a5b854ee8a894a95edbf/unicodetools/data/emoji/17.0/emoji-sequences.txt
-FETCH emoji-zwj-sequences.txt 5b25441daed2322b068c5e70cda522946a4f0274df864445a1965a92e5fc5cad https://raw.githubusercontent.com/unicode-org/unicodetools/6661370193d31b1cfb28a5b854ee8a894a95edbf/unicodetools/data/emoji/17.0/emoji-zwj-sequences.txt
+# UCD 18.0.0 inputs of tools/gen_unicode.py: FETCH <file> <sha256> <url>
+# The released files of www.unicode.org, version 18.0.0.
+FETCH UnicodeData.txt 0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950 https://www.unicode.org/Public/18.0.0/ucd/UnicodeData.txt
+FETCH DerivedCoreProperties.txt 09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9 https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt
+FETCH PropList.txt f438f532e8737bb8a2702126cdf9c4af5e357c58c7acf9d9eb2fc7c1a1d955d6 https://www.unicode.org/Public/18.0.0/ucd/PropList.txt
+FETCH Scripts.txt 0071fd81b6aeae25f6e8bce8efec3066a6476a91b49bdb2f52dc76e817862a6a https://www.unicode.org/Public/18.0.0/ucd/Scripts.txt
+FETCH ScriptExtensions.txt 5c9d34a922f687726f2a8bcf57d49f905987e51f1b21b58c95a00fbe255cec23 https://www.unicode.org/Public/18.0.0/ucd/ScriptExtensions.txt
+FETCH CaseFolding.txt a004797658a457bec4dc11683e39f69249ea3b595b752dbea6721c4c9f587b0d https://www.unicode.org/Public/18.0.0/ucd/CaseFolding.txt
+FETCH SpecialCasing.txt 8538dea57c184f1ef3783885ea79677b10f6efa06423717157e63712f14d1ad2 https://www.unicode.org/Public/18.0.0/ucd/SpecialCasing.txt
+FETCH DerivedNormalizationProps.txt 98ac7f67d985fe781e317f6182e885e94cabb0c314769e6dd73e48b226931ccd https://www.unicode.org/Public/18.0.0/ucd/DerivedNormalizationProps.txt
+FETCH PropertyValueAliases.txt 06c4c8eaf7b0bf34abe73b113da1215bd784ac254d4c223600b90267caa4bbbd https://www.unicode.org/Public/18.0.0/ucd/PropertyValueAliases.txt
+FETCH PropertyAliases.txt 83b8df695f9da543dba02b0be2b8bd72f0b52836ad264be113c6d285021ef025 https://www.unicode.org/Public/18.0.0/ucd/PropertyAliases.txt
+FETCH CompositionExclusions.txt c759b100e9ae8960ae6b50fc5765950a7581fd9f30d4ef95f68f25a6d97e818e https://www.unicode.org/Public/18.0.0/ucd/CompositionExclusions.txt
+FETCH emoji-data.txt 80d00f8e616a0ef27fd6b8de3b758c06383b5d917e2977709578e68baf733bf1 https://www.unicode.org/Public/18.0.0/ucd/emoji/emoji-data.txt
+FETCH DerivedBinaryProperties.txt f4336d325727d94c31f06b660488f5213a5b6f6cf8bb55b090f87bac704805a5 https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedBinaryProperties.txt
+FETCH DerivedGeneralCategory.txt d6b151d2d40ee9b1876d26f417980f45ffae47b6055ccf7203cb31f07a030f94 https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedGeneralCategory.txt
+FETCH emoji-sequences.txt 1823dce71f3dd9cb0ad1976797baee4ffbdc1909756f43af8ce4c57f732843a4 https://www.unicode.org/Public/18.0.0/emoji/emoji-sequences.txt
+FETCH emoji-zwj-sequences.txt f61b5213bdf85a57741a9f903cb38d0f39a3d13be6ff4aca3b39857e859a9191 https://www.unicode.org/Public/18.0.0/emoji/emoji-zwj-sequences.txt

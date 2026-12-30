@@ -1,7 +1,7 @@
 //! JSCORE (LEDGER SR55): an ECMAScript 2025 engine written from ECMA-262 — `no_std` + `alloc`, no dependencies.
 //!
 //! Front end: [`lexer`] → [`parser`] (ESTree-shaped [`ast`], every early error) → compiler → bytecode VM with an
-//! exact tracing garbage collector and the built-in library. Unicode data is generated from UCD 17.0.0.
+//! exact tracing garbage collector and the built-in library. Unicode data is generated from UCD 18.0.0.
 
 #![no_std]
 #![forbid(unsafe_code)]
