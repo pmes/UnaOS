@@ -6135,7 +6135,8 @@ pub(crate) fn svg_geometry(el: &crate::dom::NodeRef, op: &str, x: f32, y: f32) -
     let svg = svg_outer(el)?;
     let g = svg_geom(&svg)?;
     let m = |t: resvg::usvg::Transform| [t.sx, t.ky, t.kx, t.sy, t.tx, t.ty].into_iter().map(f64::from).collect::<Vec<_>>();
-    let r = |r: resvg::usvg::Rect| vec![r.x() as f64, r.y() as f64, r.width() as f64, r.height() as f64];
+    // an empty group has no box: zeros, as getBBox answers
+    let r = |r: Option<resvg::usvg::Rect>| r.map_or(vec![0.0; 4], |r| vec![r.x() as f64, r.y() as f64, r.width() as f64, r.height() as f64]);
     if el.id() == svg.id() {
         return (op == "ctm").then(|| m(svg_root_ts(&g, &svg)));
     }
@@ -6175,7 +6176,7 @@ fn svg_hit_group<'a>(g: &'a SvgGeom, grp: &'a resvg::usvg::Group, pt: (f32, f32)
     use resvg::usvg::Node;
     for n in grp.children().iter().rev() {
         let el = g.ids.get(n.id());
-        let b = n.abs_bounding_box();
+        let boxed = || n.abs_bounding_box().is_some_and(|b| pt.0 >= b.left() && pt.0 < b.right() && pt.1 >= b.top() && pt.1 < b.bottom());
         let hit = match n {
             Node::Group(c) => {
                 match svg_hit_group(g, c, pt, owner.or(el.filter(|e| e.local_name().as_deref() == Some("use"))), ok) {
@@ -6188,8 +6189,8 @@ fn svg_hit_group<'a>(g: &'a SvgGeom, grp: &'a resvg::usvg::Group, pt: (f32, f32)
                 i.map_point(&mut q);
                 svg_path_hit(p, (q.x, q.y), p.fill().is_some(), p.stroke().map(|s| s.width().get() / 2.0))
             }),
-            Node::Image(i) => i.is_visible() && pt.0 >= b.left() && pt.0 < b.right() && pt.1 >= b.top() && pt.1 < b.bottom(),
-            Node::Text(_) => pt.0 >= b.left() && pt.0 < b.right() && pt.1 >= b.top() && pt.1 < b.bottom(),
+            Node::Image(i) => i.is_visible() && boxed(),
+            Node::Text(_) => boxed(),
         };
         if let Some(t) = owner.or(el).filter(|t| hit && ok(*t)) {
             return Some(t.clone());

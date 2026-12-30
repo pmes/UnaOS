@@ -187,7 +187,7 @@ pub fn decode_svg(_bytes: &[u8]) -> Option<image::RgbaImage> {
 /// Rasterizes SVG bytes (see the `svg`-less twin above).
 #[cfg(feature = "svg")]
 pub fn decode_svg(bytes: &[u8]) -> Option<image::RgbaImage> {
-    let tree = resvg::usvg::Tree::from_data(bytes, &svg_options(bytes)).ok()?; // AETHERSVGINLINEPAINT (SR1287): with the host fonts when the svg has <text>
+    let tree = svg_parse(bytes)?; // AETHERSVGINLINEPAINT (SR1287): with the host fonts when the svg has <text>
     let size = tree.size();
     // Cap the raster so a viewBox-huge svg cannot allocate wildly; the
     // renderer scales at paint time anyway.
@@ -890,25 +890,25 @@ fn count_svg_inline_raster() { SVG_INLINE_RASTERS.with(|c| c.set(c.get() + 1)); 
 #[cfg(not(test))]
 fn count_svg_inline_raster() {}
 
-/// AETHERSVGINLINEPAINT (SR1287): usvg's options for `bytes`: the defaults, and for an svg holding `<text` the host's fonts
+/// AETHERSVGINLINEPAINT (SR1287): `bytes` parsed by usvg: its defaults, and for an svg holding `<text` the host's fonts
 /// ([`svg_fontdb`]) with the standard font (the `serif` generic's installed family) as the default family.
 #[cfg(feature = "svg")]
-fn svg_options(bytes: &[u8]) -> resvg::usvg::Options<'static> {
-    let mut o = resvg::usvg::Options::default();
+fn svg_parse(bytes: &[u8]) -> Option<resvg::usvg::Tree> {
+    let (mut o, mut res) = (resvg::usvg::Options::default(), resvg::usvg::Resolvers::default());
     if bytes.windows(5).any(|w| w == b"<text") {
-        let (db, serif) = svg_fontdb();
-        o.fontdb = db;
-        o.font_family = serif;
+        let (fonts, serif) = svg_fontdb();
+        res.font = fonts;
+        o.font_family = serif.clone();
     }
-    o
+    resvg::usvg::Tree::from_data(bytes, &o, &res).ok()
 }
 
 /// AETHERSVGINLINEPAINT (SR1287): resvg's font database, loaded ONCE per process from the files text_host's database
 /// discovered (`fonts::db::db().faces`, fontconfig's directories: the faces the engine's own text uses), with the
 /// serif / sans-serif / monospace generics set to the families text_host resolves them to.
 #[cfg(feature = "svg")]
-fn svg_fontdb() -> (std::sync::Arc<resvg::usvg::fontdb::Database>, String) {
-    static DB: std::sync::OnceLock<(std::sync::Arc<resvg::usvg::fontdb::Database>, String)> = std::sync::OnceLock::new();
+fn svg_fontdb() -> &'static (resvg::usvg::FontdbResolver, String) {
+    static DB: std::sync::OnceLock<(resvg::usvg::FontdbResolver, String)> = std::sync::OnceLock::new();
     DB.get_or_init(|| {
         let host = crate::fonts::db::db();
         let mut db = resvg::usvg::fontdb::Database::new();
@@ -921,18 +921,17 @@ fn svg_fontdb() -> (std::sync::Arc<resvg::usvg::fontdb::Database>, String) {
         db.set_serif_family(serif.clone());
         db.set_sans_serif_family(fam("sans-serif"));
         db.set_monospace_family(fam("monospace"));
-        (std::sync::Arc::new(db), serif)
+        (resvg::usvg::FontdbResolver::new(move || db), serif)
     })
-    .clone()
 }
 
 // ---- AETHERSVGDOMGEOMETRY (LEDGER SR1297): usvg's tree of an inline svg's markup, the geometry script and the pointer read (named tail block) ----
 
 /// AETHERSVGDOMGEOMETRY (SR1297): `markup` (the painter's serialization, `render::svg_inline_markup`) parsed by usvg with
-/// [`svg_options`] (the host fonts for `<text>`): the tree [`decode_svg`] rasterizes, kept for getBBox, the CTMs and hit tests.
+/// [`svg_parse`] (the host fonts for `<text>`): the tree [`decode_svg`] rasterizes, kept for getBBox, the CTMs and hit tests.
 #[cfg(feature = "svg")]
 pub fn svg_tree(markup: &str) -> Option<resvg::usvg::Tree> {
-    resvg::usvg::Tree::from_data(markup.as_bytes(), &svg_options(markup.as_bytes())).ok()
+    svg_parse(markup.as_bytes())
 }
 
 // ---- AETHERCONTENTEDITABLEBLOB (LEDGER SR1271): a blob: image src resolves through the blob URL store, never the network (named tail block) ----

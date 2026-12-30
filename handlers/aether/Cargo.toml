@@ -65,7 +65,7 @@ pdf_core = { path = "../../unaos/libs/web/pdf_core" }
 holocron = { path = "../holocron" } # PDF-KEYSTORE (SR382): pdf::sign asks Holocron (its own socket, verb 150's long form) for the signature
 tls_core = { path = "../../unaos/libs/sys/tls_core" } # PDFSIGNKEYPARSE (SR361): WebCrypto's key containers (api/der.rs) are tls_core::key's
 base64 = "0.23"
-resvg = { version = "0.48.1", optional = true }  # EYES bumped to latest stable (R83); PIXELCORE keeps it behind `svg`
+resvg = { version = "0.51.0", optional = true }  # EYES bumped to latest stable (R83); PIXELCORE keeps it behind `svg`
 # HTTPCORE (SR51): tokio-tungstenite deleted — no live caller (api/websockets.rs is a stub); an RFC 6455 client is owed.
 futures-util = "0.3"
 directories = "6.0.0"
