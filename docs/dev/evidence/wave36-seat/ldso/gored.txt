@@ -1,0 +1,126 @@
+== GO-RED walk taken out (ranges)
+test relro_of_a_dlopened_object ... FAILED
+test relro_is_read_only_when_the_program_starts ... FAILED
+test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.21s
+  left: "ctor_could_write=1\ndata=1\nrelro=1\ngotplt=1\nrecord=1\nafter another dlopen\nrecord=1\nrelro of the first=1\nrelro of the program=1\n"
+ right: "ctor_could_write=0\ndata=1\nrelro=0\ngotplt=0\nrecord=0\nafter another dlopen\nrecord=0\nrelro of the first=0\nrelro of the program=0\n"
+  left: "data=1\nrelro=1\nrecord=1\nconstructors=1\n"
+ right: "data=1\nrelro=0\nrecord=0\nconstructors=0\n"
+restored
+== GO-RED record not its own last range
+test relro_is_read_only_when_the_program_starts ... FAILED
+test relro_of_a_dlopened_object ... FAILED
+test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.33s
+  left: "data=1\nrelro=0\nrecord=1\nconstructors=1\n"
+ right: "data=1\nrelro=0\nrecord=0\nconstructors=0\n"
+  left: "ctor_could_write=0\ndata=1\nrelro=0\ngotplt=0\nrecord=1\nafter another dlopen\nrecord=1\nrelro of the first=0\nrelro of the program=0\n"
+ right: "ctor_could_write=0\ndata=1\nrelro=0\ngotplt=0\nrecord=0\nafter another dlopen\nrecord=0\nrelro of the first=0\nrelro of the program=0\n"
+restored
+== GO-RED constructors before the walk
+test relro_of_a_dlopened_object ... FAILED
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s
+  left: "ctor_could_write=1\ndata=1\nrelro=1\ngotplt=1\nrecord=1\nafter another dlopen\nrecord=1\nrelro of the first=1\nrelro of the program=0\n"
+ right: "ctor_could_write=0\ndata=1\nrelro=0\ngotplt=0\nrecord=0\nafter another dlopen\nrecord=0\nrelro of the first=0\nrelro of the program=0\n"
+restored
+== GO-RED end rounded up
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s
+restored
+== GO-RED no lazy copy
+test every_thread_sees_the_tls_of_a_dlopened_object ... FAILED
+test a_signal_in_the_middle_of_the_first_use_loses_nothing ... FAILED
+test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.63s
+  left: "older thread=0\nits own write=9\nyounger thread=0\nits own write=9\ncaller=0\npointer=0\nrest of the block=0\n"
+ right: "older thread=5\nits own write=9\nyounger thread=5\nits own write=9\ncaller=5\npointer=1\nrest of the block=1\n"
+restored
+== GO-RED signals not held off
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.76s
+restored
+== GO-RED no roll-back
+test initial_exec_tls_is_in_every_thread_or_refused ... FAILED
+test tls_that_does_not_fit_is_refused ... FAILED
+test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.94s
+restored
+== GO-RED surplus not asked
+test tls_that_does_not_fit_is_refused ... FAILED
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.67s
+  left: Some(0)
+ right: Some(1)
+restored
+== GO-RED initial-exec taken as lazy
+test initial_exec_tls_is_in_every_thread_or_refused ... FAILED
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.03s
+  left: Some(1)
+ right: Some(0)
+restored
+== GO-RED threads unknown is accepted
+test initial_exec_tls_is_in_every_thread_or_refused ... FAILED
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.38s
+  left: "caller=0\nyounger thread=5\nits own write=9\n"
+ right: "caller=5\nyounger thread=5\nits own write=9\n"
+restored
+== GO-RED image before relocation
+test header_table_far_into_the_file ... FAILED
+test starts_a_program ... FAILED
+test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.54s
+  left: "exe_tls=3\npointer=0\n"
+ right: "exe_tls=3\npointer=1\n"
+  left: "exe_tls=3\npointer=0\n"
+ right: "exe_tls=3\npointer=1\n"
+restored
+== GO-RED end rounded up
+test relro_keeps_to_whole_pages ... FAILED
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
+  left: "data=1\nrelro=0\nrecord=0\nconstructors=0\n"
+ right: "data=1\nrelro=1\nrecord=0\nconstructors=0\n"
+restored
+== GO-RED signals not held off, run 1
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.08s
+restored
+== GO-RED signals not held off, run 2
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.09s
+restored
+== GO-RED signals not held off, run 3
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.39s
+restored
+== GO-RED signals not held off, run 1
+test a_signal_in_the_middle_of_the_first_use_loses_nothing ... FAILED
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.68s
+restored
+threads that lost a write=3
+threads that lost a write=3
+== GO-RED signals not held off, run 2
+test a_signal_in_the_middle_of_the_first_use_loses_nothing ... FAILED
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.13s
+restored
+threads that lost a write=3
+threads that lost a write=3
+== GO-RED signals not held off, run 3
+test a_signal_in_the_middle_of_the_first_use_loses_nothing ... FAILED
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.11s
+restored
+threads that lost a write=2
+threads that lost a write=2
+== GO-RED only the caller gets the image
+test a_host_that_names_its_threads_gets_the_image_in_each ... FAILED
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.02s
+  left: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+ right: [5, 0, 0, 0, 0, 0, 0, 0, 0, 201, 3, 0, 16, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]
+restored
+== GO-RED a plain copy, run 1
+test a_signal_in_the_middle_of_the_first_use_loses_nothing ... FAILED
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.91s
+restored
+== GO-RED a plain copy, run 2
+test a_signal_in_the_middle_of_the_first_use_loses_nothing ... FAILED
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.58s
+restored
+== GO-RED a plain copy, run 3
+test a_signal_in_the_middle_of_the_first_use_loses_nothing ... FAILED
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.10s
+restored
+== GO-RED the odd bytes left out
+test every_thread_sees_the_tls_of_a_dlopened_object ... FAILED
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.38s
+  left: "older thread=5\nits own write=9\nyounger thread=5\nits own write=9\ncaller=5\npointer=1\nrest of the block=0\n"
+ right: "older thread=5\nits own write=9\nyounger thread=5\nits own write=9\ncaller=5\npointer=1\nrest of the block=1\n"
+restored

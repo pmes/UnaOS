@@ -23,6 +23,17 @@ EXPORT void putnum(const char *name, long v) {
     put(name); put("="); put(b + i); put("\n");
 }
 
+/* Would a store at `a` be let through? The kernel puts the word's own value back, or answers EFAULT; nobody is killed. */
+EXPORT int writable(void *a) {
+    int fd[2]; u64 w = *(u64 *)a;
+    sys6(22, (long)fd, 0, 0, 0, 0, 0);
+    sys6(1, fd[1], (long)&w, 8, 0, 0, 0);
+    long r = sys6(0, fd[0], (long)a, 8, 0, 0, 0);
+    sys6(3, fd[0], 0, 0, 0, 0, 0); sys6(3, fd[1], 0, 0, 0, 0, 0);
+    return r == 8;
+}
+
+EXPORT u64 at_base;                                    /* AT_BASE: the loader's trampoline; its data page follows */
 static u64 tls_image, tls_file, tls_mem;               /* the one PT_TLS the loader presents */
 static void (*at_exit_fn)(void);
 EXPORT int atexit(void (*f)(void)) { at_exit_fn = f; return 0; }
@@ -39,7 +50,7 @@ EXPORT int __libc_start_main(int (*main)(int, char **, char **), int argc, char 
     char **envp = argv + argc + 1, **p = envp;
     while (*p) p++;
     u64 *aux = (u64 *)(p + 1), phdr = 0, phnum = 0;
-    for (; aux[0]; aux += 2) { if (aux[0] == 3) phdr = aux[1]; if (aux[0] == 5) phnum = aux[1]; }
+    for (; aux[0]; aux += 2) { if (aux[0] == 3) phdr = aux[1]; if (aux[0] == 5) phnum = aux[1]; if (aux[0] == 7) at_base = aux[1]; }
     for (u64 i = 0; i < phnum; i++) {
         u64 *h = (u64 *)(phdr + i * 56);
         if ((unsigned)h[0] == 7) { tls_image = h[2]; tls_file = h[4]; tls_mem = h[5]; }

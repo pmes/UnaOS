@@ -26,6 +26,72 @@ tramp_base:
         .set OBJ_N, D + 0x50
         .set PENDING, D + 0x58
         .set G_ADDR, D + 0x60
+        .set REAL_ENTRY, D + 0x68
+        .set WALK, D + 0x70
+
+// The program's entry point, in front of its own (LDSORELRO, SR2138): once the loader has stored every relocation it can, the
+// program calls the resolvers of its indirect functions and gives up write access to its RELRO pages, before any other
+// code of it runs. rsp (argc) and rdx (the atexit function the kernel may pass) reach the real entry unchanged.
+        .globl t_entry
+t_entry:
+        push    rdx
+        mov     rdi, qword ptr [rip + .Lb + WALK]
+        call    t_walk
+        pop     rdx
+        jmp     qword ptr [rip + .Lb + REAL_ENTRY]
+
+// walk(record): record = {resolver list, range list, constructors...}. A resolver entry is {slot, resolver, addend}, ended by
+// resolver 0; a range is {address, length}, ended by address 0. The last range is the record itself, so what is
+// read from it afterwards (the constructor and destructor lists) cannot have been changed by the program.
+t_walk:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    r12
+        and     rsp, -16
+        mov     rbx, qword ptr [rdi]
+        mov     r12, qword ptr [rdi + 8]
+1:      mov     rax, qword ptr [rbx + 8]
+        test    rax, rax
+        jz      2f
+        call    rax
+        add     rax, qword ptr [rbx + 16]
+        mov     rcx, qword ptr [rbx]
+        mov     qword ptr [rcx], rax
+        add     rbx, 24
+        jmp     1b
+2:      mov     rdi, qword ptr [r12]
+        test    rdi, rdi
+        jz      3f
+        mov     rsi, qword ptr [r12 + 8]
+        mov     edx, 1                  // PROT_READ
+        mov     eax, 10                 // mprotect
+        syscall
+        test    eax, eax
+        jnz     4f
+        add     r12, 16
+        jmp     2b
+3:      lea     rsp, [rbp - 16]
+        pop     r12
+        pop     rbx
+        pop     rbp
+        ret
+// A page that ought to be read-only and is not: said, and the program does not go on.
+4:      mov     edi, 2
+        lea     rsi, [rip + .Lrefused]
+        mov     edx, 44                 // the line's length, held below
+        mov     eax, 1
+        syscall
+        mov     edi, 127
+        mov     eax, 231                // exit_group
+        syscall
+        ud2
+.Lrefused:
+        .ascii  "ldso: mprotect of a RELRO range was refused\n"
+        .if     . - .Lrefused != 44
+        .error  "the length of the refusal line"
+        .endif
+        .p2align 4, 0xCC
 
 // __libc_start_main(main, argc, argv, init, fini, rtld_fini): keep main, hand libc our hook instead.
         .globl t_start_main
@@ -90,13 +156,17 @@ t_fini_hook:
 2:      pop     rbx
         ret
 
-// Run (and clear) the constructor list the loader left for the object a dlopen just loaded.
+// Take the record the loader left for the objects a dlopen just loaded: walk it, then run the constructors behind its two words.
 t_run_pending:
         push    rbx
-        mov     rbx, qword ptr [rip + .Lb + PENDING]
-        mov     qword ptr [rip + .Lb + PENDING], 0
+        xor     ebx, ebx
+        xchg    qword ptr [rip + .Lb + PENDING], rbx
         test    rbx, rbx
         jz      2f
+        mov     qword ptr [rip + .Lb + WALK], rbx
+        mov     rdi, rbx
+        call    t_walk
+        add     rbx, 16
 1:      mov     rax, qword ptr [rbx]
         test    rax, rax
         jz      2f
@@ -134,13 +204,62 @@ t_dlerror:
         mov     qword ptr [rip + .Lb + ERRSTR], 0
         ret
 
-// __tls_get_addr(&{module, offset}): every module is in the static block; the loader wrote the module's TP offset.
+// __tls_get_addr(&{module, offset}). `module` is what the loader wrote: for an object of the start-up set (or a later one placed
+// in every thread) its block's distance from tp, which is never positive; for one dlopened later (LDSOTLS, SR2139) the address of
+// its record {block's offset, flag's offset, image, image length}. Such a block is inside every thread's static TLS already,
+// all zero; the thread copies the initial image in at its own first use. The flag is this thread's word for this object.
         .globl t_tls_get_addr
 t_tls_get_addr:
-        mov     rax, qword ptr fs:[0]
-        add     rax, qword ptr [rdi]
+        mov     rax, qword ptr [rdi]
+        test    rax, rax
+        jg      1f
+        add     rax, qword ptr fs:[0]
         add     rax, qword ptr [rdi + 8]
         ret
+1:      mov     rcx, qword ptr fs:[0]
+        mov     rdx, qword ptr [rax + 8]
+        cmp     qword ptr [rcx + rdx], 0
+        je      3f
+2:      add     rcx, qword ptr [rax]
+        add     rcx, qword ptr [rdi + 8]
+        mov     rax, rcx
+        ret
+// The copy, with no lock and no system call: only this thread can be in it, or a signal handler on top of it, which then does all
+// of it and may go on to write. So a word is stored only while the flag is clear and only where the block is still zero, in one
+// instruction, and the copy ends when a handler has finished it. (Signals are not masked: UnaOS keeps ONE mask for a process, and two
+// threads saving and restoring it across each other would leave every signal blocked.) What is left: a handler that comes exactly
+// between the look at the flag and the store, and writes ZERO over an initial value that is not, finds that value back.
+3:      mov     r11, rax
+        add     rdx, rcx                // the flag
+        mov     r9, qword ptr [r11]
+        add     r9, rcx                 // the block
+        mov     rsi, qword ptr [r11 + 16]
+        mov     rcx, qword ptr [r11 + 24]
+4:      cmp     qword ptr [rdx], 0
+        jne     6f
+        sub     rcx, 8
+        jb      5f
+        mov     r8, qword ptr [rsi]
+        xor     eax, eax
+        cmpxchg qword ptr [r9], r8
+        add     rsi, 8
+        add     r9, 8
+        jmp     4b
+5:      add     rcx, 8                  // the last 0..7 bytes
+        jz      7f
+        cmp     qword ptr [rdx], 0
+        jne     6f
+        mov     r8b, byte ptr [rsi]
+        xor     eax, eax
+        cmpxchg byte ptr [r9], r8b
+        inc     rsi
+        inc     r9
+        sub     rcx, 9
+        jmp     5b
+7:      mov     qword ptr [rdx], 1
+6:      mov     rax, r11
+        mov     rcx, qword ptr fs:[0]
+        jmp     2b
 
 // dl_iterate_phdr(cb, data): walk the loader's table of 64-byte dl_phdr_info records.
         .globl t_dl_iterate_phdr

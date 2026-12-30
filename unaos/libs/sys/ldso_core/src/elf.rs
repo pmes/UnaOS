@@ -59,6 +59,7 @@ pub const DT_VERDEFNUM: u64 = 0x6FFF_FFFD;
 pub const DT_VERNEED: u64 = 0x6FFF_FFFE;
 pub const DT_VERNEEDNUM: u64 = 0x6FFF_FFFF;
 pub const DF_TEXTREL: u64 = 4;
+pub const DF_STATIC_TLS: u64 = 0x10;
 
 pub const SHN_UNDEF: u16 = 0;
 pub const STB_LOCAL: u8 = 0;

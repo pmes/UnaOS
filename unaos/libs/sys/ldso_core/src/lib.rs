@@ -22,15 +22,18 @@
 //! The ring-3 half is one page of position-independent machine code ([`tramp_bytes`], assembled from `src/tramp.S`)
 //! plus one data page whose slots are the `DATA_*` offsets below.
 //!
-//! Stays owed (said in the design doc): RELRO is not re-protected after relocation; `dlclose` keeps the object mapped;
-//! a `dlopen`ed object's TLS initial image reaches the calling thread and later threads, not threads already running;
-//! no IFUNC / IRELATIVE / TLSDESC / COPY / RELR / TEXTREL (none in the payload).
+//! RELRO is given up by the program itself, from the trampoline (`start.rs`: the record). A `dlopen`ed object's TLS is filled by each
+//! thread at its first use (`dl.rs`).
+//!
+//! Stays owed (said in the design doc): `dlclose` keeps the object mapped; no IFUNC / IRELATIVE / TLSDESC / COPY / RELR / TEXTREL (none in the payload).
 
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
 
+mod dl;
 pub mod elf;
+mod start;
 pub mod tls;
 pub mod tramp_bytes;
 
@@ -59,6 +62,9 @@ pub const DATA_OBJ_TAB: u64 = 0x48;
 pub const DATA_OBJ_N: u64 = 0x50;
 pub const DATA_PENDING: u64 = 0x58;
 pub const DATA_G_ADDR: u64 = 0x60;
+pub const DATA_REAL_ENTRY: u64 = 0x68;
+/// The record the program's thread walked last (`start.rs`).
+pub const DATA_WALK: u64 = 0x70;
 
 /// `dlopen` flags the table honours.
 pub const RTLD_GLOBAL: u64 = 0x100;
@@ -106,6 +112,11 @@ pub trait Space {
     fn write(&mut self, va: u64, data: &[u8]) -> bool;
     /// Load `out.len()` bytes from `va`.
     fn read(&mut self, va: u64, out: &mut [u8]) -> bool;
+    /// The thread pointer of every running thread of the program; `None` = this host cannot say. Asked at the `dlopen` of an
+    /// object that reads its TLS by the initial-exec model: its image must be in every thread before `dlopen` returns.
+    fn thread_pointers(&mut self) -> Option<Vec<u64>> {
+        None
+    }
 }
 
 /// GNU hash table (`DT_GNU_HASH`), resident.
@@ -165,10 +176,14 @@ pub struct Obj<F> {
     /// Indices of its `DT_NEEDED` objects.
     pub deps: Vec<usize>,
     pub tls: Option<tls::Mod>,
-    tls_off: u64,
     /// Distance of its TLS block below the thread pointer (TP offset = `-tls_dist`).
     pub tls_dist: u64,
     pub tls_id: u64,
+    /// The record `__tls_get_addr` finds its block by when each thread copies the initial image in itself (`dl.rs`); 0 = the
+    /// image is in the template, and in every thread.
+    tls_rec: u64,
+    /// It says (DF_STATIC_TLS) that some TLS is reached by the initial-exec model.
+    static_tls: bool,
     /// Relocations applied in it.
     pub relocs: u64,
     pub relocated: bool,
@@ -186,7 +201,7 @@ pub struct Obj<F> {
 /// What the program is entered with.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Start {
-    /// `AT_ENTRY` / the jump target.
+    /// `AT_ENTRY` / the jump target: the trampoline's `t_entry`, which walks the record and goes on to the program's own entry.
     pub entry: u64,
     /// `AT_PHDR` / `AT_PHNUM` / `AT_PHENT`: the SYNTHETIC table musl's static start-up reads (PT_PHDR, PT_TLS, PT_GNU_STACK).
     pub phdr: u64,
@@ -222,6 +237,8 @@ pub struct Loader<F> {
     tls_size: u64,
     tls_used: u64,
     tls_next_id: u64,
+    /// Stores the program must do itself, for the next record: {slot, resolver, addend}.
+    resolvers: Vec<[u64; 3]>,
     pub stats: Stats,
 }
 
@@ -266,6 +283,7 @@ impl<F: Clone> Loader<F> {
             tls_size: 0,
             tls_used: 0,
             tls_next_id: 1,
+            resolvers: Vec::new(),
             stats: Stats::default(),
         }
     }
@@ -405,9 +423,10 @@ impl<F: Clone> Loader<F> {
             runpath: Vec::new(),
             deps: Vec::new(),
             tls: None,
-            tls_off: 0,
             tls_dist: 0,
             tls_id: 0,
+            tls_rec: 0,
+            static_tls: false,
             relocs: 0,
             relocated: false,
             inited: false,
@@ -418,7 +437,6 @@ impl<F: Clone> Loader<F> {
         };
         if let Some(t) = eh.phdrs.iter().find(|p| p.ty == PT_TLS) {
             o.tls = Some(tls::Mod { vaddr: t.vaddr, filesz: t.filesz, memsz: t.memsz, align: t.align });
-            o.tls_off = t.off;
         }
         if let Some(d) = eh.phdrs.iter().find(|p| p.ty == PT_DYNAMIC) {
             self.read_dynamic(sp, &mut o, d.off, d.filesz)?;
@@ -451,6 +469,7 @@ impl<F: Clone> Loader<F> {
         if get(DT_RELAENT).is_some_and(|e| e != 24) || get(DT_SYMENT).is_some_and(|e| e != 24) {
             return Err(format!("{}: odd RELAENT/SYMENT", s(&p)));
         }
+        o.static_tls = get(DT_FLAGS).is_some_and(|f| f & DF_STATIC_TLS != 0);
         let phdrs = o.phdrs.clone();
         let f = o.file.clone();
         let strtab = get(DT_STRTAB).ok_or_else(|| format!("{}: no DT_STRTAB", s(&p)))?;
@@ -877,9 +896,13 @@ impl<F: Clone> Loader<F> {
                                 R_X86_64_64 => sval.wrapping_add(addend),
                                 R_X86_64_GLOB_DAT | R_X86_64_JUMP_SLOT => sval,
                                 R_X86_64_DTPMOD64 => {
-                                    // The loader's own __tls_get_addr reads this slot: the module's TP offset, not an id.
+                                    // The loader's own __tls_get_addr reads this slot: the module's TP offset (never positive), or its
+                                    // record's address; not an id.
                                     let d = self.tls_def(def, &path)?;
-                                    0u64.wrapping_sub(d)
+                                    match self.objs[def].tls_rec {
+                                        0 => 0u64.wrapping_sub(d),
+                                        rec => rec,
+                                    }
                                 }
                                 R_X86_64_DTPOFF64 => {
                                     self.tls_def(def, &path)?;
@@ -887,6 +910,9 @@ impl<F: Clone> Loader<F> {
                                 }
                                 _ => {
                                     let d = self.tls_def(def, &path)?;
+                                    if self.objs[def].tls_rec != 0 {
+                                        return Err(format!("{}: initial-exec access to the TLS of {}, which each thread fills at its first use", s(&path), s(&self.objs[def].path)));
+                                    }
                                     sval.wrapping_add(addend).wrapping_sub(d)
                                 }
                             }
@@ -938,426 +964,6 @@ impl<F: Clone> Loader<F> {
                 want.as_deref().map_or("", s)
             )),
         }
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // the arena (the loader's memory in the program: TLS template, lists, dl table, strings)
-    // ---------------------------------------------------------------------------------------------
-
-    fn alloc<S: Space<File = F>>(&mut self, sp: &mut S, len: u64, align: u64) -> R<u64> {
-        let a = (self.arena.0 + align - 1) & !(align - 1);
-        if self.arena.0 != 0 && a + len <= self.arena.1 {
-            self.arena.0 = a + len;
-            return Ok(a);
-        }
-        let chunk = page_up((len + align).max(64 * 1024));
-        let at = sp.reserve(chunk, None)?;
-        if !sp.map_anon(at, chunk, PROT_R | PROT_W) {
-            return Err(String::from("loader arena mapping failed"));
-        }
-        self.stats.pages_mapped += chunk / PAGE;
-        self.arena = (at, at + chunk);
-        let a = (at + align - 1) & !(align - 1);
-        self.arena.0 = a + len;
-        Ok(a)
-    }
-
-    fn put<S: Space<File = F>>(&mut self, sp: &mut S, bytes: &[u8], align: u64) -> R<u64> {
-        let a = self.alloc(sp, bytes.len().max(1) as u64, align)?;
-        if !sp.write(a, bytes) {
-            return Err(String::from("loader arena store failed"));
-        }
-        Ok(a)
-    }
-
-    fn put_cstr<S: Space<File = F>>(&mut self, sp: &mut S, b: &[u8]) -> R<u64> {
-        let mut v = b.to_vec();
-        v.push(0);
-        self.put(sp, &v, 1)
-    }
-
-    fn put_list<S: Space<File = F>>(&mut self, sp: &mut S, fns: &[u64]) -> R<u64> {
-        let mut v = Vec::with_capacity((fns.len() + 1) * 8);
-        for f in fns.iter().chain(core::iter::once(&0u64)) {
-            v.extend_from_slice(&f.to_le_bytes());
-        }
-        self.put(sp, &v, 8)
-    }
-
-    fn data_set<S: Space<File = F>>(&mut self, sp: &mut S, slot: u64, v: u64) -> R<()> {
-        if !sp.write(self.data + slot, &v.to_le_bytes()) {
-            return Err(String::from("trampoline data store failed"));
-        }
-        Ok(())
-    }
-
-    fn read_u64<S: Space<File = F>>(sp: &mut S, va: u64) -> u64 {
-        let mut b = [0u8; 8];
-        if sp.read(va, &mut b) { u64::from_le_bytes(b) } else { 0 }
-    }
-
-    /// Constructors of `order` (dependencies first): DT_INIT, then DT_INIT_ARRAY, as relocated in memory.
-    fn ctor_list<S: Space<File = F>>(&mut self, sp: &mut S, order: &[usize]) -> Vec<u64> {
-        let mut v = Vec::new();
-        for &i in order {
-            let o = &self.objs[i];
-            if o.is_libc || o.inited {
-                continue;
-            }
-            if o.init != 0 {
-                v.push(o.init);
-            }
-            let (a, n) = o.init_array;
-            for k in 0..n {
-                let f = Self::read_u64(sp, a + k * 8);
-                if f != 0 && f != u64::MAX {
-                    v.push(f);
-                }
-            }
-        }
-        for &i in order {
-            self.objs[i].inited = true;
-        }
-        v
-    }
-
-    /// Destructors, the reverse: per object (last first) DT_FINI_ARRAY backwards, then DT_FINI.
-    fn dtor_list<S: Space<File = F>>(&self, sp: &mut S, order: &[usize]) -> Vec<u64> {
-        let mut v = Vec::new();
-        for &i in order.iter().rev() {
-            let o = &self.objs[i];
-            if o.is_libc {
-                continue;
-            }
-            let (a, n) = o.fini_array;
-            for k in (0..n).rev() {
-                let f = Self::read_u64(sp, a + k * 8);
-                if f != 0 && f != u64::MAX {
-                    v.push(f);
-                }
-            }
-            if o.fini != 0 {
-                v.push(o.fini);
-            }
-        }
-        v
-    }
-
-    /// Post-order (dependencies first) over the dependency graph from `root`.
-    fn init_order(&self, root: usize) -> Vec<usize> {
-        let mut out = Vec::new();
-        let mut seen = vec![false; self.objs.len()];
-        let mut stack: Vec<(usize, usize)> = vec![(root, 0)];
-        seen[root] = true;
-        while let Some(&mut (o, ref mut k)) = stack.last_mut() {
-            if *k < self.objs[o].deps.len() {
-                let d = self.objs[o].deps[*k];
-                *k += 1;
-                if !seen[d] {
-                    seen[d] = true;
-                    stack.push((d, 0));
-                }
-            } else {
-                out.push(o);
-                stack.pop();
-            }
-        }
-        out
-    }
-
-    /// Write the TLS initial image of object `i` into the template (and, for a late object, the caller's block at `tp`).
-    fn tls_image<S: Space<File = F>>(&mut self, sp: &mut S, i: usize, tp: Option<u64>) -> R<()> {
-        let Some(m) = self.objs[i].tls else { return Ok(()) };
-        let f = self.objs[i].file.clone();
-        let img = self.fread(sp, &f, self.objs[i].tls_off, m.filesz)?;
-        let at = self.tls_template + self.tls_size - self.objs[i].tls_dist;
-        if !sp.write(at, &img) {
-            return Err(String::from("TLS template store failed"));
-        }
-        if let Some(tp) = tp {
-            let blk = tp.wrapping_sub(self.objs[i].tls_dist);
-            let mut whole = img;
-            whole.resize(m.memsz as usize, 0);
-            if !sp.write(blk, &whole) {
-                return Err(String::from("TLS block store (calling thread) failed"));
-            }
-        }
-        Ok(())
-    }
-
-    /// Rewrite the `dl_iterate_phdr` table (64-byte `dl_phdr_info` records) and publish it.
-    fn publish_table<S: Space<File = F>>(&mut self, sp: &mut S) -> R<()> {
-        for i in 0..self.objs.len() {
-            if self.objs[i].name_va == 0 {
-                let nm = if i == 0 { Vec::new() } else { self.objs[i].path.clone() };
-                self.objs[i].name_va = self.put_cstr(sp, &nm)?;
-            }
-        }
-        let n = self.objs.len() as u64;
-        let mut v = Vec::with_capacity(self.objs.len() * 64);
-        for o in &self.objs {
-            v.extend_from_slice(&o.base.to_le_bytes());
-            v.extend_from_slice(&o.name_va.to_le_bytes());
-            v.extend_from_slice(&o.phdr_va.to_le_bytes());
-            v.extend_from_slice(&(o.phdrs.len() as u64).to_le_bytes());
-            v.extend_from_slice(&n.to_le_bytes()); // dlpi_adds
-            v.extend_from_slice(&0u64.to_le_bytes()); // dlpi_subs
-            v.extend_from_slice(&o.tls_id.to_le_bytes());
-            v.extend_from_slice(&0u64.to_le_bytes()); // dlpi_tls_data
-        }
-        let tab = self.put(sp, &v, 8)?;
-        self.data_set(sp, DATA_OBJ_TAB, tab)?;
-        self.data_set(sp, DATA_OBJ_N, n)
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // the program
-    // ---------------------------------------------------------------------------------------------
-
-    /// Load the program at `path` and everything it needs; relocate; lay out TLS; build the trampoline and its tables.
-    /// `gates` = the host runner's (dlopen, dlsym, dlclose, dladdr) functions; `None` = the kernel's syscall gates.
-    pub fn load_program<S: Space<File = F>>(&mut self, sp: &mut S, path: &[u8], gates: Option<[u64; 4]>) -> R<Start> {
-        let (f, size) = sp.open(path).ok_or_else(|| format!("{}: cannot open", s(path)))?;
-        let exe = self.map_object(sp, path, f, size)?;
-        if exe != 0 {
-            return Err(String::from("load_program on a used loader"));
-        }
-        self.load_deps(sp, 0, usize::MAX)?;
-        self.global = (0..self.objs.len()).collect();
-        // TLS: the executable first, then load order.
-        let mods: Vec<Option<tls::Mod>> = self.objs.iter().map(|o| o.tls).collect();
-        let lay = tls::layout(&mods).ok_or("TLS layout refused (a module's alignment exceeds 64)")?;
-        for (i, d) in lay.dist.iter().enumerate() {
-            if let Some(d) = d {
-                self.objs[i].tls_dist = *d;
-                self.objs[i].tls_id = self.tls_next_id;
-                self.tls_next_id += 1;
-            }
-        }
-        self.tls_used = lay.used;
-        self.tls_size = lay.size;
-        // The trampoline: one code page, one data page.
-        let at = sp.reserve(2 * PAGE, None)?;
-        let mut code = vec![0xCCu8; PAGE as usize];
-        code[..tramp_bytes::TRAMP_CODE.len()].copy_from_slice(&tramp_bytes::TRAMP_CODE);
-        if !sp.map_code(at, &code) || !sp.map_anon(at + PAGE, PAGE, PROT_R | PROT_W) {
-            return Err(String::from("trampoline mapping failed"));
-        }
-        self.stats.pages_mapped += 2;
-        self.tramp = at;
-        self.data = at + PAGE;
-        // The TLS template and the synthetic program headers musl's static __init_tls reads.
-        self.tls_template = self.alloc(sp, self.tls_size, PAGE)?;
-        for i in 0..self.objs.len() {
-            self.tls_image(sp, i, None)?;
-        }
-        let ph = self.alloc(sp, 3 * 56, 8)?;
-        let mut t = Vec::with_capacity(3 * 56);
-        let mut phdr = |ty: u32, flags: u32, va: u64, filesz: u64, memsz: u64, align: u64| {
-            t.extend_from_slice(&ty.to_le_bytes());
-            t.extend_from_slice(&flags.to_le_bytes());
-            t.extend_from_slice(&0u64.to_le_bytes());
-            t.extend_from_slice(&va.to_le_bytes());
-            t.extend_from_slice(&va.to_le_bytes());
-            t.extend_from_slice(&filesz.to_le_bytes());
-            t.extend_from_slice(&memsz.to_le_bytes());
-            t.extend_from_slice(&align.to_le_bytes());
-        };
-        phdr(PT_PHDR, PF_R, ph, 3 * 56, 3 * 56, 8);
-        phdr(PT_TLS, PF_R, self.tls_template, self.tls_size, self.tls_size, tls::ALIGN);
-        phdr(PT_GNU_STACK, PF_R | PF_W, 0, 0, 0, 16);
-        if !sp.write(ph, &t) {
-            return Err(String::from("synthetic phdr store failed"));
-        }
-        // libc: the object whose real __libc_start_main the trampoline's hook hands on to.
-        let scope = self.global.clone();
-        let (lc, start, _) = self
-            .lookup(&scope, b"__libc_start_main", None, true)
-            .ok_or("no __libc_start_main in any loaded object (is libc.so a DT_NEEDED?)")?;
-        self.objs[lc].is_libc = true;
-        let atexit = self.lookup(&scope, b"atexit", None, true).map_or(0, |x| x.1);
-        // Relocate, dependencies first.
-        let order = self.init_order(0);
-        for &i in &order {
-            self.relocate(sp, i)?;
-        }
-        let ctors = self.ctor_list(sp, &order);
-        let dtors = self.dtor_list(sp, &order);
-        let il = self.put_list(sp, &ctors)?;
-        let fl = if dtors.is_empty() { 0 } else { self.put_list(sp, &dtors)? };
-        self.data_set(sp, DATA_LIBC_START, start)?;
-        self.data_set(sp, DATA_INIT_LIST, il)?;
-        self.data_set(sp, DATA_FINI_LIST, fl)?;
-        self.data_set(sp, DATA_ATEXIT, atexit)?;
-        let g = gates.unwrap_or([
-            self.tramp + tramp_bytes::T_GATE_OPEN,
-            self.tramp + tramp_bytes::T_GATE_SYM,
-            self.tramp + tramp_bytes::T_GATE_CLOSE,
-            self.tramp + tramp_bytes::T_GATE_ADDR,
-        ]);
-        self.data_set(sp, DATA_G_OPEN, g[0])?;
-        self.data_set(sp, DATA_G_SYM, g[1])?;
-        self.data_set(sp, DATA_G_CLOSE, g[2])?;
-        self.data_set(sp, DATA_G_ADDR, g[3])?;
-        self.publish_table(sp)?;
-        Ok(Start { entry: self.objs[0].entry, phdr: ph, phnum: 3, phent: 56, tramp: self.tramp })
-    }
-
-    fn set_err<S: Space<File = F>>(&mut self, sp: &mut S, msg: &str) {
-        if let Ok(p) = self.put_cstr(sp, msg.as_bytes()) {
-            let _ = self.data_set(sp, DATA_ERRSTR, p);
-        }
-    }
-
-    /// `dlopen(path, flags)` from the thread whose thread pointer is `tp`. Returns the handle (0 = error, `dlerror` set).
-    /// The new objects' constructors are left in the PENDING slot for the trampoline to run on return.
-    pub fn dlopen<S: Space<File = F>>(&mut self, sp: &mut S, path: Option<&[u8]>, flags: u64, tp: u64) -> u64 {
-        match self.dlopen_inner(sp, path, flags, tp) {
-            Ok(h) => h,
-            Err(e) => {
-                self.set_err(sp, &e);
-                0
-            }
-        }
-    }
-
-    fn dlopen_inner<S: Space<File = F>>(&mut self, sp: &mut S, path: Option<&[u8]>, flags: u64, tp: u64) -> R<u64> {
-        self.stats.dlopens += 1;
-        let Some(path) = path else { return Ok(1) }; // dlopen(NULL): the program (global scope)
-        if let Some(i) = self.loaded(path) {
-            self.objs[i].refs += 1;
-            if flags & RTLD_GLOBAL != 0 && !self.global.contains(&i) {
-                self.global.push(i);
-            }
-            return Ok(i as u64 + 1);
-        }
-        if flags & RTLD_NOLOAD != 0 {
-            return Err(format!("{}: not loaded (RTLD_NOLOAD)", s(path)));
-        }
-        let (p, f, size) = self.find_lib(sp, path, 0).ok_or_else(|| format!("{}: cannot open shared object file", s(path)))?;
-        let first = self.objs.len();
-        let root = self.map_object(sp, &p, f, size)?;
-        self.objs[root].group = root;
-        self.load_deps(sp, root, root)?;
-        // TLS for the new objects, from the surplus.
-        for i in first..self.objs.len() {
-            if let Some(m) = self.objs[i].tls {
-                let d = tls::place(self.tls_used, &m).ok_or("TLS alignment refused")?;
-                if d > self.tls_size {
-                    return Err(format!("{}: static TLS surplus exhausted ({} of {} bytes)", s(&self.objs[i].path), d, self.tls_size));
-                }
-                self.tls_used = d;
-                self.objs[i].tls_dist = d;
-                self.objs[i].tls_id = self.tls_next_id;
-                self.tls_next_id += 1;
-                self.tls_image(sp, i, Some(tp))?;
-            }
-        }
-        if flags & RTLD_GLOBAL != 0 {
-            for i in self.group_scope(root) {
-                if !self.global.contains(&i) {
-                    self.global.push(i);
-                }
-            }
-        }
-        let order = self.init_order(root);
-        for &i in &order {
-            self.relocate(sp, i)?;
-        }
-        let ctors = self.ctor_list(sp, &order);
-        let pending = if ctors.is_empty() { 0 } else { self.put_list(sp, &ctors)? };
-        self.data_set(sp, DATA_PENDING, pending)?;
-        self.publish_table(sp)?;
-        Ok(root as u64 + 1)
-    }
-
-    /// `dlsym(handle, name)`. 0 = not found (`dlerror` set).
-    pub fn dlsym<S: Space<File = F>>(&mut self, sp: &mut S, handle: u64, name: &[u8]) -> u64 {
-        let scope = if handle == RTLD_DEFAULT || handle == RTLD_NEXT || handle == 1 {
-            self.global.clone()
-        } else {
-            match (handle as usize).checked_sub(1).filter(|&i| i < self.objs.len()) {
-                Some(i) => self.group_scope(i),
-                None => {
-                    self.set_err(sp, "dlsym: invalid handle");
-                    return 0;
-                }
-            }
-        };
-        match self.lookup(&scope, name, None, false) {
-            Some((d, v, sym)) if d == usize::MAX || sym.kind() != STT_TLS => v,
-            Some(_) => {
-                self.set_err(sp, &format!("dlsym: {} is a TLS symbol (not served)", s(name)));
-                0
-            }
-            None => {
-                self.set_err(sp, &format!("dlsym: symbol {} not found", s(name)));
-                0
-            }
-        }
-    }
-
-    /// `dlclose(handle)`: the reference drops; the object stays mapped (stated, owed).
-    pub fn dlclose<S: Space<File = F>>(&mut self, sp: &mut S, handle: u64) -> u64 {
-        match (handle as usize).checked_sub(1).and_then(|i| self.objs.get_mut(i)) {
-            Some(o) => {
-                o.refs = o.refs.saturating_sub(1);
-                0
-            }
-            None => {
-                self.set_err(sp, "dlclose: invalid handle");
-                u64::MAX
-            }
-        }
-    }
-
-    /// `dladdr(addr, info)`: fills `Dl_info {dli_fname, dli_fbase, dli_sname, dli_saddr}` at `info`. 1 = found.
-    pub fn dladdr<S: Space<File = F>>(&mut self, sp: &mut S, addr: u64, info: u64) -> u64 {
-        let Some(i) = self.objs.iter().position(|o| addr >= o.lo && addr < o.hi) else { return 0 };
-        if self.objs[i].name_va == 0 && self.publish_table(sp).is_err() {
-            return 0;
-        }
-        let o = &self.objs[i];
-        // The nearest defined symbol at or below addr.
-        let (mut best, mut best_v) = (None, 0u64);
-        for k in 0..o.dynsym.len() / 24 {
-            if let Some(sym) = Sym::at(&o.dynsym, k) {
-                if sym.shndx == SHN_UNDEF || sym.kind() == STT_TLS {
-                    continue;
-                }
-                let v = o.base + sym.value;
-                if v <= addr && v >= best_v && (sym.size == 0 || addr < v + sym.size || best.is_none()) {
-                    best = Some(sym);
-                    best_v = v;
-                }
-            }
-        }
-        let fname = o.name_va;
-        let fbase = if o.ty == ET_EXEC { o.lo } else { o.base };
-        let (sname, saddr) = match best {
-            Some(sym) => (o.strtab_va + sym.name as u64, best_v),
-            None => (0, 0),
-        };
-        // The executable's dl_iterate_phdr name is "" (as glibc's); dladdr names it by its path.
-        let fname = if i == 0 {
-            let p = self.objs[0].path.clone();
-            match self.put_cstr(sp, &p) {
-                Ok(a) => a,
-                Err(_) => fname,
-            }
-        } else {
-            fname
-        };
-        let mut v = Vec::with_capacity(32);
-        for w in [fname, fbase, sname, saddr] {
-            v.extend_from_slice(&w.to_le_bytes());
-        }
-        if sp.write(info, &v) { 1 } else { 0 }
-    }
-
-    /// The program's path, for dladdr of the executable (the record's name stays "" as glibc's does).
-    pub fn exe_path(&self) -> &[u8] {
-        self.objs.first().map_or(&[], |o| &o.path)
     }
 }
 
