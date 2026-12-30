@@ -239,3 +239,5 @@ fn a_redirect_whose_body_never_ends_is_followed() {
         assert!(!rt.block_on(aether::net::fetch_bytes(&format!("{}/turn", serve()))).unwrap().is_empty());
     });
 }
+
+mod loopback; // SR1885: no request leaves this computer

@@ -149,3 +149,5 @@ fn a_page_a_worker_sends_on_that_never_ends_is_refused_at_the_cap() {
         assert_eq!(said, "Response body exceeds size limit");
     });
 }
+
+mod loopback; // SR1885: no request leaves this computer
