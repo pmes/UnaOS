@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The Architect & Una
 //
 // SELFENTRY (LEDGER SR2195): the gate against scripts/elf-entry-check.sh and llvm-objdump, on small images and, where the
-// environment names them, on built programs (UNAOS_ELF_OUT, split by `:`) and a kernel (UNAOS_KERNEL_ELF). Nothing is run.
+// environment names them, on staged programs (UNAOS_STAGED_ELFS, split by `:`) and a kernel (UNAOS_KERNEL_ELF). Nothing is run.
 use super::*;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -333,7 +333,7 @@ fn boundaries(tool: &Path, f: &Path) -> (usize, Vec<(u64, u64)>, Vec<(u64, u64)>
 
 #[test]
 fn built_programs_and_a_kernel_are_walked_as_objdump_walks_them() {
-    let files = std::env::var("UNAOS_ELF_OUT").unwrap_or_default();
+    let files = std::env::var("UNAOS_STAGED_ELFS").unwrap_or_default();
     let kernel = std::env::var("UNAOS_KERNEL_ELF").unwrap_or_default();
     let (mut total, mut stretches) = (0, 0);
     let Some(tool) = tool() else { return crate::test_fetch::skipped(NEEDS) };
@@ -365,7 +365,7 @@ fn built_programs_and_a_kernel_are_walked_as_objdump_walks_them() {
     }
     println!("{total} places in all, {stretches} stretches");
     if files.is_empty() || kernel.is_empty() {
-        crate::test_fetch::skipped("UNAOS_ELF_OUT or UNAOS_KERNEL_ELF names no built file");
+        crate::test_fetch::skipped("UNAOS_STAGED_ELFS or UNAOS_KERNEL_ELF names no built file");
     }
 }
 

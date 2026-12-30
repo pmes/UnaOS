@@ -79,6 +79,8 @@ COMMITS, in order
   118dbf171  8, una-card as a library
   0891e35b4  8, builder card; does not pass --locked
   5c0c59add  without this one, its lock entries
+  c70100a88  8, small tests, a real run, notes and rows
+  (last)     two tests no longer share a variable
 
 USB. Your storage faults (47).3 are not cured yet, so:
  a. The BUILD's working files (target folders, staging folder,
