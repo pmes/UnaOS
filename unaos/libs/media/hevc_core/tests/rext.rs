@@ -21,7 +21,7 @@ use hevc_core::tables::*;
 use hevc_core::{Decoder, Error, Frame};
 
 fn decode(stream: &[u8]) -> Vec<Frame> {
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
     d.decode_annexb(stream).expect("decode");
     d.flush();
     d.take_frames()
@@ -360,25 +360,25 @@ fn g_table_8_3_and_the_refusals_by_name() {
     e.split_cu(0, false);
     e.dc_cu_fmt(1, 1);
     s.extend(nal(19, &e.finish().out));
-    assert_eq!(Decoder::new().decode_annexb(&s).unwrap_err(), Error::Unsupported("separate colour planes (HEVCREXT)"));
+    assert_eq!(Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30)).decode_annexb(&s).unwrap_err(), Error::Unsupported("separate colour planes (HEVCREXT)"));
     // The 4:2:0-only consumer (gneiss_pal until COLOURONE-422) refuses 4:2:2 / 4:4:4 by name, and still takes 4:2:0.
     for idc in [2, 3] {
-        let mut d = Decoder::new();
+        let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
         d.set_chroma_420_only(true);
         assert_eq!(d.decode_annexb(&dc32(&cfg32(idc, 8))).unwrap_err(), Error::Unsupported("chroma 4:2:2 / 4:4:4 not displayable yet (COLOURONE-422)"));
     }
     // ... and unequal luma / chroma depths (I420Hi carries one bit_depth), which decode without the gate (b).
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
     d.set_chroma_420_only(true);
     let unequal = SpsCfg { chroma_bit_depth: Some(8), ..cfg32(1, 10) };
     assert_eq!(d.decode_annexb(&dc32(&unequal)).unwrap_err(), Error::Unsupported("luma and chroma bit depths differ (COLOURONE-422)"));
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
     d.set_chroma_420_only(true);
     d.decode_annexb(&dc32(&cfg32(1, 8))).expect("4:2:0 through the gate");
     d.flush();
     assert_eq!(d.take_frames()[0].chroma, ChromaFormat::Yuv420);
     // HEVCREXTTOOLS (SR345): monochrome passes the gate (gneiss_pal's to_frame fills its grey chroma).
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
     d.set_chroma_420_only(true);
     d.decode_annexb(&dc32(&SpsCfg { chroma_bit_depth: Some(8), ..cfg32(0, 10) })).expect("4:0:0 through the gate");
     d.flush();
@@ -816,7 +816,7 @@ fn t_monochrome_picture_hash_sei_gives_a_verdict() {
     for (delta, want) in [(0u16, HashCheck::Match), (1, HashCheck::Mismatch(0b001))] { // SR1090: cIdx mask
         let f = crc_sei(delta);
         let (s, _) = mono_pcm(1, Some(&f as &dyn Fn(&[u16]) -> Vec<u8>));
-        let mut d = Decoder::new();
+        let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
         d.decode_annexb(&s).expect("decode");
         d.flush();
         assert_eq!(d.take_frames().len(), 1);
@@ -860,13 +860,13 @@ fn u_level_limits_refuse_by_name_only_when_strict() {
     // By decode: the 8x8 picture at level 2 (MaxDpbSize min(4 x 6, 16) = 16) with a 17-picture DPB is refused only when
     // strict; 16 pictures pass strict.
     let (s17, y) = mono_pcm(16, None);
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
     d.set_strict_levels(true);
     refused(d.decode_annexb(&s17), "MaxDpbSize");
     let f = &decode(&s17)[0];
     assert_eq!(samples(f, 0), y);
     let (s16, _) = mono_pcm(15, None);
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
     d.set_strict_levels(true);
     d.decode_annexb(&s16).expect("within level 2");
     d.flush();
@@ -895,7 +895,7 @@ fn v_monochrome_picture_md5_sei_gives_a_verdict() {
     for (delta, want) in [(0u8, HashCheck::Match), (1, HashCheck::Mismatch(0b001))] { // SR1090: cIdx mask
         let f = md5_sei(delta);
         let (s, _) = mono_pcm(1, Some(&f as &dyn Fn(&[u16]) -> Vec<u8>));
-        let mut d = Decoder::new();
+        let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
         d.decode_annexb(&s).expect("decode");
         d.flush();
         assert_eq!(d.take_frames().len(), 1);
@@ -940,7 +940,7 @@ fn w_profile_tier_level_names() {
 #[test]
 fn x_decoder_profile_tier_level() {
     use hevc_core::ps::Ptl;
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
     assert_eq!(d.profile_tier_level(), None);
     d.decode_annexb(&nal(33, &sps_rbsp(&SpsCfg::default()))).expect("sps");
     assert_eq!(d.profile_tier_level(), Some(Ptl { profile: "Main", tier: "main", level: (2, 0) }));
@@ -963,7 +963,7 @@ fn conceal_subpel_case(idc: u32) {
     s.extend(picture(&p_slice(2, vec![(-2, true)]), |e| amvp_then_merge(e, [6, 2])));
     s.extend(picture(&p_slice(4, vec![(-1, true), (-2, false)]), skip_picture));
     s.extend(picture(&p_slice(5, vec![(-3, true)]), |e| amvp_then_merge(e, [3, 1])));
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
     d.decode_annexb(&s).expect("decode past the lost picture");
     d.flush();
     assert_eq!(d.take_generated_refs(), vec![3], "idc {idc}");

@@ -13,9 +13,11 @@
 //! 8.7.2.5.5 with QpC from Table 8-10 (ChromaArrayType 1, else Min(qPi, 51)) and cQpPicOffset. pcm (with pcm_loop_filter_disabled_flag) and transquant
 //! bypass samples are left as they are.
 
+use crate::budget::Meter;
 use crate::picture::{Picture, PuMotion, F_BYPASS, F_CBF, F_EDGE_H, F_EDGE_V, F_PCM, F_PU_EDGE_H, F_PU_EDGE_V};
 use crate::ps::{Geometry, Pps, Sps};
 use crate::tables::{qpc_420, BETA_TABLE, TC_TABLE};
+use crate::{limits, Result};
 
 /// The intra boundary strength (8.7.2.4: p0 or q0 in an intra coding unit).
 const BS_INTRA: i32 = 2;
@@ -195,7 +197,7 @@ fn chroma_tc(f: &EdgeFacts, offset: i32, bd: u32, chroma_array_type: u32) -> i32
 }
 
 /// 8.7.2 over the whole picture.
-pub fn deblock_picture(pic: &mut Picture, geo: &Geometry, sps: &Sps, pps: &Pps) {
+pub fn deblock_picture(m: &Meter, pic: &mut Picture, geo: &Geometry, sps: &Sps, pps: &Pps) -> Result<()> {
     let pcm_lf_off = sps.pcm.is_some_and(|p| p.loop_filter_disabled);
     let (w, h) = (pic.width, pic.height);
     let (bdy, bdc) = (sps.bit_depth_luma, sps.bit_depth_chroma);
@@ -205,6 +207,7 @@ pub fn deblock_picture(pic: &mut Picture, geo: &Geometry, sps: &Sps, pps: &Pps) 
         let (stride, lw, lh) = (pic.planes[0].w, w, h);
         let (outer, inner) = if vertical { (lw, lh) } else { (lh, lw) };
         for e in (8..outer).step_by(8) {
+            m.charge(8 * inner, limits::DEBLOCK / 2)?;
             for s in (0..inner).step_by(4) {
                 let (q, p) = if vertical { ((e, s), (e - 1, s)) } else { ((s, e), (s, e - 1)) };
                 let Some(f) = edge_facts(pic, geo, pps, pcm_lf_off, p, q, flag) else { continue };
@@ -221,6 +224,7 @@ pub fn deblock_picture(pic: &mut Picture, geo: &Geometry, sps: &Sps, pps: &Pps) 
         let cstride = pic.planes[1].w;
         let (outer, inner) = if vertical { (cw, ch) } else { (ch, cw) };
         for e in (8..outer).step_by(8) {
+            m.charge(2 * 8 * inner, limits::DEBLOCK / 2)?;
             for s in 0..inner {
                 let qc = if vertical { (e, s) } else { (s, e) };
                 let q = (qc.0 * sw, qc.1 * sh);
@@ -238,4 +242,5 @@ pub fn deblock_picture(pic: &mut Picture, geo: &Geometry, sps: &Sps, pps: &Pps) 
             }
         }
     }
+    Ok(())
 }

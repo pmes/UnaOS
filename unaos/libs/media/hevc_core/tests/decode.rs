@@ -21,7 +21,7 @@ use hevc_core::transform::{inverse_transform, scale};
 use hevc_core::{Decoder, Error, Frame};
 
 fn decode(stream: &[u8]) -> Vec<Frame> {
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
     d.decode_annexb(stream).expect("decode");
     d.flush();
     d.take_frames()
@@ -252,7 +252,7 @@ fn inter_slices_high_bit_depth_and_422_are_refused_by_name() {
     s.extend(nal(1, &b.out));
     // HEVCINTER (SR216) decodes P slices: this one's RPS names POC 0, which was never decoded (8.3.2); HEVCINTERCIP
     // (SR688) generates it (8.3.3.2) instead of the missing-picture Invalid, whatever the slice data then does.
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
     let _ = d.decode_annexb(&s);
     assert_eq!(d.take_generated_refs(), vec![0]);
 
@@ -265,7 +265,7 @@ fn inter_slices_high_bit_depth_and_422_are_refused_by_name() {
         let mut e = CabacEnc::new(hdr, 0, 26);
         all_dc_ctu(&mut e, false);
         s.extend(nal(19, &e.finish().out));
-        assert!(!matches!(Decoder::new().decode_annexb(&s), Err(Error::Unsupported(_))), "{what} is no longer refused by name");
+        assert!(!matches!(Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30)).decode_annexb(&s), Err(Error::Unsupported(_))), "{what} is no longer refused by name");
     }
 }
 
@@ -390,7 +390,7 @@ fn deblocking_strong_and_normal_kat() {
             let i = pic.idx4(8, y);
             pic.flags[i] |= F_EDGE_V;
         }
-        deblock_picture(&mut pic, &geo, &sps, &pps);
+        deblock_picture(&free(), &mut pic, &geo, &sps, &pps).unwrap();
         for y in 0..16 {
             for &(x, v) in want.iter() {
                 assert_eq!(pic.planes[0].at(x, y), v, "q={q} ({x},{y})");
@@ -408,7 +408,7 @@ fn sao_edge_offset_kat() {
     pic.planes[0].set(5, 5, 90); // a local minimum along SaoEoClass 0: edgeIdx 0 -> 1
     pic.planes[0].set(10, 10, 110); // a local maximum: edgeIdx 4
     pic.sao[0] = SaoParams { type_idx: [2, 0, 0], offset_val: [[0, 4, 0, 0, -2], [0; 5], [0; 5]], band_position: [0; 3], eo_class: [0; 3] };
-    sao_picture(&mut pic, &geo, &sps, &pps);
+    sao_picture(&free(), &mut pic, &geo, &sps, &pps).unwrap();
     assert_eq!(pic.planes[0].at(5, 5), 94);
     assert_eq!(pic.planes[0].at(10, 10), 108);
     assert_eq!(pic.planes[0].at(4, 5), 100); // edgeIdx 3 (offset 0)
@@ -429,7 +429,7 @@ fn picture_hash_sei_checks_the_decoded_picture() {
         rbsp.extend(payload);
         rbsp.push(0x80);
         s.extend(nal(40, &rbsp));
-        let mut d = Decoder::new();
+        let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
         d.decode_annexb(&s).expect("decode");
         d.flush();
         assert_eq!(d.take_frames().len(), 1);
@@ -464,7 +464,7 @@ fn picture_md5_sei_checks_the_decoded_picture() {
         rbsp.push(0x80);
         let mut s = all_dc_stream(false, None);
         s.extend(nal(40, &rbsp));
-        let mut d = Decoder::new();
+        let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
         d.decode_annexb(&s).expect("decode");
         d.flush();
         assert_eq!(d.take_frames().len(), 1);
@@ -543,4 +543,36 @@ fn generated_reference_is_grey_intra_and_never_output() {
     let mut out = std::collections::VecDeque::new();
     dpb.bump_all(&mut out);
     assert!(out.is_empty(), "a generated picture is never output");
+}
+
+/// CODECSIZE (SR10637): a picture past any limit is refused by it, the count is what is held, and what is given out goes back.
+#[test]
+fn a_picture_is_held_to_the_budget() {
+    use hevc_core::{Budget, Refused};
+    let s = all_dc_stream(true, None);
+    let host = Budget::for_host_of(16 << 30);
+    let of = |b: Budget| {
+        let mut d = Decoder::with_budget(b);
+        let r = d.decode_annexb(&s).and_then(|()| {
+            d.flush();
+            d.take_lost().map_or(Ok(()), Err)
+        });
+        (r.map_err(|e| e.refusal()), d)
+    };
+    let (r, mut d) = of(host);
+    assert_eq!(r, Ok(()));
+    let work = d.work_done();
+    assert!(work > 64 * 48 * 30 && d.widest_step() > 0 && 3 * d.widest_step() < hevc_core::budget::STEP, "{work}");
+    assert_eq!(d.take_frames().len(), 1);
+    d.reset();
+    let held = d.held_bytes();
+    assert!(held < 1000, "{held}: the unit read");
+    assert_eq!(of(host.with_pixels(64 * 48 - 1)).0, Err(Some(Refused::Pixels)));
+    assert_eq!(of(host.with_bytes(64 * 48 * 3)).0, Err(Some(Refused::Bytes)));
+    assert_eq!(of(host.with_work(30_000)).0, Err(Some(Refused::Work)));
+    assert_eq!(of(host.with_stop(|| true)).0, Err(Some(Refused::Stopped)));
+}
+
+fn free() -> hevc_core::budget::Meter {
+    hevc_core::budget::Meter::new(hevc_core::Budget::for_host_of(16 << 30))
 }

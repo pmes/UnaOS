@@ -44,7 +44,7 @@ fn fetch(name: &str) -> Option<Vector> {
 
 /// Decode a whole Annex B stream: the frames in output order and every picture's hash verdict.
 fn decode_all(stream: &[u8]) -> Result<(Vec<Frame>, Vec<(i32, HashCheck)>), Error> {
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(hevc_core::Budget::for_host_of(16 << 30));
     d.set_strict_levels(true);
     let (mut frames, mut checks) = (Vec::new(), Vec::new());
     for u in hevc_core::nal::annexb_units(stream) {
