@@ -175,6 +175,12 @@ says `written=safe`, and `tests diskflush` fails at `usb_not_confirmed`, which e
 Open: one attempt has the driver's own budget, about 6 s. A stick that takes longer goes through the driver's reset, and the save or the Eject
 is reported as failed, not as safe. Whether a stick that says "passed" has really saved is known only to the stick.
 
+Two small holes in this diff, found by the review of dd5ff79b2 and **not cured in it (the cure below was neither compiled nor run)**:
+1. A flush the stick ANSWERS with an error is an error to its caller but is not counted, so the next save does not hear of it. Cure: in
+   `storage_sync_cache_on`, the last arm adds one to `BOT_LOSSES` when the slot's bit in `BOT_UNSAVED` is set, then returns the error.
+2. The slot's bit in `BOT_UNSAVED` stays set when the stick is pulled, so the next stick in that slot can fail its first save once for the old
+   one. Cure: clear the bit where the slot is torn down.
+
 ## 3. D6: a faulty stick's old bytes returned as good data
 
 For the owner: **"If a faulty USB stick sends only part of what was asked and says it sent all, the computer reports a read error instead of using leftover data from an earlier read; the normal case where a stick may send less, such as when it is asked for its name, is still accepted, and the risk is that a stick which works today only by luck will show errors."**

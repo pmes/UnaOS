@@ -474,14 +474,15 @@ fn over_leg(_: &Disk) -> (&'static str, u64) {
     ("skip(no-unafs)", 0)
 }
 
-/// SAVEBOUND (SR10860): a disk whose reset takes twenty seconds, and a save that comes while it is under way, in the shape of a system
+/// SAVEBOUND (SR10860): a disk whose reset takes twenty seconds (NVMe: seven), and a save that comes while it is under way, in the shape of a system
 /// call (masked, a park scope open), beside a program that asks the root all the time: the save waits and lands, and the root
 /// stays writable. `(what was wrong, ms of the save, resets)`.
 #[cfg(feature = "unafs")]
 fn reset_save_leg(d: &Disk) -> (&'static str, u64, u32) {
     use crate::arch::sched::{sleep_ms, spawn, PRIO_NORMAL};
     const P: &str = "/var/savebound.tmp";
-    const RESET_MS: u64 = 20_000;
+    // Inside the reset's own time: SATA's is 31 s, and QEMU's NVMe controller names 7.5 s; past it the reset HAS failed.
+    let reset_ms = if d.name == "nvme" { 7_000 } else { 20_000 };
     let who = crate::fs::vfs::KERNEL_PRINCIPAL;
     if crate::fs::unafs::mount_bound_handle() != Some(d.handle) {
         return ("skip(not-the-root)", 0, 0);
@@ -495,7 +496,7 @@ fn reset_save_leg(d: &Disk) -> (&'static str, u64, u32) {
     let n = d.health.resets();
     SAVE_ENDS.store(false, Release);
     HELPERS.store(1, Release);
-    let (saved, ms, open) = inject::slow_reset(RESET_MS, || {
+    let (saved, ms, open) = inject::slow_reset(reset_ms, || {
         let t0 = crate::arch::ms();
         let _ = (d.read)(&mut [0u8; 4096]); // its command is lost, and the reset begins
         spawn("resetsave-want", wants, 0, away, PRIO_NORMAL);
@@ -503,7 +504,7 @@ fn reset_save_leg(d: &Disk) -> (&'static str, u64, u32) {
             let _scope = block::ParkScope::open();
             crate::arch::without_interrupts(|| put(2))
         });
-        while crate::arch::ms().saturating_sub(t0) < RESET_MS + 1_000 {
+        while crate::arch::ms().saturating_sub(t0) < reset_ms + 1_000 {
             sleep_ms(100);
         }
         (saved, ms, !crate::fs::unafs::writeheal::shut())
@@ -520,7 +521,7 @@ fn reset_save_leg(d: &Disk) -> (&'static str, u64, u32) {
         _ if !saved => "FAIL(not-saved)",
         _ if !open || !next => "FAIL(root-shut)",
         _ if !same => "FAIL(bytes)",
-        _ if resets != 1 || ms < RESET_MS / 2 => "FAIL(not-one-reset)",
+        _ if resets != 1 || ms < reset_ms / 2 => "FAIL(not-one-reset)",
         _ => "ok",
     };
     (why, ms, resets)
