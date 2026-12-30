@@ -626,9 +626,13 @@ impl Sup<'_> {
         Reply::Linux
     }
 
-    fn strings(&self, c: &Call, mut va: u64) -> Result<Vec<Vec<u8>>, i64> {
+    /// `total` is what the strings before took; the layer may count both lists together.
+    fn strings(&self, c: &Call, mut va: u64, total: &mut u64) -> Result<Vec<Vec<u8>>, i64> {
         let l = &self.t.limits;
-        let (mut v, mut total) = (Vec::new(), 0);
+        let mut v = Vec::new();
+        if !l.exec_joint {
+            *total = 0;
+        }
         if va == 0 {
             return Ok(v);
         }
@@ -638,8 +642,8 @@ impl Sup<'_> {
                 return Ok(v);
             }
             let s = self.cstr(c, p, l.exec_str as usize).ok_or(-EFAULT)?;
-            total += s.len() as u64 + 1;
-            if v.len() as u64 >= l.exec_args || total > l.exec_bytes {
+            *total += s.len() as u64 + l.exec_each;
+            if v.len() as u64 >= l.exec_args || *total > l.exec_bytes {
                 return Err(-E2BIG);
             }
             v.push(s);
@@ -662,9 +666,9 @@ impl Sup<'_> {
         if let Some(r) = self.absent(c, &path) {
             return r;
         }
-        let mut label = String::new();
+        let (mut label, mut total) = (String::new(), 0);
         for (i, va) in [c.a[1], c.a[2]].into_iter().enumerate() {
-            match self.strings(c, va) {
+            match self.strings(c, va, &mut total) {
                 Ok(v) => {
                     if i == 0 {
                         label = describe(&v);
