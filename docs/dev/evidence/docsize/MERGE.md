@@ -25,3 +25,5 @@ reached from a PDF.
    `unaos/scripts/kernelwall.registry`: both rows; svg_core's is measured again (the patch adds to it).
 2. `git apply docs/dev/evidence/docsize/after-pixelsize.patch` at the root of the repository.
 3. layout_core (`apply_css_filter`), mesh_core and photo_core (`xml::Document::parse`) state their budgets, and `Budget::unstated` goes.
+
+The branch touches no kernel file: `git diff --name-only 48f9cd707 <tip> -- unaos/crates/kernel` is empty.

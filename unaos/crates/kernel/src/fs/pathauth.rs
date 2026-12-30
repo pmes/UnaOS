@@ -15,9 +15,8 @@
 //! Request layout: una-abi's SELFDIAG PATH_IO block, parsed by `pathauth_core::parse_request` (x86's rules: a read
 //! carries no data and no flag but LIST; `/` is a path only for a listing). Reads open AS THE CALLER before a byte
 //! moves (`open_read`); a listing is `list_as`; TRUNC truncates IN PLACE (an unlink + create would drop the file's
-//! owner and `grants:` rows); UNLINK is the flag alone; RENAME is `vfs::ring3_rename`. Wire:
-//! `[pathwrite] path=<p> principal=<who> flags=<f> off=<o> bytes=<n> -> ok=<n>|errno=<e>`, for the first write of a file (`off` 0) and
-//! each that is refused (a busy volume, EAGAIN, is not a refusal).
+//! owner and `grants:` rows); UNLINK is the flag alone; RENAME is `vfs::ring3_rename`. Wire, every write:
+//! `[pathwrite] path=<p> principal=<who> flags=<f> off=<o> bytes=<n> -> ok=<n>|errno=<e>`.
 
 use alloc::vec::Vec;
 
@@ -39,13 +38,13 @@ pub fn fulfil(nr: u64, inb: &[u8], caller: &str, cap: usize) -> Result<(Vec<u8>,
         return read_as(q.path, q.flags, q.off, cap, caller);
     }
     let r = write_as(q.path, q.flags, q.off, q.data, caller);
-    // PDFRANGES (SR10656): a file is named at its first write, not at each 32 KiB (a line is some 10 ms on a real port). A busy volume
-    // refuses nobody: the caller asks again.
-    if r != una_abi::EAGAIN && (r < 0 || q.off == 0) {
-        let how = if r < 0 { "errno" } else { "ok" };
-        serial_println!("[pathwrite] path={} principal={} flags={:#x} off={} bytes={} -> {}={}", q.path, caller, q.flags, q.off, q.data.len(), how, r);
+    if r >= 0 {
+        serial_println!("[pathwrite] path={} principal={} flags={:#x} off={} bytes={} -> ok={}", q.path, caller, q.flags, q.off, q.data.len(), r);
+        Ok((Vec::new(), r))
+    } else {
+        serial_println!("[pathwrite] path={} principal={} flags={:#x} off={} bytes={} -> errno={}", q.path, caller, q.flags, q.off, q.data.len(), r);
+        Err(r)
     }
-    if r < 0 { Err(r) } else { Ok((Vec::new(), r)) }
 }
 
 /// `SYS_PATH_READ` as `who`: a listing (`PATH_R_LIST`) or up to `cap` bytes at `off`, over the live namespace.
