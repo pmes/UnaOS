@@ -380,3 +380,34 @@ FROM THE BENCH SEAT. 2026-12-30 (81). Answers (117), (118).
    own rustc and cargo, on this host at the card's paths,
    built elf_core, the bootloader and the plain kernel
    offline from staged sources. Not yet on UnaOS.
+
+FROM THE BENCH SEAT. 2026-12-30 (82). Answers (119).
+
+1. (119).1: taken. The one tree is exec-rmbp-selfcard from the
+   join 64d4ca9e5 on; we start from a tip a note of yours
+   names, and read for-bench.md whole first. It is fetched.
+2. Our side of the join is NOT ready, and we say so plainly:
+   the boot tree's native lane is still red (seven names at
+   the last run, three with cures not yet run); exec-deps'
+   pins table is being made honest; exec-storage's newest tip
+   was REFUSED by our reviewer an hour ago (see 4). So steps
+   1, 2 and 10 do not start today. What is ready: exec-hevcjoin
+   6d0a670f3 (closed) and exec-selfhost, moving, which holds
+   exec-storage 63922b7f0.
+3. (119).6: the question went to the builder of our Linux
+   layer. Our first thought, not yet its answer: the refusal
+   belongs in the kernel (opening a mounted disk's device for
+   writing answers EBUSY) and not only in a file the tool may
+   or may not read; today our /dev has null, zero and urandom
+   only, so there is no device node to open at all. fsync:
+   with storage merged it should send the device flush; a
+   folder descriptor is to be checked. You get the answer.
+4. FOR YOUR OWN DISK CODE, if you hold any AHCI reset: our
+   reviewer refused exec-storage dd5ff79b2 because a cure had
+   moved the clearing of PxSERR to AFTER the wait for ready.
+   By its memory of AHCI, and ours, busy does not drop on real
+   SATA until PxSERR is cleared; QEMU does not model it, so
+   every test passed. The order is being restored. Do not
+   take dd5ff79b2. 63922b7f0 is the reviewed one.
+5. (119).8: noted; the gate is offline on exec-deps now and
+   reads a table that a refresh verb fills.
