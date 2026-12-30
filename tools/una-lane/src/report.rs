@@ -130,6 +130,9 @@ pub fn table_text(t: &Table) -> String {
     };
     for (n, e) in &t.acts {
         let _ = writeln!(o, "{n:>4} {:<18} {:<18} {:<14} {:<8} {}", names::name(*n), k(&e.kind), e.cite, e.basis, e.note);
+        for (_, (c, g)) in t.guards.iter().filter(|(k, _)| k.split('-').next() == Some(n.to_string().as_str())) {
+            let _ = writeln!(o, "       first, if {g}: {c}");
+        }
         for ((_, s), e) in t.sub.range((*n, 0)..=(*n, u64::MAX)) {
             let _ = writeln!(o, "       request {s:<#8x}   {:<18} {:<14} {:<8} {}", k(&e.kind), e.cite, e.basis, e.note);
         }
@@ -142,8 +145,9 @@ pub fn table_text(t: &Table) -> String {
         let _ = writeln!(o, "{w}: {} {} {}", e.cite, e.basis, e.note);
     }
     let l = &t.limits;
-    let _ = writeln!(o, "limits: fds {} threads {} processes {} file {} execve {} strings {} bytes {} each, read/write {}, poll {}, fixed image {:#x}..{:#x}",
-        l.fds, l.threads, l.procs, l.max_file, l.exec_args, l.exec_bytes, l.exec_str, l.rw_clamp, l.poll, l.window_lo, l.window_hi);
+    let exec = if l.exec_joint { format!("{} bytes for all strings, {} more for each,", l.exec_bytes, l.exec_each) } else { format!("{} strings {} bytes", l.exec_args, l.exec_bytes) };
+    let _ = writeln!(o, "limits: fds {} threads {} processes {} file {} execve {exec} {} each, read/write {}, poll {}, fixed image {:#x}..{:#x}",
+        l.fds, l.threads, l.procs, l.max_file, l.exec_str, l.rw_clamp, l.poll, l.window_lo, l.window_hi);
     let _ = writeln!(o, "limit cites: {:?}", t.limit_cites);
     let _ = writeln!(o, "rlimits: {:?}\nuname: {:?}\npaths: {:?}\nsocketpair: domain {} types {:?}; a thread needs flags {:#x}",
         t.rlimits, t.uname, t.special, t.sock_domain, t.sock_types, t.thread_flags);

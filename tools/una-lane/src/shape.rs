@@ -10,6 +10,7 @@ use crate::sup::{Call, Live, Reply, Sup};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 
+const EPERM: i64 = 1;
 const ENOENT: i64 = 2;
 const E2BIG: i64 = 7;
 const ENOEXEC: i64 = 8;
@@ -17,6 +18,8 @@ const EBADF: i64 = 9;
 const EAGAIN: i64 = 11;
 const EACCES: i64 = 13;
 const EFAULT: i64 = 14;
+const EBUSY: i64 = 16;
+const EEXIST: i64 = 17;
 const ENOTDIR: i64 = 20;
 const EISDIR: i64 = 21;
 const EINVAL: i64 = 22;
@@ -62,17 +65,20 @@ fn plain(path: &str) -> String {
     path.split('/').map(|p| if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) { "N" } else { p }).collect::<Vec<_>>().join("/")
 }
 
+/// Seconds and nanoseconds of a file's access, contents and record.
+type Times = [(u64, u32); 3];
+
 struct Meta {
     mode: u32,
     size: u64,
     ino: u64,
-    mtime: u64,
+    times: Times,
     real_mode: u32,
     file: bool,
 }
 
 /// `struct stat` as `put_stat` (sys.rs) writes it.
-fn stat_bytes(m: &Meta, mode: u32, mtime: u64) -> Vec<u8> {
+fn stat_bytes(m: &Meta, mode: u32, times: Times) -> Vec<u8> {
     let mut s = vec![0u8; 144];
     s[8..16].copy_from_slice(&m.ino.to_le_bytes());
     s[16..24].copy_from_slice(&1u64.to_le_bytes());
@@ -80,14 +86,15 @@ fn stat_bytes(m: &Meta, mode: u32, mtime: u64) -> Vec<u8> {
     s[48..56].copy_from_slice(&m.size.to_le_bytes());
     s[56..64].copy_from_slice(&4096u64.to_le_bytes());
     s[64..72].copy_from_slice(&m.size.div_ceil(512).to_le_bytes());
-    for o in [72, 88, 104] {
-        s[o..o + 8].copy_from_slice(&mtime.to_le_bytes());
+    for (o, t) in [72, 88, 104].into_iter().zip(times) {
+        s[o..o + 8].copy_from_slice(&t.0.to_le_bytes());
+        s[o + 8..o + 16].copy_from_slice(&(t.1 as u64).to_le_bytes());
     }
     s
 }
 
 /// `struct statx` as `statx` (sys3.rs) writes it.
-fn statx_bytes(m: &Meta, mode: u32, mtime: u64) -> Vec<u8> {
+fn statx_bytes(m: &Meta, mode: u32, times: Times) -> Vec<u8> {
     let mut s = vec![0u8; 256];
     s[0..4].copy_from_slice(&0x7ffu32.to_le_bytes());
     s[4..8].copy_from_slice(&4096u32.to_le_bytes());
@@ -96,8 +103,9 @@ fn statx_bytes(m: &Meta, mode: u32, mtime: u64) -> Vec<u8> {
     s[32..40].copy_from_slice(&m.ino.to_le_bytes());
     s[40..48].copy_from_slice(&m.size.to_le_bytes());
     s[48..56].copy_from_slice(&m.size.div_ceil(512).to_le_bytes());
-    for o in [64, 96, 112] {
-        s[o..o + 8].copy_from_slice(&mtime.to_le_bytes());
+    for (o, t) in [64, 112, 96].into_iter().zip(times) {
+        s[o..o + 8].copy_from_slice(&t.0.to_le_bytes());
+        s[o + 8..o + 12].copy_from_slice(&t.1.to_le_bytes());
     }
     s
 }
@@ -122,9 +130,31 @@ fn request_name(nr: u32, r: u64) -> String {
     }
 }
 
+fn times_of(m: &std::fs::Metadata) -> Times {
+    [(m.atime() as u64, m.atime_nsec() as u32), (m.mtime() as u64, m.mtime_nsec() as u32), (m.ctime() as u64, m.ctime_nsec() as u32)]
+}
+
+/// `runs` (dev.rs): would `execve` there run the file? By its name, then its first bytes.
+fn runs(path: &str) -> bool {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let named = match path.rsplit('/').next().unwrap_or("").rsplit_once('.') {
+        None => true,
+        Some((stem, ext)) => !stem.is_empty() && ["lnx", "so", "sh"].iter().any(|e| ext.eq_ignore_ascii_case(e)),
+    };
+    let mut b = Vec::new();
+    // the lane's own look must not move the access time the program is told
+    let f = || std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOATIME).open(path);
+    named && f().is_ok_and(|f| f.take(4).read_to_end(&mut b).is_ok()) && (b.starts_with(b"\x7fELF") || b.starts_with(b"#!"))
+}
+
 fn uptime() -> (u64, u64) {
+    clock_ms(libc::CLOCK_MONOTONIC)
+}
+
+fn clock_ms(id: libc::clockid_t) -> (u64, u64) {
     let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
+    unsafe { libc::clock_gettime(id, &mut t) };
     (t.tv_sec as u64, t.tv_nsec as u64 / 1_000_000)
 }
 
@@ -202,26 +232,52 @@ impl Sup<'_> {
         path.len() > h.len() && path.is_char_boundary(h.len()) && path[..h.len()].eq_ignore_ascii_case(h)
     }
 
+    /// Is the path in a tree this copy of the layer does not have?
+    fn hidden(&self, path: &str) -> bool {
+        hidden(path) && !self.device(path)
+    }
+
+    /// A name under /dev that this copy serves.
+    fn device(&self, path: &str) -> bool {
+        path.starts_with("/dev/") && self.t.special.iter().any(|s| s == path)
+    }
+
+    /// Do this copy's wall clocks tell the date?
+    fn wall(&self) -> bool {
+        self.t.acts.get(&228).is_some_and(|e| e.kind == Kind::Shape("clock+wall".into()))
+    }
+
     /// `Some` = the path is in a tree UnaOS does not have, and the answer is ENOENT.
     fn absent(&mut self, c: &Call, path: &str) -> Option<Reply> {
-        if !hidden(path) {
+        if !self.hidden(path) {
             return None;
         }
         let cite = self.t.extra.get("mounts").map_or("-".into(), |e| e.cite.clone());
         Some(self.differs(&format!("path.{}", plain(path)), c, format!("{} \"{path}\"", names::name(c.nr)), -ENOENT, &cite))
     }
 
-    /// Who in the session holds `path` open or mapped (UnaOS finds an open file by its path).
-    fn held(&mut self, kind: &str, c: &Call, path: &str) {
+    /// Who in the session holds `path` open or mapped.
+    fn holder(&self, path: &str) -> Option<String> {
         for Live { pid, .. } in self.session() {
             let open = std::fs::read_dir(format!("/proc/{pid}/fd")).is_ok_and(|d| d.flatten().any(|e| std::fs::read_link(e.path()).is_ok_and(|p| p.as_os_str() == path)));
             let mapped = std::fs::read_to_string(format!("/proc/{pid}/maps")).is_ok_and(|m| m.lines().any(|l| l.ends_with(path)));
             if open || mapped {
-                let how = if mapped { "mapped" } else { "open" };
-                self.unshaped(kind, c, format!("{} \"{path}\", {how} in {pid}", names::name(c.nr)));
-                return;
+                return Some(format!("{} in {pid}", if mapped { "mapped" } else { "open" }));
             }
         }
+        None
+    }
+
+    /// A layer that finds an open file by its path loses one that is held (`unlinked-open`, `renamed-open`).
+    fn held(&mut self, kind: &str, c: &Call, path: &str) {
+        if let Some(how) = self.holder(path) {
+            self.unshaped(kind, c, format!("{} \"{path}\", {how}", names::name(c.nr)));
+        }
+    }
+
+    /// Nothing is there, or nothing the program is shown.
+    fn missing(&self, path: &str) -> bool {
+        self.hidden(path) || std::fs::symlink_metadata(path).is_err()
     }
 
     fn shape(&mut self, s: &str, c: &Call, e: &Entry) -> Reply {
@@ -230,10 +286,10 @@ impl Sup<'_> {
         let cite = e.cite.as_str();
         let at = |n: usize| a[n] as i32 as i64;
         match s {
-            "stat" | "stat+fdtime" => self.stat(c, cite, s == "stat+fdtime"),
-            "open" => {
+            "stat" | "stat+fdtime" | "stat+kept" => self.stat(c, cite, s != "stat", s == "stat+kept"),
+            "open" | "open+place" => {
                 let (dfd, pva, fl) = if c.nr == 2 { (AT_FDCWD, a[0], a[1]) } else { (at(0), a[1], a[2]) };
-                self.open(c, dfd, pva, fl, cite)
+                self.open(c, dfd, pva, fl, cite, s == "open+place")
             }
             "readlink" => {
                 let (dfd, pva, buf, sz) = if c.nr == 89 { (AT_FDCWD, a[0], a[1], a[2]) } else { (at(0), a[1], a[2], a[3]) };
@@ -270,7 +326,7 @@ impl Sup<'_> {
                     return r;
                 }
                 let Ok(m) = std::fs::metadata(&path) else { return Reply::Value(-ENOENT) };
-                if mode & 2 != 0 && !self.may_write(&path) {
+                if mode & 2 != 0 && !self.may_write(&path) && !self.device(&path) {
                     return self.differs("access.write", c, format!("access \"{path}\" W_OK"), -EACCES, cite);
                 }
                 if mode & 1 != 0 && m.is_file() && m.permissions().mode() & 0o111 == 0 {
@@ -285,36 +341,72 @@ impl Sup<'_> {
             "chmod" => {
                 let (dfd, pva) = if c.nr == 90 { (AT_FDCWD, a[0]) } else { (at(0), a[1]) };
                 match self.resolve(c, dfd, pva) {
-                    Ok(p) if hidden(&p) || std::fs::metadata(&p).is_err() => Reply::Value(-ENOENT),
+                    Ok(p) if self.hidden(&p) || std::fs::metadata(&p).is_err() => Reply::Value(-ENOENT),
                     Ok(p) => self.differs("chmod", c, format!("chmod \"{p}\" (no effect)"), 0, cite),
                     Err(e) => Reply::Value(e),
+                }
+            }
+            // the mode is not kept; one that takes the owner's read or write away is refused
+            "chmod+rw" | "chown" => {
+                let (at_fd, dfd, pva, x, y) = match c.nr {
+                    91 | 93 => (true, 0, 0, a[1], a[2]),
+                    268 | 260 => (false, at(0), a[1], a[2], a[3]),
+                    _ => (false, AT_FDCWD, a[0], a[1], a[2]),
+                };
+                let p = if at_fd {
+                    match self.fd_path(c, a[0]) {
+                        Some(p) => p,
+                        None => return Reply::Value(-EBADF),
+                    }
+                } else {
+                    match self.resolve(c, dfd, pva) {
+                        Ok(p) if self.missing(&p) => return Reply::Value(-ENOENT),
+                        Ok(p) => p,
+                        Err(e) => return Reply::Value(e),
+                    }
+                };
+                let n = names::name(c.nr);
+                let mode = s == "chmod+rw";
+                let ok = if mode { x & 0o600 == 0o600 } else { [x, y].iter().all(|i| matches!(*i as u32, 0 | u32::MAX)) };
+                let how = if mode { format!("{x:#o}") } else { format!("{}:{}", x as i32, y as i32) };
+                if ok {
+                    self.differs(n, c, format!("{n} \"{p}\" {how} (no effect)"), 0, cite)
+                } else {
+                    self.differs(&format!("{n}.refused"), c, format!("{n} \"{p}\" {how}"), -EPERM, cite)
                 }
             }
             "fdzero" => match self.fd_path(c, a[0]) {
                 Some(p) => self.differs(names::name(c.nr), c, format!("{} \"{p}\" (no effect)", names::name(c.nr)), 0, cite),
                 None => Reply::Value(-EBADF),
             },
-            "mkdir" => {
+            "mkdir" | "mkdir+seen" => {
                 let (dfd, pva) = if c.nr == 83 { (AT_FDCWD, a[0]) } else { (at(0), a[1]) };
                 let p = match self.resolve(c, dfd, pva) {
                     Ok(p) => p,
                     Err(e) => return Reply::Value(e),
                 };
+                if s == "mkdir+seen" && !self.missing(&p) {
+                    return Reply::Value(-EEXIST); // as Linux
+                }
                 if !self.may_write(&p) {
                     return self.differs("mkdir.write", c, format!("mkdir \"{p}\""), -EACCES, cite);
                 }
                 Reply::Linux
             }
-            "unlink" => {
+            "unlink" | "unlink+seen" => {
                 let (dfd, pva) = if c.nr == 263 { (at(0), a[1]) } else { (AT_FDCWD, a[0]) };
                 let p = match self.resolve(c, dfd, pva) {
                     Ok(p) => p,
                     Err(e) => return Reply::Value(e),
                 };
+                let seen = s == "unlink+seen";
+                if seen && self.missing(&p) {
+                    return Reply::Value(-ENOENT); // as Linux
+                }
                 if !self.may_write(&p) {
                     return self.differs("unlink.write", c, format!("{} \"{p}\"", names::name(c.nr)), -EACCES, cite);
                 }
-                if std::fs::metadata(&p).is_ok_and(|m| m.is_file()) {
+                if !seen && std::fs::metadata(&p).is_ok_and(|m| m.is_file()) {
                     self.held("unlinked-open", c, &p);
                 }
                 Reply::Linux
@@ -339,6 +431,108 @@ impl Sup<'_> {
                 }
                 self.held("renamed-open", c, &f);
                 Reply::Linux
+            }
+            // over a file, in one step; the layer keeps an open file by its identity, so only the one replaced must be free
+            "rename+over" => {
+                let (f, to) = match (self.resolve(c, AT_FDCWD, a[0]), self.resolve(c, AT_FDCWD, a[1])) {
+                    (Ok(f), Ok(t)) => (f, t),
+                    (Err(e), _) | (_, Err(e)) => return Reply::Value(e),
+                };
+                if self.missing(&f) {
+                    return Reply::Value(-ENOENT);
+                }
+                let call = format!("rename \"{f}\" -> \"{to}\"");
+                if !self.may_write(&f) || !self.may_write(&to) {
+                    return self.differs("rename.write", c, call, -EACCES, cite);
+                }
+                if f != to && !self.missing(&to) {
+                    let file = |p: &str| std::fs::metadata(p).is_ok_and(|m| !m.is_dir());
+                    if !file(&f) || !file(&to) {
+                        let vfs = t.extra.get("rename-exists").map_or(cite.to_string(), |x| format!("{cite}, {}", x.cite));
+                        return self.differs("rename.exists", c, call, -EACCES, &vfs);
+                    }
+                    if let Some(how) = self.holder(&to) {
+                        let vfs = t.extra.get("rename-over").map_or(cite.to_string(), |x| format!("{cite}, {}", x.cite));
+                        return self.differs("rename.open", c, format!("{call}, {how}"), -EBUSY, &vfs);
+                    }
+                }
+                Reply::Linux
+            }
+            "link" => {
+                let (from, to, fl) = if c.nr == 86 { ((AT_FDCWD, a[0]), (AT_FDCWD, a[1]), 0) } else { ((at(0), a[1]), (at(2), a[3]), a[4]) };
+                if fl & !0x400 != 0 {
+                    return Reply::Value(-EINVAL);
+                }
+                let (f, to) = match (self.resolve(c, from.0, from.1), self.resolve(c, to.0, to.1)) {
+                    (Ok(f), Ok(t)) => (f, t),
+                    (Err(e), _) | (_, Err(e)) => return Reply::Value(e),
+                };
+                if self.missing(&f) {
+                    return Reply::Value(-ENOENT);
+                }
+                if !self.missing(&to) {
+                    return Reply::Value(-EEXIST);
+                }
+                self.differs("link", c, format!("{} \"{f}\" -> \"{to}\"", names::name(c.nr)), -EPERM, cite)
+            }
+            "utimens" => {
+                let (dfd, pva, fl) = match c.nr {
+                    235 => (AT_FDCWD, a[0], 0),
+                    261 => (at(0), a[1], 0),
+                    _ => (at(0), a[1], a[3]),
+                };
+                if fl & !0x100 != 0 {
+                    return Reply::Value(-EINVAL);
+                }
+                let p = if pva == 0 {
+                    if c.nr == 235 || dfd == AT_FDCWD {
+                        return Reply::Value(-EFAULT);
+                    }
+                    match self.fd_path(c, dfd as u64) {
+                        Some(p) => p,
+                        None => return Reply::Value(-EBADF),
+                    }
+                } else {
+                    match self.resolve(c, dfd, pva) {
+                        Ok(p) if self.missing(&p) => return Reply::Value(-ENOENT),
+                        Ok(p) => p,
+                        Err(e) => return Reply::Value(e),
+                    }
+                };
+                if !self.may_write(&p) {
+                    return self.differs("utimens.write", c, format!("{} \"{p}\"", names::name(c.nr)), -EPERM, cite);
+                }
+                Reply::Linux
+            }
+            "statfs" => {
+                let p = if c.nr == 138 {
+                    match self.fd_path(c, a[0]) {
+                        Some(p) if p.starts_with('/') => p,
+                        Some(p) => return self.differs("fstatfs.pipe", c, format!("fstatfs {p}"), -ENOSYS, cite),
+                        None => return Reply::Value(-EBADF),
+                    }
+                } else {
+                    match self.resolve(c, AT_FDCWD, a[0]) {
+                        Ok(p) => p,
+                        Err(e) => return Reply::Value(e),
+                    }
+                };
+                if let Some(r) = self.absent(c, &p) {
+                    return r;
+                }
+                let mut h: libc::statfs = unsafe { std::mem::zeroed() };
+                let Ok(z) = std::ffi::CString::new(p.as_str()) else { return Reply::Value(-EINVAL) };
+                if unsafe { libc::statfs(z.as_ptr(), &mut h) } != 0 {
+                    return Reply::Value(-ENOENT);
+                }
+                if !self.rule("statfs.room", c, format!("{} \"{p}\": the volume's own type and room", names::name(c.nr)), 0, cite) {
+                    return Reply::Linux;
+                }
+                let blocks = |n: u64| n * h.f_bsize as u64 / 4096;
+                let v = [0x554e_4146, 4096, blocks(h.f_blocks), blocks(h.f_bfree), blocks(h.f_bfree), 0, 0, 0, 255, 4096];
+                let mut b: Vec<u8> = v.iter().flat_map(|x: &u64| x.to_le_bytes()).collect();
+                b.resize(120, 0);
+                self.give(c, a[1], &b, 0)
             }
             "ftruncate" => {
                 if c.nr == 76 {
@@ -373,8 +567,13 @@ impl Sup<'_> {
                 }
                 Reply::Linux
             }
-            "clock" => {
-                let (sec, ms) = uptime();
+            "clock" | "clock+wall" => {
+                let wall = s == "clock+wall";
+                if wall && c.nr == 228 && a[0] > 11 {
+                    return self.differs("clock.id", c, format!("clock_gettime({:#x})", a[0]), -EINVAL, cite);
+                }
+                let date = wall && (matches!(c.nr, 96 | 201) || (c.nr == 228 && matches!(a[0], 0 | 5 | 8 | 11)));
+                let (sec, ms) = if date { clock_ms(libc::CLOCK_REALTIME) } else { uptime() };
                 let (va, b, v) = match c.nr {
                     228 => (a[1], [sec, ms * 1_000_000], 0),
                     96 => (a[0], [sec, ms * 1000], 0),
@@ -411,16 +610,29 @@ impl Sup<'_> {
                 }
                 self.give(c, a[0], &u, 0)
             }
-            "rlimit" => {
-                let (res, old, new) = if c.nr == 97 { (a[0], a[1], 0) } else { (a[1], a[3], a[2]) };
-                if new != 0 {
+            "rlimit" | "rlimit+fixed" => {
+                let (res, old, new) = match c.nr {
+                    97 => (a[0], a[1], 0),
+                    160 => (a[0], 0, a[1]),
+                    _ => (a[1], a[3], a[2]),
+                };
+                let v = t.rlimits.iter().find(|r| r.0 == Some(res)).or(t.rlimits.iter().find(|r| r.0.is_none())).map_or((u64::MAX, u64::MAX), |r| (r.1, r.2));
+                // only the limit in force is granted
+                if s == "rlimit+fixed" && (new != 0 || c.nr == 160) {
+                    if res > 15 {
+                        return Reply::Value(-EINVAL);
+                    }
+                    let Some(want) = self.u64_at(c, new).zip(self.u64_at(c, new + 8)) else { return Reply::Value(-EFAULT) };
+                    if want != v && self.rule("rlimit.set", c, format!("{} sets resource {res} to {want:?}", names::name(c.nr)), -EPERM, cite) {
+                        return Reply::Value(-EPERM);
+                    }
+                } else if new != 0 {
                     if !self.rule("rlimit.set", c, format!("prlimit64 sets resource {res} (no effect)"), 0, cite) {
                         return Reply::Linux;
                     }
                 } else if !self.rule("rlimit", c, format!("limit of resource {res}"), 0, cite) {
                     return Reply::Linux;
                 }
-                let v = t.rlimits.iter().find(|r| r.0 == Some(res)).or(t.rlimits.iter().find(|r| r.0.is_none())).map_or((u64::MAX, u64::MAX), |r| (r.1, r.2));
                 if old == 0 {
                     return Reply::Value(0);
                 }
@@ -526,7 +738,7 @@ impl Sup<'_> {
         Reply::Linux
     }
 
-    fn stat(&mut self, c: &Call, cite: &str, fdtime: bool) -> Reply {
+    fn stat(&mut self, c: &Call, cite: &str, fdtime: bool, kept: bool) -> Reply {
         const EMPTY: u64 = 0x1000;
         let a = c.a;
         let (dfd, pva, fl, buf, xt) = match c.nr {
@@ -536,7 +748,7 @@ impl Sup<'_> {
             _ => (AT_FDCWD, a[0], 0, a[1], false),
         };
         let empty = c.nr == 5 || (fl & EMPTY != 0 && self.cstr(c, pva, 2).is_some_and(|s| s.is_empty()));
-        let (m, by_fd, what) = if empty {
+        let (mut m, ino, by_fd, what) = if empty {
             let (md, path) = if dfd == AT_FDCWD {
                 (std::fs::metadata(format!("/proc/{}/cwd", c.tid)).ok(), std::fs::read_link(format!("/proc/{}/cwd", c.tid)).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
             } else {
@@ -546,6 +758,8 @@ impl Sup<'_> {
             let ft = md.file_type();
             let (mode, size, ino) = if self.is_console(&md) {
                 (0o020620, 0, 1)
+            } else if self.device(&path) {
+                (0o020666, 0, 3)
             } else if ft.is_dir() {
                 (0o040755, 0, ino_of(&path))
             } else if ft.is_fifo() {
@@ -557,7 +771,7 @@ impl Sup<'_> {
             } else {
                 (0o600, 0, 3)
             };
-            (Meta { mode, size, ino, mtime: md.mtime() as u64, real_mode: md.mode(), file: ft.is_file() }, true, path)
+            (Meta { mode, size, ino, times: times_of(&md), real_mode: md.mode(), file: ft.is_file() }, Some(md.ino()), true, path)
         } else {
             let path = match self.resolve(c, dfd, pva) {
                 Ok(p) => p,
@@ -567,34 +781,45 @@ impl Sup<'_> {
                 return r;
             }
             let Ok(md) = std::fs::metadata(&path) else { return Reply::Value(-ENOENT) };
-            let (mode, size) = if md.is_dir() { (0o040755, 0) } else { (0o100644, md.len()) };
-            (Meta { mode, size, ino: ino_of(&path), mtime: md.mtime() as u64, real_mode: md.mode(), file: md.is_file() }, false, path)
+            let dev = self.device(&path);
+            let (mode, size) = if dev { (0o020666, 0) } else if md.is_dir() { (0o040755, 0) } else { (0o100644, md.len()) };
+            (Meta { mode, size, ino: ino_of(&path), times: times_of(&md), real_mode: md.mode(), file: md.is_file() }, (!dev).then(|| md.ino()), false, path)
         };
         let call = format!("{} {}", names::name(c.nr), quoted(what.as_bytes()));
         if !self.rule("stat", c, call.clone(), 0, cite) {
             return Reply::Linux;
         }
+        let disk = m.file || m.mode & 0o170000 == 0o040000;
         let mut mode = m.mode;
-        if m.file && m.real_mode & 0o111 != 0 && !self.rule("stat.mode", c, format!("{call}: no execute bit"), 0, cite) {
-            mode = m.real_mode;
-        }
-        let mut mtime = m.mtime;
-        if m.file || m.mode & 0o170000 == 0o040000 {
-            if by_fd {
-                if !fdtime && self.rule("stat.fdtime", c, format!("{call}: time 0 by descriptor"), 0, cite) {
-                    mtime = 0;
-                }
-            } else if !xt && self.rule("stat.time", c, format!("{call}: time 0 by path"), 0, cite) {
-                mtime = 0;
+        if kept && disk {
+            m.ino = ino.unwrap_or(m.ino); // the object's identity: it stays with a rename
+            if m.file {
+                mode = if runs(&what) { 0o100755 } else { 0o100644 };
             }
-        } else {
-            mtime = 0;
         }
-        let b = if xt { statx_bytes(&m, mode, mtime) } else { stat_bytes(&m, mode, mtime) };
+        // what a program does with a mode is mostly to ask whether the file runs
+        if m.file && (m.real_mode & 0o111 != 0) != (mode & 0o111 != 0) {
+            let why = if mode & 0o111 != 0 { "shown as a program" } else { "no execute bit" };
+            if !self.rule("stat.mode", c, format!("{call}: {why}"), 0, cite) {
+                mode = m.real_mode;
+            }
+        }
+        // every time of a copy that keeps none is its file's last change, in whole seconds
+        let mut times = if kept { m.times } else { [(m.times[1].0, 0); 3] };
+        if !disk {
+            times = Times::default();
+        } else if by_fd {
+            if !fdtime && self.rule("stat.fdtime", c, format!("{call}: time 0 by descriptor"), 0, cite) {
+                times = Times::default();
+            }
+        } else if !xt && !kept && self.rule("stat.time", c, format!("{call}: time 0 by path"), 0, cite) {
+            times = Times::default();
+        }
+        let b = if xt { statx_bytes(&m, mode, times) } else { stat_bytes(&m, mode, times) };
         self.give(c, buf, &b, 0)
     }
 
-    fn open(&mut self, c: &Call, dfd: i64, pva: u64, fl: u64, cite: &str) -> Reply {
+    fn open(&mut self, c: &Call, dfd: i64, pva: u64, fl: u64, cite: &str, place: bool) -> Reply {
         const O_CREAT: u64 = 0o100;
         const O_EXCL: u64 = 0o200;
         const O_TRUNC: u64 = 0o1000;
@@ -602,8 +827,14 @@ impl Sup<'_> {
             Ok(p) => p,
             Err(e) => return Reply::Value(e),
         };
+        if place && fl & O_CREAT != 0 && self.hidden(&path) {
+            return self.differs("open.write", c, format!("{} \"{path}\" flags {fl:#o}", names::name(c.nr)), -EACCES, cite);
+        }
         if let Some(r) = self.absent(c, &path) {
             return r;
+        }
+        if self.device(&path) {
+            return Reply::Linux;
         }
         let write = fl & 3 != 0 || fl & O_TRUNC != 0;
         if fl & 0o4010000 != 0 {
@@ -618,7 +849,7 @@ impl Sup<'_> {
             }
             Ok(_) if fl & O_CREAT != 0 && fl & O_EXCL != 0 => {}
             Ok(_) if write && !self.may_write(&path) => return self.differs("open.write", c, call, -EACCES, cite),
-            Ok(_) if fl & O_TRUNC != 0 => self.held("unlinked-open", c, &path), // the layer unlinks and creates anew
+            Ok(_) if fl & O_TRUNC != 0 && !place => self.held("unlinked-open", c, &path), // the layer unlinks and creates anew
             Ok(_) => {}
             Err(_) if fl & O_CREAT != 0 && !self.may_write(&path) => return self.differs("open.write", c, call, -EACCES, cite),
             Err(_) => {}
@@ -626,9 +857,13 @@ impl Sup<'_> {
         Reply::Linux
     }
 
-    fn strings(&self, c: &Call, mut va: u64) -> Result<Vec<Vec<u8>>, i64> {
+    /// `total` is what the strings before took; the layer may count both lists together.
+    fn strings(&self, c: &Call, mut va: u64, total: &mut u64) -> Result<Vec<Vec<u8>>, i64> {
         let l = &self.t.limits;
-        let (mut v, mut total) = (Vec::new(), 0);
+        let mut v = Vec::new();
+        if !l.exec_joint {
+            *total = 0;
+        }
         if va == 0 {
             return Ok(v);
         }
@@ -638,8 +873,8 @@ impl Sup<'_> {
                 return Ok(v);
             }
             let s = self.cstr(c, p, l.exec_str as usize).ok_or(-EFAULT)?;
-            total += s.len() as u64 + 1;
-            if v.len() as u64 >= l.exec_args || total > l.exec_bytes {
+            *total += s.len() as u64 + l.exec_each;
+            if v.len() as u64 >= l.exec_args || *total > l.exec_bytes {
                 return Err(-E2BIG);
             }
             v.push(s);
@@ -662,9 +897,9 @@ impl Sup<'_> {
         if let Some(r) = self.absent(c, &path) {
             return r;
         }
-        let mut label = String::new();
+        let (mut label, mut total) = (String::new(), 0);
         for (i, va) in [c.a[1], c.a[2]].into_iter().enumerate() {
-            match self.strings(c, va) {
+            match self.strings(c, va, &mut total) {
                 Ok(v) => {
                     if i == 0 {
                         label = describe(&v);
@@ -815,7 +1050,7 @@ impl Sup<'_> {
                     if c.a[1] & 0x80 == 0 {
                         self.unshaped("futex-shared", c, format!("futex(op {:#x})", c.a[1]));
                     }
-                    if c.a[1] & 0x100 != 0 && req == 9 && c.a[3] != 0 {
+                    if c.a[1] & 0x100 != 0 && req == 9 && c.a[3] != 0 && !self.wall() {
                         self.unshaped("futex-realtime", c, format!("futex(op {:#x})", c.a[1]));
                     }
                 }

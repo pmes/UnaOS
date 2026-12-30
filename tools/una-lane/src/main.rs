@@ -8,7 +8,8 @@ use una_lane::{read, report, sup};
 const USAGE: &str = "una-lane: UnaOS-shaped Linux
 
   una-lane table [--linuxabi DIR] [--hand FILE]
-      read UnaOS's Linux ABI layer and print what it answers
+      read UnaOS's Linux ABI layer and print what it answers. FILE goes with the copy in DIR: hand.tsv with this
+      tree's, hand-bench.tsv with the bench's (branch exec-selfhost)
   una-lane run [--linuxabi DIR] [--hand FILE] --home DIR [options] -- PROGRAM ARGS...
       run a Linux program with those answers (root; Linux 5.19 or later)
 
@@ -87,7 +88,7 @@ fn main() {
             }
         }
     }
-    println!("una-lane: {} lines of the answers are written by hand (hand.tsv), the rest read from {}", t.hand.len(), dir.display());
+    println!("una-lane: {} lines of the answers are written by hand ({}), the rest read from {}", t.hand.len(), hand.file_name().unwrap_or_default().display(), dir.display());
     println!("una-lane: waived {names:?} raised {raised:?}{}", if off { "; SHAPING OFF" } else { "" });
     let cfg = sup::Config {
         home: format!("{}/", home.display()),

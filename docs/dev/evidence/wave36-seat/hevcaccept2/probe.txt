@@ -1,0 +1,18 @@
+ 19:05:23 up  1:11,  0 user,  load average: 4.94, 4.26, 4.33
+old 20000 pictures, 180067 bytes: 714.591856ms, 20000 frames, counted 0 B, resident +9 MB, None
+tip 20000 pictures, 180067 bytes: 50.307977ms, 20000 frames, counted 10627974 B, resident +5 MB, None
+old 40000 pictures, 360067 bytes: 4.529636696s, 40000 frames, counted 0 B, resident +16 MB, None
+tip 40000 pictures, 360067 bytes: 114.088169ms, 40000 frames, counted 21252998 B, resident +9 MB, None
+old 80000 pictures, 720067 bytes: 20.322875818s, 80000 frames, counted 0 B, resident +32 MB, None
+tip 80000 pictures, 720067 bytes: 192.690235ms, 80000 frames, counted 42503046 B, resident +19 MB, None
+
+control (-16,-16): ACCEPTED, luma rows 28..32 from x 16:
+   [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200]
+   [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200]
+   [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200]
+   [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200]
+own block whole (0,0): hevc: unsupported (intra block copy outside the decoded region (HEVCREXT-SCC))
+own block by 1 sample (-15,-15): hevc: unsupported (intra block copy outside the decoded region (HEVCREXT-SCC))
+own first 4x4 (-12,-12): hevc: unsupported (intra block copy outside the decoded region (HEVCREXT-SCC))
+(-11,-12), past the first 4x4: hevc: unsupported (intra block copy outside the decoded region (HEVCREXT-SCC))
+second block from the first block of its own coding unit (0,-16) then (0,-8): hevc: unsupported (intra block copy outside the decoded region (HEVCREXT-SCC))

@@ -340,6 +340,106 @@ fn what_is_not_judged_is_counted_on_the_last_line() {
     }
 }
 
+/// This tree's copy with the calls of the bench's added and its answers named: the shapes of hand-bench.tsv are asked, though
+/// the bench's source is not here. `(folder, hand file)`
+fn like_the_benchs() -> (PathBuf, PathBuf) {
+    let m = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let crates = m.join("../../unaos/crates").canonicalize().unwrap();
+    let to = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("like-bench-{}", std::process::id()));
+    let abi = "kernel/src/arch/x86_64/linuxabi";
+    let mut files: Vec<String> = std::fs::read_dir(crates.join(abi)).unwrap().flatten().map(|e| format!("{abi}/{}", e.file_name().to_string_lossy())).collect();
+    files.extend(["kernel/src/shell.rs", "kernel/src/fs/vfs.rs", "kernel/src/fs/bootdisk.rs", "una-abi/src/lib.rs"].map(String::from));
+    for f in files {
+        let mut b = std::fs::read_to_string(crates.join(&f)).unwrap();
+        for (n, from, with) in [
+            ("sys3.rs", "332 => statx(p, a),", "332 => statx(p, a),\n        86 | 265 | 137 | 138 | 280 | 160 | 92 | 439 => statx(p, a),"),
+            ("sys.rs", "        72 => do_fcntl(", "        72 if (5..=7).contains(&a[1]) => locks(p, a),\n        72 => do_fcntl("),
+            ("fd.rs", "/// A fresh pipe:", "pub const NULL: &str = \"/dev/null\";\n/// A fresh pipe:"),
+        ] {
+            if f == format!("{abi}/{n}") {
+                assert!(b.contains(from), "{f} has no {from:?}: this test's edit is stale");
+                b = b.replacen(from, with, 1);
+            }
+        }
+        let p = to.join(&f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, b).unwrap();
+    }
+    let mut h = String::new();
+    let hand = std::fs::read_to_string(m.join("hand.tsv")).unwrap();
+    let print = |k: &str| hand.lines().find(|l| l.starts_with(&format!("{k}\t"))).unwrap().split('\t').nth(4).unwrap().to_string();
+    for l in hand.lines() {
+        let mut c: Vec<&str> = l.split('\t').collect();
+        if c.len() == 7 {
+            c[1] = match (c[0], c[1]) {
+                ("91,93", _) => "chmod+rw",
+                ("229", k) => k,
+                (_, "stat") => "stat+kept",
+                (_, "open") => "open+place",
+                (_, "mkdir") => "mkdir+seen",
+                (_, "unlink") => "unlink+seen",
+                (_, "rename") => "rename+over",
+                (_, "chmod") => "chmod+rw",
+                (_, "clock") => "clock+wall",
+                ("302", _) => "rlimit+fixed",
+                (_, k) => k,
+            };
+        }
+        h.push_str(&c.join("\t"));
+        h.push('\n');
+    }
+    let (statx, fcntl, pipe) = (print("332"), print("72"), print("pipe"));
+    for (k, s) in [("86,265", "link"), ("137,138", "statfs"), ("280", "utimens"), ("160", "rlimit+fixed"), ("92", "chown"), ("439", "access")] {
+        h.push_str(&format!("{k}\t{s}\tsys3.rs:1\tstatx\t{statx}\tread\tasked by a test\n"));
+    }
+    h.push_str(&format!("72/5,72/6,72/7\tlinux\tsys.rs:1\tdo_fcntl\t{fcntl}\t-\tlocks\npath:/dev/null\tlinux\tfd.rs:1\tnew_pipe\t{pipe}\tread\tthere\n"));
+    let why = read::table(&to.join(abi), &h).unwrap_err();
+    assert_eq!(why.len(), 1, "{why:#?}");
+    let g = why[0].rsplit('(').next().unwrap().trim_end_matches(')');
+    h.push_str(&format!("72-if\tnote\tsys.rs:1\tguard\t{g}\tread\tlocks\n"));
+    std::fs::write(to.join("hand.tsv"), h).unwrap();
+    (to.join(abi), to.join("hand.tsv"))
+}
+
+#[test]
+fn a_layer_that_keeps_times_dates_and_open_files() {
+    let (dir, hand) = like_the_benchs();
+    let base = ["--linuxabi", dir.to_str().unwrap(), "--hand", hand.to_str().unwrap()];
+    let Some(r) = ask("kept", &[], &base) else { return };
+    let (s, d) = (0o100755, 1_100_000_000);
+    for (k, v) in [
+        ("mode_script", s), ("mode_plain", 0o100644), ("mode_noexec", 0o100644), ("utimens", 0), ("stat", 0), ("fstat", 0), ("newfstatat", 0), ("statx", 0),
+        ("mtime", d), ("mtime_ns", 987_654_321), ("atime", 1_000_000_000), ("atime_ns", 123_456_789), ("xmtime", d), ("xmtime_ns", 987_654_321),
+        ("utimens_out", -1), ("utimens_none", -2), ("utimens_flag", -22), ("mkdir_there", -17), ("mkdir_out", -13), ("unlink_none", -2), ("unlink_out", -13),
+        ("onto", 0), ("onto_open", -16), ("onto_folder", -13), ("chmod", 0), ("chmod_ro", -1), ("fchmod_ro", -1), ("chown", 0), ("chown_other", -1),
+        ("link", -1), ("link_there", -17), ("link_none", -2), ("statfs", 0), ("volume", 0x554e_4146), ("free", 1), ("fstatfs", 0), ("access2", 0),
+        ("limit", -1), ("limit_same", 0), ("clock_bad", -22), ("rest", 0), ("null", 1), ("null_mode", 0o020666), ("tty", -2), ("onto_null", -13),
+        ("new_dev", -13), ("setlk", 0), ("ofd", -22),
+    ] {
+        r.is(k, v);
+    }
+    // each of the four that tell a time tells the same one: the names repeat, once a call
+    for k in ["mtime=1100000000", "mtime_ns=987654321", "atime=1000000000", "atime_ns=123456789"] {
+        assert_eq!(r.1.lines().filter(|l| *l == k).count(), 3, "{k}\n{}", r.1);
+    }
+    for k in ["date", "vdate", "vcoarse", "time"] {
+        assert!(r.at(k) > 1_700_000_000, "{k}\n{}", r.1);
+    }
+    for k in ["uptime", "vuptime"] {
+        assert!((0..1_000_000_000).contains(&r.at(k)), "{k}\n{}", r.1);
+    }
+    r.is("vbad", -22);
+    assert!(!Path::new("/dev/una-lane-probe").exists());
+    // waived, Linux answers
+    let w = ask("kept", &[], &[&base[..], &["--waive", "link,chmod.refused,rlimit.set"]].concat()).unwrap();
+    for k in ["link", "chmod_ro", "limit"] {
+        w.is(k, 0);
+    }
+    ask("kept", &[], &[&base[..], &["--waive", "rename.open"]].concat()).unwrap().is("onto_open", 0);
+    // the filter lets a lock through without asking, and the last line names no loss of an open file
+    assert!(r.1.contains("unlinked-open=0 renamed-open=0") && !r.1.contains("fcntl.F_SETLK "), "{}", r.1);
+}
+
 #[test]
 fn off_shapes_nothing() {
     let Some(r) = ask("ioctl", &[], &["--off"]) else { return };
