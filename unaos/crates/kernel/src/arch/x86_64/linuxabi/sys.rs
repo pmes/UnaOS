@@ -511,7 +511,20 @@ pub fn write_piece(pin: &crate::fs::openobj::Pin, at: u64, v: &[u8]) -> (usize, 
 /// Between two pieces of a long read or write, with no descriptor's lock held: the core's other tasks run (SR10885). `true` = the program
 /// is being ended.
 fn between() -> bool {
-    if WRITE_WHOLE.load(Ordering::Relaxed) { crate::arch::sched::current_kill_armed() } else { crate::fs::diskwait::pause() }
+    if WRITE_WHOLE.load(Ordering::Relaxed) {
+        return crate::arch::sched::current_kill_armed();
+    }
+    // A system call runs with interrupts off, so the timer that wakes the others is still waiting: it is taken first, or they would be
+    // found asleep and wait for one piece more.
+    use x86_64::instructions::{interrupts, nop};
+    let _kept = crate::fs::diskwait::kept();
+    let off = !interrupts::are_enabled();
+    interrupts::enable();
+    nop();
+    if off {
+        interrupts::disable();
+    }
+    crate::fs::diskwait::pause()
 }
 
 /// [`obj_read`], a piece at a time.
