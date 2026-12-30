@@ -10561,6 +10561,65 @@ test_selfhost() {
     scan_serial_faults "$log"
 }
 
+# SELFHOSTMAP (LEDGER SR10790): `./arroyo test-selfbuild [secs]` — the six self-build rungs (`tests selfbuild` .. `tests selfbuild6`)
+# RUN on UnaOS in one headless boot. It is the card road, not `test`'s: the payload with rustc is past what a `fat:rw:` directory
+# can carry, and `/lib` is a directory of the UnaFS root. `esp_x86` lays the card (UNAOS_UNAFS=1), the lane's own list
+# (fixtures/lanes/selfbuild/TESTS.LIST) rides the ESP through UNAOS_BOOTLIST_STAGE, and the kernel's own list runner (BOOTLIST
+# B817) runs it at `[desktop] built`: no typist, no `tests-at-boot` battery beside it. The guest has NO NIC (`-nic none`).
+# Knobs: UNAOS_SELFBUILD_MEM (guest RAM, default 6G), UNAOS_SELFBUILD_NOBUILD=1 (boot the card already laid), UNAOS_SELFBUILD_BUILDONLY=1 (lay it, no boot).
+# VERDICT: the six wire lines, read with awk. Fewer than six = TRUNCATED, never a pass; a rung that prints SKIP or FAIL, or an
+# `oom` probe (the kernel's own rung-6 verdict calls that PASS), is NOT-ALL-OK. rc 0 only when all six PASS with no `oom`/`skip`.
+test_selfbuild() {
+    local secs="${1:-3600}" p code="" vars="" t0 t=0 qpid n
+    if [ -z "${UNAOS_SELFBUILDLANE:-}" ]; then   # re-exec: `_feats` is composed at script load (test_selfhost's note)
+        exec env -u UNAOS_TESTS_AT_BOOT UNAOS_SELFBUILDLANE=1 UNAOS_WITNESS=1 UNAOS_LOGIN=1 UNAOS_LINUXABI=1 UNAOS_UNAFS=1 UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_AHCIROOT=1 \
+             UNAOS_NOSRC=1 UNAOS_BOOTLIST_STAGE="${WORKSPACE_DIR}/fixtures/lanes/selfbuild" "$0" test-selfbuild "$secs"
+    fi
+    local tgt="${WORKSPACE_DIR}/target" mem="${UNAOS_SELFBUILD_MEM:-6G}"
+    local card="${tgt}/unaos-x86-card.img" log="${tgt}/serial-selfbuild.log" vcopy="${tgt}/OVMF_VARS-selfbuild.fd"
+    if [ -z "${UNAOS_SELFBUILD_NOBUILD:-}" ]; then
+        # esp_x86 lays the flight's TESTS.LIST last, over the carried one: this lane's list is the one its card must hold.
+        bootlist_stage() { cp "${WORKSPACE_DIR}/fixtures/lanes/selfbuild/TESTS.LIST" "$1/TESTS.LIST" && echo "   SELFBUILDLANE: TESTS.LIST = fixtures/lanes/selfbuild (${1#${WORKSPACE_DIR}/})"; }
+        esp_x86 || return 1
+    fi
+    [ -z "${UNAOS_SELFBUILD_BUILDONLY:-}" ] || return 0
+    [ -f "$card" ] || { echo -e "${COLOR_RED}✖ test-selfbuild: no card image at ${card}${COLOR_RESET}"; return 1; }
+    for p in /usr/share/OVMF/OVMF_CODE.fd /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/edk2-ovmf/x64/OVMF_CODE.fd; do [ -f "$p" ] && { code="$p"; break; }; done
+    [ -n "$code" ] || { echo -e "${COLOR_RED}✖ test-selfbuild: OVMF code firmware not found — NO VERDICT${COLOR_RESET}"; return 1; }
+    vars="${code/OVMF_CODE/OVMF_VARS}"; cp -f "$vars" "$vcopy"; rm -f "$log"
+    echo -e "${COLOR_CYAN}⚡ SELFBUILDLANE: ${card} as the only disk, mem=${mem} smp=${UNAOS_SMP:-6} nic=none, ${secs}s at most; serial -> ${log}${COLOR_RESET}"
+    local port="${UNAOS_QMP_PORT:-4490}" tlog="${tgt}/selfbuild-typist.log"   # the desktop (and so BOOTLIST) waits for a sign-in: the first-user form is typed into this guest
+    while lsof -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; do port=$((port + 1)); done
+    . "${WORKSPACE_DIR}/scripts/typist.sh"; rm -f "$tlog"
+    TYPIST_PORT="$port" TYPIST_LOG="$log"
+    typist_start "$tlog" "$secs" "$FIRSTUSER_PHASE" "[login] recovery words shown|Continue on the recovery words (Enter after the dwell)|ret"
+    t0=$(date +%s)
+    qemu-system-x86_64 -machine "${UNAOS_QEMU_MACHINE:-pc-q35-10.0}" -m "$mem" -smp "${UNAOS_SMP:-6}" -cpu "${UNAOS_CPU:-qemu64,+x2apic}" \
+        ${UNAOS_SELFBUILD_KVM:+-enable-kvm} -drive "if=pflash,unit=0,format=raw,readonly=on,file=${code}" -drive "if=pflash,unit=1,format=raw,file=${vcopy}" \
+        -drive "if=none,id=ssd,format=raw,snapshot=on,file=${card}" -device ide-hd,drive=ssd,bootindex=0 \
+        -device isa-debug-exit,iobase=0xf4,iosize=0x04 -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -nic none -qmp "tcp:127.0.0.1:${port},server,nowait" \
+        -display none -serial "file:${log}" > "${tgt}/selfbuild-qemu.out" 2>&1 &
+    qpid=$!
+    while [ "$t" -lt "$secs" ] && kill -0 "$qpid" 2>/dev/null; do
+        [ -f "$log" ] && awk 'index($0, ":: BOOTLIST: ran=") { f = 1 } END { exit f ? 0 : 1 }' "$log" && { sleep 3; break; }
+        sleep 3; t=$(( $(date +%s) - t0 ))
+    done
+    kill "$qpid" 2>/dev/null || true; wait "$qpid" 2>/dev/null || true
+    [ -n "${typist:-}" ] && { kill "$typist" 2>/dev/null || true; wait "$typist" 2>/dev/null || true; }
+    [ -s "$log" ] || { echo -e "${COLOR_RED}✖ test-selfbuild: no serial bytes at ${log} — NO VERDICT (QEMU: target/selfbuild-qemu.out)${COLOR_RESET}"; return 4; }
+    awk 'match($0, /:: SELFBUILD[1-6]: /) { print "  " substr($0, RSTART) }' "$log"
+    n="$(awk 'match($0, /:: SELFBUILD[1-6]: /) { s[substr($0, RSTART + 12, 1)] = 1 } END { c = 0; for (k in s) c++; print c }' "$log")"
+    if [ "$n" -ne 6 ]; then
+        echo -e "${COLOR_RED}❌ SELFBUILDLANE: lines=${n}/6 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> TRUNCATED (rc=1)${COLOR_RESET}"; return 1
+    fi
+    # each rung's LAST line is judged (the list runs rung 1 twice: the first verb after the sign-in can meet a busy volume)
+    if awk 'match($0, /:: SELFBUILD[1-6]: /) { r[substr($0, RSTART + 12, 1)] = substr($0, RSTART) } END { for (k in r) if (r[k] !~ /-> PASS ::/ || r[k] ~ /=(oom|skip|fail)/) bad = 1; exit bad }' "$log"; then
+        echo -e "${COLOR_GREEN}✅ SELFBUILDLANE: lines=6/6 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> ALL-OK${COLOR_RESET}"
+    else
+        echo -e "${COLOR_RED}❌ SELFBUILDLANE: lines=6/6 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> NOT-ALL-OK (rc=1)${COLOR_RESET}"; return 1
+    fi
+}
+
 # INSTALLTYPIST: `./arroyo test-install [secs]` — THE INSTALLER, DRIVEN THE WAY AN OPERATOR DRIVES IT.
 #
 # WHAT IT IS. `test_fat`'s shape (arm the fixture, then hand the wall to `test_x86_64`, whose verdict
@@ -15795,6 +15854,9 @@ case "${1:-}" in
     test-fat|test_fat)
         test_fat "${2:-part}" "${3:-30}"
         ;;
+    test-selfbuild|test_selfbuild)
+        test_selfbuild "${2:-3600}"   # SELFHOSTMAP (SR10790)
+        ;;
     test-selfhost|test_selfhost|selfhost)
         test_selfhost "${2:-sf}" "${3:-180}"
         ;;
@@ -15920,7 +15982,7 @@ case "${1:-}" in
         ;;
     *)
         echo -e "${COLOR_RED}Unknown command: $1${COLOR_RESET}"
-        echo "Usage: ./arroyo [state|x86|arm|test [secs]|test-arm [secs]|check|build|esp-x86|esp-arm|esp-jetson|esp-jetson-img|vm-image|fat-img|test-fat [part|gpt|p16|sf] [secs]|test-selfhost [part|gpt|p16|sf] [secs]|test-install [secs]|test-ptr [secs]|test-splash [secs]|test-aether-pages [secs]|kernel8|kernel8-run|kernel8-test [--desk] [secs] (the Pi desktop: ./arroyo kernel8-test --desk 300)|kernel8-install [secs]|battery|knoboff <feature> [baseline-ref]|gates [--list|--selftest]|jobs-image|twoboot [--card] [--judge <log1> [<log2> [<log3> <log4>]]]|clean]"
+        echo "Usage: ./arroyo [state|x86|arm|test [secs]|test-arm [secs]|check|build|esp-x86|esp-arm|esp-jetson|esp-jetson-img|vm-image|fat-img|test-fat [part|gpt|p16|sf] [secs]|test-selfhost [part|gpt|p16|sf] [secs]|test-selfbuild [secs]|test-install [secs]|test-ptr [secs]|test-splash [secs]|test-aether-pages [secs]|kernel8|kernel8-run|kernel8-test [--desk] [secs] (the Pi desktop: ./arroyo kernel8-test --desk 300)|kernel8-install [secs]|battery|knoboff <feature> [baseline-ref]|gates [--list|--selftest]|jobs-image|twoboot [--card] [--judge <log1> [<log2> [<log3> <log4>]]]|clean]"
         exit 1
         ;;
 esac

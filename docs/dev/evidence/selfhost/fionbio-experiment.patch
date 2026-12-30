@@ -1,0 +1,22 @@
+diff --git a/unaos/crates/kernel/src/arch/x86_64/linuxabi/sys.rs b/unaos/crates/kernel/src/arch/x86_64/linuxabi/sys.rs
+index 3a043a88a..057cccd1c 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/linuxabi/sys.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/linuxabi/sys.rs
+@@ -1012,6 +1012,17 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
+                 w[0..2].copy_from_slice(&25u16.to_le_bytes());
+                 w[2..4].copy_from_slice(&80u16.to_le_bytes());
+                 if p.asp.copy_out(a[2], &w, false) { 0 } else { -EFAULT }
++            } else if a[1] == 0x5421 {
++                // FIONBIO: *arg != 0 sets O_NONBLOCK on the open description, 0 clears it
++                let mut v = [0u8; 4];
++                match get(p, a[0]) {
++                    None => -EBADF,
++                    Some(_) if !p.asp.copy_in(a[2], &mut v) => -EFAULT,
++                    Some(d) => {
++                        if v != [0u8; 4] { d.flags.fetch_or(fd::O_NONBLOCK, Ordering::Relaxed); } else { d.flags.fetch_and(!fd::O_NONBLOCK, Ordering::Relaxed); }
++                        0
++                    }
++                }
+             } else {
+                 -ENOTTY
+             }

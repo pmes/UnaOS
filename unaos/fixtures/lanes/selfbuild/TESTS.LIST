@@ -1,0 +1,9 @@
+# `./arroyo test-selfbuild` (LEDGER SR10790): the six self-build rungs. @<s> = the budget of one line (the kernel caps it at 3600).
+# selfbuild is listed twice: the first verb after the sign-in can meet a busy volume and SKIP. The lane judges each rung's LAST line.
+selfbuild @600
+selfbuild @600
+selfbuild2 @600
+selfbuild3 @600
+selfbuild4 @600
+selfbuild5 @1800
+selfbuild6 @3600

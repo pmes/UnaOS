@@ -1,0 +1,65 @@
+The lane test-selfbuild, 2026-12-30. QEMU with KVM, 6 GB, 6 cores, no NIC, the card as the only disk (snapshot=on), tree 227eb2e6a plus this branch.
+
+== run A: kernel source as committed; the list ran each rung once, rung 1 first
+:: SELFBUILD1: tcc=skip hello=skip probe=none probe_syscalls=0 probe_missing=[] -> SKIP reason=tcc-hello-not-staged ::
+:: SELFBUILD2: kat2=ok probe=ok hi=1 cat_lines=23 probe_syscalls=47 probe_missing=[] -> PASS ::
+:: SELFBUILD3: mmap=ok shared=ok anon_mib=256 resident_pages=256 libc=musl tcc_libc=ok -> PASS ::
+:: SELFBUILD4: rust=ok threads=4 counter=400000 hashmap=ok fs=ok panic_caught=1 fork=ok pipe=ok exec_lazy=1 cow_pages=807 -> PASS ::
+:: SELFBUILD5: mremap=ok altstack=ok lld=ok link_ms=16854 link_peak_mib=21 relink_runs=1 -> PASS ::
+:: SELFBUILD6: dyn=ok lld_dyn=skip rustc_version=ok rustc_hello=fail(exit=101) proc_macro=fail(exit=101) relocs=265481 ms=149103 -> FAIL ::
+:: BOOTLIST: ran=6 pass=5 fail=1 skip=0 heavy=none ms=181291 ::
+[selfbuild6] dyn: verdict=ok rss_mib=1 ms=224
+[selfbuild6] lld_dyn: load: /lib/rustc/lib/rustlib/x86_64-unknown-linux-musl/bin/rust-lld: skip(window): ET_EXEC at 0x400000..0x8d34000 is outside the image window 0x10000..0x4000000
+[selfbuild6] lld_dyn: verdict=skip rss_mib=0 ms=0
+[selfbuild6] rustc_version: verdict=ok rss_mib=11 ms=3424
+[selfbuild6] rustc load: objects=4 pages_mapped=57014 relocs=265481 load_ms=5369 read_bytes=9612423
+[selfbuild6] rustc_hello: thread 'rustc' (3) panicked at /rustc/da80ed0708a09dc096c184345d6eb42cbcd50a1e/library/std/src/process.rs:2487:21:
+[selfbuild6] rustc_hello: called `Result::unwrap()` on an `Err` value: Os { code: 25, kind: Uncategorized, message: "Not a tty" }
+[selfbuild6] rustc_hello: verdict=fail(exit=101) rss_mib=60 ms=73633
+[selfbuild6] proc_macro: thread 'rustc' (3) panicked at /rustc/da80ed0708a09dc096c184345d6eb42cbcd50a1e/library/std/src/process.rs:2487:21:
+[selfbuild6] proc_macro: called `Result::unwrap()` on an `Err` value: Os { code: 25, kind: Uncategorized, message: "Not a tty" }
+[selfbuild6] proc_macro: verdict=fail(exit=101) rss_mib=49 ms=65955
+[selfbuild6] kernel: loads=4 dlopens=2 dlsyms=3 faults_file=34938 faults_anon=53363 refusals=0 pool_peak=16534
+❌ SELFBUILDLANE: lines=6/6 qemu_s=207 mem=6G -> NOT-ALL-OK (rc=1)
+
+== run B: EXPERIMENT, fionbio-experiment.patch applied (not in the tree); rung 1 last
+:: SELFBUILD2: kat2=skip probe=none hi=skip cat_lines=0 probe_syscalls=0 probe_missing=[] -> SKIP reason=folder-check-failed path=/home/una/SELFBLD2 err=Backend("busy") ::
+:: SELFBUILD3: mmap=ok shared=ok anon_mib=256 resident_pages=256 libc=musl tcc_libc=ok -> PASS ::
+:: SELFBUILD4: rust=ok threads=4 counter=400000 hashmap=ok fs=ok panic_caught=1 fork=ok pipe=ok exec_lazy=1 cow_pages=807 -> PASS ::
+:: SELFBUILD5: mremap=ok altstack=ok lld=ok link_ms=15750 link_peak_mib=21 relink_runs=1 -> PASS ::
+:: SELFBUILD6: dyn=ok lld_dyn=skip rustc_version=ok rustc_hello=ok proc_macro=ok relocs=265481 ms=343398 -> PASS ::
+:: SELFBUILD1: tcc=ok hello=ok probe=busybox probe_syscalls=163 probe_missing=[] -> PASS ::
+:: BOOTLIST: ran=6 pass=5 fail=1 skip=0 heavy=none ms=375816 ::
+[selfbuild6] dyn: verdict=ok rss_mib=1 ms=210
+[selfbuild6] lld_dyn: load: /lib/rustc/lib/rustlib/x86_64-unknown-linux-musl/bin/rust-lld: skip(window): ET_EXEC at 0x400000..0x8d34000 is outside the image window 0x10000..0x4000000
+[selfbuild6] lld_dyn: verdict=skip rss_mib=0 ms=0
+[selfbuild6] rustc_version: verdict=ok rss_mib=11 ms=4979
+[selfbuild6] rustc load: objects=4 pages_mapped=57014 relocs=265481 load_ms=7272 read_bytes=9612423
+[selfbuild6] rustc_hello: verdict=ok rss_mib=60 ms=178280
+[selfbuild6] rustc_hello: verdict=ok rss_mib=1 ms=190
+[selfbuild6] proc_macro: verdict=ok rss_mib=49 ms=151823
+[selfbuild6] proc_macro: verdict=ok rss_mib=1 ms=102
+[selfbuild6] kernel: loads=4 dlopens=2 dlsyms=3 faults_file=48200 faults_anon=56753 refusals=0 pool_peak=16534
+❌ SELFBUILDLANE: lines=6/6 qemu_s=401 mem=6G -> NOT-ALL-OK (rc=1)
+
+== run C: kernel source and lane as committed; rung 1 listed twice
+:: SELFBUILD1: tcc=ok hello=ok probe=busybox probe_syscalls=163 probe_missing=[] -> PASS ::
+:: SELFBUILD1: tcc=ok hello=ok probe=busybox probe_syscalls=163 probe_missing=[] -> PASS ::
+:: SELFBUILD2: kat2=ok probe=ok hi=1 cat_lines=23 probe_syscalls=47 probe_missing=[] -> PASS ::
+:: SELFBUILD3: mmap=ok shared=ok anon_mib=256 resident_pages=256 libc=musl tcc_libc=ok -> PASS ::
+:: SELFBUILD4: rust=ok threads=4 counter=400000 hashmap=ok fs=ok panic_caught=1 fork=ok pipe=ok exec_lazy=1 cow_pages=807 -> PASS ::
+:: SELFBUILD5: mremap=ok altstack=ok lld=ok link_ms=23066 link_peak_mib=21 relink_runs=1 -> PASS ::
+:: SELFBUILD6: dyn=ok lld_dyn=skip rustc_version=ok rustc_hello=fail(exit=1) proc_macro=fail(exit=101) relocs=265481 ms=152719 -> FAIL ::
+:: BOOTLIST: ran=7 pass=4 fail=3 skip=0 heavy=none ms=204181 ::
+[selfbuild6] dyn: verdict=ok rss_mib=1 ms=267
+[selfbuild6] lld_dyn: load: /lib/rustc/lib/rustlib/x86_64-unknown-linux-musl/bin/rust-lld: skip(window): ET_EXEC at 0x400000..0x8d34000 is outside the image window 0x10000..0x4000000
+[selfbuild6] lld_dyn: verdict=skip rss_mib=0 ms=0
+[selfbuild6] rustc_version: verdict=ok rss_mib=11 ms=4381
+[selfbuild6] rustc load: objects=4 pages_mapped=57014 relocs=265481 load_ms=6331 read_bytes=9612423
+[selfbuild6] rustc_hello: error[E0463]: can't find crate for `std`
+[selfbuild6] rustc_hello: verdict=fail(exit=1) rss_mib=44 ms=50295
+[selfbuild6] proc_macro: thread 'rustc' (3) panicked at /rustc/da80ed0708a09dc096c184345d6eb42cbcd50a1e/library/std/src/process.rs:2487:21:
+[selfbuild6] proc_macro: called `Result::unwrap()` on an `Err` value: Os { code: 25, kind: Uncategorized, message: "Not a tty" }
+[selfbuild6] proc_macro: verdict=fail(exit=101) rss_mib=49 ms=90856
+[selfbuild6] kernel: loads=4 dlopens=2 dlsyms=3 faults_file=27374 faults_anon=51275 refusals=0 pool_peak=16534
+❌ SELFBUILDLANE: lines=6/6 qemu_s=232 mem=6G -> NOT-ALL-OK (rc=1)
