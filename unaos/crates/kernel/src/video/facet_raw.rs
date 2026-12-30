@@ -31,7 +31,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::{fit, reduce_rgba, vfs_why, FacetError, Ihdr, CHUNK};
+use super::{budget, fit, over, shown_as, vfs_why, FacetError, Ihdr, CHUNK};
 use crate::fs::pathauth::Actor;
 use pixel_core::raw::{map_err, raw_core};
 
@@ -41,6 +41,8 @@ pub const MAX_RAW: u64 = 1 << 30;
 const HEAD: u64 = 256 << 10;
 /// PIXELSIZE (SR10623): the largest mosaic developed (a full-frame body's is 61 megapixels); it is streamed, so this is time.
 const MAX_MOSAIC: u64 = 1 << 26;
+/// What raw_core holds beside: its tables and rows, a window of 64 KiB for each slice of a CR2, the VFS's chunk.
+const BESIDE: u64 = 3 << 20;
 /// The largest embedded preview read (Sony's full-screen preview is ~1616x1080, a few hundred KiB).
 const MAX_PREVIEW: u64 = 16 << 20;
 
@@ -131,14 +133,19 @@ fn preview_src(src: &Src, size: u64, bw: usize, bh: usize) -> Result<(Ihdr, usiz
         // RAWVIEW (B711): no embedded JPEG — Quick Look shows the half-size develop (white-balanced, gamma 2.2).
         return half_with(src, size, bw, bh, &info);
     };
-    let jpeg = rd(src, o, l as usize)?;
-    let mut img = pixel_core::decode_jpeg_within(&jpeg, &pixel_core::Budget::of_live(crate::allocator::heap_free)).map_err(FacetError::Pixel)?;
-    drop(jpeg);
-    let icc = img.icc.take();
-    let mut r = reduce_rgba(&img, bw, bh)?;
-    drop(img);
-    super::icc_open(src.name(), icc, &mut r.4); // KERNEL-ANIM-ICC (B974): the preview's APP2 through Facet's still path
-    Ok(r)
+    // PIXELSIZE (SR10623): the preview (a full-size one in some bodies) is counted with what is made of it; one that is too
+    // large even at its smallest is passed over for the half-size develop.
+    let b = budget();
+    let r = b.take(l).map_err(over).and_then(|_| {
+        let jpeg = rd(src, o, l as usize)?;
+        let r = pixel_core::decode_reduced_within(&jpeg, (bw as u32, bh as u32), &b).map_err(FacetError::Pixel);
+        b.free(jpeg);
+        shown_as(src.name(), r?, &b) // KERNEL-ANIM-ICC (B974): the preview's APP2 through Facet's still path
+    });
+    match r {
+        Err(FacetError::Pixel(e)) if e.is_too_large() && info.strip.is_some() => half_with(src, size, bw, bh, &info),
+        r => r,
+    }
 }
 
 /// FULL: the raw strip developed into `bw x bh` (one `[facet] raw` line).
@@ -172,11 +179,22 @@ fn stream_rows(src: &Src, s: &raw_core::Strip, d: &raw_core::RowDecoder, rows: u
     d.stream(&mut ss, rows, f).map_err(|e| ss.why(e))
 }
 
-fn pack(rgba: &[u8], n: usize) -> Result<Vec<u32>, FacetError> {
-    let mut px: Vec<u32> = Vec::new();
-    if px.try_reserve_exact(n).is_err() {
-        return Err(FacetError::OutOfMemory(n * 4));
+/// The scale a `w x h` picture is developed at for the box, `per` bytes held for each pixel of the answer: a box a quarter
+/// smaller is tried until `b` bears it (PIXELSIZE SR10623). Its work is charged.
+fn scale(w: usize, h: usize, bw: usize, bh: usize, b: &pixel_core::Budget, per: impl Fn(usize) -> u64) -> Result<(usize, usize, usize), FacetError> {
+    let (mut bw, mut bh) = (bw, bh);
+    loop {
+        let (k, ow, oh) = fit(w as u32, h as u32, bw, bh).ok_or(FacetError::NoWindow("fit"))?;
+        match b.take((ow * oh) as u64 * per(k)) {
+            Ok(()) => return Ok((k, ow, oh)),
+            Err(e) if bw < 64 || bh < 64 => return Err(over(e)),
+            Err(_) => (bw, bh) = (bw * 3 / 4, bh * 3 / 4),
+        }
     }
+}
+
+pub(super) fn pack(rgba: &[u8], n: usize, b: &pixel_core::Budget) -> Result<Vec<u32>, FacetError> {
+    let mut px: Vec<u32> = b.empty(n).map_err(over)?;
     px.extend(rgba.chunks_exact(4).take(n).map(|p| 0xFF00_0000 | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32));
     Ok(px)
 }
@@ -193,11 +211,15 @@ fn half_with(src: &Src, size: u64, bw: usize, bh: usize, info: &raw_core::RawInf
     let d = open_strip(src, s)?;
     let tone = raw_core::WbTone::with_matrix(s.black, s.white, d.max_code, info.wb.as_ref(), info.matrix.as_ref()).map_err(px_err)?;
     let (hw, hh) = (d.width / 2, d.height / 2);
-    let (j, ow, oh) = fit(hw as u32, hh as u32, bw, bh).ok_or(FacetError::NoWindow("fit"))?;
+    let b = budget();
+    b.spend(pixel_core::cost::raw_rows(d.width as u64, d.height as u64, false)).map_err(over)?;
+    b.take(BESIDE).map_err(over)?;
+    let (j, ow, oh) = scale(hw, hh, bw, bh, &b, |_| 8)?;
+    b.give((ow * oh * 4) as u64); // `pack` takes it
     let k = 2 * j;
     let mut bin = raw_core::Binner::new(k, ow, oh, s.cfa).map_err(px_err)?;
     stream_rows(src, s, &d, oh * k, |y, row| bin.row(y, row, &tone))?;
-    let px = pack(&bin.rgba, ow * oh)?;
+    let px = pack(&bin.rgba, ow * oh, &b)?;
     let bits = if d.max_code == 0 { s.bits as u32 } else { 16 - d.max_code.leading_zeros() };
     serial_println!(
         "[raw] fmt={} mosaic={}x{} bits={} matrix={} demosaic=half ms={} coding={} half={}x{} j={} wb={} path={}",
@@ -217,7 +239,12 @@ fn develop_with(src: &Src, size: u64, bw: usize, bh: usize, info: &raw_core::Raw
     let d = open_strip(src, s)?;
     let tone = raw_core::Tone::new(s.black, s.white, d.max_code).map_err(px_err)?;
     let (mw, mh) = (d.width as u32, d.height as u32);
-    let (k, ow, oh) = fit(mw, mh, bw, bh).ok_or(FacetError::NoWindow("fit"))?;
+    let b = budget();
+    b.spend(pixel_core::cost::raw_rows(mw as u64, mh as u64, true)).map_err(over)?;
+    b.take(BESIDE).map_err(over)?;
+    // At its full size the mosaic is held beside the two pictures.
+    let (k, ow, oh) = scale(d.width, d.height, bw, bh, &b, |k| if k == 1 { 10 } else { 8 })?;
+    b.give((ow * oh * 4) as u64); // `pack` takes it
     let rgba: Vec<u8> = if k == 1 {
         let n = d.width * d.height;
         let mut m: Vec<u16> = Vec::new();
@@ -237,7 +264,7 @@ fn develop_with(src: &Src, size: u64, bw: usize, bh: usize, info: &raw_core::Raw
         bin.rgba
     };
     let (w, h) = if k == 1 { (mw as usize, mh as usize) } else { (ow, oh) };
-    let px = pack(&rgba, w * h)?;
+    let px = pack(&rgba, w * h, &b)?;
     serial_println!(
         "[facet] raw path={} w={} h={} compression={} preview={} demosaic_ms={} k={}",
         src.name(), mw, mh, s.compression, if info.preview_in(size).is_some() { "ok" } else { "none" }, crate::arch::ms().saturating_sub(t0), k
@@ -318,7 +345,7 @@ pub fn selftest() {
     let full = develop_src(&sa, size, 128, 128).map(|(_, k, ow, oh, px)| (k, ow, oh, px.len()));
     let bin = develop_src(&sa, size, 32, 16).map(|(_, k, ow, oh, px)| (k, ow, oh, px.len()));
     let cr = develop_src(&sc, craw.len() as u64, 128, 128).map(|(_, k, ow, oh, _)| (k, ow, oh));
-    let j = pixel_core::decode_jpeg(synth::PREVIEW_JPEG).map(|i| (i.width, i.height)).ok();
+    let j = pixel_core::decode_jpeg_on(synth::PREVIEW_JPEG, crate::allocator::ROOM).map(|i| (i.width, i.height)).ok();
     let preview_ok = matches!((&prev, j), (Ok((pw, ph, ..)), Some((jw, jh))) if *pw == jw && *ph == jh);
     let demosaic_ok = matches!(full, Ok((1, 64, 32, 2048))) && matches!(bin, Ok((2, 32, 16, 512))) && matches!(cr, Ok((1, 64, 2)));
     // M2: the mosaic, sample for sample — A's 14-bit containers and C's 8-bit delta blocks (no curve tag: dcraw's

@@ -180,7 +180,7 @@ fn text_widths_vs_chromium_frozen() {
 }
 
 fn rgba_of(path: &Path) -> (u32, u32, Vec<u8>) {
-    let img = pixel_core::decode(&std::fs::read(path).unwrap()).unwrap();
+    let img = pixel_core::decode_within(&std::fs::read(path).unwrap(), &pixel_core::Budget::for_host()).unwrap();
     (img.width, img.height, img.rgba)
 }
 

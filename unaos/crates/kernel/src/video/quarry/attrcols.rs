@@ -33,8 +33,6 @@ use core::sync::atomic::AtomicBool;
 
 /// Rows whose attributes a listing reads (the folder's key set and the cells).
 pub(super) const SCAN_CAP: usize = 256;
-/// Files whose facts one service pass refreshes.
-const PER_PASS: usize = 4;
 /// Films and sounds whose facts are gathered before the listing is read again for them.
 const RELIST_EVERY: u32 = 8;
 
@@ -71,6 +69,9 @@ pub struct AttrState {
     media: VecDeque<(String, u64, i64)>,
     queued_dir: String,
     wrote: u32,
+    /// [`read_all`] is running; it has ended since the last pass.
+    reading: bool,
+    ran: bool,
 }
 
 impl AttrState {
@@ -88,6 +89,8 @@ static POSTED: crate::video::svclatch::Latch = crate::video::svclatch::Latch::ne
     media: VecDeque::new(),
     queued_dir: String::new(),
     wrote: 0,
+    reading: false,
+    ran: false,
 });
 
 /// The header label for a key.
@@ -261,48 +264,38 @@ pub fn queue_open(path: &str) {
     let mut st = ATTRS.lock(); st.pending.push_front(String::from(path)); POSTED.post(); // SVCLATCH (B462): raised under the lock the drain lowers it under
 }
 
-/// Quarry's service pass (chained from `columns::service`): refresh up to [`PER_PASS`] queued files' facts; when
-/// the queue drains after a write, re-read the listing so the values show.
+/// Quarry's service pass (chained from `columns::service`): when files are queued their facts are read behind the listing
+/// ([`read_all`]); when the queue is drained after a write, the listing is read again so the values show.
 pub fn service() {
     if !POSTED.open() { return; } // SVCLATCH (B462): a quiet pass is one atomic load, no lock
-    let batch: Vec<String> = {
+    let start = {
         let mut st = ATTRS.lock();
-        let n = st.pending.len().min(PER_PASS);
-        crate::video::svclatch::found(st.owes());
-        let b: Vec<String> = st.pending.drain(..n).collect(); POSTED.settle(st.owes()); b
-    };
-    // QUARRYPRINCIPAL C3 (SR10298): nobody at the glass: nothing is read and no program runs for the index. The folder is
-    // queued again when it is next listed.
-    let Ok(mt) = Actor::person() else {
-        let mut st = ATTRS.lock();
-        st.pending.clear();
-        st.media.clear();
-        st.queued_dir.clear();
+        crate::video::svclatch::found(st.owes() || st.reading || st.ran);
         POSTED.settle(st.owes());
-        return;
-    };
-    let mut wrote = 0u32;
-    for p in batch.iter() {
-        match mt.refresh_facts(p, false) {
-            af::Refresh::Wrote(n) => {
-                wrote += 1;
-                serial_println!("[attrfacts] path={} facts={} (ATTRCOLUMNS)", p, n);
-            }
-            af::Refresh::Media { size, mtime } => {
-                let mut st = ATTRS.lock();
-                st.media.push_back((p.clone(), size, mtime));
-                POSTED.post();
-            }
-            _ => {}
+        if st.reading {
+            return; // its end posts
         }
+        st.reading = !st.pending.is_empty();
+        st.reading
+    };
+    if start {
+        // PIXELSIZE (SR10623): sixteen files of 4 MiB each are not a pass's to read. No core for a task: a few milliseconds here.
+        #[cfg(feature = "facet")]
+        if crate::video::wallpaper::apart("quarry-facts", |_| read_all(0)) {
+            return;
+        }
+        read_all(PASS_MS);
     }
+    let Ok(mt) = Actor::person() else { return nobody() };
+    let mut wrote = 0u32;
     wrote += media_step(&mt);
     let (drained, total, dir) = {
         let mut st = ATTRS.lock();
         st.wrote += wrote;
         let t = st.wrote;
         // the films come one by one: shown a few at a time, and at the end
-        let show = st.pending.is_empty() && (!batch.is_empty() || st.media.is_empty() || t >= RELIST_EVERY);
+        let ran = core::mem::take(&mut st.ran);
+        let show = st.pending.is_empty() && (ran || st.media.is_empty() || t >= RELIST_EVERY);
         if show {
             st.wrote = 0;
         }
@@ -311,6 +304,49 @@ pub fn service() {
     if drained && total > 0 {
         serial_println!("[attrcols] facts dir={} wrote={} -> relist", dir, total);
         relist();
+    }
+}
+
+/// The most one pass reads facts for, ms, where there is no core for a task.
+const PASS_MS: usize = 4;
+
+/// QUARRYPRINCIPAL C3 (SR10298): nobody at the glass: nothing is read and no program runs for the index. The folder is queued
+/// again when it is next listed.
+fn nobody() {
+    let mut st = ATTRS.lock();
+    st.pending.clear();
+    st.media.clear();
+    st.queued_dir.clear();
+    st.reading = false;
+    POSTED.settle(st.owes());
+}
+
+/// The queued files' facts, one after the other, as whoever is at the glass when each is read; for `most` ms (0: all of them).
+fn read_all(most: usize) {
+    let t0 = crate::arch::ms();
+    loop {
+        let p = {
+            let mut st = ATTRS.lock();
+            let late = most > 0 && crate::arch::ms().saturating_sub(t0) >= most as u64;
+            match if late { None } else { st.pending.pop_front() } {
+                Some(p) => p,
+                None => {
+                    st.reading = false;
+                    st.ran = true;
+                    POSTED.post();
+                    return;
+                }
+            }
+        };
+        let Ok(mt) = Actor::person() else { return nobody() };
+        match mt.refresh_facts(&p, false) {
+            af::Refresh::Wrote(n) => {
+                ATTRS.lock().wrote += 1;
+                serial_println!("[attrfacts] path={} facts={} (ATTRCOLUMNS)", p, n);
+            }
+            af::Refresh::Media { size, mtime } => ATTRS.lock().media.push_back((p, size, mtime)),
+            _ => {}
+        }
     }
 }
 

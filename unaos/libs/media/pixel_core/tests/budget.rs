@@ -11,15 +11,18 @@ mod jpeg_synth;
 #[path = "sizes_kit/mod.rs"]
 mod sizes_kit;
 use jpeg_synth::*;
-use pixel_core::{Animation, Budget, Error, decode_first_frame_within, decode_within};
+use pixel_core::{Animation, Budget, Error, Heap, Limit, decode_first_frame_within, decode_within, still_on};
 use sizes_kit::{peak_of, taken_by, within};
-use std::time::{Duration, Instant};
 
 #[global_allocator]
 static A: sizes_kit::Capped = sizes_kit::Capped;
 
-/// Fixed tables, the inflater's window, a file's text, a dozen vectors' headers: what comes on top of a budget.
-const FIXED: usize = 256 << 10;
+/// Code tables of the fixed Huffman codes, a list's few entries: what comes on top of a budget.
+const FIXED: usize = 24 << 10;
+
+fn of_bytes(n: u64) -> Budget {
+    Budget::new(1 << 27, n, 1 << 36)
+}
 
 fn image_of(f: image::ImageFormat, w: u32, h: u32) -> Vec<u8> {
     let px: Vec<u8> = (0..w * h * 4).map(|i| if i % 4 == 3 { 255 - (i % 7) as u8 } else { gradient(0, (i / 4 % w) as usize, (i / 4 / w) as usize, w as usize, h as usize) }).collect();
@@ -28,18 +31,18 @@ fn image_of(f: image::ImageFormat, w: u32, h: u32) -> Vec<u8> {
     out.into_inner()
 }
 
-/// The least `max_bytes` that decodes `b`, by halving, with what the decode then held.
+/// The least bytes that decodes `b`, by halving, with what the decode then held.
 fn least(b: &[u8]) -> (u64, usize) {
     let (mut lo, mut hi) = (0u64, 1u64 << 30);
     while hi - lo > 1 {
         let mid = (lo + hi) / 2;
-        match decode_within(b, &Budget { max_bytes: mid, ..Budget::DEFAULT }) {
+        match decode_within(b, &of_bytes(mid)) {
             Ok(_) => hi = mid,
-            Err(Error::TooLarge) => lo = mid,
+            Err(Error::OverBudget(Limit::Bytes)) => lo = mid,
             Err(e) => panic!("{e}"),
         }
     }
-    let (r, peak) = peak_of(|| decode_within(b, &Budget { max_bytes: hi, ..Budget::DEFAULT }));
+    let (r, peak) = peak_of(|| decode_within(b, &of_bytes(hi)));
     r.unwrap();
     (hi, peak)
 }
@@ -73,29 +76,59 @@ fn what_is_held_is_what_was_counted() {
 #[test]
 fn the_pixels_are_the_frames_too() {
     let gif = include_bytes!("fixtures/facetanim/ANIM3.GIF");
-    let i = decode_within(gif, &Budget::DEFAULT).unwrap();
+    let i = decode_within(gif, &Budget::for_host()).unwrap();
     let n = i.frames.as_ref().unwrap().len() as u64;
     let one = i.width as u64 * i.height as u64;
     assert!(n > 1);
     for b in [&gif[..], include_bytes!("fixtures/facetanim/ANIM3.PNG"), include_bytes!("fixtures/facetanim/ANIM3.WEBP")] {
-        let at = |p| Budget { max_pixels: p, ..Budget::DEFAULT };
+        let at = Budget::of_output;
         assert!(decode_within(b, &at(n * one)).is_ok());
-        assert_eq!(decode_within(b, &at(n * one - 1)).unwrap_err(), Error::TooLarge);
+        assert_eq!(decode_within(b, &at(n * one - 1)).unwrap_err(), Error::OverBudget(Limit::Pixels));
         assert!(decode_first_frame_within(b, &at(one)).is_ok(), "one frame made, one counted");
-        assert_eq!(decode_first_frame_within(b, &at(one - 1)).unwrap_err(), Error::TooLarge);
+        assert_eq!(decode_first_frame_within(b, &at(one - 1)).unwrap_err(), Error::OverBudget(Limit::Pixels));
     }
 }
 
 #[test]
 fn a_heap_bears_what_its_budget_says() {
-    let of = |free: u64, keep: u64, cap: u64| Budget::of_free(free << 20, keep << 20, cap << 20).max_bytes >> 20;
-    let x86 = [256, 200, 128, 100, 64, 10].map(|f| of(f, 64, 128));
-    assert_eq!(x86, [128, 100, 64, 36, 0, 0]);
-    let arm = [48, 32, 24, 16].map(|f| of(f, 16, 16));
-    assert_eq!(arm, [16, 16, 8, 0]);
-    let b = Budget::of_heap(256 << 20);
-    assert_eq!((b.max_pixels * 4, b.max_work), (b.max_bytes, Budget::STILL_WORK));
-    assert_eq!((b.stepped().max_pixels, b.stepped().max_work), (Budget::STEP_PIXELS, Budget::STEP_WORK));
+    let of = |free: fn() -> usize, keep: u64, cap: u64| Heap { free, keep: keep << 20, cap: cap << 20 }.share() >> 20;
+    let x86: [fn() -> usize; 6] = [|| 256 << 20, || 200 << 20, || 128 << 20, || 100 << 20, || 64 << 20, || 10 << 20];
+    assert_eq!(x86.map(|f| of(f, 64, 128)), [128, 100, 64, 36, 0, 0]);
+    let arm: [fn() -> usize; 4] = [|| 48 << 20, || 32 << 20, || 24 << 20, || 16 << 20];
+    assert_eq!(arm.map(|f| of(f, 16, 16)), [16, 16, 8, 0]);
+    let b = still_on(Heap { free: || 256 << 20, keep: 64 << 20, cap: 128 << 20 });
+    assert_eq!((b.room(), b.left(), b.held(), b.spent()), (128 << 20, pixel_core::cost::STILL_WORK, 0, 0));
+}
+
+/// The type itself: each limit is met at its own number and says which it was; nothing is counted that was refused; what is
+/// given back is free again; a step is held to its own work and to the job's.
+#[test]
+fn a_budget_counts() {
+    let b = Budget::new(10, 100, 1000);
+    assert_eq!((b.makes(10), b.makes(11)), (Ok(()), Err(pixel_core::Over(Limit::Pixels))));
+    let v = b.zeroed(60).unwrap();
+    assert_eq!((b.held(), b.room()), (60, 40));
+    assert_eq!(b.filled(11, 0u32).err(), Some(pixel_core::Over(Limit::Bytes)));
+    let mut w: Vec<u16> = Vec::new();
+    for i in 0..8 {
+        b.push(&mut w, i).unwrap();
+    }
+    assert_eq!((b.held(), b.most_held()), (60 + 2 * w.capacity() as u64, 60 + 8 + 16));
+    assert!(b.append(&mut w, &[0; 20]).is_err());
+    assert_eq!(w.len(), 8);
+    b.free(v);
+    b.free(w);
+    assert_eq!(b.held(), 0);
+    assert_eq!((b.spend(999), b.spend(2), b.spend(1), b.spent(), b.left()), (Ok(()), Err(pixel_core::Over(Limit::Work)), Ok(()), 1000, 0));
+    let b = Budget::of_work(1000);
+    b.lap(600);
+    assert!(b.spend(600).is_ok() && b.spend(1).is_err());
+    b.lap(600);
+    assert_eq!((b.left(), b.spend(401).is_err(), b.spend(400)), (400, true, Ok(())));
+    b.restart();
+    assert_eq!((b.spent(), b.left()), (0, 1000));
+    assert_eq!((Budget::of_bytes(5).room(), Budget::of_work(7).left(), Budget::of_output(3).makes(4).is_err()), (5, 7, true));
+    assert_eq!(Budget::of_bytes(u64::MAX).empty::<u64>(usize::MAX).err().map(|o| o.0), Some(Limit::Memory));
 }
 
 // ---- the mutations ----
@@ -164,38 +197,35 @@ const RUNS: usize = 1500;
 
 fn fuzz(test: &'static str, seeds: impl FnOnce() -> Vec<Vec<u8>>) {
     within(test, 60, 64, Vec::new, |_| {
-        let (seeds, mut r, start) = (seeds(), Rng(0x9E37_79B9_7F4A_7C15), Instant::now());
+        let (seeds, mut r) = (seeds(), Rng(0x9E37_79B9_7F4A_7C15));
         // Small enough that a mutated size meets it, large enough for every seed.
-        let budget = Budget { max_pixels: 1 << 20, max_bytes: 6 << 20, ..Budget::of_heap(1 << 30) };
+        const BYTES: u64 = 6 << 20;
+        let budget = || Budget::new(1 << 20, BYTES, 1 << 28);
         for (i, s) in seeds.iter().enumerate() {
-            assert!(decode_within(s, &budget).is_ok(), "seed {i}: {:?}", decode_within(s, &budget).err());
+            assert!(decode_within(s, &budget()).is_ok(), "seed {i}: {:?}", decode_within(s, &budget()).err());
         }
-        let (mut read, mut slowest) = (0, Duration::ZERO);
+        let (mut read, mut most) = (0, 0);
         for i in 0..RUNS {
-            if start.elapsed() > Duration::from_secs(40) {
-                eprintln!("NOT RUN pixel_core::{test}: {i} of {RUNS} files in 40 s");
-                std::process::exit(3);
-            }
             let mut b = mutate(&mut r, &seeds[i % seeds.len()]);
             if b.starts_with(&[0x89, b'P']) {
                 mend(&mut b);
             }
-            let t = Instant::now();
-            let (ok, peak) = peak_of(|| decode_within(&b, &budget).is_ok());
-            let (_, all) = taken_by(|| decode_within(&b, &budget).is_ok());
+            let job = budget();
+            let (ok, peak) = peak_of(|| decode_within(&b, &job).is_ok());
+            most = most.max(job.spent());
+            let (_, all) = taken_by(|| decode_within(&b, &budget()).is_ok());
             let (_, stream) = peak_of(|| {
-                if let Ok(mut a) = Animation::new_within(&b[..], &budget) {
+                if let Ok(mut a) = Animation::new_within(&b[..], budget()) {
                     while a.next_frame().is_some_and(|f| f.is_ok()) {}
                 }
             });
             read += ok as usize;
-            slowest = slowest.max(t.elapsed());
             let peak = peak.max(stream);
-            if peak > budget.max_bytes as usize + FIXED || all > 64 << 20 {
+            if peak > BYTES as usize + FIXED || all > 64 << 20 {
                 panic!("file {i}: held {peak}, took {all}: {:02x?}", &b[..b.len().min(400)]);
             }
         }
-        eprintln!("{RUNS} files, {read} read, slowest {} ms", slowest.as_millis());
+        eprintln!("{RUNS} files, {read} read, the most work {most}");
         assert!(read > 0 && read < RUNS);
     });
 }
@@ -225,7 +255,7 @@ fn lossy(fill: u8) -> Vec<u8> {
 #[test]
 fn mutated_lossy_webp() {
     fuzz("mutated_lossy_webp", || {
-        let v: Vec<_> = (0..=255).map(lossy).filter(|b| decode_within(b, &Budget::DEFAULT).is_ok()).step_by(9).collect();
+        let v: Vec<_> = (0..=255).map(lossy).filter(|b| decode_within(b, &Budget::for_host()).is_ok()).step_by(9).collect();
         assert!(v.len() > 3, "{} fills read", v.len());
         v
     });

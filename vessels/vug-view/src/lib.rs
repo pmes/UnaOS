@@ -473,7 +473,7 @@ impl Viewer {
     /// the crop. Nothing changes on an error, which names the file.
     pub fn swap_photo(&mut self, path: &std::path::Path, at: (u32, u32)) -> Result<(), String> {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let image = pixel_core::decode_shown(&bytes).map_err(|e| format!("{}: image {e:?}", path.display()))?;
+        let image = pixel_core::decode_first_frame_within(&bytes, &pixel_core::Budget::for_host()).map_err(|e| format!("{}: image {e:?}", path.display()))?;
         let ph = self.view.ext.photo.as_mut().ok_or("no photo is open")?;
         photo::slid(ph, image, at, path.to_path_buf()); let h = ph.h; self.refer_crop(path, h); // VUGDOCPHOTOREFCROP (SR660): the document names the crop in its slid frame
         self.name = path.file_name().and_then(|s| s.to_str()).unwrap_or("vug").to_string();

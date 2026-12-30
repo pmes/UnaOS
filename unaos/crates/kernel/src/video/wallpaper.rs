@@ -248,23 +248,30 @@ fn poll() {
     // 1.3–1.9 s in `Screen::flush` with zero passes, every RETRY_MS, while the jobs worker's registry build held the
     // UnaFS volume. On x86 the try runs on a one-shot `wall-probe` task on a worker core (JOBSCAN's shape); the flush
     // only posts it and later picks up `STALE`. Inline (stamped) where there is no worker core.
-    #[cfg(target_arch = "x86_64")]
-    if let Some(cpu) = crate::arch::smp::worker_cpu(0) {
-        if !PROBING.swap(true, Ordering::AcqRel) {
-            crate::arch::sched::spawn_stack("wall-probe", probe_task, cpu, cpu, crate::arch::sched::PRIO_NORMAL, crate::arch::sched::STORE_STACK_SIZE); // X86STACKPAPER (SR10335): 27,480 B. the render task's stack: the decode ran there
-        }
+    // PIXELSIZE (SR10623): on aarch64 too, a decode of seconds is not the flush's.
+    if PROBING.swap(true, Ordering::AcqRel) || apart("wall-probe", probe_task) {
         return;
     }
     let _w = crate::video::loginrender::stamp(crate::video::loginrender::W_WALLPAPER);
     probe(None);
+    PROBING.store(false, Ordering::Release);
+}
+
+/// PIXELSIZE (SR10623): run `f(cpu)` once on a task of its own, on a core the desktop does not draw on, so a pass is not held
+/// up by it. `false`: there is no such core, and nothing was started. The stack is the render task's: a decode, and a window's
+/// minting, ran there before.
+pub fn apart(name: &'static str, f: fn(usize)) -> bool {
+    use crate::arch::sched as s;
+    #[cfg(target_arch = "x86_64")]
+    return crate::arch::smp::worker_cpu(0).map(|c| s::spawn_stack(name, f, c, c, s::PRIO_NORMAL, s::RENDER_PATH_STACK_SIZE)).is_some();
+    #[cfg(target_arch = "aarch64")]
+    return s::worker_cpu_apart().map(|c| s::spawn_stack(name, f, c, c, s::PASS_STACK_SIZE)).is_some();
 }
 
 /// LOGINRENDER (B514): a default-probe try is in flight on its worker.
-#[cfg(target_arch = "x86_64")]
 static PROBING: AtomicBool = AtomicBool::new(false);
 
 /// LOGINRENDER (B514): the `wall-probe` task — one try, then exit.
-#[cfg(target_arch = "x86_64")]
 fn probe_task(cpu: usize) {
     crate::video::loginrender::moved(crate::video::loginrender::W_WALLPAPER);
     probe(Some(cpu));
@@ -467,8 +474,7 @@ fn regen_on_theme() {
     REGEN_MS.store(now.max(1), Ordering::Relaxed);
     serial_println!("[wallpaper] regen epoch={}->{} src=procedural", had, crate::video::theme::epoch());
     #[cfg(target_arch = "x86_64")]
-    if let Some(cpu) = crate::arch::smp::worker_cpu(0) {
-        crate::arch::sched::spawn_stack("wall-regen", regen_task, cpu, cpu, crate::arch::sched::PRIO_NORMAL, crate::arch::sched::RENDER_PATH_STACK_SIZE);
+    if apart("wall-regen", regen_task) {
         return;
     }
     let _ = generate();

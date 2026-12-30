@@ -8,9 +8,16 @@
 //! refuses is `Error::Unsupported` / `Error::UnknownFormat` and the caller decides what to fall back to.
 
 pub use pixel_core::{
-    Error, Format, Frame, Image, MAX_DIM, MAX_PIXELS, blend_nonpremult, decode, decode_bmp, decode_gif, decode_jpeg, decode_png,
-    decode_qoi, decode_webp, sniff,
+    Error, Format, Frame, Image, MAX_DIM, MAX_PIXELS, blend_nonpremult, sniff,
 };
+
+/// PIXELSIZE (LEDGER SR10620): pixel_core's callers state their room; this crate's are programs on a host.
+pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
+    pixel_core::decode_within(bytes, &pixel_core::Budget::for_host())
+}
+pub fn decode_png(bytes: &[u8]) -> Result<Image, Error> {
+    pixel_core::decode_png_within(bytes, &pixel_core::Budget::for_host())
+}
 /// NLE5 (SR204): pixel_core's PNG writer (APPRES B398 / SHOTZIP), the one Stria's editor export encodes with.
 pub use pixel_core::png::encode::{PngError, encode_rgba}; pub use pixel_core::facts_of; // ADOPTPNG (SR405): the ONE header reader, the PNG export's per-frame readback
 

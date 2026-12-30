@@ -29,12 +29,13 @@ fn thumb(bytes: Vec<u8>, caps: &Caps) -> Thumb {
 
 /// The road before SR1490: the full decode, then the same box scale.
 fn full_road(bytes: &[u8], caps: &Caps) -> Thumb {
-    match pixel_core::decode_first_frame(bytes) {
+    match pixel_core::decode_first_frame_within(bytes, &pixel_core::Budget::for_host()) {
         Ok(img) if (img.width as u64) * (img.height as u64) <= caps.max_pixels => match scale::into_box(img.width, img.height, &img.rgba, caps.box_w, caps.box_h) {
             Some(pic) => Thumb::Still { pic, length_ns: None },
             None => Thumb::Nothing(Why::Unreadable),
         },
-        Ok(_) | Err(pixel_core::Error::TooLarge) => Thumb::Nothing(Why::TooLarge),
+        Ok(_) => Thumb::Nothing(Why::TooLarge),
+        Err(e) if e.is_too_large() => Thumb::Nothing(Why::TooLarge),
         Err(_) => Thumb::Nothing(Why::Unreadable),
     }
 }
@@ -70,7 +71,7 @@ fn amberthumbs_jpeg_progressive_over_the_coefficient_cap_is_words() {
 /// The full road turned: the full decode, upright by `Image::apply_orientation` (pixel_core's ONE mapping), then the
 /// box at the turned picture's fitted size.
 fn full_road_upright(bytes: &[u8], caps: &Caps) -> Rgba {
-    let mut img = pixel_core::decode(bytes).unwrap();
+    let mut img = pixel_core::decode_within(bytes, &pixel_core::Budget::for_host()).unwrap();
     img.apply_orientation();
     scale::into_box(img.width, img.height, &img.rgba, caps.box_w, caps.box_h).unwrap()
 }

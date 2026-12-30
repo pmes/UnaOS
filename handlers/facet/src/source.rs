@@ -217,18 +217,27 @@ pub fn default_source() -> Box<dyn ImageSource> {
 /// own decoders, from the specifications, `no_std`, zero dependencies.
 pub struct PixelCoreSource;
 
+/// The longest [`played`] goes on.
+const PLAY: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// PIXELSIZE (SR10620): the picture, and of an animation the frames it played: each is composited (a broken one refuses the
-/// file, as `pixel_core::decode` does) over the one before, so a long GIF costs a canvas and not all of them.
+/// file, as `pixel_core::decode` does) over the one before, so a long GIF costs a canvas and not all of them. They are played
+/// for a few seconds at most, all together (`PLAY`): past that the number is the file's own count of them.
 fn played(bytes: &[u8]) -> Result<(pixel_core::Image, Option<usize>), pixel_core::Error> {
     let mut a = match pixel_core::sniff(bytes) {
-        Some(pixel_core::Format::Gif | pixel_core::Format::WebP | pixel_core::Format::Png) => pixel_core::Animation::new(bytes)?,
-        _ => return pixel_core::decode(bytes).map(|i| (i, None)),
+        Some(pixel_core::Format::Gif | pixel_core::Format::WebP | pixel_core::Format::Png) => pixel_core::Animation::new_stepped(bytes, pixel_core::Budget::for_host(), pixel_core::cost::SHOW_WORK)?,
+        _ => return pixel_core::decode_within(bytes, &pixel_core::Budget::for_host()).map(|i| (i, None)),
     };
     let mut i = pixel_core::Image { width: a.width(), height: a.height(), rgba: a.canvas().to_vec(), frames: None, loop_count: None, orientation: 1, icc: a.icc().map(<[u8]>::to_vec), text: Vec::new() };
     let mut n = 0;
+    let t0 = std::time::Instant::now();
     while let Some(f) = a.next_frame() {
         f?;
         n += 1;
+        if t0.elapsed() > PLAY {
+            n = n.max(a.frame_count());
+            break;
+        }
     }
     if n < 2 {
         return Ok((i, None));
@@ -247,7 +256,7 @@ impl ImageSource for PixelCoreSource {
         let decoded = if format == "heic" || format == "avif" { gneiss_pal::dsp::image::decode_heif(bytes).map(|i| (i, None)) } else { played(bytes) };
         decoded.map(|(i, n)| Decoded { frames: n, ..Decoded::from(icc_to_srgb(i)) }).map_err(|e| match e {
             pixel_core::Error::UnknownFormat => unrecognised(bytes),
-            pixel_core::Error::TooLarge => SourceError::TooLarge { format },
+            e if e.is_too_large() => SourceError::TooLarge { format },
             e => SourceError::Decode { format, reason: e.to_string() },
         })
     }
@@ -325,7 +334,7 @@ mod tests {
     fn a_long_gif_opens_with_its_frames_counted() {
         let head = [&b"GIF89a"[..], &480u16.to_le_bytes(), &270u16.to_le_bytes(), &[0x80, 0, 0], &[0, 0, 0, 255, 255, 255]].concat();
         let gif = [head, [0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0].repeat(1200), vec![0x3B]].concat();
-        assert_eq!(pixel_core::decode(&gif).unwrap_err(), pixel_core::Error::TooLarge, "all at once");
+        assert!(pixel_core::decode_within(&gif, &pixel_core::Budget::for_host()).unwrap_err().is_too_large(), "all at once");
         let (_, info) = crate::Facet::new().open_bytes("long.gif", &gif).unwrap();
         assert_eq!((info.width, info.height, info.frames), (480, 270, 1200));
     }
@@ -466,7 +475,7 @@ mod tests {
     fn pdficc_untagged_open_is_byte_identical() {
         // An untagged file and an sRGB-tagged one open exactly as pixel_core decodes them (the is_srgb short-circuit).
         let (plain, srgb) = pdficc_jpegs(&icc_core::kat::srgb_v2());
-        let raw = pixel_core::decode(&plain).unwrap().rgba;
+        let raw = pixel_core::decode_within(&plain, &pixel_core::Budget::for_host()).unwrap().rgba;
         assert_eq!(PixelCoreSource.decode(&plain).unwrap().rgba, raw);
         assert_eq!(PixelCoreSource.decode(&srgb).unwrap().rgba, raw);
         // A profile icc_core refuses keeps the decoded pixels (sRGB assumed, as before PDFICC).

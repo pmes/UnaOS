@@ -75,7 +75,7 @@ impl FrameDecoder for PixelCore {
         }
     }
     fn open(&self, bytes: Vec<u8>) -> Result<Stream, FacetError> {
-        pixel_core::Animation::new_within(bytes, &pixel_core::Budget::of_live(crate::allocator::heap_free).stepped()).map_err(FacetError::Pixel)
+        pixel_core::Animation::new_stepped(bytes, pixel_core::play_on(crate::allocator::ROOM), pixel_core::cost::STEP_WORK).map_err(FacetError::Pixel)
     }
 }
 
@@ -104,8 +104,8 @@ fn taken(mt: &crate::fs::pathauth::Actor, path: &str) -> Option<u64> {
 }
 
 fn read_whole(mt: &crate::fs::pathauth::Actor, path: &str, size: u64) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    out.try_reserve_exact(size as usize).ok()?;
+    // PIXELSIZE (SR10623): within what one picture may take, asked before the file is read; the stream's budget is asked after.
+    let mut out: Vec<u8> = super::budget().empty(size as usize).ok()?;
     while (out.len() as u64) < size {
         let c = mt.read(path, out.len() as u64, 256 * 1024).ok()?;
         if c.is_empty() {
@@ -253,7 +253,7 @@ pub fn stop() {
 }
 
 /// Open `path`'s stream: frame 0 through Facet's window body, the rest stepped by [`tick`].
-pub(super) fn open_frames(path: &str, bytes: u64, mut src: Stream) -> Result<super::Opened, FacetError> {
+pub(super) fn open_frames(path: &str, bytes: u64, mut src: Stream, era: u32) -> Result<super::Opened, FacetError> {
     let (w, h) = (src.width(), src.height());
     let (k, bw, bh) = super::fit(w, h, super::BASE_W, super::BASE_H).ok_or(FacetError::NoWindow("fit"))?;
     let f0 = match src.next_frame() {
@@ -278,7 +278,7 @@ pub(super) fn open_frames(path: &str, bytes: u64, mut src: Stream) -> Result<sup
     T_I.store(0, Ordering::Relaxed);
     T_N.store(n, Ordering::Relaxed);
     T_ON.store(n > 1, Ordering::Relaxed);
-    let o = match super::open_base(path, bytes, ihdr, k, bw, bh, first) {
+    let o = match super::open_base(path, bytes, ihdr, k, bw, bh, first, era) {
         Ok(o) => o,
         Err(e) => {
             T_ON.store(false, Ordering::Relaxed);
@@ -303,6 +303,8 @@ fn loop_name(l: Option<u16>) -> String {
 /// Composite the next frame (looping per the loop count) into `px` (`bw x bh`). `Ok(Some(i, delay))`
 /// = frame `i` is up; `Ok(None)` = the animation has played out and rests. Shared by [`tick`] and
 /// `tests facetanim`, so the fixture drives the viewer's own step.
+///
+/// PIXELSIZE (SR10623): [`step`] runs it on a task of its own.
 fn advance(src: &mut Stream, plays: &mut u32, icc: Option<&icc_core::Transform>, k: usize, bw: usize, bh: usize, px: &mut [u32]) -> Result<Option<(usize, u32)>, FacetError> {
     let f = match src.next_frame() {
         Some(Ok(f)) => f,
@@ -334,7 +336,12 @@ fn advance(src: &mut Stream, plays: &mut u32, icc: Option<&icc_core::Transform>,
 
 /// Facet's service pass: step the frame when its delay has run out. A closed or replaced view ends
 /// the animation. Quiet pass = one uncontended lock and a clock read.
+///
+/// PIXELSIZE (SR10623): the frame is made by [`step`] on a core the desktop does not draw on; until it is, this does nothing.
 pub fn tick() {
+    if stepping() {
+        return;
+    }
     let mut g = ANIM.lock();
     let Some(a) = g.as_mut() else { return };
     if !super::is_open() || super::shown() != a.path {
@@ -361,16 +368,50 @@ pub fn tick() {
     if a.rest || now < a.due {
         return;
     }
-    let mut v = super::VIEW.lock();
-    let Some(view) = v.as_mut() else { return };
-    if view.px.len() != a.bw * a.bh {
-        return;
+    drop(g);
+    STEPPING.store(true, Ordering::Release);
+    if !crate::video::wallpaper::apart("facet-frame", step) {
+        step(0);
     }
-    match advance(&mut a.src, &mut a.plays, a.icc.as_ref(), a.k, a.bw, a.bh, &mut view.px) {
+}
+
+static STEPPING: AtomicBool = AtomicBool::new(false);
+
+/// Is a frame being made (the viewer's base words are then away with it)?
+pub(super) fn stepping() -> bool {
+    STEPPING.load(Ordering::Acquire)
+}
+
+/// One frame: the stream and the base words are taken out of their locks, so nobody waits for the decode, and put back unless
+/// the window went or shows something else by then.
+fn step(_: usize) {
+    let a = ANIM.lock().take();
+    let px = super::VIEW.lock().as_mut().map(|v| core::mem::take(&mut v.px));
+    if let (Some(mut a), Some(mut px)) = (a, px) {
+        let now = crate::arch::ms();
+        let made = if px.len() == a.bw * a.bh { Some(advance(&mut a.src, &mut a.plays, a.icc.as_ref(), a.k, a.bw, a.bh, &mut px)) } else { None };
+        let mut v = super::VIEW.lock();
+        if let Some(view) = v.as_mut().filter(|v| v.px.is_empty() && v.path == a.path) {
+            view.px = px;
+            if let Some(made) = made {
+                show(&mut a, view, made, now);
+            }
+            drop(v);
+            let mut g = ANIM.lock();
+            if g.is_none() {
+                *g = Some(a);
+            }
+        }
+    }
+    STEPPING.store(false, Ordering::Release);
+}
+
+fn show(a: &mut Anim, view: &mut super::View, made: Result<Option<(usize, u32)>, FacetError>, now: u64) {
+    match made {
         Ok(Some((i, delay))) => {
             // Behind by more than a frame (a long pass): restart the clock instead of racing.
             a.due = if now.saturating_sub(a.due) > 1000 { now } else { a.due } + played(delay);
-            let after = crate::arch::ms(); // PIXELSIZE (SR10623): a slow step leaves the desktop three times its own length
+            let after = crate::arch::ms(); // PIXELSIZE (SR10623): a slow step leaves its core three times its own length
             a.due = a.due.max(after + 3 * after.saturating_sub(now));
             a.steps += 1;
             T_I.store(i, Ordering::Relaxed);

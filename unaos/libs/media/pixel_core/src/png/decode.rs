@@ -36,8 +36,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::budget::cost;
-use crate::{Budget, Error, Frame, Image, be32, crc};
+use crate::budget::{Limit, Over};
+use crate::inflate::{ByteSource, InflateError, Sink};
+use crate::reduce::{Reducer, each_denom};
+use crate::{Budget, Error, Frame, Image, be32, cost, crc};
 
 const SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
@@ -97,16 +99,15 @@ enum Trns {
 pub fn decode(bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
     let mut p = parse(bytes, budget)?;
     // An APNG: composite its frames; a still (or an APNG whose animation is unusable) is the IDAT.
-    if let Some(mut st) = ApngStepper::new(&p)? {
+    if let Some(mut st) = ApngStepper::new(&p, budget)? {
         let n = p.afr.len();
         budget.canvas(p.width(), p.height(), n)?;
-        // Every frame, and the first again as the still, on top of what a step holds.
-        budget.bytes(p.step_bytes(p.h.width, p.h.height, true) + (n as u64 + 1) * st.canvas.len() as u64 + (n * core::mem::size_of::<Frame>()) as u64)?;
-        let area = p.afr.iter().fold(0u64, |s, f| s.saturating_add(raw_len(&Header { width: f.w, height: f.h, ..p.h.clone() }) as u64 + (f.w * f.h) as u64));
-        budget.work(&[(bytes.len() as u64, cost::DEFLATE_IN), (area, cost::PNG_PIXEL), (n as u64 * st.canvas.len() as u64 / 4, cost::PLAIN)])?;
+        // Every frame, and the first again as the still.
+        budget.fits((n as u64 + 1) * st.canvas.len() as u64)?;
         let mut frames: Vec<Frame> = budget.empty(n)?;
-        while let Some(r) = st.step(&p) {
+        while let Some(r) = st.step(&p, bytes, budget) {
             let delay_ms = r?;
+            budget.work(&[(st.canvas.len() as u64 / 4, cost::PLAIN)])?;
             frames.push(Frame { delay_ms, rgba: budget.copied(&st.canvas)? });
         }
         if let Some(first) = frames.first() {
@@ -118,36 +119,70 @@ pub fn decode(bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
             }
             return Ok(img);
         }
+        budget.free(st.canvas);
     }
-    p.still()
+    p.still(bytes, budget)
 }
 
-/// A parsed PNG: the IHDR, PLTE/tRNS, the IDAT stream and the APNG frame table, nothing decoded.
+/// PIXELSIZE (SR10620): a still at `1/k` ([`crate::reduce`]), and `k`; its size. (An animation's own picture: the caller has asked [`is_animated`].)
+pub(crate) fn decode_reduced(bytes: &[u8], show: (u32, u32), budget: &Budget) -> Result<(Image, usize, (u32, u32)), Error> {
+    let p = parse_any(bytes, budget)?;
+    let (w, h) = (p.h.width, p.h.height);
+    let (img, k) = each_denom(w as u32, h as u32, show, budget, |k| {
+        // An interlaced file's first passes are the picture at 1/8, 1/4 and 1/2; the largest of these that divides `k` is
+        // held, and the rest averaged.
+        let s = if p.h.interlace { [8, 4, 2].into_iter().find(|s| k % s == 0).unwrap_or(1) } else { 1 };
+        let mut out = Reducer::new(w, h, s, k, budget)?;
+        if p.h.interlace {
+            let gw = w.div_ceil(s);
+            let mut grid = budget.zeroed(gw * h.div_ceil(s) * 4)?;
+            p.rows(bytes, budget, [7, 5, 3, 1][s.trailing_zeros() as usize], |pass, py, line| {
+                let (x0, y0, dx, dy) = ADAM7[pass];
+                let at = (y0 + py * dy) / s * gw * 4;
+                for (px, c) in line.chunks_exact(4).enumerate() {
+                    let x = at + (x0 + px * dx) / s * 4;
+                    grid[x..x + 4].copy_from_slice(c);
+                }
+            })?;
+            grid.chunks_exact(gw * 4).for_each(|r| out.row(r));
+            budget.free(grid);
+        } else {
+            p.rows(bytes, budget, 1, |_, _, line| out.row(line))?;
+        }
+        Ok(Some(out.done(budget)))
+    })?;
+    Ok((img.with_icc(p.icc).with_text(p.text), k, (w as u32, h as u32)))
+}
+
+/// An APNG of more than one frame.
+pub(crate) fn is_animated(bytes: &[u8]) -> bool {
+    crate::facts_of(bytes).is_some_and(|f| f.animated)
+}
+
+/// A parsed PNG: the IHDR, PLTE/tRNS, where the IDAT stream is and the APNG frame table, nothing decoded. The file's bytes
+/// are passed to every call.
 pub struct Parsed {
     h: Header,
     palette: Vec<[u8; 4]>,
     trns: Trns,
-    idat: Vec<u8>,
+    /// The file from its first IDAT chunk to the end of its last, and the bytes of stream in them.
+    idat: core::ops::Range<usize>,
+    idat_len: usize,
     actl: Option<u32>,
     default_is_frame: bool,
     afr: Vec<ApngFrame>, icc: Option<Vec<u8>>,
     text: Vec<(String, String)>, // VUGPHOTOCROPMETA (SR582)
-    /// PIXELSIZE (SR10620): the caller's budget, and what this parse holds at most (the IDAT, the frames and their data).
-    budget: Budget,
-    held: u64,
 }
 
 impl Parsed {
     /// The IDAT image (a still, or an APNG shown without its animation).
-    pub fn still(self) -> Result<Image, Error> {
-        self.budget.bytes(self.held + pixel_bytes(&self.h))?;
-        let rgba = decode_pixels(&self.h, &self.palette, &self.trns, &self.idat, &self.budget)?;
+    pub fn still(self, bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
+        budget.canvas(self.width(), self.height(), 1)?;
+        let rgba = self.pixels(&self.h, self.idat(bytes), self.idat_len, budget)?;
         Ok(Image::still(self.h.width as u32, self.h.height as u32, rgba).with_icc(self.icc).with_text(self.text)) // VUGPHOTOCROPMETA (SR582): the tEXt pairs
     }
-    /// What compositing one `w x h` frame holds: the parse, its pixels, the canvas and (when `saves`) the one before it.
-    fn step_bytes(&self, w: usize, h: usize, saves: bool) -> u64 {
-        let canvas = (self.h.width * self.h.height * 4) as u64;
-        self.held + pixel_bytes(&Header { width: w, height: h, ..self.h.clone() }) + canvas * (1 + saves as u64)
+    fn idat<'a>(&self, bytes: &'a [u8]) -> Idat<'a> {
+        Idat { rest: bytes.get(self.idat.clone()).unwrap_or(&[]), chunk: &[] }
     }
     pub fn width(&self) -> u32 {
         self.h.width as u32
@@ -159,10 +194,70 @@ impl Parsed {
     pub(crate) fn take_icc(&mut self) -> Option<Vec<u8>> {
         self.icc.take()
     }
+
+    /// The IDAT image's rows ([`rows`]).
+    fn rows(&self, bytes: &[u8], budget: &Budget, passes: usize, out: impl FnMut(usize, usize, &[u8])) -> Result<(), Error> {
+        rows(&self.h, &self.palette, &self.trns, self.idat(bytes), self.idat_len, budget, passes, out)
+    }
+
+    /// One image (the IDAT, or an APNG frame's data) at the size `h` states, to straight RGBA8.
+    fn pixels(&self, h: &Header, src: impl ByteSource, len: usize, budget: &Budget) -> Result<Vec<u8>, Error> {
+        // PIXELSIZE (SR10621): a stream that cannot hold the picture is not worth a buffer of the picture's size.
+        holds(h, len)?;
+        let w = h.width;
+        let mut rgba = budget.zeroed(w * h.height * 4)?;
+        rows(h, &self.palette, &self.trns, src, len, budget, 7, |pass, py, line| {
+            if !h.interlace {
+                rgba[py * w * 4..(py + 1) * w * 4].copy_from_slice(line);
+                return;
+            }
+            let (x0, y0, dx, dy) = ADAM7[pass];
+            for (px, c) in line.chunks_exact(4).enumerate() {
+                let d = ((y0 + py * dy) * w + x0 + px * dx) * 4;
+                rgba[d..d + 4].copy_from_slice(c);
+            }
+        })?;
+        Ok(rgba)
+    }
+}
+
+/// The IDAT chunks' data, one after the other, out of the file itself.
+struct Idat<'a> {
+    rest: &'a [u8],
+    chunk: &'a [u8],
+}
+
+impl ByteSource for Idat<'_> {
+    #[inline]
+    fn next(&mut self) -> Option<u8> {
+        loop {
+            if let Some((&b, more)) = self.chunk.split_first() {
+                self.chunk = more;
+                return Some(b);
+            }
+            // [`parse`] held every length here to the file.
+            if self.rest.len() < 12 {
+                return None;
+            }
+            let end = 8 + be32(self.rest, 0) as usize;
+            if &self.rest[4..8] == b"IDAT" {
+                self.chunk = self.rest.get(8..end)?;
+            }
+            self.rest = self.rest.get(end + 4..)?;
+        }
+    }
 }
 
 /// Walk the chunks: everything [`decode`] needs, nothing inflated.
 pub fn parse(bytes: &[u8], budget: &Budget) -> Result<Parsed, Error> {
+    let p = parse_any(bytes, budget)?;
+    budget.canvas(p.width(), p.height(), 1)?;
+    Ok(p)
+}
+
+/// [`parse`] of a picture of any size a side of which is within [`crate::MAX_DIM`].
+fn parse_any(bytes: &[u8], budget: &Budget) -> Result<Parsed, Error> {
+    budget.work(&[(bytes.len() as u64, cost::PLAIN)])?; // each chunk's checksum
     if bytes.len() < 8 || bytes[..8] != SIG {
         return Err(Error::Malformed("png signature"));
     }
@@ -170,7 +265,7 @@ pub fn parse(bytes: &[u8], budget: &Budget) -> Result<Parsed, Error> {
     let mut hdr: Option<Header> = None;
     let mut palette: Vec<[u8; 4]> = Vec::new();
     let mut trns = Trns::None;
-    let mut idat: Vec<u8> = Vec::new();
+    let (mut idat, mut idat_len) = (0..0usize, 0usize);
     let mut seen_idat = false;
     let mut idat_done = false;
     let mut seen_iend = false;
@@ -181,7 +276,7 @@ pub fn parse(bytes: &[u8], budget: &Budget) -> Result<Parsed, Error> {
     let mut next_seq = 0u32;
     let mut anim_broken = false; let (mut icc, mut cicp) = (None, false);
     let mut text: Vec<(String, String)> = Vec::new(); // VUGPHOTOCROPMETA (SR582): the tEXt pairs, empty (no allocation) when none
-    let (mut held, mut spare) = (0u64, SPARE); // PIXELSIZE (SR10620): the bytes kept so far; (SR10621) what the metadata may still inflate
+    let mut spare = SPARE; // PIXELSIZE (SR10621): what the metadata may still inflate
 
     while pos + 12 <= bytes.len() {
         let len = be32(bytes, pos) as usize;
@@ -227,7 +322,7 @@ pub fn parse(bytes: &[u8], budget: &Budget) -> Result<Parsed, Error> {
                 if width > 0x7FFF_FFFF || height > 0x7FFF_FFFF {
                     return Err(Error::Malformed("IHDR dimension above 2^31-1"));
                 }
-                budget.canvas(width, height, 1)?;
+                crate::sides(width, height)?;
                 hdr = Some(Header {
                     width: width as usize,
                     height: height as usize,
@@ -240,7 +335,8 @@ pub fn parse(bytes: &[u8], budget: &Budget) -> Result<Parsed, Error> {
                 if hdr.is_none() || len % 3 != 0 || len == 0 || len > 768 || seen_idat {
                     return Err(Error::Malformed("PLTE"));
                 }
-                palette = data.chunks_exact(3).map(|c| [c[0], c[1], c[2], 255]).collect();
+                palette = budget.empty(256)?;
+                palette.extend(data.chunks_exact(3).map(|c| [c[0], c[1], c[2], 255]));
             }
             b"tRNS" => {
                 let h = hdr.as_ref().ok_or(Error::Malformed("tRNS before IHDR"))?;
@@ -273,14 +369,11 @@ pub fn parse(bytes: &[u8], budget: &Budget) -> Result<Parsed, Error> {
                     return Err(Error::Malformed("IDAT chunks not consecutive"));
                 }
                 if !seen_idat {
-                    // The rest of the file holds every IDAT there will be: one allocation, never moved.
-                    let rest = bytes.len() - (pos - 4 - len);
-                    held += rest as u64;
-                    budget.bytes(held)?;
-                    idat = budget.empty(rest)?;
+                    idat.start = pos - 12 - len;
                 }
                 seen_idat = true;
-                idat.extend_from_slice(data);
+                idat.end = pos;
+                idat_len += len;
             }
             b"acTL" => {
                 if len == 8 && actl.is_none() && !seen_idat && be32(data, 0) > 0 {
@@ -297,8 +390,6 @@ pub fn parse(bytes: &[u8], budget: &Budget) -> Result<Parsed, Error> {
                         if !seen_idat {
                             default_is_frame = true;
                         }
-                        held += 3 * core::mem::size_of::<ApngFrame>() as u64;
-                        budget.bytes(held)?;
                         budget.push(&mut afr, fr)?;
                         next_seq += 1;
                     }
@@ -313,8 +404,6 @@ pub fn parse(bytes: &[u8], budget: &Budget) -> Result<Parsed, Error> {
                 let ok = be32(data, 0) == next_seq && seen_idat && !(default_is_frame && afr.len() == 1);
                 match afr.last_mut() {
                     Some(fr) if ok => {
-                        held += 3 * len as u64;
-                        budget.bytes(held)?;
                         budget.append(&mut fr.data, &data[4..])?;
                         next_seq += 1;
                     }
@@ -325,8 +414,8 @@ pub fn parse(bytes: &[u8], budget: &Budget) -> Result<Parsed, Error> {
                 seen_iend = true;
                 break;
             }
-            b"iCCP" | b"cICP" => icc_chunk(&mut icc, &mut cicp, kind, data, &mut spare),
-            b"tEXt" => text_chunk(&mut text, data), b"zTXt" => ztxt_chunk(&mut text, data, &mut spare), b"iTXt" => itxt_chunk(&mut text, data, &mut spare), // VUGPHOTOCROPMETA (SR582); VUGPHOTOCROPMETAITXT (SR614): zTXt / iTXt
+            b"iCCP" | b"cICP" => icc_chunk(&mut icc, &mut cicp, kind, data, &mut spare, budget)?,
+            b"tEXt" => text_chunk(&mut text, data, budget), b"zTXt" => ztxt_chunk(&mut text, data, &mut spare, budget), b"iTXt" => itxt_chunk(&mut text, data, &mut spare, budget), // VUGPHOTOCROPMETA (SR582); VUGPHOTOCROPMETAITXT (SR614): zTXt / iTXt
             _ => {
                 if critical {
                     return Err(Error::Unsupported("unknown critical png chunk"));
@@ -343,7 +432,7 @@ pub fn parse(bytes: &[u8], budget: &Budget) -> Result<Parsed, Error> {
         return Err(Error::Malformed("indexed image without PLTE"));
     }
 
-    Ok(Parsed { h, palette, trns, idat, actl, default_is_frame, afr, held: held + icc.as_ref().map_or(0, |i| i.len()) as u64, icc: if cicp { None } else { icc }, text, budget: *budget })
+    Ok(Parsed { h, palette, trns, idat, idat_len, actl, default_is_frame, afr, icc: if cicp { None } else { icc }, text })
 }
 
 /// The filtered stream's bytes `h` implies (at most 65,536 rows of 8 x 65,536 bytes and the filter's).
@@ -357,61 +446,138 @@ fn raw_len(h: &Header) -> usize {
     })
 }
 
-/// What [`decode_pixels`] holds at `h`'s size: the filtered stream and the RGBA made from it, and one row.
-fn pixel_bytes(h: &Header) -> u64 {
-    (raw_len(h) + (h.width * h.height + h.width) * 4) as u64
+/// [`Error::Truncated`] when `n` bytes cannot inflate to the picture `h` states.
+fn holds(h: &Header, n: usize) -> Result<(), Error> {
+    if raw_len(h) > crate::inflate::most_from(n) { Err(Error::Truncated) } else { Ok(()) }
 }
 
-/// Decode one image's zlib stream (the IDAT, or one APNG frame's fdAT data) at the size `h` states,
-/// to straight RGBA8.
-fn decode_pixels(h: &Header, palette: &[[u8; 4]], trns: &Trns, idat: &[u8], budget: &Budget) -> Result<Vec<u8>, Error> {
-    // The exact filtered-stream size the header implies.
-    let raw_len = raw_len(h);
-    // PIXELSIZE (SR10621): a stream that cannot hold the picture is not worth a buffer of the picture's size.
-    if raw_len > crate::inflate::most_from(idat.len()) {
-        return Err(Error::Truncated);
+/// Inflate one image's zlib stream (the IDAT, or one APNG frame's fdAT data: `len` bytes) at the size `h` states and hand
+/// each row to `out` as RGBA8, with its pass (0 of a picture not interlaced) and its number in it: the first `passes`
+/// passes. PIXELSIZE (SR10620): two rows are held, never the picture.
+#[allow(clippy::too_many_arguments)]
+fn rows(h: &Header, pal: &[[u8; 4]], trns: &Trns, src: impl ByteSource, len: usize, budget: &Budget, passes: usize, out: impl FnMut(usize, usize, &[u8])) -> Result<(), Error> {
+    holds(h, len)?;
+    let passes = if h.interlace { passes.min(7) } else { 1 };
+    // What it comes to is refused before it is begun; it is charged as it is done.
+    let sum = (0..passes).fold(if passes == 7 || !h.interlace { len as u64 * cost::DEFLATE_IN } else { 0 }, |n, p| {
+        let (w, rows) = pass_of(h, p);
+        n + rows as u64 * row_cost(h, w)
+    });
+    if sum > budget.left() {
+        return Err(Over(Limit::Work).into());
     }
-    budget.work(&[(idat.len() as u64, cost::DEFLATE_IN), (raw_len as u64, cost::DEFLATE_OUT), ((h.width * h.height) as u64, cost::PNG_PIXEL)])?;
-    let mut raw = crate::zlib_within(idat, raw_len, budget)?;
-    if raw.len() < raw_len {
-        return Err(Error::Truncated);
+    let held = budget.held();
+    budget.take(crate::inflate::WINDOW as u64)?;
+    let mut sink = Lines { h, pal, trns, budget, passes, out, pass: 0, w: 0, left: 0, stride: 0, at: 0, y: 0, buf: budget.zeroed(2 * (1 + h.row_bytes(h.width)))?, line: budget.zeroed(h.width * 4)?, stop: None };
+    sink.begin();
+    let mut src = crate::Metered::new(src, budget);
+    let r = crate::inflate::zlib_inflate(&mut src, &mut sink);
+    let (stop, whole) = (sink.stop.take(), sink.pass >= passes);
+    drop(sink);
+    budget.give_to(held);
+    match r {
+        _ if stop.is_some() => Err(stop.unwrap_or(Error::Truncated)),
+        _ if src.over && !whole => Err(Over(Limit::Work).into()),
+        Err(InflateError::OutOfMemory) => Err(Error::OutOfMemory),
+        // Data past the last row (libpng's "extra compressed data") is not read.
+        Ok(_) | Err(InflateError::SinkRejected) => if whole { Ok(()) } else { Err(Error::Truncated) },
+        Err(_) if whole && src.over => Ok(()),
+        Err(e) => Err(Error::Inflate(e)),
     }
-
-    let mut rgba = budget.zeroed(h.width * h.height * 4)?;
-    if h.interlace {
-        let mut off = 0usize;
-        let mut line = budget.zeroed(h.width * 4)?;
-        for &(x0, y0, dx, dy) in &ADAM7 {
-            let (pw, ph) = pass_dims(h.width, h.height, x0, y0, dx, dy);
-            if pw == 0 || ph == 0 {
-                continue;
-            }
-            let n = ph * (1 + h.row_bytes(pw));
-            let sub = &mut raw[off..off + n];
-            off += n;
-            unfilter(h, pw, ph, sub)?;
-            let rb = 1 + h.row_bytes(pw);
-            for py in 0..ph {
-                expand_row(h, palette, trns, &sub[py * rb + 1..(py + 1) * rb], pw, &mut line);
-                let y = y0 + py * dy;
-                for px in 0..pw {
-                    let x = x0 + px * dx;
-                    let d = (y * h.width + x) * 4;
-                    rgba[d..d + 4].copy_from_slice(&line[px * 4..px * 4 + 4]);
-                }
-            }
-        }
-    } else {
-        unfilter(h, h.width, h.height, &mut raw)?;
-        let rb = 1 + h.row_bytes(h.width);
-        for y in 0..h.height {
-            let out = &mut rgba[y * h.width * 4..(y + 1) * h.width * 4];
-            expand_row(h, palette, trns, &raw[y * rb + 1..(y + 1) * rb], h.width, out);
-        }
-    }
-    Ok(rgba)
 }
 
+/// Pass `p`'s size; the picture's own when it is not interlaced.
+fn pass_of(h: &Header, p: usize) -> (usize, usize) {
+    if !h.interlace {
+        return (h.width, h.height);
+    }
+    let (x0, y0, dx, dy) = ADAM7[p];
+    let (w, rows) = pass_dims(h.width, h.height, x0, y0, dx, dy);
+    if w == 0 { (0, 0) } else { (w, rows) }
+}
+
+/// The work of a row of `w` pixels.
+fn row_cost(h: &Header, w: usize) -> u64 {
+    (1 + h.row_bytes(w)) as u64 * cost::DEFLATE_OUT + w as u64 * cost::PNG_PIXEL
+}
+
+/// The inflater's bytes made rows.
+struct Lines<'a, F> {
+    h: &'a Header,
+    pal: &'a [[u8; 4]],
+    trns: &'a Trns,
+    budget: &'a Budget,
+    passes: usize,
+    out: F,
+    pass: usize,
+    /// Of this pass: its width, the rows still to come, a row's bytes with its filter's, the row's number.
+    w: usize,
+    left: usize,
+    stride: usize,
+    y: usize,
+    /// How much of the row is here.
+    at: usize,
+    /// The row before, unfiltered, and this one; this one's pixels.
+    buf: Vec<u8>,
+    line: Vec<u8>,
+    stop: Option<Error>,
+}
+
+impl<F: FnMut(usize, usize, &[u8])> Lines<'_, F> {
+    /// `self.pass`, or the next that has a row.
+    fn begin(&mut self) {
+        while self.pass < self.passes {
+            (self.w, self.left) = pass_of(self.h, self.pass);
+            if self.left > 0 {
+                self.stride = 1 + self.h.row_bytes(self.w);
+                (self.y, self.at) = (0, self.stride);
+                return;
+            }
+            self.pass += 1;
+        }
+    }
+
+    fn row(&mut self) -> Result<(), Error> {
+        self.budget.spend(row_cost(self.h, self.w))?;
+        let n = self.stride;
+        let from = if self.y == 0 { n } else { 0 };
+        unfilter_rows(self.h.filter_bpp(), n, &mut self.buf[from..2 * n])?;
+        expand_row(self.h, self.pal, self.trns, &self.buf[n + 1..2 * n], self.w, &mut self.line);
+        (self.out)(self.pass, self.y, &self.line[..self.w * 4]);
+        self.buf.copy_within(n..2 * n, 0);
+        self.buf[0] = 0; // the row before needs no filter undone
+        self.y += 1;
+        self.at = n;
+        self.left -= 1;
+        if self.left == 0 {
+            self.pass += 1;
+            self.begin();
+        }
+        Ok(())
+    }
+}
+
+impl<F: FnMut(usize, usize, &[u8])> Sink for Lines<'_, F> {
+    /// Its rows end, and each is charged.
+    fn most(&self) -> u64 {
+        u64::MAX
+    }
+    #[inline]
+    fn push(&mut self, byte: u8) -> Result<(), ()> {
+        if self.pass >= self.passes {
+            return Err(());
+        }
+        self.buf[self.at] = byte;
+        self.at += 1;
+        if self.at == 2 * self.stride {
+            if let Err(e) = self.row() {
+                self.stop = Some(e);
+                return Err(());
+            }
+        }
+        Ok(())
+    }
+}
 
 /// One APNG frame: its fcTL and (after the IDAT) its concatenated fdAT data.
 struct ApngFrame {
@@ -451,12 +617,12 @@ fn parse_fctl(d: &[u8], h: &Header, seq: u32, is_default: bool) -> Option<ApngFr
 }
 
 /// The APNG compositor, one frame per [`ApngStepper::step`] over a [`Parsed`] file: ONE canvas, plus
-/// — only while a dispose-PREVIOUS frame is up — the canvas from before it (FACETANIM: at most one
-/// extra canvas-sized buffer).
+/// — only while a dispose-PREVIOUS frame is up — what was under it (FACETANIM: at most one
+/// extra canvas-sized buffer; PIXELSIZE SR10623: the frame's rectangle, so a dot costs a dot).
 pub struct ApngStepper {
     plays: u32,
     pub(crate) canvas: Vec<u8>,
-    /// The canvas before the previous frame was drawn (for dispose PREVIOUS), and that frame.
+    /// What was under the previous frame's rectangle (for dispose PREVIOUS), and that frame.
     saved: Option<Vec<u8>>,
     prev: Option<(usize, usize, usize, usize, u8)>,
     next: usize,
@@ -465,11 +631,10 @@ pub struct ApngStepper {
 
 impl ApngStepper {
     /// `None` for a file without a usable `acTL` (a still).
-    pub fn new(p: &Parsed) -> Result<Option<Self>, Error> {
+    pub fn new(p: &Parsed, budget: &Budget) -> Result<Option<Self>, Error> {
         let Some(plays) = p.actl else { return Ok(None) };
         let len = p.h.width * p.h.height * 4;
-        p.budget.bytes(p.held + len as u64)?;
-        let canvas = p.budget.zeroed(len)?;
+        let canvas = budget.zeroed(len)?;
         Ok(Some(ApngStepper { plays, canvas, saved: None, prev: None, next: 0, done: false }))
     }
 
@@ -482,15 +647,15 @@ impl ApngStepper {
         crate::loop_from_plays(self.plays)
     }
 
-    /// A dispose-PREVIOUS frame is up: the canvas from before it is held.
+    /// A dispose-PREVIOUS frame is up: what was under it is held.
     pub fn holds_saved(&self) -> bool {
         self.saved.is_some()
     }
 
     /// Back to before frame 0.
-    pub fn reset(&mut self) {
+    pub fn reset(&mut self, budget: &Budget) {
         self.canvas.fill(0);
-        self.saved = None;
+        budget.free(self.saved.take().unwrap_or_default());
         self.prev = None;
         self.next = 0;
         self.done = false;
@@ -498,39 +663,31 @@ impl ApngStepper {
 
     /// Composite the next frame; its delay, or `None` at the end. `None` on the FIRST call = no usable
     /// frame: show the default image ([`Parsed::still`]).
-    pub fn step(&mut self, p: &Parsed) -> Option<Result<u32, Error>> {
+    pub fn step(&mut self, p: &Parsed, b: &[u8], budget: &Budget) -> Option<Result<u32, Error>> {
         if self.done || self.next >= p.afr.len() {
             return None;
         }
-        let r = self.step_inner(p);
+        let r = self.step_inner(p, b, budget);
         if !matches!(r, Some(Ok(_))) {
             self.done = true;
         }
         r
     }
 
-    fn step_inner(&mut self, p: &Parsed) -> Option<Result<u32, Error>> {
+    fn step_inner(&mut self, p: &Parsed, b: &[u8], budget: &Budget) -> Option<Result<u32, Error>> {
         let (h, cw) = (&p.h, p.h.width);
         let i = self.next;
         let first = i == 0;
         let fr = &p.afr[i];
         let sub = Header { width: fr.w, height: fr.h, ..h.clone() };
-        // PIXELSIZE (SR10620): past the budget the animation is refused, not shown in part.
-        if let Err(e) = p.budget.bytes(p.step_bytes(fr.w, fr.h, self.saved.is_some() || fr.dispose == 2)) {
-            return Some(Err(e));
-        }
-        let px = if first && p.default_is_frame {
-            match decode_pixels(&sub, &p.palette, &p.trns, &p.idat, &p.budget) {
-                Ok(px) => px,
-                Err(e) => return Some(Err(e)),
-            }
-        } else {
-            match decode_pixels(&sub, &p.palette, &p.trns, &fr.data, &p.budget) {
-                Ok(px) => px,
-                Err(e @ (Error::TooLarge | Error::OutOfMemory)) => return Some(Err(e)),
-                // A broken first fdAT frame: no usable frame (the default image shows).
-                Err(_) => return None,
-            }
+        let default = first && p.default_is_frame;
+        let px = if default { p.pixels(&sub, p.idat(b), p.idat_len, budget) } else { p.pixels(&sub, crate::SliceSource::new(&fr.data), fr.data.len(), budget) };
+        let px = match px {
+            Ok(px) => px,
+            // PIXELSIZE (SR10620): past the budget the animation is refused, not shown in part.
+            Err(e) if default || matches!(e, Error::TooLarge | Error::OverBudget(_) | Error::OutOfMemory) => return Some(Err(e)),
+            // A broken first fdAT frame: no usable frame (the default image shows).
+            Err(_) => return None,
         };
         // The previous frame's disposal brings the canvas to this frame's starting state.
         if let Some((x, y, w, ht, dispose)) = self.prev {
@@ -538,7 +695,8 @@ impl ApngStepper {
                 1 => crate::webp::clear_rect(&mut self.canvas, cw, x, y, w, ht),
                 2 => {
                     if let Some(s) = self.saved.take() {
-                        self.canvas = s;
+                        crate::rect::put(&mut self.canvas, cw, (x, y, w, ht), &s);
+                        budget.free(s);
                     }
                 }
                 _ => {}
@@ -546,16 +704,18 @@ impl ApngStepper {
         }
         // Dispose PREVIOUS on the first frame acts as BACKGROUND (the canvas before it is clear).
         let dispose = if first && fr.dispose == 2 { 1 } else { fr.dispose };
-        self.saved = if dispose == 2 {
-            match p.budget.copied(&self.canvas) {
-                Ok(s) => Some(s),
+        // What the drawing costs: the rectangle, the one disposed before it and the one saved.
+        let area = (fr.w * fr.h) as u64 * 2 + self.prev.map_or(0, |p| p.2 * p.3) as u64;
+        if let Err(e) = budget.spend(area * cost::PLAIN) {
+            return Some(Err(e.into()));
+        }
+        if dispose == 2 {
+            match crate::rect::copy(&self.canvas, cw, (fr.x, fr.y, fr.w, fr.h), budget) {
+                Ok(s) => self.saved = Some(s),
                 Err(e) => return Some(Err(e)),
             }
-        } else {
-            None
-        };
+        }
         let canvas = &mut self.canvas;
-        let mut soft = p.budget.max_work / cost::BLEND_F32; // PIXELSIZE (SR10620): the translucent pixels a step may blend
         for row in 0..fr.h {
             for col in 0..fr.w {
                 let s = (row * fr.w + col) * 4;
@@ -566,15 +726,15 @@ impl ApngStepper {
                 } else if src[3] == 0 {
                     [canvas[d], canvas[d + 1], canvas[d + 2], canvas[d + 3]]
                 } else {
-                    if soft == 0 {
-                        return Some(Err(Error::TooLarge));
+                    if let Err(e) = budget.spend(cost::BLEND_F32) {
+                        return Some(Err(e.into()));
                     }
-                    soft -= 1;
                     crate::blend_srcover_f32(src, [canvas[d], canvas[d + 1], canvas[d + 2], canvas[d + 3]])
                 };
                 canvas[d..d + 4].copy_from_slice(&out);
             }
         }
+        budget.free(px);
         self.prev = Some((fr.x, fr.y, fr.w, fr.h, dispose));
         self.next += 1;
         Some(Ok(fr.delay_ms))
@@ -586,13 +746,6 @@ fn pass_dims(w: usize, h: usize, x0: usize, y0: usize, dx: usize, dy: usize) -> 
     let pw = if w > x0 { (w - x0).div_ceil(dx) } else { 0 };
     let ph = if h > y0 { (h - y0).div_ceil(dy) } else { 0 };
     (pw, ph)
-}
-
-/// Reverse the per-scanline filters in place (§9.2–9.4). `data` is `rows` lines of
-/// `1 + row_bytes(w)` bytes, each starting with its filter-type byte; the first line's "previous
-/// line" is all zeros.
-fn unfilter(h: &Header, w: usize, rows: usize, data: &mut [u8]) -> Result<(), Error> {
-    unfilter_rows(h.filter_bpp(), h.row_bytes(w) + 1, &mut data[..rows * (h.row_bytes(w) + 1)])
 }
 
 /// The Paeth predictor (§9.4), exactly as the spec writes it — the tie order is part of the format.
@@ -738,30 +891,41 @@ pub fn unfilter_rows(bpp: usize, stride: usize, data: &mut [u8]) -> Result<(), E
 /// PDFICC (SR358): an `iCCP` (§11.3.2.4: profile name, NUL, compression method 0, a zlib stream) inflated into `icc`
 /// (the first one wins; a broken one is dropped, as any ancillary chunk error), or a `cICP` noted: cICP outranks iCCP
 /// (§11.3.2.6's precedence), so a file carrying one surfaces no profile.
-fn icc_chunk(icc: &mut Option<Vec<u8>>, cicp: &mut bool, kind: &[u8], data: &[u8], spare: &mut usize) {
+fn icc_chunk(icc: &mut Option<Vec<u8>>, cicp: &mut bool, kind: &[u8], data: &[u8], spare: &mut usize, budget: &Budget) -> Result<(), Error> {
     if kind == b"cICP" {
         *cicp = true;
-        return;
+        return Ok(());
     }
-    if icc.is_some() {
-        return;
-    }
-    if spend(spare, INFLATER) {
-        *icc = iccp_profile(data);
+    if icc.is_none() && spend(spare, INFLATER) {
+        *icc = iccp_within(data, budget)?;
         spend(spare, icc.as_ref().map_or(ICCP_MAX, |i| i.len()));
     }
+    Ok(())
 }
 
 /// KERNEL-PNG-ICC (rmbp-ledger B974): the profile an `iCCP` chunk's DATA carries — profile name (at most 79 bytes),
 /// NUL, compression method 0, a zlib stream inflated through the one inflater under `ICCP_MAX` — or None (a broken
 /// chunk is dropped). `icc_chunk`'s rule, public so the kernel's streaming PNG path reads iCCP by the same rule.
 pub fn iccp_profile(data: &[u8]) -> Option<Vec<u8>> {
-    let nul = data.iter().take(80).position(|&b| b == 0)?;
+    iccp_within(data, &Budget::new(0, 2 << 20, 1 << 27)).ok().flatten()
+}
+
+/// PIXELSIZE (SR10620): [`iccp_profile`], or that `budget` has no room for it.
+fn iccp_within(data: &[u8], budget: &Budget) -> Result<Option<Vec<u8>>, Error> {
+    let Some(nul) = data.iter().take(80).position(|&b| b == 0) else { return Ok(None) };
     if data.get(nul + 1) != Some(&0) {
-        return None;
+        return Ok(None);
     }
     // One more than the cap, so a profile past it is dropped whole and never surfaces cut short (PIXELSIZE SR10621).
-    crate::zlib_decompress(&data[nul + 2..], ICCP_MAX + 1).ok().filter(|p| p.len() <= ICCP_MAX)
+    match crate::zlib_within(&data[nul + 2..], ICCP_MAX + 1, budget) {
+        Ok(p) if p.len() <= ICCP_MAX => Ok(Some(p)),
+        Ok(p) => {
+            budget.free(p);
+            Ok(None)
+        }
+        Err(e @ (Error::OverBudget(_) | Error::OutOfMemory)) => Err(e),
+        Err(_) => Ok(None),
+    }
 }
 
 /// The inflated iCCP cap: 1 MiB, not [`crate::ICC_MAX`], since `zlib_decompress` reserves its whole cap up front (an
@@ -788,21 +952,38 @@ fn spend(spare: &mut usize, n: usize) -> bool {
 const TEXT_MAX_PAIRS: usize = 64;
 /// The most tEXt bytes (keywords and values) one file surfaces in all; a chunk past it is dropped.
 const TEXT_MAX: usize = 64 << 10;
+/// What a pair takes beside its text: its key (79 characters at most, two bytes each) and its place in the list, which grows
+/// by doubling.
+const PAIR: u64 = 320;
+
+/// Latin-1 as UTF-8, or `None` when the heap has no room for it.
+fn latin1(b: &[u8]) -> Option<String> {
+    let mut s = String::new();
+    s.try_reserve_exact(b.iter().map(|&c| 1 + (c >> 7) as usize).sum()).ok()?;
+    s.extend(b.iter().map(|&c| c as char));
+    Some(s)
+}
+
+/// A pair of [`PAIR`]'s, unless there is no room for a part of it.
+fn put_text(text: &mut Vec<(String, String)>, key: Option<String>, value: Option<String>) {
+    if let (Some(k), Some(v), Ok(())) = (key, value, text.try_reserve(1)) {
+        text.push((k, v));
+    }
+}
 
 /// VUGPHOTOCROPMETA (SR582): a `tEXt` (PNG §11.3.3.2: a keyword of 1..=79 bytes, NUL, the value, both Latin-1) appended
 /// to `text` as (keyword, value) with each byte read as its Latin-1 char; a chunk with no NUL in its first 80 bytes or an
 /// empty keyword is dropped, as any ancillary chunk error, and so is one past [`TEXT_MAX_PAIRS`] / [`TEXT_MAX`].
-pub(crate) fn text_chunk(text: &mut Vec<(String, String)>, data: &[u8]) {
+pub(crate) fn text_chunk(text: &mut Vec<(String, String)>, data: &[u8], budget: &Budget) {
     let Some(nul) = data.iter().take(80).position(|&b| b == 0) else { return };
     if nul == 0 {
         return;
     }
     let Some(room) = text_room(text) else { return }; // VUGPHOTOCROPMETAITXT (SR614): the one budget, shared by tEXt / zTXt / iTXt / JPEG COM
-    if data.len() > room {
+    if data.len() > room || budget.take(PAIR + 2 * data.len() as u64).is_err() {
         return;
     }
-    let latin1 = |b: &[u8]| b.iter().map(|&c| c as char).collect::<String>();
-    text.push((latin1(&data[..nul]), latin1(&data[nul + 1..])));
+    put_text(text, latin1(&data[..nul]), latin1(&data[nul + 1..]));
 }
 
 // ---- VUGPHOTOCROPMETAITXT (SR614): zTXt / iTXt (named tail block) ----
@@ -821,28 +1002,27 @@ fn text_room(text: &[(String, String)]) -> Option<usize> {
 /// VUGPHOTOCROPMETAITXT (SR614): a zlib stream inflated through the one inflater ([`crate::zlib_decompress`]) under
 /// `room` bytes, or None. `zlib_decompress` stops at its cap without an error, so the cap is `room + 1`
 /// and a stream that fills it is refused: a truncated value never surfaces.
-fn text_inflate(z: &[u8], room: usize, spare: &mut usize) -> Option<Vec<u8>> {
+fn text_inflate(z: &[u8], room: usize, spare: &mut usize, budget: &Budget) -> Option<Vec<u8>> {
     if !spend(spare, INFLATER) {
         return None;
     }
-    let out = crate::zlib_decompress(z, room + 1).ok();
+    let out = crate::zlib_within(z, room + 1, budget).ok();
     spend(spare, out.as_ref().map_or(room, |o| o.len()));
-    let out = out?;
-    if out.len() > room { None } else { Some(out) }
+    // A pair's strings come beside it; it is counted until the file is done.
+    out.filter(|o| o.len() <= room && budget.take(PAIR + 2 * o.len() as u64).is_ok())
 }
 
 /// VUGPHOTOCROPMETAITXT (SR614): a `zTXt` (PNG §11.3.3.3: a keyword of 1..=79 bytes, NUL, compression method 0, a zlib
 /// stream of Latin-1 text) appended to `text` as [`text_chunk`] appends a tEXt; dropped, as any ancillary chunk error,
 /// on a missing NUL, an empty keyword, a method other than 0, a broken stream or one past the budget.
-fn ztxt_chunk(text: &mut Vec<(String, String)>, data: &[u8], spare: &mut usize) {
+fn ztxt_chunk(text: &mut Vec<(String, String)>, data: &[u8], spare: &mut usize, budget: &Budget) {
     let Some(nul) = data.iter().take(80).position(|&b| b == 0) else { return };
     if nul == 0 || data.get(nul + 1) != Some(&0) {
         return;
     }
     let Some(room) = text_room(text) else { return };
-    let Some(v) = text_inflate(&data[nul + 2..], room.saturating_sub(nul), spare) else { return };
-    let latin1 = |b: &[u8]| b.iter().map(|&c| c as char).collect::<String>();
-    text.push((latin1(&data[..nul]), latin1(&v)));
+    let Some(v) = text_inflate(&data[nul + 2..], room.saturating_sub(nul), spare, budget) else { return };
+    put_text(text, latin1(&data[..nul]), latin1(&v));
 }
 
 /// VUGPHOTOCROPMETAITXT (SR614): an `iTXt` (PNG §11.3.3.4: a keyword of 1..=79 bytes, NUL, the compression flag 0|1, the
@@ -850,7 +1030,7 @@ fn ztxt_chunk(text: &mut Vec<(String, String)>, data: &[u8], spare: &mut usize) 
 /// is 1 through the same [`text_inflate`]) appended to `text` as (keyword read as Latin-1, the text); the language tag
 /// and the translated keyword are not surfaced. Dropped on any malformed field, a text that is not UTF-8, or one past
 /// the budget.
-fn itxt_chunk(text: &mut Vec<(String, String)>, data: &[u8], spare: &mut usize) {
+fn itxt_chunk(text: &mut Vec<(String, String)>, data: &[u8], spare: &mut usize, budget: &Budget) {
     let Some(nul) = data.iter().take(80).position(|&b| b == 0) else { return };
     if nul == 0 || data.len() < nul + 3 {
         return;
@@ -867,18 +1047,18 @@ fn itxt_chunk(text: &mut Vec<(String, String)>, data: &[u8], spare: &mut usize) 
     let Some(room) = text_room(text) else { return };
     let room = room.saturating_sub(nul);
     let raw = if flag == 1 {
-        match text_inflate(body, room, spare) {
+        match text_inflate(body, room, spare, budget) {
             Some(v) => v,
             None => return,
         }
     } else {
-        if body.len() > room {
+        if body.len() > room || budget.take(PAIR).is_err() {
             return;
         }
-        body.to_vec()
+        let Ok(v) = budget.copied(body) else { return };
+        v
     };
-    let Ok(v) = String::from_utf8(raw) else { return };
-    text.push((data[..nul].iter().map(|&c| c as char).collect::<String>(), v));
+    put_text(text, latin1(&data[..nul]), String::from_utf8(raw).ok());
 }
 
 // ---- VUGPHOTOCROPMETAXMP (SR631): the XMP packet of a JPEG APP1 / WebP `XMP ` chunk (named tail block) ----
@@ -896,7 +1076,7 @@ const XMP_APP1: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 /// budget ([`text_room`]). `app1`: `data` is a JPEG APP1 segment, read only when it opens with [`XMP_APP1`]; else
 /// `data` is the packet itself (WebP's `XMP ` chunk). Dropped, as any ancillary chunk error, when not UTF-8 or past
 /// the budget.
-pub(crate) fn xmp_packet(text: &mut Vec<(String, String)>, data: &[u8], app1: bool) {
+pub(crate) fn xmp_packet(text: &mut Vec<(String, String)>, data: &[u8], app1: bool, budget: &Budget) {
     let packet = if app1 {
         match data.strip_prefix(XMP_APP1) {
             Some(p) => p,
@@ -906,9 +1086,15 @@ pub(crate) fn xmp_packet(text: &mut Vec<(String, String)>, data: &[u8], app1: bo
         data
     };
     let Some(room) = text_room(text) else { return };
-    if XMP_KEY.len() + packet.len() > room {
+    if XMP_KEY.len() + packet.len() > room || budget.take(PAIR + packet.len() as u64).is_err() {
         return;
     }
     let Ok(s) = core::str::from_utf8(packet) else { return };
-    text.push((String::from(XMP_KEY), String::from(s)));
+    let own = |s: &str| {
+        let mut o = String::new();
+        o.try_reserve_exact(s.len()).ok()?;
+        o.push_str(s);
+        Some(o)
+    };
+    put_text(text, own(XMP_KEY), own(s));
 }

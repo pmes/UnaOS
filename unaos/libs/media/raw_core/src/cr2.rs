@@ -53,6 +53,7 @@ pub fn frame(b: &[u8]) -> Result<Frame, Error> {
     let mut tables: [Option<Huff>; 4] = [None, None, None, None];
     let mut sof: Option<(u8, u16, u16, Vec<u8>)> = None;
     let mut p = 2usize;
+    let mut made = 0; // PIXELSIZE (SR2067): four are used; a head has room for a thousand
     loop {
         // A marker: one or more FF, then its code.
         while b.get(p) == Some(&0xFF) && b.get(p + 1) == Some(&0xFF) {
@@ -72,6 +73,10 @@ pub fn frame(b: &[u8]) -> Result<Frame, Error> {
                 let mut i = 0;
                 while i < seg.len() {
                     let id = (seg[i] & 3) as usize;
+                    made += 1;
+                    if made > 16 {
+                        return Err(Error::Malformed("ljpeg Huffman tables"));
+                    }
                     let counts: [u8; 16] = seg.get(i + 1..i + 17).ok_or(Error::Truncated)?.try_into().map_err(|_| Error::Truncated)?;
                     let n: usize = counts.iter().map(|&c| c as usize).sum();
                     let syms = seg.get(i + 17..i + 17 + n).ok_or(Error::Truncated)?;

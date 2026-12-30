@@ -38,7 +38,7 @@ fn amberthumbs_jpeg_decodes_and_a_truncated_one_is_words_only() {
     let j = read(JPEG);
     let Thumb::Still { pic, .. } = make(Kind::Picture, bytes_of(j.clone()), &Caps::HOST, &flag(), &mut TestHost::new()) else { panic!() };
     // photo-o6.jpg is stored 48 x 32 with EXIF orientation 6: shown upright, 32 x 48 (THUMB-ORIENTATION SR1496).
-    assert_eq!(pixel_core::decode(&j).unwrap().orientation, 6);
+    assert_eq!(pixel_core::decode_within(&j, &pixel_core::Budget::for_host()).unwrap().orientation, 6);
     assert_eq!((pic.w, pic.h), (32, 48));
     let cut = j[..j.len() * 2 / 5].to_vec();
     assert_eq!(make(Kind::Picture, bytes_of(cut), &Caps::HOST, &flag(), &mut TestHost::new()), Thumb::Nothing(Why::Unreadable));

@@ -270,7 +270,7 @@ mod tests {
         assert_eq!(mc::res_str(got, mc::RES_KEY_DROPTYPES), Some("text/*\nimage/png"));
         for (px, key) in mc::RES_ICON_SIZES {
             let png = mc::res_get(got, key).unwrap();
-            let im = pixel_core::decode_png(png).unwrap();
+            let im = pixel_core::decode_png_within(png, &pixel_core::Budget::for_host()).unwrap();
             assert_eq!((im.width, im.height), (px, px));
             let c = ((px / 2) * px + px / 2) as usize * 4;
             assert_eq!(&im.rgba[c..c + 4], &[255, 255, 255, 255], "{px}: the centre is the white disc");

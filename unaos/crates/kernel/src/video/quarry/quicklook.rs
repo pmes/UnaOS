@@ -266,17 +266,20 @@ pub(super) fn render_into(path: &str, px: &mut [u32], w: usize, h: usize, live: 
     let mut why: Option<String> = None;
     let via: &'static str = match eff.as_str() {
         #[cfg(feature = "facet")]
-        "facet" => match crate::video::facet::decode_file(path, u64::MAX, bw, bh) {
-            Ok((img, ow, oh, sw, sh)) => {
-                blit(px, w, h, &img, ow, oh, bx + bw.saturating_sub(ow) / 2, by + bh.saturating_sub(oh) / 2);
-                let _ = (sw, sh);
-                "facet"
+        "facet" => {
+            let key = (String::from(path), size, st.as_ref().and_then(|s| s.mtime).unwrap_or(0) as i64, bw, bh, crate::prefs::session_gen());
+            match picture_of(key, live, |img, ow, oh| blit(px, w, h, img, ow, oh, bx + bw.saturating_sub(ow) / 2, by + bh.saturating_sub(oh) / 2)) {
+                Some(Ok(())) => "facet",
+                Some(Err(e)) => {
+                    why = Some(alloc::format!("Facet: {}", e));
+                    "card"
+                }
+                None => {
+                    card(px, w, h, strip, path, false, &[String::from("Reading the picture..."), size_text(size)]);
+                    "facet"
+                }
             }
-            Err(e) => {
-                why = Some(alloc::format!("Facet: {}", e.reason()));
-                "card"
-            }
-        },
+        }
         "fileview" | "textedit" | "markdown" | "json" => {
             let kind = if eff == "markdown" || eff == "json" { eff.as_str() } else { "" };
             match crate::video::fileview::quicklook_body(path, kind, bw, bh) {
@@ -355,6 +358,8 @@ pub(super) fn render_into(path: &str, px: &mut [u32], w: usize, h: usize, live: 
 }
 
 fn close(by: &str) {
+    #[cfg(feature = "facet")]
+    PICS.lock().made.clear();
     let p = PANEL.lock().take(); WIN.store(wm::WIN_NONE, Ordering::Release); // WMCLOSEHOOK (B1038): our own close clears the cell first, so wm runs no hook for it
     OPEN.store(false, Ordering::Relaxed);
     if let Some(p) = p {
@@ -419,7 +424,7 @@ pub(super) fn service() {
         return;
     }
     super::poster::service();
-    let n = super::poster::landed();
+    let n = landed();
     if POSTERS.swap(n, Ordering::AcqRel) != n && is_open() {
         rerender(); // STRIACUT (SR10301): a film's poster landed
     }
@@ -497,4 +502,84 @@ fn close_hook(_id: wm::WinId, surf: usize) {
         OPEN.store(false, Ordering::Relaxed);
     }
     drop(p);
+}
+
+// ── PIXELSIZE (LEDGER SR10623): a picture is made on a task of its own, never on Quarry's pass ──
+
+/// Counts what landed since the panel and the columns' card were drawn: posters and pictures.
+pub(super) fn landed() -> u32 {
+    super::poster::landed().wrapping_add(PICS_LANDED.load(Ordering::Acquire))
+}
+
+static PICS_LANDED: AtomicU32 = AtomicU32::new(0);
+
+/// A file as it was, the box it is drawn in and the session that asked: another person's picture is never found.
+#[cfg(feature = "facet")]
+type PicKey = (String, u64, i64, usize, usize, u32);
+
+#[cfg(feature = "facet")]
+struct Pics {
+    want: Option<PicKey>,
+    /// The last two (the panel's and the columns' card's).
+    made: Vec<(PicKey, Result<(Vec<u32>, usize, usize), String>)>,
+    making: bool,
+}
+
+#[cfg(feature = "facet")]
+static PICS: crate::sync::Mutex<Pics> = crate::sync::Mutex::new(Pics { want: None, made: Vec::new(), making: false });
+
+/// `f` over the picture of `key`; `None`: it is being made, and [`landed`] moves when it is. Not `live` (a fixture): made here.
+#[cfg(feature = "facet")]
+fn picture_of(key: PicKey, live: bool, f: impl FnOnce(&[u32], usize, usize)) -> Option<Result<(), String>> {
+    let draw = |r: &Result<(Vec<u32>, usize, usize), String>| r.as_ref().map(|(p, w, h)| f(p, *w, *h)).map_err(|e| e.clone());
+    if !live {
+        return Some(draw(&make(&key)));
+    }
+    let start = {
+        let mut g = PICS.lock();
+        if let Some((_, r)) = g.made.iter().find(|m| m.0 == key) {
+            return Some(draw(r));
+        }
+        g.want = Some(key);
+        !core::mem::replace(&mut g.making, true)
+    };
+    if start && !crate::video::wallpaper::apart("quicklook-pic", make_all) {
+        make_all(0);
+    }
+    None
+}
+
+#[cfg(feature = "facet")]
+fn make(k: &PicKey) -> Result<(Vec<u32>, usize, usize), String> {
+    crate::video::facet::decode_file(&k.0, u64::MAX, k.3, k.4).map(|(p, w, h, _, _)| (p, w, h)).map_err(|e| e.reason())
+}
+
+/// What is wanted now, until nothing is: a selection that moved on leaves only the last.
+#[cfg(feature = "facet")]
+fn make_all(_: usize) {
+    loop {
+        let k = {
+            let mut g = PICS.lock();
+            match g.want.take() {
+                Some(k) => k,
+                None => {
+                    g.making = false;
+                    return;
+                }
+            }
+        };
+        let mine = || crate::prefs::session_gen() == k.5;
+        if !mine() {
+            continue;
+        }
+        let r = make(&k);
+        if mine() {
+            let mut g = PICS.lock();
+            if g.made.len() > 1 {
+                g.made.remove(0);
+            }
+            g.made.push((k, r));
+            PICS_LANDED.fetch_add(1, Ordering::AcqRel);
+        }
+    }
 }

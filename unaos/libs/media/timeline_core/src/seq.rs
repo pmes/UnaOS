@@ -50,10 +50,14 @@ pub fn dir_shape<'a>(names: impl Iterator<Item = &'a str>) -> Option<(usize, Str
     Some((width, String::from(&first[d..])))
 }
 
+/// What a caller of [`decode`] states.
+pub use pixel_core::Budget;
+
 /// A sequence file's picture: pixel_core's sniffing decode, turned upright by its EXIF orientation (STRIASEQTHREE SR9022's
 /// rule, moved): a 5..=8 orientation swaps width and height.
-pub fn decode(bytes: &[u8]) -> Result<pixel_core::Image, pixel_core::Error> {
-    let mut img = pixel_core::decode(bytes)?;
+/// An animated file is its first picture. The caller states its room.
+pub fn decode(bytes: &[u8], budget: &Budget) -> Result<pixel_core::Image, pixel_core::Error> {
+    let mut img = pixel_core::decode_first_frame_within(bytes, budget)?;
     img.apply_orientation();
     Ok(img)
 }

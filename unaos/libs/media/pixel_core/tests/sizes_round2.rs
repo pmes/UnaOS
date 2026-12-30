@@ -6,7 +6,7 @@
 
 #[path = "sizes_kit/mod.rs"]
 mod sizes_kit;
-use pixel_core::{Animation, Budget, Error, decode_first_frame_within, decode_within};
+use pixel_core::{Animation, Budget, Error, Heap, Limit, cost, decode_first_frame_within, decode_within, play_on, still_on};
 use sizes_kit::{peak_of, within};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -14,7 +14,16 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 static A: sizes_kit::Capped = sizes_kit::Capped;
 
 const MIB: usize = 1 << 20;
-const FIXED: usize = 256 << 10;
+const FIXED: usize = 24 << 10;
+
+/// The kernel's figures (`kernel/src/allocator.rs`), over what `free` answers.
+fn heap(free: fn() -> usize) -> Heap {
+    let (keep, cap) = if cfg!(target_arch = "aarch64") { (16, 16) } else { (64, 128) };
+    Heap { free, keep: keep << 20, cap: cap << 20 }
+}
+fn play(b: Vec<u8>, free: fn() -> usize) -> Result<Animation<Vec<u8>>, Error> {
+    Animation::new_stepped(b, play_on(heap(free)), cost::STEP_WORK)
+}
 
 fn chunk(kind: &[u8; 4], d: &[u8]) -> Vec<u8> {
     let body = [&kind[..], d].concat();
@@ -45,17 +54,17 @@ fn gif(side: u16) -> Vec<u8> {
 /// keeps for everything else (64 MiB of 256, 16 of 48) is still free after each.
 #[test]
 fn pictures_opened_in_turn_leave_the_kernel_its_room() {
-    let (heap, keep) = if cfg!(target_arch = "aarch64") { (48 * MIB, 16 * MIB) } else { (256 * MIB, 64 * MIB) };
+    let (all, keep) = if cfg!(target_arch = "aarch64") { (48 * MIB, 16 * MIB) } else { (256 * MIB, 64 * MIB) };
     within("pictures_opened_in_turn_leave_the_kernel_its_room", 60, 512, Vec::new, |_| {
         let mut open = Vec::new();
         let ((), held) = peak_of(|| {
             for _ in 0..3 {
-                let free = heap - open.iter().map(|a: &Animation<Vec<u8>>| a.canvas().len()).sum::<usize>();
-                open.extend((64..=8192).rev().step_by(64).find_map(|side| Animation::new_within(gif(side), &Budget::of_heap(free)).ok()));
+                FREE.store(all - open.iter().map(|a: &Animation<Vec<u8>>| a.canvas().len()).sum::<usize>(), Relaxed);
+                open.extend((64..=8192).rev().step_by(64).find_map(|side| Animation::new_within(gif(side), still_on(heap(|| FREE.load(Relaxed)))).ok()));
             }
         });
         assert!(!open.is_empty());
-        assert!(held + keep <= heap, "{} MiB held of {}", held / MIB, heap / MIB);
+        assert!(held + keep <= all, "{} MiB held of {}", held / MIB, all / MIB);
     });
 }
 
@@ -71,10 +80,10 @@ fn a_webp_profile_is_counted() {
         [&b"RIFF"[..], &(body.len() as u32 + 4).to_le_bytes(), b"WEBP", &body].concat()
     };
     within("a_webp_profile_is_counted", 60, 64, make, |b| {
-        let small = Budget { max_bytes: MIB as u64, ..Budget::DEFAULT };
+        let small = Budget::of_bytes(MIB as u64);
         let (r, held) = peak_of(|| decode_first_frame_within(b, &small).map(|i| i.width));
         assert!(held <= MIB + FIXED, "{held} bytes held");
-        assert_eq!(r, Err(Error::TooLarge));
+        assert_eq!(r, Err(Error::OverBudget(Limit::Bytes)));
     });
 }
 
@@ -92,40 +101,35 @@ fn a_picture_in_an_svg_is_held_to_its_callers_budget() {
         format!("<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><image width='16' height='16' href='data:image/png;base64,{b64}'/></svg>").into_bytes()
     };
     within("a_picture_in_an_svg_is_held_to_its_callers_budget", 60, 64, make, |b| {
-        let small = Budget { max_bytes: 4 * MIB as u64, ..Budget::DEFAULT };
+        let small = Budget::of_bytes(4 * MIB as u64);
         let (r, held) = peak_of(|| decode_within(b, &small).map(|i| i.width));
         assert_eq!(r, Ok(16), "the picture in it is left out, not the whole");
         assert!(held <= 4 * MIB + FIXED, "{held} bytes held");
-        assert_eq!(decode_within(b, &Budget::DEFAULT).unwrap().rgba.len(), 1024);
+        assert_eq!(decode_within(b, &Budget::for_host()).unwrap().rgba.len(), 1024);
     });
-}
-
-/// What `video/facet_anim.rs` passes for an animation on a heap with `free` bytes free.
-fn animation_on(free: usize) -> Budget {
-    Budget::of_heap(free).stepped()
 }
 
 /// P6: 16 megapixels fifty times a second is refused as an animation, and still shown as a picture; a screen's worth plays.
 #[test]
 fn an_animation_that_would_take_the_desktop_is_refused() {
-    let free = 256 * MIB;
-    let play = |b: &[u8]| Animation::new_within(b, &animation_on(free)).map(|a| a.frame_count());
-    assert_eq!(play(&png(4000, 3)), Err(Error::TooLarge));
-    assert_eq!(decode_first_frame_within(&png(2000, 3), &Budget::of_heap(free)).unwrap().width, 2000);
-    assert_eq!(play(&png(1400, 3)), Ok(3));
+    let play = |b| play(b, || 256 * MIB).map(|a| a.frame_count());
+    assert_eq!(play(png(4000, 3)), Err(Error::OverBudget(Limit::Pixels)));
+    assert_eq!(decode_first_frame_within(&png(2000, 3), &still_on(heap(|| 256 * MIB))).unwrap().width, 2000);
+    assert_eq!(play(png(1400, 3)), Ok(3));
 }
 
 /// P9: another program takes from the heap while a picture is decoded: the heap is asked again, and what it keeps is kept.
 #[test]
 #[cfg(not(target_arch = "aarch64"))]
 fn a_heap_that_shrinks_meanwhile_is_asked_again() {
-    // Every answer is 30 MiB less than the one before.
-    let free = || FREE.fetch_sub(30 * MIB, Relaxed);
+    // Every answer is 10 MiB less than the one before.
+    static FREE: AtomicUsize = AtomicUsize::new(0);
+    let free = || FREE.fetch_sub(10 * MIB, Relaxed);
     let b = png(2000, 1);
     FREE.store(200 * MIB, Relaxed);
-    assert_eq!(decode_first_frame_within(&b, &Budget::of_live(free)).unwrap().width, 2000);
-    FREE.store(140 * MIB, Relaxed);
-    assert_eq!(decode_first_frame_within(&b, &Budget::of_live(free)).map(|i| i.width), Err(Error::OutOfMemory));
+    assert_eq!(decode_first_frame_within(&b, &still_on(heap(free))).unwrap().width, 2000);
+    FREE.store(88 * MIB, Relaxed); // 24 promised, 78 free when the canvas is taken
+    assert_eq!(decode_first_frame_within(&b, &still_on(heap(free))).map(|i| i.width), Err(Error::OutOfMemory));
 }
 
 /// P8: every format on a kernel task's 64 KiB of stack (an unoptimised build's frames are several times the kernel's).
@@ -134,7 +138,7 @@ fn every_format_decodes_on_a_kernel_stack() {
     let kib = if cfg!(debug_assertions) { 256 } else { 64 };
     let f = |p: &str| std::fs::read(format!("{}/tests/fixtures/{p}", env!("CARGO_MANIFEST_DIR"))).unwrap();
     let files = [f("facetanim/ANIM3.PNG"), f("facetanim/ANIM3.GIF"), f("facetanim/ANIM3.WEBP"), f("webp/pal8v5-ll.webp"), jpeg()];
-    std::thread::Builder::new().stack_size(kib << 10).spawn(move || files.iter().for_each(|b| drop(decode_within(b, &Budget::of_heap(256 * MIB)).unwrap()))).unwrap().join().unwrap();
+    std::thread::Builder::new().stack_size(kib << 10).spawn(move || files.iter().for_each(|b| drop(decode_within(b, &still_on(heap(|| 256 * MIB))).unwrap()))).unwrap().join().unwrap();
 }
 fn jpeg() -> Vec<u8> {
     raw_preview().to_vec()

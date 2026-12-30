@@ -12,7 +12,7 @@ fn vp8l_identical_to_second_opinion() {
     let mut lossy = 0;
     for name in common::list("webp", ".webp") {
         let b = common::load(&format!("webp/{name}")).unwrap();
-        let img = pixel_core::decode(&b).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let img = pixel_core::decode_within(&b, &pixel_core::Budget::for_host()).unwrap_or_else(|e| panic!("{name}: {e}"));
         let (w, h, want) = common::reference(&b).unwrap();
         assert_eq!((img.width, img.height), (w, h), "{name}");
         if name.starts_with("lossy") {
@@ -52,7 +52,7 @@ fn with_alph(file: &[u8], alph: &[u8]) -> Vec<u8> {
 #[test]
 fn alph_raw_and_every_filter_round_trip() {
     let Some(b) = common::load("webp/lossy_alpha_4.webp") else { return };
-    let orig = pixel_core::decode(&b).unwrap();
+    let orig = pixel_core::decode_within(&b, &pixel_core::Budget::for_host()).unwrap();
     let (w, h) = (orig.width as usize, orig.height as usize);
     let a: Vec<u8> = orig.rgba.chunks_exact(4).map(|p| p[3]).collect();
     assert!(a.iter().any(|&v| v > 0 && v < 255), "fixture has partial alpha");
@@ -80,7 +80,7 @@ fn alph_raw_and_every_filter_round_trip() {
                 alph.push(if m == 0 { v } else { v.wrapping_sub(pred(x, y, m)) });
             }
         }
-        let img = pixel_core::decode(&with_alph(&b, &alph)).unwrap();
+        let img = pixel_core::decode_within(&with_alph(&b, &alph), &pixel_core::Budget::for_host()).unwrap();
         assert_eq!(img.rgba, orig.rgba, "raw alpha, filtering method {m}");
     }
 }

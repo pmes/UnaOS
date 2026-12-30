@@ -416,7 +416,7 @@ pub fn parse(head: &[u8]) -> Result<RawInfo, Error> {
         if cr2_raw && (d.width == 0 || d.height == 0) {
             // The geometry is the lossless JPEG's SOF3 — read here when the strip lies in the head, else by the decoder.
             if let Some((o, _)) = d.strip {
-                if let Some(f) = head.get(o as usize..).and_then(|b| crate::cr2::frame(b).ok()) {
+                if let Some(f) = head.get(o as usize..).and_then(|b| crate::cr2::frame(&b[..b.len().min(crate::cr2::HEAD)]).ok()) {
                     let (w, h) = f.dims();
                     (d.width, d.height, d.bits) = (w, h, f.bits as u16);
                 }

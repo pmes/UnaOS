@@ -456,6 +456,8 @@ impl RowDecoder {
             _ => (self.width, self.height, None),
         };
         let n = w.checked_mul(h).ok_or(Error::TooLarge)?;
+        // PIXELSIZE (SR2067): before the mosaic is made: a sample of a sequential coding is a bit at least.
+        holds(self.len.min(strip.len() as u64), n as u64)?;
         let mut v = crate::zeroed::<u16>(n)?;
         let put = |y: usize, r: &[u16]| v[y * w..(y + 1) * w].copy_from_slice(&r[..w]);
         match plan {

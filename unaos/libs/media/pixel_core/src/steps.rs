@@ -65,7 +65,7 @@ mod counted {
     fn refinements_are_counted() {
         let b = scans(1024, &[], 0x10, &RUNS, 2_000);
         let (r, n) = steps(|| jpeg::decode(&b));
-        assert_eq!(r.map(|i| i.width), Err(crate::Error::TooLarge));
+        assert_eq!(r.map(|i| i.width), Err(crate::Error::OverBudget(crate::Limit::Work)));
         assert!(n <= (1024 * 1024 * 16 + b.len() as u64 * 64) * 2, "{n} steps");
     }
 

@@ -42,7 +42,7 @@ pub const CMYK: &[(usize, usize)] = &[(1, 1), (1, 1), (1, 1), (1, 1)];
 
 // ---- contents ----
 
-fn hash(x: usize, y: usize, c: usize) -> u32 {
+pub fn hash(x: usize, y: usize, c: usize) -> u32 {
     let mut s = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ (c as u32).wrapping_mul(0xC2B2_AE3D);
     s ^= s >> 15;
     s = s.wrapping_mul(0x2C1B_3C6D);

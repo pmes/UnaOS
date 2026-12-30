@@ -18,8 +18,7 @@
 
 use alloc::vec::Vec;
 
-use crate::budget::cost;
-use crate::{Budget, Error, Frame, Image, le16};
+use crate::{Budget, Error, Frame, Image, cost, le16};
 
 /// Decode a GIF to RGBA8 (first frame) plus every composited frame when animated. Built on
 /// [`Stepper`]: the very compositor [`crate::Animation`] streams one frame at a time.
@@ -30,14 +29,13 @@ pub fn decode(b: &[u8], budget: &Budget) -> Result<Image, Error> {
     // A zero logical screen takes the first frame's extent.
     let (w, h) = if s.cw == 0 || s.ch == 0 { first } else { (s.cw, s.ch) };
     let canvas = budget.canvas(w.max(1), h.max(1), n)? as u64;
-    budget.pixels(area)?;
-    // The canvas, the one before a disposal-3 frame, every frame, the first again as the still; then the indices and the
-    // data of the frame being drawn.
-    budget.bytes(canvas * (n as u64 + 3) + (n * core::mem::size_of::<Frame>()) as u64 + area.min(crate::MAX_PIXELS) + b.len() as u64)?;
-    budget.work(&[(b.len() as u64, cost::GIF_IN), (area, cost::GIF_PIXEL), (canvas / 4 * n as u64, cost::PLAIN)])?;
+    // Every frame, and the first again as the still. (Each frame's own area is charged as it is drawn.)
+    budget.makes(area)?;
+    budget.fits(canvas * (n as u64 + 1))?;
     let mut frames: Vec<Frame> = budget.empty(n)?;
-    while let Some(r) = s.step(b) {
+    while let Some(r) = s.step(b, budget) {
         let delay_ms = r?;
+        budget.work(&[(canvas / 4, cost::PLAIN)])?;
         frames.push(Frame { delay_ms, rgba: budget.copied(&s.canvas)? });
     }
     let Some(first) = frames.first() else {
@@ -172,7 +170,8 @@ fn survey(b: &[u8]) -> (usize, Option<u16>, u64, (u32, u32)) {
 }
 
 /// The GIF compositor, one frame per [`Stepper::step`]: the canvas plus, only while a frame with
-/// disposal 3 is up, the canvas from before it (FACETANIM: at most one extra canvas-sized buffer).
+/// disposal 3 is up, what was under it (FACETANIM: at most one extra canvas-sized buffer; PIXELSIZE SR10623: the part of
+/// the canvas the frame covers, so a file of dots costs its dots).
 /// The file's bytes are passed to every call (the stepper borrows nothing, so an owner can hold both).
 pub struct Stepper {
     gct: Vec<[u8; 3]>,
@@ -181,12 +180,11 @@ pub struct Stepper {
     pub(crate) cw: u32,
     pub(crate) ch: u32,
     pub(crate) canvas: Vec<u8>,
-    /// The disposal the frame on the canvas asks for: (method, x, y, w, h, the canvas before it).
+    /// The disposal the frame on the canvas asks for: its method, the part of the canvas it covers, what was there.
     pending: Option<(u8, usize, usize, usize, usize, Option<Vec<u8>>)>,
     pub(crate) loop_count: Option<u16>,
     first: bool,
     done: bool,
-    budget: Budget,
     /// The LZW string table, 24 KiB: on the heap and kept, not on the caller's stack at every frame (PIXELSIZE SR10620).
     table: Vec<Entry>,
 }
@@ -196,55 +194,49 @@ impl Stepper {
         let (w, h, gct, p) = header(b)?;
         // A zero logical screen is legal-but-useless; browsers size it from the first frame.
         let len = budget.canvas(w.max(1), h.max(1), 1)?;
-        budget.bytes(len as u64)?;
         let canvas = budget.zeroed(len)?;
-        Ok(Stepper { budget: *budget, table: budget.filled(4096, Entry::default())?, gct, start: p, p, cw: w, ch: h, canvas, pending: None, loop_count: None, first: true, done: false })
+        Ok(Stepper { table: budget.filled(4096, Entry::default())?, gct, start: p, p, cw: w, ch: h, canvas, pending: None, loop_count: None, first: true, done: false })
     }
 
-    /// A disposal-3 frame is up: the canvas from before it is held.
+    /// A disposal-3 frame is up: what was under it is held.
     pub fn holds_saved(&self) -> bool {
         matches!(self.pending, Some((_, _, _, _, _, Some(_))))
     }
 
     /// Back to before frame 0 (the canvas is cleared, nothing is re-read but the bytes).
-    pub fn reset(&mut self) -> Result<(), Error> {
+    pub fn reset(&mut self, budget: &Budget) {
         // A canvas sized from the first frame (zero logical screen) keeps that size.
         self.canvas.fill(0);
         self.p = self.start;
-        self.pending = None;
+        if let Some((.., Some(s))) = self.pending.take() {
+            budget.free(s);
+        }
         self.first = true;
         self.done = false;
-        Ok(())
     }
 
     /// Composite the next frame onto the canvas and return its delay; `None` at the end.
-    pub fn step(&mut self, b: &[u8]) -> Option<Result<u32, Error>> {
+    pub fn step(&mut self, b: &[u8], budget: &Budget) -> Option<Result<u32, Error>> {
         if self.done {
             return None;
         }
-        let r = self.step_inner(b);
+        let r = self.step_inner(b, budget);
         if !matches!(r, Some(Ok(_))) {
             self.done = true;
         }
         r
     }
 
-    fn step_inner(&mut self, b: &[u8]) -> Option<Result<u32, Error>> {
+    fn step_inner(&mut self, b: &[u8], budget: &Budget) -> Option<Result<u32, Error>> {
         // Apply the previous frame's disposal before this one is drawn (§23.c.iv).
         if let Some((disposal, fx, fy, fw, fh, saved)) = self.pending.take() {
-            let (cw, ch) = (self.cw as usize, self.ch as usize);
+            let cw = self.cw as usize;
             match disposal {
-                2 => {
-                    for y in fy..(fy + fh).min(ch) {
-                        for x in fx..(fx + fw).min(cw) {
-                            let o = (y * cw + x) * 4;
-                            self.canvas[o..o + 4].fill(0);
-                        }
-                    }
-                }
+                2 => crate::webp::clear_rect(&mut self.canvas, cw, fx, fy, fw, fh),
                 3 => {
                     if let Some(s) = saved {
-                        self.canvas = s;
+                        crate::rect::put(&mut self.canvas, cw, (fx, fy, fw, fh), &s);
+                        budget.free(s);
                     }
                 }
                 _ => {}
@@ -262,7 +254,7 @@ impl Stepper {
                 Event::Loop(c) => self.loop_count = Some(c),
                 Event::Gce(d, t, ms) => (disposal, transparent, delay) = (d, t, ms),
                 Event::Image { fx, fy, fw, fh, ip, lct, min_code, data } => {
-                    return Some(self.draw(b, fx, fy, fw, fh, ip, lct, min_code, data, disposal, transparent).map(|_| delay));
+                    return Some(self.draw(b, fx, fy, fw, fh, ip, lct, min_code, data, disposal, transparent, budget).map(|_| delay));
                 }
             }
         }
@@ -282,21 +274,19 @@ impl Stepper {
         data_at: usize,
         disposal: u8,
         transparent: Option<u8>,
+        budget: &Budget,
     ) -> Result<(), Error> {
-        let lct_v: Vec<[u8; 3]>;
-        let table: &[[u8; 3]] = match lct {
-            Some((at, n)) => {
-                lct_v = b[at..at + 3 * n].chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
-                &lct_v
-            }
-            None => &self.gct,
+        let colour = |t: &[[u8; 3]], i: usize| match lct {
+            Some((at, n)) if i < n => [b[at + 3 * i], b[at + 3 * i + 1], b[at + 3 * i + 2]],
+            Some(_) => [0, 0, 0],
+            None => t.get(i).copied().unwrap_or([0, 0, 0]),
         };
         if self.first && (self.cw == 0 || self.ch == 0) {
             self.cw = (fx + fw) as u32;
             self.ch = (fy + fh) as u32;
-            let len = self.budget.canvas(self.cw, self.ch, 1)?;
-            self.budget.bytes(len as u64)?;
-            self.canvas = self.budget.zeroed(len)?;
+            let len = budget.canvas(self.cw, self.ch, 1)?;
+            budget.free(core::mem::take(&mut self.canvas));
+            self.canvas = budget.zeroed(len)?;
         }
         if !(1..=11).contains(&min_code) {
             return Err(Error::Malformed("gif LZW minimum code size"));
@@ -311,16 +301,18 @@ impl Stepper {
         let shown = shown_rows(fh, interlaced, ch.saturating_sub(fy));
         let held = skip_sub_blocks(b, data_at) - data_at;
         let n = (fw * shown).min(lzw_most(held, min_code as u32));
-        self.budget.bytes((n + held + self.canvas.len() * (1 + (disposal == 3) as usize)) as u64)?;
-        self.budget.work(&[(held as u64, cost::GIF_IN), (n as u64, cost::GIF_PIXEL), (self.canvas.len() as u64 / 4, cost::PLAIN)])?;
-        let mut data = self.budget.empty(held)?;
+        // What it covers of the canvas, which its disposal clears or saves and puts back.
+        let (ux, uy) = (fx.min(cw), fy.min(ch));
+        let (uw, uh) = (fw.min(cw - ux), fh.min(ch - uy));
+        budget.work(&[(held as u64, cost::GIF_IN), (n as u64, cost::GIF_PIXEL), ((uw * uh) as u64, if disposal > 1 { 2 * cost::PLAIN } else { 0 })])?;
+        let mut data = budget.empty(held)?;
         sub_blocks(b, data_at, &mut data)?;
-        let mut idx = self.budget.zeroed(n)?;
+        let mut idx = budget.zeroed(n)?;
         let got = lzw(&data, min_code as u32, &mut idx, &mut self.table);
-        drop(data);
+        budget.free(data);
         // Disposal 3 needs the canvas as it was before this frame.
         let saved = if disposal == 3 {
-            Some(self.budget.copied(&self.canvas)?)
+            Some(crate::rect::copy(&self.canvas, cw, (ux, uy, uw, uh), budget)?)
         } else {
             None
         };
@@ -343,12 +335,13 @@ impl Stepper {
                 if Some(ci) == transparent {
                     continue;
                 }
-                let c = table.get(ci as usize).copied().unwrap_or([0, 0, 0]);
+                let c = colour(&self.gct, ci as usize);
                 let o = (y * cw + x) * 4;
                 self.canvas[o..o + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
             }
         }
-        self.pending = Some((disposal, fx, fy, fw, fh, saved));
+        budget.free(idx);
+        self.pending = Some((disposal, ux, uy, uw, uh, saved));
         self.first = false;
         Ok(())
     }

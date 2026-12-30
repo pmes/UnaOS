@@ -36,7 +36,7 @@ fn gif(side: u16, n: usize) -> Vec<u8> {
 #[test]
 fn a_small_animation_is_read() {
     within("a_small_animation_is_read", 10, 16, || gif(8, 2), |b| {
-        assert_eq!(pixel_core::decode(b).unwrap().frames.map(|f| f.len()), Some(2));
+        assert_eq!(pixel_core::decode_within(b, &pixel_core::Budget::for_host()).unwrap().frames.map(|f| f.len()), Some(2));
     });
 }
 
@@ -44,14 +44,14 @@ fn a_small_animation_is_read() {
 fn empty_scans_do_not_walk_the_picture_each() {
     let make = || [progressive(8192, 8192), scan(0, 63, &[]).repeat(50_000), vec![0xFF, 0xD9]].concat();
     within("empty_scans_do_not_walk_the_picture_each", 60, 1200, make, |b| {
-        let _ = pixel_core::decode(b);
+        let _ = pixel_core::decode_within(b, &pixel_core::Budget::for_host());
     });
 }
 
 #[test]
 fn frames_times_the_canvas_is_refused_by_name() {
     within("frames_times_the_canvas_is_refused_by_name", 30, 256, || gif(1024, 200), |b| {
-        let r = pixel_core::decode(b).map(|i| i.width);
+        let r = pixel_core::decode_within(b, &pixel_core::Budget::for_host()).map(|i| i.width);
         assert_ne!(r, Err(Error::OutOfMemory), "the memory ran out before a cap spoke");
     });
 }
@@ -60,6 +60,6 @@ fn frames_times_the_canvas_is_refused_by_name() {
 fn a_refined_coefficient_stays_in_its_type() {
     let make = || [progressive(8, 8), scan(0x0D, 1, &[0x3F]), scan(0xDC, 1, &[0xBF]), vec![0xFF, 0xD9]].concat();
     within("a_refined_coefficient_stays_in_its_type", 5, 16, make, |b| {
-        let _ = pixel_core::decode(b);
+        let _ = pixel_core::decode_within(b, &pixel_core::Budget::for_host());
     });
 }

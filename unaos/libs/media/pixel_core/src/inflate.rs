@@ -96,6 +96,17 @@ pub trait ByteSource {
 pub trait Sink {
     /// Consume one decompressed byte. `Err(())` aborts the whole inflate.
     fn push(&mut self, byte: u8) -> Result<(), ()>;
+    /// PIXELSIZE (SR10620): the bytes it may be given: more than [`MAX_OUTPUT`] for a sink that keeps its own budget of work.
+    fn most(&self) -> u64 {
+        MAX_OUTPUT
+    }
+}
+
+impl<S: ByteSource + ?Sized> ByteSource for &mut S {
+    #[inline]
+    fn next(&mut self) -> Option<u8> {
+        (**self).next()
+    }
 }
 
 // ── The bit reader ────────────────────────────────────────────────────────────────────────────
@@ -249,7 +260,7 @@ const CLEN_ORDER: [usize; 19] = [
     16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
 ];
 
-const WINDOW: usize = 32 * 1024;
+pub(crate) const WINDOW: usize = 32 * 1024;
 
 /// The 32 KiB history window plus the running gzip trailer state. Every produced byte passes through
 /// here exactly once: into the window (so back-references can find it), into the CRC, and into the
@@ -259,6 +270,7 @@ struct Window<'a, K: Sink> {
     pos: usize,
     produced: u64,
     crc: Crc32,
+    most: u64,
     sink: &'a mut K,
 }
 
@@ -269,14 +281,14 @@ impl<'a, K: Sink> Window<'a, K> {
         let mut buf = Vec::new();
         buf.try_reserve_exact(WINDOW).map_err(|_| InflateError::OutOfMemory)?;
         buf.resize(WINDOW, 0);
-        Ok(Self { buf, pos: 0, produced: 0, crc: Crc32::new(), sink })
+        Ok(Self { buf, pos: 0, produced: 0, crc: Crc32::new(), most: sink.most(), sink })
     }
 
     #[inline]
     fn emit(&mut self, b: u8) -> Result<(), InflateError> {
         // The output budget, enforced at the ONE place every produced byte passes through — literal,
         // back-reference and stored-block bytes all land here, so there is no second path to miss.
-        if self.produced >= MAX_OUTPUT {
+        if self.produced >= self.most {
             return Err(InflateError::OutputBudget);
         }
         crate::steps::tick(1);
@@ -501,7 +513,9 @@ impl<K: Sink> Sink for AdlerSink<'_, K> {
         }
         self.inner.push(byte)
     }
-
+    fn most(&self) -> u64 {
+        self.inner.most()
+    }
 }
 
 /// Decompress one zlib stream (RFC 1950) from `src`, pushing every decompressed byte into `sink`.

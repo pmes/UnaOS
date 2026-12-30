@@ -9,7 +9,7 @@
 #[path = "common/jpeg_synth.rs"]
 mod jpeg_synth;
 use jpeg_synth::*;
-use pixel_core::{Animation, Image, decode, decode_first_frame};
+use pixel_core::{Animation, Image, decode_within, decode_first_frame_within};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -29,15 +29,15 @@ fn of(i: &Image) -> u64 {
 
 fn line(name: &str, b: &[u8]) -> String {
     let mut s = String::new();
-    match decode(b) {
+    match decode_within(b, &pixel_core::Budget::for_host()) {
         Ok(i) => write!(s, "{}x{} frames={} {:016x}", i.width, i.height, i.frames.as_ref().map_or(1, |f| f.len()), of(&i)).unwrap(),
         Err(e) => write!(s, "refused {e}").unwrap(),
     }
-    match decode_first_frame(b) {
+    match decode_first_frame_within(b, &pixel_core::Budget::for_host()) {
         Ok(i) => write!(s, " first={:016x}", of(&i)).unwrap(),
         Err(e) => write!(s, " first=refused {e}").unwrap(),
     }
-    match Animation::new(b) {
+    match Animation::new_within(b, pixel_core::Budget::for_host()) {
         Ok(mut a) => {
             let mut h = SEED;
             while let Some(r) = a.next_frame() {
