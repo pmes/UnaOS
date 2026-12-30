@@ -13,3 +13,19 @@ Builds   AETHER.ELF type-checked and linked in release for x86_64 and aarch64 wi
          aarch64: 4,781,688 bytes, which that check does not take); no relocations left, stack 256 KiB in both.
 Not run  the real thread calls, sockets and TLS from a worker; any real network; QEMU; metal; ./arroyo check or gates; the aether
          library's tests; the page's 20 s in full (its arithmetic is tested, and the run with 300 ms left).
+
+ROUND 2 (LEDGER SR10735 to SR10739), build host, 2026-12-29.
+
+Tests    the same two targets, no network: elf_text 10, elf_chrome 54 passed, 0 failed. New: the_window_answers_while_a_page_stalls,
+         a_new_address_ends_the_loading, back_moves_when_the_page_is_there, a_tab_keeps_what_it_loads, two_sockets_at_most,
+         no_socket_is_no_silent_host, one_store_for_all_threads. The sockets of these tests are permits without a connection.
+Stall    the_window_answers_while_a_page_stalls: a page whose host says nothing, asked for from a page with 30 stalled pictures: it had its
+         connection after 2 ms (in ring 3 a picture inside a network call gives way only when that returns, up to about 2 s); the longest
+         event with its frame 36 ms.
+Broken   with a cure taken out its test fails: the count of sockets; the closing of parked ones; pictures making way for a page; no free
+         socket told from a silent host; the typed address's https twin.
+Heap     vein_ring3 `heap` tests: 7 passed, 0 failed.
+Builds   AETHER.ELF type-checked and linked in release for x86_64 (4,734,712 bytes, elf-entry-check PASS) and aarch64 (4,791,864 bytes).
+Not run  QEMU: the Aether lane has no page server and its guest is on the open network, so no worker, socket, TLS session, stack
+         measurement or exit has run in ring 3 on either arch; the certificate store's real size and load time; metal; ./arroyo check or
+         gates; the aether library's tests.

@@ -122,8 +122,15 @@ impl<G: Grow> SizeClassHeap<G> {
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut Inner, &G) -> R) -> R {
+        let mut spins = 0u32;
         while self.lock.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
-            core::hint::spin_loop();
+            // AETHERLOAD (LEDGER SR10739): whoever holds it may be waiting for this core, or be asking the kernel for memory.
+            spins += 1;
+            if spins < 256 {
+                core::hint::spin_loop();
+            } else {
+                crate::sys::sleep_ms(1);
+            }
         }
         // SAFETY: the flag gives exclusive access.
         let r = f(unsafe { &mut *self.inner.get() }, &self.grow);

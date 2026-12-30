@@ -53,7 +53,7 @@
 //   selected; typing, Backspace, Left/Right, Home/End and the APPCLIP actions (copy, cut, paste, select-all, the
 //   caret and selection actions) edit through edit_core (the core the host Tabula links); Enter navigates — a path
 //   (`/…`) or a name beside the page opens off the volume, a URL is followed (an http(s) URL — typed, or a bare name
-//   completed to `https://` — through AETHERNET's `net::fetch`, SR110, its `:: AETHER: net` line before the nav
+//   completed to `https://` — through AETHERNET's fetch, SR110, its `:: AETHER: net` line before the nav
 //   line), anything else is a search through Principia's `aether.search` template, fetched the same way; Esc restores the URL and gives the page its keys back.
 // * FIND (`find::find_all`, ui.rs): main.rs's Ctrl+F bar, the matcher now the model's (Unicode simple case fold).
 // * BOOKMARKS (`bookmarks::Bookmarks`): Ctrl+D (0x04) or the star toggles the page; the file is the host's
@@ -92,7 +92,7 @@ use crate::net::Asker;
 use crate::paint::Canvas;
 use crate::sys::sys;
 use crate::txt::{Fonts, Part};
-use crate::{cursor_shape, cut, App, Line, Page, MAX_H, MAX_W};
+use crate::{cursor_shape, cut, App, Entry, Line, Page, MAX_H, MAX_W};
 
 // ---- the host chrome's model, linked (handlers/aether/src/chrome/*.rs; std-free: core + alloc) ----------------
 #[allow(dead_code, unused_imports)]
@@ -208,6 +208,7 @@ struct Parked {
     id: u64,
     page: Page,
     hist: SessionHistory,
+    going: Option<crate::Going>,
     scroll: f32,
     w: i32,
     h: i32,
@@ -644,7 +645,7 @@ pub fn prefs(app: &mut App, moved: bool) {
     l.wire();
 }
 
-/// A page became the active tab's (main.rs `load`, and a same-document traversal): the tab's title and URL, the
+/// A page became the active tab's (main.rs `arrive`, and a same-document traversal): the tab's title and URL, the
 /// visit, the field.
 pub fn loaded(app: &mut App, page: &Page, read: bool) {
     let url = url_of(&page.path);
@@ -673,15 +674,12 @@ pub fn traverse(app: &mut App, page: &mut Page, fonts: &mut crate::txt::Fonts, d
     let how: &[u8] = if delta < 0 { b"back" } else { b"fwd" };
     match app.hist.go(delta) {
         Some(Traversal::CrossDocument { url }) => {
-            let (path, frag) = split_frag(&url);
+            app.hist.go(-delta); // AETHERLOAD (SR10735): the step is made when the page is there (`traversed`)
             let by = crate::asker(page); // AETHERLOAD (SR10733): from the page left, as before, but this tab's
-            crate::load(app, page, fonts, &path, how, false, by);
-            app.hist.commit_traversal_load(&url);
-            if let Some(f) = frag {
-                crate::scroll_to_frag(app, page, &f);
-            }
+            crate::load(app, page, fonts, &split_frag(&url).0, how, Entry::Step(delta, url), by);
         }
         Some(Traversal::SameDocument { url, .. }) => {
+            crate::cancel(app);
             let (_, frag) = split_frag(&url);
             let ok = match &frag {
                 Some(f) => crate::scroll_to_frag(app, page, f),
@@ -697,6 +695,14 @@ pub fn traverse(app: &mut App, page: &mut Page, fonts: &mut crate::txt::Fonts, d
             l.wire();
         }
         None => {}
+    }
+}
+
+/// The entry stepped to has its page: its URL, and the place in it.
+pub fn traversed(app: &mut App, page: &Page, url: &str) {
+    app.hist.commit_traversal_load(url);
+    if let Some(f) = split_frag(url).1 {
+        crate::scroll_to_frag(app, page, &f);
     }
 }
 
@@ -730,7 +736,8 @@ fn tab_wire(app: &mut App, how: &[u8]) {
 fn park(app: &mut App, page: &mut Page, placeholder: Page, id: u64) {
     let cur = core::mem::replace(page, placeholder);
     let hist = core::mem::take(&mut app.hist);
-    app.ch.parked.push(Parked { id, page: cur, hist, scroll: app.scroll, w: app.w, h: app.h });
+    let going = app.going.take(); // AETHERLOAD (SR10735): what the tab loads comes when it is chosen again
+    app.ch.parked.push(Parked { id, page: cur, hist, going, scroll: app.scroll, w: app.w, h: app.h });
 }
 
 /// Make parked tab `id` the live one (the page in `page` is freed).
@@ -740,6 +747,7 @@ fn unpark(app: &mut App, page: &mut Page, id: u64) -> bool {
     let old = core::mem::replace(page, p.page);
     old.free();
     app.hist = p.hist;
+    app.going = p.going;
     app.find = None;
     app.reset_view();
     app.scroll = p.scroll;
@@ -778,7 +786,7 @@ fn new_tab(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
     park(app, page, ph, id);
     app.ch.strip.open();
     app.ch.omni = None;
-    crate::load(app, page, fonts, NEWTAB, b"newtab", true, Asker::Person);
+    crate::load(app, page, fonts, NEWTAB, b"newtab", Entry::New, Asker::Person);
     app.ch.focus_omni();
     tab_wire(app, b"new");
 }
@@ -787,6 +795,7 @@ fn new_tab(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
 fn close_tab(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
     let id = app.ch.strip.active();
     app.ch.omni = None;
+    crate::cancel(app);
     match app.ch.strip.close(id) {
         Some(next) if unpark(app, page, next) => {}
         _ => {
@@ -794,7 +803,7 @@ fn close_tab(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
                 app.ch.strip.open();
             }
             app.hist = SessionHistory::new();
-            crate::load(app, page, fonts, NEWTAB, b"newtab", true, Asker::Person);
+            crate::load(app, page, fonts, NEWTAB, b"newtab", Entry::New, Asker::Person);
             app.ch.focus_omni();
         }
     }
@@ -856,7 +865,7 @@ fn reload(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
     app.ch.omni = None;
     let path = page.path.clone();
     let by = page.by.clone();
-    crate::load(app, page, fonts, &path, b"reload", false, by);
+    crate::load(app, page, fonts, &path, b"reload", Entry::Same, by);
 }
 
 /// AETHERSIDETABS2 (SR143): one of the menu's rows (`MENU`'s order).
@@ -867,7 +876,7 @@ fn menu_item(app: &mut App, page: &mut Page, fonts: &mut Fonts, i: usize) {
     match i {
         0 => new_tab(app, page, fonts),
         1 => bookmark(app, page),
-        2 => crate::load(app, page, fonts, NEWTAB, b"menu", true, Asker::Person),
+        2 => crate::load(app, page, fonts, NEWTAB, b"menu", Entry::New, Asker::Person),
         3 => {
             let d = &app.ch.downloads;
             let msg = match d.items().last() {
@@ -962,7 +971,7 @@ pub(crate) fn content_type(path: &str) -> Option<&'static str> {
 }
 
 /// Whether following a link to `path` saves it rather than opens it. A network URL always opens: its type is the
-/// server's, not its last path segment's (`?q=rust+1.80`, `/page.php`), and net::fetch reads the page either way.
+/// server's, not its last path segment's (`?q=rust+1.80`, `/page.php`), and the page is read either way.
 pub fn is_download(path: &str) -> bool {
     path != NEWTAB && !crate::net::is_net(path) && !downloads::renderable(content_type(path)) && content_type(path) != Some("application/pdf") // PDF4KERNEL (B999): a PDF opens, as on the host
 }

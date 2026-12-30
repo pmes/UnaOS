@@ -7,7 +7,7 @@
 // opens with — a page is drawn by pdf_core's `Page::render` through `GlyphSink` exactly as the host's
 // `PdfDocument::pixmap` draws it. No parser, filter, rasterizer or font reader lives here.
 //
-// MECHANISM. `main::load` hands every fetched body to [`take`]: a PDF (its Content-Type — `net::last_ctype` for a
+// MECHANISM. `main::load` hands every fetched body to [`take`]: a PDF (its Content-Type — the server's for a
 // network page, `chrome::content_type` for a volume path — or the `%PDF-` sniff unless it says HTML: [`is_pdf`]) is
 // opened as a [`View`] held by the `Page` beside an EMPTY document titled for it (the host's shape: the session history,
 // Back / Forward, the title and every per-page reset stay `load`'s own). `main::lay` re-fits it at every layout
@@ -242,11 +242,12 @@ fn blit(cv: &mut Canvas, pm: &Pixmap, x0: i32, y0: i32) {
     }
 }
 
-/// `main::load`'s hook: a fetched PDF becomes (an empty document titled for it, its [`View`]) or (a page naming the
-/// refusal, None); any other answer passes through. `w` is the page's width, `vh` its view above the status line.
+/// `main::arrive`'s hook: a fetched PDF becomes (an empty document titled for it, its [`View`]) or (a page naming the
+/// refusal, None); any other answer passes through. `ctype`: what the server said of a network page. `w` is the page's width, `vh` its view above the status line.
 pub fn take(
     path: &str,
     fetched: Result<(Vec<u8>, String), i64>,
+    ctype: Option<String>,
     fonts: &crate::txt::Fonts,
     w: i32,
     vh: i32,
@@ -255,7 +256,7 @@ pub fn take(
         Ok(t) => t,
         Err(e) => return (Err(e), None),
     };
-    let ctype = if crate::net::is_net(path) { crate::net::last_ctype() } else { crate::chrome::content_type(&got).map(String::from) };
+    let ctype = if crate::net::is_net(path) { ctype } else { crate::chrome::content_type(&got).map(String::from) };
     if !is_pdf(ctype.as_deref().unwrap_or(""), &bytes) {
         return (Ok((bytes, got)), None);
     }

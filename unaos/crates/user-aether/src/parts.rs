@@ -2,19 +2,23 @@
 // Copyright (C) 2026 The Architect & Una
 //
 // AETHERLOAD (LEDGER SR10730): a page's parts, which are its pictures and its icon, are fetched and decoded by the program's worker
-// threads (thread.rs), so that the window's thread waits for no host and decodes nothing. The road, one page at a time by its number:
+// threads (thread.rs), so that the window's thread waits for no host and decodes no picture. The page itself comes by the same road
+// (SR10735): [`fetch_page`] under a number of its own, [`page`] when it is there, [`forget`] when it is no longer wanted. It goes before
+// any picture, and the last worker takes nothing else, so that pictures that stall never hold up a page. The road of the parts, one page
+// at a time by its number (sockets.rs says how many are on the network at once):
 //
 //   main.rs `load` -> [`begin`]: the page's pictures (30 at most) and its icon stand in the queue; the page is laid out and shown, each
 //     picture an empty box of its `width` and `height`.
-//   main.rs, each frame -> [`tend`]: a thread for each part that waits, [`thread::WORKERS`] at most; one that found nothing more to do has
-//     ended and is joined.
+//   main.rs, each frame -> [`tend`]: a thread for each part that waits, [`HANDS`] at most; one that found nothing more to do has ended
+//     and is joined.
 //   the worker -> [`work`]: takes a part, fetches, decodes, leaves the result; the last page begun goes first.
 //   main.rs, each frame -> [`take`]: what came since the last time, every [`BATCH_MS`] at most; the page is laid out once for all of it.
 //
 // A page's parts end with [`stop`] (Esc: what is still out has failed) or [`forget`] (the page is freed: a navigation, a reload, its tab
 // closed). A result is left under the page's number and nowhere else, and a number is used once: what comes for a page that is gone is
 // dropped. A part no longer wanted ends at its next wait. A page's network waits together have [`PARTS_MS`]; after that its other parts
-// have failed, with no request, until the page is loaded again. Its pictures have [`PAGE_BYTES`], asked before each is decoded.
+// have failed, with no request, until the page is loaded again. Its pictures have [`PAGE_BYTES`], asked before each is decoded; what is
+// counted is the heap's block for it (a power of two), and beside it what the decoder takes and the certificate store.
 
 use alloc::collections::BTreeSet;
 use alloc::string::String;
@@ -22,27 +26,36 @@ use alloc::vec::Vec;
 use html_core::Document;
 use pixel_core::Image;
 
-use crate::net::{self, clock};
-use crate::thread::{self, Lock, Thread, WORKERS};
+use crate::net::{self, clock, Asker};
+use crate::sockets;
+use crate::thread::{self, Held, Lock, Thread, WORKERS};
 use crate::{chrome, style, Line, Page};
 
+/// The workers that fetch pictures; the one after them is for pages alone.
+pub const HANDS: usize = WORKERS - 1;
 /// The pictures of a page that are fetched (the host's cap).
 const PICTURES: usize = 30;
 /// What a page's parts wait for the network, together: waits side by side count once.
 pub const PARTS_MS: u64 = 20_000;
 /// The page is laid out again for its pictures this often at most.
 pub const BATCH_MS: u64 = 250;
-/// After the last part came, Esc is still taken as meant for the loading.
-const LATE_MS: u64 = 1_000;
-/// The decoded pictures of one page, and of all tabs, in bytes.
+/// After the last part or the page came, Esc is still taken as meant for the loading.
+pub const LATE_MS: u64 = 1_000;
+/// The decoded pictures of one page, and of all tabs, in bytes of the heap ([`block`]); and all of them with one more under way and its
+/// decoder. The program has 64 MiB for everything.
 const PAGE_BYTES: u64 = 16 << 20;
 const ALL_BYTES: u64 = 24 << 20;
+const DECODE_BYTES: u64 = 32 << 20;
+/// Kept for the certificate store beside that (net.rs `trust`), whether it is loaded or not: what it takes more comes off `DECODE_BYTES`.
+const TRUST_ROOM: u64 = 12 << 20;
 /// A JPEG larger than this is decoded at a part of its size, no smaller than twice the window; its coefficients have `JPEG_COEF`.
 const JPEG_FULL: u64 = 4 << 20;
 const JPEG_COEF: u64 = 16 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Want {
+    /// The page itself.
+    Page,
     /// The picture of the element with this index in the document.
     Picture(usize),
     Icon,
@@ -54,7 +67,12 @@ pub struct Picture {
     pub img: Image,
 }
 
+/// A page off the network: its body, the address it came from in the end, and its `Content-Type`.
+pub type Fetched = (Vec<u8>, String, Option<String>);
+
 pub enum Got {
+    /// Or the code of what went wrong.
+    Page(Result<Fetched, i64>),
     Picture(Picture),
     /// The icon's size and its tile.
     Icon(u32, u32, Vec<u8>),
@@ -110,8 +128,9 @@ impl Waits {
 
 struct Rec {
     id: u64,
-    /// The page's address.
+    /// The page's address, and who asks when it is the page that is wanted.
     url: String,
+    by: Asker,
     /// In the page's order.
     queue: Vec<(Want, String)>,
     /// Queued or with a worker.
@@ -164,6 +183,8 @@ struct Road {
     recs: Vec<Rec>,
     hands: [Hand; WORKERS],
     doing: [Option<(u64, Want)>; WORKERS],
+    /// The worker's picture makes way for a page that waits for a socket.
+    yields: [bool; WORKERS],
     /// The kernel had no thread: not asked again before this.
     again: u64,
 }
@@ -174,13 +195,39 @@ impl Road {
     }
 }
 
-static ROAD: Lock<Road> = Lock::new(Road { recs: Vec::new(), hands: [Hand::Free; WORKERS], doing: [None; WORKERS], again: 0 });
+static ROAD: Lock<Road> = Lock::new(Road { recs: Vec::new(), hands: [Hand::Free; WORKERS], doing: [None; WORKERS], yields: [false; WORKERS], again: 0 });
 /// The window's thread alone takes this one.
 static THREADS: Lock<[Option<Thread>; WORKERS]> = Lock::new([const { None }; WORKERS]);
 /// One picture is decoded at a time: what a decoder holds beside its picture is held once.
 static DECODING: Lock<()> = Lock::new(());
 
 // ---- the window's side ----------------------------------------------------------------------------------------------
+
+impl Rec {
+    fn new(id: u64, url: String, by: Asker, queue: Vec<(Want, String)>, pictures: usize) -> Rec {
+        let now = clock();
+        let owed = queue.iter().map(|q| q.0).collect();
+        Rec { id, url, by, queue, owed, done: Vec::new(), hosts: Vec::new(), waits: Waits::default(), bytes: 0, pictures, came: 0, taken: now, ended: now }
+    }
+}
+
+/// AETHERLOAD (SR10735): the page at `url` is to be fetched for `by`; the number it comes under.
+pub fn fetch_page(url: &str, by: &Asker) -> u64 {
+    let id = crate::number();
+    ROAD.lock().recs.push(Rec::new(id, String::from(url), by.clone(), alloc::vec![(Want::Page, String::from(url))], 0));
+    id
+}
+
+/// The page under `id`, once it came or failed.
+pub fn page(id: u64) -> Option<Result<Fetched, i64>> {
+    let mut road = ROAD.lock();
+    let d = road.rec(id)?.done.pop()?;
+    road.recs.retain(|r| r.id != id);
+    Some(match d.got {
+        Ok(Got::Page(r)) => r,
+        _ => Err(una_abi::EAGAIN), // no thread was to be had
+    })
+}
 
 /// The page's parts are to be fetched. The pictures that lead nowhere have failed at once: their indices.
 /// `icon`: the page came from somewhere, so it may have one.
@@ -208,23 +255,7 @@ pub fn begin(page: &Page, icon: bool) -> BTreeSet<usize> {
         }
     }
     if !queue.is_empty() {
-        let now = clock();
-        let owed = queue.iter().map(|q| q.0).collect();
-        let rec = Rec {
-            id: page.id,
-            url: page.path.clone(),
-            queue,
-            owed,
-            done: Vec::new(),
-            hosts: Vec::new(),
-            waits: Waits::default(),
-            bytes: 0,
-            pictures,
-            came: 0,
-            taken: now,
-            ended: now,
-        };
-        ROAD.lock().recs.push(rec);
+        ROAD.lock().recs.push(Rec::new(page.id, page.path.clone(), Asker::Person, queue, pictures));
     }
     failed
 }
@@ -253,39 +284,45 @@ pub fn said(n: usize, came: usize) {
     }
 }
 
-/// Each frame: threads for the parts that wait, and an end for those that have left.
+/// Each frame: threads for what waits, and an end for those that have left.
 pub fn tend() {
     let mut hands = [Hand::Free; WORKERS];
-    let mut start = 0;
+    let (mut pages, mut parts) = (0, 0);
+    let loading = ROAD.lock().recs.iter().any(|r| !r.owed.is_empty() || !r.done.is_empty());
+    sockets::tidy(loading);
     {
         let mut road = ROAD.lock();
         road.recs.iter_mut().for_each(Rec::spent);
         hands.copy_from_slice(&road.hands);
         if clock() >= road.again {
-            start = road.recs.iter().map(|r| r.queue.len()).sum::<usize>().min(WORKERS);
+            for (want, _) in road.recs.iter().flat_map(|r| &r.queue) {
+                *(if *want == Want::Page { &mut pages } else { &mut parts }) += 1;
+            }
         }
     }
-    if start == 0 && !hands.contains(&Hand::Leaving) {
+    if pages + parts == 0 && !hands.contains(&Hand::Leaving) {
         return;
     }
     let mut threads = THREADS.lock();
-    for slot in 0..WORKERS {
+    for slot in (0..WORKERS).rev() {
         if hands[slot] == Hand::Leaving {
             threads[slot] = None; // joined
             hands[slot] = Hand::Free;
             ROAD.lock().hands[slot] = Hand::Free;
         }
-        if hands[slot] != Hand::Free || start == 0 {
+        let page = pages > 0;
+        let waits = if page { &mut pages } else { &mut parts };
+        if hands[slot] != Hand::Free || *waits == 0 || !page && slot >= HANDS {
             continue;
         }
-        start -= 1;
+        *waits -= 1;
         ROAD.lock().hands[slot] = Hand::Busy; // before it runs: it may have left before `spawn` answers
         threads[slot] = Thread::spawn(slot);
         if threads[slot].is_none() {
             let mut road = ROAD.lock();
             road.hands[slot] = Hand::Free;
             road.again = clock() + LATE_MS;
-            // Never on this thread: with no worker at all the parts have failed.
+            // Never on this thread: with no worker at all what waits has failed.
             if road.hands.iter().all(|h| *h == Hand::Free) {
                 road.recs.iter_mut().for_each(|r| r.fail(b"no-thread", |_| true));
             }
@@ -330,35 +367,42 @@ pub fn forget(id: u64) {
 /// A worker's whole life.
 pub fn work(slot: usize) {
     let mut net = net::Worker::take();
-    while let Some((id, page, want, src)) = next(slot) {
-        let got = one(slot, &mut net, id, &page, want, &src);
+    while let Some((id, page, by, want, src)) = next(slot) {
+        let got = if want == Want::Page { Ok(Got::Page(net.fetch_page(&src, &by))) } else { one(slot, &mut net, id, &page, want, &src) };
         let mut road = ROAD.lock();
         road.doing[slot] = None;
+        let again = got.is_err() && road.yields[slot];
         if let Some(r) = road.rec(id) {
             if r.owed.contains(&want) {
-                r.settle(want, src, got);
+                if again {
+                    r.queue.insert(0, (want, src));
+                } else {
+                    r.settle(want, src, got);
+                }
             } else if let Ok(Got::Picture(p)) = &got {
-                r.bytes -= p.img.rgba.len() as u64;
+                r.bytes -= block(p.img.rgba.len() as u64);
             }
+        }
+        drop(road);
+        if again {
+            crate::sys::sleep_ms(10); // the page takes the socket
         }
     }
     net.give_back();
 }
 
-/// The next part, of the page begun last; `None`: the worker leaves.
-fn next(slot: usize) -> Option<(u64, String, Want, String)> {
+/// The next page, or part of the page begun last; `None`: the worker leaves.
+fn next(slot: usize) -> Option<(u64, String, Asker, Want, String)> {
     let mut road = ROAD.lock();
-    if !thread::ended() {
-        for k in (0..road.recs.len()).rev() {
-            let r = &mut road.recs[k];
-            r.spent();
-            if !r.queue.is_empty() {
-                let (want, src) = r.queue.remove(0);
-                let job = (r.id, r.url.clone(), want, src);
-                road.doing[slot] = Some((job.0, want));
-                return Some(job);
-            }
-        }
+    road.recs.iter_mut().for_each(Rec::spent);
+    let waits = |pages: bool| road.recs.iter().rposition(|r| r.queue.first().is_some_and(|q| (q.0 == Want::Page) == pages));
+    if let Some(k) = waits(true).or_else(|| waits(false).filter(|_| slot < HANDS)).filter(|_| !thread::ended()) {
+        let r = &mut road.recs[k];
+        let (want, src) = r.queue.remove(0);
+        let job = (r.id, r.url.clone(), r.by.clone(), want, src);
+        road.doing[slot] = Some((job.0, want));
+        road.yields[slot] = false;
+        return Some(job);
     }
     road.hands[slot] = Hand::Leaving;
     None
@@ -376,7 +420,7 @@ fn one(slot: usize, net: &mut net::Worker, id: u64, page: &str, want: Want, src:
         return Ok(Got::Picture(Picture { size, img }));
     }
     let tile = chrome::sidetabs::favicon_tile(img.width, img.height, &img.rgba);
-    release(id, img.rgba.len() as u64);
+    release(id, block(img.rgba.len() as u64));
     tile.map(|t| Got::Icon(size.0, size.1, t)).ok_or(b"decode")
 }
 
@@ -390,41 +434,54 @@ fn decode(id: u64, bytes: &[u8]) -> Result<((u32, u32), Image), &'static [u8]> {
     let part = pixel_core::sniff(bytes) == Some(pixel_core::Format::Jpeg) && of(w, h) > JPEG_FULL;
     let d = if part { pixel_core::jpeg::scale_for(w, h, window) } else { 1 };
     let need = of(w.div_ceil(d), h.div_ceil(d));
-    if !reserve(id, need) {
+    // What the decoder holds beside the picture, an estimate from the format: a JPEG its coefficients and planes, a PNG of 16 bits a
+    // sample its rows at twice the size, any other the picture once more.
+    let beside = match pixel_core::sniff(bytes) {
+        _ if part => JPEG_COEF,
+        Some(pixel_core::Format::Jpeg) => 3 * block(need),
+        Some(pixel_core::Format::Png) if bytes.get(24) == Some(&16) => 2 * block(need),
+        _ => block(need),
+    };
+    let _one = alone();
+    if !reserve(id, block(need), beside) {
         return Err(b"memory");
     }
-    let got = {
-        let _one = DECODING.lock();
-        if part {
-            let limits = pixel_core::jpeg::ScaleLimits { max_coef_bytes: JPEG_COEF, max_out_pixels: need / 4 };
-            pixel_core::decode_jpeg_scaled(bytes, window, limits).map(|s| s.image)
-        } else {
-            pixel_core::anim::decode_first_frame(bytes)
-        }
+    let got = if part {
+        let limits = pixel_core::jpeg::ScaleLimits { max_coef_bytes: JPEG_COEF, max_out_pixels: need / 4 };
+        pixel_core::decode_jpeg_scaled(bytes, window, limits).map(|s| s.image)
+    } else {
+        pixel_core::anim::decode_first_frame(bytes)
     };
-    match got {
-        Ok(mut img) if img.width > 0 && img.height > 0 && img.rgba.len() as u64 == need && of(img.width, img.height) == need => {
-            (img.icc, img.text) = (None, Vec::new());
-            Ok(((w, h), img))
-        }
-        _ => {
-            release(id, need);
-            Err(b"decode")
-        }
+    let img = got.ok().filter(|i| i.width > 0 && i.height > 0 && i.rgba.len() as u64 == need && of(i.width, i.height) == need).map(|mut i| {
+        (i.icc, i.text) = (None, Vec::new());
+        i.rgba.shrink_to_fit(); // so that its block is the one counted
+        i
+    });
+    let mut road = ROAD.lock();
+    // A page that is gone has nothing to be charged to, and its picture is dropped by `work`.
+    if let (Some(_), Some(r)) = (&img, road.rec(id)) {
+        r.bytes += block(need);
     }
+    img.map(|i| ((w, h), i)).ok_or(b"decode")
 }
 
-/// `n` bytes of the page's memory; `false`: it has no more, or it is gone.
-fn reserve(id: u64, n: u64) -> bool {
+/// The heap's block for `n` bytes (vein_ring3 heap.rs: powers of two).
+fn block(n: u64) -> u64 {
+    n.max(16).next_power_of_two()
+}
+
+/// Nothing else is decoded while this is held, nor is the certificate store loaded.
+pub fn alone() -> Held<'static, ()> {
+    DECODING.lock()
+}
+
+/// Whether there is room for a picture of `n` bytes on the page, and `beside` for its decoder until it is done; not when the page is gone.
+/// The caller decodes alone, so what an earlier decode took is counted or freed, its page gone or not.
+fn reserve(id: u64, n: u64, beside: u64) -> bool {
     let mut road = ROAD.lock();
     let all: u64 = road.recs.iter().map(|r| r.bytes).sum();
-    match road.rec(id) {
-        Some(r) if r.bytes + n <= PAGE_BYTES && all + n <= ALL_BYTES => {
-            r.bytes += n;
-            true
-        }
-        _ => false,
-    }
+    let more = net::TRUST_BYTES.load(core::sync::atomic::Ordering::Relaxed).saturating_sub(TRUST_ROOM);
+    road.rec(id).is_some_and(|r| r.bytes + n <= PAGE_BYTES) && all + n <= ALL_BYTES && all + n + beside + more <= DECODE_BYTES
 }
 
 fn release(id: u64, n: u64) {
@@ -442,9 +499,19 @@ fn wanted(slot: usize) -> bool {
 
 /// The wait hook's question (net.rs `tick`): may the worker in `slot` wait on.
 pub fn may_wait(slot: usize) -> bool {
+    let page = sockets::page_waits();
     let mut road = ROAD.lock();
     let Some((id, want)) = road.doing[slot] else { return false };
+    if page && want != Want::Page {
+        road.yields[slot] = true;
+        return false;
+    }
     road.rec(id).is_some_and(|r| r.owed.contains(&want) && r.waits.left(clock()) > 0) && !thread::ended()
+}
+
+/// Whether what this worker does has made way for a page.
+pub fn yields() -> bool {
+    thread::me().is_some_and(|slot| ROAD.lock().yields[slot])
 }
 
 /// The page waits for the network from here, and to here.
@@ -465,10 +532,11 @@ pub fn host(id: u64, at: &(String, u16)) -> Option<Host> {
     known
 }
 
-pub fn host_is(id: u64, at: &(String, u16), now: Host) {
+/// `None`: it is not known after all, and the next one that needs it tries.
+pub fn host_is(id: u64, at: &(String, u16), now: Option<Host>) {
     if let Some(r) = ROAD.lock().rec(id) {
         r.hosts.retain(|h| h.0 != at.0 || h.1 != at.1);
-        r.hosts.push((at.0.clone(), at.1, now));
+        r.hosts.extend(now.map(|h| (at.0.clone(), at.1, h)));
     }
 }
 

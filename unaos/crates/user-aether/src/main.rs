@@ -86,6 +86,7 @@ pub mod legacy {
     pub static BASIC_LEGACY: [[u8; 8]; 128] = [[0; 8]; 128];
 }
 
+mod sockets; // AETHERLOAD (SR10736): the program's sockets, two at most
 mod parts; // AETHERLOAD (LEDGER SR10730): the page's pictures and icon, fetched and decoded by worker threads
 mod thread; // AETHERLOAD (SR10730): the threads and the lock
 mod net; // AETHERNET (LEDGER SR110): http:// and https:// pages — the net module's head has the mechanism
@@ -206,8 +207,14 @@ fn landmark_base() -> u64 {
     }
 }
 
+/// A number used once: what a page and its parts come under (parts.rs).
+fn number() -> u64 {
+    static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed)
+}
+
 struct Page {
-    /// AETHERLOAD (SR10730): a number used once: what its parts come under (parts.rs).
+    /// AETHERLOAD (SR10730): [`number`].
     id: u64,
     /// AETHERLOAD (SR10733): who asked for it: what a reload asks as.
     by: net::Asker,
@@ -245,9 +252,8 @@ impl Page {
         let doc: &'static html_core::Document = alloc::boxed::Box::leak(alloc::boxed::Box::new(html_core::parse_document(html, html_core::ParseOpts::default())));
         let sty = style::compute(doc, w as f32, h as f32);
         let links = ui::links(doc);
-        static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
         Page {
-            id: NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed),
+            id: number(),
             by: net::Asker::Person,
             doc,
             sty,
@@ -310,6 +316,31 @@ struct App {
     /// AETHERMETAL4 (SR109): the active tab's session history (the host model), and the chrome.
     hist: chrome::history::SessionHistory,
     ch: chrome::Chrome,
+    // ---- AETHERLOAD (SR10735) ----
+    /// What the active tab loads, while its last page is still on view.
+    going: Option<Going>,
+    /// Until then (`net::clock`) Esc was meant for a loading that has just ended.
+    calm: u64,
+}
+
+/// A page on its way.
+struct Going {
+    /// What it comes under ([`parts::page`]).
+    id: u64,
+    path: String,
+    how: &'static [u8],
+    entry: Entry,
+    by: net::Asker,
+}
+
+/// What a page that comes does to the tab's history.
+enum Entry {
+    /// A new entry after the present one.
+    New,
+    /// The present one stays (a reload).
+    Same,
+    /// The step to an entry the history has, and its URL.
+    Step(i32, String),
 }
 
 /// What the status line says for a while.
@@ -477,7 +508,7 @@ fn resolve(cur: &str, href: &str) -> Result<(String, Option<String>), &'static [
     let base = if net::is_net(cur) { String::from(cur) } else { alloc::format!("file://{}", cur) }; // AETHERNET: a network page is its own base
     let u = html_core::url::Url::parse_str_with_base(href, Some(&base)).map_err(|_| b"bad-url" as &[u8])?;
     if net::is_net_scheme(u.scheme()) {
-        return Ok((u.serialize(true), u.fragment().map(String::from))); // AETHERNET (SR110): fetched by net::fetch
+        return Ok((u.serialize(true), u.fragment().map(String::from))); // AETHERNET (SR110): fetched by a worker (`load`)
     }
     if u.scheme() != "file" {
         return Err(b"not-a-file-url");
@@ -487,15 +518,7 @@ fn resolve(cur: &str, href: &str) -> Result<(String, Option<String>), &'static [
 }
 
 /// Read `path` off the volume (its `/boot` twin when the root is the card): (bytes, the path that answered) or the
-/// first refusal's code.
-fn fetch(path: &str, by: &net::Asker) -> Result<(Vec<u8>, String), i64> {
-    if net::is_net(path) {
-        return net::fetch(path, by); // AETHERNET (SR110): (body, final URL) off the network
-    }
-    read_volume(path)
-}
-
-/// [`fetch`] for what must not make a request: the volume alone.
+/// first refusal's code. It makes no request.
 fn read_volume(path: &str) -> Result<(Vec<u8>, String), i64> {
     let mut err = 0i64;
     let twin = alloc::format!("/boot{}", path);
@@ -518,20 +541,71 @@ fn read_volume(path: &str) -> Result<(Vec<u8>, String), i64> {
     Err(err)
 }
 
-/// Load `path` as the page, asked for by `by` (`push` = a new history entry; Back/Forward move along the list instead). It is shown
-/// without its pictures and its icon: they come later ([`frame`]).
-fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how: &[u8], push: bool, by: net::Asker) {
-    parts::forget(page.id); // the page left asks for nothing more while the next one is fetched
-    let fetched = if path == chrome::NEWTAB { Ok((chrome::newtab_html(app).into_bytes(), String::from(path))) } else { fetch(path, &by) }; // SR109
+/// Load `path` as the page, asked for by `by`, in place of whatever the tab was loading. AETHERLOAD (SR10735): a page of the network is
+/// fetched by a worker and shown when it is there ([`frame`]); until then the last one stays, and works.
+fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how: &'static [u8], entry: Entry, by: net::Asker) {
+    cancel(app);
+    let mut g = Going { id: 0, path: String::from(path), how, entry, by };
+    if net::is_net(path) {
+        g.id = parts::fetch_page(path, &g.by);
+        app.going = Some(g);
+        app.ch.strip.update(app.ch.strip.active(), None, None, Some(true));
+        app.flash = None; // the status line says what is loading
+        app.dirty = true;
+        Line::new(b":: AETHER: loading how=").put(how).put(b" path=").put(cut(path.as_bytes(), 72)).put(b" ::").wire();
+        return;
+    }
+    let fetched = if path == chrome::NEWTAB { Ok((chrome::newtab_html(app).into_bytes(), String::from(path))) } else { read_volume(path) }; // SR109
+    arrive(app, page, fonts, g, fetched, None);
+}
+
+/// AETHERLOAD (SR10735): the tab loads nothing any more, and its page stays. Whether it did.
+fn cancel(app: &mut App) -> bool {
+    let Some(g) = app.going.take() else { return false };
+    parts::forget(g.id);
+    app.ch.strip.update(app.ch.strip.active(), None, None, Some(false));
+    app.dirty = true;
+    Line::new(b":: AETHER: loading stopped how=").put(g.how).put(b" path=").put(cut(g.path.as_bytes(), 72)).put(b" ::").wire();
+    true
+}
+
+/// Esc: the page on its way is given up, or else what the page on view still loads. Whether that is what Esc meant: something was
+/// loading, or was a moment ago.
+fn stop(app: &mut App, page: &Page) -> bool {
+    if cancel(app) {
+        app.calm = net::clock() + parts::LATE_MS;
+        return true;
+    }
+    parts::stop(page.id) || net::clock() < app.calm
+}
+
+/// The page `g` names is there, or has failed: it takes the place of the last one. It is shown without its pictures and its icon: they
+/// come later ([`frame`]). `ctype`: what the server said it is.
+fn arrive(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, g: Going, fetched: Result<(Vec<u8>, String), i64>, ctype: Option<String>) {
+    let Going { path, how, entry, by, .. } = g;
+    let path = path.as_str();
+    if let Entry::Step(delta, _) = &entry {
+        app.hist.go(*delta); // no other step was made meanwhile: each one cancels
+    }
     let source = fetched.as_ref().ok().filter(|_| net::is_net(path)).and_then(|(b, _)| {
         let mut v = Vec::new();
         v.try_reserve_exact(b.len()).ok()?;
         v.extend_from_slice(b);
         Some(v)
     });
-    let (fetched, view) = pdf::take(path, fetched, fonts, app.w, app.h - paint::status_h()); // PDF4KERNEL (B999): a PDF opens as a pdf::View
+    let (fetched, view) = pdf::take(path, fetched, ctype, fonts, app.w, app.h - paint::status_h()); // PDF4KERNEL (B999): a PDF opens as a pdf::View
     let (html, got, code) = match fetched {
         Ok((b, got)) => (String::from_utf8_lossy(&b).into_owned(), Some(got), 0),
+        // SR10736 (wording for the owner).
+        Err(e) if net::is_net(path) && e == sockets::EMFILE => (
+            alloc::format!(
+                "<!doctype html><title>Aether</title><style>body{{color:#5a1010}}</style><h1>No connection is free</h1>\
+<p>The page <code>{}</code> was not loaded: other pages and programs are using all the network connections there are. Try again in a moment.</p><p>Backspace goes back.</p>",
+                esc(&elide::address_text(path))
+            ),
+            None,
+            e,
+        ),
         Err(e) => (
             alloc::format!(
                 "<!doctype html><title>Aether</title><style>body{{color:#5a1010}}</style><h1>Not found</h1>\
@@ -559,7 +633,7 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
     app.scroll = 0.0;
     app.find = None;
     app.reset_view();
-    if push {
+    if matches!(entry, Entry::New) {
         app.hist.push_document(&page.path);
     }
     let mut l = Line::new(b":: AETHER: nav -> ");
@@ -574,10 +648,13 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
     match (read, chrome::url_of(&page.path)) {
         (true, url) if url.is_empty() => app.flash(page.path.clone()),
         (true, url) => app.flash_address("", url, None),
-        _ => app.flash_address("not found: ", chrome::url_of(path), None),
+        _ => app.flash_address(if code == sockets::EMFILE { "no connection is free: " } else { "not found: " }, chrome::url_of(path), None),
     }
     app.ch.set_icon(app.ch.strip.active(), None); // the last page's; this one's is on its way
     chrome::loaded(app, page, read);
+    if let Entry::Step(_, url) = &entry {
+        chrome::traversed(app, page, url);
+    }
 }
 
 /// AETHERLOAD (SR10730): the page's parts set out (parts.rs); a picture that leads nowhere has failed already.
@@ -599,7 +676,7 @@ fn take_parts(ch: &mut chrome::Chrome, tab: u64, page: &Page) -> Option<bool> {
                 relay = true;
                 style::put_image(page.doc, id, got.ok().and_then(|g| match g {
                     parts::Got::Picture(p) => Some(p),
-                    parts::Got::Icon(..) => None,
+                    _ => None,
                 }));
             }
             (parts::Want::Icon, got) => {
@@ -615,6 +692,7 @@ fn take_parts(ch: &mut chrome::Chrome, tab: u64, page: &Page) -> Option<bool> {
                 }
                 l.put(b" src=").put(cut(d.src.as_bytes(), 72)).put(b" ::").wire();
             }
+            (parts::Want::Page, _) => {} // under its own number, which is no page's (`parts::page`)
         }
     }
     if let Some((n, came)) = b.last {
@@ -663,13 +741,14 @@ fn asker(page: &Page) -> net::Asker {
 }
 
 /// Follow `href` from the current page, for `by`.
-fn follow(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, href: &str, how: &[u8], by: net::Asker) {
+fn follow(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, href: &str, how: &'static [u8], by: net::Asker) {
     match resolve(&page.path, href) {
         Err(r) => {
             Line::new(b":: AETHER: nav -> FAIL reason=").put(r).put(b" how=").put(how).put(b" href=").put(cut(href.as_bytes(), 64)).put(b" ::").wire();
             app.flash_address("cannot open ", String::from(href), chrome::base_of(page));
         }
         Ok((path, frag)) if path == page.path && frag.is_some() => {
+            cancel(app);
             // Same document: scroll to the element with that id (its first text box); a same-document entry (SR109).
             let id = frag.unwrap_or_default();
             let top = scroll_to_frag(app, page, &id);
@@ -680,7 +759,7 @@ fn follow(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, href: &str, ho
             l.wire();
         }
         Ok((path, _)) if chrome::is_download(&path) => chrome::download(app, &path, b"link"), // SR109
-        Ok((path, _)) => load(app, page, fonts, &path, how, true, by),
+        Ok((path, _)) => load(app, page, fonts, &path, how, Entry::New, by),
     }
 }
 
@@ -803,6 +882,14 @@ fn marks(app: &App, page: &Page) -> NodeMap<Vec<paint::Mark>> {
     m
 }
 
+/// AETHERLOAD (SR10735): what the status line says before the address of a page on its way (wording for the owner).
+const LOADING: &str = "Loading... ";
+
+/// Whether the link `l` leads to `path`.
+fn leads_to(page: &Page, l: NodeId, path: &str) -> bool {
+    resolve(&page.path, &ui::href(page.doc, l)).is_ok_and(|r| r.0 == path)
+}
+
 /// Over the page: the focused link's outline and the status line (the pointer is the compositor's sprite).
 fn overlay(app: &App, page: &Page, cv: &mut paint::Canvas, fonts: &txt::Fonts) {
     if let Some(link) = app.focus.and_then(|k| page.links.get(k).copied()) {
@@ -821,6 +908,10 @@ fn overlay(app: &App, page: &Page, cv: &mut paint::Canvas, fonts: &txt::Fonts) {
             alloc::format!("Find: {}_  {}/{}", f.q, f.cur + 1, f.hits.len())
         };
         paint::status(cv, fonts, &s, None, !f.q.is_empty() && f.hits.is_empty());
+    } else if let Some(g) = app.going.as_ref().filter(|g| app.flash.is_none() && app.hover.is_none_or(|l| leads_to(page, l, &g.path))) {
+        // AETHERLOAD (SR10735): here and not in the address field, which says whose the page on view is: a page must not be able to have
+        // another's address over itself by a link that is slow to answer.
+        paint::status(cv, fonts, LOADING, Some((&chrome::url_of(&g.path), None)), false);
     } else if let Some(l) = app.hover {
         paint::status(cv, fonts, "", Some((&ui::href(page.doc, l), chrome::base_of(page).as_deref())), false);
     } else if let Some(f) = &app.flash {
@@ -859,7 +950,7 @@ fn page_input(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, ev: u64) {
             _ => {}
         },
         INPUT_EV_KEY_DOWN => match p as u8 {
-            KEY_ESC if parts::stop(page.id) => app.flash(String::from("stopped")), // AETHERLOAD (SR10730): what the page still loads, first
+            KEY_ESC if stop(app, page) => app.flash(String::from("stopped")), // AETHERLOAD (SR10730): what the page still loads, first
             KEY_ESC if app.sel.is_some() || app.focus.is_some() => {
                 app.sel = None;
                 app.focus = None;
@@ -993,10 +1084,20 @@ fn page_input(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, ev: u64) {
     }
 }
 
-/// The page brought up to date for this frame: its parts that came, and a layout when something asks for one.
+/// The page brought up to date for this frame: the one the tab was loading, its parts that came, and a layout when something asks for one.
 fn frame(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts) {
     parts::tend();
     chrome::parked_parts(app);
+    if let Some(got) = app.going.as_ref().filter(|_| !app.pressed).and_then(|g| parts::page(g.id)) {
+        if let Some(g) = app.going.take() {
+            let (fetched, ctype) = match got {
+                Ok((body, shown, ctype)) => (Ok((body, shown)), ctype),
+                Err(e) => (Err(e), None),
+            };
+            arrive(app, page, fonts, g, fetched, ctype);
+            app.calm = net::clock() + parts::LATE_MS;
+        }
+    }
     let tab = app.ch.strip.active();
     // While a button is down nothing moves under it: the release is at the link the press was at.
     let came = if app.pressed { None } else { take_parts(&mut app.ch, tab, page) };
@@ -1035,6 +1136,7 @@ pub extern "C" fn _start() -> ! {
         l.wire();
         exit(1);
     }
+    sys::WINDOW.store(win as u64, core::sync::atomic::Ordering::Relaxed);
     let mut app = App {
         win,
         surf: (base + 0x5000) as *mut u8,
@@ -1058,6 +1160,8 @@ pub extern "C" fn _start() -> ! {
         flash: None,
         hist: chrome::history::SessionHistory::new(),
         ch: chrome::Chrome::new(),
+        going: None,
+        calm: 0,
     };
 
     // The page off the volume.

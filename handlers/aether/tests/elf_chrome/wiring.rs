@@ -51,6 +51,8 @@ impl Window {
             flash: None,
             hist: SessionHistory::new(),
             ch: Chrome::new(),
+            going: None,
+            calm: 0,
         };
         let page = Page::open(&alloc::format!("<p><a href=\"{link}\">x</a>"), String::from(url), MAX_W, h);
         loaded(&mut app, &page, false);
@@ -327,9 +329,30 @@ fn picture(url: &str) -> Answer {
 }
 
 impl Window {
+    /// The page is asked for.
+    fn go(&mut self, url: &str) {
+        crate::load(&mut self.app, &mut self.page, &mut self.fonts, url, b"test", Entry::New, Asker::Person);
+    }
     /// The page as it is first shown.
     fn open(&mut self, url: &str) {
-        crate::load(&mut self.app, &mut self.page, &mut self.fonts, url, b"test", true, Asker::Person);
+        self.go(url);
+        self.arrive();
+    }
+    fn frame(&mut self) {
+        crate::frame(&mut self.app, &mut self.page, &mut self.fonts);
+    }
+    /// Frames until `done`.
+    fn until(&mut self, done: impl Fn(&Window) -> bool) {
+        let t0 = Instant::now();
+        while !done(self) {
+            self.frame();
+            assert!(t0.elapsed().as_secs() < 60);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    /// Frames until the page asked for is shown.
+    fn arrive(&mut self) {
+        self.until(|w| w.app.going.is_none());
     }
     /// The page with all its parts.
     fn load(&mut self, url: &str) {
@@ -338,12 +361,8 @@ impl Window {
     }
     /// Frames until nothing is on its way for the page.
     fn settle(&mut self) {
-        let t0 = std::time::Instant::now();
-        while crate::parts::owes(self.page.id) {
-            crate::frame(&mut self.app, &mut self.page, &mut self.fonts);
-            assert!(t0.elapsed().as_secs() < 60);
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
+        self.arrive();
+        self.until(|w| !crate::parts::owes(w.page.id));
     }
     /// One event as the program's loop has it: the chrome's, or the page's.
     fn event(&mut self, ev: u64) {
@@ -748,7 +767,7 @@ fn the_window_answers_while_pictures_stall() {
     assert!(w.page.doc_h > 30.0 * 30.0, "the boxes have their size: {}", w.page.doc_h);
     let id = w.page.id;
     let t0 = Instant::now();
-    while crate::parts::now(id).0 < crate::thread::WORKERS || asked().is_empty() {
+    while crate::parts::now(id).0 < crate::parts::HANDS || asked().is_empty() {
         crate::frame(&mut w.app, &mut w.page, &mut w.fonts);
         assert!(t0.elapsed().as_secs() < 10);
     }
@@ -808,7 +827,10 @@ fn an_old_page_s_picture_is_nobody_s() {
         wait(&mut w, true);
         match how {
             "a navigation" => w.open(new),
-            "a reload" => reload(&mut w.app, &mut w.page, &mut w.fonts),
+            "a reload" => {
+                reload(&mut w.app, &mut w.page, &mut w.fonts);
+                w.arrive();
+            }
             _ => close_tab(&mut w.app, &mut w.page, &mut w.fonts),
         }
         assert!(w.page.id != id && !crate::parts::owes(id), "{how}");
@@ -857,7 +879,7 @@ fn pictures_come_in_batches() {
     assert!(layouts <= most && layouts > 1 && w.pictures() == (30, 0) && w.page.doc_h > bare + 900.0);
     assert_eq!(w.app.sel, Some((3, 9)));
     assert!((w.page.boxes[at].top - w.app.scroll - shown).abs() < 0.5, "the line at the top stays");
-    assert_eq!(crate::parts::now(w.page.id).1, 30 * 4800);
+    assert_eq!(crate::parts::now(w.page.id).1, 30 * 8192, "the heap's blocks");
     // Another page in another tab, and back.
     let first = w.app.ch.strip.active();
     new_tab(&mut w.app, &mut w.page, &mut w.fonts);
@@ -892,21 +914,24 @@ fn a_page_s_pictures_have_one_allowance() {
         w.settle();
         assert!(t0.elapsed() > Duration::from_millis(250) && t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
         assert_eq!(w.pictures(), (0, 30));
-        assert_eq!(asked().len(), 1 + crate::thread::WORKERS, "the page, and what could wait side by side");
+        assert_eq!(asked().len(), 1 + crate::parts::HANDS, "the page, and what could wait side by side");
     }
 }
 
-/// No thread is to be had: the pictures have failed, and nothing is fetched on the window's thread.
+/// No thread is to be had: the pictures have failed, a page too, and nothing is fetched on the window's thread.
 #[test]
 fn without_a_thread_nothing_is_fetched() {
     let page = "https://a.example/";
     let _net = network(vec![page_at(page, &gallery("p.example", 3)), picture("https://p.example/0.png")]);
     let mut w = Window::at("https://start.example/", "");
+    w.open(page);
     crate::thread::NONE_LEFT.store(true, std::sync::atomic::Ordering::Relaxed);
+    w.settle();
+    assert_eq!(w.pictures(), (0, 3));
+    assert_eq!(asked(), [page]);
     w.load(page);
     crate::thread::NONE_LEFT.store(false, std::sync::atomic::Ordering::Relaxed);
-    assert_eq!(asked(), [page]);
-    assert_eq!(w.pictures(), (0, 3));
+    assert!(w.page.own && asked().is_empty());
 }
 
 /// A page's pictures have one budget of memory, asked by what the file says it is; a large JPEG is made smaller and keeps its size on the
@@ -923,7 +948,7 @@ fn a_page_s_pictures_have_one_budget() {
     w.load(page);
     assert_eq!(w.pictures(), (1, 2));
     let id = w.page.id;
-    assert_eq!(crate::parts::now(id).1, 9 << 20);
+    assert_eq!(crate::parts::now(id).1, 16 << 20, "the heap's block for 9 MiB");
     w.open("https://gone.example/");
     assert_eq!(crate::parts::now(id).1, 0);
 }
@@ -946,7 +971,7 @@ fn a_large_jpeg_is_made_smaller() {
     let mut w = Window::at("https://start.example/", "");
     w.load(page);
     assert_eq!(w.pictures(), (1, 0));
-    assert_eq!(crate::parts::now(w.page.id).1, 1200 * 800 * 4);
+    assert_eq!(crate::parts::now(w.page.id).1, 4 << 20, "the heap's block for 1200 x 800");
     let doc = w.page.doc;
     let img = doc.descendants(html_core::Document::ROOT).map(|id| crate::style::N { doc, id }).find(crate::style::img_fetched).unwrap();
     assert_eq!(crate::style::with_image(&img, |p| (p.size, p.img.width, p.img.height)), Some(((2400, 1600), 1200, 800)));
@@ -1046,6 +1071,7 @@ fn whose_page_asks_decides_the_cookies() {
     click_first_link(&mut w);
     assert_eq!(cookies(&sent(), act), "lax=1", "a link of the tab in the back");
     reload(&mut w.app, &mut w.page, &mut w.fonts);
+    w.settle();
     assert_eq!(cookies(&sent(), act), "lax=1", "its reload");
 }
 
@@ -1067,4 +1093,196 @@ fn a_volume_page_keeps_no_partitioned_cookie() {
     assert_eq!(w.pictures(), (2, 0));
     w.load(track);
     assert_eq!(cookies(&sent(), track), "plain=1");
+}
+
+// ---- the page itself (SR10735) and the sockets (SR10736) ----------------------------------------------------------------
+
+/// The rows of the picture `px` above the page.
+fn header(w: &Window, px: &[u32]) -> Vec<u32> {
+    px[..crate::STRIDE / 4 * w.app.ch.page_y() as usize].to_vec()
+}
+
+/// A page of a host that takes the connection and says nothing, asked for from a page whose pictures stall too: it gets its connection,
+/// the old page stays and works, the address field stays the old page's, and Esc gives the new page up and leaves the old one loading.
+#[test]
+fn the_window_answers_while_a_page_stalls() {
+    let (page, next) = ("https://a.example/", "https://stalls.example/next");
+    let html = gallery("stalls.example", 30) + &alloc::format!("<a href={next}>x</a>");
+    let _net = network(vec![page_at(page, &html)]);
+    let mut w = Window::at("https://start.example/", "");
+    w.open(page);
+    let id = w.page.id;
+    w.until(|_| crate::sockets::now().0 == crate::sockets::SOCKETS);
+    w.app.flash = None;
+    let before = w.paint();
+    asked();
+    let mut worst = Duration::ZERO;
+    let mut timed = |w: &mut Window, what: &str, act: &mut dyn FnMut(&mut Window)| {
+        let t = Instant::now();
+        act(w);
+        w.frame();
+        let took = t.elapsed();
+        println!("{what}: {took:?}");
+        worst = worst.max(took);
+    };
+    w.app.focus = Some(30);
+    timed(&mut w, "a link", &mut |w| w.key(b'\n'));
+    w.app.focus = None;
+    w.app.scroll = 0.0;
+    assert!(w.app.going.is_some() && w.page.id == id);
+    let t0 = Instant::now();
+    w.until(|_| asked().iter().any(|u| u == next));
+    println!("the page has a connection after {:?}", t0.elapsed());
+    assert!(t0.elapsed() < Duration::from_secs(2), "the pictures make way");
+    let after = w.paint();
+    assert!(header(&w, &after) == header(&w, &before), "the field says whose page is on view");
+    assert!(after != before, "the status line says what is loading");
+    // Another link under the pointer is said, the one that loads is not said twice.
+    w.app.hover = Some(w.page.links[30]);
+    assert!(w.paint() == after);
+    w.app.hover = Some(w.page.links[0]);
+    assert!(w.paint() != after);
+    w.app.hover = None;
+    timed(&mut w, "a key down", &mut |w| w.key(KEY_DOWN));
+    assert_eq!(w.app.scroll, crate::STEP);
+    timed(&mut w, "the wheel", &mut |w| w.event(input_ev_pack(INPUT_EV_WHEEL, -1i8 as u8 as u64)));
+    assert_eq!(w.app.scroll, 4.0 * crate::STEP);
+    timed(&mut w, "ctrl+l", &mut |w| w.key(0x0c));
+    for c in b"b.example" {
+        timed(&mut w, "a letter", &mut |w| w.key(*c));
+    }
+    timed(&mut w, "esc in the field", &mut |w| w.key(KEY_ESC));
+    assert!(w.app.ch.omni.is_none() && w.app.going.is_some(), "the field's Esc is the field's");
+    timed(&mut w, "esc", &mut |w| w.key(KEY_ESC));
+    assert!(w.app.going.is_none() && w.page.id == id && url_of(&w.page.path) == page);
+    assert!(crate::parts::owes(id) && w.pictures().1 == 0, "the pictures that made way have not failed");
+    assert!(!w.app.hist.can_go(1) && w.app.hist.current().map(|e| e.url.as_str()) == Some(page));
+    timed(&mut w, "esc for the pictures", &mut |w| w.key(KEY_ESC));
+    assert_eq!(w.pictures(), (0, 30));
+    timed(&mut w, "esc again", &mut |w| w.key(KEY_ESC));
+    println!("the longest: {worst:?}");
+    assert!(worst < Duration::from_millis(500), "{worst:?}");
+    w.until(|_| crate::parts::now(0).0 == 0);
+}
+
+/// A new address ends the loading of the last one, whose page never comes.
+#[test]
+fn a_new_address_ends_the_loading() {
+    let (slow, new) = ("https://slow.example/", "https://b.example/");
+    let _net = network(vec![page_at(slow, "<p>slow"), page_at(new, "<p>new")]);
+    let mut w = Window::at("https://start.example/", "");
+    w.go(slow);
+    w.until(|_| !asked().is_empty());
+    w.open(new);
+    assert_eq!(w.page.path, new);
+    let until = Instant::now() + Duration::from_millis(150);
+    w.until(|_| Instant::now() > until);
+    assert_eq!(w.page.path, new);
+    assert_eq!(w.app.hist.current().map(|e| e.url.as_str()), Some(new));
+}
+
+/// Back is made when its page is there; given up, the tab is where it was.
+#[test]
+fn back_moves_when_the_page_is_there() {
+    let (one, two) = ("https://slow.example/", "https://b.example/");
+    let _net = network(vec![page_at(one, "<p>one"), page_at(two, "<p>two")]);
+    let mut w = Window::at("https://start.example/", "");
+    w.open(one);
+    w.open(two);
+    traverse(&mut w.app, &mut w.page, &mut w.fonts, -1);
+    assert!(w.app.going.is_some() && w.app.hist.current().map(|e| e.url.as_str()) == Some(two) && !w.app.hist.can_go(1));
+    w.key(KEY_ESC);
+    assert!(w.app.going.is_none() && w.page.path == two && w.app.hist.current().map(|e| e.url.as_str()) == Some(two) && !w.app.hist.can_go(1));
+    traverse(&mut w.app, &mut w.page, &mut w.fonts, -1);
+    w.arrive();
+    assert!(w.page.path == one && w.app.hist.current().map(|e| e.url.as_str()) == Some(one) && w.app.hist.can_go(1));
+}
+
+/// A tab in the back keeps what it loads, and shows it when it is chosen; a closed one drops it. While a button is down nothing moves.
+#[test]
+fn a_tab_keeps_what_it_loads() {
+    let slow = "https://slow.example/";
+    let _net = network(vec![page_at(slow, "<p>slow")]);
+    let mut w = Window::at("https://start.example/", "");
+    let first = w.app.ch.strip.active();
+    w.go(slow);
+    new_tab(&mut w.app, &mut w.page, &mut w.fonts);
+    let until = Instant::now() + Duration::from_millis(200);
+    w.until(|_| Instant::now() > until);
+    assert_eq!(w.page.path, NEWTAB);
+    select_tab(&mut w.app, &mut w.page, first);
+    assert!(w.page.path != slow && w.app.going.is_some());
+    w.app.pressed = true;
+    w.frame();
+    assert!(w.app.going.is_some(), "the button is down");
+    w.app.pressed = false;
+    w.frame();
+    assert!(w.page.path == slow && w.app.going.is_none());
+    new_tab(&mut w.app, &mut w.page, &mut w.fonts);
+    w.app.ch.omni = None;
+    w.go(slow);
+    let id = w.app.going.as_ref().unwrap().id;
+    close_tab(&mut w.app, &mut w.page, &mut w.fonts);
+    assert!(w.app.going.is_none() && !crate::parts::owes(id));
+}
+
+/// L1 of the review: on hosts that keep connections open the program holds two sockets at most, some of them parked, and none once the
+/// page is loaded, or its loading given up.
+#[test]
+fn two_sockets_at_most() {
+    let page = "http://keeps.example/";
+    let hosts = ["keeps.example", "keeps.a.example", "keeps.b.example"];
+    let html: String = hosts.iter().map(|h| gallery(h, 5).replace("https:", "http:")).collect();
+    let mut answers = vec![page_at(page, &html)];
+    answers.extend(hosts.iter().flat_map(|h| (0..5).map(move |k| picture(&alloc::format!("http://{h}/{k}.png")))));
+    let _net = network(answers);
+    let mut w = Window::at("https://start.example/", "");
+    crate::sockets::now();
+    for how in ["loaded", "given up"] {
+        w.open(page);
+        assert_eq!(crate::sockets::now().1, 1, "the page's connection is parked for its pictures");
+        if how == "loaded" {
+            w.settle();
+            assert_eq!(w.pictures(), (15, 0));
+        } else {
+            w.key(KEY_ESC);
+        }
+        w.until(|_| crate::parts::now(0).0 == 0);
+        w.frame(); // what came is taken
+        w.frame(); // and nothing loads any more
+        let (used, parked, most) = crate::sockets::now();
+        assert_eq!((used, parked), (0, 0), "{how}");
+        assert!(most <= crate::sockets::SOCKETS && (how == "given up" || most == 2), "{how}: {most}");
+    }
+}
+
+/// Other programs hold every socket: the page says that, and not that it was not found; a picture's host is not held to be silent for it.
+#[test]
+fn no_socket_is_no_silent_host() {
+    let none_left = |on| crate::net::stand::NO_SOCKET.store(on, std::sync::atomic::Ordering::Relaxed);
+    let (page, next) = ("https://a.example/", "https://b.example/");
+    let _net = network(vec![page_at(page, &gallery("p.example", 2)), page_at(next, "<p>b"), picture("https://p.example/0.png"), picture("https://p.example/1.png")]);
+    let mut w = Window::at("https://start.example/", "");
+    w.open(page);
+    none_left(true);
+    let t0 = Instant::now();
+    w.until(|_| t0.elapsed() > Duration::from_millis(450));
+    none_left(false);
+    w.settle();
+    assert_eq!(w.pictures(), (1, 1), "the second asked again");
+    none_left(true);
+    w.open(next);
+    none_left(false);
+    let text = w.page.doc.text_content(html_core::Document::ROOT);
+    assert!(w.page.own && text.contains("No connection is free") && !text.contains("Not found"), "{text}");
+    assert!(w.app.flash.as_ref().unwrap().text.starts_with("no connection is free"));
+    w.open(next);
+    assert_eq!(w.page.path, next);
+}
+
+/// L2 of the review: the certificate store is loaded once, whoever asks first.
+#[test]
+fn one_store_for_all_threads() {
+    let all = crate::net::stand::stores(4);
+    assert!(all.iter().all(|s| *s == all[0]));
 }

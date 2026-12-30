@@ -159,6 +159,7 @@ dependencies = [
  "pdf_core",
  "pixel_core",
  "psl_core",
+ "tls_core",
  "una-abi",
  "vein_core",
  "vein_ring3",

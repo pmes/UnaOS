@@ -19,6 +19,8 @@ static ANSWERS: Mutex<Vec<Answer>> = Mutex::new(Vec::new());
 static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Each request that reached a host: the address, its cookies, and how long it may wait to connect.
 static SENT: Mutex<Vec<(String, String, u64)>> = Mutex::new(Vec::new());
+/// Other programs hold every socket.
+pub static NO_SOCKET: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static ONE: Mutex<()> = Mutex::new(());
 
 /// The network is `answers` while the guard lives; the program's network state is one for the process, so one test has it at a time, and
@@ -26,6 +28,7 @@ static ONE: Mutex<()> = Mutex::new(());
 pub fn network(answers: Vec<Answer>) -> MutexGuard<'static, ()> {
     let g = ONE.lock().unwrap_or_else(|e| e.into_inner());
     crate::parts::rest();
+    crate::sockets::tidy(false);
     *ANSWERS.lock().unwrap() = answers;
     ASKED.lock().unwrap().clear();
     SENT.lock().unwrap().clear();
@@ -39,6 +42,19 @@ pub fn asked() -> Vec<String> {
 
 pub fn sent() -> Vec<(String, String, u64)> {
     core::mem::take(&mut *SENT.lock().unwrap())
+}
+
+/// The certificate stores that `n` threads at once were given.
+pub fn stores(n: usize) -> Vec<usize> {
+    let one = || {
+        let src = crypto_core::drbg::GetrandomEntropy::new(|b: &mut [u8]| {
+            b.iter_mut().enumerate().for_each(|(i, b)| *b = i as u8);
+            b.len() as isize
+        });
+        let p = tls_core::cryptocore_provider::CryptoCoreProvider::with_entropy(Box::new(src)).unwrap();
+        trust(&p) as *const Trust as usize
+    };
+    std::thread::scope(|s| (0..n).map(|_| s.spawn(one)).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect())
 }
 
 struct Stand<'a, 'b> {
@@ -79,7 +95,7 @@ impl Stand<'_, '_> {
 }
 
 impl Io for Stand<'_, '_> {
-    type Conn = ();
+    type Conn = Sock;
     type Req = ();
     type Resp = Resp;
     type Ctx = CookieContext;
@@ -92,17 +108,26 @@ impl Io for Stand<'_, '_> {
     fn now(&mut self) -> u64 {
         0
     }
-    fn resolve(&mut self, _: &str) -> Result<[u8; 4], i64> {
-        self.elf.at.refused().map(|_| [0; 4])
+    fn parked(&mut self, origin: &str) -> Option<Sock> {
+        self.elf.parked(origin)
     }
-    fn connect(&mut self, _: [u8; 4], _: u16) -> Result<(), i64> {
+    fn park(&mut self, origin: String, s: Sock) {
+        self.elf.park(origin, s);
+    }
+    fn resolve(&mut self, _: &str) -> Result<[u8; 4], i64> {
+        self.elf.at.refused()?;
+        let _one = self.elf.at.permit()?;
+        self.elf.at.patient(|| if NO_SOCKET.load(Ordering::Relaxed) { Err(EMFILE) } else { Ok([0; 4]) })
+    }
+    fn connect(&mut self, _: [u8; 4], _: u16) -> Result<Sock, i64> {
         self.elf.at.reached = false;
         self.elf.at.refused()?;
+        let permit = self.elf.at.permit()?;
         ASKED.lock().unwrap().push(self.url.clone());
         let wait = self.elf.at.connecting(|| end().load(Ordering::Relaxed).saturating_sub(clock()));
         SENT.lock().unwrap().push((self.url.clone(), self.cookies.clone(), wait));
         // A port that drops what is sent to it: the wait runs out.
-        if self.url.contains("//drops.") { Err(ECANCELED) } else { Ok(()) }
+        if self.url.contains("//drops.") { Err(ECANCELED) } else { Ok(Sock::new(None, permit)) }
     }
     fn context(&mut self, cross_site: bool, partition: Option<String>) -> CookieContext {
         self.elf.context(cross_site, partition)
@@ -112,14 +137,14 @@ impl Io for Stand<'_, '_> {
         self.cookies = self.elf.request(url, tls, ctx)?.h.get("Cookie").map(String::from).unwrap_or_default();
         Some(())
     }
-    fn exchange(&mut self, _: &mut (), _: &()) -> Result<(Resp, bool), Fail> {
+    fn exchange(&mut self, _: &mut Sock, _: &()) -> Result<(Resp, bool), Fail> {
         self.elf.at.reached();
-        self.answer().map(|r| (r, false))
+        self.answer().map(|r| (r, self.url.contains("//keeps.")))
     }
     fn tls_ready(&mut self) -> Result<(), Gate> {
         Ok(())
     }
-    fn tls_exchange(&mut self, _: &mut (), _: &Url, _: &()) -> Result<Session<Resp, ()>, (&'static str, i64)> {
+    fn tls_exchange(&mut self, _: &mut Sock, _: &Url, _: &()) -> Result<Session<Resp, ()>, (&'static str, i64)> {
         // A host that does not speak TLS: the handshake fails.
         if !self.there() && !self.url.contains("//stalls.") {
             return Err(("transport", una_abi::EIO));

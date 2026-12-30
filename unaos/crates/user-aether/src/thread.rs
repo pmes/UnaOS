@@ -12,8 +12,9 @@ use core::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use crate::sys::sleep_ms;
 
-/// Threads at one time: a few pictures at once (the host fetches eight). aarch64's kernel has 8 for all programs together.
-pub const WORKERS: usize = 3;
+/// Threads at one time: two for pictures, as many as may have a socket (sockets.rs), and the last slot for pages alone (parts.rs).
+/// aarch64's kernel has 8 for all programs together.
+pub const WORKERS: usize = crate::sockets::SOCKETS + 1;
 
 // ---- the program's end ----------------------------------------------------------------------------------------------
 
@@ -52,9 +53,8 @@ pub struct Lock<T> {
     v: UnsafeCell<T>,
 }
 
-// SAFETY: `held` lets one thread at a time at `v`. What is inside is moved between this program's threads, which share one address
-// space and have no thread-local state.
-unsafe impl<T> Sync for Lock<T> {}
+// SAFETY: `held` lets one thread at a time at `v`, and what is inside may be another thread's in turn.
+unsafe impl<T: Send> Sync for Lock<T> {}
 
 pub struct Held<'a, T>(&'a Lock<T>);
 
@@ -107,6 +107,13 @@ mod ring3 {
 
     /// A worker's stack: the program's own size (`-z stack-size`, unaos/arroyo), out of the heap.
     const STACK: usize = 256 << 10;
+    /// What an unused part of a stack holds. The kernel offers a program no page it may not touch, so there is no guard: how deep a stack was
+    /// used is read off this when the thread is joined, and one used to its last [`EDGE`] bytes ends the program, because what lies
+    /// below it in the heap may be written over (SR10738; QUEUE RING3STACKGUARD).
+    const FILL: u64 = 0x5AFE_57AC_5AFE_57AC;
+    const EDGE: usize = 256;
+    static DEEPEST: AtomicUsize = AtomicUsize::new(0);
+
     /// Each slot's stack (its lowest address), 0 without a thread.
     static LOW: [AtomicUsize; WORKERS] = [const { AtomicUsize::new(0) }; WORKERS];
 
@@ -155,7 +162,7 @@ mod ring3 {
     pub struct Thread {
         h: i64,
         slot: usize,
-        _stack: Vec<u8>,
+        stack: Vec<u8>,
     }
 
     impl Thread {
@@ -168,6 +175,8 @@ mod ring3 {
             let entry = aether_thread_entry as *const () as u64;
             #[cfg(not(target_arch = "x86_64"))]
             let entry = body as *const () as u64;
+            // SAFETY: the block is `STACK` bytes and nobody's yet; heap blocks are aligned to their size, up to a page.
+            unsafe { core::slice::from_raw_parts_mut(low as *mut u64, STACK / 8) }.fill(FILL);
             LOW[slot].store(low, Ordering::Release);
             // place 1: another core, or this one when no other runs.
             let h = sys(una_abi::SYS_THREAD_SPAWN, entry, ((low + STACK) & !15) as u64, slot as u64, 1);
@@ -176,7 +185,20 @@ mod ring3 {
                 crate::Line::new(b":: AETHER: thread refused code=").dec(h).put(b" ::").wire();
                 return None;
             }
-            Some(Thread { h, slot, _stack: stack })
+            Some(Thread { h, slot, stack })
+        }
+        /// How much of the stack the ended thread used: `:: AETHER: worker stack used=<n> of=<n> ::` for each new depth.
+        fn measure(&self) {
+            // SAFETY: the thread has ended; the block is ours and was filled whole.
+            let words = unsafe { core::slice::from_raw_parts(self.stack.as_ptr() as *const u64, STACK / 8) };
+            let used = STACK - 8 * words.iter().take_while(|w| **w == FILL).count();
+            if used > DEEPEST.fetch_max(used, Ordering::Relaxed) {
+                crate::Line::new(b":: AETHER: worker stack used=").dec(used as i64).put(b" of=").dec(STACK as i64).put(b" ::").wire();
+            }
+            if used > STACK - EDGE {
+                crate::Line::new(b":: AETHER: worker stack -> FAIL reason=overflow ::").wire();
+                crate::sys::exit(4);
+            }
         }
     }
 
@@ -184,6 +206,7 @@ mod ring3 {
         fn drop(&mut self) {
             sys(una_abi::SYS_THREAD_JOIN, self.h as u64, 0, 0, 0);
             LOW[self.slot].store(0, Ordering::Release);
+            self.measure();
         }
     }
 }
