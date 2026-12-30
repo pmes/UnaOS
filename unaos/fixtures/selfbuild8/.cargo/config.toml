@@ -20,4 +20,6 @@ rustflags = ["-Clinker-flavor=ld.lld", "-Clink-self-contained=yes", "-L/lib/dyn"
 linker = "/apps/LLD.LNX"
 [target.x86_64-unknown-uefi]
 linker = "/apps/LLD.LNX"
-rustflags = ["-Clink-arg=/Brepro"] # the loader's header holds a sum of the file in the place of the time it was linked
+# Two things in the file would change at every link: the time in its header (/Brepro puts a sum there) and the number of its debug file, which
+# goes by the name of a scratch folder (/DEBUG:NONE: no debug file). The code is the same without them.
+rustflags = ["-Clink-arg=/Brepro", "-Clink-arg=/DEBUG:NONE"]

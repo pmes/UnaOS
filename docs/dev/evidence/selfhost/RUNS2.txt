@@ -279,7 +279,8 @@ without room: 12 of 12 needless builds (the text has both). Clock back 1 s, 10 s
 :: SELFBUILD8: what=elf_core built=ok same=yes sha256=6f5d27cfdc263e8f586fe927d7b148aa341d9490b0db52b7df6abb46e1cae8ef wall_s=119 largest_mib=1078 all_mib=1240 threads_max=7 disk_commands=294939 enosys=[324] -> PASS ::
    (the host's twin, same tools and paths: 34 s, twice the same sum)
 :: SELFBUILD9: what=bootloader built=ok same=no sha256=3cd34b691f5307d474b5e90618926f0cb1ab5fc668bf865aca603efa4576f011 wall_s=222 largest_mib=1077 all_mib=1288 threads_max=7 disk_commands=542630 enosys=[324, 326] -> FAIL ::
-   The loader's header holds the time it was linked (the host's says 14:36:08). Since then it is linked with /Brepro: a sum of the file there.
+   The loader's header holds the time it was linked (the host's says 14:36:08). Since then it is linked with /Brepro (a sum of the file there) and
+   /DEBUG:NONE (the number of the debug file changed at every link too). The code is the same without them; two builds on the host now agree.
 :: SELFBUILD7: ... std_found=300/300 ... -> PASS ::   300 compiles, 2.25 s each on average, none failed (E0463)
 :: WRITEYIELD: mib=64 ms=6645 away_ms=81 bound=50 call_ms=132 whole_ms=209 whole_call_ms=108 -> FAIL ::
    A write of 1 MiB took up to 108 ms, and for so long the descriptor's lock was held before SR10885. With the core given up between
