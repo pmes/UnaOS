@@ -235,3 +235,25 @@ Input gaps of 200 ms and more, with their time and the task the input pump's cor
 [hid] gap ended at_ms=22503 pass_ms=0 wait_ms=325 who=usb-pump:3
 [hid] gap ended at_ms=23312 pass_ms=0 wait_ms=287 who=usb-pump:3
 None while Linux programs filled the memory, or later.
+
+== After the merge of exec-storage 63922b7f0 (e5fc84ae2): a run of sectors is one command. QEMU, KVM, 6 GB, lane rM (listbusy, diskrun, diskflush, selfbuild7)
+                      before the merge (68382f36c)        after
+                      seconds   disk commands             seconds   disk commands
+hello, nothing kept   132.2     928,774                   5.9       15,347
+hello, cold            99.9     717,721                   4.7       13,434
+hello, warm            41.6     235,444                   2.1        4,051
+cargo build           172.5   1,538,042                  15.0       36,329
+cargo, unchanged       30.9     170,970                   2.0        4,772
+cargo, after an edit   85.7     490,524                   5.1       12,735
+The ten dearest calls of the warm hello (2,087 ms; all calls 1,544 ms, faults 125 ms, start of the program 131 ms):
+munmap 1132: 406 ms; ftruncate 2: 398; execve 2: 203; open 52: 121; unlinkat 5: 56; openat 34: 49; unlink 3: 38; mkdir 3: 37; stat 81: 29; mmap 1201: 26
+:: DISKRUN: disk=ahci s64=1/1 s1500=2/2 block=1/1 bytes=same save64k=137 -> PASS ::
+:: DISKFLUSH: ssd=1 usb=0 loss_told_once=ok ahci=ok lost_is_error=ok after=ok root=ok all=ok -> PASS ::
+:: SELFBUILD7: fionbio=ok std_found=3/3 lld_dyn=skip(window) hello_warm_ms=2079 cargo_version=ok cargo_build=ok ran=ok unchanged=ok edit_3s=ok edit_same_second=ok threads_max=64 sigmask=per-thread eintr=ok cloexec=ok mtime=ok -> PASS ::
+:: TESTS: ran=1 pass=12 fail=1 failed=[selfbuild7] skipped=[] ::
+The list counts selfbuild7 as failed for the desktop's INPUTSTALL line in the first minute: hid_gap_max_ms=138, bound 50 (891 before the merge).
+
+== The range list on the other seat's recorded calls (exec-rmbp-unite 0a9ba5c2a, rustc building core; sha256 of the text 7c3ea565...63d77d)
+tools/vmalist.sh <dir> <file>, on this host, three runs: entries at most 3857; 213112 mmap 0.03 to 0.04 s, 213053 munmap 0.24 to 0.33 s
+Their vmbench.rs on this host: 43,627 entries, 8.9 s unjoined; 3,859 entries, 0.4 s joined. The two entries between 3,859 and 3,857 are
+the 20 mprotect calls: their copy leaves a range cut after one, this list joins it again. Without those 20 lines theirs says 3,857 too.

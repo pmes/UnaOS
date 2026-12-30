@@ -17,7 +17,45 @@ mod part {
 use part::*;
 const P: u64 = 4096;
 
+/// The recorded calls of a rustc (docs/dev/evidence/selfhost-cloud/musl/vmbench/ on exec-rmbp-unite): `m|u|p <address> <bytes>`, placed
+/// as the other seat's vmbench.rs places them: one window, first fit, all of it readable and writable memory.
+fn replay(path: &str) {
+    let text = std::fs::read_to_string(path).unwrap();
+    let (mut vm, mut at, mut peak, mut n, mut ns) = (Vm::default(), BTreeMap::<u64, (u64, u64)>::new(), 0, [0u32; 2], [0u128; 2]);
+    for l in text.lines() {
+        let f: Vec<&str> = l.split(' ').collect();
+        let (a, len) = (u64::from_str_radix(f[1], 16).unwrap(), f[2].parse::<u64>().unwrap().next_multiple_of(P));
+        let place = at.range(..=a).next_back().filter(|(k, v): &(&u64, &(u64, u64))| a < *k + v.0).map(|(k, v)| v.1 + (a - k));
+        match (f[0], place) {
+            ("m", _) => {
+                let t = Instant::now();
+                assert!(vm.grow());
+                let b = vm.gap(len, 0x100_4000_0000, 0x17F_0000_0000).unwrap();
+                vm.insert(Vma::anon(b, b + len, true));
+                ns[0] += t.elapsed().as_nanos();
+                n[0] += 1;
+                at.insert(a, (len, b));
+                peak = peak.max(vm.vmas.len());
+            }
+            ("u", Some(b)) => {
+                let t = Instant::now();
+                std::hint::black_box(vm.vmas.iter().filter(|v| v.shared && v.file.is_some() && v.end > b && v.start < b + len).count()); // writeback's look
+                assert!(vm.grow());
+                vm.remove(b, b + len);
+                ns[1] += t.elapsed().as_nanos();
+                n[1] += 1;
+            }
+            ("p", Some(b)) => vm.prot(b, b + len, true),
+            _ => {}
+        }
+    }
+    println!("recorded calls: entries at most {peak}; {} mmap {:.2} s, {} munmap {:.2} s", n[0], ns[0] as f64 / 1e9, n[1], ns[1] as f64 / 1e9);
+}
+
 fn main() {
+    if let Some(path) = std::env::args().nth(1) {
+        return replay(&path);
+    }
     let mut x = 0x9E37_79B9_7F4A_7C15u64;
     let mut rnd = |n: u64| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x % n };
     for round in 0..400 {
