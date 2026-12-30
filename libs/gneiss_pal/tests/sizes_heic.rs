@@ -201,3 +201,24 @@ fn a_photo_is_decoded_in_its_boxs_room() {
         assert_eq!((p.width, p.height), (w, h));
     }
 }
+
+/// READFIX (SR10755): a phone's photo of 200 million pixels in tiles is shown at half its size, cut and turned as the file says; one past
+/// four times what is shown whole, or that is no grid, is too large.
+#[test]
+fn a_grid_of_two_hundred_million_pixels_is_shown_smaller() {
+    let photo = |w: u32, h: u32| {
+        let side = 2048;
+        let (rows, columns) = (h.div_ceil(side), w.div_ceil(side));
+        let [v, s, p, i] = flat(side, side);
+        let props = vec![build::ispe(w, h), build::clap((w - 100, 1), (h, 1), (0, 1), (0, 1)), build::irot(1)];
+        let own = ItemSpec { kind: *b"grid", data: build::grid_data(rows as u8, columns as u8, w, h), props, dimg: vec![2; (rows * columns) as usize], construction: 1 };
+        let tile = ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&i), props: vec![build::hvcc(&build::hvcc_record(&[&v, &s, &p])), build::ispe(side, side)], ..Default::default() };
+        build::still(1, &[own, tile])
+    };
+    let p = decode_heif(&photo(16_320, 12_240)).unwrap();
+    assert_eq!((p.width, p.height), (6120, 8110)); // of 12,240 by 16,220
+    assert!(p.rgba.chunks_exact(4).all(|q| q == [130, 130, 130, 255]));
+    let p = decode_heif(&photo(8192, 8192)).unwrap();
+    assert_eq!((p.width, p.height), (8192, 8092), "one that fits is whole");
+    assert_eq!(decode_heif(&photo(20_000, 16_000)).err(), Some(Error::TooLarge));
+}

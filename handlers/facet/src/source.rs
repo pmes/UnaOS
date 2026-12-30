@@ -379,6 +379,17 @@ mod tests {
         assert_eq!(PixelCoreSource.decode(&b).unwrap_err(), SourceError::TooLarge { format: "webp" });
     }
 
+    /// READFIX (SR10755): a HEIC past the budget is told as every other format's, and what a core refuses by name has no ledger tag.
+    #[test]
+    fn a_heic_over_the_budget_is_too_large() {
+        use gneiss_pal::dsp::demux::heif::build::{self, ItemSpec};
+        use gneiss_pal::dsp::image::heic_kat;
+        let tile = ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&heic_kat::SLICE_FLAT), props: vec![build::ispe(20_000, 20_000)], ..Default::default() };
+        let grid = ItemSpec { kind: *b"grid", data: build::grid_data(1, 1, 20_000, 20_000), dimg: vec![2], construction: 1, ..Default::default() };
+        let e = PixelCoreSource.decode(&build::still(1, &[grid, tile])).unwrap_err();
+        assert_eq!((e.clone(), e.to_string().as_str()), (SourceError::TooLarge { format: "heic" }, "This picture is too large to open here."));
+    }
+
     #[test]
     fn heic_is_sniffed_and_refusals_name_heic() {
         let mut heic = vec![0, 0, 0, 0x18];
