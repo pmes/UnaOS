@@ -4255,7 +4255,7 @@ impl MountTable {
         if st.kind != NodeKind::Dir {
             return Err(VfsError::NotADirectory);
         }
-        self.read_dir(path).map(|v| self.list_filter(path, v, principal)) // PATHAUTH3 R2.7 (SR10269): per entry
+        self.list_filter(path, self.read_dir(path)?, principal) // PATHAUTH3 R2.7 (SR10269): per entry
     }
 
     /// MEMROOM (SBRKCEIL D1): [`list_as`](Self::list_as)'s ACL, then the backend's [`VfsBackend::list_window`] —
@@ -4276,7 +4276,6 @@ impl MountTable {
         }
         const RAW: usize = una_abi::PATH_IO_MAX;
         let _quiet = crate::fs::pathauth::QuietDoubts::hold();
-        let base = path.trim_end_matches('/');
         let mut seen = ListWindow::new(off, cap, &mut out)?;
         let (mut raw, mut at, mut hidden, mut full) = (Vec::new(), 0u64, 0usize, false);
         while !full {
@@ -4292,16 +4291,15 @@ impl MountTable {
                     Some(n) => (n, NodeKind::Dir),
                     None => (line, NodeKind::File),
                 };
-                let shown = core::str::from_utf8(name).ok().filter(|n| {
-                    pathauth_core::list_entry_visible(Some(self.open_read(&alloc::format!("{}/{}", base, n), principal).is_ok()))
-                });
+                let n = core::str::from_utf8(name).unwrap_or("");
+                let shown = n != "" && self.shows(path, n, principal)?;
                 match shown {
-                    Some(n) if seen.push(n, kind) => {
+                    true if seen.push(n, kind) => {
                         full = true;
                         break;
                     }
-                    Some(_) => {}
-                    None => hidden += 1,
+                    true => {}
+                    false => hidden += 1,
                 }
             }
             if raw.len() < RAW {
@@ -5191,7 +5189,7 @@ fn inject_hit(_path: &str) -> bool {
 }
 
 #[cfg(feature = "witness")]
-fn inject(path: &str, n: u32) {
+pub fn inject(path: &str, n: u32) {
     *INJ.lock() = Some((String::from(path), crate::arch::sched::current_id().unwrap_or(0), n));
     INJ_ON.store(true, core::sync::atomic::Ordering::Release);
 }
@@ -5203,7 +5201,7 @@ fn inject_left() -> u32 {
 }
 
 #[cfg(feature = "witness")]
-fn inject_clear() {
+pub fn inject_clear() {
     INJ_ON.store(false, core::sync::atomic::Ordering::Release);
     *INJ.lock() = None;
 }
@@ -6085,22 +6083,31 @@ pub fn native_obj_path(id: u64) -> Option<String> {
 }
 
 /// PATHAUTH3 R2.7 (SR10269): a listing shows its caller only the entries it may read (each entry asked through the
-/// same read door; a Doubt hides it). The kernel sees every entry.
+/// same read door; a Doubt hides it). The kernel sees every entry. LISTBUSY (SR10792): a busy disk is no answer about an
+/// entry: the whole listing answers busy and is asked again; it never comes back short.
 impl MountTable {
-    fn list_filter(&self, path: &str, ents: Vec<DirEnt>, principal: &str) -> Vec<DirEnt> {
-        if principal == KERNEL_PRINCIPAL {
-            return ents;
+    fn shows(&self, dir: &str, name: &str, who: &str) -> Result<bool, VfsError> {
+        match self.open_read(&alloc::format!("{}/{}", dir.trim_end_matches('/'), name), who) {
+            Err(STORAGE_BUSY) => Err(STORAGE_BUSY),
+            r => Ok(pathauth_core::list_entry_visible(Some(r.is_ok()))),
         }
-        let before = ents.len(); let _quiet = crate::fs::pathauth::QuietDoubts::hold();
-        let base = path.trim_end_matches('/');
-        let kept: Vec<DirEnt> = ents
-            .into_iter()
-            .filter(|e| e.name == "." || e.name == ".." || pathauth_core::list_entry_visible(Some(self.open_read(&alloc::format!("{}/{}", base, e.name), principal).is_ok())))
-            .collect();
-        if kept.len() != before {
-            serial_println!("[pathauth] list filtered path={} hidden={} principal={}", path, before - kept.len(), principal);
+    }
+
+    fn list_filter(&self, path: &str, ents: Vec<DirEnt>, who: &str) -> Result<Vec<DirEnt>, VfsError> {
+        if who == KERNEL_PRINCIPAL {
+            return Ok(ents);
         }
-        kept
+        let n = ents.len(); let _quiet = crate::fs::pathauth::QuietDoubts::hold();
+        let mut kept = Vec::new();
+        for e in ents {
+            if e.name == "." || e.name == ".." || self.shows(path, &e.name, who)? {
+                kept.push(e);
+            }
+        }
+        if kept.len() != n {
+            serial_println!("[pathauth] list filtered path={} hidden={} principal={}", path, n - kept.len(), who);
+        }
+        Ok(kept)
     }
 }
 

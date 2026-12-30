@@ -151,7 +151,9 @@ pub fn resolve(p: &LinuxProc, dirfd: i64, va: u64) -> Result<String, i64> {
             None => return Err(-EBADF),
         }
     };
-    Ok(crate::shell::vfs_path(&join(&base, path)))
+    let full = crate::shell::vfs_path(&join(&base, path));
+    super::calls::path(&full);
+    Ok(full)
 }
 
 fn mount_ancestor(mt: &crate::fs::vfs::MountTable, path: &str) -> bool {
@@ -192,6 +194,20 @@ pub fn look_errno(e: crate::fs::vfs::VfsError) -> i64 {
     errno(e, other)
 }
 
+/// LISTBUSY (SR10792): [`crate::fs::pathauth::hide_absent`], waiting for a busy disk. It says -EACCES when the nearest folder
+/// that exists could not be read, busy or refused: only a refusal that stands when asked again is one.
+pub fn hide(path: &str, who: &str, e: i64) -> i64 {
+    use crate::fs::vfs::{is_busy, VfsError, BUSY};
+    vfs(|mt| match crate::fs::pathauth::hide_absent(mt, path, who, e) {
+        n if n == e => Ok(n),
+        n => match mt.open_read(pathauth_core::nearest_existing(path, |p| mt.stat(p).is_ok()), who) {
+            Err(b) if n != -EAGAIN && !is_busy(&b) => Ok(n),
+            _ => Err(VfsError::Backend(BUSY)),
+        },
+    })
+    .unwrap_or(-EAGAIN)
+}
+
 /// `(is_dir, size)`.
 pub fn stat_full(path: &str, who: &str) -> Result<(bool, u64), i64> {
     stat_meta(path, who).map(|(d, s, _)| (d, s))
@@ -204,7 +220,7 @@ pub fn stat_meta(path: &str, who: &str) -> Result<(bool, u64, u64), i64> {
     match vfs(|mt| mt.open_read(path, who)) { // PATHAUTH2 (SR10257): as the program's person; no ENOENT oracle on another home
         Ok(s) => Ok((matches!(s.kind, NodeKind::Dir), s.size, s.mtime.unwrap_or(0))),
         Err(_) if path == "/" || mount_ancestor(&mt, path) => Ok((true, 0, 0)),
-        Err(e) => Err(crate::fs::pathauth::hide_absent(&mt, path, who, seen_errno(e))),
+        Err(e) => Err(hide(path, who, seen_errno(e))),
     }
 }
 

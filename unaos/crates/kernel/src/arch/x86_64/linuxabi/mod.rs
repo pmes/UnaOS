@@ -57,6 +57,7 @@ pub mod history; // UNLINKRING-SAVE (SR10262): `tests linuxhistory`
 #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
 pub mod writepause; // WRITEPAUSED (SR10431): `tests writepaused`
 pub mod selfbuild6; // SELFBUILD6 (B360): `tests selfbuild6`
+pub mod calls; // SELFBUILD7 (SR10792): the last file calls that failed
 pub mod filewait; // LNXZEROPAGE (SR10336): a page's file reads, and `tests filewait`
 
 use alloc::collections::BTreeSet;
@@ -651,6 +652,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         serial_println!("[linux] sys={} {} pid={} a0={:#x} a1={:#x} a2={:#x} -> {}", nr, sys_name(nr), info.pid, a0, a1, a2, rc);
     }
     call.leave();
+    calls::note(info.pid, nr, rc);
     crate::arch::sched::kill_check_current();
     rc
 }
