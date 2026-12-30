@@ -1,4 +1,4 @@
-CODECSIZE (LEDGER SR10630-SR10633): every number a stream states that sizes a buffer, a loop, an index or a slice in the four video
+CODECSIZE (LEDGER SR10630-SR10635): every number a stream states that sizes a buffer, a loop, an index or a slice in the four video
 cores, and what bounds it. "was" is 48f9cd707; no "was" means the bound was already there. Paths are under unaos/libs/media/<crate>/src/.
 All four crates are `#![forbid(unsafe_code)]`, and yuv_core, the one crate they link, has no `unsafe` either: nothing reachable from
 stream bytes is unsafe.
@@ -8,11 +8,23 @@ what is repeated is counted (macroblocks once a picture, tiles once a frame, eve
 READ means every line of the file was read for table indexes, neighbour accesses at a frame, tile or slice edge, vectors, offsets and loop
 bounds. Files that hold only constants (tables.rs, consts.rs) were read for their dimensions, not number by number.
 
+One budget (SR10635) for the four: vp8_core/src/budget.rs, compiled in each. Budget { max_pixels, max_bytes, max_work, live }: a frame's samples,
+the bytes held at one moment, the work of one call (a unit is about a nanosecond of an optimised host build), and the caller's heap, asked again
+at each allocation. Refused { Pixels, Bytes, Work, Memory } says which (`Error::refusal`). Work is charged before it is done: each macroblock,
+superblock and filter pass, each byte in, each picture copied, grained or shown again, each frame inferred. A decoder out of work stays refused
+until `set_budget`. NOT bounded here: the work of many calls together; that is the caller's clock. Defaults and costs: each crate's limits.rs.
+
+  crate  pixels  bytes held  work/call   largest real use assumed (the default is 4 times it or more; limits.rs tests that)
+  vp8    2^28    1 GiB       2^32        film of 7680x4320: 262 MB, 4 x 10^8; WebP of 64 Mpx
+  h264   2^28    3 GiB       2^34        film at the top of level 6.2, five references: 633 MB; access unit of 10 MB: 2.8 x 10^9
+  av1    2^28    12 GiB      5 x 2^35    level 6.2, 10 bits, every filter and grain: 1.95 GB, 3.5 x 10^10 a pyramid; still of 64 Mpx 4:4:4: 2.9 GB, 2.2 x 10^10
+  vp9    2^28    5 GiB       2^34        film at the top of level 6.2, 8 to 12 bits: 1.23 GB, 4.1 x 10^9
+STRIA.ELF passes a quarter of the work and its own room as `live`, one for all the decoders it has open.
+
 ## vp8_core (kernel by default, through pixel_core's lossy WebP; STRIA.ELF)
 
-VP8 (RFC 6386) has no levels: the caller's Budget is the only limit of a frame's area. Budget { max_pixels, max_bytes }, DEFAULT 64 Mpx and
-128 MiB. Held at once: 384 bytes a macroblock a frame buffer (at most five, each made when first needed), 88 a macroblock record, 4 of
-segment and filter level, 9 a column of token contexts. A refusal is Error::Malformed(budget::OVER_BUDGET) (`Error::over_budget`): the
+VP8 (RFC 6386) has no levels: the caller's Budget is the only limit of a frame's area. Held at once: 384 bytes a macroblock a frame buffer (at most five, each made when first needed), 88 a macroblock record, 4 of
+segment and filter level, 9 a column of token contexts. A refusal is Error::Malformed with the words of a `Refused`: the
 enum has no new variant because pixel_core matches it whole.
 
 decoder.rs parse_tag      width, height, 14 bits each   Decoder::allocate: pixels then bytes against the budget, then try_reserve.
@@ -42,13 +54,12 @@ READ: decoder.rs, bool_decoder.rs (entropy), predict.rs (intra and inter), loopf
 
 ## h264_core (STRIA.ELF, and the host's gneiss_pal; hevc_core and h264enc_core share parts. No kernel link in this tree)
 
-Budget { max_pixels, max_bytes }, DEFAULT one frame of level 6.2 (139,264 macroblocks) and 1 GiB. Held at once, a macroblock: 673 bytes a
+No level is asked (round 1 held a frame to level 6.2). Held at once, a macroblock: 673 bytes a
 picture kept (384 of samples, 289 of motion), 130 of records for the picture being decoded, 384 an output frame not yet taken. A picture is
-begun only when it and its output frame fit. A refusal is Error::Unsupported(budget::OVER_BUDGET) (`Error::over_budget`); a frame dropped at
+begun only when it and its output frame fit. A refusal is Error::Unsupported with the words of a `Refused`; a frame dropped at
 output is said by the next answer or `Decoder::take_lost`.
 
-ps.rs parse_sps       width, height in macroblocks      each at most 1,024 before any product, area at most 139,264 (MaxFS of level
-                                                        6.2). was: 1,024 x 1,024 (SR2072), and the doubling for fields overflowed
+ps.rs parse_sps       width, height in macroblocks      each at most 1,024 before any product, the area by the budget. was: 1,024 x 1,024 (SR2072), and the doubling for fields overflowed
 decoder.rs picture    pictures held                     the budget, before Picture::new and PicState::new, which reserve. was: infallible
 decoder.rs            pictures in the buffer            max_num_ref_frames at most 16, dpb_frames 1..16; sliding_window drops a long-term
                                                         one when no short-term is left. was: long-term frames past the count stayed
@@ -63,9 +74,10 @@ ps.rs parse_pps       slice groups (FMO)                at most 8 read; the map 
 ps.rs slice header    first_mb, ids, idc fields         ranges; reference counts at most 32, list changes and markings at most 66 each
 ps.rs parse_weights   denominators, weights, offsets    0..7 and -128..127, else refused. was: overflow in weighted_sample
 ps.rs hrd_parameters  cpb_cnt                           at most 32, else the VUI is dropped
-decoder.rs gap        frame_num gap                     only the last max_num_ref_frames (at most 16) frames are made, the count goes on
-                                                        without a loop; the previous number is taken in the new count. was: 65,535
-                                                        rounds, and an underflow after a parameter set with a shorter count
+decoder.rs gap        frame_num gap                     the last max_num_ref_frames (at most 16) are inferred and share the samples of ONE
+                                                        picture (Picture::inferred); the count goes on without a loop; the previous number is
+                                                        taken in the new count. was: 65,535 rounds, a whole picture each, and an underflow
+                                                        after a parameter set with a shorter count
 dpb.rs PocState       picture order counts              i64, one past 32 bits is refused. was: overflow (sums of 255 offsets)
 inter.rs              POC distances                     saturating, clamped -128..127; the divisor is refused at 0
 dpb.rs lists          reference indices                 asked against the list where read (mb.rs); an empty entry is an error
@@ -88,15 +100,14 @@ deblock.rs, lib.rs, budget.rs.
 
 ## av1_core (STRIA.ELF, and the host's gneiss_pal: film and AVIF. No kernel link in this tree)
 
-Budget { max_pixels, max_bytes }, DEFAULT the area of level 6.2 (35,651,584) and 2 GiB. A refusal is Error::Unsupported(budget::OVER_BUDGET)
-(`Error::over_budget`). budget.rs `frame` counts, before the first buffer, the largest of the frame's stages: padded planes, 75 bytes a 4x4
+No level is asked. A refusal is Error::Unsupported with the words of a `Refused`. limits.rs `frame` counts, before the first buffer, the largest of the frame's stages: padded planes, 75 bytes a 4x4
 block of records, 14 more with projected motion, the filters' copies (one after CDEF, one or three more with super-resolution and restoration),
 the picture given out and its grain (stripes and image, 13 bytes a pixel at 4:2:0); to it come the references held (one in several slots
 counted once) and the pictures of the same call. tests/budget_av1.rs plays the film with the heap capped at its least budget.
 
-obu.rs compute_image_size  frame width x height         35,651,584, MaxPicSize of level 6.x (Annex A.3), on all three roads to a size.
-                                                        was: 65,536 x 65,536 (SR2071, 8.6 GB from 57 bytes). NOT SURE: seq_level_idx 31
-                                                        ("maximum parameters") has no limit in the text; such a frame is refused here
+obu.rs compute_image_size  frame width x height         the budget's pixels and bytes, before the first buffer. Round 1 refused past level 6.2, and
+                                                        with it good stills of level 31 (budget_av1.rs a_still_past_level_6_2_opens, 64 Mpx).
+                                                        was: 65,536 x 65,536 (SR2071, 8.6 GB from 57 bytes)
 obu.rs frame_size          size against the sequence's  NOT asked, though 6.8.4 requires it: libaom's super-resolution stream breaks it
                                                         (704x528 in 704x522). The area and the budget hold the size
 decode.rs ref_fits         reference's size and format  2x and 1/16 a side (7.11.3.3), the sequence's subsampling and depth; asked of each
@@ -137,23 +148,19 @@ loopfilter.rs              samples across an edge       the filter is no longer 
 cdef.rs, restoration.rs, superres.rs                    each sample's row and column held to the frame or the stripe; units by min()
 Block scratch (up to 136 KB for a scaled 128 x 128) is taken infallibly; its size is the format's, not the stream's, and 2 MB of the count is
 for it. `planes_to_rgba` takes 4 bytes a pixel of a picture already held, infallibly.
-Time: a frame of the largest area can still be some hundred bytes (every block skipped), which the format allows; a caller that must answer in
-time has to count frames.
 Divisions: scale by the frame's own sides (at least 1), restoration units (64 or more), denominators 9..16, grain (now rising), DC by w + h.
 READ: every file of src/ but tables.rs: obu.rs, bits.rs, symbol.rs and cdf.rs (entropy), decode.rs, modeinfo.rs, mvpred.rs, predict.rs, inter.rs,
 transform.rs, loopfilter.rs, cdef.rs, restoration.rs, superres.rs, filmgrain.rs, image.rs, refs.rs, avif.rs, budget.rs.
 
 ## vp9_core (STRIA.ELF, and the host's gneiss_pal. No kernel link)
 
-Budget { max_pixels, max_bytes }, DEFAULT the area of level 6.2 (35,651,584) and 1.5 GiB. A refusal is Error::Unsupported(budget::OVER_BUDGET)
-(`Error::over_budget`). budget.rs `frame` counts, before the first buffer: three 16-bit planes in whole 64 blocks and the motion vectors, both
+No level is asked. A refusal is Error::Unsupported with the words of a `Refused`. limits.rs `frame` counts, before the first buffer: three 16-bit planes in whole 64 blocks and the motion vectors, both
 segment maps, the records of each 8x8 unit, the picture given out; to it come the references and the frame before (one in several slots counted
 once). tests/budget_vp9.rs plays the film with the heap capped at its least budget (1.5 MB). A caller of `decode_frame` that keeps the frame it
 was handed counts that frame itself.
 
-header.rs parse_uncompressed  frame width x height      35,651,584, the luma picture size of levels 6 to 6.2, on both roads to a size, before the
-                                                        tile loops. was: 65,536 x 65,536 (SR2072, 12 GB from 94 bytes). NOT SURE: the level's
-                                                        limit on a side is not asked, the area only
+header.rs parse_uncompressed  frame width x height      the budget's pixels and bytes, before the tile loops. was: 65,536 x 65,536 (SR2072, 12 GB from 94
+                                                        bytes)
 bool_decoder.rs overran       a partition's bits        a bit past the end is Truncated, asked after the compressed header and in every block
                                                         (vpx_reader_has_error's rule). was: only the header asked; a tile read zeros for
                                                         ever, a frame of 4,096 x 2,176 from 32 bytes
