@@ -19,24 +19,21 @@
 # WALLS (each finding prints `RED [tag] …`; every tag has a self-test plant asserting on it):
 #   DEPS      the kernel's own resolution (`cargo tree -p unaos-kernel --all-features --target all -e normal,build
 #             --offline`): every direct dependency is a `dep` row (crates.io or an in-repo path; a git source or a
-#             rename has no row form); a dependency not in the seed cites a ruling whose row names it, or the seat's
-#             classification `seat:SR<n>` (below).
+#             rename has no row form); a dependency not in the seed cites a ruling whose row names it, or, for a KERNEL
+#             one alone, the seat's classification `seat:SR<n>` (below).
 #   CLOSURE   every crate of that resolution is a `dep` or `via` row carrying its resolved features; a `via` row not in
-#             the seed whose class is APP-DEBT cites a ruling naming it or a `seat:SR<n>`; a KERNEL crate depending on an APP-DEBT crate
+#             the seed (as a dependency or in its closure) whose class is APP-DEBT cites a ruling naming it; a KERNEL crate depending on an APP-DEBT crate
 #             needs an `edge` row with a ruling naming it; a build script needs build=yes, an in-repo one its sha256.
 #             KERNEL path crates carry size= (headroom as KERNEL files; above the seed needs a ledger row naming the
 #             crate). APP-DEBT path crates carry size= as a ratchet, grown only by `raise crate:<name>` naming a ledger
 #             row that names the crate — except the Stria crates (STRIA_CRATES), which ring-3 Stria grows freely: for
 #             those the kernel's resolved features and the set of their items named from kernel files are seeded and
 #             may not grow, with no row form.
-#             SEAT FORM (SR10309): whether a NEW crate is kernel or not is the seat's call. A `dep` or `via` row of a
-#             crate not in the seed may carry `seat:SR<n>` in place of `ruled:R<n>`: a ledger row that is not frozen at
-#             the seed and says, for this crate, `<crate>: KERNEL because <reason>` or `<crate>: APP-DEBT ceiling=<N>
-#             cure: <text>`, with the class the row resolves to. An APP-DEBT crate's size= may not pass that ceiling
-#             (growth is a `raise` row, as for any APP-DEBT crate). Not for a crate in the seed, a Stria crate, an
-#             `edge`, a feature or an item: those keep the forms they had. Each new one prints in MERGE REVIEW. SR10672: an
-#             APP-DEBT `file` row whose file is not in the seed may carry it too: the ledger row says `<file>: APP-DEBT
-#             ceiling=<N> cure: <text>`, and ceiling= may not pass that N.
+#             SEAT FORM (SR10309, narrowed by SR10696): that a NEW crate is KERNEL may be the seat's call. A `dep` row of a
+#             crate not in the seed may carry `seat:SR<n>` in place of `ruled:R<n>`: a ledger row that is not frozen at the
+#             seed and says, for this crate, `<crate>: KERNEL because <reason>`. NEW APP DEBT HAS NO SUCH FORM, crate or
+#             file: whoever adds app code to ring 0 cannot admit it by a ledger row of their own; it is red until it is
+#             moved out or a ruling of the owner names it. Each KERNEL one prints in MERGE REVIEW.
 #   FILES     every file under crates/kernel/src is a `file` row. KERNEL: size= and mods= (module declarations, inline
 #             or not). Rowless growth is allowed only while size= is the seed size, up to seed + headroom(seed) with
 #             headroom max(1024, min(seed/4, 8192)); a shrink is RED until size= is lowered (no row needed; the lowered
@@ -50,7 +47,9 @@
 #             ledger=<id naming it>`. Its one `mod` line must carry a cfg that needs feature "witness" (bare, or a member of
 #             a top-level all(..)), no #[path] may reach it, and no file outside such modules may name it; else RED. It has
 #             no size and no call counts, for it is in no kernel that ships. No file of the seed can be made one.
-#             A new APP-DEBT file cites a ruling naming it, or the seat's class `seat:SR<n>` (above). `group` rows and `total` are the sums, never above the seed.
+#             A new APP-DEBT file cites a ruling naming it. A name of the seed whose code
+#             left ring 0 (RETIRED) is a new file when it comes back. A file with no row is app code to every call wall
+#             below. DEBT_BASE: the app bytes in the tree, files with no row counted, may not pass what fc731f9a2 had. `group` rows and `total` are the sums, never above the seed.
 #   CALLS     in each KERNEL file and each MIXED file (APP-DEBT, split owed): mentions of pure-app kernel modules
 #             (`video::vplay`, `video::{vplay}`, `vplay::` once imported, a child named by its parent), of APP-DEBT
 #             crates and of aliases an APP-DEBT file re-exports are seeded (mentions=) and only go down, with no row
@@ -71,6 +70,10 @@
 #             missing ref or no merge base is NO VERDICT; the seed only when the merge base predates the gate): the gate
 #             admits them on a ledger row and cannot judge them. A ledger id a merge-base row cites is refused on a
 #             changed row.
+#             RE-EXPORTS: a name one app file re-exports from another (`pub use super::x::*` in y, then `y::f`) is a mention of
+#             the file that holds it. HOOKS: a function pointer handed to a kernel file (`on_*` / `*_hook` with a `fn(..)`
+#             parameter, and the rows of callout.rs) is the app's code in the kernel: every pair (registrar, app file) not in
+#             BASE_HOOKS is RED [hook], and a KERNEL or MIXED file that fires a callout names each app file registered on it.
 #   INCLUDES  include!/include_str!/include_bytes!/#[path]/#[cfg_attr(.., path)] in code, resolved with realpath:
 #             code from outside its crate only as seeded (two on 2026-12-14), size-ratcheted; data from outside, or a
 #             non-literal data include, an `include` row; the one non-literal include! allowed is an OUT_DIR file of a
@@ -85,7 +88,7 @@
 #             wrappers, RUSTC=, linkers and builder arguments that are not literals (but the features list) have no row
 #             form (the Pi linker script excepted); a `$VAR` not in the seed has no row form; NIGHTLY_FLAGS and
 #             KERNEL_FP_RUSTFLAGS are `buildvar` rows; exports of cargo/rustc variables are `buildenv` rows.
-# NAMED OPEN (not seen by this gate): self-contained app logic in a KERNEL file that names no app code, inside the
+# NAMED OPEN (not seen by this gate): a function pointer stored by a registrar of another shape or name; self-contained app logic in a KERNEL file that names no app code, inside the
 # headroom (no row: seen by nothing) or under a ledger row (printed in MERGE REVIEW only); code swapped inside a
 # pure-app file at an equal size; method calls on an already-named Stria type, and growth inside any Stria item the
 # kernel already names (the item set is held, not the bodies); items of crate roots (lib.rs, main.rs) are not item
@@ -109,6 +112,32 @@ SEED_SHA256 = '5fd8f94aa412b6f237fe5f3286f21aefd4f3dbe15b362d90e0146c6d3890c8df'
 HARD_OWNERS = {'STRIA'}                     # the media player and editor may only shrink (coordinator ruling 2026-12-14)
 STRIA_CRATES = {'audio_core', 'demux_core', 'vp8_core', 'av1_core', 'yuv_core', 'timeline_core', 'h264enc_core', 'h264_core'}
 SEED_RULING = 'R142'
+# names of the seed whose code had left ring 0 at fc731f9a2: a file there today is new code under an old name
+RETIRED = {'video/bezel.rs', 'video/notify.rs', 'video/toast.rs', 'soundopeners.rs', 'video/export.rs', 'video/player.rs', 'video/vplay.rs'}
+# the app bytes fc731f9a2 allowed: its ceilings (8485564) and its raise rows (665211). Lower it when debt is paid; never raise it.
+DEBT_BASE = 8485564 + 665211
+# function pointers of app code already handed to kernel files at fc731f9a2: (registrar, app file). Only shrinks.
+BASE_HOOKS = {
+    ('fs/fat/replace.rs::on_volume', 'arch/aarch64/syscall.rs'),
+    ('fs/fat/replace.rs::on_volume', 'fs/geodew.rs'),
+    ('fs/fat/replace.rs::on_volume', 'fs/removable.rs'),
+    ('fs/fat/replace.rs::on_volume', 'fs/trash.rs'),
+    ('fs/fat/replace.rs::on_volume', 'fs/unafs.rs'),
+    ('fs/fat/replace.rs::on_volume', 'fs/vfs.rs'),
+    ('fs/fat/replace.rs::on_volume', 'prefs.rs'),
+    ('fs/mod.rs::on_task_death', 'fs/trash.rs'),
+    ('fs/pathauth.rs::on_faces', 'video/text.rs'),
+    ('fs/removable.rs::on_first_mount', 'tests.rs'),
+    ('procslot.rs::on_tenant_gone', 'video/dialog.rs'),
+    ('video/wm.rs::winid_register_close_hook', 'rast_demo.rs'),
+    ('video/wm.rs::winid_register_close_hook', 'tests.rs'),
+    ('video/wm.rs::winid_register_close_hook', 'video/activity.rs'),
+    ('video/wm.rs::winid_register_close_hook', 'video/facet.rs'),
+    ('video/wm.rs::winid_register_close_hook', 'video/fileview.rs'),
+    ('video/wm.rs::winid_register_close_hook', 'video/quarry/live.rs'),
+    ('video/wm.rs::winid_register_close_hook', 'video/quarry/quicklook.rs'),
+    ('video/wm.rs::winid_register_close_hook', 'video/settings.rs'),
+    ('video/wm.rs::winid_register_close_hook', 'video/textedit.rs')}
 SEED_SUBJECT = 'SR10264'                    # R142's row names it; a SEEDED row's ruling may name it for its subject
 CRATES_IO = 'registry+https://github.com/rust-lang/crates.io-index'
 PI_LINK = 'RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/kernel/pi-baremetal.ld"'
@@ -132,7 +161,7 @@ TAGS = ('seed', 'reason', 'rename', 'source', 'dep.new', 'dep.class', 'dep.owner
         'appfile.shrank', 'appfile.ceiling', 'appfile.owner', 'file.stale', 'raise.hard', 'raise.target', 'raise.ledger',
         'raise.low', 'group', 'total', 'strict', 'include.code', 'include.codesize', 'include.data', 'include.nonlit',
         'include.stale', 'symlink', 'manifest', 'config', 'targetspec', 'buildsites', 'flag.hard', 'flag.new',
-        'flag.stale', 'flag.var', 'buildvar', 'buildenv', 'buildenv.stale', 'seat', 'witness')
+        'flag.stale', 'flag.var', 'buildvar', 'buildenv', 'buildenv.stale', 'seat', 'witness', 'retired', 'hook', 'debt.grew')
 
 
 class NoVerdict(Exception):
@@ -625,8 +654,13 @@ def _continuation(code, pos):
 def mixed_items(code, me, mixedpats, childmods):
     """{(mixed file, item)}: the items of MIXED files this file's code names (child modules and `self` excluded;
     a glob `::*` is the item `*`)."""
+    return set(item_hits(code, me, mixedpats, childmods))
+
+
+def item_hits(code, me, mixedpats, childmods):
+    """The same, one entry for each mention."""
     mine = modsegs(me)
-    out = set()
+    out = []
     for f, segs in mixedpats.items():
         last = segs[-1]
         if last not in code:
@@ -647,8 +681,78 @@ def mixed_items(code, me, mixedpats, childmods):
         for e in ends:
             for it in _continuation(code, e):
                 if it != 'self' and tuple(segs + [it]) not in childmods:
-                    out.add((f, it))
+                    out.append((f, it))
     return out
+
+
+PUBITEM = re.compile(r'\bpub(?:\s*\([^)]*\))?\s+(?:(?:async|unsafe|extern|const)\s+)*(?:fn|struct|enum|union|const|static(?:\s+mut)?|type|trait|mod)\s+(\w+)')
+PUBUSE = re.compile(r'\bpub(?:\s*\([^)]*\))?\s*use\s+([^;]+);')
+
+
+def reexports(M, pats):
+    """{app file g: {name: app file t}}: what `g::name` is when g re-exports it from another app file t."""
+    bymod = {tuple(p): f for f, p in pats.items()}
+    out = {}
+    for g in pats:
+        code = M['files'].get(g, {}).get('code', '')
+        if 'use' not in code:
+            continue
+        for m in PUBUSE.finditer(code):
+            for segs, kind, alias in use_paths(m.group(1).strip().lstrip(':')):
+                s, b = list(segs), []
+                if s and s[0] in ('super', 'self'):
+                    b = list(pats[g])
+                while s and s[0] in ('super', 'self', 'crate'):
+                    b = b[:-1] if s[0] == 'super' else b if s[0] == 'self' else []
+                    s = s[1:]
+                full = tuple(b + s)
+                if kind == 'glob':
+                    t = bymod.get(full)
+                    if t and t != g:
+                        own = set(PUBITEM.findall(code))
+                        for n in set(PUBITEM.findall(M['files'][t].get('code', ''))) - own:
+                            out.setdefault(g, {})[n] = t
+                else:
+                    t = bymod.get(full) or bymod.get(full[:-1])
+                    if t and t != g and full:
+                        out.setdefault(g, {})[alias or full[-1]] = t
+    return out
+
+
+REGISTRAR = re.compile(r'\bpub(?:\s*\([^)]*\))?\s+fn\s+(on_\w+|\w+_hook)\s*\(')
+CALLROW = re.compile(r'\b(on_\w+)\s*,\s*(\w+)\s*,\s*[A-Z][A-Z0-9_]*\s*:\s*fn\s*\(')
+
+
+def hooks(M, pats, unapp):
+    """({(registrar, app file)}, {callout: {app file}}): the function pointers of app code handed to files that are not
+    pure app code. `unapp`: the files whose registrars count (KERNEL and MIXED)."""
+    regs, fire = {}, {}
+    for f in unapp:
+        code = M['files'].get(f, {}).get('code', '')
+        for m in CALLROW.finditer(code):
+            regs.setdefault(m.group(1), f); fire[m.group(1)] = m.group(2)
+        for m in REGISTRAR.finditer(code):
+            if re.search(r':\s*(?:Option\s*<\s*)?fn\s*\(', paren_arg(code, m.end())):
+                regs.setdefault(m.group(1), f)
+    pairs, fires = set(), {}
+    for g, ent in M['files'].items():
+        code = ent.get('code', '')
+        for n, f in regs.items():
+            if n not in code or f == g:
+                continue
+            for m in re.finditer(r'(?<!\w)' + n + r'\s*\(', code):
+                if re.search(r'\bfn\s+$', code[max(0, m.start() - 8):m.start()]):
+                    continue
+                arg = paren_arg(code, m.end())
+                hit = set(module_mentions(arg, g, pats))
+                hit = {t for t in hit if not any(o != t and pats[o][:len(pats[t])] == pats[t] for o in hit)}  # the file, not the modules above it
+                if not hit and g in pats and re.search(r'(?<![\w:])(?!Some\b)[a-z_]\w*\s*(?:[,)]|$)|\|', arg):
+                    hit = {g}      # its own function, or a closure
+                for t in hit:
+                    pairs.add(('%s::%s' % (f, n), t))
+                    if n in fire:
+                        fires.setdefault(fire[n], set()).add(t)
+    return pairs, fires
 
 
 DECL_KW = re.compile(r'(?:\bfn|\blet|\bmut|\bstruct|\benum|\bconst|\bstatic|\btype|\btrait|\bref|\bunion)\s+$')
@@ -781,10 +885,11 @@ def wide_uses(code, me, appmods, topmods, appcrates=()):
     return out
 
 
-def call_context(M, appowner, mixed, appnames):
+def call_context(M, appowner, mixed, appnames, notpure=()):
     """What the call walls need about the tree: module patterns of pure-app and MIXED files, pure-app leaf names,
     module paths, and the aliases APP-DEBT files re-export."""
     pats = module_patterns(sorted(appowner), M['pathdecl'])
+    hookpairs, fires = hooks(M, pats, notpure)
     pure = {f for f in appowner if f not in mixed}
     leaves = {}
     for f, segs in pats.items():
@@ -795,6 +900,7 @@ def call_context(M, appowner, mixed, appnames):
     return {'pure': {f: p for f, p in pats.items() if f in pure}, 'mixed': {f: p for f, p in pats.items() if f in mixed},
             'leaves': leaves, 'kernel_pairs': kernel_pairs, 'appmods': [tuple(p) for p in pats.values()],
             'topmods': {modsegs(f)[0] for f in rsfiles}, 'childmods': {tuple(modsegs(f)) for f in rsfiles},
+            'reexp': reexports(M, pats), 'pats': pats, 'hooks': hookpairs, 'fires': fires,
             'appnames': appnames, 'aliases': reexport_aliases(M, appowner, appnames),
             'macros': path_macros(e.get('code', '') for e in M['files'].values()),
             'strianames': sorted(c for c in STRIA_CRATES if c in appnames)}
@@ -809,6 +915,16 @@ def file_calls(code, f, ctx):
                 'names': set()}
     pure = {k: v for k, v in ctx['pure'].items() if k != f}
     hit = module_mentions(code, f, pure)
+    for g, it in item_hits(code, f, {g: ctx['pats'][g] for g in ctx['reexp'] if g != f}, ctx['childmods']):
+        t = ctx['reexp'][g].get(it)
+        if t and t in pure:
+            hit[t] = hit.get(t, 0) + 1
+    if 'callout' in code:
+        for n, ts in ctx['fires'].items():
+            k = len(re.findall(r'(?<!\w)callout\s*::\s*' + n + r'(?!\w)', code))
+            for t in ts if k else ():
+                if t in pure:
+                    hit[t] = hit.get(t, 0) + k
     cr = symbol_counts(code, ctx['appnames'])
     al = 0
     for a in ctx['aliases']:
@@ -1142,7 +1258,7 @@ def classes_of(cl, direct_class):
 
 
 # ── the verdict ────────────────────────────────────────────────────────────────────────────────────────────────
-def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
+def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None, debt_base=DEBT_BASE):
     """base: (description, registry text at the merge base or None). With None the base is the seed."""
     red, notes, review = [], [], []
     base_desc, base_text = base or ('the seed (no base registry given)', None)
@@ -1218,32 +1334,23 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
             R('ruling', '%s cites %s, whose row names none of: %s (a ruling names what it rules on)' % (
                 what, rid, ', '.join(names)))
 
-    def class_ok(r, what, crate, cls_, seeded, key='size'):
-        """The class of a crate or a file not in the seed: a ruling naming it, or the seat's classification in a ledger
-        row. `key`: where the registry row keeps its size (a file's is ceiling=)."""
+    def class_ok(r, what, crate, cls_, seeded):
+        """The class of a crate not in the seed: a ruling naming it, or, for a KERNEL one, the seat's classification in a
+        ledger row. New app debt has no seat form (R142, SR10696)."""
         sid = r['seat']
         if not sid:
             ruling_ok(r, what, [crate], False); return
         if r['ruled']:
             R('seat', '%s carries both ruled: and seat: (one of them)' % what); return
-        if seeded or crate in STRIA_CRATES:
-            R('seat', '%s: seat:%s is for what is neither in the seed nor a Stria crate' % (what, sid)); return
+        if cls_ != 'KERNEL' or seeded or crate in STRIA_CRATES:
+            R('seat', '%s: seat:%s is for a KERNEL crate not in the seed; app code enters ring 0 only by a ruling that names it '
+              '(R142)' % (what, sid)); return
         if sid not in ledger:
             R('seat', '%s cites seat:%s, which is no ledger row' % (what, sid)); return
         if sid in s_frozen:
             R('seat', '%s cites seat:%s, a ledger row of the seed era' % (what, sid)); return
-        said = re.findall(r'(?<![\w/.-])' + re.escape(crate) + r': (?:(KERNEL) because [^|\s][^|]{9,}|(APP-DEBT) '
-                          r'ceiling=(\d+) cure: [^|\s][^|]{9,})', ledger[sid])
-        if len(said) != 1:
-            R('seat', '%s: ledger row %s does not say once `%s: KERNEL because <reason>` or `%s: APP-DEBT ceiling=<N> '
-              'cure: <text>`' % (what, sid, crate, crate)); return
-        if (said[0][0] or said[0][1]) != cls_:
-            R('seat', '%s: ledger row %s says %s, the tree says %s' % (what, sid, said[0][0] or said[0][1], cls_)); return
-        if cls_ == 'APP-DEBT' and not re.fullmatch(r'\d+', r['kw'].get(key, '')):
-            R('seat', '%s carries no %s= (its ceiling %s on ledger row %s cannot be checked without one)' % (what, key, said[0][2], sid)); return
-        if cls_ == 'APP-DEBT' and int(r['kw'].get(key, '-1')) > int(said[0][2]):
-            R('seat', '%s: %s=%s is above the ceiling %s of ledger row %s (growth is a raise row)' % (
-                what, key, r['kw'].get(key), said[0][2], sid)); return
+        if len(re.findall(r'(?<![\w/.-])' + re.escape(crate) + r': KERNEL because [^|\s][^|]{9,}', ledger[sid])) != 1:
+            R('seat', '%s: ledger row %s does not say once `%s: KERNEL because <reason>`' % (what, sid, crate)); return
         rv(r, 'seat class %s for %s on %s' % (cls_, crate, sid))
 
     def ledger_ok(lid, subject, tag, what):
@@ -1262,10 +1369,9 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
     for r in rows:
         if r['kind'] not in ('group', 'total', 'buildsites') and not r['reason']:
             R('reason', 'registry line %d (%s) has no ` -- reason`' % (r['line'], r['raw'][:60]))
-        newfile = r['kind'] == 'file' and r['pos'][1:2] == ['APP-DEBT'] and r['pos'][0] not in s_appfile and r['pos'][0] not in s_kfile
-        if r['seat'] and not newfile and (r['kind'] not in ('dep', 'via') or tuple(r['pos'][:2]) in s_direct | s_closure):
-            R('seat', 'registry line %d (%s) carries seat: — only a dep or via row of a crate, or an APP-DEBT file row of a '
-              'file, not in the seed may' % (r['line'], r['raw'][:60]))
+        if r['seat'] and (r['kind'] not in ('dep', 'via') or tuple(r['pos'][:2]) in s_direct | s_closure):
+            R('seat', 'registry line %d (%s) carries seat: — only a dep or via row of a crate not in the seed may' % (
+                r['line'], r['raw'][:60]))
     by = lambda k: [r for r in rows if r['kind'] == k]
     cl = M['cl']
     # ── DEPS / CLOSURE
@@ -1318,7 +1424,9 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
         par = r['kw'].get('parent', '')
         if not any(a[0] == par and b == k for a, b in cl['edges']):
             R('via.parent', 'via row %s names parent=%s, which does not depend on it' % (k[0], par))
-        if k not in s_closure | s_direct and cls[k] == 'APP-DEBT':  # a direct dependency of the seed that is now only transitive is no new crate
+        if k in s_direct and k not in s_closure and cls[k] == 'APP-DEBT':  # the seed's direct dependency, now only transitive
+            ruling_ok(r, 'crate %s, direct at the seed and now in the closure' % k[0], [k[0]], True)
+        elif k not in s_closure and cls[k] == 'APP-DEBT':
             class_ok(r, 'new APP-DEBT crate %s in the closure' % k[0], k[0], 'APP-DEBT', False)
     for k in sorted(set(viarow) - (set(cl['pkgs']) - cl['direct'])):
         R('via.stale', 'stale via row %s (%s)' % k)
@@ -1410,7 +1518,12 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
     filerow = {r['pos'][0]: r for r in by('file')}
     approws = {f: r for f, r in filerow.items() if r['pos'][1:2] == ['APP-DEBT']}
     mixed = {f for f in approws if f in s_mixed}
-    ctx = call_context(M, {f: r['kw'].get('owner', '') for f, r in approws.items()}, mixed, appnames)
+    norow = {f for f in M['files'] if f not in filerow}      # app code to the call walls until a row says otherwise
+    ctx = call_context(M, dict({f: r['kw'].get('owner', '') for f, r in approws.items()}, **{f: '' for f in norow}), mixed, appnames,
+                       [f for f in M['files'] if f not in norow and (f not in approws or f in mixed) and f.endswith('.rs')])
+    for h, t in sorted(ctx['hooks'] - BASE_HOOKS):
+        R('hook', '%s is handed a function of app file %s: that code runs in ring 0 and the kernel calls it by a name the call '
+          'walls cannot see (move it to ring 3; no row form)' % (h, t))
     kroot = os.path.realpath(os.path.join(repo, KSRC))
     appfiles, appsize = {}, {}
     stria_items = {c: set() for c in STRIA_CRATES}
@@ -1536,10 +1649,11 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
             appfiles[f] = o; appsize[f] = n
             if not o or 'KWOUT-' + o not in queue:
                 R('appfile.owner', 'APP-DEBT file %s: owner %s has no KWOUT-%s row in docs/dev/QUEUE.md' % (f, o, o))
-            if r['seat'] and f not in s_appfile and f not in s_kfile:
-                class_ok(r, 'new APP-DEBT file %s' % f, f, 'APP-DEBT', False, 'ceiling')
+            if f in RETIRED and f in s_appfile and r['ruled'] == SEED_RULING:
+                R('retired', 'APP-DEBT file %s cites %s, but the code the seed had under that name left ring 0; this is new code '
+                  'under an old name (move it out, or a later ruling names it)' % (f, SEED_RULING))
             else:
-                ruling_ok(r, 'APP-DEBT file %s' % f, [f], f in s_appfile)
+                ruling_ok(r, 'APP-DEBT file %s' % f, [f], f in s_appfile and f not in RETIRED)
             if strict:
                 R('strict', 'APP-DEBT file %s (size %d, owner %s)' % (f, n, o))
             if 'ceiling' not in r['kw']:
@@ -1651,6 +1765,10 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
     if trow != [tsum]:
         R('total', 'total app-debt-size=%s, but the APP-DEBT ceilings sum to %d (write `total app-debt-size=%d`)' % (
             trow, tsum, tsum))
+    have = sum(appsize.values()) + sum(M['files'][f]['size'] for f in norow)
+    if have > debt_base:
+        R('debt.grew', 'app code in ring 0 is %d bytes (%d in files with no row), above the %d of fc731f9a2 by %d (no row form: move '
+          'code out)' % (have, sum(M['files'][f]['size'] for f in norow), debt_base, have - debt_base))
     if s_total and tsum > s_total[0]:
         R('total', 'APP-DEBT ceilings sum to %d, above the seed total %d' % (tsum, s_total[0]))
     # ── INCLUDES, SYMLINKS
@@ -1710,7 +1828,8 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
     census = {'deps': len(cl['direct']), 'kernel': sum(1 for k in cl['direct'] if cls.get(k) == 'KERNEL'),
               'app-debt': sum(1 for k in cl['direct'] if cls.get(k) == 'APP-DEBT'), 'files': len(M['files']),
               'app-debt-files': len(appfiles), 'app-debt-size': sum(appsize.values()),
-              'kernel-size': sum(e['size'] for f, e in M['files'].items() if f not in appfiles),
+              'kernel-size': sum(e['size'] for f, e in M['files'].items() if f not in appfiles and f not in norow),
+              'norow': (len(norow), sum(M['files'][f]['size'] for f in norow)),
               'closure': len(cl['pkgs']), 'via': len(cl['pkgs']) - len(cl['direct']), 'edges': len(cl['edges']),
               'kmention-files': kmention_files, 'items-named': len(named), 'item-rows': len(mrow), 'includes': len(by('include')), 'raised': raised_total,
               'mixed': len(mixed), 'dirs': M['dirs'], 'tables': M['tables'], 'sites': sum(M['sites'].values()),
@@ -1795,6 +1914,7 @@ def report(red, notes, census, strict, out):
     w('DEBT: %d APP-DEBT files, size %d (%d mixed, split owed), by owner (files/size): %s\n' % (
         census['app-debt-files'], census['app-debt-size'], census['mixed'], ' · '.join(
             '%s %d/%d' % (g, n, l) for g, (n, l) in sorted(census['groups'].items(), key=lambda t: -t[1][1]))))
+    w('DEBT: %d file(s) with no row, size %d\n' % census['norow'])
     raised = [n for n in notes if n.startswith('  raise ')]
     if raised:
         w('DEBT GREW — %d raised since the seed%s:\n' % (census['raised'], ' (' + ', '.join(
@@ -1845,7 +1965,7 @@ def merge_base_registry(repo):
     return ('merge base %s of HEAD and %s' % (mb[:9], ref), t)
 
 
-def run_tree(repo, meta=None, seed_sha=None, strict=None, min_files=200, min_pkgs=40, tree=None, small=False, base=None):
+def run_tree(repo, meta=None, seed_sha=None, strict=None, min_files=200, min_pkgs=40, tree=None, small=False, base=None, debt_base=DEBT_BASE):
     INC_SEEN.clear()
     strict = os.environ.get('UNAOS_KERNELWALL_STRICT') == '1' if strict is None else strict
     reg = os.path.join(repo, 'unaos/scripts/kernelwall.registry')
@@ -1857,7 +1977,7 @@ def run_tree(repo, meta=None, seed_sha=None, strict=None, min_files=200, min_pkg
         tree = meta_to_tree(meta)
     M = measure(repo, meta, tree, min_files, min_pkgs, *((1, 1, 1) if small else (40, 20, 6)))
     red, notes, census = judge(repo, M, read_text(reg), read_text(sp), seed_sha or SEED_SHA256, strict,
-                               base if base is not None else merge_base_registry(repo))
+                               base if base is not None else merge_base_registry(repo), debt_base)
     if not small and (census['kedges'] < 10 or census['kpfiles'] < 10):
         # the two walls that expect zero findings on the tree (edge, crate.names) must have looked at something
         raise NoVerdict('the KERNEL-crate edge wall checked %d edges and the crate-names wall scanned %d files (control: '
@@ -2143,8 +2263,10 @@ def selftest(scratch_parent):
     import io
     FIX_REG, FIX_SEED = fixture_registry(scratch_parent)
     base = tempfile.mkdtemp(prefix='kernelwall-selftest.', dir=scratch_parent)
+    retired = set(RETIRED)
+    RETIRED.clear()      # the fixture has files of its own under such names
     try:
-        def run(F, reg=None, seed=None, extra=None, strict=False, post=None, mbase=None):
+        def run(F, reg=None, seed=None, extra=None, strict=False, post=None, mbase=None, debt_base=DEBT_BASE):
             d = tempfile.mkdtemp(dir=base)
             _write_tree(d, F)
             for p, t in (('unaos/scripts/kernelwall.registry', FIX_REG if reg is None else reg),
@@ -2157,7 +2279,7 @@ def selftest(scratch_parent):
             try:
                 red, notes, census, _ = run_tree(d, fixture_meta(d, extra), hashlib.sha256(FIX_SEED.encode()).hexdigest(),
                                                  strict, min_files=3, min_pkgs=3,
-                                                 base=mbase or ('the seed (fixture)', None))
+                                                 base=mbase or ('the seed (fixture)', None), debt_base=debt_base)
             except NoVerdict as e:
                 return 'NOVERDICT', 'NO VERDICT %s' % e, set()
             report(red, notes, census, strict, buf)
@@ -2261,17 +2383,39 @@ def selftest(scratch_parent):
         witrow = 'file sched/zzwit.rs WITNESS ledger=SR72 -- a self-test of the scheduler\n'
         zzsf = lambda n: 'pub fn z() {}\n' + '// c\n' * n
         zzsn = size_of(zzsf(0))
-        wmcut = wm.replace('fn w4() {}\n', '').replace('fn w5() {}\n', '')  # the group's sum stays within its seed
         seatfile = lambda c, sr, cls_='APP-DEBT': sums(FIX_REG + 'file zzseat.rs %s ceiling=%d owner=DESKTOP queue=KWOUT-DESKTOP seat:%s -- new debt\n' % (cls_, c, sr))
+        zzco = 'macro_rules! calls { () => {} }\ncalls! { on_zz, zz, ZZ: fn(); }\n'
+        fixdebt = sum(int(x) for x in re.findall(r'^file \S+ APP-DEBT ceiling=(\d+)', FIX_REG, re.M))
         cases = [
             ('seat', 'a new Stria crate on a seat row',
              dict(extra=add_dep('yuv_core', CRATES_IO, parent='timeline_core'), reg=FIX_REG + zzvia % ('yuv_core', 100, 'SR73'))),
-            ('seat', 'a new APP-DEBT file on a ledger row that does not classify it',
-             dict(F=mod(**{'@zzseat.rs': zzsf(0)}), reg=seatfile(zzsn, 'SR73'))),
-            ('seat', 'a new APP-DEBT file registered above the seat row\'s ceiling',
-             dict(F=mod(**{'@zzseat.rs': zzsf(0) + 'fn b() {}\n'}), reg=seatfile(size_of(zzsf(0) + 'fn b() {}\n'), 'SR74'))),
+            ('seat', 'a new APP-DEBT file whose ledger row gives it a class, a ceiling and a cure (J1)',
+             dict(F=mod(**{'@zzseat.rs': zzsf(0)}), reg=seatfile(zzsn, 'SR74'))),
+            ('ruling', 'the same file: the row written by whoever added it does not admit it',
+             dict(F=mod(**{'@zzseat.rs': zzsf(0)}), reg=seatfile(zzsn, 'SR74'))),
+            ('ruling', 'a new Stria-owned file whose ledger row gives it a class (J2)',
+             dict(F=mod(**{'@video/timeline2.rs': zzsf(0)}), reg=sums(FIX_REG + 'file video/timeline2.rs APP-DEBT ceiling=%d owner=STRIA queue=KWOUT-STRIA seat:SR74 -- new debt\n' % zzsn))),
             ('seat', 'a KERNEL file row on a seat id',
              dict(F=mod(**{'@zzseat.rs': zzsf(0)}), reg=FIX_REG + 'file zzseat.rs KERNEL size=%d mods=0 mentions=0 tokens=0 seat:SR74 -- new\n' % zzsn)),
+            ('retired', 'new code under a seeded name whose code had left (J11)',
+             dict(reg=FIX_REG, retired=('video/wm.rs',))),
+            ('debt.grew', 'an unregistered file takes the app bytes above the base (J4)',
+             dict(F=mod(**{'@zzseat.rs': zzsf(0)}), debt_base=fixdebt)),
+            ('mention.new', 'a KERNEL file reaches a new app file through an app file\'s glob re-export (J3)',
+             dict(F=mod(**{'@video/zzhid.rs': 'pub fn zzgo() {}\n', '@video/vplay.rs': vp + 'pub use super::zzhid::*;\n',
+                           '@drv.rs': dv + 'pub fn zz() { crate::video::vplay::zzgo(); }\n'}), want='zzhid.rs')),
+            ('mention.new', 'the same by a named re-export with an alias (J3)',
+             dict(F=mod(**{'@video/zzhid.rs': 'pub fn zzgo() {}\n', '@video/vplay.rs': vp + 'pub use super::zzhid::zzgo as other;\n',
+                           '@drv.rs': dv + 'pub fn zz() { crate::video::vplay::other(); }\n'}), want='zzhid.rs')),
+            ('hook', 'a registered function pointer of app code (J4)',
+             dict(F=mod(**{'@callout.rs': zzco, '@video/vplay.rs': vp + 'pub fn zzreg() { crate::callout::on_zz(f); }\n'}),
+                  reg=FIX_REG + 'file callout.rs KERNEL size=%d mods=0 mentions=0 tokens=0 ledger=SR60 -- calls\n' % size_of(zzco))),
+            ('hook', 'the same handed over by a third file, by its path (J4)',
+             dict(F=mod(**{'@drv.rs': dv + 'pub fn on_zz(f: fn()) {}\n', '@video/wm.rs': wm + 'fn zzr() { crate::drv::on_zz(crate::video::vplay::f); }\n'}))),
+            ('mention.grew', 'a KERNEL file that fires the callout names the app file behind it (J4)',
+             dict(F=mod(**{'@callout.rs': zzco, '@video/vplay.rs': vp + 'pub fn zzreg() { crate::callout::on_zz(f); }\n',
+                           '@drv.rs': dv + 'pub fn zz() { crate::callout::zz(); }\n'}),
+                  reg=FIX_REG + 'file callout.rs KERNEL size=%d mods=0 mentions=0 tokens=0 ledger=SR60 -- calls\n' % size_of(zzco), want='drv.rs')),
             ('seed', 'tampered seed', dict(seed=FIX_SEED + 'total 99\n')),
             ('reason', 'a row with no reason', dict(reg=rg(' -- the lock', ''))),
             ('rename', 'renamed dependency', dict(extra=rename)),
@@ -2291,11 +2435,8 @@ def selftest(scratch_parent):
              dict(extra=add_dep('zzpad', CRATES_IO), reg=FIX_REG + zzdep % 'seat:SR8')),
             ('seat', 'an APP-DEBT crate the seat row calls KERNEL',
              dict(extra=add_dep('zzpad', CRATES_IO, parent='timeline_core'), reg=FIX_REG + zzvia % ('zzpad', 1, 'SR70'))),
-            ('seat', 'an APP-DEBT crate registered above the seat row\'s ceiling',
-             dict(extra=add_dep('zzapp_core', CRATES_IO, parent='timeline_core'), reg=FIX_REG + zzvia % ('zzapp_core', 101, 'SR70'))),
-            ('seat', 'an APP-DEBT crate on a seat row with no size=',
-             dict(extra=add_dep('zzapp_core', CRATES_IO, parent='timeline_core'),
-                  reg=FIX_REG + (zzvia % ('zzapp_core', 1, 'SR70')).replace(' size=1', ''))),
+            ('seat', 'a new APP-DEBT crate whose ledger row gives it a class, a ceiling and a cure',
+             dict(extra=add_dep('zzapp_core', CRATES_IO, parent='timeline_core'), reg=FIX_REG + zzvia % ('zzapp_core', 100, 'SR70'))),
             ('seat', 'a seat: on a seeded Stria dependency',
              dict(reg=rg('owner=STRIA queue=KWOUT-STRIA ruled:R142', 'owner=STRIA queue=KWOUT-STRIA ruled:R142 seat:SR70'))),
             ('ruling', 'new KERNEL dependency with neither ruled: nor seat:',
@@ -2527,11 +2668,6 @@ def selftest(scratch_parent):
                                                  'let _ = format_args!("{}", vplay);')})), None),
             ('a new KERNEL dependency the seat classified (seat:SR70)',
              dict(extra=add_dep('zzpad', CRATES_IO), reg=FIX_REG + zzdep % 'seat:SR70'), lambda o: 'REVIEW seat class KERNEL for zzpad' in o),
-            ('a new APP-DEBT crate the seat classified, at its ceiling (seat:SR70)',
-             dict(extra=add_dep('zzapp_core', CRATES_IO, parent='timeline_core'), reg=FIX_REG + zzvia % ('zzapp_core', 100, 'SR70')), None),
-            ('a new APP-DEBT file the seat classified, at its ceiling (seat:SR74)',
-             dict(F=mod(**{'@zzseat.rs': zzsf(0), '@video/wm.rs': wmcut}),
-                  reg=sums(seatfile(zzsn, 'SR74').replace(wmfile, wmfile.replace('ceiling=%d' % wmceil, 'ceiling=%d' % size_of(wmcut))))), lambda o: 'REVIEW seat class APP-DEBT for zzseat.rs' in o),
             ('MIXED sched.rs grows within headroom(seed) with no row', dict(F=mod(**{'@sched.rs': schfix})), None),
             ('a repair row: MIXED wm.rs names vplay once more (a name it named at the seed) on fresh SR65, counts written',
              dict(F=mod(**{'@video/wm.rs': wm + 'fn w10() { crate::video::vplay::f(); }\n'}),
@@ -2563,8 +2699,13 @@ def selftest(scratch_parent):
         planted = set()
         for tag, name, kw in cases:
             F = kw.pop('F', None) or fixture()
-            v, out, tags = run(F, **kw)
-            hit = v == 'RED' and tag in tags
+            want, ret = kw.pop('want', ''), kw.pop('retired', ())
+            RETIRED.update(ret)
+            try:
+                v, out, tags = run(F, **kw)
+            finally:
+                RETIRED.difference_update(ret)
+            hit = v == 'RED' and any(l.startswith('RED [%s]' % tag) and want in l for l in out.split('\n'))
             ok &= hit
             if hit:
                 planted.add(tag)
@@ -2576,6 +2717,8 @@ def selftest(scratch_parent):
             rows.append('tags with no plant that caught: %s (EXPECTED none)' % ', '.join(missing))
         return ok, rows, len(cases)
     finally:
+        RETIRED.clear()
+        RETIRED.update(retired)
         shutil.rmtree(base, ignore_errors=True)
 
 

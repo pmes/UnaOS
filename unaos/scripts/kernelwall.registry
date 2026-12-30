@@ -15,7 +15,7 @@ dep diag_core path:unaos/libs/sys/diag_core APP-DEBT owner=VEIN queue=KWOUT-VEIN
 dep elf_core path:unaos/libs/sys/elf_core KERNEL size=10321 cite=arch/aarch64/xwin.rs:585 features=- -- the ELF reader the ring-3 loader maps programs with
 dep exfat_core path:unaos/libs/fs/exfat_core KERNEL size=24258 cite=fs/exfat.rs:37 features=- -- the exFAT reader the kernel mounts removable volumes with
 dep fatswap_core path:unaos/libs/fs/fatswap_core KERNEL size=60826 seat:SR10300 ledger=SR10300 cite=fs/fat/replace.rs:35 features=- -- the order and answer rule of the FAT chain swap: file-system code, KERNEL by the seat (SR10300)
-dep pathauth_core path:unaos/libs/sys/pathauth_core KERNEL size=69030 seat:SR10311 ledger=SR10311 cite=fs/pathauth.rs:43 features=- -- who may read, write, create and leave at a path: the access decision of the file layer, KERNEL by the seat (SR10311)
+dep pathauth_core path:unaos/libs/sys/pathauth_core KERNEL size=69278 seat:SR10311 ledger=SR10698 cite=fs/pathauth.rs:43 features=- -- who may read, write, create and leave at a path: the access decision of the file layer, KERNEL by the seat (SR10311)
 dep fdt crates.io KERNEL cite=arch/aarch64/pci.rs:45 features=- -- the flattened device tree reader
 dep font8x8 crates.io KERNEL cite=pal.rs:177 features=- -- the 8x8 glyphs of the boot and panic console
 dep font_core path:unaos/libs/text/font_core APP-DEBT owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 size=975995 cite=video/dpi.rs:60 features=- -- the outline font rasteriser and shaping beyond the boot console
@@ -50,7 +50,7 @@ dep volatile crates.io KERNEL cite=unaos/crates/kernel/Cargo.toml features=- -- 
 dep wifi_core path:unaos/libs/sys/wifi_core KERNEL size=19260 cite=wifi/assoc.rs:18 features=- -- the 802.11 frame and firmware codec the Wi-Fi driver speaks
 dep x86_64 crates.io KERNEL cite=lockowner.rs:48 features=abi_x86_interrupt,asm_const,const_fn,default,instructions,nightly,step_trait -- x86 page tables, descriptors, port I/O
 dep wholefile_core path:unaos/libs/fs/wholefile_core KERNEL size=115150 seat:SR10377 ledger=SR10377 cite=fs/vfs.rs:4465 features=- -- whole-file reads and writes, and what a busy disk answers: file-system code, KERNEL by the seat (SR10377)
-dep notice_core path:unaos/libs/sys/notice_core APP-DEBT owner=DESKTOP queue=KWOUT-DESKTOP seat:SR10678 size=22737 cite=video/notify.rs:18 features=- -- notification rules, card layout and wire form; the desktop program's
+dep notice_core path:unaos/libs/sys/notice_core APP-DEBT owner=DESKTOP queue=KWOUT-DESKTOP size=22737 cite=video/notify.rs:18 features=- -- notification rules, card layout and wire form; the desktop program's
 
 # ── the rest of the resolution (class computed: KERNEL if a KERNEL crate depends on it, else APP-DEBT) ──
 via bit_field crates.io parent=x86_64 features=- -- bit fields of the x86_64 crate (KERNEL)
@@ -74,8 +74,8 @@ via syn crates.io parent=thiserror-impl features=clone-impls,default,derive,pars
 via thiserror crates.io parent=unafs build=yes features=- -- unafs's error derive (KERNEL)
 via thiserror-impl crates.io parent=thiserror features=- -- unafs's error derive (build time) (KERNEL)
 via unicode-ident crates.io parent=proc-macro2 features=- -- syn's identifiers (KERNEL)
-via vp8_core path:unaos/libs/media/vp8_core parent=pixel_core size=54568 features=default -- the VP8 and lossy WebP decoder, through pixel_core (APP-DEBT)
-via yuv_core path:unaos/libs/media/yuv_core parent=pixel_core size=40185 features=- -- YCbCr to RGB and the scaler, through pixel_core (APP-DEBT)
+via vp8_core path:unaos/libs/media/vp8_core parent=pixel_core size=54568 ruled:R142 features=default -- the VP8 and lossy WebP decoder, through pixel_core (APP-DEBT)
+via yuv_core path:unaos/libs/media/yuv_core parent=pixel_core size=40185 ruled:R142 features=- -- YCbCr to RGB and the scaler, through pixel_core (APP-DEBT)
 
 # ── kernel source files: KERNEL. Rowless growth up to headroom(seed size) = max(1024, min(seed/4, 8192)) over
 #    min(size=, seed), never re-armed; a shrink is written down; size=/mods= above the seed carry ledger=<id> whose
@@ -190,7 +190,7 @@ file flight_recorder.rs KERNEL size=12893 mods=1 mentions=0 tokens=1 -- the seri
 file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesystem
 file fs/fat/replace.rs KERNEL size=81790 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
 file fs/openobj.rs KERNEL size=17171 mods=0 mentions=0 tokens=0 ledger=SR10269 -- the open-object table: a descriptor holds the object it opened, not a name
-file fs/pathauth.rs KERNEL size=42941 mods=0 mentions=0 tokens=0 ledger=SR10251 -- the ring-3 path door: one body on both arches, always as the caller
+file fs/pathauth.rs KERNEL size=43215 mods=0 mentions=0 tokens=0 ledger=SR10692 -- the ring-3 path door: one body on both arches, always as the caller
 file fs/pathwit.rs KERNEL size=60403 mods=0 mentions=0 tokens=0 ledger=SR10257 -- the path door's self-test (test images only)
 file fs/volbind.rs KERNEL size=6626 mods=0 mentions=0 tokens=0 ledger=SR10538 -- a removable volume is bound to the session present when it was connected
 file stacks.rs KERNEL size=6827 mods=0 mentions=0 tokens=0 ledger=SR10277 -- the kernel stack verdict: high-water and overrun of every task
@@ -1201,7 +1201,7 @@ group AETHER ceiling=11060
 group AULE ceiling=100970
 group CAMERA ceiling=28020
 group COMSCAN ceiling=261501
-group DESKTOP ceiling=4852973
+group DESKTOP ceiling=4822566
 group FACET ceiling=66479
 group GEODE ceiling=13056
 group HOLOCRON ceiling=250586
@@ -1215,13 +1215,13 @@ group PRINCIPIA ceiling=499860
 group PULSE ceiling=39248
 group SONDE ceiling=126790
 group SOUND ceiling=24249
-group STRIA ceiling=35509
+group STRIA ceiling=24700
 group TABULA ceiling=52637
 group TESTS ceiling=320681
 group VEIN ceiling=10796
 group VUG ceiling=17424
 group ZIRCON ceiling=173373
-total app-debt-size=8547264
+total app-debt-size=8506048
 
 # ── includes reaching outside crates/kernel/src (data: a row each; code: only the seeded ones, size-ratcheted) ──
 include unaos/crates/kernel/src/arch/aarch64/syscall.rs :: concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/user_blob.bin") -- the ring-3 test blob the aarch64 kernel carries (data, built by arroyo before the kernel)
@@ -1324,17 +1324,13 @@ mitem sessionwedge.rs::pump_age_ms kernel -- how long the usb pump has not turne
 mitem sessionwedge.rs::WEDGE_MS kernel -- the bound past which that pump counts as stopped
 file callout.rs KERNEL size=1671 mods=0 mentions=0 tokens=0 ledger=SR10671 -- the kernel's calls out, by registered function
 file video/wmcap.rs KERNEL size=5137 mods=2 mentions=0 tokens=0 ledger=SR10673 -- who holds the window-manager capability, and the refusal of everyone else
-file video/elessarapp.rs APP-DEBT ceiling=17670 owner=DESKTOP queue=KWOUT-DESKTOP seat:SR10674 -- fixtures of the desktop program, test images only
-file video/deskprog.rs APP-DEBT ceiling=12685 owner=DESKTOP queue=KWOUT-DESKTOP seat:SR10675 -- the desktop program's ops and life
-file video/quarry/live/poster.rs APP-DEBT ceiling=7346 owner=STRIA queue=KWOUT-STRIA seat:SR10676 -- Stria run without a window for a film's card
-file video/mediakeys.rs APP-DEBT ceiling=3463 owner=STRIA queue=KWOUT-STRIA seat:SR10677 -- the media keys' road to Stria, and the play verb
-file video/notify.rs APP-DEBT ceiling=17060 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the posts' queue, journal and actions
+file video/notify.rs APP-DEBT ceiling=17008 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the posts' queue, journal and actions
 file video/bezel.rs APP-DEBT ceiling=3583 owner=DESKTOP queue=KWOUT-DESKTOP ruled:R142 -- the levels' word to the desktop program
 
-raise drivers/hda.rs ceiling=92209 ledger=SR10680 -- r40 +341: r40, code of exec-wcverify, exec-striacut and exec-platform and the cures of the joined tree (SR10268, SR10297, SR10301)
-raise video/notifypane.rs ceiling=3069 ledger=SR10681 -- r40 +5: r40, code of exec-wcverify, exec-striacut and exec-platform and the cures of the joined tree (SR10268, SR10297, SR10301)
-raise video/perfhud.rs ceiling=15648 ledger=SR10682 -- r40 +283: r40, code of exec-wcverify, exec-striacut and exec-platform and the cures of the joined tree (SR10268, SR10297, SR10301)
-raise video/zoom.rs ceiling=17980 ledger=SR10683 -- r40 +136: r40, code of exec-wcverify, exec-striacut and exec-platform and the cures of the joined tree (SR10268, SR10297, SR10301)
+raise drivers/hda.rs ceiling=92209 ledger=SR10680 -- r40 +341: one self-test waits up to 1 s for the pump, or skips (89113be60)
+raise video/notifypane.rs ceiling=3069 ledger=SR10681 -- r40 +5: the notification journal's module changed its name
+raise video/perfhud.rs ceiling=15648 ledger=SR10682 -- r40 +283: `tests perfhud` takes the least of eight paints against the budget it had (89113be60)
+raise video/zoom.rs ceiling=17980 ledger=SR10683 -- r40 +136: `tests zoom` takes the best of eight bands against the budget it had (89113be60)
 repair arch/x86_64/syscall.rs mentions=+2 tokens=+1 ledger=SR10685 -- the desktop program's doors and fixtures
 repair fs/unafs.rs mentions=+1 tokens=+1 ledger=SR10686 -- a full disk is said through the post box
 repair fs/users.rs mentions=+1 tokens=+1 ledger=SR10687 -- Log Out ends the desktop program's session
