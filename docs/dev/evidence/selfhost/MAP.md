@@ -88,9 +88,14 @@ unless told not to (`UNAOS_NOSMOLNET`, line 1182, an `is_err()` line). So the im
 difference, 32 against 17 MB, was ours: disk blocks and not bytes.
 
 ### c. Memory
-rustc on the kernel crate, on the host, peaked at **2597736 KiB (2.5 GiB)** RSS in one process, over 118 s with 6 threads, release
-profile, default codegen units, features of this lane. A process may use 96 MiB plus the whole user frame pool: 5874 MiB in the 6 GB guest. So one such rustc fits
-a 6 GB guest and the 16 GB MacBook Pro. Two at once also fit 16 GB. Memory does not block. A rustc of that size has not run on UnaOS.
+**With today's rule the kernel build needs a machine with 8 GB or more.**
+rustc on the kernel crate peaked at 2,537 MiB resident on our host (one process, 118 s, 6 threads, release, this lane's features).
+The cloud measured 3,019 MiB on theirs, with glibc's shared pages in it, for the image line's features.
+All Linux programs TOGETHER get at most half the frame pool, and the kept file pages count in it: every frame is an ask of
+`usermem::global_room` (`usermem.rs:245`, asked in `linuxabi/vm.rs:201`). The first 96 MiB of a process may come from the kernel heap. In a
+6 GB guest (pool 5,874 MiB) that is about 2,985 MiB: such a rustc fits with little left, or not. On 8 GB it is about 3.9 GiB, on 16 GB about 7.9 GiB.
+An earlier text here said a process may use the whole pool: that is `vm::limit_pages`, which the shared rule overrides. The cloud's reader found it.
+A rustc of that size has not run on UnaOS. The proposed rule is `DESIGN-USERMEM.md`; it is not built.
 
 ### d. Disk
 Room: the card builder lays content + 25% + 512 MiB, at least 4 GiB. Needed: tree 282 MB (162 MB is docs), crates 32 MB, rust-src 80 MB,
@@ -125,6 +130,17 @@ Left in the warm run: 0.17 ms of wall time for each disk command. The driver's o
 A cargo build of the five units took 389 s in the same guest with one job (2,343,104 disk commands). By call: `sendfile` 133 s for 33
 calls, `open` 52 s, `execve` 25 s, `stat` 23 s. `sendfile` is how std copies a file; it wrote 4 KiB at a time, and each write
 is a commit of the volume. A piece is 256 KiB since, and in the next boot the same build took 326 s with 1,597,066 disk commands, `sendfile` 14 s.
+
+**What the card lacks for the kernel build** (the join's list; nothing of it is staged by this branch):
+
+| missing | figure | who |
+|---|---|---|
+| the tree on the UnaFS volume, not only as SRC.TGZ on the FAT part: `src extract` writes to FAT, which has no permission bits or links and keeps times to 2 s | 282 MB, 162 MB of it docs | ours: arroyo step |
+| `vendor/` for `unaos/Cargo.lock` and the `.cargo/config.toml` that names it | 45 crates, 31.7 MiB on disk | the cloud's vendor pack, laid by our arroyo step |
+| `rust-src` for build-std in the staged sysroot, `lib/rustlib/src/rust/library`, with its own vendored crates | 80 MB | ours: arroyo, with the pinned nightly-2026-10-26 |
+| the bare targets: `x86_64-unknown-none` for the kernel is built from rust-src; the bootloader's `x86_64-unknown-uefi` the same | with the row above | ours |
+| `config.toml` for a cargo run in the guest: `rust-lld` as linker, one job, offline, home under `/home/<user>` | small | ours: rung 6 has the form for a hosted program |
+| a lane leg with a bound: elf_core, then the bootloader, then the kernel crate | hours at today's disk speed, not measured | ours, after exec-storage |
 
 ### e. External tools
 Left to the cloud's exec-rmbp-selftools.

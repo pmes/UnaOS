@@ -1,0 +1,64 @@
+# Memory for a build: the rule to change (design, not built)
+
+Read at exec-selfhost, 2026-12-30. `T` is the frame pool, `f` its free bytes, `H` what ring 3 holds, `HL` the Linux part of `H`,
+`P` grants not yet settled, `K` the kernel's registered draw.
+
+## 1. The rule today
+An ask of `n` bytes passes when `n <= (f - K - H - P - x) / 2` (`usermem.rs:245` `global_room`, called at `:276`; the header states it at line 14).
+Linux asks one page at a time without a slot (`linuxabi/vm.rs:201`). Since `f = T - H`, ring 3 stops at `H = T/2`.
+Stated reason: ring 3 never holds more than the pool keeps free after the kernel's known need (MEMROOM, SR10268).
+**It does not protect the desktop from a build.** When Linux holds `T/2`, the same formula answers 0 to every native ask as well: a window
+surface (`video/wm.rs:34689`), a program image (`elf.rs:459`), a program's heap (`memory.rs:4437`). Half the RAM is free and nobody may take it. This is by reading; no test shows it yet.
+
+## 2. The proposal
+`R = max(512 MiB, T/8)`, the reserve. The books get one more counter, `HL`.
+* **Linux:** `n <= f - K - P - x - R`.
+* **Native:** the half rule, reckoned as if Linux held nothing: `n <= (f + HL - K - (H - HL) - P - x) / 2`. While `HL > 0` also `n <= f - K - P - x - R/2`.
+  With `HL = 0` this is today's formula, unchanged. The seat's wording "native asks keep the half rule" taken literally would refuse them all during a build.
+* **Whole granules:** window surfaces and the login's key memory need whole 2 MiB granules (`frames::alloc_run`). A reserve counted in bytes may be crumbs.
+  So Linux may split a fresh granule only while more than `R` stays free in whole granules. `frames.rs` needs one counter for that.
+* The heap pool keeps today's rule for everyone.
+
+| machine | pool | R | Linux today | Linux then |
+|---|---|---|---|---|
+| 6 GB guest | 5,874 MiB | 734 MiB | 2,937 MiB | 5,140 MiB |
+| 8 GB | about 7.8 GiB | 1.0 GiB | 3.9 GiB | 6.8 GiB |
+| 16 GB | about 15.8 GiB | 2.0 GiB | 7.9 GiB | 13.8 GiB |
+
+Pools of 8 and 16 GB are estimates. Native programs' own holdings come off the Linux figure.
+
+## 3. What a person sees while a build holds all but the reserve
+* **Pointer, bar, redraw:** need no new frames; they live in the heap and in surfaces already held.
+* **Open a window:** at least `R/2` is theirs alone: 367 MiB in 6 GB. A 2880x1800 window is 20 MiB, twice more with its two pacing copies. Past that: today's card, "X could not open. Not enough memory".
+* **Sign out:** `linuxabi::end_for` asks every Linux process of the person to end and waits at most 2 s. The login's key memory is at most 64 MiB, taken as a run, inside `R/2`; the kernel takes it without asking the budget.
+* **A "memory is low" line: there is none.** MEMLINE is a test of the desktop's heap on the wire (`desktopbuild.rs:539`); it shows a person nothing. For a refused Linux page `usermem::refuse` can post a card, but it names the task "linuxabi" and says "It asked for 1 MB; apps have 0 MB free".
+  Proposed: one card when Linux first meets its limit, "<program> is using almost all memory", with the held figure, and one line in the terminal it runs in. The wording is the owner's to see.
+* **Stop the build:** Ctrl-C in its terminal, or sign out. Both only set kill flags. Not measured under pressure.
+
+**Who goes first.** (1) kept file pages; (2) the Linux program that asks; (3) a native ask past `R/2` is refused with its card. No native program is ever ended for a Linux one.
+What holds this up: Linux's term subtracts `R`, native's subtracts `R/2`, both under the one `BUDGET` lock, so no order of asks lets Linux into the reserve.
+**Refused how.** Linux programs get memory at first touch, so there is often no call to answer. Today the program then ends with SIGSEGV and no reason in its terminal (`vm.rs:877`).
+Proposed: `mmap`, `brk` and `mremap` of private writable memory larger than the room plus the kept pages answer ENOMEM; a touch past the limit ends the program with SIGKILL and the sentence "out of memory: it held N MiB".
+Weak point: the one that asks may be a small program (cargo) beside the large one (rustc). With one job that is rare. Ending the largest instead is the alternative; I would start without it.
+
+## 4. Kept file pages
+They count in `HL`. A Linux ask takes them back before it is refused (`vm.rs:347`), 256 at a time, oldest file first.
+**A native ask does not take them back today.** It must: on a refusal for room, `ask`'s callers retry after `pages::give_back`, outside `BUDGET`. The reader should look at the lock order here: some callers hold the WINDOWS or sbrk lock, and `give_back` takes the cache's lock, then `frames`, then `BUDGET`.
+The cache stops growing when free memory is under `T/4` (`pages.rs`); that becomes `max(T/4, 2R)`, so it never holds the last of the Linux share. Pages still mapped by a program cannot be taken back; they go when it ends.
+
+## 5. The Pi and other machines without the personality
+`HL` is always 0 there, so both formulas give today's numbers. `R` is never read. On a 4 GB x86 machine `R` is 512 MiB and Linux gets about 3.2 GiB, too little headroom for the kernel crate to promise it.
+Under 1 GiB of pool the reserve would be half or more of it: there `R = T/2`, today's limit.
+
+## 6. Tests, each red on the rule it replaces
+1. Arithmetic on the host: with `HL = 0`, a table of (f, H, K, P, x) gives today's answers to the byte.
+2. Native ask while Linux is at its limit, in the guest: open a full-screen window and start STAT.ELF. Today: refused. Then: both succeed.
+3. A Linux program that touches memory without end: ended within its bound, reason in its terminal, exit status 9; the pointer's pass and a window's redraw keep their times meanwhile; all frames back afterwards (`[mem] leak` absent).
+4. The same by one `mmap` of twice the pool: ENOMEM, and the program goes on.
+5. Whole granules: after test 3 with holes made by freeing every second page, `frames::alloc_run(64 MiB)` succeeds while Linux is at its limit.
+6. Kept pages filled to their cap, then a native ask of more than the free room above `R/2`: succeeds, `evicted` rises.
+7. Sign out during test 3: over within the 2 s bound, next login opens its key.
+8. Then the real one: the kernel crate's rustc in the 6 GB guest, with the peak said.
+
+## For the reader to decide
+`R`'s size; asker or largest; whether native asks may take the reserve to `R/2` or further; the lock order in 4.
