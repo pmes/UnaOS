@@ -19,3 +19,13 @@
    The bench seat pushes only branches its own builders made in the present work (the list in
    `push-branches.txt`). Another seat's branch is read by sha, never written. An old branch whose maker is
    not this seat is listed for its owner, not pushed.
+
+## 8. A question for the owner is written down whole
+
+The owner, 2026-12-30: "isn't there supposed to be a file you put questions in? ... all yours and
+clouds msgs should go there with the details because almost every time i have to ask for details".
+
+Every question the seat puts to him is an entry in `FOR-PETER.md` beside this file: why he is
+asked, what exactly is asked, the background, the evidence and its limits, the cost or risk, what
+waits on it, what a no means. Open ones first; answered ones move to the bottom with his words
+and the date. The question is still asked in the conversation, with enough there to answer it.
