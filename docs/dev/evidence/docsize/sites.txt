@@ -167,7 +167,8 @@ TESTS that fail on 48f9cd707 (svg_core/tests/sizes_svg.rs, pdf_core/tests/sizes_
 OUTPUT UNCHANGED, base against branch, by hash of the pixels, text and annotations
   svg_core: 172 pictures, 172 equal; the tree's own are asserted by svg_core/tests/tree_digests.rs, offline.
   pdf_core: 242 documents, 476 lines, one differs (hosted budget): 99dac40e87cbf418.pdf, whose DCTDecode stream is
-  the words "not really a jpeg". It was left out, white, and not named; no part of a picture was ever shown. It is a named grey box now. pdf_core/tests/digests.rs asserts 22 documents of the tree and of its tests, hosted and in AETHER.ELF's room.
+  the words "not really a jpeg". It was left out, white, and not named; no part of a picture was ever shown. It is a named grey box now. Round 3 changes one
+  more line: 11ef7c1e330f9342.pdf lists one page twice and has no outline; its outline was an error and is empty now. pdf_core/tests/digests.rs asserts 22 documents of the tree and of its tests, hosted and in AETHER.ELF's room.
   The hosted column equals 48f9cd707's but for jpeg_noise and jpeg_scans (3,000 scans), left out silently or drawn black there and
   grey boxes now. By hand: ink_by_ink (eight inks through a table of 256 corners, a different one for each of a million samples:
   12 s a picture on the base) stops at the hosted budget.

@@ -298,7 +298,8 @@ fn a_colour_scan_of_600_dpi_is_shown_whole() {
 #[test]
 fn a_progressive_jpeg_of_12_megapixels_is_shown() {
     if !std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../media/pixel_core/src/jpeg/reduced.rs")).exists() {
-        println!("NOT RUN pdf_core::a_progressive_jpeg_of_12_megapixels_is_shown: pixel_core reads a JPEG at a reduced scale only on exec-pixelsize");
+        // Not `println!`, which the test harness keeps to itself when nothing fails.
+        let _ = std::io::Write::write_all(&mut std::io::stdout(), concat!("NOT RUN pdf_core::a_progressive_jpeg_of_12_megapixels_is_shown: pixel_core reads a JPEG at a reduced scale only on exec-pixelsize", "\n").as_bytes());
         return;
     }
     use jpeg_synth::{S420, Spec, photo, write};
