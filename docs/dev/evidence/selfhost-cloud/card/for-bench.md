@@ -97,7 +97,7 @@ STEP 3. The ring-3 programs. `builder user-elfs [NAME...]`
  3. KEEP, until our step 9: one run of the entry gate after it
       bash "$WORKSPACE_DIR/scripts/elf-entry-check.sh" \
         "$WORKSPACE_DIR"/target/*-X86.ELF || exit 1
-    ABIPROBE-X86.ELF, if somebody built it, is in that folder
+    It passes the 17 here. ABIPROBE-X86.ELF, if built, is there
     too.
  4. ADD: build_user_linux_hello_x86 (3947) by itself. It hung
     inside build_user_vug_x86 (3941) and brings HELLO.LNX and
