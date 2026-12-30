@@ -563,21 +563,32 @@ fn l_act_of_a_lossy_unit_has_no_lifting() {
     }
 }
 
+/// HEVCJOIN (SR10782): the three things that let a loop filter on, and none.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Filter {
+    None,
+    Deblock,
+    Sao,
+    Override,
+}
+
 /// An IDR picture of 8x8 pcm samples, then one 8x8 unit that predicts from it: from list 0 by `a` alone, or by `a` and from list 1 by `b`.
-/// `curr`: the PPS lets the current picture be referred to, and it stands second in each list. `filter`: the PPS leaves deblocking on (one block has
-/// no edge to filter).
-fn one_8x8(curr: bool, filter: bool, a: [i32; 2], b: Option<[i32; 2]>) -> Vec<u8> {
-    let cfg = SpsCfg { width: 8, height: 8, log2_ctb: 4, log2_max_tb: 3, pcm: Some((8, 8, 3, 3, true)), ..Default::default() };
+/// `curr`: the PPS lets the current picture be referred to, and it stands second in each list. `filter`: what would let a
+/// loop filter on (one block has no edge to filter, and no slice turns one on).
+fn one_8x8(curr: bool, filter: Filter, a: [i32; 2], b: Option<[i32; 2]>) -> Vec<u8> {
+    let (deblocking_disabled, deblocking_override) = (filter != Filter::Deblock, filter == Filter::Override);
+    let base = SliceCfg { deblocking_disabled, deblocking_override, sps_sao: filter == Filter::Sao, ..Default::default() };
+    let cfg = SpsCfg { width: 8, height: 8, log2_ctb: 4, log2_max_tb: 3, sao: filter == Filter::Sao, pcm: Some((8, 8, 3, 3, true)), ..Default::default() };
     let x = InterSps { max_dec_pic_buffering_minus1: 2, ..Default::default() };
-    let mut s = hdr(&cfg, &x, &SpsScc { curr_pic_ref: true, ..Default::default() }, &PpsCfg { init_qp: 26, deblocking_disabled: !filter, ..Default::default() }, &PpsRext::default(), &PpsScc { curr_pic_ref: curr, ..Default::default() });
+    let mut s = hdr(&cfg, &x, &SpsScc { curr_pic_ref: true, ..Default::default() }, &PpsCfg { init_qp: 26, deblocking_disabled, deblocking_override, ..Default::default() }, &PpsRext::default(), &PpsScc { curr_pic_ref: curr, ..Default::default() });
     let y: Vec<u16> = (0..64).map(|i| ((i % 8) * (i % 8) * 4 + (i / 8) * 3) as u16).collect();
-    let mut e = CabacEnc::new(idr_slice_header(false, false, false, !filter), 0, 26);
+    let mut e = CabacEnc::new(slice_header(&SliceCfg { nal_type: 19, slice_type: 2, ..base.clone() }), 0, 26);
     e.part_mode_2nx2n();
     e.pcm_samples_fmt(3, 8, 8, &y, &[90; 16], &[150; 16], (2, 2));
     s.extend(nal(19, &e.finish().out));
     let slice_type = if b.is_some() { 0 } else { 1 };
     let n = if curr { 2 } else { 1 };
-    let sl = SliceCfg { num_ref: Some((n, n)), five_minus_max_num_merge_cand: 4, deblocking_disabled: !filter, slice_type, ..p_slice(1, vec![(-1, true)]) };
+    let sl = SliceCfg { num_ref: Some((n, n)), five_minus_max_num_merge_cand: 4, nal_type: 1, poc_lsb: 1, neg: vec![(-1, true)], slice_type, ..base };
     let mut e = CabacEnc::new(slice_header(&sl), init_type(slice_type), 26);
     e.cu_skip(0, false);
     e.pred_inter();
@@ -601,14 +612,17 @@ fn one_8x8(curr: bool, filter: bool, a: [i32; 2], b: Option<[i32; 2]>) -> Vec<u8
 fn m_an_8x8_block_of_two_fractional_vectors_keeps_the_first() {
     let last = |s: &[u8]| decode(s).expect("decode").pop().unwrap().planes;
     let (a, b) = ([5, 0], [-6, 0]);
-    let one = last(&one_8x8(true, true, a, None));
-    assert_eq!(last(&one_8x8(true, true, a, Some(b))), one);
-    assert_ne!(last(&one_8x8(false, true, a, Some(b))), one, "two are two where the current picture is no reference");
-    let bare = last(&one_8x8(true, false, a, Some(b)));
-    assert_eq!(bare, last(&one_8x8(false, false, a, Some(b))), "and where no loop filter may be on (SR10780)");
-    assert_ne!(bare, last(&one_8x8(true, false, a, None)));
-    assert_ne!(last(&one_8x8(true, true, a, Some([-8, 0]))), last(&one_8x8(true, true, a, None)), "and where one is whole");
-    assert_eq!(last(&one_8x8(true, true, a, Some([-8, 0]))), last(&one_8x8(false, true, a, Some([-8, 0]))));
+    let one = last(&one_8x8(true, Filter::Deblock, a, None));
+    // each of the three alone is enough (SR10782)
+    for f in [Filter::Deblock, Filter::Sao, Filter::Override] {
+        assert_eq!(last(&one_8x8(true, f, a, Some(b))), one, "{f:?}");
+    }
+    assert_ne!(last(&one_8x8(false, Filter::Deblock, a, Some(b))), one, "two are two where the current picture is no reference");
+    let bare = last(&one_8x8(true, Filter::None, a, Some(b)));
+    assert_eq!(bare, last(&one_8x8(false, Filter::None, a, Some(b))), "and where no loop filter may be on (SR10780)");
+    assert_ne!(bare, last(&one_8x8(true, Filter::None, a, None)));
+    assert_ne!(last(&one_8x8(true, Filter::Deblock, a, Some([-8, 0]))), last(&one_8x8(true, Filter::Deblock, a, None)), "and where one is whole");
+    assert_eq!(last(&one_8x8(true, Filter::Deblock, a, Some([-8, 0]))), last(&one_8x8(false, Filter::Deblock, a, Some([-8, 0]))));
 }
 
 /// Rule 7: a collocated block that was copied from its own picture gives its vector, as one to a long-term picture. The second picture's right half

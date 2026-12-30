@@ -671,6 +671,11 @@ pub struct PpsCfg {
     pub sign_hiding: bool,
     pub deblocking_disabled: bool,
     pub cb_qp_offset: i32,
+    /// HEVCJOIN (SR10782): deblocking_filter_override_enabled_flag, with `deblocking_disabled`; pps_cr_qp_offset;
+    /// pps_slice_chroma_qp_offsets_present_flag.
+    pub deblocking_override: bool,
+    pub cr_qp_offset: i32,
+    pub slice_chroma_qp: bool,
 }
 
 pub fn pps_rbsp(c: &PpsCfg) -> Vec<u8> {
@@ -731,8 +736,8 @@ pub fn pps_rbsp_scc(c: &PpsCfg, x: &PpsInter, r: &PpsRext, scc: Option<&PpsScc>)
     b.flag(r.transform_skip); // transform_skip_enabled_flag
     b.bit(0); // cu_qp_delta_enabled_flag
     b.se(c.cb_qp_offset);
-    b.se(0);
-    b.bit(0);
+    b.se(c.cr_qp_offset);
+    b.flag(c.slice_chroma_qp); // pps_slice_chroma_qp_offsets_present_flag
     b.flag(x.weighted_pred);
     b.flag(x.weighted_bipred);
     b.flag(r.transquant_bypass); // transquant_bypass_enabled_flag
@@ -741,7 +746,7 @@ pub fn pps_rbsp_scc(c: &PpsCfg, x: &PpsInter, r: &PpsRext, scc: Option<&PpsScc>)
     b.bit(1); // pps_loop_filter_across_slices_enabled_flag
     if c.deblocking_disabled {
         b.bit(1); // deblocking_filter_control_present_flag
-        b.bit(0); // override enabled
+        b.flag(c.deblocking_override); // override enabled
         b.bit(1); // pps_deblocking_filter_disabled_flag
     } else {
         b.bit(0);
@@ -868,6 +873,11 @@ pub struct SliceCfg {
     /// HEVCCONCEALWEIGHTEDSLICES (SR1067): a segment after the first: (slice_segment_address, its Ceil(Log2(PicSizeInCtbsY)) bits,
     /// dependent_slice_segment_flag when the PPS enables dependent segments); None: the first segment.
     pub segment: Option<(u32, u32, Option<bool>)>,
+    /// HEVCJOIN (SR10782): the SPS has SAO on (slice_sao_luma_flag and _chroma_flag 0 are written); the PPS allows a deblocking override (the flag 0
+    /// is written); slice_cb_qp_offset and slice_cr_qp_offset, when the PPS says they are there.
+    pub sps_sao: bool,
+    pub deblocking_override: bool,
+    pub chroma_qp_offset: Option<[i32; 2]>,
 }
 
 pub fn slice_header(c: &SliceCfg) -> BitWriter {
@@ -906,6 +916,9 @@ pub fn slice_header_scc(c: &SliceCfg, s: &SliceScc) -> BitWriter {
         if c.sps_tmvp {
             b.flag(c.tmvp);
         }
+    }
+    if c.sps_sao {
+        b.u(0, 2);
     }
     if c.slice_type != 2 {
         let total = c.neg.iter().chain(c.pos.iter()).filter(|e| e.1).count() as u32;
@@ -972,10 +985,16 @@ pub fn slice_header_scc(c: &SliceCfg, s: &SliceScc) -> BitWriter {
         }
     }
     b.se(0); // slice_qp_delta
+    for v in c.chroma_qp_offset.into_iter().flatten() {
+        b.se(v);
+    }
     if let Some(o) = s.act_qp_offset {
         for v in o {
             b.se(v);
         }
+    }
+    if c.deblocking_override {
+        b.bit(0); // deblocking_filter_override_flag
     }
     if !c.deblocking_disabled {
         b.bit(1); // slice_loop_filter_across_slices_enabled_flag
