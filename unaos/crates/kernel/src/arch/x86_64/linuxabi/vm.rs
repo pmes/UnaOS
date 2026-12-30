@@ -19,7 +19,7 @@
 //!   original [`super::MMAP_BASE`]..[`super::MMAP_LIMIT`] (768 MiB) and [`MMAP2_BASE`]..[`MMAP2_LIMIT`] (448 GiB, above
 //!   the stack and the signal trampoline) — so `munmap`'d address space is reused and nothing collides with the ELF
 //!   window (which stays below 64 MiB in PML4[0] since WINDOW2, never handed to `mmap`; a static-PIE sits at `elf::PIE_BASE`).
-//! * The per-process cap is a budget on RESIDENT pages: [`HEAP_SHARE`] (the old 96 MiB cap, served from the kernel heap as
+//! * The per-process cap is a budget on RESIDENT pages: `HEAP_SHARE` (the old 96 MiB cap, served from the kernel heap as
 //!   before) plus every frame of the machine's Usable RAM above 16 MiB outside the heap window that the identity map
 //!   reaches (the user frame POOL, [`pool_alloc`]). A refusal prints `[linuxabi] resident limit: …` with both numbers.
 //!
@@ -35,15 +35,19 @@ use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::filewait::Miss;
-use super::{memory, AddrSpace, LinuxProc, ADDR, BRK_BASE, CANON_MAX, MMAP_BASE, MMAP_LIMIT, NX, P, PAGE, PS, STACK_PAGES, STACK_TOP, U, W};
+use super::{memory, AddrSpace, LinuxProc, ADDR, BRK_BASE, CANON_MAX, MMAP_BASE, MMAP_LIMIT, NX, OWN, P, PAGE, PS, STACK_PAGES, STACK_TOP, U, W};
 
 /// Second mmap window: above the stack (`STACK_TOP`) and the signal trampoline page, inside PML4[2] (never inherited).
 pub const MMAP2_BASE: u64 = 0x0000_0101_0000_0000;
 pub const MMAP2_LIMIT: u64 = 0x0000_017F_0000_0000;
 /// The main stack: 8 MiB, of which the top `STACK_PAGES` are mapped eagerly by the loader and the rest fault in.
 pub const STACK_LAZY_LO: u64 = STACK_TOP - (8 << 20);
-/// Heap-backed resident pages per process (the pre-SELFBUILD3 `MAX_PAGES`, 96 MiB); past it frames come from the pool.
-pub const HEAP_SHARE: usize = 24576;
+/// On a machine without a frame pool, the pages of a process that may come from the kernel heap (96 MiB). With a pool none does.
+const HEAP_SHARE: usize = 24576;
+/// The kernel heap is left this much by whatever a Linux program makes the kernel keep: asked before each thing that lasts.
+const HEAP_FLOOR: usize = 32 << 20;
+/// The most ranges a process may have (Linux's `max_map_count`).
+const VMAS_MOST: usize = 65_530;
 /// OS-available PTE bit 9: "resident but PROT_NONE" (the leaf is NOT present; its frame address is kept).
 pub const SWN: u64 = 1 << 9;
 const DIRTY: u64 = 1 << 6;
@@ -223,25 +227,42 @@ pub fn pool_alloc() -> Option<u64> {
     Some(f)
 }
 
-/// A zeroed data frame: from the kernel heap while `heap_ok` (the first [`HEAP_SHARE`] pages of a process), else the pool.
-/// MEMROOM (SR10268, design R6): a heap frame is also an ask of the kernel heap's global term (`usermem`, `What::Linux`,
-/// slotless): refused, the frame comes from the pool exactly as when the heap share is spent — so the shim's heap frames
-/// count in ring 3's `H` and two Linux processes can no longer take the heap's half.
-pub fn alloc_frame(heap_ok: bool) -> Option<u64> {
-    use crate::usermem::{self as um, Ask, Pool, What};
-    if heap_ok {
-        if let Ok(g) = um::ask(Ask { slot: um::SLOT_NONE, pool: Pool::Heap, bytes: PAGE, kernel_extra: 0, limit: u64::MAX, what: What::Linux }) {
-            if let Ok(l) = core::alloc::Layout::from_size_align(4096, 4096) {
-                let p = unsafe { alloc::alloc::alloc_zeroed(l) };
-                if !p.is_null() {
-                    um::commit(g);
-                    return Some(p as u64);
-                }
-            }
-            um::cancel(g);
+/// Is the kernel heap so low that a program may make the kernel keep nothing more? Then the call answers -ENOMEM.
+pub fn heap_low() -> bool {
+    let n = crate::allocator::heap_free();
+    HEAP_LEAST.fetch_min(n, Ordering::Relaxed);
+    n < HEAP_FLOOR
+}
+
+/// The least [`heap_low`] has seen (`tests linuxmem`).
+pub static HEAP_LEAST: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(usize::MAX);
+
+/// A zeroed frame for a page or a page table of a process: from the pool, or, on a machine that has none, from the kernel heap under
+/// its budget. The kept pages of files go before a program is refused (SR10795). `None` = refused; never a panic (SR10809).
+pub(super) fn frame() -> Option<u64> {
+    if crate::frames::source() == crate::frames::Source::None {
+        return heap_frame();
+    }
+    loop {
+        if let Some(f) = pool_alloc() {
+            return Some(f);
+        }
+        if !super::pages::give_back() {
+            return None;
         }
     }
-    pool_alloc()
+}
+
+fn heap_frame() -> Option<u64> {
+    use crate::usermem::{self as um, Ask, Pool, What};
+    let g = um::ask(Ask { slot: um::SLOT_NONE, pool: Pool::Heap, bytes: PAGE, kernel_extra: 0, limit: u64::MAX, what: What::Linux }).ok()?;
+    let p = core::alloc::Layout::from_size_align(4096, 4096).map_or(core::ptr::null_mut(), |l| unsafe { alloc::alloc::alloc_zeroed(l) });
+    if p.is_null() {
+        um::cancel(g);
+        return None;
+    }
+    um::commit(g);
+    Some(p as u64)
 }
 
 /// Give a data frame back to whichever allocator it came from.
@@ -260,9 +281,9 @@ pub fn free_frame(f: u64) {
     }
 }
 
-/// The per-process resident budget in pages: the heap share plus the whole pool.
+/// The most pages a process can hold: the whole pool (what all programs together may take of it is `usermem`'s).
 pub fn limit_pages() -> usize {
-    HEAP_SHARE + pool_total() as usize
+    if pool_total() == 0 { HEAP_SHARE } else { pool_total() as usize }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -341,20 +362,17 @@ impl AddrSpace {
 
     /// Budget check + one frame for this space. Prints the limit (once per space) on refusal.
     pub(super) fn take_frame(&self, va: u64) -> Result<u64, Refuse> {
-        let have = self.m.borrow().frames.len();
+        let have = self.pages();
         let limit = limit_pages();
-        let mut f = if have >= limit { None } else { alloc_frame(have < HEAP_SHARE) };
-        while f.is_none() && have < limit && super::pages::give_back() {
-            f = pool_alloc(); // SELFBUILD7 (SR10795): the kept pages of files go before a program is refused
-        }
+        let f = if have >= limit { None } else { frame() };
         match f {
             Some(f) => Ok(f),
             None => {
                 REFUSALS.fetch_add(1, Ordering::Relaxed);
                 if !self.vm.refused.replace(true) {
                     serial_println!(
-                        "[linuxabi] resident limit: resident={} pages limit={} pages ({} MiB = heap share {} + pool {}; pool in use {}) va={:#x} -> refused",
-                        have, limit, limit / 256, HEAP_SHARE, limit - HEAP_SHARE, POOL_PAGES_USED.load(Ordering::Relaxed), va
+                        "[linuxabi] resident limit: resident={} pages tables={} limit={} pages ({} MiB; pool in use {}) va={:#x} -> refused",
+                        have, self.tables.get(), limit, limit / 256, POOL_PAGES_USED.load(Ordering::Relaxed), va
                     );
                 }
                 Err(Refuse::Budget)
@@ -362,16 +380,26 @@ impl AddrSpace {
         }
     }
 
-    /// Install frame `f` (already owned and filled) at `va` with leaf `bits`.
-    pub(super) fn install(&self, va: u64, f: u64, bits: u64) {
-        let n = {
-            let mut m = self.m.borrow_mut();
-            m.frames.insert(f);
-            m.frames.len() as u64
+    /// Install frame `f` (already owned and filled) at `va` with leaf `bits`. `false` = no frame for a page table: `f` is given back.
+    #[must_use]
+    pub(super) fn install(&self, va: u64, f: u64, bits: u64) -> bool {
+        let Some(slot) = self.leaf_slot(va) else {
+            free_frame(f);
+            return false;
         };
-        let slot = self.leaf_slot(va);
-        unsafe { *slot = (f & ADDR) | bits };
-        PEAK_RESIDENT.fetch_max(n, Ordering::Relaxed);
+        unsafe { *slot = (f & ADDR) | OWN | bits };
+        self.held.set(self.held.get() + 1);
+        PEAK_RESIDENT.fetch_max(self.held.get() as u64, Ordering::Relaxed);
+        #[cfg(feature = "witness")]
+        if self.held.get() % 4096 == 0 {
+            let _ = heap_low();
+        }
+        true
+    }
+
+    /// [`install`](Self::install) for [`populate`](Self::populate).
+    fn put(&self, va: u64, f: u64, bits: u64) -> Result<(u64, u64), Refuse> {
+        if self.install(va, f, bits) { Ok((f, (f & ADDR) | bits)) } else { Err(Refuse::Budget) }
     }
 
     /// Back one page of a VMA. `Ok((frame, pte))`; a page already resident answers as it is.
@@ -396,21 +424,17 @@ impl AddrSpace {
                 super::pages::Got::No => {}
                 super::pages::Got::Page(f) => {
                     FAULTS_FILE.fetch_add(1, Ordering::Relaxed);
-                    // A store, or a second mapping of the page in this space (its frames are a set): the program's own copy.
-                    if write || self.m.borrow().frames.contains(&f) {
+                    if write {
+                        // The program's own copy.
                         let own = self.take_frame(va);
                         if let Ok(own) = own {
                             // SAFETY: both are whole frames behind the identity map; `own` is this call's alone.
                             unsafe { core::ptr::copy_nonoverlapping(f as *const u8, own as *mut u8, PAGE as usize) };
                         }
                         free_frame(f);
-                        let own = own?;
-                        self.install(va, own, bits);
-                        return Ok((own, (own & ADDR) | bits));
+                        return self.put(va, own?, bits);
                     }
-                    let bits = super::cow::cowify(bits);
-                    self.install(va, f, bits);
-                    return Ok((f, (f & ADDR) | bits));
+                    return self.put(va, f, super::cow::cowify(bits));
                 }
             }
         }
@@ -448,8 +472,7 @@ impl AddrSpace {
         } else {
             FAULTS_ANON.fetch_add(1, Ordering::Relaxed);
         }
-        self.install(va, f, bits);
-        Ok((f, (f & ADDR) | bits))
+        self.put(va, f, bits)
     }
 
     /// `copy_in`/`copy_out`'s hook: back an unbacked page the kernel is about to touch for ring 3.
@@ -487,43 +510,10 @@ impl AddrSpace {
     /// Set the hardware dirty bit after the kernel stored into a user page (MAP_SHARED write-back sees it).
     pub(super) fn mark_dirty(&self, va: u64) {
         if self.vm.vmas.iter().any(|v| v.shared && v.file.is_some()) {
-            let slot = self.leaf_slot(va & !(PAGE - 1));
-            unsafe { *slot |= DIRTY };
-        }
-    }
-
-    fn walk(&self, tbl: u64, shift: u32, base: u64, lo: u64, hi: u64, out: &mut Vec<(u64, u64)>) {
-        let span = 1u64 << shift;
-        let first = if lo > base { ((lo - base) >> shift) as usize } else { 0 };
-        let last = (((hi - base) + span - 1) >> shift).min(512) as usize;
-        for i in first..last {
-            let va = base + i as u64 * span;
-            let e = unsafe { *(tbl as *const u64).add(i) };
-            if shift == 12 {
-                if e & U != 0 && e & (P | SWN) != 0 && va >= lo && va < hi {
-                    out.push((va, e));
-                }
-                continue;
+            if let Some(slot) = self.leaf_at(va) {
+                unsafe { *slot |= DIRTY };
             }
-            if e & P == 0 || e & PS != 0 {
-                continue;
-            }
-            let t = e & ADDR;
-            if !self.m.borrow().tables.contains(&t) {
-                continue; // a kernel table: never ours to report
-            }
-            self.walk(t, shift - 9, va, lo, hi, out);
         }
-    }
-
-    /// Every USER leaf (present or PROT_NONE-resident) in `[lo, hi)`, in address order, skipping absent tables wholesale.
-    pub fn leaf_range(&self, lo: u64, hi: u64) -> Vec<(u64, u64)> {
-        let mut out = Vec::new();
-        let hi = hi.min(CANON_MAX);
-        if lo < hi {
-            self.walk(self.pml4, 39, 0, lo, hi, &mut out);
-        }
-        out
     }
 
     /// Drop one page (present or PROT_NONE-resident) and free its frame. `false` = nothing there.
@@ -533,23 +523,23 @@ impl AddrSpace {
         if e & U == 0 || e & (P | SWN) == 0 {
             return false;
         }
-        let slot = self.leaf_slot(va);
+        let Some(slot) = self.leaf_at(va) else { return false };
         unsafe { *slot = 0 };
-        let f = e & ADDR;
-        if self.m.borrow_mut().frames.remove(&f) {
-            free_frame(f);
+        if e & OWN != 0 {
+            self.held.set(self.held.get() - 1);
+            free_frame(e & ADDR);
         }
         true
     }
 
     /// Rewrite a resident leaf's protection (keeps its frame and dirty bit).
     fn reprotect(&self, va: u64, e: u64, r: bool, w: bool, x: bool) {
-        let slot = self.leaf_slot(va);
+        let Some(slot) = self.leaf_at(va) else { return };
         let mut b = Self::prot_bits(r, w, x);
         if e & super::cow::COW != 0 {
             b = super::cow::cowify(b); // SELFBUILD4: a shared page stays copy-on-write (W goes to CW)
         }
-        unsafe { *slot = (e & ADDR) | (e & DIRTY) | b };
+        unsafe { *slot = (e & ADDR) | (e & (DIRTY | OWN)) | b };
     }
 
     /// Write MAP_SHARED dirty pages in `[lo, hi)` back to their files; a page that reached its file is clean again, one that
@@ -574,11 +564,13 @@ impl AddrSpace {
         let ended = |i: usize| own && (crate::arch::sched::current_kill_armed() || (i % 256 == 255 && crate::fs::diskwait::pause()));
         for v in shared {
             let Some(pin) = v.file.as_ref() else { continue };
-            let mut dirty = self.leaf_range(lo.max(v.start), hi.min(v.end));
-            dirty.retain(|(_, e)| e & DIRTY != 0);
-            if dirty.is_empty() {
-                continue;
-            }
+            let (mut from, till) = (lo.max(v.start), hi.min(v.end));
+            let mut stop = None; // what the pages after this one are told without an ask
+            // Some thousand changed pages at a time, so that the list of them is small whatever the file's length (SR10809).
+            loop {
+            let dirty: Vec<(u64, u64)> = self.leaves(from, till).filter(|(_, e)| e & DIRTY != 0).take(16 * HOME_RUN).collect();
+            let Some((last, _)) = dirty.last() else { break };
+            from = last + PAGE;
             if home.busy {
                 home.miss(Miss::Busy, dirty.len(), &pin.path);
                 continue;
@@ -596,10 +588,11 @@ impl AddrSpace {
             // while this write waits for the disk sets its bit again and is written next time (all threads of a process
             // run on the session's core, so this core's flush reaches them). A page that did not get home gets its bit back.
             for (va, _) in &dirty {
-                unsafe { *self.leaf_slot(*va) &= !DIRTY };
+                if let Some(slot) = self.leaf_at(*va) {
+                    unsafe { *slot &= !DIRTY };
+                }
             }
             flush();
-            let mut stop = None; // what the pages after this one are told without an ask
             let mut i = 0;
             while i < dirty.len() {
                 if ended(i) {
@@ -634,13 +627,16 @@ impl AddrSpace {
                     }
                     home.miss(why, run, &pin.path);
                     for (va, _) in &dirty[i..i + run] {
-                        // SAFETY: as where the bit was cleared above: the leaf is resident and this space's.
-                        unsafe { *self.leaf_slot(*va) |= DIRTY };
+                        if let Some(slot) = self.leaf_at(*va) {
+                            // SAFETY: as where the bit was cleared above: the leaf is resident and this space's.
+                            unsafe { *slot |= DIRTY };
+                        }
                     }
                 } else {
                     n += run as u64;
                 }
                 i += run;
+            }
             }
         }
         WRITEBACK_PAGES.fetch_add(n, Ordering::Relaxed);
@@ -920,6 +916,9 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
         return -EINVAL;
     }
     let Some(len) = page_up(len) else { return -ENOMEM };
+    if p.asp.vm.vmas.len() >= VMAS_MOST {
+        return -ENOMEM;
+    }
     let (r, w, x) = (prot & 1 != 0, prot & 2 != 0, prot & 4 != 0);
     if w && x {
         return -EACCES; // W^X
@@ -985,15 +984,41 @@ pub(super) const STEP: u64 = 1 << 20;
 /// The most pages of a mapped file written home in one write.
 const HOME_RUN: usize = 256;
 
-/// Forget the translations of `pages` whose entries changed: one by one when they are few, all of them otherwise, none for none
+/// The pages whose entries changed, to forget their translations: one by one when they are few, all of them otherwise, none for none
 /// (an allocator's `madvise(DONTNEED)` often finds nothing there). Every thread of a process runs on this core.
-fn flush_of(pages: &[(u64, u64)]) {
-    if pages.len() > 32 {
-        return flush();
+struct Stale {
+    few: [u64; 32],
+    n: usize,
+}
+
+impl Stale {
+    fn new() -> Stale {
+        Stale { few: [0; 32], n: 0 }
     }
-    for (va, _) in pages {
-        x86_64::instructions::tlb::flush(x86_64::VirtAddr::new_truncate(*va));
+
+    fn add(&mut self, va: u64) {
+        if let Some(s) = self.few.get_mut(self.n) {
+            *s = va;
+        }
+        self.n += 1;
     }
+
+    fn flush(self) {
+        match self.few.get(..self.n) {
+            None => flush(),
+            Some(few) => few.iter().for_each(|va| x86_64::instructions::tlb::flush(x86_64::VirtAddr::new_truncate(*va))),
+        }
+    }
+}
+
+/// Drop every page of `[lo, hi)`.
+fn drop_pages(asp: &AddrSpace, lo: u64, hi: u64) {
+    let mut stale = Stale::new();
+    for (va, _) in asp.leaves(lo, hi) {
+        asp.drop_page(va);
+        stale.add(va);
+    }
+    stale.flush();
 }
 
 /// Write back, unmap and forget `[lo, hi)`. `false` = a changed page of a mapped file did not reach the disk but may: NOTHING was
@@ -1003,12 +1028,8 @@ pub(super) fn unmap_range(p: &mut LinuxProc, lo: u64, hi: u64) -> bool {
     if !p.asp.may_go(lo, hi) {
         return false;
     }
-    let pages = p.asp.leaf_range(lo, hi);
-    for (va, _) in &pages {
-        p.asp.drop_page(*va);
-    }
+    drop_pages(&p.asp, lo, hi);
     p.asp.vm.remove(lo, hi);
-    flush_of(&pages);
     true
 }
 
@@ -1024,7 +1045,7 @@ pub fn munmap(p: &mut LinuxProc, addr: u64, len: u64) -> i64 {
 
 /// Is every page of `[lo, hi)` either inside a VMA or resident (the ELF image, the eager stack)?
 fn mapped_all(p: &LinuxProc, lo: u64, hi: u64) -> bool {
-    p.asp.vm.holes(lo, hi).into_iter().all(|(a, b)| p.asp.leaf_range(a, b).len() as u64 == (b - a) / PAGE)
+    p.asp.vm.holes(lo, hi).into_iter().all(|(a, b)| p.asp.leaves(a, b).count() as u64 == (b - a) / PAGE)
 }
 
 /// `mprotect(addr, len, prot)` (10).
@@ -1038,16 +1059,17 @@ pub fn mprotect(p: &mut LinuxProc, addr: u64, len: u64, prot: u64) -> i64 {
     if w && x {
         return -EACCES;
     }
-    if end > CANON_MAX || !mapped_all(p, addr, end) {
+    if end > CANON_MAX || p.asp.vm.vmas.len() >= VMAS_MOST || !mapped_all(p, addr, end) {
         return -ENOMEM;
     }
     let r = r || w || x;
     p.asp.vm.protect(addr, end, r, w, x);
-    let pages = p.asp.leaf_range(addr, end);
-    for (va, e) in &pages {
-        p.asp.reprotect(*va, *e, r, w, x);
+    let mut stale = Stale::new();
+    for (va, e) in p.asp.leaves(addr, end) {
+        p.asp.reprotect(va, e, r, w, x);
+        stale.add(va);
     }
-    flush_of(&pages);
+    stale.flush();
     0
 }
 
@@ -1066,11 +1088,7 @@ pub fn madvise(p: &mut LinuxProc, addr: u64, len: u64, advice: u64) -> i64 {
         }
         let vmas: Vec<(u64, u64)> = p.asp.vm.vmas.iter().filter(|v| v.end > addr && v.start < end).map(|v| (v.start.max(addr), v.end.min(end))).collect();
         for (a, b) in vmas {
-            let pages = p.asp.leaf_range(a, b);
-            for (va, _) in &pages {
-                p.asp.drop_page(*va);
-            }
-            flush_of(&pages);
+            drop_pages(&p.asp, a, b);
         }
     }
     0
@@ -1122,11 +1140,17 @@ pub fn mincore(p: &mut LinuxProc, addr: u64, len: u64, vec: u64) -> i64 {
     if end > CANON_MAX || !mapped_all(p, addr, end) {
         return -ENOMEM;
     }
-    let mut v = alloc::vec![0u8; pages];
-    for (va, _) in p.asp.leaf_range(addr, end) {
-        v[((va - addr) / PAGE) as usize] = 1;
+    for from in (0..pages).step_by(512) {
+        let (at, mut v) = (addr + from as u64 * PAGE, [0u8; 512]);
+        let v = &mut v[..(pages - from).min(512)];
+        for (va, _) in p.asp.leaves(at, at + v.len() as u64 * PAGE) {
+            v[((va - at) / PAGE) as usize] = 1;
+        }
+        if !p.asp.copy_out(vec.saturating_add(from as u64), v, false) {
+            return -EFAULT;
+        }
     }
-    if p.asp.copy_out(vec, &v, false) { 0 } else { -EFAULT }
+    0
 }
 
 /// `brk(want)` (12): a lazy anonymous VMA `[BRK_BASE, page_up(brk))`.
@@ -1143,11 +1167,8 @@ pub fn brk(p: &mut LinuxProc, want: u64) -> i64 {
         p.asp.vm.remove(BRK_BASE, cur_end);
         p.asp.vm.insert(Vma::anon(BRK_BASE, end, true));
     } else if end < cur_end {
-        for (va, _) in p.asp.leaf_range(end, cur_end) {
-            p.asp.drop_page(va);
-        }
+        drop_pages(&p.asp, end, cur_end);
         p.asp.vm.remove(end, cur_end);
-        flush();
     }
     p.brk_mapped = end;
     if want < p.brk && want < end {

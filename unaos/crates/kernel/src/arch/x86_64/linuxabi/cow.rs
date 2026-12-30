@@ -16,16 +16,15 @@
 //!   so a page first touched after the fork is shared too;
 //! * a write fault on a [`COW`] leaf whose [`CW`] is set copies the frame if another space still holds it, else takes the
 //!   frame back writable ([`AddrSpace::cow_break`]); a kernel store (`copy_out`, `writable_range`) breaks it the same way;
-//! * [`REFS`] counts the spaces holding a frame (only frames held by two or more); `vm::free_frame` asks [`unshare`]
+//! * [`COUNTS`] counts the spaces holding a frame; `vm::free_frame` asks [`unshare`]
 //!   first, so a frame goes back to the heap or the pool only when its last holder drops it.
 //!
 //! All Linux tasks of a session run on one core (LINUXABI2), so a CR3 reload after the parent's PTEs are downgraded is
 //! the whole TLB shoot-down.
 
-use super::{vm, AddrSpace, ADDR, CANON_MAX, NX, P, PAGE, U, W};
-use alloc::collections::BTreeMap;
+use super::{vm, AddrSpace, ADDR, CANON_MAX, NX, OWN, P, PAGE, U, W};
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 
 /// OS-available PTE bit 10: "shared copy-on-write" (the leaf is read-only until a write breaks it).
 pub const COW: u64 = 1 << 10;
@@ -34,8 +33,45 @@ pub const CW: u64 = 1 << 11;
 /// A MAP_SHARED VMA with at most this many pages is faulted in whole before a fork (so the child shares every page).
 pub const SHARED_PREFAULT: u64 = 16384;
 
-/// Frames held by two or more address spaces: frame -> holders.
-static REFS: crate::sync::Mutex<BTreeMap<u64, u32>> = crate::sync::Mutex::new(BTreeMap::new());
+/// How many hold each frame, 0 and 1 being one holder: a count for every page between the lowest and the highest address a frame can
+/// have, made once and never grown (2 bytes for 4 KiB). It was a tree that grew with each shared page, on the kernel heap, and a fork
+/// of a large process could take the last of that heap (LEDGER SR10809).
+static COUNTS: crate::sync::Mutex<Option<(u64, &'static [AtomicU16])>> = crate::sync::Mutex::new(None);
+
+fn counts() -> Option<(u64, &'static [AtomicU16])> {
+    x86_64::instructions::interrupts::without_interrupts(|| *COUNTS.lock())
+}
+
+/// The counts are there, made now if need be; `false` = no memory for them, and no Linux program starts.
+pub(super) fn ready() -> bool {
+    if counts().is_some() {
+        return true;
+    }
+    let (lo, hi) = if crate::frames::source() == crate::frames::Source::None {
+        let (a, b) = crate::allocator::heap_bounds();
+        (a as u64 & !(PAGE - 1), b as u64)
+    } else {
+        crate::frames::span()
+    };
+    let n = hi.saturating_sub(lo).div_ceil(PAGE) as usize;
+    let mut v: Vec<AtomicU16> = Vec::new();
+    if n == 0 || v.try_reserve_exact(n).is_err() {
+        serial_println!("[linuxabi] no memory for the counts of {} pages", n);
+        return false;
+    }
+    v.resize_with(n, || AtomicU16::new(0));
+    let v = x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut c = COUNTS.lock();
+        if c.is_some() { Some(v) } else { *c = Some((lo, v.leak())); None }
+    });
+    drop(v); // another program was first
+    true
+}
+
+fn count(f: u64) -> Option<&'static AtomicU16> {
+    let (lo, c) = counts()?;
+    c.get((f.checked_sub(lo)? / PAGE) as usize)
+}
 
 // ---- counters (the `tests selfbuild4` kernel line) ----
 pub static COW_FORKS: AtomicU64 = AtomicU64::new(0);
@@ -46,30 +82,19 @@ pub static COW_COPIES: AtomicU64 = AtomicU64::new(0);
 /// Write faults / kernel stores that found the frame no longer shared and took it back writable without a copy.
 pub static COW_REUSES: AtomicU64 = AtomicU64::new(0);
 
-/// One more holder of `f`: an address space, or the kept pages of a file (`pages.rs`).
-pub(super) fn share(f: u64) {
-    x86_64::instructions::interrupts::without_interrupts(|| *REFS.lock().entry(f).or_insert(1) += 1);
+/// One more holder of `f`: an address space, or the kept pages of a file (`pages.rs`). `false` = it cannot be counted: not shared.
+#[must_use]
+pub(super) fn share(f: u64) -> bool {
+    count(f).is_some_and(|c| c.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.max(1).checked_add(1)).is_ok())
 }
 
 /// One holder lets go of `f`: `true` = another space still holds it (do NOT free it).
 pub fn unshare(f: u64) -> bool {
-    x86_64::instructions::interrupts::without_interrupts(|| {
-        let mut r = REFS.lock();
-        match r.get_mut(&f) {
-            Some(c) => {
-                *c -= 1;
-                if *c <= 1 {
-                    r.remove(&f);
-                }
-                true
-            }
-            None => false,
-        }
-    })
+    count(f).is_some_and(|c| c.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| match n { 0 | 1 => None, 2 => Some(0), n => Some(n - 1) }).is_ok())
 }
 
 pub(super) fn holders(f: u64) -> u32 {
-    x86_64::instructions::interrupts::without_interrupts(|| REFS.lock().get(&f).copied().unwrap_or(1))
+    count(f).map_or(1, |c| c.load(Ordering::Acquire).max(1) as u32)
 }
 
 /// Turn leaf `bits` into its copy-on-write form: W moves into [`CW`].
@@ -94,27 +119,29 @@ impl AddrSpace {
                 }
             }
         }
-        let list: Vec<(u64, u64)> = {
-            let frames = &self.m.borrow().frames;
-            self.leaf_range(0, CANON_MAX).into_iter().filter(|(_, e)| frames.contains(&(e & ADDR))).collect()
-        };
-        let mut c = AddrSpace::new();
+        let mut c = AddrSpace::new()?;
         c.vm = self.vm.clone();
         let keep = P | W | U | NX | vm::SWN | COW | CW;
         let mut n = 0u64;
-        for (va, e) in list {
+        let mut whole = true;
+        for (va, e) in self.leaves(0, CANON_MAX).filter(|(_, e)| e & OWN != 0) {
             let f = e & ADDR;
             let in_shared = self.vm.find(va).is_some_and(|v| v.shared);
             let bits = if in_shared { e & keep & !(COW | CW) } else if e & COW != 0 { e & keep } else { cowify(e & keep) };
-            if !in_shared {
-                let slot = self.leaf_slot(va);
-                unsafe { *slot = f | (e & (1 << 6)) | bits }; // the parent keeps its dirty bit (MAP_SHARED write-back)
+            if !in_shared && let Some(slot) = self.leaf_at(va) {
+                unsafe { *slot = f | (e & (1 << 6)) | OWN | bits }; // the parent keeps its dirty bit (MAP_SHARED write-back)
             }
-            share(f);
-            c.install(va, f, bits);
+            whole = share(f) && c.install(va, f, bits);
+            if !whole {
+                break; // no frame for the child's tables: the parent takes its pages back one by one as it writes them
+            }
             n += 1;
         }
         unsafe { super::memory::load_cr3(super::memory::current_cr3()) };
+        if !whole {
+            c.free_frames();
+            return None;
+        }
         COW_FORKS.fetch_add(1, Ordering::Relaxed);
         COW_SHARED.fetch_add(n, Ordering::Relaxed);
         Some(c)
@@ -135,15 +162,13 @@ impl AddrSpace {
             let nf = self.take_frame(va).ok()?;
             unsafe { core::ptr::copy_nonoverlapping(f as *const u8, nf as *mut u8, PAGE as usize) };
             unshare(f);
-            self.m.borrow_mut().frames.remove(&f);
-            self.m.borrow_mut().frames.insert(nf);
             COW_COPIES.fetch_add(1, Ordering::Relaxed);
             nf
         } else {
             COW_REUSES.fetch_add(1, Ordering::Relaxed);
             f
         };
-        let slot = self.leaf_slot(va);
+        let slot = self.leaf_at(va)?;
         unsafe {
             *slot = nf | bits;
             core::arch::asm!("invlpg [{}]", in(reg) va, options(nostack, preserves_flags));

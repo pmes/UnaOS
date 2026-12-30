@@ -66,10 +66,10 @@ pub mod cost; // SELFBUILD7 (SR10795): where a program's time goes
 pub mod calls; // SELFBUILD7 (SR10792): the last file calls that failed
 #[cfg(feature = "witness")]
 pub mod keptpages; // SELFBUILD7 (SR10795): `tests keptpages`
+pub mod linuxmem;
 pub mod selfbuild7; // SELFBUILD7 (SR10794): `tests selfbuild7`
 pub mod filewait; // LNXZEROPAGE (SR10336): a page's file reads, and `tests filewait`
 
-use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -88,9 +88,6 @@ pub const MMAP_BASE: u64 = 0x0000_0100_4000_0000;
 pub const MMAP_LIMIT: u64 = 0x0000_0100_7000_0000;
 pub const STACK_TOP: u64 = 0x0000_0100_8000_0000;
 pub const STACK_PAGES: u64 = 128;
-/// Pre-SELFBUILD3 per-process cap (96 MiB). SELFBUILD3: now the HEAP-backed share of a RESIDENT budget (`vm::HEAP_SHARE`,
-/// `vm::limit_pages` = this + the user frame pool); kept for the doc trail.
-pub const MAX_PAGES: usize = vm::HEAP_SHARE;
 
 const P: u64 = 1;
 const W: u64 = 2;
@@ -104,64 +101,68 @@ const CANON_MAX: u64 = 0x0000_8000_0000_0000;
 // Address space
 // ---------------------------------------------------------------------------------------------
 
-/// A private x86_64 address space built over the kernel's. Owns every table it created/cloned and every
-/// data frame; [`AddrSpace::release`] frees them all.
-/// SELFBUILD3 (B353): the tables/frames bookkeeping sits in a `RefCell` so a kernel-side `copy_in`/`copy_out` through a
-/// shared borrow can back a lazy page (`vm.rs`); `vm` is the VMA list (lazy ranges: resident only once touched).
+/// A private x86_64 address space built over the kernel's. What it owns is written in its own page tables: [`MINE`] on the entry of
+/// a table it made, [`OWN`] on the leaf of a page it holds; [`AddrSpace::release`] walks them. No list of pages or tables is kept
+/// anywhere, so a process of any size costs the kernel heap nothing (LEDGER SR10809).
+/// SELFBUILD3 (B353): the two counts sit in `Cell`s so a kernel-side `copy_in`/`copy_out` through a shared borrow can back a
+/// lazy page (`vm.rs`); `vm` is the VMA list (lazy ranges: resident only once touched).
 pub struct AddrSpace {
     pub pml4: u64,
-    m: core::cell::RefCell<Mm>,
+    /// Pages held (leaves with [`OWN`]), and page tables, this one included.
+    held: core::cell::Cell<usize>,
+    tables: core::cell::Cell<usize>,
     pub vm: vm::Vm,
 }
 
-struct Mm {
-    tables: Vec<u64>,
-    frames: BTreeSet<u64>,
-}
-
-fn dealloc_frame(f: u64) {
-    if let Ok(l) = core::alloc::Layout::from_size_align(4096, 4096) {
-        unsafe { alloc::alloc::dealloc(f as *mut u8, l) };
-    }
-}
+/// Bit 52, the system's in every entry: this space made the table the entry leads to.
+const MINE: u64 = 1 << 52;
+/// Bit 52 of a leaf: this space holds the page, once.
+const OWN: u64 = 1 << 52;
 
 impl AddrSpace {
-    pub fn new() -> Self {
-        let pml4 = memory::alloc_page_frame();
+    /// `None` = no memory for it: nothing was taken.
+    pub fn new() -> Option<Self> {
+        if !cow::ready() {
+            return None;
+        }
+        let pml4 = vm::frame()?;
+        let a = AddrSpace { pml4, held: core::cell::Cell::new(0), tables: core::cell::Cell::new(1), vm: vm::Vm::default() };
+        for i in 0..512 {
+            a.kernels(i);
+        }
+        Some(a)
+    }
+
+    /// Entry `i` of the top table as the kernel has it. PML4[2] is the shared U1a window / the slots' private window: never inherited.
+    fn kernels(&self, i: usize) {
+        // SAFETY: both are whole page tables behind the identity map and `i` < 512; this space's is written by its one owner.
         unsafe {
             let k = (memory::kernel_cr3() & ADDR) as *const u64;
-            let p = pml4 as *mut u64;
-            for i in 0..512 {
-                *p.add(i) = *k.add(i);
-            }
-            // PML4[2] is the shared U1a window / the slots' private window: never inherit it.
-            *p.add(2) = 0;
+            *(self.pml4 as *mut u64).add(i) = if i == 2 { 0 } else { *k.add(i) };
         }
-        let mut tables = Vec::new();
-        tables.push(pml4);
-        AddrSpace { pml4, m: core::cell::RefCell::new(Mm { tables, frames: BTreeSet::new() }), vm: vm::Vm::default() }
     }
 
     pub fn pages(&self) -> usize {
-        self.m.borrow().frames.len()
+        self.held.get()
     }
 
-    fn new_table(&self) -> u64 {
-        let f = memory::alloc_page_frame();
-        self.m.borrow_mut().tables.push(f);
-        f
+    /// An empty page table, a frame of the pool like any page of the process; `None` = none left.
+    fn new_table(&self) -> Option<u64> {
+        let f = vm::frame()?;
+        self.tables.set(self.tables.get() + 1);
+        Some(f)
     }
 
-    fn clone_table(&self, src: u64) -> u64 {
-        let f = memory::alloc_page_frame();
+    fn clone_table(&self, src: u64) -> Option<u64> {
+        let f = self.new_table()?;
+        // SAFETY: `src` is a live table of the kernel's, `f` a fresh frame only this call knows; both whole, behind the identity map.
         unsafe { core::ptr::copy_nonoverlapping(src as *const u64, f as *mut u64, 512) };
-        self.m.borrow_mut().tables.push(f);
-        f
+        Some(f)
     }
 
     /// Replace a huge leaf (`shift` 30 = 1 GiB, 21 = 2 MiB) by an equivalent table one level down.
-    fn split_huge(&self, e: u64, shift: u32) -> u64 {
-        let f = self.new_table();
+    fn split_huge(&self, e: u64, shift: u32) -> Option<u64> {
+        let f = self.new_table()?;
         let t = f as *mut u64;
         unsafe {
             if shift == 30 {
@@ -182,29 +183,90 @@ impl AddrSpace {
                 }
             }
         }
-        f
+        Some(f)
     }
 
-    /// Walk to `va`'s leaf slot, creating / cloning / splitting private tables on the way.
-    fn leaf_slot(&self, va: u64) -> *mut u64 {
+    /// Walk to `va`'s leaf slot, creating / cloning / splitting private tables on the way. `None` = no frame for one: what was made
+    /// stays, empty, for the next try or the end.
+    fn leaf_slot(&self, va: u64) -> Option<*mut u64> {
         let mut tbl = self.pml4 as *mut u64;
         for shift in [39u32, 30, 21] {
             let idx = ((va >> shift) & 511) as usize;
             let ep = unsafe { tbl.add(idx) };
             let e = unsafe { *ep };
             let next = if e & P == 0 {
-                self.new_table()
+                self.new_table()?
             } else if e & PS != 0 && shift != 39 {
-                self.split_huge(e, shift)
+                self.split_huge(e, shift)?
+            } else if e & MINE != 0 {
+                e & ADDR
             } else {
-                let t = e & ADDR;
-                let mine = self.m.borrow().tables.contains(&t);
-                if mine { t } else { self.clone_table(t) }
+                self.clone_table(e & ADDR)?
             };
-            unsafe { *ep = next | P | W | U };
+            unsafe { *ep = next | P | W | U | MINE };
             tbl = next as *mut u64;
         }
-        unsafe { tbl.add(((va >> 12) & 511) as usize) }
+        Some(unsafe { tbl.add(((va >> 12) & 511) as usize) })
+    }
+
+    /// The leaf slot of `va` when this space's own tables reach it: nothing is made.
+    fn leaf_at(&self, va: u64) -> Option<*mut u64> {
+        if va >= CANON_MAX {
+            return None;
+        }
+        let mut tbl = self.pml4;
+        for shift in [39u32, 30, 21] {
+            // SAFETY: `tbl` is this space's top table or one marked as made by it: whole, live, behind the identity map; the index is < 512.
+            let e = unsafe { *(tbl as *const u64).add(((va >> shift) & 511) as usize) };
+            if e & (P | MINE) != P | MINE {
+                return None;
+            }
+            tbl = e & ADDR;
+        }
+        // SAFETY: as above, for the last table.
+        Some(unsafe { (tbl as *mut u64).add(((va >> 12) & 511) as usize) })
+    }
+
+    /// The first USER leaf (present or PROT_NONE-resident) at or after `from` and below `hi`, skipping absent tables wholesale.
+    fn next_leaf(&self, from: u64, hi: u64) -> Option<(u64, u64)> {
+        let (mut va, hi) = (from & !(PAGE - 1), hi.min(CANON_MAX));
+        'table: while va < hi {
+            let mut tbl = self.pml4;
+            for shift in [39u32, 30, 21] {
+                // SAFETY: as `leaf_at`.
+                let e = unsafe { *(tbl as *const u64).add(((va >> shift) & 511) as usize) };
+                if e & (P | MINE) != P | MINE {
+                    va = ((va >> shift) + 1) << shift;
+                    continue 'table;
+                }
+                tbl = e & ADDR;
+            }
+            loop {
+                // SAFETY: as `leaf_at`.
+                let e = unsafe { *(tbl as *const u64).add(((va >> 12) & 511) as usize) };
+                if e & U != 0 && e & (P | vm::SWN) != 0 {
+                    return Some((va, e));
+                }
+                va += PAGE;
+                if va >= hi {
+                    return None;
+                }
+                if va & ((2 << 20) - 1) == 0 {
+                    continue 'table;
+                }
+            }
+        }
+        None
+    }
+
+    /// Every such leaf of `[lo, hi)` in address order, one by one: nothing is collected, and the page just given may be changed or dropped.
+    pub fn leaves(&self, lo: u64, hi: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
+        let mut at = lo;
+        core::iter::from_fn(move || {
+            let (va, e) = self.next_leaf(at, hi)?;
+            at = va + PAGE;
+            Some((va, e))
+        })
     }
 
     /// Software walk (no allocation): the leaf PTE for `va`, if present.
@@ -253,10 +315,7 @@ impl AddrSpace {
             return false;
         }
         match self.take_frame(va) {
-            Ok(f) => {
-                self.install(va, f, Self::leaf_bits(w, x));
-                true
-            }
+            Ok(f) => self.install(va, f, Self::leaf_bits(w, x)),
             Err(_) => false,
         }
     }
@@ -266,9 +325,9 @@ impl AddrSpace {
         if w && x {
             return false;
         }
-        let Some((f, _)) = self.user_page(va) else { return false };
-        let slot = self.leaf_slot(va & !(PAGE - 1));
-        unsafe { *slot = (f & ADDR) | Self::leaf_bits(w, x) };
+        let Some((f, e)) = self.user_page(va) else { return false };
+        let Some(slot) = self.leaf_at(va) else { return false };
+        unsafe { *slot = (f & ADDR) | (e & OWN) | Self::leaf_bits(w, x) };
         true
     }
 
@@ -359,67 +418,54 @@ impl AddrSpace {
         true
     }
 
-    /// LINUXABI2 fork: a new address space holding a byte-for-byte EAGER copy of every RESIDENT private data page (same
-    /// perms; SELFBUILD3: PROT_NONE-resident pages too) and the same VMA list, so unbacked pages stay lazy in the child.
-    /// No copy-on-write: this kernel's page-fault path has no hook to resolve a write fault on a shared read-only page.
-    #[allow(dead_code)] // SELFBUILD4: fork shares frames copy-on-write now (`cow.rs` `fork_cow`)
-    pub fn fork_copy(&self) -> Option<AddrSpace> {
-        let list: Vec<(u64, u64)> = {
-            let frames = &self.m.borrow().frames;
-            self.leaf_range(0, CANON_MAX).into_iter().filter(|(_, e)| frames.contains(&(e & ADDR))).collect()
-        };
-        let mut c = AddrSpace::new();
-        c.vm = self.vm.clone();
-        for (va, e) in list {
-            let Ok(cf) = c.take_frame(va) else {
-                c.vm.vmas.clear();
-                c.free_frames();
-                return None;
-            };
-            unsafe { core::ptr::copy_nonoverlapping((e & ADDR) as *const u8, cf as *mut u8, 4096) };
-            c.install(va, cf, e & (P | W | U | NX | vm::SWN));
-        }
-        Some(c)
-    }
-
     /// LINUXABI2 execve: drop every user mapping but KEEP this PML4 (the task's `user_cr3` must stay valid). The kernel half
     /// is restored from the kernel's PML4, the TLB is flushed (caller is running on this space), THEN the old tables/frames are freed.
     /// The VMA list is emptied. The caller has written the MAP_SHARED pages back (`vm::AddrSpace::writeback`).
     pub fn reset(&mut self) {
-        unsafe {
-            let k = (memory::kernel_cr3() & ADDR) as *const u64;
-            let p = self.pml4 as *mut u64;
-            for i in 0..512 {
-                *p.add(i) = *k.add(i);
-            }
-            *p.add(2) = 0;
-            memory::load_cr3(memory::current_cr3());
-        }
-        let m = self.m.get_mut();
-        for f in core::mem::take(&mut m.frames) {
-            vm::free_frame(f);
-        }
-        let pml4 = self.pml4;
-        for t in core::mem::take(&mut m.tables) {
-            if t != pml4 {
-                dealloc_frame(t);
-            }
-        }
-        m.tables.push(pml4);
         self.vm.vmas.clear();
+        self.release();
     }
 
     /// Free every frame and table. Call only when no core can be running on `pml4`.
     /// The caller of a process's end has written the MAP_SHARED pages back first (`proc::gc`, `run_inner`).
     pub fn free_frames(&mut self) {
-        self.vm.vmas.clear();
-        let m = self.m.get_mut();
-        for f in core::mem::take(&mut m.frames) {
-            vm::free_frame(f);
+        if self.tables.get() == 0 {
+            return; // done before
         }
-        for t in core::mem::take(&mut m.tables) {
-            dealloc_frame(t);
+        self.reset();
+        self.tables.set(0);
+        vm::free_frame(self.pml4);
+    }
+
+    /// Give back every page and every table but the top one, which is the kernel's again.
+    fn release(&self) {
+        for i in 0..512 {
+            // SAFETY: the top table is whole and behind the identity map.
+            let e = unsafe { *(self.pml4 as *const u64).add(i) };
+            if e & (P | MINE) == P | MINE {
+                // The entry goes first and with it the translations; only then are the frames under it anyone's.
+                self.kernels(i);
+                // SAFETY: the same tables stay loaded; the kernel's half of them is not changed.
+                unsafe { memory::load_cr3(memory::current_cr3()) };
+                Self::free_tree(e & ADDR, 30);
+            }
         }
+        self.held.set(0);
+        self.tables.set(1);
+    }
+
+    /// The table `tbl`, whose entries map `1 << shift` bytes each, with all it leads to that is the space's own.
+    fn free_tree(tbl: u64, shift: u32) {
+        for i in 0..512 {
+            // SAFETY: a table this space made, whole and behind the identity map, that nothing leads to any more.
+            let e = unsafe { *(tbl as *const u64).add(i) };
+            if shift > 12 && e & (P | MINE) == P | MINE {
+                Self::free_tree(e & ADDR, shift - 9);
+            } else if shift == 12 && e & OWN != 0 && e & (P | vm::SWN) != 0 {
+                vm::free_frame(e & ADDR);
+            }
+        }
+        vm::free_frame(tbl);
     }
 }
 
@@ -677,6 +723,7 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     f("selfbuild5", selfbuild5::selftest);
     f("selfbuild6", selfbuild6::selftest);
     f("selfbuild7", selfbuild7::selftest);
+    f("linuxmem", linuxmem::selftest);
     #[cfg(feature = "witness")]
     f("keptpages", keptpages::selftest);
 }
@@ -834,7 +881,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         return Err(String::from(CLOSED));
     }
     // PATHAUTH3 R1a (SR10269): captured here, once; every door of the session's processes acts as it
-    let mut asp = AddrSpace::new();
+    let Some(mut asp) = AddrSpace::new() else { return Err(String::from("not enough memory to start a program (-ENOMEM)")) };
     asp.vm.who = principal.clone();
     // PATHAUTH3 R2.4 (SR10269): bind the image object as the captured principal before anything is built from it.
     let pin = match exec::bind(&dynfull, &principal) {

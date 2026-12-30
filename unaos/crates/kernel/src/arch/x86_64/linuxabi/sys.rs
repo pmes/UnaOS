@@ -1013,6 +1013,10 @@ fn now_ts(p: &LinuxProc, clock: u64, buf: u64) -> i64 {
 }
 
 pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u64; 6]) -> i64 {
+    // What makes the kernel keep more for a program (a range, a child, a thread, a pipe, a queue) is refused while its heap is low (SR10809).
+    if matches!(nr, 9 | 22 | 25 | 53 | 56 | 57 | 58 | 284 | 290 | 291 | 293 | 435) && super::vm::heap_low() {
+        return una_abi::ENOMEM;
+    }
     match nr {
         0 => do_read(p, a[0], a[1], a[2], None),
         1 => do_write(p, a[0], a[1], a[2], None),

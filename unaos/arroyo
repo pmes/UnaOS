@@ -4106,7 +4106,7 @@ build_selfbuild_x86() {
     build_selfbuild7_cargo # SELFBUILD7 (SR10797): LIB/rustc/bin/cargo + LIB/rustc/ws
     ( cd "${WORKSPACE_DIR}/target" && for _f in TCC.LNX PROBE.LNX SYSKAT.LNX SYSKAT2.LNX SYSKAT3.LNX SYSKAT4.LNX RUST.LNX HELLO.C PRINTF.C; do if [ -f "$_f" ]; then echo "   SELFBUILD1: sha256 $(sha256_of "$_f")  $_f"; fi; done )
     local _p _st="" _ns=""   # SMALLFIX (B380): one summary line; each not_staged entry has its own `not staged … reason=` line above
-    for _p in SYSKAT.LNX SYSKAT2.LNX SYSKAT3.LNX SYSKAT4.LNX SYSKAT5.LNX SYSKAT6.LNX SYSKAT7.LNX TCC.LNX PROBE.LNX RUST.LNX LLD.LNX LIB/libc.a LIB/rust LIB/dyn LIB/rustc LIB/rustc/lib/rustlib/src LIB/rustc/bin/cargo; do
+    for _p in SYSKAT.LNX SYSKAT2.LNX SYSKAT3.LNX SYSKAT4.LNX SYSKAT5.LNX SYSKAT6.LNX SYSKAT7.LNX MEMHOG.LNX TCC.LNX PROBE.LNX RUST.LNX LLD.LNX LIB/libc.a LIB/rust LIB/dyn LIB/rustc LIB/rustc/lib/rustlib/src LIB/rustc/bin/cargo; do
         if [ -e "${WORKSPACE_DIR}/target/$_p" ]; then _st="$_st${_st:+,}$_p"; else _ns="$_ns${_ns:+,}$_p"; fi
     done
     echo "   SELFBUILD: staged=[$_st] not_staged=[$_ns]"
@@ -4189,6 +4189,14 @@ build_selfbuild5_x86() {
         cp "$sb/SYSKAT7.LNX" "${WORKSPACE_DIR}/target/SYSKAT7.LNX"
     else
         _sb_skip 7 SYSKAT7.LNX "$(_sb_kat_why "$sb/SYSKAT7.LNX")"; rm -f "${WORKSPACE_DIR}/target/SYSKAT7.LNX"
+    fi
+    # MEMHOG.LNX (SR10809): takes memory until refused, then forks; argv: the most MiB
+    rm -f "$sb/MEMHOG.LNX"
+    if _lnx_kat "$sb/MEMHOG.LNX" "$c/memhog.c" -mno-red-zone \
+        && { _lnx_deferred 7 MEMHOG.LNX || "$sb/MEMHOG.LNX" 64 | grep -q "^memhog ok held_mib=64 forked=15 refused=0 after=ok$"; }; then
+        cp "$sb/MEMHOG.LNX" "${WORKSPACE_DIR}/target/MEMHOG.LNX"
+    else
+        _sb_skip 7 MEMHOG.LNX "$(_sb_kat_why "$sb/MEMHOG.LNX")"; rm -f "${WORKSPACE_DIR}/target/MEMHOG.LNX"
     fi
     # LLD.LNX: STATIC-PIE (WINDOW2, B361, R85 "relinked as PIE"): ET_DYN, no PT_INTERP, no DT_NEEDED — the shim places it at its
     # PIE base above the low window (a 68 MB ET_EXEC at 0x400000 overlays the kernel's low identity map), glibc's own

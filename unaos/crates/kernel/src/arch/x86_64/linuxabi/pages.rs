@@ -103,8 +103,7 @@ impl Cache {
             return Some(Got::Eof);
         }
         let f = *k.pages.get(&page)?;
-        cow::share(f);
-        Some(Got::Page(f))
+        cow::share(f).then_some(Got::Page(f))
     }
 
     /// Up to `n` frames nobody maps, from the files longest unused.
@@ -199,6 +198,9 @@ pub fn page(pin: &ObjRef, off: u64) -> Result<Got, crate::fs::vfs::VfsError> {
                 break;
             }
         }
+        if vm::heap_low() {
+            break; // the list of kept pages is on the kernel heap (SR10809)
+        }
         let Some(f) = vm::pool_alloc() else { break };
         // SAFETY: `f` is a fresh, zeroed frame of the pool that only this call knows, reached through the identity map as every
         // frame `populate` fills; `b` is at most one page.
@@ -211,11 +213,11 @@ pub fn page(pin: &ObjRef, off: u64) -> Result<Got, crate::fs::vfs::VfsError> {
             if k.pages.contains_key(&(at + i as u64)) {
                 return false; // another thread read it meanwhile
             }
+            if i == 0 && !cow::share(f) {
+                return false;
+            }
             k.pages.insert(at + i as u64, f);
             c.pages += 1;
-            if i == 0 {
-                cow::share(f);
-            }
             true
         });
         if !kept {

@@ -139,12 +139,19 @@ pub fn mremap(p: &mut LinuxProc, old: u64, old_len: u64, new_len: u64, flags: u6
         }
     };
     let moved = old_len.min(new_len);
-    let leaves: Vec<(u64, u64)> = p.asp.leaf_range(old, old + moved);
-    for &(va, e) in leaves.iter() {
-        let from = p.asp.leaf_slot(va);
-        unsafe { *from = 0 };
-        let to = p.asp.leaf_slot(dest + (va - old));
-        unsafe { *to = e };
+    // The tables of the new place first: a refusal comes before anything has moved.
+    if !p.asp.leaves(old, old + moved).all(|(va, _)| p.asp.leaf_slot(dest + (va - old)).is_some()) {
+        return -ENOMEM;
+    }
+    let mut n = 0;
+    for (va, e) in p.asp.leaves(old, old + moved) {
+        if let (Some(from), Some(to)) = (p.asp.leaf_at(va), p.asp.leaf_at(dest + (va - old))) {
+            unsafe {
+                *from = 0;
+                *to = e;
+            }
+            n += 1;
+        }
     }
     let nv = Vma { start: dest, end: dest + new_len, foff: v.foff + (old - v.start), ..v };
     if !dontunmap {
@@ -153,7 +160,7 @@ pub fn mremap(p: &mut LinuxProc, old: u64, old_len: u64, new_len: u64, flags: u6
     p.asp.vm.insert(nv);
     vm::flush();
     MREMAP_MOVED.fetch_add(1, Ordering::Relaxed);
-    MREMAP_PAGES.fetch_add(leaves.len() as u64, Ordering::Relaxed);
+    MREMAP_PAGES.fetch_add(n, Ordering::Relaxed);
     dest as i64
 }
 

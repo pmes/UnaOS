@@ -412,6 +412,11 @@ pub fn run_allocs() -> u64 { RUN_ALLOCS.load(Ordering::Relaxed) }
 static RUN_ALLOCS: AtomicU64 = AtomicU64::new(0);
 pub fn run_pa(r: &Run) -> u64 { r.pa }
 pub fn run_bytes(r: &Run) -> u64 { r.granules as u64 * GRANULE + r.pages as u64 * PAGE }
+/// The lowest and the highest address (exclusive) a page of the pool can have; (0, 0) without a pool.
+pub fn span() -> (u64, u64) {
+    let r = ranges();
+    (r.iter().map(|r| r.0).min().unwrap_or(0), r.iter().map(|r| r.1).max().unwrap_or(0))
+}
 pub fn free_bytes() -> u64 { FREE_BYTES.load(Ordering::Relaxed) }
 /// Granules x 2 MiB after the cuts; fixed at `init` (a split's map page counts only against `free_bytes`).
 pub fn pool_total() -> u64 { TOTAL_BYTES.load(Ordering::Relaxed) }

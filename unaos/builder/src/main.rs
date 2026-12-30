@@ -1379,6 +1379,8 @@ fn main() {
         // SELFBUILD7 (SR10791): the FIONBIO / FIONREAD KAT (syskat6.c) — `tests selfbuild7`.
         ("SYSKAT6.LNX", "SYSKAT6.LNX"),
         ("SYSKAT7.LNX", "SYSKAT7.LNX"),
+        // SR10809: takes memory until refused, then forks — `tests linuxmem`.
+        ("MEMHOG.LNX", "MEMHOG.LNX"),
         ("LLD.LNX", "LLD.LNX"),
     ] {
         let vug_elf = target_dir.join(src);

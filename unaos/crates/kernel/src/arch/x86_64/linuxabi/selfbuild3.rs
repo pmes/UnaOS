@@ -203,7 +203,11 @@ pub fn maphome() {
             return;
         }
     };
-    let mut asp = AddrSpace::new();
+    let Some(mut asp) = AddrSpace::new() else {
+        serial_println!(":: MAPHOME: no memory -> FAIL ::");
+        selfbuild::fx_end();
+        return;
+    };
     asp.vm.who = who.clone();
     let end = MMAP_BASE + len as u64;
     let fill = |asp: &mut AddrSpace, c: u8| {
@@ -233,7 +237,7 @@ pub fn maphome() {
         principal: who.clone(),
         exe_obj: None,
     };
-    let kept = |p: &LinuxProc| p.asp.leaf_range(MMAP_BASE, end).len();
+    let kept = |p: &LinuxProc| p.asp.leaves(MMAP_BASE, end).count();
     refuse_homes(0, true);
     let m1 = vm::munmap(&mut p, MMAP_BASE, len as u64);
     let a1 = vm::madvise(&mut p, MMAP_BASE, len as u64, 4);
