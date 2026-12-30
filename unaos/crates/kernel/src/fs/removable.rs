@@ -327,7 +327,7 @@ fn reconcile() {
         // mount the stick sees the same answer. The name departs: every path under it answers -ENODEV until a
         // replug of the same stick takes the name back.
         say_pull(v);
-        serial_println!("[volumes] unmounted /volumes/{} reason=detached slot={} ::", v.name, v.slot_id); crate::callout::post(b"quarry", b"Disk removed", pulled_says(v).as_bytes(), b"", 0, b""); // NOTIFY (B418): the detach is a notification
+        serial_println!("[volumes] unmounted /volumes/{} reason=detached slot={} ::", v.name, v.slot_id); say(b"Disk removed", pulled_says(v).as_bytes()); // NOTIFY (B418): the detach is a notification
         changed = true;
     }
     REFUSED.lock().retain(|d| d.here());
@@ -379,7 +379,7 @@ fn reconcile() {
                     "[volumes] mounted /volumes/{} source={} slot={} fs={} removable=1 ::",
                     uniq, src.name(), d.slot_id, kind
                 );
-                crate::callout::post(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume
+                say_mounted(&uniq); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume
                 changed = true;
             }
             Err(_) if !d.here() => continue, // pulled while it was read: it went, it is not a disk that cannot be opened (SR10694)
@@ -398,7 +398,7 @@ fn reconcile() {
                         "[volumes] mounted /volumes/{} source={} slot={} fs=exfat removable=1 ::",
                         uniq, src.name(), d.slot_id
                     );
-                    crate::callout::post(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); // NOTIFY (B418)
+                    say_mounted(&uniq); // NOTIFY (B418)
                     changed = true;
                     continue;
                 }
@@ -951,7 +951,7 @@ fn resolve_overdue() {
     };
     for v in dropped {
         serial_println!("[volumes] not mounted /volumes/{} reason=resolve-task-never-ran waited_ms>{} slot={} :: The disk could not be checked and was not mounted.", v.name, RESOLVE_START_MS, v.slot_id);
-        crate::callout::post(b"quarry", b"Disk not mounted", b"The disk could not be checked and was not mounted.", b"", 0, b"");
+        say(b"Disk not mounted", b"The disk could not be checked and was not mounted.");
     }
 }
 
@@ -1019,7 +1019,7 @@ fn resolve_task(_: usize) {
         if let Some(b) = bound {
             b.say();
             serial_println!("[volumes] mounted /volumes/{} source={} slot={} fs={} removable=1 ::", v.name, v.source().name(), v.slot_id, v.fs);
-            crate::callout::post(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", v.name).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, v.name).as_bytes());
+            say_mounted(&v.name);
         } else {
             say_pull(&v);
             serial_println!("[volumes] not mounted /volumes/{} reason=pulled-during-check slot={} ::", v.name, v.slot_id);
@@ -1216,4 +1216,20 @@ pub fn remount_held() {
     if !again.is_empty() {
         look_again();
     }
+}
+
+/// The notice of a disk that is there now; `Open` is Quarry at the volume.
+fn say_mounted(name: &str) {
+    let at = alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, name);
+    crate::callout::post(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", name).as_bytes(), b"Open", 2, at.as_bytes());
+}
+
+/// The notice of a USB disk whose sectors are not 512 bytes (USBSHORT SR10845).
+pub fn say_unusable() {
+    say(b"Disk not mounted", b"Its sectors are not 512 bytes. UnaOS cannot use it yet.");
+}
+
+/// A notice with no button.
+fn say(title: &[u8], line: &[u8]) {
+    crate::callout::post(b"quarry", title, line, b"", 0, b"");
 }
