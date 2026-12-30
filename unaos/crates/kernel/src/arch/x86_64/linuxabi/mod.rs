@@ -685,8 +685,13 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
             thread::cancel_wait();
             {
                 let mut p = fd::lk(&lp);
+                thread::sleep_in(&me, &mut p);
+                let left = sys::sleep_left(&mut p, nr, args);
                 p.sleep_until = None;
                 thread::sleep_out(&me, &mut p);
+                if let Err(e) = left {
+                    break e;
+                }
             }
             break signal::eintr();
         }
@@ -705,6 +710,9 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
     };
     if blocked {
         let _ = BLOCKED.compare_exchange(nr + 1, 0, Ordering::AcqRel, Ordering::Acquire);
+    }
+    if nr == 24 {
+        crate::arch::sched::yield_now(); // sched_yield: here no lock is held
     }
     let rc = signal::deliver(&info, ktop, args, rc); // SELFBUILD2 M3: a pending caught signal enters its handler here
     if traced || blocked {

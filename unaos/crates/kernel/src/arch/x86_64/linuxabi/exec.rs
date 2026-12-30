@@ -65,6 +65,25 @@ pub fn bind(full: &str, who: &str) -> Result<crate::fs::openobj::ObjRef, i64> {
     })
 }
 
+/// The first line of the script `pin`: the program that runs it and its one argument. `None` = not a script. As Linux: 256 bytes are
+/// looked at, a longer line or one that names nothing is -ENOEXEC.
+pub fn script(pin: &crate::fs::openobj::ObjRef) -> Result<Option<(String, Option<String>)>, i64> {
+    const LOOK: usize = 256;
+    let head = super::sys::pin(|| crate::fs::openobj::read_obj(pin, 0, LOOK)).map_err(|e| super::sys::errno(e, -5))?;
+    let Some(line) = head.strip_prefix(b"#!") else { return Ok(None) };
+    let end = match line.iter().position(|&c| c == b'\n') {
+        Some(i) => i,
+        None if head.len() < LOOK => line.len(),
+        None => return Err(-8),
+    };
+    let line = core::str::from_utf8(&line[..end]).map_err(|_| -8i64)?.trim_matches([' ', '\t']);
+    let (interp, arg) = line.split_once([' ', '\t']).map_or((line, ""), |(i, a)| (i, a.trim_start_matches([' ', '\t'])));
+    if interp.is_empty() || interp.contains('\0') {
+        return Err(-8);
+    }
+    Ok(Some((String::from(interp), (!arg.is_empty()).then(|| String::from(arg)))))
+}
+
 /// Read the head of the bound image `pin` only, parse it. Errors read as `read_image`'s did (`-ENOENT`, `-EISDIR`,
 /// `-E2BIG`, `-EIO`). PATHAUTH3 R2.4: every byte comes from the pinned object, never the name.
 pub fn image(pin: &crate::fs::openobj::ObjRef) -> Result<Image, String> {

@@ -458,12 +458,12 @@ fn read_strv(p: &LinuxProc, mut va: u64, left: &mut usize) -> Result<Vec<String>
 }
 
 pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, argv_va: u64, envp_va: u64) -> i64 {
-    let full = match if super::sys2::is_self_exe(p, path_va) { Ok(p.exe.clone()) } else { sys::resolve(p, sys::AT_FDCWD, path_va) } { // SELFBUILD1: execve("/proc/self/exe") = this image (busybox applets)
+    let mut full = match if super::sys2::is_self_exe(p, path_va) { Ok(p.exe.clone()) } else { sys::resolve(p, sys::AT_FDCWD, path_va) } { // SELFBUILD1: execve("/proc/self/exe") = this image (busybox applets)
         Ok(f) => f,
         Err(e) => return e,
     };
     let mut left = ARG_BYTES;
-    let args = match read_strv(p, argv_va, &mut left) {
+    let mut args = match read_strv(p, argv_va, &mut left) {
         Ok(v) => v,
         Err(e) => return e,
     };
@@ -473,7 +473,8 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
     };
     // PATHAUTH3 R2.4 (SR10269): bind the image object first, as the process's principal. A refusal or an absent image
     // answers here, before anything of this process is torn down. `/proc/self/exe` is the object this image came from.
-    let pin = if super::sys2::is_self_exe(p, path_va) && p.exe_obj.is_some() {
+    let self_exe = super::sys2::is_self_exe(p, path_va) && p.exe_obj.is_some();
+    let mut pin = if self_exe {
         p.exe_obj.clone().unwrap()
     } else {
         match super::exec::bind(&full, &p.principal) {
@@ -481,6 +482,32 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
             Err(e) => return e,
         }
     };
+    if !self_exe {
+        if let Err(e) = sys::no_run(&full, &p.principal) {
+            return e; // SR10881
+        }
+    }
+    // A script: the program its first line names is run, with the rest of that line, the script's path and the arguments (SR10881).
+    let mut named = p.asp.read_cstr(path_va, 4096).map_or_else(|| full.clone(), |s| String::from_utf8_lossy(&s).into_owned());
+    for depth in 0.. {
+        let (interp, arg) = match super::exec::script(&pin) {
+            Ok(None) => break,
+            Ok(Some(_)) if depth == 4 => return -40, // ELOOP
+            Ok(Some(x)) => x,
+            Err(e) => return e,
+        };
+        let rest = if args.is_empty() { Vec::new() } else { args.split_off(1) };
+        args = [Some(interp.clone()), arg, Some(named)].into_iter().flatten().chain(rest).collect();
+        full = sys::resolve_str(p, &interp);
+        pin = match super::exec::bind(&full, &p.principal) {
+            Ok(x) => x,
+            Err(e) => return e,
+        };
+        if let Err(e) = sys::no_run(&full, &p.principal) {
+            return e;
+        }
+        named = interp;
+    }
     let dynamic = match super::ldso::wants(&pin) { Ok(d) => d, Err(e) => return e }; // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
     // SELFBUILD4: read the head only; the image pages in through file VMAs (exec.rs).
     let img = if dynamic { None } else { Some(match super::exec::image(&pin) {

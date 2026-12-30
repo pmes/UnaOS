@@ -31,6 +31,7 @@ const EISDIR: i64 = 21;
 const EINVAL: i64 = 22;
 const EMFILE: i64 = 24;
 const ENOTTY: i64 = 25;
+const EOPNOTSUPP: i64 = 95;
 const ESPIPE: i64 = 29;
 const EPIPE: i64 = 32;
 const ENOSYS: i64 = 38;
@@ -155,6 +156,11 @@ pub fn resolve(p: &LinuxProc, dirfd: i64, va: u64) -> Result<String, i64> {
     let full = crate::shell::vfs_path(&join(&base, path));
     super::calls::path(&full);
     Ok(full)
+}
+
+/// [`resolve`] of a name the kernel read itself.
+pub fn resolve_str(p: &LinuxProc, path: &str) -> String {
+    crate::shell::vfs_path(&join(&p.cwd, path))
 }
 
 fn mount_ancestor(mt: &crate::fs::vfs::MountTable, path: &str) -> bool {
@@ -870,12 +876,27 @@ fn read_timespec_ms(p: &LinuxProc, va: u64) -> Result<u64, i64> {
     Ok((s as u64).min(3600) * 1000 + ns as u64 / 1_000_000)
 }
 
-fn do_sleep(p: &mut LinuxProc, req_va: u64) -> i64 {
+/// `nanosleep` (35) and `clock_nanosleep` (230) on `clock`; `until` = TIMER_ABSTIME: `req` is a time of that clock, asked anew at
+/// each look, so a wall clock that is set moves the end (SR10881). Never shorter than asked.
+fn do_sleep(p: &mut LinuxProc, clock: u64, until: bool, req_va: u64) -> i64 {
+    match clock as u32 {
+        0 | 1 | 7 | 8 | 9 | 11 => {}
+        2 | 4 | 5 | 6 => return -EOPNOTSUPP, // the processor-time clock too: nothing here counts a process's time
+        _ => return -EINVAL,
+    }
     let now = crate::arch::ms();
+    if until {
+        return match read_timespec_up(p, req_va) {
+            Ok(ms) if super::dev::now_ms(clock) >= ms => 0,
+            Ok(_) => RETRY,
+            Err(e) => e,
+        };
+    }
     match p.sleep_until {
-        None => match read_timespec_ms(p, req_va) {
+        None => match read_timespec_up(p, req_va) {
+            Ok(0) => 0,
             Ok(ms) => {
-                p.sleep_until = Some(now + ms);
+                p.sleep_until = Some(now.saturating_add(ms).saturating_add(1)); // `now` is up to 1 ms old
                 RETRY
             }
             Err(e) => e,
@@ -888,13 +909,120 @@ fn do_sleep(p: &mut LinuxProc, req_va: u64) -> i64 {
     }
 }
 
+/// A signal ended the sleep of call `nr`: what was left of it, where the program asked for that (not with TIMER_ABSTIME).
+pub fn sleep_left(p: &mut LinuxProc, nr: u64, a: [u64; 6]) -> Result<(), i64> {
+    let rem = match nr {
+        35 => a[1],
+        230 if a[1] & 1 == 0 => a[3],
+        _ => 0,
+    };
+    let Some(t) = p.sleep_until.filter(|_| rem != 0) else { return Ok(()) };
+    let ms = t.saturating_sub(crate::arch::ms());
+    let mut b = [0u8; 16];
+    b[..8].copy_from_slice(&(ms / 1000).to_le_bytes());
+    b[8..].copy_from_slice(&(ms % 1000 * 1_000_000).to_le_bytes());
+    if p.asp.copy_out(rem, &b, false) { Ok(()) } else { Err(-EFAULT) }
+}
+
+/// A `timespec` in ms, rounded up.
+fn read_timespec_up(p: &LinuxProc, va: u64) -> Result<u64, i64> {
+    let mut t = [0u8; 16];
+    if !p.asp.copy_in(va, &mut t) {
+        return Err(-EFAULT);
+    }
+    let (s, ns) = (i64::from_le_bytes(t[..8].try_into().unwrap()), i64::from_le_bytes(t[8..].try_into().unwrap()));
+    if s < 0 || !(0..1_000_000_000).contains(&ns) {
+        return Err(-EINVAL);
+    }
+    Ok((s as u64).saturating_mul(1000).saturating_add((ns as u64).div_ceil(1_000_000)))
+}
+
+/// The disk an open file is on, as `diskflush` names it.
+fn disk_of(pin: &crate::fs::openobj::ObjRef) -> crate::fs::diskflush::Which {
+    use crate::fs::{diskflush::Which, openobj::ObjKey};
+    match pin.key {
+        ObjKey::Native(_) => Which::Root,
+        ObjKey::Fat { source, .. } => Which::Of(source),
+        ObjKey::Path(_) => Which::All,
+    }
+}
+
+/// What a new description of the file remembers of its disk: the resets that may have lost writes, so far (SR10861).
+pub fn losses(pin: &crate::fs::openobj::ObjRef) -> u32 {
+    crate::fs::diskflush::mark(disk_of(pin))
+}
+
+/// `fsync`, `fdatasync` (74, 75) and `syncfs` (306) of descriptor `fd`: this program's changed mapped pages of the file, then the
+/// disk's own flush. An error is told once to each open file, as Linux does; a disk that cannot be asked (USB) answers yes, and
+/// that is said once in the log (SR10880).
+fn sync_fd(p: &mut LinuxProc, fd: u64, whole: bool) -> i64 {
+    use crate::fs::diskflush::{run_since, Failed, Reached};
+    static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    let Some(d) = get(p, fd) else { return -EBADF };
+    let (pin, file) = match &*fd::lk(&d.k) {
+        Kind::File { pin, .. } => (pin.clone(), true),
+        Kind::Dir { pin, .. } => (pin.clone(), false),
+        _ => return -EINVAL,
+    };
+    let mut rc = if file && !whole { super::vm::fsync(p, &pin) } else { 0 };
+    if rc == 0 {
+        let mut seen = d.seen.load(Ordering::Acquire);
+        rc = match vfs(|_| match run_since(disk_of(&pin), &mut seen) {
+            Err(Failed::Busy) => Err(crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY)),
+            r => Ok(r),
+        }) {
+            Ok(Ok(r)) => {
+                if r == Reached::Sent && !SAID.swap(true, Ordering::Relaxed) {
+                    serial_println!("[linuxabi] fsync: this disk cannot be asked to write its cache out; what was written was sent to it");
+                }
+                0
+            }
+            _ => -EIO,
+        };
+        d.seen.store(seen, Ordering::Release);
+    }
+    #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
+    if file && !whole {
+        super::writepause::synced(&pin.path, rc);
+    }
+    rc
+}
+
+/// `sync` (162) has no error to give.
+fn sync_all() -> i64 {
+    use crate::fs::diskflush::{run, Failed, Which};
+    let r = vfs(|_| match run(Which::All) {
+        Err(Failed::Busy) => Err(crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY)),
+        r => Ok(r),
+    });
+    if !matches!(r, Ok(Ok(_))) {
+        serial_println!("[linuxabi] sync: a disk did not say its data is saved");
+    }
+    0
+}
+
+/// The errno that keeps `full` from being run: a folder, or a file without the execute bit `stat` shows (`dev::mode`).
+pub fn no_run(full: &str, who: &str) -> Result<(), i64> {
+    let (dir, _) = stat_full(full, who)?;
+    if dir || super::dev::mode(full, false, who) & 0o111 == 0 { Err(-EACCES) } else { Ok(()) }
+}
+
 fn do_access(p: &LinuxProc, dirfd: i64, path_va: u64, mode: u64) -> i64 {
     let full = match resolve(p, dirfd, path_va) {
         Ok(f) => f,
         Err(e) => return e,
     };
-    if let Err(e) = stat_full(&full, &p.principal) {
-        return e;
+    if mode & !7 != 0 {
+        return -EINVAL;
+    }
+    let dir = match stat_full(&full, &p.principal) {
+        Ok(s) => s.0,
+        Err(e) => return e,
+    };
+    if mode & 1 != 0 && !dir {
+        if let Err(e) = no_run(&full, &p.principal) {
+            return e; // SR10881
+        }
     }
     if mode & 2 != 0 && super::dev::at(&full).is_none() {
         if let Err(e) = may_write(&full, &p.principal, crate::fs::pathauth::Intent::Object) {
@@ -1068,18 +1196,14 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
             let is_con = get(p, a[0]).is_some_and(|d| matches!(&*fd::lk(&d.k), Kind::Console));
             if is_con && a[1] == 0x5401 {
                 if p.asp.copy_out(a[2], &[0u8; 36], false) { 0 } else { -EFAULT }
-            } else if a[1] == 0x5413 && a[0] < 3 {
+            } else if is_con && a[1] == 0x5413 {
+                // only a terminal has a size: `isatty` of musl is this call alone (SR10881)
                 // TERMCOLOR M3 — TIOCGWINSZ: struct winsize { u16 rows, cols, xpixel, ypixel } from the console's geometry
                 let (c, r) = crate::console::geometry();
                 let mut ws = [0u8; 8];
                 ws[0..2].copy_from_slice(&(r.min(65535) as u16).to_le_bytes());
                 ws[2..4].copy_from_slice(&(c.min(65535) as u16).to_le_bytes());
                 if p.asp.copy_out(a[2], &ws, false) { 0 } else { -EFAULT }
-            } else if is_con && a[1] == 0x5413 {
-                let mut w = [0u8; 8];
-                w[0..2].copy_from_slice(&25u16.to_le_bytes());
-                w[2..4].copy_from_slice(&80u16.to_le_bytes());
-                if p.asp.copy_out(a[2], &w, false) { 0 } else { -EFAULT }
             } else {
                 -ENOTTY
             }
@@ -1088,7 +1212,7 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
         269 | 439 => do_access(p, a[0] as i64, a[1], a[2]), // 439: faccessat2, its flags as Linux's libc uses them
         22 => do_pipe(p, a[0], 0),
         293 => do_pipe(p, a[0], a[1]),
-        24 => 0, // sched_yield
+        24 => 0, // sched_yield: `dispatch` yields once no lock is held
         28 => super::vm::madvise(p, a[0], a[1], a[2]), // SELFBUILD3: DONTNEED/FREE drop pages
         32 => do_dup(p, a[0], None, false),
         33 => {
@@ -1103,8 +1227,10 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
             }
             do_dup(p, a[0], Some(a[1]), a[2] & O_CLOEXEC != 0)
         }
-        35 => do_sleep(p, a[0]),
-        230 => do_sleep(p, a[2]),
+        35 => do_sleep(p, 1, false, a[0]),
+        230 => do_sleep(p, a[0], a[1] & 1 != 0, a[2]),
+        162 => sync_all(),
+        306 => sync_fd(p, a[0], true),
         39 => info.pid as i64,
         186 => super::thread::gettid(info), // SELFBUILD2: tid != tgid in a threaded process
         218 => super::thread::set_tid_address(info, a[0]),
@@ -1224,17 +1350,7 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
         102 | 104 | 107 | 108 | 105 | 106 | 113 | 114 => 0,
         74 | 75 => {
             // fsync / fdatasync: a `write` is written through; the file's changed mapped pages go home here (SR10442)
-            let Some(d) = get(p, a[0]) else { return -EBADF };
-            let pin = match &*fd::lk(&d.k) {
-                Kind::File { pin, .. } => Some(pin.clone()),
-                _ => None,
-            };
-            let rc = pin.as_ref().map_or(0, |pin| super::vm::fsync(p, pin));
-            #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
-            if let Some(pin) = &pin {
-                super::writepause::synced(&pin.path, rc);
-            }
-            rc
+            sync_fd(p, a[0], false)
         }
         25 => super::remap::mremap(p, a[0], a[1], a[2], a[3], a[4]), // SELFBUILD5: grow in place / move the VMA's leaves
         131 => super::remap::sigaltstack(p, info, ktop, a[0], a[1]), // SELFBUILD5: per thread, honoured at delivery

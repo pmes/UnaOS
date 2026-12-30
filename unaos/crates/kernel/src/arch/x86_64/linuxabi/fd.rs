@@ -36,11 +36,17 @@ pub enum Kind {
 pub struct Desc {
     pub k: crate::sync::Mutex<Kind>,
     pub flags: AtomicU32,
+    /// The resets of the file's disk that this description has been told of (`sys::losses`).
+    pub seen: AtomicU32,
 }
 
 impl Desc {
     pub fn new(k: Kind, flags: u32) -> Arc<Desc> {
-        Arc::new(Desc { k: crate::sync::Mutex::new(k), flags: AtomicU32::new(flags) })
+        let seen = match &k {
+            Kind::File { pin, .. } | Kind::Dir { pin, .. } => super::sys::losses(pin),
+            _ => 0,
+        };
+        Arc::new(Desc { k: crate::sync::Mutex::new(k), flags: AtomicU32::new(flags), seen: AtomicU32::new(seen) })
     }
     pub fn nonblock(&self) -> bool {
         self.flags.load(Ordering::Relaxed) & O_NONBLOCK != 0

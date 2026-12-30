@@ -21,8 +21,14 @@
  *           66 two maps side by side: the middle of both unmapped, the ends keep their bytes, the hole is not mapped
  *           67 half of such a map made read-only: a store there is refused, beside it not; made writable again, and a page of it moved
  *           68 3,000 maps of a page, every second one unmapped, the rest keep their bytes, all unmapped
+ *   ask     69 a pipe and a file have no terminal size (-ENOTTY)   70 sched_yield is 0, membarrier's question 0 or more, or -ENOSYS
+ *           71 clock_nanosleep: a time gone by is no wait, a time to come is reached, on both clocks; a bad clock or time -EINVAL
+ *           72 a sleep that a signal ends says -EINTR and what was left   73 a file without the execute bit, and a folder, are
+ *           -EACCES to execve, the file to access(X_OK) too   74 a `#!` file runs its program with the line's argument and its own
+ *           name   75 fsync of a file is 0, of a pipe -EINVAL, of no descriptor -EBADF; sync and syncfs answer 0
+ *           76 chmod 0444 is -EPERM (on UnaOS only: the volume keeps no mode)
  *   clock   55 REALTIME is a real date and agrees with a file written now   56 MONOTONIC does not go back   57 a bad id is -EINVAL
- * Prints "syskat7 ok threads=64 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok clock=ok clock_ns=<per call> checks=<n>" and exits 0.
+ * Prints "syskat7 ok threads=64 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok ask=ok clock=ok clock_ns=<per call> checks=<n>" and exits 0.
  */
 typedef unsigned long u64;
 typedef long i64;
@@ -55,7 +61,7 @@ static void outn(u64 v)
 }
 
 static int checks, first_fail;
-static int g_th, g_sm, g_ei, g_ce, g_mt, g_dv, g_ck;
+static int g_th, g_sm, g_ei, g_ce, g_mt, g_dv, g_as, g_ck;
 #define CHECK(g, id, cond) do { checks++; if (!(cond)) { if (!(g)) (g) = (id); if (!first_fail) first_fail = (id); goto g##_end; } } while (0)
 
 static void verdict(const char *name, int g)
@@ -192,10 +198,21 @@ static void t_eintr(void)
 g_ei_end:;
 }
 
+/* started by the `#!` line of a file: argv = this program, "line two", the file, "one", "two" */
+static char **args;
+static int same(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
+static int script(const char *how)
+{
+    i64 f = args[2] ? S4(257, -100, args[2], 0, 0) : -1;
+    char b[2] = { 0, 0 };
+    return same(how, "line two") && f >= 0 && S3(0, f, b, 2) == 2 && b[0] == '#' && args[3] && same(args[3], "one") && args[4] && same(args[4], "two") && !args[5] ? 9 : 8;
+}
+
 /* the program execve starts: argv[1] = "fds": 60..67 closed and 70 open; "seven": exit 7 */
 static int child(const char *how)
 {
     if (how[0] == 's') return 7;
+    if (how[0] == 'l') return script(how);
     for (int fd = 60; fd < 68; fd++) if (S2(72, fd, 1) != -9) return fd;
     return S2(72, 70, 1) == 0 ? 0 : 1;
 }
@@ -397,6 +414,62 @@ g_dv_end:
     S1(87, file);
 }
 
+static int unaos(void)
+{
+    static char un[390];
+    S1(63, un);
+    return un[65] == 'u' && un[66] == 'n' && un[67] == 'a' && un[68] == 'o' && un[69] == 's' && !un[70];
+}
+
+static void t_ask(const char *file)
+{
+    i64 f = -1, pid, t[2], r[2], pi[1], b[8];
+    int st = -1;
+    int *pf = (int *)pi;
+    const char *av[2] = { file, 0 };
+    CHECK(g_as, 69, S2(293, pf, 0) == 0 && (f = S4(257, -100, file, 01102, 0644)) >= 0);
+    CHECK(g_as, 69, S3(16, pf[0], 0x5413, b) == -25 && S3(16, pf[1], 0x5413, b) == -25 && S3(16, f, 0x5413, b) == -25);
+    pid = S0(57);
+    if (pid == 0) S1(231, S2(33, pf[0], 0) == 0 && S3(16, 0, 0x5413, b) == -25 ? 0 : 1);
+    CHECK(g_as, 69, pid > 0 && S4(61, pid, &st, 0, 0) == pid && st == 0);
+    t[0] = S3(324, 0, 0, 0);
+    CHECK(g_as, 70, S0(24) == 0 && (t[0] >= 0 || t[0] == -38));
+    for (int c = 0; c < 2; c++) {
+        u64 a = now(c), z = a + 30000000;
+        t[0] = (i64)(a / 1000000000) - 5; t[1] = 0;
+        CHECK(g_as, 71, S4(230, c, 1, t, 0) == 0 && now(c) - a < 1000000000);
+        t[0] = (i64)(z / 1000000000); t[1] = (i64)(z % 1000000000);
+        CHECK(g_as, 71, S4(230, c, 1, t, 0) == 0 && now(c) >= z);
+        t[0] = 0; t[1] = 5000001;
+        a = now(1);
+        CHECK(g_as, 71, S4(230, c, 0, t, 0) == 0 && now(1) - a >= 5000001);
+    }
+    CHECK(g_as, 71, S4(230, 99, 0, t, 0) == -22);
+    t[1] = 1000000000;
+    CHECK(g_as, 71, S4(230, 1, 0, t, 0) == -22 && S4(230, 1, 0, 8, 0) == -14);
+    CHECK(g_as, 72, handle(USR1) == 0);
+    pid = S0(57);
+    if (pid == 0) { sleep_ms(100); S2(62, S0(110), USR1); S1(231, 0); }
+    t[0] = 20; t[1] = 0; r[0] = r[1] = -1;
+    CHECK(g_as, 72, pid > 0 && S4(230, 1, 0, t, r) == -4 && r[0] >= 10 && r[0] < 20 && r[1] >= 0 && r[1] < 1000000000);
+    CHECK(g_as, 72, S4(61, pid, &st, 0, 0) == pid && st == 0);
+    CHECK(g_as, 73, S3(1, f, "x", 1) == 1 && S1(3, f) == 0 && S2(90, file, 0644) == 0);
+    CHECK(g_as, 73, S3(59, file, av, envp) == -13 && S3(59, "/", av, envp) == -13 && S2(21, file, 1) == -13);
+    CHECK(g_as, 73, S2(21, file, 4) == 0 && S2(21, self, 1) == 0 && S2(21, "/", 1) == 0 && S2(21, file, 8) == -22);
+    f = S4(257, -100, file, 01101, 0755);
+    CHECK(g_as, 74, f >= 0 && S3(1, f, "#! ", 3) == 3 && S3(1, f, self, slen(self)) == (i64)slen(self) && S3(1, f, " \tline two \n", 12) == 12);
+    CHECK(g_as, 75, S1(74, f) == 0 && S1(75, f) == 0 && S1(306, f) == 0 && S0(162) == 0 && S1(74, pf[0]) == -22 && S1(74, 99) == -9);
+    CHECK(g_as, 74, S1(3, f) == 0 && S2(90, file, 0755) == 0 && S2(21, file, 1) == 0);
+    pid = S0(57);
+    if (pid == 0) { const char *w[4] = { "zero", "one", "two", 0 }; S3(59, file, w, envp); S1(231, 99); }
+    CHECK(g_as, 74, pid > 0 && S4(61, pid, &st, 0, 0) == pid && st == 9 << 8);
+    if (unaos()) CHECK(g_as, 76, S2(90, file, 0444) == -1);
+g_as_end:
+    S1(3, pf[0]);
+    S1(3, pf[1]);
+    S1(87, file);
+}
+
 static void t_clock(const char *file)
 {
     i64 a[18], f = S4(257, -100, file, 01101, 0644), t[2];
@@ -416,8 +489,9 @@ void cmain(u64 *sp)
     u64 t0, ns;
     self = (const char *)sp[1];
     envp = (char **)(sp + sp[0] + 2);
+    args = (char **)(sp + 1);
     if (sp[0] > 1000 && ((const char *)sp[2])[0] == 'a') S1(231, sp[0] & 0xff);
-    if (sp[0] > 1 && (S2(72, 70, 1) >= 0 || ((const char *)sp[2])[0] == 's')) S1(231, child((const char *)sp[2]));
+    if (sp[0] > 1 && (S2(72, 70, 1) >= 0 || ((const char *)sp[2])[0] == 's' || same((const char *)sp[2], "line two"))) S1(231, child((const char *)sp[2]));
     t_threads();
     t_sigmask();
     t_eintr();
@@ -425,8 +499,9 @@ void cmain(u64 *sp)
     if (sp[0] > 1) {
         t_mtime((const char *)sp[2]);
         t_dev((const char *)sp[2]);
+        t_ask((const char *)sp[2]);
         t_clock((const char *)sp[2]);
-    } else g_mt = g_dv = g_ck = first_fail = 40;
+    } else g_mt = g_dv = g_as = g_ck = first_fail = 40;
     t0 = now(1);
     for (int i = 0; i < 20000; i++) now(6);
     ns = (now(1) - t0) / 20000;
@@ -439,6 +514,7 @@ void cmain(u64 *sp)
     verdict("cloexec", g_ce);
     verdict("mtime", g_mt);
     verdict("dev", g_dv);
+    verdict("ask", g_as);
     verdict("clock", g_ck);
     out(" clock_ns=");
     outn(ns);

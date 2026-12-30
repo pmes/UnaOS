@@ -10,8 +10,8 @@
 //!   `/dev/urandom` only on a machine whose generator is seeded by the processor's own (`rand.rs`: rdseed, rdrand); where it has
 //!   only timing to draw from the name is absent, and a program asks `getrandom` or says so. Nothing else is under `/dev`,
 //!   and no program changes a name there.
-//! * The execute bit: shown for a file with no extension, or `.LNX` / `.so` / `.sh`, that begins with an ELF header or `#!`:
-//!   what `execve` here would run. Cargo's and rustc's programs have such names; a source file is never opened to be asked.
+//! * The execute bit: shown for a file that begins with an ELF header or `#!`, and `execve` and `access` go by the same answer
+//!   (SR10881). A file named as text, a source, an object or a library archive is not opened to be asked: it has none.
 //! * The two clocks: `CLOCK_REALTIME` and its kin read the kernel's wall clock (`clock.rs`: the RTC at boot, then SNTP), the
 //!   clock file stamps are written by; every other clock is the time since boot. With no wall clock set, both are that.
 
@@ -72,7 +72,7 @@ fn runs(path: &str, who: &str) -> bool {
     let leaf = path.rsplit('/').next().unwrap_or("");
     let named = match leaf.rsplit_once('.') {
         None => true,
-        Some((stem, ext)) => !stem.is_empty() && ["lnx", "so", "sh"].iter().any(|e| ext.eq_ignore_ascii_case(e)),
+        Some((stem, ext)) => !stem.is_empty() && !["rs", "rlib", "rmeta", "o", "a", "d", "h", "c", "toml", "lock", "json", "txt", "md"].iter().any(|e| ext.eq_ignore_ascii_case(e)),
     };
     named && super::names::runs(path, who, || {
         let pin = sys::pin(|| crate::fs::openobj::open_obj(path, true, false, who)).ok()?;
