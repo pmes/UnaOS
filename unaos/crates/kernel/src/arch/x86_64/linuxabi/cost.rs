@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! CHARTER: Kernel — driver
+//!
+//! SELFBUILD7 (LEDGER SR10795) — where the time of a Linux program goes: its page fills (the disk's part named), its system
+//! calls by number, the loader. Kept only while a fixture asks ([`start`]); otherwise one atomic load a call. Every span is
+//! wall time: a span in which another thread of the program ran counts that too.
+
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+
+/// A page fault of the program (ring 3), file or anonymous, whole.
+pub const FAULT: usize = 0;
+/// Fills of file pages, by a fault or by the kernel for a system call: the look at the file, and the read of its bytes.
+pub const LOOK: usize = 1;
+pub const READ: usize = 2;
+/// The loader: libraries opened, mapped and relocated.
+pub const LOAD: usize = 3;
+/// System calls that waited for another program or thread.
+pub const WAIT: usize = 4;
+const PHASES: usize = 5;
+const CALLS: usize = 512;
+
+static ON: AtomicBool = AtomicBool::new(false);
+static US: [AtomicU64; PHASES] = [const { AtomicU64::new(0) }; PHASES];
+static N: [AtomicU64; PHASES] = [const { AtomicU64::new(0) }; PHASES];
+static SYS_US: [AtomicU64; CALLS] = [const { AtomicU64::new(0) }; CALLS];
+static SYS_N: [AtomicU64; CALLS] = [const { AtomicU64::new(0) }; CALLS];
+static T0: AtomicU64 = AtomicU64::new(0);
+static DISK0: AtomicU64 = AtomicU64::new(0);
+
+fn now() -> u64 {
+    crate::hidstall::now_us()
+}
+
+/// Commands the SATA driver has given its disks this boot.
+fn commands() -> u64 {
+    #[cfg(feature = "ahci")]
+    return crate::drivers::ahci::dongle::reads();
+    #[cfg(not(feature = "ahci"))]
+    0
+}
+
+/// A span of `phase`, ended when dropped.
+pub struct Span(usize, u64);
+
+pub fn span(phase: usize) -> Option<Span> {
+    ON.load(Relaxed).then(|| Span(phase, now()))
+}
+
+impl Drop for Span {
+    fn drop(&mut self) {
+        US[self.0].fetch_add(now().saturating_sub(self.1), Relaxed);
+        N[self.0].fetch_add(1, Relaxed);
+    }
+}
+
+/// The clock at a system call's start (0 = not kept).
+pub fn call_t0() -> u64 {
+    if ON.load(Relaxed) { now() } else { 0 }
+}
+
+pub fn call(nr: u64, t0: u64, waited: bool) {
+    if t0 == 0 {
+        return;
+    }
+    let us = now().saturating_sub(t0);
+    if waited {
+        US[WAIT].fetch_add(us, Relaxed);
+        N[WAIT].fetch_add(1, Relaxed);
+    } else if let (Some(u), Some(n)) = (SYS_US.get(nr as usize), SYS_N.get(nr as usize)) {
+        u.fetch_add(us, Relaxed);
+        n.fetch_add(1, Relaxed);
+    }
+}
+
+pub fn start() {
+    for a in US.iter().chain(&N).chain(&SYS_US).chain(&SYS_N) {
+        a.store(0, Relaxed);
+    }
+    DISK0.store(commands(), Relaxed);
+    T0.store(now(), Relaxed);
+    ON.store(true, Relaxed);
+}
+
+/// Stop, and print the table: `[linuxabi] cost what=… total_ms=…`, then the ten dearest system calls.
+pub fn stop(what: &str) {
+    ON.store(false, Relaxed);
+    let total = now().saturating_sub(T0.load(Relaxed));
+    let ms = |p: usize| US[p].load(Relaxed) / 1000;
+    let n = |p: usize| N[p].load(Relaxed);
+    let calls_us: u64 = SYS_US.iter().map(|a| a.load(Relaxed)).sum();
+    let calls_n: u64 = SYS_N.iter().map(|a| a.load(Relaxed)).sum();
+    serial_println!(
+        "[linuxabi] cost what={} total_ms={} faults={}:{}ms fill_look={}:{}ms fill_read={}:{}ms load={}:{}ms calls={}:{}ms waits={}:{}ms disk_commands={}",
+        what, total / 1000, n(FAULT), ms(FAULT), n(LOOK), ms(LOOK), n(READ), ms(READ), n(LOAD), ms(LOAD), calls_n, calls_us / 1000, n(WAIT), ms(WAIT),
+        commands().saturating_sub(DISK0.load(Relaxed))
+    );
+    let mut top: alloc::vec::Vec<(u64, usize)> = SYS_US.iter().enumerate().map(|(i, a)| (a.load(Relaxed), i)).filter(|e| e.0 >= 1000).collect();
+    top.sort_unstable_by(|a, b| b.cmp(a));
+    for (us, nr) in top.into_iter().take(10) {
+        serial_println!("[linuxabi] cost   {}({}) n={} ms={}", super::sys_name(nr as u64), nr, SYS_N[nr].load(Relaxed), us / 1000);
+    }
+    super::pages::say(what);
+}

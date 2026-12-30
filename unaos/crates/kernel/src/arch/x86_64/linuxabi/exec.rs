@@ -58,7 +58,7 @@ pub fn bind(full: &str, who: &str) -> Result<crate::fs::openobj::ObjRef, i64> {
     // Review c10cdcc19 C3 (SR10269): an absent image where the caller may not look answers -EACCES, as the open door
     // does (`hide_absent`): execve of a guessed name in another person's home does not tell present from absent.
     super::sys::pin(|| crate::fs::openobj::open_obj(full, true, false, who)).map_err(|e| match e {
-        VfsError::NoSuchPath => crate::fs::pathauth::hide_absent(&crate::shell::vfs_mount_table(), full, who, -2),
+        VfsError::NoSuchPath => super::sys::hide(full, who, -2),
         VfsError::Denied => -13,
         VfsError::Backend(crate::fs::vfs::BUSY) => -11, // SR10299
         _ => -5,

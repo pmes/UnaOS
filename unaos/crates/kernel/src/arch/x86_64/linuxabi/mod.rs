@@ -57,6 +57,13 @@ pub mod history; // UNLINKRING-SAVE (SR10262): `tests linuxhistory`
 #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
 pub mod writepause; // WRITEPAUSED (SR10431): `tests writepaused`
 pub mod selfbuild6; // SELFBUILD6 (B360): `tests selfbuild6`
+pub mod dev; // SELFBUILD7 (SR10800): /dev/null, the execute bit, the wall clock
+pub mod names; // SELFBUILD7 (SR10795): what a name was, while the volume is unchanged
+pub mod meta; // SELFBUILD7 (SR10796): utimensat, linkat, statfs, getrandom
+pub mod pages; // SELFBUILD7 (SR10795): mapped files' pages, kept between runs
+pub mod cost; // SELFBUILD7 (SR10795): where a program's time goes
+pub mod calls; // SELFBUILD7 (SR10792): the last file calls that failed
+pub mod selfbuild7; // SELFBUILD7 (SR10794): `tests selfbuild7`
 pub mod filewait; // LNXZEROPAGE (SR10336): a page's file reads, and `tests filewait`
 
 use alloc::collections::BTreeSet;
@@ -294,7 +301,7 @@ impl AddrSpace {
         // Validate the whole range first so a bad pointer writes nothing (SELFBUILD3: backing lazy pages on the way).
         let mut a = va & !(PAGE - 1);
         while a < end {
-            match self.page_for_store(a) { // SELFBUILD4: a copy-on-write page is broken for the store
+            match self.page_for_store(a, force) { // SELFBUILD4: a copy-on-write page is broken for the store
                 Some((_, e)) if force || e & W != 0 => {}
                 _ => return false,
             }
@@ -340,7 +347,7 @@ impl AddrSpace {
         }
         let mut a = va & !(PAGE - 1);
         while a < end {
-            match self.page_for_store(a) { // SELFBUILD4: a copy-on-write page is broken for the store
+            match self.page_for_store(a, false) { // SELFBUILD4: a copy-on-write page is broken for the store
                 Some((_, e)) if e & W != 0 => {}
                 _ => return false,
             }
@@ -466,7 +473,7 @@ pub fn root_exited(code: u64, group: bool) {
 }
 
 // ---- FS_BASE per process (lock-free: read at the scheduler dispatch site) ----
-static FS_TAB: [(AtomicU64, AtomicU64); 32] = [const { (AtomicU64::new(0), AtomicU64::new(0)) }; 32];
+static FS_TAB: [(AtomicU64, AtomicU64); thread::TASKS] = [const { (AtomicU64::new(0), AtomicU64::new(0)) }; thread::TASKS];
 
 pub fn fs_tab_set(cr3: u64, fs: u64) {
     for (k, v) in FS_TAB.iter() {
@@ -595,6 +602,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         proc::exit_current(&info, a0, nr == 231); // never returns
     }
     let args = [a0, a1, a2, a3, a4, a5];
+    let t0 = cost::call_t0();
     LAST_SYS.store(nr, Ordering::Release); // SELFBUILDMETAL (B367): the fault line's syscall=
     let lp = info.lp.clone();
     let mut blocked = false;
@@ -651,8 +659,21 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         serial_println!("[linux] sys={} {} pid={} a0={:#x} a1={:#x} a2={:#x} -> {}", nr, sys_name(nr), info.pid, a0, a1, a2, rc);
     }
     call.leave();
+    calls::note(info.pid, nr, rc);
+    cost::call(nr, t0, blocked);
     crate::arch::sched::kill_check_current();
     rc
+}
+
+/// The self-build fixtures, by name (`tests::selftest`'s registration asks once).
+pub fn register_selfbuild(f: fn(&'static str, fn())) {
+    f("selfbuild", selfbuild::selftest);
+    f("selfbuild2", selfbuild2::selftest);
+    f("selfbuild3", selfbuild3::selftest);
+    f("selfbuild4", selfbuild4::selftest);
+    f("selfbuild5", selfbuild5::selftest);
+    f("selfbuild6", selfbuild6::selftest);
+    f("selfbuild7", selfbuild7::selftest);
 }
 
 // ---- LINUXABI3 M5: syscall trace + "which syscall is it stuck in" ----
@@ -678,10 +699,11 @@ pub fn sys_name(nr: u64) -> &'static str {
         218 => "set_tid_address", 228 => "clock_gettime", 230 => "clock_nanosleep", 231 => "exit_group",
         234 => "tgkill", 247 => "waitid", 257 => "openat", 262 => "newfstatat", 267 => "readlinkat", 269 => "faccessat",
         273 => "set_robust_list", 293 => "pipe2", 302 => "prlimit64", 318 => "getrandom", 332 => "statx", 334 => "rseq",
-        131 => "sigaltstack", 157 => "prctl", 204 => "sched_getaffinity", 292 => "dup3", 52 => "getpeername", 435 => "clone3", // SELFBUILD1
+        131 => "sigaltstack", 157 => "prctl", 204 => "sched_getaffinity", 292 => "dup3", 52 => "getpeername", 435 => "clone3", 439 => "faccessat2", 263 => "unlinkat", // SELFBUILD1
         34 => "pause", 40 => "sendfile", 44 => "sendto", 45 => "recvfrom", 53 => "socketpair", 73 => "flock", 76 => "truncate",
         77 => "ftruncate", 130 => "rt_sigsuspend", 232 => "epoll_wait", 233 => "epoll_ctl", 281 => "epoll_pwait", 285 => "fallocate",
         284 => "eventfd", 290 => "eventfd2", 291 => "epoll_create1", 213 => "epoll_create", // SELFBUILD2
+        86 => "link", 137 => "statfs", 138 => "fstatfs", 265 => "linkat", 280 => "utimensat", // SELFBUILD7
         25 => "mremap", 309 => "getcpu", 28 => "madvise", // SELFBUILD5
         _ => "?",
     }

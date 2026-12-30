@@ -218,6 +218,9 @@ pub mod pathauth;
 pub mod apptrust;
 /// FIXTURESAFE (SR10275): the one way a `tests` fixture touches a volume a person owns (its own fresh folder, exclusive creates, removes only what it made).
 pub mod fixture;
+/// LISTBUSY (SR10792): a listing that meets a busy disk is whole or busy, never short.
+#[cfg(feature = "witness")]
+pub mod listbusy;
 /// FIXTURESAFE (SR10275): the folder the ring-3 boot battery works in, and which mounts and slots see it as the volume root.
 pub mod battery;
 /// HELDHOME (LEDGER SR10305): set-aside home folders — closed, remembered, and given back by an administrator.

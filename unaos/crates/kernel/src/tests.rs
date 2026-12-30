@@ -436,7 +436,7 @@ fn ensure_shellux() {
     #[cfg(all(feature = "linuxabi", target_arch = "x86_64"))]
     {
         static LDONE: AtomicBool = AtomicBool::new(false);
-        if !LDONE.swap(true, Ordering::AcqRel) { register("linuxabi", crate::arch::linuxabi::selftest); #[cfg(feature = "witness")] { register("filewait", crate::arch::linuxabi::filewait::selftest); register("maphome", crate::arch::linuxabi::selfbuild3::maphome); } register("linuxabi2", crate::arch::linuxabi::selftest2); register("linuxabi3", crate::arch::linuxabi::selftest3); register("selfbuild", crate::arch::linuxabi::selfbuild::selftest); register("selfbuild2", crate::arch::linuxabi::selfbuild2::selftest); register("selfbuild3", crate::arch::linuxabi::selfbuild3::selftest); register("selfbuild4", crate::arch::linuxabi::selfbuild4::selftest); register("selfbuild5", crate::arch::linuxabi::selfbuild5::selftest); register("selfbuild6", crate::arch::linuxabi::selfbuild6::selftest); #[cfg(feature = "unafs")] register("linuxhistory", crate::arch::x86_64::linuxabi::history::selftest); #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))] register("writepaused", crate::arch::linuxabi::writepause::selftest); }
+        if !LDONE.swap(true, Ordering::AcqRel) { register("linuxabi", crate::arch::linuxabi::selftest); #[cfg(feature = "witness")] { register("filewait", crate::arch::linuxabi::filewait::selftest); register("maphome", crate::arch::linuxabi::selfbuild3::maphome); } register("linuxabi2", crate::arch::linuxabi::selftest2); register("linuxabi3", crate::arch::linuxabi::selftest3); crate::arch::linuxabi::register_selfbuild(register); #[cfg(feature = "unafs")] register("linuxhistory", crate::arch::x86_64::linuxabi::history::selftest); #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))] register("writepaused", crate::arch::linuxabi::writepause::selftest); }
     }
     #[cfg(all(feature = "witness", target_arch = "x86_64"))]
     {
@@ -503,7 +503,7 @@ fn ensure_attr() {
     {
         static BUSYREAD: AtomicBool = AtomicBool::new(false);
         if !BUSYREAD.swap(true, Ordering::AcqRel) {
-            register_root("busyread", crate::fs::vfs::busyread_selftest); // BUSYKERNEL (SR10235): the busy-read fault injection on the root volume (fs/vfs.rs tail)
+            register_root("busyread", crate::fs::vfs::busyread_selftest); register("listbusy", crate::fs::listbusy::selftest); // BUSYKERNEL (SR10235): the busy-read fault injection on the root volume (fs/vfs.rs tail)
             #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
             register_root("aclhold", crate::arch::syscall::aclhold_selftest); // READSIDEFIX (SR10249): the native ACL hold with an injected answer (arch/aarch64/syscall.rs tail)
         }

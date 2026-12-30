@@ -128,7 +128,7 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, nr: u64, a: [u64; 6]) -> 
             (crate::arch::ms() / 10) as i64
         }
         201 => {
-            let s = (crate::arch::ms() / 1000) as i64;
+            let s = (super::dev::now_ms(0) / 1000) as i64;
             if a[0] != 0 && put(p, a[0], &s.to_le_bytes()) != 0 {
                 return Some(-EFAULT);
             }

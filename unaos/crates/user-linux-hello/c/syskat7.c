@@ -1,0 +1,306 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * syskat7.c -- SYSKAT7.LNX, SELFBUILD7 (LEDGER SR10799): what cargo and rustc ask of threads, signals and execve. Freestanding,
+ * static; host-checked on Linux first. argv[1] = a path that is free and may be created.
+ *   threads 1..40 live at once, each asleep on a futex, woken by one FUTEX_WAKE; every one ran
+ *   sigmask 10 a thread blocks every signal: the first thread's mask is unchanged   11 a signal to the process still runs its
+ *           handler   12 the thread ends with all blocked: still so   13 a new thread starts with its creator's mask
+ *   eintr   20 tgkill(SIGUSR1) to a thread asleep in read(pipe): the read is -EINTR   21 the handler ran in that thread
+ *           22 a thread that is not of the process is -ESRCH
+ *   cloexec 30 every kind of descriptor opened O_CLOEXEC is closed by execve, one without it is open   31 the parent's recvfrom
+ *           on the socketpair answers 0 when the execve worked   32 clone(VM|VFORK) + execve (posix_spawn)
+ *   mtime   40 fstat, stat, statx by fd and by path give one time, a real one   41 faccessat2
+ *   dev     50 /dev/null reads end and writes vanish, it is a character device   51 /dev/zero reads zeros
+ *           52 rename over an existing file replaces it   53 a program shows an execute bit, a text file does not
+ *   clock   55 REALTIME is a real date and agrees with a file written now   56 MONOTONIC does not go back   57 a bad id is -EINVAL
+ * Prints "syskat7 ok threads=40 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok clock=ok clock_ns=<per call> checks=<n>" and exits 0.
+ */
+typedef unsigned long u64;
+typedef long i64;
+typedef unsigned int u32;
+
+static i64 sc6(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f)
+{
+    i64 r;
+    register i64 r10 __asm__("r10") = d;
+    register i64 r8 __asm__("r8") = e;
+    register i64 r9 __asm__("r9") = f;
+    __asm__ volatile ("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory");
+    return r;
+}
+#define S0(n) sc6(n, 0, 0, 0, 0, 0, 0)
+#define S1(n, a) sc6(n, (i64)(a), 0, 0, 0, 0, 0)
+#define S2(n, a, b) sc6(n, (i64)(a), (i64)(b), 0, 0, 0, 0)
+#define S3(n, a, b, c) sc6(n, (i64)(a), (i64)(b), (i64)(c), 0, 0, 0)
+#define S4(n, a, b, c, d) sc6(n, (i64)(a), (i64)(b), (i64)(c), (i64)(d), 0, 0)
+
+static u64 slen(const char *s) { u64 n = 0; while (s[n]) n++; return n; }
+static void out(const char *s) { S3(1, 1, s, slen(s)); }
+static void outn(u64 v)
+{
+    char b[24];
+    int i = 23;
+    b[i] = 0;
+    do { b[--i] = '0' + v % 10; v /= 10; } while (v);
+    out(b + i);
+}
+
+static int checks, first_fail;
+static int g_th, g_sm, g_ei, g_ce, g_mt, g_dv, g_ck;
+#define CHECK(g, id, cond) do { checks++; if (!(cond)) { if (!(g)) (g) = (id); if (!first_fail) first_fail = (id); goto g##_end; } } while (0)
+
+static void verdict(const char *name, int g)
+{
+    out(" ");
+    out(name);
+    out("=");
+    if (!g) { out("ok"); return; }
+    out("fail(");
+    outn((u64)g);
+    out(")");
+}
+
+
+i64 kclone(u64 flags, void *stack_top, int *ptid, int *ctid, u64 tls, void (*fn)(void *), void *arg);
+__asm__(
+    ".globl kclone\nkclone:\n"
+    "  mov 8(%rsp), %rax\n  sub $16, %rsi\n  mov %r9, 0(%rsi)\n  mov %rax, 8(%rsi)\n"
+    "  mov %rcx, %r10\n  mov $56, %eax\n  syscall\n  test %rax, %rax\n  jz 1f\n  ret\n"
+    "1:\n  xor %ebp, %ebp\n  pop %rax\n  pop %rdi\n  call *%rax\n  xor %edi, %edi\n  mov $60, %eax\n  syscall\n  hlt\n"
+    ".globl krestore\nkrestore:\n  mov $15, %eax\n  syscall\n");
+void krestore(void);
+
+#define THREAD 0x350f00UL /* VM|FS|FILES|SIGHAND|THREAD|SYSVSEM|PARENT_SETTID|CHILD_CLEARTID */
+#define NT 40
+#define STK 16384
+#define USR1 10
+#define USR2 12
+#define ALL (~0UL)
+static char stacks[NT + 8][STK] __attribute__((aligned(16)));
+static volatile int tidw[NT + 8], ran, gate, step, blocked_step;
+static volatile int hits1, hits2, hit_tid;
+static volatile i64 read_rc;
+static volatile u64 child_mask;
+static int pp[2];
+static char **envp;
+static const char *self;
+
+static void sleep_ms(i64 ms) { i64 t[2] = { ms / 1000, ms % 1000 * 1000000 }; S2(35, t, 0); }
+static void fwait(volatile int *w, int v) { S4(202, w, 128, v, 0); }
+static void fwake(volatile int *w) { S3(202, w, 129, 0x7fffffff); }
+static i64 thread(int i, void (*fn)(void *)) { return kclone(THREAD, stacks[i] + STK, (int *)&tidw[i], (int *)&tidw[i], 0, fn, 0); }
+static void join(int i) { int v; while ((v = tidw[i]) != 0) S4(202, &tidw[i], 0, v, 0); }
+static void until(volatile int *w, int v) { for (int i = 0; i < 5000 && *w < v; i++) sleep_ms(1); }
+
+static void sleeper(void *a)
+{
+    (void)a;
+    __atomic_add_fetch(&ran, 1, __ATOMIC_SEQ_CST);
+    while (!gate) fwait(&gate, 0);
+}
+
+static void t_threads(void)
+{
+    int made = 0;
+    for (int i = 0; i < NT; i++) made += thread(i, sleeper) > 0;
+    until(&ran, NT);
+    gate = 1;
+    fwake(&gate);
+    CHECK(g_th, 1, made == NT && ran == NT);
+    for (int i = 0; i < NT; i++) join(i);
+g_th_end:;
+}
+
+static void on_sig(int s)
+{
+    if (s == USR1) { hits1++; hit_tid = (int)S0(186); } else hits2++;
+}
+static i64 handle(int s)
+{
+    u64 a[4] = { (u64)on_sig, 0x04000000, (u64)krestore, 0 };
+    return S4(13, s, a, 0, 8);
+}
+static u64 mask(void) { u64 m = 0; S4(14, 0, 0, &m, 8); return m; }
+
+static void blocker(void *a)
+{
+    u64 all = ALL;
+    (void)a;
+    child_mask = mask();
+    S4(14, 0, &all, 0, 8);
+    blocked_step = 1;
+    fwake(&blocked_step);
+    while (step < 1) fwait(&step, 0);
+}
+
+static void t_sigmask(void)
+{
+    u64 one = 1UL << 4, none = 0;
+    CHECK(g_sm, 10, handle(USR2) == 0 && S4(14, 2, &one, 0, 8) == 0 && thread(NT, blocker) > 0);
+    until(&blocked_step, 1);
+    CHECK(g_sm, 10, mask() == one);
+    S2(62, S0(39), USR2);
+    until(&hits2, 1);
+    CHECK(g_sm, 11, hits2 == 1);
+    step = 1;
+    fwake(&step);
+    join(NT);
+    CHECK(g_sm, 12, mask() == one);
+    S2(62, S0(39), USR2);
+    until(&hits2, 2);
+    CHECK(g_sm, 12, hits2 == 2);
+    CHECK(g_sm, 13, child_mask == one);
+g_sm_end:
+    S4(14, 2, &none, 0, 8);
+}
+
+static void reader(void *a)
+{
+    char b[4];
+    (void)a;
+    read_rc = 1;
+    read_rc = S3(0, pp[0], b, 1);
+}
+
+static void t_eintr(void)
+{
+    int tid;
+    CHECK(g_ei, 20, handle(USR1) == 0 && S2(293, pp, 0) == 0);
+    tid = (int)thread(NT + 1, reader);
+    CHECK(g_ei, 20, tid > 0);
+    for (int i = 0; i < 5000 && read_rc != 1; i++) sleep_ms(1);
+    sleep_ms(30);
+    CHECK(g_ei, 22, S3(234, S0(39), 1 << 29, USR1) == -3);
+    CHECK(g_ei, 20, S3(234, S0(39), tid, USR1) == 0);
+    for (int i = 0; i < 5000 && tidw[NT + 1]; i++) sleep_ms(1);
+    if (tidw[NT + 1]) S3(1, pp[1], "x", 1); /* not woken: end it, and say so */
+    join(NT + 1);
+    CHECK(g_ei, 20, read_rc == -4);
+    CHECK(g_ei, 21, hits1 == 1 && hit_tid == tid);
+g_ei_end:;
+}
+
+/* the program execve starts: argv[1] = "fds": 60..67 closed and 70 open; "seven": exit 7 */
+static int child(const char *how)
+{
+    if (how[0] == 's') return 7;
+    for (int fd = 60; fd < 68; fd++) if (S2(72, fd, 1) != -9) return fd;
+    return S2(72, 70, 1) == 0 ? 0 : 1;
+}
+static void execer(void *a)
+{
+    const char *av[3] = { self, a, 0 };
+    S3(59, self, av, envp);
+    S1(231, 99);
+}
+
+static void t_cloexec(void)
+{
+    enum { CX = 02000000 };
+    int p[2], s[2], keep[2], st = -1;
+    char b[8];
+    i64 pid, fds[8];
+    CHECK(g_ce, 30, S2(293, p, CX) == 0 && S4(53, 1, 5 | CX, 0, s) == 0 && S2(293, keep, 0) == 0);
+    fds[0] = S3(292, p[0], 60, CX);
+    fds[1] = S3(292, p[1], 61, CX);
+    fds[2] = S3(292, S2(290, 0, CX), 62, CX);
+    fds[3] = S3(292, S1(291, CX), 63, CX);
+    fds[4] = S3(292, S4(257, -100, self, CX, 0), 64, CX);
+    fds[5] = S3(72, p[0], 1030, 65);
+    fds[6] = S3(72, S4(257, -100, "/", CX | 0200000, 0), 1030, 66);
+    fds[7] = S3(292, keep[0], 67, 0);
+    CHECK(g_ce, 30, S3(72, 67, 2, 1) == 0 && S2(33, keep[1], 70) == 70);
+    for (int i = 0; i < 8; i++) CHECK(g_ce, 30, fds[i] == 60 + i);
+    pid = S0(57);
+    if (pid == 0) execer("fds");
+    S1(3, s[1]);
+    CHECK(g_ce, 31, pid > 0 && sc6(45, s[0], (i64)b, 8, 0, 0, 0) == 0);
+    CHECK(g_ce, 30, S4(61, pid, &st, 0, 0) == pid && st == 0);
+    pid = kclone(0x4100 | 17, stacks[NT + 2] + STK, 0, 0, 0, execer, "seven");
+    CHECK(g_ce, 32, pid > 0 && S4(61, pid, &st, 0, 0) == pid && st == 7 << 8);
+g_ce_end:;
+}
+
+static void t_mtime(const char *file)
+{
+    i64 a[18], b[18], x[32], y[32];
+    i64 f = S4(257, -100, file, 0102, 0644);
+    CHECK(g_mt, 40, f >= 0 && S3(1, f, "x", 1) == 1);
+    CHECK(g_mt, 40, S2(5, f, a) == 0 && S2(4, file, b) == 0);
+    CHECK(g_mt, 40, sc6(332, f, (i64)"", 0x1000, 0x7ff, (i64)x, 0) == 0 && sc6(332, -100, (i64)file, 0, 0x7ff, (i64)y, 0) == 0);
+    CHECK(g_mt, 40, a[11] > 1700000000 && a[11] == b[11] && a[12] == b[12] && x[14] == a[11] && y[14] == a[11]);
+    CHECK(g_mt, 41, S4(439, -100, file, 4, 0) == 0 && S4(439, -100, "no/such/file", 0, 0) == -2);
+g_mt_end:
+    S1(87, file);
+}
+
+static u64 now(int c);
+static void t_dev(const char *file)
+{
+    static char two[512];
+    char b[8] = "abcdefg";
+    i64 a[18], n = S4(257, -100, "/dev/null", 02 | 02000000, 0), z = S4(257, -100, "/dev/zero", 0, 0), f, g;
+    u64 len = slen(file);
+    CHECK(g_dv, 50, n >= 0 && S3(0, n, b, 8) == 0 && S3(1, n, b, 8) == 8);
+    CHECK(g_dv, 50, S2(4, "/dev/null", a) == 0 && ((u32)a[3] & 0170000) == 0020000 && S2(5, n, a) == 0 && ((u32)a[3] & 0170000) == 0020000);
+    CHECK(g_dv, 51, z >= 0 && S3(0, z, b, 8) == 8 && *(u64 *)b == 0);
+    for (u64 i = 0; i < len && i < 500; i++) two[i] = file[i];
+    two[len < 500 ? len : 500] = 'n';
+    f = S4(257, -100, file, 01101, 0644);
+    g = S4(257, -100, two, 01101, 0644);
+    CHECK(g_dv, 52, f >= 0 && g >= 0 && S3(1, f, "old one", 7) == 7 && S3(1, g, "new", 3) == 3 && S1(3, f) == 0 && S1(3, g) == 0);
+    CHECK(g_dv, 52, S2(82, two, file) == 0 && S2(4, file, a) == 0 && a[6] == 3 && S2(4, two, a) == -2);
+    CHECK(g_dv, 53, S2(4, file, a) == 0 && !((u32)a[3] & 0111) && S2(4, self, a) == 0 && ((u32)a[3] & 0111));
+g_dv_end:
+    S1(87, file);
+}
+
+static void t_clock(const char *file)
+{
+    i64 a[18], f = S4(257, -100, file, 01101, 0644), t[2];
+    u64 m = now(1), w = now(0) / 1000000000;
+    CHECK(g_ck, 55, f >= 0 && S3(1, f, "x", 1) == 1 && S2(5, f, a) == 0);
+    CHECK(g_ck, 55, w > 1700000000 && a[11] + 2 >= (i64)w && a[11] <= (i64)w + 10);
+    CHECK(g_ck, 56, now(1) >= m);
+    CHECK(g_ck, 57, S2(228, 99, t) == -22);
+g_ck_end:
+    S1(87, file);
+}
+
+static u64 now(int c) { i64 t[2] = { 0, 0 }; S2(228, c, t); return (u64)t[0] * 1000000000 + (u64)t[1]; }
+
+void cmain(u64 *sp)
+{
+    u64 t0, ns;
+    self = (const char *)sp[1];
+    envp = (char **)(sp + sp[0] + 2);
+    if (sp[0] > 1 && (S2(72, 70, 1) >= 0 || ((const char *)sp[2])[0] == 's')) S1(231, child((const char *)sp[2]));
+    t_threads();
+    t_sigmask();
+    t_eintr();
+    t_cloexec();
+    if (sp[0] > 1) {
+        t_mtime((const char *)sp[2]);
+        t_dev((const char *)sp[2]);
+        t_clock((const char *)sp[2]);
+    } else g_mt = g_dv = g_ck = first_fail = 40;
+    t0 = now(1);
+    for (int i = 0; i < 20000; i++) now(6);
+    ns = (now(1) - t0) / 20000;
+    out("syskat7 ");
+    out(first_fail ? "fail" : "ok");
+    out(" threads=");
+    if (g_th) out("fail"); else outn(NT);
+    verdict("sigmask", g_sm);
+    verdict("eintr", g_ei);
+    verdict("cloexec", g_ce);
+    verdict("mtime", g_mt);
+    verdict("dev", g_dv);
+    verdict("clock", g_ck);
+    out(" clock_ns=");
+    outn(ns);
+    out(" checks=");
+    outn((u64)checks);
+    out("\n");
+    S1(231, first_fail);
+}
+__asm__(".globl _start\n_start:\n  mov %rsp, %rdi\n  and $-16, %rsp\n  call cmain\n  hlt\n");

@@ -43,6 +43,11 @@ pub fn place(cur: u64, m: &Mod) -> Option<u64> {
     Some(c + (0u64.wrapping_sub(c).wrapping_sub(m.vaddr) & (a - 1)))
 }
 
+/// Where a late module's flag word goes: the distance below `tp` of the 8 bytes next to its block, which ends `d` below it.
+pub fn flag(d: u64) -> u64 {
+    (d + 8 + 7) & !7
+}
+
 /// The layout of the initial modules: each one's distance below `tp`, the bytes they use, and the template size.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Layout {

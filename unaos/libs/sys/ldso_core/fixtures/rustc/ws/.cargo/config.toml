@@ -1,0 +1,4 @@
+# UnaOS: no `cc`. The static-PIE lld of the card links programs, build scripts and proc-macros with musl's own start files.
+[target.x86_64-unknown-linux-musl]
+linker = "/apps/LLD.LNX"
+rustflags = ["-Clinker-flavor=ld.lld", "-Clink-self-contained=yes", "-L/lib/dyn"]
