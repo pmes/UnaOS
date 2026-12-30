@@ -29,3 +29,61 @@ Builds   AETHER.ELF type-checked and linked in release for x86_64 (4,734,712 byt
 Not run  QEMU: the Aether lane has no page server and its guest is on the open network, so no worker, socket, TLS session, stack
          measurement or exit has run in ring 3 on either arch; the certificate store's real size and load time; metal; ./arroyo check or
          gates; the aether library's tests.
+
+ROUND 3, QEMU x86_64 (TCG), 2026-12-29: ./arroyo test-aether-pages 900, the whole of it, ended by its own last step (rc 1, for QUEUE SOCKCLOSE).
+
+         The trust files were the bench's (roots.pem, inters.pem, ctlogs.jsn, each at its pin), copied in for the run and removed. The time
+         before a line is how long the operator waited for it after its own keys. Seven runs before this one stopped early on the lane's own
+         faults (a program not built, no desktop, no shell window, where the dialog stands, no focus after it, asking once for the ended program) and on the
+         kernel's sockets; the last of these is what the red line says.
+
+  ISOLATED: -netdev user,id=n0,restrict=on,dhcpstart=10.0.2.20,guestfwd=tcp:10.0.2.100:80-cmd:/usr/bin/python3 -I /home/pmes/src/github.com/pmes/exec/fontsize/unaos/scripts/aether-pages.py relay 38281
+    the desktop                           0.00 s  [desktop] built at=login ok bar_ms=45 battery=absent dock=painted pins=6 held_ms=2 batt_ms=7 gap_max_ms=7 heap_kb=33845 high_kb=33845 furniture_kb=304 high_delta_pct=0
+    the shell                             0.00 s  [dock] press at (801,761) app=shell -> armed (launches on release)
+    the certificate store                 2.08 s  :: AETHER: trust roots=121 inters=2526 kib=16071 ms=1224 code=0 ::
+    a worker starts                       0.00 s  :: AETHER: worker start slot=1 ::
+    the kernel asks                       0.00 s  [net] grant app=aether dst=10.0.2.100:80 decision=asked
+    the person answers                    0.00 s  [netgrant] answer=always app=aether dst=10.0.2.100:80 kept=1
+    the page came                         0.00 s  :: AETHER: nav -> PASS how=argv path=http://10.0.2.100/ lines=76 hist=2/2 ::
+    a picture's worker                    0.00 s  :: AETHER: worker start slot=1 ::
+    a picture came                        0.00 s  :: AETHER: net url=http://10.0.2.100/pic/0.png status=200 bytes=97 ms=189 tls=off proto=h1 hops=0 conn=reused coding=identity -> PASS ::
+    Tab while pictures stall              0.00 s  :: AETHER: focus -> PASS href=/next at=9,146,43 ::
+    Down while pictures stall             0.00 s  :: AETHER: scroll y=20 ::
+    the field while pictures stall        0.00 s  :: AETHER: omnibox -> PASS how=esc text=http://10.0.2.100/ ::
+    Esc ends the pictures                 0.00 s  :: AETHER: images -> n=12 decoded=8 fail=4 ::
+    no socket is held                     3.09 s  :: AETHER: sockets used=0 ::
+    connections the server still has     4
+    closed when idle                      0.00 s  [sysmenu] quit owner=0x2 answer=closed after_ms=50
+    the program has ended (2.1 s)         0.00 s  :: BGRUN: jobs — pid=59 exit=0 reaped ::
+    the program's page                    1.47 s  :: AETHER: nav -> PASS how=argv path=http://10.0.2.100/next lines=65 hist=2/2 ::
+    a silent page is asked for            0.00 s  :: AETHER: loading how=omnibox path=http://10.0.2.100/silent ::
+    the old page scrolls                  0.00 s  :: AETHER: scroll y=20 ::
+    Esc gives it up                       0.00 s  :: AETHER: loading stopped how=omnibox path=http://10.0.2.100/silent ::
+    no socket is held                     1.64 s  :: AETHER: sockets used=0 ::
+    a new address ends the loading        0.00 s  :: AETHER: loading stopped how=omnibox path=http://10.0.2.100/silent ::
+    the new page came                     0.00 s  :: AETHER: nav -> PASS how=omnibox path=http://10.0.2.100/next lines=65 hist=3/3 ::
+    closed                                0.00 s  [sysmenu] quit owner=0x2 answer=closed after_ms=50
+    the program has ended (2.1 s)         0.00 s  :: BGRUN: jobs — pid=73 exit=0 reaped ::
+    this host's own port is refused       1.07 s  :: AETHER: net url=http://10.0.2.2:38281/next status=0 bytes=0 ms=7 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=connect code=-111 ::
+    an outside address is refused         0.00 s  :: AETHER: net url=http://1.1.1.1/ status=0 bytes=0 ms=2 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=connect code=-111 ::
+    closed                                0.00 s  [sysmenu] quit owner=0x2 answer=closed after_ms=50
+    the program has ended (2.1 s)         0.00 s  :: BGRUN: jobs — pid=90 exit=0 reaped ::
+    closed while pictures stall           0.00 s  [sysmenu] quit owner=0x2 answer=closed after_ms=50
+    the program has ended (6.3 s)         0.00 s  :: BGRUN: jobs — pid=100 exit=0 reaped ::
+    Esc ends the pictures                 0.00 s  :: AETHER: images -> n=12 decoded=8 fail=4 ::
+    Esc ends the program (2.1 s)          0.00 s  :: BGRUN: jobs — pid=111 exit=0 reaped ::
+    a worker panics                       1.95 s  :: AETHER: panic ::
+    and the program with it (2.1 s)       0.00 s  :: BGRUN: jobs — pid=121 exit=3 reaped ::
+    sockets at one time, program         most=2
+  aether-pages: the program had closed its sockets and the server still had 4 open connections (QUEUE SOCKCLOSE); 38 steps before it -> FAIL
+
+Again    the lane ran whole twice more with the same steps seen and the same last line; the last time with UNAOS_TESTF=0, as it stands now.
+         Before that the builder had fetched its 20 pinned media samples from raw.githubusercontent.com on the build host, once, in the first
+         run (builder `stage_testf`); every lane that boots the builder's medium does so on an empty cache.
+Stack    the most a worker used: 7,264 or 8,168 bytes for the store, 23,936 for pages and pictures over http, of 262,144.
+Store    121 roots, 2526 intermediates: 15,174 to 16,507 KiB of heap, 0.85 to 1.22 s, on a worker's thread.
+Panic    the window is gone, exit code 3, nothing on the screen says so.
+Tests    elf_text 10, elf_chrome 54 passed. pictures_come_in_batches had failed once in nine: its bound left out the last batch, which goes
+         at once.
+Builds   AETHER.ELF type-checked for both arches; STRIA.ELF linked for x86_64.
+Not run  TLS in a worker; 200 reloads; aarch64; a large PDF; metal; ./arroyo check or gates.

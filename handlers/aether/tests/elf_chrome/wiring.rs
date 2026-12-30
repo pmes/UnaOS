@@ -874,7 +874,8 @@ fn pictures_come_in_batches() {
         layouts += (w.pictures() != was) as usize;
         std::thread::sleep(Duration::from_millis(1));
     }
-    let most = 1 + t0.elapsed().as_millis() as usize / crate::parts::BATCH_MS as usize;
+    // The first at once, one each `BATCH_MS`, and the last part at once whenever it comes (`parts::take`, `last`).
+    let most = 2 + t0.elapsed().as_millis() as usize / crate::parts::BATCH_MS as usize;
     println!("30 pictures in {:?}: {layouts} layouts, {most} at most; {bare} px high, then {}", t0.elapsed(), w.page.doc_h);
     assert!(layouts <= most && layouts > 1 && w.pictures() == (30, 0) && w.page.doc_h > bare + 900.0);
     assert_eq!(w.app.sel, Some((3, 9)));

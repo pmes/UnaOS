@@ -207,6 +207,10 @@ fn landmark_base() -> u64 {
     }
 }
 
+/// `./arroyo test-aether-pages` builds the program with this: it says when a worker starts and leaves, how many sockets it holds and where
+/// the page is scrolled to, and a worker that has fetched `/plant-panic.png` panics.
+const PAGES_LANE: bool = option_env!("UNAOS_AETHER_PAGES").is_some();
+
 /// A number used once: what a page and its parts come under (parts.rs).
 fn number() -> u64 {
     static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
@@ -359,6 +363,9 @@ impl App {
         if v != self.scroll {
             self.scroll = v;
             self.dirty = true;
+            if PAGES_LANE {
+                Line::new(b":: AETHER: scroll y=").dec(v as i64).put(b" ::").wire();
+            }
         }
     }
     /// Bring the document band [`top`, `bottom`) into the window above the status line.
@@ -692,7 +699,7 @@ fn take_parts(ch: &mut chrome::Chrome, tab: u64, page: &Page) -> Option<bool> {
                 }
                 l.put(b" src=").put(cut(d.src.as_bytes(), 72)).put(b" ::").wire();
             }
-            (parts::Want::Page, _) => {} // under its own number, which is no page's (`parts::page`)
+            (parts::Want::Page | parts::Want::Trust, _) => {} // under its own number, which is no page's (`parts::page`)
         }
     }
     if let Some((n, came)) = b.last {
@@ -1233,6 +1240,7 @@ pub extern "C" fn _start() -> ! {
     chrome::start(&mut app, &page); // SR109: the person's files, the first tab's title
     let mut cv = paint::Canvas::new(app.w, app.h);
     let mut reported = false;
+    parts::warm(); // AETHERLOAD (SR10737)
     let mut start_url = net::arg_url(); // AETHERNET (SR110): `aether <url>` opens it once the volume page is reported
 
     loop {

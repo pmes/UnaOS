@@ -10857,6 +10857,45 @@ test_ptr() {
     test_x86_64 "$secs"
 }
 
+# AETHERLOAD: `./arroyo test-aether-pages [secs]` — AETHER.ELF on real pages off a stand-in server, in a guest that reaches no other
+# machine. scripts/aether-pages.py makes and serves the pages on 127.0.0.1, looks at the running QEMU's network arguments before the
+# guest's first instruction (-S) and ends it if they leave a way out, then is the operator over QMP and judges each step off the serial
+# log. UNAOS_AETHER_PAGES=1 builds AETHER.ELF with the lane's witnesses and the planted panic (user-aether main.rs `PAGES_LANE`): build
+# AETHER.ELF again before it goes on any other medium (every other verb that stages it does). UNAOS_PAGES_FILE=<name>=<path> serves one
+# more file at http://10.0.2.100/<name>. The desktop lights in QEMU as test-zenbook's does: its platform knob (which takes WITNESS), a
+# fresh card, the first-user form typed with typist.sh's test password; tests-at-boot stays off. UNAOS_TESTF=0:
+# the builder gets its media samples with curl on this host, and this lane fetches nothing.
+# Serial: target/serial-aether-pages.log; the server's log and the screens: target/aether-pages/.
+test_aether_pages() {
+    local secs="${1:-900}" d="${WORKSPACE_DIR}/target/aether-pages" log="${WORKSPACE_DIR}/target/serial-aether-pages.log" py srv="" bld="" port="" qmp=4524 rc=0
+    if [ -z "${UNAOS_AETHER_PAGES:-}" ]; then
+        if [ -n "${UNAOS_NET:-}${UNAOS_USBNET:-}${UNAOS_QEMU_EXTRA:-}" ]; then
+            echo -e "${COLOR_RED}✖ test-aether-pages: UNAOS_NET, UNAOS_USBNET or UNAOS_QEMU_EXTRA is set — refused: the guest must be isolated${COLOR_RESET}"; return 3
+        fi
+        exec env -u UNAOS_TESTS_AT_BOOT -u UNAOS_QMP_SHOT UNAOS_AETHER_PAGES=1 UNAOS_WC=1 UNAOS_LOGIN=1 UNAOS_WITNESS=1 UNAOS_CENSUS=1 \
+            UNAOS_PLATFORM=zenbook_um5606w UNAOS_QEMU_FULL=1 UNAOS_TESTF=0 "$0" test-aether-pages "$secs"
+    fi
+    py="$(command -v python3)"; mkdir -p "$d"; : > "$d/port"; : > "$d/server.log"; : > "$log"; rm -f "${WORKSPACE_DIR}/target/sdcard.img"
+    build_user_aether_x86
+    build_user_hello_x86
+    build_user_elessar_x86   # the kernel is pinned to it (the builder's ELESSAR pin)
+    build_kernel_x86_64
+    "$py" -I "${WORKSPACE_DIR}/scripts/aether-pages.py" serve --port-file "$d/port" --log "$d/server.log" ${UNAOS_PAGES_FILE:+--file "$UNAOS_PAGES_FILE"} & srv=$!
+    while [ ! -s "$d/port" ]; do kill -0 "$srv" 2>/dev/null || { echo -e "${COLOR_RED}✖ test-aether-pages: the server did not start${COLOR_RESET}"; return 1; }; sleep 0.1; done
+    port="$(cat "$d/port")"
+    while lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do qmp=$((qmp + 1)); done
+    (cd "$WORKSPACE_DIR/builder" && exec setsid env UNAOS_NET=isolated UNAOS_NET_FWD="${py} -I ${WORKSPACE_DIR}/scripts/aether-pages.py relay ${port}" \
+        UNAOS_QEMU_EXTRA="-S -qmp tcp:127.0.0.1:${qmp},server,nowait" UNAOS_SERIAL_LOG="$log" UNAOS_TEST_SECS="$((secs + 900))" cargo run --release) & bld=$!
+    while ! lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do
+        kill -0 "$bld" 2>/dev/null || { kill "$srv" 2>/dev/null || true; echo -e "${COLOR_RED}✖ test-aether-pages: the builder ended before QEMU ran${COLOR_RESET}"; return 1; }
+        sleep 1
+    done
+    "$py" "${WORKSPACE_DIR}/scripts/aether-pages.py" drive --qmp "$qmp" --port "$port" --secs "$secs" --serial "$log" --server-log "$d/server.log" --shots "$d" || rc=$?
+    kill -- "-$bld" 2>/dev/null || true; kill "$srv" 2>/dev/null || true; wait "$bld" "$srv" 2>/dev/null || true
+    if [ "$rc" -eq 0 ]; then echo -e "${COLOR_GREEN}✅ test-aether-pages${COLOR_RESET}"; else echo -e "${COLOR_RED}❌ test-aether-pages (rc ${rc}); serial: ${log}${COLOR_RESET}"; fi
+    return "$rc"
+}
+
 # SPLASHGATE: `./arroyo test-splash [secs]` — THE SHIPPED POLARITY, BOOTED, so the boot splash stops
 # being a thing no gate in this repo has ever been able to see.
 #
@@ -15654,6 +15693,9 @@ case "${1:-}" in
         # Fold-gate command, not a leg of `check`.
         test_ptr "${2:-120}"
         ;;
+    test-aether-pages)
+        test_aether_pages "${2:-900}"   # AETHERLOAD: not a leg of `check`
+        ;;
     test-splash|test_splash)
         # SPLASHGATE: the SHIPPED-polarity leg — the only x86 QEMU verb this script does NOT arm
         # `witness` for (the case at the head of the file deliberately omits both spellings), so
@@ -15750,7 +15792,7 @@ case "${1:-}" in
         ;;
     *)
         echo -e "${COLOR_RED}Unknown command: $1${COLOR_RESET}"
-        echo "Usage: ./arroyo [state|x86|arm|test [secs]|test-arm [secs]|check|build|esp-x86|esp-arm|esp-jetson|esp-jetson-img|vm-image|fat-img|test-fat [part|gpt|p16|sf] [secs]|test-selfhost [part|gpt|p16|sf] [secs]|test-install [secs]|test-ptr [secs]|test-splash [secs]|kernel8|kernel8-run|kernel8-test [--desk] [secs] (the Pi desktop: ./arroyo kernel8-test --desk 300)|kernel8-install [secs]|battery|knoboff <feature> [baseline-ref]|gates [--list|--selftest]|jobs-image|twoboot [--card] [--judge <log1> [<log2> [<log3> <log4>]]]|clean]"
+        echo "Usage: ./arroyo [state|x86|arm|test [secs]|test-arm [secs]|check|build|esp-x86|esp-arm|esp-jetson|esp-jetson-img|vm-image|fat-img|test-fat [part|gpt|p16|sf] [secs]|test-selfhost [part|gpt|p16|sf] [secs]|test-install [secs]|test-ptr [secs]|test-splash [secs]|test-aether-pages [secs]|kernel8|kernel8-run|kernel8-test [--desk] [secs] (the Pi desktop: ./arroyo kernel8-test --desk 300)|kernel8-install [secs]|battery|knoboff <feature> [baseline-ref]|gates [--list|--selftest]|jobs-image|twoboot [--card] [--judge <log1> [<log2> [<log3> <log4>]]]|clean]"
         exit 1
         ;;
 esac

@@ -150,7 +150,8 @@ static TRUST: Lock<Option<&'static Trust>> = Lock::new(None);
 /// What it takes of the heap, for the pictures' budget (parts.rs).
 pub static TRUST_BYTES: AtomicU64 = AtomicU64::new(0);
 
-/// The store: the first https fetch of the program loads it, once, and others wait for it here. The window's thread never does.
+/// The store: loaded once, by a worker when the program starts ([`Worker::warm`]); an https fetch before that waits for it here. The
+/// window's thread never does.
 fn trust(p: &dyn CryptoProvider) -> &'static Trust {
     let mut at = TRUST.lock();
     if let Some(t) = *at {
@@ -557,6 +558,13 @@ pub struct Worker(Net);
 impl Worker {
     pub fn take() -> Worker {
         Worker(Net { crypto: None, seq: SPARE.lock().pop().unwrap_or(fetchseq::Seq::new()) })
+    }
+    /// Load the certificate store, and say on the wire what it takes.
+    pub fn warm(&mut self) {
+        self.0.crypto = crypto();
+        if let Some(p) = &self.0.crypto {
+            trust(p.as_ref());
+        }
     }
     pub fn give_back(self) {
         SPARE.lock().push(self.0.seq);

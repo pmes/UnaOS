@@ -4,7 +4,8 @@
 // AETHERLOAD (LEDGER SR10736): the program's sockets, counted in one place. The kernel has 4 for all programs together, name lookups
 // included (smolnet.rs `NSOCK`; aarch64 net_phy.rs), so this program holds [`SOCKETS`] at most: each lookup, each connection and each
 // parked connection has a [`Permit`]. A parked one is closed for whoever needs it, after `fetchseq::IDLE_MS`, and once no page loads
-// anything ([`tidy`], each frame).
+// anything ([`tidy`], each frame). The kernel does not close a socket yet (QUEUE SOCKCLOSE): until then a closed one is lost to every
+// program until this one ends.
 //
 // A page goes before pictures: while one waits for a permit ([`page_waits`]) the pictures under way end at their next wait and stand in
 // the queue again (parts.rs `may_wait`).
@@ -114,6 +115,14 @@ pub fn park(origin: String, s: Sock, per_origin: usize) {
 
 /// Close what is parked too long, and everything when nothing loads.
 pub fn tidy(loading: bool) {
+    if crate::PAGES_LANE {
+        use core::sync::atomic::{AtomicUsize, Ordering};
+        static SAID: AtomicUsize = AtomicUsize::new(0);
+        let used = TABLE.lock().used;
+        if SAID.swap(used, Ordering::Relaxed) != used {
+            crate::Line::new(b":: AETHER: sockets used=").dec(used as i64).put(b" ::").wire();
+        }
+    }
     loop {
         let old = {
             let mut t = TABLE.lock();

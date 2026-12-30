@@ -59,6 +59,8 @@ pub enum Want {
     /// The picture of the element with this index in the document.
     Picture(usize),
     Icon,
+    /// The certificate store, for whatever asks for it first.
+    Trust,
 }
 
 pub struct Picture {
@@ -211,6 +213,11 @@ impl Rec {
     }
 }
 
+/// AETHERLOAD (SR10737): the certificate store is to be loaded, by a worker.
+pub fn warm() {
+    ROAD.lock().recs.push(Rec::new(crate::number(), String::new(), Asker::Person, alloc::vec![(Want::Trust, String::new())], 0));
+}
+
 /// AETHERLOAD (SR10735): the page at `url` is to be fetched for `by`; the number it comes under.
 pub fn fetch_page(url: &str, by: &Asker) -> u64 {
     let id = crate::number();
@@ -307,6 +314,9 @@ pub fn tend() {
     for slot in (0..WORKERS).rev() {
         if hands[slot] == Hand::Leaving {
             threads[slot] = None; // joined
+            if crate::PAGES_LANE {
+                Line::new(b":: AETHER: worker left slot=").dec(slot as i64).put(b" ::").wire();
+            }
             hands[slot] = Hand::Free;
             ROAD.lock().hands[slot] = Hand::Free;
         }
@@ -318,6 +328,9 @@ pub fn tend() {
         *waits -= 1;
         ROAD.lock().hands[slot] = Hand::Busy; // before it runs: it may have left before `spawn` answers
         threads[slot] = Thread::spawn(slot);
+        if crate::PAGES_LANE && threads[slot].is_some() {
+            Line::new(b":: AETHER: worker start slot=").dec(slot as i64).put(b" ::").wire();
+        }
         if threads[slot].is_none() {
             let mut road = ROAD.lock();
             road.hands[slot] = Hand::Free;
@@ -368,6 +381,12 @@ pub fn forget(id: u64) {
 pub fn work(slot: usize) {
     let mut net = net::Worker::take();
     while let Some((id, page, by, want, src)) = next(slot) {
+        if want == Want::Trust {
+            net.warm();
+            ROAD.lock().doing[slot] = None;
+            forget(id);
+            continue;
+        }
         let got = if want == Want::Page { Ok(Got::Page(net.fetch_page(&src, &by))) } else { one(slot, &mut net, id, &page, want, &src) };
         let mut road = ROAD.lock();
         road.doing[slot] = None;
@@ -414,6 +433,9 @@ fn one(slot: usize, net: &mut net::Worker, id: u64, page: &str, want: Want, src:
     let bytes = if net::is_net(src) { net.fetch_sub(id, page, src) } else { crate::read_volume(src) }.map_err(|_| b"fetch" as &[u8])?.0;
     if !wanted(slot) {
         return Err(b"gone");
+    }
+    if crate::PAGES_LANE && src.ends_with("/plant-panic.png") {
+        panic!("planted");
     }
     let (size, img) = decode(id, &bytes)?;
     if want != Want::Icon {
