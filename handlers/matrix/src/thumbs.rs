@@ -569,7 +569,7 @@ fn answer_of(t: &Thumb, ask: &Ask) -> Preview {
             Some(p) => Preview::Still { still: Still { w: p.w, h: p.h, rgba: p.rgba }, length_ns: *length_ns },
             None => Preview::None,
         },
-        Thumb::Strip { peaks, length_ns: Some(n) } => Preview::Strip { peaks: peaks.clone(), length_ns: *n },
+        Thumb::Strip { peaks, length_ns: Some(n), .. } => Preview::Strip { peaks: peaks.clone(), length_ns: *n },
         Thumb::Strip { length_ns: None, .. } => Preview::None,
         Thumb::Length(n) => Preview::Length(*n),
         Thumb::Nothing(_) => Preview::None,

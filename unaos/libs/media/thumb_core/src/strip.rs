@@ -23,6 +23,9 @@ use crate::{Caps, Host, Thumb, Why};
 
 /// The most channels a window is decoded at (the peak bound [`Caps::peak_bytes`] states).
 pub const MAX_CHANNELS: u16 = 8;
+/// The rate a window's buffer is sized for at most, in frames a second (LEDGER SR2077): Stria's `BARE_RATES` ends here, four times
+/// the fastest a studio records at. The rate is the FILE's word: a faster sound is drawn of shorter windows, never of a larger buffer.
+pub const MAX_RATE: u32 = 768_000;
 
 /// The strip `src` shows, within `caps`, and the sound's length.
 pub fn make(src: Arc<dyn ReadAt>, caps: &Caps, cancel: &Arc<AtomicBool>, host: &mut dyn Host) -> Thumb {
@@ -60,7 +63,7 @@ fn sound(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Thumb {
         return Thumb::Length(total_ns);
     }
     let ch = info.channels as usize;
-    let frames = (info.rate as u64 * caps.window_ms as u64 / 1000).max(1) as usize;
+    let frames = window_frames(info.rate, caps);
     let mut buf = vec![0f32; frames * ch];
     let total_ms = total_ns / 1_000_000;
     let k = caps.windows as u64;
@@ -91,5 +94,11 @@ fn sound(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Thumb {
         let p = timeline_core::view::peaks_of(info.rate, info.channels, &buf[..got * ch], 1000 / caps.window_ms.min(1000));
         peaks.push(p.buckets.iter().copied().max().unwrap_or(0));
     }
-    Thumb::Strip { peaks, length_ns: Some(total_ns) }
+    let window_us = (frames as u64 * 1_000_000 / info.rate as u64) as u32;
+    Thumb::Strip { peaks, length_ns: Some(total_ns), window_us }
+}
+
+/// The frames of a window: its time at the sound's rate, or at [`MAX_RATE`] if that is less (LEDGER SR2077).
+fn window_frames(rate: u32, caps: &Caps) -> usize {
+    (rate.min(MAX_RATE) as u64 * caps.window_ms as u64 / 1000).max(1) as usize
 }

@@ -183,7 +183,7 @@ fn amberthumbs_sound_2h_strip_reads_its_windows_only() {
     let src = Probe::new(snd, u64::MAX, f.clone());
     let t = make(Kind::Sound, src.clone(), &Caps::HOST, &f, &mut TestHost::new());
     let (read, reads) = (src.bytes.load(Relaxed), src.reads.load(Relaxed));
-    let Thumb::Strip { peaks, length_ns } = t else { panic!("{t:?}") };
+    let Thumb::Strip { peaks, length_ns, window_us: 250_000 } = t else { panic!("{t:?}") };
     println!("MEASURE sound {total} B: {} windows after {read} B in {reads} reads, length {length_ns:?}", peaks.len());
     assert_eq!(peaks.len(), Caps::HOST.windows as usize);
     let secs = length_ns.unwrap() / 1_000_000_000;
