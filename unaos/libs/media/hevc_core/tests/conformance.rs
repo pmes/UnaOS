@@ -42,56 +42,97 @@ fn fetch(name: &str) -> Option<Vector> {
     Some(Vector { stream: std::fs::read(stream).unwrap(), md5: md5.clone(), yuv })
 }
 
-/// Decode a whole Annex B stream: the frames in output order and every picture's hash verdict.
-fn decode_all(stream: &[u8]) -> Result<(Vec<Frame>, Vec<(i32, HashCheck)>), Error> {
-    let mut d = Decoder::new(hevc_core::Budget::for_host());
+/// The room a stream is decoded in, 512 MB: the largest, 2560x1600 4:4:4 at 12 bits, holds 311 and asks for more beside them.
+fn room() -> hevc_core::Budget {
+    hevc_core::Budget::for_host_of(1 << 30)
+}
+
+/// What is known of a vector's output as its frames go by. None is kept (SR10773): the 150 of ExplicitRdpcm_B_BBC_2 are 5 GB, and their bytes were
+/// made twice beside them.
+struct Seen<'a> {
+    yuv: Option<&'a [u8]>,
+    md5: crypto_core::md5::Md5,
+    frames: usize,
+    off: usize,
+    /// The first frame that differs from the zip's yuv, and where.
+    at: Option<(usize, [Option<(usize, usize, u16, u16)>; 3])>,
+}
+
+impl<'a> Seen<'a> {
+    fn new(v: &'a Vector) -> Seen<'a> {
+        Seen { yuv: v.yuv.as_deref(), md5: crypto_core::md5::Md5::new(), frames: 0, off: 0, at: None }
+    }
+
+    fn frame(&mut self, f: &Frame) {
+        let b = yuv_bytes(f);
+        self.md5.update(&b);
+        if let (Some(yuv), None) = (self.yuv, &self.at) {
+            if yuv.get(self.off..self.off + b.len()) != Some(&b[..]) {
+                self.at = Some((self.frames, first_diff(f, yuv.get(self.off..).unwrap_or(&[]))));
+            }
+        }
+        self.off += b.len();
+        self.frames += 1;
+    }
+
+    /// HEVCREXT (SR334): the hash SEI verdicts, then the md5 of the output YUV.
+    fn verdict(self, want: &str, checks: Vec<(i32, HashCheck)>) -> Verdict {
+        if self.frames == 0 { return Verdict::Decode("no frames decoded".into()) }
+        let bad: Vec<_> = checks.iter().filter(|(_, c)| matches!(c, HashCheck::Mismatch(_))).copied().collect();
+        if !bad.is_empty() { return Verdict::HashMismatch(bad) }
+        let ok = checks.iter().filter(|(_, c)| *c == HashCheck::Match).count();
+        let md5_unchecked = checks.len() - ok;
+        let got = hex(self.md5.finalize());
+        if got != want {
+            return Verdict::Md5(got, want.into(), self.frames, self.yuv.map(|_| self.at.map(|a| a.0)), self.at.map(|a| a.1));
+        }
+        Verdict::Ok(format!("{} frames md5 ok, hash SEI: {ok} CRC/checksum ok, {md5_unchecked} MD5 unchecked", self.frames))
+    }
+}
+
+/// Decode a whole Annex B stream: the frames in output order go to `seen`; every picture's hash verdict.
+fn decode_all(stream: &[u8], room: hevc_core::Budget, seen: &mut Seen) -> Result<Vec<(i32, HashCheck)>, Error> {
+    let mut d = Decoder::new(room);
     d.set_strict_levels(true);
-    let (mut frames, mut checks) = (Vec::new(), Vec::new());
+    let mut checks = Vec::new();
     for u in hevc_core::nal::annexb_units(stream) {
         d.decode_nal(u)?;
-        frames.extend(d.take_frames());
+        d.take_frames().iter().for_each(|f| seen.frame(f));
         checks.extend(d.take_hash_checks());
     }
     d.flush();
-    frames.extend(d.take_frames());
+    d.take_frames().iter().for_each(|f| seen.frame(f));
     checks.extend(d.take_hash_checks());
-    Ok((frames, checks))
+    Ok(checks)
+}
+
+fn hex(d: [u8; 16]) -> String {
+    d.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// HEVCSCCTAIL (SR365, HEVCCONF-MD5): lowercase hex of crypto_core's MD5 of `data` (the digest the fluster lists print;
 /// the twin of tools/play-check's `md5_hex`, which hashes the same `yuv_bytes`).
 fn md5(data: &[u8]) -> String {
-    crypto_core::md5::md5(data).iter().map(|b| format!("{b:02x}")).collect()
+    hex(crypto_core::md5::md5(data))
 }
 
 /// Decode vector `name` and check it; `Verdict::Skip` when it was not available.
 fn run(name: &str) -> Verdict {
     let Some(v) = fetch(name) else { return Verdict::Skip };
-    let (frames, checks) = match decode_all(&v.stream) { Ok(d) => d, Err(e) => return Verdict::Decode(e.to_string()) };
-    check_vector(&v, frames, checks)
+    decoded(&v).unwrap_or_else(|e| Verdict::Decode(e.to_string()))
 }
 
-/// HEVCREXT (SR334): `run`'s check of one decoded vector — the hash SEI verdicts, then the md5 of the output YUV.
+fn decoded(v: &Vector) -> Result<Verdict, Error> {
+    let mut seen = Seen::new(v);
+    let checks = decode_all(&v.stream, room(), &mut seen)?;
+    Ok(seen.verdict(&v.md5, checks))
+}
+
+/// The verdict on frames that are there already.
 fn check_vector(v: &Vector, frames: Vec<Frame>, checks: Vec<(i32, HashCheck)>) -> Verdict {
-    if frames.is_empty() { return Verdict::Decode("no frames decoded".into()) }
-    let bad: Vec<_> = checks.iter().filter(|(_, c)| matches!(c, HashCheck::Mismatch(_))).copied().collect();
-    if !bad.is_empty() { return Verdict::HashMismatch(bad) }
-    let ok = checks.iter().filter(|(_, c)| *c == HashCheck::Match).count();
-    let md5_unchecked = checks.len() - ok;
-    let out: Vec<Vec<u8>> = frames.iter().map(yuv_bytes).collect();
-    let got = md5(&out.concat());
-    if got != v.md5 {
-        let at = v.yuv.as_ref().map(|yuv| {
-            let mut off = 0;
-            out.iter().position(|f| {
-                let r = yuv.get(off..off + f.len());
-                off += f.len();
-                r != Some(f.as_slice())
-            })
-        });
-        return Verdict::Md5(got, v.md5.clone(), frames.len(), at, at.flatten().zip(v.yuv.as_ref()).map(|(i, y)| first_diff(&frames[i], y.get(out[..i].iter().map(Vec::len).sum::<usize>()..).unwrap_or(&[]))));
-    }
-    Verdict::Ok(format!("{} frames md5 ok, hash SEI: {ok} CRC/checksum ok, {md5_unchecked} MD5 unchecked", frames.len()))
+    let mut seen = Seen::new(v);
+    frames.iter().for_each(|f| seen.frame(f));
+    seen.verdict(&v.md5, checks)
 }
 
 macro_rules! vectors {
@@ -135,13 +176,13 @@ fn rext_vectors_decode_or_are_refused_by_name() {
     for name in names {
         let Some(verdict) = row_verdict(|| Some(match fetch(&format!("rext/{name}")) {
             None => Verdict::Skip,
-            Some(v) => match decode_all(&v.stream) {
+            Some(v) => match decoded(&v) {
                 Err(Error::Unsupported(msg)) if msg.contains("HEVCREXT") => {
                     eprintln!("{name}: refused by name ({msg})");
                     return None;
                 }
                 Err(e) => Verdict::Decode(e.to_string()),
-                Ok((frames, checks)) => check_vector(&v, frames, checks),
+                Ok(verdict) => verdict,
             },
         })) else { continue };
         match &verdict {

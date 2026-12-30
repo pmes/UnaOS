@@ -77,13 +77,13 @@ fn unlike_what_is_held(both: bool) -> Vec<u8> {
 fn a_reference_that_is_made_is_asked_for() {
     for (both, room) in [(false, 40), (true, 21)] {
         within("a_reference_that_is_made_is_asked_for", 20, 256, || unlike_what_is_held(both), |b| {
-            let mut d = Decoder::new(Budget::for_host_of(16 << 30).with_bytes(room << 20));
+            let mut d = Decoder::new(Budget::for_host_of(64 << 20).with_bytes(room << 20));
             assert_eq!(d.decode_annexb(b), Err(Error::Refused(Refused::Bytes)), "{} MB held in a room of {room}", d.held_bytes() >> 20);
             assert!(d.held_bytes() <= room << 20);
         });
     }
     // and with room they are made: what a player conceals
-    let mut d = Decoder::new(Budget::for_host_of(16 << 30));
+    let mut d = Decoder::new(Budget::for_host_of(256 << 20));
     let _ = d.decode_annexb(&unlike_what_is_held(false));
     assert_eq!(d.take_generated_refs().len(), 16);
 }
@@ -108,7 +108,7 @@ fn the_frames_of_waiting_pictures_are_counted() {
     within("the_frames_of_waiting_pictures_are_counted", 20, 256, make, |b| {
         let room = 48 << 20;
         for end in 0..2 {
-            let mut d = Decoder::new(Budget::for_host_of(16 << 30).with_bytes(room));
+            let mut d = Decoder::new(Budget::for_host_of(64 << 20).with_bytes(room));
             let mut refused = 0;
             for u in hevc_core::nal::annexb_units(b) {
                 match d.decode_nal(u) {
@@ -122,7 +122,7 @@ fn the_frames_of_waiting_pictures_are_counted() {
             assert!(refused > 0 && d.take_frames().len() > 5, "{refused} refused");
         }
         // and in a room for them all, all are shown
-        let mut d = Decoder::new(Budget::for_host_of(16 << 30));
+        let mut d = Decoder::new(Budget::for_host_of(256 << 20));
         d.decode_annexb(b).unwrap();
         d.flush();
         assert_eq!(d.take_frames().len(), 15);
@@ -139,7 +139,7 @@ fn a_refused_sample_does_not_spoil_the_next() {
     let good = [&sets[..], &nal(19, &e.finish().out)].concat();
     let sample = |b: &[u8]| hevc_core::nal::annexb_units(b).iter().flat_map(|u| [&(u.len() as u32).to_be_bytes()[..], u].concat()).collect::<Vec<u8>>();
     let heavy = [&good[..], &pps(&PpsCfg { init_qp: 26, ..Default::default() }).repeat(100)].concat();
-    let mut d = Decoder::new(Budget::for_host_of(16 << 30).with_work(1_000_000));
+    let mut d = Decoder::new(Budget::for_host_of(64 << 20).with_work(1_000_000));
     assert_eq!(d.decode_sample(&sample(&heavy)), Err(Error::Refused(Refused::Work)));
     assert_eq!(d.take_lost(), None);
     d.set_budget(d.budget()); // the next packet's share, as a player gives it
@@ -180,7 +180,7 @@ fn small_units_are_counted() {
         nal(34, &b.out)
     };
     let work = |s: &[u8]| {
-        let mut d = Decoder::new(Budget::for_host_of(16 << 30));
+        let mut d = Decoder::new(Budget::for_host_of(64 << 20));
         let mut n = 0;
         for u in hevc_core::nal::annexb_units(s) {
             let _ = d.decode_nal(u);
@@ -211,7 +211,7 @@ fn a_call_of_small_pictures_ends() {
         let units: Vec<&[u8]> = hevc_core::nal::annexb_units(b);
         assert!(units.len() > 20_000);
         let sample: Vec<u8> = units.iter().flat_map(|u| [&(u.len() as u32).to_be_bytes()[..], u].concat()).collect();
-        let mut d = Decoder::new(Budget::for_host_of(16 << 30).with_work(4 * hevc_core::picture_work(8192, 4320)));
+        let mut d = Decoder::new(Budget::for_host_of(2 << 30).with_work(4 * hevc_core::picture_work(8192, 4320)));
         assert_eq!(d.decode_sample(&sample), Err(Error::Refused(Refused::Work)));
         assert_eq!(d.decode_nal(units[3]), Err(Error::Refused(Refused::Work)));
     });
@@ -289,7 +289,7 @@ fn all_dc_stream(sao_band: bool, conf_win: Option<[u32; 4]>) -> Vec<u8> {
 #[test]
 fn a_picture_is_held_to_the_budget() {
     let s = all_dc_stream(true, None);
-    let host = Budget::for_host_of(16 << 30);
+    let host = Budget::for_host_of(64 << 20);
     let of = |b: Budget| {
         let mut d = Decoder::new(b);
         let r = d.decode_annexb(&s).and_then(|()| {
@@ -317,7 +317,7 @@ fn a_picture_is_held_to_the_budget() {
 /// No level has a picture of 16,384 by 16,384, whatever room there is.
 #[test]
 fn a_picture_past_every_level_is_refused_by_its_size() {
-    let mut d = Decoder::new(Budget::for_host_of(1 << 40));
+    let mut d = Decoder::new(Budget::for_host_of(64 << 20));
     assert_eq!(d.decode_annexb(&stream(16_384, 16_384, false, pps(&PpsCfg::default()))), Err(Error::Refused(Refused::Output)));
 }
 
@@ -325,7 +325,7 @@ fn a_picture_past_every_level_is_refused_by_its_size() {
 #[test]
 fn a_film_given_a_budget_a_packet_ends() {
     let bad = stream(8192, 4320, false, pps(&PpsCfg::default()));
-    let share = Budget::for_host_of(16 << 30).with_work(16 * hevc_core::picture_work(8192, 4320));
+    let share = Budget::for_host_of(2 << 30).with_work(16 * hevc_core::picture_work(8192, 4320));
     let units = hevc_core::nal::annexb_units(&bad);
     let mut d = Decoder::new(share);
     let _ = d.decode_annexb(&bad);
@@ -363,7 +363,7 @@ fn a_picture_with_a_slice_refused_for_room_is_dropped() {
     let cfg = SpsCfg { width: 32, height: 32, log2_ctb: 4, log2_max_tb: 4, ..Default::default() };
     let first = [vps(false), sps(&cfg), pps(&PpsCfg { init_qp: 26, ..Default::default() }), slice(None)].concat();
     let second = slice(Some((2, 2, None)));
-    let host = Budget::for_host_of(16 << 30);
+    let host = Budget::for_host_of(64 << 20);
     let mut d = Decoder::new(host);
     d.decode_annexb(&[&first[..], &second].concat()).unwrap();
     d.flush();

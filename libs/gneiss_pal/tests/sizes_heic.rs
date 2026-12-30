@@ -86,7 +86,7 @@ fn frames_that_wait_are_held_to_the_budget() {
         let file = build::mp4(&[build::MediaTrack { spec: build::TrackSpec::test_pattern(1, 1024, 1024, 25), samples }], &build::Mp4Options::default());
         let mut t = Demuxer::open(file).unwrap().tracks()[0].clone();
         (t.codec, t.config) = (Codec::Hevc, Vec::new());
-        let mut d = HevcDecoder::within(&t, hevc_core::Budget { max_bytes: 64 << 20, ..hevc_core::Budget::for_host() }).unwrap();
+        let mut d = HevcDecoder::within(&t, hevc_core::Budget { max_bytes: 64 << 20, ..hevc_core::Budget::for_host_of(64 << 20) }).unwrap();
         for k in 0..20 {
             let r = d.decode(&Packet { track: t.id, pts: k, dts: k, duration: 1, keyframe: true, data: b.to_vec(), discard_ns: 0 });
             if let Err(e) = r {
@@ -167,7 +167,7 @@ fn a_reordered_film_loses_no_picture() {
     let spec = build::TrackSpec { timescale: 1000, ..build::TrackSpec::test_pattern(1, 32, 32, 25) };
     let mut t = Demuxer::open(build::mp4(&[build::MediaTrack { spec, samples }], &build::Mp4Options::default())).unwrap().tracks()[0].clone();
     (t.codec, t.config) = (Codec::Hevc, Vec::new());
-    let mut d = HevcDecoder::new(&t).unwrap();
+    let mut d = HevcDecoder::within(&t, hevc_core::Budget::for_host_of(64 << 20)).unwrap();
     let (mut fed, mut out, mut none) = (0, Vec::new(), 0);
     for g in 0..3 {
         for (k, (place, data)) in group.iter().enumerate() {

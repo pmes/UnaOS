@@ -92,7 +92,7 @@ impl VideoDecoder for HevcDecoder {
 /// (`configure_hvcc`, `Decoder::profile_tier_level`) — what `dsp::video::profile_level` formats. `None` when the record
 /// carries no SPS that parses.
 pub fn hvcc_ptl(hvcc: &[u8]) -> Option<hevc_core::ps::Ptl> {
-    let mut d = hevc_core::Decoder::new(hevc_core::Budget::for_host());
+    let mut d = hevc_core::Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
     d.configure_hvcc(hvcc).ok()?;
     d.profile_tier_level()
 }
@@ -119,7 +119,7 @@ mod tests {
         let sub = [(2, 2), (2, 2), (2, 1), (1, 1)][idc as usize];
         e.pcm_cu_fmt(0, 5, bdy, bdc, y, cb, cr, sub);
         s.extend(nal(19, &e.finish().out));
-        let mut d = hevc_core::Decoder::new(hevc_core::Budget::for_host());
+        let mut d = hevc_core::Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
         d.decode_annexb(&s).expect("decode");
         d.flush();
         super::to_frame(d.take_frames().remove(0))

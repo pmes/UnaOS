@@ -72,7 +72,7 @@ fn pps_with(qp: i32, cols: &[u32]) -> Vec<u8> {
 #[test]
 fn a_small_picture_is_answered() {
     within("a_small_picture_is_answered", 10, 32, || stream(256, 64, true, pps_with(0, &[1])), |b| {
-        let mut d = Decoder::new(Budget::for_host());
+        let mut d = Decoder::new(Budget::for_host_of(64 << 20));
         assert!(!matches!(d.decode_annexb(b), Err(Error::Unsupported(_))));
         assert!(d.pps(0).is_some_and(|p| p.num_tile_columns == 2), "the PPS is read as written");
     });
@@ -81,21 +81,21 @@ fn a_small_picture_is_answered() {
 #[test]
 fn a_tile_wider_than_the_picture_is_refused() {
     within("a_tile_wider_than_the_picture_is_refused", 10, 32, || stream(256, 64, true, pps_with(0, &[1 << 31, 1 << 31])), |b| {
-        assert!(Decoder::new(Budget::for_host()).decode_annexb(b).is_err());
+        assert!(Decoder::new(Budget::for_host_of(64 << 20)).decode_annexb(b).is_err());
     });
 }
 
 #[test]
 fn a_picture_past_every_level_is_refused() {
     within("a_picture_past_every_level_is_refused", 20, 512, || stream(16_384, 16_384, false, pps(&PpsCfg::default())), |b| {
-        assert!(Decoder::new(Budget::for_host()).decode_annexb(b).is_err());
+        assert!(Decoder::new(Budget::for_host_of(16 << 30)).decode_annexb(b).is_err());
     });
 }
 
 #[test]
 fn a_quantiser_past_its_range_is_refused() {
     within("a_quantiser_past_its_range_is_refused", 10, 32, || stream(256, 64, false, pps_with(i32::MAX, &[])), |b| {
-        assert!(Decoder::new(Budget::for_host()).decode_annexb(b).is_err());
+        assert!(Decoder::new(Budget::for_host_of(64 << 20)).decode_annexb(b).is_err());
     });
 }
 
@@ -117,7 +117,7 @@ fn a_reference_of_another_format_is_refused() {
         s
     };
     within("a_reference_of_another_format_is_refused", 10, 32, make, |b| {
-        let mut d = Decoder::new(Budget::for_host());
+        let mut d = Decoder::new(Budget::for_host_of(64 << 20));
         for n in hevc_core::nal::annexb_units(b) {
             let _ = d.decode_nal(n); // a player goes on to the next unit
         }
@@ -144,7 +144,7 @@ fn an_8k_picture_is_decoded_by_default() {
         s
     };
     within("an_8k_picture_is_decoded_by_default", 120, 768, make, |b| {
-        let mut d = Decoder::new(Budget::for_host());
+        let mut d = Decoder::new(Budget::for_host_of(2 << 30));
         d.decode_annexb(b).unwrap();
         d.flush();
         let f = d.take_frames();
@@ -152,7 +152,7 @@ fn an_8k_picture_is_decoded_by_default() {
     });
     // Four times its samples is the limit; five times what a phone's stream holds of 4:2:0 at ten bits (two references and the
     // picture itself, 5.6 bytes a sample), and the seven its level allows, is under the memory.
-    let (b, px) = (Budget::for_host(), 8192 * 4320u64);
+    let (b, px) = (Budget::for_host_of(16 << 30), 8192 * 4320u64);
     assert!(b.max_output >= 4 * px && b.max_bytes >= 5 * 3 * px * 56 / 10 && b.max_bytes >= 2 * 7 * px * 56 / 10 && b.max_work >= 4 * 4 * px);
 }
 
@@ -175,7 +175,7 @@ fn a_grey_p_picture_is_decoded() {
         s
     };
     within("a_grey_p_picture_is_decoded", 10, 32, make, |b| {
-        let mut d = Decoder::new(Budget::for_host());
+        let mut d = Decoder::new(Budget::for_host_of(64 << 20));
         d.decode_annexb(b).unwrap();
         d.flush();
         let f = d.take_frames();
@@ -193,7 +193,7 @@ fn missing_references_are_held_to_the_budget() {
         s
     };
     within("missing_references_are_held_to_the_budget", 20, 128, make, |b| {
-        let mut d = Decoder::new(Budget { max_bytes: 64 << 20, ..Budget::for_host() });
+        let mut d = Decoder::new(Budget { max_bytes: 64 << 20, ..Budget::for_host_of(64 << 20) });
         assert_eq!(d.budget().max_bytes, 64 << 20);
         assert_eq!(d.decode_annexb(b), Err(Error::Refused(Refused::Bytes)));
     });
@@ -214,7 +214,7 @@ fn a_film_of_small_pictures_ends() {
     within("a_film_of_small_pictures_ends", 60, 768, make, |b| {
         let units: Vec<&[u8]> = hevc_core::nal::annexb_units(b);
         assert!(units.len() > 20_000);
-        let room = Budget { max_work: 1 << 28, ..Budget::for_host() };
+        let room = Budget { max_work: 1 << 28, ..Budget::for_host_of(2 << 30) };
         let work = Err(Error::Refused(Refused::Work));
         let sample: Vec<u8> = units.iter().flat_map(|u| [&(u.len() as u32).to_be_bytes()[..], u].concat()).collect();
         let mut d = Decoder::new(room);
@@ -231,7 +231,7 @@ fn a_film_of_small_pictures_ends() {
 #[test]
 fn a_refusal_does_not_end_the_stream() {
     within("a_refusal_does_not_end_the_stream", 10, 32, || stream(256, 64, true, pps_with(0, &[1 << 31, 1 << 31])), |b| {
-        let mut d = Decoder::new(Budget::for_host());
+        let mut d = Decoder::new(Budget::for_host_of(64 << 20));
         assert!(d.decode_annexb(b).is_err());
         let mut e = CabacEnc::new(common::idr_slice_header(false, false, false, false), 0, 26);
         e.split_cu(0, false);
@@ -287,7 +287,7 @@ fn a_header_is_not_read_past_its_bytes() {
         s
     };
     within("a_header_is_not_read_past_its_bytes", 10, 64, make, |b| {
-        let mut d = Decoder::new(Budget::for_host());
+        let mut d = Decoder::new(Budget::for_host_of(64 << 20));
         for (i, u) in hevc_core::nal::annexb_units(b).into_iter().enumerate() {
             if i < 2 {
                 d.decode_nal(u).unwrap();
@@ -475,7 +475,7 @@ fn a_long_term_picture_past_every_stream_is_refused() {
         [vps(false), nal(33, &common::sps_rbsp_ext(&cfg, &x)), pps(&PpsCfg::default()), nal(1, &b.out)].concat()
     };
     within("a_long_term_picture_past_every_stream_is_refused", 10, 32, make, |b| {
-        assert_eq!(Decoder::new(Budget::for_host()).decode_annexb(b), Err(Error::Invalid("delta_poc_msb_cycle_lt")));
+        assert_eq!(Decoder::new(Budget::for_host_of(64 << 20)).decode_annexb(b), Err(Error::Invalid("delta_poc_msb_cycle_lt")));
     });
 }
 
@@ -495,7 +495,7 @@ fn a_reorder_depth_past_the_dpb_does_not_keep_every_picture() {
         s
     };
     within("a_reorder_depth_past_the_dpb_does_not_keep_every_picture", 10, 32, make, |b| {
-        let mut d = Decoder::new(Budget::for_host());
+        let mut d = Decoder::new(Budget::for_host_of(64 << 20));
         for (i, u) in hevc_core::nal::annexb_units(b).into_iter().enumerate() {
             d.decode_nal(u).unwrap_or_else(|e| panic!("unit {i}: {e}"));
         }
@@ -531,7 +531,7 @@ fn a_film_with_every_reference_of_its_level_is_decoded() {
         s
     };
     within("a_film_with_every_reference_of_its_level_is_decoded", 60, 256, make, |b| {
-        let host = Budget { max_bytes: 4 << 30, ..Budget::for_host() };
+        let host = Budget { max_bytes: 4 << 30, ..Budget::for_host_of(64 << 20) };
         for (part, ok) in [(16, true), (16 * 3, false)] {
             let mut d = Decoder::new(Budget { max_bytes: host.max_bytes / part, ..host });
             let r: Result<(), _> = hevc_core::nal::annexb_units(b).into_iter().try_for_each(|u| {
@@ -631,7 +631,7 @@ fn two_picture_orders_at_the_ends_do_not_wrap() {
         s
     };
     within("two_picture_orders_at_the_ends_do_not_wrap", 120, 64, make, |b| {
-        let mut d = Decoder::new(Budget::for_host());
+        let mut d = Decoder::new(Budget::for_host_of(64 << 20));
         let (mut said, mut shown) = (Vec::new(), 0);
         for u in hevc_core::nal::annexb_units(b) {
             said.push(d.decode_nal(u));
