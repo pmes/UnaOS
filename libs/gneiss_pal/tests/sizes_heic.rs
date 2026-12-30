@@ -112,7 +112,9 @@ fn tiled(rows: u8, columns: u8, side: u32) -> Vec<u8> {
 fn a_tile_past_the_edge_is_answered() {
     assert!(decode_heif(&tiled(1, 2, 64)).is_ok());
     within("a_tile_past_the_edge_is_answered", 20, 64, || tiled(1, 3, 64), |b| {
-        let _ = decode_heif(b);
+        // READFIX (SR10752): what lies outside shows nothing, and the photo is shown
+        assert_eq!(decode_heif(b), decode_heif(&tiled(1, 1, 64)));
+        assert!(decode_heif(b).is_ok_and(|p| (p.width, p.height) == (64, 64)));
     });
 }
 
@@ -120,7 +122,8 @@ fn a_tile_past_the_edge_is_answered() {
 #[test]
 fn tiles_outside_the_picture_are_not_decoded() {
     within("tiles_outside_the_picture_are_not_decoded", 20, 256, || tiled(250, 1, 2048), |b| {
-        let _ = decode_heif(b);
+        // one tile's work is asked for and done, not 250
+        assert!(decode_heif(b).is_ok_and(|p| (p.width, p.height) == (64, 64)));
     });
 }
 

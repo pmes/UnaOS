@@ -77,11 +77,16 @@ fn heif_once(bytes: &[u8]) -> Result<Image, Error> {
             let mut canvas = Vec::new();
             canvas.try_reserve_exact(gw * gh * 4).map_err(|_| Error::OutOfMemory)?;
             canvas.resize(gw * gh * 4, 0);
-            let mut size = None;
+            let mut size: Option<(u32, u32)> = None;
             for (i, &id) in primary.dimg.iter().enumerate() {
                 let tile = h.item(id).ok_or(Error::Malformed("heif: grid tile item missing"))?;
                 if !matches!(tile.kind, ItemKind::Hvc1 | ItemKind::Av01) {
                     return Err(Error::Unsupported("heif: grid tile is not an hvc1 / av01 item"));
+                }
+                let (col, row) = (i % g.columns as usize, i / g.columns as usize);
+                // READFIX (SR10752): a tile that begins at the picture's edge or past it shows nothing, and is not decoded
+                if size.is_some_and(|(tw, th)| col * tw as usize >= gw || row * th as usize >= gh) {
+                    continue;
                 }
                 let (tw, th, px) = heif_tile(&h, bytes, tile, primary.nclx, &mut room)?;
                 if *size.get_or_insert((tw, th)) != (tw, th) {
@@ -91,7 +96,7 @@ fn heif_once(bytes: &[u8]) -> Result<Image, Error> {
                     return Err(Error::Malformed("heif: grid tiles do not cover the output"));
                 }
                 let (tw, th) = (tw as usize, th as usize);
-                let (x0, y0) = ((i % g.columns as usize) * tw, (i / g.columns as usize) * th);
+                let (x0, y0) = (col * tw, row * th);
                 for row in 0..th.min(gh.saturating_sub(y0)) {
                     let n = tw.min(gw.saturating_sub(x0)) * 4;
                     let d = ((y0 + row) * gw + x0) * 4;
@@ -114,7 +119,8 @@ fn heif_once(bytes: &[u8]) -> Result<Image, Error> {
         match *t {
             Transform::Clap(c) => {
                 let (x, y, cw, ch) = c.rect(w, ht).ok_or(Error::Malformed("heif: clap outside the image"))?;
-                let mut out = Vec::with_capacity(cw as usize * ch as usize * 4);
+                let mut out = Vec::new();
+                out.try_reserve_exact(cw as usize * ch as usize * 4).map_err(|_| Error::OutOfMemory)?;
                 for row in y..y + ch {
                     let o = (row as usize * w as usize + x as usize) * 4;
                     out.extend_from_slice(&rgba[o..o + cw as usize * 4]);
