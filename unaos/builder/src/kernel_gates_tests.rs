@@ -148,6 +148,12 @@ fn a_table_that_is_broken_is_no_verdict() {
             assert!(c == code && said.contains(what), "{to}: {said}");
         }
     }
+    // A string that runs into itself is counted as grep counts it.
+    fs::write(&copy, good.replace(row, "ahci|ababababab|-|measured\n")).unwrap();
+    fs::write(&art, elf(62, &["ab".repeat(12).as_str()])).unwrap();
+    if let Some((said, _)) = both(&copy, &art, "ahci") {
+        assert!(said.contains("witness=ababababab hits=2 -> OK"), "{said}");
+    }
     let no = |s: String| Tables::read(&s).err().expect("read");
     for (new, why) in [
         ("ahci|AHCI: selfcheck|measured\n", "not four fields"),

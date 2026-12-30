@@ -305,7 +305,6 @@ fn banner(path: &str, elf: &[u8], boot: &Path, list: &str, t: &Tables) -> Res<(S
 
 /// kernel.syms: a build does without it, but not with an older one.
 fn symbol_file(elf: &[u8], to: &Path) -> String {
-    let _ = std::fs::remove_file(to);
     let made = elf_out::symbols(elf).and_then(|s| std::fs::write(to, &s).map(|()| s.lines().count()).map_err(|e| e.to_string()));
     match made {
         Ok(n) => format!("  • symbols: {} ({n} lines)", to.display()),
