@@ -1300,7 +1300,7 @@ raise video/softy/startmenu.rs ceiling=23275 ledger=SR10564 -- r39 +17: exec-pla
 raise video/strip.rs ceiling=29118 ledger=SR10546 -- r39 +121: the join of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10297, SR10301)
 raise video/text.rs ceiling=43405 ledger=SR10470 -- r39 +303: the join of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10297, SR10301)
 raise video/wm.rs ceiling=474493 ledger=SR10276 -- r40 +527, r39 +37273: the join of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10297, SR10301)
-file frames.rs KERNEL size=23891 mods=0 mentions=0 tokens=0 ledger=SR10723 -- frames kept for one program and given back at its end: physical memory
+file frames.rs KERNEL size=24359 mods=0 mentions=0 tokens=0 ledger=SR10726 -- frames kept for one program and given back at its end: physical memory
 file usermem.rs KERNEL size=19473 mods=0 mentions=0 tokens=0 ledger=SR10268 -- what each program holds of memory, what it may still take, and the words when it runs out
 file video/layers.rs KERNEL size=12078 mods=0 mentions=0 tokens=0 ledger=SR10567 -- the desktop program's surfaces as window rows: window server
 mitem video/wm.rs::layers kernel -- the window table and its surfaces (window server)
@@ -1324,7 +1324,7 @@ mitem tests.rs::memroom_selftest kernel -- a self-test of the memory budget
 mitem sessionwedge.rs::pump_age_ms kernel -- how long the usb pump has not turned: the pump is the kernel's
 mitem sessionwedge.rs::WEDGE_MS kernel -- the bound past which that pump counts as stopped
 file callout.rs KERNEL size=1671 mods=0 mentions=0 tokens=0 ledger=SR10671 -- the kernel's calls out, by registered function
-file heapprobe.rs KERNEL size=3778 mods=0 mentions=0 tokens=0 ledger=SR10724 -- the bench instrument that reads whether anything writes to 96..288 MiB: physical memory, off unless UNAOS_HEAPPROBE
+file heapprobe.rs KERNEL size=4084 mods=0 mentions=0 tokens=0 ledger=SR10727 -- the bench instrument that reads whether anything writes in the memory a grown heap would take: physical memory, off unless UNAOS_HEAPPROBE
 file video/wmcap.rs KERNEL size=5137 mods=2 mentions=0 tokens=0 ledger=SR10673 -- who holds the window-manager capability, and the refusal of everyone else
 file video/elessarapp.rs APP-DEBT ceiling=17670 owner=DESKTOP queue=KWOUT-DESKTOP seat:SR10674 -- fixtures of the desktop program, test images only
 file video/deskprog.rs APP-DEBT ceiling=12685 owner=DESKTOP queue=KWOUT-DESKTOP seat:SR10675 -- the desktop program's ops and life

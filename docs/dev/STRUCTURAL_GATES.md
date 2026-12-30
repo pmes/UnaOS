@@ -2862,3 +2862,23 @@ in ONE face only with no counterpart: absence is not duplication (the day this g
 lines against 0 in the ring-3 app would have produced no finding). Owed ONEFACE-ABSENCE: a mechanical rule needs a
 declared map from each face's entry points to the core and a census of the host face's features with no core or
 ring-3 counterpart, held to a shrink-only baseline like this one.
+
+## GATE-HEAPGROW — the big Pi heap never rides a card (SR10725, 2026-12-29)
+
+**The hole.** The Pi heap grew where the memory figure came from the firmware's mailbox and no DTB was given. That was meant
+to be QEMU raspi4b, but a real Pi with no DTB on its card looks the same (`make-pi-install-src.sh` stages none).
+
+**The gate.** `python3 unaos/scripts/heapgrow-check.py [<repo root>]`, the `heapgrow` row of `./arroyo gates`. The heap passes
+48 MiB only with the feature `heapgrow`, from `UNAOS_HEAPGROW=1`. RED if that name stands in any file of `unaos/scripts`,
+`unaos/builder`, `unaos/fixtures`, `unaos/crates/bootloader` or `tools` (but for its row in banner-cert.sh), in another
+feature of the kernel's Cargo.toml, or in arroyo outside the `kernel8-test` and `kernel8-run` arms, the `kernel8()` feature
+arm, the `arm-pi` check leg, the gate's own wiring and the block that refuses it on the card verbs.
+
+**Controls (exit 2, no verdict).** It must find the knob at each of its known places, and `kernel8` and `kernel8-install` in
+the refusal.
+
+**Go-red.** `export UNAOS_HEAPGROW=1` added to image-line-pi.env: exit 1, `RED unaos/scripts/image-line-pi.env:43 a metal
+image recipe or env file names the knob`. Removed: exit 0.
+
+**What it does not do.** It cannot see a knob typed by hand; arroyo's refusal does that. It cannot stop a person from
+writing the image `kernel8-test` leaves in `target/` to a card. It goes when HEAPMETAL flips the default.
