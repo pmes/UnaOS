@@ -16,7 +16,7 @@ const USAGE: &str = "una-lane: UnaOS-shaped Linux
   --waive LIST     names from a report, by commas: Linux answers those (a trailing * takes all that begin so;
                    threads:64 raises a limit). May be given again
   --set rung7      the bench's next rung: ioctl.FIONBIO utimensat linkat statfs fstatfs tgkill stat.fdtime threads:64
-  --set stamps-ns  the file times the bench's next kernel gives on UnaFS (unafs-records.md R7a, R12a at 9c41ff594); utimensat served
+  --set stamps-ns  the file times the bench's next kernel gives on UnaFS (unafs-records.md R7a, R12a at d3440535e); utimensat served
   --no-room GLOBS  with stamps-ns: files (whole paths, * = anything, by commas) with no room for nanoseconds
   --no-room-every N  the same for every N-th new file
   --clock-shift S  with stamps-ns: the volume's clock is S seconds off the host's (-10 = set back); --clock-unsure: nobody set it

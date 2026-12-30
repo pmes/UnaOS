@@ -400,3 +400,23 @@ fn a_number_used_again_is_another_process() {
         r.is(k, v);
     }
 }
+
+/// Two runs on one volume, the second with the clock two hours back (rule 3 at d3440535e): the stamps go on, and it is said once.
+#[test]
+fn a_clock_set_back_between_two_runs_keeps_the_order_and_is_said_once() {
+    let bin = match probe() {
+        Ok(d) => d,
+        Err(e) => return test_fetch::skipped(e.lines().next().unwrap_or("?")),
+    };
+    let home = bin.join("clockback");
+    std::fs::create_dir_all(&home).unwrap();
+    let first = lane_in(bin, &home, "stamps", &[], &["--set", "stamps-ns"]);
+    let second = lane_in(bin, &home, "stamps", &[], &["--set", "stamps-ns", "--clock-shift", "-7200"]);
+    for r in [&first, &second] {
+        assert_eq!((r.0, r.1["rising"]), (0, 1), "{}", r.2);
+    }
+    assert!(second.1["a_sec"] >= first.1["a_sec"], "{}", second.2);
+    let said = |s: &str| s.matches("behind the last file time of this volume").count();
+    assert_eq!((said(&first.2), said(&second.2)), (0, 1), "{}", second.2);
+    assert!(second.2.contains("the clock is 7199 s behind") || second.2.contains("the clock is 7200 s behind"), "{}", second.2);
+}

@@ -2,12 +2,12 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! File times as the bench's next kernel gives them (`--set stamps-ns`, `--set stamps-fat`): docs/dev/OS/09_FILESYSTEM/unafs-records.md
-//! R7a (rules 1 to 5) and R12a at 9c41ff594, with `UnaFS::stamp_at` and `whole` of that sha where the text leaves a step open. Their file
+//! R7a (rules 1 to 4) and R12a at d3440535e, with `UnaFS::stamp_at` and `whole` of that sha where the text leaves a step open. Their file
 //! system is not in our tree; how linuxabi passes the times on is not read in our copy.
 //!
 //! UnaFS: the stamps of a volume are one rising sequence, across a restart. A file with no room for nanoseconds (`--no-room`) gets the next
-//! whole second, twice at most before the clock has caught up, then its stamp's own second. A clock that was set back 2 s or more takes the
-//! sequence with it. A time that a program gives is kept as given and is no part of the sequence. FAT: times to 2 s.
+//! whole second, twice at most before the clock has caught up, then its stamp's own second. When the clock is set back the sequence goes on
+//! from the last stamp, which is said once a run; only a clock somebody set a day or more back takes it along. A time that a program gives is kept as given and is no part of the sequence. FAT: times to 2 s.
 //!
 //! The lane does not see an ordinary write, only the time the host gave it. It does see every open for writing. So whenever a file's time is
 //! asked for, first every file written since the last question is stamped, in the order the host says they were written. The stamp becomes the
@@ -25,6 +25,7 @@ pub const UTIMENSAT: u32 = 280;
 const NOW: i64 = 0x3fff_ffff;
 const OMIT: i64 = 0x3fff_fffe;
 const SEC: i64 = 1_000_000_000;
+const DAY: i64 = 86_400 * SEC;
 /// Stamps kept free at the start of a run for what was edited between two runs.
 const BETWEEN: i64 = 1_000_000;
 
@@ -61,19 +62,24 @@ pub struct Seq {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Word {
     Nothing,
-    /// The clock was set back and the sequence went with it.
+    /// The clock was set back a day or more, and the sequence went with it.
     SetBack,
     /// A file without room got its own second, which keeps no order.
     Cut,
 }
 
 impl Seq {
+    /// How far a clock that says `now` lies behind, if that is far enough to be said.
+    pub fn behind(&self, now: i64) -> Option<i64> {
+        Some(self.last - now).filter(|b| self.last != 0 && *b >= (2 + self.rounded) * SEC)
+    }
+
     /// The time of a change made when the clock says `now` (`stamp_at`, then `whole` for a file without room). `sure`: somebody set this clock.
     pub fn stamp(&mut self, now: i64, sure: bool, room: bool) -> (i64, Word) {
         let mut word = Word::Nothing;
         if now > self.last {
             *self = Seq { last: now, rounded: 0 };
-        } else if sure && self.last - now >= (2 + self.rounded) * SEC {
+        } else if sure && self.last - now >= DAY {
             *self = Seq { last: now, rounded: 0 };
             word = Word::SetBack;
         } else {
@@ -106,6 +112,8 @@ pub struct Clock {
     /// Stamps answered that lay ahead of the volume's clock: how many, the furthest in ns, the first file.
     pub ahead: (u64, i64, String),
     pub cut: u64,
+    /// The first time this run found the clock behind: by so many ns.
+    pub behind: Option<i64>,
     pub set_back: u64,
     pub set_by_program: BTreeMap<String, u64>,
 }
@@ -120,6 +128,11 @@ impl Clock {
     /// The stamp of a write the host dates `real`, on a volume whose clock is `shift` off the host's. `None` = the file is older than the
     /// volume's first run: its time stands.
     pub fn next(&mut self, real: i64, by_us: bool, room: bool, shift: i64, sure: bool) -> Option<i64> {
+        let seq = if by_us || real > self.began { &self.seq } else { &self.before };
+        if real >= self.ended && let Some(b) = seq.behind(real + shift).filter(|_| self.behind.is_none()) {
+            eprintln!("una-lane: the clock is {} s behind the last file time of this volume; a file brought in with its own date may look older than what was built from it, and a build may miss it", b / SEC);
+            self.behind = Some(b);
+        }
         let (s, word) = if by_us || real > self.began {
             self.seq.stamp(real + shift, sure, room)
         } else if real >= self.ended {
@@ -331,11 +344,11 @@ impl Sup<'_> {
     pub fn stamps_report(&self) -> String {
         let Some(set) = self.cfg.stamps.filter(|_| !self.cfg.off) else { return String::new() };
         let c = &self.clock;
-        let mut o = format!("\nFILE TIMES as unafs-records.md R7a and R12a at 9c41ff594 say them: ");
+        let mut o = format!("\nFILE TIMES as unafs-records.md R7a and R12a at d3440535e say them: ");
         o += &match set {
             Set::Fat => "FAT, to 2 s: AN EDIT WITHIN TWO SECONDS OF A BUILD IS NOT BUILT\n".to_string(),
-            Set::Ns => format!("UnaFS: {} files with no room for nanoseconds; {} answers lay ahead of the clock, by at most {} ms{}; {} stamps cut to their own second; {} times the clock was seen set back\n",
-                c.no_room.len(), c.ahead.0, c.ahead.1 / 1_000_000, if c.ahead.0 > 0 { format!(" (first {})", c.ahead.2) } else { String::new() }, c.cut, c.set_back),
+            Set::Ns => format!("UnaFS: {} files with no room for nanoseconds; {} answers lay ahead of the clock, by at most {} ms{}; {} stamps cut to their own second; the clock was {} s behind; {} times the sequence went back with it\n",
+                c.no_room.len(), c.ahead.0, c.ahead.1 / 1_000_000, if c.ahead.0 > 0 { format!(" (first {})", c.ahead.2) } else { String::new() }, c.cut, c.behind.unwrap_or(0) / SEC, c.set_back),
         };
         for p in c.no_room.iter().take(8) {
             o += &format!("  no room: {p}\n");
@@ -385,14 +398,18 @@ mod tests {
     }
 
     #[test]
-    fn a_clock_set_back_two_seconds_takes_the_sequence_with_it() {
-        let q = Seq { last: T, rounded: 0 };
-        assert_eq!({ q }.stamp(T - 2 * SEC + 1, true, true), (T + 1, Word::Nothing)); // less than 2 s, in seconds
-        assert_eq!({ q }.stamp(T - 2 * SEC, true, true), (T - 2 * SEC, Word::SetBack));
-        assert_eq!({ q }.stamp(T - 7200 * SEC, false, true), (T + 1, Word::Nothing)); // a clock nobody set
-        // what the round-ups ran ahead does not count
-        assert_eq!(Seq { rounded: 2, ..q }.stamp(T - 3 * SEC, true, true).1, Word::Nothing);
-        assert_eq!(Seq { rounded: 2, ..q }.stamp(T - 4 * SEC, true, true).1, Word::SetBack);
+    fn only_a_clock_set_back_a_day_takes_the_sequence_with_it() {
+        let q = Seq { last: 100 * DAY, rounded: 0 };
+        for back in [1, 10 * SEC, 7200 * SEC, DAY - 1] {
+            assert_eq!({ q }.stamp(q.last - back, true, true), (q.last + 1, Word::Nothing));
+        }
+        assert_eq!({ q }.stamp(q.last - DAY, true, true), (q.last - DAY, Word::SetBack));
+        assert_eq!({ q }.stamp(q.last - 9 * DAY, false, true), (q.last + 1, Word::Nothing)); // a clock nobody set
+        // said from 2 s on, and a second more for each round-up
+        assert_eq!((q.behind(q.last - 2 * SEC + 1), q.behind(q.last - 2 * SEC)), (None, Some(2 * SEC)));
+        let r = Seq { rounded: 2, ..q };
+        assert_eq!((r.behind(q.last - 4 * SEC + 1), r.behind(q.last - 4 * SEC)), (None, Some(4 * SEC)));
+        assert_eq!(Seq::default().behind(5), None);
     }
 
     #[test]
