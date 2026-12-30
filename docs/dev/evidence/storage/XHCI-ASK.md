@@ -3,7 +3,7 @@
 That file is guarded: nothing in it was edited. Each diff is against 227eb2e6a and applies alone. Each alone and the three together were
 type-checked in a copy of the tree outside it (x86_64; together also aarch64), and the kernel with all three and the block-layer half of 2
 was built and run in QEMU there. Findings: H1, D7 and D6 of the block-driver study. LEDGER SR10849. Diffs 2 and 3 and their sentences were
-corrected after the review of 40223f730. The refusal in the block layer that goes with 3 was in three of its four reads in that build; no
+corrected after the review of 40223f730, diff 2 again after the review of 63922b7f0 (resets are counted). The refusal in the block layer that goes with 3 was in three of its four reads in that build; no
 short read was made in it.
 
 ## 1. H1: pulling a USB disk while it is being read or written
@@ -58,17 +58,61 @@ Not in it: `bot_transfer_chained_read` (9072, 9080, 9104) has the same `unwrap()
 
 ## 2. D7: a real flush for USB disks
 
-For the owner: **"After saving to a USB stick, and again at Eject, the computer asks the stick to finish saving, so that 'You can remove it' is said only when the stick itself says it is done; the cost is that every save to a stick waits for the stick twice, about 4 thousandths of a second in the emulator and possibly seconds on a slow real stick, and a stick that pauses too long or restarts itself when asked shows a failed save instead of a false 'saved'."**
+For the owner: **"After saving to a USB stick, and again at Eject, the computer asks the stick to finish saving, so that 'You can remove it' is said only when the stick itself says it is done; the cost is that every save to a stick waits for the stick twice, about 4 thousandths of a second in the emulator and possibly seconds on a slow real stick, and a stick that pauses too long or restarts itself when asked shows a failed save instead of a false 'saved'; and when the computer had to restart a stick that still held unsaved data, the next save fails once, because that data may be gone."**
 
 What it does: adds one method that sends SYNCHRONIZE CACHE(10) for the whole disk, with no data. `Ok(true)`: the stick says its cache is on
 the medium. `Ok(false)` only when its sense says ILLEGAL REQUEST: it does not know the command. Every other failed answer is an error, and
 so is a flush that needed a reset: what the cache held may be gone, and a second flush would say "passed" of an empty one (SR10861).
+The driver's own reset, or its power cycle of the port, may also come earlier, in a write or a read that then succeeds. Each one that meets a
+stick written since its last good flush is counted (`BOT_LOSSES`; one count for all USB disks, so a save on a second stick can fail once for
+the first).
 
 ```diff
 --- a/unaos/crates/kernel/src/drivers/xhci/mod.rs
 +++ b/unaos/crates/kernel/src/drivers/xhci/mod.rs
-@@ -12040,8 +12040,32 @@
+@@ -1132,8 +1132,16 @@
+ // the frequency of recovery visible on metal; they stay at zero on a clean boot, so a non-zero
+ // reading is itself the finding.
+ /// Recovery sequences ATTEMPTED (one per failed BOT transaction that was eligible for recovery).
+ pub static BOT_RECOVER_COUNT: AtomicU64 = AtomicU64::new(0);
++/// FLUSHDOUBT (SR10861): the USB disks (bit = slot, 63 for all above) that were written since they last said that their cache is
++/// saved, and how often the driver reset one of them, or cut its power, while it was. `block::losses` answers it for every USB disk.
++static BOT_UNSAVED: AtomicU64 = AtomicU64::new(0);
++pub static BOT_LOSSES: AtomicU32 = AtomicU32::new(0);
++fn bot_bit(slot: u8) -> u64 { 1 << slot.min(63) }
++fn bot_reset_begins(slot: u8) {
++    if BOT_UNSAVED.load(Ordering::Relaxed) & bot_bit(slot) != 0 { BOT_LOSSES.fetch_add(1, Ordering::Release); }
++}
+ /// Recovery sequences that completed every step successfully (and therefore earned the one retry).
+ pub static BOT_RECOVER_OK: AtomicU64 = AtomicU64::new(0);
+ /// Post-recovery retries that SUCCEEDED — i.e. transactions this arc rescued from a terminal error.
+ pub static BOT_RETRY_OK: AtomicU64 = AtomicU64::new(0);
+@@ -9694,8 +9702,9 @@
+         if in_ep == 0 || out_ep == 0 { return false; }
+         let in_dci = ((in_ep & 0x0F) * 2) + 1;
+         let out_dci = (out_ep & 0x0F) * 2;
+         BOT_RECOVER_COUNT.fetch_add(1, Ordering::Relaxed);
++        bot_reset_begins(slot_id);
+         crate::bootlog_println!(
+             "xHCI: [usbw] FULL BOT reset-recovery slot {} (intf {}, bulk in {:#04x}/out {:#04x})",
+             slot_id, intf, in_ep, out_ep);
+         serial_println!(
+@@ -10109,8 +10118,9 @@
+     ///
+     /// Returns true if the port reports a device connected (CCS, bit 0) after the cycle.
+     fn rescue_port_cycle(&mut self, slot_id: u8) -> bool {
+         BOT_RESCUE_PORT_CYCLE.fetch_add(1, Ordering::Relaxed);
++        bot_reset_begins(slot_id);
+         let port = self.slots[slot_id as usize].port_id;
+         let downstream = self.slots[slot_id as usize].is_downstream;
+         // BOT-PARK: this rung is ABOUT to cause a disconnect and a re-enumeration. Say so, so the
+         // unpark rule can tell the driver's own cure apart from an operator replug. Armed before
+@@ -12037,11 +12047,39 @@
+         let len = (blocks as u32) * 512;
+         let cdb = [0x2A, 0,
+             (lba >> 24) as u8, (lba >> 16) as u8, (lba >> 8) as u8, lba as u8,
              0, (blocks >> 8) as u8, blocks as u8, 0];
++        BOT_UNSAVED.fetch_or(bot_bit(slot), Ordering::Relaxed);
          self.bot_transfer(slot, &cdb, data_phys, len, Direction::Out)
      }
  
@@ -90,7 +134,10 @@ so is a flush that needed a reset: what the cache held may be gone, and a second
 +        BOT_SENSE_ACTIVE.store(was, Ordering::Relaxed);
 +        if BOT_RECOVER_COUNT.load(Ordering::Relaxed) != resets { return Err(BotError::Timeout); }
 +        match (sent?.status, sense) {
-+            (CswStatus::Passed, _) => Ok(true),
++            (CswStatus::Passed, _) => {
++                BOT_UNSAVED.fetch_and(!bot_bit(slot), Ordering::Relaxed);
++                Ok(true)
++            }
 +            (CswStatus::Failed, Some((0x5, _, _))) => Ok(false),
 +            _ => Err(BotError::Stall),
 +        }
@@ -104,7 +151,8 @@ so is a flush that needed a reset: what the cache held may be gone, and a second
 
 With it, in `drivers/block.rs` (not guarded), `barrier` for `Usb`, and for `Global` when that is a USB disk, calls the method through
 `claim_xhci_for_io`: `Ok(true)` is `Barrier::Durable`; `Ok(false)` is `Barrier::IssueOrderOnly`, remembered until another disk is published;
-an error is `BlockError::Io`. The sentences of Eject then need no change. The barrier is also UnaFS's and the FAT replace's, so every save to
+an error is `BlockError::Io`. `block::losses` answers `BOT_LOSSES` for both handles, so UnaFS, the FAT replace, Eject and `fsync` hear of such a
+reset as they do on an SSD; UnaFS keeps what it has heard for USB apart from the NVMe disk's (`LOSSES_SEEN`). The sentences of Eject then need no change. The barrier is also UnaFS's and the FAT replace's, so every save to
 a stick pays for it, not Eject alone.
 
 Cost, in headless QEMU with 2, 3 and this half in place (a copy of the tree): a flush after a 32 KiB write to the stick took 2.2 ms (20 writes: 9.8 ms

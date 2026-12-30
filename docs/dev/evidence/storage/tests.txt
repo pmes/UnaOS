@@ -126,3 +126,40 @@ Not run: a real machine; a command truly stuck in a disk (the fixture hides one 
 :: SDHOLD: render=busy(0) look=ok(0) other=busy(1500) lost=error next=ok -> PASS ::
 :: USBSHORT: whole=ok short=error counted=error after=ok sectors4k=refused -> PASS ::
 Two-boot lane at 477946f73: twoboot-second.log, PASS. callout::post, read: it only tries the notice queue lock and drops the notice when it is taken; it waits for nothing.
+===== third round (review of 63922b7f0) =====
+red-third: the sources of 63922b7f0 with this round's tests. green-third: the code of 0d2c76521. Full logs: exec/scratch/storage/rawlogs/ on the build machine.
+== red-third-ahci-serial.log
+:: DISKSLOW: disk=ahci slow_read=ok(1600) slow_flush=ok(1600) other=busy(1500) one_miss=ok two_misses=ok write=skip(by-file) file=ok gone=ok -> PASS ::
+:: DISKSICK: disk=ahci read=ok(8007) flush=ok(12001) draw=busy(99) after=ok flush_missed=err write_missed=FAIL(refused-or-restarted) window=disk fat=busy-then-waits buffer=kept slow_reset=FAIL(ms=9299 calls=3 resets=3) save=FAIL(too-long)(ms=375062 draw_ms=1504 beat_ms=46) -> FAIL ::
+:: DISKRUN: disk=ahci s64=1/1 s1500=2/2 block=1/1 bytes=same save64k=97 -> PASS ::
+:: DISKFLUSH: ssd=1 usb=1 loss_told_once=ok ahci=ok lost_is_error=ok after=ok root=ok usb_not_confirmed=ok all_not_confirmed=ok -> PASS ::
+:: EJECTSAID: unwritten=safe written=unconfirmed told=ok back=ok unread_mark=dirtied part_way=owed -> PASS ::
+:: SDHOLD: render=busy(0) look=ok(0) other=busy(1500) lost=error next=ok -> PASS ::
+:: USBSHORT: whole=ok short=error counted=error after=ok sectors4k=refused -> PASS ::
+== red-third-nvme-serial.log
+:: DISKSLOW: disk=nvme slow_read=ok(1600) slow_flush=ok(1600) other=busy(1500) one_miss=ok two_misses=ok write=ok file=ok gone=ok -> PASS ::
+:: DISKSICK: disk=nvme read=ok(8009) flush=ok(12000) draw=busy(99) after=ok flush_missed=err write_missed=FAIL(refused-or-restarted) window=disk fat=busy-then-waits buffer=kept slow_reset=FAIL(ms=9298 calls=3 resets=3) save=FAIL(too-long)(ms=363057 draw_ms=2167 beat_ms=22) -> FAIL ::
+:: DISKRUN: disk=nvme s64=1/1 s1500=24/24 block=1/1 bytes=same save64k=95 -> PASS ::
+:: DISKFLUSH: ssd=1 usb=1 loss_told_once=ok nvme=ok lost_is_error=ok after=ok root=ok usb_not_confirmed=ok all_not_confirmed=ok -> PASS ::
+:: EJECTSAID: unwritten=safe written=unconfirmed told=ok back=ok unread_mark=dirtied part_way=owed -> PASS ::
+:: SDHOLD: render=busy(0) look=ok(0) other=busy(1500) lost=error next=ok -> PASS ::
+:: USBSHORT: whole=ok short=error counted=error after=ok sectors4k=refused -> PASS ::
+== green-third-ahci-serial.log
+:: DISKSLOW: disk=ahci slow_read=ok(1600) slow_flush=ok(1600) other=busy(1500) one_miss=ok two_misses=ok write=skip(by-file) file=ok gone=ok -> PASS ::
+:: DISKSICK: disk=ahci read=ok(8007) flush=ok(12001) draw=busy(99) after=ok flush_missed=err write_missed=told window=disk fat=busy-then-waits buffer=kept slow_reset=ok(ms=7300 calls=3 resets=1) save=ok(ms=18014 draw_ms=98 beat_ms=23) -> PASS ::
+:: DISKRUN: disk=ahci s64=1/1 s1500=2/2 block=1/1 bytes=same save64k=95 -> PASS ::
+:: DISKFLUSH: ssd=1 usb=1 loss_told_once=ok ahci=ok lost_is_error=ok after=ok root=ok usb_not_confirmed=ok all_not_confirmed=ok -> PASS ::
+:: EJECTSAID: unwritten=safe written=unconfirmed told=ok back=ok unread_mark=dirtied part_way=owed -> PASS ::
+:: SDHOLD: render=busy(0) look=ok(0) other=busy(1500) lost=error next=ok -> PASS ::
+:: USBSHORT: whole=ok short=error counted=error after=ok sectors4k=refused -> PASS ::
+== green-third-nvme-serial.log
+:: DISKSLOW: disk=nvme slow_read=ok(1600) slow_flush=ok(1600) other=busy(1500) one_miss=ok two_misses=ok write=ok file=ok gone=ok -> PASS ::
+:: DISKSICK: disk=nvme read=ok(8009) flush=ok(12000) draw=busy(99) after=ok flush_missed=err write_missed=told window=disk fat=busy-then-waits buffer=kept slow_reset=ok(ms=7300 calls=3 resets=1) save=ok(ms=18010 draw_ms=103 beat_ms=21) -> PASS ::
+:: DISKRUN: disk=nvme s64=1/1 s1500=24/24 block=1/1 bytes=same save64k=96 -> PASS ::
+:: DISKFLUSH: ssd=1 usb=1 loss_told_once=ok nvme=ok lost_is_error=ok after=ok root=ok usb_not_confirmed=ok all_not_confirmed=ok -> PASS ::
+:: EJECTSAID: unwritten=safe written=unconfirmed told=ok back=ok unread_mark=dirtied part_way=owed -> PASS ::
+:: SDHOLD: render=busy(0) look=ok(0) other=busy(1500) lost=error next=ok -> PASS ::
+:: USBSHORT: whole=ok short=error counted=error after=ok sectors4k=refused -> PASS ::
+The first red run on AHCI was stopped by hand after 13 minutes: its save leg had not ended (the leg then made two such saves, now one).
+An earlier run of this round (837e74390) read fat=FAIL on AHCI (the test's own task got its core late) and save=FAIL(no-save-after) on NVMe (saving was still paused); the legs now wait for both.
+Not run: a real machine; a controller or a disk that is truly stuck; the installer's flush (read only).

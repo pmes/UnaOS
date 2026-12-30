@@ -143,7 +143,7 @@ file bus/attr.rs KERNEL size=4152 mods=0 mentions=0 tokens=0 -- the bus attribut
 file census.rs KERNEL size=2836 mods=0 mentions=0 tokens=0 -- the boot census of what runs at boot (boot path)
 file clock.rs KERNEL size=8943 mods=2 mentions=0 tokens=0 -- the kernel wall clock
 file dma.rs KERNEL size=2935 mods=0 mentions=0 tokens=0 -- the kernel DMA allocator (memory)
-file drivers/ahci.rs KERNEL size=27854 mods=2 mentions=0 tokens=4 ledger=SR10861 -- the AHCI SATA driver (block)
+file drivers/ahci.rs KERNEL size=29296 mods=2 mentions=0 tokens=4 ledger=SR10861 -- the AHCI SATA driver (block)
 file drivers/bcma.rs KERNEL size=68290 mods=0 mentions=0 tokens=0 -- Broadcom Wi-Fi backplane read-only probe (driver)
 file drivers/bench_ride.rs KERNEL size=3783 mods=0 mentions=0 tokens=0 -- read-only driver evidence probes on the rMBP (driver self-test)
 file drivers/bt/l2cap.rs KERNEL size=1591 mods=0 mentions=0 tokens=0 -- the Bluetooth L2CAP link (driver protocol state machine)
@@ -172,12 +172,12 @@ file drivers/gpu/kepler_vblank.rs KERNEL size=75990 mods=0 mentions=0 tokens=0 -
 file drivers/gpu/mod.rs KERNEL size=807 mods=10 mentions=0 tokens=0 -- the GPU driver module root
 file drivers/gpu/pcihealth.rs KERNEL size=19638 mods=0 mentions=0 tokens=0 -- GPU PCI link health (driver)
 file drivers/hda_stream.rs KERNEL size=12835 mods=0 mentions=0 tokens=0 -- the HDA stream discipline (audio driver device side)
-file drivers/diskcmd.rs KERNEL size=5815 mods=1 mentions=0 tokens=0 ledger=SR10860 -- what every SSD command shares: its time, who holds the disk, what a miss costs (driver)
-file drivers/diskslow.rs KERNEL size=10506 mods=0 mentions=0 tokens=0 ledger=SR10866 -- `tests diskslow` and `tests diskrun` over the disk drivers (driver)
+file drivers/diskcmd.rs KERNEL size=9311 mods=1 mentions=0 tokens=0 ledger=SR10860 -- what every SSD command shares: its time, who holds the disk, what a miss costs (driver)
+file drivers/diskslow.rs KERNEL size=13952 mods=0 mentions=0 tokens=0 ledger=SR10866 -- `tests diskslow` and `tests diskrun` over the disk drivers (driver)
 file fs/diskflush.rs KERNEL size=5725 mods=0 mentions=0 tokens=0 ledger=SR10864 -- the one name for "is it on the disk" (filesystem)
 file drivers/mod.rs KERNEL size=1330 mods=28 mentions=0 tokens=0 ledger=SR10855 -- the driver module root
 file drivers/mt7925.rs KERNEL size=76073 mods=0 mentions=0 tokens=0 -- the MT7925 Wi-Fi radio driver
-file drivers/nvme.rs KERNEL size=26486 mods=0 mentions=0 tokens=4 ledger=SR10862 -- the NVMe driver (block)
+file drivers/nvme.rs KERNEL size=28497 mods=0 mentions=0 tokens=4 ledger=SR10862 -- the NVMe driver (block)
 file drivers/pci.rs KERNEL size=11121 mods=0 mentions=0 tokens=0 -- PCI enumeration (bus driver)
 file drivers/realsense_xu.rs KERNEL size=5457 mods=0 mentions=0 tokens=0 -- the D435i extension unit register data (driver)
 file drivers/sdhc.rs KERNEL size=71689 mods=1 mentions=0 tokens=0 -- the SDHCI card reader driver (block)
@@ -1362,10 +1362,12 @@ raise fs/unafs.rs ceiling=181942 ledger=SR10851 -- exec-storage +1495: the commi
 raise fs/removable.rs ceiling=28770 ledger=SR10852 -- exec-storage +1195: Eject says what is true (SR10843), and a clean mark that cannot be read is not clean (SR10846)
 raise tests.rs ceiling=320101 ledger=SR10853 -- exec-storage +1000: the rows that run `tests diskslow`, `diskrun`, `diskflush`, `ejectsaid`, `sdhold` and `usbshort`, and the new words of `tests unplug`
 raise video/quarry/sidebar.rs ceiling=7602 ledger=SR10854 -- exec-storage +47: the sentence after Eject is the one that is true (SR10843)
-raise drivers/block.rs ceiling=113805 ledger=SR10841 -- exec-storage +324: the count of resets that may have cost writes (SR10861)
-raise fs/unafs.rs ceiling=185140 ledger=SR10859 -- exec-storage +3198: a commit is refused after such a reset, the read-ahead is emptied, and the fixture for both (SR10861)
+raise drivers/block.rs ceiling=113973 ledger=SR10841 -- exec-storage +492: the count of resets that may have cost writes, and an install asks for its flush (SR10861)
+raise fs/unafs.rs ceiling=186496 ledger=SR10859 -- exec-storage +4554: a commit is refused after such a reset, the read-ahead is emptied, the fixture for both (SR10861), and one bound for a save (SR10860)
 raise fs/removable.rs ceiling=30576 ledger=SR10867 -- exec-storage +1806: a stick with an unreadable mark is marked dirty, a write that failed part-way is owed a flush, and the fixture (SR10864)
-raise fs/vfs.rs ceiling=133027 ledger=SR10868 -- exec-storage +143: busy at a barrier is busy (SR10863)
+raise fs/vfs.rs ceiling=133240 ledger=SR10868 -- exec-storage +356: busy at a barrier is busy (SR10863), and one bound for a save (SR10860)
+raise video/renderwedge.rs ceiling=12383 ledger=SR10860 -- exec-storage +654: the wait for the root's lock is before the mask and gives the core away
+raise install/selfinstall.rs ceiling=41686 ledger=SR10861 -- exec-storage +438: an install whose disk did not confirm its flush failed
 raise tests.rs ceiling=320173 ledger=SR10869 -- exec-storage +72: the row that runs `tests disksick`
 mitem drivers/block.rs::losses kernel -- the block layer: resets that may have cost writes (SR10861)
 mitem drivers/block.rs::landed kernel -- the block layer: a step after an entry landed waits its turn (SR10863)
