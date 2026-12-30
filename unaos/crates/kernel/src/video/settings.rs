@@ -2214,8 +2214,8 @@ fn craft_probe() -> Result<u32, &'static str> {
 #[cfg(feature = "witness")]
 pub fn selftest_users() {
     const T: &str = "tmpuser";
-    let (l0, a0, d0, r0) = (U_LISTED.load(Ordering::Relaxed), U_ADDED.load(Ordering::Relaxed), U_DELETED.load(Ordering::Relaxed), U_REFUSED.load(Ordering::Relaxed));
-    let _ = (l0, a0, d0, r0);
+    let n = |a: &AtomicU32| a.load(Ordering::Relaxed);
+    let (a0, d0, r0) = (n(&U_ADDED), n(&U_DELETED), n(&U_REFUSED));
     let list = user_list();
     let listed = list.len();
     let root = is_root();
@@ -2230,7 +2230,7 @@ pub fn selftest_users() {
     users_say("delete", "root", rr.is_ok(), rr.err().unwrap_or("deleted"));
     let me = user_name();
     let rs = match me.as_deref() { Some(m) => { let r = users_delete(m); users_say("delete", m, r.is_ok(), r.err().unwrap_or("deleted")); r.is_err() } None => true };
-    let refused = U_REFUSED.load(Ordering::Relaxed) - r0;
+    let refused = n(&U_REFUSED) - r0;
     let ok = if root {
         listed >= 1 && add.is_ok() && present && del.is_ok() && gone && rr == Err("root-row") && rs
     } else {
@@ -2238,7 +2238,7 @@ pub fn selftest_users() {
     };
     serial_println!(
         ":: SETTINGS-USERS: listed={} added={} deleted={} refused={} -> {} ::",
-        listed, U_ADDED.load(Ordering::Relaxed) - a0, U_DELETED.load(Ordering::Relaxed) - d0, refused, if ok { "PASS" } else { "FAIL" }
+        listed, n(&U_ADDED) - a0, n(&U_DELETED) - d0, refused, if ok { "PASS" } else { "FAIL" }
     );
 }
 
@@ -4757,6 +4757,10 @@ pub(crate) mod sysimg {
         m.fresh = true;
         if let Some(s) = said {
             m.said = s;
+        }
+        if let Some(w) = crate::fs::bootfat::no_update() {
+            m.said = String::from(w); // the pane says it when it opens; the button offers no volume
+            m.picking = false;
         }
     }
 

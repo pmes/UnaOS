@@ -201,6 +201,17 @@ impl Writer {
     }
 }
 
+/// What a person is told when this computer's boot partition takes no writes from UnaOS, the updater's included.
+pub const NO_UPDATE: &str = "UnaOS cannot update itself on this computer: its startup disk's boot partition is read-only.";
+
+/// [`NO_UPDATE`] where the boot partition rides a disk whose own rule refuses every file write (an internal SATA disk).
+pub fn no_update() -> Option<&'static str> {
+    match crate::fs::bootdisk::locate() {
+        crate::fs::bootdisk::Verdict::Bound(f) => f.source.write_veto().map(|_| NO_UPDATE),
+        _ => None,
+    }
+}
+
 /// The refusal string of a raw write to the sacred boot FAT (FAT-LFN compares against it for `reason=r99-sacred`).
 pub const SACRED_VETO: &str = "the boot FAT is sacred (R99): read-only for every principal, root included; writes only through fat_unlock";
 

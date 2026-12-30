@@ -2968,6 +2968,19 @@ fn updateui_selftest() {
     let (good, bad) = (vols[0].as_str(), vols[1].as_str());
     // (1) the list
     sysimg::stale();
+    if let Some(w) = crate::fs::bootfat::no_update() {
+        // This disk's boot partition takes no writes: the pane says so before a pick, and a pick changes nothing.
+        sysimg::stale();
+        sysimg::run_in(&t, Some(&vols));
+        let before = sysimg::lines()[2] == w;
+        sysimg::pick(good);
+        sysimg::run_in(&t, Some(&vols));
+        let after = sysimg::lines()[2] == w;
+        let staged = abimage::status().staged.is_some();
+        sysimg::stale();
+        serial_println!(":: UPDATEUI: boot=read-only said_before={} said_after={} staged={} -> {} ::", before as u8, after as u8, staged as u8, if before && after && !staged { "PASS" } else { "FAIL" });
+        return;
+    }
     sysimg::run_in(&t, Some(&vols));
     let (offered, _) = sysimg::listed();
     let listed = offered.len();

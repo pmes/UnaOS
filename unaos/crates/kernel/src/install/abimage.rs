@@ -236,6 +236,7 @@ pub fn stage_image(path: &str) -> Result<Staged, &'static str> {
 /// [`stage_image`]'s body: the source is read through `src` (the namespace, or the fixture's RAM volume), every ESP
 /// write goes through the namespace's `/boot`. `from` and `sha` land in the [`SIDECAR`] (the pane's "from where").
 fn stage_core(src: &MountTable, path: &str, from: &str, src_sha: &str) -> Result<Staged, &'static str> {
+    if let Some(w) = bootfat::no_update() { return Err(w); } // said before anything is read or unlocked
     let mt = crate::shell::vfs_mount_table();
     let st = src.stat(path).map_err(|_| "source-missing")?;
     if st.kind != NodeKind::File || st.size == 0 {
@@ -762,12 +763,6 @@ pub fn candidates_in(src: &MountTable, vols: &[String]) -> Vec<Candidate> {
 pub fn volumes() -> Vec<Candidate> {
     let mt = crate::shell::vfs_mount_table();
     candidates_in(&mt, &crate::fs::removable::mounted_names())
-}
-
-/// The pane's stage: `stage_from_in` over the namespace.
-pub fn stage_from(vol: &str) -> Result<Staged, &'static str> {
-    let mt = crate::shell::vfs_mount_table();
-    stage_from_in(&mt, vol)
 }
 
 /// Stage `/volumes/<vol>`'s image through `src`: the administrator gate the `stage` verb's arm asks (R100), the
