@@ -14,6 +14,10 @@ mod updwit;
 /// `tests::call` and the partition fixture ask through this (`pathwit::ensure`): no file of an ordinary image names this one.
 pub fn ensure() {
     *crate::tests::UNJUDGED.lock() = Some(|name, port| if name == "install" { root_disk(port) } else { said(name) });
+}
+
+/// The fixtures of this file and one more, once the sign-in they need is in place (`latewit`'s seat).
+pub fn register() {
     #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "wc"))]
     {
         crate::tests::register_root("abimage", updwit::abimage_selftest);

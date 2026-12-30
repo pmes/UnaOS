@@ -4679,6 +4679,7 @@ pub(crate) mod sysimg {
         txt2(st, VAL, R_RUN, &lines[0]);
         txt(st, LABEL_X, R_STAGED, "Staged");
         txt2(st, VAL, R_STAGED, &lines[1]);
+        if let Some(q) = st.runs.as_mut().filter(|q| q.armed) { q.wrap = true; }
         if aside { txt_ink(st, LABEL_X, R_NOTE, &lines[2], theme::text_primary()); } else { txt2(st, LABEL_X, R_NOTE, &lines[2]); }
         let y = mid_y(R_BTN, BTN_H());
         if aside {
@@ -5817,6 +5818,8 @@ pub(crate) mod textscale {
         face: Face,
         /// TEXTSCALE3 (B849): a row label (`txt_ink`), which [`stack`] may split into two lines.
         lab: bool,
+        /// A sentence that takes two lines when it passes its own clip ([`stack`]).
+        wrap: bool,
     }
 
     /// The paint's text queue: armed while a full paint lays its controls; the drawn runs' rects (logical
@@ -5831,11 +5834,13 @@ pub(crate) mod textscale {
         pub(super) lab: bool,
         /// TEXTSCALE3 (B849): how many row labels [`stack`] split into two lines.
         pub(super) stacked: u32,
+        /// The next queued run is a sentence (`sysimg`'s note, a row with nothing beside it; taken by [`queue`]).
+        pub(super) wrap: bool,
     }
 
     impl Queue {
         pub(super) fn armed() -> Queue {
-            Queue { armed: true, runs: Vec::new(), from: 0, drawn: Vec::new(), clipped: 0, lab: false, stacked: 0 }
+            Queue { armed: true, runs: Vec::new(), from: 0, drawn: Vec::new(), clipped: 0, lab: false, stacked: 0, wrap: false }
         }
     }
 
@@ -5844,7 +5849,7 @@ pub(crate) mod textscale {
     pub(super) fn queue(q: &mut Queue, x: usize, y: usize, clip: usize, t: &str, ink: u32, bold: bool, face: Face) -> usize {
         let pen = metrics::to_logical(metrics::edge(x) + crate::video::text::advance(t.as_bytes(), bold, metrics::native_face(face)));
         let lab = core::mem::replace(&mut q.lab, false);
-        q.runs.push(Run { x, y, clip, pen, t: String::from(t), ink, bold, face, lab });
+        q.runs.push(Run { x, y, clip, pen, t: String::from(t), ink, bold, face, lab, wrap: core::mem::take(&mut q.wrap) });
         pen
     }
 
@@ -5870,7 +5875,7 @@ pub(crate) mod textscale {
                     clip = clip.min(o.x.saturating_sub(GAP).max(r.x + 1));
                 }
             }
-            if r.pen > clip && r.lab && stack(&mut st.surf, pw, ph, &mut q, r, clip) {
+            if (clip < r.clip && r.lab || r.wrap && r.pen > clip) && stack(&mut st.surf, pw, ph, &mut q, r, clip) {
                 continue; // TEXTSCALE3 (B849): the label drew as two lines inside its row
             }
             if clip < r.clip {
