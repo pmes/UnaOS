@@ -1208,7 +1208,7 @@ group AETHER ceiling=11060
 group AULE ceiling=100970
 group CAMERA ceiling=28020
 group COMSCAN ceiling=261501
-group DESKTOP ceiling=4822400
+group DESKTOP ceiling=4822413
 group FACET ceiling=66479
 group GEODE ceiling=13056
 group HOLOCRON ceiling=250586
@@ -1228,7 +1228,7 @@ group TESTS ceiling=320681
 group VEIN ceiling=10796
 group VUG ceiling=17424
 group ZIRCON ceiling=173373
-total app-debt-size=8505874
+total app-debt-size=8505887
 
 # ── includes reaching outside crates/kernel/src (data: a row each; code: only the seeded ones, size-ratcheted) ──
 include unaos/crates/kernel/src/arch/aarch64/syscall.rs :: concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/user_blob.bin") -- the ring-3 test blob the aarch64 kernel carries (data, built by arroyo before the kernel)
@@ -1310,6 +1310,7 @@ file usermem.rs KERNEL size=19338 mods=0 mentions=0 tokens=0 ledger=SR10268 -- w
 file video/layers.rs KERNEL size=12078 mods=0 mentions=0 tokens=0 ledger=SR10567 -- the desktop program's surfaces as window rows: window server
 mitem video/wm.rs::layers kernel -- the window table and its surfaces (window server)
 mitem video/wm.rs::surface kernel -- the window table and its surfaces (window server)
+mitem video/wm.rs::owner_of kernel -- the window table: whose row a number names, before a program's end closes it (SR10996)
 mitem video/wm.rs::resize_past_leg kernel -- a self-test of the window table
 mitem video/wm.rs::set_caption kernel -- a window row's title words, from its owner
 mitem video/wm.rs::caption_reads kernel -- a self-test of the window table
