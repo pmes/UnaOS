@@ -5,8 +5,9 @@
 //! [`crate::predict`] and [`crate::transform`].
 
 use crate::bits::{ceil_log2, BitReader};
-use crate::budget::filled;
+use crate::budget::{Meter, Refused};
 use crate::cdf::CdfContext;
+use crate::limits;
 use crate::obu::{FrameHeader, SequenceHeader, TileInfo};
 use crate::refs::{Mv, RefFrame, RefStore};
 use crate::symbol::SymbolDecoder;
@@ -25,18 +26,13 @@ pub struct Plane {
 }
 
 impl Plane {
-    pub fn new(w: usize, h: usize) -> Result<Plane> {
-        let n = w.checked_mul(h).ok_or(Error::Unsupported(crate::budget::NO_MEMORY))?;
-        Ok(Plane { data: filled(n, 0)?, stride: w, rows: h })
+    pub fn new(m: &Meter, w: usize, h: usize) -> Result<Plane> {
+        let n = w.checked_mul(h).ok_or(Refused::Memory)?;
+        Ok(Plane { data: m.filled(n, 0)?, stride: w, rows: h })
     }
     /// A copy of a frame's three planes.
-    pub(crate) fn copies(p: &[Plane; 3]) -> Result<[Plane; 3]> {
-        let one = |p: &Plane| -> Result<Plane> {
-            let mut data = filled(0, 0)?;
-            data.try_reserve_exact(p.data.len()).map_err(|_| Error::Unsupported(crate::budget::NO_MEMORY))?;
-            data.extend_from_slice(&p.data);
-            Ok(Plane { data, stride: p.stride, rows: p.rows })
-        };
+    pub(crate) fn copies(m: &Meter, p: &[Plane; 3]) -> Result<[Plane; 3]> {
+        let one = |p: &Plane| Ok::<_, Error>(Plane { data: m.copied(&p.data)?, stride: p.stride, rows: p.rows });
         Ok([one(&p[0])?, one(&p[1])?, one(&p[2])?])
     }
     #[inline]
@@ -164,15 +160,15 @@ pub struct ToolStats {
 }
 
 impl FrameState {
-    pub fn new(seq: &SequenceHeader, h: &FrameHeader) -> Result<FrameState> {
+    pub fn new(m: &Meter, seq: &SequenceHeader, h: &FrameHeader) -> Result<FrameState> {
         let mi_rows = h.mi_rows as usize;
         let mi_cols = h.mi_cols as usize;
         let cc = &seq.color_config;
         let n = mi_rows * mi_cols;
         let (ssx, ssy) = (cc.subsampling_x as usize, cc.subsampling_y as usize);
         let mk = |p: usize| {
-            let (w, h) = crate::budget::padded(mi_cols, mi_rows, (ssx, ssy), p);
-            Plane::new(w, h)
+            let (w, h) = limits::padded(mi_cols, mi_rows, (ssx, ssy), p);
+            Plane::new(m, w, h)
         };
         Ok(FrameState {
             mi_rows,
@@ -182,19 +178,19 @@ impl FrameState {
             ss_x: ssx,
             ss_y: ssy,
             bit_depth: cc.bit_depth,
-            y_modes: filled(n, 0)?,
-            uv_modes: filled(n, 0)?,
-            skips: filled(n, 0)?,
-            tx_sizes: filled(n, 0)?,
-            inter_tx_sizes: filled(n, 0)?,
-            mi_sizes: filled(n, 0)?,
-            segment_ids: filled(n, 0)?,
-            palette_sizes: [filled(n, 0)?, filled(n, 0)?],
-            palette_colors: [filled(n, [0; 8])?, filled(n, [0; 8])?],
-            delta_lfs: filled(n, [0; 4])?,
-            tx_types: filled(n, 0)?,
-            lf_tx_sizes: [filled(n, 0)?, filled(n, 0)?, filled(n, 0)?],
-            cdef_idx: filled(n + mi_cols * 32 + 64, CDEF_NONE)?,
+            y_modes: m.filled(n, 0)?,
+            uv_modes: m.filled(n, 0)?,
+            skips: m.filled(n, 0)?,
+            tx_sizes: m.filled(n, 0)?,
+            inter_tx_sizes: m.filled(n, 0)?,
+            mi_sizes: m.filled(n, 0)?,
+            segment_ids: m.filled(n, 0)?,
+            palette_sizes: [m.filled(n, 0)?, m.filled(n, 0)?],
+            palette_colors: [m.filled(n, [0; 8])?, m.filled(n, [0; 8])?],
+            delta_lfs: m.filled(n, [0; 4])?,
+            tx_types: m.filled(n, 0)?,
+            lf_tx_sizes: [m.filled(n, 0)?, m.filled(n, 0)?, m.filled(n, 0)?],
+            cdef_idx: m.filled(n + mi_cols * 32 + 64, CDEF_NONE)?,
             lr_type: [Vec::new(), Vec::new(), Vec::new()],
             lr_wiener: [Vec::new(), Vec::new(), Vec::new()],
             lr_sgr_set: [Vec::new(), Vec::new(), Vec::new()],
@@ -202,15 +198,15 @@ impl FrameState {
             lr_unit_rows: [0; 3],
             lr_unit_cols: [0; 3],
             stats: ToolStats::default(),
-            ref_frames: filled(n, [REF_UNWRITTEN, -1])?,
-            mvs: filled(n, [[0; 2]; 2])?,
-            is_inters: filled(n, 0)?,
-            skip_modes: filled(n, 0)?,
-            interp_filters: filled(n, [0; 2])?,
-            comp_group_idxs: filled(n, 0)?,
-            compound_idxs: filled(n, 0)?,
+            ref_frames: m.filled(n, [REF_UNWRITTEN, -1])?,
+            mvs: m.filled(n, [[0; 2]; 2])?,
+            is_inters: m.filled(n, 0)?,
+            skip_modes: m.filled(n, 0)?,
+            interp_filters: m.filled(n, [0; 2])?,
+            comp_group_idxs: m.filled(n, 0)?,
+            compound_idxs: m.filled(n, 0)?,
             motion_field_mvs: Default::default(),
-            prev_segment_ids: filled(n, 0)?,
+            prev_segment_ids: m.filled(n, 0)?,
             frame_width: h.frame_width,
             frame_height: h.frame_height,
             upscaled_width: h.upscaled_width,
@@ -234,6 +230,7 @@ pub fn round2(x: i64, n: u32) -> i64 {
 
 /// The intra-frame tile decoder. Field names follow the spec's block-level variables.
 pub struct Dec<'a, 'f> {
+    pub meter: &'f Meter,
     pub seq: &'f SequenceHeader,
     pub hdr: &'f FrameHeader,
     pub fs: &'f mut FrameState,
@@ -514,6 +511,7 @@ fn get_default_scan(tx_sz: usize) -> Scan {
 
 impl<'a, 'f> Dec<'a, 'f> {
     pub fn new(
+        meter: &'f Meter,
         seq: &'f SequenceHeader,
         hdr: &'f FrameHeader,
         fs: &'f mut FrameState,
@@ -525,6 +523,7 @@ impl<'a, 'f> Dec<'a, 'f> {
         let mi_cols = fs.mi_cols;
         let mi_rows = fs.mi_rows;
         Ok(Dec {
+            meter,
             seq,
             hdr,
             fs,
@@ -537,10 +536,10 @@ impl<'a, 'f> Dec<'a, 'f> {
             current_q_index: hdr.base_q_idx as i32,
             delta_lf: [0; 4],
             read_deltas: false,
-            above_level_ctx: [filled(mi_cols + 64, 0)?, filled(mi_cols + 64, 0)?, filled(mi_cols + 64, 0)?],
-            above_dc_ctx: [filled(mi_cols + 64, 0)?, filled(mi_cols + 64, 0)?, filled(mi_cols + 64, 0)?],
-            left_level_ctx: [filled(mi_rows + 64, 0)?, filled(mi_rows + 64, 0)?, filled(mi_rows + 64, 0)?],
-            left_dc_ctx: [filled(mi_rows + 64, 0)?, filled(mi_rows + 64, 0)?, filled(mi_rows + 64, 0)?],
+            above_level_ctx: [meter.filled(mi_cols + 64, 0)?, meter.filled(mi_cols + 64, 0)?, meter.filled(mi_cols + 64, 0)?],
+            above_dc_ctx: [meter.filled(mi_cols + 64, 0)?, meter.filled(mi_cols + 64, 0)?, meter.filled(mi_cols + 64, 0)?],
+            left_level_ctx: [meter.filled(mi_rows + 64, 0)?, meter.filled(mi_rows + 64, 0)?, meter.filled(mi_rows + 64, 0)?],
+            left_dc_ctx: [meter.filled(mi_rows + 64, 0)?, meter.filled(mi_rows + 64, 0)?, meter.filled(mi_rows + 64, 0)?],
             block_decoded: [[[false; 34]; 34]; 3],
             ref_sgr_xqd: [[0; 2]; 3],
             ref_lr_wiener: [[[0; 3]; 2]; 3],
@@ -568,8 +567,8 @@ impl<'a, 'f> Dec<'a, 'f> {
             palette_colors_y: [0; 8],
             palette_colors_u: [0; 8],
             palette_colors_v: [0; 8],
-            color_map_y: filled(64 * 64, 0)?,
-            color_map_uv: filled(64 * 64, 0)?,
+            color_map_y: meter.filled(64 * 64, 0)?,
+            color_map_uv: meter.filled(64 * 64, 0)?,
             tx_size: 0,
             max_luma_w: 0,
             max_luma_h: 0,
@@ -621,9 +620,9 @@ impl<'a, 'f> Dec<'a, 'f> {
             above_intra: false,
             left_single: false,
             above_single: false,
-            above_seg_pred_context: filled(mi_cols + 64, 0)?,
-            left_seg_pred_context: filled(mi_rows + 64, 0)?,
-            mask: filled(128 * 128, 0)?,
+            above_seg_pred_context: meter.filled(mi_cols + 64, 0)?,
+            left_seg_pred_context: meter.filled(mi_rows + 64, 0)?,
+            mask: meter.filled(128 * 128, 0)?,
             fwd_weight: 0,
             bck_weight: 0,
             inter_round0: 3,
@@ -649,10 +648,10 @@ impl<'a, 'f> Dec<'a, 'f> {
             let cols = count_units_in_frame(unit_size, round2(h.upscaled_width as i64, sx) as u32) as usize;
             self.fs.lr_unit_rows[plane] = rows;
             self.fs.lr_unit_cols[plane] = cols;
-            self.fs.lr_type[plane] = filled(rows * cols, 0)?;
-            self.fs.lr_wiener[plane] = filled(rows * cols, [[0; 3]; 2])?;
-            self.fs.lr_sgr_set[plane] = filled(rows * cols, 0)?;
-            self.fs.lr_sgr_xqd[plane] = filled(rows * cols, [0; 2])?;
+            self.fs.lr_type[plane] = self.meter.filled(rows * cols, 0)?;
+            self.fs.lr_wiener[plane] = self.meter.filled(rows * cols, [[0; 3]; 2])?;
+            self.fs.lr_sgr_set[plane] = self.meter.filled(rows * cols, 0)?;
+            self.fs.lr_sgr_xqd[plane] = self.meter.filled(rows * cols, [0; 2])?;
         }
         Ok(())
     }
@@ -670,6 +669,7 @@ impl<'a, 'f> Dec<'a, 'f> {
             let tile_row = (tile_num / ti.tile_cols) as usize;
             let tile_col = (tile_num % ti.tile_cols) as usize;
             let last_tile = tile_num == tg_end;
+            self.meter.charge(1, limits::TILE + (self.fs.mi_cols + 64) as u64)?;
             let tile_size;
             if last_tile {
                 tile_size = sz;
@@ -741,9 +741,13 @@ impl<'a, 'f> Dec<'a, 'f> {
         let sb_size4 = NUM_4X4_BLOCKS_WIDE[sb_size] as usize;
         let mut r = self.mi_row_start;
         while r < self.mi_row_end {
+            self.meter.charge(self.fs.mi_rows + 64, 1)?;
             self.clear_left_context();
             let mut c = self.mi_col_start;
             while c < self.mi_col_end {
+                // A superblock, the part of it inside the frame and one row of blocks more.
+                let inside = (self.mi_row_end - r).min(sb_size4) * (self.mi_col_end - c).min(sb_size4);
+                self.meter.charge(inside + sb_size4, limits::MI)?;
                 self.read_deltas = self.hdr.delta_q_present;
                 self.clear_cdef(r, c);
                 self.clear_block_decoded_flags(r, c, sb_size4);

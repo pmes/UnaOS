@@ -533,14 +533,15 @@ mod tests {
     /// at (8, 8); returns the predicted block.
     pub(crate) fn run(mode: usize, above: impl Fn(usize) -> u16, left: impl Fn(usize) -> u16, corner: u16, fi: Option<usize>) -> [[u16; 8]; 8] {
         let (s, h) = setup();
-        let mut fs = FrameState::new(&s, &h).unwrap();
+        let m = crate::budget::Meter::default();
+        let mut fs = FrameState::new(&m, &s, &h).unwrap();
         for i in 0..24 {
             fs.planes[0].set(8 + i, 7, above(i));
             fs.planes[0].set(7, 8 + i, left(i));
         }
         fs.planes[0].set(7, 7, corner);
         let refs = crate::refs::RefStore::default();
-        let mut d = Dec::new(&s, &h, &mut fs, crate::image::Filters::default(), &refs, crate::cdf::CdfContext::new(0)).unwrap();
+        let mut d = Dec::new(&m, &s, &h, &mut fs, crate::image::Filters::default(), &refs, crate::cdf::CdfContext::new(0)).unwrap();
         d.mi_row = 2;
         d.mi_col = 2;
         if let Some(m) = fi {

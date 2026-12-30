@@ -3,6 +3,7 @@
 //! field, sorting, the extra search, context derivation and clamping), the global-motion MV,
 //! has_overlappable_candidates and find_warp_samples.
 
+use crate::budget::Meter;
 use crate::decode::{block_height, block_width, Dec, FrameState};
 use crate::modeinfo::has_newmv;
 use crate::obu::{get_relative_dist, FrameHeader, SequenceHeader};
@@ -106,11 +107,11 @@ fn projection(seq: &SequenceHeader, h: &FrameHeader, refs: &RefStore, fs: &mut F
 }
 
 /// motion_field_estimation() (§7.9.1)
-pub fn motion_field_estimation(seq: &SequenceHeader, h: &FrameHeader, refs: &RefStore, fs: &mut FrameState) -> Result<()> {
+pub fn motion_field_estimation(m: &Meter, seq: &SequenceHeader, h: &FrameHeader, refs: &RefStore, fs: &mut FrameState) -> Result<()> {
     let w8 = fs.mi_cols >> 1;
     let h8 = fs.mi_rows >> 1;
     for rf in LAST_FRAME..=ALTREF_FRAME {
-        fs.motion_field_mvs[rf] = crate::budget::filled(w8 * h8, [INVALID_MV, INVALID_MV])?;
+        fs.motion_field_mvs[rf] = m.filled(w8 * h8, [INVALID_MV, INVALID_MV])?;
     }
     let last_idx = h.ref_frame_idx[0];
     let cur_gold_order_hint = h.order_hints[GOLDEN_FRAME];

@@ -123,11 +123,18 @@ fn a_reference_of_another_scale_is_refused() {
     });
 }
 
-/// One row over level 6.2's area.
+/// CODECSIZE (SR10635): a still of 64 Mpx, past every level but 31 (no limit), opens: the caller's budget is the bound, and the
+/// one a decoder has when nothing is said holds it four times.
 #[test]
-fn a_frame_a_row_past_the_highest_level_is_refused() {
-    within("a_frame_a_row_past_the_highest_level_is_refused", 20, 64, || [seq(8192, 4353, false), frame(None, &[(32, 1 << 31)], &[], &[0; 32])].concat(), |b| {
-        assert!(matches!(read(b), Err(av1_core::Error::Invalid(_))));
+fn a_still_past_level_6_2_opens() {
+    // Two columns and four rows of tiles, the fewest its size may have; the context's tile is the first, a size is 4 bytes.
+    let tile = vec![0xFF; 1 << 14];
+    let sized = [&(tile.len() as u32 - 1).to_le_bytes()[..], &tile].concat();
+    let group = [vec![0], sized.repeat(7), tile].concat();
+    let make = || [seq(8192, 8192, false), frame(None, &[(1, 1), (1, 0), (1, 0), (3, 0), (2, 3)], &[], &group)].concat();
+    within("a_still_past_level_6_2_opens", 120, 1536, make, |b| {
+        let p = read(b).unwrap();
+        assert_eq!((p.width, p.height, p.y.len()), (8192, 8192, 1 << 26));
     });
 }
 

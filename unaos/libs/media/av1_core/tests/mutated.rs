@@ -106,7 +106,7 @@ fn noise(n: u64) -> Vec<Vec<u8>> {
 fn damaged_films_stay_in_their_budget() {
     let secs = 8;
     sizes_kit::within("damaged_films_stay_in_their_budget", mutate_kit::wall(secs), 64, Vec::new, |_| {
-        let budget = Budget::of_bytes(56 << 20);
+        let budget = Budget { max_work: 1 << 28, ..Budget::of_bytes(56 << 20) };
         let films = films();
         let (mut shown, mut noisy) = (0, 0);
         mutate_kit::rounds(secs, |n| {
@@ -116,6 +116,7 @@ fn damaged_films_stay_in_their_budget() {
                 let got = d.decode_temporal_unit_all(&p).map_or(0, |v| v.len());
                 *if n % 2 == 0 { &mut noisy } else { &mut shown } += got;
                 assert!(d.dec.held_bytes() <= budget.max_bytes, "held {}", d.dec.held_bytes());
+                assert!(d.dec.work_done() <= budget.max_work);
             }
         });
         eprintln!("MUTATE pictures={shown} of noise={noisy}");

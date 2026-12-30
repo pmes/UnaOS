@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! CODECSIZE (LEDGER SR10632): an AV1 decoder never holds more than its caller's `Budget`. The film is demux_core's.
+//! CODECSIZE (LEDGER SR10632, SR10635): an AV1 decoder never holds more than its caller's `Budget` nor does more work. The film is demux_core's.
 
 #[path = "../../demux_core/tests/sizes_kit/mod.rs"]
 mod sizes_kit;
 
 use av1_core::image::StreamDecoder;
-use av1_core::{Budget, Error};
+use av1_core::budget::Live;
+use av1_core::{Budget, Error, Refused};
 
 #[global_allocator]
 static A: sizes_kit::Capped = sizes_kit::Capped;
@@ -82,4 +83,91 @@ fn a_reset_keeps_the_budget() {
     assert!(d.dec.held_bytes() > 0);
     d.reset();
     assert_eq!(d.dec.held_bytes(), 0);
+}
+
+/// The packets of one of the streams made for AVIF-SPEED.
+fn ivf(name: &str) -> Vec<Vec<u8>> {
+    let b = std::fs::read(format!("{}/tests/fixtures/speed/{name}.ivf", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let (mut at, mut v) = (32, Vec::new());
+    while at + 12 <= b.len() {
+        let n = u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+        v.push(b[at + 12..at + 12 + n].to_vec());
+        at += 12 + n;
+    }
+    v
+}
+
+/// Three bytes show a kept frame again, grain and all. Each time is counted, and a unit of many is refused as work; the
+/// decoder stays refused through a reset, so whoever goes on with the film pays once.
+#[test]
+fn a_frame_shown_again_is_counted_and_a_decoder_that_ran_out_stays_out() {
+    let key = &ivf("grain")[0];
+    let again = |d: &mut StreamDecoder, n| d.decode_temporal_unit_all(&[3 << 3 | 2, 1, 0x80].repeat(n)).map(|v| v.len());
+    let mut d = StreamDecoder::new(&[]).unwrap();
+    let samples: u64 = d.decode_temporal_unit_all(key).unwrap().iter().map(|p| p.width as u64 * p.height as u64).sum();
+    assert_eq!(again(&mut d, 1), Ok(1));
+    let one = d.dec.work_done();
+    assert!(one > 20 * samples, "{one}");
+    d.dec.set_budget(Budget { max_work: 8 * one, ..Budget::DEFAULT });
+    assert_eq!(again(&mut d, 8), Ok(8));
+    assert_eq!(again(&mut d, 9).unwrap_err().refusal(), Some(Refused::Work));
+    assert!(d.dec.work_done() <= 8 * one);
+    d.reset();
+    assert_eq!(d.decode_temporal_unit_all(key).unwrap_err().refusal(), Some(Refused::Work));
+    d.dec.set_budget(Budget::DEFAULT);
+    assert_eq!(d.decode_temporal_unit_all(key).map(|v| v.len()), Ok(1));
+}
+
+/// Every frame costs its blocks and its filters, whatever its bytes: a budget one short of a unit's work refuses it.
+#[test]
+fn a_unit_is_held_to_its_work() {
+    for name in ["grain", "superres", "move10", "still12", "lossless"] {
+        let film = ivf(name);
+        let mut d = StreamDecoder::new(&[]).unwrap();
+        let mut most = 0;
+        for p in &film {
+            let n: u64 = d.decode_temporal_unit_all(p).unwrap().iter().map(|p| p.width as u64 * p.height as u64).sum();
+            assert!(d.dec.work_done() > n, "{name}");
+            most = most.max(d.dec.work_done());
+        }
+        let run = |max_work| {
+            let mut d = StreamDecoder::with_budget(&[], Budget { max_work, ..Budget::DEFAULT }).unwrap();
+            film.iter().try_for_each(|p| d.decode_temporal_unit_all(p).map(drop))
+        };
+        assert_eq!(run(most), Ok(()), "{name}");
+        assert_eq!(run(most - 1).unwrap_err().refusal(), Some(Refused::Work), "{name}");
+    }
+}
+
+/// Each refusal has its own kind and its own words.
+#[test]
+fn a_refusal_says_which() {
+    fn none() -> usize {
+        0
+    }
+    let of = [
+        Budget { max_pixels: 100, ..Budget::DEFAULT },
+        Budget { max_bytes: 100, ..Budget::DEFAULT },
+        Budget { max_work: 1_000_000, ..Budget::DEFAULT },
+        Budget { live: Some(Live { free: none, keep: 0 }), ..Budget::DEFAULT },
+    ];
+    let of = of.map(|b| play(b).unwrap_err());
+    assert_eq!(of.clone().map(|e| e.refusal().unwrap()), [Refused::Pixels, Refused::Bytes, Refused::Work, Refused::Memory]);
+    assert_eq!(of.clone().map(|e| e.over_budget()), [true, true, true, false]);
+    let words = ["over the decode budget: pixels", "over the decode budget: bytes held", "over the decode budget: work", "out of memory"];
+    assert_eq!(of.map(|e| e.to_string()), words);
+}
+
+/// The film in the tree and the made ones, taken to the top of level 6.2, are a quarter of the default's work at the most.
+#[test]
+fn real_films_at_8k_are_far_from_the_work() {
+    for name in ["grain", "lowq", "mono", "move10", "qm", "screen", "superres", "svtmove"] {
+        let mut d = StreamDecoder::new(&[]).unwrap();
+        for p in ivf(name) {
+            let f = d.decode_temporal_unit_all(&p).unwrap();
+            let Some(f) = f.first() else { continue };
+            let times = 35_651_584 / (f.width as u64 * f.height as u64);
+            assert!(4 * times * d.dec.work_done() <= Budget::DEFAULT.max_work, "{name} {}", times * d.dec.work_done());
+        }
+    }
 }

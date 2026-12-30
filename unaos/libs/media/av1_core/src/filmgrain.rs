@@ -6,7 +6,8 @@
 
 use crate::obu::FilmGrainParams;
 use crate::tables::GAUSSIAN_SEQUENCE;
-use crate::budget::filled;
+use crate::budget::Meter;
+use crate::limits;
 use crate::Result;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -31,6 +32,7 @@ impl Rng {
 /// The film grain synthesis process (§7.18.3) on output planes `y`, `u`, `v` of a `w` x `h` frame.
 #[allow(clippy::too_many_arguments)]
 pub fn apply(
+    m: &Meter,
     g: &FilmGrainParams,
     bit_depth: u32,
     mono: bool,
@@ -43,6 +45,7 @@ pub fn apply(
     u: &mut [u16],
     v: &mut [u16],
 ) -> Result<()> {
+    m.charge(w * h, limits::GRAIN)?;
     let num_planes = if mono { 1 } else { 3 };
     let grain_center = 128i32 << (bit_depth - 8);
     let grain_min = -grain_center;
@@ -176,9 +179,9 @@ pub fn apply(
     let stripes = (h + 1) / 2 / 16 + 2;
     let sw = [w + 64, (w >> sub_x) + 64, (w >> sub_x) + 64];
     let sh = [34usize, 34 >> sub_y, 34 >> sub_y];
-    let mut noise_stripe: Vec<[Vec<i32>; 3]> = Vec::with_capacity(stripes);
+    let mut noise_stripe: Vec<[Vec<i32>; 3]> = m.room(stripes)?;
     for _ in 0..stripes {
-        noise_stripe.push([filled(sw[0] * sh[0], 0)?, filled(sw[1] * sh[1], 0)?, filled(sw[2] * sh[2], 0)?]);
+        noise_stripe.push([m.filled(sw[0] * sh[0], 0)?, m.filled(sw[1] * sh[1], 0)?, m.filled(sw[2] * sh[2], 0)?]);
     }
     let mut luma_num = 0usize;
     let mut yy = 0usize;
@@ -238,7 +241,7 @@ pub fn apply(
         let pw = (w + psx) >> psx;
         let ph = (h + psy) >> psy;
         let stride = sw[plane];
-        let mut img = filled(pw * ph, 0i32)?;
+        let mut img = m.filled(pw * ph, 0i32)?;
         for y2 in 0..ph {
             let ln = y2 >> (5 - psy);
             let i = y2 - (ln << (5 - psy));

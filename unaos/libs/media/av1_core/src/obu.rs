@@ -1272,7 +1272,7 @@ fn frame_size(r: &mut BitReader, seq: &SequenceHeader, h: &mut FrameHeader) -> R
         h.frame_width = r.f(seq.frame_width_bits_minus_1 as u32 + 1)? + 1;
         h.frame_height = r.f(seq.frame_height_bits_minus_1 as u32 + 1)? + 1;
         // §6.8.4 holds both to the sequence's largest; not asked, since libaom's own super-resolution stream breaks it by the
-        // rounding of the height (704x528 in a sequence of 704x522). The level's area and the budget hold every size.
+        // rounding of the height (704x528 in a sequence of 704x522). The budget holds every size.
     } else {
         h.frame_width = seq.max_frame_width_minus_1 + 1;
         h.frame_height = seq.max_frame_height_minus_1 + 1;
@@ -1281,11 +1281,8 @@ fn frame_size(r: &mut BitReader, seq: &SequenceHeader, h: &mut FrameHeader) -> R
     compute_image_size(h)
 }
 
-/// compute_image_size() (§5.9.9), for a frame no level is too small for (Annex A.3).
+/// compute_image_size() (§5.9.9). No level is asked here (level 31 has none): the caller's budget holds the area.
 fn compute_image_size(h: &mut FrameHeader) -> Result<()> {
-    if h.upscaled_width as u64 * h.frame_height as u64 > crate::budget::MAX_FRAME_AREA {
-        return Err(Error::Invalid("frame past the highest level"));
-    }
     h.mi_cols = 2 * ((h.frame_width + 7) >> 3);
     h.mi_rows = 2 * ((h.frame_height + 7) >> 3);
     Ok(())

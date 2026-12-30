@@ -1,75 +1,48 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! CODECSIZE (LEDGER SR10632): what one decoder may hold. A frame is held to the highest level first ([`MAX_FRAME_AREA`]:
-//! past it the header is invalid), then to its caller's [`Budget`], before a buffer is taken; every buffer whose size a
-//! stream states is taken fallibly ([`filled`]).
+//! CODECSIZE (LEDGER SR10632, SR10635): AV1's own numbers for [`crate::budget`]: its default, its costs, and what a frame,
+//! a reference and a picture hold.
 
-use alloc::vec::Vec;
-
+use crate::budget::Budget;
 use crate::cdf::CdfContext;
 use crate::decode::{count_units_in_frame, round2, Plane};
 use crate::image::{Filters, Planes};
 use crate::obu::{FrameHeader, SequenceHeader};
 use crate::refs::{RefFrame, RefStore};
-use crate::{Error, Result};
 
-/// MaxPicSize of levels 6.0 to 6.2, the highest (Annex A.3): UpscaledWidth * FrameHeight of one frame.
-pub const MAX_FRAME_AREA: u64 = 35_651_584;
+/// The largest real use assumed. A film at the most level 6.2 holds (35,651,584 samples, 8,192 by 4,352) in 10 bits, 4:2:0:
+/// eight references and the frame over them with every filter on and its grain: 1.95 GB; a temporal unit that codes a whole
+/// pyramid and shows one frame of it: 3.5 x 10^10 of work. And a still of 64 Mpx, 4:4:4, of 20 MB: 2.9 GB, 2.2 x 10^10. No level is asked:
+/// level 31 (no limit) has stills past 6.2, and the caller's budget is what refuses.
+pub const DEFAULT: Budget = Budget { max_pixels: 1 << 28, max_bytes: 12 << 30, max_work: 5 << 35, live: None };
 
-/// [`Error::Unsupported`]'s words for a frame past the caller's [`Budget`]: [`Error::over_budget`].
-pub const OVER_BUDGET: &str = "over the decode budget";
-/// [`Error::Unsupported`]'s words for a buffer the heap would not give.
-pub const NO_MEMORY: &str = "out of memory";
+// Measured optimised on the ten streams of tests/fixtures/speed (SR10635): 66 to 160 ns a sample, counted 140 to 190; the two of
+// more than a bit a sample, 450 to 580, counted 210 to 530.
+/// A unit's headers, and the copies of the probabilities a frame makes.
+pub(crate) const HEADER: u64 = 100_000;
+/// A tile's own copy of the probabilities.
+pub(crate) const TILE: u64 = 40_000;
+/// A 4x4 block of the tile decode: modes, coefficients, prediction, transforms.
+pub(crate) const MI: u64 = 1_000;
+/// The motion field: a 4x4 block's share, projected and stored.
+pub(crate) const MOTION: u64 = 30;
+/// The filters, a 4x4 block's share each: edges, CDEF, a super-resolution pass, restoration.
+pub(crate) const DEBLOCK: u64 = 300;
+pub(crate) const CDEF: u64 = 1_000;
+pub(crate) const SUPERRES: u64 = 300;
+pub(crate) const RESTORE: u64 = 1_500;
+/// A sample of the output: cropped, and with film grain.
+pub(crate) const SHOW: u64 = 1;
+pub(crate) const GRAIN: u64 = 20;
+/// A byte of the compressed data.
+pub(crate) const IN: u64 = 200;
 
 /// What a frame takes whatever its size: the tile's and the saved CDFs, the block scratch, the masks and the grain's own
 /// templates.
 const FIXED: u64 = 2 << 20;
 /// What a returned picture takes beside its samples (its two headers and their lists), so that small ones count too.
 const PICTURE: u64 = 8 << 10;
-
-/// The most one decoder may hold.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Budget {
-    /// Luma samples of one frame at its upscaled width.
-    pub max_pixels: u64,
-    /// Bytes held at one moment by everything the decoder keeps: the reference frames with their motion fields, segment
-    /// maps and CDFs, the frame being decoded with its block records and filter copies, its film grain, and the pictures of
-    /// the same call not yet returned. The compressed data is not counted.
-    pub max_bytes: u64,
-}
-
-impl Budget {
-    /// The largest frame of level 6.2 and 2 GiB: eight references of that size at 4:2:0 and the frame over them.
-    pub const DEFAULT: Budget = Budget { max_pixels: MAX_FRAME_AREA, max_bytes: 2 << 30 };
-
-    /// `bytes` in all; a frame cannot have more samples than that.
-    pub const fn of_bytes(bytes: u64) -> Budget {
-        Budget { max_pixels: bytes, max_bytes: bytes }
-    }
-
-    pub(crate) fn pixels(&self, n: u64) -> Result<()> {
-        if n > self.max_pixels { Err(Error::Unsupported(OVER_BUDGET)) } else { Ok(()) }
-    }
-
-    pub(crate) fn bytes(&self, n: u64) -> Result<()> {
-        if n > self.max_bytes { Err(Error::Unsupported(OVER_BUDGET)) } else { Ok(()) }
-    }
-}
-
-impl Default for Budget {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
-}
-
-/// `n` times `v`, reserved fallibly.
-pub(crate) fn filled<T: Clone>(n: usize, v: T) -> Result<Vec<T>> {
-    let mut o = Vec::new();
-    o.try_reserve_exact(n).map_err(|_| Error::Unsupported(NO_MEMORY))?;
-    o.resize(n, v);
-    Ok(o)
-}
 
 /// The samples per row and the rows of plane `p` of a frame of `mi_cols` by `mi_rows`, padded by a whole 128 superblock so
 /// transform blocks can overhang the coded area.
@@ -155,4 +128,34 @@ pub(crate) fn frame(seq: &SequenceHeader, hdr: &FrameHeader, filters: Filters) -
     let last = if hdr.use_superres { wide } else { coded };
     let end = last + 9 * n + size_of::<RefFrame>() as u64 + if hdr.show_frame { output(seq, hdr, filters) } else { 0 };
     kept + filter.max(end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Four times the largest real use fits the default: the bytes of a full reference store at the top of level 6.2 in 10
+    /// bits with every filter and grain, the work of a unit of 10 MB that codes two such frames; and a still of 64 Mpx, 4:4:4,
+    /// of 20 MB.
+    #[test]
+    fn the_default_is_four_times_the_largest_real_use() {
+        let of = |w: u32, h: u32, ss: u32| {
+            let mut s = SequenceHeader { film_grain_params_present: true, ..Default::default() };
+            (s.color_config.num_planes, s.color_config.bit_depth) = (3, 10);
+            (s.color_config.subsampling_x, s.color_config.subsampling_y) = (ss, ss);
+            let mut f = FrameHeader { frame_width: w, upscaled_width: w, frame_height: h, show_frame: true, uses_lr: true, use_ref_frame_mvs: true, ..Default::default() };
+            (f.mi_cols, f.mi_rows) = (w.div_ceil(8) * 2, h.div_ceil(8) * 2);
+            f.film_grain.apply_grain = true;
+            let kept = f.mi_cols as u64 * f.mi_rows as u64 * 9 + (0..3).map(|p| padded(f.mi_cols as usize, f.mi_rows as usize, (ss as usize, ss as usize), p)).map(|(w, h)| (w * h * 2) as u64).sum::<u64>();
+            (frame(&s, &f, Filters::default()), kept)
+        };
+        let work = |samples: u64, frames: u64, bytes: u64| {
+            frames * samples / 16 * (MI + 2 * MOTION + DEBLOCK + CDEF + RESTORE) + samples * (SHOW + GRAIN) + bytes * IN
+        };
+        let (film, kept) = of(8192, 4352, 1);
+        assert!(4 * (8 * kept + film) <= DEFAULT.max_bytes, "{}", 8 * kept + film);
+        assert!(4 * work(8192 * 4352, 2, 10 << 20) <= DEFAULT.max_work, "{}", work(8192 * 4352, 2, 10 << 20));
+        assert!(4 * 8192 * 8192 <= DEFAULT.max_pixels && 4 * of(8192, 8192, 0).0 <= DEFAULT.max_bytes);
+        assert!(4 * work(8192 * 8192, 1, 20 << 20) <= DEFAULT.max_work, "{}", work(8192 * 8192, 1, 20 << 20));
+    }
 }

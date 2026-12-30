@@ -3,10 +3,11 @@
 //! sourcing samples via the get-source-sample rule (§7.17.6: CDEF output inside the stripe,
 //! deblocked-only output for the two lines above and below).
 
+use crate::budget::Meter;
 use crate::decode::{round2, FrameState, Plane};
 use crate::obu::FrameHeader;
 use crate::tables::*;
-use crate::Result;
+use crate::{limits, Result};
 
 struct Src<'p> {
     cur: &'p Plane,  // UpscaledCurrFrame
@@ -35,11 +36,12 @@ impl Src<'_> {
 }
 
 /// Returns LrFrame from UpscaledCurrFrame (`cur`) and UpscaledCdefFrame (`cdef`).
-pub fn lr_frame(fs: &FrameState, h: &FrameHeader, cur: &[Plane; 3], cdef: &[Plane; 3]) -> Result<[Plane; 3]> {
-    let mut out = Plane::copies(cdef)?;
+pub fn lr_frame(m: &Meter, fs: &FrameState, h: &FrameHeader, cur: &[Plane; 3], cdef: &[Plane; 3]) -> Result<[Plane; 3]> {
+    let mut out = Plane::copies(m, cdef)?;
     if !h.uses_lr {
         return Ok(out);
     }
+    m.charge(h.frame_height.div_ceil(4) as usize * h.upscaled_width.div_ceil(4) as usize, limits::RESTORE)?;
     let mut y = 0;
     while y < h.frame_height as usize {
         let mut x = 0;
