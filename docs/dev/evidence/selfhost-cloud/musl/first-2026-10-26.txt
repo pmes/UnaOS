@@ -1,0 +1,87 @@
+== the loader's own probe
+dyn=ok objects=3 after_dlopen=4 argv0=dyn/hello
+dyn: destructor ran
+   [rc=0]
+rustc 1.101.0-nightly (76456a688 2026-10-25)
+binary: rustc
+commit-hash: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
+commit-date: 2026-10-25
+host: x86_64-unknown-linux-musl
+release: 1.101.0-nightly
+LLVM version: 23.1.4
+   [rc=0]
+cargo 1.101.0-nightly (cad07cf8e 2026-10-23)
+release: 1.101.0-nightly
+commit-hash: cad07cf8e597397fff5d0f6cb79c9f870c0b1dd2
+commit-date: 2026-10-23
+host: x86_64-unknown-linux-musl
+libgit2: 1.9.6 (sys:0.21.0 vendored)
+libcurl: 8.21.0-DEV (sys:0.4.90+curl-8.21.0 vendored ssl:OpenSSL/3.6.3)
+ssl: OpenSSL 3.6.3 9 Jun 2026
+os: Ubuntu 24.4.0 (noble) [unknown bitness]
+   [rc=0]
+== rustc, its objects
+[ldrun] loaded objects=4 pages_mapped=58484 relocs=240780 lookups=16539 file_bytes_read=9530421 load_ms=19
+[ldrun]   sys/real/bin/rustc base=0x7f4bb0826000 span=12288 relocs=14 tls_dist=-1
+[ldrun]   sys/real/bin/../lib/librustc_driver-dee6c51b44641aa9.so base=0x7f4ba1866000 span=238657536 relocs=240112 tls_dist=13632
+[ldrun]   dyn/libc.so base=0x7f4bb06bf000 span=696320 relocs=616 tls_dist=-1
+[ldrun]   dyn/libgcc_s.so.1 base=0x7f4bb06a6000 span=102400 relocs=38 tls_dist=-1
+rustc 1.101.0-nightly (76456a688 2026-10-25)
+== hello, no linker named, none on PATH
+error: linker `cc` not found
+  |
+  = note: No such file or directory (os error 2)
+
+error: aborting due to 1 previous error
+
+   [rc=1]
+== hello, no linker named, gcc on PATH: programs started
+  /usr/bin/env
+  sys/bin/rustc
+  run/bin/rustc
+  /usr/bin/cc
+  /usr/libexec/gcc/x86_64-linux-gnu/13/collect2
+  /usr/bin/ld
+  /proc/self/exe read: 0
+hello from rustc on ldso_core: sum=55
+== hello, rust-lld named
+   [rc=0]
+  sys/bin/rustc
+  run/bin/rustc
+  sys/lib/rustlib/x86_64-unknown-linux-musl/bin/rust-lld
+  run/lld/rust-lld
+  /proc/self/exe read: 0
+hello from rustc on ldso_core: sum=55
+w/2026-10-26/h3: ELF 64-bit LSB pie executable, static-pie linked, with debug_info, not stripped
+== a proc-macro, built and dlopened
+   [rc=0]
+[ldrun] dlopen Some("w/2026-10-26/libpm.so") flags=0x1
+[ldrun] dlsym 0x5 __rustc_proc_macro_decls_dfb7aac2062ae47__ -> 0x7fba36dfb590
+   [rc=0]
+proc_macro: derived Hello for Probe
+  its TLS: 0x000030 0x0000d8
+== a type error
+`--edition` is unspecified, defaulting to `2015` while the latest is `2024`; it must be one of: <2015|2018|2021|2024|future>
+error[E0308]: mismatched types
+ --> bad.rs:1:27
+1 | fn main() { let _x: u32 = "no"; }
+error: aborting due to 1 previous error
+For more information about this error, try `rustc --explain E0308`.
+   [rc=1]
+== -Zthreads=4
+   [rc=0]
+proc_macro: derived Hello for Probe
+== RELRO while rustc runs
+7f09f9a6c000-7f09f9abb000 r--p 00000000 libc.so
+7f09f9abb000-7f09f9b10000 r-xp 0004e000 libc.so
+7f09f9b10000-7f09f9b12000 r--p 000a2000 libc.so
+7f09f9b12000-7f09f9b13000 rw-p 000a3000 libc.so
+7f09f9e66000-7f0a07d8d000 r-xp 00000000 librustc_driver-dee6c51b44641aa9.so
+7f0a07d8d000-7f0a08130000 r--p 0df26000 librustc_driver-dee6c51b44641aa9.so
+7f0a08130000-7f0a08143000 rw-p 0e2c9000 librustc_driver-dee6c51b44641aa9.so
+7f0a08c5d000-7f0a08c63000 r--p 00000000 libgcc_s.so.1
+7f0a08c63000-7f0a08c73000 r-xp 00005000 libgcc_s.so.1
+7f0a08c73000-7f0a08c74000 r--p 00014000 libgcc_s.so.1
+7f0a08c74000-7f0a08c75000 rw-p 00014000 libgcc_s.so.1
+rustc rc=0
+libc.so GNU_RELRO 0x00000000000a45e0 0x001a20
