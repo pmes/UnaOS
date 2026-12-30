@@ -272,10 +272,10 @@ how = "generated tables"
 
 [[outside]]
 name = "FreeType source (font_core hint tables)"
-pinned = "0.20.1"
+pinned = "0.24.0"
 latest = "0.24.0"
 file = "unaos/libs/text/font_core/oracle/vectors.txt"
-at = "freetype-sys-0.20.1.crate"
+at = "freetype-sys-0.24.0.crate"
 read = "https://index.crates.io/fr/ee/freetype-sys"
 probe = "page"
 match = '"vers":"(\d+\.\d+\.\d+)"'

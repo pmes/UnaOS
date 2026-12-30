@@ -6,7 +6,7 @@ is font_core's own Rust (src/hint/autofit.rs). Usage:
 
     gen_autofit.py <freetype2-source-root> > src/hint/autofit_tables.rs
 
-The source used is the `freetype2/` tree of the freetype-sys 0.20.1 crate (FreeType 2.13.2); see oracle/vectors.txt.
+The source used is the `freetype2/` tree of the freetype-sys 0.24.0 crate (FreeType 2.13.2); see oracle/vectors.txt.
 """
 import re, sys, os
 
