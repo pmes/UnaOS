@@ -86,7 +86,7 @@ fn first_obu(data: &[u8]) -> Result<(Obu<'_>, usize)> {
 
 /// Split a low-overhead OBU stream (§5.2) into OBUs.
 pub fn split_obus(data: &[u8]) -> Result<Vec<Obu<'_>>> {
-    obus(data).collect()
+    obus(data).collect() // bounded: an entry a byte of the packet, at most
 }
 
 /// §5.5.2 color_config (+ §6.4.2 semantics).

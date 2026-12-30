@@ -29,7 +29,7 @@ pub fn yuv_to_rgb(y: u8, u: u8, v: u8) -> [u8; 3] {
 /// The whole picture to straight RGBA (alpha 255), fancy-upsampled. Takes its buffer infallibly: a caller with a stranger's
 /// picture and a small heap uses [`to_rgba_within`].
 pub fn to_rgba(p: &Yuv420) -> Vec<u8> {
-    let mut out = vec![0u8; p.width as usize * p.height as usize * 4];
+    let mut out = vec![0u8; p.width as usize * p.height as usize * 4]; // bounded: 4 bytes a pixel of a picture held already; infallible: `to_rgba_within` asks
     paint(p, 0..p.height as usize, &mut out);
     out
 }
@@ -38,7 +38,7 @@ pub fn to_rgba(p: &Yuv420) -> Vec<u8> {
 pub fn to_rgba_within(p: &Yuv420, budget: &crate::Budget) -> crate::Result<Vec<u8>> {
     let n = p.width as u64 * p.height as u64;
     let meter = crate::budget::Meter::new(*budget);
-    meter.pixels(n)?;
+    meter.output(n)?;
     meter.hold_total(n * 4 + (p.y.capacity() + p.u.capacity() + p.v.capacity()) as u64)?;
     let mut out = meter.filled(n as usize * 4, 0u8)?;
     let row = p.width as usize * 4;

@@ -41,7 +41,7 @@ mod tests {
     #[test]
     fn a_host_has_four_times_the_largest_real_use() {
         let mbs = 139_264u64;
-        assert!(4 * mbs * 256 <= HOST.max_pixels);
+        assert!(4 * mbs * 256 <= HOST.max_output);
         let held = mbs * (6 * Picture::MB + PicState::MB + 384) as u64;
         assert!(4 * held <= HOST.max_bytes, "{held}");
         assert!(4 * (mbs * (MB + END + Picture::MB as u64 / 8 + 60) + (10 << 20) * IN) <= HOST.max_work);

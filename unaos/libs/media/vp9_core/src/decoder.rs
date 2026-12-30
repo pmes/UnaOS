@@ -115,7 +115,7 @@ impl Decoder {
 
     /// [`Self::decode`] without the copy: the picture as the decoder holds it.
     pub fn decode_shared(&mut self, chunk: &[u8]) -> Result<Option<Arc<FrameBuf>>> {
-        self.meter.begin()?;
+        self.meter.begin(self.held_bytes())?;
         let mut shown = Ok(None);
         for data in header::superframe_frames(chunk) {
             drop(core::mem::replace(&mut shown, Ok(None))); // it may be in no slot, and is not counted
@@ -130,7 +130,7 @@ impl Decoder {
 
     /// Decode one frame; returns the frame buffer when the frame is shown.
     pub fn decode_frame(&mut self, data: &[u8]) -> Result<Option<Arc<FrameBuf>>> {
-        self.meter.begin()?;
+        self.meter.begin(self.held_bytes())?;
         let r = self.frame(data);
         self.meter.release_to(self.held_bytes());
         r
@@ -160,7 +160,7 @@ impl Decoder {
         }
         let (bd, ssx, ssy) = (self.hs.bit_depth, self.hs.ss_x, self.hs.ss_y);
 
-        self.meter.pixels(h.width as u64 * h.height as u64)?;
+        self.meter.output(h.width as u64 * h.height as u64)?;
         self.meter.hold_total(self.held_bytes() + limits::frame(h.width, h.height, ssx, ssy, h.show_frame))?;
 
         // Active references and their scale factors.

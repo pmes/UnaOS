@@ -180,7 +180,7 @@ mod tests {
         let (film, kept) = of(8192, 4352, 1);
         assert!(4 * (8 * kept + film) <= HOST.max_bytes, "{}", 8 * kept + film);
         assert!(4 * work(8192 * 4352, 2, 10 << 20) <= HOST.max_work, "{}", work(8192 * 4352, 2, 10 << 20));
-        assert!(4 * 8192 * 8192 <= HOST.max_pixels && 4 * of(8192, 8192, 0).0 <= HOST.max_bytes);
+        assert!(4 * 8192 * 8192 <= HOST.max_output && 4 * of(8192, 8192, 0).0 <= HOST.max_bytes);
         assert!(4 * work(8192 * 8192, 1, 20 << 20) <= HOST.max_work, "{}", work(8192 * 8192, 1, 20 << 20));
     }
 }

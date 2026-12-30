@@ -86,7 +86,7 @@ impl Error {
     /// CODECSIZE-WEBP-BUDGET. Then it is a variant of its own, as in the other cores.)
     pub fn refusal(&self) -> Option<Refused> {
         match self {
-            Error::Malformed(s) => [Refused::Pixels, Refused::Bytes, Refused::Work, Refused::Memory, Refused::Stopped].into_iter().find(|r| r.words() == *s),
+            Error::Malformed(s) => [Refused::Output, Refused::Bytes, Refused::Work, Refused::Memory, Refused::Stopped].into_iter().find(|r| r.words() == *s),
             Error::Truncated => None,
         }
     }
@@ -122,7 +122,7 @@ impl Yuv420 {
         let (w, h) = (p.width as usize, p.height as usize);
         let (cw, ch) = (p.chroma_width() as usize, p.chroma_height() as usize);
         let crop = |src: &[u8], stride: usize, w: usize, h: usize| {
-            let mut v = Vec::with_capacity(w * h);
+            let mut v = Vec::with_capacity(w * h); // bounded: the picture held already; for hosts and tests
             for r in 0..h {
                 v.extend_from_slice(&src[r * stride..r * stride + w]);
             }

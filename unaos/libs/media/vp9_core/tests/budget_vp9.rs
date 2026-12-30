@@ -35,10 +35,10 @@ fn play(film: &[Vec<u8>], budget: Budget) -> Result<usize, Error> {
 fn a_frame_past_the_pixels_is_refused_before_it_is_made() {
     let film = film();
     let one = Decoder::with_budget(Budget::for_host_of(16 << 30)).decode(&film[0]).unwrap().unwrap();
-    let max_pixels = one.width as u64 * one.height as u64;
-    let run = |max_pixels| Decoder::with_budget(Budget { max_pixels, ..Budget::for_host_of(16 << 30) }).decode(&film[0]);
-    assert!(run(max_pixels - 1).unwrap_err().over_budget());
-    run(max_pixels).unwrap();
+    let max_output = one.width as u64 * one.height as u64;
+    let run = |max_output| Decoder::with_budget(Budget { max_output, ..Budget::for_host_of(16 << 30) }).decode(&film[0]);
+    assert!(run(max_output - 1).unwrap_err().over_budget());
+    run(max_output).unwrap();
 }
 
 /// A side may be long as long as the area is not: 65,536 by 544 is level 6.2's own. The budget is asked first, then the heap.
@@ -52,7 +52,7 @@ fn the_largest_frame_is_refused_by_the_budget_or_the_heap() {
         b
     };
     sizes_kit::within("the_largest_frame_is_refused_by_the_budget_or_the_heap", 20, 32, make, |b| {
-        let of = |max_pixels, max_bytes| Decoder::with_budget(Budget { max_pixels, max_bytes, ..Budget::for_host_of(16 << 30) }).decode(b).unwrap_err();
+        let of = |max_output, max_bytes| Decoder::with_budget(Budget { max_output, max_bytes, ..Budget::for_host_of(16 << 30) }).decode(b).unwrap_err();
         assert!(of(65_536 * 544 - 1, u64::MAX).over_budget());
         assert!(of(u64::MAX, 100 << 20).over_budget());
         assert_eq!(of(u64::MAX, u64::MAX), Error::Refused(Refused::Memory));
@@ -105,7 +105,7 @@ fn a_frame_shown_again_is_counted() {
 #[test]
 fn a_reset_keeps_the_budget() {
     let film = film();
-    let mut d = Decoder::with_budget(Budget::of_free(u64::MAX, 0, 1000, 5 << 35));
+    let mut d = Decoder::with_budget(Budget::new(1 << 28, 1000, 5 << 35));
     d.reset();
     assert!(d.decode(&film[0]).unwrap_err().over_budget());
     let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
@@ -157,15 +157,15 @@ fn a_refusal_says_which() {
     }
     let film = film();
     let of = [
-        Budget { max_pixels: 100, ..Budget::for_host_of(16 << 30) },
+        Budget { max_output: 100, ..Budget::for_host_of(16 << 30) },
         Budget { max_bytes: 100, ..Budget::for_host_of(16 << 30) },
         Budget { max_work: 100, ..Budget::for_host_of(16 << 30) },
         Budget { live: Some(Live { free: none, keep: 0, account: None }), ..Budget::for_host_of(16 << 30) },
     ];
     let of = of.map(|b| Decoder::with_budget(b).decode(&film[0]).unwrap_err());
-    assert_eq!(of.clone().map(|e| e.refusal().unwrap()), [Refused::Pixels, Refused::Bytes, Refused::Work, Refused::Memory]);
+    assert_eq!(of.clone().map(|e| e.refusal().unwrap()), [Refused::Output, Refused::Bytes, Refused::Work, Refused::Memory]);
     assert_eq!(of.clone().map(|e| e.over_budget()), [true, true, true, false]);
-    let words = ["vp9: over the decode budget: pixels", "vp9: over the decode budget: bytes held", "vp9: over the decode budget: work", "vp9: out of memory"];
+    let words = ["vp9: over the budget: size of the output", "vp9: over the budget: bytes held", "vp9: over the budget: work", "vp9: out of memory"];
     assert_eq!(of.map(|e| e.to_string()), words);
 }
 

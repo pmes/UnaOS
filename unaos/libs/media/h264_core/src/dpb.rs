@@ -232,8 +232,8 @@ impl Dpb {
                 p.frame_num_wrap = Self::wrap(p, cur, max_frame_num);
             }
         }
-        let short: Vec<usize> = (0..self.pics.len()).filter(|&i| self.pics[i].reference == RefState::Short).collect();
-        let mut long: Vec<usize> = (0..self.pics.len()).filter(|&i| self.pics[i].reference == RefState::Long).collect();
+        let short: Vec<usize> = (0..self.pics.len()).filter(|&i| self.pics[i].reference == RefState::Short).collect(); // bounded: the pictures held, 17
+        let mut long: Vec<usize> = (0..self.pics.len()).filter(|&i| self.pics[i].reference == RefState::Long).collect(); // bounded: the pictures held, 17
         long.sort_by_key(|&i| self.pics[i].long_term_frame_idx);
         let mut lists = [Vec::new(), Vec::new()];
         match sh.slice_type {
@@ -244,8 +244,8 @@ impl Dpb {
                 lists[0].extend_from_slice(&long);
             }
             SliceType::B => {
-                let mut before: Vec<usize> = short.iter().copied().filter(|&i| self.pics[i].poc < cur_poc).collect();
-                let mut after: Vec<usize> = short.iter().copied().filter(|&i| self.pics[i].poc > cur_poc).collect();
+                let mut before: Vec<usize> = short.iter().copied().filter(|&i| self.pics[i].poc < cur_poc).collect(); // bounded: the pictures held, 17
+                let mut after: Vec<usize> = short.iter().copied().filter(|&i| self.pics[i].poc > cur_poc).collect(); // bounded: the pictures held, 17
                 before.sort_by_key(|&i| -(self.pics[i].poc as i64));
                 after.sort_by_key(|&i| self.pics[i].poc);
                 lists[0] = before.clone();

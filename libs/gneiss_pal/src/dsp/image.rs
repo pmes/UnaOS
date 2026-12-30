@@ -151,13 +151,13 @@ fn still_room(stated: Option<(u32, u32)>, tiles: u64, tile: (u32, u32)) -> budge
     };
     let work = 3 * of(8192, (coded / 8192) as u32 + 1) + tiles * of(64, 64);
     let host = super::room::host();
-    host.with_pixels(pixels).with_bytes(host.max_bytes.min(48 * pixels + (64 << 20))).with_work(work)
+    host.with_output(pixels).with_bytes(host.max_bytes.min(48 * pixels + (64 << 20))).with_work(work)
 }
 
 /// `room` for one item: a tile reaches past a small grid, and an HEVC picture past what it shows by a coding tree block.
 #[cfg(any(feature = "hevc", feature = "av1"))]
 fn item_room(room: &budget_core::Budget, ispe: Option<(u32, u32)>, past: u64) -> budget_core::Budget {
-    ispe.filter(|&(w, _)| w != 0).map_or(*room, |(w, h)| room.with_pixels(room.max_pixels.max((w as u64 + past) * (h as u64 + past))))
+    ispe.filter(|&(w, _)| w != 0).map_or(*room, |(w, h)| room.with_output(room.max_output.max((w as u64 + past) * (h as u64 + past))))
 }
 
 /// A good picture perhaps, and not for here: said so, never "malformed".
@@ -165,7 +165,7 @@ fn item_room(room: &budget_core::Budget, ispe: Option<(u32, u32)>, past: u64) ->
 fn refused(r: budget_core::Refused) -> Error {
     use budget_core::Refused;
     match r {
-        Refused::Pixels | Refused::Bytes => Error::TooLarge,
+        Refused::Output | Refused::Bytes => Error::TooLarge,
         Refused::Memory => Error::OutOfMemory,
         Refused::Work => Error::Unsupported("heif: too much work for its size"),
         Refused::Stopped => GONE,
@@ -808,7 +808,7 @@ mod avif_room_tests {
     #[test]
     fn a_still_of_64_mpx_has_its_room() {
         let r = still_room(Some((8192, 8192)), 1, (0, 0));
-        assert_eq!(r.max_pixels, 1 << 26);
+        assert_eq!(r.max_output, 1 << 26);
         assert!(r.max_work >= 3 * av1_core::picture_work(8192, 8192) && r.max_work < 80_000_000_000, "{}", r.max_work);
         // the memory is asked for once: what the room was given, whatever the machine has a moment later
         assert!(r.max_bytes <= (48 << 26) + (64 << 20));

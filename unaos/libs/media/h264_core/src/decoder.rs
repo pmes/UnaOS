@@ -68,8 +68,8 @@ impl Decoder {
     /// [`Error::over_budget`], before anything is taken or done for it.
     pub fn with_budget(budget: Budget) -> Decoder {
         Decoder {
-            sps: vec![None; 32],
-            pps: vec![None; 256],
+            sps: vec![None; 32], // bounded: its size stands here
+            pps: vec![None; 256], // bounded: its size stands here
             dpb: Dpb::new(),
             poc: PocState::default(),
             cur: None,
@@ -115,7 +115,7 @@ impl Decoder {
     pub fn configure_avcc(&mut self, avcc: &[u8]) -> Result<()> {
         let c = nal::parse_avcc(avcc)?;
         self.nal_length_size = c.nal_length_size;
-        self.out.meter.begin()?;
+        self.out.meter.begin(self.held_bytes())?;
         for s in c.sps.iter().chain(c.pps.iter()) {
             self.unit(s)?;
         }
@@ -132,7 +132,7 @@ impl Decoder {
     ///
     /// [`flush`]: Decoder::flush
     pub fn decode_annexb(&mut self, data: &[u8]) -> Result<()> {
-        self.out.meter.begin()?;
+        self.out.meter.begin(self.held_bytes())?;
         let r = nal::annexb_iter(data).try_for_each(|u| self.unit(u));
         self.settle();
         r
@@ -141,7 +141,7 @@ impl Decoder {
     /// Decode one length-prefixed sample (one access unit, ISO/IEC 14496-15) and finish its
     /// picture.
     pub fn decode_sample(&mut self, data: &[u8]) -> Result<()> {
-        self.out.meter.begin()?;
+        self.out.meter.begin(self.held_bytes())?;
         // Every length is read before the first unit is decoded: a sample cut short decodes nothing.
         nal::each_length_prefixed(data, self.nal_length_size, |_| ())?;
         let mut first_err = None;
@@ -214,12 +214,12 @@ impl Decoder {
 
     /// Every frame ready for output, in output order.
     pub fn take_frames(&mut self) -> Vec<Frame> {
-        core::iter::from_fn(|| self.next_frame()).collect()
+        core::iter::from_fn(|| self.next_frame()).collect() // bounded: the frames held already
     }
 
     /// Decode one NAL unit (header byte first, no start code or length prefix).
     pub fn decode_nal(&mut self, data: &[u8]) -> Result<()> {
-        self.out.meter.begin()?;
+        self.out.meter.begin(self.held_bytes())?;
         let r = self.unit(data);
         self.settle();
         r
@@ -332,7 +332,7 @@ impl Decoder {
             self.dpb.pics.clear();
             self.dims = Some(dims);
         }
-        self.out.meter.pixels(dims.0 as u64 * dims.1 as u64 * 256)?;
+        self.out.meter.output(dims.0 as u64 * dims.1 as u64 * 256)?;
         if !sh.idr && self.dpb.pics.iter().all(|p| !p.is_ref()) && sh.slice_type != SliceType::I && self.prev_ref_frame_num == 0 && self.next_id == 0 {
             return Err(Error::Invalid("stream starts with a predicted picture"));
         }
@@ -667,7 +667,7 @@ fn reconstruct(ctx: &mut SliceCtx, ls: &LevelScale, addr: usize, mb: &Mb) -> Res
     if mb.kind == MbKind::IPcm {
         for c in 0..3 {
             let (n, x0, y0, off) = if c == 0 { (16, mx, my, 0) } else { (8, mx / 2, my / 2, 256 + (c - 1) * 64) };
-            let src: Vec<i32> = mb.pcm[off..off + n * n].iter().map(|&v| v as i32).collect();
+            let src: Vec<i32> = mb.pcm[off..off + n * n].iter().map(|&v| v as i32).collect(); // bounded: one block, 16x16
             write_block(ctx, c, x0, y0, n, &src);
         }
         return Ok(());

@@ -52,7 +52,7 @@ pub fn apply(
     let grain_max = (256i32 << (bit_depth - 8)) - 1 - grain_center;
     let mut rng = Rng(g.grain_seed as u32);
     // ---- generate grain (§7.18.3.3)
-    let mut luma_grain = vec![[0i32; 82]; 73];
+    let mut luma_grain = vec![[0i32; 82]; 73]; // bounded: its size stands here
     let shift = 12 - bit_depth + g.grain_scale_shift as u32;
     for row in luma_grain.iter_mut() {
         for v in row.iter_mut() {
@@ -81,8 +81,8 @@ pub fn apply(
     }
     let chroma_w = if sub_x != 0 { 44 } else { 82 };
     let chroma_h = if sub_y != 0 { 38 } else { 73 };
-    let mut cb_grain = vec![vec![0i32; chroma_w]; chroma_h];
-    let mut cr_grain = vec![vec![0i32; chroma_w]; chroma_h];
+    let mut cb_grain = vec![vec![0i32; chroma_w]; chroma_h]; // bounded: 82x73
+    let mut cr_grain = vec![vec![0i32; chroma_w]; chroma_h]; // bounded: 82x73
     if !mono {
         rng.0 = g.grain_seed as u32 ^ 0xb524;
         for row in cb_grain.iter_mut() {

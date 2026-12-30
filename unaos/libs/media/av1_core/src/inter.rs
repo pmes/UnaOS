@@ -51,7 +51,7 @@ static WEDGE_CODEBOOK: [[[u8; 3]; 16]; 3] = [
 fn master_masks() -> Vec<[[u8; 64]; 64]> {
     let w = MASK_MASTER_SIZE;
     let h = MASK_MASTER_SIZE;
-    let mut m = vec![[[0u8; 64]; 64]; 6];
+    let mut m = vec![[[0u8; 64]; 64]; 6]; // bounded: its size stands here
     for j in 0..w {
         let mut shift = (MASK_MASTER_SIZE / 4) as isize;
         let mut i = 0;
@@ -202,7 +202,7 @@ fn block_inter_prediction(
             f1 = 5;
         }
     }
-    let mut intermediate = vec![0i32; inter_h * w];
+    let mut intermediate = vec![0i32; inter_h * w]; // bounded: one block, 128 a side and its filter's rows, scaled by 2 at most
     for r in 0..inter_h {
         let yy = (y >> 10) + r as i32 - 3;
         for c in 0..w {
@@ -424,9 +424,9 @@ impl<'a, 'f> Dec<'a, 'f> {
                 self.local_valid = v;
             }
         }
-        let mut preds: [Vec<i32>; 2] = [vec![0; w * h], Vec::new()];
+        let mut preds: [Vec<i32>; 2] = [vec![0; w * h], Vec::new()]; // bounded: one block, 128x128
         if is_compound {
-            preds[1] = vec![0; w * h];
+            preds[1] = vec![0; w * h]; // bounded: one block, 128x128
         }
         let mut global_valid = false;
         for ref_list in 0..1 + is_compound as usize {
@@ -669,7 +669,7 @@ impl<'a, 'f> Dec<'a, 'f> {
         let pred_x = (x4 * 4) >> sub_x;
         let pred_y = (y4 * 4) >> sub_y;
         let (start_x, start_y, step_x, step_y) = self.scale_mv(plane, ref_idx, pred_x, pred_y, mv);
-        let mut obmc_pred = vec![0i32; pred_w * pred_h];
+        let mut obmc_pred = vec![0i32; pred_w * pred_h]; // bounded: half a block, 128x64
         {
             let rg = self.ref_geom(plane, ref_idx);
             let filters = self.fs.interp_filters[ci];

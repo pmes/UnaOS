@@ -135,7 +135,7 @@ impl Decoder {
     /// Decode every OBU in `data`; returns the shown frames in output order. With
     /// `first_only` it stops after the first shown frame.
     pub fn decode(&mut self, data: &[u8], first_only: bool) -> Result<Vec<Planes>> {
-        self.meter.begin()?;
+        self.meter.begin(self.held_bytes())?;
         let r = self.more(data, first_only);
         self.meter.release_to(self.held_bytes());
         r
@@ -250,7 +250,7 @@ impl Decoder {
     /// Decode one frame (header already parsed) from its tile groups; returns the output if shown. `shown` is what the
     /// pictures already shown in this call hold.
     fn decode_frame(&mut self, seq: &SequenceHeader, hdr: &FrameHeader, groups: &[&[u8]], shown: u64) -> Result<Option<Planes>> {
-        self.meter.pixels(hdr.upscaled_width as u64 * hdr.frame_height as u64)?;
+        self.meter.output(hdr.upscaled_width as u64 * hdr.frame_height as u64)?;
         self.meter.release_to(self.held_bytes() + shown); // what the frame before this one gave back
         self.meter.hold_total(self.held_bytes() + shown + limits::frame(seq, hdr, self.filters))?;
         let meter = &self.meter;
@@ -579,7 +579,7 @@ pub fn planes_to_rgba_with(p: &Planes, up: Upsampling, conv: Conversion, budget:
         Upsampling::Bilinear => Chroma::Bilinear,
     };
     let meter = Meter::new(*budget);
-    meter.pixels(w as u64 * h as u64)?;
+    meter.output(w as u64 * h as u64)?;
     meter.hold_total(limits::picture(p) + w as u64 * h as u64 * 4)?;
     let mut rgba = meter.filled(w * h * 4, 0u8)?;
     for y in meter.steps(h, w as u64 * limits::PAINT) {

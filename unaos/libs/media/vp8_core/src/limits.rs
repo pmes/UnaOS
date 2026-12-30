@@ -35,7 +35,7 @@ mod tests {
     #[test]
     fn a_host_has_four_times_the_largest_real_use() {
         let (cols, rows) = (480, 270);
-        assert!(4 * (cols * rows * 256) as u64 <= HOST.max_pixels && 4 << 26 <= HOST.max_pixels);
+        assert!(4 * (cols * rows * 256) as u64 <= HOST.max_output && 4 << 26 <= HOST.max_output);
         assert!(4 * crate::Decoder::need(cols, rows, 5) <= HOST.max_bytes, "{}", crate::Decoder::need(cols, rows, 5));
         assert!(4 * ((cols * rows) as u64 * (MB + FILTER) + (2 << 20) * IN) <= HOST.max_work);
     }

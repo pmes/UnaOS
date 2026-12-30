@@ -173,7 +173,7 @@ impl Frame {
     /// Planes reduced to 8 bits (`>> (bit_depth - 8)`), for display.
     pub fn to_8bit(&self) -> [Vec<u8>; 3] {
         let s = self.bit_depth - 8;
-        let f = |p: &Vec<u16>| p.iter().map(|&v| (v >> s) as u8).collect::<Vec<u8>>();
+        let f = |p: &Vec<u16>| p.iter().map(|&v| (v >> s) as u8).collect::<Vec<u8>>(); // bounded: the picture held already; for hosts and tests
         [f(&self.planes[0]), f(&self.planes[1]), f(&self.planes[2])]
     }
 

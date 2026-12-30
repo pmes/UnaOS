@@ -18,7 +18,7 @@ fn a_frame_is_held_to_the_callers_bytes_and_pixels() {
     let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     d.decode(&b).unwrap();
     let held = d.held_bytes();
-    let of = |max_pixels, max_bytes| Decoder::with_budget(Budget { max_pixels, max_bytes, ..Budget::for_host_of(16 << 30) }).decode(&b).map(|p| p.is_some());
+    let of = |max_output, max_bytes| Decoder::with_budget(Budget { max_output, max_bytes, ..Budget::for_host_of(16 << 30) }).decode(&b).map(|p| p.is_some());
     assert_eq!(of(4096, held), Ok(true), "the bytes it holds are the bytes it counts");
     assert!(of(4096, held - 1).unwrap_err().over_budget());
     assert!(of(4095, held).unwrap_err().over_budget());
@@ -26,7 +26,7 @@ fn a_frame_is_held_to_the_callers_bytes_and_pixels() {
 
 #[test]
 fn a_refused_frame_leaves_no_reference() {
-    let mut d = Decoder::with_budget(Budget::of_free(u64::MAX, 0, 1 << 16, 5 << 35));
+    let mut d = Decoder::with_budget(Budget::new(1 << 28, 1 << 16, 5 << 35));
     assert!(d.decode(&key(64, 64, 512)).is_ok());
     assert!(d.decode(&key(640, 480, 512)).unwrap_err().over_budget());
     assert_eq!((d.width(), d.held_bytes()), (0, 0));
@@ -40,8 +40,8 @@ fn a_still_and_its_rgba_are_held_to_one_budget() {
     let y = decode_key_frame_within(&b, &Budget::for_host_of(16 << 30)).unwrap();
     assert_eq!((y.y.len(), y.u.len(), y.v.len()), (64 * 48, 32 * 24, 32 * 24));
     let all = (64 * 48 * 4 + y.y.capacity() + y.u.capacity() + y.v.capacity()) as u64;
-    assert!(to_rgba_within(&y, &Budget::of_free(u64::MAX, 0, all - 1, 5 << 35)).unwrap_err().over_budget());
-    assert_eq!(to_rgba_within(&y, &Budget::of_free(u64::MAX, 0, all, 5 << 35)).unwrap(), vp8_core::yuv::to_rgba(&y));
+    assert!(to_rgba_within(&y, &Budget::new(1 << 28, all - 1, 5 << 35)).unwrap_err().over_budget());
+    assert_eq!(to_rgba_within(&y, &Budget::new(1 << 28, all, 5 << 35)).unwrap(), vp8_core::yuv::to_rgba(&y));
 }
 
 /// An inter frame of zeros over a 64 by 64 key frame: every macroblock is read, predicted and filtered from 260 bytes.
@@ -78,14 +78,14 @@ fn a_refusal_says_which() {
         0
     }
     let of = [
-        of(Budget { max_pixels: 100, ..Budget::for_host_of(16 << 30) }),
+        of(Budget { max_output: 100, ..Budget::for_host_of(16 << 30) }),
         of(Budget { max_bytes: 100, ..Budget::for_host_of(16 << 30) }),
         of(Budget { max_work: 100, ..Budget::for_host_of(16 << 30) }),
         of(Budget { live: Some(Live { free: none, keep: 0, account: None }), ..Budget::for_host_of(16 << 30) }),
     ];
-    assert_eq!(of.map(|e| e.refusal().unwrap()), [Refused::Pixels, Refused::Bytes, Refused::Work, Refused::Memory]);
+    assert_eq!(of.map(|e| e.refusal().unwrap()), [Refused::Output, Refused::Bytes, Refused::Work, Refused::Memory]);
     assert_eq!(of.map(|e| e.over_budget()), [true, true, true, false]);
-    let words = ["vp8: over the decode budget: pixels", "vp8: over the decode budget: bytes held", "vp8: over the decode budget: work", "vp8: out of memory"];
+    let words = ["vp8: over the budget: size of the output", "vp8: over the budget: bytes held", "vp8: over the budget: work", "vp8: out of memory"];
     assert_eq!(of.map(|e| e.to_string()), words);
     let bad = Decoder::with_budget(Budget::for_host_of(16 << 30)).decode(&[1, 0, 0]).map(|_| ()).unwrap_err();
     assert_eq!((bad.refusal(), bad.to_string().starts_with("vp8: malformed")), (None, true));

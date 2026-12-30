@@ -591,7 +591,7 @@ impl VDec {
                     if !core::mem::replace(&mut self.stand_in, true) {
                         self.say = Some(match e.limit {
                             None => words::FILM_KIND,
-                            Some(Limit::Pixels) => words::FILM_LARGE,
+                            Some(Limit::Output) => words::FILM_LARGE,
                             Some(_) => words::FILM_ROOM,
                         });
                         crate::Line::new(b":: STRIA: swap stand-in at=").dec(pts_ns).put(b" why=").put(crate::ui::fit(&e.why, 120).as_bytes()).put(b" ::").wire();

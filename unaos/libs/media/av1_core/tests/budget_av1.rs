@@ -38,10 +38,10 @@ fn play(budget: Budget) -> Result<usize, Error> {
 fn a_frame_past_the_pixels_is_refused_before_it_is_made() {
     let (config, packets) = film();
     let one = StreamDecoder::with_budget(&config, av1_core::Budget::for_host_of(16 << 30)).unwrap().decode_temporal_unit(&packets[0]).unwrap();
-    let max_pixels = one.width as u64 * one.height as u64;
-    let run = |max_pixels| StreamDecoder::with_budget(&config, Budget { max_pixels, ..Budget::for_host_of(16 << 30) }).unwrap().decode_temporal_unit(&packets[0]);
-    assert!(run(max_pixels - 1).unwrap_err().over_budget());
-    run(max_pixels).unwrap();
+    let max_output = one.width as u64 * one.height as u64;
+    let run = |max_output| StreamDecoder::with_budget(&config, Budget { max_output, ..Budget::for_host_of(16 << 30) }).unwrap().decode_temporal_unit(&packets[0]);
+    assert!(run(max_output - 1).unwrap_err().over_budget());
+    run(max_output).unwrap();
 }
 
 /// The least budget (to 64 KiB) the film plays in is what it is given: the heap is capped at that and 1 MiB for the film
@@ -75,7 +75,7 @@ fn the_count_is_not_under_what_is_held() {
 #[test]
 fn a_reset_keeps_the_budget() {
     let (config, packets) = film();
-    let mut d = StreamDecoder::with_budget(&config, Budget::of_free(u64::MAX, 0, 1000, 5 << 35)).unwrap();
+    let mut d = StreamDecoder::with_budget(&config, Budget::new(1 << 28, 1000, 5 << 35)).unwrap();
     d.reset();
     assert!(d.decode_temporal_unit(&packets[0]).unwrap_err().over_budget());
     let mut d = StreamDecoder::with_budget(&config, av1_core::Budget::for_host_of(16 << 30)).unwrap();
@@ -146,15 +146,15 @@ fn a_refusal_says_which() {
         0
     }
     let of = [
-        Budget { max_pixels: 100, ..Budget::for_host_of(16 << 30) },
+        Budget { max_output: 100, ..Budget::for_host_of(16 << 30) },
         Budget { max_bytes: 100, ..Budget::for_host_of(16 << 30) },
         Budget { max_work: 1_000_000, ..Budget::for_host_of(16 << 30) },
         Budget { live: Some(Live { free: none, keep: 0, account: None }), ..Budget::for_host_of(16 << 30) },
     ];
     let of = of.map(|b| play(b).unwrap_err());
-    assert_eq!(of.clone().map(|e| e.refusal().unwrap()), [Refused::Pixels, Refused::Bytes, Refused::Work, Refused::Memory]);
+    assert_eq!(of.clone().map(|e| e.refusal().unwrap()), [Refused::Output, Refused::Bytes, Refused::Work, Refused::Memory]);
     assert_eq!(of.clone().map(|e| e.over_budget()), [true, true, true, false]);
-    let words = ["over the decode budget: pixels", "over the decode budget: bytes held", "over the decode budget: work", "out of memory"];
+    let words = ["over the budget: size of the output", "over the budget: bytes held", "over the budget: work", "out of memory"];
     assert_eq!(of.map(|e| e.to_string()), words);
 }
 

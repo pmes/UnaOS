@@ -101,7 +101,7 @@ pub struct Plane {
 
 impl Plane {
     pub fn new(w: usize, h: usize, fill: u8) -> Plane {
-        Plane { data: vec![fill; w * h], w, h }
+        Plane { data: vec![fill; w * h], w, h } // bounded: the encoder's own size; a decoder calls `try_new`
     }
 
     /// [`Self::new`], when `m` and the heap have the room.
@@ -140,7 +140,7 @@ impl Motion {
 
     pub fn new(mb_w: usize, mb_h: usize) -> Motion {
         let n = mb_w * mb_h * 16;
-        Motion { w4: mb_w * 4, mv: vec![[Mv::ZERO; 2]; n], ref_idx: vec![[-1; 2]; n], ref_id: vec![[-1; 2]; n], mb_intra: vec![true; mb_w * mb_h] }
+        Motion { w4: mb_w * 4, mv: vec![[Mv::ZERO; 2]; n], ref_idx: vec![[-1; 2]; n], ref_id: vec![[-1; 2]; n], mb_intra: vec![true; mb_w * mb_h] } // bounded: the encoder's own size; a decoder calls `try_new`
     }
 
     /// [`Self::new`], when `m` and the heap have the room.

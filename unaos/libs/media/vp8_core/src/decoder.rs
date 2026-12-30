@@ -254,7 +254,7 @@ impl Picture<'_> {
     pub fn to_i420(&self) -> Vec<u8> {
         let (w, h) = (self.width as usize, self.height as usize);
         let (cw, ch) = (self.chroma_width() as usize, self.chroma_height() as usize);
-        let mut out = Vec::with_capacity(w * h + 2 * cw * ch);
+        let mut out = Vec::with_capacity(w * h + 2 * cw * ch); // bounded: the picture held already; for hosts and tests
         for r in 0..h {
             out.extend_from_slice(&self.y[r * self.y_stride..r * self.y_stride + w]);
         }
@@ -357,7 +357,7 @@ impl Decoder {
     /// Decode one compressed frame. Returns the picture when the frame is shown
     /// (`show_frame` = 1), `None` for a hidden (alt-ref) frame.
     pub fn decode(&mut self, data: &[u8]) -> Result<Option<Picture<'_>>> {
-        self.meter.begin()?;
+        self.meter.begin(self.held_bytes())?;
         let r = self.frame(data);
         self.meter.release_to(self.held_bytes());
         Ok(if r? { self.picture() } else { None })
@@ -469,7 +469,7 @@ impl Decoder {
         (self.last, self.golden, self.altref, self.shown) = (NO_BUF, NO_BUF, NO_BUF, NO_BUF);
         (self.bufs, self.segment_map, self.mbs, self.lf, self.above_ctx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         self.meter.release_to(0);
-        self.meter.pixels((cols * rows * 256) as u64)?;
+        self.meter.output((cols * rows * 256) as u64)?;
         self.meter.hold_total(Self::need(cols, rows, 1))?;
         self.segment_map = self.meter.filled(cols * rows, 0)?;
         self.mbs = self.meter.filled((cols + 1) * (rows + 1), MbInfo::default())?;

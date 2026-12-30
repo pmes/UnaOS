@@ -74,7 +74,7 @@ mod tests {
         let mis = (w / 8 * h / 8) as u64;
         let kept = (w * h) as u64 * 3 + mis * size_of::<MvRef>() as u64;
         let held = 9 * kept + mis + frame(w, h, 1, 1, true);
-        assert!(4 * (w * h) as u64 <= HOST.max_pixels && 4 * held <= HOST.max_bytes, "{held}");
+        assert!(4 * (w * h) as u64 <= HOST.max_output && 4 * held <= HOST.max_bytes, "{held}");
         let work = 2 * mis * (MI + FILTER) + (w * h) as u64 * SHOW + (10 << 20) * IN;
         assert!(4 * work <= HOST.max_work, "{work}");
     }

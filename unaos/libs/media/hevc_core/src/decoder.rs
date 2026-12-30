@@ -213,7 +213,7 @@ impl Decoder {
             return Err(Error::Invalid("hvcC lengthSizeMinusOne is 2"));
         }
         self.nal_length_size = c.nal_length_size;
-        self.meter.begin()?;
+        self.meter.begin(self.held_bytes())?;
         for u in c.units() {
             self.unit(u)?;
         }
@@ -227,7 +227,7 @@ impl Decoder {
 
     /// Decode an Annex B byte stream chunk (whole NAL units with start codes).
     pub fn decode_annexb(&mut self, data: &[u8]) -> Result<()> {
-        self.meter.begin()?;
+        self.meter.begin(self.held_bytes())?;
         for u in nal::annexb_units(data) {
             self.unit(u)?;
         }
@@ -237,7 +237,7 @@ impl Decoder {
     /// Decode one length-prefixed sample (one access unit, ISO/IEC 14496-15) and finish its picture.
     pub fn decode_sample(&mut self, data: &[u8]) -> Result<()> {
         let units = nal::length_prefixed_units(data, self.nal_length_size)?;
-        self.meter.begin()?;
+        self.meter.begin(self.held_bytes())?;
         let mut first_err = None;
         for u in units {
             if let Err(e) = self.unit(u) {
@@ -318,7 +318,7 @@ impl Decoder {
 
     /// Decode one NAL unit (two header bytes first, no start code or length prefix).
     pub fn decode_nal(&mut self, data: &[u8]) -> Result<()> {
-        self.meter.begin()?;
+        self.meter.begin(self.held_bytes())?;
         self.unit(data)
     }
 
@@ -492,7 +492,7 @@ impl Decoder {
 
     fn start_picture(&mut self, nal: &NalHeader, sh: &SliceHeader, sps: Sps, pps: Pps, poc: i32) -> Result<()> {
         let chroma = sps.chroma_format().ok_or(Error::Unsupported("separate colour planes (HEVCREXT)"))?;
-        self.meter.pixels(sps.width as u64 * sps.height as u64)?;
+        self.meter.output(sps.width as u64 * sps.height as u64)?;
         let geo = Geometry::new(&sps, &pps)?;
         // This picture, those that stand in for lost references, and beside them the copy SAO reads or the frame going out.
         let lost = self.dpb.missing(sh, &sps, poc, nal.is_irap() && self.skip_rasl);

@@ -58,7 +58,7 @@ pub fn unescape(payload: &[u8], out: &mut Vec<u8>) {
 /// start code prefix, up to the next prefix, with trailing zero bytes (trailing_zero_8bits and the
 /// next start code's zero_byte) removed. Bytes before the first prefix are ignored.
 pub fn annexb_units(data: &[u8]) -> Vec<&[u8]> {
-    annexb_iter(data).collect()
+    annexb_iter(data).collect() // bounded: an entry for each three bytes of the packet, at most
 }
 
 /// [`annexb_units`] one at a time, so a stream of empty units makes no list of them (CODECSIZE, SR10631).
@@ -138,7 +138,7 @@ pub fn parse_avcc(d: &[u8]) -> Result<AvcConfig> {
         if *p + n > d.len() {
             return Err(Error::Truncated);
         }
-        let v = d[*p..*p + n].to_vec();
+        let v = d[*p..*p + n].to_vec(); // bounded: 16 bits, and the record's bytes
         *p += n;
         Ok(v)
     };

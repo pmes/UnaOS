@@ -32,10 +32,10 @@ fn film(w: u32, h: u32, n: usize, gop: u32) -> Vec<u8> {
 #[test]
 fn a_picture_past_the_pixels_is_refused_before_it_is_made() {
     let s = stream(64, 48, 1);
-    let mut d = Decoder::with_budget(Budget { max_pixels: 64 * 48 - 1, max_bytes: 1 << 20, ..Budget::for_host_of(16 << 30) });
+    let mut d = Decoder::with_budget(Budget { max_output: 64 * 48 - 1, max_bytes: 1 << 20, ..Budget::for_host_of(16 << 30) });
     assert!(d.decode_annexb(&s).unwrap_err().over_budget());
     assert!(d.held_bytes() < 64, "no more than the unit read");
-    let mut d = Decoder::with_budget(Budget { max_pixels: 64 * 48, max_bytes: 1 << 20, ..Budget::for_host_of(16 << 30) });
+    let mut d = Decoder::with_budget(Budget { max_output: 64 * 48, max_bytes: 1 << 20, ..Budget::for_host_of(16 << 30) });
     d.decode_annexb(&s).unwrap();
 }
 
@@ -44,7 +44,7 @@ fn a_budget_that_lets_a_picture_begin_lets_it_out() {
     let s = stream(64, 48, 1);
     let (mut no, mut yes) = (0, 0);
     for kb in 1..32 {
-        let mut d = Decoder::with_budget(Budget::of_free(u64::MAX, 0, kb * 1000, 5 << 35));
+        let mut d = Decoder::with_budget(Budget::new(1 << 28, kb * 1000, 5 << 35));
         match d.decode_annexb(&s) {
             Err(e) => {
                 assert!(e.over_budget() && d.held_bytes() < 64);
@@ -64,7 +64,7 @@ fn a_budget_that_lets_a_picture_begin_lets_it_out() {
 #[test]
 fn frames_that_are_not_taken_are_counted() {
     let s = stream(64, 48, 200);
-    let budget = Budget::of_free(u64::MAX, 0, 100_000, 5 << 35);
+    let budget = Budget::new(1 << 28, 100_000, 5 << 35);
     let mut d = Decoder::with_budget(budget);
     assert!(d.decode_annexb(&s).unwrap_err().over_budget());
     assert!(d.held_bytes() <= budget.max_bytes);
@@ -81,7 +81,7 @@ fn frames_that_are_not_taken_are_counted() {
 /// A reset keeps the budget.
 #[test]
 fn a_reset_keeps_the_budget() {
-    let mut d = Decoder::with_budget(Budget::of_free(u64::MAX, 0, 1000, 5 << 35));
+    let mut d = Decoder::with_budget(Budget::new(1 << 28, 1000, 5 << 35));
     d.reset();
     assert!(d.decode_annexb(&stream(64, 48, 1)).unwrap_err().over_budget());
 }
@@ -138,15 +138,15 @@ fn a_refusal_says_which() {
     }
     let s = stream(128, 96, 1);
     let of = [
-        Budget { max_pixels: 100, ..Budget::for_host_of(16 << 30) },
+        Budget { max_output: 100, ..Budget::for_host_of(16 << 30) },
         Budget { max_bytes: 100, ..Budget::for_host_of(16 << 30) },
         Budget { max_work: 20_000, ..Budget::for_host_of(16 << 30) },
         Budget { live: Some(Live { free: none, keep: 0, account: None }), ..Budget::for_host_of(16 << 30) },
     ];
     let of = of.map(|b| Decoder::with_budget(b).decode_annexb(&s).unwrap_err());
-    assert_eq!(of.clone().map(|e| e.refusal().unwrap()), [Refused::Pixels, Refused::Bytes, Refused::Work, Refused::Memory]);
+    assert_eq!(of.clone().map(|e| e.refusal().unwrap()), [Refused::Output, Refused::Bytes, Refused::Work, Refused::Memory]);
     assert_eq!(of.clone().map(|e| e.over_budget()), [true, true, true, false]);
-    let words = ["h264: over the decode budget: pixels", "h264: over the decode budget: bytes held", "h264: over the decode budget: work", "h264: out of memory"];
+    let words = ["h264: over the budget: size of the output", "h264: over the budget: bytes held", "h264: over the budget: work", "h264: out of memory"];
     assert_eq!(of.map(|e| e.to_string()), words);
     let bad = Decoder::with_budget(Budget::for_host_of(16 << 30)).decode_nal(&[0x67, 0]).unwrap_err();
     assert_eq!(bad.refusal(), None);

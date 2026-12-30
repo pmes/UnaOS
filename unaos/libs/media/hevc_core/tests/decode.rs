@@ -567,7 +567,7 @@ fn a_picture_is_held_to_the_budget() {
     d.reset();
     let held = d.held_bytes();
     assert!(held < 1000, "{held}: the unit read");
-    assert_eq!(of(host.with_pixels(64 * 48 - 1)).0, Err(Some(Refused::Pixels)));
+    assert_eq!(of(host.with_output(64 * 48 - 1)).0, Err(Some(Refused::Output)));
     assert_eq!(of(host.with_bytes(64 * 48 * 3)).0, Err(Some(Refused::Bytes)));
     assert_eq!(of(host.with_work(30_000)).0, Err(Some(Refused::Work)));
     assert_eq!(of(host.with_stop(|| true)).0, Err(Some(Refused::Stopped)));

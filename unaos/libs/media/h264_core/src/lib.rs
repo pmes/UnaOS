@@ -185,7 +185,7 @@ impl Frame {
     /// The planar I420 bytes (Y, then Cb, then Cr) — the layout of the reference decoder's output
     /// YUV file.
     pub fn i420(&self) -> Vec<u8> {
-        let mut v = Vec::with_capacity(self.planes.iter().map(|p| p.len()).sum());
+        let mut v = Vec::with_capacity(self.planes.iter().map(|p| p.len()).sum()); // bounded: the picture held already; for hosts and tests
         for p in &self.planes {
             v.extend_from_slice(p);
         }
