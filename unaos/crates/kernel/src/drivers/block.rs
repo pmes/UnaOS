@@ -1486,11 +1486,17 @@ fn span_blocks(dev: &BlockDeviceInfo, lba: u64, len: usize) -> Result<usize, Blo
     if count > MAX_BLOCKS_PER_OP {
         return Err(BlockError::Io); // larger than the staging buffer; chunk against MAX_BLOCKS_PER_OP
     }
+    in_range(dev, lba, count)?;
+    Ok(count)
+}
+
+/// `count` blocks from `lba` lie on the disk.
+fn in_range(dev: &BlockDeviceInfo, lba: u64, count: usize) -> Result<(), BlockError> {
     let end = lba.checked_add(count as u64).ok_or(BlockError::BadLba)?;
     if end > dev.num_blocks {
         return Err(BlockError::BadLba); // the LAST block must be in range, not just the first
     }
-    Ok(count)
+    Ok(())
 }
 
 /// MULTIBLK: read `buf.len() / block_size` consecutive blocks starting at `lba` into `buf`, in ONE
@@ -2820,20 +2826,15 @@ pub fn read_block_ahci(lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> {
 }
 
 /// AHCI: the counted twin of [`read_block_ahci_ix`] — `buf.len() / block_size` consecutive blocks in
-/// one call. Bounded by the shared [`span_blocks`] rules so they cannot drift between handles.
-///
-/// The driver's primitive is a SINGLE-sector READ DMA EXT, so this LOOPS it — byte-for-byte the same
-/// disk traffic a per-sector caller produces, in the same order, exactly the shape
-/// `read_blocks_sdhc`'s write twin uses for the same reason. A multi-sector PRDT would lift this
-/// with no change above the seam.
+/// one call. DISKRUN (LEDGER SR10848): any length; the driver issues ONE command for each `ahci::RUN_BYTES`.
 #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
 pub fn read_blocks_ahci_ix(ix: usize, lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> {
     let dev = ahci_info_ix(ix).ok_or(BlockError::NotReady)?;
-    let count = span_blocks(&dev, lba, buf.len())?;
-    let bs = dev.block_size as usize;
-    for i in 0..count {
-        read_block_ahci_ix(ix, lba + i as u64, &mut buf[i * bs..(i + 1) * bs])?;
+    if buf.is_empty() || buf.len() % SECTOR_BYTES != 0 {
+        return Err(BlockError::Io);
     }
+    in_range(&dev, lba, buf.len() / SECTOR_BYTES)?;
+    crate::drivers::ahci::read_run_at(ix, lba, buf).map_err(ahci_err)?;
     Ok(buf.len())
 }
 
@@ -3175,9 +3176,9 @@ pub fn lba32_selftest() {
 //     `install::partition::mint_grant`, which runs only after `census()` has read the whole GPT and
 //     `check_partition()` has passed every refusal in the ladder (boot device, transport, existence,
 //     ESP, content, foreign type, size).
-//   * [`write_sectors_granted`] is the ONE caller of `drivers::ahci::write_block_at`, which is
+//   * [`write_sectors_granted`] is the ONE caller of `drivers::ahci::write_run_at`, which is
 //     `pub(crate)` precisely so that stays true. Two greps are the whole audit:
-//         grep -rn 'write_block_at'  unaos/crates/kernel/src   -> declaration + this call
+//         grep -rn 'write_run_at'  unaos/crates/kernel/src   -> declaration + this call
 //         grep -rn 'WriteGrant::new' unaos/crates/kernel/src   -> declaration + mint_grant
 //   * The PLAIN path is UNCHANGED. [`write_block_ahci`], [`write_block_ahci_port`] and
 //     [`write_blocks_ahci_port`] still return `NotReady` with the same one-shot witness, in this cfg
@@ -3232,7 +3233,7 @@ impl WriteGrant {
 }
 
 /// AHCIWRITE: write `buf.len()/block_size` consecutive sectors at ABSOLUTE `lba` on the port the
-/// grant names — the ONLY path in this tree that reaches `drivers::ahci::write_block_at`.
+/// grant names — the ONLY path in this tree that reaches `drivers::ahci::write_run_at`.
 ///
 /// Every sector is checked against the grant INDIVIDUALLY before it is issued, so a run that starts
 /// inside the grant and walks off the end is refused at the first offending sector and the sectors
@@ -3244,7 +3245,7 @@ impl WriteGrant {
 /// Three independent bounds guard one write and they live in three files on purpose: the
 /// `PartitionTarget`'s `map()` (install/partition.rs) refuses anything past the partition's length,
 /// this range check (drivers/block.rs) refuses anything outside the granted extent, and
-/// `ahci::write_block_at` (drivers/ahci.rs) refuses anything past the device's own sector count. A
+/// `ahci::write_run_at` (drivers/ahci.rs) refuses anything past the device's own sector count. A
 /// single mistake has to be made three times, in three files, to reach the medium.
 #[cfg(all(target_arch = "x86_64", feature = "ahci-write"))]
 pub fn write_sectors_granted(grant: &WriteGrant, lba: u64, buf: &[u8]) -> Result<(), BlockError> {
@@ -3254,23 +3255,24 @@ pub fn write_sectors_granted(grant: &WriteGrant, lba: u64, buf: &[u8]) -> Result
     if bs == 0 || buf.is_empty() || buf.len() % bs != 0 {
         return Err(BlockError::BadLba);
     }
+    // DISKRUN (SR10848): the whole run is judged before any of it is written, then ONE command for each `RUN_BYTES`.
     let count = buf.len() / bs;
-    for i in 0..count {
-        let abs = lba.checked_add(i as u64).ok_or(BlockError::BadLba)?;
-        if !grant.allows(abs) {
-            serial_println!(
-                ":: [ahci] write REFUSED lba={} outside grant port={} {}..{} — nothing written ::",
-                abs,
-                grant.port(),
-                grant.first_lba(),
-                grant.last_lba()
-            );
-            return Err(BlockError::BadLba);
-        }
-        if abs >= dev.num_blocks {
-            return Err(BlockError::BadLba);
-        }
-        started_step(i > 0, || crate::drivers::ahci::write_block_at(ix, abs, &buf[i * bs..(i + 1) * bs]).map_err(ahci_err))?;
+    let last = lba.checked_add(count as u64 - 1).ok_or(BlockError::BadLba)?;
+    if let Some(out) = [lba, last].into_iter().find(|&l| !grant.allows(l)) {
+        serial_println!(
+            ":: [ahci] write REFUSED lba={} outside grant port={} {}..{} — nothing written ::",
+            out,
+            grant.port(),
+            grant.first_lba(),
+            grant.last_lba()
+        );
+        return Err(BlockError::BadLba);
+    }
+    in_range(&dev, lba, count)?;
+    const RUN: usize = crate::drivers::ahci::RUN_BYTES;
+    for (i, c) in buf.chunks(RUN).enumerate() {
+        let at = lba + (i * (RUN / bs)) as u64;
+        started_step(i > 0, || crate::drivers::ahci::write_run_at(ix, at, c).map_err(ahci_err))?;
     }
     Ok(())
 }
@@ -3609,7 +3611,7 @@ pub fn write_blocks_sdhc_mb(lba: u64, count: usize, buf: &[u8]) -> Result<(), Bl
 //     `install ssd --write` cannot run over the live root.
 //   * With no live grant covering the sector, [`ahci_port_write`] returns [`BlockError::Denied`]
 //     (-EPERM) and prints `:: [ahci] write -EPERM … ::` (first few per boot, then counted).
-//   * A granted write goes through `write_sectors_granted` (the one caller of `ahci::write_block_at`)
+//   * A granted write goes through `write_sectors_granted` (the one caller of `ahci::write_run_at`)
 //     and every sector is READ BACK and compared. The flush is the commit barrier: UnaFS's
 //     `SdSectorDevice::flush` (its pre-root-flip barrier) calls [`flush_ahci_port`] on an AHCI handle.
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
@@ -3765,11 +3767,14 @@ pub fn ahci_port_write(port: u8, lba: u64, buf: &[u8]) -> Result<(), BlockError>
         }
     };
     write_sectors_granted(&g, lba, buf)?;
-    let mut rb = [0u8; SECTOR_BYTES];
-    for i in 0..n as usize {
-        started_step(true, || read_block_ahci_port(port, lba + i as u64, &mut rb))?;
-        if rb[..] != buf[i * SECTOR_BYTES..(i + 1) * SECTOR_BYTES] {
-            serial_println!(":: [ahci] write readback MISMATCH port={} lba={} — the medium does not hold what was written ::", port, lba + i as u64);
+    // Read back a run at a time (DISKRUN SR10848), compared sector by sector.
+    const RUN: usize = crate::drivers::ahci::RUN_BYTES;
+    let mut rb = alloc::vec![0u8; buf.len().min(RUN)];
+    for (k, c) in buf.chunks(RUN).enumerate() {
+        let at = lba + (k * (RUN / SECTOR_BYTES)) as u64;
+        started_step(true, || read_blocks_ahci_port(port, at, &mut rb[..c.len()]))?;
+        if let Some(i) = c.chunks(SECTOR_BYTES).zip(rb.chunks(SECTOR_BYTES)).position(|(w, r)| w != r) {
+            serial_println!(":: [ahci] write readback MISMATCH port={} lba={} — the medium does not hold what was written ::", port, at + i as u64);
             return Err(BlockError::Io);
         }
     }

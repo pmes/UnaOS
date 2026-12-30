@@ -325,22 +325,10 @@ impl SectorDevice for SdSectorDevice {
     }
 
     /// BOOT80 (B350): a 4 KiB block in one call. On the SD card: served from the read-ahead window, or
-    /// ONE multi-block read (CMD18) of the window that holds it; elsewhere the per-sector loop.
+    /// ONE multi-block read of the window that holds it; without a window, one run read of the block (DISKRUN SR10848).
     fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> { #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, buf.len() as u64 / 512, false)?; #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if rawrote::warm_serve(self.handle, lba, buf) { return Ok(()); } } // F39UNAFSLOCKONE (B1125): WARM served at the head, before the windowless loop (moved from :345; LINE-NEUTRAL)
         if self.ra.window_sectors() <= 1 { TX_FILLS.fetch_add(1, Ordering::Relaxed);
-            for (i, c) in buf.chunks_mut(512).enumerate() {
-                let at = lba.checked_add(i as u64).ok_or(SectorError::OutOfBounds(lba))?;
-                match handle_read(self.handle, at, c) {
-                    Ok(512) => {}
-                    Ok(n) => return Err(SectorError::Io(format!("short sector read: {n} bytes"))),
-                    Err(BlockError::BadLba) => return Err(SectorError::OutOfBounds(at)),
-                    Err(e) => {
-                        note_sector_busy(&e);
-                        return Err(SectorError::Io(format!("block layer: {e:?}")));
-                    }
-                }
-            }
-            return Ok(());
+            return handle_read_multi(self.handle, lba, buf);
         }
         let handle = self.handle;
         let sectors = self.sectors;
@@ -3134,6 +3122,8 @@ fn ra_window(handle: block::BlockHandle) -> u64 {
     match handle {
         #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
         block::BlockHandle::Sdhc => (crate::drivers::sdhc::MB_MAX_BLOCKS as u64).min(block::MAX_BLOCKS_PER_OP as u64),
+        #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
+        block::BlockHandle::Ahci { .. } => block::MAX_BLOCKS_PER_OP as u64, // DISKRUN (SR10848): one READ DMA EXT fills the window
         #[cfg(all(target_arch = "x86_64", feature = "nvme"))] block::BlockHandle::Nvme => (crate::drivers::nvme::xfer_sectors() as u64).min(block::MAX_BLOCKS_PER_OP as u64), _ => 0, // NVMEBATCHREAD (zenbook-ledger Z24): the NVMe window is the MDTS span, so one window fill is ONE READ command; 0 on a non-512 namespace (SAME-LINE fold)
     }
 }
@@ -3151,27 +3141,50 @@ fn map_block_err(at: u64, e: BlockError) -> SectorError {
     }
 }
 
-/// `buf.len() / 512` consecutive sectors from `lba`: one counted read per block-layer op on the SD card,
-/// the per-sector loop elsewhere.
-fn handle_read_multi(handle: block::BlockHandle, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> { #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if handle == block::BlockHandle::Nvme { return nvme_read_multi(lba, buf); } // NVMEBATCHREAD (zenbook-ledger Z24): a window fill is ONE read run on the NVMe, never eight 512 B reads (LINE-NEUTRAL fold, before this comment)
-    #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
-    if let block::BlockHandle::Sdhc = handle {
-        let per = block::MAX_BLOCKS_PER_OP * 512;
+/// `buf.len() / 512` consecutive sectors from `lba`, by the block layer's own run read (DISKRUN SR10848: one command for each
+/// run the device takes, on every disk of the x86 machines). `Err`: at which sector.
+fn read_runs(handle: block::BlockHandle, lba: u64, buf: &mut [u8]) -> Result<(), (u64, BlockError)> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let run: fn(block::BlockHandle, u64, &mut [u8]) -> Result<usize, BlockError> = |h, at, c| match h {
+            block::BlockHandle::Global => block::read_blocks(at, c),
+            block::BlockHandle::Usb => block::read_blocks_usb(at, c),
+            #[cfg(feature = "sdhcblk")]
+            block::BlockHandle::Sdhc => block::read_blocks_sdhc(at, c),
+            #[cfg(feature = "ahci")]
+            block::BlockHandle::Ahci { port } => block::read_blocks_ahci_port(port, at, c),
+            #[cfg(feature = "nvme")]
+            block::BlockHandle::Nvme => block::read_sectors_nvme(at, c).map(|_| c.len()), // NVMEBATCHREAD, NVME4KN: its own chunks
+        };
+        let per = match handle {
+            #[cfg(feature = "ahci")]
+            block::BlockHandle::Ahci { .. } => crate::drivers::ahci::RUN_BYTES,
+            _ => block::MAX_BLOCKS_PER_OP * 512,
+        };
         for (i, c) in buf.chunks_mut(per).enumerate() {
-            let at = lba + (i * block::MAX_BLOCKS_PER_OP) as u64;
-            block::read_blocks_sdhc(at, c).map_err(|e| map_block_err(at, e))?;
+            let at = lba + (i * (per / 512)) as u64;
+            match run(handle, at, c) {
+                Ok(n) if n == c.len() => {}
+                Ok(_) => return Err((at, BlockError::Io)),
+                Err(e) => return Err((at, e)),
+            }
         }
-        return Ok(());
     }
+    #[cfg(not(target_arch = "x86_64"))]
     for (i, c) in buf.chunks_mut(512).enumerate() {
         let at = lba + i as u64;
         match handle_read(handle, at, c) {
             Ok(512) => {}
-            Ok(n) => return Err(SectorError::Io(format!("short sector read: {n} bytes"))),
-            Err(e) => return Err(map_block_err(at, e)),
+            Ok(_) => return Err((at, BlockError::Io)),
+            Err(e) => return Err((at, e)),
         }
     }
     Ok(())
+}
+
+/// [`read_runs`] for the mount's device.
+fn handle_read_multi(handle: block::BlockHandle, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> {
+    read_runs(handle, lba, buf).map_err(|(at, e)| map_block_err(at, e))
 }
 
 /// UNWINDPOISON (SR10338): the native volume is read-only until it is mounted anew.
@@ -3201,6 +3214,28 @@ fn handle_write_multi(handle: block::BlockHandle, lba: u64, buf: &[u8]) -> Resul
             block::write_blocks_sdhc(at, c).map_err(|e| map_write_err(handle, at, e))?;
         }
         return Ok(());
+    }
+    // DISKRUN (SR10848): one command for each run on the SATA disk and on USB.
+    #[cfg(target_arch = "x86_64")]
+    {
+        let run: Option<(usize, fn(block::BlockHandle, u64, &[u8]) -> Result<(), BlockError>)> = match handle {
+            #[cfg(feature = "ahci")]
+            block::BlockHandle::Ahci { .. } => Some((crate::drivers::ahci::RUN_BYTES, |h, at, c| match h {
+                block::BlockHandle::Ahci { port } => block::write_blocks_ahci_port(port, at, c),
+                _ => Err(BlockError::NotReady),
+            })),
+            block::BlockHandle::Global => Some((block::MAX_BLOCKS_PER_OP * 512, |_, at, c| block::write_blocks(at, c))),
+            block::BlockHandle::Usb => Some((block::MAX_BLOCKS_PER_OP * 512, |_, at, c| block::write_blocks_usb(at, c))),
+            #[allow(unreachable_patterns)]
+            _ => None,
+        };
+        if let Some((per, write)) = run {
+            for (i, c) in buf.chunks(per).enumerate() {
+                let at = lba + (i * (per / 512)) as u64;
+                write(handle, at, c).map_err(|e| map_write_err(handle, at, e))?;
+            }
+            return Ok(());
+        }
     }
     for (i, c) in buf.chunks(512).enumerate() {
         let at = lba + i as u64;
@@ -3564,17 +3599,7 @@ pub mod splitread {
     /// `buf.len() / 512` sectors from `lba` on `handle`, the device's own calls, no `TXN_BUSY` latch
     /// (no transaction is open: a `Busy` here only sends this read to the one-hold path).
     fn read_run(handle: block::BlockHandle, lba: u64, buf: &mut [u8]) -> bool {
-        #[cfg(feature = "sdhcblk")]
-        if let block::BlockHandle::Sdhc = handle {
-            let per = block::MAX_BLOCKS_PER_OP * 512;
-            for (i, c) in buf.chunks_mut(per).enumerate() {
-                if block::read_blocks_sdhc(lba + (i * block::MAX_BLOCKS_PER_OP) as u64, c).is_err() {
-                    return false;
-                }
-            }
-            return true;
-        }
-        buf.chunks_mut(512).enumerate().all(|(i, c)| matches!(handle_read(handle, lba + i as u64, c), Ok(512)))
+        read_runs(handle, lba, buf).is_ok()
     }
 
     /// `(ops, held_max_us, io_under_lock, fallbacks)` this boot.
@@ -5735,12 +5760,6 @@ fn nvme_root_one(span: &PartitionSpan) -> bool {
 // handle-agnostic), and `handle_read_multi`'s Nvme fold lands the window fill here: ONE `block::read_blocks_nvme`
 // per MAX_BLOCKS_PER_OP chunk, which `drivers::nvme::transfer` issues as ONE READ when it fits `max_xfer`.
 // =================================================================================================
-
-/// NVMEBATCHREAD: `buf.len() / 512` consecutive sectors from `lba` on the NVMe — the Sdhc arm's shape.
-#[cfg(all(target_arch = "x86_64", feature = "nvme"))]
-fn nvme_read_multi(lba: u64, buf: &mut [u8]) -> Result<(), SectorError> {
-    block::read_sectors_nvme(lba, buf).map_err(|e| map_block_err(lba, e)) // NVME4KN (Z31): the block layer's sector view chunks by MAX_BLOCKS_PER_OP and maps to the namespace's LBAs
-}
 
 /// NVMEBATCHREAD: `tests nvme`'s `rpath` leg — read `out.len() / 512` sectors at `lba` through a FRESH mount-shaped
 /// device on the NVMe (the read path a UnaFS root rides). `false` when the device has no read-ahead window or the
@@ -8638,4 +8657,11 @@ pub fn diskslow_file_leg() -> &'static str {
     serial_println!("[diskslow] file leg: {} saves, each with one command lost", met);
     let _ = with_unafs(|fs| fs.unlink(var, LEAF));
     why
+}
+
+/// `tests diskrun` (SR10848): one 4 KiB block at sector 0 through a fresh mount-shaped device.
+#[cfg(all(target_arch = "x86_64", feature = "witness", any(feature = "ahci", feature = "nvme")))]
+pub fn diskrun_block_leg(handle: block::BlockHandle) -> bool {
+    let mut b = [0u8; 4096];
+    SdSectorDevice::open_on(handle).is_ok_and(|mut d| d.read_sectors(0, &mut b).is_ok())
 }

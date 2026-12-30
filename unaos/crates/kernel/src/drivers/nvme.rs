@@ -947,6 +947,11 @@ static LAST_BATCH: AtomicU32 = AtomicU32::new(0);
 
 /// NVMEBATCHREAD: I/O READ commands submitted this boot (bumped in [`io_cmd`], the twin of [`IO_WRITE_CMDS`]).
 static IO_READ_CMDS: AtomicU32 = AtomicU32::new(0);
+/// READ and WRITE commands so far (`tests diskrun`).
+#[cfg(feature = "witness")]
+pub fn data_cmds() -> u32 {
+    IO_READ_CMDS.load(Ordering::Relaxed).wrapping_add(IO_WRITE_CMDS.load(Ordering::Relaxed))
+}
 /// NVMEBATCHREAD: logical blocks those READ commands moved (`rblocks=`; `rblocks / rcmds` is the batch a read rides).
 static IO_READ_BLOCKS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 /// NVMEBATCHREAD: the READ commands the scratch leg's 8-block `block::read_blocks_nvme` cost (0 = the leg did not

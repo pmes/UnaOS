@@ -180,3 +180,62 @@ pub fn selftest() {
         serial_println!(":: DISKSLOW: disk=none -> SKIP reason=no-ssd ::");
     }
 }
+
+/// DISKRUN (LEDGER SR10848), `tests diskrun`: how many commands a read of many sectors costs. `reads`: the driver's own count.
+/// Another program's commands are counted too, so each figure is the least of five tries.
+/// `:: DISKRUN: disk=ahci s64=1/1 s1500=2/2 block=1/1 bytes=same save64k=<n> -> PASS ::` (commands / the most allowed)
+fn run_legs(name: &str, handle: BlockHandle, cmds: fn() -> u32, per: usize, read: &dyn Fn(u64, &mut [u8]) -> bool, long: bool) {
+    let least = |f: &mut dyn FnMut() -> bool| {
+        (0..5).map(|_| { let c0 = cmds(); if f() { cmds().wrapping_sub(c0) } else { u32::MAX } }).min().unwrap_or(u32::MAX)
+    };
+    let mut run = alloc::vec![0u8; 1500 * 512];
+    let mut one = alloc::vec![0u8; 64 * 512];
+    let single = one.chunks_mut(512).enumerate().all(|(i, c)| read(i as u64, c));
+    let c64 = least(&mut || read(0, &mut run[..64 * 512]));
+    let same = single && run[..64 * 512] == one[..];
+    let w64 = (64 * 512usize).div_ceil(per) as u32;
+    let (c1500, w1500) = if long { (least(&mut || read(0, &mut run)), (1500 * 512usize).div_ceil(per) as u32) } else { (0, 0) };
+    let same = same && (!long || run[..64 * 512] == one[..]);
+    #[cfg(feature = "unafs")]
+    let block = least(&mut || crate::fs::unafs::diskrun_block_leg(handle));
+    #[cfg(not(feature = "unafs"))]
+    let block = 1;
+    #[cfg(feature = "unafs")]
+    let save = if crate::fs::unafs::mount_bound_handle() == Some(handle) {
+        const P: &str = "/var/diskrun.tmp";
+        let mt = crate::fs::bootdisk::live_table();
+        let c0 = cmds();
+        let ok = mt.put_file(P, &run[..65536], crate::fs::vfs::KERNEL_PRINCIPAL).is_ok();
+        let n = cmds().wrapping_sub(c0);
+        let _ = mt.unlink(P, crate::fs::vfs::KERNEL_PRINCIPAL);
+        alloc::format!("{}{}", if ok { "" } else { "failed:" }, n)
+    } else {
+        alloc::string::String::from("skip")
+    };
+    #[cfg(not(feature = "unafs"))]
+    let save = "skip";
+    let _ = handle;
+    let pass = same && c64 <= w64 && c1500 <= w1500 && block <= 1;
+    serial_println!(
+        ":: DISKRUN: disk={} s64={}/{} s1500={}/{} block={}/1 bytes={} save64k={} -> {} ::",
+        name, c64, w64, c1500, w1500, block, if same { "same" } else { "DIFFER" }, save, if pass { "PASS" } else { "FAIL" }
+    );
+}
+
+pub fn run_selftest() {
+    let mut any = false;
+    #[cfg(feature = "ahci")]
+    if let Some((_, port)) = crate::drivers::ahci::dongle::first() {
+        any = true;
+        run_legs("ahci", BlockHandle::Ahci { port }, crate::drivers::ahci::data_cmds, 512 * 1024, &|l, b| block::read_blocks_ahci_port(port, l, b).is_ok(), true);
+    }
+    #[cfg(feature = "nvme")]
+    if block::nvme_info().is_some_and(|d| d.block_size == 512) {
+        any = true;
+        let per = crate::drivers::nvme::xfer_sectors().max(1) as usize * 512;
+        run_legs("nvme", BlockHandle::Nvme, crate::drivers::nvme::data_cmds, per, &|l, b| block::read_sectors_nvme(l, b).is_ok(), true);
+    }
+    if !any {
+        serial_println!(":: DISKRUN: disk=none -> SKIP reason=no-ssd ::");
+    }
+}

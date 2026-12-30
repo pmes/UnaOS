@@ -14,7 +14,7 @@
 //!
 //! **Does NOT — 1: the opcode census is EXACTLY TWO without `ahci-write`, EXACTLY THREE with it.**
 //! Off: `IDENTIFY DEVICE` (0xEC) and `READ DMA EXT` (0x25), and no writing opcode exists anywhere in
-//! the image. On (AHCIWRITE): `WRITE DMA EXT` (0x35) joins them in [`write_block_at`] at this file's
+//! the image. On (AHCIWRITE): `WRITE DMA EXT` (0x35) joins them in [`write_run_at`] at this file's
 //! tail — and its ONLY caller is `block::write_sectors_granted`, which demands a `block::WriteGrant`
 //! the installer's `PartitionTarget` mints after its census. The plain block-layer write twin in
 //! `drivers/block.rs` keeps refusing in BOTH polarities. Prove the polarity on the artifact, never
@@ -84,7 +84,7 @@
 //! # Next arc
 //!
 //! Landed: PARTINSTALL (the partition-mode installer) and AHCIWRITE (`WRITE DMA EXT` behind
-//! `ahci-write`). Next is multi-sector PRDT runs and the attended operator flow on real metal.
+//! `ahci-write`). Next is the attended operator flow on real metal.
 
 use crate::drivers::diskcmd::{self, Kind, Loan};
 
@@ -158,12 +158,15 @@ const CMDLIST_ALIGN: usize = 1024;
 const FIS_BYTES: usize = 256;
 const FIS_ALIGN: usize = 256;
 /// One command table: 64-byte CFIS + 16-byte ACMD + 48 reserved = 0x80, then the PRDT. One PRDT
-/// entry (16 bytes) is all a single-sector transfer needs; 256 bytes is the aligned round-up and
-/// leaves room for the eight entries a later multi-sector arc would want.
+/// entry (16 bytes) is all a run needs ([`RUN_BYTES`]); 256 bytes is the aligned round-up.
 const CMDTBL_BYTES: usize = 256;
 const CMDTBL_ALIGN: usize = 128;
 
 const SECTOR_BYTES: usize = 512;
+/// The most one read or write command moves: the size of a port's DMA buffer. One PRDT entry holds up to 4 MiB (AHCI 1.3.1
+/// §4.2.3.3) and the buffer is contiguous, so a run is one entry; READ DMA EXT itself takes 65,536 sectors (32 MiB).
+pub const RUN_BYTES: usize = 512 * 1024;
+const _: () = assert!(RUN_BYTES <= 1 << 22 && RUN_BYTES % SECTOR_BYTES == 0 && RUN_BYTES / SECTOR_BYTES <= u16::MAX as usize);
 
 /// The AHCI port index space is 32 wide (`PI` is a 32-bit mask).
 const MAX_PORTS: usize = 32;
@@ -222,7 +225,7 @@ struct AhciPort {
     clb: u64,
     /// Command table for slot 0 — CFIS at +0x00, PRDT at +0x80.
     ctba: u64,
-    /// The single-sector DMA landing buffer this port's reads target.
+    /// This port's DMA buffer, [`RUN_BYTES`] long.
     dma: u64,
     /// [`recover`]'s own IDENTIFY lands here: `dma` still holds the write that is to be tried again.
     idb: u64,
@@ -469,7 +472,7 @@ fn port_start(abar: u64, port: u8) -> bool {
 /// Returns `Ok(())` when the controller cleared `PxCI` bit 0 with no task-file error. Every failure
 /// path names what it saw; none of them leaves the port running a command (a timeout goes through [`recover`]).
 ///
-/// `count` is in SECTORS and is capped at 1 by every caller in this arc. `lba` is a 48-bit LBA;
+/// `count` is in SECTORS; `bytes` is at most [`RUN_BYTES`]. `lba` is a 48-bit LBA;
 /// `IDENTIFY DEVICE` ignores both and passes zero.
 fn issue(p: &AhciPort, cmd: u8, lba: u64, count: u16, bytes: usize, write: bool) -> Result<(), ()> {
     issue_f(p, cmd, 0, lba, count, bytes, write)
@@ -626,6 +629,9 @@ fn issue_once(p: &AhciPort, cmd: u8, feat: u8, lba: u64, count: u16, bytes: usiz
     pw32(abar, port, P_SERR, pr32(abar, port, P_SERR));
     pw32(abar, port, P_IS, pr32(abar, port, P_IS));
 
+    if cmd == ATA_READ_DMA_EXT || write {
+        DATA_CMDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
     pw32(abar, port, P_CI, 1);
 
     let kind = match cmd {
@@ -759,38 +765,49 @@ fn sector0_kind(buf: &[u8; SECTOR_BYTES]) -> &'static str {
 // Step 4 — the probe, and the public read entry point
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
 
-/// Read one 512-byte sector from `port` into `buf`. This is what `drivers::block`'s AHCI handle
-/// calls, and it is the ONLY way out of this module to the medium.
-///
-/// Bounded and synchronous: one READ DMA EXT, polled against `diskcmd::bound_ms`. The port is on loan
-/// across the command, so two callers serialise rather than interleaving command tables — with one
-/// command slot in play that is a correctness requirement, not an optimisation.
-///
-/// DONGLEBOOT (rmbp-ledger B658): the hold is [`dongle::with_port`]'s — taken and released with interrupts
-/// MASKED, so the holder cannot be preempted off its core mid-command (flight 35 boot 2: a preempted holder kept
-/// this lock 37.5 s against a 1 s command bound), acquired with a bounded try (never an unbounded spin), and
-/// never waited for at all by the render task.
+/// Read one 512-byte sector: [`read_run_at`] of one.
 pub fn read_block_at(port_ix: usize, lba: u64, buf: &mut [u8]) -> Result<(), PortErr> {
-    if buf.len() < SECTOR_BYTES || port_ix >= MAX_AHCI_DISKS {
+    read_run_at(port_ix, lba, buf.get_mut(..SECTOR_BYTES).ok_or(PortErr::Io)?)
+}
+
+/// READ and WRITE DMA EXT commands issued this boot, tries again included (DISKRUN's count).
+static DATA_CMDS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(feature = "witness")]
+pub fn data_cmds() -> u32 {
+    DATA_CMDS.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// `len` bytes from `lba` lie on the disk, in whole sectors, and the disk takes 48-bit commands (no 28-bit one is issued).
+fn run_fits(p: &AhciPort, lba: u64, len: usize) -> bool {
+    let sectors = (len / SECTOR_BYTES) as u64;
+    p.lba48 && len != 0 && len % SECTOR_BYTES == 0 && lba.checked_add(sectors).is_some_and(|end| end <= p.num_sectors)
+}
+
+/// Read whole sectors from `lba` into `buf`: the ONLY way out of this module to the medium.
+///
+/// DISKRUN (LEDGER SR10848): ONE READ DMA EXT for each [`RUN_BYTES`] (the command itself takes 65,536 sectors; the limit is
+/// this port's DMA buffer), polled against `diskcmd::bound_ms` for that many bytes. Until now it was one command a sector.
+/// The port is on loan for one command at a time ([`dongle::with_port`]), so a long read lets others in between its runs.
+pub fn read_run_at(port_ix: usize, lba: u64, buf: &mut [u8]) -> Result<(), PortErr> {
+    if port_ix >= MAX_AHCI_DISKS || buf.is_empty() {
         return Err(PortErr::Io);
     }
     dongle::note_read();
-    dongle::with_port(port_ix, lba, |p| {
-        if lba >= p.num_sectors {
-            return Err(PortErr::Io);
-        }
-        // READ DMA EXT is a 48-bit command; a device without 48-bit addressing cannot serve it. This
-        // arc issues no 28-bit read command, so such a device is enumerated and reported and simply has
-        // no read path — an honest gap, named here, rather than a command the device would abort.
-        if !p.lba48 {
-            return Err(PortErr::Io);
-        }
-        issue(p, ATA_READ_DMA_EXT, lba, 1, SECTOR_BYTES, false)?;
-        unsafe {
-            core::ptr::copy_nonoverlapping(p.dma as *const u8, buf.as_mut_ptr(), SECTOR_BYTES);
-        }
-        Ok(())
-    })
+    let whole = buf.len();
+    for (i, c) in buf.chunks_mut(RUN_BYTES).enumerate() {
+        let at = lba.checked_add((i * (RUN_BYTES / SECTOR_BYTES)) as u64).ok_or(PortErr::Io)?;
+        dongle::with_port(port_ix, at, |p| {
+            if !run_fits(p, lba, whole) {
+                return Err(PortErr::Io);
+            }
+            issue(p, ATA_READ_DMA_EXT, at, (c.len() / SECTOR_BYTES) as u16, c.len(), false)?;
+            // SAFETY: `dma` is this port's own buffer of RUN_BYTES, on loan to this caller; the command that filled the
+            // first `c.len()` (<= RUN_BYTES) of it has completed.
+            unsafe { core::ptr::copy_nonoverlapping(p.dma as *const u8, c.as_mut_ptr(), c.len()) };
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
 /// How many ports this driver brought up and published.
@@ -848,7 +865,7 @@ fn bring_up_port(abar: u64, port: u8, cap: u32, next_ix: usize) -> Option<usize>
     let clb = dma_alloc(CMDLIST_BYTES, CMDLIST_ALIGN);
     let fb = dma_alloc(FIS_BYTES, FIS_ALIGN);
     let ctba = dma_alloc(CMDTBL_BYTES, CMDTBL_ALIGN);
-    let dma = dma_alloc(SECTOR_BYTES, 4096);
+    let dma = dma_alloc(RUN_BYTES, 4096);
     let idb = dma_alloc(SECTOR_BYTES, 4096);
     if clb == 0 || fb == 0 || ctba == 0 || dma == 0 || idb == 0 {
         serial_println!("[ahci] port {} DMA allocation failed (clb={:#x} fb={:#x} ctba={:#x} dma={:#x}) — port not brought up",
@@ -1013,7 +1030,7 @@ pub fn probe() {
 // `read_block_at`: it is private to the crate's write capability and has exactly ONE caller in the
 // tree, `drivers::block::write_sectors_granted`, which will not call it without a `WriteGrant`
 // minted by `install::partition::mint_grant` after the census and the whole refusal ladder passed.
-// `grep -rn 'write_block_at' unaos/crates/kernel/src` is the audit, and it prints two lines: this
+// `grep -rn 'write_run_at' unaos/crates/kernel/src` is the audit, and it prints two lines: this
 // declaration and that one call.
 //
 // ### The spec, cited
@@ -1038,53 +1055,37 @@ const ATA_WRITE_DMA_EXT: u8 = 0x35;
 #[cfg(feature = "ahci-write")]
 static WRITE_ARMED_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
-/// Write one 512-byte sector to `port_ix` (a REGISTRY INDEX, the same key [`read_block_at`] takes)
-/// from `buf`. Bounded and synchronous: one `WRITE DMA EXT`, polled against `diskcmd::bound_ms`, D2H status
-/// and error decoded by [`issue`] and printed on any failure.
+/// Write whole sectors from `buf` at `lba` on `port_ix` (a REGISTRY INDEX, the key [`read_run_at`] takes): ONE `WRITE DMA
+/// EXT` (DISKRUN SR10848), so at most [`RUN_BYTES`]; a longer run is refused and the caller splits it, because only it can
+/// say what a `Busy` after the first part means. Bounded and synchronous as the read; an error is decoded by [`issue`].
 ///
-/// ⚠ **DO NOT GIVE THIS A SECOND CALLER.** It is `pub(crate)`, not `pub`, and the crate's single call
-/// site is `drivers::block::write_sectors_granted`, which holds a `WriteGrant` naming the only LBA
-/// range an install was cleared to touch. A direct caller would be a write to Peter's live SSD with
-/// no census, no refusal ladder and no bound — the exact thing rmbp-ledger B91 and RULINGS R25 are
-/// about. If a second caller is ever genuinely needed, it goes through the grant too.
-///
-/// Symmetric with the read in every other respect: the same port lock across the command (one
-/// command slot means two callers must serialise, which is correctness and not tuning), the same
-/// LBA48 requirement (this arc issues no 28-bit write), and the same per-port bound on
-/// `num_sectors`, which is the LAST of three independent bounds — the grant's range check and the
-/// `PartitionTarget`'s `map()` are the other two, and they live in different files on purpose.
+/// ⚠ **DO NOT GIVE THIS A SECOND CALLER.** It is `pub(crate)`, not `pub`, and the crate's single call site is
+/// `drivers::block::write_sectors_granted`, which holds a `WriteGrant` naming the only LBA range an install was cleared to
+/// touch. A direct caller would be a write to Peter's live SSD with no census, no refusal ladder and no bound (rmbp-ledger
+/// B91, RULINGS R25). If a second caller is ever needed, it goes through the grant too. The check against `num_sectors` is
+/// the LAST of three independent bounds; the grant's range and the `PartitionTarget`'s `map()` are the others.
 #[cfg(feature = "ahci-write")]
-pub(crate) fn write_block_at(port_ix: usize, lba: u64, buf: &[u8]) -> Result<(), PortErr> {
-    if buf.len() < SECTOR_BYTES || port_ix >= MAX_AHCI_DISKS {
+pub(crate) fn write_run_at(port_ix: usize, lba: u64, buf: &[u8]) -> Result<(), PortErr> {
+    if port_ix >= MAX_AHCI_DISKS || buf.len() > RUN_BYTES {
         return Err(PortErr::Io);
     }
-    dongle::with_port(port_ix, lba, |p| { let p = *p; // DONGLEBOOT (B658): the write's hold is the read's — masked, bounded, never a render wait
-    if lba >= p.num_sectors {
-        serial_println!(
-            "[ahci] port {} WRITE refused lba={} beyond device capacity {} sectors",
-            p.port, lba, p.num_sectors
-        );
-        return Err(PortErr::Io);
-    }
-    // WRITE DMA EXT is a 48-bit command. A device without the 48-bit Address feature set cannot
-    // serve it, and this arc issues no 28-bit write, so such a device stays read-only — named here
-    // rather than discovered as a task-file abort three layers up.
-    if !p.lba48 {
-        serial_println!("[ahci] port {} WRITE refused — device reports no LBA48 and no 28-bit write is compiled", p.port);
-        return Err(PortErr::Io);
-    }
-    if !WRITE_ARMED_SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
-        serial_println!(
-            ":: AHCI: write path ARMED — opcode WRITE-DMA-EXT-0x35 (ATA8-ACS, LBA48) compiled and reachable only through a WriteGrant (first, once) ::"
-        );
-    }
-    // Stage the payload into the port's DMA buffer, which the HBA will now READ FROM rather than
-    // write into. Same buffer, same bus address, opposite direction — the direction lives entirely
-    // in the command header's W bit (AHCI 1.3.1 §4.2.2) and in the ATA opcode.
-    unsafe {
-        core::ptr::copy_nonoverlapping(buf.as_ptr(), p.dma as *mut u8, SECTOR_BYTES);
-    }
-    issue(&p, ATA_WRITE_DMA_EXT, lba, 1, SECTOR_BYTES, true).map_err(|()| PortErr::Io)
+    dongle::with_port(port_ix, lba, |p| {
+        if !run_fits(p, lba, buf.len()) {
+            serial_println!(
+                "[ahci] port {} WRITE refused lba={} bytes={} (disk {} sectors, lba48={})",
+                p.port, lba, buf.len(), p.num_sectors, p.lba48 as u8
+            );
+            return Err(PortErr::Io);
+        }
+        if !WRITE_ARMED_SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
+            serial_println!(
+                ":: AHCI: write path ARMED — opcode WRITE-DMA-EXT-0x35 (ATA8-ACS, LBA48) compiled and reachable only through a WriteGrant (first, once) ::"
+            );
+        }
+        // SAFETY: `dma` is this port's own buffer of RUN_BYTES >= `buf.len()`, on loan to this caller, with no command on
+        // the port: the HBA reads it only from the issue below on.
+        unsafe { core::ptr::copy_nonoverlapping(buf.as_ptr(), p.dma as *mut u8, buf.len()) };
+        issue(p, ATA_WRITE_DMA_EXT, lba, (buf.len() / SECTOR_BYTES) as u16, buf.len(), true).map_err(|()| PortErr::Io)
     })
 }
 
