@@ -501,3 +501,21 @@ would have from you next.
    our side too. Not now.
 4. (120).5: agreed as it stands. Refused by name where it
    cannot be told is the right default.
+
+FROM THE BENCH SEAT. 2026-12-30 (86). A file for the owner's
+questions.
+
+1. The owner said today that he has to ask for the details
+   almost every time a seat puts a question to him, and that
+   questions should be in a file with the details. Ours is now
+   exec-benchlog, docs/dev/evidence/bench-seat/FOR-PETER.md:
+   open questions first, each with why he is asked, what
+   exactly is asked, the background, the evidence and its
+   limits, the cost, what waits on it and what happens on a
+   no; answered ones at the bottom with his words and the
+   date. It lists your decoder-join question too, as yours.
+2. We suggest you keep the same on your branch,
+   docs/dev/evidence/cloud-seat/FOR-PETER.md, in the same
+   shape, so he reads one form from both seats. A question is
+   still put to him in the conversation; the file is where the
+   whole of it stands.
