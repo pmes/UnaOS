@@ -1,0 +1,482 @@
+# OUTSIDE (SR10820; LAWS, Dependencies): every outside thing the tree pins that is not a crate.
+#
+# `run.py --check` reads this file OFFLINE and fails a row whose `latest` is newer than its `pinned`, a row whose `at`
+# text is no longer in `file` (the pin moved and this row did not), and a row with neither a `probe` nor a `none`.
+# `run.py --refresh-outside` is the only part that fetches: it asks each row's upstream and rewrites `latest` and `asked`.
+# `run.py --outside-md` writes docs/dev/evidence/deps/PINS.md from this file.
+#   name    what it is               pinned  the version the tree uses   file, at  where, and the exact text there
+#   read    the upstream address     probe   "tags" (git) or "page"      match     regex, group 1 = a stable version
+#   none    why there is no newer version to look for (no probe then)    how       what pins the bytes
+#   reason + ledger + until   a wait the seat has ruled on, as in pins.toml; a release newer than `until` re-opens it
+asked = "2026-12-30"
+
+[[outside]]
+name = "Rust toolchain"
+pinned = "nightly-2026-10-26"
+latest = "2026-12-30"
+file = "rust-toolchain.toml"
+at = "nightly-2026-10-26"
+read = "https://static.rust-lang.org/dist/channel-rust-nightly.toml"
+probe = "page"
+match = '(?m)^date = "(\d{4}-\d\d-\d\d)"'
+how = "moves with the compiler staged on the card"
+
+[[outside]]
+name = "rustc and musl std staged for the self-build"
+pinned = "2026-07-15"
+latest = "2026-12-30"
+file = "unaos/arroyo"
+at = 'SELFBUILD6_RUSTC_DATE="2026-07-15"'
+read = "https://static.rust-lang.org/dist/channel-rust-nightly.toml"
+probe = "page"
+match = '(?m)^date = "(\d{4}-\d\d-\d\d)"'
+how = "two tarballs by SHA-256; moves with the toolchain"
+
+[[outside]]
+name = "LLVM (LLD.LNX)"
+pinned = "22.1.8"
+latest = "23.1.8"
+file = "unaos/arroyo"
+at = 'SELFBUILD_LLVM_VER="22.1.8"'
+read = "https://github.com/llvm/llvm-project.git"
+probe = "tags"
+match = 'llvmorg-(\d+\.\d+\.\d+)'
+how = "source tarball by SHA-256; follows the compiler"
+
+[[outside]]
+name = "musl"
+pinned = "1.2.6"
+latest = "1.2.6"
+file = "unaos/arroyo"
+at = 'SELFBUILD_MUSL_REV="9fa28ece75d8a2191de7c5bb53bed224c5947417"'
+read = "https://git.musl-libc.org/git/musl"
+probe = "tags"
+match = 'v(\d+\.\d+\.\d+)'
+how = "commit id; fetched from github.com/kraj/musl"
+
+[[outside]]
+name = "busybox"
+pinned = "1.38.0"
+latest = "1.38.0"
+file = "unaos/arroyo"
+at = 'SELFBUILD_BB_REV="fc71374dfccd46448c62947269a35f1420d7ee28"'
+read = "https://git.busybox.net/busybox"
+probe = "tags"
+match = '(\d+_\d+_\d+)'
+how = "commit id; fetched from github.com/mirror/busybox; busybox.net labels every x.y.0 'unstable'"
+
+[[outside]]
+name = "tinycc"
+pinned = "0.9.28rc"
+latest = "0.9.27"
+file = "unaos/arroyo"
+at = 'SELFBUILD_TCC_REV="43c7708b85681a2fd4451c8a541af4494a8919b2"'
+read = "https://repo.or.cz/tinycc.git"
+probe = "tags"
+match = 'release_(\d+_\d+_\d+)'
+how = "commit id of 2026-10-03; the last release is of 2017, going to it would be a downgrade"
+
+[[outside]]
+name = "Noto Sans Arabic"
+pinned = "2.005"
+latest = "2.013"
+file = "unaos/arroyo"
+at = "fonts-noto-core_20201225-2_all.deb"
+read = "https://github.com/notofonts/arabic.git"
+probe = "tags"
+match = 'NotoSansArabic-v(\d+\.\d+)'
+how = "Ubuntu .deb by SHA-512, face by SHA-256"
+
+[[outside]]
+name = "Noto Sans Hebrew"
+pinned = "3.000"
+latest = "3.001"
+file = "unaos/arroyo"
+at = "fonts-noto-core_20201225-2_all.deb"
+read = "https://github.com/notofonts/hebrew.git"
+probe = "tags"
+match = 'NotoSansHebrew-v(\d+\.\d+)'
+how = "Ubuntu .deb by SHA-512, face by SHA-256"
+
+[[outside]]
+name = "Noto Sans Devanagari"
+pinned = "2.001"
+latest = "2.007"
+file = "unaos/arroyo"
+at = "fonts-noto-core_20201225-2_all.deb"
+read = "https://github.com/notofonts/devanagari.git"
+probe = "tags"
+match = 'NotoSansDevanagari-v(\d+\.\d+)'
+how = "Ubuntu .deb by SHA-512, face by SHA-256"
+
+[[outside]]
+name = "Noto Sans Thai"
+pinned = "2.000"
+latest = "2.002"
+file = "unaos/arroyo"
+at = "fonts-noto-core_20201225-2_all.deb"
+read = "https://github.com/notofonts/thai.git"
+probe = "tags"
+match = 'NotoSansThai-v(\d+\.\d+)'
+how = "Ubuntu .deb by SHA-512, face by SHA-256"
+
+[[outside]]
+name = "Noto Sans CJK"
+pinned = "2.004"
+latest = "2.004"
+file = "unaos/arroyo"
+at = "fonts-noto-cjk_20220127+repack1-1_all.deb"
+read = "https://github.com/notofonts/noto-cjk.git"
+probe = "tags"
+match = 'Sans(\d+\.\d+)'
+how = "Ubuntu .deb by SHA-512, face by SHA-256"
+
+[[outside]]
+name = "Inter"
+pinned = "4.1"
+latest = "4.1"
+file = "unaos/firmware/fonts.pins"
+at = "Inter 4.1 ("
+read = "https://github.com/rsms/inter.git"
+probe = "tags"
+match = 'v(\d+\.\d+(?:\.\d+)?)'
+how = "in fonts/, SHA-256"
+
+[[outside]]
+name = "JetBrains Mono"
+pinned = "2.304"
+latest = "2.304"
+file = "unaos/firmware/fonts.pins"
+at = "JetBrains Mono 2.304 ("
+read = "https://github.com/JetBrains/JetBrainsMono.git"
+probe = "tags"
+match = 'v(\d+\.\d+)'
+how = "in fonts/, SHA-256"
+
+[[outside]]
+name = "Noto Sans"
+pinned = "2.015"
+latest = "2.015"
+file = "unaos/firmware/fonts.pins"
+at = "Noto Sans 2.015 ("
+read = "https://github.com/notofonts/latin-greek-cyrillic.git"
+probe = "tags"
+match = 'NotoSans-v(\d+\.\d+)'
+how = "in fonts/, SHA-256"
+
+[[outside]]
+name = "Raspberry Pi boot firmware"
+pinned = "1.20260521"
+latest = "1.20260915"
+file = "unaos/arroyo"
+at = 'FW_TAG="1.20260521"'
+read = "https://github.com/raspberrypi/firmware.git"
+probe = "tags"
+match = '(\d+\.\d{8})'
+how = "tag, no digest; arroyo says the tag matches the bench bootloader"
+
+[[outside]]
+name = "MediaTek MT7925 Wi-Fi firmware"
+pinned = "20261016232915"
+latest = "20261126112940"
+file = "unaos/firmware/mt7925.pins"
+at = "Version 20261016232915a"
+read = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/WHENCE"
+probe = "page"
+match = 'WIFI_MT7925_PATCH_MCU_1_1_hdr\.bin\nVersion: (\d+)'
+how = "SHA-256 of files the operator keeps; no bytes in the tree"
+
+[[outside]]
+name = "Broadcom b43 firmware"
+pinned = "5.100.138"
+file = "unaos/firmware/b43.pins"
+at = "broadcom-wl-5.100.138"
+read = "broadcom-wl driver package"
+none = "cut from one named driver package"
+how = "SHA-256 of files the operator keeps"
+
+[[outside]]
+name = "NVIDIA driver package (Kepler firmware)"
+pinned = "325.15"
+file = "unaos/scripts/kepler-bunker.sh"
+at = "325.15"
+read = "http://us.download.nvidia.com/XFree86/Linux-x86_64/325.15/"
+none = "extract_firmware.py knows the archive order of this package only"
+how = "fetched by the operator"
+
+[[outside]]
+name = "Unicode data (edit_core)"
+pinned = "17.0.0"
+latest = "18.0.0"
+file = "unaos/libs/text/edit_core/tools/gen_tables.py"
+at = "from the UCD 17.0.0 data files"
+read = "https://www.unicode.org/Public/UCD/latest/ReadMe.txt"
+probe = "page"
+match = 'for version (\d+\.\d+\.\d+) of'
+how = "generated tables, inputs by SHA-256"
+
+[[outside]]
+name = "Unicode data (font_core)"
+pinned = "17.0.0"
+latest = "18.0.0"
+file = "unaos/libs/text/font_core/oracle/gen_ucd.py"
+at = "from the UCD 17.0.0 files"
+read = "https://www.unicode.org/Public/UCD/latest/ReadMe.txt"
+probe = "page"
+match = 'for version (\d+\.\d+\.\d+) of'
+how = "generated tables, inputs by SHA-256"
+
+[[outside]]
+name = "Unicode IDNA table (html_core)"
+pinned = "16.0.0"
+latest = "18.0.0"
+file = "unaos/libs/web/html_core/tools/gen_idna.py"
+at = "Public/idna/16.0.0/"
+read = "https://www.unicode.org/Public/UCD/latest/ReadMe.txt"
+probe = "page"
+match = 'for version (\d+\.\d+\.\d+) of'
+how = "generated table"
+
+[[outside]]
+name = "CLDR (js_core)"
+pinned = "46.0.0"
+latest = "49.1.0"
+file = "unaos/libs/web/js_core/tools/gen_cldr.py"
+at = "cldr-json/46.0.0/"
+read = "https://github.com/unicode-org/cldr-json.git"
+probe = "tags"
+match = '(\d+\.\d+\.\d+)'
+how = "generated tables"
+
+[[outside]]
+name = "FreeType source (font_core hint tables)"
+pinned = "0.20.1"
+latest = "0.24.0"
+file = "unaos/libs/text/font_core/oracle/vectors.txt"
+at = "freetype-sys-0.20.1.crate"
+read = "https://index.crates.io/fr/ee/freetype-sys"
+probe = "page"
+match = '"vers":"(\d+\.\d+\.\d+)"'
+how = "freetype-sys crate by SHA-256"
+
+[[outside]]
+name = "Mozilla root certificates (certifi)"
+pinned = "2026.7.22"
+latest = "2026.11.20"
+file = "system/trust/SOURCE"
+at = "certifi 2026.7.22"
+read = "https://pypi.org/pypi/certifi/json"
+probe = "page"
+match = '"version": ?"(\d+\.\d+\.\d+)"'
+how = "SHA-256; tools/trust-bundle --repin"
+
+[[outside]]
+name = "Certificate Transparency log list"
+pinned = "750ecf97c4ca"
+file = "system/trust/SOURCE"
+at = "chromium/chromium@750ecf97c4ca"
+read = "https://github.com/chromium/chromium"
+none = "a list reissued all the time, not a release"
+how = "SHA-256; tools/trust-bundle --repin"
+
+[[outside]]
+name = "all-MiniLM-L6-v2 model"
+pinned = "913d7300ceae"
+file = "tools/una-models"
+at = "913d7300ceae"
+read = "https://chroma-onnx-models.s3.amazonaws.com/all-MiniLM-L6-v2/onnx.tar.gz"
+none = "one archive without versions"
+how = "SHA-256"
+
+[[outside]]
+name = "all-MiniLM-L6-v2 F16 weights (test)"
+pinned = "0.1.0"
+latest = "0.1.1"
+file = "unaos/libs/ml/infer_core/vectors.txt"
+at = "embed-minilm-fp16-0.1.0.tgz"
+read = "https://registry.npmjs.org/@lat.md%2fembed-minilm-fp16"
+probe = "page"
+match = '"latest": ?"(\d+\.\d+\.\d+)"'
+how = "SHA-256"
+
+[[outside]]
+name = "Bootstrap stylesheet (aether test)"
+pinned = "5.3.3"
+latest = "5.3.9"
+file = "handlers/aether/tests/vectors.txt"
+at = "bootstrap/v5.3.3/"
+read = "https://github.com/twbs/bootstrap.git"
+probe = "tags"
+match = 'v(\d+\.\d+\.\d+)'
+how = "SHA-256"
+
+[[outside]]
+name = "Readability page (aether test)"
+pinned = "0.6.0"
+latest = "0.6.0"
+file = "handlers/aether/tests/vectors.txt"
+at = "readability/0.6.0/"
+read = "https://github.com/mozilla/readability.git"
+probe = "tags"
+match = '(\d+\.\d+\.\d+)'
+how = "SHA-256"
+
+[[outside]]
+name = "pyca/cryptography vectors"
+pinned = "51.0.1"
+latest = "51.0.1"
+file = "unaos/libs/sys/crypto_core/kat/vectors.txt"
+at = "f0ba3000a365d44db153362e847c88339c9231f4"
+read = "https://github.com/pyca/cryptography.git"
+probe = "tags"
+match = '(\d+\.\d+\.\d+)'
+how = "commit id and SHA-256; the 38 files compared byte-equal at the 51.0.1 tag"
+
+[[outside]]
+name = "NIST ACVP vectors"
+pinned = "commit 975de31eb83d"
+latest = "1.1.0.44"
+file = "unaos/libs/sys/crypto_core/kat/vectors.txt"
+at = "975de31eb83d87039ec88934fdc47d8c312b892d"
+read = "https://github.com/usnistgov/ACVP-Server.git"
+probe = "tags"
+match = 'v(\d+\.\d+\.\d+\.\d+)'
+how = "commit id and SHA-256; 2 of 8 files differ at v1.1.0.44"
+
+[[outside]]
+name = "rust-cssparser vectors"
+pinned = "0.38.0"
+latest = "0.38.0"
+file = "unaos/libs/web/css_core/tests/vectors.txt"
+at = "106021c7bc55ed2cac83f590c0d356fa530b7061"
+read = "https://github.com/servo/rust-cssparser.git"
+probe = "tags"
+match = 'v(\d+\.\d+\.\d+)'
+how = "commit id and SHA-256; the 13 files compared byte-equal at v0.38.0"
+
+[[outside]]
+name = "resvg vectors"
+pinned = "0.51.0"
+latest = "0.51.0"
+file = "unaos/libs/media/svg_core/tests/vectors.txt"
+at = "1fe3cfe88bc692612f1ccd4403ba3476b2cdd813"
+read = "https://github.com/linebender/resvg.git"
+probe = "tags"
+match = 'v(\d+\.\d+\.\d+)'
+how = "commit id and SHA-256; the file compared byte-equal at v0.51.0"
+
+[[outside]]
+name = "wycheproof vectors"
+pinned = "3fa63dd0344a"
+file = "unaos/libs/sys/crypto_core/kat/vectors.txt"
+at = "3fa63dd0344abb611f1fb1d77e119938603ea230"
+read = "https://github.com/C2SP/wycheproof"
+none = "the project makes no releases"
+how = "commit id and SHA-256"
+
+[[outside]]
+name = "html5lib-tests"
+pinned = "9329e64694e7"
+file = "unaos/libs/web/html_core/vectors.txt"
+at = "9329e64694e7835d0dcff9811e22856ef6ad16f9"
+read = "https://github.com/html5lib/html5lib-tests"
+none = "the project makes no releases"
+how = "commit id and SHA-256"
+
+[[outside]]
+name = "test262"
+pinned = "7ab7fafa0003"
+file = "unaos/libs/web/js_core/tests/test262.rs"
+at = "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd"
+read = "https://github.com/tc39/test262"
+none = "the project makes no releases"
+how = "commit id"
+
+[[outside]]
+name = "web-platform-tests"
+pinned = "da1f6d20caf4"
+file = "handlers/aether/tests/wpt_dom.rs"
+at = "da1f6d20caf40b4003ae288dda8c97f252dd9264"
+read = "https://github.com/web-platform-tests/wpt"
+none = "the project makes no releases"
+how = "commit id"
+
+[[outside]]
+name = "argon2 reference vectors"
+pinned = "f57e61e19229"
+file = "unaos/libs/sys/crypto_core/kat/vectors.txt"
+at = "f57e61e19229e23c4445b85494dbf7c07"
+read = "https://github.com/P-H-C/phc-winner-argon2"
+none = "a commit id; the last release is 20190702"
+how = "commit id and SHA-256"
+
+[[outside]]
+name = "av1_core test files"
+pinned = "SHA-256 list"
+file = "unaos/libs/media/av1_core/tests/vectors.txt"
+at = "http"
+read = "the address on each line"
+none = "single files whose hosts give them no version"
+how = "SHA-256 for each file"
+
+[[outside]]
+name = "vp8_core test files"
+pinned = "SHA-256 list"
+file = "unaos/libs/media/vp8_core/tests/vectors.txt"
+at = "http"
+read = "the address on each line"
+none = "single files whose hosts give them no version"
+how = "SHA-256 for each file"
+
+[[outside]]
+name = "vp9_core test files"
+pinned = "SHA-256 list"
+file = "unaos/libs/media/vp9_core/tests/vectors.txt"
+at = "http"
+read = "the address on each line"
+none = "single files whose hosts give them no version"
+how = "SHA-256 for each file"
+
+[[outside]]
+name = "h264_core test files"
+pinned = "SHA-256 list"
+file = "unaos/libs/media/h264_core/tests/vectors.txt"
+at = "http"
+read = "the address on each line"
+none = "single files whose hosts give them no version"
+how = "SHA-256 for each file"
+
+[[outside]]
+name = "hevc_core test files"
+pinned = "SHA-256 list"
+file = "unaos/libs/media/hevc_core/tests/vectors.txt"
+at = "http"
+read = "the address on each line"
+none = "single files whose hosts give them no version"
+how = "SHA-256 for each file"
+
+[[outside]]
+name = "audio_core test files"
+pinned = "SHA-256 list"
+file = "unaos/libs/media/audio_core/tests/vectors.txt"
+at = "http"
+read = "the address on each line"
+none = "single files whose hosts give them no version"
+how = "SHA-256 for each file"
+
+[[outside]]
+name = "pixel_core test files"
+pinned = "SHA-256 list"
+file = "unaos/libs/media/pixel_core/tests/vectors.txt"
+at = "http"
+read = "the address on each line"
+none = "single files whose hosts give them no version"
+how = "SHA-256 for each file"
+
+[[outside]]
+name = "QEMU machine type"
+pinned = "pc-q35-10.0"
+file = "unaos/arroyo"
+at = "pc-q35-10.0"
+read = "the host's own QEMU"
+none = "nothing is fetched; a machine type the host's QEMU offers"

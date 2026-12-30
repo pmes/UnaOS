@@ -14,6 +14,10 @@ UTILITY or CHICKEN-WIRE (tools/deps-audit/classify.toml), and writes docs/dev/DE
     run.py --offline       use the index cache only (tools/deps-audit/.cache/)
     run.py --refresh       ignore the cache's age and refetch every crate
     run.py --stdout        print the report instead of writing DEPS.md
+    run.py --refresh-outside  ask every upstream in outside.toml for its latest stable (SR10820)
+    run.py --outside-md    write docs/dev/evidence/deps/PINS.md from outside.toml
+
+--check also reads outside.toml (toolchain, C sources, fonts, firmware, test data), offline.
 
 Policy `any` fails a row when EITHER the declared requirement does not admit the
 latest stable (a manifest edit is owed) OR the workspace lockfile resolved an
@@ -36,6 +40,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import outside  # noqa: E402  (SR10820: the pins that are not crates)
+
 ROOT = HERE.parent.parent
 CACHE = HERE / ".cache" / "index"
 CACHE_TTL = 24 * 3600
@@ -191,7 +198,7 @@ def fetch_versions(name: str, offline: bool, refresh: bool) -> list[Ver] | None:
         return None
     else:
         url = f"https://index.crates.io/{index_path(name)}"
-        req = urllib.request.Request(url, headers={"User-Agent": "unaos-deps-audit (SR31)"})
+        req = urllib.request.Request(url, headers={"User-Agent": "deps-audit"})
         try:
             with urllib.request.urlopen(req, context=_ssl_ctx(), timeout=30) as r:
                 body = r.read().decode()
@@ -294,7 +301,13 @@ def selftest() -> int:
         (ROOT / "a/Cargo.toml").write_text('[package]\nname="a"\nversion="0.1.0"\n[dependencies]\nleft = { git = "https://x.invalid/l" }\n')
         (ROOT / "b/Cargo.toml").write_text('[package]\nname="b"\n[dependencies]\nserde = \n')
         collect()
-    ok = any("git dependency" in u for u in UNSEEN) and any("unparsable" in u for u in UNSEEN)
+        (ROOT / "f").write_text('PIN="1.2.9"\n')
+        row = '[[outside]]\nname = "p"\npinned = "1.2.9"\nlatest = "%s"\nfile = "f"\nat = "%s"\nread = "x"\nprobe = "tags"\nmatch = "x"\n'
+        out = []
+        for latest, at in (("1.2.9", "1.2.9"), ("1.2.10", "1.2.9"), ("1.2.9", "1.2.8")):  # current / behind / the row left behind
+            (ROOT / "t.toml").write_text(row % (latest, at))
+            out.append(outside.check(ROOT, ROOT / "t.toml"))
+    ok = out == [0, 1, 1] and any("git dependency" in u for u in UNSEEN) and any("unparsable" in u for u in UNSEEN)
     print(f"deps-audit selftest: {UNSEEN} -> {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 
@@ -508,9 +521,18 @@ def main() -> int:
     ap.add_argument("--stdout", action="store_true")
     ap.add_argument("--json", action="store_true", help="dump rows as JSON (for tooling)")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--refresh-outside", action="store_true")
+    ap.add_argument("--outside-md", action="store_true")
     a = ap.parse_args()
     if a.selftest:
         return selftest()
+    if a.refresh_outside:
+        return outside.refresh(_ssl_ctx())
+    if a.outside_md:
+        (ROOT / outside.MD).parent.mkdir(parents=True, exist_ok=True)
+        (ROOT / outside.MD).write_text(outside.markdown(ROOT))
+        print(f"wrote {outside.MD}")
+        return 0
     rows = build_rows(a.offline, a.refresh, a.policy)
     if a.json:
         print(json.dumps([{"crate": r.crate, "stable": str(r.stable) if r.stable else None,
@@ -544,7 +566,9 @@ def main() -> int:
         if unknown:
             print(f"UNRESOLVED (index unreachable, no cache): {', '.join(unknown)}")
             bad += len(unknown)
-        print(f"deps-audit --check (policy {a.policy}): {len(rows)} crates, {bad} failing")
+        bad_out = outside.check(ROOT)
+        print(f"deps-audit --check (policy {a.policy}): {len(rows)} crates, {bad} failing; outside pins, {bad_out} failing")
+        bad += bad_out
         return 1 if bad else 0
     text = render(rows)
     if a.stdout:
