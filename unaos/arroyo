@@ -4184,7 +4184,8 @@ build_selfbuild5_x86() {
     _sb5_lld_ok() { [ -s "$1" ] && [ "$(od -An -t u2 -j 16 -N 2 "$1" | tr -d ' ')" = "3" ] && ! readelf -lW "$1" 2>/dev/null | grep -q INTERP && ! readelf -dW "$1" 2>/dev/null | grep -q NEEDED && "$1" -flavor gnu --version 2>/dev/null | grep -q "LLD ${SELFBUILD_LLVM_VER}"; }
     local lld="${WORKSPACE_DIR}/target/LLD.LNX"
     if [ -n "${UNAOS_LLD_LNX:-}" ] && [ -f "${UNAOS_LLD_LNX}" ]; then
-        cp "$UNAOS_LLD_LNX" "$lld"
+        if _sb5_lld_ok "$UNAOS_LLD_LNX"; then cp "$UNAOS_LLD_LNX" "$lld.new" && mv -f "$lld.new" "$lld"
+        else echo "   SELFBUILD5: UNAOS_LLD_LNX=$UNAOS_LLD_LNX is not a static-PIE LLD ${SELFBUILD_LLVM_VER}: not taken"; fi
     fi
     if _sb5_lld_ok "$lld"; then :
     elif [ "${UNAOS_SELFBUILD5_LLD:-0}" != "1" ]; then   # SR10825: no image or test verb starts an LLVM build by itself
@@ -4194,32 +4195,35 @@ build_selfbuild5_x86() {
             _sb_skip 5 "LLD.LNX ${SELFBUILD_LLVM_VER}" "not asked for, the image is built without it; UNAOS_SELFBUILD5_LLD=1 builds it (about an hour)"
         fi
     else
-        rm -f "$lld"
         local ld="$sb/lld" src="$sb/lld/llvm-project-${SELFBUILD_LLVM_VER}.src"
-        mkdir -p "$ld"
+        local bd="$ld/lld-${SELFBUILD_LLVM_VER}"   # SR10826: one build directory per release; the unversioned `build` of older trees is never reused
+        mkdir -p "$bd"
         echo "   SELFBUILD5: building static ld.lld ${SELFBUILD_LLVM_VER} (once; target/LLD.LNX is kept)"
         if { echo "${SELFBUILD_LLVM_SHA256}  $ld/src.tar.xz" | sha256sum -c --quiet - >/dev/null 2>&1 || curl -fsSL -o "$ld/src.tar.xz" "$SELFBUILD_LLVM_URL"; } \
             && echo "${SELFBUILD_LLVM_SHA256}  $ld/src.tar.xz" | sha256sum -c --quiet - \
             && { [ -d "$src/lld" ] || tar xJf "$ld/src.tar.xz" -C "$ld" --exclude='*/test/*' --exclude='*/unittests/*' \
                    "llvm-project-${SELFBUILD_LLVM_VER}.src/llvm" "llvm-project-${SELFBUILD_LLVM_VER}.src/lld" "llvm-project-${SELFBUILD_LLVM_VER}.src/cmake" \
                    "llvm-project-${SELFBUILD_LLVM_VER}.src/third-party" "llvm-project-${SELFBUILD_LLVM_VER}.src/libunwind/include"; } \
-            && cmake -G Ninja -S "$src/llvm" -B "$ld/build" -DCMAKE_BUILD_TYPE=Release -DLLVM_ENABLE_PROJECTS=lld -DLLVM_TARGETS_TO_BUILD=X86 \
+            && cmake -G Ninja -S "$src/llvm" -B "$bd" -DCMAKE_BUILD_TYPE=Release -DLLVM_ENABLE_PROJECTS=lld -DLLVM_TARGETS_TO_BUILD=X86 \
                  -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DLLVM_BUILD_STATIC=OFF -DLLVM_ENABLE_PIC=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
                  -DCMAKE_C_FLAGS=-fPIE -DCMAKE_CXX_FLAGS=-fPIE -DCMAKE_EXE_LINKER_FLAGS="-static-pie" -DLLVM_ENABLE_PLUGINS=OFF \
                  -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_LIBPFM=OFF \
                  -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF -DLLVM_ENABLE_BINDINGS=OFF \
                  -DLLVM_ENABLE_ASSERTIONS=OFF -DLLVM_BUILD_TOOLS=OFF -DLLVM_ENABLE_RTTI=OFF -DLLVM_APPEND_VC_REV=OFF -DCMAKE_SKIP_RPATH=ON >/dev/null \
-            && ninja -C "$ld/build" lld >/dev/null; then
-            strip -o "$lld" "$ld/build/bin/lld"
+            && ninja -C "$bd" lld >/dev/null; then
+            strip -o "$bd/LLD.LNX" "$bd/bin/lld"
         fi
-        if ! _sb5_lld_ok "$lld"; then
+        if _sb5_lld_ok "$bd/LLD.LNX"; then   # SR10826: the staged file is replaced only by one that passed its own check
+            cp "$bd/LLD.LNX" "$lld.new" && mv -f "$lld.new" "$lld"
+        else
             local why5
             if why5="$(_sb_missing curl cmake ninja g++ gcc strip readelf)"; then :
             elif [ ! -f "$ld/src.tar.xz" ]; then why5="fetch failed $SELFBUILD_LLVM_URL"
             elif ! echo "${SELFBUILD_LLVM_SHA256}  $ld/src.tar.xz" | sha256sum -c --quiet - 2>/dev/null; then why5="sha256 mismatch $SELFBUILD_LLVM_URL"
-            elif [ ! -f "$ld/build/bin/lld" ]; then why5="build failed cmake/ninja lld (static-PIE)"
+            elif [ ! -f "$bd/bin/lld" ]; then why5="build failed cmake/ninja lld (static-PIE)"
             else why5="build failed the binary is not a static-PIE LLD ${SELFBUILD_LLVM_VER}"; fi
-            _sb_skip 5 LLD.LNX "$why5"; rm -f "$lld"
+            _sb_skip 5 "LLD.LNX ${SELFBUILD_LLVM_VER}" "$why5"
+            if [ -s "$lld" ]; then echo "   SELFBUILD5: the image carries the older LLD.LNX that is there"; fi
         fi
     fi
     # LIB/rust: record RUST.LNX's link through a wrapper around rust-lld, then stage its inputs and the response file.
