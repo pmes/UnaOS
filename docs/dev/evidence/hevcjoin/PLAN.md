@@ -113,18 +113,28 @@ All twelve match by every picture's hash with the rules in, and all fifteen by t
 33 pictures that need both and not 5. The other three streams (DPB_Loop_Filters_A, IBF_Disabled_A, _B) carry no hash and were left out of the trial.
 `tests/common/mod.rs` differs in the palette writer for 2 and 3, the same two changes from the coder's side.
 
-## 7. Two open questions for the seat that has the text (review H10, H11)
+## 7. Two rules taken from memory (review H10, H11; SR10780)
 
-Neither is a known fault. Both readings of each were built and run over the fifteen streams: the twelve that carry hashes match them by both,
+Answered by the cloud seat on 2026-12-30, from recall: neither seat has the text. Its memory and our reviewer's agree on both, and both were made so. What each was
+and what the streams say of it, as asked first (the line numbers are those of 9b4257d0c):
+
+- **H10: applied, and all 15 match.** The rule now asks for a loop filter that may be on. One may be on wherever a stream meets the rule, so no
+  stream tells.
+- **H11: applied, and all 15 match, both ways.** The transform's offsets stand in the place of the ordinary ones. No stream has both kinds other than 0, so
+  none tells; the recalled rule is kept on that footing.
+- Still as it was: decoder.rs:586, the picture's own place in the DPB, asks pps_curr_pic_ref_enabled_flag alone. By the same memory it would ask for a loop
+  filter too. Nobody was asked about that line.
+
+Both readings of each were built and run over the fifteen streams: the twelve that carry hashes match them by both,
 and the luma sums of the other three are equal. So **none of the
 fifteen tells the readings apart**, and only the text can.
 
-1. **H10, ctu.rs:1151: does the 8x8 rule ask whether a loop filter may be on?** An 8x8 block of two different vectors, neither whole, keeps the first alone.
-   The code asks pps_curr_pic_ref_enabled_flag and no more. The reviewer remembers TwoVersionsOfCurrDecPicFlag: that flag, and SAO enabled, or deblocking not
+1. **H10, ctu.rs:1151: does the 8x8 rule ask whether a loop filter may be on?** (Now: yes.) An 8x8 block of two different vectors, neither whole, keeps the first alone.
+   The code asked pps_curr_pic_ref_enabled_flag and no more. The reviewer remembers TwoVersionsOfCurrDecPicFlag: that flag, and SAO enabled, or deblocking not
    disabled in the PPS, or its override allowed. Counted: the rule was applied 9 times in Bipred_8by8_A_Qualcomm_2, 245 in HT_A_SCC_Apple_2, 5 in
    MVRESIDC_A_MS_2, in no other; a loop filter may be on in all three. What would tell: a B picture with SAO off and deblocking disabled without override.
    decoder.rs:586 has the same shortening for the picture's own place in the DPB, with a SPEC-CHECK mark since SR365.
-2. **H11, ctu.rs:1374-1389: do the colour transform's chroma QP offsets stand beside pps and slice cb/cr offsets, or in their place?** The code adds
+2. **H11, ctu.rs:1374-1389: do the colour transform's chroma QP offsets stand beside pps and slice cb/cr offsets, or in their place?** (Now: in their place.) The code added
    PpsActQpOffset + slice_act_qp_offset after the ordinary offsets, the clip and the table. The reviewer remembers them in place of the ordinary two, inside the
    clip. Counted, lossy chroma blocks with tu_residual_act_flag 1: Slice_ACT_QP_Offsets_A 2926, HT_A 232, HT_C 219, HT_B 189, Zero_and_One_Palette_Size_A 121,
    Delta_QP_Chroma_QP_Offsets_A 100, MVRESIDC_A 68, _B 64, _C 62, DPB_Loop_Filters_A 18, IBF_Disabled_A 14, PPI_A 13; none in Bipred_8by8_A, IBF_Disabled_B,
