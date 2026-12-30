@@ -111,7 +111,7 @@ impl<D: BlockDevice> Held for UnaFsHeld<'_, D> {
     }
 
     fn totals(&mut self) -> Option<Totals> {
-        Some(Totals { block_count: self.fs.superblock.block_count, free: self.fs.free_blocks(), reserve: self.fs.reserve_blocks() })
+        Some(Totals { block_count: self.fs.superblock().block_count, free: self.fs.free_blocks(), reserve: self.fs.reserve_blocks() })
     }
 
     fn costs(&self) -> Costs {
