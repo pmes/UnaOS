@@ -344,6 +344,9 @@ fn fail(out: &mut dyn FnMut(&str), why: &str) {
     out(&alloc::format!("install ssd --write: {}", why));
 }
 
+/// What a person reads when the disk did not say that everything is on it.
+const NOT_SAVED: &str = "The disk did not confirm that it saved everything. Do not start from it; run the install again.";
+
 /// M2: `install ssd --write`.
 #[cfg(feature = "ahci-write")]
 pub fn write_ssd(out: &mut dyn FnMut(&str), force: bool, want: Option<&str>) {
@@ -448,7 +451,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
                 return oc(true, false, "the SSD is too small for the plan");
             }
         }
-        for s in ["snapshot", "gpt", "esp", "unafs", "fsck", "grow"] {
+        for s in ["snapshot", "gpt", "esp", "unafs", "fsck", "grow", "flush"] {
             stage(s, "dry (not run)");
         }
         stage("done", "dry run — nothing written");
@@ -496,7 +499,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
             return oc(false, false, "the write grant was refused");
         }
     };
-    #[cfg(feature = "ahciroot")] let _hold = match block::hold_ahci_grant(disk.grant, block::GrantKind::Install) { Some(h) => h, None => { fail(out, "the SATA write grant slot is held (the SSD is the live root, or a test holds it)"); stage("grant", "refused (the grant slot is held)"); return oc(false, false, "the grant slot is held") } }; // AHCIROOT (B332) M1: the kernel-held grant, dropped (and the drive flushed) when this verb returns
+    #[cfg(feature = "ahciroot")] let hold = match block::hold_ahci_grant(disk.grant, block::GrantKind::Install) { Some(h) => h, None => { fail(out, "the SATA write grant slot is held (the SSD is the live root, or a test holds it)"); stage("grant", "refused (the grant slot is held)"); return oc(false, false, "the grant slot is held") } }; // AHCIROOT (B332) M1: the kernel-held grant, dropped (and the drive flushed) when this verb returns
     stage("grant", "issued (held for this install)");
     // SELFINSTALL2: the table comes from the shared core's Plan — ESP + (when the running system has
     // one) a UnaFS partition the size of the running volume.
@@ -554,7 +557,16 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     stage("fsck", fsck_tag);
     #[cfg(feature = "unafs")] let unafs_ok = if unafs_ok && fsck_tag == "ok" { drop(tree); let (what, ok) = grow_unafs(&mut disk, &plan); stage("grow", &what); ok } else { stage("grow", "skip (the volume did not fsck clean)"); unafs_ok }; // UNAFSGROW (B347) M2: the volume grows to p2 (the snapshot buffer is freed first: the grown map needs the heap)
     let ms = crate::arch::ticks().wrapping_sub(t0);
-    let pass = w.files > 0 && w.verified == w.files && unafs_ok;
+    // FLUSHDOUBT (SR10861): the disk itself says that all of it is saved, or the install failed.
+    #[cfg(feature = "ahciroot")]
+    let saved = hold.saved();
+    #[cfg(not(feature = "ahciroot"))]
+    let saved = true; // that build has no flush to ask
+    stage("flush", if saved { "ok" } else { "fail" });
+    if !saved {
+        out(&alloc::format!("install ssd --write: {}", NOT_SAVED));
+    }
+    let pass = w.files > 0 && w.verified == w.files && unafs_ok && saved;
     serial_println!(
         ":: SELFINSTALL: files={} bytes={} ms={} verified={} -> {} ::",
         w.files, w.bytes, ms, w.verified, if pass { "PASS" } else { "FAIL" }
@@ -566,7 +578,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
         if pass { " — the SSD now carries UnaOS; reboot and pick it" } else { " — NOT trustworthy" }
     ));
     stage("done", if pass { "PASS" } else { "FAIL" });
-    oc(true, pass, if pass { "the SSD carries UnaOS" } else { "the install is NOT trustworthy" })
+    oc(true, pass, if pass { "the SSD carries UnaOS" } else if !saved { NOT_SAVED } else { "the install is NOT trustworthy" })
 }
 
 #[cfg(not(feature = "ahci-write"))]
@@ -1208,7 +1220,7 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     let Some(pg) = partition::mint_beside_part_grant(&consent, &rt, esp.first, ufs.last) else { return beside_refuse(out, "grant-refused (the planned extent is not free space)") };
     let Some(ug) = partition::mint_beside_part_grant(&consent, &rt, ufs.first, ufs.last) else { return beside_refuse(out, "grant-refused (the UnaFS extent is not free space)") };
     let Some((hg, tg)) = partition::mint_beside_table_grants(&consent, &rt) else { return beside_refuse(out, "grant-refused (the tables are not outside the usable range)") };
-    let Some(_hold) = block::hold_ahci_grant(ug, block::GrantKind::Install) else { return beside_refuse(out, "grant-slot-held") };
+    let Some(hold) = block::hold_ahci_grant(ug, block::GrantKind::Install) else { return beside_refuse(out, "grant-slot-held") };
     let t0 = crate::arch::ticks();
     let tt_rd = match super::BlockTarget::bind_id(sel) {
         Ok(t) => t,
@@ -1243,7 +1255,11 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     let after = part_heads(&disk.rd, &rt);
     let untouched = after.as_ref().map_or(0, |a| before.iter().filter(|&h| a.contains(h)).count());
     let ms = crate::arch::ticks().wrapping_sub(t0);
-    let pass = w.files > 0 && w.verified == w.files && unafs_ok && fsck_tag == "ok" && untouched == before.len();
+    let saved = hold.saved(); // FLUSHDOUBT (SR10861)
+    if !saved {
+        out(&alloc::format!("install ssd --write --beside: {}", NOT_SAVED));
+    }
+    let pass = w.files > 0 && w.verified == w.files && unafs_ok && fsck_tag == "ok" && untouched == before.len() && saved;
     serial_println!(
         ":: INSTALL4: beside port={} table=ok old={}/{} untouched={}/{} esp={} unafs={} cloned={} files={} verified={} fsck={} ms={} -> {} ::",
         port, rt.entries.len(), rt.entries.len(), untouched, before.len(),

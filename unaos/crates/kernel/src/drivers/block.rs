@@ -3667,6 +3667,8 @@ pub fn ahci_denied_count() -> u32 {
 pub struct GrantHold {
     port: u8,
     kind: GrantKind,
+    /// [`losses`] of the disk when the grant was given.
+    since: u32,
 }
 
 #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
@@ -3674,12 +3676,18 @@ impl GrantHold {
     pub fn port(&self) -> u8 {
         self.port
     }
+
+    /// FLUSHDOUBT (SR10861): is everything written under this grant on the medium? The disk's own answer, asked now.
+    pub fn saved(&self) -> bool {
+        let flushed = flush_ahci_port(self.port).is_ok();
+        flushed && losses(BlockHandle::Ahci { port: self.port }) == self.since
+    }
 }
 
 #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
 impl Drop for GrantHold {
     fn drop(&mut self) {
-        let flushed = flush_ahci_port(self.port).is_ok();
+        let flushed = self.saved();
         crate::arch::without_interrupts(|| *AHCI_LIVE_GRANT.lock() = None);
         if self.kind != GrantKind::Root {
             serial_println!(
@@ -3715,7 +3723,7 @@ pub fn hold_ahci_grant(g: WriteGrant, kind: GrantKind) -> Option<GrantHold> {
     if kind != GrantKind::Root {
         serial_println!("[ahci] grant held port={} kind={} lba={}..{}", g.port(), kind.tag(), g.first_lba(), g.last_lba());
     }
-    Some(GrantHold { port: g.port(), kind })
+    Some(GrantHold { port: g.port(), kind, since: losses(BlockHandle::Ahci { port: g.port() }) })
 }
 
 /// AHCIROOT: the boot's root hold — kept for the life of the boot (the hold is leaked on purpose:
@@ -6170,7 +6178,8 @@ pub fn flushes_done() -> u64 {
 /// FLUSHDOUBT (LEDGER SR10861): how often this boot the disk under `handle` was reset while it held writes that no flush had
 /// covered. They may be gone, and a later flush answers Ok all the same: its cache is empty. So who writes and then asks for
 /// a [`barrier`] compares this number with what it was before the first write; when it moved, the writes are NOT on the medium
-/// whatever the barrier said. A drive that missed a flush is counted here too.
+/// whatever the barrier said. A flush that the drive answered with an error is counted too: it may have dropped the block it
+/// could not write. A command that an NVMe Abort took back is not: the controller kept its cache.
 #[allow(unused_variables)]
 pub fn losses(handle: BlockHandle) -> u32 {
     match handle {
