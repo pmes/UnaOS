@@ -39,6 +39,9 @@ struct CurPic {
     pps: Pps,
     geo: Geometry,
     store: Storage,
+    /// The NAL unit header of its first slice, and where its latest slice segment began, in tile scan ([`CurPic::takes`]).
+    nal: NalHeader,
+    last_ts: u32,
     /// The header of the current slice's independent segment (for dependent segments).
     indep: Option<SliceHeader>,
     /// The picture's reference picture set (8.3.2) and the current slice's lists (8.3.4).
@@ -58,6 +61,33 @@ impl CurPic {
     /// Every coding tree block was decoded.
     fn is_whole(&self) -> bool {
         self.pic.ctb_slice.iter().all(|&s| s != NO_SLICE)
+    }
+
+    /// A slice segment that is not the first of its picture is this picture's (SR10874). Compared is all that the Recommendation wants equal in
+    /// every slice segment of a picture: the NAL unit type and TemporalId (7.4.2.2), and the header's picture-wide fields (7.4.7.1, 7.4.8; the
+    /// PPS id is compared before the header is read). The POC is its lsb here: the rest of it derives from the first slice alone. Segments
+    /// come in growing tile scan, and one that begins behind the latest on a block not yet written writes over none.
+    ///
+    /// What stays possible: halves of two pictures in one packet, the lost slices being just the end of one and the beginning of the next, where
+    /// nothing written differs. An IDR picture's slices carry no POC and no reference picture set, so two IDR pictures of one type, PPS,
+    /// pic_output_flag and no_output_of_prior_pics_flag are joined if the addresses grow; so is a dependent slice segment, which carries
+    /// only its type, PPS, no_output_of_prior_pics_flag and address. No other field tells pictures apart; the packet's end or a delimiter does,
+    /// and a decoded picture hash shows it.
+    fn takes(&self, nal: &NalHeader, sh: &SliceHeader) -> Result<()> {
+        if *nal != self.nal {
+            return Err(Error::Invalid("slice segments of one picture differ in NAL unit type or TemporalId"));
+        }
+        let wide = |h: &SliceHeader| {
+            (h.pic_output_flag, h.no_output_of_prior_pics_flag, h.pic_order_cnt_lsb, h.short_term_ref_pic_set_sps_flag, h.short_term_ref_pic_set_idx, h.num_long_term_sps, h.temporal_mvp_enabled_flag)
+        };
+        if !self.indep.as_ref().is_some_and(|p| wide(p) == wide(sh) && p.st_rps == sh.st_rps && p.long_term == sh.long_term) {
+            return Err(Error::Invalid("a slice segment of another picture"));
+        }
+        let rs = sh.segment_address as usize;
+        if self.geo.rs_to_ts[rs] <= self.last_ts || self.pic.ctb_slice[rs] != NO_SLICE {
+            return Err(Error::Invalid("slice segment address does not grow"));
+        }
+        Ok(())
     }
 }
 
@@ -530,7 +560,7 @@ impl Decoder {
             self.cur = None;
             return Err(Error::Invalid("slice segments of one picture name different PPSs"));
         }
-        let sh = match parse_slice_header(rbsp, nal, &cur.sps, &cur.pps, cur.indep.as_ref()) {
+        let sh = match parse_slice_header(rbsp, nal, &cur.sps, &cur.pps, cur.indep.as_ref()).and_then(|sh| cur.takes(nal, &sh).map(|()| sh)) {
             Ok(s) => s,
             Err(e) => {
                 self.cur = None;
@@ -632,7 +662,7 @@ impl Decoder {
         // versions; where no loop filter may be on the one it has is both (SR10780).
         self.dpb.make_room(reorder, latency, max_dec.saturating_sub(pps.two_versions(&sps) as u32), &mut self.out);
         self.lists_log.clear();
-        self.cur = Some(CurPic { pic, sps, pps, geo, store: Storage::default(), indep: None, rps, lists: Default::default(), hash: None, torn: None });
+        self.cur = Some(CurPic { pic, sps, pps, geo, store: Storage::default(), nal: *nal, last_ts: 0, indep: None, rps, lists: Default::default(), hash: None, torn: None });
         Ok(())
     }
 
@@ -646,6 +676,7 @@ impl Decoder {
             self.cur = None; // its later slices are the picture's no more (SR2080)
             return Err(Error::Refused(e));
         }
+        cur.last_ts = cur.geo.rs_to_ts[sh.segment_address as usize];
         let (slice_idx, addr_rs) = if sh.dependent_slice_segment_flag {
             if cur.pic.slices.is_empty() {
                 self.cur = None;

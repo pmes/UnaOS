@@ -676,6 +676,79 @@ fn a_picture_with_a_hole_is_dropped() {
 }
 
 /// A picture that refers to one that was dropped gets what a missing reference gets: it is made, and said to be.
+/// H41 (SR10874), the other seat's streams: a slice that is not the first of its picture is taken only into the picture it is of.
+#[test]
+fn a_slice_of_another_picture_is_not_joined() {
+    // `n` of the four 16x16 blocks from `at` on, every luma sample `v`
+    let slice = |ty: u8, poc_lsb: u32, at: u32, n: usize, v: u16| {
+        let c = common::SliceCfg { nal_type: ty, slice_type: 2, poc_lsb, deblocking_disabled: true, segment: (at > 0).then_some((at, 2, None)), ..Default::default() };
+        let mut e = CabacEnc::new(common::slice_header(&c), 0, 26);
+        for k in 0..n {
+            e.split_cu(0, false);
+            e.pcm_samples_fmt(4, 8, 8, &[v; 256], &[90; 64], &[90; 64], (2, 2));
+            if k + 1 < n {
+                e.terminate(0);
+            }
+        }
+        nal(ty, &e.finish().out)
+    };
+    let temporal = |mut u: Vec<u8>| {
+        let at = u.windows(3).position(|w| w == [0, 0, 1]).unwrap() + 4;
+        u[at] += 1; // nuh_temporal_id_plus1
+        u
+    };
+    let cfg = SpsCfg { width: 32, height: 32, log2_ctb: 4, log2_max_tb: 4, pcm: Some((8, 8, 3, 4, true)), ..Default::default() };
+    let sets = [vps(false), sps(&cfg), pps(&PpsCfg { init_qp: 26, deblocking_disabled: true, ..Default::default() })].concat();
+    let kind = Err(Error::Invalid("slice segments of one picture differ in NAL unit type or TemporalId"));
+    let other = Err(Error::Invalid("a slice segment of another picture"));
+    let grow = Err(Error::Invalid("slice segment address does not grow"));
+    let first = || slice(1, 0, 0, 2, 200);
+    type Shown = Vec<(i32, [u8; 4])>;
+    let cases: Vec<(&str, Vec<Vec<u8>>, Result<(), Error>, Shown)> = vec![
+        ("two whole pictures", vec![first(), slice(1, 0, 2, 2, 200), slice(1, 1, 0, 2, 50), slice(1, 1, 2, 2, 50)], Ok(()), vec![(0, [200; 4]), (1, [50; 4])]),
+        ("the first half of 0, the second half of 1", vec![first(), slice(1, 1, 2, 2, 50)], other.clone(), vec![]),
+        ("a trailing picture's half and an IDR's", vec![first(), slice(19, 0, 2, 2, 50)], kind.clone(), vec![]),
+        ("an IDR's half and a trailing picture's", vec![slice(19, 0, 0, 2, 200), slice(1, 0, 2, 2, 50)], kind.clone(), vec![]),
+        ("halves of two sublayers", vec![first(), temporal(slice(1, 0, 2, 2, 50))], kind.clone(), vec![]),
+        ("a slice over blocks already written", vec![first(), slice(1, 0, 1, 3, 50)], grow.clone(), vec![]),
+        ("all blocks written, then three again", vec![slice(1, 0, 0, 4, 200), slice(1, 0, 1, 3, 50)], grow.clone(), vec![]),
+        ("the third block, then the second", vec![slice(1, 0, 0, 1, 200), slice(1, 0, 2, 2, 200), slice(1, 0, 1, 1, 50)], grow.clone(), vec![]),
+        // nothing in their slices tells these apart: `CurPic::takes` says so
+        ("two IDR pictures in one packet", vec![slice(19, 0, 0, 2, 200), slice(19, 0, 2, 2, 50)], Ok(()), vec![(0, [200, 200, 50, 50])]),
+    ];
+    let host = Budget::for_host_of(64 << 20);
+    for (what, units, answer, want) in cases {
+        for sample in [false, true] {
+            let mut d = Decoder::new(host);
+            d.decode_annexb(&sets).unwrap();
+            let bytes = units.concat();
+            let got = if sample {
+                let s: Vec<u8> = hevc_core::nal::annexb_units(&bytes).iter().flat_map(|u| [&(u.len() as u32).to_be_bytes()[..], u].concat()).collect();
+                d.decode_sample(&s)
+            } else {
+                d.decode_annexb(&bytes)
+            };
+            d.flush();
+            let shown: Shown = d.take_frames().iter().map(|f| (f.poc, [0, 16, 512, 528].map(|i| f.planes[0][i]))).collect();
+            assert_eq!((got, d.take_lost(), shown), (answer.clone(), None, want.clone()), "{what}, sample {sample}: told once");
+        }
+    }
+    // the picture behind the refused slice is whole and shown
+    let mut d = Decoder::new(host);
+    d.decode_annexb(&[&sets[..], &first()].concat()).unwrap();
+    assert_eq!(d.decode_annexb(&slice(1, 1, 2, 2, 50)), other);
+    assert_eq!(d.decode_annexb(&slice(1, 2, 0, 4, 70)), Ok(()));
+    d.flush();
+    assert_eq!(d.take_frames().iter().map(|f| f.poc).collect::<Vec<_>>(), [2]);
+    // an access unit's end parts two IDR pictures
+    let mut d = Decoder::new(host);
+    d.decode_annexb(&[&sets[..], &slice(19, 0, 0, 2, 200)].concat()).unwrap();
+    d.end_access_unit();
+    assert!(d.take_lost().is_some() && d.decode_annexb(&slice(19, 0, 2, 2, 50)).is_err());
+    d.flush();
+    assert!(d.take_frames().is_empty());
+}
+
 #[test]
 fn a_picture_behind_a_dropped_one_has_a_missing_reference() {
     let cfg = SpsCfg { width: 32, height: 32, log2_ctb: 4, log2_max_tb: 4, ..Default::default() };
