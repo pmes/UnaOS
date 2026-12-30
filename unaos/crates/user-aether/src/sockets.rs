@@ -8,7 +8,8 @@
 // anything ([`tidy`], each frame).
 //
 // A page goes before pictures, and the page the tab on view waits for goes before those of other tabs ([`PART`], [`PAGE`], [`FRONT`]):
-// while one waits for a permit, what is under way below it ends at its next wait and stands in the queue again (parts.rs `may_wait`).
+// while one waits for a permit, the pictures under way end at their next wait and stand in the queue again (parts.rs `may_wait`). A page
+// under way never does.
 
 use alloc::string::String;
 

@@ -1,6 +1,6 @@
 # Merging exec-aetherjoin into the boot tree
 
-For whoever merges exec-aetherjoin with exec-join. Written against exec-join 5cd39ea6f; nothing here was built joined. This tree holds
+For whoever merges exec-aetherjoin with exec-join. The conflicts are those with exec-join 853a465c8 (`git merge-tree`, 2026-12-30); nothing here was built joined. This tree holds
 exec-aetherload, exec-readers 2dd21cac8 and exec-sockclose 1aa086e86. docs/dev/evidence/readers/JOIN.md still holds for the kernel's files and
 the registry (its J1, J3); its J2 is done here for Aether and replaced by this file.
 
@@ -26,19 +26,30 @@ The safe functions stand in two files of the boot tree that need nothing else of
 | main.rs `leads_to`, the status line | `resolve` | `net::link`; it opens nothing |
 | net.rs `arg_url` | `is_net` | `pageaddr::opens_at_launch` |
 
-## The conflicts in Aether
+## The conflicts
+
+exec-join 853a465c8 holds exec-readers already. Seven files conflict; chrome.rs, LEDGER.md and QUEUE.md merge by themselves (still: every row of both).
 
 | File | Take |
 |---|---|
-| main.rs | ours for loading (`load`, `arrive`, `frame`, `begin_parts`, `stop`, `cancel`), `follow_link`, `open_given` and `go_to`, which has one argument more: who asks. exec-join's `image_inputs`, `favicon` and `fetch` go. Its `stack_bytes` and the 1 MiB stack stay. No layout may run in a worker: that stack is 256 KiB |
-| net.rs | ours; exec-join adds only what is here already |
-| chrome.rs | exec-join's field, with `crate::open_given` and `crate::net::given` as above |
-| style.rs | our `IMAGES` lock, exec-join's `MAX_BOX_DEPTH` and `NEED_STACK` |
-| LEDGER.md, QUEUE.md | every row of both |
-| kernelwall.registry | both, counted again |
+| handlers/aether/src/net/pageaddr.rs | this branch's file whole |
+| handlers/aether/tests/elf_chrome/stand.rs | both sides of both hunks: `NO_PLACE`, `NO_SOCKET`, `LOOKS`, and `READ`, `FILES`; `network` clears all of them |
+| handlers/aether/tests/elf_chrome/wiring.rs | all of this branch's tests. exec-join's `a_page_of_the_web_holds_no_file` goes from `image_inputs` and `favicon` to `parts::begin`, and keeps its check that no file of the volume was read |
+| user-aether/src/main.rs | this branch's side of every hunk. Outside the markers exec-join's `stack_bytes`, its check in `_start` and the test hook in `read_volume` are there already: keep them |
+| user-aether/src/net.rs | this branch's side (`pub use fetchseq::Asker`) |
+| user-aether/src/style.rs | both: exec-join's `const MAX_BOX_DEPTH` line, and this branch's `img_intrinsic` with `p.size` |
+| unaos/scripts/kernelwall.registry | exec-join's rows, then the socket branch's after them, their ceilings counted again: they were added to other bases |
+
+Not marked by git, to be read by hand:
+- spool.rs and pdf.rs are this branch's (no `static mut`).
+- fetchseq.rs keeps exec-join's `may_name` beside `twin`.
+- No layout runs in a worker, whose stack is 256 KiB; the program's own is 1 MiB.
+- `resolve` for addresses, `image_inputs`, `favicon`, `subresource`, `fetch`, `static mut IMAGES` and `static mut NET` are nowhere in user-aether.
+- The image's root is UnaFS. On a FAT root no long PDF opens, and the page says so.
 
 After it, all of these:
 - `grep -rn "resolve(" unaos/crates/user-aether/src` shows the lookup of a name (net.rs), `omnibox::resolve` and the style's weight, and no address.
 - `cargo test -p aether --lib -- pageaddr reach` and `--test elf_chrome`: `a_page_of_the_web_reaches_no_file` and `each_caller_asks_its_own_road`.
+- The kernel wall's gate is green, then `./arroyo check`, `elf_text`, `test-sockclose` and `test-aether-pages`.
 - An answer that sends a page on to `file:` is refused by http_core's redirect rule, which fetchseq.rs asks at each hop.
 - No `static mut` in net.rs, spool.rs or style.rs; `net::has_time` is the worker's own.

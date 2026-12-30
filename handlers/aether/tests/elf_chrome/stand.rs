@@ -124,6 +124,10 @@ impl Stand<'_, '_> {
         if let Some(c) = &a.cookie {
             let _ = headers.set("Set-Cookie", c);
         }
+        // One that says it is 300 MB long.
+        if self.url.contains("//huge.") {
+            let _ = headers.set("Content-Length", "314572800");
+        }
         let status = if a.to.is_some() { 302 } else { 200 };
         drop(all); // other hosts answer meanwhile
         let mut body = Body::new(&mut self.elf.long, status, &headers);

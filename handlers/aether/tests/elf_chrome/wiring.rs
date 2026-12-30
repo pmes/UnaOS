@@ -1421,24 +1421,24 @@ fn steps_add_up_while_a_page_loads() {
     assert!(w.app.going.is_none() && w.page.path == urls[2] && entry(&w) == urls[2]);
 }
 
-/// L16: pages that never answer, in as many tabs as there are workers, make way for the page of the tab on view, and are asked for again.
+/// L16, M1: a page of another tab never makes way for the one on view: it would begin again. With such a page at every worker the new one
+/// waits, and has the first worker that is free.
 #[test]
-fn the_tab_on_view_goes_first() {
+fn a_page_never_makes_way_for_another() {
     let page = "https://b.example/";
     let _net = network(vec![page_at(page, "<p>b")]);
+    let back: Vec<u64> = (0..crate::thread::WORKERS).map(|k| crate::parts::fetch_page(&alloc::format!("https://stalls.example/{k}"), &Asker::Person)).collect();
     let mut w = Window::at("https://start.example/", "");
-    for k in 0..crate::thread::WORKERS + 1 {
-        w.go(&alloc::format!("https://stalls.example/{k}"));
-        w.until(|_| asked().iter().any(|u| u.ends_with(&alloc::format!("/{k}"))));
-        new_tab(&mut w.app, &mut w.page, &mut w.fonts);
-    }
+    let n = std::cell::Cell::new(0);
+    w.until(|_| n.replace(n.get() + asked().len()) >= back.len());
+    w.go(page);
     let t0 = Instant::now();
-    w.open(page);
+    w.until(|_| t0.elapsed() > Duration::from_millis(300));
+    assert!(w.app.going.is_some() && asked().is_empty(), "none ended and none was asked for again");
+    crate::parts::forget(back[1]); // its tab is closed
+    w.arrive();
     assert_eq!(w.page.path, page);
-    assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
-    asked();
-    w.until(|_| asked().iter().any(|u| u.starts_with("https://stalls.example/")));
-    assert!(crate::sockets::now().2 <= crate::sockets::SOCKETS);
+    assert!(asked() == [page] && crate::sockets::now().2 <= crate::sockets::SOCKETS);
 }
 
 /// L11, L12: a name that is not found is asked once, holds no socket, and the page says no more than is known.
@@ -1950,12 +1950,22 @@ fn two_long_pdfs_at_once() {
         let mut b = [0; 100];
         assert!(v.read_at(4_000_001, &mut b) && b == sent[4_000_001..4_000_101]);
     }
+    // A worker removes it (M3).
+    let left = |n: usize| {
+        let t0 = Instant::now();
+        while crate::spool::disk::files().0.len() > n {
+            crate::parts::tend();
+            assert!(t0.elapsed().as_secs() < 20);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        crate::spool::disk::files().0.len()
+    };
     drop(tabs.remove(0));
-    assert_eq!(crate::spool::disk::files().0.len(), 1);
+    assert_eq!(left(1), 1);
     let mut b = [0; 8];
     assert!(tabs[0].read_at(0, &mut b) && b == *b"%PDF-1.4");
     drop(tabs);
-    assert!(crate::spool::disk::files().0.is_empty());
+    assert_eq!(left(0), 0);
 }
 
 /// L37: the time of one load is not the other's: the one whose host stops half way ends when its own is over, and its file with it, while
@@ -1981,7 +1991,7 @@ fn each_load_has_its_own_time() {
 #[test]
 fn no_two_files_have_one_name() {
     let _net = network(Vec::new());
-    let made: Vec<_> = std::thread::scope(|s| (0..4).map(|_| s.spawn(|| (0..20).map(|_| crate::spool::Own::new().ok().unwrap().0).collect::<Vec<_>>())).collect::<Vec<_>>().into_iter().flat_map(|t| t.join().unwrap()).collect());
+    let made: Vec<_> = std::thread::scope(|s| (0..4).map(|_| s.spawn(|| (0..20).map(|_| crate::spool::Own::new(0).ok().unwrap().0).collect::<Vec<_>>())).collect::<Vec<_>>().into_iter().flat_map(|t| t.join().unwrap()).collect());
     let one: std::collections::BTreeSet<_> = made.iter().collect();
     assert_eq!((made.len(), one.len()), (80, 80));
 }
@@ -2010,6 +2020,105 @@ fn a_load_that_ends_leaves_no_file() {
     // Nor is another one begun.
     let id = crate::parts::fetch_page(url, &Asker::Person);
     assert!(pages(&[id])[0].1.got.is_err() && !there());
+}
+
+/// M1: a long PDF comes in in a back tab, three pictures stall in the tab on view, and a link is clicked there: one picture makes way, and
+/// the PDF is asked for once and comes whole.
+#[test]
+fn a_click_does_not_begin_a_pdf_again() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (pdf, page, next) = ("http://a.example/1.pdf", "https://b.example/", "https://c.example/");
+    let _net = network(vec![file_at(pdf, long_pdf(9 << 20, b'a')), page_at(page, &gallery("stalls.example", 9)), page_at(next, "<p>c")]);
+    crate::spool::disk::WRITE_MS.store(8, Relaxed); // 290 writes
+    let mut w = Window::at("https://start.example/", "");
+    w.open(page);
+    let stalled = std::cell::Cell::new(0);
+    w.until(|_| stalled.replace(stalled.get() + asked().iter().filter(|u| u.contains("stalls")).count()) >= crate::parts::HANDS);
+    let id = crate::parts::fetch_page(pdf, &Asker::Person);
+    w.until(|_| !crate::spool::disk::files().0.is_empty());
+    let name = crate::spool::disk::files().0[0].0.clone();
+    let was = crate::parts::MADE_WAY.load(Relaxed);
+    sent();
+    w.open(next);
+    assert_eq!((w.page.path.as_str(), crate::parts::MADE_WAY.load(Relaxed) - was), (next, 1));
+    assert!(crate::parts::owes(id) && crate::spool::disk::files().0[0].1.len() < 9 << 20, "it still comes in");
+    let got = pages(&[id]);
+    assert!(matches!(got[0].1.got, Ok((crate::pdf::Got::File(_), _))));
+    assert!(crate::spool::disk::files().0[0].0 == name && !sent().iter().any(|s| s.0 == pdf));
+}
+
+/// M2: a home that takes no files (the root is a FAT stick) is not called a full disk; there is no file, and none is asked to go.
+#[test]
+fn a_home_that_takes_no_files_is_said() {
+    let url = "http://a.example/1.pdf";
+    let _net = network(vec![file_at(url, long_pdf(5 << 20, b'a'))]);
+    crate::spool::disk::REFUSES.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut w = Window::at("http://start.example/", "");
+    w.load(url);
+    let text = w.page.doc.text_content(html_core::Document::ROOT);
+    assert!(text.contains("Aether is not allowed to write there.") && !text.contains("full"), "{text}");
+    assert!(!crate::spool::waits());
+}
+
+/// M3: the disk takes half a second to let a file go: the window does not wait for it, and the file goes. If the program ends first, before
+/// a worker came to it or while one is at it, it goes with the program.
+#[test]
+fn a_closed_pdf_does_not_hold_the_window() {
+    let url = "http://a.example/1.pdf";
+    let _net = network(vec![file_at(url, long_pdf(5 << 20, b'a'))]);
+    let there = || !crate::spool::disk::files().0.is_empty();
+    let slow = |ms| crate::spool::disk::UNLINK_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+    let mut w = Window::at("http://start.example/", "");
+    let mut closed = |slowly: bool| {
+        slow(0);
+        w.load(url);
+        assert!(w.page.pdf.is_some() && there(), "{}", w.page.doc.text_content(html_core::Document::ROOT));
+        slow(500);
+        let t0 = Instant::now();
+        crate::chrome::close_tab(&mut w.app, &mut w.page, &mut w.fonts);
+        w.frame();
+        assert!(t0.elapsed() < Duration::from_millis(250) && w.page.pdf.is_none() && there(), "{:?}", t0.elapsed());
+        if slowly {
+            w.until(|_| !there());
+        }
+    };
+    closed(true);
+    closed(false); // a worker is at it, or is about to be
+    crate::spool::remove_all();
+    assert!(!there());
+    crate::spool::reset();
+    slow(0);
+    let id = crate::parts::fetch_page(url, &Asker::Person);
+    drop(pages(&[id]));
+    assert!(there() && crate::spool::waits(), "no worker came yet");
+    crate::spool::remove_all();
+    assert!(!there());
+}
+
+/// M4: two PDFs that say 300 MB each: the second is told that there is no room, and the first goes on. What the server said is given back
+/// when the PDF is there. Of two that do not say, the one that comes to the limit ends, and not the other.
+#[test]
+fn the_second_of_two_big_pdfs_is_told() {
+    let urls = ["http://huge.example/1.pdf", "http://huge.example/2.pdf"];
+    let _net = network(urls.iter().map(|u| file_at(u, long_pdf(5 << 20, b'a'))).collect());
+    crate::spool::disk::WRITE_MS.store(4, std::sync::atomic::Ordering::Relaxed);
+    let first = crate::parts::fetch_page(urls[0], &Asker::Person);
+    crate::parts::tend();
+    while crate::spool::disk::files().0.is_empty() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let second = crate::parts::fetch_page(urls[1], &Asker::Person);
+    let got = pages(&[first, second]);
+    let of = |id| &got.iter().find(|g| g.0 == id).unwrap().1;
+    assert!(matches!(of(first).got, Ok((crate::pdf::Got::File(_), _))));
+    assert_eq!(of(second).lost, Some("net-no-room"));
+    let mb = |n: u64| n << 20;
+    let (a, one) = crate::spool::Own::new(mb(300)).ok().unwrap();
+    one.close(&a, true);
+    let ((a, one), (b, two)) = (crate::spool::Own::new(0).ok().unwrap(), crate::spool::Own::new(0).ok().unwrap());
+    assert!(one.room(&a, mb(300)) && two.room(&b, mb(200)) && !two.room(&b, mb(210)) && one.room(&a, mb(305)));
+    two.close(&b, true);
+    assert!(one.room(&a, mb(500)));
 }
 
 /// L33: a page of the web that names a file, by a picture, an image input, its icon and a link: nothing is queued for it, no file is read

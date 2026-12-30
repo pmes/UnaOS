@@ -388,10 +388,7 @@ impl<'a> Body<'a> {
             if said > SPOOL_MAX {
                 return Err(fail("pdf-too-large", una_abi::E2BIG));
             }
-            let f = self.long.file.insert(crate::pdf::Volume::spool().map_err(|why| fail(why, una_abi::EIO))?);
-            if said > f.most() {
-                return Err(fail("pdf-no-room", una_abi::E2BIG));
-            }
+            self.long.file = Some(crate::pdf::Volume::spool(said).map_err(|why| fail(why, if why == "pdf-no-room" { una_abi::E2BIG } else { una_abi::EIO }))?);
             let mut kept = core::mem::take(&mut self.kept);
             self.write(&mut kept)?;
         }
@@ -420,11 +417,18 @@ impl<'a> Body<'a> {
         if len > SPOOL_MAX {
             return Err(fail("pdf-too-large", una_abi::E2BIG));
         }
-        if len > f.most() {
+        if !f.room(len) {
             return Err(fail("pdf-no-room", una_abi::E2BIG));
         }
         // Still busy when the load's time ends: that is slow, not full.
-        f.append(b, &mut self.req).map_err(|e| fail(if e == una_abi::EAGAIN { "timeout" } else { "pdf-disk" }, e))
+        f.append(b, &mut self.req).map_err(|e| {
+            let why = match e {
+                una_abi::EAGAIN => "timeout",
+                una_abi::EACCES => "pdf-no-write", // a FAT root takes no person's files
+                _ => "pdf-disk",
+            };
+            fail(why, e)
+        })
     }
 
     /// The body, or its failure told to the page that stands in for a PDF.
@@ -433,6 +437,9 @@ impl<'a> Body<'a> {
         if self.long.file.is_some() {
             let mut rest = core::mem::take(&mut self.kept);
             r = r.and_then(|()| self.write(&mut rest));
+            if let (Ok(()), Some(f)) = (&r, &self.long.file) {
+                f.whole();
+            }
         }
         r.map(|()| self.kept).inspect_err(|f| {
             self.long.file = None;
@@ -443,6 +450,7 @@ impl<'a> Body<'a> {
                 "pdf-too-large" => "net-over-cap",
                 "pdf-no-room" => "net-no-room",
                 "pdf-no-home" => "net-no-home",
+                "pdf-no-write" => "net-no-write",
                 "pdf-disk" => "net-disk",
                 "timeout" => "net-timeout",
                 _ => "net-lost",

@@ -269,7 +269,7 @@ class Op:
 
     def shot(self, name):
         self.shots += 1
-        f = os.path.join(os.path.abspath(self.a.shots), "%02d-%s.ppm" % (self.shots, name))
+        f = os.path.join(os.path.abspath(self.a.shots), "%s%02d-%s.ppm" % ("fat-" if self.a.fat else "", self.shots, name))
         self.do("screendump", filename=f)
         return f
 
@@ -319,8 +319,9 @@ class Op:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "typist.sh")) as f:
             word = re.search(r'^TYPIST_TEST_PW="([a-z-]+)"', f.read(), re.M)[1]
         self.see("the first-user form", "[login] installer: first-user form open", secs=300)
-        if ":: UNAFSX86: root=unafs " not in self.log():
-            raise Missed("the lane's disk is not the root: a person's home takes no file there")
+        root = "fat" if self.a.fat else "unafs"
+        if ":: UNAFSX86: root=%s " % root not in self.log():
+            raise Missed("the root is not the %s volume this part is about" % root)
         time.sleep(4)
         self.text("una\t%s\t%s\n" % (word, word))
         end = time.time() + 120
@@ -341,14 +342,18 @@ class Op:
     def sealed(self):
         """The guest's disks, as they are now: no words of the PDF in clear. (Whether the files' own names are there says if they can be read
         at all: a volume with a key hides both.)"""
-        names, words = set(), 0
+        names, words, files, size = set(), 0, 0, 0
         for a in self.args:
             for f in re.findall(r"file=([^,]+)", a):
                 if os.path.isfile(f):
                     with open(f, "rb") as d, mmap.mmap(d.fileno(), 0, access=mmap.ACCESS_READ) as m:
                         names |= set(re.findall(rb"(?<!\d)2(?:2[4-9]|3[01])-\d{1,2}-\d{4,8}(?!\d)", m))
                         words += m.find(WORDS) >= 0
-        self.note("the PDF's words on the disk", "%s; the names of its files: %d" % ("SEEN" if words else "none", len(names)))
+                        files, size = files + 1, size + len(m)
+        self.note("the PDF's words on the disk", "%s; the names of its files: %d; looked at %d images, %d MiB"
+                  % ("SEEN" if words else "none", len(names), files, size >> 20))
+        if not size or not names:
+            self.miss("the disk was not looked at, or cannot be read this way: the words may be there all the same")
         if words:
             self.miss("a PDF off the network lies on the disk in clear")
 
@@ -379,6 +384,22 @@ class Op:
         self.see(what, "[sysmenu] quit owner=", "answer=closed", secs=20)
         self.gone("the program has ended", "0")
 
+    def fat(self, home):
+        """The root is the FAT stick, where the kernel takes no file of a person's: a long PDF says so, and does not call the disk full."""
+        self.launch(home + "next")
+        self.see("a worker starts", ":: AETHER: worker start", secs=180)
+        self.always()
+        self.see("a page", ":: AETHER: nav -> PASS", "/next", secs=60)
+        self.go(home + "long.pdf")
+        self.see("the home takes no file", ":: AETHER: net ", "reason=pdf-no-write code=-13 ", secs=120)
+        self.see("the page says so", ":: AETHER: page says=", "Aether is not allowed to write there.")
+        time.sleep(2)
+        self.shot("no-write")
+        self.closed()
+        if "spool removed" in self.log()[self.at:]:
+            raise Missed("a file was removed that was never there")
+        self.quit("closed")
+
     def run(self):
         s, a = self, self.a
         home = "http://%s/" % HOST
@@ -390,6 +411,8 @@ class Op:
         s.see("the shell", "[dock] press", secs=20)
         time.sleep(4)
         s.shot("shell")
+        if a.fat:
+            return s.fat(home)
         # 1. Workers start, pictures come, the window answers meanwhile, Esc ends it.
         s.launch(home)
         s.see("the certificate store", ":: AETHER: trust ", secs=180)
@@ -525,8 +548,12 @@ class Op:
         s.shot("pdf")
         s.sealed()
         s.keys("ctrl", "w")
-        s.see("its tab closed: its file goes", ":: AETHER: spool removed files=1 left=0 ", secs=20)
+        # The window does not wait for the disk: a worker removes the file, before or after the other PDF opens.
+        was = s.at
         s.see("the first PDF opens in its tab", ":: AETHER: pdf -> PASS pages=1 ", secs=150)
+        opened, s.at = s.at, was
+        s.see("the closed tab's file goes", ":: AETHER: spool removed files=1 left=0 ", secs=20)
+        s.at = max(s.at, opened)
         s.go(home + "next")
         s.see("another page there: no file is left", ":: AETHER: spool removed files=0 left=0 ", secs=60)
         s.closed()
@@ -574,7 +601,7 @@ def drive(a):
     rc = 0
     try:
         op.run()
-        print("aether-pages: %d steps, all seen -> PASS" % len(op.rows), flush=True)
+        print("aether-pages: %s%d steps, all seen -> PASS" % ("FAT root: " if a.fat else "", len(op.rows)), flush=True)
     except Missed as e:
         print("aether-pages: %s; %d steps before it -> FAIL" % (e, len(op.rows)), flush=True)
         rc = 1
@@ -599,6 +626,7 @@ def main():
         d.add_argument(n, type=int, required=True)
     for n in ("--serial", "--server-log", "--shots"):
         d.add_argument(n, required=True)
+    d.add_argument("--fat", action="store_true")
     a = p.parse_args()
     if a.do == "serve":
         serve(a)

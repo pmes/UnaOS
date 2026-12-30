@@ -10867,7 +10867,8 @@ test_ptr() {
 # (on the builder's own line too) and cargo --offline: the builder gets its media samples with curl on this host, and this lane fetches
 # nothing.
 # The guest starts from a disk of the lane's own, target/aether-pages/disk.img (aether_pages_disk): a person has a home to write in only on
-# a UnaFS root, and a long PDF is kept there while it is open.
+# a UnaFS root, and a long PDF is kept there while it is open. Before that it starts once from the FAT ESP, where a long PDF must say that
+# Aether may not write in the home (serial-aether-pages-fat.log).
 # Serial: target/serial-aether-pages.log; the server's log and the screens: target/aether-pages/.
 
 # The lane's disk: GPT, p1 the ESP tree, p2 a UnaFS of 1 GiB with /apps and /system, laid as `esp_x86_unafs_card` lays the card. NOT A CARD:
@@ -10886,8 +10887,23 @@ aether_pages_disk() {
         --skip APPS --skip LIB --skip system --unafs "$d/unafs.img" -o "$d/disk.img" || return 1
     rm -f "$d/unafs.img"
 }
+# One boot of the lane and its judge; the caller's d, py, port, secs, srv. $1 the serial log, $2 one word for the builder's env, $3 the judge's flag.
+aether_pages_boot() {
+    local log="$1" bld qmp=4524 rc=0
+    : > "$log"
+    while lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do qmp=$((qmp + 1)); done
+    (cd "$WORKSPACE_DIR/builder" && exec setsid env "$2" UNAOS_NET=isolated UNAOS_NET_FWD="${py} -I ${WORKSPACE_DIR}/scripts/aether-pages.py relay ${port}" \
+        UNAOS_QEMU_EXTRA="-S -qmp tcp:127.0.0.1:${qmp},server,nowait" UNAOS_SERIAL_LOG="$log" UNAOS_TEST_SECS="$((secs + 900))" UNAOS_TESTF=0 cargo run --offline --release) & bld=$!
+    while ! lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do
+        kill -0 "$bld" 2>/dev/null || { echo -e "${COLOR_RED}✖ test-aether-pages: the builder ended before QEMU ran${COLOR_RESET}"; return 1; }
+        sleep 1
+    done
+    "$py" "${WORKSPACE_DIR}/scripts/aether-pages.py" drive --qmp "$qmp" --port "$port" --secs "$secs" --serial "$log" --server-log "$d/server.log" --shots "$d" ${3:+"$3"} || rc=$?
+    kill -- "-$bld" 2>/dev/null || true; wait "$bld" 2>/dev/null || true
+    return "$rc"
+}
 test_aether_pages() {
-    local secs="${1:-2700}" d="${WORKSPACE_DIR}/target/aether-pages" log="${WORKSPACE_DIR}/target/serial-aether-pages.log" py srv="" bld="" port="" qmp=4524 rc=0
+    local secs="${1:-2700}" d="${WORKSPACE_DIR}/target/aether-pages" log="${WORKSPACE_DIR}/target/serial-aether-pages.log" py srv="" port="" rc=0
     if [ -n "${UNAOS_NET:-}${UNAOS_USBNET:-}${UNAOS_QEMU_EXTRA:-}" ]; then # on both entries
         echo -e "${COLOR_RED}✖ test-aether-pages: UNAOS_NET, UNAOS_USBNET or UNAOS_QEMU_EXTRA is set — refused: the guest must be isolated${COLOR_RESET}"; return 3
     fi
@@ -10907,15 +10923,11 @@ test_aether_pages() {
     "$py" -I "${WORKSPACE_DIR}/scripts/aether-pages.py" serve --port-file "$d/port" --log "$d/server.log" ${UNAOS_PAGES_FILE:+--file "$UNAOS_PAGES_FILE"} & srv=$!
     while [ ! -s "$d/port" ]; do kill -0 "$srv" 2>/dev/null || { echo -e "${COLOR_RED}✖ test-aether-pages: the server did not start${COLOR_RESET}"; return 1; }; sleep 0.1; done
     port="$(cat "$d/port")"
-    while lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do qmp=$((qmp + 1)); done
-    (cd "$WORKSPACE_DIR/builder" && exec setsid env UNAOS_NET=isolated UNAOS_NET_FWD="${py} -I ${WORKSPACE_DIR}/scripts/aether-pages.py relay ${port}" \
-        UNAOS_QEMU_EXTRA="-S -qmp tcp:127.0.0.1:${qmp},server,nowait" UNAOS_SERIAL_LOG="$log" UNAOS_BOOT_DISK="$d/disk.img" UNAOS_TEST_SECS="$((secs + 900))" UNAOS_TESTF=0 cargo run --offline --release) & bld=$!
-    while ! lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do
-        kill -0 "$bld" 2>/dev/null || { kill "$srv" 2>/dev/null || true; echo -e "${COLOR_RED}✖ test-aether-pages: the builder ended before QEMU ran${COLOR_RESET}"; return 1; }
-        sleep 1
-    done
-    "$py" "${WORKSPACE_DIR}/scripts/aether-pages.py" drive --qmp "$qmp" --port "$port" --secs "$secs" --serial "$log" --server-log "$d/server.log" --shots "$d" || rc=$?
-    kill -- "-$bld" 2>/dev/null || true; kill "$srv" 2>/dev/null || true; wait "$bld" "$srv" 2>/dev/null || true
+    # First, and short, from the ESP directory: the FAT stick is the root, and a person's home takes no file (SR10656).
+    # That kernel has no SATA driver: with one the ESP is a disk it only reads, and nobody can log in.
+    aether_pages_boot "${log%.log}-fat.log" -uUNAOS_AHCIROOT --fat || rc=$?
+    [ "$rc" -ne 0 ] || aether_pages_boot "$log" UNAOS_BOOT_DISK="$d/disk.img" "" || rc=$?
+    kill "$srv" 2>/dev/null || true; wait "$srv" 2>/dev/null || true
     if [ "$rc" -eq 0 ]; then echo -e "${COLOR_GREEN}✅ test-aether-pages${COLOR_RESET}"; else echo -e "${COLOR_RED}❌ test-aether-pages (rc ${rc}); serial: ${log}${COLOR_RESET}"; fi
     return "$rc"
 }

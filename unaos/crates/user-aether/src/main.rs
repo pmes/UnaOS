@@ -706,7 +706,7 @@ fn take_parts(ch: &mut chrome::Chrome, tab: u64, page: &Page) -> Option<bool> {
                 }
                 l.put(b" src=").put(cut(d.src.as_bytes(), 72)).put(b" ::").wire();
             }
-            (parts::Want::Page | parts::Want::Trust, _) => {} // under its own number, which is no page's (`parts::page`)
+            (parts::Want::Page | parts::Want::Trust | parts::Want::Files, _) => {} // under its own number, which is no page's (`parts::page`)
         }
     }
     if let Some((n, came)) = b.last {
@@ -1313,7 +1313,6 @@ pub extern "C" fn _start() -> ! {
         if let Some(u) = start_url.take_if(|_| reported) {
             open_given(&mut app, &mut page, &mut fonts, &u, b"argv");
         }
-        spool::again();
         sleep_ms(16);
     }
 }

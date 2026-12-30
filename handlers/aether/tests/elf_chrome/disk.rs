@@ -13,11 +13,16 @@ static FILES: Mutex<BTreeMap<String, Vec<u8>>> = Mutex::new(BTreeMap::new());
 /// The most files there were at one time, and how long one write takes.
 static MOST: Mutex<usize> = Mutex::new(0);
 pub static WRITE_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// How long a removal takes, and whether the disk takes no file of a person's (a FAT root).
+pub static UNLINK_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static REFUSES: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 pub fn format() {
     FILES.lock().unwrap().clear();
     *MOST.lock().unwrap() = 0;
     WRITE_MS.store(0, core::sync::atomic::Ordering::Relaxed);
+    UNLINK_MS.store(0, core::sync::atomic::Ordering::Relaxed);
+    REFUSES.store(false, core::sync::atomic::Ordering::Relaxed);
 }
 /// The files that are there, and the most there were.
 pub fn files() -> (Vec<(String, Vec<u8>)>, usize) {
@@ -36,6 +41,9 @@ pub fn register(tag: u8) -> Result<(), i64> {
 }
 pub fn append(path: &str, at: u64, part: &[u8], _: &mut [u8]) -> i64 {
     std::thread::sleep(std::time::Duration::from_millis(WRITE_MS.load(core::sync::atomic::Ordering::Relaxed)));
+    if REFUSES.load(core::sync::atomic::Ordering::Relaxed) {
+        return una_abi::EACCES;
+    }
     let mut all = FILES.lock().unwrap();
     if at == 0 {
         all.insert(String::from(path), Vec::new());
@@ -63,8 +71,11 @@ pub fn stat(path: &[u8]) -> Result<Stat, i64> {
     let f = core::str::from_utf8(path).ok().and_then(|p| all.get(p)).ok_or(una_abi::ENOENT)?;
     Ok(Stat { kind: 0, flags: 0, size: f.len() as u64, id: 0, mtime: 0 })
 }
-pub fn unlink(path: &[u8]) -> i64 {
+pub fn unlink_waiting(path: &[u8]) -> i64 {
+    std::thread::sleep(std::time::Duration::from_millis(UNLINK_MS.load(core::sync::atomic::Ordering::Relaxed)));
+    if REFUSES.load(core::sync::atomic::Ordering::Relaxed) {
+        return una_abi::EACCES;
+    }
     let gone = core::str::from_utf8(path).ok().and_then(|p| FILES.lock().unwrap().remove(p));
     if gone.is_some() { 0 } else { una_abi::ENOENT }
 }
-pub use unlink as unlink_waiting;

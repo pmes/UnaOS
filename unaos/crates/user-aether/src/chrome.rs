@@ -872,7 +872,7 @@ fn new_tab(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
 }
 
 /// Ctrl+W / ×: close the active tab; the strip's rule picks the next (the last one closed opens a fresh one).
-fn close_tab(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
+pub fn close_tab(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
     let id = app.ch.strip.active();
     app.ch.omni = None;
     crate::cancel(app);

@@ -183,3 +183,23 @@ Lane     ./arroyo test-aether-pages, whole, QEMU x86_64 (TCG), http only. Three 
 Lane     ./arroyo test-sockclose, once: SOCKCLOSE left=0 foreign=refused lookups=true -> PASS; sockclose-lane: -> PASS
 Not run  TLS in a worker; the pages lane on aarch64; metal; ./arroyo check or gates. kernelwall-check.py is RED on this tree: see the
          commit; the registry was not counted again here, that is the boot tree's join (readers/JOIN.md J3).
+
+Closing round (review of 98b645264, M1 to M6), 2026-12-30
+Tests    elf_text 10, elf_chrome 98 passed. The 97 before the last one was added ran three times. With each cure taken back its test failed: a page
+         made way, or all pictures did (one_picture_makes_way_and_no_page); the tab waited for the disk; the second PDF was not told; the
+         sentence was the full disk's. a_click_does_not_begin_a_pdf_again passed with M1's cure taken back too, because there a picture
+         asked first: the rule is judged by one_picture_makes_way_and_no_page.
+Checked  user-aether type-checked for both arches.
+Lane     ./arroyo test-aether-pages, whole, two boots, QEMU x86_64 (TCG), http only. Three runs before it failed on the lane's own steps: it
+         wanted the closed tab's file gone before the other PDF opened, which M3 turned round; the FAT boot had a SATA driver, with which
+         nobody can log in there; and it did not answer the kernel's question about the network.
+    the home takes no file               32.89 s  :: AETHER: net url=http://10.0.2.100/long.pdf ... -> FAIL reason=pdf-no-write code=-13 ::
+    the page says so                      0.00 s  :: AETHER: page says=This PDF is larger than 4 MB. To open it, Aether must keep it in your
+                                                  home folder for a while, and Aether is not allowed to write there. ::
+    aether-pages: FAT root: 12 steps, all seen -> PASS
+    the PDF's words on the disk          none; the names of its files: 2; looked at 4 images, 1238 MiB
+    the first PDF opens in its tab        0.00 s  (on the wire before the closed tab's file was removed)
+    the closed tab's file goes            0.00 s  :: AETHER: spool removed files=1 left=0 ::
+    aether-pages: 82 steps, all seen -> PASS
+Not run  M1 and M4 in ring 3 (host tests only); the lane's step that fails when the disk was not looked at was not seen to fail; TLS in a worker;
+         the pages lane on aarch64; metal; ./arroyo check or gates; kernelwall-check.py after this round (no kernel file changed).

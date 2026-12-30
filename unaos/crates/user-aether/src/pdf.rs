@@ -84,6 +84,8 @@ pub struct Volume {
     path: String,
     pub len: u64,
     own: Option<crate::spool::Own>,
+    /// The disk took nothing: there is no file.
+    none: bool,
     was: Option<Seen>,
 }
 
@@ -119,23 +121,31 @@ impl Volume {
         }
         let s = vein_ring3::files::stat(path.as_bytes()).ok()?;
         let was = Seen { path: String::from(path), size: s.size, id: s.id, mtime: s.mtime };
-        Some(Volume { path: String::from(path), len: s.size, own: None, was: Some(was) })
+        Some(Volume { path: String::from(path), len: s.size, own: None, none: false, was: Some(was) })
     }
 
     /// An empty file of our own, made by the first [`Volume::append`].
-    pub fn spool() -> Result<Volume, &'static str> {
-        let (path, own) = crate::spool::Own::new()?;
-        Ok(Volume { path, len: 0, own: Some(own), was: None })
+    /// `said`: how long the server says it is.
+    pub fn spool(said: u64) -> Result<Volume, &'static str> {
+        let (path, own) = crate::spool::Own::new(said)?;
+        Ok(Volume { path, len: 0, own: Some(own), none: false, was: None })
     }
 
     #[cfg(test)]
     pub fn of(own: crate::spool::Own) -> Volume {
-        Volume { path: String::new(), len: 0, own: Some(own), was: None }
+        Volume { path: String::new(), len: 0, own: Some(own), none: false, was: None }
     }
 
-    /// How long one of our own may become.
-    pub fn most(&self) -> u64 {
-        self.own.as_ref().map_or(0, |o| o.most)
+    /// Whether one of our own may become `len` long.
+    pub fn room(&self, len: u64) -> bool {
+        self.own.as_ref().is_some_and(|o| o.room(&self.path, len))
+    }
+
+    /// It has come whole.
+    pub fn whole(&self) {
+        if let Some(o) = &self.own {
+            o.whole(&self.path, self.len);
+        }
     }
 
     /// `b` at the end of the file; it is sealed in its place first.
@@ -161,7 +171,10 @@ impl Volume {
             };
             match n {
                 n if n == part.len() as i64 => self.len += n as u64,
-                n if n < 0 => return Err(n),
+                n if n < 0 => {
+                    self.none = self.len == 0 && n == una_abi::EACCES;
+                    return Err(n);
+                }
                 _ => return Err(una_abi::EIO),
             }
         }
@@ -175,7 +188,7 @@ impl Volume {
 impl Drop for Volume {
     fn drop(&mut self) {
         if let Some(own) = &self.own {
-            own.close(&self.path);
+            own.close(&self.path, self.none);
         }
     }
 }
@@ -226,6 +239,9 @@ const KEEP: usize = 4 << 20;
 
 /// What the heap can still give: what it holds and has not handed out, and what the kernel would add.
 fn free() -> usize {
+    #[cfg(test)]
+    return 64 << 20; // the host's test has no such heap
+    #[cfg(not(test))]
     crate::HEAP.spare().saturating_add(vein_ring3::heap::room())
 }
 
@@ -295,9 +311,10 @@ fn refusal(why: &str) -> String {
     String::from(match why {
         "net-over-cap" => return alloc::format!("This PDF is larger than {} MB, the most Aether opens from the network. Aether opens larger ones from a disk.", mb(crate::net::SPOOL_MAX)),
         "net-compressed" => return alloc::format!("This PDF is larger than {held} MB and the server sent it compressed. Aether opens such PDFs only up to {held} MB."),
-        "net-no-room" => return alloc::format!("Aether keeps at most {} MB of PDFs from the network at once, and this one does not fit beside those that are open. Close one of them and try again.", mb(crate::net::SPOOL_MAX)),
+        "net-no-room" => return alloc::format!("Aether keeps at most {} MB of PDFs from the network at once, and this one does not fit beside those that are open or loading. Close one of them and try again.", mb(crate::net::SPOOL_MAX)),
         "net-no-home" => return alloc::format!("This PDF is larger than {held} MB. To open it, Aether must keep it in your home folder for a while, and this session has none."),
         "net-too-large" => "The server did not send the PDF you asked for.",
+        "net-no-write" => return alloc::format!("This PDF is larger than {held} MB. To open it, Aether must keep it in your home folder for a while, and Aether is not allowed to write there."),
         "net-disk" => "This PDF could not be saved to the disk while it was loading. The disk may be full.",
         "net-timeout" => "This PDF took too long to load.",
         "net-lost" => "This PDF did not arrive completely. Try again.",
@@ -544,6 +561,9 @@ pub fn take(
         // A PDF that did not come is not one that is not there.
         (Err(_), Some(why)) => {
             Line::new(b":: AETHER: pdf -> ").put(b"FAIL reason=").put(why.as_bytes()).put(b" bytes=0 ::").wire();
+            if crate::PAGES_LANE {
+                Line::new(b":: AETHER: page says=").put(refusal(why).as_bytes()).put(b" ::").wire();
+            }
             return (Ok((refused_page(path, why), String::from(path))), None);
         }
         (Err(e), None) => return (Err(e), None),
