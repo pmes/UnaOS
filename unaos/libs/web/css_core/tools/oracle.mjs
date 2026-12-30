@@ -1,6 +1,7 @@
 // CSSCORE (SR47) M3: the Chromium oracle over EYES's 18 Aether cases.
 //
-//   node tools/oracle.mjs [<git-ref>]     (from unaos/libs/web/css_core; default ref exec-aether-see)
+//   node tools/oracle.mjs [<git-ref>]     (from unaos/libs/web/css_core; default ref HEAD; the version of the
+//   browser is written in every answer. WPT_DIR: a directory that holds the five WPT files, read in place of fetching)
 //
 // It also captures the STRESS set into tests/oracle-stress/: CSSCORE's own pages (tests/oracle-pages/*.html,
 // written to hit what the EYES corpus does not: layers, nesting, @supports, MQ4 ranges, var() cycles, calc
@@ -11,7 +12,7 @@
 // at the case's viewport, runs its scripts, and reports (a) the serialized DOM as a JSON element tree,
 // (b) the text of every <style> element in document order, and (c) getComputedStyle() of 20 named
 // properties for every element. tests/oracle.rs runs css_core's cascade over (a)+(b) and compares with (c),
-// so only the CSS side is judged (the DOM is Chromium's own). Pages are read with `git show`, never merged.
+// so only the CSS side is judged (the DOM is Chromium's own). Pages are read with `git show`.
 import { createRequire } from 'module';
 import { execFileSync } from 'child_process';
 import { writeFileSync, readFileSync, mkdtempSync } from 'fs';
@@ -25,7 +26,7 @@ export const PROPS = ['display', 'position', 'color', 'background-color', 'font-
   'font-family', 'line-height', 'text-align', 'text-decoration-line', 'white-space', 'visibility', 'list-style-type',
   'border-top-width', 'border-top-style', 'border-left-color', 'padding-top', 'margin-top', 'flex-direction'];
 
-const ref = process.argv[2] || 'exec-aether-see';
+const ref = process.argv[2] || 'HEAD';
 const sha = execFileSync('git', ['rev-parse', ref]).toString().trim();
 const suite = 'tools/eyes/suites/aether';
 const cases = [];
@@ -64,6 +65,7 @@ async function capture(src, fileName, w, h, out, meta) {
 }
 
 for (const c of cases) {
+  if (parseInt(c.name, 10) > 16) continue; // the suite has grown; tests/oracle.rs holds css_core to these 18 cases
   const src = execFileSync('git', ['show', `${ref}:${suite}/${c.page}`]);
   await capture(src, c.page.split('/').pop(), c.w, c.h, `tests/oracle/${c.name}.json`,
     { case: c.name, page: `${suite}/${c.page}`, ref, commit: sha });
@@ -78,7 +80,7 @@ for (const [n, w, h] of stress) {
 }
 const WPT = 'https://raw.githubusercontent.com/web-platform-tests/wpt/70b4854e7f37705a169be05bd59b816d4fc5aeaa/css/selectors/';
 for (const f of ['is-nested.html', 'is-specificity.html', 'has-specificity.html', 'not-specificity.html', 'is-where-pseudo-classes.html']) {
-  const src = execFileSync('curl', ['-sSfL', '--max-time', '120', WPT + f]);
+  const src = process.env.WPT_DIR ? readFileSync(join(process.env.WPT_DIR, f)) : execFileSync('curl', ['-sSfL', '--max-time', '120', WPT + f]);
   await capture(src, f, 800, 600, `tests/oracle-stress/wpt-${f.replace('.html', '')}.json`, { case: `wpt-${f.replace('.html', '')}`, page: WPT + f });
 }
 await browser.close();

@@ -895,3 +895,36 @@ read = "https://github.com/web-platform-tests/wpt"
 probe = "head"
 path = "css/selectors"
 how = "commit id and SHA-256; fixtures in the tree"
+
+[[outside]]
+name = "Chromium (font_core answers)"
+pinned = "159.0.8154.112"
+latest = "159.0.8154.112"
+file = "unaos/libs/text/font_core/oracle/vectors.txt"
+at = "headless Chromium 159.0.8154.112"
+read = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json"
+probe = "page"
+match = '"Stable","version":"([0-9.]+)"'
+how = "widths, line starts and rasters by the oracle/ scripts, frozen in the tree"
+
+[[outside]]
+name = "Chromium (css_core and aether style answers)"
+pinned = "159.0.8154.112"
+latest = "159.0.8154.112"
+file = "unaos/libs/web/css_core/tests/oracle/01-blog-article.json"
+at = "\"chromium\":\"159.0.8154.112\""
+read = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json"
+probe = "page"
+match = '"Stable","version":"([0-9.]+)"'
+how = "27 pages by tools/oracle.mjs; the version is written in each"
+
+[[outside]]
+name = "Chromium (html_core answers)"
+pinned = "159.0.8154.112"
+latest = "159.0.8154.112"
+file = "unaos/libs/web/html_core/tests/data/eyes/SOURCE.txt"
+at = "159.0.8154.112"
+read = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json"
+probe = "page"
+match = '"Stable","version":"([0-9.]+)"'
+how = "22 pages by tests/oracle/outer_html.cjs, and html5lib's documents live"

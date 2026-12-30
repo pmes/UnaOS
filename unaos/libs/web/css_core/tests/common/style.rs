@@ -44,7 +44,7 @@ h3 { font-size: 1.17em; margin-block: 1em; font-weight: bold }
 h4 { margin-block: 1.33em; font-weight: bold }
 h5 { font-size: 0.83em; margin-block: 1.67em; font-weight: bold }
 h6 { font-size: 0.67em; margin-block: 2.33em; font-weight: bold }
-table { display: table; border-collapse: separate; border-spacing: 2px; border-color: gray; box-sizing: border-box }
+table { display: table; border-collapse: separate; border-spacing: 2px; box-sizing: border-box }
 caption { display: table-caption; text-align: -webkit-center }
 colgroup { display: table-column-group }
 col { display: table-column }

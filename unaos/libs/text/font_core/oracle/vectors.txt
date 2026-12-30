@@ -4,7 +4,7 @@ https://www.unicode.org/Public/18.0.0/ucd/LineBreak.txt  ae8cf1970c73f3f1a12d778
 https://www.unicode.org/Public/18.0.0/ucd/auxiliary/LineBreakTest.txt  fd9ff9eca411080085b41471bba79ae19d9db2e16924f9770b8509f1affd3f95  tests/linebreak.rs (full, fetched) + oracle/filter_lbtest.py -> tests/data/lbtest_subset.txt
 # Fonts: the container's /usr/share/fonts (DejaVu 2.37, Liberation 2.x, TLWG Loma) — identified by sha256 in tests/data/kat_data.rs.
 # Table oracle: fontTools 4.69.1 (pip), oracle/gen_kat.py -> tests/data/kat_data.rs.
-# Pixel/width/line oracle: headless Chromium 1194 (/opt/pw-browsers), oracle/chromium_oracle.js, oracle/chromium_lines.js,
+# Pixel/width/line oracle: headless Chromium 159.0.8154.112 (Chrome for Testing, driven by Playwright 1.66.1), oracle/chromium_oracle.js, oracle/chromium_lines.js,
 #   frozen slices via oracle/capture_kats.py -> tests/data/chrome_kats.rs and tests/data/chrome_lines.tsv.
 # FONTBIDI (SR56) UCD 18.0.0 inputs — oracle/gen_ucd.py -> src/ucd/*.rs (data only); conformance files fetched at test time (tests/common vector_file, SKIP offline).
 https://www.unicode.org/Public/18.0.0/ucd/UnicodeData.txt  0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950
@@ -35,7 +35,7 @@ https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoN
 https://raw.githubusercontent.com/harfbuzz/harfbuzz/main/src/ms-use/IndicShapingInvalidCluster.txt  02024d4289864665721e14ec99eb320ce187f289514b793449b4f6a8ddaf5944  Microsoft's Indic_Shaping_Invalid_Cluster data -> oracle/gen_ucd.py -> src/ucd/vowel_constraints.rs
 # Glyph-level shaping oracle: HarfBuzz 15.0.0 via uharfbuzz 0.57.0 (pip, test-time only) -> oracle/gen_shape_kat.py -> tests/data/hb_shape_kat.tsv
 # Synthetic font tests/data/fontbidi_synth.ttf (20 KB, DejaVu Sans subset + feaLib features): oracle/make_synthetic_font.py (fontTools 4.69.1)
-# Paragraph oracle: Chromium 1194 -> oracle/run_fontbidi.sh -> tests/data/fontbidi_chrome.tsv (measureText + grapheme visual order)
+# Paragraph oracle: Chromium 159.0.8154.112 -> oracle/run_fontbidi.sh -> tests/data/fontbidi_chrome.tsv (measureText + grapheme visual order)
 # FONTHINT (SR62, SR10836): FreeType 2.15.0 source, read as the reference for the hinters; oracle/gen_autofit.py reads its
 #   src/autofit/{afblue.dat,afscript.h,afranges.c,afstyles.h,afadjust.c,afadjust.h} -> src/hint/autofit_tables.rs (data only:
 #   blue strings, reference characters, Unicode ranges, style order, which characters carry which accents).

@@ -87,12 +87,12 @@ const NAMED: &[(&str, u32)] = &[
     ("springgreen", 0x00ff7f), ("steelblue", 0x4682b4), ("tan", 0xd2b48c), ("teal", 0x008080), ("thistle", 0xd8bfd8),
     ("tomato", 0xff6347), ("turquoise", 0x40e0d0), ("violet", 0xee82ee), ("wheat", 0xf5deb3), ("white", 0xffffff),
     ("whitesmoke", 0xf5f5f5), ("yellow", 0xffff00), ("yellowgreen", 0x9acd32),
-    // CSS Color 4 §6.2 system colors, as Chromium 141 resolves them in the light color scheme (probed)
+    // CSS Color 4 §6.2 system colors, as Chromium 159 resolves them in the light color scheme (probed)
     ("canvas", 0xffffff), ("canvastext", 0x000000), ("linktext", 0x0000ee), ("visitedtext", 0x551a8b),
     ("activetext", 0xff0000), ("buttonface", 0xefefef), ("buttontext", 0x000000), ("buttonborder", 0x000000),
     ("field", 0xffffff), ("fieldtext", 0x000000), ("graytext", 0x808080), ("threedface", 0xefefef),
-    ("highlighttext", 0x000000), ("selecteditem", 0x1967d2), ("selecteditemtext", 0xffffff), ("mark", 0xffff00),
-    ("marktext", 0x000000), ("accentcolor", 0xefefef), ("accentcolortext", 0x000000),
+    ("highlighttext", 0xffffff), ("selecteditem", 0x1967d2), ("selecteditemtext", 0xffffff), ("mark", 0xffff00),
+    ("marktext", 0x000000), ("accentcolor", 0x0075ff), ("accentcolortext", 0xffffff),
 ];
 
 fn from_u32(v: u32) -> Rgba {

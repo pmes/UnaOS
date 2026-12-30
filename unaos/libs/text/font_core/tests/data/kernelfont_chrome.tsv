@@ -1,4 +1,4 @@
-# KERNELFONT (B359): Chromium 1194 canvas.measureText of the login-screen strings (oracle/run_kernelfont.sh)
+# KERNELFONT (B359): Chromium 159.0.8154.112 canvas.measureText of the login-screen strings (oracle/run_kernelfont.sh)
 # id	font	size	measure	text
 body115_40	DejaVuSansMono.ttf	11.5	34.617919921875	UnaOS
 body115_41	DejaVuSansMono.ttf	11.5	41.54150390625	Log In

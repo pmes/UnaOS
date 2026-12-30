@@ -10,7 +10,7 @@
 //! them); `errors` counts them.
 //!
 //! Processing instructions (the 2026 spec's §13.2.5.80–84) are behind [`TokenizerOpts::processing_instructions`],
-//! off by default: shipping Chromium and the pinned tree-construction corpus still treat `<?` as a bogus comment.
+//! off by default (QUEUE HTMLPIDEFAULT): Chromium 141 took `<?` for a bogus comment, Chromium 159 and WPT's tests do not.
 
 use alloc::collections::{BTreeSet, VecDeque};
 use alloc::string::String;

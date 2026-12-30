@@ -238,7 +238,7 @@ fn login_mock_vs_chromium_rasters() {
     let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|x| x.ok()).map(|x| x.path()).filter(|p| p.extension().is_some_and(|x| x == "meta")).collect();
     names.sort();
     let mut acc: std::collections::BTreeMap<String, (usize, usize, f64)> = Default::default();
-    let mut tsv = String::from("# KERNELFONT (B359): Chromium 1194 canvas.measureText of the login-screen strings (oracle/run_kernelfont.sh)\n# id\tfont\tsize\tmeasure\ttext\n");
+    let mut tsv = String::from("# KERNELFONT (B359): Chromium 159.0.8154.112 canvas.measureText of the login-screen strings (oracle/run_kernelfont.sh)\n# id\tfont\tsize\tmeasure\ttext\n");
     for p in names {
         let id = p.file_stem().unwrap().to_string_lossy().to_string();
         let meta: std::collections::BTreeMap<String, String> =

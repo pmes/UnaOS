@@ -183,7 +183,7 @@ fn chromium_domparser_on_html5lib_corpus() {
     let mut diffs = Vec::new();
     for ((name, data), want) in inputs.iter().zip(outs) {
         let want = want.str().unwrap_or_default();
-        let got = ser(&parse_document(data, ParseOpts::default()));
+        let got = ser(&parse_document(data, ParseOpts { processing_instructions: true, ..ParseOpts::default() }));
         if got == want {
             agree += 1;
         } else {
@@ -194,12 +194,15 @@ fn chromium_domparser_on_html5lib_corpus() {
     for d in &diffs {
         println!("DIFF {d}");
     }
-    // Where Chromium 141 departs from the spec, html5lib (and we) follow the spec; these are the only allowed
+    // Where Chromium 159 departs from the spec, the vectors (and we) follow the spec; these are the only allowed
     // disagreements (each one passes its html5lib vector in m2_tree):
-    //   noscript01.dat#12 — Chromium closes <noscript> at the ignored <head> start tag (comment lands in <head>);
-    //   tests25.dat#7     — Chromium closes the obsolete <command> immediately (void-like), "A" becomes its sibling;
-    //   webkit02.dat#15   — Chromium's adoption agency reopens <em> as well as <b> inside <aside>.
-    const KNOWN_CHROMIUM_DEVIATIONS: &[&str] = &["noscript01.dat#12 ", "tests25.dat#7 ", "webkit02.dat#15 "];
+    //   plain-text-unsafe.dat#23, tests19.dat#47..50 — a U+FFFD from the source does not clear Chromium's frameset-ok flag;
+    //   plain-text-unsafe.dat#24, #25 — Chromium writes U+FFFD for a NUL after `<` and in CDATA at an integration point;
+    //   search-element.dat#3..7 — Chromium does not have <search> among the special elements.
+    const KNOWN_CHROMIUM_DEVIATIONS: &[&str] = &["plain-text-unsafe.dat#23 ",
+        "plain-text-unsafe.dat#24 ", "plain-text-unsafe.dat#25 ", "tests19.dat#47 ", "tests19.dat#48 ", "tests19.dat#49 ",
+        "tests19.dat#50 ", "search-element.dat#3 ", "search-element.dat#4 ", "search-element.dat#5 ", "search-element.dat#6 ",
+        "search-element.dat#7 "];
     let unexpected: Vec<_> = diffs.iter().filter(|d| !KNOWN_CHROMIUM_DEVIATIONS.iter().any(|k| d.starts_with(k))).collect();
     assert!(unexpected.is_empty(), "{} unexpected disagreements with Chromium", unexpected.len());
 }

@@ -4,5 +4,5 @@ exec-aether-see @ b530ccd0, tools/eyes/suites/aether/corpus/*.html.
 
 *.chromium.html are Chromium's `document.documentElement.outerHTML` for each page loaded from file:// with
 JavaScript disabled (so the parser runs with the scripting flag off, as html_core does), produced by
-tests/oracle/outer_html.cjs (Playwright 1.56.1, /opt/pw-browsers chromium-1194). Regenerate with:
+tests/oracle/outer_html.cjs (Playwright 1.66.1, Chrome for Testing headless shell 159.0.8154.112). Regenerate with:
   NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers node tests/oracle/outer_html.cjs tests/data/eyes
