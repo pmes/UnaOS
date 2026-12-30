@@ -48,10 +48,10 @@ Read from the source, not run. Paths are under `unaos/crates/kernel/src/`. The c
 - `SYS_CLOSE` takes the handle by compare-and-swap, closes only if slot, owner and generation are the caller's, and answers 0 or
   `-EBADF`. The number and the argument are as they were; una-abi is not touched.
 - The end of a program uses the same road, without waiting. x86's idle service sends its FINs; on aarch64 the `net-tick` task polls the
-  stack from a program's first socket on (round 2; round 1 said the main loop did, but that call was compiled in no kernel).
+  stack while a program has a socket or one is closing, and for 10 s after (round 2; round 1 said the main loop did, but that call was compiled in no kernel).
 
 ## The limit (SR10741)
-- 32 slots for the machine, 6 for one program, 24 for all programs together (28 in round 1), 4 for their lookups, 4 always the kernel's (DNS, SNTP).
+- 32 slots for the machine, 6 for one program, 24 for all programs together (28 in round 1), 2 lookups for one program beside them, 28 in all, 4 always the kernel's (DNS, SNTP).
   32 because aarch64 keeps one bit per slot in a `u32` (`LOOKUPS`); 6 because the handle table has room for 7.
 - Cost on x86, from `nm -S` of a kernel built with `netring3,smolnet,witness`: TCP rings 163840, UDP data 65536, UDP metadata
   12288, socket storage 17056, the stack itself 4984 bytes: 263704 in all (257.5 KiB), always there. One slot is 6944 bytes in the

@@ -30878,9 +30878,12 @@ const SOCKCLOSE_ROUNDS: usize = crate::net_phy::net6::NSOCK + 8;
 /// `tests sockclose` for aarch64 (SR10749), run by the EL0 verdict task of QEMU `virt`; x86's twin is `smolnet::sockclose`. What
 /// differs: one core and no tick, so a program killed here is killed between two calls, not in a receive, and after the last
 /// socket call only the `net-tick` task polls: `idle_polls` counts them, and the closing connections must all end by them.
+///
+/// Two parts run on core 1 as kernel tasks, beside core 0, because here no two programs run at once and a system call is not
+/// interrupted: `ping` and `arp` while `net-tick` polls the same card (SR10740), and [`sockclose_handles`].
 #[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
 fn sockclose_witness() {
-    use crate::net_phy::net6::{close, connect, now_ms, open, polls, sock_use, ConnectOutcome, NSOCK, ROW_MAX};
+    use crate::net_phy::net6::{close, connect, now_ms, open, open_as, polls, service_poll, sock_use, ConnectOutcome, Refused, LOOKUP_MAX, NSOCK, ROW_MAX, TICKING};
     unsafe extern "C" {
         static unaos_sockclose_cycle: u8;
         static unaos_sockclose_cycle_end: u8;
@@ -30954,6 +30957,22 @@ fn sockclose_witness() {
     }
     wait(30_000, || sock_use(0).1 == RING3);
     let full = sock_use(0).1;
+    // SR10740: their sockets are open, so `net-tick` polls.
+    let ticking = TICKING.load(Ordering::SeqCst);
+    super::sched::spawn("sc-verbs", sockclose_verbs, 0, 1);
+    wait(60_000, || {
+        // `net-tick`'s own poll, as often as on a core with no other program: here four of them take turns with it.
+        (0..256).for_each(|_| service_poll());
+        SC_DONE.load(Ordering::Acquire) == 1
+    });
+    let [pings, arps, ..] = SC_COUNT.each_ref().map(|c| c.load(Ordering::Relaxed));
+    // SR10744: one entry of the first program's table is free; both cores take it, name it, read it back and clear it.
+    if let Some(&(_, asid)) = crowd.iter().flatten().next() {
+        super::sched::spawn("sc-handles", sockclose_handles, asid as usize, 1);
+        sockclose_handles(asid as usize);
+        wait(30_000, || SC_DONE.load(Ordering::Acquire) == 3);
+    }
+    let [_, _, turns, wiped] = SC_COUNT.each_ref().map(|c| c.load(Ordering::Relaxed));
     if let Some(m) = hold.get_mut(mode) {
         *m = 0;
     }
@@ -30970,14 +30989,74 @@ fn sockclose_witness() {
     }
     let quiet = wait(15_000, || sock_use(0).2 == 0);
     let idle = polls().wrapping_sub(p0);
+    // SR10740: with no socket left `net-tick` ends; a program that ends with open connections starts it again and has them closed.
+    let ended = wait(20_000, || !TICKING.load(Ordering::SeqCst));
+    let (again, _) = run(&hold, 30_000);
+    let restarted = again == want && TICKING.load(Ordering::SeqCst) && wait(15_000, || sock_use(0).2 == 0);
+    // SR10746: owners no program has.
+    let asks: alloc::vec::Vec<_> = (0..=LOOKUP_MAX).map(|_| 1000).chain([1001]).map(|o| open_as(o, false, true)).collect();
+    asks.iter().flatten().for_each(|&sid| close(sid));
+    let lookups = asks.iter().enumerate().all(|(i, r)| if i == LOOKUP_MAX { matches!(r, Err(Refused::Program)) } else { r.is_ok() });
     let (_, used, closing) = sock_use(0);
-    let ok = cycled == SOCKCLOSE_ROUNDS as i64 && cycle_left == 0 && threads == want && race_left == 0 && ends == ENDS && end_left == 0
+    let more = ticking && pings == SC_PINGS && arps == SC_ROUNDS && wiped == 0 && turns == 2 * SC_TURNS && ended && restarted && lookups;
+    let ok = more && cycled == SOCKCLOSE_ROUNDS as i64 && cycle_left == 0 && threads == want && race_left == 0 && ends == ENDS && end_left == 0
         && full == RING3 && refused == 23 && crowd_left == 0 && together > 8 && quiet && idle > 0 && used == used0;
     serial_println!(
-        ":: SOCKCLOSE: arch=aarch64 table={} per_program={} cycled={} want={} left={} ended_holding={}/{} last={} left={} threads={}/{} left={} crowd={} next={} closing={}->{} left={} idle_polls={} in_use={}->{} closing={} ms={} -> {} ::",
-        NSOCK, ROW_MAX, cycled, SOCKCLOSE_ROUNDS, cycle_left, ends, ENDS, last, end_left, threads, want, race_left, full, refused, before,
-        together, crowd_left, idle, used0, used, closing, now_ms() - t0, if ok { "PASS" } else { "FAIL" }
+        ":: SOCKCLOSE: arch=aarch64 table={} per_program={} cycled={} want={} left={} ended_holding={}/{} last={} left={} threads={}/{} left={} crowd={} next={} net_tick={} ping={}/{} arp={}/{} handles_wiped={}/{} closing={}->{} left={} idle_polls={} net_tick_ended={} restarted={} lookups={} in_use={}->{} closing={} ms={} -> {} ::",
+        NSOCK, ROW_MAX, cycled, SOCKCLOSE_ROUNDS, cycle_left, ends, ENDS, last, end_left, threads, want, race_left, full, refused, ticking,
+        pings, SC_PINGS, arps, SC_ROUNDS, wiped, turns, before, together, crowd_left, idle, ended, restarted, lookups, used0, used, closing, now_ms() - t0, if ok { "PASS" } else { "FAIL" }
     );
+}
+
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+const SC_ROUNDS: u32 = 5;
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+const SC_PINGS: u32 = SC_ROUNDS * 4;
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+const SC_TURNS: u32 = 200_000;
+/// Echo replies, ARP answers, handle turns, handles found wiped.
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+static SC_COUNT: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+/// Parts over: the verbs, then the two sides of the handle test.
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+static SC_DONE: AtomicU32 = AtomicU32::new(0);
+
+/// The two shell verbs; the address is forgotten before each `arp`, so that it asks the wire.
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+fn sockclose_verbs(_: usize) {
+    use crate::net_phy::net6::{arp, neigh_forget, ping};
+    for _ in 0..SC_ROUNDS {
+        SC_COUNT[0].fetch_add(ping([10, 0, 2, 2], 4).map_or(0, |p| p.received as u32), Ordering::Relaxed);
+        neigh_forget();
+        SC_COUNT[1].fetch_add(arp([10, 0, 2, 2]).is_some() as u32, Ordering::Relaxed);
+    }
+    SC_DONE.fetch_add(1, Ordering::Release);
+}
+
+/// SR10744: what two threads that open and close do to their table, on two cores at once: take an entry, name it, read the name
+/// back, clear it. With the old order of [`handle_clear`] (freed, then wiped) one side wipes the name the other has just written.
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+fn sockclose_handles(asid: usize) {
+    let asid = asid as u64;
+    let (mut turns, mut wiped) = (0, 0);
+    let t0 = crate::net_phy::net6::now_ms();
+    while turns < SC_TURNS && crate::net_phy::net6::now_ms() - t0 < 20_000 {
+        let Some(h) = handle_install(asid, HANDLE_RESERVING) else {
+            core::hint::spin_loop();
+            continue;
+        };
+        handle_set_kind(asid, h, KIND_SOCKET);
+        handle_set_rights(asid, h, 1);
+        turns += 1;
+        for _ in 0..8 {
+            core::hint::spin_loop();
+        }
+        wiped += (handle_kind(asid, h) != KIND_SOCKET || HANDLE_RIGHTS[asid as usize][h].load(Ordering::Acquire) != 1) as u32;
+        handle_clear(asid, h);
+    }
+    SC_COUNT[2].fetch_add(turns, Ordering::Relaxed);
+    SC_COUNT[3].fetch_add(wiped, Ordering::Relaxed);
+    SC_DONE.fetch_add(1, Ordering::Release);
 }
 #[cfg(not(all(feature = "net6", feature = "virt_el0", feature = "witness")))]
 #[allow(dead_code)]

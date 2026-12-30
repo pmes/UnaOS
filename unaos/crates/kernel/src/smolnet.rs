@@ -371,12 +371,14 @@ const DNS_QUERY: &[u8] = &[
 const NSOCK: usize = 32;
 /// SOCKLIMIT (SR10741): sockets one program may hold; its next `SYS_SOCKET` answers -EMFILE. Its handle table has room for 7.
 pub const ROW_MAX: usize = 6;
-/// Sockets all programs together may hold, and lookups under way for them at once ([`LOOKUP_OWNER`], SR10746): the last four
-/// slots are the kernel's own (its DNS, SNTP), whatever programs do.
+/// Sockets all programs together may hold. Their name lookups come beside them, [`LOOKUP_MAX`] for one program (SR10746), and
+/// the last [`KERNEL_MIN`] slots are the kernel's own (its DNS, SNTP), whatever programs do.
 const RING3_MAX: usize = NSOCK - 8;
-const LOOKUP_MAX: usize = 4;
-/// The owner of a socket that carries a program's name lookup: no handle names it, and it counts as no program's.
-const LOOKUP_OWNER: usize = usize::MAX - 1;
+const LOOKUP_MAX: usize = 2;
+const KERNEL_MIN: usize = 4;
+/// The owner of a socket that carries a lookup for row `r` is `LOOKUP_OWNER + r`: no handle names it, and it is none of the
+/// program's six. The kernel's own is `usize::MAX`.
+const LOOKUP_OWNER: usize = usize::MAX / 2;
 /// SOCKCLOSE (SR10740): places for TCP connections whose socket is closed and whose goodbye is not over (the FIN is out, the
 /// peer's answer is awaited), beside a full table. They hold a stream-buffer set and a place in the socket set, never a `reg`
 /// slot. A socket that closes brings its own place with it, so any number may close at once; an open looks for room ([`make_room`]).
@@ -960,14 +962,17 @@ fn held(stack: &SmolStack, mine: impl Fn(usize) -> bool) -> usize {
     stack.reg.iter().flatten().filter(|(_, o, _)| mine(*o)).count()
 }
 
-/// SOCKLIMIT (SR10741): a free slot `owner` may have: a program within [`ROW_MAX`] and [`RING3_MAX`], programs' lookups within
+/// SOCKLIMIT (SR10741): a free slot `owner` may have: a program within [`ROW_MAX`] and [`RING3_MAX`], its lookups within
 /// [`LOOKUP_MAX`], the kernel any.
 fn slot_for(stack: &SmolStack, owner: usize) -> Result<usize, Refused> {
-    if owner < LOOKUP_OWNER && held(stack, |o| o == owner) >= ROW_MAX {
-        return Err(Refused::Program);
-    }
-    if (owner < LOOKUP_OWNER && held(stack, |o| o < LOOKUP_OWNER) >= RING3_MAX) || (owner == LOOKUP_OWNER && held(stack, |o| o == owner) >= LOOKUP_MAX) {
-        return Err(Refused::Machine);
+    if owner != usize::MAX {
+        let sock = owner < LOOKUP_OWNER;
+        if held(stack, |o| o == owner) >= if sock { ROW_MAX } else { LOOKUP_MAX } {
+            return Err(Refused::Program);
+        }
+        if (sock && held(stack, |o| o < LOOKUP_OWNER) >= RING3_MAX) || held(stack, |o| o != usize::MAX) >= NSOCK - KERNEL_MIN {
+            return Err(Refused::Machine);
+        }
     }
     stack.reg.iter().position(|s| s.is_none()).ok_or(Refused::Machine)
 }
@@ -1414,21 +1419,24 @@ pub fn sock_valid(row: usize, sid: usize, generation: u32) -> bool {
 /// in-flight connection or bound port survives the hand-off. After the move the GRANTOR's original
 /// handle is owner-mismatched (dead), so a socket has exactly ONE owner at any instant — the teardown
 /// (`free_row_sockets`) and the gen fence both stay single-owner-correct.
-pub fn reassign_owner(sid: usize, generation: u32, from_row: usize, new_row: usize) -> bool {
+///
+/// SR10746: `None` when it cannot be done now, and nothing was touched: `STACK` is busy (it never waits, so the caller may hold
+/// the deposit), or `new_row` is at its limit, which is asked in the same hold as the move.
+pub fn reassign_owner(sid: usize, generation: u32, from_row: usize, new_row: usize) -> Option<bool> {
     if sid >= NSOCK {
-        return false;
+        return Some(false);
     }
-    let mut g = STACK.lock();
-    let Some(stack) = g.as_mut() else { return false };
+    let mut g = STACK.try_lock()?;
+    let Some(stack) = g.as_mut() else { return Some(false) };
     match stack.reg[sid] {
-        Some((handle, owner, kind))
-            if owner == from_row && SOCK_GEN[sid].load(Ordering::Acquire) == generation
-                && (new_row == from_row || held(stack, |o| o == new_row) < ROW_MAX) => // SR10746: the receiver's own limit
-        {
+        Some((handle, owner, kind)) if owner == from_row && SOCK_GEN[sid].load(Ordering::Acquire) == generation => {
+            if new_row != from_row && held(stack, |o| o == new_row) >= ROW_MAX {
+                return None; // SR10746: the receiver's own limit
+            }
             stack.reg[sid] = Some((handle, new_row, kind));
-            true
+            Some(true)
         }
-        _ => false, // free, absent, stale (freed+reused), or already moved away from the sender
+        _ => Some(false), // free, absent, stale (freed+reused), or already moved away from the sender
     }
 }
 
@@ -2388,11 +2396,11 @@ pub fn resolve(host: &str) -> Option<[u8; 4]> {
     lookup(host, false).ok().flatten()
 }
 
-/// `ring3` (SR10746): a program asked ([`Sock::lookup`]), so the socket is one of [`LOOKUP_MAX`], never of the kernel's four; with
+/// `ring3` (SR10746): a program asked ([`Sock::lookup`]), so the socket is one of its [`LOOKUP_MAX`], never of the kernel's four; with
 /// all of them out it waits for one as long as a lookup may take. `Err`: none came free, and nothing was asked.
 fn lookup(host: &str, ring3: bool) -> Result<Option<[u8; 4]>, ()> {
     let server = dns_server();
-    let owner = if ring3 { LOOKUP_OWNER } else { usize::MAX };
+    let owner = if ring3 { LOOKUP_OWNER + crate::arch::memory::current_slot().unwrap_or(crate::procslot::ROW_ID_MAX + 1) } else { usize::MAX };
     let end = now_ms() + 2 * crate::net_dns::RESEND_MS;
     let (s, txid) = loop {
         if let Some(l) = lookup_open(owner) {
@@ -3547,7 +3555,7 @@ unaos_sockclose_race_end:
 /// (-EMFILE). No slot may stay taken, and every connection must be let go. No server there: SKIP, which the lane refuses.
 #[cfg(feature = "witness")]
 pub mod sockclose {
-    use super::{close_own, e1000, sock_gen, sock_use, stack_close, stack_connect, stack_open_tcp, ConnectOutcome, Sock, NSOCK, RING3_MAX, ROW_MAX};
+    use super::{close_own, e1000, reassign_owner, sock_gen, sock_use, stack_close, stack_connect, stack_open_tcp, ConnectOutcome, Refused, Sock, LOOKUP_MAX, LOOKUP_OWNER, NSOCK, RING3_MAX, ROW_MAX};
     use crate::arch::ms;
     use crate::arch::sched::sleep_ticks;
     use crate::arch::syscall::{bg_kill, bg_poll, spawn_user_image_bg, BgPoll};
@@ -3610,6 +3618,28 @@ pub mod sockclose {
         let up = matches!(stack_connect(sid, [10, 0, 2, 100], 80), ConnectOutcome::Established);
         stack_close(sid);
         up
+    }
+
+    /// SR10746: `mine` has one place left and two sockets are handed to it, as by two of its threads that both asked for room
+    /// before: one moves, the other stays its sender's, and moves when a place is free again.
+    fn handover(mine: usize, other: usize) -> bool {
+        let take = |sid| (0..200).find_map(|_| reassign_owner(sid, sock_gen(sid), other, mine).or_else(|| { sleep_ticks(1); None }));
+        let have: alloc::vec::Vec<usize> = (1..ROW_MAX).filter_map(|_| Sock::open(mine, false).ok()).collect();
+        let (Ok(a), Ok(b)) = (Sock::open(other, false), Sock::open(other, false)) else { return false };
+        let one = take(a) == Some(true) && take(b).is_none() && sock_use(mine).0 == ROW_MAX && sock_use(other).0 == 1;
+        have.iter().for_each(|&sid| stack_close(sid));
+        let two = take(b) == Some(true) && sock_use(other).0 == 0;
+        stack_close(a);
+        stack_close(b);
+        one && two && sock_use(mine).0 == 0
+    }
+
+    /// SR10746: a program at its limit of lookups is refused one more, and another program still gets its own.
+    fn lookups(mine: usize, other: usize) -> bool {
+        let open = |row| Sock::open(LOOKUP_OWNER + row, false);
+        let got: alloc::vec::Vec<_> = (0..=LOOKUP_MAX).map(|_| open(mine)).chain([open(other)]).collect();
+        got.iter().flatten().for_each(|&sid| stack_close(sid));
+        got.iter().enumerate().all(|(i, r)| if i == LOOKUP_MAX { *r == Err(Refused::Program) } else { r.is_ok() })
     }
 
     pub fn selftest() {
@@ -3679,15 +3709,17 @@ pub mod sockclose {
             foreign = if refused && own { "refused" } else { "CLOSED" };
         }
 
+        let (moved, asks) = (handover(mine, other), lookups(mine, other));
+
         let quiet = wait(15_000, || sock_use(0).2 == 0);
         let (_, used, closing) = sock_use(0);
         let ok = cycled == ROUNDS as i64 && cycle_left == 0 && threads == want && race_left == 0
             && full == RING3_MAX && refused == ENFILE && crowd_left == 0 && together > super::NCLOSE && ends == ENDS && end_left == 0
-            && held == ROW_MAX && kill_left == 0 && foreign == "refused" && quiet && used == used0;
+            && held == ROW_MAX && kill_left == 0 && foreign == "refused" && moved && asks && quiet && used == used0;
         serial_println!(
-            ":: SOCKCLOSE: table={} per_program={} cycled={} want={} left={} ended_holding={}/{} last={} left={} killed_holding={} left={} kill=\"{}\" threads={}/{} left={} crowd={} next={} closing={}->{} left={} foreign={} in_use={}->{} closing={} ms={} -> {} ::",
+            ":: SOCKCLOSE: table={} per_program={} cycled={} want={} left={} ended_holding={}/{} last={} left={} killed_holding={} left={} kill=\"{}\" threads={}/{} left={} crowd={} next={} closing={}->{} left={} foreign={} handover={} lookups={} in_use={}->{} closing={} ms={} -> {} ::",
             NSOCK, ROW_MAX, cycled, ROUNDS, cycle_left, ends, ENDS, last, end_left, held, kill_left as isize, said,
-            threads, want, race_left, full, refused, before, together, crowd_left, foreign, used0, used, closing,
+            threads, want, race_left, full, refused, before, together, crowd_left, foreign, moved, asks, used0, used, closing,
             ms().saturating_sub(t0), if ok { "PASS" } else { "FAIL" }
         );
     }

@@ -9312,17 +9312,20 @@ fn socket_id_of(row: usize, handle: u64, req: u32) -> Result<usize, i64> {
 /// under the current owner) fails the owner check: either way the received handle stays dead (fails
 /// `sock_valid`) — never rebinding to a different tenant, never re-migrating a moved socket.
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-fn xfer_socket_migrate(kind: u8, target: u64, from_row: u64, new_row: usize) {
+///
+/// False (SR10746): not now; nothing was touched, and the deposit must stay in the inbox.
+fn xfer_socket_migrate(kind: u8, target: u64, from_row: u64, new_row: usize) -> bool {
     if kind != KIND_SOCKET {
-        return;
+        return true;
     }
     let Ok(from_row) = usize::try_from(from_row) else {
-        return; // a disowned record (u64::MAX sender) owns nothing on 32-bit-usize targets either
+        return true; // a disowned record (u64::MAX sender) owns nothing on 32-bit-usize targets either
     };
     if let Some(sid) = ((target & 0xFFFF_FFFF) as usize).checked_sub(1) {
         let generation = (target >> 32) as u32;
-        crate::smolnet::reassign_owner(sid, generation, from_row, new_row);
+        return crate::smolnet::reassign_owner(sid, generation, from_row, new_row).is_some();
     }
+    true
 }
 
 /// SYS_BIND(handle, port) -> 0, or a negative errno. Binds the socket the handle names to a local UDP
@@ -14135,8 +14138,18 @@ fn sys_recv() -> i64 {
 /// U8x kernel-side check drives the SAME code path with scratch rows (no ring-3 detour, no duplicate
 /// logic). The SHARED_ROW refusal lives in the `sys_recv` wrapper above (a ring-3 caller invariant).
 fn sys_recv_for(row: usize) -> i64 {
+    loop {
+        if let Some(r) = recv_scan(row) {
+            return r;
+        }
+    }
+}
+
+/// One pass over the inbox. `None`: a socket could not be moved (SR10746) and waits in the inbox again; the next pass waits for
+/// the stack and asks for room before it claims.
+fn recv_scan(row: usize) -> Option<i64> {
     if row >= XFER_SLOT_TX.len() {
-        return EAGAIN; // defensive; a real ring-3 caller always has an in-range row
+        return Some(EAGAIN); // defensive; a real ring-3 caller always has an in-range row
     }
     let mut none = EAGAIN;
     for k in 0..NXFER {
@@ -14185,37 +14198,33 @@ fn sys_recv_for(row: usize) -> i64 {
         // (restore the tx — we own the slot, so a plain Release store is safe) and returns -EAGAIN.
         let Some(h) = handle_install(row, HANDLE_RESERVING) else {
             XFER_SLOT_TX[row][k].store(tx, Ordering::Release);
-            return EAGAIN;
+            return Some(EAGAIN);
         };
+        // SOCK-4: a received Socket cap MOVES the persistent socket's registry ownership to THIS row, so
+        // the moved cap actually resolves (`sock_valid` is owner-scoped). A no-op for non-Socket kinds; a stale deposit (socket
+        // freed+reused since XFER) fails the gen check inside and the received handle stays dead — no cross-tenant rebind. The
+        // migration also demands the transfer's SENDER (from the record) still OWNS the socket: a sender whose socket
+        // already moved to an earlier grantee cannot use a second deposit to steal it back (its residual
+        // CAP_GRANT handle is delegation-dead once ownership left it).
+        //
+        // SR10746: before anything of the deposit is consumed, and it never waits (NETDEVLOCK SR10339: a task killed in a sleep
+        // here never comes back, and nobody would release the slot). Refused, by a busy stack or because another thread of this
+        // program took its last place since `room` above: the entry is freed and the deposit is as it was.
+        #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+        if !xfer_socket_migrate(kind, target, XFER_REC_SENDER[(rec - 1) as usize].load(Ordering::Acquire), row) {
+            handle_clear(row, h);
+            XFER_SLOT_TX[row][k].store(tx, Ordering::Release);
+            return None;
+        }
         handle_set_kind(row, h, kind);
         handle_set_rights(row, h, rights);
         HANDLE_XFER_REC[row][h].store(rec, Ordering::Release); // the revocation hook, pre-live
         HANDLE_DERIV[row][h].store(node, Ordering::Release); // the derivation edge, pre-live (U8x)
-        // SOCK-4: a received Socket cap MOVES the persistent socket's registry ownership to THIS row, so
-        // the moved cap actually resolves (`sock_valid` is owner-scoped). Done after the handle install
-        // committed (a re-queue on a full table above never migrates), before the live value publish. A
-        // no-op for non-Socket kinds; a stale deposit (socket freed+reused since XFER) fails the gen
-        // check inside and the received handle stays dead — no cross-tenant rebind. The migration also
-        // demands the transfer's SENDER (from the record) still OWNS the socket: a sender whose socket
-        // already moved to an earlier grantee cannot use a second deposit to steal it back (its residual
-        // CAP_GRANT handle is delegation-dead once ownership left it). The whole line is knob-gated, so
-        // knob-off / aarch64 (where no socket is ever transferable) is byte-identical.
-        //
-        // NETDEVLOCK (LEDGER SR10339): the migration may SLEEP on the stack's lock, and a task killed in that sleep never
-        // comes back here. So the inbox slot is given back first: the reserved handle carries the record and the node now,
-        // and the teardown wipes a reserved handle, while it leaves a reserved SLOT to the frame that reserved it.
         xfer_slot_release(row, k); // consume the inbox slot (record ownership moved to the handle)
-        #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-        xfer_socket_migrate(
-            kind,
-            target,
-            XFER_REC_SENDER[(rec - 1) as usize].load(Ordering::Acquire),
-            row,
-        );
         handle_set(row, h, target);
-        return h as i64;
+        return Some(h as i64);
     }
-    none
+    Some(none)
 }
 
 /// SYS_CAP XREVOKE(transfer id): the SENDER invalidates a transfer it made. Single-level: the received
