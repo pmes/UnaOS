@@ -21,6 +21,7 @@ use std::process::{Command, Stdio};
 
 mod elf_out;
 mod src_along;
+mod user_elfs;
 mod vm_image;
 mod witness_owners;
 // KELFHASH (rmbp-ledger B709): the KELF.SHA record — ONE file the UEFI loader (which checks it before the jump) and
@@ -340,7 +341,7 @@ fn stage_testf(list: &std::path::Path, cache: &std::path::Path, volume: &std::pa
 }
 
 fn main() {
-    if src_along::command() || witness_owners::command() { return; }
+    if src_along::command() || witness_owners::command() || user_elfs::command() { return; }
     let workspace_dir = std::fs::canonicalize("..").unwrap();
     let target_dir = workspace_dir.join("target");
     let esp_dir = target_dir.join("x86_64_esp");
