@@ -53,3 +53,52 @@ fn a_stated_count_takes_no_memory() {
         assert_eq!(read(b), Err(Refusal::Truncated { what: "central directory" }));
     });
 }
+
+// ---- SIZEREAD-2: the cure read again by another hand ----
+
+/// SR2110: an entry stored as it is that says one byte and names eight million: the two are compared before anything is copied.
+#[test]
+fn a_stored_entry_is_compared_before_it_is_copied() {
+    let make = || {
+        let mut w = Writer::new();
+        w.add("a", &vec![7; 8 << 20], Method::Stored).unwrap();
+        let mut b = w.finish();
+        let at = b.windows(4).rposition(|w| w == b"PK\x01\x02").unwrap() + 24;
+        b[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+        b
+    };
+    within("a_stored_entry_is_compared_before_it_is_copied", 10, 1, make, |b| {
+        assert_eq!(read(b).unwrap().entries()[0].data(16), Err(Refusal::SizeMismatch { name: "a".into() }));
+    });
+}
+
+/// SR2085 on good input: what a program writes that does not know its sizes yet (general purpose bit 3, a local header of zeros, a data
+/// descriptor after the data), and one whose local header says ZIP64 where its directory does not need to. Both are read.
+#[test]
+fn a_writer_that_streams_is_read() {
+    let data = b"<model/>".repeat(1000);
+    let mut w = Writer::new();
+    w.add("a", &data, Method::Deflated).unwrap();
+    let b = w.finish();
+    let cd = b.windows(4).rposition(|w| w == b"PK\x01\x02").unwrap();
+    let local = |sizes: [u8; 4], extra: &[u8]| {
+        let mut o = b[..31].to_vec(); // the header and the name, "a"
+        o[6] |= 8;
+        o[14..18].fill(0);
+        o[18..22].copy_from_slice(&sizes);
+        o[22..26].copy_from_slice(&sizes);
+        o[28..30].copy_from_slice(&(extra.len() as u16).to_le_bytes());
+        o.extend(extra);
+        o.extend(&b[31..cd]);
+        o.extend([&b"PK\x07\x08"[..], &b[cd + 16..cd + 28]].concat()); // crc, stored size, size
+        let at = o.len() as u32;
+        o.extend(&b[cd..]);
+        o[at as usize + 8] |= 8;
+        let end = o.len() - 6;
+        o[end..end + 4].copy_from_slice(&at.to_le_bytes());
+        o
+    };
+    for z in [local([0; 4], &[]), local([0xFF; 4], &[&[1, 0, 16, 0][..], &[0; 16]].concat())] {
+        assert_eq!(read(&z).unwrap().by_name("a").unwrap().data(1 << 20).unwrap(), data);
+    }
+}
