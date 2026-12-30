@@ -14,10 +14,10 @@
   could tell whether any other file exists. Open since 5 October 2026.
 - **A page could read parts of another site's text** by loading it as a program and reading the error.
 - **An advertisement inside a page could read the whole address of that page**, with everything after the question mark.
-
 - **A web page could make the player open a film on this computer** and look at its pictures, and could tell which other files are
   there. It could also learn the name of your home folder from the player's error.
 - **A web page could read any picture or film of another site**, as you see it when you are signed in there.
+- **A file that someone else put on a site you use could act as you there**, when the site had asked the browser to keep it apart.
 - **When a page did not load, the page that says so could run a program** that was hidden in the address.
 
 These were found by a second check of the browser against the standard. Nobody is known to have used them.

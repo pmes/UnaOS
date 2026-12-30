@@ -280,15 +280,16 @@ pub fn form_base(el: usize) -> Option<String> {
     tree::by_document(dom::root_document(el)).filter(|id| *id != TOP).map(url_of)
 }
 
-/// Takes the submission of a form in a frame, or to another window. False: it is the page's own, for itself.
+/// Takes the submission of a form in a frame, or to another window, or in a sandbox that allows none. False: it is the page's own,
+/// for itself.
 pub fn submit(vm: &mut Vm, form: usize, submitter: Option<usize>, nav: &crate::forms::OpenDocument) -> bool {
-    if !in_frame(form) && !tab::sends_elsewhere(form, submitter) {
-        return false;
-    }
     let from = tree::by_document(dom::root_document(form)).unwrap_or(TOP);
     if tree::get(from).and_then(|c| c.sandbox).is_some_and(|s| !s.forms) {
         crate::js::host::console_out(2, &format!("Blocked form submission to '{}' because the form's frame is sandboxed and the 'allow-forms' permission is not set.", crate::js::clip(&nav.url, 120)));
         return true;
+    }
+    if !in_frame(form) && !tab::sends_elsewhere(form, submitter) {
+        return false;
     }
     if nav.body.is_some() && in_frame(form) {
         crate::ledger::record_dom("frame-post-not-sent");

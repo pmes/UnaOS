@@ -21,6 +21,8 @@ use std::sync::Arc;
 pub struct Identity {
     /// The serialized origin; None for an opaque one.
     pub origin: Option<String>,
+    /// The name of its origin as the page around it has it, an opaque one's too (SR2046).
+    pub known_as: String,
     /// The address of the page all the frames are in.
     pub top_url: String,
     /// Between the page and this frame there is a document of another site than the page's.
@@ -73,26 +75,27 @@ pub fn is_frame() -> bool {
     ME.with(|m| m.borrow().is_some())
 }
 
+/// Whether this thread's document is of nobody's origin: a frame's by what the page says, a tab's by its own policy (SR2020).
 pub fn is_opaque() -> bool {
-    me().is_some_and(|m| m.id.origin.is_none())
+    me().map_or_else(crate::security::page_sandboxed, |m| m.id.origin.is_none())
 }
 
 /// The origin of this thread's page at `url`, as its requests and its policies have it.
 pub fn origin_of(url: &str) -> Origin {
     match me() {
         Some(m) => m.id.origin.as_deref().map_or_else(|| m.opaque.clone(), Origin::of),
-        None => Origin::of(url),
+        None => crate::security::page_nobody().map_or_else(|| Origin::of(url), |n| n.0),
     }
 }
 
-/// The same, serialized for script (`self.origin`); None off a frame's thread.
+/// The same, serialized for script (`self.origin`); None where its address says it.
 pub fn serialized() -> Option<String> {
-    me().map(|m| m.id.origin.clone().unwrap_or_else(|| "null".into()))
+    me().map_or_else(|| crate::security::page_sandboxed().then(|| "null".into()), |m| Some(m.id.origin.clone().unwrap_or_else(|| "null".into())))
 }
 
 /// The same as [`crate::frames`] compares origins: an opaque one is itself and nothing else.
 pub fn context_origin() -> Option<String> {
-    me().map(|m| m.id.origin.clone().unwrap_or_else(|| format!("null#{:?}", m.opaque)))
+    me().map_or_else(|| crate::security::page_nobody().map(|n| n.1), |m| Some(m.id.origin.clone().unwrap_or_else(|| m.id.known_as.clone())))
 }
 
 fn site_beside(id: &Identity) -> String {

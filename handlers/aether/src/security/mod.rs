@@ -162,6 +162,8 @@ pub struct DocHeaders {
     pub referrer_policy: ReferrerPolicy,
     pub endpoints: Vec<(String, String)>,
     pub sandboxed: bool,
+    /// What the policies' `sandbox` leaves it: the strictest of each where there are several.
+    pub sandbox: Option<crate::frames::Sandbox>,
 }
 
 fn pending_headers() -> &'static Mutex<HashMap<String, DocHeaders>> {
@@ -199,7 +201,11 @@ pub fn set_document_headers(url: &str, headers: &[(String, String)]) {
             _ => {}
         }
     }
-    h.sandboxed = h.csp.iter().any(|p| !p.report_only && p.get("sandbox").is_some_and(|l| !l.iter().any(|t| t.eq_ignore_ascii_case("allow-same-origin"))));
+    h.sandbox = frame_load::sandbox_of(&h.csp);
+    if h.sandbox.is_some_and(|s| !s.scripts) {
+        h.csp.push(csp::Policy::parse("script-src 'none'", false, false)); // SR2020: by the one rule every script road asks
+    }
+    h.sandboxed = h.sandbox.is_some_and(|s| !s.same_origin);
     if let Ok(mut m) = pending_headers().lock() {
         if m.len() > 64 {
             m.clear();
@@ -218,6 +224,8 @@ pub struct Came {
     space: Option<address::Space>,
     /// What it and the frames in it were refused of the person's own (SR1948).
     refused: notice::Refused,
+    /// AETHER-TOP-SANDBOX (LEDGER SR2020): the origin of a document that its own policy leaves without one, and its name.
+    nobody: Option<(Origin, String)>,
 }
 
 impl Came {
@@ -228,7 +236,8 @@ impl Came {
         let (me, arrived) = (crate::frame_identity::get(), address::arrived());
         let space = arrived.0.or_else(|| me.as_ref().and_then(|i| i.space));
         let refused = me.map_or(arrived.1, |i| i.refused);
-        Came { id: N.fetch_add(1, std::sync::atomic::Ordering::Relaxed), headers, space, refused }
+        let nobody = headers.sandboxed.then(|| (Origin::opaque(), crate::frames::nobody()));
+        Came { id: N.fetch_add(1, std::sync::atomic::Ordering::Relaxed), headers, space, refused, nobody }
     }
 }
 
@@ -250,6 +259,25 @@ pub(crate) fn page_space() -> Option<address::Space> {
 /// Whether the page's own policy leaves it without an origin.
 pub(crate) fn page_sandboxed() -> bool {
     came().headers.sandboxed
+}
+
+/// The origin such a page has instead, and the name it is compared by.
+pub(crate) fn page_nobody() -> Option<(Origin, String)> {
+    came().nobody.clone()
+}
+
+/// The document of the tab came: its frames are in its sandbox, and it is what its policy leaves it (SR2020). A frame's own is what
+/// the page around it says (`frame_identity`).
+pub(crate) fn enter_sandbox() {
+    let (sandbox, nobody) = (came().headers.sandbox, page_nobody());
+    if !crate::frame_identity::is_frame() {
+        crate::frames::update(crate::frames::TOP, |c| {
+            c.sandbox = sandbox;
+            if let Some((_, name)) = nobody {
+                c.origin = name;
+            }
+        });
+    }
 }
 
 #[derive(Default)]
