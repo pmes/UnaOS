@@ -3984,7 +3984,7 @@ build_user_linux_hello_x86() {
 SELFBUILD_TCC_URL="https://github.com/TinyCC/tinycc.git"
 SELFBUILD_TCC_REV="43c7708b85681a2fd4451c8a541af4494a8919b2"
 SELFBUILD_BB_URL="https://github.com/mirror/busybox.git"
-SELFBUILD_BB_REV="371fe9f71d445d18be28c82a2a6d82115c8af19d"
+SELFBUILD_BB_REV="fc71374dfccd46448c62947269a35f1420d7ee28"   # tag 1_38_0 (SR10819; before: a 1.37.0.git commit of 2024-07-14)
 # SELFBUILD3 (B353): musl 1.2.6 (MIT; 1.2.5 until 2026-12-30, SR10819) — tag v1.2.6 is this commit on git.musl-libc.org and on the mirror;
 # musl's own hosts were refused by an egress proxy, so a GitHub mirror carries the fetch (the commit id pins the bytes). Staged as DATA under /lib.
 SELFBUILD_MUSL_VER="1.2.6"
@@ -4093,7 +4093,7 @@ build_selfbuild_x86() {
         _sb_skip 3 SYSKAT3.LNX "$(_sb_kat_why "$sb/SYSKAT3.LNX")"; rm -f "${WORKSPACE_DIR}/target/SYSKAT3.LNX"
     fi
     if ! _lnx_hostruns probe; then :   # LNXCROSS (B1012): busybox via the gcc driver (libc + libgcc): PROBE.LNX refused by name on darwin
-    elif [ ! -f "${WORKSPACE_DIR}/target/PROBE.LNX" ]; then
+    elif [ ! -f "${WORKSPACE_DIR}/target/PROBE.LNX" ] || ! _sb_at "$sb/busybox" "$SELFBUILD_BB_REV"; then
         if _selfbuild_fetch "$sb/busybox" "$SELFBUILD_BB_URL" "$SELFBUILD_BB_REV" \
             && ( cd "$sb/busybox" && make -s defconfig >/dev/null 2>&1 \
                  && sed -i 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/; s/^CONFIG_TC=y/# CONFIG_TC is not set/; s/^# CONFIG_FEATURE_SH_STANDALONE is not set/CONFIG_FEATURE_SH_STANDALONE=y/; s/^# CONFIG_FEATURE_PREFER_APPLETS is not set/CONFIG_FEATURE_PREFER_APPLETS=y/' .config \
