@@ -2991,6 +2991,9 @@ fn hover_now() -> Hover {
 ///
 /// `:: QUARRYHOVER: rows=ok sidebar=ok toolbar=ok repaints=<n> wheel_panes=<n> -> PASS ::`
 pub fn hover_selftest() {
+    /// Where each target was: in the surface, on the panel, and the window's origin.
+    static AT: crate::sync::Mutex<Vec<(usize, usize, i64, i64, usize, usize)>> = crate::sync::Mutex::new(Vec::new());
+    AT.lock().clear();
     let saved_focus = wm::focus_asid();
     let was_open = is_open();
     if !was_open {
@@ -3013,23 +3016,28 @@ pub fn hover_selftest() {
     let (pw, ph) = (pi.width as i32, pi.height as i32);
     let home = crate::pal::cursor::pos(pw, ph);
     // The three targets, in surface px: the first tree row, the first sidebar row below its header (Home), the
-    // List button — each at its centre, so the absolute report's rounding (<= 1 px) cannot miss.
-    let (tree_pt, side_pt, tool_pt, geom) = {
-        let guard = MODEL.lock();
-        let Some(m) = guard.as_ref() else { return };
-        let g = m.geom;
-        let ti = g.tree_pane().inner();
-        let sr = sidebar::rect(&g);
-        let l = toolbar::layout(&g);
-        (
-            (ti.x + ti.w / 2, ti.y + g.row_h() / 2),
-            (sr.x + sr.w / 2, sr.y + g.ts + g.row_h() + g.row_h() / 2),
-            (l.list.x + l.list.w / 2, l.list.y + l.list.h / 2),
-            g,
-        )
+    // List button — each at its centre, so the absolute report's rounding (<= 1 px) cannot miss. Each is read when it is
+    // driven: a window opened a moment ago takes its font and its place after the open. The tree starts at its first row,
+    // whatever folder the window opened on.
+    let (geom, scroll0) = {
+        let mut guard = MODEL.lock();
+        let Some(m) = guard.as_mut() else { return };
+        (m.geom, core::mem::replace(&mut m.tree_scroll, 0))
     };
-    let sc = info.scale.max(1);
-    let put = |(sx, sy): (usize, usize)| {
+    let put = |what: usize| {
+        let ((sx, sy), info) = {
+            let g = MODEL.lock().as_ref().map_or(geom, |m| m.geom);
+            let ti = g.tree_pane().inner();
+            let sr = sidebar::rect(&g);
+            let l = toolbar::layout(&g);
+            let pt = match what {
+                0 => (ti.x + ti.w / 2, ti.y + g.row_h() / 2),
+                1 => (sr.x + sr.w / 2, sr.y + g.ts + g.row_h() + g.row_h() / 2),
+                _ => (l.list.x + l.list.w / 2, l.list.y + l.list.h / 2),
+            };
+            (pt, wm::info(id).unwrap_or(info))
+        };
+        let sc = info.scale.max(1);
         let (px, py) = ((info.x + sx * sc) as i64, (info.y + sy * sc) as i64);
         // `set_abs` maps `ax * w / 32767` (floored): round the report UP so the pointer lands on or 1 px past the target.
         let ax = ((px * 32767 + pw as i64 - 1) / pw as i64) as i32;
@@ -3041,19 +3049,20 @@ pub fn hover_selftest() {
         let (cx, cy) = crate::pal::cursor::pos(pw, ph);
         let landed = (cx as i64 - px).abs() <= 1 && (cy as i64 - py).abs() <= 1;
         hover_poll();
+        AT.lock().push((sx, sy, px, py, info.x, info.y));
         (cover, landed)
     };
     let p0 = HOVER_PAINTS.load(Ordering::Relaxed);
     LAST_PTR.store(u64::MAX, Ordering::Relaxed);
-    let c1 = put(tree_pt);
+    let c1 = put(0);
     let h1 = hover_now();
     let p1 = HOVER_PAINTS.load(Ordering::Relaxed);
     hover_poll(); // the pointer did not move: no repaint
     let p1b = HOVER_PAINTS.load(Ordering::Relaxed);
-    let c2 = put(side_pt);
+    let c2 = put(1);
     let h2 = hover_now();
     let p2 = HOVER_PAINTS.load(Ordering::Relaxed);
-    let c3 = put(tool_pt);
+    let c3 = put(2);
     let h3 = hover_now();
     let p3 = HOVER_PAINTS.load(Ordering::Relaxed);
     let rows_ok = h1 == Hover::Tree(0) && p1 - p0 == 1 && p1b == p1;
@@ -3101,7 +3110,7 @@ pub fn hover_selftest() {
                 None => names.push(String::from("columns:no-geometry")),
             }
         }
-        m.tree_scroll = saved.0;
+        m.tree_scroll = scroll0;
         m.tree_sel = saved.1;
         m.list_scroll = saved.2;
         m.list_sel = saved.3;
@@ -3122,6 +3131,9 @@ pub fn hover_selftest() {
     let w = |b: bool| if b { "ok" } else { "FAIL" };
     let landed = [c1.1, c2.1, c3.1].iter().filter(|&&b| b).count(); // QUARRYHOVERRAISE (B1100)
     serial_println!("[quarryhover] seen tree={:?} sidebar={:?} toolbar={:?} paints={},{},{},{} idle_repaint={} wheel={} drive=synthetic cover={}{}{} landed={}/3", h1, h2, h3, p0, p1, p2, p3, p1b - p1, wheel_hits, c1.0, c2.0, c3.0, landed);
+    if !ok {
+        serial_println!("[quarryhover] targets (surface x, y, panel x, y, window x, y): {:?}", *AT.lock());
+    }
     serial_println!(
         ":: QUARRYHOVER: rows={} sidebar={} toolbar={} repaints={} wheel_panes={} drive=synthetic raised={} -> {} ::",
         w(rows_ok), w(side_ok), w(tool_ok), p3 - p0, wheel_panes, if raised { "ok" } else { "no" }, if ok { "PASS" } else { "FAIL" }

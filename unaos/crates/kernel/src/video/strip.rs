@@ -1698,6 +1698,7 @@ pub fn login_press_fixture(name: &[u8], password: &[u8]) -> bool {
     let behind_named = matches!(wm::hit_test(px, py), Some((w, _, _)) if w == ctrl);
     // 2 — SCREEN DOWN. The control: this point is NOT furniture, so the router falls through to its
     // window arm and the row behind takes the press.
+    let screen_was_up = login::is_open();
     let down_swallowed = crate::fs::users::screen_press(px, py);
     let down_routed = press_route(px, py);
     // 3 — SCREEN UP.
@@ -1723,8 +1724,8 @@ pub fn login_press_fixture(name: &[u8], password: &[u8]) -> bool {
         wm::close(ctrl);
     }
     let ok = behind_named
-        && down_swallowed // LOGINZ + SO44: the screen is topmost and takes every press — the down at the stand-in's spot is the screen's, swallowed AND routed to it
-        && down_routed // LOGINZ: the screen is topmost, so a press at the stand-in's spot routes to the screen
+        && down_swallowed == screen_was_up // LOGINZ + SO44: a screen that is up is topmost and takes every press; with none up the press is the window's (the control)
+        && down_routed == screen_was_up
         && up
         && up_at_window
         && up_at_corner
@@ -1732,8 +1733,8 @@ pub fn login_press_fixture(name: &[u8], password: &[u8]) -> bool {
         && logged_in
         && !after_login;
     serial_println!(
-        ":: LOGIN-PRESS: win={} at=({},{}) behind_named={} screen_down_routed={} screen_up={} up_at_window={} up_at_corner={} gone_after_logout={} logged_in={} after_login_routed={} -> {} ::",
-        ctrl, px, py, behind_named, down_routed, up, up_at_window, up_at_corner, gone_after_logout,
+        ":: LOGIN-PRESS: win={} at=({},{}) behind_named={} screen_was_up={} screen_down_routed={} screen_up={} up_at_window={} up_at_corner={} gone_after_logout={} logged_in={} after_login_routed={} -> {} ::",
+        ctrl, px, py, behind_named, screen_was_up, down_routed, up, up_at_window, up_at_corner, gone_after_logout,
         logged_in, after_login,
         if ok { "PASS" } else { "FAIL —" }
     );

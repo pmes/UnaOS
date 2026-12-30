@@ -2709,11 +2709,13 @@ pub fn login_rootout_fixture() {
             routed &= route(b);
         }
         routed &= route(b'\n');
+        screen::settle(); // the answer comes from a worker, and a key typed before it is dropped
         let wrong_kept = screen_up() && whoami(&mut nb).is_none();
         for &b in PW {
             routed &= route(b);
         }
         routed &= route(b'\n');
+        screen::settle();
         let logged_in = !screen_up() && matches!(whoami(&mut nb), Some(n) if &nb[..n] == N);
         // 6 — put the battery's world back: session closed plainly, the scratch user gone, form reset.
         let _ = logout();
@@ -3338,6 +3340,13 @@ fn loginst_chain() {
     use core::sync::atomic::Ordering;
     #[cfg(not(feature = "tests-at-boot"))]
     LOGINST_LIVE.store(true, Ordering::Release);
+    #[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+    if !root_session() {
+        // `seat_stage` ran these same fixtures in the boot's own root session, and they ended it. Several ask for that session.
+        serial_println!("[tests] login-chain ran in this boot's root session already; not run again without it");
+        LOGINST_LIVE.store(false, Ordering::Release);
+        return;
+    }
     { login_rootpw_fixture(); login_bootroot_fixture(); login_adduser_fixture(); login_usermgmt_root_fixture(); login_rootout_fixture(); login_usermgmt_fixture(); login_fixture(); login_hard_fixture(); login_ident_fixture(); login_end_fixture(); login_kown_fixture(); login_rand_fixture(); }
     #[cfg(all(feature = "loginst", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
     crate::video::strip::login_press_fixture(b"una", b"correct-horse");

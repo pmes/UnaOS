@@ -2215,22 +2215,42 @@ pub fn lock_fixture(name: &[u8], password: &[u8], wrong: &[u8]) -> bool {
     let windows_before = wm::live_window_count();
     let reignite_before = LOCK_REIGNITED.load(Ordering::Relaxed);
     let locked = ok && lock() && is_locked() && { let f = FORM.lock(); f.name_len == name.len() && f.name[..name.len()] == *name && f.focus == Focus::Password };
-    feed(b"zz"); let _ = consume_key(b'\t'); let _ = consume_key(8); // typing into / tabbing to the name goes nowhere
+    // The field with the keyboard is set here, not by Tab: Tab goes on to the power row, which takes no text and no Return.
+    let focus = |to: Focus| {
+        PFOCUS.store(0, Ordering::Relaxed);
+        let mut f = FORM.lock();
+        f.focus = to;
+        clear_passwords(&mut f);
+    };
+    focus(Focus::Name);
+    feed(b"zz"); let _ = consume_key(8); // the name is read-only
     let name_kept = { let f = FORM.lock(); f.name_len == name.len() && f.name[..name.len()] == *name };
-    feed(wrong); enter();
-    let refused = is_locked() && FORM.lock().message == "Login failed" && matches!(users::whoami(&mut nb), Some(k) if &nb[..k] == name);
-    feed(password); enter();
-    let unlocked = !is_open() && !is_locked() && matches!(users::whoami(&mut nb), Some(k) if &nb[..k] == name) && UNLOCKS.load(Ordering::Relaxed) >= 1;
+    focus(Focus::Password);
+    let (wrong0, unlocks0) = (crate::video::lock::wrong_count(), UNLOCKS.load(Ordering::Relaxed));
+    feed(wrong);
+    let typed = { let f = FORM.lock(); f.pw_len == wrong.len() && f.pw[..wrong.len()] == *wrong };
+    enter();
+    // Two separate readings: the lock's own record of a refusal (one more, and no unlock), and the desktop still locked.
+    let records = crate::video::lock::wrong_count().wrapping_sub(wrong0);
+    let refused = typed && records == 1 && UNLOCKS.load(Ordering::Relaxed) == unlocks0 && FORM.lock().message == "Login failed";
+    let still_locked = is_locked() && crate::video::lock::active() && matches!(users::whoami(&mut nb), Some(k) if &nb[..k] == name);
+    let word = if refused { "refused" } else if UNLOCKS.load(Ordering::Relaxed) != unlocks0 { "ACCEPTED" } else { "NOT-ASKED" };
+    if still_locked {
+        focus(Focus::Password);
+        feed(password); enter();
+    }
+    let unlocked = still_locked && !is_open() && !is_locked() && matches!(users::whoami(&mut nb), Some(k) if &nb[..k] == name) && UNLOCKS.load(Ordering::Relaxed) == unlocks0.wrapping_add(1);
     let kept = wm::live_window_count().saturating_sub(windows_before); // no window the lock made survives; none of the session's was closed
     let reignited = LOCK_REIGNITED.load(Ordering::Relaxed) - reignite_before;
     users::logout();
     take_down();
     FORM.lock().state = State::Closed;
     HEADLESS.store(was_headless, Ordering::Relaxed);
-    let pass = ok && locked && name_kept && refused && unlocked && kept == 0 && reignited == 0;
+    let pass = ok && locked && name_kept && refused && still_locked && unlocked && kept == 0 && reignited == 0;
+    serial_println!("[login] screenlock typed={} refusal_records={} still_locked={} name_kept={}", typed as u8, records, still_locked as u8, name_kept as u8);
     serial_println!(
         ":: SCREENLOCK: user={} locked={} windows_kept={} wrong={} unlock={} furniture_reignited={} -> {} ::",
-        core::str::from_utf8(name).unwrap_or("?"), locked as u32, windows_before, if refused && name_kept { "refused" } else { "ACCEPTED" }, if unlocked { "ok" } else { "FAIL" }, reignited, if pass { "PASS" } else { "FAIL —" }
+        core::str::from_utf8(name).unwrap_or("?"), locked as u32, windows_before, word, if unlocked { "ok" } else { "FAIL" }, reignited, if pass { "PASS" } else { "FAIL —" }
     );
     pass
 }
@@ -2255,6 +2275,7 @@ pub fn boot2_fixture(name: &[u8], password: &[u8]) {
         return;
     }
     let screen_first = users::whoami(&mut nb).is_none() && !users::root_session();
+    SWEPT.store(true, Ordering::Release); // this leg opens over a swept desktop: the fixture before it may have used the mark up
     let r0 = REIGNITED.load(Ordering::Relaxed);
     let feed = |s: &[u8]| { for &b in s { let _ = consume_key(b); } };
     feed(users::ROOT_NAME); let _ = consume_key(b'\t'); feed(b"wrong-horse-root"); enter();

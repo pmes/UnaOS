@@ -1160,12 +1160,9 @@ fn battery_fixture() {
     let live_ok = ticked && rows_ok && states_ok && decode_ok;
     // STRIP_KEPT — an SMC reading older than the staleness ceiling stays on the bar, and says it is held.
     let now = crate::arch::ms();
-    let kept_ok = if now > STALE_MS + 1_000 {
-        store(bat(64, false, -700), now - STALE_MS - 1_000, SRC_SMC);
-        reading().is_none() && bar_item() == Some(BarItem { percent: 64, charging: false }) && held_age().is_some()
-    } else {
-        false
-    };
+    // The stamp may lie before the boot (every age here is a wrapping difference): the fixture also runs in the first minute.
+    store(bat(64, false, -700), now.wrapping_sub(STALE_MS + 1_000), SRC_SMC);
+    let kept_ok = reading().is_none() && bar_item() == Some(BarItem { percent: 64, charging: false }) && held_age().is_some();
     restore_state(saved);
     DCIN_MW.store(dc0.0, Ordering::Relaxed);
     DCIN_SRC.store(dc0.1, Ordering::Relaxed);

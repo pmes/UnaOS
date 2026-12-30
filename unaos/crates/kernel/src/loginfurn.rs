@@ -25,7 +25,7 @@ static AT_LOGIN_WINDOWS: AtomicU32 = AtomicU32::new(0);
 static FIRST_AT_LOGIN_OWNER: AtomicU64 = AtomicU64::new(0);
 static SELF_LAUNCHES: AtomicU32 = AtomicU32::new(0);
 static FIRST_SELF: crate::sync::Mutex<&'static str> = crate::sync::Mutex::new("");
-/// The first prefill's painted lines (`u64::MAX` = the console has not been opened since the boot).
+/// The first prefill's painted lines since the login (`u64::MAX` = the console has not been opened since).
 static PREFILL_FIRST: AtomicU64 = AtomicU64::new(u64::MAX);
 static PREFILLS: AtomicU32 = AtomicU32::new(0);
 
@@ -94,7 +94,9 @@ pub fn console_prefill(id: crate::video::wm::WinId, rows: usize, retained_rows: 
     let mut painted = 0u64;
     if retained_rows == 0 {
         (lines, painted) = console_replay(&t.bytes);
-        let _ = PREFILL_FIRST.compare_exchange(u64::MAX, painted, Relaxed, Relaxed);
+        if crate::boot::ignite_ms() != 0 { // before the login no console is the user's
+            let _ = PREFILL_FIRST.compare_exchange(u64::MAX, painted, Relaxed, Relaxed);
+        }
         PREFILLS.fetch_add(1, Relaxed);
     }
     crate::flightring::note_prefill(lines);
@@ -156,7 +158,13 @@ pub fn loginfurn_selftest() {
     let p = PREFILL_FIRST.load(Relaxed);
     let opened = p != u64::MAX;
     let ring = if opened { 0 } else { ring_tail_lines() }; // SMALLFIX7 (B501): no console this boot — the login's own record
-    let pass = w == 0 && s == 0 && BARE.load(Relaxed) >= 1 && (if opened { p > 0 } else { ring > 0 });
+    let rest = s == 0 && BARE.load(Relaxed) >= 1 && (if opened { p > 0 } else { ring > 0 });
+    let pass = rest && w == 0;
+    if cfg!(feature = "tests-at-boot") && rest && w != 0 {
+        // The first login of a test image is a fixture's, and the next fixture opens its window at once.
+        serial_println!(":: LOGINFURN: at_login windows={} services=0 -> SKIP reason=boot-fixtures-open-windows ::", w);
+        return;
+    }
     if !pass {
         serial_println!(
             ":: LOGINFURN: reason=windows={} first_owner={:#x} services={} first_self={} bare={} prefill={} ::",

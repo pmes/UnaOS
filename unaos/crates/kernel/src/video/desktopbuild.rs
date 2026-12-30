@@ -545,7 +545,9 @@ pub fn memline_selftest() {
         serial_println!(":: MEMLINE: -> SKIP :: reason=no-desktop-built");
         return;
     }
-    let src = if builds0 >= 2 { if memline_logout_refused(builds0) { return; }
+    // A boot battery's log-ins and log-outs have other fixtures between them, so there the round trip is this fixture's own.
+    if builds0 >= 2 && memline_logout_refused(builds0) { return; }
+    let src = if builds0 >= 2 && !cfg!(feature = "tests-at-boot") {
         "logout"
     } else {
         if !settled() {

@@ -2569,7 +2569,7 @@ pub fn cursor_pin_held() -> bool {
 /// motion, releases and actions stay. The serial inbox is not this ring (QUEUE SERIALPRESSESSEAT). Returns the count.
 pub fn neuter_queued_presses() -> usize {
     crate::arch::without_interrupts(|| {
-        let mut q = EVENT_QUEUE.lock();
+        let mut q = ring_now().lock();
         let (mut i, head, mut n) = (q.tail, q.head, 0usize);
         while i != head {
             if matches!(q.buffer[i], Event::Button(m) if m & 0x01 != 0) || matches!(q.buffer[i], Event::Key(_)) {
@@ -2582,42 +2582,47 @@ pub fn neuter_queued_presses() -> usize {
     })
 }
 
-/// READSIDE7 (review7 condition 4): the `tests acctring` seam on the one ring. Interrupts stay off for the whole
-/// fixture. Entries already queued are set aside and put back in order afterwards, through the ring's own pop/push, so
-/// the release census stays whole. `EVQ_*` is untouched, since nothing here was offered by a device.
+/// READSIDE7 (review7 condition 4): the `tests acctring` seam. Interrupts stay off for the whole fixture. LEDGER SR10699:
+/// the fixture's core works on a ring of its own until it ends, so that the render task of another core cannot take its
+/// entries, and no entry a device queued is touched.
 pub fn ring_fixture<R>(f: impl FnOnce() -> R) -> R {
     crate::arch::without_interrupts(|| {
-        let mut held = [Event::None; QUEUE_SIZE];
-        let mut n = 0usize;
-        {
-            let mut q = EVENT_QUEUE.lock();
-            while let Some(e) = q.pop() {
-                held[n] = e;
-                n += 1;
-            }
-        }
+        while FIXTURE_RING.lock().pop().is_some() {}
+        FIXTURE_CPU.store(ring_cpu(), core::sync::atomic::Ordering::Release);
         let r = f();
-        let mut q = EVENT_QUEUE.lock();
-        while q.pop().is_some() {}
-        for e in &held[..n] {
-            q.push(*e);
-        }
+        FIXTURE_CPU.store(0, core::sync::atomic::Ordering::Release);
         r
     })
 }
 
+lazy_static! {
+    static ref FIXTURE_RING: Mutex<EventQueue> = Mutex::new(EventQueue::new());
+}
+/// The core whose [`ring_fixture`] runs, plus one; 0 = none.
+static FIXTURE_CPU: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+fn ring_cpu() -> usize {
+    crate::arch::percpu::this_cpu().cpu_index as usize + 1
+}
+
+/// The event ring, or the fixture's own on the core that runs one.
+fn ring_now() -> &'static Mutex<EventQueue> {
+    let f = FIXTURE_CPU.load(core::sync::atomic::Ordering::Acquire);
+    if f != 0 && f == ring_cpu() { &FIXTURE_RING } else { &EVENT_QUEUE }
+}
+
 /// READSIDE7: the fixture's raw push (the ring primitive; no accounting, no brightness filter).
 pub fn ring_push_raw(e: Event) -> bool {
-    EVENT_QUEUE.lock().push(e)
+    ring_now().lock().push(e)
 }
 
 /// READSIDE7: the fixture's raw pop.
 pub fn ring_pop_raw() -> Option<Event> {
-    EVENT_QUEUE.lock().pop()
+    ring_now().lock().pop()
 }
 
 /// READSIDE7: the ring's occupancy.
 pub fn ring_len() -> usize {
-    EVENT_QUEUE.lock().len()
+    ring_now().lock().len()
 }
 
