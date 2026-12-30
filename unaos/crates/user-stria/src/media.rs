@@ -21,6 +21,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use audio_core::AudioDecoder;
+use budget_core::{Allowance, Budget, Refused as Limit};
 use demux_core::{colour::Colour, Codec, Track};
 
 /// The container's codec token (vplay.rs `tok`, the kernel Player's words).
@@ -57,7 +58,7 @@ pub fn bytes_per_px(c: &Codec) -> usize {
 /// What a film's decoder may hold, for the film's admission. VP9's is counted as its core makes it: eight references and the
 /// picture being decoded, each three 16-bit planes in whole 64-pixel blocks and one motion record a block of 8, each
 /// allocation its heap class. At 1920x1080 that is 58.5 MiB; the flat 30 bytes a pixel said 59.3 and refused by 570 KiB. (A
-/// stream whose last picture is none of its eight references holds a tenth: not counted, the named oom.)
+/// stream whose last picture is none of its eight references holds a tenth: not counted; without the room it is refused.)
 pub fn state(c: &Codec, w: u32, h: u32) -> Option<usize> {
     use crate::budget::{add, class_checked, mul};
     if *c != Codec::Vp9 {
@@ -88,6 +89,14 @@ pub struct Dst<'a> {
 }
 
 impl Dst<'_> {
+    fn black(&mut self) {
+        for y in 0..self.h {
+            if let Some(row) = self.px.get_mut(y * self.stride..y * self.stride + self.w) {
+                row.fill(OPAQUE);
+            }
+        }
+    }
+
     /// The letterbox of a `w x h` picture, its bars painted black: the picture's own rect is left to the picture, so a
     /// composite in between never shows it black. `None`: nothing to draw.
     fn boxed(&mut self, w: usize, h: usize) -> Option<yuv_core::scale::Rect> {
@@ -220,7 +229,6 @@ enum PicRef<'a> {
 }
 
 /// STRIAHOME C2: owned plane samples, copied TIGHT (each row `w` samples, chroma rows `cw`; DESIGN-CUT0-CUT1.md R3.4).
-#[derive(Clone)]
 enum PlaneData {
     U8([Vec<u8>; 3]),
     U16([Vec<u16>; 3]),
@@ -228,7 +236,6 @@ enum PlaneData {
 
 /// STRIAHOME C2: one decoded picture the EDL source holds (`edl::source::Pic = Rc<Planes>`, the render core's
 /// `Picture`): its planes at its own size, its presentation time and the track's colour it converts by.
-#[derive(Clone)]
 pub struct Planes {
     pub pts_ns: i64,
     pub w: u32,
@@ -240,19 +247,18 @@ pub struct Planes {
     colour: Option<Colour>,
     up: yuv_core::Chroma,
     data: PlaneData,
+    /// Its samples on the program's account: the picture is the stream's size, which no admission saw.
+    _held: Option<Held>,
 }
 
 // STRIAHOME review condition 6(c): the heap's class rounding is budget.rs's ONE `class` (this file kept a copy).
-use crate::budget::class;
+use crate::budget::{class, filled, words, Held};
 
 /// `p`'s visible samples, `w x h` (luma) and `cw x ch` (chroma), copied tight.
-/// `None` when the heap has not the room: the picture is the stream's size, which no admission saw.
+/// `None` when the heap has not the room.
 fn tight<T: Copy>(p: &yuv_core::Picture<'_, T>, cw: usize, ch: usize) -> Option<[Vec<T>; 3]> {
     let rows = |src: &[T], stride: usize, w: usize, h: usize| -> Option<Vec<T>> {
         let mut v = Vec::new();
-        if crate::budget::free() < w * h * core::mem::size_of::<T>() {
-            return None;
-        }
         v.try_reserve_exact(w * h).ok()?;
         for r in 0..h {
             match src.get(r * stride..r * stride + w) {
@@ -289,12 +295,16 @@ pub fn pic_cost(codec: &Codec, config: &[u8], w: u32, h: u32) -> usize {
 }
 
 impl Planes {
-    /// STRIAHOME: the stand-in picture (a decoder refusal): flat mid-grey 8-bit I420 at the track's size.
+    /// STRIAHOME: the stand-in picture (a decoder refusal): flat mid-grey 8-bit at the track's size, or where there is no
+    /// room for that at a fraction of it, down to one sample: the renderer scales it to the same place.
     pub fn grey(w: u32, h: u32, pts_ns: i64) -> Planes {
-        let (wu, hu) = (w as usize, h as usize);
-        let (cw, ch) = ((wu + 1) >> 1, (hu + 1) >> 1);
-        let data = PlaneData::U8([alloc::vec![128u8; wu * hu], alloc::vec![128u8; cw * ch], alloc::vec![128u8; cw * ch]]);
-        Planes { pts_ns, w, h, cw, ss: (1, 1), mono: false, bit_depth: 8, colour: None, up: yuv_core::Chroma::Nearest, data }
+        let made = |s: u32| {
+            let (w, h) = ((w >> s).max(1), (h >> s).max(1));
+            let n = (w as usize).checked_mul(h as usize)?;
+            Some((w, h, Held::new(n)?, filled(n, 128u8)?))
+        };
+        let (w, h, held, y) = (0..32).find_map(made).map_or((1, 1, None, alloc::vec![128]), |(w, h, held, y)| (w, h, Some(held), y));
+        Planes { pts_ns, w, h, cw: 0, ss: (0, 0), mono: true, bit_depth: 8, colour: None, up: yuv_core::Chroma::Nearest, data: PlaneData::U8([y, Vec::new(), Vec::new()]), _held: held }
     }
 
     fn from_ref(p: &PicRef<'_>, pts_ns: i64, how: How) -> Option<Planes> {
@@ -303,11 +313,13 @@ impl Planes {
             PicRef::U16(q) => (q.w, q.h, q.ss, q.mono, q.bit_depth),
         };
         let (cw, ch) = ((w + ss.0 as usize) >> ss.0, (h + ss.1 as usize) >> ss.1);
+        let samples = w * h + if mono { 0 } else { 2 * cw * ch };
+        let held = Held::new(samples * if matches!(p, PicRef::U8(_)) { 1 } else { 2 })?;
         let data = match p {
             PicRef::U8(q) => PlaneData::U8(tight(q, cw, ch)?),
             PicRef::U16(q) => PlaneData::U16(tight(q, cw, ch)?),
         };
-        Some(Planes { pts_ns, w: w as u32, h: h as u32, cw, ss, mono, bit_depth, colour: how.0, up: how.1, data })
+        Some(Planes { pts_ns, w: w as u32, h: h as u32, cw, ss, mono, bit_depth, colour: how.0, up: how.1, data, _held: Some(held) })
     }
 
     /// What holding it costs in this heap: the class of each plane allocation plus the `Rc` box (DESIGN R2.2).
@@ -409,6 +421,12 @@ pub struct VDec {
     size: (usize, usize),
     /// Wall ms spent scaling and converting pictures (of what [`VDec::decode`] took).
     pub draw_ms: u64,
+    /// SR10636: its room, the work left to it by the film time gone by, and one picture's work.
+    room: Budget,
+    allow: Allowance,
+    picture: u64,
+    /// What a person is to be told of it: the first thing that went wrong (budget.rs `words`).
+    pub say: Option<&'static str>,
 }
 
 /// What one packet gave: nothing shown, a picture shown at `pts_ms` and converted, or shown and passed over.
@@ -424,33 +442,45 @@ pub enum Out {
 pub struct Refused {
     unsupported: bool,
     pub large: bool,
+    /// The limit it met.
+    limit: Option<Limit>,
     pub why: String,
 }
 
-/// A core's own words (each but av1_core's begins with its codec), and whether it was refused for what it would take.
-fn refused(why: impl core::fmt::Display, large: bool) -> Refused {
-    Refused { unsupported: large, large, why: format!("{}", why) }
+/// A core's own words (each but av1_core's begins with its codec), and the limit it was refused by.
+fn refused(why: impl core::fmt::Display, limit: Option<Limit>) -> Refused {
+    Refused { unsupported: limit.is_some(), large: limit.is_some(), limit, why: format!("{}", why) }
 }
 
-/// SR10635: what each core is given: the program's one room ([`crate::budget::free`]) and, a packet, a quarter of the work the
-/// host allows, which is four times a picture of 3,840 by 2,160. The four `Budget`s are one file compiled in each core.
-macro_rules! budget {
-    ($core:ident) => {
-        $core::Budget { max_work: $core::Budget::DEFAULT.max_work / 4, live: Some($core::budget::Live { free: crate::budget::free, keep: 0 }), ..$core::Budget::DEFAULT }
-    };
+/// SR10636: the work of one picture of the track, a small track counted as 1280 by 720 (a stream may be larger than its
+/// container says). Each packet may take `Allowance::SHARE` of them.
+fn one_picture(t: &Track) -> u64 {
+    let (w, h) = (t.width.clamp(1280, 16_384), t.height.clamp(720, 16_384));
+    match t.codec {
+        Codec::Vp8 => vp8_core::picture_work(w, h),
+        Codec::Vp9 => vp9_core::picture_work(w, h),
+        #[cfg(feature = "av1")]
+        Codec::Av1 => av1_core::picture_work(w, h),
+        #[cfg(feature = "h264")]
+        Codec::Avc => h264_core::picture_work(w, h),
+        _ => 0,
+    }
 }
 
 impl VDec {
     /// The track's decoder.
     pub fn new(t: &Track) -> Result<VDec, String> {
+        let picture = one_picture(t);
+        let allow = Allowance::new(picture);
+        let room = crate::budget::decoder().with_work(Allowance::new(picture).packet(0));
         let pic = match t.codec {
-            Codec::Vp8 => Pic::Vp8(Box::new(vp8_core::Decoder::with_budget(budget!(vp8_core)))),
-            Codec::Vp9 => Pic::Vp9(Box::new(vp9_core::Decoder::with_budget(budget!(vp9_core)))),
+            Codec::Vp8 => Pic::Vp8(Box::new(vp8_core::Decoder::with_budget(room))),
+            Codec::Vp9 => Pic::Vp9(Box::new(vp9_core::Decoder::with_budget(room))),
             #[cfg(feature = "av1")]
-            Codec::Av1 => av1_core::image::StreamDecoder::with_budget(&t.config, budget!(av1_core)).map(|d| Pic::Av1(Box::new(d))).map_err(|e| format!("av1: {}", e))?,
+            Codec::Av1 => av1_core::image::StreamDecoder::with_budget(&t.config, room).map(|d| Pic::Av1(Box::new(d))).map_err(|e| format!("av1: {}", e))?,
             #[cfg(feature = "h264")]
             Codec::Avc => {
-                let mut dec = Box::new(h264_core::Decoder::with_budget(budget!(h264_core)));
+                let mut dec = Box::new(h264_core::Decoder::with_budget(room));
                 let lp = !t.config.is_empty();
                 if lp {
                     dec.configure_avcc(&t.config).map_err(|e| format!("{}", e))?;
@@ -459,14 +489,14 @@ impl VDec {
             }
             ref c => return Err(format!("no-decoder codec={}", tok(c))),
         };
-        Ok(VDec { pic, colour: t.colour, stand_in: false, frame_ns: demux_core::build::stand_in_frame_ns(t), size: (t.width as usize, t.height as usize), draw_ms: 0 })
+        Ok(VDec { pic, colour: t.colour, stand_in: false, frame_ns: demux_core::build::stand_in_frame_ns(t), size: (t.width as usize, t.height as usize), draw_ms: 0, room, allow, picture, say: None })
     }
 
     /// The track's decoder, else the stand-in and why (moved from the kernel's vplay.rs `Pic::open`, SWAPBACKVPLAY B956).
     pub fn open(t: &Track) -> Result<VDec, (VDec, String)> {
         VDec::new(t).map_err(|why| {
             crate::Line::new(b":: STRIA: swap stand-in at=0 why=").put(crate::ui::fit(&why, 120).as_bytes()).put(b" ::").wire();
-            (VDec { pic: Pic::None, colour: None, stand_in: true, frame_ns: demux_core::build::stand_in_frame_ns(t), size: (t.width as usize, t.height as usize), draw_ms: 0 }, why)
+            (VDec { pic: Pic::None, colour: None, stand_in: true, frame_ns: demux_core::build::stand_in_frame_ns(t), size: (t.width as usize, t.height as usize), draw_ms: 0, room: Budget::new(0, 0, 0), allow: Allowance::new(0), picture: 0, say: None }, why)
         })
     }
 
@@ -479,7 +509,13 @@ impl VDec {
         self.stand_in
     }
 
-    /// After a seek: drop every reference (decoding resumes at the keyframe the demuxer seeked to).
+    /// After a seek a person asked for: [`Self::reset`], and the film's work begins anew.
+    pub fn sought(&mut self) {
+        self.allow = Allowance::new(self.picture);
+        self.reset();
+    }
+
+    /// Drop every reference (decoding resumes at the keyframe the demuxer went to).
     pub fn reset(&mut self) {
         match &mut self.pic {
             Pic::Vp8(d) => d.reset(),
@@ -522,9 +558,18 @@ impl VDec {
                     }
                     return Ok(r.unwrap_or(Out::None));
                 }
+                // nobody waits for it: a seek follows, or the film's end
+                Err(e) if e.limit == Some(Limit::Stopped) => return Ok(Out::None),
+                // C15: this packet took more than its share, and the next one has its own. The last picture stands; what
+                // follows is decoded over the pictures the decoder has, and is right again from the next keyframe
+                Err(e) if e.limit == Some(Limit::Work) && !self.stand_in => {
+                    self.say.get_or_insert(words::FILM_WORK);
+                    return Err(e.why);
+                }
                 Err(e) if self.stand_in || e.unsupported => {
                     self.reset();
                     if !core::mem::replace(&mut self.stand_in, true) {
+                        self.say.get_or_insert(if e.large { words::FILM_LARGE } else { words::FILM_KIND });
                         crate::Line::new(b":: STRIA: swap stand-in at=").dec(pts_ns).put(b" why=").put(crate::ui::fit(&e.why, 120).as_bytes()).put(b" ::").wire();
                     }
                 }
@@ -541,7 +586,11 @@ impl VDec {
         }
         let (w, h) = (out.w.max(64), out.h.max(48));
         let n = demux_core::build::stand_in_counter(pts_ns, self.frame_ns);
-        out.place_rgba(&demux_core::build::test_pattern_rgba(w as u32, h as u32, n), w, h);
+        // the pattern is made infallibly: asked for first, and black where it has no room
+        match Held::new(w * h * 4).filter(|_| filled(w * h * 4, 0u8).is_some()) {
+            Some(_held) => out.place_rgba(&demux_core::build::test_pattern_rgba(w as u32, h as u32, n), w, h),
+            None => out.black(),
+        }
         Ok(Out::Shown(at))
     }
 
@@ -549,18 +598,43 @@ impl VDec {
     /// edl/source.rs), `pts_ns` the picture's presentation time (H.264: its own tag). `Ok(None)`: no picture came out.
     pub fn decode_pic(&mut self, data: &[u8], pts_ns: i64) -> Result<Option<Planes>, Refused> {
         match self.each(data, pts_ns, &mut |p, t, how| Planes::from_ref(&p, t, how))? {
-            Some(None) => Err(Refused { unsupported: false, large: true, why: String::from("out of memory for the picture") }),
+            Some(None) => Err(Refused { unsupported: false, large: true, limit: Some(Limit::Memory), why: String::from("out of memory for the picture") }),
             r => Ok(r.flatten()),
         }
+    }
+
+    /// [`Self::each_in`] within the packet's share of the film's work.
+    fn each<R>(&mut self, data: &[u8], pts_ns: i64, f: &mut dyn FnMut(PicRef<'_>, i64, How) -> R) -> Result<Option<R>, Refused> {
+        let room = self.room.with_work(self.allow.packet(pts_ns));
+        match &mut self.pic {
+            Pic::Vp8(d) => d.set_budget(room),
+            Pic::Vp9(d) => d.set_budget(room),
+            #[cfg(feature = "av1")]
+            Pic::Av1(d) => d.dec.set_budget(room),
+            #[cfg(feature = "h264")]
+            Pic::Avc { dec, .. } => dec.set_budget(room),
+            Pic::None => {}
+        }
+        let r = self.each_in(data, pts_ns, f);
+        self.allow.spent(match &self.pic {
+            Pic::Vp8(d) => d.work_done(),
+            Pic::Vp9(d) => d.work_done(),
+            #[cfg(feature = "av1")]
+            Pic::Av1(d) => d.dec.work_done(),
+            #[cfg(feature = "h264")]
+            Pic::Avc { dec, .. } => dec.work_done(),
+            Pic::None => 0,
+        });
+        r
     }
 
     /// STRIAHOME C2: THE codec match — one packet through the track's decoder; a picture that comes out is handed to
     /// `f` borrowed from the decoder (`PicRef`) with its presentation time (ns: `pts_ns`, or H.264's own tag).
     /// `Ok(None)`: no picture (an empty `data` is the end; only H.264 drains a held picture then).
-    fn each<R>(&mut self, data: &[u8], pts_ns: i64, f: &mut dyn FnMut(PicRef<'_>, i64, How) -> R) -> Result<Option<R>, Refused> {
+    fn each_in<R>(&mut self, data: &[u8], pts_ns: i64, f: &mut dyn FnMut(PicRef<'_>, i64, How) -> R) -> Result<Option<R>, Refused> {
         let how = (self.colour, yuv_core::Chroma::Nearest);
         match &mut self.pic {
-            Pic::None => Err(Refused { unsupported: true, large: false, why: String::from("no decoder") }),
+            Pic::None => Err(Refused { unsupported: true, large: false, limit: None, why: String::from("no decoder") }),
             Pic::Vp8(d) => {
                 if data.is_empty() {
                     return Ok(None);
@@ -568,7 +642,7 @@ impl VDec {
                 let pic = match d.decode(data) {
                     Ok(Some(p)) => p,
                     Ok(None) => return Ok(None),
-                    Err(e) => return Err(refused(&e, e.refusal().is_some())),
+                    Err(e) => return Err(refused(&e, e.refusal())),
                 };
                 let pl = planes(pic.y, pic.u, pic.v, pic.y_stride, pic.uv_stride, pic.width as usize, pic.height as usize, (1, 1), false, 8);
                 Ok(Some(f(PicRef::U8(pl), pts_ns, how)))
@@ -578,7 +652,7 @@ impl VDec {
                     return Ok(None);
                 }
                 // the frame as the decoder holds it (`Decoder::decode` would copy it out)
-                let Some(fr) = d.decode_shared(data).map_err(|e| refused(&e, e.refusal().is_some()))? else { return Ok(None) };
+                let Some(fr) = d.decode_shared(data).map_err(|e| refused(&e, e.refusal()))? else { return Ok(None) };
                 let (w, h) = (fr.width as usize, fr.height as usize);
                 let [y, u, v] = &fr.planes;
                 let pl = planes(&y.data[..], &u.data[..], &v.data[..], y.stride, u.stride, w, h, (fr.ss_x as u32, fr.ss_y as u32), false, fr.bit_depth as u32);
@@ -589,7 +663,7 @@ impl VDec {
                 if data.is_empty() {
                     return Ok(None);
                 }
-                let p = d.decode_temporal_unit(data).map_err(|e| Refused { unsupported: matches!(e, av1_core::Error::Unsupported(_)), large: e.refusal().is_some(), why: format!("av1: {}", e) })?;
+                let p = d.decode_temporal_unit(data).map_err(|e| Refused { unsupported: matches!(e, av1_core::Error::Unsupported(_)) || e.refusal().is_some(), ..refused(format_args!("av1: {}", e), e.refusal()) })?;
                 let how = (inband_colour(d, self.colour, pts_ns), yuv_core::Chroma::Bilinear);
                 Ok(Some(f(PicRef::U16(av1_core::image::picture(&p)), pts_ns, how)))
             }
@@ -611,7 +685,7 @@ impl VDec {
                 while let Some(fr) = dec.next_frame() {
                     ready.push_back(fr);
                 }
-                r.and_then(|()| dec.take_lost().map_or(Ok(()), Err)).map_err(|e| refused(&e, e.refusal().is_some()))?;
+                r.and_then(|()| dec.take_lost().map_or(Ok(()), Err)).map_err(|e| refused(&e, e.refusal()))?;
                 let Some(fr) = ready.pop_front() else { return Ok(None) };
                 let (w, h) = (fr.width as usize, fr.height as usize);
                 let (sw, sh) = fr.chroma.sub();

@@ -74,6 +74,8 @@ pub struct Counts {
     pub eos: bool,
     /// The pictures stopped on a read error, not at the end.
     pub cut: bool,
+    /// SR10636: what a person is to be told of the film (budget.rs `words`), once there is something.
+    pub say: Option<&'static str>,
     /// Wall ms spent reading, decoding, and scaling and converting.
     pub read_ms: u64,
     pub dec_ms: u64,
@@ -157,6 +159,7 @@ impl Pics {
         self.n.dec_ms += now_ms().saturating_sub(t1).saturating_sub(drew);
         self.n.draw_ms += drew;
         self.n.eos = ended && !self.dec.pending();
+        self.n.say = self.dec.say;
         match r {
             Ok(Out::Shown(t)) => {
                 self.n.decoded += 1;
@@ -211,7 +214,7 @@ impl Pics {
     fn seek(&mut self, ms: u64) -> Option<i64> {
         let target = self.vt.to_ns(self.vpts0) + ms as i64 * 1_000_000;
         let key = self.d.track_index(self.vt.id).map_or(Ok(None), |i| reader::seek(&mut self.d, i, target));
-        self.dec.reset();
+        self.dec.sought();
         // a seek whose table would not read leaves the cursor where it was: no picture from there is shown as `ms`
         self.n.eos = key.is_err();
         self.n.cut |= key.is_err();
@@ -284,6 +287,8 @@ pub struct Pictures {
     worker: Option<sys::Thread>,
     /// The heap the film's admission left.
     left: usize,
+    /// The buffers' bytes, on the account the decoder draws from too.
+    held: Vec<budget::Held>,
     /// No worker: the picture drawn in the window and not yet due.
     here: Option<u64>,
 }
@@ -293,7 +298,7 @@ impl Pictures {
     pub fn new(p: Pics, size: (usize, usize), left: usize) -> Pictures {
         let q = Queue { ready: VecDeque::with_capacity(DEPTH), free: Vec::with_capacity(DEPTH), w: 0, h: 0, n: Counts::default() };
         let s = Box::new(Shared { pics: Lock::new(p), q: Lock::new(q), asked: AtomicBool::new(false), stop: AtomicBool::new(false), media: AtomicU64::new(0) });
-        let mut me = Pictures { s, worker: None, left, here: None };
+        let mut me = Pictures { s, worker: None, left, held: Vec::new(), here: None };
         me.fit(size);
         me
     }
@@ -302,17 +307,21 @@ impl Pictures {
     fn fit(&mut self, (w, h): (usize, usize)) {
         let one = budget::mul(w * h, 4).and_then(budget::class_checked).unwrap_or(usize::MAX);
         let n = (self.left.saturating_sub(SPARE + sys::THREAD_STACK) / one.max(1)).min(DEPTH);
+        let held = &mut self.held;
         self.s.q.with(|q| {
             q.ready.clear();
             q.free.clear();
+            held.clear();
             (q.w, q.h) = (w, h);
             for _ in 0..n {
+                let Some(room) = budget::Held::new(w * h * 4) else { break };
                 let mut b: Vec<u32> = Vec::new();
                 if b.try_reserve_exact(w * h).is_err() {
                     break;
                 }
                 b.resize(w * h, ui::OPAQUE);
                 q.free.push(b);
+                held.push(room);
             }
         });
         let mut n = self.s.q.with(|q| q.free.len());
@@ -323,6 +332,7 @@ impl Pictures {
         if n == 0 || self.worker.is_none() {
             self.quit();
             self.s.q.with(|q| q.free.clear());
+            self.held.clear();
             n = 0;
         }
         Line::new(b":: STRIA: ahead pictures=").dec(n as i64).put(b" of=").dec(w as i64).put(b"x").dec(h as i64).put(b" ::").wire();
@@ -408,15 +418,24 @@ impl Pictures {
         Some((s.t, passed))
     }
 
-    /// See [`Pics::seek`].
+    /// See [`Pics::seek`]. It does not wait for the packet being decoded: that one is stopped.
     pub fn seek(&mut self, ms: u64) -> Option<i64> {
         self.s.media.store(ms, Ordering::Relaxed); // the worker judges by the clock it is given
-        self.hold(|p| p.seek(ms)).0
+        budget::cancel(true);
+        self.hold(|p| {
+            budget::cancel(false); // the worker is out
+            p.seek(ms)
+        })
+        .0
     }
 
-    /// The window's picture rect is another: new buffers. How many waiting pictures went with the old ones.
-    pub fn resized(&mut self, size: (usize, usize)) -> u64 {
+    /// The window's picture rect is another: new buffers. How many waiting pictures went with the old ones. `sought`: a seek
+    /// follows, so the packet being decoded is stopped; else it is waited for (its share of work at most), as the film goes on
+    /// from it.
+    pub fn resized(&mut self, size: (usize, usize), sought: bool) -> u64 {
+        budget::cancel(sought);
         self.quit(); // no buffer of the old size is in work
+        budget::cancel(false);
         let ((), gone) = self.hold(|_| ());
         self.fit(size);
         gone
@@ -425,6 +444,8 @@ impl Pictures {
 
 impl Drop for Pictures {
     fn drop(&mut self) {
+        budget::cancel(true);
         self.quit();
+        budget::cancel(false);
     }
 }

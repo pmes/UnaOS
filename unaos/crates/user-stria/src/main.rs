@@ -540,6 +540,8 @@ pub struct Session {
     behind: bool,
     base: (u64, u64),
     slow_at: Option<u64>,
+    /// SR10636: when the window said that the film is not shown whole, and the words.
+    part_at: Option<(u64, &'static str)>,
     pub note: Option<String>,
     /// STRIAHOME C3: the open's admission, `need` against `room` (bytes; the open line's `need_kib=` / `room_kib=`).
     pub need: usize,
@@ -617,6 +619,7 @@ impl Session {
             behind: false,
             base: (0, 0),
             slow_at: None,
+            part_at: None,
             note: None,
             need: held.saturating_add(budget::SIDE),
             room,
@@ -1054,7 +1057,7 @@ impl Session {
     /// The window has a new surface, black: the pictures already waiting went with the old one. While the film plays the next
     /// picture fills it; a still one is decoded again.
     fn resized(&mut self, size: (usize, usize)) {
-        let gone = self.pics.as_mut().map_or(0, |p| p.resized(size));
+        let gone = self.pics.as_mut().map_or(0, |p| p.resized(size, !self.playing));
         if self.playing {
             self.dropped += gone;
         } else if self.has_video() {
@@ -1532,7 +1535,17 @@ pub extern "C" fn _start() -> ! {
             picture = true;
             Line::new(b":: STRIA: slow frames=").dec(s.shown as i64).put(b"/").dec((s.shown + s.passed()) as i64).put(b" late_max_ms=").dec(s.late_max as i64).put(b" ::").wire();
         }
-        if picture && s.slow_at.is_some_and(|t| now.saturating_sub(t) < SLOW_SAY_MS) {
+        // SR10636: a film refused or cut short in mid-play says so, once: over the picture, then beside its name
+        if let (None, Some(w)) = (s.part_at, s.counts().say) {
+            s.part_at = Some((now, w));
+            s.note = Some(s.note.take().map_or(String::from(w), |n| alloc::format!("{}  {}", n, w)));
+            win.label.facts = s.facts();
+            (picture, dirty) = (true, true);
+            Line::new(b":: STRIA: note ").put(w.as_bytes()).put(b" ::").wire();
+        }
+        if let Some((_, w)) = s.part_at.filter(|(t, _)| picture && now.saturating_sub(*t) < SLOW_SAY_MS) {
+            caption(&mut win, w);
+        } else if picture && s.slow_at.is_some_and(|t| now.saturating_sub(t) < SLOW_SAY_MS) {
             caption(&mut win, SLOW_WORDS);
         }
         if picture {
