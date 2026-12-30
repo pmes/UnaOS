@@ -47,7 +47,7 @@
 | deps | `tools/deps-audit/run.py` | BP-shape-10 |
 | knob | `unaos/scripts/knob-hygiene.sh` | knob names/map hygiene (detail `unverified`); + HOST-LINT (B1023): `toolchain` (no `+<toolchain>` after cargo/rustc/rustup in arroyo, the builder, scripts) and `hostidiom` (a GNU-only idiom table; off-path sites on `unaos/scripts/host-idiom-allow.txt`, shrink-only), each with its control probe (exit 2) |
 | verbs | `unaos/scripts/verb-roots.sh` | shell verb table roots |
-| banner | `unaos/scripts/banner-cert.sh` | banner vs artifact (BP-gates-4) |
+| banner | `unaos/scripts/banner-cert.sh`; an x86 kernel also by `builder kernel-gates`, which reads the script's table (SELFKGATES, LEDGER SR2194) | banner vs artifact (BP-gates-4) |
 | k8reach | `unaos/scripts/k8-reach.py` | Pi image reachability |
 | sanity | `unaos/scripts/sanity-legs.py` | leg sanity (detail `unverified`) |
 | image-line, knob-parity-orin, knob-parity-pi | `unaos/scripts/knob-parity.sh` | BP-gates-9 |
