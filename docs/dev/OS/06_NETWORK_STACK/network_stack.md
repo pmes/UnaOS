@@ -372,8 +372,9 @@ of whichever a gate happened to build.
 
 * The `virt` EL0 fixture's peer address is **baked** (`10.0.2.3:53`): QEMU user-mode networking always
   serves DNS there. It is a `virt` instrument; an Orin's peers come from the lease.
-* `NSOCK = 32` sockets for the machine, 6 for one program, 24 for all programs together, 4 for their name lookups, 4 for the
-  kernel (SOCKLIMIT, LEDGER SR10741, SR10746); closing connections and live sockets share 40 places (SOCKCLOSE, SR10745). 1 KiB datagrams, 2 KiB stream rings: all static, no heap.
+* `NSOCK = 32` sockets for the machine, 6 for one program, 24 for all programs together, 2 name lookups at once for
+  one program beside them, the last 4 for the kernel (SOCKLIMIT, LEDGER SR10741, SR10746); closing connections and live sockets share 40 places (SOCKCLOSE, SR10745).
+  `ping` and `arp` read no frame themselves: they wait on the persistent stack with one ICMP socket beside the table (SR10740). 1 KiB datagrams, 2 KiB stream rings: all static, no heap.
 * No `listen`/`accept` on aarch64 yet (x86's SOCK-6/7 server side); the client halves are here.
 * Live ICMP/ARP on the Orin's real link remains **attended-metal** (orin-ledger A59).
 * The NET6 neighbour table (§8.8) is 8 entries, TTL 120 s, learned only from ARP frames this boot. It
