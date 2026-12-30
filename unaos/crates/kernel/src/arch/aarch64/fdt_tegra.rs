@@ -1964,6 +1964,7 @@ pub fn reserved_unplaced(dtb_addr: u64, dtb_size: usize, mut f: impl FnMut(&str,
     if dtb_addr == 0 || dtb_size == 0 || dtb_size > 4 * 1024 * 1024 {
         return;
     }
+    // The blob `boot` sized from its own checked header, identity-mapped RAM that nothing writes.
     let blob = unsafe { core::slice::from_raw_parts(dtb_addr as *const u8, dtb_size) };
     let Some(fdt) = Fdt::new(blob) else { return };
     const PRE: &[u8] = b"/reserved-memory/";

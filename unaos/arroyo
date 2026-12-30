@@ -208,6 +208,14 @@ if [ -n "${UNAOS_PLATFORM:-}" ]; then
     esac
     echo "⚡ platform knob: ${UNAOS_PLATFORM} (witness QEMU builds only; never media)"
 fi
+# HEAPGROW (LEDGER SR10725): the Pi heap past 48 MiB is for QEMU raspi4b until the bench boot has been read (pi-queue
+# HEAPMETAL). Refused on every verb that makes a card or an install source; GATE-HEAPGROW holds this block.
+if [ -n "${UNAOS_HEAPGROW:-}" ]; then
+    case "${1:-}" in
+        esp-*|esp_*|jetson*|kernel8|baremetal|kernel8-install|install-pi|selfup-pak|selfup_pak|vm-image|vm_image|vmimage|vm|fat-img|fat_img|fatimg)
+            echo "✖ UNAOS_HEAPGROW is for kernel8-test and kernel8-run and never rides media ('${1}'): unset it"; exit 1 ;;
+    esac
+fi
 # BUSYACCOUNTS (LEDGER SR10241): UNAOS_ACCTBUSY=<fat|seat>:<ms> is a TEST-ONLY injection (fs/users.rs `ACCT_INJECT`,
 # option_env!, read only in a `witness` build; the builder's cargo inherits this environment): the accounts read answers
 # busy for <ms> from its first ask, so the QEMU lane shows the Unreadable stage, the safe screen and the recovery
@@ -7097,7 +7105,7 @@ KERNEL_CFG_MATRIX=(
   # SR10071 (L2 knob coverage, 2026-12-01): `autolock_fixture` is APPENDED at the end, for its aarch64 sites
   # (tests.rs, `all(autolock_fixture, aarch64 desktop_firmware)`): kernel8 arms it from UNAOS_AUTOLOCK_FIXTURE and
   # this leg carries the `login` + `desktop_firmware` + `witness` they compile under. Also named on x86-all.
-  "arm-pi      ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,skip_xhci,bootlog,pi,baremetal,vugpar,smp7,smp7_retry,k2_leave,smp8,core3probe,v3d,v3d_deep,v3d_qpu,v3d_dispdone,v3d69_reenable,v3d79_minimal,v3d81,v3d81_qpu,v3d81_display,v3d_firstkick,piusb,genet,nettest,nsspan,piinstall,piinstall_arm,piinstall_confirm,pirast,desktop_firmware,v3d_unarmclose,quarry,v3d_basedaim,v3d_tsaim,v3d_armedclose,v3d_bincontent,v3d_dispatchdisc,v3d_hfirst,v3d_vpmprobe,fatperf,livecon,holocron,hcronst,deadman,wcg-paygo,prtscrst,facet,v3d_singleseg,login,loginst,autolock_fixture,heapprobe"
+  "arm-pi      ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,skip_xhci,bootlog,pi,baremetal,vugpar,smp7,smp7_retry,k2_leave,smp8,core3probe,v3d,v3d_deep,v3d_qpu,v3d_dispdone,v3d69_reenable,v3d79_minimal,v3d81,v3d81_qpu,v3d81_display,v3d_firstkick,piusb,genet,nettest,nsspan,piinstall,piinstall_arm,piinstall_confirm,pirast,desktop_firmware,v3d_unarmclose,quarry,v3d_basedaim,v3d_tsaim,v3d_armedclose,v3d_bincontent,v3d_dispatchdisc,v3d_hfirst,v3d_vpmprobe,fatperf,livecon,holocron,hcronst,deadman,wcg-paygo,prtscrst,facet,v3d_singleseg,login,loginst,autolock_fixture,heapprobe,heapgrow"
   # aarch64 board leg 2 — Jetson Orin Nano (Tegra234), plus the board-neutral aarch64 features that
   # would otherwise ride nothing: ORIN-SMP (tegrasmp/smpprobe), the four XCARVE levers, ORIN-NET-1..4
   # (pcieprobe/pcie2/pcie3/net4), the SDMMC → armed-write → install_target ladder, and AARCH64-VNET
@@ -12926,12 +12934,19 @@ kernel8() {
         echo -e "${COLOR_YELLOW}  • UNAOS_PIUSB: BCM2711 PCIe RC + VL805 xHCI attach (attended-metal for positive verify)${COLOR_RESET}"
     fi
     # HEAPPROBE (LEDGER SR10721): UNAOS_HEAPPROBE=1 adds the `heapprobe` feature, the bench's one measuring boot: the
-    # firmware's memory map on the wire, and 96..288 MiB patterned at boot and read back a minute after the desktop, USB
-    # and the network are up. Pi-only (BOARD_ONLY_pi in knob-parity.sh), never on an image line. OFF => the module and its
+    # firmware's memory map on the wire, and the window a grown heap would take patterned at boot and read back after a
+    # minute with the desktop, USB and the network up; the heap itself is held at 48 MiB. Pi-only (BOARD_ONLY_pi in knob-parity.sh), never on an image line. OFF => the module and its
     # call sites vanish. docs/dev/evidence/heapsize/metal.md.
     if [ -n "${UNAOS_HEAPPROBE:-}" ]; then
         K8_FEATS="${K8_FEATS},heapprobe"
-        echo -e "${COLOR_YELLOW}  • UNAOS_HEAPPROBE: kernel8 measures 96..288 MiB for foreign writes (a measuring image, not one to keep)${COLOR_RESET}"
+        echo -e "${COLOR_YELLOW}  • UNAOS_HEAPPROBE: kernel8 measures the memory a grown heap would take (a measuring image, not one to keep)${COLOR_RESET}"
+    fi
+    # HEAPGROW (LEDGER SR10725): UNAOS_HEAPGROW=1 adds the `heapgrow` feature: the heap may pass 48 MiB (frames::heap_window).
+    # kernel8-test and kernel8-run set it (`UNAOS_HEAPGROW= ./arroyo kernel8-test` is the 48 MiB run); the head of this file
+    # refuses it on every verb that makes a card, and scripts/heapgrow-check.py reds on any other place that names it.
+    if [ -n "${UNAOS_HEAPGROW:-}" ]; then
+        K8_FEATS="${K8_FEATS},heapgrow"
+        echo -e "${COLOR_YELLOW}  • UNAOS_HEAPGROW: the heap may pass 48 MiB (a QEMU test image; do not write it to a card)${COLOR_RESET}"
     fi
     # PIUSB-5: UNAOS_PIUSB_ADOPT=1 is read at compile time via option_env! in piusb.rs (cargo passes the
     # env to rustc — the UNAOS_SMPPROBE precedent). It arms the adopt-don't-reset path: when the pre-reset
@@ -15265,7 +15280,7 @@ jobs_image() {
 # plants GATEREVIEW's table proved each gate catches) in a scratch copy of the tree, runs that gate through
 # `_gates_one` there, and needs a non-zero rc whose log names the plant. Witness (host):
 #   GATEPATH selftest: plants=<n> caught=<n> -> PASS
-GATES_SET="glassauth:unaos/scripts/glassauth-gate.sh charter:unaos/scripts/charter-check.sh arch:unaos/scripts/arch-check.py attrkeys:unaos/scripts/attrkeys-check.py status:tools/status-check.py prefs:tools/prefs-schema-check.py appearance:unaos/scripts/appearance-check.py deps:tools/deps-audit/run.py knob:unaos/scripts/knob-hygiene.sh verbs:unaos/scripts/verb-roots.sh banner:unaos/scripts/banner-cert.sh k8reach:unaos/scripts/k8-reach.py sanity:unaos/scripts/sanity-legs.py image-line:unaos/scripts/knob-parity.sh knob-parity-orin:unaos/scripts/knob-parity.sh knob-parity-pi:unaos/scripts/knob-parity.sh mbench-selftest:unaos/scripts/mbench.py specscore:unaos/scripts/orin-specscore.py blueprint:unaos/scripts/blueprint-check.py nonet:unaos/scripts/nonet-check.py nonetreach:unaos/scripts/nonet-reach.py neutral:tools/neutral-check.py firmware:tools/firmware-census.py locktype:unaos/scripts/lock-type.py oneface:unaos/scripts/oneface-check.py kernelwall:unaos/scripts/kernelwall-check.py knob-parity-zenbook:unaos/scripts/knob-parity.sh speccov:unaos/scripts/spec-coverage.sh"
+GATES_SET="glassauth:unaos/scripts/glassauth-gate.sh charter:unaos/scripts/charter-check.sh arch:unaos/scripts/arch-check.py attrkeys:unaos/scripts/attrkeys-check.py status:tools/status-check.py prefs:tools/prefs-schema-check.py appearance:unaos/scripts/appearance-check.py deps:tools/deps-audit/run.py knob:unaos/scripts/knob-hygiene.sh verbs:unaos/scripts/verb-roots.sh banner:unaos/scripts/banner-cert.sh k8reach:unaos/scripts/k8-reach.py sanity:unaos/scripts/sanity-legs.py image-line:unaos/scripts/knob-parity.sh knob-parity-orin:unaos/scripts/knob-parity.sh knob-parity-pi:unaos/scripts/knob-parity.sh mbench-selftest:unaos/scripts/mbench.py specscore:unaos/scripts/orin-specscore.py blueprint:unaos/scripts/blueprint-check.py nonet:unaos/scripts/nonet-check.py nonetreach:unaos/scripts/nonet-reach.py neutral:tools/neutral-check.py firmware:tools/firmware-census.py locktype:unaos/scripts/lock-type.py oneface:unaos/scripts/oneface-check.py kernelwall:unaos/scripts/kernelwall-check.py knob-parity-zenbook:unaos/scripts/knob-parity.sh speccov:unaos/scripts/spec-coverage.sh heapgrow:unaos/scripts/heapgrow-check.py"
 # NEUTRAL (SR166 GATENEUTRAL, BP-shape-4, R16): no board name (orin/rmbp/pi4/jetson/tegra word parts) in an identifier or a
 # string of a shared kernel file (crates/kernel/src minus arch/); comments, `feature = "…"` gates, arch board-module paths
 # and ledger/round citations excepted; the ruled exceptions are tools/neutral.allow, one row + reason each, shrink-only.
@@ -15321,6 +15336,7 @@ _gates_one() { # $1 = repo root, $2 = gate name, $3 = log; prints the summary li
         nonetreach) e=("$R/unaos") ;;   # NONETREACH (B697): the unaos dir (the walk reads crates/kernel/src; imports nonet-check.py beside it)
         locktype) e=("$R/unaos") ;;   # LOCKTYPE (SR188): the unaos dir (the walk reads crates/kernel/src; the lexer is tools/neutral-check.py, imported)
         kernelwall) e=("$R") ;;   # KERNELWALL (SR10264): the repo root (registry and seed in unaos/scripts, rulings and ledgers in docs/dev)
+        heapgrow) e=("$R") ;;   # HEAPGROW (SR10725): the repo root (image recipes, env files, Cargo.toml, this file)
         neutral|firmware) e=("$R") ;;   # NEUTRAL / FIRMWARE (SR166): the repo root (tools/neutral.allow, unaos/firmware, the ledgers)
         *) e=() ;;
     esac
@@ -15362,6 +15378,7 @@ _gates_plant() { # $1 = scratch repo root, $2 = gate: plants the defect, prints 
         locktype)   printf 'pub static P: spin::Mutex<u8> = spin::Mutex::new(0);\n' > "$K/video/zz_gateplant_locktype.rs"; echo zz_gateplant_locktype ;; # LOCKTYPE (SR188): a raw spin::Mutex static outside sync.rs (the 38 LOCKREG2 swept)
         oneface)    printf '//! CHARTER: Stria — fulfiller\nconst EDIT_KEYS: [(u8, &str); 1] = [(0, "split")];\n' > "$K/video/zz_gateplant_oneface.rs"; echo zz_gateplant_oneface ;; # ONEFACE (SR1302): a second Stria key table in a kernel file (removed by the video/zz_gateplant_*.rs glob)
         kernelwall) printf 'pub fn kw_edit(t: &mut timeline_core::Timeline) { t.clear(); }\n' >> "$K/allocator.rs"; echo 'RED [mention.grew] KERNEL file allocator.rs' ;; # KERNELWALL (SR10264): the NLE6 shape on a REGISTERED kernel file — the heap's file calls the editor's timeline core (the call wall, no row form); allocator.rs is restored from the selftest's backup
+        heapgrow)   printf 'export UNAOS_HEAPGROW=1  # GATEPATH plant\n' >> "$C/unaos/scripts/image-line-pi.env"; echo 'image-line-pi.env' ;;   # HEAPGROW (SR10725): the big heap on the Pi card's line; no later gate reads that file
         speccov)    printf 'COMPLETE :: ZZGATEPLANT: nothing ::\n' > "$C/unaos/scripts/specs/zz_gateplant.spec" && printf '# for v in platform:PLATFORM; do :; done # SPEC-%s: zz_gateplant.spec platform\n' COVERAGE >> "$C/unaos/arroyo"; echo zz_gateplant.spec ;; # SPECCOV (Z58): a marked lane whose spec scores none of its verb's verdicts (PLATFORM unscored; the planted comment carries its own `for v in` list, so it is no marker-drift); arroyo is restored from the selftest's backup, the planted spec is read by no later gate (speccov is the set's last row)
         *) return 1 ;;
     esac
@@ -15681,12 +15698,18 @@ case "${1:-}" in
         test_zenbook "${2:-240}"   # UNLINKRING-SAVE (SR10262): 240 s, the default beside test_zenbook's. UNAFSLANEQEMU (Z102): 219 s, the default beside test_zenbook's (213 + 5.57 s for the typed `tests unafs`). WIFILEAVEBUILD (Z75): 213 s, the default beside test_zenbook's (206 + 6.17 s for the typed `tests wifileave`: 4 s settle + 16 keys x 0.12 + 0.25 poll). MT7925S10 (Z55): 206 s, the default beside test_zenbook's (a dispatcher default of 200 would override it). ZENBOOKSPECPINS (Z54): 200 s, twelve typed verbs (+18.15 s measured from typist.sh). ZENBOOKLANETYPED (Z16): 180 s — the run now reaches the desktop and six typed verbs; FASTTEST ends it at COMPLETE
         ;;
     kernel8|baremetal)
+        # HEAPPROBE (SR10721): the measuring image carries no boot list. Its heap is 48 MiB, which `tests textscale` ran dry
+        # in QEMU (SR10722): the machine stopped before the readback.
+        if [ -n "${UNAOS_HEAPPROBE:-}" ]; then kernel8; else
         _BOOTLIST_MEDIA=1 kernel8   # BOOTLISTARM (B874): the Pi card verb arms the list; kernel8-run/-test/-install never do
+        fi
         ;;
     kernel8-run|run-pi)
+        export UNAOS_HEAPGROW="${UNAOS_HEAPGROW-1}"   # HEAPGROW (SR10725): this verb and kernel8-test, nowhere else
         run_kernel8
         ;;
     kernel8-test|test-pi)
+        export UNAOS_HEAPGROW="${UNAOS_HEAPGROW-1}"   # HEAPGROW (SR10725): this verb and kernel8-run, nowhere else
         if [ "${2:-}" = "--desk" ]; then export UNAOS_PIDESK=1; export UNAOS_K8_SCRIPT="${UNAOS_K8_SCRIPT-${WORKSPACE_DIR}/scripts/specs/pi4-desktop.inject}" UNAOS_K8_SPEC="${UNAOS_K8_SPEC:-${PI4_DESKTOP_SPEC}}"; set -- "$1" "${@:3}"; fi   # PIDESKQEMULIST (B894): the desk lane types `tests textscale` (specs/pi4-desktop.inject, `UNAOS_K8_SCRIPT=` opts out) and its typed spec is the desk spec, asserted once by k8_desk_replay. PIDESK-SPEC (B878): `./arroyo kernel8-test --desk 300` = UNAOS_PIDESK=1, scored by pi4-regression.spec then pi4-desktop.spec. SPECCOV (zenbook-ledger Z58): the desk lane's marker, equal to the inject's typed verbs — SPEC-COVERAGE: pi4-desktop.spec textscale
         test_kernel8 "${2:-60}"   # MBENCH-HONEST: 8 s never finished a pi4 boot — see test_kernel8
         ;;

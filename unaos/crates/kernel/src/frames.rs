@@ -656,12 +656,12 @@ static BASE: Shared<Base> = Shared(UnsafeCell::new(Base { b: Build::new(), src: 
 /// the DTB are read once. After `stage`.
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
 fn base() -> &'static Base {
-    let s = unsafe { &mut *BASE.0.get() }; // one writer: `STAGE`'s single-threaded boot window
-    if !s.done {
-        s.done = true;
+    if !unsafe { (*BASE.0.get()).done } { // set on the boot core, before SMP; only read afterwards
+        let s = unsafe { &mut *BASE.0.get() }; // the first call, `STAGE`'s single-threaded boot window: no other borrow yet
         s.src = reserved(&mut s.b, &mut s.ram);
+        s.done = true;
     }
-    s
+    unsafe { &*BASE.0.get() } // nothing writes it any more, so any task may hold this
 }
 
 /// The Pi's pool: the base list less the first 96 MiB (the low cut it always had) and the heap.
@@ -673,7 +673,7 @@ fn sources(b: &mut Build) -> Source {
     let (h0, h1) = crate::allocator::heap_bounds();
     b.cut(h0 as u64, h1 as u64); b.name("heap");
     #[cfg(feature = "heapprobe")]
-    { b.cut(crate::heapprobe::LO, crate::heapprobe::HI); b.name("probe"); }
+    { let (lo, hi) = probe_range(); b.cut(lo, hi); b.name("probe"); }
     s.src
 }
 
@@ -742,10 +742,13 @@ const HEAP_LO: u64 = 32 << 20;
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
 const HEAP_HI: u64 = 1 << 30;
 
-/// The lowest 2 MiB-aligned `[start, start + size)` that lies in one free range of `b`, inside `[HEAP_LO, HEAP_HI)`.
+/// The lowest 2 MiB-aligned `[start, start + size)` that is free in `b`, inside `[HEAP_LO, HEAP_HI)`. Two banks that touch
+/// are one piece of RAM: the end of a range runs on through every range that begins at or before it.
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
 fn lowest(b: &Build, size: u64) -> Option<u64> {
-    b.raw[..b.n].iter().filter_map(|&(s, e)| {
+    let raw = &b.raw[..b.n];
+    raw.iter().filter_map(|&(s, mut e)| {
+        while let Some(&(_, on)) = raw.iter().find(|&&(a, z)| a <= e && z > e) { e = on; }
         let s = s.max(HEAP_LO).checked_add(GRANULE - 1)? & !(GRANULE - 1);
         (s.checked_add(size)? <= e.min(HEAP_HI)).then_some(s)
     }).min()
@@ -768,21 +771,26 @@ fn pick(b: &Build, ram: u64, held: bool) -> Option<(u64, u64, &'static str)> {
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
 static HEAP_WHY: Shared<&'static str> = Shared(UnsafeCell::new("fallback"));
 
-/// The Pi's heap window, for `arch::memory::init` (after `stage`, before the heap: allocates nothing). It grows only
-/// where the RAM figure is the firmware's mailbox tag and x0 named no DTB: what QEMU raspi4b hands us. A real board
-/// passes a DTB, and there it stays 48 MiB until the bench boot of `heapprobe` has been read (QUEUE HEAPMETAL). A DTB
-/// pointer above the image whose header was refused also holds: a blob of unknown length lies there, uncut.
+/// The Pi's heap window, for `arch::memory::init` (after `stage`, before the heap: allocates nothing). It grows only in
+/// a build that says so: the `heapgrow` feature, which arroyo arms in `kernel8-test` and `kernel8-run` and refuses in
+/// every verb that makes a card (scripts/heapgrow-check.py). Where the RAM figure came from does not matter: a real Pi
+/// with no DTB on its card reads the mailbox too. Without the feature the heap is 48 MiB on every board, until the bench
+/// boot of `heapprobe` has been read (QUEUE HEAPMETAL). Two builds that carry it still hold: the probe's own, which must
+/// measure the range the heap would take, and one handed a DTB pointer above the image whose header was refused (a blob
+/// of unknown length lies there, uncut).
 /// `None` (no RAM source, or no 48 MiB hole): the caller takes the boot region it always took.
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
 pub fn heap_window() -> Option<(u64, usize)> {
     #[cfg(feature = "heapprobe")]
-    { let s = unsafe { &*STAGE.0.get() }; crate::heapprobe::report(s.dtb, s.fb); }
+    { let s = unsafe { &*STAGE.0.get() }; crate::heapprobe::report(s.dtb, s.fb); } // written by `stage`, same core, before
+    #[cfg(feature = "heapgrow")]
+    serial_println!("[heap] heapgrow image: the window may pass 48 MiB (a QEMU test build, never a card)");
     let s = base();
     if s.src == Source::None {
         return None;
     }
     let dtb = unsafe { (*STAGE.0.get()).dtb }; // written by `stage`, same core, before this call
-    let grows = s.src == Source::Mailbox && dtb.1 == 0 && dtb.0 < HEAP_LO;
+    let grows = cfg!(feature = "heapgrow") && !cfg!(feature = "heapprobe") && (dtb.1 > 0 || dtb.0 < HEAP_LO);
     let (start, size, why) = pick(&s.b, s.ram, !grows)?;
     unsafe { *HEAP_WHY.0.get() = why }; // before SMP; only read afterwards
     Some((start, size as usize))
@@ -796,7 +804,7 @@ pub fn heap_say(at: &str) {
     let (src, ram, why) = { let s = base(); (s.src, s.ram, unsafe { *HEAP_WHY.0.get() }) };
     #[cfg(not(feature = "baremetal"))]
     let (src, ram, why) = {
-        let s = unsafe { &*STAGE.0.get() };
+        let s = unsafe { &*STAGE.0.get() }; // written by `stage` on the boot core, before SMP; only read afterwards
         (if s.n > 0 { Source::Uefi } else { Source::None }, s.regs[..s.n].iter().map(|&(a, e)| e - a).sum::<u64>(), "held")
     };
     let (lo, hi) = crate::allocator::heap_bounds();
@@ -835,8 +843,16 @@ pub fn desktop_tick() {
     }
 }
 
+/// HEAPPROBE: the window the heap would take on this board if it grew, `[start, end)`; `(0, 0)` when there is none. The
+/// held heap lies inside it, so what is left after `probe_pieces` cuts the heap is exactly what growing would newly take.
+#[cfg(all(target_arch = "aarch64", feature = "heapprobe"))]
+pub fn probe_range() -> (u64, u64) {
+    let s = base();
+    pick(&s.b, s.ram, false).map_or((0, 0), |(a, l, _)| (a, a + l))
+}
+
 /// HEAPPROBE: the parts of `[lo, hi)` that are free RAM and not the heap, as page-aligned `(start, end)` in `out`; the
-/// count. Those parts are in no pool: `sources` cuts all of `[lo, hi)` under the knob.
+/// count. Those parts are in no pool: `sources` cuts all of `probe_range` under the knob.
 #[cfg(all(target_arch = "aarch64", feature = "heapprobe"))]
 pub fn probe_pieces(lo: u64, hi: u64, out: &mut [(u64, u64)]) -> usize {
     let s = base();
@@ -876,6 +892,7 @@ fn window_leg() -> bool {
         && board(&[(0, 448)], &[], false) == Some((32, 128, "rule"))
         && board(&[(0, 100)], &[], false) == Some((32, 64, "gap"))
         && board(&[(0, 60)], &[], false).is_none()
+        && board(&[(200, 748), (0, 200)], &[], false) == Some((32, 256, "rule")) // two banks that touch are one
 }
 
 /// A `pi` build without the bare-metal boot path has no RAM source here.

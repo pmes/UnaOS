@@ -2600,7 +2600,8 @@ OPTIONAL :: ELESSAR: .* -> PASS ::
 FORBID :: ELESSAR: .*FAIL
 
 # --- HEAPSIZE (LEDGER SR10720), TAIL-APPENDED. The kernel heap's window, from `frames::heap_say` right after the heap exists.
-# --- QEMU raspi4b (mailbox tag, 960 MiB, no DTB): 256 MiB at 32 MiB, and that much free. A real board (a DTB) is held at
-# --- 48 MiB until the HEAPPROBE boot has been read (QUEUE HEAPMETAL). `why=fallback`: the board's memory was not known.
-REQUIRE \[heap\] source=(mailbox ram_mib=960 window=\[0x2000000,0x12000000\) mib=256 why=rule free_kb=26[0-9]{4}|dtb ram_mib=[0-9]+ window=\[0x[0-9a-f]+,0x[0-9a-f]+\) mib=48 why=held free_kb=4[0-9]{4}) at=boot
+# --- QEMU raspi4b under kernel8-test (UNAOS_HEAPGROW=1, mailbox tag, 960 MiB): 256 MiB at 32 MiB, and that much free. RED
+# --- there with the knob off, so a lost knob shows. A card's image never carries the knob: with the board's DTB it is held
+# --- at 48 MiB, at 32 MiB, until the HEAPPROBE boot has been read (QUEUE HEAPMETAL). `why=fallback`: the board's memory was not known.
+REQUIRE \[heap\] source=(mailbox ram_mib=960 window=\[0x2000000,0x12000000\) mib=256 why=rule free_kb=26[0-9]{4}|dtb ram_mib=[0-9]+ window=\[0x2000000,0x5000000\) mib=48 why=held free_kb=4[0-9]{4}) at=boot
 FORBID \[heap\] .*why=fallback
