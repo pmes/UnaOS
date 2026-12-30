@@ -14,7 +14,7 @@ fn run(name: &str) -> Option<(usize, usize)> {
     let data = common::load(&format!("vp9/{name}"))?;
     let md5s = common::load(&format!("vp9/{name}.md5"))?;
     let want: Vec<String> = std::str::from_utf8(&md5s).unwrap().lines().filter_map(|l| l.split_whitespace().next().map(str::to_string)).collect();
-    let mut dec = vp9_core::Decoder::new();
+    let mut dec = vp9_core::Decoder::with_budget(vp9_core::Budget::for_host_of(16 << 30));
     let mut got = 0usize;
     for (i, chunk) in common::chunks(name, data).iter().enumerate() {
         match dec.decode(chunk) {
@@ -87,7 +87,7 @@ fn profile1_yuv444_is_refused_by_name() {
         return;
     };
     let chunk = common::chunks("vp91-2-04-yuv444.webm", data).into_iter().next().unwrap();
-    match vp9_core::Decoder::new().decode(&chunk) {
+    match vp9_core::Decoder::with_budget(vp9_core::Budget::for_host_of(16 << 30)).decode(&chunk) {
         Err(vp9_core::Error::Unsupported(msg)) => assert!(msg.contains("profile 1/3"), "{msg}"),
         other => panic!("profile 1 not refused: {other:?}"),
     }

@@ -7,6 +7,7 @@
 #[path = "../../demux_core/tests/sizes_kit/mod.rs"]
 mod sizes_kit;
 use sizes_kit::within;
+use vp9_core::Budget;
 use vp9_core::{Decoder, Error};
 
 #[global_allocator]
@@ -40,7 +41,7 @@ fn key(w: u32, h: u32, log2_cols: u32) -> Vec<u8> {
 #[test]
 fn a_small_frame_is_read() {
     within("a_small_frame_is_read", 10, 32, || key(64, 64, 0), |b| {
-        let f = Decoder::new().decode(b).unwrap().unwrap();
+        let f = Decoder::with_budget(Budget::for_host_of(16 << 30)).decode(b).unwrap().unwrap();
         assert_eq!((f.width, f.height), (64, 64));
     });
 }
@@ -49,7 +50,7 @@ fn a_small_frame_is_read() {
 fn a_frame_past_every_level_is_refused() {
     within("a_frame_past_every_level_is_refused", 20, 256, || key(65_536, 65_536, 4), |b| {
         // No level is asked since SR10635: this is past the decoder's own default, whatever the caller has.
-        assert!(matches!(Decoder::new().decode(b), Err(Error::Unsupported(_))));
+        assert!(matches!(Decoder::with_budget(Budget::for_host_of(16 << 30)).decode(b), Err(Error::Unsupported(_))));
     });
 }
 
@@ -61,5 +62,5 @@ fn a_tile_ends_where_its_bytes_do() {
         b.truncate(b.len() - 62); // the compressed header's 16 bytes, and 2 of the tile's
         b
     };
-    within("a_tile_ends_where_its_bytes_do", 20, 128, make, |b| assert_eq!(Decoder::new().decode(b), Err(Error::Truncated)));
+    within("a_tile_ends_where_its_bytes_do", 20, 128, make, |b| assert_eq!(Decoder::with_budget(Budget::for_host_of(16 << 30)).decode(b), Err(Error::Truncated)));
 }

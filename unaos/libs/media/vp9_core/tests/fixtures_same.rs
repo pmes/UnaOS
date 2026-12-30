@@ -14,7 +14,7 @@ fn hash(film: &[u8]) -> (u32, String) {
     let mut d = Demuxer::open(film.to_vec()).unwrap();
     let t = d.video_track().unwrap().clone();
     assert_eq!(t.codec, Codec::Vp9);
-    let mut dec = vp9_core::Decoder::new();
+    let mut dec = vp9_core::Decoder::with_budget(vp9_core::Budget::for_host_of(16 << 30));
     let (mut h, mut n) = (0xcbf2_9ce4_8422_2325u64, 0u32);
     while let Some(p) = d.next_packet() {
         if p.track == t.id {
@@ -40,7 +40,7 @@ fn the_films_in_the_tree_decode_as_before() {
 fn ten_bit_films_decode_as_before() {
     let (mut h, mut n) = (0xcbf2_9ce4_8422_2325u64, 0u32);
     for film in [36, 39, 42, 44, 49, 54, 70, 74, 86, 93, 94, 107, 134, 145, 155, 180] {
-        let mut d = vp9_core::Decoder::new();
+        let mut d = vp9_core::Decoder::with_budget(vp9_core::Budget::for_host_of(16 << 30));
         for p in noise_kit::noise(film) {
             let Some(f) = d.decode(&p).unwrap() else { continue };
             assert_eq!(f.bit_depth, 10);

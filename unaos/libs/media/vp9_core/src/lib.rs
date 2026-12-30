@@ -47,9 +47,7 @@ extern crate std;
 
 pub mod bits;
 pub mod bool_decoder;
-#[allow(dead_code)]
-#[path = "../../vp8_core/src/budget.rs"]
-pub mod budget;
+pub use budget_core as budget;
 pub mod consts;
 pub mod decoder;
 pub mod frame;
@@ -114,7 +112,8 @@ impl std::error::Error for Error {}
 
 pub type Result<T> = core::result::Result<T, Error>;
 
-pub use budget::{Budget, Refused};
+pub use budget_core::{Budget, Refused};
+pub use limits::picture_work;
 pub use decoder::Decoder;
 pub use header::superframe_frames;
 

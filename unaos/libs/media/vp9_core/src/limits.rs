@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! CODECSIZE (LEDGER SR10633, SR10635): VP9's own numbers for [`crate::budget`]: its default, its costs, and what a frame and
+//! CODECSIZE (LEDGER SR10633, SR10635): VP9's own numbers for [`crate::budget`]: its largest real use, its costs, and what a frame and
 //! a picture hold.
 
-use crate::budget::Budget;
 use crate::frame::{FrameBuf, MvRef};
 use crate::loopfilter::LfCell;
 use crate::modeinfo::ModeInfo;
@@ -12,7 +11,11 @@ use crate::modeinfo::ModeInfo;
 /// The largest real use assumed: a film at the most level 6.2 holds (35,651,584 samples, 8,192 by 4,352), 4:2:0 and as many
 /// bytes at 8 bits as at 12: eight references, the frame before, the frame over them and its picture, 1.23 GB; a superframe of
 /// 10 MB that codes two such frames: 4.1 x 10^9 of work. No level is asked: the caller's budget is what refuses.
-pub const DEFAULT: Budget = Budget { max_pixels: 1 << 28, max_bytes: 5 << 30, max_work: 1 << 34, live: None };
+///
+/// The work of one `w` by `h` picture with every tool on, of one bit a pixel: what a caller multiplies for a picture's share.
+pub const fn picture_work(w: u32, h: u32) -> u64 {
+    HEADER + (w.div_ceil(8) as u64 * h.div_ceil(8) as u64) * (MI + FILTER) + w as u64 * h as u64 * SHOW + w as u64 * h as u64 / 8 * IN
+}
 
 // Measured optimised (SR10635) on the two films in the tree, of 0.07 bits a sample: 23 to 26 ns a sample, counted 43 to 50; a
 // denser stream costs more.
@@ -24,6 +27,8 @@ pub(crate) const MI: u64 = 2_000;
 pub(crate) const FILTER: u64 = 700;
 /// A sample of the picture given out.
 pub(crate) const SHOW: u64 = 1;
+/// A sample predicted from a second reference, or from one of another scale, beside what a block costs anyway.
+pub(crate) const PREDICT: u64 = 10;
 /// A byte of the compressed data.
 pub(crate) const IN: u64 = 100;
 
@@ -55,17 +60,21 @@ pub(crate) fn frame(w: u32, h: u32, ss_x: u8, ss_y: u8, shown: bool) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::budget::Budget;
 
-    /// Four times a film at the top of level 6.2 fits the default: its samples, a full store of references with the frame over
+    /// The host's, with memory to spare.
+    const HOST: Budget = Budget::for_host_of(u64::MAX);
+
+    /// Four times a film at the top of level 6.2 fits a host's budget: its samples, a full store of references with the frame over
     /// them, the work of a superframe of two frames and 10 MB.
     #[test]
-    fn the_default_is_four_times_the_largest_real_use() {
+    fn a_host_has_four_times_the_largest_real_use() {
         let (w, h) = (8192u32, 4352u32);
         let mis = (w / 8 * h / 8) as u64;
         let kept = (w * h) as u64 * 3 + mis * size_of::<MvRef>() as u64;
         let held = 9 * kept + mis + frame(w, h, 1, 1, true);
-        assert!(4 * (w * h) as u64 <= DEFAULT.max_pixels && 4 * held <= DEFAULT.max_bytes, "{held}");
+        assert!(4 * (w * h) as u64 <= HOST.max_pixels && 4 * held <= HOST.max_bytes, "{held}");
         let work = 2 * mis * (MI + FILTER) + (w * h) as u64 * SHOW + (10 << 20) * IN;
-        assert!(4 * work <= DEFAULT.max_work, "{work}");
+        assert!(4 * work <= HOST.max_work, "{work}");
     }
 }

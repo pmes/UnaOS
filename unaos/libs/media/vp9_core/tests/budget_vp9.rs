@@ -34,9 +34,9 @@ fn play(film: &[Vec<u8>], budget: Budget) -> Result<usize, Error> {
 #[test]
 fn a_frame_past_the_pixels_is_refused_before_it_is_made() {
     let film = film();
-    let one = Decoder::new().decode(&film[0]).unwrap().unwrap();
+    let one = Decoder::with_budget(Budget::for_host_of(16 << 30)).decode(&film[0]).unwrap().unwrap();
     let max_pixels = one.width as u64 * one.height as u64;
-    let run = |max_pixels| Decoder::with_budget(Budget { max_pixels, ..Budget::DEFAULT }).decode(&film[0]);
+    let run = |max_pixels| Decoder::with_budget(Budget { max_pixels, ..Budget::for_host_of(16 << 30) }).decode(&film[0]);
     assert!(run(max_pixels - 1).unwrap_err().over_budget());
     run(max_pixels).unwrap();
 }
@@ -52,7 +52,7 @@ fn the_largest_frame_is_refused_by_the_budget_or_the_heap() {
         b
     };
     sizes_kit::within("the_largest_frame_is_refused_by_the_budget_or_the_heap", 20, 32, make, |b| {
-        let of = |max_pixels, max_bytes| Decoder::with_budget(Budget { max_pixels, max_bytes, ..Budget::DEFAULT }).decode(b).unwrap_err();
+        let of = |max_pixels, max_bytes| Decoder::with_budget(Budget { max_pixels, max_bytes, ..Budget::for_host_of(16 << 30) }).decode(b).unwrap_err();
         assert!(of(65_536 * 544 - 1, u64::MAX).over_budget());
         assert!(of(u64::MAX, 100 << 20).over_budget());
         assert_eq!(of(u64::MAX, u64::MAX), Error::Unsupported("out of memory"));
@@ -68,7 +68,7 @@ fn the_count_is_not_under_what_is_held() {
         let (mut no, mut yes) = (1u64 << 14, 1u64 << 30);
         while yes - no > 1 << 14 {
             let mid = (no + yes) / 2;
-            match play(&film, Budget { max_bytes: mid, ..Budget::DEFAULT }) {
+            match play(&film, Budget { max_bytes: mid, ..Budget::for_host_of(16 << 30) }) {
                 Ok(_) => yes = mid,
                 Err(e) => {
                     assert!(e.over_budget());
@@ -83,7 +83,7 @@ fn the_count_is_not_under_what_is_held() {
         eprintln!("SIZES least budget {least}");
         let film = film();
         let hold = vec![0u8; (1 << 30) - least as usize - (1 << 20)];
-        assert_eq!(play(&film, Budget { max_bytes: least, ..Budget::DEFAULT }), Ok(30));
+        assert_eq!(play(&film, Budget { max_bytes: least, ..Budget::for_host_of(16 << 30) }), Ok(30));
         drop(hold);
     });
 }
@@ -92,11 +92,11 @@ fn the_count_is_not_under_what_is_held() {
 #[test]
 fn a_frame_shown_again_is_counted() {
     let film = film();
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     let one = d.decode(&film[0]).unwrap().unwrap();
-    let mut d = Decoder::with_budget(Budget { max_bytes: d.held_bytes(), ..Budget::DEFAULT });
+    let mut d = Decoder::with_budget(Budget { max_bytes: d.held_bytes(), ..Budget::for_host_of(16 << 30) });
     assert!(d.decode(&film[0]).unwrap_err().over_budget(), "the frame and its picture are past what is kept of it");
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     d.decode(&film[0]).unwrap();
     assert_eq!(d.decode(&[0b1000_1000]).unwrap().unwrap(), one);
 }
@@ -108,7 +108,7 @@ fn a_reset_keeps_the_budget() {
     let mut d = Decoder::with_budget(Budget::of_bytes(1000));
     d.reset();
     assert!(d.decode(&film[0]).unwrap_err().over_budget());
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     d.decode(&film[0]).unwrap();
     assert!(d.held_bytes() > 0);
     d.reset();
@@ -127,13 +127,13 @@ fn superframe(frames: &[&[u8]]) -> Vec<u8> {
 #[test]
 fn a_superframe_is_counted_whole_and_a_decoder_that_ran_out_stays_out() {
     let film = film();
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     d.decode(&film[0]).unwrap();
     let key = d.work_done();
     assert!(key > 320 * 240 / 64 * 1000);
     d.decode(&superframe(&[&film[0][..]; 8])).unwrap();
     assert!(d.work_done() > 7 * key, "{} {key}", d.work_done());
-    let budget = Budget { max_work: 3 * key, ..Budget::DEFAULT };
+    let budget = Budget { max_work: 3 * key, ..Budget::for_host_of(16 << 30) };
     let mut d = Decoder::with_budget(budget);
     assert_eq!(d.decode(&superframe(&[&film[0][..]; 8])).unwrap_err().refusal(), Some(Refused::Work));
     assert!(d.work_done() <= budget.max_work);
@@ -157,10 +157,10 @@ fn a_refusal_says_which() {
     }
     let film = film();
     let of = [
-        Budget { max_pixels: 100, ..Budget::DEFAULT },
-        Budget { max_bytes: 100, ..Budget::DEFAULT },
-        Budget { max_work: 100, ..Budget::DEFAULT },
-        Budget { live: Some(Live { free: none, keep: 0 }), ..Budget::DEFAULT },
+        Budget { max_pixels: 100, ..Budget::for_host_of(16 << 30) },
+        Budget { max_bytes: 100, ..Budget::for_host_of(16 << 30) },
+        Budget { max_work: 100, ..Budget::for_host_of(16 << 30) },
+        Budget { live: Some(Live { free: none, keep: 0, account: None }), ..Budget::for_host_of(16 << 30) },
     ];
     let of = of.map(|b| Decoder::with_budget(b).decode(&film[0]).unwrap_err());
     assert_eq!(of.clone().map(|e| e.refusal().unwrap()), [Refused::Pixels, Refused::Bytes, Refused::Work, Refused::Memory]);
@@ -172,10 +172,10 @@ fn a_refusal_says_which() {
 /// The film in the tree, taken to the top of level 6.2, is a quarter of the default's work at the most.
 #[test]
 fn a_real_film_at_8k_is_far_from_the_work() {
-    let (mut d, mut most) = (Decoder::new(), 0);
+    let (mut d, mut most) = (Decoder::with_budget(Budget::for_host_of(16 << 30)), 0);
     for p in film() {
         d.decode(&p).unwrap();
         most = most.max(d.work_done());
     }
-    assert!(4 * (35_651_584 / (320 * 240)) * most <= Budget::DEFAULT.max_work, "{most}");
+    assert!(4 * (35_651_584 / (320 * 240)) * most <= Budget::for_host_of(16 << 30).max_work, "{most}");
 }

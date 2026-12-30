@@ -48,18 +48,7 @@ pub struct Decoder {
     meter: Meter,
 }
 
-impl Default for Decoder {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Decoder {
-    /// A decoder held to [`Budget::DEFAULT`].
-    pub fn new() -> Decoder {
-        Self::with_budget(Budget::DEFAULT)
-    }
-
     /// A decoder that never holds more than `budget` nor does more work a call: a frame that would is [`Error::over_budget`].
     pub fn with_budget(budget: Budget) -> Decoder {
         Decoder {
@@ -84,8 +73,9 @@ impl Decoder {
     /// Forget every reference (after a seek; the next chunk must start with a key frame). The budget stays, and so does its
     /// having run out of work.
     pub fn reset(&mut self) {
-        let meter = core::mem::take(&mut self.meter);
-        *self = Decoder { meter, ..Decoder::new() };
+        let new = Decoder::with_budget(self.budget());
+        self.meter = core::mem::replace(self, new).meter;
+        self.meter.held(0);
     }
 
     pub fn budget(&self) -> Budget {
@@ -114,24 +104,32 @@ impl Decoder {
         let Some(f) = self.decode_shared(chunk)? else { return Ok(None) };
         self.meter.bytes(self.held_bytes() + limits::picture(f.width, f.height, f.ss_x, f.ss_y))?;
         self.meter.charge(f.width as usize * f.height as usize, limits::SHOW)?;
-        Frame::from_buf(&f, &self.meter).map(Some)
+        let r = Frame::from_buf(&f, &self.meter).map(Some);
+        self.meter.held(self.held_bytes());
+        r
     }
 
     /// [`Self::decode`] without the copy: the picture as the decoder holds it.
     pub fn decode_shared(&mut self, chunk: &[u8]) -> Result<Option<Arc<FrameBuf>>> {
         self.meter.begin()?;
-        let mut shown = None;
+        let mut shown = Ok(None);
         for data in header::superframe_frames(chunk) {
-            drop(shown.take()); // it may be in no slot, and is not counted
-            shown = self.frame(data)?;
+            drop(core::mem::replace(&mut shown, Ok(None))); // it may be in no slot, and is not counted
+            shown = self.frame(data);
+            if shown.is_err() {
+                break;
+            }
         }
-        Ok(shown)
+        self.meter.held(self.held_bytes());
+        shown
     }
 
     /// Decode one frame; returns the frame buffer when the frame is shown.
     pub fn decode_frame(&mut self, data: &[u8]) -> Result<Option<Arc<FrameBuf>>> {
         self.meter.begin()?;
-        self.frame(data)
+        let r = self.frame(data);
+        self.meter.held(self.held_bytes());
+        r
     }
 
     /// A frame of the call going on.
@@ -1127,6 +1125,9 @@ impl<'a> FrameDecoder<'a> {
             let slot = (mi.ref_frame[rf] - 1) as usize;
             let reference = refs[slot].as_deref().ok_or(Error::Invalid("inter block without a reference"))?;
             let sf = sfs[slot].as_ref().ok_or(Error::Invalid("reference frame has invalid dimensions"))?;
+            if rf == 1 || sf.is_scaled() {
+                self.meter.charge(bw * bh * 64, limits::PREDICT)?;
+            }
             for p in 0..3 {
                 let (sx, sy) = if p == 0 { (0, 0) } else { (ssx, ssy) };
                 let n4w = ((bw << 1) >> sx) as i32;
