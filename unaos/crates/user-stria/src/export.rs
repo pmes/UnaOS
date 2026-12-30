@@ -307,9 +307,9 @@ where
     let kind = fail.why();
     let u = match fail {
         DriveFail::Stopped => Unmade::told("stopped", said::EXPORT_STOPPED),
-        DriveFail::Render(e) => {
-            let why = alloc::format!("{}", DriveFail::<&str>::Render(e.clone()));
-            Unmade { why, say: alloc::format!("{} {}", said::EXPORT_FAULT, crate::edl::play::render_refusal(e).say) }
+        DriveFail::Render(r) => {
+            let why = alloc::format!("{}", DriveFail::<&str>::Render(r.clone()));
+            Unmade { why, say: alloc::format!("{} {}", said::EXPORT_FAULT, crate::edl::play::refusal(&e.p.reels, r).say) }
         }
         DriveFail::Export(Fail::Write(c)) => Unmade { why: alloc::format!("could not write ({})", c.code()), say: String::from(c.said()) },
         DriveFail::Export(Fail::Codec(c)) => {

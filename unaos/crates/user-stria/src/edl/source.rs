@@ -397,6 +397,11 @@ impl Reels {
         self.damaged.left()
     }
 
+    /// Reel `id`'s film ends before its file does: a recording of another kind begins there. Known once a reader met it.
+    pub fn ends_early(&self, id: SourceId) -> bool {
+        self.get(id).and_then(|r| r.demux.damage()).is_some_and(|d| d.other_kind())
+    }
+
     /// The program's glyphs, read on the first ask.
     pub fn titles(&mut self) -> &mut Titles {
         self.titles.get_or_insert_with(Titles::load)

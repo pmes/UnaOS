@@ -210,6 +210,18 @@ pub fn render_refusal(e: render::Error) -> Refusal {
     refuse(reason, String::from(say))
 }
 
+/// [`render_refusal`] over these reels: a clip that asks for more than its film has, where the file goes on as a recording of another
+/// kind, is told so (R5 of the review of 5ee63d501).
+pub fn refusal(reels: &Reels, e: render::Error) -> Refusal {
+    use render::Error as E;
+    let short = match &e {
+        E::Short(s) | E::Schedule(timeline_core::schedule::ScheduleError::OutOfSource(s)) => reels.ends_early(*s),
+        _ => false,
+    };
+    let r = render_refusal(e);
+    if short { Refusal { say: String::from(budget::words::EDIT_OTHER_KIND), ..r } } else { r }
+}
+
 /// Why the scheduler does not take an edit.
 fn schedule_words(e: &timeline_core::schedule::ScheduleError) -> &'static str {
     match e {
@@ -220,8 +232,8 @@ fn schedule_words(e: &timeline_core::schedule::ScheduleError) -> &'static str {
 }
 
 /// STRIAEDLBADPKT: why an edit could not go on, for the person at the window (the wire has the error itself).
-fn stop_words(e: &render::Error) -> String {
-    alloc::format!("This edit stopped. {}", render_refusal(e.clone()).say)
+fn stop_words(reels: &Reels, e: &render::Error) -> String {
+    alloc::format!("This edit stopped. {}", refusal(reels, e.clone()).say)
 }
 
 pub struct Player {
@@ -325,7 +337,7 @@ impl Player {
         let dir = path.rfind('/').map(|i| &path[..i]).unwrap_or("");
         let mut reels = Reels::load(tl, dir, given, room).map_err(|e| refuse(e.reason, e.say))?;
         let end = tl.end_playing();
-        let (steps, runs, files) = weigh(tl, end, &reels).map_err(|e| refuse(alloc::format!("schedule-refused ({:?})", e), String::from(schedule_words(&e))))?;
+        let (steps, runs, files) = weigh(tl, end, &reels).map_err(|e| refuse(alloc::format!("schedule-refused ({:?})", e), refusal(&reels, render::Error::Schedule(e)).say))?;
         // the programme size: the first scheduled video reel's (the core's rule, render.rs `Renderer::new`)
         let prog = steps
             .iter()
@@ -361,11 +373,11 @@ impl Player {
         // ITU-R BS.775, STRIA-CHANNEL-MAP SR1393); `None` would keep a 5.1-only range at 6 channels. This one value
         // reaches `renderer()`, every restart and the self-test's offline leg.
         let mut opt = Options { rate: None, proxy: false, raster, channels: Some(OUT_CH as u16), ..Options::default() };
-        let mut r = Renderer::new(tl, 0..end, &reels, &reels, Budget::bytes(budget_b), opt).map_err(render_refusal)?;
+        let mut r = Renderer::new(tl, 0..end, &reels, &reels, Budget::bytes(budget_b), opt).map_err(|e| refusal(&reels, e))?;
         if let Some((rate, _)) = r.format() {
             if !(AUDIO_RATE_MIN..=AUDIO_RATE_MAX).contains(&rate) {
                 opt.rate = Some(rate.clamp(AUDIO_RATE_MIN, AUDIO_RATE_MAX));
-                r = Renderer::new(tl, 0..end, &reels, &reels, Budget::bytes(budget_b), opt).map_err(render_refusal)?;
+                r = Renderer::new(tl, 0..end, &reels, &reels, Budget::bytes(budget_b), opt).map_err(|e| refusal(&reels, e))?;
             }
         }
         reels.sync(tl, room.saturating_sub(need));
@@ -541,7 +553,7 @@ impl Player {
     /// pixel: the renderer goes, and the export's own is admitted at the programme's size. Refused in words.
     pub fn lend(&mut self, per_px: usize) -> Result<(), String> {
         let small = Options { raster: Some((1, 1)), ..self.opt };
-        self.r = Renderer::new(&self.st.timeline, 0..self.end, &self.reels, &self.reels, Budget::bytes(0), small).map_err(|e| render_refusal(e).say)?;
+        self.r = Renderer::new(&self.st.timeline, 0..self.end, &self.reels, &self.reels, Budget::bytes(0), small).map_err(|e| refusal(&self.reels, e).say)?;
         self.drawing = None;
         self.reels.settle();
         self.reels.offline();
@@ -561,7 +573,7 @@ impl Player {
     /// A renderer for the export over `range`, at the programme's size, on what [`lend`](Self::lend) admitted.
     pub fn lent(&self, range: core::ops::Range<i64>) -> Result<Renderer<Reels>, String> {
         let opt = Options { raster: None, ..self.opt };
-        Renderer::new(&self.st.timeline, range, &self.reels, &self.reels, Budget::bytes(self.lent_b), opt).map_err(|e| render_refusal(e).say)
+        Renderer::new(&self.st.timeline, range, &self.reels, &self.reels, Budget::bytes(self.lent_b), opt).map_err(|e| refusal(&self.reels, e).say)
     }
 
     /// The export is over: the playhead's picture is owed again.
@@ -654,7 +666,7 @@ impl Player {
         let words = alloc::format!("{:?}", e);
         Line::new(b":: STRIA: edl stop out_t=").dec(out_t).put(b" error=").put(ui::fit(&words, 160).as_bytes()).put(b" ::").wire();
         self.stopped = Some(words);
-        self.say = Some(stop_words(e));
+        self.say = Some(stop_words(&self.reels, e));
         self.playing = false;
         self.store.clear();
         self.audio_stop();

@@ -91,6 +91,8 @@ pub const EDIT_CLIP: &str = "A clip in this edit cannot be played.";
 /// A file of the edit while it plays: the disk refused it, or its tables do not hold together. The error does not say which.
 pub const EDIT_FILE: &str = "A file this edit uses is damaged or could not be read.";
 pub const EDIT_SHORT: &str = "A clip runs past the end of its file.";
+/// The same where the file goes on: another recording was put behind the film, whose pictures or sound are made in another way.
+pub const EDIT_OTHER_KIND: &str = "A clip runs past the end of its film. The rest of its file is a recording of another kind.";
 /// The scheduler or the renderer does not take what the edit asks for; the wire says what.
 pub const EDIT_WAY: &str = "This edit uses clips in a way that Stria cannot play.";
 /// While it plays, once an edit: in the middle of play the clock stood for its pictures again within 10 s, or for 2 s

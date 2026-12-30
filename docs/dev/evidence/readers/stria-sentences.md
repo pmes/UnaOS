@@ -67,6 +67,7 @@ After "This edit stopped. " when it was playing; alone when it did not open. A c
 | A clip in this edit cannot be played. | a clip has no picture or no sound where the edit wants one, states no size, or its decoder did not open |
 | A file this edit uses is damaged or could not be read. | while it played, the disk refused a reel, a limit of the demuxer did, or its tables do not hold together |
 | A clip runs past the end of its file. | the edit asks for more of a reel than it has |
+| A clip runs past the end of its film. The rest of its file is a recording of another kind. | the same, where a reader of the reel met such a recording behind the film: at the open when the file says the first one's length, else when the clip comes there |
 | This edit uses clips in a way that Stria cannot play. | any other refusal of the scheduler or the renderer |
 | This edit cannot be played now. Close another program, then open the edit again. | at the open, no thread to decode on |
 | This file is not an edit: it is not plain text. | the file is not UTF-8 |
@@ -136,4 +137,4 @@ After "This edit stopped. " when it was playing; alone when it did not open. A c
 Not in this table: export_core's own refusals of a value typed after `export` ("--pass takes 1 or 2"), which are the command line's
 and shown as they are, and timeline_core's notes on the editor's words.
 
-Rows: 93.
+Rows: 94.
