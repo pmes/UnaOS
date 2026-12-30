@@ -11,7 +11,7 @@ description = "Stria's timeline core: the non-linear editor's EDL model (tracks,
 # pixel_core the ONE blend (`blend_nonpremult`) and libm the clock wipe's `atan2` for `vmix::mix_step` (no_std).
 [dependencies]
 demux_core = { path = "../demux_core" }
-pixel_core = { path = "../pixel_core" }
+pixel_core = { path = "../pixel_core", default-features = false }
 libm = { version = "0.2", default-features = false }
 # NLESIZEPOLICY (LEDGER SR394): yuv_core::scale, the ONE letterbox `fit` + `nearest_rows` (no deps, no alloc; already in both locks
 # through av1_core / the kernel): `SizePolicy::place` and `view::Canvas::blit_policy` (VIEW-SCALE-ONE: the f64 fit retired).
@@ -35,6 +35,7 @@ render = ["dep:audio_core"]
 oracle = []
 
 [dev-dependencies]
+pixel_core = { path = "../pixel_core" } # the tests' `for_host`
 # AUDIO-RUNS-BY-EDGE (LEDGER SR1449): the per-tick oracle compare, in this crate's tests only (never in a normal build).
 timeline_core = { path = ".", features = ["oracle"] }
 # STRIACUT (LEDGER SR10301): tests/kernel_fixtures.rs decodes the kernel Player's fixture reels (VP8, AV1). Test-only.

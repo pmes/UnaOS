@@ -84,10 +84,14 @@ struct Pix {
     key: String,
     size: usize,
     argb: Vec<u32>,
+    /// When it could not be made ([`AGAIN_MS`]).
+    no: Option<u64>,
 }
 static PIX: crate::sync::Mutex<Vec<Pix>> = crate::sync::Mutex::new(Vec::new());
 
 static SIGHTS: AtomicUsize = AtomicUsize::new(0);
+const AGAIN_MS: u64 = 60_000;
+static NO_SAID: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static DRAWN: AtomicUsize = AtomicUsize::new(0);
 
 /// The program file's lower-case stem: `/apps/LUMEN.ELF` → `lumen`.
@@ -420,8 +424,9 @@ pub fn key_of_title(title: &[u8]) -> Option<String> {
 }
 
 /// Area-average `src` (`sw` square, straight RGBA) down (or nearest up) to `size` square ARGB.
-fn scale(rgba: &[u8], sw: usize, size: usize) -> Vec<u32> {
-    let mut out = Vec::with_capacity(size * size);
+fn scale(rgba: &[u8], sw: usize, size: usize) -> Option<Vec<u32>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(size * size).ok()?;
     for y in 0..size {
         let (y0, y1) = (y * sw / size, ((y + 1) * sw / size).max(y * sw / size + 1).min(sw));
         for x in 0..size {
@@ -442,17 +447,18 @@ fn scale(rgba: &[u8], sw: usize, size: usize) -> Vec<u32> {
             out.push(px);
         }
     }
-    out
+    Some(out)
 }
 
 /// Decode and scale `app`'s icon to `size` (the smallest rendering at least that big, else the largest).
 fn render(app: &App, size: usize) -> Option<Vec<u32>> {
     let pick = app.icons.iter().find(|(px, _)| *px as usize >= size).or(app.icons.last())?;
-    let im = pixel_core::decode_png(&pick.1).ok()?;
+    // PIXELSIZE (SR10629): an icon's own size of budget, whatever the heap: 1,024 a side, a step's work (the dock paints it).
+    let im = pixel_core::decode_png_within(&pick.1, &pixel_core::Budget::new(1 << 20, 6 << 20, pixel_core::cost::STEP_WORK)).ok()?;
     if im.width != im.height || im.width == 0 || im.rgba.len() < (im.width * im.height * 4) as usize {
         return None;
     }
-    Some(scale(&im.rgba, im.width as usize, size))
+    scale(&im.rgba, im.width as usize, size)
 }
 
 /// Blend straight-alpha `s` over `d` (XRGB).
@@ -476,28 +482,44 @@ fn with_pix<R>(key: &str, size: usize, f: impl FnOnce(&[u32]) -> R) -> Option<R>
         return None;
     }
     {
-        let p = PIX.try_lock()?;
-        if let Some(px) = p.iter().find(|p| p.key == key && p.size == size) {
-            return Some(f(&px.argb));
+        let mut p = PIX.try_lock()?;
+        if let Some(i) = p.iter().position(|p| p.key == key && p.size == size) {
+            match p[i].no {
+                None => return Some(f(&p[i].argb)),
+                Some(at) if crate::arch::ms().saturating_sub(at) < AGAIN_MS => return None,
+                Some(_) => drop(p.remove(i)),
+            }
         }
     }
     let a = match builtin_app(key) {
         Some(a) => a,
         None => by_key(&REG.try_lock()?, key).cloned()?,
     };
-    if a.path.starts_with('/') {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _ct = crate::allocator::census::enter(crate::allocator::census::APPRES_PIX); // FACELEAK (MEMLINE3 B845): the decoded icon (and its PIX entry) tagged for the owner census
+    let made = render(&a, size);
+    // PIXELSIZE (SR10629): an icon that could not be made is remembered, so a dock's rows do not each ask for it, and is asked
+    // for again in a minute; all such icons together say one line in that time.
+    let now = crate::arch::ms();
+    let said = NO_SAID.load(Ordering::Relaxed);
+    let no = made.is_none();
+    if no && (said == 0 || now.saturating_sub(said) >= AGAIN_MS) {
+        NO_SAID.store(now.max(1), Ordering::Relaxed);
+        serial_println!("[appres] icon-for name={} size={} not made; again in {} s", key, size, AGAIN_MS / 1000);
+    }
+    if !no && a.path.starts_with('/') {
         serial_println!("[appres] icon-for name={} from={} path={} size={}", key, if a.source == SOURCE_FOREIGN { "foreign" } else { "root" }, a.path, size); // APPTRUST2 (B478): once per decode
     }
-    #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _ct = crate::allocator::census::enter(crate::allocator::census::APPRES_PIX); let argb = render(&a, size)?; // FACELEAK (MEMLINE3 B845): the decoded icon (and its PIX entry) tagged for the owner census. LINE-NEUTRAL fold, code first
-    DRAWN.fetch_add(1, Ordering::Relaxed);
-    let r = f(&argb);
+    let r = made.as_ref().map(|argb| {
+        DRAWN.fetch_add(1, Ordering::Relaxed);
+        f(argb)
+    });
     if let Some(mut p) = PIX.try_lock() {
         if p.len() >= 64 {
             p.remove(0);
         }
-        p.push(Pix { key: String::from(key), size, argb });
+        p.push(Pix { key: String::from(key), size, argb: made.unwrap_or_default(), no: no.then_some(now) });
     }
-    Some(r)
+    r
 }
 
 /// **The dock tile's icon row.** Draws row `j` (strip-relative) of `key`'s icon, centred in the tile at
@@ -693,7 +715,7 @@ pub fn key_icon(size: usize, key: &str, mut blit: impl FnMut(&[u32])) -> bool {
         if p.len() >= 64 {
             p.remove(0);
         }
-        p.push(Pix { key: String::from("generic"), size, argb });
+        p.push(Pix { key: String::from("generic"), size, argb, no: None });
     }
     true
 }

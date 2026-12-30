@@ -57,7 +57,7 @@ edit_core = { path = "../../libs/text/edit_core" }
 # AETHERSIDETABS2 (SR143): the tab's FAVICON — pixel_core (PIXELCORE SR25: no_std + alloc, forbid(unsafe), no default
 # features; the SAME core the kernel's video/png.rs links and http_core already pulls in for its inflater, so no new
 # code family enters the ELF) decodes the page's `<link rel=icon>` (PNG/JPEG/GIF/BMP/QOI/WebP) for the strip's tile.
-pixel_core = { path = "../../libs/media/pixel_core" }
+pixel_core = { path = "../../libs/media/pixel_core", default-features = false }
 # PDF4KERNEL (rmbp-ledger B999): the kernel PDF face — pdf_core (PDF1 SR300: no_std + alloc, forbid(unsafe); its `std`
 # feature is the empty seam, off here) is the SAME core handlers/aether/src/pdf opens and rasters with (`Page::render`
 # + `GlyphSink`, BP-handlers-4). Its deps are already here (pixel_core, font_core, crypto_core / tls_core through

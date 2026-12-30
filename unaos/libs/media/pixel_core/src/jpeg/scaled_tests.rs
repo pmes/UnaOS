@@ -15,6 +15,7 @@ use std::{format, println};
 
 use super::super::{Want, convert, idct_islow, parse, plane as full_plane};
 use super::*;
+use crate::source::Feed;
 
 #[allow(dead_code, unused_imports)]
 mod synth {
@@ -111,15 +112,16 @@ fn jpegdctscale_reduced_idcts_on_random_blocks() {
 
 #[test]
 fn jpegdctscale_contract_a_planes() {
+    let host = crate::Budget::for_host();
     let mut worst = [0i32; 9];
     for (name, bytes) in set() {
-        let full = parse(&bytes, Want::Full).unwrap();
+        let full = parse(&mut Feed::new(&&bytes[..], &host).unwrap(), Want::Full, &host).unwrap();
         for s in [2u32, 4, 8] {
-            let sc = parse(&bytes, Want::Scaled { at_least: (1, 1), limits: LIMITS }).map(|mut p| {
+            let sc = parse(&mut Feed::new(&&bytes[..], &host).unwrap(), Want::Scaled { at_least: (1, 1), limits: LIMITS }, &host).map(|mut p| {
                 // at_least (1, 1) always picks 1/8: re-parse at the scale this loop names.
                 if s != 8 {
                     let w = full.frame.width as u32;
-                    p = parse(&bytes, Want::Scaled { at_least: (w.div_ceil(s), (full.frame.height as u32).div_ceil(s)), limits: LIMITS }).unwrap();
+                    p = parse(&mut Feed::new(&&bytes[..], &host).unwrap(), Want::Scaled { at_least: (w.div_ceil(s), (full.frame.height as u32).div_ceil(s)), limits: LIMITS }, &host).unwrap();
                 }
                 p
             });
@@ -127,8 +129,8 @@ fn jpegdctscale_contract_a_planes() {
             assert_eq!(sc.frame.scale as u32, s, "{name}");
             for (ci, (cf, cs)) in full.frame.comps.iter().zip(&sc.frame.comps).enumerate() {
                 let q = &full.qt[cf.tq];
-                let fp = full_plane(cf, q).unwrap();
-                let sp = plane(cs, q).unwrap();
+                let fp = full_plane(cf, q, &host).unwrap();
+                let sp = plane(cs, q, &host).unwrap();
                 let (k, (kx, ky), fs, ss) = (cs.k, cs.kxy, cf.pbw * 8, cs.pbw * cs.kxy.0);
                 let (rx, ry) = (8 / kx, 8 / ky);
                 let mut mx = 0;
@@ -154,10 +156,11 @@ fn jpegdctscale_contract_a_planes() {
 
 #[test]
 fn jpegdctscale_contract_b_rgba() {
+    let host = crate::Budget::for_host();
     for (name, bytes) in set() {
-        let full = parse(&bytes, Want::Full).unwrap();
+        let full = parse(&mut Feed::new(&&bytes[..], &host).unwrap(), Want::Full, &host).unwrap();
         let f = &full.frame;
-        let fps: Vec<Vec<u8>> = f.comps.iter().map(|c| full_plane(c, &full.qt[c.tq]).unwrap()).collect();
+        let fps: Vec<Vec<u8>> = f.comps.iter().map(|c| full_plane(c, &full.qt[c.tq], &host).unwrap()).collect();
         let (mut mx, mut sum, mut n) = (0i32, 0u64, 0u64);
         for s in [2usize, 4, 8] {
             let at = ((f.width.div_ceil(s)) as u32, (f.height.div_ceil(s)) as u32);
@@ -200,10 +203,11 @@ fn jpegdctscale_contract_b_rgba() {
 
 #[test]
 fn jpegdctscale_compact_store_is_the_full_store() {
+    let host = crate::Budget::for_host();
     for (name, bytes) in set().into_iter().filter(|n| n.0.ends_with("base")) {
-        let full = parse(&bytes, Want::Full).unwrap();
+        let full = parse(&mut Feed::new(&&bytes[..], &host).unwrap(), Want::Full, &host).unwrap();
         for at in [(1u32, 1u32), (60, 40), (110, 80)] {
-            let sc = parse(&bytes, Want::Scaled { at_least: at, limits: LIMITS }).unwrap();
+            let sc = parse(&mut Feed::new(&&bytes[..], &host).unwrap(), Want::Scaled { at_least: at, limits: LIMITS }, &host).unwrap();
             for (cf, cs) in full.frame.comps.iter().zip(&sc.frame.comps) {
                 if cs.keep.is_empty() {
                     assert_eq!(cf.coefs, cs.coefs, "{name}");

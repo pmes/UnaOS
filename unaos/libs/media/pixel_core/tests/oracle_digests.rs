@@ -15,7 +15,7 @@ fn chromium_pinned_digests() {
             skipped += 1;
             continue;
         };
-        let mut img = pixel_core::decode(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let mut img = pixel_core::decode_within(&bytes, &pixel_core::Budget::for_host()).unwrap_or_else(|e| panic!("{path}: {e}"));
         if mode == "orient" {
             img.apply_orientation();
         }

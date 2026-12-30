@@ -274,6 +274,12 @@ fn paint_preview(g: &Geom, px: &mut [u32], r: Rect, path: &str) {
     *WANT.lock() = Some((String::from(path), w, h));
 }
 
+/// Is `path` on the card, or about to be?
+#[cfg(feature = "facet")]
+pub(super) fn wants(path: &str) -> bool {
+    super::toolbar::view() == super::toolbar::View::Columns && (PREV.lock().as_ref().is_some_and(|p| p.path == path) || WANT.lock().as_ref().is_some_and(|w| w.0 == path))
+}
+
 /// Quarry's service pass: render the latched preview card (Quick Look's renderer; I/O, never in the router), then
 /// repaint so the card shows.
 pub(super) fn service() {
@@ -285,14 +291,14 @@ pub(super) fn service() {
         super::repaint();
     }
     // STRIACUT (SR10301): a film's poster landed since the card was drawn: draw it again
-    let n = super::poster::landed();
+    let n = super::quicklook::landed(); // a poster or a picture
     if POSTERS.swap(n, core::sync::atomic::Ordering::AcqRel) != n {
         if let Some(p) = PREV.lock().as_ref() {
             WANT.lock().get_or_insert((p.path.clone(), p.w, p.h));
         }
     }
     let Some((path, w, h)) = WANT.try_lock().and_then(|mut g| g.take()) else { return };
-    if w == 0 || h == 0 {
+    if w * h == 0 {
         return;
     }
     let mut surf: Vec<u32> = Vec::new();

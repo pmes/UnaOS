@@ -10,7 +10,7 @@ fn jpeg_second_opinion_psnr() {
     let mut n = 0;
     for name in common::list("jpeg", ".jpg") {
         let bytes = common::load(&format!("jpeg/{name}")).unwrap();
-        let Ok(img) = pixel_core::decode(&bytes) else { continue };
+        let Ok(img) = pixel_core::decode_within(&bytes, &pixel_core::Budget::for_host()) else { continue };
         if name.starts_with("jpg-cmyk") || name == "ycck.jpg" {
             continue; // CMYK conventions differ between decoders (no ICC either side).
         }
@@ -27,17 +27,17 @@ fn jpeg_second_opinion_psnr() {
 #[test]
 fn jpeg_refusals_and_orientation() {
     if let Some(b) = common::load("jpeg/testimgari.jpg") {
-        assert_eq!(pixel_core::decode(&b), Err(pixel_core::Error::Unsupported("jpeg arithmetic coding")));
+        assert_eq!(pixel_core::decode_within(&b, &pixel_core::Budget::for_host()), Err(pixel_core::Error::Unsupported("jpeg arithmetic coding")));
     }
     if let Some(b) = common::load("jpeg/Landscape_6.jpg") {
-        let mut img = pixel_core::decode(&b).unwrap();
+        let mut img = pixel_core::decode_within(&b, &pixel_core::Budget::for_host()).unwrap();
         assert_eq!((img.width, img.height, img.orientation), (1200, 1800, 6));
         img.apply_orientation();
         assert_eq!((img.width, img.height, img.orientation), (1800, 1200, 1));
     }
     // A truncated file is refused, not shown partially.
     if let Some(b) = common::load("jpeg/testorig.jpg") {
-        assert!(pixel_core::decode(&b[..b.len() / 2]).is_err());
+        assert!(pixel_core::decode_within(&b[..b.len() / 2], &pixel_core::Budget::for_host()).is_err());
     }
 }
 
@@ -50,7 +50,7 @@ fn orientation_maps_all_eight() {
     // Displayed top-left pixel for each orientation (EXIF 2.3 Table: 1 TL, 2 TR, 3 BR, 4 BL, 5 LT, 6 RT, 7 RB, 8 LB)
     let expect_tl = [0u8, 0, 1, 5, 4, 0, 4, 5, 1];
     for o in 1..=8u8 {
-        let mut img = pixel_core::decode(&qoi_of(w, h, &rgba)).unwrap();
+        let mut img = pixel_core::decode_within(&qoi_of(w, h, &rgba), &pixel_core::Budget::for_host()).unwrap();
         img.orientation = o;
         img.apply_orientation();
         let dims = if o >= 5 { (h, w) } else { (w, h) };

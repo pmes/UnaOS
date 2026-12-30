@@ -169,16 +169,12 @@ pub(super) fn kept(k: usize) -> Vec<u8> {
 /// that needs fewer is box-averaged down. A block the picture's edge cuts (its last block row or column) is made by
 /// the full islow and each sample is the mean of the REAL samples it covers, so the edge is never averaged with the
 /// encoder's padding (the box average of the full decode, exactly).
-fn plane(c: &Component, q: &[u16; 64]) -> Result<Vec<u8>, Error> {
-    let k = c.k;
+fn plane(c: &Component, q: &[u16; 64], budget: &crate::Budget) -> Result<Vec<u8>, Error> {
     let (kx, ky) = c.kxy;
-    let (rx, ry) = (k / kx, k / ky);
     let stride = c.pbw * kx;
-    let mut out = crate::zeroed(stride * c.pbh * ky)?;
+    let mut out = budget.zeroed(stride * c.pbh * ky)?;
     let per = if c.keep.is_empty() { 64 } else { c.keep.len() };
-    let (edge_x, edge_y) = (c.cw % 8 != 0, c.ch % 8 != 0);
     let mut blk = [0i16; 64];
-    let mut tmp = [0u8; 64];
     for by in 0..c.bh {
         for bx in 0..c.bw {
             let off = (by * c.pbw + bx) * per;
@@ -190,72 +186,74 @@ fn plane(c: &Component, q: &[u16; 64]) -> Result<Vec<u8>, Error> {
                     blk[n as usize] = c.coefs[off + j];
                 }
             }
-            let o = by * ky * stride + bx * kx;
-            let cut = (edge_x && bx == c.bw - 1) || (edge_y && by == c.bh - 1);
-            if cut {
-                // The full block (a compact store kept it whole in `edge`), then each output sample the mean of the
-                // real samples its region holds.
-                if let (false, Some(e)) = (c.keep.is_empty(), c.edge_slot(bx, by)) {
-                    blk.copy_from_slice(&c.edge[e * 64..e * 64 + 64]);
-                }
-                idct_islow(&blk, q, &mut tmp, 8);
-                let (real_w, real_h) = (c.cw - bx * 8, c.ch - by * 8);
-                let (rw, rh) = (8 / kx, 8 / ky);
-                for y in 0..ky {
-                    for x in 0..kx {
-                        let (x0, y0) = (x * rw, y * rh);
-                        let (x1, y1) = ((x0 + rw).min(real_w), (y0 + rh).min(real_h));
-                        let (x1, y1) = (x1.max(x0 + 1).min(8), y1.max(y0 + 1).min(8));
-                        let (x0, y0) = (x0.min(x1 - 1), y0.min(y1 - 1));
-                        let (mut a, mut n) = (0u32, 0u32);
-                        for yy in y0..y1 {
-                            for xx in x0..x1 {
-                                a += tmp[yy * 8 + xx] as u32;
-                                n += 1;
-                            }
-                        }
-                        out[o + y * stride + x] = ((a + n / 2) / n) as u8;
-                    }
-                }
-                continue;
+            // A block the edge cuts is made from all of it (a compact store kept it whole in `edge`).
+            if let (false, Some(e)) = (c.edge.is_empty(), c.edge_slot(bx, by)) {
+                blk.copy_from_slice(&c.edge[e * 64..e * 64 + 64]);
             }
-            let mut made = [0u8; 64];
-            match k {
-                8 => idct_islow(&blk, q, &mut made, 8),
-                4 => idct_4x4(&blk, q, &mut made, 4),
-                2 => idct_2x2(&blk, q, &mut made, 2),
-                _ => idct_1x1(&blk, q, &mut made, 1),
-            }
-            for y in 0..ky {
-                for x in 0..kx {
-                    let (mut a, mut n) = (0u32, 0u32);
-                    for yy in y * ry..(y + 1) * ry {
-                        for xx in x * rx..(x + 1) * rx {
-                            a += made[yy * k + xx] as u32;
-                            n += 1;
-                        }
-                    }
-                    out[o + y * stride + x] = ((a + n / 2) / n) as u8;
-                }
-            }
+            samples(c, &blk, q, (bx, by), &mut out[by * ky * stride + bx * kx..], stride);
         }
     }
     Ok(out)
+}
+
+/// One block's samples, `c.kxy` of them, at the start of `out`; of one the picture's edge cuts, each is the mean of the
+/// REAL samples its region holds, out of the full islow.
+pub(super) fn samples(c: &Component, blk: &[i16; 64], q: &[u16; 64], (bx, by): (usize, usize), out: &mut [u8], stride: usize) {
+    let (kx, ky) = c.kxy;
+    let mut made = [0u8; 64];
+    let (k, real_w, real_h) = if (c.cw % 8 != 0 && bx + 1 == c.bw) || (c.ch % 8 != 0 && by + 1 == c.bh) {
+        idct_islow(blk, q, &mut made, 8);
+        (8, c.cw - bx * 8, c.ch - by * 8)
+    } else {
+        match c.k {
+            8 => idct_islow(blk, q, &mut made, 8),
+            4 => idct_4x4(blk, q, &mut made, 4),
+            2 => idct_2x2(blk, q, &mut made, 2),
+            _ => idct_1x1(blk, q, &mut made, 1),
+        }
+        (c.k, 8, 8)
+    };
+    let (rw, rh) = (k / kx, k / ky);
+    if (rw, rh) == (1, 1) && real_w >= 8 && real_h >= 8 {
+        for y in 0..ky {
+            out[y * stride..y * stride + kx].copy_from_slice(&made[y * k..y * k + kx]);
+        }
+        return;
+    }
+    for y in 0..ky {
+        for x in 0..kx {
+            let (x0, y0) = (x * rw, y * rh);
+            let (x1, y1) = ((x0 + rw).min(real_w), (y0 + rh).min(real_h));
+            let (x1, y1) = (x1.max(x0 + 1).min(8), y1.max(y0 + 1).min(8));
+            let (x0, y0) = (x0.min(x1 - 1), y0.min(y1 - 1));
+            let (mut a, mut n) = (0u32, 0u32);
+            for yy in y0..y1 {
+                for xx in x0..x1 {
+                    a += made[yy * k + xx] as u32;
+                    n += 1;
+                }
+            }
+            out[y * stride + x] = ((a + n / 2) / n) as u8;
+        }
+    }
 }
 
 /// The picture at 1/`f.scale`: `ceil(w / scale) x ceil(h / scale)`, each output pixel its components' own samples.
 pub(super) fn reconstruct(f: &Frame, qt: &[[u16; 64]; 4], adobe: Option<u8>, jfif: bool) -> Result<Image, Error> {
     let s = f.scale;
     let (w, h) = (f.width.div_ceil(s), f.height.div_ceil(s));
-    let mut planes = Vec::with_capacity(f.comps.len());
+    let mut planes = Vec::new();
     for c in &f.comps {
-        let p = plane(c, &qt[c.tq])?;
+        let p = plane(c, &qt[c.tq], f.budget)?;
         let (kx, ky) = c.kxy;
         let (stride, pw, ph) = (c.pbw * kx, c.bw * kx, c.bh * ky);
-        let mut o = crate::zeroed(w * h)?;
+        let mut o = f.budget.zeroed(w * h)?;
         // Output pixel x covers this component's samples from x * s * own / max; at kx a block that is index
         // x * s * own * kx / (8 * max) of the plane (exact for every ratio this decoder takes).
-        let xs: Vec<usize> = (0..w).map(|x| (x * s * c.h * kx / (8 * f.hmax)).min(pw - 1)).collect();
+        let mut xs = f.budget.filled(w, 0usize)?;
+        for (x, sx) in xs.iter_mut().enumerate() {
+            *sx = (x * s * c.h * kx / (8 * f.hmax)).min(pw - 1);
+        }
         for y in 0..h {
             let sy = (y * s * c.v * ky / (8 * f.vmax)).min(ph - 1);
             let row = &p[sy * stride..];
@@ -263,6 +261,8 @@ pub(super) fn reconstruct(f: &Frame, qt: &[[u16; 64]; 4], adobe: Option<u8>, jfi
                 o[y * w + x] = row[sx];
             }
         }
+        f.budget.free(p);
+        f.budget.free(xs);
         planes.push(o);
     }
     convert(f, &planes, w, h, adobe, jfif)

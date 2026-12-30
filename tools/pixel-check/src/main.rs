@@ -41,7 +41,7 @@ fn read(p: &str) -> Result<Vec<u8>, String> {
 
 fn decode(p: &str) -> Result<pixel_core::Image, String> {
     let bytes = read(p)?;
-    pixel_core::decode(&bytes).map_err(|e| format!("{p}: {e}"))
+    pixel_core::decode_within(&bytes, &pixel_core::Budget::for_host()).map_err(|e| format!("{p}: {e}"))
 }
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -71,7 +71,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 (Some(n), Some(f)) => f.get(n).ok_or("no such frame")?.rgba.clone(),
                 _ => img.rgba.clone(),
             };
-            let s = pixel_core::decode(&read(shot)?).map_err(|e| format!("{shot}: {e}"))?;
+            let s = pixel_core::decode_within(&read(shot)?, &pixel_core::Budget::for_host()).map_err(|e| format!("{shot}: {e}"))?;
             if s.width < img.width || s.height < img.height {
                 return Err(format!("screenshot {}x{} smaller than image {}x{}", s.width, s.height, img.width, img.height));
             }
@@ -237,7 +237,7 @@ fn run(args: &[String]) -> Result<(), String> {
         Some(input) if !input.starts_with("--") => {
             let bytes = read(input)?;
             let fmt = pixel_core::sniff(&bytes);
-            let img = pixel_core::decode(&bytes).map_err(|e| format!("{input}: {e}"))?;
+            let img = pixel_core::decode_within(&bytes, &pixel_core::Budget::for_host()).map_err(|e| format!("{input}: {e}"))?;
             println!(
                 "{input}: {:?} {}x{} frames={} loop={:?} orientation={}",
                 fmt.unwrap(),

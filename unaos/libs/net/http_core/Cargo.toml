@@ -23,7 +23,7 @@ host = ["dep:tls_core"]
 h2 = []
 
 [dependencies]
-pixel_core = { path = "../../media/pixel_core" }
+pixel_core = { path = "../../media/pixel_core", default-features = false }
 # URLCORE (SR87): the WHATWG URL parser is html_core::url (re-exported as http_core::url).
 html_core = { path = "../../web/html_core" }
 # NETDEBT (SR97): the Public Suffix List — the cache partition's site is the registrable domain.

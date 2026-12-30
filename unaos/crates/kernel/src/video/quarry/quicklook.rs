@@ -266,17 +266,20 @@ pub(super) fn render_into(path: &str, px: &mut [u32], w: usize, h: usize, live: 
     let mut why: Option<String> = None;
     let via: &'static str = match eff.as_str() {
         #[cfg(feature = "facet")]
-        "facet" => match crate::video::facet::decode_file(path, u64::MAX, bw, bh) {
-            Ok((img, ow, oh, sw, sh)) => {
-                blit(px, w, h, &img, ow, oh, bx + bw.saturating_sub(ow) / 2, by + bh.saturating_sub(oh) / 2);
-                let _ = (sw, sh);
-                "facet"
+        "facet" => {
+            let key = (String::from(path), size, st.as_ref().and_then(|s| s.mtime).unwrap_or(0) as i64, bw, bh, crate::prefs::session_gen());
+            match picture_of(key, live, |img, ow, oh| blit(px, w, h, img, ow, oh, bx + bw.saturating_sub(ow) / 2, by + bh.saturating_sub(oh) / 2)) {
+                Some(Ok(())) => "facet",
+                Some(Err(e)) => {
+                    why = Some(alloc::format!("Cannot show it: {}", e));
+                    "card"
+                }
+                None => {
+                    card(px, w, h, strip, path, false, &[String::from("Reading the picture..."), size_text(size)]);
+                    "facet"
+                }
             }
-            Err(e) => {
-                why = Some(alloc::format!("Facet: {}", e.reason()));
-                "card"
-            }
-        },
+        }
         "fileview" | "textedit" | "markdown" | "json" => {
             let kind = if eff == "markdown" || eff == "json" { eff.as_str() } else { "" };
             match crate::video::fileview::quicklook_body(path, kind, bw, bh) {
@@ -355,6 +358,8 @@ pub(super) fn render_into(path: &str, px: &mut [u32], w: usize, h: usize, live: 
 }
 
 fn close(by: &str) {
+    #[cfg(feature = "facet")]
+    PICS.lock().made.clear();
     let p = PANEL.lock().take(); WIN.store(wm::WIN_NONE, Ordering::Release); // WMCLOSEHOOK (B1038): our own close clears the cell first, so wm runs no hook for it
     OPEN.store(false, Ordering::Relaxed);
     if let Some(p) = p {
@@ -414,12 +419,17 @@ fn show(path: &str) {
 /// panel when Quarry has gone.
 pub(super) fn service() {
     super::millercols::service(); // COLUMNSVIEW (B436): the columns view's preview card renders on the same pass
-    if is_open() && !super::is_open() {
+    let gone = is_open() && !super::is_open();
+    if gone {
         close("quarry-closed");
+    }
+    #[cfg(feature = "facet")]
+    make_or_stop();
+    if gone {
         return;
     }
     super::poster::service();
-    let n = super::poster::landed();
+    let n = landed();
     if POSTERS.swap(n, Ordering::AcqRel) != n && is_open() {
         rerender(); // STRIACUT (SR10301): a film's poster landed
     }
@@ -497,4 +507,108 @@ fn close_hook(_id: wm::WinId, surf: usize) {
         OPEN.store(false, Ordering::Relaxed);
     }
     drop(p);
+}
+
+// ── PIXELSIZE (LEDGER SR10623): a picture is made on a task of its own, never on Quarry's pass ──
+
+/// Counts what landed since the panel and the columns' card were drawn: posters and pictures.
+pub(super) fn landed() -> u32 {
+    super::poster::landed().wrapping_add(PICS_LANDED.load(Ordering::Acquire))
+}
+
+static PICS_LANDED: AtomicU32 = AtomicU32::new(0);
+
+/// A file as it was, the box it is drawn in and the session that asked: another person's picture is never found.
+#[cfg(feature = "facet")]
+type PicKey = (String, u64, i64, usize, usize, u32);
+
+#[cfg(feature = "facet")]
+struct Pics {
+    /// The last two (the panel's and the columns' card's).
+    made: Vec<(PicKey, Result<(Vec<u32>, usize, usize), String>)>,
+    now: Option<PicKey>,
+}
+
+#[cfg(feature = "facet")]
+static PICS: crate::sync::Mutex<Pics> = crate::sync::Mutex::new(Pics { made: Vec::new(), now: None });
+/// What is wanted next: of a selection that moves on, the last.
+#[cfg(feature = "facet")]
+static MAKING: crate::video::wallpaper::Road<PicKey> = crate::video::wallpaper::Road::new("quicklook-pic", make_all);
+/// The session the picture being made is for.
+#[cfg(feature = "facet")]
+static FOR: AtomicU32 = AtomicU32::new(0);
+
+/// `f` over the picture of `key`; `None`: it is being made, and [`landed`] moves when it is. Not `live` (a fixture): made here.
+#[cfg(feature = "facet")]
+fn picture_of(key: PicKey, live: bool, f: impl FnOnce(&[u32], usize, usize)) -> Option<Result<(), String>> {
+    let draw = |r: &Result<(Vec<u32>, usize, usize), String>| r.as_ref().map(|(p, w, h)| f(p, *w, *h)).map_err(|e| e.clone());
+    if !live {
+        return Some(draw(&make(&key, || false)));
+    }
+    let g = PICS.lock();
+    if let Some((_, r)) = g.made.iter().find(|m| m.0 == key) {
+        return Some(draw(r));
+    }
+    if g.now.as_ref() != Some(&key) || MAKING.unwanted() {
+        MAKING.ask(false, |w| *w = Some(key));
+    }
+    None
+}
+
+#[cfg(feature = "facet")]
+fn make(k: &PicKey, stop: fn() -> bool) -> Result<(Vec<u32>, usize, usize), String> {
+    let a = crate::fs::pathauth::Actor::at_glass().map_err(|e| crate::video::facet::FacetError::Vfs(e).says())?;
+    crate::video::facet::decode_file_as(&a, &k.0, u64::MAX, k.3, k.4, stop).map(|(p, w, h, _, _)| (p, w, h)).map_err(|e| e.says())
+}
+
+/// Each pass: a picture nobody looks at any more (the panel was closed, the selection moved on) is not made to its end nor
+/// begun, and one that no core will ever make says so on its card.
+#[cfg(feature = "facet")]
+fn make_or_stop() {
+    let looked_at = |k: &PicKey| (super::is_open() && super::millercols::wants(&k.0)) || (is_open() && PANEL.lock().as_ref().is_some_and(|p| p.path == k.0));
+    if PICS.lock().now.clone().is_some_and(|k| !looked_at(&k)) && !MAKING.unwanted() {
+        MAKING.ask(true, |_| {});
+    }
+    MAKING.pass();
+    let Some((ms, never)) = MAKING.waiting() else { return };
+    MAKING.ask(false, |w| {
+        if w.as_ref().is_some_and(|k| !looked_at(k)) {
+            *w = None;
+        }
+        if never && ms > crate::video::wallpaper::NO_CORE_MS {
+            if let Some(k) = w.take() {
+                made(&mut PICS.lock(), k, Err(String::from(crate::video::wallpaper::NO_CORE)));
+            }
+        }
+    });
+}
+
+#[cfg(feature = "facet")]
+fn made(g: &mut Pics, k: PicKey, r: Result<(Vec<u32>, usize, usize), String>) {
+    if g.made.len() > 1 {
+        drop(g.made.remove(0));
+    }
+    g.made.push((k, r));
+    PICS_LANDED.fetch_add(1, Ordering::AcqRel);
+}
+
+#[cfg(feature = "facet")]
+fn make_all(_: usize) {
+    MAKING.work(|k| {
+        FOR.store(k.5, Ordering::Release);
+        let ended = || MAKING.unwanted() || crate::prefs::session_gen() != FOR.load(Ordering::Acquire);
+        if ended() {
+            return;
+        }
+        PICS.lock().now = Some(k.clone());
+        let r = make(&k, || {
+            crate::video::wallpaper::breathe();
+            MAKING.unwanted() || crate::prefs::session_gen() != FOR.load(Ordering::Acquire)
+        });
+        let mut g = PICS.lock();
+        g.now = None;
+        if !ended() {
+            made(&mut g, k, r);
+        }
+    });
 }

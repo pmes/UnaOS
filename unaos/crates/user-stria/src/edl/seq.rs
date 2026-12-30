@@ -253,10 +253,17 @@ impl File {
         if pixel_core::sniff(&bytes) != Some(fmt) {
             return Err(Error::Decode(alloc::format!("{} is not a {} file", p, kind)));
         }
-        let img = seq::decode(&bytes).map_err(|e| Error::Decode(alloc::format!("{}: {}", p, e)))?;
+        let img = seq::decode(&bytes, &picture_room()).map_err(|e| Error::Decode(alloc::format!("{}: {}", p, e)))?;
         drop(bytes);
         Ok(Decoded { w: img.width, h: img.height, rgba: img.rgba, stamp })
     }
+}
+
+/// PIXELSIZE (SR10624): what a sequence's picture may take: of the program's room, asked again as it is taken, all but the
+/// sound's and the buffers' share. The heap serves a power of two, so half of what is free is the most one buffer finds.
+fn picture_room() -> pixel_core::Budget {
+    let heap = pixel_core::Heap { free: crate::budget::room, keep: crate::budget::SIDE as u64, cap: una_abi::USER_WINDOW_BYTES as u64 };
+    pixel_core::still_on(heap)
 }
 
 fn words(e: &Error) -> String {

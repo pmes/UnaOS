@@ -274,6 +274,15 @@ pub fn set_images(doc: &Document, m: BTreeMap<usize, pixel_core::Image>, failed:
     unsafe { *core::ptr::addr_of_mut!(IMAGES) = (doc as *const Document as usize, m, failed) };
 }
 
+/// PIXELSIZE (SR10624): what a decoded picture holds, and what the store's hold together.
+pub fn bytes_of(i: &pixel_core::Image) -> u64 {
+    (i.rgba.len() + i.icc.as_ref().map_or(0, |p| p.len())) as u64
+}
+pub fn image_bytes() -> u64 {
+    // SAFETY: as [`with_image`].
+    unsafe { &*core::ptr::addr_of!(IMAGES) }.1.values().map(bytes_of).sum()
+}
+
 /// AETHERIMAGEINPUTELF (SR683): `f` over `node`'s decoded bitmap, when the store holds one for its document.
 pub fn with_image<R>(node: &N, f: impl FnOnce(&pixel_core::Image) -> R) -> Option<R> {
     // SAFETY: one thread; the shared borrow ends with this call and no writer runs inside `f`.

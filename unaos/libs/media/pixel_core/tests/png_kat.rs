@@ -14,7 +14,7 @@ fn pngsuite_matches_second_opinion() {
     let (mut good, mut refused) = (0, 0);
     for n in &names {
         let bytes = common::load(&format!("pngsuite/{n}")).unwrap();
-        let ours = pixel_core::decode(&bytes);
+        let ours = pixel_core::decode_within(&bytes, &pixel_core::Budget::for_host());
         if n.starts_with('x') {
             assert!(ours.is_err(), "{n}: corrupt file must be refused, decoded instead");
             refused += 1;
@@ -51,7 +51,7 @@ fn encoder_round_trips_through_decoder() {
     while enc.next_piece(&mut p) {
         file.extend_from_slice(&p);
     }
-    let img = pixel_core::decode(&file).unwrap();
+    let img = pixel_core::decode_within(&file, &pixel_core::Budget::for_host()).unwrap();
     let want: Vec<u8> = rgb.chunks(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
     assert_eq!(img.rgba, want);
 }
@@ -125,10 +125,10 @@ fn text_chunk_round_trips() {
     let pairs = [("vug:crop", "200,40,900,720"), ("Comment", "caf\u{e9}")];
     let file = encode_rgba_text(w, h, &rgba, &pairs).expect("the pairs are Latin-1");
     assert_eq!(&file[37..41], b"tEXt", "the first tEXt follows IHDR");
-    let img = pixel_core::decode(&file).expect("the file decodes");
+    let img = pixel_core::decode_within(&file, &pixel_core::Budget::for_host()).expect("the file decodes");
     let want: Vec<(String, String)> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     assert_eq!(img.text, want);
-    let plain = pixel_core::decode(&encode_rgba(w, h, &rgba).unwrap()).unwrap();
+    let plain = pixel_core::decode_within(&encode_rgba(w, h, &rgba).unwrap(), &pixel_core::Budget::for_host()).unwrap();
     assert_eq!(img.rgba, plain.rgba);
     assert_eq!(img.rgba, rgba);
     assert!(plain.text.is_empty());

@@ -646,7 +646,8 @@ mod live {
             return Err("too-large");
         }
         let copy = crate::usermem::image_copy_charge(super::PATH, st.size).map_err(|(_, why)| why)?;
-        let b = mt.read(super::PATH, 0, st.size as usize).map_err(|_| "unreadable")?;
+        // PIXELSIZE (SR10624): no room to read it now is not a bad file: it is tried again.
+        let b = mt.read(super::PATH, 0, st.size as usize).map_err(|e| if e == crate::fs::vfs::VfsError::Backend(crate::fs::fat::fat_reason(crate::fs::fat::FatError::NoMemory)) { "memory" } else { "unreadable" })?;
         if b.len() as u64 == st.size { Ok((copy, b)) } else { Err("unreadable") }
     }
 

@@ -204,7 +204,7 @@ pub fn open(bytes: &[u8], pitch_mm: f64) -> Result<(Model, SketchFace, Photo), S
 /// VUGFACEPHOTOCAMERAPREF (SR576): [`open`] under the camera's prefs: the lens term about `prefs.principal_px`, and the
 /// prefs held on the [`Photo`] for the side photo ([`side`]).
 pub fn open_with(bytes: &[u8], pitch_mm: f64, prefs: PhotoPrefs) -> Result<(Model, SketchFace, Photo), String> {
-    let image = pixel_core::decode(bytes).map_err(|e| format!("image {e:?}"))?;
+    let image = pixel_core::decode_first_frame_within(bytes, &pixel_core::Budget::for_host()).map_err(|e| format!("image {e:?}"))?;
     let params = prefs.params(pitch_mm); // VUGFACEPHOTOCAMERAPREF (SR576)
     let m = photo_core::measure(&image, params, Tol::DEFAULT).map_err(|e| format!("photo {e:?}"))?;
     let model = paper(&m.outline, pitch_mm)?;
@@ -786,7 +786,7 @@ fn side_proposal(view: &View, bytes: &[u8], name: &str, camera_mm: Option<f64>) 
     let (Some(face), Some(first)) = (view.design.face.as_ref(), view.ext.photo.as_ref().and_then(|ph| ph.first.as_ref())) else {
         return Err("NoFirstPhoto".to_string());
     };
-    let image = pixel_core::decode(bytes).map_err(|e| format!("image {e:?}"))?;
+    let image = pixel_core::decode_first_frame_within(bytes, &pixel_core::Budget::for_host()).map_err(|e| format!("image {e:?}"))?;
     let principal_px = view.ext.photo.as_ref().and_then(|ph| ph.prefs.principal_px); // VUGFACEPHOTOCAMERAPREF (SR576)
     let params = photo_core::PhotoParams { camera_mm, principal_px, ..photo_core::PhotoParams::new(first.pitch_mm) }; // VUGFACEPHOTOSIDEPARALLAX (SR569)
     let s = photo_core::measure_side_raised(first, &image, params, Tol::DEFAULT).map_err(|e| match e {
