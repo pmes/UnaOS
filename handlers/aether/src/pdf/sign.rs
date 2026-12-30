@@ -210,7 +210,7 @@ mod tests {
         let (k, file, leaf, ca) = fixture();
         let chain = [leaf.as_slice(), ca.as_slice()];
         let original = pdf();
-        let doc = Document::parse(&original).unwrap();
+        let doc = Document::parse(&original, &pdf_core::Budget::for_host()).unwrap();
         let out = sign_through(&doc, &original, "Signature1", &chain, "sign", "doc", AT, &ENTROPY, &mut fake(file)).unwrap();
         let local = SignRequest {
             field: "Signature1",
@@ -225,7 +225,7 @@ mod tests {
             certify: None,
         };
         assert_eq!(out, doc.sign(&original, &local, &ENTROPY).unwrap(), "the Holocron-signed file is the local one, byte for byte");
-        let signed = Document::parse(&out).unwrap();
+        let signed = Document::parse(&out, &pdf_core::Budget::for_host()).unwrap();
         let mut store = TrustStore::new();
         store.add_der(&ca).unwrap();
         let trust = Trust { store: &store, at: AT };
@@ -240,7 +240,7 @@ mod tests {
         let (_, file, leaf, ca) = fixture();
         let chain = [leaf.as_slice(), ca.as_slice()];
         let original = pdf();
-        let doc = Document::parse(&original).unwrap();
+        let doc = Document::parse(&original, &pdf_core::Budget::for_host()).unwrap();
         let err = sign_through(&doc, &original, "Signature1", &chain, "sign", "missing", AT, &ENTROPY, &mut fake(file)).unwrap_err();
         assert_eq!(err, "holocron: sign/missing not-found (-2)");
     }

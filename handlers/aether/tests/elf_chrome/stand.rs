@@ -47,6 +47,10 @@ struct Stand<'a, 'b> {
 
 impl Stand<'_, '_> {
     fn answer(&self) -> Result<Resp, Fail> {
+        // An answer that comes in and is longer than the memory there is.
+        if self.url.contains("//long.") {
+            return Err(fail("body-memory", una_abi::ENOMEM));
+        }
         let all = ANSWERS.lock().unwrap();
         let a = all.iter().find(|a| a.url == self.url).ok_or(fail("io", una_abi::EIO))?;
         let mut headers = Headers::new();

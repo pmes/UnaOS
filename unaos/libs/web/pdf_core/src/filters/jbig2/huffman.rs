@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 
 use super::super::ccitt::Bits;
 use super::{be32, byte, BAD};
+use crate::budget::{Meter, NODE_BYTES, cost};
 use crate::Error;
 
 /// A standard table (Annex B): its lines (prefix length, range length, range low), the lower range line (prefix length,
@@ -343,7 +344,7 @@ impl Table {
     }
 
     /// B.2: a table segment (type 53).
-    pub(super) fn parse(d: &[u8]) -> Result<Table, Error> {
+    pub(super) fn parse(d: &[u8], m: &Meter) -> Result<Table, Error> {
         let f = byte(d, 0)?;
         let ps = (((f >> 1) & 7) + 1) as u32;
         let rs = (((f >> 4) & 7) + 1) as u32;
@@ -353,6 +354,9 @@ impl Table {
         let mut lines = Vec::new();
         let mut cur = low;
         while cur < high {
+            if !m.spend(cost::EVAL) || !m.hold(NODE_BYTES) {
+                return Err(Error::TooLarge);
+            }
             let prefix = read(&mut b, ps)? as u8;
             let range = read(&mut b, rs)?;
             if range > 32 || lines.len() >= 1 << 16 {

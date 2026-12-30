@@ -608,6 +608,18 @@ fn a_silent_host_is_asked_once() {
     }
 }
 
+/// S51: a picture there is no memory for says nothing of its host: the host's other pictures are asked for.
+#[test]
+fn a_picture_without_memory_does_not_silence_its_host() {
+    let page = "http://a.example/";
+    let of = |k| alloc::format!("http://long.example/{k}.png");
+    let html: String = (0..3).map(|k| alloc::format!("<img src={}>", of(k))).collect();
+    let _net = network(vec![page_at(page, &html)]);
+    let mut w = Window::at("http://start.example/", "");
+    w.load(page);
+    assert_eq!(asked()[1..4], [of(0), of(1), of(2)]);
+}
+
 /// F58: a press on the note is the browser's: it puts the note away and no link under it is followed. The next one is the page's.
 #[test]
 fn a_press_on_the_note_is_not_the_page_s() {

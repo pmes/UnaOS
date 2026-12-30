@@ -152,6 +152,7 @@ version = "0.1.0"
 name = "user-aether"
 version = "0.1.0"
 dependencies = [
+ "crypto_core",
  "css_core",
  "edit_core",
  "font8x8",

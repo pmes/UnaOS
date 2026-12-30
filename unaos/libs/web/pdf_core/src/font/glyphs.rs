@@ -14,16 +14,20 @@
 //! the charset (CID-keyed: CID -> gid through the charset); Type 1 by name; CIDFontType2 by /CIDToGIDMap; a fallback
 //! face by the Unicode the name (or /ToUnicode) gives.
 
+use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::{Cell, OnceCell, RefCell};
 
 use font_core::cff::Cff;
 use font_core::type1::Type1Font;
-use font_core::{OutlineSink, Path};
+use font_core::{OutlineSink, Path, PathCmd};
 
 use super::dict::{CidToGid, FontKind, PdfFont, Program, FLAG_SYMBOLIC};
-use super::encoding::{agl, mac_roman_code};
+use super::encoding::{MAX_NAME, agl, mac_roman_code};
 use super::{Fallback, Matrix, apply, mul};
+use crate::budget::cost;
 use crate::object::{Dict, Object};
 use crate::Document;
 
@@ -58,7 +62,7 @@ pub struct Shown {
 }
 
 /// A glyph reference into the font's program.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Glyph {
     Gid(u16),
     /// A Type 1 glyph name.
@@ -124,14 +128,55 @@ fn face<'a>(p: &'a Program<'_>) -> Face<'a> {
     }
 }
 
-struct NullSink;
-impl OutlineSink for NullSink {
-    fn move_to(&mut self, _: f32, _: f32) {}
-    fn line_to(&mut self, _: f32, _: f32) {}
-    fn quad_to(&mut self, _: f32, _: f32, _: f32, _: f32) {}
-    fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {}
-    fn close(&mut self) {}
+/// The most commands one glyph's outline keeps.
+const MAX_CMDS: usize = 1 << 16;
+
+/// A glyph's outline in its font's units and its own advance: read from the program once, however often it is shown.
+struct Line {
+    path: Path,
+    width: f32,
 }
+
+impl Line {
+    fn room(&self) -> bool {
+        self.path.cmds.len() < MAX_CMDS
+    }
+    fn bytes(&self) -> usize {
+        self.path.cmds.capacity() * core::mem::size_of::<PathCmd>() + 128
+    }
+}
+
+impl OutlineSink for Line {
+    fn move_to(&mut self, x: f32, y: f32) {
+        if self.room() {
+            self.path.move_to(x, y);
+        }
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        if self.room() {
+            self.path.line_to(x, y);
+        }
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        if self.room() {
+            self.path.quad_to(x1, y1, x, y);
+        }
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        if self.room() {
+            self.path.curve_to(x1, y1, x2, y2, x, y);
+        }
+    }
+    fn close(&mut self) {
+        if self.room() {
+            self.path.close();
+        }
+    }
+}
+
+/// Reading a glyph's outline from its program. What a hostile one costs is font_core's bound; this is what an ordinary one
+/// does several times over, so that a page of many thousand different glyphs ends.
+const READ: u64 = 40_000;
 
 /// An outline sink that maps glyph units through `m` into a text-space [`Path`].
 struct Xf<'a> {
@@ -181,7 +226,8 @@ fn nz(g: Option<u16>) -> Option<u16> {
 }
 
 /// §9.6.6.4: a simple TrueType font's code -> gid.
-fn truetype_gid(font: &PdfFont<'_>, f: &font_core::Font<'_>, code: u32, name: Option<&str>) -> Option<u16> {
+fn truetype_gid(e: &Entry<'_>, doc: &Document, f: &font_core::Font<'_>, code: u32, name: Option<&str>) -> Option<u16> {
+    let font = &e.font;
     let symbolic = font.flags & FLAG_SYMBOLIC != 0 || font.encoding.is_none();
     if let (false, Some(n)) = (symbolic, name) {
         if let Some(s) = subtable(f, 3, 1) {
@@ -194,7 +240,7 @@ fn truetype_gid(font: &PdfFont<'_>, f: &font_core::Font<'_>, code: u32, name: Op
                 return Some(g);
             }
         }
-        if let Some(g) = (0..f.num_glyphs).find(|&g| f.glyph_name(g).as_deref() == Some(n)) {
+        if let Some(g) = e.named(doc, f, n) {
             return Some(g);
         }
     }
@@ -227,11 +273,12 @@ fn fallback_char(font: &PdfFont<'_>, code: u32) -> Option<char> {
     (font.kind != FontKind::Type0 && (32..127).contains(&code)).then(|| code as u8 as char)
 }
 
-fn resolve(font: &PdfFont<'_>, face: &Face<'_>, code: u32, cid: u32) -> Glyph {
+fn resolve(e: &Entry<'_>, doc: &Document, face: &Face<'_>, code: u32, cid: u32) -> Glyph {
+    let font = &e.font;
     let name = || font.encoding.as_ref().and_then(|e| e.name(code as u8));
     if font.kind == FontKind::Type3 {
         return match name() {
-            Some(n) if font.type3.as_ref().is_some_and(|t| t.char_procs.contains(n.as_bytes())) => Glyph::Proc(n.as_bytes().to_vec()),
+            Some(n) if font.type3.as_ref().is_some_and(|t| t.proc_(n.as_bytes()).is_some()) => Glyph::Proc(n.as_bytes().to_vec()),
             _ => Glyph::None,
         };
     }
@@ -272,20 +319,122 @@ fn resolve(font: &PdfFont<'_>, face: &Face<'_>, code: u32, cid: u32) -> Glyph {
                     return Glyph::Gid(g);
                 }
             }
-            gid(truetype_gid(font, f, code, name()))
+            gid(truetype_gid(e, doc, f, code, name()))
         }
         _ => Glyph::None,
     }
 }
 
 /// w0 from the program when the dictionary gives no width (text space at size 1).
-fn program_width(face: &Face<'_>, g: &Glyph) -> f64 {
+fn program_width(e: &Entry<'_>, doc: &Document, face: &Face<'_>, g: &Glyph) -> f64 {
     let m = face.matrix();
     match (face, g) {
         (Face::Sfnt(f), Glyph::Gid(g)) => f.advance(*g) as f64 * m[0],
-        (Face::Cff(c), Glyph::Gid(g)) => c.outline(*g, &mut NullSink).unwrap_or(0.0) as f64 * m[0],
-        (Face::Type1(t), Glyph::Name(n)) => t.outline(n, &mut NullSink).unwrap_or(0.0) as f64 * m[0],
+        (Face::Cff(_), Glyph::Gid(_)) | (Face::Type1(_), Glyph::Name(_)) => e.line(doc, face, g).map_or(0.0, |l| l.width) as f64 * m[0],
         _ => 0.0,
+    }
+}
+
+/// A font read, and what has been read out of it, all counted by the document's meter until the sink drops it.
+struct Entry<'f> {
+    key: Dict,
+    nodes: usize,
+    font: PdfFont<'f>,
+    code_work: u64,
+    held: Cell<usize>,
+    lines: RefCell<BTreeMap<Glyph, Rc<Line>>>,
+    lines_held: Cell<usize>,
+    procs: RefCell<BTreeMap<Vec<u8>, Rc<[u8]>>>,
+    names: OnceCell<Vec<(String, u16)>>,
+}
+
+impl Entry<'_> {
+    fn hold(&self, doc: &Document, n: usize) -> bool {
+        let ok = doc.meter().hold(n);
+        if ok {
+            self.held.set(self.held.get() + n);
+        }
+        ok
+    }
+
+    /// The outline of `g`; `None` when there is nothing left to pay for it with.
+    fn line(&self, doc: &Document, face: &Face<'_>, g: &Glyph) -> Option<Rc<Line>> {
+        if let Some(l) = self.lines.borrow().get(g) {
+            return Some(l.clone());
+        }
+        if !doc.pay(READ) {
+            return None;
+        }
+        let mut l = Line { path: Path::new(), width: 0.0 };
+        let w = match (face, g) {
+            (Face::Sfnt(f), Glyph::Gid(g)) => {
+                f.outline(*g, &mut l);
+                None
+            }
+            (Face::Cff(c), Glyph::Gid(g)) => c.outline(*g, &mut l),
+            (Face::Type1(t), Glyph::Name(n)) => t.outline(n, &mut l),
+            _ => None,
+        };
+        l.width = w.unwrap_or(0.0);
+        let l = Rc::new(l);
+        let n = l.bytes();
+        // The outlines of one font have an eighth of what reading may hold; the oldest page of them makes way.
+        if self.lines_held.get() + n > doc.budget().read.mem / 8 {
+            self.lines.borrow_mut().clear();
+            let had = self.lines_held.replace(0);
+            self.held.set(self.held.get() - had);
+            doc.meter().free(had);
+        }
+        if self.hold(doc, n) {
+            self.lines_held.set(self.lines_held.get() + n);
+            self.lines.borrow_mut().insert(g.clone(), l.clone());
+        }
+        Some(l)
+    }
+
+    /// The decoded procedure of a Type 3 glyph.
+    fn proc_(&self, doc: &Document, name: &[u8]) -> Option<Rc<[u8]>> {
+        if let Some(p) = self.procs.borrow().get(name) {
+            return Some(p.clone());
+        }
+        let Object::Stream(s) = doc.get(self.font.type3.as_ref()?.proc_(name)?) else { return None };
+        let data = doc.decode(&s).ok()?.data;
+        if !self.hold(doc, data.len() + 64) {
+            return None;
+        }
+        let p: Rc<[u8]> = data.into();
+        self.procs.borrow_mut().insert(name.to_vec(), p.clone());
+        Some(p)
+    }
+
+    /// The first glyph of that name. font_core walks the `post` table from its start for every glyph, so the square of the
+    /// glyphs is paid for, once.
+    fn named(&self, doc: &Document, f: &font_core::Font<'_>, name: &str) -> Option<u16> {
+        let v = self.names.get_or_init(|| {
+            let n = f.num_glyphs as u64;
+            let mut v = Vec::new();
+            if !doc.meter().room(n as usize * 64) || !doc.pay(n * (cost::NODE + n / 2)) {
+                return v;
+            }
+            for g in 0..f.num_glyphs {
+                if let Some(s) = f.glyph_name(g) {
+                    if !doc.pay(s.len() as u64 / 4) {
+                        break;
+                    }
+                    if s.len() <= MAX_NAME {
+                        v.push((s, g));
+                    }
+                }
+            }
+            v.sort();
+            v.dedup_by(|b, a| a.0 == b.0);
+            let bytes = v.iter().map(|e| e.0.len() + 48).sum();
+            if !self.hold(doc, bytes) {
+                v = Vec::new();
+            }
+            v
+        });
+        v.binary_search_by(|e| e.0.as_str().cmp(name)).ok().map(|i| v[i].1)
     }
 }
 
@@ -294,7 +443,15 @@ pub struct GlyphSink<'d, 'f> {
     doc: &'d Document,
     fallback: Fallback<'f>,
     /// Keyed by the font dictionary's value (the renderer hands the resolved dictionary).
-    fonts: Vec<(Dict, PdfFont<'f>)>,
+    fonts: Vec<Entry<'f>>,
+}
+
+impl Drop for GlyphSink<'_, '_> {
+    fn drop(&mut self) {
+        for e in &self.fonts {
+            self.doc.meter().free(e.held.get());
+        }
+    }
 }
 
 impl<'d, 'f> GlyphSink<'d, 'f> {
@@ -302,27 +459,63 @@ impl<'d, 'f> GlyphSink<'d, 'f> {
         GlyphSink { doc, fallback, fonts: Vec::new() }
     }
 
+    pub(crate) fn doc(&self) -> &'d Document {
+        self.doc
+    }
+
     fn index(&mut self, d: &Dict) -> usize {
-        if let Some(i) = self.fonts.iter().position(|(k, _)| k == d) {
+        let doc = self.doc;
+        if let Some(i) = self.fonts.iter().position(|e| {
+            doc.pay(cost::KEY * e.nodes as u64);
+            e.key == *d
+        }) {
             return i;
         }
-        let f = PdfFont::load(self.doc, d, &self.fallback);
-        self.fonts.push((d.clone(), f));
+        let w = d.weight();
+        let mut font = PdfFont::load(doc, d, &self.fallback);
+        // The fonts of a page have a third of what reading may hold; the first ones read make way.
+        let most = doc.budget().read.mem / 3;
+        let mut n = font.held() + w.held();
+        if n > most {
+            font.shed(&self.fallback);
+            n = font.held() + w.held();
+        }
+        while !self.fonts.is_empty() && (n + self.fonts.iter().map(|e| e.held.get()).sum::<usize>() > most || doc.meter().spare() < n) {
+            let e = self.fonts.remove(0);
+            doc.meter().free(e.held.get());
+        }
+        let mut key = d.clone();
+        if !doc.meter().hold(n) {
+            // Not even without its program: nothing of it is kept, and it draws nothing.
+            key = Dict::new();
+            font = PdfFont::load(doc, &key, &Fallback::default());
+            n = 0;
+        }
+        self.fonts.push(Entry {
+            key,
+            nodes: w.nodes,
+            code_work: font.code_work(),
+            font,
+            held: Cell::new(n),
+            lines: RefCell::default(),
+            lines_held: Cell::new(0),
+            procs: RefCell::default(),
+            names: OnceCell::new(),
+        });
         self.fonts.len() - 1
     }
 
     /// The font a dictionary reads as (loaded once).
     pub fn font(&mut self, d: &Dict) -> &PdfFont<'f> {
         let i = self.index(d);
-        &self.fonts[i].1
+        &self.fonts[i].font
     }
 
     /// The glyph positions of a shown string and its total tx.
     pub fn layout(&mut self, d: &Dict, bytes: &[u8], p: &TextParams) -> (Vec<Placed>, f64) {
         let i = self.index(d);
-        let font = &self.fonts[i].1;
-        let face = face(&font.program);
-        layout_in(font, &face, bytes, p)
+        let e = &self.fonts[i];
+        layout_in(e, self.doc, &face(&e.font.program), bytes, p)
     }
 
     /// The displacement alone (for a caller that draws nothing).
@@ -334,9 +527,10 @@ impl<'d, 'f> GlyphSink<'d, 'f> {
     pub fn show(&mut self, d: &Dict, bytes: &[u8], p: &TextParams) -> Shown {
         let i = self.index(d);
         let doc = self.doc;
-        let font = &self.fonts[i].1;
+        let e = &self.fonts[i];
+        let font = &e.font;
         let face = face(&font.program);
-        let (placed, advance) = layout_in(font, &face, bytes, p);
+        let (placed, advance) = layout_in(e, doc, &face, bytes, p);
         let gm = face.matrix();
         let mut out = Shown { advance, ..Shown::default() };
         for g in &placed {
@@ -344,27 +538,47 @@ impl<'d, 'f> GlyphSink<'d, 'f> {
             match (&g.glyph, &face) {
                 (Glyph::Proc(name), _) => {
                     let Some(t3) = font.type3.as_ref() else { continue };
-                    let Some(Object::Stream(s)) = t3.char_procs.get(name).map(|o| doc.get(o)) else { continue };
-                    let Ok(data) = doc.decode(&s) else { continue };
-                    out.type3.push(Type3Glyph { proc_: data.data, resources: t3.resources.clone(), m: mul(&font.font_matrix, &place) });
+                    let Some(proc_) = e.proc_(doc, name) else { continue };
+                    out.type3.push(Type3Glyph { proc_, resources: t3.resources.clone(), m: mul(&font.font_matrix, &place) });
                 }
-                (Glyph::Gid(gid), Face::Sfnt(f)) => {
-                    f.outline(*gid, &mut Xf { m: mul(&gm, &place), out: &mut out.outline });
+                (Glyph::None, _) => {}
+                (g, _) => {
+                    let Some(l) = e.line(doc, &face, g) else { break };
+                    let n = l.path.cmds.len();
+                    // Kept twice: here, and in the renderer's own shape (`to_svg`).
+                    let bytes = (out.outline.cmds.len() + n) * 2 * (core::mem::size_of::<PathCmd>() + core::mem::size_of::<svg_core::geom::Seg>());
+                    if !doc.meter().room(bytes) || !doc.pay(n as u64 * cost::POINT) {
+                        break;
+                    }
+                    replay(&l.path, &mut Xf { m: mul(&gm, &place), out: &mut out.outline });
                 }
-                (Glyph::Gid(gid), Face::Cff(c)) => {
-                    c.outline(*gid, &mut Xf { m: mul(&gm, &place), out: &mut out.outline });
-                }
-                (Glyph::Name(n), Face::Type1(t)) => {
-                    t.outline(n, &mut Xf { m: mul(&gm, &place), out: &mut out.outline });
-                }
-                _ => {}
             }
         }
         out
     }
 }
 
-fn layout_in(font: &PdfFont<'_>, face: &Face<'_>, bytes: &[u8], p: &TextParams) -> (Vec<Placed>, f64) {
+fn replay(p: &Path, out: &mut impl OutlineSink) {
+    for c in &p.cmds {
+        match *c {
+            PathCmd::MoveTo(x, y) => out.move_to(x, y),
+            PathCmd::LineTo(x, y) => out.line_to(x, y),
+            PathCmd::QuadTo(a, b, x, y) => out.quad_to(a, b, x, y),
+            PathCmd::CubicTo(a, b, c, d, x, y) => out.curve_to(a, b, c, d, x, y),
+            PathCmd::Close => out.close(),
+        }
+    }
+}
+
+fn layout_in(e: &Entry<'_>, doc: &Document, face: &Face<'_>, bytes: &[u8], p: &TextParams) -> (Vec<Placed>, f64) {
+    let font = &e.font;
+    // A string's codes, their places and names; and for each a walk down the lists of its font (its `cmap` tables four times).
+    let tables = if let Face::Sfnt(f) = face { f.cmap().map_or(0, |c| c.len() as u64) } else { 0 };
+    let each = core::mem::size_of::<Placed>() + core::mem::size_of::<Type3Glyph>() + 64;
+    let work = (e.code_work + 40 * tables).saturating_mul(bytes.len() as u64).saturating_add(cost::FACE);
+    if !doc.meter().room(bytes.len().saturating_mul(each)) || !doc.pay(work) {
+        return (Vec::new(), 0.0);
+    }
     let codes: Vec<(u32, usize)> = match (&font.kind, &font.cmap) {
         (FontKind::Type0, Some(m)) => m.codes(bytes),
         _ => bytes.iter().map(|&b| (b as u32, 1)).collect(),
@@ -376,12 +590,12 @@ fn layout_in(font: &PdfFont<'_>, face: &Face<'_>, bytes: &[u8], p: &TextParams) 
             (FontKind::Type0, Some(m)) => m.cid(code),
             _ => code,
         };
-        let glyph = resolve(font, face, code, cid);
+        let glyph = resolve(e, doc, face, code, cid);
         let width = match font.dict_width(code, cid) {
             Some(w) if font.kind == FontKind::Type3 => w * font.font_matrix[0],
             Some(w) => w / 1000.0,
             None if font.kind == FontKind::Type3 => 0.0,
-            None => program_width(face, &glyph),
+            None => program_width(e, doc, face, &glyph),
         };
         let ws = if code == 32 && len == 1 { p.word_spacing } else { 0.0 };
         let advance = (width * p.size + p.char_spacing + ws) * p.h_scale;
@@ -402,7 +616,6 @@ impl crate::render::TextSink for GlyphSink<'_, '_> {
 }
 
 fn to_svg(p: &Path) -> svg_core::geom::Path {
-    use font_core::PathCmd;
     let mut out = svg_core::geom::Path::new();
     let f = |x: f32, y: f32| (x as f64, y as f64);
     for c in &p.cmds {

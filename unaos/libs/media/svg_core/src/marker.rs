@@ -5,9 +5,10 @@
 //! Marker content is styled from the marker's own ancestors; `context-fill`/`context-stroke` refer to the
 //! referencing element's paints.
 
-use crate::fmath::{atan2, hypot};
+use crate::budget::cost;
+use crate::fmath::atan2;
 use crate::geom::{P, Path, Rect, Seg, Transform, parse_par, parse_view_box, view_box_transform};
-use crate::raster::{FillRule, Mask, Pixmap, fill_coverage};
+use crate::raster::Pixmap;
 use crate::render::{Ctx, Renderer};
 use crate::style::{Axis, Style, parse_length};
 use alloc::boxed::Box;
@@ -108,12 +109,17 @@ fn bisector(v: &Vertex) -> f64 {
     }
 }
 
-pub fn render_markers(r: &mut Renderer, path: &Path, node: usize, ctx: &Ctx, st: &Style, canvas: &mut Pixmap) {
+#[inline(never)]
+pub fn render_markers(r: &mut Renderer, path: &Path, bbox: Option<Rect>, node: usize, ctx: &Ctx, st: &Style, canvas: &mut Pixmap) {
     let name = r.doc.nodes[node].name();
     if !matches!(name, "path" | "line" | "polyline" | "polygon") {
         return;
     }
     if st.marker_start.is_none() && st.marker_mid.is_none() && st.marker_end.is_none() {
+        return;
+    }
+    // A vertex is 80 bytes; a segment makes two at most.
+    if !r.m.spend_n(path.segs.len(), cost::OUTLINE) || !r.m.room(path.segs.len().saturating_mul(4 * core::mem::size_of::<Vertex>())) {
         return;
     }
     let vs = vertices(path);
@@ -131,15 +137,20 @@ pub fn render_markers(r: &mut Renderer, path: &Path, node: usize, ctx: &Ctx, st:
             (st.marker_mid.as_ref(), false)
         };
         let Some(id) = id else { continue };
+        if !r.m.spend(cost::ELEMENT) {
+            return;
+        }
         let Some(m) = r.doc.by_id(id).filter(|&m| r.doc.nodes[m].is_svg("marker")) else { continue };
-        draw_marker(r, m, v, is_start, sw, ctx, st, canvas, path);
+        draw_marker(r, m, v, is_start, sw, ctx, st, canvas, bbox);
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_marker(r: &mut Renderer, m: usize, v: &Vertex, is_start: bool, sw: f64, ctx: &Ctx, st: &Style, canvas: &mut Pixmap, path: &Path) {
-    let mn = r.doc.nodes[m].clone();
-    let mst = r.doc_style(m);
+#[inline(never)]
+fn draw_marker(r: &mut Renderer, m: usize, v: &Vertex, is_start: bool, sw: f64, ctx: &Ctx, st: &Style, canvas: &mut Pixmap, bbox: Option<Rect>) {
+    let doc = r.doc;
+    let mn = &doc.nodes[m];
+    let mst = Box::new(r.doc_style(m));
     let lenv = |a: &str, def: f64, axis: Axis| mn.attr(a).and_then(parse_length).map(|l| r.len(l, axis, ctx, &mst)).unwrap_or(def);
     let mw = lenv("markerWidth", 3.0, Axis::X);
     let mh = lenv("markerHeight", 3.0, Axis::Y);
@@ -195,44 +206,29 @@ fn draw_marker(r: &mut Renderer, m: usize, v: &Vertex, is_start: bool, sw: f64, 
     if r.depth_guard(m) {
         return;
     }
-    let cctx = Ctx {
-        ts: content,
-        vw: vb.map(|b| b.w).unwrap_or(mw),
-        vh: vb.map(|b| b.h).unwrap_or(mh),
-        style: mst.clone(),
-        ctx_fill: Some(Box::new(st.fill.clone())),
-        ctx_stroke: Some(Box::new(st.stroke.clone())),
-        ctx_elem: Some(Box::new(crate::render::CtxElem { bbox: path.bbox(), ts: ctx.ts, vw: ctx.vw, vh: ctx.vh, style: st.clone() })),
+    let hidden = !mst.overflow_visible;
+    let mut cctx = Ctx::bare(content, vb.map(|b| b.w).unwrap_or(mw), vb.map(|b| b.h).unwrap_or(mh), *mst);
+    cctx.ctx_fill = Some(Box::new(st.fill.clone()));
+    cctx.ctx_stroke = Some(Box::new(st.stroke.clone()));
+    cctx.ctx_elem = Some(Box::new(crate::render::CtxElem { bbox, ts: ctx.ts, vw: ctx.vw, vh: ctx.vh, style: st.clone() }));
+    // overflow: hidden (the default for markers) clips to the marker viewport: only its rectangle is composited, and a
+    // marker outside the canvas costs no layer.
+    let clip = if hidden { Some(r.cover_rect(0.0, 0.0, mw, mh, &base)) } else { None };
+    let layer = match &clip {
+        Some(None) => None,
+        Some(Some(c)) => r.m.layer(r.w, r.h).filter(|_| r.m.spend_n(c.data.len(), cost::COMPOSITE)),
+        None => r.group(),
     };
-    let mut layer = Pixmap::new(r.w, r.h);
-    let kids: Vec<usize> = r.doc.elements(m).collect();
-    for k in kids {
+    let Some(mut layer) = layer else {
+        r.depth_release();
+        return;
+    };
+    for k in r.kids(m) {
         r.render(k, &cctx, &mut layer);
     }
     r.depth_release();
-    // overflow: hidden (the default for markers) clips to the marker viewport.
-    let mstyle_ov = Style::compute(&r.doc_style(r.doc.nodes[m].parent.unwrap_or(0)), &r.props[m]);
-    if !mstyle_ov.overflow_visible {
-        let clip = match vb {
-            Some(b) if par.slice || par.align.is_none() => {
-                let _ = b;
-                Rect::new(0.0, 0.0, mw, mh)
-            }
-            _ => Rect::new(0.0, 0.0, mw, mh),
-        };
-        let mut p = Path::new();
-        p.move_to(clip.x, clip.y);
-        p.line_to(clip.right(), clip.y);
-        p.line_to(clip.right(), clip.bottom());
-        p.line_to(clip.x, clip.bottom());
-        p.close();
-        let mut mk = Mask::new(r.w, r.h, 0);
-        if let Some(cv) = fill_coverage(&p.transform(&base), FillRule::NonZero, r.w, r.h, true) {
-            mk.union_coverage(&cv);
-        }
-        canvas.draw_pixmap(&layer, 1.0, Some(&mk));
-    } else {
-        canvas.draw_pixmap(&layer, 1.0, None);
+    match clip {
+        Some(Some(c)) => canvas.draw_through(&layer, &c),
+        _ => canvas.draw_pixmap(&layer, 1.0, None),
     }
-    let _ = hypot(0.0, 0.0);
 }

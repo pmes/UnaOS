@@ -167,7 +167,7 @@ impl PdfDocument {
     /// Parse `bytes` (the empty user password: `pdf_core::Error::Password` when the file needs another); the fetched
     /// Vec is kept as [`PdfDocument::bytes`] itself, not copied (PDF4-SIZE SR404).
     pub fn open(bytes: Vec<u8>) -> Result<PdfDocument, pdf_core::Error> {
-        let doc = Document::parse(&bytes)?;
+        let doc = Document::parse(&bytes, &pdf_core::Budget::for_host())?;
         let pages = doc.pages()?;
         if pages.is_empty() {
             return Err(pdf_core::Error::Missing);

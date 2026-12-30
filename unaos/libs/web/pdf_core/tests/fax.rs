@@ -12,12 +12,13 @@
 mod common;
 
 use common::PdfBuilder;
+use common::fax::{BitW, ccitt_encode, changes, pack};
 use pdf_core::filters::ccitt::{self, Params};
 use pdf_core::filters::jbig2::huffman::{self, Std};
-use pdf_core::filters::jbig2::{self, Bitmap};
+use pdf_core::filters::jbig2::Bitmap;
 use pdf_core::filters::mq::{MqDecoder, QE};
 use pdf_core::render::{Rendered, TextLog};
-use pdf_core::{Document, Error};
+use pdf_core::Error;
 
 fn unhex(s: &str) -> Vec<u8> {
     let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
@@ -63,150 +64,6 @@ fn ccitt_tables_are_prefix_free() {
 
 // ---------------------------------------------------------------------------------------------------------------
 // CCITT: a test-side encoder (T.4 4.2.1 / 4.2.2, T.6 2.2)
-
-struct BitW {
-    out: Vec<u8>,
-    acc: u64,
-    n: u32,
-}
-
-impl BitW {
-    fn new() -> Self {
-        BitW { out: Vec::new(), acc: 0, n: 0 }
-    }
-    fn put(&mut self, (code, len): (u16, u8)) {
-        self.acc = (self.acc << len) | code as u64;
-        self.n += len as u32;
-        while self.n >= 8 {
-            self.out.push((self.acc >> (self.n - 8)) as u8);
-            self.n -= 8;
-        }
-        self.acc &= (1 << self.n) - 1;
-    }
-    fn align(&mut self) {
-        if self.n > 0 {
-            self.put((0, (8 - self.n) as u8));
-        }
-    }
-    fn finish(mut self) -> Vec<u8> {
-        self.align();
-        self.out
-    }
-}
-
-fn put_run(w: &mut BitW, mut run: usize, black: bool) {
-    let (term, makeup) = if black { (&ccitt::BLACK_TERM, &ccitt::BLACK_MAKEUP) } else { (&ccitt::WHITE_TERM, &ccitt::WHITE_MAKEUP) };
-    while run > 2560 {
-        w.put(ccitt::EXT_MAKEUP[12]);
-        run -= 2560;
-    }
-    if run >= 64 {
-        let m = run / 64 * 64;
-        w.put(if m >= 1792 { ccitt::EXT_MAKEUP[(m - 1792) / 64] } else { makeup[m / 64 - 1] });
-        run -= m;
-    }
-    w.put(term[run]);
-}
-
-/// The changing elements of a row of pixels (true = black), white first.
-fn changes(row: &[bool]) -> Vec<usize> {
-    let mut c = Vec::new();
-    let mut prev = false;
-    for (x, &p) in row.iter().enumerate() {
-        if p != prev {
-            c.push(x);
-            prev = p;
-        }
-    }
-    c
-}
-
-fn enc_1d(w: &mut BitW, row: &[bool]) {
-    let mut at = 0;
-    let mut black = false;
-    for c in changes(row).into_iter().chain([row.len()]) {
-        put_run(w, c - at, black);
-        at = c;
-        black = !black;
-    }
-}
-
-fn enc_2d(w: &mut BitW, row: &[bool], refl: &[usize]) {
-    let cols = row.len();
-    let cur = changes(row);
-    let mut a0: isize = -1;
-    let mut black = false;
-    while a0 < cols as isize {
-        let ai = cur.iter().position(|&c| c as isize > a0);
-        let a1 = ai.map_or(cols, |i| cur[i]);
-        let a2 = ai.and_then(|i| cur.get(i + 1).copied()).unwrap_or(cols);
-        let bi = (0..refl.len()).find(|&i| refl[i] as isize > a0 && (i % 2 == 1) == black);
-        let b1 = bi.map_or(cols, |i| refl[i]);
-        let b2 = bi.and_then(|i| refl.get(i + 1).copied()).unwrap_or(cols);
-        if b2 < a1 {
-            w.put(ccitt::PASS);
-            a0 = b2 as isize;
-        } else if (a1 as isize - b1 as isize).abs() <= 3 {
-            w.put(ccitt::VERTICAL[(a1 as isize - b1 as isize + 3) as usize]);
-            a0 = a1 as isize;
-            black = !black;
-        } else {
-            w.put(ccitt::HORIZONTAL);
-            put_run(w, a1 - a0.max(0) as usize, black);
-            put_run(w, a2 - a1, !black);
-            a0 = a2 as isize;
-        }
-    }
-}
-
-/// Encode `rows` with /K `k`; `eol` writes an EOL before each row, `align` byte-aligns each row (before its EOL),
-/// `end` writes RTC (K >= 0) or EOFB (K < 0).
-fn ccitt_encode(rows: &[Vec<bool>], k: i64, eol: bool, align: bool, end: bool) -> Vec<u8> {
-    let mut w = BitW::new();
-    let mut refl: Vec<usize> = Vec::new();
-    for (y, row) in rows.iter().enumerate() {
-        if align {
-            w.align();
-        }
-        if eol {
-            w.put(ccitt::EOL);
-        }
-        let two_d = if k > 0 {
-            let two = y as i64 % k != 0;
-            w.put((!two as u16, 1));
-            two
-        } else {
-            k < 0
-        };
-        if two_d { enc_2d(&mut w, row, &refl) } else { enc_1d(&mut w, row) }
-        refl = changes(row);
-    }
-    if end {
-        let n = if k < 0 { 2 } else { 6 };
-        for _ in 0..n {
-            w.put(ccitt::EOL);
-            if k > 0 {
-                w.put((1, 1));
-            }
-        }
-    }
-    w.finish()
-}
-
-/// Rows of pixels packed as the decoder writes them (black = 0 unless `black_is_1`).
-fn pack(rows: &[Vec<bool>], black_is_1: bool) -> Vec<u8> {
-    let mut out = Vec::new();
-    for r in rows {
-        let mut row = vec![if black_is_1 { 0u8 } else { 0xFF }; r.len().div_ceil(8)];
-        for (x, &p) in r.iter().enumerate() {
-            if p {
-                if black_is_1 { row[x / 8] |= 0x80 >> (x % 8) } else { row[x / 8] &= !(0x80 >> (x % 8)) }
-            }
-        }
-        out.extend(row);
-    }
-    out
-}
 
 /// A deterministic picture: runs of every scale (short, make-up, extended make-up) and rows that shift a little
 /// from the row above (so the 2-D coder meets V, pass and horizontal modes).
@@ -273,7 +130,7 @@ fn ccitt_round_trip_mh_mr_mmr() {
                 continue;
             }
             let data = ccitt_encode(&rows, k, eol, false, end);
-            let got = ccitt::decode(&data, &Params { end_of_line: eol, ..params(k, 3000) }).unwrap();
+            let got = common::host::fax(&data, &Params { end_of_line: eol, ..params(k, 3000) }).unwrap();
             assert_eq!(got, pack(&rows, false), "K={k} eol={eol} end={end}");
         }
     }
@@ -285,14 +142,14 @@ fn ccitt_byte_align_black_is_1_and_rows() {
     for k in [0i64, 3, -1] {
         let data = ccitt_encode(&rows, k, k == 0, true, true);
         let p = Params { byte_align: true, black_is_1: true, ..params(k, 77) };
-        assert_eq!(ccitt::decode(&data, &p).unwrap(), pack(&rows, true), "K={k}");
+        assert_eq!(common::host::fax(&data, &p).unwrap(), pack(&rows, true), "K={k}");
         // /Rows stops early.
         let p = Params { rows: 10, ..p };
-        assert_eq!(ccitt::decode(&data, &p).unwrap(), pack(&rows[..10], true), "K={k} rows=10");
+        assert_eq!(common::host::fax(&data, &p).unwrap(), pack(&rows[..10], true), "K={k} rows=10");
     }
     // Without /EncodedByteAlign the aligned stream mis-reads; the first row may survive, the picture does not.
     let data = ccitt_encode(&rows, -1, false, true, true);
-    assert_ne!(ccitt::decode(&data, &params(-1, 77)).ok(), Some(pack(&rows, false)));
+    assert_ne!(common::host::fax(&data, &params(-1, 77)).ok(), Some(pack(&rows, false)));
 }
 
 #[test]
@@ -301,7 +158,7 @@ fn ccitt_uncompressed_mode_refused_by_name() {
     w.put(ccitt::EXTENSION);
     w.put((0b111, 3));
     w.put((0, 8));
-    assert_eq!(ccitt::decode(&w.finish(), &params(-1, 16)), Err(Error::Unsupported("CCITT uncompressed mode")));
+    assert_eq!(common::host::fax(&w.finish(), &params(-1, 16)), Err(Error::Unsupported("CCITT uncompressed mode")));
 }
 
 #[test]
@@ -311,7 +168,7 @@ fn ccitt_corrupt_tail_keeps_rows() {
     let cut = data.len() / 2;
     data.truncate(cut);
     data.extend([0x00, 0x00, 0x7F, 0xFF]);
-    let got = ccitt::decode(&data, &params(-1, 64)).unwrap();
+    let got = common::host::fax(&data, &params(-1, 64)).unwrap();
     assert!(!got.is_empty() && got.len() < 8 * 8);
     assert_eq!(got[..], pack(&rows, false)[..got.len()]);
 }
@@ -381,15 +238,15 @@ fn ccitt_libtiff_known_answers() {
     let small = pack(&small_rows(), false);
     assert_eq!(small, vec![0xe0, 0x3f, 0xe0, 0x37, 0xe0, 0x3f, 0xe0, 0x3f]);
     let p = Params { end_of_line: true, ..params(0, 16) };
-    assert_eq!(ccitt::decode(&unhex(LIBTIFF_G3_SMALL), &p).unwrap(), small);
-    assert_eq!(ccitt::decode(&unhex(LIBTIFF_G4_SMALL), &params(-1, 16)).unwrap(), small);
+    assert_eq!(common::host::fax(&unhex(LIBTIFF_G3_SMALL), &p).unwrap(), small);
+    assert_eq!(common::host::fax(&unhex(LIBTIFF_G4_SMALL), &params(-1, 16)).unwrap(), small);
     let big = pack(&libtiff_rows(), false);
     let p = Params { end_of_line: true, ..params(0, 6000) };
-    assert_eq!(ccitt::decode(&unhex(LIBTIFF_G3_BIG), &p).unwrap(), big);
-    assert_eq!(ccitt::decode(&unhex(LIBTIFF_G4_BIG), &params(-1, 6000)).unwrap(), big);
+    assert_eq!(common::host::fax(&unhex(LIBTIFF_G3_BIG), &p).unwrap(), big);
+    assert_eq!(common::host::fax(&unhex(LIBTIFF_G4_BIG), &params(-1, 6000)).unwrap(), big);
     // /Rows bounds the libtiff stream too.
     let p = Params { rows: 2, ..params(-1, 16) };
-    assert_eq!(ccitt::decode(&unhex(LIBTIFF_G4_SMALL), &p).unwrap(), small[..4]);
+    assert_eq!(common::host::fax(&unhex(LIBTIFF_G4_SMALL), &p).unwrap(), small[..4]);
     // And this crate's encoder writes libtiff's G4 bytes for the small picture, bit for bit, up to the EOFB.
     assert_eq!(ccitt_encode(&small_rows(), -1, false, false, true), unhex(LIBTIFF_G4_SMALL));
 }
@@ -698,7 +555,12 @@ fn jbig2_page(regions: &[(u8, Vec<u8>)], w: u32, h: u32) -> Vec<u8> {
 }
 
 fn bitmap(rows: &[Vec<u8>]) -> Bitmap {
-    Bitmap { w: rows[0].len(), h: rows.len(), data: rows.concat() }
+    let (w, h) = (rows[0].len(), rows.len());
+    let mut b = Bitmap { w, h, data: vec![0; w.div_ceil(8) * h] };
+    for (y, r) in rows.iter().enumerate() {
+        r.iter().enumerate().for_each(|(x, &p)| b.data[y * w.div_ceil(8) + x / 8] |= p << (7 - x % 8));
+    }
+    b
 }
 
 #[test]
@@ -707,7 +569,7 @@ fn jbig2_generic_region_templates_and_tpgdon() {
     for t in 0..4u8 {
         for tpgdon in [false, true] {
             let stream = jbig2_page(&[(38, generic_segment(&pat, t, tpgdon))], 16, 16);
-            assert_eq!(jbig2::decode(&stream, None).unwrap(), bitmap(&pat), "template {t} tpgdon {tpgdon}");
+            assert_eq!(common::host::jbig2(&stream, None).unwrap(), bitmap(&pat), "template {t} tpgdon {tpgdon}");
         }
     }
 }
@@ -720,7 +582,7 @@ fn jbig2_generic_region_mmr_through_ccitt() {
     d.push(1);
     d.extend(ccitt_encode(&rows, -1, false, false, false));
     let stream = jbig2_page(&[(38, d)], 16, 16);
-    assert_eq!(jbig2::decode(&stream, None).unwrap(), bitmap(&pat));
+    assert_eq!(common::host::jbig2(&stream, None).unwrap(), bitmap(&pat));
 }
 
 #[test]
@@ -731,12 +593,12 @@ fn jbig2_region_offset_and_combination() {
     let mut x = generic_segment(&pat, 0, false);
     x[16] = 2; // XOR over the first
     let stream = jbig2_page(&[(38, generic_segment(&pat, 0, false)), (38, x), (39, g)], 24, 16);
-    let got = jbig2::decode(&stream, None).unwrap();
+    let got = common::host::jbig2(&stream, None).unwrap();
     assert_eq!((got.w, got.h), (24, 16));
     for y in 0..16 {
         for xx in 0..24 {
             let want = if xx >= 4 && xx < 20 { pat[y][xx - 4] } else { 0 };
-            assert_eq!(got.data[y * 24 + xx], want, "({xx},{y})");
+            assert_eq!(got.get(xx as isize, y as isize) as u8, want, "({xx},{y})");
         }
     }
 }
@@ -821,12 +683,12 @@ fn jbig2_symbol_dictionary_and_text_region() {
     stream.extend(seg(1, 0, &[], &symbol_dict_data(0)));
     stream.extend(seg(2, 6, &[1], &text_region_data(TOPLEFT)));
     stream.extend(seg(3, 49, &[], &[]));
-    assert_eq!(jbig2::decode(&stream, None).unwrap(), text_expected());
+    assert_eq!(common::host::jbig2(&stream, None).unwrap(), text_expected());
     // The dictionary in /JBIG2Globals, the page and the text region in the stream.
     let globals = seg(1, 0, &[], &symbol_dict_data(0));
     let mut stream = seg(2, 48, &[], &page_info(32, 16, 0));
     stream.extend(seg(3, 6, &[1], &text_region_data(TOPLEFT)));
-    assert_eq!(jbig2::decode(&stream, Some(&globals)).unwrap(), text_expected());
+    assert_eq!(common::host::jbig2(&stream, Some(&globals)).unwrap(), text_expected());
 }
 
 #[test]
@@ -835,10 +697,10 @@ fn jbig2_striped_page_grows() {
     let mut stream = seg(0, 48, &[], &page_info(16, u32::MAX, 0));
     stream.extend(seg(1, 38, &[], &generic_segment(&pat, 0, true)));
     stream.extend(seg(2, 50, &[], &17u32.to_be_bytes()));
-    let got = jbig2::decode(&stream, None).unwrap();
+    let got = common::host::jbig2(&stream, None).unwrap();
     assert_eq!((got.w, got.h), (16, 18));
-    assert_eq!(got.data[..256], bitmap(&pat).data[..]);
-    assert!(got.data[256..].iter().all(|&p| p == 0));
+    assert_eq!(got.data[..32], bitmap(&pat).data[..]);
+    assert!(got.data[32..].iter().all(|&p| p == 0));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1033,7 +895,7 @@ fn huff_text_stream() -> Vec<u8> {
 
 #[test]
 fn jbig2_huffman_symbol_dict_and_text_region() {
-    assert_eq!(jbig2::decode(&huff_text_stream(), None).unwrap(), text_expected());
+    assert_eq!(common::host::jbig2(&huff_text_stream(), None).unwrap(), text_expected());
 }
 
 #[test]
@@ -1055,7 +917,7 @@ fn jbig2_custom_table_segment() {
     s.extend(seg(1, 53, &[], &t));
     s.extend(seg(2, 0, &[1], &huff_symbol_dict_data(1 | 3 << 2, &custom))); // SDHUFFDH = the table segment
     s.extend(seg(3, 6, &[2], &huff_text_region_data()));
-    assert_eq!(jbig2::decode(&s, None).unwrap(), text_expected());
+    assert_eq!(common::host::jbig2(&s, None).unwrap(), text_expected());
 }
 
 /// The refinement context at (x, y), the reference pixel at (x - dx, y - dy), written from T.88 Figures 12-13.
@@ -1134,11 +996,11 @@ fn jbig2_refinement_region() {
     s.extend(seg(1, 36, &[], &generic_segment(&pat, 0, false)));
     s.extend(seg(2, 42, &[1], &r0));
     s.extend(seg(3, 49, &[], &[]));
-    assert_eq!(jbig2::decode(&s, None).unwrap(), bitmap(&want));
+    assert_eq!(common::host::jbig2(&s, None).unwrap(), bitmap(&want));
     // Template 1 with no referral: the reference is the page under the region; REPLACE.
     let (r1, _) = refine_segment(&want, &pat, 1, false, 4);
     let s = jbig2_page(&[(38, generic_segment(&pat, 0, false)), (42, r1)], 16, 16);
-    assert_eq!(jbig2::decode(&s, None).unwrap(), bitmap(&want));
+    assert_eq!(common::host::jbig2(&s, None).unwrap(), bitmap(&want));
 }
 
 /// D: C with its gap closed. E: two Cs, 7 x 3. F: E widened by two columns (RDW 2, so E sits one column in, 6.4.11):
@@ -1241,7 +1103,7 @@ fn jbig2_refinement_in_symbols_and_text() {
             }
         }
     }
-    assert_eq!(jbig2::decode(&s, None).unwrap(), bitmap(&rows));
+    assert_eq!(common::host::jbig2(&s, None).unwrap(), bitmap(&rows));
 }
 
 /// One grey-scale plane (C.5) through the generic contexts, skipped cells not coded (USESKIP).
@@ -1303,10 +1165,10 @@ fn jbig2_halftone_region() {
             }
         }
     }
-    assert_eq!(jbig2::decode(&stream(&hr), None).unwrap(), bitmap(&want));
+    assert_eq!(common::host::jbig2(&stream(&hr), None).unwrap(), bitmap(&want));
     let mut m = hr.clone();
     m[17] |= 1; // HMMR with two planes
-    assert!(matches!(jbig2::decode(&stream(&m), None), Err(Error::Unsupported("JBIG2 halftone MMR"))));
+    assert!(matches!(common::host::jbig2(&stream(&m), None), Err(Error::Unsupported("JBIG2 halftone MMR"))));
 }
 
 #[test]
@@ -1324,12 +1186,12 @@ fn jbig2_unknown_length_generic_region() {
     s.extend(seg(2, 38, &[], &below));
     s.extend(seg(3, 49, &[], &[]));
     let rows: Vec<Vec<u8>> = pat.iter().chain(&pat).cloned().collect();
-    assert_eq!(jbig2::decode(&s, None).unwrap(), bitmap(&rows));
+    assert_eq!(common::host::jbig2(&s, None).unwrap(), bitmap(&rows));
 }
 
 #[test]
 fn jbig2_refusals_by_name() {
-    let unsupported = |s: &[u8]| match jbig2::decode(s, None) {
+    let unsupported = |s: &[u8]| match common::host::jbig2(s, None) {
         Err(Error::Unsupported(why)) => why,
         other => panic!("{other:?}"),
     };
@@ -1357,7 +1219,7 @@ fn jbig2_refusals_by_name() {
     let mut s = seg(0, 48, &[], &page_info(16, 16, 0));
     s.extend(m);
     assert_eq!(unsupported(&s), "JBIG2 unknown segment length");
-    assert!(jbig2::decode(&seg(1, 38, &[], &generic_segment(&pat, 0, false)), None).is_err(), "region before page info");
+    assert!(common::host::jbig2(&seg(1, 38, &[], &generic_segment(&pat, 0, false)), None).is_err(), "region before page info");
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1376,7 +1238,7 @@ fn pdf_bytes(resources: &str, content: &str, extra: &[(u32, &str, Vec<u8>)]) -> 
 }
 
 fn render(resources: &str, content: &str, extra: &[(u32, &str, Vec<u8>)]) -> Rendered {
-    let doc = Document::parse(&pdf_bytes(resources, content, extra)).unwrap();
+    let doc = common::host::parse(&pdf_bytes(resources, content, extra)).unwrap();
     let pages = doc.pages().unwrap();
     pages[0].render(&doc, 72.0, &mut TextLog::default()).unwrap()
 }
@@ -1445,7 +1307,7 @@ fn render_jbig2_text_with_globals() {
     // Image (x, y) is device (4 + x, 20 + y).
     for y in 0..16 {
         for x in 0..32 {
-            let p = if want.data[y * 32 + x] == 1 { BLACK } else { WHITE };
+            let p = if want.get(x as isize, y as isize) == 1 { BLACK } else { WHITE };
             assert_eq!(px(&r, 4 + x, 20 + y), p, "image pixel ({x},{y})");
         }
     }
@@ -1463,7 +1325,7 @@ fn render_jbig2_huffman_text_region() {
     let want = text_expected();
     for y in 0..16 {
         for x in 0..32 {
-            let p = if want.data[y * 32 + x] == 1 { BLACK } else { WHITE };
+            let p = if want.get(x as isize, y as isize) == 1 { BLACK } else { WHITE };
             assert_eq!(px(&r, 4 + x, 20 + y), p, "image pixel ({x},{y})");
         }
     }

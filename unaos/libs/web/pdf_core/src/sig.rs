@@ -161,10 +161,17 @@ pub struct Trust<'a> {
     pub at: i64,
 }
 
+/// Checking one signature (an RSA key has at most 8,192 bits, crypto_core), and a byte hashed.
+const CHECK: u64 = 2_000_000;
+const HASH: u64 = 4;
+
 impl Document {
     /// Every SIGNED signature field (a /FT /Sig field with a /V dictionary). `bytes` are the bytes this document was
     /// parsed from: the byte ranges point into them.
+    ///
+    /// DOCSIZE (SR10660): one whose /Contents no longer fits the budget of reading is listed, refused as "budget".
     pub fn signatures(&self, bytes: &[u8]) -> Vec<Signature> {
+        let _turn = self.turn();
         let Some(form) = self.form() else { return Vec::new() };
         let mut out = Vec::new();
         for f in &form.fields {
@@ -182,7 +189,11 @@ impl Document {
 impl Signature {
     /// Climbs the rungs (module doc) over `bytes` (the bytes `doc` was parsed from); `trust` = None leaves the chain
     /// unchecked, said by [`Chain::Unchecked`].
+    ///
+    /// DOCSIZE (SR10660): each call has the document's whole reading budget; what it does not reach is never called signed
+    /// and unchanged (`Refused("budget")`, or [`Changes::Unknown`]).
     pub fn verify(&self, doc: &Document, bytes: &[u8], trust: Option<&Trust<'_>>) -> Verdict {
+        let _turn = doc.turn();
         match &self.subfilter[..] {
             b"adbe.pkcs7.detached" | b"ETSI.CAdES.detached" => {}
             b"adbe.pkcs7.sha1" => return Verdict::Refused("adbe.pkcs7.sha1"),
@@ -196,6 +207,10 @@ impl Signature {
         let [(_, a), (b, c)] = self.ranges;
         if b.checked_add(c) != Some(self.signed_end) || self.signed_end > bytes.len() || a > b {
             return Verdict::Refused("byte range");
+        }
+        // The certificates copied out, one signature checked, both ranges hashed (and once more when they are the message).
+        if !doc.meter().room(2 * self.contents.len() + bytes.len()) || !doc.pay(CHECK + (3 * bytes.len() + 40 * self.contents.len()) as u64 * HASH) {
+            return Verdict::Refused("budget");
         }
         let cms = match parse_cms(&self.contents) {
             Ok(x) => x,
@@ -252,7 +267,7 @@ impl Signature {
         if self.signed_end >= bytes.len() {
             return Changes::None;
         }
-        let (Ok(old), Ok(new)) = (xref::load(&bytes[..self.signed_end]), xref::load(bytes)) else {
+        let (Ok(old), Ok(new)) = (xref::load_in(&bytes[..self.signed_end], doc.meter(), doc.budget().stream), xref::load_in(bytes, doc.meter(), doc.budget().stream)) else {
             return Changes::Unknown;
         };
         let touched: Vec<u32> =
@@ -260,7 +275,11 @@ impl Signature {
         if touched.is_empty() {
             return Changes::None;
         }
-        let Some(p) = self.doc_mdp.or_else(|| certification_p(doc)) else {
+        let p = self.doc_mdp.or_else(|| certification_p(doc));
+        if doc.meter().spent() {
+            return Changes::Unknown;
+        }
+        let Some(p) = p else {
             return Changes::Unrestricted { touched };
         };
         let cat = doc.catalog();
@@ -274,6 +293,7 @@ impl Signature {
             };
             let o = doc.resolve(Ref { num: n, generation }).unwrap_or(Object::Null);
             let allowed = match classify(&o, n, acroform, root) {
+                _ if !doc.pay(crate::budget::cost::RESOLVE) => return Changes::Unknown,
                 Kind::Form => p >= 2 && !self.locks_field(doc, &o),
                 Kind::Annot => p >= 3,
                 Kind::Other => false,
@@ -293,6 +313,10 @@ impl Signature {
             return false;
         }
         let name = full_name(doc, d);
+        // Not looked for: counted as locked.
+        if !doc.pay(crate::budget::cost::KEY * f.fields.len() as u64) {
+            return true;
+        }
         let listed = f.fields.iter().any(|x| *x == name);
         match f.action {
             FieldMdpAction::All => true,
@@ -363,6 +387,7 @@ fn read_sig(doc: &Document, bytes: &[u8], field: String, obj: Option<Ref>, d: &D
         refused: None,
     };
     match byte_range(doc, bytes, d) {
+        Ok((_, contents)) if !doc.give(contents.len()) => s.refused = Some("budget"),
         Ok((ranges, contents)) => {
             s.ranges = ranges;
             s.signed_end = ranges[1].0 + ranges[1].1;
@@ -403,6 +428,10 @@ fn byte_range(doc: &Document, bytes: &[u8], d: &Dict) -> Result<([(usize, usize)
     }
     if !bytes[..e].ends_with(b"%%EOF") {
         return Err(WHY);
+    }
+    // Every field may name the same gap.
+    if !doc.meter().room((b - a) / 2) || !doc.pay((b - a) as u64 * 2) {
+        return Err("budget");
     }
     let mut raw = Vec::with_capacity((b - a) / 2);
     let mut hi: Option<u8> = None;
@@ -917,8 +946,7 @@ fn pdf_date(t: i64) -> Vec<u8> {
 
 /// A new invisible signature widget (merged field) on `req.page`, appended to that page's /Annots.
 fn sign_widget(doc: &Document, edit: &mut Edit<'_>, req: &SignRequest<'_>, sig_ref: Ref) -> Result<Ref, Error> {
-    let pages = doc.pages()?;
-    let page = pages.get(req.page).and_then(|p| p.obj).ok_or(Error::Unsupported("page"))?;
+    let page = doc.page_refs()?.get(req.page).copied().flatten().ok_or(Error::Unsupported("page"))?;
     let mut w = Dict::new();
     w.insert(b"Type".to_vec(), Object::Name(b"Annot".to_vec()));
     w.insert(b"Subtype".to_vec(), Object::Name(b"Widget".to_vec()));

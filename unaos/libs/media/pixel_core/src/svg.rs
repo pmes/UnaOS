@@ -6,17 +6,19 @@
 //! Text needs fonts. A `no_std` caller passes them with [`decode_at`]; with the `svg-std` feature the host's
 //! /usr/share/fonts are loaded once (lazily) for the plain [`decode`] path.
 
-use crate::{Budget, Error, Image, cost};
+use crate::{Budget, Error, Image};
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 pub use svg_core::FontSet;
+use svg_core::budget::{Live, Meter, Stop};
 
-/// A raster image inside an SVG (svg_core draws a nested SVG itself), within `MIB` mebibytes and 64 units of work a pixel of
-/// those. svg_core's hook carries no
+/// A raster image inside an SVG (svg_core draws a nested SVG itself), within `MIB` mebibytes and the work svg_core
+/// has charged for it; at a part of its size when it does not fit whole (svg_core reads that off the size it gets). svg_core's hook carries no
 /// state, so what the caller's budget leaves picks one of these ([`hook_for`]) and the budget itself does not get here.
 fn raster<const MIB: u64>(b: &[u8]) -> Option<svg_core::DecodedImage> {
-    let img = crate::decode_first_frame_within(b, &Budget::new(MIB << 18, MIB << 20, MIB << 24)).ok()?;
-    Some(svg_core::DecodedImage { width: img.width as usize, height: img.height as usize, rgba: img.rgba })
+    let img = crate::decode_reduced_within(b, (u32::MAX, u32::MAX), &Budget::new(MIB << 17, MIB << 20, svg_core::picture_work(b)?)).ok()?;
+    Some(svg_core::DecodedImage { width: img.width as usize, height: img.height as usize, rgba: img.rgba() })
 }
 
 /// PIXELSIZE (SR10620): the hook for `left` bytes, a power of two of them at most; none under a mebibyte.
@@ -45,6 +47,30 @@ fn map_err(e: svg_core::Error) -> Error {
     }
 }
 
+/// DOCSIZE (SR10650): what `budget` has left, as svg_core counts it (a unit of work is about a nanosecond on both sides), for
+/// one picture's parse and all its drawings.
+fn meter(b: &Budget) -> Rc<Meter> {
+    let live = b.heap().map(|h| Live { free: h.free, keep: h.keep as usize });
+    // A heap is a kernel's: its tasks have 64 KiB of stack.
+    let stack = if live.is_some() { svg_core::Budget::PICTURE_STACK } else { 256 << 10 };
+    Meter::new(svg_core::Budget { pixels: b.room() / 4, mem: b.room() as usize, work: b.left(), stack, live })
+}
+
+/// The document, its work charged to `budget`.
+fn parse(bytes: &[u8], budget: &Budget) -> Result<(svg_core::Svg, Rc<Meter>), Error> {
+    let m = meter(budget);
+    let svg = svg_core::Svg::parse_with(bytes, &m);
+    budget.spend(m.used().0)?;
+    if let Some(s) = m.stopped() {
+        return Err(over(s));
+    }
+    Ok((svg.map_err(map_err)?, m))
+}
+
+fn over(s: Stop) -> Error {
+    Error::OverBudget(if s == Stop::Work { crate::Limit::Work } else { crate::Limit::Bytes })
+}
+
 #[cfg(feature = "svg-std")]
 fn system_fonts() -> Option<&'static FontSet> {
     extern crate std;
@@ -58,23 +84,23 @@ fn system_fonts() -> Option<&'static FontSet> {
 }
 
 /// The intrinsic size of an SVG in whole pixels (width/height, else from the viewBox, else 100 × 100).
-pub fn intrinsic_size(bytes: &[u8]) -> Result<(u32, u32), Error> {
-    Ok(svg_core::Svg::parse(bytes).map_err(map_err)?.size())
+pub fn intrinsic_size(bytes: &[u8], budget: &Budget) -> Result<(u32, u32), Error> {
+    Ok(parse(bytes, budget)?.0.size())
 }
 
-/// Render at the intrinsic size, PIXELSIZE (SR10620) with its canvas within `budget` (what svg_core itself holds is not counted).
+/// Render at the intrinsic size, within `budget`: the whole picture or an error, never the part that was drawn when it ended.
 pub fn decode_within(bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
-    let svg = svg_core::Svg::parse(bytes).map_err(map_err)?;
+    let (svg, m) = parse(bytes, budget)?;
     let (w, h) = svg.size();
-    render(&svg, w, h, system_fonts(), budget)
+    render(&svg, w, h, system_fonts(), budget, &m)
 }
 
 /// PIXELSIZE (SR10620): drawn at `1/k` of its size ([`crate::reduce`]).
 pub(crate) fn decode_reduced(bytes: &[u8], show: (u32, u32), budget: &Budget) -> Result<crate::Reduced, Error> {
-    let svg = svg_core::Svg::parse(bytes).map_err(map_err)?;
+    let (svg, m) = parse(bytes, budget)?;
     let (w, h) = svg.size();
     let made = crate::reduce::each_denom(w, h, show, budget, |k| {
-        let img = render(&svg, (w / k as u32).max(1), (h / k as u32).max(1), system_fonts(), budget)?;
+        let img = render(&svg, (w / k as u32).max(1), (h / k as u32).max(1), system_fonts(), budget, &m)?;
         let mut px = budget.empty(img.rgba.len() / 4)?;
         px.extend(img.rgba.chunks_exact(4).map(crate::reduce::word));
         budget.free(img.rgba);
@@ -86,17 +112,25 @@ pub(crate) fn decode_reduced(bytes: &[u8], show: (u32, u32), budget: &Budget) ->
 #[cfg(any(test, feature = "host"))]
 /// Render at a requested size (`None` = intrinsic) with the given fonts for `<text>`.
 pub fn decode_at(bytes: &[u8], size: Option<(u32, u32)>, fonts: Option<&FontSet>) -> Result<Image, Error> {
-    let svg = svg_core::Svg::parse(bytes).map_err(map_err)?;
+    let budget = Budget::for_host();
+    let (svg, m) = parse(bytes, &budget)?;
     let (w, h) = size.unwrap_or_else(|| svg.size());
-    render(&svg, w, h, fonts.or(system_fonts()), &Budget::for_host())
+    render(&svg, w, h, fonts.or(system_fonts()), &budget, &m)
 }
 
-fn render(svg: &svg_core::Svg, w: u32, h: u32, fonts: Option<&FontSet>, budget: &Budget) -> Result<Image, Error> {
-    let len = budget.canvas(w, h, 1)?;
-    // svg_core's canvas is the image-sized allocation; check the allocator can give it first (kernel heap).
-    drop(budget.empty::<u8>(len)?); // (counted from here on)
-    budget.work(&[(len as u64 / 4, cost::PLAIN)])?;
-    let opts = svg_core::Options { fonts, image_decoder: hook_for(budget.room()), languages: Vec::new() };
-    let rgba = svg.render_rgba(w, h, &opts).map_err(map_err)?;
+/// One drawing, with half of the work that is left, so that there is some to draw it smaller.
+fn render(svg: &svg_core::Svg, w: u32, h: u32, fonts: Option<&FontSet>, budget: &Budget, m: &Rc<Meter>) -> Result<Image, Error> {
+    budget.canvas(w, h, 1)?;
+    let held = m.held();
+    m.renew_with(budget.left() / 2);
+    let opts = svg_core::Options { fonts, image_decoder: hook_for(m.spare() as u64), languages: Vec::new() };
+    let r = svg.render_with(w, h, &opts, m).map(|p| p.into_straight());
+    m.release_to(held);
+    budget.spend(m.used().0)?;
+    if let Some(s) = m.stopped() {
+        return Err(over(s));
+    }
+    let rgba = r.map_err(map_err)?;
+    budget.take(rgba.len() as u64)?;
     Ok(Image::still(w, h, rgba))
 }

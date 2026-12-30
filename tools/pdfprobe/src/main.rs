@@ -112,7 +112,7 @@ impl TextSink for LogAndDraw<'_, '_> {
 /// `--text <file> <page>`: the page's text through pdf_core's extraction.
 fn text(path: &str, page: &str) {
     let bytes = std::fs::read(path).unwrap_or_else(|e| fail(e));
-    let doc = Document::parse(&bytes).unwrap_or_else(|e| fail(e));
+    let doc = Document::parse(&bytes, &pdf_core::Budget::for_host()).unwrap_or_else(|e| fail(e));
     let pages = doc.pages().unwrap_or_else(|e| fail(e));
     let i: usize = page.parse().unwrap_or_else(|_| usage());
     let p = pages.get(i).unwrap_or_else(|| fail(format!("no page {i}")));
@@ -124,7 +124,7 @@ fn text(path: &str, page: &str) {
 fn render(file: &str, page: &str, out: &str) {
     let index: usize = page.parse().unwrap_or_else(|_| usage());
     let bytes = std::fs::read(file).unwrap_or_else(|e| fail(e));
-    let doc = Document::parse(&bytes).unwrap_or_else(|e| fail(e));
+    let doc = Document::parse(&bytes, &pdf_core::Budget::for_host()).unwrap_or_else(|e| fail(e));
     let pages = doc.pages().unwrap_or_else(|e| fail(e));
     let p = pages.get(index).unwrap_or_else(|| fail(format!("no page {index} (pages={})", pages.len())));
     let f = faces();
@@ -139,10 +139,10 @@ fn render(file: &str, page: &str, out: &str) {
 /// `--save <in> <out>`.
 fn save(input: &str, out: &str) {
     let bytes = std::fs::read(input).unwrap_or_else(|e| fail(e));
-    let doc = Document::parse(&bytes).unwrap_or_else(|e| fail(e));
+    let doc = Document::parse(&bytes, &pdf_core::Budget::for_host()).unwrap_or_else(|e| fail(e));
     let pages = doc.pages().unwrap_or_else(|e| fail(e)).len();
     let saved = doc.save();
-    let back = Document::parse(&saved).unwrap_or_else(|e| fail(format!("the saved file does not parse: {e}")));
+    let back = Document::parse(&saved, &pdf_core::Budget::for_host()).unwrap_or_else(|e| fail(format!("the saved file does not parse: {e}")));
     let again = back.pages().unwrap_or_else(|e| fail(e)).len();
     if again != pages {
         fail(format!("the saved file has {again} pages, the source {pages}"));
@@ -170,7 +170,7 @@ fn main() {
         usage();
     }
     let bytes = std::fs::read(&args[1]).unwrap_or_else(|e| fail(e));
-    let doc = Document::parse(&bytes).unwrap_or_else(|e| fail(e));
+    let doc = Document::parse(&bytes, &pdf_core::Budget::for_host()).unwrap_or_else(|e| fail(e));
     let pages = doc.pages().unwrap_or_else(|e| fail(e));
     let title = doc.info().title.map(|t| one_line(&t)).filter(|t| !t.is_empty()).unwrap_or_else(|| "-".into());
     let version = if doc.version().is_empty() { "-" } else { doc.version() };
@@ -193,7 +193,7 @@ fn sign(args: &[String]) {
     let args = &args[flags..];
     let read = |p: &String| std::fs::read(p).unwrap_or_else(|e| fail(format!("{p}: {e}")));
     let bytes = read(&args[0]);
-    let doc = Document::parse(&bytes).unwrap_or_else(|e| fail(e));
+    let doc = Document::parse(&bytes, &pdf_core::Budget::for_host()).unwrap_or_else(|e| fail(e));
     let key_file = read(&args[2]);
     let key = match parse_key(&key_file) {
         Ok(k) => k,
@@ -235,7 +235,7 @@ fn sign(args: &[String]) {
         certify: None,
     };
     let signed = doc.sign(&bytes, &req, &entropy).unwrap_or_else(|e| fail(e));
-    let back = Document::parse(&signed).unwrap_or_else(|e| fail(format!("the signed file does not parse: {e}")));
+    let back = Document::parse(&signed, &pdf_core::Budget::for_host()).unwrap_or_else(|e| fail(format!("the signed file does not parse: {e}")));
     std::fs::write(&args[1], &signed).unwrap_or_else(|e| fail(e));
     println!("sign={} bytes={} field={field} key={kind} hash={hash_name}", args[1], signed.len());
     println!("{}", probe_line(&back, &signed));

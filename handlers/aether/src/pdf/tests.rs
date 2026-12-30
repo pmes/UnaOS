@@ -230,7 +230,7 @@ fn fnv(data: &[u8]) -> u64 {
 
 /// The field `name`'s /V in a file.
 fn field_value(bytes: &[u8], name: &str) -> pdf_core::Object {
-    let doc = pdf_core::Document::parse(bytes).unwrap();
+    let doc = pdf_core::Document::parse(bytes, &pdf_core::Budget::for_host()).unwrap();
     doc.form().unwrap().fields.into_iter().find(|f| f.name == name).unwrap().value
 }
 

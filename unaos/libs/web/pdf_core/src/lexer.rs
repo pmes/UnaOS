@@ -8,6 +8,8 @@
 
 use alloc::vec::Vec;
 
+use crate::budget::{Meter, NODE_BYTES, cost};
+
 /// One token.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token<'a> {
@@ -49,8 +51,29 @@ pub fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     if needle.is_empty() || from >= hay.len() || hay.len() - from < needle.len() {
         return None;
     }
-    hay[from..].windows(needle.len()).position(|w| w == needle).map(|p| p + from)
+    let mut at = from;
+    let last = hay.len() - needle.len();
+    while at <= last {
+        at += hay[at..=last].iter().position(|&b| b == needle[0])?;
+        if hay[at..at + needle.len()] == *needle {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
 }
+
+/// Whether the word at `at`, white space aside, is `word`: a few bytes are looked at, whatever is there. (More white space than
+/// [`GAP`], or a comment, and it is not.)
+pub(crate) fn word_at(buf: &[u8], at: usize, word: &[u8]) -> Option<usize> {
+    let rest = buf.get(at..)?;
+    let gap = rest.iter().take(GAP).take_while(|&&b| is_white(b)).count();
+    let after = rest.get(gap..)?.strip_prefix(word)?;
+    after.first().is_none_or(|&b| is_white(b) || is_delim(b)).then_some(at + gap + word.len())
+}
+
+/// White space between a stream's data and the word that ends it.
+const GAP: usize = 64;
 
 /// The last position where `needle` occurs in `hay`.
 pub fn rfind(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -65,15 +88,56 @@ pub fn rfind(hay: &[u8], needle: &[u8]) -> Option<usize> {
 pub struct Lexer<'a> {
     pub buf: &'a [u8],
     pub pos: usize,
+    /// DOCSIZE (SR10655): who pays for the tokens, and the bytes the objects made from them take.
+    meter: Option<&'a Meter>,
+    made: usize,
+    /// A token ran into the end of the buffer: more of the file might change it.
+    pub(crate) ended: bool,
 }
+
+/// The most bytes of objects one unmetered lexer makes.
+const MAX_MADE: usize = 1 << 29;
 
 impl<'a> Lexer<'a> {
     pub fn new(buf: &'a [u8]) -> Self {
-        Lexer { buf, pos: 0 }
+        Lexer::at(buf, 0)
     }
 
     pub fn at(buf: &'a [u8], pos: usize) -> Self {
-        Lexer { buf, pos }
+        Lexer { buf, pos, meter: None, made: 0, ended: false }
+    }
+
+    /// A lexer whose tokens are charged to `m`; when the work runs out it reads as the end of the data.
+    pub fn metered(buf: &'a [u8], pos: usize, m: &'a Meter) -> Self {
+        Lexer { buf, pos, meter: Some(m), made: 0, ended: false }
+    }
+
+    pub(crate) fn meter(&self) -> Option<&'a Meter> {
+        self.meter
+    }
+
+    /// One more object of `bytes` beside its own size: it fits, and is paid for.
+    pub(crate) fn node(&mut self, bytes: usize) -> bool {
+        self.made = self.made.saturating_add(NODE_BYTES + bytes);
+        match self.meter {
+            Some(m) => m.room(self.made) && m.spend(cost::NODE),
+            None => self.made <= MAX_MADE,
+        }
+    }
+
+    /// Room for one more item in a list: grown by a quarter, both copies counted while it moves.
+    pub(crate) fn slot<T>(&self, v: &mut Vec<T>) -> bool {
+        if v.len() < v.capacity() {
+            return true;
+        }
+        let add = (v.len() / 4).max(4);
+        let new = (v.len() + add) * core::mem::size_of::<T>();
+        self.meter.is_none_or(|m| m.room(self.made.saturating_add(new * 2 / 3))) && v.try_reserve_exact(add).is_ok()
+    }
+
+    /// One more level of nesting has stack.
+    pub(crate) fn level(&self) -> bool {
+        self.meter.is_none_or(Meter::level)
     }
 
     /// Skip white space and `%` comments (a comment runs to the end of its line).
@@ -102,16 +166,32 @@ impl<'a> Lexer<'a> {
     /// The next token, or `None` at the end of the buffer.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<Token<'a>> {
+        let Some(m) = self.meter else {
+            let t = self.token();
+            self.ended |= self.pos >= self.buf.len();
+            return t;
+        };
+        if m.spent() {
+            return None;
+        }
+        let from = self.pos;
+        let t = self.token();
+        self.ended |= self.pos >= self.buf.len();
+        m.spend(cost::TOKEN + (self.pos - from) as u64 * cost::BYTE);
+        t
+    }
+
+    fn token(&mut self) -> Option<Token<'a>> {
         self.skip_ws();
         let b = *self.buf.get(self.pos)?;
         match b {
             b'/' => {
                 self.pos += 1;
-                Some(Token::Name(self.name()))
+                Some(Token::Name(self.name()?))
             }
             b'(' => {
                 self.pos += 1;
-                Some(Token::Str(self.literal()))
+                Some(Token::Str(self.literal()?))
             }
             b'<' => {
                 if self.buf.get(self.pos + 1) == Some(&b'<') {
@@ -119,7 +199,7 @@ impl<'a> Lexer<'a> {
                     Some(Token::DictOpen)
                 } else {
                     self.pos += 1;
-                    Some(Token::Str(self.hex()))
+                    Some(Token::Str(self.hex()?))
                 }
             }
             b'>' => {
@@ -157,8 +237,24 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// `b` onto a token's bytes; `None`: there is no room, and the data ends here.
+    #[inline]
+    fn put(&mut self, out: &mut Vec<u8>, b: u8) -> Option<()> {
+        if out.len() == out.capacity() {
+            let add = out.len().max(16);
+            // Both copies while it moves.
+            let fits = self.meter.is_none_or(|m| m.room(self.made.saturating_add(out.len() * 3)));
+            if !fits || out.try_reserve_exact(add).is_err() {
+                self.pos = self.buf.len();
+                return None;
+            }
+        }
+        out.push(b);
+        Some(())
+    }
+
     /// §7.3.5: a name runs to the next white space or delimiter; `#xx` is one byte.
-    fn name(&mut self) -> Vec<u8> {
+    fn name(&mut self) -> Option<Vec<u8>> {
         let mut out = Vec::new();
         while let Some(&c) = self.buf.get(self.pos) {
             if is_white(c) || is_delim(c) {
@@ -168,19 +264,19 @@ impl<'a> Lexer<'a> {
                 let h = self.buf.get(self.pos + 1).copied().and_then(hex_val);
                 let l = self.buf.get(self.pos + 2).copied().and_then(hex_val);
                 if let (Some(h), Some(l)) = (h, l) {
-                    out.push(h << 4 | l);
+                    self.put(&mut out, h << 4 | l)?;
                     self.pos += 3;
                     continue;
                 }
             }
-            out.push(c);
+            self.put(&mut out, c)?;
             self.pos += 1;
         }
-        out
+        Some(out)
     }
 
     /// §7.3.4.2: a literal string (the opening `(` already consumed).
-    fn literal(&mut self) -> Vec<u8> {
+    fn literal(&mut self) -> Option<Vec<u8>> {
         let mut out = Vec::new();
         let mut depth = 1usize;
         while let Some(&c) = self.buf.get(self.pos) {
@@ -190,11 +286,11 @@ impl<'a> Lexer<'a> {
                     let Some(&e) = self.buf.get(self.pos) else { break };
                     self.pos += 1;
                     match e {
-                        b'n' => out.push(b'\n'),
-                        b'r' => out.push(b'\r'),
-                        b't' => out.push(b'\t'),
-                        b'b' => out.push(8),
-                        b'f' => out.push(12),
+                        b'n' => self.put(&mut out, b'\n')?,
+                        b'r' => self.put(&mut out, b'\r')?,
+                        b't' => self.put(&mut out, b'\t')?,
+                        b'b' => self.put(&mut out, 8)?,
+                        b'f' => self.put(&mut out, 12)?,
                         b'0'..=b'7' => {
                             let mut v = (e - b'0') as u32;
                             for _ in 0..2 {
@@ -206,7 +302,7 @@ impl<'a> Lexer<'a> {
                                     _ => break,
                                 }
                             }
-                            out.push((v & 0xFF) as u8);
+                            self.put(&mut out, (v & 0xFF) as u8)?;
                         }
                         // A backslash before an end-of-line continues the string on the next line.
                         b'\r' => {
@@ -216,36 +312,36 @@ impl<'a> Lexer<'a> {
                         }
                         b'\n' => {}
                         // `\(`, `\)`, `\\`, and (§7.3.4.2) any other byte: the backslash is ignored.
-                        other => out.push(other),
+                        other => self.put(&mut out, other)?,
                     }
                 }
                 b'(' => {
                     depth += 1;
-                    out.push(c);
+                    self.put(&mut out, c)?;
                 }
                 b')' => {
                     depth -= 1;
                     if depth == 0 {
                         break;
                     }
-                    out.push(c);
+                    self.put(&mut out, c)?;
                 }
                 // An unescaped end-of-line (CR, CR LF, LF) reads as one LF.
                 b'\r' => {
                     if self.buf.get(self.pos) == Some(&b'\n') {
                         self.pos += 1;
                     }
-                    out.push(b'\n');
+                    self.put(&mut out, b'\n')?;
                 }
-                _ => out.push(c),
+                _ => self.put(&mut out, c)?,
             }
         }
-        out
+        Some(out)
     }
 
     /// §7.3.4.3: a hex string (the opening `<` already consumed). White space is skipped; an odd final digit is
     /// followed by an implied 0.
-    fn hex(&mut self) -> Vec<u8> {
+    fn hex(&mut self) -> Option<Vec<u8>> {
         let mut out = Vec::new();
         let mut hi: Option<u8> = None;
         while let Some(&c) = self.buf.get(self.pos) {
@@ -255,15 +351,15 @@ impl<'a> Lexer<'a> {
             }
             if let Some(v) = hex_val(c) {
                 match hi.take() {
-                    Some(h) => out.push(h << 4 | v),
+                    Some(h) => self.put(&mut out, h << 4 | v)?,
                     None => hi = Some(v),
                 }
             }
         }
         if let Some(h) = hi {
-            out.push(h << 4);
+            self.put(&mut out, h << 4)?;
         }
-        out
+        Some(out)
     }
 
     /// §7.3.3: an integer or a real. Repeated leading signs (`--5`) read as one, as other readers do.
