@@ -2862,3 +2862,20 @@ in ONE face only with no counterpart: absence is not duplication (the day this g
 lines against 0 in the ring-3 app would have produced no finding). Owed ONEFACE-ABSENCE: a mechanical rule needs a
 declared map from each face's entry points to the core and a census of the host face's features with no core or
 ring-3 counterpart, held to a shrink-only baseline like this one.
+
+## GATE-KERNELHOST (LEDGER SR10644) — no build of the kernel turns on a feature that is a host's alone
+
+**What it holds.** `vp8_core`'s feature `host` takes the bound of a second's work off a WebP picture; `gneiss_pal` turns it on for
+the desktop. Cargo joins the features of one crate over all that one build resolves, so a single dependency line, however far
+from the kernel, would turn it on in ring 0, and nothing would fail to compile. `unaos/scripts/kernelhost-check.sh` reads
+`cargo tree --offline --all-features --target all -e normal,build` twice, for `-p unaos-kernel` and for the kernel's whole
+workspace, and is red (rc 1) where a crate of its list has the feature. NO VERDICT (rc 2) when cargo fails, or when the kernel or
+a listed crate is not in the resolution. It is the `kernelhost` row of `./arroyo gates`, so it runs in `./arroyo check`.
+
+**Red once.** With `features = ["host"]` put on `vp8_core`'s line in `pixel_core/Cargo.toml`, in the working tree only: `RED [host]
+-p unaos-kernel: vp8_core is built with `host` (features: default,host)`, the same for `--workspace`, `KERNELHOST: 2 of 2
+resolutions turn a host's feature on -> FAIL`, rc 1. Line restored: `2 resolutions read, none turns a host's feature on -> PASS`,
+rc 0. The same edit is the gate's plant in `./arroyo gates --selftest`.
+
+**What it does not do.** It reads the lock file's resolution and compiles nothing. A new feature of this kind is a word added to
+the script's `HOST_ONLY`.
