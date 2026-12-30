@@ -6,7 +6,7 @@
 //! `bootfat::fat_unlock(Writer::Updater, …)` (BP-storage-4, R99), and is said on the wire.
 //!
 //! * [`stage_image`]`(path)`: the image copied to [`NXT`] in 1 MiB chunks and re-read against its CRC-32 while an update
-//!   staged earlier stays as it is, then [`swap_on`]: `KERNEL.NEW` in one step that a failure undoes (STAGEKEEP SR10728), `SHUTDOWN.REC := why=staged` (a stale `why=user` from
+//!   staged earlier stays as it is, then [`swap_on`]: `KERNEL.NEW` in one step that a failure undoes (STAGEKEEP SR10991), `SHUTDOWN.REC := why=staged` (a stale `why=user` from
 //!   an earlier restart never arms THIS stage), and `STAGE.REC` written LAST. `[update] staged kelf=<max_vaddr> …`.
 //! * [`note_user_shutdown`]: from `power::prelude` — the one funnel of the user's Restart / Shut Down (shell verbs and
 //!   the crystal menu; the panic screen's reset bypasses it on purpose) — `SHUTDOWN.REC := why=user`, only when a
@@ -59,7 +59,7 @@ use crate::fs::vfs::{DirEnt, MountTable, NodeKind, Stat, VfsBackend, VfsError, K
 
 /// UPDATEUI (B726): the kernel's note beside the loader's records — where a stage came from (never read by the loader).
 pub const SIDECAR: &str = "UPDATE.REC";
-/// STAGEKEEP (SR10728): the image being staged, until it is whole and checked.
+/// STAGEKEEP (SR10991): the image being staged, until it is whole and checked.
 pub const NXT: &str = "KERNEL.NXT";
 /// The update staged earlier, while [`swap_on`] puts the new one in its place.
 pub const PRV: &str = "KERNEL.PRV";
@@ -324,7 +324,7 @@ fn copy(src: &MountTable, mt: &MountTable, path: &str, size: u64) -> Result<(u32
     r
 }
 
-/// STAGEKEEP (SR10728): the checked image in [`NXT`] becomes `KERNEL.NEW` with its row, its record and its note. An
+/// STAGEKEEP (SR10991): the checked image in [`NXT`] becomes `KERNEL.NEW` with its row, its record and its note. An
 /// update staged earlier waits in [`PRV`] until the new record is written; a step that fails puts it back with its own
 /// records, and a power cut between the steps is settled by [`heal_on`]. STAGE.REC is written after the row
 /// (a stage whose row is not written is no stage); the note last, and a note that fails costs only the "from where".
@@ -560,7 +560,7 @@ pub(crate) enum Healed {
     NextDropped,
     /// `KELF.SHA.NEW` with no `KERNEL.NEW`: the renames held — the next record committed over `KELF.SHA`.
     NextCommitted,
-    /// STAGEKEEP (SR10728): a stage cut inside [`swap_on`]: the update staged earlier is in its place again.
+    /// STAGEKEEP (SR10991): a stage cut inside [`swap_on`]: the update staged earlier is in its place again.
     Earlier,
 }
 

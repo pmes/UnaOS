@@ -5,7 +5,7 @@
 //!
 //! `tests updateui` (UPDATEUI B726, NOUPDATEWORDS SR10718): Settings > About > System image, driven through its own latches,
 //! what it tells a person when a stage stops, and that an update staged earlier outlives a stage that fails (STAGEKEEP
-//! SR10728). `tests abimage` (ABIMAGE B683): the slots' records. Compiled into test images only.
+//! SR10991). `tests abimage` (ABIMAGE B683): the slots' records. Compiled into test images only.
 
 use crate::fs::vfs::{DirEnt, MountTable, NodeKind, Stat, VfsBackend, VfsError};
 use alloc::format;
@@ -306,7 +306,7 @@ impl crate::install::abimage::Esp for RamBoot {
     }
 }
 
-/// STAGEKEEP (SR10728): the room table; then the swap over an update staged earlier with each of its changes failing in
+/// STAGEKEEP (SR10991): the room table; then the swap over an update staged earlier with each of its changes failing in
 /// turn (every file is as it was, or the new update is whole), and with the power lost at each (after the next boot's heal
 /// one of the two is staged whole and nothing is left beside it). `(right, asked)`.
 fn keeps() -> (u32, u32) {

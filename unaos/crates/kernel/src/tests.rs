@@ -200,11 +200,30 @@ fn call(name: &'static str, f: fn()) {
     serial_println!("[tests] {} its own files: removed={} left={} unlisted={}", name, gone, left, unlisted.len());
 }
 
+/// Fixtures of [`DISK`] the usb-pump registered.
+#[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+static PUMPS: crate::sync::Mutex<alloc::vec::Vec<(&'static str, fn())>> = crate::sync::Mutex::new(alloc::vec::Vec::new());
+#[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+fn pumps_run() {
+    let owed = core::mem::take(&mut *PUMPS.lock());
+    for (name, f) in owed {
+        let _k = crate::fs::pathauth::FixtureMark::boot();
+        call(name, f);
+    }
+}
+
 /// Register a fixture. Deferred by default; run at once under `tests-at-boot`.
 pub fn register(name: &'static str, f: fn()) {
     #[cfg(feature = "tests-at-boot")]
     {
         AT_BOOT.fetch_add(1, Ordering::Relaxed);
+        // One of [`DISK`] waits for its turn, and the usb-pump does not wait: 44 s behind the login battery, no USB disk, key
+        // or mouse came up.
+        #[cfg(target_arch = "x86_64")]
+        if DISK.contains(&name) && crate::arch::sched::current_name() == Some("usb-pump") {
+            PUMPS.lock().push((name, f));
+            return off_pump("disk", pumps_run);
+        }
         { let _k = crate::fs::pathauth::FixtureMark::boot(); call(name, f); } // QUARRYPRINCIPAL C2 (SR10298): the fixture's own body acts as the kernel
     }
     #[cfg(not(feature = "tests-at-boot"))]
