@@ -11,6 +11,7 @@ pub mod der;
 pub mod encoding;
 pub mod events;
 pub mod eventsource;
+pub(crate) mod asking;
 pub mod fetch;
 mod subdocument;
 pub mod platform;

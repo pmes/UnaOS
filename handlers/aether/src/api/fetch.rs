@@ -299,7 +299,8 @@ pub fn policed_send(req: &HttpReq, ctx: &crate::security::RequestContext) -> Res
         if ctx.has_page {
             site = site.step(&ctx.client_origin, &target);
         }
-        let include = ctx.include_credentials(&target);
+        // SR2022: "same-origin" sends them only while no other origin had a hand in it: one may have sent the request back here.
+        let include = ctx.include_credentials(&target) && (tainting == "basic" || ctx.credentials == "include");
         let origin_ser = if tainted { "null".to_string() } else { ctx.client_origin.serialize() };
         if tainting == "cors" && cors::needs_preflight(&method, &headers) && !cors::preflight_cached(&origin_ser, &url, include, &method, &headers) {
             preflight(&c, ctx, &url, &method, &headers, &origin_ser, include, site)?;
@@ -315,6 +316,8 @@ pub fn policed_send(req: &HttpReq, ctx: &crate::security::RequestContext) -> Res
                         rb = rb.partition(site);
                     }
                 }
+                // SR2022: the parts of a film count octets of what is stored: not coded.
+                ":as-stored" => rb = rb.header("accept-encoding", "identity"),
                 _ => rb = rb.header(k, v),
             }
         }
