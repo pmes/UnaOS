@@ -16,7 +16,7 @@ import vm from 'vm';
 const require = createRequire(import.meta.url);
 const { chromium } = require((process.env.NODE_GLOBAL_ROOT || '/opt/node22/lib/node_modules') + '/playwright');
 
-const WPT_COMMIT = '564b9b1eb1387ef42456f1cba77d2d38599fad61';
+const WPT_COMMIT = '70b4854e7f37705a169be05bd59b816d4fc5aeaa';
 const RAW = `https://raw.githubusercontent.com/web-platform-tests/wpt/${WPT_COMMIT}/`;
 const sources = [];
 function get(path) {

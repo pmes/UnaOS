@@ -28,7 +28,7 @@ use std::process::Command;
 mod wpt_net;
 
 const WPT_REPO: &str = "https://github.com/web-platform-tests/wpt.git";
-const WPT_COMMIT: &str = "da1f6d20caf40b4003ae288dda8c97f252dd9264";
+const WPT_COMMIT: &str = "70b4854e7f37705a169be05bd59b816d4fc5aeaa";
 
 /// `wpt_dom.rs`'s sparse checkout (every directory it runs, the harness and support trees) plus this runner's
 /// directories: one checkout serves both runners, whichever widens it first.

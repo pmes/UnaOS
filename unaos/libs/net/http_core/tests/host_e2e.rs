@@ -345,13 +345,13 @@ fn online_connect_proxy() {
         return;
     }
     let a = Agent::new(AgentConfig { trust: Trust::PemFile(egress.into()), proxy: ProxyMode::Fixed(proxy.clone()), ..Default::default() });
-    let url = "https://raw.githubusercontent.com/web-platform-tests/wpt/564b9b1eb1387ef42456f1cba77d2d38599fad61/url/resources/urltestdata.json";
+    let url = "https://raw.githubusercontent.com/web-platform-tests/wpt/70b4854e7f37705a169be05bd59b816d4fc5aeaa/url/resources/urltestdata.json";
     match a.get(url) {
         Ok(r) => {
             let s = r.status();
             let b = r.bytes().unwrap();
             println!("CONNECT via {proxy}: status={s} bytes={}", b.len());
-            assert_eq!((s, b.len()), (200, 229610));
+            assert_eq!((s, b.len()), (200, 252360));
         }
         Err(e) => common::test_fetch::skipped(&format!("PROXY: {e}")),
     }

@@ -1,4 +1,4 @@
-//! URLCORE (SR87) — `html_core::url` against the WPT URL suite at da1f6d20caf40b4003ae288dda8c97f252dd9264:
+//! URLCORE (SR87) — `html_core::url` against the WPT URL suite at 70b4854e7f37705a169be05bd59b816d4fc5aeaa:
 //! `url/resources/urltestdata.json` (+ `URL.canParse`), `setters_tests.json`, `toascii.json` and
 //! `IdnaTestV2.json`, driven the way the suite's `.window.js` files drive them. The files are read from
 //! `$UNAOS_WPT_DIR/url/resources/` (a sparse checkout of WPT's `url/`); the tests skip when it is unset.

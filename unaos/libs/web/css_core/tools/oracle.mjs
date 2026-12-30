@@ -76,7 +76,7 @@ for (const [n, w, h] of stress) {
   const name = w === 800 ? n : `${n}@${w}`;
   await capture(src, `${n}.html`, w, h, `tests/oracle-stress/${name}.json`, { case: name, page: `tests/oracle-pages/${n}.html` });
 }
-const WPT = 'https://raw.githubusercontent.com/web-platform-tests/wpt/564b9b1eb1387ef42456f1cba77d2d38599fad61/css/selectors/';
+const WPT = 'https://raw.githubusercontent.com/web-platform-tests/wpt/70b4854e7f37705a169be05bd59b816d4fc5aeaa/css/selectors/';
 for (const f of ['is-nested.html', 'is-specificity.html', 'has-specificity.html', 'not-specificity.html', 'is-where-pseudo-classes.html']) {
   const src = execFileSync('curl', ['-sSfL', '--max-time', '120', WPT + f]);
   await capture(src, f, 800, 600, `tests/oracle-stress/wpt-${f.replace('.html', '')}.json`, { case: `wpt-${f.replace('.html', '')}`, page: WPT + f });

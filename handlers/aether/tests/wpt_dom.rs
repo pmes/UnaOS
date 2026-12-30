@@ -62,7 +62,7 @@ use std::process::Command;
 mod wpt_net;
 
 const WPT_REPO: &str = "https://github.com/web-platform-tests/wpt.git";
-const WPT_COMMIT: &str = "da1f6d20caf40b4003ae288dda8c97f252dd9264";
+const WPT_COMMIT: &str = "70b4854e7f37705a169be05bd59b816d4fc5aeaa";
 
 /// The sparse checkout: the directories run, plus the shared harness and support trees they load.
 const SPARSE: &str = "/dom/\n/resources/\n/common/\n/html/resources/\n/html/dom/\n/html/semantics/forms/\n/html/webappapis/\n/html/semantics/interfaces.js\n/dom/nodes/\n/dom/*.js\n/websockets/\n/eventsource/\n/xhr/\n/url/\n/encoding/\n/fetch/api/\n/streams/\n/FileAPI/\n/webstorage/\n/IndexedDB/\n/html/browsers/history/\n/html/browsers/the-window-object/\n/html/browsers/browsing-the-web/\n/html/semantics/scripting-1/\n/html/semantics/embedded-content/\n/html/semantics/tabular-data/\n/html/semantics/interactive-elements/\n/html/semantics/text-level-semantics/\n/html/semantics/grouping-content/\n/custom-elements/\n/shadow-dom/\n/selection/\n/uievents/\n/pointerevents/\n/WebCryptoAPI/\n/compression/\n/resource-timing/\n/performance-timeline/\n/console/\n/html/infrastructure/urls/\n/images/\n";

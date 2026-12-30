@@ -20,7 +20,7 @@ import os
 import re
 import sys
 
-WPT_SHA = "da1f6d20caf40b4003ae288dda8c97f252dd9264"
+WPT_SHA = "70b4854e7f37705a169be05bd59b816d4fc5aeaa"
 
 # ------------------------------------------------------------------------------------------- JS literal parser
 
@@ -194,6 +194,7 @@ form rel s
 iframe allow s
 button popoverTargetAction=popovertargetaction e toggle,show,hide m=toggle i=toggle
 input popoverTargetAction=popovertargetaction e toggle,show,hide m=toggle i=toggle
+HTMLElement popover ne auto,manual,hint m=null i=manual a=>auto
 """ + "".join(
     f"Element {idl}={attr} sq\n"
     for idl, attr in [
