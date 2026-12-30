@@ -230,9 +230,9 @@ fn read_mesh(doc: &Document, m: usize, id: u32, unit: f64) -> Result<Mesh, Three
 }
 
 /// The model part's name: the `_rels/.rels` relationship of type [`MODEL_REL`], else `3D/3dmodel.model`.
-fn model_name(z: &Archive) -> Result<String, ThreeMfError> {
+fn model_name(z: &Archive, room: u64) -> Result<String, ThreeMfError> {
     if let Some(rels) = part(z, "_rels/.rels") {
-        let doc = Document::parse(&rels.data()?).map_err(|err| ThreeMfError::Xml { part: "_rels/.rels", err })?;
+        let doc = Document::parse(&rels.data(room)?).map_err(|err| ThreeMfError::Xml { part: "_rels/.rels", err })?;
         if let Some(root) = doc.root_element() {
             for r in children(&doc, root, "Relationship") {
                 let node = &doc.nodes[r];
@@ -286,9 +286,9 @@ fn expand(
 /// ([`Budget::for_host`] on a desktop).
 pub fn read(b: &[u8], budget: &Budget) -> Result<ThreeMf, ThreeMfError> {
     let z = zip_core::read(b)?;
-    let name = model_name(&z)?;
+    let name = model_name(&z, budget.max_bytes)?;
     let model = part(&z, &name).ok_or(ThreeMfError::NoModel)?;
-    let doc = Document::parse(&model.data()?).map_err(|err| ThreeMfError::Xml { part: "3D model", err })?;
+    let doc = Document::parse(&model.data(budget.max_bytes)?).map_err(|err| ThreeMfError::Xml { part: "3D model", err })?;
     let root = doc.root_element().filter(|&r| doc.nodes[r].name() == "model").ok_or(ThreeMfError::NotModel)?;
     if let Some(ext) = doc.nodes[root].attr("requiredextensions").and_then(|r| r.split_ascii_whitespace().next()) {
         return Err(ThreeMfError::RequiredExtension(ext.to_string()));

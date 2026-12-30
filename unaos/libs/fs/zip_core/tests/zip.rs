@@ -64,11 +64,11 @@ fn cpython_archive_reads() {
     assert_eq!(a.entries().len(), 2);
     let h = a.by_name("hello.txt").unwrap();
     assert_eq!(h.method, Method::Stored);
-    assert_eq!(h.data().unwrap(), b"hello, zip\n");
+    assert_eq!(h.data(1 << 20).unwrap(), b"hello, zip\n");
     let t = a.by_name("dir/text.txt").unwrap();
     assert_eq!(t.method, Method::Deflated);
     assert_eq!(t.size, 360);
-    assert_eq!(t.data().unwrap(), FOX.repeat(8));
+    assert_eq!(t.data(1 << 20).unwrap(), FOX.repeat(8));
     assert!(a.by_name("missing").is_none());
 }
 
@@ -79,11 +79,11 @@ fn stored_and_deflated_round_trip() {
     let names: Vec<&str> = a.entries().iter().map(|e| e.name).collect();
     assert_eq!(names, ["a/stored.txt", "b/deflated.txt"]);
     assert_eq!(a.entries()[0].method, Method::Stored);
-    assert_eq!(a.entries()[0].data().unwrap(), b"stored bytes\n");
+    assert_eq!(a.entries()[0].data(1 << 20).unwrap(), b"stored bytes\n");
     let d = &a.entries()[1];
     assert_eq!(d.method, Method::Deflated);
     assert!(d.compressed.len() < FOX.len() * 40, "deflate shrank a repetitive text");
-    assert_eq!(d.data().unwrap(), FOX.repeat(40));
+    assert_eq!(d.data(1 << 20).unwrap(), FOX.repeat(40));
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn crc_mismatch_refuses() {
     let mut z = CPYTHON.to_vec();
     z[30 + 9] ^= 0x20; // the first byte of hello.txt's stored data
     let a = read(&z).unwrap();
-    assert_eq!(a.by_name("hello.txt").unwrap().data(), Err(Refusal::CrcMismatch { name: "hello.txt".into() }));
+    assert_eq!(a.by_name("hello.txt").unwrap().data(1 << 20), Err(Refusal::CrcMismatch { name: "hello.txt".into() }));
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn declared_size_bounds_the_inflate() {
     let smaller = u32_at(&z, c + 24) - 1;
     z[c + 24..c + 28].copy_from_slice(&smaller.to_le_bytes());
     let a = read(&z).unwrap();
-    assert_eq!(a.entries()[1].data(), Err(Refusal::SizeMismatch { name: "b/deflated.txt".into() }));
+    assert_eq!(a.entries()[1].data(1 << 20), Err(Refusal::SizeMismatch { name: "b/deflated.txt".into() }));
 }
 
 #[test]
