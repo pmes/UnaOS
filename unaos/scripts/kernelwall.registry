@@ -187,7 +187,7 @@ file flight_recorder.rs KERNEL size=12893 mods=1 mentions=0 tokens=1 -- the seri
 file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesystem
 file fs/fat/replace.rs KERNEL size=81790 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
 file fs/openobj.rs KERNEL size=17171 mods=0 mentions=0 tokens=0 ledger=SR10269 -- the open-object table: a descriptor holds the object it opened, not a name
-file fs/pathauth.rs KERNEL size=42941 mods=0 mentions=0 tokens=0 ledger=SR10251 -- the ring-3 path door: one body on both arches, always as the caller
+file fs/pathauth.rs KERNEL size=42887 mods=0 mentions=0 tokens=0 ledger=SR10251 -- the ring-3 path door: one body on both arches, always as the caller
 file fs/pathwit.rs KERNEL size=60403 mods=0 mentions=0 tokens=0 ledger=SR10257 -- the path door's self-test (test images only)
 file fs/volbind.rs KERNEL size=6626 mods=0 mentions=0 tokens=0 ledger=SR10538 -- a removable volume is bound to the session present when it was connected
 file stacks.rs KERNEL size=6827 mods=0 mentions=0 tokens=0 ledger=SR10277 -- the kernel stack verdict: high-water and overrun of every task

@@ -1,4 +1,5 @@
-THE SPOOL IN QEMU x86 (DOCSIZE round 6, LEDGER SR10656), code of fc09fb2fc. unaos/crates/user-aether/src/spool.rs.
+THE SPOOL IN QEMU x86 (DOCSIZE round 6, LEDGER SR10656), code of fc09fb2fc (after it only
+the print of `[pathwrite]` in fs/pathauth.rs was written shorter, with the same words; that build was type-checked, not run). unaos/crates/user-aether/src/spool.rs.
 
 The system image is `./arroyo twoboot --stage`'s (UnaFS root, UNAOS_BUSREG, LOGIN, WC, NETRING3), started by a command of its own: q35,
 KVM, 6 processors, 1 GiB, and as its only network `-netdev user,restrict=on,guestfwd=tcp:10.0.2.100:80-cmd:<script>`: a script on this

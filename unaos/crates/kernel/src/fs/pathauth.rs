@@ -39,19 +39,13 @@ pub fn fulfil(nr: u64, inb: &[u8], caller: &str, cap: usize) -> Result<(Vec<u8>,
         return read_as(q.path, q.flags, q.off, cap, caller);
     }
     let r = write_as(q.path, q.flags, q.off, q.data, caller);
-    if r >= 0 {
-        // PDFRANGES (SR10656): a file is named at its first write, not at each 32 KiB (a line is some 10 ms on a real port).
-        if q.off == 0 {
-            serial_println!("[pathwrite] path={} principal={} flags={:#x} off={} bytes={} -> ok={}", q.path, caller, q.flags, q.off, q.data.len(), r);
-        }
-        Ok((Vec::new(), r))
-    } else {
-        // A busy volume refuses nobody: the caller asks again.
-        if r != una_abi::EAGAIN {
-            serial_println!("[pathwrite] path={} principal={} flags={:#x} off={} bytes={} -> errno={}", q.path, caller, q.flags, q.off, q.data.len(), r);
-        }
-        Err(r)
+    // PDFRANGES (SR10656): a file is named at its first write, not at each 32 KiB (a line is some 10 ms on a real port). A busy volume
+    // refuses nobody: the caller asks again.
+    if r != una_abi::EAGAIN && (r < 0 || q.off == 0) {
+        let how = if r < 0 { "errno" } else { "ok" };
+        serial_println!("[pathwrite] path={} principal={} flags={:#x} off={} bytes={} -> {}={}", q.path, caller, q.flags, q.off, q.data.len(), how, r);
     }
+    if r < 0 { Err(r) } else { Ok((Vec::new(), r)) }
 }
 
 /// `SYS_PATH_READ` as `who`: a listing (`PATH_R_LIST`) or up to `cap` bytes at `off`, over the live namespace.
