@@ -1,4 +1,4 @@
-CODECSIZE (LEDGER SR10630-SR10636): every number a stream states that sizes a buffer, a loop, an index or a slice in the four video
+CODECSIZE (LEDGER SR10630-SR10637): every number a stream states that sizes a buffer, a loop, an index or a slice in the four video
 cores, and what bounds it. "was" is 48f9cd707; no "was" means the bound was already there. Paths are under unaos/libs/media/<crate>/src/.
 All four crates are `#![forbid(unsafe_code)]`, and yuv_core, the one crate they link, has no `unsafe` either: nothing reachable from
 stream bytes is unsafe.
@@ -8,23 +8,34 @@ what is repeated is counted (macroblocks once a picture, tiles once a frame, eve
 READ means every line of the file was read for table indexes, neighbour accesses at a frame, tile or slice edge, vectors, offsets and loop
 bounds. Files that hold only constants (tables.rs, consts.rs) were read for their dimensions, not number by number.
 
-One budget (SR10636) for every core: the crate unaos/libs/sys/budget_core. Budget { max_pixels, max_bytes, max_work, live, stop }: a frame's
-samples, the bytes held at one moment, the work of one call (a unit is a nanosecond of an optimised x86_64 host build), the caller's heap, asked
-again at each allocation, with an Account several decoders draw on, and a question whether anybody still waits. Refused { Pixels, Bytes, Work,
-Memory, Stopped } says which (`Error::refusal`). Work is charged before it is done: each macroblock, superblock and filter pass, each byte in, each
-sample from a second or scaled reference, each picture copied, grained, painted or shown again, each frame inferred. A decoder out of work stays
-refused until `set_budget`. Many calls together: `Allowance`, which STRIA.ELF uses. Costs: each crate's limits.rs.
+One budget (SR10636, SR10637) for every core: the crate unaos/libs/sys/budget_core. Budget { max_pixels, max_bytes, max_work, live, stop }: a
+frame's samples, the bytes held at one moment, the work of one call, the caller's heap, asked again at each allocation, with an Account several
+decoders draw on, and a question whether anybody still waits. Refused { Pixels, Bytes, Work, Memory, Stopped } says which: `Error::Refused`
+(vp8_core: `Error::Malformed` with its words, until pixel_core's webp.rs takes the variant), and `Error::refusal` in every core.
+A buffer grows through the Meter alone (`room`, `filled`, `copied`, `append`, `push`), and each growth asks max_bytes, the account and the live heap first.
 
-NO CORE HAS A DEFAULT. A host's (`for_host`): 2^28 pixels, half the free memory (12 GiB at most), 5 x 2^35 of work.
+THE UNIT OF WORK IS A COUNT, NOT A TIME: one basic step on one item (a sample, coefficient or decoded symbol read, one add, multiply, compare or
+table look-up, written), or eight plain bytes cleared or copied. Costs are constants in each crate's limits.rs, the dearest tools assumed, and are not
+tuned to a build. Work is charged before it is done, and the stop is asked every 10^7 units at most (each core's tests hold it: AV1's widest
+stretch is 1.2 x 10^6, where a whole frame's restoration was one). A decoder out of work stays refused until `set_budget`. Many calls together:
+`Allowance`, on the caller's clock, which STRIA.ELF uses.
 
-  crate  largest real use assumed (the host's is 4 times it or more, given the memory; limits.rs tests that)
-  vp8    film of 7680x4320: 262 MB, 4 x 10^8; WebP of 64 Mpx
-  h264   film at the top of level 6.2, five references: 633 MB; access unit of 10 MB: 2.8 x 10^9
-  av1    level 6.2, 10 bits, every filter and grain: 1.95 GB, 3.5 x 10^10 a pyramid; still of 64 Mpx 4:4:4: 2.9 GB, 2.2 x 10^10
-  vp9    film at the top of level 6.2, 8 to 12 bits: 1.23 GB, 4.1 x 10^9
+  crate  units a pixel (`picture_work` of 1920x1080: every tool on)  a still of 8192x8192
+  vp8    13                                                          8.7 x 10^8
+  h264   55                                                          3.7 x 10^9
+  vp9    58                                                          3.9 x 10^9
+  hevc   149 (counted as 4:4:4)                                      9.9 x 10^9
+  av1    374                                                         2.5 x 10^10
+
+NO CORE HAS A DEFAULT. Who passes what:
+kernel: links vp8_core alone (pixel_core's lossy WebP, `decode_key_frame_strict`): 2^27 pixels, 384 MiB, and four times the count of a 64 Mpx
+  still, 3.5 x 10^9 units. A count of the picture's own steps, no time of any machine: how long the kernel's soft-float build takes for it is not measured
+  (QUEUE CODECSIZE-KERNEL-RATE). No heap is asked and nobody can stop it (QUEUE CODECSIZE-WEBP-BUDGET).
 STRIA.ELF: 2^26 pixels, 64 MiB, one account for all it has open; a packet 16 pictures' work (`picture_work` of the track, 1280x720 at least), the
-film 64 at the start and 480 a second of film.
-gneiss_pal's AVIF: the container's stated pixels (else 2^26), 48 bytes a pixel and 64 MiB or the host's, 8 pictures' work and 8 of 64x64 a tile.
+  film 64 at the start and 480 a second of the wall. A film decodes on a worker, an edit on the window's thread.
+host (gneiss_pal room.rs): one account for the process, half of the memory free (cgroup too; 12 GiB at most) when nobody draws on it. A film's
+  packet 16 pictures' work, 1920x1088 at least. A still: the container's stated pixels (else 2^26), 48 bytes a pixel and 64 MiB, three pictures' work with a
+  tile's row and column past the edge and one 64x64 picture's a tile: 7.5 x 10^10 for 64 Mpx, 1.4 x 10^10 for 12 Mpx; and its caller's stop.
 
 ## vp8_core (kernel by default, through pixel_core's lossy WebP; STRIA.ELF)
 
@@ -191,3 +202,10 @@ Block scratch (up to 72 KB) is taken infallibly; its size is the format's.
 Divisions: scale by the frame's sides (1 at least), probabilities (asked), DC by the block's side.
 READ: header.rs, bits.rs, bool_decoder.rs and probs.rs (entropy), decoder.rs, modeinfo.rs, intra.rs, inter.rs, transform.rs, loopfilter.rs, frame.rs,
 lib.rs, consts.rs; tables.rs for its dimensions.
+
+## hevc_core (the host's gneiss_pal alone: film behind its feature, and HEIC. No kernel and no STRIA.ELF link) (SR10637)
+
+The budget is asked for a whole picture, its records and its reference store before the first of them is made (Decoder::with_budget, limits.rs),
+slice by slice for coding tree blocks, and row by row in the filters. Not whole: after that asking its buffers are taken infallibly; and a lost
+reference made up, a picture's hash and its output are charged for one picture at a time, so a stop waits for one of them.
+Its header numbers were not read again here: hevc_core is not one of this round's four crates (SR2070 is its row).
