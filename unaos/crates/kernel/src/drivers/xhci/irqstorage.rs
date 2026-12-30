@@ -397,6 +397,12 @@ fn mounted<'a>(fs: &'a mut Option<crate::fs::fat::FatFs>, top: u32) -> Option<&'
     if top == NO_TOP {
         return None;
     }
+    // IRQSWAP (SR10847): another disk may stand where the cached one did.
+    static OF: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    let now = block::usb_publish_gen();
+    if OF.swap(now, Ordering::AcqRel) != now {
+        *fs = None;
+    }
     if fs.is_none() {
         *fs = crate::fs::fat::mount().ok();
     }
