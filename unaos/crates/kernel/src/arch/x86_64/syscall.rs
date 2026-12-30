@@ -21481,7 +21481,9 @@ fn zeolite_launcher(demo_cpu: usize) {
     );
     crate::arch::sched::spawn_user_in_space("zeolite-resolver", fix.entry, fix.sp, fixture_cpu("zeolite-resolver", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
-    let vdeadline = crate::arch::ticks() + 40_000;
+    // The program's end is waited for: with nobody asking it on :53 it serves its whole window, 30 waits of the socket's own
+    // budget, which on a busy machine is over 40 s.
+    let vdeadline = crate::arch::ticks() + 120_000;
     while ZEOLITE_DONE.load(Ordering::Acquire) < 1 && crate::arch::ticks() < vdeadline {
         crate::arch::sched::yield_now();
     }

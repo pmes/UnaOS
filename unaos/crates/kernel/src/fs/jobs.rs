@@ -103,7 +103,6 @@ fn sub(name: &str) -> String {
 
 /// `login ok`: the scan is owed. It runs on the `jobs-scan` worker task (x86 and aarch64, JOBS-INLINE-ARM B1136); with no worker core, inline (still chunked).
 pub fn owe() {
-    ensure_tests();
     if STATE.swap(1, AcqRel) == 1 {
         return; // a scan is already in flight
     }
@@ -345,8 +344,8 @@ fn scan(waited_ms: u64) {
             for a in [&CLAIMS, &LEDGER, &QUEUE, &QUERIES, &CHUNKS] {
                 a.store(0, Relaxed);
             }
-            STATE.store(2, Release);
             serial_println!("[jobs] volume=absent records=0");
+            landed();
             return;
         }
     };
@@ -402,7 +401,6 @@ fn scan(waited_ms: u64) {
     CHUNKS.store(m as u32, Relaxed);
     let max_ms = max_ms.max(MAX_CHUNK_MS.load(Relaxed)); // + a failed walk's pages (counted before it fell back)
     MAX_CHUNK_MS.store(max_ms, Relaxed);
-    STATE.store(2, Release);
     serial_println!(
         "[jobs] volume={} records={} claims={} ledger={} queue={} queries={} on={} chunks={} max_chunk_ms={} waited_ms={} ms={} pages={} fallbacks={} paged={} page_bytes={}",
         jobs_core::ROOT,
@@ -421,10 +419,12 @@ fn scan(waited_ms: u64) {
         if paged { "yes" } else { "no" },
         want
     );
+    landed();
 }
 
-/// Register `tests jobscan` once (from [`owe`]).
-fn ensure_tests() {
+/// A scan has landed: `tests jobscan` is registered, once (it runs as it is registered in a tests-at-boot image).
+fn landed() {
+    STATE.store(2, Release);
     static DONE: AtomicBool = AtomicBool::new(false);
     if !DONE.swap(true, AcqRel) {
         crate::tests::register("jobscan", selftest); crate::tests::register("jobsui", ui_selftest); // JOBSUI (B511): `tests jobsui`

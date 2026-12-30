@@ -26,10 +26,12 @@ use core::sync::atomic::{AtomicBool, Ordering};
 /// The lane's own account.
 const ME: (&[u8], &[u8]) = (b"una", b"correct-horse");
 /// The fixtures that need a person signed in and the desktop built.
-const SEATED: [&str; 13] = [
+const SEATED: [&str; 17] = [
     "settings", "settingsmap", "prefs", "dockpins", "memline", "power", "uninstall", "appmenu", "firstuser", "loginwindow", "updateui",
     // a sign-in reads the person's settings, and the look with them, so these two take their turn as well
     "softy", "softydots",
+    // these ask for an administrator's authority over the startup partition
+    "abimage", "rootdisk", "bootfat", "bootfatseam",
 ];
 
 /// Register the legs once (`tests heldhome`'s registration calls it).
