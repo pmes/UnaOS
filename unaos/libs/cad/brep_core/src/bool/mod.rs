@@ -466,7 +466,14 @@ fn rests_on(s: &Brep, fi: usize, fedges: &[Vec<u32>], efaces: &[Vec<u32>], of: &
         let off = libm::fabs(libm::remainder(libm::atan2(b, a) - (uv.u0 + uv.u1) * 0.5, TAU));
         libm::hypot(x, y) + f.z.cross(g.z).mag() * major <= tol.lin && off >= (long + uv.u1 - uv.u0) * 0.5 - tol.lin / r
     };
-    let mut round = 0.0;
+    // CUT-RIM (LEDGER SR1997): or the rim is shorter than the face, what the ring runs into having cut more of it than of the rest. Where the circle of the touch is an end of
+    // the face's own box, what the face has of it is edges, each asked here.
+    let ends_there = |p: Vec3| {
+        let (Some(uv), Surface::Torus { minor, .. }) = (s.faces[fi].uv, s.faces[fi].surface) else { return false };
+        let (_, v) = s.faces[fi].surface.uv_raw(p);
+        uv.v1 - uv.v0 < core::f64::consts::PI && [uv.v0, uv.v1].iter().any(|w| libm::fabs(libm::remainder(v - w, TAU)) <= tol.lin / minor)
+    };
+    let (mut round, mut end) = (0.0, false);
     for &e in &fedges[fi] {
         let ed = &s.edges[e as usize];
         let long = ed.t1 - ed.t0;
@@ -478,8 +485,9 @@ fn rests_on(s: &Brep, fi: usize, fedges: &[Vec<u32>], efaces: &[Vec<u32>], of: &
             return false;
         }
         round += long;
+        end = ends_there(ed.curve.point(ed.t0 + long * 0.5));
     }
-    round >= whole - tol.ang
+    end || round >= whole - tol.ang
 }
 
 /// The boundary pieces (working edges) of a face, from its edges' piece rows.

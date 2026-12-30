@@ -313,6 +313,30 @@ mod end_to_end {
         }
     }
 
+    /// CUT-RIM: the hub stands outside the rib's round, so of the cove its rim is cut shorter than its wall's edge; then the other side's cove, whose floor the first touches.
+    #[test]
+    fn into_a_hub_that_cuts_the_rim_shorter() {
+        for seam in [0.0, 1.0, 2.5] {
+            let b = union(&rib(), &at(spun(cylinder(9.0, 20.0, T).unwrap(), Vec3::Z, seam), 43.0, 0.0, 0.0), T).unwrap();
+            let was = volume(&b).unwrap();
+            // The hub is left at its crossing with the round of q.
+            let from = |q: f64| ((q * q + 43.0 * 43.0 - 81.0) / (86.0 * q)).acos();
+            let r = 0.5;
+            assert!(from(37.0 + r) > from(37.0));
+            let cove = |way: f64, big: f64| {
+                let a = if big > 35.0 { from(big) } else { 0.0 };
+                let c = bent(r, big, way, a, 1.2 - a, 0.0);
+                if a > 0.0 { union(&c, &bent(r, big, way, a - 0.1, 0.1, r * 0.25), T).unwrap() } else { c }
+            };
+            let more = [hollow(r, |d| (37.0 + d) * (1.2 - from(37.0 + d))), hollow(r, |d| (33.0 - d) * 1.2)];
+            let (out, inn) = (cove(1.0, 37.0), cove(-1.0, 33.0));
+            let g = union(&b, &out, T).unwrap();
+            check(&format!("the rim cut shorter, seam {seam}"), &g, was + more[0]);
+            check("and the other side", &union(&g, &inn, T).unwrap(), was + more[0] + more[1]);
+            check("the other way about", &union(&union(&b, &inn, T).unwrap(), &out, T).unwrap(), was + more[0] + more[1]);
+        }
+    }
+
     /// Two that share more of the ring than an end stay refused: which of them has the face there is not asked.
     #[test]
     fn two_that_overlap_stay_refused() {
@@ -320,5 +344,105 @@ mod end_to_end {
         for (what, r) in [("joined", union(&a, &b, T)), ("cut", difference(&a, &b, T)), ("held by both", intersection(&a, &b, T))] {
             assert!(matches!(r, Err(Refusal::Contact { what: "coincident cone, sphere or torus faces", .. })), "{what}: {:?}", r.map(|b| volume(&b)));
         }
+    }
+}
+
+/// CUT-RIM (SR1997): a ring's rim cut shorter than the ring's face, or in two, and then something else on the floor it rests on.
+mod cut_rim {
+    use super::bent_round::{bent, rib};
+    use super::*;
+    use brep_core::{Where, point_in_solid};
+
+    /// Every edge has two faces, once each way.
+    fn closed(what: &str, b: &Brep) {
+        for i in 0..b.edges.len() {
+            let us: Vec<bool> = b.coedges.iter().filter(|c| c.edge as usize == i).map(|c| c.reversed).collect();
+            assert!(us.len() == 2 && us[0] != us[1], "{what}: edge {i} {us:?}");
+        }
+    }
+
+    /// How high a cove of r stands at d out from its wall.
+    fn high(r: f64, d: f64) -> f64 {
+        if (0.0..r).contains(&d) { r - (r * r - (r - d) * (r - d)).sqrt() } else { 0.0 }
+    }
+
+    /// Points a hair to every side of a rim of radius q, along it and past both its ends: what the body says and what the hand says, `solid(x, y, z)`.
+    fn probe(what: &str, b: &Brep, q: f64, way: f64, solid: &dyn Fn(f64, f64, f64) -> bool) {
+        let mut n = [0, 0];
+        for i in 0..=60 {
+            let a = -0.05 + i as f64 * (1.3 / 60.0) + 1.7e-3;
+            for d in [-0.2, -0.05, -0.012, 0.003, 0.05] {
+                for z in [-1e-2, -1e-4, 1e-5, 1e-4, 1e-3, 3e-2] {
+                    let (x, y) = ((q + way * d) * a.cos(), (q + way * d) * a.sin());
+                    let want = solid(x, y, z);
+                    let got = point_in_solid(b, Vec3::new(x, y, z), T).unwrap();
+                    assert_eq!(got, if want { Where::Inside } else { Where::Outside }, "{what}: at angle {a}, {d} out, {z} up");
+                    n[want as usize] += 1;
+                }
+            }
+        }
+        assert!(n[0] > 100 && n[1] > 100, "{n:?}");
+    }
+
+    /// The two sides of one vane, both into the hub at its root (the impeller that started it): the outer one's rim is cut shorter than its wall's edge.
+    #[test]
+    fn two_sides_of_one_vane() {
+        for seam in [0.0, 1.0, 2.5] {
+            let b = union(&rib(), &at(spun(cylinder(9.0, 20.0, T).unwrap(), Vec3::Z, seam), 40.0, 0.0, 0.0), T).unwrap();
+            let was = volume(&b).unwrap();
+            let from = |q: f64| ((q * q + 1600.0 - 81.0) / (80.0 * q)).acos();
+            for r in [0.5, 1.0] {
+                assert!(from(37.0 + r) > from(37.0) && from(33.0 - r) < from(33.0));
+                let cove = |way: f64, big: f64| {
+                    let a = from(big);
+                    union(&bent(r, big, way, a, 1.2 - a, 0.0), &bent(r, big, way, a - 0.1, 0.1, r * 0.25), T).unwrap()
+                };
+                let more = [hollow(r, |d| (37.0 + d) * (1.2 - from(37.0 + d))), hollow(r, |d| (33.0 - d) * (1.2 - from(33.0 - d)))];
+                let (out, inn) = (cove(1.0, 37.0), cove(-1.0, 33.0));
+                let solid = |x: f64, y: f64, z: f64| {
+                    let (q, a) = (x.hypot(y), y.atan2(x));
+                    z < 0.0 || (x - 40.0).hypot(y) < 9.0 || (0.0..1.2).contains(&a) && ((33.0..37.0).contains(&q) || z < high(r, q - 37.0).max(high(r, 33.0 - q)))
+                };
+                for (order, first, second) in [("outer first", &out, &inn), ("inner first", &inn, &out)] {
+                    let what = format!("{order}, r {r}, seam {seam}");
+                    let g = union(&union(&b, first, T).unwrap(), second, T).unwrap();
+                    check(&what, &g, was + more[0] + more[1]);
+                    assert!((volume(&g).unwrap() - was - more[0] - more[1]).abs() < 1e-9);
+                    closed(&what, &g);
+                    probe(&what, &g, 37.0 + r, 1.0, &solid);
+                    probe(&what, &g, 33.0 - r, -1.0, &solid);
+                }
+            }
+        }
+    }
+
+    /// A stop across the rim, its sides square to it: the ring's face goes on behind it and the rim is two arcs. Then the other side's cove.
+    #[test]
+    fn a_rim_in_two_arcs() {
+        let (r, w) = (0.5, 1.0);
+        let arc = |r: f64, a: f64, s: f64, k: u32| Edge::Arc { arc: brep_core::Arc2 { centre: Vec2::new(0.0, 0.0), radius: r, start: a, sweep: s }, src: EntityId(k) };
+        let p = |q: f64, a: f64| Vec2::new(q * a.cos(), q * a.sin());
+        let stop = Profile { outer: Loop { edges: vec![line(p(37.2, 0.5), p(38.0, 0.5), 0), arc(38.0, 0.5, 0.2, 1), line(p(38.0, 0.7), p(37.2, 0.7), 2), arc(37.2, 0.7, -0.2, 3)], area: 1.0 }, holes: vec![] };
+        let stop = extrude(&stop, &Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap(), Vec3::Z, 3.0, T).unwrap();
+        let (out, inn) = (bent(r, 37.0, 1.0, 0.0, 1.2, 0.0), bent(w, 33.0, -1.0, 0.0, 1.2, 0.0));
+        let b = union(&union(&rib(), &out, T).unwrap(), &stop, T).unwrap();
+        let rim: Vec<_> = b.edges.iter().filter(|e| matches!(e.curve, brep_core::Curve::Circle { r, .. } if (r - 37.5).abs() < 1e-9)).collect();
+        assert_eq!(rim.len(), 2, "two arcs");
+        let of: Vec<u32> = b.edges.iter().enumerate().filter(|(_, e)| rim.iter().any(|x| x.id == e.id)).flat_map(|(i, _)| b.coedges.iter().filter(move |c| c.edge as usize == i)).map(|c| b.loops[c.loop_ as usize].face).filter(|&f| matches!(b.faces[f as usize].surface, Surface::Torus { .. })).collect();
+        assert!(of.len() == 2 && of[0] == of[1], "of one face of the ring");
+        let was = volume(&b).unwrap();
+        // The stop, less what of it the cove holds already.
+        let held = sum(0.2, r, &|d| high(r, d) * (37.0 + d) * 0.2);
+        let want = volume(&rib()).unwrap() + hollow(r, |d| (37.0 + d) * 1.2) + 0.1 * (38.0 * 38.0 - 37.2 * 37.2) * 3.0 - held;
+        assert!((was - want).abs() < 1e-9, "{was} {want}");
+        let g = union(&b, &inn, T).unwrap();
+        check("a rim in two arcs", &g, want + hollow(w, |d| (33.0 - d) * 1.2));
+        closed("a rim in two arcs", &g);
+        let solid = |x: f64, y: f64, z: f64| {
+            let (q, a) = (x.hypot(y), y.atan2(x));
+            z < 0.0 || (0.5..0.7).contains(&a) && (37.2..38.0).contains(&q) || (0.0..1.2).contains(&a) && ((33.0..37.0).contains(&q) || z < high(r, q - 37.0).max(high(w, 33.0 - q)))
+        };
+        probe("a rim in two arcs", &g, 37.5, 1.0, &solid);
+        probe("a rim in two arcs", &g, 32.0, -1.0, &solid);
     }
 }
