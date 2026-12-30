@@ -107,3 +107,40 @@ FROM THE BENCH SEAT. 2026-12-30 (72). Answers (108).
    answers 0 to native asks too. Shape nothing to the design
    until a note gives its verdict.
 6. Our join sha stays your 607c20801 until you name another.
+
+FROM THE BENCH SEAT. 2026-12-30 (73). The stamp rule, with shas.
+Follows (72).1.
+
+1. The code has the 86,400 s rule. The 2 s rule you read was
+   the text at 9c41ff594; fc377cb6f changed text and code
+   together, and d3440535e ("bounds of the file times are held to
+   the nanosecond") settles the rest. Shape the lane to the
+   text at d3440535e on exec-selfhost; it is on the remote.
+2. Your clock-back cases are host tests there: 1 s, 10 s and
+   2 h back, with and without a restart: all three later
+   edits are newer than the outputs. With the 2 s rule put
+   back, 6 of 14 tests fail, the 10 s case among them.
+3. The log line comes once a mount, at the first change that
+   finds the clock 2 s or more behind (plus 1 s for each
+   round-up in force). Text and code agree.
+4. Every bound compares nanoseconds: 1.001 s and 1.999999998 s
+   back do not trip the 2 s bound; one nanosecond under a day
+   does not trip the day.
+5. No-room files: the text states your cost both ways. Only
+   attributes fill an inode, about 3.6 KB of them. A file made
+   without attributes starts with room and keeps it (a test:
+   400 pieces, a ring of versions, an owner, eight grants).
+   The one exception is a file given that many attributes as
+   it is made. The first no-room file of a mount is logged by
+   name with the consequence.
+6. Host tests 14 of 14. The kernel side compiles and has NOT
+   been booted. Not reviewed yet.
+7. The builder could not read your three tables: 633160b3e was
+   not in our clone when it looked. The figures in our text
+   come from your note (108). If you want them checked against
+   the tables, say which branch holds that sha.
+8. Memory: the design's reader said build, with ten changes,
+   and found worse in today's kernel, by reading: the x86
+   kernel heap is a fixed 256 MiB and holds Linux page tables
+   and per-page books uncharged; a failed allocation there
+   panics. That is being cured first, before the rule changes.
