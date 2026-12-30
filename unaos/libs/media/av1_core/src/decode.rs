@@ -108,6 +108,8 @@ pub const REF_UNWRITTEN: i8 = -2;
 /// Which intra tools a decoded frame used — reported by the oracle harness.
 #[derive(Debug, Default, Clone)]
 pub struct ToolStats {
+    /// The work of the item this picture is (`decode_item_planes_within`), in `Budget::max_work`'s units; else 0.
+    pub work: u64,
     pub blocks: u32,
     pub y_modes: [u32; 13],
     pub uv_modes: [u32; 14],
@@ -1138,7 +1140,7 @@ impl<'a, 'f> Dec<'a, 'f> {
             }
         }
         self.block_stats();
-        self.compute_prediction();
+        self.compute_prediction()?;
         self.residual()?;
         for y in 0..rows {
             for x in 0..cols {
@@ -1238,7 +1240,7 @@ impl<'a, 'f> Dec<'a, 'f> {
 
     /// compute_prediction() (§5.11.33): inter / inter-intra prediction for the whole block
     /// (intra blocks are predicted per transform block in transform_block).
-    pub(crate) fn compute_prediction(&mut self) {
+    pub(crate) fn compute_prediction(&mut self) -> Result<()> {
         let sb_mask = if self.seq.use_128x128_superblock { 31 } else { 15 };
         let sub_block_mi_row = self.mi_row & sb_mask;
         let sub_block_mi_col = self.mi_col & sb_mask;
@@ -1295,7 +1297,7 @@ impl<'a, 'f> Dec<'a, 'f> {
                     let mut cc = 0;
                     let mut x = 0;
                     while x < num4x4_w * 4 {
-                        self.predict_inter(plane, base_x + x, base_y + y, pred_w, pred_h, cand_row + rr, cand_col + cc);
+                        self.predict_inter(plane, base_x + x, base_y + y, pred_w, pred_h, cand_row + rr, cand_col + cc)?;
                         x += pred_w;
                         cc += 1;
                     }
@@ -1304,6 +1306,7 @@ impl<'a, 'f> Dec<'a, 'f> {
                 }
             }
         }
+        Ok(())
     }
 
     pub(crate) fn reset_block_context(&mut self, bw4: usize, bh4: usize) {

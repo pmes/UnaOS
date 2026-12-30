@@ -554,7 +554,7 @@ fn inbandswitch_tu(seq: &[u8], extra: &[Vec<u8>]) -> Vec<u8> {
 #[test]
 fn av1inbandswitch_current_codes_follow_the_in_band_header() {
     use av1_core::image::{switch_codes, StreamDecoder};
-    let mut sd = StreamDecoder::new(&[]).unwrap();
+    let mut sd = StreamDecoder::with_budget(&[], av1_core::Budget::for_host_of(16 << 30)).unwrap();
     assert_eq!(sd.dec.current_codes(), None, "no header yet");
     let open = Some((1, 1, 1, Some(false)));
     sd.decode_temporal_unit_all(&inbandswitch_tu(&inband_seq(1, 1, 1, false), &[])).unwrap();
@@ -583,7 +583,7 @@ fn av1inbandswitch_current_codes_follow_the_in_band_header() {
 #[test]
 fn av1inbandsize_changed_header_drops_the_refs() {
     use av1_core::image::{same_sequence, StreamDecoder};
-    let mut sd = StreamDecoder::new(&[]).unwrap();
+    let mut sd = StreamDecoder::with_budget(&[], av1_core::Budget::for_host_of(16 << 30)).unwrap();
     sd.decode_temporal_unit_all(&inbandswitch_tu(&inband_seq(1, 1, 1, false), &[])).unwrap();
     sd.dec.refs.valid = [true; 8];
     sd.dec.refs.order_hint = [3; 8];
@@ -628,7 +628,7 @@ fn av1inbandsize_new_sequence_decodes_at_the_new_size() {
     let md5s = |b: &[u8]| String::from_utf8(b.to_vec()).unwrap().lines().filter_map(|l| l.split_whitespace().next().map(String::from)).collect::<Vec<_>>();
     let (want_big, want_small) = (md5s(&big_md5), md5s(&small_md5));
     let (tus_big, tus_small) = (ivf_frames(&big), ivf_frames(&small));
-    let mut sd = StreamDecoder::new(&[]).unwrap();
+    let mut sd = StreamDecoder::with_budget(&[], av1_core::Budget::for_host_of(16 << 30)).unwrap();
     let mut n = 0;
     for tu in &tus_big {
         let Some(p) = sd.decode_temporal_unit_all(tu).unwrap().pop() else { continue };

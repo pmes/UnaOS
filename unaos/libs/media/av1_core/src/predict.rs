@@ -533,7 +533,7 @@ mod tests {
     /// at (8, 8); returns the predicted block.
     pub(crate) fn run(mode: usize, above: impl Fn(usize) -> u16, left: impl Fn(usize) -> u16, corner: u16, fi: Option<usize>) -> [[u16; 8]; 8] {
         let (s, h) = setup();
-        let m = crate::budget::Meter::default();
+        let m = crate::budget::Meter::new(crate::Budget::for_host_of(1 << 30));
         let mut fs = FrameState::new(&m, &s, &h).unwrap();
         for i in 0..24 {
             fs.planes[0].set(8 + i, 7, above(i));

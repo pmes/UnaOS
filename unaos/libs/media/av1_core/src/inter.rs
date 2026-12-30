@@ -412,7 +412,7 @@ impl<'a, 'f> Dec<'a, 'f> {
 
     /// predict_inter( plane, x, y, w, h, candRow, candCol ) (§7.11.3.1)
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn predict_inter(&mut self, plane: usize, x: usize, y: usize, w: usize, h: usize, cand_row: usize, cand_col: usize) {
+    pub(crate) fn predict_inter(&mut self, plane: usize, x: usize, y: usize, w: usize, h: usize, cand_row: usize, cand_col: usize) -> crate::Result<()> {
         let ci = self.fs.mi(cand_row, cand_col);
         let cand_refs = self.fs.ref_frames[ci];
         let is_compound = cand_refs[1] as i32 > INTRA;
@@ -455,6 +455,10 @@ impl<'a, 'f> Dec<'a, 'f> {
             let (start_x, start_y, step_x, step_y) = self.scale_mv(plane, ref_idx, x, y, mv);
             if ref_idx >= 0 && (step_x != 1 << SCALE_SUBPEL_BITS || step_y != 1 << SCALE_SUBPEL_BITS) {
                 self.fs.stats.scaled_ref_blocks += 1;
+                self.meter.charge(w * h, crate::limits::PREDICT)?;
+            }
+            if ref_list == 1 {
+                self.meter.charge(w * h, crate::limits::PREDICT)?;
             }
             let mut pred = core::mem::take(&mut preds[ref_list]);
             {
@@ -532,6 +536,7 @@ impl<'a, 'f> Dec<'a, 'f> {
         if self.motion_mode == OBMC {
             self.overlapped_motion_compensation(plane, w, h);
         }
+        Ok(())
     }
 
     /// The intra mode variant mask process (§7.11.3.13).

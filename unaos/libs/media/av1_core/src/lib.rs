@@ -34,9 +34,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod avif;
-#[allow(dead_code)]
-#[path = "../../vp8_core/src/budget.rs"]
-pub mod budget;
+pub use budget_core as budget;
 pub mod bits;
 pub mod cdef;
 pub mod cdf;
@@ -57,7 +55,8 @@ pub mod symbol;
 pub mod tables;
 pub mod transform;
 
-pub use budget::{Budget, Refused};
+pub use budget_core::{Budget, Refused};
+pub use limits::picture_work;
 pub use image::Image;
 
 /// Every way a decode can fail.

@@ -13,7 +13,6 @@ use crate::tables::*;
 use crate::{Error, Result};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
-use alloc::vec;
 use alloc::vec::Vec;
 
 /// Post-filter switches. A conformant decode uses `Filters::default()` (all on); the oracle
@@ -71,13 +70,8 @@ pub struct Image {
     pub rgba: Vec<u8>,
 }
 
-/// Decode the first shown frame of an AV1 OBU stream. `config_obus` (from `av1C`) supply
+/// Decode the first shown frame of an AV1 OBU stream within `budget`. `config_obus` (from `av1C`) supply
 /// the sequence header when the stream itself lacks one.
-pub fn decode_obus(data: &[u8], config_obus: &[u8], filters: Filters) -> Result<Planes> {
-    decode_obus_within(data, config_obus, filters, Budget::DEFAULT)
-}
-
-/// [`decode_obus`] within `budget`.
 pub fn decode_obus_within(data: &[u8], config_obus: &[u8], filters: Filters, budget: Budget) -> Result<Planes> {
     let mut d = Decoder::with_budget(budget);
     d.filters = filters;
@@ -88,7 +82,7 @@ pub fn decode_obus_within(data: &[u8], config_obus: &[u8], filters: Filters, bud
 /// The general decoding process (§7.2) over a sequence of OBUs: the sequence header, the
 /// reference frame store, and every frame type (key, intra-only, inter, switch,
 /// show_existing_frame).
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Decoder {
     pub seq: Option<SequenceHeader>,
     pub refs: RefStore,
@@ -98,13 +92,9 @@ pub struct Decoder {
 }
 
 impl Decoder {
-    pub fn new() -> Decoder {
-        Decoder::default()
-    }
-
     /// A decoder that never holds more than `budget` nor does more work a call; a frame past it is an [`Error::over_budget`].
     pub fn with_budget(budget: Budget) -> Decoder {
-        Decoder { meter: Meter::new(budget), ..Decoder::default() }
+        Decoder { seq: None, refs: RefStore::default(), filters: Filters::default(), meta: Default::default(), meter: Meter::new(budget) }
     }
 
     pub fn budget(&self) -> Budget {
@@ -141,7 +131,9 @@ impl Decoder {
     /// `first_only` it stops after the first shown frame.
     pub fn decode(&mut self, data: &[u8], first_only: bool) -> Result<Vec<Planes>> {
         self.meter.begin()?;
-        self.more(data, first_only)
+        let r = self.more(data, first_only);
+        self.meter.held(self.held_bytes());
+        r
     }
 
     /// The first shown frame.
@@ -370,7 +362,7 @@ fn tile_group_ends_frame(g: &[u8], hdr: &FrameHeader, next: &mut u32) -> Result<
 
 /// A decoder for a stream of temporal units (one per container packet), keeping the sequence
 /// header and the reference frames across them — the shape a video player's decoder seam needs.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct StreamDecoder {
     pub dec: Decoder,
     pub filters: Filters,
@@ -379,11 +371,7 @@ pub struct StreamDecoder {
 
 impl StreamDecoder {
     /// `av1c` is the container's AV1CodecConfigurationRecord body (MP4 `av1C`, Matroska
-    /// CodecPrivate) or empty.
-    pub fn new(av1c: &[u8]) -> Result<StreamDecoder> {
-        StreamDecoder::with_budget(av1c, Budget::DEFAULT)
-    }
-    /// [`StreamDecoder::new`] with a decoder that never holds more than `budget`.
+    /// CodecPrivate) or empty. The decoder never holds more than `budget` nor does more work a unit.
     pub fn with_budget(av1c: &[u8], budget: Budget) -> Result<StreamDecoder> {
         let mut d = StreamDecoder { dec: Decoder::with_budget(budget), filters: Filters::default(), inband: InBand::default() };
         if !av1c.is_empty() {
@@ -405,6 +393,7 @@ impl StreamDecoder {
     /// sequence header stays valid.
     pub fn reset(&mut self) {
         self.dec.refs.clear();
+        self.dec.meter.held(0);
     }
 }
 
@@ -477,18 +466,7 @@ fn output_planes(m: &Meter, seq: &SequenceHeader, hdr: &FrameHeader, lr: &[Plane
 /// AV1CodecConfigurationRecord (parsed here for its configOBUs, [`crate::avif::Av1Config`]); `ispe` the item's spatial
 /// extents (a width of 0 is no `ispe`) — when the first shown frame is not that size the item is a layered image and the
 /// last shown frame of the `ispe` size is presented; `nclx` the container's `colr` (primaries, transfer, matrix, full
-/// range), which is authoritative for presentation (AVIF §2.2.1). A container caller only forwards its item's fields.
-pub fn decode_item_planes(
-    data: &[u8],
-    av1c: Option<&[u8]>,
-    ispe: Option<(u32, u32)>,
-    nclx: Option<(u16, u16, u16, bool)>,
-    filters: Filters,
-) -> Result<Planes> {
-    decode_item_planes_within(data, av1c, ispe, nclx, filters, Budget::DEFAULT)
-}
-
-/// [`decode_item_planes`] within `budget`.
+/// range), which is authoritative for presentation (AVIF §2.2.1). A container caller only forwards its item's fields, and states its `budget`.
 pub fn decode_item_planes_within(
     data: &[u8],
     av1c: Option<&[u8]>,
@@ -513,7 +491,7 @@ pub fn decode_item_planes_within(
         // highest layer — the last shown frame at the image's own size (ispe).
         drop(p);
         // It is one item: the work goes on being counted.
-        d = Decoder { filters, meter: d.meter, ..Decoder::default() };
+        (d.seq, d.refs, d.meta) = (None, RefStore::default(), Default::default());
         d.configure(cfg)?;
         let frames = d.more(data, false)?;
         p = frames
@@ -529,6 +507,7 @@ pub fn decode_item_planes_within(
         p.matrix_coefficients = matrix as u8;
         p.full_range = full_range;
     }
+    p.stats.work = d.work_done();
     Ok(p)
 }
 
@@ -557,15 +536,16 @@ pub enum Conversion {
 }
 
 /// Convert planes to 8-bit RGBA (H.273 equations, Stria's one integer kernel).
-pub fn planes_to_rgba(p: &Planes, up: Upsampling) -> Image {
-    planes_to_rgba_with(p, up, Conversion::Exact)
+pub fn planes_to_rgba(p: &Planes, up: Upsampling, budget: &Budget) -> Result<Image> {
+    planes_to_rgba_with(p, up, Conversion::Exact, budget)
 }
 
 /// Convert planes to 8-bit RGBA with an explicit [`Conversion`]. AV1COLOURONE (LEDGER SR340): the f64 converter retired
 /// onto `yuv_core::to_rgba`, the kernel gneiss_pal's `Frame::to_rgba_colour` runs. The matrix pick is the stills
 /// convention, unchanged: 0 identity (GBR), 8 YCgCo (MATRIX-MORE; before SR340 it fell to BT.601), 10 (BT.2020
 /// constant-luminance) as BT.2020's Kr / Kb, 2 (unspecified) and every matrix without a stated Kr / Kb BT.601 (as libavif).
-pub fn planes_to_rgba_with(p: &Planes, up: Upsampling, conv: Conversion) -> Image {
+/// The RGBA and the planes beside it are held to `budget` (SR10636).
+pub fn planes_to_rgba_with(p: &Planes, up: Upsampling, conv: Conversion, budget: &Budget) -> Result<Image> {
     use yuv_core::{Chroma, Matrix};
     let (w, h) = (p.width as usize, p.height as usize);
     let m = match p.matrix_coefficients {
@@ -584,9 +564,13 @@ pub fn planes_to_rgba_with(p: &Planes, up: Upsampling, conv: Conversion) -> Imag
         Upsampling::Nearest => Chroma::Nearest,
         Upsampling::Bilinear => Chroma::Bilinear,
     };
-    let mut rgba = vec![0u8; w * h * 4];
+    let meter = Meter::new(*budget);
+    meter.pixels(w as u64 * h as u64)?;
+    meter.bytes(limits::picture(p) + w as u64 * h as u64 * 4)?;
+    meter.charge(w * h, limits::PAINT)?;
+    let mut rgba = meter.filled(w * h * 4, 0u8)?;
     yuv_core::to_rgba(&pic, m, chroma, false, &mut rgba);
-    Image { w: p.width, h: p.height, rgba }
+    Ok(Image { w: p.width, h: p.height, rgba })
 }
 
 /// AV1COLOURONE (LEDGER SR340): decoded planes as the one kernel's `yuv_core::Picture` (luma `width` per row, chroma

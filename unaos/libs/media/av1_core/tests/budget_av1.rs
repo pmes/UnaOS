@@ -37,9 +37,9 @@ fn play(budget: Budget) -> Result<usize, Error> {
 #[test]
 fn a_frame_past_the_pixels_is_refused_before_it_is_made() {
     let (config, packets) = film();
-    let one = StreamDecoder::new(&config).unwrap().decode_temporal_unit(&packets[0]).unwrap();
+    let one = StreamDecoder::with_budget(&config, av1_core::Budget::for_host_of(16 << 30)).unwrap().decode_temporal_unit(&packets[0]).unwrap();
     let max_pixels = one.width as u64 * one.height as u64;
-    let run = |max_pixels| StreamDecoder::with_budget(&config, Budget { max_pixels, ..Budget::DEFAULT }).unwrap().decode_temporal_unit(&packets[0]);
+    let run = |max_pixels| StreamDecoder::with_budget(&config, Budget { max_pixels, ..Budget::for_host_of(16 << 30) }).unwrap().decode_temporal_unit(&packets[0]);
     assert!(run(max_pixels - 1).unwrap_err().over_budget());
     run(max_pixels).unwrap();
 }
@@ -52,7 +52,7 @@ fn the_count_is_not_under_what_is_held() {
         let (mut no, mut yes) = (1u64 << 16, 1u64 << 30);
         while yes - no > 1 << 16 {
             let mid = (no + yes) / 2;
-            match play(Budget { max_bytes: mid, ..Budget::DEFAULT }) {
+            match play(Budget { max_bytes: mid, ..Budget::for_host_of(16 << 30) }) {
                 Ok(_) => yes = mid,
                 Err(e) => {
                     assert!(e.over_budget());
@@ -66,7 +66,7 @@ fn the_count_is_not_under_what_is_held() {
         let least = u64::from_le_bytes(b.try_into().unwrap());
         eprintln!("SIZES least budget {least}");
         let hold = vec![0u8; (1 << 30) - least as usize - (1 << 20)];
-        assert_eq!(play(Budget { max_bytes: least, ..Budget::DEFAULT }), Ok(10));
+        assert_eq!(play(Budget { max_bytes: least, ..Budget::for_host_of(16 << 30) }), Ok(10));
         drop(hold);
     });
 }
@@ -78,7 +78,7 @@ fn a_reset_keeps_the_budget() {
     let mut d = StreamDecoder::with_budget(&config, Budget::of_bytes(1000)).unwrap();
     d.reset();
     assert!(d.decode_temporal_unit(&packets[0]).unwrap_err().over_budget());
-    let mut d = StreamDecoder::new(&config).unwrap();
+    let mut d = StreamDecoder::with_budget(&config, av1_core::Budget::for_host_of(16 << 30)).unwrap();
     d.decode_temporal_unit(&packets[0]).unwrap();
     assert!(d.dec.held_bytes() > 0);
     d.reset();
@@ -103,18 +103,18 @@ fn ivf(name: &str) -> Vec<Vec<u8>> {
 fn a_frame_shown_again_is_counted_and_a_decoder_that_ran_out_stays_out() {
     let key = &ivf("grain")[0];
     let again = |d: &mut StreamDecoder, n| d.decode_temporal_unit_all(&[3 << 3 | 2, 1, 0x80].repeat(n)).map(|v| v.len());
-    let mut d = StreamDecoder::new(&[]).unwrap();
+    let mut d = StreamDecoder::with_budget(&[], av1_core::Budget::for_host_of(16 << 30)).unwrap();
     let samples: u64 = d.decode_temporal_unit_all(key).unwrap().iter().map(|p| p.width as u64 * p.height as u64).sum();
     assert_eq!(again(&mut d, 1), Ok(1));
     let one = d.dec.work_done();
     assert!(one > 20 * samples, "{one}");
-    d.dec.set_budget(Budget { max_work: 8 * one, ..Budget::DEFAULT });
+    d.dec.set_budget(Budget { max_work: 8 * one, ..Budget::for_host_of(16 << 30) });
     assert_eq!(again(&mut d, 8), Ok(8));
     assert_eq!(again(&mut d, 9).unwrap_err().refusal(), Some(Refused::Work));
     assert!(d.dec.work_done() <= 8 * one);
     d.reset();
     assert_eq!(d.decode_temporal_unit_all(key).unwrap_err().refusal(), Some(Refused::Work));
-    d.dec.set_budget(Budget::DEFAULT);
+    d.dec.set_budget(Budget::for_host_of(16 << 30));
     assert_eq!(d.decode_temporal_unit_all(key).map(|v| v.len()), Ok(1));
 }
 
@@ -123,7 +123,7 @@ fn a_frame_shown_again_is_counted_and_a_decoder_that_ran_out_stays_out() {
 fn a_unit_is_held_to_its_work() {
     for name in ["grain", "superres", "move10", "still12", "lossless"] {
         let film = ivf(name);
-        let mut d = StreamDecoder::new(&[]).unwrap();
+        let mut d = StreamDecoder::with_budget(&[], av1_core::Budget::for_host_of(16 << 30)).unwrap();
         let mut most = 0;
         for p in &film {
             let n: u64 = d.decode_temporal_unit_all(p).unwrap().iter().map(|p| p.width as u64 * p.height as u64).sum();
@@ -131,7 +131,7 @@ fn a_unit_is_held_to_its_work() {
             most = most.max(d.dec.work_done());
         }
         let run = |max_work| {
-            let mut d = StreamDecoder::with_budget(&[], Budget { max_work, ..Budget::DEFAULT }).unwrap();
+            let mut d = StreamDecoder::with_budget(&[], Budget { max_work, ..Budget::for_host_of(16 << 30) }).unwrap();
             film.iter().try_for_each(|p| d.decode_temporal_unit_all(p).map(drop))
         };
         assert_eq!(run(most), Ok(()), "{name}");
@@ -146,10 +146,10 @@ fn a_refusal_says_which() {
         0
     }
     let of = [
-        Budget { max_pixels: 100, ..Budget::DEFAULT },
-        Budget { max_bytes: 100, ..Budget::DEFAULT },
-        Budget { max_work: 1_000_000, ..Budget::DEFAULT },
-        Budget { live: Some(Live { free: none, keep: 0 }), ..Budget::DEFAULT },
+        Budget { max_pixels: 100, ..Budget::for_host_of(16 << 30) },
+        Budget { max_bytes: 100, ..Budget::for_host_of(16 << 30) },
+        Budget { max_work: 1_000_000, ..Budget::for_host_of(16 << 30) },
+        Budget { live: Some(Live { free: none, keep: 0, account: None }), ..Budget::for_host_of(16 << 30) },
     ];
     let of = of.map(|b| play(b).unwrap_err());
     assert_eq!(of.clone().map(|e| e.refusal().unwrap()), [Refused::Pixels, Refused::Bytes, Refused::Work, Refused::Memory]);
@@ -162,12 +162,12 @@ fn a_refusal_says_which() {
 #[test]
 fn real_films_at_8k_are_far_from_the_work() {
     for name in ["grain", "lowq", "mono", "move10", "qm", "screen", "superres", "svtmove"] {
-        let mut d = StreamDecoder::new(&[]).unwrap();
+        let mut d = StreamDecoder::with_budget(&[], av1_core::Budget::for_host_of(16 << 30)).unwrap();
         for p in ivf(name) {
             let f = d.decode_temporal_unit_all(&p).unwrap();
             let Some(f) = f.first() else { continue };
             let times = 35_651_584 / (f.width as u64 * f.height as u64);
-            assert!(4 * times * d.dec.work_done() <= Budget::DEFAULT.max_work, "{name} {}", times * d.dec.work_done());
+            assert!(4 * times * d.dec.work_done() <= Budget::for_host_of(16 << 30).max_work, "{name} {}", times * d.dec.work_done());
         }
     }
 }

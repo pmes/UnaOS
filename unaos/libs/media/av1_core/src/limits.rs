@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! CODECSIZE (LEDGER SR10632, SR10635): AV1's own numbers for [`crate::budget`]: its default, its costs, and what a frame,
+//! CODECSIZE (LEDGER SR10632, SR10635): AV1's own numbers for [`crate::budget`]: its largest real use, its costs, and what a frame,
 //! a reference and a picture hold.
 
-use crate::budget::Budget;
 use crate::cdf::CdfContext;
 use crate::decode::{count_units_in_frame, round2, Plane};
 use crate::image::{Filters, Planes};
@@ -15,7 +14,11 @@ use crate::refs::{RefFrame, RefStore};
 /// eight references and the frame over them with every filter on and its grain: 1.95 GB; a temporal unit that codes a whole
 /// pyramid and shows one frame of it: 3.5 x 10^10 of work. And a still of 64 Mpx, 4:4:4, of 20 MB: 2.9 GB, 2.2 x 10^10. No level is asked:
 /// level 31 (no limit) has stills past 6.2, and the caller's budget is what refuses.
-pub const DEFAULT: Budget = Budget { max_pixels: 1 << 28, max_bytes: 12 << 30, max_work: 5 << 35, live: None };
+///
+/// The work of one `w` by `h` picture with every tool on, of one bit a pixel: what a caller multiplies for a picture's share.
+pub const fn picture_work(w: u32, h: u32) -> u64 {
+    HEADER + (w.div_ceil(4) as u64 * h.div_ceil(4) as u64) * (MI + MOTION + DEBLOCK + CDEF + SUPERRES + RESTORE) + w as u64 * h as u64 * (SHOW + GRAIN) + w as u64 * h as u64 / 8 * IN
+}
 
 // Measured optimised on the ten streams of tests/fixtures/speed (SR10635): 66 to 160 ns a sample, counted 140 to 190; the two of
 // more than a bit a sample, 450 to 580, counted 210 to 530.
@@ -35,6 +38,10 @@ pub(crate) const RESTORE: u64 = 1_500;
 /// A sample of the output: cropped, and with film grain.
 pub(crate) const SHOW: u64 = 1;
 pub(crate) const GRAIN: u64 = 20;
+/// A pixel painted to RGBA.
+pub(crate) const PAINT: u64 = 6;
+/// A sample predicted from a second reference, or from one of another scale, beside what a block costs anyway.
+pub(crate) const PREDICT: u64 = 20;
 /// A byte of the compressed data.
 pub(crate) const IN: u64 = 200;
 
@@ -133,12 +140,16 @@ pub(crate) fn frame(seq: &SequenceHeader, hdr: &FrameHeader, filters: Filters) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::budget::Budget;
 
-    /// Four times the largest real use fits the default: the bytes of a full reference store at the top of level 6.2 in 10
+    /// The host's, with memory to spare.
+    const HOST: Budget = Budget::for_host_of(u64::MAX);
+
+    /// Four times the largest real use fits a host's budget: the bytes of a full reference store at the top of level 6.2 in 10
     /// bits with every filter and grain, the work of a unit of 10 MB that codes two such frames; and a still of 64 Mpx, 4:4:4,
     /// of 20 MB.
     #[test]
-    fn the_default_is_four_times_the_largest_real_use() {
+    fn a_host_has_four_times_the_largest_real_use() {
         let of = |w: u32, h: u32, ss: u32| {
             let mut s = SequenceHeader { film_grain_params_present: true, ..Default::default() };
             (s.color_config.num_planes, s.color_config.bit_depth) = (3, 10);
@@ -153,9 +164,9 @@ mod tests {
             frames * samples / 16 * (MI + 2 * MOTION + DEBLOCK + CDEF + RESTORE) + samples * (SHOW + GRAIN) + bytes * IN
         };
         let (film, kept) = of(8192, 4352, 1);
-        assert!(4 * (8 * kept + film) <= DEFAULT.max_bytes, "{}", 8 * kept + film);
-        assert!(4 * work(8192 * 4352, 2, 10 << 20) <= DEFAULT.max_work, "{}", work(8192 * 4352, 2, 10 << 20));
-        assert!(4 * 8192 * 8192 <= DEFAULT.max_pixels && 4 * of(8192, 8192, 0).0 <= DEFAULT.max_bytes);
-        assert!(4 * work(8192 * 8192, 1, 20 << 20) <= DEFAULT.max_work, "{}", work(8192 * 8192, 1, 20 << 20));
+        assert!(4 * (8 * kept + film) <= HOST.max_bytes, "{}", 8 * kept + film);
+        assert!(4 * work(8192 * 4352, 2, 10 << 20) <= HOST.max_work, "{}", work(8192 * 4352, 2, 10 << 20));
+        assert!(4 * 8192 * 8192 <= HOST.max_pixels && 4 * of(8192, 8192, 0).0 <= HOST.max_bytes);
+        assert!(4 * work(8192 * 8192, 1, 20 << 20) <= HOST.max_work, "{}", work(8192 * 8192, 1, 20 << 20));
     }
 }

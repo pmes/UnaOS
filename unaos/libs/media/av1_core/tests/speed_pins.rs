@@ -26,7 +26,7 @@ fn avifspeed_pictures_as_before() {
         ("svtmove", 24, 0xb234d0b5f29e6e33),
     ] {
         let b = std::fs::read(format!("{}/tests/fixtures/speed/{name}.ivf", env!("CARGO_MANIFEST_DIR"))).unwrap();
-        let mut d = StreamDecoder::new(&[]).unwrap();
+        let mut d = StreamDecoder::with_budget(&[], av1_core::Budget::for_host_of(16 << 30)).unwrap();
         let (mut at, mut h, mut n) = (32, 0xcbf2_9ce4_8422_2325, 0);
         while at + 12 <= b.len() {
             let len = u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
@@ -47,8 +47,8 @@ fn avifspeed_a_still_is_the_streams_first_picture() {
     for name in ["still12", "mono", "lowq", "svtmove", "superres"] {
         let b = std::fs::read(format!("{}/tests/fixtures/speed/{name}.ivf", env!("CARGO_MANIFEST_DIR"))).unwrap();
         let first = &b[44..44 + u32::from_le_bytes(b[32..36].try_into().unwrap()) as usize];
-        let still = av1_core::image::decode_obus(first, &[], Default::default()).unwrap();
-        let all = StreamDecoder::new(&[]).unwrap().decode_temporal_unit_all(first).unwrap();
+        let still = av1_core::image::decode_obus_within(first, &[], Default::default(), av1_core::Budget::for_host_of(16 << 30)).unwrap();
+        let all = StreamDecoder::with_budget(&[], av1_core::Budget::for_host_of(16 << 30)).unwrap().decode_temporal_unit_all(first).unwrap();
         assert!((&still.y, &still.u, &still.v) == (&all[0].y, &all[0].u, &all[0].v) && still.width == all[0].width, "{name}");
     }
 }
