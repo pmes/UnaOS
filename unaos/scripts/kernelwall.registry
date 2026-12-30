@@ -143,7 +143,7 @@ file bus/attr.rs KERNEL size=4152 mods=0 mentions=0 tokens=0 -- the bus attribut
 file census.rs KERNEL size=2836 mods=0 mentions=0 tokens=0 -- the boot census of what runs at boot (boot path)
 file clock.rs KERNEL size=8943 mods=2 mentions=0 tokens=0 -- the kernel wall clock
 file dma.rs KERNEL size=2935 mods=0 mentions=0 tokens=0 -- the kernel DMA allocator (memory)
-file drivers/ahci.rs KERNEL size=22239 mods=2 mentions=0 tokens=4 -- the AHCI SATA driver (block)
+file drivers/ahci.rs KERNEL size=27854 mods=2 mentions=0 tokens=4 ledger=SR10861 -- the AHCI SATA driver (block)
 file drivers/bcma.rs KERNEL size=68290 mods=0 mentions=0 tokens=0 -- Broadcom Wi-Fi backplane read-only probe (driver)
 file drivers/bench_ride.rs KERNEL size=3783 mods=0 mentions=0 tokens=0 -- read-only driver evidence probes on the rMBP (driver self-test)
 file drivers/bt/l2cap.rs KERNEL size=1591 mods=0 mentions=0 tokens=0 -- the Bluetooth L2CAP link (driver protocol state machine)
@@ -172,12 +172,12 @@ file drivers/gpu/kepler_vblank.rs KERNEL size=75990 mods=0 mentions=0 tokens=0 -
 file drivers/gpu/mod.rs KERNEL size=807 mods=10 mentions=0 tokens=0 -- the GPU driver module root
 file drivers/gpu/pcihealth.rs KERNEL size=19638 mods=0 mentions=0 tokens=0 -- GPU PCI link health (driver)
 file drivers/hda_stream.rs KERNEL size=12835 mods=0 mentions=0 tokens=0 -- the HDA stream discipline (audio driver device side)
-file drivers/diskcmd.rs KERNEL size=3507 mods=1 mentions=0 tokens=0 ledger=SR10840 -- what every SSD command shares: its time, who holds the disk, what a miss costs (driver)
-file drivers/diskslow.rs KERNEL size=6681 mods=0 mentions=0 tokens=0 ledger=SR10848 -- `tests diskslow` and `tests diskrun` over the disk drivers (driver)
-file fs/diskflush.rs KERNEL size=4423 mods=0 mentions=0 tokens=0 ledger=SR10842 -- the one name for "is it on the disk" (filesystem)
+file drivers/diskcmd.rs KERNEL size=5815 mods=1 mentions=0 tokens=0 ledger=SR10860 -- what every SSD command shares: its time, who holds the disk, what a miss costs (driver)
+file drivers/diskslow.rs KERNEL size=10506 mods=0 mentions=0 tokens=0 ledger=SR10866 -- `tests diskslow` and `tests diskrun` over the disk drivers (driver)
+file fs/diskflush.rs KERNEL size=5725 mods=0 mentions=0 tokens=0 ledger=SR10864 -- the one name for "is it on the disk" (filesystem)
 file drivers/mod.rs KERNEL size=1330 mods=28 mentions=0 tokens=0 ledger=SR10855 -- the driver module root
 file drivers/mt7925.rs KERNEL size=76073 mods=0 mentions=0 tokens=0 -- the MT7925 Wi-Fi radio driver
-file drivers/nvme.rs KERNEL size=25053 mods=0 mentions=0 tokens=4 ledger=SR10856 -- the NVMe driver (block)
+file drivers/nvme.rs KERNEL size=26486 mods=0 mentions=0 tokens=4 ledger=SR10862 -- the NVMe driver (block)
 file drivers/pci.rs KERNEL size=11121 mods=0 mentions=0 tokens=0 -- PCI enumeration (bus driver)
 file drivers/realsense_xu.rs KERNEL size=5457 mods=0 mentions=0 tokens=0 -- the D435i extension unit register data (driver)
 file drivers/sdhc.rs KERNEL size=71689 mods=1 mentions=0 tokens=0 -- the SDHCI card reader driver (block)
@@ -191,7 +191,7 @@ file drivers/xhci/ring.rs KERNEL size=6677 mods=0 mentions=0 tokens=0 -- xHCI tr
 file drivers/xhci/trb.rs KERNEL size=327 mods=0 mentions=0 tokens=0 -- xHCI transfer request blocks (driver)
 file flight_recorder.rs KERNEL size=12893 mods=1 mentions=0 tokens=1 -- the serial boot log capture ring (boot path)
 file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesystem
-file fs/fat/replace.rs KERNEL size=81744 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
+file fs/fat/replace.rs KERNEL size=82372 mods=5 mentions=0 tokens=0 ledger=SR10863 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
 file fs/openobj.rs KERNEL size=17171 mods=0 mentions=0 tokens=0 ledger=SR10269 -- the open-object table: a descriptor holds the object it opened, not a name
 file fs/pathauth.rs KERNEL size=43215 mods=0 mentions=0 tokens=0 ledger=SR10692 -- the ring-3 path door: one body on both arches, always as the caller
 file fs/pathwit.rs KERNEL size=60403 mods=0 mentions=0 tokens=0 ledger=SR10257 -- the path door's self-test (test images only)
@@ -1362,3 +1362,13 @@ raise fs/unafs.rs ceiling=181942 ledger=SR10851 -- exec-storage +1495: the commi
 raise fs/removable.rs ceiling=28770 ledger=SR10852 -- exec-storage +1195: Eject says what is true (SR10843), and a clean mark that cannot be read is not clean (SR10846)
 raise tests.rs ceiling=320101 ledger=SR10853 -- exec-storage +1000: the rows that run `tests diskslow`, `diskrun`, `diskflush`, `ejectsaid`, `sdhold` and `usbshort`, and the new words of `tests unplug`
 raise video/quarry/sidebar.rs ceiling=7602 ledger=SR10854 -- exec-storage +47: the sentence after Eject is the one that is true (SR10843)
+raise drivers/block.rs ceiling=113805 ledger=SR10841 -- exec-storage +324: the count of resets that may have cost writes (SR10861)
+raise fs/unafs.rs ceiling=185094 ledger=SR10859 -- exec-storage +3152: a commit is refused after such a reset, the read-ahead is emptied, and the fixture for both (SR10861)
+raise fs/removable.rs ceiling=30576 ledger=SR10867 -- exec-storage +1806: a stick with an unreadable mark is marked dirty, a write that failed part-way is owed a flush, and the fixture (SR10864)
+raise fs/vfs.rs ceiling=133027 ledger=SR10868 -- exec-storage +143: busy at a barrier is busy (SR10863)
+raise tests.rs ceiling=320173 ledger=SR10869 -- exec-storage +72: the row that runs `tests disksick`
+mitem drivers/block.rs::losses kernel -- the block layer: resets that may have cost writes (SR10861)
+mitem drivers/block.rs::landed kernel -- the block layer: a step after an entry landed waits its turn (SR10863)
+mitem fs/unafs.rs::disksick_leg kernel -- the native volume: a flush after a reset (SR10861)
+mitem fs/unafs.rs::disksick_sector kernel -- the native volume: a sector the root's grant covers (SR10862)
+mitem fs/removable.rs::mark_leg kernel -- the eject fixture: a mark that could not be read (SR10864)

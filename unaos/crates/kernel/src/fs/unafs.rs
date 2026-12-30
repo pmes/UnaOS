@@ -8679,13 +8679,18 @@ fn met_busy(e: &MountError) -> bool {
 #[cfg(all(target_arch = "x86_64", feature = "witness", any(feature = "ahci", feature = "nvme")))]
 pub fn diskslow_file_leg() -> &'static str {
     const LEAF: &str = "diskslow.tmp";
-    let made = with_unafs(|fs| {
+    let make = || with_unafs(|fs| {
         let var = fs.resolve_path("/var").ok()?;
         if fs.resolve_path("/var/diskslow.tmp").is_ok() {
             return None; // FIXTURESAFE: left as it is
         }
         fs.create_file(var, String::from(LEAF)).ok().map(|id| (var, id))
     });
+    // The legs before this one reset the disk with writes in it: the first save hears of that.
+    let made = match make() {
+        Ok(None) => make(),
+        m => m,
+    };
     let Ok(Some((var, id))) = made else { return "skip(no-file)" };
     let mut why = "";
     let (mut met, mut told) = (0, 0);
