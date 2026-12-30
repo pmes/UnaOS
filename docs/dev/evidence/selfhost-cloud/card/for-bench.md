@@ -146,3 +146,40 @@ THE CARD, after your reading of 4ddd9daaa (your (52)).
     does not depend on the date: two commits that differ in
     nothing on p1 but the date share a serial. The VM image
     takes the date by itself.
+ d. Twins. A card FILE is what it was, byte for byte. After you
+    have written it to a stick with dd, give the stick its own
+    identity (from the source root; the path is yours to name,
+    nothing is looked for):
+      cargo run -q -p una-card -- resalt <device> --dry
+      cargo run -q -p una-card -- resalt <device>
+    Or let una-card write the stick: -o <device> salts by
+    itself, zeroes what was around the partitions, refuses a
+    device that is in use (Linux) or too small.
+    Rules. One draw of 52 bytes:
+      0..4    FAT salt. serial = CRC-32(old serial LE, salt),
+              never 0
+      4..52   disk GUID, p1 GUID, p2 GUID: version 4, variant
+              bits set. The type GUIDs never move.
+    /dev/urandom first, then std's hash seed, else a refusal
+    by name. No clock.
+    What may differ between two written cards, 120 bytes: the
+    serial in sectors 0 and 6 of p1 (8), and in each of the two
+    GPTs the disk GUID (16), two partition GUIDs (32), header
+    CRC (4) and entries CRC (4). Nothing else: a test diffs it.
+    resalt asks for: the GPT equal in every byte to the one our
+    writer lays for its entries, both copies and the MBR; just
+    UNAOS-ESP and UNAOS-UNAFS, by type and name; p1's OEM name
+    UNAOS, label UNAOS, FAT32, place and size; its backup boot
+    sector equal; a serial that is not 0. A 4096-byte card
+    (--lba 4096) is refused. If a write stops it says which
+    parts are new and which are old, and how to go on.
+    Not tried: a real device, and your kernel with two in.
+    sgdisk is not here; its test runs on your host if you have
+    it: cargo test -p amber_core --test salt
+ e. The layout table of selfcard's point 4, corrected:
+      field          a card file        a written, salted card
+      serial         CRC-32 of content  CRC-32 of that and salt
+      GPT GUIDs      from the names     random, version 4
+      dates          the commit's, UTC, if --date is given;
+                     else 1980-01-01    the same
+      all else                          the same

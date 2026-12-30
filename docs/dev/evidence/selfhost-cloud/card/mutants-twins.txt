@@ -1,0 +1,39 @@
+# amber_core salt.rs, by tests/salt.rs
+base ['test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.72s']
+RED   serial may be zero ['a_serial_is_never_zero']
+RED   salt alone ['a_serial_is_never_zero']
+RED   guid as drawn ['a_salted_card_is_judged_whole']
+RED   variant as drawn ['a_salted_card_is_judged_whole']
+RED   one GUID for both partitions ['a_salted_card_is_judged_whole', 'two_cards_of_one_build_differ_in_their_names_and_nowhere_else']
+RED   any two partitions ['what_is_no_card_of_ours_is_refused']
+RED   backup table not compared ['a_write_that_stops_says_what_the_card_is', 'what_is_no_card_of_ours_is_refused']
+RED   oem not looked at ['what_is_no_card_of_ours_is_refused']
+RED   label not looked at ['what_is_no_card_of_ours_is_refused']
+RED   place not looked at ['what_is_no_card_of_ours_is_refused']
+RED   backup boot sector not looked at ['a_write_that_stops_says_what_the_card_is', 'what_is_no_card_of_ours_is_refused']
+RED   serial zero taken ['what_is_no_card_of_ours_is_refused']
+RED   same serial written ['a_serial_is_never_zero']
+RED   backup boot sector left ['a_write_that_stops_says_what_the_card_is', 'a_salted_card_is_judged_whole', 'two_cards_of_one_build_differ_in_their_names_and_nowhere_else']
+RED   not flushed ['a_write_that_stops_says_what_the_card_is']
+RED   not read back ['a_write_that_stops_says_what_the_card_is']
+RED   another byte of the draw ['a_serial_is_never_zero']
+restored True ['test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.00s']
+# salt.rs, by una-card's test
+base ['test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s', 'test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.41s']
+RED   a CRC change not shown ['resalt_of_a_file_says_and_does_the_same']
+restored True ['test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s', 'test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in
+# una-card main.rs
+base ['test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s', 'test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.30s']
+RED   old bytes left in the holes of p2 ['a_used_device_keeps_nothing_of_the_old_inside_the_card']
+RED   ground around the partitions left ['a_used_device_keeps_nothing_of_the_old_inside_the_card']
+RED   backup table at the end of the device ['a_used_device_keeps_nothing_of_the_old_inside_the_card']
+RED   room not asked ['a_used_device_keeps_nothing_of_the_old_inside_the_card']
+RED   a device removed on error ['both_trees_are_on_p1_and_the_card_repeats']
+RED   a file salted too ['una_card_table_is_the_dry_run', 'both_trees_are_on_p1_and_the_card_repeats']
+restored True ['test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s', 'test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in
+# una-card twins.rs
+base ['test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s', 'test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.95s']
+RED   dry writes ['resalt_of_a_file_says_and_does_the_same']
+RED   any bytes taken ['a_draw_is_random_or_refused']
+RED   a device is a file ['a_draw_is_random_or_refused']
+restored True ['test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s', 'test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in
