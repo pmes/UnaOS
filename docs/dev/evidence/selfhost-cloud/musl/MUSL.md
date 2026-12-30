@@ -57,3 +57,32 @@ relinked as arroyo relinks it. Unless a date is given the figures are the pin's.
 **What the maps cost.** linuxabi keeps one entry a call in a sorted `Vec`, never joined: `mmap` looks for the first gap from the start, `munmap` walks the list twice. Its own lines (vm.rs, `Vm`) driven by the recorded calls of the
 rustc that builds `core`: 213,112 `mmap` 7.2 s, 213,053 `munmap` 6.7 s, at 43,627 entries (`maps.txt`; this host, under load; 5.6 and 5.1 when quiet). That is the list alone: each `munmap` also reloads CR3.
 The remedy with the least code, tried on the same stream (`tools/vmbench.rs`, 14 lines): join an anonymous map to a neighbour of the same rights, as Linux does: **3,859 entries at most, 0.6 s in all.**
+
+## 3. The lane
+
+`una-lane` runs the musl toolchain under `ldrun`. The two go together without a change: the lane's filter stands in the host's kernel, so it sees each call of the launcher, of `ldrun`, and of the program `ldrun` loads into its own process.
+**What it cannot see then:** the loading itself is `ldrun`'s `mmap` and `pread`, not UnaOS's (its bounds, its lazy pages, its two windows); the gates 7504 to 7507 are never called, `ldrun` answers dlopen inside the process; and `ldrun` is a glibc
+program, so its own start-up (`set_robust_list`, `rseq`, one `prlimit64`, `/proc/self/maps`, `ld.so`'s opens) is counted under the program's name.
+
+First failures, in order (`lane/`): 1. `openat("/dev/null")` ENOENT, cargo; 2. `ioctl(FIONBIO)` ENOTTY, cargo and each link; 3. `mkdir` of the home EACCES, cargo. **glibc met the same three in the same order.** With them waived: hello, a proc-macro, `elf_core`, `vertex`, the builder, the
+bootloader and **the kernel crate** by the builder's own line, exit 0 each (`chain-trunk.txt`, `chain-rung7.txt`). Silent, and not glibc's: every edit is lost (section 4). `utimensat` refused is tried again as `futimesat` and `utimes`. The other silent ones of LANE.md (a to h) are met by musl too, but
+for `statfs`, `faccessat2`, `rseq` and `/proc/self/maps` (h: 186 reads and 86 writes cut at 1 MiB; e: 3 programs with over 256 arguments).
+
+| kernel crate, one job | musl, trunk | musl, rung 7 | glibc, trunk |
+|---|---|---|---|
+| wall | 954 s | @W@ | 514 s |
+| largest rustc, resident / mapped | 3,049 / 3,399 MiB | @M@ | 2,981 / 3,823 MiB |
+| programs started, launchers and `ldrun` counted | 197 | @P@ | 111 |
+| calls answered | 2,398,440 | @C@ | 465,726 |
+
+The wall figures were taken while others used the machine. Resident memory of other rustcs: `core` 1,139 MiB, `timeline_core` 665, `clap_builder` (the largest of `vertex`) 390, `elf_core` 162.
+
+## 4. File times
+
+With the musl toolchain and this trunk's answers, an edit is never built: cargo asks by path with `stat`, and is told 0 (`stat-by-path.txt`). Only cargo sets times, by path, to a value it read before (`times.txt`). The bench cured the first and built finer times; the lane shows builds
+under their rule: `stamps-d3440535e.md` now, `matrix.md`, `keepdate.md` and `clockback.md` at an earlier sha. A source dated in the future is built again at every build, without a word (`future.txt`).
+
+## 5. Runs that were thrown away
+
+One of this folder's first scripts gave `/dev/null` to `rustc -o`. rustc writes beside its output and renames, and as root that replaced the device for the whole machine, 17:15:25 to 17:39:01. Every measurement of that time was dropped; soon after, the container was replaced and all of it was made again.
+`devok.sh` now stands before and after every run. No file here is from before.

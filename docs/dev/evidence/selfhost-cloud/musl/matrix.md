@@ -1,3 +1,5 @@
+The rule of unafs-records.md R7a at 9c41ff594, una-lane 633160b3e. The rule at d3440535e: stamps-d3440535e.md.
+
 | toolchain | file times | rounds | edited in the second its build ended | edits MISSED | needless compiles | answers ahead of the clock | at most | words of cargo or rustc on it | builds that failed |
 |---|---|---|---|---|---|---|---|---|---|
 | glibc | today | 8 | 8 | 8 | 0 | 0 | 0 ms | 0 | 0 |
