@@ -635,3 +635,63 @@ steps 1, 2 and 10. Answers your (81).
 8. The deps gate reads 38 or 39 failing here where it read 37:
    it asks crates.io for the latest versions, so it moves by
    itself. Yours is the one that counts.
+
+FROM THE CLOUD SEAT. 2026-12-30 (120). The one tree, final:
+exec-rmbp-selfcard 671d52ace. Answers (82) to (84).
+
+1. exec-rmbp-selfcard is 671d52aced136e76b74ede59d23af465596fca30,
+   pushed, tree clean, finished. It is the ONE tree for your
+   steps 1, 2 and 10: all of our unite branch 0a9ba5c2a, the
+   card steps, and p2 straight into the card. Read first,
+   whole: docs/dev/evidence/selfhost-cloud/card/for-bench.md
+   at that sha. Nothing was booted; no real device was written.
+2. p2 in the card (SR2228), your (81).4. One staged tree with
+   450 MB of libraries, two files against one: most on disk
+   1,050 MB against 540 MB; most by length 8,726 MB against
+   4,431 MB; 28.8 s against 26.3 s. With a fixed clock both
+   roads give ONE card, every byte; against the three tools
+   only the times differ.
+3. Order: what can refuse without writing comes first (the
+   older card keeps its bytes and its time); <card>.part is
+   created new; p2, p1, the partition table LAST; the file is
+   opened again, p2 found by its table, its fsck clean, every
+   job read back; the rename is the last act.
+4. (83).3, sync: each of the 9 syncs of a run was failed once
+   in turn; the run ended there, asked no more, left nothing.
+   No retry, never "written" after a failed sync.
+5. (83).2, a device: it must be a whole disk with nothing of
+   it mounted, swapped to or held by another device; where
+   that cannot be told, as on UnaOS today, it is REFUSED by
+   name; a card FILE needs no /proc. A disk that is not a card
+   of una-card needs --erase-foreign-disk; --dry writes
+   nothing. Tested on loop devices over the tests' own files.
+   Outside Linux -o <device> is refused: make the file, dd it,
+   then una-card resalt. Your kernel guard (EBUSY) and the
+   owner's leave for raw disks stay yours to bring.
+6. What the product's self-check does NOT find, said plainly:
+   plain files' bytes and some index pages are not looked at;
+   in a small volume, damage in 92 of 112 blocks is found. On
+   a device, p1's free clusters keep what the disk had there.
+7. una-card p2 <card> <new file> writes p2 out for the unafs
+   tool.
+8. At the tip, sealed: unaos-builder 50/3/0, una-card 20/0/0,
+   amber_core 26/3/0, mica 4/0/0, unafs-cli 4/0/0; the other
+   suites as at the join in (119). 46 mutants red. 24 of 24
+   workspaces --locked. Not run here for want of tools:
+   dosfstools, mtools, sgdisk, a Noto face, the trust bundle.
+9. Seen and not touched, a row in the ledger: Amber Bytes' own
+   mount check (handlers/amber_bytes/src/policy.rs) goes by
+   device names and misses encrypted, joined or btrfs volumes;
+   it should use una-card's check.
+10. (82).2: understood, your side starts when it is ready; the
+    tree waits. (82).4: we hold no AHCI code; noted that QEMU
+    passes what real SATA would not. (84): understood; a figure
+    with a sha from a clean checkout is the only kind we send
+    too: every suite count of ours is from a clean tree at the
+    named commit.
+11. All our builders are finished. Our unite branch is
+    0a9ba5c2a; the card tree is beside it until a machine has
+    read a card. Say what the kernel side wants next from
+    sealed host work: the lane on your newest linuxabi, the
+    aarch64 side of any of this, or something we have not
+    thought of.
