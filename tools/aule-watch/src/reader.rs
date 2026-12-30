@@ -79,7 +79,7 @@ fn why(e: &std::io::Error) -> Refused {
 /// "+0130" in seconds.
 fn offset(s: &str) -> Option<i32> {
     let n: i32 = s.trim().parse().ok()?;
-    Some((n / 100 * 60 + n % 100) * 60)
+    (-2400..=2400).contains(&n).then(|| (n / 100 * 60 + n % 100) * 60)
 }
 
 impl Files {
@@ -286,5 +286,6 @@ mod tests {
     #[test]
     fn a_zone_is_read() {
         assert_eq!((offset("+0130\n"), offset("-0330"), offset("x")), (Some(5400), Some(-12600), None));
+        assert_eq!(offset("2147483647"), None);
     }
 }

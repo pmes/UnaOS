@@ -4,7 +4,7 @@
 //!
 //! `una-run<TAB>1`, then `<kind> <unix seconds> <seconds since the machine started, or -> key=value... .`
 //! Kinds: `run` (verb args branch sha dirty feats pid proc), `plan` (steps, comma-separated), `step` (name log of tests),
-//! `log` (name log: the step's log from here on), `result` (step name v log why), `step-end` (name v rc pass notrun fail skips why),
+//! `log` (name log: the step's log from here on), `result` (step name v log why), `step-end` (name v rc pass notrun fail skips why missing),
 //! `end` (rc done). `v` is pass, fail, truncated, noverdict or notrun. A kind or key that is not known is passed over; a line that is
 //! cut, too long or not of this form is DAMAGED, and a run with a damaged line is never `passed`.
 
@@ -217,6 +217,7 @@ fn take(run: &mut Run, l: &Line, results: &mut usize) {
                 s.failed = l.num("fail").unwrap_or(0);
                 s.skips = l.num("skips").unwrap_or(0);
                 s.why = l.text("why");
+                s.missing = l.text("missing");
                 s.log = l.log().or(s.log.take());
             }
         }

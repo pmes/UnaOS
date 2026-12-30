@@ -69,6 +69,8 @@ fn each_state_has_its_row() {
         (State::InPart, &[A[0], A[1], "step-end name=a v=pass rc=0 notrun=2 pass=5", "end rc=0 done=1"]),
         (State::InPart, &[A[0], A[1], "step-end name=a v=notrun rc=0", "end rc=0 done=1"]),
         (State::InPart, &[A[0], A[1], "step-end name=a v=pass rc=0 skips=1", "end rc=0 done=1"]),
+        (State::InPart, &[A[1], pass, "end rc=0 done=1"]), // the plan was lost
+        (State::InPart, &["plan steps=", A[1], pass, "end rc=0 done=1"]),
         (State::InPart, &[A[0], "step name=a tests=1", pass, "end rc=0 done=1"]),
         (State::InPart, &[A[0], "step name=a of=2", "result step=a name=x v=pass", pass, "end rc=0 done=1"]),
         (State::InPart, &[A[0], "step name=a", "result step=a name=x v=notrun", pass, "end rc=0 done=1"]),
@@ -142,13 +144,10 @@ fn any_line_lost_or_spoiled_is_not_passed() {
     let r = Rec::new("check").all(&green()).0;
     let lines: Vec<&str> = r.lines().collect();
     for i in 0..lines.len() {
-        // The plan is the one line whose loss nothing shows: every step that began has passed.
         let name = lines[i].split('\t').next().unwrap();
         let mut l = lines.clone();
         l.remove(i);
-        if name != "plan" {
-            assert_ne!(state(&parse((l.join("\n") + "\n").as_bytes(), None), Alive::No), State::Passed, "without {name}");
-        }
+        assert_ne!(state(&parse((l.join("\n") + "\n").as_bytes(), None), Alive::No), State::Passed, "without {name}");
         let half = &lines[i][..lines[i].len() / 2];
         l.insert(i, half);
         assert_ne!(state(&parse((l.join("\n") + "\n").as_bytes(), None), Alive::No), State::Passed, "half of {name}");
@@ -239,6 +238,7 @@ fn nothing_harmful_is_left_in_a_text() {
         (b"a\0b\x08c\x7f\rd", "a?b?c??d"),
         (b"\tab\tc", "    ab  c"),
         (b"\xff\xc3", "??"),
+        ("ma\u{200b}in\u{200d}\u{2060}\u{ad}\u{fffa}\u{e0041}".as_bytes(), "ma?in?????"),
         ("é…❌".as_bytes(), "é…❌"),
         (b"\x1bPq\x1b\\\x1b(Bz", "z"),
     ];
@@ -247,6 +247,10 @@ fn nothing_harmful_is_left_in_a_text() {
     }
     assert_eq!(clean(&[b'x'; 50], 8), ("x".repeat(8), 42));
     assert_eq!(field(b"abcdef", 4), "abc…");
+    // A line of sequences that begin and never end is read once, not once for each of them.
+    let from = std::time::Instant::now();
+    assert_eq!(clean(&b"\x1b]".repeat(1 << 20), 4).0, "?]?]");
+    assert!(from.elapsed().as_secs() < 5, "{:?}", from.elapsed());
 }
 
 #[test]
@@ -281,7 +285,7 @@ fn no_record_can_panic_or_reach_the_screen_unclean() {
     let bits: &[&[u8]] = &[
         b"\t", b"\n", b"=", b"\\", b".", b"\x1b[2J", b"\x1b]52;c;", b"\x9b", "\u{202e}".as_bytes(), b"\0", b"-", b"18446744073709551615", b"99999999999999999999999",
         b"end\t1\t1\trc=0\tdone=1\t.\n", b"step\t0\t-\tname=\t.\n", b"step-end\t0\t0.\tname=\t.\n", b"step\t1\t.5\tof=18446744073709551615\tname=a\t.\n", b"log=../../etc/passwd",
-        b"notrun=18446744073709551615", b"\xff\xfe", b"\t.\n",
+        b"notrun=18446744073709551615", b"pass=18446744073709551615\tfail=18446744073709551615\tskips=18446744073709551615", b"missing=x", b"\xff\xfe", b"\t.\n",
     ];
     let mut d = Dice(0x9e37_79b9_7f4a_7c15);
     for _ in 0..1500 {
@@ -394,25 +398,27 @@ fn text(v: &View) -> String {
 // ---- the view ----
 
 #[test]
-fn red_runs_come_first_then_running_then_the_newest() {
+fn running_builds_come_first_then_todays_bad_ones_then_the_newest() {
     let mut h = Fake::default();
     let mut put = |tree, n: u64, verb: &str, lines: &[&str]| {
         let r = Rec::new(verb).at(n).add(&format!("run verb={verb} branch=main")).all(lines);
         h.put(tree, &id(n), "record", r.0.as_bytes());
     };
-    put(1, 10, "old-green", &green());
-    put(1, 20, "old-red", &[A[0], A[1], "step-end name=a v=fail rc=1", "end rc=1 done=0"]);
+    put(1, 10, "green", &green());
+    put(1, 20, "red", &[A[0], A[1], "step-end name=a v=fail rc=1", "end rc=1 done=0"]);
     put(1, 30, "runs", &["plan steps=a,b", A[1]]);
     put(1, 40, "runs-red", &["plan steps=a,b", A[1], "step-end name=a v=fail rc=1", "step name=b"]);
     put(2, 50, "new-green", &green());
     put(2, 5, "stopped", &["step name=a", "end rc=143 done=0"]);
+    let old = Rec("una-run\t1\n".into(), 60).add("run verb=yesterday-red branch=main").add("end rc=1 done=0").0.replace("\t17985", "\t17984");
+    h.put(2, &id(1), "record", old.as_bytes());
     let mut v = View::new();
     v.resize(200, 40);
     v.scan(&mut h);
     let lines = v.plain();
-    assert_eq!(lines[0], "Builds   2 running, 1 failed today");
+    assert_eq!(lines[0], "Builds   2 running, 2 failed or ended early today");
     let verbs: Vec<&str> = lines[1..].iter().map(|l| l.split(' ').next().unwrap()).collect();
-    assert_eq!(verbs, ["runs-red", "old-red", "runs", "new-green", "old-green", "stopped"]);
+    assert_eq!(verbs, ["runs-red", "runs", "red", "stopped", "new-green", "green", "yesterday-red"]);
     assert!(lines[1].contains("running") && lines[1].contains("first red: a") && lines[1].contains("1 of 2"), "{}", lines[1]);
     assert!(!lines.join("").contains('%') && !lines.join("").contains('\u{1b}'));
 }
@@ -436,7 +442,7 @@ fn a_run_shows_its_red_first_and_not_run_beside_passed_and_failed() {
     assert!(t.contains("k: arm-wc") && t.contains("does not build") && t.contains("1 passed   1 not run   1 failed") && t.contains("control did not fire"), "{t}");
     v.press(&mut h, Key::Char('l'));
     let t = text(&v);
-    assert!(t.contains("check / k: arm-wc") && t.contains("! error[E0425]") && t.contains("1 lines that look like errors"), "{t}");
+    assert!(t.contains("check / k: arm-wc") && t.contains("! error[E0425]") && t.contains("1 line that looks like an error"), "{t}");
     v.press(&mut h, Key::Back);
     v.press(&mut h, Key::Back);
     assert!(text(&v).starts_with(words::TITLE));
@@ -461,7 +467,7 @@ fn a_running_step_says_how_long_and_whether_it_is_quiet() {
     assert!(t.contains("No output for 5 min. Last time this step took 10 min."), "{t}");
     h.alive = Alive::No;
     v.turn(&mut h);
-    assert!(text(&v).contains("died") && text(&v).contains("it was in a"), "{}", text(&v));
+    assert!(text(&v).contains("gone") && text(&v).contains("it was in a"), "{}", text(&v));
 }
 
 #[test]
@@ -532,7 +538,7 @@ fn nothing_yet_and_every_refusal_have_a_sentence() {
     };
     assert!(open("", None).contains(words::NO_LOG));
     assert!(open(" log=../../secret", None).contains(words::LOG_OUTSIDE));
-    assert!(open(" log=a.log", None).contains(words::LOG_EMPTY));
+    assert!(open(" log=a.log", None).contains(words::LOG_EMPTY_YET));
     assert!(open(" log=gone.log", None).contains(words::LOG_GONE));
     for r in [Refused::Outside, Refused::NotAFile, Refused::Denied, Refused::Failed] {
         assert!(open(" log=a.log", Some(r)).contains(words::refused(r)));
@@ -728,4 +734,50 @@ fn the_colour_is_never_the_only_sign() {
     for r in v.paint().iter().filter(|r| r.spans.iter().any(|s| s.tone == Tone::Bad && !s.text.trim().is_empty())) {
         assert!(r.text().contains('!') || r.text().contains("failed"), "{}", r.text());
     }
+}
+
+#[test]
+fn a_run_says_why_it_failed_and_what_is_missing() {
+    let says = |lines: &[&str]| {
+        let mut h = Fake { alive: Alive::No, ..Fake::default() };
+        h.put(1, ID, "record", Rec::new("check").all(lines).0.as_bytes());
+        h.put(1, ID, "a.log", b"");
+        let mut v = View::new();
+        v.resize(200, 40);
+        v.scan(&mut h);
+        v.press(&mut h, Key::Enter);
+        text(&v)
+    };
+    let t = says(&[A[0], A[1], "step-end name=a v=fail rc=127 missing=python3", "end rc=1 done=0"]);
+    assert!(t.contains("a failed: python3 was not found."), "{t}");
+    assert!(says(&[A[0], A[1], "step-end name=a v=fail rc=127", "end rc=127 done=0"]).contains("a failed: a program it needs was not found."));
+    assert!(says(&[A[0], A[1], "step-end name=a v=fail rc=126", "end rc=1 done=0"]).contains("could not be started"));
+    // Nothing is red and none is open: the last step that gave a code of its own.
+    let t = says(&["plan steps=a,b", "step name=b", "step-end name=b v=pass rc=0", A[1], "step-end name=a v=notrun rc=5", "end rc=1 done=0"]);
+    assert!(t.contains("a failed (exit code 5).") && !t.contains(words::FAILED_BETWEEN), "{t}");
+    assert!(says(&[A[1], A[2], "end rc=0 done=1"]).contains(words::NO_PLAN));
+    // One and many; damage beside a red is not called a reason.
+    let t = says(&[A[0], A[1], "step-end name=a v=pass rc=0 notrun=1 skips=1", "end rc=0 done=1"]);
+    assert!(t.contains("but 1 step or test was not run.") && t.contains("1 line of the boot's log says"), "{t}");
+    let t = says(&[A[0], A[1], "step-end name=a v=fail rc=1", "step-end name=a v=fail rc=1", "end rc=1 done=0"]);
+    assert!(t.contains("1 line of this record is damaged and left out.") && !t.contains("called passed"), "{t}");
+}
+
+#[test]
+fn a_record_that_may_not_be_read_is_said() {
+    struct Shut(Fake);
+    impl Host for Shut {
+        fn trees(&mut self) -> Vec<Tree> { self.0.trees() }
+        fn runs(&mut self, t: u32) -> Vec<String> { self.0.runs(t) }
+        fn stat(&mut self, _: u32, _: &str, _: &str) -> Result<Stat, Refused> { Err(Refused::Denied) }
+        fn read(&mut self, _: u32, _: &str, _: &str, _: u64, _: &mut [u8]) -> Result<usize, Refused> { Err(Refused::Denied) }
+        fn alive(&mut self, _: &Process) -> Alive { Alive::Unknown }
+        fn now(&mut self) -> Now { self.0.now() }
+    }
+    let mut h = Shut(Fake::default());
+    h.0.put(1, ID, "record", Rec::new("check").0.as_bytes());
+    let mut v = View::new();
+    v.scan(&mut h);
+    v.turn(&mut h);
+    assert_eq!(v.plain()[1..], ["1 more build is there, but you may not read it."]);
 }

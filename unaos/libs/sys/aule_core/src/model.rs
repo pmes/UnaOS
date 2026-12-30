@@ -3,6 +3,7 @@
 //! Runs, steps, results; the ONE rule that says what state a run is in; which red comes first; which run comes first.
 
 use crate::host::{Alive, Now, Process};
+use crate::words::day_of;
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -62,6 +63,8 @@ pub struct Step {
     /// Lines of the boot's log that say something was skipped.
     pub skips: u64,
     pub why: String,
+    /// The program that was not found, when that ended it.
+    pub missing: String,
     pub results: Vec<Outcome>,
 }
 
@@ -198,7 +201,8 @@ impl Run {
         if over { t.not_run += unbegun } else { t.waiting = unbegun }
         t
     }
-    /// Every red thing in the order it happened. A run that failed without naming one stopped inside its open step: that one.
+    /// Every red thing in the order it happened. A run that failed without naming one stopped inside its
+    /// open step, or after one that gave a code of its own: that one.
     pub fn reds(&self, state: State) -> Vec<Red> {
         let mut out = Vec::new();
         for i in self.counted() {
@@ -210,7 +214,8 @@ impl Run {
             }
         }
         if out.is_empty() && state == State::Failed {
-            out.extend(self.open().map(|step| Red { step, result: None }));
+            let last = || self.counted().into_iter().rev().find(|&i| self.steps[i].code.is_some_and(|c| c != 0));
+            out.extend(self.open().or_else(last).map(|step| Red { step, result: None }));
         }
         out
     }
@@ -268,15 +273,23 @@ pub fn state(run: &Run, alive: Alive) -> State {
     if run.damaged > 0 || run.partial || run.too_long || run.begin.is_none() || counted.is_empty() || any(|s| s.end.is_none()) || !run.unbegun().is_empty() {
         return State::Incomplete;
     }
-    if counted.iter().all(|&i| run.steps[i].whole()) { State::Passed } else { State::InPart }
+    // Without its plan nobody can say that nothing is missing.
+    if !run.plan.is_empty() && counted.iter().all(|&i| run.steps[i].whole()) { State::Passed } else { State::InPart }
 }
 
-/// Where a run stands in the list: red ones first, then those that run, then the rest; in each the newest first.
-pub fn rank(run: &Run, state: State) -> (u8, Reverse<u64>) {
+/// It is over since today and it went wrong: something is red, or it did not come to its end.
+pub fn bad_today(run: &Run, state: State, now: &Now) -> bool {
+    let bad = matches!(state, State::Failed | State::Stopped | State::Died) || (state != State::Running && run.red());
+    let last = run.end.map(|e| e.at).or_else(|| run.steps.iter().filter_map(|s| s.end.or(s.begin)).next_back()).or(run.begin);
+    let day = |at: Option<u64>| day_of(at?, now.offset);
+    bad && now.wall.is_some() && day(last.map(|l| l.wall)) == day(now.wall)
+}
+
+/// Where a run stands in the list: those that run, then today's that went wrong, then the rest; in each the newest first.
+pub fn rank(run: &Run, state: State, now: &Now) -> (u8, Reverse<u64>) {
     let group = match state {
-        State::Failed | State::Died => 0,
-        State::Running if run.red() => 0,
-        State::Running => 1,
+        State::Running => 0,
+        _ if bad_today(run, state, now) => 1,
         _ => 2,
     };
     (group, Reverse(run.begin.map_or(0, |b| b.wall)))

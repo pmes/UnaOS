@@ -33,12 +33,12 @@ fn main() {
         return;
     }
     let Some(term) = term::Term::open() else {
-        eprintln!("This is not a terminal. Try: ./arroyo watch --once");
+        eprintln!("{}", aule_core::words::NOT_A_TERMINAL);
         std::process::exit(1);
     };
     let keys = term::keys();
     let (mut turned, mut scanned) = (Instant::now(), Instant::now());
-    let mut size = Instant::now();
+    let (mut size, mut worked) = (Instant::now(), Duration::ZERO);
     if let Some((w, h)) = term::size() {
         view.resize(w, h);
     }
@@ -51,7 +51,8 @@ fn main() {
             }
             shown = rows;
         }
-        let wait = if view.busy() { Duration::ZERO } else { Duration::from_secs(1).saturating_sub(turned.elapsed()) };
+        // Behind with a long log: as long a pause as the last turn took, so that it never has a processor to itself.
+        let wait = if view.busy() { worked.clamp(Duration::from_millis(5), Duration::from_secs(1)) } else { Duration::from_secs(1).saturating_sub(turned.elapsed()) };
         match keys.recv_timeout(wait) {
             Ok(k) => {
                 if view.press(&mut host, k) {
@@ -72,7 +73,9 @@ fn main() {
             view.scan(&mut host);
             scanned = Instant::now();
         }
+        let from = Instant::now();
         view.turn(&mut host);
         turned = Instant::now();
+        worked = turned.duration_since(from);
     }
 }

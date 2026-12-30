@@ -7,11 +7,13 @@
 U="$1"; shift
 once=0; for a in "$@"; do [ "$a" != --once ] || once=1; done
 [ -t 0 ] && [ -t 1 ] || once=1
-if ! (cd "$U/.." && cargo build -q --release -p aule-watch --target-dir "$U/target/watch") >&2; then
+BIN="$U/target/watch/release/aule-watch"
+[ -x "$BIN" ] || echo "Building the view. The first time this takes a few seconds." >&2
+# --locked --offline: to look at a build changes no file of the tree and asks no server.
+if ! (cd "$U/.." && cargo build -q --locked --offline --release -p aule-watch --target-dir "$U/target/watch") >&2; then
     echo "The view could not be built. The builds themselves are not touched by this."
     [ "$once" = 1 ] && exit 0; exit 1
 fi
-BIN="$U/target/watch/release/aule-watch"
 if [ "$once" = 1 ]; then "$BIN" --once "$U"; exit 0; fi
 
 saved="$(stty -g 2>/dev/null)"

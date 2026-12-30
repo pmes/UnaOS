@@ -8785,7 +8785,7 @@ _cfg_slot_worker() {
         # so the leg is the old serial gate's cargo line verbatim and shares the dir every other verb uses.
         local -a _tdarg=(); [ -n "$_slotbase" ] && _tdarg=(--target-dir "${_slotbase}/slot${_s}")
         if cargo check --release --target "$_ftgt" $NIGHTLY_FLAGS --features "$_ffeats" \
-             "${_tdarg[@]}" > "${_res}/${_fleg}.log" 2>&1; then _lrc=0; else _lrc=$?; fi
+             "${_tdarg[@]}" > "$_STEP_LOG" 2>&1; then _lrc=0; else _lrc=$?; fi
         _t1=$(date +%s.%N)
         # `.t` first, `.rc` LAST: the rc file is the "this leg ran" token the count check consumes,
         # so it must not exist until the leg has actually finished.
@@ -8819,7 +8819,7 @@ check_kernel_cfg() {
     fi
     local _res="$WORKSPACE_DIR/target/check-slots/.results"
     rm -rf "$_res"; mkdir -p "$_res"
-    _step kernel-features "of=${#_rows[@]}"
+    _run_step kernel-features "of=${#_rows[@]}"
     echo -e "${COLOR_YELLOW}⚡ Syntax Check: kernel cfg-gated coverage (${#_rows[@]} legs)...${COLOR_RESET}"
     if [ "${UNAOS_CFG_SWEEP:-0}" != "1" ]; then
         echo -e "${COLOR_CYAN}  (${#KERNEL_CFG_MATRIX[@]} board + ${#KERNEL_CFG_MIX[@]} x86 pairwise-mix; UNAOS_CFG_SWEEP=1 adds the per-feature sweep)${COLOR_RESET}"
@@ -9130,7 +9130,7 @@ check_both() {
         bootloader-features bootloader-ivb kernel-features user-x86_64 user-aarch64 midden-tests foreman-tests host-tests host-tests-kernel \
         mbench-selftest arch-families append-position verb-alias fixture-reachable builder user-linux-hello user-linux-rust check-roots \
         spec-roots $(_gates_steps) test-roots fc2 lba32 ledgers
-    _step shell-syntax
+    _run_step shell-syntax
     local _ssrc=0
     local _ssn=0
     local _ssf
@@ -9281,7 +9281,7 @@ BRACEPY
     # GATE-BLOB (above). BEFORE the first cargo invocation, not inside check_kernel_cfg: the DEFAULT
     # aarch64 leg below carries `tegra_el0` too whenever the operator's own knobs do
     # (`UNAOS_TEGRA_EL0=1 ./arroyo check`), so a blob supplied later would be supplied too late.
-    _step user-blob
+    _run_step user-blob
     ensure_user_blob
     _step_end user-blob 0
     echo -e "${COLOR_YELLOW}⚡ Syntax Check: x86_64...${COLOR_RESET}"
@@ -9464,7 +9464,7 @@ BRACEPY
                 -p gneiss_pal -p quartzite -p elessar -p unafs -p ibus -p helm -p pca9685 \
                 -p bandy -p euclase -p vein -p matrix -p comscan -p aule -p tabula -p midden \
                 -p principia -p vertex -p foreman -p pulse -p lux -p edit_core -p aule_core -p aule-watch); then
-        echo -e "${COLOR_GREEN}  ✅ host suites, root workspace (20 crates)${COLOR_RESET}"
+        echo -e "${COLOR_GREEN}  ✅ host suites, root workspace (22 crates)${COLOR_RESET}"
     else
         echo -e "${COLOR_RED}  ❌ a root-workspace host test suite FAILED${COLOR_RESET}"
         _htrc=1
@@ -11633,7 +11633,7 @@ k8_lock_acquire() {
     [ "$dotted" -eq 1 ] && echo "" >&2
     echo $$ > "$K8_LOCKDIR/pid"
     K8_LOCK_HELD=1
-    trap '_k8x=$?; k8_lock_release; _run_exit $_k8x' EXIT   # BUILDWATCH: not INT TERM, which only dropped the lock and let the build go on; EXIT runs on both
+    trap '_k8x=$?; k8_lock_release; _run_exit $_k8x' EXIT   # BUILDWATCH: not INT TERM, which only dropped the lock and let the build go on. EXIT runs on both, and _run_exit stops the QEMU this run started
 }
 
 # VUGSTAGE (PARITY §6.6b): one aarch64 image of crates/user-vug, named by $1 (the target/ basename) and
@@ -15094,8 +15094,8 @@ gates() {
     [ "$_RUN_VERB" != gates ] || _run_plan $(_gates_steps)
     for p in $GATES_SET; do
         n="${p%%:*}"; rc=0
-        _step "gate-$n"; _step_log "gate-$n" "gate-$n" "$WORKSPACE_DIR/target/gates/$n.log"
-        line="$(_gates_one "$R" "$n" "$WORKSPACE_DIR/target/gates/$n.log")" || rc=$?
+        _run_step "gate-$n"; _step_log "gate-$n" "gate-$n" "$WORKSPACE_DIR/target/gates/$n.log"
+        line="$(_gates_one "$R" "$n" "$_STEP_LOG")" || rc=$?
         echo "$line"
         _step_end "gate-$n" "$rc" "why=$line"
         run=$((run+1)); [ "$rc" -eq 0 ] && green=$((green+1)); [ "$rc" -gt "$worst" ] && worst=$rc
@@ -15280,9 +15280,10 @@ _lnx_cargoenv() { # darwin: the musl target's linker is the Rust toolchain's ld.
 # steps' logs. THE RULE: a run is never changed by its record. Every function here returns 0 but `_step_run`, which returns the
 # command's own status; with no folder, a full disk or a read-only one the command runs as if this block were not here.
 # `done=1` is written by the last line of this script and nothing else, so a run that was killed cannot say it passed.
-# No pipe: a step writes to its file and the file is shown after (or followed by `tail -f`, on a terminal), so a process a step
-# leaves behind holds a file and never the build. A step's log is one name in the run's own folder, never a path.
-_RUN_DIR=""; _RUN_VERB=""; _RUN_ONE=""; _RUN_V=""; _RUN_DONE=0; _RUN_LOGS=0; _RUN_TAIL=""; _RUN_TAILPID=""
+# A step's text goes where it always went, as it comes, stdout and stderr each on its own way, through one copier a stream
+# (scripts/step-copy.py) that writes the log beside it. A step's log is one name in the run's own folder, never a path.
+# A run that is killed stops the QEMU it started (`_run_stop`), with or without a record.
+_RUN_DIR=""; _RUN_VERB=""; _RUN_ONE=""; _RUN_V=""; _RUN_DONE=0; _RUN_LOGS=0; _RUN_COPIERS=""; _RUN_FROM=0; _STEP_LOG=""
 
 _run_rec() { [ -z "$_RUN_DIR" ] || _run_put "$@" 2>/dev/null || :; }   # under `||`: errexit is off in all of _run_put
 _run_put() { # <kind> key=value...   one append
@@ -15298,27 +15299,31 @@ _run_put() { # <kind> key=value...   one append
     printf '%s\t.\n' "$l" >> "$_RUN_DIR/record"
 }
 _run_open() { # <verb> [args]   called under `||`: a failure in here leaves a build without a record, never a red one
-    local d id a args="" p="-" b n f
+    local d i a args="" p="-" b n f
     case "${1:-}" in
         ""|state|mbench|clean) return 0 ;;
         gates) [ "${2:-}" != --list ] || return 0 ;;
         knoboff) [ -n "${2:-}" ] || return 0 ;;
         battery) [ -z "${UNAOS_BATTERY_DRY:-}" ] || return 0 ;;
     esac
+    trap '_run_exit $?' EXIT
     if [ -n "${ARROYO_RUN:-}" ]; then
         if [ "${ARROYO_RUN_PID:-}" = "$$" ] && [ -f "$ARROYO_RUN/record" ]; then   # this process again, after an `exec`
             _RUN_DIR="$ARROYO_RUN"; _RUN_VERB="${ARROYO_RUN_VERB:-$1}"; _RUN_ONE="$_RUN_VERB"
-            trap '_run_exit $?' EXIT; return 0
+            return 0
         fi
         # An arroyo that a run of this tree started is a part of that run's one step. In another tree it is a run of its own.
         case "$ARROYO_RUN" in "$WORKSPACE_DIR"/target/runs/*) kill -0 "${ARROYO_RUN_PID:-0}" 2>/dev/null && return 0 ;; esac
     fi
-    id="$(date -u +%Y%m%dT%H%M%SZ)-$$"; d="$WORKSPACE_DIR/target/runs/$id"
-    { mkdir -p "$WORKSPACE_DIR/target/runs" && mkdir -m 700 "$d" && printf 'una-run\t1\n' > "$d/record"; } 2>/dev/null \
-        || { rm -rf "$d" 2>/dev/null; return 0; }
+    # The folder is made by this call or it is not this run's: a name that is there already is another run's, and is left alone.
+    n=$$; i=0; mkdir -p "$WORKSPACE_DIR/target/runs" 2>/dev/null || return 0
+    until d="$WORKSPACE_DIR/target/runs/$(date -u +%Y%m%dT%H%M%SZ)-$n"; mkdir -m 700 "$d" 2>/dev/null; do
+        i=$((i + 1)); [ -e "$d" ] && [ "$i" -lt 9 ] || return 0
+        n="$$$RANDOM"
+    done
+    { printf 'una-run\t1\n' > "$d/record"; } 2>/dev/null || { rm -rf -- "${d:?}" 2>/dev/null; return 0; }
     _RUN_DIR="$d"; _RUN_VERB="$1"
     export ARROYO_RUN="$d" ARROYO_RUN_PID="$$" ARROYO_RUN_VERB="$1"
-    trap '_run_exit $?' EXIT
     for a in "${@:2}"; do case "$a" in *[!A-Za-z0-9_.-]*) a="..." ;; esac; args="${args:+$args }${a:0:40}"; done
     # boot id : pid namespace : start time — whether that pid is still this run, for a reader in the same namespace
     { read -r b < /proc/sys/kernel/random/boot_id && n="$(readlink /proc/self/ns/pid)" && read -r p < "/proc/$$/stat"; } 2>/dev/null \
@@ -15326,11 +15331,11 @@ _run_open() { # <verb> [args]   called under `||`: a failure in here leaves a bu
     b="$(git -C "$WORKSPACE_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null)" || b="-"
     _run_rec run "verb=$_RUN_VERB" "args=$args" "branch=$b" "sha=$_sha_base" "dirty=$([ -z "$_sha_suffix" ] && echo 0 || echo 1)" \
         "feats=${KERNEL_FEATURES#--features }" "pid=$$" "proc=$p"
-    # A step's output goes to a file only where there is room for it (512 MB): with less it stays where it was.
+    # A step gets a log only where there is room for it (512 MB) and the copier runs: without, its command runs as it always did.
     a="$(df -Pk "$d" 2>/dev/null | awk 'NR==2{print $4}')"
-    [ "${a:-0}" -ge 524288 ] 2>/dev/null && { printf 'x' > "$d/.try"; } 2>/dev/null && _RUN_LOGS=1
-    rm -f "$d/.try" 2>/dev/null || :
-    [ ! -t 1 ] || case "$(tail --help 2>&1)" in *--pid*) _RUN_TAILPID="--pid=$$" ;; esac
+    [ "${a:-0}" -ge 524288 ] 2>/dev/null && { printf 'x' > "$d/.try"; } 2>/dev/null \
+        && python3 -I -S "$WORKSPACE_DIR/scripts/step-copy.py" --try 2>/dev/null && _RUN_LOGS=1
+    rm -f "${d:?}/.try" 2>/dev/null || :
     case "$_RUN_VERB:${2:-}" in
         check:*) ;;
         gates:) ;;
@@ -15338,25 +15343,57 @@ _run_open() { # <verb> [args]   called under `||`: a failure in here leaves a bu
     esac
     _run_tidy || :
 }
-_run_one() { # a verb that is one step. Its log is the caller's own file, when its output was sent to one: a second name, no copy
+_run_one() { # a verb that is one step. Its log is the caller's own file, when its output was sent to one: a second name while it runs
+    local o
     _RUN_ONE="$_RUN_VERB"
-    _run_plan "$_RUN_ONE"; _step "$_RUN_ONE"
-    if [ -f "/proc/$$/fd/1" ] && ln -L "/proc/$$/fd/1" "$_RUN_DIR/output.log" 2>/dev/null; then _run_rec log "name=$_RUN_ONE" log=output.log; fi
+    _run_plan "$_RUN_ONE"; _run_step "$_RUN_ONE"
+    [ -f "/proc/$$/fd/1" ] || return 0
+    # An earlier run that was killed may still hold this same file by its name `output.log`. The text in it is no longer that run's.
+    for o in "$WORKSPACE_DIR"/target/runs/*/output.log; do [ ! "$o" -ef "/proc/$$/fd/1" ] || rm -f "${o:?}" 2>/dev/null || :; done
+    _RUN_FROM="$(wc -c < "/proc/$$/fd/1" 2>/dev/null)" || _RUN_FROM=0
+    if ln -L "/proc/$$/fd/1" "$_RUN_DIR/output.log" 2>/dev/null; then _run_rec log "name=$_RUN_ONE" log=output.log; fi
 }
-_run_tidy() { # keeps the newest 20 runs; removes only a folder of the exact form of a run, that has ended or is a week old
-    local d n=0
+_run_keep() { # at the end the second name becomes the run's own copy, of what was written since it began: the next run may use that file again
+    local f="$_RUN_DIR/output.log" t="$_RUN_DIR/.output" n
+    [ -f "$f" ] || return 0
+    n="$(wc -c < "$f")" || n=0; n=$((n - _RUN_FROM))
+    if [ "$n" -le 67108864 ]; then tail -c "+$((_RUN_FROM + 1))" "$f" > "$t"
+    else { echo "(arroyo: the first $((n - 67108864)) bytes of this log were not kept)"; tail -c 67108864 "$f"; } > "$t"; fi && mv -f "$t" "$f" || rm -f "${f:?}" "${t:?}"
+}
+_run_tidy() { # keeps the newest 20 runs and at most 2 GB of them; removes only a folder of the exact form of a run, that has ended or is a week old
+    local d n=0 kb=0 k
     for d in $(ls -1r "$WORKSPACE_DIR/target/runs" 2>/dev/null); do
         [[ $d =~ ^[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]] || continue
-        n=$((n + 1)); [ "$n" -gt 20 ] || continue
         d="$WORKSPACE_DIR/target/runs/$d"; [ -d "$d" ] && [ ! -L "$d" ] || continue
-        if awk -F'\t' '$1=="end"{f=1} END{exit !f}' "$d/record" 2>/dev/null || [ -n "$(find "$d" -maxdepth 0 -mtime +7 2>/dev/null)" ]; then rm -rf -- "${d:?}"; fi
+        k="$(du -sk "$d" 2>/dev/null)" || :; k="${k%%[!0-9]*}"
+        n=$((n + 1)); kb=$((kb + ${k:-0}))
+        [ "$n" -gt 1 ] && { [ "$n" -gt 20 ] || [ "$kb" -gt 2097152 ]; } || continue
+        if awk -F'\t' '$1=="end"{f=1} END{exit !f}' "$d/record" 2>/dev/null || [ -n "$(find "$d" -maxdepth 0 -mtime +7 2>/dev/null)" ]; then
+            rm -rf -- "${d:?}"; kb=$((kb - ${k:-0}))
+        fi
     done
+}
+_run_stop() { # a run that did not come to its end: stops the QEMU it started, what types into it, and what stands between it and them
+    # By pid, and only below this process. Nothing else is touched: a cargo that was running ends by itself, as it always did.
+    local pids i=0
+    pids="$(ps -eo pid=,ppid=,args= 2>/dev/null | awk -v me="$$" '
+        { up[$1] = $2; n = split($3, a, "/") }
+        a[n] ~ /^qemu-system-/ || $0 ~ /\/scripts\/(k8_type|qmp_type|qmp_shoot|qemu_await)\.py( |$)/ { hit[$1] = 1 }
+        END { for (p in hit) { s = ""; n = 0; for (q = p; q != me && q > 1 && n < 64; q = up[q]) { s = s " " q; n++ } if (q == me) print s } }')" || :
+    [ -n "$pids" ] || return 0
+    kill -TERM $pids 2>/dev/null || :
+    while [ "$i" -lt 30 ] && kill -0 $pids 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+    kill -KILL $pids 2>/dev/null || :
 }
 _run_drop() { [ -z "$_RUN_DIR" ] || rm -rf -- "${_RUN_DIR:?}" 2>/dev/null || :; _RUN_DIR=""; }   # an unknown verb is no run
 _run_done() { _RUN_DONE=1; }
 _run_exit() { # <status>   the EXIT trap. Only the process that opened the run ends it: never a subshell, never a nested arroyo
-    [ "${ARROYO_RUN_PID:-}" = "$$" ] && [ "${BASH_SUBSHELL:-0}" -eq 0 ] && [ -n "$_RUN_DIR" ] || return 0
-    [ -z "$_RUN_TAIL" ] || kill "$_RUN_TAIL" 2>/dev/null || :
+    [ "${BASH_SUBSHELL:-0}" -eq 0 ] || return 0
+    [ "$_RUN_DONE" = 1 ] || _run_stop || :
+    # `exit` inside a step: its text is all delivered first. After a signal the copiers go on by themselves and lose nothing.
+    case "$1:$_RUN_DONE" in 0:0|129:*|130:*|143:*) ;; *) exec > /dev/null 2>&1; _step_copied ;; esac
+    [ "${ARROYO_RUN_PID:-}" = "$$" ] && [ -n "$_RUN_DIR" ] || return 0
+    _run_keep 2>/dev/null || :
     if [ -n "$_RUN_ONE" ]; then
         case "$1:$_RUN_DONE" in 0:0|129:*|130:*|143:*) ;; *)   # those were stopped: the step stays open, and the view says where
             local k=0
@@ -15375,34 +15412,48 @@ _run_boot_log() { # <serial log>   gives the run a second name for it, before QE
     local _RUN_DIR="$ARROYO_RUN"; _run_rec log "name=${ARROYO_RUN_VERB:-}" log=boot.log
 }
 _run_plan() { local IFS=,; _run_rec plan "steps=$*"; }
-_step() { _run_rec step "name=$1" "${@:2}"; }
-_step_v() { case "$1" in 0) echo pass ;; 2) echo noverdict ;; 126|127) echo notrun ;; 129|130|137|143) echo truncated ;; *) echo fail ;; esac; }
+_run_step() { _run_rec step "name=$1" "${@:2}"; }
+_step_v() { case "$1" in 0) echo pass ;; 2) echo noverdict ;; 129|130|137|143) echo truncated ;; *) echo fail ;; esac; }
 _step_end() { # <step> <status> [key=value...]
     [ -n "$_RUN_DIR" ] || return 0
     local v; v="$(_step_v "$2")"; [ "$2" = 0 ] || [ -z "$_RUN_V" ] || v="$_RUN_V"
     _run_rec step-end "name=$1" "v=$v" "rc=$2" "${@:3}"
 }
 _step_result() { [ -z "$_RUN_DIR" ] || _run_rec result "step=$1" "name=$2" "v=$(_step_v "$3")" "log=$([ ! -f "$_RUN_DIR/$2.log" ] || echo "$2.log")"; }
-_step_log() { # <step> <name> <file>   <file> is about to be written by `>`: the run holds it as <name>.log too
-    [ "$_RUN_LOGS" = 1 ] || return 0
-    { rm -f "$3" && : > "$_RUN_DIR/$2.log" && ln "$_RUN_DIR/$2.log" "$3"; } 2>/dev/null || { rm -f "$_RUN_DIR/$2.log" 2>/dev/null; return 0; }
+_step_log() { # <step> <name> <file>   sets _STEP_LOG, the file to write: the run's own <name>.log, of which <file> is a second name; else <file>
+    local own="${_RUN_DIR:-/nowhere}/$2.log"
+    _STEP_LOG="$3"; [ "$_RUN_LOGS" = 1 ] || return 0
+    { rm -f "${3:?}" && : > "$own" && ln "$own" "$3"; } 2>/dev/null || { rm -f "${own:?}" 2>/dev/null; return 0; }
+    _STEP_LOG="$own"
     _run_rec log "name=$1" "log=$2.log"
 }
-_step_run() { # <step> <command...>   runs it with its output in <step>.log; returns ITS status, whatever happens to the record
-    local n="$1" log="" rc=0; shift
+_step_copied() { # waits until the copiers have passed everything on: at once, or a second after when something left behind holds the step's output
+    local p
+    exec 7>&- 8>&-
+    for p in $_RUN_COPIERS; do
+        while kill -USR1 "$p" 2>/dev/null; do sleep 0.03; done
+        wait "$p" 2>/dev/null || :
+    done
+    _RUN_COPIERS=""
+}
+_step_run() { # <step> <command...>   runs it with a copy of its output in <step>.log; returns ITS status, whatever happens to the record
+    local n="$1" log="" rc=0 copy="$WORKSPACE_DIR/scripts/step-copy.py" m=""; shift
     [ -n "$_RUN_DIR" ] || { "$@"; return; }
     if [ "$_RUN_LOGS" = 1 ] && { : > "$_RUN_DIR/$n.log"; } 2>/dev/null; then log="$_RUN_DIR/$n.log"; fi
-    _step "$n" ${log:+"log=$n.log"} "tests=$(case " $* " in *" cargo test "*) echo 1 ;; *) echo 0 ;; esac)"
+    _run_step "$n" ${log:+"log=$n.log"} "tests=$(case " $* " in *" cargo test "*) echo 1 ;; *) echo 0 ;; esac)"
     if [ -z "$log" ]; then "$@" || rc=$?
-    elif [ -t 1 ]; then
-        tail -n +1 -f $_RUN_TAILPID "$log" 2>/dev/null & _RUN_TAIL=$!
-        CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-always}" "$@" > "$log" 2>&1 || rc=$?
-        sleep 0.3; kill "$_RUN_TAIL" 2>/dev/null || :; wait "$_RUN_TAIL" 2>/dev/null || :; _RUN_TAIL=""
     else
-        "$@" > "$log" 2>&1 || rc=$?
-        cat "$log" 2>/dev/null || :
+        [ ! -t 2 ] || local -x CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-always}"   # cargo asks whether stderr is a terminal, and now it is a pipe
+        trap '' USR1   # a copier is born deaf to it, and hears it when it is ready
+        exec 7> >(trap '' INT TERM HUP; exec python3 -I -S "$copy" "$log" 2>/dev/null); _RUN_COPIERS=$!
+        if [ /dev/fd/1 -ef /dev/fd/2 ]; then exec 8>&7   # both go to one place: one copier, and their order among each other is kept too
+        else exec 8> >(trap '' INT TERM HUP; exec 7>&-; exec python3 -I -S "$copy" "$log" >&2 2>/dev/null); _RUN_COPIERS="$_RUN_COPIERS $!"; fi
+        trap - USR1
+        "$@" >&7 2>&8 7>&- 8>&- || rc=$?
+        _step_copied
     fi
-    _step_end "$n" "$rc"
+    [ "$rc" != 127 ] || command -v "$1" > /dev/null 2>&1 || m="missing=${1##*/}"
+    _step_end "$n" "$rc" ${m:+"$m"}
     return "$rc"
 }
 

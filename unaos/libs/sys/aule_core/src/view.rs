@@ -6,7 +6,7 @@ use crate::board::{Board, Entry};
 use crate::host::{Host, Refused, Stat};
 use crate::keys::{Act, KEYS, Key, act};
 use crate::log::{Log, Source};
-use crate::model::{Red, Run, State, Step, Verdict, last_time};
+use crate::model::{Red, Run, State, Step, Verdict, bad_today, last_time};
 use crate::record::log_name_ok;
 use crate::words;
 use alloc::string::{String, ToString};
@@ -289,7 +289,8 @@ impl View {
         let name = red.map_or(String::new(), |r| name_of(&e.run, r));
         let file = red.and_then(|r| r.result).and_then(|r| step?.results.get(r)?.log.clone()).or_else(|| step?.log.clone());
         match file {
-            None => self.note = Some(if red.is_none() { words::LOG_NOT_BEGUN } else { words::NO_LOG }.to_string()),
+            None if red.is_some() => self.note = Some(words::NO_LOG.to_string()),
+            None => self.note = Some(if over(e) { words::LOG_NEVER } else { words::LOG_NOT_BEGUN }.to_string()),
             Some(f) if !log_name_ok(&f) => self.note = Some(words::LOG_OUTSIDE.to_string()),
             Some(file) => {
                 let mut title = e.run.verb.clone();
@@ -331,22 +332,21 @@ impl View {
 
     fn title(&self) -> Row {
         let b = &self.board;
-        let today = b.now.wall.and_then(|w| words::day_of(w, b.now.offset));
         let running = b.runs.iter().filter(|e| e.state == State::Running).count();
-        let failed = b.runs.iter().filter(|e| {
-            let at = e.run.end.map(|x| x.at.wall);
-            e.state == State::Failed && today.is_some() && at.and_then(|a| words::day_of(a, b.now.offset)) == today
-        });
-        Row::of(Tone::Strong, &col(words::TITLE, 8)).and(Tone::Plain, &words::count_line(running, failed.count()))
+        let bad = b.runs.iter().filter(|e| bad_today(&e.run, e.state, &b.now));
+        Row::of(Tone::Strong, &col(words::TITLE, 8)).and(Tone::Plain, &words::count_line(running, bad.count()))
     }
 
     fn below(&self) -> Vec<Row> {
-        let (shown, all) = (self.board.runs.len(), self.board.all);
-        match shown {
-            0 => vec![Row::of(Tone::Plain, words::EMPTY)],
-            _ if shown < all => vec![Row::of(Tone::Dim, &words::too_many(shown, all))],
-            _ => Vec::new(),
+        let (shown, all, unread) = (self.board.runs.len(), self.board.all, self.board.unread);
+        let mut out = Vec::new();
+        if shown == 0 && unread == 0 {
+            out.push(Row::of(Tone::Plain, words::EMPTY));
+        } else if shown.saturating_add(unread) < all {
+            out.push(Row::of(Tone::Dim, &words::too_many(shown, all)));
         }
+        out.extend((unread > 0).then(|| Row::of(Tone::Warn, &words::unread(unread))));
+        out
     }
 
     fn frame(&self, head: Vec<Row>, list: Vec<Row>, foot: &str) -> Vec<Row> {
@@ -481,7 +481,10 @@ impl View {
         if !r.feats.is_empty() {
             head.push(Row::of(Tone::Dim, &words::features(&r.feats)));
         }
-        if r.steps.iter().any(|s| s.tests && s.end.is_some()) {
+        if r.dirty {
+            head.push(Row::of(Tone::Dim, words::DIRTY_NOTE));
+        }
+        if r.steps.iter().any(Step::uncounted) {
             head.push(Row::of(Tone::Dim, words::NOT_COUNTED_NOTE));
         }
         head.push(Row::default());
@@ -502,7 +505,7 @@ impl View {
                     let s = &r.steps[red.step];
                     let why = match red.result.and_then(|x| s.results.get(x)) {
                         Some(o) => o.why.clone(),
-                        None if s.why.is_empty() => words::failed_step(&s.name, s.code.or(r.end.map(|x| x.code))),
+                        None if s.why.is_empty() => step_failed(r, s),
                         None => s.why.clone(),
                     };
                     Row::of(Tone::Bad, &col("!", 1)).and(Tone::Bad, &col(&name_of(r, red), 36)).and(Tone::Plain, &why)
@@ -534,7 +537,7 @@ impl View {
         } else {
             if s.passed.is_some() || s.not_run() > 0 || !s.results.is_empty() {
                 let of = |v| s.results.iter().filter(|o| o.verdict == v).count() as u64;
-                let passed = s.passed.unwrap_or(0) + of(Verdict::Pass);
+                let passed = s.passed.unwrap_or(0).saturating_add(of(Verdict::Pass));
                 more.push(words::counts(passed, s.not_run(), s.failed.saturating_add(of(Verdict::Fail))));
             }
             if s.uncounted() {
@@ -545,6 +548,8 @@ impl View {
             }
             if !s.whole() && !s.why.is_empty() {
                 more.push(s.why.clone());
+            } else if s.red() {
+                more.extend(words::not_started(s.code, &s.missing));
             }
         }
         Row::of(Tone::Bad, &col(mark, 1))
@@ -563,14 +568,15 @@ impl View {
             head.push_str("   ");
             head += &words::log_reading(&words::size(at), &words::size(o.log.len()));
         }
+        let over = self.entry().is_none_or(over);
         let state = if let Some(r) = o.log.refused {
             words::refused(r)
         } else if o.log.is_empty() {
-            words::LOG_EMPTY
+            if over { words::LOG_EMPTY } else { words::LOG_EMPTY_YET }
         } else if o.log.started_over {
             words::LOG_STARTED_OVER
         } else if o.log.following {
-            words::FOLLOWING
+            if over { words::AT_THE_END } else { words::FOLLOWING }
         } else {
             words::NOT_FOLLOWING
         };
@@ -609,6 +615,15 @@ fn name_of(run: &Run, red: Red) -> String {
     }
 }
 
+fn over(e: &Entry) -> bool {
+    e.run.end.is_some() || matches!(e.state, State::Died | State::Unreadable)
+}
+
+fn step_failed(run: &Run, s: &Step) -> String {
+    let code = s.code.or(run.end.map(|x| x.code));
+    words::failed_step(&s.name, code, words::not_started(code, &s.missing).as_deref())
+}
+
 /// What is red first, then the steps in the order they began, then those that have not.
 fn items(e: &Entry) -> Vec<Item> {
     let mut out: Vec<Item> = e.run.reds(e.state).into_iter().map(Item::Red).collect();
@@ -628,7 +643,7 @@ fn says(e: &Entry, board: &Board) -> Vec<String> {
         State::Failed => match r.reds(e.state).first() {
             Some(red) => {
                 let s = &r.steps[red.step];
-                out.push(words::failed_step(&name_of(r, *red), if red.result.is_some() { None } else { s.code.or(r.end.map(|x| x.code)) }));
+                out.push(if red.result.is_some() { words::failed_step(&name_of(r, *red), None, None) } else { step_failed(r, s) });
             }
             None => out.push(if none { words::FAILED_BEFORE } else { words::FAILED_BETWEEN }.to_string()),
         },
@@ -654,17 +669,17 @@ fn says(e: &Entry, board: &Board) -> Vec<String> {
             out.extend((n > 0).then(|| words::in_part(n)));
             out.extend((lines > 0).then(|| words::in_part_skips(lines)));
             out.extend((uncounted > 0).then(|| words::in_part_uncounted(uncounted)));
+            out.extend(r.plan.is_empty().then(|| words::NO_PLAN.to_string()));
         }
         State::NotKnown => {
             let last = r.steps.iter().filter_map(|s| s.end.or(s.begin)).next_back().or(r.begin).map(|s| s.wall).max(e.output);
             let t = last.and_then(|l| board.now.wall?.checked_sub(l));
-            out.push(words::not_known(&words::time_or(t)));
+            out.push(words::not_known(t.map(words::time).as_deref()));
         }
         State::Passed | State::Running => {}
     }
-    let over = r.end.is_some() || e.state == State::Died;
-    let damaged = r.damaged.saturating_add(u32::from(r.partial && over));
-    out.extend((damaged > 0).then(|| words::damaged(damaged)));
+    let damaged = r.damaged.saturating_add(u32::from(r.partial && over(e)));
+    out.extend((damaged > 0).then(|| words::damaged(damaged, e.state == State::Incomplete)));
     out.extend(r.too_long.then(|| words::TOO_LONG.to_string()));
     out
 }

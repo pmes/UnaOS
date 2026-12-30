@@ -3,7 +3,7 @@
 //! Every run of every worktree, kept up to date within bounds.
 
 use crate::clean::field;
-use crate::host::{Alive, Host, Now, Stat};
+use crate::host::{Alive, Host, Now, Refused, Stat};
 use crate::model::{Run, State, rank, state};
 use crate::record::{HEAD, TAIL, log_name_ok, parse};
 use alloc::string::String;
@@ -33,6 +33,8 @@ pub struct Board {
     pub runs: Vec<Entry>,
     /// How many there are, held or not.
     pub all: usize,
+    /// Records that are there and could not be read when they were last looked for.
+    pub unread: usize,
     pub now: Now,
 }
 
@@ -54,6 +56,7 @@ impl Board {
             names.extend(runs.into_iter().map(|r| (r, t.key, name.clone())));
         }
         self.all = names.len();
+        self.unread = 0;
         names.sort_by(|a, b| b.0.cmp(&a.0)); // the name begins with the time: newest first
         names.truncate(RUNS);
         let mut old = core::mem::take(&mut self.runs);
@@ -70,9 +73,15 @@ impl Board {
     pub fn turn(&mut self, host: &mut dyn Host) {
         self.now = host.now();
         self.runs.sort_by(|a, b| b.id.cmp(&a.id));
-        let mut bytes = 0u64;
+        let (mut bytes, mut unread) = (0u64, 0usize);
         self.runs.retain_mut(|e| {
-            let Ok(stat) = host.stat(e.tree, &e.id, "record") else { return false };
+            let stat = match host.stat(e.tree, &e.id, "record") {
+                Ok(s) => s,
+                Err(why) => {
+                    unread += usize::from(why != Refused::Gone);
+                    return false;
+                }
+            };
             bytes = bytes.saturating_add(stat.len.min((HEAD + TAIL) as u64));
             if bytes > BYTES {
                 return false;
@@ -98,7 +107,9 @@ impl Board {
             e.state = state(&e.run, alive);
             true
         });
-        self.runs.sort_by_key(|e| rank(&e.run, e.state));
+        self.unread = self.unread.saturating_add(unread);
+        let now = &self.now;
+        self.runs.sort_by_key(|e| rank(&e.run, e.state, now));
     }
 }
 

@@ -12,10 +12,10 @@ pub const TITLE: &str = "Builds";
 pub const KEYS_TITLE: &str = "Keys";
 pub const WHAT_IS_RED: &str = "What is red";
 pub const STEPS: &str = "Steps";
-pub const EMPTY: &str = "No builds yet. They show up here when someone runs ./arroyo.";
+pub const EMPTY: &str = "No builds found. They show up here when someone runs ./arroyo in a worktree of this repository.";
 pub const FOOT_RUNS: &str = "Enter opens a build   l its live log   ? keys   q quit";
 pub const FOOT_RUN: &str = "Enter or l opens the log   Esc back   ? keys";
-pub const FOOT_LOG: &str = "f first red line   n next   N previous   Esc back   ? keys";
+pub const FOOT_LOG: &str = "f first error   n next   N previous   Esc back   ? keys";
 pub const FOOT_KEYS: &str = "Esc back";
 
 pub const RUNNING_STEP: &str = "running";
@@ -25,27 +25,36 @@ pub const LEFT_OPEN: &str = "did not finish";
 pub const TIME_NOT_KNOWN: &str = "time not known";
 pub const NOT_COUNTED: &str = "tests not counted";
 pub const DIRTY: &str = "+";
+pub const DIRTY_NOTE: &str = "+ after the commit: files had been changed since that commit.";
 
 pub const NOT_COUNTED_NOTE: &str = "Some tests may have skipped themselves. This view cannot tell.";
 pub const STOPPED_BEFORE: &str = "The build ended early, before its first step. It is not a pass.";
 pub const FAILED_BEFORE: &str = "The build failed before its first step.";
 pub const FAILED_BETWEEN: &str = "The build failed between two steps.";
 pub const DIED_BEFORE: &str = "The build is gone and did not say how it ended. It is not a pass.";
-pub const NO_RESULT: &str = "The build ended without a result. It neither passed nor failed.";
+pub const NO_RESULT: &str = "The build ended without a result. It is not a pass.";
 pub const TOO_LONG: &str = "This record is too long. Only its first part and its end are shown, so it cannot be called passed.";
 pub const UNREADABLE: &str = "This record is in a form this program does not know. A newer version may read it.";
 pub const NO_LOG: &str = "This step keeps no log.";
 pub const LOG_NOT_BEGUN: &str = "The log has not been started yet.";
-pub const LOG_EMPTY: &str = "Nothing in the log yet.";
+pub const LOG_NEVER: &str = "This step did not run, so it has no log.";
+pub const LOG_EMPTY: &str = "There is nothing in this log.";
+pub const LOG_EMPTY_YET: &str = "Nothing in the log yet.";
 pub const LOG_GONE: &str = "The log is not there any more.";
 pub const LOG_OUTSIDE: &str = "This log is outside the build's folder and is not opened from here.";
 pub const LOG_STARTED_OVER: &str = "The log started over. This is the new one.";
 pub const FOLLOWING: &str = "showing new lines as they come";
-pub const NOT_FOLLOWING: &str = "End goes back to the newest line";
+pub const AT_THE_END: &str = "this is the end of the log";
+pub const NOT_FOLLOWING: &str = "press End to go to the last line";
 pub const NO_RED_LINE: &str = "No line in this log looks like an error.";
 pub const NO_RED_YET: &str = "No line so far looks like an error. The log is still being read.";
-pub const NO_MORE_BELOW: &str = "No red line further down.";
-pub const NO_MORE_ABOVE: &str = "No red line further up.";
+pub const NO_MORE_BELOW: &str = "No line further down looks like an error.";
+pub const NO_PLAN: &str = "Nothing failed, but the list of planned steps is missing from the record, so some may not have run.";
+/// Said by the terminal program, and by scripts/run-watch.sh before there is one (a test holds the two together).
+pub const NOT_A_TERMINAL: &str = "This is not a terminal. Try: ./arroyo watch --once";
+pub const BUILDING_VIEW: &str = "Building the view. The first time this takes a few seconds.";
+pub const VIEW_NOT_BUILT: &str = "The view could not be built. The builds themselves are not touched by this.";
+pub const NO_MORE_ABOVE: &str = "No line further up looks like an error.";
 
 pub fn state(s: State) -> &'static str {
     match s {
@@ -56,7 +65,7 @@ pub fn state(s: State) -> &'static str {
         State::Failed => "failed",
         State::NoResult => "no result",
         State::Running => "running",
-        State::Died => "died",
+        State::Died => "gone",
         State::NotKnown => "not known",
         State::Unreadable => "cannot be read",
     }
@@ -123,8 +132,13 @@ pub fn size(n: u64) -> String {
     }
 }
 
-pub fn count_line(running: usize, failed: usize) -> String {
-    format!("{running} running, {failed} failed today")
+/// "1 line", "2 lines".
+fn some(n: u64, one: &str, more: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { more })
+}
+
+pub fn count_line(running: usize, bad: usize) -> String {
+    format!("{running} running, {bad} failed or ended early today")
 }
 pub fn counts(passed: u64, not_run: u64, failed: u64) -> String {
     format!("{passed} passed   {not_run} not run   {failed} failed")
@@ -154,20 +168,21 @@ pub fn was_in(step: &str) -> String {
     format!("it was in {step}")
 }
 pub fn in_part(n: u64) -> String {
-    format!("Nothing failed, but {n} were not run.")
+    format!("Nothing failed, but {} not run.", some(n, "step or test was", "steps or tests were"))
 }
 pub fn in_part_skips(lines: u64) -> String {
-    format!("Nothing failed, but {lines} lines of the boot's log say that something was skipped.")
+    format!("Nothing failed, but {} that something was skipped.", some(lines, "line of the boot's log says", "lines of the boot's log say"))
 }
 pub fn in_part_uncounted(steps: usize) -> String {
-    format!("Nothing failed, but the tests of {steps} steps were not counted, so some may not have run.")
+    format!("Nothing failed, but the tests of {} were not counted, so some may not have run.", some(steps as u64, "step", "steps"))
 }
 pub fn incomplete(n: usize) -> String {
-    format!("The build says it passed, but {n} planned steps did not finish. It is not a pass.")
+    format!("The build says it passed, but {} did not finish. It is not a pass.", some(n as u64, "planned step", "planned steps"))
 }
 pub const INCOMPLETE_RECORD: &str = "The build says it passed, but its record does not show it. It is not a pass.";
-pub fn damaged(n: u32) -> String {
-    format!("{n} lines of this record are damaged and were left out. So it cannot be called passed.")
+pub fn damaged(n: u32, instead_of_passed: bool) -> String {
+    let so = if instead_of_passed { " So it cannot be called passed." } else { "" };
+    format!("{} damaged and left out.{so}", some(u64::from(n), "line of this record is", "lines of this record are"))
 }
 pub fn stopped(step: &str) -> String {
     format!("The build ended early, in {step}. It is not a pass.")
@@ -176,11 +191,25 @@ pub const STOPPED_BETWEEN: &str = "The build ended early, between two steps. It 
 pub fn died(step: &str) -> String {
     format!("The build is gone and did not say how it ended. It was in {step}. It is not a pass.")
 }
-pub fn not_known(t: &str) -> String {
-    format!("Nothing new for {t}. It cannot be seen from here whether the build is still going.")
+pub fn not_known(t: Option<&str>) -> String {
+    let quiet = t.map_or(String::new(), |t| format!("Nothing new for {t}. "));
+    format!("{quiet}It cannot be seen from here whether the build is still going.")
 }
-pub fn failed_step(step: &str, code: Option<u64>) -> String {
-    code.map_or(format!("{step} failed."), |c| format!("{step} failed (exit code {c})."))
+/// Why a command never came to its work, by the two codes a shell has for that.
+pub fn not_started(code: Option<u64>, program: &str) -> Option<String> {
+    match code? {
+        127 if !program.is_empty() => Some(format!("{program} was not found")),
+        127 => Some("a program it needs was not found".to_string()),
+        126 => Some("a program it needs could not be started".to_string()),
+        _ => None,
+    }
+}
+pub fn failed_step(step: &str, code: Option<u64>, why: Option<&str>) -> String {
+    match (why, code) {
+        (Some(w), _) => format!("{step} failed: {w}."),
+        (None, Some(c)) => format!("{step} failed (exit code {c})."),
+        (None, None) => format!("{step} failed."),
+    }
 }
 pub fn last_time(t: &str) -> String {
     format!("last time this took {t}")
@@ -192,7 +221,7 @@ pub fn quiet(t: &str, last: Option<&str>) -> String {
     }
 }
 pub fn skipped_lines(n: u64) -> String {
-    format!("{n} lines say that something was skipped")
+    format!("{} that something was skipped", some(n, "line says", "lines say"))
 }
 pub fn results(done: usize, of: u64) -> String {
     if of > 0 { format!("{done} of {of}") } else { format!("{done} done") }
@@ -200,16 +229,19 @@ pub fn results(done: usize, of: u64) -> String {
 pub fn too_many(shown: usize, all: usize) -> String {
     format!("Showing the newest {shown} of {all} builds.")
 }
+pub fn unread(n: usize) -> String {
+    format!("{} there, but you may not read {}.", some(n as u64, "more build is", "more builds are"), if n == 1 { "it" } else { "them" })
+}
 pub fn log_head(size: &str, red: usize, more: bool, ago: Option<&str>) -> String {
     let more = if more { "more than " } else { "" };
     let ago = ago.map_or(String::new(), |a| format!(", last output {a} ago"));
-    format!("{size}, {more}{red} lines that look like errors{ago}")
+    format!("{size}, {more}{}{ago}", some(red as u64, "line that looks like an error", "lines that look like errors"))
 }
 pub fn log_reading(at: &str, of: &str) -> String {
     format!("Reading the log: {at} of {of}")
 }
 pub fn long_line(n: usize) -> String {
-    format!(" (long line: {n} more characters)")
+    format!(" (long line: {})", some(n as u64, "more character", "more characters"))
 }
 pub fn refused(r: Refused) -> &'static str {
     match r {

@@ -41,8 +41,8 @@ pub const KEYS: &[(&str, &str, &[Key], Act)] = &[
     ("Enter", "open", &[Key::Enter], Act::Open),
     ("Esc", "back", &[Key::Back], Act::Back),
     ("l", "open the live log", &[Key::Char('l')], Act::Log),
-    ("f", "first red line", &[Key::Char('f')], Act::First),
-    ("n, N", "next, previous red line", &[Key::Char('n')], Act::Next),
+    ("f", "first line that looks like an error", &[Key::Char('f')], Act::First),
+    ("n, N", "the next, the previous one", &[Key::Char('n')], Act::Next),
     ("?", "these keys", &[Key::Char('?'), Key::Help], Act::Help),
     ("q", "quit; the builds go on", &[Key::Char('q')], Act::Quit),
 ];
