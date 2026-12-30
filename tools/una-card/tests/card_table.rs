@@ -160,6 +160,22 @@ fn both_trees_are_on_p1_and_the_card_repeats() {
     let moved: Vec<usize> = (0..a.len()).filter(|&i| a[i] != one[i]).collect();
     assert!(!moved.is_empty() && moved.iter().all(|&i| matches!(i % 32, 14..=19 | 22..=25)), "{moved:?}");
     assert_eq!(esp_files(&a).0.volume_id, esp_files(&one).0.volume_id);
+    // A card file and two sticks written with dd: `resalt` tells them apart, each time anew, and starts no program.
+    let serials: Vec<u32> = ["a.img", "b.img"].iter().map(|f| {
+        let o = una_card(&["resalt", &p(f)]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        esp_files(&fs::read(dir.join(f)).unwrap()).0.volume_id
+    }).collect();
+    assert!(serials[0] != serials[1] && !serials.contains(&esp_files(&a).0.volume_id), "{serials:x?}");
+    assert!(!una_card(&["resalt", &p("esp/kernel.elf")]).status.success() && fs::read(dir.join("esp/kernel.elf")).unwrap() == big);
+    // A device that cannot hold the card is refused and is still there. The link keeps a wrong una-card off /dev/null itself.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("/dev/null", dir.join("device")).unwrap();
+        let (ok, said, _) = dated("device", "1");
+        assert!(!ok && said.contains("0 sectors, and the card needs") && said.contains("no whole card"), "{said}");
+        assert!(dir.join("device").is_symlink(), "una-card removed the device");
+    }
     let (ok, said, _) = dated("c.img", "yesterday");
     assert!(!ok && said.contains("seconds since 1970"), "{said}");
 
