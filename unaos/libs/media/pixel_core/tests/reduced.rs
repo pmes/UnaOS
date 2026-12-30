@@ -323,3 +323,20 @@ fn planes_that_are_made_are_not_asked_for_twice() {
         assert!(decode_reduced_within(b, SCREEN, &show_on(heap)).is_err());
     });
 }
+
+/// R13 of the review of fc202fdde: the same of a drawing. Its 12 MB are there when it is drawn, and are not asked for again.
+#[cfg(feature = "svg")]
+#[test]
+fn a_drawing_that_is_made_is_not_asked_for_twice() {
+    static BEFORE: AtomicUsize = AtomicUsize::new(0);
+    let svg = || b"<svg xmlns='http://www.w3.org/2000/svg' width='2000' height='1500'><rect width='900' height='900' fill='red'/></svg>".to_vec();
+    within("a_drawing_that_is_made_is_not_asked_for_twice", 120, 128, svg, |b| {
+        BEFORE.store(live(), Relaxed);
+        let heap = Heap { free: || (34 * MIB).saturating_sub(live().saturating_sub(BEFORE.load(Relaxed))), keep: 16 << 20, cap: 16 << 20 };
+        let r = pixel_core::decode_first_frame_within(b, &still_on(heap)).map(|i| (i.width, i.height));
+        assert_eq!(r, Ok((2000, 1500)));
+        // and a heap that cannot bear it is still asked
+        let heap = Heap { free: || (26 * MIB).saturating_sub(live().saturating_sub(BEFORE.load(Relaxed))), ..heap };
+        assert!(pixel_core::decode_first_frame_within(b, &still_on(heap)).is_err());
+    });
+}

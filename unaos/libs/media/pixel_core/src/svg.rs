@@ -131,6 +131,6 @@ fn render(svg: &svg_core::Svg, w: u32, h: u32, fonts: Option<&FontSet>, budget: 
         return Err(over(s));
     }
     let rgba = r.map_err(map_err)?;
-    budget.take(rgba.len() as u64)?;
+    budget.made(rgba.len() as u64)?;
     Ok(Image::still(w, h, rgba))
 }
