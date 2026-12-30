@@ -1,4 +1,4 @@
-CODECSIZE (LEDGER SR10630-SR10637): every number a stream states that sizes a buffer, a loop, an index or a slice in the four video
+CODECSIZE (LEDGER SR10630-SR10642): every number a stream states that sizes a buffer, a loop, an index or a slice in the four video
 cores, and what bounds it. "was" is 48f9cd707; no "was" means the bound was already there. Paths are under unaos/libs/media/<crate>/src/.
 All four crates are `#![forbid(unsafe_code)]`, and yuv_core, the one crate they link, has no `unsafe` either: nothing reachable from
 stream bytes is unsafe.
@@ -8,11 +8,13 @@ what is repeated is counted (macroblocks once a picture, tiles once a frame, eve
 READ means every line of the file was read for table indexes, neighbour accesses at a frame, tile or slice edge, vectors, offsets and loop
 bounds. Files that hold only constants (tables.rs, consts.rs) were read for their dimensions, not number by number.
 
-One budget (SR10636, SR10637) for every core: the crate unaos/libs/sys/budget_core. Budget { max_pixels, max_bytes, max_work, live, stop }: a
+One budget (SR10636-SR10638) for every core: the crate unaos/libs/sys/budget_core. Budget { max_output, max_bytes, max_work, live, stop }: a
 frame's samples, the bytes held at one moment, the work of one call, the caller's heap, asked again at each allocation, with an Account several
-decoders draw on, and a question whether anybody still waits. Refused { Pixels, Bytes, Work, Memory, Stopped } says which: `Error::Refused`
+decoders draw on, and a question whether anybody still waits. Refused { Output, Bytes, Work, Memory, Stopped } says which: `Error::Refused`
 (vp8_core: `Error::Malformed` with its words, until pixel_core's webp.rs takes the variant), and `Error::refusal` in every core.
 A buffer grows through the Meter alone (`room`, `filled`, `copied`, `append`, `push`), and each growth asks max_bytes, the account and the live heap first.
+In every crate that links budget_core each line that takes a buffer says `// bounded: <by what>` or goes through the Meter; budget_core's test
+`buffers_beside_the_meter_say_their_bound` reads the sources and holds it (hevc_core: 69 lines open).
 
 THE UNIT OF WORK IS A COUNT, NOT A TIME: one basic step on one item (a sample, coefficient or decoded symbol read, one add, multiply, compare or
 table look-up, written), or eight plain bytes cleared or copied. Costs are constants in each crate's limits.rs, the dearest tools assumed, and are not
@@ -28,14 +30,15 @@ stretch is 1.2 x 10^6, where a whole frame's restoration was one). A decoder out
   av1    374                                                         2.5 x 10^10
 
 NO CORE HAS A DEFAULT. Who passes what:
-kernel: links vp8_core alone (pixel_core's lossy WebP, `decode_key_frame_strict`): 2^27 pixels, 384 MiB, and four times the count of a 64 Mpx
-  still, 3.5 x 10^9 units. A count of the picture's own steps, no time of any machine: how long the kernel's soft-float build takes for it is not measured
-  (QUEUE CODECSIZE-KERNEL-RATE). No heap is asked and nobody can stop it (QUEUE CODECSIZE-WEBP-BUDGET).
+kernel: links vp8_core alone (pixel_core's lossy WebP, `decode_key_frame_strict`): 2^27 samples, 384 MiB, and 5 x 10^8 units (SR10640):
+  about a second by reckoning, not timed (QUEUE CODECSIZE-KERNEL-RATE has the sum). 12 Mpx takes half, 64 Mpx is refused. A host's build (feature
+  `host`) has four times a 64 Mpx still, 3.5 x 10^9. No heap is asked and nobody can stop it (QUEUE CODECSIZE-WEBP-BUDGET).
 STRIA.ELF: 2^26 pixels, 64 MiB, one account for all it has open; a packet 16 pictures' work (`picture_work` of the track, 1280x720 at least), the
-  film 64 at the start and 480 a second of the wall. A film decodes on a worker, an edit on the window's thread.
+  film 64 at the start and 480 a second of the wall. A film decodes on a worker, and so does an edit (desk.rs, SR10639).
 host (gneiss_pal room.rs): one account for the process, half of the memory free (cgroup too; 12 GiB at most) when nobody draws on it. A film's
-  packet 16 pictures' work, 1920x1088 at least. A still: the container's stated pixels (else 2^26), 48 bytes a pixel and 64 MiB, three pictures' work with a
+  packet 16 pictures' work, 1920x1088 at least, the film 64 at the start and 480 a second (room.rs `Film`, SR10640). A still: the container's stated pixels (else 2^26), 48 bytes a pixel and 64 MiB, three pictures' work with a
   tile's row and column past the edge and one 64x64 picture's a tile: 7.5 x 10^10 for 64 Mpx, 1.4 x 10^10 for 12 Mpx; and its caller's stop.
+  Who finds no memory waits its turn, 30 s in all for one asker (a page), ends when the asker goes, and not at all on a tab's own thread (SR10642).
 
 ## vp8_core (kernel by default, through pixel_core's lossy WebP; STRIA.ELF)
 
