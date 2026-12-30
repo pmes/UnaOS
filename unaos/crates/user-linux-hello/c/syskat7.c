@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * syskat7.c -- SYSKAT7.LNX, SELFBUILD7 (LEDGER SR10799): what cargo and rustc ask of threads, signals and execve. Freestanding,
  * static; host-checked on Linux first. argv[1] = a path that is free and may be created.
- *   threads 1..40 live at once, each asleep on a futex, woken by one FUTEX_WAKE; every one ran
+ *   threads 1..64 live at once beside the first, and one more is made or refused with -EAGAIN, each asleep on a futex, woken by one FUTEX_WAKE; every one ran
  *   sigmask 10 a thread blocks every signal: the first thread's mask is unchanged   11 a signal to the process still runs its
  *           handler   12 the thread ends with all blocked: still so   13 a new thread starts with its creator's mask
  *   eintr   20 tgkill(SIGUSR1) to a thread asleep in read(pipe): the read is -EINTR   21 the handler ran in that thread
@@ -13,7 +13,7 @@
  *           52 rename over an existing file replaces it   53 a program shows an execute bit, a text file does not
  *           54 AT_FDCWD with the upper half of the register clear names the working folder
  *   clock   55 REALTIME is a real date and agrees with a file written now   56 MONOTONIC does not go back   57 a bad id is -EINVAL
- * Prints "syskat7 ok threads=40 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok clock=ok clock_ns=<per call> checks=<n>" and exits 0.
+ * Prints "syskat7 ok threads=64 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok clock=ok clock_ns=<per call> checks=<n>" and exits 0.
  */
 typedef unsigned long u64;
 typedef long i64;
@@ -71,7 +71,7 @@ __asm__(
 void krestore(void);
 
 #define THREAD 0x350f00UL /* VM|FS|FILES|SIGHAND|THREAD|SYSVSEM|PARENT_SETTID|CHILD_CLEARTID */
-#define NT 40
+#define NT 64
 #define STK 16384
 #define USR1 10
 #define USR2 12
@@ -102,11 +102,14 @@ static void sleeper(void *a)
 static void t_threads(void)
 {
     int made = 0;
+    i64 more;
     for (int i = 0; i < NT; i++) made += thread(i, sleeper) > 0;
     until(&ran, NT);
+    more = thread(NT + 3, sleeper);
     gate = 1;
     fwake(&gate);
-    CHECK(g_th, 1, made == NT && ran == NT);
+    if (more > 0) join(NT + 3); /* a host has room for it */
+    CHECK(g_th, 1, made == NT && ran >= NT && (more > 0 || more == -11));
     for (int i = 0; i < NT; i++) join(i);
 g_th_end:;
 }

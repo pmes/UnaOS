@@ -70,7 +70,7 @@ static NKEY: AtomicUsize = AtomicUsize::new(0);
 /// `set_tid_address` of a leader that has no thread entry yet: `(pid, va)`.
 static LEADER_CTID: crate::sync::Mutex<Vec<(u32, u64)>> = crate::sync::Mutex::new(Vec::new());
 pub static SPAWNED: AtomicU64 = AtomicU64::new(0);
-/// The most live non-leader threads at once since the last [`reset`].
+/// The most live non-leader threads at once since a reader last set it to 0.
 pub static PEAK: AtomicU64 = AtomicU64::new(0);
 pub static FUTEX_BLOCKED: AtomicU64 = AtomicU64::new(0);
 
@@ -528,7 +528,6 @@ pub fn reset() {
     x86_64::instructions::interrupts::without_interrupts(|| LEADER_CTID.lock().clear());
     fx(|v| v.clear());
     SPAWNED.store(0, Ordering::Release);
-    PEAK.store(0, Ordering::Release);
     FUTEX_BLOCKED.store(0, Ordering::Release);
 }
 

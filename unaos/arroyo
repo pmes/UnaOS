@@ -4185,7 +4185,7 @@ build_selfbuild5_x86() {
     # SYSKAT7.LNX (SELFBUILD7, SR10799): 40 threads, a signal mask per thread, EINTR, close at execve, file times; argv: a free path
     rm -f "$sb/SYSKAT7.LNX"
     if _lnx_kat "$sb/SYSKAT7.LNX" "$c/syskat7.c" -mno-red-zone \
-        && { _lnx_deferred 7 SYSKAT7.LNX || { rm -f "$sb/kat7.tmp"; "$sb/SYSKAT7.LNX" "$sb/kat7.tmp" | grep -q "^syskat7 ok threads=40 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok clock=ok "; }; }; then
+        && { _lnx_deferred 7 SYSKAT7.LNX || { rm -f "$sb/kat7.tmp"; "$sb/SYSKAT7.LNX" "$sb/kat7.tmp" | grep -q "^syskat7 ok threads=64 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok clock=ok "; }; }; then
         cp "$sb/SYSKAT7.LNX" "${WORKSPACE_DIR}/target/SYSKAT7.LNX"
     else
         _sb_skip 7 SYSKAT7.LNX "$(_sb_kat_why "$sb/SYSKAT7.LNX")"; rm -f "${WORKSPACE_DIR}/target/SYSKAT7.LNX"

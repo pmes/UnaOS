@@ -35,7 +35,6 @@ fn run_cap(path: &str, argv: &[&str], ms: u64) -> (Result<Report, String>, Strin
         cap.push_str(l);
         cap.push('\n');
     });
-    THREADS_MAX.fetch_max(super::thread::PEAK.load(core::sync::atomic::Ordering::Acquire), core::sync::atomic::Ordering::AcqRel);
     (r, cap)
 }
 
@@ -73,9 +72,6 @@ fn kat7() -> [&'static str; 4] {
         _ => "fail",
     })
 }
-
-/// The most threads that lived at once in a program run since the fixture started.
-static THREADS_MAX: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 /// `rustc hello.rs`, linked by `LLD.LNX` into `<home>h<i>.lnx`, and the output run: did it all work, and the compile's ms.
 fn hello(home: &str, i: u32, what: &str) -> (bool, u64) {
@@ -159,7 +155,7 @@ pub fn selftest() {
         serial_println!(":: SELFBUILD7: -> SKIP reason={} ::", why);
         return;
     }
-    THREADS_MAX.store(0, core::sync::atomic::Ordering::Release);
+    super::thread::PEAK.store(0, core::sync::atomic::Ordering::Release);
     let (kat, k7) = (kat(), kat7());
     let staged = [super::selfbuild6::RUSTC, super::selfbuild6::HELLO_RS, super::selfbuild6::SH, super::selfbuild6::LLD].iter().all(|p| exists(p));
     let (mut good, mut warm) = (0, 0);
@@ -186,5 +182,5 @@ pub fn selftest() {
     } else {
         "SKIP"
     };
-    serial_println!(":: SELFBUILD7: fionbio={} std_found={}/{} lld_dyn=skip(window) hello_warm_ms={} cargo_version={} cargo_build={} ran={} threads_max={} sigmask={} eintr={} cloexec={} mtime={} -> {} ::", kat, good, RUNS, warm, c[0], c[1], c[2], THREADS_MAX.load(core::sync::atomic::Ordering::Acquire), k7[0], k7[1], k7[2], k7[3], verdict);
+    serial_println!(":: SELFBUILD7: fionbio={} std_found={}/{} lld_dyn=skip(window) hello_warm_ms={} cargo_version={} cargo_build={} ran={} threads_max={} sigmask={} eintr={} cloexec={} mtime={} -> {} ::", kat, good, RUNS, warm, c[0], c[1], c[2], super::thread::PEAK.load(core::sync::atomic::Ordering::Acquire), k7[0], k7[1], k7[2], k7[3], verdict);
 }
