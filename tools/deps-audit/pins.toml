@@ -27,17 +27,3 @@ crate = "cxx-qt-build"
 reason = "moves with cxx-qt (Quartzite `qt` embassy build script runs qmake; no Qt 6 SDK here)"
 ledger = "SR31"
 until = "0.10.0"
-
-[[pin]]
-crate = "gtk4"
-consumers = ["vug"]
-reason = "Vug is outside every workspace (commented out of the root members, no lockfile) so cargo cannot build it to prove a 0.10 -> 0.11 caller move; its manifest moves when Vug rejoins the workspace"
-ledger = "SR31"
-until = "0.11.5"
-
-[[pin]]
-crate = "glib"
-consumers = ["vug"]
-reason = "moves with gtk4 in Vug (outside every workspace; unbuildable as declared)"
-ledger = "SR31"
-until = "0.22.10"
