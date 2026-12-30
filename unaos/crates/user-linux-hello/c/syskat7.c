@@ -350,7 +350,7 @@ static void t_dev(const char *file)
         static char un[400];
         S1(63, un);
         if (un[65] == 'u' && un[66] == 'n' && un[67] == 'a' && un[68] == 'o' && un[69] == 's' && !un[70]) {
-            CHECK(g_dv, 65, S2(82, file, "/dev/null") == -13 && S2(4, file, a) == 0 && S2(82, "/dev/null", two) == -13 && S2(4, two, a) == -2);
+            CHECK(g_dv, 65, S2(82, file, "/dev/null") == -13 && S2(4, file, a) == 0 && S2(82, "/dev/null", "/no-such-name") == -13 && S2(4, "/no-such-name", a) == -2);
             CHECK(g_dv, 65, S1(87, "/dev/null") == -13 && S1(84, "/dev/null") == -13 && S2(83, "/dev/null", 0755) == -17 && S2(83, "/dev/new", 0755) == -13);
             CHECK(g_dv, 65, S4(257, -100, "/dev/new", 0101, 0644) == -13 && S2(82, file, "/dev/new") == -13 && S2(4, "/dev/new", a) == -2);
             CHECK(g_dv, 65, S2(4, "/dev/null", a) == 0 && ((u32)a[3] & 0170000) == 0020000);
