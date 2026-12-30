@@ -631,14 +631,16 @@ fn recover(p: &AhciPort) -> Result<(), Back> {
         if !wait(&|| pr32(abar, port, P_SSTS) & 0xF == DET_PRESENT) {
             return late("no link after the reset");
         }
+        // HERE, before the wait for ready: a controller may keep the drive's first status out of PxTFD until PxSERR.DIAG.X is
+        // clear, and then a clear that comes after that wait never comes. QEMU does not do so: no run in it can tell.
+        pw32(abar, port, P_SERR, pr32(abar, port, P_SERR));
+        pw32(abar, port, P_IS, pr32(abar, port, P_IS));
         if !wait(&|| pr32(abar, port, P_CMD) & PCMD_CR == 0) {
             return late("the command engine does not stop");
         }
         if !wait(&|| pr32(abar, port, P_TFD) & (TFD_BSY | TFD_DRQ) == 0 && diskcmd::inject::reset_ready(h.reset_age())) {
             return late("the disk is still busy after the reset");
         }
-        pw32(abar, port, P_SERR, pr32(abar, port, P_SERR));
-        pw32(abar, port, P_IS, pr32(abar, port, P_IS));
         if pr32(abar, port, P_SIG) != SIG_SATA_DISK || !port_start(abar, port) {
             return failed("the port does not start");
         }
