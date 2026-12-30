@@ -444,7 +444,7 @@ struct St {
     buf: Vec<u32>,
 }
 
-static WIN: AtomicU32 = AtomicU32::new(0);
+pub(crate) static WIN: AtomicU32 = AtomicU32::new(0);
 static ST: crate::sync::Mutex<Option<St>> = crate::sync::Mutex::new(None);
 static PROGS: crate::sync::Mutex<Vec<Prog>> = crate::sync::Mutex::new(Vec::new());
 static FILES: crate::sync::Mutex<Vec<search::Hit>> = crate::sync::Mutex::new(Vec::new());
@@ -462,12 +462,6 @@ static PICK: crate::sync::Mutex<Option<Item>> = crate::sync::Mutex::new(None); s
 static LRU: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new());
 static LRU_FOR: crate::sync::Mutex<String> = crate::sync::Mutex::new(String::new());
 static LRU_OWED: AtomicBool = AtomicBool::new(false);
-
-/// The Launcher's window (`tests overlays`).
-#[cfg(feature = "witness")]
-pub fn window() -> u32 {
-    WIN.load(Ordering::Acquire)
-}
 
 /// Is the Launcher up?
 pub fn is_open() -> bool {
@@ -1099,7 +1093,7 @@ pub fn selftest() {
     let settings_n = sm.len();
     let set_first = items_p.first().map(|i| i.target == "settings").unwrap_or(false);
     // The door, end to end.
-    let open_word = if WIN.load(Ordering::Acquire) != 0 {
+    let open_word = if is_open() {
         "busy"
     } else {
         let opened = key_door(crate::pal::Event::Action(super::keymap::Action::Launcher));

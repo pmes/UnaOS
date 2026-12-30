@@ -10,10 +10,15 @@
 /// `tests updateui`, `tests abimage`.
 #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "wc", feature = "witness"))]
 mod updwit;
+/// `tests kelfstage`.
+#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "wc", feature = "witness"))]
+mod kelfwit;
 
 /// `tests::call` and the partition fixture ask through this (`pathwit::ensure`): no file of an ordinary image names this one.
 pub fn ensure() {
     *crate::tests::UNJUDGED.lock() = Some(|name, port| if name == "install" { root_disk(port) } else { said(name) });
+    #[cfg(not(feature = "login"))]
+    register();
 }
 
 /// The fixtures of this file and one more, once the sign-in they need is in place (`latewit`'s seat).
@@ -21,6 +26,7 @@ pub fn register() {
     #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "wc"))]
     {
         crate::tests::register_root("abimage", updwit::abimage_selftest);
+        crate::tests::register_root("kelfstage", kelfwit::kelfstage_selftest);
         crate::tests::register_root("updateui", updwit::updateui_selftest);
     }
     // the card's type registry may be built already, and then nothing of this boot stamps it
@@ -68,4 +74,23 @@ fn picture() -> bool {
     return crate::video::wallpaper::owns_backdrop();
     #[cfg(not(all(feature = "facet", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))))]
     false
+}
+
+/// Two paints compared (`probe`) say nothing when a word of one fell to the bitmap face because the font lock was busy
+/// (`text::contended`, FONTLOCKBUSY): compared again then, at most 16 times. A difference with the font to itself stands.
+#[cfg(all(feature = "witness", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+pub fn one_face<T>(probe: fn() -> T, ok: fn(&T) -> bool) -> T {
+    let mut n = 0;
+    loop {
+        let busy = crate::video::text::contended();
+        let r = probe();
+        let fell = crate::video::text::contended() - busy;
+        n += 1;
+        if ok(&r) || fell == 0 || n == 16 {
+            if n > 1 {
+                serial_println!("[scrollview] compared n={} times, words in the other face the last time={}", n, fell);
+            }
+            return r;
+        }
+    }
 }

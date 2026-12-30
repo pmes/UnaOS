@@ -5,7 +5,7 @@
 //! the mechanism is `docs/dev/OS/10_INSTALL/ab-image.md`. Every ESP write here is the UPDATER's, through
 //! `bootfat::fat_unlock(Writer::Updater, …)` (BP-storage-4, R99), and is said on the wire.
 //!
-//! * [`stage_image`]`(path)`: the image copied to [`NXT`] in 1 MiB chunks and re-read against its CRC-32 while an update
+//! * [`stage_core`]: the image copied to [`NXT`] in 1 MiB chunks and re-read against its CRC-32 while an update
 //!   staged earlier stays as it is, then [`swap_on`]: `KERNEL.NEW` in one step that a failure undoes (STAGEKEEP SR10991), `SHUTDOWN.REC := why=staged` (a stale `why=user` from
 //!   an earlier restart never arms THIS stage), and `STAGE.REC` written LAST. `[update] staged kelf=<max_vaddr> …`.
 //! * [`note_user_shutdown`]: from `power::prelude` — the one funnel of the user's Restart / Shut Down (shell verbs and
@@ -16,7 +16,7 @@
 //!   OLD, remove `STAGE.REC`, `SHUTDOWN.REC := why=promoted`. The loader opens the other slot when its pick is
 //!   missing, so a promotion torn between the two renames still boots the image that just passed.
 //!
-//! * [`verb`]: `stage <path>` (STAGEVERB B690) — the operator's word over [`stage_image`]; it prints what was staged
+//! * [`verb`]: `stage <path>` (STAGEVERB B690) — the operator's word over [`stage_core`]; it prints what was staged
 //!   or why it was refused, and the switch stays the loader's after the user's own restart.
 //!
 //! `tests abimage` (`fs/notrun/updwit.rs`): stage a copy of the running kernel, assert the record, assert `abslot::decide`'s four cases,
@@ -35,7 +35,7 @@
 //! * [`volumes`] / [`candidates_in`]: the removable volumes (`fs::removable::mounted_names`, `/volumes/<stick>`) whose
 //!   root carries `KERNEL.ELF` (or an `UnaOS-*.img`) AND `SRC.SHA` (the stick's own build).
 //! * [`stage_from`]`(vol)` / [`stage_from_in`]: the administrator gate the `stage` verb's arm asks, then
-//!   [`stage_image`]'s own path; `[update] ui stage from=<vol> sha=<8> -> staged|refused:<why>`.
+//!   [`stage_core`]'s own path; `[update] ui stage from=<vol> sha=<8> -> staged|refused:<why>`.
 //! * [`SIDECAR`] `UPDATE.REC` (`src= sha= at= kelf= [fell=<boot n>]`): the kernel's note beside the loader's two
 //!   records; written before `STAGE.REC`, read only when its `kelf=` matches; the loader never reads it. `fell=` is
 //!   written once, at the first DESKTOPBUILT after the loader's fallback ([`desktop_built`] -> `settle`).
@@ -81,22 +81,29 @@ fn esp(name: &str) -> String {
 /// BUSYLEFT (SR10242): `Ok(false)` only when the name is absent; a stat that fails is `Err`, never "absent" (heal,
 /// promote and drop decided on it).
 fn exists(mt: &MountTable, name: &str) -> Result<bool, &'static str> {
-    match mt.stat(&esp(name)) {
-        Ok(_) => Ok(true),
-        Err(VfsError::NoSuchPath | VfsError::NoSuchVolume) => Ok(false),
-        Err(_) => Err("esp-unreadable"),
-    }
+    Ok(found(mt.stat(&esp(name)))?.is_some())
 }
 
 /// BUSYLEFT (SR10242): one small ESP file whole, through the ONE whole-file reader (`MountTable::read_whole`):
 /// `Ok(None)` absent, `Err` unreadable, short or larger than `max` (the loader reads an oversized record as a prefix;
 /// the kernel refuses it, so it neither promotes nor arms from it — fails closed).
 fn read_small(mt: &MountTable, name: &str, max: usize) -> Result<Option<Vec<u8>>, &'static str> {
-    match mt.read_whole(&esp(name), max) {
+    found(mt.read_whole(&esp(name), max))
+}
+
+/// `Ok(None)`: there is no such file; `Err`: it could not be asked.
+fn found<T>(r: Result<T, VfsError>) -> Result<Option<T>, &'static str> {
+    match r {
         Ok(b) => Ok(Some(b)),
         Err(VfsError::NoSuchPath | VfsError::NoSuchVolume) => Ok(None),
         Err(_) => Err("esp-unreadable"),
     }
+}
+
+/// The updater's hold on the startup partition, for the write `why`.
+fn unlock(why: &str) -> Result<bootfat::FatUnlock, &'static str> {
+    let u = bootfat::fat_unlock(Writer::Updater, why);
+    if bootfat::allows() { Ok(u) } else { Err("esp-locked") }
 }
 
 /// One record off the ESP: `Ok(None)` absent, `Err` unreadable (BUSYLEFT SR10242: was one `None`).
@@ -105,7 +112,7 @@ pub(crate) fn read_rec(mt: &MountTable, name: &str) -> Result<Option<Vec<u8>>, &
 }
 
 /// Replace a whole small file (create, or truncate to 0) and write `bytes`.
-fn put(mt: &MountTable, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
+pub(crate) fn put(mt: &MountTable, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
     let p = esp(name);
     if mt.stat(&p).is_ok() {
         mt.truncate(&p, 0, KERNEL_PRINCIPAL).map_err(|e| on_esp(e, "truncate"))?;
@@ -115,7 +122,7 @@ fn put(mt: &MountTable, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
     mt.write_all_at(&p, 0, bytes, KERNEL_PRINCIPAL).map(|_| ()).map_err(|e| on_esp(e, "write")) // VFSPUTSWEEP (B983)
 }
 
-fn drop_file(mt: &MountTable, name: &str) -> Result<(), &'static str> {
+pub(crate) fn drop_file(mt: &MountTable, name: &str) -> Result<(), &'static str> {
     if !exists(mt, name)? {
         return Ok(());
     }
@@ -173,16 +180,6 @@ pub struct Staged {
     pub sha: [u8; 32],
 }
 
-/// KELFSTAGE: `KELF.SHA`'s bytes (at most `kelfsha::MAX`); `Ok(None)` when absent, `Err` unreadable (BUSYLEFT SR10242).
-fn read_kelf(mt: &MountTable) -> Result<Option<Vec<u8>>, &'static str> {
-    read_small(mt, kelfsha::NAME, kelfsha::MAX)
-}
-
-/// KELFSTAGE: `KELF.SHA` as the namespace holds it (`tests kelfstage`).
-pub fn kelf_record() -> Result<Option<Vec<u8>>, &'static str> {
-    read_kelf(&crate::shell::vfs_mount_table())
-}
-
 /// KELFSTAGE: replace `slot`'s row (`None` drops it). No record and nothing to add = nothing written.
 fn kelf_put_row<E: Esp>(e: &mut E, slot: u8, row: Option<&[u8]>) -> Result<(), &'static str> {
     let old = e.get(kelfsha::NAME)?; // BUSYACCOUNTS (SR10241): an unreadable record is never "no record" — rebuilt from nothing it would drop the other slot's row (that image then boots unverified); nothing is written
@@ -230,13 +227,6 @@ pub fn should_promote(staged: bool, trial: bool, booted: Option<u8>) -> bool {
         Some(slot) => slot == 1,
         None => staged,
     }
-}
-
-/// Stage `path` (any readable path in the namespace) as `KERNEL.NEW`. The running image is untouched; the switch is
-/// the loader's, after the user's own restart.
-pub fn stage_image(path: &str) -> Result<Staged, &'static str> {
-    let mt = crate::shell::vfs_mount_table();
-    stage_core(&mt, path, path, "-", false)
 }
 
 /// Is an update staged, whole?
@@ -370,10 +360,11 @@ pub(crate) fn swap_on<E: Esp>(e: &mut E, row: &[u8], rec: &[u8], side: &[u8]) ->
     Ok(())
 }
 
-/// [`stage_image`]'s body: the source is read through `src` (the namespace, or the fixture's RAM volume), every ESP
+/// Stage `path` as `KERNEL.NEW`; the running image is untouched, and the switch is the loader's, after the user's own
+/// restart. The source is read through `src` (the namespace, or the fixture's RAM volume), every ESP
 /// write goes through the namespace's `/boot`. `from` and `sha` land in the [`SIDECAR`] (the pane's "from where").
 /// `replace`: the person was told [`ONE_ROOM`] and went on.
-fn stage_core(src: &MountTable, path: &str, from: &str, src_sha: &str, replace: bool) -> Result<Staged, &'static str> {
+pub(crate) fn stage_core(src: &MountTable, path: &str, from: &str, src_sha: &str, replace: bool) -> Result<Staged, &'static str> {
     if let Some(w) = bootfat::no_update() { return Err(w); } // said before anything is read or unlocked
     let mt = crate::shell::vfs_mount_table();
     let st = src.stat(path).map_err(|e| on_src(e, "source-missing"))?;
@@ -382,10 +373,7 @@ fn stage_core(src: &MountTable, path: &str, from: &str, src_sha: &str, replace: 
     }
     let head = src.read(path, 0, (st.size as usize).min(64 << 10)).map_err(|e| on_src(e, "source-read"))?;
     let kelf = kelf_of(&head).ok_or("not-a-kernel-elf")?;
-    let _unlock = bootfat::fat_unlock(Writer::Updater, "KERNEL.NEW + KELF.SHA + STAGE.REC");
-    if !bootfat::allows() {
-        return Err("esp-locked");
-    }
+    let _unlock = unlock("KERNEL.NEW + KELF.SHA + STAGE.REC")?;
     heal(&mt)?;
     drop_file(&mt, abslot::OLD)?;
     let earlier = pending(&mut Fat(&mt))?;
@@ -433,7 +421,7 @@ pub(crate) fn after(s: String, gone: bool) -> String {
     if gone { s + " No update is set aside now." } else { s }
 }
 
-/// `stage <path>` (STAGEVERB B690, BP-bar-8): stage a kernel ELF as `KERNEL.NEW` through [`stage_image`]. The shell's
+/// `stage <path>` (STAGEVERB B690, BP-bar-8): stage a kernel ELF as `KERNEL.NEW` through [`stage_core`]. The shell's
 /// arm (`shell.rs`) and `tests abimage`'s verb leg call this one fn; `out` is the console line.
 pub fn verb(out: &mut dyn FnMut(&str), args: &[&str]) {
     let (path, replace) = match args {
@@ -457,26 +445,12 @@ pub fn verb(out: &mut dyn FnMut(&str), args: &[&str]) {
     }
 }
 
-/// FIXTURESAFE (SR10275): the first slot file now on the ESP that [`unstage`] would remove, with why (`name-exists name=…`), or `None`. The two fixtures
-/// that stage and unstage (`tests abimage`, `tests kelfstage`) run only on `None`.
-pub fn slot_taken() -> Option<String> {
-    let mt = crate::shell::vfs_mount_table();
-    [abslot::STAGE, abslot::NEW, NXT, PRV, SIDECAR, abslot::SHUTDOWN].into_iter().find(|n| crate::fs::fixture::taken(&mt, &esp(n)))
-        .map(|n| format!("{} name={}", crate::fs::fixture::taken_word(&mt, &esp(n)), n))
-}
-
 /// Remove a stage (`tests abimage`'s cleanup; also an operator's "never mind").
 pub fn unstage() -> Result<(), &'static str> {
     let mt = crate::shell::vfs_mount_table();
-    let _unlock = bootfat::fat_unlock(Writer::Updater, "unstage");
-    if !bootfat::allows() {
-        return Err("esp-locked");
-    }
+    let _unlock = unlock("unstage")?;
     heal(&mt)?;
-    drop_file(&mt, abslot::STAGE)?;
-    drop_file(&mt, abslot::NEW)?;
-    kelf_put_row(&mut Fat(&mt), kelfsha::SLOT_B, None)?; // KELFSTAGE: no KERNEL.NEW, no B row
-    drop_file(&mt, SIDECAR)?;
+    clear(&mt)?; // KELFSTAGE: no KERNEL.NEW, no B row
     drop_file(&mt, abslot::SHUTDOWN)
 }
 
@@ -493,8 +467,7 @@ pub fn note_user_shutdown(action: &str) {
     if !abslot::staged(stage.as_deref()) {
         return;
     }
-    let _unlock = bootfat::fat_unlock(Writer::Updater, "SHUTDOWN.REC why=user");
-    let r = if bootfat::allows() { put(&mt, abslot::SHUTDOWN, abslot::REC_USER) } else { Err("esp-locked") };
+    let r = unlock("SHUTDOWN.REC why=user").and_then(|_u| put(&mt, abslot::SHUTDOWN, abslot::REC_USER));
     match r {
         Ok(()) => serial_println!("[update] shutdown record why=user act={} (the staged image boots next)", action),
         Err(e) => serial_println!("[update] shutdown record why=user act={} -> FAILED {} (the current image boots next)", action, e),
@@ -513,11 +486,8 @@ pub fn desktop_built(pass: bool) {
     };
     if next {
         // STAGEWINDOW: a promotion or a stage was cut between its steps — settle it before anything reads it.
-        let _unlock = bootfat::fat_unlock(Writer::Updater, "settle a cut update");
-        if bootfat::allows() {
-            if let Err(e) = heal(&mt) {
-                serial_println!("[update] settle a cut update -> FAILED {}", e);
-            }
+        if let Err(e) = unlock("settle a cut update").and_then(|_u| heal(&mt)) {
+            serial_println!("[update] settle a cut update -> FAILED {}", e);
         }
     }
     settle(&mt);
@@ -683,10 +653,7 @@ pub(crate) fn promote_on<E: Esp>(e: &mut E) -> Result<&'static str, &'static str
 }
 
 fn promote(mt: &MountTable) -> Result<&'static str, &'static str> {
-    let _unlock = bootfat::fat_unlock(Writer::Updater, "promote KERNEL.NEW -> KERNEL.ELF");
-    if !bootfat::allows() {
-        return Err("esp-locked");
-    }
+    let _unlock = unlock("promote KERNEL.NEW -> KERNEL.ELF")?;
     drop_file(mt, SIDECAR)?; // UPDATEUI (B726): the kernel's note goes with the stage
     promote_on(&mut Fat(mt))
 }
@@ -785,7 +752,7 @@ fn boot_n() -> u64 {
 
 /// At the boot's DESKTOPBUILT verdict: the first boot after the loader's fallback notes which boot it was (`fell=` in
 /// the [`SIDECAR`], once) — the row then says "set aside (boot <n>)" on every later boot. `Some(n)` when it wrote.
-fn settle(mt: &MountTable) -> Option<u64> {
+pub(crate) fn settle(mt: &MountTable) -> Option<u64> {
     // BUSYLEFT (SR10242): any record unreadable -> nothing written (the provenance note is never rebuilt from nothing).
     let (Ok(stage), Ok(shut), Ok(new), Ok(side)) = (read_rec(mt, abslot::STAGE), read_rec(mt, abslot::SHUTDOWN), exists(mt, abslot::NEW), read_rec(mt, SIDECAR)) else {
         serial_println!("[update] set-aside note: a record is unreadable -> not written this boot");
@@ -800,8 +767,7 @@ fn settle(mt: &MountTable) -> Option<u64> {
     let n = boot_n();
     let base = side.as_deref().map(|r| String::from(core::str::from_utf8(r).unwrap_or("").trim_end())).filter(|s| !s.is_empty()).unwrap_or_else(|| String::from("src=- sha=- at=0 kelf=0x0"));
     let line = format!("{} fell={}\n", base, n);
-    let _unlock = bootfat::fat_unlock(Writer::Updater, "UPDATE.REC fell=");
-    let r = if bootfat::allows() { put(mt, SIDECAR, line.as_bytes()) } else { Err("esp-locked") };
+    let r = unlock("UPDATE.REC fell=").and_then(|_u| put(mt, SIDECAR, line.as_bytes()));
     let kelf = side.as_deref().and_then(|r| abslot::field(r, b"kelf")).and_then(abslot::parse_hex).unwrap_or(0);
     match r {
         Ok(()) => serial_println!("[update] set aside kelf={:#x} boot={} (the trial never reached the desktop; Settings > About offers Remove)", kelf, n),
@@ -869,7 +835,7 @@ pub fn volumes() -> Vec<Candidate> {
 }
 
 /// Stage `/volumes/<vol>`'s image through `src`: the administrator gate the `stage` verb's arm asks (R100), the
-/// volume's probe (an image and its `SRC.SHA`), then [`stage_image`]'s own path. One wire line either way; `Err` is the
+/// volume's probe (an image and its `SRC.SHA`), then [`stage_core`]'s own path. One wire line either way; `Err` is the
 /// sentence for a person ([`says`]), the code goes to the wire only.
 pub fn stage_from_in(src: &MountTable, vol: &str, replace: bool) -> Result<Staged, String> {
     let mut sha = String::from("-");
@@ -943,17 +909,4 @@ pub fn remove_set_aside() -> Result<(), &'static str> {
         Err(w) => serial_println!("[update] ui remove -> refused:{}", w),
     }
     r
-}
-
-/// The fixture's stand-in for the LOADER's fallback write (`abslot::Write::Fallback`: `why=fallback`, `STAGE.REC`
-/// removed), then the next boot's [`settle`]. `Some(boot n)` when the note was written.
-pub fn fixture_fallback() -> Option<u64> {
-    let mt = crate::shell::vfs_mount_table();
-    {
-        let _unlock = bootfat::fat_unlock(Writer::Updater, "fixture: the loader's fallback write");
-        if !bootfat::allows() || drop_file(&mt, abslot::STAGE).is_err() || put(&mt, abslot::SHUTDOWN, abslot::REC_FALLBACK).is_err() {
-            return None;
-        }
-    }
-    settle(&mt)
 }

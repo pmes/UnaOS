@@ -815,11 +815,16 @@ fn text_at(st: &mut State, x: usize, y: usize, clip: usize, t: &str, ink: u32, b
     super::metrics::text(&mut st.surf, super::metrics::size(w), super::metrics::size(h), clip, x, y, t.as_bytes(), ink, bold, face)
 }
 
+/// How the next queued text may take two lines (`textscale::Run::lab`).
+fn may_wrap(st: &mut State, how: u8) {
+    if let Some(q) = &mut st.runs { q.lab |= how; }
+}
+
 /// A row's text in `ink`, vertically centred in row `r`, clipped at the controls' right edge.
 fn txt_ink(st: &mut State, x: usize, r: usize, t: &str, ink: u32) {
     let face = super::text::Face::Ui; // KERNELFONT: labels in the UI face
     let ch = super::metrics::lcell_h(face);
-    if let Some(q) = st.runs.as_mut().filter(|q| q.armed) { q.lab = true; } text_at(st, x, row_top(r) + (ROW_H() - ch) / 2, CTRL_R.max(x + 1), t, ink, false, face); // TEXTSCALE3 (B849): a row label's run — `textscale::flush` may split it into two lines (`stack`)
+    may_wrap(st, 1); text_at(st, x, row_top(r) + (ROW_H() - ch) / 2, CTRL_R.max(x + 1), t, ink, false, face); // TEXTSCALE3 (B849): a row label's run — `textscale::flush` may split it into two lines (`stack`)
 }
 
 /// A row's label (the primary ink).
@@ -4587,7 +4592,7 @@ fn security_service() {
 // on the settings service pass ([`sysimg::service`]); the painter reads the model the pass left.
 #[cfg(all(target_arch = "x86_64", feature = "installdemo"))]
 pub(crate) mod sysimg {
-    use super::{btn_at, groups, mid_y, txt, txt2, txt_ink, State, BTN_H, LABEL_X, ROWS};
+    use super::{btn_at, groups, may_wrap, mid_y, txt, txt2, txt_ink, State, BTN_H, LABEL_X, ROWS};
     use crate::install::abimage::{self, Candidate, Status};
     use crate::video::theme;
     use alloc::format;
@@ -4618,28 +4623,26 @@ pub(crate) mod sysimg {
     pub const NOTE_STAGED: &str = "Restart to try it — falls back by itself if it does not reach the desktop";
     pub const NOTE_NONE_FOUND: &str = "No removable volume carries an UnaOS image with its SRC.SHA";
 
-    /// What the service pass owes.
-    enum Owed {
+    /// What the service pass owes (a press's latch; `tests updateui` sets it directly).
+    pub enum Owed {
         None,
         Stage(String),
         Remove,
     }
 
-    struct Model {
+    pub struct Model {
         st: Option<Status>,
-        cands: Vec<Candidate>,
+        pub cands: Vec<Candidate>,
         /// The volume list is open in the button row.
         picking: bool,
         /// The status was read since the tab became visible.
         fresh: bool,
-        owed: Owed,
+        pub owed: Owed,
         /// The last action's outcome (a refusal), shown in the sentence row.
         said: String,
-        /// The volume whose image fits only in place of the staged one, after the pane said so: a second press on it goes on.
-        asked: String,
     }
 
-    static M: crate::sync::Mutex<Model> = crate::sync::Mutex::new(Model { st: None, cands: Vec::new(), picking: false, fresh: false, owed: Owed::None, said: String::new(), asked: String::new() });
+    pub static M: crate::sync::Mutex<Model> = crate::sync::Mutex::new(Model { st: None, cands: Vec::new(), picking: false, fresh: false, owed: Owed::None, said: String::new() });
 
     /// The compact card's mark size (none: the System image rows need its height).
     pub fn card_mark(_full: usize) -> usize {
@@ -4655,14 +4658,14 @@ pub(crate) mod sysimg {
         };
         let (staged, note) = if let Some(s) = &st.staged {
             let when = if s.at == 0 { String::from("time unknown") } else { crate::clock::locale::fmt_stamp_in(&crate::clock::locale::current(), s.at) };
-            (format!("{} from {} · {}", s.sha, s.src, when), String::from(if said.is_empty() { NOTE_STAGED } else { said }))
+            (format!("{} from {} · {}", s.sha, s.src, when), String::from(NOTE_STAGED))
         } else if let Some(n) = st.set_aside {
             let boot = if n == 0 { String::from("boot unknown") } else { format!("boot {}", n) };
-            (String::from("set aside"), if said.is_empty() { format!("The staged image did not reach the desktop and was set aside ({})", boot) } else { String::from(said) })
+            (String::from("set aside"), format!("The staged image did not reach the desktop and was set aside ({})", boot))
         } else {
-            (String::from("nothing staged"), String::from(said))
+            (String::from("nothing staged"), String::new())
         };
-        let note = if picking && cands == 0 && st.set_aside.is_none() { String::from(NOTE_NONE_FOUND) } else { note };
+        let note = if picking && cands == 0 && st.set_aside.is_none() { String::from(NOTE_NONE_FOUND) } else if said.is_empty() { note } else { String::from(said) };
         [run, staged, note]
     }
 
@@ -4679,8 +4682,8 @@ pub(crate) mod sysimg {
         txt2(st, VAL, R_RUN, &lines[0]);
         txt(st, LABEL_X, R_STAGED, "Staged");
         txt2(st, VAL, R_STAGED, &lines[1]);
-        if let Some(q) = st.runs.as_mut().filter(|q| q.armed) { q.wrap = true; }
-        if aside { txt_ink(st, LABEL_X, R_NOTE, &lines[2], theme::text_primary()); } else { txt2(st, LABEL_X, R_NOTE, &lines[2]); }
+        may_wrap(st, 2);
+        txt_ink(st, LABEL_X, R_NOTE, &lines[2], if aside { theme::text_primary() } else { theme::ink_secondary() });
         let y = mid_y(R_BTN, BTN_H());
         if aside {
             btn_at(st, LABEL_X, y, SMALL_W, "Remove", false, false);
@@ -4715,42 +4718,23 @@ pub(crate) mod sysimg {
                 } else if k == n && x % (VOL_W + 10) < SMALL_W {
                     m.picking = false;
                     m.said.clear();
-                    m.asked.clear();
                 }
             } else if x < STAGE_W {
                 m.picking = true;
                 m.said.clear();
-                m.asked.clear();
                 m.fresh = false; // the list is read again on the pass
             }
         }
         super::repaint();
     }
 
-    /// The pane's choice of a volume (the press's latch; `tests updateui` names one directly).
-    pub fn pick(vol: &str) {
-        M.lock().owed = Owed::Stage(String::from(vol));
-    }
-
-    /// The pane's Remove (the press's latch; `tests updateui` presses it directly).
-    pub fn remove() {
-        M.lock().owed = Owed::Remove;
-    }
-
     /// Run what is owed against `src` (the namespace, or the fixture's RAM volumes), then read the status and list
     /// `vols` (`None` = the removable volumes mounted now).
     pub fn run_in(src: &crate::fs::vfs::MountTable, vols: Option<&[String]>) {
         let owed = core::mem::replace(&mut M.lock().owed, Owed::None);
-        let asked = M.lock().asked.clone();
-        let mut ask = if matches!(owed, Owed::None) { asked.clone() } else { String::new() };
+        let replace = M.lock().said == abimage::ONE_ROOM; // the person was told, and pressed a volume again
         let said = match owed {
-            Owed::Stage(v) => Some(match abimage::stage_from_in(src, &v, asked == v) {
-                Ok(_) => String::new(),
-                Err(w) => {
-                    if w == abimage::ONE_ROOM { ask = v; }
-                    w
-                }
-            }),
+            Owed::Stage(v) => Some(abimage::stage_from_in(src, &v, replace).err().unwrap_or_default()),
             Owed::Remove => Some(match abimage::remove_set_aside() {
                 Ok(()) => String::from("The set-aside image was removed"),
                 Err(w) => abimage::says_remove(w),
@@ -4758,19 +4742,15 @@ pub(crate) mod sysimg {
             Owed::None => None,
         };
         let st = abimage::status();
-        let cands = match vols {
-            Some(v) => abimage::candidates_in(src, v),
-            None => abimage::volumes(),
-        };
+        let cands = vols.map_or_else(abimage::volumes, |v| abimage::candidates_in(src, v));
         let mut m = M.lock();
-        m.picking |= !ask.is_empty(); // the volumes stay offered, with Cancel
-        m.asked = ask;
         m.st = Some(st);
         m.cands = cands;
         m.fresh = true;
         if let Some(s) = said {
             m.said = s;
         }
+        m.picking |= m.said == abimage::ONE_ROOM; // the volumes stay offered, with Cancel
         if let Some(w) = crate::fs::bootfat::no_update() {
             m.said = String::from(w); // the pane says it when it opens; the button offers no volume
             m.picking = false;
@@ -4783,33 +4763,21 @@ pub(crate) mod sysimg {
         text_of(m.st.as_ref(), m.picking, m.cands.len(), &m.said)
     }
 
-    /// The volumes the list offers (their leaves), and the last action's outcome — what `tests updateui` reads back.
-    pub fn listed() -> (Vec<String>, String) {
-        let m = M.lock();
-        (m.cands.iter().map(|c| c.vol.clone()).collect(), m.said.clone())
-    }
-
     /// Forget the model (the fixture's clean-up): the next visible pass reads the namespace again.
     pub fn stale() {
         let mut m = M.lock();
         m.fresh = false;
         m.picking = false;
         m.said.clear();
-        m.asked.clear();
     }
 
     /// The settings service pass: while About is showing, read the status once and run any owed action.
     pub(super) fn service() {
-        let vis = super::is_open() && super::cur_tab() == ABOUT;
+        if !super::is_open() || super::cur_tab() != ABOUT {
+            return stale();
+        }
         let due = {
-            let mut m = M.lock();
-            if !vis {
-                m.fresh = false;
-                m.picking = false;
-                m.said.clear();
-                m.asked.clear();
-                return;
-            }
+            let m = M.lock();
             !m.fresh || !matches!(m.owed, Owed::None)
         };
         if due {
@@ -5816,10 +5784,9 @@ pub(crate) mod textscale {
         ink: u32,
         bold: bool,
         face: Face,
-        /// TEXTSCALE3 (B849): a row label (`txt_ink`), which [`stack`] may split into two lines.
-        lab: bool,
-        /// A sentence that takes two lines when it passes its own clip ([`stack`]).
-        wrap: bool,
+        /// TEXTSCALE3 (B849): what [`stack`] may split into two lines: 1 a row label (`txt_ink`) that a control clips, 3 a
+        /// sentence (`sysimg`'s note) that passes its own clip.
+        lab: u8,
     }
 
     /// The paint's text queue: armed while a full paint lays its controls; the drawn runs' rects (logical
@@ -5831,16 +5798,14 @@ pub(crate) mod textscale {
         pub(super) drawn: Vec<[u16; 4]>,
         pub(super) clipped: u32,
         /// TEXTSCALE3 (B849): the next queued run is a row label (set by `txt_ink`, taken by [`queue`]).
-        pub(super) lab: bool,
+        pub(super) lab: u8,
         /// TEXTSCALE3 (B849): how many row labels [`stack`] split into two lines.
         pub(super) stacked: u32,
-        /// The next queued run is a sentence (`sysimg`'s note, a row with nothing beside it; taken by [`queue`]).
-        pub(super) wrap: bool,
     }
 
     impl Queue {
         pub(super) fn armed() -> Queue {
-            Queue { armed: true, runs: Vec::new(), from: 0, drawn: Vec::new(), clipped: 0, lab: false, stacked: 0, wrap: false }
+            Queue { armed: true, runs: Vec::new(), from: 0, drawn: Vec::new(), clipped: 0, lab: 0, stacked: 0 }
         }
     }
 
@@ -5848,8 +5813,8 @@ pub(crate) mod textscale {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn queue(q: &mut Queue, x: usize, y: usize, clip: usize, t: &str, ink: u32, bold: bool, face: Face) -> usize {
         let pen = metrics::to_logical(metrics::edge(x) + crate::video::text::advance(t.as_bytes(), bold, metrics::native_face(face)));
-        let lab = core::mem::replace(&mut q.lab, false);
-        q.runs.push(Run { x, y, clip, pen, t: String::from(t), ink, bold, face, lab, wrap: core::mem::take(&mut q.wrap) });
+        let lab = core::mem::take(&mut q.lab);
+        q.runs.push(Run { x, y, clip, pen, t: String::from(t), ink, bold, face, lab });
         pen
     }
 
@@ -5875,7 +5840,7 @@ pub(crate) mod textscale {
                     clip = clip.min(o.x.saturating_sub(GAP).max(r.x + 1));
                 }
             }
-            if (clip < r.clip && r.lab || r.wrap && r.pen > clip) && stack(&mut st.surf, pw, ph, &mut q, r, clip) {
+            if (clip < r.clip && r.lab > 0 || r.lab == 3 && r.pen > clip) && stack(&mut st.surf, pw, ph, &mut q, r, clip) {
                 continue; // TEXTSCALE3 (B849): the label drew as two lines inside its row
             }
             if clip < r.clip {

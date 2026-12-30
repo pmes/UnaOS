@@ -136,7 +136,7 @@ fn fixture_table() -> Result<(MountTable, [String; 2]), &'static str> {
 }
 
 /// `tests updateui`: `:: UPDATEUI: listed=1 staged=1 refused=1 partway=kept text=ok sentences=<n>/<n> keeps=<n>/<n> -> PASS ::` — the System image pane's model driven
-/// through its own latches (`sysimg::pick` / `remove`, run by `sysimg::run_in`, the service pass's body) over two RAM
+/// through its own latches (`sysimg::Owed`, run by `sysimg::run_in`, the service pass's body) over two RAM
 /// sticks in the fixture's own mount table (`fixture_table`: `UPDTEST` = a copy of the running kernel + a
 /// `SRC.SHA` stamp, `NOSHA` = a kernel and no stamp): (1) the list offers `UPDTEST` alone; (2) a pick stages it (the
 /// `stage` verb's path) and the rows read `7e57ab1e from UPDTEST` and "Restart to try it — …"; (3) a pick of `NOSHA` is
@@ -164,7 +164,7 @@ pub fn updateui_selftest() {
         sysimg::stale();
         sysimg::run_in(&t, Some(&vols));
         let before = sysimg::lines()[2] == w;
-        sysimg::pick(good);
+        owe(sysimg::Owed::Stage(String::from(good)));
         sysimg::run_in(&t, Some(&vols));
         let after = sysimg::lines()[2] == w;
         let staged = abimage::status().staged.is_some();
@@ -177,24 +177,24 @@ pub fn updateui_selftest() {
     // (1) the list
     sysimg::stale();
     sysimg::run_in(&t, Some(&vols));
-    let (offered, _) = sysimg::listed();
+    let offered: Vec<String> = sysimg::M.lock().cands.iter().map(|c| c.vol.clone()).collect();
     let listed = offered.len();
     let list_ok = listed == 1 && offered[0] == good;
     // (2) the stage through the pane
-    sysimg::pick(good);
+    owe(sysimg::Owed::Stage(String::from(good)));
     sysimg::run_in(&t, Some(&vols));
     let st = abimage::status();
     let staged = st.staged.as_ref().is_some_and(|s| s.src == good && s.sha == "7e57ab1e");
     let rows1 = sysimg::lines();
     let text1 = rows1[1].starts_with("7e57ab1e from UPDTEST") && rows1[2] == sysimg::NOTE_STAGED;
     // (3) the refusal: no SRC.SHA on the stick; the stage made in (2) is untouched
-    sysimg::pick(bad);
+    owe(sysimg::Owed::Stage(String::from(bad)));
     sysimg::run_in(&t, Some(&vols));
-    let (_, said) = sysimg::listed();
+    let said = &sysimg::lines()[2];
     let kept = abimage::status().staged.is_some_and(|s| s.src == good);
-    let refused = said == NO_STAMP && kept;
+    let refused = *said == NO_STAMP && kept;
     // (3b) a stage that is lost partway: the update staged in (2) is still there, whole, and the pane shows it and says why
-    sysimg::pick("PARTWAY");
+    owe(sysimg::Owed::Stage(String::from("PARTWAY")));
     sysimg::run_in(&t, Some(&vols));
     let rows3 = sysimg::lines();
     let whole = staged_whole();
@@ -202,12 +202,12 @@ pub fn updateui_selftest() {
     serial_println!("[update] partway staged_row=\"{}\" note=\"{}\" earlier_whole={}", rows3[1], rows3[2], whole as u8);
     sysimg::stale();
     // (4) the loader's fallback (stood in for), the next boot's note, the row
-    let n = abimage::fixture_fallback();
+    let n = fallback();
     sysimg::run_in(&t, Some(&vols));
     let rows2 = sysimg::lines();
     let text2 = n.is_some() && rows2[1] == "set aside" && rows2[2].starts_with("The staged image did not reach the desktop and was set aside (boot ");
     // (5) Remove
-    sysimg::remove();
+    owe(sysimg::Owed::Remove);
     sysimg::run_in(&t, Some(&vols));
     let after = abimage::status();
     let clean = after.staged.is_none() && after.set_aside.is_none();
@@ -224,6 +224,11 @@ pub fn updateui_selftest() {
         ":: UPDATEUI: listed={} staged={} refused={} partway={} text={} sentences={}/{} keeps={}/{} -> {} ::",
         listed, staged as u8, refused as u8, if partway { "kept" } else { "LOST" }, if text { "ok" } else { "bad" }, right, legs, kept, cuts, if pass { "PASS" } else { "FAIL" }
     );
+}
+
+/// Owe the pane's service pass `what`, as a press does.
+fn owe(what: crate::video::settings::sysimg::Owed) {
+    crate::video::settings::sysimg::M.lock().owed = what;
 }
 
 /// Is the staged image on the startup partition the one its record describes, with nothing of another stage beside it?
@@ -372,7 +377,8 @@ fn keeps() -> (u32, u32) {
 /// `tests abimage` — stage a copy of the running kernel, assert the record, assert the loader's decision function's
 /// four cases, remove the stage; stage it again through [`verb`], assert its line and record, remove that stage.
 pub fn abimage_selftest() {
-    use crate::install::abimage::{read_rec, slot_taken, stage_image, unstage, verb};
+    use crate::install::abimage::{read_rec, unstage, verb};
+    use super::kelfwit::{slot_taken, stage};
     use crate::install::abslot::{self, Slot, Why, Write};
     // FIXTURESAFE (SR10275): the fixture stages and unstages the A/B slot, so a pending update of the person's would be
     // dropped by it. With any slot file present it SKIPs and touches nothing.
@@ -395,7 +401,7 @@ pub fn abimage_selftest() {
         serial_println!("[update] abimage case={} slot={} why={} -> {}", name, d.slot.word(), d.why.word(), if ok { "ok" } else { "WRONG" });
     }
     let src = format!("/boot/{}", abslot::ELF);
-    let (stage_w, rec_ok, kelf) = match stage_image(&src) {
+    let (stage_w, rec_ok, kelf) = match stage(&src) {
         Ok(st) => {
             let mt = crate::shell::vfs_mount_table();
             let rec = read_rec(&mt, abslot::STAGE).ok().flatten(); // fixture: an unreadable record fails the leg
@@ -430,3 +436,17 @@ pub fn abimage_selftest() {
     );
 }
 
+/// Stands in for the LOADER's fallback write (`abslot::Write::Fallback`: `why=fallback`, `STAGE.REC` removed), then the
+/// next boot's note. `Some(boot n)` when the note was written.
+fn fallback() -> Option<u64> {
+    use crate::fs::bootfat::{allows, fat_unlock, Writer};
+    use crate::install::{abimage, abslot};
+    let mt = crate::shell::vfs_mount_table();
+    {
+        let _unlock = fat_unlock(Writer::Updater, "fixture: the loader's fallback write");
+        if !allows() || abimage::drop_file(&mt, abslot::STAGE).is_err() || abimage::put(&mt, abslot::SHUTDOWN, abslot::REC_FALLBACK).is_err() {
+            return None;
+        }
+    }
+    abimage::settle(&mt)
+}

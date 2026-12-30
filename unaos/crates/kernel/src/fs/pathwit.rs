@@ -94,7 +94,6 @@ pub fn ensure(a: &'static Apps) {
             crate::fs::glasswit::nobody_ensure(false); // NOBODYDESK (SR10481)
             crate::fs::heldwit::ensure(); // `tests heldhome` (SR10305): a witness file is named by witness files only (SR10434)
         }
-        crate::fs::notrun::register();
     }
 }
 
