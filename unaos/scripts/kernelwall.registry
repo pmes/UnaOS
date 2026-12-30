@@ -1300,7 +1300,7 @@ raise video/powerui.rs ceiling=6066 ledger=SR10559 -- r39 +66: exec-platform: no
 raise video/quarry/attrcols.rs ceiling=14246 ledger=SR10560 -- r39 +1604: exec-striacut: the media player and the editor leave the kernel (SR10301)
 raise video/quarry/millercols.rs ceiling=17374 ledger=SR10561 -- r39 +336: exec-striacut: the media player and the editor leave the kernel (SR10301); exec-platform: notifications are drawn by a ring-3 program (SR10297)
 raise video/rowstore.rs ceiling=2375 ledger=SR10562 -- r39 +52: exec-wcverify: windows past 288 pixels and memory kept for each program (SR10268)
-raise video/softy/mod.rs ceiling=5575 ledger=SR10563 -- r39 +58: exec-platform: notifications are drawn by a ring-3 program (SR10297)
+raise video/softy/mod.rs ceiling=5567 ledger=SR10563 -- r39 +58: exec-platform: notifications are drawn by a ring-3 program (SR10297)
 raise video/softy/startmenu.rs ceiling=23275 ledger=SR10564 -- r39 +17: exec-platform: notifications are drawn by a ring-3 program (SR10297)
 raise video/text.rs ceiling=43405 ledger=SR10470 -- r39 +303: the join of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10297, SR10301)
 raise video/wm.rs ceiling=474477 ledger=SR10276 -- r40 +527, r39 +37273: the join of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10297, SR10301)
