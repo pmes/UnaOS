@@ -1,3 +1,4 @@
+aether's part is not true of exec-readfix (review N12: its own tests still ask other machines; QUEUE AETHERTESTNET).
 Every road by which a test, a build.rs or a script a test starts could ask another machine (SR10575).
 Read on exec-benchowed 2026-12-29: unaos/libs, handlers, vessels, tools, libs. Looked for: every program a test starts, every
 socket, name look-up and HTTP client in tests/ and in #[cfg(test)], every script beside them, every build.rs. The files that came
