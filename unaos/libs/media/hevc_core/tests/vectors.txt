@@ -6,7 +6,7 @@
 # every decoded picture hash SEI (CRC / checksum; MD5 refused by name) must match its picture.
 #
 # PROVENANCE: the URL, the bitstream name and the decoded-YUV md5 of each row are those of fluster's
-# test_suites/h.265/JCT-VC-HEVC_V1.json (github.com/fluendo/fluster @5d9d2bc676d97a17900e98fc69216d6d2c8f1ad0,
+# test_suites/h.265/JCT-VC-HEVC_V1.json (github.com/fluendo/fluster v0.8.0,
 # 2026-10-26: 147 vectors, "test_method": "md5" over yuv420p / yuv420p10le).
 # Every zip fetched from www.itu.int and pinned 2026-12-30.
 # Main, 8-bit 4:2:0: the interactions of inter (AMP partitions, AMVP, merge candidates, TMVP, mv clipping at and past
@@ -39,7 +39,7 @@ c3f87037640953691dee02d4c9f28cd6a3b99de43e30bdcfdf583888191fa23e hevc/INITQP_B_M
 # and SCC, which no row uses, stay refused); the first run is the bench's (HEVCCONF-REXT, HEVCCONF-RUN: itu.int is refused at
 # the cloud egress, so every row SKIPs there).
 # PROVENANCE: the URL, the bitstream name and the decoded-YUV md5 of each row are those of fluster's
-# test_suites/h.265/JCT-VC-RExt.json (github.com/fluendo/fluster @5d9d2bc676d97a17900e98fc69216d6d2c8f1ad0, the commit
+# test_suites/h.265/JCT-VC-RExt.json (github.com/fluendo/fluster v0.8.0, the commit
 # HEVCCONF pinned; fetched 2026-10-27: 49 vectors, "test_method": "md5").
 # HEVCREXTTOOLS (LEDGER SR345): the rows each tool unlocks, as the bitstream names say (a GENERAL / Bitdepth / WPP row also
 # exercises whatever range extension flags its SPS / PPS set): explicit RDPCM: ExplicitRdpcm_A_BBC_1, ExplicitRdpcm_B_BBC_2;
@@ -107,7 +107,7 @@ fdfd79b04a4faec48e7536e4ffcf692b84b2c5945253a9e8edfa382816b27335 hevc/rext/WPP_H
 # there). The palette, intra block copy and colour transform are this crate's reading of H.265 v4 without the reference
 # software (self-consistent, unconformed): these rows settle its SPEC-CHECK points (LEDGER SR357).
 # PROVENANCE: the URL, the bitstream name and the decoded-YUV md5 of each row are those of fluster's
-# test_suites/h.265/JCT-VC-SCC.json (github.com/fluendo/fluster @5d9d2bc676d97a17900e98fc69216d6d2c8f1ad0, the commit
+# test_suites/h.265/JCT-VC-SCC.json (github.com/fluendo/fluster v0.8.0, the commit
 # HEVCCONF pinned; fetched 2026-10-27: 15 vectors, "test_method": "md5").
 ddcede6a4f68c6758afe01627805f5e96231ad9379cfea6cfc2b8ab2a57c6360 hevc/rext/scc/Bipred_8by8_A_Qualcomm_2.zip https://www.itu.int/wftp3/av-arch/jctvc-site/bitstream_exchange/draft_conformance/SCC/Bipred_8by8_A_Qualcomm_2.zip 77ca7bf37442cdc5a468797f8597aa07 Bipred_8by8_A_Qualcomm_2.bit
 d83387f525e3c22410e21d6e95b0a623d3e27b36f3fa2974c5a919215cee109f hevc/rext/scc/Delta_QP_Chroma_QP_Offsets_A_Qualcomm_2.zip https://www.itu.int/wftp3/av-arch/jctvc-site/bitstream_exchange/draft_conformance/SCC/Delta_QP_Chroma_QP_Offsets_A_Qualcomm_2.zip b5535b153c9ea0a01b22236d9a753e0c Delta_QP_Chroma_QP_Offsets_A_Qualcomm_2.bit

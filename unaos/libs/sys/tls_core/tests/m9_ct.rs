@@ -27,8 +27,8 @@ use tls_core::x509::verify::collect_scts;
 use tls_core::x509::{Certificate, WebPkiVerifier};
 use tls_core::{Client, ClientConfig, CryptoProvider};
 
-const LOG_LIST_URL: &str = "https://raw.githubusercontent.com/chromium/chromium/750ecf97c4cafe8acf7bb4ec645fe3fbafc776c4/components/certificate_transparency/data/log_list.json";
-const LOG_LIST_SHA256: &str = "38d4bcc4692f427f10562a24db13c1a1917c62398b2839323880583be1035788";
+const LOG_LIST_URL: &str = "https://raw.githubusercontent.com/chromium/chromium/88a6de0c76f504841d018eeee039298f4c689ae4/components/certificate_transparency/data/log_list.json";
+const LOG_LIST_SHA256: &str = "aa196ed3f9cdc93e64c74bf45dfb89ddc1803dc3c77683a88c4e8a43b0abf773";
 const MERKLE_BASE: &str = "https://raw.githubusercontent.com/transparency-dev/merkle/fbbcd741c3d1c69d8498487baa8edc9e5824847c/testdata/";
 const MERKLE_SHA256: &str = "4bac25d56bb2d347cea42be95f5b9facdd7f88e009cd152b93ee81dde5e81f6b";
 const HOSTS: [&str; 5] = ["anthropic.com", "index.crates.io", "pypi.org", "raw.githubusercontent.com", "registry.npmjs.org"];

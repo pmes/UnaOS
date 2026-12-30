@@ -811,14 +811,14 @@ how = "release; brings the FreeType whose answers are in the tree"
 
 [[outside]]
 name = "fluster suites (hevc_core)"
-pinned = "commit 5d9d2bc676d9"
+pinned = "0.8.0"
 latest = "0.8.0"
 file = "unaos/libs/media/hevc_core/tests/vectors.txt"
-at = "fluendo/fluster @5d9d2bc676d9"
+at = "fluendo/fluster v0.8.0"
 read = "https://github.com/fluendo/fluster.git"
 probe = "tags"
 match = 'v(\d+\.\d+\.\d+)'
-how = "commit id; addresses and frame MD5s copied from its lists"
+how = "tag; addresses and frame MD5s copied from its lists"
 
 [[outside]]
 name = "libsbc (sbc_core, ported)"
@@ -865,10 +865,10 @@ how = "tag; generated table"
 
 [[outside]]
 name = "Certificate Transparency log list (m9_ct test)"
-pinned = "2026-10-04 afa7acbce47c"
+pinned = "2026-12-30 88a6de0c76f5"
 latest = "2026-12-30 88a6de0c76f5"
 file = "unaos/libs/sys/tls_core/tests/m9_ct.rs"
-at = "chromium/chromium/750ecf97c4cafe8acf7bb4ec645fe3fbafc776c4"
+at = "chromium/chromium/88a6de0c76f504841d018eeee039298f4c689ae4"
 read = "https://github.com/chromium/chromium"
 probe = "head"
 path = "components/certificate_transparency/data/log_list.json"
