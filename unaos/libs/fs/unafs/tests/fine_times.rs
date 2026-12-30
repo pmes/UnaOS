@@ -100,7 +100,7 @@ fn inside_one_second_what_is_written_later_is_newer() {
 
 #[test]
 fn a_restart_with_the_clock_behind_still_orders_an_edit_after_the_outputs() {
-    for (back, sure) in [(3600i64, false), (20 * 365 * 86400, false), (1, false), (1, true)] {
+    for (back, sure) in [(3600i64, false), (20 * 365 * 86400, false), (1, false), (1, true), (3600, true), (86_399, true)] {
         let _g = at(500, true);
         let (mut fs, root) = volume();
         let src = fs.create_file(root, "main.rs".into()).unwrap();
@@ -114,21 +114,75 @@ fn a_restart_with_the_clock_behind_still_orders_an_edit_after_the_outputs() {
     }
 }
 
-/// A person or a time server set the clock back: the volume follows, once, and goes on in order from there.
+/// A clock set back by a day or more says the volume's times were wrong: the volume follows, once, and goes on in order from there.
 #[test]
-fn a_clock_that_was_set_back_is_followed() {
+fn a_clock_set_back_by_a_day_is_followed() {
     let _g = at(0, true);
     let (mut fs, root) = volume();
     let a = fs.create_file(root, "a".into()).unwrap();
-    set(-3600 * 1_000_000_000);
+    set(-86_401 * 1_000_000_000);
     fs.write_data(a, 0, b"1").unwrap();
     let first = mtime(&mut fs, a);
-    assert_eq!(first, Stamp { secs: T - 3600, ns: 0 });
+    assert_eq!(first, Stamp { secs: T - 86_401, ns: 0 });
     fs.write_data(a, 0, b"2").unwrap();
     assert!(mtime(&mut fs, a) > first);
     let mut fs = again(fs);
     fs.write_data(a, 0, b"3").unwrap();
-    assert_eq!(mtime(&mut fs, a), Stamp { secs: T - 3600, ns: 2 });
+    assert_eq!(mtime(&mut fs, a), Stamp { secs: T - 86_401, ns: 2 });
+}
+
+static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Set back by less, the times go on from the last one, and each mount says once how far the clock is behind.
+#[test]
+fn a_clock_behind_is_said_once_a_mount() {
+    let _g = at(0, true);
+    let (mut fs, root) = volume();
+    let a = fs.create_file(root, "a".into()).unwrap();
+    set(-7200 * 1_000_000_000);
+    unafs::warnlog::set_warn_hook(|l| SAID.lock().unwrap().push(l.into()));
+    let said = || SAID.lock().unwrap().iter().filter(|l| l.contains("the clock is 7200 s behind")).count();
+    let before = said();
+    for n in 0..5 {
+        fs.write_data(a, 0, &[n]).unwrap();
+    }
+    assert_eq!((said() - before, mtime(&mut fs, a).secs), (1, T));
+    let mut fs = again(fs);
+    fs.write_data(a, 0, b"x").unwrap();
+    fs.write_data(a, 0, b"y").unwrap();
+    assert_eq!(said() - before, 2);
+}
+
+/// A time a program gives (cp -p, tar, cargo) is stored as given, however far the volume is ahead, and moves nothing.
+#[test]
+fn a_given_time_is_kept_exactly_and_is_no_mark() {
+    let _g = at(0, true);
+    let (mut fs, root) = volume();
+    let a = fs.create_file(root, "a".into()).unwrap();
+    let b = fs.create_file(root, "b".into()).unwrap();
+    set(-3600 * 1_000_000_000);
+    for given in [Stamp { secs: T - 9000, ns: 1 }, Stamp { secs: T + 900_000, ns: 999_999_999 }] {
+        let now = fs.stamp();
+        fs.set_stamps(a, now, given, given).unwrap();
+        assert_eq!(mtime(&mut fs, a), given);
+        assert_eq!(fs.last_stamp(), now);
+        fs.write_data(b, 0, b"x").unwrap();
+        assert_eq!(mtime(&mut fs, b).secs, T);
+    }
+}
+
+/// N changes with the clock standing still put the volume N ns ahead of it, no more.
+#[test]
+fn a_change_moves_a_volume_one_nanosecond_past_a_clock_that_stands() {
+    let _g = at(5, true);
+    let (mut fs, root) = volume();
+    let a = fs.create_file(root, "a".into()).unwrap();
+    let from = fs.last_stamp();
+    for n in 0..1000u32 {
+        fs.write_data(a, 0, &[n as u8]).unwrap();
+    }
+    let moved = fs.last_stamp().ns - from.ns;
+    assert!(fs.last_stamp().secs == T && (1000..=2000).contains(&moved), "{moved} ns for 1000 writes");
 }
 
 /// No room in the inode: it still takes every change, and its whole seconds stay in the volume's order, both ways.
@@ -165,7 +219,8 @@ fn an_inode_without_room_takes_changes_and_keeps_the_order() {
     assert!(fs.fsck(false).unwrap().is_clean());
 }
 
-/// Such files cannot run away from the clock.
+/// Such files cannot run away from the clock: 1,000 writes inside one second leave the volume less than 2 s ahead, the first two get
+/// the next two whole seconds, all the others the second of these again. A long run of them, 50 a second for a minute, the same.
 #[test]
 fn whole_seconds_stay_near_the_clock() {
     let _g = at(7, true);
@@ -174,14 +229,23 @@ fn whole_seconds_stay_near_the_clock() {
     fs.write_data(out, 0, &[1]).unwrap();
     fill(&mut fs, out);
     set(60_000_000_007);
-    for n in 0..50u8 {
-        fs.write_data(out, 0, &[n]).unwrap();
-        let m = mtime(&mut fs, out);
-        assert!((T + 60..=T + 62).contains(&m.secs) && m.ns == 0, "{n}: {m:?}");
+    for n in 0..1000u32 {
+        fs.write_data(out, 0, &[n as u8]).unwrap();
+        assert_eq!(mtime(&mut fs, out), Stamp { secs: T + 61 + (n > 0) as u64, ns: 0 }, "{n}");
     }
-    set(70_000_000_007);
+    let last = fs.last_stamp();
+    assert!(last.secs == T + 62 && last.ns < 2000, "{last:?}");
+    for n in 0..3000i64 {
+        let ms = 70_000 + n * 20;
+        set(ms * 1_000_000);
+        fs.write_data(out, 0, &[n as u8]).unwrap();
+        let (m, last) = (mtime(&mut fs, out), fs.last_stamp());
+        let ahead = (last.secs - T) as i64 * 1000 - ms;
+        assert!(ahead <= 2000 && (m.secs - T) as i64 * 1000 - ms <= 2000, "{n}: {ahead} ms ahead");
+    }
+    set(200_000_000_007);
     fs.write_data(out, 0, &[1]).unwrap();
-    assert_eq!(mtime(&mut fs, out).secs, T + 71);
+    assert_eq!(mtime(&mut fs, out).secs, T + 201);
 }
 
 /// What an older build sees: it stops before the trailer, so the block it knows is the one with whole seconds.

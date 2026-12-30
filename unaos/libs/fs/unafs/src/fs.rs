@@ -470,6 +470,9 @@ struct LoadedState {
     grow_lag: bool,
 }
 
+/// A clock someone set this far behind a volume takes the volume's times back with it (seconds).
+const A_DAY: u64 = 86_400;
+
 /// The most changed inodes numbered one by one; past it the whole view gets a new number.
 const CHANGES_MOST: usize = 16384;
 
@@ -572,6 +575,8 @@ pub struct UnaFS<D: BlockDevice> {
     last: Stamp,
     /// How often it was rounded up to a whole second since the clock was last above it ([`whole`](Self::whole)).
     rounded: u8,
+    /// What this mount has said about its times: 1 = the clock is behind, 2 = files without room.
+    said: u8,
     /// UNAFSWRITE2 (B844): the held blocks (block, bytes), newest copy per block. Every read of a write_fresh-class block
     /// looks here first ([`read_held`]); a commit writes them before its barrier, a [`stage`](Self::stage) copies them
     /// into its capture; cleared where a commit LANDS (`commit_flip`) and by `txn_unwind`.
@@ -1418,6 +1423,7 @@ impl<D: BlockDevice> UnaFS<D> {
             tree_no: next_change(),
             last: Stamp::default(),
             rounded: 0,
+            said: 0,
             root: RootRecord {
                 generation: 0,
                 imap_block: 0,
@@ -1627,6 +1633,7 @@ impl<D: BlockDevice> UnaFS<D> {
             tree_no: next_change(),
             last: loaded.root.last,
             rounded: 0,
+            said: 0,
             root: loaded.root,
             active_slot: loaded.active_slot,
             imap_tree: loaded.imap_tree,
@@ -2129,8 +2136,9 @@ impl<D: BlockDevice> UnaFS<D> {
     ///
     /// * the clock is past the last time given: the clock's;
     /// * it is not: one nanosecond after the last;
-    /// * a clock that someone set lies 2 s or more behind (what [`whole`](Self::whole) ran ahead not counted): the clock's, and
-    ///   the volume's last time goes back with it, which is said;
+    /// * a clock that someone set lies a day or more behind: the volume's times were wrong, not late. The clock's, and the volume's
+    ///   last time goes back with it, which is said. Less than a day, or a clock nobody set, and the times go on from the last
+    ///   one, said once a mount: an edit is never missed for it, but a file brought in with its own date can be.
     /// * a clock without nanoseconds: its seconds as they are, in no order.
     pub fn stamp(&mut self) -> Stamp {
         self.stamp_at(crate::clock::read())
@@ -2144,8 +2152,13 @@ impl<D: BlockDevice> UnaFS<D> {
             self.rounded = 0;
             self.last = now.at;
         } else if self.last != Stamp::default() {
-            if now.sure && self.last.secs.saturating_sub(now.at.secs) >= 2 + self.rounded as u64 {
-                crate::warnlog::warn("[UNAFS] :: the clock was set back: files changed from now on look older than those before it, and a build may miss an edit");
+            let behind = self.last.secs.saturating_sub(now.at.secs);
+            if behind >= 2 + self.rounded as u64 && self.said & 1 == 0 {
+                self.said |= 1;
+                crate::warnlog::warn(&format!("[UNAFS] :: the clock is {behind} s behind the last file time of this volume; a file brought in with its own date may look older than what was built from it, and a build may miss it"));
+            }
+            if now.sure && behind >= A_DAY {
+                crate::warnlog::warn("[UNAFS] :: file times of this volume go back with the clock: files changed from now on look older than those before it");
                 self.rounded = 0;
                 self.last = now.at;
             } else if self.last.ns < 999_999_999 {
@@ -2180,7 +2193,10 @@ impl<D: BlockDevice> UnaFS<D> {
         }
         if next > self.last.secs {
             if self.rounded >= 2 {
-                crate::warnlog::warn("[UNAFS] :: files without room for exact times are changing faster than one a second: a build here may miss an edit");
+                if self.said & 2 == 0 {
+                    self.said |= 2;
+                    crate::warnlog::warn("[UNAFS] :: files without room for exact times are changing faster than one a second: a build here may miss an edit");
+                }
                 return t.secs;
             }
             self.rounded += 1;

@@ -275,21 +275,31 @@ Absent = three times of whole seconds; it is not written when all three are 0, n
 The superblock version, ROCOMPAT and INCOMPAT words do not change: a reader built before it stops at the versions trailer, or
 finds no magic it knows, and reads the same seconds. A writer built before it drops it.
 
-**The order.** The times a build gives on one volume rise strictly, whatever the file and across restarts (`UnaFS::stamp`):
+**The order.** The times a build gives on one volume rise strictly, whatever the file and across restarts, but for the two
+exceptions named in 3 and 4 (`UnaFS::stamp`). "The last time" is that of §R12a; only times the volume itself gives move it.
 
-1. the clock is past the last time given (§R12a): the clock's time;
-2. it is not: one nanosecond after the last;
-3. a clock that a person or a time server set is 2 s or more behind the last (rule 4's seconds not counted): the clock's time, and the
-   last time goes back with it. The log says so. Files made before then look newer than edits made after. A clock that runs from
-   a battery only, or from nothing, never does this;
-4. the inode has no room for 24 bytes (few extents, and attributes that nearly fill the block): the next whole second, 0 ns, and the
-   last time given becomes that. Such a file's time may lie ahead of the clock. This is done at most twice before
-   the clock has passed the last time again; after that the file gets the second of its stamp, cut, which may be equal to or
-   below times given before, and the log says so: order is not kept there;
-5. a clock with whole seconds only (an embedder's `set_clock_hook`): its seconds as they are, in no order, nothing recorded.
+1. The clock is past the last time: the clock's time.
+2. It is not: one nanosecond after the last. While the clock stands still or is behind, N changes move the volume N ns, no more.
+3. The clock was set back, or lost. The times go on from the last one by rule 2: an edit is never missed for it. The volume is then
+   ahead of the clock by what it was set back, until the clock has caught up, and each mount says once by how many seconds.
+   Exception: a clock that a person or a time server set lies 86,400 s or more behind the last time. Then the volume's times were wrong
+   and not late: the clock's time is given, the last time goes back to it, and the log says so. Files stamped before that look newer
+   than edits after it. A clock that runs from a battery only, or from nothing, never does this.
+4. The inode has no room for the 24 bytes (few extents, and attributes that nearly fill the block): the next whole second, 0 ns, and
+   the last time becomes that. **The cap:** this is done twice at most until the clock is past the last time again. Any
+   further change of such a file gets the whole second the volume stands at, 0 ns, and moves the last time only by rule 2's
+   nanosecond. With the clock in second S: the first such change gets S+1, the second S+2, all others S+2 again. So such files never put the volume
+   2 s ahead (beside rule 2's nanoseconds), however many they are and however long it goes on. After the cap the order AMONG such files,
+   and between one of them and a file with nanoseconds in the same second, is lost, and each mount says so once.
+5. A clock with whole seconds only (an embedder's `set_clock_hook`): its seconds as they are, in no order, nothing recorded.
 
-Times a program sets (`set_times`, `set_stamps`) are stored as given, cut to the second where there is no room, and do not move the last time.
-A v3 to v5 volume keeps no times (§R7): every one reads 0, so there is no order to keep and none is claimed. A FAT volume keeps them to 2 s.
+What a volume ahead of the clock costs: a source brought in with its own date (`cp -p`, `tar`, `rsync`) after a build can be older than
+the outputs, and is not built. The window is under 2 s by rule 4 and the whole set-back by rule 3.
+
+Times a program sets (`set_times`, `set_stamps`; `utimensat`, `futimens`) are stored exactly as given, never raised, earlier or later than
+the clock; only where there is no room is the part below the second cut. They do not move the last time.
+A v3 to v5 volume keeps no times (§R7): every one reads 0, so there is no order to keep and none is claimed. A FAT volume keeps them to 2 s:
+a file changed within two seconds of a build is not built again.
 
 ## §R8 Spill trailer `IndirectTrailer` (v4+, record codec)
 
@@ -383,7 +393,7 @@ that must lock THOSE readers out still needs the stamp. The dry-run fsck also na
 | 100 | 4 | 0 |
 | 104 | 8 | FNV-1a 64 of bytes 80..104 |
 
-The highest time given on the volume at that commit; it goes to the disk in the commit's own sector write. A bad magic, checksum or
+The last time the volume itself gave (rules 1 to 5 of §R7a; never one a program set), at that commit; it goes to the disk in the commit's own sector write. A bad magic, checksum or
 `ns` ≥ 1,000,000,000 reads as "none", as does a sector an older build wrote (zeros). With none, a changed file's own time stands for it if the clock is
 less than 2 s behind that. An older reader reads bytes 0..80 only.
 

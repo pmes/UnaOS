@@ -15,6 +15,7 @@
  *           58 59 fcntl record locks: refused, told, granted beside, waited for, given up
  *           60 61 existence before permission: mkdir, open O_EXCL, unlink, rmdir, rename
  *           42 to 48 the times of a file: the same from 5, 6, 262 and 332 as from 4, new, and as set by 280, 261 and 235
+ *           49 a time set by descriptor (cp -p, tar) is kept exactly
  *           65 no name under /dev is changed (on UnaOS only)
  *           62 63 64 limits, modes and owners granted hold; execve with 2,001 arguments
  *   clock   55 REALTIME is a real date and agrees with a file written now   56 MONOTONIC does not go back   57 a bad id is -EINVAL
@@ -278,6 +279,12 @@ static void t_mtime(const char *file)
             CHECK(g_mt, 47 + n, tell(file, f, w, 0) == 0);
             tv[0] += 10; tv[2] += 10;
         }
+        /* cp -p and tar: by the descriptor, path NULL, a time long past */
+        ts[0] = 1600000000; ts[1] = 5; ts[2] = 1500000000; ts[3] = 999999999;
+        CHECK(g_mt, 49, S4(280, f, 0, ts, 0) == 0 && S2(4, file, a) == 0);
+        for (int i = 0; i < 4; i++) w[i] = ts[i];
+        w[4] = a[13]; w[5] = a[14];
+        CHECK(g_mt, 49, tell(file, f, w, 0) == 0);
         CHECK(g_mt, 48, S2(235, file, 0) == 0 && S2(4, file, a) == 0 && a[11] > 1700000100);
     }
 g_mt_end:

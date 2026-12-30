@@ -59,7 +59,7 @@ pub fn coarse(pin: &ObjRef) {
     let Ok(name) = crate::fs::bootdisk::live_table().volume_name(&pin.path) else { return };
     let first = x86_64::instructions::interrupts::without_interrupts(|| SAID.lock().insert(name.clone()));
     if first {
-        let t = alloc::format!("{}: this volume keeps file times only to two seconds; a build here may miss an edit\n", name);
+        let t = alloc::format!("{}: this volume keeps file times only to two seconds; a file changed within two seconds of a build is not built again\n", name);
         serial_print!("[linuxabi] {}", t);
         fd::out_push(t.as_bytes());
     }
