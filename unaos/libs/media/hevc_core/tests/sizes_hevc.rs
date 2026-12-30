@@ -742,3 +742,30 @@ fn tiny_frames_fill_a_room() {
         assert!(d.held_bytes() <= 8 << 20 && d.take_frames().len() > 1000);
     });
 }
+
+/// Frames of 65,536 tiny pictures fill a list of 11 MB; the next asks for 22, and the heap has 20 in all: a refusal, where the process ended. What waited is there.
+#[test]
+fn a_list_that_cannot_grow_is_a_refusal() {
+    within("a_list_that_cannot_grow_is_a_refusal", 60, 20, || tiny(70_000), |b| {
+        let mut d = Decoder::new(Budget::for_host_of(4 << 30));
+        assert_eq!(d.decode_sample(b), Err(Error::Refused(Refused::Memory)));
+        d.flush();
+        assert!(d.take_frames().len() >= 65_536);
+        // and the decoder goes on
+        d.decode_sample(&tiny(3)).unwrap();
+        d.flush();
+        assert_eq!((d.take_lost(), d.take_frames().len()), (None, 3));
+    });
+}
+
+/// 60,000 frames wait in a list of 11 MB, and there is no room for another as long.
+#[test]
+fn the_frames_are_taken_without_a_second_list() {
+    within("the_frames_are_taken_without_a_second_list", 60, 18, || tiny(60_000), |b| {
+        let mut d = Decoder::new(Budget::for_host_of(4 << 30));
+        d.decode_sample(b).unwrap();
+        d.flush();
+        assert_eq!(d.take_frames().len(), 60_000);
+        assert_eq!(d.held_bytes() >> 20, 0);
+    });
+}

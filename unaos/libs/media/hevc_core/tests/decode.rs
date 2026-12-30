@@ -18,7 +18,7 @@ use hevc_core::ps::{Geometry, Ordering, Pps, Sps};
 use hevc_core::sao::sao_picture;
 use hevc_core::tables::*;
 use hevc_core::transform::{inverse_transform, scale};
-use hevc_core::{Decoder, Error, Frame};
+use hevc_core::{Decoder, Frame};
 
 fn decode(stream: &[u8]) -> Vec<Frame> {
     let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));

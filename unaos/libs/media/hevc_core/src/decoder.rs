@@ -157,7 +157,7 @@ impl Decoder {
     /// whose film's work had run out not at all.
     pub fn set_budget(&mut self, budget: Budget) {
         self.dpb.meter.set(budget);
-        self.lost = None; // it was the other budget's
+        self.take_lost(); // it was the other budget's
     }
 
     pub fn budget(&self) -> Budget {
@@ -180,10 +180,11 @@ impl Decoder {
         self.dpb.bytes() + self.cur.as_ref().map_or(0, |c| limits::picture(&c.pic)) + self.out.bytes() + self.rbsp_bytes
     }
 
-    /// Why a picture was dropped at its end (past the budget), once. [`Self::decode_nal`] and [`Self::decode_sample`] answer it
+    /// Why a picture was dropped at its end (past the budget), or a frame for want of a place in the list, once. [`Self::decode_nal`] and [`Self::decode_sample`] answer it
     /// themselves; after [`Self::end_access_unit`] or [`Self::flush`] ask here.
     pub fn take_lost(&mut self) -> Option<Error> {
-        self.lost.take()
+        let out = self.out.take_lost().map(Error::Refused);
+        self.lost.take().or(out)
     }
 
     fn settle(&self) {

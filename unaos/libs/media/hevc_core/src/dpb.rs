@@ -247,7 +247,7 @@ impl Dpb {
         let Some(i) = (0..self.pics.len()).filter(|&i| self.pics[i].output_needed).min_by_key(|&i| self.pics[i].pic.poc) else {
             return false;
         };
-        out.push(self.pics[i].pic.to_frame());
+        out.push(&self.meter, || self.bytes(), || self.pics[i].pic.to_frame());
         self.pics[i].output_needed = false;
         if !self.pics[i].is_ref() {
             self.pics.remove(i);

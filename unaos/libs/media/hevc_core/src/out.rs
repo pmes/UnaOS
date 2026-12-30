@@ -7,6 +7,7 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
+use crate::budget::{Meter, Refused};
 use crate::{Frame, limits};
 
 /// The list and its count are private: a frame is counted once as it enters and once as it leaves, and there is no other way in or out.
@@ -14,6 +15,8 @@ use crate::{Frame, limits};
 pub struct Out {
     frames: VecDeque<Frame>,
     bytes: u64,
+    /// Why a frame was dropped instead of kept here: the decoder's next answer (SR10788).
+    lost: Option<Refused>,
 }
 
 impl Out {
@@ -28,9 +31,31 @@ impl Out {
         self.bytes = left.unwrap_or(0);
     }
 
-    pub fn push(&mut self, f: Frame) {
+    /// The frame `make` gives, if the list has room for it or gets it. `beside` is what the decoder holds beside this list.
+    pub(crate) fn push(&mut self, m: &Meter, beside: impl Fn() -> u64, make: impl FnOnce() -> Frame) {
+        if let Err(e) = self.room(m, beside) {
+            self.lost = Some(e);
+            return;
+        }
+        let f = make();
         self.enters(&f);
-        self.frames.push_back(f); // bounded: `start_picture` asks the meter for a frame's samples and slot, and for the list's growth
+        self.frames.push_back(f); // bounded: `start_picture` asks the meter for a frame's samples and slot, and `room` made the slot
+    }
+
+    /// Room for one more: `start_picture` asked the meter for the growth, and a list that was taken since asks again.
+    fn room(&mut self, m: &Meter, beside: impl Fn() -> u64) -> Result<(), Refused> {
+        let grown = self.growth(1);
+        if grown == 0 {
+            return Ok(());
+        }
+        m.hold_total((beside() + self.bytes()).max(m.held()) + grown)?;
+        limits::live(m, grown)?;
+        let more = (grown / limits::SLOT) as usize - self.frames.len();
+        self.frames.try_reserve_exact(more).map_err(|_| Refused::Memory) // bounded: by the two asks above
+    }
+
+    pub(crate) fn take_lost(&mut self) -> Option<Refused> {
+        self.lost.take()
     }
 
     pub fn pop(&mut self) -> Option<Frame> {
@@ -41,11 +66,11 @@ impl Out {
 
     /// Every frame, in output order; none is left.
     pub fn take(&mut self) -> Vec<Frame> {
-        let v = self.frames.drain(..).collect(); // bounded: by the frames already here
-        self.clear();
-        v
+        self.bytes = 0;
+        Vec::from(core::mem::take(&mut self.frames)) // bounded: the list itself, there is no second one
     }
 
+    /// Nothing waits, and nothing is lost.
     pub fn clear(&mut self) {
         *self = Self::default(); // the list's room too
     }
