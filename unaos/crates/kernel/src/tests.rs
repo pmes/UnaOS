@@ -3825,6 +3825,7 @@ fn pinchzoom_selftest() {
     let mut ids = [wm::WIN_NONE; 3];
     for (i, o) in OWNERS.iter().enumerate() {
         ids[i] = wm::create(*o, surf, len, 8, 8, 32, b"pz-swipe");
+        let _ = wm::raise_one(ids[i]); // the desktop may be in front, and then no window is in the order
     }
     let swipe = if ids.contains(&wm::WIN_NONE) {
         "skip"
@@ -5462,6 +5463,25 @@ fn tickless_selftest() {
 /// move). (2) The thumb: exact at both ends, its length the formula's, monotonic, its inverse within a line, and
 /// `draw::scrollbar` paints the thumb and track inks where the model says. (3) Quarry's list and (4) Settings'
 /// Hardware list: the live strip bodies against a full paint, pixel for pixel.
+/// Two paints compared (`probe`) say nothing when a word of one fell to the bitmap face because the font lock was busy
+/// (`text::contended`, FONTLOCKBUSY): compared again then, at most 16 times. A difference with the font to itself stands.
+#[cfg(all(feature = "witness", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+fn one_face<T>(probe: fn() -> T, ok: fn(&T) -> bool) -> T {
+    let mut n = 0;
+    loop {
+        let busy = crate::video::text::contended();
+        let r = probe();
+        let fell = crate::video::text::contended() - busy;
+        n += 1;
+        if ok(&r) || fell == 0 || n == 16 {
+            if n > 1 {
+                serial_println!("[scrollview] compared n={} times, words in the other face the last time={}", n, fell);
+            }
+            return r;
+        }
+    }
+}
+
 #[cfg(all(feature = "witness", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
 fn scrollview_selftest() {
     use crate::video::wm::{scroll_blit, ScrollView};
@@ -5572,10 +5592,10 @@ fn scrollview_selftest() {
     }
     // (3) Quarry's list, (4) the Hardware list.
     #[cfg(feature = "quarry")]
-    let quarry = crate::video::quarry::live::scrollview_probe();
+    let quarry = one_face(crate::video::quarry::live::scrollview_probe, |r| r.is_ok());
     #[cfg(not(feature = "quarry"))]
     let quarry: Result<usize, &'static str> = Err("no-quarry");
-    let hw = crate::video::settings::scrollview_probe();
+    let hw = one_face(crate::video::settings::scrollview_probe, |r| r.is_ok());
     let word = |r: &Result<usize, &'static str>| -> alloc::string::String { match r { Ok(_) => alloc::string::String::from("ok"), Err(e) => alloc::format!("FAIL({})", e) } };
     serial_println!(
         "[scrollview] extent=10000 viewport={}x{} stride={} steps={} clamps={} full_strips={} max_repaint_px={} max_blit_px={} thumb_min={} quarry_steps={} hw_steps={}",
@@ -6213,10 +6233,10 @@ fn sinkall_pause(sink: &str) -> u64 {
 fn scrollpanes_legs() -> (alloc::string::String, bool) {
     let word = |r: &Result<usize, &'static str>| -> alloc::string::String { match r { Ok(_) => alloc::string::String::from("ok"), Err(e) => alloc::format!("FAIL({})", e) } };
     #[cfg(feature = "quarry")]
-    let [tree, icons, columns, overlay, sidebar, cols] = crate::video::quarry::live::scrollpanes_probe();
+    let [tree, icons, columns, overlay, sidebar, cols] = one_face(crate::video::quarry::live::scrollpanes_probe, |r| r.iter().all(|r| r.is_ok()));
     #[cfg(not(feature = "quarry"))]
     let [tree, icons, columns, overlay, sidebar, cols]: [Result<usize, &'static str>; 6] = [Err("no-quarry"); 6];
-    let [tabs, types] = crate::video::settings::scrollpanes_probe();
+    let [tabs, types] = one_face(crate::video::settings::scrollpanes_probe, |r| r.iter().all(|r| r.is_ok()));
     let all = [&tree, &icons, &columns, &tabs, &types, &overlay, &sidebar, &cols];
     serial_println!(
         "[scrollview] panes tree_steps={} icons_steps={} columns_steps={} tabs_steps={} types_steps={} overlay_legs={} sidebar_steps={} cols_steps={}",
@@ -7361,7 +7381,7 @@ fn overlays_selftest() {
         let _ = launcher::open();
         launcher::service(); // drain the owed snapshot / rank / paint so the surface is settled before sampling
         wm::overlay_rows(&mut after);
-        let w = if launcher::is_open() { fresh(&before, &after) } else { None };
+        let w = if launcher::is_open() { after.iter().copied().find(|id| *id == launcher::window()) } else { None }; // a post shown meanwhile is a new row too
         let word = match w {
             Some(win) => {
                 let (rb, lk) = overlays_read("launcher", win); overlays_ext_leg(&mut ext, win);

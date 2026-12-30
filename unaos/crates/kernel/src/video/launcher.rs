@@ -463,6 +463,12 @@ static LRU: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new()
 static LRU_FOR: crate::sync::Mutex<String> = crate::sync::Mutex::new(String::new());
 static LRU_OWED: AtomicBool = AtomicBool::new(false);
 
+/// The Launcher's window (`tests overlays`).
+#[cfg(feature = "witness")]
+pub fn window() -> u32 {
+    WIN.load(Ordering::Acquire)
+}
+
 /// Is the Launcher up?
 pub fn is_open() -> bool {
     WIN.load(Ordering::Acquire) != 0

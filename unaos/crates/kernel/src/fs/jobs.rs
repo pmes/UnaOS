@@ -103,6 +103,7 @@ fn sub(name: &str) -> String {
 
 /// `login ok`: the scan is owed. It runs on the `jobs-scan` worker task (x86 and aarch64, JOBS-INLINE-ARM B1136); with no worker core, inline (still chunked).
 pub fn owe() {
+    #[cfg(not(feature = "tests-at-boot"))]
     ensure_tests();
     if STATE.swap(1, AcqRel) == 1 {
         return; // a scan is already in flight
@@ -347,6 +348,7 @@ fn scan(waited_ms: u64) {
             }
             STATE.store(2, Release);
             serial_println!("[jobs] volume=absent records=0");
+            ensure_tests();
             return;
         }
     };
@@ -421,6 +423,7 @@ fn scan(waited_ms: u64) {
         if paged { "yes" } else { "no" },
         want
     );
+    ensure_tests(); // where the tests run as they are registered, there is a scan to judge only now
 }
 
 /// Register `tests jobscan` once (from [`owe`]).
