@@ -9,7 +9,7 @@
 dep amber_core path:unaos/libs/sys/amber_core KERNEL size=83951 cite=arch/aarch64/sdmmc_tegra.rs:1093 features=- -- the GPT reader the kernel finds its root with
 dep audio_core path:unaos/libs/media/audio_core APP-DEBT owner=STRIA queue=KWOUT-STRIA ruled:R142 cite=audio/mixer.rs:44 features=- -- the audio decoders and resampler (Stria)
 dep cfg-if crates.io KERNEL cite=arch/mod.rs:1 features=- -- the per-arch module switch
-dep crypto_core path:unaos/libs/sys/crypto_core KERNEL size=249574 cite=boot.rs:476 features=alloc,default -- hashes and ciphers the kernel itself needs (boot digest, WPA, entropy)
+dep crypto_core path:unaos/libs/sys/crypto_core KERNEL size=249287 cite=boot.rs:476 features=alloc,default -- hashes and ciphers the kernel itself needs (boot digest, WPA, entropy)
 dep demux_core path:unaos/libs/media/demux_core APP-DEBT owner=STRIA queue=KWOUT-STRIA ruled:R142 cite=fs/filetype.rs:81 features=- -- the video container demuxer (Stria)
 dep diag_core path:unaos/libs/sys/diag_core APP-DEBT owner=VEIN queue=KWOUT-VEIN ruled:R142 size=22606 cite=bootwit.rs:65 features=- -- the record formats of the installer's diagnosis program (crates/user-diag); the boot witness names it at counted places
 dep elf_core path:unaos/libs/sys/elf_core KERNEL size=10321 cite=arch/aarch64/xwin.rs:585 features=- -- the ELF reader the ring-3 loader maps programs with
