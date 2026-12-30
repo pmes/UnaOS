@@ -52,6 +52,7 @@ A small seccomp launcher (`tools/refuse.c`) made this host answer as the `linuxa
 | what was refused | hello | elf_core | build scripts |
 |---|---|---|---|
 | nothing but `rseq` (`ENOSYS`) | built, runs | built | built |
+| `tgkill` answering 0 and sending no signal | built, runs | | built, three times slower |
 | **`ioctl(FIONBIO)` on a pipe: `ENOTTY`, as `sys.rs` 816-836 answers** | **rustc panics** | **cargo panics before the first crate** | **same** |
 | `statfs` 137, `linkat` 265, `utimensat` 280, `faccessat2` 439: `ENOSYS`, each alone | built, runs | built | built |
 | `clone3` `ENOSYS`; `fcntl(F_SETLK)` `EINVAL`; `TCGETS` `ENOTTY` | built, runs | built | built |
@@ -88,7 +89,8 @@ the times of its files to say what is fresh, so a second build may skip what cha
   `socketpair(AF_UNIX, SOCK_SEQPACKET|SOCK_CLOEXEC)`: `recvfrom` answering 0 means it worked. So the socket's other end must close at `execve`.
 - **The jobserver** is one pipe made by cargo, inherited as fds 3 and 5 and named in `CARGO_MAKEFLAGS`
   (`-j --jobserver-fds=3,5 --jobserver-auth=3,5`). One byte is one permit. rustc opens its own copy of both ends by `/dev/fd/3` and `/dev/fd/5` where it can. vertex: 43 writes on it. A thread of rustc waits in `read`; to stop it rustc sends **itself** `SIGUSR1` with `tgkill`, and the `read` must
-  end with `EINTR`: 58 times for vertex, once for hello. A lost signal there hangs every rustc at its end.
+  end with `EINTR`: 58 times for vertex, once for hello. With that signal lost (`tgkill` answering 0 and sending nothing) nothing
+  hangs, rustc and cargo give up after a while: `quote` took 7.5 s for 2.5.
 - **Other pipes**: two for each program started (its stdout and stderr), read by `poll` and non-blocking `read` until end of file. 128 for vertex; the most through one is 9.8 KB.
 - **Signals**: handlers for `SIGSEGV` and `SIGBUS` on a second stack (stack overflow), `SIGUSR1`, `SIGINT`, LLVM's set of crash handlers, `SIGPIPE` both ways, and glibc's `SIGRT_1`. `SIGCHLD` arrives and nobody handles it.
 - **mmap**: rustc maps its libraries (`libLLVM` 184 MB, `librustc_driver` 142 MB), then the `.rmeta` and `.rlib` files whole and read-only
