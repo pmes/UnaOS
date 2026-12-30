@@ -103,9 +103,10 @@ impl DiskTurn {
         let me = crate::arch::sched::current_id().unwrap_or(u64::MAX);
         let t0 = crate::arch::ms();
         loop {
-            // LOGINFIRST (SR10699): `tests pathauth` waits for the root on a task of its own, and signs people in too.
+            // LOGINFIRST (SR10699): `tests pathauth` waits for the root on a task of its own, and signs people in too. Never the
+            // usb-pump: it reads the accounts, and the login battery is posted after that.
             #[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
-            if name != "login" && DISK_TURN.load(Ordering::Acquire) != me && me != u64::MAX && login_owed() {
+            if name != "login" && DISK_TURN.load(Ordering::Acquire) != me && me != u64::MAX && !crate::sessionwedge::on_pump() && login_owed() {
                 crate::arch::sched::sleep_ticks(20);
                 continue;
             }
@@ -9168,14 +9169,18 @@ static LOGIN_RAN: AtomicBool = AtomicBool::new(false);
 /// The batteries that sign nobody in or out, and the login's own (`login-end` alone: this boot has no accounts store).
 #[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
 const LOGIN_FREE: [&str; 4] = ["ladder", "aether", "login", "login-end"];
-/// Does the login battery still have to run? Asked for [`DISK_WAIT_MS`] of the boot at most; then the others go on, and it is said.
+/// Does the login battery still have to run, or the 30 s of the render task that its first sign-in opened (LOGINRENDER)? Asked for [`DISK_WAIT_MS`] of the boot at most; then the others go on, and it is said.
 #[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
 fn login_owed() -> bool {
-    if !cfg!(feature = "loginst") || LOGIN_RAN.load(Ordering::Acquire) {
+    if !cfg!(feature = "loginst") {
         return false;
     }
+    let ran = LOGIN_RAN.load(Ordering::Acquire);
     if crate::arch::ms() < DISK_WAIT_MS {
-        return true;
+        return !ran || crate::video::loginrender::judging();
+    }
+    if ran {
+        return false;
     }
     if !LOGIN_RAN.swap(true, Ordering::AcqRel) {
         serial_println!("[tests] no login battery after {} ms: the others go on without it", DISK_WAIT_MS);

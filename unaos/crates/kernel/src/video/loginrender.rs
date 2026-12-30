@@ -227,6 +227,12 @@ pub fn turn(ex_us: u64, now_us: u64) {
     }
 }
 
+/// The window is open: what runs now is in its verdict. (No longer than it lasts, should no turn come to close it.)
+pub fn judging() -> bool {
+    let l0 = LOGIN_MS.load(Acquire);
+    l0 != 0 && !WIN_CLOSED.load(Relaxed) && crate::arch::ms().saturating_sub(l0) < WINDOW_MS + 5_000
+}
+
 fn anchor_word(a: u32) -> &'static str {
     match a {
         1 => "login-ok",
