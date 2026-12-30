@@ -105,3 +105,70 @@ fn a_plate_and_an_assembly_are_read() {
     let plate = threemf::read(&w.finish(), &Budget::for_host()).unwrap();
     assert_eq!((plate.parts.len(), plate.parts[99].mesh.triangles.len()), (100, 2 * side * side));
 }
+
+// ---- SIZEREAD-2: the cure read again by another hand ----
+
+fn model(x: &str) -> Vec<u8> {
+    let mut w = Writer::new();
+    w.add("3D/3dmodel.model", x.as_bytes(), Method::Deflated).unwrap();
+    w.finish()
+}
+
+/// SR2111: a tag of 200,000 attributes: each is looked for among all before it (svg_core's xml.rs), and no step is counted.
+#[test]
+#[ignore = "red: LEDGER SR2111"]
+fn a_tag_of_many_names_is_bounded() {
+    let make = || model(&format!("<model {}><build/></model>", (0..200_000).map(|k| format!("a{k}='' ")).collect::<String>()));
+    within("a_tag_of_many_names_is_bounded", 10, 512, make, |b| {
+        let _ = threemf::read(b, &Budget::for_host());
+    });
+}
+
+/// SR2111: a print of a million triangles is a file people have (a scan, a figure); the XML reader's limit of nodes, made for
+/// pictures, refuses it whatever the caller's room.
+#[test]
+#[ignore = "red: LEDGER SR2111"]
+fn a_model_of_a_million_triangles_is_read() {
+    let make = || {
+        let side = 710;
+        let mut m = String::from("<model xmlns='http://schemas.microsoft.com/3dmanufacturing/core/2015/02'><resources><object id='1'><mesh><vertices>");
+        for i in 0..=side {
+            for j in 0..=side {
+                m += &format!("<vertex x='{i}' y='{j}' z='0'/>");
+            }
+        }
+        m += "</vertices><triangles>";
+        for i in 0..side {
+            for j in 0..side {
+                let a = i * (side + 1) + j;
+                m += &format!("<triangle v1='{a}' v2='{}' v3='{}'/><triangle v1='{}' v2='{}' v3='{}'/>", a + 1, a + side + 1, a + 1, a + side + 2, a + side + 1);
+            }
+        }
+        model(&(m + "</triangles></mesh></object></resources><build><item objectid='1'/></build></model>"))
+    };
+    within("a_model_of_a_million_triangles_is_read", 120, 2048, make, |b| {
+        assert_eq!(threemf::read(b, &Budget::for_host()).map(|m| m.parts[0].mesh.triangles.len()), Ok(2 * 710 * 710));
+    });
+}
+
+/// SR2082, held: components that go round, by one step and by many, end as a cycle or by a count, and never by the stack; and what a
+/// document builds is counted over all its items.
+#[test]
+fn parts_that_go_round_end() {
+    let head = "<model xmlns='http://schemas.microsoft.com/3dmanufacturing/core/2015/02'><resources>";
+    let one = format!("{head}<object id='1'><components><component objectid='1'/></components></object></resources><build><item objectid='1'/></build></model>");
+    assert_eq!(threemf::read(&model(&one), &Budget::for_host()), Err(ThreeMfError::ComponentCycle { id: 1 }));
+    let ring = |n: usize| {
+        let o: String = (0..n).map(|i| format!("<object id='{i}'><components><component objectid='{}'/></components></object>", (i + 1) % n)).collect();
+        model(&format!("{head}{o}</resources><build><item objectid='0'/></build></model>"))
+    };
+    assert_eq!(threemf::read(&ring(64), &Budget::for_host()), Err(ThreeMfError::ComponentCycle { id: 0 }));
+    assert_eq!(threemf::read(&ring(1000), &Budget::for_host()), Err(ThreeMfError::TooDeep { id: 64 }));
+    // Rings within rings: every object names all of them.
+    let all: String = (0..40).map(|i| format!("<component objectid='{i}'/>")).collect();
+    let o: String = (0..40).map(|i| format!("<object id='{i}'><components>{all}</components></object>")).collect();
+    assert_eq!(threemf::read(&model(&format!("{head}{o}</resources><build><item objectid='0'/></build></model>")), &Budget::for_host()), Err(ThreeMfError::ComponentCycle { id: 0 }));
+    // 70,000 items of one part: past the parts, item by item.
+    let many = format!("{head}<object id='1'/></resources><build>{}</build></model>", "<item objectid='1'/>".repeat(70_000));
+    assert_eq!(threemf::read(&model(&many), &Budget::for_host()), Err(ThreeMfError::Over(Over::Parts)));
+}

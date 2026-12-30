@@ -90,3 +90,41 @@ fn a_document_is_held_to_each_limit() {
     // The bytes of the file itself are room enough for it: 1,024 steps each, and it takes no fifth of them.
     assert_eq!(of(Budget { max_work: 0, ..host }), Ok(1));
 }
+
+// ---- SIZEREAD-2: the cure read again by another hand ----
+
+/// SR2112: one curved face whose loop says four edges 150,000 times over, 2.4 MB of text. A visit is counted as 64 bytes; the walk along
+/// the loop holds 32 samples an edge, some 2 KB.
+#[test]
+#[ignore = "red: LEDGER SR2112"]
+fn a_curved_faces_walk_is_held_to_the_budget() {
+    let make = || {
+        let s = String::from_utf8(cube(1)).unwrap();
+        let old = s.lines().find(|l| l.starts_with("#107=PLANE(")).unwrap().to_string();
+        s.replace(&old, "#107=CYLINDRICAL_SURFACE('',#108,1.);").replace("(#103,#104,#105,#106)", &format!("({})", vec!["#103,#104,#105,#106"; 150_000].join(","))).into_bytes()
+    };
+    within("a_curved_faces_walk_is_held_to_the_budget", 60, 768, make, |b| {
+        // 256 MiB for what is read; the text's own table is a tenth of a gigabyte beside it.
+        let room = Budget { max_bytes: 256 << 20, ..Budget::for_host() };
+        assert!(step_core::read(std::str::from_utf8(b).unwrap(), Tol::DEFAULT, &room).is_err());
+    });
+}
+
+/// SR2083, held: lists 64 deep are read and no more, one entity of a million numbers is passed over or refused, and parentheses that
+/// never close are an error.
+#[test]
+fn a_huge_entity_and_deep_lists_are_answered() {
+    let with = |x: &str| {
+        let s = String::from_utf8(cube(1)).unwrap();
+        let (a, b) = s.split_once("DATA;").unwrap();
+        format!("{a}DATA;\n{x}{b}").into_bytes()
+    };
+    let deep = |n: usize| with(&format!("#999999=X({}1{});", "(".repeat(n), ")".repeat(n)));
+    assert!(read(&deep(63)));
+    within("a_huge_entity_and_deep_lists_are_answered", 60, 512, || with(&format!("#999999=CARTESIAN_POINT('',({}1.));", "1.,".repeat(1_000_000))), |b| {
+        assert!(read(b), "nothing names it");
+        for x in ["(".repeat(1_000_000), "#999999=X(".to_string() + &"(".repeat(1_000_000), "#999999=X(".to_string() + &"A(".repeat(500_000)] {
+            assert!(!read(&with(&x)));
+        }
+    });
+}
