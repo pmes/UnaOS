@@ -352,7 +352,13 @@ fn off_shapes_nothing() {
 /// The bench's next file times (57), (58): one rising sequence, in the order of the writes and not of the questions.
 #[test]
 fn stamps_rise_in_the_order_of_the_writes() {
+    if let Ok(bin) = probe() {
+        // a file of another volume, dated an hour ahead: the home's sequence does not go on from it
+        let f = std::fs::File::create(bin.join("elsewhere")).unwrap();
+        f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600)).unwrap();
+    }
     let Some(r) = ask("stamps", &[], &["--set", "stamps-ns"]) else { return };
+    assert!((r.at("a_sec") as u64) < std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 60, "{}", r.1);
     for (k, v) in [("rising", 1), ("again", 1), ("by_fd", 1), ("set", 0), ("given", 1_000_000_000_000_000_007), ("omitted", 1_000_000_000_000_000_007), ("fresh", 1), ("odd", -22)] {
         r.is(k, v);
     }

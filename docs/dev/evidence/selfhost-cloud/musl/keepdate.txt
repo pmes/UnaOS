@@ -1,0 +1,4 @@
+glibc, all with room (answers ahead of the clock by at most 0 ms): cp -p exit 0, of a source edited 2 s after the build: compiled 1, prints n=2
+glibc, outputs without room (answers ahead of the clock by at most 49412 ms): cp -p exit 0, of a source edited 2 s after the build: compiled 0, prints n=1
+musl, all with room (answers ahead of the clock by at most 0 ms): cp -p exit 0, of a source edited 2 s after the build: compiled 1, prints n=2
+musl, outputs without room (answers ahead of the clock by at most 49026 ms): cp -p exit 0, of a source edited 2 s after the build: compiled 0, prints n=1

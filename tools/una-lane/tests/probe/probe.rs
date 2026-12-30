@@ -246,6 +246,7 @@ extern "C" fn main(sp: *const u64) -> ! {
                 s3(4, p.as_ptr() as u64, b.as_mut_ptr() as u64, 0);
                 word(b, 88, 8) * 1_000_000_000 + word(b, 96, 8)
             };
+            at(b"../elsewhere\0", &mut b); // a file of another volume, dated ahead
             // written a, b, c in one breath, asked for in the other order
             for p in [b"a\0", b"b\0", b"c\0"] {
                 let f = open(p, RW) as u64;
@@ -255,6 +256,7 @@ extern "C" fn main(sp: *const u64) -> ! {
             let (tc, tb, ta) = (at(b"c\0", &mut b), at(b"b\0", &mut b), at(b"a\0", &mut b));
             say("rising", (ta < tb && tb < tc) as i64);
             say("a_ns", ta % 1_000_000_000);
+            say("a_sec", ta / 1_000_000_000);
             say("b_ns", tb % 1_000_000_000);
             say("c_above_b", (tc > tb) as i64);
             say("again", (at(b"b\0", &mut b) == tb) as i64);

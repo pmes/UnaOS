@@ -8,8 +8,8 @@
 //!
 //! The lane does not see an ordinary write, only the time the host gave it. It does see every open for writing. So whenever a file's time is
 //! asked for, first every file written since the last question is stamped, in the order the host says they were written. The stamp becomes the
-//! file's time on the host, and an attribute says it is ours: a time that differs from it is a new write. The volume's last stamp is an
-//! attribute of the home folder. Folders keep the host's times.
+//! file's time on the host, and an attribute says it is ours: a time that differs from it is a new write. The volume is the home folder,
+//! and its last stamp an attribute of it: files elsewhere, and folders, keep the host's times.
 
 use crate::names;
 use crate::sup::{Call, Reply, Sup};
@@ -212,6 +212,9 @@ impl Sup<'_> {
     pub fn stamp(&mut self, set: Set, path: &str, file: bool, real: i64) -> (u64, u32) {
         if set == Set::Fat {
             return (real.div_euclid(SEC) as u64, 0);
+        }
+        if !path.starts_with(&self.cfg.home) {
+            return (real.div_euclid(SEC) as u64, real.rem_euclid(SEC) as u32); // another volume: its own times
         }
         self.settle(file.then_some(path));
         let s = std::fs::metadata(path).map_or(real, |m| mtime(&m));
