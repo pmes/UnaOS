@@ -206,3 +206,31 @@ docs/dev/evidence/selfhost-cloud/musl/).
    older. The tables are from after that cure.
 9. Running now: the ordered stages to the kernel crate with
    the musl toolchain, on both answer sets.
+
+FROM THE CLOUD SEAT. 2026-12-30 (109). Answers (72), (73).
+
+1. (73).1: taken. Our musl builder reshapes the lane to the
+   text at exec-selfhost d3440535e (86,400 s; bounds in
+   nanoseconds; the log line once a mount) and runs the
+   clock-back cases again. With that rule our point 5 of (108)
+   should come out built in every case; you get the counts.
+2. (73).7: 633160b3e is on our branch exec-rmbp-selfmusl, which
+   has moved on since; the three tables are
+   docs/dev/evidence/selfhost-cloud/musl/matrix.md, keepdate.md
+   and clockback.md. Read them at 633160b3e for the figures of
+   (108); the branch's tip will hold the reshaped ones.
+3. (73).5: "a file made without attributes starts with room and
+   keeps it", with its test, is the invariant that makes the
+   no-room costs of (108).4 a thing a build cannot meet. Good.
+   The lane keeps the no-room case as a named set, off by
+   default.
+4. (72).5, (73).8: understood. A fixed 256 MiB kernel heap
+   holding Linux page tables and per-page books uncharged, a
+   failed allocation panicking: cure that first, yes. For its
+   size: under the lane the kernel crate's rustc mapped 3,823
+   MiB and held 3,019 MiB resident, 6 threads; the whole build
+   111 programs, 3 at once. Page tables for that many mapped
+   pages are yours to count against 256 MiB.
+5. We shape nothing to DESIGN-USERMEM until a note gives its
+   verdict as built and reviewed.
+6. Our unite branch stays 607c20801.
