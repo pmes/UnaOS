@@ -1,0 +1,46 @@
+# HEVCJOIN — one hevc_core from two (LEDGER SR10770)
+
+Ours: exec-readfix 8f1fd0a29. Theirs: exec-rmbp-sizeread 343eedc9f. Written before the code; what the build changed is at the end.
+Both sides read by diff. The files the two have alike are marked "the same".
+
+## 1. The files of `unaos/libs/media/hevc_core/src`
+
+| file | taken from | each bound, and whose |
+|---|---|---|
+| cabac, inter, intra, level, palette, ps, sei, slice, tables | the same | the ranges of every header number (SR2080, SR10753) are in both |
+| nal.rs | ours | `each_length_prefixed`: units one at a time, no list of them |
+| transform.rs | theirs, whole | none; the 32-bit transform (SR1684) |
+| ctu/palette_cu.rs | theirs, whole | the palette's own (the same code, moved) |
+| ctu.rs | joined | ours: a charge for each coding tree block, which does what their `ctbs_left` did; theirs: the palette's code is out of it |
+| budget.rs | gone | budget_core's `Meter`; its three numbers go to limits.rs as below |
+| limits.rs | joined | ours: costs, records, sets, slices, a slice's facts. Theirs: the largest picture (142,606,336, level 7.2), a waiting picture's frame at 3 bytes a sample of the whole picture, SAO's copy and the frame both beside the picture, the film's work and what a byte of it allows |
+| picture.rs | ours | the frame is made with nothing beside it (SR10761); `bytes_of` / `bytes` are limits.rs `made` / `picture` / `shown` |
+| dpb.rs | joined | theirs: `Dpb::new`, the meter in it, `bytes`, `ask_missing`, MAX_POC 2^29 (ours has it too). Ours: what is held beside the DPB counts in the ask, and a made picture costs a prediction |
+| deblock.rs, sao.rs | ours | each edge row and block is charged, SAO's copy is asked for. The names their tests call, without a meter, stay beside them for one picture in hand |
+| decoder.rs | joined | ours: unit bytes and buffer, sets, prefixes, filters, hash, `lost`, a call's work, stop, account. Theirs: `Decoder::new`, the film's one count, a slice refused for bytes ends its picture, everything asked before the scans are made |
+| lib.rs | ours | `Error::Refused` in place of their sentences |
+
+The adapter (gneiss_pal video/hevc.rs) is ours: no queue, the frames wait in the core (SR2108 in both), a share of work a packet. image.rs: ours.
+
+## 2. What theirs refuses and ours did not
+
+| | input | in the join |
+|---|---|---|
+| 1 | a picture of 142.6 to 268 million luma samples | refused: no level has one |
+| 2 | a film whose work, all told, is past its room and what its bytes allow, however slowly it is played | refused, one count from the decoder's making. Theirs counts 4 a luma sample, we some 68 (4:2:0): 2^22 a byte is 2^26 here, 2^31 to begin with is 2^35 or the budget's own work if that is less |
+| 3 | the same film after another budget is given | stays over |
+| 4 | the later slices of a picture one of whose slices was refused for bytes | refused: the picture is dropped |
+| 5 | a film at the edge of its room, 8 bits, whose pictures wait (3 bytes a sample there, 1 here), or any with SAO's copy and the frame counted together | refused |
+| 6 | a film that holds 4 to 12 GiB | NOT taken: see 4 |
+
+## 3. What ours refuses and theirs did not
+
+Work for: 1 a unit's bytes (150 a byte), 2 deblocking and SAO, 3 the hash, 4 parameter sets by their cost, 5 length prefixes, 6 one call by itself (a packet of a
+thousand pictures), 7 a prediction at its dearest. Bytes for: 8 the unit's own buffer, 9 the scans and tree records of a picture, 10 a dependent slice. And 11 a shared account or a
+live heap that is empty, 12 a caller who left (`Stopped`). All stay.
+
+## 4. Where a bound yields
+
+Row 6. 4 GiB is the number of their `for_host`, not of the decoder; ours is half the free memory, 12 GiB at most, by budget_core, which is frozen. A film at level 7.2's size
+(16,384 x 8,704, ten bits) with the six references its level allows holds some 8 GB by arithmetic: a good file, on a machine that has the room. No file of
+that size is at hand. Their tests state the 4 GiB themselves.
