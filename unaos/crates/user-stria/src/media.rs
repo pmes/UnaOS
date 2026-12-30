@@ -296,7 +296,7 @@ pub fn pic_cost(codec: &Codec, config: &[u8], w: u32, h: u32) -> usize {
 
 impl Planes {
     /// STRIAHOME: the stand-in picture (a decoder refusal): flat mid-grey 8-bit at the track's size, or where there is no
-    /// room for that at a fraction of it, down to one sample: the renderer scales it to the same place.
+    /// room for that at a fraction of it, down to one sample; the renderer fits it as it does any picture.
     pub fn grey(w: u32, h: u32, pts_ns: i64) -> Planes {
         let made = |s: u32| {
             let (w, h) = ((w >> s).max(1), (h >> s).max(1));
