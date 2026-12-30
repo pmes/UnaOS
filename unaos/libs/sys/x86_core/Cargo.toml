@@ -1,0 +1,10 @@
+[package]
+name = "x86_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "How long one x86-64 instruction is, and the few of its fields the build's entry gate asks for (SELFENTRY, LEDGER SR2195). No disassembler."
+
+[lib]
+
+[dependencies]

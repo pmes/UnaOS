@@ -18,6 +18,7 @@ amber_core = { path = "../libs/sys/amber_core" }
 # SELFELF, SELFNAMES, SELFRES (SR2183, SR2184, SR2186): `builder user-elfs` reads and strips the ring-3 programs, writes
 # their symbols and stamps their resources itself.
 elf_core = { path = "../libs/sys/elf_core" }
+x86_core = { path = "../libs/sys/x86_core" }
 demangle_core = { path = "../libs/sys/demangle_core" }
 una-res = { path = "../../tools/una-res" }
 # SELFELFS (SR2187): the ring-3 window's numbers, from the one place that has them.
