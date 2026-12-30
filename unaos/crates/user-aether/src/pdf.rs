@@ -112,7 +112,8 @@ impl View {
         if bytes.len() > MAX_BYTES {
             return Err("over-cap");
         }
-        let doc = Document::parse(bytes).map_err(why)?;
+        // What one page may cost here: 32 MiB in all and under a second of the bench host (pdf_core::budget, SR10655).
+        let doc = Document::parse_within(bytes, b"", &pdf_core::Budget::PAGE).map_err(why)?;
         let pages = doc.pages().map_err(why)?;
         if pages.is_empty() {
             return Err("no-pages");
