@@ -51,7 +51,96 @@ fn bd_shift(bit_depth: u32, range: u32) -> i64 {
 }
 
 /// HEVCREXTTOOLS (SR345): [`inverse_transform`] at log2TransformRange `range` (the intermediate clip is CoeffMin..CoeffMax).
+/// THUMB-HEVC-SPEED (LEDGER SR1684): where every coefficient is 16 bits (always at range 15) in [`narrow`]'s arithmetic, whose
+/// residual is [`wide`]'s to the bit: this was three quarters of an intra picture's time.
 pub fn inverse_transform_range(d: &[i32], log2: u32, dst: bool, bit_depth: u32, range: u32) -> Vec<i32> {
+    if range == 15 && (log2 == 2 || !dst) && d.iter().all(|&c| (-32768..=32767).contains(&c)) {
+        let shift = bd_shift(bit_depth, range) as u32;
+        match log2 {
+            2 => return narrow::<4>(d, dst, shift),
+            3 => return narrow::<8>(d, false, shift),
+            4 => return narrow::<16>(d, false, shift),
+            5 => return narrow::<32>(d, false, shift),
+            _ => {}
+        }
+    }
+    wide(d, log2, dst, bit_depth, range)
+}
+
+/// A block of `N x N`, its rows (scratch no larger than the block: clearing 32 x 32 for a 4 x 4 one cost more than its sums).
+type Block<const N: usize> = [[i32; N]; N];
+
+/// `m` times each of `row` added to `to`.
+#[inline(always)]
+fn add<const N: usize>(to: &mut [i32; N], row: &[i32; N], m: i32) {
+    for (t, &c) in to.iter_mut().zip(row) {
+        *t += m * c;
+    }
+}
+
+/// One 1-D stage over every column at once: `src[k]` holds the columns' k-th coefficients, the answer's row y their samples
+/// y, rounded by `shift` and clipped to 16 bits when `CLIP`. Rows of zeros cost nothing. The DCT is built up from two
+/// points by the matrix's symmetry (even basis functions are the half-size transform's, odd ones change sign across the
+/// middle), so a 32-point column takes 342 products at most for 1024. In i32: 32 products of at most 90 x 2^15 stay
+/// below 2^27.
+fn stage<const N: usize, const CLIP: bool>(src: &Block<N>, dst: bool, shift: u32) -> Block<N> {
+    let live: [bool; N] = core::array::from_fn(|k| src[k].iter().any(|&c| c != 0));
+    let mut a = [[0i32; N]; N];
+    if dst {
+        for k in (0..N).filter(|&k| live[k]) {
+            for y in 0..N {
+                add(&mut a[y], &src[k], DST_MATRIX[k][y]);
+            }
+        }
+    } else {
+        for (y, half) in [(0, 64), (1, -64)] {
+            add(&mut a[y], &src[0], 64);
+            add(&mut a[y], &src[N / 2], half);
+        }
+        let mut m = 4;
+        while m <= N {
+            // The m-point transform's even half is in a[..m / 2]; its odd basis functions are the coefficients N / m, 3 N / m, ...
+            let mut odd = [[0i32; N]; N];
+            for i in (1..m).step_by(2).filter(|i| live[i * (N / m)]) {
+                for j in 0..m / 2 {
+                    add(&mut odd[j], &src[i * (N / m)], TRANS_MATRIX[i * (32 / m)][j] as i32);
+                }
+            }
+            for j in 0..m / 2 {
+                let e = a[j];
+                for x in 0..N {
+                    a[j][x] = e[x] + odd[j][x];
+                    a[m - 1 - j][x] = e[x] - odd[j][x];
+                }
+            }
+            m *= 2;
+        }
+    }
+    let half = 1 << (shift - 1);
+    for v in a.iter_mut().flatten() {
+        *v = (*v + half) >> shift;
+        if CLIP {
+            *v = (*v).clamp(-32768, 32767);
+        }
+    }
+    a
+}
+
+fn transposed<const N: usize>(a: &Block<N>) -> Block<N> {
+    core::array::from_fn(|y| core::array::from_fn(|x| a[x][y]))
+}
+
+/// 8.6.4.2 for 16-bit coefficients: the columns, then the rows laid as columns.
+fn narrow<const N: usize>(d: &[i32], dst: bool, shift: u32) -> Vec<i32> {
+    let (rows, _) = d.as_chunks::<N>();
+    let mut b = [[0i32; N]; N];
+    b.copy_from_slice(rows);
+    let g = stage::<N, true>(&b, dst, 7);
+    transposed(&stage::<N, false>(&transposed(&g), dst, shift)).as_flattened().to_vec()
+}
+
+/// 8.6.4.2 as it is written, in i64: any range.
+fn wide(d: &[i32], log2: u32, dst: bool, bit_depth: u32, range: u32) -> Vec<i32> {
     let n = 1usize << log2;
     let (lo, hi) = (-(1i64 << range), (1i64 << range) - 1);
     // Stage 1: each column (vertical 1-D transform), then (e + 64) >> 7 clipped to 16 bits.
@@ -132,5 +221,46 @@ pub fn inverse_ycgco_r(ry: &mut [i32], rcb: &mut [i32], rcr: &mut [i32]) {
         *y = tmp + *cb;
         *cb = tmp - (*cr >> 1);
         *cr += *cb;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// THUMB-HEVC-SPEED (SR1684): the two arithmetics agree to the bit: every size, the DST, 8 to 16 bits; dense, sparse and
+    /// single coefficients, and all of them at the ends of their range (where the sums are largest).
+    #[test]
+    fn hevcspeed_the_narrow_transform_is_the_wide_one() {
+        let mut seed = 1u32;
+        let mut rnd = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed >> 8
+        };
+        for (log2, dst) in [(2, true), (2, false), (3, false), (4, false), (5, false)] {
+            let n = 1usize << log2;
+            for case in 0..400 {
+                let d: Vec<i32> = (0..n * n)
+                    .map(|i| match case % 8 {
+                        0 => (rnd() % 65536) as i32 - 32768,
+                        1 => if rnd() % 2 == 0 { -32768 } else { 32767 },
+                        2 => if i == rnd() as usize % (n * n) || i == case { (rnd() % 65536) as i32 - 32768 } else { 0 },
+                        3 => if i % n + i / n < 3 { (rnd() % 2000) as i32 - 1000 } else { 0 },
+                        4 => if i == case % (n * n) { 32767 } else { 0 },
+                        5 => if i / n == case % n { -32768 } else { 0 },
+                        // The signs of one basis function both ways: the largest sum there is.
+                        6 => basis(dst, log2, i / n, case % n).signum() * basis(dst, log2, i % n, case / 8 % n).signum() * 32767,
+                        _ => if rnd() % 5 == 0 { (rnd() % 512) as i32 - 256 } else { 0 },
+                    })
+                    .collect();
+                for bits in [8, 10, 12, 16] {
+                    assert_eq!(inverse_transform_range(&d, log2, dst, bits, 15), wide(&d, log2, dst, bits, 15), "{n} {dst} {case} {bits}");
+                }
+            }
+        }
+        // Past 16 bits, and at an extended range, it is the wide one that answers.
+        let d = [40_000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1];
+        assert_eq!(inverse_transform_range(&d, 2, false, 8, 15), wide(&d, 2, false, 8, 15));
+        assert_eq!(inverse_transform_range(&d, 2, false, 16, 22), wide(&d, 2, false, 16, 22));
     }
 }

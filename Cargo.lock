@@ -2356,6 +2356,7 @@ dependencies = [
 name = "hevc_core"
 version = "0.1.0"
 dependencies = [
+ "budget_core",
  "crypto_core",
  "h264_core",
 ]

@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! What this decoder asks of its budget beside what tests/sizes_hevc.rs holds it to (SR10637, SR10757, SR10761; the join: SR10770). The runner is
+//! demux_core's `sizes_kit`; the bits are written by this crate's own `common`.
+
+#[allow(dead_code)]
+mod common;
+#[path = "../../demux_core/tests/sizes_kit/mod.rs"]
+mod sizes_kit;
+use common::{BitWriter, CabacEnc, PpsCfg, SpsCfg, idr_slice_header, nal, pps, sps, vps};
+use hevc_core::tables::{GT1, GT2, LAST_X, LAST_Y, SAO_TYPE};
+use hevc_core::{Budget, Decoder, Error, Refused};
+use sizes_kit::within;
+
+#[global_allocator]
+static A: sizes_kit::Capped = sizes_kit::Capped;
+
+/// One I picture of `w` by `h` under the given PPS, whose slice holds four bytes.
+fn stream(w: u32, h: u32, tiles: bool, pps: Vec<u8>) -> Vec<u8> {
+    let mut s = vps(false);
+    s.extend(sps(&SpsCfg { width: w, height: h, ..Default::default() }));
+    s.extend(pps);
+    let mut b = BitWriter::default();
+    b.u(0b10, 2); // first slice segment, no_output_of_prior_pics
+    b.ue(0);
+    b.ue(2); // I
+    b.se(0);
+    b.bit(1); // loop filter across slices
+    if tiles {
+        b.ue(0); // num_entry_point_offsets
+    }
+    b.trailing();
+    b.out.extend([0x55; 4]);
+    s.extend(nal(19, &b.out));
+    s
+}
+
+/// A stream whose second picture names 16 pictures by their full numbers (long-term), or one twice: as long-term and as
+/// short-term, which no one picture is.
+fn unlike_what_is_held(both: bool) -> Vec<u8> {
+    let cfg = SpsCfg { width: 1024, height: 1024, log2_ctb: 5, ..Default::default() };
+    let x = common::InterSps { max_dec_pic_buffering_minus1: 4, long_term_refs: true, ..Default::default() };
+    let mut e = CabacEnc::new(common::idr_slice_header(false, false, false, false), 0, 26);
+    e.split_cu(0, false);
+    e.dc_cu(1);
+    let mut b = BitWriter::default();
+    b.bit(1);
+    b.ue(0);
+    b.ue(2); // I
+    b.u(1, 8); // POC 1
+    b.bit(0);
+    b.ue(both as u32); // the picture before, short-term
+    b.ue(0);
+    if both {
+        b.ue(0);
+        b.bit(1);
+    }
+    let n = if both { 1 } else { 16 };
+    b.ue(n);
+    for _ in 0..n {
+        b.u(0, 8); // the low bits of the IDR picture's
+        b.bit(1);
+        b.flag(!both); // delta_poc_msb_present_flag
+        if !both {
+            b.ue(1); // one cycle more each: -256, -512 ..
+        }
+    }
+    b.se(0);
+    b.bit(1);
+    b.trailing();
+    [vps(false), nal(33, &common::sps_rbsp_ext(&cfg, &x)), pps(&PpsCfg { init_qp: 26, ..Default::default() }), nal(19, &e.finish().out), nal(1, &b.out)].concat()
+}
+
+/// READFIX (SR10757): the budget is asked for every reference that is made, by the rule that makes it. Sixteen of 6 MB were made in a room of 40.
+#[test]
+fn a_reference_that_is_made_is_asked_for() {
+    for (both, room) in [(false, 40), (true, 21)] {
+        within("a_reference_that_is_made_is_asked_for", 20, 256, || unlike_what_is_held(both), |b| {
+            let mut d = Decoder::new(Budget::for_host_of(16 << 30).with_bytes(room << 20));
+            assert_eq!(d.decode_annexb(b), Err(Error::Refused(Refused::Bytes)), "{} MB held in a room of {room}", d.held_bytes() >> 20);
+            assert!(d.held_bytes() <= room << 20);
+        });
+    }
+    // and with room they are made: what a player conceals
+    let mut d = Decoder::new(Budget::for_host_of(16 << 30));
+    let _ = d.decode_annexb(&unlike_what_is_held(false));
+    assert_eq!(d.take_generated_refs().len(), 16);
+}
+
+/// READFIX (SR10761): the frames of the pictures that wait are counted while they wait: an end of sequence, a new IDR picture and a flush make them all
+/// at once, beside the pictures that are still references. Sixteen of 2.4 MB, ten bits, 4:4:4, in a room of 48 MB.
+#[test]
+fn the_frames_of_waiting_pictures_are_counted() {
+    let make = || {
+        let cfg = SpsCfg { width: 512, height: 512, log2_ctb: 5, bit_depth: 10, chroma_format_idc: 3, ..Default::default() };
+        let x = common::InterSps { max_dec_pic_buffering_minus1: 15, max_num_reorder_pics: 15, ..Default::default() };
+        let mut s = [vps(false), nal(33, &common::sps_rbsp_ext(&cfg, &x)), pps(&PpsCfg { init_qp: 26, ..Default::default() })].concat();
+        for poc in 0..15u32 {
+            let neg = (1..=poc as i32).map(|k| (-k, true)).collect();
+            let mut e = CabacEnc::new(common::slice_header(&common::SliceCfg { nal_type: 1, slice_type: 2, poc_lsb: poc, neg, ..Default::default() }), 0, 26);
+            e.split_cu(0, false);
+            e.dc_cu(1);
+            s.extend(nal(1, &e.finish().out));
+        }
+        s
+    };
+    within("the_frames_of_waiting_pictures_are_counted", 20, 256, make, |b| {
+        let room = 48 << 20;
+        for end in 0..2 {
+            let mut d = Decoder::new(Budget::for_host_of(16 << 30).with_bytes(room));
+            let mut refused = 0;
+            for u in hevc_core::nal::annexb_units(b) {
+                match d.decode_nal(u) {
+                    Ok(()) => {}
+                    Err(Error::Refused(Refused::Bytes)) => refused += 1,
+                    Err(e) => panic!("{e}"),
+                }
+            }
+            if end == 0 { d.decode_nal(&[36 << 1, 1]).unwrap() } else { d.flush() }
+            assert!(d.held_bytes() <= room, "{} MB held in a room of 48", d.held_bytes() >> 20);
+            assert!(refused > 0 && d.take_frames().len() > 5, "{refused} refused");
+        }
+        // and in a room for them all, all are shown
+        let mut d = Decoder::new(Budget::for_host_of(16 << 30));
+        d.decode_annexb(b).unwrap();
+        d.flush();
+        assert_eq!(d.take_frames().len(), 15);
+    });
+}
+
+/// READFIX (SR10761): a refusal is told once. A sample whose work runs out while its picture is open refused the next one too.
+#[test]
+fn a_refused_sample_does_not_spoil_the_next() {
+    let sets = [sps(&SpsCfg { width: 32, height: 32, log2_ctb: 5, ..Default::default() }), pps(&PpsCfg { init_qp: 26, ..Default::default() })].concat();
+    let mut e = CabacEnc::new(common::idr_slice_header(false, false, false, false), 0, 26);
+    e.split_cu(0, false);
+    e.dc_cu(1);
+    let good = [&sets[..], &nal(19, &e.finish().out)].concat();
+    let sample = |b: &[u8]| hevc_core::nal::annexb_units(b).iter().flat_map(|u| [&(u.len() as u32).to_be_bytes()[..], u].concat()).collect::<Vec<u8>>();
+    let heavy = [&good[..], &pps(&PpsCfg { init_qp: 26, ..Default::default() }).repeat(100)].concat();
+    let mut d = Decoder::new(Budget::for_host_of(16 << 30).with_work(1_000_000));
+    assert_eq!(d.decode_sample(&sample(&heavy)), Err(Error::Refused(Refused::Work)));
+    assert_eq!(d.take_lost(), None);
+    d.set_budget(d.budget()); // the next packet's share, as a player gives it
+    assert_eq!(d.decode_sample(&sample(&good)), Ok(()));
+    d.flush();
+    assert_eq!(d.take_frames().len(), 1);
+}
+
+/// READFIX (SR10757): a PPS of some bytes with scaling lists fills 48 tables, and a slice of some bytes copies its sets: both are counted.
+#[test]
+fn small_units_are_counted() {
+    let lists = {
+        let mut b = BitWriter::default();
+        b.ue(0);
+        b.ue(0);
+        b.u(0, 7);
+        b.ue(0);
+        b.ue(0);
+        b.se(0);
+        b.u(0, 3);
+        b.se(0);
+        b.se(0);
+        b.u(0, 4);
+        b.u(0, 2); // tiles, entropy_coding_sync
+        b.bit(1);
+        b.bit(0); // deblocking control
+        b.bit(1); // scaling lists
+        for size in 0..4 {
+            for _ in 0..if size == 3 { 2 } else { 6 } {
+                b.bit(0);
+                b.ue(0);
+            }
+        }
+        b.bit(0);
+        b.ue(0);
+        b.u(0, 2);
+        b.trailing();
+        nal(34, &b.out)
+    };
+    let work = |s: &[u8]| {
+        let mut d = Decoder::new(Budget::for_host_of(16 << 30));
+        let mut n = 0;
+        for u in hevc_core::nal::annexb_units(s) {
+            let _ = d.decode_nal(u);
+            n += d.work_done();
+        }
+        (n, d.pps(0).is_some_and(|p| p.scaling_list.is_some()))
+    };
+    let (n, there) = work(&lists.repeat(1000));
+    assert!(there && n > 1000 * 20_000, "{n} units for 48,000 tables");
+    let set = [sps(&SpsCfg::default()), lists].concat();
+    let (n, _) = work(&[set, nal(1, &[0xC0]).repeat(1000)].concat()); // each ends in its header
+    assert!(n > 1000 * 20_000, "{n} units for a thousand slices");
+}
+
+/// Pictures of ten bytes: one call goes over so many samples and no more, and the decoder stays so until it is given more.
+#[test]
+fn a_call_of_small_pictures_ends() {
+    let make = || {
+        let mut s = stream(8192, 4320, false, pps(&PpsCfg::default()));
+        let one = s.split_off(s.len() - 14);
+        assert!(one.windows(3).any(|w| w == [0, 0, 1]), "{one:?}");
+        for _ in 0..20_000 {
+            s.extend(&one);
+        }
+        s
+    };
+    within("a_call_of_small_pictures_ends", 60, 1024, make, |b| {
+        let units: Vec<&[u8]> = hevc_core::nal::annexb_units(b);
+        assert!(units.len() > 20_000);
+        let sample: Vec<u8> = units.iter().flat_map(|u| [&(u.len() as u32).to_be_bytes()[..], u].concat()).collect();
+        let mut d = Decoder::new(Budget::for_host_of(16 << 30).with_work(4 * hevc_core::picture_work(8192, 4320)));
+        assert_eq!(d.decode_sample(&sample), Err(Error::Refused(Refused::Work)));
+        assert_eq!(d.decode_nal(units[3]), Err(Error::Refused(Refused::Work)));
+    });
+}
+
+fn headers(cfg: &SpsCfg, p: &PpsCfg) -> Vec<u8> {
+    let mut s = vps(false);
+    s.extend(sps(cfg));
+    s.extend(pps(p));
+    s
+}
+
+/// The coding units of the 64x48 CTB (7.3.8.4): the 64x64 CTB and its two lower 32x32 quadrants split implicitly
+/// (they cross the bottom edge); (0,0) and (32,0) are 32x32 CUs, the lower ones 16x16 (their lower halves lie outside).
+/// `last` codes the CU at (48,32): split into four 8x8 CUs when true.
+fn all_dc_ctu(e: &mut CabacEnc, residual_in_last: bool) {
+    e.split_cu(0, false); // (0,0): no left / above
+    e.dc_cu(1); // MPM {planar, DC, 26}: DC is mpm_idx 1
+    e.split_cu(0, false); // (32,0): left depth 1 is not > 1
+    e.dc_cu(1);
+    e.split_cu(0, false); // (0,32)
+    e.dc_cu(1);
+    e.split_cu(0, false); // (16,32)
+    e.dc_cu(1);
+    e.split_cu(0, false); // (32,32)
+    e.dc_cu(1);
+    if !residual_in_last {
+        e.split_cu(0, false); // (48,32)
+        e.dc_cu(1);
+        return;
+    }
+    e.split_cu(0, true);
+    for k in 0..4 {
+        e.part_mode_2nx2n();
+        e.prev_intra(true);
+        e.mpm_idx(1);
+        e.chroma_dm();
+        e.cbf_chroma(0, false);
+        e.cbf_chroma(0, false);
+        e.cbf_luma(0, k == 3);
+        if k == 3 {
+            // residual_coding of an 8x8 luma TB holding one level 16 at (0,0): last position (0,0) (both prefixes 0,
+            // ctxOffset 3), greater1 1 (ctxSet 0, greater1Ctx 1), greater2 1, sign 0, remaining 16 - 3 = 13.
+            e.decision(LAST_X + 3, 0);
+            e.decision(LAST_Y + 3, 0);
+            e.decision(GT1 + 1, 1);
+            e.decision(GT2, 1);
+            e.bypass(0);
+            e.remaining(13, 0);
+        }
+    }
+}
+
+fn all_dc_stream(sao_band: bool, conf_win: Option<[u32; 4]>) -> Vec<u8> {
+    let cfg = SpsCfg { sao: sao_band, conf_win, ..Default::default() };
+    let mut s = headers(&cfg, &PpsCfg { init_qp: 26, ..Default::default() });
+    let mut e = CabacEnc::new(idr_slice_header(sao_band, false, sao_band, false), 0, 26);
+    if sao_band {
+        // sao(0, 0): no merge candidates; luma band offset (sao_type_idx 1: "10"), offsets 3 0 0 0, sign +, band 16.
+        e.decision(SAO_TYPE, 1);
+        e.bypass(0);
+        e.bypass_tu(3, 7);
+        for _ in 0..3 {
+            e.bypass_tu(0, 7);
+        }
+        e.bypass(0);
+        e.bypass_bits(16, 5);
+    }
+    all_dc_ctu(&mut e, false);
+    s.extend(nal(19, &e.finish().out));
+    s
+}
+
+/// CODECSIZE (SR10637): a picture past any limit is refused by it, the count is what is held, and what is given out goes back.
+#[test]
+fn a_picture_is_held_to_the_budget() {
+    let s = all_dc_stream(true, None);
+    let host = Budget::for_host_of(16 << 30);
+    let of = |b: Budget| {
+        let mut d = Decoder::new(b);
+        let r = d.decode_annexb(&s).and_then(|()| {
+            d.flush();
+            d.take_lost().map_or(Ok(()), Err)
+        });
+        (r.map_err(|e| e.refusal()), d)
+    };
+    let (r, mut d) = of(host);
+    assert_eq!(r, Ok(()));
+    let work = d.work_done();
+    assert!(work > 64 * 48 * 30 && d.widest_step() > 0 && 3 * d.widest_step() < hevc_core::budget::STEP, "{work}");
+    assert_eq!(d.take_frames().len(), 1);
+    d.reset();
+    let held = d.held_bytes();
+    assert!(held < 1000, "{held}: the unit read");
+    assert_eq!(of(host.with_output(64 * 48 - 1)).0, Err(Some(Refused::Output)));
+    assert_eq!(of(host.with_bytes(64 * 48 * 3)).0, Err(Some(Refused::Bytes)));
+    assert_eq!(of(host.with_work(30_000)).0, Err(Some(Refused::Work)));
+    assert_eq!(of(host.with_stop(|| true)).0, Err(Some(Refused::Stopped)));
+}
+
+// ---- HEVCJOIN (SR10770): what the other hevc_core refused and this one did not ----
+
+/// No level has a picture of 16,384 by 16,384, whatever room there is.
+#[test]
+fn a_picture_past_every_level_is_refused_by_its_size() {
+    let mut d = Decoder::new(Budget::for_host_of(1 << 40));
+    assert_eq!(d.decode_annexb(&stream(16_384, 16_384, false, pps(&PpsCfg::default()))), Err(Error::Refused(Refused::Output)));
+}
+
+/// One count for the whole film: a player gives each packet its share anew, and pictures of ten bytes end all the same, for good.
+#[test]
+fn a_film_given_a_budget_a_packet_ends() {
+    let bad = stream(8192, 4320, false, pps(&PpsCfg::default()));
+    let share = Budget::for_host_of(16 << 30).with_work(16 * hevc_core::picture_work(8192, 4320));
+    let units = hevc_core::nal::annexb_units(&bad);
+    let mut d = Decoder::new(share);
+    let _ = d.decode_annexb(&bad);
+    let mut n = 0;
+    let end = loop {
+        d.set_budget(share);
+        let r = d.decode_nal(units[3]);
+        if r == Err(Error::Refused(Refused::Work)) {
+            break r;
+        }
+        n += 1;
+        assert!(n < 1000, "the film goes on");
+    };
+    assert_eq!(end, Err(Error::Refused(Refused::Work)));
+    d.set_budget(share);
+    assert_eq!(d.decode_nal(units[3]), Err(Error::Refused(Refused::Work)), "over is over");
+    d.reset();
+    assert_eq!(d.decode_nal(units[3]), Err(Error::Refused(Refused::Work)));
+}
+
+/// A slice there is no room for ends its picture: the slices after it are nobody's, however much room there is by then.
+#[test]
+fn a_picture_with_a_slice_refused_for_room_is_dropped() {
+    let slice = |segment| {
+        let mut e = CabacEnc::new(common::slice_header(&common::SliceCfg { nal_type: 1, slice_type: 2, segment, ..Default::default() }), 0, 26);
+        for k in 0..2 {
+            e.split_cu(0, false);
+            e.dc_cu(1);
+            if k == 0 {
+                e.terminate(0);
+            }
+        }
+        nal(1, &e.finish().out)
+    };
+    let cfg = SpsCfg { width: 32, height: 32, log2_ctb: 4, log2_max_tb: 4, ..Default::default() };
+    let first = [vps(false), sps(&cfg), pps(&PpsCfg { init_qp: 26, ..Default::default() }), slice(None)].concat();
+    let second = slice(Some((2, 2, None)));
+    let host = Budget::for_host_of(16 << 30);
+    let mut d = Decoder::new(host);
+    d.decode_annexb(&[&first[..], &second].concat()).unwrap();
+    d.flush();
+    assert_eq!(d.take_frames().len(), 1, "with room it is a picture");
+    let mut d = Decoder::new(host);
+    d.decode_annexb(&first).unwrap();
+    d.set_budget(host.with_bytes(d.held_bytes() + 100));
+    assert_eq!(d.decode_annexb(&second), Err(Error::Refused(Refused::Bytes)));
+    d.set_budget(host);
+    assert!(d.decode_annexb(&second).is_err());
+    d.flush();
+    assert!(d.take_frames().is_empty());
+}

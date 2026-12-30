@@ -19,16 +19,16 @@ use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::budget::{Budget, Meter, Refused};
+use crate::budget::{Budget, Refused};
 use crate::ctu::{SliceDecoder, Storage};
-use crate::deblock::deblock_picture;
+use crate::deblock::deblock_within;
 use crate::dpb::{Dpb, RefList, Rps, MAX_POC};
 use crate::inter::InterCtx;
 use crate::limits;
 use crate::nal::{self, NalHeader, AUD_NUT, CRA_NUT, EOB_NUT, EOS_NUT, PPS_NUT, SPS_NUT, SUFFIX_SEI_NUT, VPS_NUT};
 use crate::picture::{Picture, SliceInfo};
 use crate::ps::{parse_pps, parse_sps, parse_vps, Geometry, Pps, Sps, Vps, MAX_DPB};
-use crate::sao::sao_picture;
+use crate::sao::sao_within;
 use crate::sei::{self, HashCheck, PictureHash};
 use crate::slice::{parse_slice_header, peek_pps_id, SliceHeader, SliceType};
 use crate::{Error, Frame, Result};
@@ -54,8 +54,6 @@ pub struct Decoder {
     sps: Vec<Option<Sps>>,
     pps: Vec<Option<Pps>>,
     cur: Option<CurPic>,
-    /// The decoded picture buffer: references and pictures waiting for output (HEVCINTER).
-    dpb: Dpb,
     /// The reference picture lists of each independent P / B slice of the latest picture started.
     lists_log: Vec<[RefList; 2]>,
     /// HEVCCONF (SR321): (PicOrderCntVal, verdict) of every picture that carried a decoded picture hash.
@@ -77,12 +75,13 @@ pub struct Decoder {
     /// HEVCREXT (SR334): a consumer that shows 4:2:0 at one bit depth only refuses 4:2:2 / 4:4:4 and unequal luma / chroma
     /// depths by name ([`Decoder::set_chroma_420_only`]); no in-tree consumer sets it since COLOURONE422 (SR359).
     chroma_420_only: bool,
-    /// CODECSIZE (SR10637): the caller's budget, and the count against it.
-    meter: Meter,
     /// Why a picture was dropped at its end: the decoder's next answer.
     lost: Option<Error>,
     /// The bytes of `rbsp`, which a slice under decoding has out of here.
     rbsp_bytes: u64,
+    /// The decoded picture buffer: references and pictures waiting for output (HEVCINTER); in it the caller's budget and the count against
+    /// it (SR10637). Last: fields drop in order, and the room goes back after what it was for.
+    dpb: Dpb,
 }
 
 /// The refusals by name (the crate doc): what an activated SPS / PPS may not use. HEVCREXT (SR334): 4:2:2, 4:4:4, 12
@@ -122,14 +121,14 @@ fn check_supported(sps: &Sps, pps: &Pps) -> Result<()> {
 
 impl Decoder {
     /// CODECSIZE (SR10637): a decoder that never holds more than `budget` nor does more work a call: a picture past it is an
-    /// [`Error::Refused`], before anything is taken or done for it.
-    pub fn with_budget(budget: Budget) -> Decoder {
+    /// [`Error::Refused`], before anything is taken or done for it. It is for one film or picture file: all its calls together go over
+    /// so many samples and what its bytes allow, [`Decoder::reset`] and [`Decoder::set_budget`] included (SR2080).
+    pub fn new(budget: Budget) -> Decoder {
         Decoder {
             vps: vec![None; 16],
             sps: vec![None; 16],
             pps: vec![None; 64],
             cur: None,
-            dpb: Dpb::default(),
             lists_log: Vec::new(),
             hashes: Vec::new(),
             strict_levels: false,
@@ -142,38 +141,37 @@ impl Decoder {
             prev_tid0_poc: 0,
             bump: (0, 0, 1),
             chroma_420_only: false,
-            meter: Meter::new(budget),
             lost: None,
             rbsp_bytes: 0,
+            dpb: Dpb::new(budget),
         }
     }
 
-    /// Another budget from the next call on. A decoder whose work had run out goes on only through this.
+    /// Another budget from the next call on. A decoder whose work had run out goes on only through this, and one
+    /// whose film's work had run out not at all.
     pub fn set_budget(&mut self, budget: Budget) {
-        self.meter.set(budget);
+        self.dpb.meter.set(budget);
         self.lost = None; // it was the other budget's
     }
 
     pub fn budget(&self) -> Budget {
-        self.meter.budget()
+        self.dpb.meter.budget()
     }
 
     /// The work of the last call that decoded, with what [`Self::end_access_unit`] and [`Self::flush`] added to it.
     pub fn work_done(&self) -> u64 {
-        self.meter.spent()
+        self.dpb.meter.spent()
     }
 
     /// The most units of work between two asks so far ([`crate::budget::STEP`]).
     pub fn widest_step(&self) -> u64 {
-        self.meter.widest()
+        self.dpb.meter.widest()
     }
 
     /// Bytes of pictures, output frames and the unit read last held now, and of the frames the waiting pictures will go out as: an end of
     /// sequence or a flush makes them all at once, and has nobody to refuse to (SR10761).
     pub fn held_bytes(&self) -> u64 {
-        let pics = self.dpb.pics.iter().map(|d| &d.pic).chain(self.cur.as_ref().map(|c| &c.pic));
-        let waiting = self.dpb.pics.iter().filter(|d| d.output_needed).map(|d| limits::shown(&d.pic)).sum::<u64>();
-        waiting + pics.map(limits::picture).sum::<u64>() + self.out.iter().map(limits::frame).sum::<u64>() + self.rbsp_bytes
+        self.dpb.bytes() + self.cur.as_ref().map_or(0, |c| limits::picture(&c.pic)) + self.out.iter().map(limits::frame).sum::<u64>() + self.rbsp_bytes
     }
 
     /// Why a picture was dropped at its end (past the budget), once. [`Self::decode_nal`] and [`Self::decode_sample`] answer it
@@ -183,7 +181,7 @@ impl Decoder {
     }
 
     fn settle(&self) {
-        self.meter.release_to(self.held_bytes());
+        self.dpb.meter.release_to(self.held_bytes());
     }
 
     /// HEVCREXT (SR334): a consumer that can only display 4:2:0 at one bit depth asks for 4:2:2 / 4:4:4 streams and unequal
@@ -216,7 +214,7 @@ impl Decoder {
             return Err(Error::Invalid("hvcC lengthSizeMinusOne is 2"));
         }
         self.nal_length_size = c.nal_length_size;
-        self.meter.begin(self.held_bytes())?;
+        self.dpb.meter.begin(self.held_bytes())?;
         for u in c.units() {
             self.unit(u)?;
         }
@@ -230,7 +228,7 @@ impl Decoder {
 
     /// Decode an Annex B byte stream chunk (whole NAL units with start codes).
     pub fn decode_annexb(&mut self, data: &[u8]) -> Result<()> {
-        self.meter.begin(self.held_bytes())?;
+        self.dpb.meter.begin(self.held_bytes())?;
         for u in nal::annexb_units(data) {
             self.unit(u)?;
         }
@@ -239,8 +237,8 @@ impl Decoder {
 
     /// Decode one length-prefixed sample (one access unit, ISO/IEC 14496-15) and finish its picture.
     pub fn decode_sample(&mut self, data: &[u8]) -> Result<()> {
-        self.meter.begin(self.held_bytes())?;
-        self.meter.prepay(data.len(), limits::PREFIX)?;
+        self.dpb.meter.begin(self.held_bytes())?;
+        self.dpb.meter.prepay(data.len(), limits::PREFIX)?;
         nal::each_length_prefixed(data, self.nal_length_size, |_| {})?; // every length is right before the first unit is decoded
         let (mut first_err, mut over) = (None, false);
         nal::each_length_prefixed(data, self.nal_length_size, |u| {
@@ -327,7 +325,7 @@ impl Decoder {
 
     /// Decode one NAL unit (two header bytes first, no start code or length prefix).
     pub fn decode_nal(&mut self, data: &[u8]) -> Result<()> {
-        self.meter.begin(self.held_bytes())?;
+        self.dpb.meter.begin(self.held_bytes())?;
         self.unit(data)
     }
 
@@ -342,10 +340,12 @@ impl Decoder {
     }
 
     fn nal(&mut self, data: &[u8]) -> Result<()> {
+        self.dpb.film.fed(data.len());
+        self.dpb.film.spend(limits::UNIT_SAMPLES)?;
         if data.is_empty() {
             return Ok(());
         }
-        self.meter.prepay(data.len(), limits::IN)?; // read all through the slices, each coding tree block a step
+        self.dpb.meter.prepay(data.len(), limits::IN)?; // read all through the slices, each coding tree block a step
         let h = nal::parse_header(data)?;
         if h.layer_id > 0 {
             return Ok(());
@@ -353,9 +353,9 @@ impl Decoder {
         let mut rbsp = core::mem::take(&mut self.rbsp);
         if (rbsp.capacity() as u64) < data.len() as u64 {
             let room = data.len().max(2 * rbsp.capacity());
-            self.meter.give_back(core::mem::take(&mut rbsp));
+            self.dpb.meter.give_back(core::mem::take(&mut rbsp));
             self.rbsp_bytes = 0;
-            rbsp = self.meter.room(room)?;
+            rbsp = self.dpb.meter.room(room)?;
             self.rbsp_bytes = rbsp.capacity() as u64;
         }
         nal::unescape(&data[2..], &mut rbsp);
@@ -366,7 +366,7 @@ impl Decoder {
 
     fn decode_rbsp(&mut self, h: &NalHeader, rbsp: &[u8]) -> Result<()> {
         if matches!(h.nal_type, VPS_NUT | SPS_NUT | PPS_NUT) {
-            self.meter.charge(1, limits::SET)?;
+            self.dpb.meter.charge(1, limits::SET)?;
         }
         match h.nal_type {
             0..=9 | 16..=21 => self.decode_slice(h, rbsp),
@@ -427,7 +427,7 @@ impl Decoder {
         if nal.is_rasl() && self.skip_rasl {
             return Ok(());
         }
-        self.meter.charge(1, limits::SLICE)?;
+        self.dpb.meter.charge(1, limits::SLICE)?;
         let pps_id = peek_pps_id(rbsp, nal)? as usize;
         if first {
             let pps = self.pps.get(pps_id).cloned().flatten().ok_or(Error::Invalid("slice references a missing PPS"))?;
@@ -508,16 +508,19 @@ impl Decoder {
 
     fn start_picture(&mut self, nal: &NalHeader, sh: &SliceHeader, sps: Sps, pps: Pps, poc: i32) -> Result<()> {
         let chroma = sps.chroma_format().ok_or(Error::Unsupported("separate colour planes (HEVCREXT)"))?;
-        self.meter.output(sps.width as u64 * sps.height as u64)?;
-        let n = limits::samples(sps.width as u64 * sps.height as u64, chroma);
+        let size = sps.width as u64 * sps.height as u64;
+        if size > limits::MAX_PICTURE {
+            return Err(Error::Refused(Refused::Output));
+        }
+        self.dpb.meter.output(size)?;
+        let n = limits::samples(size, chroma);
         self.settle();
-        self.meter.fits(2 * n)?; // the tables of the geometry are smaller than its planes
+        // This picture with its scans, and beside it the copy SAO reads and the frame going out: before the first is made.
+        let need = limits::made(&sps, chroma) + limits::beside(n);
+        self.dpb.meter.hold_total(self.held_bytes() + need)?;
+        self.dpb.film.spend(size * (limits::PASSES + self.dpb.forward.len() as u64))?;
+        self.dpb.meter.prepay(n as usize, limits::MADE)?;
         let geo = Geometry::new(&sps, &pps)?;
-        // This picture, and beside it the copy SAO reads or the frame going out.
-        let one = limits::made(&sps, &geo, chroma);
-        let need = one + 3 * n;
-        self.meter.hold_total(self.held_bytes() + need)?;
-        self.meter.prepay(n as usize, limits::MADE)?;
         let mut pic = Picture::with_chroma(sps.width as usize, sps.height as usize, &geo, chroma);
         pic.poc = poc;
         pic.tag = self.tag;
@@ -546,13 +549,8 @@ impl Decoder {
         }
         // 8.3.2 (an IRAP with NoRaslOutputFlag 1 marks every picture unused), then C.5.2.2: make room in the DPB.
         // Each picture that stands in for a lost reference is asked for where it is made (SR10757).
-        let mut all = self.held_bytes() + need;
-        let mut ask = || {
-            all += one;
-            self.meter.hold_total(all)?;
-            Ok(self.meter.prepay(n as usize, limits::SAMPLE + limits::MADE)?)
-        };
-        let rps = self.dpb.apply_rps(sh, &sps, &geo, poc, nal.is_irap() && self.skip_rasl, &mut ask)?.with_curr(pps.scc.curr_pic_ref_enabled_flag, poc);
+        self.dpb.beside = self.held_bytes() - self.dpb.bytes() + need;
+        let rps = self.dpb.apply_rps(sh, &sps, &geo, poc, nal.is_irap() && self.skip_rasl)?.with_curr(pps.scc.curr_pic_ref_enabled_flag, poc);
         let (reorder, latency, max_dec) = self.bump;
         // HEVCSCCTAIL (SR365, HEVCREXT-SCC-DPB; SPEC-CHECK): C.5.2.2 with the current picture's own slot when it is a
         // reference of its own slices (pps_curr_pic_ref_enabled_flag).
@@ -568,7 +566,10 @@ impl Decoder {
             return Err(Error::Invalid("no picture"));
         };
         let n = limits::samples((cur.pic.width * cur.pic.height) as u64, cur.pic.chroma);
-        self.meter.hold_total(held + 3 * n + limits::SLICE_BYTES)?;
+        if let Err(e) = self.dpb.meter.hold_total(held + limits::beside(n) + limits::SLICE_BYTES) {
+            self.cur = None; // its later slices are the picture's no more (SR2080)
+            return Err(Error::Refused(e));
+        }
         let (slice_idx, addr_rs) = if sh.dependent_slice_segment_flag {
             if cur.pic.slices.is_empty() {
                 self.cur = None;
@@ -600,12 +601,15 @@ impl Decoder {
                 }
             }
         }
-        let r = {
+        let ctb = 1u64 << (2 * cur.sps.log2_ctb);
+        let (r, ctbs) = {
             let poc = cur.pic.poc;
             let inter = if sh.slice_type != SliceType::I { Some(InterCtx::new(&cur.lists, &self.dpb, poc, &sh)) } else { None };
-            let mut d = SliceDecoder::new(&self.meter, &cur.sps, &cur.pps, &cur.geo, &sh, &mut cur.pic, &mut cur.store, rbsp, slice_idx, addr_rs, inter);
-            d.decode()
+            let mut d = SliceDecoder::new(&self.dpb.meter, &cur.sps, &cur.pps, &cur.geo, &sh, &mut cur.pic, &mut cur.store, rbsp, slice_idx, addr_rs, inter);
+            d.ctbs_left = self.dpb.film.left() / ctb;
+            (d.decode(), d.ctbs_done)
         };
+        let r = r.and(self.dpb.film.spend(ctbs * ctb).map_err(Error::from));
         if let Err(e) = r {
             self.cur = None;
             return Err(e);
@@ -619,9 +623,9 @@ impl Decoder {
     /// The picture's own filters, and what its end costs: the frame going out, its hash, the lost pictures it stands in for.
     fn filter(&self, cur: &mut CurPic) -> Result<()> {
         let n = limits::samples((cur.pic.width * cur.pic.height) as u64, cur.pic.chroma) as usize;
-        self.meter.prepay(n, limits::SHOW + if cur.hash.is_some() { limits::HASH } else { 0 } + self.dpb.forward.len() as u64 * limits::SAMPLE)?;
-        deblock_picture(&self.meter, &mut cur.pic, &cur.geo, &cur.sps, &cur.pps)?;
-        sao_picture(&self.meter, &mut cur.pic, &cur.geo, &cur.sps, &cur.pps)
+        self.dpb.meter.prepay(n, limits::SHOW + if cur.hash.is_some() { limits::HASH } else { 0 } + self.dpb.forward.len() as u64 * limits::SAMPLE)?;
+        deblock_within(&self.dpb.meter, &mut cur.pic, &cur.geo, &cur.sps, &cur.pps)?;
+        sao_within(&self.dpb.meter, &mut cur.pic, &cur.geo, &cur.sps, &cur.pps)
     }
 
     fn finish_picture(&mut self) {
@@ -679,7 +683,7 @@ mod hevcbudget_tests {
     fn a_picture_order_past_every_stream_is_refused() {
         let nal = NalHeader { nal_type: 1, layer_id: 0, temporal_id: 0 };
         let sps = Sps { log2_max_poc_lsb: 16, ..Default::default() };
-        let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
+        let mut d = Decoder::new(Budget::for_host_of(16 << 30));
         d.first_picture = false;
         d.prev_tid0_poc = (1 << 29) - 65_536;
         let sh = |lsb| SliceHeader { pic_order_cnt_lsb: lsb, ..Default::default() };

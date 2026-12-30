@@ -337,7 +337,7 @@ fn heic_tile(
         heic_dims(w, ht)?;
     }
     // SR10637: held to `room`, whose work it uses up, as `avif_tile`
-    let mut d = hevc_core::Decoder::with_budget(item_room(room, item.ispe, 64, 1 << 20)); // COLOURONE422 (SR359): to_frame carries 4:2:2 / 4:4:4 and both depths; no 4:2:0-only opt-in
+    let mut d = hevc_core::Decoder::new(item_room(room, item.ispe, 64, 1 << 20)); // COLOURONE422 (SR359): to_frame carries 4:2:2 / 4:4:4 and both depths; no 4:2:0-only opt-in
     let rec = item.hvcc.as_deref().ok_or(Error::Malformed("heic: hvc1 item has no hvcC"))?;
     let nclx = item.nclx.or(fallback);
     d.configure_hvcc(rec).map_err(heic_hevc_err)?;

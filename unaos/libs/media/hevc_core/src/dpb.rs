@@ -13,6 +13,8 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
+use crate::budget::Meter;
+use crate::limits::{self, FilmWork};
 use crate::picture::Picture;
 use crate::ps::{Geometry, Sps};
 use crate::slice::{SliceHeader, SliceType};
@@ -74,7 +76,6 @@ impl RefList {
     }
 }
 
-#[derive(Default)]
 pub struct Dpb {
     pub pics: Vec<DpbPic>,
     /// HEVCINTERCIP (SR688): the PicOrderCntVal of every picture [`Dpb::generate_missing`] made, until taken.
@@ -90,9 +91,20 @@ pub struct Dpb {
     /// HEVCCONCEALFORWARD (SR754): the PicOrderCntVal of every picture [`Dpb::conceal_from`] concealed, until
     /// [`Dpb::conceal_forward`] refines it at each later picture end from that picture's motion; HEVCCONCEALFORWARDDEPTH (SR1073): with one refine count per 8x8 block, kept while it is in the DPB and some block's count < [`CONCEAL_FORWARD_DEPTH`].
     pub forward: Vec<(i32, Vec<u8>)>,
+    /// What is held beside these pictures while one is decoded: it, what it needs, the frames that wait to be taken.
+    pub(crate) beside: u64,
+    /// The work of the whole film (SR2080).
+    pub(crate) film: FilmWork,
+    /// The decoder's budget and the count against it (SR10637, SR2080): every picture made asks here first. Last: fields drop in order.
+    pub(crate) meter: Meter,
 }
 
 impl Dpb {
+    /// An empty DPB whose pictures `budget` holds.
+    pub fn new(budget: crate::Budget) -> Dpb {
+        Dpb { pics: Vec::new(), generated: Vec::new(), concealed: Vec::new(), conceal_misfit: 0, forward: Vec::new(), beside: 0, film: FilmWork::new(&budget), meter: Meter::new(budget) }
+    }
+
     pub fn len(&self) -> usize {
         self.pics.len()
     }
@@ -115,8 +127,8 @@ impl Dpb {
     /// 8.3.2 for the current picture (PicOrderCntVal `poc`) whose first slice header is `sh`. An IRAP picture with
     /// NoRaslOutputFlag 1 first marks every picture unused. A picture of StCurrBefore / StCurrAfter / LtCurr that is
     /// not in the DPB is generated (8.3.3.2, [`Dpb::generate_missing`] at the picture geometry `geo`; HEVCINTERCIP
-    /// SR688); missing Foll pictures are allowed. `ask` is asked before each is made (SR10757).
-    pub fn apply_rps(&mut self, sh: &SliceHeader, sps: &Sps, geo: &Geometry, poc: i32, irap_no_rasl: bool, ask: &mut dyn FnMut() -> Result<()>) -> Result<Rps> {
+    /// SR688); missing Foll pictures are allowed. The budget is asked before each is made (SR10757).
+    pub fn apply_rps(&mut self, sh: &SliceHeader, sps: &Sps, geo: &Geometry, poc: i32, irap_no_rasl: bool) -> Result<Rps> {
         if irap_no_rasl {
             self.unmark_all();
         }
@@ -160,7 +172,7 @@ impl Dpb {
         for &e in lt_curr.iter() {
             let i = match find_lt(&self.pics, e) {
                 Some(i) => i,
-                None => ask().map(|_| self.generate_missing(e.0, true, sps, geo))?,
+                None => self.ask_missing(sps).map(|_| self.generate_missing(e.0, true, sps, geo))?,
             };
             keep_lt.push(i);
             lt_curr_poc.push(self.pics[i].pic.poc);
@@ -177,7 +189,7 @@ impl Dpb {
         for &p in before.iter().chain(after.iter()) {
             keep_st.push(match find_st(&self.pics, p) {
                 Some(i) => i,
-                None => ask().map(|_| self.generate_missing(p, false, sps, geo))?,
+                None => self.ask_missing(sps).map(|_| self.generate_missing(p, false, sps, geo))?,
             });
         }
         for &p in st_foll.iter() {
@@ -283,6 +295,25 @@ impl Dpb {
 /// less than 2^31, so no difference of two wraps (LEDGER SR2109: at 2^30 the two ends did). A stream that never starts over passes it
 /// after 100 days at 60 pictures a second, and is refused.
 pub(crate) const MAX_POC: i64 = 1 << 29;
+
+impl Dpb {
+    /// The bytes of the stored pictures, and of the frames the waiting ones will go out as: an end of sequence or a flush makes them all at
+    /// once, and has nobody to refuse to (SR2080, SR10761).
+    pub(crate) fn bytes(&self) -> u64 {
+        let frame = |d: &DpbPic| if d.output_needed { limits::shown(limits::samples((d.pic.width * d.pic.height) as u64, d.pic.chroma)) } else { 0 };
+        self.pics.iter().map(|d| limits::picture(&d.pic) + frame(d)).sum()
+    }
+
+    /// Asked before a missing reference is made: one more picture held, made, copied from another and moved along its motion.
+    fn ask_missing(&mut self, sps: &Sps) -> Result<()> {
+        let chroma = sps.chroma_format().unwrap_or(crate::ChromaFormat::Yuv420);
+        self.meter.hold_total(self.bytes() + self.beside + limits::made(sps, chroma))?;
+        let size = sps.width as u64 * sps.height as u64;
+        self.film.spend(size * limits::PASSES)?;
+        let n = limits::samples(size, chroma) as usize;
+        Ok(self.meter.prepay(n, limits::SAMPLE + limits::MADE)?)
+    }
+}
 
 impl Rps {
     /// HEVCREXTSCC (SR357): the set with the current picture (PicOrderCntVal `poc`) as a reference when `on`

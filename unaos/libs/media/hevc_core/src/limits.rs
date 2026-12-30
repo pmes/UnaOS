@@ -4,8 +4,9 @@
 //! CODECSIZE (LEDGER SR10637): HEVC's own numbers for [`crate::budget`]: its costs, and what a picture holds. The buffers
 //! themselves are still taken infallibly, after the whole of a picture was asked for.
 
+use crate::budget::{Budget, Meter, Refused};
 use crate::picture::{Picture, PuMotion, SaoParams};
-use crate::ps::{Geometry, Sps};
+use crate::ps::Sps;
 use crate::{ChromaFormat, Frame};
 
 /// The work of one `w` by `h` picture in 4:4:4 with every tool on, of one bit a pixel: what a caller multiplies for a
@@ -39,6 +40,59 @@ pub(crate) const SLICE_BYTES: u64 = 2048;
 /// A byte of the compressed data: as many as 8 symbols, each some twenty steps.
 pub(crate) const IN: u64 = 150;
 
+// ---- HEVCJOIN (SR10770): the bounds of the other hevc_core (SR2080) ----
+/// The luma samples of the largest picture any level has (7.2).
+pub(crate) const MAX_PICTURE: u64 = 142_606_336;
+/// The film's work is counted in luma samples gone over, a picture decoded and filtered once being 4 a sample: this many for each byte of it. The
+/// least a coder can say of a still 8K picture is about 120 bytes (8,640 blocks of 64 by 64, a tenth of a bit each, and the header), 1.2 million
+/// samples gone over a byte; this is over three times that.
+const FILM_BYTE: u64 = 1 << 22;
+/// And this many beyond what its bytes allow: fifteen 8K pictures. Less where the budget's work is less: a sample gone over is some 16 units of it.
+const FILM: u64 = 1 << 31;
+const FILM_UNITS: u64 = 16;
+/// Reading a unit, whatever its length; the passes over a picture beside its slices: made, filtered, written out.
+pub(crate) const UNIT_SAMPLES: u64 = 4096;
+pub(crate) const PASSES: u64 = 3;
+
+/// The work of a whole film, from the decoder's making to its end, whatever budgets its calls are given: one count (SR2080). The budget's own is
+/// a call's.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FilmWork {
+    left: u64,
+    /// It ran out once: the film is over. Were the next bytes to buy more, a hostile film would be decoded to its end.
+    over: bool,
+}
+
+impl FilmWork {
+    pub fn new(b: &Budget) -> FilmWork {
+        FilmWork { left: (b.max_work / FILM_UNITS).min(FILM), over: false }
+    }
+
+    /// `n` more bytes of the film are read.
+    pub fn fed(&mut self, n: usize) {
+        self.left = self.left.saturating_add((n as u64).saturating_mul(FILM_BYTE));
+    }
+
+    pub fn left(&self) -> u64 {
+        if self.over { 0 } else { self.left }
+    }
+
+    /// `n` more samples are about to be gone over.
+    pub fn spend(&mut self, n: u64) -> Result<(), Refused> {
+        if n > self.left() {
+            self.over = true;
+            return Err(Refused::Work);
+        }
+        self.left -= n;
+        Ok(())
+    }
+}
+
+/// A meter that refuses nothing, for the filters over one picture that is there already.
+pub(crate) fn one_picture() -> Meter {
+    Meter::new(Budget::new(u64::MAX, u64::MAX, u64::MAX))
+}
+
 /// The samples of every plane of `n` luma samples.
 pub(crate) fn samples(n: u64, c: ChromaFormat) -> u64 {
     let (sw, sh) = c.sub();
@@ -55,15 +109,20 @@ pub(crate) fn picture(p: &Picture) -> u64 {
     planes as u64 + p.motion.len() as u64 * BLOCK + p.sao.len() as u64 * TREE + p.slices.len() as u64 * SLICE_BYTES
 }
 
-/// The bytes of the frame a stored picture will go out as ([`Picture::to_frame`]).
-pub(crate) fn shown(p: &Picture) -> u64 {
-    let n = samples((p.crop.2 * p.crop.3) as u64, p.chroma);
-    if p.bit_depth > 8 || p.bit_depth_c > 8 { 3 * n } else { n }
+/// The bytes of the frame `n` samples go out as, at most: as decoded, and narrowed.
+pub(crate) fn shown(n: u64) -> u64 {
+    3 * n
 }
 
-/// The bytes of a picture to be made.
-pub(crate) fn made(sps: &Sps, geo: &Geometry, c: ChromaFormat) -> u64 {
-    samples(sps.width as u64 * sps.height as u64, c) * 2 + (geo.w4 * geo.h4) as u64 * BLOCK + (geo.width_ctbs * geo.height_ctbs) as u64 * TREE
+/// What a picture needs beside itself: SAO's copy, and the frame.
+pub(crate) fn beside(n: u64) -> u64 {
+    2 * n + shown(n)
+}
+
+/// The bytes of a picture to be made, its scans among them, before they are.
+pub(crate) fn made(sps: &Sps, c: ChromaFormat) -> u64 {
+    let ctbs = sps.size_in_ctbs() as u64;
+    samples(sps.width as u64 * sps.height as u64, c) * 2 + (ctbs << (2 * (sps.log2_ctb - 2))) * BLOCK + ctbs * TREE
 }
 
 /// The bytes of a frame given out.
