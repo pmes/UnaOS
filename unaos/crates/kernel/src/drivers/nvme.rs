@@ -361,6 +361,9 @@ fn submit(c: &mut Ctrl, cmd: &mut [u32; 16], bytes: usize) -> Result<u32, NvmeEr
             h.missed();
             done = recovered(c, Some(cid), hide != 0)?;
         }
+        if kind == Kind::Flush && diskcmd::inject::refuses() {
+            done = Done::Answered(0, 0x06); // generic status: internal error
+        }
         match done {
             Done::Ok(dw0) => {
                 h.answered();
@@ -371,6 +374,9 @@ fn submit(c: &mut Ctrl, cmd: &mut [u32; 16], bytes: usize) -> Result<u32, NvmeEr
             }
             Done::Answered(sct, sc) => {
                 h.answered();
+                if kind == Kind::Flush {
+                    h.lose(); // FLUSHDOUBT (SR10861)
+                }
                 serial_println!("[nvme] cmd error opcode={:#04x} qid={} sct={} sc={:#04x}", opc, c.io.qid, sct, sc);
                 return Err(NvmeErr::Io);
             }

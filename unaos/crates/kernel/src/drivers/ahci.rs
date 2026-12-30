@@ -507,7 +507,11 @@ fn issue_f(p: &AhciPort, cmd: u8, feat: u8, lba: u64, count: u16, bytes: usize, 
             dongle::refused_marked(p.port, cmd);
             return Err(PortErr::Io);
         }
-        match issue_once(p, cmd, feat, lba, count, bytes, write, diskcmd::inject::hide()) {
+        let mut r = issue_once(p, cmd, feat, lba, count, bytes, write, diskcmd::inject::hide());
+        if kind == Kind::Flush && diskcmd::inject::refuses() {
+            r = Err(Fail::Answered);
+        }
+        match r {
             Ok(()) => {
                 h.answered();
                 if kind == Kind::Flush {
@@ -517,6 +521,9 @@ fn issue_f(p: &AhciPort, cmd: u8, feat: u8, lba: u64, count: u16, bytes: usize, 
             }
             Err(Fail::Answered) => {
                 h.answered();
+                if kind == Kind::Flush {
+                    h.lose(); // FLUSHDOUBT (SR10861)
+                }
                 return Err(PortErr::Io);
             }
             Err(Fail::Missed) if diskcmd::on_render() => {

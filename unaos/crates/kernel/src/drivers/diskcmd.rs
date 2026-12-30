@@ -18,7 +18,8 @@
 //! * A reset has the time the HARDWARE needs (`ahci::T_READY_MS`, NVMe's `CAP.TO`), which may be longer than a call: it goes on
 //!   across calls ([`Health::resetting`]), each caller waits its share on the one that is under way, and none starts it again.
 //! * A flush is never sent again (FLUSHDOUBT, SR10861), nor is a command the device ANSWERED with an error. A reset may have
-//!   cost the drive its cache: [`Health::lost`] is counted when one happens with writes that no flush has covered, and who
+//!   cost the drive its cache, and so may whatever made it answer a flush with an error: [`Health::lost`] is counted when
+//!   either happens with writes that no flush has covered, and who
 //!   wrote them must be told (`block::losses`).
 //! * A disk is closed when another one answers in its place, or when [`STRIKES`] resets in a row did not bring it back in the
 //!   time the hardware may take. A reset that completed is no strike, however slow it was: a slow disk stays open.
@@ -217,8 +218,9 @@ impl Health {
     pub fn flushed(&self) {
         self.dirty.store(false, Release);
     }
-    /// Writes that no flush has covered may be gone.
-    fn lose(&self) {
+    /// Writes that no flush has covered may be gone: a reset, or a flush the device answered with an error (it may have dropped what
+    /// it could not write, and say Ok to the next one).
+    pub fn lose(&self) {
         if self.dirty.load(Acquire) {
             self.lost.fetch_add(1, AcqRel);
         }
@@ -434,6 +436,22 @@ pub mod inject {
     /// The controller does not come back.
     pub fn recovery_fails() -> bool {
         mine() && NO_RECOVERY.load(Relaxed) != 0
+    }
+
+    static REFUSE: AtomicU32 = AtomicU32::new(0);
+
+    /// The device answers this flush with an error.
+    pub fn refuses() -> bool {
+        mine() && REFUSE.load(Relaxed) != 0 && REFUSE.fetch_sub(1, Relaxed) != 0
+    }
+
+    /// Run `f`; its first flush is answered with an error.
+    #[cfg(feature = "witness")]
+    pub fn refuse<R>(f: impl FnOnce() -> R) -> R {
+        REFUSE.store(1, Relaxed);
+        let r = arm(0, 0, 0, false, f);
+        REFUSE.store(0, Relaxed);
+        r
     }
 
     /// May a reset of this age (ms) be seen to be ready?

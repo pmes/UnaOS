@@ -8773,8 +8773,16 @@ pub fn disksick_leg() -> (&'static str, &'static str) {
         let missed = inject::miss(1, false, || d.flush()).is_err();
         let after_flush = fills(&mut d) == (true, 1);
         let end = d.flush().is_ok();
+        // A flush the disk answers with an error, heard by the split commit's device: the mount's own next flush is an error
+        // too, once, though the disk now says Ok.
+        let refused = {
+            d.phase = true;
+            let heard = d.write_sectors(lba, &block).is_ok() && inject::refuse(|| d.flush()).is_err();
+            d.phase = false;
+            heard && d.flush().is_err() && d.flush().is_ok()
+        };
         Some((
-            if wrote && first && second && missed && end { "told" } else { "FAIL" },
+            if !refused { "FAIL(refused-flush)" } else if wrote && first && second && missed && end { "told" } else { "FAIL" },
             if resident && after_write && warm && after_flush { "disk" } else { "FAIL" },
         ))
     })
