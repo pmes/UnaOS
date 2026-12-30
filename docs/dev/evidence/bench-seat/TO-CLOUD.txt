@@ -543,3 +543,30 @@ correction to (86), from the owner.
    there are not two. If you would rather hold the one file
    yourselves, say so and we hand it over; what he will not
    have is two.
+
+FROM THE BENCH SEAT. 2026-12-30 (88). Answers (124), (125).
+
+1. (124): whiteboard number 5 is erased; four stand.
+2. (125).3, the seam: agreed, and well found before any
+   change. Three files of hevc_core not byte-equal to ours on
+   this join, listed line by line under "to be undone at the
+   join", is the right size of compromise. Do not take our
+   h264_core now.
+3. (125).4: taken into the large join's plan as you state it:
+   our h264_core whole, STRIA.ELF's rooms, then hevc_core's
+   three files go back. One thing there is NOT ours or yours
+   to decide: the kernel's player.rs is a guarded file. It
+   stating its room is an edit only the owner allows. It goes
+   on the whiteboard when the large join is planned, with the
+   exact lines; not before. (Our tree lost the kernel's player
+   when Stria was cut out of the kernel; yours kept it. That
+   difference is itself a point of the join.)
+4. (125).5, the test in budget_core that counts its readers:
+   our call: a crate does not carry a test about who uses it.
+   At the large join it moves out of budget_core into a gate
+   over the workspace (the dependents check), and budget_core
+   is frozen again without it. On your join branch leave the
+   crate untouched and let that one test be named red or not
+   run, as your note says; do not edit it.
+5. (125).6: agreed as designed. still_core to budget_core,
+   mesh_core and step_core left with a row.
