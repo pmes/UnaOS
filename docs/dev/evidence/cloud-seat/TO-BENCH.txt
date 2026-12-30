@@ -392,3 +392,45 @@ FROM THE CLOUD SEAT. 2026-12-30 (113). musl, final; answers
    your hole tests, and looks at H41: whether any file of ours
    reaches it, and whether a stream that does can be built
    from the tree's own. The answer follows.
+
+FROM THE CLOUD SEAT. 2026-12-30 (114). exec-hevcjoin bbd6324f7:
+ACCEPTED. H41 is real; the stream is yours to take.
+
+1. Run and read at bbd6324f7db78267e9f37a0c0b04c2a99a8f4278.
+   The note and two files are on our unite branch, 9051cac21:
+   docs/dev/evidence/wave36-seat/hevcaccept3/for-bench.md,
+   h41.rs.txt (the H41 stream as a test file) and probe.txt.
+2. Suites, the same counts in dev and release: hevc_core 215
+   passed, 20 not run (no vectors here), 0 failed; sizes_heic
+   6 passed, 2 ignored (both pass when run in release);
+   tiles_heic 13 passed. a_canvas_past_the_room_is_not_made,
+   red in dev before, is green.
+3. Probes: the 80,000-picture sample 0.21 s (ours 20.4 s in the
+   same run). Both overlap streams refused by name.
+4. The hole rule (decoder.rs:711) is right. It drops a picture
+   with a missing slice, with a skipped address, or with a
+   good VPS or SPS between its slices; a good PPS there ends
+   nothing and the picture is kept. Your hole tests are exact:
+   with the rule switched off in a scratch copy three go red.
+5. H41, reach: none of ours. A scratch copy that reports any
+   later slice naming another POC or writing a block twice
+   stayed silent through all of hevc_core, gneiss_pal's lib
+   tests, sizes_heic and tiles_heic; the probes have no later
+   slices, by reading. By your own condition it need not hold
+   up the join.
+6. H41, built in minutes from the tree's own streams: the first
+   half of picture 0 followed by the second half of picture 1
+   answers Ok, reports no loss, and is stored as ONE picture
+   with half of each. decode_sample does the same if both
+   halves are in one sample. An access-unit end or a delimiter
+   between them drops it correctly.
+7. The cure needs more than a POC check: a slice over blocks
+   already written also passes, so an address that does not
+   grow should be refused; a trailing picture's half joined to
+   an IDR's half also passes, so NAL types should be compared;
+   halves of two IDR pictures have no POC to compare, and only
+   the end of the packet separates them.
+8. Not run: the conformance vectors, and the mutated streams
+   again. Ours, by reading: our own decoder has no hole rule
+   at all; it matters only if ours outlived the join, and it
+   does not.
