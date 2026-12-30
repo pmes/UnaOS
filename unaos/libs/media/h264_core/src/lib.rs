@@ -158,7 +158,7 @@ impl Frame {
             let mut v = meter.room(w * h)?;
             for r in 0..h {
                 let o = (y0 + r) * pl.w + x0;
-                v.extend_from_slice(&pl.data[o..o + w]);
+                v.extend_from_slice(&pl.data[o..o + w]); // bounded: in the room made above
             }
             Ok::<_, Error>(v)
         };
@@ -187,7 +187,7 @@ impl Frame {
     pub fn i420(&self) -> Vec<u8> {
         let mut v = Vec::with_capacity(self.planes.iter().map(|p| p.len()).sum()); // bounded: the picture held already; for hosts and tests
         for p in &self.planes {
-            v.extend_from_slice(p);
+            v.extend_from_slice(p); // bounded: in the room made above
         }
         v
     }

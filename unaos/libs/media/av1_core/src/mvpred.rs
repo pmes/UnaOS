@@ -69,7 +69,7 @@ fn projection(m: &Meter, seq: &SequenceHeader, h: &FrameHeader, refs: &RefStore,
     let w8 = (fs.mi_cols >> 1) as i32;
     let h8 = (fs.mi_rows >> 1) as i32;
     let f = match &refs.frames[src_idx] {
-        Some(f) => f.clone(),
+        Some(f) => f.clone(), // bounded: an `Arc`, no copy
         None => return Ok(false),
     };
     if f.mi_rows as usize != fs.mi_rows || f.mi_cols as usize != fs.mi_cols || f.frame_type == INTRA_ONLY_FRAME as u8 || f.frame_type == KEY_FRAME as u8 {

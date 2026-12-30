@@ -291,7 +291,7 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
                 return Err(Error::Invalid("num_ref_frames_in_pic_order_cnt_cycle > 255"));
             }
             for _ in 0..n {
-                s.offset_for_ref_frame.push(r.se());
+                s.offset_for_ref_frame.push(r.se()); // bounded: 255, asked above
             }
         }
         2 => {}
@@ -324,7 +324,7 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
     }
     if r.flag() {
         // vui_parameters (E.1.1). A damaged VUI loses only the reorder hints.
-        let save = s.clone();
+        let save = s.clone(); // bounded: one parameter set: 255 offsets at most
         vui(&mut r, &mut s);
         if r.overran() {
             s = save;
@@ -743,7 +743,7 @@ pub fn parse_slice_header<'a>(
                     return Err(Error::Invalid("ref_pic_list_modification"));
                 }
                 let v = r.ue();
-                h.rplm[l].push((idc, v));
+                h.rplm[l].push((idc, v)); // bounded: 67, asked above
             }
         }
     }
@@ -777,7 +777,7 @@ pub fn parse_slice_header<'a>(
                     if r.overran() || h.mmcos.len() > 66 {
                         return Err(Error::Invalid("dec_ref_pic_marking"));
                     }
-                    h.mmcos.push(m);
+                    h.mmcos.push(m); // bounded: 67, asked above
                 }
             }
         }

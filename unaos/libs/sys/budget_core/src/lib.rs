@@ -8,7 +8,7 @@
 //! HOW TO ADOPT IT (this runs as a test):
 //!
 //! ```
-//! use budget_core::{Budget, Meter, Refused};
+//! use budget_core::{Budget, Meter, Refused, bytes_of};
 //!
 //! #[derive(Debug, PartialEq)]
 //! enum Error { Short, Refused(Refused) }            // 1. your error carries which limit
@@ -16,42 +16,64 @@
 //!
 //! const ROW: u64 = 3;                               // 2. your costs are counts, constants of your crate: units a sample
 //!
-//! struct Reader { m: Meter, kept: Vec<u8> }         // 3. a reader is made with its caller's budget; there is no other way
-//!
+//! struct Reader { kept: Vec<u16>, m: Meter }        // 3. made with its caller's budget, no other way; the meter LAST:
+//!                                                   //    fields drop in order, and room goes back after its buffers
 //! impl Reader {
-//!     fn new(b: Budget) -> Reader { Reader { m: Meter::new(b), kept: Vec::new() } }
+//!     fn new(b: Budget) -> Reader { Reader { kept: Vec::new(), m: Meter::new(b) } }
 //!
-//!     fn read(&mut self, file: &[u8]) -> Result<&[u8], Error> {
-//!         self.m.begin(self.kept.capacity() as u64)?;   // 4. each call says what the reader still holds: whatever an
-//!                                                       //    earlier call dropped, at an error too, is free again
+//!     fn read(&mut self, file: &[u8]) -> Result<&[u16], Error> {
+//!         self.m.begin(bytes_of(&self.kept))?;      // 4. each call says what the reader still holds, in bytes
+//!         let r = self.decode(file);
+//!         self.m.release_to(bytes_of(&self.kept));  // 5. and gives the rest back when it ends, by an error too: a reader
+//!         r?;                                       //    that waits for its next file keeps nobody else's room
+//!         Ok(&self.kept)
+//!     }
+//!
+//!     fn decode(&mut self, file: &[u8]) -> Result<(), Error> {
 //!         let &[w, h, x, ..] = file else { return Err(Error::Short) };
 //!         let (w, h) = (w as usize, h as usize);
-//!         self.m.output((w * h) as u64)?;               // 5. the thing asked for is allowed at all
-//!         self.m.hold_total((self.kept.capacity() + w * h + w) as u64)?; // early: all it will hold (may be left out)
-//!         let mut line = self.m.filled(w, 0u8)?;        // 6. every buffer comes from the meter, and asks
+//!         self.m.output((w * h) as u64)?;               // 6. the thing asked for is allowed at all
+//!         let mut line = self.m.filled(w, 0u16)?;       // 7. every buffer comes from the meter, and asks
 //!         let mut out = self.m.room(w * h)?;
-//!         for y in self.m.steps(h, w as u64 * ROW) {    // 7. every row is paid for before it is done
-//!             line.fill(x ^ y? as u8);
+//!         for y in self.m.steps(h, w as u64 * ROW) {    // 8. every row is paid for before it is done
+//!             line.fill(x as u16 ^ y? as u16);
 //!             out.extend_from_slice(&line);
 //!         }
-//!         self.m.give_back(line);                       // 8. a buffer that goes while the call lasts
+//!         self.m.give_back(line);                       // 9. a buffer that goes while the call lasts
 //!         self.m.give_back(core::mem::replace(&mut self.kept, out));
-//!         Ok(&self.kept)
+//!         Ok(())
 //!     }
 //! }
 //!
-//! let mut r = Reader::new(Budget::new(1 << 16, 40, 1 << 20));
+//! let (max_output, max_bytes, max_work) = (1 << 16, 60, 1 << 20);
+//! let mut r = Reader::new(Budget::new(max_output, max_bytes, max_work));
 //! assert_eq!(r.read(&[4, 2, 9]).unwrap(), [9, 9, 9, 9, 8, 8, 8, 8]);
+//! assert_eq!(r.m.held(), 16);
 //! assert_eq!(r.read(&[4]), Err(Error::Short));
 //! for _ in 0..100 {
 //!     assert_eq!(r.read(&[9, 9, 9]), Err(Error::Refused(Refused::Bytes))); // too large, however often it is tried
+//!     assert_eq!(r.m.held(), 16);                                          // and nothing of it stays counted
 //! }
 //! assert_eq!(r.read(&[4, 2, 7]).unwrap()[0], 7);                           // and a good file is read after it
 //! ```
 //!
-//! THE RULE BESIDE IT: in the source of a crate that links this one, a line that makes a buffer without the meter (`vec!`,
-//! `with_capacity`, `to_vec`, a `collect` into a Vec) says `// bounded: <by what>`. This crate's own test
-//! `buffers_beside_the_meter_say_their_bound` reads them all.
+//! WHICH CALL COUNTS WHAT. A whole job begins with [`Meter::begin`] (its work from nothing, its bytes as told), and one that
+//! plays again with [`Meter::restart`] (the work alone). A part of a job that may fail alone, a glyph or an object, has a
+//! [`Meter::lap`] of its own: work refused stands until the next lap, and that of a whole job until [`Meter::set`], so a font
+//! that lives as long as its program needs a lap or a `set` for each glyph. A buffer the meter makes counts itself; one that
+//! other code makes is counted by [`Meter::hold_more`] and [`Meter::let_go`]. [`Meter::hold_total`] and
+//! [`Meter::release_to`] speak of everything held, all told.
+//!
+//! ONLY A `Vec` HAS A METERED ROAD. A String is a metered `Vec<u8>` and then `String::from_utf8`. A map, an `Rc` or a `Box` is
+//! counted with [`Meter::hold_more`], and its own allocation still aborts when the heap is empty: keep them few and small.
+//!
+//! ONE METER, ONE THREAD. A [`Meter`] may move to another thread and not be shared (it is not `Sync`): each thread has its
+//! own, over one [`Account`].
+//!
+//! THE RULE BESIDE IT: in the source of a crate that links this one, a line that makes or grows a buffer without the meter
+//! (`vec!`, `push`, `extend`, `resize`, `clone`, `format!`, `collect`, `Box::new`: the test has the list) says
+//! `// bounded: <by what>`. A crate with lines still to do says how many in its Cargo.toml (`# budget_core: open 9`). This crate's own test `buffers_beside_the_meter_say_their_bound` reads all that such a crate under
+//! `unaos/libs` ships.
 //!
 //! WHAT IT DOES NOT BOUND: how deep a thing is nested. Work and bytes end a long file, and the stack may end first: a tree
 //! of elements, a dictionary in a dictionary, a glyph made of glyphs need a limit on depth of their own.
@@ -103,6 +125,7 @@ pub struct Budget {
     /// The heap others take from too.
     pub live: Option<Live>,
     /// Asked as work is counted: `true` ends the call with [`Refused::Stopped`]. For a reader whose caller may stop waiting.
+    /// A bare function: who is to stop is in a static or a thread-local of the caller's, so a budget stays plain data.
     pub stop: Option<fn() -> bool>,
 }
 
@@ -260,7 +283,7 @@ mod host {
 
 /// The work of a whole film, held to the time it plays: each packet gets a share, out of an allowance the caller's clock
 /// fills. So a million small packets are bounded as one large one is. The clock is the player's own, never a time read from
-/// the file, which could say anything. A seek a person asked for begins anew ([`Allowance::new`]).
+/// the file, which could say anything. For film: a font or a page has laps ([`Meter::lap`]). A seek a person asked for begins anew ([`Allowance::new`]).
 #[derive(Clone, Copy, Debug)]
 pub struct Allowance {
     picture: u64,
@@ -384,6 +407,12 @@ fn size<T>(n: usize) -> u64 {
     n.saturating_mul(size_of::<T>()) as u64
 }
 
+/// What `v` holds, in bytes, whatever its items are: for [`Meter::begin`] and [`Meter::release_to`]. What the items hold
+/// themselves is not in it.
+pub fn bytes_of<T>(v: &Vec<T>) -> u64 {
+    size::<T>(v.capacity())
+}
+
 impl Meter {
     pub fn new(budget: Budget) -> Meter {
         let n = || Cell::new(0);
@@ -421,7 +450,7 @@ impl Meter {
     }
 
     /// The work that may still be done, before the next [`lap`](Self::lap) if there are laps.
-    pub fn left(&self) -> u64 {
+    pub fn left_work(&self) -> u64 {
         if self.lap_out.get() || self.spent_out.get() { 0 } else { self.until.get().saturating_sub(self.spent.get()) }
     }
 
@@ -452,8 +481,8 @@ impl Meter {
         self.lap_out.set(false);
     }
 
-    /// The next step of a job done in steps: it may do `n` units, and the whole job no more than its budget. A step that ran
-    /// out ends alone.
+    /// The next step of a job done in steps: it may do `n` units, and the whole job no more than its budget. A step that
+    /// asks past its own `n` ends alone, however much it asked for; one that was given all the job had left ends the job.
     pub fn lap(&self, n: u64) -> Result<(), Refused> {
         if self.spent_out.get() {
             return Err(Refused::Work);
@@ -463,7 +492,9 @@ impl Meter {
         self.stopped()
     }
 
-    /// `n` things at `cost` each are about to be done, before the next ask: [`STEP`] units at most.
+    /// `n` things at `cost` each are about to be done, before the next ask: [`STEP`] units at most. `n` often comes from the
+    /// file (a row's width): a row that may be over STEP has to be split into several asks. A debug build panics at one that
+    /// is not, a release build answers a stop late; so a core tests [`widest`](Self::widest) with the widest file it takes.
     pub fn charge(&self, n: usize, cost: u64) -> Result<(), Refused> {
         let units = (n as u64).saturating_mul(cost);
         self.count(units)?;
@@ -478,17 +509,19 @@ impl Meter {
         self.count((n as u64).saturating_mul(cost))
     }
 
-    /// `0..n`, each step paid for (`cost` units) before it is handed out.
+    /// `0..n`, each step paid for (`cost` units) before it is handed out. `cost` is held to [`STEP`] as in
+    /// [`charge`](Self::charge): the rows of a file that may be too wide are not one step each.
     pub fn steps(&self, n: usize, cost: u64) -> impl Iterator<Item = Result<usize, Refused>> + '_ {
         (0..n).map(move |i| self.charge(1, cost).map(|()| i))
     }
 
     fn count(&self, units: u64) -> Result<(), Refused> {
         let sum = self.spent.get().saturating_add(units);
-        if sum > self.budget.max_work {
-            self.spent_out.set(true);
-        }
         if self.spent_out.get() || self.lap_out.get() || sum > self.until.get() {
+            // a step's own limit ends the step; only the job's ends the job
+            if self.until.get() >= self.budget.max_work {
+                self.spent_out.set(true);
+            }
             self.lap_out.set(true);
             return Err(Refused::Work);
         }
@@ -502,7 +535,7 @@ impl Meter {
     }
 
     /// `n` bytes ALL TOLD will be held, what is held now among them: asked before the first of them is made, so that a file
-    /// too large is refused early.
+    /// too large is refused early. The account is asked, and the live heap not: each buffer asks that when it is made.
     pub fn hold_total(&self, n: u64) -> Result<(), Refused> {
         if n > self.budget.max_bytes {
             return Err(Refused::Bytes);
@@ -584,7 +617,8 @@ impl Meter {
         }
     }
 
-    /// A buffer that goes before the call ends: later ones may have its room.
+    /// A buffer that goes before the call ends: later ones may have its room. It counts `v` alone: buffers inside its items
+    /// are given back one by one.
     pub fn give_back<T>(&self, v: Vec<T>) {
         self.made.set(self.made.get().saturating_sub(size::<T>(v.capacity())));
     }
@@ -593,7 +627,7 @@ impl Meter {
     /// After a refusal the caller puts `allowed` back.
     fn ask(&self, new: u64) -> Result<(), Refused> {
         let sum = self.made.get().saturating_add(new);
-        self.hold_total(sum.max(self.allowed.get()))?;
+        self.hold_total(sum)?;
         // small pieces are asked for a page at a time: the heap's lock is not worth more
         let asked = self.small.get().saturating_add(new);
         let page = asked >= 4096;
@@ -989,21 +1023,57 @@ mod tests {
     #[test]
     fn a_lap_ends_alone_and_the_job_for_good() {
         let m = Meter::new(Budget::new(0, 0, 100));
-        assert_eq!(m.left(), 100);
+        assert_eq!(m.left_work(), 100);
         m.lap(30).unwrap();
         m.charge(3, 10).unwrap();
-        assert_eq!((m.left(), m.charge(1, 1), m.charge(0, 0)), (0, Err(Refused::Work), Err(Refused::Work)));
+        assert_eq!((m.left_work(), m.charge(1, 1), m.charge(0, 0)), (0, Err(Refused::Work), Err(Refused::Work)));
         m.lap(50).unwrap();
         m.charge(50, 1).unwrap();
         assert_eq!(m.spent(), 80);
         m.lap(50).unwrap();
-        assert_eq!(m.left(), 20, "no lap gives more than the job has");
+        assert_eq!(m.left_work(), 20, "no lap gives more than the job has");
         // the job plays again from its start
         m.restart();
-        assert_eq!((m.spent(), m.left()), (0, 100));
+        assert_eq!((m.spent(), m.left_work()), (0, 100));
         assert_eq!(m.charge(101, 1), Err(Refused::Work));
         m.restart();
-        assert_eq!((m.lap(1), m.left(), m.begin(0)), (Err(Refused::Work), 0, Err(Refused::Work)));
+        assert_eq!((m.lap(1), m.left_work(), m.begin(0)), (Err(Refused::Work), 0, Err(Refused::Work)));
+    }
+
+    /// C42: a step that asks for more than the whole job has left is still one step.
+    #[test]
+    fn one_bad_step_is_not_the_job() {
+        let m = Meter::new(Budget::new(0, 0, 100));
+        m.lap(80).unwrap();
+        m.charge(80, 1).unwrap();
+        m.lap(10).unwrap();
+        assert_eq!(m.charge(50, 1), Err(Refused::Work));
+        assert_eq!(m.charge(usize::MAX, u64::MAX), Err(Refused::Work));
+        m.lap(10).unwrap();
+        m.charge(10, 1).unwrap();
+        // and the job's own end is for good
+        m.lap(50).unwrap();
+        assert_eq!((m.left_work(), m.charge(11, 1), m.lap(1)), (10, Err(Refused::Work), Err(Refused::Work)));
+    }
+
+    /// C41: a lower budget is asked for what will be held, not for what an earlier one allowed.
+    #[test]
+    fn a_lower_budget_is_asked_for_what_is_held() {
+        let mut m = Meter::new(Budget::new(0, 100, 1 << 20));
+        m.hold_total(100).unwrap();
+        let _a = m.zeroed(10).unwrap();
+        m.set(Budget::new(0, 50, 1 << 20));
+        let _b = m.zeroed(5).unwrap();
+        assert_eq!((m.held(), m.zeroed(36)), (15, Err(Refused::Bytes)));
+    }
+
+    /// C44: whatever its items are.
+    #[test]
+    fn bytes_are_bytes() {
+        let m = Meter::new(Budget::new(0, 1_000, 1 << 20));
+        let v = m.filled(100, 0u32).unwrap();
+        m.begin(bytes_of(&v)).unwrap();
+        assert_eq!((m.held(), bytes_of(&Vec::<u64>::new())), (400, 0));
     }
 
     #[test]
@@ -1029,22 +1099,25 @@ mod tests {
         }
     }
 
-    /// The rule beside the meter (the crate's own words). `OPEN`: a crate that has more to do, and how many lines it may still
-    /// have: it only goes down.
+    /// The rule beside the meter (the crate's own words). A crate that has more to do says how many lines it may still
+    /// have, in a line of its Cargo.toml, `# budget_core: open 9`: it only goes down, and nothing here has to change for it.
     #[cfg(feature = "std")]
     #[test]
     fn buffers_beside_the_meter_say_their_bound() {
         use std::{format, fs, path::{Path, PathBuf}, println, string::String};
-        const OPEN: &[(&str, usize)] = &[("hevc_core", 69)]; // the host's alone; its budget is asked a picture at a time
-        let libs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let within = |d: &Path| -> Vec<PathBuf> { fs::read_dir(d).map(|r| r.filter_map(|e| Some(e.ok()?.path())).collect()).unwrap_or_default() };
         let (mut read, mut over) = (0, Vec::new());
-        for krate in within(&libs).iter().flat_map(|d| within(d)) {
-            let toml = fs::read_to_string(krate.join("Cargo.toml")).unwrap_or_default();
+        let mut dirs = std::vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")];
+        while let Some(krate) = dirs.pop() {
+            let Ok(toml) = fs::read_to_string(krate.join("Cargo.toml")) else {
+                dirs.extend(within(&krate).into_iter().filter(|p| p.is_dir() && !p.ends_with("target")));
+                continue;
+            };
             let name = krate.file_name().unwrap().to_string_lossy().into_owned();
-            // a dependency, not a test's (hevc_core has the crate through h264_core)
+            let open = toml.lines().find_map(|l| l.strip_prefix("# budget_core: open ")?.trim().parse::<usize>().ok());
+            // a dependency, not a test's; or the crate comes by another (hevc_core's by h264_core) and says so
             let links = toml.split("[dev-dependencies]").next().is_some_and(|t| t.lines().any(|l| l.starts_with("budget_core")));
-            if !links && !OPEN.iter().any(|o| o.0 == name) {
+            if !links && open.is_none() {
                 continue;
             }
             let (mut found, mut todo): (Vec<String>, _) = (Vec::new(), within(&krate.join("src")));
@@ -1053,26 +1126,130 @@ mod tests {
                     todo.extend(within(&p));
                 } else if p.extension().is_some_and(|e| e == "rs") && !p.ends_with("tests.rs") {
                     let text = fs::read_to_string(&p).unwrap();
-                    let lines = text.lines().take_while(|l| !l.starts_with("#[cfg(test)]") && !l.starts_with("#[cfg(all(test"));
-                    found.extend(lines.enumerate().filter(|(_, l)| beside(l)).map(|(i, l)| format!("{}:{}: {}", p.display(), i + 1, l.trim())));
+                    found.extend(unsaid(&text).into_iter().map(|i| format!("{}:{}: {}", p.display(), i + 1, text.lines().nth(i).unwrap_or("").trim())));
                 }
             }
             read += 1;
-            let may = OPEN.iter().find(|o| o.0 == name).map_or(0, |o| o.1);
+            let may = open.unwrap_or(0);
             println!("{name}: {} of {may} lines without a bound", found.len());
             if found.len() > may {
                 over.extend(found);
             }
         }
-        assert!(read > 0, "no crate read");
+        assert!(read >= 5, "only {read} crates read");
         assert!(over.is_empty(), "say `// bounded: <by what>`, or ask the meter:\n{}", over.join("\n"));
     }
 
+    /// What makes or grows a buffer.
     #[cfg(feature = "std")]
-    fn beside(line: &str) -> bool {
-        let code = line.split("//").next().unwrap_or("");
-        let makes = ["vec![", "with_capacity(", ".to_vec()", ".collect()", ".collect::<Vec"].iter().any(|m| code.contains(m));
-        makes && !line.contains("// bounded: ")
+    const MAKES: &[&str] = &[
+        "vec!", "format!", "with_capacity(", ".to_vec()", ".into_vec()", ".to_string()", ".to_owned()", ".into_owned()", ".clone()", ".cloned().collect", ".collect(", ".collect::<",
+        ".resize(", ".resize_with(", ".extend(", ".extend_from_slice(", ".extend_from_within(", ".append(", ".push(", ".push_str(", ".push_back(",
+        ".push_front(", ".insert(", ".insert_str(", ".entry(", ".reserve(", ".reserve_exact(", ".split_off(", ".concat()", ".join(", ".repeat(",
+        ".into_boxed_slice(", "::from_iter(", "String::from(", "Vec::from(", "Box::new(", "Box::from(", "Rc::new(", "Rc::from(", "Arc::new(", "Arc::from(",
+    ];
+
+    /// The lines (from 0) of what `text` ships that make or grow a buffer, do not ask a meter, and do not say their bound.
+    #[cfg(feature = "std")]
+    fn unsaid(text: &str) -> Vec<usize> {
+        let code = shipped(text);
+        // the meter's own two of those names take the list first
+        let asks = |l: &str, at: usize, m: &str| matches!(m, ".push(" | ".append(") && l[at + m.len()..].starts_with("&mut ");
+        let makes = |l: &str| MAKES.iter().any(|m| l.match_indices(m).any(|(at, _)| !asks(l, at, m)));
+        code.lines().zip(text.lines()).enumerate().filter(|(_, (c, l))| makes(c) && !l.contains("// bounded: ")).map(|(i, _)| i).collect()
+    }
+
+    /// `text` with its comments, its strings and every item under `#[cfg(test)]` or `#[cfg(all(test, ..` blank, line for line.
+    #[cfg(feature = "std")]
+    fn shipped(text: &str) -> std::string::String {
+        let t = text.as_bytes();
+        let mut o = t.to_vec();
+        let blank = |o: &mut Vec<u8>, a: usize, b: usize| o[a..b].iter_mut().filter(|c| **c != b'\n').for_each(|c| *c = b' ');
+        let find = |from: usize, what: &str| text.as_bytes()[from..].windows(what.len()).position(|w| w == what.as_bytes()).map_or(t.len(), |n| from + n);
+        let mut i = 0;
+        while i < t.len() {
+            let rest = &t[i..];
+            let word = i > 0 && (t[i - 1].is_ascii_alphanumeric() || t[i - 1] == b'_') && t[i - 1] != b'b';
+            let hashes = rest.iter().skip(1).take_while(|c| **c == b'#').count();
+            let end = if rest.starts_with(b"//") {
+                find(i, "\n")
+            } else if rest.starts_with(b"/*") {
+                let (mut deep, mut j) = (1, i + 2);
+                while j < t.len() && deep > 0 {
+                    match &t[j..t.len().min(j + 2)] {
+                        b"/*" => (deep, j) = (deep + 1, j + 2),
+                        b"*/" => (deep, j) = (deep - 1, j + 2),
+                        _ => j += 1,
+                    }
+                }
+                j
+            } else if rest[0] == b'r' && !word && rest.get(1 + hashes) == Some(&b'"') {
+                let close = std::format!("\"{}", "#".repeat(hashes));
+                find(i + hashes + 2, &close) + close.len()
+            } else if rest[0] == b'"' {
+                let mut j = i + 1;
+                while j < t.len() && t[j] != b'"' {
+                    j += if t[j] == b'\\' { 2 } else { 1 };
+                }
+                j + 1
+            } else if rest.starts_with(b"'\\") {
+                find(i + 3, "'") + 1
+            } else if rest[0] == b'\'' {
+                // a character, or a lifetime: a character ends with its quote
+                let n = text[i + 1..].chars().next().map_or(1, char::len_utf8);
+                if rest.get(1 + n) == Some(&b'\'') { i + n + 2 } else { i + 1 }
+            } else {
+                i += 1;
+                continue;
+            };
+            let end = end.min(t.len());
+            blank(&mut o, i, end);
+            i = end;
+        }
+        let mut at = 0;
+        while at < o.len() {
+            if !(o[at..].starts_with(b"#[cfg(test)]") || o[at..].starts_with(b"#[cfg(all(test")) {
+                at += 1;
+                continue;
+            }
+            // to the end of the item: its `;` or `,`, or the brace that closes it
+            let (mut deep, mut j) = (0, at);
+            while j < o.len() {
+                match o[j] {
+                    b'(' | b'[' | b'{' => deep += 1,
+                    b')' | b']' | b'}' => deep -= 1,
+                    _ => {}
+                }
+                j += 1;
+                if deep < 0 || deep == 0 && matches!(o[j - 1], b'}' | b';' | b',') {
+                    break;
+                }
+            }
+            blank(&mut o, at, j);
+            at = j;
+        }
+        std::string::String::from_utf8_lossy(&o).into_owned()
+    }
+
+    /// C45: the gate itself, on a source with everything it once missed.
+    #[cfg(feature = "std")]
+    #[test]
+    fn the_gate_reads_all_that_ships() {
+        let src = "\
+#[cfg(test)]
+use x::y;
+fn a() { v.resize(9, 0); }
+#[cfg(all(test, unix))]
+mod t { fn b() { vec![\"}\"] } }
+fn c(m: &M) { m.push(&mut v, 1)?; v.push(1); }
+fn d<'a>(x: &'a str) { x.to_string() } // vec![
+/* vec![ /* .clone() */ */ const E: &str = r#\"format!(\"\"#;
+fn f() { g().collect::<Result<Vec<_>, _>>() }
+fn h() { ('\\'', '\"', b.clone()) } // bounded: so
+fn i() { ('\\'', '\"', b.clone()) }
+fn j() { Box::new(format!(\"{}\", 1)) }
+";
+        assert_eq!(unsaid(src), [2, 5, 6, 8, 10, 11]);
     }
 
     #[cfg(feature = "std")]

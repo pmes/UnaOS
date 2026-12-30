@@ -193,7 +193,7 @@ impl SequenceHeader {
         s.reduced_still_picture_header = r.flag()?;
         if s.reduced_still_picture_header {
             let op = OperatingPoint { seq_level_idx: r.f(5)? as u8, ..Default::default() };
-            s.operating_points.push(op);
+            s.operating_points.push(op); // bounded: one
         } else {
             s.timing_info_present_flag = r.flag()?;
             if s.timing_info_present_flag {
@@ -233,7 +233,7 @@ impl SequenceHeader {
                         op.initial_display_delay_minus_1 = r.f(4)? as u8;
                     }
                 }
-                s.operating_points.push(op);
+                s.operating_points.push(op); // bounded: 32, five bits
             }
         }
         s.operating_point_idc = s.operating_points[0].idc;
@@ -682,7 +682,7 @@ pub fn parse_frame_header_with_refs(
                 h.refresh_frame_flags = all_frames;
             }
             if seq.film_grain_params_present {
-                h.film_grain = f.film_grain.clone();
+                h.film_grain = f.film_grain.clone(); // bounded: film grain's points, 14 at most, and 25 coefficients a plane
             }
             h.show_frame = true;
             h.frame_is_intra = h.frame_type == KEY_FRAME as u8 || h.frame_type == INTRA_ONLY_FRAME as u8;
@@ -1322,11 +1322,11 @@ fn tile_info(r: &mut BitReader, seq: &SequenceHeader, h: &FrameHeader) -> Result
         let tile_width_sb = (sb_cols + (1 << t.tile_cols_log2) - 1) >> t.tile_cols_log2;
         let mut start_sb = 0;
         while start_sb < sb_cols {
-            t.mi_col_starts.push(start_sb << sb_shift);
+            t.mi_col_starts.push(start_sb << sb_shift); // bounded: 64 tiles a side, and the end
             start_sb += tile_width_sb;
         }
         t.tile_cols = t.mi_col_starts.len() as u32;
-        t.mi_col_starts.push(mi_cols);
+        t.mi_col_starts.push(mi_cols); // bounded: 64 tiles a side, and the end
         let min_log2_tile_rows = min_log2_tiles.saturating_sub(t.tile_cols_log2);
         t.tile_rows_log2 = min_log2_tile_rows;
         while t.tile_rows_log2 < max_log2_tile_rows {
@@ -1335,11 +1335,11 @@ fn tile_info(r: &mut BitReader, seq: &SequenceHeader, h: &FrameHeader) -> Result
         let tile_height_sb = (sb_rows + (1 << t.tile_rows_log2) - 1) >> t.tile_rows_log2;
         let mut start_sb = 0;
         while start_sb < sb_rows {
-            t.mi_row_starts.push(start_sb << sb_shift);
+            t.mi_row_starts.push(start_sb << sb_shift); // bounded: 64 tiles a side, and the end
             start_sb += tile_height_sb;
         }
         t.tile_rows = t.mi_row_starts.len() as u32;
-        t.mi_row_starts.push(mi_rows);
+        t.mi_row_starts.push(mi_rows); // bounded: 64 tiles a side, and the end
     } else {
         let mut widest_tile_sb = 0;
         let mut start_sb = 0;
@@ -1347,14 +1347,14 @@ fn tile_info(r: &mut BitReader, seq: &SequenceHeader, h: &FrameHeader) -> Result
             if t.mi_col_starts.len() == MAX_TILE_COLS {
                 return Err(Error::Invalid("tile columns"));
             }
-            t.mi_col_starts.push(start_sb << sb_shift);
+            t.mi_col_starts.push(start_sb << sb_shift); // bounded: 64 tiles a side, and the end
             let max_width = (sb_cols - start_sb).min(max_tile_width_sb);
             let size_sb = r.ns(max_width)? + 1;
             widest_tile_sb = widest_tile_sb.max(size_sb);
             start_sb += size_sb;
         }
         t.tile_cols = t.mi_col_starts.len() as u32;
-        t.mi_col_starts.push(mi_cols);
+        t.mi_col_starts.push(mi_cols); // bounded: 64 tiles a side, and the end
         t.tile_cols_log2 = tile_log2(1, t.tile_cols);
         if min_log2_tiles > 0 {
             max_tile_area_sb = (sb_rows * sb_cols) >> (min_log2_tiles + 1);
@@ -1367,13 +1367,13 @@ fn tile_info(r: &mut BitReader, seq: &SequenceHeader, h: &FrameHeader) -> Result
             if t.mi_row_starts.len() == MAX_TILE_ROWS {
                 return Err(Error::Invalid("tile rows"));
             }
-            t.mi_row_starts.push(start_sb << sb_shift);
+            t.mi_row_starts.push(start_sb << sb_shift); // bounded: 64 tiles a side, and the end
             let max_height = (sb_rows - start_sb).min(max_tile_height_sb);
             let size_sb = r.ns(max_height)? + 1;
             start_sb += size_sb;
         }
         t.tile_rows = t.mi_row_starts.len() as u32;
-        t.mi_row_starts.push(mi_rows);
+        t.mi_row_starts.push(mi_rows); // bounded: 64 tiles a side, and the end
         t.tile_rows_log2 = tile_log2(1, t.tile_rows);
     }
     if t.tile_cols_log2 > 0 || t.tile_rows_log2 > 0 {
@@ -1400,8 +1400,8 @@ fn grain_points(r: &mut BitReader, most: u32) -> Result<(u8, Vec<u8>, Vec<u8>)> 
         if value.last().is_some_and(|&p| p >= v) {
             return Err(Error::Invalid("film grain points"));
         }
-        value.push(v);
-        scaling.push(r.f(8)? as u8);
+        value.push(v); // bounded: 14, asked above
+        scaling.push(r.f(8)? as u8); // bounded: 14, asked above
     }
     Ok((n as u8, value, scaling))
 }
@@ -1427,7 +1427,7 @@ fn film_grain_params(r: &mut BitReader, seq: &SequenceHeader, h: &mut FrameHeade
             return Err(Error::Invalid("film_grain_params_ref_idx"));
         }
         let f = refs.frames[film_grain_params_ref_idx].as_ref().ok_or(Error::Invalid("film_grain_params_ref_idx slot empty"))?;
-        g = f.film_grain.clone();
+        g = f.film_grain.clone(); // bounded: film grain's points, 14 at most, and 25 coefficients a plane
         g.grain_seed = temp_grain_seed;
         h.film_grain = g;
         return Ok(());
@@ -1449,19 +1449,19 @@ fn film_grain_params(r: &mut BitReader, seq: &SequenceHeader, h: &mut FrameHeade
     if g.num_y_points != 0 {
         num_pos_chroma = num_pos_luma + 1;
         for _ in 0..num_pos_luma {
-            g.ar_coeffs_y_plus_128.push(r.f(8)? as u8);
+            g.ar_coeffs_y_plus_128.push(r.f(8)? as u8); // bounded: 24, from two bits
         }
     } else {
         num_pos_chroma = num_pos_luma;
     }
     if g.chroma_scaling_from_luma || g.num_cb_points != 0 {
         for _ in 0..num_pos_chroma {
-            g.ar_coeffs_cb_plus_128.push(r.f(8)? as u8);
+            g.ar_coeffs_cb_plus_128.push(r.f(8)? as u8); // bounded: 25, from two bits
         }
     }
     if g.chroma_scaling_from_luma || g.num_cr_points != 0 {
         for _ in 0..num_pos_chroma {
-            g.ar_coeffs_cr_plus_128.push(r.f(8)? as u8);
+            g.ar_coeffs_cr_plus_128.push(r.f(8)? as u8); // bounded: 25, from two bits
         }
     }
     g.ar_coeff_shift_minus_6 = r.f(2)? as u8;

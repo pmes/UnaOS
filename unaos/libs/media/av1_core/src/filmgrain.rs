@@ -181,7 +181,7 @@ pub fn apply(
     let sh = [34usize, 34 >> sub_y, 34 >> sub_y];
     let mut noise_stripe: Vec<[Vec<i32>; 3]> = m.room(stripes)?;
     for _ in 0..stripes {
-        noise_stripe.push([m.filled(sw[0] * sh[0], 0)?, m.filled(sw[1] * sh[1], 0)?, m.filled(sw[2] * sh[2], 0)?]);
+        noise_stripe.push([m.filled(sw[0] * sh[0], 0)?, m.filled(sw[1] * sh[1], 0)?, m.filled(sw[2] * sh[2], 0)?]); // bounded: in the room asked for above
     }
     let mut luma_num = 0usize;
     let mut yy = 0usize;

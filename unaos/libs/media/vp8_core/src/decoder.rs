@@ -256,11 +256,11 @@ impl Picture<'_> {
         let (cw, ch) = (self.chroma_width() as usize, self.chroma_height() as usize);
         let mut out = Vec::with_capacity(w * h + 2 * cw * ch); // bounded: the picture held already; for hosts and tests
         for r in 0..h {
-            out.extend_from_slice(&self.y[r * self.y_stride..r * self.y_stride + w]);
+            out.extend_from_slice(&self.y[r * self.y_stride..r * self.y_stride + w]); // bounded: in the room made above
         }
         for p in [self.u, self.v] {
             for r in 0..ch {
-                out.extend_from_slice(&p[r * self.uv_stride..r * self.uv_stride + cw]);
+                out.extend_from_slice(&p[r * self.uv_stride..r * self.uv_stride + cw]); // bounded: in the room made above
             }
         }
         out
@@ -488,7 +488,7 @@ impl Decoder {
             return Ok(i);
         }
         self.meter.hold_total(Self::need(self.mb_cols, self.mb_rows, self.bufs.len() + 1))?;
-        self.bufs.push(FrameBuffer::new(&self.meter, self.mb_cols, self.mb_rows)?);
+        self.bufs.push(FrameBuffer::new(&self.meter, self.mb_cols, self.mb_rows)?); // bounded: five buffers, each asked for
         Ok(self.bufs.len() - 1)
     }
 
@@ -586,7 +586,7 @@ impl Decoder {
             self.sign_bias[ALTREF_FRAME as usize] = bd.flag();
         }
         h.refresh_probs = bd.flag();
-        let saved = if h.refresh_probs { None } else { Some(self.probs.clone()) };
+        let saved = if h.refresh_probs { None } else { Some(self.probs.clone()) }; // bounded: an array of the header's, no heap
         h.refresh_last = h.key || bd.flag();
         // Token probability updates (§13.4).
         for i in 0..4 {

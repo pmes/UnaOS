@@ -143,7 +143,7 @@ impl Frame {
             let mut v = m.room(w * h)?;
             for r in m.steps(h, w as u64 * limits::SHOW) {
                 let r = r?;
-                v.extend_from_slice(&pl.data[r * pl.stride..r * pl.stride + w]);
+                v.extend_from_slice(&pl.data[r * pl.stride..r * pl.stride + w]); // bounded: the picture held already; for hosts and tests
             }
             Ok(v)
         };
@@ -183,10 +183,10 @@ impl Frame {
         let mut out = Vec::new();
         for p in &self.planes {
             if self.bit_depth == 8 {
-                out.extend(p.iter().map(|&v| v as u8));
+                out.extend(p.iter().map(|&v| v as u8)); // bounded: the picture held already; for hosts and tests
             } else {
                 for &v in p {
-                    out.extend_from_slice(&v.to_le_bytes());
+                    out.extend_from_slice(&v.to_le_bytes()); // bounded: the picture held already; for hosts and tests
                 }
             }
         }

@@ -322,8 +322,8 @@ impl Decoder {
     /// 7.4.1.2.4 is not repeated for the slices of the picture; the parameter sets are those the
     /// first slice activated.
     fn start_picture(&mut self, sh: &SliceHeader) -> Result<()> {
-        let pps = self.pps[sh.pps_id as usize].clone().ok_or(Error::Invalid("missing PPS"))?;
-        let sps = self.sps[pps.sps_id as usize].clone().ok_or(Error::Invalid("missing SPS"))?;
+        let pps = self.pps[sh.pps_id as usize].clone().ok_or(Error::Invalid("missing PPS"))?; // bounded: one parameter set, of fixed size
+        let sps = self.sps[pps.sps_id as usize].clone().ok_or(Error::Invalid("missing SPS"))?; // bounded: one parameter set: 255 offsets at most
         let dims = (sps.width_mbs, sps.height_mbs());
         if self.dims != Some(dims) {
             // A new frame size: everything held is output first (C.4.4, inferred
@@ -358,7 +358,7 @@ impl Decoder {
         pic.crop = sps.crop_rect();
         pic.full_range = sps.full_range;
         let scale = LevelScale::new(&pps.scaling(&sps));
-        self.cur = Some(CurPic { pic, st, sh: sh.clone(), sps, pps, poc, slices: Vec::new(), scale });
+        self.cur = Some(CurPic { pic, st, sh: sh.clone(), sps, pps, poc, slices: Vec::new(), scale }); // bounded: one slice header: 67 operations a list
         Ok(())
     }
 
@@ -385,7 +385,7 @@ impl Decoder {
                 self.poc.skip_to(self.prev_ref_frame_num, max);
             }
         }
-        let mut fake = SliceHeader { nal_ref_idc: 1, idr: false, delta_poc: [0, 0], delta_poc_bottom: 0, ..sh.clone() };
+        let mut fake = SliceHeader { nal_ref_idc: 1, idr: false, delta_poc: [0, 0], delta_poc_bottom: 0, ..sh.clone() }; // bounded: one slice header: 67 operations a list
         for _ in 0..keep {
             let n = (self.prev_ref_frame_num + 1) % max;
             fake.frame_num = n;
@@ -399,8 +399,8 @@ impl Decoder {
             self.dpb.prune();
             self.out.meter.charge(1, limits::GAP)?;
             let blank = match self.dpb.blank().filter(|b| (b.mb_w, b.mb_h) == (mb_w, mb_h)) {
-                Some(b) => b.clone(),
-                None => Arc::new(self.picture(mb_w, mb_h)?),
+                Some(b) => b.clone(), // bounded: an `Arc`, no copy
+                None => Arc::new(self.picture(mb_w, mb_h)?), // bounded: one blank picture's head; `picture` asked for its planes
             };
             let mut p = Picture::inferred(blank, self.next_id);
             self.next_id = self.next_id.wrapping_add(1);
@@ -469,7 +469,7 @@ impl Decoder {
             return Err(Error::Invalid("more slices than macroblocks"));
         }
         let slice = cur.slices.len() as u32;
-        cur.slices.push(SliceDeblock { disable: sh.disable_deblocking, alpha_offset: sh.alpha_offset, beta_offset: sh.beta_offset });
+        cur.slices.push(SliceDeblock { disable: sh.disable_deblocking, alpha_offset: sh.alpha_offset, beta_offset: sh.beta_offset }); // bounded: a slice a macroblock at most, asked above
         let (mb_w, mb_h) = (cur.pic.mb_w, cur.pic.mb_h);
         let total = mb_w * mb_h;
         let scale = &cur.scale;
@@ -843,7 +843,7 @@ impl Decoder {
             if let Some(kind) = kind {
                 // CODECSIZE (SR10631): a caller that never takes the notes holds at most MAX_NOTES of them, the oldest.
                 if self.hrd.notes.len() < MAX_NOTES {
-                    self.hrd.notes.push(HrdNote { pic: self.next_id, tag: self.tag, kind });
+                    self.hrd.notes.push(HrdNote { pic: self.next_id, tag: self.tag, kind }); // bounded: MAX_NOTES, asked above
                 }
             }
         }
@@ -859,7 +859,7 @@ impl Decoder {
             let mut v = Vec::new();
             if let Some(h) = h {
                 for _ in 0..h.cpb_cnt.min(32) {
-                    v.push((r.u(h.initial_cpb_removal_delay_len), r.u(h.initial_cpb_removal_delay_len)));
+                    v.push((r.u(h.initial_cpb_removal_delay_len), r.u(h.initial_cpb_removal_delay_len))); // bounded: 32
                 }
             }
             v

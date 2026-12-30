@@ -167,7 +167,7 @@ impl Decoder {
                     self.sequence(s); // AV1INBANDSIZE (SR379): a really-changed header starts a new coded video sequence (§7.5): the refs drop
                 }
                 OBU_FRAME_T | OBU_FRAME_HEADER_T => {
-                    let s = self.seq.clone().ok_or(Error::Invalid("frame before sequence header"))?;
+                    let s = self.seq.clone().ok_or(Error::Invalid("frame before sequence header"))?; // bounded: one sequence header: 32 operating points
                     if s.operating_point_idc != 0 && o.has_extension {
                         let in_t = (s.operating_point_idc >> o.temporal_id) & 1;
                         let in_s = (s.operating_point_idc >> (o.spatial_id + 8)) & 1;
@@ -180,7 +180,7 @@ impl Decoder {
                     if hdr.show_existing_frame {
                         let p = self.show_existing(&s, &hdr, held)?;
                         held += limits::picture(&p);
-                        out.push(p);
+                        out.push(p); // bounded: an entry a frame header of the packet, each charged
                         if first_only {
                             return Ok(out);
                         }
@@ -193,13 +193,13 @@ impl Decoder {
                     if o.obu_type == OBU_FRAME_T {
                         let g = &o.payload[hdr.header_bytes..];
                         done = tile_group_ends_frame(g, &hdr, &mut next)?;
-                        groups.push(g);
+                        groups.push(g); // bounded: a tile group has a tile of its own: 4,096
                     }
                     while !done {
                         let t = obus.next().ok_or(Error::Truncated)??;
                         if t.obu_type == OBU_TILE_GROUP_T {
                             done = tile_group_ends_frame(t.payload, &hdr, &mut next)?;
-                            groups.push(t.payload);
+                            groups.push(t.payload); // bounded: a tile group has a tile of its own: 4,096
                         } else if t.obu_type == OBU_REDUNDANT_FRAME_HEADER_T || t.obu_type == OBU_METADATA_T || t.obu_type == OBU_PADDING_T {
                             continue;
                         } else {
@@ -208,7 +208,7 @@ impl Decoder {
                     }
                     if let Some(p) = self.decode_frame(&s, &hdr, &groups, held)? {
                         held += limits::picture(&p);
-                        out.push(p);
+                        out.push(p); // bounded: an entry a frame header of the packet, each charged
                         if first_only {
                             return Ok(out);
                         }
@@ -223,8 +223,8 @@ impl Decoder {
     /// show_existing_frame (§7.21 when it is a key frame, then §7.20 and the output process).
     fn show_existing(&mut self, seq: &SequenceHeader, hdr: &FrameHeader, shown: u64) -> Result<Planes> {
         let idx = hdr.frame_to_show_map_idx as usize;
-        let f = self.refs.frames[idx].clone().ok_or(Error::Invalid("show_existing_frame of an empty slot"))?;
-        let mut fh = hdr.clone();
+        let f = self.refs.frames[idx].clone().ok_or(Error::Invalid("show_existing_frame of an empty slot"))?; // bounded: an `Arc`, no copy
+        let mut fh = hdr.clone(); // bounded: one frame header: 64 tiles a side, and the end
         fh.upscaled_width = f.upscaled_width;
         fh.frame_width = f.frame_width;
         fh.frame_height = f.frame_height;
@@ -241,7 +241,7 @@ impl Decoder {
                 self.refs.valid[i] = true;
                 self.refs.order_hint[i] = order_hint;
                 self.refs.frame_id[i] = frame_id;
-                self.refs.frames[i] = Some(f.clone());
+                self.refs.frames[i] = Some(f.clone()); // bounded: an `Arc`, no copy
             }
         }
         output_planes(&self.meter, seq, &fh, &f.planes, ToolStats::default(), self.filters)
@@ -260,7 +260,7 @@ impl Decoder {
             None => CdfContext::new(hdr.base_q_idx),
             Some(prev) => {
                 let f = self.refs.frames[prev].as_ref().ok_or(Error::Invalid("primary_ref_frame slot empty"))?;
-                let mut c = (*f.cdfs).clone();
+                let mut c = (*f.cdfs).clone(); // bounded: one set of the format's tables, of fixed size
                 c.reset_counts();
                 c
             }
@@ -278,7 +278,7 @@ impl Decoder {
         let saved_cdf;
         {
             let refs = &self.refs;
-            let mut dec = Dec::new(meter, seq, hdr, &mut fs, self.filters, refs, frame_cdf.clone())?;
+            let mut dec = Dec::new(meter, seq, hdr, &mut fs, self.filters, refs, frame_cdf.clone())?; // bounded: one set of the format's tables, of fixed size
             dec.init_lr()?;
             for g in groups {
                 dec.decode_tile_group(g)?;
@@ -316,11 +316,11 @@ impl Decoder {
             fs.segment_ids.copy_from_slice(&fs.prev_segment_ids);
         }
         let cc = &seq.color_config;
-        let stats = fs.stats.clone();
+        let stats = fs.stats.clone(); // bounded: counters, of fixed size
         let out = if hdr.show_frame { Some(output_planes(meter, seq, hdr, &lr, stats, self.filters)?) } else { None };
         // reference frame update process (§7.20)
         if hdr.refresh_frame_flags != 0 {
-            let rf = Arc::new(RefFrame {
+            let rf = Arc::new(RefFrame { // bounded: one frame's head; its planes were asked for
                 frame_type: hdr.frame_type,
                 upscaled_width: hdr.upscaled_width,
                 frame_width: hdr.frame_width,
@@ -339,8 +339,8 @@ impl Decoder {
                 mf_mvs,
                 gm_params: hdr.gm_params,
                 segment_ids: core::mem::take(&mut fs.segment_ids),
-                cdfs: Box::new(final_cdf),
-                film_grain: hdr.film_grain.clone(),
+                cdfs: Box::new(final_cdf), // bounded: one set of the format's tables, of fixed size
+                film_grain: hdr.film_grain.clone(), // bounded: film grain's points, 14 at most, and 25 coefficients a plane
                 loop_filter_ref_deltas: hdr.loop_filter_ref_deltas,
                 loop_filter_mode_deltas: hdr.loop_filter_mode_deltas,
                 feature_enabled: hdr.feature_enabled,
@@ -352,7 +352,7 @@ impl Decoder {
                     self.refs.valid[i] = true;
                     self.refs.frame_id[i] = hdr.current_frame_id;
                     self.refs.order_hint[i] = hdr.order_hint;
-                    self.refs.frames[i] = Some(rf.clone());
+                    self.refs.frames[i] = Some(rf.clone()); // bounded: an `Arc`, no copy
                 }
             }
         }
@@ -442,7 +442,7 @@ fn output_planes(m: &Meter, seq: &SequenceHeader, hdr: &FrameHeader, lr: &[Plane
         let mut v = m.room(pw as usize * ph as usize)?;
         for y in m.steps(ph as usize, pw as u64 * limits::SHOW) {
             let y = y?;
-            v.extend_from_slice(&p.data[y * p.stride..y * p.stride + pw as usize]);
+            v.extend_from_slice(&p.data[y * p.stride..y * p.stride + pw as usize]); // bounded: the picture held already; for hosts and tests
         }
         Ok(v)
     };
@@ -469,8 +469,8 @@ fn output_planes(m: &Meter, seq: &SequenceHeader, hdr: &FrameHeader, lr: &[Plane
         transfer_characteristics: cc.transfer_characteristics,
         matrix_coefficients: cc.matrix_coefficients,
         full_range: cc.color_range,
-        seq: seq.clone(),
-        frame: hdr.clone(),
+        seq: seq.clone(), // bounded: one sequence header: 32 operating points
+        frame: hdr.clone(), // bounded: one frame header: 64 tiles a side, and the end
         stats,
     })
 }
@@ -670,7 +670,7 @@ pub fn obus_colour(obus: &[u8]) -> Option<(ColorConfig, Vec<Metadata>)> {
     let mut meta = Vec::new();
     for m in of(OBU_METADATA_T).filter_map(|o| parse_metadata(o.payload).ok()) {
         meta.try_reserve(1).ok()?;
-        meta.push(m);
+        meta.push(m); // bounded: room for one was asked for above; the packet's metadata
     }
     Some((seq.color_config, meta))
 }
@@ -773,7 +773,7 @@ impl Decoder {
 /// operating point's operating_parameters_info (`decoder_buffer_delay`, `encoder_buffer_delay`, `low_delay_mode_flag`).
 pub fn same_sequence(a: &SequenceHeader, b: &SequenceHeader) -> bool {
     let strip = |s: &SequenceHeader| {
-        let mut s = s.clone();
+        let mut s = s.clone(); // bounded: one sequence header: 32 operating points
         for op in &mut s.operating_points {
             op.decoder_buffer_delay = 0;
             op.encoder_buffer_delay = 0;

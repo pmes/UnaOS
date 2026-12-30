@@ -42,14 +42,14 @@ pub fn parse_header(b: u8) -> Result<NalHeader> {
 /// emulation_prevention_three_byte (a 0x03 after two zero bytes, 7.3.1) dropped.
 pub fn unescape(payload: &[u8], out: &mut Vec<u8>) {
     out.clear();
-    out.reserve(payload.len());
+    out.reserve(payload.len()); // bounded: the packet's bytes; a decoder asked for them first (`rbsp_room`)
     let mut zeros = 0usize;
     for &b in payload {
         if zeros >= 2 && b == 3 {
             zeros = 0;
             continue;
         }
-        out.push(b);
+        out.push(b); // bounded: in the room made above
         zeros = if b == 0 { zeros + 1 } else { 0 };
     }
 }
@@ -85,7 +85,7 @@ pub fn annexb_iter(data: &[u8]) -> impl Iterator<Item = &[u8]> {
 /// by its size as a `len_size`-byte big-endian integer.
 pub fn length_prefixed_units(data: &[u8], len_size: usize) -> Result<Vec<&[u8]>> {
     let mut units = Vec::new();
-    each_length_prefixed(data, len_size, |u| units.push(u))?;
+    each_length_prefixed(data, len_size, |u| units.push(u))?; // bounded: an entry for each prefix in the packet; for avcC and tests, the decoder takes them one at a time
     Ok(units)
 }
 
@@ -145,7 +145,7 @@ pub fn parse_avcc(d: &[u8]) -> Result<AvcConfig> {
     let nsps = d[p] & 0x1f;
     p += 1;
     for _ in 0..nsps {
-        c.sps.push(take(&mut p)?);
+        c.sps.push(take(&mut p)?); // bounded: 31 sets of the record's own bytes
     }
     if p >= d.len() {
         return Err(Error::Truncated);
@@ -153,7 +153,7 @@ pub fn parse_avcc(d: &[u8]) -> Result<AvcConfig> {
     let npps = d[p];
     p += 1;
     for _ in 0..npps {
-        c.pps.push(take(&mut p)?);
+        c.pps.push(take(&mut p)?); // bounded: 255 sets of the record's own bytes
     }
     // High-profile records carry chroma_format / bit depth / SPS extensions after this; the SPS
     // itself is authoritative, so they are not read.

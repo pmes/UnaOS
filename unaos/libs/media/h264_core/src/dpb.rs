@@ -178,7 +178,7 @@ impl Outbox {
         match room.map_err(Error::from).and_then(|()| Frame::from_picture(p, &self.meter)) {
             Ok(f) => {
                 self.bytes += Self::size(&f);
-                self.frames.push_back(f);
+                self.frames.push_back(f); // bounded: room for one was asked for above
             }
             Err(e) => self.lost = Some(e),
         }
@@ -238,22 +238,22 @@ impl Dpb {
         let mut lists = [Vec::new(), Vec::new()];
         match sh.slice_type {
             SliceType::P => {
-                let mut s = short.clone();
+                let mut s = short.clone(); // bounded: the pictures held, 17
                 s.sort_by_key(|&i| -self.pics[i].frame_num_wrap);
                 lists[0] = s;
-                lists[0].extend_from_slice(&long);
+                lists[0].extend_from_slice(&long); // bounded: the pictures held, 17
             }
             SliceType::B => {
                 let mut before: Vec<usize> = short.iter().copied().filter(|&i| self.pics[i].poc < cur_poc).collect(); // bounded: the pictures held, 17
                 let mut after: Vec<usize> = short.iter().copied().filter(|&i| self.pics[i].poc > cur_poc).collect(); // bounded: the pictures held, 17
                 before.sort_by_key(|&i| -(self.pics[i].poc as i64));
                 after.sort_by_key(|&i| self.pics[i].poc);
-                lists[0] = before.clone();
-                lists[0].extend_from_slice(&after);
-                lists[0].extend_from_slice(&long);
+                lists[0] = before.clone(); // bounded: the pictures held, 17
+                lists[0].extend_from_slice(&after); // bounded: the pictures held, 17
+                lists[0].extend_from_slice(&long); // bounded: the pictures held, 17
                 lists[1] = after;
-                lists[1].extend_from_slice(&before);
-                lists[1].extend_from_slice(&long);
+                lists[1].extend_from_slice(&before); // bounded: the pictures held, 17
+                lists[1].extend_from_slice(&long); // bounded: the pictures held, 17
                 if lists[1].len() > 1 && lists[0] == lists[1] {
                     lists[1].swap(0, 1);
                 }
@@ -262,7 +262,7 @@ impl Dpb {
         }
         for l in 0..2 {
             let n = sh.num_ref_idx_active[l] as usize;
-            lists[l].resize(n, NO_REF);
+            lists[l].resize(n, NO_REF); // bounded: num_ref_idx_active, 32
             if !sh.rplm[l].is_empty() {
                 self.modify(&mut lists[l], &sh.rplm[l], n, cur, max_frame_num)?;
             }
@@ -278,7 +278,7 @@ impl Dpb {
         let curn = cur as i64;
         let mut pred = curn;
         let mut ref_idx = 0usize;
-        list.resize(n + 1, NO_REF);
+        list.resize(n + 1, NO_REF); // bounded: num_ref_idx_active and one, 33
         for &(idc, v) in mods {
             if ref_idx > n {
                 return Err(Error::Invalid("too many ref_pic_list_modification operations"));
@@ -457,7 +457,7 @@ impl Dpb {
     pub fn bump(&mut self, out: &mut Outbox) -> bool {
         let held = self.bytes();
         let Some(i) = (0..self.pics.len()).filter(|&i| self.pics[i].output_needed).min_by_key(|&i| self.pics[i].poc) else { return false };
-        out.push(&self.pics[i], held);
+        out.push(&self.pics[i], held); // bounded: asks for itself (`Outbox::push`)
         self.pics[i].output_needed = false;
         if !self.pics[i].is_ref() {
             self.pics.remove(i);
@@ -485,7 +485,7 @@ impl Dpb {
         if !cur.is_ref() && self.pics.len() >= self.size {
             let min_waiting = self.pics.iter().filter(|p| p.output_needed).map(|p| p.poc).min();
             if cur.output_needed && min_waiting.is_none_or(|m| cur.poc < m) {
-                out.push(&cur, self.bytes());
+                out.push(&cur, self.bytes()); // bounded: asks for itself (`Outbox::push`)
                 return;
             }
         }
@@ -499,7 +499,7 @@ impl Dpb {
         if !cur.is_ref() && !cur.output_needed {
             return;
         }
-        self.pics.push(cur);
+        self.pics.push(cur); // bounded: 16 references and the one being placed
         out.beside -= own;
         if let Some(r) = self.max_reorder {
             while self.pics.iter().filter(|p| p.output_needed).count() > r {

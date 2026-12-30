@@ -124,7 +124,7 @@ impl Yuv420 {
         let crop = |src: &[u8], stride: usize, w: usize, h: usize| {
             let mut v = Vec::with_capacity(w * h); // bounded: the picture held already; for hosts and tests
             for r in 0..h {
-                v.extend_from_slice(&src[r * stride..r * stride + w]);
+                v.extend_from_slice(&src[r * stride..r * stride + w]); // bounded: in the room made above
             }
             v
         };

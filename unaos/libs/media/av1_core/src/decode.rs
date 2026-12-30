@@ -704,7 +704,7 @@ impl<'a, 'f> Dec<'a, 'f> {
             self.decode_tile()?;
             // exit_symbol(): keep the adapted CDFs of tile context_update_tile_id.
             if !self.hdr.disable_frame_end_update_cdf && tile_num == ti.context_update_tile_id {
-                self.saved_cdf = Some(self.cdf.clone());
+                self.saved_cdf = Some(self.cdf.clone()); // bounded: one set of the format's tables, of fixed size
             }
             if self.sd.exit_check() {
                 self.fs.stats.tiles_exit_ok += 1;

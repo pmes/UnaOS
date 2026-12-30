@@ -55,7 +55,7 @@ impl Decoder {
             meter: Meter::new(budget),
             hs: HeaderState::default(),
             refs: Default::default(),
-            contexts: Box::new([FrameContext::default(), FrameContext::default(), FrameContext::default(), FrameContext::default()]),
+            contexts: Box::new([FrameContext::default(), FrameContext::default(), FrameContext::default(), FrameContext::default()]), // bounded: four contexts of fixed size
             last_seg_map: Vec::new(),
             prev: None,
             width: 0,
@@ -145,7 +145,7 @@ impl Decoder {
         let last_intra_only = self.intra_only;
         let h = header::parse_uncompressed(data, &mut self.hs)?;
         if h.show_existing_frame {
-            let f = self.refs[h.frame_to_show as usize].clone().ok_or(Error::Invalid("show_existing_frame of an empty slot"))?;
+            let f = self.refs[h.frame_to_show as usize].clone().ok_or(Error::Invalid("show_existing_frame of an empty slot"))?; // bounded: an `Arc`, no copy
             self.last_width = self.width;
             self.last_height = self.height;
             return Ok(Some(f));
@@ -169,7 +169,7 @@ impl Decoder {
         if !h.intra() {
             let mut any_valid = false;
             for i in 0..3 {
-                let r = self.refs[h.ref_frame_idx[i] as usize].clone().ok_or(Error::Invalid("reference slot is empty"))?;
+                let r = self.refs[h.ref_frame_idx[i] as usize].clone().ok_or(Error::Invalid("reference slot is empty"))?; // bounded: an `Arc`, no copy
                 if r.bit_depth != bd || r.ss_x != ssx || r.ss_y != ssy {
                     return Err(Error::Invalid("reference has an incompatible colour format"));
                 }
@@ -195,7 +195,7 @@ impl Decoder {
             let d = FrameContext::default();
             if h.key_frame || h.error_resilient || h.reset_frame_context == 3 {
                 for c in self.contexts.iter_mut() {
-                    *c = d.clone();
+                    *c = d.clone(); // bounded: one of the four contexts
                 }
             } else if h.reset_frame_context == 2 {
                 self.contexts[h.frame_context_idx as usize] = d;
@@ -203,7 +203,7 @@ impl Decoder {
             self.last_seg_map.fill(0);
         }
         let ctx_idx = if h.past_independence { 0 } else { h.frame_context_idx as usize };
-        let mut fc = self.contexts[ctx_idx].clone();
+        let mut fc = self.contexts[ctx_idx].clone(); // bounded: an array of fixed size, no heap
         let cstart = h.uncompressed_size;
         let cend = cstart + h.compressed_size;
         if cend > data.len() {
@@ -212,7 +212,7 @@ impl Decoder {
         let ch = header::parse_compressed(&data[cstart..cend], &h, &mut fc)?;
 
         let use_prev = !h.error_resilient && h.width == self.last_width && h.height == self.last_height && !last_intra_only && self.last_show_frame && !last_key;
-        let prev = if use_prev { self.prev.clone().filter(|p| p.mi_cols == mi_cols && p.mi_rows == mi_rows) } else { None };
+        let prev = if use_prev { self.prev.clone().filter(|p| p.mi_cols == mi_cols && p.mi_rows == mi_rows) } else { None }; // bounded: an `Arc`, no copy
 
         let mut cur = FrameBuf::new(&self.meter, h.width, h.height, ssx, ssy, bd)?;
         cur.render_width = h.render_width;
@@ -231,7 +231,7 @@ impl Decoder {
                 let mut cells: Vec<LfCell> = self.meter.room(fd.grid.len())?;
                 for row in fd.grid.chunks(mi_cols) {
                     self.meter.charge(row.len(), limits::CELL)?;
-                    cells.extend(row.iter().map(|&i| {
+                    cells.extend(row.iter().map(|&i| { // bounded: one row in the room asked for above
                         let m = fd.mis.get(i as usize).copied().unwrap_or_default();
                         LfCell {
                             level: lvl[m.segment_id as usize][m.ref_frame[0].max(0) as usize][loopfilter::mode_delta_index(m.mode)],
@@ -258,15 +258,15 @@ impl Decoder {
             self.contexts[ctx_idx] = fc;
         }
 
-        let cur = Arc::new(cur);
+        let cur = Arc::new(cur); // bounded: one picture's head; its planes were asked for
         for i in 0..8 {
             if h.refresh_frame_flags & (1 << i) != 0 {
-                self.refs[i] = Some(cur.clone());
+                self.refs[i] = Some(cur.clone()); // bounded: an `Arc`, no copy
                 self.hs.ref_dims[i] = Some((h.width, h.height));
             }
         }
         self.last_show_frame = h.show_frame;
-        self.prev = Some(cur.clone());
+        self.prev = Some(cur.clone()); // bounded: an `Arc`, no copy
         if seg.enabled {
             self.last_seg_map = cur_seg_map;
         }
@@ -525,7 +525,7 @@ impl<'a> FrameDecoder<'a> {
             return Err(Error::Truncated);
         }
         let idx = self.mis.len() as u32;
-        self.mis.push(mi);
+        self.mis.push(mi); // bounded: in the room `new` asked for, a cell of the grid each
         for y in 0..y_mis {
             for x in 0..x_mis {
                 self.grid[(mi_row + y) * self.mi_cols + mi_col + x] = idx;

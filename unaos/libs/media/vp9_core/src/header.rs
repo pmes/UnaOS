@@ -564,7 +564,7 @@ pub fn superframe_frames(data: &[u8]) -> alloc::vec::Vec<&[u8]> {
                         break;
                     }
                     if sz > 0 {
-                        out.push(&data[off..off + sz]);
+                        out.push(&data[off..off + sz]); // bounded: 8 frames
                     }
                     off += sz;
                 }
@@ -572,7 +572,7 @@ pub fn superframe_frames(data: &[u8]) -> alloc::vec::Vec<&[u8]> {
             }
         }
     }
-    out.push(data);
+    out.push(data); // bounded: 8 frames
     out
 }
 
