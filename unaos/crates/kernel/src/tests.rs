@@ -87,7 +87,7 @@ fn names_now(t: &crate::fs::vfs::MountTable) -> alloc::collections::BTreeSet<all
 
 /// Fixtures that make the disk refuse, wedge or be mounted anew, and those that fail when it does meanwhile (SR10443). Two boot
 /// tasks run fixtures side by side: these take turns. DONGLEBOOT's wedged port inside WRITEHEAL's last leg was one red.
-const DISK: [&str; 15] = ["writeheal", "writepaused", "dongleboot", "linuxhistory", "selfbuild3", "selfbuild4", "maphome", "filewait", "prefscap", "replace", "pathauth", "blkbusy", "autolock", "softydots", "aging"]; // SR10540: whoever signs in or locks the screen takes the turn (`login`, `heldhome` and `remtrash` ask from their bodies); the last three (FATREPLACE, PATHAUTH, BLKBUSY-FX) write one stick's root (SR10469)
+const DISK: [&str; 18] = ["winx-stat", "winx-vug", "winx-pulse", /* SR10699: a Log Out ends their program */ "writeheal", "writepaused", "dongleboot", "linuxhistory", "selfbuild3", "selfbuild4", "maphome", "filewait", "prefscap", "replace", "pathauth", "blkbusy", "autolock", "softydots", "aging"]; // SR10540: whoever signs in or locks the screen takes the turn (`login`, `heldhome` and `remtrash` ask from their bodies); the last three (FATREPLACE, PATHAUTH, BLKBUSY-FX) write one stick's root (SR10469)
 /// The task whose turn it is (0 = nobody's).
 static DISK_TURN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 const DISK_WAIT_MS: u64 = 180_000;
@@ -103,6 +103,12 @@ impl DiskTurn {
         let me = crate::arch::sched::current_id().unwrap_or(u64::MAX);
         let t0 = crate::arch::ms();
         loop {
+            // LOGINFIRST (SR10699): `tests pathauth` waits for the root on a task of its own, and signs people in too.
+            #[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+            if name != "login" && DISK_TURN.load(Ordering::Acquire) != me && me != u64::MAX && login_owed() {
+                crate::arch::sched::sleep_ticks(20);
+                continue;
+            }
             match DISK_TURN.compare_exchange(0, me, Ordering::AcqRel, Ordering::Acquire) {
                 Ok(_) => return Some(DiskTurn),
                 Err(o) if o == me => return None,
@@ -9158,14 +9164,42 @@ fn run_held() {
 static JOBS: crate::drivers::masklock::MaskedMutex<(alloc::collections::VecDeque<(&'static str, fn())>, bool)> = crate::drivers::masklock::MaskedMutex::new((alloc::collections::VecDeque::new(), false));
 
 #[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+static LOGIN_RAN: AtomicBool = AtomicBool::new(false);
+/// The batteries that sign nobody in or out, and the login's own (`login-end` alone: this boot has no accounts store).
+#[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+const LOGIN_FREE: [&str; 4] = ["ladder", "aether", "login", "login-end"];
+/// Does the login battery still have to run? Asked for [`DISK_WAIT_MS`] of the boot at most; then the others go on, and it is said.
+#[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+fn login_owed() -> bool {
+    if !cfg!(feature = "loginst") || LOGIN_RAN.load(Ordering::Acquire) {
+        return false;
+    }
+    if crate::arch::ms() < DISK_WAIT_MS {
+        return true;
+    }
+    if !LOGIN_RAN.swap(true, Ordering::AcqRel) {
+        serial_println!("[tests] no login battery after {} ms: the others go on without it", DISK_WAIT_MS);
+    }
+    false
+}
+
+#[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
 pub fn off_pump(name: &'static str, f: fn()) {
     /// `tests` typed at the shell has the same: the render task's.
     const STACK: usize = 96 * 1024;
     fn task(_: usize) {
         loop {
             let (name, f) = {
+                let owed = login_owed();
                 let mut j = JOBS.lock();
-                let Some(next) = j.0.pop_front() else {
+                // LOGINFIRST (SR10699): the login battery needs the boot's own root session, and the others end it.
+                let at = if owed { j.0.iter().position(|b| LOGIN_FREE.contains(&b.0)) } else { Some(0) };
+                let Some(at) = at else {
+                    drop(j);
+                    crate::arch::sched::sleep_ticks(20);
+                    continue;
+                };
+                let Some(next) = j.0.remove(at) else {
                     j.1 = false;
                     return;
                 };
@@ -9173,6 +9207,9 @@ pub fn off_pump(name: &'static str, f: fn()) {
             };
             let t0 = crate::arch::ms();
             f();
+            if name.starts_with("login") {
+                LOGIN_RAN.store(true, Ordering::Release);
+            }
             #[cfg(feature = "witness")]
             let (_, high, of) = crate::arch::sched::current_stack_high().unwrap_or_default();
             #[cfg(not(feature = "witness"))] // no stack paint in this build: 0 = not measured
