@@ -16,7 +16,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use thiserror::Error;
+// Error's Display, Error and From are in errors.rs.
 
 #[cfg(feature = "std")]
 use std::fs::{File, OpenOptions};
@@ -30,24 +30,24 @@ use std::path::Path;
 pub const BLOCK_SIZE: u64 = 4096;
 
 /// Error types related to block storage operations.
-#[derive(Error, Debug)]
+#[derive(Debug)]
 pub enum Error {
     /// Buffer size does not match BLOCK_SIZE.
-    #[error("Buffer size {0} does not match block size {1}")]
+    /// Prints `Buffer size {0} does not match block size {1}`.
     BadBlockSize(usize, u64),
     /// Generic IO error.
-    #[error("IO Error: {0}")]
+    /// Prints `IO Error: {0}`.
     Io(String),
     /// Attempted to access a block outside the device boundaries.
-    #[error("Block out of bounds: {0}")]
+    /// Prints `Block out of bounds: {0}`.
     OutOfBounds(u64),
     /// A disk-derived length demanded an allocation the host refused
     /// (corrupt or hostile volume geometry). Graceful `Err`, never an abort.
-    #[error("Allocation of {0} bytes refused (corrupt or hostile geometry)")]
+    /// Prints `Allocation of {0} bytes refused (corrupt or hostile geometry)`.
     AllocRefused(u64),
     /// XTS (B689): the volume is ciphered (§R2b) and this device cannot carry the volume cipher — refused,
     /// never read as ciphertext.
-    #[error("This block device cannot carry the volume cipher (XTS)")]
+    /// Prints `This block device cannot carry the volume cipher (XTS)`.
     NoCipher,
 }
 

@@ -124,7 +124,7 @@ use crate::refmap::RefMap;
 use crate::storage::{BLOCK_SIZE, BlockDevice, Error as StorageError};
 use alloc::vec::Vec;
 use core::cmp::Ordering;
-use thiserror::Error;
+// BtreeError's Display, Error and From are in errors.rs.
 
 // ===========================================================================
 // Format constants
@@ -165,38 +165,38 @@ const OFF_CKSUM: usize = 24;
 // ===========================================================================
 
 /// Everything that can go wrong in the tree.
-#[derive(Error, Debug)]
+#[derive(Debug)]
 pub enum BtreeError {
     /// The underlying device failed.
-    #[error("storage: {0}")]
-    Storage(#[from] StorageError),
+    /// Prints `storage: {0}`.
+    Storage(StorageError),
     /// The volume is full — no block could be allocated for a fresh node.
-    #[error("no space for a fresh node")]
+    /// Prints `no space for a fresh node`.
     NoSpace,
     /// Block {0} does not start with [`NODE_MAGIC`].
-    #[error("block {0}: not a B+tree node (bad magic)")]
+    /// Prints `block {0}: not a B+tree node (bad magic)`.
     BadMagic(u64),
     /// Block {0} carries an unsupported format version.
-    #[error("block {0}: unsupported node version {1} (expected {NODE_VERSION})")]
+    /// Prints `block {0}: unsupported node version {1} (expected {NODE_VERSION})`.
     BadVersion(u64, u16),
     /// Block {0}'s stored checksum does not match its contents.
-    #[error("block {0}: node checksum mismatch")]
+    /// Prints `block {0}: node checksum mismatch`.
     BadChecksum(u64),
     /// Block {0} is structurally impossible (bad slot extent, bad heap mark,
     /// out-of-order keys, wrong child-pointer width, arithmetic overflow…).
-    #[error("block {0}: malformed node ({1})")]
+    /// Prints `block {0}: malformed node ({1})`.
     Malformed(u64, &'static str),
     /// An invariant broke without a specific block to blame.
-    #[error("corrupt tree: {0}")]
+    /// Prints `corrupt tree: {0}`.
     Corrupt(&'static str),
     /// The key exceeds [`MAX_KEY_LEN`].
-    #[error("key of {0} bytes exceeds the {MAX_KEY_LEN} byte limit")]
+    /// Prints `key of {0} bytes exceeds the {MAX_KEY_LEN} byte limit`.
     KeyTooLarge(usize),
     /// The value exceeds [`MAX_VALUE_LEN`].
-    #[error("value of {0} bytes exceeds the {MAX_VALUE_LEN} byte limit")]
+    /// Prints `value of {0} bytes exceeds the {MAX_VALUE_LEN} byte limit`.
     ValueTooLarge(usize),
     /// A node was asked to hold more than one block's worth of entries.
-    #[error("node overflow: {0} bytes exceed the {NODE_USABLE} byte node capacity")]
+    /// Prints `node overflow: {0} bytes exceed the {NODE_USABLE} byte node capacity`.
     NodeOverflow(usize),
 }
 

@@ -72,6 +72,10 @@ fn say(name: &str, v: i64) {
 const RW: u64 = 0o102; // O_RDWR | O_CREAT
 const CWD: u64 = -100i64 as u64;
 
+fn at_of(v: &[u64]) -> u64 {
+    v.as_ptr() as u64
+}
+
 fn open(p: &[u8], fl: u64) -> i64 {
     s3(2, p.as_ptr() as u64, fl, 0o644)
 }
@@ -283,6 +287,19 @@ extern "C" fn main(sp: *const u64) -> ! {
             say("below_given", (at(b"a\0", &mut b) < ahead) as i64);
             t[3] = 1_000_000_000;
             say("odd", sys(280, [CWD, b"a\0".as_ptr() as u64, t.as_ptr() as u64, 0, 0, 0]));
+            // utimes and futimesat, in seconds and microseconds, where the copy has them
+            let u = [5u64, 6, 1_000_000_000, 8];
+            say("utimes", s3(235, b"a\0".as_ptr() as u64, u.as_ptr() as u64, 0));
+            say("by_utimes", at(b"a\0", &mut b));
+            let u = [5u64, 6, 1_000_000_001, 9];
+            say("futimesat", s3(261, CWD, b"a\0".as_ptr() as u64, u.as_ptr() as u64));
+            say("by_futimesat", at(b"a\0", &mut b));
+            let u = [5u64, 6, 7, 1_000_000];
+            say("utimes_odd", s3(235, b"a\0".as_ptr() as u64, u.as_ptr() as u64, 0));
+            s3(3, f, 0, 0);
+            // a rename over a file: the one that was written keeps its stamp
+            say("over", s3(82, b"c\0".as_ptr() as u64, b"b\0".as_ptr() as u64, 0));
+            say("over_kept", (at(b"b\0", &mut b) == ahead) as i64);
         }
         "reuse" => {
             // a thread's number, once the thread has ended, becomes a process's
@@ -450,6 +467,80 @@ extern "C" fn main(sp: *const u64) -> ! {
             let mut st = 0i32;
             sys(61, [p as u64, &mut st as *mut i32 as u64, 0, 0, 0, 0]);
             say("nobit", (st >> 8) as i64);
+        }
+        // what a layer answers that keeps times, dates and open files (hand-bench.tsv)
+        "kept" => {
+            let at = |b: &[u8]| b.as_ptr() as u64;
+            let run = at(b"run.sh\0");
+            say("mode_script", (s3(4, run, bp, 0) == 0) as i64 * word(&b, 24, 4));
+            say("mode_plain", (s3(4, at(b"plain\0"), bp, 0) == 0) as i64 * word(&b, 24, 4));
+            say("mode_noexec", (s3(4, at(b"noexec.elf\0"), bp, 0) == 0) as i64 * word(&b, 24, 4));
+            let when = [1_000_000_000u64, 123_456_789, 1_100_000_000, 987_654_321];
+            say("utimens", sys(280, [CWD, run, at_of(&when), 0, 0, 0]));
+            let f = open(b"run.sh\0", 0) as u64;
+            for (n, a) in [("stat", [4, run, bp, 0, 0]), ("fstat", [5, f, bp, 0, 0]), ("newfstatat", [262, CWD, run, bp, 0])] {
+                say(n, sys(a[0], [a[1], a[2], a[3], a[4], 0, 0]));
+                say("atime", word(&b, 72, 8));
+                say("atime_ns", word(&b, 80, 8));
+                say("mtime", word(&b, 88, 8));
+                say("mtime_ns", word(&b, 96, 8));
+                b[72..120].fill(0);
+            }
+            say("statx", sys(332, [CWD, run, 0, 0xfff, bp, 0]));
+            say("xmtime", word(&b, 112, 8));
+            say("xmtime_ns", word(&b, 120, 4));
+            say("utimens_out", sys(280, [CWD, at(b"/etc/passwd\0"), 0, 0, 0, 0]));
+            say("utimens_none", sys(280, [CWD, at(b"nope\0"), 0, 0, 0, 0]));
+            say("utimens_flag", sys(280, [CWD, run, 0, 0x1000, 0, 0]));
+            say("mkdir_there", s3(83, at(b"/etc\0"), 0o755, 0));
+            say("mkdir_out", s3(83, at(b"/etc/una-lane-probe\0"), 0o755, 0));
+            say("unlink_none", s3(87, at(b"/etc/una-lane-nope\0"), 0, 0));
+            say("unlink_out", s3(87, at(b"/etc/passwd\0"), 0, 0));
+            s3(3, open(b"a\0", RW) as u64, 0, 0);
+            s3(3, open(b"b\0", RW) as u64, 0, 0);
+            say("onto", s3(82, at(b"a\0"), at(b"b\0"), 0));
+            let held = open(b"c\0", RW) as u64;
+            say("onto_open", s3(82, at(b"b\0"), at(b"c\0"), 0));
+            s3(3, held, 0, 0);
+            s3(83, at(b"d\0"), 0o755, 0);
+            say("onto_folder", s3(82, at(b"b\0"), at(b"d\0"), 0));
+            say("chmod", s3(90, run, 0o644, 0));
+            say("chmod_ro", s3(90, run, 0o444, 0));
+            say("fchmod_ro", s3(91, f, 0o444, 0));
+            say("chown", s3(92, run, 0, u64::MAX));
+            say("chown_other", s3(92, run, 5, 5));
+            say("fchown_other", s3(93, f, 5, 5));
+            say("link", s3(86, at(b"b\0"), at(b"b2\0"), 0));
+            say("link_there", s3(86, at(b"b\0"), at(b"c\0"), 0));
+            say("link_none", s3(86, at(b"nope\0"), at(b"b2\0"), 0));
+            say("statfs", s3(137, at(b".\0"), bp, 0));
+            say("volume", word(&b, 0, 8));
+            say("free", (word(&b, 24, 8) > 0 && word(&b, 24, 8) < word(&b, 16, 8)) as i64);
+            say("fstatfs", s3(138, f, bp, 0));
+            say("access2", sys(439, [CWD, run, 4, 0, 0, 0]));
+            let (one, now) = ([1u64, 1], [256u64, 256]);
+            say("limit", sys(302, [0, 7, at_of(&one), 0, 0, 0]));
+            say("limit_same", s3(160, 7, at_of(&now), 0));
+            say("clock_bad", s3(228, 12, bp, 0));
+            let mut t = [0i64; 2];
+            for (n, id) in [("date", 0), ("uptime", 1)] {
+                s3(228, id, t.as_mut_ptr() as u64, 0);
+                say(n, t[0]);
+            }
+            say("rest", t[1] % 1_000_000);
+            for (n, id) in [("vdate", 0), ("vcoarse", 5), ("vuptime", 1), ("vbad", 12)] {
+                say(n, vdso_clock(sp, id).0);
+            }
+            say("time", s3(201, 0, 0, 0));
+            say("null", (open(b"/dev/null\0", 1) >= 0) as i64);
+            say("null_mode", (s3(4, at(b"/dev/null\0"), bp, 0) == 0) as i64 * word(&b, 24, 4));
+            say("tty", open(b"/dev/tty\0", 0));
+            say("onto_null", s3(82, at(b"b\0"), at(b"/dev/null\0"), 0));
+            say("new_dev", open(b"/dev/una-lane-probe\0", RW));
+            let l = [1u64, 0, 1, 0];
+            let w = open(b"b\0", 2) as u64;
+            say("setlk", s3(72, w, 6, at_of(&l)));
+            say("ofd", s3(72, w, 37, at_of(&l)));
         }
         "socket" => {
             let mut v = [0i32; 2];

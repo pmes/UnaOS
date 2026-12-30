@@ -3713,8 +3713,8 @@ impl CropDrag {
     /// Each side's change since the press, 1/1000 of the picture: `[l, t, r, b]` (0 for a side not grabbed).
     pub fn deltas(&self) -> [i32; 4] {
         let (dx, dy) = (self.at.0 - self.origin.0, self.at.1 - self.origin.1);
-        let fx = libm::round(dx * 1000.0 / self.q.w.max(1) as f64) as i32;
-        let fy = libm::round(dy * 1000.0 / self.q.h.max(1) as f64) as i32;
+        let fx = math_core::round(dx * 1000.0 / self.q.w.max(1) as f64) as i32;
+        let fy = math_core::round(dy * 1000.0 / self.q.h.max(1) as f64) as i32;
         let (fx, fy) = self.move_clamp(fx, fy); let on = |b: u8| self.sides & b != 0; // STRIACROPTHREE (SR9032): a move keeps the rect's size (file tail)
         [if on(1) { fx } else { 0 }, if on(2) { fy } else { 0 }, if on(4) { -fx } else { 0 }, if on(8) { -fy } else { 0 }]
     }
@@ -5994,9 +5994,9 @@ pub fn paint_meters(px: Vec<u8>, l: Layout, order: Order, levels: &[MeterLevel])
         let Some((_, y0, _, y1)) = meter_rect(l, lv.track) else { continue };
         let span = (y1 - y0) as f64;
         c.rect(x0, y0, x1, y1, METER_BG);
-        let fill = libm::round(frac(lv.rms_db) * span) as i64;
+        let fill = math_core::round(frac(lv.rms_db) * span) as i64;
         c.rect(x0, y1 - fill, x1, y1, METER_RMS);
-        let pk = libm::round(frac(lv.peak_db) * span) as i64;
+        let pk = math_core::round(frac(lv.peak_db) * span) as i64;
         if pk > 0 {
             let y = (y1 - pk).max(y0);
             c.rect(x0, y, x1, y + 1, METER_PEAK);
@@ -6980,7 +6980,7 @@ pub fn title_fit_styled(w: u32, h: u32, size: u8, align: i8, measure: &mut dyn F
         0 => (w as f32 - m.0) / 2.0,
         _ => w as f32 * 0.95 - m.0,
     };
-    (px, libm::roundf(x), libm::roundf((h as f32 + m.1 - m.2) / 2.0))
+    (px, math_core::roundf(x), math_core::roundf((h as f32 + m.1 - m.2) / 2.0))
 }
 
 #[cfg(test)]

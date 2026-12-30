@@ -10,7 +10,7 @@
 //!   `round(255 t)` over the outgoing; a wipe copies the incoming where its SMPTE mask holds (W001 / W002 at
 //!   `round(w t)` / `round(h t)`; NLE3c W041 / W101 exact fractions, W201 the clock hand; NLE3cBLACK W003-W006, W021 /
 //!   W022, W042, W202-W204; NLEWIPES SR679 the SMPTE families below the tail comment: W007, W023-W026, W043-W047,
-//!   W102, W119, W205-W207, W211-W214). The clock angle is `libm::atan2` (no_std: `core` has none).
+//!   W102, W119, W205-W207, W211-W214). The clock angle is `math_core::atan2` (no_std: `core` has none).
 //! * [`take_outgoing`]: at a transition tick whose outgoing source continues the live decode run (`seek` none) and is
 //!   not already the mix run, that run becomes the mix run; outside a transition the mix run is dropped.
 
@@ -104,7 +104,7 @@ fn rem_tau(x: f64) -> f64 {
 /// NLE3c: the angle of pixel `(x, y)`'s centre about the frame's centre, clockwise from twelve o'clock, in `[0, 2 pi)`.
 fn clock_angle(x: usize, y: usize, w: usize, h: usize) -> f64 {
     let (dx, dy) = (x as f64 + 0.5 - w as f64 / 2.0, y as f64 + 0.5 - h as f64 / 2.0);
-    rem_tau(libm::atan2(dx, -dy))
+    rem_tau(math_core::atan2(dx, -dy))
 }
 
 /// NLE3cBLACK (LEDGER SR323): pixel `(x, y)`'s clock angle measured from where `dir`'s hand starts (W201 twelve, W202

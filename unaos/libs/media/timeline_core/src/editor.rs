@@ -1822,7 +1822,7 @@ fn pan_words(v: &str) -> Option<i8> {
         return None;
     }
     let x = w.next()?.parse::<f64>().ok().filter(|x| (-1.0..=1.0).contains(x))?;
-    w.next().is_none().then_some(libm::round(x * 127.0) as i8)
+    w.next().is_none().then_some(math_core::round(x * 127.0) as i8)
 }
 
 // ---- STRIATRACKREORDER (LEDGER SR877): track-up / track-down through the one commit (named tail block) ----

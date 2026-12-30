@@ -54,7 +54,7 @@ use crate::superblock::{
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
-use thiserror::Error;
+// FileSystemError's Display, Error and From are in errors.rs.
 
 use crate::catalog::hash_value;
 
@@ -80,33 +80,33 @@ pub const IMAP_MAX_LEAVES_PAGED: u64 = 1 << 22;
 /// an ordinary growable UnaFS object; lifting the cap is a constant change).
 pub const SNAPSHOT_CAP: usize = 16;
 
-#[derive(Error, Debug)]
+#[derive(Debug)]
 pub enum FileSystemError {
-    #[error("Storage error: {0}")]
-    Storage(#[from] StorageError),
-    #[error("Superblock error: {0}")]
-    Superblock(#[from] SuperblockError),
-    #[error("Inode error: {0}")]
-    Inode(#[from] InodeError),
-    #[error("Serialization error: {0}")]
-    Serialization(#[from] crate::codec::CodecError),
-    #[error("No free space available")]
+    /// Prints `Storage error: {0}`.
+    Storage(StorageError),
+    /// Prints `Superblock error: {0}`.
+    Superblock(SuperblockError),
+    /// Prints `Inode error: {0}`.
+    Inode(InodeError),
+    /// Prints `Serialization error: {0}`.
+    Serialization(crate::codec::CodecError),
+    /// Prints `No free space available`.
     NoSpace,
-    #[error("Root inode missing")]
+    /// Prints `Root inode missing`.
     RootMissing,
-    #[error("Not a directory")]
+    /// Prints `Not a directory`.
     NotADirectory,
-    #[error("File already exists")]
+    /// Prints `File already exists`.
     FileExists,
-    #[error("Attribute too large for inline storage")]
+    /// Prints `Attribute too large for inline storage`.
     AttributeTooLarge,
-    #[error("Invalid Attribute Data")]
+    /// Prints `Invalid Attribute Data`.
     InvalidAttributeData,
-    #[error("Query error: {0}")]
+    /// Prints `Query error: {0}`.
     Query(String),
-    #[error("Entry not found")]
+    /// Prints `Entry not found`.
     NotFound,
-    #[error("Is a directory")]
+    /// Prints `Is a directory`.
     IsADirectory,
     /// RMDIR (SO18): the directory named for removal still holds entries — the
     /// POSIX `ENOTEMPTY`. Deliberately a DISTINCT variant from
@@ -114,34 +114,34 @@ pub enum FileSystemError {
     /// because of its KIND, `rmdir` refuses one because of its CONTENTS, and a
     /// caller that cannot tell those apart cannot render the two errors an
     /// operator has to act on differently (`-EISDIR` vs `-ENOTEMPTY`).
-    #[error("Directory not empty")]
+    /// Prints `Directory not empty`.
     DirectoryNotEmpty,
-    #[error("Attribute not found")]
+    /// Prints `Attribute not found`.
     AttributeNotFound,
-    #[error("Cannot move a directory into itself or its descendants")]
+    /// Prints `Cannot move a directory into itself or its descendants`.
     DirectoryLoop,
-    #[error("Corrupt volume: {0}")]
+    /// Prints `Corrupt volume: {0}`.
     CorruptVolume(&'static str),
-    #[error("Snapshot retention cap reached ({0} max)")]
+    /// Prints `Snapshot retention cap reached ({0} max)`.
     SnapshotCapReached(usize),
-    #[error("Snapshot not found (generation {0})")]
+    /// Prints `Snapshot not found (generation {0})`.
     SnapshotNotFound(u64),
     /// VOLKEY (B684): the volume carries a key slot (unafs-records.md §R2a) and the mount was given no key —
     /// [`UnaFS::mount`] refuses every keyed volume; [`UnaFS::mount_with`] opens one.
-    #[error("The volume is keyed: it opens only with its password or recovery key")]
+    /// Prints `The volume is keyed: it opens only with its password or recovery key`.
     KeyRequired,
     /// VOLKEY (B684): the key slot refused (wrong key, unreadable slot, KDF memory).
-    #[error("Key slot: {0}")]
+    /// Prints `Key slot: {0}`.
     KeySlot(crate::keyslot::KeySlotError),
     /// VERSIONSCOMPAT (SR154): the root record carries ROCOMPAT bits this build does not know (the value: those
     /// bits, `flags & ROOT_ROCOMPAT_MASK & !ROOT_ROCOMPAT_KNOWN`) — the volume is mounted READ-ONLY and every
     /// mutation, commit and `fsck --repair` is refused before it reaches the root (unafs-records.md §R12, §R17).
-    #[error("The volume is read-only here: it uses features this build does not know (rocompat {0:#x})")]
+    /// Prints `The volume is read-only here: it uses features this build does not know (rocompat {0:#x})`.
     ReadOnly(u64),
     /// ROOTINCOMPAT (SR159): the root record carries INCOMPAT bits this build does not know (the value: those
     /// bits, `flags & ROOT_INCOMPAT_MASK & !ROOT_INCOMPAT_KNOWN`) — the mount is REFUSED before the maps are
     /// read (not read-only: nothing of the volume is interpreted) (unafs-records.md §R12).
-    #[error("The volume cannot be opened here: it uses features this build does not know (incompat {0:#x})")]
+    /// Prints `The volume cannot be opened here: it uses features this build does not know (incompat {0:#x})`.
     Incompatible(u64),
 }
 
@@ -3604,7 +3604,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// Semantic query engine (F4, B302): parse, gather index candidates,
     /// verify every candidate against the inode's real values, and name each
     /// hit by its path. no_std-capable: the similarity path routes its
-    /// floating-point `sqrt` through `libm`, so kernel (`no_std`) and host
+    /// floating-point `sqrt` through `math_core`, so kernel (`no_std`) and host
     /// (`std`) builds score along the same code path. Hits are in ascending
     /// inode-id order.
     pub fn query(&mut self, query_str: &str) -> Result<Vec<QueryHit>, FileSystemError> {
@@ -3836,10 +3836,10 @@ impl<D: BlockDevice> BandyMember for UnaFS<D> {
 
 /// Cosine similarity between two `f32` vectors.
 ///
-/// The square roots go through [`libm::sqrtf`] on every build — `std` and
+/// The square roots go through [`math_core::sqrtf`] on every build — `std` and
 /// `no_std` alike — so there is exactly ONE scoring path: a query answered by
 /// the kernel over a mounted volume and the same query answered by a host
-/// tool produce bit-identical scores. (`libm::sqrtf` is correctly rounded per
+/// tool produce bit-identical scores. (`math_core::sqrtf` is correctly rounded per
 /// IEEE 754, matching `f32::sqrt` on hosts; `tests/query_kats.rs` pins both
 /// facts with golden vectors.)
 ///
@@ -3849,8 +3849,8 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
         return 0.0;
     }
     let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
-    let mag_a: f32 = libm::sqrtf(a.iter().map(|x| x * x).sum::<f32>());
-    let mag_b: f32 = libm::sqrtf(b.iter().map(|x| x * x).sum::<f32>());
+    let mag_a: f32 = math_core::sqrtf(a.iter().map(|x| x * x).sum::<f32>());
+    let mag_b: f32 = math_core::sqrtf(b.iter().map(|x| x * x).sum::<f32>());
     if mag_a == 0.0 || mag_b == 0.0 {
         return 0.0;
     }

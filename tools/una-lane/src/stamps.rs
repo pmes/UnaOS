@@ -300,23 +300,30 @@ impl Sup<'_> {
         (s.div_euclid(SEC) as u64, s.rem_euclid(SEC) as u32)
     }
 
-    /// `utimensat`, which both sets serve, on a file that is there and may be written.
+    /// `utimensat`, which both sets serve (and `futimesat`, `utimes` where the copy does), on a file that is there and may be written.
     pub fn set_file_times(&mut self, set: Set, c: &Call, path: &str) -> Reply {
         let mut ts = [[0, NOW]; 2]; // access, modification
-        if c.a[2] != 0 {
+        let (at, micro) = (if c.nr == 235 { c.a[1] } else { c.a[2] }, c.nr != UTIMENSAT);
+        if at != 0 {
             for (i, w) in ts.iter_mut().flatten().enumerate() {
-                match self.u64_at(c, c.a[2] + 8 * i as u64) {
+                match self.u64_at(c, at + 8 * i as u64) {
                     Some(v) => *w = v as i64,
                     None => return Reply::Value(-14),
                 }
             }
         }
+        if micro && at != 0 {
+            if ts.iter().any(|t| !(0..1_000_000).contains(&t[1])) {
+                return Reply::Value(-22);
+            }
+            ts.iter_mut().for_each(|t| t[1] *= 1000);
+        }
         if ts.iter().any(|t| t[1] != NOW && t[1] != OMIT && !(0..SEC).contains(&t[1])) {
             return Reply::Value(-22);
         }
-        let how = format!("{} access {} modification {}", if c.a[1] == 0 { "by descriptor" } else { "by path" }, word(ts[0]), word(ts[1]));
+        let how = format!("{} access {} modification {}", if c.nr != 235 && c.a[1] == 0 { "by descriptor" } else { "by path" }, word(ts[0]), word(ts[1]));
         *self.clock.set_by_program.entry(how.clone()).or_default() += 1;
-        self.note(c.tid, &format!("{} \"{path}\" {how}: {ts:?}", names::name(UTIMENSAT)));
+        self.note(c.tid, &format!("{} \"{path}\" {how}: {ts:?}", names::name(c.nr)));
         if set == Set::Fat {
             let t = ts.map(|t| if t[1] == OMIT { None } else { Some(if t[1] == NOW { now() + self.cfg.shift } else { t[0] * SEC }.div_euclid(2 * SEC) * 2 * SEC) });
             return Reply::Value(set_times(path, t));

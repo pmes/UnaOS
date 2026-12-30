@@ -17,6 +17,9 @@ pub const SHAPES: &[&str] = &[
     "getrandom", "ioctl", "iov", "kill", "lseek", "madvise", "mkdir", "mmap", "mprotect", "notsock", "open", "path", "poll", "prctl",
     "read", "readlink", "rename", "rlimit", "sigmask", "sigreturn", "sleep", "socketpair", "stat", "stat+fdtime", "sysinfo", "times",
     "uname", "unlink", "wait4", "waitid", "write", "zeros", "affinity",
+    // the bench's copy (hand-bench.tsv): existence before permission, files by identity, times and dates kept
+    "stat+kept", "open+place", "mkdir+seen", "unlink+seen", "rename+over", "chmod+rw", "chown", "clock+wall", "rlimit+fixed", "link",
+    "utimens", "statfs",
 ];
 
 /// Calls whose arms are read a level deeper: (nr, function holding the inner `match`, its scrutinee; `None` = the arm itself).
@@ -61,6 +64,10 @@ pub struct Limits {
     pub exec_args: u64,
     pub exec_bytes: u64,
     pub exec_str: u64,
+    /// What a string counts beside its letters.
+    pub exec_each: u64,
+    /// The bytes are for the arguments and the environment together, not for each.
+    pub exec_joint: bool,
     pub rw_clamp: u64,
     pub poll: u64,
     pub window_lo: u64,
@@ -84,6 +91,8 @@ pub struct Table {
     pub sock_types: Vec<u64>,
     pub thread_flags: u64,
     pub hand: Vec<HandRow>,
+    /// An arm with a condition (`72 if … =>`), by its hand line's key (`72-if`): where it is, and the condition's text.
+    pub guards: BTreeMap<String, (String, String)>,
     /// Rows that shape an answer from outside the layer (`fs/vfs.rs`, `shell.rs`), by key.
     pub extra: BTreeMap<String, Entry>,
 }
@@ -95,9 +104,19 @@ struct Func {
     block: syn::Block,
 }
 
+struct Guard {
+    nr: u32,
+    file: String,
+    line: usize,
+    text: String,
+    print: String,
+}
+
 struct Arm {
     nums: Vec<u64>,
     wild: bool,
+    /// `if …` of the arm: it answers for its numbers sometimes.
+    guard: Option<syn::Expr>,
     body: syn::Expr,
     line: usize,
 }
@@ -284,16 +303,21 @@ impl Source {
     }
 
     /// The nested functions and consts of a body (`const VM: u64 = 0x100;` in `clone_thread`).
-    fn arms(&self, file: &str, m: &syn::ExprMatch, what: &str, problems: &mut Vec<String>) -> Vec<Arm> {
+    fn arms(&self, file: &str, m: &syn::ExprMatch, what: &str, guards: bool, problems: &mut Vec<String>) -> Vec<Arm> {
         let mut out = Vec::new();
         for a in &m.arms {
             let line = a.pat.span().start().line;
             let (mut nums, mut wild) = (Vec::new(), false);
-            if !self.pat(file, &a.pat, &mut nums, &mut wild) {
+            let (pat, guard) = match &a.pat {
+                syn::Pat::Guard(g) if guards => (&*g.pat, Some((*g.guard).clone())),
+                p => (p, None),
+            };
+            // a condition on every other number would hide what the arms below answer
+            if !self.pat(file, pat, &mut nums, &mut wild) || (guard.is_some() && wild) {
                 problems.push(format!("{file}:{line}: an arm of {what} the reader does not know: `{}`", text(&a.pat)));
                 continue;
             }
-            out.push(Arm { nums, wild, body: (*a.body).clone(), line });
+            out.push(Arm { nums, wild, guard, body: (*a.body).clone(), line });
         }
         out
     }
@@ -434,8 +458,11 @@ pub fn table(dir: &Path, hand_text: &str) -> Result<Table, Vec<String>> {
 
     // --- the numbers served, and by which arm ---
     let mut served: BTreeMap<u32, (String, usize, syn::Expr)> = BTreeMap::new();
-    for file in ["sys.rs", "sys2.rs", "sys3.rs"] {
-        let Some(f) = src.func(file, "handle").filter(|f| f.file == file) else {
+    let mut guards: BTreeMap<String, Guard> = BTreeMap::new();
+    // the first table's last arm asks the second, and so on: the reader follows them by name
+    let (mut next, mut asked) = (Some("sys.rs".to_string()), BTreeSet::new());
+    while let Some(file) = next.take().filter(|f| asked.insert(f.clone())) {
+        let Some(f) = src.func(&file, "handle").filter(|f| f.file == file) else {
             pr.push(format!("{file}: no fn handle: the reader does not know where this copy keeps its table"));
             continue;
         };
@@ -445,11 +472,37 @@ pub fn table(dir: &Path, hand_text: &str) -> Result<Table, Vec<String>> {
             pr.push(format!("{file}:{}: fn handle has {} `match nr`, 1 wanted", f.line, m.out.len()));
             continue;
         }
-        for a in src.arms(file, &m.out[0], "the syscall table", &mut pr) {
+        for a in src.arms(&file, &m.out[0], "the syscall table", true, &mut pr) {
+            if a.wild {
+                next = table_after(&a.body);
+            }
             for n in a.nums {
-                served.entry(n as u32).or_insert((file.to_string(), a.line, a.body.clone()));
+                match &a.guard {
+                    // an arm below one that answers for its number always is dead
+                    _ if served.contains_key(&(n as u32)) => {}
+                    Some(g) => {
+                        let mut key = format!("{n}-if");
+                        for k in 2.. {
+                            if !guards.contains_key(&key) {
+                                break;
+                            }
+                            key = format!("{n}-if#{k}");
+                        }
+                        let body = &a.body;
+                        guards.insert(key, Guard { nr: n as u32, file: file.clone(), line: a.line, text: text(g), print: fingerprint(quote::quote!(if #g => #body)) });
+                    }
+                    None => {
+                        served.insert(n as u32, (file.clone(), a.line, a.body.clone()));
+                    }
+                }
             }
         }
+    }
+    for (k, g) in &guards {
+        if !served.contains_key(&g.nr) {
+            pr.push(format!("{}:{}: call {} ({}) is served only `if {}`: the reader does not know what it answers otherwise", g.file, g.line, g.nr, crate::names::name(g.nr), clip(&g.text)));
+        }
+        t.guards.insert(k.clone(), (format!("{}:{}", g.file, g.line), g.text.clone()));
     }
     match src.func("mod.rs", "dispatch") {
         Some(f) => {
@@ -473,7 +526,16 @@ pub fn table(dir: &Path, hand_text: &str) -> Result<Table, Vec<String>> {
             continue;
         };
         let ks = keys(&r.keys);
-        let (now, line, wher) = if r.func == "arm" {
+        let (now, line, wher) = if r.func == "guard" {
+            let first = r.keys.split(',').next().unwrap_or("");
+            match guards.get(first) {
+                Some(g) => (g.print.clone(), g.line, g.file.clone()),
+                None => {
+                    pr.push(format!("hand.tsv `{}`: no arm with a condition for that number in this copy", r.keys));
+                    continue;
+                }
+            }
+        } else if r.func == "arm" {
             let first = ks.iter().find_map(|k| k.as_ref().ok()).and_then(|(n, _)| served.get(n));
             match first {
                 Some((f, l, body)) => (fingerprint(body.to_token_stream()), *l, f.clone()),
@@ -494,7 +556,7 @@ pub fn table(dir: &Path, hand_text: &str) -> Result<Table, Vec<String>> {
         if now != r.print {
             pr.push(format!(
                 "{wher}:{line}: {} changed since hand.tsv `{}` was written ({} -> {now}). Read it; the line said: {} | {}",
-                if r.func == "arm" { "this arm".to_string() } else { format!("fn {}", r.func) },
+                if r.func == "arm" || r.func == "guard" { "this arm".to_string() } else { format!("fn {}", r.func) },
                 r.keys, r.print, r.kind, r.note
             ));
         }
@@ -515,6 +577,14 @@ pub fn table(dir: &Path, hand_text: &str) -> Result<Table, Vec<String>> {
         t.hand.push(r);
     }
 
+    for (k, g) in &guards {
+        if !hand.iter().any(|r| r.func == "guard" && r.keys.split(',').any(|x| x == k)) {
+            pr.push(format!(
+                "{}:{}: call {} ({}) has an arm with a condition and hand.tsv has no line `{k}` for it: `if {}` ({})",
+                g.file, g.line, g.nr, crate::names::name(g.nr), clip(&g.text), g.print
+            ));
+        }
+    }
     for (n, (file, line, body)) in &served {
         let cite = format!("{file}:{line}");
         if let Some(r) = by_key.get(&(*n, None)) {
@@ -541,7 +611,6 @@ pub fn table(dir: &Path, hand_text: &str) -> Result<Table, Vec<String>> {
     }
 
     // --- the calls read a level deeper ---
-    let mut switched: BTreeMap<u32, Vec<Arm>> = BTreeMap::new();
     for (n, func, scrut) in SWITCHES {
         let Some((file, line, body)) = served.get(n) else { continue };
         let (file, line, ms) = match func {
@@ -566,8 +635,7 @@ pub fn table(dir: &Path, hand_text: &str) -> Result<Table, Vec<String>> {
             pr.push(format!("{file}:{line}: call {n} ({}): {} `match {scrut}`, 1 wanted", crate::names::name(*n), ms.len()));
             continue;
         }
-        let mut arms = src.arms(&file, &ms[0], &format!("call {n}"), &mut pr);
-        for a in arms.iter_mut() {
+        for a in src.arms(&file, &ms[0], &format!("call {n}"), false, &mut pr) {
             if a.wild {
                 match src.const_answer(&file, &a.body).or_else(|| last_const(&src, &file, &a.body)) {
                     Some(v) => {
@@ -591,12 +659,29 @@ pub fn table(dir: &Path, hand_text: &str) -> Result<Table, Vec<String>> {
                 }
             }
         }
-        switched.insert(*n, arms);
+        // the requests that an arm with a condition takes before the switch: the hand lines name them
+        if guards.values().any(|g| g.nr == *n) {
+            for ((_, s), r) in by_key.range((*n, Some(0))..=(*n, Some(u64::MAX))) {
+                if let Some(s) = s {
+                    t.sub.entry((*n, *s)).or_insert_with(|| entry(r));
+                }
+            }
+        }
     }
     // ioctl is an if-chain over a[1]
     if let Some((file, line, body)) = served.get(&16) {
         let f = Func { file: file.clone(), line: *line, print: String::new(), block: syn::parse_quote!({ #body }) };
-        let reqs: BTreeSet<u64> = src.compared(&f, "a [1]").into_iter().collect();
+        let mut reqs: BTreeSet<u64> = src.compared(&f, "a [1]").into_iter().collect();
+        // a copy may ask `fd_ioctl` first: a switch on the request, its last arm `return None`
+        if !src.call_args(&f, "fd_ioctl").is_empty() {
+            let mut m = Matches { want: "req", out: Vec::new() };
+            let g = src.funcs.get("fd_ioctl").and_then(|v| v.first());
+            g.iter().for_each(|g| m.visit_block(&g.block));
+            match (g, m.out.as_slice()) {
+                (Some(g), [one]) => reqs.extend(src.arms(&g.file, one, "fd_ioctl", false, &mut pr).into_iter().flat_map(|a| a.nums)),
+                _ => pr.push(format!("{file}:{line}: ioctl asks fd_ioctl, and the reader finds no single `match req` in it")),
+            }
+        }
         for s in reqs {
             match by_key.get(&(16, Some(s))) {
                 Some(r) => {
@@ -656,8 +741,18 @@ pub fn table(dir: &Path, hand_text: &str) -> Result<Table, Vec<String>> {
         pr.push(format!("{file}: fn {func}: {} different constants handed to {callee}, 1 wanted", v.len()));
         0
     };
-    l.exec_args = nums("proc.rs", "execve", "read_strv", 2, &mut pr);
-    l.exec_bytes = nums("proc.rs", "execve", "read_strv", 3, &mut pr);
+    // two forms: a number and bytes for each list, or ARG_BYTES for both together
+    if let Some(v) = src.consts.get(&("proc.rs".into(), "ARG_BYTES".into())).and_then(|e| src.eval("proc.rs", e)) {
+        (l.exec_args, l.exec_bytes, l.exec_joint) = (u64::MAX, v as u64, true);
+        l.exec_each = src.func("proc.rs", "read_strv").and_then(|f| beside_len(&src, f)).unwrap_or_else(|| {
+            pr.push("proc.rs: fn read_strv: no `s.len() + <number>`".into());
+            0
+        });
+    } else {
+        l.exec_args = nums("proc.rs", "execve", "read_strv", 2, &mut pr);
+        l.exec_bytes = nums("proc.rs", "execve", "read_strv", 3, &mut pr);
+        l.exec_each = 1;
+    }
     l.exec_str = nums("proc.rs", "read_strv", "read_cstr", 1, &mut pr);
     l.rw_clamp = nums("sys.rs", "do_read", "min", 0, &mut pr);
     if nums("sys.rs", "do_write", "min", 0, &mut pr) != l.rw_clamp {
@@ -673,7 +768,7 @@ pub fn table(dir: &Path, hand_text: &str) -> Result<Table, Vec<String>> {
         Some(f) => {
             let mut m = Matches { want: "res", out: Vec::new() };
             m.visit_block(&f.block);
-            for a in m.out.first().map(|m| src.arms("sys.rs", m, "rlimit", &mut pr)).unwrap_or_default() {
+            for a in m.out.first().map(|m| src.arms("sys.rs", m, "rlimit", false, &mut pr)).unwrap_or_default() {
                 let pair = match &a.body {
                     syn::Expr::Tuple(tp) if tp.elems.len() == 2 => src.eval("sys.rs", &tp.elems[0]).zip(src.eval("sys.rs", &tp.elems[1])),
                     _ => None,
@@ -746,10 +841,13 @@ pub fn table(dir: &Path, hand_text: &str) -> Result<Table, Vec<String>> {
     }
     for (f, line, s) in &src.strings {
         if ["/proc", "/sys/", "/dev"].iter().any(|p| s.starts_with(p)) && !f.starts_with('^') {
-            if s != "/proc/self/exe" {
+            let line_of = hand.iter().any(|r| r.keys.split(',').any(|k| k.strip_prefix("path:") == Some(s)));
+            if s != "/proc/self/exe" && !line_of {
                 pr.push(format!("{f}:{line}: names {s:?}, a path the lane does not know how the layer serves"));
             }
-            if !t.special.contains(s) {
+            // a path a hand line calls Linux's own is there for the program; one it only notes is not
+            let there = !line_of || t.extra.get(&format!("path:{s}")).is_some_and(|e| e.kind == Kind::Linux);
+            if there && !t.special.contains(s) {
                 t.special.push(s.clone());
             }
         }
@@ -794,4 +892,38 @@ fn first_gt(src: &Source, f: &Func, lhs: &str) -> Option<u64> {
     let mut c = C(src, lhs, &f.file, None);
     c.visit_block(&f.block);
     c.3
+}
+
+/// `s.len() + 9` in a body: the 9.
+fn beside_len(src: &Source, f: &Func) -> Option<u64> {
+    struct C<'a>(&'a Source, &'a str, Option<u64>);
+    impl<'ast> Visit<'ast> for C<'_> {
+        fn visit_expr_binary(&mut self, b: &'ast syn::ExprBinary) {
+            if matches!(b.op, syn::BinOp::Add(_)) && text(&*b.left) == "s . len ()" {
+                self.2 = self.0.eval(self.1, &b.right).map(|v| v as u64);
+            }
+            visit::visit_expr_binary(self, b);
+        }
+    }
+    let mut c = C(src, &f.file, None);
+    c.visit_block(&f.block);
+    c.2
+}
+
+/// The file whose `handle` a table's last arm asks: `super::sys2::handle(..)` -> `sys2.rs`.
+fn table_after(e: &syn::Expr) -> Option<String> {
+    struct C(Option<String>);
+    impl<'ast> Visit<'ast> for C {
+        fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
+            let f = text(&*c.func).replace(' ', "");
+            let mut p = f.rsplit("::");
+            if p.next() == Some("handle") {
+                self.0 = p.next().map(|m| format!("{m}.rs"));
+            }
+            visit::visit_expr_call(self, c);
+        }
+    }
+    let mut c = C(None);
+    c.visit_expr(e);
+    c.0
 }

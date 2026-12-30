@@ -29,6 +29,7 @@ members = [
     "unaos/libs/sys/diag_core",
     "unaos/libs/sys/amber_core",
     "unaos/libs/sys/tls_core",
+    "unaos/libs/sys/math_core", # MATHCORE (SR2197): the one float math of the no_std cores, libm 0.2.16's bits with no build script
     "unaos/libs/sys/crypto_core",
     # FONTCORE (SR48): the no_std font core (OpenType/TrueType/CFF, rasterizer, shaper, UAX #14).
     "unaos/libs/text/font_core",
@@ -194,3 +195,8 @@ opt-level = 2
 # the `"*"` rule above does not reach it. Optimised in dev too, or a debug `holocron unlock` takes seconds.
 [profile.dev.package.crypto_core]
 opt-level = 3
+
+# MATHCORE (SR2197): libm, whose routines these are, is a registry crate and so had the `"*"` rule's level; math_core is a
+# member and would run at 0 under every debug decoder and rasteriser. The same level as before.
+[profile.dev.package.math_core]
+opt-level = 2

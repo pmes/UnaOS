@@ -322,7 +322,7 @@ pub fn run(t: &Table, cfg: Config, argv: &[String]) -> Result<Stats, String> {
     envp.push(std::ptr::null());
     let one_core = !cfg.off && !cfg.waive.contains("cores");
     let fds = if cfg.off || cfg.waive.contains("fds") { None } else { Some(cfg.raised.get("fds").copied().unwrap_or(t.limits.fds)) };
-    let patches = if cfg.off || cfg.waive.contains("clock") { Vec::new() } else { crate::vdso::patches()? };
+    let patches = if cfg.off || cfg.waive.contains("clock") { Vec::new() } else { crate::vdso::patches(t.acts.get(&228).is_some_and(|e| e.kind == crate::read::Kind::Shape("clock+wall".into())))? };
     let stdio = (0..3).filter_map(|n| std::fs::metadata(format!("/proc/self/fd/{n}")).ok()).map(|m| (m.dev(), m.ino())).collect();
 
     let (mut up, mut down) = ([0i32; 2], [0i32; 2]);
