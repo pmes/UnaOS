@@ -11,7 +11,7 @@ Both sides read by diff. The files the two have alike are marked "the same".
 | nal.rs | ours | `each_length_prefixed`: units one at a time, no list of them |
 | transform.rs | theirs, whole | none; the 32-bit transform (SR1684) |
 | ctu/palette_cu.rs | theirs, whole | the palette's own (the same code, moved) |
-| ctu.rs | joined | ours: a charge for each coding tree block, which does what their `ctbs_left` did; theirs: the palette's code is out of it |
+| ctu.rs | joined | ours: a charge for each coding tree block, for the call. Theirs: `ctbs_left`, for the film; the palette's code is out of it |
 | budget.rs | gone | budget_core's `Meter`; its three numbers go to limits.rs as below |
 | limits.rs | joined | ours: costs, records, sets, slices, a slice's facts. Theirs: the largest picture (142,606,336, level 7.2), a waiting picture's frame at 3 bytes a sample of the whole picture, SAO's copy and the frame both beside the picture, the film's work and what a byte of it allows |
 | picture.rs | ours | the frame is made with nothing beside it (SR10761); `bytes_of` / `bytes` are limits.rs `made` / `picture` / `shown` |
@@ -27,7 +27,7 @@ The adapter (gneiss_pal video/hevc.rs) is ours: no queue, the frames wait in the
 | | input | in the join |
 |---|---|---|
 | 1 | a picture of 142.6 to 268 million luma samples | refused: no level has one |
-| 2 | a film whose work, all told, is past its room and what its bytes allow, however slowly it is played | refused, one count from the decoder's making. Theirs counts 4 a luma sample, we some 68 (4:2:0): 2^22 a byte is 2^26 here, 2^31 to begin with is 2^35 or the budget's own work if that is less |
+| 2 | a film whose work, all told, is past its room and what its bytes allow, however slowly it is played | refused, one count from the decoder's making, in their unit (luma samples gone over, 2^22 a byte, 2^31 to begin with) beside the meter's, which is a call's. To begin with: a sixteenth of the budget's work if that is less |
 | 3 | the same film after another budget is given | stays over |
 | 4 | the later slices of a picture one of whose slices was refused for bytes | refused: the picture is dropped |
 | 5 | a film at the edge of its room, 8 bits, whose pictures wait (3 bytes a sample there, 1 here), or any with SAO's copy and the frame counted together | refused |
@@ -44,3 +44,22 @@ live heap that is empty, 12 a caller who left (`Stopped`). All stay.
 Row 6. 4 GiB is the number of their `for_host`, not of the decoder; ours is half the free memory, 12 GiB at most, by budget_core, which is frozen. A film at level 7.2's size
 (16,384 x 8,704, ten bits) with the six references its level allows holds some 8 GB by arithmetic: a good file, on a machine that has the room. No file of
 that size is at hand. Their tests state the 4 GiB themselves.
+
+## 5. What the build changed
+
+- Row 2 was to be counted in the meter's units. A picture begun and never decoded costs theirs three quarters of a whole one and the meter a twentieth, so
+  pictures of 14 bytes would never have ended. So the film has their count and their unit (`limits::FilmWork`), and the meter the call.
+- `Decoder::with_budget` is `Decoder::new`, their name, for its six callers. One name.
+- What this tree had tested beyond theirs is in tests/budget_hevc.rs and gneiss_pal's tests/tiles_heic.rs, whole; sizes_hevc.rs and sizes_heic.rs are theirs.
+- The two sizes files are changed in 8 lines: `Refused` imported; `Refused::Bytes`, `Refused::Work`, `TooLarge` (twice) and "over the budget: bytes held" for their
+  sentences; `max_output` for `max_pixels`; and 4 GiB written out where `for_host()` was their 4 GiB (sizes_hevc.rs, the film with every reference).
+  The last is not a name: `for_host()` here is half the free memory, so the number their test was written for is in the test.
+
+Frames a second, best of six turns each, the three decoders one after another, on a machine another build was using (load 9 to 13), release, one thread, the
+frames alike by a sum over every 97th luma sample:
+
+| stream | this tree before | the join | theirs |
+|---|---|---|---|
+| GENERAL_12b_444_RExt_Sony_2 | 26.9 | 32.8 | 33.2 |
+| INITQP_B_Main10_Sony_1 | 205.9 | 227.1 | 222.1 |
+| WAVETILES_RExt_Sony_2 | 23.3 | 30.1 | 30.5 |
