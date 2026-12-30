@@ -58,7 +58,7 @@ Not in it: `bot_transfer_chained_read` (9072, 9080, 9104) has the same `unwrap()
 
 ## 2. D7: a real flush for USB disks
 
-For the owner: **"After saving to a USB stick, and again at Eject, the computer asks the stick to finish saving, so that 'You can remove it' is said only when the stick itself says it is done; the cost is that every save to a stick waits for the stick twice, about 4 thousandths of a second in the emulator and possibly seconds on a slow real stick, and a stick that pauses too long or restarts itself when asked shows a failed save instead of a false 'saved'; and when the computer had to restart a stick that still held unsaved data, the next save fails once, because that data may be gone."**
+For the owner: **"After saving to a USB stick, and again at Eject, the computer asks the stick to finish saving, so that 'You can remove it' is said only when the stick itself says it is done; the cost is that every save to a stick waits for the stick twice, about 5 thousandths of a second in the emulator and possibly seconds on a slow real stick, and a stick that pauses too long or restarts itself when asked shows a failed save instead of a false 'saved'; and when the computer had to restart a stick that still held unsaved data, the next save fails once, because that data may be gone."**
 
 What it does: adds one method that sends SYNCHRONIZE CACHE(10) for the whole disk, with no data. `Ok(true)`: the stick says its cache is on
 the medium. `Ok(false)` only when its sense says ILLEGAL REQUEST: it does not know the command. Every other failed answer is an error, and
@@ -152,7 +152,19 @@ the first).
 With it, in `drivers/block.rs` (not guarded), `barrier` for `Usb`, and for `Global` when that is a USB disk, calls the method through
 `claim_xhci_for_io`: `Ok(true)` is `Barrier::Durable`; `Ok(false)` is `Barrier::IssueOrderOnly`, remembered until another disk is published;
 an error is `BlockError::Io`. `block::losses` answers `BOT_LOSSES` for both handles, so UnaFS, the FAT replace, Eject and `fsync` hear of such a
-reset as they do on an SSD; UnaFS keeps what it has heard for USB apart from the NVMe disk's (`LOSSES_SEEN`). The sentences of Eject then need no change. The barrier is also UnaFS's and the FAT replace's, so every save to
+reset as they do on an SSD; UnaFS keeps what it has heard for USB apart from the NVMe disk's (`LOSSES_SEEN`: 34 places, and
+`BlockHandle::Usb | BlockHandle::Global => &LOSSES_SEEN[33]`). In `losses`, before its last arm:
+
+```rust
+        #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+        BlockHandle::Global if BACKEND.load(core::sync::atomic::Ordering::Acquire) == BACKEND_SD => 0,
+        BlockHandle::Usb | BlockHandle::Global => crate::drivers::xhci::BOT_LOSSES.load(core::sync::atomic::Ordering::Acquire),
+```
+
+Ran in a copy with all three diffs (type-check x86_64 and aarch64 rc=0; one QEMU boot, AHCI): a stick saved and then reset counts 0, written and
+then reset counts 1. The reset there was the driver's own full one (`recover_bot_full`), called by a probe on a healthy stick; the port's power cycle was not run.
+
+The sentences of Eject then need no change. The barrier is also UnaFS's and the FAT replace's, so every save to
 a stick pays for it, not Eject alone.
 
 Cost, in headless QEMU with 2, 3 and this half in place (a copy of the tree): a flush after a 32 KiB write to the stick took 2.2 ms (20 writes: 9.8 ms
