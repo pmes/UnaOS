@@ -2,8 +2,8 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! UAX #29 text segmentation: extended grapheme clusters (rules GB3–GB999) and word boundaries
-//! (WB3–WB999), over the UCD 17.0.0 property tables generated into `tables.rs` by `tools/gen_tables.py`.
-//! Conformance: `tests/uax29.rs` replays GraphemeBreakTest-17.0.0 and WordBreakTest-17.0.0 in full.
+//! (WB3–WB999), over the UCD 18.0.0 property tables generated into `tables.rs` by `tools/gen_tables.py`.
+//! Conformance: `tests/uax29.rs` replays GraphemeBreakTest-18.0.0 and WordBreakTest-18.0.0 in full.
 
 use crate::tables::*;
 use alloc::vec::Vec;
@@ -74,14 +74,12 @@ fn grapheme_break(g: &[u8], ep: &[bool], ic: &[u8], i: usize) -> bool {
         return false; // GB9, GB9a, GB9b
     }
     if ic[i] == INCB_CONSONANT {
-        // GB9c: Consonant [Extend Linker]* Linker [Extend Linker]* × Consonant
+        // GB9c (Unicode 18): Linker Extend* × Consonant
         let mut j = i;
-        let mut linker = false;
-        while j > 0 && matches!(ic[j - 1], INCB_EXTEND | INCB_LINKER) {
-            linker |= ic[j - 1] == INCB_LINKER;
+        while j > 0 && ic[j - 1] == INCB_EXTEND {
             j -= 1;
         }
-        if linker && j > 0 && ic[j - 1] == INCB_CONSONANT {
+        if j > 0 && ic[j - 1] == INCB_LINKER {
             return false;
         }
     }

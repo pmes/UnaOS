@@ -13,7 +13,7 @@
 //!   edit operations (insert, delete by grapheme / word / line, replace, newline with auto-indent,
 //!   indent / outdent), search, and a soft-wrapping [`Viewport`]. Every edit returns [`Change`]s carrying the
 //!   changed line range and the new text so a view re-renders only that range.
-//! * [`unicode`] — UAX #29 extended grapheme clusters and word boundaries over generated UCD 17.0.0 tables.
+//! * [`unicode`] — UAX #29 extended grapheme clusters and word boundaries over generated UCD 18.0.0 tables.
 //!
 //! ## Piece table, not rope — the choice and why
 //!

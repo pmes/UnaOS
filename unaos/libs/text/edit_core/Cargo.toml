@@ -9,7 +9,7 @@ description = "UnaOS's own text-editing core: piece-table buffer, line index, UA
 # midden_core shape: `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`, zero dependencies, builds for
 # `aarch64-unknown-none-softfloat` so a ring-3 app on the image links the same core the host Tabula links.
 # The Unicode tables (src/tables.rs) and the UAX #29 conformance vectors (tests/data/*.txt) are generated DATA
-# from UCD 17.0.0 by tools/gen_tables.py (inputs sha256-pinned in the script). Syntax is a later core (R105).
+# from UCD 18.0.0 by tools/gen_tables.py (inputs sha256-pinned in the script). Syntax is a later core (R105).
 #
 # Dependencies: none. Dev-dependencies: none.
 
