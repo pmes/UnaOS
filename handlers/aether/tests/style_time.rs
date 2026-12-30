@@ -107,7 +107,7 @@ fn style_time_eyes_01() {
 
 #[test]
 fn style_time_wikipedia() {
-    let (html, big) = match (fetch("wikipedia-2.html"), fetch("bootstrap-5.3.3.css")) {
+    let (html, big) = match (fetch("wikipedia-2.html"), fetch("bootstrap-5.3.9.css")) {
         (Ok(h), Ok(c)) => (h, c),
         (a, b) => {
             loopback::test_fetch::skipped(&format!("style-time wikipedia: {:?} {:?}", a.err(), b.err()));
@@ -115,7 +115,7 @@ fn style_time_wikipedia() {
         }
     };
     report("wikipedia-2 (inline styles)", time_page(&html, &[], 800.0, 600.0));
-    report("wikipedia-2 + bootstrap 5.3.3", time_page(&html, &[big], 800.0, 600.0));
+    report("wikipedia-2 + bootstrap 5.3.9", time_page(&html, &[big], 800.0, 600.0));
 }
 
 /// The rule hash + ancestor filter are exact on the Wikipedia article under the 2.7k-rule sheet: for
@@ -123,7 +123,7 @@ fn style_time_wikipedia() {
 #[test]
 fn rule_index_exact_on_wikipedia() {
     use css_core::cascade::{cascade, cascade_filtered, AncestorFilter, Conditions, Origin, RuleSet};
-    let (html, big) = match (fetch("wikipedia-2.html"), fetch("bootstrap-5.3.3.css")) {
+    let (html, big) = match (fetch("wikipedia-2.html"), fetch("bootstrap-5.3.9.css")) {
         (Ok(h), Ok(c)) => (h, c),
         (a, b) => {
             loopback::test_fetch::skipped(&format!("rule-index wikipedia: {:?} {:?}", a.err(), b.err()));

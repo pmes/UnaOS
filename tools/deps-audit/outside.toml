@@ -327,10 +327,10 @@ how = "SHA-256"
 
 [[outside]]
 name = "Bootstrap stylesheet (aether test)"
-pinned = "5.3.3"
+pinned = "5.3.9"
 latest = "5.3.9"
 file = "handlers/aether/tests/vectors.txt"
-at = "bootstrap/v5.3.3/"
+at = "bootstrap/v5.3.9/"
 read = "https://github.com/twbs/bootstrap.git"
 probe = "tags"
 match = 'v(\d+\.\d+\.\d+)'

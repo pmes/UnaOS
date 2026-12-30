@@ -6,6 +6,6 @@
 # elements, its own inline <style> blocks; its skin CSS was a load.php link and is not in the file).
 FETCH wikipedia-2.html 2d49814707297841baa04e1332e19a9dc2aeb7a622c6f078960f27c37ed81f66 https://raw.githubusercontent.com/mozilla/readability/0.6.0/test/test-pages/wikipedia-2/source.html
 # A real ~2.7k-rule production stylesheet standing in for the missing skin CSS (en.wikipedia.org itself is
-# refused by this sandbox's egress policy): Bootstrap 5.3.3's dist build — class-heavy selectors, :is/:not,
+# refused by this sandbox's egress policy): Bootstrap 5.3.9's dist build — class-heavy selectors, :is/:not,
 # custom properties, @media, the shape hashing has to scale on.
-FETCH bootstrap-5.3.3.css 18a105d7cb38e01e5ed0ca255c092992a2e211b39594a7fa57262bfc6fc4ea9c https://raw.githubusercontent.com/twbs/bootstrap/v5.3.3/dist/css/bootstrap.css
+FETCH bootstrap-5.3.9.css ec743fa098b0dc109177873c05296547234dcff6777c5a7d7324974a1aa4c172 https://raw.githubusercontent.com/twbs/bootstrap/v5.3.9/dist/css/bootstrap.css
