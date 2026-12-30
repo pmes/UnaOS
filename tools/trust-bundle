@@ -41,7 +41,9 @@
 # is staged, and neither the pin nor SOURCE is touched. None matching = refused:
 #   trust-bundle: pin mismatch committed=<sha> fetched=<sha> — bundle NOT replaced      (exit 1; roots.pem)
 #   trust-bundle: pin mismatch committed=<sha> fetched=<sha> — ctlogs.jsn NOT replaced  (ct is report-mode: the run goes on)
-#   tools/trust-bundle --repin    the deliberate pin change: fetch, rewrite the pins + SOURCE — then COMMIT them.
+#   tools/trust-bundle --repin    the deliberate pin change: fetch, rewrite the pins + SOURCE — then COMMIT them. It takes the
+#                                 certifi wheel and a Chromium commit, never curl.se or gstatic: those two change under a pin
+#                                 (SR10837), and every other host must be able to fetch the same bytes later.
 # A file with no committed pin (ctapple.jsn, inters.pem today) is written with its pin as before, said `pin=uncommitted`.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -111,7 +113,7 @@ else
   if [[ -n "$PIN_ROOTS" && -n "$REC_WHEEL" ]] && certifi_wheel "$REC_WHEEL"; then
     take "$(committed_source | sed -n 's/^source:  //p' | head -1)" || true
   fi
-  if [[ -z "$SOURCE" ]] && fetch "$SRC_URL"; then
+  if [[ -z "$SOURCE" && "$REPIN" = 0 ]] && fetch "$SRC_URL"; then
     take "$SRC_URL" || true
   fi
   if [[ -z "$SOURCE" ]]; then
@@ -120,7 +122,7 @@ else
     if [[ -n "$META" ]]; then
       WHEEL="$(printf '%s' "$META" | python3 -c 'import json,sys; d=json.load(sys.stdin); print([u["url"] for u in d["urls"] if u["filename"].endswith(".whl")][0])')"
       VER="$(printf '%s' "$META" | python3 -c 'import json,sys; print(json.load(sys.stdin)["info"]["version"])')"
-      certifi_wheel "$WHEEL" && take "certifi $VER ($WHEEL) — Mozilla bundle; curl.se was unreachable" || true
+      certifi_wheel "$WHEEL" && take "certifi $VER ($WHEEL) — Mozilla bundle, at an address whose bytes never change" || true
     fi
   fi
 fi
@@ -162,7 +164,7 @@ if [[ -n "$PIN_CT" && -n "$REC_REV" ]] && curl -sSfL --max-time 60 -o "$CT/log_l
      "https://raw.githubusercontent.com/chromium/chromium/$REC_REV/components/certificate_transparency/data/log_list.json" 2>/dev/null \
    && [[ "$(sha_of "$CT/log_list.json")" = "$PIN_CT" ]]; then
   ct_src="chromium/chromium@$REC_REV components/certificate_transparency/data/log_list.json — the committed pin's own commit"
-elif curl -sSfL --max-time 60 -o "$CT/log_list.json" "$GS/log_list.json" 2>/dev/null \
+elif [[ "$REPIN" = 0 ]] && curl -sSfL --max-time 60 -o "$CT/log_list.json" "$GS/log_list.json" 2>/dev/null \
    && curl -sSfL --max-time 60 -o "$CT/log_list.sig" "$GS/log_list.sig" \
    && curl -sSfL --max-time 60 -o "$CT/pub.pem" "$GS/log_list_pubkey.pem"; then
   if openssl dgst -sha256 -verify "$CT/pub.pem" -signature "$CT/log_list.sig" "$CT/log_list.json" >/dev/null; then
@@ -171,11 +173,11 @@ elif curl -sSfL --max-time 60 -o "$CT/log_list.json" "$GS/log_list.json" 2>/dev/
     echo "trust-bundle: log_list.sig does NOT verify — refusing the CT list" >&2; exit 1
   fi
 else
-  echo "trust-bundle: $GS unreachable; taking the list Chromium compiles in from the Chromium source tree" >&2
+  echo "trust-bundle: taking the list Chromium compiles in from the Chromium source tree" >&2
   REV="$(git ls-remote https://github.com/chromium/chromium refs/heads/main 2>/dev/null | cut -f1)"
   if [[ -n "$REV" ]] && curl -sSfL --max-time 60 -o "$CT/log_list.json" \
        "https://raw.githubusercontent.com/chromium/chromium/$REV/components/certificate_transparency/data/log_list.json"; then
-    ct_src="chromium/chromium@$REV components/certificate_transparency/data/log_list.json — signature: UNVERIFIED (gstatic unreachable; authenticated by the git commit only)"
+    ct_src="chromium/chromium@$REV components/certificate_transparency/data/log_list.json — signature: UNVERIFIED (authenticated by the git commit only)"
   fi
 fi
 if [[ -n "$ct_src" && -n "$PIN_CT" ]] && [[ "$(sha_of "$CT/log_list.json")" != "$PIN_CT" ]]; then

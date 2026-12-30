@@ -283,10 +283,10 @@ how = "freetype-sys crate by SHA-256"
 
 [[outside]]
 name = "Mozilla root certificates (certifi)"
-pinned = "2026.7.22"
+pinned = "2026.11.20"
 latest = "2026.11.20"
 file = "system/trust/SOURCE"
-at = "certifi 2026.7.22"
+at = "certifi 2026.11.20"
 read = "https://pypi.org/pypi/certifi/json"
 probe = "page"
 match = '"version": ?"(\d+\.\d+\.\d+)"'
@@ -294,10 +294,10 @@ how = "SHA-256; tools/trust-bundle --repin"
 
 [[outside]]
 name = "Certificate Transparency log list"
-pinned = "2026-10-05"
+pinned = "2026-12-30"
 latest = "2026-12-30"
 file = "system/trust/SOURCE"
-at = "chromium/chromium@750ecf97c4ca"
+at = "chromium/chromium@a5a3914055c2"
 read = "https://github.com/chromium/chromium"
 how = "SHA-256; tools/trust-bundle --repin"
 probe = "head"

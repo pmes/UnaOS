@@ -1,9 +1,9 @@
-source:  certifi 2026.7.22 (https://files.pythonhosted.org/packages/0b/a7/71ac2cff56fec219ed242bb11b8efb69fcc4bec75db06fb7bfe35de520e6/certifi-2026.7.22-py3-none-any.whl) — Mozilla bundle; curl.se was unreachable
-fetched: 2026-10-05T09:28:36Z
-sha256:  9cc2a774b5198dcff14d9be1e66091f538975d867ce029a96bce15a55dfd730f
-certs:   121
-ct:      chromium/chromium@750ecf97c4cafe8acf7bb4ec645fe3fbafc776c4 components/certificate_transparency/data/log_list.json — signature: UNVERIFIED (gstatic unreachable; authenticated by the git commit only)
-ct.sha:  38d4bcc4692f427f10562a24db13c1a1917c62398b2839323880583be1035788
-ct.list: version 93.4 timestamp 2026-10-04T13:39:14Z logs 69
-ct.apple: NOT STAGED — valid.apple.com unreachable
-inters:  NOT STAGED — CCADB (https://ccadb.my.salesforce-sites.com/mozilla/PublicAllIntermediateCertsWithPEMCSV) unreachable; no intermediate pool (pass --intermediates-from FILE)
+source:  certifi 2026.11.20 (https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl) — Mozilla bundle, at an address whose bytes never change
+fetched: 2026-12-30T18:23:07Z
+sha256:  bb92c6ac31c92f4f553bffd6bf093db02c858c23e111b0b4df9bafa3fdbe00d1
+certs:   113
+ct:      chromium/chromium@a5a3914055c29009d495d87d3f5c9fb18b722cee components/certificate_transparency/data/log_list.json — signature: UNVERIFIED (authenticated by the git commit only)
+ct.sha:  aa196ed3f9cdc93e64c74bf45dfb89ddc1803dc3c77683a88c4e8a43b0abf773
+ct.list: version 105.6 timestamp 2026-12-30T13:35:22Z logs 87
+ct.apple: not pinned; each run takes what it can reach
+inters:  not pinned; each run takes what it can reach
