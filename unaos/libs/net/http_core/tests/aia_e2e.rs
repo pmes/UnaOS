@@ -3,6 +3,9 @@
 //! file server here. An Agent with `aia: true` (the default) fetches it through http_core and the GET answers 200;
 //! with `aia: false` the same connection is refused `cert-unknown-issuer`.
 
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
+
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
@@ -30,7 +33,7 @@ fn free_port() -> u16 {
 #[test]
 fn aia_fetch_through_http_core() {
     if !have("openssl", "version") {
-        println!("AIA E2E SKIPPED: openssl needed");
+        test_fetch::skipped(&format!("AIA E2E: openssl needed"));
         return;
     }
     let dir = std::env::temp_dir().join(format!("httpcore-aia-{}", std::process::id()));

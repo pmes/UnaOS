@@ -8,6 +8,9 @@
 //! fetched into `target/media-vectors` (URL + sha256 in its `tests/data/vectors.txt`); a missing
 //! vector is skipped loudly, never passed silently.
 
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -49,7 +52,7 @@ fn vectors_match_chromium_media_time() {
     for name in ["av1.mp4", "vp9.mp4", "test-1s.webm", "test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm"] {
         let f = vec_dir.join(name);
         if !f.exists() {
-            eprintln!("SKIP {name}: not fetched (run `cargo test -p demux_core --release` online first)");
+            test_fetch::skipped(&format!("{name}: not fetched (run `cargo test -p demux_core --release` online first)"));
             continue;
         }
         let (ok, out) = run(&[f.to_str().unwrap(), "--oracle", oracle.to_str().unwrap()]);

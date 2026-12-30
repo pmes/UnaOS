@@ -3,6 +3,9 @@
 
 use font_core::PathCmd;
 
+#[path = "../../../../test_fetch.rs"]
+pub mod test_fetch;
+
 /// FIPS 180-4 SHA-256 — only to confirm a container font is the exact file the KATs were generated from.
 pub fn sha256_hex(data: &[u8]) -> String {
     const K: [u32; 64] = [
@@ -56,10 +59,13 @@ pub fn sha256_hex(data: &[u8]) -> String {
 /// those rows check on every host whatever its system fonts are.
 pub fn load(path: &str, sha: Option<&str>) -> Option<Vec<u8>> {
     let full = if path.starts_with('/') { path.to_string() } else { format!("{}/../../../../{path}", env!("CARGO_MANIFEST_DIR")) };
-    let d = std::fs::read(&full).ok()?;
+    let Ok(d) = std::fs::read(&full) else {
+        test_fetch::skipped(&format!("{path} is not on this machine"));
+        return None;
+    };
     if let Some(s) = sha {
         if sha256_hex(&d) != s {
-            eprintln!("SKIP {path}: sha256 differs from the KAT source");
+            test_fetch::skipped(&format!("{path}: sha256 differs from the KAT source"));
             return None;
         }
     }
@@ -113,9 +119,10 @@ pub fn signed_area(cmds: &[PathCmd]) -> f64 {
 }
 
 /// A UCD / test-vector file by name: `$FONTBIDI_UCD_DIR/<name>` if set, else a cached copy under the cargo target
-/// tmpdir, else fetched with `curl` from `url`. The sha256 must match. `None` (the caller prints SKIP) when offline.
+/// tmpdir, else fetched with `curl` from `url`, only with `UNAOS_TEST_FETCH=1` (LEDGER SR10575). The sha256 must match. `None` (the
+/// test is noted as skipped) otherwise. The two addresses below name a branch (`main`), not a commit: the sha256 is the only pin.
 pub fn vector_file(name: &str, url: &str, sha: &str) -> Option<Vec<u8>> {
-    let check = |d: Vec<u8>| if sha256_hex(&d) == sha { Some(d) } else { eprintln!("{name}: sha256 mismatch"); None };
+    let check = |d: Vec<u8>| if sha256_hex(&d) == sha { Some(d) } else { test_fetch::skipped(&format!("{name}: sha256 mismatch")); None };
     if let Ok(dir) = std::env::var("FONTBIDI_UCD_DIR") {
         if let Ok(d) = std::fs::read(std::path::Path::new(&dir).join(name)) {
             return check(d);
@@ -129,6 +136,9 @@ pub fn vector_file(name: &str, url: &str, sha: &str) -> Option<Vec<u8>> {
             return Some(d);
         }
     }
+    if !test_fetch::may_fetch(name) {
+        return None;
+    }
     let ok = std::process::Command::new("curl")
         .args(["-sSfL", "--max-time", "120", "-o"])
         .arg(&p)
@@ -137,7 +147,7 @@ pub fn vector_file(name: &str, url: &str, sha: &str) -> Option<Vec<u8>> {
         .map(|s| s.success())
         .unwrap_or(false);
     if !ok {
-        eprintln!("SKIP {name}: could not fetch {url}");
+        test_fetch::skipped(&format!("{name}: could not fetch {url}"));
         return None;
     }
     check(std::fs::read(&p).ok()?)

@@ -201,7 +201,7 @@ fn light_autohint_matches_freetype_per_glyph() {
         }
     }
     if fonts.is_empty() {
-        eprintln!("SKIP: no corpus faces");
+        common::test_fetch::skipped(&format!("no corpus faces"));
         return;
     }
     let mut jobs = Vec::new();
@@ -215,7 +215,7 @@ fn light_autohint_matches_freetype_per_glyph() {
         }
     }
     let Some(ft) = freetype(&jobs, "light") else {
-        eprintln!("SKIP: python3 freetype-py not available");
+        common::test_fetch::skipped(&format!("python3 freetype-py not available"));
         return;
     };
     let dump = std::env::var("FONTHINT_DUMP").ok();

@@ -3,6 +3,9 @@
 //! a TCP transport, the system clock, and a byte-rewriting man-in-the-middle for the negative tests. Every test that
 //! uses it runs on the PRODUCT provider (CRYPTOCORE).
 
+#[path = "../../../../test_fetch.rs"]
+pub mod test_fetch;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -40,7 +43,7 @@ pub fn have_tools() -> bool {
 /// A fresh temp dir with the TLSCORE oracle PKI (root P-256 → intermediate → p256/ed25519/rsa leaves), or None (skip).
 pub fn pki(tag: &str) -> Option<PathBuf> {
     if !have_tools() {
-        println!("TLSCORE2 ORACLE SKIPPED: python3 and openssl are both needed");
+        test_fetch::skipped(&format!("TLSCORE2 ORACLE: python3 and openssl are both needed"));
         return None;
     }
     let dir = std::env::temp_dir().join(format!("tlscore2-{}-{tag}", std::process::id()));

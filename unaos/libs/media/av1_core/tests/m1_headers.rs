@@ -622,7 +622,7 @@ fn av1inbandsize_new_sequence_decodes_at_the_new_size() {
     let (Some(big), Some(big_md5), Some(small), Some(small_md5)) =
         (fetch("av1-1-b8-01-size-66x66"), fetch("av1-1-b8-01-size-66x66.md5"), fetch("av1-1-b8-01-size-16x16"), fetch("av1-1-b8-01-size-16x16.md5"))
     else {
-        println!("av1inbandsize: SKIP (vectors offline)");
+        common::test_fetch::skipped("vectors offline");
         return;
     };
     let md5s = |b: &[u8]| String::from_utf8(b.to_vec()).unwrap().lines().filter_map(|l| l.split_whitespace().next().map(String::from)).collect::<Vec<_>>();

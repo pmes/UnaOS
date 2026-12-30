@@ -21,9 +21,13 @@ fn coverage_integrates_to_the_outline_area() {
     // must: e.g. Liberation's composite Å, whose ring overlaps the A).
     use font_core::raster::{Rasterizer, Scaled};
     let (mut n, mut overl) = (0, 0);
+    let mut whole = true;
     let mut worst = 0f64;
     for k in kat_data::KATS {
-        let Some(data) = common::load(k.path, Some(k.sha256)) else { continue };
+        let Some(data) = common::load(k.path, Some(k.sha256)) else {
+            whole = false; // noted as skipped by the helper
+            continue;
+        };
         let f = Font::parse(&data).unwrap();
         let size = 64.0f32;
         let s = size as f64 / f.units_per_em as f64;
@@ -50,7 +54,8 @@ fn coverage_integrates_to_the_outline_area() {
     }
     eprintln!("area: {n} glyphs, worst signed-area error {:.4} %, {overl} with overlapping contours", worst * 100.0);
     assert!(n > 0);
-    assert!(overl * 20 < n, "too many glyphs fill less than their area: {overl}");
+    // A share of the whole set: with a font missing it says nothing (SR10575).
+    assert!(!whole || overl * 20 < n, "too many glyphs fill less than their area: {overl} of {n}");
 }
 
 #[test]

@@ -9,7 +9,7 @@ mod common;
 
 use std::process::Command;
 
-use common::{cache_dir, crate_dir, vectors};
+use common::{cache_dir, crate_dir, may_fetch, vectors};
 use http_core::cookie::CookieJar;
 use http_core::url::Url;
 
@@ -20,6 +20,9 @@ fn fetch_suite() -> Option<std::path::PathBuf> {
     std::fs::create_dir_all(&dir).ok()?;
     let missing: Vec<&String> = names.iter().filter(|n| !dir.join(n).exists()).collect();
     if !missing.is_empty() {
+        if !may_fetch("the http-state suite (abarth/http-state)") {
+            return None;
+        }
         let mut cfg = String::new();
         for n in &missing {
             cfg.push_str(&format!("url = \"{base}{n}\"\noutput = \"{}\"\n", dir.join(n).display()));
@@ -28,7 +31,7 @@ fn fetch_suite() -> Option<std::path::PathBuf> {
         std::fs::write(&cfgp, cfg).ok()?;
         let st = Command::new("curl").args(["-sSfL", "--parallel", "--parallel-max", "16", "--max-time", "120", "-K"]).arg(&cfgp).status();
         if !matches!(st, Ok(s) if s.success()) {
-            eprintln!("SKIP (offline?): could not fetch the http-state suite");
+            common::test_fetch::skipped(&format!("could not fetch the http-state suite"));
             return None;
         }
     }
@@ -43,7 +46,7 @@ fn fetch_suite() -> Option<std::path::PathBuf> {
     let out = Command::new("sha256sum").arg(&catp).output().ok()?;
     let got = String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap_or("").to_string();
     if got != sha {
-        eprintln!("SKIP: http-state aggregate sha256 {got} != {sha}");
+        common::test_fetch::skipped(&format!("http-state aggregate sha256 {got} != {sha}"));
         return None;
     }
     Some(dir)

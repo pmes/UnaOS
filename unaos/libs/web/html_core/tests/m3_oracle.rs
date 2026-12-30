@@ -143,12 +143,12 @@ fn json_string(s: &str) -> String {
 fn chromium_domparser_on_html5lib_corpus() {
     let npm_root = Command::new("npm").args(["root", "-g"]).output().ok().and_then(|o| String::from_utf8(o.stdout).ok());
     let Some(npm_root) = npm_root.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
-        eprintln!("SKIP: no node/npm");
+        common::test_fetch::skipped(&format!("no node/npm"));
         return;
     };
     let browsers = std::env::var("PLAYWRIGHT_BROWSERS_PATH").unwrap_or_else(|_| "/opt/pw-browsers".into());
     if !std::path::Path::new(&browsers).exists() {
-        eprintln!("SKIP: no Playwright browsers at {browsers}");
+        common::test_fetch::skipped(&format!("no Playwright browsers at {browsers}"));
         return;
     }
     let mut inputs = Vec::new();
@@ -173,7 +173,7 @@ fn chromium_domparser_on_html5lib_corpus() {
         .env("PLAYWRIGHT_BROWSERS_PATH", &browsers)
         .status();
     if !matches!(st, Ok(s) if s.success()) {
-        eprintln!("SKIP: the Chromium oracle script did not run");
+        common::test_fetch::skipped("the Chromium oracle script did not run");
         return;
     }
     let outs = parse_json(&std::fs::read_to_string(&outp).unwrap());

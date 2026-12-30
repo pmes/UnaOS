@@ -32,7 +32,10 @@ fn flac_subset() {
 
 #[test]
 fn flac_subset_big() {
-    if !common::big() { eprintln!("flac-big: set AUDIO_CORE_BIG=1"); return; }
+    if !common::big() {
+        common::test_fetch::skipped("the big files are decoded only with AUDIO_CORE_BIG=1");
+        return;
+    }
     let (p, s) = run("flac-big");
     eprintln!("FLAC subset (big): {}/{} MD5-exact", p, s);
 }

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //! ATTRCOLUMNS (rmbp-ledger B402): `facts_of` over the test-f audio (`$UNAOS_TESTF_DIR` or `unaos/target/testf`),
 //! the header's length cross-checked against this core's own decoder (frames / rate) within 60 ms or 3 %.
-//! Absent samples are SKIPPED out loud.
+//! A test without its samples is NOT RUN by name.
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 use std::path::PathBuf;
 
 fn dir() -> PathBuf {
@@ -16,7 +18,7 @@ fn testf_audio_facts_match_the_decoder() {
     let mut seen = 0;
     for (name, codec) in cases {
         let Ok(b) = std::fs::read(dir().join(name)) else {
-            eprintln!("SKIP {name}: not fetched");
+            test_fetch::skipped(&format!("{name} is not staged (unaos/target/testf)"));
             continue;
         };
         seen += 1;
@@ -27,17 +29,14 @@ fn testf_audio_facts_match_the_decoder() {
         let head = &b[..b.len().min(4096)];
         let tail = &b[b.len().saturating_sub(4096)..];
         let fh = audio_core::facts_of(head, b.len() as u64, tail).unwrap_or_else(|| panic!("{name}: no facts from head"));
-        let oracle = std::panic::catch_unwind(|| audio_core::decode_all(&b).ok()).ok().flatten();
-        match oracle {
-            Some((info, pcm)) => {
-                let frames = pcm.len() as u64 / info.channels.max(1) as u64;
-                let dec_ms = frames * 1000 / info.rate.max(1) as u64;
-                eprintln!("{name}: facts {d} ms codec={} title={:?} head={:?} | decoder {dec_ms} ms", f.codec, f.title, fh.duration_ms);
-                let tol = (dec_ms * 3 / 100).max(60);
-                assert!(d.abs_diff(dec_ms) <= tol, "{name}: facts {d} ms vs decoded {dec_ms} ms");
-            }
-            None => eprintln!("{name}: facts {d} ms codec={} (decoder oracle unavailable)", f.codec),
-        }
+        assert!(fh.duration_ms.is_some(), "{name}: no duration from head");
+        // Every one of them is a sound this crate decodes: one that does not decode is a fault, not a missing oracle.
+        let (info, pcm) = audio_core::decode_all(&b).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let frames = pcm.len() as u64 / info.channels.max(1) as u64;
+        let dec_ms = frames * 1000 / info.rate.max(1) as u64;
+        eprintln!("{name}: facts {d} ms codec={} title={:?} head={:?} | decoder {dec_ms} ms", f.codec, f.title, fh.duration_ms);
+        let tol = (dec_ms * 3 / 100).max(60);
+        assert!(d.abs_diff(dec_ms) <= tol, "{name}: facts {d} ms vs decoded {dec_ms} ms");
     }
     eprintln!("audio facts: {seen} samples");
 }

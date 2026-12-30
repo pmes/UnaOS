@@ -1,8 +1,10 @@
 //! M4 — ORACLE. A real TLS 1.3 server that is not ours (Python `ssl` = OpenSSL) on localhost, with a CA + chain
 //! generated here (Python `cryptography` if usable, else the `openssl` CLI; skipped with a message if neither),
-//! and — when online — three public hosts verified against the Mozilla bundle.
+//! and — only with `UNAOS_TEST_FETCH=1` — public hosts verified against the Mozilla bundle.
 
 mod common;
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 use common::*;
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -43,7 +45,7 @@ fn make_pki() -> Option<(std::path::PathBuf, &'static str)> {
     if ossl_ok && ok(Command::new("sh").arg(format!("{}/gen_certs_openssl.sh", oracle_dir())).arg(&dir)) {
         return Some((dir, "openssl CLI (python cryptography unusable here)"));
     }
-    println!("ORACLE SKIPPED: neither Python `cryptography` nor the `openssl` CLI is usable");
+    test_fetch::skipped(&format!("ORACLE: neither Python `cryptography` nor the `openssl` CLI is usable"));
     None
 }
 
@@ -315,9 +317,12 @@ fn get_inner(host: &str, store: &TrustStore, seen: &std::cell::RefCell<Vec<Vec<u
 
 #[test]
 fn oracle_public_hosts() {
+    if !test_fetch::may_fetch("a handshake with nine public hosts") {
+        return;
+    }
     let bundle = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../system/trust/roots.pem");
     let Ok(text) = std::fs::read_to_string(&bundle) else {
-        println!("PUBLIC SKIPPED: system/trust/roots.pem absent (run tools/trust-bundle)");
+        test_fetch::skipped(&format!("PUBLIC: system/trust/roots.pem absent (run tools/trust-bundle)"));
         return;
     };
     let (mozilla, rep) = TrustStore::from_pem(&text);
@@ -339,23 +344,39 @@ fn oracle_public_hosts() {
         println!("PUBLIC egress-path CAs (not Mozilla, reported separately): {}", ps.anchors.len());
     }
     // The three named hosts, then extra reachable hosts for chain diversity (marked +).
+    let mut wrong = Vec::new();
     for host in ["example.com", "cloudflare.com", "anthropic.com", "+www.anthropic.com", "+github.com", "+raw.githubusercontent.com", "+pypi.org", "+index.crates.io", "+registry.npmjs.org"] {
         let host = host.trim_start_matches('+');
+        // whether the host can be reached is the socket's to say, not the handshake's under test
+        if let Err(e) = dial(host) {
+            test_fetch::skipped(&format!("PUBLIC {host}: unreachable ({e})"));
+            continue;
+        }
+        let (mut held, mut said) = (false, String::new());
         match get_rec(host, &mozilla) {
-            Ok((n, status)) => println!("PUBLIC {host}: Mozilla bundle -> VERIFIED {:?} {:?} {:?} chain={} | {status}", n.cipher_suite, n.group, n.signature_scheme, n.peer_chain_len),
-            Err((TlsError::Transport, _)) => {
-                println!("PUBLIC {host}: unreachable ({})", dial(host).err().unwrap_or_default());
-                continue;
+            Ok((n, status)) => {
+                held = true;
+                println!("PUBLIC {host}: Mozilla bundle -> VERIFIED {:?} {:?} {:?} chain={} | {status}", n.cipher_suite, n.group, n.signature_scheme, n.peer_chain_len);
             }
-            Err((e, chain)) => println!("PUBLIC {host}: Mozilla bundle -> REFUSED {e:?} presented: {}", describe(&chain)),
+            Err((e, chain)) => {
+                said = format!("{host}: {e:?}, presented: {}", describe(&chain));
+                println!("PUBLIC Mozilla bundle -> REFUSED {said}");
+            }
         }
         if let Some(ps) = &proxy_store {
             match get_rec(host, ps) {
-                Ok((n, status)) => println!("PUBLIC {host}: egress-proxy CA -> VERIFIED {:?} {:?} {:?} | {status}", n.cipher_suite, n.group, n.signature_scheme),
+                Ok((n, status)) => {
+                    held = true;
+                    println!("PUBLIC {host}: egress-proxy CA -> VERIFIED {:?} {:?} {:?} | {status}", n.cipher_suite, n.group, n.signature_scheme);
+                }
                 Err((e, chain)) => println!("PUBLIC {host}: egress-proxy CA -> REFUSED {e:?} presented: {}", describe(&chain)),
             }
         }
+        if !held {
+            wrong.push(said);
+        }
     }
+    assert!(wrong.is_empty(), "hosts that answer and were refused: {wrong:#?}");
 }
 
 // ---------------------------------------------------------------- captured public chains, offline
@@ -368,7 +389,7 @@ fn oracle_captured_public_chains() {
     let base = format!("{}/tests/data/public", env!("CARGO_MANIFEST_DIR"));
     let bundle_path = format!("{}/../../../../system/trust/roots.pem", env!("CARGO_MANIFEST_DIR"));
     let Ok(text) = std::fs::read_to_string(&bundle_path) else {
-        println!("CAPTURED SKIPPED: system/trust/roots.pem absent (run tools/trust-bundle)");
+        test_fetch::skipped(&format!("CAPTURED: system/trust/roots.pem absent (run tools/trust-bundle)"));
         return;
     };
     let (mozilla, _) = TrustStore::from_pem(&text);

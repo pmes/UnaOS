@@ -4,6 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
+#[path = "../../../../test_fetch.rs"]
+pub mod test_fetch;
+
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01,
@@ -74,7 +77,8 @@ pub fn vectors() -> Vec<Vector> {
         .collect()
 }
 
-/// Fetch (once, cached under the cargo target tmpdir) and verify a vector. `None` = offline.
+/// A vector from the cache (under the cargo target tmpdir), else fetched into it, only with `UNAOS_TEST_FETCH=1` (LEDGER SR10575),
+/// and verified. `None` = not here; the test is noted as skipped.
 ///
 /// REDFLAKE (LEDGER SR10229): the cache is shared by every test binary that `#[path]`-includes this file (av1_core's
 /// own, stria's media and nle, gneiss_pal's heif_avif), and cargo runs their tests in parallel threads. The bytes go to a
@@ -89,6 +93,9 @@ pub fn fetch(name: &str) -> Option<Vec<u8>> {
     let path = dir.join(format!("{name}.{ext}"));
     let url = v.url.clone();
     let curl = move |tmp: &Path| {
+        if !test_fetch::allowed() {
+            return false;
+        }
         std::process::Command::new("curl")
             .args(["-sSfL", "--max-time", "60", "-o"])
             .arg(tmp)
@@ -100,7 +107,9 @@ pub fn fetch(name: &str) -> Option<Vec<u8>> {
     match fetch_into(&path, &v.sha256, curl) {
         Ok(data) => Some(data),
         Err(FetchErr::Offline) => {
-            eprintln!("SKIP {name}: could not fetch {} (offline?)", v.url);
+            if test_fetch::may_fetch(name) {
+                test_fetch::skipped(&format!("{name}: could not fetch {} (offline?)", v.url));
+            }
             None
         }
         Err(FetchErr::Mismatch(got)) => panic!("sha256 mismatch for {name} ({}): got {got}, want {}", v.url, v.sha256),
