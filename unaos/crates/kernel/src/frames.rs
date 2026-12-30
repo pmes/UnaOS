@@ -771,13 +771,13 @@ fn pick(b: &Build, ram: u64, held: bool) -> Option<(u64, u64, &'static str)> {
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
 static HEAP_WHY: Shared<&'static str> = Shared(UnsafeCell::new("fallback"));
 
-/// The Pi's heap window, for `arch::memory::init` (after `stage`, before the heap: allocates nothing). It grows only in
-/// a build that says so: the `heapgrow` feature, which arroyo arms in `kernel8-test` and `kernel8-run` and refuses in
-/// every verb that makes a card (scripts/heapgrow-check.py). Where the RAM figure came from does not matter: a real Pi
-/// with no DTB on its card reads the mailbox too. Without the feature the heap is 48 MiB on every board, until the bench
-/// boot of `heapprobe` has been read (QUEUE HEAPMETAL). Two builds that carry it still hold: the probe's own, which must
-/// measure the range the heap would take, and one handed a DTB pointer above the image whose header was refused (a blob
-/// of unknown length lies there, uncut).
+/// The Pi's heap window, for `arch::memory::init` (after `stage`, before the heap: allocates nothing). It grows only when
+/// two things hold. The build says so: the `heapgrow` feature, which arroyo arms in `kernel8-test` and `kernel8-run` and
+/// refuses in every verb that makes a card (scripts/heapgrow-check.py). And the board looks like QEMU raspi4b: the RAM
+/// figure came from the mailbox and x0 named no DTB. A real board passes a DTB, so a test image written to a card by
+/// mistake still holds at 48 MiB there. Neither is enough alone: a real Pi with no DTB on its card reads the mailbox too.
+/// The probe's own build always holds: it must measure the range the heap would take. All this until the bench boot of
+/// `heapprobe` has been read (QUEUE HEAPMETAL).
 /// `None` (no RAM source, or no 48 MiB hole): the caller takes the boot region it always took.
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
 pub fn heap_window() -> Option<(u64, usize)> {
@@ -790,7 +790,7 @@ pub fn heap_window() -> Option<(u64, usize)> {
         return None;
     }
     let dtb = unsafe { (*STAGE.0.get()).dtb }; // written by `stage`, same core, before this call
-    let grows = cfg!(feature = "heapgrow") && !cfg!(feature = "heapprobe") && (dtb.1 > 0 || dtb.0 < HEAP_LO);
+    let grows = cfg!(feature = "heapgrow") && !cfg!(feature = "heapprobe") && s.src == Source::Mailbox && dtb.1 == 0 && dtb.0 < HEAP_LO;
     let (start, size, why) = pick(&s.b, s.ram, !grows)?;
     unsafe { *HEAP_WHY.0.get() = why }; // before SMP; only read afterwards
     Some((start, size as usize))
@@ -843,8 +843,9 @@ pub fn desktop_tick() {
     }
 }
 
-/// HEAPPROBE: the window the heap would take on this board if it grew, `[start, end)`; `(0, 0)` when there is none. The
-/// held heap lies inside it, so what is left after `probe_pieces` cuts the heap is exactly what growing would newly take.
+/// HEAPPROBE: the window the heap would take on this board if it grew, `[start, end)`; `(0, 0)` when there is none.
+/// The window is picked from what is free, so a reserve in the way moves it; it never lies over one. On the board we
+/// expect it starts where the held heap does; `probe_pieces` cuts the heap out wherever the two meet.
 #[cfg(all(target_arch = "aarch64", feature = "heapprobe"))]
 pub fn probe_range() -> (u64, u64) {
     let s = base();

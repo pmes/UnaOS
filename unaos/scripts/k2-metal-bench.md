@@ -28,7 +28,7 @@ Attended (Peter physical + this executor session drives the software). Two parts
   is EXPECTED (probe_once may cat it), not a failure.
 
 ## Part A — one-boot sanity (NORMAL build; the mechanism on silicon)
-1. `./arroyo kernel8` (normal — no knob). Flash `target/UnaOS-pi4-baremetal.img` (Raspberry Pi Imager →
+1. `./arroyo kernel8` (normal — no knob). Flash `target/UnaOS-pi4-card.img` (Raspberry Pi Imager →
    custom → microSD). Boot.
 2. `./arroyo mbench --follow ~/pi-serial.log --spec scripts/specs/pi4-regression.spec --timeout 120`
    (let the timeout run for the panic-path/late-FORBID stretch; --follow early-exits on completion).

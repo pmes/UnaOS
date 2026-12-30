@@ -2726,19 +2726,28 @@ pub fn enumerate() {
     for line in xhci::usb_summary() {
         serial_println!("{}   {} ::", P, line);
     }
-    #[cfg(feature = "heapprobe")]
-    USED.store(armed.is_some() || enum_advanced.is_some(), Ordering::Release);
     match armed {
         Some((slot, port)) => serial_println!("{} enumerate: DONE — keyboard armed (slot {}, port {}); enumeration + HID arming complete ::", P, slot, port),
         None => serial_println!("{} enumerate: DONE — no keyboard armed within the bounded window (honest result; see topology above) ::", P),
     }
 }
 
-/// HEAPPROBE (LEDGER SR10721): the bring-up found a device and used it: a keyboard was armed or a stick gave its first
-/// block. A walk that ended on empty ports or on its deadline leaves this false.
+/// HEAPPROBE (LEDGER SR10721): is a USB device in use NOW: a keyboard or a mouse with its reports running, or a stick that
+/// gave its first block? The pump may hold the controller, so it is asked for up to 50 ms; no answer reads as no.
 #[cfg(feature = "heapprobe")]
-static USED: AtomicBool = AtomicBool::new(false);
-#[cfg(feature = "heapprobe")]
-pub fn device_used() -> bool {
-    USED.load(Ordering::Acquire)
+pub fn device_in_use() -> bool {
+    if !XHCI_READY.load(Ordering::Acquire) {
+        return false; // no controller was brought up (QEMU raspi4b)
+    }
+    let t0 = crate::frames::cnt_ms();
+    while crate::frames::cnt_ms().saturating_sub(t0) < 50 {
+        match xhci::claim() {
+            Ok(x) => {
+                let hid = x.slots.iter().any(|s| s.active && (s.is_keyboard && s.keyboard_state == 3 || s.is_mouse && s.mouse_state == 3));
+                return hid || (x.storage_slot() != 0 && x.storage_note() == "ready");
+            }
+            Err(_) => core::hint::spin_loop(),
+        }
+    }
+    false
 }

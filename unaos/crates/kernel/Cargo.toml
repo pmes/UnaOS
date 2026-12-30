@@ -2236,11 +2236,12 @@ v3d_singleseg = ["v3d_vpmprobe"]
 piusb = ["baremetal"]
 # HEAPPROBE (LEDGER SR10721): one measuring boot of the bench Pi (src/heapprobe.rs). It prints the firmware's memory map,
 # keeps the window a grown heap would take out of the frames pool, fills what is free there with a pattern and reads it
-# back after a minute with the desktop, USB and the network up. The heap is held at 48 MiB. Default OFF: the module and its call sites vanish. `UNAOS_HEAPPROBE=1`; how to run
+# back every minute from the desktop on. The heap is held at 48 MiB. Default OFF: the module and its call sites vanish. `UNAOS_HEAPPROBE=1`; how to run
 # it is docs/dev/evidence/heapsize/metal.md.
 heapprobe = ["baremetal"]
 # HEAPGROW (LEDGER SR10725): the Pi heap may pass 48 MiB (`frames::heap_window`). Armed by arroyo in kernel8-test and
-# kernel8-run only, refused in every verb that makes a card (GATE-HEAPGROW). Default OFF: 48 MiB on every board.
+# kernel8-run only, refused in every verb that makes a card (GATE-HEAPGROW), and only where the RAM figure is the mailbox's
+# and there is no DTB (QEMU raspi4b). Default OFF: 48 MiB on every board.
 heapgrow = ["baremetal"]
 
 # PI-GENET: the BCM2711 on-board Gigabit Ethernet (Broadcom GENET v5) driver + smoltcp bind

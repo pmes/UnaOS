@@ -2869,16 +2869,20 @@ ring-3 counterpart, held to a shrink-only baseline like this one.
 to be QEMU raspi4b, but a real Pi with no DTB on its card looks the same (`make-pi-install-src.sh` stages none).
 
 **The gate.** `python3 unaos/scripts/heapgrow-check.py [<repo root>]`, the `heapgrow` row of `./arroyo gates`. The heap passes
-48 MiB only with the feature `heapgrow`, from `UNAOS_HEAPGROW=1`. RED if that name stands in any file of `unaos/scripts`,
-`unaos/builder`, `unaos/fixtures`, `unaos/crates/bootloader` or `tools` (but for its row in banner-cert.sh), in another
-feature of the kernel's Cargo.toml, or in arroyo outside the `kernel8-test` and `kernel8-run` arms, the `kernel8()` feature
-arm, the `arm-pi` check leg, the gate's own wiring and the block that refuses it on the card verbs.
+48 MiB only with the feature `heapgrow`, from `UNAOS_HEAPGROW=1`, and only where the RAM figure came from the mailbox and there
+is no DTB. The gate reads every file of the repo but prose (`docs/`, `*.md`), `target/` and files over 8 MiB: scripts, env
+files, every `Cargo.toml`, `.cargo/config.toml`, `build.rs`, the kernel. A line that names the knob is RED unless it is, whole,
+one of the lines listed in the gate, at the place listed there; a comment after it may hold no quote, `$` or backtick. The
+kernel line that decides (`let grows = …`) and the calls that use it are held to the letter.
 
-**Controls (exit 2, no verdict).** It must find the knob at each of its known places, and `kernel8` and `kernel8-install` in
-the refusal.
+**Controls (exit 2, no verdict).** Every listed line must be found as often as listed, the refusal must name the card verbs,
+and `kernel8()` must still read its finished card file.
 
 **Go-red.** `export UNAOS_HEAPGROW=1` added to image-line-pi.env: exit 1, `RED unaos/scripts/image-line-pi.env:43 a metal
-image recipe or env file names the knob`. Removed: exit 0.
+image recipe or env file names the knob`. Removed: exit 0. Seven more plants, each red, and one that gives no verdict:
+docs/dev/evidence/heapsize/README.md, round 3.
 
-**What it does not do.** It cannot see a knob typed by hand; arroyo's refusal does that. It cannot stop a person from
-writing the image `kernel8-test` leaves in `target/` to a card. It goes when HEAPMETAL flips the default.
+**What it does not do.** A name put together from parts in shell is not seen by a reader of text; `k8_card_check` looks in the
+finished card file instead, and deletes it. A knob typed by hand meets arroyo's refusal. Files outside the repo
+(`~/unaos-bench/tools`) are not read. It cannot stop a person from writing `target/UnaOS-pi4-qemu.img` to a card; that image
+grows only where there is no DTB. It goes when HEAPMETAL flips the default.

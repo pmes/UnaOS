@@ -210,6 +210,10 @@ if [ -n "${UNAOS_PLATFORM:-}" ]; then
 fi
 # HEAPGROW (LEDGER SR10725): the Pi heap past 48 MiB is for QEMU raspi4b until the bench boot has been read (pi-queue
 # HEAPMETAL). Refused on every verb that makes a card or an install source; GATE-HEAPGROW holds this block.
+case "${UNAOS_HEAPGROW:-}" in
+    ""|1) ;;   # only 1 arms it (H19)
+    *) export UNAOS_HEAPGROW="" ;;
+esac
 if [ -n "${UNAOS_HEAPGROW:-}" ]; then
     case "${1:-}" in
         esp-*|esp_*|jetson*|kernel8|baremetal|kernel8-install|install-pi|selfup-pak|selfup_pak|vm-image|vm_image|vmimage|vm|fat-img|fat_img|fatimg)
@@ -3477,7 +3481,7 @@ if [ -n "${UNAOS_VNET:-}" ]; then
 fi
 
 # UNAOS_SDIMG (kernel8-run / kernel8-test): the microSD image QEMU raspi4b attaches via `if=sd`.
-# Unset -> target/UnaOS-pi4-baremetal.img (the freshly-built flashable image, HELLO.BIN in its FAT32
+# Unset -> target/UnaOS-pi4-qemu.img (the freshly-built test image, HELLO.BIN in its FAT32
 # root — so QEMU's card IS the boot image). UNAOS_SDIMG=0 omits the drive (the M6g no-SD control);
 # any other value is a path override. QEMU attaches the card to the LEGACY SDHCI (the driver's fallback
 # base); real Pi 4 silicon routes the slot to EMMC2 (the driver's first-tried base).
@@ -11854,7 +11858,7 @@ FW_RAW="https://raw.githubusercontent.com/raspberrypi/firmware/${FW_TAG}/boot"
 
 # BUILD-2 (concurrency safety): the whole kernel8() build stages into SHARED trees —
 # crates/user-blob/target, ${WORKSPACE_DIR}/target/*.bin, KERNEL8_DIR (wiped at entry) — and then
-# calls make-pi-img.sh on the ONE shared UnaOS-pi4-baremetal.img. Two concurrent `arroyo kernel8`
+# calls make-pi-img.sh on the one image of its kind (UnaOS-pi4-card.img or UnaOS-pi4-qemu.img). Two concurrent `arroyo kernel8`
 # (or kernel8-test) runs in the same worktree race there: one run wipes/relinks a file the other's
 # objcopy is reading ("llvm-objcopy: No such file or directory") and both hit the make-pi-img
 # hdiutil/partitionDisk race. So the build critical section is serialized on a coarse lock, released
@@ -12178,6 +12182,15 @@ build_user_el0_elf_images() {
     echo -e "${COLOR_GREEN}✅ static-ELF EL0 cpu-pulse program: PULSE.ELF (${psz} B)${COLOR_RESET}"
 }
 
+# K8IMG (H13): what the card FILE carries, read from its bytes, however the build was told. Red if the big test heap is in it.
+k8_card_check() { # $1 = the image
+    local grow probe held
+    grow="$(LC_ALL=C grep -a -o -F '[heap] heapgrow image' "$1" | wc -l | tr -d ' ')"
+    probe="$(LC_ALL=C grep -a -o -F '[heapprobe] mailbox' "$1" | wc -l | tr -d ' ')"
+    held="$(LC_ALL=C grep -a -o -F '[heap] source=' "$1" | wc -l | tr -d ' ')"   # the control: in every kernel, so 0 = nothing was read
+    echo "card check: ${1##*/} heapgrow=${grow} heapprobe=${probe} control=${held} -> $([ "$grow" = 0 ] && [ "$held" != 0 ] && echo PASS || echo FAIL)"
+    [ "$grow" = 0 ] && [ "$held" != 0 ]
+}
 kernel8() {
     k8_lock_acquire
     local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
@@ -12934,15 +12947,15 @@ kernel8() {
         echo -e "${COLOR_YELLOW}  • UNAOS_PIUSB: BCM2711 PCIe RC + VL805 xHCI attach (attended-metal for positive verify)${COLOR_RESET}"
     fi
     # HEAPPROBE (LEDGER SR10721): UNAOS_HEAPPROBE=1 adds the `heapprobe` feature, the bench's one measuring boot: the
-    # firmware's memory map on the wire, and the window a grown heap would take patterned at boot and read back after a
-    # minute with the desktop, USB and the network up; the heap itself is held at 48 MiB. Pi-only (BOARD_ONLY_pi in knob-parity.sh), never on an image line. OFF => the module and its
+    # firmware's memory map on the wire, and the window a grown heap would take patterned at boot and read back every
+    # minute from the desktop on; the heap itself is held at 48 MiB. Pi-only (BOARD_ONLY_pi in knob-parity.sh), never on an image line. OFF => the module and its
     # call sites vanish. docs/dev/evidence/heapsize/metal.md.
     if [ -n "${UNAOS_HEAPPROBE:-}" ]; then
         K8_FEATS="${K8_FEATS},heapprobe"
         echo -e "${COLOR_YELLOW}  • UNAOS_HEAPPROBE: kernel8 measures the memory a grown heap would take (a measuring image, not one to keep)${COLOR_RESET}"
     fi
     # HEAPGROW (LEDGER SR10725): UNAOS_HEAPGROW=1 adds the `heapgrow` feature: the heap may pass 48 MiB (frames::heap_window).
-    # kernel8-test and kernel8-run set it (`UNAOS_HEAPGROW= ./arroyo kernel8-test` is the 48 MiB run); the head of this file
+    # kernel8-test and kernel8-run set it (`UNAOS_HEAPGROW=0 ./arroyo kernel8-test` is the 48 MiB run; only 1 arms it); the head of this file
     # refuses it on every verb that makes a card, and scripts/heapgrow-check.py reds on any other place that names it.
     if [ -n "${UNAOS_HEAPGROW:-}" ]; then
         K8_FEATS="${K8_FEATS},heapgrow"
@@ -13209,6 +13222,10 @@ kernel8() {
     # Pi run it must read a list that is true of kernel8.img. (`arm_features`' smolnet/kbdwit/sdw strip
     # does not apply — K8_FEATS is curated and carries none of them.)
     echo -e "${COLOR_YELLOW}⚡ kernel features: ${K8_FEATS}${COLOR_RESET}"
+    # K8IMG (H13, LEDGER SR10725): a card and a test never share a file. `kernel8` writes UnaOS-pi4-card.img, every QEMU verb
+    # UnaOS-pi4-qemu.img. The card file (and the one name both used before) goes first, so a build that stops leaves none.
+    local K8_IMG="${WORKSPACE_DIR}/target/UnaOS-pi4-qemu.img"
+    if [ "${_K8_CARD:-}" = 1 ]; then K8_IMG="${WORKSPACE_DIR}/target/UnaOS-pi4-card.img"; rm -f "$K8_IMG" "${WORKSPACE_DIR}/target/UnaOS-pi4-baremetal.img"; fi
     echo -e "${COLOR_YELLOW}⚡ Building bare-metal kernel8.img (Pi 4, microSD-slot boot)...${COLOR_RESET}"
     elessar_arm "$K8_FEATS"   # SHELLPLAT: the program, built and digested before the kernel that pins it
     cd "$WORKSPACE_DIR/crates/kernel"
@@ -13411,8 +13428,13 @@ kernel8() {
     autolock_fixture_stage "$UNAFS_K3_IMG" || exit 1   # AUTOLOCK4 (B885): the fixture credential on the Pi card's p2, knob only (the EXIT trap releases the K8 lock)
 
     bash "${WORKSPACE_DIR}/scripts/elessar-pin.sh" "$KERNEL8_DIR/kernel8.img" "$KERNEL8_DIR/APPS/ELESSAR.ELF" "$K8_FEATS" || exit 1
-    bootlist_stage "$KERNEL8_DIR"; bash "${WORKSPACE_DIR}/scripts/make-pi-img.sh" "$KERNEL8_DIR" "${WORKSPACE_DIR}/target/UnaOS-pi4-baremetal.img" 128 "$UNAFS_K3_IMG"
-    echo -e "${COLOR_GREEN}✅ Flashable image: target/UnaOS-pi4-baremetal.img — Imager → Use custom → microSD → SD slot.${COLOR_RESET}"
+    bootlist_stage "$KERNEL8_DIR"; bash "${WORKSPACE_DIR}/scripts/make-pi-img.sh" "$KERNEL8_DIR" "$K8_IMG" 128 "$UNAFS_K3_IMG"
+    if [ "${_K8_CARD:-}" = 1 ]; then
+        k8_card_check "$K8_IMG" || { rm -f "$K8_IMG"; exit 1; }
+        echo -e "${COLOR_GREEN}✅ Flashable image: target/UnaOS-pi4-card.img — Imager → Use custom → microSD → SD slot.${COLOR_RESET}"
+    else
+        echo -e "${COLOR_GREEN}✅ QEMU image: target/UnaOS-pi4-qemu.img (a test image: not for a card).${COLOR_RESET}"
+    fi
     # BUILD-2: release the coarse build lock now that the image is complete — any QEMU phase that
     # follows (kernel8-test / -run / install) uses per-run ports/logs and may overlap other runs.
     k8_lock_release
@@ -13430,7 +13452,7 @@ run_kernel8() {
     # M6g: attach the freshly-built flashable image as the SD card (the same bytes that get flashed, so
     # QEMU's card IS the boot image, HELLO.BIN in its FAT32 root). UNAOS_SDIMG=0 omits it (regression
     # control); any other value overrides the path. The `if=sd` card lands on QEMU's LEGACY SDHCI.
-    local SDIMG="${UNAOS_SDIMG:-${WORKSPACE_DIR}/target/UnaOS-pi4-baremetal.img}"
+    local SDIMG="${UNAOS_SDIMG:-${WORKSPACE_DIR}/target/UnaOS-pi4-qemu.img}"
     local SD_DRIVE=""
     [ "$SDIMG" != "0" ] && SD_DRIVE="-drive if=sd,format=raw,file=${SDIMG}"
     qemu-system-aarch64 \
@@ -13543,7 +13565,7 @@ test_kernel8() {
     echo -e "${COLOR_CYAN}⚡ Headless raspi4b test (${secs}s). Serial -> ${logf}, screen -> ${png}${COLOR_RESET}"
     # M6g: attach the flashable image as the SD card (UNAOS_SDIMG=0 omits it for the no-SD control; any
     # other value overrides the path). Same bytes as the flash image, so HELLO.BIN is in its FAT32 root.
-    local SDIMG="${UNAOS_SDIMG:-${WORKSPACE_DIR}/target/UnaOS-pi4-baremetal.img}"
+    local SDIMG="${UNAOS_SDIMG:-${WORKSPACE_DIR}/target/UnaOS-pi4-qemu.img}"
     local SD_DRIVE=""
     [ "$SDIMG" != "0" ] && SD_DRIVE="-drive if=sd,format=raw,file=${SDIMG}"
     # QMP port: default 4463, overridable (UNAOS_QMP_PORT) and auto-bumped past ports already in
@@ -15378,7 +15400,7 @@ _gates_plant() { # $1 = scratch repo root, $2 = gate: plants the defect, prints 
         locktype)   printf 'pub static P: spin::Mutex<u8> = spin::Mutex::new(0);\n' > "$K/video/zz_gateplant_locktype.rs"; echo zz_gateplant_locktype ;; # LOCKTYPE (SR188): a raw spin::Mutex static outside sync.rs (the 38 LOCKREG2 swept)
         oneface)    printf '//! CHARTER: Stria — fulfiller\nconst EDIT_KEYS: [(u8, &str); 1] = [(0, "split")];\n' > "$K/video/zz_gateplant_oneface.rs"; echo zz_gateplant_oneface ;; # ONEFACE (SR1302): a second Stria key table in a kernel file (removed by the video/zz_gateplant_*.rs glob)
         kernelwall) printf 'pub fn kw_edit(t: &mut timeline_core::Timeline) { t.clear(); }\n' >> "$K/allocator.rs"; echo 'RED [mention.grew] KERNEL file allocator.rs' ;; # KERNELWALL (SR10264): the NLE6 shape on a REGISTERED kernel file — the heap's file calls the editor's timeline core (the call wall, no row form); allocator.rs is restored from the selftest's backup
-        heapgrow)   printf 'export UNAOS_HEAPGROW=1  # GATEPATH plant\n' >> "$C/unaos/scripts/image-line-pi.env"; echo 'image-line-pi.env' ;;   # HEAPGROW (SR10725): the big heap on the Pi card's line; no later gate reads that file
+        heapgrow)   printf 'export UNAOS_HEAPGROW=1  # GATEPATH plant\n' >> "$C/unaos/scripts/image-line-pi.env"; echo 'image-line-pi.env' ;;   # HEAPGROW (SR10725): the big heap on the Pi card line; no later gate reads that file
         speccov)    printf 'COMPLETE :: ZZGATEPLANT: nothing ::\n' > "$C/unaos/scripts/specs/zz_gateplant.spec" && printf '# for v in platform:PLATFORM; do :; done # SPEC-%s: zz_gateplant.spec platform\n' COVERAGE >> "$C/unaos/arroyo"; echo zz_gateplant.spec ;; # SPECCOV (Z58): a marked lane whose spec scores none of its verb's verdicts (PLATFORM unscored; the planted comment carries its own `for v in` list, so it is no marker-drift); arroyo is restored from the selftest's backup, the planted spec is read by no later gate (speccov is the set's last row)
         *) return 1 ;;
     esac
@@ -15700,8 +15722,8 @@ case "${1:-}" in
     kernel8|baremetal)
         # HEAPPROBE (SR10721): the measuring image carries no boot list. Its heap is 48 MiB, which `tests textscale` ran dry
         # in QEMU (SR10722): the machine stopped before the readback.
-        if [ -n "${UNAOS_HEAPPROBE:-}" ]; then kernel8; else
-        _BOOTLIST_MEDIA=1 kernel8   # BOOTLISTARM (B874): the Pi card verb arms the list; kernel8-run/-test/-install never do
+        if [ -n "${UNAOS_HEAPPROBE:-}" ]; then _K8_CARD=1 kernel8; else
+        _K8_CARD=1 _BOOTLIST_MEDIA=1 kernel8   # BOOTLISTARM (B874): the Pi card verb arms the list; kernel8-run/-test/-install never do
         fi
         ;;
     kernel8-run|run-pi)
