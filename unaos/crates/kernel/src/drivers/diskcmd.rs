@@ -19,6 +19,7 @@
 //!   [`Saving`]. The task that draws has [`RENDER_CALL_MS`] for the whole of an ask, its wait for the root's lock included.
 //! * A reset has the time the HARDWARE needs (`ahci::T_READY_MS`, NVMe's `CAP.TO`), which may be longer than a call: it goes on
 //!   across calls ([`Health::resetting`]), each caller waits its share on the one that is under way, and none starts it again.
+//!   Who sent nothing meanwhile is told Busy, not an error, and a save waits for the reset with no lock held ([`reset_waited`]).
 //! * A flush is never sent again (FLUSHDOUBT, SR10861), nor is a command the device ANSWERED with an error. A reset may have
 //!   cost the drive its cache, and so may whatever made it answer a flush with an error: [`Health::lost`] is counted when
 //!   either happens with writes that no flush has covered, and who
@@ -140,8 +141,15 @@ fn fair_ms(bytes: usize) -> u64 {
 struct Op {
     tid: AtomicU64,
     spent: AtomicU64,
+    /// It has waited for a reset: one for each save.
+    reset: AtomicBool,
+    /// It only looks at the reset, for [`TURN_MS`] ([`reset_waited`]).
+    turn: AtomicBool,
+    /// It removed the old file: it runs to its end ([`must_finish`]).
+    finish: AtomicBool,
 }
-static OPS: [Op; 64] = [const { Op { tid: AtomicU64::new(0), spent: AtomicU64::new(0) } }; 64];
+const NO_OP: Op = Op { tid: AtomicU64::new(0), spent: AtomicU64::new(0), reset: AtomicBool::new(false), turn: AtomicBool::new(false), finish: AtomicBool::new(false) };
+static OPS: [Op; 64] = [NO_OP; 64];
 
 fn op() -> Option<&'static Op> {
     let t = me();
@@ -160,6 +168,9 @@ pub fn saving() -> Saving {
     let o = OPS.iter().find(|o| o.tid.compare_exchange(0, me(), AcqRel, Relaxed).is_ok());
     if let Some(o) = o {
         o.spent.store(0, Relaxed);
+        o.reset.store(false, Relaxed);
+        o.turn.store(false, Relaxed);
+        o.finish.store(false, Relaxed);
     }
     Saving(o)
 }
@@ -172,8 +183,15 @@ impl Drop for Saving {
     }
 }
 
+/// The current save is past the point where giving up would lose the old file: from here each command has its own bound alone.
+pub fn must_finish() {
+    if let Some(o) = op() {
+        o.finish.store(true, Relaxed);
+    }
+}
+
 fn save_left() -> u64 {
-    op().map_or(u64::MAX, |o| (if on_render() { RENDER_CALL_MS } else { SAVE_MS }).saturating_sub(o.spent.load(Relaxed)))
+    op().filter(|o| !o.finish.load(Relaxed)).map_or(u64::MAX, |o| (if on_render() { RENDER_CALL_MS } else { SAVE_MS }).saturating_sub(o.spent.load(Relaxed)))
 }
 
 /// Has the current save used up its time? Then the disk is not asked again for it.
@@ -181,8 +199,47 @@ pub fn save_over() -> bool {
     save_left() < if on_render() { 10 } else { LAST_MS }
 }
 
+/// How long a look at a reset keeps the disk, and with it a core.
+const TURN_MS: u64 = 50;
+
+/// Is this call only such a look? Then it does not wait for its turn, says nothing, and costs the save nothing.
+pub fn turning() -> bool {
+    op().is_some_and(|o| o.turn.load(Relaxed))
+}
+
+/// What one call waits for a reset.
+pub fn reset_share() -> u64 {
+    if turning() { TURN_MS } else { RESET_SHARE_MS }
+}
+
+/// SAVEBOUND (SR10860): the disk of `h` is being reset: the current save waits for that with NO lock held, looking after it every
+/// few ms (`look`: one empty call on the disk). `true`: it waited, and the reset is over, well or not: ask the disk again. The wait has
+/// the reset's own time, which ends each of its steps, and is not taken from [`SAVE_MS`]; a second reset is.
+pub fn reset_waited(h: &Health, look: impl Fn()) -> bool {
+    if !h.resetting() || on_render() || save_over() || crate::arch::sched::current_id().is_none() || crate::arch::sched::preemptoff::witness().0 {
+        return false;
+    }
+    let Some(o) = op().filter(|o| !o.reset.swap(true, Relaxed)) else { return false };
+    let n = h.resets();
+    while h.resetting() && h.resets() == n {
+        o.turn.store(true, Relaxed);
+        look();
+        o.turn.store(false, Relaxed);
+        if !crate::arch::irqs_masked() {
+            crate::arch::sched::sleep_ms(TURN_MS / 2);
+            continue;
+        }
+        // A system call runs masked: it may sleep in its park scope only, and stops when its program is ended.
+        crate::drivers::block::park_renew();
+        if crate::drivers::block::busy_park(crate::drivers::block::PARK_SITE_CLAIM) != crate::drivers::block::ParkStep::Slept {
+            return false;
+        }
+    }
+    true
+}
+
 fn waited(t0: u64, fair: u64) {
-    if let Some(o) = op() {
+    if let Some(o) = op().filter(|o| !o.turn.load(Relaxed)) {
         o.spent.fetch_add(ms_since(t0).saturating_sub(fair), Relaxed);
     }
 }
@@ -266,7 +323,7 @@ impl Health {
         let trouble = m != 0 && crate::arch::now_cycles().wrapping_sub(m) < cycles_ms(TROUBLE_MS);
         let call = match () {
             _ if on_render() => RENDER_CALL_MS,
-            _ if trouble => TROUBLE_CALL_MS,
+            _ if trouble && bytes != 0 => TROUBLE_CALL_MS, // a flush keeps its time: a well drive may need it
             _ => CALL_MS,
         };
         let data = if on_render() { 0 } else { data_ms(bytes) };
@@ -368,7 +425,6 @@ impl Health {
         }
         self.leave();
     }
-    #[cfg(feature = "witness")]
     pub fn resets(&self) -> u32 {
         self.resets.load(Relaxed)
     }
@@ -570,7 +626,7 @@ pub mod inject {
 
     /// May a reset of this age (ms) be seen to be ready?
     pub fn reset_ready(age: u64) -> bool {
-        !mine() || age >= RESET_SLOW.load(Relaxed)
+        age >= RESET_SLOW.load(Relaxed) // whoever looks
     }
 
     /// Run `f`; its first command never completes, and the reset after it takes `ms`.

@@ -359,7 +359,10 @@ fn submit(c: &mut Ctrl, cmd: &mut [u32; 16], bytes: usize) -> Result<u32, NvmeEr
                 return Err(if kind == Kind::Read { NvmeErr::Busy } else { NvmeErr::Io });
             }
             h.missed();
-            done = recovered(c, Some(cid), hide != 0)?;
+            done = match recovered(c, Some(cid), hide != 0) {
+                Err(NvmeErr::Busy) if kind != Kind::Read => return Err(NvmeErr::Io), // it was sent: not Busy
+                r => r?,
+            };
         }
         if kind == Kind::Flush && diskcmd::inject::refuses() {
             done = Done::Answered(0, 0x06); // generic status: internal error
@@ -407,6 +410,7 @@ fn recovered(c: &mut Ctrl, lost: Option<u16>, deaf: bool) -> Result<Done, NvmeEr
         Err(back) => {
             c.lost = None; // its queue is gone, or half gone: the next caller goes on with the reset
             match back {
+                Back::Later(_) if diskcmd::turning() => {}
                 Back::Later(why) => serial_println!("[nvme] not back yet: {} (own_left_ms={})", why, h.reset_left()),
                 Back::Failed(why) => {
                     serial_println!("[nvme] did not come back: {}", why);
@@ -416,7 +420,8 @@ fn recovered(c: &mut Ctrl, lost: Option<u16>, deaf: bool) -> Result<Done, NvmeEr
                 }
                 Back::Never(why) => close(why),
             }
-            Err(NvmeErr::Io)
+            // Inside the reset's own time that is Busy: it says nothing against the disk.
+            Err(if h.resetting() { NvmeErr::Busy } else { NvmeErr::Io })
         }
     }
 }
@@ -427,7 +432,11 @@ fn settle(c: &mut Ctrl) -> Result<(), NvmeErr> {
     let render = diskcmd::on_render();
     if let Some(cid) = c.lost {
         let wait = if render { 0 } else { diskcmd::attempt_ms(Kind::Read, 0, c.until.left()) };
-        if !matches!(reap(c, false, cid, wait, 0), Done::Missed) {
+        let late = reap(c, false, cid, wait, 0);
+        if !matches!(late, Done::Missed) {
+            if matches!(late, Done::Answered(..)) {
+                health().lose(); // FLUSHDOUBT (SR10861): it may be the flush of the task that draws
+            }
             c.lost = None;
             health().quiet();
             return Ok(());
@@ -459,7 +468,7 @@ fn recover(c: &mut Ctrl, lost: Option<u16>, deaf: bool) -> Result<(&'static str,
         return Err(Back::Never("a fixture refuses it"));
     }
     // Every wait below is inside the call's share.
-    c.until = c.until.first(diskcmd::RESET_SHARE_MS);
+    c.until = c.until.first(diskcmd::reset_share());
     if let Some(cid) = lost.filter(|_| !deaf && c.step == Step::Rest) {
         let mut cmd = [0u32; 16];
         cmd[0] = ADM_ABORT;
@@ -582,6 +591,11 @@ pub enum NvmeErr {
     Io,
 }
 
+/// One look at the reset under way (`diskcmd::reset_waited`).
+pub fn look() {
+    let _ = with_ctrl(0, 0, |_| Ok(()));
+}
+
 /// The ONE way [`CTRL`] is had: on loan, preemption off, a bounded try, never an unbounded spin. `f` runs on a disk that is
 /// open and a queue that is quiet: nothing touches the bounce before (BUFFEROWNED, SR10862).
 fn with_ctrl<R>(lba: u64, bytes: usize, f: impl FnOnce(&mut Ctrl) -> Result<R, NvmeErr>) -> Result<R, NvmeErr> {
@@ -590,9 +604,9 @@ fn with_ctrl<R>(lba: u64, bytes: usize, f: impl FnOnce(&mut Ctrl) -> Result<R, N
     // CPU while it holds `CTRL`: the yield and the at-once refusal are retired; the busy line's bounded path stays.
     let open = !crate::arch::irqs_masked();
     // if open { irqwait_yield(); }   (NVMEIRQWAIT Z49; retired by NVMEPREEMPTOFF Z52)
-    let at_once = diskcmd::on_render(); // SDHOLD (SR10844): the task that draws never waits for a held disk
+    let at_once = diskcmd::on_render() || diskcmd::turning(); // SDHOLD (SR10844): the task that draws never waits for a held disk
     if diskcmd::save_over() {
-        return Err(if at_once { NvmeErr::Busy } else { NvmeErr::Io }); // SAVEBOUND (SR10860): nothing is sent
+        return Err(if diskcmd::on_render() { NvmeErr::Busy } else { NvmeErr::Io }); // SAVEBOUND (SR10860): nothing is sent
     }
     let t0 = crate::arch::now_cycles();
     crate::drivers::block::hold::with(
@@ -600,6 +614,9 @@ fn with_ctrl<R>(lba: u64, bytes: usize, f: impl FnOnce(&mut Ctrl) -> Result<R, N
         at_once,
         || CTRL.try_take(),
         |spun| {
+            if diskcmd::turning() {
+                return Err(NvmeErr::Busy);
+            }
             diskcmd::queued(t0);
             let n = BUSY_REFUSED.fetch_add(1, Ordering::Relaxed) + 1;
             if n <= 4 {

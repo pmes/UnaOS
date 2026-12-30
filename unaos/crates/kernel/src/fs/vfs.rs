@@ -4690,6 +4690,14 @@ impl MountTable {
                     return r.map(|_| data.len()).map_err(|err| PutFail { err, cut: matches!(a.outcome, ReplaceOutcome::Unsure(_)) });
                 }
             }
+            #[cfg(target_arch = "x86_64")]
+            {
+                // SAVEBOUND (SR10860): the last moment to give up is before the old file goes. After it the save runs to its end.
+                if crate::drivers::diskcmd::save_over() {
+                    return Err(PutFail { err: VfsError::Backend("disk-time-over"), cut: false });
+                }
+                crate::drivers::diskcmd::must_finish();
+            }
             if let Err(e) = self.unlink(path, principal) {
                 // A FAT unlink marks the entry deleted before it frees the chain, so an error can come after the file is
                 // gone: only a stat that still finds it says nothing changed.

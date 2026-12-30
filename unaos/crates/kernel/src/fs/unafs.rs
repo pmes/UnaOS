@@ -1040,8 +1040,8 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
 /// the caller left us unmasked, and spin-hint otherwise. Either way the wait is OUTSIDE the
 /// attempt's own `without_interrupts` span: the F1–F4 rule that no masked span may wait on a driver
 /// lock is not weakened by this loop, it is what the loop is built out of.
-#[track_caller] pub fn with_unafs<R>(f: impl FnMut(&mut KernelUnaFS) -> R) -> Result<R, MountError> { with_unafs_arm(f, false) } #[track_caller] #[inline(always)] fn with_unafs_arm<R>(mut f: impl FnMut(&mut KernelUnaFS) -> R, read: bool) -> Result<R, MountError> { // UNAFSREADUNMASKED (B1035): with_unafs = the masked arm; with_unafs_read (file tail) = the same loop, read = true (LINE-NEUTRAL, code first)
-    let start = crate::arch::now_cycles(); #[cfg(target_arch = "x86_64")] let _save = crate::drivers::diskcmd::saving(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let turn = crate::video::renderwedge::Turn::new(); let _np = crate::drivers::block::NoPark::hold(); // BLKBUSY (SR10274): an attempt runs masked under MOUNT, so no claim inside it parks (its 8 restarts stay as before). LINE-NEUTRAL
+#[track_caller] pub fn with_unafs<R>(f: impl FnMut(&mut KernelUnaFS) -> R) -> Result<R, MountError> { with_unafs_arm(f, false) } #[track_caller] #[inline(always)] fn with_unafs_arm<R>(mut f: impl FnMut(&mut KernelUnaFS) -> R, read: bool) -> Result<R, MountError> { #[cfg(target_arch = "x86_64")] let _save = crate::drivers::diskcmd::saving(); loop { reset_waited(); match with_unafs_loop(&mut f, read) { Err(MountError::Busy) if reset_waited() => {} r => return r } } } #[track_caller] #[inline(always)] fn with_unafs_loop<R>(mut f: impl FnMut(&mut KernelUnaFS) -> R, read: bool) -> Result<R, MountError> { // UNAFSREADUNMASKED (B1035): with_unafs = the masked arm; with_unafs_read (file tail) = the same loop, read = true (LINE-NEUTRAL, code first)
+    let start = crate::arch::now_cycles(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let turn = crate::video::renderwedge::Turn::new(); let _np = crate::drivers::block::NoPark::hold(); // BLKBUSY (SR10274): an attempt runs masked under MOUNT, so no claim inside it parks (its 8 restarts stay as before). LINE-NEUTRAL
     let budget = crate::arch::hw_wait_budget();
     let mut restarts: u32 = 0;
     loop {
@@ -4053,18 +4053,33 @@ fn kb_bind_root(handle: block::BlockHandle, key: ::unafs::VolumeKey) -> Result<b
     if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) {
         return Err(MountError::Busy); // RENDERWEDGE's bounded pre-wait: this half runs on the render task, where it is armed
     }
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    let turn = crate::video::renderwedge::Turn::new();
     let prev = kb_masked(move || KB_KEY.lock().replace(key)); // crawl B 8 + 7: the open root's key parked BEFORE the bind (a rebind right after it opens WITH the key, `keyboot_mount`)
-    let bound = kb_masked(|| { #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::open(); // F39UNAFSLOCKONE (B1125): the install censused (LINE-NEUTRAL)
-        let mut g = MOUNT.lock(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { tk.took(); }
+    // SAVEBOUND (SR10860): the mount is tried, never waited for in the mask: this is the task that draws. `None`: it was taken.
+    let mut install = || kb_masked(|| { #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::try_open(); // F39UNAFSLOCKONE (B1125): the install censused (LINE-NEUTRAL)
+        let mut g = MOUNT.try_lock()?; #[cfg(all(target_arch = "x86_64", feature = "wc"))] { tk.took(); }
         if let Some(b) = g.as_ref() {
-            return if b.handle == handle { Some(false) } else { None }; // crawl B 4: this root already bound = moot; ANOTHER volume bound = refused below
+            return Some(if b.handle == handle { Some(false) } else { None }); // crawl B 4: this root already bound = moot; ANOTHER volume bound = refused below
         }
         if let Some(m) = fs.take() {
             note_install(handle);
             *g = Some(BoundMount { handle, fs: m, stale: false, _edge: crate::fs::mountcache::Edge::new() }); crate::fs::mountcache::changed();
         }
-        Some(true)
+        Some(Some(true))
     });
+    let bound = loop {
+        if let Some(b) = install() {
+            break b;
+        }
+        #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+        if !turn.wait(&MOUNT, crate::video::renderwedge::W_UNAFS) && crate::drivers::diskcmd::on_render() {
+            let k = kb_masked(|| core::mem::replace(&mut *KB_KEY.lock(), prev));
+            drop((k, fs));
+            return Err(MountError::Busy); // the key stays parked for the next try
+        }
+        core::hint::spin_loop();
+    };
     drop(fs);
     let Some(bound) = bound else {
         let k = kb_masked(|| core::mem::replace(&mut *KB_KEY.lock(), prev));
@@ -4664,12 +4679,22 @@ pub mod splitwrite {
         if TICKET.load(Ordering::Acquire) == me {
             return with_unafs(f); // already this task's (never nested in practice: `f` runs under MOUNT)
         }
+        let _save = crate::drivers::diskcmd::saving(); // SAVEBOUND (SR10860): all its commits are one save
+        loop {
+            super::reset_waited(); // before the ticket is taken
+            match ticketed(me, &mut f) {
+                Err(MountError::Busy) if super::reset_waited() => {} // nothing landed: once more on the disk that is back
+                r => return r,
+            }
+        }
+    }
+
+    #[track_caller] fn ticketed<R>(me: u64, f: &mut impl FnMut(&mut KernelUnaFS) -> R) -> Result<R, MountError> {
         if !ticket_take(me) {
             return Err(MountError::Busy);
         }
-        #[cfg(target_arch = "x86_64")] let _save = crate::drivers::diskcmd::saving(); // SAVEBOUND (SR10860): all its commits are one save
         let _np = crate::drivers::block::NoPark::hold(); // BLKBUSY (SR10274): no park while this task owns the commit ticket (`write_phase` runs outside `with_unafs_arm`'s own hold); a refused write phase answers as before (`Flip::Whole`)
-        let out = run(&mut f);
+        let out = run(f);
         TICKET.store(0, Ordering::Release);
         out
     }
@@ -7412,6 +7437,29 @@ pub fn carries_volume(handle: block::BlockHandle) -> Option<bool> {
     Some(yes)
 }
 
+/// SAVEBOUND (SR10860): the root's disk is being reset, and this call waits for that before it takes anything, once for each save.
+/// `true`: it waited: ask again. Not while the commit ticket is this task's: others would wait for it.
+#[inline(never)]
+fn reset_waited() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use crate::drivers::diskcmd;
+        #[cfg(feature = "wc")]
+        if crate::arch::sched::current_id().is_some_and(|t| splitwrite::TICKET.load(Ordering::Acquire) == t) {
+            return false;
+        }
+        return match crate::arch::without_interrupts(|| *LAST_BOUND.lock()) {
+            #[cfg(feature = "ahci")]
+            Some(block::BlockHandle::Ahci { port }) => diskcmd::reset_waited(diskcmd::health(port as usize), || crate::drivers::ahci::dongle::look(port)),
+            #[cfg(feature = "nvme")]
+            Some(block::BlockHandle::Nvme) => diskcmd::reset_waited(diskcmd::health(diskcmd::NVME), crate::drivers::nvme::look),
+            _ => false,
+        };
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
 /// A look at the mount, or at its absence. `None`: this is the task that draws, and the mount stayed held for its bound. Nobody
 /// spins on it here with interrupts masked that came in without.
 fn mount_look<R>(f: impl Fn(Option<&BoundMount>) -> R) -> Option<R> {
@@ -8093,6 +8141,10 @@ pub mod writeheal {
     /// A write or a flush on `handle` was refused with `e`. A disk that was busy, before or after a sector landed, has not
     /// refused anything.
     pub(super) fn refused(handle: BlockHandle, e: &BlockError) {
+        #[cfg(target_arch = "x86_64")]
+        if crate::drivers::diskcmd::save_over() {
+            return; // SAVEBOUND (SR10860): refused by its own bound, not by the disk
+        }
         if !matches!(e, BlockError::Busy | BlockError::BusyLanded | BlockError::BadLba) && *MEDIUM.lock() == Some(handle) {
             WRITE_ERR.store(true, Ordering::Relaxed);
         }
@@ -8218,6 +8270,10 @@ pub mod writeheal {
         let now = crate::arch::ms();
         if STATE.load(Ordering::Relaxed) != PAUSED || now < NEXT_AT.load(Ordering::Relaxed) {
             return;
+        }
+        #[cfg(target_arch = "x86_64")]
+        if crate::drivers::diskcmd::save_over() {
+            return; // SAVEBOUND (SR10860): this call may not ask the disk any more; the next one does
         }
         match fs.reopen_writes() {
             Ok(()) => {

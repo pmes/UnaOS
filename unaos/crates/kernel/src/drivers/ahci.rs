@@ -546,7 +546,7 @@ fn issue_f(p: &AhciPort, cmd: u8, feat: u8, lba: u64, count: u16, bytes: usize, 
             Err(Fail::Missed) => {
                 h.missed();
                 if !dongle::recovered(p, cmd, recover(p)) {
-                    return Err(PortErr::Io);
+                    return Err(if kind == Kind::Read { unsent(h) } else { PortErr::Io }); // a read may be asked again
                 }
                 if p.until.left() < 100 {
                     break;
@@ -567,7 +567,7 @@ fn settle(p: &AhciPort) -> Result<(), PortErr> {
         if diskcmd::on_render() {
             return Err(PortErr::Busy);
         }
-        return if dongle::recovered(p, 0, recover(p)) { Ok(()) } else { Err(PortErr::Io) };
+        return if dongle::recovered(p, 0, recover(p)) { Ok(()) } else { Err(unsent(h)) };
     }
     let runs = || pr32(abar, port, P_CMD) & (PCMD_ST | PCMD_CR) == PCMD_ST | PCMD_CR;
     let done = || pr32(abar, port, P_CI) & 1 == 0 && pr32(abar, port, P_TFD) & (TFD_BSY | TFD_DRQ) == 0;
@@ -580,7 +580,12 @@ fn settle(p: &AhciPort) -> Result<(), PortErr> {
         return Err(PortErr::Busy);
     }
     h.missed();
-    if dongle::recovered(p, 0, recover(p)) { Ok(()) } else { Err(PortErr::Io) }
+    if dongle::recovered(p, 0, recover(p)) { Ok(()) } else { Err(unsent(h)) }
+}
+
+/// The caller's command was not sent. While the reset is inside its own time that is Busy, and says nothing against the disk.
+fn unsent(h: &diskcmd::Health) -> PortErr {
+    if h.resetting() { PortErr::Busy } else { PortErr::Io }
 }
 
 /// How an attempt failed: the device said so, or it said nothing inside the bound.
@@ -608,7 +613,7 @@ enum Back {
 /// next caller goes on where this one left it and sends no second COMRESET (DISKBOUND, SR10860).
 fn recover(p: &AhciPort) -> Result<(), Back> {
     let (abar, port) = (p.abar, p.port);
-    let until = p.until.first(diskcmd::RESET_SHARE_MS);
+    let until = p.until.first(diskcmd::reset_share());
     let h = dongle::health(port);
     h.leave(); // until it is back
     if !h.resetting() {
@@ -1317,6 +1322,7 @@ pub mod dongle {
                 return true;
             }
             Err(Back::Never(why)) => close(port, why),
+            Err(Back::Later(_)) if diskcmd::turning() => {}
             Err(Back::Later(why)) => serial_println!("[ahci] port {} is not back yet: {} (cmd={:#04x} own_left_ms={})", port, why, cmd, health(port).reset_left()),
             Err(Back::Failed(why)) => {
                 serial_println!("[ahci] port {} did not come back: {} (cmd={:#04x})", port, why, cmd);
@@ -1370,9 +1376,12 @@ pub mod dongle {
         let t0 = crate::arch::now_cycles();
         crate::drivers::block::hold::with(
             T_HOLD_MS,
-            render,
+            render || diskcmd::turning(),
             || PORTS[port_ix].try_take(),
             |spun| {
+                if diskcmd::turning() {
+                    return Err(PortErr::Busy);
+                }
                 diskcmd::queued(t0);
                 if render {
                     RENDER_SPIN_US.store(cycles_to_us(spun), Relaxed);
@@ -1410,6 +1419,13 @@ pub mod dongle {
                 r
             },
         )
+    }
+
+    /// One look at the reset under way on `port` (`diskcmd::reset_waited`).
+    pub fn look(port: u8) {
+        if let Some(ix) = PORTS.iter().position(|l| l.peek().is_some_and(|p| p.port == port)) {
+            let _ = with_port(ix, 0, 0, |_| Ok(()));
+        }
     }
 
     /// The first published disk: its registry index and HBA port.
