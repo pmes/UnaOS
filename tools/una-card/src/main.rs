@@ -13,7 +13,11 @@
 // laid by `amber_core::plan_apply::apply` (AMBER1), the same write list `amber plan` dry-runs.
 //
 // Usage: una-card --esp DIR --data DIR --unafs IMG -o OUT [--fat-mb N] [--skip NAME]... [--lba 512|4096]
+//        [--date SECONDS]
 //        una-card show IMG
+//
+// `--date`: the date of every file on p1, in seconds since 1970, UTC: the commit's (SELFFAT-DATE, LEDGER SR2190; `builder
+// commit-time` prints it). Without it they say 1980-01-01, never the clock: the same trees and date give the same card.
 //
 // ROOTDISK2 (rmbp-ledger B401, R94): `--skip NAME` leaves a top-level entry of either tree off p1 (arroyo passes
 // `--skip APPS --skip LIB`: those live on the UnaFS volume, staged by `tools/unafs put`), and p2 is copied SPARSE —
@@ -111,6 +115,7 @@ fn main() {
         }
     }
     let (mut esp, mut data, mut unafs, mut out, mut fat_mb, mut lba) = (None, None, None, None, 0u64, 512usize);
+    let mut date = None;
     let mut skip: Vec<String> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -122,12 +127,13 @@ fn main() {
             "-o" | "--out" => out = Some(PathBuf::from(val())),
             "--fat-mb" => fat_mb = val().parse().unwrap_or_else(|_| die("--fat-mb takes a number")),
             "--skip" => skip.push(val()),
+            "--date" => date = Some(val().parse::<u64>().unwrap_or_else(|_| die("--date takes seconds since 1970"))),
             "--lba" => lba = val().parse().ok().filter(|l| amber_core::gpt::lba_ratio(*l).is_ok()).unwrap_or_else(|| die("--lba takes 512, 1024, 2048 or 4096")), // NVME4KN-FIXTURE (Z40)
-            _ => die("usage: una-card --esp DIR --data DIR --unafs IMG -o OUT [--fat-mb N] [--skip NAME]... [--lba 512|4096] | una-card show IMG"),
+            _ => die("usage: una-card --esp DIR --data DIR --unafs IMG -o OUT [--fat-mb N] [--skip NAME]... [--lba 512|4096] [--date SECONDS] | una-card show IMG"),
         }
     }
     let (Some(esp), Some(data), Some(unafs), Some(out)) = (esp, data, unafs, out) else {
-        die("usage: una-card --esp DIR --data DIR --unafs IMG -o OUT [--fat-mb N] [--skip NAME]... [--lba 512|4096]");
+        die("usage: una-card --esp DIR --data DIR --unafs IMG -o OUT [--fat-mb N] [--skip NAME]... [--lba 512|4096] [--date SECONDS]");
     };
 
     let trees: Vec<PathBuf> = [esp, data].into_iter().filter(|d| d.is_dir()).collect();
@@ -151,6 +157,7 @@ fn main() {
 
     // p1's files are placed before anything is written: a tree that does not fit leaves no card.
     let mut files = HostTree::new();
+    date.into_iter().for_each(|d| files.date(d));
     for d in &trees {
         files.add_folder(d, &|n| skipped(Path::new(n), &skip)).unwrap_or_else(|e| die(&e));
     }

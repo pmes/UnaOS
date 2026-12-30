@@ -35,6 +35,11 @@ impl HostTree {
         Self::default()
     }
 
+    /// [`Tree::date`].
+    pub fn date(&mut self, unix: u64) {
+        self.tree.date(unix);
+    }
+
     /// Everything in `dir`, except the names `skip` answers true for at its top. What macOS leaves beside files (`._name`,
     /// `.DS_Store`) stays out.
     pub fn add_folder(&mut self, dir: &Path, skip: &dyn Fn(&str) -> bool) -> Result<(), String> {

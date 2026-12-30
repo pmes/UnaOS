@@ -150,6 +150,19 @@ fn both_trees_are_on_p1_and_the_card_repeats() {
     assert!(one == fs::read(dir.join("two.img")).unwrap(), "the same trees gave another card");
     judge_with_fsck(&dir, &one);
 
+    // The commit's date, and what it moves: bytes of p1's folders, and nothing of the serial or the table.
+    let dated = |out: &str, date: &str| {
+        let o = una_card(&["--esp", &p("esp"), "--data", &p("data"), "--unafs", &p("unafs.img"), "-o", &p(out), "--fat-mb", "128", "--skip", "apps", "--skip", "LIB", "--date", date]);
+        (o.status.success(), String::from_utf8_lossy(&o.stderr).into_owned(), fs::read(dir.join(out)).unwrap_or_default())
+    };
+    let (a, b) = (dated("a.img", "1798642625").2, dated("b.img", "1798642625").2);
+    assert!(a == b && a.len() == one.len());
+    let moved: Vec<usize> = (0..a.len()).filter(|&i| a[i] != one[i]).collect();
+    assert!(!moved.is_empty() && moved.iter().all(|&i| matches!(i % 32, 14..=19 | 22..=25)), "{moved:?}");
+    assert_eq!(esp_files(&a).0.volume_id, esp_files(&one).0.volume_id);
+    let (ok, said, _) = dated("c.img", "yesterday");
+    assert!(!ok && said.contains("seconds since 1970"), "{said}");
+
     File::create(dir.join("esp/huge.bin")).unwrap().set_len(40 << 20).unwrap();
     let o = card("three.img", "40");
     assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("too small"), "{}", String::from_utf8_lossy(&o.stderr));

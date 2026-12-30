@@ -1784,7 +1784,8 @@ fn main() {
     // + deterministic-GUID seed); arroyo's `vm-image` sets it. See builder/src/vm_image.rs.
     if std::env::var("UNAOS_VM_IMAGE").is_ok() {
         let git7 = std::env::var("UNAOS_VM_GIT7").unwrap_or_else(|_| "0000000".into());
-        let img = vm_image::build(&target_dir, &esp_dir, &git7);
+        let date = src_along::commit_time(&workspace_dir.join("..")).unwrap_or_else(|e| panic!("the image's files take the commit's date: {e}"));
+        let img = vm_image::build(&target_dir, &esp_dir, &git7, date);
         println!("✅ VM image packaged at {}", img.display());
         return;
     }

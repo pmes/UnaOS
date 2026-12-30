@@ -115,6 +115,60 @@ fn a_tree_reads_back_whole_at_every_cluster_size() {
     }
 }
 
+/// The date moves the time fields of the entries and not one byte else: not the serial, not a long name's slot.
+#[test]
+fn a_date_moves_the_date_fields_and_nothing_else() {
+    let files = card();
+    let lay = |date: Option<u64>| {
+        let (mut t, ids) = tree(files.iter());
+        date.into_iter().for_each(|d| t.date(d));
+        let mut vol = MemBlock::new(64 * 2048);
+        let laid = t.plan(vol.sectors(), &params(None)).unwrap().write(&mut vol, &mut |id, at, buf| {
+            buf.copy_from_slice(&ids[id][at as usize..][..buf.len()]);
+            true
+        });
+        let c = check(&mut vol).unwrap();
+        (vol.data, laid.unwrap(), c)
+    };
+    let (none, laid, c) = lay(None);
+    let (day, day_laid, _) = lay(Some(1_798_642_625)); // 2026-12-30 14:57:05
+    assert_eq!(laid, day_laid);
+    assert!(day == lay(Some(1_798_642_625)).0 && day == lay(Some(1_798_642_624)).0, "one build, one volume; FAT's step is two seconds");
+    let u16at = |v: &[u8], o: usize| u16::from_le_bytes([v[o], v[o + 1]]);
+    let (time, date) = (14 << 11 | 57 << 5 | 2, 46 << 9 | 12 << 5 | 30);
+    // Every entry, by hand: the folders lie in front, from the start of the data to the first file.
+    let from = c.data_start as usize * 512;
+    let to = from + (c.files.iter().flat_map(|f| &f.clusters).min().unwrap() - 2) as usize * c.sectors_per_cluster as usize * 512;
+    let (mut entries, mut want) = (0, none.clone());
+    for e in (from..to).step_by(32).filter(|&e| none[e] != 0 && none[e + 11] != 0x0F) {
+        let label = none[e + 11] == 0x08;
+        for (at, v, was) in [(22, time, 0), (24, date, 0x21), (14, time, 0), (16, date, 0x21), (18, date, 0x21)] {
+            let (v, was) = if label && at < 22 { (0u16, 0) } else { (v, was) };
+            assert_eq!(u16at(&none, e + at), was, "entry at {e}, byte {at}");
+            want[e + at..e + at + 2].copy_from_slice(&v.to_le_bytes());
+        }
+        entries += 1;
+    }
+    assert_eq!(entries, 1 + files.len() + 3 * c.folders.len(), "the label, every file and folder, and each folder's two dots");
+    assert!(day == want);
+    // The ends of what FAT can say, and the days a calendar gets wrong.
+    let last = (23 << 11 | 59 << 5 | 29, 127 << 9 | 12 << 5 | 31);
+    for (unix, want) in [
+        (0, (0, 0x21)),
+        (315_532_799, (0, 0x21)),
+        (315_532_802, (1, 0x21)),
+        (951_782_400, (0, 20 << 9 | 2 << 5 | 29)),                           // 2000-02-29
+        (4_107_542_399, (23 << 11 | 59 << 5 | 29, 120 << 9 | 2 << 5 | 28)), // 2100-02-28 23:59:59, and the next second:
+        (4_107_542_400, (0, 120 << 9 | 3 << 5 | 1)),                         // 2100 has no 29th
+        (4_354_819_199, last),
+        (4_354_819_200, last),
+        (u64::MAX, last),
+    ] {
+        let v = lay(Some(unix)).0;
+        assert_eq!((u16at(&v, from + 22), u16at(&v, from + 24)), want, "{unix}");
+    }
+}
+
 #[test]
 fn short_names_are_the_specs() {
     let files = card();

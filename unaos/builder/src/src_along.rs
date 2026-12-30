@@ -263,6 +263,20 @@ impl Source {
     }
 }
 
+/// When the source was committed, in seconds since 1970: HEAD's commit in a checkout, the manifest's in an unpacked tree.
+pub fn commit_time(root: &Path) -> Res<u64> {
+    if !root.join(".git").exists() {
+        let at = root.join(MANIFEST);
+        let text = fs::read_to_string(&at).map_err(|e| io(&at, e))?;
+        return parse(&text).map(|s| s.time).map_err(|e| format!("{MANIFEST}: {e}"));
+    }
+    let g = |e: git_core::Error| format!("git: {e}");
+    let repo = Repository::discover(root).map_err(g)?;
+    let id = repo.head().map_err(g)?.1.ok_or("git: HEAD has no commit yet")?;
+    let commit = Commit::parse(repo.hash, &repo.read(&id).map_err(g)?.1).map_err(g)?;
+    Ok(commit.committer().ok_or("git: a commit without a committer")?.time.max(0) as u64)
+}
+
 /// `.src-manifest`, refused by name if it does not agree with itself.
 fn parse(text: &str) -> Res<Source> {
     let mut lines = text.strip_suffix('\n').ok_or("cut short")?.split('\n');
@@ -417,9 +431,19 @@ fn pack(root: &Path, dest: &Path, room: u64) -> Res<String> {
     Ok(said)
 }
 
-/// `builder src-along <folder> [source root]`: true if this was that command.
+/// `builder src-along <folder> [source root]` and `builder commit-time`: true if this was one of them.
 pub fn command() -> bool {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    if a == ["commit-time"] {
+        match commit_time(Path::new("../..")) {
+            Ok(t) => println!("{t}"),
+            Err(e) => {
+                eprintln!("commit-time: {e}");
+                std::process::exit(1);
+            }
+        }
+        return true;
+    }
     if a.first().map(String::as_str) != Some("src-along") {
         return false;
     }

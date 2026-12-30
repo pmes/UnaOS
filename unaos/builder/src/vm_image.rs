@@ -42,8 +42,8 @@ const EFI_SYSTEM_TYPE_GUID: [u8; 16] = [
 ];
 
 /// Package the boot tree at `esp_dir` into `target/vm/unaos-x86-<git7>.img` and return the
-/// image path. `git7` is the short git hash (identity + deterministic-GUID seed).
-pub fn build(target_dir: &Path, esp_dir: &Path, git7: &str) -> std::path::PathBuf {
+/// image path. `git7` is the short git hash (identity + deterministic-GUID seed), `date` the commit's, in seconds since 1970.
+pub fn build(target_dir: &Path, esp_dir: &Path, git7: &str, date: u64) -> std::path::PathBuf {
     let esp_sectors = ESP_BYTES / SECTOR;
     let esp_lba_end = ESP_LBA_START + esp_sectors - 1; // inclusive last LBA of the ESP
     // Disk = primary GPT (LBA0 MBR, LBA1 header, LBA2..33 array) + ESP + backup array + backup header.
@@ -51,7 +51,7 @@ pub fn build(target_dir: &Path, esp_dir: &Path, git7: &str) -> std::path::PathBu
     let total_bytes = total_sectors * SECTOR;
 
     // 1) Build the FAT32 partition image in memory, then splice it into the disk.
-    let fat = fat_volume(esp_dir, git7);
+    let fat = fat_volume(esp_dir, git7, date);
 
     // 2) Assemble the whole disk image.
     let out_dir = target_dir.join("vm");
@@ -101,8 +101,9 @@ pub fn build(target_dir: &Path, esp_dir: &Path, git7: &str) -> std::path::PathBu
 
 // --- FAT32 filesystem ---
 
-fn fat_volume(esp_dir: &Path, git7: &str) -> Vec<u8> {
+fn fat_volume(esp_dir: &Path, git7: &str, date: u64) -> Vec<u8> {
     let mut files = HostTree::new();
+    files.date(date);
     files.add_folder(esp_dir, &|_| false).unwrap();
     // README-VM.txt lives at the FAT root — the consumer's companion doc.
     files.add_bytes("README-VM.txt", readme_text(git7).into_bytes()).unwrap();
@@ -291,11 +292,17 @@ mod tests {
             fs::write(dir.join(format!("esp/many/module {i:03}.ko")), [i as u8; 9]).unwrap();
             want.insert(format!("many/module {i:03}.ko"), vec![i as u8; 9]);
         }
-        let img = fs::read(build(&dir, &dir.join("esp"), "0123456")).unwrap();
-        assert!(img == fs::read(build(&dir, &dir.join("esp"), "0123456")).unwrap(), "the same tree gave another image");
+        let img = fs::read(build(&dir, &dir.join("esp"), "0123456", 1_798_642_625)).unwrap();
+        assert!(img == fs::read(build(&dir, &dir.join("esp"), "0123456", 1_798_642_625)).unwrap(), "the same tree gave another image");
         let mut vol = img[(ESP_LBA_START * SECTOR) as usize..][..ESP_BYTES as usize].to_vec();
         let fat = fatfs::FileSystem::new(std::io::Cursor::new(&mut vol[..]), fatfs::FsOptions::new()).unwrap();
         assert_eq!((fat.fat_type(), fat.volume_label().as_str(), fat.read_volume_label_from_root_dir().unwrap().as_deref()), (fatfs::FatType::Fat32, "UNAOS", Some("UNAOS")));
+        for e in fat.root_dir().iter().map(Result::unwrap) {
+            // 2026-12-30 14:57:05 UTC, in FAT's steps of two seconds.
+            let (m, c) = (e.modified(), e.created());
+            assert_eq!(((m.date.year, m.date.month, m.date.day), (m.time.hour, m.time.min, m.time.sec)), ((2026, 12, 30), (14, 57, 4)), "{}", e.file_name());
+            assert_eq!((c.date.year, c.time.min, e.accessed().day), (2026, 57, 30));
+        }
         let mut got = BTreeMap::new();
         walk(&fat.root_dir(), "", &mut got);
         assert!(got == want, "{:?}", got.keys().collect::<Vec<_>>());

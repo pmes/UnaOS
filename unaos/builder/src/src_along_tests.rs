@@ -164,6 +164,8 @@ fn an_unpacked_archive_packs_again_byte_for_byte() {
         assert!(first.1 == second.1, "plain={plain}: not the same archive");
         assert_eq!(first.2, second.2);
         assert_eq!(first.2[3], "left-out 2 files 16 bytes docs/dev/evidence/");
+        // The commit's own second (GIT_COMMITTER_DATE above), with git and without.
+        assert_eq!((commit_time(&d), commit_time(&tree)), (Ok(1_700_000_100), Ok(1_700_000_100)));
         assert_eq!(Source::open(&tree).unwrap().branch, "-");
     }
 }
@@ -232,6 +234,7 @@ fn a_tree_that_cannot_be_packed_is_refused_by_name() {
     let bare = top.join("bare");
     // Inside a checkout that is not its own: the parent's .git says nothing about it.
     refuse(&d.join("tools"), ROOM, "neither a .git nor a .src-manifest");
+    assert!(commit_time(&d.join("tools")).unwrap_err().contains(MANIFEST), "a parent's checkout says nothing of this folder");
     unpack(&first.0, &bare, true);
     let good = fs::read_to_string(bare.join(MANIFEST)).unwrap();
     let line = |p: &str| good.lines().find(|l| l.split(['\t']).next().unwrap().ends_with(p)).unwrap().to_string();

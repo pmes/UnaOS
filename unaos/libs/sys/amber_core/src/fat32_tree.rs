@@ -8,7 +8,8 @@
 //! sector is touched; [`Planned::write`] then lays it, asking the caller for each file's bytes by its number. Folders
 //! come first, then the files, each in ONE run of clusters. Nothing in it reads a clock or the order of the calls: the
 //! same files give the same volume, byte for byte. The volume serial is the CRC-32 of the content, because the loader and
-//! the kernel tell one FAT volume from another by it.
+//! the kernel tell one FAT volume from another by it. Every date is the one the caller gives ([`Tree::date`]); it is no part of
+//! the content, so it moves the date fields and nothing else.
 //!
 //! Microsoft's "FAT32 File System Specification" (fatgen103) is cited by its headings: "FAT Directory Structure" (the
 //! 32-byte entry, `.` and `..`, the upper-case 8.3 name), "FAT Long Directory Entries" (the 13-unit slots, last first,
@@ -30,8 +31,8 @@ pub(crate) const ATTR_FOLDER: u8 = 0x10;
 pub(crate) const ATTR_FILE: u8 = 0x20;
 pub(crate) const ATTR_LONG: u8 = 0x0F;
 pub(crate) const ENTRY: usize = 32;
-/// Every date on the volume: 1980-01-01 00:00, the first one FAT can hold.
-const DATE: [u8; 2] = 0x0021u16.to_le_bytes();
+/// Time and date of an entry where the caller gives none: 1980-01-01 00:00, the first FAT can hold.
+const NO_DATE: Stamp = Stamp { time: 0, date: 0x0021 };
 /// "Notes Relating to FAT Directories": a folder is at most 65,536 entries long.
 pub(crate) const FOLDER_MAX: usize = 65_536 * ENTRY;
 /// Bytes asked of the caller at once.
@@ -85,6 +86,7 @@ struct Node {
 /// Folders and files to lay, by path. Names match as FAT matches them: `EFI` and `efi` are one folder.
 pub struct Tree {
     root: BTreeMap<String, Node>,
+    stamp: Stamp,
 }
 
 impl Default for Tree {
@@ -181,13 +183,46 @@ fn long_slots(name: &str, short: &[u8; 11], out: &mut Vec<u8>) {
     }
 }
 
+/// "FAT Directory Structure", the time format (two seconds to a step) and the date format (years from 1980).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Stamp {
+    time: u16,
+    date: u16,
+}
+
+impl Stamp {
+    /// Seconds since 1970, UTC. Before 1980 and past 2107 it is the first or the last moment FAT can hold.
+    fn of(unix: u64) -> Stamp {
+        let (days, s) = (unix / 86_400, unix % 86_400);
+        // The civil date by eras of 400 years that begin on a 1st of March (Howard Hinnant's civil_from_days).
+        let z = days + 719_468;
+        let (era, doe) = (z / 146_097, z % 146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let m = (5 * doy + 2) / 153;
+        let (day, month) = (doy - (153 * m + 2) / 5 + 1, if m < 10 { m + 3 } else { m - 9 });
+        match (yoe + era * 400 + (month <= 2) as u64).checked_sub(1980) {
+            None => NO_DATE,
+            Some(128..) => Stamp { time: 23 << 11 | 59 << 5 | 29, date: 127 << 9 | 12 << 5 | 31 },
+            Some(y) => Stamp { time: ((s / 3600) << 11 | (s / 60 % 60) << 5 | s % 60 / 2) as u16, date: (y << 9 | month << 5 | day) as u16 },
+        }
+    }
+
+    /// Into every entry of a folder's image. A long-name slot has no dates, and of a label's only the last write is defined.
+    fn into(self, image: &mut [u8]) {
+        for e in image.chunks_exact_mut(ENTRY).take_while(|e| e[0] != 0).filter(|e| e[11] != ATTR_LONG) {
+            let all = [(22, self.time), (24, self.date), (14, self.time), (16, self.date), (18, self.date)];
+            for (at, v) in &all[..if e[11] == ATTR_VOLUME_ID { 2 } else { 5 }] {
+                e[*at..at + 2].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+}
+
 fn entry(short: &[u8; 11], attr: u8, cluster: u32, size: u32) -> [u8; ENTRY] {
     let mut e = [0u8; ENTRY];
     e[..11].copy_from_slice(short);
     e[11] = attr;
-    for at in [16, 18, 24] {
-        e[at..at + 2].copy_from_slice(&DATE);
-    }
     e[20..22].copy_from_slice(&((cluster >> 16) as u16).to_le_bytes());
     e[26..28].copy_from_slice(&(cluster as u16).to_le_bytes());
     e[28..32].copy_from_slice(&size.to_le_bytes());
@@ -196,7 +231,12 @@ fn entry(short: &[u8; 11], attr: u8, cluster: u32, size: u32) -> [u8; ENTRY] {
 
 impl Tree {
     pub fn new() -> Self {
-        Self { root: BTreeMap::new() }
+        Self { root: BTreeMap::new(), stamp: NO_DATE }
+    }
+
+    /// The date of everything on the volume, in seconds since 1970, UTC. Without one it is 1980-01-01.
+    pub fn date(&mut self, unix: u64) {
+        self.stamp = Stamp::of(unix);
     }
 
     /// The map a path's last name goes into, its folders made on the way.
@@ -244,7 +284,7 @@ impl Tree {
         let spc = p.sectors_per_cluster.unwrap_or_else(|| fat32_format::default_spc(sectors));
         let g = Geometry::new(sectors, spc).map_err(TreeError::Fat)?;
         let bytes = spc as u64 * SECTOR as u64;
-        let mut out = Planned { g, p: *p, folders: Vec::new(), files: Vec::new(), next: ROOT_CLUSTER };
+        let mut out = Planned { g, p: *p, stamp: self.stamp, folders: Vec::new(), files: Vec::new(), next: ROOT_CLUSTER };
 
         // Folders breadth first: each one's clusters are known from its names alone, its image once its children are placed.
         struct Open<'a> {
@@ -282,9 +322,7 @@ impl Tree {
         for o in &open {
             let mut image = Vec::with_capacity(o.len.next_multiple_of(bytes as usize));
             if o.first == ROOT_CLUSTER {
-                let mut label = entry(&p.label, ATTR_VOLUME_ID, 0, 0);
-                label[16..20].fill(0); // of a label's dates only the last write is defined
-                image.extend_from_slice(&label);
+                image.extend_from_slice(&entry(&p.label, ATTR_VOLUME_ID, 0, 0));
             } else {
                 image.extend_from_slice(&entry(b".          ", ATTR_FOLDER, o.first, 0));
                 image.extend_from_slice(&entry(b"..         ", ATTR_FOLDER, o.parent, 0));
@@ -307,6 +345,7 @@ impl Tree {
                 image.extend_from_slice(&entry(short, attr, first, size));
             }
             image.resize(o.len.next_multiple_of(bytes as usize), 0);
+            NO_DATE.into(&mut image); // as the serial is made of it
             out.folders.push((o.first, image));
         }
         if need > g.count_of_clusters as u64 {
@@ -349,6 +388,7 @@ struct Placed {
 pub struct Planned {
     g: Geometry,
     p: FormatParams,
+    stamp: Stamp,
     /// First cluster and whole-cluster image.
     folders: Vec<(u32, Vec<u8>)>,
     files: Vec<Placed>,
@@ -400,7 +440,9 @@ impl Planned {
         for (first, image) in &self.folders {
             chain(*first, image.len() as u64);
             content.update(image);
-            vol.write(g.cluster_sector(*first) as u64, image).map_err(blk)?;
+            let mut dated = image.clone();
+            self.stamp.into(&mut dated);
+            vol.write(g.cluster_sector(*first) as u64, &dated).map_err(blk)?;
         }
         let mut buf = alloc::vec![0u8; PIECE];
         for f in self.files.iter().filter(|f| f.size > 0) {

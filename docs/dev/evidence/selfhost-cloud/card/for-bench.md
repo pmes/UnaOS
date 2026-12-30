@@ -136,3 +136,13 @@ THE CARD, after your reading of 4ddd9daaa (your (52)).
     on. mtools is not here, so your run is the judge:
       cargo test -p amber_core -p una-card
  b. A digest per file for your extractor: see STEP 5b, point 2.
+ c. Dates. Every file of p1 and of the VM image now carries the
+    COMMIT's date, UTC. In arroyo add to the una-card call
+    (9970-9973):
+      --date "$(cd "$WORKSPACE_DIR/builder" && \
+        cargo run --release -q -- commit-time)"
+    From /SRC it comes out of .src-manifest. Without --date the
+    files say 1980-01-01 as before, never the clock. The serial
+    does not depend on the date: two commits that differ in
+    nothing on p1 but the date share a serial. The VM image
+    takes the date by itself.
