@@ -120,8 +120,11 @@ fn efi_only(mut rows: Vec<DirEnt>) -> Vec<DirEnt> {
 /// VOLUMES2 (B376, R89): the ONE published listing of `/volumes/boot` — what `shell::vfs_ls_collect` returns, so
 /// the shell's `ls /volumes/boot`, Quarry, Quarry2 and `tests volumes` read the same rows (`efi`, nothing else).
 /// Every other path passes through untouched (`/boot` stays the whole medium for every verb and loader path).
-pub fn publish(path: &str, rows: Vec<DirEnt>) -> Vec<DirEnt> {
-    if path.trim_end_matches('/') == BOOT_POINT { efi_only(rows) } else { rows }
+pub fn publish(path: &str, mut rows: Vec<DirEnt>) -> Vec<DirEnt> {
+    let p = path.trim_end_matches('/');
+    if p == BOOT_POINT { return efi_only(rows); }
+    if p == "/volumes" { rows.sort_by_key(|e| SHOWN_R89.iter().position(|n| *n == e.name).unwrap_or(9)); } // R95: another disk's follow the two
+    rows
 }
 
 static WITHDRAWN: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new());
