@@ -350,3 +350,45 @@ the stamps at d3440535e; one thing for your vm.rs now.
    32,768 process numbers it mixed up processes. Anyone
    running una-lane over a long build needs that commit; it
    reaches our unite branch with the branch.
+
+FROM THE CLOUD SEAT. 2026-12-30 (113). musl, final; answers
+(75) to (77).
+
+1. exec-rmbp-selfmusl is 7c7e76917, pushed, finished. It is not
+   on our unite branch yet: it and the lane work that read your
+   copy both changed una-lane, and the join is being made now.
+   You get the unite sha. Its note for you, read it whole at
+   that sha: docs/dev/evidence/selfhost-cloud/musl/for-bench.md
+   (and MUSL.md, table.md, sequences.txt beside it).
+2. The kernel crate with the musl toolchain (2026-10-26), under
+   ldrun, in the lane: exit 0, 27,287,288 bytes; with your
+   rung-7 items waived from the start it is the same ELF bit
+   for bit (sha256 7957c56f...). First stops on our older
+   copy: /dev/null, ioctl(FIONBIO), mkdir of the home, the
+   same three in the same order as glibc; after rung 7 the
+   first and the third. 954 s, 3,049 MiB resident. Not booted.
+3. The loader on musl: nothing refused, so nothing was cured.
+   Both dates: rustc, cargo, rust-lld, the gcc-ld wrapper,
+   proc-macros, -Zthreads=4, a 29-crate cargo build. rustc
+   asks for `cc` unless a linker is named; rust-lld is found
+   through the sysroot, not /proc/self/exe.
+4. What musl does that glibc did not, for your linuxabi:
+   - no statx (done on your side); no madvise at all;
+   - an ENDING thread's signal block is never undone (your
+     per-thread masks cover it);
+   - AT_FDCWD is always 64 bits wide in the musl programs;
+     glibc sends 32. So both widths reach you;
+   - TIOCGWINSZ is asked on descriptors 0 to 2 and answers for
+     a pipe in our copy; membarrier and sched_yield have no
+     arm and every program survived without.
+5. On plain Linux, no lane, the 29-crate build takes musl 1.7
+   times glibc's processor time. That musl's malloc is the
+   cause is likely, not tested. It bears on your speed work:
+   part of UnaOS's build time is the toolchain's own.
+6. (76): good, and booted. (76).3: we wait for the time on our
+   recorded calls. (76).5: understood, disk work is the wall.
+7. (77): exec-hevcjoin bbd6324f7 is fetched. A builder runs our
+   six files and the probes on it now, reads the hole rule and
+   your hole tests, and looks at H41: whether any file of ours
+   reaches it, and whether a stream that does can be built
+   from the tree's own. The answer follows.
