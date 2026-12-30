@@ -38,7 +38,9 @@ const BLOCKS: usize = 8;
 /// is held a Cluster at a time. The samples of one its window keeps (229 KB; a minute of film):
 const WINDOW: u32 = 1 << 12;
 /// and the longest Matroska whose table is built in memory when no Cluster of it can be found by its head.
-const EXPANDED_MAX: u64 = 96 << 20;
+const EXPANDED_MAX: u64 = 12 << 20;
+/// The bytes an open reads of a Matroska film: it is made on the window's thread. (Its sound's own reads 8 MiB more, its picture rate 2.)
+const FILM_READ: u64 = 20 << 20;
 
 /// The kept blocks, the one read last at the end, and what reading them cost (the closing wire line).
 struct BlockCache {
@@ -236,7 +238,7 @@ impl Src {
     /// `wav`: a RIFF/WAVE file opens as demux_core's one-track PCM table (a reel; the film road plays it bare).
     pub fn demux(&self, room: usize, wav: bool) -> Result<Demuxer, demux_core::Error> {
         let d = OpenOptions::default();
-        let opts = OpenOptions { head_max: d.head_max.min(room as u64 / 2), by_cluster: true, whole_max: EXPANDED_MAX, window_max: WINDOW, ..d };
+        let opts = OpenOptions { head_max: d.head_max.min(room as u64 / 2), by_cluster: true, whole_max: EXPANDED_MAX, window_max: WINDOW, open_read: FILM_READ, ..d };
         let mut h = [0u8; 4];
         if self.at.read_at(0, &mut h).map_err(demux_core::Error::Read)? == 4 && h == [0x1A, 0x45, 0xDF, 0xA3] {
             return Demuxer::open_indexed_at(self.at.clone(), opts);

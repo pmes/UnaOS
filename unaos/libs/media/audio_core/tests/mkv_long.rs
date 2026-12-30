@@ -170,7 +170,7 @@ fn long(way: Way) -> Arc<Long> {
 }
 
 fn player() -> OpenOptions {
-    OpenOptions { by_cluster: true, whole_max: 1 << 20, window_max: 1 << 12, head_max: 16 << 20, ..Default::default() }
+    OpenOptions { by_cluster: true, whole_max: 1 << 20, window_max: 1 << 12, head_max: 16 << 20, open_read: 20 << 20, ..Default::default() }
 }
 
 /// The sound from frame `from` to `to` (or its end), held to its numbers.
@@ -205,7 +205,9 @@ fn a_matroska_of_four_gibibytes_is_held_a_cluster_at_a_time() {
         assert!(film.len() > 4 << 30);
         let before = LIVE.get().0;
         LIVE.set((before, before));
-        let mut d = Demuxer::open_indexed_at(film.clone(), player()).unwrap_or_else(|e| panic!("{way:?}: {e}"));
+        // (the length of a film of 20 MiB Clusters that states none is an estimate within a player's limit: held in the test of a late sound)
+        let o = if way.duration || way.cluster == CLUSTER { player() } else { OpenOptions { open_read: u64::MAX, ..player() } };
+        let mut d = Demuxer::open_indexed_at(film.clone(), o).unwrap_or_else(|e| panic!("{way:?}: {e}"));
         assert!(d.by_cluster() && !d.index().is_empty() == cues, "{way:?}");
         assert_eq!(d.duration_ns() / 1_000_000_000, FILM_S);
         assert_eq!((d.first_pts(0), d.first_pts(1)), (Ok(Some(0)), Ok(Some(0))));
@@ -304,26 +306,166 @@ fn a_sound_much_shorter_than_its_film_is_opened_and_sought_in_few_reads() {
     }
 }
 
-/// MKVLATESOUND: a sound that begins an hour and a half into a film of three is found, and opened, without the film being read up to it.
+/// What a player asks of a film before it plays, in its order: the bytes it reads for it. (user-stria's `Session::open`.)
+fn opened(film: &Arc<dyn Counted>) -> (Demuxer, Result<Box<dyn Source>, Error>, u64) {
+    let mut d = Demuxer::open_indexed_at(film.clone().file(), player()).expect("opens");
+    d.try_fill_colour(|_, _| None).expect("reads");
+    d.first_pts(0).expect("reads");
+    let mut rate = d.share();
+    let limit = rate.limit_reads(2 << 20);
+    for _ in 0..24 {
+        if !matches!(rate.try_next_of(0), Ok(Some(_))) {
+            break;
+        }
+    }
+    rate.end_limit(limit);
+    let s = open_demuxed(d.share());
+    d.first_pts(1).expect("reads");
+    (d, s, film.count())
+}
+trait Counted: Send + Sync {
+    fn file(self: Arc<Self>) -> Arc<dyn ReadAt>;
+    fn count(&self) -> u64;
+}
+impl Counted for Long {
+    fn file(self: Arc<Self>) -> Arc<dyn ReadAt> {
+        self
+    }
+    fn count(&self) -> u64 {
+        self.read.load(Relaxed)
+    }
+}
+/// The most a player's open reads.
+const OPEN: u64 = 32 << 20;
+
+/// D46 of the review of eb5fe3ca9 (MKVLATESOUND): the open of a film whose sound begins an hour and a half in reads no more than another's,
+/// whatever its Clusters are; the sound is silent until it begins, and is at its time in play and after a seek.
 #[test]
-fn a_late_sound_is_opened_in_few_reads() {
-    for way in [CUED, BARE, Way { sized: false, ..BARE }] {
-        let begins = 5437;
-        let film = long(Way { begins, ..way });
-        let d = Demuxer::open_indexed_at(film.clone(), player()).unwrap_or_else(|e| panic!("{way:?}: {e}"));
-        film.read.store(0, Relaxed);
-        let first = (begins * RATE).div_ceil(PACK) * PACK;
-        let at = d.first_pts(1).expect("reads").expect("a sound");
-        assert!(at.abs_diff((first * 1_000_000_000 / RATE) as i64) <= 1_000_000, "{way:?}: {at}");
-        let found = film.read.swap(0, Relaxed);
+fn a_late_sound_is_placed_when_it_is_met() {
+    let ways = [CUED, BARE, Way { sized: false, ..BARE }, Way { sized: false, duration: true, ..BARE }, Way { cluster: 20 << 20, ..BARE }, Way { cluster: 20 << 20, sized: false, ..BARE }, Way { cluster: 20 << 20, ..CUED }];
+    for way in ways {
+        for begins in [0, 5437] {
+            let film = long(Way { begins, ..way });
+            let (d, s, read) = opened(&(film.clone() as Arc<dyn Counted>));
+            let name = format!("{way:?}, a sound from {begins} s");
+            eprintln!("DEMUXSIZE {name}: {read} B read by a player's open; {} s long", d.duration_ns() / 1_000_000_000);
+            assert!(read <= OPEN, "{name}: {read}");
+            assert!((d.duration_ns() / 1_000_000_000).abs_diff(FILM_S) < 60, "{name}: {}", d.duration_ns());
+            let mut s = s.expect("the sound opens");
+            if begins == 0 {
+                continue;
+            }
+            let first = (begins * RATE).div_ceil(PACK) * PACK;
+            assert!((s.info().frames.expect("a length") / RATE).abs_diff(FILM_S) < 60, "{name}");
+            // sought before it, into it, and before it again: silence, then each frame within a tick of its own time
+            let mut pcm = Pcm::default();
+            for to in [first - 3 * RATE, first + 1000 * RATE, 100 * RATE, first - RATE] {
+                let p = s.seek(to).expect("seeks").expect("a place");
+                assert!(p.sample <= to && to - p.sample < 2 * PACK, "{name}: {to} {}", p.sample);
+                let mut at = p.sample;
+                while at < to + 5 * RATE && s.block(&mut pcm).expect("a block") {
+                    for i in 0..pcm.frames as u64 {
+                        let (x, t) = ((pcm.flt[0][i as usize] * 32768.0) as i16, at + i);
+                        if t + 96 < first {
+                            assert_eq!(x, 0, "{name}: frame {t}");
+                        } else if t > first + 96 {
+                            assert!((x.wrapping_sub(t as i16) as i32).abs() <= 96, "{name}: frame {t} is {x}");
+                        }
+                    }
+                    at += pcm.frames as u64;
+                }
+                assert!(at >= to + 5 * RATE, "{name}");
+            }
+        }
+    }
+}
+
+/// 64 small Clusters with pictures, one of 2 GB of Voids with a picture here and there, and the sound in a last one at a time near 2^63 ns.
+struct Trap {
+    head: Vec<u8>,
+    tail: Vec<u8>,
+    read: AtomicU64,
+}
+const TRAP: u64 = 2 << 30;
+impl ReadAt for Trap {
+    fn len(&self) -> u64 {
+        self.head.len() as u64 + TRAP + self.tail.len() as u64
+    }
+    fn read_at(&self, at: u64, b: &mut [u8]) -> Result<usize, ReadFault> {
+        const UNIT: u64 = 32 << 10;
+        let mut unit = [&[0xA3, 0x85, 0x81, 0, 0, 0x80, 1][..], &[0xEC], &(0x0100_0000_0000_0000u64 | (UNIT - 16)).to_be_bytes()].concat();
+        unit.resize(UNIT as usize, 0);
+        for (i, x) in b.iter_mut().enumerate() {
+            let p = at + i as u64;
+            *x = match p.checked_sub(self.head.len() as u64) {
+                None => self.head[p as usize],
+                Some(q) if q < TRAP => unit[(q % UNIT) as usize],
+                Some(q) => match self.tail.get((q - TRAP) as usize) {
+                    Some(x) => *x,
+                    None => return Ok(i),
+                },
+            };
+        }
+        self.read.fetch_add(b.len() as u64, Relaxed);
+        Ok(b.len())
+    }
+}
+impl Counted for Trap {
+    fn file(self: Arc<Self>) -> Arc<dyn ReadAt> {
+        self
+    }
+    fn count(&self) -> u64 {
+        self.read.load(Relaxed)
+    }
+}
+
+/// D47 of the same review: a file made to have a big Cluster read again and again: its whole open keeps to the same number of bytes.
+#[test]
+fn a_made_file_has_no_more_read_at_its_open() {
+    let of = long(Way { cues: false, duration: false, ..CUED });
+    let block = |track: u8, len: usize| el(&[0xA3], &[&[0x80 | track, 0, 0, 0x80][..], &vec![1; len]].concat());
+    let time = |t: u64| el(&[0xE7], &t.to_be_bytes());
+    for sized in [true, false] {
+        for before in [0, 64] {
+            let mut head = of.head.clone();
+            let seg = head.windows(4).position(|w| w == [0x18, 0x53, 0x80, 0x67]).expect("a Segment");
+            head[seg + 4..seg + 12].copy_from_slice(&0x01FF_FFFF_FFFF_FFFFu64.to_be_bytes());
+            for i in 0..before {
+                head.extend(el(&[0x1F, 0x43, 0xB6, 0x75], &[time(i * 1000), block(1, 20)].concat()));
+            }
+            head.extend([0x1F, 0x43, 0xB6, 0x75]);
+            let t = time(before * 1000);
+            head.extend((if sized { 0x0100_0000_0000_0000 | (TRAP + t.len() as u64) } else { 0x01FF_FFFF_FFFF_FFFF }).to_be_bytes());
+            head.extend(t);
+            let tail = el(&[0x1F, 0x43, 0xB6, 0x75], &[time((1 << 63) / 1_000_000 - 100_000), block(2, 2048), block(1, 20)].concat());
+            let file = Arc::new(Trap { head, tail, read: AtomicU64::new(0) });
+            let (_, s, read) = opened(&(file.clone() as Arc<dyn Counted>));
+            eprintln!("DEMUXSIZE a trap, sizes {sized}, {before} before it: {read} B read by the open, a sound {}", s.is_ok());
+            assert!(read <= OPEN, "sizes {sized}, {before}: {read}");
+        }
+    }
+}
+
+/// D45 of the same review: a film with 16-bit PCM and one with Opus, joined: not a frame of the second is played as samples.
+#[test]
+fn opus_behind_pcm_is_not_played_as_samples() {
+    let pcm: Vec<i16> = (0..240_000).map(|i| (i as i16) | 1).collect();
+    let (head, pk) = opus();
+    for unknown in [false, true] {
+        let o = MkvOptions { unknown_size_cluster: unknown, unknown_size_segment: unknown, duration: !unknown, ..Default::default() };
+        let one = build::mkv(&[build::pcm16_track(1, 48_000, 1, &pcm, 960)], &o);
+        let two = sound("A_OPUS", head.clone(), 48_000, 1, &pk, 2, &o);
+        let f = [&one[..], &two].concat();
+        let file = Arc::new(File(f, u64::MAX, AtomicU64::new(0)));
+        let d = Demuxer::open_indexed_at(file, player()).expect("opens");
         let mut s = open_demuxed(d.share()).expect("the sound opens");
-        let open = film.read.swap(0, Relaxed);
-        let mut pcm = Pcm::default();
-        assert!(s.block(&mut pcm).expect("a block"));
-        assert_eq!((pcm.flt[0][0] * 32768.0) as i16, first as i16);
-        assert!(s.info().frames.expect("a length").abs_diff(TOTAL - first) < RATE, "{way:?}");
-        eprintln!("DEMUXSIZE a sound that begins at {begins} s, {way:?}: found by {found} B read, opened by {open}");
-        assert!(found < 256 << 20 && open < 300 << 20, "{way:?}: {found} {open}");
+        for from in [0, 200_000] {
+            let at = s.seek(from).expect("seeks").expect("a place").sample;
+            let out = all_of(&mut *s);
+            assert!(out.len() as u64 + at >= 240_000 && out[..(240_000 - at) as usize] == pcm[at as usize..], "unknown sizes {unknown}, from {from}: {}", out.len());
+            assert!(out[(240_000 - at) as usize..].iter().all(|&x| x == 0), "unknown sizes {unknown}, from {from}: Opus is played");
+        }
+        assert!(d.damage().expect("by Cluster").other_kind(), "unknown sizes {unknown}");
     }
 }
 
@@ -399,6 +541,7 @@ fn places_do_not_wrap() {
     let head = bytes(&[0x1A, 0x45, 0xDF, 0xA3], &bytes(&[0x42, 0x82], b"matroska"));
     let track = [bytes(&[0xD7], &[1]), bytes(&[0x83], &[2]), bytes(&[0x86], b"A_PCM/INT/LIT"), bytes(&[0xE1], &[bytes(&[0xB5], &4_000_000_000f64.to_be_bytes()), bytes(&[0x9F], &[1]), bytes(&[0x62, 0x64], &[16])].concat())].concat();
     let at = |t: u64| bytes(&[0x1F, 0x43, 0xB6, 0x75], &[bytes(&[0xE7], &t.to_be_bytes()), bytes(&[0xA3], &[&[0x81, 0, 0, 0x80][..], &[1; 64]].concat())].concat());
+    let mut asked = 0;
     for t in [1u64 << 62, i64::MAX as u64 - 2_000_000_000] {
         let body = [bytes(&[0x15, 0x49, 0xA9, 0x66], &bytes(&[0x2A, 0xD7, 0xB1], &1u32.to_be_bytes())), bytes(&[0x16, 0x54, 0xAE, 0x6B], &bytes(&[0xAE], &track)), at(0), at(t), at(t + 1_000_000_000)].concat();
         let f = [head.clone(), bytes(&[0x18, 0x53, 0x80, 0x67], &body)].concat();
@@ -407,10 +550,11 @@ fn places_do_not_wrap() {
         for to in [0, u64::MAX, 1 << 62] {
             let _ = s.seek(to);
             for _ in 0..50 {
-                let _ = s.block(&mut p);
+                asked += s.block(&mut p).is_ok_and(|b| b) as u32;
             }
         }
     }
+    assert!(asked > 0, "neither file was opened and played: nothing was tested");
 }
 
 /// D31 of the same review: a Cluster passed over: the sound is silent for as long, and goes on beside its pictures.

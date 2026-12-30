@@ -23,7 +23,7 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use demux_core::{Codec as DCodec, Demuxer, Format as DFormat, Near, Next, Sample, TrackKind};
+use demux_core::{Codec as DCodec, Demuxer, First, Format as DFormat, Near, Next, Sample, TrackKind};
 
 use crate::io::Read;
 use crate::{Codec, Format, Info, Pcm, SeekPoint};
@@ -37,6 +37,7 @@ fn err(e: demux_core::Error) -> Error {
         demux_core::Error::Unsupported(m) => Error::Unsupported(m),
         demux_core::Error::Truncated => Error::Invalid("mp4: truncated container"),
         demux_core::Error::UnknownFormat => Error::Invalid("mp4: not an ISOBMFF file"),
+        e if demux_core::past_limit(&e) => MORE,
         demux_core::Error::Read(_) => Error::Io, // DEMUX-READ-SPANS (SR1423): the byte source failed
         demux_core::Error::TooBig { .. } => Error::Unsupported(if e.why() == demux_core::Why::Memory { NO_LIST } else { TOO_BIG }),
     }
@@ -839,6 +840,8 @@ struct ByCluster {
     given: u64,
     /// Sound is being passed over so, up to its own time.
     over: bool,
+    /// Where the sound begins is not known: nothing is counted from its first packet.
+    late: bool,
     /// A seek ended where there is no sound: the packets before `place` are passed over.
     amid: bool,
     /// The last seek's place is exact: counted from the first packet, or on a grid wider than the times' tick.
@@ -900,6 +903,10 @@ const QUIET: u64 = 4096;
 /// How far before its target a search lands, and the packets it takes at least (the last one met ends it too).
 const BEFORE_NS: i64 = 150_000_000;
 const TAKEN: usize = 8;
+/// More of the film was to be read than [`OPEN_READ`].
+const MORE: Error = Error::Unsupported("matroska: a sound far into the film");
+/// The bytes of the film an open of its sound reads.
+const OPEN_READ: u64 = 8 << 20;
 /// The packets the open takes the skew from.
 const FIRST: usize = 64;
 
@@ -952,17 +959,48 @@ impl ByCluster {
         if rate == 0 {
             return Err(Error::Unsupported("matroska: a sound of no rate"));
         }
-        let mut begin = i64::MIN;
-        if d.by_cluster() {
-            let Some(p) = d.first_pts(ti).map_err(err)? else { return Err(Error::Unsupported(NONE_MET)) };
-            begin = d.tracks()[ti].to_ns(p);
+        let mut t = ByCluster { d, ti, rate: rate as u64, step: step.max(1), len_of, skew: [0; 2], ends: false, total: 0, first: u64::MAX, last: None, trims: step > 0, queue: Default::default(), buf: Vec::new(), failed: None, last_discard: 0, ready: None, place: 0, before: None, given: 0, over: false, quiet: 0, quiet_max: QUIET_MAX_S * rate as u64, amid: false, exact: true, late: false };
+        if !t.d.by_cluster() {
+            t.place(i64::MIN)?;
+            return Ok(t);
         }
-        let mut t = ByCluster { d, ti, rate: rate as u64, step: step.max(1), len_of, skew: [0; 2], ends: false, total: 0, first: u64::MAX, last: None, trims: step > 0, queue: Default::default(), buf: Vec::new(), failed: None, last_discard: 0, ready: None, place: 0, before: None, given: 0, over: false, quiet: 0, quiet_max: QUIET_MAX_S * rate as u64, amid: false, exact: true };
+        let limit = t.d.limit_reads(OPEN_READ);
+        let placed = t.d.first_met(ti).map_err(err).and_then(|f| match f {
+            First::At(p) => t.place(t.d.tracks()[ti].to_ns(p)).map(|()| true),
+            First::Late(_) => Ok(false),
+            First::Never => Err(Error::Unsupported(NONE_MET)),
+        });
+        t.d.end_limit(limit);
+        match placed {
+            Ok(true) => {}
+            // more was to be read for it than an open may: it is met as the film is played
+            Ok(false) | Err(MORE) => t.later()?,
+            Err(e) => return Err(e),
+        }
+        Ok(t)
+    }
+    /// The sound is silent from the film's beginning until its first packet is met.
+    fn later(&mut self) -> Result<()> {
+        let at = match self.d.first_met(self.ti).map_err(err)? {
+            First::At(p) | First::Late(p) => self.samples_of(self.d.tracks()[self.ti].to_ns(p)),
+            First::Never => 0,
+        };
+        // no packet is the first one, by its byte
+        (self.skew, self.first, self.last, self.late) = ([at; 2], u64::MAX - 1, None, true);
+        self.total = self.samples_of(self.d.duration_ns().min(i64::MAX as u64) as i64).saturating_sub(at).max(0) as u64;
+        self.queue.clear();
+        self.stand(0);
+        (self.amid, self.exact) = (true, false);
+        self.top(i64::MIN)
+    }
+    /// The first packets, which begin at `begin` (ns), say how the sound is timed; its end, how long it is.
+    fn place(&mut self, begin: i64) -> Result<()> {
+        let t = self;
         t.top(begin)?;
         let met = t.meet(i64::MIN, FIRST)?;
         let Some(m) = met.first() else { return Err(Error::Unsupported(NONE_MET)) };
         t.first = m.s.offset;
-        if step == 0 {
+        if !t.trims {
             // PCM: the packets are of one length, or on no grid
             t.step = if m.len > 0 && met[..met.len() - 1].iter().all(|x| x.len == m.len) { m.len } else { 1 };
         }
@@ -975,8 +1013,7 @@ impl ByCluster {
             Ok(None) | Err(_) => t.samples_of(t.d.duration_ns().min(i64::MAX as u64) as i64).saturating_sub(t.skew[t.ends as usize]).max(0) as u64,
         };
         t.queue.clear();
-        t.top(begin)?;
-        Ok(t)
+        t.top(begin)
     }
     /// The cursor before the first packet, which begins at `begin` (ns): by its Cluster when that is far into the film.
     fn top(&mut self, begin: i64) -> Result<()> {
@@ -1258,7 +1295,8 @@ impl ByCluster {
         let least = overlap as usize;
         let mut back = Back::new(ns, self.d.file_len());
         let (met, base) = loop {
-            if self.d.try_seek_near(self.ti, back.from()?, AFAR).map_err(err)? == Near::Far {
+            let near = self.d.try_seek_near(self.ti, back.from()?, AFAR).map_err(err)?;
+            if near == Near::Far || self.late && near == Near::Nowhere {
                 // no sound here, nor for long before: silence from `at` to the next packet there is
                 self.queue.clear();
                 self.stand(at);

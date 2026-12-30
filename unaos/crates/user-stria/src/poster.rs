@@ -30,6 +30,8 @@ const PATH: &str = "/dev/quicklook/poster";
 const LINES_MAX: usize = 1024;
 /// The packets a head-opened film's frame rate is read from (its table is not walked, so it states no count).
 const RATE_PACKETS: usize = 24;
+/// The bytes of the film read for them at most.
+const RATE_READ: u64 = 2 << 20;
 
 /// `stria poster <file> <w>x<h>`: the file and the box; `stria facts <file>`: the file.
 fn asked() -> Option<(String, Option<(usize, usize)>)> {
@@ -248,15 +250,11 @@ pub fn rate(d: &mut Demuxer, vt: &Track) -> u64 {
         return (vt.sample_count as u128 * 100_000_000_000 / ns as u128) as u64;
     }
     let (mut d, mut t) = (d.share(), Vec::new());
-    for _ in 0..8 * RATE_PACKETS {
-        match d.try_next_packet() {
-            Ok(Some(p)) if p.track == vt.id => t.push(vt.to_ns(p.pts)),
-            Ok(Some(_)) => {}
-            _ => break,
-        }
-        if t.len() == RATE_PACKETS {
-            break;
-        }
+    let _limit = d.limit_reads(RATE_READ);
+    let Some(i) = d.track_index(vt.id) else { return 0 };
+    while t.len() < RATE_PACKETS {
+        let Ok(Some(s)) = d.try_next_of(i) else { break };
+        t.push(vt.to_ns(s.pts));
     }
     t.sort_unstable();
     // presentation times out of order at the end of the run read: the first half stands

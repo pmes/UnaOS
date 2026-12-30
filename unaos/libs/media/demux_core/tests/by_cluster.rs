@@ -7,7 +7,7 @@
 mod spans_src;
 
 use demux_core::build::{self, MkvOptions};
-use demux_core::{Demuxer, Near, Next, OpenOptions, Packet};
+use demux_core::{Demuxer, First, Near, Next, OpenOptions, Packet};
 use spans_src::Src;
 
 fn opts(window_max: u32) -> OpenOptions {
@@ -186,7 +186,8 @@ fn a_recording_cut_in_its_last_cluster_plays_to_the_cut() {
     }
 }
 
-/// A sound that begins after 64 Clusters and is not in the last one is found; one that is only declared is not.
+/// A sound that begins some Clusters in is found; one that is only declared is not; one that begins past what is read for it is late, and
+/// silent from the film's beginning.
 #[test]
 fn a_late_sound_is_found() {
     let pcm: Vec<i16> = (0..48_000).map(|i| i as i16).collect();
@@ -197,9 +198,15 @@ fn a_late_sound_is_found() {
     }
     let mut none = late.clone();
     none.samples.clear();
-    let of = |t| build::mkv(&[build::test_pattern_track(1, 160, 120, 25, 250, 25), t], &MkvOptions { cluster_blocks: 1, ..Default::default() });
-    assert_eq!(held(of(late)).first_pts(1), Ok(Some(6_000_000_000)));
-    assert_eq!(held(of(none)).first_pts(1), Ok(None));
+    let of = |t: &build::MediaTrack, n| build::mkv(&[build::test_pattern_track(1, 160, 120, 25, 250, 25), t.clone()], &MkvOptions { cluster_blocks: n, ..Default::default() });
+    let d = held(of(&late, 30));
+    assert_eq!((d.first_met(1), d.first_pts(1)), (Ok(First::At(6_000_000_000)), Ok(Some(6_000_000_000))));
+    let d = held(of(&none, 30));
+    assert_eq!((d.first_met(1), d.first_pts(1)), (Ok(First::Never), Ok(None)));
+    assert_eq!((d.first_met(9), d.first_pts(9)), (Ok(First::Never), Ok(None))); // no such track
+    // a Cluster a picture: each costs a reader's window
+    let d = held(of(&late, 1));
+    assert_eq!((d.first_met(1), d.share().first_pts(1)), (Ok(First::Late(0)), Ok(Some(0))));
 }
 
 /// Two recordings joined, 0-100 s and 0-20 s: a time only the first has is found in the first, from a fresh open and after the second
@@ -482,7 +489,8 @@ fn a_tail_behind_a_whole_film_is_no_damage() {
             f[from..].iter_mut().zip(junk.iter().cycle()).for_each(|(a, b)| *a = *b);
             let mut d = held(f);
             packets(&mut d, usize::MAX);
-            assert!(hurt(&d) || !duration, "a Duration {duration}, unknown sizes {unknown}");
+            // with no Duration stated, a third of the file is more than a tail
+            assert!(hurt(&d), "a Duration {duration}, unknown sizes {unknown}");
         }
     }
 }
@@ -503,4 +511,118 @@ fn a_track_that_ended_is_not_looked_for_through_the_film() {
     let Near::Key(k) = d.try_seek_near(1, 9_000_000_000, u64::MAX).expect("reads") else { panic!("a sound") };
     assert!((900_000_000..1_000_000_000).contains(&k));
     assert!(matches!(d.try_next_until(1, 0), Ok(Next::Sample(_))));
+}
+
+/// D45 of the review of eb5fe3ca9: a recording of another kind put behind a film: the film ends there, in its length, in play and in every
+/// seek, and says so; not one packet of the other is handed out. One whose head differs in nothing a decoder is opened with goes on.
+#[test]
+fn a_recording_of_another_kind_ends_the_film() {
+    let pcm: Vec<i16> = (0..480_000).map(|i| i as i16).collect();
+    let avc = |sps: u8, w: u16, id: u32| {
+        let mut t = build::test_pattern_track(id, w, 120, 25, 250, 25);
+        (t.spec.codec_id, t.spec.config) = ("V_MPEG4/ISO/AVC", vec![1, 100, 0, sps, 0xFF, 0xE1, 0, 1, 0x67, 1, 0, 1, 0x68]);
+        t
+    };
+    let sound = |id| build::pcm16_track(id, 48_000, 1, &pcm, 960);
+    let opus = |id| {
+        let mut t = sound(id);
+        (t.spec.codec_id, t.spec.config, t.spec.bit_depth) = ("A_OPUS", b"OpusHead\x01\x01\0\0\x80\xBB\0\0\0\0\0".to_vec(), 0);
+        t
+    };
+    let mut stereo = build::pcm16_track(2, 48_000, 2, &pcm, 960);
+    stereo.samples.truncate(200);
+    let first = [avc(30, 160, 1), sound(2)];
+    let others = [
+        ("the same", vec![avc(30, 160, 1), sound(2)], true),
+        ("other settings", vec![avc(31, 160, 1), sound(2)], false),
+        ("another size", vec![avc(30, 320, 1), sound(2)], false),
+        ("Opus", vec![avc(30, 160, 1), opus(2)], false),
+        ("stereo", vec![avc(30, 160, 1), stereo], false),
+        ("another rate", vec![avc(30, 160, 1), build::pcm16_track(2, 44_100, 1, &pcm, 960)], false),
+        ("the numbers changed over", vec![sound(1), avc(30, 160, 2)], false),
+        ("no sound", vec![avc(30, 160, 1)], false),
+    ];
+    let live = MkvOptions { unknown_size_cluster: true, unknown_size_segment: true, duration: false, ..Default::default() };
+    for (way, o) in [("sizes", MkvOptions::default()), ("sizes, no Duration", MkvOptions { duration: false, ..Default::default() }), ("no sizes", live.clone()), ("no sizes, a Duration", MkvOptions { duration: true, ..live })] {
+        let one = build::mkv(&first, &o);
+        let all = packets(&mut held(one.clone()), usize::MAX);
+        for (name, second, same) in &others {
+            let name = format!("{name}, {way}");
+            let two = build::mkv(second, &o);
+            // behind it; behind it past some bytes that are nothing; and a short one, which the open does not find by the times
+            let short = build::mkv(&second.iter().map(|t| build::MediaTrack { samples: t.samples[..20].to_vec(), ..t.clone() }).collect::<Vec<_>>(), &o);
+            for (k, f) in [[&one[..], &two].concat(), [&one[..], &[0xFF; 300], &two].concat(), [&one[..], &short, &one].concat()].into_iter().enumerate() {
+                if k == 1 && way.starts_with("sizes") {
+                    continue; // the file is its Segment there, and what is behind that is not looked through
+                }
+                let mut d = held(f.clone());
+                let mut late = d.share();
+                let got = packets(&mut d, usize::MAX);
+                if *same {
+                    assert!(got.len() > all.len() && !d.damage().unwrap().other_kind(), "{name} {k}");
+                    continue;
+                }
+                assert!(d.damage().unwrap().other_kind(), "{name} {k}: it is not said");
+                assert!(got == all, "{name} {k}: {} packets of {}", got.len(), all.len());
+                if way.starts_with("sizes") {
+                    assert!(d.duration_ns().abs_diff(10_000_000_000) < 50_000_000, "{name} {k}: {}", d.duration_ns());
+                }
+                // once one reader has met it, every one keeps to the film; and so does a new open of a file that says its sizes
+                let mut fresh = held(f);
+                for d in [&mut d, &mut late, &mut fresh].into_iter().take(if way.starts_with("sizes") { 3 } else { 2 }) {
+                    for t in [12i64, 25, 9, 3] {
+                        let at = d.try_seek_track(0, t * 1_000_000_000).expect("seeks").expect("a key");
+                        assert_eq!(at, t.min(9) * 1_000_000_000, "{name} {k}: {t} s");
+                        assert_eq!(packets(d, usize::MAX).last(), all.last(), "{name} {k}: from {t} s");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A file of zeros with a few bytes in it, and the bytes read of it.
+struct Holes(u64, Vec<(u64, Vec<u8>)>, std::sync::atomic::AtomicU64);
+
+impl demux_core::ReadAt for Holes {
+    fn len(&self) -> u64 {
+        self.0
+    }
+    fn read_at(&self, at: u64, b: &mut [u8]) -> Result<usize, demux_core::ReadFault> {
+        let n = b.len().min((self.0 - at) as usize);
+        b[..n].fill(0);
+        for (from, v) in &self.1 {
+            let (lo, hi) = (at.max(*from), (at + n as u64).min(from + v.len() as u64));
+            if lo < hi {
+                b[(lo - at) as usize..(hi - at) as usize].copy_from_slice(&v[(lo - from) as usize..(hi - from) as usize]);
+            }
+        }
+        self.2.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+        Ok(n)
+    }
+}
+
+/// D48 of the same review: 4 GB of a Void between two Clusters are stepped over, by the pictures' reader and by the sound's.
+#[test]
+fn a_void_between_two_clusters_is_not_read() {
+    let f = film(&MkvOptions { cues: false, unknown_size_segment: true, ..Default::default() }, 25);
+    let all = packets(&mut held(f.clone()), usize::MAX);
+    let at = clusters(&f);
+    let cut = at[at.len() / 2];
+    let gap = 4u64 << 30;
+    let void = [&[0xEC][..], &(0x0100_0000_0000_0000 | (gap - 9)).to_be_bytes()].concat();
+    let file = std::sync::Arc::new(Holes(f.len() as u64 + gap, vec![(0, f[..cut].to_vec()), (cut as u64, void), (cut as u64 + gap, f[cut..].to_vec())], Default::default()));
+    let mut d = Demuxer::open_indexed_at(file.clone(), OpenOptions { open_read: 20 << 20, ..opts(1 << 12) }).expect("opens");
+    let mut s = d.share();
+    let got = packets(&mut d, usize::MAX);
+    assert!(got == all && !hurt(&d), "{} of {}", got.len(), all.len());
+    while s.try_next_of(1).expect("reads").is_some() {}
+    let read = file.2.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(read < 32 << 20, "{read} B read of {} B that are the film", f.len());
+    // a seek looks through no more than one probe's part of it
+    for t in [2i64, 8, 5] {
+        assert_eq!(d.try_seek_track(0, t * 1_000_000_000), Ok(Some(t * 1_000_000_000)));
+    }
+    let read = file.2.load(std::sync::atomic::Ordering::Relaxed) - read;
+    assert!(read < 256 << 20, "{read} B read by three seeks");
 }

@@ -258,3 +258,31 @@ thumb_core's `thumbs` cases whose vectors are not staged here. Type-checked: ker
 the sources before this round. Not run: the player (D38's pictures, `Sound::beside`, D42's sentence), any boot, the dependents. Kernel road: the
 seven functions cut out of 2784ecb04 and of this tree are the same text, and so are `Format`, `TrackKind`, `Error`; mime.rs, read.rs, mp4.rs,
 audio_core/src/lib.rs and unaos/crates/kernel are not in the diff.
+
+ROUND 9 (review of eb5fe3ca9: D45-D49).
+Loops added or changed:
+  mkv.rs other_kind        64 elements of a Segment's head at most, forward, up to its first Cluster
+  mkv.rs head_in           from element to element by their sizes; only from the first that is none on, 32 KiB a turn less 3, to `to`
+  mkv.rs probe_find        a probe looks through 64 MiB; past them (Clusters of a stated size) the search goes on by the sizes
+  lib.rs search_first      one Cluster forward a turn, 4 MiB together
+  at.rs Meter::read_at     a compare and exchange, tried again when another reader took bytes meanwhile
+Gone: the late sound's 16 places and halves (lib.rs first_by_cluster).
+The open runs on the window's thread (main.rs open_film -> Session::open), so it is held to a number of bytes: 20 MiB for the film
+(5 of them kept for its first Cluster, half of the rest at most for joins), 8 MiB for its sound, 2 MiB each for the picture rate and the colour
+when the first Cluster did not fit. The largest open measured is 26,065,861 B.
+BYTES (audio_core mkv_long `a_late_sound_is_placed_when_it_is_met`: the calls of Session::open in their order, film and sound together, the sound
+from 0 s / from 1 h 30 min 37 s on):
+  Cues                                          6,134,372 /  6,316,644
+  no Cues, no Duration                         10,092,933 / 10,280,325
+  the same, Clusters of no size                12,172,615 / 10,278,277
+  no Cues, Clusters of no size                 10,370,248 /  6,246,600
+  Clusters of 20 MiB, no Duration              26,065,861 / 21,879,749   (length estimated: 10,828 s of 10,800 / 10,800)
+  the same, of no size                         26,065,349 / 21,877,701
+  Clusters of 20 MiB, Cues                      6,135,396 /  6,316,644
+  D47's made file (a Cluster of 2 GB)          25,134,113, or 13,632,565 with 64 small Clusters before it
+A first full run met a fault of this round: `first_met` and `first_pts` called each other without end for a track the file does not have
+(demuxsize `mutated_files_never_panic`, stack overflow). Cured; asked in by_cluster `a_late_sound_is_found`; everything below was run after it.
+Last run (host, debug, 15 min 21 s): demux_core, audio_core and thumb_core, 59 suites, 381 passed, 3 failed, 4 ignored. The three are thumb_core's
+`amberthumbs_*` cases whose vectors are not staged here. Type-checked: kernel and user-stria on both arches. Not run: the player (the sentence, a
+late sound heard), any boot, the dependents, the new tests on the sources before this round. Kernel road: the seven functions and three
+types cut out of 2784ecb04 and of this tree are the same text, and none of its files is in the diff.

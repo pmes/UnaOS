@@ -58,6 +58,9 @@ pub const FILM_NONE_STILL: &str = "Stria cannot show the picture of this film.";
 pub const FILM_SKIPPED: &str = "Part of this file is damaged. That part is skipped.";
 pub const FILM_SKIPPED_MUCH: &str = "Much of this file is damaged. Those parts are skipped.";
 
+/// The film ended before its file did: another recording was put behind it, whose pictures or sound are made in another way.
+pub const FILM_OTHER_KIND: &str = "The film ends here. The rest of this file is a recording of another kind.";
+
 /// The pictures stopped before their end; the sound may go on. They stand until a seek plays on.
 pub const PICTURES_READ: &str = "The pictures stopped: the file could not be read any further.";
 pub const PICTURES_ROOM: &str = "The pictures stopped: there is not enough memory for the next one.";

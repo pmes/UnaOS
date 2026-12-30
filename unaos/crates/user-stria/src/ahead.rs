@@ -126,6 +126,9 @@ impl Pics {
                 Ok(Some(p)) if p.track == self.vt.id => break Some(p),
                 Ok(Some(_)) => continue,
                 Ok(None) => {
+                    if self.d.damage().is_some_and(|d| d.other_kind()) {
+                        self.n.said = Some(crate::words::FILM_OTHER_KIND);
+                    }
                     ended = true;
                     break None;
                 }

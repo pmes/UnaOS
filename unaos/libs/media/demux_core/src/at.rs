@@ -20,6 +20,7 @@
 use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use crate::Error;
 
@@ -131,6 +132,9 @@ pub struct OpenOptions {
     /// DEMUXSIZE (SR10608): the most samples an index open's playing window keeps: past it the ones already played are let go
     /// ([`WINDOW_MAX`]).
     pub window_max: u32,
+    /// DEMUXSIZE (SR10603): with `by_cluster`, the most bytes an open of a source reads (no limit by default): what it would still look for
+    /// past them (the film's exact length, recordings put behind it) is met as the film is played.
+    pub open_read: u64,
 }
 
 /// DEMUXSIZE (SR10608): the default of [`OpenOptions::window_max`] (56 MiB; 2 hours of a film, 21 s of PCM stated a frame at a time).
@@ -148,7 +152,7 @@ pub const LAST_SCAN: u64 = 8 << 20;
 
 impl Default for OpenOptions {
     fn default() -> Self {
-        OpenOptions { head_max: HEAD_MAX, cueless_lazy: false, resync_window: RESYNC_WINDOW, resync_max: RESYNC_MAX, last_scan: LAST_SCAN, paged_table: true, page_cache: crate::table_at::PAGE_CACHE, run_max: RUN_MAX, by_cluster: false, whole_max: u64::MAX, window_max: WINDOW_MAX }
+        OpenOptions { head_max: HEAD_MAX, cueless_lazy: false, resync_window: RESYNC_WINDOW, resync_max: RESYNC_MAX, last_scan: LAST_SCAN, paged_table: true, page_cache: crate::table_at::PAGE_CACHE, run_max: RUN_MAX, by_cluster: false, whole_max: u64::MAX, window_max: WINDOW_MAX, open_read: u64::MAX }
     }
 }
 
@@ -211,6 +215,65 @@ impl Store {
     }
 }
 
+/// DEMUXSIZE (SR10603): a source that is read so far and no further ([`OpenOptions::open_read`], [`crate::Demuxer::limit_reads`]).
+pub(crate) struct Meter {
+    src: alloc::sync::Arc<dyn ReadAt>,
+    left: AtomicU64,
+}
+
+const PAST_LIMIT: &str = "more than may be read at once";
+
+/// The read went past a [`Meter`]; nothing is wrong with the source.
+pub fn past_limit(e: &Error) -> bool {
+    matches!(e, Error::Read(ReadFault::Gone(w)) if w == PAST_LIMIT)
+}
+
+impl Meter {
+    pub(crate) fn new(src: alloc::sync::Arc<dyn ReadAt>, bytes: u64) -> Meter {
+        Meter { src, left: AtomicU64::new(bytes) }
+    }
+}
+
+impl ReadAt for Meter {
+    fn len(&self) -> u64 {
+        self.src.len()
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
+        let n = buf.len() as u64;
+        let mut left = self.left.load(Relaxed);
+        loop {
+            let Some(rest) = left.checked_sub(n) else { return Err(ReadFault::Gone(String::from(PAST_LIMIT))) };
+            match self.left.compare_exchange_weak(left, rest, Relaxed, Relaxed) {
+                Ok(_) => break,
+                Err(now) => left = now,
+            }
+        }
+        self.src.read_at(offset, buf)
+    }
+    fn as_slice(&self) -> Option<&[u8]> {
+        self.src.as_slice()
+    }
+}
+
+/// A limit on what a demuxer reads, until [`crate::Demuxer::end_limit`].
+pub struct ReadLimit(Store);
+
+impl crate::Demuxer {
+    /// DEMUXSIZE (SR10603): from here on this demuxer, and each [`crate::Demuxer::share`] made of it meanwhile, read `bytes` of their source
+    /// together; a read past them is an [`Error::Read`]. (Bytes in hand are not read.)
+    pub fn limit_reads(&mut self, bytes: u64) -> ReadLimit {
+        let store = self.store.clone();
+        if let Store::At(s) = &store {
+            self.store = Store::At(alloc::sync::Arc::new(Meter::new(s.clone(), bytes)));
+        }
+        ReadLimit(store)
+    }
+    /// The limit is over.
+    pub fn end_limit(&mut self, l: ReadLimit) {
+        self.store = l.0;
+    }
+}
+
 /// DEMUX-READ-SPANS (SR1423): ONE parse's view of a file — the source's bytes borrowed (a memory open) or read through a
 /// bounded window (a face's source). Owned by the parse call; dropped with it.
 pub(crate) struct Fetch<'a> {
@@ -223,12 +286,14 @@ pub(crate) struct Fetch<'a> {
     win: Vec<u8>,
     /// DEMUXSIZE (SR10603): bytes read, and steps of a Cluster search ([`Fetch::spend`]).
     spent: u64,
+    /// What this parse's source may still read.
+    meter: Option<&'a Meter>,
 }
 
 impl<'a> Fetch<'a> {
     /// Over bytes in hand (the slice API: chapters, probe).
     pub(crate) fn slice(b: &'a [u8]) -> Fetch<'a> {
-        Fetch { src: None, mem: Some(b), len: b.len(), head_max: u64::MAX, run_max: RUN_MAX, win_at: 0, win: Vec::new(), spent: 0 }
+        Fetch { src: None, mem: Some(b), len: b.len(), head_max: u64::MAX, run_max: RUN_MAX, win_at: 0, win: Vec::new(), spent: 0, meter: None }
     }
     /// Over a source: borrowed when it is one slice, else through the window.
     pub(crate) fn source(src: &'a dyn ReadAt, opts: &OpenOptions) -> Result<Fetch<'a>, Error> {
@@ -236,7 +301,35 @@ impl<'a> Fetch<'a> {
             return Ok(Fetch { run_max: opts.run_max, ..Fetch::slice(b) });
         }
         let len = usize::try_from(src.len()).map_err(|_| Error::TooBig { what: "file", asked: src.len(), cap: usize::MAX as u64 })?;
-        Ok(Fetch { src: Some(src), mem: None, len, head_max: opts.head_max, run_max: opts.run_max, win_at: 0, win: Vec::new(), spent: 0 })
+        Ok(Fetch { src: Some(src), mem: None, len, head_max: opts.head_max, run_max: opts.run_max, win_at: 0, win: Vec::new(), spent: 0, meter: None })
+    }
+    /// Over a source that may be read so far only.
+    pub(crate) fn metered(m: &'a Meter, opts: &OpenOptions) -> Result<Fetch<'a>, Error> {
+        Ok(Fetch { meter: Some(m), ..Fetch::source(m, opts)? })
+    }
+    /// What may still be read.
+    pub(crate) fn left(&self) -> u64 {
+        self.meter.map_or(u64::MAX, |m| m.left.load(Relaxed))
+    }
+    /// `n` bytes (or all there are) are kept for later: how many. [`Fetch::free`] gives them back.
+    pub(crate) fn hold(&mut self, n: u64) -> u64 {
+        let n = n.min(self.left());
+        if let Some(m) = self.meter {
+            m.left.fetch_sub(n, Relaxed);
+        }
+        n
+    }
+    pub(crate) fn free(&mut self, n: u64) {
+        if let Some(m) = self.meter {
+            m.left.fetch_add(n, Relaxed);
+        }
+    }
+    /// What `ask` finds; `None`: it would have read more than may be.
+    pub(crate) fn within<T>(&mut self, ask: impl FnOnce(&mut Self) -> Result<T, Error>) -> Result<Option<T>, Error> {
+        match ask(self) {
+            Err(e) if past_limit(&e) => Ok(None),
+            r => r.map(Some),
+        }
     }
     pub(crate) fn len(&self) -> usize {
         self.len

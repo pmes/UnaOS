@@ -638,6 +638,8 @@ pub struct Sound {
     lead: i64,
     quiet: u64,
     pub eos: bool,
+    /// The film it plays alone: whether that ends before its file does. (Beside pictures, they say so.)
+    alone: Option<demux_core::Damage>,
     /// Why it ended before its end, in words for the person.
     pub said: Option<&'static str>,
 }
@@ -679,6 +681,7 @@ impl Sound {
             lead: 0,
             quiet: 0,
             eos: false,
+            alone: None,
             said: None,
         })
     }
@@ -686,6 +689,7 @@ impl Sound {
     /// The sound of a Matroska film whose first picture is at `pictures` (ns), at its top: both are counted from there. (audio_core counts
     /// a sound from its own first packet.)
     pub fn beside(mut self, d: &demux_core::Demuxer, pictures: Option<i64>) -> Sound {
+        self.alone = d.damage().filter(|_| pictures.is_none());
         let begins = d.audio_track().and_then(|t| Some(t.to_ns(d.first_pts(d.track_index(t.id)?).ok()??)));
         let (Some(p), Some(s), true) = (pictures, begins, d.format() != demux_core::Format::Mp4) else { return self };
         self.lead = s.saturating_sub(p) / 1_000_000;
@@ -747,6 +751,9 @@ impl Sound {
             }
         };
         if n == 0 {
+            if self.said.is_none() && self.alone.as_ref().is_some_and(|d| d.other_kind()) {
+                self.said = Some(crate::words::FILM_OTHER_KIND);
+            }
             self.eos = true;
             return 0;
         }
