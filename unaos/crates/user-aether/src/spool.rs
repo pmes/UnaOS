@@ -44,6 +44,8 @@ const _: () = assert!(231 - 224 < una_abi::BUS_REG_MAX_PER_ROW && 224 > una_abi:
 /// A folder's list: some thousands of names.
 const LIST_MAX: usize = 64 << 10;
 
+const AGAIN_MS: u64 = 3000;
+
 struct Spool {
     /// Ours, once it is ours; 0 when there is none to be had.
     tag: Option<u8>,
@@ -52,9 +54,12 @@ struct Spool {
     made: u32,
     /// The files that are there now.
     live: Vec<String>,
+    /// Those whose page is gone and that a busy disk would not let go: asked again, at this time.
+    left: Vec<String>,
+    next: u64,
 }
 
-static mut SPOOL: Spool = Spool { tag: None, win: -1, key: None, made: 0, live: Vec::new() };
+static mut SPOOL: Spool = Spool { tag: None, win: -1, key: None, made: 0, live: Vec::new(), left: Vec::new(), next: 0 };
 
 fn state() -> &'static mut Spool {
     // SAFETY: AETHER.ELF is single-threaded, and no borrow of it is held across a call that takes another.
@@ -130,13 +135,26 @@ fn sweep() {
 pub fn remove_all() {
     // Not taken out of the list: this is asked in a panic too.
     let s = state();
-    let kept = s.live.iter().filter(|p| !remove(p)).count();
+    let kept = s.live.iter().chain(&s.left).filter(|p| !remove(p)).count();
     if let Some(key) = &mut s.key {
         key.zeroize();
     }
     s.key = None;
-    if !s.live.is_empty() {
+    if !s.live.is_empty() || !s.left.is_empty() {
         say("removed-all", kept);
+    }
+}
+
+/// Every turn of the program's loop: a file that a busy disk would not let go is asked for again each few seconds.
+pub fn again() {
+    let s = state();
+    if s.left.is_empty() || crate::now_ms() < s.next {
+        return;
+    }
+    s.left.retain(|p| !matches!(files::unlink(p.as_bytes()), 0 | una_abi::ENOENT));
+    s.next = crate::now_ms() + AGAIN_MS;
+    if s.left.is_empty() {
+        say("removed", 0);
     }
 }
 
@@ -200,9 +218,13 @@ impl Own {
 
     /// Its page is gone.
     pub fn close(&self, path: &str) {
-        // One the disk would not let go is swept before the next is made, or at the next start.
         let gone = remove(path);
-        state().live.retain(|p| p != path);
-        say("removed", !gone as usize);
+        let s = state();
+        s.live.retain(|p| p != path);
+        if !gone && s.left.try_reserve(1).is_ok() {
+            s.left.push(path.into());
+            s.next = crate::now_ms() + AGAIN_MS;
+        }
+        say("removed", s.left.len());
     }
 }

@@ -130,6 +130,11 @@ static DEADLINE: AtomicU64 = AtomicU64::new(0);
 
 /// vein_ring3's wait hook: false (→ ECANCELED) once the navigation's deadline has passed.
 fn tick() -> bool {
+    has_time()
+}
+
+/// Whether the load under way may go on.
+pub fn has_time() -> bool {
     now_ms() < DEADLINE.load(Ordering::Relaxed)
 }
 
@@ -191,6 +196,7 @@ struct Long {
 
 /// An answer's body as it comes in: kept, or once it is too long for that and is a PDF, written to a file of its own.
 struct Body<'a> {
+    /// What is not on the disk (yet, when there is a file).
     kept: Vec<u8>,
     long: &'a mut Long,
     ctype: String,
@@ -213,7 +219,7 @@ impl<'a> Body<'a> {
         self.long.file.is_some() || crate::pdf::is_pdf(&self.ctype, &self.kept)
     }
 
-    fn add(&mut self, mut chunk: Vec<u8>) -> Result<(), Fail> {
+    fn add(&mut self, chunk: Vec<u8>) -> Result<(), Fail> {
         if self.long.may && self.whole && self.is_pdf() {
             // It is coming in: longer than a page may take, not for ever.
             DEADLINE.store((now_ms() + FETCH_MS).min(self.long.began + SPOOL_MS), Ordering::Relaxed);
@@ -241,12 +247,27 @@ impl<'a> Body<'a> {
             let mut kept = core::mem::take(&mut self.kept);
             self.write(&mut kept)?;
         }
-        self.write(&mut chunk)
+        // Whole pieces only: a chunk is one packet's 1,446 bytes, and each write is a commit of the volume (some 80 ms in QEMU).
+        self.kept.try_reserve(chunk.len()).map_err(|_| fail("body-memory", una_abi::ENOMEM))?;
+        self.kept.extend_from_slice(&chunk);
+        let whole = self.kept.len() / una_abi::PATH_IO_MAX * una_abi::PATH_IO_MAX;
+        if whole == 0 {
+            return Ok(());
+        }
+        let mut b = core::mem::take(&mut self.kept);
+        self.write(&mut b[..whole])?;
+        b.drain(..whole);
+        self.kept = b;
+        Ok(())
     }
 
     /// `b` is sealed where it stands, and written.
     fn write(&mut self, b: &mut [u8]) -> Result<(), Fail> {
         let Some(f) = &mut self.long.file else { return Ok(()) };
+        // The network is asked for the time only while it waits; behind a slow disk there is always a packet ready.
+        if !has_time() {
+            return Err(fail("timeout", vein_ring3::net::ECANCELED));
+        }
         let len = f.len + b.len() as u64;
         if len > SPOOL_MAX {
             return Err(fail("pdf-too-large", una_abi::E2BIG));
@@ -254,12 +275,17 @@ impl<'a> Body<'a> {
         if len > f.most() {
             return Err(fail("pdf-no-room", una_abi::E2BIG));
         }
-        f.append(b, &mut self.req).map_err(|e| fail("pdf-disk", e))
+        // Still busy when the load's time ends: that is slow, not full.
+        f.append(b, &mut self.req).map_err(|e| fail(if e == una_abi::EAGAIN { "timeout" } else { "pdf-disk" }, e))
     }
 
     /// The body, or its failure told to the page that stands in for a PDF.
-    fn done(self, r: Result<(), Fail>) -> Result<Vec<u8>, Fail> {
+    fn done(mut self, mut r: Result<(), Fail>) -> Result<Vec<u8>, Fail> {
         let pdf = self.is_pdf();
+        if self.long.file.is_some() {
+            let mut rest = core::mem::take(&mut self.kept);
+            r = r.and_then(|()| self.write(&mut rest));
+        }
         r.map(|()| self.kept).inspect_err(|f| {
             self.long.file = None;
             self.long.why = pdf.then_some(match f.why {

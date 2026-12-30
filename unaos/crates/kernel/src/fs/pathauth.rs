@@ -17,7 +17,7 @@
 //! moves (`open_read`); a listing is `list_as`; TRUNC truncates IN PLACE (an unlink + create would drop the file's
 //! owner and `grants:` rows); UNLINK is the flag alone; RENAME is `vfs::ring3_rename`. Wire:
 //! `[pathwrite] path=<p> principal=<who> flags=<f> off=<o> bytes=<n> -> ok=<n>|errno=<e>`, for the first write of a file (`off` 0) and
-//! each that is refused.
+//! each that is refused (a busy volume, EAGAIN, is not a refusal).
 
 use alloc::vec::Vec;
 
@@ -47,7 +47,10 @@ pub fn fulfil(nr: u64, inb: &[u8], caller: &str, cap: usize) -> Result<(Vec<u8>,
         }
         Ok((Vec::new(), r))
     } else {
-        serial_println!("[pathwrite] path={} principal={} flags={:#x} off={} bytes={} -> errno={}", q.path, caller, q.flags, q.off, q.data.len(), r);
+        // A busy volume (EAGAIN) refuses nobody: the caller asks again within the same millisecond or so.
+        if r != una_abi::EAGAIN {
+            serial_println!("[pathwrite] path={} principal={} flags={:#x} off={} bytes={} -> errno={}", q.path, caller, q.flags, q.off, q.data.len(), r);
+        }
         Err(r)
     }
 }

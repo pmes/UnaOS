@@ -1068,6 +1068,7 @@ pub extern "C" fn _start() -> ! {
         if let Some(u) = start_url.take_if(|_| reported) {
             follow(&mut app, &mut page, &mut fonts, &u, b"argv");
         }
+        spool::again();
         sleep_ms(16);
     }
 }

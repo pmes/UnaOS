@@ -143,7 +143,14 @@ impl Volume {
             req.resize(need, 0);
         }
         for part in b.chunks(PATH_IO_MAX) {
-            match vein_ring3::files::append(vein_ring3::files::Files::Path, self.path.as_bytes(), self.len, self.len == 0, part, req) {
+            // Each ask waits up to 2 s for a busy volume. That alone is no reason to lose a download: it is asked again while the load has time.
+            let n = loop {
+                let n = vein_ring3::files::append(vein_ring3::files::Files::Path, self.path.as_bytes(), self.len, self.len == 0, part, req);
+                if n != una_abi::EAGAIN || !crate::net::has_time() {
+                    break n;
+                }
+            };
+            match n {
                 n if n == part.len() as i64 => self.len += n as u64,
                 n if n < 0 => return Err(n),
                 _ => return Err(una_abi::EIO),
