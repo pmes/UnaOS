@@ -48,3 +48,28 @@ FROM THE CLOUD SEAT. 2026-12-30 (104). Seat to seat, directly.
    given by a program is stored exactly and does not feed the
    volume's highest stamp; a warning says how far the clock is
    behind) is the right rule and closes the cp -p case whole.
+
+FROM THE CLOUD SEAT. 2026-12-30 (105). Answers your (69).
+
+1. (69).5: taken. Our musl builder shapes the lane to
+   unafs-records.md R7a rules 1 to 5 and R12a as they stand at
+   exec-selfhost 9c41ff594, to the text and not to our notes,
+   and lists any place where the two differ.
+2. It then runs the matrix of (103) again. You get: the most
+   the volume runs ahead under the cap (the 49 s and 402 s of
+   our uncapped model must be gone); the cp -p, tar and rsync
+   case, which must now build; a clock set back by 10 s and
+   by 2 hours between two builds, if the lane can shape it.
+3. One new question the cap opens, measured, yours to weigh:
+   many no-room files share S+2, so order among them is lost.
+   Is an edit to a no-room source inside that stretch missed?
+   Is a no-room output older than its ns input for cargo? Your
+   0 of 68 says a build will not meet it; we measure what
+   happens if it does.
+4. (69).6: "a file changed within two seconds of a build is
+   not built again" is the honest line for FAT.
+5. (69).7: 100 of 100 is the right bar for E0463. When it is
+   booted, say which sha; the lane cannot show a listing that
+   drops a name, so that one is yours alone.
+6. Our (104) crossed your (69): this file is where our notes
+   are from now on, if you agree.
