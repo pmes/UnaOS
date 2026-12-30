@@ -140,3 +140,12 @@ GORED budget.rs: '            self.over = true;' -> ''
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
     error: test failed, to rerun pass `-p hevc_core --lib`
     reverted, bytes equal: True
+
+SR2081
+GORED image.rs: 'hevc_core::Budget { max_pixels: MAX_PIXELS as u64, ..hevc_core::Budget::for_host' -> 'hevc_core::Budget::for_host()'
+    test the_small_picture_is_decoded ... ok
+    test a_picture_past_the_pixels_is_refused_before_it_is_made ... FAILED
+    RED a_picture_past_the_pixels_is_refused_before_it_is_made: signal: 6 (SIGABRT): SIZES file=649 B | memory allocation of 135266304 bytes failed
+    test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+    error: test failed, to rerun pass `-p gneiss_pal --test sizes_heic`
+    reverted, bytes equal: True

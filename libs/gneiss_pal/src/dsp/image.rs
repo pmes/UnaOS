@@ -210,7 +210,7 @@ fn heic_tile(
     item: &demux_core::heif::Item,
     fallback: Option<demux_core::heif::Nclx>,
 ) -> Result<(u32, u32, Vec<u8>), Error> {
-    let mut d = hevc_core::Decoder::new(); // COLOURONE422 (SR359): to_frame carries 4:2:2 / 4:4:4 and both depths; no 4:2:0-only opt-in
+    let mut d = hevc_core::Decoder::new(hevc_core::Budget { max_pixels: MAX_PIXELS as u64, ..hevc_core::Budget::for_host() }); // SR2081: asked before a plane is made; COLOURONE422 (SR359): to_frame carries 4:2:2 / 4:4:4 and both depths; no 4:2:0-only opt-in
     let rec = item.hvcc.as_deref().ok_or(Error::Malformed("heic: hvc1 item has no hvcC"))?;
     if let Some((w, ht)) = item.ispe {
         heic_dims(w, ht)?;

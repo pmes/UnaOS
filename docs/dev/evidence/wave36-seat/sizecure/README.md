@@ -19,6 +19,7 @@ named test seen red, the file put back and compared byte for byte.
 | SR2080 | decoder.rs `start_picture`, ps.rs `hvcc_reorder_depth` | sps_max_num_reorder_pics, sps_max_dec_pic_buffering | 16 pictures wait at most (a stream that says more is decoded) | the wait | a_reorder_depth_past_the_dpb_does_not_keep_every_picture |
 | SR2080 | slice.rs entry points, ps.rs VPS timing sets | 21,120 and 1,024 of them from a few bytes | the end of the bytes | each | a_header_is_not_read_past_its_bytes |
 | SR2080 | ctu.rs `next_rice` | StatCoeff | u64 | the product | a_rice_parameter_of_31_has_a_next |
+| SR2081 | gneiss_pal dsp/image.rs `heic_tile` | the picture's size in the STREAM, where only the box's was asked | `MAX_PIXELS`, by hevc_core's budget | the first plane (it was compared after the decode) | gneiss_pal tests/sizes_heic.rs, 2 |
 
 ## Who asks again, and where the answer is kept
 
@@ -59,3 +60,10 @@ Read line by line for item 7: cabac.rs, ctu.rs, palette.rs, intra.rs, inter.rs, 
 them. What they index is bounded by the parameter sets' ranges above, the picture's own block grid, and the availability process; an
 entropy decoder past its bytes is caught at every coding unit (`finish_cu`). Not bounded in number, and small: the notes of generated pictures and of
 hash verdicts (4 to 24 bytes a picture) grow until they are taken. The bit reader, the arithmetic decoder and the NAL framing are h264_core's.
+
+## Decode, then check: seen in gneiss_pal's dsp/image.rs (the bench's file now)
+
+- `heic_tile`: cured (SR2081). `avif_tile`: the bench's.
+- `decode_heif`'s grid, not cured: a tile is held to `MAX_PIXELS` and the canvas is, but a tile may be any number of times the canvas, and each of up to
+  65,536 is decoded whole and cut. 65,536 names of one 100-byte tile of 8,192 by 8,192 are 4 x 10^12 samples (read, not run). Cure: refuse a grid
+  whose last column or row lies outside the output (ISO/IEC 23008-12 has none), once the first tile's size is known: tw (columns - 1) >= width.
