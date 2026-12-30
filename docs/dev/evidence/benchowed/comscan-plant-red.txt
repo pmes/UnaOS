@@ -1,0 +1,10 @@
+error[E0451]: fields `digest` and `machine` of struct `helm::machine::Pass` are private
+   --> handlers/comscan/tests/ws.rs:196:79
+    |
+196 |     let digest = desk.arm(&helm::machine::Verdict::Pass(helm::machine::Pass { digest: p.digest(), machine: machine().digest() }), &...
+    |                                                                               ^^^^^^              ^^^^^^^ private field
+    |                                                                               |
+    |                                                                               private field
+
+error: could not compile `comscan` (test "ws") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...

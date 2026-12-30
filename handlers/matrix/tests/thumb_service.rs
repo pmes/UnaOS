@@ -311,7 +311,8 @@ fn finderthumbs_scroll_5000_photos() {
 fn browsergrid_what_is_ahead_never_delays_the_screen() {
     let _alone = alone();
     let t = tempfile::tempdir().unwrap();
-    let slow = noise_png(1400, 1400);
+    // Large enough that one takes longer than the tenth of a second below in an optimised build too (`./arroyo host-tests`).
+    let slow = noise_png(2800, 2800);
     (0..6).for_each(|i| std::fs::write(t.path().join(format!("slow{i}.png")), &slow).unwrap());
     pictures(t.path(), 4);
     let slows: Vec<Ask> = (0..6).map(|i| ask(&format!("/slow{i}.png"))).collect();

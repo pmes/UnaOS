@@ -394,7 +394,7 @@ for _ in range(n):
     #[test]
     fn alpn_offers_h2_and_reports_the_choice() {
         if !have("python3", "--version") || !have("openssl", "version") {
-            std::println!("NETDEBT2 ALPN ORACLE SKIPPED: python3 and the openssl CLI are both needed");
+            crate::test_fetch::skipped("python3 and the openssl CLI are both needed");
             return;
         }
         let dir = std::env::temp_dir().join(std::format!("netdebt2-alpn-{}-{}", std::process::id(), Now.now()));

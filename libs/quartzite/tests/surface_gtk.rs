@@ -2,10 +2,12 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! What GTK's image Surface says on the bus by itself (SURFACE-RESEND, LEDGER SR1835; SURFACE-LEAVE, SR1836). It needs a build with
-//! `--features gtk` and an Xvfb of its own (no network, nobody's screen); where there is none it judges nothing and says NOT RUN. The
+//! `--features gtk` and an Xvfb of its own (no network, nobody's screen); where there is none it is NOT RUN, by name. The
 //! Surface lives in a second run of this binary, since GTK takes its display from the environment.
 #![cfg(all(target_os = "linux", feature = "gtk"))]
 
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 
@@ -54,7 +56,7 @@ fn on_a_screen(name: &str) -> bool {
 #[test]
 fn surfaceresend_a_surface_asks_for_its_picture() {
     if !on_a_screen("child_asks_once_when_it_begins_to_listen") {
-        println!("NOT RUN quartzite::surfaceresend_a_surface_asks_for_its_picture: this machine has no Xvfb to show a Surface on");
+        test_fetch::skipped("this machine has no Xvfb to show a Surface on");
     }
 }
 
@@ -85,7 +87,7 @@ fn child_asks_once_when_it_begins_to_listen() {
 #[test]
 fn surfaceleave_a_surface_says_how_the_person_has_it() {
     if !on_a_screen("child_says_its_state_whole_and_only_while_it_listens") {
-        println!("NOT RUN quartzite::surfaceleave_a_surface_says_how_the_person_has_it: this machine has no Xvfb to show a Surface on");
+        test_fetch::skipped("this machine has no Xvfb to show a Surface on");
     }
 }
 

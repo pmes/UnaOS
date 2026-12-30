@@ -441,7 +441,10 @@ mod tests {
 
     #[test]
     fn synthetic_bold_inks_more() {
-        let Some(f) = crate::installed_face("Arial", crate::db::Style::default()) else { return };
+        if !["Arial", "Liberation Sans", "Arimo"].iter().any(|f| crate::test_fetch::font_here(f)) {
+            return crate::test_fetch::skipped("neither Arial nor a face of its measures is installed here");
+        }
+        let f = crate::installed_face("Arial", crate::db::Style::default()).expect("one of them is installed");
         let gid = f.font.glyph_index('l');
         let plain = rasterize(f, gid, 32.0, 0).unwrap();
         let bold = Face {

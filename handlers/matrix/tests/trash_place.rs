@@ -206,6 +206,10 @@ fn trashplace_emptied_and_everything_follows() {
     for n in ["c.txt", "Trip"] {
         delete(&mut f, n);
     }
+    // A line that names nothing is kept, and the person is told.
+    let index = root.join(".Trash/.index");
+    let notes = [&b"dear diary\n"[..], &std::fs::read(&index).unwrap()].concat();
+    std::fs::write(&index, notes).unwrap();
     go(&mut f);
     key(&mut f, "e");
     until(&mut f, "asked", |f| asked(f).is_some());
@@ -213,7 +217,8 @@ fn trashplace_emptied_and_everything_follows() {
     press(&mut f, remove.centre());
     assert_eq!(f.window.note(), Some(trash::EMPTYING));
     until(&mut f, "emptied", |f| f.window.note() != Some(trash::EMPTYING));
-    assert_eq!(f.window.note(), Some("2 things are removed for good."));
+    assert_eq!(f.window.note(), Some("2 things are removed for good. 1 line of its notes could not be read and is kept."));
+    assert_eq!(std::fs::read(&index).unwrap(), b"dear diary\n");
     assert!(there(&f).is_empty() && f.window.place().is_some());
     assert_eq!(std::fs::read_dir(root.join(".Trash")).unwrap().count(), 1, "its notes");
     assert!(root.join("a.txt").exists() && root.join("b.txt").exists());

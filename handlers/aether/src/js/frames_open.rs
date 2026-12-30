@@ -125,7 +125,7 @@ fn create_aux(vm: &mut Vm, source: ContextId, name: &str, opener: Option<Context
         c.parent = None;
         c.container = None;
         if opener.is_none() || sandbox.is_some_and(|s| !s.same_origin) {
-            c.origin = format!("null#{id}");
+            c.origin = tree::nobody();
         }
     });
     AUX.with(|a| a.borrow_mut().insert(id, Aux { opener, closing: false, maker: source, front: tab::front() }));

@@ -180,10 +180,10 @@ impl TrashFs for Inside<'_> {
     fn rmdir(&mut self, path: &str) -> Result<(), String> {
         self.remove(path, AtFlags::REMOVEDIR)
     }
-    /// The notes are of what is there, whoever writes them.
     fn write_file(&mut self, _: &str, _: &[u8]) -> Result<(), String> {
-        forget_what_is_gone(self.home)
+        Err(NEVER.into())
     }
+    /// None: this sees only what was counted. The notes follow what is there ([`clear`]), what came meanwhile too.
     fn read_file(&mut self, _: &str) -> Option<Vec<u8>> {
         None
     }
@@ -236,7 +236,7 @@ pub(crate) fn clear(things: &[Counted], mut hook: Option<Hook>) -> Emptied {
     }
     let mut stopped = None;
     for &h in &homes {
-        let r = Inside::of(h, of(h), hook.as_mut()).and_then(|mut i| trash_core::empty(&mut i, h));
+        let r = Inside::of(h, of(h), hook.as_mut()).and_then(|mut i| trash_core::empty(&mut i, h)).and_then(|_| forget_what_is_gone(h));
         if let Err(why) = r {
             stopped = Some(why);
             break;
@@ -314,6 +314,13 @@ mod tests {
         assert_eq!(clear(&p.counted(), None), Emptied::Done(2));
         assert_eq!(std::fs::read_dir(p.t("")).unwrap().count(), 1, "its notes alone");
         assert!(p.notes().is_empty());
+        // What nobody can read in the notes stays, as in the kernel (SR10578).
+        let p = place();
+        let mut notes = b"dear \xff diary\n".to_vec();
+        notes.extend(std::fs::read(p.t(INDEX)).unwrap());
+        std::fs::write(p.t(INDEX), notes).unwrap();
+        assert_eq!(clear(&p.counted(), None), Emptied::Done(2));
+        assert_eq!(std::fs::read(p.t(INDEX)).unwrap(), b"dear \xff diary\n");
         p.untouched();
     }
 
@@ -443,7 +450,7 @@ mod tests {
             let args: Vec<&str> = args.iter().map(|a| if *a == "SRC" { src.to_str().unwrap() } else { a }).filter(|a| !a.is_empty()).collect();
             let mounted = std::process::Command::new("mount").args(args).arg(&at).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
             if !mounted {
-                eprintln!("{what}: nothing can be mounted here, so nothing was tested");
+                crate::test_fetch::skipped(&format!("{what}: nothing can be mounted here, so nothing was tested"));
                 continue;
             }
             std::fs::write(at.join("theirs"), "x").unwrap();

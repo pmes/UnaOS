@@ -2,6 +2,9 @@
 //! EXFAT (B392) host KATs on a volume the HOST's tools wrote (`tests/mkfixture.sh`). The image path is
 //! `EXFAT_FIXTURE`; without it every test here says so and returns (the unit KATs in `src/lib.rs` still run).
 
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
+
 use exfat_core::{locate, Error, SectorRead, Volume, SECTOR};
 
 struct Img(Vec<u8>);
@@ -19,7 +22,7 @@ fn fixture() -> Option<Img> {
     match std::env::var("EXFAT_FIXTURE") {
         Ok(p) => Some(Img(std::fs::read(p).expect("EXFAT_FIXTURE unreadable"))),
         Err(_) => {
-            eprintln!("EXFAT_FIXTURE unset: image KATs skipped (make one with tests/mkfixture.sh)");
+            test_fetch::skipped("EXFAT_FIXTURE is not set (tests/mkfixture.sh makes an image)");
             None
         }
     }

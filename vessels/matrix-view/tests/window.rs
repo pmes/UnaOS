@@ -2,9 +2,12 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! BROWSER-CARD-WINDOW (LEDGER SR1829): the real window, a person's pointer and keys, and what is then on the screen. It
-//! needs a build with `--features gtk` and an Xvfb of its own (no network, nobody's screen); where there is none it says so,
-//! as NOT RUN. `MATRIX_SHOTS` keeps the pictures, `MATRIX_FOLDER` shows a folder of yours in place of the made one.
+//! needs a build with `--features gtk` and an Xvfb of its own (no network, nobody's screen); where there is none it is
+//! NOT RUN by name. `MATRIX_SHOTS` keeps the pictures, `MATRIX_FOLDER` shows a folder of yours in place of the made one.
 #![cfg(all(target_os = "linux", feature = "gtk"))]
+
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -74,10 +77,10 @@ fn have(cmd: &str) -> bool {
 }
 
 /// The window on `folder`, 900 x 600 at the left of a screen `wide` pixels wide with a pointer and keys, its person's home `home`. None: this
-/// machine cannot show it, which is said.
-fn shown(test: &str, home: &Path, folder: &Path, wide: usize) -> Option<(Person, [Held; 2])> {
+/// machine cannot show it, and the running test is NOT RUN by name.
+fn shown(home: &Path, folder: &Path, wide: usize) -> Option<(Person, [Held; 2])> {
     if !have("Xvfb") || !have("python3") {
-        println!("NOT RUN matrix-view::{test}: this machine has no Xvfb (or no python3) to show the window on");
+        test_fetch::skipped("this machine has no Xvfb (or no python3) to show the window on");
         return None;
     }
     let mut x = Command::new("Xvfb")
@@ -90,7 +93,7 @@ fn shown(test: &str, home: &Path, folder: &Path, wide: usize) -> Option<(Person,
     let mut n = String::new();
     BufReader::new(x.0.stdout.take().unwrap()).read_line(&mut n).unwrap();
     if n.trim().is_empty() {
-        println!("NOT RUN matrix-view::{test}: Xvfb does not start on this machine");
+        test_fetch::skipped("Xvfb does not start on this machine");
         return None;
     }
     let display = format!(":{}", n.trim());
@@ -106,7 +109,7 @@ fn shown(test: &str, home: &Path, folder: &Path, wide: usize) -> Option<(Person,
     let mut l = String::new();
     me.hears.read_line(&mut l).unwrap();
     if l.trim() != "ready" {
-        println!("NOT RUN matrix-view::{test}: no pointer to move here ({})", l.trim());
+        test_fetch::skipped(&format!("no pointer to move here ({})", l.trim()));
         return None;
     }
     let runtime = home.join("run");
@@ -141,7 +144,7 @@ fn matrixwindow_on_a_screen() {
         std::fs::write(made.join("notes.txt"), "Thursday\n- call about the tap\n").unwrap();
         made.clone()
     });
-    let Some((mut me, _held)) = shown("matrixwindow_on_a_screen", home.path(), &folder, 900) else { return };
+    let Some((mut me, _held)) = shown(home.path(), &folder, 900) else { return };
     // The list: a light bar across the top, and a second row under the first.
     let all = (0, 0, 900, 600);
     // The window's own grey, not the white GTK shows until the first picture is there.
@@ -224,7 +227,7 @@ fn matrixwindow_the_card_goes_with_the_person() {
     let folder = home.path().join("Pictures");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("notes.txt"), "Thursday\n- call about the tap\n").unwrap();
-    let Some((mut me, _held)) = shown("matrixwindow_the_card_goes_with_the_person", home.path(), &folder, 1000) else { return };
+    let Some((mut me, _held)) = shown(home.path(), &folder, 1000) else { return };
     let all = (0, 0, 900, 600);
     me.order("move 950 300");
     me.order("focus");
@@ -250,7 +253,7 @@ fn matrixwindow_a_notch_is_a_row() {
     std::fs::create_dir(&folder).unwrap();
     // Names all different, so that no row looks like another.
     (0..90).for_each(|i| std::fs::write(folder.join(format!("{} {i:02}.dat", "abcdefghi".repeat(1 + i % 7 / 3))), "x").unwrap());
-    let Some((mut me, _held)) = shown("matrixwindow_a_notch_is_a_row", home.path(), &folder, 1000) else { return };
+    let Some((mut me, _held)) = shown(home.path(), &folder, 1000) else { return };
     me.order("move 300 400");
     let list = me.until("30-list", |s| [(880, 10), (890, 590)].iter().all(|(x, y)| (200..250).contains(&s.2[(y * s.0 + x) * 3])));
     me.order("key g");

@@ -79,7 +79,7 @@ pub enum Cmd {
     /// `worker.postMessage`: a serialized message and its transferred port ids (comma-separated).
     Message { data: String, ports: String },
     /// A message for one of the realm's MessagePorts (`js::ports`).
-    Port { port: u64, data: String, ports: String },
+    Port { port: u64 },
     /// A message for the realm's inbox (AETHERWORKERS2, SR125): its nested workers' `worker-message` /
     /// `worker-error`, the storage family's grants and notices — whatever `js::broadcast::post` sends to the
     /// worker's serial. Runs `__inbox(kind, payload)` as a task.
@@ -231,8 +231,8 @@ pub fn post(id: u64, data: String, ports: String) -> bool {
 }
 
 /// A MessagePort message for a port worker `id` owns (`js::ports`).
-pub fn deliver_port(id: u64, port: u64, data: &str, ports: &str) -> bool {
-    send(id, Cmd::Port { port, data: data.to_string(), ports: ports.to_string() })
+pub fn deliver_port(id: u64, port: u64) -> bool {
+    send(id, Cmd::Port { port })
 }
 
 /// AETHER-ID-OWNER (SR1770): whether the running realm made worker `id` (script can name any id).
@@ -970,8 +970,8 @@ fn worker_main(mut sp: Spawn, rx: Receiver<Cmd>, shared: Arc<Shared>) {
                 task(&mut vm, None, |vm| call_global(vm, "__w_deliver", &[s(&data), s(&ports)]).map(|_| ()));
                 shared.pending.fetch_sub(1, Ordering::SeqCst);
             }
-            Ok(Cmd::Port { port, data, ports }) => {
-                task(&mut vm, None, |vm| call_global(vm, "__port_deliver", &[Value::Number(port as f64), s(&data), s(&ports)]).map(|_| ()));
+            Ok(Cmd::Port { port }) => {
+                task(&mut vm, None, |vm| call_global(vm, "__port_deliver", &[Value::Number(port as f64)]).map(|_| ()));
                 shared.pending.fetch_sub(1, Ordering::SeqCst);
             }
             Ok(Cmd::Inbox { kind, payload }) => {

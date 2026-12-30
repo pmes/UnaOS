@@ -658,6 +658,9 @@ pub fn collect_image_urls(base_url: &str, html: &str) -> Vec<String> {
             }
             let Some(src) = crate::images::img_source(img.as_node(), crate::images::SELECTION_VIEWPORT) else { continue };
             let src = src.as_str();
+            if crate::images::leave(src).is_some() {
+                continue; // SR2022: the page asks for it, with CORS
+            }
             if src.starts_with("data:") {
                 continue; // decoded synchronously at load, no fetch needed
             }

@@ -165,13 +165,7 @@ pub(crate) fn turn(home: &Path) -> Result<File, String> {
 /// Notes about what is no longer in the Trash (somebody cleared it by hand) go, so that a thing of the same name that comes now is
 /// not later put back where that one was.
 pub(crate) fn forget_what_is_gone(home: &str) -> Result<(), String> {
-    let index = join(&trash_dir(home), INDEX);
-    let Some(b) = HostFs.read_file(&index) else { return Ok(()) };
-    let text = String::from_utf8(b).map_err(|_| "the Trash's notes cannot be read")?;
-    let mut es = trash_core::parse_index(&text);
-    let n = es.len();
-    es.retain(|e| HostFs.stat(&join(&trash_dir(home), &e.name)).is_some());
-    if es.len() < n { HostFs.write_file(&index, trash_core::render_index(&es).as_bytes()) } else { Ok(()) }
+    trash_core::forget(&mut HostFs, home)
 }
 
 impl HostTrash {
@@ -247,9 +241,8 @@ impl Bin for HostTrash {
             // One that is not there, not a folder, or another person's.
             let Some(names) = HostFs.stat(&dir).filter(|n| n.dir).and_then(|_| std::fs::read_dir(&dir).ok()) else { continue };
             let notes = trash_core::entries(&mut HostFs, &home);
-            let mut known: std::collections::HashMap<&str, &trash_core::Entry> = std::collections::HashMap::new();
-            // Of two notes of one name the first is what trash_core puts back by.
-            notes.iter().for_each(|e| drop(known.entry(e.name.as_str()).or_insert(e)));
+            // A name once: which of two notes of it counts is trash_core's to say (SR10578).
+            let known: std::collections::HashMap<&str, &trash_core::Entry> = notes.iter().map(|e| (e.name.as_str(), e)).collect();
             for name in names.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n != INDEX) {
                 let at = join(&dir, &name);
                 let Some(facts) = disk.facts(&at) else { continue };
@@ -314,6 +307,10 @@ impl Bin for HostTrash {
         Ok(())
     }
 
+    fn unread(&mut self) -> usize {
+        self.homes().iter().map(|h| trash_core::unread(&mut HostFs, h)).sum()
+    }
+
     fn emptied(&mut self) -> Option<Emptied> {
         let e = match self.job.as_ref()?.try_recv() {
             Err(TryRecvError::Empty) => return None,
@@ -357,26 +354,24 @@ pub(crate) fn rename_new(src: &Path, dst: &Path) -> std::io::Result<()> {
 /// The disk for one lot that goes back: `trash_core` sees of the notes those of the thing at hand.
 struct Lot {
     index: String,
-    notes: Vec<Option<trash_core::Entry>>,
-    /// The notes of each name, the first first.
-    of: std::collections::HashMap<String, std::collections::VecDeque<usize>>,
-    at: Option<usize>,
+    /// The note of each name, by trash_core's rule, and whether its thing is back.
+    notes: std::collections::HashMap<String, (trash_core::Entry, bool)>,
+    at: Option<String>,
 }
 
 impl Lot {
     fn of(home: &str) -> Lot {
-        let notes: Vec<_> = trash_core::entries(&mut HostFs, home).into_iter().map(Some).collect();
-        let mut of: std::collections::HashMap<String, std::collections::VecDeque<usize>> = std::collections::HashMap::new();
-        notes.iter().flatten().enumerate().for_each(|(i, e)| of.entry(e.name.clone()).or_default().push_back(i));
-        Lot { index: join(&trash_dir(home), INDEX), notes, of, at: None }
+        let notes = trash_core::entries(&mut HostFs, home).into_iter().map(|e| (e.name.clone(), (e, false))).collect();
+        Lot { index: join(&trash_dir(home), INDEX), notes, at: None }
     }
     fn back(&mut self, t: &Taken) -> Result<(), String> {
-        self.at = self.of.get(&t.name).and_then(|v| v.front()).copied();
+        self.at = Some(t.name.clone());
         trash::put_back(self, t)
     }
     fn done(self) -> Result<(), String> {
-        let left: Vec<trash_core::Entry> = self.notes.into_iter().flatten().collect();
-        HostFs.write_file(&self.index, trash_core::render_index(&left).as_bytes())
+        let index = HostFs.read_file(&self.index).unwrap_or_default();
+        let left = trash_core::index_without(&index, |e| self.notes.get(&e.name).is_some_and(|n| n.1));
+        left.map_or(Ok(()), |left| HostFs.write_file(&self.index, &left))
     }
 }
 
@@ -388,16 +383,13 @@ impl TrashFs for Lot {
         HostFs.rename(src, dst)
     }
     fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
-        let e = self.notes.get(self.at.filter(|_| path == self.index)?)?.clone()?;
-        Some(trash_core::render_index(&[e]).into_bytes())
+        let (e, back) = self.notes.get(self.at.as_ref().filter(|_| path == self.index)?)?;
+        (!back).then(|| trash_core::render_index(std::slice::from_ref(e)).into_bytes())
     }
     /// The thing is back: what is left of the notes it saw is none.
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        let i = self.at.filter(|_| path == self.index && bytes.is_empty()).ok_or(NEVER)?;
-        let e = self.notes[i].take();
-        if let Some(v) = e.and_then(|e| self.of.get_mut(&e.name)) {
-            v.pop_front();
-        }
+        let at = self.at.as_ref().filter(|_| path == self.index && bytes.is_empty()).ok_or(NEVER)?;
+        self.notes.get_mut(at).ok_or(NEVER)?.1 = true;
         Ok(())
     }
     fn mkdir(&mut self, _: &str) -> Result<(), String> {
@@ -567,6 +559,32 @@ mod tests {
             assert_eq!(std::fs::read_to_string(p.top.join(f)).unwrap(), is, "{f}");
         }
         assert_eq!(trash_core::entries(&mut HostFs, &first.home).len(), 1);
+    }
+
+    /// An index with two notes of one name (an older window left it): the listing, one put back alone and a lot agree with trash_core on
+    /// the last, and a line that is no note stays as it is (SR10578).
+    #[test]
+    fn hosttrash_of_two_notes_of_a_name_all_take_the_last() {
+        for lot in [false, true] {
+            let (p, mut t) = place();
+            let (home, index) = (p.top.join("home").to_string_lossy().into_owned(), p.top.join("home/.Trash/.index"));
+            std::fs::create_dir(p.top.join("home/new")).unwrap();
+            std::fs::write(p.top.join("home/new/a.txt"), "the newer").unwrap();
+            std::fs::remove_file(p.top.join("home/a.txt")).unwrap();
+            t.take("home/new/a.txt").unwrap();
+            let note = std::fs::read_to_string(&index).unwrap();
+            std::fs::write(&index, [b"a person's words \xff\n".as_slice(), format!("{home}/a.txt\ta.txt\t1\n{note}").as_bytes()].concat()).unwrap();
+            let shown = t.things().unwrap();
+            assert_eq!(shown.iter().map(|x| x.taken.path.as_str()).collect::<Vec<_>>(), ["home/new/a.txt"]);
+            if lot {
+                assert_eq!(t.put_all(&[shown[0].taken.clone()]), [None]);
+            } else {
+                t.put_back(&shown[0].taken).unwrap();
+            }
+            assert_eq!(std::fs::read_to_string(p.top.join("home/new/a.txt")).unwrap(), "the newer");
+            assert!(!p.top.join("home/a.txt").exists());
+            assert_eq!(std::fs::read(&index).unwrap(), b"a person's words \xff\n");
+        }
     }
 
     #[test]

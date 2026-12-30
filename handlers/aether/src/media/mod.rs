@@ -320,14 +320,15 @@ pub fn cache_path(src: &str) -> PathBuf {
     cache_dir().join(h.iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
-/// SR2019: beside a film in the cache, that it came from another origin than its address says: the cache outlives the program.
-fn elsewhere(dest: &Path) -> PathBuf {
-    dest.with_extension("elsewhere")
+/// SR2019: beside a film in the cache, that every part of it came from the origin of its address. The cache outlives the program, so
+/// one without the mark (cut off and gone on with, or older than the marks) is taken for another's.
+fn own_mark(dest: &Path) -> PathBuf {
+    dest.with_extension("own")
 }
 
 /// Whether the film in `node` is not the page's to read (`images::whose`). What a MediaSource plays the page gave it.
 pub fn theirs(node: &NodeRef) -> bool {
-    with_element(node, |e| (e.mse.is_some(), e.src.clone())).is_none_or(|(mse, src)| !mse && (crate::images::theirs(&src) || is_remote(&src) && elsewhere(&cache_path(&src)).exists()))
+    with_element(node, |e| (e.mse.is_some(), e.src.clone())).is_none_or(|(mse, src)| !mse && (crate::images::theirs(&src) || is_remote(&src) && !own_mark(&cache_path(&src)).exists()))
 }
 
 pub fn is_remote(src: &str) -> bool {
@@ -368,6 +369,8 @@ pub fn fetch_to_cache(src: &str, dest: &Path, chunk: u64, ctx: crate::security::
     let mut rep = FetchReport::default();
     let mut have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
     rep.resumed_from = have;
+    let mut own = have == 0;
+    let _ = std::fs::remove_file(own_mark(dest));
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&part).map_err(|e| format!("{}: {e}", part.display()))?;
     loop {
         let range = format!("bytes={}-{}", have, have + chunk - 1);
@@ -380,9 +383,8 @@ pub fn fetch_to_cache(src: &str, dest: &Path, chunk: u64, ctx: crate::security::
             .map_err(|e| format!("{src}: {e}"))?;
         rep.requests += 1;
         let origin = crate::security::origin::Origin::of;
-        if !origin(src).same_origin(&origin(&resp.url().to_string())) {
-            std::fs::write(elsewhere(dest), "").map_err(|e| e.to_string())?;
-        }
+        let same = origin(src).same_origin(&origin(&resp.url().to_string()));
+        own &= same;
         let status = resp.status().as_u16();
         match status {
             206 => {
@@ -412,6 +414,7 @@ pub fn fetch_to_cache(src: &str, dest: &Path, chunk: u64, ctx: crate::security::
                 drop(file);
                 let mut f = std::fs::File::create(&part).map_err(|e| e.to_string())?;
                 rep.resumed_from = 0;
+                own = same;
                 let mut buf = vec![0u8; 64 * 1024];
                 have = 0;
                 loop {
@@ -433,6 +436,9 @@ pub fn fetch_to_cache(src: &str, dest: &Path, chunk: u64, ctx: crate::security::
         }
     }
     rep.bytes = have;
+    if own {
+        std::fs::write(own_mark(dest), "").map_err(|e| e.to_string())?;
+    }
     gneiss_pal::fs::land(dest).map_err(|e| format!("{}: {e}", dest.display()))?; // WRITEONE (SR386): the ONE writer's rename
     Ok(rep)
 }
@@ -448,10 +454,15 @@ fn ensure_cached(src: &str) -> bool {
     let set = inflight.get_or_insert_with(HashSet::new);
     if set.insert(src.to_string()) {
         let (s, ctx) = (src.to_string(), crate::security::RequestContext::for_subresource("video", true));
+        let asking = crate::images::leave(src).map(|credentials| crate::api::asking::Asking::new(src, "video", credentials)); // SR2022
         std::thread::Builder::new()
             .name("aether-media-fetch".into())
             .spawn(move || {
-                let r = fetch_to_cache(&s, &dest, FETCH_CHUNK, ctx).map(|rep| {
+                let got = match asking {
+                    Some(a) => leave::fetch(&s, &dest, FETCH_CHUNK, a),
+                    None => fetch_to_cache(&s, &dest, FETCH_CHUNK, ctx),
+                };
+                let r = got.map(|rep| {
                     eprintln!("[AETHER] :: media cached {s} ({} bytes, ranged={}, {} requests)", rep.bytes, rep.ranged, rep.requests);
                 });
                 if let Some(set) = INFLIGHT.lock().unwrap().as_mut() {
@@ -672,6 +683,8 @@ pub fn scan(doc: &NodeRef, base: &str) -> bool {
             // AETHERDEBT SR93: media-src and mixed content (passive media autoupgrades) decide the fetch.
             let dest = if node.as_element().is_some_and(|e| e.name.local.as_ref() == "video") { "video" } else { "audio" };
             let allowed = for_player(&src, base).and_then(|u| crate::security::subresource_url(&u, dest));
+            let co = node.as_element().and_then(|e| e.attributes.borrow().get("crossorigin").map(str::to_string));
+            let allowed = allowed.map(|u| if is_remote(&u) { crate::images::kept_as(&u, co.as_deref()) } else { u }); // SR2022
             let refused = allowed.is_none();
             let src = allowed.unwrap_or(src);
             // http(s): Stria plays the cache file; the fetch may still be running. AETHERMEDIA2: under
@@ -1660,6 +1673,7 @@ pub fn clock_text(ns: i64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+mod leave;
 pub mod mse;
 pub mod tracks;
 

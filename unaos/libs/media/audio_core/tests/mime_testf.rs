@@ -2,7 +2,9 @@
 //! OPENERS (rmbp-ledger B379): `mime_of` over the builder's test-f audio samples (fetched into
 //! `unaos/target/testf/` or `$UNAOS_TESTF_DIR`, never committed), and TEST.M4A — the file Quarry could not open on
 //! flight 23 — DECODES through the MP4 demuxer (`stsz`/`stco` sample tables) and the AAC-LC core, the path `play`
-//! takes. Absent samples are SKIPPED out loud.
+//! takes. A test without its samples is NOT RUN by name.
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 use std::path::PathBuf;
 
 fn dir() -> PathBuf {
@@ -26,7 +28,7 @@ fn testf_audio_typed() {
     let mut seen = 0;
     for (name, want) in cases {
         let Ok(b) = std::fs::read(dir().join(name)) else {
-            eprintln!("SKIP {name}: not fetched (unaos/target/testf)");
+            test_fetch::skipped(&format!("{name} is not staged (unaos/target/testf)"));
             continue;
         };
         seen += 1;
@@ -38,7 +40,7 @@ fn testf_audio_typed() {
 #[test]
 fn testf_m4a_decodes_aac() {
     let Ok(b) = std::fs::read(dir().join("TEST.M4A")) else {
-        eprintln!("SKIP TEST.M4A: not fetched (unaos/target/testf)");
+        test_fetch::skipped("TEST.M4A is not staged (unaos/target/testf)");
         return;
     };
     let (info, pcm) = audio_core::decode_all(&b).expect("TEST.M4A decodes");

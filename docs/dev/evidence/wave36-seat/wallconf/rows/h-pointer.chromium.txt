@@ -1,0 +1,506 @@
+{A} | as it is | click at frame one: 120,45 45
+{A} | as it is | click at frame one: 5,3 3
+{A} | as it is | click at frame one: 50,60 60
+{A} | as it is | click at the page: HTML
+{A} | as it is | keydown at frame one: a
+{A} | as it is | keydown at frame one: b
+{A} | as it is | keydown at the page: BODY c
+{A} | as it is | mousedown at frame one: 120,45 45
+{A} | as it is | mousedown at frame one: 5,3 3
+{A} | as it is | mousedown at frame one: 50,60 60
+{A} | as it is | mousedown at the page: HTML
+{A} | clip-path | click at frame one: 5,3 3
+{A} | clip-path | click at the page: BODY
+{A} | clip-path | click at the page: BODY
+{A} | clip-path | click at the page: HTML
+{A} | clip-path | keydown at the page: BODY a
+{A} | clip-path | keydown at the page: BODY b
+{A} | clip-path | keydown at the page: BODY c
+{A} | clip-path | mousedown at frame one: 5,3 3
+{A} | clip-path | mousedown at the page: BODY
+{A} | clip-path | mousedown at the page: BODY
+{A} | clip-path | mousedown at the page: HTML
+{A} | covered | click at the page: HTML
+{A} | covered | click at the page: cover
+{A} | covered | click at the page: cover
+{A} | covered | click at the page: cover
+{A} | covered | keydown at the page: BODY a
+{A} | covered | keydown at the page: BODY b
+{A} | covered | keydown at the page: BODY c
+{A} | covered | mousedown at the page: HTML
+{A} | covered | mousedown at the page: cover
+{A} | covered | mousedown at the page: cover
+{A} | covered | mousedown at the page: cover
+{A} | covered, let through | click at frame one: 120,45 45
+{A} | covered, let through | click at frame one: 5,3 3
+{A} | covered, let through | click at frame one: 50,60 60
+{A} | covered, let through | click at the page: HTML
+{A} | covered, let through | keydown at frame one: a
+{A} | covered, let through | keydown at frame one: b
+{A} | covered, let through | keydown at the page: BODY c
+{A} | covered, let through | mousedown at frame one: 120,45 45
+{A} | covered, let through | mousedown at frame one: 5,3 3
+{A} | covered, let through | mousedown at frame one: 50,60 60
+{A} | covered, let through | mousedown at the page: HTML
+{A} | cut by its box | click at frame one: 5,3 3
+{A} | cut by its box | click at the page: BODY
+{A} | cut by its box | click at the page: BODY
+{A} | cut by its box | click at the page: HTML
+{A} | cut by its box | keydown at the page: BODY a
+{A} | cut by its box | keydown at the page: BODY b
+{A} | cut by its box | keydown at the page: BODY c
+{A} | cut by its box | mousedown at frame one: 5,3 3
+{A} | cut by its box | mousedown at the page: BODY
+{A} | cut by its box | mousedown at the page: BODY
+{A} | cut by its box | mousedown at the page: HTML
+{A} | fixed | click at frame one: 120,45 45
+{A} | fixed | click at frame one: 5,3 3
+{A} | fixed | click at frame one: 50,60 60
+{A} | fixed | click at the page: HTML
+{A} | fixed | keydown at frame one: a
+{A} | fixed | keydown at frame one: b
+{A} | fixed | keydown at the page: BODY c
+{A} | fixed | mousedown at frame one: 120,45 45
+{A} | fixed | mousedown at frame one: 5,3 3
+{A} | fixed | mousedown at frame one: 50,60 60
+{A} | fixed | mousedown at the page: HTML
+{A} | hidden | click at the page: BODY
+{A} | hidden | click at the page: BODY
+{A} | hidden | click at the page: BODY
+{A} | hidden | click at the page: HTML
+{A} | hidden | keydown at the page: BODY a
+{A} | hidden | keydown at the page: BODY b
+{A} | hidden | keydown at the page: BODY c
+{A} | hidden | mousedown at the page: BODY
+{A} | hidden | mousedown at the page: BODY
+{A} | hidden | mousedown at the page: BODY
+{A} | hidden | mousedown at the page: HTML
+{A} | in a dialog | click at the page: HTML
+{A} | in a dialog | click at the page: dia
+{A} | in a dialog | click at the page: dia
+{A} | in a dialog | click at the page: dia
+{A} | in a dialog | keydown at the page: BODY c
+{A} | in a dialog | keydown at the page: dia a
+{A} | in a dialog | keydown at the page: dia b
+{A} | in a dialog | mousedown at the page: HTML
+{A} | in a dialog | mousedown at the page: dia
+{A} | in a dialog | mousedown at the page: dia
+{A} | in a dialog | mousedown at the page: dia
+{A} | in a scrolled box | click at frame one: 50,10 10
+{A} | in a scrolled box | click at the page: HTML
+{A} | in a scrolled box | click at the page: box
+{A} | in a scrolled box | click at the page: box
+{A} | in a scrolled box | keydown at frame one: a
+{A} | in a scrolled box | keydown at the page: BODY b
+{A} | in a scrolled box | keydown at the page: BODY c
+{A} | in a scrolled box | mousedown at frame one: 50,10 10
+{A} | in a scrolled box | mousedown at the page: HTML
+{A} | in a scrolled box | mousedown at the page: box
+{A} | in a scrolled box | mousedown at the page: box
+{A} | inert | click at the page: BODY
+{A} | inert | click at the page: BODY
+{A} | inert | click at the page: BODY
+{A} | inert | click at the page: HTML
+{A} | inert | keydown at the page: BODY a
+{A} | inert | keydown at the page: BODY b
+{A} | inert | keydown at the page: BODY c
+{A} | inert | mousedown at the page: BODY
+{A} | inert | mousedown at the page: BODY
+{A} | inert | mousedown at the page: BODY
+{A} | inert | mousedown at the page: HTML
+{A} | its own content scrolled | click at frame one: 120,45 115
+{A} | its own content scrolled | click at frame one: 5,3 73
+{A} | its own content scrolled | click at frame one: 50,60 130
+{A} | its own content scrolled | click at the page: HTML
+{A} | its own content scrolled | keydown at frame one: a
+{A} | its own content scrolled | keydown at frame one: b
+{A} | its own content scrolled | keydown at the page: BODY c
+{A} | its own content scrolled | mousedown at frame one: 120,45 115
+{A} | its own content scrolled | mousedown at frame one: 5,3 73
+{A} | its own content scrolled | mousedown at frame one: 50,60 130
+{A} | its own content scrolled | mousedown at the page: HTML
+{A} | moved by script | click at frame one: 40,15 15
+{A} | moved by script | click at the page: BODY
+{A} | moved by script | click at the page: BODY
+{A} | moved by script | click at the page: HTML
+{A} | moved by script | keydown at frame one: b
+{A} | moved by script | keydown at the page: BODY a
+{A} | moved by script | keydown at the page: BODY c
+{A} | moved by script | mousedown at frame one: 40,15 15
+{A} | moved by script | mousedown at the page: BODY
+{A} | moved by script | mousedown at the page: BODY
+{A} | moved by script | mousedown at the page: HTML
+{A} | not displayed | click at the page: BODY
+{A} | not displayed | click at the page: BODY
+{A} | not displayed | click at the page: BODY
+{A} | not displayed | click at the page: HTML
+{A} | not displayed | keydown at the page: BODY a
+{A} | not displayed | keydown at the page: BODY b
+{A} | not displayed | keydown at the page: BODY c
+{A} | not displayed | mousedown at the page: BODY
+{A} | not displayed | mousedown at the page: BODY
+{A} | not displayed | mousedown at the page: BODY
+{A} | not displayed | mousedown at the page: HTML
+{A} | page scrolled | click at frame one: 120,45 45
+{A} | page scrolled | click at frame one: 5,3 3
+{A} | page scrolled | click at frame one: 50,60 60
+{A} | page scrolled | click at the page: HTML
+{A} | page scrolled | keydown at frame one: a
+{A} | page scrolled | keydown at frame one: b
+{A} | page scrolled | keydown at the page: BODY c
+{A} | page scrolled | mousedown at frame one: 120,45 45
+{A} | page scrolled | mousedown at frame one: 5,3 3
+{A} | page scrolled | mousedown at frame one: 50,60 60
+{A} | page scrolled | mousedown at the page: HTML
+{A} | pointer-events none | click at the page: BODY
+{A} | pointer-events none | click at the page: BODY
+{A} | pointer-events none | click at the page: BODY
+{A} | pointer-events none | click at the page: HTML
+{A} | pointer-events none | keydown at the page: BODY a
+{A} | pointer-events none | keydown at the page: BODY b
+{A} | pointer-events none | keydown at the page: BODY c
+{A} | pointer-events none | mousedown at the page: BODY
+{A} | pointer-events none | mousedown at the page: BODY
+{A} | pointer-events none | mousedown at the page: BODY
+{A} | pointer-events none | mousedown at the page: HTML
+{A} | round corner | click at frame one: 120,45 45
+{A} | round corner | click at frame one: 50,60 60
+{A} | round corner | click at the page: BODY
+{A} | round corner | click at the page: HTML
+{A} | round corner | keydown at frame one: a
+{A} | round corner | keydown at frame one: b
+{A} | round corner | keydown at the page: BODY c
+{A} | round corner | mousedown at frame one: 120,45 45
+{A} | round corner | mousedown at frame one: 50,60 60
+{A} | round corner | mousedown at the page: BODY
+{A} | round corner | mousedown at the page: HTML
+{A} | second on top | click at frame one: 120,45 45
+{A} | second on top | click at frame one: 5,3 3
+{A} | second on top | click at frame one: 50,60 60
+{A} | second on top | click at the page: HTML
+{A} | second on top | keydown at frame one: a
+{A} | second on top | keydown at frame one: b
+{A} | second on top | keydown at the page: BODY c
+{A} | second on top | mousedown at frame one: 120,45 45
+{A} | second on top | mousedown at frame one: 5,3 3
+{A} | second on top | mousedown at frame one: 50,60 60
+{A} | second on top | mousedown at the page: HTML
+{A} | seen through | click at frame one: 120,45 45
+{A} | seen through | click at frame one: 5,3 3
+{A} | seen through | click at frame one: 50,60 60
+{A} | seen through | click at the page: HTML
+{A} | seen through | keydown at frame one: a
+{A} | seen through | keydown at frame one: b
+{A} | seen through | keydown at the page: BODY c
+{A} | seen through | mousedown at frame one: 120,45 45
+{A} | seen through | mousedown at frame one: 5,3 3
+{A} | seen through | mousedown at frame one: 50,60 60
+{A} | seen through | mousedown at the page: HTML
+{A} | transform doubled | click at frame one: 2,1 1
+{A} | transform doubled | click at frame one: 25,30 30
+{A} | transform doubled | click at frame one: 60,22 22
+{A} | transform doubled | click at the page: HTML
+{A} | transform doubled | keydown at frame one: a
+{A} | transform doubled | keydown at frame one: b
+{A} | transform doubled | keydown at the page: BODY c
+{A} | transform doubled | mousedown at frame one: 2,1 1
+{A} | transform doubled | mousedown at frame one: 25,30 30
+{A} | transform doubled | mousedown at frame one: 60,22 22
+{A} | transform doubled | mousedown at the page: HTML
+{A} | transform moved | click at frame one: 60,25 25
+{A} | transform moved | click at the page: BODY
+{A} | transform moved | click at the page: BODY
+{A} | transform moved | click at the page: HTML
+{A} | transform moved | keydown at frame one: b
+{A} | transform moved | keydown at the page: BODY a
+{A} | transform moved | keydown at the page: BODY c
+{A} | transform moved | mousedown at frame one: 60,25 25
+{A} | transform moved | mousedown at the page: BODY
+{A} | transform moved | mousedown at the page: BODY
+{A} | transform moved | mousedown at the page: HTML
+{A} | transform turned | click at frame one: 150,40 40
+{A} | transform turned | click at frame one: 195,97 97
+{A} | transform turned | click at frame one: 80,55 55
+{A} | transform turned | click at the page: HTML
+{A} | transform turned | keydown at frame one: a
+{A} | transform turned | keydown at frame one: b
+{A} | transform turned | keydown at the page: BODY c
+{A} | transform turned | mousedown at frame one: 150,40 40
+{A} | transform turned | mousedown at frame one: 195,97 97
+{A} | transform turned | mousedown at frame one: 80,55 55
+{A} | transform turned | mousedown at the page: HTML
+{A} | two on one place | click at frame two: 120,45 45
+{A} | two on one place | click at frame two: 5,3 3
+{A} | two on one place | click at frame two: 50,60 60
+{A} | two on one place | click at the page: HTML
+{A} | two on one place | keydown at frame two: a
+{A} | two on one place | keydown at frame two: b
+{A} | two on one place | keydown at the page: BODY c
+{A} | two on one place | mousedown at frame two: 120,45 45
+{A} | two on one place | mousedown at frame two: 5,3 3
+{A} | two on one place | mousedown at frame two: 50,60 60
+{A} | two on one place | mousedown at the page: HTML
+{A} | zoomed | click at frame one: 2,1 1
+{A} | zoomed | click at frame one: 25,30 30
+{A} | zoomed | click at frame one: 60,22 22
+{A} | zoomed | click at the page: HTML
+{A} | zoomed | keydown at frame one: a
+{A} | zoomed | keydown at frame one: b
+{A} | zoomed | keydown at the page: BODY c
+{A} | zoomed | mousedown at frame one: 2,1 1
+{A} | zoomed | mousedown at frame one: 25,30 30
+{A} | zoomed | mousedown at frame one: 60,22 22
+{A} | zoomed | mousedown at the page: HTML
+{B} | as it is | click at frame one: 120,45 45
+{B} | as it is | click at frame one: 5,3 3
+{B} | as it is | click at frame one: 50,60 60
+{B} | as it is | click at the page: HTML
+{B} | as it is | keydown at frame one: a
+{B} | as it is | keydown at frame one: b
+{B} | as it is | keydown at the page: BODY c
+{B} | as it is | mousedown at frame one: 120,45 45
+{B} | as it is | mousedown at frame one: 5,3 3
+{B} | as it is | mousedown at frame one: 50,60 60
+{B} | as it is | mousedown at the page: HTML
+{B} | clip-path | click at frame one: 5,3 3
+{B} | clip-path | click at the page: BODY
+{B} | clip-path | click at the page: BODY
+{B} | clip-path | click at the page: HTML
+{B} | clip-path | keydown at the page: BODY a
+{B} | clip-path | keydown at the page: BODY b
+{B} | clip-path | keydown at the page: BODY c
+{B} | clip-path | mousedown at frame one: 5,3 3
+{B} | clip-path | mousedown at the page: BODY
+{B} | clip-path | mousedown at the page: BODY
+{B} | clip-path | mousedown at the page: HTML
+{B} | covered | click at the page: HTML
+{B} | covered | click at the page: cover
+{B} | covered | click at the page: cover
+{B} | covered | click at the page: cover
+{B} | covered | keydown at the page: BODY a
+{B} | covered | keydown at the page: BODY b
+{B} | covered | keydown at the page: BODY c
+{B} | covered | mousedown at the page: HTML
+{B} | covered | mousedown at the page: cover
+{B} | covered | mousedown at the page: cover
+{B} | covered | mousedown at the page: cover
+{B} | covered, let through | click at frame one: 120,45 45
+{B} | covered, let through | click at frame one: 5,3 3
+{B} | covered, let through | click at frame one: 50,60 60
+{B} | covered, let through | click at the page: HTML
+{B} | covered, let through | keydown at frame one: a
+{B} | covered, let through | keydown at frame one: b
+{B} | covered, let through | keydown at the page: BODY c
+{B} | covered, let through | mousedown at frame one: 120,45 45
+{B} | covered, let through | mousedown at frame one: 5,3 3
+{B} | covered, let through | mousedown at frame one: 50,60 60
+{B} | covered, let through | mousedown at the page: HTML
+{B} | cut by its box | click at frame one: 5,3 3
+{B} | cut by its box | click at the page: BODY
+{B} | cut by its box | click at the page: BODY
+{B} | cut by its box | click at the page: HTML
+{B} | cut by its box | keydown at the page: BODY a
+{B} | cut by its box | keydown at the page: BODY b
+{B} | cut by its box | keydown at the page: BODY c
+{B} | cut by its box | mousedown at frame one: 5,3 3
+{B} | cut by its box | mousedown at the page: BODY
+{B} | cut by its box | mousedown at the page: BODY
+{B} | cut by its box | mousedown at the page: HTML
+{B} | fixed | click at frame one: 120,45 45
+{B} | fixed | click at frame one: 5,3 3
+{B} | fixed | click at frame one: 50,60 60
+{B} | fixed | click at the page: HTML
+{B} | fixed | keydown at frame one: a
+{B} | fixed | keydown at frame one: b
+{B} | fixed | keydown at the page: BODY c
+{B} | fixed | mousedown at frame one: 120,45 45
+{B} | fixed | mousedown at frame one: 5,3 3
+{B} | fixed | mousedown at frame one: 50,60 60
+{B} | fixed | mousedown at the page: HTML
+{B} | hidden | click at the page: BODY
+{B} | hidden | click at the page: BODY
+{B} | hidden | click at the page: BODY
+{B} | hidden | click at the page: HTML
+{B} | hidden | keydown at the page: BODY a
+{B} | hidden | keydown at the page: BODY b
+{B} | hidden | keydown at the page: BODY c
+{B} | hidden | mousedown at the page: BODY
+{B} | hidden | mousedown at the page: BODY
+{B} | hidden | mousedown at the page: BODY
+{B} | hidden | mousedown at the page: HTML
+{B} | in a dialog | click at the page: HTML
+{B} | in a dialog | click at the page: dia
+{B} | in a dialog | click at the page: dia
+{B} | in a dialog | click at the page: dia
+{B} | in a dialog | keydown at the page: BODY c
+{B} | in a dialog | keydown at the page: dia a
+{B} | in a dialog | keydown at the page: dia b
+{B} | in a dialog | mousedown at the page: HTML
+{B} | in a dialog | mousedown at the page: dia
+{B} | in a dialog | mousedown at the page: dia
+{B} | in a dialog | mousedown at the page: dia
+{B} | in a scrolled box | click at frame one: 50,10 10
+{B} | in a scrolled box | click at the page: HTML
+{B} | in a scrolled box | click at the page: box
+{B} | in a scrolled box | click at the page: box
+{B} | in a scrolled box | keydown at frame one: a
+{B} | in a scrolled box | keydown at the page: BODY b
+{B} | in a scrolled box | keydown at the page: BODY c
+{B} | in a scrolled box | mousedown at frame one: 50,10 10
+{B} | in a scrolled box | mousedown at the page: HTML
+{B} | in a scrolled box | mousedown at the page: box
+{B} | in a scrolled box | mousedown at the page: box
+{B} | inert | click at the page: BODY
+{B} | inert | click at the page: BODY
+{B} | inert | click at the page: BODY
+{B} | inert | click at the page: HTML
+{B} | inert | keydown at the page: BODY a
+{B} | inert | keydown at the page: BODY b
+{B} | inert | keydown at the page: BODY c
+{B} | inert | mousedown at the page: BODY
+{B} | inert | mousedown at the page: BODY
+{B} | inert | mousedown at the page: BODY
+{B} | inert | mousedown at the page: HTML
+{B} | its own content scrolled | click at frame one: 120,45 115
+{B} | its own content scrolled | click at frame one: 5,3 73
+{B} | its own content scrolled | click at frame one: 50,60 130
+{B} | its own content scrolled | click at the page: HTML
+{B} | its own content scrolled | keydown at frame one: a
+{B} | its own content scrolled | keydown at frame one: b
+{B} | its own content scrolled | keydown at the page: BODY c
+{B} | its own content scrolled | mousedown at frame one: 120,45 115
+{B} | its own content scrolled | mousedown at frame one: 5,3 73
+{B} | its own content scrolled | mousedown at frame one: 50,60 130
+{B} | its own content scrolled | mousedown at the page: HTML
+{B} | moved by script | click at frame one: 40,15 15
+{B} | moved by script | click at the page: BODY
+{B} | moved by script | click at the page: BODY
+{B} | moved by script | click at the page: HTML
+{B} | moved by script | keydown at frame one: b
+{B} | moved by script | keydown at the page: BODY a
+{B} | moved by script | keydown at the page: BODY c
+{B} | moved by script | mousedown at frame one: 40,15 15
+{B} | moved by script | mousedown at the page: BODY
+{B} | moved by script | mousedown at the page: BODY
+{B} | moved by script | mousedown at the page: HTML
+{B} | not displayed | click at the page: BODY
+{B} | not displayed | click at the page: BODY
+{B} | not displayed | click at the page: BODY
+{B} | not displayed | click at the page: HTML
+{B} | not displayed | keydown at the page: BODY a
+{B} | not displayed | keydown at the page: BODY b
+{B} | not displayed | keydown at the page: BODY c
+{B} | not displayed | mousedown at the page: BODY
+{B} | not displayed | mousedown at the page: BODY
+{B} | not displayed | mousedown at the page: BODY
+{B} | not displayed | mousedown at the page: HTML
+{B} | page scrolled | click at frame one: 120,45 45
+{B} | page scrolled | click at frame one: 5,3 3
+{B} | page scrolled | click at frame one: 50,60 60
+{B} | page scrolled | click at the page: HTML
+{B} | page scrolled | keydown at frame one: a
+{B} | page scrolled | keydown at frame one: b
+{B} | page scrolled | keydown at the page: BODY c
+{B} | page scrolled | mousedown at frame one: 120,45 45
+{B} | page scrolled | mousedown at frame one: 5,3 3
+{B} | page scrolled | mousedown at frame one: 50,60 60
+{B} | page scrolled | mousedown at the page: HTML
+{B} | pointer-events none | click at the page: BODY
+{B} | pointer-events none | click at the page: BODY
+{B} | pointer-events none | click at the page: BODY
+{B} | pointer-events none | click at the page: HTML
+{B} | pointer-events none | keydown at the page: BODY a
+{B} | pointer-events none | keydown at the page: BODY b
+{B} | pointer-events none | keydown at the page: BODY c
+{B} | pointer-events none | mousedown at the page: BODY
+{B} | pointer-events none | mousedown at the page: BODY
+{B} | pointer-events none | mousedown at the page: BODY
+{B} | pointer-events none | mousedown at the page: HTML
+{B} | round corner | click at frame one: 120,45 45
+{B} | round corner | click at frame one: 50,60 60
+{B} | round corner | click at the page: BODY
+{B} | round corner | click at the page: HTML
+{B} | round corner | keydown at frame one: a
+{B} | round corner | keydown at frame one: b
+{B} | round corner | keydown at the page: BODY c
+{B} | round corner | mousedown at frame one: 120,45 45
+{B} | round corner | mousedown at frame one: 50,60 60
+{B} | round corner | mousedown at the page: BODY
+{B} | round corner | mousedown at the page: HTML
+{B} | second on top | click at frame one: 120,45 45
+{B} | second on top | click at frame one: 5,3 3
+{B} | second on top | click at frame one: 50,60 60
+{B} | second on top | click at the page: HTML
+{B} | second on top | keydown at frame one: a
+{B} | second on top | keydown at frame one: b
+{B} | second on top | keydown at the page: BODY c
+{B} | second on top | mousedown at frame one: 120,45 45
+{B} | second on top | mousedown at frame one: 5,3 3
+{B} | second on top | mousedown at frame one: 50,60 60
+{B} | second on top | mousedown at the page: HTML
+{B} | seen through | click at frame one: 120,45 45
+{B} | seen through | click at frame one: 5,3 3
+{B} | seen through | click at frame one: 50,60 60
+{B} | seen through | click at the page: HTML
+{B} | seen through | keydown at frame one: a
+{B} | seen through | keydown at frame one: b
+{B} | seen through | keydown at the page: BODY c
+{B} | seen through | mousedown at frame one: 120,45 45
+{B} | seen through | mousedown at frame one: 5,3 3
+{B} | seen through | mousedown at frame one: 50,60 60
+{B} | seen through | mousedown at the page: HTML
+{B} | transform doubled | click at frame one: 2,1 1
+{B} | transform doubled | click at frame one: 25,30 30
+{B} | transform doubled | click at frame one: 60,22 22
+{B} | transform doubled | click at the page: HTML
+{B} | transform doubled | keydown at frame one: a
+{B} | transform doubled | keydown at frame one: b
+{B} | transform doubled | keydown at the page: BODY c
+{B} | transform doubled | mousedown at frame one: 2,1 1
+{B} | transform doubled | mousedown at frame one: 25,30 30
+{B} | transform doubled | mousedown at frame one: 60,22 22
+{B} | transform doubled | mousedown at the page: HTML
+{B} | transform moved | click at frame one: 60,25 25
+{B} | transform moved | click at the page: BODY
+{B} | transform moved | click at the page: BODY
+{B} | transform moved | click at the page: HTML
+{B} | transform moved | keydown at frame one: b
+{B} | transform moved | keydown at the page: BODY a
+{B} | transform moved | keydown at the page: BODY c
+{B} | transform moved | mousedown at frame one: 60,25 25
+{B} | transform moved | mousedown at the page: BODY
+{B} | transform moved | mousedown at the page: BODY
+{B} | transform moved | mousedown at the page: HTML
+{B} | transform turned | click at frame one: 150,40 40
+{B} | transform turned | click at frame one: 195,97 97
+{B} | transform turned | click at frame one: 80,55 55
+{B} | transform turned | click at the page: HTML
+{B} | transform turned | keydown at frame one: a
+{B} | transform turned | keydown at frame one: b
+{B} | transform turned | keydown at the page: BODY c
+{B} | transform turned | mousedown at frame one: 150,40 40
+{B} | transform turned | mousedown at frame one: 195,97 97
+{B} | transform turned | mousedown at frame one: 80,55 55
+{B} | transform turned | mousedown at the page: HTML
+{B} | two on one place | click at frame two: 120,45 45
+{B} | two on one place | click at frame two: 5,3 3
+{B} | two on one place | click at frame two: 50,60 60
+{B} | two on one place | click at the page: HTML
+{B} | two on one place | keydown at frame two: a
+{B} | two on one place | keydown at frame two: b
+{B} | two on one place | keydown at the page: BODY c
+{B} | two on one place | mousedown at frame two: 120,45 45
+{B} | two on one place | mousedown at frame two: 5,3 3
+{B} | two on one place | mousedown at frame two: 50,60 60
+{B} | two on one place | mousedown at the page: HTML
+{B} | zoomed | click at frame one: 2,1 1
+{B} | zoomed | click at frame one: 25,30 30
+{B} | zoomed | click at frame one: 60,22 22
+{B} | zoomed | click at the page: HTML
+{B} | zoomed | keydown at frame one: a
+{B} | zoomed | keydown at frame one: b
+{B} | zoomed | keydown at the page: BODY c
+{B} | zoomed | mousedown at frame one: 2,1 1
+{B} | zoomed | mousedown at frame one: 25,30 30
+{B} | zoomed | mousedown at frame one: 60,22 22
+{B} | zoomed | mousedown at the page: HTML

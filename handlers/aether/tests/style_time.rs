@@ -3,7 +3,7 @@
 //! re-layout that follows it reported separately — on EYES case 01 and on a saved Wikipedia article.
 //!
 //! Run: `cargo test --release -p aether --test style_time -- --nocapture`. The article and the big sheet
-//! are fetched only when `AETHER_TEST_FETCH=1` is set (tests/vectors.txt: URL + sha256; SR1885); without them the
+//! are fetched only when `UNAOS_TEST_FETCH=1` is set (tests/vectors.txt: URL + sha256; SR1885); without them the
 //! Wikipedia case is SKIPPED, as it is with `AETHER_OFFLINE=1`. `STYLE_TIME_RUNS` (default 5) sets the repetitions; the median is printed.
 
 use std::path::{Path, PathBuf};
@@ -35,8 +35,8 @@ fn fetch(name: &str) -> Result<String, String> {
             return Ok(String::from_utf8_lossy(&b).into_owned());
         }
     }
-    if std::env::var_os("AETHER_OFFLINE").is_some() || !loopback::may_fetch() {
-        return Err(format!("{name}: not here, and AETHER_TEST_FETCH=1 is not set"));
+    if std::env::var_os("AETHER_OFFLINE").is_some() || !loopback::test_fetch::allowed() {
+        return Err(format!("{name}: not here, and UNAOS_TEST_FETCH=1 is not set"));
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("{name}: {e}"))?;
     let tmp = dir.join(format!("{name}.part{}", std::process::id()));
@@ -110,7 +110,7 @@ fn style_time_wikipedia() {
     let (html, big) = match (fetch("wikipedia-2.html"), fetch("bootstrap-5.3.3.css")) {
         (Ok(h), Ok(c)) => (h, c),
         (a, b) => {
-            println!("style-time wikipedia: SKIPPED ({:?} {:?})", a.err(), b.err());
+            loopback::test_fetch::skipped(&format!("style-time wikipedia: {:?} {:?}", a.err(), b.err()));
             return;
         }
     };
@@ -126,7 +126,7 @@ fn rule_index_exact_on_wikipedia() {
     let (html, big) = match (fetch("wikipedia-2.html"), fetch("bootstrap-5.3.3.css")) {
         (Ok(h), Ok(c)) => (h, c),
         (a, b) => {
-            println!("rule-index wikipedia: SKIPPED ({:?} {:?})", a.err(), b.err());
+            loopback::test_fetch::skipped(&format!("rule-index wikipedia: {:?} {:?}", a.err(), b.err()));
             return;
         }
     };

@@ -539,3 +539,28 @@ fn policy_refuses_opaque_answers_to_navigations_and_cors_requests() {
 }
 
 mod loopback; // SR1885: no request leaves this computer
+
+/// AETHER-CANVAS-CLEAN (SR2019): a picture that the worker answered with and may not read itself is not the page's to read either,
+/// though it stands at the page's own address; one it fetched from the page's own site is.
+#[test]
+fn an_opaque_picture_is_not_read_back_from_a_canvas() {
+    const DOT: &[u8] = include_bytes!("data/clean/dot.png");
+    let png = |t: &str, _: &State| if t.ends_with(".png") { ok("image/png", DOT.to_vec()) } else { ok(HTML, "x") };
+    let (other, _) = server(png);
+    let sw: &'static str = Box::leak(
+        format!("self.addEventListener('fetch', function (e) {{ var u = e.request.url; if (u.endsWith('/app/opaque.png')) {{ e.respondWith(fetch('http://127.0.0.1:{other}/i.png', {{ mode: 'no-cors' }})); }} else if (u.endsWith('/app/own.png')) {{ e.respondWith(fetch('/i.png')); }} }});").into_boxed_str(),
+    );
+    let (port, st) = server(move |t, s| match t {
+        "/app/sw.js" => ok(JS, sw),
+        "/app/doc" => ok(HTML, "<!doctype html><img id=opaque src=/app/opaque.png><img id=own src=/app/own.png><img id=net src=/app/net.png>"),
+        _ => png(t, s),
+    });
+    let origin = format!("http://127.0.0.1:{port}");
+    let _reg = register(&origin);
+    let page = rt().block_on(aether::net::fetch_page(&format!("{origin}/app/doc"))).expect("the page loads");
+    assert_eq!((st.hits("/app/opaque.png"), st.hits("/app/own.png"), st.hits("/app/net.png")), (0, 0, 1), "the worker answered two of the three");
+    let mut e = aether::AetherEngine::new();
+    e.load_page(page, true);
+    let read = "[opaque, own, net].map(i => { var x = document.createElement('canvas').getContext('2d'); x.drawImage(i, 0, 0); try { x.getImageData(0, 0, 1, 1); return i.naturalWidth + ' read' } catch (e) { return i.naturalWidth + ' ' + e.name } }).join()";
+    assert_eq!(eval(&mut e, read), "1 SecurityError,1 read,1 read");
+}

@@ -1,0 +1,25 @@
+A page at http://127.0.0.1:P/p with Content-Security-Policy: sandbox allow-scripts, on the tree of a586897ef, by the same page as
+tests/top_sandbox.rs:
+blank frame about:blank
+blank origin http://127.0.0.1:P
+blob blob:http:
+broadcast ok
+caches there
+cookie ""
+domain SecurityError
+fetch TypeError
+from http://127.0.0.1:P same: origin http://127.0.0.1:P storage 0 parent http://127.0.0.1:P/other cookie=
+from http://127.0.0.1:P srcdoc: origin http://127.0.0.1:P
+history /other
+indexedDB opened
+localStorage 0
+location.origin http://127.0.0.1:P
+locks held
+origin http://127.0.0.1:P
+own frame http://127.0.0.1:P/f
+sessionStorage 0
+set cookie ok
+sw there
+worker made
+its form was sent; asked for: /f cookie=None origin=null site=cross-site and /f cookie=None origin=None site=cross-site
+With "sandbox" alone, by seven roads that run a script: three were tried and ran (onload, inline, onerror).

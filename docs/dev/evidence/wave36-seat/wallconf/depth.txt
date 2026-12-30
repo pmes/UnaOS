@@ -1,0 +1,77 @@
+How much stack each walk over a deep tree takes (SR2051): debug build, x86_64, a page on a thread of 64 MB. KB touched by each step at
+512, 1,024 and 2,000 boxes in each other. Measured by depth.rs, put into handlers/aether/tests for the time of it, a process each:
+N=512 WAY=parse STACK=64 <the test binary> --nocapture
+
+step|512|1024|2000
+load_html|3736|7392|14360
+settle, tick and paint|3872|7664|14892
+making it by script|80|80|80
+layout and paint after that|76|76|76
+move and press (hit test)|2600|5152|10020
+wheel|2600|5152|10016
+Ctrl+A, copy (selection.rs)|156|276|504
+outerHTML (js/dom.rs walk)|80|80|80
+XMLSerializer|240|416|748
+innerText (js/html.rs walk)|3764|7420|14388
+textContent|80|80|80
+cloneNode (js/dom.rs clone_node)|528|992|1876
+isEqualNode (node_equals)|156|252|436
+importNode|528|992|1876
+adoptNode of a copy|104|104|104
+range clone (range.rs)|528|992|1876
+elementFromPoint|3764|7420|14388
+caretPositionFromPoint (caret.rs)|2632|5184|10052
+dispatchEvent at the bottom|160|160|160
+a style change at the top|3860|7652|14880
+a style change at the bottom|3860|7652|14880
+lookupPrefix (locate_prefix)|164|268|468
+devtools tree|188|340|632
+accessibility tree|432|824|1568
+taking it out|92|92|92
+dropping the engine|76|76|76
+
+Which is first to fill the 16 MB of a frame of another site, 3,000 deep (gdb):
+Thread 4 "aether-frame" received signal SIGSEGV, Segmentation fault.
+#0  layout_core::tree::build_taffy_tree::<aether::layout::AetherHost> ()
+#1  layout_core::tree::build_taffy_tree::<aether::layout::AetherHost> ()
+#2  layout_core::tree::build_taffy_tree::<aether::layout::AetherHost> ()
+... 2,290 of it ...
+#2289 layout_core::tree::build_taffy_tree::<aether::layout::AetherHost> ()
+#2290 layout_core::tree::build_tree::<aether::layout::AetherHost> ()
+#2291 <aether::AetherEngine>::load_impl ()
+#2292 <aether::AetherEngine>::load_html_styled ()
+
+Trees that script makes and never shows, SVG, and nested text (64 MB; rc 134 is an abort, 124 is 30 s gone by):
+20000 detached: build only | rc=0 | made: ok;making it by script 144 KB;layout and paint after that 100 KB; 
+100000 detached: build only | rc=124 |  
+20000 detached: cloneNode | rc=0 | made: ok;making it by script 18188 KB;layout and paint after that 100 KB; 
+100000 detached: cloneNode | rc=124 |  
+20000 detached: isEqualNode | rc=0 | made: true;making it by script 18188 KB;layout and paint after that 100 KB; 
+20000 detached: XMLSerializer | rc=0 | made: 220037;making it by script 6936 KB;layout and paint after that 100 KB; 
+100000 detached: XMLSerializer | rc=124 |  
+20000 detached: innerText | rc=0 | made: 0;making it by script 4756 KB;layout and paint after that 100 KB; 
+100000 detached: innerText | rc=124 |  
+100000 detached: outerHTML | rc=124 |  
+2000 JSON.parse | rc=0 | made: ok;making it by script 3688 KB;layout and paint after that 76 KB; 
+100000 JSON.parse | rc=0 | made: THROW RangeError: JSON nesting too deep;making it by script 7320 KB;layout and paint after that 76 KB; 
+2000 JSON.stringify | rc=0 | made: 4002;making it by script 3692 KB;layout and paint after that 76 KB; 
+100000 JSON.stringify | rc=0 | made: RangeError;making it by script 7320 KB;layout and paint after that 76 KB; 
+2000 structuredClone | rc=0 | made: RangeError;making it by script 16128 KB;layout and paint after that 76 KB; 
+100000 structuredClone | rc=0 | made: RangeError;making it by script 16128 KB;layout and paint after that 76 KB; 
+2000 RegExp | rc=0 | made: SyntaxError;making it by script 2676 KB;layout and paint after that 76 KB; 
+100000 RegExp | rc=0 | made: SyntaxError;making it by script 2676 KB;layout and paint after that 76 KB; 
+100000 eval of brackets | rc=0 | made: SyntaxError;making it by script 20076 KB;layout and paint after that 76 KB; 
+2000 css calc | rc=0 | made: 12003;making it by script 1564 KB;layout and paint after that 2712 KB; 
+100000 css calc | rc=134 |  overflowed its stack
+2000 css :not | rc=0 | made: ok;making it by script 11976 KB;layout and paint after that 76 KB; 
+100000 css :not | rc=134 |  overflowed its stack
+2000 css nested rules | rc=0 | made: ok;making it by script 108 KB;layout and paint after that 11832 KB; 
+100000 css nested rules | rc=134 | made: ok;making it by script 108 KB; overflowed its stack
+2000 DOMParser xml | rc=0 | made: a;making it by script 124 KB;layout and paint after that 100 KB; 
+100000 DOMParser xml | rc=124 |  
+500 svg picture | rc=0 | made: ok;making it by script 184 KB;layout and paint after that 100 KB; 
+2000 svg picture | rc=0 | made: ok;making it by script 184 KB;layout and paint after that 100 KB; 
+20000 svg picture | rc=134 | made: ok;making it by script 184 KB;layout and paint after that 100 KB; overflowed its stack
+500 inline svg | rc=0 | made: 0;making it by script 80 KB;layout and paint after that 76 KB; 
+2000 inline svg | rc=0 | made: 0;making it by script 80 KB;layout and paint after that 76 KB; 
+20000 inline svg | rc=0 | made: 0;making it by script 80 KB;layout and paint after that 76 KB; 

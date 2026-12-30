@@ -8,6 +8,8 @@
 // 2. `tools/prefs-schema-check.py` scans the tree for every preference key referenced in code and fails
 //    when one is absent from the generated document — i.e. from the table. Its own `--selftest` proves it
 //    goes red on an undeclared key.
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -37,7 +39,7 @@ fn python() -> Option<&'static str> {
 
 fn run_check(args: &[&str]) -> Option<std::process::Output> {
     let Some(py) = python() else {
-        eprintln!("SKIP: no python3 on this host — tools/prefs-schema-check.py not run");
+        test_fetch::skipped("no python3 on this host — tools/prefs-schema-check.py not run");
         return None;
     };
     Some(Command::new(py).arg(repo().join("tools/prefs-schema-check.py")).args(args).current_dir(repo()).output().unwrap())

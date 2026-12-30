@@ -6,6 +6,8 @@
 //! the `MediaSourceFeed`, plays on a manual 60 Hz clock and records: the frames (ordinal, pts, size, md5), the ticks with
 //! whether the Player waits (run-length), the clock at each hold, the heard PCM (md5 per second) and the meters.
 //! Record (only from the old Player): `PLAYERFACE_LIVE_RECORD=1 cargo test -p stria --test playerface_live`.
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
@@ -242,6 +244,7 @@ fn playerface_live_golden_old_player() {
     let path = golden_path();
     if std::env::var("PLAYERFACE_LIVE_RECORD").is_ok_and(|v| v == "1") {
         std::fs::write(&path, &got).unwrap();
+        test_fetch::skipped("it was told to write its record, not to judge by it");
         return;
     }
     let want = std::fs::read_to_string(&path).expect("tests/golden/playerface-live.txt (record it from the OLD Player: PLAYERFACE_LIVE_RECORD=1)");

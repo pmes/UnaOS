@@ -1,0 +1,18 @@
+no end: 1 origin null
+1 localStorage SecurityError
+1 indexedDB SecurityError
+blob blob:null/1997bb4f-fc1f-45f9-ab0c-c9c54cf5d087
+1 ready
+1 caches there
+1 locks SecurityError
+2 origin null
+2 localStorage SecurityError
+2 indexedDB SecurityError
+2 ready
+2 caches there
+2 locks SecurityError
+2 blob refused
+1 moved it
+MOVED by 1
+end
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

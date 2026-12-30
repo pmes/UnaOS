@@ -154,7 +154,7 @@ fn hybrid_against_node_openssl35() {
     let Some(dir) = pki("m11") else { return };
     let have_node = Command::new("node").arg("-p").arg("process.versions.openssl").output().ok().filter(|o| o.status.success());
     let Some(v) = have_node else {
-        println!("HYBRID SKIPPED: node not found");
+        test_fetch::skipped(&format!("HYBRID: node not found"));
         return;
     };
     let ossl = String::from_utf8_lossy(&v.stdout).trim().to_string();
@@ -175,7 +175,7 @@ fn hybrid_against_node_openssl35() {
     let mut n = 0;
     for (sg, cg, ks, want) in cases {
         let Some(mut node) = Node::start(&dir, sg) else {
-            println!("HYBRID SKIPPED: node server did not start");
+            test_fetch::skipped(&format!("HYBRID: node server did not start"));
             return;
         };
         let (r, wire) = connect(&dir, node.port, cg.clone(), ks);
@@ -208,7 +208,7 @@ fn hybrid_against_openssl35_s_server() {
         p.is_file().then(|| p.display().to_string())
     });
     let Some(bin) = bin else {
-        println!("OPENSSL 3.5 S_SERVER SKIPPED: set OPENSSL35=/path/to/openssl-3.5 (tests/oracle/build_openssl35.sh builds one)");
+        test_fetch::skipped(&format!("OPENSSL 3.5 S_SERVER: set OPENSSL35=/path/to/openssl-3.5 (tests/oracle/build_openssl35.sh builds one)"));
         return;
     };
     let Some(dir) = pki("m11o") else { return };

@@ -11,6 +11,9 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+#[path = "../../../test_fetch.rs"]
+pub mod test_fetch;
+
 pub mod m1;
 pub mod m2;
 pub mod m3;
@@ -109,8 +112,12 @@ fn cache_dir() -> PathBuf {
 }
 
 /// A FETCH file's bytes: from the cache when its sha256 matches, else downloaded (curl) and verified.
-/// `Err(reason)` when offline / `CRYPTO_OFFLINE=1` / the download does not match its pin.
+/// `Err(reason)` (and the test noted as skipped) without `UNAOS_TEST_FETCH=1` / with `CRYPTO_OFFLINE=1` / offline / when the download does not match its pin.
 pub fn fetch(name: &str) -> Result<Vec<u8>, String> {
+    fetch_or_why(name).inspect_err(|why| test_fetch::skipped(why))
+}
+
+fn fetch_or_why(name: &str) -> Result<Vec<u8>, String> {
     let line = VECTORS_TXT
         .lines()
         .find(|l| {
@@ -129,6 +136,9 @@ pub fn fetch(name: &str) -> Result<Vec<u8>, String> {
     }
     if std::env::var_os("CRYPTO_OFFLINE").is_some() {
         return Err(format!("{name}: CRYPTO_OFFLINE set"));
+    }
+    if !test_fetch::allowed() {
+        return Err(format!("{name} is not here, and is fetched only with {}=1", test_fetch::KNOB));
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("{name}: {e}"))?;
     let tmp = dir.join(format!("{name}.part{}", std::process::id()));

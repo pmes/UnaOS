@@ -15,8 +15,6 @@ mod loopback; // SR1885: no request leaves this computer
 const CHROMIUM: &str = include_str!("../../../docs/dev/evidence/wave36-seat/aetherwin/w9.txt");
 const PNG: &[u8] = include_bytes!("data/clean/dot.png");
 
-/// Where Aether is stricter than Chromium: it asks for no leave yet (AETHER-IMG-CROSSORIGIN, AETHER-MEDIA-CORS).
-const STRICTER: [&str; 2] = ["another, crossorigin", "film of another, crossorigin"];
 /// Not made here: the stream is refused whole, and the last row is of what is always given.
 const NOT_ASKED: [&str; 2] = ["stream", "put on a tainted one, measured"];
 
@@ -119,8 +117,7 @@ fn as_chromium_every_source_by_every_way() {
         rows += 1;
         let name = want.rsplit_once(" | ").unwrap().0;
         let got = said.lines().find(|l| l.rsplit_once(" | ").is_some_and(|r| r.0 == name)).unwrap_or("no row");
-        let strict = STRICTER.iter().any(|s| name.starts_with(&format!("{s} |"))) && got.ends_with("| SecurityError SecurityError SecurityError");
-        if got != want && !strict {
+        if got != want {
             wrong.push(format!("chromium {want}\n  aether {got}"));
         }
     }
@@ -140,4 +137,21 @@ fn a_picture_that_came_with_the_page_is_whose_it_was() {
     eval(&mut e, &format!("{TOOLS} (async () => {{ var named = new Image; named.src = '/named.png'; var moved = new Image; moved.src = '/moved.png'; document.body.append(named, moved); for (var k = 0; k < 20; k++) await new Promise(r => setTimeout(r, 0));
         for (const [n, i] of [['own', own], ['red', red], ['other', other], ['named', named], ['moved', moved]]) {{ var c = cv(); x(c).drawImage(i, 0, 0); out.push(n + ' ' + i.naturalWidth + ' ' + await T(() => {{ x(c).getImageData(0, 0, 1, 1) }})) }} out.push('done') }})().catch(e => out.push(e.name + e.message, 'done')); ''"));
     assert_eq!(until(&mut e, "done"), "own 1 ok\nred 1 SecurityError\nother 1 SecurityError\nnamed 1 SecurityError\nmoved 1 SecurityError\ndone");
+}
+
+/// A film is played from the cache, which outlives the program: it is the page's own only with a mark that says every part of it came
+/// from the origin of its address. Without one, as those cached before there were marks, it plays and is not read.
+#[test]
+fn a_film_without_a_mark_is_shown_and_not_read() {
+    aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "canvas_clean");
+    aether::media::set_cache_dir(&std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("canvas_clean_{}", std::process::id())));
+    let port = serve();
+    let old = aether::media::cache_path(&format!("http://127.0.0.1:{port}/old"));
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, "a film").unwrap();
+    let mut e = AetherEngine::new();
+    e.load_html(&format!("http://127.0.0.1:{port}/p"), "<!doctype html><body>", true);
+    eval(&mut e, &format!("{TOOLS} (async () => {{ for (const u of ['/new', '/old', '/r?to=http://localhost:{port}/v', '/r?to=http://127.0.0.1:{port}/v']) {{
+        var v = document.createElement('video'); v.muted = true; await new Promise(r => {{ v.onloadeddata = r; v.src = u; document.body.append(v) }}); var c = cv(); x(c).drawImage(v, 0, 0); out.push(v.videoWidth + ' ' + await T(() => {{ x(c).getImageData(0, 0, 1, 1) }})) }} out.push('done') }})(); ''"));
+    assert_eq!(until(&mut e, "done"), "4 ok\n4 SecurityError\n4 SecurityError\n4 ok\ndone");
 }

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //! OPENERS (rmbp-ledger B379): `mime_of` over the builder's test-f samples (builder/testf.list; fetched into
 //! `unaos/target/testf/` or `$UNAOS_TESTF_DIR`, never committed), and every image sample DECODES (BMP, all three
-//! WebPs, JPEG, GIF, PNG) through the same `decode` facet calls. Absent samples are SKIPPED out loud.
+//! WebPs, JPEG, GIF, PNG) through the same `decode` facet calls. A test without its samples is NOT RUN by name.
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 use std::path::PathBuf;
 
 fn dir() -> PathBuf {
@@ -25,7 +27,7 @@ fn testf_images_typed_and_decoded() {
     let mut seen = 0;
     for (name, want) in cases {
         let Ok(b) = std::fs::read(dir().join(name)) else {
-            eprintln!("SKIP {name}: not fetched (unaos/target/testf)");
+            test_fetch::skipped(&format!("{name}: not fetched (unaos/target/testf)"));
             continue;
         };
         seen += 1;

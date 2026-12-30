@@ -78,7 +78,7 @@ fn forced_block_types() {
 #[test]
 fn reference_zlib_accepts() {
     if std::process::Command::new("python3").arg("-c").arg("import zlib").status().map(|s| !s.success()).unwrap_or(true) {
-        println!("SKIPPED (no python3)");
+        common::test_fetch::skipped("no python3");
         return;
     }
     let dir = common::scratch("refzlib");

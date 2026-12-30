@@ -19,11 +19,11 @@
 //!   The desk sits behind a `std::sync::Mutex` that the caller's arming code and [`serve_pump`] share; the lock is
 //!   taken only inside the synchronous calls and never held across an await.
 //!
-//! VUG-HELM-BIND (LEDGER SR489): Helm's `Verdict::Pass { digest }` names the program it passed, and [`start`] checks
+//! VUG-HELM-BIND (LEDGER SR489): Helm's `Verdict::Pass` names the program it passed, and [`start`] checks
 //! it against `Program::digest()`, refusing [`Refused::Unbound`] by both digests: a pass issued for one program never
 //! pumps another.
 //!
-//! VUG-HELM-BIND-MACHINE (LEDGER SR498): the pass names the machine too (`Verdict::Pass { digest, machine }`, the
+//! VUG-HELM-BIND-MACHINE (LEDGER SR498): the pass names the machine too (`helm::machine::Pass`, the
 //! reviewed `make_core::Machine::digest`). A [`PumpDesk`] is built for the machine the operator declares behind its
 //! ports ([`PumpDesk::new`]), and [`start`] refuses a pass naming another machine as [`Refused::WrongMachine`] by both
 //! identities: a pass planned for a 300 mm envelope never pumps to a 100 mm router.
@@ -75,13 +75,13 @@ pub enum Refused {
 /// empty program a `PumpLink` opens with, which moves nothing, so no move bypasses Helm.
 pub fn start(v: &Verdict, p: &Program, d: Dialect, m: &Machine) -> Result<Pump, Refused> {
     match v {
-        Verdict::Pass { digest, .. } if *digest != p.digest() => {
-            Err(Refused::Unbound { passed: Some(*digest), program: p.digest() })
+        Verdict::Pass(pass) if pass.digest() != p.digest() => {
+            Err(Refused::Unbound { passed: Some(pass.digest()), program: p.digest() })
         }
-        Verdict::Pass { machine, .. } if *machine != m.digest() => {
-            Err(Refused::WrongMachine { passed: *machine, desk: m.digest() })
+        Verdict::Pass(pass) if pass.machine() != m.digest() => {
+            Err(Refused::WrongMachine { passed: pass.machine(), desk: m.digest() })
         }
-        Verdict::Pass { .. } => Pump::from_program(p, d).map_err(Refused::Pump),
+        Verdict::Pass(_) => Pump::from_program(p, d).map_err(Refused::Pump),
         Verdict::Unbound => Err(Refused::Unbound { passed: None, program: p.digest() }),
         Verdict::Ask(a) => Err(Refused::Asked(a.len())),
         Verdict::Refuse { refusals, never } => {
@@ -1862,6 +1862,10 @@ impl Drop for Running {
 }
 
 #[cfg(test)]
+#[path = "../tests/helm_pass/mod.rs"]
+mod helm_pass; // SR10576: the tests' passes are Helm's
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use bandy::Origin;
@@ -1916,9 +1920,11 @@ mod tests {
         }
     }
 
-    /// A pass for `p` on the desk's machine.
+    use super::helm_pass::pass_for;
+
+    /// Helm's pass for `p` on the desk's machine.
     fn pass(p: &Program) -> Verdict {
-        Verdict::Pass { digest: p.digest(), machine: machine().digest() }
+        pass_for(p, &machine())
     }
 
     fn who() -> Origin {
@@ -1981,7 +1987,7 @@ mod tests {
         let mut b = machine();
         b.envelope.max = Vec3::new(100.0, 100.0, 50.0);
         assert_ne!(a.digest(), b.digest());
-        let pass_b = Verdict::Pass { digest: p.digest(), machine: b.digest() };
+        let pass_b = pass_for(&p, &b);
         let wrong = Refused::WrongMachine { passed: b.digest(), desk: a.digest() };
         assert_eq!(start(&pass_b, &p, GRBL, &a).err(), Some(wrong.clone()));
         let mut desk = PumpDesk::new(a.clone());

@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! AETHER-NESTED-DISPATCH-DEPTH (LEDGER SR1951): script that has itself called again and again, by every road there is into script
+//! while script runs, ends, and does not end the program. Chromium 158's depths: evidence/wave36-seat/aetherwin/w4.txt.
+
+use aether::AetherEngine;
+
+mod loopback; // SR1885: no request leaves this computer
+
+/// `depth` is how deep it is, `max` how deep it got. Each function goes on until it is stopped.
+const HEAD: &str = "<!doctype html><div id=h><input id=f1><input id=f2></div><script>var depth = 0, max = 0, err = [], heard = 0; onerror = m => { heard++; return true };
+    function deeper(f) { depth++; if (depth > max) max = depth; try { return f() } finally { depth-- } }
+    function start(f) { try { f() } catch (e) { err.push(e.name + ': ' + e.message) } }</script>";
+
+/// Name, script, and whether it is a callback of the platform's (Chromium stops those at 43 and says nothing).
+const ROADS: &[(&str, &str, bool)] = &[
+    ("function", "function r() { deeper(r) } start(r)", false),
+    ("dispatchEvent", "function r() { var t = new EventTarget(); t.addEventListener('x', () => deeper(r)); t.dispatchEvent(new Event('x')) } start(r)", true),
+    ("dispatchEvent in the tree", "function r() { var t = document.createElement('p'); h.append(t); t.addEventListener('x', () => deeper(r)); t.dispatchEvent(new Event('x', { bubbles: true })) } start(r)", true),
+    ("handleEvent", "function r() { var t = new EventTarget(); t.addEventListener('x', { handleEvent() { deeper(r) } }); t.dispatchEvent(new Event('x')) } start(r)", true),
+    ("click", "function r() { var a = document.createElement('a'); h.append(a); a.click() } document.addEventListener('click', () => deeper(r)); start(r)", true),
+    ("click on a label", "function r() { var l = document.createElement('label'); l.innerHTML = '<input type=checkbox>'; h.append(l); l.click() } document.addEventListener('click', e => { if (e.target.tagName == 'INPUT') deeper(r) }); start(r)", true),
+    ("handler attribute", "window.r = () => { var p = document.createElement('p'); p.setAttribute('onclick', 'deeper(r)'); h.append(p); p.click() }; start(r)", true),
+    ("a handler changed while it runs", "var n = 0; function mk() { return () => { h.onclick = mk(); deeper(() => h.dispatchEvent(new Event('click'))) } } h.onclick = mk(); start(() => h.dispatchEvent(new Event('click')))", true),
+    ("focus", "f1.onfocus = () => deeper(() => f2.focus()); f2.onfocus = () => deeper(() => f1.focus()); start(() => f1.focus())", true),
+    ("blur", "f1.onblur = () => deeper(() => { f1.focus(); f1.blur() }); start(() => { f1.focus(); f1.blur() })", true),
+    ("connectedCallback", "customElements.define('x-a', class extends HTMLElement { connectedCallback() { deeper(() => this.append(document.createElement('x-a'))) } }); start(() => h.append(document.createElement('x-a')))", true),
+    ("attributeChangedCallback", "customElements.define('x-b', class extends HTMLElement { static observedAttributes = ['q']; attributeChangedCallback() { deeper(() => this.setAttribute('q', depth)) } }); start(() => document.createElement('x-b').setAttribute('q', 0))", true),
+    ("constructor of an element", "customElements.define('x-c', class extends HTMLElement { constructor() { super(); deeper(() => document.createElement('x-c')) } }); start(() => document.createElement('x-c'))", true),
+    ("reset", "function r() { var f = document.createElement('form'); h.append(f); f.onreset = () => deeper(r); f.reset() } start(r)", true),
+    ("requestSubmit", "function r() { var f = document.createElement('form'); h.append(f); f.onsubmit = e => { e.preventDefault(); deeper(r) }; f.requestSubmit() } start(r)", true),
+    ("checkValidity", "function r() { var i = document.createElement('input'); i.required = true; i.oninvalid = () => deeper(r); i.checkValidity() } start(r)", true),
+    ("popover", "function r() { var p = document.createElement('div'); p.popover = 'manual'; h.append(p); p.onbeforetoggle = () => deeper(r); p.showPopover() } start(r)", true),
+    ("abort", "function r() { var c = new AbortController(); c.signal.onabort = () => deeper(r); c.abort() } start(r)", true),
+    ("a script put into the page", "window.r = () => { var s = document.createElement('script'); s.textContent = 'deeper(r)'; h.append(s) }; start(r)", true),
+    ("reportError", "onerror = () => { deeper(() => reportError(1)); return true }; start(() => reportError(1))", true),
+    ("NodeFilter", "function r() { document.createTreeWalker(document, 1, { acceptNode() { deeper(r); return 1 } }).nextNode() } start(r)", true),
+    ("toString", "function r() { return deeper(() => { document.createElement('p').setAttribute('a', { toString: r }); return 'x' }) } start(r)", false),
+    ("an option's getter", "function r() { deeper(() => new Event('x', { get bubbles() { return r() } })) } start(r)", false),
+    ("eval", "window.r = () => deeper(() => eval('r()')); start(r)", false),
+    ("Function", "window.r = () => deeper(new Function('r()')); start(r)", false),
+    ("sort", "function r() { deeper(() => [2, 1].sort(r)) } start(r)", false),
+    ("builtins", "function r() { deeper(() => [2, 1].sort(() => [1].map(() => 'a'.replace('a', () => JSON.stringify({ toJSON: () => new Proxy({}, { get: () => Reflect.apply(r, 0, []) }).q }))))) } start(r)", false),
+    ("Proxy", "function r() { deeper(() => new Proxy({}, { get: r }).x) } start(r)", false),
+    ("bind", "function r() { deeper(r.bind(null)) } start(r)", false),
+    ("generator", "function r() { deeper(() => [...(function* () { yield r() })()]) } start(r)", false),
+    ("async", "async function r() { await deeper(r) } start(r)", false),
+    ("class field", "function r() { deeper(() => new (class { a = r() })()) } start(r)", false),
+    ("regexp", "RegExp.prototype.exec = () => { r(); return null }; function r() { deeper(() => /x/.test('x')) } start(r)", false),
+    ("a frame's script", "var i = document.createElement('iframe'); h.append(i); i.contentWindow.r = () => deeper(() => i.contentWindow.eval('r()')); start(() => i.contentWindow.r())", false),
+];
+
+/// Runs one road on a thread with `stack` bytes; its depth and what it said.
+fn run(road: &str, stack: usize) -> String {
+    let js = ROADS.iter().find(|r| r.0 == road).unwrap().1;
+    std::thread::Builder::new()
+        .stack_size(stack)
+        .spawn(move || {
+            aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "reentry");
+            let mut e = AetherEngine::new();
+            e.load_html("http://reentry.test/", &format!("{HEAD}<script>{js}</script>"), true);
+            for _ in 0..3 {
+                aether::event_loop::settle(e.js_engine.as_mut().unwrap(), 100);
+                e.tick();
+            }
+            e.js_engine.as_mut().unwrap().eval_string("max + ' ' + heard + ' ' + err.join() + ' then ' + (1 + 1)").unwrap()
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// Every road ends, on the stacks a page, a frame and a worker have, and the engine goes on: a stack that runs out ends this program,
+/// and that is how this is red. The platform's callbacks stop at 43 as in Chromium, every other road at a RangeError.
+#[test]
+fn no_road_ends_the_program() {
+    for mib in [64, 16, 8, 2] {
+        for (name, _, callback) in ROADS {
+            let got = run(name, mib << 20);
+            let (max, rest) = got.split_once(' ').unwrap();
+            let max: u32 = max.parse().unwrap();
+            assert!(rest.ends_with(" then 2"), "{name}, {mib} MiB: {got}");
+            match (*name, *callback) {
+                ("NodeFilter" | "constructor of an element" | "reportError", _) => assert!(max >= 1, "{name}, {mib} MiB: {got}"),
+                (_, true) => assert_eq!(max, 43, "{name}, {mib} MiB: {got}"),
+                ("async", _) => assert!(max > 20, "{name}, {mib} MiB: {got}"),
+                (_, false) => assert!(max > 20 && rest.contains("RangeError: Maximum call stack size exceeded"), "{name}, {mib} MiB: {got}"),
+            }
+        }
+    }
+}
+
+/// The same begun by the person's click, in the page and in a frame with an engine of its own: how it was found.
+#[test]
+fn a_click_that_clicks() {
+    use aether::api::events::Event;
+    let inner = "<body style='margin:0'><p id=h style='margin:0;height:100px'>x</p><script>var n = 0; onclick = () => { n++; var a = document.createElement('a'); h.append(a); a.click() }; setInterval(() => top.postMessage(n, '*'), 50)</script>";
+    for kind in ["", "sandbox=allow-scripts"] {
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(move || {
+                aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "reentry");
+                let mut e = AetherEngine::new();
+                e.load_html("http://reentry.test/", &format!("<body style='margin:0'><script>var said = 0; onmessage = e => said = e.data</script><iframe {kind} style='border:0;width:300px;height:100px' srcdoc=\"{inner}\"></iframe>"), true);
+                let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                let mut said = "0".to_string();
+                for turn in 0.. {
+                    assert!(std::time::Instant::now() < end, "{kind}: {said}");
+                    if turn == 20 {
+                        e.handle_event(Event::MouseDown(20.0, 20.0));
+                        e.handle_event(Event::MouseUp(20.0, 20.0));
+                    }
+                    aether::event_loop::settle(e.js_engine.as_mut().unwrap(), 50);
+                    e.tick();
+                    e.render_frame();
+                    said = e.js_engine.as_mut().unwrap().eval_string("'' + said").unwrap();
+                    if said != "0" {
+                        break;
+                    }
+                }
+                assert!(said.parse::<u32>().is_ok_and(|n| (40..=44).contains(&n)), "{kind}: {said}");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}
+
+/// A worker is a thread of the same program.
+#[test]
+fn a_worker_ends_nothing_either() {
+    let js = "var depth = 0, max = 0; function r() { depth++; if (depth > max) max = depth; try { r.bind(null)() } finally { depth-- } } try { r() } catch (e) { postMessage(e.name + ' ' + (max > 20)) }\
+        var t = 0; function d() { t++; var x = new EventTarget(); x.addEventListener('x', d); x.dispatchEvent(new Event('x')) } d(); (async function q() { await q() })().catch(() => 0); postMessage('events ' + (t > 20) + ' then ' + (1 + 1))";
+    aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "reentry");
+    let mut e = AetherEngine::new();
+    e.load_html("http://reentry.test/", &format!("<script>var said = []; var w = new Worker(URL.createObjectURL(new Blob([`{js}`]))); w.onmessage = e => said.push(e.data)</script>"), true);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        aether::event_loop::settle(e.js_engine.as_mut().unwrap(), 50);
+        e.tick();
+        let said = e.js_engine.as_mut().unwrap().eval_string("said.join()").unwrap();
+        if said == "RangeError true,events true then 2" {
+            return;
+        }
+        assert!(std::time::Instant::now() < end, "{said}");
+    }
+}
+
+/// One road, for a run by hand: AETHER_ROAD and AETHER_STACK (MiB).
+#[test]
+#[ignore]
+fn one_road() {
+    let stack = std::env::var("AETHER_STACK").map_or(16, |s| s.parse::<usize>().unwrap()) << 20;
+    let road = std::env::var("AETHER_ROAD").unwrap();
+    println!("ROAD {road}: {}", run(&road, stack));
+}

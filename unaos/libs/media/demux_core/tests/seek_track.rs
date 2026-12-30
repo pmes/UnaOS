@@ -2,7 +2,9 @@
 //! SEEKTABLE (rmbp-ledger B433): `Demuxer::seek_track` with an AUDIO track as the reference, over TEST.M4A
 //! (`$UNAOS_TESTF_DIR` or `unaos/target/testf`). The landing sample is the last whose pts is at or before the
 //! target; `audio_core`'s MP4 seek (its own `stsc`/`stco`/`stsz` walk) restarts one unit earlier (its pre-roll) —
-//! `audio_core/tests/seek_kat.rs` pins that unit's byte, this test pins both. Absent sample: SKIPPED out loud.
+//! `audio_core/tests/seek_kat.rs` pins that unit's byte, this test pins both. Without its sample it is NOT RUN by name.
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 use std::path::PathBuf;
 
 fn dir() -> PathBuf {
@@ -14,7 +16,7 @@ fn dir() -> PathBuf {
 #[test]
 fn testf_m4a_seek_track() {
     let Ok(b) = std::fs::read(dir().join("TEST.M4A")) else {
-        eprintln!("SKIP TEST.M4A: not staged");
+        test_fetch::skipped("TEST.M4A: not staged");
         return;
     };
     let mut d = demux_core::Demuxer::open(b).unwrap();

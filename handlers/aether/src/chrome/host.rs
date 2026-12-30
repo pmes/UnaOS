@@ -445,7 +445,7 @@ const ARCHIVE_MAX: u64 = 64 << 20;
 
 /// PAGESAVECOMPLETE (SR398): an opened archive's document policy: no script runs and its origin is opaque, so a local file
 /// never acts as the site its `Content-Location` names.
-const ARCHIVE_CSP: &str = "sandbox; script-src 'none'; object-src 'none'; connect-src 'none'";
+const ARCHIVE_CSP: &str = "sandbox allow-forms; script-src 'none'; object-src 'none'; connect-src 'none'";
 
 /// An http(s) URL?
 fn is_web(url: &str) -> bool {

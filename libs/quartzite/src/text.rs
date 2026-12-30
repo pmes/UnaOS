@@ -194,9 +194,10 @@ mod tests {
     #[test]
     fn wrap_and_draw() {
         let st = TextStyle::new(&["DejaVu Sans"], 13.0);
-        if st.primary().map(|f| f.family.as_str()) != Some("DejaVu Sans") {
+        if !crate::test_fetch::has_font("DejaVu Sans") {
             return;
         }
+        assert_eq!(st.primary().map(|f| f.family.as_str()), Some("DejaVu Sans"));
         let max = st.width("The quick").max(st.width("brown fox")) + 1.0;
         assert!(st.width("The quick brown") > max);
         let lines = wrap("The quick brown fox\njumps", &st, max);

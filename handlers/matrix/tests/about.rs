@@ -16,6 +16,18 @@ use usage_core::card::{Ask, Preview, PreviewKind, Previews};
 
 const LONG: Duration = Duration::from_secs(60);
 
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
+
+/// audio_core's own tests fetch these; without them the test is NOT RUN by name (SR10581).
+fn sounds_are_here() -> bool {
+    let missing = ["lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3", "gen/f32-stereo-44100.wav"].into_iter().find(|f| !std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../unaos/libs/media/audio_core/tests/vectors").join(f).is_file());
+    if let Some(f) = missing {
+        test_fetch::skipped(&format!("audio_core's vector {f} is not here"));
+    }
+    missing.is_none()
+}
+
 fn vector(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../unaos/libs/media").join(rel)
 }
@@ -36,6 +48,9 @@ fn until(c: &mut ThumbClient, a: &Ask) -> About {
 
 #[test]
 fn about_over_real_files() {
+    if !sounds_are_here() {
+        return;
+    }
     let t = tempfile::tempdir().unwrap();
     let at = |n: &str| t.path().join(n);
     std::fs::copy(vector("demux_core/tests/data/wpt/vp9.mp4"), at("film.mp4")).unwrap();
@@ -80,6 +95,9 @@ fn about_over_real_files() {
 /// A disk that takes a fifth of a second for each read: the reading ends when its time is spent, and says nothing.
 #[test]
 fn about_a_slow_file_says_nothing_and_ends() {
+    if !sounds_are_here() {
+        return;
+    }
     struct Slow(Vec<u8>);
     impl ReadAt for Slow {
         fn len(&self) -> u64 {
@@ -104,6 +122,9 @@ fn about_a_slow_file_says_nothing_and_ends() {
 /// The file window itself, by keys alone: the card in the list, of a file saved over since, by size and in the Trash.
 #[test]
 fn about_in_the_window_by_keys_alone() {
+    if !sounds_are_here() {
+        return;
+    }
     use bandy::SMessage;
     use matrix::face::FinderFace;
     let t = tempfile::tempdir().unwrap();

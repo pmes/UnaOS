@@ -69,7 +69,16 @@ fn target_dir() -> PathBuf {
 /// One locate per process (`wpt_dom.rs`: parallel test threads once raced the clone).
 fn locate() -> Option<PathBuf> {
     static ROOT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    ROOT.get_or_init(locate_once).clone()
+    let root = ROOT.get_or_init(locate_once).clone();
+    if root.is_none() {
+        let off = std::env::var("AETHER_WPT_OFFLINE").is_ok();
+        loopback::test_fetch::skipped(match (off, loopback::test_fetch::allowed()) {
+            (true, _) => "the web-platform-tests: AETHER_WPT_OFFLINE is set",
+            (_, true) => "the web-platform-tests could not be fetched",
+            _ => "the web-platform-tests are not here whole, and are fetched only with UNAOS_TEST_FETCH=1",
+        });
+    }
+    root
 }
 
 fn locate_once() -> Option<PathBuf> {
@@ -86,7 +95,8 @@ fn locate_once() -> Option<PathBuf> {
     let git = |args: &[&str]| Command::new("git").arg("-C").arg(&t).args(args).status().map(|s| s.success()).unwrap_or(false);
     let complete = |t: &Path| API_DIRS.iter().all(|(d, _)| t.join(d).is_dir());
     // A checkout made by wpt_dom.rs lacks these directories: widen it in place (the union sparse set keeps its own).
-    if t.join("resources/testharness.js").is_file() && !complete(&t) {
+    // It has no blobs beyond its own, so git asks github.com for the rest: only when a person says so (SR10575).
+    if t.join("resources/testharness.js").is_file() && !complete(&t) && loopback::test_fetch::allowed() {
         let _ = std::fs::write(t.join(".git/info/sparse-checkout"), SPARSE);
         let _ = Command::new("git").arg("-C").arg(&t).args(["checkout", "-q", "FETCH_HEAD"]).status();
         let _ = Command::new("git").arg("-C").arg(&t).args(["read-tree", "-mu", "HEAD"]).status();
@@ -94,7 +104,7 @@ fn locate_once() -> Option<PathBuf> {
     if t.join("resources/testharness.js").is_file() && complete(&t) {
         return Some(t);
     }
-    if !loopback::may_fetch() { return None; } // SR1885: a test fetches nothing unless a person says so
+    if !loopback::test_fetch::allowed() { return None; } // SR1885: a test fetches nothing unless a person says so
     let _ = std::fs::create_dir_all(&t);
     let ok = git(&["init", "-q"])
         && git(&["config", "core.sparseCheckout", "true"])
@@ -401,7 +411,7 @@ fn non_testharness_pages(root: &Path, dir: &str) -> usize {
 fn run_apis_dir(dir: &str, floor_pct: usize) {
     assert!(API_DIRS.iter().any(|(d, _)| *d == dir), "{dir} is not an AETHERAPIS directory");
     if cfg!(debug_assertions) && std::env::var("AETHER_WPT").is_err() && std::env::var("AETHER_WPT_ONLY").is_err() {
-        println!("wpt {dir}: skipped in a debug build (run with --release, or set AETHER_WPT=1)");
+        loopback::test_fetch::skipped(&format!("wpt {dir}: skipped in a debug build (run with --release, or set AETHER_WPT=1)"));
         return;
     }
     let Some(root) = locate() else {
@@ -409,7 +419,7 @@ fn run_apis_dir(dir: &str, floor_pct: usize) {
         return;
     };
     if !root.join(dir).is_dir() {
-        println!("wpt {dir}: skipped (not in the checkout)");
+        loopback::test_fetch::skipped(&format!("wpt {dir}: skipped (not in the checkout)"));
         return;
     }
     println!("wpt {dir}: {} reftest / crash / manual pages (no testharness.js) not run", non_testharness_pages(&root, dir));

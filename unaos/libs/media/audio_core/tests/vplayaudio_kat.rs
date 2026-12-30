@@ -4,9 +4,11 @@
 //! MP4 (AAC, MP3 beside a video track) decodes and seeks identically through that door and through audio_core alone;
 //! Matroska/WebM Vorbis (TEST.WEBM) seeks bit-exact from its packet index (`table=matroska`); Opus in WebM honours
 //! `DiscardPadding` (TEST.OPUS's packets remuxed: the PCM is the Ogg decode's, end trim included) and seeks exactly.
-//! The test-f samples come from `$UNAOS_TESTF_DIR` or `unaos/target/testf` (absent: SKIPPED out loud).
+//! The test-f samples come from `$UNAOS_TESTF_DIR` or `unaos/target/testf` (absent: the test is NOT RUN by name).
 use audio_core::{AudioDecoder, Decoder};
 use demux_core::Demuxer;
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 use std::path::PathBuf;
 
 fn testf(n: &str) -> Option<Vec<u8>> {
@@ -14,7 +16,7 @@ fn testf(n: &str) -> Option<Vec<u8>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/testf"));
     let r = std::fs::read(d.join(n)).ok();
-    if r.is_none() { eprintln!("SKIP {n}: not staged"); }
+    if r.is_none() { test_fetch::skipped(&format!("{n} is not staged")); }
     r
 }
 

@@ -970,6 +970,7 @@ impl Engine {
             let root = p.doc.as_ref().map(|d| d.id().0).unwrap_or(0);
             p.docs.insert(root, DocMeta { html: true, content_type: "text/html".into(), url: url.to_string(), quirks: false, charset: crate::frame_identity::charset() });
         });
+        crate::security::enter_sandbox();
         net::note_url(url);
     }
 

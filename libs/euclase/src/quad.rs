@@ -403,7 +403,7 @@ mod tests {
     // -- GPU (headless, adapter-gated) ----------------------------------------
 
     /// A windowless device, or `None` when the environment has no adapter
-    /// (headless CI): the GPU tests then skip gracefully — and say so.
+    /// (headless CI): the GPU tests are then NOT RUN, by name.
     fn headless_device() -> Option<(wgpu::Device, wgpu::Queue)> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::VULKAN | wgpu::Backends::METAL,
@@ -419,7 +419,7 @@ mod tests {
         )) {
             Ok(a) => a,
             Err(e) => {
-                eprintln!("SKIP quad GPU test: no adapter in this environment ({e})");
+                crate::test_fetch::skipped(&format!("quad GPU test: no adapter in this environment ({e})"));
                 return None;
             }
         };
@@ -431,7 +431,7 @@ mod tests {
         })) {
             Ok(dq) => Some(dq),
             Err(e) => {
-                eprintln!("SKIP quad GPU test: device request failed ({e})");
+                crate::test_fetch::skipped(&format!("quad GPU test: device request failed ({e})"));
                 None
             }
         }
