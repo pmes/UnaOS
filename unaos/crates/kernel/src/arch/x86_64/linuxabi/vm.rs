@@ -343,7 +343,10 @@ impl AddrSpace {
     pub(super) fn take_frame(&self, va: u64) -> Result<u64, Refuse> {
         let have = self.m.borrow().frames.len();
         let limit = limit_pages();
-        let f = if have >= limit { None } else { alloc_frame(have < HEAP_SHARE) };
+        let mut f = if have >= limit { None } else { alloc_frame(have < HEAP_SHARE) };
+        while f.is_none() && have < limit && super::pages::give_back() {
+            f = pool_alloc(); // SELFBUILD7 (SR10795): the kept pages of files go before a program is refused
+        }
         match f {
             Some(f) => Ok(f),
             None => {
@@ -386,6 +389,31 @@ impl AddrSpace {
         }
         let bits = Self::prot_bits(v.r, v.w, v.x);
         let file = v.file.clone().map(|p| (p, v.foff + (va - v.start)));
+        // SELFBUILD7 (SR10795): a private page of a file comes from the kept pages: the frame itself, copy-on-write.
+        if let Some((pin, off)) = file.as_ref().filter(|_| !v.shared) {
+            match super::pages::page(pin, *off).map_err(Refuse::disk)? {
+                super::pages::Got::Eof => return Err(Refuse::Bus),
+                super::pages::Got::No => {}
+                super::pages::Got::Page(f) => {
+                    FAULTS_FILE.fetch_add(1, Ordering::Relaxed);
+                    // A store, or a second mapping of the page in this space (its frames are a set): the program's own copy.
+                    if write || self.m.borrow().frames.contains(&f) {
+                        let own = self.take_frame(va);
+                        if let Ok(own) = own {
+                            // SAFETY: both are whole frames behind the identity map; `own` is this call's alone.
+                            unsafe { core::ptr::copy_nonoverlapping(f as *const u8, own as *mut u8, PAGE as usize) };
+                        }
+                        free_frame(f);
+                        let own = own?;
+                        self.install(va, own, bits);
+                        return Ok((own, (own & ADDR) | bits));
+                    }
+                    let bits = super::cow::cowify(bits);
+                    self.install(va, f, bits);
+                    return Ok((f, (f & ADDR) | bits));
+                }
+            }
+        }
         let mut want = 0usize; // LNXZEROPAGE (SR10336): the page's bytes the file holds; fewer read is an error, not zeros
         if let Some((pin, off)) = &file {
             // SELFBUILD4: a page wholly past EOF is SIGBUS (Linux), not zeroes; the page holding EOF reads zero past it.
@@ -818,7 +846,7 @@ fn ask(cr2: u64, err: u64) -> Ask {
         // Protection fault on a present page: legal only if the PTE already allows it (a stale TLB entry).
         if let Some((_, e)) = p.asp.user_page(va) {
             if write && e & super::cow::COW != 0 && e & super::cow::CW != 0 {
-                return Ask::Answer(p.asp.cow_break(va).is_some()); // SELFBUILD4: copy-on-write
+                return Ask::Answer(p.asp.cow_break(va, false).is_some()); // SELFBUILD4: copy-on-write
             }
             if (!write || e & W != 0) && (!fetch || e & NX == 0) {
                 flush();
@@ -1124,7 +1152,7 @@ pub fn brk(p: &mut LinuxProc, want: u64) -> i64 {
     p.brk_mapped = end;
     if want < p.brk && want < end {
         // Linux hands back zeroes when the heap regrows: scrub the partial page that stays.
-        if let Some((f, _)) = p.asp.user_page(want) {
+        if p.asp.is_mapped(want) && let Some((f, _)) = p.asp.page_for_store(want, true) {
             let off = (want & (PAGE - 1)) as usize;
             unsafe { core::ptr::write_bytes((f as *mut u8).add(off), 0, PAGE as usize - off) };
         }

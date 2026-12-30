@@ -101,4 +101,5 @@ pub fn stop(what: &str) {
     for (us, nr) in top.into_iter().take(10) {
         serial_println!("[linuxabi] cost   {}({}) n={} ms={}", super::sys_name(nr as u64), nr, SYS_N[nr].load(Relaxed), us / 1000);
     }
+    super::pages::say(what);
 }

@@ -57,6 +57,7 @@ pub mod history; // UNLINKRING-SAVE (SR10262): `tests linuxhistory`
 #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
 pub mod writepause; // WRITEPAUSED (SR10431): `tests writepaused`
 pub mod selfbuild6; // SELFBUILD6 (B360): `tests selfbuild6`
+pub mod pages; // SELFBUILD7 (SR10795): mapped files' pages, kept between runs
 pub mod cost; // SELFBUILD7 (SR10795): where a program's time goes
 pub mod calls; // SELFBUILD7 (SR10792): the last file calls that failed
 pub mod filewait; // LNXZEROPAGE (SR10336): a page's file reads, and `tests filewait`
@@ -296,7 +297,7 @@ impl AddrSpace {
         // Validate the whole range first so a bad pointer writes nothing (SELFBUILD3: backing lazy pages on the way).
         let mut a = va & !(PAGE - 1);
         while a < end {
-            match self.page_for_store(a) { // SELFBUILD4: a copy-on-write page is broken for the store
+            match self.page_for_store(a, force) { // SELFBUILD4: a copy-on-write page is broken for the store
                 Some((_, e)) if force || e & W != 0 => {}
                 _ => return false,
             }
@@ -342,7 +343,7 @@ impl AddrSpace {
         }
         let mut a = va & !(PAGE - 1);
         while a < end {
-            match self.page_for_store(a) { // SELFBUILD4: a copy-on-write page is broken for the store
+            match self.page_for_store(a, false) { // SELFBUILD4: a copy-on-write page is broken for the store
                 Some((_, e)) if e & W != 0 => {}
                 _ => return false,
             }

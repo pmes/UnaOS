@@ -46,7 +46,8 @@ pub static COW_COPIES: AtomicU64 = AtomicU64::new(0);
 /// Write faults / kernel stores that found the frame no longer shared and took it back writable without a copy.
 pub static COW_REUSES: AtomicU64 = AtomicU64::new(0);
 
-fn share(f: u64) {
+/// One more holder of `f`: an address space, or the kept pages of a file (`pages.rs`).
+pub(super) fn share(f: u64) {
     x86_64::instructions::interrupts::without_interrupts(|| *REFS.lock().entry(f).or_insert(1) += 1);
 }
 
@@ -67,7 +68,7 @@ pub fn unshare(f: u64) -> bool {
     })
 }
 
-fn holders(f: u64) -> u32 {
+pub(super) fn holders(f: u64) -> u32 {
     x86_64::instructions::interrupts::without_interrupts(|| REFS.lock().get(&f).copied().unwrap_or(1))
 }
 
@@ -121,14 +122,15 @@ impl AddrSpace {
 
     /// Break the share of `va`'s page for a write: `Some((frame, pte))` writable now, `None` = not a COW leaf, or a COW
     /// leaf that is not logically writable, or no frame for the copy (the budget line is printed by `take_frame`).
-    pub(super) fn cow_break(&self, va: u64) -> Option<(u64, u64)> {
+    /// `force` = the loader's own store: a page the program may not write is made its own too, and stays read-only.
+    pub(super) fn cow_break(&self, va: u64, force: bool) -> Option<(u64, u64)> {
         let va = va & !(PAGE - 1);
         let e = self.raw_leaf(va)?;
-        if e & COW == 0 || e & U == 0 || e & P == 0 || e & CW == 0 {
+        if e & COW == 0 || e & U == 0 || e & P == 0 || (e & CW == 0 && !force) {
             return None;
         }
         let f = e & ADDR;
-        let bits = (e & !ADDR & !(COW | CW)) | W;
+        let bits = (e & !ADDR & !(COW | CW)) | if e & CW != 0 { W } else { 0 };
         let nf = if holders(f) > 1 {
             let nf = self.take_frame(va).ok()?;
             unsafe { core::ptr::copy_nonoverlapping(f as *const u8, nf as *mut u8, PAGE as usize) };
@@ -150,9 +152,10 @@ impl AddrSpace {
     }
 
     /// A user page for a kernel STORE: an existing writable page, a COW page broken for the write, or a lazy page backed.
-    pub(super) fn page_for_store(&self, va: u64) -> Option<(u64, u64)> {
+    pub(super) fn page_for_store(&self, va: u64, force: bool) -> Option<(u64, u64)> {
         match self.user_page(va) {
-            Some((_, e)) if e & COW != 0 => self.cow_break(va).or(Some((e & ADDR, e))),
+            Some((_, e)) if force && e & COW != 0 => self.cow_break(va, true), // never into a frame another holder sees
+            Some((_, e)) if e & COW != 0 => self.cow_break(va, false).or(Some((e & ADDR, e))),
             Some(pe) => Some(pe),
             None => self.fault_in(va, true),
         }
