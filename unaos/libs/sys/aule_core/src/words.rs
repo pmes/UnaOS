@@ -12,7 +12,7 @@ pub const TITLE: &str = "Builds";
 pub const KEYS_TITLE: &str = "Keys";
 pub const WHAT_IS_RED: &str = "What failed";
 pub const STEPS: &str = "Steps";
-pub const EMPTY: &str = "No builds found. A build shows up here when it starts.";
+pub const EMPTY: &str = "No builds found. A build shows up here when it starts, unless its record is turned off.";
 pub const FOOT_RUNS: &str = "Enter opens a build   l its live log   ? keys   q quit";
 pub const FOOT_RUN: &str = "Enter or l opens the log   Esc back   ? keys";
 pub const FOOT_LOG: &str = "f first error   n next   N previous   Esc back   ? keys";
@@ -37,7 +37,7 @@ pub const TOO_LONG: &str = "This record is too long. Only its first part and its
 pub const UNREADABLE: &str = "This record is in a form this program does not know. A newer version may read it.";
 pub const NO_LOG: &str = "This step keeps no log.";
 /// Of a step, and of a build. Its text is in front of the person who started it, and nowhere else.
-pub const ON_THE_TERMINAL: &str = "Its output is on the terminal where it was started. No log is kept here.";
+pub const ON_THE_TERMINAL: &str = "It was shown on the terminal where it was started. No log was kept.";
 pub const LOG_NOT_BEGUN: &str = "The log has not been started yet.";
 pub const LOG_NEVER: &str = "This step did not run, so it has no log.";
 pub const LOG_EMPTY: &str = "There is nothing in this log.";
@@ -45,6 +45,9 @@ pub const LOG_EMPTY_YET: &str = "Nothing in the log yet.";
 pub const LOG_GONE: &str = "The log is not there any more.";
 pub const LOG_OUTSIDE: &str = "This log is outside the build's folder and is not opened from here.";
 pub const LOG_STARTED_OVER: &str = "The log started over. This is the new one.";
+/// After one of the next three, for a step whose error output went to a file of its own; `l` goes from one to the other.
+pub const OTHER_OUTPUT: &str = "   l shows its other output";
+pub const ERROR_OUTPUT: &str = " / error output";
 pub const FOLLOWING: &str = "showing new lines as they come";
 pub const AT_THE_END: &str = "this is the end of the log";
 pub const NOT_FOLLOWING: &str = "press End to go to the last line";
@@ -54,7 +57,7 @@ pub const NO_MORE_BELOW: &str = "No line further down looks like an error.";
 pub const NO_PLAN: &str = "Nothing failed, but the list of planned steps is missing from the record, so some may not have run.";
 /// Said by the terminal program, and by scripts/run-watch.sh before there is one (a test holds the two together).
 pub const NOT_A_TERMINAL: &str = "This is not a terminal. Try: ./arroyo watch --once";
-pub const BUILDING_VIEW: &str = "Building the view. The first time this takes a few seconds.";
+pub const BUILDING_VIEW: &str = "Building the view. This happens once and can take a minute.";
 pub const VIEW_NOT_BUILT: &str = "The view could not be built. The builds themselves are not touched by this.";
 pub const NO_MORE_ABOVE: &str = "No line further up looks like an error.";
 
@@ -173,12 +176,12 @@ pub fn in_part(n: u64) -> String {
     format!("Nothing failed, but {} not run.", some(n, "step or test was", "steps or tests were"))
 }
 pub fn in_part_skips(lines: u64) -> String {
-    format!("Nothing failed, but {} that something was skipped.", some(lines, "line of the test machine's log says", "lines of the test machine's log say"))
+    format!("Nothing failed, but {} of something skipped.", some(lines, "line of the boot test's log speaks", "lines of the boot test's log speak"))
 }
 pub fn in_part_uncounted(steps: usize) -> String {
     format!("Nothing failed, but the tests of {} were not counted, so some may not have run.", some(steps as u64, "step", "steps"))
 }
-pub const IN_PART_UNSEEN: &str = "Nothing failed, but this build does not record what it leaves out, so some of it may not have run.";
+pub const IN_PART_UNSEEN: &str = "Nothing failed. This kind of build does not say what it skipped, so some of it may not have run.";
 pub fn incomplete(n: usize) -> String {
     format!("The build says it passed, but {} did not finish. It is not a pass.", some(n as u64, "planned step", "planned steps"))
 }

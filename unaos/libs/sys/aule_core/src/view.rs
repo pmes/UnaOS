@@ -6,7 +6,7 @@ use crate::board::{Board, Entry};
 use crate::host::{Host, Refused, Stat};
 use crate::keys::{Act, KEYS, Key, act};
 use crate::log::{Log, Source};
-use crate::model::{Red, Run, State, Step, Verdict, bad_today, last_time};
+use crate::model::{Part, Red, Run, State, Step, Verdict, bad_today, last_time};
 use crate::record::log_name_ok;
 use crate::words;
 use alloc::string::{String, ToString};
@@ -96,20 +96,31 @@ struct OneLog<'a> {
     tree: u32,
     run: String,
     file: String,
+    part: Part,
 }
 
 impl Source for OneLog<'_> {
     fn stat(&mut self) -> Result<Stat, Refused> {
-        self.host.stat(self.tree, &self.run, &self.file)
+        let s = self.host.stat(self.tree, &self.run, &self.file)?;
+        let end = self.part.to.map_or(s.len, |t| t.min(s.len));
+        // Shorter than where this began: it was emptied since, and what is in it is another's.
+        Ok(Stat { len: end.checked_sub(self.part.from).ok_or(Refused::Gone)?, ..s })
     }
     fn read(&mut self, at: u64, buf: &mut [u8]) -> Result<usize, Refused> {
-        self.host.read(self.tree, &self.run, &self.file, at, buf)
+        let at = self.part.from.saturating_add(at);
+        let room = self.part.to.map_or(u64::MAX, |t| t.saturating_sub(at));
+        let n = usize::try_from(room).unwrap_or(usize::MAX).min(buf.len());
+        self.host.read(self.tree, &self.run, &self.file, at, &mut buf[..n])
     }
 }
 
 struct Open {
     title: String,
     file: String,
+    part: Part,
+    /// The step's other output, in a file of its own; `l` changes to it and back.
+    other: Option<(String, Part)>,
+    errors: bool,
     log: Log,
     left: usize,
 }
@@ -174,7 +185,7 @@ impl View {
     fn with_log(&mut self, host: &mut dyn Host, f: impl FnOnce(&mut Log, &mut dyn Source, usize)) {
         let (rows, chosen) = (self.body(), self.chosen.clone());
         if let (Some(o), Some((tree, run))) = (self.log.as_mut(), chosen) {
-            let mut src = OneLog { host, tree, run, file: o.file.clone() };
+            let mut src = OneLog { host, tree, run, file: o.file.clone(), part: o.part };
             f(&mut o.log, &mut src, rows);
         }
     }
@@ -202,7 +213,18 @@ impl View {
                     (self.run, self.item) = (true, 0);
                 }
             }
-            Act::Log | Act::Open => {}
+            Act::Log => {
+                if let Some(o) = self.log.as_mut()
+                    && let Some((file, part)) = o.other.take()
+                {
+                    o.other = Some((core::mem::replace(&mut o.file, file), core::mem::replace(&mut o.part, part)));
+                    (o.log, o.left, o.errors) = (Log::new(), 0, !o.errors);
+                }
+                self.with_log(host, |log, src, _| {
+                    log.turn(src);
+                });
+            }
+            Act::Open => {}
         }
         false
     }
@@ -287,7 +309,14 @@ impl View {
         };
         let step = red.and_then(|r| e.run.steps.get(r.step));
         let name = red.map_or(String::new(), |r| name_of(&e.run, r));
-        let file = red.and_then(|r| r.result).and_then(|r| step?.results.get(r)?.log.clone()).or_else(|| step?.log.clone());
+        let own = red.and_then(|r| r.result).and_then(|r| step?.results.get(r)?.log.clone());
+        let whole = own.is_none();
+        let part = if whole { step.map_or(Part::default(), |s| s.part) } else { Part::default() };
+        let err = step.filter(|_| whole).and_then(|s| Some((s.err.clone().filter(|l| log_name_ok(l))?, s.err_part)));
+        let (file, part, other, errors) = match (own.or_else(|| step?.log.clone()), err) {
+            (None, Some((f, p))) => (Some(f), p, None, true),
+            (f, other) => (f, part, other, false),
+        };
         match file {
             None if red.is_some() => self.note = Some(if step.is_some_and(|s| s.terminal) { words::ON_THE_TERMINAL } else { words::NO_LOG }.to_string()),
             None => self.note = Some(if over(e) { words::LOG_NEVER } else { words::LOG_NOT_BEGUN }.to_string()),
@@ -299,7 +328,7 @@ impl View {
                     title.push_str(&name);
                 }
                 self.chosen = Some((e.tree, e.id.clone()));
-                self.log = Some(Open { title, file, log: Log::new(), left: 0 });
+                self.log = Some(Open { title, file, part, other, errors, log: Log::new(), left: 0 });
                 self.with_log(host, |log, src, _| {
                     log.turn(src);
                 });
@@ -585,7 +614,9 @@ impl View {
         } else {
             words::NOT_FOLLOWING
         };
-        let head = vec![Row::of(Tone::Strong, &o.title), Row::of(Tone::Plain, &head), Row::of(Tone::Dim, state), Row::default()];
+        let title = Row::of(Tone::Strong, &o.title).and(Tone::Strong, if o.errors { words::ERROR_OUTPUT } else { "" });
+        let state = Row::of(Tone::Dim, state).and(Tone::Dim, if o.other.is_some() { words::OTHER_OUTPUT } else { "" });
+        let head = vec![title, Row::of(Tone::Plain, &head), state, Row::default()];
         let list = o.log.rows(self.body()).into_iter().map(|l| {
             let (mark, tone) = if l.red { ("!", Tone::Bad) } else { ("", Tone::Plain) };
             let text: String = l.text.chars().skip(o.left).collect();

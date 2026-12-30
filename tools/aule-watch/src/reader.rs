@@ -3,7 +3,9 @@
 //! The files of the runs, on a host. Which worktrees there are is read from git's own common folder; no `git` is started.
 //!
 //! ONE door ([`Files::open`]) for a record and for a log: no link is followed, nothing that is not a regular file is read (a pipe cannot
-//! hold the view up), and the OPEN file is held against its place: directly in the run's folder, directly in that worktree's runs.
+//! hold the view up), and the OPEN file is held against its place: directly in the run's folder, directly in that worktree's runs. One name
+//! may be a link, `output.<device>-<inode>.log`, the file a person sent a build's output to: what is opened must be the very file the
+//! name says, and belong to the owner of the run's folder.
 
 use aule_core::host::{Alive, Host, Now, Process, Refused, Stat, Tree};
 use std::fs::{self, File, OpenOptions};
@@ -76,6 +78,12 @@ fn why(e: &std::io::Error) -> Refused {
     }
 }
 
+/// Device and inode number in `output.<device>-<inode>.log`.
+fn named(file: &str) -> Option<(u64, u64)> {
+    let (dev, ino) = file.strip_prefix("output.")?.strip_suffix(".log")?.split_once('-')?;
+    Some((dev.parse().ok()?, ino.parse().ok()?))
+}
+
 /// "+0130" in seconds.
 fn offset(s: &str) -> Option<i32> {
     let n: i32 = s.trim().parse().ok()?;
@@ -105,6 +113,18 @@ impl Files {
             return Err(Refused::Outside);
         }
         let path = folder.join(file);
+        if let Some(id) = named(file).filter(|_| fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink())) {
+            let open = OpenOptions::new().read(true).custom_flags(sys::O_NONBLOCK).open(&path).map_err(|e| why(&e))?;
+            let meta = open.metadata().map_err(|e| why(&e))?;
+            if !meta.is_file() {
+                return Err(Refused::NotAFile);
+            }
+            if (meta.dev(), meta.ino()) != id {
+                return Err(Refused::Gone); // another file is in its place now
+            }
+            let owner = fs::symlink_metadata(&folder).map_err(|e| why(&e))?.uid();
+            return if meta.uid() == owner { Ok((open, meta)) } else { Err(Refused::Outside) };
+        }
         let open = OpenOptions::new().read(true).custom_flags(sys::O_NOFOLLOW | sys::O_NONBLOCK).open(&path).map_err(|e| why(&e))?;
         let meta = open.metadata().map_err(|e| why(&e))?;
         if !meta.is_file() {
@@ -261,6 +281,14 @@ mod tests {
         assert_eq!(f.stat(0, RUN, "folder"), Err(Refused::NotAFile));
         assert_eq!(f.stat(0, RUN, "none.log"), Err(Refused::Gone));
         assert_eq!(f.stat(0, "20261229T140211Z-8", "a.log"), Err(Refused::Outside));
+        // The caller's own file, by a link that names it.
+        let m = fs::metadata(d.0.join("secret")).unwrap();
+        let link = format!("output.{}-{}.log", m.dev(), m.ino());
+        symlink(d.0.join("secret"), run.join(&link)).unwrap();
+        assert_eq!(f.stat(0, RUN, &link).unwrap().len, 1);
+        let other = format!("output.{}-{}.log", m.dev(), m.ino() + 1);
+        symlink(d.0.join("secret"), run.join(&other)).unwrap();
+        assert_eq!(f.stat(0, RUN, &other), Err(Refused::Gone));
         for bad in ["../../secret", "..", "", "/etc/passwd"] {
             assert_eq!(f.stat(0, RUN, bad), Err(Refused::Outside), "{bad}");
             assert_eq!(f.stat(0, bad, "a.log"), Err(Refused::Outside), "{bad}");

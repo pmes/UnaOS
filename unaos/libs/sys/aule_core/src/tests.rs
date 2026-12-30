@@ -560,6 +560,41 @@ fn nothing_yet_and_every_refusal_have_a_sentence() {
     }
 }
 
+/// `check > log 2>&1`: the log is the caller's own file, and a step's is a part of it, also after the run made its copy.
+#[test]
+fn a_step_shows_its_own_part_of_a_file() {
+    let see = |lines: &[&str], files: &[(&str, &str)], keys: &[Key]| {
+        let mut h = Fake::default();
+        h.put(1, ID, "record", Rec::new("check").all(lines).0.as_bytes());
+        files.iter().for_each(|(n, b)| h.put(1, ID, n, b.as_bytes()));
+        let mut v = View::new();
+        v.scan(&mut h);
+        for k in keys {
+            v.press(&mut h, *k);
+        }
+        text(&v)
+    };
+    let l = Key::Char('l');
+    let run = ["output log=output.1-2.log from=4 file=/x/log", "plan steps=a,b", "step name=a log=output.1-2.log from=8", "step-end name=a v=pass rc=0 to=12", "step name=b log=output.1-2.log from=16"];
+    let file = ("output.1-2.log", "old\nzzz\nAAA\nzzz\nBBB\nmore\n");
+    let t = see(&run, &[file], &[l]);
+    assert!(t.contains("BBB") && t.contains("more") && !t.contains("zzz") && t.contains("9 B"), "{t}");
+    let t = see(&run, &[file], &[Key::Enter, l]);
+    assert!(t.contains("AAA") && !t.contains("BBB") && !t.contains("zzz"), "{t}");
+    assert!(see(&run, &[("output.1-2.log", "short\n")], &[l]).contains(words::LOG_GONE));
+    let over = [&run[..], &["step-end name=b v=pass rc=0 to=25", "kept old=output.1-2.log log=output.log cut=4", "end rc=0 done=1"]].concat();
+    let t = see(&over, &[("output.log", &file.1[4..])], &[Key::Enter, l]);
+    assert!(t.contains("AAA") && !t.contains("BBB") && !t.contains("zzz"), "{t}");
+    // Two files: `l` goes from one to the other and back.
+    let two = ["plan steps=a", "step name=a log=output.1-2.log from=0 err=output.1-3.log err-from=4"];
+    let files = [("output.1-2.log", "OUT\n"), ("output.1-3.log", "old\nerror: ERR\n")];
+    let t = see(&two, &files, &[l]);
+    assert!(t.contains("OUT") && t.contains(words::OTHER_OUTPUT.trim()), "{t}");
+    let t = see(&two, &files, &[l, l]);
+    assert!(t.contains("error: ERR") && !t.contains("old") && t.contains(words::ERROR_OUTPUT), "{t}");
+    assert!(see(&two, &files, &[l, l, l]).contains("OUT"));
+}
+
 #[test]
 fn every_state_has_a_word_of_its_own_and_every_key_a_row() {
     use State::*;
@@ -773,7 +808,7 @@ fn a_run_says_why_it_failed_and_what_is_missing() {
     assert!(says(&[A[1], A[2], "end rc=0 done=1"]).contains(words::NO_PLAN));
     // One and many; damage beside a red is not called a reason.
     let t = says(&[A[0], A[1], "step-end name=a v=pass rc=0 notrun=1 skips=1", "end rc=0 done=1"]);
-    assert!(t.contains("but 1 step or test was not run.") && t.contains("1 line of the test machine's log says"), "{t}");
+    assert!(t.contains("but 1 step or test was not run.") && t.contains("1 line of the boot test's log speaks"), "{t}");
     assert!(says(&[A[0], A[1], "step-end name=a v=pass rc=0 parts=unseen", "end rc=0 done=1"]).contains(words::IN_PART_UNSEEN));
     let t = says(&[A[0], A[1], "step-end name=a v=fail rc=1", "step-end name=a v=fail rc=1", "end rc=1 done=0"]);
     assert!(t.contains("1 line of this record is damaged and left out.") && !t.contains("called passed"), "{t}");

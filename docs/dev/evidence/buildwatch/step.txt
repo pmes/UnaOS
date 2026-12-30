@@ -1,22 +1,43 @@
-# Two real steps of check (append-position, and builder: cargo check, made to compile again each time), through this arroyo with its check) arm cut to them.
-# UNAOS_WATCH=0 beside the recorded run: stdout and stderr in two files; both in one pipe; on a pseudo terminal. Cargo's own time is masked.
+# Two real steps of check (append-position; builder: cargo check, made to compile again), through this arroyo with its check) arm cut to them, beside
+# UNAOS_WATCH=0: both streams in one file; in two files; in one pipe (its rc on a line alone); on a pseudo terminal. Cargo's own time is masked.
 warm up rc=0
-watch=0 pipe-files rc=0
+watch=0 two files rc=0
+watch=0 one file rc=0
 rc=0
 watch=0 pty rc=0
-watch=1 pipe-files rc=0
+watch=1 two files rc=0
+watch=1 one file rc=0
 rc=0
 watch=1 pty rc=0
+same: f% 371 bytes
 same: p%.out 212 bytes
 same: p%.err 159 bytes
 same: m% 376 bytes
 same: t% 487 bytes
-$ ./arroyo watch --once
-Builds   0 running, 0 failed, ended early or gave no result today
-check          exec-buildwatch          23a523b1+ passed in part [########] 2 of 2 steps   2 s            ended 20:57         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
-check          exec-buildwatch          23a523b1+ passed in part [########] 2 of 2 steps   2 s            ended 20:57         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
-check          exec-buildwatch          23a523b1+ passed in part [########] 2 of 2 steps   2 s            ended 20:57         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
+# time: 40 steps of nothing, seconds; load 14.21
+watch=0 pipe 0.197
+watch=0 file 0.192
+watch=1 pipe 3.156
+watch=1 file 0.779
 
-# On the pseudo terminal, the end of what was seen (cargo's colours and link are its own):
-^[[1m^[[92m    Checking^[[0m unaos-builder v0.1.0 (/home/pmes/src/github.com/pmes/exec/buildwatch/unaos/builder)^M
-^[[1m^[[92m    Finished^[[0m ^[]8;;https://doc.rust-lang.org/cargo/reference/profiles.html#default-profiles^[\`release` profile [optimized]^[]8;;^[\ target(s) in 0.30s^M
+# ./arroyo check 2>&1 | head -5, one real cargo step (cargo check -p aether, a new target folder each time)
+UNAOS_WATCH=0  lines=5  cargo lived 1.12 s after head  arroyo ended after 1.12 s  status 101  rustc left: 0
+    lock: free
+UNAOS_WATCH=1  lines=5  cargo lived 0.14 s after head  arroyo ended after 0.20 s  status 101  rustc left: 0
+    lock: free
+UNAOS_WATCH=0  lines=5  cargo lived 1.12 s after head  arroyo ended after 1.13 s  status 101  rustc left: 0
+    lock: free
+UNAOS_WATCH=1  lines=5  cargo lived 0.15 s after head  arroyo ended after 0.20 s  status 101  rustc left: 0
+    lock: free
+
+$ ./arroyo watch --once
+Building the view. This happens once and can take a minute.
+Builds   0 running, 2 failed, ended early or gave no result today
+check          exec-buildwatch          13b55703+ failed                                   0 s            ended 21:22         first to fail: host-crate
+check          exec-buildwatch          13b55703+ failed                                   0 s            ended 21:22         first to fail: host-crate
+check          exec-buildwatch          13b55703+ passed in part [########] 40 of 40 steps 0 s            ended 21:22         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
+check          exec-buildwatch          13b55703+ passed in part [########] 40 of 40 steps 2 s            ended 21:22         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
+check          exec-buildwatch          13b55703+ passed in part [########] 2 of 2 steps   1 s            ended 21:22         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
+check          exec-buildwatch          13b55703+ passed in part [########] 2 of 2 steps   1 s            ended 21:22         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
+check          exec-buildwatch          13b55703+ passed in part [########] 2 of 2 steps   1 s            ended 21:22         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
+check          exec-buildwatch          13b55703+ passed in part [########] 2 of 2 steps   1 s            ended 21:22         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.

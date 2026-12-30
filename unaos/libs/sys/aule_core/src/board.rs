@@ -102,8 +102,9 @@ impl Board {
                     e.stat = Some(stat);
                 }
             }
-            let log = e.run.open().filter(|_| e.run.end.is_none()).and_then(|i| e.run.steps[i].log.clone()).filter(|l| log_name_ok(l));
-            e.output = log.and_then(|l| host.stat(e.tree, &e.id, &l).ok()).map(|s| s.written);
+            let open = e.run.open().filter(|_| e.run.end.is_none()).map(|i| &e.run.steps[i]);
+            let logs = open.into_iter().flat_map(|s| [&s.log, &s.err]).flatten().filter(|l| log_name_ok(l));
+            e.output = logs.filter_map(|l| host.stat(e.tree, &e.id, l).ok()).map(|s| s.written).max();
             e.state = state(&e.run, alive);
             true
         });

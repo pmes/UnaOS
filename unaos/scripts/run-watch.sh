@@ -8,7 +8,7 @@ U="$1"; shift
 once=0; for a in "$@"; do [ "$a" != --once ] || once=1; done
 [ -t 0 ] && [ -t 1 ] || once=1
 BIN="$U/target/watch/release/aule-watch"
-[ -x "$BIN" ] || echo "Building the view. The first time this takes a few seconds." >&2
+[ -x "$BIN" ] || echo "Building the view. This happens once and can take a minute." >&2
 # --locked --offline: to look at a build changes no file of the tree and asks no server.
 if ! (cd "$U/.." && cargo build -q --locked --offline --release -p aule-watch --target-dir "$U/target/watch") >&2; then
     echo "The view could not be built. The builds themselves are not touched by this."

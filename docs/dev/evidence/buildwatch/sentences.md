@@ -6,7 +6,7 @@ From `unaos/libs/sys/aule_core/src/words.rs` and the key sheet in `keys.rs`, for
 |---|---|
 | Builds / Keys / What failed / Steps | titles |
 | {n} running, {n} failed, ended early or gave no result today | first line of the list; the second number is failed, stopped, gone and no result |
-| No builds found. A build shows up here when it starts. | the list is empty |
+| No builds found. A build shows up here when it starts, unless its record is turned off. | the list is empty |
 | Showing the newest {n} of {n} builds. | under a list that is cut |
 | {n} more build is there, but you may not read it. / {n} more builds are there, but you may not read them. | under the list, when a record is refused |
 | Enter opens a build   l its live log   ? keys   q quit | last line of the list |
@@ -32,10 +32,10 @@ From `unaos/libs/sys/aule_core/src/words.rs` and the key sheet in `keys.rs`, for
 | tests not counted | a `cargo test` step |
 | Some tests may have skipped themselves. This view cannot tell. | a build's screen, when there is such a step |
 | Nothing failed, but {n} step or test was not run. / … steps or tests were not run. | passed in part |
-| Nothing failed, but {n} line of the test machine's log says that something was skipped. / … lines … say … | passed in part |
+| Nothing failed, but {n} line of the boot test's log speaks of something skipped. / … lines … speak … | passed in part |
 | Nothing failed, but the tests of {n} step(s) were not counted, so some may not have run. | passed in part |
 | Nothing failed, but the list of planned steps is missing from the record, so some may not have run. | passed in part |
-| Nothing failed, but this build does not record what it leaves out, so some of it may not have run. | passed in part: `battery`, `twoboot` and every other verb of one step that does not name its parts |
+| Nothing failed. This kind of build does not say what it skipped, so some of it may not have run. | passed in part: `battery`, `twoboot` and every other verb of one step that does not name its parts |
 | The build says it passed, but {n} planned step(s) did not finish. It is not a pass. | incomplete |
 | The build says it passed, but its record does not show it. It is not a pass. | incomplete, nothing else to name |
 | {n} line of this record is damaged and left out. / {n} lines of this record are damaged and left out. | any build with damaged lines |
@@ -56,6 +56,8 @@ From `unaos/libs/sys/aule_core/src/words.rs` and the key sheet in `keys.rs`, for
 | {n} of {n} / {n} done | a running step with results of its own |
 | {size}, {n} line that looks like an error / {n} lines that look like errors / more than {n} lines …, last output {t} ago | a log, second line |
 | Reading the log: {size} of {size} | a log, while it is still searched for errors |
+| l shows its other output | after the line below, for a step whose error output went to a file of its own |
+| / error output | after the title of a log, when that is what is shown |
 | showing new lines as they come | at the end of the log of a build that runs |
 | this is the end of the log | at the end of the log of a build that is over |
 | press End to go to the last line | scrolled up in a log |
@@ -63,7 +65,7 @@ From `unaos/libs/sys/aule_core/src/words.rs` and the key sheet in `keys.rs`, for
 | (long line: {n} more characters) | after a line that is cut |
 | Nothing in the log yet. / There is nothing in this log. | an empty log: the build runs / is over |
 | The log has not been started yet. / This step did not run, so it has no log. | `l` on a step that has not begun: the build runs / is over |
-| Its output is on the terminal where it was started. No log is kept here. | a build's screen, and `l` on such a step: it was started on a terminal |
+| It was shown on the terminal where it was started. No log was kept. | a build's screen, and `l` on such a step: it was started on a terminal |
 | This step keeps no log. | `l` on any other step without one |
 | The log is not there any more. | the file is gone |
 | This log is outside the build's folder and is not opened from here. | a link, or a name that is a path |
@@ -72,7 +74,5 @@ From `unaos/libs/sys/aule_core/src/words.rs` and the key sheet in `keys.rs`, for
 | No line further down looks like an error. / No line further up looks like an error. | `n` / `N` |
 | move / move by a page / go to the start, the end; in a log, End shows new lines as they come / in a log, see the rest of long lines / open / back / open the live log / first line that looks like an error / the next, the previous one / these keys / quit; the builds go on | the key sheet (keys.rs) |
 | This is not a terminal. Try: ./arroyo watch --once | standard error, the program started without a terminal |
-| Building the view. The first time this takes a few seconds. | standard error, before the first start (run-watch.sh) |
+| Building the view. This happens once and can take a minute. | standard error, before the first start (run-watch.sh) |
 | The view could not be built. The builds themselves are not touched by this. | cargo could not build it (run-watch.sh) |
-
-One line is written by arroyo into a log and not by the view: `(arroyo: the first {n} bytes of this log were not kept)`, at the top of an output over 64 MB.

@@ -3,14 +3,15 @@
 //! The record: UTF-8, one event a line, fields between tabs.
 //!
 //! `una-run<TAB>1`, then `<kind> <unix seconds> <seconds since the machine started, or -> key=value... .`
-//! Kinds: `run` (verb args branch sha dirty feats pid proc), `plan` (steps, comma-separated), `step` (name log of tests tty),
-//! `log` (name log: the step's log from here on), `result` (step name v log why), `step-end` (name v rc pass notrun fail skips why missing parts),
+//! Kinds: `run` (verb args branch sha dirty feats pid proc), `plan` (steps, comma-separated), `step` (name log from err err-from of tests tty),
+//! `log` (name log from: the step's log from here on), `output` (log from file: the caller's own file, by its
+//! name in the run's folder), `kept` (old log cut: that file is now a copy that begins `cut` bytes later), `result` (step name v log why), `step-end` (name v rc pass notrun fail skips why missing parts to err-to),
 //! `end` (rc done). `v` is pass, fail, truncated, noverdict or notrun. A kind or key that is not known is passed over; a line that is
 //! cut, too long or not of this form is DAMAGED, and a run with a damaged line is never `passed`.
 
 use crate::clean::field;
 use crate::host::Process;
-use crate::model::{End, Outcome, Run, Stamp, Step, Verdict};
+use crate::model::{End, Outcome, Part, Run, Stamp, Step, Verdict};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -175,6 +176,9 @@ fn take(run: &mut Run, l: &Line, results: &mut usize) {
                 name: l.text("name"),
                 begin: Some(l.at),
                 log: l.log(),
+                part: Part { from: l.num("from").unwrap_or(0), to: None },
+                err: Some(l.text("err")).filter(|s| !s.is_empty()),
+                err_part: Part { from: l.num("err-from").unwrap_or(0), to: None },
                 of: l.num("of").unwrap_or(0),
                 tests: l.num("tests") == Some(1),
                 terminal: l.num("tty") == Some(1),
@@ -184,6 +188,20 @@ fn take(run: &mut Run, l: &Line, results: &mut usize) {
         b"log" => {
             if let (Some(s), Some(log)) = (find(run, &l.text("name")), l.log()) {
                 s.log = Some(log);
+                s.part = Part { from: l.num("from").unwrap_or(0), to: None };
+            }
+        }
+        b"kept" => {
+            let (old, cut) = (l.text("old"), l.num("cut").unwrap_or(0));
+            for s in &mut run.steps {
+                for (log, part) in [(&mut s.log, &mut s.part), (&mut s.err, &mut s.err_part)] {
+                    if log.as_ref() != Some(&old) {
+                        continue;
+                    }
+                    // What was before the cut was not kept.
+                    *log = l.log().filter(|_| part.to.is_none_or(|t| t > cut || t == part.from));
+                    *part = Part { from: part.from.saturating_sub(cut), to: part.to.map(|t| t.saturating_sub(cut)) };
+                }
             }
         }
         b"result" => {
@@ -221,6 +239,8 @@ fn take(run: &mut Run, l: &Line, results: &mut usize) {
                 s.missing = l.text("missing");
                 s.unseen = l.raw("parts").is_some_and(|p| p != b"seen");
                 s.log = l.log().or(s.log.take());
+                s.part.to = l.num("to").or(s.part.to);
+                s.err_part.to = l.num("err-to").or(s.err_part.to);
             }
         }
         b"end" => {

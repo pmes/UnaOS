@@ -15282,12 +15282,14 @@ _lnx_cargoenv() { # darwin: the musl target's linker is the Rust toolchain's ld.
 # steps' logs. THE RULE: a run is never changed by its record. Every function here returns 0 but `_step_run`, which returns the
 # command's own status; with no folder, a full disk or a read-only one the command runs as if this block were not here.
 # `done=1` is written by the last line of this script and nothing else, so a run that was killed cannot say it passed.
-# On a terminal a step runs on that terminal and keeps no log. Elsewhere it writes into files of the run's folder, and one follower
-# (scripts/step-copy.py, the run's own copy) shows them as they grow, each stream on its own way. The step never writes to the
-# follower, so it cannot be hurt by it; what a dead follower did not show, arroyo shows when the step ends (`_step_copied`).
+# arroyo stands between a step and its output in ONE case: a pipe. On a terminal the step runs on it and keeps no log. Into the
+# caller's own file (`check > log 2>&1`) it writes as ever, and the record says which bytes of that file are the step's. For a pipe it
+# writes into files of the run's folder, whose room is reserved first, and one follower (scripts/step-copy.py, the run's own copy) shows
+# them as they grow. The step never writes to the follower, so it cannot be hurt by it; what a dead follower did not show, arroyo shows
+# when the step ends (`_step_copied`). A reader that goes away ends the step, as ever.
 # A step's log is one name in the run's own folder, never a path. A run that is killed stops the QEMU it started (`_run_stop`).
 # UNAOS_WATCH=0 turns all of it off: no folder, no trap, no `_run_stop`; the verbs do what they did before this block was here.
-_RUN_DIR=""; _RUN_VERB=""; _RUN_ONE=""; _RUN_V=""; _RUN_DONE=0; _RUN_LOGS=0; _RUN_COPIER=""; _RUN_BOTH=""; _RUN_FROM=0; _STEP_LOG=""
+_RUN_DIR=""; _RUN_VERB=""; _RUN_ONE=""; _RUN_V=""; _RUN_DONE=0; _RUN_LOGS=0; _RUN_COPIER=""; _RUN_BOTH=""; _RUN_OUT=""; _RUN_ERR=""; _STEP_LOG=""
 
 _run_rec() { [ -z "$_RUN_DIR" ] || _run_put "$@" 2>/dev/null || :; }   # under `||`: errexit is off in all of _run_put
 _run_put() { # <kind> key=value...   one append
@@ -15336,7 +15338,9 @@ _run_open() { # <verb> [args]   called under `||`: a failure in here leaves a bu
     b="$(git -C "$WORKSPACE_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null)" || b="-"
     _run_rec run "verb=$_RUN_VERB" "args=$args" "branch=$b" "sha=$_sha_base" "dirty=$([ -z "$_sha_suffix" ] && echo 0 || echo 1)" \
         "feats=${KERNEL_FEATURES#--features }" "pid=$$" "proc=$p"
-    # A step gets a log only where the follower runs, from the run's own copy: the tree may change under a long run.
+    _run_file 1; _RUN_OUT="$_RUN_FILE"; _RUN_ERR=""
+    [ /dev/fd/1 -ef /dev/fd/2 ] || { _run_file 2; _RUN_ERR="$_RUN_FILE"; }
+    # A step in a pipe gets a log only where the follower runs, from the run's own copy: the tree may change under a long run.
     { cp "$WORKSPACE_DIR/scripts/step-copy.py" "$d/step-copy.py" && python3 -I -S "$d/step-copy.py" --try; } 2>/dev/null && _RUN_LOGS=1
     case "$_RUN_VERB:${2:-}" in
         check:*) ;;
@@ -15345,23 +15349,34 @@ _run_open() { # <verb> [args]   called under `||`: a failure in here leaves a bu
     esac
     _run_tidy || :
 }
-_run_one() { # a verb that is one step. Its log is the caller's own file, when its output was sent to one: a second name while it runs
-    local o
+_run_one() { # a verb that is one step. Its log is the caller's own file, when its output was sent to one
     _RUN_ONE="$_RUN_VERB"
     _run_plan "$_RUN_ONE"
-    if _run_tty; then _run_step "$_RUN_ONE" tty=1; else _run_step "$_RUN_ONE"; fi
-    [ -f "/proc/$$/fd/1" ] || return 0
-    # An earlier run that was killed may still hold this same file by its name `output.log`. The text in it is no longer that run's.
-    for o in "$WORKSPACE_DIR"/target/runs/*/output.log; do [ ! "$o" -ef "/proc/$$/fd/1" ] || rm -f "${o:?}" 2>/dev/null || :; done
-    _RUN_FROM="$(wc -c < "/proc/$$/fd/1" 2>/dev/null)" || _RUN_FROM=0
-    if ln -L "/proc/$$/fd/1" "$_RUN_DIR/output.log" 2>/dev/null; then _run_rec log "name=$_RUN_ONE" log=output.log; fi
+    if [ -t 1 ] && [ -t 2 ]; then _run_step "$_RUN_ONE" tty=1; else _run_step "$_RUN_ONE" $(_step_files from); fi
 }
-_run_keep() { # at the end the second name becomes the run's own copy, of what was written since it began: the next run may use that file again
-    local f="$_RUN_DIR/output.log" t="$_RUN_DIR/.output" n
-    [ -f "$f" ] || return 0
-    n="$(wc -c < "$f")" || n=0; n=$((n - _RUN_FROM))
-    if [ "$n" -le 67108864 ]; then tail -c "+$((_RUN_FROM + 1))" "$f" > "$t"
-    else { echo "(arroyo: the first $((n - 67108864)) bytes of this log were not kept)"; tail -c 67108864 "$f"; } > "$t"; fi && mv -f "$t" "$f" || rm -f "${f:?}" "${t:?}"
+_run_file() { # <1 or 2>   the caller's file behind that descriptor, when it is one: noted, and _RUN_FILE is its name in the run's folder
+    # That name is a link to it and holds its device and inode number: the view opens that very file and no other.
+    local f="/proc/$$/fd/$1" p i o; _RUN_FILE=""
+    [ -f "$f" ] && p="$(readlink "$f" 2>/dev/null)" && [ "$p" -ef "$f" ] && i="$(stat -Lc %d-%i "$f" 2>/dev/null)" || return 0
+    # An earlier run that was killed may still have a link to this file. The text in it is no longer that run's.
+    for o in "$WORKSPACE_DIR"/target/runs/*/output.*-*.log; do [ ! "$o" -ef "$f" ] || rm -f "${o:?}" 2>/dev/null || :; done
+    ln -s -- "$p" "$_RUN_DIR/output.$i.log" 2>/dev/null || return 0
+    _RUN_FILE="output.$i.log"
+    _run_rec output "log=$_RUN_FILE" "from=$(_run_size "$f")" "file=$p"
+}
+_run_size() { local n; n="$(wc -c < "$1" 2>/dev/null)" || n=0; echo $((n)); }
+_run_keep() { # at the end the run gets its own copy of what was written into the caller's file since it began: the next run may use that file again
+    local k l from f n c=output.log
+    while IFS=$'\t' read -r k _ _ l from _; do
+        [ "$k" = output ] || continue
+        l="${l#log=}"; from="${from#from=}"; f="$_RUN_DIR/$l"
+        [ -L "$f" ] && [ -f "$f" ] || continue
+        n="$(_run_size "$f")"
+        [ $((n - from)) -le 67108864 ] || from=$((n - 67108864))   # its last 64 MB
+        if [ "$n" -ge "$from" ] && tail -c "+$((from + 1))" "$f" > "$_RUN_DIR/$c"; then _run_rec kept "old=$l" "log=$c" "cut=$from"; rm -f "${f:?}"
+        else rm -f "${_RUN_DIR:?}/$c"; fi
+        c=output2.log
+    done < "$_RUN_DIR/record"
 }
 _run_tidy() { # keeps the newest 20 runs and at most 2 GB of them; removes only a folder of the exact form of a run, that has ended or is a week old
     local d n=0 kb=0 k
@@ -15389,7 +15404,6 @@ _run_stop() { # a run that did not come to its end: stops the QEMU it started, w
     kill -KILL $pids 2>/dev/null || :
 }
 _run_drop() { [ -z "$_RUN_DIR" ] || rm -rf -- "${_RUN_DIR:?}" 2>/dev/null || :; _RUN_DIR=""; }   # an unknown verb is no run
-_run_tty() { [ -t 1 ] || [ -t 2 ]; }
 _run_room() { local k; k="$(df -Pk "$_RUN_DIR" 2>/dev/null | awk 'NR==2{print $4}')"; [ "${k:-0}" -ge 524288 ] 2>/dev/null; }   # 512 MB
 _run_seen() { # does the record hold all that a one-step verb did not run? Only of a verb that has no tests, or that is one boot whose log is here
     case "$_RUN_ONE" in
@@ -15405,17 +15419,18 @@ _run_exit() { # <status>   the EXIT trap. Only the process that opened the run e
     # `exit` inside a step: its text is all delivered first. After a signal the follower goes on by itself and loses nothing.
     case "$1:$_RUN_DONE" in 0:0|129:*|130:*|143:*) ;; *) _step_copied || : ;; esac
     [ "${ARROYO_RUN_PID:-}" = "$$" ] && [ -n "$_RUN_DIR" ] || return 0
-    _run_keep 2>/dev/null || :
     rm -f "${_RUN_DIR:?}/step-copy.py" 2>/dev/null || :
     if [ -n "$_RUN_ONE" ]; then
         case "$1:$_RUN_DONE" in 0:0|129:*|130:*|143:*) ;; *)   # those were stopped: the step stays open, and the view says where
             local k=0
-            [ ! -f "$_RUN_DIR/boot.log" ] || k="$(awk '/(^|[^A-Za-z])SKIP(PED)?([^A-Za-z]|$)/{n++} END{print n+0}' "$_RUN_DIR/boot.log" 2>/dev/null)" || k=0
-            [ ! -f "$_RUN_DIR/output.log" ] || _run_rec log "name=$_RUN_ONE" log=output.log
+            k="$(awk -F'\t' '$1=="output"{print $4 " " $5; exit}' "$_RUN_DIR/record" 2>/dev/null)" || k=""
+            [ -z "$k" ] || _run_rec log "name=$_RUN_ONE" $k   # from here on the verb's own text, and not the boot's
+            k=0; [ ! -f "$_RUN_DIR/boot.log" ] || k="$(awk '/(^|[^A-Za-z])SKIP(PED)?([^A-Za-z]|$)/{n++} END{print n+0}' "$_RUN_DIR/boot.log" 2>/dev/null)" || k=0
             case "$_RUN_ONE:$1" in *test*:3|*test*:5) _RUN_V=truncated ;; *test*:4) _RUN_V=noverdict ;; esac
             _step_end "$_RUN_ONE" "$1" "skips=${k:-0}" "parts=$(_run_seen && echo seen || echo unseen)" ;;
         esac
     fi
+    _run_keep 2>/dev/null || :
     _run_rec end "rc=$1" "done=$_RUN_DONE"
     return 0
 }
@@ -15440,17 +15455,38 @@ _step_log() { # <step> <name> <file>   sets _STEP_LOG, the file to write: the ru
     _STEP_LOG="$own"
     _run_rec log "name=$1" "log=$2.log"
 }
-_step_catch() { # <step>   opens the files the step will write and starts their follower. Not 0: nothing is open, and the step runs as it always did
-    local d="$_RUN_DIR" o="$_RUN_DIR/$1.log" e=/dev/null
-    [ "$_RUN_LOGS" = 1 ] && [ -f "$d/step-copy.py" ] && [ -e /dev/fd/1 ] && [ -e /dev/fd/2 ] && _run_room || return 1
-    { : > "$o"; } 2>/dev/null || return 1
+_step_files() { # <from or to>   the caller's files this step writes into, and how long they are now
+    local a="" b=""
+    [ -z "$_RUN_OUT" ] || [ ! "/proc/$$/fd/1" -ef "$_RUN_DIR/$_RUN_OUT" ] || a="$_RUN_OUT"
+    [ -z "$_RUN_ERR" ] || [ ! "/proc/$$/fd/2" -ef "$_RUN_DIR/$_RUN_ERR" ] || b="$_RUN_ERR"
+    [ -z "$a" ] || echo "log=$a $1=$(_run_size "$_RUN_DIR/$a")"
+    [ -z "$b" ] || echo "err=$b err-$1=$(_run_size "$_RUN_DIR/$b")"
+}
+_step_catch() { # <step> <command>   for a pipe: opens the files the step will write and starts their follower. Not 0: nothing is open, the step runs as ever
+    local d="$_RUN_DIR" o="$_RUN_DIR/$1.log" p1=0 p2=0 one=0 e="" shell=0
+    [ "$(type -t "$2")" != function ] || shell=1
+    [ "$_RUN_LOGS" = 1 ] && [ -f "$d/step-copy.py" ] || return 1
+    if [ -p /dev/fd/1 ] || [ -S /dev/fd/1 ]; then p1=1; fi
+    if [ -p /dev/fd/2 ] || [ -S /dev/fd/2 ]; then p2=1; fi
+    [ "$p1$p2" != 00 ] && [ -e /dev/fd/1 ] && [ -e /dev/fd/2 ] || return 1
+    # Both streams go to one place: one file, and their order among each other is kept. Two pipes: a file each, and the follower writes
+    # the log. A stream that is no pipe is left as it is.
+    [ ! /dev/fd/1 -ef /dev/fd/2 ] || one=1
     _RUN_BOTH=""
-    # Both streams go to one place: one file, and their order among each other is kept. Else a file each, and the follower writes the log.
-    [ /dev/fd/1 -ef /dev/fd/2 ] || { _RUN_BOTH="$o"; o="$d/.out"; e="$d/.err"; { : > "$o" && : > "$e"; } 2>/dev/null || return 1; }
-    if ! { exec 55>> "$o" 56>> "$e" 57< "$o" 58< "$e"; } 2>/dev/null; then exec 55>&- 56>&- 57<&- 58<&-; return 1; fi
-    if [ -n "$_RUN_BOTH" ]; then rm -f "${o:?}" "${e:?}" 2>/dev/null || :; else exec 56>&55; fi
+    [ "$p1$p2$one" != 110 ] || { _RUN_BOTH="$o"; { : > "$o"; } 2>/dev/null || return 1; o="$d/.out"; e="$d/.err"; }
+    # Each number is opened once: where bash replaces an open one, it keeps the old one under the next free number, which is one of these.
+    case "$p1$p2$one" in 100) exec 56>&2 ;; 010) exec 55>&1 ;; esac
+    # Room first: the disk may fill while the step runs, and its next line must not fail because of a record.
+    { : > "$o" && fallocate -n -l 67108864 "$o" && { [ -z "$e" ] || { : > "$e" && fallocate -n -l 67108864 "$e"; }; }; } 2>/dev/null \
+        && case "$p1$p2$one" in
+            *1) exec 55>> "$o" 56>&55 57< "$o" 58< /dev/null ;;
+            110) exec 55>> "$o" 56>> "$e" 57< "$o" 58< "$e" ;;
+            100) exec 55>> "$o" 57< "$o" 58< /dev/null ;;
+            *) exec 56>> "$o" 57< /dev/null 58< "$o" ;;
+        esac 2>/dev/null || { exec 55>&- 56>&- 57<&- 58<&-; rm -f "${o:?}" "$d/.err" "${_RUN_BOTH:-$o}" 2>/dev/null; return 1; }
+    [ -z "$e" ] || rm -f "${o:?}" "${e:?}" 2>/dev/null || :
     trap '' USR1   # the follower is born deaf to it, and hears it when it is ready
-    ( trap '' INT TERM HUP; exec python3 -I -S "$d/step-copy.py" "${_RUN_BOTH:--}" 57:1 58:59 < /dev/null 59>&2 2>/dev/null 55>&- 56>&- ) &
+    ( trap '' INT TERM HUP; exec python3 -I -S "$d/step-copy.py" "${_RUN_BOTH:--}" "$shell" 57:1 58:59 < /dev/null 59>&2 2>/dev/null 55>&- 56>&- ) &
     _RUN_COPIER=$!   # of an ordinary background job: every bash has it
     trap - USR1
 }
@@ -15464,18 +15500,21 @@ _step_copied() { # the step has ended: waits until its text is delivered, and de
     [ "$r" = 0 ] || { _step_rest 2>/dev/null <&57; _step_rest >&2 2>/dev/null <&58; }
     exec 57<&- 58<&-
 }
-_step_run() { # <step> <command...>   runs it, off a terminal with its output kept in <step>.log; returns ITS status, whatever happens to the record
+_step_run() { # <step> <command...>   runs it, and the record says where its text is; returns ITS status, whatever happens to the record
     local n="$1" how="" rc=0 m=""; shift
     [ -n "$_RUN_DIR" ] || { "$@"; return; }
-    if _run_tty; then how="tty=1"; elif _step_catch "$n"; then how="log=$n.log"; fi
-    _run_step "$n" ${how:+"$how"} "tests=$(case " $* " in *" cargo test "*) echo 1 ;; *) echo 0 ;; esac)"
+    if [ -t 1 ] && [ -t 2 ]; then how="tty=1"
+    elif [ -f /dev/fd/1 ]; then how="$(_step_files from)"
+    elif [ ! -t 1 ] && [ ! -t 2 ] && _step_catch "$n" "$1"; then how="log=$n.log"; fi
+    _run_step "$n" $how "tests=$(case " $* " in *" cargo test "*) echo 1 ;; *) echo 0 ;; esac)"
     if [ -z "$_RUN_COPIER" ]; then "$@" || rc=$?
     else
         "$@" >&55 2>&56 55>&- 56>&- 57<&- 58<&- || rc=$?
         _step_copied || :
     fi
     [ "$rc" != 127 ] || command -v "$1" > /dev/null 2>&1 || m="missing=${1##*/}"
-    _step_end "$n" "$rc" ${m:+"$m"}
+    case "$how" in *from=*) how="$(_step_files to)" ;; *) how="" ;; esac
+    _step_end "$n" "$rc" $how ${m:+"$m"}
     return "$rc"
 }
 

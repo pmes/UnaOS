@@ -18,7 +18,11 @@ two() {
     case "${CASE:-}" in
         red) echo "error: two is red"; return 7 ;;
         slow) echo begun; sleep 600 ;;
-        left) echo leaves; (sleep 600 & echo $! > "$WORKSPACE_DIR/left.pid") ;;
+        left) echo leaves; (until [ -e "$WORKSPACE_DIR/go" ]; do sleep 0.02; done; echo late-out; echo late-err >&2) & ;;
+        long) long ;;
+        fill) echo before; head -c 300M /dev/zero > "$WORKSPACE_DIR/target/fill" 2> /dev/null || :
+            for ((i = 0; i < 3000; i++)); do echo "line $i of the text of this step, long enough to need room"; done; echo last-error >&2 ;;
+        pairs) for ((i = 0; i < 300; i++)); do echo "o$i"; echo "e$i" >&2; done ;;
         sees) python3 -c 'import os,sys; print([os.isatty(n) for n in (0, 1, 2)], os.environ.get("CARGO_TERM_COLOR"), file=sys.stderr)'; ls /proc/self/fd ;;
         env) env | awk '/ARROYO_RUN/'; trap -p; echo "[$-]" ;;
         lost) rm -f "$WORKSPACE_DIR/scripts/step-copy.py" "$WORKSPACE_DIR"/target/runs/*/step-copy.py; echo lost; echo lost-err >&2 ;;
@@ -34,6 +38,8 @@ two() {
         *) echo "two is well" ;;
     esac
 }
+long() { for ((i = 0; i < 400; i++)); do echo "line $i"; sleep 0.05; done; echo end > "$WORKSPACE_DIR/end"; }
+export -f long; export WORKSPACE_DIR
 unset two_rc
 _run_open "$@" || :
 case "${1:-}" in
@@ -41,7 +47,7 @@ case "${1:-}" in
         [ "${CASE:-}" != exec ] || two check
         _run_plan one two three
         _step_run one echo "one is well"
-        two_rc=0; case "${CASE:-}" in missing) _step_run two no-such-program-here || two_rc=$? ;; *) _step_run two two || two_rc=$? ;; esac
+        two_rc=0; case "${CASE:-}" in missing) _step_run two no-such-program-here || two_rc=$? ;; long-out) _step_run two bash -c long || two_rc=$? ;; *) _step_run two two || two_rc=$? ;; esac
         [ "$two_rc" -eq 0 ] || { echo "two gave $two_rc"; exit "$two_rc"; }
         [ "${CASE:-}" != errexit ] || { _run_step three; false; }
         _step_run three cat ;;
@@ -157,7 +163,7 @@ fn on_a_terminal(t: &Fixture, file: &str, case: &str, pause: f32) -> Output {
 }
 
 /// Both streams byte for byte and the status: with the record, without it, with no folder and with one that may not be written; each
-/// stream in a pipe of its own, both in one, and on a terminal. "sees" prints what the step's command can see: is each stream a
+/// stream in a pipe of its own, both in one, on a terminal, both in one file, and in a file each. "sees" prints what the step's command can see: is each stream a
 /// terminal, which descriptors are open. "lost" takes the follower away between two steps.
 #[test]
 fn what_a_run_does_is_the_same_with_and_without_its_record() {
@@ -166,7 +172,7 @@ fn what_a_run_does_is_the_same_with_and_without_its_record() {
         if root {
             println!("NOT RUN aule-watch::what_a_run_does_is_the_same: the part with a read-only folder, root may write in it");
         }
-        for (case, code, word) in [("", 0, "passed"), ("red", 7, "failed"), ("errexit", 1, "failed"), ("bytes", 3, "failed"), ("exits", 5, "failed"), ("missing", 127, "failed"), ("sees", 0, "passed"), ("lost", 0, "passed")] {
+        for (case, code, word) in [("", 0, "passed"), ("red", 7, "failed"), ("errexit", 1, "failed"), ("bytes", 3, "failed"), ("exits", 5, "failed"), ("missing", 127, "failed"), ("sees", 0, "passed"), ("lost", 0, "passed"), ("pairs", 0, "passed")] {
             let t = Fixture::new(&format!("same{case}"));
             fs::write(t.unaos().join("go"), "").unwrap();
             let one = |file: &str| {
@@ -184,9 +190,23 @@ fn what_a_run_does_is_the_same_with_and_without_its_record() {
                 for o in [&two, &one, &tty] {
                     assert_eq!(o.status.code(), Some(code), "{case} {file}");
                 }
-                // bash names the script and its line when a program is missing; the two scripts differ in both.
+                // The commonest form of all: into one file. Then each stream into a file of its own.
+            let (f, e) = (t.0.join("f"), t.0.join("e"));
+            let file = |sh: &str| {
+                let _ = (fs::remove_file(&f), fs::remove_file(&e));
+                let mut c = t.cmd(file, case, &[]);
+                let mut b = Command::new("bash");
+                b.args(["-c", sh]).arg(t.unaos().join(file)).arg(&f).arg(&e).env("CASE", case).stdin(Stdio::null());
+                for (k, _) in c.stdin(Stdio::null()).get_envs().filter(|(_, v)| v.is_none()) {
+                    b.env_remove(k);
+                }
+                assert_eq!(b.status().unwrap().code(), Some(code), "{case} {sh}");
+                (fs::read(&f).unwrap(), fs::read(&e).unwrap_or_default())
+            };
+            let (into_one, into_two) = (file(r#"exec "$0" check > "$1" 2>&1"#), file(r#"exec "$0" check > "$1" 2> "$2""#));
+            // bash names the script and its line when a program is missing; the two scripts differ in both.
                 let plain = |b: Vec<u8>| if case == "missing" { b.len().min(1).to_string().into_bytes() } else { b };
-                (plain(two.stdout), plain(two.stderr), plain(one.stdout), plain(tty.stdout))
+                (plain(two.stdout), plain(two.stderr), plain(one.stdout), plain(tty.stdout), plain(into_one.0), plain(into_two.0), plain(into_two.1))
             };
             let bare = all("bare");
             let copier = |t: &Fixture| fs::write(t.unaos().join("scripts/step-copy.py"), COPIER).unwrap();
@@ -309,7 +329,7 @@ fn two_runs_never_share_a_log_or_an_id() {
             d
         };
         run("first", "1").wait().unwrap();
-        let first = runs()[0].join("output.log");
+        let first = runs()[0].join("output.log"); // its own copy
         std::thread::sleep(Duration::from_millis(1100)); // the folders' names tell seconds
         let mut c = run("second", "9");
         wait("the second", || fs::read_to_string(&file).is_ok_and(|s| s == "second\n"));
@@ -317,12 +337,14 @@ fn two_runs_never_share_a_log_or_an_id() {
         signal("KILL", c.id());
         c.wait().unwrap();
         signal("KILL", sleep);
-        let second = runs()[1].join("output.log");
+        // A link while it ran, and it never came to its end: the file is the caller's.
+        let links = |d: &Path| fs::read_dir(d).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_symlink()).collect::<Vec<_>>();
+        let second = links(&runs()[1]).pop().unwrap();
         assert_eq!(fs::read_to_string(&second).unwrap(), "second\n");
         std::thread::sleep(Duration::from_millis(1100));
         run("third", "0").wait().unwrap();
         assert_eq!(fs::read_to_string(&first).unwrap(), "first\n");
-        assert!(!second.exists()); // its text is gone from the only place it had, and no other text stands there for it
+        assert!(!second.is_symlink()); // its text is gone from the only place it had, and no other text stands there for it
         assert_eq!(fs::read_to_string(runs()[2].join("output.log")).unwrap(), "third\n");
         // Appended to a file with text in it: the run keeps its own part.
         let more = fs::OpenOptions::new().append(true).open(&file).unwrap();
@@ -426,17 +448,78 @@ fn a_killed_run_is_stopped_or_died_and_never_passed() {
     });
 }
 
+/// What a process prints that outlives its step still arrives, as without a record, and the build does not wait for it.
 #[test]
-fn a_process_a_step_leaves_behind_does_not_hold_the_build() {
-    here("a_process_a_step_leaves_behind_does_not_hold_the_build", || {
-        let t = Fixture::new("left");
-        let o = t.run("arroyo", "left", &["check"]); // `output` reads the pipe to its end
-        let left = fs::read_to_string(t.unaos().join("left.pid")).unwrap().trim().to_string();
-        // It came back while that process still sleeps: it neither waited for it nor hurt it.
-        let lives = Command::new("ps").args(["-o", "args=", "-p", &left]).output().unwrap();
-        signal("KILL", &left);
-        assert!(o.status.success() && String::from_utf8_lossy(&lives.stdout).starts_with("sleep 600"), "{lives:?}");
-        assert!(t.once().contains("passed"));
+fn a_process_a_step_leaves_behind_is_heard_and_does_not_hold_the_build() {
+    use std::io::Read;
+    here("a_process_a_step_leaves_behind_is_heard_and_does_not_hold_the_build", || {
+        for file in ["bare", "arroyo"] {
+            let t = Fixture::new(&format!("left{file}"));
+            let mut c = t.cmd(file, "left", &["check"]).spawn().unwrap();
+            assert!(c.wait().unwrap().success()); // the build is over, and that process still waits for this:
+            fs::write(t.unaos().join("go"), "").unwrap();
+            let (mut out, mut err) = (String::new(), String::new());
+            c.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+            c.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+            assert_eq!((out.as_str(), err.as_str()), ("one is well\nleaves\nlate-out\n", "late-err\n"), "{file}");
+        }
+    });
+}
+
+/// `./arroyo check | head -3`: the step is ended, a program and a function of arroyo's alike, with one pipe and with two.
+#[test]
+fn a_reader_that_goes_away_ends_the_step() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::ExitStatusExt;
+    here("a_reader_that_goes_away_ends_the_step", || {
+        for case in ["long", "long-out"] {
+            for file in ["bare", "arroyo"] {
+                for one in [false, true] {
+                    let t = Fixture::new(&format!("head{case}{file}{one}"));
+                    let mut c = t.cmd(file, case, &["check"]);
+                    if one {
+                        let sh = format!("import os,signal; signal.signal(signal.SIGPIPE,signal.SIG_DFL); os.dup2(1,2); p={:?}; os.execv(p,[p,'check'])", t.unaos().join(file));
+                        c = Command::new("python3");
+                        c.args(["-c", &sh]).env("CASE", case).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+                        for v in ["ARROYO_RUN", "ARROYO_RUN_PID", "ARROYO_RUN_VERB"] {
+                            c.env_remove(v);
+                        }
+                    }
+                    let mut c = c.spawn().unwrap();
+                    let lines: Vec<String> = BufReader::new(c.stdout.take().unwrap()).lines().take(3).map(Result::unwrap).collect(); // and closes it
+                    assert_eq!(lines, ["one is well", "line 0", "line 1"]);
+                    assert_eq!(c.wait().unwrap().signal(), Some(13), "{case} {file} {one}");
+                    std::thread::sleep(Duration::from_millis(200));
+                    assert!(!t.unaos().join("end").exists(), "{case} {file} {one}: the step ran to its end");
+                }
+            }
+        }
+    });
+}
+
+/// The disk fills while a step runs, its reader elsewhere: on a small disk of its own, in a name space of its own.
+#[test]
+fn a_disk_that_fills_in_the_middle_of_a_step_costs_it_nothing() {
+    here("a_disk_that_fills_in_the_middle_of_a_step_costs_it_nothing", || {
+        let t = Fixture::new("fill");
+        let run = |file: &str, tail: &str| {
+            let sh = format!("mount -t tmpfs -o size=150m none target || exit 99; CASE=fill ./{file} check {tail}");
+            let mut c = Command::new("unshare");
+            c.args(["-Urm", "bash", "-c", &sh]).current_dir(t.unaos()).stdin(Stdio::null());
+            for v in ["ARROYO_RUN", "ARROYO_RUN_PID", "ARROYO_RUN_VERB"] {
+                c.env_remove(v);
+            }
+            let o = c.output().unwrap_or_else(|_| not_run("no unshare here"));
+            if o.status.code() == Some(99) || String::from_utf8_lossy(&o.stderr).starts_with("unshare") {
+                not_run("no small disk can be made here");
+            }
+            (o.status.code(), o.stdout, o.stderr)
+        };
+        for tail in ["", "2>&1", "> ../f 2>&1; r=$?; cat ../f; exit $r", "> ../f; r=$?; cat ../f; exit $r"] {
+            let bare = run("bare", tail);
+            assert!(bare.0 == Some(0) && bare.1.len() > 3000 * 50, "{tail}");
+            assert!(run("arroyo", tail) == bare, "{tail}");
+        }
     });
 }
 

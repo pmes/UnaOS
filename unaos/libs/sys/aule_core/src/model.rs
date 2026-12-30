@@ -45,6 +45,13 @@ pub struct Outcome {
     pub why: String,
 }
 
+/// Which bytes of its log are a step's own: from there, to there or to the end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Part {
+    pub from: u64,
+    pub to: Option<u64>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Step {
     pub name: String,
@@ -53,6 +60,10 @@ pub struct Step {
     pub verdict: Option<Verdict>,
     pub code: Option<u64>,
     pub log: Option<String>,
+    pub part: Part,
+    /// Its error output, when that went to another file than the rest.
+    pub err: Option<String>,
+    pub err_part: Part,
     /// It ran on the terminal of the person who started it, and keeps no log.
     pub terminal: bool,
     /// It said that it may have left something out that the record does not name.

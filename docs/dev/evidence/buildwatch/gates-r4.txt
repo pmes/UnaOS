@@ -1,4 +1,4 @@
-# round 3: rows by name; not run: gates or check whole
+# round 4: rows by name; not run: gates or check whole
 rc=0  bash -n arroyo
 rc=0  python3 scripts/oneface-check.py ./unaos
 ONEFACE: apps=3 stria=10 aether=12 aule=0 files=789 kernel_decls=37985 findings=22 baseline=22 new=0 stale=0 -> PASS
@@ -9,7 +9,7 @@ GATE-APPEND: OK — 443 files, no statement hiding after a comment marker, none 
 rc=0  bash scripts/check-roots.sh
 GATE-ROOTS: OK — 23 binary targets, every one named by a leg of check_both
 rc=0  bash scripts/verb-alias-closure.sh ./unaos/arroyo
-VERBALIAS dispatcher=15485 groups=9 guards=3 violations=0 -> PASS
+VERBALIAS dispatcher=15524 groups=9 guards=3 violations=0 -> PASS
 rc=0  bash scripts/fixture-reachable.sh .
 DEADFIXTURE selftest.rs::run callers=1 legs_found=14 legs_declared=14 -> PASS
 rc=0  bash scripts/spec-roots.sh ./unaos

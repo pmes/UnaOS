@@ -25,28 +25,34 @@ A QEMU that the builder started through `sudo` belongs to root and cannot be sto
 
 An arroyo that a script starts with `&` ignores INT from its birth (the shell's rule, as before): stop it with TERM.
 
-# How a step's output is kept (round 3)
+# How a step's output is kept
 
-| where the step's output goes | what happens |
+arroyo stands between a step and its output in one case only: a pipe.
+
+| where stdout goes | what happens |
 |---|---|
-| stdout or stderr is a terminal | the command runs on it, as without a record: no pipe, no colour setting, no log. The record gets its begin, its end and its exit code; the view says where the text is |
-| neither is a terminal | the command writes into files of the run's folder. One follower (`step-copy.py`, copied into that folder when the run starts) reads them and passes the text on as it comes, stdout and stderr each on its own way |
-| no room (512 MB), no python3, no folder, or `UNAOS_WATCH=0` | the command runs as without a record |
+| a terminal | the command runs on it, no log. The record gets begin, end and exit code; when stderr is a terminal too, the view says where the text was |
+| a regular file (`check > log 2>&1`) | the command writes into it as without a record. The record holds the file's path and the size at each step's begin and end; the live log is that part of that file. stderr in another file: both are noted, and `l` changes between them. At the end the run keeps its own copy, 64 MB at most |
+| a pipe or a socket | the command writes into files of the run's folder, and one follower (`step-copy.py`, copied there when the run starts) passes the text on. A stderr that is no pipe is left alone; so is a stdout that is none when only stderr is a pipe |
+| anything else, no python3, no `fallocate`, no room, no folder, `UNAOS_WATCH=0` | the command runs as without a record |
 
-**Why files and a follower, and not a pipe.** With a pipe between them, a copier that dies takes the command with it (status 141), and no care can close that fully. A command that writes into a file cannot be reached by what the reader does.
-The follower's place in the text is the position of the open file itself, which arroyo shares with it. When the step ends arroyo tells the follower to finish and waits for it; if it is dead, arroyo delivers the rest itself. So the status is the command's own and the text is whole; the part after the follower's death comes at the step's end, not live.
+The view opens the caller's file by a link in the run's folder that carries its device and inode number: only that very file, and only when it belongs to the owner of the folder.
 
-What is different from a run without a record, off a terminal:
+**Why files and a follower for a pipe, and not a pipe.** With a pipe between them, a copier that dies takes the command with it (status 141). A command that writes into a file cannot be reached by what the reader does.
+The follower's place in the text is the position of the open file itself, which arroyo shares with it. If the follower is dead when the step ends, arroyo delivers the rest itself, late but whole.
 
-- The command sees a file and not a pipe. Neither is a terminal.
-- If the reader goes away (`./arroyo check | head`), the running step is not ended by it: it runs to its end, and arroyo stops at the next thing it says itself.
-- A full disk: a command that cannot write its output may fail. Before each step 512 MB must be free, else it runs without a log. A step whose output is larger than what is free is not caught by this.
-- A process that a step leaves behind keeps running and writing (before this round it died). What it writes after the step's end is in no place the caller sees.
+For a pipe:
+
+- **The reader goes away** (`check | head`): the follower sends PIPE to the processes below arroyo, and TERM a second later to what ignores PIPE. Not to the process group: that is the caller's too. A step that is a function of arroyo (`user-*`) ends arroyo itself, as before. A caller that ignores PIPE keeps the step running, as before. With a real cargo step, `2>&1 | head -5`: see step.txt; without a record cargo ends at the next line it prints, with one it ends sooner, the status is the same (101), and its lock is free.
+- **The disk fills**: 64 MB are reserved for each stream before the step begins, or it runs without a log. The follower keeps that much reserved ahead; on a full disk it takes the room of the log's own beginning, which is delivered already, so that log then begins with nothing. Tried by hand with 130 MB of text on a full disk of 150 MB: a step that prints 1 MB in 5 ms got all of it through; one that printed as fast as it could, further ahead of the follower than the 64 MB, met the full disk and failed.
+- **Two pipes**: each in its own order. The order between them is not kept. Without a record nothing promises it either, but a caller that reads both as they arrive did see it nearly right; now it sees them a piece of each in turn, up to 0.05 s late. The same pipe or file for both is one stream in the order written.
+- **What a step leaves behind** is heard as long as it writes, as before, and arroyo does not wait for it.
+- **KILL to the whole group**: the follower has a session of its own and shows the last lines.
 - A follower killed with KILL in the instant between a piece and its mark shows that piece, 4096 bytes at most, twice.
-- A command that itself opens /dev/stdout anew and empties it would empty the file. None was found in arroyo and `unaos/scripts`.
-- `check_user_arch` is the one step that is a shell function. If such a function called `exit` while the follower was already dead, the rest would be in the log only. It calls none.
-- After TERM, HUP or INT the follower goes on by itself until nobody can write to the files, so what the stopped command still says is shown, as before.
+- A command that opens /dev/stdout or /dev/stderr anew without appending (`echo x > /dev/stderr`) writes over text there, where a pipe would keep it. With a file as the caller's target that was always so. None was found in arroyo and `unaos/scripts`; tools outside the tree were not searched.
+- If a step that is a function calls `exit` while the follower is already dead, the rest is in the log only. `check_user_arch`, the one such step, calls none.
+- **Time**: see step.txt.
 
-Every use of `$!` in the BUILDWATCH block: one, in `_step_catch`, right after an ordinary `( … ) &`. The two of a process substitution are gone, so nothing depends on bash 4.4. bash 3.2 was not at hand to run it. The other `$!` of arroyo are older than this branch, each after an ordinary `&`.
+Every use of `$!` in the BUILDWATCH block: one, in `_step_catch`, right after an ordinary `( … ) &`; nothing depends on bash 4.4. bash 3.2 was not at hand. macOS has no `fallocate` and no /proc: there a step in a pipe or a file runs without a log.
 
 `UNAOS_WATCH=0`: no folder, no EXIT trap, no `_run_stop`, kernel8's trap as it was, and nested arroyos inherit it (zenbook, twoboot and foldleg clear the other UNAOS_ names and keep this one). `check`'s host-tests line still has the two new crates, with or without the switch: they are tests of the tree, not part of the recording.
