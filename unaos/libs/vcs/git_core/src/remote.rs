@@ -158,24 +158,63 @@ fn write_shallow(repo: &Repository, add: &[ObjectId], remove: &[ObjectId]) -> Re
     fs::write(&p, s).map_err(|e| Error::Io(format!("write shallow: {e}")))
 }
 
+/// Where a clone's HEAD goes.
+enum Head {
+    /// On a branch (full ref name).
+    Branch(String),
+    /// On a commit that is no branch's tip.
+    Detached(ObjectId),
+}
+
+/// The remote's HEAD as git-clone places it (measured on git 2.43, SR2136): the branch the server
+/// names; for a HEAD that is only an id, a branch at that id (`init.defaultBranch`, then `master`,
+/// then the first by name); else detached. A server that sends no HEAD gives `main`.
+fn remote_head<'a>(repo: &Repository, symref: Option<&str>, id: Option<ObjectId>, heads: impl Iterator<Item = (&'a str, ObjectId)> + Clone) -> Head {
+    // The name becomes a file name here, and the server chose it.
+    let valid = |n: &str| crate::refs::is_valid_name(n.as_bytes(), false);
+    let mut heads = heads.filter(|(n, _)| valid(n));
+    if let Some(t) = symref.filter(|t| valid(t)) {
+        return Head::Branch(t.into());
+    }
+    let Some(id) = id else { return Head::Branch("refs/heads/main".into()) };
+    let default = repo.config.get(b"init.defaultbranch").map(|b| String::from_utf8_lossy(b).into_owned());
+    for b in default.as_deref().into_iter().chain(["master"]) {
+        let name = format!("refs/heads/{b}");
+        if heads.clone().any(|(n, i)| n == name && i == id) {
+            return Head::Branch(name);
+        }
+    }
+    match heads.find(|(n, i)| n.starts_with("refs/heads/") && *i == id) {
+        Some((n, _)) => Head::Branch(n.into()),
+        None => Head::Detached(id),
+    }
+}
+
+/// Point a fresh clone's HEAD (no reflog line: a branch gets its own when it is made).
+fn set_head(repo: &Repository, head: &Head) -> Result<()> {
+    match head {
+        Head::Branch(name) => repo.set_symbolic_ref("HEAD", name),
+        Head::Detached(id) => fs::write(repo.git_dir.join("HEAD"), format!("{id}\n")).map_err(|e| Error::Io(format!("write HEAD: {e}"))),
+    }
+}
+
 /// `git clone <url> <dir>` over smart HTTP (protocol v2).
 pub fn clone(url: &str, dir: &Path, opts: &CloneOptions) -> Result<(Repository, Transfer)> {
     let remote = Remote::new(url);
     let caps = remote.capabilities()?;
     let hk = caps.object_format();
     let refs = remote.ls_refs(&caps, &["HEAD", "refs/heads/", "refs/tags/"])?;
-    let head_target = refs.iter().find(|r| r.name == "HEAD").and_then(|r| r.symref_target.clone()).unwrap_or_else(|| "refs/heads/main".into());
-    let branch = head_target.strip_prefix("refs/heads/").unwrap_or("main").to_string();
-    let repo = Repository::init(dir, opts.bare, hk, &branch)?;
-    // `--depth` implies `--single-branch` (git-clone(1)): only HEAD's branch is wanted; tags come
-    // along through include-tag when they point into what was fetched.
+    let repo = Repository::init(dir, opts.bare, hk, "main")?;
+    let theirs = refs.iter().find(|r| r.name == "HEAD");
+    let head = remote_head(&repo, theirs.and_then(|r| r.symref_target.as_deref()), theirs.and_then(|r| r.id), refs.iter().filter_map(|r| Some((&*r.name, r.id?))));
+    let on = |name: &str| matches!(&head, Head::Branch(b) if b == name);
+    // `--depth` implies `--single-branch` (git-clone(1)): only HEAD is wanted; tags come along
+    // through include-tag when they point into what was fetched.
     let single = opts.depth.is_some();
     let mut wants: Vec<ObjectId> = Vec::new();
     for r in &refs {
-        if r.name == "HEAD" || !(r.name.starts_with("refs/heads/") || r.name.starts_with("refs/tags/")) {
-            continue;
-        }
-        if single && r.name != head_target {
+        // HEAD itself is wanted, as git wants it: its commit may be on no branch (SR2136).
+        if r.name != "HEAD" && (single && !on(&r.name) || !(r.name.starts_with("refs/heads/") || r.name.starts_with("refs/tags/"))) {
             continue;
         }
         if let Some(id) = r.id {
@@ -199,7 +238,7 @@ pub fn clone(url: &str, dir: &Path, opts: &CloneOptions) -> Result<(Repository, 
     let mut packed = PackedRefs { traits: Some(PackedRefs::standard_traits()), refs: Vec::new() };
     for r in &refs {
         let Some(id) = r.id else { continue };
-        if single && r.name != head_target && !(r.name.starts_with("refs/tags/") && repo.has(&id)) {
+        if single && !on(&r.name) && !(r.name.starts_with("refs/tags/") && repo.has(&id)) {
             continue;
         }
         let name = if r.name.starts_with("refs/tags/") {
@@ -216,22 +255,46 @@ pub fn clone(url: &str, dir: &Path, opts: &CloneOptions) -> Result<(Repository, 
     fs::write(repo.common_dir.join("packed-refs"), packed.serialize()).map_err(|e| Error::Io(format!("packed-refs: {e}")))?;
     let mut cfg = fs::read(repo.common_dir.join("config")).unwrap_or_default();
     cfg = crate::config::set(&cfg, b"remote.origin.url", url.as_bytes())?;
-    if opts.bare {
-    } else {
-        cfg = crate::config::set(&cfg, b"remote.origin.fetch", b"+refs/heads/*:refs/remotes/origin/*")?;
-        cfg = crate::config::set(&cfg, format!("branch.{branch}.remote").as_bytes(), b"origin")?;
-        cfg = crate::config::set(&cfg, format!("branch.{branch}.merge").as_bytes(), head_target.as_bytes())?;
+    let branch = match &head {
+        Head::Branch(b) => b.strip_prefix("refs/heads/"),
+        Head::Detached(_) => None,
+    };
+    if !opts.bare {
+        let spec = match (single, branch) {
+            (false, _) => Some("+refs/heads/*:refs/remotes/origin/*".to_string()),
+            (true, Some(b)) => Some(format!("+refs/heads/{b}:refs/remotes/origin/{b}")),
+            (true, None) => None, // git writes no refspec for one detached commit
+        };
+        if let Some(s) = spec {
+            cfg = crate::config::set(&cfg, b"remote.origin.fetch", s.as_bytes())?;
+        }
+        if let Some(b) = branch {
+            cfg = crate::config::set(&cfg, format!("branch.{b}.remote").as_bytes(), b"origin")?;
+            cfg = crate::config::set(&cfg, format!("branch.{b}.merge").as_bytes(), format!("refs/heads/{b}").as_bytes())?;
+        }
     }
     fs::write(repo.common_dir.join("config"), cfg).map_err(|e| Error::Io(format!("config: {e}")))?;
     let repo = Repository::open(&repo.git_dir)?;
+    // A detached HEAD of a worktree is written by update_ref, after its commit is here.
+    if opts.bare || branch.is_some() {
+        set_head(&repo, &head)?;
+    }
     if !opts.bare {
-        if let Some(id) = refs.iter().find(|r| r.name == head_target).and_then(|r| r.id) {
+        let (at, id) = match &head {
+            Head::Branch(b) => (b.as_str(), refs.iter().find(|r| r.name == *b).and_then(|r| r.id)),
+            Head::Detached(id) => ("HEAD", Some(*id)),
+        };
+        if let Some(id) = id {
             let who = crate::object::Signature::new(b"git_core", b"git_core@unaos", 0, 0);
-            repo.update_ref(&head_target, id, None, &who, &format!("clone: from {url}"))?;
+            repo.update_ref(at, id, None, &who, &format!("clone: from {url}"))?;
             let (_, d) = repo.read(&id)?;
             let tree = Commit::parse(hk, &d)?.tree().ok_or(Error::Corrupt("commit tree"))?;
             repo.checkout_tree(&tree)?;
-            fs::write(repo.common_dir.join("refs/remotes/origin/HEAD"), format!("ref: refs/remotes/origin/{branch}\n")).ok();
+            if let Some(b) = branch {
+                let dir = repo.common_dir.join("refs/remotes/origin");
+                fs::create_dir_all(&dir).map_err(|e| Error::Io(format!("mkdir {}: {e}", dir.display())))?;
+                repo.set_symbolic_ref("refs/remotes/origin/HEAD", &format!("refs/remotes/origin/{b}"))?;
+            }
         }
     }
     t.requests = remote.requests.get();
@@ -455,8 +518,8 @@ pub fn dumb_clone(url: &str, dir: &Path) -> Result<(Repository, Transfer)> {
     let remote = Remote::new(url);
     let refs = protocol::parse_dumb_info_refs(HashKind::Sha1, &remote.get_ok("info/refs", &[])?)?;
     let head = remote.get_ok("HEAD", &[]).ok().map(|h| String::from_utf8_lossy(&h).trim().to_string()).unwrap_or_default();
-    let branch = head.strip_prefix("ref: refs/heads/").unwrap_or("main").to_string();
-    let repo = Repository::init(dir, true, HashKind::Sha1, &branch)?;
+    let repo = Repository::init(dir, true, HashKind::Sha1, "main")?;
+    let head = remote_head(&repo, head.strip_prefix("ref: "), ObjectId::from_hex(head.as_bytes()), refs.iter().map(|(n, id)| (&**n, *id)));
     let mut t = Transfer::default();
     if let Ok(packs) = remote.get_ok("objects/info/packs", &[]) {
         for p in protocol::parse_info_packs(&packs) {
@@ -467,6 +530,9 @@ pub fn dumb_clone(url: &str, dir: &Path) -> Result<(Repository, Transfer)> {
     }
     // Walk from the refs, fetching loose objects the packs did not hold.
     let mut stack: Vec<ObjectId> = refs.iter().map(|(_, id)| *id).collect();
+    if let Head::Detached(id) = head {
+        stack.push(id);
+    }
     let mut seen = BTreeSet::new();
     while let Some(id) = stack.pop() {
         if !seen.insert(id) {
@@ -513,6 +579,7 @@ pub fn dumb_clone(url: &str, dir: &Path) -> Result<(Repository, Transfer)> {
         t.refs.push((n.clone(), *id));
     }
     fs::write(repo.common_dir.join("packed-refs"), packed.serialize()).map_err(|e| Error::Io(format!("packed-refs: {e}")))?;
+    set_head(&repo, &head)?;
     t.requests = remote.requests.get();
     Ok((Repository::open(&repo.git_dir)?, t))
 }

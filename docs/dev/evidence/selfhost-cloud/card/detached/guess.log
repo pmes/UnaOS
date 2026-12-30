@@ -1,0 +1,192 @@
+fatal: Failed to resolve 'HEAD' as a valid ref.
+N HEAD: c46c7ce0584117a9f0062292074106e74c6e49f8
+=== smart C clone 
+clone< c46c7ce0584117a9f0062292074106e74c6e49f8 HEAD
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+clone> want cea5f03be90b16a3a9d8420c2d73edb647b5da32
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+HEAD: ref: refs/heads/abc
+# pack-refs with: peeled fully-peeled sorted 
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/remotes/origin/abc
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/remotes/origin/main
+cea5f03be90b16a3a9d8420c2d73edb647b5da32 refs/remotes/origin/old
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/remotes/origin/zed
+loose refs/heads/abc c46c7ce0584117a9f0062292074106e74c6e49f8
+loose refs/remotes/origin/HEAD ref: refs/remotes/origin/abc
+-- config
+[remote "origin"]
+[branch "abc"]
+	remote = origin
+	merge = refs/heads/abc
+=== smart C clone --bare
+clone< c46c7ce0584117a9f0062292074106e74c6e49f8 HEAD
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+clone> want cea5f03be90b16a3a9d8420c2d73edb647b5da32
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+HEAD: ref: refs/heads/abc
+# pack-refs with: peeled fully-peeled sorted 
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/heads/abc
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/heads/main
+cea5f03be90b16a3a9d8420c2d73edb647b5da32 refs/heads/old
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/heads/zed
+-- config
+[remote "origin"]
+=== smart C clone --depth 1
+clone< c46c7ce0584117a9f0062292074106e74c6e49f8 HEAD
+clone> include-tag
+clone> deepen 1
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+HEAD: ref: refs/heads/abc
+# pack-refs with: peeled fully-peeled sorted 
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/remotes/origin/abc
+loose refs/heads/abc c46c7ce0584117a9f0062292074106e74c6e49f8
+loose refs/remotes/origin/HEAD ref: refs/remotes/origin/abc
+-- config
+[remote "origin"]
+[branch "abc"]
+	remote = origin
+	merge = refs/heads/abc
+=== smart M clone 
+clone< c46c7ce0584117a9f0062292074106e74c6e49f8 HEAD
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+clone> want cea5f03be90b16a3a9d8420c2d73edb647b5da32
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+HEAD: ref: refs/heads/master
+# pack-refs with: peeled fully-peeled sorted 
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/remotes/origin/abc
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/remotes/origin/master
+cea5f03be90b16a3a9d8420c2d73edb647b5da32 refs/remotes/origin/old
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/remotes/origin/zed
+loose refs/heads/master c46c7ce0584117a9f0062292074106e74c6e49f8
+loose refs/remotes/origin/HEAD ref: refs/remotes/origin/master
+-- config
+[remote "origin"]
+[branch "master"]
+	remote = origin
+	merge = refs/heads/master
+=== smart M clone --bare
+clone< c46c7ce0584117a9f0062292074106e74c6e49f8 HEAD
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+clone> want cea5f03be90b16a3a9d8420c2d73edb647b5da32
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+HEAD: ref: refs/heads/master
+# pack-refs with: peeled fully-peeled sorted 
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/heads/abc
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/heads/master
+cea5f03be90b16a3a9d8420c2d73edb647b5da32 refs/heads/old
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/heads/zed
+-- config
+[remote "origin"]
+=== smart M clone --depth 1
+clone< c46c7ce0584117a9f0062292074106e74c6e49f8 HEAD
+clone> include-tag
+clone> deepen 1
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+HEAD: ref: refs/heads/master
+# pack-refs with: peeled fully-peeled sorted 
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/remotes/origin/master
+loose refs/heads/master c46c7ce0584117a9f0062292074106e74c6e49f8
+loose refs/remotes/origin/HEAD ref: refs/remotes/origin/master
+-- config
+[remote "origin"]
+[branch "master"]
+	remote = origin
+	merge = refs/heads/master
+=== smart N clone 
+clone< c46c7ce0584117a9f0062292074106e74c6e49f8 HEAD
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+clone> want cea5f03be90b16a3a9d8420c2d73edb647b5da32
+Note: switching to 'c46c7ce0584117a9f0062292074106e74c6e49f8'.
+HEAD: c46c7ce0584117a9f0062292074106e74c6e49f8
+# pack-refs with: peeled fully-peeled sorted 
+cea5f03be90b16a3a9d8420c2d73edb647b5da32 refs/remotes/origin/old
+-- config
+[remote "origin"]
+=== smart N clone --bare
+clone< c46c7ce0584117a9f0062292074106e74c6e49f8 HEAD
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+clone> want cea5f03be90b16a3a9d8420c2d73edb647b5da32
+HEAD: c46c7ce0584117a9f0062292074106e74c6e49f8
+# pack-refs with: peeled fully-peeled sorted 
+cea5f03be90b16a3a9d8420c2d73edb647b5da32 refs/heads/old
+-- config
+[remote "origin"]
+=== smart N clone --depth 1
+clone< c46c7ce0584117a9f0062292074106e74c6e49f8 HEAD
+clone> include-tag
+clone> deepen 1
+clone> want c46c7ce0584117a9f0062292074106e74c6e49f8
+Note: switching to 'c46c7ce0584117a9f0062292074106e74c6e49f8'.
+HEAD: c46c7ce0584117a9f0062292074106e74c6e49f8
+# pack-refs with: peeled fully-peeled sorted 
+-- config
+[remote "origin"]
+=== dumb C clone 
+HEAD: ref: refs/heads/abc
+# pack-refs with: peeled fully-peeled sorted 
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/remotes/origin/abc
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/remotes/origin/main
+cea5f03be90b16a3a9d8420c2d73edb647b5da32 refs/remotes/origin/old
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/remotes/origin/zed
+loose refs/heads/abc c46c7ce0584117a9f0062292074106e74c6e49f8
+loose refs/remotes/origin/HEAD ref: refs/remotes/origin/abc
+-- config
+[remote "origin"]
+[branch "abc"]
+	remote = origin
+	merge = refs/heads/abc
+=== dumb C clone --bare
+HEAD: ref: refs/heads/abc
+# pack-refs with: peeled fully-peeled sorted 
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/heads/abc
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/heads/main
+cea5f03be90b16a3a9d8420c2d73edb647b5da32 refs/heads/old
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/heads/zed
+-- config
+[remote "origin"]
+=== dumb M clone 
+HEAD: ref: refs/heads/master
+# pack-refs with: peeled fully-peeled sorted 
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/remotes/origin/abc
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/remotes/origin/master
+cea5f03be90b16a3a9d8420c2d73edb647b5da32 refs/remotes/origin/old
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/remotes/origin/zed
+loose refs/heads/master c46c7ce0584117a9f0062292074106e74c6e49f8
+loose refs/remotes/origin/HEAD ref: refs/remotes/origin/master
+-- config
+[remote "origin"]
+[branch "master"]
+	remote = origin
+	merge = refs/heads/master
+=== dumb M clone --bare
+HEAD: ref: refs/heads/master
+# pack-refs with: peeled fully-peeled sorted 
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/heads/abc
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/heads/master
+cea5f03be90b16a3a9d8420c2d73edb647b5da32 refs/heads/old
+c46c7ce0584117a9f0062292074106e74c6e49f8 refs/heads/zed
+-- config
+[remote "origin"]
+=== dumb N clone 
+Note: switching to 'c46c7ce0584117a9f0062292074106e74c6e49f8'.
+HEAD: c46c7ce0584117a9f0062292074106e74c6e49f8
+# pack-refs with: peeled fully-peeled sorted 
+cea5f03be90b16a3a9d8420c2d73edb647b5da32 refs/remotes/origin/old
+-- config
+[remote "origin"]
+=== dumb N clone --bare
+HEAD: c46c7ce0584117a9f0062292074106e74c6e49f8
+# pack-refs with: peeled fully-peeled sorted 
+cea5f03be90b16a3a9d8420c2d73edb647b5da32 refs/heads/old
+-- config
+[remote "origin"]

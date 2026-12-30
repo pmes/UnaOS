@@ -1,0 +1,240 @@
+854ceb61a2e0aed1c22480339cab5ee07b08ffe8 HEAD
+c6d4b4e0e9b2448c347ec39baaf6357ea01b47f0 refs/heads/main
+8525c2e737d93c68266f4b30387312d04a466043 refs/tags/v1
+854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+=== A clone 
+clone> ref-prefix HEAD
+clone> ref-prefix refs/heads/
+clone> ref-prefix refs/tags/
+clone< 854ceb61a2e0aed1c22480339cab5ee07b08ffe8 HEAD
+clone> want 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+clone> want c6d4b4e0e9b2448c347ec39baaf6357ea01b47f0
+clone> want 8525c2e737d93c68266f4b30387312d04a466043
+clone> done
+Note: switching to '854ceb61a2e0aed1c22480339cab5ee07b08ffe8'.
+HEAD: 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+-- packed-refs
+# pack-refs with: peeled fully-peeled sorted 
+c6d4b4e0e9b2448c347ec39baaf6357ea01b47f0 refs/remotes/origin/main
+8525c2e737d93c68266f4b30387312d04a466043 refs/tags/v1
+^c6d4b4e0e9b2448c347ec39baaf6357ea01b47f0
+-- loose refs
+-- config
+	logallrefupdates = true
+[remote "origin"]
+	url = http://127.0.0.1:44045/A.git
+	fetch = +refs/heads/*:refs/remotes/origin/*
+0000000000000000000000000000000000000000 854ceb61a2e0aed1c22480339cab5ee07b08ffe8 a <a@b> 1798640899 +0000	clone: from http://127.0.0.1:44045/A.git
+objects 19
+status: Not currently on any branch.
+nothing to commit, working tree clean
+=== A clone --bare
+clone> ref-prefix HEAD
+clone> ref-prefix refs/heads/
+clone> ref-prefix refs/tags/
+clone< 854ceb61a2e0aed1c22480339cab5ee07b08ffe8 HEAD
+clone> want 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+clone> want c6d4b4e0e9b2448c347ec39baaf6357ea01b47f0
+clone> want 8525c2e737d93c68266f4b30387312d04a466043
+clone> done
+HEAD: 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+-- packed-refs
+# pack-refs with: peeled fully-peeled sorted 
+c6d4b4e0e9b2448c347ec39baaf6357ea01b47f0 refs/heads/main
+8525c2e737d93c68266f4b30387312d04a466043 refs/tags/v1
+^c6d4b4e0e9b2448c347ec39baaf6357ea01b47f0
+-- loose refs
+-- config
+[remote "origin"]
+	url = http://127.0.0.1:44045/A.git
+objects 19
+=== A clone --depth 1
+clone> ref-prefix HEAD
+clone> ref-prefix refs/heads/
+clone> ref-prefix refs/tags/
+clone< 854ceb61a2e0aed1c22480339cab5ee07b08ffe8 HEAD
+clone> include-tag
+clone> deepen 1
+clone> want 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+clone> done
+Note: switching to '854ceb61a2e0aed1c22480339cab5ee07b08ffe8'.
+HEAD: 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+-- packed-refs
+# pack-refs with: peeled fully-peeled sorted 
+-- loose refs
+-- config
+	logallrefupdates = true
+[remote "origin"]
+	url = http://127.0.0.1:44045/A.git
+shallow 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+0000000000000000000000000000000000000000 854ceb61a2e0aed1c22480339cab5ee07b08ffe8 a <a@b> 1798640899 +0000	clone: from http://127.0.0.1:44045/A.git
+objects 3
+status: Not currently on any branch.
+nothing to commit, working tree clean
+=== A clone --bare --depth 1
+clone> ref-prefix HEAD
+clone> ref-prefix refs/heads/
+clone> ref-prefix refs/tags/
+clone< 854ceb61a2e0aed1c22480339cab5ee07b08ffe8 HEAD
+clone> include-tag
+clone> deepen 1
+clone> want 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+clone> done
+HEAD: 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+-- packed-refs
+# pack-refs with: peeled fully-peeled sorted 
+-- loose refs
+-- config
+[remote "origin"]
+	url = http://127.0.0.1:44045/A.git
+shallow 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+objects 3
+=== A clone --bare --single-branch
+clone> ref-prefix HEAD
+clone> ref-prefix refs/heads/
+clone> ref-prefix refs/tags/
+clone< 854ceb61a2e0aed1c22480339cab5ee07b08ffe8 HEAD
+clone> include-tag
+clone> want 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+clone> done
+HEAD: 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+-- packed-refs
+# pack-refs with: peeled fully-peeled sorted 
+-- loose refs
+refs/tags/v1 8525c2e737d93c68266f4b30387312d04a466043
+-- config
+[remote "origin"]
+	url = http://127.0.0.1:44045/A.git
+objects 19
+=== A clone --mirror
+clone> ref-prefix HEAD
+clone> ref-prefix refs/
+clone> ref-prefix refs/tags/
+clone< 854ceb61a2e0aed1c22480339cab5ee07b08ffe8 HEAD
+clone> want 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+clone> want c6d4b4e0e9b2448c347ec39baaf6357ea01b47f0
+clone> want 8525c2e737d93c68266f4b30387312d04a466043
+clone> done
+HEAD: 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+-- packed-refs
+# pack-refs with: peeled fully-peeled sorted 
+c6d4b4e0e9b2448c347ec39baaf6357ea01b47f0 refs/heads/main
+8525c2e737d93c68266f4b30387312d04a466043 refs/tags/v1
+^c6d4b4e0e9b2448c347ec39baaf6357ea01b47f0
+-- loose refs
+-- config
+[remote "origin"]
+	url = http://127.0.0.1:44045/A.git
+	fetch = +refs/*:refs/*
+	mirror = true
+objects 19
+=== B clone 
+clone> ref-prefix HEAD
+clone> ref-prefix refs/heads/
+clone> ref-prefix refs/tags/
+clone< 854ceb61a2e0aed1c22480339cab5ee07b08ffe8 HEAD
+clone> want 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+clone> done
+Note: switching to '854ceb61a2e0aed1c22480339cab5ee07b08ffe8'.
+HEAD: 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+-- packed-refs
+# pack-refs with: peeled fully-peeled sorted 
+-- loose refs
+-- config
+	logallrefupdates = true
+[remote "origin"]
+	url = http://127.0.0.1:44045/B.git
+	fetch = +refs/heads/*:refs/remotes/origin/*
+0000000000000000000000000000000000000000 854ceb61a2e0aed1c22480339cab5ee07b08ffe8 a <a@b> 1798640900 +0000	clone: from http://127.0.0.1:44045/B.git
+objects 18
+status: Not currently on any branch.
+nothing to commit, working tree clean
+=== B clone --bare
+clone> ref-prefix HEAD
+clone> ref-prefix refs/heads/
+clone> ref-prefix refs/tags/
+clone< 854ceb61a2e0aed1c22480339cab5ee07b08ffe8 HEAD
+clone> want 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+clone> done
+HEAD: 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+-- packed-refs
+# pack-refs with: peeled fully-peeled sorted 
+-- loose refs
+-- config
+[remote "origin"]
+	url = http://127.0.0.1:44045/B.git
+objects 18
+=== B clone --depth 1
+clone> ref-prefix HEAD
+clone> ref-prefix refs/heads/
+clone> ref-prefix refs/tags/
+clone< 854ceb61a2e0aed1c22480339cab5ee07b08ffe8 HEAD
+clone> include-tag
+clone> deepen 1
+clone> want 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+clone> done
+Note: switching to '854ceb61a2e0aed1c22480339cab5ee07b08ffe8'.
+HEAD: 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+-- packed-refs
+# pack-refs with: peeled fully-peeled sorted 
+-- loose refs
+-- config
+	logallrefupdates = true
+[remote "origin"]
+	url = http://127.0.0.1:44045/B.git
+shallow 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+0000000000000000000000000000000000000000 854ceb61a2e0aed1c22480339cab5ee07b08ffe8 a <a@b> 1798640901 +0000	clone: from http://127.0.0.1:44045/B.git
+objects 3
+status: Not currently on any branch.
+nothing to commit, working tree clean
+=== B clone --bare --depth 1
+clone> ref-prefix HEAD
+clone> ref-prefix refs/heads/
+clone> ref-prefix refs/tags/
+clone< 854ceb61a2e0aed1c22480339cab5ee07b08ffe8 HEAD
+clone> include-tag
+clone> deepen 1
+clone> want 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+clone> done
+HEAD: 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+-- packed-refs
+# pack-refs with: peeled fully-peeled sorted 
+-- loose refs
+-- config
+[remote "origin"]
+	url = http://127.0.0.1:44045/B.git
+shallow 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+objects 3
+=== B clone --bare --single-branch
+clone> ref-prefix HEAD
+clone> ref-prefix refs/heads/
+clone> ref-prefix refs/tags/
+clone< 854ceb61a2e0aed1c22480339cab5ee07b08ffe8 HEAD
+clone> include-tag
+clone> want 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+clone> done
+HEAD: 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+-- packed-refs
+# pack-refs with: peeled fully-peeled sorted 
+-- loose refs
+-- config
+[remote "origin"]
+	url = http://127.0.0.1:44045/B.git
+objects 18
+=== B clone --mirror
+clone> ref-prefix HEAD
+clone> ref-prefix refs/
+clone> ref-prefix refs/tags/
+clone< 854ceb61a2e0aed1c22480339cab5ee07b08ffe8 HEAD
+clone> want 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+clone> done
+HEAD: 854ceb61a2e0aed1c22480339cab5ee07b08ffe8
+-- packed-refs
+# pack-refs with: peeled fully-peeled sorted 
+-- loose refs
+-- config
+[remote "origin"]
+	url = http://127.0.0.1:44045/B.git
+	fetch = +refs/*:refs/*
+	mirror = true
+objects 18
