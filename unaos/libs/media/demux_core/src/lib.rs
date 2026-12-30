@@ -74,6 +74,7 @@ pub mod vtt;
 pub mod colour;
 #[cfg(feature = "testkit")]
 pub mod testkit; // DEMUX-TEST-KIT (LEDGER SR1488): the test kit, ONLY behind a dev-dependency
+mod runs; // DEMUXSIZE (LEDGER SR10602): a fragmented track's samples as runs
 pub mod table_at; // DEMUX-READ-TABLE (LEDGER SR1476): a progressive MP4's sample table read where it lies (OpenOptions::paged_table)
 pub mod walk; // NOCUES-VISITED (LEDGER SR1534): a cue-less open's walked prefix, exact or "not yet"
 pub mod wav; // STRIAIMPORTWAV (SR889): RIFF/WAVE as a one-track PCM table (Demuxer::open_wav only)
@@ -364,8 +365,9 @@ impl Demuxer {
         let paged = (opts.paged_table && !partial).then(|| store.src()); // DEMUX-READ-TABLE (SR1476): opt-in
         let (parsed, tables) = match kind {
             // DEMUXSIZE (SR10602): bytes in hand whose table is too big to expand are read where the table lies, as a source is
+            // (a file opened to its cut, when it turns out to be whole)
             Some(Format::Mp4) => match mp4::parse(&mut f, partial, paged) {
-                Err(e) if !partial && store.mem().is_some() && (e == NO_ROOM || table_room(0, usize::MAX) == Err(e.clone())) => mp4::parse(&mut f, false, Some(store.src())).map_err(|_| e)?,
+                Err(e) if (partial || store.mem().is_some()) && spills(&e) => mp4::parse(&mut f, false, Some(store.src())).map_err(|_| e)?,
                 r => r?,
             },
             Some(_) => (mkv::parse(&mut f)?, None),
@@ -772,6 +774,27 @@ struct Lazy {
     /// DEMUXSIZE (SR10608): what the loaded window may still take: one room from its first span to its last, whatever the spans
     /// overlap; a window that replaces it starts a new one.
     room: Option<Room>,
+    /// DEMUXSIZE (SR10602): what the last loaded span still holds as runs: `order` takes it [`REFILL`] samples at a time.
+    rest: Option<table_at::Paged>,
+    /// DEMUXSIZE (SR10608): the limit that ended this window: said at every ask, its work not done again.
+    refused: Option<Error>,
+}
+
+/// DEMUXSIZE (SR10602): one span read: its samples per track, or (more than [`EXPAND_MAX`] of a stated size) their runs.
+pub(crate) enum Loaded {
+    Samples(Vec<Vec<Sample>>),
+    Runs(Vec<table_at::TableAt>),
+}
+
+/// The samples taken out of a span's runs at a time.
+const REFILL: usize = 1 << 16;
+/// The most samples a playing window keeps: past it the ones already played are let go (56 MiB; 2 hours of a film, 21 s of
+/// PCM stated a frame at a time).
+const WINDOW_MAX: usize = 1 << 20;
+
+/// A limit of this crate, not damage: the stream does not end there without a word.
+fn limit(e: &Error) -> bool {
+    matches!(e, Error::TooBig { .. } | Error::Unsupported(_))
 }
 
 impl Demuxer {
@@ -859,7 +882,7 @@ impl Demuxer {
             decode_time,
             edits,
             index,
-            lazy: Some(Lazy { spans, loaded: 0..0, reader, visits, walk: Default::default(), room: None }),
+            lazy: Some(Lazy { spans, loaded: 0..0, reader, visits, walk: Default::default(), room: None, rest: None, refused: None }),
             paged: None,
         })
     }
@@ -898,13 +921,64 @@ impl Demuxer {
             return Ok(());
         }
         let mut room = self.fresh_room();
-        let per = self.read_span(k, &mut room).inspect_err(|e| self.note_span_error(e))?;
-        self.order = merge(&self.tracks, per)?;
+        let read = self.read_span(k, &mut room).inspect_err(|e| self.note_span_error(e))?;
+        let (order, rest) = match read {
+            Loaded::Samples(per) => (merge(&self.tracks, per)?, None),
+            Loaded::Runs(t) => {
+                // DEMUXSIZE (SR10602): the window begins at the keyframe a seek to `target_ns` asks for
+                let mut pg = table_at::Paged::new(t, self.opts.page_cache);
+                pg.seek(&self.tracks, self.store.src(), track_index, target_ns);
+                (Vec::new(), Some(pg))
+            }
+        };
+        self.order = order;
         self.pos = 0;
         if let Some(lz) = self.lazy.as_mut() {
             lz.loaded = k..k + 1;
             lz.room = Some(room);
+            lz.rest = rest;
+            lz.refused = None;
         }
+        self.refill()
+    }
+
+    /// DEMUXSIZE (SR10602): the next samples of the span held as runs, onto the window's end.
+    fn refill(&mut self) -> Result<(), Error> {
+        let Some(pg) = self.lazy.as_mut().and_then(|lz| lz.rest.as_mut()) else { return Ok(()) };
+        grow(&mut self.order, REFILL)?;
+        for _ in 0..REFILL {
+            let Some(s) = pg.pick(&self.tracks, self.store.src())? else {
+                if let Some(lz) = self.lazy.as_mut() {
+                    lz.rest = None;
+                }
+                break;
+            };
+            self.order.push(s);
+            pg.step(s.track_index);
+        }
+        Ok(())
+    }
+
+    /// DEMUXSIZE (SR10608): before `more` samples join a window that is played out: past [`WINDOW_MAX`] it starts again at span `k`.
+    fn let_go(&mut self, more: usize, k: usize) {
+        if self.pos >= self.order.len() && self.order.len().saturating_add(more) > WINDOW_MAX {
+            self.order.clear();
+            self.pos = 0;
+            if let Some(lz) = self.lazy.as_mut() {
+                lz.loaded = k..k;
+            }
+        }
+    }
+
+    /// The span after the window will not read: damage ends the stream; a limit is said, now and at every later ask.
+    fn end_window(&mut self, e: Error) -> Result<(), Error> {
+        self.note_span_error(&e);
+        let Some(lz) = self.lazy.as_mut() else { return Ok(()) };
+        if limit(&e) {
+            lz.refused = Some(e.clone());
+            return Err(e);
+        }
+        lz.loaded.end = lz.spans.len();
         Ok(())
     }
 
@@ -912,53 +986,73 @@ impl Demuxer {
     /// DEMUX-READ-SPANS (SR1425): `Err` only for a read fault (the stream does not end: the next ask reads again).
     fn load_next(&mut self) -> Result<(), Error> {
         let Some(lz) = self.lazy.as_ref() else { return Ok(()) };
+        if let Some(e) = &lz.refused {
+            return Err(e.clone());
+        }
         if !lz.visits.is_empty() {
             return self.load_next_probed(); // SR1474
         }
-        let k = lz.loaded.end;
-        if k >= lz.spans.len() {
+        let (k, spans, held_as_runs) = (lz.loaded.end, lz.spans.len(), lz.rest.is_some());
+        if held_as_runs {
+            let held = self.order.len();
+            self.let_go(REFILL, k - 1);
+            if let Some(lz) = self.lazy.as_mut() {
+                lz.loaded.end = k;
+            }
+            let from = self.order.len().min(held);
+            self.refill()?;
+            if self.order.len() > from {
+                return Ok(());
+            }
+        }
+        if k >= spans {
             return Ok(());
         }
         let mut room = self.window_room();
         let read = self.read_span(k, &mut room);
         self.keep_room(room);
-        let per = match read {
-            Ok(per) => per,
+        let read = match read {
+            Ok(r) => r,
             Err(e @ Error::Read(_)) => return Err(e), // DEMUX-READ-SPANS (SR1423): a fault never ends the stream
-            Err(e) => {
-                self.note_span_error(&e);
-                if let Some(lz) = self.lazy.as_mut() {
-                    lz.loaded.end = lz.spans.len(); // a span that will not read ends the stream
-                }
-                return Ok(());
-            }
+            Err(e) => return self.end_window(e),
         };
-        let more = merge(&self.tracks, per)?;
-        table_room(self.order.len(), more.len())?;
+        let (more, rest) = match read {
+            Loaded::Samples(per) => (merge(&self.tracks, per)?, None),
+            Loaded::Runs(t) => (Vec::new(), Some(table_at::Paged::new(t, self.opts.page_cache))),
+        };
+        self.let_go(if rest.is_some() { REFILL } else { more.len() }, k);
         grow(&mut self.order, more.len())?;
         self.order.extend(more);
         if let Some(lz) = self.lazy.as_mut() {
-            if lz.loaded.is_empty() {
-                lz.loaded = k..k + 1;
-            } else {
-                lz.loaded.end = k + 1;
-            }
+            lz.loaded = if lz.loaded.is_empty() { k..k + 1 } else { lz.loaded.start..k + 1 };
+            lz.rest = rest;
         }
-        Ok(())
+        self.refill()
     }
 
     /// One span's samples per track, through the format's own Cluster / moof reader; a `Derived` track's dts derived over
     /// the span (a span begins at an index position, a sync sample).
-    fn read_span(&self, k: usize, room: &mut Room) -> Result<Vec<Vec<Sample>>, Error> {
+    fn read_span(&self, k: usize, room: &mut Room) -> Result<Loaded, Error> {
         let lz = self.lazy.as_ref().ok_or(Error::Invalid("not an indexed open"))?;
         let (from, to) = lz.spans[k];
         let last = k + 1 == lz.spans.len();
         let mut per = match &lz.reader {
             SpanReader::Mkv(sp) => mkv::load_span(&mut at::Fetch::source(self.store.src(), &self.opts)?, sp, from as usize, to as usize, last, room)?,
-            SpanReader::Mp4(sp) => mp4::load_span(&mut at::Fetch::source(self.store.src(), &self.opts)?, sp, from as usize, to as usize, room)?,
+            SpanReader::Mp4(sp) => match mp4::load_span(&mut at::Fetch::source(self.store.src(), &self.opts)?, sp, from as usize, to as usize, room)? {
+                Loaded::Samples(per) => per,
+                r => return Ok(r),
+            },
         };
         self.finish_span(&mut per)?;
-        Ok(per)
+        Ok(Loaded::Samples(per))
+    }
+
+    /// Track `ti`'s first sample in the first span; the window does not move.
+    fn first_of_span(&self, ti: usize) -> Result<Option<Sample>, Error> {
+        Ok(match self.read_span(0, &mut self.fresh_room())? {
+            Loaded::Samples(per) => per.get(ti).and_then(|v| v.first()).copied(),
+            Loaded::Runs(t) => t.get(ti).and_then(|t| t.first()),
+        }.map(|s| Sample { track_index: ti, ..s }))
     }
 
     /// DEMUXSIZE (SR10608): a new window's room; the loaded window's own (a new one before the first span); and that one put back.
@@ -1047,7 +1141,7 @@ impl Demuxer {
     pub fn first_sample(&self, track_index: usize) -> Option<&[u8]> {
         let s = match self.order.iter().find(|s| s.track_index == track_index) {
             Some(s) => *s,
-            None if self.lazy.is_some() => *self.read_span(0, &mut self.fresh_room()).ok()?.get(track_index)?.first()?,
+            None if self.lazy.is_some() => self.first_of_span(track_index).ok()??,
             None => return None,
         };
         Some(self.sample_data(&s)).filter(|b| !b.is_empty())
@@ -1206,6 +1300,7 @@ impl Demuxer {
                     }
                     Ok(None) => return Ok(()),
                     Err(e @ Error::Read(_)) => return Err(e),
+                    Err(e) if limit(&e) => return self.end_window(e),
                     Err(e) => {
                         self.note_span_error(&e);
                         return Ok(()); // a Cluster that will not validate ends the stream, as a span that will not read
@@ -1223,16 +1318,10 @@ impl Demuxer {
         let per = match read {
             Ok(per) => per,
             Err(e @ Error::Read(_)) => return Err(e),
-            Err(e) => {
-                self.note_span_error(&e);
-                if let Some(lz) = self.lazy.as_mut() {
-                    lz.loaded.end = lz.spans.len();
-                }
-                return Ok(());
-            }
+            Err(e) => return self.end_window(e),
         };
         let more = merge(&self.tracks, per)?;
-        table_room(self.order.len(), more.len())?;
+        self.let_go(more.len(), k);
         grow(&mut self.order, more.len())?;
         self.order.extend(more);
         if let Some(lz) = self.lazy.as_mut() {
@@ -1260,6 +1349,9 @@ impl Demuxer {
         };
         self.add_visits(found)?;
         let mut room = self.fresh_room();
+        if let Some(lz) = self.lazy.as_mut() {
+            lz.refused = None;
+        }
         let mut k = self.add_visit(v);
         let per = self.read_cluster(k, &mut room)?;
         self.order = merge(&self.tracks, per)?;
@@ -1340,6 +1432,7 @@ impl Demuxer {
         self.pos = 0;
         if let Some(lz) = self.lazy.as_mut() {
             lz.loaded = 0..1;
+            lz.refused = None;
         }
         Ok(())
     }
@@ -1397,16 +1490,22 @@ pub(crate) fn track_room(have: usize) -> Result<(), Error> {
 /// - a TABLE states each sample in bytes of its own box: the count is held against the box's payload where it is read
 ///   ([`mp4::entries`], a lace's sizes);
 /// - a CONSTANT size above 0 costs no table: such samples are payload, so together they are no more than the file has bytes;
-/// - a constant size of 0 (empty timed text, skipped pictures) costs the file nothing: those, and what the payload does not
-///   back, come out of [`OpenOptions::run_max`].
+/// - a constant size of 0 (empty timed text, skipped pictures) costs the file nothing and is held as a run: at most
+///   [`OpenOptions::run_max`] of them.
 ///
-/// What is EXPANDED into [`Sample`]s is capped apart, by [`table_room`]; a paged table expands nothing and is not asked.
+/// What is EXPANDED into [`Sample`]s is capped apart, by [`table_room`] and [`EXPAND_MAX`]; past them a file is opened over runs
+/// or a paged table, which expand nothing.
 #[derive(Clone)]
 pub(crate) struct Room {
     pub(crate) len: usize,
     payload: usize,
     runs: usize,
     run_max: usize,
+    /// Samples of a size above 0 that the payload does not back (samples that share their bytes), and empty frames of fixed laces.
+    bare: usize,
+    laced: usize,
+    /// The samples of a stated size that may still be expanded.
+    expand: usize,
     /// The bytes of `moof`s, Clusters and scans one window may still read ([`READ_MAX`]).
     read: u64,
     /// The samples of progressive tables expanded so far.
@@ -1415,6 +1514,21 @@ pub(crate) struct Room {
     pub(crate) cut: bool,
     /// Only this track's samples are made (a chapter track beside the film's own).
     pub(crate) only: Option<u32>,
+}
+
+/// DEMUXSIZE (SR10602): the most samples stated by a `trun` of one size that are made into [`Sample`]s (131,072: 7 MiB); a file, or a
+/// span of an index open, that states more is held as runs.
+pub const EXPAND_MAX: usize = 1 << 17;
+
+/// DEMUXSIZE (SR10602): samples of a size above 0 beyond the payload, and empty frames in fixed laces (which no codec writes).
+const BARE_MAX: usize = 1 << 20;
+
+/// The refusal that sends an open over to runs.
+const SPILL: Error = Error::Unsupported("more samples of one size than are expanded");
+
+/// The table is too big to expand (not: the file is bad).
+pub(crate) fn spills(e: &Error) -> bool {
+    *e == SPILL || *e == NO_ROOM || table_room(0, usize::MAX).as_ref() == Err(e)
 }
 
 /// DEMUXSIZE (SR10608): the bytes one window of an indexed open may read, in lengths of the file: once as the span asked, once
@@ -1427,19 +1541,28 @@ impl Room {
     }
     pub(crate) fn over(len: usize, run_max: u32, cut: bool) -> Room {
         let read = (len as u64).saturating_mul(READ_MAX).saturating_add(1 << 20);
-        Room { len, payload: len, runs: run_max as usize, run_max: run_max as usize, read, held: 0, cut, only: None }
+        Room { len, payload: len, runs: run_max as usize, run_max: run_max as usize, bare: BARE_MAX, laced: BARE_MAX.min(run_max as usize), expand: EXPAND_MAX, read, held: 0, cut, only: None }
     }
     /// Room for `more` samples of one `size` that no table states, asked before anything is allocated or walked for them.
     pub(crate) fn constant(&mut self, more: usize, size: u32) -> Result<(), Error> {
         let paid = if size > 0 { more.min(self.payload) } else { 0 };
-        let bare = more - paid;
-        if bare > self.runs {
-            table_room(0, more)?;
-            return Err(Error::TooBig { what: "count of samples without bytes", asked: (self.run_max - self.runs).saturating_add(bare) as u64, cap: self.run_max as u64 });
-        }
+        let (pot, cap) = if size > 0 { (&mut self.bare, BARE_MAX) } else { (&mut self.runs, self.run_max) };
+        take(pot, cap, more, more - paid)?;
         self.payload -= paid;
-        self.runs -= bare;
         Ok(())
+    }
+    /// Room for a fixed lace of `n` empty frames.
+    pub(crate) fn lace(&mut self, n: usize) -> Result<(), Error> {
+        take(&mut self.laced, BARE_MAX.min(self.run_max), n, n)
+    }
+    /// Room to expand `n` samples a `trun` states by one size; [`SPILL`] past [`EXPAND_MAX`].
+    pub(crate) fn expand(&mut self, n: usize) -> Result<(), Error> {
+        self.expand = self.expand.checked_sub(n).ok_or(SPILL)?;
+        Ok(())
+    }
+    /// A new span: what the last one expanded does not count.
+    pub(crate) fn expand_afresh(&mut self) {
+        self.expand = EXPAND_MAX;
     }
     /// Room for a progressive table of `more` samples expanded. A whole open that asks too much is opened paged instead
     /// ([`Demuxer::open_store`]), so there every table counts; a cut one has only this road: each track by itself.
@@ -1453,4 +1576,14 @@ impl Room {
         self.read = self.read.checked_sub(n as u64).ok_or(Error::Unsupported("the index's spans lie inside each other"))?;
         Ok(())
     }
+}
+
+/// `bare` of a count of `more` samples out of `pot`, which held `cap`.
+fn take(pot: &mut usize, cap: usize, more: usize, bare: usize) -> Result<(), Error> {
+    if bare > *pot {
+        table_room(0, more)?;
+        return Err(Error::TooBig { what: "count of samples without bytes", asked: (cap - *pot).saturating_add(bare) as u64, cap: cap as u64 });
+    }
+    *pot -= bare;
+    Ok(())
 }

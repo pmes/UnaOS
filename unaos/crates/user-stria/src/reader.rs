@@ -324,13 +324,17 @@ impl Src {
 
 /// The heap sample tables take, by class. `copies`: the demuxers held over one open (`Demuxer::share` clones an expanded
 /// table whole; a paged open's stays in the file and is shared, 0). `sounds`: the sound decoders held; each collects its
-/// track's samples into a list of its own, on a paged open too (audio_core container.rs `units_of`).
+/// track's samples into a list of its own, on a paged open too (audio_core container.rs `units_of`), but for a track of one
+/// size of sample (hours of PCM), which it lists nothing of.
 /// It is asked of an OPEN demuxer: the first table is already allocated, up to STRIATABLECAP's bound, when it is admitted.
 pub fn table_cost(d: &Demuxer, copies: usize, sounds: usize) -> usize {
     let bytes = |n: u64| usize::try_from(n).ok().and_then(|n| budget::mul(n, core::mem::size_of::<demux_core::Sample>())).map_or(usize::MAX, budget::class);
     let all = d.tracks().iter().fold(0u64, |n, t| n.saturating_add(t.sample_count));
     let table = if d.paged() { 0 } else { bytes(all) };
-    let list = d.audio_track().map_or(0, |t| bytes(t.sample_count));
+    let list = d.audio_track().map_or(0, |t| {
+        let even = matches!(t.codec, demux_core::Codec::Pcm { .. }) && d.track_index(t.id).is_some_and(|i| d.one_size(i).is_some());
+        if even { 0 } else { bytes(t.sample_count) }
+    });
     copies.saturating_mul(table).saturating_add(sounds.saturating_mul(list))
 }
 

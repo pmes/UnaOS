@@ -4,7 +4,8 @@
 //! DEMUXSIZE (LEDGER SR10600-SR10606): a number a file states sizes nothing before the file backs it. Each case is the
 //! smallest file of its fault, built here, and runs in a child process of this binary: the child's allocator holds at most
 //! the case's cap of live bytes (above it an allocation fails, which aborts whatever did not ask fallibly) and the parent
-//! gives it [`DEADLINE`] from the moment the file is built. A panic, an abort or the deadline is the case's red.
+//! gives it [`DEADLINE`] of its own processor time from the moment the file is built (a machine busy with other work fails nothing:
+//! at a load of 36 the clock failed 14 cases that take a fraction of it), and 30 times that of the clock. A panic, an abort or the deadline is the case's red.
 //! No file is read, nothing leaves the process.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -145,6 +146,62 @@ fn empty_run(n: u32) -> Vec<u8> {
     let half = n / 2;
     [moov, traf(0, half), bx(b"mdat", &[]), traf(half.wrapping_mul(5), n - half), bx(b"mdat", &[])].concat()
 }
+/// 48 hours at 60 a second.
+const TWO_DAYS: u32 = 48 * 3600 * 60;
+/// [`empty_run`]'s file with a `sidx` of its two fragments before the first.
+fn sidx_of(f: Vec<u8>) -> Vec<u8> {
+    let moof = f.windows(4).position(|w| w == b"moof").expect("a moof") - 4;
+    let half = (f.len() - moof) as u32 / 2;
+    let of = |n: u32| [n, 500_000, 0x9000_0000];
+    let sidx = bx(b"sidx", &[w32(&[0, 1, 1000, 0, 0]), vec![0, 0, 0, 2], w32(&[of(half), of(half)].concat())].concat());
+    [&f[..moof], &sidx, &f[moof..]].concat()
+}
+/// The bytes of [`pcm_fragments`]`(1, _)` before its sound.
+const PCM_HEAD: usize = 268;
+/// `n` fragments of `per` one-byte samples at 48 kHz, each `trun` stating one size, by a `sidx`. Sample t is the byte t (more
+/// than a second in a fragment: left out, the head is what is wanted).
+fn pcm_fragments(n: u32, per: u32) -> Vec<u8> {
+    let moov = bx(b"moov", &[mvhd(), trak_at(1, b"soun", 48_000, &[], &[])].concat());
+    let moof = |at: u32| {
+        let tfhd = bx(b"tfhd", &w32(&[0x02_0018, 1, 1, 1]));
+        let traf = |off: u32| bx(b"moof", &bx(b"traf", &[tfhd.clone(), bx(b"tfdt", &w32(&[0, at])), bx(b"trun", &w32(&[1, per, off]))].concat()));
+        let len = traf(0).len() as u32;
+        [traf(len + 8), w32(&[per + 8]), b"mdat".to_vec()].concat()
+    };
+    let size = moof(0).len() as u32 + per;
+    let refs: Vec<u8> = (0..n).flat_map(|_| w32(&[size, per, 0x9000_0000])).collect();
+    let sidx = bx(b"sidx", &[w32(&[0, 1, 48_000, 0, 0]), (n as u16).to_be_bytes().iter().fold(vec![0, 0], |mut v, b| { v.push(*b); v }), refs].concat());
+    let mut f = [moov, sidx].concat();
+    for i in 0..n {
+        f.extend(moof(i * per));
+        if n == 1 {
+            assert_eq!(f.len(), PCM_HEAD);
+        }
+        if per <= 48_000 {
+            f.extend((i * per..(i + 1) * per).map(|t| t as u8));
+        }
+    }
+    f
+}
+/// A WebM with no Cues and no Duration that ends in 4 MiB of 16-byte false Clusters: a Timestamp, a block of the declared track, and
+/// a stated end 20,000 bytes on that is no element of the Segment.
+fn false_clusters() -> Vec<u8> {
+    let one = [&CLUSTER[..], &[0x20 | (20_000 >> 16) as u8, (20_000 >> 8) as u8, 20_000u32 as u8], &[0xE7, 0x81, 0], &[0xA3, 0x84, 0x81, 0, 0, 0x80]].concat();
+    assert_eq!(one.len(), 16);
+    let real: Vec<u8> = (0..200u64).flat_map(|t| cluster(t * 40, &[simple(&[0x80, 9])])).collect();
+    mkv(&[info(1_000_000), audio(&[]), real, el(&[0xEC], &one.repeat(4 * MB / 16))])
+}
+/// A source that counts the bytes read of it.
+struct Metered(Src, AtomicUsize);
+impl ReadAt for Metered {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
+        self.1.fetch_add(buf.len(), Relaxed);
+        self.0.read_at(offset, buf)
+    }
+}
 /// The same 200,000 samples in a whole `stsz` table of zeros.
 fn empty_table() -> Vec<u8> {
     let n = 200_000u32;
@@ -169,10 +226,6 @@ fn silent(mut d: Demuxer) {
         let p = d.try_next_packet().expect("reads").expect("a packet");
         assert_eq!((p.pts, p.data.len()), (at * 5, 0));
     }
-}
-/// The refusal of `asked` samples no byte backs, at the default limit.
-fn no_bytes(asked: u64) -> Error {
-    Error::TooBig { what: "count of samples without bytes", asked, cap: demux_core::at::RUN_MAX as u64 }
 }
 
 /// A film's track: mono 48 kHz PCM of 24 bits or 8 for so many seconds (a sample a tick, a chunk a second), or so many
@@ -341,10 +394,12 @@ fn seek_heads() -> Vec<u8> {
     let seek: Vec<u8> = (0..150_000u32).flat_map(|i| el(&[0x4D, 0xBB], &[el(&[0x53, 0xAB], &[0x11, 0x4D, 0x9B, 0x74]), el(&[0x53, 0xAC], &i.to_be_bytes())].concat())).collect();
     mkv(&[el(&[0x11, 0x4D, 0x9B, 0x74], &seek)])
 }
-/// 50,000 one-byte frames of 1 ms, one after the other.
+/// 100,000 one-byte frames of 1 ms, one after the other; half of them without optimisation, where the 100,000 take 1.4 to 1.9 s of
+/// work on this host, too near the 2 s with nothing quadratic left in the source.
+const IN_ORDER: u64 = if cfg!(debug_assertions) { 50_000 } else { 100_000 };
 fn frames_in_order() -> Vec<u8> {
     let dd = el(&[0x23, 0xE3, 0x83], &1_000_000u32.to_be_bytes());
-    let c: Vec<Vec<u8>> = (0..50_000u64).map(|t| cluster(t, &[simple(&[0x80, 9])])).collect();
+    let c: Vec<Vec<u8>> = (0..IN_ORDER).map(|t| cluster(t, &[simple(&[0x80, 9])])).collect();
     mkv(&[&[info(1_000_000), audio(&dd)][..], &c].concat())
 }
 
@@ -362,13 +417,16 @@ const CASES: &[Case] = &[
         assert_eq!(d.samples().len(), f.len());
     }),
     ("sr2061_trun_states_samples", 48 * MB, trun_lies, |f| {
-        assert_eq!(Demuxer::open(f.clone()).err(), Some(no_bytes(19_000_000)));
-        assert_eq!(Demuxer::open_at(Arc::new(Src(f)), OpenOptions::default()).err(), Some(no_bytes(19_000_000)));
+        // held as one run: nothing is made of the count
+        for d in [Demuxer::open(f.clone()), Demuxer::open_at(Arc::new(Src(f)), OpenOptions::default())] {
+            let d = d.expect("opens");
+            assert_eq!((d.paged(), d.tracks()[0].sample_count), (true, 19_000_000));
+        }
     }),
     ("sr2061_empty_laces_copy_the_header", 256 * MB, || empty_laces(100), |f| {
         assert!(matches!(SegmentParser::new().push(&f), Err(Error::TooBig { .. })));
     }),
-    ("sr2061_empty_laces_past_the_limit", 256 * MB, || empty_laces(5_000), |f| assert_eq!(Demuxer::open(f).err(), Some(no_bytes((1 << 20) + 256)))),
+    ("sr2061_empty_laces_past_the_limit", 256 * MB, || empty_laces(5_000), |f| assert_eq!(Demuxer::open(f).err(), Some(Error::TooBig { what: "count of samples without bytes", asked: (1 << 20) + 256, cap: 1 << 20 }))),
     // good files a limit must not refuse
     ("empty_samples_in_a_run", 64 * MB, || empty_run(200_000), |f| {
         assert!(f.len() < 1024, "{}", f.len());
@@ -419,13 +477,85 @@ const CASES: &[Case] = &[
         let len = f.len() as u64 + (24 + 8 * 47 + 30) * 4 * 3600 * 100;
         let mut d = Demuxer::open_at(Arc::new(Film { head: f, len }), OpenOptions::default()).expect("opens");
         assert_eq!((d.tracks().len(), d.tracks()[8].sample_count, d.tracks()[38].sample_count), (39 + 1, 4 * 3600 * 47, 4 * 3600));
+        for t in 0..39 {
+            let rate = [24, 47, 1][(t > 0) as usize + (t > 8) as usize];
+            let s = d.sample(t, 3 * 3600 * rate + rate - 1).expect("reads").expect("a sample");
+            assert_eq!((s.pts as u64, s.size, d.keyframe_at_or_before(t, 10_800_000_000_000)), (3 * 3600 * rate + rate - 1, 100, Ok(Some((3 * 3600 * rate, 10_800_000_000_000)))));
+        }
         d.seek(3 * 3600 * 1_000_000_000);
         assert_eq!(d.try_next_packet().expect("reads").expect("a packet").pts, 3 * 3600 * 24);
     }),
+    ("empty_samples_of_two_days_at_sixty_a_second", 8 * MB, || empty_run(TWO_DAYS), |f| {
+        assert!(f.len() < 1024, "{}", f.len());
+        let src = Arc::new(Src(f.clone()));
+        for d in [Demuxer::open(f.clone()), Demuxer::open_partial(f), Demuxer::open_at(src, OpenOptions::default())] {
+            let mut d = d.expect("opens");
+            assert_eq!((d.tracks()[0].sample_count, d.pts_range(0)), (TWO_DAYS as u64, Ok(Some((0, TWO_DAYS as i64 * 5)))));
+            for at in [0, TWO_DAYS as i64 / 2 - 1, TWO_DAYS as i64 / 2, TWO_DAYS as i64 - 1, 77] {
+                assert_eq!(d.sample(0, at as u64).expect("reads").expect("a sample").pts, at * 5);
+                assert_eq!(d.seek(at * 5_000_000 + 2), Some(at * 5_000_000));
+                assert_eq!((d.position() as i64, d.try_next_packet().expect("reads").expect("a packet").pts), (at, at * 5));
+            }
+            assert_eq!(d.try_next_packet().expect("reads").expect("a packet").pts, 78 * 5);
+        }
+    }),
+    ("fragments_of_pcm_play_through_past_a_window", 192 * MB, || pcm_fragments(30, 48_000), |f| {
+        // 30 s of 48 kHz sound, a sample a frame, by its index: past the window's end the played part is let go
+        let want = |d: &mut Demuxer, from: i64, to: i64| for t in from..to {
+            let p = d.try_next_packet().expect("reads").expect("a packet");
+            assert_eq!((p.pts, p.data[0]), (t, t as u8));
+        };
+        let mut d = Demuxer::open_indexed(f.clone()).expect("opens");
+        assert!(d.indexed());
+        want(&mut d, 0, 30 * 48_000);
+        assert_eq!(d.try_next_packet(), Ok(None));
+        assert!(d.samples().len() <= 1 << 20, "{}", d.samples().len());
+        assert_eq!(d.seek(7_500_000_000), Some(7_500_000_000));
+        want(&mut d, 7 * 48_000 + 24_000, 9 * 48_000);
+        let mut d = Demuxer::open(f).expect("opens");
+        assert!(d.paged());
+        assert_eq!(d.seek(29_000_000_000), Some(29_000_000_000));
+        want(&mut d, 29 * 48_000, 30 * 48_000);
+        assert_eq!(d.try_next_packet(), Ok(None));
+    }),
+    ("a_fragment_of_an_hour_of_pcm", 32 * MB, || pcm_fragments(1, 3600 * 48_000), |head| {
+        let n = 3600 * 48_000u64;
+        let src = Arc::new(Film { len: head.len() as u64 + n, head });
+        let mut d = Demuxer::open_indexed_at(src.clone(), OpenOptions::default()).expect("opens");
+        assert!(d.indexed());
+        for s in [0, 1800, 3599, 5] {
+            assert_eq!(d.seek(s * 1_000_000_000), Some(s * 1_000_000_000));
+            assert_eq!(d.try_next_packet().expect("reads").expect("a packet").pts, s * 48_000);
+        }
+        for t in 5 * 48_000 + 1..9 * 48_000 {
+            assert_eq!(d.try_next_packet().expect("reads").expect("a packet").pts, t);
+        }
+        let mut d = Demuxer::open_at(src, OpenOptions::default()).expect("opens");
+        assert_eq!((d.tracks()[0].sample_count, d.one_size(0), d.track_bytes(0)), (n, Some(1), Ok(n)));
+        assert_eq!(d.run_at(0, 48_000, u64::MAX).expect("reads").map(|(s, m)| (s.pts, m)), Some((48_000, n - 48_000)));
+    }),
     // and the hostile ones beside them
+    ("a_limit_met_in_play_is_said", 64 * MB, || empty_run(200_000), |f| {
+        let small = OpenOptions { run_max: 150_000, ..OpenOptions::default() };
+        let mut d = Demuxer::open_indexed_at(Arc::new(Src(sidx_of(f))), small).expect("opens");
+        assert!(d.indexed());
+        for _ in 0..100_000 {
+            d.try_next_packet().expect("reads").expect("a packet");
+        }
+        let said = Error::TooBig { what: "count of samples without bytes", asked: 200_000, cap: 150_000 };
+        assert_eq!((d.try_next_packet().err(), d.try_next_packet().err()), (Some(said.clone()), Some(said)));
+    }),
+    ("false_clusters_are_read_once", 64 * MB, false_clusters, |f| {
+        let len = f.len();
+        let src = Arc::new(Metered(Src(f), AtomicUsize::new(0)));
+        let mut d = Demuxer::open_indexed_at(src.clone(), OpenOptions { cueless_lazy: true, ..OpenOptions::default() }).expect("opens");
+        assert!(d.try_next_packet().expect("reads").is_some());
+        assert!(src.1.load(Relaxed) < 10 * len + 2 * MB, "{} of {len}", src.1.load(Relaxed));
+    }),
     ("counts_without_a_table_allocate_nothing", MB / 4, Vec::new, |_| {
         let of = |size: u32, n: u32| bx(b"moov", &[mvhd(), trak(1, b"text", &table(size, n, &[0], &[1, n, 1]), &[])].concat());
-        for f in [empty_run(u32::MAX), empty_run(19_000_000), of(1, u32::MAX), of(1, 19_000_000), of(0, u32::MAX), of(0, 19_000_000)] {
+        assert_eq!(Demuxer::open(empty_run(100_000_000)).err(), Some(Error::Unsupported("a sample table larger than 1 GiB")));
+        for f in [empty_run(u32::MAX), of(1, u32::MAX), of(1, 19_000_000), of(0, u32::MAX), of(0, 19_000_000)] {
             assert!(f.len() < 1024, "{}", f.len());
             assert!(Demuxer::open(f.clone()).is_err());
             assert!(Demuxer::open_at(Arc::new(Src(f.clone())), OpenOptions::default()).is_err());
@@ -495,8 +625,8 @@ const CASES: &[Case] = &[
     ("mkv_seek_heads_named", 48 * MB, seek_heads, |f| assert!(demux_core::mkv::chapters(&f).is_empty())),
     ("mse_frames_in_order", 256 * MB, frames_in_order, |f| {
         let mut m = SourceBufferModel::new("audio/webm");
-        assert_eq!(m.append(&f).expect("frames").frames, 50_000);
-        assert_eq!(m.buffered(), [(0, 50_000_000_000)]);
+        assert_eq!(m.append(&f).expect("frames").frames as u64, IN_ORDER);
+        assert_eq!(m.buffered(), [(0, IN_ORDER as i64 * 1_000_000)]);
     }),
     ("mse_unknown_cluster_in_pieces", 48 * MB, || {
         let head = [el(&EBML, &el(&[0x42, 0x82], b"webm")), [&SEGMENT[..], &[0x01, 255, 255, 255, 255, 255, 255, 255]].concat(), info(1_000_000), audio(&[])].concat();
@@ -532,6 +662,14 @@ fn child() {
     println!("DONE");
 }
 
+/// The processor time process `pid` (or "self") has used, all threads; `None` where /proc does not say.
+fn worked(pid: &str) -> Option<Duration> {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let mut f = s.rsplit_once(')')?.1.split_whitespace().skip(11);
+    let ticks: u64 = f.next()?.parse::<u64>().ok()? + f.next()?.parse::<u64>().ok()?;
+    Some(Duration::from_millis(ticks * 10)) // USER_HZ is 100
+}
+
 /// Runs `name` in a child; what went wrong, if anything did.
 fn judge(name: &str, deadline: Duration) -> Result<(), String> {
     let exe = std::env::current_exe().expect("this binary");
@@ -561,12 +699,15 @@ fn judge(name: &str, deadline: Duration) -> Result<(), String> {
         let _ = out.read_to_string(&mut s);
         s
     });
-    let t0 = Instant::now();
+    let pid = c.id().to_string();
+    let (t0, w0) = (Instant::now(), worked(&pid));
     let status = loop {
         if let Some(s) = c.try_wait().expect("the child's state") {
             break s;
         }
-        if t0.elapsed() > deadline {
+        // no /proc: the clock judges
+        let work = worked(&pid).zip(w0).map_or(t0.elapsed(), |(w, w0)| w.saturating_sub(w0));
+        if work > deadline || t0.elapsed() > deadline * 30 {
             c.kill().expect("this test's own child");
             c.wait().expect("reaped");
             return Err(format!("past {deadline:?}"));
@@ -606,6 +747,11 @@ judged! {
     pcm_of_twelve_hours_and_eight_tracks
     pcm_in_hand_past_a_table_of_samples
     film_of_four_hours_and_thirty_nine_tracks
+    empty_samples_of_two_days_at_sixty_a_second
+    fragments_of_pcm_play_through_past_a_window
+    a_fragment_of_an_hour_of_pcm
+    a_limit_met_in_play_is_said
+    false_clusters_are_read_once
     counts_without_a_table_allocate_nothing
     cueless_seek_back_through_small_clusters
     cues_name_clusters_inside_each_other
@@ -825,14 +971,14 @@ fn fuzz() {
         ask(f);
     }
     let mut r = Rng(SEED);
-    let mut slow = (Duration::ZERO, 0);
+    let mut slow = (Duration::ZERO, 0); // of work, as the judge counts it
     for k in 0..FUZZ_CASES {
         let f = mutate(&mut r, &base[k % base.len()]);
-        let t0 = Instant::now();
+        let (t0, w0) = (Instant::now(), worked("self"));
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ask(&f))).is_err() {
             panic!("case {k} (fixture {}, {} B)", k % base.len(), f.len());
         }
-        slow = slow.max((t0.elapsed(), k));
+        slow = slow.max((worked("self").zip(w0).map_or(t0.elapsed(), |(w, w0)| w - w0), k));
     }
     assert!(slow.0 < DEADLINE, "case {} took {:?}", slow.1, slow.0);
     println!("DONE {FUZZ_CASES} cases, the slowest {:?}", slow.0);

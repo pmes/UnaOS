@@ -59,6 +59,9 @@ pub fn plays(format: DFormat, codec: &DCodec) -> bool {
 /// [`Demuxer::share`] of it) over; the file's bytes are shared, never copied.
 pub fn open_demuxed(d: Demuxer) -> Result<Box<dyn Source>> {
     if let Some(i) = pcm_track(&d) {
+        if !d.indexed() && d.tracks()[i].frame_prefix.is_empty() {
+            return Ok(Box::new(PcmRuns::new(d, i)?)); // DEMUXSIZE (SR10602): by the stretch, never an entry a sample (file tail)
+        }
         return Ok(Box::new(PcmSource::new(d, i)?)); // NLE6MIXAUDIO (B953): the PCM door (file tail)
     }
     match d.format() {
@@ -487,5 +490,166 @@ impl Bytes {
 /// index open's loaded window as before.
 fn units_of(d: &Demuxer, idx: usize) -> Result<Vec<Sample>> {
     if d.indexed() { return Ok(d.track_samples(idx).copied().collect()); } // an index open: its loaded window
-    d.try_track_samples(idx).collect::<core::result::Result<Vec<Sample>, demux_core::Error>>().map_err(err)
+    // DEMUXSIZE (SR10602): a run states any count; a list is made of as many as one table may hold (113 hours of AAC), asked fallibly
+    if d.tracks()[idx].sample_count > demux_core::TABLE_MAX as u64 {
+        return Err(Error::Unsupported("container: more samples than one table may hold"));
+    }
+    let mut v = Vec::new();
+    for s in d.try_track_samples(idx) {
+        v.try_reserve(1).map_err(|_| Error::Unsupported(NO_LIST))?;
+        v.push(s.map_err(err)?);
+    }
+    Ok(v)
+}
+
+// ---- DEMUXSIZE (LEDGER SR10602): PCM read by the stretch (named tail block) ----
+
+const NO_LIST: &str = "container: no memory for the track's samples";
+
+/// The most bytes one block reads (a frame of more channels than that holds is read alone).
+const BLOCK_BYTES: u64 = 16 << 10;
+
+/// Where an uncompressed track's frames lie.
+enum Frames {
+    /// Every container sample is this many frames, and the table answers for any of them ([`Demuxer::run_at`]): nothing is held.
+    Even(u64),
+    /// The stretches of frames that lie end to end: (file offset, first frame).
+    Listed(Vec<(u64, u64)>),
+}
+
+/// An uncompressed track of a whole open as a [`Source`]. A container sample is often one frame, so an hour has 172.8 million: they
+/// are never listed one by one. A block is up to [`BLOCK_BYTES`] of sound whatever the samples are; the seek is exact.
+struct PcmRuns {
+    d: Demuxer,
+    ti: usize,
+    frames: Frames,
+    /// Bytes a frame, and the frames of the track.
+    frame: u64,
+    total: u64,
+    /// The next frame.
+    at: u64,
+    buf: Vec<u8>,
+    bits: u16,
+    float: bool,
+    big_endian: bool,
+    rate: u32,
+    ch: u16,
+}
+
+impl PcmRuns {
+    fn new(mut d: Demuxer, ti: usize) -> Result<PcmRuns> {
+        let t = &d.tracks()[ti];
+        let (rate, ch, n) = (t.sample_rate, t.channels, t.sample_count);
+        let DCodec::Pcm { bits, float, big_endian } = t.codec else { return Err(Error::Invalid("pcm: not a PCM track")) };
+        if !pcm_ok(bits, float) || ch == 0 || rate == 0 {
+            return Err(Error::Unsupported("pcm: sample layout (8/16/24/32-bit integer or 32/64-bit float)"));
+        }
+        if n == 0 {
+            return Err(Error::Invalid("pcm: no samples"));
+        }
+        let frame = (bits / 8) as u64 * ch as u64;
+        let (frames, total) = match d.one_size(ti) {
+            Some(size) => (Frames::Even(size as u64 / frame), n.saturating_mul(size as u64 / frame)),
+            None => {
+                let mut l = Listed { v: Vec::new(), end: 0, total: 0, frame };
+                if d.paged() {
+                    let mut k = 0;
+                    while let Some((s, m)) = d.run_at(ti, k, u64::MAX).map_err(err)? {
+                        l.push(&s, m)?;
+                        k += m;
+                    }
+                } else {
+                    for s in d.try_track_samples(ti) {
+                        l.push(&s.map_err(err)?, 1)?;
+                    }
+                }
+                (Frames::Listed(l.v), l.total)
+            }
+        };
+        Ok(PcmRuns { d, ti, frames, frame, total, at: 0, buf: Vec::new(), bits, float, big_endian, rate, ch })
+    }
+    /// Where frame `at` (inside the track) lies, and how many frames from it on lie end to end.
+    fn find(&mut self, at: u64) -> Result<(u64, u64)> {
+        match &self.frames {
+            Frames::Even(per) => {
+                let (per, in_it) = (*per, at % per);
+                let (s, n) = self.d.run_at(self.ti, at / per, BLOCK_BYTES).map_err(err)?.ok_or(Error::Invalid("pcm: no samples"))?;
+                let n = if s.size as u64 == per * self.frame { n } else { 1 }; // a sample's last bytes may be no whole frame
+                Ok((s.offset + in_it * self.frame, n * per - in_it))
+            }
+            Frames::Listed(v) => {
+                let i = v.partition_point(|x| x.1 <= at).saturating_sub(1);
+                let (off, first) = v[i];
+                Ok((off + (at - first) * self.frame, v.get(i + 1).map_or(self.total, |x| x.1) - at))
+            }
+        }
+    }
+}
+
+/// [`Frames::Listed`] being made.
+struct Listed {
+    v: Vec<(u64, u64)>,
+    end: u64,
+    total: u64,
+    frame: u64,
+}
+
+impl Listed {
+    /// `n` samples from `s` on, end to end.
+    fn push(&mut self, s: &Sample, n: u64) -> Result<()> {
+        let per = s.size as u64 / self.frame;
+        let whole = per * self.frame == s.size as u64;
+        for i in 0..if whole { 1 } else { n } {
+            let (off, frames) = (s.offset + i * s.size as u64, if whole { n * per } else { per });
+            if frames > 0 {
+                if self.v.is_empty() || off != self.end {
+                    self.v.try_reserve(1).map_err(|_| Error::Unsupported(NO_LIST))?;
+                    self.v.push((off, self.total));
+                }
+                self.end = off + frames * self.frame;
+                self.total += frames;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Source for PcmRuns {
+    fn info(&self) -> Info {
+        Info { rate: self.rate, channels: self.ch, bits: self.bits, frames: Some(self.total), format: Format::Unknown, codec: Codec::Pcm, float: self.float }
+    }
+    /// The frames up to the next multiple of a block, so that the blocks are the same however the file lays its samples out.
+    fn block(&mut self, pcm: &mut Pcm) -> Result<bool> {
+        if self.at >= self.total {
+            return Ok(false);
+        }
+        let most = (BLOCK_BYTES / self.frame).max(1);
+        let n = (most - self.at % most).min(self.total - self.at);
+        let mut buf = core::mem::take(&mut self.buf);
+        buf.clear();
+        buf.resize((n * self.frame) as usize, 0);
+        let mut done = 0;
+        while done < n {
+            let (off, run) = self.find(self.at + done)?; // a fault keeps the cursor
+            let k = run.min(n - done);
+            self.d.read_range(off, &mut buf[(done * self.frame) as usize..((done + k) * self.frame) as usize]).map_err(err)?;
+            done += k;
+        }
+        self.at += n;
+        let (bps, ch, n) = ((self.bits / 8) as usize, self.ch as usize, n as usize);
+        pcm.set_float(ch, n);
+        for (i, f) in buf.chunks_exact(bps * ch).enumerate() {
+            for (c, s) in f.chunks_exact(bps).enumerate() {
+                pcm.flt[c][i] = pcm_sample(s, self.bits, self.float, self.big_endian);
+            }
+        }
+        self.buf = buf;
+        Ok(true)
+    }
+    fn seek(&mut self, target: u64) -> Result<Option<SeekPoint>> {
+        let to = target.min(self.total.saturating_sub(1));
+        let byte = if self.total == 0 { 0 } else { self.find(to)?.0 };
+        self.at = to;
+        Ok(Some(SeekPoint { byte, sample: to, exact: true, table: "pcm", landed: 0 }))
+    }
 }

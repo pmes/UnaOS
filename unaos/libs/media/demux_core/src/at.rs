@@ -111,19 +111,20 @@ pub struct OpenOptions {
     /// for a 2-hour film instead of 29 MB. The DEFAULT (TABLE-DEFAULT, LEDGER SR1509: every caller outside this crate reads a
     /// table through the fallible twins, held by the source scan in tests/spans_table.rs); `false` is the explicit opt-out
     /// that expands the whole table, for a test that compares against it ([`crate::Demuxer::paged`]). A memory open
-    /// (`Demuxer::open` over bytes) is unchanged by it: its table is in hand.
+    /// (`Demuxer::open` over bytes) expands its table whatever this says, unless the table is too big for that (DEMUXSIZE SR10602:
+    /// above 1 GiB, or a fragmented file with more than [`crate::EXPAND_MAX`] samples of one stated size): then it is paged too,
+    /// [`crate::Demuxer::paged`] says so, and [`crate::Demuxer::samples`] is empty.
     pub paged_table: bool,
     /// SR1476: the pages of 32 KiB a paged table keeps per list per track between reads ([`crate::table_at::PAGE_CACHE`]).
     pub page_cache: u32,
-    /// DEMUXSIZE (LEDGER SR10602): the most samples of one open (of one span, on an indexed open) that no byte of the file
-    /// backs: a `trun` of a constant size 0, a fixed lace of empty frames ([`RUN_MAX`]). Past it the file is refused as
-    /// [`Error::TooBig`] before anything is allocated for them.
+    /// DEMUXSIZE (LEDGER SR10602): the most samples of one open (of one loaded window, on an indexed open) that no byte of the
+    /// file backs: a `trun` of a constant size 0 ([`RUN_MAX`]). They are held as runs, so the cap is not on memory: it keeps a
+    /// count a file only states from being walked for ever. Past it the caller is told: [`Error::TooBig`].
     pub run_max: u32,
 }
 
-/// DEMUXSIZE (SR10602): the default of [`OpenOptions::run_max`]: 1,048,576 samples, 12 days of one a second or 9 hours at 30
-/// a second; expanded they are 56 MiB of [`crate::Sample`]s, asked fallibly.
-pub const RUN_MAX: u32 = 1 << 20;
+/// DEMUXSIZE (SR10602): the default of [`OpenOptions::run_max`]: 67,108,864 samples, six times 48 hours at 60 a second.
+pub const RUN_MAX: u32 = 1 << 26;
 
 /// SR1475: the resync read's size (measured against 256 KiB and 1 MiB: tests/spans_heap.rs, the cue-less seek table).
 pub const RESYNC_WINDOW: u32 = 32 * 1024;
@@ -207,12 +208,14 @@ pub(crate) struct Fetch<'a> {
     run_max: u32,
     win_at: usize,
     win: Vec<u8>,
+    /// DEMUXSIZE (SR10603): bytes read, and steps of a Cluster search ([`Fetch::spend`]).
+    spent: u64,
 }
 
 impl<'a> Fetch<'a> {
     /// Over bytes in hand (the slice API: chapters, probe).
     pub(crate) fn slice(b: &'a [u8]) -> Fetch<'a> {
-        Fetch { src: None, mem: Some(b), len: b.len(), head_max: u64::MAX, run_max: RUN_MAX, win_at: 0, win: Vec::new() }
+        Fetch { src: None, mem: Some(b), len: b.len(), head_max: u64::MAX, run_max: RUN_MAX, win_at: 0, win: Vec::new(), spent: 0 }
     }
     /// Over a source: borrowed when it is one slice, else through the window.
     pub(crate) fn source(src: &'a dyn ReadAt, opts: &OpenOptions) -> Result<Fetch<'a>, Error> {
@@ -220,7 +223,7 @@ impl<'a> Fetch<'a> {
             return Ok(Fetch { run_max: opts.run_max, ..Fetch::slice(b) });
         }
         let len = usize::try_from(src.len()).map_err(|_| Error::TooBig { what: "file", asked: src.len(), cap: usize::MAX as u64 })?;
-        Ok(Fetch { src: Some(src), mem: None, len, head_max: opts.head_max, run_max: opts.run_max, win_at: 0, win: Vec::new() })
+        Ok(Fetch { src: Some(src), mem: None, len, head_max: opts.head_max, run_max: opts.run_max, win_at: 0, win: Vec::new(), spent: 0 })
     }
     pub(crate) fn len(&self) -> usize {
         self.len
@@ -252,6 +255,7 @@ impl<'a> Fetch<'a> {
             self.win.clear();
             self.win.resize(want, 0);
             self.win_at = off;
+            self.spent += want as u64;
             let src = self.src.ok_or(Error::Truncated)?;
             if let Err(e) = read_exact(src, off as u64, &mut self.win) {
                 self.win.clear();
@@ -278,8 +282,31 @@ impl<'a> Fetch<'a> {
         let mut v = Vec::new();
         v.try_reserve_exact(n).map_err(|_| crate::NO_ROOM)?; // DEMUXSIZE (SR10602)
         v.resize(n, 0);
+        self.spent += n as u64;
         read_exact(src, off as u64, &mut v)?;
         Ok(Cow::Owned(v))
+    }
+    /// DEMUXSIZE (SR10603): the first `N` bytes at `off` (fewer at the end), read alone when the window does not hold them: the
+    /// window stays where a scan has it.
+    pub(crate) fn peek<const N: usize>(&mut self, off: usize) -> Result<([u8; N], usize), Error> {
+        let n = self.len.saturating_sub(off).min(N);
+        let mut b = [0u8; N];
+        if self.mem.is_some() || off >= self.win_at && off + n <= self.win_at + self.win.len() {
+            b[..n].copy_from_slice(self.get(off, n)?);
+        } else {
+            self.spent += n as u64;
+            read_exact(self.src.ok_or(Error::Truncated)?, off as u64, &mut b[..n])?;
+        }
+        Ok((b, n))
+    }
+    /// DEMUXSIZE (SR10603): one more step of a search for a Cluster. Real Clusters, and stray bytes that look like one, cost a small
+    /// part of the file; a file made of false ones ends the search at 8 times its length.
+    pub(crate) fn spend(&mut self) -> Result<(), Error> {
+        self.spent += 16;
+        if self.spent > (self.len as u64).saturating_mul(8).saturating_add(1 << 20) {
+            return Err(Error::Unsupported("too many false Clusters"));
+        }
+        Ok(())
     }
     /// True when every byte from `off` to the end is zero (DEMUX-TORN-MOOF's tail rule), read in window-sized steps.
     pub(crate) fn all_zero(&mut self, off: usize) -> Result<bool, Error> {
@@ -420,13 +447,10 @@ impl crate::Demuxer {
         }
         let s = match self.order.iter().find(|s| s.track_index == track_index) {
             Some(s) => *s,
-            None if self.lazy.is_some() => match self.read_span(0, &mut self.fresh_room()) {
-                Ok(per) => match per.get(track_index).and_then(|v| v.first()) {
-                    Some(s) => *s,
-                    None => return Ok(None),
-                },
+            None if self.lazy.is_some() => match self.first_of_span(track_index) {
+                Ok(Some(s)) => s,
                 Err(e @ Error::Read(_)) => return Err(e),
-                Err(_) => return Ok(None),
+                _ => return Ok(None),
             },
             None => return Ok(None),
         };

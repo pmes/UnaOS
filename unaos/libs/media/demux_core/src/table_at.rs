@@ -35,6 +35,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use crate::at::{Fetch, ReadAt, read_exact};
 use crate::build::table::{Blocks, Runs};
 use crate::mp4::{self, BoxHeader};
+use crate::runs::RunList;
 use crate::{Error, Packet, Sample, Timebase};
 
 /// One page of a list: one ring-3 `SYS_PATH_READ`.
@@ -170,6 +171,8 @@ struct Walk {
 /// DEMUX-READ-TABLE (SR1476): one track's sample table, read where it lies (see the module).
 pub(crate) struct TableAt {
     pub(crate) n: u64,
+    /// DEMUXSIZE (SR10602): a fragmented track's samples; then no other list is used.
+    runs: Option<RunList>,
     shift: i64,
     stts: Runs<u32>,
     last_dur: u32,
@@ -203,6 +206,7 @@ impl TableAt {
     fn empty(shift: i64) -> TableAt {
         TableAt {
             n: 0,
+            runs: None,
             shift,
             stts: Blocks::new(),
             last_dur: 0,
@@ -223,6 +227,25 @@ impl TableAt {
             reordered: false,
             bytes: AtomicU64::new(0),
         }
+    }
+
+    /// DEMUXSIZE (SR10602): a fragmented track's table.
+    pub(crate) fn of_runs(l: RunList) -> TableAt {
+        let mut t = TableAt::empty(0);
+        t.n = l.n;
+        if l.n > 0 {
+            (t.min_pts, t.max_end, t.reordered) = l.span();
+        }
+        t.runs = Some(l);
+        t
+    }
+    /// A fragmented track's first sample.
+    pub(crate) fn first(&self) -> Option<Sample> {
+        self.runs.as_ref()?.runs.first().map(|r| r.s)
+    }
+    /// Sample `k` of a fragmented track; `None` for a progressive table.
+    fn run_at(&self, k: u64) -> Option<Result<(Sample, u64), Error>> {
+        self.runs.as_ref().map(|l| l.at(k).ok_or(Error::Truncated))
     }
 
     // ---- stts ----
@@ -371,6 +394,9 @@ impl TableAt {
 
     /// The dts of sample `k` and its `stts` position, from memory.
     pub(crate) fn dts_at(&self, k: u64) -> Result<(i64, usize, u32), Error> {
+        if let Some(s) = self.run_at(k) {
+            return Ok((s?.0.dts, 0, 0));
+        }
         let cp = self.checks.get((k / self.every) as usize).ok_or(Error::Truncated)?;
         let (sr, su, dts) = self.stts_skip(cp.sr, cp.su, cp.dts, k % self.every)?;
         Ok((dts, sr, su))
@@ -378,6 +404,9 @@ impl TableAt {
 
     /// The walk positioned at sample `k` (`k < n`).
     fn walk_to(&self, src: &dyn ReadAt, c: &mut Caches, k: u64) -> Result<Walk, Error> {
+        if self.runs.is_some() {
+            return Ok(Walk { k, dts: 0, sr: 0, su: 0, c: 0, f: 0, j: 0, off: None, e: 0, eu: 0 });
+        }
         let cp = *self.checks.get((k / self.every) as usize).ok_or(Error::Truncated)?;
         let (sr, su, dts) = self.stts_skip(cp.sr, cp.su, cp.dts, k % self.every)?;
         let (j, ch, f) = self.stsc_skip(cp.j, cp.c, cp.f, k)?;
@@ -397,6 +426,15 @@ impl TableAt {
     fn expand(&self, ti: usize, src: &dyn ReadAt, c: &mut Caches, w: &mut Walk, past: &mut Option<u64>) -> Result<Sample, Error> {
         let mut x = *w;
         let len = src.len();
+        if let Some(s) = self.run_at(x.k) {
+            let s = s?.0;
+            if s.offset.checked_add(s.size as u64).is_none_or(|e| e > len) {
+                *past = Some(s.offset);
+                return Err(Error::Invalid(PAST));
+            }
+            w.k += 1;
+            return Ok(Sample { track_index: ti, ..s });
+        }
         (x.e, x.eu) = self.ctts_norm(src, &mut c[CTTS], x.e, x.eu)?;
         let cto = self.cto(src, &mut c[CTTS], x.e)?;
         let size = self.size_at(src, &mut c[SIZES], x.k)?;
@@ -463,6 +501,9 @@ impl TableAt {
 
     /// The pts of sample `k`.
     fn pts_at(&self, src: &dyn ReadAt, c: &mut Cache, k: u64) -> Result<i64, Error> {
+        if let Some(s) = self.run_at(k) {
+            return Ok(s?.0.pts);
+        }
         let (dts, _, _) = self.dts_at(k)?;
         let cto = if matches!(self.ctts, Ctts::No) {
             0
@@ -477,6 +518,9 @@ impl TableAt {
     /// before `target_ns` (the later on a tie), else the first one; (its index in the track, its pts in ns). From memory
     /// when the file has `stss`; else every sample is one, found by bisection when pts never goes back, else by a walk.
     pub(crate) fn key_at(&self, src: &dyn ReadAt, tb: Timebase, target_ns: i64) -> Result<Option<(u64, i64)>, Error> {
+        if let Some(l) = &self.runs {
+            return Ok(l.key_at(tb, target_ns));
+        }
         if let Some(keys) = &self.keys {
             let mut best: Option<(u64, i64)> = None;
             for (&k, &p) in keys.iter().zip(&self.key_pts) {
@@ -550,6 +594,10 @@ impl Iterator for Times<'_> {
             return None;
         }
         let r = (|| {
+            if let Some(s) = self.t.run_at(self.k) {
+                let s = s?.0;
+                return Ok((s.dts, s.pts, s.duration as u32));
+            }
             let (dts, sr, su, e, eu) = match self.w {
                 Some(w) => w,
                 None => {
@@ -910,6 +958,13 @@ pub(crate) struct Paged {
     refused: Option<(usize, u64, u64)>,
 }
 
+/// A second cursor where this one stands (a share of an index open's window: [`crate::Demuxer::share`]).
+impl Clone for Paged {
+    fn clone(&self) -> Paged {
+        Paged { cur: self.cur.clone(), refused: self.refused, ..self.share() }
+    }
+}
+
 impl Paged {
     pub(crate) fn new(tables: Vec<TableAt>, cap: u32) -> Paged {
         Paged::over(Arc::new(tables), cap as usize)
@@ -918,7 +973,7 @@ impl Paged {
         let n = tables.len();
         let start = |t: &TableAt| {
             let (sr, su) = t.stts_norm(0, 0);
-            Pos { k: 0, dts: 0, sr, su }
+            Pos { k: 0, dts: t.run_at(0).and_then(|s| s.ok()).map_or(0, |s| s.0.dts), sr, su }
         };
         let cur = tables.iter().map(start).collect();
         Paged { cur, walks: (0..n).map(|_| (None, Caches::default())).collect(), tables, cap, refused: None }
@@ -934,6 +989,47 @@ impl Paged {
         }
         let (dts, sr, su) = tab.dts_at(k)?;
         Ok(Pos { k, dts, sr, su })
+    }
+    /// [`crate::Demuxer::seek_track`]'s positions; the keyframe's pts in ns.
+    pub(crate) fn seek(&mut self, tracks: &[crate::Track], src: &dyn ReadAt, ref_idx: usize, target_ns: i64) -> Option<i64> {
+        let tb = tracks.get(ref_idx)?.timebase;
+        let tab = self.tables.get(ref_idx)?;
+        let (k, p) = tab.key_at(src, tb, target_ns).ok()??;
+        let d = tb.to_ns(tab.dts_at(k).ok()?.0);
+        let tie = k > 0 && tb.to_ns(tab.dts_at(k - 1).ok()?.0) == d;
+        let mut next = Vec::with_capacity(self.tables.len());
+        for (j, t) in self.tables.iter().enumerate() {
+            let at = if j == ref_idx { k } else { t.count_dts(tracks[j].timebase, d, j < ref_idx && tie).ok()? };
+            next.push(self.pos_at(j, at).ok()?);
+        }
+        self.cur = next;
+        Some(p)
+    }
+    /// The merge's next sample: the track whose next sample decodes first in ns (ties: the lower track index). [`Paged::step`]
+    /// moves past it.
+    pub(crate) fn pick(&mut self, tracks: &[crate::Track], src: &dyn ReadAt) -> Result<Option<Sample>, Error> {
+        let mut pick: Option<(usize, i64)> = None;
+        for (t, p) in self.cur.iter().enumerate() {
+            if p.k < self.tables[t].n {
+                let d = tracks[t].timebase.to_ns(p.dts);
+                if pick.is_none_or(|(_, pd)| d < pd) {
+                    pick = Some((t, d));
+                }
+            }
+        }
+        let Some((t, _)) = pick else { return Ok(None) };
+        self.expand(t, self.cur[t].k, src).map(Some)
+    }
+    /// Track `t`'s position past its next sample.
+    pub(crate) fn step(&mut self, t: usize) {
+        let tab = &self.tables[t];
+        let c = self.cur[t];
+        self.cur[t] = if tab.runs.is_some() {
+            Pos { k: c.k + 1, dts: tab.run_at(c.k + 1).and_then(|s| s.ok()).map_or(0, |s| s.0.dts), sr: 0, su: 0 }
+        } else {
+            let (sr, su) = tab.stts_norm(c.sr, c.su + 1);
+            Pos { k: c.k + 1, dts: c.dts.saturating_add(tab.delta(c.sr) as i64), sr, su }
+        };
     }
     /// Sample `k` of track `t` through this cursor's walk and pages.
     fn expand(&mut self, t: usize, k: u64, src: &dyn ReadAt) -> Result<Sample, Error> {
@@ -979,19 +1075,9 @@ impl crate::Demuxer {
     /// both are whole.
     pub(crate) fn paged_next(&mut self) -> Result<Option<Packet>, Error> {
         let Some(pg) = self.paged.as_mut() else { return Ok(None) };
-        let mut pick: Option<(usize, i64)> = None;
-        for (t, p) in pg.cur.iter().enumerate() {
-            if p.k < pg.tables[t].n {
-                let d = self.tracks[t].timebase.to_ns(p.dts);
-                if pick.is_none_or(|(_, pd)| d < pd) {
-                    pick = Some((t, d));
-                }
-            }
-        }
-        let Some((t, _)) = pick else { return Ok(None) };
-        let k = pg.cur[t].k;
-        let s = match pg.expand(t, k, self.store.src()) {
-            Ok(s) => s,
+        let s = match pg.pick(&self.tracks, self.store.src()) {
+            Ok(Some(s)) => s,
+            Ok(None) => return Ok(None),
             Err(e) => {
                 if matches!(e, Error::Invalid(m) if m == PAST) {
                     self.index_ok = false;
@@ -1001,12 +1087,49 @@ impl crate::Demuxer {
         };
         let p = self.packet_of(s)?;
         if let Some(pg) = self.paged.as_mut() {
-            let tab = &pg.tables[t];
-            let c = pg.cur[t];
-            let (sr, su) = tab.stts_norm(c.sr, c.su + 1);
-            pg.cur[t] = Pos { k: c.k + 1, dts: c.dts.saturating_add(tab.delta(c.sr) as i64), sr, su };
+            pg.step(s.track_index);
         }
         Ok(Some(p))
+    }
+
+    /// DEMUXSIZE (SR10602): sample `k` of track `ti` on a paged open, and how many samples from it on lie end to end in the file
+    /// with its size and its duration (at least 1, at most `max`): sound of constant-size samples is read by it a stretch at a time.
+    /// `None` past the track's end, and on an open that is not paged.
+    pub fn run_at(&mut self, ti: usize, k: u64, max: u64) -> Result<Option<(Sample, u64)>, Error> {
+        let src = self.store.src();
+        let Some(pg) = self.paged.as_mut() else { return Ok(None) };
+        let tables = Arc::clone(&pg.tables);
+        let Some(t) = tables.get(ti).filter(|t| k < t.n) else { return Ok(None) };
+        let s = match pg.expand(ti, k, src) {
+            Ok(s) => s,
+            Err(e) => {
+                if matches!(e, Error::Invalid(m) if m == PAST) {
+                    self.index_ok = false;
+                }
+                return Err(e);
+            }
+        };
+        let inside = if s.size == 0 { u64::MAX } else { (src.len() - s.offset) / s.size as u64 };
+        let left = match (t.run_at(k), &t.sizes, &t.ctts) {
+            (Some(r), ..) => r?.1,
+            (None, Sizes::Fixed(_), Ctts::No) => {
+                let w = t.walk_to(src, &mut Caches::default(), k)?;
+                let one = t.stts.get(w.sr).map_or(u64::MAX, |(n, _)| (n - w.su) as u64);
+                one.min(w.f + t.per(w.j) - k).min(t.n - k)
+            }
+            _ => 1,
+        };
+        Ok(Some((s, left.min(inside).min(max).max(1))))
+    }
+
+    /// DEMUXSIZE (SR10602): the one size every sample of track `ti` has, where a paged table says so without being read.
+    pub fn one_size(&self, ti: usize) -> Option<u32> {
+        let t = self.table(ti).filter(|t| t.n > 0)?;
+        match (&t.runs, &t.sizes) {
+            (Some(l), _) => l.runs.first().map(|r| r.s.size).filter(|&s| l.runs.iter().all(|r| r.s.size == s)),
+            (None, Sizes::Fixed(s)) => Some(*s),
+            _ => None,
+        }
     }
 
     /// [`crate::Demuxer::seek_track`] on a paged open: the keyframe from memory (`stss` and its pts), then each track's
@@ -1014,21 +1137,7 @@ impl crate::Demuxer {
     /// every sample merged before it (a track below the reference keeps the samples it shares the keyframe's decode time
     /// with only when the reference's previous sample shares it too, as the whole table's backward walk does).
     pub(crate) fn paged_seek(&mut self, ref_idx: usize, target_ns: i64) -> Option<i64> {
-        let pg = self.paged.as_ref()?;
-        let tb = self.tracks.get(ref_idx)?.timebase;
-        let tab = pg.tables.get(ref_idx)?;
-        let (k, p) = tab.key_at(self.store.src(), tb, target_ns).ok()??;
-        let d = tb.to_ns(tab.dts_at(k).ok()?.0);
-        let tie = k > 0 && tb.to_ns(tab.dts_at(k - 1).ok()?.0) == d;
-        let mut next = Vec::with_capacity(pg.tables.len());
-        for (j, t) in pg.tables.iter().enumerate() {
-            let at = if j == ref_idx { k } else { t.count_dts(self.tracks[j].timebase, d, j < ref_idx && tie).ok()? };
-            next.push(pg.pos_at(j, at).ok()?);
-        }
-        if let Some(pg) = self.paged.as_mut() {
-            pg.cur = next;
-        }
-        Some(p)
+        self.paged.as_mut()?.seek(&self.tracks, self.store.src(), ref_idx, target_ns)
     }
 
     /// [`crate::Demuxer::position`] on a paged open: the merged index of the next packet.
@@ -1212,6 +1321,7 @@ impl crate::Demuxer {
             return Ok(held - 1);
         }
         let sum = match &t.sizes {
+            _ if t.runs.is_some() => t.runs.iter().flat_map(|l| &l.runs).fold(0u64, |a, r| a.saturating_add(r.n.saturating_mul(r.s.size as u64))),
             Sizes::Fixed(s) => t.n * *s as u64,
             Sizes::Paged(l) => {
                 let mut c = Cache::default();
@@ -1276,14 +1386,14 @@ impl crate::Demuxer {
         for (ti, (tr, t)) in self.tracks.iter().zip(pg.tables.iter()).enumerate() {
             let mut offs = Vec::new();
             // DEMUXSIZE (SR10602): one entry a sample is not made for a track of more than a table's worth (hours of PCM):
-            // both lists stay empty, `frame_count` says how many there are
+            // both lists stay empty and `listed` says so
             let listed = t.n <= crate::TABLE_MAX as u64;
             crate::grow(&mut offs, if listed { t.n as usize } else { 0 })?;
             let mut keyframes = Vec::new();
-            for x in t.times(self.store.src(), if listed { 0 } else { t.n }) {
+            for (k, x) in t.times(self.store.src(), if listed { 0 } else { t.n }).enumerate() {
                 let (dts, pts, _) = x?;
                 offs.push(pts.saturating_sub(dts));
-                if t.keys.is_none() {
+                if t.keys.is_none() && t.run_at(k as u64).is_none_or(|s| s.is_ok_and(|s| s.0.keyframe)) {
                     crate::put(&mut keyframes, pts)?;
                 }
             }
@@ -1307,6 +1417,7 @@ impl crate::Demuxer {
                 frame_count: t.n,
                 keyframes,
                 composition_offsets: offs,
+                listed,
                 reordered: t.reordered,
                 decode_time: crate::DecodeTime::Stored,
                 indexed: false,

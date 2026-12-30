@@ -25,6 +25,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::at::Fetch;
+use crate::runs::RunList;
 use crate::read::Reader;
 use crate::{Codec, Edit, EditSegment, Error, Format, IndexPoint, IndexedOpen, Parsed, Sample, Room, SpanReader, Timebase, Track, TrackKind};
 
@@ -131,6 +132,8 @@ struct TrakState {
     /// pts shift in media timescale (subtracted).
     shift: i64,
     samples: Vec<Sample>,
+    /// DEMUXSIZE (SR10602): `Some`: the samples are held as runs here, and `samples` stays empty.
+    runs: Option<RunList>,
     /// Next decode time for a fragment with no `tfdt`.
     next_dts: i64,
     /// DEMUXSEEK (SR200): every `elst` entry.
@@ -237,25 +240,46 @@ pub(crate) fn parse(f: &mut Fetch, partial: bool, paged: Option<&dyn crate::Read
     if let Some(src) = paged.filter(|_| !top.iter().any(|b| &b.kind == b"moof")) {
         return parse_paged(f, &moov, src); // DEMUX-READ-TABLE (SR1476)
     }
+    match parse_whole(f, partial, &top, &moov, whole, false) {
+        // DEMUXSIZE (SR10602): fragments that state more samples than are expanded: read again, held as runs
+        Err(e) if crate::spills(&e) && top.iter().any(|b| &b.kind == b"moof") => parse_whole(f, partial, &top, &moov, whole, true),
+        r => r,
+    }
+}
+
+/// The whole file's tracks and samples: expanded, or (`runs`) as tables of runs.
+fn parse_whole(f: &mut Fetch, partial: bool, top: &[BoxHeader], moov: &BoxHeader, whole: usize, runs: bool) -> Result<(Parsed, Option<Vec<crate::table_at::TableAt>>), Error> {
     let mv = f.region(moov.start, moov.end - moov.start, "moov")?; // DEMUX-READ-SPANS (SR1423): the moov, one region
-    let moov_rel = rel(&moov);
+    let moov_rel = rel(moov);
     let mut room = Room::new(f, partial); // DEMUXSIZE (SR10602): one room over every track and fragment
     let Moov { movie_ts, movie_dur, trex, fragment_dur, mut traks } = parse_moov(&mv, &moov_rel, &mut room)?;
+    if runs {
+        for t in traks.iter_mut() {
+            t.held_as_runs()?;
+        }
+    }
 
     // Fragments, in file order. DEMUX-TORN-MOOF (SR1405): the LAST one is dropped whole when its samples run past the
     // whole file (the tear cut its mdat, or came right after its moof); an earlier one past the end refuses as before.
     let moofs: Vec<&BoxHeader> = top.iter().filter(|b| &b.kind == b"moof").collect();
-    let mut before: Vec<usize> = Vec::new();
+    let mut before: Vec<(usize, u64)> = Vec::new();
     for (i, m) in moofs.iter().enumerate() {
         if i + 1 == moofs.len() {
-            before = traks.iter().map(|t| t.samples.len()).collect();
+            before = traks.iter().map(|t| t.runs.as_ref().map_or((t.samples.len(), 0), |l| l.mark())).collect();
         }
         let mf = f.region(m.start, m.end - m.start, "moof")?;
         parse_moof(&mf, &rel(m), &mut traks, &trex, m.start, &mut room)?;
     }
-    if traks.iter().zip(&before).any(|(t, &b)| t.samples[b..].iter().any(|s| s.offset.saturating_add(s.size as u64) > whole as u64)) {
-        for (t, &b) in traks.iter_mut().zip(&before) {
-            t.samples.truncate(b);
+    let torn = |t: &TrakState, m: (usize, u64)| match &t.runs {
+        Some(l) => l.past(m, whole as u64),
+        None => t.samples[m.0..].iter().any(|s| s.offset.saturating_add(s.size as u64) > whole as u64),
+    };
+    if traks.iter().zip(&before).any(|(t, &m)| torn(t, m)) {
+        for (t, &m) in traks.iter_mut().zip(&before) {
+            match t.runs.as_mut() {
+                Some(l) => l.back(m),
+                None => t.samples.truncate(m.0),
+            }
         }
     }
 
@@ -265,6 +289,7 @@ pub(crate) fn parse(f: &mut Fetch, partial: bool, paged: Option<&dyn crate::Read
     let mut tracks = Vec::new();
     let mut samples = Vec::new();
     let mut edits = Vec::new();
+    let tables = if runs { Some(run_tables(&mut traks, f.len(), partial)?) } else { None };
     for (i, mut t) in traks.into_iter().enumerate() {
         for s in &mut t.samples {
             s.track_index = i;
@@ -273,7 +298,34 @@ pub(crate) fn parse(f: &mut Fetch, partial: bool, paged: Option<&dyn crate::Read
         samples.push(t.samples);
         edits.push(t.edits);
     }
-    Ok((Parsed { format: Format::Mp4, tracks, samples, declared_duration_ns: declared, edits }, None))
+    Ok((Parsed { format: Format::Mp4, tracks, samples, declared_duration_ns: declared, edits }, tables))
+}
+
+impl TrakState {
+    /// DEMUXSIZE (SR10602): from here on the samples are runs; those already made are the first.
+    fn held_as_runs(&mut self) -> Result<(), Error> {
+        let mut l = RunList::default();
+        for s in core::mem::take(&mut self.samples) {
+            l.push(s, 1)?;
+        }
+        self.runs = Some(l);
+        Ok(())
+    }
+}
+
+/// Each track's runs as its table, every sample inside the file (`cut`: only those that are).
+fn run_tables(traks: &mut [TrakState], len: usize, cut: bool) -> Result<Vec<crate::table_at::TableAt>, Error> {
+    let mut out = Vec::with_capacity(traks.len());
+    for t in traks {
+        let mut l = t.runs.take().unwrap_or_default();
+        if cut {
+            l.inside(len as u64);
+        } else if l.past((0, 0), len as u64) {
+            return Err(Error::Truncated);
+        }
+        out.push(crate::table_at::TableAt::of_runs(l));
+    }
+    Ok(out)
 }
 
 /// `moov`: `mvhd`, `mvex` (`trex`, `mehd`) and every `trak` — read once, by the full open and the index open alike.
@@ -474,7 +526,7 @@ fn parse_trak(data: &[u8], trak: &BoxHeader, movie_ts: u32, table: Option<&mut R
         None => 0,
     };
     let edits = edit_segments(&raw_edits, movie_ts, shift)?;
-    Ok(TrakState { track, shift, samples, next_dts, edits })
+    Ok(TrakState { track, shift, samples, runs: None, next_dts, edits })
 }
 
 fn parse_stsd(data: &[u8], stsd: &BoxHeader, track: &mut Track) -> Result<(), Error> {
@@ -1017,8 +1069,27 @@ fn parse_moof(data: &[u8], moof: &BoxHeader, traks: &mut [TrakState], trex: &[Tr
                 continue;
             }
             if per == 0 { room.constant(count as usize, def_size)? }
-            crate::table_room(traks[ti].samples.len(), count as usize)?;
-            crate::grow(&mut traks[ti].samples, count as usize)?; // DEMUX-LYING (SR1422): a trun with no per-sample field is backed by no bytes
+            if let (0, Some(l)) = (per, traks[ti].runs.as_mut()) {
+                // one size, one duration: the first sample (its flags may be its own), then the rest
+                let one = |flags: u32, at: u64, dts: i64| Ok::<_, Error>(Sample { track_index: 0, offset: at, size: def_size, pts: pts_of(dts, 0, shift)?, dts, duration: def_dur as u64, keyframe: !is_video || flags & NON_SYNC == 0, discard_ns: 0, depends: (flags >> 20) as u8 });
+                let n = count as u64;
+                let end = (def_size as u64).checked_mul(n).and_then(|b| cursor.checked_add(b)).ok_or(Error::Invalid("chunk offset overflows"))?;
+                let after = (def_dur as i64).checked_mul(n as i64).and_then(|t| dts.checked_add(t)).ok_or(Error::Invalid(OVER_TIME))?;
+                if n > 0 {
+                    l.push(one(first_flags.unwrap_or(def_flags), cursor, dts)?, 1)?;
+                }
+                if n > 1 {
+                    // the whole trun's end fits, so the second sample's place does
+                    l.push(one(def_flags, cursor + def_size as u64, dts + def_dur as i64)?, n - 1)?;
+                }
+                (cursor, dts) = (end, after);
+                continue;
+            }
+            if traks[ti].runs.is_none() {
+                if per == 0 { room.expand(count as usize)? }
+                crate::table_room(traks[ti].samples.len(), count as usize)?;
+                crate::grow(&mut traks[ti].samples, count as usize)?; // DEMUX-LYING (SR1422): a trun with no per-sample field is backed by no bytes
+            }
             for k in 0..count {
                 let dur = if tf & 0x100 != 0 { r.u32()? } else { def_dur };
                 let size = if tf & 0x200 != 0 { r.u32()? } else { def_size };
@@ -1035,7 +1106,7 @@ fn parse_moof(data: &[u8], moof: &BoxHeader, traks: &mut [TrakState], trex: &[Tr
                 } else {
                     0
                 };
-                traks[ti].samples.push(Sample {
+                let s = Sample {
                     track_index: 0,
                     offset: cursor,
                     size,
@@ -1045,7 +1116,11 @@ fn parse_moof(data: &[u8], moof: &BoxHeader, traks: &mut [TrakState], trex: &[Tr
                     keyframe: !is_video || flags & NON_SYNC == 0,
                     discard_ns: 0,
                     depends: (flags >> 20) as u8, // DEMUXSEEK (SR200): is_leading .. has_redundancy, bits 27..20
-                });
+                };
+                match traks[ti].runs.as_mut() {
+                    Some(l) => l.push(s, 1)?,
+                    None => traks[ti].samples.push(s),
+                }
                 cursor = cursor.checked_add(size as u64).ok_or(Error::Invalid("chunk offset overflows"))?; // DEMUX-LYING (SR1422)
                 dts = dts.checked_add(dur as i64).ok_or(Error::Invalid(OVER_TIME))?;
             }
@@ -1244,15 +1319,38 @@ pub(crate) fn parse_index(f: &mut Fetch) -> Result<Option<IndexedOpen>, Error> {
     Ok(Some(IndexedOpen { parsed, index, spans, reader: SpanReader::Mp4(sp), visits: Vec::new(), scanned_ns: None }))
 }
 
+/// DEMUXSIZE (SR10602): one span of an indexed open, expanded; as runs when it states more samples than are expanded.
+pub(crate) fn load_span(f: &mut Fetch, sp: &Spans, from: usize, to: usize, room: &mut Room) -> Result<crate::Loaded, Error> {
+    let kept = room.clone();
+    room.expand_afresh();
+    match span_traks(f, sp, from, to, room, false) {
+        Err(e) if crate::spills(&e) => {
+            *room = kept; // the bytes and samples of the first try are the same ones
+            let mut traks = span_traks(f, sp, from, to, room, true)?;
+            Ok(crate::Loaded::Runs(run_tables(&mut traks, f.len(), false)?))
+        }
+        r => {
+            let mut out = Vec::new();
+            for (i, mut t) in r?.into_iter().enumerate() {
+                for s in t.samples.iter_mut() {
+                    s.track_index = i;
+                }
+                out.push(t.samples);
+            }
+            Ok(crate::Loaded::Samples(out))
+        }
+    }
+}
+
 /// DEMUXSEEK (SR200): one span `[from, to)` of an indexed open — each `moof` through [`parse_moof`] (a `moof` without a
 /// `tfdt` in every `traf` is refused: its decode times would depend on the fragments not read), other boxes skipped.
 /// DEMUX-READ-SPANS (SR1423): the span must begin a `moof` (the lazy index rule's check), else [`NOT_A_MOOF`].
-pub(crate) fn load_span(f: &mut Fetch, sp: &Spans, from: usize, to: usize, room: &mut Room) -> Result<Vec<Vec<Sample>>, Error> {
+fn span_traks(f: &mut Fetch, sp: &Spans, from: usize, to: usize, room: &mut Room, runs: bool) -> Result<Vec<TrakState>, Error> {
     let len = f.len();
     let mut traks: Vec<TrakState> = sp
         .tracks
         .iter()
-        .map(|(t, shift)| TrakState { track: t.clone(), shift: *shift, samples: Vec::new(), next_dts: 0, edits: Vec::new() })
+        .map(|(t, shift)| TrakState { track: t.clone(), shift: *shift, samples: Vec::new(), runs: runs.then(RunList::default), next_dts: 0, edits: Vec::new() })
         .collect();
     let starts_moof = match (from < len && len - from >= 8).then(|| head_at(f, from, len)) {
         Some(Ok(b)) => &b.kind == b"moof",
@@ -1275,14 +1373,7 @@ pub(crate) fn load_span(f: &mut Fetch, sp: &Spans, from: usize, to: usize, room:
         }
         p = b.end;
     }
-    let mut out = Vec::with_capacity(traks.len());
-    for (i, mut t) in traks.into_iter().enumerate() {
-        for s in t.samples.iter_mut() {
-            s.track_index = i;
-        }
-        out.push(t.samples);
-    }
-    Ok(out)
+    Ok(traks)
 }
 
 /// NLEPROBEHDR (SR226): the colour a visual sample entry states, from the children [`parse_stsd`] already walked:

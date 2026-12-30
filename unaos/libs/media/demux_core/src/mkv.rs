@@ -586,7 +586,7 @@ fn block(
 
     let n = sizes.len() as u64;
     // DEMUXSIZE (SR10602): a frame has bytes, or a size of its own in the lace; fixed lacing states empty frames for nothing
-    if lacing == 2 && sizes[0] == 0 { room.constant(sizes.len(), 0)? }
+    if lacing == 2 && sizes[0] == 0 { room.lace(sizes.len())? }
     crate::table_room(ts.samples.len(), sizes.len())?;
     crate::grow(&mut ts.samples, sizes.len())?;
     crate::grow(&mut ts.has_duration, sizes.len())?; // DEMUX-LYING (SR1422): empty laced frames are backed by no bytes
@@ -1037,6 +1037,11 @@ fn soft<T>(r: Result<T, Error>) -> Result<Option<T>, Error> {
 /// SimpleBlock or BlockGroup's Block after it parses and names a track the file declares; and, for a known size ending
 /// before the Segment's end, a Segment-level element right after it. A candidate failing any is not a Cluster.
 pub(crate) fn cluster_at(f: &mut Fetch, p: usize, sp: &Spans) -> Result<Option<Visit>, Error> {
+    cluster_in(f, p, sp, false)
+}
+
+/// [`cluster_at`] for a candidate a `scan` met: what follows it is peeked at, the window left on the bytes being scanned.
+fn cluster_in(f: &mut Fetch, p: usize, sp: &Spans, scan: bool) -> Result<Option<Visit>, Error> {
     let Some(pr) = sp.probe.as_ref() else { return Ok(None) };
     let seg_end = sp.seg_end;
     if p.saturating_add(4) > seg_end {
@@ -1052,6 +1057,7 @@ pub(crate) fn cluster_at(f: &mut Fetch, p: usize, sp: &Spans) -> Result<Option<V
         if q >= lim {
             break;
         }
+        f.spend()?;
         let Some(c) = soft(el_at(f, q, lim))? else { return Ok(None) };
         if c.unknown {
             return Ok(None);
@@ -1093,8 +1099,10 @@ pub(crate) fn cluster_at(f: &mut Fetch, p: usize, sp: &Spans) -> Result<Option<V
         None
     } else {
         if cl.end < seg_end {
-            let Some(b) = soft(f.get(cl.end, (seg_end - cl.end).min(4)).map(|b| b.to_vec()))? else { return Ok(None) };
-            if !read_id(&mut Reader::new(&b)).is_ok_and(|id| SEGMENT_CHILDREN.contains(&id)) {
+            let n = (seg_end - cl.end).min(4);
+            let b = if scan { f.peek::<4>(cl.end).map(|(b, _)| b) } else { f.get(cl.end, n).map(|g| { let mut b = [0; 4]; b[..n].copy_from_slice(g); b }) };
+            let Some(b) = soft(b)? else { return Ok(None) };
+            if !read_id(&mut Reader::new(&b[..n])).is_ok_and(|id| SEGMENT_CHILDREN.contains(&id)) {
                 return Ok(None);
             }
         }
@@ -1136,7 +1144,7 @@ fn scan(f: &mut Fetch, from: usize, to: usize, sp: &Spans, near: bool, first: bo
         let (mut i, mut next) = (0usize, p + n - 3);
         while i <= n - 4 {
             if buf[i..i + 4] == [0x1F, 0x43, 0xB6, 0x75] && p + i < to {
-                if let Some(v) = cluster_at(f, p + i, sp)? {
+                if let Some(v) = cluster_in(f, p + i, sp, true)? {
                     if found.len() >= VISITS_MAX {
                         return Err(Error::TooBig { what: "count of Clusters", asked: found.len() as u64 + 1, cap: VISITS_MAX as u64 });
                     }
@@ -1330,7 +1338,7 @@ fn last_visit(f: &mut Fetch, sp: &Spans, first: usize, scan: u64) -> Result<Opti
         let buf = f.region(lo, n, "last Cluster scan")?.into_owned();
         for i in (0..n.saturating_sub(3)).rev() {
             if buf[i..i + 4] == [0x1F, 0x43, 0xB6, 0x75] {
-                if let Some(v) = cluster_at(f, lo + i, sp)? {
+                if let Some(v) = cluster_in(f, lo + i, sp, true)? {
                     return Ok(Some(v));
                 }
             }
