@@ -5,7 +5,7 @@
 //!
 //! NAMEINDEX (B432): on a native UnaFS `/` with its name index ready, [`query`] is ONE range scan of the
 //! volume's `una:fsname` index (`UnaFS::find_names`, the shared core) per keystroke — no walk, no snapshot;
-//! `src=una-name-index`. The type database (`/system/types`, objects not documents) and the skip list are
+//! `src=una-name-index`. The type database (`/system/filetypes`, objects not documents) and the skip list are
 //! filtered from its hits. Otherwise (a FAT root, or a volume whose index the login task is still building)
 //! the old BOUNDED breadth-first walk through the VFS stands: [`snapshot`] once, [`filter`] per keystroke;
 //! `src=walk`.
@@ -33,8 +33,11 @@ pub struct Snapshot {
     pub truncated: bool,
 }
 
+/// The places a search never shows: the volumes, the type registry (objects, not documents) and the kernel's own trees.
+const HIDDEN: [&str; 4] = ["/volumes", type_core::TYPES_DIR, "/proc", "/dev"];
+
 fn skip(path: &str) -> bool {
-    matches!(path, "/volumes" | "/system/types" | "/proc" | "/dev")
+    HIDDEN.contains(&path)
 }
 
 fn join(dir: &str, name: &str) -> String {
@@ -302,7 +305,7 @@ pub fn query(prefix: &str, limit: usize) -> Option<Vec<Hit>> {
         if !mt.volume_name("/").map(|n| n == "native").unwrap_or(false) {
             return None;
         }
-        let hidden = |p: &str| ["/volumes", "/system/types", "/proc", "/dev"].iter().any(|s| p == *s || (p.starts_with(s) && p.as_bytes().get(s.len()) == Some(&b'/')));
+        let hidden = |p: &str| HIDDEN.iter().any(|s| p == *s || (p.starts_with(s) && p.as_bytes().get(s.len()) == Some(&b'/')));
         let f = find_visible(prefix, limit, &asker(), &hidden)?; // PATHAUTH3 R2.7 (SR10269): hits the session may read
         return Some(f.hits.into_iter().map(|h| Hit { path: h.path, dir: h.dir }).collect());
     }

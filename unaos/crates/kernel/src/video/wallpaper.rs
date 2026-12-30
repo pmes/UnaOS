@@ -554,8 +554,8 @@ fn load_as(a: &Actor, path: &str) -> Result<(), String> {
         Err(e) => {
             let why = e.reason();
             serial_println!(
-                ":: WALLPAPER: src={} WxH=0x0 scaled=0x0 letterbox=0 ms={} reason={} -> FAIL ::",
-                path, crate::arch::ms().saturating_sub(t0), why
+                ":: WALLPAPER: src={} WxH=0x0 scaled=0x0 letterbox=0 ms={} reason={} -> {} ::",
+                path, crate::arch::ms().saturating_sub(t0), why, if why == "vfs-eacces" { "REFUSED" } else { "FAIL" } // a file this person may not read is not a fault
             );
             return Err(e.says());
         }

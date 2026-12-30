@@ -1,7 +1,7 @@
 //! CHARTER: Kernel — fs-core
 //!
 //! ROOTACL (rmbp-ledger B456; SECREVIEW F2's owed sibling, docs/dev/review/SEC-2026-10-06.md; R94, R100). The root
-//! volume's system trees — `/system`, `/system/types`, `/apps`, `/lib` — carry ONE owner value, [`SYSTEM_OWNER`], in
+//! volume's system trees — `/system`, `/system/filetypes`, `/apps`, `/lib` — carry ONE owner value, [`SYSTEM_OWNER`], in
 //! the native ACL the VFS already evaluates. No second store, no path list in the ACL: an object is system-owned when
 //! its NEAREST `owner` row (walking the v6 parent chain) is `system`, so a file `arroyo` put under `/lib/rustc/…`
 //! inherits its tree's row. A system-owned object is written (create under it, write, truncate, unlink, rename, rmdir,
@@ -18,7 +18,7 @@ use crate::fs::vfs::{AttrValue, MountTable, NodeKind, VfsError, KERNEL_PRINCIPAL
 pub const SYSTEM_OWNER: &str = "system";
 
 /// The trees [`stamp`] owns on the root volume (the order `tests rootacl` reports them in).
-pub const TREES: [&str; 4] = ["/system", "/system/types", "/apps", "/lib"];
+pub const TREES: [&str; 4] = ["/system", "/system/filetypes", "/apps", "/lib"];
 
 /// Is the object `ino` (already read) system-owned — its effective row (its own `owner` row, else its nearest
 /// ancestor's: `unafs::effective_row`, the one walk every evaluator asks) `system`? PATHAUTH3 R1b (SR10269): a walk
@@ -91,29 +91,29 @@ pub fn stamp(mt: &MountTable) -> (usize, usize) {
     (trees, wrote)
 }
 
-/// `tests rootacl`: on the live root, a scratch file under `/system/types` (kernel-made, no row of its own: it
+/// `tests rootacl`: on the live root, a scratch file under `/system/filetypes` (kernel-made, no row of its own: it
 /// inherits) is refused to `anon` for write, create-beside, attribute set and unlink, read by `anon`, and written by
 /// the administrator's principal; then removed.
 pub fn selftest() {
     let mt = crate::shell::vfs_mount_table();
     let (trees, _) = stamp(&mt);
     let owner = if stamped(&mt, "/system") { SYSTEM_OWNER } else { "none" };
-    const F: &str = "/system/types/.rootacl-scratch";
-    const G: &str = "/system/types/.rootacl-anon";
-    // FIXTURESAFE (SR10275): the location (/system/types's ACL) is what this tests, so its two names are fixed; when
+    const F: &str = "/system/filetypes/.rootacl-scratch";
+    const G: &str = "/system/filetypes/.rootacl-anon";
+    // FIXTURESAFE (SR10275): the location (/system/filetypes's ACL) is what this tests, so its two names are fixed; when
     // either is already there the fixture SKIPs and touches nothing. F is an exclusive create (fs::fixture::Fx::names_in);
     // G is removed at the end only if the anon create (which must be refused) made it.
     if let Some(n) = [F, G].iter().find(|n| crate::fs::fixture::taken(&mt, n)) {
         serial_println!(":: ROOTACL: owner={} trees={} anon_write=- admin_write=- -> SKIP reason={} ::", owner, trees, crate::fs::fixture::taken_why(&mt, n));
         return;
     }
-    let mut fx = crate::fs::fixture::Fx::names_in("/system/types", KERNEL_PRINCIPAL);
+    let mut fx = crate::fs::fixture::Fx::names_in(TREES[1], KERNEL_PRINCIPAL);
     let made = fx.file_at(&mt, F, b"rootacl");
     let anon = "anon";
     let tok = |r: bool| if r { "refused" } else { "ADMITTED" };
     let w = matches!(mt.write(F, 0, b"x", anon), Err(VfsError::Denied));
     let c = matches!(mt.create(G, NodeKind::File, anon), Err(VfsError::Denied));
-    let a = matches!(mt.set_attr(F, una_abi::attr_keys::OPENER, AttrValue::Str(String::from("X")), anon), Err(VfsError::Denied));
+    let a = matches!(mt.set_attr(F, una_abi::attr_keys::OPENER, AttrValue::Str("X".into()), anon), Err(VfsError::Denied));
     let u = matches!(mt.unlink(F, anon), Err(VfsError::Denied));
     let r = mt.open_read(F, anon).is_ok();
     #[cfg(feature = "login")] let mut nb = [0u8; crate::fs::users::NAME_MAX];

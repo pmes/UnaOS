@@ -2021,7 +2021,7 @@ pub(crate) fn vfs_ls_collect_as(a: &crate::fs::pathauth::Actor, path: &str) -> R
                 })
                 .collect();
             rows.sort_by(|a, b| a.name.cmp(&b.name));
-            return Ok((true, rows));
+            return Ok((true, crate::fs::volumes::publish(path, rows))); // `/volumes` itself: no backend has it (SR10719)
         }
     };
     if !matches!(st.kind, NodeKind::Dir) {
