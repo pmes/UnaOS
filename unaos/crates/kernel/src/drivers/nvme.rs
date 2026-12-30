@@ -14,7 +14,7 @@
 //! established. NVMe 1.4 base specification, cleanroom: no driver code from any other OS was consulted.
 //!
 //! **Polled, with one completion vector (NVMEMSIX, zenbook-ledger Z45):** a command's completion is polled on the CQ
-//! phase bit against a TSC deadline (`diskcmd::bound_ms`) — the phase bit is the ONLY authority. The I/O CQ is created with
+//! phase bit against a TSC deadline (`diskcmd::attempt_ms`) — the phase bit is the ONLY authority. The I/O CQ is created with
 //! `IEN=1, IV=0` and [`arm_irq`] points MSI-X table entry 0 (else single-message MSI) at a `vectors::alloc`'d vector
 //! whose handler only sets a hint and counts (`irqs=` on the test line); the admin queue shares vector 0 and is idle
 //! after probe, so it stays polled with no INTMS/INTMC write. NVMEIRQWAIT (zenbook-ledger Z49): an I/O command whose
@@ -63,7 +63,7 @@
 //! file is never lexed, the block-layer hunk is cfg-erased at `block.rs`'s tail, and the `pci.rs` probe
 //! call and the `tests.rs` registration are LINE-NEUTRAL folds that vanish.
 
-use crate::drivers::diskcmd::{self, Kind, Loan, Strikes, T_HOLD_MS};
+use crate::drivers::diskcmd::{self, Kind, Loan, T_HOLD_MS};
 use core::sync::atomic::{fence, AtomicBool, AtomicU32, Ordering};
 
 // ── NVMe 1.4 §3.1: controller registers ─────────────────────────────────────────────────────────
@@ -106,6 +106,8 @@ const CQE_BYTES: u64 = 16;
 
 /// How long an Abort, and then the aborted command, may take to come back before the controller is reset.
 const T_ABORT_MS: u64 = 1_000;
+/// An admin command of the bring-up or of a reset.
+const ADMIN_MS: u64 = 5_000;
 /// QEMU's emulated controller's default model number (`-device nvme`, `mn` unset).
 const QEMU_MN: &[u8] = b"QEMU NVMe Ctrl";
 /// The scratch leg: 8 blocks ending 64 blocks before the namespace's end (below a GPT backup array).
@@ -188,12 +190,18 @@ struct Ctrl {
     mn: [u8; 40],
     /// NVMEIRQWAIT (Z49): the current hold's caller came in UNMASKED (set by [`with_ctrl`]), so an I/O wait may sleep.
     sleep_ok: bool,
+    /// The end of the call the record is out for ([`with_ctrl`]).
+    until: diskcmd::Until,
+    /// The I/O command a call left behind on the queue.
+    lost: Option<u16>,
 }
 
 /// THE controller. Held only through [`with_ctrl`].
 static CTRL: Loan<Ctrl> = Loan::new();
-static MISSES: Strikes = Strikes::new();
-/// The controller did not recover this boot: every later command is refused at once.
+fn health() -> &'static diskcmd::Health {
+    diskcmd::health(diskcmd::NVME)
+}
+
 static DEAD: AtomicBool = AtomicBool::new(false);
 static DEAD_SAID: AtomicBool = AtomicBool::new(false);
 /// Acquires of [`CTRL`] that gave up at the bound (the first few print).
@@ -285,61 +293,107 @@ fn admin(c: &mut Ctrl, cmd: &mut [u32; 16], bound: u64) -> Result<u32, ()> {
     }
 }
 
-/// One I/O command to its end: at most `diskcmd::ATTEMPTS` issues, [`recover`] after each miss (DISKSLOW, SR10840).
-fn submit(c: &mut Ctrl, cmd: &mut [u32; 16], bytes: usize) -> Result<u32, ()> {
+/// One I/O command to its end: at most `diskcmd::attempts` issues, [`recover`] after each miss (DISKSLOW, SR10840), all
+/// inside the call's one bound (DISKBOUND, SR10860).
+fn submit(c: &mut Ctrl, cmd: &mut [u32; 16], bytes: usize) -> Result<u32, NvmeErr> {
     let opc = cmd[0] & 0xFF;
     let kind = match opc {
         IO_FLUSH => Kind::Flush,
         IO_WRITE => Kind::Write,
         _ => Kind::Read,
     };
-    for attempt in 1..=diskcmd::ATTEMPTS {
-        if DEAD.load(Ordering::Acquire) {
+    let h = health();
+    for _ in 1..=diskcmd::attempts(kind) {
+        if closed() {
             if !DEAD_SAID.swap(true, Ordering::AcqRel) {
-                serial_println!("[nvme] opcode={:#04x} refused at once (the disk was closed earlier this boot)", opc);
+                serial_println!("[nvme] refused at once (the disk was closed earlier this boot)");
             }
-            return Err(());
+            return Err(NvmeErr::Io);
         }
         let hide = diskcmd::inject::hide();
-        let bound = diskcmd::bound_ms(kind, bytes);
+        let bound = diskcmd::attempt_ms(kind, bytes, c.until.left());
         let cid = post(c, false, cmd);
         let mut done = reap(c, false, cid, bound, hide);
         if let Done::Missed = done {
             TIMEOUTS.fetch_add(1, Ordering::Relaxed);
             serial_println!(
-                "[nvme] cmd timeout opcode={:#04x} qid={} cid={} attempt={} of {} bound_ms={} fixture={} csts={:#010x}",
-                opc, c.io.qid, cid, attempt, diskcmd::ATTEMPTS, bound, (hide != 0) as u8, r32(c.bar0, REG_CSTS)
+                "[nvme] cmd timeout opcode={:#04x} qid={} cid={} bound_ms={} fixture={} csts={:#010x}",
+                opc, c.io.qid, cid, bound, (hide != 0) as u8, r32(c.bar0, REG_CSTS)
             );
-            match recover(c, Some(cid), hide != 0) {
-                Ok((how, late)) => {
-                    RECOVERED.fetch_add(1, Ordering::Relaxed);
-                    serial_println!("[nvme] recovered: {} (opcode={:#04x})", how, opc);
-                    done = late;
-                }
-                Err(why) => {
-                    close(why);
-                    return Err(());
-                }
+            if diskcmd::on_render() {
+                // The task that draws does not reset a disk: the command stays, and the next caller sees to it. A read may
+                // be asked again; of a write nobody can say yet whether it landed.
+                c.lost = Some(cid);
+                h.leave();
+                return Err(if kind == Kind::Read { NvmeErr::Busy } else { NvmeErr::Io });
             }
+            h.missed();
+            done = recovered(c, Some(cid), hide != 0)?;
         }
         match done {
             Done::Ok(dw0) => {
-                MISSES.answered();
+                h.answered();
                 return Ok(dw0);
             }
             Done::Answered(sct, sc) => {
-                MISSES.answered();
+                h.answered();
                 serial_println!("[nvme] cmd error opcode={:#04x} qid={} sct={} sc={:#04x}", opc, c.io.qid, sct, sc);
-                return Err(());
+                return Err(NvmeErr::Io);
             }
+            Done::Missed if c.until.left() < 100 => break,
             Done::Missed => {}
         }
     }
-    serial_println!("[nvme] opcode={:#04x} given up: no answer in {} attempts; the disk stays open", opc, diskcmd::ATTEMPTS);
-    if MISSES.missed() {
+    serial_println!("[nvme] opcode={:#04x} given up: no answer; the disk stays open", opc);
+    if h.strike() {
         close("it answers resets and no commands");
     }
-    Err(())
+    Err(NvmeErr::Io)
+}
+
+/// [`recover`], and what it came to on one line. `Ok`: the queue is quiet.
+fn recovered(c: &mut Ctrl, lost: Option<u16>, deaf: bool) -> Result<Done, NvmeErr> {
+    let h = health();
+    h.leave(); // until it is back
+    let until = c.until;
+    let back = recover(c, lost, deaf);
+    c.until = until;
+    match back {
+        Ok((how, late)) => {
+            RECOVERED.fetch_add(1, Ordering::Relaxed);
+            serial_println!("[nvme] recovered: {}", how);
+            c.lost = None;
+            h.quiet();
+            Ok(late)
+        }
+        Err((why, last)) => {
+            c.lost = None; // its queue is gone, or half gone: the next caller starts with the reset
+            serial_println!("[nvme] not back yet: {}", why);
+            if last || h.strike() {
+                close(why);
+            }
+            Err(NvmeErr::Io)
+        }
+    }
+}
+
+/// DISKBOUND (SR10860): the last call left a command or a half-finished reset, or its task died. `Ok`: the queue is quiet, and
+/// the bounce is the caller's.
+fn settle(c: &mut Ctrl) -> Result<(), NvmeErr> {
+    let render = diskcmd::on_render();
+    if let Some(cid) = c.lost {
+        let wait = if render { 0 } else { diskcmd::attempt_ms(Kind::Read, 0, c.until.left()) };
+        if !matches!(reap(c, false, cid, wait, 0), Done::Missed) {
+            c.lost = None;
+            health().quiet();
+            return Ok(());
+        }
+    }
+    if render {
+        return Err(NvmeErr::Busy);
+    }
+    health().missed();
+    recovered(c, c.lost, false).map(|_| ())
 }
 
 fn close(why: &str) {
@@ -354,17 +408,22 @@ const SC_ABORTED: (u32, u32) = (0, 0x07);
 /// it counts only if the command's own completion then arrives, and that completion may be its real answer (the second
 /// value; `Done::Missed` = the command has to be issued again). Else the controller is disabled, which ends every
 /// command and all its DMA, and is brought up again with new queues; it must show the same namespace.
-/// `deaf`: a fixture hides the completion, so the Abort is not asked.
-fn recover(c: &mut Ctrl, lost: Option<u16>, deaf: bool) -> Result<(&'static str, Done), &'static str> {
+/// `deaf`: a fixture hides the completion, so the Abort is not asked. `Err((why, true))`: the disk is not to be used again;
+/// `Err((why, false))`: it is not back inside [`diskcmd::RECOVER_MS`], and the next caller goes on.
+fn recover(c: &mut Ctrl, lost: Option<u16>, deaf: bool) -> Result<(&'static str, Done), (&'static str, bool)> {
     if diskcmd::inject::recovery_fails() {
-        return Err("a fixture refuses it");
+        return Err(("a fixture refuses it", true));
     }
+    // It has its own share of the call, and every wait below is inside it.
+    c.until = c.until.first(diskcmd::RECOVER_MS);
     if let Some(cid) = lost.filter(|_| !deaf) {
         let mut cmd = [0u32; 16];
         cmd[0] = ADM_ABORT;
         cmd[10] = ((cid as u32) << 16) | IO_QID as u32;
-        if admin(c, &mut cmd, T_ABORT_MS).is_ok() {
-            match reap(c, false, cid, T_ABORT_MS, 0) {
+        let bound = c.until.of(T_ABORT_MS);
+        if admin(c, &mut cmd, bound).is_ok() {
+            let bound = c.until.of(T_ABORT_MS);
+            match reap(c, false, cid, bound, 0) {
                 Done::Missed => {}
                 Done::Answered(sct, sc) if (sct, sc) == SC_ABORTED => return Ok(("the command was aborted", Done::Missed)),
                 late => return Ok(("the command came back late", late)),
@@ -372,19 +431,21 @@ fn recover(c: &mut Ctrl, lost: Option<u16>, deaf: bool) -> Result<(&'static str,
         }
     }
     if !enable(c) {
-        return Err("the controller does not come back from its reset");
+        return Err(("the controller does not come back from its reset", false));
     }
-    let (nsze, shift) = identify_ns(c, c.idpage).ok_or("no answer to IDENTIFY after the reset")?;
+    let (nsze, shift) = identify_ns(c, c.idpage).ok_or(("no answer to IDENTIFY after the reset", false))?;
     if (nsze, shift) != (c.nsze, c.lba_shift) {
-        return Err("another namespace answers");
+        return Err(("another namespace answers", true));
     }
-    create_io(c).ok_or("the I/O queues were refused after the reset")?;
+    create_io(c).ok_or(("the I/O queues were refused after the reset", false))?;
     Ok(("controller reset, same namespace", Done::Missed))
 }
 
 /// `diskcmd::task_dead`: a controller that task `tid` had out comes back.
 pub fn task_dead(tid: u64) {
-    CTRL.dead(tid);
+    if CTRL.dead(tid) {
+        health().back();
+    }
 }
 
 /// Commands that missed their bound, and recoveries that worked.
@@ -404,8 +465,8 @@ pub fn closed() -> bool {
 pub fn reopen() -> bool {
     DEAD.store(false, Ordering::Release);
     DEAD_SAID.store(false, Ordering::Release);
-    MISSES.answered();
-    with_ctrl(0, |c| recover(c, None, false).map(|_| ()).map_err(|_| ())).is_ok()
+    health().forget();
+    with_ctrl(0, 0, |c| recovered(c, None, false).map(|_| ())).is_ok()
 }
 
 /// UNWINDPOISON (SR10338): why a command gave nothing. `Busy` = the controller's lock was not free inside the bound and
@@ -416,8 +477,8 @@ pub enum NvmeErr {
     Io,
 }
 
-/// The ONE way [`CTRL`] is had: on loan, preemption off, a bounded try, never an unbounded spin.
-fn with_ctrl<R>(lba: u64, f: impl FnOnce(&mut Ctrl) -> Result<R, ()>) -> Result<R, NvmeErr> {
+/// The ONE way [`CTRL`] is had: on loan, preemption off, a bounded try, never an unbounded spin. `f` runs on a quiet queue.
+fn with_ctrl<R>(lba: u64, bytes: usize, f: impl FnOnce(&mut Ctrl) -> Result<R, NvmeErr>) -> Result<R, NvmeErr> {
     // NVMEIRQWAIT (Z49): the caller's own mask, read before the hold masks (an unmasked caller's holds may sleep).
     // NVMEPREEMPTOFF (Z52): a holder asleep in `cq_wait` holds the preempt-off count, so no contender ever runs on its
     // CPU while it holds `CTRL`: the yield and the at-once refusal are retired; the busy line's bounded path stays.
@@ -438,14 +499,18 @@ fn with_ctrl<R>(lba: u64, f: impl FnOnce(&mut Ctrl) -> Result<R, ()>) -> Result<
         |mut lent| match &mut lent.val {
             Some(c) => {
                 c.sleep_ok = open;
-                if core::mem::take(&mut lent.stale) && !closed() {
-                    // The last holder's task died: its command may still be on the queue.
-                    match recover(c, None, false) {
-                        Ok((how, _)) => serial_println!("[nvme] recovered: {} (the last holder's task ended)", how),
-                        Err(why) => close(why),
-                    }
+                let h = health();
+                let until = h.out(bytes);
+                c.until = until;
+                if core::mem::take(&mut lent.stale) {
+                    c.lost = None; // the last holder's task died, and its queue indexes with it
+                    h.leave();
                 }
-                f(c).map_err(|()| NvmeErr::Io)
+                let r = if h.is_left() && !closed() { settle(c) } else { Ok(()) };
+                c.until = until;
+                let r = r.and_then(|()| f(c));
+                h.back();
+                r
             }
             None => Err(NvmeErr::Io),
         },
@@ -453,7 +518,7 @@ fn with_ctrl<R>(lba: u64, f: impl FnOnce(&mut Ctrl) -> Result<R, ()>) -> Result<
 }
 
 /// One READ/WRITE of `bytes` (whole blocks, <= `max_xfer`) between the namespace and the bounce.
-fn io_cmd(c: &mut Ctrl, opc: u32, lba: u64, bytes: usize) -> Result<(), ()> {
+fn io_cmd(c: &mut Ctrl, opc: u32, lba: u64, bytes: usize) -> Result<(), NvmeErr> {
     let pages = (bytes + PAGE - 1) / PAGE;
     let prp1 = c.bounce;
     let prp2 = if pages <= 1 {
@@ -470,7 +535,7 @@ fn io_cmd(c: &mut Ctrl, opc: u32, lba: u64, bytes: usize) -> Result<(), ()> {
     };
     let nlb = (bytes >> c.lba_shift) as u32;
     if nlb == 0 {
-        return Err(());
+        return Err(NvmeErr::Io);
     }
     let mut cmd = [0u32; 16];
     cmd[0] = opc;
@@ -488,17 +553,22 @@ fn io_cmd(c: &mut Ctrl, opc: u32, lba: u64, bytes: usize) -> Result<(), ()> {
     submit(c, &mut cmd, bytes).map(|_| ())
 }
 
+/// Only a call that sent nothing may say Busy.
+fn started(done: usize, r: Result<(), NvmeErr>) -> Result<(), NvmeErr> {
+    if done == 0 { r } else { r.map_err(|_| NvmeErr::Io) }
+}
+
 /// Move `len` bytes (whole blocks) at `lba`, chunked by `max_xfer`, through the bounce.
 fn transfer(lba: u64, ptr: *mut u8, len: usize, write: bool) -> Result<(), NvmeErr> {
-    with_ctrl(lba, |c| {
+    with_ctrl(lba, len, |c| {
         let bs = 1usize << c.lba_shift;
         if len == 0 || len % bs != 0 {
-            return Err(());
+            return Err(NvmeErr::Io);
         }
         let blocks = (len / bs) as u64;
         match lba.checked_add(blocks) {
             Some(end) if end <= c.nsze => {}
-            _ => return Err(()),
+            _ => return Err(NvmeErr::Io),
         }
         let per = (c.max_xfer / bs).max(1) * bs;
         let mut done = 0usize;
@@ -507,7 +577,7 @@ fn transfer(lba: u64, ptr: *mut u8, len: usize, write: bool) -> Result<(), NvmeE
             let at = lba + (done / bs) as u64;
             if write {
                 unsafe { core::ptr::copy_nonoverlapping(ptr.add(done) as *const u8, c.bounce as *mut u8, n) };
-                io_cmd(c, IO_WRITE, at, n)?;
+                started(done, io_cmd(c, IO_WRITE, at, n))?;
             } else {
                 io_cmd(c, IO_READ, at, n)?;
                 unsafe { core::ptr::copy_nonoverlapping(c.bounce as *const u8, ptr.add(done), n) };
@@ -653,6 +723,8 @@ fn bring_up(bus: u8, slot: u8, func: u8, vend: u16, devid: u16, bar0: u64) -> Op
         nsze: 0,
         mn: [b' '; 40],
         sleep_ok: false,
+        until: diskcmd::Until::never(),
+        lost: None,
     };
 
     if !enable(&mut c) {
@@ -665,7 +737,7 @@ fn bring_up(bus: u8, slot: u8, func: u8, vend: u16, devid: u16, bar0: u64) -> Op
     cmd[6] = bounce as u32;
     cmd[7] = (bounce >> 32) as u32;
     cmd[10] = 1;
-    admin(&mut c, &mut cmd, diskcmd::bound_ms(Kind::Admin, PAGE)).ok()?;
+    admin(&mut c, &mut cmd, ADMIN_MS).ok()?;
     let id = unsafe { core::slice::from_raw_parts(bounce as *const u8, PAGE) };
     c.mn.copy_from_slice(&id[24..64]);
     let mdts = id[77] as usize;
@@ -688,9 +760,9 @@ fn bring_up(bus: u8, slot: u8, func: u8, vend: u16, devid: u16, bar0: u64) -> Op
 }
 
 /// Disable the controller (its firmware driver usually leaves it enabled; a recovery finds it so), give it empty admin
-/// and I/O rings, enable it. Both waits are `CAP.TO`'s. Once `CSTS.RDY` is 0 it touches no host memory.
+/// and I/O rings, enable it. Both waits are `CAP.TO`'s, inside the call's bound. Once `CSTS.RDY` is 0 it touches no host memory.
 fn enable(c: &mut Ctrl) -> bool {
-    let (bar0, to_ms) = (c.bar0, c.to_ms);
+    let (bar0, to_ms) = (c.bar0, c.until.of(c.to_ms));
     let cc = r32(bar0, REG_CC);
     if cc & CC_EN != 0 {
         w32(bar0, REG_CC, cc & !CC_EN);
@@ -714,7 +786,7 @@ fn enable(c: &mut Ctrl) -> bool {
     w64(bar0, REG_ACQ, c.admin.cq);
     w32(bar0, REG_CC, CC_IOCQES | CC_IOSQES);
     w32(bar0, REG_CC, CC_IOCQES | CC_IOSQES | CC_EN);
-    let ready = wait_ms(to_ms, || r32(bar0, REG_CSTS) & (CSTS_RDY | CSTS_CFS) != 0);
+    let ready = wait_ms(c.until.of(c.to_ms), || r32(bar0, REG_CSTS) & (CSTS_RDY | CSTS_CFS) != 0);
     let csts = r32(bar0, REG_CSTS);
     if !ready || csts & CSTS_CFS != 0 || csts & CSTS_RDY == 0 {
         serial_println!("[nvme] enable timeout csts={:#010x} to_ms={}", csts, to_ms);
@@ -730,7 +802,8 @@ fn identify_ns(c: &mut Ctrl, at: u64) -> Option<(u64, u32)> {
     cmd[1] = 1;
     cmd[6] = at as u32;
     cmd[7] = (at >> 32) as u32;
-    admin(c, &mut cmd, diskcmd::bound_ms(Kind::Admin, PAGE)).ok()?;
+    let bound = c.until.of(ADMIN_MS);
+    admin(c, &mut cmd, bound).ok()?;
     // SAFETY: `at` is one of this driver's own DMA pages and the command that wrote it has completed.
     let ns = unsafe { core::slice::from_raw_parts(at as *const u8, PAGE) };
     let mut nsze_b = [0u8; 8];
@@ -742,7 +815,7 @@ fn identify_ns(c: &mut Ctrl, at: u64) -> Option<(u64, u32)> {
 
 /// CREATE I/O CQ (qid 1, physically contiguous, interrupts on at vector 0 — NVMEMSIX, Z45), then CREATE I/O SQ on it.
 fn create_io(c: &mut Ctrl) -> Option<()> {
-    let bound = diskcmd::bound_ms(Kind::Admin, 0);
+    let bound = c.until.of(ADMIN_MS);
     let qsz = ((c.io.depth - 1) as u32) << 16;
     let mut cmd = [0u32; 16];
     cmd[0] = ADM_CREATE_IO_CQ;
@@ -808,7 +881,7 @@ pub fn selftest() {
         }
     };
     let bs = dev.block_size as usize;
-    let held = with_ctrl(0, |c| Ok(c.mn));
+    let held = with_ctrl(0, 0, |c| Ok(c.mn));
     let mn = held.unwrap_or([b' '; 40]);
     let identify = held.is_ok() && dev.num_blocks > 0 && !trimmed(&mn).is_empty();
 
@@ -867,7 +940,7 @@ fn scratch_rw(lba: u64, bs: usize) -> &'static str {
     for (i, b) in pat.iter_mut().enumerate() {
         *b = (i as u64 ^ lba.wrapping_mul(0x9E37_79B9) ^ (i as u64 >> 9)) as u8;
     }
-    let expect = match with_ctrl(lba, |c| Ok(len.div_ceil((c.max_xfer / bs).max(1) * bs) as u32)) {
+    let expect = match with_ctrl(lba, 0, |c| Ok(len.div_ceil((c.max_xfer / bs).max(1) * bs) as u32)) {
         Ok(n) => n,
         Err(_) => return "bad:busy",
     };
@@ -902,7 +975,7 @@ fn scratch_rw(lba: u64, bs: usize) -> &'static str {
 /// NVM Flush (opcode 0x00) on namespace 1, through the one hold — what `block::flush_nvme` forwards, the
 /// K8a pre-flip barrier of a UnaFS root on the NVMe.
 pub(crate) fn flush() -> Result<(), NvmeErr> {
-    with_ctrl(0, |c| {
+    with_ctrl(0, 0, |c| {
         let mut cmd = [0u32; 16];
         cmd[0] = IO_FLUSH;
         cmd[1] = 1; // NSID 1
@@ -1104,7 +1177,7 @@ pub static DECLINED: core::sync::atomic::AtomicBool = core::sync::atomic::Atomic
 #[cfg(feature = "witness")]
 pub fn retry_write_leg() -> &'static str {
     let Some(dev) = crate::drivers::block::nvme_info() else { return "skip(no-disk)" };
-    let mn = with_ctrl(0, |c| Ok(c.mn)).unwrap_or([0; 40]);
+    let mn = with_ctrl(0, 0, |c| Ok(c.mn)).unwrap_or([0; 40]);
     let lba = dev.num_blocks.saturating_sub(SCRATCH_FROM_END);
     let rooted = crate::drivers::block::nvme_root_grant().is_some_and(|(a, b)| lba <= b && lba + SCRATCH_BLOCKS > a);
     if !mn.starts_with(QEMU_MN) || rooted || dev.num_blocks < SCRATCH_FROM_END * 2 {

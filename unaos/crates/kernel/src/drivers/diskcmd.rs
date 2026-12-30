@@ -6,23 +6,26 @@
 //! DISKSLOW (LEDGER SR10840). Until now one command that took more than a second closed the disk until restart. A drive
 //! that cleans its flash under a heavy build pauses for longer than that and is well.
 //!
-//! * [`bound_ms`] sizes the wait to the command. Neither ATA (ACS) nor NVMe gives a command a longest time; ACS says of
-//!   FLUSH CACHE that it may take more than 30 s. The figures are this file's, with the reason beside each.
+//! * [`attempt_ms`] sizes the wait to the command. Neither ATA (ACS) nor NVMe gives a command a longest time. The figures
+//!   are this file's, with the reason beside each.
 //! * A miss is followed by the controller's own recovery (`ahci::recover`, `nvme::recover`), then the SAME command is
-//!   issued once more ([`ATTEMPTS`]). The holder keeps the disk throughout and one command is outstanding at a time, so
+//!   issued once more ([`attempts`]). The holder keeps the disk throughout and one command is outstanding at a time, so
 //!   no later write can pass the one that is tried again; and it is tried again only when the controller has let go of
 //!   the first (engine stopped and link reset; completion seen, or controller disabled), so the first cannot land late.
+//! * DISKBOUND (SR10860): all of it, waits, reset and second try, ends inside [`CALL_MS`]; then the caller has its error.
+//!   What is not back by then is left as it is ([`Health::leave`]) and the next caller goes on with it before anything else,
+//!   the DMA buffer untouched until the controller is quiet.
 //! * A command the device ANSWERED with an error is never tried again here. For a flush that matters: the drive may have
 //!   dropped what it could not write, and a second flush would then answer Ok for data that is gone.
-//! * A disk is closed only when its recovery fails, or when [`STRIKES`] commands in a row missed every attempt although
-//!   each recovery succeeded (it answers a reset and does no work).
+//! * A disk is closed when another one answers in its place, or when [`STRIKES`] commands in a row came to nothing.
 //!
 //! [`Loan`]: a command runs with NO lock held. The holder takes the disk's record out under a short masked lock and puts
 //! it back after; a caller that finds it out waits its own bound and is told Busy. If the holder's task dies the record
 //! comes back marked `stale`, and the next holder recovers the controller before its own command.
 
 use crate::drivers::masklock::MaskedMutex;
-use core::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering::*};
+use crate::drivers::block::wait::cycles_ms;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::*};
 
 /// What a command asks of the device.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -35,28 +38,158 @@ pub enum Kind {
 }
 
 /// The issue and one more.
-pub const ATTEMPTS: u32 = 2;
-/// Commands in a row that missed every attempt before a disk that still answers its resets is closed.
+pub fn attempts(_: Kind) -> u32 {
+    2
+}
+/// Commands in a row that came to nothing before the disk is closed.
 pub const STRIKES: u32 = 3;
 /// How long another caller waits for a held disk before it is told Busy (it issued nothing and may ask again).
 pub const T_HOLD_MS: u64 = 1_500;
 
-/// How long one attempt of a command may take, in ms, for `bytes` of data.
-pub fn bound_ms(kind: Kind, bytes: usize) -> u64 {
+/// DISKBOUND (SR10860): the most one call on a disk may take, everything in it: a program that saves stands still for this
+/// long, and a person who sees nothing move for longer reaches for the power button. A drive's own pauses (cleaning its
+/// flash, a weak sector) are a few seconds.
+pub const CALL_MS: u64 = 15_000;
+/// The same while the disk is in trouble: a command missed inside the last [`TROUBLE_MS`]. One operation of the file system
+/// makes several calls, and waits the long time once.
+pub const TROUBLE_CALL_MS: u64 = 5_000;
+const TROUBLE_MS: u64 = 30_000;
+/// The same for the task that draws: six frames, and no reset.
+pub const RENDER_CALL_MS: u64 = 100;
+/// The most a reset may take of a call. An SSD is back in well under a second.
+pub const RECOVER_MS: u64 = 3_000;
+
+/// One MiB a second is slower than any disk these drivers serve.
+fn data_ms(bytes: usize) -> u64 {
+    (bytes as u64).div_ceil(1024)
+}
+
+/// How long one attempt of a command may take, in ms, for `bytes` of data, when the call has `left` ms.
+pub fn attempt_ms(kind: Kind, bytes: usize, left: u64) -> u64 {
+    if on_render() {
+        return left;
+    }
     let b = inject::bound();
     if b != 0 {
-        return b;
+        return b.min(left);
     }
-    // One MiB a second is slower than any disk these drivers serve.
-    let data = (bytes as u64).div_ceil(1024);
-    match kind {
-        Kind::Admin => 5_000,
+    let own = data_ms(bytes) + match kind {
+        Kind::Admin => 4_000,
         // A read waits behind the drive's own housekeeping, or its retries on a weak sector.
-        Kind::Read => 5_000 + data,
+        Kind::Read => 4_000,
         // A write waits for a block to be erased, and on a drive with a full cache for part of the cache to drain.
-        Kind::Write => 10_000 + data,
+        Kind::Write => 6_000,
         // The whole volatile cache goes to the medium.
-        Kind::Flush => 30_000,
+        Kind::Flush => 12_000,
+    };
+    own.min(left - (left / 3).min(RECOVER_MS)) // the reset is in the bound too
+}
+
+/// The end of a call, in TSC cycles.
+#[derive(Clone, Copy)]
+pub struct Until(u64);
+
+impl Until {
+    pub const fn never() -> Self {
+        Until(0)
+    }
+    pub fn after(ms: u64) -> Self {
+        Until(crate::arch::now_cycles().wrapping_add(cycles_ms(ms)).max(1))
+    }
+    /// What is left of it, in ms.
+    pub fn left(self) -> u64 {
+        if self.0 == 0 {
+            return u64::MAX;
+        }
+        let l = self.0.wrapping_sub(crate::arch::now_cycles()) as i64;
+        if l <= 0 { 0 } else { l as u64 / cycles_ms(1).max(1) }
+    }
+    /// The first `ms` of it.
+    pub fn first(self, ms: u64) -> Self {
+        Until::after(self.of(ms))
+    }
+    /// `ms` of it, or what is left.
+    pub fn of(self, ms: u64) -> u64 {
+        ms.min(self.left())
+    }
+}
+
+/// What one disk has been like. All of it is changed only by the task that has the disk out.
+pub struct Health {
+    strikes: AtomicU32,
+    /// When a command last missed (cycles, 0 = never).
+    missed_at: AtomicU64,
+    /// The disk is out since (cycles, 0 = it is here).
+    out_since: AtomicU64,
+    /// A command, or a reset that was not finished, is still on it.
+    left: AtomicBool,
+}
+
+/// AHCI ports by number, then the NVMe controller.
+static HEALTH: [Health; 33] = [const { Health::new() }; 33];
+pub const NVME: usize = 32;
+
+pub fn health(i: usize) -> &'static Health {
+    &HEALTH[i.min(NVME)]
+}
+
+/// DISKBOUND (SR10860): has a disk kept its caller for longer than the task that draws may wait? That task then does not
+/// wait for what the caller holds either (`renderwedge::wait_unlocked`).
+pub fn stuck() -> bool {
+    HEALTH.iter().any(|h| {
+        let t = h.out_since.load(Relaxed);
+        t != 0 && crate::arch::now_cycles().wrapping_sub(t) >= cycles_ms(RENDER_CALL_MS)
+    })
+}
+
+impl Health {
+    const fn new() -> Self {
+        Health {
+            strikes: AtomicU32::new(0),
+            missed_at: AtomicU64::new(0),
+            out_since: AtomicU64::new(0),
+            left: AtomicBool::new(false),
+        }
+    }
+    /// A caller has the disk out for `bytes`: when it must be done.
+    pub fn out(&self, bytes: usize) -> Until {
+        self.out_since.store(crate::arch::now_cycles().max(1), Relaxed);
+        let m = self.missed_at.load(Relaxed);
+        let trouble = m != 0 && crate::arch::now_cycles().wrapping_sub(m) < cycles_ms(TROUBLE_MS);
+        Until::after(match () {
+            _ if on_render() => RENDER_CALL_MS,
+            _ if trouble => TROUBLE_CALL_MS + data_ms(bytes),
+            _ => CALL_MS + data_ms(bytes),
+        })
+    }
+    pub fn back(&self) {
+        self.out_since.store(0, Relaxed);
+    }
+    /// The device answered, with success or with an error.
+    pub fn answered(&self) {
+        self.strikes.store(0, Relaxed);
+    }
+    pub fn missed(&self) {
+        self.missed_at.store(crate::arch::now_cycles().max(1), Relaxed);
+    }
+    /// A command came to nothing. `true`: one too many, the disk is to be closed.
+    pub fn strike(&self) -> bool {
+        self.strikes.fetch_add(1, Relaxed) + 1 >= STRIKES
+    }
+    /// The call ends with the controller not quiet: its DMA buffer is still the device's.
+    pub fn leave(&self) {
+        self.left.store(true, Release);
+    }
+    pub fn is_left(&self) -> bool {
+        self.left.load(Acquire)
+    }
+    pub fn quiet(&self) {
+        self.left.store(false, Release);
+    }
+    /// The fixtures only: the disk is as after its bring-up.
+    pub fn forget(&self) {
+        self.answered();
+        self.missed_at.store(0, Relaxed);
     }
 }
 
@@ -131,13 +264,15 @@ impl<T: Copy> Loan<T> {
         self.0.lock().val
     }
 
-    /// Task `tid` never runs again.
-    pub fn dead(&self, tid: u64) {
+    /// Task `tid` never runs again. `true`: it had the record out.
+    pub fn dead(&self, tid: u64) -> bool {
         let mut s = self.0.lock();
-        if s.holder == tid {
+        let had = s.holder == tid;
+        if had {
             s.holder = 0;
             s.stale = true;
         }
+        had
     }
 }
 
@@ -157,22 +292,6 @@ pub fn task_dead(tid: u64) {
     #[cfg(feature = "nvme")]
     crate::drivers::nvme::task_dead(tid);
     crate::drivers::sdhc::task_dead(tid);
-}
-
-/// The count of commands in a row that missed every attempt.
-pub struct Strikes(AtomicU32);
-impl Strikes {
-    pub const fn new() -> Self {
-        Strikes(AtomicU32::new(0))
-    }
-    /// The device answered, with success or with an error.
-    pub fn answered(&self) {
-        self.0.store(0, Relaxed);
-    }
-    /// `true`: one too many, the disk is to be closed.
-    pub fn missed(&self) -> bool {
-        self.0.fetch_add(1, Relaxed) + 1 >= STRIKES
-    }
 }
 
 /// What `tests diskslow` and `tests dongleboot` do to the commands of ONE task: the real command is issued, and its
@@ -244,6 +363,11 @@ pub mod inject {
         let r = arm(0, 1, 300, false, f);
         SKIP.store(0, Relaxed);
         (r, MISS.swap(0, Relaxed) == 0)
+    }
+
+    /// [`miss`] with the real bounds.
+    pub fn miss_long<R>(n: u32, f: impl FnOnce() -> R) -> R {
+        arm(0, n, 0, false, f)
     }
 
     /// Run `f`; its first `n` commands never complete. `dead`: nor does the recovery.

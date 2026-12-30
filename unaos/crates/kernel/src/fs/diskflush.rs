@@ -16,7 +16,7 @@
 //! * `Err(Failed::Busy)`: another program has the disk, NOTHING was asked of it; ask again for as long as the caller may wait.
 //!   `Err(Failed::Io)`: the disk refused, or it did not answer and is being recovered: what was written since the last flush
 //!   that answered may be gone. Asking again does not bring it back, so the error goes to the program.
-//! * It may take 30 s (`diskcmd::bound_ms`). Call it from a task, with interrupts on and no lock held.
+//! * It may take 15 s (`diskcmd::CALL_MS`). Call it from a task, with interrupts on and no lock held.
 
 use crate::drivers::block::{self, Barrier, BlockError, BlockHandle};
 use crate::fs::fat::{self, BlockSource};

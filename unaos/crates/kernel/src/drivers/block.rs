@@ -6061,10 +6061,9 @@ fn ahci_err(e: crate::drivers::ahci::PortErr) -> BlockError {
 #[cfg(target_arch = "x86_64")]
 const STARTED_MS: u64 = 1_500;
 /// The same for a caller with interrupts on (it gives its core away while it asks). DISKSLOW (SR10840): another program's
-/// command may be on the disk twice for `diskcmd::bound_ms` (a flush: 30 s) with a recovery between, and is not a reason to
-/// call a landed root record unsure.
+/// call may have the disk for `diskcmd::CALL_MS`, and is not a reason to call a landed root record unsure.
 #[cfg(target_arch = "x86_64")]
-const STARTED_LONG_MS: u64 = 75_000;
+const STARTED_LONG_MS: u64 = crate::drivers::diskcmd::CALL_MS + 2_000;
 
 /// One step of a disk write. `Busy` promises that NOTHING was written, so only the first sector may answer it. Once a
 /// sector is on the disk (`started`) a busy port is asked again for [`STARTED_MS`] ([`STARTED_LONG_MS`]), then the answer is `BusyLanded`: a

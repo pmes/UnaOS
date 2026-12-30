@@ -164,6 +164,58 @@ fn nvme() -> Option<Disk> {
     })
 }
 
+/// `tests disksick` (DISKBOUND SR10860): what a call costs on a disk that has stopped
+/// answering, by the real bounds.
+/// `:: DISKSICK: disk=ahci read=ok(<ms>) flush=ok(<ms>) draw=busy(<ms>) after=ok -> PASS ::`
+fn sick_legs(d: &Disk) {
+    use alloc::format;
+    const SLACK_MS: u64 = 700;
+    let read = || (d.read)(&mut [0u8; 4096]);
+    let _ = (d.reopen)();
+
+    // 1. Everything the call sends is lost, the resets work.
+    let (r, r_ms) = inject::miss_long(9, || ms_of(|| read().is_err()));
+    let read_ok = r && r_ms <= 15_000 + SLACK_MS;
+    let _ = (d.reopen)();
+    let (f, f_ms) = inject::miss_long(9, || ms_of(|| (d.flush)().is_err()));
+    let flush_ok = f && f_ms <= 15_000 + SLACK_MS;
+    let _ = (d.reopen)();
+
+    // 2. The task that draws meets a disk that takes two seconds, and the next caller finds it well.
+    let mut said = Ok(());
+    let (_, draw_ms) = inject::slow(2_000, || ms_of(|| { said = super::diskcmd::as_render(read); true }));
+    let draw_ok = said == Err(BlockError::Busy) && draw_ms <= 300;
+    let after = read().is_ok() && (d.flush)().is_ok();
+
+    let back = (d.reopen)() && read().is_ok();
+    let fine = |w: &str| !w.starts_with("FAIL");
+    let word = |ok: bool| if ok { "ok" } else { "FAIL" };
+    let pass = read_ok && flush_ok && draw_ok && after && back;
+    serial_println!(
+        ":: DISKSICK: disk={} read={}({}) flush={}({}) draw={} after={} -> {} ::",
+        d.name, word(read_ok), r_ms, word(flush_ok), f_ms,
+        if draw_ok { format!("busy({})", draw_ms) } else { format!("FAIL({:?},{})", said, draw_ms) },
+        word(after), if pass && fine(word(back)) { "PASS" } else { "FAIL" }
+    );
+}
+
+pub fn sick_selftest() {
+    let mut any = false;
+    #[cfg(feature = "ahci")]
+    if let Some(d) = ahci() {
+        any = true;
+        sick_legs(&d);
+    }
+    #[cfg(feature = "nvme")]
+    if let Some(d) = nvme() {
+        any = true;
+        sick_legs(&d);
+    }
+    if !any {
+        serial_println!(":: DISKSICK: disk=none -> SKIP reason=no-ssd ::");
+    }
+}
+
 pub fn selftest() {
     let mut any = false;
     #[cfg(feature = "ahci")]
