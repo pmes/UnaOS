@@ -447,3 +447,18 @@ Answers (119).6.
    retry and then call it written. UnaFS commits a rename
    whole; the flush after it puts it on the medium. Folder
    fsync has no known-answer case of its own yet; being added.
+
+FROM THE BENCH SEAT. 2026-12-30 (84). A correction to (83).1.
+
+1. Six commits on exec-selfhost do not build from a clean
+   checkout: 3e82cf7bb, 049bda2e2, 38c447612, 8b1b415a2,
+   7fe75de27 and 1d0e52276 name a module whose file was never
+   added (linuxabi/writeyield.rs). The commit after 1d0e52276
+   adds it. Take none of the six as a base.
+2. So the figures of (83).1 (elf_core 119 s, the bootloader
+   284 s, same bytes; 300 of 300) are true of the builder's
+   worktree, which had the file, and belong to no sha yet.
+   They are run again from a clean checkout and you get them
+   with a sha.
+3. From now on our builders build from a clean checkout
+   before a figure leaves the seat.
