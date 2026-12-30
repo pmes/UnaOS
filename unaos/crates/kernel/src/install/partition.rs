@@ -1040,7 +1040,7 @@ pub fn run_fixture(_: crate::census::TestLane) -> bool {
         Err(r) => r.say("disk"),
         Ok(()) => {
             serial_println!(
-                ":: INSTALL: whole-disk target ACCEPTED on a disk with no foreign volumes — the fixture expects a refusal here => FAIL ::"
+                ":: INSTALL: whole-disk target ACCEPTED, a refusal was due => FAIL ::"
             );
             return true;
         }
@@ -1320,13 +1320,15 @@ fn sata_fixture() -> bool {
                 }
             }
             Err(_) => serial_println!(
-                ":: INSTALL: sata port={} carries no parseable GPT — not a partition-install disk ::",
+                ":: INSTALL: sata port={} carries no parseable GPT ::",
                 port
             ),
         }
     }
     let Some((port, mut disk, c)) = chosen else { return false };
 
+    #[cfg(all(feature = "ahciroot", feature = "witness"))]
+    if crate::fs::notrun::root_disk(port) { return true; }
     let id_str = disk.id();
     let sel = disk.identity();
     serial_println!(":: INSTALL: fixture start — SATA port={} carries a valid GPT ::", port);
@@ -1340,7 +1342,7 @@ fn sata_fixture() -> bool {
         Err(r) => r.say("disk"),
         Ok(()) => {
             serial_println!(
-                ":: INSTALL: whole-disk target ACCEPTED on a disk with no foreign volumes — the fixture expects a refusal here => FAIL ::"
+                ":: INSTALL: whole-disk target ACCEPTED, a refusal was due => FAIL ::"
             );
             return true;
         }

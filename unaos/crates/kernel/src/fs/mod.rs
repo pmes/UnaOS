@@ -223,6 +223,9 @@ pub mod battery;
 /// HELDHOME (LEDGER SR10305): set-aside home folders — closed, remembered, and given back by an administrator.
 #[cfg(feature = "login")]
 pub mod heldhome;
+/// NOTRUN (LEDGER SR10716): the fixtures this image cannot judge — test code, compiled into witness images only.
+#[cfg(feature = "witness")]
+pub mod notrun;
 /// HELDHOME (LEDGER SR10305): `tests heldhome` — test code, compiled into test images only.
 #[cfg(all(feature = "login", feature = "witness", feature = "tests-at-boot"))]
 pub mod heldwit;

@@ -147,6 +147,8 @@ impl Drop for DiskTurn {
 /// check that failed, SKIPs with the name and nothing is touched); then every one of those names it left is removed. A
 /// folder on no mounted volume cannot hold a name before the run, and nothing is removed from it after.
 fn call(name: &'static str, f: fn()) {
+    #[cfg(feature = "witness")]
+    if crate::fs::notrun::said(name) { return; }
     let _turn = DiskTurn::take(name);
     let before = *BEFORE.lock();
     let _seat = before.and_then(|b| b(name));
