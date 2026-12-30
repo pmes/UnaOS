@@ -183,6 +183,9 @@ pub fn exported(frames: u64, dir: &str, silent: bool, out: &LeftOut) -> String {
     if out.cut {
         s.push_str(" The sound of one or more clips stops early, because it is damaged.");
     }
+    if out.skipped {
+        s.push_str(" Part of a file this edit uses is damaged. That part is skipped.");
+    }
     s
 }
 

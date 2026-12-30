@@ -29,6 +29,9 @@ fn an_export_says_what_is_not_in_it_how_much_and_why() {
     // C67: nine minutes of silence are not eight pieces
     let cut = LeftOut { n: 25_000, why: Cause::Damaged, grey: false, cut: true, skipped: false };
     assert_eq!(exported(1, "/a", false, &cut), "Exported 1 frame to /a. 25000 pictures or pieces of sound were left out, because they are damaged. The sound of one or more clips stops early, because it is damaged.");
+    // C79: damage the demuxers passed over
+    let skipped = LeftOut { skipped: true, ..NONE };
+    assert_eq!(exported(1, "/a", false, &skipped), "Exported 1 frame to /a. Part of a file this edit uses is damaged. That part is skipped.");
 }
 
 #[test]

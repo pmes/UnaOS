@@ -51,8 +51,8 @@ impl Damaged {
     pub fn count(&self) -> u64 {
         self.all.load(Relaxed)
     }
-    /// What a person is told of them (budget.rs `words`).
-    pub fn left(&self) -> LeftOut {
+    /// What a person is told of them (budget.rs `words`), but for what the demuxers passed over ([`Reels::left`]).
+    fn left(&self) -> LeftOut {
         let (n, large, other) = (self.count(), self.large.load(Relaxed), self.other.load(Relaxed));
         let why = match (large, other) {
             (0, 0) => Cause::Damaged,

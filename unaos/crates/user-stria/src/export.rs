@@ -6,7 +6,8 @@
 // SYS_PATH_WRITE, the room, and the keys while it runs.
 //
 // `stria export` ends with 0: all of the edit is in it; 1: it was not made; 2: it was made, and parts of the edit were left out,
-// or are grey or silent (the wire says how many and why, and the window's line too).
+// or are grey or silent (the wire says how many and why, and the window's line too), or a file of it is damaged in a place the demuxer
+// passed over (C79; `left_out=` does not count it, `skipped=` says it).
 //
 // `export [<folder>] [<words>]` on the entry line, or `stria export <edl> [<folder> | <file>] [<words>]`: the words are export_core's
 // one table; the folder is `<the edit's name>-export` beside the edit when none is given; both marks set, their range. A name
@@ -17,7 +18,7 @@
 // that fills stops the export, and what it wrote is removed.
 //
 // Wire: `:: STRIA: export dir=<d> <words> ticks=<n> ::`, `:: STRIA: export done frames=<n> files=<n> bytes=<n> ms=<n> left_out=<n>
-// why=<none|damaged|large|mixed> silent=<n> ::`, `:: STRIA: export stopped why=<w> ::`.
+// why=<none|damaged|large|mixed> skipped=<0|1> silent=<n> ::`, `:: STRIA: export stopped why=<w> ::`.
 
 use alloc::boxed::Box;
 use alloc::rc::Rc;
@@ -106,7 +107,7 @@ impl Files for Folder {
 /// How an export ended.
 pub struct End {
     pub ok: bool,
-    /// All of the edit is in it: nothing was left out, grey or silent.
+    /// All of the edit is in it: nothing was left out, grey or silent, and no file of it has damage that was passed over.
     pub whole: bool,
     /// The window's close was asked for.
     pub quit: bool,
@@ -184,9 +185,9 @@ pub fn run(e: &mut Edit, win: &mut Win, line: &str) -> End {
     let mut whole = false;
     match r {
         Ok((dir, rep, silent)) => {
-            let left = e.p.reels.damaged.left();
+            let left = e.p.reels.left();
             whole = silent == 0 && left.word() == "none";
-            Line::new(b":: STRIA: export done frames=").dec(rep.frames as i64).put(b" files=").dec(rep.files as i64).put(b" bytes=").dec(rep.bytes as i64).put(b" ms=").dec(now_ms().saturating_sub(t) as i64).put(b" left_out=").dec(left.n as i64).put(b" why=").put(left.word().as_bytes()).put(b" silent=").dec(silent as i64).put(b" ::").wire();
+            Line::new(b":: STRIA: export done frames=").dec(rep.frames as i64).put(b" files=").dec(rep.files as i64).put(b" bytes=").dec(rep.bytes as i64).put(b" ms=").dec(now_ms().saturating_sub(t) as i64).put(b" left_out=").dec(left.n as i64).put(b" why=").put(left.word().as_bytes()).put(b" skipped=").dec(left.skipped as i64).put(b" silent=").dec(silent as i64).put(b" ::").wire();
             let say = said::exported(rep.frames as u64, &dir, silent > 0, &left);
             if !whole {
                 e.p.over = Some(say.clone());

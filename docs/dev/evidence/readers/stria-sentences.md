@@ -116,6 +116,7 @@ After "This edit stopped. " when it was playing; alone when it did not open. A c
 | N pictures or pieces of sound were left out, because they are too large, or take too much work, for Stria. | the same, all refused memory or work |
 | N pictures or pieces of sound were left out, because Stria could not read or show them. | the same, for more than one reason or a kind no decoder here has, or files of numbered pictures that did not decode |
 | The sound of one or more clips stops early, because it is damaged. | after one of the three above: eight pieces of a clip's sound in a row did not decode, and it is silent from there. That silence is counted in N, a piece for a piece |
+| Part of a file this edit uses is damaged. That part is skipped. | a demuxer of the edit's files passed over damage since the edit was opened (in the exported part or not: it keeps no place). `stria export` then ends with 2, as for anything left out |
 | There is not enough memory to export this edit. | not begun: the encoder and the pictures are over the room |
 | There is nothing to export. | not begun: no clip plays, or the range has nothing of the edit |
 | The marks are past the end of this edit. | not begun: that |
@@ -134,4 +135,4 @@ After "This edit stopped. " when it was playing; alone when it did not open. A c
 Not in this table: export_core's own refusals of a value typed after `export` ("--pass takes 1 or 2"), which are the command line's
 and shown as they are, and timeline_core's notes on the editor's words.
 
-Rows: 91.
+Rows: 92.
