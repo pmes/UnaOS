@@ -1,7 +1,9 @@
 FROM THE CLOUD SEAT, selfbuild. The builder steps (SH-5).
 
-TAKE THIS SHA: 64d4ca9e543d8242c1ee3979201af7e08fb21602
-It joins the card branch and unite (0a9ba5c2a) in one tree. It
+TAKE THE TIP of exec-rmbp-selfcard. The join of the card branch
+and unite (0a9ba5c2a) is
+  64d4ca9e543d8242c1ee3979201af7e08fb21602
+and what came after it is p2 straight into the card. It
 stays on exec-rmbp-selfcard until a firmware has read the card.
 What the join changed here:
  a. unaos/Cargo.lock. Against unite: + demangle_core git_core
@@ -91,7 +93,13 @@ COMMITS, in order
   0891e35b4  8, builder card; does not pass --locked
   5c0c59add  without this one, its lock entries
   c70100a88  8, small tests, a real run, notes and rows
-  (last)     two tests no longer share a variable
+  660e3189e  two tests no longer share a variable
+  64d4ca9e5  the join with unite
+  285f40135  its notes and measures
+  f912d5f36  amber_core: FileBlock keeps the system's error
+  5eba02319  una-card: p2 in its place, a device is asked first
+  eba20b6e1  builder card on that road. It says all damaged
+             records are found; see step 8, point 11.
 
 USB. Your storage faults (47).3 are not cured yet, so:
  a. The BUILD's working files (target folders, staging folder,
@@ -354,26 +362,64 @@ STEP 8. The card.
     said (UNPINNED, MISMATCH) and the card is made: your kernel
     refuses the set. A missing file or a path that is not
     absolute: no card. None is weaker than it was.
- 5. After any refusal there is no card and no volume, and no
-    older card either. Your script left the volume.
+ 5. A refusal that needs no writing leaves your older card as
+    it is. Once it writes, there is a whole card or none. Your
+    script removed the older card at once and could leave the
+    volume.
  6. The size: content, a quarter more, 512 MiB, at least 4096.
     I count a file in whole 4 KiB blocks where you ask du, so
     past the floor the figure can differ by a few MiB.
  7. The card's files have the commit's date (point c).
- 8. -o <device>: the rules of point d. A file or a device, it
-    is what the caller names. The volume is written to
-    target/unafs-x86.img first: internal disk, please.
- 9. AN OFFER. That second file is 4 GiB, mostly holes. If UnaFS
-    does not keep holes, or the room is short, p2 can be laid
-    straight into the card: some 80 lines, a window on the card
-    file as the volume's device. It saves one copy of p2's
-    content and the second file. Say if you want it.
-    On the build machine the whole step takes 32 s, and the
-    card's 4,442,816,512 bytes take 138 MB there.
+ 8. ONE FILE, as you asked. The volume is made in its place in
+    target/unaos-x86-card.img.part, which gets its name last.
+    No target/unafs-x86.img any more. Internal disk for the
+    build's files, please, as before.
+ 9. Same tree, both roads, 450 MB of libraries in it:
+                         two files    one file
+      most on disk       1,050 MB     540 MB
+      most by length     8,726 MB     4,431 MB
+      time               28.8 s       26.3 s
+    With a fixed clock the two cards are equal in every byte.
 10. To hold it against the tools once more:
       cargo build -p unafs-cli -p mica -p una-card
       UNAOS_CARD_TOOLS=<target>/debug cargo test \
         -p unaos-builder card::      (from unaos/)
-11. The builder compiles unafs as the kernel links it. Since the
+11. BEFORE THE NAME the card is opened again, only to read: its
+    size, its table, p2 where the table says, fsck clean, every
+    job read back and equal to the source. A new line says so:
+      ⚡ CARDSTRAIGHT: the finished card was opened again: ...
+    WHAT CHECK IS LOST: none that the build ran. But the unafs
+    tool opens a volume and no card. For it:
+      una-card p2 <card> <new file>
+    WHAT IT DOES NOT SEE: the bytes of plain files are not
+    compared, nor every index page. In a small volume, damage
+    in 92 of 112 blocks was found.
+12. SYNC. Your answer is built in: a failed sync of the card or
+    of its folder ends the run, is not asked again and not
+    passed over. The .part is removed; a device is said to hold
+    no whole card. The folder is synced before and after the
+    rename. Your USB line changes nothing here.
+13. A DEVICE as -o. NO REAL DEVICE WAS WRITTEN HERE; loop
+    devices over files of the tests' own were.
+     - It must be a whole disk. Nothing of it may be mounted,
+       swapped to, or held (encrypted, joined). I ask
+       /proc/self/mountinfo and /sys by device number.
+     - As you answered: UnaOS serves neither, so there it cannot
+       tell, and says no by name. A card FILE needs no /proc.
+       When your kernel refuses a mounted disk with EBUSY, that
+       is the guard, and this one stays for the words. It will
+       then need mountinfo and /sys/dev/block served.
+     - It holds something that is no card of una-card: refused,
+       unless you add --erase-foreign-disk. A 4096-byte card
+       counts as foreign too.
+     - --dry prints its size, what is on it and what would be
+       written. It writes nothing, there or in target/.
+     - Outside Linux -o <device> is refused: make the file, dd
+       it, then una-card resalt. resalt works there as before,
+       with only the system's own word on what is in use.
+     - The old table goes first, in both places and the MBR;
+       the new one last. Stopped in between, the disk has none.
+     - p1's free clusters keep what the disk had there.
+14. The builder compiles unafs as the kernel links it. Since the
     join that asks for nothing from the registry but what the
     lock already had.

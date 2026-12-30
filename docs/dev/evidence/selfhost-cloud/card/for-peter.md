@@ -19,6 +19,12 @@ machine against the way it is done today:
 - **The card itself** is put together by one program where
   thirteen ran before. A card made both ways holds the same
   files, the same 5,140 job records and the same boot part.
+- **It takes half the room.** The card is made in one file, not
+  two. When it is done it is opened again and checked.
+- **It will not wipe the wrong disk.** It writes to a disk only
+  if you name it and nothing on it is in use. If the disk holds
+  something that is not a UnaOS card, you must also say that it
+  may be erased.
 - **Two cards no longer get mixed up.** A card written to a stick
   can be given an identity of its own.
 - **Files on the card carry the date of the source**, not 1980.

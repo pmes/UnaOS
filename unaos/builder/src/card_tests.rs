@@ -40,6 +40,7 @@ impl Small {
         for (_, f) in jobs_core::LEDGERS.iter().chain(jobs_core::QUEUES.iter()) {
             put(root.join(f), "# none\n");
         }
+        put(root.join(jobs_core::QUEUES[0].1), "# queue\n\n## Next\n\n· **ALPHA** a job\n· **BETA** another\n");
         put(root.join("unaos/fixtures/TESTS.LIST"), "fs\n");
         for (f, data) in [("kernel.elf", "kernel"), ("EFI/BOOT/BOOTX64.EFI", "loader"), ("APPS/STAT.ELF", "stat"), ("LIB/rustc/a.so", "library"), ("system/fonts/A.ttf", "font")] {
             put(t.join("x86_64_esp").join(f), data);
@@ -315,10 +316,49 @@ fn a_damaged_volume_is_found() {
     // Each block that is in use, spoiled in its first bytes, one at a time: a file's bytes are not looked at, and all else is.
     let used: Vec<usize> = (0..good.len()).step_by(4096).filter(|&i| good[i..i + 4096].iter().any(|b| *b != 0)).collect();
     let quiet: Vec<usize> = used.iter().copied().filter(|&i| ask(spoil(i)).is_ok()).collect();
-    let files: Vec<Vec<u8>> = tree_of(&s.at("p2")).into_values().filter_map(|v| v.0).filter(|d| !d.is_empty()).collect();
-    let other: Vec<_> = quiet.iter().filter(|&&i| !files.iter().any(|f| f.chunks(4096).any(|c| good[i..].starts_with(c)))).collect();
-    println!("{} blocks in use, {} may change unseen, {} of them no file's", used.len(), quiet.len(), other.len());
-    println!("{:x?}", other.iter().map(|&&i| (i / 4096, String::from_utf8_lossy(&good[i..i + 12]).into_owned())).collect::<Vec<_>>());
+    println!("{} blocks in use; {} of them may change in their first byte unseen (a file's bytes, index pages, freed blocks)", used.len(), quiet.len());
+    assert!(quiet.len() * 4 < used.len());
+    // What only fsck's own verdict tells: a volume that reads, and does not agree with itself.
+    assert!(used.iter().any(|&i| [0x10, 0x64, 0x28].iter().any(|o| ask(spoil(i + o)).is_err_and(|e| e.contains("fsck: the volume is not clean")))));
+    // A job that is gone from a queue: the export to git has no queue in it, so the count tells.
+    let mut b = amber_core::block::MemBlock::from_bytes(good.clone());
+    let queued = jobs.recs.iter().find(|r| r.path().contains("/queue/")).expect("no job in a queue");
+    let mut fs = mount(&mut b).unwrap();
+    let (dir, name) = (fs.resolve_path(&queued.dir()).unwrap(), queued.path().rsplit('/').next().unwrap().to_string());
+    fs.unlink(dir, &name).unwrap();
+    drop(fs);
+    let e = check(&a, &mut b, &jobs).unwrap_err();
+    assert!(e.contains("the jobs: the volume's export differs"), "{e}");
+}
+
+/// The volume's commits reach the disk: what unafs flushes, the seam under it flushes.
+#[test]
+fn a_flush_is_passed_down() {
+    struct Counted(amber_core::block::MemBlock, usize);
+    impl Block for Counted {
+        fn sectors(&self) -> u64 {
+            self.0.sectors()
+        }
+        fn read(&mut self, l: u64, b: &mut [u8]) -> Result<(), amber_core::block::BlockError> {
+            self.0.read(l, b)
+        }
+        fn write(&mut self, l: u64, b: &[u8]) -> Result<(), amber_core::block::BlockError> {
+            self.0.write(l, b)
+        }
+        fn flush(&mut self) -> Result<(), amber_core::block::BlockError> {
+            self.1 += 1;
+            if self.1 > 100 { Err(amber_core::block::BlockError::Io) } else { Ok(()) }
+        }
+    }
+    let mut c = Counted(amber_core::block::MemBlock::from_bytes(vec![0; 4 << 20]), 0);
+    unafs::format(&mut BlockAdapter::whole(OnBlock(&mut c)), &unafs::FormatParams::sized_mb(4)).unwrap();
+    let after_format = c.1;
+    volume::mkdir_p(&mut mount(&mut c).unwrap(), "/a").unwrap();
+    assert!(after_format > 0 && c.1 > after_format, "{after_format} {}", c.1);
+    // And one that fails is an error of the volume's.
+    c.1 = 100;
+    let r = volume::mkdir_p(&mut mount(&mut c).unwrap(), "/b");
+    assert!(r.is_err());
 }
 
 /// The digests against the pins, as arroyo's fw_stage_pinned says them; the kernel is what refuses.
