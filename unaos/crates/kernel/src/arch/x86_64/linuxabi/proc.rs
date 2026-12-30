@@ -46,6 +46,10 @@ pub struct ProcInfo {
     /// LNXZEROPAGE (SR10336): `arch::ms` of the first busy disk answer in the syscall that holds `lp` now, 0 = none: all its
     /// waits for the disk share one bound (`diskwait::Wait`). Set back at the start and end of each pass (`dispatch`).
     pub wait_t0: AtomicU64,
+    /// The pages it holds (`AddrSpace::pages`).
+    pub held: Arc<core::sync::atomic::AtomicUsize>,
+    /// SR10809: `arch::ms` when it was ended because the machine's memory was full, 0 = not ([`super::oom`]).
+    pub oom: AtomicU64,
     /// SR10522: the call its task is in; a threaded process keeps one per thread (`Thr::call`).
     pub call: InCall,
 }
@@ -244,6 +248,7 @@ pub fn make_info(
     lp_fill: impl FnOnce(AddrSpace) -> LinuxProc,
 ) -> Arc<ProcInfo> {
     let pml4 = asp.pml4;
+    let held = asp.held.clone();
     let lp = lp_fill(asp);
     Arc::new(ProcInfo {
         pid,
@@ -259,6 +264,8 @@ pub fn make_info(
         owner: lp.principal.clone(),
         wait_t0: AtomicU64::new(0),
         call: InCall::new(),
+        held,
+        oom: AtomicU64::new(0),
         lp: Arc::new(crate::sync::Mutex::new(lp)),
     })
 }

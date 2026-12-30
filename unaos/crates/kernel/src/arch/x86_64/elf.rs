@@ -456,7 +456,7 @@ fn map_elf_model(bytes: &[u8], plan: &ElfPlan) -> Result<Mapped, MapErr> {
         let (a, e) = (s.vaddr & !(pg - 1), (s.vaddr + s.memsz as u64 + pg - 1) & !(pg - 1));
         need += (e - a) + pg * (2 + ((e - a) >> 21));
     }
-    let mut g = um::ask(Ask { slot: um::SLOT_NONE, pool: um::program_pool(), bytes: need, kernel_extra: 0, limit: u64::MAX, what: What::Image("A program") }).map_err(|r| {
+    let mut g = um::ask_again(Ask { slot: um::SLOT_NONE, pool: um::program_pool(), bytes: need, kernel_extra: 0, limit: u64::MAX, what: What::Image("A program") }).map_err(|r| {
         um::refuse(r);
         MapErr::BadElf("image + stack exceed the memory room (-ENOMEM, R90)")
     })?;

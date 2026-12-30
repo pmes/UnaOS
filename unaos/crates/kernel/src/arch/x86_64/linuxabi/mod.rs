@@ -67,6 +67,7 @@ pub mod calls; // SELFBUILD7 (SR10792): the last file calls that failed
 #[cfg(feature = "witness")]
 pub mod keptpages; // SELFBUILD7 (SR10795): `tests keptpages`
 pub mod linuxmem;
+mod oom;
 pub mod selfbuild7; // SELFBUILD7 (SR10794): `tests selfbuild7`
 pub mod filewait; // LNXZEROPAGE (SR10336): a page's file reads, and `tests filewait`
 
@@ -109,7 +110,8 @@ const CANON_MAX: u64 = 0x0000_8000_0000_0000;
 pub struct AddrSpace {
     pub pml4: u64,
     /// Pages held (leaves with [`OWN`]), and page tables, this one included.
-    held: core::cell::Cell<usize>,
+    /// Readable without the process's lock ([`proc::ProcInfo::held`]).
+    held: Arc<core::sync::atomic::AtomicUsize>,
     tables: core::cell::Cell<usize>,
     pub vm: vm::Vm,
 }
@@ -126,7 +128,7 @@ impl AddrSpace {
             return None;
         }
         let pml4 = vm::frame()?;
-        let a = AddrSpace { pml4, held: core::cell::Cell::new(0), tables: core::cell::Cell::new(1), vm: vm::Vm::default() };
+        let a = AddrSpace { pml4, held: Arc::new(core::sync::atomic::AtomicUsize::new(0)), tables: core::cell::Cell::new(1), vm: vm::Vm::default() };
         for i in 0..512 {
             a.kernels(i);
         }
@@ -143,7 +145,7 @@ impl AddrSpace {
     }
 
     pub fn pages(&self) -> usize {
-        self.held.get()
+        self.held.load(Ordering::Relaxed)
     }
 
     /// An empty page table, a frame of the pool like any page of the process; `None` = none left.
@@ -450,7 +452,7 @@ impl AddrSpace {
                 Self::free_tree(e & ADDR, 30);
             }
         }
-        self.held.set(0);
+        self.held.store(0, Ordering::Relaxed);
         self.tables.set(1);
     }
 

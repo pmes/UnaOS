@@ -49,6 +49,8 @@ struct Kept {
     size: u64,
     pages: BTreeMap<u64, u64>,
     used: u64,
+    /// Where [`Cache::take`] goes on in it; `u64::MAX` = it has been through.
+    next: u64,
 }
 
 struct Cache {
@@ -106,24 +108,35 @@ impl Cache {
         cow::share(f).then_some(Got::Page(f))
     }
 
-    /// Up to `n` frames nobody maps, from the files longest unused.
-    fn take(&mut self, n: usize, out: &mut Vec<u64>) {
-        let mut order: Vec<(u64, u64)> = self.files.iter().map(|(id, k)| (k.used, *id)).collect();
-        order.sort_unstable();
-        for (_, id) in order {
-            let Some(k) = self.files.get_mut(&id) else { continue };
-            let idle: Vec<u64> = k.pages.iter().filter(|(_, f)| cow::holders(**f) == 1).map(|(p, _)| *p).take(n - out.len()).collect();
-            for p in idle {
-                out.extend(k.pages.remove(&p));
-                self.pages -= 1;
+    /// Take frames nobody maps into `out`, from the files longest unused. One call looks at no more than [`LOOKS`] pages and allocates
+    /// nothing: it goes on where the one before it stopped. `true` = that was the last page; the next call begins again.
+    fn take(&mut self, out: &mut [u64; 256], n: &mut usize) -> bool {
+        let mut looks = LOOKS;
+        while let Some((id, k)) = self.files.iter_mut().filter(|(_, k)| k.next != u64::MAX).min_by_key(|(_, k)| k.used) {
+            let id = *id;
+            loop {
+                if looks == 0 || *n == out.len() {
+                    return false;
+                }
+                looks -= 1;
+                let Some((page, f)) = k.pages.range(k.next..).next().map(|(p, f)| (*p, *f)) else {
+                    k.next = u64::MAX;
+                    break;
+                };
+                k.next = page + 1;
+                if cow::holders(f) == 1 {
+                    k.pages.remove(&page);
+                    out[*n] = f;
+                    *n += 1;
+                    self.pages -= 1;
+                }
             }
             if k.pages.is_empty() {
                 self.files.remove(&id);
             }
-            if out.len() >= n {
-                return;
-            }
         }
+        self.files.values_mut().for_each(|k| k.next = 0);
+        true
     }
 
     /// Forget file `id`; its frames are the caller's to give back.
@@ -145,14 +158,30 @@ pub fn kept_of(key: &ObjKey) -> usize {
     cache(|c| c.files.get(id).map_or(0, |k| k.pages.len()))
 }
 
-/// Give frames nobody maps back to the pool. `false` = there were none.
+/// Pages one hold of the cache's lock looks at.
+const LOOKS: usize = 4096;
+
+/// Give frames nobody maps back to the pool, some hundred at most. `false` = there were none. Needs no memory, and the caller holds no
+/// lock that a page's release takes (`FRAMES`, `BUDGET`).
 pub fn give_back() -> bool {
-    let mut out = Vec::new();
-    cache(|c| c.take(256, &mut out));
-    let any = !out.is_empty();
-    GONE[0].fetch_add(out.len() as u64, Relaxed);
-    free(out);
-    any
+    let mut out = [0u64; 256];
+    let mut ends = 0;
+    // From where the last call stopped to the end, then once from the start.
+    while ends < 2 {
+        let mut n = 0;
+        ends += cache(|c| c.take(&mut out, &mut n)) as u32;
+        if n > 0 {
+            GONE[0].fetch_add(n as u64, Relaxed);
+            out[..n].iter().for_each(|f| vm::free_frame(*f));
+            return true;
+        }
+    }
+    false
+}
+
+/// The bytes of all kept pages, mapped or not.
+pub fn kept_bytes() -> u64 {
+    cache(|c| c.pages) * PAGE
 }
 
 /// Page `off / 4096` of the file `pin` holds.
@@ -190,7 +219,8 @@ pub fn page(pin: &ObjRef, off: u64) -> Result<Got, crate::fs::vfs::VfsError> {
     if bytes.len() != want || change(id) != Some((now, false)) {
         return Ok(no(2));
     }
-    let (cap, floor) = (vm::pool_total() / 4, crate::frames::pool_total() / 4);
+    let t = crate::frames::pool_total();
+    let (cap, floor) = (vm::pool_total() / 4, (t / 4).max(2 * crate::usermem::reserve(t)));
     let mut mine = None;
     for (i, b) in bytes.chunks(PAGE as usize).enumerate() {
         if cache(|c| c.pages) >= cap || crate::frames::free_bytes() < floor {
@@ -206,7 +236,7 @@ pub fn page(pin: &ObjRef, off: u64) -> Result<Got, crate::fs::vfs::VfsError> {
         // frame `populate` fills; `b` is at most one page.
         unsafe { core::ptr::copy_nonoverlapping(b.as_ptr(), f as *mut u8, b.len()) };
         let kept = cache(|c| {
-            let k = c.files.entry(id).or_insert_with(|| Kept { change: now, size, pages: BTreeMap::new(), used: 0 });
+            let k = c.files.entry(id).or_insert_with(|| Kept { change: now, size, pages: BTreeMap::new(), used: 0, next: 0 });
             if k.change != now {
                 return false;
             }

@@ -34686,7 +34686,7 @@ pub mod surface {
             crate::arch::sched::yield_now(); // this slot's own retired VA may be one pass away from free
             reap();
         }
-        let grant = um::ask(Ask { slot, pool: Pool::Frames, bytes, kernel_extra: 0, limit: va::surf_room(slot), what: what() }).map_err(um::refuse)?;
+        let grant = um::ask_again(Ask { slot, pool: Pool::Frames, bytes, kernel_extra: 0, limit: va::surf_room(slot), what: what() }).map_err(um::refuse)?;
         match mint(slot, w, h) {
             0 => Err(um::refuse_after(grant, Why::Frames, what())),
             run => Ok(Minted { run, w, h, grant }),

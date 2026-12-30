@@ -176,11 +176,22 @@ impl AddrSpace {
         Some((nf, nf | bits))
     }
 
+    /// [`cow_break`](Self::cow_break) of a page that may be broken, in a system call: when the machine's memory is full, room is made first.
+    fn cow_wait(&self, va: u64, force: bool) -> Option<(u64, u64)> {
+        let mut w = crate::fs::diskwait::Wait::new();
+        loop {
+            match self.cow_break(va, force) {
+                None if super::oom::again(&mut w) => {}
+                r => return r,
+            }
+        }
+    }
+
     /// A user page for a kernel STORE: an existing writable page, a COW page broken for the write, or a lazy page backed.
     pub(super) fn page_for_store(&self, va: u64, force: bool) -> Option<(u64, u64)> {
         match self.user_page(va) {
-            Some((_, e)) if force && e & COW != 0 => self.cow_break(va, true), // never into a frame another holder sees
-            Some((_, e)) if e & COW != 0 => self.cow_break(va, false).or(Some((e & ADDR, e))),
+            Some((_, e)) if force && e & COW != 0 => self.cow_wait(va, true), // never into a frame another holder sees
+            Some((_, e)) if e & COW != 0 => if e & CW != 0 { self.cow_wait(va, false) } else { Some((e & ADDR, e)) },
             Some(pe) => Some(pe),
             None => self.fault_in(va, true),
         }

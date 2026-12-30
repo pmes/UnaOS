@@ -13,6 +13,10 @@
 //!   - global: `n <= (f - K - H - P_pend - x) / 2` (`reason=global`): `f` = P's free bytes now, `H`/`P_pend` =
 //!     every slot's held and pending bytes in P, `K` = the kernel's registered draws on P. Ring 3 together never
 //!     holds more than the pool keeps free after the kernel's own known need.
+//! LINUXMEM (SR10809): the pages of Linux programs (`What::Linux`, a build above all) are in books of their own, `HL`, and in the
+//! Frames pool they have a rule of their own: they may take all but a reserve `R` ([`reserve`]). An ask of anyone else is reckoned as
+//! if they held nothing, and may go into the reserve down to its half: `min((f + HL - K - (H - HL) - P - x) / 2, f - K - P - x - R/2)`.
+//! Both under `BUDGET`: no order of asks lets a Linux program into the reserve. With `HL = 0` it is the line above ([`rule`]).
 //! Then the allocation itself may still fail (no run, fragmentation): `refuse_after(.., Why::Frames)`.
 //!
 //! Past the room: `-ENOMEM`, the program runs on; ONE wire line (`[mem] REFUSED …`) and ONE card per program per
@@ -74,7 +78,7 @@ pub struct Ask<'a> { pub slot: usize, pub pool: Pool, pub bytes: u64, pub kernel
 
 /// A granted ask: PENDING until `commit` / `settle` (held) or `cancel` (gone). Not `Copy`: spent once.
 #[must_use]
-pub struct Grant { slot: usize, pool: Pool, bytes: u64, kernel_extra: u64, class: Option<CapOn>, sgen: u64 }
+pub struct Grant { slot: usize, pool: Pool, bytes: u64, kernel_extra: u64, class: Option<CapOn>, sgen: u64, linux: bool }
 
 impl Grant {
     pub fn bytes(&self) -> u64 { self.bytes }
@@ -104,6 +108,8 @@ pub struct Refusal<'a> { pub ask: Ask<'a>, pub why: Why, pub room: u64, pub held
 static TOT_H: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static TOT_P: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static K: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// The part of `TOT_H` that Linux programs hold.
+static HL: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static LIMIT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static LIMIT_AT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static LIMIT_ROSE: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
@@ -241,14 +247,92 @@ pub fn slot_end(s: usize) {
     }
 }
 
+/// What a pool of `t` bytes keeps from Linux programs: 512 MiB or an eighth, but never more than the half that was the rule before.
+pub const fn reserve(t: u64) -> u64 {
+    let r = if t / 8 > 512 * MIB { t / 8 } else { 512 * MIB };
+    if r < t / 2 { r } else { t / 2 }
+}
+
+/// The room of one ask: `f` bytes free, `k` + `x` the kernel's, `h` held by ring 3, `hl` of them by Linux programs, `pd` pending, `r`
+/// the reserve ([`reserve`]; 0 = this pool has none, and Linux programs are as everyone).
+const fn rule(linux: bool, f: u64, h: u64, hl: u64, k: u64, pd: u64, x: u64, r: u64) -> u64 {
+    let (left, own) = (f.saturating_sub(k + pd + x), h.saturating_sub(hl));
+    if r == 0 {
+        return left.saturating_sub(h) / 2;
+    }
+    if linux {
+        return left.saturating_sub(r);
+    }
+    let half = (f + hl).saturating_sub(k + own + pd + x) / 2;
+    let end = left.saturating_sub(r / 2);
+    if hl == 0 || half < end { half } else { end }
+}
+
+/// The arithmetic, checked as it is compiled, for both arches: a machine of 6 GB with a pool of 5,872 MiB, in MiB.
+const _: () = {
+    const fn at(linux: bool, f: u64, h: u64, hl: u64, k: u64, pd: u64, x: u64) -> u64 {
+        rule(linux, f * MIB, h * MIB, hl * MIB, k * MIB, pd * MIB, x * MIB, reserve(5872 * MIB)) / MIB
+    }
+    const fn before(f: u64, h: u64, k: u64, pd: u64, x: u64) -> u64 {
+        f.saturating_sub(k + h + pd + x) / 2
+    }
+    assert!(reserve(5872 * MIB) / MIB == 734 && reserve(4096 * MIB) == 512 * MIB && reserve(16384 * MIB) == 2048 * MIB && reserve(512 * MIB) == 256 * MIB);
+    // No Linux program: the rule before it, also where it clamps at 0.
+    assert!(at(false, 5872, 0, 0, 0, 0, 0) == before(5872, 0, 0, 0, 0));
+    assert!(at(false, 5000, 874, 0, 100, 7, 3) == before(5000, 874, 100, 7, 3));
+    assert!(at(false, 2936, 2936, 0, 0, 0, 0) == 0 && before(2936, 2936, 0, 0, 0) == 0);
+    assert!(at(false, 100, 5000, 0, 300, 9, 9) == 0 && at(false, 0, 0, 0, 1, 1, 1) == 0);
+    // Alone, Linux programs come to the reserve and no further; there anyone else still has its half.
+    assert!(at(true, 5872, 0, 0, 0, 0, 0) == 5138 && at(true, 734, 5138, 5138, 0, 0, 0) == 0 && at(false, 734, 5138, 5138, 0, 0, 0) == 367);
+    assert!(at(false, 367, 5505, 5138, 0, 0, 0) == 0);
+    // The old rule at the old limit: a build at half of the pool left nobody anything.
+    assert!(before(2936, 2936, 0, 0, 0) == 0 && at(false, 2936, 2936, 2936, 0, 0, 0) == 2569);
+};
+
 /// The global term's room in pool `p` for an ask with kernel draw `x`. Under `BUDGET`.
-fn global_room(p: Pool, x: u64) -> (u64, u64) {
+fn global_room(p: Pool, x: u64, linux: bool) -> (u64, u64) {
     let i = p as usize;
     let f = pool_free(p);
     let (h, pd) = (TOT_H[i].load(Relaxed), TOT_P[i].load(Relaxed));
     let lim = LIMIT[i].load(Relaxed);
     let f_eff = if lim != 0 { f.min(lim.saturating_sub(h + pd)) } else { f };
-    (f_eff.saturating_sub(K[i].load(Relaxed) + h + pd + x) / 2, f_eff)
+    let r = if p == Pool::Frames && lim == 0 { reserve(crate::frames::pool_total()) } else { 0 }; // a pool modelled by a test: the plain rule
+    (rule(linux, f_eff, h, HL[i].load(Relaxed), K[i].load(Relaxed), pd, x, r), f_eff)
+}
+
+/// The bytes Linux programs may still take from the frames pool.
+pub fn room_linux() -> u64 {
+    budget(|| global_room(Pool::Frames, 0, true).0)
+}
+
+/// After a refusal for room: may the ask be made again? Pages of files that Linux programs left behind are given back first, as many
+/// as the ask lacked. The caller holds no lock.
+pub fn reclaim(r: &Refusal) -> bool {
+    if !matches!(r.why, Why::Global) || r.ask.pool != Pool::Frames {
+        return false;
+    }
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    {
+        let end = pool_free(Pool::Frames) + r.ask.bytes.saturating_sub(r.room) * 2;
+        let mut any = false;
+        while pool_free(Pool::Frames) < end && crate::arch::linuxabi::pages::give_back() {
+            any = true;
+        }
+        return any;
+    }
+    #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
+    false
+}
+
+/// [`ask`], and again after a [`reclaim`], a few times: for an asker that holds no lock.
+pub fn ask_again(mut a: Ask) -> Result<Grant, Refusal> {
+    for _ in 0..4 {
+        match ask(a) {
+            Err(r) if reclaim(&r) => a = r.ask,
+            r => return r,
+        }
+    }
+    ask(a)
 }
 
 /// Ask for `a.bytes` (plus `a.kernel_extra`) in `a.pool`. Granted = pending until commit/cancel.
@@ -273,7 +357,7 @@ pub fn ask(a: Ask) -> Result<Grant, Refusal> {
         if a.pool == Pool::Frames && crate::frames::source() == crate::frames::Source::None {
             return Err((Why::FramesNone, 0, held, 0));
         }
-        let (room, f) = global_room(a.pool, a.kernel_extra);
+        let (room, f) = global_room(a.pool, a.kernel_extra, matches!(a.what, What::Linux));
         if a.bytes > room {
             return Err((Why::Global, room, held, f));
         }
@@ -292,7 +376,7 @@ pub fn ask(a: Ask) -> Result<Grant, Refusal> {
         Ok(if s < N { SGEN[s].load(Relaxed) } else { 0 })
     });
     match r {
-        Ok(sg) => Ok(Grant { slot: s, pool: a.pool, bytes: a.bytes, kernel_extra: a.kernel_extra, class: class.filter(|&c| c != CapOn::Read), sgen: sg }),
+        Ok(sg) => Ok(Grant { slot: s, pool: a.pool, bytes: a.bytes, kernel_extra: a.kernel_extra, class: class.filter(|&c| c != CapOn::Read), sgen: sg, linux: matches!(a.what, What::Linux) }),
         Err((why, room, held, free)) => {
             let free = if free == 0 { pool_free(a.pool) } else { free };
             Err(Refusal { ask: a, why, room, held, free })
@@ -367,6 +451,9 @@ pub fn settle(g: Grant, used: u64) {
         let i = g.pool as usize;
         let used = used.min(g.bytes);
         TOT_H[i].fetch_add(used, Relaxed);
+        if g.linux {
+            HL[i].fetch_add(used, Relaxed);
+        }
         K[i].fetch_add(g.kernel_extra, Relaxed);
         if g.slot < N {
             HELD[i][g.slot].fetch_add(used, Relaxed);
@@ -444,6 +531,9 @@ fn release_body(s: usize, pool: Pool, what: What, bytes: u64, sgen: Option<u64>)
             DRIFT.fetch_add(1, Relaxed);
         }
         d |= sub(&TOT_H[i], take);
+        if matches!(what, What::Linux) {
+            d |= sub(&HL[i], take);
+        }
         if s < N {
             sub(&HELD[i][s], take);
             if let Some(c) = class {
@@ -489,7 +579,7 @@ pub fn room(s: usize, pool: Pool, limit: u64) -> u64 {
         if pool == Pool::Frames && crate::frames::source() == crate::frames::Source::None {
             return 0;
         }
-        r.min(global_room(pool, 0).0)
+        r.min(global_room(pool, 0, false).0)
     });
     r & !(MIB - 1)
 }

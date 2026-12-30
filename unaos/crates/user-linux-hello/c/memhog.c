@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * memhog.c -- MEMHOG.LNX (LEDGER SR10809): a program that takes memory until it is refused and then forks. Freestanding, static.
- *   argv[1] = the most MiB to take. Each page is first touched inside read(/dev/zero), so a refusal is an error and not the end.
- *   hold   memory is taken 64 MiB at a time until mmap or read refuses, or argv[1] is reached
- *   fork   15 children at once, each waiting on a pipe: every fork gives a child or -ENOMEM (-EAGAIN), nothing else
- *   after  the children gone and the memory given back, one more fork works and new memory is there and zero
- * Prints "memhog ok held_mib=<n> forked=<n> refused=<n> after=ok" and exits 0; "memhog fail at=<id> rc=<errno> ..." and exits 1.
+ * memhog.c -- MEMHOG.LNX (LEDGER SR10809): programs that take memory until there is no more. Freestanding, static. argv[1]:
+ *   <n>    at most n MiB, 16 MiB at a time, each page touched, until mmap says -ENOMEM; then 15 children at once, each waiting on a
+ *          pipe: every fork gives a child or -ENOMEM (-EAGAIN), nothing else; the children gone and the memory given back, one more
+ *          fork works and new memory is there and zero. "memhog ok held_mib=<n> forked=<n> refused=<n> after=ok"
+ *   two    two children: 200 MiB, and all that is left; "memhog holding" while both hold it for 20 s; both end well. "memhog ok two"
+ *   small  a child takes all there is and rests; this one then touches 64 MiB it mapped before: the child, the largest, is ended by
+ *          signal 9 and this one goes on with all its bytes. "memhog ok small"
+ * Else "memhog fail at=<id> rc=<errno> ..." and exit 1.
  */
 typedef unsigned long u64;
 typedef long i64;
@@ -22,8 +24,8 @@ static i64 sc6(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f)
 #define S1(n, a) sc6(n, (i64)(a), 0, 0, 0, 0, 0)
 #define S3(n, a, b, c) sc6(n, (i64)(a), (i64)(b), (i64)(c), 0, 0, 0)
 
-#define CHUNK (64UL << 20)
-#define MOST 4096 /* chunks: 256 GiB */
+#define CHUNK (16UL << 20)
+#define MOST 16384 /* chunks: 256 GiB */
 
 static void out(const char *s) { u64 n = 0; while (s[n]) n++; S3(1, 1, s, n); }
 static void outn(u64 v)
@@ -41,25 +43,92 @@ static int forked, refused, bad;
 static i64 bad_rc;
 static void fail(int id, i64 rc) { if (!bad) { bad = id; bad_rc = rc; } }
 
-void cmain(u64 *sp)
+/* Take up to `want` MiB; stops when mmap says there is no more. */
+static u64 n;
+static void take(u64 want)
 {
-    u64 want = 0, n = 0, done;
-    i64 z = S3(2, "/dev/zero", 0, 0), pid[15], p[1], st;
-    int fd[2];
-    const char *a = sp[0] > 1 ? (const char *)sp[2] : "0";
-    while (*a >= '0' && *a <= '9') want = want * 10 + (u64)(*a++ - '0');
-    if (z < 0 || S1(22, fd)) fail(1, z);
     while (!bad && held >> 20 < want && n < MOST) {
-        i64 m = map(), r = 1;
+        i64 m = map();
         if (m < 0) { if (m != -12) fail(2, m); break; }
         at[n++] = m;
-        for (done = 0; done < CHUNK && (held + done) >> 20 < want; done += (u64)r) {
-            r = S3(0, z, m + done, 65536);
-            if (r <= 0) break;
-        }
-        held += done;
-        if (r <= 0) { if (r != -12 && r != -14) fail(3, r); break; }
+        for (u64 done = 0; done < CHUNK && held >> 20 < want; done += 4096, held += 4096) *(volatile u64 *)(m + done) = m + done;
     }
+}
+static int whole(void)
+{
+    for (u64 i = 0; i < held; i += 4096) {
+        u64 v = (u64)at[i / CHUNK] + i % CHUNK;
+        if (*(volatile u64 *)v != v) return 0;
+    }
+    return 1;
+}
+static i64 end_of(i64 pid)
+{
+    i64 st = 0;
+    return sc6(61, pid, (i64)&st, 0, 0, 0, 0) == pid ? st & 0xffff : -1;
+}
+/* A child that takes `want` MiB, says so by a byte in `up`, and holds them until `go` has no writer. */
+static i64 holder(u64 want, int *up, int *go)
+{
+    i64 pid = S0(57);
+    char c = 'x';
+    if (pid) return pid;
+    S1(3, go[1]);
+    held = 0;
+    n = 0;
+    take(want);
+    S3(1, up[1], &c, 1);
+    S3(0, go[0], &c, 1);
+    S1(231, !bad && held >= 128UL << 20 && whole() ? 7 : 1);
+    return 0;
+}
+static void two(void)
+{
+    int up[2], go[2];
+    char c;
+    i64 a, b, t[2] = { 20, 0 };
+    if (S1(22, up) || S1(22, go)) { fail(20, 0); return; }
+    a = holder(200, up, go);
+    if (a < 0 || S3(0, up[0], &c, 1) != 1) fail(21, a);
+    b = holder(1000000, up, go);
+    if (b < 0 || S3(0, up[0], &c, 1) != 1) fail(22, b);
+    out("memhog holding\n");
+    sc6(35, (i64)t, 0, 0, 0, 0, 0);
+    S1(3, go[1]);
+    if (end_of(a) != 7 << 8) fail(23, 0);
+    if (end_of(b) != 7 << 8) fail(24, 0);
+    out(bad ? "memhog fail two at=" : "memhog ok two\n");
+}
+static void small(void)
+{
+    int up[2], go[2];
+    char c;
+    i64 b, st, m = sc6(9, 0, 64 << 20, 3, 0x22, -1, 0);
+    if (m < 0 || S1(22, up) || S1(22, go)) { fail(30, m); return; }
+    b = holder(1000000, up, go);
+    if (b < 0 || S3(0, up[0], &c, 1) != 1) fail(31, b);
+    for (u64 i = 0; i < 64UL << 20; i += 4096) *(volatile u64 *)(m + i) = i + 1;
+    for (u64 i = 0; i < 64UL << 20; i += 4096) if (*(volatile u64 *)(m + i) != i + 1) fail(32, (i64)i);
+    S1(3, go[1]);
+    st = end_of(b);
+    if (st != 9) fail(33, st);
+    out(bad ? "memhog fail small at=" : "memhog ok small\n");
+}
+
+void cmain(u64 *sp)
+{
+    u64 want = 0;
+    i64 pid[15], p[1], st;
+    int fd[2];
+    const char *a = sp[0] > 1 ? (const char *)sp[2] : "0";
+    if (*a == 't' || *a == 's') {
+        if (*a == 't') two(); else small();
+        if (bad) { outn((u64)bad); out(" rc="); outn((u64)(bad_rc < 0 ? -bad_rc : bad_rc)); out("\n"); }
+        S1(231, bad ? 1 : 0);
+    }
+    while (*a >= '0' && *a <= '9') want = want * 10 + (u64)(*a++ - '0');
+    if (S1(22, fd)) fail(1, 0);
+    take(want);
     for (int i = 0; i < 15 && !bad; i++) {
         pid[forked] = S0(57);
         if (pid[forked] == 0) {
@@ -77,6 +146,7 @@ void cmain(u64 *sp)
         st = 0;
         if (sc6(61, pid[i], (i64)&st, 0, 0, 0, 0) != pid[i] || (st & 0xffff) != 7 << 8) fail(5, st);
     }
+    if (!whole()) fail(9, 0);
     for (u64 i = 0; i < n; i++) if (sc6(11, at[i], CHUNK, 0, 0, 0, 0)) fail(6, 0);
     p[0] = map();
     if (p[0] < 0 || *(volatile u64 *)(p[0] + 8192)) fail(7, p[0]);

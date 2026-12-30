@@ -176,8 +176,9 @@ fn find_pages(m: *mut Map, n: u32) -> Option<u32> {
     None
 }
 
-/// Under the lock: `n` (1..=511) contiguous pages from the top; returns the lowest page's PA.
-fn take_pages(st: &mut St, n: u32) -> Option<u64> {
+/// Under the lock: `n` (1..=511) contiguous pages from the top; returns the lowest page's PA. A whole granule is broken for them only
+/// while more than `keep` bytes are free in whole ones.
+fn take_pages(st: &mut St, n: u32, keep: u64) -> Option<u64> {
     let ng = N_GRANULES.load(Ordering::Relaxed);
     let mut hit: Option<(usize, u32)> = None;
     'scan: for w in (0..WORDS).rev() {
@@ -195,6 +196,10 @@ fn take_pages(st: &mut St, n: u32) -> Option<u64> {
         }
     }
     if hit.is_none() {
+        let taken: u32 = st.used[..ng.div_ceil(64)].iter().map(|w| w.count_ones()).sum();
+        if keep != 0 && (ng as u64).saturating_sub(taken as u64) * GRANULE <= keep {
+            return None;
+        }
         let g = (0..ng).rev().find(|&g| !st.used(g))?;
         split_granule(st, g);
         hit = Some((g, PAGES_PER - n));
@@ -304,12 +309,21 @@ fn release_granules(st: &mut St, pa: u64, n: u32) -> Result<(), Why> {
 
 /// One 4 KiB page, NOT zeroed, from the top of the pool.
 pub fn alloc_page() -> Option<u64> {
-    locked(|st| take_pages(st, 1))
+    locked(|st| take_pages(st, 1, 0))
 }
 
 /// One 4 KiB page, zeroed after the lock is dropped.
 pub fn alloc_page_zeroed() -> Option<u64> {
     let pa = alloc_page()?;
+    unsafe { core::ptr::write_bytes(pa as *mut u8, 0, PAGE as usize) };
+    Some(pa)
+}
+
+/// One 4 KiB page for a Linux program, zeroed: never from the last `keep` bytes that are free in whole granules, which a window's
+/// surface or the key of a sign-in needs whole (SR10809).
+pub fn alloc_page_keeping(keep: u64) -> Option<u64> {
+    let pa = locked(|st| take_pages(st, 1, keep))?;
+    // SAFETY: a page of the pool that only this call knows, reached through the identity map.
     unsafe { core::ptr::write_bytes(pa as *mut u8, 0, PAGE as usize) };
     Some(pa)
 }
@@ -348,7 +362,7 @@ pub fn alloc_run(bytes: u64) -> Option<Run> {
         return Some(Run { pa, granules: n, pages: 0 });
     }
     let n = pages as u32;
-    let pa = locked(|st| take_pages(st, n))?;
+    let pa = locked(|st| take_pages(st, n, 0))?;
     Some(Run { pa, granules: 0, pages: n })
 }
 
@@ -357,7 +371,7 @@ pub fn alloc_run(bytes: u64) -> Option<Run> {
 pub fn alloc_run_top(bytes: u64) -> Option<Run> {
     if bytes < GRANULE && bytes.div_ceil(PAGE) <= (PAGES_PER - 1) as u64 {
         let n = bytes.div_ceil(PAGE) as u32;
-        let pa = if n == 0 { None } else { locked(|st| take_pages(st, n)) }?;
+        let pa = if n == 0 { None } else { locked(|st| take_pages(st, n, 0)) }?;
         return Some(Run { pa, granules: 0, pages: n });
     }
     let n = bytes.div_ceil(GRANULE).min(u32::MAX as u64) as u32;

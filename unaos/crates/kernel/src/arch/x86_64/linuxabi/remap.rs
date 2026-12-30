@@ -101,6 +101,9 @@ pub fn mremap(p: &mut LinuxProc, old: u64, old_len: u64, new_len: u64, flags: u6
             }
             return old as i64;
         }
+        if v.w && vm::no_room(new_len - old_len) {
+            return -ENOMEM;
+        }
         // Grow in place: the range ends its VMA and the next pages are free (and legal).
         if let Some(want_end) = old.checked_add(new_len) {
             if old_end == v.end && vm::fixed_ok(old_end, want_end) && !p.asp.vm.overlaps(old_end, want_end) {

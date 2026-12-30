@@ -245,18 +245,12 @@ pub fn pool_total() -> u64 {
 
 /// One zeroed frame from the pool, or `None` when it is exhausted (or the machine has no RAM past the heap).
 pub fn pool_alloc() -> Option<u64> {
-    // MEMROOM (REVIEW 6): a pool frame is an ask of the frames pool's global term (`What::Linux`, slotless), so one
-    // Linux process can never take every frame; refused, the frame is not given (the shim answers as when the pool
-    // is exhausted).
+    // MEMROOM (REVIEW 6): a pool frame is an ask of the frames pool's global term (`What::Linux`, slotless): Linux programs together
+    // come to the pool's reserve and no further (SR10809). A refusal is not said here: what is kept may go first, and what the program
+    // then sees is said where it is decided (`oom.rs`).
     use crate::usermem::{self as um, Ask, Pool, What};
-    let g = match um::ask(Ask { slot: um::SLOT_NONE, pool: Pool::Frames, bytes: PAGE, kernel_extra: 0, limit: u64::MAX, what: What::Linux }) {
-        Ok(g) => g,
-        Err(r) => {
-            let _ = um::refuse(r);
-            return None;
-        }
-    };
-    let Some(f) = crate::frames::alloc_page_zeroed() else {
+    let g = um::ask(Ask { slot: um::SLOT_NONE, pool: Pool::Frames, bytes: PAGE, kernel_extra: 0, limit: u64::MAX, what: What::Linux }).ok()?;
+    let Some(f) = crate::frames::alloc_page_keeping(um::reserve(crate::frames::pool_total())) else {
         um::cancel(g);
         return None;
     };
@@ -267,6 +261,14 @@ pub fn pool_alloc() -> Option<u64> {
         serial_println!("[linuxabi] frame pool: first frame {:#x} (pool {} pages = {} MiB past the heap)", f, pool_total(), pool_total() / 256);
     }
     Some(f)
+}
+
+/// Is `len` bytes of new writable memory more than Linux programs can have now? Then the call that asks says so (-ENOMEM), and the
+/// program can act on it. Only a hint: memory is taken at the first touch, and several ranges that each fit may not fit together.
+pub(super) fn no_room(len: u64) -> bool {
+    // The page tables are asked for too: 8 bytes a page.
+    let tables = len / 512 + 16 * PAGE;
+    pool_total() != 0 && len.saturating_add(tables) > crate::usermem::room_linux().saturating_add(super::pages::kept_bytes())
 }
 
 /// Is the kernel heap so low that a program may make the kernel keep nothing more? Then the call answers -ENOMEM.
@@ -430,10 +432,10 @@ impl AddrSpace {
             return false;
         };
         unsafe { *slot = (f & ADDR) | OWN | bits };
-        self.held.set(self.held.get() + 1);
-        PEAK_RESIDENT.fetch_max(self.held.get() as u64, Ordering::Relaxed);
+        let held = self.held.fetch_add(1, Ordering::Relaxed) + 1;
+        PEAK_RESIDENT.fetch_max(held as u64, Ordering::Relaxed);
         #[cfg(feature = "witness")]
-        if self.held.get() % 4096 == 0 {
+        if held % 4096 == 0 {
             let _ = heap_low();
         }
         true
@@ -544,6 +546,7 @@ impl AddrSpace {
             }
             match self.populate(va, write, false) {
                 Err(Refuse::Busy) if w.again() => {}
+                Err(Refuse::Budget) if super::oom::again(&mut w) => {}
                 r => return r,
             }
         }
@@ -563,7 +566,7 @@ impl AddrSpace {
         let slot = self.leaf_at(va)?;
         unsafe { *slot = 0 };
         (e & OWN != 0).then(|| {
-            self.held.set(self.held.get() - 1);
+            self.held.fetch_sub(1, Ordering::Relaxed);
             e & ADDR
         })
     }
@@ -828,6 +831,8 @@ enum Ask {
     Answer(bool),
     /// The disk is busy: nothing was mapped and no lock is held.
     Busy,
+    /// The machine's memory is full: nothing was mapped and no lock is held.
+    Full,
     /// Another thread of the process holds its lock; `true` = it is waiting for the disk.
     Held(bool),
 }
@@ -852,6 +857,16 @@ pub fn fault(cr2: u64, err: u64) -> bool {
                 w.again()
             } => {}
             Ask::Busy => break,
+            // SR10809: the largest Linux program is ended for this page; when that is this one, it ends just below.
+            Ask::Full if {
+                mark.get_or_insert_with(super::thread::FaultMark::new);
+                super::oom::again(&mut w)
+            } => {}
+            Ask::Full => {
+                drop((w, mark));
+                crate::arch::sched::kill_check_current();
+                return false;
+            }
         }
     }
     drop((w, mark));
@@ -888,7 +903,7 @@ fn ask(cr2: u64, err: u64) -> Ask {
         // Protection fault on a present page: legal only if the PTE already allows it (a stale TLB entry).
         if let Some((_, e)) = p.asp.user_page(va) {
             if write && e & super::cow::COW != 0 && e & super::cow::CW != 0 {
-                return Ask::Answer(p.asp.cow_break(va, false).is_some()); // SELFBUILD4: copy-on-write
+                return p.asp.cow_break(va, false).map_or(Ask::Full, |_| Ask::Answer(true)); // SELFBUILD4: copy-on-write; it fails only for want of a frame
             }
             if (!write || e & W != 0) && (!fetch || e & NX == 0) {
                 flush();
@@ -910,13 +925,14 @@ fn ask(cr2: u64, err: u64) -> Ask {
             Ask::Answer(true)
         }
         Err(Refuse::Busy) => Ask::Busy,
+        Err(Refuse::Budget) => Ask::Full,
         Err(r) => {
             if r.sentence().is_some() {
                 disk_gone(info.pid, cr2, err, r);
             } else if r == Refuse::Bus {
                 FAULT_SIG.store(((info.pid as u64) << 8) | 7, Ordering::Release);
                 serial_println!("[linuxabi] fault va={:#x} err={:#x} -> Bus (SIGBUS: file page past EOF)", cr2, err);
-            } else if r != Refuse::Budget {
+            } else {
                 serial_println!("[linuxabi] fault va={:#x} err={:#x} -> {:?} (SIGSEGV)", cr2, err, r);
             }
             Ask::Answer(false)
@@ -971,6 +987,9 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
     }
     let anon = flags & 0x20 != 0;
     let shared = matches!(flags & 3, 1 | 3);
+    if w && (anon || !shared) && flags & 0x4000 == 0 && no_room(len) {
+        return -ENOMEM; // not for MAP_NORESERVE, whose asker means to touch little of it
+    }
     if !anon && off & (PAGE - 1) != 0 {
         return -EINVAL;
     }
@@ -1225,7 +1244,7 @@ pub fn brk(p: &mut LinuxProc, want: u64) -> i64 {
     }
     let Some(end) = page_up(want) else { return p.brk as i64 };
     let cur_end = p.brk_mapped;
-    if !p.asp.vm.grow() || (end > cur_end && p.asp.vm.overlaps(cur_end, end)) {
+    if !p.asp.vm.grow() || (end > cur_end && (p.asp.vm.overlaps(cur_end, end) || no_room(end - cur_end))) {
         return p.brk as i64; // SELFBUILD4: a MAP_FIXED mapping sits where the heap would grow (Linux refuses too)
     }
     if end > cur_end {

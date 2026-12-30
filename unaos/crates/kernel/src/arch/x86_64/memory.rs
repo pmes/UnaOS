@@ -4408,24 +4408,37 @@ pub fn sys_mem_room(which: u64) -> i64 {
 /// RING3WIN: `SYS_SBRK(delta)` for the CALLER's slot — returns the OLD break VA, or `ENOMEM`/`EINVAL`.
 /// Growth maps zeroed RW+NX pages up to the new break (page-rounded); shrink frees whole pages above it.
 pub fn sys_sbrk(delta: i64) -> i64 {
-    let Some(s) = current_slot() else { return una_abi::ENOMEM };
+    let mut n = 0;
+    loop {
+        match sbrk_once(delta) {
+            Ok(v) => return v,
+            // LINUXMEM (SR10809): kept pages of files go first, the lock given back; the break is read anew.
+            Err(r) if n < 4 && crate::usermem::reclaim(&r) => n += 1,
+            Err(r) => return crate::usermem::refuse(r),
+        }
+    }
+}
+
+/// One try of [`sys_sbrk`]; `Err` = refused for room, nothing changed and nothing said yet.
+fn sbrk_once(delta: i64) -> Result<i64, crate::usermem::Refusal<'static>> {
+    let Some(s) = current_slot() else { return Ok(una_abi::ENOMEM) };
     let _g = XWIN_SBRK_LOCK.lock();
     let (lo, max) = (XWIN_BRK_LO[s].load(Ordering::Acquire), XWIN_BRK_MAX[s].load(Ordering::Acquire));
     let cur = XWIN_BRK[s].load(Ordering::Acquire);
     let base = super::syscall::USER_BASE;
     if max == 0 {
-        return una_abi::ENOMEM;
+        return Ok(una_abi::ENOMEM);
     }
     let new = (cur as i64).wrapping_add(delta); // MEMROOM: past the room the asker is REFUSED (-ENOMEM), never terminated (BP-ring3-15 as changed); the window cap below keeps its line
     if delta < 0 && (new < lo as i64) {
-        return una_abi::EINVAL;
+        return Ok(una_abi::EINVAL);
     }
     if delta > 0 && (new < cur as i64 || new as u64 > max) {
         serial_println!(
             ":: RING3WIN: sbrk refused slot={} brk={:#x} delta={} cap={:#x} -ENOMEM ::",
             s, base + cur, delta, base + max
         );
-        return una_abi::ENOMEM;
+        return Ok(una_abi::ENOMEM);
     }
     let new = new as u64;
     let up = |v: u64| (v + 0xFFF) & !0xFFF;
@@ -4436,10 +4449,7 @@ pub fn sys_sbrk(delta: i64) -> i64 {
         let (a, b, pool) = (up(cur), up(new), um::slot_pool(s));
         let g = match um::ask(Ask { slot: s, pool, bytes: (b - a) + xwin_new_tables(s, a, b) * 4096, kernel_extra: 0, limit: u64::MAX, what: What::Heap }) {
             Ok(g) => g,
-            Err(r) => {
-                drop(_g);
-                return um::refuse(r);
-            }
+            Err(r) => return Err(r),
         };
         let t0 = xwin_wired_tables(s);
         let mut p = a;
@@ -4454,7 +4464,7 @@ pub fn sys_sbrk(delta: i64) -> i64 {
                 }
                 bump_as_gen();
                 drop(_g);
-                return um::refused(s, pool, b - a, um::Why::Frames, What::Heap); // MEMROOM: the pool refused a frame below the room; this call's pages are unwound above
+                return Ok(um::refused(s, pool, b - a, um::Why::Frames, What::Heap)); // MEMROOM: the pool refused a frame below the room; this call's pages are unwound above
             }
             p += 4096;
         }
@@ -4469,7 +4479,7 @@ pub fn sys_sbrk(delta: i64) -> i64 {
         bump_as_gen();
     }
     XWIN_BRK[s].store(new, Ordering::Release);
-    (base + cur) as i64
+    Ok((base + cur) as i64)
 }
 const _: () = assert!(super::syscall::USER_BASE == una_abi::USER_BASE_X86); // RING3WIN: elf-model images link at USER_XWIN_VA_X86
 

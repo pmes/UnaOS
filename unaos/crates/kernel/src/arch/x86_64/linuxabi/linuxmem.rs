@@ -3,12 +3,14 @@
 
 //! CHARTER: Kernel — driver
 //!
-//! `tests linuxmem` (LEDGER SR10809): a Linux program that takes all the memory it can get and then forks costs the machine nothing it
-//! needs. `MEMHOG.LNX` fills memory until it is refused and makes 15 children; then again with half of that memory, so that there is
-//! room for 15 children that share it. Each fork gives a child or -ENOMEM. The
-//! kernel heap must not have paid for it, every frame must be back afterwards, and a program must start.
+//! `tests linuxmem` (LEDGER SR10809): Linux programs that take all the memory they can get cost the machine nothing it needs.
 //!
-//! `:: LINUXMEM: held_mib= forked= half_mib= half_forked= heap_paid_kb= frames_back= after= -> PASS ::`
+//! 1. `MEMHOG.LNX` fills memory until mmap refuses and makes 15 children; then again with half of that, so that there is room for 15.
+//!    Each fork gives a child or -ENOMEM. The kernel heap must not have paid for it, every frame must be back, and a program must start.
+//! 2. Two programs hold 200 MiB and all the rest; `STAT.ELF` is started meanwhile and must run.
+//! 3. A small program touches new memory beside a large one when all is taken: the large one is ended, the small one goes on.
+//!
+//! `:: LINUXMEM: held_mib= forked= half_mib= half_forked= heap_paid_kb= frames_back= after= desktop_program= largest_ends= -> PASS ::`
 
 use alloc::string::String;
 use core::sync::atomic::Ordering;
@@ -21,6 +23,31 @@ const HEAP_MOST: usize = 24 << 20;
 
 fn word(cap: &str, k: &str) -> u64 {
     cap.split_whitespace().find_map(|w| w.strip_prefix(k)).and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+/// Start `STAT.ELF` as a launch does, its file charged to the heap and its image to the frames, and see it run for two seconds.
+fn desktop_program() -> &'static str {
+    use crate::arch::{sched, syscall};
+    const STAT: &str = "/apps/STAT.ELF";
+    let Ok(size) = super::sys::vfs(|mt| mt.stat(STAT)).map(|s| s.size) else { return "no-file" };
+    let Ok(_copy) = crate::usermem::image_copy_charge(STAT, size) else { return "no-room-for-the-file" };
+    let Ok(bytes) = super::sys::vfs(|mt| mt.read(STAT, 0, size as usize)) else { return "not-read" };
+    let Ok((pid, slot, _)) = syscall::spawn_user_image_bg_argv(&bytes, &[STAT]) else { return "refused" };
+    let s = crate::usermem::last_begun();
+    let end = crate::arch::ms() + 2_000;
+    while crate::arch::ms() < end {
+        sched::yield_now();
+    }
+    let runs = matches!(syscall::bg_poll(pid, false), syscall::BgPoll::Running);
+    serial_println!("[linuxmem] STAT.ELF pid={} runs={} held_kb={} refused={}", pid, runs, crate::usermem::held(s, crate::usermem::Pool::Frames) >> 10, crate::usermem::refusals(s));
+    let none = crate::usermem::refusals(s) == 0;
+    let _ = syscall::bg_kill(pid, slot);
+    let _ = syscall::bg_poll(pid, true);
+    match (runs, none) {
+        (true, true) => "ok",
+        (true, false) => "refused-memory",
+        _ => "ended",
+    }
 }
 
 pub fn selftest() {
@@ -49,9 +76,26 @@ pub fn selftest() {
     // The kept pages of files went to make room and may have come back: fewer frames in use than before is no loss.
     let back = vm::POOL_PAGES_USED.load(Ordering::Acquire) <= used + 4096;
     let (after, _) = run("64");
-    let pass = ok && ok2 && word(&cap2, "forked=") == 15 && after && back && held > 256 && paid < HEAP_MOST;
+    // 2: the program of the desktop is started from the run's own loop, while both hold.
+    let mut stat = "not-asked";
+    let two = run_path(HOG, &[HOG, "two"], 300_000, false, &mut |l| {
+        serial_println!("[linuxmem] {}", l);
+        if l == "memhog holding" {
+            stat = desktop_program();
+        }
+    });
+    let two = matches!(two, Ok(rep) if rep.pass && rep.exit == "0");
+    // 3
+    let ends = super::oom::ENDED.load(Ordering::Acquire);
+    let mut told = false;
+    let small = run_path(HOG, &[HOG, "small"], 300_000, false, &mut |l| {
+        serial_println!("[linuxmem] {}", l);
+        told |= l.starts_with("A program was stopped");
+    });
+    let small = matches!(small, Ok(rep) if rep.pass && rep.exit == "0") && told && super::oom::ENDED.load(Ordering::Acquire) == ends + 1;
+    let pass = ok && ok2 && word(&cap2, "forked=") == 15 && two && stat == "ok" && small && after && back && held > 256 && paid < HEAP_MOST;
     serial_println!(
-        ":: LINUXMEM: held_mib={} forked={} half_mib={} half_forked={} heap_paid_kb={} frames_back={} after={} -> {} ::",
-        held, word(&cap, "forked="), word(&cap2, "held_mib="), word(&cap2, "forked="), paid >> 10, if back { "yes" } else { "no" }, if after { "ok" } else { "fail" }, if pass { "PASS" } else { "FAIL" }
+        ":: LINUXMEM: held_mib={} forked={} half_mib={} half_forked={} heap_paid_kb={} frames_back={} after={} desktop_program={} largest_ends={} -> {} ::",
+        held, word(&cap, "forked="), word(&cap2, "held_mib="), word(&cap2, "forked="), paid >> 10, if back { "yes" } else { "no" }, if after { "ok" } else { "fail" }, stat, if small { "ok" } else { "fail" }, if pass { "PASS" } else { "FAIL" }
     );
 }
