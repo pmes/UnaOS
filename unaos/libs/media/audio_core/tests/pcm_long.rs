@@ -195,3 +195,122 @@ fn a_coded_track_of_too_many_units_is_refused() {
     let d = Demuxer::open_at(made(head(head(0).len() as u32), 1, 700), OpenOptions::default()).expect("opens");
     assert!(matches!(open_demuxed(d).err(), Some(Error::Unsupported(_))));
 }
+
+// ---- a film of six hours ----
+
+/// 6 hours in fragments of 2 s: 60 pictures a second (their number as the last 4 bytes) and AAC at 48 kHz (one coded unit of silence, its
+/// number after it).
+fn six_hours(unit: &[u8]) -> Vec<u8> {
+    let trak = |id: u32, kind: &[u8; 4], ts: u32, entry: Vec<u8>| {
+        let none = [bx(b"stts", &[0; 8]), bx(b"stsc", &[0; 8]), bx(b"stsz", &[0; 12]), bx(b"stco", &[0; 8])].concat();
+        let hdlr = bx(b"hdlr", &[&w32(&[0, 0]), &kind[..], &[0; 12]].concat());
+        let stbl = bx(b"stbl", &[bx(b"stsd", &[w32(&[0, 1]), entry].concat()), none].concat());
+        let mdia = bx(b"mdia", &[bx(b"mdhd", &w32(&[0, 0, 0, ts, 0, 0])), hdlr, bx(b"minf", &stbl)].concat());
+        bx(b"trak", &[bx(b"tkhd", &w32(&[0, 0, 0, id, 0, 0])), mdia].concat())
+    };
+    // AAC LC, 48 kHz, mono
+    let esds = bx(b"esds", &[&[0u8; 4][..], &[3, 22, 0, 0, 0, 4, 17, 0x40, 0x15], &[0; 11], &[5, 2, 0x11, 0x88]].concat());
+    let mp4a = bx(b"mp4a", &[&[0u8; 7][..], &[1], &[0; 8], &[0, 1, 0, 16], &[0; 4], &w32(&[(RATE as u32) << 16]), &esds].concat());
+    let trex = |id: u32| bx(b"trex", &w32(&[0, id, 1, 0, 0, 0]));
+    let mvex = bx(b"mvex", &[trex(1), trex(2)].concat());
+    let mut f = bx(b"ftyp", b"iso5\0\0\0\0");
+    f.extend(bx(b"moov", &[bx(b"mvhd", &w32(&[0, 0, 0, 1000, 0])), trak(1, b"vide", 60, bx(b"vp09", &[0; 78])), trak(2, b"soun", RATE as u32, mp4a), mvex].concat()));
+    for i in 0..FILM_S / 2 {
+        let units = (i * 2 * RATE).div_ceil(1024)..((i + 1) * 2 * RATE).div_ceil(1024);
+        let na = (units.end - units.start) as u32;
+        // no two neighbours of one size, as in a film: a reader holds an entry a sample
+        let pad = |k: u64| k as usize % 3;
+        let pics = i * 120..(i + 1) * 120;
+        let vs: Vec<u32> = pics.clone().map(|k| 4 + pad(k) as u32).collect();
+        let sizes: Vec<u32> = units.clone().map(|k| (unit.len() + 4 + pad(k)) as u32).collect();
+        let (vb, ab): (u32, u32) = (vs.iter().sum(), sizes.iter().sum());
+        let moof = |len: u32| {
+            let v = [bx(b"tfhd", &w32(&[0x02_0028, 1, 1, 0x01_0000])), bx(b"tfdt", &w32(&[0, i as u32 * 120])), bx(b"trun", &[w32(&[0x205, 120, len + 8, 0]), w32(&vs)].concat())].concat();
+            let a = [bx(b"tfhd", &w32(&[0x02_0008, 2, 1024])), bx(b"tfdt", &w32(&[0, units.start as u32 * 1024])), bx(b"trun", &[w32(&[0x201, na, len + 8 + vb]), w32(&sizes)].concat())].concat();
+            bx(b"moof", &[bx(b"traf", &v), bx(b"traf", &a)].concat())
+        };
+        let len = moof(0).len() as u32;
+        f.extend(moof(len));
+        f.extend(w32(&[8 + vb + ab]));
+        f.extend(b"mdat");
+        f.extend(pics.flat_map(|k| [&[0; 2][..pad(k)], &(k as u32).to_be_bytes()].concat()));
+        f.extend(units.flat_map(|k| [unit, &[0; 2][..pad(k)], &(k as u32).to_be_bytes()].concat()));
+    }
+    f
+}
+const FILM_S: u64 = 6 * 3600;
+
+/// Bytes in hand that are not said to be: a file.
+struct File(Vec<u8>);
+impl ReadAt for File {
+    fn len(&self) -> u64 {
+        self.0.len() as u64
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
+        self.0.read_at(offset, buf)
+    }
+}
+
+#[test]
+fn a_fragmented_film_of_six_hours_is_held_a_fragment_at_a_time() {
+    let mut e = audio_core::aac::enc::Encoder::new(RATE as u32, 1, 64_000).expect("an encoder");
+    let unit = e.encode(&[0i16; 4096]).pop().expect("a unit").data;
+    let file = Arc::new(File(six_hours(&unit)));
+    let units = (FILM_S * RATE).div_ceil(1024);
+    let before = LIVE.get().0;
+    LIVE.set((before, before));
+    let mut d = Demuxer::open_at(file, OpenOptions::default()).expect("opens");
+    let at_open = LIVE.get().1 - before;
+    assert_eq!((d.tracks()[0].sample_count, d.tracks()[1].sample_count), (FILM_S * 60, units));
+    assert_eq!(d.duration_ns() / 1_000_000, units * 1024 * 1000 / RATE);
+    // as the player: a reader for the pictures, one for the sound
+    let mut s = open_demuxed(d.share()).expect("the sound opens");
+    assert_eq!(s.info().frames, Some(units * 1024));
+    LIVE.set((LIVE.get().0, LIVE.get().0));
+    // a second of both tracks from second `t` on, each packet known by its number
+    let second = |d: &mut Demuxer, t: u64| {
+        let (mut pics, mut snd) = (0, 0);
+        while pics < 60 {
+            let p = d.try_next_packet().expect("reads").expect("a packet");
+            let n = u32::from_be_bytes(p.data[p.data.len() - 4..].try_into().expect("4 bytes")) as i64;
+            if p.track == 1 {
+                assert_eq!((p.pts, n), (t as i64 * 60 + pics, p.pts));
+                pics += 1;
+            } else {
+                assert_eq!(p.pts, n * 1024);
+                snd += 1;
+            }
+        }
+        assert!((45..=48).contains(&snd), "{snd} units in second {t}");
+    };
+    let sound = |s: &mut dyn Source, from: u64, to: u64| {
+        let (mut pcm, mut at) = (Pcm::default(), from);
+        while at < to {
+            assert!(s.block(&mut pcm).expect("a block"), "the sound ends at {at}");
+            at += pcm.frames as u64;
+        }
+        at
+    };
+    second(&mut d, 0);
+    sound(&mut *s, 0, RATE);
+    for t in [FILM_S / 2, FILM_S - 2] {
+        assert_eq!(d.seek(t as i64 * 1_000_000_000 + 5), Some(t as i64 * 1_000_000_000));
+        second(&mut d, t);
+        let p = s.seek(t * RATE).expect("seeks").expect("a place");
+        assert!(p.exact && t * RATE - p.sample < 1024, "{}", p.sample);
+        sound(&mut *s, p.sample, (t + 1) * RATE);
+    }
+    // the last second, to the end
+    second(&mut d, FILM_S - 1);
+    while let Some(p) = d.try_next_packet().expect("reads") {
+        assert_eq!(p.track, 2);
+    }
+    let p = s.seek((FILM_S - 1) * RATE).expect("seeks").expect("a place");
+    let end = sound(&mut *s, p.sample, units * 1024);
+    assert_eq!(end, units * 1024);
+    assert!(!s.block(&mut Pcm::default()).expect("the end"));
+    let playing = LIVE.get().1 - before;
+    eprintln!("DEMUXSIZE 6 h film: at most {at_open} B at the open, {playing} B in play, a reader's window {} B", d.window_bytes());
+    assert!(at_open < 12 << 20, "{at_open} B at the open");
+    assert!(playing < 2 << 20, "{playing} B in play");
+}

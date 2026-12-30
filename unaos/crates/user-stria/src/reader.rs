@@ -34,10 +34,11 @@ pub const CHANGED: i64 = 1;
 /// The blocks one file keeps: a picture's cursors (at most four runs) and the sound's, each in its own place.
 const BLOCKS: usize = 8;
 
-/// STRIATABLECAP (SR10301): the most samples a container whose table is built in memory may state: Matroska / WebM and a
-/// fragmented MP4 (a progressive MP4's table stays in the file). demux_core allocates that table before an open can be
-/// admitted, up to its own TABLE_MAX of 1 GiB; the cloud's `OpenOptions` cap replaces this one when it comes. The file's
-/// size bounds a Matroska table (EXPANDED_MAX: the kernel Player's own file limit), the runs' stated counts a fragmented one.
+/// STRIATABLECAP (SR10301): the most samples one fragment may list. demux_core holds a long fragmented MP4 a fragment at a time (a
+/// progressive one's table stays in the file), so this bounds what is HELD, never the film's length (DEMUXSIZE SR10602); it is asked
+/// before the open, which reads each fragment once. A `trun` of one size is one entry however many samples it states.
+/// A Matroska's table is built in memory before an open can be admitted: the file's size bounds it (EXPANDED_MAX: the kernel Player's
+/// own file limit).
 const TABLE_SAMPLES_MAX: u64 = (16 << 20) / core::mem::size_of::<demux_core::Sample>() as u64;
 const EXPANDED_MAX: u64 = 96 << 20;
 
@@ -250,7 +251,7 @@ impl Src {
         Demuxer::open_at(self.at.clone(), opts)
     }
 
-    /// STRIATABLECAP: refuse a table this program will not hold, before demux_core builds it.
+    /// STRIATABLECAP: refuse a table, or a fragment of one, this program will not hold, before demux_core builds it.
     fn table_cap(&self) -> Result<(), demux_core::Error> {
         let get = |at: u64, b: &mut [u8]| -> Result<bool, demux_core::Error> {
             let mut k = 0;
@@ -274,46 +275,7 @@ impl Src {
         if &h[4..8] != b"ftyp" {
             return Ok(());
         }
-        // the fragments' runs: every `moof` / `traf` / `trun`'s stated count, summed (a run may state samples no byte backs)
-        let be = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as u64;
-        let (mut n, mut at, mut ends) = (0u64, 0u64, Vec::new());
-        while at + 8 <= len {
-            while ends.last().is_some_and(|&e| at >= e) {
-                ends.pop();
-            }
-            if !get(at, &mut h[..8])? {
-                break;
-            }
-            let (mut size, mut head) = (be(&h), 8);
-            if size == 1 {
-                if !get(at + 8, &mut h[8..16])? {
-                    break;
-                }
-                (size, head) = (be(&h[8..]) << 32 | be(&h[12..]), 16);
-            }
-            if size < head {
-                break; // to the end of the file (0), or not a box
-            }
-            match &h[4..8] {
-                b"moof" | b"traf" if ends.len() < 4 => {
-                    ends.push(at.saturating_add(size));
-                    at += head;
-                    continue;
-                }
-                b"trun" if !ends.is_empty() => {
-                    let mut c = [0u8; 8];
-                    if get(at + head, &mut c)? {
-                        n += be(&c[4..]);
-                    }
-                    if n > TABLE_SAMPLES_MAX {
-                        return too_long;
-                    }
-                }
-                _ => {}
-            }
-            at = at.saturating_add(size);
-        }
-        Ok(())
+        if demux_core::most_listed(&*self.at)? > TABLE_SAMPLES_MAX { too_long } else { Ok(()) }
     }
 
     /// A bare sound file's decoder, reading forward through this source.
@@ -323,17 +285,18 @@ impl Src {
 }
 
 /// The heap sample tables take, by class. `copies`: the demuxers held over one open (`Demuxer::share` clones an expanded
-/// table whole; a paged open's stays in the file and is shared, 0). `sounds`: the sound decoders held; each collects its
-/// track's samples into a list of its own, on a paged open too (audio_core container.rs `units_of`), but for a track of one
-/// size of sample (hours of PCM), which it lists nothing of.
+/// table whole; a paged open's stays in the file, each demuxer holding a
+/// fragment of a long fragmented film). `sounds`: the sound decoders held; each collects its
+/// track's samples into a list of its own (audio_core container.rs `units_of`), but on a paged open for AAC and for PCM of one size
+/// of sample, whose units it asks of the table.
 /// It is asked of an OPEN demuxer: the first table is already allocated, up to STRIATABLECAP's bound, when it is admitted.
 pub fn table_cost(d: &Demuxer, copies: usize, sounds: usize) -> usize {
     let bytes = |n: u64| usize::try_from(n).ok().and_then(|n| budget::mul(n, core::mem::size_of::<demux_core::Sample>())).map_or(usize::MAX, budget::class);
     let all = d.tracks().iter().fold(0u64, |n, t| n.saturating_add(t.sample_count));
-    let table = if d.paged() { 0 } else { bytes(all) };
+    let table = if d.paged() { usize::try_from(d.window_bytes()).unwrap_or(usize::MAX) } else { bytes(all) };
     let list = d.audio_track().map_or(0, |t| {
         let even = matches!(t.codec, demux_core::Codec::Pcm { .. }) && d.track_index(t.id).is_some_and(|i| d.one_size(i).is_some());
-        if even { 0 } else { bytes(t.sample_count) }
+        if even || d.paged() && t.codec == demux_core::Codec::Aac { 0 } else { bytes(t.sample_count) }
     });
     copies.saturating_mul(table).saturating_add(sounds.saturating_mul(list))
 }

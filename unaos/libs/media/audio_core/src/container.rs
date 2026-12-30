@@ -81,14 +81,14 @@ fn open_mp4(d: Demuxer) -> Result<Box<dyn Source>> {
             None => Error::Unsupported("mp4: no audio track"),
         })?;
     let t = d.tracks()[idx].clone();
-    let units: Vec<(usize, usize)> = units_of(&d, idx)?.iter().map(|s| (s.offset as usize, s.size as usize)).collect(); // TABLE-CALLERS (SR1487)
-    if units.is_empty() {
+    let units = Units::of(&d, idx, t.codec == DCodec::Mp3)?; // TABLE-CALLERS (SR1487)
+    if units.len() == 0 {
         return Err(Error::Invalid("mp4: no samples"));
     }
     let data = Bytes::of(d); // DEMUX-READ-SPANS (SR1426): the shared bytes of a memory open, else the demuxer's source
     if t.codec == DCodec::Mp3 {
         // the access units, end to end, read in place (the MP3 frame walk sees one elementary stream)
-        let bs = ByteStream::new(Box::new(UnitReader::new(data, units)));
+        let bs = ByteStream::new(Box::new(UnitReader::new(data, units.listed())));
         return Ok(Box::new(crate::mp3::Mp3Stream::new(bs)?));
     }
     let asc = if t.config.is_empty() {
@@ -651,5 +651,43 @@ impl Source for PcmRuns {
         let byte = if self.total == 0 { 0 } else { self.find(to)?.0 };
         self.at = to;
         Ok(Some(SeekPoint { byte, sample: to, exact: true, table: "pcm", landed: 0 }))
+    }
+}
+
+// ---- DEMUXSIZE (LEDGER SR10602): a long film's access units, asked of its table (named tail block) ----
+
+/// An MP4 track's access units, (offset, size) each.
+pub(crate) enum Units {
+    List(Vec<(usize, usize)>),
+    /// A paged table's: a reader of its own that answers for any unit, and how many there are. Nothing is listed.
+    Table(Box<Demuxer>, usize, u64),
+}
+
+impl Units {
+    /// `list`: the reader needs them all in hand.
+    fn of(d: &Demuxer, idx: usize, list: bool) -> Result<Units> {
+        if d.paged() && !list {
+            return Ok(Units::Table(Box::new(d.share()), idx, d.tracks()[idx].sample_count));
+        }
+        Ok(Units::List(units_of(d, idx)?.iter().map(|s| (s.offset as usize, s.size as usize)).collect()))
+    }
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Units::List(v) => v.len(),
+            Units::Table(_, _, n) => *n as usize,
+        }
+    }
+    /// Unit `i`; `None` past the last. A read fault is `Error::Io`, and the unit may be asked again.
+    pub(crate) fn get(&mut self, i: usize) -> Result<Option<(usize, usize)>> {
+        match self {
+            Units::List(v) => Ok(v.get(i).copied()),
+            Units::Table(d, ti, _) => Ok(d.run_at(*ti, i as u64, 1).map_err(err)?.map(|(s, _)| (s.offset as usize, s.size as usize))),
+        }
+    }
+    fn listed(self) -> Vec<(usize, usize)> {
+        match self {
+            Units::List(v) => v,
+            Units::Table(..) => Vec::new(),
+        }
     }
 }

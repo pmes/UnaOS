@@ -72,7 +72,8 @@ ROUND 2 (after the review of 11ee34c25). The bound of each count, by table (mp4.
  trun, own fields     payload / (4 x the fields its flags name)
  one size above 0     (stsz, trun) samples together at most the file's length; in stsz also inside the chunks named
  one size of 0        a trun: OpenOptions::run_max, 67,108,864, held as a run; a Matroska fixed lace of empty frames: 1,048,576
- Expanded entries: 131,072 stated by truns of one size (past it the fragments are held as runs, runs.rs);
+ Fragments over a source: 65,536 samples made at once; past it one entry a block of 64 samples or more, and one block a track
+ held by a reader (frags.rs). In hand: 65,536 stated by truns of one size (past it the fragments are held as runs, runs.rs);
  1 GiB (19,173,961) a track; a progressive file in hand past 1 GiB in all is opened paged instead.
  Paged: a constant size is a run; walk_once steps from run to run; its checkpoints are no more than the runs + 1 a list.
  frames_of            at most one frame a byte of the segment + 65,536
@@ -131,3 +132,8 @@ false_clusters_are_read_once: past 2s
 sr2061_trun_states_samples: refused where a run is now held (its expectation changed with the cap)
 audio_core pcm_long: memory allocation of 1879048192 bytes failed (SIGABRT); listed_sizes_play_the_same FAILED
 The 2 s of a case are its child's own processor time since round 3 (the lists above were taken by the clock).
+
+ROUND 4, bytes held at most (allocator count, debug, this host):
+audio_core pcm_long, 6 h fragmented film (1,296,000 pictures, 1,012,500 AAC units, 2 s a fragment): 8,699,412 at the open,
+1,647,464 in play (pictures and sound, the decoder with them); a reader's window 30,816
+thumb_core long_sound, thumbnailer over 12 h of stereo PCM: 323,975 held, 2,723,840 read

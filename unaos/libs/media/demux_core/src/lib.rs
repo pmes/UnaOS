@@ -74,7 +74,9 @@ pub mod vtt;
 pub mod colour;
 #[cfg(feature = "testkit")]
 pub mod testkit; // DEMUX-TEST-KIT (LEDGER SR1488): the test kit, ONLY behind a dev-dependency
+mod frags; // DEMUXSIZE (LEDGER SR10602): a long fragmented track, a fragment at a time
 mod runs; // DEMUXSIZE (LEDGER SR10602): a fragmented track's samples as runs
+pub use frags::most_listed;
 pub mod table_at; // DEMUX-READ-TABLE (LEDGER SR1476): a progressive MP4's sample table read where it lies (OpenOptions::paged_table)
 pub mod walk; // NOCUES-VISITED (LEDGER SR1534): a cue-less open's walked prefix, exact or "not yet"
 pub mod wav; // STRIAIMPORTWAV (SR889): RIFF/WAVE as a one-track PCM table (Demuxer::open_wav only)
@@ -954,7 +956,7 @@ impl Demuxer {
                 break;
             };
             self.order.push(s);
-            pg.step(s.track_index);
+            pg.step(s.track_index, self.store.src());
         }
         Ok(())
     }
@@ -1506,6 +1508,8 @@ pub(crate) struct Room {
     laced: usize,
     /// The samples of a stated size that may still be expanded.
     expand: usize,
+    /// Every sample of a fragment counts there, whatever states its size.
+    pub(crate) every: bool,
     /// The bytes of `moof`s, Clusters and scans one window may still read ([`READ_MAX`]).
     read: u64,
     /// The samples of progressive tables expanded so far.
@@ -1516,9 +1520,10 @@ pub(crate) struct Room {
     pub(crate) only: Option<u32>,
 }
 
-/// DEMUXSIZE (SR10602): the most samples stated by a `trun` of one size that are made into [`Sample`]s (131,072: 7 MiB); a file, or a
-/// span of an index open, that states more is held as runs.
-pub const EXPAND_MAX: usize = 1 << 17;
+/// DEMUXSIZE (SR10602): the most samples of fragments that are made into [`Sample`]s (65,536: 3.5 MiB). An open over a source that has
+/// more reads them a fragment at a time (`frags.rs`); bytes in hand, or a span of an index open, with more stated by one size are
+/// held as runs.
+pub const EXPAND_MAX: usize = 1 << 16;
 
 /// DEMUXSIZE (SR10602): samples of a size above 0 beyond the payload, and empty frames in fixed laces (which no codec writes).
 const BARE_MAX: usize = 1 << 20;
@@ -1541,7 +1546,7 @@ impl Room {
     }
     pub(crate) fn over(len: usize, run_max: u32, cut: bool) -> Room {
         let read = (len as u64).saturating_mul(READ_MAX).saturating_add(1 << 20);
-        Room { len, payload: len, runs: run_max as usize, run_max: run_max as usize, bare: BARE_MAX, laced: BARE_MAX.min(run_max as usize), expand: EXPAND_MAX, read, held: 0, cut, only: None }
+        Room { len, payload: len, runs: run_max as usize, run_max: run_max as usize, bare: BARE_MAX, laced: BARE_MAX.min(run_max as usize), expand: EXPAND_MAX, every: false, read, held: 0, cut, only: None }
     }
     /// Room for `more` samples of one `size` that no table states, asked before anything is allocated or walked for them.
     pub(crate) fn constant(&mut self, more: usize, size: u32) -> Result<(), Error> {

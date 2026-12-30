@@ -240,18 +240,26 @@ pub(crate) fn parse(f: &mut Fetch, partial: bool, paged: Option<&dyn crate::Read
     if let Some(src) = paged.filter(|_| !top.iter().any(|b| &b.kind == b"moof")) {
         return parse_paged(f, &moov, src); // DEMUX-READ-TABLE (SR1476)
     }
-    match parse_whole(f, partial, &top, &moov, whole, false) {
+    if paged.is_some() {
+        // DEMUXSIZE (SR10602): a short film's samples are made at once, a long one's a fragment at a time
+        match parse_whole(f, partial, &top, &moov, whole, false, true) {
+            Err(e) if crate::spills(&e) => if let Some(r) = parse_frags(f, &top, &moov, whole)? { return Ok(r) },
+            r => return r,
+        }
+    }
+    match parse_whole(f, partial, &top, &moov, whole, false, false) {
         // DEMUXSIZE (SR10602): fragments that state more samples than are expanded: read again, held as runs
-        Err(e) if crate::spills(&e) && top.iter().any(|b| &b.kind == b"moof") => parse_whole(f, partial, &top, &moov, whole, true),
+        Err(e) if crate::spills(&e) && top.iter().any(|b| &b.kind == b"moof") => parse_whole(f, partial, &top, &moov, whole, true, false),
         r => r,
     }
 }
 
 /// The whole file's tracks and samples: expanded, or (`runs`) as tables of runs.
-fn parse_whole(f: &mut Fetch, partial: bool, top: &[BoxHeader], moov: &BoxHeader, whole: usize, runs: bool) -> Result<(Parsed, Option<Vec<crate::table_at::TableAt>>), Error> {
+fn parse_whole(f: &mut Fetch, partial: bool, top: &[BoxHeader], moov: &BoxHeader, whole: usize, runs: bool, every: bool) -> Result<(Parsed, Option<Vec<crate::table_at::TableAt>>), Error> {
     let mv = f.region(moov.start, moov.end - moov.start, "moov")?; // DEMUX-READ-SPANS (SR1423): the moov, one region
     let moov_rel = rel(moov);
     let mut room = Room::new(f, partial); // DEMUXSIZE (SR10602): one room over every track and fragment
+    room.every = every;
     let Moov { movie_ts, movie_dur, trex, fragment_dur, mut traks } = parse_moov(&mv, &moov_rel, &mut room)?;
     if runs {
         for t in traks.iter_mut() {
@@ -299,6 +307,65 @@ fn parse_whole(f: &mut Fetch, partial: bool, top: &[BoxHeader], moov: &BoxHeader
         edits.push(t.edits);
     }
     Ok((Parsed { format: Format::Mp4, tracks, samples, declared_duration_ns: declared, edits }, tables))
+}
+
+/// DEMUXSIZE (SR10602): a fragmented file's tracks by fragment ([`crate::frags`]): every `moof` read once, none kept. `None`: the
+/// `moov` has samples of its own beside the fragments.
+fn parse_frags(f: &mut Fetch, top: &[BoxHeader], moov: &BoxHeader, whole: usize) -> Result<Option<(Parsed, Option<Vec<crate::table_at::TableAt>>)>, Error> {
+    let mv = f.region(moov.start, moov.end - moov.start, "moov")?;
+    let moov_rel = rel(moov);
+    let mut room = Room::new(f, false);
+    let Moov { movie_ts, movie_dur, trex, fragment_dur, mut traks } = parse_moov(&mv, &moov_rel, &mut room)?;
+    if traks.iter().any(|t| !t.samples.is_empty()) {
+        return Ok(None);
+    }
+    let opts = crate::OpenOptions { head_max: f.head_max(), run_max: f.run_max(), ..Default::default() };
+    let sp = alloc::sync::Arc::new(Spans { trex, tracks: traks.iter().map(|t| (t.track.bare(), t.shift)).collect() });
+    let mut frags: Vec<crate::frags::Frags> = (0..traks.len()).map(|i| crate::frags::Frags::new(i, sp.clone(), opts)).collect();
+    let mut moofs = top.iter().filter(|b| &b.kind == b"moof").peekable();
+    while let Some(m) = moofs.next() {
+        for t in traks.iter_mut() {
+            t.runs = Some(RunList::default());
+        }
+        let mf = f.region(m.start, m.end - m.start, "moof")?;
+        parse_moof(&mf, &rel(m), &mut traks, &sp.trex, m.start, &mut room)?;
+        if traks.iter().any(|t| t.runs.as_ref().is_some_and(|l| l.past((0, 0), whole as u64))) {
+            if moofs.peek().is_none() {
+                break; // DEMUX-TORN-MOOF (SR1405): the last one is dropped whole
+            }
+            return Err(Error::Truncated);
+        }
+        for (t, fr) in traks.iter().zip(&mut frags) {
+            t.runs.as_ref().map_or(Ok(()), |l| fr.take(l, m.start as u64, m.end as u64))?;
+        }
+    }
+    let declared = declared_ns(movie_ts, movie_dur, fragment_dur);
+    apply_smpb(&mv, &moov_rel, &mut traks, None);
+    let samples = alloc::vec![Vec::new(); traks.len()];
+    let (tracks, edits) = traks.into_iter().map(|t| (t.track, t.edits)).unzip();
+    let tables = frags.into_iter().map(crate::table_at::TableAt::of_frags).collect();
+    Ok(Some((Parsed { format: Format::Mp4, tracks, samples, declared_duration_ns: declared, edits }, Some(tables))))
+}
+
+/// DEMUXSIZE (SR10602): track `ti`'s samples in the `moof`s of `[from, to)`, the first of them decoded at `dts`.
+pub(crate) fn load_block(f: &mut Fetch, sp: &Spans, ti: usize, from: usize, to: usize, dts: i64) -> Result<RunList, Error> {
+    let mut traks: Vec<TrakState> = sp
+        .tracks
+        .iter()
+        .map(|(t, shift)| TrakState { track: t.clone(), shift: *shift, samples: Vec::new(), runs: Some(RunList::default()), next_dts: dts, edits: Vec::new() })
+        .collect();
+    let mut room = Room::new(f, false);
+    room.only = traks.get(ti).map(|t| t.track.id);
+    let (mut p, len) = (from, f.len());
+    while p < to {
+        let b = head_at(f, p, len)?;
+        if &b.kind == b"moof" {
+            let r = f.region(b.start, b.end - b.start, "moof")?;
+            parse_moof(&r, &rel(&b), &mut traks, &sp.trex, b.start, &mut room)?;
+        }
+        p = b.end;
+    }
+    Ok(traks.get_mut(ti).and_then(|t| t.runs.take()).unwrap_or_default())
 }
 
 impl TrakState {
@@ -1086,7 +1153,7 @@ fn parse_moof(data: &[u8], moof: &BoxHeader, traks: &mut [TrakState], trex: &[Tr
                 continue;
             }
             if traks[ti].runs.is_none() {
-                if per == 0 { room.expand(count as usize)? }
+                if per == 0 || room.every { room.expand(count as usize)? }
                 crate::table_room(traks[ti].samples.len(), count as usize)?;
                 crate::grow(&mut traks[ti].samples, count as usize)?; // DEMUX-LYING (SR1422): a trun with no per-sample field is backed by no bytes
             }
