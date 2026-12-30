@@ -70,6 +70,11 @@ pub fn peak_of<T>(f: impl FnOnce() -> T) -> (T, usize) {
     (t, PEAK.load(Relaxed) - before)
 }
 
+/// The bytes live now: what a heap of a test's own size has given ([`within`]'s child).
+pub fn live() -> usize {
+    LIVE.load(Relaxed)
+}
+
 /// The bytes `f` asked the allocator for in all, given back or not: a count of work that no clock reads (as [`peak_of`], for a
 /// process that runs this one test).
 pub fn taken_by<T>(f: impl FnOnce() -> T) -> (T, usize) {

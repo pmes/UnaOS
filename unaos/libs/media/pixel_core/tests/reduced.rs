@@ -13,7 +13,8 @@ mod jpeg_synth;
 mod sizes_kit;
 use jpeg_synth::{GREY, S420, S444, Spec, gradient, photo, write};
 use pixel_core::{Budget, Error, Heap, Image, Limit, decode_reduced_within, show_on, still_on};
-use sizes_kit::{peak_of, within};
+use sizes_kit::{live, peak_of, within};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 #[global_allocator]
 static A: sizes_kit::Capped = sizes_kit::Capped;
@@ -304,5 +305,21 @@ fn a_large_lossy_webp_is_shown_or_refused() {
             let (r, held) = peak_of(|| decode_reduced_within(&b, SCREEN, &show_on(PI)).map(|r| (r.denom, r.full)));
             assert!(matches!(r, Ok((_, full)) if full == (w, h)) && held <= 16 * MIB, "{w}x{h}: {r:?} {held}");
         }
+    });
+}
+
+/// R2 of the review of 5ee63d501: a heap with 34 MiB free, of which 16 stay free, bears 12 MiB of planes and the small picture. It is
+/// asked for the planes while they are made, and not for as many bytes again when they are there.
+#[test]
+fn planes_that_are_made_are_not_asked_for_twice() {
+    static BEFORE: AtomicUsize = AtomicUsize::new(0);
+    within("planes_that_are_made_are_not_asked_for_twice", 120, 128, || lossy_webp(3400, 2500, |_| 0, None), |b| {
+        BEFORE.store(live(), Relaxed);
+        let heap = Heap { free: || (34 * MIB).saturating_sub(live().saturating_sub(BEFORE.load(Relaxed))), keep: 16 << 20, cap: 16 << 20 };
+        let r = decode_reduced_within(b, SCREEN, &show_on(heap)).map(|r| r.full);
+        assert_eq!(r, Ok((3400, 2500)));
+        // and a heap that cannot bear them is still asked
+        let heap = Heap { free: || (27 * MIB).saturating_sub(live().saturating_sub(BEFORE.load(Relaxed))), ..heap };
+        assert!(decode_reduced_within(b, SCREEN, &show_on(heap)).is_err());
     });
 }

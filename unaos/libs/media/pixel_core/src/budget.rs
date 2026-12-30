@@ -245,6 +245,11 @@ impl Budget {
                 self.unasked.set(0);
             }
         }
+        self.made(n)
+    }
+    /// Count `n` bytes held that are allocated already: the heap gave them, and is not asked for them again.
+    pub(crate) fn made(&self, n: u64) -> Result<(), Over> {
+        self.fits(n)?;
         let held = self.held.get() + n;
         self.held.set(held);
         self.most.set(self.most.get().max(held));

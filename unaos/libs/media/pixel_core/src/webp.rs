@@ -382,7 +382,7 @@ fn planes(vp8: &[u8], budget: &Budget) -> Result<Yuv420, Error> {
         ..vp8_core::Budget::new(pad, budget.room(), work)
     };
     let yuv = vp8_core::decode_key_frame_within(vp8, &room).map_err(vp8_err)?;
-    budget.take(held(&yuv))?;
+    budget.made(held(&yuv))?;
     Ok(yuv)
 }
 
