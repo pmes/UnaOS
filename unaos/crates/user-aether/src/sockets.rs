@@ -9,7 +9,8 @@
 //
 // A page goes before pictures, and the page the tab on view waits for goes before those of other tabs ([`PART`], [`PAGE`], [`FRONT`]):
 // while one waits for a permit, the pictures under way end at their next wait and stand in the queue again (parts.rs `may_wait`). A page
-// under way never does.
+// under way never does. Each worker holds one permit at most and there is a worker for each, one of them kept for the tab on view (parts.rs
+// `Road::room`), so what the tabs in the back load never has the last.
 
 use alloc::string::String;
 
@@ -19,10 +20,10 @@ use crate::net::clock;
 use crate::net::fetchseq::Pool;
 use crate::thread::Lock;
 
-/// The sockets this program holds at one time: three for parts of pages ([`PARTS`]) and one kept for a page, so that pictures that stall
-/// never hold up a document. It is under the kernel's 6 because each has a worker (thread.rs), of which aarch64 has 8 for all programs.
-pub const SOCKETS: usize = 4;
-/// What parts of pages may have of them.
+/// The sockets this program holds at one time: four, and one more that is kept for the page the tab on view waits for. It is under the
+/// kernel's 6 because each has a worker (thread.rs), of which aarch64 has 8 for all programs.
+pub const SOCKETS: usize = 5;
+/// A part of a page gets one only while fewer than this are held.
 pub const PARTS: usize = SOCKETS - 1;
 /// The kernel's word for "this program has all the sockets it may have".
 pub const EMFILE: i64 = -24;

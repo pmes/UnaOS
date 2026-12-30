@@ -203,3 +203,16 @@ Lane     ./arroyo test-aether-pages, whole, two boots, QEMU x86_64 (TCG), http o
     aether-pages: 82 steps, all seen -> PASS
 Not run  M1 and M4 in ring 3 (host tests only); the lane's step that fails when the disk was not looked at was not seen to fail; TLS in a worker;
          the pages lane on aarch64; metal; ./arroyo check or gates; kernelwall-check.py after this round (no kernel file changed).
+
+M1 again, to the seat's design (one worker kept for the tab on view), 2026-12-30
+Limits   Four workers for the tabs in the back and one kept: five threads and five sockets, where there were four. With four a click behind four
+         tabs that load had no socket. The kernel gives a program 6 sockets, and aarch64 has 8 threads for all programs.
+Tests    elf_text 10, elf_chrome 101 passed three times. Taken back one at a time, each was seen by a test that failed: no worker kept; the page on
+         view counted with those in the back; the last in the queue first; every page looks a name up at once.
+Checked  user-aether type-checked for both arches.
+Lane     ./arroyo test-aether-pages, once, whole, two boots, QEMU x86_64 (TCG), http only. New: four tabs left while their pages do not come.
+    aether-pages: FAT root: 12 steps, all seen -> PASS
+    a page behind four tabs that load     0.03 s  :: AETHER: nav -> PASS how=omnibox path=http://10.0.2.100/next?fifth lines=65 hist=2/2 ::
+    permits out at one time, most        5 (the program's own count of its sockets, not the kernel's)
+    aether-pages: 86 steps, all seen -> PASS
+Not run  In ring 3: the queue and its sentence, a picture that makes way. Five threads on aarch64; TLS in a worker; metal; ./arroyo check or gates.

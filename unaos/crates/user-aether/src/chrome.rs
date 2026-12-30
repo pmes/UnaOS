@@ -288,6 +288,8 @@ enum Hot {
 pub struct Chrome {
     pub strip: tabs::TabStrip,
     parked: Vec<Parked>,
+    /// The tabs whose page has not begun to load, because other tabs load ([`stands`]).
+    pub stands: Vec<u64>,
     /// The window's size (the surface the chrome and the page share) and the zoom, percent.
     pub pw: i32,
     pub ph: i32,
@@ -335,6 +337,7 @@ impl Chrome {
         Chrome {
             strip,
             parked: Vec::new(),
+            stands: Vec::new(),
             pw: MAX_W,
             ph: MAX_H,
             zoom: 100,
@@ -840,6 +843,15 @@ fn unpark(app: &mut App, page: &mut Page, id: u64) -> bool {
     app.ch.own = page.own;
     app.ch.note = false;
     true
+}
+
+/// AETHERLOAD (SR10736): the tabs whose page waits for a worker say so.
+pub fn stands(app: &mut App) {
+    let on = app.going.iter().map(|g| (app.ch.strip.active(), g.id));
+    let all = on.chain(app.ch.parked.iter().filter_map(|p| p.going.as_ref().map(|g| (p.id, g.id))));
+    let now: Vec<u64> = all.filter(|(_, page)| crate::parts::stands(*page)).map(|(tab, _)| tab).collect();
+    app.dirty |= now != app.ch.stands;
+    app.ch.stands = now;
 }
 
 /// AETHERLOAD (SR10730): what came for the pages of the other tabs: their icons show, and their pictures when the tab is chosen.
@@ -1886,9 +1898,11 @@ fn address(fonts: &Fonts, s: &str, w: f32) -> String {
     fonts.3.show(s, None, w, &mut |s| fonts.ui().measure(s, FontSel::default(), font()))
 }
 
-/// What a tab says in `w` px: its title, or without one its address.
-fn tab_label(fonts: &Fonts, tab: &tabs::Tab, w: f32) -> String {
-    if tab.title.trim().is_empty() && !tab.url.is_empty() {
+/// What a tab says in `w` px: its title, or without one its address; while its page waits for other tabs, that instead.
+pub fn tab_label(ch: &Chrome, fonts: &Fonts, tab: &tabs::Tab, w: f32) -> String {
+    if ch.stands.contains(&tab.id) {
+        fit(fonts, crate::WAITING.trim_end(), w)
+    } else if tab.title.trim().is_empty() && !tab.url.is_empty() {
         address(fonts, &tab.url, w)
     } else {
         fit(fonts, tab.label(), w)
@@ -2024,7 +2038,7 @@ fn paint_side(ch: &Chrome, cv: &mut Canvas, fonts: &Fonts, sk: &Skin) {
                 let t0 = tx + SIDE_TILE + TILE_GAP;
                 let t1 = if hov { cw - cbox } else { bx + bw - 6 };
                 if t1 > t0 + 4 {
-                    let s = tab_label(fonts, t, (t1 - t0) as f32);
+                    let s = tab_label(ch, fonts, t, (t1 - t0) as f32);
                     label(cv, fonts, &s, t0 as f32, y, rh, if on { sk.ink } else { sk.dim }, t0, t1);
                 }
                 if hov {
@@ -2169,7 +2183,7 @@ fn paint_tabs(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
         let t0 = tile_x + TILE + TILE_GAP;
         let t1 = if show_close { close_x(tx, tw) - GAP } else { tx + tw - TAB_PAD };
         if t1 > t0 + 4 {
-            let s = tab_label(fonts, tab, (t1 - t0) as f32);
+            let s = tab_label(ch, fonts, tab, (t1 - t0) as f32);
             label(cv, fonts, &s, t0 as f32, TAB_TOP, body_h, if on { sk.ink } else { sk.dim }, t0, t1);
         }
         if show_close {

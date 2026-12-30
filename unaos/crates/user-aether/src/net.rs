@@ -605,13 +605,10 @@ impl Contact {
 
     /// `f` looks a name up, with a permit. The kernel gives one program 2 lookups at a time (SR10746) and says -EAGAIN when it waited
     /// about 2 s in vain for one; nothing was asked of the network. It is asked again for [`LOOKUP_MS`], within what the page may take; then the
-    /// answer is [`NO_LOOKUP`]. No permit is held between. Parts of pages have one of the two together, so that names nobody
-    /// answers for never hold up a page.
+    /// answer is [`NO_LOOKUP`]. No permit is held between. Parts of pages and the pages of tabs in the back have one of the two
+    /// together, so that names nobody answers for never hold up the tab on view.
     fn lookup(&self, mut f: impl FnMut() -> Result<[u8; 4], i64>) -> Result<[u8; 4], i64> {
-        let _turn = match &self.sub {
-            Some(_) => Some(Turn::take()?),
-            None => None,
-        };
+        let _turn = Turn::take()?;
         let till = clock() + LOOKUP_MS;
         loop {
             let r = {
@@ -642,14 +639,20 @@ impl Contact {
     }
 }
 
-/// The one lookup that parts of pages have under way together.
+/// The one lookup that everything has under way together which the tab on view does not wait for.
 struct Turn(());
 static TURN: AtomicBool = AtomicBool::new(false);
 
 impl Turn {
-    /// [`BUSY`]: what this worker does is over before it came.
-    fn take() -> Result<Turn, i64> {
-        while TURN.swap(true, Ordering::Acquire) {
+    /// `None`: the tab on view waits for this one, which needs none. [`BUSY`]: what this worker does is over before it came.
+    fn take() -> Result<Option<Turn>, i64> {
+        loop {
+            if parts::rank() == sockets::FRONT {
+                return Ok(None);
+            }
+            if !TURN.swap(true, Ordering::Acquire) {
+                return Ok(Some(Turn(())));
+            }
             if !tick() {
                 return Err(BUSY);
             }
@@ -657,7 +660,6 @@ impl Turn {
             #[cfg(test)]
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        Ok(Turn(()))
     }
 }
 

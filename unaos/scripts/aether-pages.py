@@ -24,7 +24,7 @@
 import argparse, http.server, json, mmap, os, re, select, socket, struct, sys, threading, time, zlib
 
 HOST = "10.0.2.100"
-SOCKETS = 4  # user-aether sockets.rs
+SOCKETS = 5  # user-aether sockets.rs
 RELOADS, RELOAD_SECS = 200, 1500
 
 
@@ -97,7 +97,7 @@ def serve(a):
 
         def do_GET(self):
             say("GET " + self.path)
-            if self.path.startswith("/stall/") or self.path == "/silent":
+            if self.path.startswith("/stall/") or self.path.split("?")[0] == "/silent":
                 self.close_connection = True
                 while self.connection.recv(4096):  # until the guest closes
                     pass
@@ -505,6 +505,21 @@ class Op:
         s.see("an outside address is refused", ":: AETHER: net url=http://1.1.1.1/", "-> FAIL reason=", secs=60)
         s.shot("outside")
         s.quit("closed")
+        # Four tabs are left while their pages do not come. In a fifth the page is there at once, and the four have not ended.
+        s.launch(home + "next")
+        s.see("a page", ":: AETHER: nav -> PASS", "/next", secs=60)
+        from_ = s.at
+        for k in range(4):
+            n = s.asked("/silent")
+            s.go(home + "silent?%d" % k)
+            s.served("/silent", n)
+            s.keys("ctrl", "t")
+        s.go(home + "next?fifth")
+        s.see("a page behind four tabs that load", ":: AETHER: nav -> PASS", "/next?fifth", secs=8)
+        if ":: AETHER: net url=%ssilent" % home in s.log()[from_:]:
+            s.miss("one of the four had ended before: this says nothing")
+        s.shot("four-tabs")
+        s.quit("closed while four tabs load")
         # 4. The window is closed while pictures stall.
         n = s.asked("/stall/")
         s.launch(home)

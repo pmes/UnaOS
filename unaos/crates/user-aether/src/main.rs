@@ -911,6 +911,8 @@ fn marks(app: &App, page: &Page) -> NodeMap<Vec<paint::Mark>> {
 
 /// AETHERLOAD (SR10735): what the status line says before the address of a page on its way (wording for the owner).
 const LOADING: &str = "Loading... ";
+/// And while it has not begun because other tabs load; in place of a tab's name too (wording for the owner).
+const WAITING: &str = "Waiting for other tabs... ";
 
 /// Whether the link `l` leads to `path`.
 fn leads_to(page: &Page, l: NodeId, path: &str) -> bool {
@@ -938,7 +940,8 @@ fn overlay(app: &App, page: &Page, cv: &mut paint::Canvas, fonts: &txt::Fonts) {
     } else if let Some(g) = app.going.as_ref().filter(|g| app.flash.is_none() && app.hover.is_none_or(|l| leads_to(page, l, &g.path))) {
         // AETHERLOAD (SR10735): here and not in the address field, which says whose the page on view is: a page must not be able to have
         // another's address over itself by a link that is slow to answer.
-        paint::status(cv, fonts, LOADING, Some((&chrome::url_of(&g.path), None)), false);
+        let says = if app.ch.stands.contains(&app.ch.strip.active()) { WAITING } else { LOADING };
+        paint::status(cv, fonts, says, Some((&chrome::url_of(&g.path), None)), false);
     } else if let Some(l) = app.hover {
         paint::status(cv, fonts, "", Some((&ui::href(page.doc, l), chrome::base_of(page).as_deref())), false);
     } else if let Some(f) = &app.flash {
@@ -1113,6 +1116,7 @@ fn page_input(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, ev: u64) {
 fn frame(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts) {
     parts::front(app.going.as_ref().map_or(0, |g| g.id));
     parts::tend();
+    chrome::stands(app);
     chrome::parked_parts(app);
     if let Some(got) = app.going.as_ref().filter(|_| !app.pressed).and_then(|g| parts::page(g.id)) {
         if let Some(g) = app.going.take() {

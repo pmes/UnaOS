@@ -4,8 +4,8 @@
 // AETHERLOAD (LEDGER SR10730): a page's parts, which are its pictures and its icon, are fetched and decoded by the program's worker
 // threads (thread.rs), so that the window's thread waits for no host and decodes no picture. The page itself comes by the same road
 // (SR10735): [`fetch_page`] under a number of its own, [`page`] when it is there, [`forget`] when it is no longer wanted. It goes before
-// any picture, and the last worker takes nothing else, so that pictures that stall never hold up a page. The road of the parts, one page
-// at a time by its number (sockets.rs says how many are on the network at once):
+// any picture, and one worker is kept for the tab on view ([`Road::room`]), so that nothing else ever holds up a click there. The road of
+// the parts, one page at a time by its number (sockets.rs says how many are on the network at once):
 //
 //   main.rs `load` -> [`begin`]: the page's pictures (30 at most) and its icon stand in the queue; the page is laid out and shown, each
 //     picture an empty box of its `width` and `height`.
@@ -34,8 +34,10 @@ use crate::sockets;
 use crate::thread::{self, Held, Lock, Thread, WORKERS};
 use crate::{chrome, pdf, style, Line, Page};
 
-/// The workers that fetch pictures; the one after them is for pages alone.
-pub const HANDS: usize = WORKERS - 1;
+/// The workers that everything has which the tab on view does not wait for: the pages of the tabs in the back, and parts. One is kept.
+pub const BACK: usize = WORKERS - 1;
+/// The workers of those that fetch pictures.
+pub const HANDS: usize = BACK - 1;
 /// The pictures of a page that are fetched (the host's cap).
 const PICTURES: usize = 30;
 /// What a page's parts wait for the network, together: waits side by side count once.
@@ -211,6 +213,22 @@ impl Road {
     fn rec(&mut self, id: u64) -> Option<&mut Rec> {
         self.recs.iter_mut().find(|r| r.id == id)
     }
+    /// How many more jobs that the tab on view does not wait for may begin, and how many of them parts. A page counts by where its tab is
+    /// now: the one the tab on view waits for is not among them, whichever worker has it, and is again when the tab goes to the back.
+    fn room(&self) -> (usize, usize) {
+        let back = self.doing.iter().flatten().filter(|d| rank_of(**d) != sockets::FRONT);
+        let (all, parts) = back.fold((0, 0), |(a, p), d| (a + 1, p + (d.1 != Want::Page) as usize));
+        let all = BACK.saturating_sub(all);
+        (all, HANDS.saturating_sub(parts).min(all))
+    }
+    /// The workers that run and have nothing yet: each takes what waits next.
+    fn idle(&self) -> usize {
+        self.hands.iter().zip(&self.doing).filter(|(h, d)| **h == Hand::Busy && d.is_none()).count()
+    }
+    /// The page the tab on view waits for finds no worker: each has a job, or the kernel has no thread for another.
+    fn full(&self) -> bool {
+        (clock() < self.again || !self.hands.contains(&Hand::Free) && !self.hands.contains(&Hand::Leaving)) && self.idle() == 0
+    }
 }
 
 static ROAD: Lock<Road> = Lock::new(Road { recs: Vec::new(), hands: [Hand::Free; WORKERS], doing: [None; WORKERS], yields: [false; WORKERS], again: 0 });
@@ -234,6 +252,13 @@ static FRONT: AtomicU64 = AtomicU64::new(0);
 
 pub fn front(id: u64) {
     FRONT.store(id, Ordering::Relaxed);
+}
+
+/// Whether the page under `id` stands in the queue because the workers it may have are taken: its tab says so.
+pub fn stands(id: u64) -> bool {
+    let mut road = ROAD.lock();
+    let Some(r) = road.rec(id).filter(|r| r.queue.first().is_some_and(|q| q.0 == Want::Page)) else { return false };
+    if r.front() { road.full() } else { road.room().0 == 0 || road.full() }
 }
 
 /// AETHERLOAD (SR10737): the certificate store is to be loaded, by a worker.
@@ -320,7 +345,7 @@ pub fn said(n: usize, came: usize) {
 /// Each frame: threads for what waits, and an end for those that have left.
 pub fn tend() {
     let mut hands = [Hand::Free; WORKERS];
-    let (mut pages, mut parts) = (0, 0);
+    let mut begin = 0;
     let loading = ROAD.lock().recs.iter().any(|r| !r.owed.is_empty() || !r.done.is_empty());
     sockets::tidy(loading);
     {
@@ -328,17 +353,18 @@ pub fn tend() {
         road.recs.iter_mut().for_each(Rec::spent);
         hands.copy_from_slice(&road.hands);
         if clock() >= road.again {
-            for (want, _) in road.recs.iter().flat_map(|r| &r.queue) {
-                *(if *want == Want::Page { &mut pages } else { &mut parts }) += 1;
-            }
+            let front = road.recs.iter().any(Rec::front) as usize;
+            let pages = road.recs.iter().flat_map(|r| &r.queue).filter(|q| q.0 == Want::Page).count() - front;
+            let parts = road.recs.iter().flat_map(|r| &r.queue).filter(|q| q.0 != Want::Page).count() + crate::spool::waits() as usize;
+            let (all, some) = road.room();
+            begin = (front + (pages + parts.min(some)).min(all)).saturating_sub(road.idle());
         }
     }
-    parts += crate::spool::waits() as usize;
-    if pages + parts == 0 && !hands.contains(&Hand::Leaving) {
+    if begin == 0 && !hands.contains(&Hand::Leaving) {
         return;
     }
     let mut threads = THREADS.lock();
-    for slot in (0..WORKERS).rev() {
+    for slot in 0..WORKERS {
         if hands[slot] == Hand::Leaving {
             threads[slot] = None; // joined
             if crate::PAGES_LANE {
@@ -347,12 +373,10 @@ pub fn tend() {
             hands[slot] = Hand::Free;
             ROAD.lock().hands[slot] = Hand::Free;
         }
-        let page = pages > 0;
-        let waits = if page { &mut pages } else { &mut parts };
-        if hands[slot] != Hand::Free || *waits == 0 || !page && slot >= HANDS {
+        if hands[slot] != Hand::Free || begin == 0 {
             continue;
         }
-        *waits -= 1;
+        begin -= 1;
         ROAD.lock().hands[slot] = Hand::Busy; // before it runs: it may have left before `spawn` answers
         threads[slot] = Thread::spawn(slot);
         if crate::PAGES_LANE && threads[slot].is_some() {
@@ -448,19 +472,21 @@ pub fn work(slot: usize) {
     net.give_back();
 }
 
-/// The next page (the one the tab on view waits for first), files to remove, or part of the page begun last; `None`: the worker leaves.
-/// The last worker takes pages alone, so that a busy disk never holds one up.
+/// The page the tab on view waits for, else, while there is [`Road::room`]: the page that stands longest, files to remove, a part of the page
+/// begun last. `None`: the worker leaves.
 fn next(slot: usize) -> Option<(u64, String, Asker, Want, String)> {
     let mut road = ROAD.lock();
     road.recs.iter_mut().for_each(Rec::spent);
-    let waits = |pages: bool| road.recs.iter().rposition(|r| r.queue.first().is_some_and(|q| (q.0 == Want::Page) == pages));
-    let front = road.recs.iter().position(Rec::front);
-    if slot < HANDS && front.or_else(|| waits(true)).is_none() && crate::spool::waits() && !thread::ended() {
+    let (all, some) = road.room();
+    let first = |r: &Rec, page: bool| r.queue.first().is_some_and(|q| (q.0 == Want::Page) == page);
+    let page = road.recs.iter().position(Rec::front).or_else(|| road.recs.iter().position(|r| first(r, true)).filter(|_| all > 0));
+    if some > 0 && page.is_none() && crate::spool::waits() && !thread::ended() {
         road.doing[slot] = Some((0, Want::Files));
         road.yields[slot] = false;
         return Some((0, String::new(), Asker::Person, Want::Files, String::new()));
     }
-    if let Some(k) = front.or_else(|| waits(true)).or_else(|| waits(false).filter(|_| slot < HANDS)).filter(|_| !thread::ended()) {
+    let part = || road.recs.iter().rposition(|r| first(r, false)).filter(|_| some > 0);
+    if let Some(k) = page.or_else(part).filter(|_| !thread::ended()) {
         let r = &mut road.recs[k];
         let (want, src) = r.queue.remove(0);
         let job = (r.id, r.url.clone(), r.by.clone(), want, src);
@@ -587,7 +613,8 @@ fn rank_of((id, want): (u64, Want)) -> usize {
 
 /// The wait hook's question (net.rs `tick`): may the worker in `slot` wait on. A part of a page may not when a page waits for a socket. When
 /// the page of the tab on view waits for a worker, ONE part makes way, the first that asks. A page itself never does: some tab waits for
-/// it, and it would begin again at its first byte. With a page at every worker the new one waits until one of them is done.
+/// it, and it would begin again at its first byte. The tab on view waits all the same only when a page is at every worker, which takes
+/// [`WORKERS`] tabs left one after another while they load; then it has the first worker that is free.
 pub fn may_wait(slot: usize) -> bool {
     let socket = sockets::waits_above(sockets::PART);
     let mut road = ROAD.lock();
@@ -595,8 +622,7 @@ pub fn may_wait(slot: usize) -> bool {
     if road.yields[slot] {
         return false;
     }
-    // A worker that runs and has nothing yet takes the page next; so does one that makes way already.
-    let hand = || road.hands.iter().all(|h| *h == Hand::Busy) && road.doing.iter().all(Option::is_some) && !road.yields.contains(&true);
+    let hand = || road.full() && !road.yields.contains(&true); // one that makes way already takes the page next
     if matches!(want, Want::Picture(_) | Want::Icon) && (socket || road.recs.iter().any(Rec::front) && hand()) {
         road.yields[slot] = true;
         #[cfg(test)]
@@ -711,21 +737,63 @@ fn waits_side_by_side_count_once() {
 #[test]
 fn one_picture_makes_way_and_no_page() {
     let _net = net::stand::network(Vec::new());
-    let q = |w: &[Want]| w.iter().map(|w| (*w, String::new())).collect::<Vec<_>>();
     let set = |doing: [(u64, Want); WORKERS]| {
         rest();
         let mut road = ROAD.lock();
         for (id, want) in [(1, [0, 1, 2].map(Want::Picture)), (2, [Want::Page; 3]), (3, [Want::Page; 3])] {
-            road.recs.push(Rec::new(id, String::new(), Asker::Person, q(&want), 0));
+            road.recs.push(Rec::new(id, String::new(), Asker::Person, want.map(|w| (w, String::new())).to_vec(), 0));
         }
         (road.recs[0].queue, road.recs[1].queue) = (Vec::new(), Vec::new());
         (road.hands, road.doing, road.yields) = ([Hand::Busy; WORKERS], doing.map(Some), [false; WORKERS]);
     };
     front(3);
-    set([(1, Want::Picture(0)), (1, Want::Picture(1)), (1, Want::Picture(2)), (2, Want::Page)]);
-    assert_eq!([3, 1, 0, 2, 3, 1].map(may_wait), [true, false, true, true, true, false]);
+    set([(1, Want::Picture(0)), (1, Want::Picture(1)), (1, Want::Picture(2)), (2, Want::Page), (2, Want::Page)]);
+    assert_eq!([3, 4, 1, 0, 2, 3, 1].map(may_wait), [true, true, false, true, true, true, false]);
     set([(2, Want::Page); WORKERS]);
-    assert_eq!([0, 1, 2, 3].map(may_wait), [true; WORKERS]);
+    assert_eq!([0, 1, 2, 3, 4].map(may_wait), [true; WORKERS]);
+    front(0);
+    rest();
+    ROAD.lock().doing = [None; WORKERS];
+}
+
+/// M1: who gets a worker. The tabs in the back have four, in the order they asked, and no fifth; the tab on view has the one that is left; a
+/// page counts by where its tab is now; three pictures at most, and none at the kept worker.
+#[cfg(test)]
+#[test]
+fn one_worker_is_kept_for_the_tab_on_view() {
+    let _net = net::stand::network(Vec::new());
+    rest();
+    let add = |id, want: &[Want]| ROAD.lock().recs.push(Rec::new(id, String::new(), Asker::Person, want.iter().map(|w| (*w, String::new())).collect(), 0));
+    let got = |slot| next(slot).map(|n| n.0);
+    let done = |slot: usize| ROAD.lock().doing[slot] = None;
+    front(0);
+    add(9, &[0, 1, 2, 3].map(Want::Picture));
+    (1..=6).for_each(|id| add(id, &[Want::Page]));
+    assert_eq!([0, 1, 2, 3, 4].map(got), [Some(1), Some(2), Some(3), Some(4), None]);
+    assert!(stands(5) && !stands(1));
+    add(7, &[Want::Page]);
+    front(7);
+    assert!(!stands(7) && stands(5));
+    assert_eq!(got(4), Some(7));
+    // The tab goes to the back with its page: five are there, and the next begins when two of them are done.
+    front(0);
+    done(1);
+    assert_eq!(got(1), None);
+    done(0);
+    assert_eq!([got(0), got(1)], [Some(5), None]);
+    // One of the four comes on view: the worker it has is the kept one, and the sixth begins.
+    front(3);
+    assert_eq!([got(1), got(0)], [Some(6), None]);
+    // Pages at every worker: only then the tab on view waits.
+    add(8, &[Want::Page]);
+    front(8);
+    ROAD.lock().hands = [Hand::Busy; WORKERS];
+    ROAD.lock().doing = [Some((3, Want::Page)); WORKERS];
+    assert!(stands(8));
+    done(2);
+    assert_eq!((stands(8), got(2)), (false, Some(8)));
+    ROAD.lock().doing = [None; WORKERS];
+    assert_eq!([0, 1, 2, 3].map(got), [Some(9), Some(9), Some(9), None]);
     front(0);
     rest();
     ROAD.lock().doing = [None; WORKERS];

@@ -1134,7 +1134,7 @@ fn the_window_answers_while_a_page_stalls() {
     let mut w = Window::at("https://start.example/", "");
     w.open(page);
     let id = w.page.id;
-    w.until(|_| crate::sockets::now().0 == crate::sockets::PARTS); // and one is left for a page
+    w.until(|_| crate::sockets::now().0 == crate::parts::HANDS); // and the kept one is left
     w.app.flash = None;
     let before = w.paint();
     asked();
@@ -1421,24 +1421,83 @@ fn steps_add_up_while_a_page_loads() {
     assert!(w.app.going.is_none() && w.page.path == urls[2] && entry(&w) == urls[2]);
 }
 
-/// L16, M1: a page of another tab never makes way for the one on view: it would begin again. With such a page at every worker the new one
-/// waits, and has the first worker that is free.
+/// M1: four tabs were left while their hosts say nothing. A click in the fifth begins in the same frame and its page comes; none of the four is
+/// ended or asked again. A fifth load in the back waits its turn and is asked for once, when one of the four is done.
 #[test]
-fn a_page_never_makes_way_for_another() {
-    let page = "https://b.example/";
-    let _net = network(vec![page_at(page, "<p>b")]);
-    let back: Vec<u64> = (0..crate::thread::WORKERS).map(|k| crate::parts::fetch_page(&alloc::format!("https://stalls.example/{k}"), &Asker::Person)).collect();
+fn a_click_begins_at_once_behind_four_tabs() {
+    let (page, last) = ("https://b.example/", "https://c.example/");
+    let _net = network(vec![page_at(page, "<p>b"), page_at(last, "<p>c")]);
     let mut w = Window::at("https://start.example/", "");
-    let n = std::cell::Cell::new(0);
-    w.until(|_| n.replace(n.get() + asked().len()) >= back.len());
+    crate::sockets::now();
+    let leave = |w: &mut Window, k: usize| {
+        let url = alloc::format!("https://stalls.example/{k}");
+        w.go(&url);
+        let seen = std::cell::Cell::new(false);
+        w.until(|_| seen.replace(seen.get() || asked().contains(&url)));
+        let tab = w.app.ch.strip.active();
+        new_tab(&mut w.app, &mut w.page, &mut w.fonts);
+        w.app.ch.omni = None;
+        tab
+    };
+    let tabs: Vec<u64> = (0..crate::parts::BACK).map(|k| leave(&mut w, k)).collect();
+    w.frame();
+    assert_eq!(crate::parts::now(0).0, crate::parts::BACK);
     w.go(page);
+    w.frame();
+    assert!(crate::parts::now(0).0 == crate::thread::WORKERS && w.app.ch.stands.is_empty(), "it has a worker in the frame of the click");
     let t0 = Instant::now();
-    w.until(|_| t0.elapsed() > Duration::from_millis(300));
-    assert!(w.app.going.is_some() && asked().is_empty(), "none ended and none was asked for again");
-    crate::parts::forget(back[1]); // its tab is closed
     w.arrive();
-    assert_eq!(w.page.path, page);
-    assert!(asked() == [page] && crate::sockets::now().2 <= crate::sockets::SOCKETS);
+    assert!(w.page.path == page && t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
+    assert_eq!(asked(), [page]);
+    // A fifth in the back.
+    let id = crate::parts::fetch_page(last, &Asker::Person);
+    let t0 = Instant::now();
+    w.until(|_| t0.elapsed() > Duration::from_millis(200));
+    assert!(crate::parts::stands(id) && asked().is_empty() && tabs.iter().all(|t| w.app.ch.parked.iter().any(|p| p.id == *t && p.going.is_some())));
+    // A fifth tab is left as well: now a page is at every worker, and the next click waits and says so.
+    leave(&mut w, 4);
+    w.go(page);
+    let on = w.app.ch.strip.active();
+    w.until(|w| w.app.ch.stands == [on]);
+    let label = |w: &Window, t: u64, px| crate::chrome::tab_label(&w.app.ch, &w.fonts, w.app.ch.strip.get(t).unwrap(), px);
+    assert!(label(&w, on, 900.0) == crate::WAITING.trim_end() && label(&w, tabs[0], 900.0) != label(&w, on, 900.0));
+    assert!(asked().is_empty());
+    // One tab is closed: the tab on view goes before the load that stood longer.
+    select_tab(&mut w.app, &mut w.page, tabs[0]);
+    close_tab(&mut w.app, &mut w.page, &mut w.fonts);
+    select_tab(&mut w.app, &mut w.page, on);
+    w.arrive();
+    assert!(w.page.path == page && w.app.ch.stands.is_empty());
+    assert!(asked() == [page] && crate::parts::stands(id), "four are in the back still");
+    select_tab(&mut w.app, &mut w.page, tabs[1]);
+    close_tab(&mut w.app, &mut w.page, &mut w.fonts);
+    select_tab(&mut w.app, &mut w.page, on);
+    let got = pages(&[id]);
+    assert!(got[0].1.got.is_ok() && asked() == [last]);
+    assert_eq!(crate::sockets::now().2, crate::sockets::SOCKETS);
+}
+
+/// M1: a tab that loads is left and chosen again: its load keeps its worker, is the one of the tab on view, and is asked for once.
+#[test]
+fn a_load_keeps_its_worker_when_its_tab_comes_back() {
+    let pdf = "http://a.example/1.pdf";
+    let _net = network(vec![file_at(pdf, long_pdf(9 << 20, b'a'))]);
+    crate::spool::disk::WRITE_MS.store(8, std::sync::atomic::Ordering::Relaxed);
+    let mut w = Window::at("https://start.example/", "");
+    let first = w.app.ch.strip.active();
+    w.go(pdf);
+    w.until(|_| !crate::spool::disk::files().0.is_empty());
+    let name = crate::spool::disk::files().0[0].0.clone();
+    new_tab(&mut w.app, &mut w.page, &mut w.fonts);
+    let back: Vec<u64> = (0..crate::parts::BACK).map(|k| crate::parts::fetch_page(&alloc::format!("https://stalls.example/{k}"), &Asker::Person)).collect();
+    w.until(|_| crate::parts::stands(back[3]));
+    assert!(!crate::parts::stands(back[2]), "the PDF is one of the four");
+    select_tab(&mut w.app, &mut w.page, first);
+    w.until(|_| !crate::parts::stands(back[3]));
+    assert!(w.app.going.is_some() && crate::parts::now(0).0 == crate::thread::WORKERS, "the PDF is the kept worker's");
+    w.arrive();
+    assert!(w.page.pdf.is_some() && crate::spool::disk::files().0[0].0 == name);
+    assert_eq!(sent().iter().filter(|s| s.0 == pdf).count(), 1);
 }
 
 /// L11, L12: a name that is not found is asked once, holds no socket, and the page says no more than is known.
@@ -1859,10 +1918,10 @@ fn a_socket_is_kept_for_the_page() {
     let before = std::cell::Cell::new(0);
     w.until(|_| {
         before.set(before.get() + sent().len());
-        before.get() == 1 + crate::sockets::PARTS && crate::sockets::now().0 == crate::sockets::PARTS
+        before.get() == 1 + crate::parts::HANDS && crate::sockets::now().0 == crate::parts::HANDS
     });
     let p = crate::sockets::permit(|| crate::sockets::PAGE, || false);
-    assert!(p.is_ok() && crate::sockets::now().0 == crate::sockets::SOCKETS);
+    assert!(p.is_ok() && crate::sockets::now().0 == crate::sockets::PARTS);
     assert!(crate::sockets::permit(|| crate::sockets::PART, || false).is_err_and(|e| e == crate::sockets::BUSY));
     drop(p);
     w.open(next);
@@ -2022,8 +2081,8 @@ fn a_load_that_ends_leaves_no_file() {
     assert!(pages(&[id])[0].1.got.is_err() && !there());
 }
 
-/// M1: a long PDF comes in in a back tab, three pictures stall in the tab on view, and a link is clicked there: one picture makes way, and
-/// the PDF is asked for once and comes whole.
+/// M1: a long PDF comes in in a back tab, three pictures stall in the tab on view, and a link is clicked there: a worker is
+/// kept for it, so no picture makes way, and the PDF is asked for once and comes whole.
 #[test]
 fn a_click_does_not_begin_a_pdf_again() {
     use std::sync::atomic::Ordering::Relaxed;
@@ -2040,7 +2099,7 @@ fn a_click_does_not_begin_a_pdf_again() {
     let was = crate::parts::MADE_WAY.load(Relaxed);
     sent();
     w.open(next);
-    assert_eq!((w.page.path.as_str(), crate::parts::MADE_WAY.load(Relaxed) - was), (next, 1));
+    assert_eq!((w.page.path.as_str(), crate::parts::MADE_WAY.load(Relaxed) - was), (next, 0));
     assert!(crate::parts::owes(id) && crate::spool::disk::files().0[0].1.len() < 9 << 20, "it still comes in");
     let got = pages(&[id]);
     assert!(matches!(got[0].1.got, Ok((crate::pdf::Got::File(_), _))));
@@ -2148,6 +2207,16 @@ fn a_page_of_the_web_reaches_no_file() {
     assert!(!crate::leads_to(&w.page, link, "/home/u/d.html"));
     crate::open_given(&mut w.app, &mut w.page, &mut w.fonts, &href, b"omnibox");
     assert_eq!(w.page.path, "/home/u/d.html");
+}
+
+/// M1: the pages of tabs in the back look up one name at a time too, so that two names nobody answers for do not hold up a click.
+#[test]
+fn tabs_in_the_back_look_up_one_name_at_a_time() {
+    let urls: Vec<String> = (0..4).map(|k| alloc::format!("https://h{k}.example/")).collect();
+    let _net = network(urls.iter().map(|u| page_at(u, "<p>x")).collect());
+    let ids: Vec<u64> = urls.iter().map(|u| crate::parts::fetch_page(u, &Asker::Person)).collect();
+    assert!(pages(&ids).iter().all(|p| p.1.got.is_ok()));
+    assert_eq!(crate::net::stand::looked(), 1);
 }
 
 /// A program has two lookups at a time (SR10746): the pictures of a page have one of them, so that the other is a page's.
