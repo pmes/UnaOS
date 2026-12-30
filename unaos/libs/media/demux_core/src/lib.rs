@@ -920,7 +920,7 @@ impl Demuxer {
         };
         drop(f);
         let io = match io {
-            Err(e) if at::past_limit(&e) => return Err(Error::Invalid("no Cluster near the beginning")),
+            Err(e) if at::past_limit(&e) => return Err(Error::TooBig { what: "tables before the first Cluster", asked: store.src().len() as u64, cap: opts.open_read }),
             Err(e @ Error::Read(_)) => return Err(e),
             Err(e) if opts.by_cluster && kind != Some(Format::Mp4) && store.src().len() > opts.whole_max => return Err(e),
             r => r.ok().flatten(),

@@ -626,3 +626,14 @@ fn a_void_between_two_clusters_is_not_read() {
     let read = file.2.load(std::sync::atomic::Ordering::Relaxed) - read;
     assert!(read < 256 << 20, "{read} B read by three seeks");
 }
+
+/// R7 of the review of 5ee63d501: a sound film whose tables are more than an open may read is too large, not damaged.
+#[test]
+fn tables_over_the_opens_read_are_too_large() {
+    let mut t = build::test_pattern_track(1, 160, 120, 25, 50, 25);
+    t.spec.config = vec![7; 300 << 10];
+    let f = build::mkv(&[t], &MkvOptions::default());
+    assert!(Demuxer::open_indexed_at(Src::new(f.clone(), 32 << 10), opts(1 << 12)).is_ok());
+    let e = Demuxer::open_indexed_at(Src::new(f, 32 << 10), OpenOptions { open_read: 100 << 10, ..opts(1 << 12) }).map(drop).unwrap_err();
+    assert_eq!(e.why(), demux_core::Why::TooLarge, "{e}");
+}
