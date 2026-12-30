@@ -654,6 +654,7 @@ file lists JOBS, ranked, and a ledger row that is a record rather than a job sta
 
 · DONE 2026-12-29 (`exec-sockclose`, LEDGER SR10740..SR10742) SOCKCLOSE — a program closes a socket (it was -EINVAL), its connections are shut when it ends, and the machine has 32 sockets, 6 for one program (`exec-aetherload`'s row SOCKETS4). Not on metal.
 · NEW 2026-12-29 (`exec-sockclose`, LEDGER SR10740) SOCKCLOSE-ARM — the aarch64 half (`net_phy.rs` `net6`, `net6_sys_close`) is type-checked, never run. Owed: the `tests sockclose` programs for EL0 on QEMU `virt`. Also there: the main loop polls the socket stack only every 5 s, so a killed program's FIN may wait that long when nothing else uses the network; a finer call belongs where x86 has `service_net`.
+· NEW 2026-12-30 (`exec-sockclose`, LEDGER SR10743) E1000RING — with an e1000, a frame for an open connection that arrives while its program is in no network call is still taken by the hand-rolled engine (`drivers/e1000.rs` `service_net`) and dropped; the peer sends it again later, seconds late. By reading. One reader of the ring that hands each frame to the stack it belongs to would end it (NETCORE's join).
 · NEW 2026-12-29 (`exec-sockclose`, LEDGER SR10740) SOCKREVOKE — `SYS_CAP` REVOKE on a program's last handle to its own socket drops the handle, not the socket: it stays open, nameless, until the program ends. By reading only. `SYS_CLOSE` is the way to end one.
 
 ## 6. NEEDS PETER (not jobs until he rules)

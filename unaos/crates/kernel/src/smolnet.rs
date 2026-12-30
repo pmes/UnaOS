@@ -571,6 +571,7 @@ fn stack_broken(g: &mut Option<SmolStack>) {
         SOCK_GEN[sid].fetch_add(1, Ordering::AcqRel);
     }
     LEASED.store(false, Ordering::Relaxed);
+    CLOSING_UNTIL_MS.store(0, Ordering::Release);
     NEXT_POLL_MS.store(0, Ordering::Relaxed);
     REBUILD.store(true, Ordering::Release);
     serial_println!("[net] the socket stack was left half-changed by an ended task: all sockets closed, a new stack is built");
@@ -757,10 +758,13 @@ static WAIT_UNTIL_MS: [AtomicI64; 16] = [const { AtomicI64::new(0) }; 16];
 /// The latest end among waiters that found every place taken: never cleared early.
 static WAIT_MORE_MS: AtomicI64 = AtomicI64::new(0);
 
+/// Until when a closed connection waits for its peer's last words (SOCKCLOSE SR10743); 0 = none does.
+static CLOSING_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
+
 /// `e1000::service_net` asks: are the frames in the ring a waiter's?
 pub fn waiting() -> bool {
     let now = now_ms();
-    WAIT_UNTIL_MS.iter().chain([&WAIT_MORE_MS]).any(|w| now < w.load(Ordering::Acquire))
+    WAIT_UNTIL_MS.iter().chain([&WAIT_MORE_MS, &CLOSING_UNTIL_MS]).any(|w| now < w.load(Ordering::Acquire))
 }
 
 /// A wait to `deadline` begins; [`wait_over`] ends it with the place this returns.
@@ -1153,6 +1157,7 @@ fn hang_up(stack: &mut SmolStack, handle: SocketHandle, buf: usize) -> bool {
     };
     let wait = if reset { RESET_MS } else { CLOSE_MS };
     stack.closing[at] = Some(Closing { handle, buf, until: now_ms() + wait, reset });
+    closing_claim(stack);
     kick();
     true
 }
@@ -1204,6 +1209,14 @@ fn closing_done(stack: &mut SmolStack) {
             closing_drop(stack, i);
         }
     }
+    closing_claim(stack);
+}
+
+/// The frames the closing connections still wait for are theirs, not the hand-rolled engine's, which would take them and drop
+/// them. One in TIME-WAIT waits for none.
+fn closing_claim(stack: &SmolStack) {
+    let open = |c: &&Closing| stack.sockets.get::<tcp::Socket>(c.handle).state() != tcp::State::TimeWait;
+    CLOSING_UNTIL_MS.store(stack.closing.iter().flatten().filter(open).map(|c| c.until).max().unwrap_or(0), Ordering::Release);
 }
 
 /// SOCKCLOSE (SR10740): sockets `row` holds, sockets in use, connections still closing.
@@ -1477,7 +1490,16 @@ fn tcp_pump_chunked<T>(
 /// socket is Closed (idempotent — a re-call while SYN-SENT just pumps), then pumps a bounded loop
 /// (lock-released chunks) chasing the handshake. Returns `Established` / `InProgress` / `Refused`.
 pub fn stack_connect(sock: impl Into<Sock>, ip: [u8; 4], port: u16) -> ConnectOutcome {
-    let s: Sock = sock.into();
+    // SOCKCLOSE (SR10743): the claim on the ring comes before the SYN. The idle service may send it, and the answer be there,
+    // before the pump below makes its own.
+    let until = now_ms() + CONNECT_MS;
+    let claim = wait_from(until);
+    let out = connect_in(sock.into(), ip, port);
+    wait_over(claim, until);
+    out
+}
+
+fn connect_in(s: Sock, ip: [u8; 4], port: u16) -> ConnectOutcome {
     let sid = s.sid;
     // (1) Issue the SYN under the lock, but ONLY from state Closed (so a poll re-call is a no-op open).
     {
