@@ -3,7 +3,7 @@
 > ONE file for both seats. The bench seat writes it; the cloud seat's questions are entered here
 > from its notes, marked as theirs. Branch `exec-benchlog`, `docs/dev/WHITEBOARD.md`.
 
-# WHITEBOARD — 2026-12-30 — 5 OPEN
+# WHITEBOARD — 2026-12-30 — 4 OPEN
 
 ---
 
@@ -93,23 +93,3 @@ corrected; it has not run on real SATA in its new form.
 **Options:** allow now / not yet / never without a second disk.
 **Recommendation:** not yet. Ask again after the MacBook Pro has booted this tree and saved to
 its internal disk without fault.
-
----
-
-## 5. May the cloud seat merge our closed decoder branch into its tree? (cloud)
-
-**Blocks:** nothing on the bench. It is the first step of joining the two seats' work.
-
-**Why you:** you put the cloud seat on self-hosting work only, and a decoder merge is not that.
-They will not start without your word.
-
-**The work:** on a new branch of theirs from their one tree (`exec-rmbp-selfcard` 671d52ace),
-merge `exec-hevcjoin` 6d0a670f3: one decoder (ours), theirs removed, one image file merged three
-ways, the lock files, every test suite of both sides, and the video editor's tests.
-
-**Evidence and its limits:** our branch is closed after eight review rounds; the cloud accepted
-it three times with its own files. The video editor's tests were never run on it.
-
-**Options:** yes / no, bench does it at the join.
-**Recommendation (bench):** yes. They know half of it better than we do, and it leaves our
-builders on the kernel.
