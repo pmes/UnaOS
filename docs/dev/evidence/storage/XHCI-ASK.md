@@ -168,7 +168,7 @@ The sentences of Eject then need no change. The barrier is also UnaFS's and the 
 a stick pays for it, not Eject alone.
 
 Cost, in headless QEMU with 2, 3 and this half in place (a copy of the tree): a flush after a 32 KiB write to the stick took 2.2 ms (20 writes: 9.8 ms
-without, 53.8 ms with). A UnaFS save sends 2 flushes (counted on the SATA root: one save of 64 KiB), so about 4.4 ms for each save there; UnaFS on a
+without, 53.8 ms with). A UnaFS save sends 2 flushes (counted on the SATA root: one save of 64 KiB), so about 4.4 ms for each save there (a second run, with the resets counted: 4.3 ms and 56.7 ms, so 5.2 ms); UnaFS on a
 stick was not itself timed. QEMU's stick is a file on an SSD: a real one can take far longer, and nobody has measured one. `tests ejectsaid` then
 says `written=safe`, and `tests diskflush` fails at `usb_not_confirmed`, which expects today's answer and is to be changed with the diff.
 
