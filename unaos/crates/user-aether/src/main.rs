@@ -458,8 +458,7 @@ fn fetch(path: &str) -> Result<(Vec<u8>, String), i64> {
     let tries: [&str; 2] = [path, if path.starts_with("/system/") { twin.as_str() } else { "" }];
     for t in tries.iter().filter(|t| !t.is_empty()) {
         let r = match vein_ring3::files::read_whole(t.as_bytes(), PAGE_MAX) {
-            Err(e) if e == una_abi::E2BIG => pdf::widen(t), // PDF4KERNEL (B999): a PDF past PAGE_MAX; else refused whole (SR10236)
-            r => r,
+            r => r, // past PAGE_MAX refused whole (SR10236)
         };
         match r {
             Ok(v) if !v.is_empty() => return Ok((v, String::from(*t))),
@@ -476,7 +475,7 @@ fn fetch(path: &str) -> Result<(Vec<u8>, String), i64> {
 
 /// Load `path` as the page (`push` = a new history entry; Back/Forward move along the list instead).
 fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how: &[u8], push: bool) {
-    let fetched = if path == chrome::NEWTAB { Ok((chrome::newtab_html(app).into_bytes(), String::from(path))) } else { fetch(path) }; // SR109
+    let fetched = if path == chrome::NEWTAB { (Ok((pdf::Got::Bytes(chrome::newtab_html(app).into_bytes()), String::from(path))), None) } else { pdf::fetch(path) }; // SR109
     let (fetched, view) = pdf::take(path, fetched, fonts, app.w, app.h - paint::status_h()); // PDF4KERNEL (B999): a PDF opens as a pdf::View
     let (html, got, code) = match fetched {
         Ok((b, got)) => (String::from_utf8_lossy(&b).into_owned(), Some(got), 0),

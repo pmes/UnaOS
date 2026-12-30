@@ -17,10 +17,11 @@
 // unchanged. The frame paints [`View::paint`] in place of the layout tree (pages rendered on demand, the ones off the
 // window dropped); the status line shows [`View::status`] ("Page p / n", the host's shape, without the zoom).
 //
-// CAP. A file off a volume is opened up to [`MAX_BYTES`] (8 MiB: pdf_core keeps its own copy of the body, and both are in the
-// 32 MiB below), one off the network up to `net::BODY_MAX` (4 MiB); the host's cap is 64 MiB (`handlers/aether/src/pdf/mod.rs`
-// MAX_BYTES, a std crate; PDF4-KERNEL-CAP owed). A volume read stops at `PAGE_MAX` (1 MiB): [`widen`] re-reads a `%PDF-` file over
-// filled it, up to the cap.
+// SIZE (PDFRANGES, LEDGER SR10656). A file off a volume is read by ranges ([`Volume`], pdf_core's `Source` over SYS_PATH_READ): it
+// may be of any size, what is held of it is in the 32 MiB below. One off the network is held up to `net::BODY_MAX` (4 MiB) and
+// from there on written to the home's `.cache/aether` as it comes in, up to `net::SPOOL_MAX` (512 MiB), opened from there like
+// any other and unlinked with its page. (The server could be asked for ranges instead; not every one gives them, and each is a
+// round trip an object: QUEUE PDFNETPROGRESS.)
 //
 // NAMED DUPLICATION (PDF4-KERNEL-ONE owed): [`is_pdf`] and the stack geometry (GAP, BACKDROP, the tops, `page_at`,
 // "Page p / n") restate handlers/aether/src/pdf/mod.rs :70, :182-187, :259-266, whose file is std; they move to one
@@ -38,9 +39,10 @@
 // `:: AETHER: pdf -> PASS pages=<n> page=<p>/<n> dpi=<d> w=<px> h=<px> painted=<n> bytes=<n> ::` — page 1 rendered at
 // the fit dpi, `w`/`h` its pixmap, `painted` its non-white pixels; `PART` for `PASS`, with `lost=<pages that cannot be read>` and
 // `refused=<what>,<what>` before `bytes`, when there are any or something of page 1 was not drawn as the file asks; or `:: AETHER: pdf -> FAIL reason=<why> bytes=<n> ::`
-// (over-cap, syntax, encrypted, unsupported, depth, too-large, loop, missing, inflate, password, no-pages), the window
+// (syntax, encrypted, unsupported, depth, too-large, loop, missing, inflate, password, read, no-pages, and of the network net-*), the window
 // then showing a page that names the refusal.
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -52,8 +54,6 @@ use pdf_core::{Budget, Document};
 use crate::paint::Canvas;
 use crate::Line;
 
-/// The largest PDF this program opens (see CAP above).
-pub const MAX_BYTES: usize = 8 << 20;
 /// Device px between pages and around the stack (the host's GAP, CSS px at 100 %).
 const GAP: f64 = 8.0;
 /// The backdrop behind the pages (the host's BACKDROP, Chromium's PDF viewer grey), 0x00RRGGBB.
@@ -68,19 +68,107 @@ pub fn is_pdf(ctype: &str, bytes: &[u8]) -> bool {
     t == "application/pdf" || t == "application/x-pdf" || (t != "text/html" && bytes.starts_with(b"%PDF-"))
 }
 
-/// A volume file over `PAGE_MAX` (its read answered `-E2BIG`): when its first bytes sniff as a PDF, the whole file up to
-/// [`MAX_BYTES`] (over that is `-E2BIG` by name, never opened truncated); any other file stays `-E2BIG` — a page is
-/// shown whole or refused, never cut (BUSYAPPS LEDGER SR10236).
-pub fn widen(path: &str) -> Result<Vec<u8>, i64> {
-    let mut head = [0u8; 5];
-    let n = vein_ring3::files::read(vein_ring3::files::Files::Path, path.as_bytes(), 0, &mut head);
-    if n < 0 {
-        return Err(n);
+/// What a navigation brought.
+pub enum Got {
+    Bytes(Vec<u8>),
+    /// A PDF that is on a disk.
+    File(Volume),
+}
+
+/// A file read by ranges. One that came off the network is Aether's own, and goes with this.
+pub struct Volume {
+    path: String,
+    pub len: u64,
+    own: bool,
+}
+
+/// Where a PDF off the network lies while it is open, below the home.
+const SPOOL_DIR: &str = "/.cache/aether";
+/// One that was left behind by a program that did not end well goes after a day.
+const SPOOL_OLD: u64 = 24 * 3600;
+
+impl Volume {
+    /// The PDF at `path`; `None`: there is none.
+    fn open(path: &str) -> Option<Volume> {
+        let mut head = [0u8; 5];
+        let n = vein_ring3::files::read(vein_ring3::files::Files::Path, path.as_bytes(), 0, &mut head);
+        if n <= 0 || !is_pdf(crate::chrome::content_type(path).unwrap_or(""), &head[..n as usize]) {
+            return None;
+        }
+        let s = vein_ring3::files::stat(path.as_bytes()).ok()?;
+        Some(Volume { path: String::from(path), len: s.size, own: false })
     }
-    if head[..n as usize] != b"%PDF-"[..] {
-        return Err(una_abi::E2BIG);
+
+    /// An empty file of our own, made by the first [`Volume::append`].
+    pub fn spool() -> Result<Volume, i64> {
+        static MADE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+        let dir = crate::store::home()? + SPOOL_DIR;
+        let no = MADE.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        if no == 0 {
+            sweep(&dir);
+        }
+        Ok(Volume { path: alloc::format!("{dir}/pdf-{:x}-{no}", crate::sys::now_ms()), len: 0, own: true })
     }
-    vein_ring3::files::read_whole(path.as_bytes(), MAX_BYTES)
+
+    pub fn append(&mut self, b: &[u8], req: &mut Vec<u8>) -> Result<(), i64> {
+        use una_abi::{PATH_IO_HDR_LEN, PATH_IO_MAX};
+        let need = PATH_IO_HDR_LEN + self.path.len() + PATH_IO_MAX;
+        if req.len() < need {
+            req.try_reserve_exact(need - req.len()).map_err(|_| una_abi::ENOMEM)?;
+            req.resize(need, 0);
+        }
+        for part in b.chunks(PATH_IO_MAX) {
+            match vein_ring3::files::append(vein_ring3::files::Files::Path, self.path.as_bytes(), self.len, self.len == 0, part, req) {
+                n if n == part.len() as i64 => self.len += n as u64,
+                n if n < 0 => return Err(n),
+                _ => return Err(una_abi::EIO),
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Volume {
+    fn drop(&mut self) {
+        if self.own {
+            vein_ring3::files::unlink(self.path.as_bytes());
+        }
+    }
+}
+
+impl pdf_core::source::Source for Volume {
+    fn len(&self) -> u64 {
+        self.len
+    }
+    fn read_at(&self, at: u64, out: &mut [u8]) -> bool {
+        vein_ring3::files::read(vein_ring3::files::Files::Path, self.path.as_bytes(), at, out) == out.len() as i64
+    }
+}
+
+fn sweep(dir: &str) {
+    let (Ok(names), Ok(now)) = (vein_ring3::files::list_whole(dir.as_bytes(), 16 << 10), vein_ring3::sys::unix_time()) else { return };
+    for name in names.split(|&b| b == b'\n').filter_map(|n| core::str::from_utf8(n).ok()).filter(|n| n.starts_with("pdf-")) {
+        let at = alloc::format!("{dir}/{name}");
+        let old = |s: vein_ring3::files::Stat| s.flags & una_abi::STAT_HAS_MTIME != 0 && s.mtime.saturating_add(SPOOL_OLD) < now as u64;
+        if vein_ring3::files::stat(at.as_bytes()).is_ok_and(old) {
+            vein_ring3::files::unlink(at.as_bytes());
+        }
+    }
+}
+
+/// `main::load`'s read: a PDF off a volume is opened where it is, whatever its size; anything else is `main::fetch`'s. The second
+/// value: the network's answer was a PDF, and this is why it is not here.
+pub fn fetch(path: &str) -> (Result<(Got, String), i64>, Option<&'static str>) {
+    if crate::net::is_net(path) {
+        return crate::net::fetch_page(path);
+    }
+    let twin = path.starts_with("/system/").then(|| alloc::format!("/boot{path}"));
+    for t in core::iter::once(path).chain(twin.as_deref()) {
+        if let Some(v) = Volume::open(t) {
+            return (Ok((Got::File(v), String::from(t))), None);
+        }
+    }
+    (crate::fetch(path).map(|(b, at)| (Got::Bytes(b), at)), None)
 }
 
 /// pdf_core's refusal, named for the wire.
@@ -95,6 +183,7 @@ fn why(e: pdf_core::Error) -> &'static str {
         pdf_core::Error::Missing => "missing",
         pdf_core::Error::Inflate(_) => "inflate",
         pdf_core::Error::Password => "password",
+        pdf_core::Error::Read => "read",
     }
 }
 
@@ -109,10 +198,15 @@ fn free() -> usize {
     crate::HEAP.spare().saturating_add(vein_ring3::heap::room())
 }
 
-/// The room there is for a document of `len` bytes now (pdf_core keeps a copy of it).
-fn budget(len: usize) -> Budget {
-    let room = ROOM.min(free().saturating_sub(KEEP) / 2).saturating_sub(len);
+/// The room there is for a document now, `held` bytes of it taken by its file.
+fn budget(held: usize) -> Budget {
+    let room = ROOM.min(free().saturating_sub(KEEP) / 2).saturating_sub(held);
     Budget::of_live(room, BLOCK, STACK, Live { free, keep: KEEP })
+}
+
+/// A document would not get all of [`ROOM`] now: other programs, or other tabs, have it.
+fn short() -> bool {
+    free().saturating_sub(KEEP) / 2 < ROOM
 }
 
 /// A page as it was drawn, and what was not.
@@ -127,22 +221,32 @@ struct Drawn {
 /// What stands on a page that cannot be shown.
 fn sorry(e: &pdf_core::Error) -> &'static str {
     match e {
-        pdf_core::Error::TooLarge => "This page cannot be shown: it needs more memory or time than Aether has for one page here.",
-        _ => "This page cannot be shown: the file is damaged here.",
+        pdf_core::Error::TooLarge if short() => "There is not enough free memory to show this page. Closing other programs may help.",
+        pdf_core::Error::TooLarge => "This page is too large or complex for Aether to show.",
+        _ => "Aether cannot read this page.",
     }
 }
 
-/// What the page says in place of a PDF that cannot be opened, `len` bytes of it (0: not known).
-fn refusal(why: &str, len: usize) -> String {
-    match why {
-        "over-cap" => alloc::format!("This PDF is too large a file: Aether opens PDFs of up to {} MB from a disk and {} MB from the network.", MAX_BYTES >> 20, crate::net::BODY_MAX >> 20),
-        "too-large" => String::from("There is not enough free memory to open this PDF. Close something and try again."),
-        "password" => String::from("This PDF is locked with a password, and Aether cannot ask for one here."),
-        "encrypted" => String::from("This PDF is locked in a way that Aether cannot open."),
-        "no-pages" => String::from("This PDF has no pages."),
-        _ if len > 0 => String::from("This PDF is damaged: Aether can find no page in it."),
-        _ => String::from("This PDF could not be read."),
-    }
+/// What the page says in place of a PDF that cannot be opened.
+fn refusal(why: &str) -> String {
+    let mb = |n: u64| n >> 20;
+    let held = mb(crate::net::BODY_MAX as u64);
+    String::from(match why {
+        "net-over-cap" => return alloc::format!("This PDF is larger than {} MB, the most Aether opens from the network. Aether opens larger ones from a disk.", mb(crate::net::SPOOL_MAX)),
+        "net-compressed" => return alloc::format!("This PDF is larger than {held} MB and the server sent it compressed. Aether opens such PDFs only up to {held} MB."),
+        "net-no-home" => return alloc::format!("This PDF is larger than {held} MB. Aether saves such PDFs in your home folder while they are open, and there is none now."),
+        "net-too-large" => return alloc::format!("The server's answer is larger than {held} MB and is not a complete PDF."),
+        "net-disk" => "This PDF could not be saved to the disk while it was loading. The disk may be full.",
+        "net-timeout" => "This PDF took too long to load.",
+        "net-lost" => "The connection was lost while this PDF was loading.",
+        "too-large" if short() => "There is not enough free memory to open this PDF. Closing other programs may help.",
+        "too-large" => "This PDF is too large or complex for Aether to open.",
+        "password" => "This PDF needs a password. Aether does not open password-protected PDFs yet.",
+        "encrypted" => "This PDF uses a kind of protection that Aether does not support.",
+        "no-pages" => "This PDF has no pages.",
+        "read" => "This PDF could not be read from the disk.",
+        _ => "Aether cannot read this PDF. It may be damaged.",
+    })
 }
 
 /// An open PDF: the document, the stack of its pages at the current fit, and the rendered pages.
@@ -163,12 +267,16 @@ pub struct View {
 }
 
 impl View {
-    /// Parse `bytes` (pdf_core) and read its page tree; the refusal's name otherwise.
-    pub fn open(bytes: &[u8], faces: Fallback<'static>) -> Result<View, &'static str> {
-        if bytes.len() > MAX_BYTES {
-            return Err("over-cap");
-        }
-        let doc = Document::parse(bytes, &budget(bytes.len())).map_err(why)?;
+    /// Open what `got` is (pdf_core) and read its page tree; the refusal's name otherwise.
+    pub fn open(got: Got, faces: Fallback<'static>) -> Result<View, &'static str> {
+        let (src, held): (Box<dyn pdf_core::source::Source>, usize) = match got {
+            Got::Bytes(b) => {
+                let held = b.capacity();
+                (Box::new(b), held)
+            }
+            Got::File(f) => (Box::new(f), 0),
+        };
+        let doc = Document::parse_source(src, b"", &budget(held)).map_err(why)?;
         let sizes = doc.page_sizes().map_err(why)?;
         if sizes.is_empty() {
             return Err("no-pages");
@@ -212,8 +320,12 @@ impl View {
     /// whether all of it is there.
     pub fn status(&self, scroll: f32, vh: i32) -> String {
         let p = self.page_at(scroll as f64 + vh as f64 / 2.0);
-        let part = self.cache.iter().any(|d| d.page == p && !d.refused.is_empty());
-        alloc::format!("Page {} / {}{}", p + 1, self.sizes.len(), if part { " - parts of it could not be drawn" } else { "" })
+        let what = match self.cache.iter().find(|d| d.page == p) {
+            Some(d) if d.sorry.is_some() => " - this page could not be drawn",
+            Some(d) if !d.refused.is_empty() => " - parts of it could not be drawn",
+            _ => "",
+        };
+        alloc::format!("Page {} / {}{}", p + 1, self.sizes.len(), what)
     }
 
     /// Page `i`'s box in document px: centred in the window, at its top.
@@ -339,33 +451,37 @@ fn blit(cv: &mut Canvas, pm: &Pixmap, x0: i32, y0: i32) {
 /// refusal, None); any other answer passes through. `w` is the page's width, `vh` its view above the status line.
 pub fn take(
     path: &str,
-    fetched: Result<(Vec<u8>, String), i64>,
+    (fetched, lost): (Result<(Got, String), i64>, Option<&'static str>),
     fonts: &crate::txt::Fonts,
     w: i32,
     vh: i32,
 ) -> (Result<(Vec<u8>, String), i64>, Option<View>) {
-    let (bytes, got) = match fetched {
-        Ok(t) => t,
-        // A file past the cap is not one that is not there.
-        Err(e) if (e == una_abi::E2BIG || e == crate::net::BODY_MAX as i64) && says_pdf(path) => {
-            Line::new(b":: AETHER: pdf -> ").put(b"FAIL reason=over-cap bytes=0 ::").wire();
-            return (Ok((refused_page(path, "over-cap", 0), String::from(path))), None);
+    let (file, got) = match (fetched, lost) {
+        (Ok(t), _) => t,
+        // A PDF that did not come is not one that is not there.
+        (Err(_), Some(why)) => {
+            Line::new(b":: AETHER: pdf -> ").put(b"FAIL reason=").put(why.as_bytes()).put(b" bytes=0 ::").wire();
+            return (Ok((refused_page(path, why), String::from(path))), None);
         }
-        Err(e) => return (Err(e), None),
+        (Err(e), None) => return (Err(e), None),
     };
-    let ctype = if crate::net::is_net(path) { crate::net::last_ctype() } else { crate::chrome::content_type(&got).map(String::from) };
-    if !is_pdf(ctype.as_deref().unwrap_or(""), &bytes) {
-        return (Ok((bytes, got)), None);
-    }
-    let n = bytes.len();
+    let (n, file) = match file {
+        Got::Bytes(bytes) => {
+            let ctype = if crate::net::is_net(path) { crate::net::last_ctype() } else { crate::chrome::content_type(&got).map(String::from) };
+            if !is_pdf(ctype.as_deref().unwrap_or(""), &bytes) {
+                return (Ok((bytes, got)), None);
+            }
+            (bytes.len(), Got::Bytes(bytes))
+        }
+        Got::File(f) => (f.len as usize, Got::File(f)),
+    };
     let faces = {
         let t = fonts.0.borrow();
         Fallback { sans: t.sans_face, mono: t.mono_face, serif: None }
     };
     let mut l = Line::new(b":: AETHER: pdf -> ");
-    match View::open(&bytes, faces) {
+    match View::open(file, faces) {
         Ok(mut v) => {
-            drop(bytes);
             v.fit(w);
             let pages = v.sizes.len() as i64;
             let shown = v.page_at(vh as f64 / 2.0) as i64 + 1;
@@ -395,23 +511,18 @@ pub fn take(
         Err(r) => {
             l.put(b"FAIL reason=").put(r.as_bytes()).put(b" bytes=").dec(n as i64).put(b" ::");
             l.wire();
-            let html = refused_page(&got, r, n);
+            let html = refused_page(&got, r);
             (Ok((html, got)), None)
         }
     }
 }
 
-/// A path that says it is a PDF's (`net`'s refusal of a long body has the cap for its code).
-fn says_pdf(path: &str) -> bool {
-    crate::chrome::content_type(path).is_some_and(|t| is_pdf(t, b""))
-}
-
 /// The page in place of a PDF that was refused.
-fn refused_page(got: &str, why: &str, n: usize) -> Vec<u8> {
+fn refused_page(got: &str, why: &str) -> Vec<u8> {
     alloc::format!(
         "<!doctype html><title>Aether</title><style>body{{color:#5a1010}}</style><h1>This PDF cannot be opened</h1>\
 <p>{}</p><p><code>{}</code> ({})</p><p>Backspace goes back.</p>",
-        refusal(why, n),
+        refusal(why),
         crate::esc(got),
         why
     )
