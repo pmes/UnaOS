@@ -32,12 +32,13 @@ fn a_damaged_film_stays_in_its_budget() {
     sizes_kit::within("a_damaged_film_stays_in_its_budget", mutate_kit::wall(secs), 12, Vec::new, |_| {
         let film = packets();
         let keys: Vec<usize> = (0..film.len()).filter(|&i| film[i][0] & 1 == 0).collect();
-        let budget = Budget::of_bytes(4 << 20);
+        let budget = Budget { max_work: 1 << 24, ..Budget::of_bytes(4 << 20) };
         mutate_kit::rounds(secs, |n| {
             let mut d = Decoder::with_budget(budget);
             for p in mutate_kit::round(n, &film, &keys, 6) {
                 let _ = d.decode(&p);
                 assert!(d.held_bytes() <= budget.max_bytes, "held {}", d.held_bytes());
+                assert!(d.work_done() <= budget.max_work);
             }
         });
     });

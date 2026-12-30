@@ -44,12 +44,13 @@ pub mod budget;
 pub mod consts;
 mod decoder;
 mod idct;
+pub mod limits;
 mod loopfilter;
 mod predict;
 mod tables;
 pub mod yuv;
 
-pub use budget::Budget;
+pub use budget::{Budget, Refused};
 pub use decoder::{Decoder, FrameTag, Mv, Picture, parse_tag};
 
 use alloc::vec::Vec;
@@ -64,15 +65,33 @@ impl core::fmt::Display for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Error::Truncated => f.write_str("vp8: truncated"),
-            Error::Malformed(s) => write!(f, "vp8: malformed ({s})"),
+            Error::Malformed(s) => match self.refusal() {
+                Some(r) => write!(f, "vp8: {}", r.words()),
+                None => write!(f, "vp8: malformed ({s})"),
+            },
         }
     }
 }
 
+impl From<Refused> for Error {
+    fn from(r: Refused) -> Error {
+        Error::Malformed(r.words())
+    }
+}
+
 impl Error {
-    /// The frame was refused for its size against the caller's [`Budget`], not for what it says.
+    /// Whether the frame was refused for what it would take, not for what it says, and by which limit. (It rides in
+    /// [`Error::Malformed`] so that a caller's whole match still holds.)
+    pub fn refusal(&self) -> Option<Refused> {
+        match self {
+            Error::Malformed(s) => Refused::of(s),
+            Error::Truncated => None,
+        }
+    }
+
+    /// The frame was refused by the caller's [`Budget`].
     pub fn over_budget(&self) -> bool {
-        *self == Error::Malformed(budget::OVER_BUDGET)
+        self.refusal().is_some_and(|r| r != Refused::Memory)
     }
 }
 

@@ -9,9 +9,10 @@
 use alloc::vec::Vec;
 
 use crate::bool_decoder::BoolDecoder;
-use crate::budget::{Budget, filled};
+use crate::budget::{Budget, Meter};
 use crate::consts::*;
 use crate::idct::{idct_add, iwht};
+use crate::limits;
 use crate::loopfilter;
 use crate::predict::{self, CWS, RefPlane, WS};
 use crate::tables::*;
@@ -28,8 +29,8 @@ pub struct Plane {
 }
 
 impl Plane {
-    fn new(w: usize, h: usize) -> Result<Plane> {
-        Ok(Plane { data: filled(w * h, 0)?, stride: w, width: w, height: h })
+    fn new(m: &Meter, w: usize, h: usize) -> Result<Plane> {
+        Ok(Plane { data: m.filled(w * h, 0)?, stride: w, width: w, height: h })
     }
     /// The top left `w x h` samples packed tight, in place.
     pub(crate) fn crop(mut self, w: usize, h: usize) -> Vec<u8> {
@@ -56,11 +57,11 @@ impl FrameBuffer {
     /// The bytes of a macroblock's samples (16 x 16 and two of 8 x 8).
     const MB: usize = 384;
 
-    fn new(mb_cols: usize, mb_rows: usize) -> Result<FrameBuffer> {
+    fn new(m: &Meter, mb_cols: usize, mb_rows: usize) -> Result<FrameBuffer> {
         Ok(FrameBuffer {
-            y: Plane::new(mb_cols * 16, mb_rows * 16)?,
-            u: Plane::new(mb_cols * 8, mb_rows * 8)?,
-            v: Plane::new(mb_cols * 8, mb_rows * 8)?,
+            y: Plane::new(m, mb_cols * 16, mb_rows * 16)?,
+            u: Plane::new(m, mb_cols * 8, mb_rows * 8)?,
+            v: Plane::new(m, mb_cols * 8, mb_rows * 8)?,
         })
     }
 }
@@ -217,7 +218,7 @@ pub struct Decoder {
     /// CODECSIZE (SR10630): at most five (three references, the shown picture, the one being decoded), each made when a
     /// frame first needs it, so a still holds one.
     bufs: Vec<FrameBuffer>,
-    budget: Budget,
+    meter: Meter,
     last: usize,
     golden: usize,
     altref: usize,
@@ -277,8 +278,8 @@ impl Decoder {
         Self::with_budget(Budget::DEFAULT)
     }
 
-    /// CODECSIZE (SR10630): a decoder that never holds more than `budget`: a frame past it is
-    /// [`crate::budget::OVER_BUDGET`], before anything is taken for it.
+    /// CODECSIZE (SR10630): a decoder that never holds more than `budget` nor does more work a call: a frame past it is an
+    /// [`Error::over_budget`], before anything is taken or done for it.
     pub fn with_budget(budget: Budget) -> Decoder {
         Decoder {
             width: 0,
@@ -300,7 +301,7 @@ impl Decoder {
             lf: Vec::new(),
             above_ctx: Vec::new(),
             bufs: Vec::new(),
-            budget,
+            meter: Meter::new(budget),
             last: NO_BUF,
             golden: NO_BUF,
             altref: NO_BUF,
@@ -317,9 +318,25 @@ impl Decoder {
         self.overran
     }
 
-    /// Forget every reference (after a seek: the next frame must be a key frame).
+    /// Forget every reference (after a seek: the next frame must be a key frame). The budget stays, and so does its having
+    /// run out of work.
     pub fn reset(&mut self) {
-        *self = Decoder::with_budget(self.budget);
+        let meter = core::mem::take(&mut self.meter);
+        *self = Decoder { meter, ..Decoder::new() };
+    }
+
+    pub fn budget(&self) -> Budget {
+        self.meter.budget()
+    }
+
+    /// Another budget from the next frame on. A decoder whose work had run out goes on only through this.
+    pub fn set_budget(&mut self, budget: Budget) {
+        self.meter.set(budget);
+    }
+
+    /// The work of the last [`Decoder::decode`], in [`Budget::max_work`]'s units.
+    pub fn work_done(&self) -> u64 {
+        self.meter.spent()
     }
 
     pub fn width(&self) -> u32 {
@@ -349,6 +366,8 @@ impl Decoder {
     /// Decode one compressed frame. Returns the picture when the frame is shown
     /// (`show_frame` = 1), `None` for a hidden (alt-ref) frame.
     pub fn decode(&mut self, data: &[u8]) -> Result<Option<Picture<'_>>> {
+        self.meter.begin()?;
+        self.meter.charge(data.len(), limits::IN)?;
         let tag = parse_tag(data)?;
         let hdr_len = if tag.key_frame { 10 } else { 3 };
         if !tag.key_frame && self.last == NO_BUF {
@@ -426,16 +445,20 @@ impl Decoder {
         let mut lf = core::mem::take(&mut self.lf);
         let r = self.decode_macroblocks(bd, parts, h, tag.version, &mut fb, &mut lf);
         self.overran = bd.eof() || parts.iter().any(|p| p.eof());
-        if r.is_ok() && h.filter_level > 0 {
-            self.loop_filter(&mut fb, h, &lf);
-        }
+        let r = r.and_then(|()| {
+            if h.filter_level > 0 {
+                self.meter.charge(lf.len(), limits::FILTER)?;
+                self.loop_filter(&mut fb, h, &lf);
+            }
+            Ok(())
+        });
         self.bufs[cur] = fb;
         self.lf = lf;
         r.map(|()| cur)
     }
 
     /// Bytes held with `bufs` frame buffers of `cols x rows` macroblocks (at most 1,024 a side: 14-bit sizes).
-    fn need(cols: usize, rows: usize, bufs: usize) -> u64 {
+    pub(crate) fn need(cols: usize, rows: usize, bufs: usize) -> u64 {
         let (mbs, info) = (cols * rows, (cols + 1) * (rows + 1) * size_of::<MbInfo>());
         (mbs * (FrameBuffer::MB * bufs + 1 + size_of::<(u8, bool)>()) + info + cols * 9) as u64
     }
@@ -448,13 +471,13 @@ impl Decoder {
         (self.width, self.height, self.mb_cols, self.mb_rows) = (0, 0, 0, 0);
         (self.last, self.golden, self.altref, self.shown) = (NO_BUF, NO_BUF, NO_BUF, NO_BUF);
         (self.bufs, self.segment_map, self.mbs, self.lf, self.above_ctx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        self.budget.pixels((cols * rows * 256) as u64)?;
-        self.budget.bytes(Self::need(cols, rows, 1))?;
-        self.segment_map = filled(cols * rows, 0)?;
-        self.mbs = filled((cols + 1) * (rows + 1), MbInfo::default())?;
-        self.lf = filled(cols * rows, (0, false))?;
-        self.above_ctx = filled(cols, [0; 9])?;
-        self.bufs.try_reserve_exact(5).map_err(|_| Error::Malformed(crate::budget::NO_MEMORY))?;
+        self.meter.pixels((cols * rows * 256) as u64)?;
+        self.meter.bytes(Self::need(cols, rows, 1))?;
+        self.segment_map = self.meter.filled(cols * rows, 0)?;
+        self.mbs = self.meter.filled((cols + 1) * (rows + 1), MbInfo::default())?;
+        self.lf = self.meter.filled(cols * rows, (0, false))?;
+        self.above_ctx = self.meter.filled(cols, [0; 9])?;
+        self.bufs = self.meter.room(5)?;
         (self.width, self.height, self.mb_cols, self.mb_rows) = (w, h, cols, rows);
         Ok(())
     }
@@ -466,8 +489,8 @@ impl Decoder {
         if let Some(i) = (0..self.bufs.len()).find(|i| !held.contains(i)) {
             return Ok(i);
         }
-        self.budget.bytes(Self::need(self.mb_cols, self.mb_rows, self.bufs.len() + 1))?;
-        self.bufs.push(FrameBuffer::new(self.mb_cols, self.mb_rows)?);
+        self.meter.bytes(Self::need(self.mb_cols, self.mb_rows, self.bufs.len() + 1))?;
+        self.bufs.push(FrameBuffer::new(&self.meter, self.mb_cols, self.mb_rows)?);
         Ok(self.bufs.len() - 1)
     }
 
@@ -679,6 +702,7 @@ impl Decoder {
             let mut left_ctx = [0u8; 9];
             let part = &mut parts[r % nparts];
             for c in 0..cols {
+                self.meter.charge(1, limits::MB)?;
                 let idx = (r + 1) * ms + c + 1;
                 // --- Modes (§19.3) ---
                 if self.seg_update_map {

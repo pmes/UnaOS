@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! CODECSIZE (LEDGER SR10630): the caller's budget: a frame past it is refused by name, before anything is taken.
+//! CODECSIZE (LEDGER SR10630, SR10635): the caller's budget: a frame past it is refused by name, before anything is taken.
 
-use vp8_core::{Budget, Decoder, Error, decode_key_frame_within, yuv::to_rgba_within};
+use vp8_core::budget::Live;
+use vp8_core::{Budget, Decoder, Error, Refused, decode_key_frame_within, yuv::to_rgba_within};
 
 /// A key frame of `w` by `h` whose one partition is `n` zeros.
 fn key(w: u16, h: u16, n: usize) -> Vec<u8> {
@@ -17,7 +18,7 @@ fn a_frame_is_held_to_the_callers_bytes_and_pixels() {
     let mut d = Decoder::new();
     d.decode(&b).unwrap();
     let held = d.held_bytes();
-    let of = |max_pixels, max_bytes| Decoder::with_budget(Budget { max_pixels, max_bytes }).decode(&b).map(|p| p.is_some());
+    let of = |max_pixels, max_bytes| Decoder::with_budget(Budget { max_pixels, max_bytes, ..Budget::DEFAULT }).decode(&b).map(|p| p.is_some());
     assert_eq!(of(4096, held), Ok(true), "the bytes it holds are the bytes it counts");
     assert!(of(4096, held - 1).unwrap_err().over_budget());
     assert!(of(4095, held).unwrap_err().over_budget());
@@ -41,4 +42,67 @@ fn a_still_and_its_rgba_are_held_to_one_budget() {
     let all = (64 * 48 * 4 + y.y.capacity() + y.u.capacity() + y.v.capacity()) as u64;
     assert!(to_rgba_within(&y, &Budget::of_bytes(all - 1)).unwrap_err().over_budget());
     assert_eq!(to_rgba_within(&y, &Budget::of_bytes(all)).unwrap(), vp8_core::yuv::to_rgba(&y));
+}
+
+/// An inter frame of zeros over a 64 by 64 key frame: every macroblock is read, predicted and filtered from 260 bytes.
+fn inter() -> Vec<u8> {
+    [&(1u32 | 1 << 4 | 128 << 5).to_le_bytes()[..3], &[0; 256]].concat()
+}
+
+/// A call past the work is refused as work, and stays refused: whoever goes on with the film pays once.
+#[test]
+fn work_is_counted_and_a_decoder_that_ran_out_stays_out() {
+    let mut d = Decoder::new();
+    d.decode(&key(64, 64, 512)).unwrap();
+    let one = d.work_done();
+    d.decode(&inter()).unwrap();
+    assert!(one > 16 * 1000 && d.work_done() > 16 * 1000 && d.work_done() < 2 * one, "{one} {}", d.work_done());
+    let small = Budget { max_work: one, ..Budget::DEFAULT };
+    let mut d = Decoder::with_budget(small);
+    d.decode(&key(64, 64, 512)).unwrap();
+    d.decode(&inter()).unwrap();
+    assert_eq!(d.decode(&key(640, 480, 512)).unwrap_err().refusal(), Some(Refused::Work));
+    assert!(d.work_done() <= one);
+    d.reset();
+    assert_eq!(d.decode(&key(64, 64, 512)).unwrap_err().refusal(), Some(Refused::Work));
+    d.set_budget(d.budget());
+    d.decode(&key(64, 64, 512)).unwrap();
+}
+
+/// Each refusal has its own kind and its own words, and none is called malformed.
+#[test]
+fn a_refusal_says_which() {
+    let b = key(64, 64, 512);
+    let of = |budget| Decoder::with_budget(budget).decode(&b).map(|_| ()).unwrap_err();
+    fn none() -> usize {
+        0
+    }
+    let of = [
+        of(Budget { max_pixels: 100, ..Budget::DEFAULT }),
+        of(Budget { max_bytes: 100, ..Budget::DEFAULT }),
+        of(Budget { max_work: 100, ..Budget::DEFAULT }),
+        of(Budget { live: Some(Live { free: none, keep: 0 }), ..Budget::DEFAULT }),
+    ];
+    assert_eq!(of.map(|e| e.refusal().unwrap()), [Refused::Pixels, Refused::Bytes, Refused::Work, Refused::Memory]);
+    assert_eq!(of.map(|e| e.over_budget()), [true, true, true, false]);
+    let words = ["vp8: over the decode budget: pixels", "vp8: over the decode budget: bytes held", "vp8: over the decode budget: work", "vp8: out of memory"];
+    assert_eq!(of.map(|e| e.to_string()), words);
+    let bad = Decoder::new().decode(&[1, 0, 0]).map(|_| ()).unwrap_err();
+    assert_eq!((bad.refusal(), bad.to_string().starts_with("vp8: malformed")), (None, true));
+}
+
+/// The film in the tree, taken to 7,680 by 4,320, is a quarter of the default's work at the most.
+#[test]
+fn a_real_film_at_8k_is_far_from_the_work() {
+    let film = include_bytes!("../../demux_core/tests/data/wpt/test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm");
+    let mut m = demux_core::Demuxer::open(film.to_vec()).unwrap();
+    let (id, mut d, mut most) = (m.video_track().unwrap().id, Decoder::new(), 0);
+    while let Some(p) = m.next_packet() {
+        if p.track == id {
+            d.decode(&p.data).unwrap();
+            most = most.max(d.work_done());
+        }
+    }
+    let times = 7680 * 4320 / (320 * 240);
+    assert!(most > 0 && 4 * times * most <= Budget::DEFAULT.max_work, "{most}");
 }

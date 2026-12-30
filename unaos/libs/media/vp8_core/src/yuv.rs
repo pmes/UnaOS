@@ -37,9 +37,11 @@ pub fn to_rgba(p: &Yuv420) -> Vec<u8> {
 /// CODECSIZE (SR10630): [`to_rgba`] when the RGBA and the planes beside it are within `budget` and the heap has the room.
 pub fn to_rgba_within(p: &Yuv420, budget: &crate::Budget) -> crate::Result<Vec<u8>> {
     let n = p.width as u64 * p.height as u64;
-    budget.pixels(n)?;
-    budget.bytes(n * 4 + (p.y.capacity() + p.u.capacity() + p.v.capacity()) as u64)?;
-    let mut out = crate::budget::filled(n as usize * 4, 0u8)?;
+    let meter = crate::budget::Meter::new(*budget);
+    meter.pixels(n)?;
+    meter.bytes(n * 4 + (p.y.capacity() + p.u.capacity() + p.v.capacity()) as u64)?;
+    meter.charge(n as usize, crate::limits::PAINT)?;
+    let mut out = meter.filled(n as usize * 4, 0u8)?;
     paint(p, &mut out);
     Ok(out)
 }
