@@ -93,3 +93,11 @@ RED a_repeated_exif_entry_is_read_once: exit status: 101: SIZES file=100740 B | 
 RED a_frame_without_bytes_is_truncated: HANG, stopped after 5 s: SIZES file=47 B
 RED an_ifd_of_thousands_is_refused: exit status: 101: SIZES file=24720 B | thread 'an_ifd_of_thousands_is_refused' (1029136) panicked at unaos/libs/media/raw_core/tests/sizes_raw.rs:97:39: | called `Result::unwrap_err()` on an `Ok` value: RawInfo { le: true, i
 test result: FAILED. 2 passed; 10 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.88s
+
+AT e72211508's sources: pixel_core's sizes_round3 (Budget::host written as DEFAULT)
+RED a_cr2_of_tables_costs_a_few_of_them: exit status: 101: SIZES file=4128894 B | 3801408 bytes of allocation
+RED a_cr2_is_its_jpegs_size: exit status: 101: SIZES file=439 B | 1073628883 bytes of allocation
+RED a_gif_of_dots_costs_its_dots: HANG, stopped after 60 s: SIZES file=11500020 B
+All three fail (the two CR2 tests in one run, the GIF in another).
+tests/reduced.rs calls names that were not there. decode_reduced_within, which it is about, is what e72211508 lacked: it refused the
+24-megapixel JPEGs at both kernels' figures.

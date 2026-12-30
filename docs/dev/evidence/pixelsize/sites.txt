@@ -4,10 +4,14 @@ caller's Budget before the allocation. F = taken fallibly (budget::filled / copi
 length. NEW = the bound was not there at 48f9cd707. T = the test that is red there (tests/sizes_pixel.rs, sizes_sites.rs).
 
 COMMON (lib.rs, budget.rs)
-  rgba_len            w, h <= 65,536 and w*h <= 2^26, in u64. Budget::canvas adds w*h*frames <= max_pixels. NEW (the frames)
-  Budget.max_work     each decoder's units (budget::cost, about a nanosecond of the kernel's soft-float build) summed from the
-                      header and the file's length before it starts; for an Animation, each step. NEW
-  Budget.live         a kernel's heap is asked at every allocation of a page or more: what it keeps free stays free. NEW
+  rgba_len            w, h <= 65,536 and w*h <= 2^26, in u64. Budget::canvas adds w*h*frames <= the pixels limit. NEW (the frames)
+  Budget (budget.rs)  three limits (pixels made, bytes held at once, work done) and a heap others take from too, with running sums.
+                      Every buffer is taken through it and given back, small ones too; work is charged before it is done; the
+                      heap is asked again each 64 KiB taken. Past a limit: Over(Limit::Pixels | Bytes | Work | Memory). NEW
+  no default          the caller states its room: kernel `allocator::ROOM`, AETHER.ELF half its window, user-stria its live room, a
+                      host `Budget::for_host()`. Two names still take a host's room without being told: `decode` (svg_core's
+                      tests) and `jpeg::decode` (pdf_core render/image.rs:81): QUEUE PIXELSIZE-REST
+  cost.rs             what a unit of work is and what each piece costs; still, show, play and step limits
   zlib_decompress     reserve <= min(cap, 1032 * input), F; stops at the byte past cap. NEW
                       T a_strip_of_one_byte..., a_short_stream...
   try_orient_rgba     input length checked against w*h*4; F. apply_orientation leaves the picture as stored when a copy fails. NEW
@@ -71,7 +75,9 @@ WEBP (webp.rs)
   back references     distance <= position, length clipped to the picture
   transforms          each kind once; tile images <= picture / 16; an index past the colour table is transparent
   ALPH                raw length checked against w*h; both ways B F. NEW
-  VP8 (vp8_core)      its buffers are infallible: five I420 frames (7.5 bytes a padded pixel), rows and the cropped copy: 10 bytes, B, and asked of the allocator first. NEW. See QUEUE PIXELSIZE
+  VP8 (vp8_core)      its buffers are infallible: five I420 frames (7.5 bytes a padded pixel), rows and the cropped copy: 10 bytes, B, and
+                      asked of the live heap and the allocator first (`planes`, the one call). NEW. QUEUE CODECSIZE-WEBP-BUDGET
+  RGBA of a VP8       painted by `paint` into a buffer of the budget's, B F; vp8_core's infallible `to_rgba` is no longer called. NEW
   ICCP                <= 8 MiB, B F, held beside the picture. NEW. T a_webp_profile_is_counted
 
 BMP (bmp.rs)          canvas B F NEW (B); palette <= 256; every row and sample through get; RLE writes only inside the picture, stops
@@ -83,7 +89,23 @@ SVG (svg.rs)          canvas B F. NEW (B). A nested picture: what the canvas lea
 facts.rs              <= 512 JPEG segments, <= 100,000 GIF blocks, 4 KiB of SVG, every read through get
 png/encode.rs         sized by the caller's own picture, not by a file; refuses past u32
 
+REDUCED (reduce.rs, jpeg/reduced.rs; tests/reduced.rs)
+  decode_reduced_within  the caller says the box it shows; the picture is made at 1/k, k the least that fits the box, and at a
+                      larger k when that does not fit the budget: a good picture is shown smaller, not refused
+  JPEG                1/8, 1/4, 1/2 in the inverse transform, then means of pixels; a baseline file's rows are never held
+  PNG, WebP, QOI, BMP, raw  rows (WebP lossy: strips of 32) into an accumulator of one output row. A lossless WebP holds its words
+                      (its own references need them), a lossy one its planes, an interlaced PNG its rows
+  progressive JPEG    all its coefficients when they fit, else each block's mean: 1/8 and smaller
+
+INFALLIBLE ALLOCATIONS LEFT (swept: vec!, with_capacity, to_vec, collect, resize, extend, Box::new). None grows with the file:
+  gif palette <= 256; jpeg components <= 4, icc_part's list <= 255, scaled's index table <= 64; webp transforms <= 4; raw_core ids
+  <= 255, Huffman tables <= 16 of 256, slices <= 32, queues <= 16 IFDs, strings <= 256 bytes, a table of 256; `extend` into room the
+  budget reserved; `orient_rgba` (hosts; `try_orient_rgba` is fallible); png/encode.rs (the caller's own picture); svg_core's own
+  and vp8_core's (behind the ask above) are other builders'.
+
 RAW_CORE (SR2067; T = tests/sizes_raw.rs). Fixed limits, no Budget: it holds no picture
+  CR2 Huffman tables  read from the strip's first 64 KiB at most, 16 at most. NEW. T a_cr2_of_tables... (sizes_round3)
+  CR2 size            its JPEG's, never the directory's. NEW. T a_cr2_is_its_jpegs_size
   IFD chains          <= 16 IFDs, none twice; <= 1,024 entries each (was 65,535). NEW. T an_ifd_of_thousands...
   repeated tags       the first entry of a tag is the one read. NEW. T a_repeated_exif_entry...
   strings, lists      <= 256 bytes; offsets and lengths added in u64 and checked against the file; F. NEW
@@ -97,22 +119,34 @@ RAW_CORE (SR2067; T = tests/sizes_raw.rs). Fixed limits, no Budget: it holds no 
                       made ARW, found by mutated_raws. NEW. T a_craw_block...
   tone curve          4 knots, F; demosaic: dimensions checked against the slice given
 
-LISTING A FOLDER (video/quarry/attrcols.rs, fs/attrfacts.rs) calls pixel_core::facts_of and raw::facts for each file, four a pass.
-No pixels are decoded and no thumbnail is made. It is held by the limits above and facts.rs's; a file of up to 4 MiB is read whole
-there, a longer one's first 256 KiB.
+LISTING A FOLDER (video/quarry/attrcols.rs, fs/attrfacts.rs) calls pixel_core::facts_of and raw::facts for each file: on the task
+`quarry-facts`, behind the listing; with no core for a task, for 4 ms a pass, checked between files. No pixels are decoded and no
+thumbnail is made. A raw is parsed twice, each a small fixed cost now. A file of up to 4 MiB is read whole there, a longer one's first 256 KiB.
+
+WHERE THE KERNEL DECODES (wallpaper::apart: a task on a core the desktop does not draw on; with no such core, in place)
+  Facet, opening      facet.rs `service` -> `open_job`, task facet-open: still, streamed PNG, raw, first frame
+  Facet, a frame      facet_anim.rs `tick` -> `step`, task facet-frame; no lock is held while it decodes
+  Quick Look, columns quicklook.rs `picture_of` -> `make_all`, task quicklook-pic; a card until it is there
+  wallpaper           wallpaper.rs `poll`, task wall-probe (aarch64 too, now); the shell's verb: the shell's task
+  camera              uvc.rs, the camera's own task
+  dock icons          appres.rs `render`, on the pass: at most 1,024 a side and a step's work (0.09 s); once an icon and size, and a
+                      refused one again after a minute
 
 WORST TIMES (x86_64-unaos.json's soft float, release, a Linux process on a Ryzen AI 9 365 with other builders running; made files;
-best of three; budget of a heap with 256 MiB free). By size and coding each file is the most its decoder's budget takes, or near it.
-  still     png 17.5 MB of empty deflate blocks 0.67 s; png 4096x3900 0.47 s; raw CR2 3000x2600 0.41 s; webp lossy 3400x3400 0.39 s;
-            jpeg 4600x3900 0.35 s; webp lossless 4000x3900 0.19 s; gif 5000x5000 0.10 s; qoi 5700x5700 0.05 s; bmp RLE 0.02 s
-  step      apng 560x560 blended in floats 0.08 s; webp 1448x1448 0.06 s; apng 1448x1448 opaque 0.04 s; gif 0.02 s
-            (apng 1448x1448 blended, 0.55 s, is refused)
-  profile   a matrix ICC over the viewer's 2048x1536 base 0.04 s (it was over the whole picture)
-  stack     deepest chain, painted: PNG 12.7 KB, lossy WebP 12.6, raw 11.5, JPEG 10.9, animated PNG 10.5, lossless WebP 9.9
-  Not measured: a kernel on metal, aarch64, SVG.
+best of three; the heap says 256 MiB free / 48 MiB free; the box is the viewer's 2048x1536)
+  jpeg 24 Mpx 4:2:0              0.47 s at 1/3 / 0.13 s at 1/4      the same, progressive   0.45 s at 1/3 / 0.04 s at 1/8
+  jpeg 24 Mpx of noise, 45 MB    1.0 s at 1/3 / 0.53 s at 1/4       jpeg 48 Mpx progressive 0.10 s at 1/8 / 0.12 s
+  png 12,000 x 9,000 16-bit      2.9 s at 1/6 / 2.9 s at 1/8        webp 8192x8192 lossless 0.76 s at 1/6 / 0.77 s
+  webp 12 Mpx lossy              0.28 s at 1/2 / refused            raw ARW 24 Mpx          0.08 s at 1/3 / 0.09 s at 1/4
+  step   apng 1400x1400 0.04 s; webp 1400x1400 0.02 s
+  ICC, 16-bit, a matrix profile  23 ns a pixel
+  By the limits: at the slowest rate measured (0.69 ns a unit) a picture shown (2^33 units) ends within 6 s, a step (2^27) within
+  0.09 s. The aarch64 column is that heap's figures on the same machine, not that processor.
+  stack     deepest chain, painted: JPEG 13.0 KB, animated PNG 10.3, lossy WebP 9.9, PNG 9.8, raw 8.7, lossless WebP 7.5
+  Not measured: a kernel on metal, aarch64, SVG, Facet's own streamed PNG and raw roads (the same inflater and unpackers).
 
 RED AT 48f9cd707, green here (debug build, `cargo test -p pixel_core --test sizes_pixel --test sizes_sites`) and, of the second round's,
-at 8cc6f305d (sizes_round2, sizes_raw): red.txt.
+at 8cc6f305d (sizes_round2, sizes_raw), of the third's at e72211508 (sizes_round3): red.txt.
 OUTPUT: pictures-before.txt holds a digest a picture (rgba, frames, delays, loop, orientation, profile, text, by decode,
-decode_first_frame and Animation) of the 247 pictures git tracks and 162 made ones, written by 48f9cd707's sources;
+decode_first_frame_within and Animation) of the 247 pictures git tracks and 162 made ones, written by 48f9cd707's sources;
 tests/shipped_pictures.rs compares.
