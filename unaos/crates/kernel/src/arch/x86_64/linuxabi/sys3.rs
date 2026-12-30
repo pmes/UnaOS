@@ -43,6 +43,7 @@ pub enum Ext {
     EventFd { count: u64, semaphore: bool },
     Epoll { items: Vec<(i32, u32, u64)> },
     Sock { rx: Arc<Pipe>, tx: Arc<Pipe> },
+    Dev(super::dev::Dev),
 }
 
 impl Drop for Ext {
@@ -69,6 +70,7 @@ pub fn read_ext(x: &mut Ext, cnt: usize, nb: bool) -> Result<Vec<u8>, i64> {
             Ok(v.to_le_bytes().to_vec())
         }
         Ext::Epoll { .. } => Err(-EINVAL),
+        Ext::Dev(d) => Ok(super::dev::read(*d, cnt)),
         Ext::Sock { rx, .. } => {
             let mut b = fd::lk(&rx.buf);
             let n = cnt.min(b.len());
@@ -101,6 +103,7 @@ pub fn write_ext(x: &mut Ext, v: &[u8], nb: bool) -> i64 {
             8
         }
         Ext::Epoll { .. } => -EINVAL,
+        Ext::Dev(_) => v.len() as i64,
         Ext::Sock { tx, .. } => {
             if tx.readers.load(Ordering::Acquire) == 0 {
                 return -EPIPE;
@@ -122,6 +125,7 @@ pub fn ready(x: &Ext) -> i16 {
     match x {
         Ext::EventFd { count, .. } => (if *count > 0 { 1 } else { 0 }) | (if *count < u64::MAX - 1 { 4 } else { 0 }),
         Ext::Epoll { .. } => 0,
+        Ext::Dev(_) => 1 | 4,
         Ext::Sock { rx, tx } => {
             let mut r = 0i16;
             if !fd::lk(&rx.buf).is_empty() {
@@ -185,6 +189,7 @@ pub fn fd_ioctl(p: &mut LinuxProc, fdn: u64, req: u32, arg: u64) -> Option<i64> 
 pub fn mode(x: &Ext) -> u32 {
     match x {
         Ext::Sock { .. } => 0o140777,
+        Ext::Dev(_) => 0o020666,
         _ => 0o600,
     }
 }
@@ -206,7 +211,7 @@ pub fn fd_meta(p: &LinuxProc, fdn: u64) -> Result<(u32, u64, u64, u64), i64> {
                 Err(crate::fs::vfs::VfsError::NoSuchPath) => (matches!(&*k, Kind::Dir { .. }), 0, None),
                 Err(e) => return Err(sys::obj_errno(e)),
             };
-            (if dir { 0o040755 } else { 0o100644 }, if dir { 0 } else { size }, crate::fs::openobj::ino(pin), mtime.unwrap_or(0))
+            (super::dev::mode(&pin.path, dir, &p.principal), if dir { 0 } else { size }, crate::fs::openobj::ino(pin), mtime.unwrap_or(0))
         }
         Kind::PipeR(pp) | Kind::PipeW(pp) => (0o010600, fd::lk(&pp.buf).len() as u64, 2, 0),
         Kind::Ext(x) => (mode(x), 0, 3, 0),
@@ -240,7 +245,7 @@ fn statx(p: &mut LinuxProc, a: [u64; 6]) -> i64 {
             Ok(v) => v, // PATHAUTH3 R2.3 (SR10269): the mtime from the same ask as the program's person
             Err(e) => return e,
         };
-        (if dir { 0o040755 } else { 0o100644 }, size, sys::ino_of(&full), mt)
+        (super::dev::mode(&full, dir, &p.principal), size, sys::ino_of(&full), mt)
     };
     let mut s = [0u8; 256];
     s[0..4].copy_from_slice(&0x7ffu32.to_le_bytes()); // stx_mask = STATX_BASIC_STATS

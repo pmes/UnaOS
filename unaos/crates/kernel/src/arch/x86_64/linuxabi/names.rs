@@ -23,20 +23,22 @@ struct Names {
     root: u64,
     who: String,
     seen: BTreeMap<String, Seen>,
+    runs: BTreeMap<String, bool>,
 }
 
 impl Names {
     /// Start again for `root` and `who` unless this is still theirs.
     fn turn(&mut self, root: u64, who: &str) {
-        if self.root != root || self.who != who || self.seen.len() >= MOST {
+        if self.root != root || self.who != who || self.seen.len() + self.runs.len() >= MOST {
             self.seen.clear();
+            self.runs.clear();
             self.root = root;
             self.who = String::from(who);
         }
     }
 }
 
-static NAMES: crate::sync::Mutex<Names> = crate::sync::Mutex::new(Names { root: 0, who: String::new(), seen: BTreeMap::new() });
+static NAMES: crate::sync::Mutex<Names> = crate::sync::Mutex::new(Names { root: 0, who: String::new(), seen: BTreeMap::new(), runs: BTreeMap::new() });
 pub static HITS: AtomicU64 = AtomicU64::new(0);
 
 fn names<R>(f: impl FnOnce(&mut Names) -> R) -> R {
@@ -67,10 +69,29 @@ fn native(path: &str) -> bool {
     crate::fs::bootdisk::live_table().volume_name(path).is_ok_and(|v| v == "native")
 }
 
+/// Does `path` begin as a program does (`dev.rs`)? `ask` answers `None` when the file could not be read: said as no, not kept.
+pub fn runs(path: &str, who: &str, ask: impl FnOnce() -> Option<bool>) -> bool {
+    let root = if path.starts_with("/volumes") { None } else { super::pages::root() };
+    if let Some(b) = names(|n| if Some(n.root) == root && n.who == who { n.runs.get(path).copied() } else { None }) {
+        return b;
+    }
+    let b = ask();
+    if let (Some(b), Some(root)) = (b, root) {
+        if native(path) && super::pages::root() == Some(root) {
+            names(|n| {
+                n.turn(root, who);
+                n.runs.insert(String::from(path), b);
+            });
+        }
+    }
+    b.unwrap_or(false)
+}
+
 /// A session of programs starts or ends.
 pub fn forget() {
     names(|n| {
         n.seen.clear();
+        n.runs.clear();
         n.who.clear();
     });
 }

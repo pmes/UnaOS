@@ -641,8 +641,8 @@ fn wait(p: &mut LinuxProc, pml4: u64, a: [u64; 6], bitset_op: bool) -> i64 {
             return -EINVAL;
         }
         let ms = (s as u64).saturating_mul(1000).saturating_add((ns as u64).div_ceil(1_000_000));
-        // FUTEX_WAIT: relative. FUTEX_WAIT_BITSET: absolute on the clock clock_gettime reports (every clock id reads `arch::ms`).
-        deadline = if bitset_op { ms } else { now.saturating_add(ms) };
+        // FUTEX_WAIT: relative. FUTEX_WAIT_BITSET: absolute, on the wall clock with FUTEX_CLOCK_REALTIME (256), else since boot.
+        deadline = if bitset_op && a[1] & 256 != 0 { super::dev::up_of_wall(ms).max(1) } else if bitset_op { ms } else { now.saturating_add(ms) };
         if deadline <= now {
             return -ETIMEDOUT;
         }

@@ -215,6 +215,9 @@ pub fn stat_full(path: &str, who: &str) -> Result<(bool, u64), i64> {
 
 /// PATHAUTH3 R2.3 (SR10269): `stat_full` with the mtime (0 = none) — one ask, as the program's person.
 pub fn stat_meta(path: &str, who: &str) -> Result<(bool, u64, u64), i64> {
+    if super::dev::at(path).is_some() {
+        return Ok((false, 0, 0)); // SR10800
+    }
     super::names::of(path, who, || ask_meta(path, who)) // SELFBUILD7 (SR10795)
 }
 
@@ -310,6 +313,9 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
     let _park = (want_write || flags & O_CREAT != 0).then(crate::fs::diskwait::kept); // READSIDE10: this open may change the volume
     let fl = (flags as u32) & (fd::O_NONBLOCK | O_APPEND);
     let cloexec = flags & O_CLOEXEC != 0;
+    if let Some(d) = super::dev::at(&full) {
+        return install(p, Desc::new(Kind::Ext(super::sys3::Ext::Dev(d)), fl), 0, cloexec); // SR10800
+    }
     match stat_full(&full, &p.principal) {
         Ok((true, _)) => {
             if want_write {
@@ -392,7 +398,7 @@ fn stat_path(p: &LinuxProc, dirfd: i64, path_va: u64, buf: u64) -> i64 {
         Err(e) => return e,
     };
     match stat_meta(&full, &p.principal) {
-        Ok((dir, size, mtime)) => put_stat(p, buf, if dir { 0o040755 } else { 0o100644 }, size, ino_of(&full), mtime),
+        Ok((dir, size, mtime)) => put_stat(p, buf, super::dev::mode(&full, dir, &p.principal), size, ino_of(&full), mtime),
         Err(e) => e,
     }
 }
@@ -853,7 +859,7 @@ fn do_access(p: &LinuxProc, dirfd: i64, path_va: u64, mode: u64) -> i64 {
     if let Err(e) = stat_full(&full, &p.principal) {
         return e;
     }
-    if mode & 2 != 0 {
+    if mode & 2 != 0 && super::dev::at(&full).is_none() {
         if let Err(e) = may_write(&full, &p.principal, crate::fs::pathauth::Intent::Object) {
             return e; // PATHAUTH2 (SR10257)
         }
@@ -954,8 +960,8 @@ fn rlimit(res: u64) -> [u8; 16] {
     o
 }
 
-fn now_ts(p: &LinuxProc, buf: u64) -> i64 {
-    let ms = crate::arch::ms();
+fn now_ts(p: &LinuxProc, clock: u64, buf: u64) -> i64 {
+    let ms = super::dev::now_ms(clock);
     let mut t = [0u8; 16];
     t[0..8].copy_from_slice(&(ms / 1000).to_le_bytes());
     t[8..16].copy_from_slice(&((ms % 1000) * 1_000_000).to_le_bytes());
@@ -1123,7 +1129,7 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
             old as i64
         }
         96 => {
-            let ms = crate::arch::ms();
+            let ms = super::dev::now_ms(0);
             let mut t = [0u8; 16];
             t[0..8].copy_from_slice(&(ms / 1000).to_le_bytes());
             t[8..16].copy_from_slice(&((ms % 1000) * 1000).to_le_bytes());
@@ -1167,7 +1173,8 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
             }
             _ => -EINVAL,
         },
-        228 => now_ts(p, a[1]),
+        228 if a[0] > 11 => -EINVAL,
+        228 => now_ts(p, a[0], a[1]),
         273 => 0, // set_robust_list
         102 | 104 | 107 | 108 | 105 | 106 | 113 | 114 => 0,
         74 | 75 => {
