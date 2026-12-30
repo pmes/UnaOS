@@ -4375,16 +4375,17 @@ build_selfbuild7_cargo() {
 # SELFBUILD8 (LEDGER SR10884): target/LIB/src (staged as /lib/src), what UnaOS needs to build its own kernel and nothing fetched: `unaos` as
 # committed (HEAD), `vendor` (the crates of unaos/Cargo.lock out of cargo's own cache, and beside them the ones rust-src carries for build-std),
 # `.cargo/config.toml` (offline, one job, the card's linker), `features` (the image line's, from the builder itself), `tree` (the commit).
-# Only with UNAOS_SELFBUILD_KERNEL=1: about 150 MB. `EXPECT` is laid beside them when `./arroyo selfbuild-expect` made it from this same tree.
+# Only with UNAOS_SELFBUILD_KERNEL=1 (HEAD) or =<commit>, whose sums stay good while the tree goes on: about 150 MB. `EXPECT` is laid beside them when `./arroyo selfbuild-expect` made it from this same tree.
 build_selfbuild8_src() {
     local out="${WORKSPACE_DIR}/target/LIB/src" sb="${WORKSPACE_DIR}/target/selfbuild/sb8" std tree
     rm -rf "$out"
     [ -n "${UNAOS_SELFBUILD_KERNEL:-}" ] || return 0
     std="$(rustc --print sysroot)/lib/rustlib/src/rust/library/vendor"
     [ -d "$std" ] || { _sb_skip 8 LIB/src "component rust-src missing"; return 0; }
-    tree="$(git -C "$WORKSPACE_DIR" log -1 --format=%H -- .)"   # the last commit that changed `unaos`: a docs commit does not make another tree
+    local from=HEAD; [ "$UNAOS_SELFBUILD_KERNEL" = 1 ] || from="$UNAOS_SELFBUILD_KERNEL"
+    tree="$(git -C "$WORKSPACE_DIR" log -1 --format=%H "$from" -- .)" || return 1   # the last commit that changed `unaos`: a docs commit does not make another tree
     mkdir -p "$out" "$sb"
-    git -C "${WORKSPACE_DIR}/.." archive --format=tar HEAD unaos | tar -xf - -C "$out"
+    git -C "${WORKSPACE_DIR}/.." archive --format=tar "$tree" unaos | tar -xf - -C "$out"
     if ! ( cd "$out/unaos" && cargo vendor --offline --locked --versioned-dirs "$out/vendor" > /dev/null 2> "$sb/vendor.err" ); then
         _sb_skip 8 LIB/src "cargo vendor failed: $(tail -1 "$sb/vendor.err")"; rm -rf "$out"; return 0
     fi
