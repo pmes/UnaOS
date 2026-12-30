@@ -106,3 +106,26 @@ fn a_real_film_at_8k_is_far_from_the_work() {
     let times = 7680 * 4320 / (320 * 240);
     assert!(most > 0 && 4 * times * most <= Budget::DEFAULT.max_work, "{most}");
 }
+
+/// Several films over one room (Stria's program): each decoder asks it at each allocation. The one that asks for more than is
+/// left is refused, the others play on, and what one gives back the next may have.
+#[test]
+fn decoders_share_one_room() {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    static ROOM: AtomicU64 = AtomicU64::new(0);
+    fn free() -> usize {
+        ROOM.load(Relaxed) as usize
+    }
+    let whole = 150_000; // one picture of 256 by 256 and its records are 125,000
+    let budget = Budget { live: Some(Live { free, keep: 0 }), ..Budget::DEFAULT };
+    let (mut a, mut b) = (Decoder::with_budget(budget), Decoder::with_budget(budget));
+    ROOM.store(whole, Relaxed);
+    a.decode(&key(256, 256, 4096)).unwrap();
+    ROOM.store(whole - a.held_bytes(), Relaxed);
+    assert_eq!(b.decode(&key(256, 256, 4096)).map(drop).unwrap_err().refusal(), Some(Refused::Memory));
+    a.decode(&key(256, 256, 4096)).map(drop).unwrap_err();
+    assert!(a.picture().is_some(), "refused a second buffer, it keeps the picture it has");
+    drop(a);
+    ROOM.store(whole, Relaxed);
+    b.decode(&key(256, 256, 4096)).unwrap();
+}
