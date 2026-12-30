@@ -426,14 +426,15 @@ fn bad(why: String) -> Refused {
 impl VDec {
     /// The track's decoder.
     pub fn new(t: &Track) -> Result<VDec, String> {
+        let max_bytes = crate::budget::decoder(); // SR10634: a stream past it is an error, whatever the container said
         let pic = match t.codec {
-            Codec::Vp8 => Pic::Vp8(Box::new(vp8_core::Decoder::new())),
-            Codec::Vp9 => Pic::Vp9(Box::new(vp9_core::Decoder::new())),
+            Codec::Vp8 => Pic::Vp8(Box::new(vp8_core::Decoder::with_budget(vp8_core::Budget { max_bytes, ..Default::default() }))),
+            Codec::Vp9 => Pic::Vp9(Box::new(vp9_core::Decoder::with_budget(vp9_core::Budget { max_bytes, ..Default::default() }))),
             #[cfg(feature = "av1")]
-            Codec::Av1 => av1_core::image::StreamDecoder::new(&t.config).map(|d| Pic::Av1(Box::new(d))).map_err(|e| format!("av1: {}", e))?,
+            Codec::Av1 => av1_core::image::StreamDecoder::with_budget(&t.config, av1_core::Budget { max_bytes, ..Default::default() }).map(|d| Pic::Av1(Box::new(d))).map_err(|e| format!("av1: {}", e))?,
             #[cfg(feature = "h264")]
             Codec::Avc => {
-                let mut dec = Box::new(h264_core::Decoder::new());
+                let mut dec = Box::new(h264_core::Decoder::with_budget(h264_core::Budget { max_bytes, ..Default::default() }));
                 let lp = !t.config.is_empty();
                 if lp {
                     dec.configure_avcc(&t.config).map_err(|e| format!("h264: {}", e))?;
@@ -465,7 +466,7 @@ impl VDec {
     /// After a seek: drop every reference (decoding resumes at the keyframe the demuxer seeked to).
     pub fn reset(&mut self) {
         match &mut self.pic {
-            Pic::Vp8(d) => **d = vp8_core::Decoder::new(),
+            Pic::Vp8(d) => d.reset(),
             Pic::Vp9(d) => d.reset(),
             #[cfg(feature = "av1")]
             Pic::Av1(d) => d.reset(),
@@ -560,6 +561,7 @@ impl VDec {
                 // the frame as the decoder holds it (`Decoder::decode` would copy it out)
                 let mut fr = None;
                 for one in vp9_core::superframe_frames(data) {
+                    drop(fr.take()); // it may be in no slot: not held over the next one
                     fr = d.decode_frame(one).map_err(|e| bad(format!("vp9: {}", e)))?;
                 }
                 let Some(fr) = fr else { return Ok(None) };
@@ -595,7 +597,7 @@ impl VDec {
                 while let Some(fr) = dec.next_frame() {
                     ready.push_back(fr);
                 }
-                r.map_err(|e| bad(format!("h264: {}", e)))?;
+                r.and_then(|()| dec.take_lost().map_or(Ok(()), Err)).map_err(|e| bad(format!("h264: {}", e)))?;
                 let Some(fr) = ready.pop_front() else { return Ok(None) };
                 let (w, h) = (fr.width as usize, fr.height as usize);
                 let (sw, sh) = fr.chroma.sub();

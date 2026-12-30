@@ -64,6 +64,14 @@ pub fn room() -> usize {
     crate::HEAP.spare().saturating_add(kernel)
 }
 
+/// CODECSIZE (SR10634): what a picture decoder opened now may hold, by its own count (the core's `Budget`): the room, less the
+/// sound's and the buffers' share. The admission goes by the size the CONTAINER states; the core holds the stream's own to
+/// this, and says so instead of ending the program. It counts bytes and not heap classes: what the classes add, the heap
+/// refuses itself and the core answers as an error.
+pub fn decoder() -> u64 {
+    room().saturating_sub(SIDE) as u64
+}
+
 /// THE rule: `cost` against `room` (the program's `room()`, or a caller's override). `Err((need, room))` refuses.
 pub fn admit(cost: usize, room: usize) -> Result<(), (usize, usize)> {
     if cost > room { Err((cost, room)) } else { Ok(()) }

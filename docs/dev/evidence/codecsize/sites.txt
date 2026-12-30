@@ -179,7 +179,3 @@ Block scratch (up to 72 KB) is taken infallibly; its size is the format's.
 Divisions: scale by the frame's sides (1 at least), probabilities (asked), DC by the block's side.
 READ: header.rs, bits.rs, bool_decoder.rs and probs.rs (entropy), decoder.rs, modeinfo.rs, intra.rs, inter.rs, transform.rs, loopfilter.rs, frame.rs,
 lib.rs, consts.rs, budget.rs; tables.rs for its dimensions.
-
-## `unsafe`
-
-None in the four cores or yuv_core: each has #![forbid(unsafe_code)].
