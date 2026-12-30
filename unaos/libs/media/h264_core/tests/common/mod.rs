@@ -31,7 +31,21 @@ fn sha256(p: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).split_whitespace().next()?.to_string())
 }
 
-/// The path of a listed vector in the cache, fetching (and verifying) it on first use. `None` =
+/// READFIX (SR10759): no test asks another machine for anything unless a person sets `UNAOS_TEST_FETCH=1`. If not, the test is named as
+/// NOT RUN, past libtest's capture.
+fn may_fetch(rel: &str) -> bool {
+    use std::io::Write;
+    let may = std::env::var_os("UNAOS_TEST_FETCH").is_some_and(|v| v == "1");
+    if !may {
+        let test = std::thread::current().name().unwrap_or("?").to_string();
+        // one write and a line of its own, for libtest writes beside it
+        let line = format!("\nNOT RUN {}::{test}: {rel} is not here, and UNAOS_TEST_FETCH=1 is not set\n", env!("CARGO_PKG_NAME"));
+        let _ = std::io::stderr().write_all(line.as_bytes());
+    }
+    may
+}
+
+/// The path of a listed vector in the cache, fetching (and verifying) it on first use if [`may_fetch`]. `None` =
 /// offline or the digest did not match; the test prints SKIP. A digest of `-` is a vector whose
 /// pin is still owed: it is fetched, its sha256 printed as `UNPINNED <path> <sha256>` for the
 /// vectors.txt row, and used.
@@ -50,6 +64,9 @@ pub fn fetch_in(list: &str, cache: PathBuf, rel: &str) -> Option<PathBuf> {
             Some(s) if !pinned || s == sum => return Some(path),
             _ => {}
         }
+    }
+    if !may_fetch(rel) {
+        return None;
     }
     std::fs::create_dir_all(path.parent()?).ok()?;
     let part = path.with_extension("part");
