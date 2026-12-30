@@ -216,11 +216,13 @@ fn the_offset_is_clamped_again() {
     }
 }
 
-/// The picture of a scrolled frame is that of the page with the same content scrolled as far; and a click finds what is there.
+/// The picture of a scrolled frame is that of the page with the same content scrolled as far; and a click finds what is there. The text is
+/// the tree's face (SR2097), so that the click meets the same line on every machine: the inside of paragraph 6, which has no border, for a
+/// click on a border's box is counted wrong in a frame of the page's own engine (SR2096, the test below).
 #[test]
 fn a_scrolled_frame_is_painted_and_hit_where_it_is() {
-    let content = "<!doctype html><style>body{margin:0;font:14px sans-serif}p{margin:20px;padding:10px;border:1px solid #888}</style><div style='position:fixed;top:0;left:200px;width:50px;height:20px;background:#abc'></div><div style='position:sticky;top:0;height:18px;background:#fc8'>sticky</div>".to_string()
-        + &(0..60).map(|n| format!("<p id=p{n}>line {n}</p>")).collect::<String>()
+    let content = "<!doctype html>".to_string() + &tree_face::rules_with_the_face_inside() + "<style>body{margin:0;font-size:14px}i{display:block}p{margin:20px;padding:10px;border:1px solid #888}</style><div style='position:fixed;top:0;left:200px;width:50px;height:20px;background:#abc'></div><div style='position:sticky;top:0;height:18px;background:#fc8'>sticky</div>"
+        + &(0..60).map(|n| format!("<p id=p{n}><i id=i{n}>line {n}</i></p>")).collect::<String>()
         + "<script>onclick=e=>{(parent||window).postMessage([e.target.id,e.clientY,e.pageY,e.offsetY].join(),'*')}</script>";
     let drive = |html: &str| {
         let mut e = load(html);
@@ -231,16 +233,38 @@ fn a_scrolled_frame_is_painted_and_hit_where_it_is() {
         }
         // A scroll lays nothing out; the click does: both pictures.
         let scrolled = e.surface().to_vec();
-        click(&mut e, 60.0, 100.0);
+        click(&mut e, 60.0, 90.0);
         quiet(&mut e);
         ([scrolled, e.surface().to_vec()].concat(), eval(&mut e, "hit"))
     };
     let page = drive(&content);
+    // The page's text is in the tree's face; a frame whose picture is the same has it too.
+    let list = aether::fonts::parse_family_list(tree_face::NAME).unwrap();
+    tree_face::came(aether::fonts::face(&aether::fonts::FontSel::new(aether::fonts::intern_family_list(list), 400, false)).map(|f| f.family.as_str()));
+    assert_eq!(page.1, "i6,90,427,12", "the inside of paragraph 6");
     for kind in KINDS {
         let frame = drive(&format!("<!doctype html><style>body{{margin:0}}iframe{{display:block;border:0;width:800px;height:400px}}</style><iframe {kind} srcdoc=\"{}\"></iframe>", attr(&content)));
         assert_eq!(frame.1, page.1, "{kind}");
         let differ = page.0.chunks(4).zip(frame.0.chunks(4)).filter(|(a, b)| a != b).count();
         assert_eq!(differ, 0, "{kind}: pixels");
+    }
+}
+
+/// KNOWN DEFECT (SR2096): in a plain frame, whose document has the page's own engine, a script reads an element's place and size as nothing,
+/// and a click's offset is counted from the border's outer edge. A box at (20, 20), 200 by 60, 10 of padding and 7 of border, clicked at
+/// (60, 50). Chromium 158, for the page and both frames: `p 33 23 | 20 20 234 94 | 234`.
+#[test]
+fn a_frame_measures_its_own_boxes_known_defect() {
+    const CHROMIUM: &str = "p 33 23 | 20 20 234 94 | 234";
+    let inner = "<!doctype html><style>body{margin:0}#p{margin:20px;padding:10px;border:7px solid #888;height:60px;width:200px}</style><div id=p></div><script>onclick=e=>{var p=document.getElementById('p'),r=p.getBoundingClientRect();(parent||window).postMessage(`${e.target.id} ${e.offsetX} ${e.offsetY} | ${r.left} ${r.top} ${r.width} ${r.height} | ${p.offsetWidth}`,'*')}</script>";
+    let frame = |kind: &str| format!("<!doctype html><style>body{{margin:0}}iframe{{display:block;border:0;width:800px;height:400px}}</style><iframe {kind} srcdoc=\"{}\"></iframe>", attr(inner));
+    for (what, html, want) in [("the page", inner.to_string(), CHROMIUM), ("a sandboxed frame", frame(KINDS[1]), CHROMIUM), ("a plain frame", frame(KINDS[0]), "p 40 30 | 0 0 0 0 | 0")] {
+        let mut e = load(&html);
+        eval(&mut e, "var hit;onmessage=e=>hit=e.data");
+        quiet(&mut e);
+        click(&mut e, 60.0, 50.0);
+        quiet(&mut e);
+        assert_eq!(eval(&mut e, "hit"), want, "SR2096 {what}, today (Chromium 158: {CHROMIUM})");
     }
 }
 
@@ -288,3 +312,4 @@ fn through_two_frames() {
 }
 
 mod loopback; // SR1885: no request leaves this computer
+mod tree_face; // SR2097

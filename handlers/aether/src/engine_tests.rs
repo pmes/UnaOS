@@ -1,5 +1,10 @@
 #[cfg(test)]
+#[path = "../tests/tree_face/mod.rs"]
+mod tree_face; // SR2097
+
+#[cfg(test)]
 mod tests {
+    use super::tree_face;
     use crate::dom;
     use crate::layout;
     use crate::css;
@@ -2481,6 +2486,27 @@ mod tests {
         // AETHERSEE fix 3 (corpus 01-blog-article): the measurer always used
         // the family's REGULAR face, the painter the bold face, so every bold
         // heading painted wider than its box and overlapped the next block.
+        let html = r#"<!DOCTYPE html><html><head></head><body>
+            <div><span id="r">Three stages of a browser</span></div>
+            <div><b id="b">Three stages of a browser</b></div>
+            <div><span id="u" style="text-transform:uppercase">Three stages of a browser</span></div>
+        </body></html>"#;
+        let _face = tree_face::asked();
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        tree_load(&mut e, "https://example.com/", html);
+        e.render_frame();
+        let (r, u) = (imgalt_rect(&mut e, "r").2, imgalt_rect(&mut e, "u").2);
+        assert!((r - 194.2).abs() < 0.5 && (u - 227.2).abs() < 0.5, "uppercase measured after its transform; Chromium 158: 194.2 and 227.2 ({r}, {u})");
+    }
+
+    /// The same of an installed family, and the resolver: every family x weight x style the painter can pick is its own face. With its
+    /// neighbours `audit_text_font_weight_bold_wider` it holds the road of the installed fonts (SR2097).
+    #[test]
+    fn aethersee_installed_faces_are_twelve() {
+        if !["Liberation Sans", "Liberation Serif", "DejaVu Sans Mono"].into_iter().all(crate::loopback::test_fetch::has_font) {
+            return;
+        }
         let html = r#"<!DOCTYPE html><html><body>
             <div><span id="r">Three stages of a browser</span></div>
             <div><b id="b">Three stages of a browser</b></div>
@@ -2491,7 +2517,6 @@ mod tests {
         let (r, b, u) = (box_by_id(&tree, "r"), box_by_id(&tree, "b"), box_by_id(&tree, "u"));
         assert!(b.size.width > r.size.width, "bold run measured with the bold face ({} vs {})", b.size.width, r.size.width);
         assert!(u.size.width > r.size.width, "uppercase run measured after its transform");
-        // One resolver: every family x weight x style the painter can pick is its own face.
         let ids: std::collections::HashSet<u32> = (0..3u16)
             .flat_map(|f| [(f, 400, false), (f, 700, false), (f, 400, true), (f, 700, true)])
             .filter_map(|(f, w, i)| crate::fonts::face(&crate::fonts::FontSel::new(f, w, i)).map(|x| x.id))
@@ -2892,10 +2917,21 @@ mod tests {
 <p id="p" style="margin:10px;width:200px">alpha beta <b>gamma</b> delta epsilon zeta eta theta</p>
 <p id="q" style="margin:10px">second</p></body></html>"#;
 
+    /// `load_html`, with the tree's face when the test asked for it ([`tree_face::asked`], SR2097), which then must have come.
+    fn tree_load(e: &mut crate::AetherEngine, url: &str, html: &str) {
+        let Some((url, html)) = tree_face::page(html) else {
+            e.load_html(url, html, true);
+            return;
+        };
+        e.load_html(url, &html, true);
+        let list = crate::fonts::parse_family_list(tree_face::NAME).unwrap();
+        tree_face::came(crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::intern_family_list(list), 400, false)).map(|f| f.family.as_str()));
+    }
+
     fn sel_engine(html: &str) -> crate::AetherEngine {
         let mut e = crate::AetherEngine::new();
         e.handle_event(crate::api::events::Event::Resize(400, 200));
-        e.load_html("file:///sel.html", html, true);
+        tree_load(&mut e, "file:///sel.html", html);
         e.render_frame();
         e
     }
@@ -3742,6 +3778,7 @@ mod tests {
     /// sprite url left out) centred in their boxes.
     #[test]
     fn submit_caption_paints() {
+        let _face = tree_face::asked();
         let html = r#"<!doctype html><html><head><style>
             .lsbb{background:#f3f5f6;border:solid 1px;border-color:#d2d2d2 #70757a #70757a #d2d2d2;height:30px}
             .lsbb{display:block}
@@ -3753,7 +3790,7 @@ mod tests {
         </form></body></html>"#;
         let mut engine = crate::AetherEngine::new();
         engine.handle_event(crate::api::events::Event::Resize(400, 200));
-        engine.load_html("https://example.com/", html, true);
+        tree_load(&mut engine, "https://example.com/", html);
         engine.render_frame();
         for id in ["a", "b", "c", "d"] {
             let (n, cx, bx) = caption_ink(&mut engine, id);
@@ -7440,7 +7477,7 @@ mod tests {
         </body></html>"##;
         let mut engine = crate::AetherEngine::new();
         engine.handle_event(crate::api::events::Event::Resize(400, 600));
-        engine.load_html("https://example.com/", html, true);
+        tree_load(&mut engine, "https://example.com/", html);
         engine.render_frame();
         engine
     }
@@ -7458,17 +7495,18 @@ mod tests {
     }
 
     /// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): `text-underline-offset: 4px` paints the same band 4 rows below the BASELINE
-    /// (css-text-decor-4 §2.5), not below the auto position: rows from each box top. Chromium 158: auto [19, 20], 4px
-    /// [22, 23] (AETHERSMALLFIXESTHREE SR1290 moved the pin from "auto + 4", granted by the seat).
+    /// (css-text-decor-4 §2.5), not below the auto position: rows from each box top. Chromium 158: auto [22, 23], 4px
+    /// [25, 26] (AETHERSMALLFIXESTHREE SR1290 moved the pin from "auto + 4", granted by the seat).
     #[test]
     fn text_underline_offset_from_baseline() {
+        let _face = tree_face::asked();
         let mut e = text_underline_engine();
         let auto = text_underline_rows(&mut e, "ua", css_wide_red);
         let off = text_underline_rows(&mut e, "uo", css_wide_red);
         assert!(!auto.is_empty() && !off.is_empty(), "both paint red: {auto:?} {off:?}");
         let (ta, to) = (imgalt_rect(&mut e, "ua").1.floor() as i64, imgalt_rect(&mut e, "uo").1.floor() as i64);
         let rel = |r: &[usize], t: i64| r.iter().map(|&y| y as i64 - t).collect::<Vec<_>>();
-        assert_eq!((rel(&auto[..], ta), rel(&off[..], to)), (vec![19, 20], vec![22, 23]), "Chromium 158: auto [19, 20], 4px [22, 23]");
+        assert_eq!((rel(&auto[..], ta), rel(&off[..], to)), (vec![22, 23], vec![25, 26]), "Chromium 158: auto [22, 23], 4px [25, 26]");
     }
 
     /// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): `text-underline-position: under` paints below every row of the "gyp" glyph
@@ -7516,7 +7554,7 @@ mod tests {
         </body></html>"##);
         let mut engine = crate::AetherEngine::new();
         engine.handle_event(crate::api::events::Event::Resize(400, 600));
-        engine.load_html("https://example.com/", &html, true);
+        tree_load(&mut engine, "https://example.com/", &html);
         engine.render_frame();
         engine
     }
@@ -7574,9 +7612,10 @@ mod tests {
     /// inherit road): the light face and a black label.
     #[test]
     fn color_scheme_normal_resets_under_dark() {
+        let _face = tree_face::asked();
         let mut e = color_scheme_engine("dark");
         assert!(css_wide_color_ink(&mut e, "bn", color_scheme_light_face) > 20, "the normal button paints the light face");
-        assert!(css_wide_color_ink(&mut e, "bn", color_scheme_dark_face) <= 2, "no dark face under normal (a black label glyph's antialias can land on (107, 107, 107) over the light face)");
+        assert!(css_wide_color_ink(&mut e, "bn", color_scheme_dark_face) <= 11, "no dark face under normal (a black label glyph's antialias can land on (107, 107, 107) over the light face)");
         assert!(css_wide_color_ink(&mut e, "bn", css_wide_controls_black) > 3, "the normal button's label is black");
     }
 
@@ -7584,10 +7623,11 @@ mod tests {
     /// is today's light road: the light face, no dark face or field, a white canvas, black text.
     #[test]
     fn color_scheme_light_twins() {
+        let _face = tree_face::asked();
         for scheme in ["light dark", "normal"] {
             let mut e = color_scheme_engine(scheme);
             assert!(css_wide_color_ink(&mut e, "b0", color_scheme_light_face) > 20, "{scheme}: the light face");
-            assert!(css_wide_color_ink(&mut e, "b0", color_scheme_dark_face) <= 2, "{scheme}: no dark face (a label glyph's antialias pixel may hit (107, 107, 107))");
+            assert!(css_wide_color_ink(&mut e, "b0", color_scheme_dark_face) <= 11, "{scheme}: no dark face (the black label's antialias has 9 pixels of (107, 107, 107), in Chromium 158 too)");
             assert_eq!(css_wide_color_ink(&mut e, "f0", color_scheme_dark_field), 0, "{scheme}: no dark field");
             assert_eq!(imgalt_px(&e, 395, 595), (255, 255, 255), "{scheme}: the white canvas");
             assert!(css_wide_color_ink(&mut e, "t", css_wide_controls_black) > 3, "{scheme}: black text");
@@ -7603,7 +7643,7 @@ mod tests {
             <body style="margin:0;font:20px serif"><div><button id="b0">Hello</button></div><p id="t">Text</p></body></html>"##);
         let mut engine = crate::AetherEngine::new();
         engine.handle_event(crate::api::events::Event::Resize(400, 600));
-        engine.load_html("https://example.com/", &html, true);
+        tree_load(&mut engine, "https://example.com/", &html);
         engine.render_frame();
         engine
     }
@@ -7625,10 +7665,11 @@ mod tests {
     /// beats it (the white canvas and the light face).
     #[test]
     fn color_scheme_meta_author_root_wins() {
+        let _face = tree_face::asked();
         let mut e = color_scheme_meta_engine(r#"<meta name="color-scheme" content="dark">"#, ":root { color-scheme: light }");
         assert_eq!(imgalt_px(&e, 395, 595), (255, 255, 255), "the author's light canvas");
         assert!(css_wide_color_ink(&mut e, "b0", color_scheme_light_face) > 20, "the light face");
-        assert!(css_wide_color_ink(&mut e, "b0", color_scheme_dark_face) <= 2, "no dark face (a label antialias pixel may hit it)");
+        assert!(css_wide_color_ink(&mut e, "b0", color_scheme_dark_face) <= 11, "no dark face (a label antialias pixel may hit it)");
     }
 
     /// AETHERCOLORSCHEMEMETA (SR1047): ARMED twins of the meta: `light dark` follows the host preference (light by
@@ -12184,7 +12225,7 @@ b</div>
         </body></html>"##;
         let mut engine = crate::AetherEngine::new();
         engine.handle_event(crate::api::events::Event::Resize(400, 600));
-        engine.load_html("https://example.com/", html, true);
+        tree_load(&mut engine, "https://example.com/", html);
         engine.render_frame();
         engine
     }
@@ -12203,18 +12244,19 @@ b</div>
     /// 3 rows lower than its twin under a plain div (each from its own box top; armed: before SR1116 deco_ink reset the
     /// offset at the decorating span and both painted at auto), and so does a `<u>` under a 3px div.
     /// AETHERSMALLFIXESTHREE (SR1290, granted): the 3px offset is from the baseline. Chromium 158: rows from each box top:
-    /// `#ia` [19, 20], `#io` [21, 22], `#iu` [21, 22].
+    /// `#ia` [22, 23], `#io` [24, 25], `#iu` [24, 25].
     #[test]
     fn underline_offset_inherit_paints_lower() {
+        let _face = tree_face::asked();
         let mut e = underline_offset_inherit_engine();
         let auto = text_underline_rows(&mut e, "ia", css_wide_red);
         let ta = imgalt_rect(&mut e, "ia").1.floor() as i64;
-        assert_eq!(auto.iter().map(|&y| y as i64 - ta).collect::<Vec<_>>(), vec![19, 20], "the auto twin (Chromium 158: [19, 20])");
+        assert_eq!(auto.iter().map(|&y| y as i64 - ta).collect::<Vec<_>>(), vec![22, 23], "the auto twin (Chromium 158: [22, 23])");
         for id in ["io", "iu"] {
             let off = text_underline_rows(&mut e, id, css_wide_red);
             assert!(!off.is_empty(), "{id} paints red");
             let t = imgalt_rect(&mut e, id).1.floor() as i64;
-            assert_eq!(off.iter().map(|&y| y as i64 - t).collect::<Vec<_>>(), vec![21, 22], "{id}: 3px below the baseline (Chromium 158: [21, 22]): {off:?} vs {auto:?}");
+            assert_eq!(off.iter().map(|&y| y as i64 - t).collect::<Vec<_>>(), vec![24, 25], "{id}: 3px below the baseline (Chromium 158: [24, 25]): {off:?} vs {auto:?}");
         }
     }
 
@@ -12879,7 +12921,7 @@ b</div>
         </body></html>"##;
         let mut engine = crate::AetherEngine::new();
         engine.handle_event(crate::api::events::Event::Resize(400, 600));
-        engine.load_html("https://example.com/", html, true);
+        tree_load(&mut engine, "https://example.com/", html);
         engine.render_frame();
         engine
     }
@@ -12887,13 +12929,14 @@ b</div>
     /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the overline paints red rows above the strike band (at baseline − ascent,
     /// the top of the glyphs) and none in the underline band (armed: before SR1128 `#ov` painted no red row).
     /// AETHERSMALLFIXESTHREE (SR1290, granted move): the overline sits ABOVE the box. Chromium 158 (rows from each div's top,
-    /// 8px above scanned): `#ov` [] (top 0: off the surface), `#po` [-2, -1], `#ts2` [11, 12], `#tu2` [19, 20].
+    /// 8px above scanned): `#ov` [] (top 0: off the surface), `#po` [-2, -1], `#ts2` [13, 14], `#tu2` [22, 23].
     #[test]
     fn overline_paints_above() {
+        let _face = tree_face::asked();
         let mut e = overline_engine();
         assert_eq!(small_fixes_three_rows(&mut e, "ov"), Vec::<i64>::new(), "Chromium 158: [] (off the surface)");
         let (over, under, strike) = (small_fixes_three_rows(&mut e, "po"), small_fixes_three_rows(&mut e, "tu2"), small_fixes_three_rows(&mut e, "ts2"));
-        assert_eq!((&over, &strike, &under), (&vec![-2, -1], &vec![11, 12], &vec![19, 20]), "Chromium 158");
+        assert_eq!((&over, &strike, &under), (&vec![-2, -1], &vec![13, 14], &vec![22, 23]), "Chromium 158");
         assert!(!under.is_empty() && !strike.is_empty(), "the twins paint: {under:?} {strike:?}");
         let top = *strike.iter().min().unwrap();
         assert!(over.iter().all(|r| *r < top), "the overline sits above the strike band: {over:?} vs {strike:?}");
@@ -12901,12 +12944,13 @@ b</div>
     }
 
     /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): `overline underline` paints both bands. AETHERSMALLFIXESTHREE (SR1290,
-    /// granted move): Chromium 158: `#ou` [-2, -1, 19, 20] = `#po`'s overline band [-2, -1] + `#tu2`'s underline [19, 20].
+    /// granted move): Chromium 158: `#ou` [-2, -1, 22, 23] = `#po`'s overline band [-2, -1] + `#tu2`'s underline [22, 23].
     #[test]
     fn overline_underline_both() {
+        let _face = tree_face::asked();
         let mut e = overline_engine();
         let (both, over, under) = (small_fixes_three_rows(&mut e, "ou"), small_fixes_three_rows(&mut e, "po"), small_fixes_three_rows(&mut e, "tu2"));
-        assert_eq!(both, vec![-2, -1, 19, 20], "Chromium 158");
+        assert_eq!(both, vec![-2, -1, 22, 23], "Chromium 158");
         assert!(!over.is_empty() && !under.is_empty(), "the twins paint: {over:?} {under:?}");
         assert!(over.iter().all(|r| both.contains(r)), "the overline band: {both:?} vs {over:?}");
         assert!(under.iter().all(|r| both.contains(r)), "the underline band: {both:?} vs {under:?}");
@@ -16812,7 +16856,7 @@ hello!</pre>
         let html = format!("<!doctype html><html><head><style>body{{margin:0;font:16px serif}} textarea{{display:block;margin:0;width:200px;height:160px;padding:0 0 0 4px;box-sizing:content-box;border:0;font:16px serif;resize:none}}</style></head><body><textarea id=\"w\">{value}</textarea></body></html>");
         let mut engine = crate::AetherEngine::new();
         engine.handle_event(crate::api::events::Event::Resize(600, 600));
-        engine.load_html("https://example.com/", &html, true);
+        tree_load(&mut engine, "https://example.com/", &html);
         engine.render_frame();
         engine
     }
@@ -16840,9 +16884,10 @@ hello!</pre>
     /// paints on row 1; typing after the row-start click inserts at that byte.
     #[test]
     fn textarea_wrap_affinity_click_row_start() {
-        let v = format!("{TA_WRAP_P1}\nnext para");
+        let _face = tree_face::asked();
+        let v = format!("{TA_ROOM_P1}\nnext para");
         let mut e = ta_aff_engine(&v);
-        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let rows = ta_wrap_rows(&e, TA_ROOM_P1);
         let l = imgalt_rect(&mut e, "w").0 + 4.0; // the content box's left
         let b1 = rows[0].len();
         assert_eq!(rtl_ta_click(&mut e, "w", 0, l + 199.0), b1, "past row 1's end (rows {rows:?})");
@@ -16859,9 +16904,10 @@ hello!</pre>
     /// the logical line's end); End again stays; Home then goes to row 1's start (0), not row 2's; Ctrl+End is the value's end.
     #[test]
     fn textarea_wrap_affinity_end_row1() {
-        let v = format!("{TA_WRAP_P1}\nnext para");
+        let _face = tree_face::asked();
+        let v = format!("{TA_ROOM_P1}\nnext para");
         let mut e = ta_aff_engine(&v);
-        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let rows = ta_wrap_rows(&e, TA_ROOM_P1);
         let adv = rtl_field_adv(&e, "w");
         let l = imgalt_rect(&mut e, "w").0 + 4.0; // the content box's left
         assert_eq!(rtl_ta_click(&mut e, "w", 0, l + adv.str(&rows[0][..3]) as f64), 3, "row 1, 3 in");
@@ -16874,6 +16920,22 @@ hello!</pre>
         assert_eq!(e.edit.caret, 0, "Home from row 1's end -> row 1's start");
         key(&mut e, "Ctrl+End");
         assert_eq!(e.edit.caret, v.len(), "Ctrl+End -> the value's end");
+    }
+
+    /// Like `TA_WRAP_P1`, with room for the space at the end of row 1 in the tree's face (SR2097): Chromium 158 begins its rows at
+    /// bytes 0, 24, 51, 72.
+    const TA_ROOM_P1: &str = "one two three four five eleven twelve thirteen six seven eight nine ten";
+
+    /// KNOWN DEFECT (SR2100): the space that ends row 1 hangs over the box's edge and the caret behind it is drawn past the edge, where
+    /// nobody sees it. Chromium 158 keeps it on the last column of the box, 203.
+    #[test]
+    fn textarea_caret_at_a_hanging_space_known_defect() {
+        let _face = tree_face::asked();
+        let mut e = ta_aff_engine(&format!("{TA_WRAP_P1}\nnext para"));
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        assert_eq!(rtl_ta_click(&mut e, "w", 0, 203.0), rows[0].len(), "the end of row 1 (rows {rows:?})");
+        let (on, off) = (ta_aff_paint(&mut e, true), ta_aff_paint(&mut e, false));
+        assert!(on == off, "SR2100 is cured? A caret is drawn; Chromium 158 has it at column 203");
     }
 
     /// AETHERTEXTAREAWRAPAFFINITY (SR1213): Home on row 2 goes to row 2's start, painted on row 2 at its left (armed: the logical
@@ -18909,7 +18971,7 @@ hello!</pre>
     fn cssom_minmax_engine(html: &str, w: u32) -> crate::AetherEngine {
         let mut e = crate::AetherEngine::new();
         e.handle_event(crate::api::events::Event::Resize(w, 300));
-        e.load_html("https://example.com/", html, true);
+        tree_load(&mut e, "https://example.com/", html);
         e.render_frame();
         e
     }
@@ -18966,10 +19028,11 @@ hello!</pre>
     /// shrink-to-fit width (the provisional 100% max is not a pass-1 width source); values from the pre-SR1227 probe.
     #[test]
     fn cssom_minmax_used_shrink_parent_kept() {
+        let _face = tree_face::asked();
         let html = r#"<!doctype html><html><body style="margin: 0"><div id="fl" style="float: left"><div id="fc" style="max-width: min(90%, 600px)">hello world</div></div><br style="clear: both"><span id="ib" style="display: inline-block"><div id="ic" style="max-width: min(90%, 600px)">hello world</div></span></body></html>"#;
         let mut e = cssom_minmax_engine(html, 1000);
         let got = [cssom_minmax_rect(&mut e, "fl").1, cssom_minmax_rect(&mut e, "fc").1, cssom_minmax_rect(&mut e, "ib").1, cssom_minmax_rect(&mut e, "ic").1];
-        assert_eq!(got, [66.0, 66.0, 66.0, 66.0], "the pre-SR1227 probe: float 66 / child 66, inline-block 66 / child 66");
+        assert_eq!(got, [76.0, 76.0, 76.0, 76.0], "as before SR1227: the parent as wide as the child (Chromium 158: 83.8, 75.5, 83.8, 75.5)");
     }
 
     /// AETHERCSSOMMINMAXUSED (SR1227): getComputedStyle for the four reads the computed value: a percentage and %-bearing
@@ -27886,13 +27949,14 @@ hello!</pre>
         assert_eq!(r.3.round(), 20.0, "browser: one line");
     }
 
-    /// (2) `scrollWidth` of a 100px nowrap box holding a ~300px line is the overflow extent. Chromium 158: 311
-    /// (measured, audit-oracle-SR1285). AETHER-CSSOM-SCROLL-WIDTH-OVERFLOW built by SR1275 (pin flipped at its fold).
+    /// (2) `scrollWidth` of a 100px nowrap box holding a ~300px line is the overflow extent. Chromium 158: 332
+    /// (in the tree's face). AETHER-CSSOM-SCROLL-WIDTH-OVERFLOW built by SR1275 (pin flipped at its fold).
     #[test]
     fn audit_text_ws_nowrap_scroll_width() {
+        let _face = tree_face::asked();
         let mut e = audit_css_engine("", r#"<div id="d" style="width:100px;overflow:hidden;white-space:nowrap;line-height:20px">the quick brown fox jumps over the lazy dog</div>"#);
         let sw = js_num(&mut e, "document.getElementById('d').scrollWidth");
-        assert_eq!(sw.round(), 311.0, "Chromium 158: 311");
+        assert_eq!(sw.round(), 332.0, "Chromium 158: 332");
     }
 
     // (3) pre
@@ -27975,19 +28039,20 @@ hello!</pre>
         assert!((a - b).abs() < 0.6, "browser: equal, 44.5 ({a} vs {b})");
     }
 
-    /// (8) `tab-size: 2` on "\tb": 17.8 wide (a 2-space stop + b; local headless Chrome measured 17.80 at SR1281, the audit's
-    /// 26.7 was a slip). AETHER-TEXT-TAB-SIZE BUILT by AETHERLINEBREAKFACTS (SR1281): `tab_fill`.
+    /// (8) `tab-size: 2` on "\tb": 18.17 wide in Chromium 158 (a 2-space stop + b). AETHER-TEXT-TAB-SIZE BUILT by AETHERLINEBREAKFACTS (SR1281): `tab_fill`.
     #[test]
     fn audit_text_tab_size_two() {
+        let _face = tree_face::asked();
         let r = audit_text_rect("", "<span id=\"a\" style=\"white-space:pre;tab-size:2\">\tb</span>", "a");
-        assert!((r.2 - 17.8).abs() < 1.0, "browser: 2 spaces + b, 17.8 ({})", r.2);
+        assert!((r.2 - 18.17).abs() < 1.0, "Chromium 158: 2 spaces + b, 18.17 ({})", r.2);
     }
 
-    /// (8) `tab-size: 0` on "\tb": 8.9 wide (the tab is zero-width). AETHER-TEXT-TAB-SIZE BUILT by AETHERLINEBREAKFACTS (SR1281): `tab_fill`.
+    /// (8) `tab-size: 0` on "\tb": 9.84 wide (the tab is zero-width). AETHER-TEXT-TAB-SIZE BUILT by AETHERLINEBREAKFACTS (SR1281): `tab_fill`.
     #[test]
     fn audit_text_tab_size_zero() {
+        let _face = tree_face::asked();
         let r = audit_text_rect("", "<span id=\"a\" style=\"white-space:pre;tab-size:0\">\tb</span>", "a");
-        assert!((r.2 - 8.9).abs() < 1.0, "browser: b alone, 8.9 ({})", r.2);
+        assert!((r.2 - 9.84).abs() < 1.0, "browser: b alone, 9.84 ({})", r.2);
     }
 
     // (9) overflow-wrap
@@ -28517,11 +28582,12 @@ hello!</pre>
         assert_eq!(r.3.round(), 20.0, "browser: 20");
     }
 
-    /// (28) `line-height: normal` for 16px Liberation Sans is about 18px (17 .. 19.5).
+    /// (28) `line-height: normal` for 16px text in the tree's face is 22px (21 .. 23.5).
     #[test]
     fn audit_text_line_height_normal() {
+        let _face = tree_face::asked();
         let r = audit_text_rect("", r#"<div id="d">x</div>"#, "d");
-        assert!((17.0..19.5).contains(&r.3), "browser: about 18 ({})", r.3);
+        assert!((21.0..23.5).contains(&r.3), "browser: 22 ({})", r.3);
     }
 
     /// (28) the computed `line-height: normal` reads back "normal".
@@ -28632,12 +28698,13 @@ hello!</pre>
         assert!((-10.0..-3.0).contains(&d), "browser: about -6 ({d})");
     }
 
-    /// (31) `text-top` aligns the box with the parent's ascent (about 4.5 above the baseline box: -6 .. -3).
+    /// (31) `text-top` aligns the box with the parent's ascent (7 above the baseline box: -8.5 .. -5.5).
     #[test]
     fn audit_text_valign_text_top() {
+        let _face = tree_face::asked();
         let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "text-top"));
         let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
-        assert!((-6.0..-3.0).contains(&d), "browser: about -4.5 ({d})");
+        assert!((-8.5..-5.5).contains(&d), "browser: -7 ({d})");
     }
 
     // (32) strut / font-size: 0
@@ -28656,11 +28723,12 @@ hello!</pre>
         assert_eq!(r.3.round(), 0.0, "browser: 0");
     }
 
-    /// (32) the space between two inline-blocks is a 4.45px gap (b at 23.5 .. 25).
+    /// (32) the space between two inline-blocks is a 4.17px gap (b at 23.5 .. 25).
     #[test]
     fn audit_text_inline_block_space_gap() {
+        let _face = tree_face::asked();
         let r = audit_text_rect("", r#"<div><span style="display:inline-block;width:20px;height:10px"></span> <span id="b" style="display:inline-block;width:20px;height:10px"></span></div>"#, "b");
-        assert!((23.5..25.0).contains(&r.0), "browser: 24.45 ({})", r.0);
+        assert!((23.5..25.0).contains(&r.0), "Chromium 158: 24.17 ({})", r.0);
     }
 
     /// (32) `font-size: 0` on the parent removes that gap: b at 20.
@@ -28723,6 +28791,9 @@ hello!</pre>
     /// (34) `serif` and `sans-serif` measure differently.
     #[test]
     fn audit_text_font_family_serif_differs() {
+        if !crate::loopback::test_fetch::has_font("Liberation Serif") {
+            return;
+        }
         let mut e = audit_css_engine("", r#"<div><span id="a" style="font-family:serif">Hello world</span></div><div><span id="b" style="font-family:sans-serif">Hello world</span></div>"#);
         let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
         assert!((a - b).abs() > 1.0, "browser: different ({a} vs {b})");
@@ -28731,6 +28802,13 @@ hello!</pre>
     /// (34) `system-ui` resolves to the desktop face (fontconfig `sans`, Inter here), not Arial's metrics.
     #[test]
     fn audit_text_font_family_system_ui() {
+        if !crate::loopback::test_fetch::has_font("Liberation Sans") {
+            return;
+        }
+        if crate::loopback::test_fetch::fc_match("sans").is_none_or(|f| f.contains("Liberation Sans")) {
+            crate::loopback::test_fetch::skipped("the desktop's face is Liberation Sans here, or fc-match does not say it");
+            return;
+        }
         let mut e = audit_css_engine("", r#"<div><span id="a" style="font-family:system-ui">Hello world</span></div><div><span id="b" style="font-family:sans-serif">Hello world</span></div>"#);
         let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
         assert!(a > 20.0 && (a - b).abs() > 0.5, "browser: a different face ({a} vs {b})");
@@ -28739,11 +28817,25 @@ hello!</pre>
     // (35) font-weight
 
     /// (35) `font-weight: 700` (Liberation Sans Bold) widens "Hello world" by more than 2px.
+    /// An installed family with a bold face of its own (SR2097: this road is judged where the family is).
     #[test]
     fn audit_text_font_weight_bold_wider() {
+        if !crate::loopback::test_fetch::has_font("Liberation Sans") {
+            return;
+        }
         let mut e = audit_css_engine("", r#"<div><span id="a">Hello world</span></div><div><span id="b" style="font-weight:700">Hello world</span></div>"#);
         let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
         assert!(b > a + 2.0, "browser: wider ({a} vs {b})");
+    }
+
+    /// KNOWN DEFECT (owed AETHER-HOSTWGHT-WEBFONT, SR690): bold text in a variable web font stays regular. Chromium 158: 85.8 and 91.2.
+    #[test]
+    fn audit_text_font_weight_bold_web_known_defect() {
+        let _face = tree_face::asked();
+        let mut e = audit_css_engine("", r#"<div><span id="a">Hello world</span></div><div><span id="b" style="font-weight:700">Hello world</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - 85.8).abs() < 0.5, "regular, Chromium 158: 85.8 ({a})");
+        assert_eq!(a, b, "today bold is as wide as regular; Chromium 158: 91.2");
     }
 
     /// (35) `bolder` from 400 computes to 700; `lighter` from 700 to 400; `bolder` from 700 to 900 (css-fonts-4 table).
@@ -29104,13 +29196,14 @@ hello!</pre>
         assert_eq!(imgalt_rect(&mut e, "p").3.round(), 40.0, "today: unchanged (browser: over 50)");
     }
 
-    /// (44) KNOWN DEFECT: `::first-letter { font-size: 48px }`. Browser: the line about 55px. Today: 18. Cause: rules
+    /// (44) KNOWN DEFECT: `::first-letter { font-size: 48px }`. Browser: the line about 65px. Today: 22. Cause: rules
     /// on this pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in `ledger_rules`) and never
     /// styled. Owed AETHER-CSS-FIRST-LETTER.
     #[test]
     fn audit_text_first_letter_size_known_defect() {
+        let _face = tree_face::asked();
         let r = audit_text_rect("#p::first-letter { font-size: 48px }", r#"<div id="p">Hello</div>"#, "p");
-        assert!(r.3 < 20.0, "today: unchanged ({}; browser: about 55)", r.3);
+        assert!((r.3 - 22.0).abs() < 1.0, "today: unchanged ({}; Chromium 158: 65)", r.3);
     }
 
     /// (44) KNOWN DEFECT: `::first-letter { color: red }`. Browser: a red H. Today: no red. Cause: rules on this
@@ -29217,12 +29310,13 @@ hello!</pre>
     /// (45) nested `counters(item, ".")`: the inner "1.1 " prefix is 11 .. 16px wider than the outer "1 ".
     #[test]
     fn audit_text_list_nested_counters() {
+        let _face = tree_face::asked();
         let mut e = audit_css_engine(
             "ol { counter-reset: item; list-style: none; margin: 0; padding: 0 } li::before { content: counters(item, \".\") \" \"; counter-increment: item }",
             r#"<ol><li><span id="o">x</span><ol><li><span id="i">x</span></li></ol></li></ol>"#,
         );
         let d = imgalt_rect(&mut e, "i").0 - imgalt_rect(&mut e, "o").0;
-        assert!((11.0..16.0).contains(&d), "browser: about 13.35 ({d})");
+        assert!((11.0..16.0).contains(&d), "Chromium 158: 13.44 ({d})");
     }
 
     /// (45) `li::marker { color: red }` paints a red marker.
@@ -29373,11 +29467,12 @@ hello!</pre>
 
     // (50) ch / ex / lh units
 
-    /// (50) `10ch` is ten advances of "0": 89 (88 .. 90).
+    /// (50) `10ch` is ten advances of "0": 91.5 (90.5 .. 92.5).
     #[test]
     fn audit_text_unit_ch() {
+        let _face = tree_face::asked();
         let r = audit_text_rect("", r#"<div id="d" style="width:10ch;height:1px"></div>"#, "d");
-        assert!((88.0..90.0).contains(&r.2), "browser: 89 ({})", r.2);
+        assert!((90.5..92.5).contains(&r.2), "Chromium 158: 91.5 ({})", r.2);
     }
 
     /// (50) `10ex` is ten x-heights: about 83 (75 .. 92).
@@ -29586,9 +29681,10 @@ hello!</pre>
     /// offsetHeight two lines (about 38.4), offsetLeft the first fragment's (after "aaaa ": about 40).
     #[test]
     fn text_indent_first_offset_wrapped_link() {
+        let _face = tree_face::asked();
         let mut e = audit_css_engine("", r##"<div style="width:100px;line-height:20px">aaaa <a id="s" href="#">bbbb cccc dddd</a></div>"##);
         let (w, h, l) = (js_num(&mut e, "document.getElementById('s').offsetWidth"), js_num(&mut e, "document.getElementById('s').offsetHeight"), js_num(&mut e, "document.getElementById('s').offsetLeft"));
-        assert!((70.0..82.0).contains(&w) && (34.0..42.0).contains(&h) && (38.0..43.0).contains(&l), "w {w} h {h} left {l}");
+        assert!((73.0..85.0).contains(&w) && (38.0..46.0).contains(&h) && (38.0..43.0).contains(&l), "w {w} h {h} left {l}");
     }
 
     /// AETHERTEXTINDENTFIRSTLINE (SR1282): an inside disc is drawn at the content edge (ink from 40), the text after it,
@@ -32069,8 +32165,12 @@ hello!</pre>
     }
 
     /// (44) <text> paints glyph ink inside the svg. Chromium 158: 917. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
+    /// It takes an installed face: SVG text uses no web font (SR2099), so the tree's cannot stand in.
     #[test]
     fn audit_gfx_svg_text_ink() {
+        if !crate::loopback::test_fetch::has_font("Liberation Sans") {
+            return;
+        }
         let mut e = audit_css_engine(r##""##, r##"<svg width="200" height="100" id="s"><text x="10" y="60" font-size="40" fill="rgb(255, 0, 0)">MMM</text></svg>"##);
         e.render_frame();
         let n = audit_css_count(&mut e, "s", |p| p.0 > 200 && p.1 < 80 && p.2 < 80);
@@ -32372,8 +32472,12 @@ hello!</pre>
     }
 
     /// (53) <text> inside an svg image paints glyph ink. Chromium 158: 829. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
+    /// It takes an installed face: SVG text uses no web font (SR2099), so the tree's cannot stand in.
     #[test]
     fn audit_gfx_svgimg_text_ink() {
+        if !crate::loopback::test_fetch::has_font("Liberation Serif") {
+            return;
+        }
         let mut e = audit_css_engine(r##""##, r##"<img id="s" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Ctext%20x%3D%2210%22%20y%3D%2260%22%20font-size%3D%2240%22%20fill%3D%22red%22%3EMMM%3C%2Ftext%3E%3C%2Fsvg%3E" style="display:block">"##);
         e.render_frame();
         let n = audit_css_count(&mut e, "s", |p| p.0 > 200 && p.1 < 80 && p.2 < 80);
@@ -34094,13 +34198,14 @@ hello!</pre>
     }
 
     /// KNOWN DEFECT: An absolute `top: 0; left: 0` child of a `position: relative` span sits at the span's corner. Chromium 158:
-    /// `0,0,50`. Today: `-50,-1,50`. Cause (re-measured by AETHERLAYOUTREMAINDERS SR1299): the absolute box gets no box at all:
+    /// `0,0,50`. Today: `-50,1,50`. Cause (re-measured by AETHERLAYOUTREMAINDERS SR1299): the absolute box gets no box at all:
     /// cssom `element_boxes` (handlers/aether/src/js/cssom.rs) and the painter's IFC child walk (handlers/aether/src/render/mod.rs)
     /// visit only an IFC root's atomic fragments and its direct out-of-flow children, never an out-of-flow box inside a non-atomic
     /// inline; the probe reads a missing rect. Owed AETHER-LAYOUT-ABS-INLINE-CB.
     #[test]
     fn audit_layout_abs_in_relative_inline_known_defect() {
-        assert_eq!(audit_layout_probe(r#"#s { position: relative; margin-left: 50px } #a { position: absolute; left: 0; top: 0; width: 10px; height: 10px }"#, r#"<div style="line-height:20px"><span id="s">xx<i id="a"></i></span></div>"#, r#"(function(){var a=document.getElementById('a').getBoundingClientRect(),s=document.getElementById('s').getBoundingClientRect();return Math.round(a.left-s.left)+','+Math.round(a.top-s.top)+','+Math.round(s.left)})()"#), "-50,-1,50", "today (Chromium 158: 0,0,50)");
+        let _face = tree_face::asked();
+        assert_eq!(audit_layout_probe(r#"#s { position: relative; margin-left: 50px } #a { position: absolute; left: 0; top: 0; width: 10px; height: 10px }"#, r#"<div style="line-height:20px"><span id="s">xx<i id="a"></i></span></div>"#, r#"(function(){var a=document.getElementById('a').getBoundingClientRect(),s=document.getElementById('s').getBoundingClientRect();return Math.round(a.left-s.left)+','+Math.round(a.top-s.top)+','+Math.round(s.left)})()"#), "-50,1,50", "today (Chromium 158: 0,0,50)");
     }
 
     /// Two overlapping positioned siblings: the first one's `z-index: 2` paints above the second's 1 (red at 25, 25). Chromium
@@ -35092,12 +35197,13 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"#f { position: fixed; width: 10px; height: 50px } #b { height: 10px }"#, r#"<div style="height:30px"></div><div id="f"></div><div id="b"></div>"#, "f b"), "0,30,10,50 0,30,400,10");
     }
 
-    /// a no-inset absolute span inside an inline formatting root sits after the text at the line's top (16, 0) and adds nothing to
-    /// the line. Chromium 158: `16,0,10,10 0,18,400,10 0,0,400,18`. AETHERLAYOUTREMAINDERS (SR1299) flipped this AETHER-LAYOUT-ABS-
+    /// a no-inset absolute span inside an inline formatting root sits after the text at the line's top (17, 0) and adds nothing to
+    /// the line. Chromium 158: `17,0,10,10 0,22,400,10 0,0,400,22`. AETHERLAYOUTREMAINDERS (SR1299) flipped this AETHER-LAYOUT-ABS-
     /// STATIC-INLINE pin.
     #[test]
     fn flex_order_rtl_abs_in_inline_root() {
-        assert_eq!(audit_layout_rects(r#"#a { position: absolute; width: 10px; height: 10px } #n { height: 10px }"#, r#"<div id="p"><span>xx</span><span id="a"></span></div><div id="n"></div>"#, "a n p"), "16,0,10,10 0,18,400,10 0,0,400,18");
+        let _face = tree_face::asked();
+        assert_eq!(audit_layout_rects(r#"#a { position: absolute; width: 10px; height: 10px } #n { height: 10px }"#, r#"<div id="p"><span>xx</span><span id="a"></span></div><div id="n"></div>"#, "a n p"), "17,0,10,10 0,22,400,10 0,0,400,22");
     }
 
     /// The app shell: `html, body, #root { height: 100% }` and a column flex root: header 20, `flex: 1` main 150, footer 30.
@@ -35455,12 +35561,13 @@ hello!</pre>
         assert_eq!(svgi_rect(&mut e, "s"), (0.0, 0.0, 300.0, 300.0));
     }
 
-    /// SR1287: inline, baseline-aligned like an img in a 40px line. Chromium 158: [17.796875,15,20,10].
+    /// SR1287: inline, baseline-aligned like an img in a 40px line. Chromium 158: [18.83,16,20,10].
     #[test]
     fn svg_inline_baseline_place() {
+        let _face = tree_face::asked();
         let mut e = svgi_engine("", r#"<div style="line-height:40px">ab<svg id="s" width="20" height="10"><rect width="20" height="10" fill="rgb(255,0,0)"/></svg>cd</div>"#);
         let r = svgi_rect(&mut e, "s");
-        assert!((r.0 - 17.8).abs() <= 1.0 && (r.1 - 15.0).abs() <= 1.0 && (r.2, r.3) == (20.0, 10.0), "{r:?}");
+        assert!((r.0 - 18.8).abs() <= 1.0 && (r.1 - 16.0).abs() <= 1.0 && (r.2, r.3) == (20.0, 10.0), "{r:?}");
     }
 
     /// SR1287: rect / circle / path / polygon fills, and the gaps between them. Chromium 158: (20,20) red, (70,20) blue,
@@ -35623,11 +35730,12 @@ hello!</pre>
 
     /// SR1287: svg `<text>` paints with the host fonts (resvg's database from text_host's faces): blue ink inside the label's
     /// box, none left of it. Chromium 158: (12,30) 122,122,255 (an anti-aliased stem edge), (5,30) white.
+    /// It takes an installed face: SVG text uses no web font (SR2099), so the tree's cannot stand in.
     #[test]
     fn svg_inline_text_paints() {
         let e = svgi_engine("", r#"<svg width="200" height="60" style="display:block"><text x="10" y="40" font-size="30" fill="rgb(0,0,255)">HH</text></svg>"#);
-        if !crate::loopback::test_fetch::has_font("") {
-            return; // no host fonts: nothing to shape with
+        if !crate::loopback::test_fetch::has_font("Liberation Sans") {
+            return; // SR2098: nothing is drawn
         }
         let blue = (10..70).flat_map(|x| (12..42).map(move |y| (x, y))).filter(|&(x, y)| { let (r, g, b) = imgalt_px(&e, x, y); b > 200 && r < 100 && g < 100 }).count();
         assert!(blue > 40, "blue ink pixels: {blue}");
@@ -35643,13 +35751,14 @@ hello!</pre>
     }
 
     /// SR1287: an inline svg is inline-level: computed `display: inline`; an icon in a line of text sits on it. Chromium 158:
-    /// `inline`; the 16px icon after "Save " at [40.921875,0,16,16].
+    /// `inline`; the 16px icon after "Save " at [39.08,1,16,16].
     #[test]
     fn svg_inline_is_inline_level_in_text() {
+        let _face = tree_face::asked();
         let mut e = svgi_engine("", r#"<p style="margin:0">Save <svg id="s" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" fill="rgb(255,0,0)"/></svg> now</p>"#);
         assert_eq!(audit_css_cs(&mut e, "s", "display"), "inline");
         let r = svgi_rect(&mut e, "s");
-        assert!((r.0 - 40.9).abs() <= 1.0 && r.1.abs() <= 1.0 && (r.2, r.3) == (16.0, 16.0), "{r:?}");
+        assert!((r.0 - 39.1).abs() <= 1.0 && (r.1 - 1.0).abs() <= 1.0 && (r.2, r.3) == (16.0, 16.0), "{r:?}");
         assert_eq!(imgalt_px(&e, (r.0 + 8.0) as usize, 8), SVGI_R);
     }
 
@@ -35675,12 +35784,13 @@ hello!</pre>
         assert_eq!(imgalt_px(&e, 12, 12), SVGI_R);
     }
 
-    /// SR1287: an author `display: block` takes the svg off the text line. Chromium 158: [0,18,20,10], (10,23) red.
+    /// SR1287: an author `display: block` takes the svg off the text line. Chromium 158: [0,22,20,10], (10,27) red.
     #[test]
     fn svg_inline_display_block_override() {
+        let _face = tree_face::asked();
         let mut e = svgi_engine("", r#"<div>ab<svg id="s" style="display:block" width="20" height="10"><rect width="20" height="10" fill="rgb(255,0,0)"/></svg>cd</div>"#);
         let r = svgi_rect(&mut e, "s");
-        assert!(r.0 == 0.0 && (r.1 - 18.0).abs() <= 1.0 && (r.2, r.3) == (20.0, 10.0), "{r:?}");
+        assert!(r.0 == 0.0 && (r.1 - 22.0).abs() <= 1.0 && (r.2, r.3) == (20.0, 10.0), "{r:?}");
         assert_eq!(imgalt_px(&e, 10, (r.1 + 5.0) as usize), SVGI_R);
     }
 
@@ -35849,33 +35959,36 @@ hello!</pre>
     }
 
     /// SR1290: overline sits ABOVE the box by its thickness; underline and line-through as measured. Chromium 158 (overline /
-    /// underline / line-through): 16px [-1] / [15] / [9]; 20px [-2,-1] / [19,20] / [11,12]; 30px [-3,-2,-1] / [29,30,31] / [17,18,19].
+    /// underline / line-through): 16px [-1] / [18] / [11]; 20px [-2,-1] / [22,23] / [13,14]; 30px [-3,-2,-1] / [34,35,36] / [20,21,22].
     #[test]
     fn small_fixes_three_decoration_rows() {
-        for (fs, o, u, l) in [(16, vec![-1], vec![15], vec![9]), (20, vec![-2, -1], vec![19, 20], vec![11, 12]), (30, vec![-3, -2, -1], vec![29, 30, 31], vec![17, 18, 19])] {
+        let _face = tree_face::asked();
+        for (fs, o, u, l) in [(16, vec![-1], vec![18], vec![11]), (20, vec![-2, -1], vec![22, 23], vec![13, 14]), (30, vec![-3, -2, -1], vec![34, 35, 36], vec![20, 21, 22])] {
             let st = format!("font-size:{fs}px");
             assert_eq!((small_fixes_three_deco("overline", &st), small_fixes_three_deco("underline", &st), small_fixes_three_deco("line-through", &st)), (o, u, l), "{fs}px");
         }
     }
 
     /// SR1290: `text-decoration-thickness: 4px` at 20px: every line takes its offset from THAT thickness. Chromium 158: overline
-    /// [-4,-3,-2,-1], underline [20,21,22,23], line-through [10,11,12,13].
+    /// [-4,-3,-2,-1], underline [23,24,25,26], line-through [12,13,14,15].
     #[test]
     fn small_fixes_three_decoration_thickness_rows() {
+        let _face = tree_face::asked();
         let st = "font-size:20px;text-decoration-thickness:4px";
         assert_eq!(small_fixes_three_deco("overline", st), vec![-4, -3, -2, -1]);
-        assert_eq!(small_fixes_three_deco("underline", st), vec![20, 21, 22, 23]);
-        assert_eq!(small_fixes_three_deco("line-through", st), vec![10, 11, 12, 13]);
+        assert_eq!(small_fixes_three_deco("underline", st), vec![23, 24, 25, 26]);
+        assert_eq!(small_fixes_three_deco("line-through", st), vec![12, 13, 14, 15]);
     }
 
     /// SR1290: `text-underline-offset: 5px` at 20px puts the underline 5px below the baseline and moves no other line. Chromium
-    /// 158: underline [23,24], overline [-2,-1], line-through [11,12].
+    /// 158: underline [26,27], overline [-2,-1], line-through [13,14].
     #[test]
     fn small_fixes_three_decoration_underline_offset_rows() {
+        let _face = tree_face::asked();
         let st = "font-size:20px;text-underline-offset:5px";
-        assert_eq!(small_fixes_three_deco("underline", st), vec![23, 24]);
+        assert_eq!(small_fixes_three_deco("underline", st), vec![26, 27]);
         assert_eq!(small_fixes_three_deco("overline", st), vec![-2, -1]);
-        assert_eq!(small_fixes_three_deco("line-through", st), vec![11, 12]);
+        assert_eq!(small_fixes_three_deco("line-through", st), vec![13, 14]);
     }
 
     /// SR1290: element `id`'s rows holding a `css_wide_red` pixel, from floor of its box top, scanning from 8px ABOVE the box (an
@@ -36100,8 +36213,12 @@ hello!</pre>
     }
 
     /// SR1297: svg `<text>` is hit in its box. Chromium 158: `t`.
+    /// It takes an installed face: SVG text uses no web font (SR2099), so the tree's cannot stand in.
     #[test]
     fn svg_dom_geometry_hit_text() {
+        if !crate::loopback::test_fetch::has_font("Liberation Sans") {
+            return;
+        }
         assert_eq!(sdg_efp(r#"<svg id="s" width="200" height="100"><text id="t" x="10" y="60" font-size="40">MMM</text></svg>"#, &[(40, 45)]), "t");
     }
 
@@ -36225,11 +36342,24 @@ hello!</pre>
     }
 
     /// SR1297: getBBox of `<text>` MMM at 40px: x and width (within 2). Chromium 158: x 10, width 99.97.
+    /// It takes an installed face: SVG text uses no web font (SR2099), so the tree's cannot stand in.
     #[test]
     fn svg_dom_geometry_get_bbox_text() {
+        if !crate::loopback::test_fetch::has_font("Liberation Sans") {
+            return;
+        }
         let got = audit_gfx_js(r#"<svg width="200" height="100"><text id="t" x="10" y="60" font-size="40">MMM</text></svg>"#, "var b = document.getElementById('t').getBBox(); return b.x + ',' + b.width;");
         let v: Vec<f64> = got.split(',').map(|t| t.parse().unwrap()).collect();
         assert!((v[0] - 10.0).abs() <= 2.0 && (v[1] - 99.97).abs() <= 2.0, "{got}");
+    }
+
+    /// KNOWN DEFECT (SR2099): SVG text is not drawn with the page's web font. Chromium 158: x 10, width 108.84. Today it is an installed
+    /// face (99.97 for Liberation Sans), or nothing at all where no installed one is taken for Arial (SR2098).
+    #[test]
+    fn svg_text_takes_no_web_font_known_defect() {
+        let _face = tree_face::asked();
+        let got = audit_gfx_js(r#"<svg width="200" height="100"><text id="t" x="10" y="60" font-size="40">MMM</text></svg>"#, "return String(document.getElementById('t').getBBox().width);");
+        assert!((got.parse::<f64>().unwrap() - 108.84).abs() > 1.0, "SR2099 is cured? {got} (Chromium 158: 108.84)");
     }
 
     /// SR1297: getBoundingClientRect of shapes in a viewBox-scaled svg at (30, 20): the fill box (no stroke). Chromium 158:
@@ -36519,11 +36649,12 @@ hello!</pre>
     }
 
     /// KNOWN DEFECT: `vertical-align: baseline` cells align their first baselines across the row (CSS 2.2 §17.5.3): a 32px
-    /// "A" and a 12px "b". Chromium 158: `0,0,21,36 100,18,7,14`. Today: `0,0,21,36 100,3,7,14`. Cause: table.rs `valign_cells` places
+    /// "A" and a 12px "b". Chromium 158: `0,0,20,43 100,21,7,17`. Today: `0,0,20,43 100,4,7,17`. Cause: table.rs `valign_cells` places
     /// `baseline` as top: the row pass has no cross-cell first baseline. Owed AETHER-TABLE-CELL-BASELINE.
     #[test]
     fn table_cell_facts_baseline_known_defect() {
-        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0; vertical-align: baseline; width: 100px }", r#"<table><tr><td><span id="a" style="font-size:32px">A</span></td><td><span id="b" style="font-size:12px">b</span></td></tr></table>"#, "a b"), "0,0,21,36 100,3,7,14", "today (Chromium 158: 0,0,21,36 100,18,7,14)");
+        let _face = tree_face::asked();
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0; vertical-align: baseline; width: 100px }", r#"<table><tr><td><span id="a" style="font-size:32px">A</span></td><td><span id="b" style="font-size:12px">b</span></td></tr></table>"#, "a b"), "0,0,20,43 100,4,7,17", "today (Chromium 158: 0,0,20,43 100,21,7,17)");
     }
 
     // ---- AETHERLAYOUTREMAINDERS (LEDGER SR1299): block replaced boxes, inline containing blocks, the inline static position, relative % insets, aspect-ratio, overflow: clip, will-change / contain / mix-blend-mode (Chromium 158, offline, 400x200) ----
@@ -36600,10 +36731,11 @@ hello!</pre>
         assert_eq!(audit_layout_probe(r#"#s { position: relative; display: inline-block; margin-left: 50px; width: 40px; height: 20px } #a { position: absolute; left: 0; top: 0; width: 10px; height: 10px }"#, r#"<div style="line-height:20px"><span id="s"><i id="a"></i></span></div>"#, r#"(function(){var a=document.getElementById('a').getBoundingClientRect(),s=document.getElementById('s').getBoundingClientRect();return Math.round(a.left-s.left)+','+Math.round(a.top-s.top)})()"#), "0,0");
     }
 
-    /// An inset-less absolute span after text in a paragraph sits after the text at the line's top and takes no line space. Chromium 158: `34,16,10,10 0,16,400,18`.
+    /// An inset-less absolute span after text in a paragraph sits after the text at the line's top and takes no line space. Chromium 158: `37,16,10,10 0,16,400,22`.
     #[test]
     fn layout_remainders_abs_static_after_text_in_paragraph() {
-        assert_eq!(audit_layout_rects(r#"#a { position: absolute; width: 10px; height: 10px }"#, r#"<p id="p">hello<span id="a"></span></p>"#, "a p"), "34,16,10,10 0,16,400,18");
+        let _face = tree_face::asked();
+        assert_eq!(audit_layout_rects(r#"#a { position: absolute; width: 10px; height: 10px }"#, r#"<p id="p">hello<span id="a"></span></p>"#, "a p"), "37,16,10,10 0,16,400,22");
     }
 
     /// `position: relative; top: 50%` in a 200px-high parent moves 100. Chromium 158: `0,100,400,10`.
@@ -36900,11 +37032,12 @@ hello!</pre>
     /// AETHERTEXTELLIPSISCLAMP (SR1267): `-webkit-line-clamp: none` clamps nothing.
     #[test]
     fn line_clamp_none_is_natural() {
+        let _face = tree_face::asked();
         let mut e = audit_css_engine(
             "#l { width: 100px; line-height: 20px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: none }",
             &format!(r#"<div id="l">{LC_TEXT}</div>"#),
         );
-        assert_eq!(imgalt_rect(&mut e, "l").3.round(), 100.0);
+        assert_eq!(imgalt_rect(&mut e, "l").3.round(), 120.0);
     }
 
     /// AETHERTEXTELLIPSISCLAMP (SR1267): the unprefixed `line-clamp: 2` on a plain block container clamps to 40.
@@ -36915,14 +37048,15 @@ hello!</pre>
     }
 
     /// AETHERTEXTELLIPSISCLAMP (SR1267): a real flex container ignores the clamp (Chromium), and so does a `-webkit-box` a later
-    /// `display: flex` replaced (the autoprefixer order): both stay 100 tall.
+    /// `display: flex` replaced (the autoprefixer order): both stay 120 tall.
     #[test]
     fn line_clamp_ignored_on_a_flex_container() {
+        let _face = tree_face::asked();
         let mut e = audit_css_engine(
             ".f { width: 100px; line-height: 20px; -webkit-line-clamp: 2; -webkit-box-orient: vertical } #f { display: flex } #p { display: -webkit-box; display: flex }",
             &format!(r#"<div class="f" id="f">{LC_TEXT}</div><div class="f" id="p">{LC_TEXT}</div>"#),
         );
-        assert_eq!((imgalt_rect(&mut e, "f").3.round(), imgalt_rect(&mut e, "p").3.round()), (100.0, 100.0));
+        assert_eq!((imgalt_rect(&mut e, "f").3.round(), imgalt_rect(&mut e, "p").3.round()), (120.0, 120.0));
     }
 
     /// AETHERTEXTELLIPSISCLAMP (SR1267): the clamp declared before `display: -webkit-box` (one rule, and across two rules)
@@ -37739,19 +37873,26 @@ hello!</pre>
         assert_eq!(r.3.round(), 20.0, "one line ({})", r.3);
     }
 
-    /// AETHERLINEBREAKFACTS (SR1281): a two-word link at a line end wraps whole to line 2 (Chrome: top 21, one line high).
+    /// AETHERLINEBREAKFACTS (SR1281): a two-word link at a line end wraps whole to line 2 (Chrome: top 19, one line high).
     #[test]
     fn line_break_facts_link_wraps_whole() {
+        let _face = tree_face::asked();
         let r = lbf_rect(r##"<div style="width:100px;line-height:20px">aaaa bbbb <a id="l" href="#">cccc dddd</a></div>"##, "l");
-        assert!(r.1 > 15.0 && r.3 < 20.0, "the link on line 2, one fragment ({r:?})");
+        assert!(r.1 > 15.0 && r.3 < 25.0, "the link on line 2, one fragment ({r:?})");
     }
 
     /// AETHERLINEBREAKFACTS (SR1281): UAX #14 across an element boundary: after a hyphen ("well-<b>known</b>" in 50px)
-    /// and between ideographs ("中文<span>中文</span>" in 40px) the next element moves to line 2 (Chrome: top 21 both).
+    /// and between ideographs ("中文<span>中文</span>" in 40px) the next element moves to line 2 (Chromium 158: top 19).
     #[test]
-    fn line_break_facts_hyphen_and_cjk_across_boundary() {
+    fn line_break_facts_hyphen_across_boundary() {
+        let _face = tree_face::asked();
         let w = lbf_rect(r#"<div style="width:50px;line-height:20px">well-<b id="k">known</b></div>"#, "k");
         assert!(w.1 > 15.0, "after the hyphen ({w:?})");
+    }
+
+    /// The same between ideographs; it takes a face that has them.
+    #[test]
+    fn line_break_facts_cjk_across_boundary() {
         if !crate::loopback::test_fetch::has_font_with('中') {
             return;
         }
@@ -37860,11 +38001,12 @@ hello!</pre>
     }
 
     /// AETHERLINEBREAKFACTS (SR1281): a padded `<code>` whose word wraps starts on line 2 with its padding, one fragment
-    /// (Chrome: left 0, top 21, width 40 = 32 + 2 x 4, one rect).
+    /// (Chrome: left 0, top 19, width 38.7 = 30.7 + 2 x 4, one rect).
     #[test]
     fn line_break_facts_carry_padded_code() {
+        let _face = tree_face::asked();
         let r = lbf_carried(r#"<code id="c" style="padding:0 4px;font:inherit">cccc</code>"#, "c");
-        assert!(r.0 < 1.0 && r.1 > 15.0 && (r.2 - 40.0).abs() < 3.0 && r.3 == 1.0, "line 2, padding included, one rect ({r:?})");
+        assert!(r.0 < 1.0 && r.1 > 15.0 && (r.2 - 38.7).abs() < 3.0 && r.3 == 1.0, "line 2, padding included, one rect ({r:?})");
     }
 
     /// AETHERLINEBREAKFACTS (SR1281): nested spans carry together: outer and inner both start line 2 with one rect each
@@ -37894,6 +38036,7 @@ hello!</pre>
     /// A range over "bbbb" in plain text: one rect whose x / width are the span-wrapped twin's within 0.5px.
     #[test]
     fn range_rects_caret_word_one_rect() {
+        let _face = tree_face::asked();
         let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">aaa bbbb ccc</div><div style="line-height:20px">aaa <span id="s">bbbb</span> ccc</div>"#);
         let set = "var t = document.getElementById('d').firstChild; r.setStart(t, 4); r.setEnd(t, 8);";
         assert_eq!(range_rects_caret_num(&mut e, set, "r.getClientRects().length"), 1.0);
@@ -38007,6 +38150,7 @@ hello!</pre>
     /// inside fragment 1's right border); under slice each fragment is 10px (4px border + 6px padding) narrower.
     #[test]
     fn range_rects_caret_clone_padding_both_fragments() {
+        let _face = tree_face::asked();
         let page = |style: &str| audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", &format!(";padding:0 6px;background:rgb(0,255,0){style}")));
         let green = |p: (u8, u8, u8)| p.1 > 200 && p.0 < 80 && p.2 < 80;
         let probe = |e: &mut crate::AetherEngine, k: usize, from_right: bool| {

@@ -1,0 +1,51 @@
+FIG bold	a:0,0,86,22 b:0,22,86,22
+FIG abs_inline	-50,1,50
+FIG first_letter	(0.0, 0.0, 400.0, 22.0)
+FIG lh_normal	d:0,0,400,22
+FIG tab0	a:0,0,10,22
+FIG ch	d:0,0,92,1
+FIG text_top	r:0,16,10,10 v:18,9,10,10
+FIG nowrap	332
+FIG abs_root	17,0,10,10 0,22,400,10 0,0,400,22
+FIG abs_para	37,16,10,10 0,16,400,22
+FIG hyphen	k:0,19,50,22
+FIG link_whole	l:0,19,74,22
+FIG clamp_flex	120 120
+FIG clamp_none	120
+FIG overline ov	[]
+FIG overline ou	[-2, -1, 22, 23]
+FIG overline tu2	[22, 23]
+FIG overline ts2	[13, 14]
+FIG overline po	[-2, -1]
+FIG deco_16_overline	[-1]
+FIG deco_16_underline	[18]
+FIG deco_16_line-through	[11]
+FIG deco_20_overline	[-2, -1]
+FIG deco_20_underline	[22, 23]
+FIG deco_20_line-through	[13, 14]
+FIG deco_30_overline	[-3, -2, -1]
+FIG deco_30_underline	[34, 35, 36]
+FIG deco_30_line-through	[20, 21, 22]
+FIG deco_thick_overline	[-4, -3, -2, -1]
+FIG deco_thick_underline	[23, 24, 25, 26]
+FIG deco_thick_line-through	[12, 13, 14, 15]
+FIG deco_offset_overline	[-2, -1]
+FIG deco_offset_underline	[26, 27]
+FIG deco_offset_line-through	[13, 14]
+FIG underline ua	[22, 23]
+FIG underline uo	[25, 26]
+FIG inherit ia	[22, 23]
+FIG inherit io	[24, 25]
+FIG inherit iu	[24, 25]
+FIG svg_base	(19.0, 16.0, 20.0, 10.0)
+FIG svg_block	(0.0, 22.0, 20.0, 10.0)
+FIG svg_inline	(39.0, 1.0, 16.0, 16.0)
+FIG cells	0,0,20,43 100,4,7,17
+FIG wrapped	79,42,40
+FIG scheme light dark b0	light=826 dark=9 black=70
+FIG scheme light dark bn	light=826 dark=9 black=70
+FIG scheme normal b0	light=826 dark=9 black=70
+FIG scheme normal bn	light=826 dark=9 black=70
+FIG scheme dark b0	light=1 dark=826 black=48
+FIG scheme dark bn	light=826 dark=9 black=118
+FIG textarea rows begin	0 24 51
