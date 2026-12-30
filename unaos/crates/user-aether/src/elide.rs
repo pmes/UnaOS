@@ -62,6 +62,8 @@ fn most(mut lo: usize, mut hi: usize, fits: &mut dyn FnMut(usize) -> bool) -> us
 const HOST: usize = 1024;
 /// What is said of it, after the scheme.
 pub const TOO_LONG: &str = "address too long to show";
+/// An address no part of which may be shown.
+pub const NONE: &str = "\u{2026}";
 /// Of what follows the host no more bytes than this are parsed.
 const TAIL: usize = 64 << 10;
 
@@ -69,9 +71,9 @@ const TAIL: usize = 64 << 10;
 /// never the user-info; the scheme and the whole host with its port; what does not fit is taken out of the middle of the path, query and
 /// fragment. The host is as the parser writes it and the network is asked for (`xn--` stays).
 ///
-/// A host too wide for that loses whole labels from its left, and never one of its registrable domain (`psl_core`; an IP address is one
-/// piece). Then the scheme goes. What stands in front says what is missing: `https://….` or `….` labels, `…//` the scheme alone, and
-/// `[…]` a part of the registrable domain itself, which is then cut at its left.
+/// Where that is too wide, the path goes, then the scheme, then whole labels from the host's left (`….`). Its registrable domain
+/// (`psl_core`; an IP address is one piece) is shown whole or not at all: a part of one reads as another site, whatever mark stands
+/// beside it. Where it does not fit there is nothing but [`NONE`].
 ///
 /// What does not parse is shown as plain text, without what would be its user-info.
 pub fn address(s: &str, base: Option<&str>, w: f32, width: &mut dyn FnMut(&str) -> f32) -> String {
@@ -96,6 +98,10 @@ impl Addresses {
     /// [`address`].
     pub fn show(&self, s: &str, base: Option<&str>, w: f32, width: &mut dyn FnMut(&str) -> f32) -> String {
         self.get(s, base).show(w, width)
+    }
+    /// The width under which nothing of an address is shown ([`NONE`]); 0 for one that may be cut anywhere.
+    pub fn least(&self, s: &str, width: &mut dyn FnMut(&str) -> f32) -> f32 {
+        self.get(s, None).least().map_or(0.0, |t| width(&t))
     }
     /// [`address_text`].
     pub fn text(&self, s: &str) -> String {
@@ -131,6 +137,8 @@ struct Address {
     rest: String,
     /// Some of the rest was left out.
     cut: bool,
+    /// It did not parse.
+    odd: bool,
 }
 
 impl Address {
@@ -143,6 +151,10 @@ impl Address {
                 return whole;
             }
         }
+        // What does not parse may hold a name, and which part of it that is cannot be said.
+        if self.odd && self.rest.contains(['.', ':']) {
+            return String::from(NONE);
+        }
         if self.host.is_empty() || short && width(&alloc::format!("{origin}/\u{2026}")) <= w {
             return ends(&origin, &self.rest, 1, w, width);
         }
@@ -151,27 +163,24 @@ impl Address {
         }
         let host = self.host.as_str();
         let own = registrable(&host[..self.name]);
+        if short && width(host) <= w {
+            return String::from(host);
+        }
         // The places the host may be cut at, the shortest end first.
         let dots: Vec<usize> = host[..own].char_indices().rev().filter(|&(i, c)| c == '.' && i > 0 && host.len() - i <= MOST).map(|(i, _)| i).collect();
-        let labels = |before: &str, after: &str, width: &mut dyn FnMut(&str) -> f32| {
-            let show = |n: usize| alloc::format!("{before}\u{2026}{}{after}", &host[dots[n - 1]..]);
-            let n = if dots.is_empty() { 0 } else { most(1, dots.len() + 1, &mut |n| width(&show(n)) <= w) };
-            Some(n).filter(|&n| n > 0).map(show).filter(|t| width(t) <= w)
-        };
-        let after = if self.rest.len() > 1 { "/\u{2026}" } else { "" };
-        if let Some(t) = labels(&self.scheme, after, width).or_else(|| labels(&self.scheme, "", width)) {
-            return t;
+        if dots.is_empty() {
+            return String::from(NONE);
         }
-        let whole = alloc::format!("\u{2026}//{host}");
-        if head(&whole).len() == whole.len() && width(&whole) <= w {
-            return whole;
-        }
-        if let Some(t) = labels("", "", width) {
-            return t;
-        }
-        let end = &host[own..];
-        let cut = |n: usize| alloc::format!("[\u{2026}]{}", &end[end.char_indices().rev().take(n).last().map_or(end.len(), |(i, _)| i)..]);
-        cut(most(0, end.chars().take(MOST).count() + 1, &mut |n| width(&cut(n)) <= w))
+        let labels = |n: usize| alloc::format!("{NONE}{}", &host[dots[n - 1]..]);
+        let t = labels(most(1, dots.len() + 1, &mut |n| width(&labels(n)) <= w));
+        if width(&t) <= w { t } else { String::from(NONE) }
+    }
+
+    /// The shortest form that is not [`NONE`], when there is one that must be shown whole.
+    fn least(&self) -> Option<String> {
+        let own = registrable(&self.host[..self.name]);
+        let end = &self.host[own.saturating_sub(1)..];
+        (!end.is_empty() && head(end).len() == end.len()).then(|| alloc::format!("{}{end}", if own > 0 { NONE } else { "" }))
     }
 
     fn of(s: &str, base: Option<&str>) -> Address {
@@ -224,18 +233,18 @@ impl Address {
         // Dots that lead upwards, in a part that is not parsed: where they lead is not said.
         let lost = cut && rest.len() == 1;
         let Ok(u) = Url::parse_str_with_base(&(front + &rest), base) else {
-            return Address::hostless(String::new(), escaped(&no_user(s)), false);
+            return Address { odd: true, ..Address::hostless(String::new(), escaped(&no_user(s)), false) };
         };
         let host = u.host_str();
         let mut scheme = short_scheme(u.scheme());
         scheme.push_str(if u.host().is_some() { "://" } else { ":" });
         let path = if u.scheme() == "file" { volume_path(&html_core::url::percent::percent_decode_str(&u.pathname())) } else { u.pathname() };
         let rest = if lost { String::from("/") } else { escaped(&alloc::format!("{path}{}{}", u.search(), u.hash())) };
-        Address { scheme, name: u.hostname().len().min(host.len()), host, rest, cut }
+        Address { scheme, name: u.hostname().len().min(host.len()), host, rest, cut, odd: false }
     }
 
     fn hostless(scheme: String, rest: String, cut: bool) -> Address {
-        Address { scheme, host: String::new(), name: 0, rest, cut }
+        Address { scheme, host: String::new(), name: 0, rest, cut, odd: false }
     }
 }
 

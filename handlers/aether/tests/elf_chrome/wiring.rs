@@ -137,7 +137,7 @@ fn a_host_that_ends_like_another_looks_different() {
         assert!(Window::at(a, "").paint() != Window::at(b, "").paint());
         let shown = Window::at(a, "");
         let t = address(&shown.fonts, a, 114.0);
-        assert!(t.contains(a.split('/').nth(2).unwrap()), "{t}");
+        assert_eq!(t, a.split('/').nth(2).unwrap());
         let hover = |link: &str| {
             let mut w = Window::at(page, link);
             w.app.hover = Some(w.page.links[0]);
@@ -145,6 +145,56 @@ fn a_host_that_ends_like_another_looks_different() {
         };
         assert!(hover(a) != hover(b));
     }
+}
+
+/// What the address field says, and the room it has for it.
+fn field(w: &mut Window) -> (String, i32) {
+    w.paint();
+    let g = geo(&w.app.ch);
+    let room = g.omni.1 - 2 * FIELD_PAD;
+    (address(&w.fonts, &w.app.ch.url, room as f32), room)
+}
+
+/// The buttons make room for a registrable domain of 32 characters, and go to the menu; for one that does not fit without them all
+/// they stay, and the field shows the mark alone until it has the keys.
+#[test]
+fn the_field_has_room_for_whose_page_it_is() {
+    let all = field(&mut Window::at("https://a.example/", "")).1;
+    for own in ["the-ordinary-name-of-a-shop.info", "the-ordinary-name-of-shop.org.uk", "an-old-bookshop-in-a-town.com.au"] {
+        assert_eq!(own.len(), 32);
+        for host in [String::from(own), alloc::format!("www.shop.{own}")] {
+            let mut w = Window::at(&alloc::format!("https://{host}/a/b"), "");
+            let (t, room) = field(&mut w);
+            println!("{host}: {} px of {room} (all buttons: {all}): {t}", w.width(&t));
+            assert!(t.ends_with(own) && room > all, "{t}");
+            // What left the bar is in the menu.
+            let b = w.app.ch.bar();
+            let gone = [b.reload, b.fwd, b.back].iter().filter(|b| !**b).count();
+            assert_eq!(w.app.ch.menu_n(), MENU.len() - 3 + gone);
+            assert!(!b.star && (b.reload || !b.star) && (b.fwd || !b.reload) && (b.back || !b.fwd));
+            // Every button the bar has answers where it stands, and nothing stands on the field.
+            let (g, y) = (geo(&w.app.ch), w.app.ch.bar_y() + 1);
+            for (r, h) in [(g.back, Hot::Back), (g.fwd, Hot::Fwd), (g.reload, Hot::Reload), (Some(g.omni), Hot::Omni), (Some(g.menu), Hot::Menu)] {
+                assert!(r.is_none_or(|r| hit(&w.app.ch, r.0, y) == h && hit(&w.app.ch, r.0 + r.1 - 1, y) == h));
+            }
+            assert!(g.omni.0 + g.omni.1 <= g.menu.0);
+        }
+    }
+    let url = alloc::format!("https://{}.com/login", "a-bank-".repeat(8));
+    let mut w = Window::at(&url, "");
+    let (t, room) = field(&mut w);
+    assert!(t == "\u{2026}" && room == all, "{t} {room}");
+    let mark = w.paint();
+    w.app.ch.focus_omni();
+    assert_eq!(w.app.ch.omni.as_ref().unwrap().buf.text().to_string(), url);
+    assert!(w.paint() != mark);
+    // The narrowest window the compositor lets a person make.
+    let mut w = Window::at("https://notmybank.com/login", "");
+    w.app.ch.pw = 160;
+    refit(&mut w.app);
+    let (t, room) = field(&mut w);
+    println!("160 px: {t} in {room}");
+    assert!(t == "notmybank.com" || t == "\u{2026}", "{t}");
 }
 
 /// A click into a long address that is scrolled to its middle puts the caret where the click is, in the whole text.

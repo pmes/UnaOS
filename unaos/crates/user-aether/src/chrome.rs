@@ -167,11 +167,11 @@ const STROKE: f32 = 1.5;
 fn bar_inset() -> i32 { (bar_h() - ctl()) / 2 }
 /// The menu: one row's height, its inner padding, its radius, and its rows (its width is the widest row's, at least
 /// `scale::MENU_W`: `menu_need`; AETHERBAR SR192: the bar's optional controls follow `scale::Metrics::bar`, and the
-/// last row, Reload, is listed only when the bar lacks it: `Chrome::menu_n`).
+/// last rows, Reload, Forward and Back, are listed only when the bar lacks them: `Chrome::menu_n`).
 fn menu_row(ch: &Chrome) -> i32 { ch.menu_m().row }
 const MENU_PAD: i32 = 4;
 const MENU_R: i32 = 8;
-const MENU: [(&str, &str); 11] = [
+const MENU: [(&str, &str); 13] = [
     ("New tab", "Ctrl+T"),
     ("Bookmark this page", "Ctrl+D"),
     ("Bookmarks and history", ""),
@@ -183,6 +183,8 @@ const MENU: [(&str, &str); 11] = [
     ("Close tab", "Ctrl+W"),
     ("Settings", ""),
     ("Reload", ""),
+    ("Forward", ""),
+    ("Back", ""),
 ];
 /// The side column's favicon / letter tile (the model's `FAVICON_PX`) and the group's colour dot.
 const SIDE_TILE: i32 = sidetabs::FAVICON_PX as i32;
@@ -270,6 +272,8 @@ pub struct Chrome {
     /// its widest row measured at the face (`menu_need`; 0 = `scale::MENU_W`).
     menu_top: usize,
     menu_w: Cell<i32>,
+    /// FONTSIZE (SR10610): the text the address field must hold to say whose the page is, px (as painted; [`Chrome::bar`]).
+    field: Cell<i32>,
 }
 
 impl Chrome {
@@ -301,6 +305,7 @@ impl Chrome {
             icons: Vec::new(),
             menu_top: 0,
             menu_w: Cell::new(0),
+            field: Cell::new(0),
         }
     }
 
@@ -810,6 +815,8 @@ fn menu_item(app: &mut App, page: &mut Page, fonts: &mut Fonts, i: usize) {
         8 => close_tab(app, page, fonts),
         9 => app.flash(alloc::format!("settings: Principia {} = {}, aether.search", LAYOUT_PREF, app.ch.layout.as_str())),
         10 => reload(app, page, fonts),
+        11 => crate::forward(app, page, fonts),
+        12 => crate::back(app, page, fonts),
         _ => {}
     }
     let mut l = Line::new(b":: AETHER: menu -> PASS item=");
@@ -1090,8 +1097,8 @@ fn omni_action(app: &mut App, a: u64) {
 struct Geo {
     tabs: Vec<(u64, i32, i32)>,
     plus: (i32, i32),
-    back: (i32, i32),
-    fwd: (i32, i32),
+    back: Option<(i32, i32)>,
+    fwd: Option<(i32, i32)>,
     reload: Option<(i32, i32)>,
     omni: (i32, i32),
     star: Option<(i32, i32)>,
@@ -1115,8 +1122,7 @@ fn geo(ch: &Chrome) -> Geo {
         (tabs, (plus_x, ctl()))
     };
     let x0 = ch.page_x();
-    let bw = w - x0;
-    let b = metrics().bar(bw); // AETHERBAR (SR192): the optional controls this bar carries at this face
+    let b = ch.bar(); // AETHERBAR (SR192): the optional controls this bar carries at this face
     let menu = w - EDGE - ctl();
     let mut r = menu - GAP;
     let (zout, zin) = if b.zoom {
@@ -1135,15 +1141,19 @@ fn geo(ch: &Chrome) -> Geo {
     } else {
         None
     };
-    let back = x0 + EDGE;
-    let fwd = back + ctl() + GAP;
-    let reload = b.reload.then_some((fwd + ctl() + GAP, ctl()));
-    let omni = reload.map_or(fwd, |r| r.0) + ctl() + EDGE;
+    let mut l = x0 + EDGE;
+    let mut left = |on: bool| {
+        let at = (l, ctl());
+        l += if on { ctl() + GAP } else { 0 };
+        on.then_some(at)
+    };
+    let (back, fwd, reload) = (left(b.back), left(b.fwd), left(b.reload));
+    let omni = if l > x0 + EDGE { l - GAP + EDGE } else { l };
     Geo {
         tabs,
         plus,
-        back: (back, ctl()),
-        fwd: (fwd, ctl()),
+        back,
+        fwd,
         reload,
         omni: (omni, (r + GAP - EDGE - omni).max(scale::OMNI_MIN)),
         star,
@@ -1201,8 +1211,8 @@ fn hit(ch: &Chrome, x: i32, y: i32) -> Hot {
     if y < by || y >= by + ctl() {
         return Hot::None;
     }
-    let opt = [(g.reload, Hot::Reload), (g.star, Hot::Star), (g.zout, Hot::ZoomOut), (g.zin, Hot::ZoomIn)];
-    for (r, h) in [(g.back, Hot::Back), (g.fwd, Hot::Fwd), (g.omni, Hot::Omni), (g.menu, Hot::Menu)]
+    let opt = [(g.back, Hot::Back), (g.fwd, Hot::Fwd), (g.reload, Hot::Reload), (g.star, Hot::Star), (g.zout, Hot::ZoomOut), (g.zin, Hot::ZoomIn)];
+    for (r, h) in [(g.omni, Hot::Omni), (g.menu, Hot::Menu)]
         .into_iter()
         .chain(opt.into_iter().filter_map(|(r, h)| r.map(|r| (r, h))))
     {
@@ -1879,6 +1889,8 @@ fn paint_menu(ch: &Chrome, cv: &mut Canvas, fonts: &Fonts, sk: &Skin) {
 /// Paint the header into `cv` (the whole window): in the top layout the strip and the toolbar across the top, in the
 /// side layout the column down the left and the toolbar over the page; then the open menu over everything.
 fn paint_chrome(app: &App, cv: &mut Canvas, fonts: &Fonts) {
+    // FONTSIZE (SR10610): the room the address needs decides what else the bar carries.
+    app.ch.field.set(fonts.part(Part::Bar, || field_need(&app.ch, fonts)));
     let g = geo(&app.ch);
     // FONTSIZE (SR10610): the titles are the pages' words and have their own allowance; the address has one that nothing else spends.
     fonts.part(Part::Names, || paint_tabs(app, cv, fonts, &g));
@@ -1955,8 +1967,12 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
     let ch = &app.ch;
     let sk = skin();
     let (x0, by) = (ch.page_x(), ch.bar_y());
-    control(cv, ch, &sk, g.back, Hot::Back, app.hist.can_go(-1), Glyph::Back);
-    control(cv, ch, &sk, g.fwd, Hot::Fwd, app.hist.can_go(1), Glyph::Fwd);
+    if let Some(r) = g.back {
+        control(cv, ch, &sk, r, Hot::Back, app.hist.can_go(-1), Glyph::Back);
+    }
+    if let Some(r) = g.fwd {
+        control(cv, ch, &sk, r, Hot::Fwd, app.hist.can_go(1), Glyph::Fwd);
+    }
     if let Some(r) = g.reload {
         control(cv, ch, &sk, r, Hot::Reload, true, Glyph::Reload);
     }
@@ -2163,11 +2179,62 @@ impl Chrome {
         metrics().menu(font(), self.menu_n() as i32, MENU_PAD, self.page_y(), self.ph)
     }
 
-    /// AETHERBAR (SR192): how many of `MENU`'s rows the menu lists — the last, Reload, only when the bar lacks it
-    /// (`scale::Metrics::bar`, the rule `geo` reads).
+    /// AETHERBAR (SR192): how many of `MENU`'s rows the menu lists — the last three, Reload, Forward and Back, only when
+    /// the bar lacks them ([`Chrome::bar`], the rule `geo` reads).
     fn menu_n(&self) -> usize {
-        if metrics().bar(self.pw - self.page_x()).reload { MENU.len() - 1 } else { MENU.len() }
+        let b = self.bar();
+        MENU.len() - 3 + !b.reload as usize + !b.fwd as usize + !b.back as usize
     }
+
+    /// FONTSIZE (SR10610): the controls the bar carries: those `scale::Metrics::bar` gives it, but the zoom pair, the star, Reload,
+    /// Forward and Back leave, in that order, as many as it takes for the field to hold the page's registrable domain. When it would
+    /// not hold it without them all, none leaves.
+    fn bar(&self) -> Bar {
+        let bw = self.pw - self.page_x();
+        let m = metrics().bar(bw);
+        let all = Bar { zoom: m.zoom, star: m.star, reload: m.reload, fwd: true, back: true };
+        let mut b = all;
+        for step in 0..=5 {
+            match step {
+                0 => {}
+                1 => b.zoom = false,
+                2 => b.star = false,
+                3 => b.reload = false,
+                4 => b.fwd = false,
+                _ => b.back = false,
+            }
+            let left = b.back as i32 + b.fwd as i32 + b.reload as i32;
+            let n = left + b.star as i32 + 2 * b.zoom as i32;
+            let room = bw - 3 * EDGE - ctl() - n * (ctl() + GAP) - if left > 0 { EDGE - GAP } else { 0 } - 2 * FIELD_PAD;
+            if room >= self.field.get() {
+                return b;
+            }
+        }
+        all
+    }
+}
+
+/// What the bar carries beside the field and the menu button ([`Chrome::bar`]).
+#[derive(Clone, Copy)]
+struct Bar {
+    zoom: bool,
+    star: bool,
+    reload: bool,
+    fwd: bool,
+    back: bool,
+}
+
+/// The text the field must hold, px: the page's registrable domain with its mark, and the zoom beside it.
+fn field_need(ch: &Chrome, fonts: &Fonts) -> i32 {
+    if ch.url.is_empty() {
+        return 0;
+    }
+    let least = fonts.3.least(&ch.url, &mut |s| fonts.ui().measure(s, FontSel::default(), font()));
+    if least == 0.0 {
+        return 0;
+    }
+    let zoom = if ch.zoom == 100 { 0 } else { fonts.ui().measure(&alloc::format!("{}%", ch.zoom), FontSel::default(), font_small()) as i32 + 1 + GAP };
+    least as i32 + 1 + zoom
 }
 
 /// AETHERBAR (SR192): the menu's widest listed row at the face — `paint_menu`'s own layout inverted: the name from
@@ -2222,7 +2289,7 @@ fn restyle(app: &mut App) {
     l.dec(px).put(b" text_size=").put(step.as_bytes()).put(b" chrome_px=").dec((face + 0.5) as i64);
     l.put(b" chrome_h=").dec(m.chrome_h() as i64).put(b" status_h=").dec(m.status_h as i64);
     l.put(b" menu_row=").dec(app.ch.menu_m().row as i64);
-    let (mu, b) = (app.ch.menu_m(), m.bar(app.ch.pw - app.ch.page_x()));
+    let (mu, b) = (app.ch.menu_m(), app.ch.bar());
     l.put(b" menu_vis=").dec(mu.vis as i64).put(b" side_row=").dec(app.ch.side.row_h() as i64);
     l.put(b" bar=").dec(b.reload as i64).dec(b.star as i64).dec(b.zoom as i64);
     l.wire();

@@ -186,18 +186,16 @@ fn an_address_shows_whose_it_is() {
     // A host of 300 characters, and one that is only wider than the place: its end, from a dot on.
     let long = format!("{}evil.example", "accounts.bank.example.".repeat(13));
     assert!(long.len() > 290);
-    for (host, w) in [(long.as_str(), 300.0), ("accounts.bank.example.evil.example", 180.0), ("accounts.bank.example.evil.example", 170.0)] {
+    for (host, w) in [(long.as_str(), 300.0), ("accounts.bank.example.evil.example", 180.0), ("accounts.bank.example.evil.example", 100.0)] {
         for rest in ["", "/", login, &format!("/{x}")] {
             let t = show(&format!("https://{host}{rest}"), None, w);
-            assert!(t.starts_with("https://\u{2026}.") && t.trim_end_matches("/\u{2026}").ends_with(".evil.example"), "{t}");
-            assert_eq!(t.ends_with("/\u{2026}"), rest.len() > 1, "{t}");
+            assert!(t.starts_with("\u{2026}.") && t.ends_with(".evil.example"), "{t}");
         }
     }
     let t = show(&format!("https://{long}:8443/"), None, 300.0);
     assert!(t.ends_with(".evil.example:8443"), "{t}");
-    // One label too wide for any place: cut at its left, and the mark says so.
-    let t = show(&format!("https://{}.example/", "a".repeat(900)), None, 200.0);
-    assert!(t.starts_with("[\u{2026}]aa") && t.ends_with("a.example"), "{t}");
+    // A label too wide for any place is not shown at all.
+    assert_eq!(show(&format!("https://{}.example/", "a".repeat(900)), None, 200.0), "\u{2026}");
     // Another alphabet: as the parser writes it, which is what the address field showed before.
     let t = show("https://b\u{fc}cher.example/\u{fc}", None, 600.0);
     assert_eq!(t, "https://xn--bcher-kva.example/%C3%BC");
@@ -259,25 +257,27 @@ fn a_shortened_address_has_the_same_host() {
     assert!(parsed > 5000);
 }
 
-/// F42: a host is cut at its dots only, never inside its registrable domain without the mark for that.
+/// F42: a registrable domain is shown whole or not at all, in any width; the path goes first, then the scheme, then the labels before it.
 #[test]
-fn a_host_is_cut_between_labels() {
+fn a_registrable_domain_is_whole_or_not_there() {
     let fonts = Fonts::new(txt::load().0);
     let mut width = |s: &str| fonts.ui().measure(s, FontSel::default(), 11.0);
     let mut show = |s: &str, w: f32| elide::address(s, None, w, &mut width);
-    // The address field has 114 px, a tab at the top 92.
+    // The address field with all its buttons has 114 px, a tab at the top 92.
     for (s, field) in [
-        ("https://notmybank.com/login", "\u{2026}//notmybank.com"),
-        ("https://signin.bank.com/login", "https://\u{2026}.bank.com"),
-        ("https://wwwwebay.com/login", "\u{2026}//wwwwebay.com"),
-        ("https://login.ebay.com/login", "https://\u{2026}.ebay.com"),
+        ("https://notmybank.com/login", "notmybank.com"),
+        ("https://signin.bank.com/login", "signin.bank.com"),
+        ("https://wwwwebay.com/login", "wwwwebay.com"),
+        ("https://login.ebay.com/login", "login.ebay.com"),
         ("http://a.very.long.name.evilbank.co.uk/", "\u{2026}.evilbank.co.uk"),
-        ("https://192.168.10.20/a", "\u{2026}//192.168.10.20"),
+        ("https://the-shop-of-notmybank.com/login", "\u{2026}"),
+        ("https://notmybank.com:99999/login", "\u{2026}"),
     ] {
-        let t = show(s, 114.0);
-        assert!(t.trim_end_matches("/\u{2026}") == field || s.starts_with(t.trim_end_matches('\u{2026}')), "{s}: {t}");
-        println!("{s}: {t} | {}", show(s, 92.0));
+        assert_eq!(show(s, 114.0), field, "{s}");
     }
+    let sixty = format!("{}.com", "a-bank.".replace('.', "-").repeat(8));
+    assert_eq!(sixty.len(), 60);
+    assert_eq!(show(&format!("https://www.{sixty}/login"), 200.0), "\u{2026}");
     for (host, own) in [
         ("notmybank.com", "notmybank.com"),
         ("signin.bank.com", "bank.com"),
@@ -288,23 +288,27 @@ fn a_host_is_cut_between_labels() {
         ("localhost", "localhost"),
         ("www.bank.com.", "bank.com."),
         ("secure.xn--bcher-kva.example", "xn--bcher-kva.example"),
+        (&sixty, &sixty),
     ] {
         for port in ["", ":8443"] {
             for path in ["/", "/accounts/login"] {
-                for w in 0..260 {
-                    let t = show(&format!("https://{host}{port}{path}"), w as f32);
-                    let whole = format!("{host}{port}");
-                    // A part of the registrable domain is shown behind its own mark alone.
-                    if let Some(end) = t.strip_prefix("[\u{2026}]") {
-                        assert!(format!("{own}{port}").ends_with(end), "{w}: {t}");
-                        continue;
-                    }
-                    if t.starts_with(&format!("https://{whole}")) || t == format!("\u{2026}//{whole}") {
-                        continue;
-                    }
-                    let end = t.strip_prefix("https://").unwrap_or(&t).strip_prefix('\u{2026}').unwrap_or_else(|| panic!("{w}: {t}"));
-                    let end = end.trim_end_matches("/\u{2026}");
-                    assert!(end.starts_with('.') && whole.ends_with(end) && end.ends_with(&format!(".{own}{port}")), "{w}: {t}");
+                let (whole, own) = (format!("{host}{port}"), format!("{own}{port}"));
+                let mut before = 0;
+                for w in 0..500 {
+                    let t = show(&format!("https://{whole}{path}"), w as f32);
+                    // The forms, from the narrowest on.
+                    let form = if t == "\u{2026}" {
+                        0
+                    } else if t.strip_prefix('\u{2026}').is_some_and(|e| e.starts_with('.') && whole.ends_with(e) && e.ends_with(&format!(".{own}"))) {
+                        1
+                    } else if t == whole {
+                        2
+                    } else {
+                        assert!(t.starts_with(&format!("https://{whole}")), "{w}: {t}");
+                        3
+                    };
+                    assert!(form >= before, "{w}: {t}");
+                    before = form;
                 }
             }
         }

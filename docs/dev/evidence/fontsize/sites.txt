@@ -120,6 +120,17 @@ SITES OF ROUND 4 (the review of 76125c9c2; W = the test in tests/sizes_work.rs)
  F21 budget.rs a line's budget           about one glyph's for each character               W a_line_of_dense_glyphs_has_four_times_its_need
  raster.rs Rasterizer::new and signed_area have the form they had on 48f9cd707 (blank, empty when refused), so svg_core is as it was.
 
+SITES OF ROUND 9 (the seat's decision on F42; A = handlers/aether/tests/elf_text.rs, C = handlers/aether/tests/elf_chrome; AETHER.ELF alone)
+ F42 elide.rs Address::show              a registrable domain is shown whole or not at      A a_registrable_domain_is_whole_or_not_there
+                                         all: the path goes, then the scheme, then the
+                                         labels before it, then all but an ellipsis. So
+                                         too what does not parse and has a `.` or `:`
+     chrome.rs Chrome::bar               the zoom pair, star, Reload, Forward and Back      C the_field_has_room_for_whose_page_it_is
+                                         leave the bar, in that order, for as much as the
+                                         page's domain needs; the last three are then rows
+                                         of the menu. The status line has the window's width
+ This replaces what round 8 says of F42 below.
+
 SITES OF ROUND 8 (the review of 7ef67b32a; A = handlers/aether/tests/elf_text.rs, C = handlers/aether/tests/elf_chrome; AETHER.ELF alone)
  F42 elide.rs Address::show              a host is cut at dots, never inside its            A a_host_is_cut_between_labels
                                          registrable domain (psl_core's list; an IP         C a_host_that_ends_like_another_looks_different
@@ -264,6 +275,14 @@ tests/sizes_fuzz.rs     optimised, 20,000 cases for each of five faces and 19,73
 Callers                 svg_core, pdf_core: their suites pass. text_host: 85 passed, 1 failed (db.rs
                         resolution_and_fallback_vs_fontconfig, the order of the host's own fontconfig list); the same failure with the
                         same lists on 48f9cd707. aether: type-checked, its tests not run.
+
+RUNS OF ROUND 9 (2026-12-29)
+AETHER.ELF              handlers/aether/tests/elf_text.rs 9 passed; elf_chrome 21 passed. The field's text, tabs at the top, 11 px, a window
+                        of 288 px (its largest): 114 px with Back, Forward, Reload and the star, 192 with Back alone, 222 with
+                        none. Three domains of 32 characters take 173 to 181 px in Noto Sans, 12 more with the mark for labels before
+                        them. A window of 160 px, the narrowest the compositor makes, has 94 px: such a domain cannot fit there and is
+                        the lone mark. Nor beside the open side column, or in a much larger face.
+Type checks             aether: x86_64 and aarch64. Not run in a kernel or on a machine, nor with DejaVu Sans.
 
 RUNS OF ROUND 8 (2026-12-29)
 AETHER.ELF              handlers/aether/tests/elf_text.rs 9 passed; elf_chrome 20 passed. Dev build: 5 MB of user-info, one showing 23 ms;
