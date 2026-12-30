@@ -9,7 +9,6 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const ARROYO: &str = include_str!("../../../unaos/arroyo");
-const COPIER: &str = include_str!("../../../unaos/scripts/step-copy.py");
 
 /// What arroyo has where the block stands, and a `check` of three steps. `$CASE` says what happens in the second.
 const BEFORE: &str = "#!/bin/bash\nset -e\nWORKSPACE_DIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\n_sha_base=0123abcd; _sha_suffix=; KERNEL_FEATURES='--features wc'\n";
@@ -25,15 +24,11 @@ two() {
         pairs) for ((i = 0; i < 300; i++)); do echo "o$i"; echo "e$i" >&2; done ;;
         sees) python3 -c 'import os,sys; print([os.isatty(n) for n in (0, 1, 2)], os.environ.get("CARGO_TERM_COLOR"), file=sys.stderr)'; ls /proc/self/fd ;;
         env) env | awk '/ARROYO_RUN/'; trap -p; echo "[$-]" ;;
-        lost) rm -f "$WORKSPACE_DIR/scripts/step-copy.py" "$WORKSPACE_DIR"/target/runs/*/step-copy.py; echo lost; echo lost-err >&2 ;;
-        dies) echo out-1; echo err-1 >&2; until [ -e "$WORKSPACE_DIR/go" ]; do sleep 0.02; done; echo out-2; echo err-2 >&2 ;;
         exec) [ -n "${AGAIN:-}" ] || AGAIN=1 exec "$0" "$@" ;;
         talk) echo out-1; echo err-1 >&2; until [ -e "$WORKSPACE_DIR/go" ]; do sleep 0.02; done; echo out-2; echo err-2 >&2; return 7 ;;
         bytes) printf 'no newline \377\000\033[1m'; printf 'e\rr' >&2; return 3 ;;
-        much) awk 'BEGIN{for(i=0;i<=400000;i++)print "line " i}'; echo last-error >&2; return 7 ;;
         exits) echo said; echo err-said >&2; exit 5 ;;
         qemu) (exec -a qemu-system-test sleep 600) & sleep 610 & echo $! > "$WORKSPACE_DIR/other.pid"; echo begun; sleep 620 ;;
-        chain) bash -c '(exec -a /usr/bin/qemu-system-test sleep 600) & wait; echo chain went on; sleep 5' & echo begun; wait ;;
         nested) CASE=red "$0" check || echo "inner $?" ;;
         *) echo "two is well" ;;
     esac
@@ -70,12 +65,6 @@ impl Fixture {
         fs::create_dir_all(root.join(".git")).unwrap();
         fs::create_dir_all(root.join("unaos/target")).unwrap();
         fs::create_dir_all(root.join("unaos/scripts")).unwrap();
-        fs::write(root.join("unaos/scripts/step-copy.py"), COPIER).unwrap();
-        let free = Command::new("df").arg("-Pk").arg(&root).output().unwrap();
-        let free: u64 = String::from_utf8_lossy(&free.stdout).lines().nth(1).unwrap().split_whitespace().nth(3).unwrap().parse().unwrap();
-        if free < 600_000 {
-            not_run("less than 600 MB free here, and with less than 512 the writer keeps no logs");
-        }
         let from = ARROYO.find("# --- BUILDWATCH: the record of a run").expect("the block is in arroyo");
         let to = ARROYO.find("# --- Entry Point ---").unwrap();
         for (file, block) in [("arroyo", &ARROYO[from..to]), ("bare", NONE)] {
@@ -148,7 +137,7 @@ fn signal(name: &str, pid: impl std::fmt::Display) {
     Command::new("bash").arg("-c").arg(format!("kill -{name} {pid}")).status().unwrap();
 }
 fn in_step_two(t: &Path) -> bool {
-    fs::read_dir(t.join("target/runs")).into_iter().flatten().flatten().any(|d| fs::read_to_string(d.path().join("two.log")).is_ok_and(|s| s.contains("begun")))
+    fs::read_dir(t.join("target/runs")).into_iter().flatten().flatten().any(|d| fs::read_to_string(d.path().join("record")).is_ok_and(|s| s.contains("name=two")))
 }
 
 /// The script on a terminal (python's own pseudo terminal), read after a pause. What the terminal got, then the status.
@@ -164,7 +153,7 @@ fn on_a_terminal(t: &Fixture, file: &str, case: &str, pause: f32) -> Output {
 
 /// Both streams byte for byte and the status: with the record, without it, with no folder and with one that may not be written; each
 /// stream in a pipe of its own, both in one, on a terminal, both in one file, and in a file each. "sees" prints what the step's command can see: is each stream a
-/// terminal, which descriptors are open. "lost" takes the follower away between two steps.
+/// terminal, which descriptors are open.
 #[test]
 fn what_a_run_does_is_the_same_with_and_without_its_record() {
     here("what_a_run_does_is_the_same_with_and_without_its_record", || {
@@ -172,7 +161,7 @@ fn what_a_run_does_is_the_same_with_and_without_its_record() {
         if root {
             println!("NOT RUN aule-watch::what_a_run_does_is_the_same: the part with a read-only folder, root may write in it");
         }
-        for (case, code, word) in [("", 0, "passed"), ("red", 7, "failed"), ("errexit", 1, "failed"), ("bytes", 3, "failed"), ("exits", 5, "failed"), ("missing", 127, "failed"), ("sees", 0, "passed"), ("lost", 0, "passed"), ("pairs", 0, "passed")] {
+        for (case, code, word) in [("", 0, "passed"), ("red", 7, "failed"), ("errexit", 1, "failed"), ("bytes", 3, "failed"), ("exits", 5, "failed"), ("missing", 127, "failed"), ("sees", 0, "passed"), ("pairs", 0, "passed")] {
             let t = Fixture::new(&format!("same{case}"));
             fs::write(t.unaos().join("go"), "").unwrap();
             let one = |file: &str| {
@@ -191,28 +180,25 @@ fn what_a_run_does_is_the_same_with_and_without_its_record() {
                     assert_eq!(o.status.code(), Some(code), "{case} {file}");
                 }
                 // The commonest form of all: into one file. Then each stream into a file of its own.
-            let (f, e) = (t.0.join("f"), t.0.join("e"));
-            let file = |sh: &str| {
-                let _ = (fs::remove_file(&f), fs::remove_file(&e));
-                let mut c = t.cmd(file, case, &[]);
-                let mut b = Command::new("bash");
-                b.args(["-c", sh]).arg(t.unaos().join(file)).arg(&f).arg(&e).env("CASE", case).stdin(Stdio::null());
-                for (k, _) in c.stdin(Stdio::null()).get_envs().filter(|(_, v)| v.is_none()) {
-                    b.env_remove(k);
-                }
-                assert_eq!(b.status().unwrap().code(), Some(code), "{case} {sh}");
-                (fs::read(&f).unwrap(), fs::read(&e).unwrap_or_default())
-            };
-            let (into_one, into_two) = (file(r#"exec "$0" check > "$1" 2>&1"#), file(r#"exec "$0" check > "$1" 2> "$2""#));
-            // bash names the script and its line when a program is missing; the two scripts differ in both.
+                let (f, e) = (t.0.join("f"), t.0.join("e"));
+                let file = |sh: &str| {
+                    let _ = (fs::remove_file(&f), fs::remove_file(&e));
+                    let mut c = t.cmd(file, case, &[]);
+                    let mut b = Command::new("bash");
+                    b.args(["-c", sh]).arg(t.unaos().join(file)).arg(&f).arg(&e).env("CASE", case).stdin(Stdio::null());
+                    for (k, _) in c.stdin(Stdio::null()).get_envs().filter(|(_, v)| v.is_none()) {
+                        b.env_remove(k);
+                    }
+                    assert_eq!(b.status().unwrap().code(), Some(code), "{case} {sh}");
+                    (fs::read(&f).unwrap(), fs::read(&e).unwrap_or_default())
+                };
+                let (into_one, into_two) = (file(r#"exec "$0" check > "$1" 2>&1"#), file(r#"exec "$0" check > "$1" 2> "$2""#));
+                // bash names the script and its line when a program is missing; the two scripts differ in both.
                 let plain = |b: Vec<u8>| if case == "missing" { b.len().min(1).to_string().into_bytes() } else { b };
                 (plain(two.stdout), plain(two.stderr), plain(one.stdout), plain(tty.stdout), plain(into_one.0), plain(into_two.0), plain(into_two.1))
             };
             let bare = all("bare");
-            let copier = |t: &Fixture| fs::write(t.unaos().join("scripts/step-copy.py"), COPIER).unwrap();
-            copier(&t);
             assert_eq!(all("arroyo"), bare, "{case}");
-            copier(&t);
             let said = t.once();
             assert!(said.lines().nth(1).is_some_and(|l| l.contains(word)), "{case}: {said}");
             // No folder can be made: a file is in its place; then a folder that may not be written.
@@ -245,33 +231,9 @@ fn a_line_arrives_when_it_is_written_and_on_its_own_stream() {
         assert_eq!(out.collect::<Vec<_>>(), ["out-2", "two gave 7"]);
         assert_eq!(err.collect::<Vec<_>>(), ["err-2"]);
         assert_eq!(c.wait().unwrap().code(), Some(7));
-        let log = fs::read_to_string(t.only_run().join("two.log")).unwrap();
-        assert!(["out-1", "err-1", "out-2", "err-2"].iter().all(|l| log.contains(l)), "{log}");
-    });
-}
-
-#[test]
-fn a_slow_reader_gets_all_of_it() {
-    here("a_slow_reader_gets_all_of_it", || {
-        use std::io::Read;
-        let t = Fixture::new("much");
-        let whole = |s: &str| {
-            let got: Vec<&str> = s.lines().filter(|l| l.starts_with("line ")).collect();
-            assert_eq!(got.len(), 400_001);
-            assert!(got.iter().enumerate().all(|(i, l)| l.strip_prefix("line ").unwrap() == i.to_string()));
-        };
-        let mut c = t.cmd("arroyo", "much", &["check"]).spawn().unwrap();
-        std::thread::sleep(Duration::from_secs(3)); // the pipe is full long before
-        let (mut out, mut err) = (String::new(), String::new());
-        c.stdout.take().unwrap().read_to_string(&mut out).unwrap();
-        c.stderr.take().unwrap().read_to_string(&mut err).unwrap();
-        whole(&out);
-        assert!(out.ends_with("line 400000\ntwo gave 7\n") && err == "last-error\n", "{err}");
-        assert_eq!(c.wait().unwrap().code(), Some(7));
-        let o = on_a_terminal(&t, "arroyo", "much", 3.0);
-        let s = String::from_utf8(o.stdout).unwrap();
-        whole(&s);
-        assert!(s.contains("last-error") && o.status.code() == Some(7));
+        // Kept nowhere, and the record says where it went.
+        assert_eq!(fs::read_dir(t.only_run()).unwrap().count(), 1);
+        assert!(fs::read_to_string(t.only_run().join("record")).unwrap().contains("name=two\tout=caller\t"));
     });
 }
 
@@ -283,37 +245,6 @@ fn living(group: u32, args: &str) -> usize {
         let mut f = l.split_whitespace();
         f.next() == Some(&group.to_string()) && !f.next().unwrap_or("Z").starts_with('Z') && f.collect::<Vec<_>>().join(" ").contains(args)
     }).count()
-}
-
-#[test]
-fn a_killed_run_stops_the_qemu_it_started_and_nothing_else() {
-    here("a_killed_run_stops_the_qemu_it_started_and_nothing_else", || {
-        use std::os::unix::process::{CommandExt, ExitStatusExt};
-        for (name, number) in [("TERM", 15), ("HUP", 1), ("INT", 2)] {
-            for (case, folder) in [("qemu", true), ("chain", true), ("qemu", false)] {
-                let t = Fixture::new(&format!("qemu{name}{case}{folder}"));
-                if !folder {
-                    fs::write(t.unaos().join("target/runs"), "").unwrap();
-                }
-                let mut c = t.cmd("arroyo", case, &["check"]).process_group(0).spawn().unwrap();
-                wait("qemu", || living(c.id(), "qemu-system-test 600") == 1);
-                if case == "qemu" {
-                    wait("the other", || fs::read_to_string(t.unaos().join("other.pid")).is_ok_and(|s| s.ends_with('\n')));
-                }
-                // TERM and HUP to it alone. An INT is Ctrl-C, which the group gets; alone, bash acts on it only when its command dies of it.
-                signal(name, if name == "INT" { format!("-- -{}", c.id()) } else { c.id().to_string() });
-                let status = c.wait().unwrap();
-                assert_eq!(status.signal(), Some(number), "{case}: {status:?}");
-                let left = living(c.id(), "qemu-system-test 600");
-                let other = living(c.id(), "sleep 610");
-                signal("KILL", format!("-- -{}", c.id()));
-                assert_eq!((left, other), (0, usize::from(case == "qemu")), "{name} {case}");
-                if folder {
-                    assert!(t.once().contains("stopped"), "{}", t.once());
-                }
-            }
-        }
-    });
 }
 
 #[test]
@@ -404,9 +335,8 @@ fn child_of(pid: u32) -> String {
     let mut out = String::new();
     wait("the child", || {
         let all = Command::new("ps").args(["-o", "pid=,args=", "--ppid", &pid.to_string()]).output().unwrap();
-        // The copiers of the step are its children too.
         let all = String::from_utf8_lossy(&all.stdout).into_owned();
-        out = all.lines().filter(|l| !l.contains("step-copy")).filter_map(|l| l.split_whitespace().next()).collect::<Vec<_>>().join("\n");
+        out = all.lines().filter_map(|l| l.split_whitespace().next()).collect::<Vec<_>>().join("\n");
         !out.is_empty() && !out.contains('\n')
     });
     out
@@ -590,54 +520,15 @@ fn what_the_script_says_is_in_the_one_table() {
 }
 
 #[test]
-fn a_follower_that_is_killed_costs_the_step_nothing() {
-    use std::io::{BufRead, BufReader};
-    here("a_follower_that_is_killed_costs_the_step_nothing", || {
-        for one in [false, true] {
-            let t = Fixture::new(&format!("dies{one}"));
-            let mut c = t.cmd("arroyo", "dies", &["check"]);
-            if one {
-                let sh = format!("exec '{}' check 2>&1", t.unaos().join("arroyo").display());
-                let args: Vec<_> = c.get_envs().map(|(k, v)| (k.to_owned(), v.map(|v| v.to_owned()))).collect();
-                c = Command::new("bash");
-                c.args(["-c", &sh]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-                for (k, v) in args {
-                    match v { Some(v) => c.env(k, v), None => c.env_remove(k) };
-                }
-            }
-            let mut c = c.spawn().unwrap();
-            let mut out = BufReader::new(c.stdout.take().unwrap()).lines().map(Result::unwrap);
-            let mut err = BufReader::new(c.stderr.take().unwrap()).lines().map(Result::unwrap);
-            assert_eq!([out.next(), out.next()], [Some("one is well".into()), Some("out-1".into())]);
-            assert_eq!(if one { out.next() } else { err.next() }, Some("err-1".into()));
-            let all = Command::new("ps").args(["-o", "pid=,args=", "--ppid", &c.id().to_string()]).output().unwrap();
-            let all = String::from_utf8_lossy(&all.stdout).into_owned();
-            let follower: Vec<&str> = all.lines().filter(|l| l.contains("step-copy.py")).filter_map(|l| l.split_whitespace().next()).collect();
-            assert_eq!(follower.len(), 1, "{all}");
-            // It is asleep between two looks, not between a piece and its mark: a moment without news is long enough for that.
-            std::thread::sleep(Duration::from_millis(500));
-            signal("KILL", follower[0]);
-            fs::write(t.unaos().join("go"), "").unwrap();
-            let (out, err): (Vec<String>, Vec<String>) = (out.collect(), err.collect());
-            let (want_out, want_err) = if one { (vec!["out-2", "err-2"], vec![]) } else { (vec!["out-2"], vec!["err-2"]) };
-            assert_eq!((out, err), (want_out.iter().map(|s| s.to_string()).collect(), want_err.iter().map(|s: &&str| s.to_string()).collect()));
-            assert!(c.wait().unwrap().success());
-            let log = fs::read_to_string(t.only_run().join("two.log")).unwrap();
-            assert!(["out-1", "err-1", "out-2", "err-2"].iter().all(|l| log.matches(l).count() == 1), "{log}");
-        }
-    });
-}
-
-#[test]
 fn a_step_on_a_terminal_keeps_no_log_and_the_view_says_where_its_text_is() {
     here("a_step_on_a_terminal_keeps_no_log_and_the_view_says_where_its_text_is", || {
         let t = Fixture::new("tty");
         let o = on_a_terminal(&t, "arroyo", "sees", 0.0);
         assert!(String::from_utf8_lossy(&o.stdout).contains("[False, True, True] None"), "{o:?}");
         let run = t.only_run();
-        assert!(!run.join("two.log").exists() && !run.join("step-copy.py").exists());
+        assert!(!run.join("two.log").exists());
         let record = fs::read_to_string(run.join("record")).unwrap();
-        assert!(record.contains("name=two\ttty=1\ttests=0") && record.contains("name=two\tv=pass\trc=0"), "{record}");
+        assert!(record.contains("name=two\tout=terminal\ttests=0") && record.contains("name=two\tv=pass\trc=0"), "{record}");
     });
 }
 
@@ -648,29 +539,49 @@ fn turned_off_it_is_as_if_it_were_not_there() {
         for (case, args) in [("", "check"), ("red", "check"), ("errexit", "check"), ("bytes", "check"), ("exits", "check"), ("sees", "check"), ("env", "check"), ("", "say"), ("", "nonsense")] {
             let t = Fixture::new(&format!("off{case}{args}"));
             let both = |file: &str| {
-                let o = t.cmd(file, case, &[args]).env("UNAOS_WATCH", "0").env("ARROYO_RUN", "x").output().unwrap();
+                let o = t.cmd(file, case, &[args]).env("UNAOS_WATCH", "0").output().unwrap();
                 (o.status.code(), o.stdout, o.stderr)
             };
             let off = both("arroyo");
             let mut bare = both("bare");
             if case == "env" {
-                bare.1 = String::from_utf8(bare.1).unwrap().replace("ARROYO_RUN=x\n", "").into_bytes(); // only the block knows that name
+                // The one thing it adds: a name that keeps it off in an arroyo started below, also by a verb that clears every UNAOS_ name.
+                let s = String::from_utf8(bare.1).unwrap();
+                assert!(String::from_utf8_lossy(&off.1).contains("ARROYO_RUN=off\n"));
+                bare.1 = s.replacen("one is well\n", "one is well\nARROYO_RUN=off\n", 1).into_bytes();
             }
             assert_eq!(off, bare, "{case} {args}");
             assert!(!t.unaos().join("target/runs").exists());
         }
-        // A TERM ends it and what it started is left alone, as before.
+        let t = Fixture::new("offinner");
+        assert!(t.cmd("arroyo", "", &["check"]).env("ARROYO_RUN", "off").output().unwrap().status.success());
+        assert!(!t.unaos().join("target/runs").exists());
+        // A TERM ends it, and what it started is left alone: with the record, without it, and on the base.
         use std::os::unix::process::{CommandExt, ExitStatusExt};
-        let t = Fixture::new("offterm");
-        let mut c = t.cmd("arroyo", "qemu", &["check"]).env("UNAOS_WATCH", "0").process_group(0).spawn().unwrap();
-        wait("qemu", || living(c.id(), "qemu-system-test 600") == 1);
-        signal("TERM", c.id());
-        let status = c.wait().unwrap();
-        let left = living(c.id(), "qemu-system-test 600");
-        signal("KILL", format!("-- -{}", c.id()));
-        assert_eq!((status.signal(), left), (Some(15), 1));
-        // kernel8's lock has a trap of its own: with the switch, the one it had.
-        assert!(ARROYO.contains(r#"if [ "${UNAOS_WATCH:-1}" = 0 ]; then trap 'k8_lock_release' EXIT INT TERM; return 0; fi"#));
+        for (file, watch) in [("bare", "0"), ("arroyo", "0"), ("arroyo", "1")] {
+            let t = Fixture::new(&format!("term{file}{watch}"));
+            let mut c = t.cmd(file, "qemu", &["check"]).env("UNAOS_WATCH", watch).process_group(0).spawn().unwrap();
+            wait("qemu", || living(c.id(), "qemu-system-test 600") == 1);
+            signal("TERM", c.id());
+            let status = c.wait().unwrap();
+            let left = living(c.id(), "qemu-system-test 600");
+            signal("KILL", format!("-- -{}", c.id()));
+            assert_eq!((status.signal(), left), (Some(15), 1), "{file} {watch}");
+        }
+    });
+}
+
+/// kernel8's lock had `trap 'k8_lock_release' EXIT INT TERM`. A TERM still only lets the lock go and the verb goes on; the run is ended too.
+#[test]
+fn the_lock_of_kernel8_is_let_go_as_before() {
+    here("the_lock_of_kernel8_is_let_go_as_before", || {
+        let ours = ARROYO.lines().find(|l| l.contains("k8_lock_release' INT TERM;")).unwrap();
+        for trap in ["trap 'k8_lock_release' EXIT INT TERM", ours] {
+            let sh = format!("k8_lock_release() {{ echo released; }}; _run_exit() {{ echo \"end $1\" >&2; }}\n{trap}\nkill -TERM $$; echo goes on; exit 5");
+            let o = Command::new("bash").args(["-c", &sh]).output().unwrap();
+            assert_eq!((o.status.code(), String::from_utf8_lossy(&o.stdout).as_ref()), (Some(5), "released\ngoes on\nreleased\n"), "{trap}");
+            assert_eq!(String::from_utf8_lossy(&o.stderr), if trap == ours { "end 5\n" } else { "" });
+        }
     });
 }
 

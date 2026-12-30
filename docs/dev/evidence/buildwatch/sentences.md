@@ -66,6 +66,7 @@ From `unaos/libs/sys/aule_core/src/words.rs` and the key sheet in `keys.rs`, for
 | Nothing in the log yet. / There is nothing in this log. | an empty log: the build runs / is over |
 | The log has not been started yet. / This step did not run, so it has no log. | `l` on a step that has not begun: the build runs / is over |
 | It was shown on the terminal where it was started. No log was kept. | a build's screen, and `l` on such a step: it was started on a terminal |
+| Its output went to the program that started the build. No log was kept. | a build's screen, and `l` on such a step: its output went into a pipe |
 | This step keeps no log. | `l` on any other step without one |
 | The log is not there any more. | the file is gone |
 | This log is outside the build's folder and is not opened from here. | a link, or a name that is a path |

@@ -3,7 +3,7 @@
 //! The record: UTF-8, one event a line, fields between tabs.
 //!
 //! `una-run<TAB>1`, then `<kind> <unix seconds> <seconds since the machine started, or -> key=value... .`
-//! Kinds: `run` (verb args branch sha dirty feats pid proc), `plan` (steps, comma-separated), `step` (name log from err err-from of tests tty),
+//! Kinds: `run` (verb args branch sha dirty feats pid proc), `plan` (steps, comma-separated), `step` (name log from err err-from of tests out),
 //! `log` (name log from: the step's log from here on), `output` (log from file: the caller's own file, by its
 //! name in the run's folder), `kept` (old log cut: that file is now a copy that begins `cut` bytes later), `result` (step name v log why), `step-end` (name v rc pass notrun fail skips why missing parts to err-to),
 //! `end` (rc done). `v` is pass, fail, truncated, noverdict or notrun. A kind or key that is not known is passed over; a line that is
@@ -11,7 +11,7 @@
 
 use crate::clean::field;
 use crate::host::Process;
-use crate::model::{End, Outcome, Part, Run, Stamp, Step, Verdict};
+use crate::model::{End, Outcome, Part, Run, Stamp, Step, Verdict, Went};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -181,7 +181,11 @@ fn take(run: &mut Run, l: &Line, results: &mut usize) {
                 err_part: Part { from: l.num("err-from").unwrap_or(0), to: None },
                 of: l.num("of").unwrap_or(0),
                 tests: l.num("tests") == Some(1),
-                terminal: l.num("tty") == Some(1),
+                went: match l.raw("out") {
+                    Some(b"terminal") => Went::Terminal,
+                    Some(b"caller") => Went::Caller,
+                    _ => Went::NotSaid,
+                },
                 ..Step::default()
             });
         }

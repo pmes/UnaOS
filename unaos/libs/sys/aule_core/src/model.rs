@@ -52,6 +52,17 @@ pub struct Part {
     pub to: Option<u64>,
 }
 
+/// Where the output of a step went that keeps no log.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Went {
+    #[default]
+    NotSaid,
+    /// The terminal of the person who started the build.
+    Terminal,
+    /// A pipe to the program that started the build, or another place that is no file.
+    Caller,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Step {
     pub name: String,
@@ -64,8 +75,8 @@ pub struct Step {
     /// Its error output, when that went to another file than the rest.
     pub err: Option<String>,
     pub err_part: Part,
-    /// It ran on the terminal of the person who started it, and keeps no log.
-    pub terminal: bool,
+    /// Where its output went, when that is kept nowhere.
+    pub went: Went,
     /// It said that it may have left something out that the record does not name.
     pub unseen: bool,
     /// Results expected, 0 when not said.

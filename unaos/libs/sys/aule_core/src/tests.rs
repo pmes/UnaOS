@@ -551,7 +551,8 @@ fn nothing_yet_and_every_refusal_have_a_sentence() {
         text(&v)
     };
     assert!(open("", None).contains(words::NO_LOG));
-    assert!(open(" tty=1", None).contains(words::ON_THE_TERMINAL));
+    assert!(open(" out=terminal", None).contains(words::ON_THE_TERMINAL));
+    assert!(open(" out=caller", None).contains(words::TO_THE_CALLER));
     assert!(open(" log=../../secret", None).contains(words::LOG_OUTSIDE));
     assert!(open(" log=a.log", None).contains(words::LOG_EMPTY_YET));
     assert!(open(" log=gone.log", None).contains(words::LOG_GONE));

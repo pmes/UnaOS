@@ -4,7 +4,7 @@
 //! (`keys.rs`). `{}` is filled with counts, times and cleaned text.
 
 use crate::host::Refused;
-use crate::model::{State, Verdict};
+use crate::model::{State, Verdict, Went};
 use alloc::format;
 use alloc::string::{String, ToString};
 
@@ -38,6 +38,7 @@ pub const UNREADABLE: &str = "This record is in a form this program does not kno
 pub const NO_LOG: &str = "This step keeps no log.";
 /// Of a step, and of a build. Its text is in front of the person who started it, and nowhere else.
 pub const ON_THE_TERMINAL: &str = "It was shown on the terminal where it was started. No log was kept.";
+pub const TO_THE_CALLER: &str = "Its output went to the program that started the build. No log was kept.";
 pub const LOG_NOT_BEGUN: &str = "The log has not been started yet.";
 pub const LOG_NEVER: &str = "This step did not run, so it has no log.";
 pub const LOG_EMPTY: &str = "There is nothing in this log.";
@@ -256,6 +257,14 @@ pub fn log_reading(at: &str, of: &str) -> String {
 }
 pub fn long_line(n: usize) -> String {
     format!(" (long line: {})", some(n as u64, "more character", "more characters"))
+}
+/// Why there is no log to open.
+pub fn no_log(went: Went) -> &'static str {
+    match went {
+        Went::Terminal => ON_THE_TERMINAL,
+        Went::Caller => TO_THE_CALLER,
+        Went::NotSaid => NO_LOG,
+    }
 }
 pub fn refused(r: Refused) -> &'static str {
     match r {

@@ -6,7 +6,7 @@ use crate::board::{Board, Entry};
 use crate::host::{Host, Refused, Stat};
 use crate::keys::{Act, KEYS, Key, act};
 use crate::log::{Log, Source};
-use crate::model::{Part, Red, Run, State, Step, Verdict, bad_today, last_time};
+use crate::model::{Part, Red, Run, State, Step, Verdict, Went, bad_today, last_time};
 use crate::record::log_name_ok;
 use crate::words;
 use alloc::string::{String, ToString};
@@ -318,7 +318,7 @@ impl View {
             (f, other) => (f, part, other, false),
         };
         match file {
-            None if red.is_some() => self.note = Some(if step.is_some_and(|s| s.terminal) { words::ON_THE_TERMINAL } else { words::NO_LOG }.to_string()),
+            None if red.is_some() => self.note = Some(words::no_log(step.map_or(Went::NotSaid, |s| s.went)).to_string()),
             None => self.note = Some(if over(e) { words::LOG_NEVER } else { words::LOG_NOT_BEGUN }.to_string()),
             Some(f) if !log_name_ok(&f) => self.note = Some(words::LOG_OUTSIDE.to_string()),
             Some(file) => {
@@ -518,8 +518,8 @@ impl View {
         if r.steps.iter().any(Step::uncounted) {
             head.push(Row::of(Tone::Dim, words::NOT_COUNTED_NOTE));
         }
-        if r.steps.iter().any(|s| s.terminal && s.log.is_none()) {
-            head.push(Row::of(Tone::Dim, words::ON_THE_TERMINAL));
+        if let Some(s) = r.steps.iter().find(|s| s.went != Went::NotSaid && s.log.is_none()) {
+            head.push(Row::of(Tone::Dim, words::no_log(s.went)));
         }
         head.push(Row::default());
 

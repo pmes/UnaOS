@@ -1,4 +1,4 @@
-# round 4: rows by name; not run: gates or check whole
+# round 5: rows by name; not run: gates or check whole
 rc=0  bash -n arroyo
 rc=0  python3 scripts/oneface-check.py ./unaos
 ONEFACE: apps=3 stria=10 aether=12 aule=0 files=789 kernel_decls=37985 findings=22 baseline=22 new=0 stale=0 -> PASS
@@ -9,7 +9,7 @@ GATE-APPEND: OK — 443 files, no statement hiding after a comment marker, none 
 rc=0  bash scripts/check-roots.sh
 GATE-ROOTS: OK — 23 binary targets, every one named by a leg of check_both
 rc=0  bash scripts/verb-alias-closure.sh ./unaos/arroyo
-VERBALIAS dispatcher=15524 groups=9 guards=3 violations=0 -> PASS
+VERBALIAS dispatcher=15449 groups=9 guards=3 violations=0 -> PASS
 rc=0  bash scripts/fixture-reachable.sh .
 DEADFIXTURE selftest.rs::run callers=1 legs_found=14 legs_declared=14 -> PASS
 rc=0  bash scripts/spec-roots.sh ./unaos
@@ -20,3 +20,11 @@ rc=0  bash scripts/knob-hygiene.sh
 ✔ HOST-LINT: toolchain=0 hostidiom=0 allowed=44
 rc=0  python3 scripts/k8-reach.py
 [92m  ✅ k8 reachability (202 knobs: 39 armed, 163 registered unarmed — 99 still TODO; env knobs: 25 option_env!, 17 named by arroyo, 4 dual-keyed with a _feats line, 4 unnamed and registered ENV)[0m
+rc=1 bash unaos/scripts/test-roots.sh .
+  zip_core::zip                          ORPHAN — no verb runs it, no RUN-BY, no registry row  [unaos/libs/fs/zip_core/tests/zip.rs]
+GATE-TESTROOTS: census suites=997 gated=114 declared=0 registered=10 orphan=873
+  aule-watch::unit                       GATED (arroyo:9462 (check_both))
+  aule-watch::writer                     GATED (arroyo:9462 (check_both))
+  aule::unit                             GATED (arroyo:9462 (check_both))
+  aule_core::unit                        GATED (arroyo:9462 (check_both))
+rc=124 bash unaos/scripts/ledger-check.sh .

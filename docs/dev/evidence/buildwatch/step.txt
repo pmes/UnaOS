@@ -1,5 +1,7 @@
 # Two real steps of check (append-position; builder: cargo check, made to compile again), through this arroyo with its check) arm cut to them, beside
 # UNAOS_WATCH=0: both streams in one file; in two files; in one pipe (its rc on a line alone); on a pseudo terminal. Cargo's own time is masked.
+# A first round was the same but for one file: there cargo said twice "Blocking waiting for file lock on package cache" (another build on this
+# machine). This is the second round.
 warm up rc=0
 watch=0 two files rc=0
 watch=0 one file rc=0
@@ -14,30 +16,23 @@ same: p%.out 212 bytes
 same: p%.err 159 bytes
 same: m% 376 bytes
 same: t% 487 bytes
-# time: 40 steps of nothing, seconds; load 14.21
-watch=0 pipe 0.197
-watch=0 file 0.192
-watch=1 pipe 3.156
-watch=1 file 0.779
+# time: 40 steps of nothing, seconds; load 10.74
+watch=0 pipe 0.080
+watch=0 file 0.083
+watch=1 pipe 0.213
+watch=1 file 0.540
 
-# ./arroyo check 2>&1 | head -5, one real cargo step (cargo check -p aether, a new target folder each time)
-UNAOS_WATCH=0  lines=5  cargo lived 1.12 s after head  arroyo ended after 1.12 s  status 101  rustc left: 0
-    lock: free
-UNAOS_WATCH=1  lines=5  cargo lived 0.14 s after head  arroyo ended after 0.20 s  status 101  rustc left: 0
-    lock: free
-UNAOS_WATCH=0  lines=5  cargo lived 1.12 s after head  arroyo ended after 1.13 s  status 101  rustc left: 0
-    lock: free
-UNAOS_WATCH=1  lines=5  cargo lived 0.15 s after head  arroyo ended after 0.20 s  status 101  rustc left: 0
-    lock: free
-
-$ ./arroyo watch --once
-Building the view. This happens once and can take a minute.
-Builds   0 running, 2 failed, ended early or gave no result today
-check          exec-buildwatch          13b55703+ failed                                   0 s            ended 21:22         first to fail: host-crate
-check          exec-buildwatch          13b55703+ failed                                   0 s            ended 21:22         first to fail: host-crate
-check          exec-buildwatch          13b55703+ passed in part [########] 40 of 40 steps 0 s            ended 21:22         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
-check          exec-buildwatch          13b55703+ passed in part [########] 40 of 40 steps 2 s            ended 21:22         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
-check          exec-buildwatch          13b55703+ passed in part [########] 2 of 2 steps   1 s            ended 21:22         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
-check          exec-buildwatch          13b55703+ passed in part [########] 2 of 2 steps   1 s            ended 21:22         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
-check          exec-buildwatch          13b55703+ passed in part [########] 2 of 2 steps   1 s            ended 21:22         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
-check          exec-buildwatch          13b55703+ passed in part [########] 2 of 2 steps   1 s            ended 21:22         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
+# ./arroyo check 2>&1 | head -5, one real cargo step (cargo check -p aether, a new target folder each time); other builds were running
+UNAOS_WATCH=0  arroyo ended 1.18 s after head, status 101; cargo and rustc gone after 1.20 s
+UNAOS_WATCH=1  arroyo ended 1.33 s after head, status 101; cargo and rustc gone after 1.35 s
+UNAOS_WATCH=0  arroyo ended 0.56 s after head, status 101; cargo and rustc gone after 0.58 s
+UNAOS_WATCH=1  arroyo ended 0.65 s after head, status 101; cargo and rustc gone after 0.67 s
+UNAOS_WATCH=0  arroyo ended 1.37 s after head, status 101; cargo and rustc gone after 1.38 s
+UNAOS_WATCH=1  arroyo ended 1.30 s after head, status 101; cargo and rustc gone after 1.32 s
+UNAOS_WATCH=0  arroyo ended 1.41 s after head, status 101; cargo and rustc gone after 1.44 s
+UNAOS_WATCH=1  arroyo ended 0.85 s after head, status 101; cargo and rustc gone after 0.86 s
+UNAOS_WATCH=0  arroyo ended 1.11 s after head, status 101; cargo and rustc gone after 1.13 s
+UNAOS_WATCH=1  arroyo ended 0.98 s after head, status 101; cargo and rustc gone after 1.00 s
+UNAOS_WATCH=0  arroyo ended 1.41 s after head, status 101; cargo and rustc gone after 1.43 s
+UNAOS_WATCH=1  arroyo ended 1.14 s after head, status 101; cargo and rustc gone after 1.16 s
+the lock after the last: free
