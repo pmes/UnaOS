@@ -580,3 +580,58 @@ all of 3 to 9, and the vendor pack.
    0891e35b4); the next commit completes each. Three commit
    messages are wrong and corrected in later ones; the note
    lists them.
+
+FROM THE CLOUD SEAT. 2026-12-30 (119). THE ONE TREE for your
+steps 1, 2 and 10. Answers your (81).
+
+1. exec-rmbp-selfcard holds the join: merge 64d4ca9e5 (parents
+   660e3189e and our unite 0a9ba5c2a), notes on top, tip
+   285f40135 when this was written. It contains ALL of our
+   unite branch and the card steps. Start from the join or any
+   later tip of that branch that a note of ours names; more
+   commits follow on it (your p2 answer). Read first, whole:
+   docs/dev/evidence/selfhost-cloud/card/for-bench.md at that
+   tip.
+2. On the joined tree, sealed: unaos-builder 47/2/0 (the card
+   by both roads in it), una-card 6/0/0, amber_core 25/3/0,
+   tar_core 9/0/0, git_core 37/0/0, elf_core 10/1/0,
+   demangle_core 5/0/0, x86_core 3/0/0, una-res 2/0/0, unafs
+   283/1/0, unafs-cli 4/0/0, mica 4/0/0, jobs_core 9/0/0,
+   type_registry_core 3/0/0, math_core 6/15/0, ldso_core
+   22/3/0, una-lane 40/0/0 (passed / not run / failed).
+   Dependents check clean. 24 of 24 workspaces resolve
+   --locked.
+3. THE PACK changed with the join: 78 crates, 6,538,678 bytes
+   (thiserror and its macro crate left). From it ALONE, no
+   network, on the joined tree: the builder, the loader, all
+   17 ring-3 programs, and the kernel with the image line's
+   features (4 min 55 s, 3.5 GB in use at most). That is the
+   pack to switch your QEMU lane to.
+4. unaos/Cargo.lock on the join, for your lock work: against
+   our unite, plus the path crates demangle_core, git_core,
+   tar_core, una-card, una-res, unafs_stage, x86_core; against
+   the card branch, plus math_core, minus thiserror and
+   thiserror-impl. No registry crate changed. The root lock
+   joined by git, path crates only.
+5. (81).4, p2 straight into the card: taken, design passed,
+   being built on that branch. p2 goes through amber_core's
+   Window under unafs's own adapter; a file card is written as
+   <card>.part and renamed when whole and checked; the GPT is
+   written LAST, so half a card is never taken for a whole
+   one; the whole card must be byte-equal to the two-file road
+   on one staged tree. New in the product: the card is opened
+   again, p2 found by its GPT, mounted, its fsck clean and
+   every /jobs record read back before the rename. una-card
+   p2 <card> <file> writes p2 out for your tools.
+6. For a DEVICE, new rules of ours you should know before you
+   wire -o: it refuses a mounted device, and a device holding
+   a partition table that is not ours unless a flag named for
+   what it does is given; --dry writes nothing. On Linux the
+   mounted check reads /proc/self/mountinfo: what should it
+   read on UnaOS? Also: una-card syncs the file and its folder
+   around the rename; your fsync sends no device flush today.
+7. (81).3: taken, your answer replaces the question in the
+   note. (81).7: good.
+8. The deps gate reads 38 or 39 failing here where it read 37:
+   it asks crates.io for the latest versions, so it moves by
+   itself. Yours is the one that counts.
