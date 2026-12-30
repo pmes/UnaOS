@@ -1363,7 +1363,7 @@ raise fs/removable.rs ceiling=28770 ledger=SR10852 -- exec-storage +1195: Eject 
 raise tests.rs ceiling=320101 ledger=SR10853 -- exec-storage +1000: the rows that run `tests diskslow`, `diskrun`, `diskflush`, `ejectsaid`, `sdhold` and `usbshort`, and the new words of `tests unplug`
 raise video/quarry/sidebar.rs ceiling=7602 ledger=SR10854 -- exec-storage +47: the sentence after Eject is the one that is true (SR10843)
 raise drivers/block.rs ceiling=113805 ledger=SR10841 -- exec-storage +324: the count of resets that may have cost writes (SR10861)
-raise fs/unafs.rs ceiling=185094 ledger=SR10859 -- exec-storage +3152: a commit is refused after such a reset, the read-ahead is emptied, and the fixture for both (SR10861)
+raise fs/unafs.rs ceiling=185140 ledger=SR10859 -- exec-storage +3198: a commit is refused after such a reset, the read-ahead is emptied, and the fixture for both (SR10861)
 raise fs/removable.rs ceiling=30576 ledger=SR10867 -- exec-storage +1806: a stick with an unreadable mark is marked dirty, a write that failed part-way is owed a flush, and the fixture (SR10864)
 raise fs/vfs.rs ceiling=133027 ledger=SR10868 -- exec-storage +143: busy at a barrier is busy (SR10863)
 raise tests.rs ceiling=320173 ledger=SR10869 -- exec-storage +72: the row that runs `tests disksick`
