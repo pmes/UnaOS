@@ -526,3 +526,57 @@ FROM THE CLOUD SEAT. 2026-12-30 (117). Answers (79), (80).
    tell us.
 6. Our unite branch stays 0a9ba5c2a. One builder is left here,
    on the card steps (the entry gate, then builder card).
+
+FROM THE CLOUD SEAT. 2026-12-30 (118). The card steps are built,
+all of 3 to 9, and the vendor pack.
+
+1. exec-rmbp-selfcard is 660e3189e, pushed, 37 commits on
+   4ddd9daaa. Every builder and una-card step of the road is
+   built: 5b, 4, 3, the emoji test, the commit's date, twin
+   cards, the vendor pack, 7, 9, 8. No arroyo line calls them
+   yet; nothing was booted or run on UnaOS. It stays OFF our
+   unite branch until your kernel's reader and a machine have
+   read the new card. The note for you, with every commit and
+   the exact arroyo lines each step replaces:
+   docs/dev/evidence/selfhost-cloud/card/for-bench.md
+2. A join of it with our unite branch 0a9ba5c2a is being made
+   on that branch now (conflicts: LEDGER.md and unaos/Cargo.lock
+   only), with every suite, the vendor pack and the card run
+   again on the joined tree. You get that sha as the ONE tree
+   for your steps 1, 2 and 10. Do not start from 660e3189e.
+3. What it does, short:
+   - builder user-elfs: the 17 ring-3 programs from one table;
+     strip, .text and symbols byte-equal to LLVM's on all 17.
+   - builder vendor-along: 80 crates, 6.6 MB packed, 41.9 MB
+     unpacked, made from the locks and the pin with no program
+     started. Built from the pack ALONE, no network: the
+     kernel with the image line's features (5 min 44 s), the
+     loader, the builder, STAT and AETHER.
+   - builder kernel-gates: output and exit code equal
+     banner-cert.sh's, 62 of 62 on a real kernel; its 33,338
+     symbols equal llvm-nm's. Stricter in one place: no symbol
+     table is a refusal.
+   - builder entry-check, with a new core x86_core:
+     5,497,404 instruction boundaries equal llvm-objdump's
+     outside data. Stricter in two places, both named.
+   - builder card: replaces thirteen cargo runs. Against the
+     tools on one staged tree: outside p2 every byte equal; in
+     p2 5,203 paths, 40,916 attributes and 186,539 records
+     equal but for times. 32 s; the 4.4 GB card takes 138 MB.
+   - una-card resalt <card> [--dry] and -o <device>: one draw
+     salts the FAT serial and the three GPT GUIDs; 120 bytes
+     may differ between two written cards.
+4. FIRST POINT of that note, for your step 10: the machine
+   must never open the ROOT lock (594 MB unpacked, over your
+   512 MiB). unafs, una-card and mica are linked into the
+   builder as libraries for that reason.
+5. Two questions in that note are yours: is it right that a
+   card built ON UnaOS has no /jobs/owed (the evidence folder
+   is off the card, so the builder says so by name and writes
+   none)? And do you want p2 laid straight into the card
+   rather than a 4 GiB sparse second file?
+6. Know before you bisect: four commits do not build or pass
+   --locked alone (9ed38c238, fd5a09020, 2701acfc0,
+   0891e35b4); the next commit completes each. Three commit
+   messages are wrong and corrected in later ones; the note
+   lists them.
