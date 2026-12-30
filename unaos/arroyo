@@ -10256,14 +10256,14 @@ esp_x86_unafs_card() {
 
 # KERNELFONT2 (rmbp-ledger B363, R85 item 12: "fonts-noto-core on the builder host"): the four Noto script faces
 # KERNELFONT's `video::text` falls back to (Arabic, Hebrew, Devanagari, Thai) are DATA the builder stages from the
-# host's packages (builder/src/main.rs KFONT_FACES / KFONT_DIRS). Run before every MEDIA build: (1) all four found in
-# a package dir or in UNAOS_FONT_DIRS -> nothing to do; (2) else `apt-get install -y fonts-noto-core` (through sudo -n
-# when not root). Both come after the pinned releases below (SR10821), which land in the gitignored target/fonts-noto/
-# with their LICENSE and are exported as UNAOS_FONT_DIRS. Nothing found or fetched -> the media still builds and the kernel says `scripts_missing=…` on the wire, as before.
+# host's packages (builder/src/main.rs KFONT_FACES / KFONT_DIRS). Run before every MEDIA build, which FETCHES NOTHING
+# (SR10828): the pinned releases below (SR10821) when target/fonts-noto/ holds them, else a package dir or UNAOS_FONT_DIRS.
+# `./arroyo fonts-fetch`, or UNAOS_FONTS_FETCH=1 on a media build, fetches: the releases, the CJK .deb, and when a release fails
+# `apt-get install -y fonts-noto-core` (R85; through sudo -n when not root). Nothing found -> the media still builds and the kernel says `scripts_missing=…` on the wire, as before.
 KFONT_NOTO_FACES=(NotoSansArabic-Regular.ttf NotoSansHebrew-Regular.ttf NotoSansDevanagari-Regular.ttf NotoSansThai-Regular.ttf)
 # SR10821 (2026-12-30): the faces come from the Noto project's own releases (github.com/notofonts/<script>), each newer than the
 # distribution package's of 2020: the release zip SHA-256 pinned, `hinted/ttf/<face>` (the same build the package carried) SHA-256 pinned.
-# They are tried FIRST; the host's package or apt (R85) is what is left when a fetch fails. One row: <repo> <release> <zip sha256> <face sha256>.
+# They come FIRST; the host's package or apt (R85) is what is left without them. One row: <repo> <release> <zip sha256> <face sha256>.
 KFONT_NOTO_RELEASES=(
     "arabic NotoSansArabic-v2.013 1301aceaea84c501cf2e6dcfb3182e2328c8eae5725817fcb239672bda7154f1 bdff3e5659d67e67def05b33f749683b9376ae819d65d3dd62ac4640b3aaef48"
     "hebrew NotoSansHebrew-v3.001 df0a71814b4e63644cf40fcc4529111b61266b7a2dafbe95068b29a7520cc3cb cdefaf8efd47045f6820928eba84db5bed7557539328952b5f828315485e02ee"
@@ -10278,6 +10278,7 @@ kfont_noto_releases() {
         read -r repo rel zsha fsha <<< "$row"; fam="${rel%%-v*}"; zip="$dir/$rel.zip"
         if [ ! -f "$dir/$fam-Regular.ttf" ] || [ "$(sha256_of "$dir/$fam-Regular.ttf")" != "$fsha" ] || [ ! -f "$dir/LICENSE" ]; then
             url="https://github.com/notofonts/${repo}/releases/download/${rel}/${rel}.zip"
+            { [ -f "$zip" ] && [ "$(sha256_of "$zip")" = "$zsha" ]; } || [ "${UNAOS_FONTS_FETCH:-0}" = 1 ] || return 1
             { [ -f "$zip" ] && [ "$(sha256_of "$zip")" = "$zsha" ]; } || curl -fsSL -m 300 -o "$zip" "$url" \
                 || { echo -e "${COLOR_YELLOW}  • FONTS: fetch failed ${url}${COLOR_RESET}"; return 1; }
             [ "$(sha256_of "$zip")" = "$zsha" ] || { echo -e "${COLOR_RED}  • FONTS: ${rel}.zip SHA-256 mismatch — refused${COLOR_RESET}"; rm -f "$zip"; return 1; }
@@ -10324,7 +10325,11 @@ ensure_kfont_noto() {
     if [ "$(UNAOS_FONT_DIRS= kfont_noto_missing)" = "$(kfont_noto_missing)" ] && kfont_noto_releases "${WORKSPACE_DIR}/target/fonts-noto"; then return 0; fi   # SR10821: a caller's own UNAOS_FONT_DIRS that carries faces wins
     local miss; miss="$(kfont_noto_missing)"
     if [ "$miss" = 0 ]; then
-        echo -e "${COLOR_GREEN}  • FONTS: the four Noto script faces are on this host (KERNELFONT2)${COLOR_RESET}"
+        echo -e "${COLOR_GREEN}  • FONTS: the four Noto script faces are on this host (KERNELFONT2), the host's own versions; ./arroyo fonts-fetch fetches the pinned releases${COLOR_RESET}"
+        return 0
+    fi
+    if [ "${UNAOS_FONTS_FETCH:-0}" != 1 ]; then
+        echo -e "${COLOR_YELLOW}⚡ FONTS: ${miss} of 4 Noto script faces missing — the media builds without them; ./arroyo fonts-fetch (or UNAOS_FONTS_FETCH=1) fetches them${COLOR_RESET}"
         return 0
     fi
     echo -e "${COLOR_YELLOW}⚡ FONTS: ${miss} of 4 Noto script faces missing — apt-get install -y fonts-noto-core (KERNELFONT2, R85)${COLOR_RESET}"
@@ -10346,7 +10351,7 @@ kfont_deb_stage() {
     shift 5
     KFONT_DEB_OK=0
     mkdir -p "$dir"; deb="$dir/${docpkg}.deb"; tmp="$dir/x"
-    if ! { [ -f "$deb" ] && [ "$(sha512_of "$deb")" = "$sha512" ]; }; then
+    if ! { [ -f "$deb" ] && [ "$(sha512_of "$deb")" = "$sha512" ]; } && [ "${UNAOS_FONTS_FETCH:-0}" = 1 ]; then   # SR10828: a wrong .deb without the knob falls to the refusal below
         curl -fsSL -m 300 -o "$deb" "$url" || { echo -e "${COLOR_RED}  • FONTS: fetch failed — media builds without the ${label} (the kernel names them on the wire)${COLOR_RESET}"; return 0; }
     fi
     [ "$(sha512_of "$deb")" = "$sha512" ] || { echo -e "${COLOR_RED}  • FONTS: .deb SHA-512 mismatch — refused, not staged${COLOR_RESET}"; rm -f "$deb"; return 0; }
@@ -10366,7 +10371,7 @@ kfont_deb_stage() {
 # GLYPHSCARD (rmbp-ledger B1010): the CJK face GLYPHS (B676) draws its Han + Hiragana line with — builder/src/main.rs
 # KFONT_FACES' NotoSansCJK-Regular.ttc, the kernel's `noto-cjk` FACES row (video/text.rs; read LATE, 64 KiB per desktop
 # service pass: 19484784 B is over FACE_MAX). Flight 38's Mac host had no package dir, so the card carried no CJK face.
-# (1) the face in UNAOS_FONT_DIRS or a package dir -> nothing to do; (2) else the Ubuntu pool fonts-noto-cjk .deb (jammy),
+# (1) the face in UNAOS_FONT_DIRS or a package dir -> nothing to do; (2) else, fetched only by `fonts-fetch` or its knob (SR10828), the Ubuntu pool fonts-noto-cjk .deb (jammy),
 # SHA-512 pinned, the face SHA-256 pinned, into the gitignored target/fonts-noto-cjk/ with the package's copyright as LICENSE
 # (the builder stages it as system/fonts/LICENSES/noto-cjk.txt). No apt: no ruling names fonts-noto-cjk on the host. Pins
 # measured 2026-10-27 by the GLYPHSCARD executor (curl of the pool .deb, 61220346 B; sha512sum / dpkg-deb -x / sha256sum).
@@ -10378,7 +10383,11 @@ KFONT_CJK_SHA256="b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd8054169
 ensure_kfont_cjk() {
     local state="host"
     if [ "$(kfont_noto_missing "$KFONT_CJK_FACE")" != 0 ]; then
-        echo -e "${COLOR_YELLOW}  • FONTS: ${KFONT_CJK_FACE} not on this host — fetching the pinned fonts-noto-cjk .deb (GLYPHSCARD B1010)${COLOR_RESET}"
+        if [ "${UNAOS_FONTS_FETCH:-0}" != 1 ] && [ ! -f "${WORKSPACE_DIR}/target/fonts-noto-cjk/fonts-noto-cjk.deb" ]; then
+            echo -e "${COLOR_YELLOW}⚡ FONTS: ${KFONT_CJK_FACE} -> ABSENT, the media builds without it; ./arroyo fonts-fetch (or UNAOS_FONTS_FETCH=1) fetches it${COLOR_RESET}"
+            return 0
+        fi
+        echo -e "${COLOR_YELLOW}  • FONTS: ${KFONT_CJK_FACE} not on this host — the pinned fonts-noto-cjk .deb (GLYPHSCARD B1010)${COLOR_RESET}"
         kfont_deb_stage "CJK face" "$KFONT_CJK_DEB_URL" "$KFONT_CJK_DEB_SHA512" "${WORKSPACE_DIR}/target/fonts-noto-cjk" fonts-noto-cjk \
             "${KFONT_CJK_FACE}=${KFONT_CJK_SHA256}"
         if [ "$KFONT_DEB_OK" = 1 ]; then state="MATCH"; else state="ABSENT ${KFONT_CJK_FACE}"; fi
@@ -15917,6 +15926,9 @@ case "${1:-}" in
     bootleg)
         bash "$WORKSPACE_DIR/scripts/boot-leg.sh" "$WORKSPACE_DIR" "${@:2}" || exit $?   # SMALLFIX7 (B501): the metal feature line BOOTED under QEMU, tests-at-boot OFF (flight 27 PREHEAP). NOT a host gate: the seat's fold gate runs it; `--judge <log>` reads a capture only
         ;;
+    fonts-fetch)   # SR10828: the only verb that fetches the Noto faces; a media build does so only with UNAOS_FONTS_FETCH=1
+        UNAOS_FONTS_FETCH=1 ensure_kfont_noto
+        ;;
     twoboot)
         # TWOBOOT (B526): the two-boot fold leg — boot 1 on a fresh volume through the first-user form to the desktop, boot 2
         # of the same image on the same volume to the login screen. `./arroyo twoboot` runs scripts/twoboot.sh (the knob set
@@ -15963,7 +15975,7 @@ case "${1:-}" in
         ;;
     *)
         echo -e "${COLOR_RED}Unknown command: $1${COLOR_RESET}"
-        echo "Usage: ./arroyo [state|x86|arm|test [secs]|test-arm [secs]|check|build|esp-x86|esp-arm|esp-jetson|esp-jetson-img|vm-image|fat-img|test-fat [part|gpt|p16|sf] [secs]|test-selfhost [part|gpt|p16|sf] [secs]|test-install [secs]|test-ptr [secs]|test-splash [secs]|test-aether-pages [secs]|kernel8|kernel8-run|kernel8-test [--desk] [secs] (the Pi desktop: ./arroyo kernel8-test --desk 300)|kernel8-install [secs]|battery|knoboff <feature> [baseline-ref]|gates [--list|--selftest]|jobs-image|twoboot [--card] [--judge <log1> [<log2> [<log3> <log4>]]]|clean]"
+        echo "Usage: ./arroyo [state|x86|arm|test [secs]|test-arm [secs]|check|build|esp-x86|esp-arm|esp-jetson|esp-jetson-img|vm-image|fat-img|test-fat [part|gpt|p16|sf] [secs]|test-selfhost [part|gpt|p16|sf] [secs]|test-install [secs]|test-ptr [secs]|test-splash [secs]|test-aether-pages [secs]|kernel8|kernel8-run|kernel8-test [--desk] [secs] (the Pi desktop: ./arroyo kernel8-test --desk 300)|kernel8-install [secs]|battery|knoboff <feature> [baseline-ref]|gates [--list|--selftest]|jobs-image|fonts-fetch|twoboot [--card] [--judge <log1> [<log2> [<log3> <log4>]]]|clean]"
         exit 1
         ;;
 esac
