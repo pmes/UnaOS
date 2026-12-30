@@ -2450,3 +2450,6 @@ SEAT ANSWERS (note 43): cloud writes ALL builder and una-card steps 3-9; bench 1
  Q3 (installer sentence): he asks "can it tell what failed?": storage builder asked what the installer knows (disk, step, cause); sentences per cause to come back to him; NOT built until he has seen them.
  Q4 (SATA self-update): NOT YET. The refusal stays. Ask again after the MBP has booted this tree and saved to its internal disk without fault.
  Whiteboard now 1 open. ==
+== 2026-12-30 DEPS: tip b7a57f826 (clean; text.rs restored: guarded-list diff vs 227eb2e6a EMPTY, checked by seat; QUEUE VENDOREDKATNOTE). font_core +33,806 = Unicode 18 ~3,785 + FreeType 2.15 30,021 (accent table 12,717); run-coding would save ~6,000 (not done; wall red). wholefile_core: two tests of 4.1 + 4.3 GB overlap (checker keeps 1.15 M full states per world); each passes alone. Reviewer spawned -> REVIEW-b7a57f826.md. ==
+== 2026-12-30 PETER: 'when can we do a rmbp boot? fine to change that file'. MY READING (narrow): 'that file' = the one-word comment in kernel video/text.rs:1144 I had told him about; deps builder ordered to re-apply it citing his yes. NOT read as leave for player.rs (to be asked with exact lines at the large join). ==
+== 2026-12-30 DEPS: tip 2d6afed7d: text.rs:1144 one word re-applied on the owner's yes; VENDOREDKATNOTE removed. Review of b7a57f826 still running. ==
