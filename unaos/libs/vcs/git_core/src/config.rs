@@ -3,7 +3,7 @@
 //
 //! git-config files (`git-config(1)`, "CONFIGURATION FILE"): sections, quoted subsections, the
 //! legacy `[section.sub]` form, keys with and without values, quoted values with `\n \t \b \" \\`
-//! escapes, backslash-newline continuation, `;`/`#` comments, whitespace folding exactly as git's
+//! escapes, backslash-newline continuation, `;`/`#` comments, whitespace inside a value kept as it is (as git 2.53 does; 2.43 made a space of a tab)
 //! parser folds it; `include.path` / `includeIf.<cond>.path` through a caller-supplied loader; typed
 //! getters (bool, int with k/m/g); and a minimal-diff editor for `set`/`unset` that leaves every
 //! other byte of the file untouched.
@@ -238,7 +238,8 @@ pub fn parse(data: &[u8], file: usize) -> Result<Parsed> {
 
 fn parse_value(r: &mut Rd<'_>) -> Result<Vec<u8>> {
     let mut v = Vec::new();
-    let (mut quote, mut comment, mut space) = (false, false, 0usize);
+    let (mut quote, mut comment) = (false, false);
+    let mut space = Vec::new(); // whitespace that is only the value's if more of it follows: kept as it was written, as git does
     loop {
         let c = r.next();
         if c == b'\n' {
@@ -252,7 +253,7 @@ fn parse_value(r: &mut Rd<'_>) -> Result<Vec<u8>> {
         }
         if isspace(c) && !quote {
             if !v.is_empty() {
-                space += 1;
+                space.push(c);
             }
             continue;
         }
@@ -260,10 +261,7 @@ fn parse_value(r: &mut Rd<'_>) -> Result<Vec<u8>> {
             comment = true;
             continue;
         }
-        for _ in 0..space {
-            v.push(b' ');
-        }
-        space = 0;
+        v.append(&mut space);
         if c == b'\\' {
             let e = r.next();
             let out = match e {
