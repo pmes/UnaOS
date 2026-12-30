@@ -335,8 +335,8 @@ fn sick_legs(d: &Disk) {
     let slow_reset = if came && reset_ms >= 7_000 && resets == 1 && !(d.closed)() { "ok" } else { "FAIL" };
     let back = (!(d.closed)() || (d.reopen)()) && read().is_ok() && back;
     let (save, save_ms, ask_ms, beat_ms) = save_leg(d);
+    let (reset_save, rs_ms, rs_resets) = reset_save_leg(d); // before `over_leg`: an overwrite that lost its file leaves saving shut
     let (over, over_ms) = over_leg(d);
-    let (reset_save, rs_ms, rs_resets) = reset_save_leg(d);
     let fine = |w: &str| !w.starts_with("FAIL");
     let word = |ok: bool| if ok { "ok" } else { "FAIL" };
     let pass = read_ok && fine(over) && fine(reset_save) && flush_ok && draw_ok && after && flush_missed && flush_next && fine(write) && fine(window) && fine(fat) && fine(buffer) && fine(slow_reset) && fine(save) && back;
