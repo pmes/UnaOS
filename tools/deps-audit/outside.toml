@@ -200,18 +200,14 @@ since = "2026-12-30"
 
 [[outside]]
 name = "MediaTek MT7925 Wi-Fi firmware"
-pinned = "20261016232915"
+pinned = "20261126112940"
 latest = "20261126112940"
 file = "unaos/firmware/mt7925.pins"
-at = "Version 20261016232915a"
+at = "Version 20261126112940a"
 read = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/WHENCE"
 probe = "page"
 match = 'WIFI_MT7925_PATCH_MCU_1_1_hdr\.bin\nVersion: (\d+)'
-how = "SHA-256 of files the operator keeps; no bytes in the tree"
-held = "the files are the owner's and are not in the tree; the pin follows them"
-needs = "the owner's files"
-releases = "the owner, when the new files are there"
-since = "2026-12-30"
+how = "SHA-256; the operator fetches the files, no bytes in the tree"
 
 [[outside]]
 name = "Broadcom b43 firmware"
