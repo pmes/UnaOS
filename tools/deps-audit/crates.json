@@ -76,7 +76,7 @@
   "smoltcp": ["0.14.0", null],
   "sourceview5": ["0.11.3", null],
   "spin": ["0.12.3", null],
-  "syn": ["3.0.12", null],
+  "syn": ["3.0.13", null],
   "sysinfo": ["0.40.5", null],
   "taffy": ["0.17.0", null],
   "tempfile": ["3.27.0", null],

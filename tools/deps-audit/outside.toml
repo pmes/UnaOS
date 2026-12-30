@@ -19,7 +19,7 @@
 # WHAT A PIN IS: a thing fetched, a source something is generated or ported from, a program whose ANSWERS a test compares with.
 # A file that is only an INPUT of a test (a stream, a font, a certificate), whatever wrote it, has no newer version.
 asked = "2026-12-30"
-failed = "2026-12-30: h264_core test files, AV1 specification tables (av1_core)"
+failed = ""
 
 [[outside]]
 name = "Rust toolchain"
@@ -482,7 +482,7 @@ probe = "bytes"
 [[outside]]
 name = "h264_core test files"
 pinned = "SHA-256 list"
-latest = "same"
+latest = "same; 27 of 42 are over 4 MB and were only asked for"
 file = "unaos/libs/media/h264_core/tests/vectors.txt"
 at = "http"
 read = "the address on each line"
