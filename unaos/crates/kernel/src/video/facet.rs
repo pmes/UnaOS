@@ -239,6 +239,9 @@ pub enum FacetError {
     NoWindow(&'static str),
     /// PIXELCORE: `pixel_core::decode` refused a non-PNG file. Carries its own reason.
     Pixel(pixel_core::Error),
+    /// DOCSIZE (SR10663): the picture is being drawn by its own task; who asked is told when it is there ([`svg_landed`]).
+    #[cfg(feature = "svg")]
+    Drawing,
 }
 
 impl FacetError {
@@ -271,6 +274,8 @@ impl FacetError {
             }
             FacetError::OutOfMemory(n) => alloc::format!("alloc({} bytes)", n),
             FacetError::NoWindow(w) => alloc::format!("no-window({})", w),
+            #[cfg(feature = "svg")]
+            FacetError::Drawing => String::from("drawing-the-picture"),
             FacetError::Pixel(e) => alloc::format!("pixel_core-{}", e).chars().map(|c| if c == ' ' { '-' } else { c }).collect(),
         }
     }
@@ -1100,6 +1105,8 @@ pub fn request_open(path: &str) {
 pub fn session_end() {
     *PENDING.lock() = None;
     CMDS.lock().clear();
+    #[cfg(feature = "svg")]
+    { *SVG.lock() = None; }
 }
 
 /// Why the last open was refused; "" = it opened (a fixture clears it first with `take`).
@@ -1152,6 +1159,8 @@ pub fn service() {
         drag_poll();
     }
     anim::tick(); // QUARRY2 (B336): step an animated image's frames
+    #[cfg(feature = "svg")]
+    svg_service();
 }
 
 /// Is Facet's window live?
@@ -1583,6 +1592,7 @@ fn decode_foreign(
         }
         bytes.extend_from_slice(&b);
     }
+    #[cfg(feature = "svg")] if pixel_core::sniff(&bytes) == Some(pixel_core::Format::Svg) { return svg_reduced(bytes, bw, bh); } // DOCSIZE (SR10663): never on the desktop's pass
     let mut img = pixel_core::decode_first_frame(&bytes).map_err(FacetError::Pixel)?; icc_open(path, &mut img);
     drop(bytes);
     reduce_rgba(&img, bw, bh)
@@ -2361,5 +2371,121 @@ fn close_hook(_id: wm::WinId, surf: usize) {
     if seated {
         DRAG_ON.store(false, Ordering::Relaxed);
         closed_free();
+    }
+}
+
+// ── DOCSIZE (LEDGER SR10663) — FILE-TAIL. An SVG is a program that draws: its budget is up to a tenth of a second of a fast
+// core with floating-point hardware, and the kernel's soft floats are slower. `facet::service`, Quick Look and the columns
+// view all decode from the desktop's own pass, so an SVG is drawn by a task of its own on a worker core; the pass is told
+// [`FacetError::Drawing`] and asks again when it is there. The last picture drawn is kept a little while, by its bytes' CRC, so
+// that whoever asks next (the same file in two views) does not draw it again.
+
+/// The task's stack: 32 KiB of svg_core's own budget, the reader and one interrupt above and below it.
+#[cfg(feature = "svg")]
+const SVG_STACK: usize = 96 * 1024;
+#[cfg(feature = "svg")]
+const SVG_KEEP_MS: u64 = 10_000;
+
+#[cfg(feature = "svg")]
+struct SvgJob {
+    key: (usize, u32),
+    bytes: Vec<u8>,
+    out: Option<Result<pixel_core::Image, pixel_core::Error>>,
+    at: u64,
+}
+#[cfg(feature = "svg")]
+static SVG: crate::sync::Mutex<Option<SvgJob>> = crate::sync::Mutex::new(None);
+/// The task is drawing (its bytes are with it, and `SVG` may have been emptied by a Log Out meanwhile).
+#[cfg(feature = "svg")]
+static SVG_BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[cfg(feature = "svg")]
+static SVG_DONE: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "svg")]
+static SVG_SEEN: AtomicU32 = AtomicU32::new(0);
+
+/// The picture of these bytes, reduced; [`FacetError::Drawing`] until the task has drawn it.
+#[cfg(feature = "svg")]
+fn svg_reduced(bytes: Vec<u8>, bw: usize, bh: usize) -> Result<(Ihdr, usize, usize, usize, Vec<u32>), FacetError> {
+    let key = (bytes.len(), crate::video::png::crc32(&bytes));
+    let now = crate::arch::ms() as u64;
+    let mut g = SVG.lock();
+    if let Some(j) = g.as_mut().filter(|j| j.key == key) {
+        return match &j.out {
+            Some(Ok(img)) => {
+                j.at = now;
+                reduce_rgba(img, bw, bh)
+            }
+            Some(Err(e)) => Err(FacetError::Pixel(*e)),
+            None => Err(FacetError::Drawing),
+        };
+    }
+    // One at a time: who is waiting for another is told when that one is done, and asks again.
+    if SVG_BUSY.swap(true, Ordering::AcqRel) {
+        return Err(FacetError::Drawing);
+    }
+    #[cfg(target_arch = "x86_64")]
+    let cpu = crate::arch::smp::worker_cpu(0);
+    #[cfg(target_arch = "aarch64")]
+    let cpu = crate::arch::sched::worker_cpu_apart();
+    let Some(cpu) = cpu else {
+        // No core but the desktop's own: drawn here, as every picture was.
+        SVG_BUSY.store(false, Ordering::Release);
+        drop(g);
+        serial_println!("[facet] svg bytes={} on=inline (no worker core)", bytes.len());
+        let img = pixel_core::decode_first_frame(&bytes).map_err(FacetError::Pixel)?;
+        return reduce_rgba(&img, bw, bh);
+    };
+    *g = Some(SvgJob { key, bytes, out: None, at: now });
+    drop(g);
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::sched::spawn_stack("facet-svg", svg_task, cpu, cpu, crate::arch::sched::PRIO_NORMAL, SVG_STACK);
+    #[cfg(target_arch = "aarch64")]
+    crate::arch::sched::spawn_stack("facet-svg", svg_task, cpu, cpu, SVG_STACK);
+    Err(FacetError::Drawing)
+}
+
+/// One picture, then exit.
+#[cfg(feature = "svg")]
+fn svg_task(cpu: usize) {
+    let t0 = crate::arch::ms() as u64;
+    let job = SVG.lock().as_mut().map(|j| (j.key, core::mem::take(&mut j.bytes)));
+    if let Some((key, bytes)) = job {
+        let out = pixel_core::decode_first_frame(&bytes);
+        drop(bytes);
+        let now = crate::arch::ms() as u64;
+        serial_println!("[facet] svg bytes={} on=worker cpu={} {} ms={}", key.0, cpu, if out.is_ok() { "DRAWN" } else { "REFUSED" }, now.saturating_sub(t0));
+        // Not there any more: the person who asked has logged out.
+        if let Some(j) = SVG.lock().as_mut().filter(|j| j.key == key) {
+            j.out = Some(out);
+            j.at = now;
+        }
+    }
+    SVG_BUSY.store(false, Ordering::Release);
+    SVG_DONE.fetch_add(1, Ordering::AcqRel);
+}
+
+/// How many pictures the task has drawn: a view that was told [`FacetError::Drawing`] draws itself again when this moves.
+#[cfg(feature = "svg")]
+pub fn svg_landed() -> u32 {
+    SVG_DONE.load(Ordering::Acquire)
+}
+
+/// Facet's own pass: open again what was told `Drawing`, and let an old picture go.
+#[cfg(feature = "svg")]
+fn svg_service() {
+    let n = svg_landed();
+    if SVG_SEEN.swap(n, Ordering::AcqRel) != n {
+        let again = if VIEW.lock().is_none() && is_open() { shown() } else { String::new() };
+        if !again.is_empty() {
+            open_path(&again);
+        }
+    }
+    if SVG_BUSY.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Some(mut g) = SVG.try_lock() {
+        if g.as_ref().is_some_and(|j| (crate::arch::ms() as u64).saturating_sub(j.at) > SVG_KEEP_MS) {
+            *g = None;
+        }
     }
 }

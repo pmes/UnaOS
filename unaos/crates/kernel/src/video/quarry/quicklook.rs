@@ -419,7 +419,7 @@ pub(super) fn service() {
         return;
     }
     super::poster::service();
-    let n = super::poster::landed();
+    let n = arrived();
     if POSTERS.swap(n, Ordering::AcqRel) != n && is_open() {
         rerender(); // STRIACUT (SR10301): a film's poster landed
     }
@@ -441,6 +441,14 @@ pub(super) fn service() {
         Req::Close => close("key"),
         Req::Show(p) => show(&p),
     }
+}
+
+/// What a card may have been drawn without, and is there now: a film's poster, or an SVG its task has drawn (SR10663).
+pub(super) fn arrived() -> u32 {
+    #[cfg(all(feature = "facet", feature = "svg"))]
+    return super::poster::landed().wrapping_add(crate::video::facet::svg_landed());
+    #[cfg(not(all(feature = "facet", feature = "svg")))]
+    super::poster::landed()
 }
 
 /// VIDEOPLAYER (B434): draw the panel's current file again (a film's poster landed).
