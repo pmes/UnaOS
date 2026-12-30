@@ -973,7 +973,7 @@ fn image_source(vm: &mut Vm, v: &Value, iname: &str, method: &str) -> JsResult<O
     let Some(o) = v.as_object() else { return type_err(vm) };
     if let Some(el) = dom::node_of(vm, v) {
         if tag_is(el, "img") {
-            let src = attr_value(el, "src").and_then(|x| dom::resolve_url(dom::node_document(el), &x));
+            let src = super::html::img_selected_url(el);
             let Some((img, u)) = src.and_then(|u| Some((crate::images::get(&u)?, u))) else { return Ok(None) };
             return Ok(Some(Bitmap { w: img.width() as usize, h: img.height() as usize, rgba: Rc::new(img.as_raw().clone()), theirs: crate::images::theirs(&u) }));
         }

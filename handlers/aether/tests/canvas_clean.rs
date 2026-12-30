@@ -15,8 +15,6 @@ mod loopback; // SR1885: no request leaves this computer
 const CHROMIUM: &str = include_str!("../../../docs/dev/evidence/wave36-seat/aetherwin/w9.txt");
 const PNG: &[u8] = include_bytes!("data/clean/dot.png");
 
-/// Where Aether is stricter than Chromium: it asks for no leave yet (AETHER-IMG-CROSSORIGIN, AETHER-MEDIA-CORS).
-const STRICTER: [&str; 2] = ["another, crossorigin", "film of another, crossorigin"];
 /// Not made here: the stream is refused whole, and the last row is of what is always given.
 const NOT_ASKED: [&str; 2] = ["stream", "put on a tainted one, measured"];
 
@@ -119,8 +117,7 @@ fn as_chromium_every_source_by_every_way() {
         rows += 1;
         let name = want.rsplit_once(" | ").unwrap().0;
         let got = said.lines().find(|l| l.rsplit_once(" | ").is_some_and(|r| r.0 == name)).unwrap_or("no row");
-        let strict = STRICTER.iter().any(|s| name.starts_with(&format!("{s} |"))) && got.ends_with("| SecurityError SecurityError SecurityError");
-        if got != want && !strict {
+        if got != want {
             wrong.push(format!("chromium {want}\n  aether {got}"));
         }
     }

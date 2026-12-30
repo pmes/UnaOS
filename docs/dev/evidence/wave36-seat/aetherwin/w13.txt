@@ -1,0 +1,28 @@
+ | leave on all | loadedmetadata,loadeddata,ended | no error | SecurityError
+ | leave on first | loadedmetadata,loadeddata,ended | no error | SecurityError
+ | leave on later | loadedmetadata,loadeddata,ended | no error | SecurityError
+ | leave on none | loadedmetadata,loadeddata,ended | no error | SecurityError
+anonymous | leave on all | loadedmetadata,loadeddata,ended | no error | read
+anonymous | leave on first | error,play NotSupportedError | 4  | read
+anonymous | leave on later | error,play NotSupportedError | 4  | read
+anonymous | leave on none | error,play NotSupportedError | 4  | read
+done
+/v?leave=all range=bytes=0- origin=None
+/v?leave=all range=bytes=500- origin=None
+/v?leave=all range=bytes=1000- origin=None
+/v?leave=first range=bytes=0- origin=None
+/v?leave=first range=bytes=500- origin=None
+/v?leave=first range=bytes=1000- origin=None
+/v?leave=later range=bytes=0- origin=None
+/v?leave=later range=bytes=500- origin=None
+/v?leave=later range=bytes=1000- origin=None
+/v?leave=none range=bytes=0- origin=None
+/v?leave=none range=bytes=500- origin=None
+/v?leave=none range=bytes=1000- origin=None
+/v?leave=all range=bytes=0- origin=http://a.localhost:P
+/v?leave=all range=bytes=500- origin=http://a.localhost:P
+/v?leave=all range=bytes=1000- origin=http://a.localhost:P
+/v?leave=first range=bytes=0- origin=http://a.localhost:P
+/v?leave=first range=bytes=500- origin=http://a.localhost:P
+/v?leave=later range=bytes=0- origin=http://a.localhost:P
+/v?leave=none range=bytes=0- origin=http://a.localhost:P

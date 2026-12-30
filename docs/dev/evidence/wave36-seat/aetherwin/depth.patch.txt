@@ -1,0 +1,237 @@
+diff --git a/handlers/aether/src/js/mod.rs b/handlers/aether/src/js/mod.rs
+index 1d155e287..bee17c40c 100644
+--- a/handlers/aether/src/js/mod.rs
++++ b/handlers/aether/src/js/mod.rs
+@@ -45,7 +45,7 @@
+ //! per-task instruction budget turns a runaway script into a reported, uncatchable termination.
+ 
+ /// AETHERAPIS (SR145): HTML §6.4 user activation (sticky, transient, history-action).
+-pub mod activation;
++pub mod activation; pub(crate) mod stack_room;
+ // AETHERSTYLE3B (SR115): the Web Animations API and the typed transition / animation events.
+ pub mod animations;
+ /// AETHERAPIS (SR145): the Clipboard API over the shell's clipboard seam.
+@@ -630,6 +630,10 @@ pub(crate) fn stack_empty() -> bool {
+ /// "Invoke a callback function" + "clean up after running script": calls `f`, reports an exception it
+ /// throws, and performs a microtask checkpoint if that emptied the stack. Returns the completion.
+ pub(crate) fn invoke(vm: &mut Vm, label: &str, f: &Value, this: &Value, args: &[Value]) -> Option<Value> {
++    if page(|p| p.depth) >= stack_room::MOST {
++        crate::ledger::record_js("callbacks-too-deep");
++        return None; // SR1951: not called, and nobody is told: that would be one more
++    }
+     let r = enter(vm, label, |vm| vm.call(f, this, args));
+     let out = match r {
+         Some(Ok(v)) => Some(v),
+@@ -855,7 +859,7 @@ impl Engine {
+         fullscreen::reset();
+         clipboard::reset();
+         page(|p| p.time_origin = crate::event_loop::now_ms());
+-        let mut vm = Vm::new(Box::new(host::AetherHost::default()));
++        let mut vm = Vm::new(Box::new(host::AetherHost::default())); vm.stack_floor = stack_room::floor(); // SR1951
+         vm.interrupt = crate::remote_frame::kill_flag(); // SR1743: a frame that is over stops at its next instruction
+         vm.track_rejections = true;
+         idl::install_domexception(&mut vm);
+diff --git a/handlers/aether/src/js/stack_room.rs b/handlers/aether/src/js/stack_room.rs
+new file mode 100644
+index 000000000..c89608c99
+--- /dev/null
++++ b/handlers/aether/src/js/stack_room.rs
+@@ -0,0 +1,75 @@
++// SPDX-License-Identifier: LGPL-3.0-or-later
++// Copyright (C) 2026 The Architect & Una
++
++//! AETHER-NESTED-DISPATCH-DEPTH (LEDGER SR1951): a page never runs the program out of stack.
++//!
++//! CHARTER: Aether, engine.
++//!
++//! Script calls the platform, the platform calls script: a click handler that clicks, a reaction that sets off itself, a `toString`
++//! that asks for itself. A thread that runs out of stack ends the whole program, every tab of it. Two rules hold that off.
++//! [`MOST`] callbacks of the platform's run inside one another and the next one is not called, as in Chromium (w4.txt: 43 and 44).
++//! And every call of the VM's starts only while the thread has room left (`Vm::stack_floor`), else it throws the RangeError script
++//! knows from a function that calls itself.
++
++use std::cell::Cell;
++
++/// Callbacks inside one another, the script that is at the bottom with them.
++pub const MOST: u32 = 44;
++
++/// The addresses of this thread's stack: the lowest, and how many bytes there are.
++#[cfg(target_os = "linux")]
++fn bounds() -> Option<(usize, usize)> {
++    use std::ffi::{c_int, c_ulong, c_void};
++    /// Larger than any `pthread_attr_t` there is (64 bytes on aarch64).
++    #[repr(C, align(16))]
++    struct Attr([u8; 256]);
++    unsafe extern "C" {
++        fn pthread_self() -> c_ulong;
++        fn pthread_getattr_np(t: c_ulong, a: *mut Attr) -> c_int;
++        fn pthread_attr_getstack(a: *const Attr, at: *mut *mut c_void, size: *mut usize) -> c_int;
++        fn pthread_attr_destroy(a: *mut Attr) -> c_int;
++    }
++    let (mut a, mut at, mut size) = (Attr([0; 256]), std::ptr::null_mut(), 0usize);
++    // SAFETY: the thread's own attributes, into a place large enough for them, freed before it goes.
++    unsafe {
++        if pthread_getattr_np(pthread_self(), &mut a) != 0 {
++            return None;
++        }
++        let ok = pthread_attr_getstack(&a, &mut at, &mut size) == 0;
++        pthread_attr_destroy(&mut a);
++        ok.then_some((at as usize, size))
++    }
++}
++
++#[cfg(target_os = "macos")]
++fn bounds() -> Option<(usize, usize)> {
++    use std::ffi::c_void;
++    unsafe extern "C" {
++        fn pthread_self() -> *mut c_void;
++        fn pthread_get_stackaddr_np(t: *mut c_void) -> *mut c_void;
++        fn pthread_get_stacksize_np(t: *mut c_void) -> usize;
++    }
++    // SAFETY: questions about the calling thread; the address is the stack's highest.
++    let (top, size) = unsafe { (pthread_get_stackaddr_np(pthread_self()) as usize, pthread_get_stacksize_np(pthread_self())) };
++    Some((top.checked_sub(size)?, size))
++}
++
++#[cfg(not(any(target_os = "linux", target_os = "macos")))]
++fn bounds() -> Option<(usize, usize)> {
++    None
++}
++
++/// Below this no call of script starts on this thread. A quarter of the stack is left for what the platform does when it is called
++/// there (a parse, a layout). 0 when the system does not say.
++pub fn floor() -> usize {
++    thread_local! {
++        static FLOOR: Cell<Option<usize>> = const { Cell::new(None) };
++    }
++    FLOOR.with(|f| {
++        f.get().unwrap_or_else(|| {
++            let v = bounds().map_or(0, |(low, size)| low + size / 4);
++            f.set(Some(v));
++            v
++        })
++    })
++}
+diff --git a/handlers/aether/src/workers/dedicated.rs b/handlers/aether/src/workers/dedicated.rs
+index ff6b265c0..706da0f0c 100644
+--- a/handlers/aether/src/workers/dedicated.rs
++++ b/handlers/aether/src/workers/dedicated.rs
+@@ -767,6 +767,7 @@ fn next_due(vm: &Vm) -> Option<f64> {
+ fn build(sp: &Spawn, shared: &Shared) -> Vm {
+     let ctx = rebase(sp.ctx.clone(), &sp.url);
+     let mut vm = Vm::new(Box::new(WorkerHost { url: sp.url.clone(), modules: 0, ctx }));
++    vm.stack_floor = crate::js::stack_room::floor();
+     // terminate() interrupts the running script at its next instruction (js_core vm/interp.rs run_inner).
+     vm.interrupt = Some(shared.kill.clone());
+     js_core::builtins::host::install_host_globals(&mut vm);
+diff --git a/handlers/aether/src/workers/mod.rs b/handlers/aether/src/workers/mod.rs
+index f97713e2b..0a3a5a848 100644
+--- a/handlers/aether/src/workers/mod.rs
++++ b/handlers/aether/src/workers/mod.rs
+@@ -32,6 +32,7 @@ pub fn spawn_worker() -> (Worker, Receiver<String>) {
+         .stack_size(8 << 20)
+         .spawn(move || {
+             let mut vm = js_core::vm::Vm::new(Box::new(js_core::vm::NullHost));
++            vm.stack_floor = crate::js::stack_room::floor(); // SR1951
+             vm.budget = None;
+             while let Ok(msg) = rx_in.recv() {
+                 vm.budget = Some(crate::js::TASK_BUDGET);
+diff --git a/handlers/aether/src/workers/realm.rs b/handlers/aether/src/workers/realm.rs
+index 918be397d..01d4dc236 100644
+--- a/handlers/aether/src/workers/realm.rs
++++ b/handlers/aether/src/workers/realm.rs
+@@ -310,6 +310,7 @@ pub(crate) fn enter(rc: RealmCtx) {
+ /// Builds the realm and evaluates the worker script. Answers the realm, or the evaluation error.
+ fn build(rc: &RealmCtx, script: &str) -> Result<Vm, String> {
+     let mut vm = Vm::new(Box::new(SwHost));
++    vm.stack_floor = crate::js::stack_room::floor();
+     js_core::builtins::host::install_host_globals(&mut vm);
+     install_shared(&mut vm);
+     let g = vm.realm().global;
+diff --git a/unaos/libs/web/js_core/src/vm/coroutine.rs b/unaos/libs/web/js_core/src/vm/coroutine.rs
+index c097e3420..a2aaa1762 100644
+--- a/unaos/libs/web/js_core/src/vm/coroutine.rs
++++ b/unaos/libs/web/js_core/src/vm/coroutine.rs
+@@ -152,7 +152,7 @@ impl Vm {
+             Some(s) => s,
+             None => return self.throw_type("generator is not suspended"),
+         };
+-        if self.frames.len() + self.native_depth >= self.max_depth {
++        if self.too_deep() {
+             if let Kind::Coroutine(c) = &mut self.heap.get_mut(co).kind {
+                 c.frame = Some(saved);
+                 c.state = if started { CoroState::SuspendedYield } else { CoroState::SuspendedStart };
+diff --git a/unaos/libs/web/js_core/src/vm/interp.rs b/unaos/libs/web/js_core/src/vm/interp.rs
+index fb9f21dac..81d46a97c 100644
+--- a/unaos/libs/web/js_core/src/vm/interp.rs
++++ b/unaos/libs/web/js_core/src/vm/interp.rs
+@@ -1408,7 +1408,7 @@ impl Vm {
+             let fo = *fo;
+             if let Kind::Function(fd) = &self.heap.get(fo).kind {
+                 if !self.heap.get(fo).class_ctor {
+-                    if self.frames.len() + self.native_depth >= self.max_depth {
++                    if self.too_deep() {
+                         return self.throw_range("Maximum call stack size exceeded");
+                     }
+                     let code = fd.code.clone();
+@@ -1471,7 +1471,7 @@ impl Vm {
+         }
+         let fo = callee.as_object().unwrap();
+         if let Kind::Function(fd) = &self.heap.get(fo).kind {
+-            if self.frames.len() + self.native_depth >= self.max_depth {
++            if self.too_deep() {
+                 return self.throw_range("Maximum call stack size exceeded");
+             }
+             let code = fd.code.clone();
+diff --git a/unaos/libs/web/js_core/src/vm/mod.rs b/unaos/libs/web/js_core/src/vm/mod.rs
+index d40f3bd09..888b19141 100644
+--- a/unaos/libs/web/js_core/src/vm/mod.rs
++++ b/unaos/libs/web/js_core/src/vm/mod.rs
+@@ -130,6 +130,8 @@ pub struct Vm {
+     pub wk: WellKnown,
+     pub host: Box<dyn Host>,
+     pub max_depth: usize,
++    /// The lowest address of the thread's stack a call may start at (SR1951); 0: the host does not say, and `max_depth` alone holds.
++    pub stack_floor: usize,
+     /// Local time zone rule (POSIX TZ data); None defers LocalTZA to the host.
+     pub tz: Option<crate::tz::PosixTz>,
+     /// Longest string (in UTF-16 code units) the engine builds; longer results throw a RangeError.
+@@ -214,6 +216,7 @@ impl Vm {
+             wk,
+             host,
+             max_depth: 1800,
++            stack_floor: 0,
+             tz: None,
+             max_string_len: (1 << 29) - 24,
+             out_of_memory: false,
+@@ -641,8 +644,16 @@ impl Vm {
+         r
+     }
+ 
++    /// Whether one more call is one too many: by their number, or by what is left of the thread's stack. A call that goes through
++    /// native code takes from a hundred bytes to many thousand, so the number alone does not hold (SR1951).
++    #[inline]
++    pub fn too_deep(&self) -> bool {
++        let here = 0u8;
++        self.frames.len() + self.native_depth >= self.max_depth || (core::hint::black_box(&here) as *const u8 as usize) < self.stack_floor
++    }
++
+     fn call_at_inner(&mut self, base: usize, argc: usize, new_target: Value, construct: bool) -> JsResult<Value> {
+-        if self.frames.len() + self.native_depth >= self.max_depth {
++        if self.too_deep() {
+             return self.throw_range("Maximum call stack size exceeded");
+         }
+         let fo = match &self.stack[base] {
+diff --git a/unaos/libs/web/js_core/src/vm/names.rs b/unaos/libs/web/js_core/src/vm/names.rs
+index e63f8c8b6..009790555 100644
+--- a/unaos/libs/web/js_core/src/vm/names.rs
++++ b/unaos/libs/web/js_core/src/vm/names.rs
+@@ -629,7 +629,7 @@ impl Vm {
+         let nlocals = code.nlocals as usize;
+         self.stack.resize(base + 2 + nlocals, Value::Undefined);
+         let hb = self.handlers.len();
+-        if self.frames.len() + self.native_depth >= self.max_depth {
++        if self.too_deep() {
+             self.stack.truncate(base);
+             return self.throw_range("Maximum call stack size exceeded");
+         }

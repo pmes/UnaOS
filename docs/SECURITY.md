@@ -946,7 +946,8 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   Stria is the second wall (SR2018): it opens `file://` with a whole path, and a `mediasource:` journal only in the one folder it was told.
 - [x] **What a page draws of another site it does not read back (AETHER-CANVAS-CLEAN, LEDGER SR2019): cured, unflown.** A canvas that a
   picture or a film of another origin was drawn on gives script no pixel, by any road, and what is made of it neither. Whose a picture
-  is goes by where it came from and not by its address alone (`images/whose.rs`). Until Aether asks with CORS, no leave counts.
+  is goes by where it came from and not by its address alone (`images/whose.rs`). What says `crossorigin` is asked for with CORS
+  (SR2022) and kept under a name of its own, by who asked and how; with the other site's leave it is read, without it not shown.
 - [x] **A page in its own sandbox is nobody's (AETHER-TOP-SANDBOX, LEDGER SR2020): cured, unflown.** A page of the tab whose policy says
   `sandbox` has an origin no other has, no storage, no cookies and no name of its site, unless `allow-same-origin` says so; no script
   without `allow-scripts`; its frames are in the sandbox with it. One rule reads the directive for a tab and a frame
