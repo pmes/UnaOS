@@ -173,7 +173,7 @@ fn both_trees_are_on_p1_and_the_card_repeats() {
     {
         std::os::unix::fs::symlink("/dev/null", dir.join("device")).unwrap();
         let (ok, said, _) = dated("device", "1");
-        assert!(!ok && said.contains("0 sectors, and the card needs") && said.contains("no whole card"), "{said}");
+        assert!(!ok && said.contains("it is no disk but a character device"), "{said}");
         assert!(dir.join("device").is_symlink(), "una-card removed the device");
     }
     let (ok, said, _) = dated("c.img", "yesterday");

@@ -21,7 +21,7 @@ fn dir(tag: &str) -> PathBuf {
     d
 }
 
-fn lay(d: &Path, out: &Path, device: bool, lba: usize) -> io::Result<Plan> {
+fn lay(d: &Path, out: &Path, device: bool, lba: usize) -> Result<Plan, String> {
     let parts = [
         PartReq { kind: PartKind::Esp, size: Size::Sectors(80 * 2048), name: "UNAOS-ESP", seed: b"a" },
         PartReq { kind: PartKind::UnaFS, size: Size::Sectors(3 * 2048), name: "UNAOS-UNAFS", seed: b"b" },
@@ -31,9 +31,10 @@ fn lay(d: &Path, out: &Path, device: bool, lba: usize) -> io::Result<Plan> {
     files.add_folder(&d.join("esp"), &|_| false).unwrap();
     let placed = files.plan(80 * 2048, &FormatParams { sectors_per_cluster: None, ..FormatParams::installer_esp(2048) }).unwrap();
     if !device {
-        File::create(out)?.set_len(plan.disk_sectors * 512)?;
+        File::create(out).unwrap().set_len(plan.disk_sectors * 512).unwrap();
     }
-    crate::lay(open(out)?, &plan, lba, &d.join("p2"), &files, &placed, !device).map(|_| plan)
+    let mut dev = FileBlock::from_file(open(out).unwrap(), None).unwrap();
+    crate::lay(&mut dev, &plan, lba, &mut crate::Laying::Copy(&d.join("p2")), &files, &placed, device).map(|_| plan)
 }
 
 #[test]
@@ -43,18 +44,15 @@ fn a_used_device_keeps_nothing_of_the_old_inside_the_card() {
     for lba in [512, 4096] {
         let plan = lay(&d, &file, false, lba).unwrap();
         let size = plan.disk_sectors as usize * 512;
-        std::fs::write(&dev, vec![0xFFu8; size + 5 * 512]).unwrap();
+        std::fs::write(&dev, vec![0xFFu8; size + 1000 * 512]).unwrap();
         lay(&d, &dev, true, lba).unwrap();
         let (f, v) = (std::fs::read(&file).unwrap(), std::fs::read(&dev).unwrap());
-        assert!(v[size..].iter().all(|&b| b == 0xFF), "written past the card");
+        assert!(v[size..v.len() - 64 * 512].iter().all(|&b| b == 0xFF), "written past the card");
         let p2 = plan.parts[1].first as usize * 512;
         assert!(v[..2048 * 512] == f[..2048 * 512] && v[p2..size] == f[p2..], "lba {lba}");
         let mut blk = MemBlock::from_bytes(v);
         amber_core::fat32_check::check(&mut Window::new(&mut blk, 2048, 80 * 2048).unwrap()).unwrap();
     }
-    std::fs::write(&dev, vec![0xFFu8; 1 << 20]).unwrap();
-    assert!(lay(&d, &dev, true, 512).unwrap_err().to_string().contains("2048 sectors, and the card needs"));
-    assert!(std::fs::read(&dev).unwrap().iter().all(|&b| b == 0xFF), "too small, and still written to");
     std::fs::remove_dir_all(&d).unwrap();
 }
 

@@ -64,6 +64,9 @@ pub fn resalt(path: &Path, dry: bool) -> Result<(), String> {
 }
 
 fn resalt_with(path: &Path, dry: bool, draw: &[u8; DRAW]) -> Result<Vec<String>, String> {
+    if !dry && cfg!(target_os = "linux") && is_device(path) {
+        crate::device::free(path).map_err(|e| format!("{e}; the card is untouched"))?;
+    }
     let open = if dry { File::open(path) } else { open(path) };
     let mut card = open.and_then(|f| FileBlock::from_file(f, None)).map_err(|e| format!("not opened: {e}; the card is untouched"))?;
     let new = salt::resalt(&mut card, draw).map_err(|e| format!("{e}; the card is untouched"))?;
