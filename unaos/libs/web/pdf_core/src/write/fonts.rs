@@ -335,9 +335,9 @@ fn flate_stream(mut d: Dict, raw: Vec<u8>) -> Stream {
     match flate(&raw) {
         Some(z) => {
             d.insert(b"Filter".to_vec(), name(b"FlateDecode"));
-            Stream { dict: d, data: z }
+            Stream::new(d, z)
         }
-        None => Stream { dict: d, data: raw },
+        None => Stream::new(d, raw),
     }
 }
 

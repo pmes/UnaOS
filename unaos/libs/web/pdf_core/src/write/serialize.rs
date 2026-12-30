@@ -348,7 +348,18 @@ impl<'a> Edit<'a> {
     pub fn get(&self, r: Ref) -> Object {
         match self.changed.get(&r.num) {
             Some((_, o)) => o.clone(),
-            None => self.doc.resolve(r).unwrap_or(Object::Null),
+            None => self.doc.resolve(r).map_or(Object::Null, |o| self.here(o)),
+        }
+    }
+
+    /// `o` with its bytes, if it is a stream that is still in the file.
+    fn here(&self, o: Object) -> Object {
+        match o {
+            Object::Stream(s) if s.far.is_some() => match s.coded(self.doc.meter()) {
+                Ok(data) => Object::Stream(crate::Stream::new(s.dict, data)),
+                Err(_) => Object::Null,
+            },
+            o => o,
         }
     }
 

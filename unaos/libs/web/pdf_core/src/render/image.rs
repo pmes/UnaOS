@@ -8,13 +8,14 @@
 //! `filters::bilevel_rows` and take the stencil or bpc-1 sample path (PDFFAX SR331; a feature their decoders refuse is
 //! refused by its name). JPXDecode goes through `filters::jpx` (PDFJPX SR335) to 8-bit samples mapped here by `raw`
 //! (§8.9.5: /ColorSpace wins, else the codestream's ICC profile or space; /Decode ignored; /SMaskInData's channel as alpha). Explicit and
-//! colour-key /Mask and /Matte are owed (PDF-IMGMASK).
+//! colour-key /Mask and /Matte are owed (PDF-IMGMASK): the picture is drawn without, and named.
 //!
 //! DOCSIZE (SR10658): a picture is never held whole beside its pixels: its rows pass through [`Reduce`] into them. One whose
 //! pixels are too many for the room there is keeps the mean of every k x k of its samples, k the least that fits and no less
 //! than what the page shows of it; a JPEG and a JPEG 2000 picture are decoded at a lower scale of their own. Going over
 //! its samples is work of its own ([`crate::Budget::pictures`]). What cannot be decoded, or is not come through when the room or
-//! the work ends, is [`Img::Refused`], a grey box: a part of a picture is never shown as the picture.
+//! the work ends, is [`Img::Refused`], a grey box. Of one whose data ends early the rows that
+//! came are shown, the others grey, and it is named: a part of a picture is never shown as the picture.
 
 use alloc::rc::Rc;
 use alloc::vec;
@@ -23,6 +24,8 @@ use alloc::vec::Vec;
 use svg_core::raster::Pixmap;
 
 use super::colour::ColourSpace;
+use super::shading::REFUSED_GREY;
+use super::state::refuse;
 use crate::budget::{Kept, Meter, cost};
 use crate::doc::Document;
 use crate::filters;
@@ -58,22 +61,31 @@ fn full_key(k: &[u8]) -> &[u8] {
 
 /// An inline image: its dictionary (abbreviated keys) and its data. `shown`: how many pixels of the page it covers, across and
 /// down.
-pub fn inline(d: Dict, data: Vec<u8>, res: &Dict, doc: &Document, m: &Rc<Meter>, shown: (f64, f64)) -> Img {
+pub fn inline(d: Dict, data: Vec<u8>, res: &Dict, doc: &Document, m: &Rc<Meter>, shown: (f64, f64), named: &mut Vec<&'static str>) -> Img {
     let dict = Dict::from_pairs(d.0.into_iter().map(|(k, v)| (full_key(&k).to_vec(), v)).collect());
-    xobject(&Stream { dict, data }, res, doc, m, shown)
+    xobject(&Stream::new(dict, data), res, doc, m, shown, named)
 }
 
-/// An image XObject.
-pub fn xobject(s: &Stream, res: &Dict, doc: &Document, m: &Rc<Meter>, shown: (f64, f64)) -> Img {
+/// An image XObject. What is not shown of it as it should be is added to `named`.
+pub fn xobject(s: &Stream, res: &Dict, doc: &Document, m: &Rc<Meter>, shown: (f64, f64), named: &mut Vec<&'static str>) -> Img {
     // Work is left to paint what came of it, and for the rest of the page.
     let paint = (shown.0 * shown.1).min(m.budget.pixels as f64) as u64 * (paint::IMAGE + 2 * paint::COVER);
     let share = (m.left() / 16 * 15).saturating_sub(paint).max(m.left() / 2);
-    m.within(share, || decode(s, res, doc, m, shown, 0)).unwrap_or_else(Img::Refused)
+    m.within(share, || decode(s, res, doc, m, shown, 0, named)).unwrap_or_else(Img::Refused)
 }
 
 /// `n` samples through a table or a colour space, `each` units apiece.
 fn pay(m: &Meter, w: usize, h: usize, each: u64) -> Option<()> {
     m.spend_n(w.saturating_mul(h), each).then_some(())
+}
+
+/// A picture drawn without the mask it has, whose pixels it may hide are seen.
+const MASK: &str = "picture mask";
+/// Rows of a picture are missing.
+const PART: &str = "picture incomplete";
+
+fn is_none(o: Option<Object>) -> bool {
+    matches!(o, None | Some(Object::Null))
 }
 
 /// A picture there is no room or no work for, at any scale.
@@ -95,6 +107,7 @@ fn decode(
     m: &Rc<Meter>,
     shown: (f64, f64),
     depth: usize,
+    named: &mut Vec<&'static str>,
 ) -> Result<Img, &'static str> {
     let d = &s.dict;
     let get = |k: &[u8]| d.get(k).map(|o| doc.get(o));
@@ -109,17 +122,26 @@ fn decode(
     // An image codec stops the chain before anything is handed on; else the rows go straight to the pixels below.
     let coded = filters::image_codec(s, &|o| doc.get(o));
     let mut masks = depth == 0 && matches!(get(b"SMask"), Some(Object::Stream(_)));
+    if depth == 0 && !stencil && !is_none(get(b"Mask")) && !masks {
+        refuse(named, MASK);
+    }
+    // Its coded bytes come out of the file, and out of its cipher, before anything is made of them.
+    let coming = match &s.far {
+        Some(f) => (f.len as u64).saturating_mul(cost::READ + if f.key.is_some() { crate::crypt::BYTE_WORK } else { 0 }),
+        None => 0,
+    };
+    let bytes = || m.lend(coming, || filters::decode_in(s, &|o| doc.get(o), doc.budget().stream, m));
     let mut size = None;
     let mut pix = match coded {
         Some(name @ (b"DCTDecode" | b"JPXDecode")) => {
-            let dec = doc.decode(s).map_err(refusal)?;
+            let dec = bytes().map_err(refusal)?;
             // The coded bytes live beside the pixels made of them.
             let _held = m.keep((), dec.data.len()).ok_or(TOO_LARGE)?;
             if name == b"DCTDecode" {
                 // The JPEG's own size wins over /Width /Height (the dictionary is sometimes stale).
                 jpeg_pix(&dec.data, (w, h), shown, masks, m, &mut size)?
             } else {
-                jpx_pix(&dec.data, d, res, doc, m, shown, &mut size)?
+                jpx_pix(&dec.data, d, res, doc, m, shown, &mut size, named)?
             }
         }
         _ => {
@@ -141,15 +163,15 @@ fn decode(
             let mut start = || Reduce::new(w, h, kind.take().ok_or(TOO_LARGE)?, shown, masks, m);
             let mut take = |r: &[u8]| to.get_or_insert_with(&mut start).as_mut().is_ok_and(|to| to.row(r));
             let ended = if coded.is_some() {
-                doc.decode(s)
+                bytes()
                     .and_then(|dec| {
                         let _held = m.keep((), dec.data.len()).ok_or(crate::Error::TooLarge)?;
                         filters::bilevel_rows(&dec, &|o| doc.get(o), w, h, m, &mut take)
                     })
             } else {
                 // The work of going over its samples, by the size it says it has.
-                let whole = (row as u64).saturating_mul(h as u64).saturating_mul(cost::STREAMED);
-                m.lend(whole, || filters::rows_in(s, &|o| doc.get(o), doc.budget().stream, row, m, &mut take)).map(|_| 0)
+                let whole = (row as u64).saturating_mul(h as u64).saturating_mul(cost::STREAMED).saturating_add(coming);
+                m.lend(whole, || filters::rows_in(s, &|o| doc.get(o), doc.budget().stream, row, m, &mut take)).map(|short| (!short).then_some(0))
             };
             let to = match to {
                 Some(to) => to?,
@@ -157,7 +179,7 @@ fn decode(
             };
             smooth |= to.k > 1;
             size = Some(to.size());
-            to.end(ended.map_err(refusal))?
+            to.end(ended.map_err(refusal)?, coded.is_some(), named)?
         }
     };
     if stencil && coded.is_none_or(|n| n != b"DCTDecode" && n != b"JPXDecode") {
@@ -168,14 +190,17 @@ fn decode(
     if masks {
         if let Some(Object::Stream(mut sm)) = get(b"SMask") {
             sm.dict.insert(b"ColorSpace".to_vec(), Object::Name(b"DeviceGray".to_vec()));
-            match decode(&sm, res, doc, m, shown, depth + 1) {
+            if sm.dict.contains(b"Matte") {
+                refuse(named, MASK);
+            }
+            match decode(&sm, res, doc, m, shown, depth + 1, named) {
                 Ok(Img::Pix { pix: mask, .. }) => {
                     pay(m, pix.w, pix.h, cost::SAMPLE / 2).ok_or(TOO_LARGE)?;
                     apply_alpha(&mut pix, &mask);
                 }
                 // What it was to hide is not shown.
                 Err(TOO_LARGE) => return Err(TOO_LARGE),
-                _ => {}
+                _ => refuse(named, MASK),
             }
         }
     }
@@ -476,18 +501,42 @@ impl<'m> Reduce<'m> {
         true
     }
 
-    /// The rows have ended: `Ok` with the byte those the data has not got are made of (ISO 32000-1 has no word for them; they are
-    /// black, or white in a fax).
-    fn end(mut self, r: Result<u8, &'static str>) -> Result<Kept<Pixmap>, &'static str> {
-        let b = r?;
+    /// The rows have ended. `rest`: the byte those are made of that the data left out on purpose, as a fax does with white ones
+    /// (`mark`: it can say so); else they are missing, and grey.
+    fn end(mut self, rest: Option<u8>, mark: bool, named: &mut Vec<&'static str>) -> Result<Kept<Pixmap>, &'static str> {
         if self.y < self.h && !self.m.spent() {
-            let row = self.kind.row_bytes(self.w).filter(|&n| self.m.room(n)).and_then(svg_core::budget::zeroed);
-            let mut row = row.ok_or(TOO_LARGE)?;
-            row.fill(b);
-            while self.row(&row) {}
+            if let (true, Some(b)) = (mark, rest) {
+                let row = self.kind.row_bytes(self.w).filter(|&n| self.m.room(n)).and_then(svg_core::budget::zeroed);
+                let mut row = row.ok_or(TOO_LARGE)?;
+                row.fill(b);
+                while self.row(&row) {}
+            } else if self.y == 0 {
+                return Err("image data");
+            } else {
+                // The boxes a row is missing of are grey too.
+                let from = self.y / self.k * self.pix.w * 4;
+                match self.kind {
+                    // Half painted.
+                    Kind::Stencil { .. } => self.pix.data[from..].chunks_exact_mut(4).for_each(|o| o[3] = 128),
+                    _ => fill_grey(&mut self.pix.data[from..]),
+                }
+                refuse(named, PART);
+                return Ok(self.pix);
+            }
         }
-        if self.y < self.h { Err(TOO_LARGE) } else { Ok(self.pix) }
+        if self.y < self.h {
+            return Err(TOO_LARGE);
+        }
+        if rest.is_none() {
+            refuse(named, PART);
+        }
+        Ok(self.pix)
     }
+}
+
+fn fill_grey(px: &mut [u8]) {
+    let grey = REFUSED_GREY.map(|v| (v * 255.0 + 0.5) as u8);
+    px.chunks_exact_mut(4).for_each(|o| o.copy_from_slice(&grey));
 }
 
 /// 8-bit samples held whole (a JPEG 2000 picture's) to an opaque pixmap, and how many of them one of its pixels is across.
@@ -497,7 +546,7 @@ fn raw(data: &[u8], w: usize, h: usize, cs: ColourSpace, m: &Rc<Meter>) -> Resul
     let mut to = Reduce::new(w, h, kind, (w as f64, h as f64), false, m)?;
     let k = to.k;
     data.chunks(n.max(1)).all(|r| to.row(r));
-    Ok((to.end(Ok(0))?, k))
+    Ok((to.end(None, false, &mut Vec::new())?, k))
 }
 
 /// Multiply an opaque pixmap by a grey mask (its red channel), nearest-resampled; the result stays premultiplied.
@@ -581,6 +630,7 @@ fn jpx_pix(
     m: &Rc<Meter>,
     shown: (f64, f64),
     size: &mut Option<(f64, f64)>,
+    named: &mut Vec<&'static str>,
 ) -> Result<Kept<Pixmap>, &'static str> {
     use crate::filters::jpx::{self, Space};
     let (w, h, n) = jpx::size(data).unwrap_or((1, 1, 1));
@@ -637,6 +687,12 @@ fn jpx_pix(
             mask.data[i * 4] = px[n];
         }
         apply_alpha(&mut pix, &mask);
+    }
+    if img.part {
+        // All of it is there, less sharp: a bar along its lower edge says so.
+        let from = pix.h.saturating_sub((pix.h / 32).max(1)) * pix.w * 4;
+        fill_grey(&mut pix.data[from..]);
+        refuse(named, PART);
     }
     Ok(pix)
 }

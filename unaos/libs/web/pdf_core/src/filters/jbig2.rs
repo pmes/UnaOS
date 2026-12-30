@@ -958,9 +958,15 @@ fn generic_region(b: &[u8], rows: Option<u32>, m: &Meter) -> Result<Bitmap, Erro
 
 /// Undo JBIG2Decode: the page bitmap (1 = black). `globals` is the decoded /JBIG2Globals stream. Paid for by `m`: when that runs out, the page as far as it was drawn. Nothing stays held.
 pub fn decode_in(data: &[u8], globals: Option<&[u8]>, m: &Meter) -> Result<Bitmap, Error> {
+    page_in(data, globals, m).map(|(page, _)| page)
+}
+
+/// [`decode_in`], and whether all of the page was drawn.
+pub fn page_in(data: &[u8], globals: Option<&[u8]>, m: &Meter) -> Result<(Bitmap, bool), Error> {
     let mark = m.held();
     let (mut page, mut blank) = (None, None);
     let r = draw(data, globals, &mut page, &mut blank, m);
+    let all = r.is_ok();
     match r {
         Err(Error::TooLarge) if page.is_some() => {}
         r => r?,
@@ -970,7 +976,7 @@ pub fn decode_in(data: &[u8], globals: Option<&[u8]>, m: &Meter) -> Result<Bitma
         None => Ok(page),
     };
     m.release_to(mark);
-    page?.ok_or(Error::Syntax("JBIG2 page information missing", 0))
+    page?.map(|p| (p, all)).ok_or(Error::Syntax("JBIG2 page information missing", 0))
 }
 
 /// The symbols (or tables) the segments `refs` name left behind, shared, not copied: a segment may name one a million times.

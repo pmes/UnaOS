@@ -147,6 +147,9 @@ impl Page {
     }
 
     fn draw(&self, doc: &Document, dpi: f64, sink: &mut dyn TextSink, m: &Rc<Meter>) -> Result<Rendered, Error> {
+        if let Some(why) = &self.lost {
+            return Err(why.clone());
+        }
         let s = dpi / 72.0;
         if !(s > 0.0 && s.is_finite()) {
             return Err(Error::Unsupported("render dpi"));
@@ -288,17 +291,22 @@ impl Interp<'_, '_> {
     }
 
     fn resource(&self, cat: &[u8], name: &[u8]) -> Option<Object> {
+        self.find(cat, name).ok().filter(|o| *o != Object::Null)
+    }
+
+    /// The resource of that name (null: there is none), or why it could not be read.
+    fn find(&self, cat: &[u8], name: &[u8]) -> Result<Object, crate::Error> {
         // Every key before it is compared, each time.
-        let paid = |d: &Dict| self.m.spend_n(d.len(), cost::KEY);
-        if !paid(&self.res) {
-            return None;
+        let get = |d: &Dict, k: &[u8]| {
+            if !self.m.spend_n(d.len(), cost::KEY) {
+                return Err(crate::Error::TooLarge);
+            }
+            d.get(k).map_or(Ok(Object::Null), |o| self.doc.fetch(o))
+        };
+        match get(&self.res, cat)? {
+            Object::Dict(d) => get(&d, name),
+            _ => Ok(Object::Null),
         }
-        let table = self.doc.get(self.res.get(cat)?);
-        if !paid(table.as_dict()?) {
-            return None;
-        }
-        let o = table.as_dict()?.get(name)?.clone();
-        Some(self.doc.get(&o))
     }
 
     fn op(&mut self, mut op: Op) {
@@ -414,21 +422,26 @@ impl Interp<'_, '_> {
                 }
             }
             b"Do" => {
-                if let Some(Object::Stream(s)) = name.and_then(|nm| self.resource(b"XObject", &nm)) {
-                    match s.dict.name(b"Subtype") {
+                match name.map(|nm| self.find(b"XObject", &nm)) {
+                    Some(Ok(Object::Stream(s))) => match s.dict.name(b"Subtype") {
                         Some(b"Form") => self.form(s),
                         Some(b"Image") => {
-                            let img = image::xobject(&s, &self.res, self.doc, &self.m, self.shown());
+                            let shown = self.shown();
+                            let img = image::xobject(&s, &self.res, self.doc, &self.m, shown, &mut self.refused);
                             self.draw_image(img);
                         }
                         _ => {}
-                    }
+                    },
+                    // It is there and was not read: where a picture would be.
+                    Some(Err(_)) => self.draw_image(Img::Refused("object not read")),
+                    _ => {}
                 }
             }
             b"BI" => {
                 let mut given = op.operands.drain(..);
                 if let (Some(Object::Dict(d)), Some(Object::String(data))) = (given.next(), given.next()) {
-                    let img = image::inline(d, data, &self.res, self.doc, &self.m, self.shown());
+                    let shown = self.shown();
+                    let img = image::inline(d, data, &self.res, self.doc, &self.m, shown, &mut self.refused);
                     self.draw_image(img);
                 }
             }
@@ -706,7 +719,7 @@ impl Interp<'_, '_> {
     /// A form's /Matrix, /BBox, decoded content and resources (the caller's when it has none).
     fn form_parts(&self, s: Stream) -> Option<Parts> {
         let dec = self.doc.decode(&s).ok()?;
-        let Stream { dict: d, data } = s;
+        let Stream { dict: d, data, .. } = s;
         drop(data);
         let m = matrix(self.doc, d.get(b"Matrix")).unwrap_or(Transform::IDENTITY);
         let bbox: Option<[f64; 4]> = self.doc.get(d.get(b"BBox").unwrap_or(&Object::Null)).as_array().and_then(|a| {

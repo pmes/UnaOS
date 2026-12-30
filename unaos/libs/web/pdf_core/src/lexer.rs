@@ -91,6 +91,8 @@ pub struct Lexer<'a> {
     /// DOCSIZE (SR10655): who pays for the tokens, and the bytes the objects made from them take.
     meter: Option<&'a Meter>,
     made: usize,
+    /// A token ran into the end of the buffer: more of the file might change it.
+    pub(crate) ended: bool,
 }
 
 /// The most bytes of objects one unmetered lexer makes.
@@ -102,12 +104,12 @@ impl<'a> Lexer<'a> {
     }
 
     pub fn at(buf: &'a [u8], pos: usize) -> Self {
-        Lexer { buf, pos, meter: None, made: 0 }
+        Lexer { buf, pos, meter: None, made: 0, ended: false }
     }
 
     /// A lexer whose tokens are charged to `m`; when the work runs out it reads as the end of the data.
     pub fn metered(buf: &'a [u8], pos: usize, m: &'a Meter) -> Self {
-        Lexer { buf, pos, meter: Some(m), made: 0 }
+        Lexer { buf, pos, meter: Some(m), made: 0, ended: false }
     }
 
     pub(crate) fn meter(&self) -> Option<&'a Meter> {
@@ -164,12 +166,17 @@ impl<'a> Lexer<'a> {
     /// The next token, or `None` at the end of the buffer.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<Token<'a>> {
-        let Some(m) = self.meter else { return self.token() };
+        let Some(m) = self.meter else {
+            let t = self.token();
+            self.ended |= self.pos >= self.buf.len();
+            return t;
+        };
         if m.spent() {
             return None;
         }
         let from = self.pos;
         let t = self.token();
+        self.ended |= self.pos >= self.buf.len();
         m.spend(cost::TOKEN + (self.pos - from) as u64 * cost::BYTE);
         t
     }

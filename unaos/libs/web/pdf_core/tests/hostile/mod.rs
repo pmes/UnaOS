@@ -379,6 +379,17 @@ pub fn save_cases() -> Vec<(&'static str, Vec<u8>)> {
 
 /// Documents whose memory fits [`pdf_core::ROOM`], so that only the work can stop them: what `examples/pdfcost.rs`
 /// times, and what the counts of `cost` were set by.
+/// The contents a document of [`heavy`] is drawn with; `None`: it has nothing to show.
+pub fn draws(name: &str) -> Option<&'static [u8]> {
+    Some(match name {
+        "rgb" | "cmyk_16" | "lab" | "a_program_a_pixel" | "flate_rgb" | "predicted" | "masked" | "jpeg_scans" | "jpeg_noise" | "jbig2_generic" | "jbig2_refined"
+        | "fax_noise" | "fax_white" | "jpx_one_tile" | "jpx_many_tiles" => b"400 90 -90 400 95 5 cm /a Do",
+        "shadings" => b"/a sh",
+        "glyphs" | "type_3_glyphs" => b"BT /f 40 Tf 1 0 0 1 9 300 Tm (Hamburgefonstiv aa@) Tj 1 Tr 90 9 -9 90 9 90 Tm (agQ) Tj ET",
+        _ => return None,
+    })
+}
+
 pub fn heavy() -> Vec<(&'static str, Box<dyn Fn() -> Vec<u8>>)> {
     let mut v: Vec<(&'static str, Box<dyn Fn() -> Vec<u8>>)> = Vec::new();
     let mut page = |name, media: &'static str, page: &'static str, op: &'static str, n: usize| v.push((name, Box::new(move || one(media, page, &op.repeat(n), vec![])) as Box<dyn Fn() -> Vec<u8>>));

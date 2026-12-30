@@ -77,14 +77,14 @@ impl Image {
         d.insert(b"BitsPerComponent".to_vec(), Object::Int(8));
         if dct {
             d.insert(b"Filter".to_vec(), name(b"DCTDecode"));
-            return Stream { dict: d, data: data.clone() };
+            return Stream::new(d, data.clone());
         }
         match flate(data) {
             Some(z) => {
                 d.insert(b"Filter".to_vec(), name(b"FlateDecode"));
-                Stream { dict: d, data: z }
+                Stream::new(d, z)
             }
-            None => Stream { dict: d, data: data.clone() },
+            None => Stream::new(d, data.clone()),
         }
     }
 }
@@ -324,7 +324,7 @@ impl Builder {
                 }
                 None => p.content.clone(),
             };
-            objs.push((r(content_num), Object::Stream(Stream { dict: cd, data })));
+            objs.push((r(content_num), Object::Stream(Stream::new(cd, data))));
             kids.push(Object::Ref(r(page_num)));
         }
         // SR338: `next` is now `font_numbers`' base; with no text nothing is added and the numbering is SR325's.

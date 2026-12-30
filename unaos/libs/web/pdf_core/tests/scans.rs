@@ -297,7 +297,7 @@ fn a_colour_scan_of_600_dpi_is_shown_whole() {
 /// (QUEUE row PDFJPEGWORK): judged as soon as that is in the tree.
 #[test]
 fn a_progressive_jpeg_of_12_megapixels_is_shown() {
-    if !std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../media/pixel_core/src/jpeg/reduced.rs")).exists() {
+    if cfg!(not(feature = "joined-pixelsize")) {
         // Not `println!`, which the test harness keeps to itself when nothing fails.
         let _ = std::io::Write::write_all(&mut std::io::stdout(), concat!("NOT RUN pdf_core::a_progressive_jpeg_of_12_megapixels_is_shown: pixel_core reads a JPEG at a reduced scale only on exec-pixelsize", "\n").as_bytes());
         return;
@@ -329,5 +329,58 @@ fn a_picture_shrunk_to_a_point() {
             let r = draw(&b, &budget, 72.0);
             assert_eq!((r.refused, &r.pixmap.data[..]), (vec![], &[0, 0, 0, 255][..]), "{dict}");
         }
+    }
+}
+
+/// A picture whose data ends early is shown as far as it came, the rest grey, and named: it is not taken for the whole.
+#[test]
+fn a_picture_cut_short_is_named() {
+    let s = a4(100, 1);
+    let one = a4(100, 0);
+    let cut = |v: Vec<u8>| v[..v.len() / 2].to_vec();
+    let fax = |end| ccitt_encode(&one.black(), -1, false, false, end);
+    let k = format!("{GREY1}/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns {}>>", one.w);
+    let grey = "/ColorSpace/DeviceGray/BitsPerComponent 8";
+    let drawn = |s: &Scan, dict: &str, data: &[u8]| {
+        let r = draw(&page(s, dict, data, 595.0, 842.0), &ROOM, 72.0);
+        let last = r.pixmap.data[r.pixmap.data.len() - 4 * 300];
+        (r.refused, last)
+    };
+    for (name, s, dict, whole) in [
+        ("raw", &s, grey.to_string(), s.flat()),
+        ("flate", &s, format!("{grey}/Filter/FlateDecode"), zip(&s.flat())),
+        ("fax", &one, k.clone(), fax(true)),
+    ] {
+        assert_eq!(drawn(s, &dict, &whole).0, Vec::<&str>::new(), "{name}, whole");
+        let (refused, last) = drawn(s, &dict, &cut(whole));
+        assert_eq!(refused, ["picture incomplete"], "{name}");
+        assert!((120..=136).contains(&last), "{name}: {last} in the last row");
+    }
+    // A fax that ends with its own mark has white rows after it: that is how it is written, and nothing is missing.
+    let mut few = a4(100, 0);
+    few.rows.truncate(300);
+    let short = ccitt_encode(&few.black(), -1, false, false, true);
+    assert_eq!(drawn(&one, &k, &short), (vec![], 255));
+    // A wrong code in the middle.
+    let mut bad = fax(true);
+    let mid = bad.len() / 2;
+    bad[mid..mid + 40].fill(0);
+    assert_eq!(drawn(&one, &k, &bad).0, ["picture incomplete"]);
+}
+
+/// A mask that is not applied is named: what it was to hide is seen.
+#[test]
+fn a_mask_that_is_ignored_is_named() {
+    let s = a4(20, 1);
+    let grey = "/ColorSpace/DeviceGray/BitsPerComponent 8";
+    for (mask, named) in [("", false), ("/Mask[0 9]", true), ("/Mask 4 0 R", true), ("/SMask 5 0 R/Mask[0 9]", false), ("/SMask 6 0 R", true)] {
+        let mut b = PdfBuilder::new(1);
+        b.obj(1, "<</Type/Catalog/Pages 2 0 R>>").obj(2, "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 40 40]>>");
+        b.obj(3, "<</Type/Page/Parent 2 0 R/Contents 4 0 R/Resources<</XObject<</a 7 0 R>>>>>>").stream(4, "", b"40 0 0 40 0 0 cm /a Do");
+        b.stream(5, &format!("/Subtype/Image/Width {}/Height {}{grey}", s.w, s.h), &s.flat());
+        b.stream(6, "/Subtype/Image/Width 0/Height 9", b"");
+        b.stream(7, &format!("/Subtype/Image/Width {}/Height {}{grey}{mask}", s.w, s.h), &s.flat());
+        let r = draw(&b.classic(), &ROOM, 72.0);
+        assert_eq!(r.refused, if named { vec!["picture mask"] } else { vec![] }, "{mask}");
     }
 }

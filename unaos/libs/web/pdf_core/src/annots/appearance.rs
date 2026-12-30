@@ -264,5 +264,5 @@ pub fn generate(doc: &Document, w: &Dict) -> Option<Stream> {
     );
     dict.insert(b"Resources".to_vec(), Object::Dict(resources));
     dict.insert(b"Length".to_vec(), Object::Int(body.len() as i64));
-    Some(Stream { dict, data: body })
+    Some(Stream::new(dict, body))
 }

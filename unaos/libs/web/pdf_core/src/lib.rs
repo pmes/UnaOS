@@ -53,6 +53,7 @@ pub mod crypt;
 pub mod annots;
 pub mod write;
 pub mod sig;
+pub mod source;
 
 pub use budget::Budget;
 pub use doc::{Document, Info, OutlineItem, Page, XrefKind};
@@ -90,6 +91,8 @@ pub enum Error {
     Inflate(&'static str),
     /// The password opens the file neither as its user nor as its owner (PDFCRYPT SR315, `crypt`).
     Password,
+    /// The bytes of the file could not be read ([`source::Source::read_at`]).
+    Read,
 }
 
 impl core::fmt::Display for Error {
@@ -104,6 +107,7 @@ impl core::fmt::Display for Error {
             Error::Missing => f.write_str("required object missing"),
             Error::Inflate(why) => write!(f, "inflate: {why}"),
             Error::Password => f.write_str("password: neither the user nor the owner password"),
+            Error::Read => f.write_str("the file could not be read"),
         }
     }
 }

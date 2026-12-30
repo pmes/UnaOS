@@ -3,11 +3,13 @@
 //
 //! The PDF object model (ISO 32000-1 §7.3) and its parser.
 
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::budget::{Meter, NODE_BYTES, cost};
 use crate::lexer::{Lexer, Token, find, word_at};
+use crate::source::{Far, File};
 use crate::{Error, MAX_DEPTH};
 
 /// An indirect reference `num gen R` (§7.3.10).
@@ -120,6 +122,14 @@ impl Dict {
 pub struct Stream {
     pub dict: Dict,
     pub data: Vec<u8>,
+    /// Where they are instead, `data` empty, in a document read by ranges ([`crate::source`]).
+    pub far: Option<Rc<Far>>,
+}
+
+impl Stream {
+    pub fn new(dict: Dict, data: Vec<u8>) -> Stream {
+        Stream { dict, data, far: None }
+    }
 }
 
 /// A PDF object.
@@ -247,6 +257,7 @@ pub fn parse_from(tok: Token<'_>, lx: &mut Lexer<'_>, depth: usize) -> Result<Ob
                         }
                     }
                 }
+                lx.ended |= look.ended;
             }
             Ok(Object::Int(n))
         }
@@ -347,8 +358,15 @@ pub fn parse_indirect_in(
     if m.spent() { Err(Error::TooLarge) } else { r }
 }
 
-fn parse_indirect_at(mut lx: Lexer<'_>, len_of: &mut dyn FnMut(Ref) -> Option<i64>) -> Result<(Ref, Object), Error> {
-    let (buf, pos, meter) = (lx.buf, lx.pos, lx.meter());
+/// What stands at an object's place: the object, or the dictionary of a stream and where its bytes begin.
+enum Head {
+    Object(Object),
+    Stream(Dict, usize),
+}
+
+/// `num gen obj` and what follows it, up to a stream's first byte.
+fn head(lx: &mut Lexer<'_>) -> Result<(Ref, Head), Error> {
+    let (buf, pos) = (lx.buf, lx.pos);
     let num = match lx.next() {
         Some(Token::Int(n)) if (0..=u32::MAX as i64).contains(&n) => n as u32,
         _ => return Err(Error::Syntax("object number expected", pos)),
@@ -365,28 +383,89 @@ fn parse_indirect_at(mut lx: Lexer<'_>, len_of: &mut dyn FnMut(Ref) -> Option<i6
     let at = lx.pos;
     let tok = match lx.next() {
         None => return Err(Error::Syntax("end of data inside an object", at)),
-        Some(Token::Keyword(b"endobj")) => return Ok((r, Object::Null)),
+        Some(Token::Keyword(b"endobj")) => return Ok((r, Head::Object(Object::Null))),
         Some(t) => t,
     };
-    let obj = parse_from(tok, &mut lx, 0)?;
-    let Object::Dict(dict) = obj else { return Ok((r, obj)) };
+    let obj = parse_from(tok, lx, 0)?;
+    let Object::Dict(dict) = obj else { return Ok((r, Head::Object(obj))) };
     let mut look = lx.clone();
-    if look.next() != Some(Token::Keyword(b"stream")) {
-        return Ok((r, Object::Dict(dict)));
+    let stream = look.next() == Some(Token::Keyword(b"stream"));
+    lx.ended |= look.ended;
+    if !stream {
+        return Ok((r, Head::Object(Object::Dict(dict))));
     }
     // §7.3.8.1: `stream` is followed by CR LF or LF (a bare CR is tolerated).
     let mut start = look.pos;
     if buf.get(start) == Some(&b'\r') {
         start += 1;
     }
+    lx.ended |= start >= buf.len();
     if buf.get(start) == Some(&b'\n') {
         start += 1;
     }
-    let declared = match dict.get(b"Length") {
+    Ok((r, Head::Stream(dict, start)))
+}
+
+fn declared(dict: &Dict, len_of: &mut dyn FnMut(Ref) -> Option<i64>) -> Option<i64> {
+    match dict.get(b"Length") {
         Some(Object::Ref(lr)) => len_of(*lr),
         Some(o) => o.as_int(),
         None => None,
+    }
+}
+
+/// [`parse_indirect_in`] of an object in `file`: a stream's bytes stay there ([`Stream::far`]) unless the whole file is in memory.
+/// Also where the object ends, as far as it was read.
+pub fn parse_indirect_file(file: &Rc<File>, pos: usize, len_of: &mut dyn FnMut(Ref) -> Option<i64>, m: &Meter) -> Result<(Ref, Object, usize), Error> {
+    if let Some(b) = file.whole() {
+        let (r, o) = parse_indirect_in(b, pos, len_of, m)?;
+        return Ok((r, o, pos));
+    }
+    let (r, h, end) = file.widening(pos, m, |w| {
+        let mut lx = Lexer::metered(w.buf, pos - w.base, m);
+        let h = head(&mut lx);
+        if m.spent() {
+            return Err(Error::TooLarge);
+        }
+        // What ran into the end of the window says nothing.
+        if lx.ended && !w.end {
+            return Ok(None);
+        }
+        h.map(|(r, h)| Some((r, h, w.base + lx.pos)))
+    })?;
+    let (dict, start) = match h {
+        Head::Object(o) => return Ok((r, o, end)),
+        Head::Stream(d, start) => (d, pos + start),
     };
+    let said = declared(&dict, len_of).and_then(|n| usize::try_from(n).ok()).filter(|&n| n <= file.len().saturating_sub(start));
+    let end = match said {
+        Some(n) if file.word_at(start + n, b"endstream", m)? => start + n,
+        _ => {
+            let mut e = file.find(&[b"endstream"], start, m)?.map_or(file.len(), |(p, _)| p);
+            // The end-of-line before `endstream` is not data.
+            let from = e.saturating_sub(2).max(start);
+            let mut b = [0u8; 2];
+            let n = file.read(from, &mut b[..e - from], m)?;
+            let mut eol = &b[..n];
+            for c in [b'\n', b'\r'] {
+                if let Some(rest) = eol.strip_suffix(&[c]) {
+                    eol = rest;
+                    e -= 1;
+                }
+            }
+            e
+        }
+    };
+    Ok((r, Object::Stream(Stream { dict, data: Vec::new(), far: Some(Rc::new(Far { file: file.clone(), at: start, len: end - start, key: None })) }), end))
+}
+
+fn parse_indirect_at(mut lx: Lexer<'_>, len_of: &mut dyn FnMut(Ref) -> Option<i64>) -> Result<(Ref, Object), Error> {
+    let (buf, meter) = (lx.buf, lx.meter());
+    let (r, dict, start) = match head(&mut lx)? {
+        (r, Head::Object(o)) => return Ok((r, o)),
+        (r, Head::Stream(d, start)) => (r, d, start),
+    };
+    let declared = declared(&dict, len_of);
     let mut end = None;
     if let Some(len) = declared {
         if len >= 0 && (len as u64) <= (buf.len() - start) as u64 {
@@ -417,7 +496,7 @@ fn parse_indirect_at(mut lx: Lexer<'_>, len_of: &mut dyn FnMut(Ref) -> Option<i6
         return Err(Error::TooLarge);
     }
     data.extend_from_slice(&buf[start..end]);
-    Ok((r, Object::Stream(Stream { dict, data })))
+    Ok((r, Object::Stream(Stream::new(dict, data))))
 }
 
 /// PDFDocEncoding (§D.2) bytes 0x18..=0x1F.

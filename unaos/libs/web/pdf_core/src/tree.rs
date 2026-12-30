@@ -68,6 +68,9 @@ pub(crate) struct Level {
     held: usize,
 }
 
+/// The work of reading the pages of a file that is not in memory for the first time: some ten thousand of them, far apart.
+const FIRST_LOOK: u64 = 1_000_000_000;
+
 /// Bytes a set's entry is counted as, its nodes with it.
 const SEEN: usize = 32;
 
@@ -105,8 +108,9 @@ impl Document {
     /// Each page object's reference, as [`Document::pages`] lists them: what a destination is resolved against.
     pub fn page_refs(&self) -> Result<Vec<Option<Ref>>, Error> {
         let ix = self.index()?;
-        let mut v = self.meter().list(ix.leaves.len()).ok_or(Error::TooLarge)?;
-        v.extend(ix.leaves.iter().filter(|l| l.node != LOST).map(|l| l.obj));
+        let mut v = self.meter().list(ix.count()).ok_or(Error::TooLarge)?;
+        v.extend(ix.leaves.iter().map(|l| l.obj));
+        v.resize(ix.count(), None);
         Ok(v)
     }
 
@@ -125,7 +129,8 @@ impl Document {
     }
 
     /// Every page in order, for a caller with room for them all; else an error, never
-    /// some of them. (One whose object is damaged is not a page here; [`Document::page_count`] counts it.)
+    /// some of them. One whose object is damaged is there with nothing on it, and its `render` says why, so that the third page is
+    /// the third for [`Document::page_refs`] and [`Document::page_count`] too.
     pub fn pages(&self) -> Result<Vec<Page>, Error> {
         let _turn = self.turn();
         let ix = self.index()?;
@@ -134,8 +139,16 @@ impl Document {
         }
         let mut contents = self.budget().read.mem / 8;
         let mut out = Vec::new();
-        out.try_reserve_exact(ix.leaves.len()).map_err(|_| Error::TooLarge)?;
-        for leaf in ix.leaves.iter().filter(|l| l.node != LOST) {
+        out.try_reserve_exact(ix.count()).map_err(|_| Error::TooLarge)?;
+        for i in 0..ix.count() {
+            let Some(leaf) = ix.leaves.get(i).filter(|l| l.node != LOST) else {
+                let size = ix.leaves.get(i).map_or([612.0, 792.0], |l| l.size);
+                if !self.give(core::mem::size_of::<Page>()) {
+                    return Err(Error::TooLarge);
+                }
+                out.push(Page::lost(size, ix.why.clone().unwrap_or(Error::Missing)));
+                continue;
+            };
             let (d, inherit) = self.leaf(&ix, leaf)?;
             out.push(self.page_of(d, leaf.obj, inherit, Some(&mut contents))?);
         }
@@ -173,7 +186,10 @@ impl Document {
             return Err(Error::TooLarge);
         }
         let mark = self.meter().held() - self.cached();
-        let built = self.build().map(Rc::new);
+        // Every page is looked at once, wherever it is in the file: that is paid for beside the work of a call.
+        self.meter().set_aside(if self.file().in_memory() { 0 } else { FIRST_LOOK });
+        let built = self.meter().lend(FIRST_LOOK, || self.build()).map(Rc::new);
+        self.meter().set_aside(0);
         if built.is_err() {
             // What was held for it is not; what was read meanwhile still is.
             self.meter().release_to(mark + self.cached());

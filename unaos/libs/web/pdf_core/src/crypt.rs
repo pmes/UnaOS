@@ -21,6 +21,7 @@
 //!   /Perms (R6) and [`Handler::encrypt_object`] runs the same walk, exemptions and per-object key the other way; the
 //!   randomness is the caller's 32 bytes expanded by crypto_core's ChaCha20 ([`Keystream`]).
 
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use crypto_core::aes::Aes;
@@ -33,6 +34,7 @@ use crypto_core::sha2::{sha256, sha384, sha512};
 
 use crate::Error;
 use crate::object::{Dict, Object, Ref, Stream};
+use crate::source::Far;
 
 /// §7.6.3.3 Algorithm 2 step a: the 32-byte padding string.
 pub const PAD: [u8; 32] = [
@@ -313,8 +315,18 @@ impl Handler {
     fn crypt_stream(&self, r: Ref, s: Stream, dir: &mut Dir) -> Object {
         let m = self.stream_method(&s.dict);
         let dict = self.walk_dict(r, s.dict, dir);
+        // Still in the file: decrypted as it is read.
+        if let Some(far) = s.far {
+            let key = match m {
+                Method::None => None,
+                Method::Rc4 => Some(StreamKey { aes: false, key: self.object_key(r, false) }),
+                Method::AesV2 => Some(StreamKey { aes: true, key: self.object_key(r, true) }),
+                Method::AesV3 => Some(StreamKey { aes: true, key: self.key.clone() }),
+            };
+            return Object::Stream(Stream { dict, data: s.data, far: Some(Rc::new(Far { key: key.map(Rc::new), ..(*far).clone() })) });
+        }
         let data = self.crypt(m, r, s.data, dir);
-        Object::Stream(Stream { dict, data })
+        Object::Stream(Stream { dict, data, far: None })
     }
 
     fn walk(&self, r: Ref, o: Object, dir: &mut Dir) -> Object {
@@ -465,6 +477,69 @@ fn aes_cbc_open(key: &[u8], data: Vec<u8>) -> Vec<u8> {
         body.truncate(n);
     }
     body
+}
+
+/// PDFRANGES: the key of one stream that is still in the file.
+pub(crate) struct StreamKey {
+    aes: bool,
+    key: Vec<u8>,
+}
+
+impl Drop for StreamKey {
+    fn drop(&mut self) {
+        self.key.zeroize();
+    }
+}
+
+/// A stream decrypted from its first byte on, a piece at a time: what [`rc4_apply`] and [`aes_cbc_open`] make of the whole.
+pub(crate) enum Opening {
+    Rc4(Rc4),
+    /// `iv`: the block of the file before the next one. `held`: bytes not decrypted yet, one whole block of them until the end,
+    /// whose padding is taken off.
+    Aes { aes: Aes, iv: Option<[u8; 16]>, held: Vec<u8> },
+    /// A key that is none: the bytes as they are.
+    Clear,
+}
+
+impl StreamKey {
+    pub fn opening(&self) -> Opening {
+        if self.aes {
+            Aes::new(&self.key).map_or(Opening::Clear, |aes| Opening::Aes { aes, iv: None, held: Vec::new() })
+        } else {
+            Rc4::new(&self.key).map_or(Opening::Clear, Opening::Rc4)
+        }
+    }
+}
+
+impl Opening {
+    /// The next bytes, in place (they may become a few more or fewer). `last`: there are none after them.
+    pub fn open(&mut self, b: &mut Vec<u8>, last: bool) {
+        match self {
+            Opening::Clear => {}
+            Opening::Rc4(s) => s.apply(b),
+            Opening::Aes { aes, iv, held } => {
+                held.append(b);
+                if iv.is_none() {
+                    match held.first_chunk::<16>() {
+                        Some(first) => *iv = Some(*first),
+                        None => return,
+                    }
+                    held.drain(..16);
+                }
+                let Some(prev) = iv else { return };
+                let n = if last { held.len() / 16 * 16 } else { held.len().saturating_sub(16) / 16 * 16 };
+                b.extend(held.drain(..n));
+                let Some(next) = b.last_chunk::<16>().copied() else { return };
+                if cbc::decrypt(aes, prev, b).is_err() {
+                    b.clear();
+                }
+                *prev = next;
+                if let (true, Some(n)) = (last, cbc::pkcs7_unpad(b)) {
+                    b.truncate(n);
+                }
+            }
+        }
+    }
 }
 
 /// /UE or /OE (32 bytes) decrypted with AES-256-CBC, zero IV, no padding, under the intermediate key `ik`.

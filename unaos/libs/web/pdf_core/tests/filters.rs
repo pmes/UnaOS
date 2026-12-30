@@ -114,7 +114,7 @@ fn png_predictors_all_five() {
     let enc = png_encode(&rows, 3, &[0, 1, 2, 3, 4]);
     assert_eq!(predict(&enc, 12, 3, 8, 4).unwrap(), rows.concat());
     // The same through the stream decode chain (Flate + /DecodeParms).
-    let s = Stream { dict: dict("<< /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /Columns 4 >> >>"), data: zlib_stored(&enc) };
+    let s = Stream::new(dict("<< /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /Columns 4 >> >>"), zlib_stored(&enc));
     assert_eq!(common::host::decode(&s, &|o| o.clone()).unwrap().data, rows.concat());
 }
 
@@ -129,16 +129,16 @@ fn tiff_predictor_2() {
 
 #[test]
 fn filter_chains_and_image_pass_through() {
-    let s = Stream { dict: dict("<< /Filter [/AHx /Fl] >>"), data: b"7801010500faff68656c6c6f062c0215>".to_vec() };
+    let s = Stream::new(dict("<< /Filter [/AHx /Fl] >>"), b"7801010500faff68656c6c6f062c0215>".to_vec());
     assert_eq!(common::host::decode(&s, &|o| o.clone()).unwrap().data, b"hello");
-    let s = Stream { dict: dict("<< /Filter [/A85 /DCTDecode] /DecodeParms [null << /ColorTransform 0 >>] >>"), data: b"87cURD]i,\"Ebo7~>".to_vec() };
+    let s = Stream::new(dict("<< /Filter [/A85 /DCTDecode] /DecodeParms [null << /ColorTransform 0 >>] >>"), b"87cURD]i,\"Ebo7~>".to_vec());
     let d = common::host::decode(&s, &|o| o.clone()).unwrap();
     assert_eq!(d.data, b"Hello World");
     assert_eq!(d.image_filter.as_deref(), Some(&b"DCTDecode"[..]));
     assert_eq!(d.image_parms.unwrap().int(b"ColorTransform"), Some(0));
-    let s = Stream { dict: dict("<< /Filter /Crypt >>"), data: Vec::new() };
+    let s = Stream::new(dict("<< /Filter /Crypt >>"), Vec::new());
     assert_eq!(common::host::decode(&s, &|o| o.clone()).unwrap().data, b"");
-    let s = Stream { dict: dict("<< /Filter /LZWDecode /DecodeParms << /EarlyChange 0 >> >>"), data: lzw_encode(b"abcabcabc", false) };
+    let s = Stream::new(dict("<< /Filter /LZWDecode /DecodeParms << /EarlyChange 0 >> >>"), lzw_encode(b"abcabcabc", false));
     assert_eq!(common::host::decode(&s, &|o| o.clone()).unwrap().data, b"abcabcabc");
 }
 

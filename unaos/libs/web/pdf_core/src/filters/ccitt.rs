@@ -318,8 +318,9 @@ fn fill(row: &mut [u8], from: usize, to: usize, set: bool) {
 }
 
 /// [`decode_in`], each row handed to `f` until it says `false`; only that row and where the one above it changes colour are held.
-/// Paid for by `m`: a row by its width, whatever few bits it took, and the bits read.
-pub fn rows_in(data: &[u8], p: &Params, m: &Meter, f: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Error> {
+/// Paid for by `m`: a row by its width, whatever few bits it took, and the bits read. `false`: a row that was asked for did not
+/// come, its code being wrong or the data ending without a mark that says so.
+pub fn rows_in(data: &[u8], p: &Params, m: &Meter, f: &mut dyn FnMut(&[u8]) -> bool) -> Result<bool, Error> {
     let cols = p.columns;
     if cols == 0 || cols > 1 << 20 {
         return Err(Error::Syntax("CCITTFaxDecode /Columns", 0));
@@ -349,7 +350,7 @@ pub fn rows_in(data: &[u8], p: &Params, m: &Meter, f: &mut dyn FnMut(&[u8]) -> b
         let mut eols = 0;
         loop {
             if b.left() == 0 {
-                break 'rows;
+                return Ok(p.rows == 0);
             }
             match b.peek(12) {
                 1 => {
@@ -386,7 +387,7 @@ pub fn rows_in(data: &[u8], p: &Params, m: &Meter, f: &mut dyn FnMut(&[u8]) -> b
         match r {
             Ok(()) => {}
             Err(e @ Error::Unsupported(_)) => return Err(e),
-            Err(_) if nrows > 0 => break,
+            Err(_) if nrows > 0 => return Ok(false),
             Err(_) => return Err(Error::Syntax("CCITTFaxDecode code", b.pos / 8)),
         };
         if !m.spend_n(b.pos - at, cost::BIT) {
@@ -402,5 +403,5 @@ pub fn rows_in(data: &[u8], p: &Params, m: &Meter, f: &mut dyn FnMut(&[u8]) -> b
         core::mem::swap(&mut refl, &mut cur);
         nrows += 1;
     }
-    Ok(())
+    Ok(true)
 }

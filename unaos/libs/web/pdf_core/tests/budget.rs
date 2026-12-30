@@ -5,6 +5,8 @@
 //! is counted twice: by the crate, and by this binary's allocator, which the crate does not know of.
 
 mod common;
+#[path = "common/counted.rs"]
+mod counted;
 mod hostile;
 #[path = "../../../media/svg_core/tests/sizes_kit/mod.rs"]
 mod sizes_kit;
@@ -14,56 +16,8 @@ use pdf_core::font::{Fallback, GlyphSink};
 use pdf_core::budget::{Limits, Meter};
 use pdf_core::render::TextLog;
 use pdf_core::{Budget, Document, Error, Object};
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
+use counted::peak;
 use std::time::{Duration, Instant};
-
-thread_local! {
-    static LIVE: Cell<isize> = const { Cell::new(0) };
-    static PEAK: Cell<isize> = const { Cell::new(0) };
-}
-
-/// The system allocator, counting what each thread holds.
-struct Counted;
-
-fn count(n: isize) {
-    let _ = LIVE.try_with(|l| {
-        l.set(l.get() + n);
-        let _ = PEAK.try_with(|p| p.set(p.get().max(l.get())));
-    });
-}
-
-unsafe impl GlobalAlloc for Counted {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        count(l.size() as isize);
-        unsafe { System.alloc(l) }
-    }
-    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
-        count(l.size() as isize);
-        unsafe { System.alloc_zeroed(l) }
-    }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        count(-(l.size() as isize));
-        unsafe { System.dealloc(p, l) }
-    }
-    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
-        // As a move: both live for a moment.
-        count(n as isize);
-        count(-(l.size() as isize));
-        unsafe { System.realloc(p, l, n) }
-    }
-}
-
-#[global_allocator]
-static A: Counted = Counted;
-
-/// The most bytes the heap grew by in `f`.
-fn peak<T>(f: impl FnOnce() -> T) -> (T, usize) {
-    let before = LIVE.get();
-    PEAK.set(before);
-    let r = f();
-    (r, (PEAK.get() - before) as usize)
-}
 
 /// Everything a program does with `b`, each call held to `budget` by the crate's count and by the allocator's. `most` bytes
 /// are allowed a call beside the document's own.
@@ -240,6 +194,13 @@ fn one_bad_page_is_one_page() {
     let turns: Vec<_> = (0..d.page_count().unwrap()).map(|i| d.page(i).map(|p| p.rotate).ok()).collect();
     assert_eq!(turns, [Some(90), None, Some(180), None, Some(270), None, None], "{:?}", d.pages_lost());
     assert_eq!((d.pages_lost(), d.page_sizes().unwrap().len()), (Ok(4), 7));
+    // Every list has the same page at the same place, for a link to the seventh as for the first.
+    let refs = d.page_refs().unwrap();
+    assert_eq!(refs.iter().map(|r| r.map(|r| r.num)).collect::<Vec<_>>(), [Some(3), None, Some(8), None, Some(7), None, None]);
+    if let Ok(all) = d.pages() {
+        assert_eq!(all.iter().map(|p| p.obj).collect::<Vec<_>>(), refs);
+        assert!(all[1].render(&d, 72.0, &mut TextLog::default()).is_err() && all[0].render(&d, 72.0, &mut TextLog::default()).is_ok());
+    }
 }
 
 /// More objects than there is room to know of: the pages that are known are shown, the others say so.
@@ -321,6 +282,18 @@ fn part_of_a_ring_3_stack_is_enough() {
 }
 
 /// The documents the mutations start from: this crate's own, one for each reader and renderer.
+struct Ranged(Vec<u8>);
+
+impl pdf_core::source::Source for Ranged {
+    fn len(&self) -> u64 {
+        self.0.len() as u64
+    }
+    fn read_at(&self, at: u64, out: &mut [u8]) -> bool {
+        out.copy_from_slice(&self.0[at as usize..][..out.len()]);
+        true
+    }
+}
+
 fn seeds() -> Vec<Vec<u8>> {
     let small = |n: &str| hostile::cases().into_iter().chain(hostile::heavy()).find(|c| c.0 == n).unwrap().1();
     let mut v: Vec<Vec<u8>> = [
@@ -396,6 +369,10 @@ fn mutated_documents_stay_within_the_budget() {
         if let Ok(d) = Document::parse_within(&b, b"", &budget) {
             assert!(d.save().len() < 40 * b.len() + 200_000, "{name}: saved");
             let _ = d.resolve(pdf_core::Ref { num: rnd(20) as u32, generation: 0 }) == Ok(Object::Null);
+        }
+        // And as a file that is read by ranges.
+        if let Ok(d) = Document::parse_source(Box::new(Ranged(b.clone())), b"", &budget) {
+            hostile::look(&d, &b);
         }
         n += 1;
     }

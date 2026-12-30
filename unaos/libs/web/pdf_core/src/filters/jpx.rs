@@ -42,6 +42,8 @@ pub struct Image {
     pub h: usize,
     pub comps: usize,
     pub space: Space,
+    /// The data ended before the picture did: what is missing is blurred, or grey.
+    pub part: bool,
     pub data: Vec<u8>, pub icc: Option<Vec<u8>>, // PDFICC (SR358): `icc` is the colr box's ICC profile (METH 2 / 3), which render::image converts through icc_core
 }
 
@@ -486,6 +488,7 @@ fn codestream(cs: &[u8], less: usize, budget: &Meter) -> Result<Image, Error> {
     // One tile's own copy of the parameters.
     let own = nc * (core::mem::size_of::<Cod>() + core::mem::size_of::<Qcd>() + 97 * 8 + 2);
     let mut tiles: Vec<Option<(Coding, Vec<u8>)>> = (0..ntiles).map(|_| None).collect();
+    let mut part = false;
     // The tile-parts (A.4.2): SOT, the tile-part header, SOD, the data up to Psot (0: to the end).
     while at + 12 <= cs.len() && be16(cs, at)? == 0xFF90 {
         let lsot = be16(cs, at + 2)?;
@@ -495,8 +498,10 @@ fn codestream(cs: &[u8], less: usize, budget: &Meter) -> Result<Image, Error> {
             return Err(syn("JPX: tile index"));
         }
         let end = if psot == 0 {
+            part |= !cs.ends_with(&[0xFF, 0xD9]);
             if cs.ends_with(&[0xFF, 0xD9]) { cs.len() - 2 } else { cs.len() }
         } else {
+            part |= at.saturating_add(psot) > cs.len();
             at.saturating_add(psot).min(cs.len())
         };
         if tiles[isot].is_none() {
@@ -524,6 +529,7 @@ fn codestream(cs: &[u8], less: usize, budget: &Meter) -> Result<Image, Error> {
         }
         at = end;
     }
+    part |= tiles.iter().any(Option::is_none) || (at < cs.len() && be16(cs, at) != Ok(0xFFD9));
     let planes: Result<Vec<Plane>, Error> = siz
         .comps
         .iter()
@@ -573,7 +579,7 @@ fn codestream(cs: &[u8], less: usize, budget: &Meter) -> Result<Image, Error> {
             }
         }
     }
-    Ok(Image { w, h, comps: nc, space: Space::Unknown, data, icc: None })
+    Ok(Image { w, h, comps: nc, space: Space::Unknown, part, data, icc: None })
 }
 
 /// sYCC (colr enumeration 18) to sRGB on the 8-bit samples: the ICT equations about a 128 chroma midpoint.

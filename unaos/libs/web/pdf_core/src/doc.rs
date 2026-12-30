@@ -4,6 +4,7 @@
 //! The document: objects resolved through the cross-reference, the page tree (ISO 32000-1 §7.7.3) and the
 //! document information dictionary (§14.3.3).
 
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -13,7 +14,8 @@ use core::cell::{Cell, RefCell};
 use crate::budget::{Budget, Meter, cost};
 use crate::filters::{self, Decoded};
 use crate::lexer::{Lexer, Token, find, is_white};
-use crate::object::{Dict, Object, Ref, Stream, Weight, parse_from, parse_indirect_in, text_string};
+use crate::object::{Dict, Object, Ref, Stream, Weight, parse_from, parse_indirect_file, text_string};
+use crate::source::{File, Source};
 pub use crate::xref::XrefKind;
 use crate::tree::{Index, Level};
 use crate::xref::{self, XrefEntry};
@@ -38,8 +40,18 @@ pub struct Page {
     /// The page dictionary's own /Annots as written (a reference or an array; not inherited), null when absent
     /// (PDFFORMS SR326: `crate::annots` reads it).
     pub annots: Object,
+    /// Why it could not be read, when it could not: it has its place in the list and nothing on it.
+    pub(crate) lost: Option<Error>,
     /// The page object's reference (`None` for a page written directly inside /Kids): what a destination names.
     pub obj: Option<Ref>,
+}
+
+impl Page {
+    /// One that could not be read.
+    pub(crate) fn lost(size: [f32; 2], why: Error) -> Page {
+        let b = [0.0, 0.0, size[0] as f64, size[1] as f64];
+        Page { media_box: b, crop_box: b, rotate: 0, resources: Dict::new(), contents: Vec::new(), later: None, annots: Object::Null, lost: Some(why), obj: None }
+    }
 }
 
 /// The document information dictionary's text strings.
@@ -62,7 +74,7 @@ struct ObjStm {
 
 /// A parsed PDF. Single owner; the caches make `resolve` take `&self`.
 pub struct Document {
-    buf: Vec<u8>,
+    file: Rc<File>,
     entries: BTreeMap<u32, XrefEntry>,
     /// There was no room for all of them: an object that is not there is refused, not null.
     short: Cell<bool>,
@@ -108,8 +120,21 @@ impl Document {
     /// neither, [`Error::Encrypted`] for a standard dictionary the handler cannot read.
     /// `limit`: what this and every later call on the document may cost.
     pub fn parse_within(bytes: &[u8], password: &[u8], limit: &Budget) -> Result<Document, Error> {
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(bytes.len()).map_err(|_| Error::TooLarge)?;
+        buf.extend_from_slice(bytes);
+        Document::parse_source(Box::new(buf), password, limit)
+    }
+
+    /// PDFRANGES (SR10655): [`Document::parse_within`] of a file that need not be in memory. What is asked of the document is
+    /// read from `source` then, some of it kept ([`crate::source`]); its length is no part of what the document takes.
+    pub fn parse_source(source: Box<dyn Source>, password: &[u8], limit: &Budget) -> Result<Document, Error> {
+        let file = File::new(source)?;
         let mut meter = Meter::owned(limit.read);
-        let r = Document::open(bytes, password, limit, &mut meter);
+        let r = Document::open(&file, password, limit, &mut meter);
+        if file.failed() {
+            return Err(Error::Read);
+        }
         // What the parse could not pay for is not "missing": the whole answer is unknown.
         match r {
             Err(_) if meter.spent() => Err(Error::TooLarge),
@@ -123,7 +148,14 @@ impl Document {
     }
 
     /// `meter` goes into the document, and comes back when there is none.
-    fn open(bytes: &[u8], password: &[u8], limit: &Budget, meter: &mut Meter) -> Result<Document, Error> {
+    fn open(file: &Rc<File>, password: &[u8], limit: &Budget, meter: &mut Meter) -> Result<Document, Error> {
+        // The blocks of the file that are kept; they stay as long as the document.
+        if !meter.hold(file.kept()) {
+            return Err(Error::TooLarge);
+        }
+        let mut bytes = [0u8; 1024 + 16];
+        let n = file.read(0, &mut bytes, meter)?;
+        let bytes = &bytes[..n];
         let head = &bytes[..bytes.len().min(1024)];
         let version = match find(head, b"%PDF-", 0) {
             Some(p) => {
@@ -137,8 +169,8 @@ impl Document {
         };
         // Half of the work at most, and then three quarters of what is left, so that a file whose tables cost too much is still
         // opened by what was found of it.
-        if let Ok(loaded) = meter.within(meter.left() / 2, || xref::load_in(bytes, meter, limit.stream)) {
-            let mut doc = Document::new(bytes, loaded.entries, loaded.trailer, loaded.kind, version.clone(), limit, meter)?;
+        if let Ok(loaded) = meter.within(meter.left() / 2, || xref::load_in(file, meter, limit.stream)) {
+            let mut doc = Document::new(file, loaded.entries, loaded.trailer, loaded.kind, version.clone(), limit, meter)?;
             doc.short.set(loaded.short);
             if doc.is_encrypted() {
                 doc.open_crypt(password).map_err(|e| if doc.meter.spent() { Error::TooLarge } else { e })?;
@@ -147,16 +179,16 @@ impl Document {
                 return Ok(doc);
             }
             *meter = doc.meter;
-            meter.release_to(0);
+            meter.release_to(file.kept());
         }
         if meter.spent() {
             return Err(Error::TooLarge);
         }
-        Document::rebuild(bytes, version, password, limit, meter)
+        Document::rebuild(file, version, password, limit, meter)
     }
 
     fn new(
-        bytes: &[u8],
+        file: &Rc<File>,
         entries: BTreeMap<u32, XrefEntry>,
         trailer: Dict,
         kind: XrefKind,
@@ -164,15 +196,12 @@ impl Document {
         limit: &Budget,
         meter: &mut Meter,
     ) -> Result<Self, Error> {
-        let mut buf = Vec::new();
-        buf.try_reserve_exact(bytes.len()).map_err(|_| Error::TooLarge)?;
-        buf.extend_from_slice(bytes);
         let meter = core::mem::replace(meter, Meter::owned(limit.read));
         if !meter.hold(entries.len().saturating_mul(crate::budget::ENTRY_BYTES)) {
             return Err(Error::TooLarge);
         }
         Ok(Document {
-            buf,
+            file: file.clone(),
             entries,
             short: Cell::new(false),
             trailer,
@@ -238,6 +267,11 @@ impl Document {
         self.meter.used()
     }
 
+    /// The file it is read from: its length, and how much of it was read.
+    pub fn file(&self) -> &File {
+        &self.file
+    }
+
     /// The bytes the caches hold.
     pub(crate) fn cached(&self) -> usize {
         self.cached.get()
@@ -263,14 +297,14 @@ impl Document {
     /// Count `n` more cached bytes, dropping what is cached when they do not fit beside it. The caches have half of the room
     /// at most, so that what is read is not refused for want of what was read before.
     fn cache_room(&self, n: usize) -> bool {
-        let full = || self.meter.spare() < n || self.cached.get().saturating_add(n) > self.limit.read.mem / 2;
+        let full = || !self.meter.has(n) || self.cached.get().saturating_add(n) > self.limit.read.mem / 2;
         if full() {
             self.forget_objects();
             if full() {
                 self.forget();
             }
         }
-        let ok = self.meter.spare() >= n && self.meter.hold(n);
+        let ok = self.meter.has(n) && self.meter.hold(n);
         if ok {
             self.cached.set(self.cached.get() + n);
         }
@@ -278,9 +312,12 @@ impl Document {
     }
 
     /// The reconstruction path: scan for objects, add every object stream's members, find /Root.
-    fn rebuild(bytes: &[u8], version: String, password: &[u8], limit: &Budget, meter: &mut Meter) -> Result<Document, Error> {
-        let (entries, trailer, short) = meter.within(meter.left() / 4 * 3, || xref::reconstruct_in(bytes, meter));
-        let mut doc = Document::new(bytes, entries, trailer, XrefKind::Rebuilt, version, limit, meter)?;
+    fn rebuild(file: &Rc<File>, version: String, password: &[u8], limit: &Budget, meter: &mut Meter) -> Result<Document, Error> {
+        let (entries, trailer, short) = meter.within(meter.left() / 4 * 3, || match file.whole() {
+            Some(b) => xref::reconstruct_in(b, meter),
+            None => xref::reconstruct_file(file, meter),
+        });
+        let mut doc = Document::new(file, entries, trailer, XrefKind::Rebuilt, version, limit, meter)?;
         doc.short.set(short);
         match doc.find_root(password) {
             Ok(()) => Ok(doc),
@@ -411,11 +448,11 @@ impl Document {
             }
             None | Some(XrefEntry::Free) => Ok(Object::Null),
             Some(XrefEntry::InFile { offset, .. }) => {
-                if offset >= self.buf.len() {
+                if offset >= self.file.len() {
                     return Err(Error::Syntax("object offset past the end", offset));
                 }
                 let mut len_of = |lr: Ref| self.resolve_depth(lr, depth + 1).ok().and_then(|o| o.as_int());
-                let (got, obj) = parse_indirect_in(&self.buf, offset, &mut len_of, &self.meter)?;
+                let (got, obj, _) = parse_indirect_file(&self.file, offset, &mut len_of, &self.meter)?;
                 if got.num != r.num {
                     return Err(Error::Syntax("xref offset names another object", offset));
                 }
@@ -535,6 +572,7 @@ impl Document {
             contents,
             later,
             annots: node.get(b"Annots").cloned().unwrap_or(Object::Null),
+            lost: None,
             obj: me,
         })
     }

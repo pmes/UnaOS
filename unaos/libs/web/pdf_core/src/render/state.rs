@@ -23,7 +23,7 @@ pub const MAX_DASH: usize = 4096;
 /// A font dictionary, shared by the saved states and counted once.
 pub type SharedFont = Rc<Kept<Dict>>;
 
-static NO_FONT: Dict = Dict(Vec::new());
+const NO_FONT: &Dict = &Dict(Vec::new());
 
 /// The text state parameters (§9.3.1, Table 104).
 #[derive(Clone, Debug)]
@@ -60,7 +60,7 @@ impl Default for TextState {
 impl TextState {
     /// The font's dictionary (empty when absent).
     pub fn font(&self) -> &Dict {
-        self.font.as_ref().map_or(&NO_FONT, |f| f)
+        self.font.as_ref().map_or(NO_FONT, |f| f)
     }
 }
 

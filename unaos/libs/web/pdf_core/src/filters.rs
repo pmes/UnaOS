@@ -23,6 +23,7 @@ use pixel_core::inflate::{self, ByteSource, InflateError, Sink};
 
 use crate::budget::{Meter, cost};
 use crate::object::{Dict, Object, Stream};
+use crate::source::{Feed, Held as Hold};
 use crate::{Error, MAX_DECODED};
 
 pub mod ccitt;
@@ -49,21 +50,20 @@ pub const MAX_STAGES: usize = 16;
 /// work is [`Error::TooLarge`], and nothing of it is kept.
 pub fn decode_in(stream: &Stream, resolve: &dyn Fn(&Object) -> Object, most: usize, m: &Meter) -> Result<Decoded, Error> {
     let chain = chain(stream, resolve)?;
-    let first: &[u8] = &stream.data;
     // `None`: still the stream's own bytes, not copied yet.
     let mut held: Option<Vec<u8>> = None;
     for (name, parm) in chain {
         if let Some(full) = codec(&name) {
-            return Ok(Decoded { data: own(held, first, m)?, image_filter: Some(full.to_vec()), image_parms: parm });
+            return Ok(Decoded { data: own(held, stream, m)?, image_filter: Some(full.to_vec()), image_parms: parm });
         }
-        held = Some(whole(&name, parm.as_ref(), own_or(held, first), most, m)?);
+        held = Some(whole(&name, parm.as_ref(), own_or(held, stream), most, m)?);
     }
-    Ok(Decoded { data: own(held, first, m)?, image_filter: None, image_parms: None })
+    Ok(Decoded { data: own(held, stream, m)?, image_filter: None, image_parms: None })
 }
 
 /// What comes out of the filters, `row` bytes at a time, handed to `f` until it says `false` or the data ends: nothing but one
 /// row (and the predictor's one above it) is held of the last stage, whatever it makes. A last short row is filled up with
-/// zeros. `Some`: decoding stopped at an image codec, and nothing was handed on.
+/// zeros, and `true` says so.
 pub fn rows_in(
     stream: &Stream,
     resolve: &dyn Fn(&Object) -> Object,
@@ -71,20 +71,23 @@ pub fn rows_in(
     row: usize,
     m: &Meter,
     f: &mut dyn FnMut(&[u8]) -> bool,
-) -> Result<Option<Decoded>, Error> {
+) -> Result<bool, Error> {
     let mut chain = chain(stream, resolve)?;
-    let first: &[u8] = &stream.data;
     if chain.iter().any(|(n, _)| codec(n).is_some()) {
-        return decode_in(stream, resolve, most, m).map(Some);
+        return Err(Error::Unsupported("image codec"));
     }
     // /Crypt undoes nothing here: the stage before it is the last.
     chain.retain(|(n, _)| n != b"Crypt");
     let last = chain.pop();
     let mut held: Option<Vec<u8>> = None;
     for (name, parm) in chain {
-        held = Some(whole(&name, parm.as_ref(), own_or(held, first), most, m)?);
+        held = Some(whole(&name, parm.as_ref(), own_or(held, stream), most, m)?);
     }
-    let cur: &[u8] = held.as_deref().unwrap_or(first);
+    let n = held.as_ref().map_or(stream.coded_len(), Vec::len);
+    let mut cur = match &held {
+        Some(v) => Feed::of(v, m),
+        None => Feed::new(stream, m)?,
+    };
     let _held = Hold::new(m, held.as_ref().map_or(0, Vec::len))?;
     let predict = match &last {
         Some((n, Some(p))) if matches!(n.as_slice(), b"FlateDecode" | b"Fl" | b"LZWDecode" | b"LZW") => Predict::of(p)?,
@@ -93,12 +96,12 @@ pub fn rows_in(
     let mut out = Rows::new(predict, row, m, f)?;
     let r = match &last {
         Some((name, parm)) => {
-            if !m.spend(cost::STAGE + cur.len() as u64 * cost::IN) {
+            if !m.spend(cost::STAGE + n as u64 * cost::IN) {
                 return Err(Error::TooLarge);
             }
-            stage(name, parm.as_ref(), cur, &mut out)
+            stage(name, parm.as_ref(), &mut cur, &mut out)
         }
-        None => out.all(cur),
+        None => pour(&mut cur, &mut out),
     };
     match r {
         // It has all the rows it wants.
@@ -106,22 +109,19 @@ pub fn rows_in(
         Ok(()) => out.end(),
         r => r,
     }
-    .map(|()| None)
+    .map(|()| out.short)
 }
 
-/// The bytes held on `m` while this lives.
-struct Hold<'m>(&'m Meter, usize);
-
-impl<'m> Hold<'m> {
-    fn new(m: &'m Meter, n: usize) -> Result<Hold<'m>, Error> {
-        // Taken already: only counted.
-        if m.hold(n) { Ok(Hold(m, n)) } else { Err(Error::TooLarge) }
-    }
-}
-
-impl Drop for Hold<'_> {
-    fn drop(&mut self) {
-        self.0.free(self.1);
+/// The bytes as they are.
+fn pour(cur: &mut Feed<'_>, out: &mut dyn Bytes<'_>) -> Result<(), Error> {
+    loop {
+        let b = cur.chunk();
+        let n = b.len();
+        if n == 0 {
+            return cur.failed().map_or(Ok(()), Err);
+        }
+        out.all(b)?;
+        cur.took(n);
     }
 }
 
@@ -175,41 +175,42 @@ fn codec(name: &[u8]) -> Option<&'static [u8]> {
     })
 }
 
-fn own(held: Option<Vec<u8>>, first: &[u8], m: &Meter) -> Result<Vec<u8>, Error> {
-    match held {
-        Some(v) => Ok(v),
-        None => copied(first, m),
-    }
+fn own(held: Option<Vec<u8>>, first: &Stream, m: &Meter) -> Result<Vec<u8>, Error> {
+    held.map_or_else(|| first.coded(m), Ok)
 }
 
 /// A stage's input: the stream's own bytes, or the last stage's.
 enum Input<'a> {
-    First(&'a [u8]),
+    First(&'a Stream),
     Held(Vec<u8>),
 }
 
-fn own_or(held: Option<Vec<u8>>, first: &[u8]) -> Input<'_> {
+fn own_or(held: Option<Vec<u8>>, first: &Stream) -> Input<'_> {
     held.map_or(Input::First(first), Input::Held)
 }
 
 /// One stage, its output held whole beside its input.
 fn whole(name: &[u8], parm: Option<&Dict>, input: Input<'_>, most: usize, m: &Meter) -> Result<Vec<u8>, Error> {
-    let (cur, beside): (&[u8], usize) = match &input {
-        Input::First(b) => (b, 0),
-        Input::Held(v) => (v, v.len()),
+    let (n, beside) = match &input {
+        Input::First(s) => (s.coded_len(), 0),
+        Input::Held(v) => (v.len(), v.len()),
     };
-    if !m.spend(cost::STAGE + cur.len() as u64 * cost::IN) {
+    if !m.spend(cost::STAGE + n as u64 * cost::IN) {
         return Err(Error::TooLarge);
     }
     if name == b"Crypt" {
         // PDFCRYPT (SR315): the security handler decrypted this stream on resolve (crypt.rs)
         return match input {
             Input::Held(v) => Ok(v),
-            Input::First(b) => copied(b, m),
+            Input::First(s) => s.coded(m),
         };
     }
+    let mut cur = match &input {
+        Input::First(s) => Feed::new(s, m)?,
+        Input::Held(v) => Feed::of(v, m),
+    };
     let mut out = Out { v: Vec::new(), most, beside, m };
-    stage(name, parm, cur, &mut out)?;
+    stage(name, parm, &mut cur, &mut out)?;
     match name {
         b"FlateDecode" | b"Fl" | b"LZWDecode" | b"LZW" => predict_with(out.v, parm, m, beside),
         _ => Ok(out.v),
@@ -217,15 +218,17 @@ fn whole(name: &[u8], parm: Option<&Dict>, input: Input<'_>, most: usize, m: &Me
 }
 
 /// `cur` through the filter `name`, its predictor aside.
-fn stage(name: &[u8], parm: Option<&Dict>, cur: &[u8], out: &mut dyn Bytes<'_>) -> Result<(), Error> {
-    match name {
+fn stage(name: &[u8], parm: Option<&Dict>, cur: &mut Feed<'_>, out: &mut dyn Bytes<'_>) -> Result<(), Error> {
+    let r = match name {
         b"FlateDecode" | b"Fl" => flate_in(cur, out),
         b"LZWDecode" | b"LZW" => lzw_in(cur, parm.and_then(|p| p.int(b"EarlyChange")).unwrap_or(1) != 0, out),
         b"ASCIIHexDecode" | b"AHx" => hex_in(cur, out),
         b"ASCII85Decode" | b"A85" => a85_in(cur, out),
         b"RunLengthDecode" | b"RL" => run_in(cur, out),
         _ => Err(Error::Unsupported("stream filter")),
-    }
+    };
+    // Bytes that could not be read are not the end of the data.
+    cur.failed().map_or(r, Err)
 }
 
 /// The /DecodeParms entries read by any filter here.
@@ -233,15 +236,6 @@ const PARMS: [&[u8]; 14] = [
     b"Predictor", b"Colors", b"BitsPerComponent", b"Columns", b"EarlyChange", b"K", b"Rows", b"BlackIs1",
     b"EncodedByteAlign", b"EndOfLine", b"EndOfBlock", b"DamagedRowsBeforeError", b"JBIG2Globals", b"ColorTransform",
 ];
-
-fn copied(b: &[u8], m: &Meter) -> Result<Vec<u8>, Error> {
-    let mut v = Vec::new();
-    if !m.spend(b.len() as u64 / 8) || !m.grow(&mut v, b.len()) {
-        return Err(Error::TooLarge);
-    }
-    v.extend_from_slice(b);
-    Ok(v)
-}
 
 /// Where a stage's bytes go.
 trait Bytes<'m> {
@@ -338,6 +332,8 @@ struct Rows<'a> {
     want: usize,
     /// `f` wants no more.
     full: bool,
+    /// The data ended inside a row.
+    short: bool,
     m: &'a Meter,
     f: &'a mut dyn FnMut(&[u8]) -> bool,
     _lease: Hold<'a>,
@@ -351,7 +347,7 @@ impl<'a> Rows<'a> {
         let line = svg_core::budget::zeroed(stride * 2).ok_or(Error::TooLarge)?;
         let mut row = Vec::new();
         row.try_reserve_exact(want).map_err(|_| Error::TooLarge)?;
-        Ok(Rows { predict, line, at: 0, row, want, full: want == 0, m, f, _lease: lease })
+        Ok(Rows { predict, line, at: 0, row, want, full: want == 0, short: false, m, f, _lease: lease })
     }
 
     /// Bytes of the picture itself.
@@ -408,6 +404,7 @@ impl<'a> Rows<'a> {
             _ => Ok(()),
         };
         if r.is_ok() && !self.row.is_empty() {
+            self.short = true;
             self.row.resize(self.want, 0);
             let r = self.hand();
             return if self.full { Ok(()) } else { r };
@@ -463,20 +460,18 @@ fn alone(m: &Meter, f: impl FnOnce(&mut Out<'_>) -> Result<(), Error>) -> Result
 }
 
 /// The stream, each byte nothing comes out of paid for ([`cost::QUIET`]) but for what the output has earned.
-struct Source<'a> {
-    b: &'a [u8],
-    i: usize,
+struct Source<'a, 'f> {
+    from: &'a mut Feed<'f>,
     m: &'a Meter,
     /// Bytes read since the last one came out, and what the output may still pay for.
     quiet: &'a Cell<u32>,
     credit: &'a Cell<u64>,
 }
 
-impl ByteSource for Source<'_> {
+impl ByteSource for Source<'_, '_> {
     #[inline]
     fn next(&mut self) -> Option<u8> {
-        let v = *self.b.get(self.i)?;
-        self.i += 1;
+        let v = self.from.next()?;
         let q = self.quiet.get();
         self.quiet.set(q + 1);
         if q > 1 {
@@ -508,14 +503,15 @@ impl Sink for Inflated<'_, '_> {
 
 /// FlateDecode without predictor: zlib (RFC 1950), or a bare DEFLATE stream when the zlib header is refused.
 pub fn flate(data: &[u8], m: &Meter) -> Result<Vec<u8>, Error> {
-    alone(m, |o| flate_in(data, o))
+    alone(m, |o| flate_in(&mut Feed::of(data, m), o))
 }
 
-fn flate_in<'m>(data: &[u8], out: &mut dyn Bytes<'m>) -> Result<(), Error> {
+fn flate_in<'m>(data: &mut Feed<'_>, out: &mut dyn Bytes<'m>) -> Result<(), Error> {
     let m = out.meter();
     for zlib in [true, false] {
         let (quiet, credit) = (Cell::new(0), Cell::new(cost::CREDIT_MOST));
-        let mut src = Source { b: data, i: 0, m, quiet: &quiet, credit: &credit };
+        data.rewind();
+        let mut src = Source { from: &mut *data, m, quiet: &quiet, credit: &credit };
         let mut to = Inflated { to: &mut *out, quiet: &quiet, credit: &credit, err: None };
         let r = if zlib { inflate::zlib_inflate(&mut src, &mut to).map(|_| ()) } else { inflate::inflate_raw(&mut src, &mut to).map(|_| ()) };
         let err = to.err.take();
@@ -632,10 +628,10 @@ fn png(buf: &mut Vec<u8>, row: usize, bpp: usize) -> Result<(), Error> {
 /// §7.4.4.2 LZWDecode: MSB-first codes of 9 to 12 bits, 256 = clear, 257 = end of data. With `early` the code width
 /// grows one code early (the default /EarlyChange 1).
 pub fn lzw(data: &[u8], early: bool, m: &Meter) -> Result<Vec<u8>, Error> {
-    alone(m, |o| lzw_in(data, early, o))
+    alone(m, |o| lzw_in(&mut Feed::of(data, m), early, o))
 }
 
-fn lzw_in(data: &[u8], early: bool, out: &mut dyn Bytes<'_>) -> Result<(), Error> {
+fn lzw_in(data: &mut Feed<'_>, early: bool, out: &mut dyn Bytes<'_>) -> Result<(), Error> {
     #[derive(Clone, Copy)]
     struct E {
         prefix: u16,
@@ -654,7 +650,7 @@ fn lzw_in(data: &[u8], early: bool, out: &mut dyn Bytes<'_>) -> Result<(), Error
     let mut prev: Option<u16> = None;
     loop {
         while nbits < width {
-            let Some(&b) = data.get(pos) else { return Ok(()) };
+            let Some(b) = data.next() else { return Ok(()) };
             pos += 1;
             acc = (acc << 8) | b as u32;
             nbits += 8;
@@ -705,19 +701,21 @@ fn lzw_in(data: &[u8], early: bool, out: &mut dyn Bytes<'_>) -> Result<(), Error
 
 /// §7.4.2 ASCIIHexDecode: `>` ends the data, white space is skipped, an odd final digit is followed by a 0.
 pub fn ascii_hex(data: &[u8], m: &Meter) -> Result<Vec<u8>, Error> {
-    alone(m, |o| hex_in(data, o))
+    alone(m, |o| hex_in(&mut Feed::of(data, m), o))
 }
 
-fn hex_in(data: &[u8], out: &mut dyn Bytes<'_>) -> Result<(), Error> {
+fn hex_in(data: &mut Feed<'_>, out: &mut dyn Bytes<'_>) -> Result<(), Error> {
     let mut hi: Option<u8> = None;
-    for (i, &c) in data.iter().enumerate() {
+    let mut i = 0;
+    while let Some(c) = data.next() {
+        i += 1;
         let v = match c {
             b'>' => break,
             b'0'..=b'9' => c - b'0',
             b'a'..=b'f' => c - b'a' + 10,
             b'A'..=b'F' => c - b'A' + 10,
             c if crate::lexer::is_white(c) => continue,
-            _ => return Err(Error::Syntax("ASCIIHexDecode digit", i)),
+            _ => return Err(Error::Syntax("ASCIIHexDecode digit", i - 1)),
         };
         match hi.take() {
             Some(h) => out.put(h << 4 | v)?,
@@ -733,14 +731,18 @@ fn hex_in(data: &[u8], out: &mut dyn Bytes<'_>) -> Result<(), Error> {
 /// §7.4.3 ASCII85Decode: `z` is four zero bytes, `~>` ends the data, a final partial group of n characters is n-1
 /// bytes. A leading `<~` is tolerated.
 pub fn ascii85(data: &[u8], m: &Meter) -> Result<Vec<u8>, Error> {
-    alone(m, |o| a85_in(data, o))
+    alone(m, |o| a85_in(&mut Feed::of(data, m), o))
 }
 
-fn a85_in(data: &[u8], out: &mut dyn Bytes<'_>) -> Result<(), Error> {
-    let body = if data.starts_with(b"<~") { &data[2..] } else { data };
+fn a85_in(data: &mut Feed<'_>, out: &mut dyn Bytes<'_>) -> Result<(), Error> {
+    if data.chunk().starts_with(b"<~") {
+        data.took(2);
+    }
     let mut group = [0u8; 5];
     let mut n = 0usize;
-    for (i, &c) in body.iter().enumerate() {
+    let mut i = 0;
+    while let Some(c) = data.next() {
+        i += 1;
         match c {
             b'~' => break,
             b'z' if n == 0 => out.all(&[0, 0, 0, 0])?,
@@ -750,14 +752,14 @@ fn a85_in(data: &[u8], out: &mut dyn Bytes<'_>) -> Result<(), Error> {
                 if n == 5 {
                     let v = group.iter().fold(0u64, |acc, &d| acc * 85 + d as u64);
                     if v > u32::MAX as u64 {
-                        return Err(Error::Syntax("ASCII85Decode group overflow", i));
+                        return Err(Error::Syntax("ASCII85Decode group overflow", i - 1));
                     }
                     out.all(&(v as u32).to_be_bytes())?;
                     n = 0;
                 }
             }
             c if crate::lexer::is_white(c) => {}
-            _ => return Err(Error::Syntax("ASCII85Decode character", i)),
+            _ => return Err(Error::Syntax("ASCII85Decode character", i - 1)),
         }
     }
     if n > 1 {
@@ -773,24 +775,28 @@ fn a85_in(data: &[u8], out: &mut dyn Bytes<'_>) -> Result<(), Error> {
 /// §7.4.5 RunLengthDecode: length byte 0-127 copies the next n+1 bytes, 129-255 repeats the next byte 257-n times,
 /// 128 ends the data.
 pub fn run_length(data: &[u8], m: &Meter) -> Result<Vec<u8>, Error> {
-    alone(m, |o| run_in(data, o))
+    alone(m, |o| run_in(&mut Feed::of(data, m), o))
 }
 
-fn run_in(data: &[u8], out: &mut dyn Bytes<'_>) -> Result<(), Error> {
-    let mut i = 0;
-    while let Some(&l) = data.get(i) {
-        i += 1;
+fn run_in(data: &mut Feed<'_>, out: &mut dyn Bytes<'_>) -> Result<(), Error> {
+    while let Some(l) = data.next() {
         if l == 128 {
             break;
         }
         if l < 128 {
-            let n = l as usize + 1;
-            let end = (i + n).min(data.len());
-            out.all(&data[i..end])?;
-            i = end;
+            let mut left = l as usize + 1;
+            while left > 0 {
+                let b = data.chunk();
+                let n = b.len().min(left);
+                if n == 0 {
+                    return Ok(());
+                }
+                out.all(&b[..n])?;
+                data.took(n);
+                left -= n;
+            }
         } else {
-            let Some(&b) = data.get(i) else { break };
-            i += 1;
+            let Some(b) = data.next() else { break };
             out.all(&[b; 128][..257 - l as usize])?;
         }
     }
@@ -801,7 +807,7 @@ fn run_in(data: &[u8], out: &mut dyn Bytes<'_>) -> Result<(), Error> {
 /// and `w` wide (`w.div_ceil(8)` bytes), cropped or white-padded, in the PDF sample sense (§7.4.6-7.4.7: black is 0, or 1
 /// under CCITT /BlackIs1 true), are handed to `f` one at a time, `h` of them at most, until it says `false`. The
 /// /JBIG2Globals stream is undone by [`decode_in`] itself; `resolve` dereferences its entries. `Ok`: the byte a row that
-/// did not come has (white).
+/// was left out has (white); `None`: rows are missing.
 ///
 /// A fax row is decoded from the one above it. A JBIG2 page is held whole, at one bit a pixel.
 pub fn bilevel_rows(
@@ -811,7 +817,7 @@ pub fn bilevel_rows(
     h: usize,
     m: &Meter,
     f: &mut dyn FnMut(&[u8]) -> bool,
-) -> Result<u8, Error> {
+) -> Result<Option<u8>, Error> {
     let parms = dec.image_parms.as_ref();
     let int = |k: &[u8]| parms.and_then(|p| p.get(k)).map(resolve).and_then(|o| o.as_int());
     let flag = |k: &[u8], dflt: bool| match parms.and_then(|p| p.get(k)).map(resolve) {
@@ -851,8 +857,8 @@ pub fn bilevel_rows(
                 end_of_block: flag(b"EndOfBlock", true),
             };
             let white = if p.black_is_1 { 0 } else { 0xFF };
-            ccitt::rows_in(&dec.data, &p, m, &mut |r| hand(r, p.columns, white, 0))?;
-            Ok(white)
+            let all = ccitt::rows_in(&dec.data, &p, m, &mut |r| hand(r, p.columns, white, 0))?;
+            Ok(all.then_some(white))
         }
         Some(b"JBIG2Decode") => {
             let globals = match parms.and_then(|p| p.get(b"JBIG2Globals")).map(resolve) {
@@ -860,14 +866,14 @@ pub fn bilevel_rows(
                 _ => None,
             };
             let _globals = Hold::new(m, globals.as_ref().map_or(0, Vec::len))?;
-            let bm = jbig2::decode_in(&dec.data, globals.as_deref(), m)?;
+            let (bm, all) = jbig2::page_in(&dec.data, globals.as_deref(), m)?;
             let _page = Hold::new(m, bm.data.len())?;
             for y in 0..bm.h {
                 if !hand(bm.row(y), bm.w, 0xFF, 0xFF) {
                     break;
                 }
             }
-            Ok(0xFF)
+            Ok(all.then_some(0xFF))
         }
         _ => Err(Error::Unsupported("image codec")),
     }

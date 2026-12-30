@@ -6,6 +6,11 @@
 //! room. The hosted column was compared with 48f9cd707's, before there were budgets: equal but for the lines named in
 //! docs/dev/evidence/docsize/sites.txt. PDF_DIGESTS=1 prints the lines, PDF_DUMP=<folder> writes the documents.
 
+/// To the terminal itself: the harness keeps `println!` to itself when nothing fails.
+macro_rules! said {
+    ($($a:tt)*) => {{ let _ = std::io::Write::write_all(&mut std::io::stdout(), format!("{}\n", format_args!($($a)*)).as_bytes()); }};
+}
+
 mod common;
 mod hostile;
 
@@ -19,18 +24,12 @@ fn documents() -> Vec<(String, Vec<u8>)> {
     let mut v = Vec::new();
     match std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../crates/user-aether/doc/fixture.pdf")) {
         Ok(b) => v.push(("fixture".into(), b)),
-        Err(e) => println!("NOT RUN pdf_core::digests::fixture: {e}"),
+        Err(e) => said!("NOT RUN pdf_core::digests::fixture: {e}"),
     }
     let b = common::everything();
     v.extend([("everything, a table", b.classic()), ("everything, a stream", b.compressed()), ("everything, both", b.hybrid())].map(|(n, b)| (n.into(), b)));
     for (name, make) in hostile::heavy() {
-        let content: &[u8] = match name {
-            "rgb" | "cmyk_16" | "lab" | "a_program_a_pixel" | "flate_rgb" | "predicted" | "masked" | "jpeg_scans" | "jpeg_noise" | "jbig2_generic" | "jbig2_refined"
-            | "fax_noise" | "fax_white" | "jpx_one_tile" | "jpx_many_tiles" => b"400 90 -90 400 95 5 cm /a Do",
-            "shadings" => b"/a sh",
-            "glyphs" | "type_3_glyphs" => b"BT /f 40 Tf 1 0 0 1 9 300 Tm (Hamburgefonstiv aa@) Tj 1 Tr 90 9 -9 90 9 90 Tm (agQ) Tj ET",
-            _ => continue,
-        };
+        let Some(content) = hostile::draws(name) else { continue };
         let s = [format!("<</Length {}>>stream\n", content.len()).as_bytes(), content, b"\nendstream "].concat();
         v.push((name.into(), make().replace_contents(&s)));
     }
@@ -45,7 +44,7 @@ fn fnv(b: &[u8]) -> u64 {
 fn every_page_is_drawn_as_it_was() {
     let face = |n: &str| std::fs::read(format!("{}/../../../../fonts/{n}", env!("CARGO_MANIFEST_DIR")));
     let (Ok(sans), Ok(mono)) = (face("noto-sans/NotoSans-Variable.ttf"), face("jetbrains-mono/JetBrainsMono-Variable.ttf")) else {
-        println!("NOT RUN pdf_core::every_page_is_drawn_as_it_was: the tree's fonts are not there");
+        said!("NOT RUN pdf_core::every_page_is_drawn_as_it_was: the tree's fonts are not there");
         return;
     };
     let fb = Fallback { sans: Some(&sans), mono: Some(&mono), serif: None };
@@ -71,6 +70,7 @@ fn every_page_is_drawn_as_it_was() {
     }
     if std::env::var_os("PDF_DIGESTS").is_some() {
         print!("{have}");
+        said!("NOT RUN pdf_core::every_page_is_drawn_as_it_was: the digests were printed, not compared");
         return;
     }
     let want = include_str!("digests.txt");

@@ -90,6 +90,9 @@ pub mod cost {
     pub const KEY: u64 = 4;
     /// A byte searched for a word.
     pub const FIND: u64 = 3;
+    /// Going to a place in the file, and a byte read there: a disk that gives some 250 MB a second.
+    pub const SEEK: u64 = 20_000;
+    pub const READ: u64 = 4;
     /// A byte out of a filter, a byte into one, and starting one.
     pub const OUT: u64 = 8;
     pub const IN: u64 = 8;

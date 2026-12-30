@@ -28,3 +28,5 @@ icc_core = { path = "../../media/icc_core" }
 default = ["std"]
 # The seam only: nothing in `src/` is std-gated (timeline_core's spelling, so a kernel `default-features = false` is honest).
 std = []
+# Compiled in by the merge with exec-pixelsize (docs/dev/evidence/docsize/after-pixelsize.patch), whose JPEG decoder one test needs.
+joined-pixelsize = []
