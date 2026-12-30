@@ -1,0 +1,22 @@
+# UnaOS builds itself (LEDGER SR10884): read by every cargo started under /lib/src. Nothing is fetched; one rustc at a time.
+# Host programs (build scripts, proc-macros) have their own table, because a build with --target gives them no rustflags otherwise.
+[source.crates-io]
+replace-with = "card"
+[source.card]
+directory = "vendor"
+[net]
+offline = true
+[build]
+jobs = 1
+incremental = false
+[unstable]
+host-config = true
+target-applies-to-host = true
+json-target-spec = true
+[host]
+linker = "/apps/LLD.LNX"
+rustflags = ["-Clinker-flavor=ld.lld", "-Clink-self-contained=yes", "-L/lib/dyn"]
+[target.x86_64-unaos]
+linker = "/apps/LLD.LNX"
+[target.x86_64-unknown-uefi]
+linker = "/apps/LLD.LNX"

@@ -4104,6 +4104,7 @@ build_selfbuild_x86() {
     build_selfbuild5_x86   # SELFBUILD5 (B357): SYSKAT5.LNX + LLD.LNX + LIB/rust (RUST.LNX's objects, std rlibs, musl crt)
     build_selfbuild6_x86   # SELFBUILD6 (B360): LIB/dyn (libc.so, libgcc_s.so.1, the dyn probe) + LIB/rustc (default on, R87; UNAOS_SELFBUILD6_RUSTC=0 opts out)
     build_selfbuild7_cargo # SELFBUILD7 (SR10797): LIB/rustc/bin/cargo + LIB/rustc/ws
+    build_selfbuild8_src   # SELFBUILD8 (SR10884): LIB/src, the tree with its crates, when UNAOS_SELFBUILD_KERNEL=1
     ( cd "${WORKSPACE_DIR}/target" && for _f in TCC.LNX PROBE.LNX SYSKAT.LNX SYSKAT2.LNX SYSKAT3.LNX SYSKAT4.LNX RUST.LNX HELLO.C PRINTF.C; do if [ -f "$_f" ]; then echo "   SELFBUILD1: sha256 $(sha256_of "$_f")  $_f"; fi; done )
     local _p _st="" _ns=""   # SMALLFIX (B380): one summary line; each not_staged entry has its own `not staged … reason=` line above
     for _p in SYSKAT.LNX SYSKAT2.LNX SYSKAT3.LNX SYSKAT4.LNX SYSKAT5.LNX SYSKAT6.LNX SYSKAT7.LNX MEMHOG.LNX TCC.LNX PROBE.LNX RUST.LNX LLD.LNX LIB/libc.a LIB/rust LIB/dyn LIB/rustc LIB/rustc/lib/rustlib/src LIB/rustc/bin/cargo; do
@@ -4371,6 +4372,68 @@ build_selfbuild7_cargo() {
         _sb_skip 7 LIB/rustc/bin/cargo "host proof failed cargo --version under ldrun"; rm -f "$rlib/bin/cargo"
     fi
 }
+# SELFBUILD8 (LEDGER SR10884): target/LIB/src (staged as /lib/src), what UnaOS needs to build its own kernel and nothing fetched: `unaos` as
+# committed (HEAD), `vendor` (the crates of unaos/Cargo.lock out of cargo's own cache, and beside them the ones rust-src carries for build-std),
+# `.cargo/config.toml` (offline, one job, the card's linker), `features` (the image line's, from the builder itself), `tree` (the commit).
+# Only with UNAOS_SELFBUILD_KERNEL=1: about 150 MB. `EXPECT` is laid beside them when `./arroyo selfbuild-expect` made it from this same tree.
+build_selfbuild8_src() {
+    local out="${WORKSPACE_DIR}/target/LIB/src" sb="${WORKSPACE_DIR}/target/selfbuild/sb8" std tree
+    rm -rf "$out"
+    [ -n "${UNAOS_SELFBUILD_KERNEL:-}" ] || return 0
+    std="$(rustc --print sysroot)/lib/rustlib/src/rust/library/vendor"
+    [ -d "$std" ] || { _sb_skip 8 LIB/src "component rust-src missing"; return 0; }
+    tree="$(git -C "$WORKSPACE_DIR" log -1 --format=%H -- .)"   # the last commit that changed `unaos`: a docs commit does not make another tree
+    mkdir -p "$out" "$sb"
+    git -C "${WORKSPACE_DIR}/.." archive --format=tar HEAD unaos | tar -xf - -C "$out"
+    if ! ( cd "$out/unaos" && cargo vendor --offline --locked --versioned-dirs "$out/vendor" > /dev/null 2> "$sb/vendor.err" ); then
+        _sb_skip 8 LIB/src "cargo vendor failed: $(tail -1 "$sb/vendor.err")"; rm -rf "$out"; return 0
+    fi
+    cp -rn "$std/." "$out/vendor/"
+    cp -r "${WORKSPACE_DIR}/fixtures/selfbuild8/.cargo" "$out/.cargo"
+    printf '[env]\nUNAOS_GIT_SHA = "%s"\n' "${tree:0:9}" >> "$out/.cargo/config.toml"
+    printf '%s' "$tree" > "$out/tree"
+    ( while IFS= read -r l; do eval "$l"; done < <(awk '/^export / && !/:\?/' "${WORKSPACE_DIR}/scripts/image-line.env")
+      cd "${WORKSPACE_DIR}/builder" && cargo run --offline --release -q -- --features-only | awk 'sub(/^ *kernel features: /, "")' ) > "$out/features"
+    [ -s "$out/features" ] || { _sb_skip 8 LIB/src "the builder named no features"; rm -rf "$out"; return 0; }
+    if [ -f "$sb/EXPECT" ] && awk -v t="$tree" 'NR == 1 { exit $2 != t }' "$sb/EXPECT"; then cp "$sb/EXPECT" "$out/EXPECT"; fi
+    echo "   SELFBUILD8: LIB/src staged ($(du -sm "$out" | cut -f1) MB, $(ls "$out/vendor" | wc -l) crates, tree=${tree:0:9}, expect=$([ -f "$out/EXPECT" ] && echo yes || echo no))"
+}
+
+# `./arroyo selfbuild-expect [what...]` (SR10884): the sums `tests selfbuild8` to `selfbuild11` compare with. The same payload, the same commit and the
+# same paths as on the card, in a root of its own: no network, no `cc`, the card's rustc and cargo started by ldrun in the place of the kernel's
+# loader (fixtures/selfbuild8/launch.c). Needs target/LIB laid with UNAOS_SELFBUILD_KERNEL=1 from this commit. Writes target/selfbuild/sb8/EXPECT.
+selfbuild_expect() {
+    local sb="${WORKSPACE_DIR}/target/selfbuild/sb8" lib="${WORKSPACE_DIR}/target/LIB" h=/home/una/SELFBLD8 root what dir args out f t0 sum
+    root="$sb/root"
+    [ -f "$lib/src/tree" ] && [ -f "$lib/rustc/bin/cargo" ] || { echo -e "${COLOR_RED}✖ selfbuild-expect: no target/LIB/src or cargo; lay them with UNAOS_SELFBUILD_KERNEL=1${COLOR_RESET}"; return 1; }
+    rm -rf "$root"; mkdir -p "$root"/{apps,bin,etc,proc,dev,lib64,lib/run,"$h"}
+    cp -r "$lib/rustc" "$lib/dyn" "$lib/src" "$root/lib/"
+    cp "${WORKSPACE_DIR}/target/LLD.LNX" "${WORKSPACE_DIR}/target/PROBE.LNX" "$root/apps/"; ln -s /apps/PROBE.LNX "$root/bin/sh"
+    gcc -static -nostdlib -fno-pie -no-pie -Wl,-Ttext-segment=0x10000000 -O1 -ffreestanding -fno-stack-protector -fno-builtin \
+        -o "$root/lib/ld-musl-x86_64.so.1" "${WORKSPACE_DIR}/fixtures/selfbuild8/launch.c" || return 1
+    f="${WORKSPACE_DIR}/target/selfbuild/sb6/host/release/ldrun"; cp "$f" "$root/lib/run/ldrun"
+    ldd "$f" | awk '/=> \//{print $3} $1 ~ /^\/lib64/{print $1}' | while read -r f; do cp -L "$f" "$root/lib64/"; done
+    touch "$root"/dev/{null,zero,urandom}
+    [ -f "$sb/EXPECT" ] && [ "$(awk 'NR == 1 { print $2 }' "$sb/EXPECT")" = "$(cat "$lib/src/tree")" ] || echo "tree $(cat "$lib/src/tree")" > "$sb/EXPECT"
+    while read -r what dir out args; do
+        [ $# -eq 0 ] || case " $* " in *" $what "*) ;; *) continue ;; esac
+        t0=$(date +%s)
+        unshare -rmnpf --mount-proc="$root/proc" bash -c 'for d in null zero urandom; do mount --bind /dev/$d "$1/dev/$d"; done; exec env -i PATH=/bin LD_LIBRARY_PATH=/lib64 "$2" "$1" /bin/sh -c "$3"' _ "$root" "$(command -v chroot)" \
+            "mkdir -p $h/tmp && cd /lib/src/unaos/$dir && HOME=$h TMPDIR=$h/tmp CARGO_HOME=$h/ch CARGO_TARGET_DIR=$h/target RUSTC=/lib/rustc/bin/rustc RUSTFLAGS='-C panic=abort -C force-frame-pointers=yes' \
+             /lib/rustc/bin/cargo build --offline --locked --release -Z build-std=core,compiler_builtins,alloc -Z build-std-features=compiler-builtins-mem $args" < /dev/null > "$sb/$what.log" 2>&1 \
+            || { echo -e "${COLOR_RED}✖ selfbuild-expect: $what did not build; $sb/$what.log${COLOR_RESET}"; tail -15 "$sb/$what.log"; return 1; }
+        sum="$(sha256_of "$root$h/target/$out")"
+        cp "$root$h/target/$out" "$sb/$what.out"; rm -rf "$root$h/target" "$root$h/ch" "$root$h/tmp"
+        awk -v w="$what" '$1 != w' "$sb/EXPECT" > "$sb/EXPECT.new"; echo "$what $sum" >> "$sb/EXPECT.new"; mv "$sb/EXPECT.new" "$sb/EXPECT"
+        echo "   SELFBUILD8: expect $what sha256=$sum bytes=$(wc -c < "$sb/$what.out") host_s=$(( $(date +%s) - t0 ))"
+    done <<'STEPS'
+elf_core crates/kernel x86_64-unaos/release/libelf_core.rlib -p elf_core --target ../../x86_64-unaos.json
+bootloader crates/bootloader x86_64-unknown-uefi/release/bootloader.efi --target x86_64-unknown-uefi --features unaos_ivb
+kernel crates/kernel x86_64-unaos/release/unaos-kernel --target ../../x86_64-unaos.json
+kernel-image crates/kernel x86_64-unaos/release/unaos-kernel --target ../../x86_64-unaos.json --features $(cat /lib/src/features)
+STEPS
+}
+
 build_selfbuild6_x86() {
     local sb="${WORKSPACE_DIR}/target/selfbuild/sb6" core="$WORKSPACE_DIR/libs/sys/ldso_core"
     local dyn="${WORKSPACE_DIR}/target/LIB/dyn" rlib="${WORKSPACE_DIR}/target/LIB/rustc"
@@ -10669,7 +10732,7 @@ test_selfbuild() {
         echo -e "${COLOR_RED}❌ SELFBUILDLANE: lines=${n}/7 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> TRUNCATED (rc=1)${COLOR_RESET}"; return 1
     fi
     # each rung's LAST line is judged (the list runs rung 1 twice: the first verb after the sign-in can meet a busy volume)
-    if awk 'match($0, /:: SELFBUILD[1-7]: /) { t = substr($0, RSTART); sub(/ lld_dyn=skip\(window\)/, "", t); r[substr($0, RSTART + 12, 1)] = t } END { for (k in r) if (r[k] !~ /-> PASS ::/ || r[k] ~ /=(oom|skip|fail)/) bad = 1; exit bad }' "$log"; then
+    if awk 'match($0, /:: SELFBUILD[1-7]: /) { t = substr($0, RSTART); sub(/ lld_dyn=skip(\(window\))?/, "", t); r[substr($0, RSTART + 12, 1)] = t } END { for (k in r) if (r[k] !~ /-> PASS ::/ || r[k] ~ /=(oom|skip|fail)/) bad = 1; exit bad }' "$log"; then
         echo -e "${COLOR_GREEN}✅ SELFBUILDLANE: lines=7/7 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> ALL-OK${COLOR_RESET}"
     else
         echo -e "${COLOR_RED}❌ SELFBUILDLANE: lines=7/7 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> NOT-ALL-OK (rc=1)${COLOR_RESET}"; return 1
@@ -15909,6 +15972,9 @@ case "${1:-}" in
         ;;
     test-fat|test_fat)
         test_fat "${2:-part}" "${3:-30}"
+        ;;
+    selfbuild-expect)
+        shift; selfbuild_expect "$@"
         ;;
     test-selfbuild|test_selfbuild)
         test_selfbuild "${2:-3600}"   # SELFHOSTMAP (SR10790)

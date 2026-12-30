@@ -1240,6 +1240,10 @@ fn main() {
         kernel_cmd.arg("--features").arg(&list);
         println!("   kernel features: {list}");
     }
+    // SELFBUILD8 (LEDGER SR10884): the list alone, for the card's own build of the kernel (`/lib/src/features`).
+    if std::env::args().any(|a| a == "--features-only") {
+        return;
+    }
     let kernel_status = kernel_cmd.status().unwrap();
 
     if !kernel_status.success() {

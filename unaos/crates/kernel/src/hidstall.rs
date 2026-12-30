@@ -1483,7 +1483,7 @@ pub fn pass_begin() {
     let w = split_pack(gap, pass, wait);
     if SPLIT_WORST.fetch_max(w, Relaxed) < w { wait_who_keep(who); phase_keep_min(); } // F39SHIMBEAMPAN (B1137): and its pass's longest phase. F39HIDPLACESVC (B1109): the minute's worst gap keeps its own `who`, as it keeps its own split
     if SPLIT_BOOT.fetch_max(w, Relaxed) < w { phase_keep_boot(); } // F39SHIMBEAMPAN (B1137): the boot-worst gap keeps its pass's longest phase (file tail)
-    if gap >= 200 {
+    if gap >= 50 {
         serial_println!("[hid] gap ended at_ms={} pass_ms={} wait_ms={} who={}", now, pass, wait, WaitWho(who.0, who.1, pass < wait));
     }
     SPLIT_PASS_MAX.fetch_max(pass, Relaxed);

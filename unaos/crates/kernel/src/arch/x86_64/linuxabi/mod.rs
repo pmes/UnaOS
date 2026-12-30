@@ -70,6 +70,7 @@ pub mod linuxmem;
 pub mod memcard;
 mod oom;
 pub mod selfbuild7; // SELFBUILD7 (SR10794): `tests selfbuild7`
+pub mod selfbuild8; // SELFBUILD8 (SR10884): `tests selfbuild8` to `selfbuild11`, the kernel's own sources
 pub mod filewait; // LNXZEROPAGE (SR10336): a page's file reads, and `tests filewait`
 
 use alloc::sync::Arc;
@@ -734,6 +735,10 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     f("selfbuild5", selfbuild5::selftest);
     f("selfbuild6", selfbuild6::selftest);
     f("selfbuild7", selfbuild7::selftest);
+    f("selfbuild8", selfbuild8::elf_core);
+    f("selfbuild9", selfbuild8::bootloader);
+    f("selfbuild10", selfbuild8::kernel);
+    f("selfbuild11", selfbuild8::kernel_image);
     f("linuxmem", linuxmem::selftest);
     #[cfg(feature = "witness")]
     f("keptpages", keptpages::selftest);

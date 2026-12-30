@@ -83,9 +83,10 @@ pub fn start() {
     ON.store(true, Relaxed);
 }
 
-/// Stop, and print the table: `[linuxabi] cost what=… total_ms=…`, then the ten dearest system calls.
-pub fn stop(what: &str) {
+/// Stop, print the table and answer the disk commands: `[linuxabi] cost what=… total_ms=…`, then the ten dearest system calls.
+pub fn stop(what: &str) -> u64 {
     ON.store(false, Relaxed);
+    let disk = commands().saturating_sub(DISK0.load(Relaxed));
     let total = now().saturating_sub(T0.load(Relaxed));
     let ms = |p: usize| US[p].load(Relaxed) / 1000;
     let n = |p: usize| N[p].load(Relaxed);
@@ -94,7 +95,7 @@ pub fn stop(what: &str) {
     serial_println!(
         "[linuxabi] cost what={} total_ms={} faults={}:{}ms fill_look={}:{}ms fill_read={}:{}ms load={}:{}ms calls={}:{}ms waits={}:{}ms disk_commands={}",
         what, total / 1000, n(FAULT), ms(FAULT), n(LOOK), ms(LOOK), n(READ), ms(READ), n(LOAD), ms(LOAD), calls_n, calls_us / 1000, n(WAIT), ms(WAIT),
-        commands().saturating_sub(DISK0.load(Relaxed))
+        disk
     );
     let mut top: alloc::vec::Vec<(u64, usize)> = SYS_US.iter().enumerate().map(|(i, a)| (a.load(Relaxed), i)).filter(|e| e.0 >= 1000).collect();
     top.sort_unstable_by(|a, b| b.cmp(a));
@@ -103,4 +104,5 @@ pub fn stop(what: &str) {
     }
     serial_println!("[linuxabi] cost   ranges_at_most={}", super::vm::VMAS_PEAK.swap(0, Relaxed));
     super::pages::say(what);
+    disk
 }
