@@ -300,13 +300,20 @@ impl<F: Clone> Loader<F> {
     pub fn map_object<S: Space<File = F>>(&mut self, sp: &mut S, path: &[u8], file: F, size: u64) -> R<usize> {
         let mut head = self.fread(sp, &file, 0, size.min(PAGE))?;
         let need = head_len(&head).map_err(|e| format!("{}: {}", s(path), e))?;
+        let phoff = u64_at(&head, 32).unwrap_or(0);
         if need > head.len() as u64 {
-            if need > size || need > 65536 {
+            if need > size || need - phoff > 65536 {
                 return Err(format!("{}: program-header table out of range", s(path)));
             }
-            head = self.fread(sp, &file, 0, need)?;
+            // The table may be anywhere in the file (BOLT leaves it in the segment it added, 92 MB into rustc's driver): `parse` is
+            // given the header with the table right behind it.
+            let table = self.fread(sp, &file, phoff, need - phoff)?;
+            head.truncate(64);
+            head[32..40].copy_from_slice(&64u64.to_le_bytes());
+            head.extend_from_slice(&table);
         }
-        let eh = parse(&head, size).map_err(|e| format!("{}: {}", s(path), e))?;
+        let mut eh = parse(&head, size).map_err(|e| format!("{}: {}", s(path), e))?;
+        eh.phoff = phoff;
         let loads: Vec<Phdr> = eh.phdrs.iter().copied().filter(|p| p.ty == PT_LOAD).collect();
         let lo = loads.iter().map(|p| page_down(p.vaddr)).min().unwrap_or(0);
         let hi = loads.iter().map(|p| page_up(p.vaddr + p.memsz)).max().unwrap_or(0);
@@ -355,8 +362,8 @@ impl<F: Clone> Loader<F> {
         }
         self.stats.pages_mapped += (hi - lo) / PAGE;
         self.stats.objects += 1;
-        // Program headers in memory.
-        let phdr_va = match eh.phdrs.iter().find(|p| p.ty == PT_PHDR) {
+        // Program headers in memory: where a segment holds them, else a copy (dl_iterate_phdr's callers read them).
+        let mut phdr_va = match eh.phdrs.iter().find(|p| p.ty == PT_PHDR) {
             Some(p) => base + p.vaddr,
             None => loads
                 .iter()
@@ -364,6 +371,10 @@ impl<F: Clone> Loader<F> {
                 .map(|p| base + p.vaddr + (eh.phoff - p.off))
                 .unwrap_or(0),
         };
+        if phdr_va == 0 {
+            let at = u64_at(&head, 32).unwrap_or(0) as usize;
+            phdr_va = self.put(sp, &head[at..at + eh.phdrs.len() * 56], 8)?;
+        }
         let mut o = Obj {
             path: path.to_vec(),
             soname: Vec::new(),
