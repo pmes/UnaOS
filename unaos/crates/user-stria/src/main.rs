@@ -90,6 +90,7 @@ use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
+use budget::words;
 use ahead::{Pics, Pictures};
 use demux_core::Demuxer;
 use media::{Sound, VDec};
@@ -543,10 +544,13 @@ pub struct Session {
     behind: bool,
     base: (u64, u64),
     slow_at: Option<u64>,
-    /// SR10636: that the film is not shown whole now, and why; and when the window said so, each reason once.
-    part: Option<&'static str>,
-    part_at: Option<u64>,
+    /// SR10636, SR10603: what the bar says beside the name while it is so: of the pictures (the decoder's own, which comes and goes), of
+    /// the damage the demuxers passed over, and of each half that stopped; which of the first were said over the picture, each once a
+    /// film; the sentence over the picture, and since when.
+    damage: Option<demux_core::Damage>,
+    told: [Option<&'static str>; 4],
     parts: Vec<&'static str>,
+    telling: Option<(u64, &'static str)>,
     pub note: Option<String>,
     /// STRIAHOME C3: the open's admission, `need` against `room` (bytes; the open line's `need_kib=` / `room_kib=`).
     pub need: usize,
@@ -570,14 +574,14 @@ impl Session {
         let room = budget::room(); // before the read: the file is one of the parts admitted
         let unread = |e: i64| {
             if e == una_abi::E2BIG {
-                refuse(alloc::format!("over-file-cap cap_kib={}", FILE_CAP / 1024), String::from(budget::words::OPEN_LONG))
+                refuse(alloc::format!("over-file-cap cap_kib={}", FILE_CAP / 1024), String::from(words::OPEN_LONG))
             } else {
-                refuse(alloc::format!("read code={}", e), String::from(budget::words::OPEN_READ))
+                refuse(alloc::format!("read code={}", e), String::from(words::OPEN_READ))
             }
         };
         let found = Found::new(path).map_err(unread)?;
         if found.empty() {
-            return Err(refuse(String::from("empty-file"), String::from(budget::words::OPEN_EMPTY)));
+            return Err(refuse(String::from("empty-file"), String::from(words::OPEN_EMPTY)));
         }
         let held = found.cost().saturating_add(budget::CURSOR); // the sound's cursor and the picture's
         let mut s = Session {
@@ -624,9 +628,10 @@ impl Session {
             behind: false,
             base: (0, 0),
             slow_at: None,
-            part: None,
-            part_at: None,
+            damage: None,
+            told: [None; 4],
             parts: Vec::new(),
+            telling: None,
             note: None,
             need: held.saturating_add(budget::SIDE),
             room,
@@ -636,39 +641,40 @@ impl Session {
         if let Err((need, room)) = budget::admit(s.need, room) {
             return Err(refuse(
                 alloc::format!("over-room need_kib={} room_kib={}", need / 1024, room / 1024),
-                String::from(budget::words::OPEN_ROOM),
+                String::from(words::OPEN_ROOM),
             ));
         }
         let src: Src = found.open().map_err(unread)?;
         s.file = src.file.clone();
-        let head = src.head(16).map_err(|e| refuse(alloc::format!("read ({})", e), String::from(budget::words::OPEN_READ)))?;
+        let head = src.head(16).map_err(|e| refuse(alloc::format!("read ({})", e), String::from(words::OPEN_READ)))?;
         if demux_core::probe(&head).is_none() {
             // A bare sound file: audio_core sniffs it (WAV, AIFF, FLAC, Ogg, MP3, ADTS).
-            let dec = src.sound().map_err(|e| match src.file.as_ref().map_or(0, |f| f.fault()) {
-                0 => refuse(alloc::format!("not-media ({:?})", e), String::from(budget::words::OPEN_KIND)),
-                code => refuse(alloc::format!("read-fault code={}", code), String::from(budget::words::OPEN_READ)),
+            let dec = src.sound().map_err(|e| {
+                let w = audio_core::container::why(&e);
+                match src.file.as_ref().map_or(0, |f| f.fault()) {
+                    0 => refuse(alloc::format!("not-media ({:?})", e), String::from(reader::say_bare(None, w))),
+                    code => refuse(alloc::format!("read-fault code={}", code), String::from(words::OPEN_READ)),
+                }
             })?;
-            let snd = Sound::new(dec).map_err(|e| {
-                let read = src.file.as_ref().is_some_and(|f| f.fault() != 0);
-                refuse(alloc::format!("sound ({})", e), String::from(if read { budget::words::OPEN_READ } else { budget::words::OPEN_KIND }))
-            })?;
+            let snd = Sound::new(dec).map_err(|e| refuse(alloc::format!("sound ({})", e), String::from(reader::say_bare(src.file.as_deref(), demux_core::Why::Kind))))?;
             s.a_codec = snd.codec;
             s.dur_ms = poster::sound_ms(path, &src, &snd);
             s.sound = Some(snd);
             return Ok(s);
         }
-        let bad = |e: demux_core::Error| refuse(alloc::format!("demux ({})", e), String::from(reader::unopened(src.file.as_deref(), &e)));
-        let mut d = src.demux(room, false).map_err(bad)?;
+        let cannot = |e: demux_core::Error| refuse(alloc::format!("demux ({})", e), String::from(reader::say(src.file.as_deref(), &e)));
+        let mut d = src.demux(room, false).map_err(cannot)?;
+        s.damage = d.damage();
         // three demuxers are held over this open (the picture's, `share`, the sound's own) and one sound
         let held = held.saturating_add(reader::table_cost(&d, 3, 1));
         s.need = held.saturating_add(budget::SIDE);
         if let Err((need, room)) = budget::admit(s.need, room) {
             return Err(refuse(
                 alloc::format!("over-room need_kib={} room_kib={}", need / 1024, room / 1024),
-                String::from(budget::words::OPEN_ROOM),
+                String::from(words::OPEN_ROOM),
             ));
         }
-        media::open_colour(&mut d).map_err(bad)?;
+        media::open_colour(&mut d).map_err(cannot)?;
         s.dur_ms = d.duration_ns() / 1_000_000;
         let mut video = None;
         if let Some(v) = d.video_track().cloned() {
@@ -682,7 +688,7 @@ impl Session {
             if v.width > max || v.height > max {
                 return Err(refuse(
                     alloc::format!("size-unsupported size={}x{} max={}", v.width, v.height, max),
-                    String::from(budget::words::OPEN_LARGE),
+                    String::from(words::OPEN_LARGE),
                 ));
             }
             let dec = media::state(&v.codec, v.width, v.height);
@@ -691,53 +697,56 @@ impl Session {
             if let Err((need, room)) = budget::admit(need, room) {
                 return Err(refuse(
                     alloc::format!("frame-over-heap size={}x{} need_kib={} room_kib={}", v.width, v.height, need / 1024, room / 1024),
-                    String::from(budget::words::OPEN_ROOM),
+                    String::from(words::OPEN_ROOM),
                 ));
             }
             // no decoder fits: the colour bars in its place, the sound playing (the kernel Player's SWAPBACKVPLAY B956)
             let dec = VDec::open(&v).unwrap_or_else(|(dec, why)| {
                 let _ = why; // on the wire (`swap stand-in`)
-                s.note = Some(String::from(budget::words::FILM_NONE));
+                s.note = Some(String::from(words::FILM_NONE));
                 dec
             });
             let first = d.track_index(v.id).map_or(Ok(None), |i| d.first_pts(i));
-            let vpts0 = first.map_err(bad)?.unwrap_or(0);
+            let vpts0 = first.map_err(cannot)?.unwrap_or(0);
             if v.sample_count > 0 && v.duration_ns > 0 {
                 s.frame_ms = (v.duration_ns / v.sample_count / 1_000_000).clamp(1, 1000);
+            } else if let rate @ 1.. = poster::rate(&mut d, &v) {
+                s.frame_ms = (100_000 / rate).clamp(1, 1000); // a Matroska held by Cluster counts no samples
             }
             video = Some((dec, v, vpts0));
         }
-        let mut mute: Option<String> = None; // why the sound track does not play
+        // why the sound track does not play: the wire's reason, and the words
+        let mut mute: Option<(String, &'static str)> = None;
         if let Some(a) = d.audio_track().cloned() {
             s.a_codec = media::tok(&a.codec);
             if audio_core::container::plays(d.format(), &a.codec) {
                 match audio_core::container::open_demuxed(d.share()).map(audio_core::Decoder::from_source) {
                     Ok(dec) => match Sound::new(dec) {
                         Ok(snd) => {
-                            s.sound = Some(snd);
+                            s.sound = Some(snd.beside(&d, video.as_ref().map(|(_, v, first)| v.to_ns(*first))));
                             s.share = Some(d.share());
                         }
-                        Err(e) => mute = Some(e),
+                        Err(e) => mute = Some((e, words::FILM_MUTE)),
                     },
-                    Err(e) => mute = Some(alloc::format!("{:?}", e)),
+                    Err(e) => mute = Some((alloc::format!("{:?}", e), reader::say_sound(&e))),
                 }
             } else {
-                mute = Some(alloc::format!("no decoder for {} in {:?}", s.a_codec, d.format()));
+                mute = Some((alloc::format!("no decoder for {} in {:?}", s.a_codec, d.format()), words::FILM_MUTE));
             }
         }
         if video.is_none() && s.sound.is_none() {
-            let why = mute.unwrap_or_else(|| String::from("no-tracks"));
-            return Err(refuse(alloc::format!("nothing-to-play ({})", why), String::from(budget::words::OPEN_NOTHING)));
+            let (why, say) = mute.unwrap_or_else(|| (String::from("no-tracks"), words::OPEN_NOTHING));
+            return Err(refuse(alloc::format!("nothing-to-play ({})", why), String::from(reader::say_alone(src.file.as_deref(), say))));
         }
-        if let Some(why) = mute {
+        if let Some((why, say)) = mute {
             Line::new(b":: STRIA: sound refused why=").put(ui::fit(&why, 120).as_bytes()).put(b" ::").wire();
             // beside what is missing of the picture, not in its place
             let too = s.note.take().map_or(String::new(), |n| n + " ");
-            s.note = Some(too + budget::words::FILM_MUTE);
+            s.note = Some(too + say);
         }
         if let Some((dec, v, vpts0)) = video {
             let pics = Pictures::new(Pics::new(d, dec, v, vpts0, s.frame_ms), size, s.room.saturating_sub(s.need));
-            s.pics = Some(pics.ok_or_else(|| refuse(String::from("no-thread"), String::from(budget::words::FILM_THREAD)))?);
+            s.pics = Some(pics.ok_or_else(|| refuse(String::from("no-thread"), String::from(words::FILM_THREAD)))?);
         }
         Ok(s)
     }
@@ -755,7 +764,7 @@ impl Session {
             parts.push(ui::clock_text(self.dur_ms));
         }
         parts.extend(self.note.clone());
-        parts.extend(self.part.map(String::from));
+        parts.extend(self.told.iter().flatten().map(|w| String::from(*w)));
         parts.join("   ")
     }
 
@@ -936,6 +945,29 @@ impl Session {
         let shown = self.shown - self.base.0;
         let n = shown + self.passed() - self.base.1;
         self.behind || (n >= if self.ended { 1 } else { SLOW_MIN } && shown * FLOOR_RATIO < n)
+    }
+
+    /// What is so of damage passed over, and of why the pictures or the sound stopped: whether that changed since the last ask, and what
+    /// of it is new. A seek that plays on takes a stop back. What the decoder has to say comes and goes: new once a film for each reason.
+    fn news(&mut self) -> Option<[Option<&'static str>; 4]> {
+        let hurt = self.damage.as_ref().filter(|d| d.any()).map(|d| if d.much() { words::FILM_SKIPPED_MUCH } else { words::FILM_SKIPPED });
+        let n = self.counts();
+        let now = [n.say, hurt, n.said, self.sound.as_ref().and_then(|s| s.said)];
+        if now == self.told {
+            return None;
+        }
+        let was = core::mem::replace(&mut self.told, now);
+        let mut new = now;
+        new.iter_mut().zip(was).filter(|(n, w)| **n == *w).for_each(|(n, _)| *n = None);
+        if was[0] != now[0] {
+            Line::new(b":: STRIA: note ").put(now[0].unwrap_or("none").as_bytes()).put(b" ::").wire();
+        }
+        match new[0] {
+            Some(w) if self.parts.contains(&w) => new[0] = None,
+            Some(w) => self.parts.push(w),
+            None => {}
+        }
+        Some(new)
     }
 
     /// Both halves done: the pictures shown or passed, the sound played out (or gone).
@@ -1547,20 +1579,21 @@ pub extern "C" fn _start() -> ! {
             picture = true;
             Line::new(b":: STRIA: slow frames=").dec(s.shown as i64).put(b"/").dec((s.shown + s.passed()) as i64).put(b" late_max_ms=").dec(s.late_max as i64).put(b" ::").wire();
         }
-        // SR10636: a film not shown whole says so: once a reason over the picture, and beside its name while it lasts
-        let part = s.counts().say;
-        if s.part != part {
-            s.part = part;
+        // SR10636, SR10603: what is not whole, in words: over the picture for a while, and beside the name while it is so
+        if let Some(new) = if win.visible() && armed.is_none() { s.news() } else { None } {
+            for w in new.into_iter().flatten() {
+                Line::new(b":: STRIA: said ").put(w.as_bytes()).put(b" ::").wire();
+                s.telling = Some((now, w));
+            }
             win.label.facts = s.facts();
             dirty = true;
-            if let Some(w) = part.filter(|w| !s.parts.contains(w)) {
-                s.parts.push(w);
-                s.part_at = Some(now);
-                picture = true;
+            if s.has_video() {
+                picture |= new.iter().any(|w| w.is_some());
+            } else {
+                paint_sound_only(&mut win, s);
             }
-            Line::new(b":: STRIA: note ").put(part.unwrap_or("none").as_bytes()).put(b" ::").wire();
         }
-        if let Some(w) = s.part.filter(|_| picture && s.part_at.is_some_and(|t| now.saturating_sub(t) < SLOW_SAY_MS)) {
+        if let Some((_, w)) = s.telling.filter(|t| picture && now.saturating_sub(t.0) < SLOW_SAY_MS) {
             caption(&mut win, w);
         } else if picture && s.slow_at.is_some_and(|t| now.saturating_sub(t) < SLOW_SAY_MS) {
             caption(&mut win, SLOW_WORDS);

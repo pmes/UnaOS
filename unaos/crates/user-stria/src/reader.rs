@@ -26,6 +26,7 @@ use core::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use demux_core::{Demuxer, OpenOptions, ReadAt, ReadFault};
 use una_abi::{ENOSYS, PATH_IO_MAX};
 
+use crate::budget::words;
 use crate::{budget, sys, Line, FILE_CAP};
 
 /// `FileAt::fault`: the file changed under the open (no errno is positive).
@@ -34,12 +35,13 @@ pub const CHANGED: i64 = 1;
 /// The blocks one file keeps: a picture's cursors (at most four runs) and the sound's, each in its own place.
 const BLOCKS: usize = 8;
 
-/// STRIATABLECAP (SR10301): the most samples a container whose table is built in memory may state: Matroska / WebM and a
-/// fragmented MP4 (a progressive MP4's table stays in the file). demux_core allocates that table before an open can be
-/// admitted, up to its own TABLE_MAX of 1 GiB; the cloud's `OpenOptions` cap replaces this one when it comes. The file's
-/// size bounds a Matroska table (EXPANDED_MAX: the kernel Player's own file limit), the runs' stated counts a fragmented one.
-const TABLE_SAMPLES_MAX: u64 = (16 << 20) / core::mem::size_of::<demux_core::Sample>() as u64;
-const EXPANDED_MAX: u64 = 96 << 20;
+/// STRIATABLECAP (SR10301; DEMUXSIZE SR10602, SR10603): no film's length is refused: a long MP4's table stays in the file, a Matroska
+/// is held a Cluster at a time. The samples of one its window keeps (229 KB; a minute of film):
+const WINDOW: u32 = 1 << 12;
+/// and the longest Matroska whose table is built in memory when no Cluster of it can be found by its head.
+const EXPANDED_MAX: u64 = 12 << 20;
+/// The bytes an open reads of a Matroska film: it is made on the window's thread. (Its sound's own reads 8 MiB more, its picture rate 2.)
+const FILM_READ: u64 = 20 << 20;
 
 /// The kept blocks, the one read last at the end, and what reading them cost (the closing wire line).
 struct BlockCache {
@@ -90,18 +92,6 @@ impl FileAt {
             sys::SHORT => alloc::format!("the disk gave no bytes at {}", offset),
             _ => alloc::format!("code {} at byte {}", code, offset),
         })
-    }
-}
-
-/// What a person is told where a container did not open for `e`: a read that failed comes first, for then nothing it says of the
-/// file is to be believed; then a table over the room; else it is the file.
-pub fn unopened(file: Option<&FileAt>, e: &demux_core::Error) -> &'static str {
-    use crate::budget::words;
-    match e {
-        _ if file.is_some_and(|f| f.fault() != 0) => words::OPEN_READ,
-        demux_core::Error::Read(_) => words::OPEN_READ,
-        demux_core::Error::TooBig { .. } => words::OPEN_ROOM,
-        _ => words::OPEN_KIND,
     }
 }
 
@@ -225,11 +215,6 @@ impl Found {
 }
 
 impl Src {
-    /// The source itself, for a demuxer opened another way (poster.rs).
-    pub fn at(&self) -> Arc<dyn ReadAt> {
-        self.at.clone()
-    }
-
     /// The file's first bytes (at most `n`).
     pub fn head(&self, n: usize) -> Result<Vec<u8>, String> {
         self.part(0, n)
@@ -253,79 +238,16 @@ impl Src {
     /// The container's demuxer over this source, no header element over half of `room` read whole (`TooBig` names it).
     /// `wav`: a RIFF/WAVE file opens as demux_core's one-track PCM table (a reel; the film road plays it bare).
     pub fn demux(&self, room: usize, wav: bool) -> Result<Demuxer, demux_core::Error> {
-        self.table_cap()?;
         let d = OpenOptions::default();
-        let opts = OpenOptions { head_max: d.head_max.min(room as u64 / 2), ..d };
+        let opts = OpenOptions { head_max: d.head_max.min(room as u64 / 2), by_cluster: true, whole_max: EXPANDED_MAX, window_max: WINDOW, open_read: FILM_READ, ..d };
+        let mut h = [0u8; 4];
+        if self.at.read_at(0, &mut h).map_err(demux_core::Error::Read)? == 4 && h == [0x1A, 0x45, 0xDF, 0xA3] {
+            return Demuxer::open_indexed_at(self.at.clone(), opts);
+        }
         if wav && demux_core::wav::is_wav_at(&*self.at)? {
             return Demuxer::open_wav_at(self.at.clone(), opts);
         }
         Demuxer::open_at(self.at.clone(), opts)
-    }
-
-    /// STRIATABLECAP: refuse a table this program will not hold, before demux_core builds it.
-    fn table_cap(&self) -> Result<(), demux_core::Error> {
-        let get = |at: u64, b: &mut [u8]| -> Result<bool, demux_core::Error> {
-            let mut k = 0;
-            while k < b.len() {
-                match self.at.read_at(at + k as u64, &mut b[k..]).map_err(demux_core::Error::Read)? {
-                    0 => return Ok(false),
-                    n => k += n,
-                }
-            }
-            Ok(true)
-        };
-        let too_long = Err(demux_core::Error::Unsupported("its sample table is larger than this program holds"));
-        let len = self.at.len();
-        let mut h = [0u8; 16];
-        if !get(0, &mut h[..8])? {
-            return Ok(()); // the demuxer says what is wrong with it
-        }
-        if h[..4] == [0x1A, 0x45, 0xDF, 0xA3] {
-            return if len > EXPANDED_MAX { too_long } else { Ok(()) };
-        }
-        if &h[4..8] != b"ftyp" {
-            return Ok(());
-        }
-        // the fragments' runs: every `moof` / `traf` / `trun`'s stated count, summed (a run may state samples no byte backs)
-        let be = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as u64;
-        let (mut n, mut at, mut ends) = (0u64, 0u64, Vec::new());
-        while at + 8 <= len {
-            while ends.last().is_some_and(|&e| at >= e) {
-                ends.pop();
-            }
-            if !get(at, &mut h[..8])? {
-                break;
-            }
-            let (mut size, mut head) = (be(&h), 8);
-            if size == 1 {
-                if !get(at + 8, &mut h[8..16])? {
-                    break;
-                }
-                (size, head) = (be(&h[8..]) << 32 | be(&h[12..]), 16);
-            }
-            if size < head {
-                break; // to the end of the file (0), or not a box
-            }
-            match &h[4..8] {
-                b"moof" | b"traf" if ends.len() < 4 => {
-                    ends.push(at.saturating_add(size));
-                    at += head;
-                    continue;
-                }
-                b"trun" if !ends.is_empty() => {
-                    let mut c = [0u8; 8];
-                    if get(at + head, &mut c)? {
-                        n += be(&c[4..]);
-                    }
-                    if n > TABLE_SAMPLES_MAX {
-                        return too_long;
-                    }
-                }
-                _ => {}
-            }
-            at = at.saturating_add(size);
-        }
-        Ok(())
     }
 
     /// A bare sound file's decoder, reading forward through this source.
@@ -335,29 +257,103 @@ impl Src {
 }
 
 /// The heap sample tables take, by class. `copies`: the demuxers held over one open (`Demuxer::share` clones an expanded
-/// table whole; a paged open's stays in the file and is shared, 0). `sounds`: the sound decoders held; each collects its
-/// track's samples into a list of its own, on a paged open too (audio_core container.rs `units_of`).
-/// It is asked of an OPEN demuxer: the first table is already allocated, up to STRIATABLECAP's bound, when it is admitted.
+/// table whole; a paged open's stays in the file, each demuxer holding a
+/// fragment of a long fragmented film; a Matroska's holds its window of Clusters). `sounds`: the sound decoders held; each collects its
+/// track's samples into a list of its own (audio_core container.rs `units_of`), but on a paged open for AAC and for PCM of one size
+/// of sample, whose units it asks of the table, and on a Matroska held by Cluster, whose packets it reads as they come.
+/// It is asked of an OPEN demuxer: the first table is already allocated when it is admitted.
 pub fn table_cost(d: &Demuxer, copies: usize, sounds: usize) -> usize {
     let bytes = |n: u64| usize::try_from(n).ok().and_then(|n| budget::mul(n, core::mem::size_of::<demux_core::Sample>())).map_or(usize::MAX, budget::class);
     let all = d.tracks().iter().fold(0u64, |n, t| n.saturating_add(t.sample_count));
-    let table = if d.paged() { 0 } else { bytes(all) };
-    let list = d.audio_track().map_or(0, |t| bytes(t.sample_count));
+    let table = if d.paged() || d.indexed() { usize::try_from(d.window_bytes()).unwrap_or(usize::MAX) } else { bytes(all) };
+    let list = d.audio_track().filter(|_| !d.indexed()).map_or(0, |t| {
+        let even = matches!(t.codec, demux_core::Codec::Pcm { .. }) && d.track_index(t.id).is_some_and(|i| d.one_size(i).is_some());
+        if even || d.paged() && t.codec == demux_core::Codec::Aac { 0 } else { bytes(t.sample_count) }
+    });
     copies.saturating_mul(table).saturating_add(sounds.saturating_mul(list))
 }
 
 /// Seek `d` to track `i`'s keyframe at or before `ns`. `Ok(None)`: the track has no keyframe (the cursor at the top).
-/// demux_core's `seek_track` answers `None` for a table read that failed too, and leaves the cursor: that is the `Err`.
+/// A table or a Cluster that would not read is the `Err`.
 pub fn seek(d: &mut Demuxer, i: usize, ns: i64) -> Result<Option<i64>, demux_core::Error> {
-    if let Some(k) = d.seek_track(i, ns) {
-        return Ok(Some(k));
+    d.try_seek_track(i, ns)
+}
+
+/// A read of `file` failed: asked first, for then nothing else that is wrong is to be believed of the file.
+fn unread(file: Option<&FileAt>) -> bool {
+    file.is_some_and(|f| f.fault() != 0)
+}
+
+/// Why a container did not open, for the person: the wire line has the demuxer's own words.
+pub fn say(file: Option<&FileAt>, e: &demux_core::Error) -> &'static str {
+    use demux_core::Why;
+    match e.why() {
+        _ if unread(file) => words::OPEN_READ,
+        Why::Unread => words::OPEN_READ,
+        Why::Memory => words::OPEN_ROOM,
+        Why::TooLarge => words::OPEN_LONG,
+        Why::TooMany => words::OPEN_PARTS,
+        Why::Damaged => words::OPEN_DAMAGED,
+        Why::Kind => words::OPEN_OTHER,
+        Why::Missing => words::OPEN_NOTHING,
     }
-    match d.keyframe_at_or_before(i, ns)? {
-        None => {
-            d.rewind();
-            Ok(None)
-        }
-        Some(_) => Err(demux_core::Error::Read(ReadFault::Gone(String::from("the seek's table read failed")))),
+}
+
+/// Why a file that is no container did not open as a sound: whether it is a damaged one, nobody can tell.
+pub fn say_bare(file: Option<&FileAt>, why: demux_core::Why) -> &'static str {
+    use demux_core::Why;
+    match why {
+        _ if unread(file) => words::OPEN_READ,
+        Why::Unread => words::OPEN_READ,
+        Why::Memory => words::OPEN_ROOM,
+        _ => words::OPEN_KIND,
+    }
+}
+
+/// Why a container with no pictures does not open, `say` being what a film would say of its sound.
+pub fn say_alone(file: Option<&FileAt>, say: &'static str) -> &'static str {
+    match say {
+        _ if unread(file) => words::OPEN_READ,
+        words::FILM_MUTE | words::SOUND_NOT_FOUND => words::OPEN_NOTHING,
+        w => w,
+    }
+}
+
+/// Why the pictures of a film that was playing stopped.
+pub fn say_stop(e: &demux_core::Error) -> &'static str {
+    use demux_core::Why;
+    match e.why() {
+        Why::Unread => words::PICTURES_READ,
+        Why::Memory => words::PICTURES_ROOM,
+        Why::TooLarge => words::PICTURES_LARGE,
+        Why::TooMany => words::PICTURES_PARTS,
+        Why::Damaged | Why::Kind | Why::Missing => words::PICTURES_DAMAGED,
+    }
+}
+
+/// Why the sound of a film does not play.
+pub fn say_sound(e: &audio_core::Error) -> &'static str {
+    use demux_core::Why;
+    match audio_core::container::why(e) {
+        Why::Unread => words::SOUND_READ,
+        Why::Memory => words::SOUND_ROOM,
+        Why::TooLarge => words::SOUND_LARGE,
+        Why::TooMany => words::SOUND_PARTS,
+        Why::Damaged => words::SOUND_DAMAGED,
+        Why::Kind => words::FILM_MUTE,
+        Why::Missing => words::SOUND_NOT_FOUND,
+    }
+}
+
+/// Why a sound that was playing stopped.
+pub fn say_sound_stop(e: &audio_core::Error) -> &'static str {
+    use demux_core::Why;
+    match audio_core::container::why(e) {
+        Why::Unread => words::SOUND_STOP_READ,
+        Why::Memory => words::SOUND_STOP_ROOM,
+        Why::TooLarge => words::SOUND_STOP_LARGE,
+        Why::TooMany => words::SOUND_STOP_PARTS,
+        Why::Damaged | Why::Kind | Why::Missing => words::SOUND_STOP_DAMAGED,
     }
 }
 

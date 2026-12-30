@@ -1,0 +1,288 @@
+DEMUXSIZE (LEDGER SR10600-SR10607): every place in unaos/libs/media/demux_core where a number a file states sizes work,
+and what bounds it now. Lines are of 11ee34c25; ROUND 2 below replaces the bounds it names. F = one of the cloud seat's findings
+(SR2060-SR2064), + = found by reading or fuzzing the crate here, = = read, already bounded, unchanged.
+
+lib.rs
+ + track_room        1309  trak, trex and TrackEntry: at most TRACKS_MAX = 512
+ + Room              1313  samples one parse may make: together at most the file's length; table_room's 1 GiB asked first
+ + grow, put         1297  file-driven pushes and reserves are fallible: NO_ROOM, never an abort
+ + merge              678  a heap over the tracks: samples x log(tracks), was samples x tracks; fallible
+ + derive_dts         784  one pass over the order, was one per track; fallible, no memory changes nothing
+ + load_at_probed    1200  only a new Cluster's samples asked for the key; front parts joined once
+ + Track::bare        235  a span reader's states hold no copy of the byte strings
+mime.rs
+ F mime_of            126  SR2060: checked add, slice taken only when the bytes hold the box
+ + iso_moov_kind       64  walked with no box list (was 32 B per 8-byte box: four times the moov, in ring 0's heap)
+mp4.rs
+ F build_table        693  SR2061 stsz: a one-size count is no vector and is held against the chunks and the Room
+ F parse_moof         947  SR2061 trun: the count goes through the Room before a sample is made
+ F qt_chapters       1369  SR2061: title bytes together at most the file's length
+ F build_table        789  SR2063 stsc: one forward cursor
+ + build_table        713  stz2 and per-sample stsz: the box's bytes back the count before the reserve
+ + build_table        894  ctts applied as read, no second table
+ + box walks, parse_index: a header longer than what is left refused by subtraction; fallible lists
+ + qt_moofs, load_span: the same Room
+mkv.rs
+ F BlockGroup         455  SR2063: walked with no list; the block names the track it filled; tracks capped (249)
+ + track_entries       90  a stripped header is at most 64 KiB (PREFIX_MAX): it is copied before every frame
+ + block, block_at    503  lace counts through the Room
+ + kids; index, seek and cue lists: fallible
+ + fill_durations     625  sorted in place, fallible
+ + derive_dts         656  no second vector
+ + cue-less resync   1134  saturating add (a span with no end is u64::MAX); found by the fuzz, case 30
+ + load_span               saturating subtraction of the first Cluster's time
+mkv/chapters.rs
+ + SeekHeads           21  at most HEADS_MAX = 4 kept, so a new one is compared with four
+fragment.rs
+ F frames_of          154  SR2061: copies counted first, at most 4 x the segment + 64 KiB (COPIES_MAX)
+ F ranges, process, highest_end, strip_duration  SR2064: saturating times
+ + reparse            192  initialization bytes parsed again: 64 x the bytes held, beside 64 MiB
+ + unknown Cluster    419  walked on from where the last append stopped
+ + process            768  a frame after all held skips the overlap scan
+ + remove_with_dependents 540  stops at a frame already gone
+heif.rs
+ F iloc               302  SR2062: extents backed by their own bytes; those of no bytes together at most the file's length
+ F data               143  SR2062: an item's extents together at most the file's length
+ F properties         391  SR2062: copied properties at most 64 x the file + 1 MiB (PROPS_MAX)
+ F Clap::rect          68  SR2064: i128
+ + item ids           248  a map, was a search per id
+vtt.rs
+ F timestamp           69  SR2064: checked; a time that does not fit is no timestamp
+wav.rs
+ F ds64 table         187  SR2063: read once into a map
+ + chunk walk              checked p + 8; samples fallible
+at.rs
+ + region             266  fallible, after the range and head_max tests
+ + read_sample, try_packet_at 304, 330  range tested against the source before the size is allocated
+ = Fetch::get, packet_of   what is left of the source, or 32 KiB
+walk.rs
+ + latest Timestamp    45  kept running, was scanned from the start per Cluster
+table_at.rs
+ + build              636  one Room over every track; key, offset and shell lists fallible
+ + shell refs         652  binary search, was linear per list
+ = shell              596  recursion at most 8 deep
+ = pages                   32 KiB each, page_cache of them
+= read.rs, colour.rs, facts.rs, key.rs, survey.rs: nothing needed (survey: at most 512 passes over the samples)
+= build.rs, build/*: writers; TestPatternPacket::decode tests its length first
+Recursion: no other parser recurses on nested boxes or elements (each level is its own function).
+
+ROUND 2 (after the review of 11ee34c25). The bound of each count, by table (mp4.rs unless named; table_at.rs the same):
+ stsz, a size each    box payload / 4            stz2   payload x 8 / field size     stco  / 4     co64  / 8
+ stsc  / 12           stts  / 8                  ctts  / 8                           stss  / 4     sdtp  one byte each
+ trun, own fields     payload / (4 x the fields its flags name)
+ one size above 0     (stsz, trun) samples together at most the file's length; in stsz also inside the chunks named
+ one size of 0        a trun: OpenOptions::run_max, 67,108,864, held as a run; a Matroska fixed lace of empty frames: 1,048,576
+ Fragments over a source: 65,536 samples made at once; past it one entry a block of 64 samples or more, and one block a track
+ held by a reader (frags.rs). In hand: 65,536 stated by truns of one size (past it the fragments are held as runs, runs.rs);
+ 1 GiB (19,173,961) a track; a progressive file in hand past 1 GiB in all is opened paged instead.
+ Paged: a constant size is a run; walk_once steps from run to run; its checkpoints are no more than the runs + 1 a list.
+ frames_of            at most one frame a byte of the segment + 65,536
+ qt_chapters          only the chapter track's table is expanded
+ try_survey           no per-sample list for a track past 19,173,961 samples
+ load_next and the walk: one Room over the window: samples, and 8 x the file + 1 MiB of bytes read (SR10608)
+ cluster_in (a scan)  a candidate's end is peeked at; 8 x the file + 1 MiB of bytes and steps a search, then an error (SR10603)
+ audio_core PCM       a track of one sample size: nothing listed; other sizes: one entry a stretch; blocks of 16 KiB
+ audio_core units_of  19,173,961 units, grown fallibly
+ visits_before, scan  every Cluster met is kept (at most 4,194,304), each scan back twice the last (SR10603)
+ kernel iso_walk      the offset held against the size by subtraction (SR10609)
+
+LIMITS A WELL-FORMED FILE COULD MEET: 512 tracks; a stripped header of 64 KiB; 67,108,864 samples of no bytes and no table;
+1,048,576 empty frames in Matroska fixed laces; 19,173,961 units of a coded sound track. Each is an error the caller sees.
+
+LEFT (LEDGER SR10607, QUEUE DEMUXSIZELEFT): out-of-order MSE appends scan every frame held; Heif::item is a linear search
+per call; small infallible allocations behind a table that was admitted.
+
+RED ON 48f9cd707 (its src under tests/demuxsize.rs, debug; the cap is the live bytes past which an allocation fails):
+heif_extents_repeat: signal: 6 (SIGABRT) (core dumped): memory allocation of 61578240 bytes failed
+heif_properties_repeat: past 2s
+mime_moov_of_empty_boxes: signal: 6 (SIGABRT) (core dumped): memory allocation of 8388608 bytes failed
+mkv_seek_heads_named: past 2s
+mse_frames_in_order: past 2s
+mse_unknown_cluster_in_pieces: past 2s
+mutated_files_never_panic: exit status: 101: src/mkv.rs:1133:11: | attempt to add with overflow | tests/demuxsize.rs:612:13: | case 30 (fixture 6, 524 B)
+sr2060_box_size_wraps: exit status: 101: src/mime.rs:125:66: | attempt to add with overflow
+sr2061_chapter_title_repeats: signal: 6 (SIGABRT) (core dumped): memory allocation of 60000 bytes failed
+sr2061_empty_laces_copy_the_header: past 2s
+sr2061_empty_laces_past_the_file: signal: 6 (SIGABRT) (core dumped): memory allocation of 58720256 bytes failed
+sr2061_stsz_states_samples: signal: 6 (SIGABRT) (core dumped): memory allocation of 76000000 bytes failed
+sr2061_trun_states_samples: signal: 6 (SIGABRT) (core dumped): memory allocation of 58720256 bytes failed
+sr2062_iloc_extents_of_no_bytes: signal: 6 (SIGABRT) (core dumped): memory allocation of 524288 bytes failed
+sr2063_block_groups_by_tracks: past 2s
+sr2063_ds64_table_by_chunks: past 2s
+sr2063_stsc_entries_by_chunks: past 2s
+sr2064_buffered_times: exit status: 101: src/fragment.rs:466:77: | attempt to add with overflow
+sr2064_clean_aperture: exit status: 101: src/heif.rs:69:41: | attempt to multiply with overflow
+sr2064_vtt_hours: exit status: 101: src/vtt.rs:69:12: | attempt to multiply with overflow
+
+RED ON 11ee34c25 (its src under this tests/demuxsize.rs; the cases of round 2):
+cueless_seek_back_through_small_clusters: past 2s
+cues_name_clusters_inside_each_other: past 2s
+empty_samples_in_a_run: opens: Truncated
+pcm_in_hand_past_a_table_of_samples: opens: Unsupported("no memory for the file's tables")
+pcm_of_twelve_hours_and_eight_tracks: opens: Unsupported("a sample table larger than 1 GiB")
+Green there too: empty_samples_in_a_table, film_of_four_hours_and_thirty_nine_tracks, counts_without_a_table_allocate_nothing.
+
+RED ON 540e3b18e (its demux_core and audio_core src under these tests; the cases of round 3; run_at/one_size asserts left out,
+since that source has neither):
+empty_samples_of_two_days_at_sixty_a_second: opens: TooBig { asked: 5184000, cap: 1048576 }
+fragments_of_pcm_play_through_past_a_window: 1,440,000 entries kept in the window
+a_fragment_of_an_hour_of_pcm: the seek answers None
+a_limit_met_in_play_is_said: the stream ends with no error
+false_clusters_are_read_once: past 2s
+sr2061_trun_states_samples: refused where a run is now held (its expectation changed with the cap)
+audio_core pcm_long: memory allocation of 1879048192 bytes failed (SIGABRT); listed_sizes_play_the_same FAILED
+The 2 s of a case are its child's own processor time since round 3 (the lists above were taken by the clock).
+
+ROUND 4, bytes held at most (allocator count, debug, this host):
+audio_core pcm_long, 6 h fragmented film (1,296,000 pictures, 1,012,500 AAC units, 2 s a fragment): 8,699,412 at the open,
+1,647,464 in play (pictures and sound, the decoder with them); a reader's window 30,816
+thumb_core long_sound, thumbnailer over 12 h of stereo PCM: 323,975 held, 2,723,840 read
+
+ROUND 5 (review of 812e2d164: D13, D15-D20), bytes by allocator count and by reads of a made source, debug, this host:
+audio_core mkv_long, 3 h Matroska, 259,200 pictures, 48 kHz PCM, a Cluster 5 s, a keyframe 10 s, window 4,096 samples:
+  with Cues (4,492,867,297 B):    174,958 held and 12,151,196 read at the open; 664,788 held in play; 7,939,072 read by a seek at most
+  without   (4,492,800,253 B):     90,372 held and 16,076,477 read at the open; 592,452 held in play; 10,329,636 read by a seek at most
+  (a seek's figure is a `key_time` and a `try_seek_track`: two searches, each with the Clusters from the keyframe on)
+demux_core by_fragment, a text sample now and then in a 9,680,334 B film: 66,048 read by a seek at most
+demux_core by_fragment, 4 h in one fragment (6,220,904 B): 1,179,648 held; 197,120 read by a seek and 2 s of play
+user-stria `table_cap` and `demux_core::most_listed` are removed: nothing is refused by a count, so what is held is tested instead.
+The join with 5471bbbde: MERGE-5471bbbde.md.
+Last run (host, debug): demux_core, audio_core and thumb_core, 59 suites, 353 passed, 4 failed, 4 ignored. Three are thumb_core's `thumbs` cases
+whose vectors are not staged here (on the base too); the fourth was a wrong fixture of a new test in pcm_long, corrected and run again alone: 7 passed.
+Type-checked: kernel and user-stria on both arches, export_core, timeline_core, gneiss_pal, stria, facet. Not run: the player, any boot.
+
+ROUND 6 (review of 3c537aa2e: D21-D29). EVERY LOOP ADDED IN ROUNDS 3 TO 6, and why it ends. "Forward" = the place in the file, or the
+sample's number, grows by at least one each turn and has an end.
+
+audio_core container.rs
+  length, seek        a start earlier than the last turn's or the end (`Back`: LOST); turns at most 8 + the bits of the file's length.
+                      At 3c537aa2e both kept the same start for ever once the times were past 64 bits (D21).
+  meet                each turn takes one packet of the cursor: forward to the end of the track
+  PcmRuns::new        k += m, and run_at answers m >= 1; a list over the table's samples
+  PcmRuns::block      done += k, k >= 1: `find` answers the frames left of a stretch the cursor is inside
+  Listed::push, apart, the blocks' and channels' loops: over a list in hand
+demux_core mkv.rs
+  probe_find          a turn returns, or `lo` moves forward by a Cluster (its next place is past its own start), or `hi` back by a byte or
+                      more (a probe begins before `hi`); at most PROBES = 128 turns bisect, then the Clusters are walked. Every
+                      probe's scan is of bytes `lo` or `hi` then leaves behind, but for one second look
+  its last walk       by the Clusters' own ends: forward, up to `lo`
+  scan                the window moves forward by all it read but 3 bytes (n >= 4), or past the Cluster found; inside it `i` grows
+  step (next_visit)   pos = the element's end, past its head
+  parse_cluster       p, q = the element's end, past its head
+  load_cluster        q = the element's end; the damage's end is past the Cluster's head
+  cluster_ts, cluster_in  at most 16 and 8 children
+  visits_before       the step doubles, and the scan from the first Cluster ends it
+  last_visit          hi = lo, a window (>= 64 B) further back
+  cue_hints, chapters p = the element's end; k += 1 over at most HEADS_MAX SeekHeads
+  fill_durations, derive_dts   over a list in hand
+demux_core lib.rs, at.rs, table_at.rs
+  try_next_packet, try_next_of   a sample taken, or load_next: one span or Cluster forward, else it says there is no more
+  first_by_cluster    load_next forward; 16 places asked once
+  load_at_probed      the walk back: k is the Cluster before `pos`, strictly earlier in the file; none before the first
+  load_next_probed    no loop; the next Cluster begins at or after the end of this one
+  refill              REFILL turns
+  add_visits          a merge: one entry of either list a turn; `thin`: two passes over the list
+  table_at open       k += m, m >= 1 (what is left to the next checkpoint and of the runs, none of them empty)
+  table_at chapters, picks, times: over a list, or `entries` held against its box
+demux_core frags.rs, moof_at.rs, runs.rs, mp4.rs
+  Frags::block        p = the box's end, past its head, up to the block's end
+  rows, head          the boxes of a moof and a traf: p, q = the box's end
+  trun                k += n, n >= 1 (a window holds at least one row)
+  count_dts           a bisection of [lo, hi): lo = mid + 1 or hi = mid
+  key_at              (corrected in round 7: no bisection) over the blocks' list once, and it may read a block a turn
+  Top, moof, boxes_partial, open's walks   p = the box's end, at least 8 bytes on (a size under 8 is refused or ends the walk)
+  build_table         over stsc once, forward; samples and chunks counted against their boxes
+demux_core fragment.rs, wav.rs   over lists in hand; j += 1 stops at a frame already gone
+user-stria
+  FileAt::read_at     waits for the other thread, whose read has an end; leaves when the program ends
+  FileAt::fill, Src::part   n grows by what was read; no bytes is an error or the end
+  Pics::step          one packet of the film a turn, to the first picture packet or the end
+  Shared::work        until it is told to stop; it sleeps when there is nothing to do
+  poster::rate        8 * RATE_PACKETS packets at most
+  selftest reference  try_next_of, forward
+
+Red before, green now: a_sound_whose_times_cannot_be_searched_is_refused_in_bounded_steps
+(with the two rules of `Back` switched off it had made 5,001 reads and no end; with them 38).
+ROUND 6, audio_core mkv_long, the 3 h film in eight ways, bytes read at the open / by a seek at most (a `key_time` and a `try_seek_track`):
+  Cues                                          12,151,196 /   7,939,072
+  no Cues, no Duration                          16,076,477 /   9,883,588
+  no Cues, no Duration, Clusters of no size     18,156,159 /  22,788,253
+  no Cues, Clusters of no size                  27,761,090 /  19,749,317
+  a SeekHead that lies (two places)             19,259,924 /  14,000,144
+  Clusters of 20 MiB (45 GB), no Cues, no Duration      33,443,073 /  15,041,987
+  Clusters of 20 MiB (45 GB) of no size, no Cues       169,669,521 / 172,109,204
+Last run (host, debug): demux_core, audio_core and thumb_core, 59 suites, 364 passed, 3 failed (thumb_core's vectors not staged, as before), 4 ignored.
+
+ROUND 7 (review of a42ea0561: D30-D37).
+Loops round 6 left out:
+  lib.rs Demuxer::cued     over the whole Cue list, once a seek; the list is no longer than the Cues' bytes
+  frags.rs Frags::key_at   see above
+Loops added or changed:
+  mkv.rs parse_cluster     as before; an element of no size is now an error, so p always moves by a stated size
+  mkv.rs load_cluster      the damage's end is a Cluster found at or after the element before the damage, which is past this Cluster's head
+  mkv.rs step              a Segment: pos = its body, past its head; else the element's end
+  mkv.rs Damage::add       64 turns
+  lib.rs load_at_probed    as before, and it ends `within` bytes back
+  at.rs try_next_until     a sample taken; or it answers Later; or one Cluster forward; or the end
+  container.rs ByCluster::look   a packet passed over (forward); or, after a Later that owes no silence, asked once more with no time to stop at
+  container.rs ByCluster::meet   one packet a turn, to `to`, a Later or the end
+  container.rs silence     a block of 4,096 frames of what is owed; what may be owed between two seeks is 24 h
+D31's hole: a packet's time is past its place by a tenth of a second (and the difference of two packets' lengths) more than the first packet
+of the Block before was. Within one Block nothing is judged.
+BYTES (audio_core mkv_long, a 3 h film of 4.49 GB whose sound ends after 10 s or 2 h 15 min, debug): the open of the sound reads 33,452,348 B
+(58,051,053 when the Clusters state no size), a minute of silence 28,025,856, a seek 36,706,620 (81,272,461) at most.
+Last run (host, debug, 19 min 56 s): demux_core, audio_core and thumb_core, 59 suites, 371 passed, 3 failed, 4 ignored. The three are thumb_core's
+`thumbs` cases whose vectors are not staged here (on the base too). Type-checked: kernel and user-stria on both arches, export_core,
+timeline_core, gneiss_pal, stria, facet. Not run: the player, any boot. Kernel road: `probe`, `each`, `first`, `box_at`, `box_head`, `read_id`,
+`read_vint` cut out of a42ea0561 and of this tree and compared: the same text; mime.rs, read.rs, mp4.rs, audio_core/src/lib.rs and
+unaos/crates/kernel are not in the diff.
+
+ROUND 8 (review of 2784ecb04: D38-D44, MKVLATESOUND).
+Loops added or changed:
+  mkv.rs head_time         children of a Cluster within 40 bytes, forward
+  mkv.rs false_time        4 Clusters ahead at most, by their sizes
+  mkv.rs head_in           32 KiB a turn less 3, to `to`; run over the bytes between two Clusters only
+  mkv.rs recording         4 elements
+  mkv.rs joins             64 heads at most; or 8 probes, and a bisection (128 turns, each halves) for each time that goes back
+  mkv.rs put_right, ends   over one Cluster's samples
+  lib.rs first_by_cluster  the last Cluster, 15 places, then halves down to 20 s, then Cluster by Cluster
+  container.rs goes_on     256 packets at most, each kept to be played
+  container.rs look        a packet passed over takes from `given`, which is what the holes were given since the last seek
+A join is kept as 16 bytes, 16,384 of them at most, asked fallibly.
+D39: an inserted silence that the next Block's time does not bear out is 5 s at most. One that it does (the whole film leaps there) is as long
+as the leap: 5 s of it would put the sound ahead of its pictures in the player, and in every edit and export, which count frames.
+BYTES (audio_core mkv_long, the 3 h film, its sound from 1 h 30 min 37 s on): found by 151,539,200 B read
+(Cues), 159,898,128 (none), 236,106,828 (Clusters of no size); the sound opened, that search in it, by 159,043,072, 168,805,280, 260,545,491.
+Last run (host, debug, 22 min 15 s): demux_core, audio_core and thumb_core, 59 suites, 377 passed, 3 failed, 4 ignored. The three are
+thumb_core's `thumbs` cases whose vectors are not staged here. Type-checked: kernel and user-stria on both arches. The new tests were not run on
+the sources before this round. Not run: the player (D38's pictures, `Sound::beside`, D42's sentence), any boot, the dependents. Kernel road: the
+seven functions cut out of 2784ecb04 and of this tree are the same text, and so are `Format`, `TrackKind`, `Error`; mime.rs, read.rs, mp4.rs,
+audio_core/src/lib.rs and unaos/crates/kernel are not in the diff.
+
+ROUND 9 (review of eb5fe3ca9: D45-D49).
+Loops added or changed:
+  mkv.rs other_kind        64 elements of a Segment's head at most, forward, up to its first Cluster
+  mkv.rs head_in           from element to element by their sizes; only from the first that is none on, 32 KiB a turn less 3, to `to`
+  mkv.rs probe_find        a probe looks through 64 MiB; past them (Clusters of a stated size) the search goes on by the sizes
+  lib.rs search_first      one Cluster forward a turn, 4 MiB together
+  at.rs Meter::read_at     a compare and exchange, tried again when another reader took bytes meanwhile
+Gone: the late sound's 16 places and halves (lib.rs first_by_cluster).
+The open runs on the window's thread (main.rs open_film -> Session::open), so it is held to a number of bytes: 20 MiB for the film
+(5 of them kept for its first Cluster, half of the rest at most for joins), 8 MiB for its sound, 2 MiB each for the picture rate and the colour
+when the first Cluster did not fit. The largest open measured is 26,065,861 B.
+BYTES (audio_core mkv_long `a_late_sound_is_placed_when_it_is_met`: the calls of Session::open in their order, film and sound together, the sound
+from 0 s / from 1 h 30 min 37 s on):
+  Cues                                          6,134,372 /  6,316,644
+  no Cues, no Duration                         10,092,933 / 10,280,325
+  the same, Clusters of no size                12,172,615 / 10,278,277
+  no Cues, Clusters of no size                 10,370,248 /  6,246,600
+  Clusters of 20 MiB, no Duration              26,065,861 / 21,879,749   (length estimated: 10,828 s of 10,800 / 10,800)
+  the same, of no size                         26,065,349 / 21,877,701
+  Clusters of 20 MiB, Cues                      6,135,396 /  6,316,644
+  D47's made file (a Cluster of 2 GB)          25,134,113, or 13,632,565 with 64 small Clusters before it
+A first full run met a fault of this round: `first_met` and `first_pts` called each other without end for a track the file does not have
+(demuxsize `mutated_files_never_panic`, stack overflow). Cured; asked in by_cluster `a_late_sound_is_found`; everything below was run after it.
+Last run (host, debug, 15 min 21 s): demux_core, audio_core and thumb_core, 59 suites, 381 passed, 3 failed, 4 ignored. The three are thumb_core's
+`amberthumbs_*` cases whose vectors are not staged here. Type-checked: kernel and user-stria on both arches. Not run: the player (the sentence, a
+late sound heard), any boot, the dependents, the new tests on the sources before this round. Kernel road: the seven functions and three
+types cut out of 2784ecb04 and of this tree are the same text, and none of its files is in the diff.

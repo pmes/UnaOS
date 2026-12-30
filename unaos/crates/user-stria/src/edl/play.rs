@@ -970,7 +970,7 @@ impl Player {
                 self.rate = 1;
                 self.audio_stop();
                 self.now_t = self.end;
-                self.say = self.reels.damaged.left().played().map(String::from);
+                self.say = self.reels.left().played().map(String::from);
                 let mut l = Line::new(b":: STRIA: edl end shown=");
                 l.dec(self.shown as i64).put(b" dropped=").dec(self.dropped as i64).put(b" refusals=").dec(self.refusals_said as i64);
                 l.put(b" damaged=").dec(self.reels.damaged.count() as i64);

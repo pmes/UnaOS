@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! CODECSIZE (SR10636, SR10637, SR10641): what a person is told when a film, a sound or an edit is not opened or not shown whole:
+//! CODECSIZE (SR10636, SR10637, SR10641) and DEMUXSIZE (SR10603): what a person is told when a film, a sound or an edit is not opened or not shown whole:
 //! every such sentence is here, and each is true in every case that shows it. The wire has the sizes, codes and codecs.
 //!
 //! No calls to the kernel here: handlers/stria/tests/stria_words.rs compiles this file.
-//! docs/dev/evidence/codecsize/sentences.md lists them, with when each shows.
+//! docs/dev/evidence/readers/stria-sentences.md lists them, with when each shows.
 
 use alloc::{format, string::String};
 use timeline_core::edl::EdlError;
@@ -23,6 +23,39 @@ pub const FILM_KIND: &str = "Stria cannot show part of this film. Colour bars ar
 pub const FILM_NONE: &str = "Stria cannot show the picture of this film. Colour bars are shown instead.";
 /// A film from its open to its end: nothing here plays its sound track. It stands beside FILM_NONE when both are so.
 pub const FILM_MUTE: &str = "Stria cannot play the sound of this film.";
+/// The file's card: no decoder took its pictures (FILM_NONE speaks of bars, which a card has not).
+pub const FILM_NONE_STILL: &str = "Stria cannot show the picture of this film.";
+
+/// While it plays: damage was passed over; and when that is more than a tenth of the file.
+pub const FILM_SKIPPED: &str = "Part of this file is damaged. That part is skipped.";
+pub const FILM_SKIPPED_MUCH: &str = "Much of this file is damaged. Those parts are skipped.";
+
+/// The film ended before its file did: another recording was put behind it, whose pictures or sound are made in another way.
+pub const FILM_OTHER_KIND: &str = "The film ends here. The rest of this file is a recording of another kind.";
+
+/// The pictures stopped before their end; the sound may go on. They stand until a seek plays on.
+pub const PICTURES_READ: &str = "The pictures stopped: the file could not be read any further.";
+pub const PICTURES_ROOM: &str = "The pictures stopped: there is not enough memory for the next one.";
+pub const PICTURES_LARGE: &str = "The pictures stopped: what comes next is too large for Stria.";
+pub const PICTURES_PARTS: &str = "The pictures stopped: what comes next has more parts than Stria can play.";
+pub const PICTURES_DAMAGED: &str = "The pictures stopped: what comes next in the file is damaged.";
+
+/// The sound of a film does not play from its start.
+pub const SOUND_READ: &str = "The sound could not be read.";
+pub const SOUND_ROOM: &str = "There is not enough memory to play the sound.";
+pub const SOUND_LARGE: &str = "The sound is too large for Stria.";
+pub const SOUND_PARTS: &str = "The sound has more parts than Stria can play.";
+pub const SOUND_DAMAGED: &str = "The sound is damaged, so it cannot be played.";
+/// A sound track is declared; where Stria looked there was nothing of it.
+pub const SOUND_NOT_FOUND: &str = "Stria found no sound in this film.";
+
+/// The sound stopped before its end.
+pub const SOUND_STOP_READ: &str = "The sound stopped: the file could not be read any further.";
+pub const SOUND_STOP_ROOM: &str = "The sound stopped: there is not enough memory to go on.";
+pub const SOUND_STOP_LARGE: &str = "The sound stopped: what comes next is too large for Stria.";
+pub const SOUND_STOP_PARTS: &str = "The sound stopped: what comes next has more parts than Stria can play.";
+pub const SOUND_STOP_DAMAGED: &str = "The sound stopped: what comes next in the file is damaged.";
+
 /// A film not opened: the kernel gave no thread to decode on, or the heap no stack for it (which, nobody can tell here).
 pub const FILM_THREAD: &str = "This film cannot be played now. Close another program, then open the film again.";
 /// The same of an edit.
@@ -37,7 +70,13 @@ pub const OPEN_LONG: &str = "This file is too large for Stria.";
 pub const OPEN_EMPTY: &str = "This file is empty.";
 /// The disk refused it, or gave less than it had, or the file was changed meanwhile: asked first, whatever else is wrong.
 pub const OPEN_READ: &str = "This file could not be read.";
-/// Neither a container nor a sound Stria knows, or one it knows whose tables do not hold together.
+/// A file not opened, its container known: the bytes are damaged.
+pub const OPEN_DAMAGED: &str = "This file is damaged, so it cannot be played.";
+/// A file not opened: whole, and of a kind no code here reads.
+pub const OPEN_OTHER: &str = "Stria cannot play this kind of file.";
+/// A file not opened: more samples, tracks or Clusters than the limits take, however few its bytes.
+pub const OPEN_PARTS: &str = "This file has more parts than Stria can open.";
+/// Neither a container nor a sound Stria knows: which of the two, nobody can tell.
 pub const OPEN_KIND: &str = "This file is damaged, or of a kind Stria cannot play.";
 /// A container with no picture, and no sound that plays.
 pub const OPEN_NOTHING: &str = "Stria found nothing in this file that it can play.";
@@ -65,7 +104,7 @@ pub const EDIT_SOFT: &str = "Some pictures of this edit are shown less sharp, be
 pub const EDIT_STILL: &str = "This edit is paused, because there is not enough memory to prepare its pictures in time. Close another program, then open the edit again.";
 pub const EDIT_TEXT: &str = "This file is not an edit: it is not plain text.";
 /// At the end of an edit: since it was last started or moved, packets of its clips would not decode, and all of those were
-/// damaged. The editor's small pictures are not counted.
+/// damaged; or a file of it has damage that was passed over since it was opened. The editor's small pictures are not counted.
 pub const EDIT_DAMAGED: &str = "Some parts of this edit are damaged and were not shown or heard.";
 /// The same when each of them was refused the memory or the work.
 pub const EDIT_LARGE: &str = "Some pictures of this edit are too large, or take too much work, for Stria and were not shown.";
@@ -156,6 +195,8 @@ pub struct LeftOut {
     pub grey: bool,
     /// The sound of a clip was given up as damaged: silent from there to its end, and that in `n`.
     pub cut: bool,
+    /// A file of it has damage that was passed over: how much of the edit that was is not known, so it is not in `n`.
+    pub skipped: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {
@@ -165,22 +206,30 @@ pub enum Cause {
     Mixed,
 }
 impl LeftOut {
-    /// What a person is told at the end of an edit that was played; `None`: all of it was shown.
-    pub fn played(&self) -> Option<&'static str> {
+    /// Why it is not whole; `None`: all of it was shown.
+    fn cause(&self) -> Option<Cause> {
         match (self.n, self.why, self.grey) {
-            (0, _, false) => None,
-            (_, Cause::Damaged, false) => Some(EDIT_DAMAGED),
-            (_, Cause::Large, false) => Some(EDIT_LARGE),
-            _ => Some(EDIT_MIXED),
+            (0, _, false) => self.skipped.then_some(Cause::Damaged),
+            (_, Cause::Damaged, false) => Some(Cause::Damaged),
+            (_, Cause::Large, false) if !self.skipped => Some(Cause::Large),
+            _ => Some(Cause::Mixed),
         }
+    }
+    /// What a person is told at the end of an edit that was played.
+    pub fn played(&self) -> Option<&'static str> {
+        self.cause().map(|c| match c {
+            Cause::Damaged => EDIT_DAMAGED,
+            Cause::Large => EDIT_LARGE,
+            Cause::Mixed => EDIT_MIXED,
+        })
     }
     /// For the wire.
     pub fn word(&self) -> &'static str {
-        match (self.n, self.why, self.grey) {
-            (0, _, false) => "none",
-            (_, Cause::Damaged, false) => "damaged",
-            (_, Cause::Large, false) => "large",
-            _ => "mixed",
+        match self.cause() {
+            None => "none",
+            Some(Cause::Damaged) => "damaged",
+            Some(Cause::Large) => "large",
+            Some(Cause::Mixed) => "mixed",
         }
     }
 }

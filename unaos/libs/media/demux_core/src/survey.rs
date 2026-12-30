@@ -41,7 +41,11 @@ pub struct StreamSurvey {
     pub keyframes: Vec<i64>,
     /// pts − dts of every sample, in decode order (MP4 `ctts` / `trun` less the edit shift; in Matroska 0 while
     /// [`StreamSurvey::decode_time`] is `Presentation`, the derived reorder once it is `Derived`).
+    /// DEMUXSIZE (SR10602): this list and `keyframes` are empty for a paged track of more than [`crate::TABLE_MAX`] samples
+    /// (hours of PCM): [`StreamSurvey::listed`] is then false.
     pub composition_offsets: Vec<i64>,
+    /// DEMUXSIZE (SR10602): false when the track has too many samples for `keyframes` and `composition_offsets` to list.
+    pub listed: bool,
     /// The samples say decode order is not presentation order: some pts − dts is non-zero, or pts is not
     /// monotone in decode order. Read from the samples, never from the codec name.
     pub reordered: bool,
@@ -123,6 +127,7 @@ impl Demuxer {
                     frame_count: if self.indexed() { self.track_samples(ti).count() as u64 } else { t.sample_count },
                     keyframes,
                     composition_offsets,
+                    listed: true,
                     reordered,
                     decode_time: self.decode_time.get(ti).copied().unwrap_or(DecodeTime::Presentation),
                     indexed,

@@ -59,7 +59,7 @@ impl Damaged {
             (_, 0) if large == n => Cause::Large,
             _ => Cause::Mixed,
         };
-        LeftOut { n, why, grey: self.grey.load(Relaxed) > 0, cut: self.cut.load(Relaxed) > 0 }
+        LeftOut { n, why, grey: self.grey.load(Relaxed) > 0, cut: self.cut.load(Relaxed) > 0, skipped: false }
     }
     /// A sequence's file that did not decode: why is only in words.
     fn file(&self) {
@@ -175,6 +175,21 @@ fn origin(d: &Demuxer, i: usize) -> Result<i64, demux_core::Error> {
     Ok(d.first_pts(i)?.map_or(0, |p| d.tracks()[i].timebase.to_ns(p)))
 }
 
+/// A file of the edit that failed: a lack of memory is not the file's fault (DEMUXSIZE SR10603).
+fn failed(why: demux_core::Why, text: String) -> Error {
+    match why {
+        demux_core::Why::Memory => Error::Room { what: "file", need: 0, free: 0 },
+        _ => Error::Demux(text),
+    }
+}
+
+fn sound_failed(e: audio_core::Error) -> Error {
+    match audio_core::container::why(&e) {
+        w @ (demux_core::Why::Memory | demux_core::Why::Unread) => failed(w, alloc::format!("{}", e)),
+        _ => Error::Decode(alloc::format!("{:?}", e)),
+    }
+}
+
 /// Nanoseconds of `k` frames at `rate` (floor).
 fn ns_of(k: u64, rate: u32) -> i64 {
     (k as i128 * 1_000_000_000 / rate.max(1) as i128) as i64
@@ -255,7 +270,7 @@ impl Reels {
                     }
                     let src = found.open().map_err(unread)?;
                     let file = src.file.clone();
-                    let bad = |e: demux_core::Error| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, crate::reader::unopened(file.as_deref(), &e)));
+                    let bad = |e: demux_core::Error| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, crate::reader::say(file.as_deref(), &e)));
                     let mut d = src.demux(room, true).map_err(bad)?;
                     media::open_colour(&mut d).map_err(bad)?;
                     // the reel's own table stays; the audio probe below opens (and drops) one share and one sound
@@ -268,7 +283,7 @@ impl Reels {
                     (d, cost, src.file)
                 }
             };
-            let table = |e: demux_core::Error| err(alloc::format!("reel-table reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, crate::reader::unopened(file.as_deref(), &e)));
+            let table = |e: demux_core::Error| err(alloc::format!("reel-table reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, crate::reader::say(file.as_deref(), &e)));
             let video = match demux.video_track().and_then(|t| demux.track_index(t.id).map(|i| (i, t.clone()))) {
                 Some((i, t)) => {
                     let o = origin(&demux, i).map_err(table)?;
@@ -366,6 +381,16 @@ impl Reels {
     pub fn file(&self, src: SourceId, n: u64, low: bool) -> Result<Seat<Task>, Error> {
         let desk = self.desk.as_ref().ok_or(Error::NoSource(src))?;
         Ok(desk.seat(Task::File(self.seq(src).ok_or(Error::NoSource(src))?.file(n)), low))
+    }
+
+    /// DEMUXSIZE (SR10603): a reel's demuxer went on past damage. It keeps no place or time of it: met since the reel was opened, by
+    /// whatever read it.
+    fn passed_over(&self) -> bool {
+        self.reels.iter().filter_map(|r| r.demux.damage()).any(|d| d.any())
+    }
+    /// What the edit was played without: what its decoders left out, and what its demuxers passed over.
+    pub fn left(&self) -> LeftOut {
+        LeftOut { skipped: self.passed_over(), ..self.damaged.left() }
     }
 
     /// The program's glyphs, read on the first ask.
@@ -509,7 +534,7 @@ impl Film {
     /// At the keyframe, with its decoder.
     fn open(&mut self) -> Result<(), Error> {
         let Some((i, at)) = self.from else { return Ok(()) };
-        seek(&mut self.dmx, i, at).map_err(|e| Error::Demux(alloc::format!("{}", e)))?;
+        seek(&mut self.dmx, i, at).map_err(|e| failed(e.why(), alloc::format!("{}", e)))?;
         self.from = None;
         match VDec::new(&self.track) {
             Ok(d) => self.dec = Some(d),
@@ -541,7 +566,7 @@ impl Film {
         self.open()?;
         loop {
             // a read fault is the run's error (`edl stop`), never its end
-            let Some(p) = self.dmx.try_next_packet().map_err(|e| Error::Demux(alloc::format!("{}", e)))? else { break };
+            let Some(p) = self.dmx.try_next_packet().map_err(|e| failed(e.why(), alloc::format!("{}", e)))? else { break };
             if p.track != self.track.id {
                 continue;
             }
@@ -635,7 +660,8 @@ impl AudioRun for ARun {
                 Ok(false) => return Ok(None),
                 Ok(true) if self.pcm.frames == 0 => continue,
                 Ok(true) => n = self.pcm.frames,
-                Err(e @ audio_core::Error::Io) => return Err(Error::Demux(alloc::format!("{}", e))), // the file, not a packet
+                // the file, or the memory for it, not a packet
+                Err(e) if !matches!(audio_core::container::why(&e), demux_core::Why::Damaged | demux_core::Why::Kind) => return Err(failed(audio_core::container::why(&e), alloc::format!("{}", e))),
                 // STRIAEDLBADPKT: past audio_core's own concealing, a block that does not decode is silence for as long as
                 // the last good one, and the next is tried
                 Err(e) => {
@@ -711,14 +737,14 @@ impl Source for Reels {
         if !a.plays {
             return Ok(ARun { src: None, pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(origin), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0, silent: 0 });
         }
-        let mut s = audio_core::container::open_demuxed(r.demux.share()).map_err(|e| Error::Decode(alloc::format!("{:?}", e)))?;
+        let mut s = audio_core::container::open_demuxed(r.demux.share()).map_err(sound_failed)?;
         ch = (s.info().channels as usize).max(1); // what the decoder delivers (`channels()`), not what the container said
         // audio_core's own seek (it primes the decoder itself); never `Decoder::seek`, which drops to a ms target: the core
         // places samples by pts and discards what lies before the frame it wants
         let first = match s.seek(timeline_core::render::samples(key_ns, rate).max(0) as u64) {
             Ok(Some(p)) => origin + ns_of(p.sample, rate),
             Ok(None) => origin,
-            Err(e) => return Err(Error::Decode(alloc::format!("{:?}", e))),
+            Err(e) => return Err(sound_failed(e)),
         };
         Ok(ARun { src: Some(s), pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(first), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0, silent: 0 })
     }

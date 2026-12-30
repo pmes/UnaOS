@@ -1,5 +1,7 @@
 # What STRIA.ELF says when something is not whole
 
+(On exec-readers its place is taken by docs/dev/evidence/readers/stria-sentences.md, which has the reader's sentences too.)
+
 For the owner to approve. Every sentence of `unaos/crates/user-stria/src/budget/words.rs`, and the few that stand elsewhere because
 they name a reel or a file. NEW: written or changed in round seven (LEDGER SR10649); NEW 8: in round eight. No other text here changed in them.
 Nobody has seen these in a window yet.

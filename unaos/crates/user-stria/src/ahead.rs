@@ -52,8 +52,10 @@ pub struct Counts {
     pub eos: bool,
     /// The pictures stopped on a read error, not at the end.
     pub cut: bool,
-    /// SR10636: what a person is to be told of the film (budget.rs `words`), once there is something.
+    /// SR10636: what comes and goes while it plays: what the decoder has to say (budget.rs `words`), while it is so.
     pub say: Option<&'static str>,
+    /// SR10603: why the pictures ended before the file did ([`reader::say_stop`], or a recording of another kind behind the film).
+    pub said: Option<&'static str>,
     /// Wall ms spent reading, decoding, and scaling and converting.
     pub read_ms: u64,
     pub dec_ms: u64,
@@ -113,13 +115,19 @@ impl Pics {
             match self.d.try_next_packet() {
                 Ok(Some(p)) if p.track == self.vt.id => return Some(p),
                 Ok(Some(_)) => {}
-                Ok(None) => return None,
+                Ok(None) => {
+                    if self.d.damage().is_some_and(|d| d.other_kind()) {
+                        self.n.said = Some(budget::words::FILM_OTHER_KIND);
+                    }
+                    return None;
+                }
                 Err(e) => {
                     // the pictures stop here and the end line says so: never a shorter film that passes
                     if !self.n.cut {
                         Line::new(b":: STRIA: packet error ").put(ui::fit(&alloc::format!("{}", e), 120).as_bytes()).put(b" ::").wire();
                     }
                     self.n.cut = true;
+                    self.n.said = Some(reader::say_stop(&e));
                     return None;
                 }
             }
@@ -250,7 +258,7 @@ impl Pics {
         self.look_at = media + JUMP_MS;
         let Some(i) = self.d.track_index(self.vt.id) else { return };
         let clock = self.vt.to_ns(self.vpts0) + media as i64 * 1_000_000;
-        let Ok(Some((_, key))) = self.d.keyframe_at_or_before(i, clock) else { return };
+        let Ok(Some(key)) = self.d.key_time(i, clock) else { return };
         let to = self.ms(key);
         if to <= at + self.frame_ms || !matches!(reader::seek(&mut self.d, i, clock), Ok(Some(_))) {
             return;
@@ -269,7 +277,11 @@ impl Pics {
         self.dec.sought();
         // a seek whose table would not read leaves the cursor where it was: no picture from there is shown as `ms`
         self.n.eos = key.is_err();
+        self.n.said = None;
         self.n.cut |= key.is_err();
+        if let Err(e) = &key {
+            self.n.said = Some(reader::say_stop(e));
+        }
         self.n.seen_ms = ms;
         self.n.say = self.dec.say;
         (self.skip, self.last, self.look_at) = (ms, None, 0);

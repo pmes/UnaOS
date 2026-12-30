@@ -740,7 +740,14 @@ pub struct Sound {
     phase: usize,
     /// Source frames still to drop (a seek with no table decodes from the top).
     skip: u64,
+    /// DEMUXSIZE (SR10603): by how much (ms) the sound begins after the pictures, and the source frames of silence still to give for it.
+    lead: i64,
+    quiet: u64,
     pub eos: bool,
+    /// The film it plays alone: whether that ends before its file does. (Beside pictures, they say so.)
+    alone: Option<demux_core::Damage>,
+    /// Why it ended before its end, in words for the person.
+    pub said: Option<&'static str>,
 }
 
 fn codec_name(c: audio_core::Codec) -> &'static str {
@@ -777,8 +784,28 @@ impl Sound {
             buf: alloc::vec![0; 2048 * step * ch],
             phase: 0,
             skip: 0,
+            lead: 0,
+            quiet: 0,
             eos: false,
+            alone: None,
+            said: None,
         })
+    }
+
+    /// The sound of a Matroska film whose first picture is at `pictures` (ns), at its top: both are counted from there. (audio_core counts
+    /// a sound from its own first packet.)
+    pub fn beside(mut self, d: &demux_core::Demuxer, pictures: Option<i64>) -> Sound {
+        self.alone = d.damage().filter(|_| pictures.is_none());
+        let begins = d.audio_track().and_then(|t| Some(t.to_ns(d.first_pts(d.track_index(t.id)?).ok()??)));
+        let (Some(p), Some(s), true) = (pictures, begins, d.format() != demux_core::Format::Mp4) else { return self };
+        self.lead = s.saturating_sub(p) / 1_000_000;
+        let frames = self.lead.unsigned_abs().saturating_mul(self.rate as u64) / 1000;
+        match self.lead {
+            0.. => self.quiet = frames,
+            -2_000..=-1 => self.skip = frames,
+            _ => self.seek(0, &|| None),
+        }
+        self
     }
 
     /// What it is, for the window: `44100 Hz, stereo`.
@@ -794,15 +821,18 @@ impl Sound {
     /// `rebuild` reopens a decoder at the top (the caller's container share).
     pub fn seek(&mut self, ms: u64, rebuild: &dyn Fn() -> Option<audio_core::Decoder>) {
         self.eos = false;
+        self.said = None;
         self.phase = 0;
         self.skip = 0;
+        self.quiet = (self.lead.saturating_sub(ms as i64).max(0) as u64).saturating_mul(self.rate as u64) / 1000;
+        let ms = (ms as i64).saturating_sub(self.lead).max(0) as u64;
         match self.dec.seek(ms) {
             Ok(Some(_)) => {}
             _ => {
                 if let Some(d) = rebuild() {
                     self.dec = d;
                 }
-                self.skip = ms * self.rate as u64 / 1000;
+                self.skip = ms.saturating_mul(self.rate as u64) / 1000;
             }
         }
     }
@@ -814,11 +844,22 @@ impl Sound {
         if self.eos {
             return 0;
         }
-        let n = match self.dec.next_i32(&mut self.buf) {
-            Ok(n) => n,
-            Err(_) => 0,
+        let still = self.quiet.min((self.buf.len() / self.ch) as u64);
+        self.quiet -= still;
+        let n = match if still > 0 { Ok(still as usize) } else { self.dec.next_i32(&mut self.buf) } {
+            Ok(n) => {
+                self.buf[..still as usize * self.ch].fill(0);
+                n
+            }
+            Err(e) => {
+                self.said = Some(crate::reader::say_sound_stop(&e));
+                0
+            }
         };
         if n == 0 {
+            if self.said.is_none() && self.alone.as_ref().is_some_and(|d| d.other_kind()) {
+                self.said = Some(words::FILM_OTHER_KIND);
+            }
             self.eos = true;
             return 0;
         }

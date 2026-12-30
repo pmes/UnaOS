@@ -357,12 +357,15 @@ fn reference(reel: &Demuxer, tb: Timebase) -> Result<Ref, &'static str> {
     // the video: pts in presentation order, origin subtracted
     let vt = reel.video_track().cloned().ok_or("ref-no-video")?;
     let vi = reel.track_index(vt.id).ok_or("ref-no-video")?;
-    let mut pts: Vec<i64> = reel.try_track_samples(vi).map(|s| s.map(|s| vt.to_ns(s.pts))).collect::<Result<_, _>>().map_err(|_| "ref-read")?;
+    let (mut pts, mut walk) = (Vec::new(), reel.share());
+    while let Some(s) = walk.try_next_of(vi).map_err(|_| "ref-read")? {
+        pts.push(vt.to_ns(s.pts));
+    }
     pts.sort_unstable();
     let origin = *pts.first().ok_or("ref-no-video")?;
     let rel: Vec<i64> = pts.iter().map(|p| p - origin).collect();
     let key_of = |t_ns: i64| -> Result<usize, &'static str> {
-        let (_, k) = reel.keyframe_at_or_before(vi, origin + t_ns).map_err(|_| "ref-read")?.ok_or("ref-no-key")?;
+        let k = reel.share().key_time(vi, origin + t_ns).map_err(|_| "ref-read")?.ok_or("ref-no-key")?;
         rel.iter().position(|&r| r == k - origin).ok_or("ref-no-key")
     };
     let k1 = key_of(tb.to_ns(CUT_SRC))?;

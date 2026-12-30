@@ -17,7 +17,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use demux_core::{Demuxer, Format, OpenOptions, Packet, Track};
+use demux_core::{Demuxer, Packet, Track};
 use thumb_core::{FirstPicture, Rgba};
 
 use crate::media::{self, Dst, Out, Sound, VDec};
@@ -30,6 +30,8 @@ const PATH: &str = "/dev/quicklook/poster";
 const LINES_MAX: usize = 1024;
 /// The packets a head-opened film's frame rate is read from (its table is not walked, so it states no count).
 const RATE_PACKETS: usize = 24;
+/// The bytes of the film read for them at most.
+const RATE_READ: u64 = 2 << 20;
 
 /// `stria poster <file> <w>x<h>`: the file and the box; `stria facts <file>`: the file.
 fn asked() -> Option<(String, Option<(usize, usize)>)> {
@@ -103,8 +105,8 @@ fn facts(path: &str) -> Option<String> {
     let src = Found::new(path).and_then(|f| f.open()).ok()?;
     let mut out = String::from("facts");
     let mut put = |k: &str, v: &dyn core::fmt::Display| out.push_str(&alloc::format!("\n{}={}", k, v));
-    if let Some(format) = demux_core::probe(&src.head(16).ok()?) {
-        let d = match open(&src, format, budget::room()) {
+    if demux_core::probe(&src.head(16).ok()?).is_some() {
+        let d = match src.demux(budget::room(), false) {
             Ok(d) => Some(d),
             Err(demux_core::Error::Read(_)) => return None,
             Err(_) => None,
@@ -164,26 +166,31 @@ fn look(path: &str, w: usize, h: usize) -> (String, Option<Picture>) {
     let room = budget::room();
     let src = match Found::new(path).and_then(|f| f.open()) {
         Ok(s) => s,
-        Err(e) => return no(words::OPEN_READ, alloc::format!("code {}", e)),
+        Err(e) => return no(if e == una_abi::E2BIG { words::OPEN_LONG } else { words::OPEN_READ }, alloc::format!("code {}", e)),
     };
     let head = match src.head(16) {
         Ok(h) => h,
         Err(e) => return no(words::OPEN_READ, e),
     };
-    let kind = || if src.file.as_ref().is_some_and(|f| f.fault() != 0) { words::OPEN_READ } else { words::OPEN_KIND };
-    let Some(format) = demux_core::probe(&head) else {
-        let Some(snd) = src.sound().ok().and_then(|d| Sound::new(d).ok()) else { return no(kind(), String::from("not-media")) };
+    let file = src.file.as_deref();
+    if demux_core::probe(&head).is_none() {
+        let snd = match src.sound().map_err(|e| (audio_core::container::why(&e), alloc::format!("{:?}", e))).and_then(|d| Sound::new(d).map_err(|e| (demux_core::Why::Kind, e))) {
+            Ok(s) => s,
+            Err((w, e)) => return no(reader::say_bare(file, w), e),
+        };
         return (sound_lines(&snd, sound_ms(path, &src, &snd)), None);
-    };
-    let mut d = match open(&src, format, room) {
+    }
+    let mut d = match src.demux(room, false) {
         Ok(d) => d,
-        Err(e) => return no(crate::reader::unopened(src.file.as_deref(), &e), alloc::format!("{}", e)),
+        Err(e) => return no(reader::say(file, &e), alloc::format!("{}", e)),
     };
     let Some(vt) = d.video_track().cloned() else {
-        let snd = audio_core::container::open_demuxed(d.share()).ok().map(audio_core::Decoder::from_source).and_then(|d| Sound::new(d).ok());
-        return match snd {
-            Some(s) => (sound_lines(&s, d.duration_ns() / 1_000_000), None),
-            None => no(if kind() == words::OPEN_READ { words::OPEN_READ } else { words::OPEN_NOTHING }, String::from("nothing-to-play")),
+        if d.audio_track().is_none() {
+            return no(reader::say_alone(file, words::OPEN_NOTHING), String::from("no-tracks"));
+        }
+        return match audio_core::container::open_demuxed(d.share()).map(audio_core::Decoder::from_source) {
+            Ok(s) => Sound::new(s).map_or_else(|e| no(reader::say_alone(file, words::FILM_MUTE), e), |s| (sound_lines(&s, d.duration_ns() / 1_000_000), None)),
+            Err(e) => no(reader::say_alone(file, reader::say_sound(&e)), alloc::format!("{:?}", e)),
         };
     };
     let sound = d.audio_track().map_or("none", |a| media::tok(&a.codec));
@@ -202,21 +209,13 @@ fn look(path: &str, w: usize, h: usize) -> (String, Option<Picture>) {
         Ok(d) => d,
         Err(e) => {
             lines.push('\n');
-            lines.push_str(&e);
+            lines.push_str(words::FILM_NONE_STILL);
+            Line::new(b":: STRIA: look no decoder why=").put(crate::ui::fit(&e, 120).as_bytes()).put(b" ::").wire();
             return (lines, None);
         }
     }, w, h, pic: None };
     let _ = thumb_core::poster::rule(&mut d, &mut one);
     (lines, one.pic)
-}
-
-/// A Matroska by its head (thumb_core's rule, SR1527); an MP4 as the player opens it, its fragments' counts capped.
-fn open(src: &Src, format: Format, room: usize) -> Result<Demuxer, demux_core::Error> {
-    if format != Format::Matroska {
-        return src.demux(room, false);
-    }
-    let d = OpenOptions::default();
-    Demuxer::open_indexed_at(src.at(), OpenOptions { cueless_lazy: true, head_max: d.head_max.min(room as u64 / 2), ..d })
 }
 
 /// How long a bare sound file plays, in ms (0: not known). Its decoder says so from the headers; an Ogg's says nothing until it
@@ -240,26 +239,22 @@ fn sound_lines(s: &Sound, ms: u64) -> String {
 }
 
 /// Frames per 100 s: the table's count over the track's length, else read off the first packets' times.
-fn rate(d: &mut Demuxer, vt: &Track) -> u64 {
+pub fn rate(d: &mut Demuxer, vt: &Track) -> u64 {
     let ns = if vt.duration_ns > 0 { vt.duration_ns } else { d.duration_ns() };
     if vt.sample_count > 0 && ns > 0 {
         return (vt.sample_count as u128 * 100_000_000_000 / ns as u128) as u64;
     }
     let (mut d, mut t) = (d.share(), Vec::new());
-    for _ in 0..8 * RATE_PACKETS {
-        match d.try_next_packet() {
-            Ok(Some(p)) if p.track == vt.id => t.push(vt.to_ns(p.pts)),
-            Ok(Some(_)) => {}
-            _ => break,
-        }
-        if t.len() == RATE_PACKETS {
-            break;
-        }
+    let _limit = d.limit_reads(RATE_READ);
+    let Some(i) = d.track_index(vt.id) else { return 0 };
+    while t.len() < RATE_PACKETS {
+        let Ok(Some(s)) = d.try_next_of(i) else { break };
+        t.push(vt.to_ns(s.pts));
     }
     t.sort_unstable();
     // presentation times out of order at the end of the run read: the first half stands
     let n = t.len() / 2;
-    if n == 0 || t[n] <= t[0] { 0 } else { (n as u128 * 100_000_000_000 / (t[n] - t[0]) as u128) as u64 }
+    if n == 0 || t[n] <= t[0] { 0 } else { (n as u128 * 100_000_000_000 / t[n].saturating_sub(t[0]) as u128) as u64 }
 }
 
 /// The rule's decoder: the picture goes straight to the box; a stand-in is no picture.

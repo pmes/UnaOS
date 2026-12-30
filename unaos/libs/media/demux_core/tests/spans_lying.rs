@@ -289,9 +289,11 @@ fn every_lying_file_is_answered_alike_over_a_source() {
 fn every_lying_file_is_answered_in_bounded_time_by_the_cueless_open() {
     // DEMUX-MKV-NOCUES (SR1474): the head-only open of a file without Cues, over a source: an answer (an open or a named
     // refusal) in bounded time, never a panic, and a stream that ends.
-    let o = demux_core::OpenOptions { cueless_lazy: true, ..Default::default() };
+    // DEMUXSIZE (SR10603): the by-Cluster open too, its Cues hints
+    let lazy = demux_core::OpenOptions { cueless_lazy: true, ..Default::default() };
+    let held = demux_core::OpenOptions { by_cluster: true, window_max: 64, ..Default::default() };
     for (name, file, _) in cases() {
-        for max in [32 * 1024, 1] {
+        for (max, o) in [(32 * 1024, lazy), (1, lazy), (32 * 1024, held), (1, held)] {
             let t0 = std::time::Instant::now();
             if let Ok(mut d) = Demuxer::open_indexed_at(spans_src::Src::new(file.clone(), max), o) {
                 let mut n = 0;
