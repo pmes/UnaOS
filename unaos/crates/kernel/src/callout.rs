@@ -1,4 +1,4 @@
-//! CHARTER: Kernel — sched (the kernel's calls out to desktop code: a registered function each, and no name of a program here)
+//! CHARTER: Kernel — shared-core (the kernel's calls out to desktop code: a registered function each, and no name of a program here)
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //!
