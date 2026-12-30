@@ -78,3 +78,39 @@ fn which_drawing_it_was_makes_no_other_hole() {
         assert!((volume(&first).unwrap() - volume(&b).unwrap() + 9.0 * std::f64::consts::PI * if same { 12.0 } else { 4.0 }).abs() < 1e-9, "{what}");
     }
 }
+
+/// The stop is met only by a drawing that has crossed itself, which was refused before there was one: a face of far more points that is drawn at the first try is drawn.
+/// A plate with 300 holes, and a wheel of 400 teeth with round roots, at the screen's chord, a thousandth of their size.
+#[test]
+fn a_face_of_many_points_is_drawn() {
+    use brep_core::{Arc2, Frame, Vec2, extrude};
+    use sketch_core::{Edge, EntityId, Loop, Profile};
+    use std::f64::consts::{PI, TAU};
+    let up = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap();
+    let line = |a: Vec2, b: Vec2, k: usize| Edge::Line { from: a, to: b, src: EntityId(k as u32) };
+    let (a, b) = (200.0, 150.0);
+    let q = [Vec2::new(0.0, 0.0), Vec2::new(a, 0.0), Vec2::new(a, b), Vec2::new(0.0, b)];
+    let holes: Vec<Loop> = (0..300).map(|i| Loop { edges: vec![Edge::Arc { arc: Arc2 { centre: Vec2::new(5.0 + 10.0 * (i % 20) as f64, 5.0 + 10.0 * (i / 20) as f64), radius: 3.0, start: 0.0, sweep: -TAU }, src: EntityId(10 + i) }], area: -9.0 * PI }).collect();
+    let sieve = extrude(&Profile { outer: Loop { edges: (0..4).map(|i| line(q[i], q[(i + 1) % 4], i)).collect(), area: a * b }, holes }, &up, Vec3::Z, 5.0, T).unwrap();
+    // A tooth: out along a radius, a round tip, back in, a round root.
+    let n = 400;
+    let at = |r: f64, t: f64| Vec2::new(r * t.cos(), r * t.sin());
+    let mut edges = Vec::new();
+    for i in 0..n {
+        let t = TAU / n as f64 * i as f64;
+        let (p, s) = (TAU / n as f64 / 2.0, 4 * i);
+        let arc = |r: f64, t: f64, k: usize| Edge::Arc { arc: Arc2 { centre: Vec2::new(0.0, 0.0), radius: r, start: t, sweep: p }, src: EntityId(k as u32) };
+        edges.extend([arc(100.0, t, s), line(at(100.0, t + p), at(98.0, t + p), s + 1), arc(98.0, t + p, s + 2), line(at(98.0, t + 2.0 * p), at(100.0, t + 2.0 * p), s + 3)]);
+    }
+    let area2 = PI * (100.0 * 100.0 + 98.0 * 98.0) / 2.0;
+    let wheel = extrude(&Profile { outer: Loop { edges, area: area2 }, holes: vec![] }, &up, Vec3::Z, 5.0, T).unwrap();
+    for (what, b, size, want, chi) in [("the sieve", sieve, 250.0, 5.0 * (a * b - 300.0 * 9.0 * PI), 2 - 600), ("the wheel", wheel, 283.0, 5.0 * area2, 2)] {
+        let m = tessellate(&b, size * 1e-3, T).unwrap().mesh;
+        assert_eq!(manifold_chi(&m), Ok(chi), "{what}");
+        assert!((volume(&b).unwrap() / want - 1.0).abs() < 1e-12 && (mesh_volume(&m) - want).abs() < area(&b).unwrap() * size * 1e-3, "{what}");
+        // Points of its top: each stands on the rim of that one face.
+        let top = m.positions.iter().filter(|p| (p.z - 5.0).abs() < 1e-9).count();
+        println!("{what}: {top} points round its top");
+        assert!(top > 1500, "{what}: {top}");
+    }
+}
