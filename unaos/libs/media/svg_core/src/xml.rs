@@ -123,6 +123,9 @@ struct Parser<'m> {
     stack: Vec<usize>,
     /// Namespace bindings in scope: (prefix, uri, depth-of-stack when bound).
     bindings: Vec<(String, String, usize)>,
+    /// The places of all of `bindings`, by prefix and then by place, while `sorted`: made when a tag has to look among more than [`WALKED`].
+    by_prefix: Vec<usize>,
+    sorted: bool,
     entities: BTreeMap<String, Rc<String>>,
     /// Entity text read so far, at every level it was read at, and the most there may be.
     most: usize,
@@ -148,6 +151,8 @@ impl Document {
                 ("xml".to_string(), NS_XML.to_string(), 0),
                 ("xlink".to_string(), NS_XLINK.to_string(), 0)
             ],
+            by_prefix: Vec::new(),
+            sorted: false,
             entities: BTreeMap::new(),
             most: bytes.len().saturating_mul(MAX_FACTOR).saturating_add(64 << 10).min(MAX_EXPANSION).min(m.budget.mem / 4),
             expanded: 0, qnames, // VUGPHOTOCROPMETAXMP (SR631)
@@ -323,6 +328,7 @@ impl Parser<'_> {
         // The deepest are the last: taken off the end, not searched for (SR10651).
         while self.bindings.last().is_some_and(|b| b.2 >= depth) {
             self.bindings.pop();
+            self.sorted = false;
         }
         let top = self.stack.pop().unwrap();
         if !(self.qnames && matches!(self.nodes[top].kind, Kind::Element { ns: Ns::Other, .. })) { self.nodes[top].attrs.retain(|a| !(a.ns == Ns::Other && a.name == "\u{0}qname")); } // VUGPHOTOCROPMETAXMP (SR631): a foreign element of a qualified parse keeps its qname
@@ -510,7 +516,8 @@ impl Parser<'_> {
             return Err(Error::Malformed("more than one root element"));
         }
         self.node(qname.len() * 2 + core::mem::size_of::<Attr>() + 80)?;
-        if !self.m.spend_n(self.bindings.len().saturating_mul(1 + raw_attrs.len() + names / 16), 6) || !self.m.grow(&mut self.bindings, raw_attrs.len()) {
+        let own = raw_attrs.iter().filter(|(n, _)| n == "xmlns" || n.starts_with("xmlns:")).count();
+        if !self.m.grow(&mut self.bindings, own) {
             return Err(Error::TooLarge);
         }
         // Namespace declarations first (they scope this element too).
@@ -522,12 +529,11 @@ impl Parser<'_> {
                 self.bindings.push((self.m.text(p).ok_or(Error::TooLarge)?, self.m.text(v).ok_or(Error::TooLarge)?, depth));
             }
         }
-        let resolve = |bindings: &[(String, String, usize)], prefix: &str| -> Option<Ns> {
-            bindings.iter().rev().find(|b| b.0 == prefix).map(|b| ns_of(&b.1))
-        };
+        self.sorted &= own == 0;
+        self.look_up(1 + raw_attrs.len(), names)?;
         let (ens, lname) = match qname.split_once(':') {
-            Some((p, l)) => (resolve(&self.bindings, p).ok_or(Error::Malformed("unbound prefix"))?, l),
-            None => (resolve(&self.bindings, "").unwrap_or(Ns::None), qname),
+            Some((p, l)) => (self.resolve(p).ok_or(Error::Malformed("unbound prefix"))?, l),
+            None => (self.resolve("").unwrap_or(Ns::None), qname),
         };
         let mut attrs = self.m.list(raw_attrs.len() + 1).ok_or(Error::TooLarge)?; let qnames = self.qnames; // VUGPHOTOCROPMETAXMP (SR631)
         for (n, v) in raw_attrs {
@@ -535,7 +541,7 @@ impl Parser<'_> {
                 continue;
             }
             let (ans, an) = match n.split_once(':') {
-                Some((p, l)) => { let ns = resolve(&self.bindings, p).unwrap_or(Ns::Other); let an = if qnames && ns == Ns::Other { n } else { self.text(l)? }; (ns, an) } // VUGPHOTOCROPMETAXMP (SR631): a qualified parse names a foreign attribute by its qname
+                Some((p, l)) => { let ns = self.resolve(p).unwrap_or(Ns::Other); let an = if qnames && ns == Ns::Other { n } else { self.text(l)? }; (ns, an) } // VUGPHOTOCROPMETAXMP (SR631): a qualified parse names a foreign attribute by its qname
                 None => (Ns::None, n),
             };
             attrs.push(Attr { ns: ans, name: an, value: v });
@@ -550,6 +556,42 @@ impl Parser<'_> {
             self.close_top();
         }
         Ok(i)
+    }
+
+    /// `n` prefixes, of names of `bytes` together, are about to be looked up among the names bound now, this tag's own with them: paid for here
+    /// (SR10758). Among more than a few they are looked up in order of prefix, so a tag costs its names times a logarithm.
+    fn look_up(&mut self, n: usize, bytes: usize) -> Result<(), Error> {
+        let b = self.bindings.len();
+        if b <= WALKED {
+            return if self.m.spend_n(b * (n + bytes / 16), 6) { Ok(()) } else { Err(Error::TooLarge) };
+        }
+        let deep = b.ilog2() as u64 + 1;
+        if !self.sorted {
+            let long: usize = self.bindings.iter().map(|b| b.0.len()).sum();
+            self.by_prefix.clear();
+            if !self.m.spend_n(b, 12 * deep) || !self.m.spend_n(long / 8, 2 * deep) || !self.m.grow(&mut self.by_prefix, b) {
+                return Err(Error::TooLarge);
+            }
+            self.by_prefix.extend(0..b);
+            let all = &self.bindings;
+            self.by_prefix.sort_unstable_by(|&x, &y| all[x].0.cmp(&all[y].0).then(x.cmp(&y)));
+            self.sorted = true;
+        }
+        if self.m.spend_n(n + bytes / 16, 6 * deep) { Ok(()) } else { Err(Error::TooLarge) }
+    }
+
+    /// The namespace bound last to `prefix`. [`Self::look_up`] was asked before.
+    fn resolve(&self, prefix: &str) -> Option<Ns> {
+        let seen = |i: usize| {
+            #[cfg(test)]
+            tests::LOOKED.with(|n| n.set(n.get() + 1));
+            &self.bindings[i]
+        };
+        if !self.sorted {
+            return (0..self.bindings.len()).rev().map(seen).find(|b| b.0 == prefix).map(|b| ns_of(&b.1));
+        }
+        let after = self.by_prefix.partition_point(|&i| seen(i).0.as_str() <= prefix);
+        self.by_prefix[..after].last().map(|&i| seen(i)).filter(|b| b.0 == prefix).map(|b| ns_of(&b.1))
     }
 
     /// No name twice among `attrs`, whose names and more are `names` bytes long: each comparison reads one name at the most.
@@ -647,7 +689,41 @@ fn expand_char_refs(v: &str, mut out: String) -> String {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
+
+    std::thread_local!(pub(super) static LOOKED: core::cell::Cell<u64> = const { core::cell::Cell::new(0) });
+
+    /// READFIX (SR10758): a tag's own `xmlns:` names were searched for each prefix, and not paid for. Counted in names looked at, not in time.
+    #[test]
+    fn a_tags_own_prefixes_are_paid_for() {
+        let tag = |n: usize| {
+            let own: String = (0..n).map(|k| alloc::format!("xmlns:a{k}='' ")).collect();
+            let of: String = (0..n).map(|k| alloc::format!("q:b{k}='' ")).collect();
+            alloc::format!("<svg {own}{of}/>")
+        };
+        for n in [4, 4000] {
+            let m = Meter::owned(Budget::xml_for_host());
+            LOOKED.with(|l| l.set(0));
+            Document::parse_in(tag(n).as_bytes(), false, &m).unwrap();
+            let looked = LOOKED.with(|l| l.get());
+            assert!(looked <= m.used().0 / 4, "{looked} names looked at for {} units", m.used().0);
+            assert!(looked <= 20 * (n as u64 + 1), "{looked} names looked at for {n}");
+        }
+    }
+
+    /// The last one bound counts, among many as among few, and no longer than its element.
+    #[test]
+    fn the_nearest_binding_is_found_among_many() {
+        for more in [0, 40] {
+            let many: String = (0..more).map(|k| alloc::format!("xmlns:n{k}='urn:{k}' ")).collect();
+            let t = alloc::format!("<a xmlns:s='{NS_SVG}' {many}><s:g/><b xmlns:s='urn:z' {}><s:g/></b><s:g/><c:d/></a>", many.replace("xmlns:n", "xmlns:m"));
+            assert_eq!(Document::parse(t.as_bytes()).err(), Some(Error::Malformed("unbound prefix")));
+            let d = Document::parse(t.replace("<c:d/>", "").as_bytes()).unwrap();
+            let svg: Vec<bool> = d.nodes.iter().filter_map(|n| match &n.kind { Kind::Element { ns, name } if name == "g" => Some(*ns == Ns::Svg), _ => None }).collect();
+            assert_eq!(svg, [true, false, true], "{more}");
+        }
+    }
 
     #[test]
     fn elements_attributes_namespaces() {
