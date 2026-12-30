@@ -48,7 +48,12 @@ fn probe() -> Result<&'static PathBuf, &'static String> {
 
 /// `(exit code, name=value lines, all it printed)`
 fn lane_in(bin: &Path, home: &Path, case: &str, args: &[String], opts: &[&str]) -> (i32, BTreeMap<String, i64>, String) {
-    let o = Command::new(LANE).arg("run").arg("--home").arg(home).args(opts).arg("--").arg(bin.join("probe")).arg(case).args(args)
+    // `reuse` hands out process numbers: in a space of its own
+    let mut c = Command::new(if case == "reuse" { "unshare" } else { LANE });
+    if case == "reuse" {
+        c.args(["--pid", "--fork", "--mount-proc", LANE]);
+    }
+    let o = c.arg("run").arg("--home").arg(home).args(opts).arg("--").arg(bin.join("probe")).arg(case).args(args)
         .current_dir(home).stdin(Stdio::null()).output().unwrap();
     let s = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     let v = s.lines().filter_map(|l| l.split_once('=')).filter(|(k, _)| k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
@@ -352,7 +357,7 @@ fn like_the_benchs() -> (PathBuf, PathBuf) {
     for f in files {
         let mut b = std::fs::read_to_string(crates.join(&f)).unwrap();
         for (n, from, with) in [
-            ("sys3.rs", "332 => statx(p, a),", "332 => statx(p, a),\n        86 | 265 | 137 | 138 | 280 | 160 | 92 | 439 => statx(p, a),"),
+            ("sys3.rs", "332 => statx(p, a),", "332 => statx(p, a),\n        86 | 265 | 137 | 138 | 235 | 261 | 280 | 160 | 92 | 439 => statx(p, a),"),
             ("sys.rs", "        72 => do_fcntl(", "        72 if (5..=7).contains(&a[1]) => locks(p, a),\n        72 => do_fcntl("),
             ("fd.rs", "/// A fresh pipe:", "pub const NULL: &str = \"/dev/null\";\n/// A fresh pipe:"),
         ] {
@@ -389,7 +394,7 @@ fn like_the_benchs() -> (PathBuf, PathBuf) {
         h.push('\n');
     }
     let (statx, fcntl, pipe) = (print("332"), print("72"), print("pipe"));
-    for (k, s) in [("86,265", "link"), ("137,138", "statfs"), ("280", "utimens"), ("160", "rlimit+fixed"), ("92", "chown"), ("439", "access")] {
+    for (k, s) in [("86,265", "link"), ("137,138", "statfs"), ("235,261,280", "utimens"), ("160", "rlimit+fixed"), ("92", "chown"), ("439", "access")] {
         h.push_str(&format!("{k}\t{s}\tsys3.rs:1\tstatx\t{statx}\tread\tasked by a test\n"));
     }
     h.push_str(&format!("72/5,72/6,72/7\tlinux\tsys.rs:1\tdo_fcntl\t{fcntl}\t-\tlocks\npath:/dev/null\tlinux\tfd.rs:1\tnew_pipe\t{pipe}\tread\tthere\n"));
@@ -447,4 +452,99 @@ fn off_shapes_nothing() {
     assert!(r.1.contains("SHAPING OFF: Linux answered") && r.1.contains("ioctl.FIONBIO"), "{}", r.1);
     assert!(ask("clock", &[], &["--off"]).unwrap().at("vsec") > 1_700_000_000);
     assert_eq!(ask("threads", &[], &["--off"]).unwrap().at("started"), 80);
+}
+
+/// The bench's next file times (57), (58): one rising sequence, in the order of the writes and not of the questions.
+#[test]
+fn stamps_rise_in_the_order_of_the_writes() {
+    if let Ok(bin) = probe() {
+        // a file of another volume, dated a little ahead: the home's sequence does not go on from it
+        let f = std::fs::File::create(bin.join("elsewhere")).unwrap();
+        f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_millis(1900)).unwrap();
+    }
+    let Some(r) = ask("stamps", &[], &["--set", "stamps-ns"]) else { return };
+    r.is("below_given", 1);
+    assert!(r.1.contains("; 0 answers lay ahead of the clock"), "{}", r.1);
+    for (k, v) in [("rising", 1), ("again", 1), ("by_fd", 1), ("set", 0), ("given", 1_000_000_000_000_000_007), ("omitted", 1_000_000_000_000_000_007), ("fresh", 1), ("odd", -22)] {
+        r.is(k, v);
+    }
+    assert_ne!((r.at("a_ns"), r.at("b_ns")), (0, 0));
+    // b keeps no nanoseconds: the next whole second, and c, written after it, stays above it
+    for opts in [["--no-room", "*/b"], ["--no-room-every", "2"]] {
+        let r = ask("stamps", &[], &["--set", "stamps-ns", opts[0], opts[1]]).unwrap();
+        for (k, v) in [("rising", 1), ("b_ns", 0), ("c_above_b", 1), ("by_fd", 1)] {
+            r.is(k, v);
+        }
+        assert!(r.1.contains("1 files with no room for nanoseconds"), "{}", r.1);
+        assert!(!r.1.contains(" 0 answers lay ahead"), "{}", r.1);
+    }
+}
+
+#[test]
+fn stamps_on_fat_are_whole_seconds_and_say_so() {
+    let Some(r) = ask("stamps", &[], &["--set", "stamps-fat"]) else { return };
+    for (k, v) in [("a_ns", 0), ("b_ns", 0), ("set", 0), ("given", 1_000_000_000_000_000_000)] {
+        r.is(k, v);
+    }
+    assert_eq!(r.1.matches("within two seconds of a build is not built again").count(), 1, "{}", r.1);
+    assert_eq!(r.at("a_sec") % 2, 0);
+    // and neither set is on by itself
+    ask("stamps", &[], &[]).unwrap().is("set", -38);
+}
+
+/// A long build passes the end of the host's process numbers, and they begin again: what the lane knew of a number is of somebody else.
+#[test]
+fn a_number_used_again_is_another_process() {
+    let Some(r) = ask("reuse", &[], &["--waive", "path.*,open.write"]) else { return };
+    for (k, v) in [("same_number", 1), ("fstat", 0), ("size", 1)] {
+        r.is(k, v);
+    }
+}
+
+/// Two runs on one volume, the second with the clock two hours back (rule 3 at d3440535e): the stamps go on, and it is said once.
+#[test]
+fn a_clock_set_back_between_two_runs_keeps_the_order_and_is_said_once() {
+    let bin = match probe() {
+        Ok(d) => d,
+        Err(e) => return test_fetch::skipped(e.lines().next().unwrap_or("?")),
+    };
+    let home = bin.join("clockback");
+    std::fs::create_dir_all(&home).unwrap();
+    let first = lane_in(bin, &home, "stamps", &[], &["--set", "stamps-ns"]);
+    let second = lane_in(bin, &home, "stamps", &[], &["--set", "stamps-ns", "--clock-shift", "-7200"]);
+    for r in [&first, &second] {
+        assert_eq!((r.0, r.1["rising"]), (0, 1), "{}", r.2);
+    }
+    assert!(second.1["a_sec"] >= first.1["a_sec"], "{}", second.2);
+    let said = |s: &str| s.matches("behind the last file time of this volume").count();
+    assert_eq!((said(&first.2), said(&second.2)), (0, 1), "{}", second.2);
+    assert!(second.2.contains("the clock is 7199 s behind") || second.2.contains("the clock is 7200 s behind"), "{}", second.2);
+}
+
+/// The sets of file times over a copy that keeps times itself (the bench's shapes): its checks, the set's stamps.
+#[test]
+fn the_sets_of_file_times_stand_over_a_copy_that_keeps_times() {
+    let (dir, hand) = like_the_benchs();
+    let base = ["--linuxabi", dir.to_str().unwrap(), "--hand", hand.to_str().unwrap()];
+    let Some(r) = ask("stamps", &[], &[&base[..], &["--set", "stamps-ns", "--no-room", "*/b"]].concat()) else { return };
+    for (k, v) in [
+        ("rising", 1), ("b_ns", 0), ("c_above_b", 1), ("by_fd", 1), ("set", 0), ("given", 1_000_000_000_000_000_007), ("omitted", 1_000_000_000_000_000_007), ("below_given", 1),
+        ("odd", -22), ("utimes", 0), ("by_utimes", 1_000_000_000_000_008_000), ("futimesat", 0), ("by_futimesat", 1_000_000_001_000_009_000), ("utimes_odd", -22), ("over", 0), ("over_kept", 1),
+    ] {
+        r.is(k, v);
+    }
+    assert!(r.1.contains("1 files with no room") && r.1.contains("times set by a program, by path"), "{}", r.1);
+    let f = ask("stamps", &[], &[&base[..], &["--set", "stamps-fat"]].concat()).unwrap();
+    for (k, v) in [("a_ns", 0), ("given", 1_000_000_000_000_000_000), ("by_futimesat", 1_000_000_000_000_000_000)] {
+        f.is(k, v);
+    }
+    // the copy's own refusals stay: `kept` sets a time outside the home, on nothing, and with a flag that is none
+    let k = ask("kept", &[], &[&base[..], &["--set", "stamps-ns"]].concat()).unwrap();
+    for (n, v) in [("utimens", 0), ("utimens_out", -1), ("utimens_none", -2), ("utimens_flag", -22), ("mtime", 1_100_000_000), ("mtime_ns", 987_654_321)] {
+        k.is(n, v);
+    }
+    // and in our own copy the two are still refused
+    let o = ask("stamps", &[], &["--set", "stamps-ns"]).unwrap();
+    o.is("utimes", -38);
+    o.is("futimesat", -38);
 }

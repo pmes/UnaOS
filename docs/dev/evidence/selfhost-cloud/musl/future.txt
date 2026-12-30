@@ -1,0 +1,4 @@
+glibc, the source an hour ahead: build 1 compiled 1, words about it 0; build 2 compiled 1, words about it 0; build 3 compiled 1, words about it 0; prints n=7
+glibc, dated now again: compiled 1; then the dep-info files an hour ahead and the source edited: compiled 0, prints n=7
+musl, the source an hour ahead: build 1 compiled 1, words about it 0; build 2 compiled 1, words about it 0; build 3 compiled 1, words about it 0; prints n=7
+musl, dated now again: compiled 1; then the dep-info files an hour ahead and the source edited: compiled 0, prints n=7

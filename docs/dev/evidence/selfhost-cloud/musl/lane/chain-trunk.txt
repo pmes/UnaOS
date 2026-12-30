@@ -1,0 +1,8 @@
+hello hello-t rc=0 s=5.0210 target=M
+pm pm-t rc=0 s=5.0200 target=M
+core core-t rc=0 s=5.0237 target=1M
+vertex vertex-t rc=0 s=190.78 target=137M
+builder builder-t rc=0 s=30.115 target=143M
+boot boot-t rc=0 s=110.42 target=284M
+kernel kernel-t rc=0 s=958.62 target=585M
+kernel kernel-t rc=0 s=953.6 target=585M, unaos-kernel 27287288 bytes 7957c56fdb75a535 (sha256, first half)

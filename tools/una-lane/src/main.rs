@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use una_lane::{read, report, sup};
+use una_lane::{read, report, stamps, sup};
 
 const USAGE: &str = "una-lane: UnaOS-shaped Linux
 
@@ -17,6 +17,11 @@ const USAGE: &str = "una-lane: UnaOS-shaped Linux
   --waive LIST     names from a report, by commas: Linux answers those (a trailing * takes all that begin so;
                    threads:64 raises a limit). May be given again
   --set rung7      the bench's next rung: ioctl.FIONBIO utimensat linkat statfs fstatfs tgkill stat.fdtime threads:64
+  --set stamps-ns  the file times the bench's next kernel gives on UnaFS (unafs-records.md R7a, R12a at d3440535e); utimensat served
+  --no-room GLOBS  with stamps-ns: files (whole paths, * = anything, by commas) with no room for nanoseconds
+  --no-room-every N  the same for every N-th new file
+  --clock-shift S  with stamps-ns: the volume's clock is S seconds off the host's (-10 = set back); --clock-unsure: nobody set it
+  --set stamps-fat the same kernel on a FAT volume: times to 2 s, so an edit within two seconds of a build is not built
   --off            shape nothing, only measure and count
   --report FILE    write the report there too
   --log FILE       every differing answer (the first 400 of a name), every program started, every exit
@@ -37,6 +42,8 @@ fn main() {
     let mut dir = root.join("unaos/crates/kernel/src/arch/x86_64/linuxabi");
     let mut hand = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/hand.tsv"));
     let (mut home, mut rep, mut log, mut off) = (None, None, None, false);
+    let (mut stamps, mut room) = (None, stamps::Room::default());
+    let (mut shift, mut sure) = (0i64, true);
     let mut waive: Vec<String> = Vec::new();
     let mut argv: Vec<String> = Vec::new();
     while let Some(a) = args.next() {
@@ -48,8 +55,14 @@ fn main() {
             "--waive" => waive.extend(val().split(',').map(String::from)),
             "--set" => match val().as_str() {
                 "rung7" => waive.extend(RUNG7.iter().map(|s| s.to_string())),
+                "stamps-ns" => stamps = Some(stamps::Set::Ns),
+                "stamps-fat" => stamps = Some(stamps::Set::Fat),
                 x => stop(2, format!("no set named {x}")),
             },
+            "--no-room" => room.paths.extend(val().split(',').map(String::from)),
+            "--no-room-every" => room.every = val().parse().unwrap_or_else(|_| stop(2, "--no-room-every wants a number".into())),
+            "--clock-shift" => shift = val().parse::<i64>().unwrap_or_else(|_| stop(2, "--clock-shift wants seconds".into())) * 1_000_000_000,
+            "--clock-unsure" => sure = false,
             "--off" => off = true,
             "--report" => rep = Some(val()),
             "--log" => log = Some(val()),
@@ -89,12 +102,16 @@ fn main() {
         }
     }
     println!("una-lane: {} lines of the answers are written by hand ({}), the rest read from {}", t.hand.len(), hand.file_name().unwrap_or_default().display(), dir.display());
-    println!("una-lane: waived {names:?} raised {raised:?}{}", if off { "; SHAPING OFF" } else { "" });
+    println!("una-lane: waived {names:?} raised {raised:?}{}{}", stamps.map_or(String::new(), |s| format!("; file times {s:?}")), if off { "; SHAPING OFF" } else { "" });
     let cfg = sup::Config {
         home: format!("{}/", home.display()),
         waive: names,
         raised,
         off,
+        stamps,
+        room,
+        shift,
+        sure,
         log: log.map(|l| std::fs::File::create(&l).unwrap_or_else(|e| stop(2, format!("{l}: {e}")))),
     };
     match sup::run(&t, cfg, &argv) {

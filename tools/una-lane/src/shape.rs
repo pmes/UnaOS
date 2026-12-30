@@ -162,6 +162,9 @@ impl Sup<'_> {
     pub fn answer(&mut self, c: &Call) -> Reply {
         let t = self.t;
         let Some(e) = t.acts.get(&c.nr) else {
+            if let (crate::stamps::UTIMENSAT, Some(set), false) = (c.nr, self.cfg.stamps, self.cfg.off) {
+                return self.utimensat(set, c);
+            }
             let n = names::name(c.nr);
             let id = if n == "?" { format!("nr{}", c.nr) } else { n.to_string() };
             return self.differs(&id, c, format!("{n}({:#x}, {:#x}, {:#x})", c.a[0], c.a[1], c.a[2]), -ENOSYS, "sys.rs: no arm");
@@ -430,6 +433,7 @@ impl Sup<'_> {
                     }
                 }
                 self.held("renamed-open", c, &f);
+                self.written(&to);
                 Reply::Linux
             }
             // over a file, in one step; the layer keeps an open file by its identity, so only the one replaced must be free
@@ -456,6 +460,7 @@ impl Sup<'_> {
                         return self.differs("rename.open", c, format!("{call}, {how}"), -EBUSY, &vfs);
                     }
                 }
+                self.written(&to);
                 Reply::Linux
             }
             "link" => {
@@ -501,6 +506,9 @@ impl Sup<'_> {
                 };
                 if !self.may_write(&p) {
                     return self.differs("utimens.write", c, format!("{} \"{p}\"", names::name(c.nr)), -EPERM, cite);
+                }
+                if let (Some(set), false) = (self.cfg.stamps, self.cfg.off) {
+                    return self.set_file_times(set, c, &p); // this copy's checks, the set's times
                 }
                 Reply::Linux
             }
@@ -808,6 +816,10 @@ impl Sup<'_> {
         let mut times = if kept { m.times } else { [(m.times[1].0, 0); 3] };
         if !disk {
             times = Times::default();
+        } else if let Some(set) = self.cfg.stamps {
+            // the set's one stamp stands for all three, whatever this copy keeps
+            let host = m.times[1].0 as i64 * 1_000_000_000 + m.times[1].1 as i64;
+            times = [self.stamp(set, &what, m.file, host); 3];
         } else if by_fd {
             if !fdtime && self.rule("stat.fdtime", c, format!("{call}: time 0 by descriptor"), 0, cite) {
                 times = Times::default();
@@ -817,6 +829,16 @@ impl Sup<'_> {
         }
         let b = if xt { statx_bytes(&m, mode, times) } else { stat_bytes(&m, mode, times) };
         self.give(c, buf, &b, 0)
+    }
+
+    fn utimensat(&mut self, set: crate::stamps::Set, c: &Call) -> Reply {
+        let path = if c.a[1] == 0 { self.fd_path(c, c.a[0]).ok_or(-EBADF) } else { self.resolve(c, c.a[0] as i32 as i64, c.a[1]) };
+        match path {
+            Ok(p) if std::fs::metadata(&p).is_err() => Reply::Value(-ENOENT),
+            Ok(p) if !self.may_write(&p) => Reply::Value(-EACCES),
+            Ok(p) => self.set_file_times(set, c, &p),
+            Err(e) => Reply::Value(e),
+        }
     }
 
     fn open(&mut self, c: &Call, dfd: i64, pva: u64, fl: u64, cite: &str, place: bool) -> Reply {
@@ -853,6 +875,12 @@ impl Sup<'_> {
             Ok(_) => {}
             Err(_) if fl & O_CREAT != 0 && !self.may_write(&path) => return self.differs("open.write", c, call, -EACCES, cite),
             Err(_) => {}
+        }
+        if write || fl & O_CREAT != 0 {
+            self.written(&path);
+            if self.cfg.stamps == Some(crate::stamps::Set::Fat) && !std::mem::replace(&mut self.fat_warned, true) {
+                eprintln!("una-lane: a Linux program writes to a FAT volume: a file changed within two seconds of a build is not built again");
+            }
         }
         Reply::Linux
     }

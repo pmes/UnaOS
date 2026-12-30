@@ -1,0 +1,8 @@
+hello hello-r rc=0 s=5.0159 target=M
+pm pm-r rc=0 s=5.0158 target=M
+core core-r rc=0 s=5.0140 target=1M
+vertex vertex-r rc=0 s=220.54 target=119M
+builder builder-r rc=0 s=40.099 target=124M
+boot boot-r rc=0 s=145.35 target=265M
+kernel kernel-r rc=0 s=1118.3 target=540M
+7957c56fdb75a535da271758a1efe483d9f2f485f88d22a2f6b394764b1d6126  unaos-kernel

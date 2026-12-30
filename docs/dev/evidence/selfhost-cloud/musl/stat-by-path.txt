@@ -1,0 +1,7 @@
+# edit3.sh, 2026-12-30, una-lane over linuxabi at d4cd016f1
+glibc (answers of trunk):  edit 1: exit 0, compiled 1, prints n=111  edit 2: exit 0, compiled 1, prints n=222  edit 3: exit 0, compiled 1, prints n=333
+glibc --set rung7:  edit 1: exit 0, compiled 1, prints n=111  edit 2: exit 0, compiled 1, prints n=222  edit 3: exit 0, compiled 1, prints n=333
+musl (answers of trunk):  edit 1: exit 0, compiled 1, prints n=111  edit 2: exit 0, compiled 0, prints n=111  edit 3: exit 0, compiled 0, prints n=111
+musl --set rung7:  edit 1: exit 0, compiled 1, prints n=111  edit 2: exit 0, compiled 0, prints n=111  edit 3: exit 0, compiled 0, prints n=111
+musl --waive stat.time:  edit 1: exit 0, compiled 1, prints n=111  edit 2: exit 0, compiled 1, prints n=222  edit 3: exit 0, compiled 1, prints n=333
+2026-07-15 musl (answers of trunk):  edit 1: exit 0, compiled 1, prints n=111  edit 2: exit 0, compiled 0, prints n=111  edit 3: exit 0, compiled 0, prints n=111

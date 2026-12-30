@@ -1,0 +1,22 @@
+     92  ldrun, a glibc program  close  a number
+    179  ldrun, a glibc program  fstat  a number
+    527  ldrun, a glibc program  mmap, its fd  -1 in 32 BITS
+     23  ldrun, a glibc program  mmap, its fd  -1 in 64 bits
+    473  ldrun, a glibc program  mmap, its fd  a number
+     24  ldrun, a glibc program  newfstatat  -100 in 32 BITS
+    273  ldrun, a glibc program  openat  -100 in 32 BITS
+    115  ldrun, a glibc program  read  a number
+   3610  the musl programs  close  a number
+   3595  the musl programs  fcntl  a number
+   2857  the musl programs  fstat  a number
+    249  the musl programs  ioctl  a number
+    271  the musl programs  lseek  a number
+  48538  the musl programs  mmap, its fd  -1 in 64 bits
+    325  the musl programs  mmap, its fd  a number
+     20  the musl programs  openat  -100 in 64 bits
+      3  the musl programs  openat  a number
+   6010  the musl programs  read  a number
+     20  the musl programs  unlinkat  -100 in 64 bits
+     23  the musl programs  unlinkat  a number
+      8  the musl programs  utimensat  -100 in 64 bits
+    324  the musl programs  write  a number
