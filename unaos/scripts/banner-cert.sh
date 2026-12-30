@@ -391,6 +391,7 @@ smp7|[smp7] cores online=|baremetal|measured(1)
 v3d|:: V3D: CT1 did not idle within budget|-|measured(1)
 vugpar|:: [spread2] window|baremetal|measured(1)
 piusb|early/bringup_inner (P38 context, right before the first RC read)|-|measured(1)
+heapprobe|[heapprobe] mailbox |baremetal|unmeasured-here
 genet|SKIP (no reply — pre-cable / no DHCP is the honest pre-metal state)|baremetal|measured(1)
 nettest|:: NET20-GATE: mdns host-name publish battery|baremetal|measured(1)
 pirast|:: RAST: no mailbox framebuffer (headless boot) — cube demo skipped ::|-|measured(1)

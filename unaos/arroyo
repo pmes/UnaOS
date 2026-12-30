@@ -7097,7 +7097,7 @@ KERNEL_CFG_MATRIX=(
   # SR10071 (L2 knob coverage, 2026-12-01): `autolock_fixture` is APPENDED at the end, for its aarch64 sites
   # (tests.rs, `all(autolock_fixture, aarch64 desktop_firmware)`): kernel8 arms it from UNAOS_AUTOLOCK_FIXTURE and
   # this leg carries the `login` + `desktop_firmware` + `witness` they compile under. Also named on x86-all.
-  "arm-pi      ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,skip_xhci,bootlog,pi,baremetal,vugpar,smp7,smp7_retry,k2_leave,smp8,core3probe,v3d,v3d_deep,v3d_qpu,v3d_dispdone,v3d69_reenable,v3d79_minimal,v3d81,v3d81_qpu,v3d81_display,v3d_firstkick,piusb,genet,nettest,nsspan,piinstall,piinstall_arm,piinstall_confirm,pirast,desktop_firmware,v3d_unarmclose,quarry,v3d_basedaim,v3d_tsaim,v3d_armedclose,v3d_bincontent,v3d_dispatchdisc,v3d_hfirst,v3d_vpmprobe,fatperf,livecon,holocron,hcronst,deadman,wcg-paygo,prtscrst,facet,v3d_singleseg,login,loginst,autolock_fixture"
+  "arm-pi      ../../aarch64-unaos.json witness,logts,wedge2,sched_demo,rast,installdemo,skip_xhci,bootlog,pi,baremetal,vugpar,smp7,smp7_retry,k2_leave,smp8,core3probe,v3d,v3d_deep,v3d_qpu,v3d_dispdone,v3d69_reenable,v3d79_minimal,v3d81,v3d81_qpu,v3d81_display,v3d_firstkick,piusb,genet,nettest,nsspan,piinstall,piinstall_arm,piinstall_confirm,pirast,desktop_firmware,v3d_unarmclose,quarry,v3d_basedaim,v3d_tsaim,v3d_armedclose,v3d_bincontent,v3d_dispatchdisc,v3d_hfirst,v3d_vpmprobe,fatperf,livecon,holocron,hcronst,deadman,wcg-paygo,prtscrst,facet,v3d_singleseg,login,loginst,autolock_fixture,heapprobe"
   # aarch64 board leg 2 — Jetson Orin Nano (Tegra234), plus the board-neutral aarch64 features that
   # would otherwise ride nothing: ORIN-SMP (tegrasmp/smpprobe), the four XCARVE levers, ORIN-NET-1..4
   # (pcieprobe/pcie2/pcie3/net4), the SDMMC → armed-write → install_target ladder, and AARCH64-VNET
@@ -12924,6 +12924,14 @@ kernel8() {
     if [ -n "${UNAOS_PIUSB:-}" ]; then
         K8_FEATS="${K8_FEATS},piusb"
         echo -e "${COLOR_YELLOW}  • UNAOS_PIUSB: BCM2711 PCIe RC + VL805 xHCI attach (attended-metal for positive verify)${COLOR_RESET}"
+    fi
+    # HEAPPROBE (LEDGER SR10721): UNAOS_HEAPPROBE=1 adds the `heapprobe` feature, the bench's one measuring boot: the
+    # firmware's memory map on the wire, and 96..288 MiB patterned at boot and read back a minute after the desktop, USB
+    # and the network are up. Pi-only (BOARD_ONLY_pi in knob-parity.sh), never on an image line. OFF => the module and its
+    # call sites vanish. docs/dev/evidence/heapsize/metal.md.
+    if [ -n "${UNAOS_HEAPPROBE:-}" ]; then
+        K8_FEATS="${K8_FEATS},heapprobe"
+        echo -e "${COLOR_YELLOW}  • UNAOS_HEAPPROBE: kernel8 measures 96..288 MiB for foreign writes (a measuring image, not one to keep)${COLOR_RESET}"
     fi
     # PIUSB-5: UNAOS_PIUSB_ADOPT=1 is read at compile time via option_env! in piusb.rs (cargo passes the
     # env to rustc — the UNAOS_SMPPROBE precedent). It arms the adopt-don't-reset path: when the pre-reset
