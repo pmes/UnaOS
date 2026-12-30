@@ -598,7 +598,7 @@ pub fn favicon_url(base_url: &str, html: &str) -> Option<String> {
 /// the `image` crate behind it (it picks the largest contained image), and an SVG
 /// icon falls back to the rasterizer the page images use.
 pub async fn fetch_favicon(url: &str) -> Option<(u32, u32, Vec<u8>)> {
-    if url.starts_with("data:") { return crate::images::get(url).map(|i| (i.width(), i.height(), i.as_raw().clone())); } // PDF4 (SR324): the PDF glyph
+    if url.starts_with("data:") { let u = url.to_string(); return blocking(move || crate::images::decode_data(&u)).await?.map(|i| (i.width(), i.height(), i.into_raw())); } // PDF4 (SR324): the PDF glyph
     let bytes = fetch_image_bytes(url).await.ok()?;
     let decoded = blocking(move || crate::images::decode_now(&bytes).or_else(|| crate::images::decode_svg(&bytes))).await??; // CODECSIZE (SR10642): not on the tab's thread
     let (w, h) = decoded.dimensions();
@@ -628,7 +628,7 @@ pub fn collect_image_urls(base_url: &str, html: &str) -> Vec<String> {
             let Some(src) = crate::images::img_source(img.as_node(), crate::images::SELECTION_VIEWPORT) else { continue };
             let src = src.as_str();
             if src.starts_with("data:") {
-                continue; // decoded synchronously at load, no fetch needed
+                continue; // no fetch: `images::get` asks for it
             }
             let abs = crate::images::resolve(base_url, src);
             if (abs.starts_with("http://") || abs.starts_with("https://") || crate::chrome::host::local_part(base_url, &abs).is_some()) && !out.contains(&abs) { // OPENANYTYPE (SR408): a local page's own image, from its folder

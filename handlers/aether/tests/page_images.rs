@@ -117,3 +117,30 @@ fn another_page_owes_nothing_of_the_last() {
     e.load_html("about:blank", "<html><title>blank</title></html>", true);
     assert!(!e.images_loading());
 }
+
+/// C49: a page's own `data:` pictures: the page is shown before they are decoded, its `load` event follows them, and one that
+/// does not decode is asked for once, however often the page is laid out and painted.
+#[test]
+fn data_pictures_come_as_the_others_and_a_bad_one_is_tried_once() {
+    aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "page_images");
+    use base64::Engine as _;
+    let good = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png(7)));
+    let bad = "data:image/png;base64,AAAA";
+    let html = format!(
+        "<html><body style='margin:0'><img id=a src='{good}'><img id=b src='{bad}'><p style='background:url({bad})'>x</p>\
+        <script>var n='';document.getElementById('b').onerror=function(){{n+='e'}};\
+        window.onload=function(){{document.body.id='loaded '+document.getElementById('a').naturalWidth+n}}</script></body></html>"
+    );
+    let mut e = aether::AetherEngine::new();
+    e.load_html("https://example.test/", &html, true);
+    e.render_frame();
+    assert!(aether::images::data_pending() && !aether::images::has(&good) && said(&e).is_empty(), "nothing was decoded on this thread");
+    assert!(tick_until(&mut e, |e| said(e) == "loaded 7e"), "{}", said(&e));
+    assert!(aether::images::has(&good) && aether::images::failed(bad) && !aether::images::data_pending());
+    for _ in 0..20 {
+        e.relayout();
+        e.render_frame();
+        e.tick();
+        assert!(!aether::images::pending(bad), "asked for again");
+    }
+}

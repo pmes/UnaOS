@@ -33,17 +33,13 @@ pub fn set_page(base_url: &str, images: Vec<(String, image::RgbaImage)>) {
 /// Resolves an `src` attribute against the page base and returns the
 /// decoded image. Misses are ledgered (img-missing) — honest gaps.
 pub fn get(src: &str) -> Option<Rc<image::RgbaImage>> {
-    // data: URIs decode synchronously (and cache) on first use.
-    if let Some(rest) = src.strip_prefix("data:") {
-        return STORE.with(|s| {
-            if let Some(img) = s.borrow().images.get(src) {
-                return Some(img.clone());
-            }
-            let decoded = decode_data_uri(rest)?;
-            let rc = Rc::new(decoded);
-            s.borrow_mut().images.insert(src.to_string(), rc.clone());
-            Some(rc)
-        });
+    if src.starts_with("data:") {
+        // CODECSIZE (SR10645): off this thread as every other, and one that failed is not asked again by a layout or a paint
+        let img = STORE.with(|s| s.borrow().images.get(src).cloned());
+        if img.is_none() && !failed(src) {
+            ask_data(src);
+        }
+        return img;
     }
     STORE.with(|s| {
         let s = s.borrow();
@@ -63,26 +59,48 @@ pub fn decode_now(bytes: &[u8]) -> Option<image::RgbaImage> {
     gneiss_pal::dsp::room::until(&gneiss_pal::dsp::room::Asker::at_once(), || decode_raster(bytes))
 }
 
-/// Decodes the payload of a data: URI (base64 raster, or SVG in base64 or
-/// percent-encoded/plain form).
-fn decode_data_uri(rest: &str) -> Option<image::RgbaImage> {
+/// CODECSIZE (SR10645): a `data:` picture goes the road of the fetched ones, under its whole url.
+fn ask_data(src: &str) {
+    if !LAZY_ASKED.lock().unwrap().get_or_insert_with(Default::default).insert((std::thread::current().id(), src.to_string())) {
+        return;
+    }
+    let url = src.to_string();
+    road::ask(vec![src.to_string()], false, Box::new(move |_| data_bytes(&url).ok_or_else(|| "not a data: url of a picture".into())));
+}
+
+/// Whether a `data:` picture of this thread's page is still to come: for who paints a page once and has no next tick.
+pub fn data_pending() -> bool {
+    let me = std::thread::current().id();
+    LAZY_ASKED.lock().unwrap().iter().flatten().any(|e| e.0 == me && e.1.starts_with("data:"))
+}
+
+/// A `data:` picture, here and now: for a thread that is no tab's.
+pub fn decode_data(url: &str) -> Option<image::RgbaImage> {
+    decode_as(url, &data_bytes(url)?)
+}
+
+/// The payload of a data: URI, base64 or percent-encoded (common for inline SVG).
+fn data_bytes(url: &str) -> Option<Vec<u8>> {
     use base64::Engine as _;
-    let (meta, payload) = rest.split_once(',')?;
-    let bytes = if meta.contains("base64") {
-        base64::engine::general_purpose::STANDARD.decode(payload.trim()).ok()?
+    let (meta, payload) = url.strip_prefix("data:")?.split_once(',')?;
+    if meta.contains("base64") {
+        base64::engine::general_purpose::STANDARD.decode(payload.trim()).ok()
     } else {
-        // Plain/percent-encoded payload (common for inline SVG).
-        percent_decode(payload).into_bytes()
+        Some(percent_decode(payload).into_bytes())
+    }
+}
+
+/// The picture at `url`: a `data:` one is what it says it is, SVG or not; another is looked at.
+fn decode_as(url: &str, bytes: &[u8]) -> Option<image::RgbaImage> {
+    let img = match url.strip_prefix("data:").and_then(|r| r.split_once(',')) {
+        Some((meta, _)) if meta.contains("svg") => decode_svg(bytes),
+        Some(_) => decode_raster(bytes),
+        None => decode_raster(bytes).or_else(|| decode_svg(bytes)),
     };
-    let decoded = if meta.contains("svg") {
-        decode_svg(&bytes)
-    } else {
-        decode_now(&bytes)
-    };
-    if decoded.is_none() {
+    if img.is_none() && url.starts_with("data:") {
         crate::ledger::record_dom("img-data-uri-decode-failed");
     }
-    decoded
+    img
 }
 
 /// Decodes raster image bytes to straight RGBA.

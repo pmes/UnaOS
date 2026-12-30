@@ -5,8 +5,8 @@
 //! held any. Pictures decoded side by side, and the films beside them, share it, so none is promised what another has.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use budget_core::{Account, Allowance, Budget, Live};
@@ -17,16 +17,18 @@ static ROOM: Account = Account::new();
 #[derive(Default)]
 pub struct Asker {
     gone: AtomicBool,
-    waited_ms: AtomicU64,
+    /// What its pictures have waited in all, and up to when that is counted: side by side they wait one time, not several.
+    waited: Mutex<(Duration, Option<Instant>)>,
 }
 
 impl Asker {
-    /// All the waiting for memory one asker has, ms, however many its pictures are.
-    pub const WAIT_MS: u64 = 30_000;
+    /// All the waiting for memory one asker has, by the clock, however many its pictures are. A picture that finds none after
+    /// it is refused as one there is no memory for; the page loaded again is another asker.
+    pub const WAIT: Duration = Duration::from_secs(30);
 
     /// One who does not wait for memory at all: a thread that shows a window.
     pub fn at_once() -> Arc<Asker> {
-        Arc::new(Asker { waited_ms: AtomicU64::new(Self::WAIT_MS), ..Default::default() })
+        Arc::new(Asker { waited: Mutex::new((Self::WAIT, None)), ..Default::default() })
     }
 
     /// Nobody waits for them any more.
@@ -36,6 +38,16 @@ impl Asker {
 
     pub fn gone(&self) -> bool {
         self.gone.load(Relaxed)
+    }
+
+    /// One of its pictures has waited since `from`: the part of that no other has counted is counted. Whether it may go on.
+    fn waits(&self, from: Instant) -> bool {
+        let mut w = self.waited.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        let new = now.saturating_duration_since(w.1.map_or(from, |to| to.max(from)));
+        w.0 += new;
+        w.1 = Some(now);
+        w.0 < Self::WAIT
     }
 }
 
@@ -93,14 +105,15 @@ impl Film {
 }
 
 /// `f` again while it finds no memory and others hold some: one at a time in this process, and for as long as its asker may
-/// wait in all ([`Asker::WAIT_MS`]; a thread without one, that long each time). So a page of good pictures is slower on a
+/// wait in all ([`Asker::WAIT`]; a thread without one, that long each time). So a page of good pictures is slower on a
 /// small machine, and whole. The wait ends when the asker goes, also in the queue.
 pub fn turns<T, E: PartialEq>(no_memory: E, mut f: impl FnMut() -> Result<T, E>) -> Result<T, E> {
-    const LOOK_MS: u64 = 20;
+    const LOOK: Duration = Duration::from_millis(20);
     static TURN: Mutex<()> = Mutex::new(());
     let asker = ASKER.with(|a| a.borrow().clone()).unwrap_or_default();
     let mut r = f();
     let mut held = u64::MAX;
+    let mut from = Instant::now();
     while matches!(&r, Err(e) if *e == no_memory) && ROOM.out() > 0 && !asker.gone() {
         let turn = match TURN.try_lock() {
             Ok(t) => Some(t),
@@ -112,14 +125,16 @@ pub fn turns<T, E: PartialEq>(no_memory: E, mut f: impl FnMut() -> Result<T, E>)
             // somebody gave some back since the last look
             held = now;
             r = f();
+            from = Instant::now(); // a try is no wait
             continue;
         }
         drop(turn);
-        if asker.waited_ms.fetch_add(LOOK_MS, Relaxed) >= Asker::WAIT_MS {
+        if !asker.waits(from) {
             break;
         }
+        from = Instant::now();
         held = held.max(now);
-        std::thread::sleep(Duration::from_millis(LOOK_MS));
+        std::thread::sleep(LOOK);
     }
     r
 }
@@ -163,13 +178,19 @@ mod tests {
         let t = Instant::now();
         assert_eq!(until(&Asker::at_once(), || turns("none", none)), Err("none"));
         assert!(t.elapsed() < Duration::from_secs(1));
-        let short = Arc::new(Asker { waited_ms: AtomicU64::new(Asker::WAIT_MS - 200), ..Default::default() });
+        // C47: eight that wait side by side have the second that is left, by the clock, and not an eighth of it
+        let short = Arc::new(Asker { waited: Mutex::new((Asker::WAIT - Duration::from_secs(1), None)), ..Default::default() });
+        let t = Instant::now();
         std::thread::scope(|s| {
-            for _ in 0..4 {
+            for _ in 0..8 {
                 s.spawn(|| until(&short, || turns("none", none)));
             }
         });
-        assert!(t.elapsed() < Duration::from_secs(5) && short.waited_ms.load(Relaxed) >= Asker::WAIT_MS);
+        assert!(t.elapsed() >= Duration::from_millis(900) && t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        // spent: the next is told at once
+        let t = Instant::now();
+        assert_eq!(until(&short, || turns("none", none)), Err("none"));
+        assert!(t.elapsed() < Duration::from_millis(500));
         let long = Arc::new(Asker::default());
         std::thread::scope(|s| {
             for _ in 0..4 {

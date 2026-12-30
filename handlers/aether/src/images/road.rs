@@ -94,7 +94,7 @@ impl Road {
             // A fault in a decoder is this picture's alone.
             let img = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let b = bytes(&self.asker).map_err(|e| format!("img-lazy-fetch-failed:{name}: {e}"))?;
-                until(&self.asker, || super::decode_raster(&b).or_else(|| super::decode_svg(&b))).ok_or_else(|| format!("img-lazy-decode-failed:{name}"))
+                until(&self.asker, || super::decode_as(keys.first().map_or("", |k| k), &b)).ok_or_else(|| format!("img-lazy-decode-failed:{name}"))
             }))
             .unwrap_or_else(|_| Err(format!("img-decode-panicked:{name}")));
             if let (Err(why), false) = (&img, self.asker.gone()) {
