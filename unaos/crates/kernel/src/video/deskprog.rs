@@ -1,4 +1,4 @@
-//! CHARTER: Kernel — OWED: app code, its home is ring 3 (no ruling holds it here: GATE-KERNELWALL is red for it)
+//! CHARTER: Kernel — owed (app code, its home is ring 3 (no ruling holds it here: GATE-KERNELWALL is red for it))
 //!
 //! DESKPROG (SHELLPLAT "Elessar", LEDGER SR10297): what the kernel does for the program that holds the window-manager
 //! capability (`wmcap.rs` decides who that is, and asks this file nothing). Two halves: a holder's `SYS_SHELL` op answered

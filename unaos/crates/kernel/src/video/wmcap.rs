@@ -1,4 +1,4 @@
-//! CHARTER: Kernel — the window-manager capability (the seat's class, SR10673; no ruling names it)
+//! CHARTER: Kernel — wm (who holds the window-manager capability; SR10673)
 //!
 //! WMCAP (SHELLPLAT "Elessar", LEDGER SR10297, BP-security-19): the window-manager capability. One program holds it: the
 //! image at [`PATH`] whose SHA-256 equals the pin compiled into THIS kernel (`UNAOS_DESKTOP_PIN`, written by arroyo from the
