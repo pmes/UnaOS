@@ -216,11 +216,24 @@ fn what_bounds_it() {
     assert!(fillet(&k, &es, 2.0, T).is_ok());
 }
 
-/// Refused as before, by the corner: sides whose walls lean.
+/// Old -> new: sides whose walls lean were refused by the corner ("partial"). Now each corner is a mitre (WEB-FOOT, SR1989; its sum and its faces: tests/web_foot.rs,
+/// all_round_the_top_of_a_drafted_block); here, that by height it is a rectangle less one strip all round, by thin slices.
 #[test]
-fn walls_that_lean_are_refused() {
+fn walls_that_lean_meet_in_mitres() {
     let b = brep_core::extrude_tapered(&Profile { outer: poly(&SQUARE), holes: vec![] }, &Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap(), Vec3::Z, 10.0, 0.05, T).unwrap();
     let top: Vec<Id> = b.edges.iter().filter(|e| (e.curve.point(e.t0).z - 10.0).abs() < 1e-9 && (e.curve.point(e.t1).z - 10.0).abs() < 1e-9).map(|e| e.id).collect();
     assert_eq!(top.len(), 4);
-    assert!(matches!(fillet(&b, &top, 1.0, T), Err(Refusal::CornerNotBlended { reason: "partial", .. })));
+    let g = fillet(&b, &top, 1.0, T).unwrap();
+    validate(&g, T).unwrap();
+    assert_eq!(g.faces.len(), 10);
+    let (t, s) = (0.05f64.tan(), 1.0 / ((std::f64::consts::FRAC_PI_2 + 0.05) / 2.0).tan());
+    let (deep, n) = (1.0 - 0.05f64.sin(), 100_000);
+    let took: f64 = (0..n).map(|i| {
+        let u = (i as f64 + 0.5) / n as f64;
+        let h = deep * u * u;
+        let (p, q, w) = (15.0 - 2.0 * (10.0 - h) * t, 10.0 - 2.0 * (10.0 - h) * t, s + h * t - (2.0 * h - h * h).sqrt());
+        (p * q - (p - 2.0 * w) * (q - 2.0 * w)) * 2.0 * deep * u / n as f64
+    }).sum();
+    let got = volume(&b).unwrap() - volume(&g).unwrap();
+    assert!((got / took - 1.0).abs() < 1e-8, "{got} {took}");
 }

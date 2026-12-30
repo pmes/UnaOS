@@ -1,0 +1,16 @@
+sr1989-5-not-behind-the-wall
+unaos/libs/cad/brep_core/src/fillet/foot.rs
+- BEHIND: f64 = 0.25
++ BEHIND: f64 = 0.0
+cargo test -p brep_core --test web_foot
+rc=101 RED; undone, bytes the same (sha256 5c456661f9892a6d)
+
+test a_curved_vanes_foot_into_its_hub ... FAILED
+test what_is_still_refused ... FAILED
+thread 'a_curved_vanes_foot_into_its_hub' (3781) panicked at unaos/libs/cad/brep_core/tests/web_foot.rs:243:66:
+outside 0.5 0: something stands in the way of that rounding or chamfer: metal that stands proud across the rim (a fin, a key above its shaft), or a pocket across the foot; ease the edge before that is added, or keep it clear of the rim
+thread 'what_is_still_refused' (3837) panicked at unaos/libs/cad/brep_core/tests/web_foot.rs:370:32:
+called `Result::unwrap()` on an `Err` value: RimBlocked { edge: Id(24), by: Id(45) }
+test result: FAILED. 9 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.67s
+error: test failed, to rerun pass `-p brep_core --test web_foot`
+error: 1 target failed:

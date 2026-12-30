@@ -455,3 +455,11 @@ Where a piece of the rim is missing the old sentence stands.
 |---|---|
 | the shape could not be made there; change its size or its place a little: a flat face with two outlines nearer than the mesh's chord | it is drawn finer, and builds, down to about a thousandth of a millimetre |
 | the same, nearer than that | two edges of a face run so close to each other there that the face cannot be drawn between them; move one of them further off, or onto the other |
+
+## S. A web's foot (SR1989, SR2105)
+
+| was said | is said now |
+|---|---|
+| that edge cannot be rounded or chamfered yet; ..: a web's foot against a round boss; a curved vane's into its hub; a drafted block's top edges | it builds |
+| the same: a web's foot that runs into a boss's foot rounded before it; and, the web's rounded first, the boss's: the rounding or chamfer runs into another edge there; keep it under 1.5 mm (nothing under it built) | that edge runs into a rounding made before it, and three roundings do not meet in one corner yet; leave one of the two square |
+| the same: a round edge and a straight one that meet at a corner, in one list | a round edge and a straight one meet at a corner there, and the two are not rounded or chamfered together yet; ease the round one by itself, and leave the straight one square |

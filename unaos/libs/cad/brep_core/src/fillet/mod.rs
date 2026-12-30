@@ -89,8 +89,8 @@ pub fn fillet(b: &Brep, edges: &[Id], r: f64, tol: Tol) -> Result<Brep, Refusal>
     if !(r > 0.0) || !r.is_finite() {
         return Err(Refusal::BadParam("fillet radius"));
     }
-    cut_guard(b, edges, true, tol)?;
-    edit(b, edges, Kind::Fillet { r }, tol)
+    let kind = Kind::Fillet { r };
+    cut_guard(b, edges, true, tol).and_then(|_| edit(b, edges, kind, tol)).or_else(|e| foot::instead(b, edges, kind, e, tol))
 }
 
 /// Chamfer each listed edge: `d1` back along the face whose co-edge runs along the edge's own direction, `d2` along
@@ -100,8 +100,8 @@ pub fn chamfer(b: &Brep, edges: &[Id], d1: f64, d2: f64, tol: Tol) -> Result<Bre
     if !(d1 > 0.0) || !d1.is_finite() || !(d2 > 0.0) || !d2.is_finite() {
         return Err(Refusal::BadParam("chamfer distance"));
     }
-    cut_guard(b, edges, false, tol)?;
-    edit(b, edges, Kind::Chamfer { d1, d2 }, tol)
+    let kind = Kind::Chamfer { d1, d2 };
+    cut_guard(b, edges, false, tol).and_then(|_| edit(b, edges, kind, tol)).or_else(|e| foot::instead(b, edges, kind, e, tol))
 }
 
 /// CUT-CURVED (SR1559): the refusal of a fillet or chamfer along a cut cylinder face (a keyway's, a slot's or a part-way
@@ -711,6 +711,8 @@ mod ball; // ROOT-ON-BALL (SR1932): the root of a neck on a ball, the mouth of a
 mod build;
 mod chain; // FILLET-CHAIN (SR1524): the chain road
 mod corner;
+pub use foot::{ROUND_AND_STRAIGHT, THIRD_ROUNDING};
+mod foot; // WEB-FOOT (SR1989): the edges the edge road refuses for what stands at their ends
 mod lathe; // LATHE-RIM (SR1650): a rim between two faces turned about one axis
 mod opened; // RIM-OPENED (SR1752): a rim something has cut into arcs
 mod ring;

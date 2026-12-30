@@ -295,3 +295,7 @@ wave36-seat/vugmake2/parts/05-stud-off.vug failures 0
   stud mass b5fe2ad2e6f4758b tess 359353bf8108b457
 wave36-seat/vugmake2/parts/05-threaded-stud.vug failures 0
   stud mass 6d3e18bb5971c0ac tess 54d52b95d6ba70ff
+wave36-seat/vugfifth/parts/03-cast-lever-web-feet.vug failures 0
+  foot mass c4333dade7c910d3 tess d6f90caf50714602
+wave36-seat/vugfifth/parts/08-pump-impeller-vane-feet.vug failures 0
+  imp mass bba7d436e149b9aa tess b79689840a925482

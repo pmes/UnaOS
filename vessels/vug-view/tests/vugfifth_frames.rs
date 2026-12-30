@@ -46,6 +46,14 @@ fn frames_the_fifth_ten() {
     }
 }
 
+/// WEB-FOOT (SR1989): the lever's web and the impeller's vanes with their feet rounded.
+#[test]
+#[ignore = "writes frames"]
+fn frames_the_feet() {
+    picture("03-cast-lever-web-feet", (560.0, 330.0));
+    picture("08-pump-impeller-vane-feet", (560.0, 330.0));
+}
+
 /// DRILL-POINT (SR1987): the adapter as drawn.
 #[test]
 #[ignore = "writes frames"]
