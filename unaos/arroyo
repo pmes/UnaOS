@@ -3999,8 +3999,18 @@ _selfbuild_fetch() { # dir url rev
 #   SELFBUILD<n>: not staged <product> reason=<tool missing: X | musl target missing | fetch failed <url> | sha256 mismatch <url> |
 #                                             build failed <step> | host proof failed <step> | needs <product> | UNAOS_…=0>
 # and build_selfbuild_x86 ends with `SELFBUILD: staged=[…] not_staged=[…]`, so the image's build log names the cause.
-# SR10819: a product built from an older pin is stale, not present: each product is rebuilt when the checkout beside it is not at the pin.
-_sb_at() { [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" = "$2" ]; } # dir rev
+# SR10819: a product built from an older pin is stale, not present, and is rebuilt.
+# SR10827: judged by the checkout, a build that failed left the old product and the next run called it current. So a product
+# has a stamp, written only when its build passed; a failed build says so in red, keeps the older file by name, and is tried again.
+_sb_made() { [ -f "${WORKSPACE_DIR}/target/$1" ] && [ "$(cat "${WORKSPACE_DIR}/target/selfbuild/$1.rev" 2>/dev/null)" = "$2" ]; } # product rev
+_sb_stamp() { echo "$2" > "${WORKSPACE_DIR}/target/selfbuild/$1.rev"; }
+_sb_failed() { # n product reason
+    if [ -e "${WORKSPACE_DIR}/target/$2" ]; then
+        echo -e "   \033[0;31m❌ SELFBUILD$1: $2 NOT REBUILT reason=$3; the image carries the OLDER $2 that is there\033[0m"
+    else
+        echo -e "   \033[0;31m❌ SELFBUILD$1: not staged $2 reason=$3\033[0m"
+    fi
+}
 _sb_skip() { # n product reason
     echo "   SELFBUILD$1: not staged $2 reason=$3"
 }
@@ -4050,19 +4060,19 @@ build_selfbuild_x86() {
                 && cp -r "$sb/musl-out/include/." "$lib/include/" \
                 && printf 'musl %s (%s, MIT) built by arroyo build_selfbuild_x86 for tcc: TCC.LNX -static -o prog prog.c\n' "$SELFBUILD_MUSL_VER" "$SELFBUILD_MUSL_REV" > "$lib/MUSL.TXT"
         else
-            _sb_skip 3 LIB "$(_sb_fetch_why "$sb/musl" "$SELFBUILD_MUSL_URL" "$SELFBUILD_MUSL_REV" "musl configure/make" make gcc)"; rm -rf "$lib"
+            _sb_failed 3 LIB "$(_sb_fetch_why "$sb/musl" "$SELFBUILD_MUSL_URL" "$SELFBUILD_MUSL_REV" "musl configure/make" make gcc)"
         fi
     fi
     # SELFBUILD1 tcc; SELFBUILD3 configures its search paths onto the volume: tccdir /lib/tcc ({B}), crt + libs {B}/.. = /lib,
     # headers {B}/../include (musl) then {B}/include (tcc's own) — so on UnaOS a bare `TCC.LNX -static -o prog prog.c` links musl, and
     # on the host `-B target/LIB/tcc` points the SAME binary at the staged tree (the host proof below). Rebuilt when LIB lacks libtcc1.a.
     if ! _lnx_hostruns 1; then :   # LNXCROSS (B1012): a darwin host cannot run TCC.LNX (libtcc1.a, the LIB proof): TCC.LNX + LIB refused by name
-    elif [ ! -f "${WORKSPACE_DIR}/target/TCC.LNX" ] || ! _sb_at "$sb/tinycc" "$SELFBUILD_TCC_REV" || { [ -f "$lib/libc.a" ] && [ ! -f "$lib/tcc/libtcc1.a" ]; } || LC_ALL=C grep -a -q -F /apps/LIB/tcc "${WORKSPACE_DIR}/target/TCC.LNX"; then  # ROOTDISK (B390, R94): a TCC.LNX configured for /apps/LIB is rebuilt for /lib
+    elif [ ! -f "${WORKSPACE_DIR}/target/TCC.LNX" ] || ! _sb_made TCC.LNX "$SELFBUILD_TCC_REV" || { [ -f "$lib/libc.a" ] && [ ! -f "$lib/tcc/libtcc1.a" ]; } || LC_ALL=C grep -a -q -F /apps/LIB/tcc "${WORKSPACE_DIR}/target/TCC.LNX"; then  # ROOTDISK (B390, R94): a TCC.LNX configured for /apps/LIB is rebuilt for /lib
         if _selfbuild_fetch "$sb/tinycc" "$SELFBUILD_TCC_URL" "$SELFBUILD_TCC_REV" \
             && ( cd "$sb/tinycc" && ./configure --cc="$_LNX_CC" --extra-cflags="-O2 -fno-pie" --extra-ldflags="-static -no-pie" \
                    --tccdir=/lib/tcc --crtprefix='{B}/..' --libpaths='{B}:{B}/..' --sysincludepaths='{B}/../include:{B}/include' --config-musl >/dev/null \
                  && make -s tcc >/dev/null 2>&1 ); then
-            _lnx_strip -o "${WORKSPACE_DIR}/target/TCC.LNX" "$sb/tinycc/tcc"
+            _lnx_strip -o "${WORKSPACE_DIR}/target/TCC.LNX" "$sb/tinycc/tcc" && _sb_stamp TCC.LNX "$SELFBUILD_TCC_REV"
             if [ -f "$lib/libc.a" ]; then
                 cp "$sb/tinycc/include/"*.h "$lib/tcc/include/" \
                     && ( cd "$sb/tinycc" && rm -f libtcc1.a && make -s libtcc1.a XFLAGS="-B$lib/tcc" >/dev/null 2>&1; [ -f libtcc1.a ] ) \
@@ -4070,7 +4080,7 @@ build_selfbuild_x86() {
                     || { _sb_skip 3 LIB "build failed tinycc libtcc1.a against the staged musl"; rm -rf "$lib"; }
             fi
         else
-            _sb_skip 1 TCC.LNX "$(_sb_fetch_why "$sb/tinycc" "$SELFBUILD_TCC_URL" "$SELFBUILD_TCC_REV" "tinycc configure/make" make "${_LNX_CC%% *}" "$_LNX_STRIP")"
+            _sb_failed 1 TCC.LNX "$(_sb_fetch_why "$sb/tinycc" "$SELFBUILD_TCC_URL" "$SELFBUILD_TCC_REV" "tinycc configure/make" make "${_LNX_CC%% *}" "$_LNX_STRIP")"
         fi
     fi
     # SELFBUILD3 host proof: the staged TCC.LNX compiles PRINTF.C against the staged musl and the output prints, or LIB is not staged.
@@ -4093,14 +4103,14 @@ build_selfbuild_x86() {
         _sb_skip 3 SYSKAT3.LNX "$(_sb_kat_why "$sb/SYSKAT3.LNX")"; rm -f "${WORKSPACE_DIR}/target/SYSKAT3.LNX"
     fi
     if ! _lnx_hostruns probe; then :   # LNXCROSS (B1012): busybox via the gcc driver (libc + libgcc): PROBE.LNX refused by name on darwin
-    elif [ ! -f "${WORKSPACE_DIR}/target/PROBE.LNX" ] || ! _sb_at "$sb/busybox" "$SELFBUILD_BB_REV"; then
+    elif [ ! -f "${WORKSPACE_DIR}/target/PROBE.LNX" ] || ! _sb_made PROBE.LNX "$SELFBUILD_BB_REV"; then
         if _selfbuild_fetch "$sb/busybox" "$SELFBUILD_BB_URL" "$SELFBUILD_BB_REV" \
             && ( cd "$sb/busybox" && make -s defconfig >/dev/null 2>&1 \
                  && sed -i 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/; s/^CONFIG_TC=y/# CONFIG_TC is not set/; s/^# CONFIG_FEATURE_SH_STANDALONE is not set/CONFIG_FEATURE_SH_STANDALONE=y/; s/^# CONFIG_FEATURE_PREFER_APPLETS is not set/CONFIG_FEATURE_PREFER_APPLETS=y/' .config \
                  && (yes "" | make -s oldconfig >/dev/null 2>&1) && make -s -j"$(_ncpu)" >/dev/null 2>&1 ); then
-            cp "$sb/busybox/busybox" "${WORKSPACE_DIR}/target/PROBE.LNX"
+            cp "$sb/busybox/busybox" "${WORKSPACE_DIR}/target/PROBE.LNX" && _sb_stamp PROBE.LNX "$SELFBUILD_BB_REV"
         else
-            _sb_skip 1 PROBE.LNX "$(_sb_fetch_why "$sb/busybox" "$SELFBUILD_BB_URL" "$SELFBUILD_BB_REV" "busybox make" make gcc)"
+            _sb_failed 1 PROBE.LNX "$(_sb_fetch_why "$sb/busybox" "$SELFBUILD_BB_URL" "$SELFBUILD_BB_REV" "busybox make" make gcc)"
         fi
     fi
     build_selfbuild4_x86   # SELFBUILD4 (B356): SYSKAT4.LNX + RUST.LNX
