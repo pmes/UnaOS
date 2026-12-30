@@ -4898,7 +4898,6 @@ dependencies = [
  "gneiss_pal",
  "libm",
  "memmap2",
- "thiserror 2.0.21",
  "una-abi",
 ]
 
