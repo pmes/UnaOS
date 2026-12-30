@@ -1,0 +1,13 @@
+Each crate's whole suite, sealed to loopback, nothing fetched, at the code of de4d9ee5e; counted by unaos/scripts/test-count.py.
+math_core: passed=6 not_run=15 failed=0
+unafs: passed=283 not_run=1 failed=0
+icc_core: passed=25 not_run=1 failed=0
+audio_core: passed=91 not_run=29 failed=0
+export_core: passed=39 not_run=2 failed=0
+demux_core: passed=155 not_run=21 failed=0
+gneiss_pal: passed=118 not_run=0 failed=0
+thumb_core: passed=71 not_run=12 failed=0
+type_core: passed=9 not_run=0 failed=0
+geode_core: passed=3 not_run=0 failed=0
+usage_core: passed=129 not_run=0 failed=0
+geode: passed=4 not_run=0 failed=0
