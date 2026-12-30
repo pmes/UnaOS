@@ -476,3 +476,9 @@ Where a piece of the rim is missing the old sentence stands.
 | was said | is said now |
 |---|---|
 | laying this part out takes more than two seconds, and that stretch cannot be stopped once begun: Esc closes this view at once, and the next check waits for it | laying this part out takes more than two seconds; Esc stops it |
+
+## V. A part drawn before what holds it (SR1992)
+
+| was said | is said now |
+|---|---|
+| line 9, small: the body would be in 2 pieces, and a body is one piece; change it so that it holds together | on opening a document, where moving that one line is all it takes: line 9, small: it does not touch rod yet, so the body would be in 2 pieces; line 19, web, reaches both: move line 9 to below line 19 |

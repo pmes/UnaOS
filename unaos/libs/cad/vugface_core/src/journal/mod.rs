@@ -223,7 +223,7 @@ pub fn regenerate(doc: &Doc) -> Result<Regen, String> {
     let rep = doc_core::replay(doc, doc.tol);
     let (on_solid, faults) = hold(split_faults(doc, rep.failures.clone())); // VUGFACEJOURNALSOLIDFAULT (SR572): only a solid's failure refuses; VUGFACEJOURNALSOLIDFAULTFIX (SR598): ONE held solid fault joins the carried
     if let Some(f) = on_solid.first() {
-        return Err(f.to_string());
+        return Err(doc_core::order::said(doc, f, &mut |_| true)); // JOIN-ORDER (SR1992): with the line to move, where that is all it takes
     }
     let breps: Vec<brep_core::Brep> = live_bodies(doc, &faults, Some(&rep)).into_iter().map(|b| b.brep).collect(); // VUGFACEBODIES (SR1340): doc_core's body table (a cut draws cut, a driven feature draws); VUGFACEJOURNALSOLIDFAULTFIX (SR598): the held chain dropped
     let body = if breps.is_empty() { None } else { Some(Body::from_breps(breps, doc.tol)?) };

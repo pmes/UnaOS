@@ -4,7 +4,7 @@
 //! CHARTER: Vug (CODEX §2, 3D), a host face — the make view's worker (MAKE-VERIFY, LEDGER SR1955). The view is vugface_core's
 //! (`vugface_core::make`): this file only runs the check it leaves off the controller task, on one thread, in study.rs's shape: the share
 //! done and the answer come back on a channel and the window is woken after each. A check nobody waits for is told to stop and collected
-//! when it has ended, so that closing the view never waits for it (the part's meshing hears no stop); dropping the worker joins the thread.
+//! when it has ended, so that closing the view never waits for it (the part's meshing hears the stop too, BREP-MESH-STOP SR1991); dropping the worker joins the thread.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
