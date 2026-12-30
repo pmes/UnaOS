@@ -1,0 +1,1 @@
+plain: exit 0 wall 580.8 s, user 512.0 system 5.5, largest process 2985 MiB

@@ -4880,6 +4880,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "una-lane"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
 name = "una-res"
 version = "0.1.0"
 dependencies = [

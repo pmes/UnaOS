@@ -1,0 +1,21 @@
+[package]
+name = "una-lane"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "UnaOS-shaped Linux: runs a Linux program on a Linux host with the answers UnaOS's own Linux ABI layer gives, read from that layer's source at every start."
+
+[[bin]]
+name = "una-lane"
+path = "src/main.rs"
+
+[lib]
+name = "una_lane"
+path = "src/lib.rs"
+
+# All four are in the root lock already. Nothing here reaches UnaOS: a build-host check, like tools/deps-audit.
+[dependencies]
+libc = "0.2"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+syn = { version = "3", default-features = false, features = ["full", "parsing", "printing", "visit", "clone-impls", "extra-traits"] }

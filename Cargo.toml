@@ -135,6 +135,7 @@ members = [
     "tools/holocron",
     "tools/crypto-check",
     "tools/eyes",
+    "tools/una-lane", # SELFLANE: UnaOS-shaped Linux, the host check that runs a build with linuxabi's own answers
     "tools/una-res", # APPRES (B398): the program resource writer
     "vessels/lumen",
     "vessels/pulse",
