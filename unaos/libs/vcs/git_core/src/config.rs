@@ -3,8 +3,8 @@
 //
 //! git-config files (`git-config(1)`, "CONFIGURATION FILE"): sections, quoted subsections, the
 //! legacy `[section.sub]` form, keys with and without values, quoted values with `\n \t \b \" \\`
-//! escapes, backslash-newline continuation, `;`/`#` comments, whitespace inside a value kept as it is (as git 2.53 does; 2.43 made a space of a tab)
-//! parser folds it; `include.path` / `includeIf.<cond>.path` through a caller-supplied loader; typed
+//! escapes, backslash-newline continuation, `;`/`#` comments, whitespace inside a value kept as
+//! it is written (as git 2.53 does; 2.43 makes a space of a tab); `include.path` / `includeIf.<cond>.path` through a caller-supplied loader; typed
 //! getters (bool, int with k/m/g); and a minimal-diff editor for `set`/`unset` that leaves every
 //! other byte of the file untouched.
 //!

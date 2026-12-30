@@ -161,7 +161,8 @@ fn an_invalid_cluster_is_named_by_the_export_and_the_face() {
 
 /// The add: the testkit's 2-hour 8 Mb/s WebM (no Cues) added through the editor's door (`Sources::add_at`, tools/nle's and
 /// the face's) reads its head and the first Cluster (DEMUX-NOCUES-LOADMIN), never the walk the whole-table add paid
-/// (180,001 calls, 5.9 GB): pinned.
+/// (180,001 calls, 5.9 GB): pinned. 59 calls and 1,810,092 B until SR1681: inside a Cluster a read is small after a jump and grows, more
+/// calls and a quarter of the bytes.
 #[test]
 fn a_two_hour_cueless_reel_adds_by_its_head() {
     use std::sync::atomic::Ordering::Relaxed;
@@ -173,7 +174,7 @@ fn a_two_hour_cueless_reel_adds_by_its_head() {
     let (calls, bytes) = (film.calls.load(Relaxed), film.read.load(Relaxed));
     println!("ADD 2 h 8 Mb/s: {calls} calls, {bytes} B");
     assert!(s.walks(id));
-    assert_eq!((calls, bytes), (59, 1_810_092), "the add's reads (pinned)");
+    assert_eq!((calls, bytes), (108, 444_076), "the add's reads (pinned)");
 }
 
 
