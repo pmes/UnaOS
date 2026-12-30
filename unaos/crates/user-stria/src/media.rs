@@ -455,7 +455,7 @@ pub enum Out {
 /// its work, or no room left), and the stream may well be good. `unsupported`: the core cannot decode it, for that or because
 /// it has no such decoder (the stand-in's trigger).
 pub struct Refused {
-    unsupported: bool,
+    pub unsupported: bool,
     pub large: bool,
     /// Nobody waited for it any more: a stop, no fault of the stream's.
     pub stopped: bool,
@@ -464,9 +464,10 @@ pub struct Refused {
     pub why: String,
 }
 
-/// A core's own words (each but av1_core's begins with its codec), and the limit it was refused by.
-fn refused(why: impl core::fmt::Display, limit: Option<Limit>) -> Refused {
-    Refused { unsupported: limit.is_some(), large: limit.is_some_and(|l| l != Limit::Stopped), stopped: limit == Some(Limit::Stopped), limit, why: format!("{}", why) }
+/// A core's own words (each but av1_core's begins with its codec), the limit it was refused by, and whether it is a stream of a
+/// kind the core does not decode (its `Error::Unsupported`).
+fn refused(why: impl core::fmt::Display, limit: Option<Limit>, kind: bool) -> Refused {
+    Refused { unsupported: kind || limit.is_some(), large: limit.is_some_and(|l| l != Limit::Stopped), stopped: limit == Some(Limit::Stopped), limit, why: format!("{}", why) }
 }
 
 /// SR10636: the work of one picture of the track, a small track counted as 1280 by 720 (a stream may be larger than its
@@ -660,7 +661,7 @@ impl VDec {
                 let pic = match d.decode(data) {
                     Ok(Some(p)) => p,
                     Ok(None) => return Ok(None),
-                    Err(e) => return Err(refused(&e, e.refusal())),
+                    Err(e) => return Err(refused(&e, e.refusal(), false)), // every VP8 stream is of one kind
                 };
                 let pl = planes(pic.y, pic.u, pic.v, pic.y_stride, pic.uv_stride, pic.width as usize, pic.height as usize, (1, 1), false, 8);
                 Ok(Some(f(PicRef::U8(pl), pts_ns, how)))
@@ -670,7 +671,7 @@ impl VDec {
                     return Ok(None);
                 }
                 // the frame as the decoder holds it (`Decoder::decode` would copy it out)
-                let Some(fr) = d.decode_shared(data).map_err(|e| refused(&e, e.refusal()))? else { return Ok(None) };
+                let Some(fr) = d.decode_shared(data).map_err(|e| refused(&e, e.refusal(), matches!(e, vp9_core::Error::Unsupported(_))))? else { return Ok(None) };
                 let (w, h) = (fr.width as usize, fr.height as usize);
                 let [y, u, v] = &fr.planes;
                 let pl = planes(&y.data[..], &u.data[..], &v.data[..], y.stride, u.stride, w, h, (fr.ss_x as u32, fr.ss_y as u32), false, fr.bit_depth as u32);
@@ -681,7 +682,7 @@ impl VDec {
                 if data.is_empty() {
                     return Ok(None);
                 }
-                let p = d.decode_temporal_unit(data).map_err(|e| Refused { unsupported: matches!(e, av1_core::Error::Unsupported(_) | av1_core::Error::Refused(_)), ..refused(format_args!("av1: {}", e), e.refusal()) })?;
+                let p = d.decode_temporal_unit(data).map_err(|e| refused(format_args!("av1: {}", e), e.refusal(), matches!(e, av1_core::Error::Unsupported(_))))?;
                 let how = (inband_colour(d, self.colour, pts_ns), yuv_core::Chroma::Bilinear);
                 Ok(Some(f(PicRef::U16(av1_core::image::picture(&p)), pts_ns, how)))
             }
@@ -700,7 +701,7 @@ impl VDec {
                         r
                     }
                 };
-                r.and_then(|()| dec.take_lost().map_or(Ok(()), Err)).map_err(|e| refused(&e, e.refusal()))?;
+                r.and_then(|()| dec.take_lost().map_or(Ok(()), Err)).map_err(|e| refused(&e, e.refusal(), matches!(e, h264_core::Error::Unsupported(_))))?;
                 let Some(fr) = dec.next_frame() else { return Ok(None) };
                 let (w, h) = (fr.width as usize, fr.height as usize);
                 let (sw, sh) = fr.chroma.sub();
@@ -757,12 +758,12 @@ impl Sound {
     pub fn new(dec: audio_core::Decoder) -> Result<Sound, String> {
         let info = dec.info();
         if info.rate == 0 || info.channels == 0 {
-            return Err(String::from("audio: no rate or no channels"));
+            return Err(String::from("no rate or no channels"));
         }
         let step = (info.rate as usize).div_ceil(una_abi::AUDIO_RATE_MAX as usize).max(1);
         let out_rate = info.rate / step as u32;
         if out_rate < una_abi::AUDIO_RATE_MIN {
-            return Err(format!("audio: rate {} under {}", info.rate, una_abi::AUDIO_RATE_MIN));
+            return Err(format!("rate {} under {}", info.rate, una_abi::AUDIO_RATE_MIN));
         }
         let ch = info.channels as usize;
         Ok(Sound {

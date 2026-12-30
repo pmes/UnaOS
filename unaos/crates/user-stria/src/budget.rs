@@ -121,28 +121,54 @@ pub fn filled<T: Clone>(n: usize, v: T) -> Option<Vec<T>> {
     Some(o)
 }
 
-/// CODECSIZE (SR10636, SR10637): what a person is told when a film or an edit is not shown whole: every such sentence is here, and
-/// each is true in every case that shows it.
+/// CODECSIZE (SR10636, SR10637, SR10641): what a person is told when a film, a sound or an edit is not opened or not shown whole:
+/// every such sentence is here, and each is true in every case that shows it. The wire has the sizes, codes and codecs.
 pub mod words {
     /// A film, while it lasts: a packet over its share of work was left out, and the last picture stood. Cleared at the next
-    /// keyframe that decodes.
-    pub const FILM_WORK: &str = "Some pictures of this film are too heavy for Stria and are skipped. The picture may look wrong for a moment.";
+    /// keyframe that decodes; a film with one keyframe keeps it.
+    pub const FILM_WORK: &str = "Some pictures of this film are too heavy for Stria and are skipped. The picture may look wrong for a while.";
     /// A film, while the bars stand: the decoder found no room for its pictures.
     pub const FILM_ROOM: &str = "This film needs more memory than Stria has. Colour bars stand in for the picture.";
     /// A film, while the bars stand: a picture of more than 64 Mpx.
-    pub const FILM_LARGE: &str = "The pictures of this film are larger than Stria can decode. Colour bars stand in for them.";
-    /// A film, while the bars stand: its pictures became of a kind no decoder here has.
-    pub const FILM_KIND: &str = "Stria cannot decode part of this film. Colour bars stand in for the picture.";
-    /// A film from its open to its end: no decoder took its video track. The sound plays.
-    pub const FILM_NONE: &str = "Stria cannot decode the picture of this film. Colour bars stand in for it.";
+    pub const FILM_LARGE: &str = "The pictures of this film are too large for Stria. Colour bars are shown instead.";
+    /// A film, while the bars stand: its pictures are, or became, of a kind no decoder here has.
+    pub const FILM_KIND: &str = "Stria cannot show part of this film. Colour bars are shown instead.";
+    /// A film from its open to its end: no decoder took its video track.
+    pub const FILM_NONE: &str = "Stria cannot show the picture of this film. Colour bars are shown instead.";
+    /// A film from its open to its end: nothing here plays its sound track. It stands beside FILM_NONE when both are so.
+    pub const FILM_MUTE: &str = "Stria cannot play the sound of this film.";
     /// A film not opened: the kernel gave no thread to decode on, or the heap no stack for it.
-    pub const FILM_THREAD: &str = "Stria could not start this film: there is no memory or no thread left for it. Close something and open it again.";
+    pub const FILM_THREAD: &str = "The computer has no room to play this film now. Close another program, then open the film again.";
     /// The same of an edit.
     pub const EDIT_THREAD: &str = "The computer has no room to play this edit now. Close another program, then open the edit again.";
-    /// STRIAEDLBADPKT: at the end of an edit that went on past packets of which some would not decode.
-    pub const EDIT_DAMAGED: &str = "Some parts of this edit could not be decoded, and were not shown or heard.";
+
+    /// A file not opened: what it needs before a picture or a sound is more than the program may have.
+    pub const OPEN_ROOM: &str = "This file needs more memory than Stria has.";
+    /// A film not opened, or a clip's: a side its container states is over the limit.
+    pub const OPEN_LARGE: &str = "The pictures of this film are too large for Stria.";
+    /// A file not opened: it has to be held whole, and is over the cap.
+    pub const OPEN_LONG: &str = "This file is too large for Stria.";
+    pub const OPEN_EMPTY: &str = "This file is empty.";
+    /// The disk refused it.
+    pub const OPEN_READ: &str = "This file could not be read.";
+    /// Neither a container nor a sound Stria knows, or one it knows whose tables do not hold together.
+    pub const OPEN_KIND: &str = "This file is damaged, or of a kind Stria cannot play.";
+    /// A container with no picture, and no sound that plays.
+    pub const OPEN_NOTHING: &str = "Stria found nothing in this file that it can play.";
+
+    /// An edit not opened, as OPEN_ROOM.
+    pub const EDIT_ROOM: &str = "This edit needs more memory than Stria has.";
+    /// An edit not opened: a clip in it states a size over the limit, or none.
+    pub const EDIT_SIZE: &str = "The pictures of a clip in this edit are too large for Stria.";
+    /// An edit not opened: the renderer refused it for another reason.
+    pub const EDIT_CLIP: &str = "A clip in this edit cannot be played.";
+    pub const EDIT_TEXT: &str = "This file is not an edit: it is not plain text.";
+    /// At the end of an edit that went on past packets of which some would not decode: all of those were damaged.
+    pub const EDIT_DAMAGED: &str = "Some parts of this edit are damaged and were not shown or heard.";
     /// The same when each of them was refused the memory or the work.
-    pub const EDIT_LARGE: &str = "Some pictures of this edit need more memory or work than Stria has for them, and were not shown.";
+    pub const EDIT_LARGE: &str = "Some pictures of this edit are too large or too heavy for Stria and were not shown.";
+    /// The same when they were of a kind no decoder here has, or were left out for more than one reason.
+    pub const EDIT_MIXED: &str = "Stria could not show or play some parts of this edit.";
 }
 
 /// THE rule: `cost` against `room` (the program's `room()`, or a caller's override). `Err((need, room))` refuses.

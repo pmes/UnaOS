@@ -137,7 +137,7 @@ impl Seq {
         if s.duration > q.ticks() {
             return Err(refuse("seq-length", alloc::format!("Reel {}: the edit uses {} frames, {} to {} are {}.", s.reel, s.duration, first, last, q.ticks())));
         }
-        let d = q.file(first).read().map_err(|e| refuse("seq-read", alloc::format!("Reel {}: {}", s.reel, words(&e))))?;
+        let d = q.file(first).read().map_err(|e| refuse(&alloc::format!("seq-read ({})", words(&e)), alloc::format!("Reel {}: its first picture could not be read or shown.", s.reel)))?;
         q.keep(first, &d);
         let (w, h) = (d.w, d.h);
         (q.w, q.h) = (w, h);

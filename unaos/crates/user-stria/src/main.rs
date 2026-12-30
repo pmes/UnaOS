@@ -570,14 +570,14 @@ impl Session {
         let room = budget::room(); // before the read: the file is one of the parts admitted
         let unread = |e: i64| {
             if e == una_abi::E2BIG {
-                refuse(alloc::format!("over-file-cap cap_kib={}", FILE_CAP / 1024), alloc::format!("Over the {} MiB file cap.", FILE_CAP >> 20))
+                refuse(alloc::format!("over-file-cap cap_kib={}", FILE_CAP / 1024), String::from(budget::words::OPEN_LONG))
             } else {
-                refuse(alloc::format!("read code={}", e), alloc::format!("Could not read it (code {}).", e))
+                refuse(alloc::format!("read code={}", e), String::from(budget::words::OPEN_READ))
             }
         };
         let found = Found::new(path).map_err(unread)?;
         if found.empty() {
-            return Err(refuse(String::from("empty-file"), String::from("The file is empty.")));
+            return Err(refuse(String::from("empty-file"), String::from(budget::words::OPEN_EMPTY)));
         }
         let held = found.cost().saturating_add(budget::CURSOR); // the sound's cursor and the picture's
         let mut s = Session {
@@ -636,35 +636,35 @@ impl Session {
         if let Err((need, room)) = budget::admit(s.need, room) {
             return Err(refuse(
                 alloc::format!("over-room need_kib={} room_kib={}", need / 1024, room / 1024),
-                alloc::format!("It needs {} KiB; the room is {} KiB.", need / 1024, room / 1024),
+                String::from(budget::words::OPEN_ROOM),
             ));
         }
         let src: Src = found.open().map_err(unread)?;
         s.file = src.file.clone();
-        let head = src.head(16).map_err(|e| refuse(alloc::format!("read ({})", e), e))?;
+        let head = src.head(16).map_err(|e| refuse(alloc::format!("read ({})", e), String::from(budget::words::OPEN_READ)))?;
         if demux_core::probe(&head).is_none() {
             // A bare sound file: audio_core sniffs it (WAV, AIFF, FLAC, Ogg, MP3, ADTS).
             let dec = src.sound().map_err(|e| match src.file.as_ref().map_or(0, |f| f.fault()) {
-                0 => refuse(alloc::format!("not-media ({:?})", e), String::from("Not a format Stria plays.")),
-                code => refuse(alloc::format!("read-fault code={}", code), String::from("The file could not be read.")),
+                0 => refuse(alloc::format!("not-media ({:?})", e), String::from(budget::words::OPEN_KIND)),
+                code => refuse(alloc::format!("read-fault code={}", code), String::from(budget::words::OPEN_READ)),
             })?;
-            let snd = Sound::new(dec).map_err(|e| refuse(e.clone(), e))?;
+            let snd = Sound::new(dec).map_err(|e| refuse(alloc::format!("sound ({})", e), String::from(budget::words::OPEN_KIND)))?;
             s.a_codec = snd.codec;
             s.dur_ms = poster::sound_ms(path, &src, &snd);
             s.sound = Some(snd);
             return Ok(s);
         }
-        let mut d = src.demux(room, false).map_err(|e| refuse(alloc::format!("demux ({})", e), alloc::format!("{}", e)))?;
+        let mut d = src.demux(room, false).map_err(|e| refuse(alloc::format!("demux ({})", e), String::from(budget::words::OPEN_KIND)))?;
         // three demuxers are held over this open (the picture's, `share`, the sound's own) and one sound
         let held = held.saturating_add(reader::table_cost(&d, 3, 1));
         s.need = held.saturating_add(budget::SIDE);
         if let Err((need, room)) = budget::admit(s.need, room) {
             return Err(refuse(
                 alloc::format!("over-room need_kib={} room_kib={}", need / 1024, room / 1024),
-                alloc::format!("Its sample tables need {} KiB; the room is {} KiB.", need / 1024, room / 1024),
+                String::from(budget::words::OPEN_ROOM),
             ));
         }
-        media::open_colour(&mut d).map_err(|e| refuse(alloc::format!("demux ({})", e), alloc::format!("{}", e)))?;
+        media::open_colour(&mut d).map_err(|e| refuse(alloc::format!("demux ({})", e), String::from(budget::words::OPEN_KIND)))?;
         s.dur_ms = d.duration_ns() / 1_000_000;
         let mut video = None;
         if let Some(v) = d.video_track().cloned() {
@@ -678,7 +678,7 @@ impl Session {
             if v.width > max || v.height > max {
                 return Err(refuse(
                     alloc::format!("size-unsupported size={}x{} max={}", v.width, v.height, max),
-                    alloc::format!("{}x{} is larger than {} a side: not played.", v.width, v.height, max),
+                    String::from(budget::words::OPEN_LARGE),
                 ));
             }
             let dec = media::state(&v.codec, v.width, v.height);
@@ -687,7 +687,7 @@ impl Session {
             if let Err((need, room)) = budget::admit(need, room) {
                 return Err(refuse(
                     alloc::format!("frame-over-heap size={}x{} need_kib={} room_kib={}", v.width, v.height, need / 1024, room / 1024),
-                    alloc::format!("{}x{} needs {} MiB; the room is {} MiB.", v.width, v.height, need >> 20, room >> 20),
+                    String::from(budget::words::OPEN_ROOM),
                 ));
             }
             // no decoder fits: the colour bars in its place, the sound playing (the kernel Player's SWAPBACKVPLAY B956)
@@ -697,12 +697,13 @@ impl Session {
                 dec
             });
             let first = d.track_index(v.id).map_or(Ok(None), |i| d.first_pts(i));
-            let vpts0 = first.map_err(|e| refuse(alloc::format!("demux ({})", e), alloc::format!("{}", e)))?.unwrap_or(0);
+            let vpts0 = first.map_err(|e| refuse(alloc::format!("demux ({})", e), String::from(budget::words::OPEN_KIND)))?.unwrap_or(0);
             if v.sample_count > 0 && v.duration_ns > 0 {
                 s.frame_ms = (v.duration_ns / v.sample_count / 1_000_000).clamp(1, 1000);
             }
             video = Some((dec, v, vpts0));
         }
+        let mut mute: Option<String> = None; // why the sound track does not play
         if let Some(a) = d.audio_track().cloned() {
             s.a_codec = media::tok(&a.codec);
             if audio_core::container::plays(d.format(), &a.codec) {
@@ -712,17 +713,23 @@ impl Session {
                             s.sound = Some(snd);
                             s.share = Some(d.share());
                         }
-                        Err(e) => s.note = Some(e),
+                        Err(e) => mute = Some(e),
                     },
-                    Err(e) => s.note = Some(alloc::format!("audio: {:?}", e)),
+                    Err(e) => mute = Some(alloc::format!("{:?}", e)),
                 }
             } else {
-                s.note = Some(alloc::format!("no sound decoder for {} in {:?}", s.a_codec, d.format()));
+                mute = Some(alloc::format!("no decoder for {} in {:?}", s.a_codec, d.format()));
             }
         }
         if video.is_none() && s.sound.is_none() {
-            let why = s.note.clone().unwrap_or_else(|| String::from("no-tracks"));
-            return Err(refuse(alloc::format!("nothing-to-play ({})", why), why));
+            let why = mute.unwrap_or_else(|| String::from("no-tracks"));
+            return Err(refuse(alloc::format!("nothing-to-play ({})", why), String::from(budget::words::OPEN_NOTHING)));
+        }
+        if let Some(why) = mute {
+            Line::new(b":: STRIA: sound refused why=").put(ui::fit(&why, 120).as_bytes()).put(b" ::").wire();
+            // beside what is missing of the picture, not in its place
+            let too = s.note.take().map_or(String::new(), |n| n + " ");
+            s.note = Some(too + budget::words::FILM_MUTE);
         }
         if let Some((dec, v, vpts0)) = video {
             let pics = Pictures::new(Pics::new(d, dec, v, vpts0, s.frame_ms), size, s.room.saturating_sub(s.need));

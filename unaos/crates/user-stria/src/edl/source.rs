@@ -18,6 +18,7 @@ use demux_core::{Demuxer, Track};
 use timeline_core::render::{NOT_YET, AudioFacts, AudioRun, Error, Event, Facts, Picture, Source, VideoFacts, VideoRun};
 use timeline_core::{Kind, SourceId, SourceIndex, Timebase, Timeline, TitleStyle};
 
+use crate::budget::words;
 use crate::media::{self, Planes, VDec};
 use crate::reader::{seek, table_cost, FileAt, Found, Given};
 use super::seq::{Decoded, File, Seq};
@@ -35,22 +36,34 @@ pub struct Pic {
 /// STRIAEDLBADPKT: the damaged packets the runs met and went on from, counted across every run; the first three are said.
 /// SR10635: and how many of them were not damaged but refused for what they would take.
 #[derive(Clone, Default)]
-pub struct Damaged(Arc<AtomicU64>, Arc<AtomicU64>);
+pub struct Damaged {
+    all: Arc<AtomicU64>,
+    large: Arc<AtomicU64>,
+    /// Of a kind no decoder here has.
+    kind: Arc<AtomicU64>,
+}
 
 impl Damaged {
     pub fn count(&self) -> u64 {
-        self.0.load(Relaxed)
+        self.all.load(Relaxed)
     }
-    /// Every one of them was refused for what it would take.
-    pub fn all_large(&self) -> bool {
-        self.1.load(Relaxed) == self.0.load(Relaxed)
+    /// What a person is told of them at the edit's end (budget.rs `words`); `None`: nothing was left out.
+    pub fn say(&self) -> Option<&'static str> {
+        let (all, large, kind) = (self.count(), self.large.load(Relaxed), self.kind.load(Relaxed));
+        match (all, large, kind) {
+            (0, _, 0) => None,
+            (_, 0, 0) => Some(words::EDIT_DAMAGED),
+            (_, _, 0) if large == all => Some(words::EDIT_LARGE),
+            _ => Some(words::EDIT_MIXED),
+        }
     }
     fn refused(&self, pts_ns: Option<i64>, e: &media::Refused) {
-        self.1.fetch_add(e.large as u64, Relaxed);
+        self.large.fetch_add(e.large as u64, Relaxed);
+        self.kind.fetch_add((e.unsupported && !e.large) as u64, Relaxed);
         self.note(b"picture", pts_ns, &e.why);
     }
     fn note(&self, half: &[u8], pts_ns: Option<i64>, why: &str) {
-        let n = self.0.fetch_add(1, Relaxed) + 1;
+        let n = self.all.fetch_add(1, Relaxed) + 1;
         if n <= 3 {
             let mut l = Line::new(b":: STRIA: edl decode error half=");
             l.put(half).put(b" src_ms=");
@@ -210,13 +223,13 @@ impl Reels {
                     // condition 4: this reel's cost against the room, with the reels already open, before reading it
                     let over = |need: usize| err(
                         alloc::format!("over-room reel={} need_kib={} room_kib={}", s.reel, need / 1024, room / 1024),
-                        alloc::format!("The edit's reels need {} KiB before playing; the room is {} KiB.", need / 1024, room / 1024),
+                        String::from(words::EDIT_ROOM),
                     );
                     let unread = |e: i64| if e == una_abi::E2BIG {
                         // the film's words for the same cap (main.rs `Session::open`)
-                        err(alloc::format!("over-file-cap reel={} cap_kib={}", s.reel, crate::FILE_CAP / 1024), alloc::format!("{}: Over the {} MiB file cap.", path, crate::FILE_CAP >> 20))
+                        err(alloc::format!("over-file-cap reel={} cap_kib={}", s.reel, crate::FILE_CAP / 1024), alloc::format!("{}: {}", path, words::OPEN_LONG))
                     } else {
-                        err(alloc::format!("reel-read reel={} code={}", s.reel, e), alloc::format!("Could not read {} (code {}).", path, e))
+                        err(alloc::format!("reel-read reel={} code={}", s.reel, e), alloc::format!("{}: {}", path, words::OPEN_READ))
                     };
                     let found = Found::new(&path).map_err(unread)?;
                     let cost = found.cost();
@@ -225,7 +238,7 @@ impl Reels {
                         return Err(over(need));
                     }
                     let src = found.open().map_err(unread)?;
-                    let bad = |e: demux_core::Error| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, e));
+                    let bad = |e: demux_core::Error| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, words::OPEN_KIND));
                     let mut d = src.demux(room, true).map_err(bad)?;
                     media::open_colour(&mut d).map_err(bad)?;
                     // the reel's own table stays; the audio probe below opens (and drops) one share and one sound
@@ -238,7 +251,7 @@ impl Reels {
                     (d, cost, src.file)
                 }
             };
-            let table = |e: demux_core::Error| err(alloc::format!("reel-table reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, e));
+            let table = |e: demux_core::Error| err(alloc::format!("reel-table reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, words::OPEN_KIND));
             let video = match demux.video_track().and_then(|t| demux.track_index(t.id).map(|i| (i, t.clone()))) {
                 Some((i, t)) => {
                     let o = origin(&demux, i).map_err(table)?;
@@ -274,7 +287,7 @@ impl Reels {
         for r in &reels.reels {
             let code = r.file.as_ref().map_or(0, |f| f.fault());
             if code != 0 {
-                return Err(err(alloc::format!("reel-read reel={} code={}", r.name, code), alloc::format!("Could not read {} (code {}).", r.path, code)));
+                return Err(err(alloc::format!("reel-read reel={} code={}", r.name, code), alloc::format!("{}: {}", r.path, words::OPEN_READ)));
             }
         }
         Ok(reels)
@@ -480,6 +493,7 @@ impl Film {
             Err(why) => {
                 self.none.store(true, Relaxed);
                 if !self.said.swap(true, Relaxed) {
+                    self.damaged.kind.fetch_add(1, Relaxed); // the whole clip
                     Line::new(b":: STRIA: edl standin reel=").put(self.name.as_bytes()).put(b" why=").put(crate::ui::fit(&why, 80).as_bytes()).put(b" ::").wire();
                 }
             }
