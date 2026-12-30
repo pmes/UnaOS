@@ -89,6 +89,8 @@ pub struct Caps {
     pub jpeg_file: u64,
     pub coef_bytes: u64,
     pub jpeg_out_pixels: u64,
+    /// SR2086: the pixels of all the tiles decoded for one phone's photo (each is held to [`Caps::picture_peak`] beside).
+    pub tiled_pixels: u64,
     /// THUMB-PDF (SR1642): what a document's streams decode to at most, all together (its images apart), and its page's
     /// content alone.
     pub page_streams: u64,
@@ -113,6 +115,7 @@ impl Caps {
         jpeg_file: 64 << 20,
         coef_bytes: 96 << 20,
         jpeg_out_pixels: 1 << 22,
+        tiled_pixels: 1 << 30, // five times a phone's 200 million
         page_streams: 48 << 20,
         page_content: 4 << 20,
     };

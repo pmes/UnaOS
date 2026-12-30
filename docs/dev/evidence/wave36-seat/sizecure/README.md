@@ -31,6 +31,7 @@ named test seen red, the file put back and compared byte for byte.
 | SR2084 | tiff.rs `Plan::of` | StripByteCounts, many naming the same bytes | their sum: four times the file and 1 MiB | the first strip | a_strip_of_one_byte_does_not_inflate_half_a_gigabyte |
 | SR2085 | zip_core read.rs `Entry::data` | an entry's uncompressed size | four times its stored bytes to begin with; the caller's room, whole | the buffer | a_stated_size_takes_no_memory, an_entry_is_read_in_its_room |
 | SR2085 | read.rs `read` | the directory's count | what the directory's bytes can hold | the list | a_stated_count_takes_no_memory |
+| SR2086 | thumb_core heif.rs `tiles` | a grid's tiles, by the size of each, and the pieces each lies in | `Caps::tiled_pixels`, 2^30 over the tiles that are seen; 16 pieces a tile over all | the first tile is read | a_grid_is_counted_before_its_tiles, the_largest_phone_photo_is_made, sizes_a_grids_pieces_are_counted |
 
 ## Who asks again, and where the answer is kept
 
@@ -44,6 +45,8 @@ named test seen red, the file put back and compared byte for byte.
 - SR2082, SR2083: nothing reads a 3MF or a STEP file but tests today (Vug writes both), so no person sees these refusals and nobody asks
   twice. vugface_core's words for a STEP refusal name the new kind with the reader's others, which the writer cannot give.
 - SR2084: Facet decodes a file once an opening; Matrix keeps the refusal. SR2085: its one caller is the 3MF reader above.
+
+- SR2086: Matrix, as SR2077.
 
 ## Seen in Aether and not cured here
 
@@ -81,6 +84,11 @@ hash verdicts (4 to 24 bytes a picture) grow until they are taken. The bit reade
 - `decode_heif`'s grid, not cured: a tile is held to `MAX_PIXELS` and the canvas is, but a tile may be any number of times the canvas, and each of up to
   65,536 is decoded whole and cut. 65,536 names of one 100-byte tile of 8,192 by 8,192 are 4 x 10^12 samples (read, not run). Cure: refuse a grid
   whose last column or row lies outside the output (ISO/IEC 23008-12 has none), once the first tile's size is known: tw (columns - 1) >= width.
+
+- thumb_core heif.rs `decode`: a tile whose stream is larger than its box is decoded within hevc_core's room (67,108,864 pixels) and then refused, so ONE
+  such tile may hold more than `Host::hold` was told. Bounded, once a file; not cured.
+
+thumb_core was read whole again after the cures: lib, picture, heif, page, poster, strip, about, read, scale, cache, store. SR2086 is what it gave.
 
 ## The CAD readers' room
 

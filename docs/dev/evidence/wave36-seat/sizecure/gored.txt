@@ -236,3 +236,8 @@ GORED read.rs: 'self.size.min(self.compressed.len() as u64 * 4) as usize' -> 'se
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.02s
     error: test failed, to rerun pass `-p zip_core --test sizes_zip`
     reverted, bytes equal: True
+
+SR2086 (the tests were run on the file before the cure, which is the cure taken out)
+    test heif::tests::sizes_a_grids_pieces_are_counted ... FAILED      left: Err(NoPicture)  right: Err(TooLarge)
+    RED a_grid_is_counted_before_its_tiles: HANG, stopped after 20 s: SIZES file=8571 B
+    after the cure: both ok

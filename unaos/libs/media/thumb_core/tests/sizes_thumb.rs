@@ -48,3 +48,47 @@ fn a_strip_is_drawn_at_any_rate() {
     // 65,536 frames at this rate are 15 us of sound: no strip can be placed in it, and its length is all there is to say.
     eprintln!("{:?}", of(u32::MAX));
 }
+
+/// A host whose tiles cost nothing to decode: grey, of the size their box says.
+struct Grey(u64);
+
+impl thumb_core::Host for Grey {
+    fn video(&mut self, _: &demux_core::Track) -> Option<Box<dyn thumb_core::FirstPicture>> {
+        None
+    }
+    fn still(&mut self, item: &thumb_core::HeifItem, _: Option<thumb_core::Nclx>, _: &[u8]) -> Option<thumb_core::Rgba> {
+        let (w, h) = item.ispe?;
+        self.0 += w as u64 * h as u64;
+        Some(thumb_core::Rgba { w, h, rgba: vec![128; w as usize * h as usize * 4] })
+    }
+    fn bare_audio(&mut self, _: Arc<dyn demux_core::ReadAt>) -> Box<dyn audio_core::io::Read> {
+        unreachable!()
+    }
+}
+
+/// A photo of `w x h` whose tiles are all one item of `side x side`: under 200 KB whatever it says.
+fn grid(w: u32, h: u32, side: u32) -> Vec<u8> {
+    use demux_core::heif::build::{self, ItemSpec};
+    let (c, r) = (w.div_ceil(side), h.div_ceil(side));
+    let own = ItemSpec { kind: *b"grid", data: build::grid_data(r as u8, c as u8, w, h), props: vec![build::ispe(w, h)], dimg: vec![2; (c * r) as usize], construction: 1 };
+    build::still(1, &[own, ItemSpec { kind: *b"hvc1", data: vec![0; 64], props: vec![build::ispe(side, side)], ..Default::default() }])
+}
+
+/// SR2086: the tiles of a photo are counted together before the first is decoded.
+#[test]
+fn a_grid_is_counted_before_its_tiles() {
+    within("a_grid_is_counted_before_its_tiles", 20, 256, || grid(65_535, 65_535, 1024), |b| {
+        let mut host = Grey(0);
+        let t = make(Kind::Picture, Arc::new(b.to_vec()), &Caps::HOST, &Arc::new(AtomicBool::new(false)), &mut host);
+        assert!(matches!(t, Thumb::Nothing(thumb_core::Why::TooLarge)) && host.0 == 0, "{} pixels were decoded", host.0);
+    });
+}
+
+/// The largest photo a phone takes, 200 million pixels in tiles of 512, still has its picture.
+#[test]
+fn the_largest_phone_photo_is_made() {
+    let mut host = Grey(0);
+    let t = make(Kind::Picture, Arc::new(grid(16_320, 12_240, 512)), &Caps::HOST, &Arc::new(AtomicBool::new(false)), &mut host);
+    assert!(matches!(t, Thumb::Still { of: Some((16_320, 12_240)), .. }), "{t:?}");
+    assert!(host.0 * 4 < 1 << 30, "{} pixels: the bound is over four of these", host.0);
+}
