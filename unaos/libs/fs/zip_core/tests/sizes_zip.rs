@@ -56,10 +56,8 @@ fn a_stated_count_takes_no_memory() {
 
 // ---- SIZEREAD-2: the cure read again by another hand ----
 
-/// SR2110: an entry stored as it is that says one byte and names eight million: all of them are copied before the two are compared,
-/// past the caller's room.
+/// SR2110: an entry stored as it is that says one byte and names eight million: the two are compared before anything is copied.
 #[test]
-#[ignore = "red: LEDGER SR2110"]
 fn a_stored_entry_is_compared_before_it_is_copied() {
     let make = || {
         let mut w = Writer::new();
