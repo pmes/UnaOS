@@ -310,7 +310,7 @@ const STEP: u64 = 1 << 20;
 fn put(pin: &crate::fs::openobj::Pin, at: u64, bytes: &[u8]) -> i64 {
     let mut done = 0usize;
     while done < bytes.len() {
-        let n = (bytes.len() - done).min(4096);
+        let n = (bytes.len() - done).min(sys::WRITE_PIECE);
         match sys::pin(|| crate::fs::openobj::write_obj(pin, at + done as u64, &bytes[done..done + n])) {
             Ok(w) if w > 0 => done += w,
             Err(e) => return sys::errno(e, -EIO),
