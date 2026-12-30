@@ -1141,7 +1141,7 @@ pub fn tabular(s: &[u8]) -> bool {
 }
 
 /// FONTS2 (B650): the vendored faces' header facts the kernel checks its loaded slots against — (wire name,
-/// numGlyphs, unitsPerEm, hhea ascender / descender / lineGap), fontTools 4.69.1's reading of the pinned files
+/// numGlyphs, unitsPerEm, hhea ascender / descender / lineGap), fontTools 4.66.1's reading of the pinned files
 /// (`unaos/firmware/fonts.pins`; the host KAT rows in `font_core/tests/data/kat_data.rs` carry the rest).
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 const VENDORED_KAT: [(&str, u16, u16, [i16; 3]); 3] = [
