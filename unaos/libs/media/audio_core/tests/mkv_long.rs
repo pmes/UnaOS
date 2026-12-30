@@ -58,8 +58,10 @@ struct Way {
     cluster: usize,
     /// The sound's length in s; past it the film has pictures alone.
     sound: u64,
+    /// Where the sound begins, in s.
+    begins: u64,
 }
-const CUED: Way = Way { cues: true, points_at: None, duration: true, sized: true, cluster: CLUSTER, sound: FILM_S };
+const CUED: Way = Way { cues: true, points_at: None, duration: true, sized: true, cluster: CLUSTER, sound: FILM_S, begins: 0 };
 const BARE: Way = Way { cues: false, duration: false, ..CUED };
 const FPS: u64 = 24;
 const PACK: u64 = 1024;
@@ -103,6 +105,10 @@ fn cluster(i: u64, w: &Way, o: &mut Vec<u8>) {
         let all = w.sound * RATE;
         while p * PACK * FPS < (k + 1) * RATE && p * PACK < all {
             let n = PACK.min(all - p * PACK);
+            if p * PACK < w.begins * RATE {
+                p += 1;
+                continue;
+            }
             block(2, ms(p * PACK, RATE), true, n as usize * 2, &mut |o| o.extend((p * PACK..p * PACK + n).flat_map(|f| (f as i16).to_le_bytes())));
             p += 1;
         }
@@ -295,6 +301,115 @@ fn a_sound_much_shorter_than_its_film_is_opened_and_sought_in_few_reads() {
             n += pcm.frames as u64;
         }
         assert!((10 * RATE..=20 * RATE).contains(&n), "{n}");
+    }
+}
+
+/// MKVLATESOUND: a sound that begins an hour and a half into a film of three is found, and opened, without the film being read up to it.
+#[test]
+fn a_late_sound_is_opened_in_few_reads() {
+    for way in [CUED, BARE, Way { sized: false, ..BARE }] {
+        let begins = 5437;
+        let film = long(Way { begins, ..way });
+        let d = Demuxer::open_indexed_at(film.clone(), player()).unwrap_or_else(|e| panic!("{way:?}: {e}"));
+        film.read.store(0, Relaxed);
+        let first = (begins * RATE).div_ceil(PACK) * PACK;
+        let at = d.first_pts(1).expect("reads").expect("a sound");
+        assert!(at.abs_diff((first * 1_000_000_000 / RATE) as i64) <= 1_000_000, "{way:?}: {at}");
+        let found = film.read.swap(0, Relaxed);
+        let mut s = open_demuxed(d.share()).expect("the sound opens");
+        let open = film.read.swap(0, Relaxed);
+        let mut pcm = Pcm::default();
+        assert!(s.block(&mut pcm).expect("a block"));
+        assert_eq!((pcm.flt[0][0] * 32768.0) as i16, first as i16);
+        assert!(s.info().frames.expect("a length").abs_diff(TOTAL - first) < RATE, "{way:?}");
+        eprintln!("DEMUXSIZE a sound that begins at {begins} s, {way:?}: found by {found} B read, opened by {open}");
+        assert!(found < 256 << 20 && open < 300 << 20, "{way:?}: {found} {open}");
+    }
+}
+
+/// 20 s of pictures and sound a Block each; `edit` may change or take out a sound's Block (its number, its time in ms, relative to its Cluster).
+fn blocks(mut edit: impl FnMut(usize, i16) -> Option<i16>, o: &MkvOptions) -> (Vec<u8>, Vec<i16>) {
+    let pcm: Vec<i16> = (0..960_000).map(|i| (i as i16) | 1).collect();
+    let mut f = build::mkv(&[build::test_pattern_track(1, 160, 120, 25, 500, 25), build::pcm16_track(2, 48_000, 1, &pcm, 960)], o);
+    let whole = Demuxer::open(f.clone()).expect("opens");
+    let sound: Vec<usize> = whole.samples().iter().filter(|s| s.track_index == 1).map(|s| s.offset as usize).collect();
+    for (k, at) in sound.into_iter().enumerate() {
+        let rel = i16::from_be_bytes([f[at - 3], f[at - 2]]);
+        match edit(k, rel) {
+            Some(t) => f[at - 3..at - 1].copy_from_slice(&t.to_be_bytes()),
+            None => f[at - 4] = 0x83, // of a track that is not declared
+        }
+    }
+    (f, pcm)
+}
+
+fn all_of(s: &mut dyn Source) -> Vec<i16> {
+    let (mut p, mut out) = (Pcm::default(), Vec::new());
+    while s.block(&mut p).expect("a block") {
+        out.extend(p.flt[0][..p.frames].iter().map(|x| (x * 32768.0) as i16));
+    }
+    out
+}
+
+/// D39 of the review of 2784ecb04: a Cluster's false time, and a Block's, do not silence the sound, nor leave it late.
+#[test]
+fn a_false_time_does_not_silence_the_sound() {
+    for unknown in [false, true] {
+        let o = MkvOptions { cluster_blocks: 75, unknown_size_cluster: unknown, unknown_size_segment: unknown, ..Default::default() };
+        let (good, pcm) = blocks(|_, t| Some(t), &o);
+        let at: Vec<usize> = (0..good.len() - 4).filter(|&i| good[i..i + 4] == [0x1F, 0x43, 0xB6, 0x75]).collect();
+        let e7 = (at[6] + 4..at[6] + 16).find(|&i| good[i] == 0xE7 && good[i + 1] & 0xF0 == 0x80).expect("a Timestamp");
+        let n = (good[e7 + 1] & 15) as usize;
+        for bit in [0x80u8, 0x40] {
+            let mut f = good.clone();
+            f[e7 + 2] |= bit;
+            assert!(f != good && n >= 2);
+            let out = all_of(&mut *by_cluster(&f, u64::MAX).expect("opens").0);
+            let lost = out.iter().filter(|&&x| x == 0).count();
+            assert!(lost < 4_800 && out.len().abs_diff(pcm.len()) < 4_800, "unknown sizes {unknown}, bit {bit:#x}: {lost} silent of {}", out.len());
+            assert_eq!(out[900_000..], pcm[900_000 + pcm.len() - out.len()..], "unknown sizes {unknown}");
+        }
+        // one Block 30 s late, and one 3 s late: that much silence at most, and the sound is in time again
+        for (late, most) in [(30_000, 0), (3_000, 144_000)] {
+            let (f, _) = blocks(|k, t| Some(if k == 400 { t + late } else { t }), &o);
+            let out = all_of(&mut *by_cluster(&f, u64::MAX).expect("opens").0);
+            assert!(out.iter().filter(|&&x| x == 0).count() <= most, "{late} ms");
+            assert!(out.len().abs_diff(pcm.len()) <= 4_800 && out[900_000..940_000].iter().zip(&pcm[900_000..]).all(|(a, b)| a == b), "{late} ms: {}", out.len());
+        }
+    }
+}
+
+/// D40 of the same review: a call that lost one packet of 20 ms in every tenth: the sound does not run ahead.
+#[test]
+fn many_small_holes_do_not_add_up() {
+    let (f, pcm) = blocks(|k, t| (k % 10 != 9 || k > 990).then_some(t), &MkvOptions::default());
+    let out = all_of(&mut *by_cluster(&f, u64::MAX).expect("opens").0);
+    assert!(out.len().abs_diff(pcm.len()) <= 5_800, "{}", out.len());
+    // each frame that is heard is within a tenth of a second, and a packet, of its time (the frames are told apart mod 2^16)
+    for (i, &x) in out.iter().enumerate().filter(|(_, x)| **x != 0) {
+        let off = (x as u16).wrapping_sub(i as u16 | 1) as i16 as i32;
+        assert!((-960..=5_800).contains(&off), "frame {i} is {off} early");
+    }
+}
+
+/// D41 of the same review: times that lie at the end of 64 bits, at a rate of 4 GHz: no sum wraps.
+#[test]
+fn places_do_not_wrap() {
+    let bytes = |id: &[u8], b: &[u8]| el(id, b);
+    let head = bytes(&[0x1A, 0x45, 0xDF, 0xA3], &bytes(&[0x42, 0x82], b"matroska"));
+    let track = [bytes(&[0xD7], &[1]), bytes(&[0x83], &[2]), bytes(&[0x86], b"A_PCM/INT/LIT"), bytes(&[0xE1], &[bytes(&[0xB5], &4_000_000_000f64.to_be_bytes()), bytes(&[0x9F], &[1]), bytes(&[0x62, 0x64], &[16])].concat())].concat();
+    let at = |t: u64| bytes(&[0x1F, 0x43, 0xB6, 0x75], &[bytes(&[0xE7], &t.to_be_bytes()), bytes(&[0xA3], &[&[0x81, 0, 0, 0x80][..], &[1; 64]].concat())].concat());
+    for t in [1u64 << 62, i64::MAX as u64 - 2_000_000_000] {
+        let body = [bytes(&[0x15, 0x49, 0xA9, 0x66], &bytes(&[0x2A, 0xD7, 0xB1], &1u32.to_be_bytes())), bytes(&[0x16, 0x54, 0xAE, 0x6B], &bytes(&[0xAE], &track)), at(0), at(t), at(t + 1_000_000_000)].concat();
+        let f = [head.clone(), bytes(&[0x18, 0x53, 0x80, 0x67], &body)].concat();
+        let Ok((mut s, _)) = by_cluster(&f, u64::MAX) else { continue };
+        let mut p = Pcm::default();
+        for to in [0, u64::MAX, 1 << 62] {
+            let _ = s.seek(to);
+            for _ in 0..50 {
+                let _ = s.block(&mut p);
+            }
+        }
     }
 }
 

@@ -30,6 +30,10 @@ EDIT_CLIP, EDIT_FILE, EDIT_SHORT, EDIT_WAY, EDIT_TEXT, EXPORT_ROOM, and the func
 | SOUND_NOT_FOUND | declared, and no packet met where Stria looked | new |
 | SOUND_STOP_READ, _ROOM, _LARGE, _PARTS, _DAMAGED | the sound stopped before its end | new |
 
+Two sentences are in neither table: SLOW_WORDS (main.rs, "This computer is too slow to show every picture of this film.") and "This edit
+stopped." (edl/play.rs). Keep both where they are. Round 8 adds no sentence. FILM_SKIPPED is now also said when a hole in the sound is
+filled with 5 s because nothing around it agrees with it; EDIT_ROOM also when a file of the edit is refused memory (edl/source.rs `failed`).
+
 ## The sites
 
 | Site | Take |

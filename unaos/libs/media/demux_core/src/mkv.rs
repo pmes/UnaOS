@@ -799,7 +799,7 @@ pub(crate) fn parse_index(f: &mut Fetch, opts: &crate::OpenOptions) -> Result<Op
     }
     let (Some(cues), Some(cs)) = (cues, cues_start) else {
         // DEMUX-MKV-NOCUES (SR1474): no Cues: open by the head when the caller opted in, else the whole walk (today's)
-        return if opts.cueless_lazy || opts.by_cluster { probed_open(f, opts, format, seg.end, first_cluster, scale, duration_ticks, tracks, Vec::new()) } else { Ok(None) };
+        return if opts.cueless_lazy || opts.by_cluster { probed_open(f, opts, format, seg.end, seg.unknown, first_cluster, scale, duration_ticks, tracks, Vec::new()) } else { Ok(None) };
     };
     if opts.by_cluster {
         // DEMUXSIZE (SR10603): the Cues are hints there: what cannot be read of them is not used
@@ -807,7 +807,7 @@ pub(crate) fn parse_index(f: &mut Fetch, opts: &crate::OpenOptions) -> Result<Op
             Err(e @ Error::Read(_)) => return Err(e),
             r => r.unwrap_or_default(),
         };
-        return probed_open(f, opts, format, seg.end, first_cluster, scale, duration_ticks, tracks, index);
+        return probed_open(f, opts, format, seg.end, seg.unknown, first_cluster, scale, duration_ticks, tracks, index);
     }
     let data = f.region(cs, cues.end - cs, "Cues")?;
     let cues = rel(&cues, cs);
@@ -1095,11 +1095,62 @@ pub(crate) struct Probe {
     pub trust: bool,
     /// Damage was passed over ([`crate::Demuxer::damage`]): one record for every reader of the open.
     pub hurt: Damage,
+    /// DEMUXSIZE (SR10603): recordings put end to end: where each after the first begins, by position, and what its times are moved by.
+    pub parts: Vec<Part>,
 }
+
+/// One of several recordings in a file: its head's byte, and the ticks that put its times behind those of the one before.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Part {
+    pub pos: u64,
+    pub shift: i64,
+}
+
+/// The most joins an open keeps; and those it looks for before the film is played.
+const PARTS_MAX: usize = 1 << 14;
+const PARTS_OPEN: usize = 64;
+/// Clusters' times do not go back by more than this, nor does a recording that keeps its times begin later than this after the one before (ns).
+const APART_NS: u64 = 5_000_000_000;
+/// How many Clusters after one whose time leaps are asked whether it is so.
+const AHEAD: usize = 4;
 
 impl Spans {
     fn trust(&self) -> bool {
         self.probe.as_ref().is_some_and(|p| p.trust)
+    }
+    /// The ticks the times at byte `pos` are moved by.
+    fn shift(&self, pos: u64) -> i64 {
+        let Some(p) = self.probe.as_ref() else { return 0 };
+        p.parts.partition_point(|x| x.pos <= pos).checked_sub(1).map_or(0, |i| p.parts[i].shift)
+    }
+    /// The film's time of the time `ts` stated at `pos`.
+    fn film(&self, pos: u64, ts: u64) -> u64 {
+        (ts as i128 + self.shift(pos) as i128).clamp(0, u64::MAX as i128) as u64
+    }
+    /// More than one recording is known.
+    fn parted(&self) -> bool {
+        self.probe.as_ref().is_some_and(|p| !p.parts.is_empty())
+    }
+    fn apart(&self) -> u64 {
+        (APART_NS / self.scale.max(1)).max(1)
+    }
+    /// A recording's head was met at `head`, before the Cluster `v`; the film's time was `ended` (ns) there. What was known of the bytes
+    /// after it is not any more. `v` with its time in the film.
+    pub(crate) fn join(&mut self, head: u64, v: Visit, ended: i64) -> Visit {
+        let own = (v.ts as i128 - self.shift(v.pos) as i128).max(0);
+        let (end, apart) = ((ended.max(0) as u64).div_ceil(self.scale.max(1)) as i128, self.apart() as i128);
+        let shift = if (end..=end + apart).contains(&own) { 0 } else { (end - own).clamp(i64::MIN as i128, i64::MAX as i128) as i64 };
+        if let Some(p) = self.probe.as_mut() {
+            p.parts.truncate(p.parts.partition_point(|x| x.pos < head));
+            if p.parts.len() < PARTS_MAX && crate::put(&mut p.parts, Part { pos: head, shift }).is_ok() {
+                return Visit { ts: self.film(v.pos, own as u64), ..v };
+            }
+        }
+        v
+    }
+    /// A recording known to begin at `head`.
+    pub(crate) fn joined_at(&self, head: u64) -> bool {
+        self.probe.as_ref().is_some_and(|p| p.parts.binary_search_by_key(&head, |x| x.pos).is_ok())
     }
     /// The bytes `from..to` were passed over.
     fn hurt(&self, from: usize, to: usize) {
@@ -1124,6 +1175,10 @@ impl Damage {
     /// Damage was met.
     pub fn any(&self) -> bool {
         self.0.0.load(Relaxed)
+    }
+    /// A part of the film is missing, whatever its bytes were.
+    pub fn note(&self) {
+        self.0.0.store(true, Relaxed);
     }
     /// More than a tenth of the file was passed over.
     pub fn much(&self) -> bool {
@@ -1213,7 +1268,11 @@ fn cluster_in(f: &mut Fetch, p: usize, sp: &Spans, scan: bool) -> Result<Option<
     } else {
         if cl.end < seg_end {
             let n = (seg_end - cl.end).min(4);
-            let b = if scan { f.peek::<4>(cl.end).map(|(b, _)| b) } else { f.get(cl.end, n).map(|g| { let mut b = [0; 4]; b[..n].copy_from_slice(g); b }) };
+            let b = if scan && pr.trust {
+                f.peek::<HEAD>(cl.end).map(|(b, _)| [b[0], b[1], b[2], b[3]])
+            } else if scan {
+                f.peek::<4>(cl.end).map(|(b, _)| b)
+            } else { f.get(cl.end, n).map(|g| { let mut b = [0; 4]; b[..n].copy_from_slice(g); b }) };
             let Some(b) = soft(b)? else { return Ok(None) };
             if !read_id(&mut Reader::new(&b[..n])).is_ok_and(|id| SEGMENT_CHILDREN.contains(&id) || pr.trust && (id == ID_EBML || id == ID_SEGMENT)) {
                 return Ok(None);
@@ -1221,7 +1280,122 @@ fn cluster_in(f: &mut Fetch, p: usize, sp: &Spans, scan: bool) -> Result<Option<
         }
         Some(cl.end as u64)
     };
-    Ok(Some(Visit { pos: p as u64, ts, end }))
+    let ts = match end.filter(|_| pr.trust) {
+        Some(e) => false_time(f, sp, ts, e as usize, None)?.unwrap_or(ts),
+        None => ts,
+    };
+    Ok(Some(Visit { pos: p as u64, ts: sp.film(p as u64, ts), end }))
+}
+
+/// The bytes of a Cluster's head up to its time.
+const HEAD: usize = 40;
+
+/// The time the Cluster at `p` states (its first child but for a CRC-32 or a small Void), and where it ends; `None`: no such one is there.
+fn head_time(f: &mut Fetch, sp: &Spans, p: usize) -> Result<Option<(u64, Option<usize>)>, Error> {
+    if p.saturating_add(4) > sp.seg_end {
+        return Ok(None);
+    }
+    let (b, n) = f.peek::<HEAD>(p)?;
+    let b = &b[..n];
+    let head = |q: usize| -> Option<(u32, u64, usize)> {
+        let mut r = Reader::new(b.get(q..)?);
+        let id = read_id(&mut r).ok()?;
+        let (size, _) = read_vint(&mut r).ok()?;
+        Some((id, size, q + r.pos()))
+    };
+    let Some((ID_CLUSTER, size, mut q)) = head(0) else { return Ok(None) };
+    let end = if size == UNKNOWN { None } else { usize::try_from(size).ok().and_then(|s| (p + q).checked_add(s)) };
+    while let Some((id, size, body)) = head(q) {
+        match id {
+            ID_CLUSTER_TIMESTAMP if (1..=8).contains(&size) => {
+                return Ok(b.get(body..body + size as usize).map(|v| (v.iter().fold(0, |a, &x| a << 8 | x as u64), end)));
+            }
+            ID_CRC32 | ID_VOID | ID_POSITION | ID_PREV_SIZE if size < HEAD as u64 => q = body + size as usize,
+            _ => break,
+        }
+    }
+    Ok(None)
+}
+
+/// DEMUXSIZE (SR10603): is the time `ts` of a Cluster that ends at `end` a false one, held against the Clusters around it? Then the time of
+/// the next one that is not. `before`: when the film before it ended, if that is known. (All in the ticks of its own recording.) A time
+/// that leaps ahead is believed when the Clusters after it go on from there; one that falls back, when they do.
+fn false_time(f: &mut Fetch, sp: &Spans, ts: u64, end: usize, before: Option<u64>) -> Result<Option<u64>, Error> {
+    let far = sp.apart();
+    let past = |a: u64, b: u64| a > b.saturating_add(far); // a is far later than b
+    let Some((n, mut at)) = head_time(f, sp, end)? else { return Ok(None) };
+    match before {
+        Some(b) if past(b, ts) => Ok((!past(b, n) && !past(n, b.saturating_add(SPAN))).then_some(n)),
+        Some(b) if past(ts, b) => {
+            let mut n = Some(n);
+            for _ in 0..AHEAD {
+                let Some(t) = n else { break };
+                if past(ts, t) && !past(b, t) {
+                    return Ok(Some(t));
+                }
+                n = match at {
+                    Some(e) => head_time(f, sp, e)?.map(|(t, e)| {
+                        at = e;
+                        t
+                    }),
+                    None => None,
+                };
+            }
+            Ok(None)
+        }
+        Some(_) => Ok(None),
+        None if past(ts, n) && n > far => {
+            // this one or the next: the one after says; a time near 0 is another recording's beginning
+            let after = match at {
+                Some(e) => head_time(f, sp, e)?,
+                None => None,
+            };
+            Ok(after.is_some_and(|(t, _)| past(ts, t)).then_some(n))
+        }
+        None => Ok(None),
+    }
+}
+
+/// The ticks a Cluster's Blocks can lie apart: their times are 16 bits.
+const SPAN: u64 = 1 << 16;
+
+/// DEMUXSIZE (SR10603): where in `[from, to)` another recording's head begins: an EBML element, and a Segment after it.
+pub(crate) fn head_in(f: &mut Fetch, from: usize, to: usize) -> Result<Option<usize>, Error> {
+    let to = to.min(f.len());
+    let mut p = from;
+    while p.saturating_add(4) <= to {
+        let n = (to - p).min(crate::at::READ_AHEAD);
+        let hits: Vec<usize> = {
+            let b = f.region(p, n, "a recording's head")?;
+            let mut v = Vec::new();
+            for i in (0..=n - 4).filter(|&i| b[i..i + 4] == ID_EBML.to_be_bytes()) {
+                crate::put(&mut v, p + i)?;
+            }
+            v
+        };
+        for h in hits {
+            if recording(f, h)?.is_some() {
+                return Ok(Some(h));
+            }
+        }
+        p += n - 3;
+    }
+    Ok(None)
+}
+
+/// The Segment of the recording whose EBML header is at `p`.
+fn recording(f: &mut Fetch, p: usize) -> Result<Option<El>, Error> {
+    let len = f.len();
+    let Some(mut e) = soft(el_at(f, p, len))?.filter(|e| e.id == ID_EBML && !e.unknown && e.end - e.body < 4096) else { return Ok(None) };
+    for _ in 0..4 {
+        let Some(n) = soft(el_at(f, e.end, len))? else { return Ok(None) };
+        match n.id {
+            ID_SEGMENT => return Ok(Some(n)),
+            ID_VOID | ID_CRC32 if !n.unknown => e = n,
+            _ => return Ok(None),
+        }
+    }
+    Ok(None)
 }
 
 /// DEMUXSIZE (SR10603): the most Clusters a cue-less open remembers (4,194,304 of 56 bytes, asked fallibly).
@@ -1287,26 +1461,42 @@ fn scan(f: &mut Fetch, from: usize, to: usize, sp: &Spans, near: bool, first: bo
 /// SR1474: the next Cluster at or after `pos` by the Segment's own sizes (the full walk's rule: a Cluster where an element
 /// ends; Cues, Tags, Void skipped); `None` at the Segment's end or an unknown-size non-Cluster.
 /// By Cluster ([`Probe::trust`]) damage in the way is passed over, up to the next Cluster there is.
-pub(crate) fn next_visit(f: &mut Fetch, sp: &Spans, pos: usize) -> Result<Option<Visit>, Error> {
+/// `ended`: the film's time (ns) at `pos`, when it is known: whether what lies behind the last Cluster is missed.
+pub(crate) fn next_visit(f: &mut Fetch, sp: &Spans, pos: usize, ended: Option<i64>) -> Result<Option<Visit>, Error> {
     let mut at = pos;
     match step(f, sp, &mut at) {
         Err(e) if !sp.trust() || !damage(&e) => Err(e),
-        Ok(None) if sp.trust() && at.saturating_add(4) <= sp.seg_end => over_damage(f, sp, at),
-        Err(_) => over_damage(f, sp, at),
+        Ok(None) if sp.trust() && at.saturating_add(4) <= sp.seg_end => over_damage(f, sp, at, ended),
+        Err(_) => over_damage(f, sp, at, ended),
         r => r,
     }
 }
 
-/// The next Cluster after the damaged bytes at `at`. A tail of zeros is no damage, nor is a short one of anything (a tag some tool put
-/// behind the film).
-fn over_damage(f: &mut Fetch, sp: &Spans, at: usize) -> Result<Option<Visit>, Error> {
+/// The next Cluster after the damaged bytes at `at`.
+fn over_damage(f: &mut Fetch, sp: &Spans, at: usize, ended: Option<i64>) -> Result<Option<Visit>, Error> {
     let v = resync(f, at, sp.seg_end, sp, true)?;
-    if v.is_some() || sp.seg_end - at > TAIL && !f.all_zero(at)? {
-        sp.hurt(at, v.map_or(sp.seg_end, |v| v.pos as usize));
+    let to = match v {
+        Some(v) => head_in(f, at, v.pos as usize)?.unwrap_or(v.pos as usize),
+        None if missed(f, sp, at, ended)? => sp.seg_end,
+        None => at,
+    };
+    if to > at {
+        sp.hurt(at, to);
     }
     Ok(v)
 }
-const TAIL: usize = 4096;
+
+/// No Cluster begins in the bytes from `at` to the end: is a part of the film missing there? What some tool put behind a whole film is no
+/// damage. The film's stated length tells; where it states none, more bytes than a tag has. Zeros are never.
+fn missed(f: &mut Fetch, sp: &Spans, at: usize, ended: Option<i64>) -> Result<bool, Error> {
+    let Some(ended) = ended else { return Ok(false) };
+    let short = match sp.declared {
+        Some(d) if sp.shift(at as u64) == 0 && !sp.parted() => (ended.max(0) as u64).saturating_add(APART_NS / 5) < d,
+        _ => sp.seg_end - at > (sp.seg_end / 16).clamp(TAIL, 16 * TAIL),
+    };
+    Ok(short && !f.all_zero(at)?)
+}
+const TAIL: usize = 64 * 1024;
 
 /// [`next_visit`] to the first element that is not well formed: `pos` is where it is.
 fn step(f: &mut Fetch, sp: &Spans, pos: &mut usize) -> Result<Option<Visit>, Error> {
@@ -1320,7 +1510,8 @@ fn step(f: &mut Fetch, sp: &Spans, pos: &mut usize) -> Result<Option<Visit>, Err
                 return Err(Error::Invalid(NOT_A_CLUSTER));
             }
             if let Some(ts) = cluster_ts(f, &e)? {
-                return Ok(Some(Visit { pos: *pos as u64, ts, end: (!e.unknown).then_some(e.end as u64) }));
+                let ts = if e.unknown { ts } else { false_time(f, sp, ts, e.end, None)?.unwrap_or(ts) };
+                return Ok(Some(Visit { pos: *pos as u64, ts: sp.film(*pos as u64, ts), end: (!e.unknown).then_some(e.end as u64) }));
             }
             if e.unknown {
                 return Err(Error::Invalid(NOT_A_CLUSTER));
@@ -1438,7 +1629,7 @@ pub(crate) fn probe_find(f: &mut Fetch, sp: &Spans, known: &[Visit], start: Opti
             None => !trust || left <= NEAR || probes >= PROBES,
         };
         if near {
-            let v = if lo.end.is_some() { next_visit(f, sp, next_pos as usize)? } else { resync(f, next_pos as usize, hi_pos as usize, sp, true)? };
+            let v = if lo.end.is_some() { next_visit(f, sp, next_pos as usize, None)? } else { resync(f, next_pos as usize, hi_pos as usize, sp, true)? };
             let Some(v) = v else { break };
             found_one(found, v)?;
             if over(&v, &lo) {
@@ -1486,7 +1677,7 @@ pub(crate) fn probe_find(f: &mut Fetch, sp: &Spans, known: &[Visit], start: Opti
             v = match known.binary_search_by_key(&end, |x| x.pos) {
                 Ok(i) => known[i],
                 Err(_) => {
-                    let Some(n) = next_visit(f, sp, end as usize)? else { break };
+                    let Some(n) = next_visit(f, sp, end as usize, None)? else { break };
                     found_one(found, n)?;
                     n
                 }
@@ -1527,7 +1718,9 @@ fn found_one(found: &mut Vec<Visit>, v: Visit) -> Result<(), Error> {
 /// SR1474: one Cluster at `pos` read into its tracks' samples, and where it ends. Each track's last sample takes the
 /// full walk's duration: the next Cluster's first block per track is peeked ([`PEEK_BLOCKS`] at most); the last Cluster's
 /// take the declared Duration's rule, as the full walk's do.
-pub(crate) fn load_cluster(f: &mut Fetch, sp: &Spans, pos: usize, room: &mut Room) -> Result<(Vec<Vec<Sample>>, u64), Error> {
+/// DEMUXSIZE (SR10603): `before`: when the film before it ended (ns), if that is known. A false time ([`false_time`]) is put right: the Cluster
+/// then ends where the next one begins, and the time (ticks) it begins at is the third answer; and the times are the film's ([`Part`]).
+pub(crate) fn load_cluster(f: &mut Fetch, sp: &Spans, pos: usize, room: &mut Room, before: Option<i64>) -> Result<(Vec<Vec<Sample>>, u64, Option<u64>), Error> {
     let mut ts: Vec<TrackState> = sp
         .tracks
         .iter()
@@ -1545,8 +1738,17 @@ pub(crate) fn load_cluster(f: &mut Fetch, sp: &Spans, pos: usize, room: &mut Roo
             // DEMUXSIZE (SR10603): what is before the damage is played, and the film goes on at the Cluster's own end when an element of
             // the Segment begins there, else at the next Cluster there is
             let good = !e.unknown && begins(f, e.end, sp.seg_end, false)?;
-            let end = if good { e.end } else { resync(f, at, sp.seg_end, sp, true)?.map_or(sp.seg_end, |v| v.pos as usize) };
-            sp.hurt(at, end);
+            let next = if good { None } else { resync(f, at, sp.seg_end, sp, true)? };
+            let end = match next {
+                _ if good => e.end,
+                Some(v) => head_in(f, at, v.pos as usize)?.unwrap_or(v.pos as usize),
+                None => sp.seg_end,
+            };
+            let shift = sp.shift(pos as u64).saturating_mul(sp.scale as i64);
+            let ended = ts.iter().flat_map(|t| &t.samples).map(|s| s.pts.saturating_add(s.duration as i64)).max().map(|t| t.saturating_add(shift));
+            if good || next.is_some() || missed(f, sp, at, ended.or(before))? {
+                sp.hurt(at, end);
+            }
             // a Block that reached over the next Cluster was damage too
             for t in &mut ts {
                 let n = t.samples.partition_point(|s| s.offset + s.size as u64 <= end as u64);
@@ -1577,16 +1779,128 @@ pub(crate) fn load_cluster(f: &mut Fetch, sp: &Spans, pos: usize, room: &mut Roo
         }
         q = n.end;
     }
+    let shift = sp.shift(pos as u64).saturating_mul(sp.scale as i64);
+    let mut right = None;
+    if strict {
+        right = put_right(f, sp, &e, end, &mut ts, &counts, before.map(|b| b.saturating_sub(shift)))?;
+    }
     let mut out = Vec::with_capacity(ts.len());
     for (i, (mut t, n)) in ts.into_iter().zip(counts).enumerate() {
-        fill_durations(&mut t.samples, &t.has_duration, if last { sp.declared } else { None })?;
+        fill_durations(&mut t.samples, &t.has_duration, if last && sp.shift(pos as u64) == 0 { sp.declared } else { None })?;
         t.samples.truncate(n);
+        if shift != 0 {
+            t.samples.iter_mut().for_each(|s| (s.pts, s.dts) = (s.pts.saturating_add(shift), s.dts.saturating_add(shift)));
+        }
         for s in t.samples.iter_mut() {
             s.track_index = i;
         }
         out.push(t.samples);
     }
-    Ok((out, end as u64))
+    Ok((out, end as u64, right.map(|t| sp.film(pos as u64, t))))
+}
+
+/// The samples of the Cluster `e` (`counts` of each track's; the next Cluster's first ones are behind them) at the time its neighbours give
+/// it, when its own is a false one. Nothing is read when the times go on from Cluster to Cluster.
+fn put_right(f: &mut Fetch, sp: &Spans, e: &El, end: usize, ts: &mut [TrackState], counts: &[usize], before: Option<i64>) -> Result<Option<u64>, Error> {
+    let own = || ts.iter().zip(counts).map(|(t, &n)| &t.samples[..n]);
+    let (Some(from), Some(to)) = (own().flatten().map(|s| s.pts).min(), own().flatten().map(|s| s.pts).max()) else { return Ok(None) };
+    let next = ts.iter().zip(counts).flat_map(|(t, &n)| &t.samples[n..]).map(|s| s.pts).min();
+    let near = |a: i64, b: i64| a.abs_diff(b) <= APART_NS;
+    if next.is_some_and(|n| near(n, to)) && before.is_none_or(|b| near(b, from)) || next.is_none() && before.is_none() {
+        return Ok(None);
+    }
+    let ends = ends(own()).unwrap_or(to);
+    let ticks = |ns: i64| ns.max(0) as u64 / sp.scale.max(1);
+    let by = match cluster_ts(f, e)? {
+        Some(t) if next.is_some() => match false_time(f, sp, t, end, before.map(ticks))? {
+            Some(n) => (n.saturating_mul(sp.scale).min(i64::MAX as u64) as i64).saturating_sub(ends),
+            None => return Ok(None),
+        },
+        // the last one, later than the film is long
+        _ => match (before, sp.declared) {
+            (Some(b), Some(d)) if !sp.parted() && !near(b, from) && from as i128 > d as i128 + APART_NS as i128 => b.saturating_sub(from),
+            _ => return Ok(None),
+        },
+    };
+    for (t, &n) in ts.iter_mut().zip(counts) {
+        t.samples[..n].iter_mut().for_each(|s| (s.pts, s.dts) = (s.pts.saturating_add(by), s.dts.saturating_add(by)));
+    }
+    Ok(Some(ticks(from.saturating_add(by))))
+}
+
+/// DEMUXSIZE (SR10603): the recordings put end to end behind the first one, as far as an open can tell ([`PARTS_OPEN`] at most; the others are
+/// met as they are played): after a Segment that states its size, by the heads themselves; else (`probe`) where the Clusters' times go
+/// back. Each one's times are put behind the last Cluster of the one before.
+fn joins(f: &mut Fetch, sp: &mut Spans, first: Visit, sized: Option<usize>, probe: Option<&Visit>, last_scan: u64) -> Result<(), Error> {
+    let mut heads: Vec<usize> = Vec::new();
+    if let Some(mut at) = sized {
+        while let Some(seg) = recording(f, at)?.filter(|_| heads.len() < PARTS_OPEN) {
+            crate::put(&mut heads, at)?;
+            if seg.unknown {
+                break;
+            }
+            at = seg.end;
+        }
+    }
+    if let Some(last) = probe.filter(|l| l.pos > first.pos) {
+        let mut met = Vec::new();
+        crate::put(&mut met, first)?;
+        for i in 1..8u64 {
+            let at = first.pos + ((last.pos - first.pos) as u128 * i as u128 / 8) as u64;
+            if at > met[met.len() - 1].pos {
+                met.extend(resync(f, at as usize, last.pos as usize, sp, false)?);
+            }
+        }
+        met.push(*last);
+        for w in met.windows(2).filter(|w| w[1].ts.saturating_add(sp.apart()) < w[0].ts) {
+            // the Cluster the times go back at: `a` is before it, `b` is it or after it
+            let (mut a, mut b, mut to) = (w[0], w[1], w[1].pos);
+            for _ in 0..PROBES {
+                let mid = a.pos + (to - a.pos) / 2;
+                if mid <= a.pos {
+                    break;
+                }
+                match resync(f, mid as usize, to as usize, sp, false)? {
+                    None => to = mid,
+                    Some(v) if v.ts >= w[0].ts => a = v,
+                    Some(v) => (b, to) = (v, mid),
+                }
+            }
+            if let Some(h) = head_in(f, a.pos as usize, b.pos as usize)? {
+                crate::put(&mut heads, h)?;
+            }
+        }
+    }
+    let mut from = first;
+    for h in heads {
+        let part = Spans { seg_end: h, ..sp.clone() };
+        let last = match last_visit(f, &part, from.pos as usize, last_scan)? {
+            Some(v) => v,
+            None => probe_find(f, &part, &[from], None, u64::MAX, &mut Vec::new())?,
+        };
+        let per = load_cluster(f, sp, last.pos as usize, &mut Room::new(f, false), None)?.0;
+        let (Some(ended), Some(v)) = (ended(&per), next_visit(f, sp, h, None)?) else { return Ok(()) };
+        from = sp.join(h as u64, v, ended);
+    }
+    Ok(())
+}
+
+/// When the last of these samples ends (ns).
+pub(crate) fn ended(per: &[Vec<Sample>]) -> Option<i64> {
+    ends(per.iter().map(|v| &v[..]))
+}
+
+/// [`ended`] of each track's samples. The last one of a track is as long as the others are apart when it has no length, or a much longer one:
+/// where the file states none it is the way to the next Cluster's time, or to the end, over whatever is missing between.
+fn ends<'a>(per: impl Iterator<Item = &'a [Sample]>) -> Option<i64> {
+    per.filter_map(|s| {
+        let (first, last) = (s.iter().map(|s| s.pts).min()?, s.iter().max_by_key(|s| s.pts)?);
+        let apart = last.pts.saturating_sub(first).max(0) as u64 / (s.len() as u64 - 1).max(1);
+        let most = if apart == 0 { APART_NS } else { apart.saturating_mul(4) };
+        let long = if (1..=most).contains(&last.duration) { last.duration } else { apart };
+        Some(last.pts.saturating_add(long.min(i64::MAX as u64) as i64))
+    })
+    .max()
 }
 
 /// SR1474: the last validated Cluster within `scan` bytes of the Segment's end (scanned backwards in windows).
@@ -1619,6 +1933,7 @@ fn probed_open(
     opts: &crate::OpenOptions,
     format: Format,
     seg_end: usize,
+    unsized_segment: bool,
     first_cluster: usize,
     scale: u64,
     duration_ticks: Option<f64>,
@@ -1626,28 +1941,42 @@ fn probed_open(
     index: Vec<IndexPoint>,
 ) -> Result<Option<IndexedOpen>, Error> {
     let declared = duration_ticks.map(|d| round_f64(d * scale as f64));
-    let sp = Spans {
-        seg_end,
+    // DEMUXSIZE (SR10603): another recording may lie behind a Segment that states its size
+    let sized = (opts.by_cluster && seg_end < f.len()).then_some(seg_end);
+    let sized = match sized {
+        Some(p) if recording(f, p)?.is_some() => Some(p),
+        _ => None,
+    };
+    let mut declared = declared;
+    let mut sp = Spans {
+        seg_end: if sized.is_some() { f.len() } else { seg_end },
         scale,
         tracks: tracks.iter().map(|t| t.track.bare()).collect(),
         default_durations: tracks.iter().map(|t| t.default_duration).collect(),
         declared,
-        probe: Some(Probe { window: opts.resync_window as usize, max: opts.resync_max, numbers: tracks.iter().map(|t| t.track.id as u64).collect(), trust: opts.by_cluster, hurt: Damage::default() }),
+        probe: Some(Probe { window: opts.resync_window as usize, max: opts.resync_max, numbers: tracks.iter().map(|t| t.track.id as u64).collect(), trust: opts.by_cluster, hurt: Damage::default(), parts: Vec::new() }),
     };
     let first = match cluster_at(f, first_cluster, &sp)? {
         Some(v) => v,
         None if !opts.by_cluster => return Ok(None),
         None => {
             // DEMUXSIZE (SR10603): the first Cluster there is, by the Segment's sizes, else by its bytes
-            let by_size = soft(next_visit(f, &sp, first_cluster))?.flatten();
+            let by_size = soft(next_visit(f, &sp, first_cluster, None))?.flatten();
             let v = match by_size {
                 Some(v) => Some(v),
-                None => soft(resync(f, first_cluster.saturating_add(4), seg_end, &sp, false))?.flatten(),
+                None => soft(resync(f, first_cluster.saturating_add(4), sp.seg_end, &sp, false))?.flatten(),
             };
             let Some(v) = v else { return Ok(None) };
             v
         }
     };
+    if opts.by_cluster && (sized.is_some() || declared.is_none() && unsized_segment) {
+        let last = if sized.is_none() { last_visit(f, &sp, first_cluster, opts.last_scan)? } else { None };
+        soft(joins(f, &mut sp, first, sized, last.as_ref(), opts.last_scan))?;
+        if sp.parted() {
+            declared = None; // that of the first one
+        }
+    }
     let mut visits = alloc::vec![first];
     let mut scanned_ns = None;
     if declared.is_none() {
@@ -1664,7 +1993,7 @@ fn probed_open(
             }
         };
         if let Some(v) = last {
-            let per = match load_cluster(f, &sp, v.pos as usize, &mut Room::new(f, false)) {
+            let per = match load_cluster(f, &sp, v.pos as usize, &mut Room::new(f, false), None) {
                 Err(e) if !opts.by_cluster || matches!(e, Error::Read(_)) => return Err(e),
                 r => r.map(|r| r.0).unwrap_or_default(), // by Cluster: the length is not known, the film plays
             };

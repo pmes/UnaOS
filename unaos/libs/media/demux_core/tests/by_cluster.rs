@@ -373,17 +373,82 @@ fn ff_damage_does_not_end_the_film() {
     }
 }
 
-/// Two browser recordings put end to end: the second one is met too, and nothing is said to be damaged.
+/// D38 of the review of 2784ecb04: recordings put end to end with `cat`, from a browser (no sizes, no Duration) and from a muxer (sizes,
+/// Cues): the second one's pictures and sound go on from where the first ended, in the length, in play and in a seek; so does a third.
 #[test]
 fn a_recording_put_behind_another_is_played() {
-    let one = film(&MkvOptions { unknown_size_cluster: true, unknown_size_segment: true, duration: false, ..Default::default() }, 25);
-    let all = packets(&mut held(one.clone()), usize::MAX);
-    let mut d = held([&one[..], &one[..]].concat());
+    let bare = MkvOptions { unknown_size_cluster: true, unknown_size_segment: true, duration: false, ..Default::default() };
+    for (name, o) in [("no sizes", bare.clone()), ("sizes", MkvOptions::default()), ("sizes, no Cues", MkvOptions { cues: false, ..Default::default() })] {
+        let one = film(&o, 25);
+        let all = packets(&mut held(one.clone()), usize::MAX);
+        let what = |v: &[Packet], by: i64| v.iter().map(|p| (p.track, p.pts + by, p.data.clone())).collect::<Vec<_>>();
+        for n in [2, 3] {
+            let f = one.repeat(n);
+            let mut d = held(f.clone());
+            assert_eq!(d.duration_ns(), n as u64 * 10_000_000_000, "{name}");
+            let got = packets(&mut d, usize::MAX);
+            assert_eq!(got.len(), n * all.len(), "{name}");
+            for k in 0..n {
+                assert!(what(&got[k * all.len()..][..all.len()], 0) == what(&all, k as i64 * 10_000_000_000), "{name}: recording {k} of {n}");
+            }
+            assert!(!hurt(&d), "{name}");
+            // sought in the open that played it, and in a new one
+            for d in [&mut d, &mut held(f)] {
+                for t in [15i64, 3, 10, 19, 9, 0] {
+                    for ti in 0..2 {
+                        assert_eq!(d.try_seek_track(ti, t * 1_000_000_000), Ok(Some(t * 1_000_000_000)), "{name}: track {ti} to {t} s");
+                    }
+                    assert_eq!(packets(d, usize::MAX).last(), got.last(), "{name}: from {t} s");
+                }
+            }
+        }
+    }
+    // a short one behind a long one is met as the film is played
+    let pcm: Vec<i16> = (0..48_000).map(|i| i as i16).collect();
+    let short = build::mkv(&[build::test_pattern_track(1, 160, 120, 25, 25, 25), build::pcm16_track(2, 48_000, 1, &pcm, 960)], &bare);
+    let long = film(&bare, 25);
+    let mut d = held([&long[..], &short, &long, &short].concat());
     let got = packets(&mut d, usize::MAX);
-    assert_eq!(got.len(), 2 * all.len());
-    let what = |v: &[Packet]| v.iter().map(|p| (p.track, p.pts, p.data.clone())).collect::<Vec<_>>();
-    assert!(what(&got[..all.len()]) == what(&all) && what(&got[all.len()..]) == what(&all));
-    assert!(!hurt(&d));
+    for track in [1, 2] {
+        let t: Vec<i64> = got.iter().filter(|p| p.track == track).map(|p| p.pts).collect();
+        assert!(t.windows(2).all(|w| (1..=41_000_000).contains(&(w[1] - w[0]))), "track {track}");
+        assert!(*t.last().unwrap() > 21_900_000_000);
+    }
+}
+
+/// D39 of the same review: one Cluster's Timestamp is a false one, far too late, a minute too late, or too early: its pictures and its sound
+/// are at the times its neighbours give, and nothing after it is moved.
+#[test]
+fn a_false_time_is_put_right_by_the_clusters_around_it() {
+    for unknown in [true, false] {
+        let good = film(&MkvOptions { cluster_blocks: 25, unknown_size_cluster: unknown, unknown_size_segment: unknown, duration: !unknown, ..Default::default() }, 25);
+        let all = packets(&mut held(good.clone()), usize::MAX);
+        let at = clusters(&good);
+        for k in [at.len() - 5, at.len() / 2] {
+            // the Timestamp's own bytes
+            let e7 = (at[k] + 4..at[k] + 16).find(|&i| good[i] == 0xE7 && (0x81..=0x88).contains(&good[i + 1])).expect("a Timestamp");
+            let n = (good[e7 + 1] & 15) as usize;
+            assert!(n >= 2);
+            let was = good[e7 + 2..e7 + 2 + n].iter().fold(0u64, |a, &b| a << 8 | b as u64);
+            for t in [was + 40_000, was | 0x8000, 0] {
+                let name = format!("unknown sizes {unknown}, Cluster {k}: {was} as {t}");
+                if was < 6_000 && t == 0 {
+                    continue; // so little is not told from a slip
+                }
+                let mut f = good.clone();
+                f[e7 + 2..e7 + 2 + n].copy_from_slice(&t.to_be_bytes()[8 - n..]);
+                let mut d = held(f);
+                let got = packets(&mut d, usize::MAX);
+                assert_eq!(got.len(), all.len(), "{name}");
+                for (a, b) in got.iter().zip(&all) {
+                    assert!((a.track, &a.data) == (b.track, &b.data) && a.pts.abs_diff(b.pts) <= 60_000_000, "{name}: {} is {}", b.pts, a.pts);
+                }
+                for s in [2_000_000_000i64, 9_000_000_000] {
+                    assert_eq!(d.try_seek_track(0, s), Ok(Some(s)), "{name}");
+                }
+            }
+        }
+    }
 }
 
 /// A tag some tool put behind the film is not part of it.
@@ -394,6 +459,32 @@ fn a_short_tail_is_no_damage() {
     f.extend([&b"TAG"[..], &[0x20; 125]].concat());
     let mut d = held(f);
     assert!(packets(&mut d, usize::MAX) == all);
+    assert!(!hurt(&d));
+}
+
+/// D44 of the review of 2784ecb04: 5 KiB, and 60, of another program's data behind a whole film are no damage; a film whose last part is
+/// wrecked is damaged.
+#[test]
+fn a_tail_behind_a_whole_film_is_no_damage() {
+    let junk: Vec<u8> = (0..60_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+    for duration in [true, false] {
+        for unknown in [true, false] {
+            let good = film(&MkvOptions { cluster_blocks: 25, unknown_size_cluster: unknown, unknown_size_segment: true, duration, ..Default::default() }, 25);
+            let all = packets(&mut held(good.clone()), usize::MAX);
+            for n in [5 << 10, junk.len()] {
+                let mut d = held([&good[..], &junk[..n]].concat());
+                let got = packets(&mut d, usize::MAX);
+                assert!(got.len() == all.len() && !hurt(&d), "{n} B, a Duration {duration}, unknown sizes {unknown}: {} of {}", got.len(), all.len());
+            }
+            let at = clusters(&good);
+            let mut f = good.clone();
+            let from = at[at.len() * 2 / 3];
+            f[from..].iter_mut().zip(junk.iter().cycle()).for_each(|(a, b)| *a = *b);
+            let mut d = held(f);
+            packets(&mut d, usize::MAX);
+            assert!(hurt(&d) || !duration, "a Duration {duration}, unknown sizes {unknown}");
+        }
+    }
 }
 
 /// A track that ended long before: a search that goes back `within` bytes at most says so, its cursor in the target's Cluster; and the

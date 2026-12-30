@@ -236,3 +236,25 @@ Last run (host, debug, 19 min 56 s): demux_core, audio_core and thumb_core, 59 s
 timeline_core, gneiss_pal, stria, facet. Not run: the player, any boot. Kernel road: `probe`, `each`, `first`, `box_at`, `box_head`, `read_id`,
 `read_vint` cut out of a42ea0561 and of this tree and compared: the same text; mime.rs, read.rs, mp4.rs, audio_core/src/lib.rs and
 unaos/crates/kernel are not in the diff.
+
+ROUND 8 (review of 2784ecb04: D38-D44, MKVLATESOUND).
+Loops added or changed:
+  mkv.rs head_time         children of a Cluster within 40 bytes, forward
+  mkv.rs false_time        4 Clusters ahead at most, by their sizes
+  mkv.rs head_in           32 KiB a turn less 3, to `to`; run over the bytes between two Clusters only
+  mkv.rs recording         4 elements
+  mkv.rs joins             64 heads at most; or 8 probes, and a bisection (128 turns, each halves) for each time that goes back
+  mkv.rs put_right, ends   over one Cluster's samples
+  lib.rs first_by_cluster  the last Cluster, 15 places, then halves down to 20 s, then Cluster by Cluster
+  container.rs goes_on     256 packets at most, each kept to be played
+  container.rs look        a packet passed over takes from `given`, which is what the holes were given since the last seek
+A join is kept as 16 bytes, 16,384 of them at most, asked fallibly.
+D39: an inserted silence that the next Block's time does not bear out is 5 s at most. One that it does (the whole film leaps there) is as long
+as the leap: 5 s of it would put the sound ahead of its pictures in the player, and in every edit and export, which count frames.
+BYTES (audio_core mkv_long, the 3 h film, its sound from 1 h 30 min 37 s on): found by 151,539,200 B read
+(Cues), 159,898,128 (none), 236,106,828 (Clusters of no size); the sound opened, that search in it, by 159,043,072, 168,805,280, 260,545,491.
+Last run (host, debug, 22 min 15 s): demux_core, audio_core and thumb_core, 59 suites, 377 passed, 3 failed, 4 ignored. The three are
+thumb_core's `thumbs` cases whose vectors are not staged here. Type-checked: kernel and user-stria on both arches. The new tests were not run on
+the sources before this round. Not run: the player (D38's pictures, `Sound::beside`, D42's sentence), any boot, the dependents. Kernel road: the
+seven functions cut out of 2784ecb04 and of this tree are the same text, and so are `Format`, `TrackKind`, `Error`; mime.rs, read.rs, mp4.rs,
+audio_core/src/lib.rs and unaos/crates/kernel are not in the diff.

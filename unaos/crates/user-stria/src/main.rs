@@ -715,7 +715,7 @@ impl Session {
                 match audio_core::container::open_demuxed(d.share()).map(audio_core::Decoder::from_source) {
                     Ok(dec) => match Sound::new(dec) {
                         Ok(snd) => {
-                            s.sound = Some(snd);
+                            s.sound = Some(snd.beside(&d, video.as_ref().map(|(_, v, first)| v.to_ns(*first))));
                             s.share = Some(d.share());
                         }
                         Err(e) => mute = Some((e, words::FILM_MUTE)),

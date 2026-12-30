@@ -131,6 +131,21 @@ fn origin(d: &Demuxer, i: usize) -> Result<i64, demux_core::Error> {
     Ok(d.first_pts(i)?.map_or(0, |p| d.tracks()[i].timebase.to_ns(p)))
 }
 
+/// A file of the edit that failed: a lack of memory is not the file's fault (DEMUXSIZE SR10603).
+fn failed(why: demux_core::Why, text: String) -> Error {
+    match why {
+        demux_core::Why::Memory => Error::Room { what: "file", need: 0, free: 0 },
+        _ => Error::Demux(text),
+    }
+}
+
+fn sound_failed(e: audio_core::Error) -> Error {
+    match audio_core::container::why(&e) {
+        w @ (demux_core::Why::Memory | demux_core::Why::Unread) => failed(w, alloc::format!("{}", e)),
+        _ => Error::Decode(alloc::format!("{:?}", e)),
+    }
+}
+
 /// Nanoseconds of `k` frames at `rate` (floor).
 fn ns_of(k: u64, rate: u32) -> i64 {
     (k as i128 * 1_000_000_000 / rate.max(1) as i128) as i64
@@ -364,7 +379,7 @@ impl VideoRun for VRun {
     fn pull(&mut self) -> Result<Option<Pic>, Error> {
         loop {
             // a read fault is the run's error (`edl stop`), never its end
-            let Some(p) = self.dmx.try_next_packet().map_err(|e| Error::Demux(alloc::format!("{}", e)))? else { break };
+            let Some(p) = self.dmx.try_next_packet().map_err(|e| failed(e.why(), alloc::format!("{}", e)))? else { break };
             if p.track != self.track.id {
                 continue;
             }
@@ -456,7 +471,7 @@ impl AudioRun for ARun {
                 Ok(true) if self.pcm.frames == 0 => continue,
                 Ok(true) => n = self.pcm.frames,
                 // the file, or the memory for it, not a packet
-                Err(e) if !matches!(audio_core::container::why(&e), demux_core::Why::Damaged | demux_core::Why::Kind) => return Err(Error::Demux(alloc::format!("{}", e))),
+                Err(e) if !matches!(audio_core::container::why(&e), demux_core::Why::Damaged | demux_core::Why::Kind) => return Err(failed(audio_core::container::why(&e), alloc::format!("{}", e))),
                 // STRIAEDLBADPKT: past audio_core's own concealing, a block that does not decode is silence for as long as
                 // the last good one, and the next is tried
                 Err(e) => {
@@ -523,7 +538,7 @@ impl Source for Reels {
         let r = self.get(src).ok_or(Error::NoSource(src))?;
         let v = r.video.as_ref().ok_or(Error::NoStream(src, Kind::Video))?;
         let mut dmx = r.demux.share();
-        seek(&mut dmx, v.i, v.origin + key_ns).map_err(|e| Error::Demux(alloc::format!("{}", e)))?;
+        seek(&mut dmx, v.i, v.origin + key_ns).map_err(|e| failed(e.why(), alloc::format!("{}", e)))?;
         let (track, origin) = (v.track.clone(), v.origin);
         let dec = match VDec::new(&track) {
             Ok(d) => Some(d),
@@ -547,14 +562,14 @@ impl Source for Reels {
         if !a.plays {
             return Ok(ARun { src: None, pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(origin), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0 });
         }
-        let mut s = audio_core::container::open_demuxed(r.demux.share()).map_err(|e| Error::Decode(alloc::format!("{:?}", e)))?;
+        let mut s = audio_core::container::open_demuxed(r.demux.share()).map_err(sound_failed)?;
         ch = (s.info().channels as usize).max(1); // what the decoder delivers (`channels()`), not what the container said
         // audio_core's own seek (it primes the decoder itself); never `Decoder::seek`, which drops to a ms target: the core
         // places samples by pts and discards what lies before the frame it wants
         let first = match s.seek(timeline_core::render::samples(key_ns, rate).max(0) as u64) {
             Ok(Some(p)) => origin + ns_of(p.sample, rate),
             Ok(None) => origin,
-            Err(e) => return Err(Error::Decode(alloc::format!("{:?}", e))),
+            Err(e) => return Err(sound_failed(e)),
         };
         Ok(ARun { src: Some(s), pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(first), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0 })
     }

@@ -152,7 +152,7 @@ impl Demuxer {
             let SpanReader::Mkv(sp) = &lz.reader else { return Err(Error::Invalid("not a cue-less open")) };
             let next = match lz.walk.clusters.last() {
                 None => Some(lz.visits[0]),
-                Some(&(_, end)) => mkv::next_visit(&mut at::Fetch::source(src, opts)?, sp, end as usize)?,
+                Some(&(_, end)) => mkv::next_visit(&mut at::Fetch::source(src, opts)?, sp, end as usize, None)?,
             };
             match next {
                 None => None,
@@ -163,11 +163,11 @@ impl Demuxer {
                     if v.ts < last_ts {
                         return Err(Error::Invalid(mkv::CLUSTERS_OUT_OF_ORDER));
                     }
-                    Some((v, last_ts, mkv::load_cluster(&mut at::Fetch::source(src, opts)?, sp, v.pos as usize, &mut room)?))
+                    Some((v, last_ts, mkv::load_cluster(&mut at::Fetch::source(src, opts)?, sp, v.pos as usize, &mut room, None)?))
                 }
             }
         };
-        let Some((v, last_ts, (per, end))) = read else {
+        let Some((v, last_ts, (per, end, _))) = read else {
             if let Some(lz) = self.lazy.as_mut() {
                 let w = &mut lz.walk;
                 w.done = true;
