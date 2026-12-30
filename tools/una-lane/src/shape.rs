@@ -145,6 +145,8 @@ impl Sup<'_> {
                 }
                 Reply::Linux
             }
+            // the session is root's on both sides
+            Kind::Const(0) if matches!(c.nr, 102 | 104 | 107 | 108) => Reply::Linux,
             // the constant, where Linux would do more
             Kind::Const(v) => {
                 let n = names::name(c.nr).to_string();
