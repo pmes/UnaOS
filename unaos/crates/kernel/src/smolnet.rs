@@ -3132,3 +3132,300 @@ pub mod wit {
         ensure_stack(&mut STACK.lock())
     }
 }
+
+// SOCKCLOSE (SR10742): the two ring-3 programs of `tests sockclose`. One page each, position-independent, entered at the first
+// byte. The peer is the lane's stand-in server (`./arroyo test-sockclose`, scripts/sockclose-lane.py): it answers "hi?\n" with
+// "yes\n" and then waits for the program to hang up. A failed step ends the program with -(step * 1000 + rounds done).
+#[cfg(feature = "witness")]
+core::arch::global_asm!(
+    r#"
+    .balign 16
+    .globl unaos_sockclose_cycle
+unaos_sockclose_cycle:
+    xor r12d, r12d                            // rounds done
+.Lsc_round:
+    mov eax, 40                               // SYS_SOCKET(AF_INET, SOCK_STREAM, 0)
+    mov edi, 2
+    mov esi, 1
+    xor edx, edx
+    syscall
+    mov ebx, 1                                // step 1: a socket
+    test rax, rax
+    js .Lsc_fail
+    mov r13, rax
+    mov r15d, 16
+.Lsc_connect:
+    mov eax, 44                               // SYS_CONNECT(handle, peer, 8)
+    mov rdi, r13
+    lea rsi, [rip + .Lsc_peer]
+    mov edx, 8
+    syscall
+    test rax, rax
+    jz .Lsc_send
+    mov ebx, 2                                // step 2: connected
+    cmp rax, -115
+    jne .Lsc_fail
+    dec r15d
+    jnz .Lsc_connect
+    jmp .Lsc_fail
+.Lsc_send:
+    mov eax, 45                               // SYS_SEND(handle, "hi?\n", 4)
+    mov rdi, r13
+    lea rsi, [rip + .Lsc_hi]
+    mov edx, 4
+    syscall
+    mov ebx, 3                                // step 3: sent
+    cmp rax, 4
+    jne .Lsc_fail
+    mov r15d, 8
+.Lsc_recv:
+    mov eax, 46                               // SYS_SOCK_RECV(handle, buf, 64)
+    mov rdi, r13
+    lea rsi, [rsp - 256]
+    mov edx, 64
+    syscall
+    mov ebx, 4                                // step 4: the answer
+    cmp rax, 4
+    je .Lsc_close
+    cmp rax, -11
+    jne .Lsc_fail
+    dec r15d
+    jnz .Lsc_recv
+    jmp .Lsc_fail
+.Lsc_close:
+    mov eax, 17                               // SYS_CLOSE(handle)
+    mov rdi, r13
+    syscall
+    mov ebx, 5                                // step 5: closed
+    test rax, rax
+    jnz .Lsc_fail
+    mov eax, 17                               // and once more
+    mov rdi, r13
+    syscall
+    mov ebx, 6                                // step 6: -EBADF
+    cmp rax, -9
+    jne .Lsc_fail
+    inc r12d
+    cmp r12d, {rounds}
+    jb .Lsc_round
+    mov eax, 17                               // step 7: handles that were never given
+    mov edi, 77
+    syscall
+    mov ebx, 7
+    cmp rax, -9
+    jne .Lsc_fail
+    mov eax, 17
+    mov rdi, -1
+    syscall
+    cmp rax, -9
+    jne .Lsc_fail
+    mov eax, 17                               // step 8: the console handle is no socket and stays
+    mov edi, 1
+    syscall
+    mov ebx, 8
+    cmp rax, -22
+    jne .Lsc_fail
+    movsxd rdi, r12d
+    jmp .Lsc_exit
+.Lsc_fail:
+    imul ebx, ebx, 1000
+    add ebx, r12d
+    neg ebx
+    movsxd rdi, ebx
+.Lsc_exit:
+    mov eax, 2
+    syscall
+    ud2
+    .balign 8
+.Lsc_peer:
+    .byte 10, 0, 2, 100, 80, 0, 0, 0
+.Lsc_hi:
+    .ascii "hi?\n"
+    .globl unaos_sockclose_cycle_end
+unaos_sockclose_cycle_end:
+
+    // Connect sockets until one is refused and close none. Then end with (held * 256 + the refusal's errno), or, when the last
+    // byte of the image is not 0, wait in a receive for an answer that never comes.
+    .balign 16
+    .globl unaos_sockclose_hold
+unaos_sockclose_hold:
+    xor r12d, r12d                            // sockets held
+.Lsh_open:
+    mov eax, 40
+    mov edi, 2
+    mov esi, 1
+    xor edx, edx
+    syscall
+    test rax, rax
+    js .Lsh_full
+    mov r13, rax
+    mov r15d, 16
+.Lsh_connect:
+    mov eax, 44
+    mov rdi, r13
+    lea rsi, [rip + .Lsh_peer]
+    mov edx, 8
+    syscall
+    test rax, rax
+    jz .Lsh_next
+    cmp rax, -115
+    jne .Lsh_fail
+    dec r15d
+    jnz .Lsh_connect
+.Lsh_fail:
+    mov rdi, -2000
+    sub rdi, r12
+    jmp .Lsh_exit
+.Lsh_next:
+    inc r12d
+    jmp .Lsh_open
+.Lsh_full:
+    cmp byte ptr [rip + .Lsh_mode], 0
+    jne .Lsh_wait
+    mov rdi, r12
+    shl rdi, 8
+    sub rdi, rax
+.Lsh_exit:
+    mov eax, 2
+    syscall
+    ud2
+.Lsh_wait:
+    mov eax, 46
+    mov rdi, r13
+    lea rsi, [rsp - 256]
+    mov edx, 64
+    syscall
+    mov eax, 5                                // SYS_SLEEP_MS(10)
+    mov edi, 10
+    syscall
+    jmp .Lsh_wait
+    .balign 8
+.Lsh_peer:
+    .byte 10, 0, 2, 100, 80, 0, 0, 0
+.Lsh_mode:
+    .byte 0
+    .globl unaos_sockclose_hold_end
+unaos_sockclose_hold_end:
+"#,
+    rounds = const sockclose::ROUNDS,
+);
+
+/// `tests sockclose` (SR10742): ring-3 programs against the lane's server. One opens, uses and closes more sockets in turn than the
+/// table has slots; one is killed inside a receive with every socket it may have; several end holding theirs, more in all than
+/// the table has. No slot may stay taken, and every connection must be let go. No server there: SKIP, which the lane refuses.
+#[cfg(feature = "witness")]
+pub mod sockclose {
+    use super::{close_own, e1000, sock_gen, sock_use, stack_close, stack_connect, stack_open_tcp, ConnectOutcome, Sock, NSOCK, ROW_MAX};
+    use crate::arch::ms;
+    use crate::arch::sched::sleep_ticks;
+    use crate::arch::syscall::{bg_kill, bg_poll, spawn_user_image_bg, BgPoll};
+
+    pub const ROUNDS: usize = NSOCK + 8;
+    const ENDS: usize = NSOCK / ROW_MAX + 1;
+    const EMFILE: usize = 24;
+
+    unsafe extern "C" {
+        static unaos_sockclose_cycle: u8;
+        static unaos_sockclose_cycle_end: u8;
+        static unaos_sockclose_hold: u8;
+        static unaos_sockclose_hold_end: u8;
+    }
+
+    fn image(from: *const u8, to: *const u8) -> alloc::vec::Vec<u8> {
+        // SAFETY: two labels of one assembly block above, in this order; the bytes between them are read-only kernel text.
+        unsafe { core::slice::from_raw_parts(from, to as usize - from as usize) }.to_vec()
+    }
+
+    fn wait(cap_ms: u64, mut done: impl FnMut() -> bool) -> bool {
+        let t0 = ms();
+        while !done() {
+            if ms().saturating_sub(t0) >= cap_ms {
+                return false;
+            }
+            sleep_ticks(2);
+        }
+        true
+    }
+
+    /// Run to the end: the exit status, and the sockets its row still has afterwards (0 within 2 s, or what is left).
+    fn run(image: &[u8], cap_ms: u64) -> (i64, usize) {
+        let Ok((pid, slot, _)) = spawn_user_image_bg(image) else { return (-1, 0) };
+        let mut status = -2;
+        let ended = wait(cap_ms, || match bg_poll(pid, true) {
+            BgPoll::Running => false,
+            BgPoll::Exited(s) => { status = s as i64; true }
+            _ => { status = -3; true }
+        });
+        if !ended {
+            let _ = bg_kill(pid, slot);
+        }
+        (status, left(slot))
+    }
+
+    fn left(slot: u64) -> usize {
+        wait(2_000, || sock_use(slot as usize).0 == 0);
+        sock_use(slot as usize).0
+    }
+
+    fn server() -> bool {
+        let Some(sid) = stack_open_tcp(usize::MAX) else { return false };
+        let up = matches!(stack_connect(sid, [10, 0, 2, 100], 80), ConnectOutcome::Established);
+        stack_close(sid);
+        up
+    }
+
+    pub fn selftest() {
+        if !e1000::nic_present() || !super::init() || !server() {
+            serial_println!(":: SOCKCLOSE: -> SKIP reason=no-server (./arroyo test-sockclose brings one) ::");
+            return;
+        }
+        let t0 = ms();
+        let used0 = sock_use(0).1;
+        let cycle = image(&raw const unaos_sockclose_cycle, &raw const unaos_sockclose_cycle_end);
+        let mut hold = image(&raw const unaos_sockclose_hold, &raw const unaos_sockclose_hold_end);
+
+        let (cycled, cycle_left) = run(&cycle, 60_000);
+
+        // Ends holding all it may have, again and again: a slot kept once each time would run the table dry.
+        let want = (ROW_MAX * 256 + EMFILE) as i64;
+        let (mut ends, mut end_left, mut last) = (0, 0, 0);
+        for _ in 0..ENDS {
+            let (status, n) = run(&hold, 30_000);
+            (last, end_left) = (status, end_left + n);
+            ends += (status == want) as usize;
+        }
+
+        // Killed while it waits in a receive on the last of them.
+        if let Some(mode) = hold.last_mut() {
+            *mode = 1;
+        }
+        let (mut held, mut kill_left, mut said) = (0, usize::MAX, "not started");
+        if let Ok((pid, slot, _)) = spawn_user_image_bg(&hold) {
+            wait(30_000, || sock_use(slot as usize).0 == ROW_MAX);
+            sleep_ticks(100);
+            held = sock_use(slot as usize).0;
+            said = bg_kill(pid, slot);
+            kill_left = left(slot);
+        }
+
+        // Another program's socket, and an older generation of the same slot: refused, untouched.
+        let mut foreign = "none";
+        let (mine, other) = (crate::procslot::ROW_ID_MAX, crate::procslot::ROW_ID_MAX - 1);
+        if let Some(sid) = stack_open_tcp(mine) {
+            let g = sock_gen(sid);
+            let refused = !close_own(Sock::of(other, sid, g)) && !close_own(Sock::of(mine, sid, g.wrapping_sub(1))) && sock_use(mine).0 == 1;
+            let own = close_own(Sock::of(mine, sid, g)) && !close_own(Sock::of(mine, sid, g)) && sock_use(mine).0 == 0;
+            foreign = if refused && own { "refused" } else { "CLOSED" };
+        }
+
+        let quiet = wait(15_000, || sock_use(0).2 == 0);
+        let (_, used, closing) = sock_use(0);
+        let ok = cycled == ROUNDS as i64 && cycle_left == 0 && ends == ENDS && end_left == 0
+            && held == ROW_MAX && kill_left == 0 && foreign == "refused" && quiet && used == used0;
+        serial_println!(
+            ":: SOCKCLOSE: table={} per_program={} cycled={} want={} left={} ended_holding={}/{} last={} left={} killed_holding={} left={} kill=\"{}\" foreign={} in_use={}->{} closing={} ms={} -> {} ::",
+            NSOCK, ROW_MAX, cycled, ROUNDS, cycle_left, ends, ENDS, last, end_left, held, kill_left as isize, said, foreign, used0, used, closing,
+            ms().saturating_sub(t0), if ok { "PASS" } else { "FAIL" }
+        );
+    }
+}

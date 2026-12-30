@@ -10857,6 +10857,42 @@ test_ptr() {
     test_x86_64 "$secs"
 }
 
+# SOCKCLOSE (LEDGER SR10742): `./arroyo test-sockclose [secs]` — ring-3 programs open, close, end and are killed with sockets, against a
+# stand-in server on 127.0.0.1, in a guest that reaches no other machine. scripts/sockclose-lane.py looks at the running QEMU's network
+# arguments before the guest's first instruction (-S), types the first-user form and judges the serial line, the server's count and the
+# wire (every connection must be ended by the guest). The fixture runs off the lane's boot list. The desktop lights as test-zenbook's
+# does. UNAOS_TESTF=0: the builder gets its media samples with curl, and this lane fetches nothing.
+# Serial: target/serial-sockclose.log; the server's log and the capture: target/sockclose/.
+test_sockclose() {
+    local secs="${1:-420}" d="${WORKSPACE_DIR}/target/sockclose" log="${WORKSPACE_DIR}/target/serial-sockclose.log" py srv="" bld="" port="" qmp=4564 rc=0
+    if [ -z "${UNAOS_SOCKCLOSE_LANE:-}" ]; then
+        if [ -n "${UNAOS_NET:-}${UNAOS_USBNET:-}${UNAOS_QEMU_EXTRA:-}" ]; then
+            echo -e "${COLOR_RED}✖ test-sockclose: UNAOS_NET, UNAOS_USBNET or UNAOS_QEMU_EXTRA is set — refused: the guest must be isolated${COLOR_RESET}"; return 3
+        fi
+        exec env -u UNAOS_TESTS_AT_BOOT -u UNAOS_QMP_SHOT UNAOS_SOCKCLOSE_LANE=1 UNAOS_WC=1 UNAOS_LOGIN=1 UNAOS_WITNESS=1 UNAOS_CENSUS=1 \
+            UNAOS_PLATFORM=zenbook_um5606w UNAOS_QEMU_FULL=1 UNAOS_TESTF=0 "$0" test-sockclose "$secs"
+    fi
+    py="$(command -v python3)"; mkdir -p "$d"; : > "$d/port"; : > "$d/server.log"; : > "$log"; rm -f "${WORKSPACE_DIR}/target/sdcard.img" "$d/net.pcap"
+    build_user_hello_x86
+    build_user_elessar_x86   # the kernel is pinned to it (the builder's ELESSAR pin)
+    build_kernel_x86_64
+    "$py" -I "${WORKSPACE_DIR}/scripts/sockclose-lane.py" serve --port-file "$d/port" --log "$d/server.log" & srv=$!
+    while [ ! -s "$d/port" ]; do kill -0 "$srv" 2>/dev/null || { echo -e "${COLOR_RED}✖ test-sockclose: the server did not start${COLOR_RESET}"; return 1; }; sleep 0.1; done
+    port="$(cat "$d/port")"
+    while lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do qmp=$((qmp + 1)); done
+    (cd "$WORKSPACE_DIR/builder" && exec setsid env UNAOS_NET=isolated UNAOS_NET_FWD="${py} -I ${WORKSPACE_DIR}/scripts/sockclose-lane.py relay ${port}" \
+        UNAOS_BOOTLIST_STAGE="${WORKSPACE_DIR}/fixtures/lanes/sockclose" UNAOS_SERIAL_LOG="$log" UNAOS_TEST_SECS="$((secs + 900))" \
+        UNAOS_QEMU_EXTRA="-S -qmp tcp:127.0.0.1:${qmp},server,nowait -object filter-dump,id=sc0,netdev=n0,file=${d}/net.pcap" cargo run --release) & bld=$!
+    while ! lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do
+        kill -0 "$bld" 2>/dev/null || { kill "$srv" 2>/dev/null || true; echo -e "${COLOR_RED}✖ test-sockclose: the builder ended before QEMU ran${COLOR_RESET}"; return 1; }
+        sleep 1
+    done
+    "$py" "${WORKSPACE_DIR}/scripts/sockclose-lane.py" drive --qmp "$qmp" --secs "$secs" --serial "$log" --server-log "$d/server.log" --pcap "$d/net.pcap" || rc=$?
+    kill -- "-$bld" 2>/dev/null || true; kill "$srv" 2>/dev/null || true; wait "$bld" "$srv" 2>/dev/null || true
+    if [ "$rc" -eq 0 ]; then echo -e "${COLOR_GREEN}✅ test-sockclose${COLOR_RESET}"; else echo -e "${COLOR_RED}❌ test-sockclose (rc ${rc}); serial: ${log}${COLOR_RESET}"; fi
+    return "$rc"
+}
+
 # SPLASHGATE: `./arroyo test-splash [secs]` — THE SHIPPED POLARITY, BOOTED, so the boot splash stops
 # being a thing no gate in this repo has ever been able to see.
 #
@@ -15653,6 +15689,9 @@ case "${1:-}" in
         # UNAOS_QEMU_FULL armed (see test_ptr), so this arm is entered twice per invocation.
         # Fold-gate command, not a leg of `check`.
         test_ptr "${2:-120}"
+        ;;
+    test-sockclose)
+        test_sockclose "${2:-420}"   # SOCKCLOSE (SR10742): not a leg of `check`
         ;;
     test-splash|test_splash)
         # SPLASHGATE: the SHIPPED-polarity leg — the only x86 QEMU verb this script does NOT arm
