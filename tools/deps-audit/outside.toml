@@ -78,47 +78,47 @@ how = "commit id of 2026-10-03; the last release is of 2017, going to it would b
 
 [[outside]]
 name = "Noto Sans Arabic"
-pinned = "2.005"
+pinned = "2.013"
 latest = "2.013"
 file = "unaos/arroyo"
-at = "fonts-noto-core_20201225-2_all.deb"
+at = "NotoSansArabic-v2.013 "
 read = "https://github.com/notofonts/arabic.git"
 probe = "tags"
 match = 'NotoSansArabic-v(\d+\.\d+)'
-how = "Ubuntu .deb by SHA-512, face by SHA-256"
+how = "release zip and face by SHA-256"
 
 [[outside]]
 name = "Noto Sans Hebrew"
-pinned = "3.000"
+pinned = "3.001"
 latest = "3.001"
 file = "unaos/arroyo"
-at = "fonts-noto-core_20201225-2_all.deb"
+at = "NotoSansHebrew-v3.001 "
 read = "https://github.com/notofonts/hebrew.git"
 probe = "tags"
 match = 'NotoSansHebrew-v(\d+\.\d+)'
-how = "Ubuntu .deb by SHA-512, face by SHA-256"
+how = "release zip and face by SHA-256"
 
 [[outside]]
 name = "Noto Sans Devanagari"
-pinned = "2.001"
+pinned = "2.007"
 latest = "2.007"
 file = "unaos/arroyo"
-at = "fonts-noto-core_20201225-2_all.deb"
+at = "NotoSansDevanagari-v2.007 "
 read = "https://github.com/notofonts/devanagari.git"
 probe = "tags"
 match = 'NotoSansDevanagari-v(\d+\.\d+)'
-how = "Ubuntu .deb by SHA-512, face by SHA-256"
+how = "release zip and face by SHA-256"
 
 [[outside]]
 name = "Noto Sans Thai"
-pinned = "2.000"
+pinned = "2.002"
 latest = "2.002"
 file = "unaos/arroyo"
-at = "fonts-noto-core_20201225-2_all.deb"
+at = "NotoSansThai-v2.002 "
 read = "https://github.com/notofonts/thai.git"
 probe = "tags"
 match = 'NotoSansThai-v(\d+\.\d+)'
-how = "Ubuntu .deb by SHA-512, face by SHA-256"
+how = "release zip and face by SHA-256"
 
 [[outside]]
 name = "Noto Sans CJK"

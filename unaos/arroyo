@@ -10236,19 +10236,40 @@ esp_x86_unafs_card() {
 # KERNELFONT's `video::text` falls back to (Arabic, Hebrew, Devanagari, Thai) are DATA the builder stages from the
 # host's packages (builder/src/main.rs KFONT_FACES / KFONT_DIRS). Run before every MEDIA build: (1) all four found in
 # a package dir or in UNAOS_FONT_DIRS -> nothing to do; (2) else `apt-get install -y fonts-noto-core` (through sudo -n
-# when not root); (3) apt refused or absent -> the Ubuntu pool .deb of the same package, SHA-512 pinned from the
-# archive's Packages index, each face SHA-256 pinned, extracted into the gitignored target/fonts-noto/ with the
-# package's copyright as LICENSE (the builder takes <dir>/LICENSE), and exported as UNAOS_FONT_DIRS. Nothing found or
-# fetched -> the media still builds and the kernel says `scripts_missing=…` on the wire, as before.
+# when not root). Both come after the pinned releases below (SR10821), which land in the gitignored target/fonts-noto/
+# with their LICENSE and are exported as UNAOS_FONT_DIRS. Nothing found or fetched -> the media still builds and the kernel says `scripts_missing=…` on the wire, as before.
 KFONT_NOTO_FACES=(NotoSansArabic-Regular.ttf NotoSansHebrew-Regular.ttf NotoSansDevanagari-Regular.ttf NotoSansThai-Regular.ttf)
-KFONT_NOTO_DEB_URL="http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-noto/fonts-noto-core_20201225-2_all.deb"
-KFONT_NOTO_DEB_SHA512="dd8187da0b4903d2ccd445518094e92c4a6285a886b7091b7ce8151dea358eba36ba41cd215d349c2b9953ad5d2fbeacfcee117327340f59e62af75ca0dba2ee"
-KFONT_NOTO_SHA256=(
-    "504d7407d86875acf7d04dfaa0fd7524d0b8797723bc4aa18022f29db25b0b6e"
-    "436900d5ad77d33e4234247f3076eaecd25b92b9bea0519514f684140e3566a7"
-    "79a470365ccb210fa3c7d8d8ff2e005ef9d983cfd067f735a0caf7e15070ca9f"
-    "dfbd5ed0f1e68c3cbc51aa08f646d1ab0e68e7c4ceab70a69e465225ff701f93"
+# SR10821 (2026-12-30): the faces come from the Noto project's own releases (github.com/notofonts/<script>), each newer than the
+# distribution package's of 2020: the release zip SHA-256 pinned, `hinted/ttf/<face>` (the same build the package carried) SHA-256 pinned.
+# They are tried FIRST; the host's package or apt (R85) is what is left when a fetch fails. One row: <repo> <release> <zip sha256> <face sha256>.
+KFONT_NOTO_RELEASES=(
+    "arabic NotoSansArabic-v2.013 1301aceaea84c501cf2e6dcfb3182e2328c8eae5725817fcb239672bda7154f1 bdff3e5659d67e67def05b33f749683b9376ae819d65d3dd62ac4640b3aaef48"
+    "hebrew NotoSansHebrew-v3.001 df0a71814b4e63644cf40fcc4529111b61266b7a2dafbe95068b29a7520cc3cb cdefaf8efd47045f6820928eba84db5bed7557539328952b5f828315485e02ee"
+    "devanagari NotoSansDevanagari-v2.007 820c7da45b1e63562cb41c0a8cac5d9a4202312043a3a040ed1325857ef469b1 4e3c66638958c3e2ab5d37f47a8deb89fffeb7be9985c665a519bbc7ba762313"
+    "thai NotoSansThai-v2.002 af889cc673fc714060ce5e4e088fbad32aa4c0571a19958efeaff128a22da485 61cf814eec46b294d6ea4401ac295d0cecd5207bd2331dcc5a15e7301d30ee44"
 )
+# The four faces into <dir> with the licence beside them, <dir> put before every other font directory. Fails, saying which, when one does not land.
+kfont_noto_releases() {
+    local dir="$1" row repo rel zsha fsha fam zip url
+    mkdir -p "$dir"
+    for row in "${KFONT_NOTO_RELEASES[@]}"; do
+        read -r repo rel zsha fsha <<< "$row"; fam="${rel%%-v*}"; zip="$dir/$rel.zip"
+        if [ ! -f "$dir/$fam-Regular.ttf" ] || [ "$(sha256_of "$dir/$fam-Regular.ttf")" != "$fsha" ] || [ ! -f "$dir/LICENSE" ]; then
+            url="https://github.com/notofonts/${repo}/releases/download/${rel}/${rel}.zip"
+            { [ -f "$zip" ] && [ "$(sha256_of "$zip")" = "$zsha" ]; } || curl -fsSL -m 300 -o "$zip" "$url" \
+                || { echo -e "${COLOR_YELLOW}  • FONTS: fetch failed ${url}${COLOR_RESET}"; return 1; }
+            [ "$(sha256_of "$zip")" = "$zsha" ] || { echo -e "${COLOR_RED}  • FONTS: ${rel}.zip SHA-256 mismatch — refused${COLOR_RESET}"; rm -f "$zip"; return 1; }
+            python3 -I -c 'import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+for member, out in zip(sys.argv[2::2], sys.argv[3::2]):
+    open(out, "wb").write(z.read(member))' "$zip" "$fam/hinted/ttf/$fam-Regular.ttf" "$dir/$fam-Regular.ttf" OFL.txt "$dir/LICENSE" || return 1
+            [ "$(sha256_of "$dir/$fam-Regular.ttf")" = "$fsha" ] \
+                || { echo -e "${COLOR_RED}  • FONTS: ${fam}-Regular.ttf SHA-256 mismatch — not staged${COLOR_RESET}"; rm -f "$dir/$fam-Regular.ttf"; return 1; }
+        fi
+    done
+    export UNAOS_FONT_DIRS="${dir}${UNAOS_FONT_DIRS:+:${UNAOS_FONT_DIRS}}"
+    echo -e "${COLOR_GREEN}  • FONTS: four Noto script faces SHA-pinned from their releases into ${dir} (SR10821)${COLOR_RESET}"
+}
 kfont_noto_missing() {
     local f d n=0 dirs="${UNAOS_FONT_DIRS:-}:/usr/share/fonts/truetype/noto:/usr/share/fonts/opentype/noto:/usr/share/fonts/google-noto:/usr/share/fonts/TTF:/usr/share/fonts/noto" faces=("$@")
     [ "${#faces[@]}" -gt 0 ] || faces=("${KFONT_NOTO_FACES[@]}")   # GLYPHSCARD (B1010): the faces asked for (ensure_kfont_cjk: the CJK one), else the four
@@ -10278,6 +10299,7 @@ kfont_tree_pins() {
 }
 ensure_kfont_noto() {
     kfont_tree_pins; ensure_kfont_cjk   # FONTSCRAFT (B640): the vendored faces' pin verdict, before the Noto script faces. GLYPHSCARD (B1010): the CJK face's own leg first (it always returns 0; the early returns below would skip it)
+    if [ "$(UNAOS_FONT_DIRS= kfont_noto_missing)" = "$(kfont_noto_missing)" ] && kfont_noto_releases "${WORKSPACE_DIR}/target/fonts-noto"; then return 0; fi   # SR10821: a caller's own UNAOS_FONT_DIRS that carries faces wins
     local miss; miss="$(kfont_noto_missing)"
     if [ "$miss" = 0 ]; then
         echo -e "${COLOR_GREEN}  • FONTS: the four Noto script faces are on this host (KERNELFONT2)${COLOR_RESET}"
@@ -10289,11 +10311,7 @@ ensure_kfont_noto() {
         echo -e "${COLOR_GREEN}  • FONTS: fonts-noto-core installed by apt${COLOR_RESET}"
         return 0
     fi
-    local dir="${WORKSPACE_DIR}/target/fonts-noto"
-    echo -e "${COLOR_YELLOW}  • FONTS: apt refused or absent — fetching the pinned .deb into ${dir}${COLOR_RESET}"
-    kfont_deb_stage "four Noto faces" "$KFONT_NOTO_DEB_URL" "$KFONT_NOTO_DEB_SHA512" "$dir" fonts-noto-core \
-        "${KFONT_NOTO_FACES[0]}=${KFONT_NOTO_SHA256[0]}" "${KFONT_NOTO_FACES[1]}=${KFONT_NOTO_SHA256[1]}" \
-        "${KFONT_NOTO_FACES[2]}=${KFONT_NOTO_SHA256[2]}" "${KFONT_NOTO_FACES[3]}=${KFONT_NOTO_SHA256[3]}"   # GLYPHSCARD (B1010): the ONE pinned-.deb leg
+    echo -e "${COLOR_RED}  • FONTS: releases, host package and apt all refused — media builds without the four Noto faces (the kernel names them on the wire)${COLOR_RESET}"
     return 0
 }
 # GLYPHSCARD (rmbp-ledger B1010): the pinned-.deb leg KERNELFONT2 wrote inside ensure_kfont_noto, moved here VERBATIM and
