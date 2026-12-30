@@ -149,6 +149,19 @@ fn bpb(b: &[u8]) -> (u8, u32, u32, u32) {
     (b[13], u32::from_le_bytes(b[32..36].try_into().unwrap()), u32::from_le_bytes(b[36..40].try_into().unwrap()), u32::from_le_bytes(b[44..48].try_into().unwrap()))
 }
 
+/// The native half of the next test: an empty volume of each of its sizes, judged by the specification.
+#[test]
+fn a_formatted_volume_passes_the_native_judge() {
+    for (sectors, spc) in [(131_072u64, None), (262_144, Some(1u8)), (1_048_576, None)] {
+        let mut vol = amber_core::block::SparseBlock::new(sectors);
+        let p = fat32_format::FormatParams { label: fat32_format::FormatParams::label_from("UNA ESP"), volume_id: 0x554E_4153, sectors_per_cluster: spc, hidden: 0 };
+        let g = fat32_format::format(&mut vol, &p).unwrap();
+        let c = amber_core::fat32_check::check(&mut vol).unwrap_or_else(|e| panic!("{sectors} sectors: {e}"));
+        assert_eq!((c.clusters, c.free, c.volume_id, &c.label), (g.count_of_clusters, g.count_of_clusters - 1, 0x554E_4153, b"UNA ESP    "));
+        assert!(c.files.is_empty() && c.folders.is_empty());
+    }
+}
+
 /// dosfstools checks a volume `fat32_format` lays, mtools reads it, and `mkfs.vfat` given the same
 /// parameters lands on the same geometry.
 #[test]

@@ -4,7 +4,7 @@
 // una-card — the x86 card image with a UnaFS system volume (UNAFSX86 M3, SH-2 rung 1), now laid by
 // `amber_core` (SELFINSTALL2, rmbp-ledger B310). Replaces `unaos/scripts/make-x86-card.py`.
 //
-//   p1  EFI System Partition  FAT32, holds target/x86_64_esp/ + target/x86_64_data/ (mkfs.vfat + mcopy).
+//   p1  EFI System Partition  FAT32, holds target/x86_64_esp/ + target/x86_64_data/ (amber_core::fat32_tree, SELFFAT LEDGER SR2163).
 //   p2  UnaFS system volume   the bytes `tools/unafs init` produced; found by the kernel by SUPERBLOCK
 //                             MAGIC (`locate_unafs`), the type GUID is advisory.
 //
@@ -19,11 +19,12 @@
 // `--skip APPS --skip LIB`: those live on the UnaFS volume, staged by `tools/unafs put`), and p2 is copied SPARSE —
 // an all-zero MiB of the UnaFS image is seeked over, not written, so a 4 GiB volume costs the host what it holds.          (print the plan read back off an image)
 
+use amber_core::fat32_format::FormatParams;
+use amber_core::fat32_host::HostTree;
 use amber_core::plan::{PartKind, PartReq, Plan, Size};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 const SECTOR: u64 = 512;
 
@@ -47,17 +48,6 @@ fn tree_bytes(d: &Path) -> u64 {
     total
 }
 
-fn which(tool: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(tool).is_file()))
-}
-
-fn run(cmd: &mut Command) {
-    let st = cmd.status().unwrap_or_else(|e| die(&format!("cannot run {:?}: {e}", cmd.get_program())));
-    if !st.success() {
-        die(&format!("{:?} failed ({st})", cmd.get_program()));
-    }
-}
-
 fn skipped(p: &Path, skip: &[String]) -> bool {
     p.file_name().is_some_and(|n| skip.iter().any(|s| n.to_string_lossy().eq_ignore_ascii_case(s)))
 }
@@ -78,23 +68,6 @@ fn trees_bytes(trees: &[PathBuf], skip: &[String]) -> u64 {
         }
     }
     total
-}
-
-fn build_fat(path: &Path, sectors: u64, trees: &[PathBuf], skip: &[String]) {
-    for t in ["mkfs.vfat", "mcopy"] {
-        if !which(t) {
-            die(&format!("'{t}' not found — install dosfstools + mtools (macOS: brew install dosfstools mtools; Debian/Ubuntu: apt install dosfstools mtools)"));
-        }
-    }
-    File::create(path).and_then(|f| f.set_len(sectors * SECTOR)).unwrap_or_else(|e| die(&format!("{}: {e}", path.display())));
-    run(Command::new("mkfs.vfat").args(["-F", "32", "-n", "UNAOS"]).arg(path).stdout(Stdio::null()));
-    for d in trees {
-        let mut names: Vec<_> = fs::read_dir(d).map(|rd| rd.flatten().map(|e| e.path()).collect()).unwrap_or_default();
-        names.sort();
-        for e in names.into_iter().filter(|e| !skipped(e, skip)) {
-            run(Command::new("mcopy").args(["-s", "-b", "-o", "-Q", "-i"]).arg(path).arg(&e).arg("::/"));
-        }
-    }
 }
 
 fn copy_into(out: &mut File, src: &Path, first_lba: u64) -> io::Result<()> {
@@ -176,8 +149,13 @@ fn main() {
     .unwrap_or_else(|e| die(&e.to_string()));
     let (p1, p2) = (&plan.parts[0], &plan.parts[1]);
 
-    let tmp = out.with_extension("esp.fat.tmp");
-    build_fat(&tmp, fat_sectors, &trees, &skip);
+    // p1's files are placed before anything is written: a tree that does not fit leaves no card.
+    let mut files = HostTree::new();
+    for d in &trees {
+        files.add_folder(d, &|n| skipped(Path::new(n), &skip)).unwrap_or_else(|e| die(&e));
+    }
+    let params = FormatParams { sectors_per_cluster: None, ..FormatParams::installer_esp(p1.first) };
+    let placed = files.plan(fat_sectors, &params).unwrap_or_else(|e| die(&format!("p1: {e}")));
     let res = (|| -> io::Result<()> {
         File::create(&out)?.set_len(plan.disk_sectors * SECTOR)?;
         // AMBER1 (SR34): the table goes down through `amber_core::plan_apply::apply` — the write
@@ -191,12 +169,14 @@ fn main() {
                 .map_err(|e| io::Error::other(e.to_string()))?;
         }
         let mut o = std::fs::OpenOptions::new().write(true).open(&out)?;
-        copy_into(&mut o, &tmp, p1.first)?;
         copy_into(&mut o, &unafs, p2.first)?;
-        o.sync_all()
+        o.sync_all()?;
+        let mut card = amber_core::file_block::FileBlock::open_rw(&out)?;
+        let mut esp = amber_core::block::Window::new(&mut card, p1.first, p1.sectors()).ok_or_else(|| io::Error::other("p1 is outside the card"))?;
+        files.write(&placed, &mut esp).map(drop).map_err(|e| io::Error::other(format!("p1: {e}")))
     })();
-    let _ = fs::remove_file(&tmp);
     if let Err(e) = res {
+        let _ = fs::remove_file(&out); // half a card must not be flashed
         die(&format!("{}: {e}", out.display()));
     }
     for line in plan.lines() {
