@@ -1,7 +1,7 @@
 FONTSIZE (LEDGER SR10610): the time at the edge of the budgets, with the x86_64 kernel's software float.
 
 Build: run.sh: font_core for unaos/x86_64-unaos.json with the kernel's std flags, release; 0 xmm/ymm instructions in the library.
-Host: AMD Ryzen AI 9 365, 2026-12-29, other builders at work (load average 4 to 20). NOT the machine of the rack, whose processor is older.
+Host: AMD Ryzen AI 9 365, 2026-12-29, other builders at work (load average 8 to 18). NOT the machine of the rack, whose processor is older.
 Each figure is CPU time of the one thread, the least of 5 runs (3 for a line drawn, 2 a glyph of a whole face); the job list ran
 five times over: the least and the most of the five. The most is another build on the same cores.
 The hostile fonts are tests/sizes_kit/make.rs (costly_glyphs, costly_shaping, boxed, costly_faces), written out by
@@ -9,206 +9,210 @@ The hostile fonts are tests/sizes_kit/make.rs (costly_glyphs, costly_shaping, bo
     OUT=<build dir> docs/dev/evidence/fontsize/softfloat/run.sh < <dir>/jobs     (and <dir>/drawn)
 A hostile font that is not one of these may cost more: the figures are of what was built, chosen to spend each kind of step.
 Shaped lines of 1 and 8 characters are listed from 1 ms up.
-Budgets of round 4, at least four times real use. A hostile glyph, text or line costs the figures below the first time and again after its
-face's record has aged out (src/trust.rs: ten minutes, then twenty, forty ...); each NEW text or glyph costs its own. A line's own
-budget is 3.8 x 10^9 steps for 1,000 characters at 26 px, room for dense CJK that is new to the last character; the costliest line here
-spent 2.6 x 10^8. A font with more dear glyphs than these could take several seconds for one such line; it was not built. Only a
-FrameBudget (2^27 steps for a desktop's frame) bounds the sum, and the kernel hands in none.
+Timed at the sources of round 5. A hostile glyph, text or line costs the figures below the first time and again after its face's record
+has aged out (src/trust.rs: ten minutes, then twenty, forty ...; 1,024 questions, then 2,048 ... where nobody tells the time, as in the
+kernel); each NEW text or glyph costs its own.
+WORST CASE BY ARITHMETIC, not run; round 4 gave a figure about three times too small (review F25). One line of 1,000 characters at 26 px
+may spend 3.8 x 10^9 steps, 7.6 s at 2 ns a step (room for dense CJK that is new to the last character); the costliest line built here
+spent 2.6 x 10^8. Fifty new lines of 60 characters at 14 px, a window of text, may spend 2.1 x 10^8 each, 21 s together. Glyphs kept just
+under a quarter of their budget, on a screen that does not fit the cache, are made again at each repaint without a strike: about 6 s for
+such a window. The kernel has no bound on these sums, and its processor is slower than this one. A FrameBudget bounds them for AETHER.ELF
+and Aether (each frame), una, midden and lumen (an allowance that time fills).
 The console: before round 4 an advance past its budget was read at every cell; the review estimated 16 s for each full redraw. Here the
-first redraw of 20,000 cells takes 42 ms in the costliest font built for it and each later one some 15 ms, Noto Sans 11 and 9: what is
-left is pixels copied.
+first redraw of 20,000 cells takes 47 ms in the costliest font built for it and each later one some 14 to 15 ms, Noto Sans 11 and 9 to 10:
+what is left is pixels copied.
 
 ONE GLYPH (the missing glyph after it counted too)
-      7.795 ..   19.030 ms  components.ttf wght=0 gid=1 100 px  bytes=6724
-      7.653 ..   14.575 ms  slow-advance.ttf wght=700 gid=1 100 px  bytes=6724
-      5.424 ..   11.150 ms  components.ttf wght=0 gid=1 64 px  bytes=2756
-      4.985 ..    9.366 ms  slow-advance.ttf wght=700 gid=1 64 px  bytes=2756
-      4.872 ..   14.247 ms  flat-curves.ttf wght=0 gid=1 100 px  bytes=6724
-      3.468 ..   10.699 ms  components.ttf wght=0 gid=1 26 px  bytes=484
-      3.459 ..   10.210 ms  flat-curves.ttf wght=0 gid=1 64 px  bytes=2756
-      2.973 ..    5.568 ms  slow-advance.ttf wght=700 gid=1 26 px  bytes=525
-      2.651 ..    8.462 ms  components.ttf wght=0 gid=1 16 px  bytes=182
-      2.417 ..    7.108 ms  flat-curves.ttf wght=0 gid=1 26 px  bytes=484
-      2.003 ..    5.645 ms  flat-curves.ttf wght=0 gid=1 16 px  bytes=182
-      1.881 ..    3.706 ms  advance.ttf wght=700 gid=1 100 px  bytes=7708
-      1.673 ..    3.217 ms  slow-advance.ttf wght=700 gid=1 16 px  bytes=208
-      1.210 ..    2.353 ms  advance.ttf wght=700 gid=1 64 px  bytes=3172
-      0.705 ..    1.403 ms  advance.ttf wght=700 gid=1 26 px  bytes=525
-      0.641 ..    1.471 ms  charstring-curves.ttf wght=0 gid=1 64 px  bytes=0
-      0.640 ..    1.404 ms  charstring-curves.ttf wght=0 gid=1 26 px  bytes=0
-      0.640 ..    1.465 ms  charstring-curves.ttf wght=0 gid=1 100 px  bytes=0
-      0.631 ..    1.411 ms  charstring-curves.ttf wght=0 gid=1 16 px  bytes=0
-      0.401 ..    0.790 ms  advance.ttf wght=700 gid=1 16 px  bytes=208
-      0.200 ..    0.587 ms  far-points.ttf wght=0 gid=1 16 px  bytes=0
-      0.199 ..    0.581 ms  far-points.ttf wght=0 gid=1 26 px  bytes=0
-      0.199 ..    0.554 ms  far-points.ttf wght=0 gid=1 64 px  bytes=0
-      0.196 ..    0.553 ms  far-points.ttf wght=0 gid=1 100 px  bytes=0
-      0.165 ..    0.560 ms  deep-points.ttf wght=0 gid=1 64 px  bytes=0
-      0.162 ..    0.560 ms  deep-points.ttf wght=0 gid=1 100 px  bytes=0
-      0.160 ..    0.557 ms  deep-points.ttf wght=0 gid=1 16 px  bytes=0
-      0.160 ..    0.556 ms  deep-points.ttf wght=0 gid=1 26 px  bytes=0
-      0.151 ..    0.421 ms  everything.ttf wght=0 gid=1 16 px  bytes=0
-      0.149 ..    0.398 ms  everything.ttf wght=0 gid=1 26 px  bytes=0
-      0.148 ..    0.463 ms  round-curves.ttf wght=0 gid=1 100 px  bytes=6724
-      0.145 ..    0.412 ms  everything.ttf wght=0 gid=1 64 px  bytes=0
-      0.145 ..    0.415 ms  everything.ttf wght=0 gid=1 100 px  bytes=0
-      0.130 ..    0.409 ms  round-curves.ttf wght=0 gid=1 64 px  bytes=2756
-      0.117 ..    0.368 ms  round-curves.ttf wght=0 gid=1 26 px  bytes=484
-      0.113 ..    0.349 ms  round-curves.ttf wght=0 gid=1 16 px  bytes=182
-      0.109 ..    0.203 ms  charstring-numbers.ttf wght=0 gid=1 16 px  bytes=0
-      0.108 ..    0.204 ms  charstring-numbers.ttf wght=0 gid=1 26 px  bytes=0
-      0.107 ..    0.205 ms  charstring-numbers.ttf wght=0 gid=1 64 px  bytes=0
-      0.107 ..    0.204 ms  charstring-numbers.ttf wght=0 gid=1 100 px  bytes=0
-      0.105 ..    0.310 ms  wide-edges.ttf wght=0 gid=1 100 px  bytes=6724
-      0.088 ..    0.252 ms  wide-edges.ttf wght=0 gid=1 64 px  bytes=2756
-      0.073 ..    0.207 ms  wide-edges.ttf wght=0 gid=1 26 px  bytes=484
-      0.069 ..    0.199 ms  wide-edges.ttf wght=0 gid=1 16 px  bytes=182
-      0.066 ..    0.195 ms  tall-edges-few.ttf wght=0 gid=1 100 px  bytes=6724
-      0.061 ..    0.114 ms  tuples.ttf wght=700 gid=1 100 px  bytes=6724
-      0.052 ..    0.099 ms  shared-numbers.ttf wght=700 gid=1 100 px  bytes=3249
-      0.048 ..    0.141 ms  tall-edges-few.ttf wght=0 gid=1 64 px  bytes=2756
-      0.047 ..    0.132 ms  tall-edges.ttf wght=0 gid=1 100 px  bytes=6724
-      0.045 ..    0.084 ms  tuples.ttf wght=700 gid=1 64 px  bytes=2756
-      0.044 ..    0.084 ms  shared-numbers.ttf wght=700 gid=1 64 px  bytes=1332
-      0.043 ..    0.082 ms  component-list.ttf wght=0 gid=1 100 px  bytes=6724
-      0.041 ..    0.124 ms  many-points.ttf wght=0 gid=1 100 px  bytes=6724
-      0.040 ..    0.135 ms  large-box.ttf wght=0 gid=1 100 px  bytes=6724
-      0.037 ..    0.071 ms  shared-numbers.ttf wght=700 gid=1 26 px  bytes=225
+      7.855 ..   12.072 ms  slow-advance.ttf wght=700 gid=1 100 px  bytes=6724
+      7.810 ..   11.438 ms  components.ttf wght=0 gid=1 100 px  bytes=6724
+      5.615 ..    7.857 ms  components.ttf wght=0 gid=1 64 px  bytes=2756
+      5.287 ..    9.773 ms  flat-curves.ttf wght=0 gid=1 100 px  bytes=6724
+      5.223 ..    7.676 ms  slow-advance.ttf wght=700 gid=1 64 px  bytes=2756
+      3.712 ..    6.808 ms  flat-curves.ttf wght=0 gid=1 64 px  bytes=2756
+      3.613 ..    5.209 ms  components.ttf wght=0 gid=1 26 px  bytes=484
+      3.115 ..    4.776 ms  slow-advance.ttf wght=700 gid=1 26 px  bytes=525
+      2.839 ..    5.058 ms  components.ttf wght=0 gid=1 16 px  bytes=182
+      2.502 ..    4.082 ms  flat-curves.ttf wght=0 gid=1 26 px  bytes=484
+      2.031 ..    3.316 ms  flat-curves.ttf wght=0 gid=1 16 px  bytes=182
+      2.005 ..    3.524 ms  advance.ttf wght=700 gid=1 100 px  bytes=7708
+      1.800 ..    2.825 ms  slow-advance.ttf wght=700 gid=1 16 px  bytes=208
+      1.265 ..    2.062 ms  advance.ttf wght=700 gid=1 64 px  bytes=3172
+      0.738 ..    1.147 ms  advance.ttf wght=700 gid=1 26 px  bytes=525
+      0.666 ..    1.328 ms  charstring-curves.ttf wght=0 gid=1 100 px  bytes=0
+      0.664 ..    1.279 ms  charstring-curves.ttf wght=0 gid=1 64 px  bytes=0
+      0.662 ..    1.263 ms  charstring-curves.ttf wght=0 gid=1 16 px  bytes=0
+      0.660 ..    1.282 ms  charstring-curves.ttf wght=0 gid=1 26 px  bytes=0
+      0.419 ..    0.654 ms  advance.ttf wght=700 gid=1 16 px  bytes=208
+      0.225 ..    0.329 ms  far-points.ttf wght=0 gid=1 16 px  bytes=0
+      0.224 ..    0.328 ms  far-points.ttf wght=0 gid=1 26 px  bytes=0
+      0.224 ..    0.326 ms  far-points.ttf wght=0 gid=1 64 px  bytes=0
+      0.199 ..    0.327 ms  far-points.ttf wght=0 gid=1 100 px  bytes=0
+      0.173 ..    0.317 ms  deep-points.ttf wght=0 gid=1 16 px  bytes=0
+      0.173 ..    0.316 ms  deep-points.ttf wght=0 gid=1 26 px  bytes=0
+      0.173 ..    0.316 ms  deep-points.ttf wght=0 gid=1 64 px  bytes=0
+      0.172 ..    0.316 ms  deep-points.ttf wght=0 gid=1 100 px  bytes=0
+      0.162 ..    0.238 ms  everything.ttf wght=0 gid=1 100 px  bytes=0
+      0.161 ..    0.238 ms  everything.ttf wght=0 gid=1 16 px  bytes=0
+      0.161 ..    0.239 ms  everything.ttf wght=0 gid=1 26 px  bytes=0
+      0.161 ..    0.238 ms  everything.ttf wght=0 gid=1 64 px  bytes=0
+      0.161 ..    0.291 ms  round-curves.ttf wght=0 gid=1 100 px  bytes=6724
+      0.142 ..    0.259 ms  round-curves.ttf wght=0 gid=1 64 px  bytes=2756
+      0.126 ..    0.231 ms  round-curves.ttf wght=0 gid=1 26 px  bytes=484
+      0.123 ..    0.224 ms  round-curves.ttf wght=0 gid=1 16 px  bytes=182
+      0.118 ..    0.177 ms  wide-edges.ttf wght=0 gid=1 100 px  bytes=6724
+      0.111 ..    0.207 ms  charstring-numbers.ttf wght=0 gid=1 100 px  bytes=0
+      0.110 ..    0.206 ms  charstring-numbers.ttf wght=0 gid=1 16 px  bytes=0
+      0.110 ..    0.207 ms  charstring-numbers.ttf wght=0 gid=1 26 px  bytes=0
+      0.110 ..    0.207 ms  charstring-numbers.ttf wght=0 gid=1 64 px  bytes=0
+      0.098 ..    0.172 ms  wide-edges.ttf wght=0 gid=1 64 px  bytes=2756
+      0.082 ..    0.137 ms  wide-edges.ttf wght=0 gid=1 26 px  bytes=484
+      0.078 ..    0.114 ms  wide-edges.ttf wght=0 gid=1 16 px  bytes=182
+      0.073 ..    0.110 ms  tall-edges-few.ttf wght=0 gid=1 100 px  bytes=6724
+      0.068 ..    0.106 ms  tuples.ttf wght=700 gid=1 100 px  bytes=6724
+      0.054 ..    0.079 ms  tall-edges-few.ttf wght=0 gid=1 64 px  bytes=2756
+      0.054 ..    0.099 ms  shared-numbers.ttf wght=700 gid=1 100 px  bytes=3249
+      0.050 ..    0.078 ms  tuples.ttf wght=700 gid=1 64 px  bytes=2756
+      0.049 ..    0.075 ms  component-list.ttf wght=0 gid=1 100 px  bytes=6724
+      0.048 ..    0.072 ms  tall-edges.ttf wght=0 gid=1 100 px  bytes=6724
+      0.045 ..    0.083 ms  shared-numbers.ttf wght=700 gid=1 64 px  bytes=1332
+      0.044 ..    0.072 ms  many-points.ttf wght=0 gid=1 100 px  bytes=6724
+      0.044 ..    0.080 ms  large-box.ttf wght=0 gid=1 100 px  bytes=6724
+      0.038 ..    0.070 ms  shared-numbers.ttf wght=700 gid=1 26 px  bytes=225
+      0.037 ..    0.055 ms  tall-edges-few.ttf wght=0 gid=1 26 px  bytes=484
       0.035 ..    0.068 ms  shared-numbers.ttf wght=700 gid=1 16 px  bytes=90
-      0.034 ..    0.095 ms  tall-edges-few.ttf wght=0 gid=1 26 px  bytes=484
-      0.031 ..    0.058 ms  tuples.ttf wght=700 gid=1 26 px  bytes=484
-      0.030 ..    0.084 ms  tall-edges-few.ttf wght=0 gid=1 16 px  bytes=182
-      0.028 ..    0.077 ms  tall-edges.ttf wght=0 gid=1 64 px  bytes=2756
-      0.028 ..    0.052 ms  component-list.ttf wght=0 gid=1 64 px  bytes=2756
-      0.028 ..    0.051 ms  tuples.ttf wght=700 gid=1 16 px  bytes=182
-      0.025 ..    0.074 ms  many-points.ttf wght=0 gid=1 64 px  bytes=2756
-      0.024 ..    0.080 ms  large-box.ttf wght=0 gid=1 64 px  bytes=2756
-      0.014 ..    0.026 ms  component-list.ttf wght=0 gid=1 26 px  bytes=484
-      0.012 ..    0.020 ms  tall-edges.ttf wght=0 gid=1 16 px  bytes=182
-      0.012 ..    0.034 ms  tall-edges.ttf wght=0 gid=1 26 px  bytes=484
-      0.010 ..    0.030 ms  many-points.ttf wght=0 gid=1 26 px  bytes=484
-      0.010 ..    0.032 ms  large-box.ttf wght=0 gid=1 26 px  bytes=484
-      0.010 ..    0.020 ms  component-list.ttf wght=0 gid=1 16 px  bytes=182
-      0.007 ..    0.020 ms  many-points.ttf wght=0 gid=1 16 px  bytes=182
-      0.007 ..    0.022 ms  large-box.ttf wght=0 gid=1 16 px  bytes=182
+      0.034 ..    0.055 ms  tuples.ttf wght=700 gid=1 26 px  bytes=484
+      0.033 ..    0.048 ms  tall-edges-few.ttf wght=0 gid=1 16 px  bytes=182
+      0.031 ..    0.049 ms  tuples.ttf wght=700 gid=1 16 px  bytes=182
+      0.030 ..    0.047 ms  component-list.ttf wght=0 gid=1 64 px  bytes=2756
+      0.028 ..    0.042 ms  tall-edges.ttf wght=0 gid=1 64 px  bytes=2756
+      0.026 ..    0.042 ms  many-points.ttf wght=0 gid=1 64 px  bytes=2756
+      0.026 ..    0.048 ms  large-box.ttf wght=0 gid=1 64 px  bytes=2756
+      0.015 ..    0.024 ms  component-list.ttf wght=0 gid=1 26 px  bytes=484
+      0.012 ..    0.020 ms  tall-edges.ttf wght=0 gid=1 26 px  bytes=484
+      0.011 ..    0.017 ms  many-points.ttf wght=0 gid=1 26 px  bytes=484
+      0.011 ..    0.020 ms  large-box.ttf wght=0 gid=1 26 px  bytes=484
+      0.011 ..    0.018 ms  component-list.ttf wght=0 gid=1 16 px  bytes=182
+      0.007 ..    0.012 ms  tall-edges.ttf wght=0 gid=1 16 px  bytes=182
+      0.007 ..    0.011 ms  many-points.ttf wght=0 gid=1 16 px  bytes=182
+      0.007 ..    0.013 ms  large-box.ttf wght=0 gid=1 16 px  bytes=182
 
 EVERY GLYPH OF A FACE THE TREE SHIPS
-      0.327 ..    0.439 ms  NotoSans-Variable.ttf wght=600 26 px worst  (gid 2094), mean 0.041 ms of 3877
-      0.188 ..    0.259 ms  InterVariable.ttf wght=600 26 px worst  (gid 1937), mean 0.043 ms of 2937
-      0.176 ..    0.333 ms  JetBrainsMono-Variable.ttf wght=600 26 px worst  (gid 919), mean 0.038 ms of 1743
-      0.162 ..    0.225 ms  InterVariable.ttf wght=0 26 px worst  (gid 1926), mean 0.040 ms of 2937
+      0.335 ..    0.578 ms  NotoSans-Variable.ttf wght=600 26 px worst  (gid 2094), mean 0.066 ms of 3877
+      0.192 ..    0.319 ms  JetBrainsMono-Variable.ttf wght=600 26 px worst  (gid 919), mean 0.055 ms of 1743
+      0.180 ..    0.290 ms  InterVariable.ttf wght=600 26 px worst  (gid 1937), mean 0.064 ms of 2937
+      0.178 ..    0.251 ms  InterVariable.ttf wght=0 26 px worst  (gid 1937), mean 0.047 ms of 2937
 
 ONE LINE SHAPED
-     94.824 ..  180.796 ms  chained.ttf wght=0 chained.1000.txt 1000 B  glyphs=1000
-     85.356 ..  151.361 ms  ligatures.ttf wght=0 ligatures.1000.txt 1000 B  glyphs=1000
-     82.773 ..  111.568 ms  class-rules.ttf wght=0 class-rules.1000.txt 1000 B  glyphs=1000
-     60.846 ..  115.263 ms  single-hits.ttf wght=0 single-hits.1000.txt 1000 B  glyphs=1000
-     53.412 ..   83.693 ms  devices.ttf wght=700 devices.1000.txt 1000 B  glyphs=1000
-     49.346 ..   90.237 ms  multiple-by-one.ttf wght=0 multiple-by-one.1000.txt 1000 B  glyphs=1000
-     45.496 ..   87.161 ms  reverse-seeks.ttf wght=0 reverse-seeks.1000.txt 1000 B  glyphs=1000
-     38.704 ..   50.441 ms  marks-and-marks.ttf wght=0 marks-and-marks.1000.txt 1000 B  glyphs=1000
-     31.644 ..   47.967 ms  shared-numbers.ttf wght=700 A.1000.txt 1000 B  glyphs=1000
-     25.757 ..   49.329 ms  reverse-subtables.ttf wght=0 reverse-subtables.1000.txt 1000 B  glyphs=1000
-     25.567 ..   49.011 ms  single-misses.ttf wght=0 single-misses.1000.txt 1000 B  glyphs=1000
-     16.975 ..   27.303 ms  pairs.ttf wght=0 pairs.1000.txt 1000 B  glyphs=1000
-     16.438 ..   30.935 ms  consonant-rules.ttf wght=0 consonant-rules.1000.txt 3000 B  glyphs=1000
-     14.808 ..   25.103 ms  absent-lookups.ttf wght=0 absent-lookups.1000.txt 3000 B  glyphs=1000
-      8.123 ..   28.837 ms  single-hits-filtered.ttf wght=0 single-hits-filtered.1000.txt 1000 B  glyphs=1000
-      7.613 ..   14.259 ms  nested.ttf wght=0 nested.1000.txt 1000 B  glyphs=1000
-      5.225 ..    8.072 ms  NotoSansGrantha-Regular.ttf wght=0 its own 1,000 characters 3407 B  glyphs=1000
-      3.392 ..    6.481 ms  chained.ttf wght=0 chained.8.txt 8 B  glyphs=8
-      3.204 ..    5.334 ms  ligatures.ttf wght=0 ligatures.8.txt 8 B  glyphs=8
-      2.776 ..    8.053 ms  multiple-by-one.ttf wght=0 multiple-by-one.8.txt 8 B  glyphs=8
-      2.576 ..    5.167 ms  class-rules.ttf wght=0 class-rules.8.txt 8 B  glyphs=8
-      2.505 ..    5.036 ms  single-hits.ttf wght=0 single-hits.8.txt 8 B  glyphs=8
-      2.453 ..    4.377 ms  chained.ttf wght=0 chained.1.txt 1 B  glyphs=1
-      2.434 ..    7.154 ms  cursive.ttf wght=0 cursive.1000.txt 1000 B  glyphs=1000
-      2.193 ..    3.986 ms  devices.ttf wght=700 devices.8.txt 8 B  glyphs=8
-      2.086 ..    6.009 ms  multiple-by-one.ttf wght=0 multiple-by-one.1.txt 1 B  glyphs=1
-      1.709 ..    3.464 ms  devices.ttf wght=700 devices.1.txt 1 B  glyphs=1
-      1.655 ..    2.754 ms  ligatures.ttf wght=0 ligatures.1.txt 1 B  glyphs=1
-      1.628 ..    3.120 ms  single-hits.ttf wght=0 single-hits.1.txt 1 B  glyphs=1
-      1.516 ..    2.987 ms  reverse-seeks.ttf wght=0 reverse-seeks.8.txt 8 B  glyphs=8
-      1.473 ..    2.297 ms  marks-and-marks.ttf wght=0 marks-and-marks.8.txt 8 B  glyphs=8
-      1.455 ..    4.308 ms  single-hits-filtered.ttf wght=0 single-hits-filtered.1.txt 1 B  glyphs=1
-      1.397 ..    4.184 ms  single-hits-filtered.ttf wght=0 single-hits-filtered.8.txt 8 B  glyphs=8
-      1.252 ..    1.952 ms  marks-and-marks.ttf wght=0 marks-and-marks.1.txt 1 B  glyphs=1
-      1.098 ..    2.130 ms  reverse-seeks.ttf wght=0 reverse-seeks.1.txt 1 B  glyphs=1
-      0.838 ..    1.761 ms  JetBrainsMono-Variable.ttf wght=600 t_latin.txt 1000 B  glyphs=1000
-      0.747 ..    1.523 ms  InterVariable.ttf wght=600 t_latin.txt 1000 B  glyphs=1000
-      0.576 ..    1.057 ms  tuples.ttf wght=700 A.1000.txt 1000 B  glyphs=1000
-      0.460 ..    1.472 ms  kern-tables.ttf wght=0 kern-tables.1000.txt 1000 B  glyphs=1000
-      0.450 ..    0.892 ms  InterVariable.ttf wght=0 t_latin.txt 1000 B  glyphs=1000
-      0.338 ..    0.737 ms  NotoSans-Variable.ttf wght=0 t_mix.txt 2038 B  glyphs=1000
-      0.083 ..    0.148 ms  components.ttf wght=700 A.1000.txt 1000 B  glyphs=1000
-      0.083 ..    0.146 ms  component-list.ttf wght=700 A.1000.txt 1000 B  glyphs=1000
+    110.403 ..  178.062 ms  chained.ttf wght=0 chained.1000.txt 1000 B  glyphs=1000
+     88.883 ..  145.243 ms  class-rules.ttf wght=0 class-rules.1000.txt 1000 B  glyphs=1000
+     84.976 ..  100.684 ms  ligatures.ttf wght=0 ligatures.1000.txt 1000 B  glyphs=1000
+     63.803 ..  105.202 ms  single-hits.ttf wght=0 single-hits.1000.txt 1000 B  glyphs=1000
+     55.963 ..   77.627 ms  devices.ttf wght=700 devices.1000.txt 1000 B  glyphs=1000
+     50.048 ..   70.112 ms  multiple-by-one.ttf wght=0 multiple-by-one.1000.txt 1000 B  glyphs=1000
+     47.357 ..   95.186 ms  reverse-seeks.ttf wght=0 reverse-seeks.1000.txt 1000 B  glyphs=1000
+     41.200 ..   75.641 ms  marks-and-marks.ttf wght=0 marks-and-marks.1000.txt 1000 B  glyphs=1000
+     31.405 ..   55.715 ms  shared-numbers.ttf wght=700 A.1000.txt 1000 B  glyphs=1000
+     28.720 ..   36.975 ms  single-misses.ttf wght=0 single-misses.1000.txt 1000 B  glyphs=1000
+     27.004 ..   35.257 ms  reverse-subtables.ttf wght=0 reverse-subtables.1000.txt 1000 B  glyphs=1000
+     17.233 ..   32.192 ms  tuples.ttf wght=700 A.1000.txt 1000 B  glyphs=1000
+     17.179 ..   24.982 ms  pairs.ttf wght=0 pairs.1000.txt 1000 B  glyphs=1000
+     17.144 ..   31.738 ms  consonant-rules.ttf wght=0 consonant-rules.1000.txt 3000 B  glyphs=1000
+     14.132 ..   26.371 ms  absent-lookups.ttf wght=0 absent-lookups.1000.txt 3000 B  glyphs=1000
+      8.506 ..   13.125 ms  single-hits-filtered.ttf wght=0 single-hits-filtered.1000.txt 1000 B  glyphs=1000
+      8.242 ..   15.207 ms  nested.ttf wght=0 nested.1000.txt 1000 B  glyphs=1000
+      5.688 ..    6.649 ms  NotoSansGrantha-Regular.ttf wght=0 its own 1,000 characters 3407 B  glyphs=1000
+      3.788 ..    5.473 ms  chained.ttf wght=0 chained.8.txt 8 B  glyphs=8
+      3.079 ..    5.177 ms  class-rules.ttf wght=0 class-rules.8.txt 8 B  glyphs=8
+      2.973 ..    3.335 ms  ligatures.ttf wght=0 ligatures.8.txt 8 B  glyphs=8
+      2.852 ..    4.671 ms  multiple-by-one.ttf wght=0 multiple-by-one.8.txt 8 B  glyphs=8
+      2.766 ..    4.772 ms  single-hits.ttf wght=0 single-hits.8.txt 8 B  glyphs=8
+      2.597 ..    4.600 ms  cursive.ttf wght=0 cursive.1000.txt 1000 B  glyphs=1000
+      2.591 ..    4.417 ms  chained.ttf wght=0 chained.1.txt 1 B  glyphs=1
+      2.213 ..    4.455 ms  devices.ttf wght=700 devices.8.txt 8 B  glyphs=8
+      2.115 ..    3.407 ms  multiple-by-one.ttf wght=0 multiple-by-one.1.txt 1 B  glyphs=1
+      1.822 ..    3.129 ms  single-hits.ttf wght=0 single-hits.1.txt 1 B  glyphs=1
+      1.794 ..    3.633 ms  devices.ttf wght=700 devices.1.txt 1 B  glyphs=1
+      1.598 ..    2.379 ms  reverse-seeks.ttf wght=0 reverse-seeks.8.txt 8 B  glyphs=8
+      1.554 ..    2.577 ms  single-hits-filtered.ttf wght=0 single-hits-filtered.1.txt 1 B  glyphs=1
+      1.522 ..    2.730 ms  ligatures.ttf wght=0 ligatures.1.txt 1 B  glyphs=1
+      1.517 ..    2.826 ms  marks-and-marks.ttf wght=0 marks-and-marks.8.txt 8 B  glyphs=8
+      1.485 ..    2.442 ms  single-hits-filtered.ttf wght=0 single-hits-filtered.8.txt 8 B  glyphs=8
+      1.278 ..    2.445 ms  marks-and-marks.ttf wght=0 marks-and-marks.1.txt 1 B  glyphs=1
+      1.147 ..    1.654 ms  reverse-seeks.ttf wght=0 reverse-seeks.1.txt 1 B  glyphs=1
+      0.980 ..    1.619 ms  JetBrainsMono-Variable.ttf wght=600 t_latin.txt 1000 B  glyphs=1000
+      0.870 ..    1.438 ms  InterVariable.ttf wght=600 t_latin.txt 1000 B  glyphs=1000
+      0.524 ..    0.860 ms  InterVariable.ttf wght=0 t_latin.txt 1000 B  glyphs=1000
+      0.505 ..    0.911 ms  kern-tables.ttf wght=0 kern-tables.1000.txt 1000 B  glyphs=1000
+      0.395 ..    0.649 ms  NotoSans-Variable.ttf wght=0 t_mix.txt 2038 B  glyphs=1000
+      0.088 ..    0.134 ms  components.ttf wght=700 A.1000.txt 1000 B  glyphs=1000
+      0.081 ..    0.135 ms  component-list.ttf wght=700 A.1000.txt 1000 B  glyphs=1000
 
 ONE LINE DRAWN, no glyph in the cache (2 MiB)
-    246.898 ..  348.703 ms  boxed250-38x19.ttf letters.1000.txt 1000 B 26 px  ink=1026480000
-    240.646 ..  333.402 ms  boxed250-38x19.ttf letters.100.txt 100 B 26 px  ink=102648000
-    219.516 ..  392.554 ms  boxed160-16x12.ttf letters.1000.txt 1000 B 64 px  ink=1615680000
-    205.608 ..  344.777 ms  boxed160-16x12.ttf letters.100.txt 100 B 64 px  ink=161568000
-    141.881 ..  248.322 ms  boxed250-16x12.ttf letters.1000.txt 1000 B 26 px  ink=278460000
-    137.266 ..  244.242 ms  boxed250-16x12.ttf letters.100.txt 100 B 26 px  ink=27846000
-     39.255 ..   69.081 ms  boxed160-75x37.ttf letters.100.txt 100 B 64 px  ink=0
-     39.064 ..   67.335 ms  boxed160-75x37.ttf letters.1000.txt 1000 B 64 px  ink=0
-     28.668 ..   48.152 ms  boxed12-75x37.ttf letters.100.txt 100 B 26 px  ink=269051376
-     28.667 ..   49.260 ms  boxed12-75x37.ttf letters.1000.txt 1000 B 26 px  ink=269051376
-     27.132 ..   35.712 ms  boxed250-75x37.ttf letters.1000.txt 1000 B 26 px  ink=0
-     26.568 ..   42.889 ms  boxed160-75x37.ttf letters.1000.txt 1000 B 26 px  ink=0
-     25.801 ..   43.978 ms  boxed250-75x37.ttf letters.100.txt 100 B 26 px  ink=0
-     25.643 ..   39.319 ms  boxed160-75x37.ttf letters.100.txt 100 B 26 px  ink=0
-      8.547 ..   15.780 ms  InterVariable.ttf t_latin.txt 1000 B 26 px  ink=15758524
+    268.573 ..  405.173 ms  boxed250-38x19.ttf letters.1000.txt 1000 B 26 px  ink=1026480000
+    260.437 ..  391.726 ms  boxed250-38x19.ttf letters.100.txt 100 B 26 px  ink=102648000
+    234.061 ..  358.457 ms  boxed160-16x12.ttf letters.1000.txt 1000 B 64 px  ink=1615680000
+    217.593 ..  314.342 ms  boxed160-16x12.ttf letters.100.txt 100 B 64 px  ink=161568000
+    151.056 ..  303.012 ms  boxed250-16x12.ttf letters.100.txt 100 B 26 px  ink=27846000
+    147.678 ..  215.742 ms  boxed250-16x12.ttf letters.1000.txt 1000 B 26 px  ink=278460000
+     42.571 ..   69.184 ms  boxed160-75x37.ttf letters.1000.txt 1000 B 64 px  ink=0
+     42.397 ..  130.409 ms  boxed160-75x37.ttf letters.100.txt 100 B 64 px  ink=0
+     30.296 ..   48.610 ms  boxed12-75x37.ttf letters.100.txt 100 B 26 px  ink=269051376
+     30.240 ..   51.626 ms  boxed12-75x37.ttf letters.1000.txt 1000 B 26 px  ink=269051376
+     29.184 ..   41.473 ms  boxed250-75x37.ttf letters.100.txt 100 B 26 px  ink=0
+     29.118 ..   42.896 ms  boxed160-75x37.ttf letters.1000.txt 1000 B 26 px  ink=0
+     28.684 ..   48.204 ms  boxed250-75x37.ttf letters.1000.txt 1000 B 26 px  ink=0
+     27.855 ..   49.159 ms  boxed160-75x37.ttf letters.100.txt 100 B 26 px  ink=0
+      9.557 ..   15.721 ms  InterVariable.ttf t_latin.txt 1000 B 26 px  ink=15758524
 
 THE SAME LINE DRAWN TWICE: first and second draw together
-    264.462 ..  460.074 ms  boxed250-38x19.ttf letters.1000.txt 1000 B 26 px  ink=2052960000
-    246.774 ..  305.354 ms  boxed160-16x12.ttf letters.1000.txt 1000 B 64 px  ink=3231360000
-    245.332 ..  321.506 ms  boxed250-38x19.ttf letters.100.txt 100 B 26 px  ink=205296000
-    210.047 ..  362.746 ms  boxed160-16x12.ttf letters.100.txt 100 B 64 px  ink=323136000
-    144.121 ..  258.995 ms  boxed250-16x12.ttf letters.1000.txt 1000 B 26 px  ink=556920000
-    139.968 ..  242.284 ms  boxed250-16x12.ttf letters.100.txt 100 B 26 px  ink=55692000
-     38.803 ..   67.404 ms  boxed160-75x37.ttf letters.1000.txt 1000 B 64 px  ink=0
-     37.737 ..   68.865 ms  boxed160-75x37.ttf letters.100.txt 100 B 64 px  ink=0
-     29.413 ..   56.926 ms  boxed12-75x37.ttf letters.1000.txt 1000 B 26 px  ink=310735392
-     28.435 ..   48.415 ms  boxed12-75x37.ttf letters.100.txt 100 B 26 px  ink=272840832
-     26.778 ..   43.632 ms  boxed160-75x37.ttf letters.1000.txt 1000 B 26 px  ink=0
-     26.547 ..   36.246 ms  boxed250-75x37.ttf letters.100.txt 100 B 26 px  ink=0
-     26.420 ..   35.593 ms  boxed250-75x37.ttf letters.1000.txt 1000 B 26 px  ink=0
-     26.027 ..   39.838 ms  boxed160-75x37.ttf letters.100.txt 100 B 26 px  ink=0
-      8.626 ..   16.168 ms  InterVariable.ttf t_latin.txt 1000 B 26 px  ink=31517048
+    293.523 ..  456.789 ms  boxed250-38x19.ttf letters.1000.txt 1000 B 26 px  ink=2052960000
+    258.146 ..  379.192 ms  boxed250-38x19.ttf letters.100.txt 100 B 26 px  ink=205296000
+    249.833 ..  411.111 ms  boxed160-16x12.ttf letters.1000.txt 1000 B 64 px  ink=3231360000
+    217.783 ..  340.578 ms  boxed160-16x12.ttf letters.100.txt 100 B 64 px  ink=323136000
+    151.867 ..  223.923 ms  boxed250-16x12.ttf letters.1000.txt 1000 B 26 px  ink=556920000
+    144.964 ..  311.853 ms  boxed250-16x12.ttf letters.100.txt 100 B 26 px  ink=55692000
+     43.004 ..   65.258 ms  boxed160-75x37.ttf letters.1000.txt 1000 B 64 px  ink=0
+     42.782 ..   69.172 ms  boxed160-75x37.ttf letters.100.txt 100 B 64 px  ink=0
+     31.155 ..   54.429 ms  boxed12-75x37.ttf letters.100.txt 100 B 26 px  ink=272840832
+     31.091 ..   52.899 ms  boxed12-75x37.ttf letters.1000.txt 1000 B 26 px  ink=310735392
+     29.167 ..   47.756 ms  boxed250-75x37.ttf letters.100.txt 100 B 26 px  ink=0
+     28.835 ..   39.776 ms  boxed160-75x37.ttf letters.1000.txt 1000 B 26 px  ink=0
+     28.556 ..   48.629 ms  boxed250-75x37.ttf letters.1000.txt 1000 B 26 px  ink=0
+     28.072 ..   48.844 ms  boxed160-75x37.ttf letters.100.txt 100 B 26 px  ink=0
+      9.936 ..   15.673 ms  InterVariable.ttf t_latin.txt 1000 B 26 px  ink=31517048
 
 THE SAME LINE, a strip painter row by row
-    250.482 ..  454.204 ms  boxed250-38x19.ttf letters.1000.txt 1000 B 26 px  ink=765312000
-    243.703 ..  331.179 ms  boxed250-38x19.ttf letters.100.txt 100 B 26 px  ink=76531200
-    221.938 ..  394.680 ms  boxed160-16x12.ttf letters.1000.txt 1000 B 64 px  ink=1105170000
-    203.426 ..  356.259 ms  boxed160-16x12.ttf letters.100.txt 100 B 64 px  ink=110517000
-    143.401 ..  248.417 ms  boxed250-16x12.ttf letters.1000.txt 1000 B 26 px  ink=242760000
-    140.187 ..  247.479 ms  boxed250-16x12.ttf letters.100.txt 100 B 26 px  ink=24276000
-     38.934 ..   68.743 ms  boxed160-75x37.ttf letters.100.txt 100 B 64 px  ink=0
-     38.402 ..   66.836 ms  boxed160-75x37.ttf letters.1000.txt 1000 B 64 px  ink=0
-     29.507 ..   58.780 ms  boxed12-75x37.ttf letters.1000.txt 1000 B 26 px  ink=22523130
-     27.780 ..   45.712 ms  InterVariable.ttf t_latin.txt 1000 B 64 px  ink=92763326
-     27.146 ..   35.147 ms  boxed250-75x37.ttf letters.100.txt 100 B 26 px  ink=0
-     26.596 ..   43.184 ms  boxed160-75x37.ttf letters.1000.txt 1000 B 26 px  ink=0
-     26.371 ..   39.694 ms  boxed160-75x37.ttf letters.100.txt 100 B 26 px  ink=0
-     25.910 ..   43.717 ms  boxed12-75x37.ttf letters.100.txt 100 B 26 px  ink=4378810
-     25.459 ..   38.905 ms  boxed250-75x37.ttf letters.1000.txt 1000 B 26 px  ink=0
-     15.638 ..   25.842 ms  InterVariable.ttf t_latin.txt 1000 B 26 px  ink=15758524
+    290.243 ..  502.105 ms  boxed250-38x19.ttf letters.1000.txt 1000 B 26 px  ink=765312000
+    261.365 ..  380.766 ms  boxed250-38x19.ttf letters.100.txt 100 B 26 px  ink=76531200
+    235.692 ..  277.725 ms  boxed160-16x12.ttf letters.1000.txt 1000 B 64 px  ink=1105170000
+    218.142 ..  484.772 ms  boxed160-16x12.ttf letters.100.txt 100 B 64 px  ink=110517000
+    154.676 ..  230.777 ms  boxed250-16x12.ttf letters.1000.txt 1000 B 26 px  ink=242760000
+    144.085 ..  247.093 ms  boxed250-16x12.ttf letters.100.txt 100 B 26 px  ink=24276000
+     43.050 ..   62.321 ms  boxed160-75x37.ttf letters.1000.txt 1000 B 64 px  ink=0
+     42.117 ..   67.229 ms  boxed160-75x37.ttf letters.100.txt 100 B 64 px  ink=0
+     32.202 ..   50.708 ms  boxed12-75x37.ttf letters.1000.txt 1000 B 26 px  ink=22523130
+     29.483 ..   45.287 ms  boxed160-75x37.ttf letters.1000.txt 1000 B 26 px  ink=0
+     28.518 ..   42.400 ms  InterVariable.ttf t_latin.txt 1000 B 64 px  ink=92763326
+     28.393 ..   49.514 ms  boxed250-75x37.ttf letters.100.txt 100 B 26 px  ink=0
+     28.203 ..   46.259 ms  boxed250-75x37.ttf letters.1000.txt 1000 B 26 px  ink=0
+     28.021 ..   41.377 ms  boxed160-75x37.ttf letters.100.txt 100 B 26 px  ink=0
+     26.846 ..   44.953 ms  boxed12-75x37.ttf letters.100.txt 100 B 26 px  ink=4378810
+     15.921 ..   25.193 ms  InterVariable.ttf t_latin.txt 1000 B 26 px  ink=15758524
 
 A CONSOLE of 20,000 cells, 94 characters in turn, drawn 1, 2 and 11 times over
-    188.769 ..  289.540 ms  dense-no-hvar.ttf 20000 cells, 11 times  ink=1252637188
-     99.504 ..  128.101 ms  NotoSans.ttf 20000 cells, 11 times  ink=1616259172
-     83.459 ..  137.413 ms  slow-advance.ttf 20000 cells, 11 times  ink=1488479168
-     58.497 ..   91.488 ms  dense-no-hvar.ttf 20000 cells, 2 times  ink=227752216
-     42.251 ..   74.280 ms  dense-no-hvar.ttf 20000 cells, 1 times  ink=113876108
-     19.182 ..   30.702 ms  NotoSans.ttf 20000 cells, 2 times  ink=293865304
-     16.632 ..   30.388 ms  slow-advance.ttf 20000 cells, 2 times  ink=270632576
-     10.750 ..   17.617 ms  NotoSans.ttf 20000 cells, 1 times  ink=146932652
-      9.377 ..   17.675 ms  slow-advance.ttf 20000 cells, 1 times  ink=135316288
+    185.910 ..  294.979 ms  dense-no-hvar.ttf 20000 cells, 11 times  ink=1252637188
+    115.077 ..  122.598 ms  slow-advance.ttf 20000 cells, 11 times  ink=1488479168
+    105.494 ..  123.055 ms  NotoSans.ttf 20000 cells, 11 times  ink=1616259172
+     62.244 ..   83.089 ms  dense-no-hvar.ttf 20000 cells, 2 times  ink=227752216
+     46.951 ..   62.155 ms  dense-no-hvar.ttf 20000 cells, 1 times  ink=113876108
+     31.312 ..   33.804 ms  slow-advance.ttf 20000 cells, 2 times  ink=270632576
+     21.386 ..   22.348 ms  slow-advance.ttf 20000 cells, 1 times  ink=135316288
+     21.292 ..   31.537 ms  NotoSans.ttf 20000 cells, 2 times  ink=293865304
+     11.401 ..   17.552 ms  NotoSans.ttf 20000 cells, 1 times  ink=146932652
 
 A FACE OPENED: parse, fit_size, fit_size_mean, line_metrics
-      0.015 ..    0.021 ms  InterVariable.ttf 879708 B  opened=1
-      0.006 ..    0.008 ms  NotoSans-Variable.ttf 712460 B  opened=1
+      0.014 ..    0.016 ms  InterVariable.ttf 879708 B  opened=1
+      0.006 ..    0.007 ms  NotoSans-Variable.ttf 712460 B  opened=1
       0.002 ..    0.003 ms  many-tables.ttf 960168 B  opened=1
       0.001 ..    0.002 ms  many-cmaps.ttf 480200 B  opened=1
       0.001 ..    0.001 ms  many-axes.ttf 60280 B  opened=1
@@ -217,7 +221,7 @@ A FACE OPENED: parse, fit_size, fit_size_mean, line_metrics
       0.000 ..    0.001 ms  long-dict.ttf 400329 B  opened=0
 
 THE LARGEST REAL USE, share of the budget, in steps (tests/sizes_work.rs the_largest_real_use; the corpus is in ../sites.txt)
-  advance                     23.8 % (95396 of 400000) InterVariable.ttf glyph 1746
+  advance                      0.3 % (1262 of 400000) InterVariable.ttf glyph 2560
   box, 1/100 square em        23.3 % (1117 of 4800) NotoNastaliqUrdu-Bold.ttf glyph 226 at 64
   components                   2.7 % (28 of 1024) NotoNaskhArabic-Bold.ttf glyph 1382
   glyphs added                 6.4 % (10418 of 162048) NotoNastaliqUrdu-Bold.ttf in 10000 characters
@@ -253,11 +257,11 @@ THE LARGEST REAL USE, share of the budget, in steps (tests/sizes_work.rs the_lar
   raster 9 px                 18.3 % (449582 of 2457776) NotoSansCuneiform-Regular.ttf glyph 1140
   shaping     1 characters     8.6 % (267600 of 3100000) NotoSansGrantha-Regular.ttf "𑌜"
   shaping     6 characters    15.5 % (559373 of 3600000) NotoSansGrantha-Regular.ttf "𑌰\u{11374}\u{11374}\u{11373}\u{11369}\u{11374}"
-  shaping    40 characters    13.8 % (964402 of 7000000) InterVariable.ttf "ȬȯȾȢȵɚ"
-  shaping   200 characters    20.3 % (4668320 of 23000000) InterVariable.ttf "ʎɄɖɿʔɸ"
-  shaping  1000 characters    19.6 % (20137421 of 103000000) InterVariable.ttf "ʐʬʻʟʹʊ"
-  shaping  4000 characters    19.3 % (77787506 of 403000000) InterVariable.ttf "Ʌɨɚɦɢȳ"
-  shaping 10000 characters    22.0 % (220202903 of 1003000000) InterVariable.ttf "ʴʖɚɩʎɳ"
+  shaping    40 characters    13.2 % (922037 of 7000000) NotoSansGrantha-Regular.ttf "௭᳓𑌸𑌉𑌬𑍈"
+  shaping   200 characters    14.1 % (3253414 of 23000000) NotoSansGrantha-Regular.ttf "𑌯𑌏𑌶𑍌◌𑌫"
+  shaping  1000 characters    10.7 % (10987153 of 103000000) NotoSansGrantha-Regular.ttf "𑌆\u{1cd0}𑌖\u{200c}𑌢ப"
+  shaping  4000 characters    11.5 % (46532190 of 403000000) NotoSansGrantha-Regular.ttf "𑌗௲𑌜𑌛᳓𑌞"
+  shaping 10000 characters     9.5 % (95744306 of 1003000000) NotoSansGrantha-Regular.ttf "\u{11357}𑌫௬\u{200c}𑌣𑌇"
 
 FIRST DRAW AND EVERY LATER ONE of 1,000 characters (94 glyphs), steps charged to the hostile face, cache 2 MiB
 (tests/sizes_work.rs a_hostile_line_is_not_paid_for_again; twelve draws, `then` is the most of the eleven after the first)
@@ -322,7 +326,8 @@ FIRST DRAW AND EVERY LATER ONE of 1,000 characters (94 glyphs), steps charged to
   absent-lookups           cache 2048 KiB: first 103000000, then Some(0), the next face Some(0), trusted true
   consonant-rules          cache 2048 KiB: first 103000000, then Some(0), the next face Some(0), trusted true
 
-STEPS COUNTED IN ROUND 4 (tests/sizes_work.rs: a console, texts drawn by rows, frames, dense glyphs)
+STEPS COUNTED IN ROUND 5 (tests/sizes_work.rs: a console, texts drawn by rows, frames, an allowance, dense glyphs, no clock)
+  dense without HVAR: an advance 409 of 400000 steps, 94 characters shaped 38446 of 12400000
   dense at   6 px: a glyph 458786, 13.1 % of its budget; 94 new ones 13.4 % of the line's
   dense at   9 px: a glyph 459606, 12.6 % of its budget; 94 new ones 13.2 % of the line's
   dense at  13 px: a glyph 499192, 12.9 % of its budget; 94 new ones 13.9 % of the line's
@@ -330,12 +335,16 @@ STEPS COUNTED IN ROUND 4 (tests/sizes_work.rs: a console, texts drawn by rows, f
   dense at  20 px: a glyph 548610, 12.9 % of its budget; 94 new ones 14.7 % of the line's
   dense at  26 px: a glyph 622810, 13.6 % of its budget; 94 new ones 15.9 % of the line's
   dense at  32 px: a glyph 682154, 13.9 % of its budget; 94 new ones 16.7 % of the line's
-  hostile: steps of each frame [134631138, 193074432], put off at the end false, trusted true
   dense at  40 px: a glyph 722386, 13.5 % of its budget; 94 new ones 16.6 % of the line's
-  sound: steps of each frame [4214346, 8418582, 16777774, 6077926], put off at the end false, trusted true
   dense at  64 px: a glyph 927734, 13.7 % of its budget; 94 new ones 18.2 % of the line's
+  hostile: steps of each frame [134631138, 193074432], put off at the end false, trusted true
   dense at 100 px: a glyph 1185546, 12.9 % of its budget; 94 new ones 18.2 % of the line's
-  console of 20,000 cells, an advance past the budget: steps [3297732, 0, 0], strikes 1
-  console of 20,000 cells, an advance inside it: steps [893084, 0, 0], strikes 0
-  console of 20,000 cells, an advance inside it, 94 of them: steps [65802004, 0, 0], strikes 0
+  sound: steps of each frame [4214346, 8418582, 16777774, 6077926], put off at the end false, trusted true
+  time told false: a face is back after [1008, 2047, 4096] questions
+  time told true: a face is back after [66536, 2047, 4096] questions
+  console of 20,000 cells, an advance past the budget: steps [3297492, 0, 0], strikes 1
+  console of 20,000 cells, an advance inside it: steps [681518, 0, 0], strikes 0
+  hostile: 327705570 steps, 120 redraws, ink 1305600, without a bound 1305600
+  sound: 35488628 steps, 8 redraws, ink 159714, without a bound 159714
+  console of 20,000 cells, an advance inside it, 94 of them: steps [47076922, 0, 0], strikes 0
   70 dear texts by rows: [247731470, 247731470, 23905147, 0, 0, 0]
