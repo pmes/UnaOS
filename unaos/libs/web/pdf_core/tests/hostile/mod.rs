@@ -188,7 +188,7 @@ pub fn cases() -> Vec<(&'static str, Box<dyn Fn() -> Vec<u8>>)> {
         }
         b.resize(to, b' ');
         b.push(b'(');
-        b.extend([b'a'; 2 << 20]);
+        b.resize(b.len() + (2 << 20), b'a');
         b.extend(b")trailer<</Root 1 0 R>>");
         b
     })));
