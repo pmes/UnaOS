@@ -13,7 +13,7 @@
 //! font costs its strikes again after each wait, not one time ever. A heap with no room is never a strike.
 
 use crate::bidi::Direction;
-use crate::budget::{FrameBudget, ShapeWork, Work, ITEM};
+use crate::budget::{FrameBudget, GlyphWork, ShapeWork, Work, ITEM};
 use crate::layout::Tag;
 use crate::shape::{shape_fallback_on, GlyphPos, ShapeOptions};
 use crate::Font;
@@ -294,6 +294,9 @@ impl Book {
     pub fn put_off(&self) -> bool {
         self.frame.as_ref().is_some_and(FrameBudget::put_off)
     }
+    pub fn framed(&self) -> bool {
+        self.frame.is_some()
+    }
     pub fn trusted(&self, id: u32) -> bool {
         self.trust.get(&id).is_none_or(Trust::trusted)
     }
@@ -312,6 +315,17 @@ impl Book {
         if let Some(f) = &self.frame {
             f.pay(steps);
         }
+    }
+    /// The outline of `gid`, for a caller that draws it itself; `None` when it is missing or malformed, and past its budget too, which
+    /// is a strike under `name`.
+    pub fn glyph_path(&mut self, id: u32, font: &Font, gid: u16, name: u64) -> Option<crate::Path> {
+        let work = GlyphWork::new();
+        let p = font.glyph_path_in(gid, &work);
+        self.pay(work.steps.count().0);
+        if work.steps.spent() || work.components.spent() {
+            self.strike(id, name);
+        }
+        p
     }
     /// `text` over the faces `ids`, whose fonts are `fonts`.
     #[allow(clippy::too_many_arguments)]

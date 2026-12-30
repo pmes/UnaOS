@@ -92,7 +92,6 @@ mod pdf; // PDF4KERNEL (rmbp-ledger B999): a PDF opens over pdf_core — the pdf
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::cell::RefCell;
 use html_core::NodeId;
 use layout_core::hit::TextBox;
 use layout_core::{FontSel, NodeMap};
@@ -335,7 +334,9 @@ fn lay(p: &mut Page, fonts: &mut txt::Fonts, w: i32, h: i32) {
         p.doc_h = 0.0;
         return;
     }
+    fonts.begin(); // FONTSIZE (SR10610)
     let tree = layout_core::layout(&style::Doc(p.doc), &p.sty, fonts, (w as f32, h as f32));
+    fonts.end(true);
     p.lines = tree.inline.values().map(|il| il.lines.len()).sum();
     p.blocks = tree
         .node_map
@@ -498,6 +499,7 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
     drop(html);
     let old = core::mem::replace(page, new);
     old.free(); image_inputs(page); // AETHERIMAGEINPUTELF (SR683): an image input's bitmap before lay, which sizes its box
+    fonts.new_page();
     lay(page, fonts, app.w, app.h);
     app.scroll = 0.0;
     app.find = None;
@@ -843,7 +845,7 @@ pub extern "C" fn _start() -> ! {
     // The page owns its arena (`Page::open`); a navigation frees it after the layout tree that borrows it.
     let mut page = Page::open(&html, String::from_utf8_lossy(path).into_owned(), app.w, app.h); image_inputs(&page); // AETHERIMAGEINPUTELF (SR683)
     drop(html);
-    let mut fonts = txt::Fonts(RefCell::new(txt));
+    let mut fonts = txt::Fonts::new(txt);
     radius_witness(&mut fonts); // KERNELRADIUSTWIN (SR9679): the elliptical-corner witness, before the page's own layout
     lay(&mut page, &mut fonts, app.w, app.h);
     justify_witness(&mut fonts); // AETHERJUSTIFYELF (SR9682): the justified-paragraph witness, once, after the page's own layout
@@ -1023,7 +1025,10 @@ pub extern "C" fn _start() -> ! {
             }
             k += 1;
         }
-        if app.relayout {
+        // FONTSIZE (SR10610): the last layout ran out of its frame's budget and put some text off.
+        let owed = fonts.owed_layout();
+        app.dirty |= owed;
+        if app.relayout || owed {
             lay(&mut page, &mut fonts, app.w, app.h);
             app.relayout = false;
             app.scroll = app.scroll.clamp(0.0, app.max_scroll(&page));
@@ -1045,6 +1050,7 @@ pub extern "C" fn _start() -> ! {
             if cv.w != app.w || cv.h != app.h {
                 cv = paint::Canvas::new(app.w, app.h);
             }
+            fonts.begin();
             if let Some(v) = page.pdf.as_mut() {
                 v.paint(&mut cv, app.scroll); // PDF4KERNEL (B999): the pages in place of the (empty) document
             } else {
@@ -1060,7 +1066,8 @@ pub extern "C" fn _start() -> ! {
             wheel_wire(&app, &page, &cv); // AETHERELFPANELSCROLL (SR9729)
             overlay(&app, &page, &mut cv, &fonts);
             chrome::blit(&app, &cv, &fonts); // SR109: the chrome on top, the page under it
-            app.dirty = false;
+            fonts.end(false);
+            app.dirty = fonts.owed_paint(); // glyphs left blank this time
         }
         if let Some(u) = start_url.take_if(|_| reported) {
             follow(&mut app, &mut page, &mut fonts, &u, b"argv");

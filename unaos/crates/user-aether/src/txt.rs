@@ -16,9 +16,9 @@
 // weight >= 600 the bold face), the core's own line breaker (`layout_core::lines`, the host's algorithm) on top.
 
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use font_core::ui::{Engine, Role, Style as FStyle};
-use font_core::Font;
+use font_core::{Font, FrameBudget};
 use layout_core::{Adv, FontSel};
 
 /// Where the builder stages the faces (KERNELFONT's `video::text::DIR` / `DIR_CARD`, Lumen's `txt::DIRS`).
@@ -247,7 +247,46 @@ impl Txt {
 
 /// `layout_core::Fonts` over [`Txt`]. The engine's run and glyph caches mutate on every measure, and the core
 /// shares one provider across its formatter (`&self`), so the engine sits in a `RefCell`.
-pub struct Fonts(pub RefCell<Txt>);
+pub struct Fonts(pub RefCell<Txt>, pub Frame);
+
+/// FONTSIZE (LEDGER SR10610): what the new font work of one layout, or of one paint, may cost. A page of costly text is then laid out and
+/// drawn over several turns of the main loop, plain first, and the keys and the pointer are read between them.
+pub struct Frame {
+    budget: RefCell<FrameBudget>,
+    /// Text was put off in a layout; in a paint.
+    laid: Cell<bool>,
+    painted: Cell<bool>,
+}
+
+impl Fonts {
+    pub fn new(t: Txt) -> Self {
+        Fonts(RefCell::new(t), Frame { budget: RefCell::new(FrameBudget::frame()), laid: Cell::new(false), painted: Cell::new(false) })
+    }
+    /// A new page starts with a frame's budget again.
+    pub fn new_page(&self) {
+        *self.1.budget.borrow_mut() = FrameBudget::frame();
+    }
+    pub fn begin(&self) {
+        if let Some(e) = self.0.borrow_mut().eng.as_mut() {
+            e.set_now(crate::now_ms());
+            e.begin_frame(self.1.budget.borrow().clone());
+        }
+    }
+    pub fn end(&self, layout: bool) {
+        let Some(f) = self.0.borrow_mut().eng.as_mut().and_then(Engine::end_frame) else { return };
+        if f.again() {
+            if layout { &self.1.laid } else { &self.1.painted }.set(true);
+        }
+        *self.1.budget.borrow_mut() = f.next();
+    }
+    /// Whether to lay out again, and whether to paint again: said one time.
+    pub fn owed_layout(&self) -> bool {
+        self.1.laid.take()
+    }
+    pub fn owed_paint(&self) -> bool {
+        self.1.painted.take()
+    }
+}
 
 impl layout_core::Fonts for Fonts {
     fn has_face(&self, _sel: FontSel) -> bool {

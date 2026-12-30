@@ -98,9 +98,13 @@ impl Face {
         let g = self.font.glyph_index(c);
         (g != 0).then_some(g)
     }
+    fn advance(&self, g: u16) -> u16 {
+        // Only an instance reads tables for it.
+        if self.font.is_instanced() { raster::book(|b| b.advance(self.id, &self.font, g)) } else { self.font.advance(g) }
+    }
     /// Advance of glyph `g` in em.
     pub fn advance_em(&self, g: u16) -> f32 {
-        self.font.advance(g) as f32 / self.font.units_per_em.max(1) as f32
+        self.advance(g) as f32 / self.font.units_per_em.max(1) as f32
     }
 }
 

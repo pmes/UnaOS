@@ -66,27 +66,29 @@ impl Work {
 pub struct FrameBudget {
     work: Work,
     steps: u64,
-    doubled: u32,
+    /// How often it may still double.
+    doublings: u32,
     put_off: Cell<bool>,
 }
 
 /// Steps of one frame: an eighth to a quarter of a second with software float.
 const FRAME: u64 = 1 << 27;
-/// Steps of one document, on a host with a float unit: some two to four seconds.
-const DOCUMENT: u64 = 1 << 32;
+/// Steps of one layout or one paint of a document on a host with a float unit: half a second to one.
+const DOCUMENT: u64 = 1 << 30;
 /// A page that needs more than a frame has, and more than the caches keep, would never be done: each frame that put something off is
-/// followed by one twice as large, so many times. After that the cheap answers stand.
+/// followed by one twice as large, so many times. After that the cheap answers stand. The largest is 2^31 steps, a document's 2^32.
 const DOUBLINGS: u32 = 4;
+const DOCUMENT_DOUBLINGS: u32 = 2;
 
 impl FrameBudget {
     pub fn new(steps: u64) -> Self {
-        FrameBudget { work: Work::new(steps), steps, doubled: 0, put_off: Cell::new(false) }
+        FrameBudget { work: Work::new(steps), steps, doublings: DOUBLINGS, put_off: Cell::new(false) }
     }
     pub fn frame() -> Self {
         Self::new(FRAME)
     }
     pub fn document() -> Self {
-        Self::new(DOCUMENT)
+        FrameBudget { doublings: DOCUMENT_DOUBLINGS, ..Self::new(DOCUMENT) }
     }
     /// Something was answered cheaply.
     pub fn put_off(&self) -> bool {
@@ -94,12 +96,12 @@ impl FrameBudget {
     }
     /// Something was put off, and another frame can do better.
     pub fn again(&self) -> bool {
-        self.put_off() && self.doubled < DOUBLINGS
+        self.put_off() && self.doublings > 0
     }
     /// The budget of the frame after this one: twice this when something was put off, else the same.
     pub fn next(&self) -> Self {
         let more = self.again() as u32;
-        FrameBudget { steps: self.steps << more, doubled: self.doubled + more, ..Self::new(self.steps << more) }
+        FrameBudget { doublings: self.doublings - more, ..Self::new(self.steps << more) }
     }
     /// The steps paid.
     pub fn paid(&self) -> u64 {

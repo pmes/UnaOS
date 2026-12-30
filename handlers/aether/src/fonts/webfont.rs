@@ -1111,8 +1111,3 @@ pub fn any_ranged(faces: &[&Face]) -> bool {
         m.0 == generation() && !m.1.is_empty() && faces.iter().any(|f| m.1.contains_key(&f.id))
     })
 }
-
-/// AETHERFONTFACEURANGESHAPING (SR1260): font_core's per-cluster fallback with each face limited to its unicode-range.
-pub fn shape_ranged(faces: &[&Face], fonts: &[&Font], text: &str, opts: &font_core::shape::ShapeOptions, dir: font_core::bidi::Direction) -> Vec<(usize, font_core::GlyphPos)> {
-    font_core::shape::shape_fallback_masked(fonts, text, opts, dir, &[], &|i, c| face_allows(faces[i], c))
-}

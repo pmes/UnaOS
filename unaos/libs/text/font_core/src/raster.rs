@@ -114,6 +114,11 @@ impl Rasterizer {
         Rasterizer { w, h, acc, cur: (0.0, 0.0), start: (0.0, 0.0), snap_26_6: true, mode: RenderMode::Exact, work: Work::new(steps) }
     }
 
+    /// The steps paid so far.
+    pub fn steps(&self) -> u64 {
+        self.work.count().0
+    }
+
     pub fn width(&self) -> usize {
         self.w
     }

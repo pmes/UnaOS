@@ -61,7 +61,7 @@ pub fn fill(polys: &[(Vec<P>, bool)], evenodd: bool, w: usize, h: usize) -> Opti
         return None;
     }
     let (cw, ch) = (bx1 - bx0, by1 - by0);
-    let mut r = Rasterizer::with_budget(cw, ch, FILL_STEPS)?;
+    let mut r = Rasterizer::with_budget(cw, ch, FILL_STEPS).ok()?;
     r.snap_26_6 = false;
     let (ox, oy) = (bx0 as f64, by0 as f64);
     // Keep coordinates in a range f32 holds exactly enough; far-off points clamp (winding is preserved by the
@@ -78,7 +78,7 @@ pub fn fill(polys: &[(Vec<P>, bool)], evenodd: bool, w: usize, h: usize) -> Opti
             r.line((cl(a.0 - ox), cl(a.1 - oy)), (cl(b.0 - ox), cl(b.1 - oy)));
         }
     }
-    let area = r.signed_area()?;
+    let area = r.signed_area();
     let mut data = vec![0f32; cw * ch];
     let mut any = false;
     for (i, &a) in area.iter().enumerate() {

@@ -224,14 +224,14 @@ fn costly(name: &str) -> Vec<u8> {
 /// F12: the console asks for an advance at every cell. One past its budget is a strike, and not read again; nor is one inside it.
 #[test]
 fn a_console_does_not_read_an_advance_again() {
-    for (name, b, struck) in [("past the budget", costly("slow-advance"), true), ("inside it", costly("advance"), false)] {
+    for (name, b, struck) in [("past the budget", costly("slow-advance"), true), ("inside it", costly("advance"), false), ("inside it, 94 of them", dense(false), false)] {
         let mut e = Engine::new(2 << 20);
         e.add_face("mono", Role::Mono, false, Font::parse(&b).unwrap());
         let st = Style { bold: true, size: 14.0, role: Role::Mono, ..INK };
         let mut redraw = |cells: usize| {
             let before = e.steps(0);
             for k in 0..cells {
-                e.draw_char_with(['A', 'B', ' '][k % 3], st, (k % 200) as f32 * 7.0, 14.0, 0, &mut |_, _, _| ());
+                e.draw_char_with(char::from(33 + (k % 94) as u8), st, (k % 200) as f32 * 7.0, 14.0, 0, &mut |_, _, _| ());
             }
             e.fit_size_mean(Role::Mono, true, 7.0, 16.0);
             e.line_metrics(Role::Mono, 14.0);
@@ -239,7 +239,7 @@ fn a_console_does_not_read_an_advance_again() {
         };
         let d = [redraw(20_000), redraw(20_000), redraw(20_000)];
         println!("console of 20,000 cells, an advance {name}: steps {d:?}, strikes {}", e.strikes(0));
-        assert!(d[0] > 0 && d[0] < 40_000_000 && d[1] == 0 && d[2] == 0, "{d:?}");
+        assert!(d[0] > 0 && d[0] < 80_000_000 && d[1] == 0 && d[2] == 0, "{d:?}");
         assert_eq!(e.strikes(0) > 0, struck);
     }
 }
@@ -414,7 +414,7 @@ fn a_long_run_of_marks_is_no_strike() {
 /// each character its own glyph. A synthetic set, as no CJK face is on the build host.
 #[test]
 fn a_line_of_dense_glyphs_has_four_times_its_need() {
-    let b = dense();
+    let b = dense(true);
     let base = Font::parse(&b).unwrap();
     let f = base.with_variations(&[(*b"wght", 700.0)]);
     let mut e = Engine::new(512 << 10);
@@ -557,6 +557,10 @@ fn the_costly_fonts_written() {
                 drawn += &format!("{op} {p} {dir}/letters.{n}.txt {px}\n");
             }
         }
+    }
+    for (n, b) in [("slow-advance", costly("slow-advance")), ("dense-no-hvar", dense(false)), ("NotoSans", plain())] {
+        let p = put(n, &b);
+        drawn += &format!("console {p} 20000 1\nconsole {p} 20000 2\nconsole {p} 20000 11\n");
     }
     std::fs::write(format!("{dir}/drawn"), drawn).unwrap();
     for (n, b) in costly_faces() {

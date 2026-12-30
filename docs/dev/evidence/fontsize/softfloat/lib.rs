@@ -84,3 +84,14 @@ pub extern "C" fn fs_rows(p: *const u8, n: usize, t: *const u8, tn: usize, px: u
     }
     dots
 }
+/// A console of `cells` cells of 7 px drawn cell by cell in bold, `times` over: every printable ASCII character in turn.
+#[no_mangle]
+pub extern "C" fn fs_console(p: *const u8, n: usize, cells: usize, times: usize) -> usize {
+    let mut e = Engine::new(2 << 20);
+    e.add_face("f", Role::Mono, false, face(p, n, 0));
+    let mut dots = 0usize;
+    for k in (0..times).flat_map(|_| 0..cells) {
+        e.draw_char_with(char::from(33 + (k % 94) as u8), Style::new(Role::Mono, true, 14.0), (k % 270) as f32 * 7.0, 14.0, 0, &mut |_, _, a| dots += a as usize);
+    }
+    dots
+}

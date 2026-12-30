@@ -242,8 +242,8 @@ pub fn boxed(edges: usize, x: i16, y: i16) -> Vec<u8> {
     sfnt_em(190, 16, &[cmap12(&map), (b"glyf", g), (b"loca", loca)])
 }
 /// Ninety-four glyphs as dense as CJK's densest: thirty strokes that cross the em box, 22 points round each, half of them on curves, and
-/// three `gvar` tuples that move every point.
-pub fn dense() -> Vec<u8> {
+/// three `gvar` tuples that move every point. Without `HVAR` each advance is read from `gvar` too.
+pub fn dense(with_hvar: bool) -> Vec<u8> {
     let (strokes, round) = (30i16, 22i16);
     let glyph = |nudge: i16| {
         let mut pts = Vec::new();
@@ -287,7 +287,7 @@ pub fn dense() -> Vec<u8> {
     // Advances from `HVAR`, as the shipped CJK variable faces have it: one region, no change.
     let store = [w(&[1]), l(&[12]), w(&[1]), l(&[22]), w(&[1, 1, 0, 0x4000, 0x4000]), w(&[count as u16, 0, 1, 0]), vec![0; count]].concat();
     let hvar = [w(&[1, 0]), l(&[20, 0, 0, 0]), store].concat();
-    let mut b = sfnt_em(count as u16, 1000, &[cmap12(&[[33, 126, 1]]), (b"glyf", glyf), (b"loca", l(&loca)), fvar(), (b"gvar", gvar), (b"HVAR", hvar)]);
+    let mut b = sfnt_em(count as u16, 1000, &[cmap12(&[[33, 126, 1]]), (b"glyf", glyf), (b"loca", l(&loca)), fvar(), (b"gvar", gvar), (if with_hvar { b"HVAR" } else { b"none" }, hvar)]);
     // One em wide, every one of them.
     let at = b.windows(4).position(|t| t == b"hmtx").unwrap();
     let hmtx = u32::from_be_bytes([b[at + 8], b[at + 9], b[at + 10], b[at + 11]]) as usize;

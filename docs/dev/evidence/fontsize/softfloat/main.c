@@ -2,7 +2,8 @@
 // Copyright (C) 2026 The Architect & Una
 //
 // FONTSIZE (LEDGER SR10610): times lib.rs. One line of input a job: `open FILE`, `glyph FILE WGHT GID PX`, `glyphs FILE WGHT PX`
-// (every glyph, the worst named), `shape FILE WGHT TEXTFILE`, `draw FILE TEXTFILE PX` (cold), `twice FILE TEXTFILE PX` (and once more), `rows FILE TEXTFILE PX` (row by row). CPU time of this thread, the least of
+// (every glyph, the worst named), `shape FILE WGHT TEXTFILE`, `draw FILE TEXTFILE PX` (cold), `twice FILE TEXTFILE PX` (and once more), `rows FILE TEXTFILE PX` (row by row),
+// `console FILE CELLS TIMES` (cell by cell). CPU time of this thread, the least of
 // `runs` runs, so another process on the host adds little.
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -13,7 +14,7 @@ typedef unsigned char u8;
 size_t fs_open(const u8 *, size_t), fs_glyphs(const u8 *, size_t);
 size_t fs_glyph(const u8 *, size_t, unsigned, unsigned, unsigned);
 size_t fs_shape(const u8 *, size_t, unsigned, const u8 *, size_t);
-size_t fs_draw(const u8 *, size_t, const u8 *, size_t, unsigned, size_t), fs_rows(const u8 *, size_t, const u8 *, size_t, unsigned);
+size_t fs_draw(const u8 *, size_t, const u8 *, size_t, unsigned, size_t), fs_rows(const u8 *, size_t, const u8 *, size_t, unsigned), fs_console(const u8 *, size_t, size_t, size_t);
 static double now(void) {
     struct timespec t;
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
@@ -63,6 +64,9 @@ int main(void) {
             u8 *t = slurp(b, &tn);
             BEST(ms, r, 3, *op == 'r' ? fs_rows(f, n, t, tn, px) : fs_draw(f, n, t, tn, px, *op == 't' ? 2 : 1));
             printf("%-6s %-44s %-22s %6zu B %4u px %10.3f ms  ink=%zu\n", op, name, strrchr(b, '/') + 1, tn, px, ms, r);
+        } else if (!strcmp(op, "console") && sscanf(line, "%*s %*s %u %u", &w, &g) == 2) {
+            BEST(ms, r, 3, fs_console(f, n, w, g));
+            printf("console %-44s %u cells, %u times %10.3f ms  ink=%zu\n", name, w, g, ms, r);
         }
         fflush(stdout);
         free(f);

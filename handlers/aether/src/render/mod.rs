@@ -593,7 +593,7 @@ fn draw_shaped(
         });
     }
     let advance = adv.str(text).max(end);
-    if let Some(k) = key {
+    if let Some(k) = key.filter(|_| !crate::fonts::raster::book(|b| b.put_off())) { // FONTSIZE (SR10610): a run with glyphs put off is not kept
         crate::perf::add_glyph(false);
         glyphcache::put(k, glyphcache::Run { px: emitted, advance });
     }
