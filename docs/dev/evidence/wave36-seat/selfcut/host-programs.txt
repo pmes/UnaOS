@@ -1,0 +1,9 @@
+x86_64 no features: 53 units
+  proc-macros: ['const_fn@0.4.12', 'rustversion@1.0.23']
+  build scripts: ['compiler_builtins@0.1.160', 'const_fn@0.4.12', 'rustversion@1.0.23']
+x86_64 image line: 77 units
+  proc-macros: ['const_fn@0.4.12', 'rustversion@1.0.23']
+  build scripts: ['compiler_builtins@0.1.160', 'const_fn@0.4.12', 'heapless@0.9.3', 'rustversion@1.0.23', 'smoltcp@0.14.0']
+aarch64 no features: 44 units
+  proc-macros: []
+  build scripts: ['compiler_builtins@0.1.160']

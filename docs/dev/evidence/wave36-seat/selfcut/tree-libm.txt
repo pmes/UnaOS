@@ -1,0 +1,15 @@
+== x86_64-unaos, no features
+libm: no normal or build edge
+thiserror: no normal or build edge
+== x86_64-unaos, image line
+libm: no normal or build edge
+thiserror: no normal or build edge
+== x86_64-unaos, every feature
+libm: libm v0.2.16 ├── rast v0.1.0 └── svg_core v0.1.0 
+thiserror: no normal or build edge
+== aarch64-unaos, no features
+libm: no normal or build edge
+thiserror: no normal or build edge
+== aarch64-unaos, every feature
+libm: libm v0.2.16 ├── rast v0.1.0 └── svg_core v0.1.0 
+thiserror: no normal or build edge
