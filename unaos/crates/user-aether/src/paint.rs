@@ -491,7 +491,7 @@ pub fn status(cv: &mut Canvas, fonts: &Fonts, s: &str, address: Option<(&str, Op
         None => crate::elide::middle(s, w, &mut width),
         Some((a, base)) => {
             let room = w - width(s);
-            (String::from(s) + &crate::elide::address(a, base, room, &mut width)).into()
+            (alloc::string::String::from(s) + &crate::elide::address(a, base, room, &mut width)).into()
         }
     };
     t.draw(4.0, (y + 2) as f32 + a, &s, sel, crate::chrome::font(), ink, &mut |gx, gy, cov| cv.blend(gx, gy, ink, cov));

@@ -244,6 +244,22 @@ Callers                 svg_core, pdf_core: their suites pass. text_host: 85 pas
                         resolution_and_fallback_vs_fontconfig, the order of the host's own fontconfig list); the same failure with the
                         same lists on 48f9cd707. aether: type-checked, its tests not run.
 
+RUNS OF ROUND 7 (2026-12-29)
+The crate's suite       optimised, no network: 123 passed, 1 failed (coverage_integrates_to_the_outline_area, KATRASTERSHARE, as before),
+                        4 ignored. In it tests/sizes_work.rs 31 of 31 (2 ignored) and tests/sizes_font.rs 21 of 21.
+tests/shipped_same.rs, shipped_scripts.rs   the same hashes: the tree's faces, 295 and 298 host files.
+tests/sizes_fuzz.rs     optimised, 20,000 cases for each of six faces, no panic, abort or case past 2 s (slowest 424 ms). Dev build not run.
+AETHER.ELF              handlers/aether/tests/elf_text.rs 6 passed; elf_chrome 19 passed, 3 of them the header's (wiring.rs), the others the
+                        shared files' own. 8,047 addresses of odd parts, each some 2,200 characters long: the host shown is the
+                        parser's. 5 MB of user-info: 0.9 to 1.5 s for one showing in the DEV build, the host sharing its processors; an
+                        optimised build was not timed. Every paint that shows such an address costs this again.
+Callers                 svg_core, pdf_core pass; text_host 85 passed, 1 failed; aether, the library's tests: 3,467 passed, 2 failed, 1
+                        ignored: the failures are those of round 6, which 48f9cd707 has too. vein_ring3 36 passed.
+Type checks             the kernel: x86_64 with wc, and the arm-pi-image leg, a placeholder for the user blob. aether, una, midden, lumen,
+                        elessar: x86_64 and aarch64. AETHER.ELF did not compile at 2d417c6ad (a name the host's test has from std and
+                        the program has not); it does at the commit after it. Not run in a kernel or on a machine.
+kernelwall              34 findings, as many as on 48f9cd707. ledger-check: rc=1, no finding on SR10610 to SR10619.
+
 RUNS OF ROUND 6 (2026-12-29)
 The crate's suite       optimised, no network: 123 passed, 1 failed (coverage_integrates_to_the_outline_area, KATRASTERSHARE, as before),
                         4 ignored. In it tests/sizes_work.rs 31 of 31 (2 ignored, not run again: no budget or cost changed) and
