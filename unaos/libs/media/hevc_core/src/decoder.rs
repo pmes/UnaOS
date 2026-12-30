@@ -392,8 +392,8 @@ impl Decoder {
                 self.cur = None;
             }
         }
-        if let (Err(e), Some(cur), false) = (&r, self.cur.as_mut(), self.whole) {
-            cur.torn.get_or_insert_with(|| e.clone());
+        if !self.whole {
+            self.tear(&r);
         }
         r
     }
@@ -475,11 +475,16 @@ impl Decoder {
         }
     }
 
+    /// `r` is a unit's answer while a picture is under decoding: the first that failed is kept.
+    fn tear<T>(&mut self, r: &Result<T>) {
+        if let (Err(e), Some(cur)) = (r, self.cur.as_mut()) {
+            cur.torn.get_or_insert_with(|| e.clone()); // bounded: an `Error` holds no buffer
+        }
+    }
+
     /// A parameter set that ends the picture before it (7.4.2.4.4), read or not: a broken one may stand among the picture's slices.
     fn ends_before<T>(&mut self, set: Result<T>) -> Result<T> {
-        if let (Err(e), Some(cur)) = (&set, self.cur.as_mut()) {
-            cur.torn.get_or_insert_with(|| e.clone());
-        }
+        self.tear(&set);
         self.finish_picture();
         set
     }
