@@ -134,6 +134,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "git_core"
+version = "0.1.0"
+dependencies = [
+ "crypto_core",
+ "pixel_core",
+]
+
+[[package]]
 name = "h264_core"
 version = "0.1.0"
 
@@ -404,6 +412,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tar_core"
+version = "0.1.0"
+dependencies = [
+ "git_core",
+ "pixel_core",
+]
+
+[[package]]
 name = "thiserror"
 version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -539,9 +555,12 @@ version = "0.1.0"
 name = "unaos-builder"
 version = "0.1.0"
 dependencies = [
+ "amber_core",
  "crc32fast",
  "crypto_core",
  "fatfs",
+ "git_core",
+ "tar_core",
 ]
 
 [[package]]

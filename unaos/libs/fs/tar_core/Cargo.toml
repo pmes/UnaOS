@@ -1,0 +1,17 @@
+[package]
+name = "tar_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "The tar archive (POSIX ustar with pax records) as git archive writes it, and the gzip frame around it: a byte-deterministic writer and a reader that refuses by name — shared by Ring 0 and Ring 3."
+
+# SELFTAR (LEDGER SR2161): `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`, the zip_core shape and its two sources:
+# the inflater and the CRC-32 are pixel_core's, the deflate encoder is git_core's. Nothing here is a codec of its own.
+[dependencies]
+pixel_core = { path = "../../media/pixel_core" }
+git_core = { path = "../../vcs/git_core", default-features = false }
+
+[features]
+default = ["std"]
+# The seam only: nothing in `src/` is std-gated (zip_core's spelling, so a kernel `default-features = false` is honest).
+std = []

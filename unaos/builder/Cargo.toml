@@ -5,11 +5,17 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 [dependencies]
-# VMIMAGE-1: pure-Rust image packaging. `fatfs` formats + populates the FAT32 ESP;
-# `crc32fast` computes the GPT header/entry-array CRC-32s. The GPT + protective MBR are
-# hand-written (vm_image.rs) so the disk/partition GUIDs are DETERMINISTIC from the git hash.
-fatfs = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 crc32fast = "1"
 # VEINTLS (SR36): the trust bundle's sha256 is checked against its pin with UnaOS's own SHA-256 (in-tree,
-# zero third-party crates) before system/trust/roots.pem is staged.
+# zero third-party crates) before system/trust/roots.pem is staged. SRC.SHA's digest is the same SHA-256's.
 crypto_core = { path = "../libs/sys/crypto_core" }
+# SELFTAR (SR2161, SR2162): `builder src-along` packs SRC.TGZ itself: the commit and its files from git_core, the
+# archive from tar_core.
+git_core = { path = "../libs/vcs/git_core", features = ["std"] }
+tar_core = { path = "../libs/fs/tar_core" }
+# SELFFAT (SR2163): the image's FAT32 volume is written by amber_core, the writer tools/una-card uses too.
+amber_core = { path = "../libs/sys/amber_core" }
+
+[dev-dependencies]
+# A FAT reader that is not ours, to read the image back with.
+fatfs = { version = "0.3", default-features = false, features = ["std", "alloc"] }
