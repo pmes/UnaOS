@@ -11,3 +11,20 @@ type_core: passed=9 not_run=0 failed=0
 geode_core: passed=3 not_run=0 failed=0
 usage_core: passed=129 not_run=0 failed=0
 geode: passed=4 not_run=0 failed=0
+pixel_core: passed=64 not_run=19 failed=0
+pdf_core: passed=182 not_run=3 failed=0
+facet: passed=43 not_run=0 failed=0
+unafs-cli: passed=4 not_run=0 failed=0
+una-installer: passed=54 not_run=0 failed=0
+amber_bytes: passed=17 not_run=1 failed=0
+holocron: passed=9 not_run=0 failed=0
+sentinel: passed=0 not_run=0 failed=0
+mica: passed=4 not_run=0 failed=0
+matrix: passed=181 not_run=26 failed=0
+vaire: passed=64 not_run=0 failed=0
+vein: passed=36 not_run=0 failed=0
+lumen: passed=0 not_run=0 failed=0
+audio-check: passed=0 not_run=0 failed=0
+timeline_core: passed=1907 not_run=1 failed=0
+stria: passed=1888 not_run=24 failed=1
+FAILED stria::striaentryusage_bare_word_refused_with_usage
