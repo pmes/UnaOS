@@ -732,9 +732,56 @@ mod tests {
         }
         assert_eq!(db.resolve_family("Helvetica Neue"), None, "a non-equivalent substitute is refused");
         assert_eq!(db.resolve_family("NoSuchFamily"), None);
-        // fc-match -s sans-serif is the oracle for the fallback order (skipped without fontconfig's tools).
-        let Some((of, wd)) = fallback_vs_fc(db, db.fallback_order()) else { return crate::test_fetch::skipped("fontconfig's fc-match is not here") };
+        // fc-match -s sans-serif is the oracle for the fallback order (skipped without fontconfig's tools), for the families that the
+        // host's configuration names. Behind them come those it does not name, in an order of fontconfig's own that is not ours
+        // (HOST-REDS-10, SR2092): `own_faces_fallback_vs_fontconfig` judges that place with one face in it.
+        let Some((of, wd)) = fallback_vs_fc(db, db.fallback_order(), None) else { return crate::test_fetch::skipped("fontconfig's fc-match is not here") };
         assert_eq!(of, wd, "family order (typographic family) of the first fc-match -s sans-serif faces");
+        if wd.is_empty() {
+            crate::test_fetch::skipped("no family that the configuration names for sans-serif is here");
+        }
+    }
+
+    /// A configuration of this test's own: the three faces of the tree (fonts/), what the stock files say of `sans` and of a name they do
+    /// not know (fonts.conf, 49-sansserif.conf), and one family or two for each generic. The host's fonts and files are not in it.
+    fn own_config(test: &str) -> (FontDb, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("text-host-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let not = |g: &str| format!(r#"<test qual="all" name="family" compare="not_eq"><string>{g}</string></test>"#);
+        let alias = |g: &str, to: &[&str]| format!("<alias><family>{g}</family><prefer>{}</prefer></alias>", to.iter().map(|f| format!("<family>{f}</family>")).collect::<String>());
+        let text = format!(
+            r#"<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd"><fontconfig><dir>{}</dir><cachedir>{}</cachedir>
+            <match target="pattern"><test qual="any" name="family"><string>sans</string></test><edit name="family" mode="assign" binding="same"><string>sans-serif</string></edit></match>
+            <match target="pattern">{}{}{}<edit name="family" mode="append_last"><string>sans-serif</string></edit></match>{}{}{}</fontconfig>"#,
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts").canonicalize().unwrap().display(),
+            dir.join("cache").display(),
+            not("sans-serif"),
+            not("serif"),
+            not("monospace"),
+            alias("sans-serif", &["Noto Sans", "Inter Variable"]),
+            alias("serif", &["Inter Variable"]),
+            alias("monospace", &["JetBrains Mono"]),
+        );
+        let file = dir.join("fonts.conf");
+        std::fs::write(&file, text).unwrap();
+        let mut c = Config::default();
+        c.read_file(&file, 0);
+        (FontDb::discover(c), file)
+    }
+
+    /// HOST-REDS-10 (SR2092): the fallback order over faces and a configuration that are the same on every machine: the two families it
+    /// names in its order, then the one it does not. Written out here, and asked of fc-match where there is one.
+    #[test]
+    fn own_faces_fallback_vs_fontconfig() {
+        let (db, file) = own_config("fallback");
+        let want = ["Noto Sans", "Inter Variable", "JetBrains Mono"];
+        let ours: Vec<&str> = db.fallback_order().iter().map(|&i| db.faces[i].families[0].as_str()).collect();
+        assert_eq!(ours, want);
+        match fallback_vs_fc(&db, db.fallback_order(), Some(&file)) {
+            Some((of, wd)) => assert_eq!((of, wd.len()), (wd, 3), "fc-match, asked with the same configuration"),
+            None => crate::test_fetch::skipped("fontconfig's fc-match is not here"),
+        }
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 
     // AETHERFONTDBORACLE (SR430): the fc-match oracle keyed on the family both sides agree on. fontconfig lists a
@@ -756,16 +803,21 @@ mod tests {
 
     /// The fallback family order `ours` against `fc-match -s sans-serif`: (ours' first families, fc-match's first
     /// families), both keyed by [`typographic_family`] and consecutive-deduped, over the first six fc-match faces
-    /// this database indexes. None without fontconfig's tools.
-    fn fallback_vs_fc(db: &FontDb, ours: &[usize]) -> Option<(Vec<String>, Vec<String>)> {
+    /// this database indexes. `own`: the configuration both read; None: the host's, and then of both orders only the families that it
+    /// names. None without fontconfig's tools.
+    fn fallback_vs_fc(db: &FontDb, ours: &[usize], own: Option<&Path>) -> Option<(Vec<String>, Vec<String>)> {
+        let named = db.config.expand(&["sans-serif"]);
+        let counts = |i: &usize| own.is_some() || db.faces[*i].families.iter().any(|f| named.iter().any(|n| family_eq(n, f)));
         let out = std::process::Command::new("fc-match")
             .args(["-s", "--format", "%{file}#%{index}\\n", "sans-serif"])
+            .envs(own.map(|f| ("FONTCONFIG_FILE", f)))
             .output()
             .ok()?;
         let key = |f: &FaceInfo| format!("{}#{}", f.path.display(), f.index);
         let want: Vec<usize> = String::from_utf8_lossy(&out.stdout)
             .lines()
             .filter_map(|l| db.faces.iter().position(|f| key(f) == l))
+            .filter(counts)
             .collect();
         let mut wd: Vec<String> = Vec::new();
         for &i in want.iter().take(6) {
@@ -775,7 +827,7 @@ mod tests {
             }
         }
         let mut of: Vec<String> = Vec::new();
-        for &i in ours {
+        for &i in ours.iter().filter(|i| counts(i)) {
             if of.len() == wd.len() {
                 break;
             }
@@ -791,22 +843,21 @@ mod tests {
     /// to the front is rejected by the same comparison (skipped without faces, fontconfig's tools or two families).
     #[test]
     fn fontdb_oracle_rejects_swapped_order() {
-        let db = db();
-        if !crate::test_fetch::has_font("") {
-            return;
+        let (own, file) = own_config("swapped");
+        for (db, conf) in [(&own, Some(file.as_path())), (db(), None)] {
+            let order = db.fallback_order();
+            let Some((_, wd)) = fallback_vs_fc(db, order, conf) else { return crate::test_fetch::skipped("fontconfig's fc-match is not here") };
+            if wd.len() < 2 {
+                crate::test_fetch::skipped("fewer than two of the families that the configuration names are here");
+                break;
+            }
+            let k = order.iter().position(|&i| typographic_family(&db.faces[i]) == wd[1]).unwrap();
+            let mut swapped = vec![order[k]];
+            swapped.extend(order.iter().copied().filter(|&i| i != order[k]));
+            let (of, wd) = fallback_vs_fc(db, &swapped, conf).unwrap();
+            assert_ne!(of, wd, "a swapped fallback order must fail the fc-match oracle");
         }
-        let order = db.fallback_order();
-        let Some((_, wd)) = fallback_vs_fc(db, order) else { return crate::test_fetch::skipped("fontconfig's fc-match is not here") };
-        if wd.len() < 2 {
-            crate::test_fetch::skipped("fewer than two families here");
-            return;
-        }
-        let first = typographic_family(&db.faces[order[0]]);
-        let Some(k) = order.iter().position(|&i| typographic_family(&db.faces[i]) != first) else { return crate::test_fetch::skipped("fewer than two families here") };
-        let mut swapped = vec![order[k]];
-        swapped.extend(order.iter().copied().filter(|&i| i != order[k]));
-        let Some((of, wd)) = fallback_vs_fc(db, &swapped) else { return crate::test_fetch::skipped("fontconfig's fc-match is not here") };
-        assert_ne!(of, wd, "a swapped fallback order must fail the fc-match oracle");
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 
     // AETHER-FONTDB-LAZY (SR419): header-only discovery.
