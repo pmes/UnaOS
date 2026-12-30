@@ -239,7 +239,7 @@ pub fn on_task_death(f: fn(u64)) {
 /// Task `tid` never runs again.
 pub fn task_dead(tid: u64) {
     crate::tests::task_dead(tid);
-    #[cfg(all(target_arch = "x86_64", any(feature = "ahci", feature = "nvme")))]
+    #[cfg(target_arch = "x86_64")]
     crate::drivers::diskcmd::task_dead(tid); // DISKSLOW (SR10840): the disk a dead task had out comes back
     let p = ON_TASK_DEATH.load(core::sync::atomic::Ordering::Acquire);
     if !p.is_null() {

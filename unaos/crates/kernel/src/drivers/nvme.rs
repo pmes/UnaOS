@@ -423,7 +423,7 @@ fn with_ctrl<R>(lba: u64, f: impl FnOnce(&mut Ctrl) -> Result<R, ()>) -> Result<
     // CPU while it holds `CTRL`: the yield and the at-once refusal are retired; the busy line's bounded path stays.
     let open = !crate::arch::irqs_masked();
     // if open { irqwait_yield(); }   (NVMEIRQWAIT Z49; retired by NVMEPREEMPTOFF Z52)
-    let at_once = false; // was `!open && sleeper_here()` (NVMEIRQWAIT Z49; retired by NVMEPREEMPTOFF Z52)
+    let at_once = diskcmd::on_render(); // SDHOLD (SR10844): the task that draws never waits for a held disk
     crate::drivers::block::hold::with(
         T_HOLD_MS,
         at_once,

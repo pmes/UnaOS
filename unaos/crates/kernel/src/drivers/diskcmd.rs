@@ -65,6 +65,25 @@ fn me() -> u64 {
     crate::arch::sched::current_id().filter(|&t| t != 0).unwrap_or(u64::MAX)
 }
 
+static FORCE_RENDER_TID: AtomicU64 = AtomicU64::new(0);
+
+/// Is this the task that draws the screen? It never waits for a held disk: it is told Busy at once.
+pub fn on_render() -> bool {
+    let f = FORCE_RENDER_TID.load(Relaxed);
+    if f != 0 && crate::arch::sched::current_id() == Some(f) {
+        return true;
+    }
+    matches!(crate::arch::sched::current_name(), Some(n) if n.starts_with("render"))
+}
+
+/// Run `f` with this task taken for the one that draws (the witnesses).
+pub fn as_render<R>(f: impl FnOnce() -> R) -> R {
+    FORCE_RENDER_TID.store(me(), Release);
+    let r = f();
+    FORCE_RENDER_TID.store(0, Release);
+    r
+}
+
 struct Slot<T> {
     val: Option<T>,
     /// The task that has the record out; 0 = it is here.
@@ -137,7 +156,7 @@ pub fn task_dead(tid: u64) {
     crate::drivers::ahci::dongle::task_dead(tid);
     #[cfg(feature = "nvme")]
     crate::drivers::nvme::task_dead(tid);
-    let _ = tid;
+    crate::drivers::sdhc::task_dead(tid);
 }
 
 /// The count of commands in a row that missed every attempt.

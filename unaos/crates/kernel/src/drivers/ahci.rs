@@ -1146,8 +1146,8 @@ pub(crate) fn flush_at(port_ix: usize) -> Result<(), PortErr> {
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
 pub mod dongle {
     use super::{cycles_ms, AhciPort, PortErr, PORTS, SECTOR_BYTES};
-    use crate::drivers::diskcmd::{inject, Strikes, T_HOLD_MS};
-    use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::{AcqRel, Acquire, Relaxed, Release}};
+    use crate::drivers::diskcmd::{as_render, inject, on_render, Strikes, T_HOLD_MS};
+    use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::{AcqRel, Acquire, Relaxed}};
 
     /// HBA ports (bit = port number, 0..32) closed this boot: the disk did not come back from a recovery.
     static DEAD: AtomicU32 = AtomicU32::new(0);
@@ -1167,8 +1167,6 @@ pub mod dongle {
     static RENDER_SPIN_US: AtomicU64 = AtomicU64::new(0);
     /// Non-render acquires that gave up at the bound.
     static BUSY_REFUSED: AtomicU32 = AtomicU32::new(0);
-    /// `tests dongleboot`: this task id is treated as the render task (0 = none).
-    static FORCE_RENDER_TID: AtomicU64 = AtomicU64::new(0);
     /// How many refusal lines a class prints before it only counts.
     const SAY_CAP: u32 = 4;
 
@@ -1232,14 +1230,6 @@ pub mod dongle {
     pub(super) fn cycles_to_us(c: u64) -> u64 {
         let per_ms = cycles_ms(1).max(1);
         c.saturating_mul(1000) / per_ms
-    }
-
-    fn on_render() -> bool {
-        let f = FORCE_RENDER_TID.load(Relaxed);
-        if f != 0 && crate::arch::sched::current_id() == Some(f) {
-            return true;
-        }
-        matches!(crate::arch::sched::current_name(), Some(n) if n.starts_with("render"))
     }
 
     /// The ONE way a disk is had for a command: on loan, preemption off, asked for with a bounded try, never waited
@@ -1335,14 +1325,11 @@ pub mod dongle {
     /// flight 35's off-core holder) and reads AS the render task. `(refused, spin_us)`: refused at once, and the
     /// spin before the refusal in µs (0 = it never waited).
     pub fn render_probe() -> (bool, u64) {
-        let me = crate::arch::sched::current_id().unwrap_or(0);
         let mut buf = [0u8; SECTOR_BYTES];
         let before = RENDER_REFUSED.load(Relaxed);
         let r = crate::arch::sched::preemptoff::scoped(|| {
             let g = PORTS[0].try_take();
-            FORCE_RENDER_TID.store(me, Release);
-            let r = super::read_block_at(0, 0, &mut buf);
-            FORCE_RENDER_TID.store(0, Release);
+            let r = as_render(|| super::read_block_at(0, 0, &mut buf));
             drop(g);
             r
         });
