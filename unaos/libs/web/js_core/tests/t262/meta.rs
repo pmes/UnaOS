@@ -83,4 +83,5 @@ pub const OUT_OF_SCOPE: &[&str] = &[
     "legacy-regexp", "Atomics.waitAsync", "await-dictionary", "iterator-zip", "nonextensible-applies-to-private",
     "Atomics.pause", "IsHTMLDDA", "host-gc-required", "tail-call-optimization", "promise-allkeyed", "iterator-join",
     "import-text", "import-bytes", "Error.captureStackTrace", "regexp-v-flag-string-literal-escapes", "Intl.Locale-info",
+    "regexp-buffer-boundaries",
 ];

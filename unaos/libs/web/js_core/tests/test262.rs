@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 pub const TEST262_REPO: &str = "https://github.com/tc39/test262.git";
-pub const TEST262_COMMIT: &str = "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd";
+pub const TEST262_COMMIT: &str = "3bdf15a6e251c469fea90cc613486b84272785a7";
 
 fn locate() -> Option<PathBuf> {
     if std::env::var("JS_OFFLINE").is_ok() {
@@ -72,6 +72,9 @@ fn test262_run() {
     let cfg = runner::Config { root, parse_only: false, filters: Vec::new(), verbose: false, json: None, threads };
     let r = runner::run(&cfg);
     runner::print_table(&r);
+    for (f, d) in &r.failures {
+        eprintln!("FAIL {} — {}", f, d);
+    }
     let rate = |prefix: &str| -> f64 {
         let (mut p, mut f) = (0usize, 0usize);
         for (k, (pass, fail, _)) in &r.per_dir {

@@ -1,0 +1,26 @@
+test262 3bdf15a6e251 (2026-12-20), js_core, release build: parse 43168 of 43168 in scope; run 42916 of 43168
+(old commit 7ab7fafa0003: parse 42781 of 42781, run 42553 of 42781). The 24 tests that are new and fail:
+annexB/language/function-code/block-decl-func-skip-arguments.js — [sloppy] uncaught Test262Error: Expected SameValue(«"object"», «"function"») to be true
+built-ins/Array/prototype/sort/precise-length-1-no-access.js — [sloppy] uncaught Test262Error: index 0 must not be read or written Expected SameValue(«2», «0») to be true
+built-ins/DataView/prototype/byteLength/detached-buffer.js — [sloppy] uncaught TypeError: DataView is detached or out of bounds
+built-ins/DataView/prototype/byteLength/resizable-array-buffer-auto.js — [sloppy] uncaught TypeError: DataView is detached or out of bounds
+built-ins/DataView/prototype/byteLength/resizable-array-buffer-fixed.js — [sloppy] uncaught TypeError: DataView is detached or out of bounds
+built-ins/DataView/prototype/byteOffset/detached-buffer.js — [sloppy] uncaught TypeError: DataView is detached or out of bounds
+built-ins/DataView/prototype/byteOffset/resizable-array-buffer-auto.js — [sloppy] uncaught TypeError: DataView is detached or out of bounds
+built-ins/DataView/prototype/byteOffset/resizable-array-buffer-fixed.js — [sloppy] uncaught TypeError: DataView is detached or out of bounds
+built-ins/Iterator/prototype/drop/does-not-get-value-of-dropped-results.js — [sloppy] uncaught Test262Error: Actual [1, 2, 3] and expected [3] should have the same contents. only the value of the first non-dropped r
+built-ins/Iterator/prototype/drop/suspended-yield-iterator-close-calls-next.js — [sloppy] uncaught Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+built-ins/Iterator/prototype/drop/suspended-yield-iterator-close-calls-return.js — [sloppy] uncaught Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+built-ins/Iterator/prototype/filter/suspended-yield-iterator-close-calls-next.js — [sloppy] uncaught Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+built-ins/Iterator/prototype/filter/suspended-yield-iterator-close-calls-return.js — [sloppy] uncaught Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+built-ins/Iterator/prototype/flatMap/suspended-yield-iterator-close-calls-next-from-inner.js — [sloppy] uncaught Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+built-ins/Iterator/prototype/flatMap/suspended-yield-iterator-close-calls-next.js — [sloppy] uncaught Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+built-ins/Iterator/prototype/flatMap/suspended-yield-iterator-close-calls-return-from-inner.js — [sloppy] uncaught Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+built-ins/Iterator/prototype/flatMap/suspended-yield-iterator-close-calls-return.js — [sloppy] uncaught Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+built-ins/Iterator/prototype/map/suspended-yield-iterator-close-calls-next.js — [sloppy] uncaught Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+built-ins/Iterator/prototype/map/suspended-yield-iterator-close-calls-return.js — [sloppy] uncaught Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+built-ins/Iterator/prototype/take/suspended-yield-iterator-close-calls-next.js — [sloppy] uncaught Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+built-ins/Iterator/prototype/take/suspended-yield-iterator-close-calls-return.js — [sloppy] uncaught Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+built-ins/RegExp/unicodeSets/class-string-disjunction-ignorecase.js — [sloppy] uncaught Test262Error: U+212A KELVIN SIGN folds to k and so is removed by the subtraction Expected SameValue(«true», «false») to be true
+built-ins/RegExp/unicodeSets/property-escape-complement-ignorecase.js — [sloppy] uncaught Test262Error: U+017F LATIN SMALL LETTER LONG S folds to s Expected SameValue(«true», «false») to be true
+built-ins/RegExp/unicodeSets/property-escape-ignorecase-simple-case-folding.js — [sloppy] uncaught Test262Error: U+017F folds to s and so is removed by removing ASCII Expected SameValue(«true», «false») to be true
