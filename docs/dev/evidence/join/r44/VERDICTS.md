@@ -54,3 +54,20 @@ NOT RUN, as meant: INSTALL, VERDICTS, TESTF, PREFSBUSY, STARTSCENE, SHIMMERIDLE,
 | SOFTYDOTS cam, TEXTSCALE overlap=1 | likeliest: a text measured in one face and painted in the other while the font lock was busy | yes: compared again when that happened |
 | PUMPWEDGE x4, 2046 to 2096 ms (bound 2000) | the usb-pump, re-homed by GATESTEAL's fixture, shares core 2 with a Linux program that held a descriptor's lock 2712 ms (`fd.rs:43`) with interrupts masked | no |
 | JOBSCAN 69 ms (bound 50), FILESEARCH 31 ms (bound 2) | time bounds; to be measured alone | no |
+
+## gates-6 and native-6
+
+- gates-6, on 401a92c86: `GATES: 30 run 28 green -> FAIL` (deps: 91 crates, 38 failing; kernelwall: red=55).
+- native, first try on 401a92c86: it did not compile (`tests deskfloor`). The type-check legs do not cover this lane's features. Nothing ran.
+- native-6, on 5f9d84820: `❌ x86_64 test FAILED — the serial log carries fault text`, rc=1, ended by itself. Host load 5.33 / 5.41 / 5.83 at its end; other builders were running.
+- Green now: DESKFLOOR, PINCHZOOM (three times), ABIMAGE and KELFSTAGE (`boot=refuses-writes`), MEMROOM, SETTINGSMAP live, SOFTYDOTS, TEXTSCALE. INSTALL says NOT RUN again. DESKFLOOR was not run red on its own: PINCHZOOM in native-5 is the red of that fault.
+
+| red | cause as read | cured after this run (not yet run) |
+|---|---|---|
+| SOFTY | likeliest: a composite pass refused by another core, read as if it had painted | yes: waits up to 2 s for the band |
+| SETTINGSMAP reload | the preference fixture put the whole settings tree back over a setting another fixture had written meanwhile | yes: only its own two domains |
+| PREEMPTAUDIT switched=5 | likeliest: the card leg counted switches after its hold had ended | yes: counted inside the hold |
+| PUMPWEDGE x2, 2014 and 2031 ms (bound 2000) | as in native-5: a Linux program's one large write | no |
+| LOGINECHO 25 ms (bound 16; 7 ms in native-5) | time bound | no |
+| JOBSCAN bar_ms=252 (bound 200), max_chunk_ms=36 (bound 50) | time bound | no |
+| FILESEARCH 21 ms (bound 2) | time bound | no |
