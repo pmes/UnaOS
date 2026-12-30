@@ -19,6 +19,7 @@ mod test_fetch;
 
 use std::process::{Command, Stdio};
 
+mod src_along;
 mod vm_image;
 // KELFHASH (rmbp-ledger B709): the KELF.SHA record — ONE file the UEFI loader (which checks it before the jump) and
 // this builder (which writes it) both compile, so the writer and the reader cannot disagree.
@@ -337,6 +338,7 @@ fn stage_testf(list: &std::path::Path, cache: &std::path::Path, volume: &std::pa
 }
 
 fn main() {
+    if src_along::command() { return; }
     let workspace_dir = std::fs::canonicalize("..").unwrap();
     let target_dir = workspace_dir.join("target");
     let esp_dir = target_dir.join("x86_64_esp");

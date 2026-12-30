@@ -171,8 +171,7 @@ The host-native userspace builds with a normal `cargo build` from the repo root.
 
 The `.img` is a GPT disk with a FAT32 EFI System Partition carrying the boot
 tree (`EFI/BOOT/BOOTX64.EFI` + `kernel.elf`) and a `README-VM.txt`. It builds in
-pure Rust (the [`fatfs`](https://crates.io/crates/fatfs) crate for the
-filesystem, a hand-written GPT + protective MBR in `builder/src/vm_image.rs`) —
+pure Rust (`amber_core`'s own FAT32 writer for the filesystem, a hand-written GPT + protective MBR in `builder/src/vm_image.rs`) —
 no `mkfs.vfat`/`hdiutil`, and the disk/partition GUIDs are derived
 deterministically from the git hash. It boots on any UEFI/EFI VM with **zero
 UnaOS tooling on the consumer's machine**:
