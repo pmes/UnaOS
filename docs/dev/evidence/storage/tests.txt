@@ -122,3 +122,4 @@ Not run: a real machine; a command truly stuck in a disk (the fixture hides one 
 :: EJECTSAID: unwritten=safe written=unconfirmed told=ok back=ok unread_mark=dirtied part_way=owed -> PASS ::
 :: SDHOLD: render=busy(0) look=ok(0) other=busy(1500) lost=error next=ok -> PASS ::
 :: USBSHORT: whole=ok short=error counted=error after=ok sectors4k=refused -> PASS ::
+Two-boot lane at 477946f73: twoboot-second.log, PASS. callout::post, read: it only tries the notice queue lock and drops the notice when it is taken; it waits for nothing.
