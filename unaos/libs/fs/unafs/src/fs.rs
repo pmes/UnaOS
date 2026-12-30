@@ -4568,6 +4568,38 @@ impl<D: BlockDevice> UnaFS<D> {
         Ok(entries)
     }
 
+    /// DIRFIND (LEDGER SR10886): the first entry called `name` in a folder, as its inode's logical id: the bytes [`ls_via`](Self::ls_via) reads,
+    /// every entry looked at and refused for the same damage, but no `String` made of any (a folder of 3,816 files took 28 ms).
+    fn find_via(
+        device: &mut D,
+        held: &[(u64, Vec<u8>)],
+        block_count: u64,
+        imap: &[u64],
+        inode_id: u64,
+        name: &str,
+    ) -> Result<Option<u64>, FileSystemError> {
+        use crate::codec::{CodecError, Decode, ListName, Reader, MAX_RECORD_BYTES};
+        let inode = Self::read_inode_via(device, held, block_count, imap, inode_id)?;
+        if inode.kind != FileKind::Directory {
+            return Err(FileSystemError::NotADirectory);
+        }
+        if inode.size == 0 {
+            return Ok(None);
+        }
+        let data = Self::read_data_via(device, held, block_count, imap, inode_id, 0, inode.size)?;
+        let mut r = Reader::new(&data, MAX_RECORD_BYTES, DirEntry::LIST_NAME);
+        let mut found = None;
+        for _ in 0..r.len(DirEntry::LIST_FIELD, DirEntry::MIN_LEN).map_err(CodecError::from)? {
+            let is = r.text("DirEntry.name").map_err(CodecError::from)? == name;
+            let id = r.u64("DirEntry.inode_id").map_err(CodecError::from)?;
+            FileKind::decode_field(&mut r, "DirEntry.kind").map_err(CodecError::from)?;
+            if is && found.is_none() {
+                found = Some(id);
+            }
+        }
+        Ok(found)
+    }
+
     /// MEMROOM (SBRKCEIL D1): [`ls`](Self::ls) one entry at a time. The blob is read in 64 KiB pieces and
     /// decoded with a carry for an entry that straddles two; `visit(name, kind)` returns true to stop. No
     /// `Vec<DirEntry>` and no buffer sized by the directory: the carry holds one piece plus at most one
@@ -4849,18 +4881,14 @@ impl<D: BlockDevice> UnaFS<D> {
                 continue;
             }
 
-            let entries = Self::ls_via(device, held, block_count, imap, current_id)?;
-            let entry = entries
-                .into_iter()
-                .find(|e| e.name == part)
-                .ok_or(FileSystemError::RootMissing)?;
+            let next = Self::find_via(device, held, block_count, imap, current_id, part)?.ok_or(FileSystemError::RootMissing)?;
             // READSIDEFIX (LEDGER SR10249, F4): a name that EXISTS in its directory and names an inode the map does not
             // hold is DAMAGE, never absence — read later it would be `NotFound` and every caller (the kernel's
             // `native_miss`, `/system/USERS.DAT`) would take it for "no such file". Decided here, the one lookup.
-            if imap.get(entry.inode_id as usize).copied().unwrap_or(0) == 0 {
+            if imap.get(next as usize).copied().unwrap_or(0) == 0 {
                 return Err(FileSystemError::CorruptVolume("directory entry names an inode not in the map"));
             }
-            current_id = entry.inode_id;
+            current_id = next;
         }
 
         Ok(current_id)

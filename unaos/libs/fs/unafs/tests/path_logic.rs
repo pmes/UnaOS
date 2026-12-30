@@ -155,3 +155,126 @@ fn fsck_detects_and_repairs_a_forged_parent_link() {
     assert!(r.is_clean(), "{r:?}");
     assert_eq!(fs.path_of(f).unwrap(), "/a/f");
 }
+
+/// DIRFIND (SR10886): a path's look for a name answers what the folder's listing has, for every name and for one that is not there.
+#[test]
+fn a_path_finds_what_the_listing_shows() {
+    let mut fs = fresh_fs();
+    let root = fs.superblock().root_inode;
+    let d = fs.mkdir(root, "big".into()).unwrap();
+    let files = (0..1500).map(|i| BatchFile { name: format!("0x{i:x}_h16_wLight.txt"), data: Vec::new(), attributes: BTreeMap::new() }).collect();
+    fs.create_files_batch(d, files).unwrap();
+    let sub = fs.mkdir(d, "z\u{e9}ro".into()).unwrap();
+    fs.create_file(sub, "end".into()).unwrap();
+    let all = fs.ls(d).unwrap();
+    assert_eq!(all.len(), 1501);
+    let t = std::time::Instant::now();
+    for e in &all {
+        assert_eq!(fs.resolve_path(&format!("/big/{}", e.name)).unwrap(), e.inode_id);
+    }
+    println!("{} looks in {} ms", all.len(), t.elapsed().as_millis());
+    assert!(fs.resolve_path("/big/z\u{e9}ro/end").is_ok());
+    for no in ["/big/0x0", "/big/0x0_h16_wLight.txt2", "/big/z\u{e9}ro/en", "/big/z\u{e9}ro/end/x", "/big/0x0_h16_wLight.txt/x"] {
+        assert!(fs.resolve_path(no).is_err(), "{no}");
+    }
+}
+
+/// Damage behind the wanted name is still damage: the folder is read whole, as its listing is.
+#[test]
+fn a_look_refuses_a_folder_its_listing_refuses() {
+    let mut fs = fresh_fs();
+    let root = fs.superblock().root_inode;
+    let d = fs.mkdir(root, "d".into()).unwrap();
+    fs.create_file(d, "first".into()).unwrap();
+    fs.create_file(d, "last".into()).unwrap();
+    let size = fs.read_inode(d).unwrap().size;
+    let mut blob = fs.read_data(d, 0, size).unwrap();
+    let kind = blob.len() - 4;
+    blob[kind] = 9; // no such kind
+    fs.write_data(d, 0, &blob).unwrap();
+    let listed = fs.ls(d).map(|_| ()).unwrap_err().to_string();
+    assert_eq!(fs.resolve_path("/d/first").unwrap_err().to_string(), listed);
+}
+
+/// What `resolve_path` answered before DIRFIND: the whole folder decoded, its first entry of that name.
+fn by_listing(fs: &mut UnaFS<MemDevice>, dir: u64, name: &str) -> Option<u64> {
+    fs.ls(dir).unwrap().into_iter().find(|e| e.name == name).map(|e| e.inode_id)
+}
+
+/// Every name asked for answers as the listing does, the found and the not found; `all` is asked against ONE listing.
+fn same_answers(fs: &mut UnaFS<MemDevice>, dir: u64, at: &str, all: &[String]) {
+    let mut had = BTreeMap::new();
+    for e in fs.ls(dir).unwrap() {
+        had.entry(e.name).or_insert(e.inode_id);
+    }
+    for n in all {
+        assert_eq!(fs.resolve_path(&format!("{at}/{n}")).ok(), had.get(n).copied(), "{n:?}");
+    }
+}
+
+/// DIRFIND: 10,000 names, then the same folder with entries removed from its head, middle and end, and names put back.
+/// (A UnaFS folder is a list, not a hash table: there is no collision to make.)
+#[test]
+fn ten_thousand_names_and_removed_ones_answer_as_the_listing() {
+    let mut device = MemDevice::new();
+    device.write_block(65535, &vec![0u8; BLOCK_SIZE as usize]).unwrap();
+    let mut fs = UnaFS::format(device, 0).unwrap();
+    let root = fs.superblock().root_inode;
+    let d = fs.mkdir(root, "d".into()).unwrap();
+    let names: Vec<String> = (0..10_000).map(|i| format!("n{i}")).collect();
+    let files = names.iter().map(|n| BatchFile { name: n.clone(), data: Vec::new(), attributes: BTreeMap::new() }).collect();
+    fs.create_files_batch(d, files).unwrap();
+    assert_eq!(fs.ls(d).unwrap().len(), 10_000);
+    let mut ask: Vec<String> = names.iter().step_by(37).cloned().collect();
+    ask.extend(["n0", "n1", "n5000", "n9998", "n9999", "n10000", "n", "n00", "N0"].map(String::from));
+    same_answers(&mut fs, d, "/d", &ask);
+    for gone in ["n0", "n37", "n5000", "n9999"] {
+        fs.unlink(d, gone).unwrap();
+        assert!(fs.resolve_path(&format!("/d/{gone}")).is_err(), "{gone}");
+    }
+    same_answers(&mut fs, d, "/d", &ask);
+    let back = fs.create_file(d, "n5000".into()).unwrap();
+    fs.rename(d, "n1", d, "n0").unwrap();
+    assert_eq!(fs.resolve_path("/d/n5000").unwrap(), back);
+    same_answers(&mut fs, d, "/d", &ask);
+}
+
+/// DIRFIND: names that differ only in case or in Unicode form are different names, each its own file.
+#[test]
+fn case_and_unicode_form_answer_as_the_listing() {
+    let mut fs = fresh_fs();
+    let root = fs.superblock().root_inode;
+    let d = fs.mkdir(root, "d".into()).unwrap();
+    // e-acute in one code point and in two; Angstrom sign, A-ring, A + ring; "ss" and sharp s; a prefix; a space.
+    let there = ["Name", "name", "NAME", "caf\u{e9}", "cafe\u{301}", "\u{212b}", "\u{c5}", "ss", "\u{df}", "nam", "name "];
+    let mut ids = Vec::new();
+    for n in there {
+        ids.push(fs.create_file(d, n.into()).unwrap());
+    }
+    for (n, id) in there.iter().zip(&ids) {
+        assert_eq!(fs.resolve_path(&format!("/d/{n}")).unwrap(), *id, "{n:?}");
+        assert_eq!(by_listing(&mut fs, d, n), Some(*id), "{n:?}");
+    }
+    for n in ["nAme", "CAF\u{c9}", "cafe", "A\u{30a}", "SS", "na", " name", "."] {
+        assert_eq!(fs.resolve_path(&format!("/d/{n}")).ok(), by_listing(&mut fs, d, n), "{n:?}");
+        assert!(by_listing(&mut fs, d, n).is_none(), "{n:?}");
+    }
+}
+
+/// DIRFIND: a damaged folder that holds one name twice answers its first entry, as the listing's `find` did.
+#[test]
+fn a_name_held_twice_answers_the_first() {
+    let mut fs = fresh_fs();
+    let root = fs.superblock().root_inode;
+    let d = fs.mkdir(root, "d".into()).unwrap();
+    let first = fs.create_file(d, "aa".into()).unwrap();
+    fs.create_file(d, "ab".into()).unwrap();
+    let size = fs.read_inode(d).unwrap().size;
+    let mut blob = fs.read_data(d, 0, size).unwrap();
+    let at = blob.windows(2).position(|w| w == b"ab").unwrap();
+    blob[at + 1] = b'a';
+    fs.write_data(d, 0, &blob).unwrap();
+    assert_eq!(fs.ls(d).unwrap().iter().filter(|e| e.name == "aa").count(), 2);
+    assert_eq!(fs.resolve_path("/d/aa").unwrap(), first);
+    assert_eq!(by_listing(&mut fs, d, "aa"), Some(first));
+}

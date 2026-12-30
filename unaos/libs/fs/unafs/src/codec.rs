@@ -355,11 +355,16 @@ impl<'a> Reader<'a> {
     }
 
     pub fn string(&mut self, field: &'static str) -> Result<String, DecodeError> {
+        self.text(field).map(String::from)
+    }
+
+    /// [`string`](Self::string) where it lies in the record: nothing is allocated.
+    pub fn text(&mut self, field: &'static str) -> Result<&'a str, DecodeError> {
         let at = self.pos;
         let n = self.len(field, 1)?;
         let s = self.take(field, n as u64)?;
         match core::str::from_utf8(s) {
-            Ok(s) => Ok(String::from(s)),
+            Ok(s) => Ok(s),
             Err(_) => Err(DecodeError {
                 record: self.record,
                 field,

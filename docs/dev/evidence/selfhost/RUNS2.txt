@@ -285,3 +285,16 @@ without room: 12 of 12 needless builds (the text has both). Clock back 1 s, 10 s
 :: WRITEYIELD: mib=64 ms=6645 away_ms=81 bound=50 call_ms=132 whole_ms=209 whole_call_ms=108 -> FAIL ::
    A write of 1 MiB took up to 108 ms, and for so long the descriptor's lock was held before SR10885. With the core given up between
    pieces of 256 KiB another task was still away for 81 ms: one commit. The piece now follows the disk's speed.
+
+== The loader and the kernel built on UnaOS, FIRST PASS, NOT FROM A CLEAN CHECKOUT (lane rQ; card source 0cd2ad95d; QEMU, KVM, 6 GB)
+The worktree was 7fe75de27 plus linuxabi/writeyield.rs, which was not in the commit (added in e244ea175). These lines belong to no sha; they
+are the "before" of DIRFIND (SR10886) and are to be run again from a clean checkout. The guest was ended by hand after SELFBUILD10, so the
+lane says TRUNCATED rc=1; selfbuild11 had begun and has no line.
+:: SELFBUILD9: what=bootloader built=ok same=yes sha256=fe9dc1d0c922d1f8941321071b794b98c7a32c33ba5d00c7cb30276da4ddbcdc wall_s=284 largest_mib=1077 all_mib=1239 threads_max=8 disk_commands=575780 enosys=[324, 326] -> PASS ::
+:: SELFBUILD10: what=kernel built=ok same=yes sha256=ef982369e0be21354a7c4676d2b53e4cb939458764a79174adafef9d42bedf72 wall_s=1307 largest_mib=1118 all_mib=1425 threads_max=7 disk_commands=1404445 enosys=[324, 326] -> PASS ::
+   (the host's twin: 343 s, the same sum. `calls` took 828 s of the 1,308. Path looks over 20 ms: 5,285 lines, 175 s together.)
+:: WRITEYIELD: away_ms=73 bound=50 call_ms=129 whole_ms=228 whole_call_ms=123 -> FAIL ::   one commit of 256 KiB: 32 ms at most, of 128 KiB: 20 ms
+
+== The whole unafs host suite with DIRFIND (SR10886), `cargo test --offline -j4 -p unafs --no-fail-fast`, opt-level 2, debug assertions on
+rc=0: 450 passed, 0 failed, 9 ignored (the heavy enumerations and benches, marked so in the tests; not run).
+A first run found contract_api red since d3440535e: `no_room_under` had no class (21d5503f4).
