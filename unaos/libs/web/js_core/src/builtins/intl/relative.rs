@@ -1,4 +1,4 @@
-//! Intl.RelativeTimeFormat (ECMA-402 §17) over the CLDR 46 dateFields of the locale (INTLCLDR, SR137): the
+//! Intl.RelativeTimeFormat (ECMA-402 §17) over the CLDR 49.1 dateFields of the locale (INTLCLDR, SR137): the
 //! relative phrases ("yesterday", "vorgestern") for numeric "auto", otherwise the future / past pattern of the
 //! number's plural category around the number the locale's NumberFormat writes.
 

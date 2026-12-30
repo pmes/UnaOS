@@ -1,5 +1,5 @@
 //! Intl.DateTimeFormat (ECMA-402 §11) and Date.prototype.toLocaleString / toLocaleDateString /
-//! toLocaleTimeString (§20.4.1–3) over CLDR 46 (INTLCLDR, SR137): the requested components become a skeleton
+//! toLocaleTimeString (§20.4.1–3) over CLDR 49.1 (INTLCLDR, SR137): the requested components become a skeleton
 //! matched against the locale's availableFormats (the field-distance match of UTS #35 Part 4 §2.6.2.1, field
 //! widths then adjusted to the request), dateStyle / timeStyle read dateFormats / timeFormats, the two halves
 //! join with the date-time glue of the date's width ("atTime" for full / long), a time zone name is appended
@@ -859,13 +859,9 @@ fn full_pattern(f: &DtFmt, bc: bool) -> String {
 
 // ============================================================================================ zone names
 
-/// The localized GMT format (UTS #35 Part 4 §7.3): long "GMT+01:00", short "GMT+1" / "GMT+5:30".
+/// The localized GMT format (UTS #35 Part 4 §7.3): long "GMT+01:00", short "GMT+1" / "GMT+5:30"; a zero offset is written like any other.
 fn gmt(f: &DtFmt, off: f64, long: bool) -> String {
     let m = crate::numconv::libm_floor(off / 60_000.0 + 0.5) as i64;
-    if m == 0 {
-        let z = f.loc.s(slot::TZ_GMTZEROFORMAT);
-        return String::from(if z.is_empty() { "GMT" } else { z });
-    }
     let hf = f.loc.s(slot::TZ_HOURFORMAT);
     let hf = if hf.is_empty() { "+HH:mm;-HH:mm" } else { hf };
     let (pos, neg) = hf.split_once(';').unwrap_or((hf, hf));

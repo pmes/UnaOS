@@ -1,4 +1,4 @@
-//! Intl.DisplayNames (ECMA-402 §12) over the CLDR 46 localeDisplayNames of the locale (INTLCLDR, SR137):
+//! Intl.DisplayNames (ECMA-402 §12) over the CLDR 49.1 localeDisplayNames of the locale (INTLCLDR, SR137):
 //! languages (with the dialect names CLDR files under language-region / language-script keys and the
 //! "-alt-short" forms), regions, scripts, currencies, calendars and the date-time field names, composed with the
 //! locale's localePattern / localeSeparator. CLDR's placeholders for unknown codes (und, ZZ, Zzzz, XXX) count as

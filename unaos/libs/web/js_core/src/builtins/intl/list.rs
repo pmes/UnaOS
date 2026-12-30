@@ -1,4 +1,4 @@
-//! Intl.ListFormat (ECMA-402 §13) over the CLDR 46 list patterns of the locale (INTLCLDR, SR137): the pair,
+//! Intl.ListFormat (ECMA-402 §13) over the CLDR 49.1 list patterns of the locale (INTLCLDR, SR137): the pair,
 //! start, middle and end templates of the standard / or / unit types in long, short and narrow widths, with
 //! the contextual forms CLDR leaves to the formatter — Spanish "y" → "e" before an /i/ sound and "o" → "u"
 //! before an /o/ sound, Hebrew "ו" → "ו-" before a non-Hebrew word.

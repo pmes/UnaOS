@@ -1,5 +1,5 @@
 //! Intl.Collator (ECMA-402 §10) and String.prototype.localeCompare (§19.1.1): the Unicode Collation Algorithm
-//! (UTS #10) over CLDR 46's root collation (allkeys_CLDR.txt, the DUCET with CLDR's changes) and the CLDR
+//! (UTS #10) over CLDR 49.1's root collation (allkeys_CLDR.txt, the DUCET with CLDR's changes) and the CLDR
 //! tailorings resolved by tools/gen_cldr.py (INTLCLDR, SR137): de-u-co-phonebk, es (standard) and
 //! es-u-co-trad, sv, da (caseFirst upper), tr, ja (kana rules and the JIS kanji order) and zh (pinyin).
 //!
@@ -61,12 +61,18 @@ fn root_single(cp: u32) -> Option<&'static [u32]> {
 /// UCA §10.1.3 implicit weights (widened): two elements.
 fn implicit(cp: u32, out: &mut Vec<Ce>) {
     let ui = unicode::binary_property("Unified_Ideograph").map(|t| unicode::in_table(t, cp)).unwrap_or(false);
-    let (a, b) = if (0x17000..=0x18AFF).contains(&cp) || (0x18D00..=0x18D8F).contains(&cp) {
+    let (a, b) = if (0x17000..=0x187FF).contains(&cp) || (0x18D00..=0x18D7F).contains(&cp) {
         (0xFB00, (cp - 0x17000) | 0x8000)
+    } else if (0x18800..=0x18AFF).contains(&cp) || (0x18D80..=0x18DFF).contains(&cp) {
+        (0xFB01, (cp - 0x18800) | 0x8000)
     } else if (0x1B170..=0x1B2FF).contains(&cp) {
-        (0xFB01, (cp - 0x1B170) | 0x8000)
+        (0xFB02, (cp - 0x1B170) | 0x8000)
     } else if (0x18B00..=0x18CFF).contains(&cp) {
-        (0xFB02, (cp - 0x18B00) | 0x8000)
+        (0xFB03, (cp - 0x18B00) | 0x8000)
+    } else if (0x18E00..=0x191DF).contains(&cp) {
+        (0xFB04, (cp - 0x18E00) | 0x8000)
+    } else if (0x3D000..=0x3FC3F).contains(&cp) {
+        (0xFB05, (cp - 0x3D000) | 0x8000)
     } else if ui && ((0x4E00..=0x9FFF).contains(&cp) || (0xF900..=0xFAFF).contains(&cp)) {
         (0xFB40 + (cp >> 15), (cp & 0x7FFF) | 0x8000)
     } else if ui {

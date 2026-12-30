@@ -8,7 +8,7 @@
 //!
 //! INTLCLDR (SR137): the patterns (affixes, the negative subpattern, primary / secondary grouping), symbols,
 //! numbering-system digits, minimum grouping digits, compact patterns (by magnitude and plural category),
-//! currency symbols / names / digits and unit patterns come from the CLDR 46 tables of `crate::cldr`.
+//! currency symbols / names / digits and unit patterns come from the CLDR 49.1 tables of `crate::cldr`.
 
 use super::*;
 use crate::bignum::BigUint;

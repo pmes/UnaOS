@@ -1,4 +1,4 @@
-//! Intl.PluralRules (ECMA-402 §16) over CLDR 46's plural rules (INTLCLDR, SR137): the cardinal and ordinal
+//! Intl.PluralRules (ECMA-402 §16) over CLDR 49.1's plural rules (INTLCLDR, SR137): the cardinal and ordinal
 //! rules of the locale's language, compiled by tools/gen_cldr.py and evaluated by `cldr::plural` on the UTS #35
 //! operands of the number as formatted with the digit options; selectRange reads CLDR's plural ranges.
 

@@ -3,7 +3,7 @@
 //! RelativeTimeFormat (§17), Segmenter (§18), Locale (§14), DisplayNames (§12) and DurationFormat (2025), plus the locale-sensitive methods of
 //! Number, BigInt, Date, String and Array (§19) that route through them.
 //!
-//! ICU-free (R83): the locale data is CLDR 46 generated into `crate::cldr` (INTLCLDR, SR137) — 32 CLDR locales
+//! ICU-free (R83): the locale data is CLDR 49.1 generated into `crate::cldr` (INTLCLDR, SR137) — 32 CLDR locales
 //! and their alias tags. ResolveLocale (§9.2.7) runs the lookup matcher with a best-fit step (§9.2.8, an
 //! implementation choice): a request whose likely script differs from the lookup result's (zh-MO → Hant) takes
 //! the available locale of its own language and script. The services report the locale they used in
