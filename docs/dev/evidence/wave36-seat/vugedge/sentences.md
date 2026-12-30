@@ -470,3 +470,9 @@ Where a piece of the rim is missing the old sentence stands.
 |---|---|
 | fillet chain: a wall not perpendicular to the face | it builds, where all the walls lean by one angle |
 | the same, or the edges meet at a corner whose rounding is not built; ..: walls of different leans in one run | the walls along those edges do not all lean by one angle, and one rounding or chamfer along them is not built; give all of those walls one taper, or none |
+
+## U. A long check (SR1991)
+
+| was said | is said now |
+|---|---|
+| laying this part out takes more than two seconds, and that stretch cannot be stopped once begun: Esc closes this view at once, and the next check waits for it | laying this part out takes more than two seconds; Esc stops it |

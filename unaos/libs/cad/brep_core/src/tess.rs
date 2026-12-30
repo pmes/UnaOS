@@ -25,6 +25,7 @@ use crate::curve::Curve;
 use geom_core::{Tol, Vec2, Vec3};
 use mesh_core::Mesh;
 use crate::earcut::{EarFail, earcut};
+use crate::meshwork::{FLIP, HALVE, MADE, MeshWork, Stopped, Tally};
 use crate::surface::Surface;
 use crate::topo::{Brep, Id, UvBox};
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -94,6 +95,14 @@ enum PassErr {
     Retry(Id),
     /// A flat face's outlines, of so many points, cross as drawn: finer, and this said if none is fine enough.
     Crossed(Id, usize),
+    /// BREP-MESH-STOP (SR1991): the watch said no.
+    Stopped,
+}
+
+impl From<Stopped> for PassErr {
+    fn from(_: Stopped) -> Self {
+        PassErr::Stopped
+    }
 }
 
 impl From<Refusal> for PassErr {
@@ -200,8 +209,8 @@ fn ring_nodes(b: &Brep, ei: u32, c: &crate::section::Section, n: usize, step: f6
     out
 }
 
-#[allow(clippy::too_many_arguments)]
-fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[Option<Vec<UvBox>>], poles: &[(u32, f64)], tol: Tol) -> Result<Tessellation, PassErr> {
+/// Every edge sampled once: the nodes, and each edge's own.
+fn sampled(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], poles: &[(u32, f64)], tol: Tol) -> Result<(Vec<Vec3>, Vec<Vec<u32>>), Refusal> {
     let mut pos: Vec<Vec3> = b.vertices.iter().map(|v| v.p).collect();
     let mut es: Vec<Vec<u32>> = Vec::with_capacity(b.edges.len());
     for (ei, e) in b.edges.iter().enumerate() {
@@ -245,11 +254,19 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
         es.push(s);
     }
     part_twins(b, &mut es, &mut pos);
+    Ok((pos, es))
+}
 
+#[allow(clippy::too_many_arguments)]
+fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[Option<Vec<UvBox>>], poles: &[(u32, f64)], tol: Tol, work: &mut Tally) -> Result<Tessellation, PassErr> {
+    let (mut pos, es) = sampled(b, step, fine, chord, extra, poles, tol)?;
     let mut tris: Vec<[u32; 3]> = Vec::new();
     let mut face_of: Vec<Id> = Vec::new();
     for (fi, f) in b.faces.iter().enumerate() {
         let fi = fi as u32;
+        work.ask()?;
+        let before = tris.len();
+        let mut laid_flat = false;
         match (f.surface, f.uv) {
             (Surface::Plane { f: pf }, None) => {
                 let sgn = if f.reversed { -1.0 } else { 1.0 };
@@ -266,8 +283,9 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
                     }
                     rings.push(ring);
                 }
-                let got = earcut(&rings[0], &rings[1..]).map_err(|e| match e {
+                let got = earcut(&rings[0], &rings[1..], work).map_err(|e| match e {
                     EarFail::Undecided => PassErr::Refuse(Refusal::Undecidable),
+                    EarFail::Stopped => PassErr::Stopped,
                     // NEAR-OUTLINES (SR1999): two outlines of the face nearer each other than the chord cross as drawn: finer.
                     EarFail::Stuck => PassErr::Crossed(f.id, rings.iter().map(Vec::len).sum()),
                 })?;
@@ -277,7 +295,8 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
                 }
             }
             (s, Some(_)) if cuts[fi as usize].is_none() && crate::trim::is_cut(b, fi) => {
-                for t in unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord, poles)? {
+                laid_flat = true;
+                for t in unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord, poles, work)? {
                     tris.push(t);
                     face_of.push(f.id);
                 }
@@ -304,15 +323,17 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
             // CUT-CONE (SR1627): a whole cone face whose rim carries nodes its grid does not meet (a cut that ends on the rim).
             (s @ Surface::Cone { .. }, Some(uv)) if !on_grid(b, fi, &s, &uv, &es, &pos, step, tol)? => {
                 let clear = crate::trim::Round::of(&s).is_some_and(|r| r.at(uv.v0).min(r.at(uv.v1)) > tol.lin);
-                let ts = if clear { unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord, poles)? } else { fan(b, fi, &s, &es, &pos, chord, tol)? };
+                laid_flat = clear;
+                let ts = if clear { unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord, poles, work)? } else { fan(b, fi, &s, &es, &pos, chord, tol)? };
                 for t in ts {
                     tris.push(t);
                     face_of.push(f.id);
                 }
             }
             // CUT-TORUS (SR1721), CUT-BALL-FACE (SR1930): the same of a whole rounding or ball face beside a cut that ends on its rim (refused before: its grid has no such node).
-            (s @ (Surface::Torus { .. } | Surface::Sphere { .. }), Some(uv)) if crate::trim::Round::face(&s, &uv).is_some_and(|r| if r.is_ball() { crate::trim::poles_held(&r, &uv, &corners_of(b, fi), tol) } else { r.slim(&uv) > tol.lin }) && !on_grid(b, fi, &s, &uv, &es, &pos, step, tol)? => {
-                for t in unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord, poles)? {
+            (s @ (Surface::Torus { .. } | Surface::Sphere { .. }), Some(uv)) if can_unroll(b, fi, &s, &uv, tol) && !on_grid(b, fi, &s, &uv, &es, &pos, step, tol)? => {
+                laid_flat = true;
+                for t in unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord, poles, work)? {
                     tris.push(t);
                     face_of.push(f.id);
                 }
@@ -393,6 +414,10 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
                 }
             }
             _ => return Err(PassErr::Refuse(Refusal::Unsupported("trimmed curved face"))),
+        }
+        // (A face meshed in its unrolled plane has counted its own.)
+        if !laid_flat {
+            work.did(MADE * (tris.len() - before) as u64)?;
         }
     }
     Ok(Tessellation { mesh: Mesh { positions: pos, triangles: tris }, face_of, chord })
@@ -477,6 +502,11 @@ fn part_twins(b: &Brep, es: &mut [Vec<u32>], pos: &mut Vec<Vec3>) {
     }
 }
 
+/// Whether a whole ring or ball face can be meshed in its unrolled plane.
+fn can_unroll(b: &Brep, fi: u32, s: &Surface, uv: &UvBox, tol: Tol) -> bool {
+    crate::trim::Round::face(s, uv).is_some_and(|r| if r.is_ball() { crate::trim::poles_held(&r, uv, &corners_of(b, fi), tol) } else { r.slim(uv) > tol.lin })
+}
+
 /// CUT-CONE (SR1627), CUT-TORUS (SR1721): whether every boundary node of a whole cone or torus face lies on the uniform grid [`pass`] lays over it.
 #[allow(clippy::too_many_arguments)]
 fn on_grid(b: &Brep, fi: u32, s: &Surface, uv: &UvBox, es: &[Vec<u32>], pos: &[Vec3], step: f64, tol: Tol) -> Result<bool, Refusal> {
@@ -529,15 +559,16 @@ fn fan(b: &Brep, fi: u32, s: &Surface, es: &[Vec<u32>], pos: &[Vec3], chord: f64
 /// triangles for a drilled shaft at 0.02 mm). Lawson's flips to the Delaunay triangulation, in the
 /// plane squeezed along the axis until the face is one step high, join nodes that are close in u. A squeeze is affine, so
 /// a valid triangulation stays one; a flip needs both new triangles to turn the same way as the old.
-fn narrow(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32)>, wide: f64) {
+fn narrow(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32)>, wide: f64, work: &mut Tally) -> Result<(), Stopped> {
     let (lo, hi) = at.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |m, a| (m.0.min(a.1.y), m.1.max(a.1.y)));
     if hi > lo {
-        delaunay(tri, at, fixed, (wide / (hi - lo)).min(1.0));
+        delaunay(tri, at, fixed, (wide / (hi - lo)).min(1.0), work)?;
     }
+    Ok(())
 }
 
 /// [`narrow`]'s flips, in the plane whose second side is `sq` times as long.
-fn delaunay(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32)>, sq: f64) {
+fn delaunay(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32)>, sq: f64, work: &mut Tally) -> Result<(), Stopped> {
     let p = |i: u32| Vec2::new(at[i as usize].1.x, at[i as usize].1.y * sq);
     let area = |a: u32, b: u32, c: u32| (p(b) - p(a)).cross(p(c) - p(a));
     // The angle at c of the triangle a, b, c: its sine and cosine, each times the two sides' lengths.
@@ -550,11 +581,13 @@ fn delaunay(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32
         let mut done = vec![false; tri.len()];
         let mut flips = 0;
         for (n, t) in tri.iter().enumerate() {
+            work.did(FLIP / 2)?;
             for k in 0..3 {
                 side.insert((t[k], t[(k + 1) % 3]), n);
             }
         }
         for n in 0..tri.len() {
+            work.did(FLIP / 2)?;
             for k in 0..3 {
                 let (i, j, c) = (tri[n][k], tri[n][(k + 1) % 3], tri[n][(k + 2) % 3]);
                 if done[n] || fixed.contains(&(i.min(j), i.max(j))) {
@@ -577,15 +610,16 @@ fn delaunay(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32
             }
         }
         if flips == 0 {
-            return;
+            return Ok(());
         }
     }
+    Ok(())
 }
 
 /// BALL-SPECKS (LEDGER SR1937): the plane is stretched without end round a pole, and flips made there leave thin triangles that stand on edge on the ball and show as
 /// streaks. All the nodes are on one ball, where the best triangles are those of their hull: an edge whose two triangles make a hollow, seen from outside, is turned, and
 /// each turn adds to what the mesh holds, by more than that can be told to, so it ends. The face's own edges stay.
-fn hull(tri: &mut [[u32; 3]], pos: &[Vec3], rim: &[(u32, u32)], o: Vec3, out: f64) {
+fn hull(tri: &mut [[u32; 3]], pos: &[Vec3], rim: &[(u32, u32)], o: Vec3, out: f64, work: &mut Tally) -> Result<(), Stopped> {
     let rim: BTreeSet<(u32, u32)> = rim.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
     let p = |i: u32| pos[i as usize] - o;
     let six = |a: u32, b: u32, c: u32| p(a).dot(p(b).cross(p(c))) * out;
@@ -595,8 +629,9 @@ fn hull(tri: &mut [[u32; 3]], pos: &[Vec3], rim: &[(u32, u32)], o: Vec3, out: f6
     let least = tri.first().map_or(0.0, |t| 1e-13 * p(t[0]).mag() * p(t[0]).dot(p(t[0])));
     let mut turns = 64 * tri.len();
     while let Some((i, j)) = todo.pop() {
+        work.did(FLIP)?;
         if turns == 0 {
-            return;
+            return Ok(());
         }
         if rim.contains(&(i.min(j), i.max(j))) {
             continue;
@@ -624,16 +659,23 @@ fn hull(tri: &mut [[u32; 3]], pos: &[Vec3], rim: &[(u32, u32)], o: Vec3, out: f6
         }
         todo.extend([(c.min(i), c.max(i)), (i.min(d), i.max(d)), (d.min(j), d.max(j)), (j.min(c), j.max(c))]);
     }
+    Ok(())
 }
 
-/// CUT-CROSS (SR1562): a cylinder face with cross-section edges, or a cut cone face (CUT-CONE SR1627, its plane at the face's largest
-/// radius: a map of (u, v), not an isometry, which the cut and the flips do not need): its loops' nodes laid out in the unrolled plane (side r u, so
-/// the loops run counter-clockwise whichever way the face looks), ear-cut there, its interior edges flipped until the
-/// triangles are narrow about the axis ([`narrow`]), then every INTERIOR edge wider in u than the
-/// step halved, its middle lifted to the cylinder, until none is. Both triangles at an edge see the same edge, and no
-/// boundary edge is ever split, so the face stays sewn to its neighbours node for node. The chord witness is the grid's.
-#[allow(clippy::too_many_arguments)]
-fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: &mut Vec<Vec3>, step: f64, chord: f64, poles: &[(u32, f64)]) -> Result<Vec<[u32; 3]>, PassErr> {
+/// A round face laid out flat: `at`, its nodes and where each stands in the plane; its loops by them; the edges between nodes next to each other, kept; and what joins a pole.
+struct Laid {
+    rd: crate::trim::Round,
+    tall: f64,
+    f: crate::Frame,
+    r: f64,
+    w: f64,
+    at: Vec<(u32, Vec2)>,
+    rings: Vec<Vec<(u32, Vec2)>>,
+    fixed: BTreeSet<(u32, u32)>,
+    fans: Vec<[u32; 3]>,
+}
+
+fn laid(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: &mut Vec<Vec3>, step: f64, poles: &[(u32, f64)]) -> Result<Laid, PassErr> {
     let id = b.faces[fi as usize].id;
     let Some((rd, uv)) = b.faces[fi as usize].uv.and_then(|uv| crate::trim::Round::face(s, &uv).map(|r| (r, uv))) else { return Err(PassErr::Refuse(Refusal::Triangulation { face: id })) };
     // The plane's other side: v itself, or on a torus m v (CUT-TORUS SR1721).
@@ -707,24 +749,42 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
             fixed.insert((i.min(j) as u32, i.max(j) as u32));
         }
     }
-    let mut tri = earcut(&rings[0], &rings[1..]).map_err(|e| match e {
-        EarFail::Undecided => Refusal::Undecidable,
-        EarFail::Stuck => Refusal::Triangulation { face: id },
+    Ok(Laid { rd, tall, f, r, w, at, rings, fixed, fans })
+}
+
+/// How long a triangle of the unrolled plane may be round the axis and, on a ring or a ball, round the tube.
+fn spans(rd: &crate::trim::Round, r: f64, step: f64, chord: f64) -> (f64, f64) {
+    let own = if rd.m > 0.0 { (step_for(rd.m, chord) / step_for(r, chord)).max(1.0) } else { 1.0 };
+    (r * step * (1.0 + 1e-9), if rd.m > 0.0 { rd.m * step * own * (1.0 + 1e-9) } else { f64::INFINITY })
+}
+
+/// CUT-CROSS (SR1562): a cylinder face with cross-section edges, or a cut cone face (CUT-CONE SR1627, its plane at the face's largest
+/// radius: a map of (u, v), not an isometry, which the cut and the flips do not need): its loops' nodes laid out in the unrolled plane (side r u, so
+/// the loops run counter-clockwise whichever way the face looks), ear-cut there, its interior edges flipped until the
+/// triangles are narrow about the axis ([`narrow`]), then every INTERIOR edge wider in u than the
+/// step halved, its middle lifted to the cylinder, until none is. Both triangles at an edge see the same edge, and no
+/// boundary edge is ever split, so the face stays sewn to its neighbours node for node. The chord witness is the grid's.
+#[allow(clippy::too_many_arguments)]
+fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: &mut Vec<Vec3>, step: f64, chord: f64, poles: &[(u32, f64)], work: &mut Tally) -> Result<Vec<[u32; 3]>, PassErr> {
+    let id = b.faces[fi as usize].id;
+    let Laid { rd, tall, f, r, w, mut at, rings, fixed, fans } = laid(b, fi, s, reversed, es, pos, step, poles)?;
+    let mut tri = earcut(&rings[0], &rings[1..], work).map_err(|e| match e {
+        EarFail::Undecided => PassErr::Refuse(Refusal::Undecidable),
+        EarFail::Stuck => PassErr::Refuse(Refusal::Triangulation { face: id }),
+        EarFail::Stopped => PassErr::Stopped,
     })?;
-    let wide = r * step * (1.0 + 1e-9);
+    let (wide, deep) = spans(&rd, r, step, chord);
     // On a torus the plane is not squeezed: a triangle is kept short both ways.
     // CUT-WHOLE-TUBE (LEDGER SR1756), ROUND-SPECKS (SR1759: every torus face, a rounding with a cut in it too): the ring's step laid round the tube, a
     // smaller circle, made four triangles for one: the tube has its own. There an edge is measured by both at once; its sag goes as the square, 1.44 of the half chord a step has.
     let ring = rd.m > 0.0;
-    let own = if ring { (step_for(rd.m, chord) / step_for(r, chord)).max(1.0) } else { 1.0 };
-    let deep = if rd.m > 0.0 { rd.m * step * own * (1.0 + 1e-9) } else { f64::INFINITY };
     let short = |d: Vec2| if ring { libm::hypot(d.x / wide, d.y / deep) <= 1.2 } else { libm::fabs(d.x) <= wide && libm::fabs(d.y) <= deep };
     // CUT-WHOLE-TUBE (SR1756): measured in steps both ways, the flips and the halving agree on what is long.
     let steps = wide / deep;
     if ring {
-        delaunay(&mut tri, &at, &fixed, steps);
+        delaunay(&mut tri, &at, &fixed, steps, work)?;
     } else {
-        narrow(&mut tri, &at, &fixed, wide);
+        narrow(&mut tri, &at, &fixed, wide, work)?;
     }
     // CUT-WHOLE-TUBE (SR1756): two nodes of the boundary can be joined across the face beside this one too (a curve that turns back shows its hollow to both), or
     // at both sides of a seam: in space one edge with four triangles on it. So on a whole tube every such edge is halved.
@@ -741,6 +801,7 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
         let mut first: BTreeSet<(u32, u32)> = BTreeSet::new();
         if ring {
             for t in &tri {
+                work.did(HALVE / 2)?;
                 let long = |e: &(u32, u32)| {
                     let d = at[e.0 as usize].1 - at[e.1 as usize].1;
                     libm::hypot(d.x, d.y * steps)
@@ -750,6 +811,7 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
             }
         }
         for t in &tri {
+            work.did(if ring { HALVE / 2 } else { HALVE })?;
             let mut m = [None; 3];
             for k in 0..3 {
                 let (i, j) = (t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3]));
@@ -784,16 +846,17 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
             break;
         }
         if ring {
-            delaunay(&mut tri, &at, &fixed, steps);
+            delaunay(&mut tri, &at, &fixed, steps, work)?;
         }
     }
     let mut got = Vec::with_capacity(tri.len() + fans.len());
     let polar = !fans.is_empty();
     let mut on: Vec<[u32; 3]> = tri.into_iter().map(|t| t.map(|i| at[i as usize].0)).chain(fans).collect();
     if polar {
-        hull(&mut on, pos, &fixed.iter().map(|&(i, j)| (at[i as usize].0, at[j as usize].0)).collect::<Vec<_>>(), f.o, if reversed { -1.0 } else { 1.0 });
+        hull(&mut on, pos, &fixed.iter().map(|&(i, j)| (at[i as usize].0, at[j as usize].0)).collect::<Vec<_>>(), f.o, if reversed { -1.0 } else { 1.0 }, work)?;
     }
     for t in on {
+        work.did(MADE)?;
         let (a, c, d) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
         let probes = [(a + c + d) / 3.0, (a + c) * 0.5, (c + d) * 0.5, (d + a) * 0.5];
         if probes.iter().any(|q| s.distance(*q) > chord) {
@@ -959,6 +1022,60 @@ fn strip(s: &Surface, uv: &UvBox, reversed: bool, bn: &[u32], pos: &[Vec3], id: 
 
 /// Tessellate every face to within `chord` mm of its exact surface (the rule and witness in the module doc).
 pub fn tessellate(b: &Brep, chord: f64, tol: Tol) -> Result<Tessellation, Refusal> {
+    // Nobody to say no.
+    tallied(b, chord, tol, &mut Tally::new(0, None))?.ok_or(Refusal::Undecidable)
+}
+
+/// BREP-MESH-STOP (LEDGER SR1991): [`tessellate`], the share done told to `watch`, which stops it by saying no: `None` then, and nothing of the mesh. The same bits
+/// where it does not. The share is of [`mesh_forecast`]'s work, and stays under one till all is done.
+pub fn tessellate_watched(b: &Brep, chord: f64, tol: Tol, watch: &mut dyn FnMut(f64) -> bool) -> Result<Option<Tessellation>, Refusal> {
+    let all = mesh_forecast(b, chord, tol)?;
+    tallied(b, chord, tol, &mut Tally::new(all, Some(watch)))
+}
+
+/// BREP-MESH-STOP (SR1991): the mesh, and what it took, counted ([`crate::meshwork`]).
+pub fn tessellate_counted(b: &Brep, chord: f64, tol: Tol) -> Result<(Tessellation, MeshWork), Refusal> {
+    let mut work = Tally::new(0, None);
+    let t = tallied(b, chord, tol, &mut work)?.ok_or(Refusal::Undecidable)?;
+    let _ = work.ask();
+    Ok((t, work.done))
+}
+
+/// BREP-MESH-STOP (SR1991): what meshing `b` will take, in looks ([`crate::meshwork`]), read off its edges' nodes and its faces' outlines with no face meshed: of the first
+/// pass, for one done over is not foreseen.
+pub fn mesh_forecast(b: &Brep, chord: f64, tol: Tol) -> Result<u64, Refusal> {
+    if !(chord > tol.lin) || !chord.is_finite() {
+        return Err(Refusal::BadParam("chord"));
+    }
+    let step = base_step(b, chord)?;
+    let (extra, cuts) = cut_cells(b, tol)?;
+    let poles = pole_gaps(b)?;
+    let (mut pos, es) = sampled(b, step, 1.0, chord, &extra, &poles, tol)?;
+    let mut all = 0.0;
+    for (fi, f) in b.faces.iter().enumerate() {
+        let (fi, s) = (fi as u32, f.surface);
+        let n = b.face_loops(fi).flat_map(|l| &b.loops[l as usize].coedges).map(|&ce| es[b.coedges[ce as usize].edge as usize].len() - 1).sum::<usize>() as f64;
+        let Some(uv) = f.uv else {
+            all += crate::meshwork::flat(n, b.face_loops(fi).count() as f64);
+            continue;
+        };
+        let whole = matches!(s, Surface::Cone { .. }) || matches!(s, Surface::Torus { .. } | Surface::Sphere { .. }) && can_unroll(b, fi, &s, &uv, tol);
+        if cuts[fi as usize].is_none() && (crate::trim::is_cut(b, fi) || whole && !on_grid(b, fi, &s, &uv, &es, &pos, step, tol)?) {
+            // One that cannot be laid out stops the meshing there.
+            let Ok(l) = laid(b, fi, &s, f.reversed, &es, &mut pos, step, &poles) else { continue };
+            let (wide, deep) = spans(&l.rd, l.r, step, chord);
+            let area = l.rings.iter().map(|r| (0..r.len()).map(|i| r[i].1.cross(r[(i + 1) % r.len()].1)).sum::<f64>() * 0.5).sum::<f64>();
+            let n = l.at.len() as f64;
+            all += crate::meshwork::cut(n, l.rings.len() as f64, if deep.is_finite() { libm::fabs(area) / (wide * deep) } else { 0.0 }, l.rd.is_ball());
+        } else {
+            let (nu, nv) = (pieces(uv.u1 - uv.u0, step)?, if let Surface::Cylinder { .. } | Surface::Cone { .. } = s { 1 } else { pieces(uv.v1 - uv.v0, step)? });
+            all += (MADE * 2) as f64 * n.max((nu * nv) as f64);
+        }
+    }
+    Ok(all as u64)
+}
+
+fn tallied(b: &Brep, chord: f64, tol: Tol, work: &mut Tally) -> Result<Option<Tessellation>, Refusal> {
     if !(chord > tol.lin) || !chord.is_finite() {
         return Err(Refusal::BadParam("chord"));
     }
@@ -968,8 +1085,9 @@ pub fn tessellate(b: &Brep, chord: f64, tol: Tol) -> Result<Tessellation, Refusa
     let mut last = None;
     let mut fine = 1.0;
     for _ in 0..7 {
-        match pass(b, step, fine, chord, &extra, &cuts, &poles, tol) {
-            Ok(t) if !shares_an_edge(&t.mesh) => return Ok(t),
+        match pass(b, step, fine, chord, &extra, &cuts, &poles, tol, work) {
+            Ok(t) if !shares_an_edge(&t.mesh) => return Ok(Some(t)),
+            Err(PassErr::Stopped) => return Ok(None),
             // SLANTED-ROUND (SR1813): never handed on; finer, as a pass that does not close.
             Ok(_) => last = None,
             Err(PassErr::Refuse(r)) => return Err(r),

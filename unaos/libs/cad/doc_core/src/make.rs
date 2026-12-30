@@ -89,47 +89,32 @@ pub fn source(doc: &Doc) -> u64 {
     make_core::program::digest_of(t.as_bytes())
 }
 
-/// What makes a check take more than two seconds.
+/// What a check takes that a person waits for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Long {
-    /// Laying the part out in triangles, which hears no stop once begun.
-    pub meshing: bool,
-    /// The cutting, which does.
+    /// Laying the part out in triangles for every side, in brep_core's looks (BREP-MESH-STOP SR1991). How long a look takes is the face's to say.
+    pub meshing: u64,
+    /// The cutting, whether it takes more than two seconds.
     pub cutting: bool,
 }
 
 /// About 15 ns each on the machine it was measured on: two seconds of node distances.
 const TWO_SECONDS: u64 = 130_000_000;
-/// The places on a face round both ways past which a cut across it takes brep_core seconds: 8064 took 30 s and 14256 34 s, 2268 a tenth
-/// of one, and without a cut across it 8064 took 1.4 (tests/make_check.rs, `measure_the_meshing_of_every_kept_part`).
-const CUT_ACROSS: usize = 3000;
 
-/// Whether the check will take more than two seconds, said before it is begun: read off the body's faces and the program's moves, with
-/// neither meshing nor cutting done.
+/// How long the check will take, said before it is begun: read off the body's edges and faces and the program's moves, with neither meshing nor cutting done.
 pub fn long(doc: &Doc, r: &Replay, limits: &Limits) -> Long {
-    use brep_core::{Curve, Surface};
-    let n = |r: f64, span: f64| libm::ceil(libm::fabs(span) / (2.0 * libm::acos(1.0 - (0.5 * MAKE_CHORD / r).min(1.0)))) as usize;
-    let slow = |b: &brep_core::Brep| {
-        b.faces.iter().any(|f| {
-            let Some(uv) = f.uv else { return false };
-            let plain = |ce: &u32| matches!(b.edges[b.coedges[*ce as usize].edge as usize].curve, Curve::Line { .. } | Curve::Circle { .. });
-            let crossed = core::iter::once(&f.outer).chain(&f.inner).any(|l| !b.loops[*l as usize].coedges.iter().all(plain));
-            let (u, v) = (uv.u1 - uv.u0, uv.v1 - uv.v0);
-            let places = match f.surface {
-                Surface::Torus { major, minor, .. } => n(major + minor, u) * n(minor, v),
-                Surface::Sphere { r, .. } => n(r, u) * n(r, v),
-                _ => 0,
-            };
-            crossed && places > CUT_ACROSS
-        })
+    let laid = |ops: &[OpMoves]| {
+        let mut on: Vec<&str> = ops.iter().map(|o| body_of(doc, &o.on)).collect();
+        on.sort_unstable();
+        on.dedup();
+        r.bodies.iter().filter(|b| on.contains(&b.id.as_str())).map(|b| brep_core::mesh_forecast(&b.brep, MAKE_CHORD, doc.tol).unwrap_or(0)).sum::<u64>()
     };
-    let homes: Vec<&str> = r.op_moves.iter().chain(r.later.iter().flat_map(|s| &s.op_moves)).map(|o| body_of(doc, &o.on)).collect();
     let cutting = match (&r.program, crate::machine_of(doc)) {
         (Some(p), Some(m)) => make_core::forecast(p, &m, &setup_of(doc), &[], limits, doc.tol).is_ok_and(|f| f.work > TWO_SECONDS),
         _ => false,
     };
     let cutting = cutting || (0..r.later.len()).any(|k| later(doc, r, k, &mut |p, m, u, a| make_core::forecast_after(p, m, u, a, &[], limits, doc.tol)).is_some_and(|f| f.is_ok_and(|f| f.work > TWO_SECONDS)));
-    Long { meshing: r.bodies.iter().any(|b| homes.contains(&b.id.as_str()) && slow(&b.brep)), cutting }
+    Long { meshing: laid(&r.op_moves) + r.later.iter().map(|s| laid(&s.op_moves)).sum::<u64>(), cutting }
 }
 
 /// The document's `setup` (all of it absent: nothing free under the stock).
@@ -184,24 +169,26 @@ pub(crate) fn body_of<'d>(doc: &'d Doc, id: &'d str) -> &'d str {
 }
 
 /// The document's program with the machine and the part's triangles, or why there is none to check.
-fn taken(doc: &Doc, r: &Replay) -> Result<(Machine, Program, Vec<[make_core::Vec3; 3]>), MakeFault> {
+fn taken(doc: &Doc, r: &Replay, watch: &mut dyn FnMut(f64) -> bool) -> Result<(Machine, Program, Vec<[make_core::Vec3; 3]>), MakeFault> {
     let p = r.program.clone().ok_or(none("no program"))?;
     let m = crate::machine_of(doc).ok_or(none("no program"))?;
-    Ok((m, p, part(doc, r, &r.op_moves, r.make_at)?))
+    Ok((m, p, part(doc, r, &r.op_moves, r.make_at, watch)?))
 }
 
 fn none(what: &'static str) -> MakeFault {
     MakeFault { line: 0, id: String::new(), refusal: Refusal::NotCheckable { what } }
 }
 
-/// The finished part the operations `ops` cut, as triangles in the frame `at`; None: the design's.
-fn part(doc: &Doc, r: &Replay, ops: &[OpMoves], frame: Option<brep_core::Frame>) -> Result<Vec<[make_core::Vec3; 3]>, MakeFault> {
+/// The finished part the operations `ops` cut, as triangles in the frame `at`; None: the design's. `watch` stops it (BREP-MESH-STOP SR1991): the share it hears is of
+/// the cutting, none of which is done yet.
+fn part(doc: &Doc, r: &Replay, ops: &[OpMoves], frame: Option<brep_core::Frame>, watch: &mut dyn FnMut(f64) -> bool) -> Result<Vec<[make_core::Vec3; 3]>, MakeFault> {
     let mut bodies: Vec<&str> = ops.iter().map(|o| body_of(doc, &o.on)).collect();
     bodies.sort_unstable();
     bodies.dedup();
     let [one] = bodies[..] else { return Err(none("several parts")) };
     let b = r.bodies.iter().find(|b| b.id == one).ok_or(none("no part"))?;
-    let t = brep_core::tessellate(&b.brep, MAKE_CHORD, doc.tol).map_err(|_| none("part not meshed"))?;
+    let t = brep_core::tessellate_watched(&b.brep, MAKE_CHORD, doc.tol, &mut |_| watch(0.0)).map_err(|_| none("part not meshed"))?;
+    let t = t.ok_or(MakeFault { line: 0, id: String::new(), refusal: Refusal::Stopped })?;
     // In the program's own frame, where it has one.
     let at = |i: u32| {
         let q = t.mesh.positions[i as usize];
@@ -250,8 +237,8 @@ pub fn check_sides(doc: &Doc, r: &Replay, limits: &Limits, watch: &mut dyn FnMut
         return Err(none("no program"));
     }
     for (k, side) in r.later.iter().enumerate() {
-        let part = part(doc, r, &side.op_moves, Some(side.at))?;
         let done = |f: f64| (1.0 + k as f64 + f) / n;
+        let part = part(doc, r, &side.op_moves, Some(side.at), &mut |f| watch(done(f)))?;
         let c = later(doc, r, k, &mut |p, m, u, a| make_core::verify_after(p, m, u, a, &part, limits, doc.tol, &mut |f| watch(done(f)))).ok_or(none("no program"))?;
         out.push(c.map_err(|e| blamed(&side.op_moves, e))?);
     }
@@ -260,7 +247,7 @@ pub fn check_sides(doc: &Doc, r: &Replay, limits: &Limits, watch: &mut dyn FnMut
 
 /// What [`check_make`] would take, before it is made.
 pub fn forecast_make(doc: &Doc, r: &Replay, limits: &Limits) -> Result<Forecast, MakeFault> {
-    let (m, p, part) = taken(doc, r)?;
+    let (m, p, part) = taken(doc, r, &mut |_| true)?;
     make_core::forecast(&p, &m, &setup_of(doc), &part, limits, doc.tol).map_err(|e| blame(r, e))
 }
 
@@ -272,7 +259,7 @@ pub fn check_make(doc: &Doc, r: &Replay, limits: &Limits) -> Result<Checked, Mak
 
 /// [`check_make`], its share done told to `watch`, which stops it by saying no (`Refusal::Stopped`).
 pub fn check_make_watched(doc: &Doc, r: &Replay, limits: &Limits, watch: &mut dyn FnMut(f64) -> bool) -> Result<Checked, MakeFault> {
-    let (m, p, part) = taken(doc, r)?;
+    let (m, p, part) = taken(doc, r, watch)?;
     let limits = &Limits { of: Some(source(doc)), ..*limits };
     make_core::verify_watched(&p, &m, &setup_of(doc), &part, limits, doc.tol, watch).map_err(|e| blame(r, e))
 }

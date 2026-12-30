@@ -1,0 +1,13 @@
+sr1991-3-a-ring-as-a-wall
+unaos/libs/cad/brep_core/src/meshwork.rs
+- 4_000.0
++ 40.0
+cargo test --release -p doc_core --test mesh_work -- --ignored forecast
+rc=101 RED; undone, bytes the same (sha256 71259ddf656083a8)
+
+test the_forecast_of_every_kept_part ... FAILED
+thread 'the_forecast_of_every_kept_part' (16286) panicked at unaos/libs/cad/doc_core/tests/mesh_work.rs:57:17:
+/home/user/exec/cadjoin/unaos/libs/cad/doc_core/../../../../docs/dev/evidence/wave36-seat/vugcross/parts/12-lifting-eye.vug at 0.1: 0.0859810251032313
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 42.35s
+error: test failed, to rerun pass `-p doc_core --test mesh_work`
+error: 1 target failed:
