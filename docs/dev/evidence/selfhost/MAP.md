@@ -131,16 +131,20 @@ A cargo build of the five units took 389 s in the same guest with one job (2,343
 calls, `open` 52 s, `execve` 25 s, `stat` 23 s. `sendfile` is how std copies a file; it wrote 4 KiB at a time, and each write
 is a commit of the volume. A piece is 256 KiB since, and in the next boot the same build took 326 s with 1,597,066 disk commands, `sendfile` 14 s.
 
-**What the card lacks for the kernel build** (the join's list; nothing of it is staged by this branch):
+**What must be on the card for the kernel build**, laid by `./arroyo` under `UNAOS_SELFBUILD_KERNEL=1` (SR10884; nothing fetched, 148 MB):
 
-| missing | figure | who |
+| path | what | from |
 |---|---|---|
-| the tree on the UnaFS volume, not only as SRC.TGZ on the FAT part: `src extract` writes to FAT, which has no permission bits or links and keeps times to 2 s | 282 MB, 162 MB of it docs | ours: arroyo step |
-| `vendor/` for `unaos/Cargo.lock` and the `.cargo/config.toml` that names it | 45 crates, 31.7 MiB on disk | the cloud's vendor pack, laid by our arroyo step |
-| `rust-src` for build-std in the staged sysroot, `lib/rustlib/src/rust/library`, with its own vendored crates | 80 MB | ours: arroyo, with the pinned nightly-2026-10-26 |
-| the bare targets: `x86_64-unknown-none` for the kernel is built from rust-src; the bootloader's `x86_64-unknown-uefi` the same | with the row above | ours |
-| `config.toml` for a cargo run in the guest: `rust-lld` as linker, one job, offline, home under `/home/<user>` | small | ours: rung 6 has the form for a hosted program |
-| a lane leg with a bound: elf_core, then the bootloader, then the kernel crate | hours at today's disk speed, not measured | ours, after exec-storage |
+| `/lib/src/unaos` | the kernel's sources: `unaos/` as committed. The docs are not in it: nothing the kernel compiles names a file outside `unaos/` | `git archive HEAD unaos` |
+| `/lib/src/vendor` | the 45 crates of `unaos/Cargo.lock`, and those of std's own beside them: 76 folders | `cargo vendor --offline --versioned-dirs` out of cargo's cache, then rust-src's `library/vendor` |
+| `/lib/rustc/lib/rustlib/src` | rust-src, for `-Z build-std=core,compiler_builtins,alloc` | the pin's own component; laid since round 2 |
+| `/lib/rustc/bin`, `/apps/LLD.LNX` | rustc, cargo, the linker | as for rung 7 |
+| `/lib/src/.cargo/config.toml` | offline; the vendor folder in the place of crates.io; one job; no incremental files; `/apps/LLD.LNX` as linker of `x86_64-unaos`, `x86_64-unknown-uefi` **and of the host's programs** (build scripts, proc-macros: the `[host]` table, since a build with `--target` hands them no flags); `UNAOS_GIT_SHA` | `unaos/fixtures/selfbuild8` |
+| `/lib/src/features` | the image line's features | the builder itself (`--features-only`) under `scripts/image-line.env`, without the lines that need a file of the bench |
+| `/lib/src/EXPECT` | the four sums of the host's twin | `./arroyo selfbuild-expect` |
+
+The sources are read where they lie and belong to the system; all that a build writes goes to the person's home.
+No `cc` is asked for: rustc would, had it no linker named.
 
 ### e. External tools
 Left to the cloud's exec-rmbp-selftools.

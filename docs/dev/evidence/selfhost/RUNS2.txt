@@ -257,3 +257,20 @@ The list counts selfbuild7 as failed for the desktop's INPUTSTALL line in the fi
 tools/vmalist.sh <dir> <file>, on this host, three runs: entries at most 3857; 213112 mmap 0.03 to 0.04 s, 213053 munmap 0.24 to 0.33 s
 Their vmbench.rs on this host: 43,627 entries, 8.9 s unjoined; 3,859 entries, 0.4 s joined. The two entries between 3,859 and 3,857 are
 the 20 mprotect calls: their copy leaves a range cut after one, this list joins it again. Without those 20 lines theirs says 3,857 too.
+
+== All seven rungs, linuxmem and keptpages in one boot (53c047944; lane rN; QEMU, KVM, 6 GB, 202 s). The payload is nightly-2026-10-26
+:: PREEMPTOFF: held_ticks=9 switched=0 deferred=1 -> PASS ::
+:: LINUXMEM: held_mib=5024 forked=0 half_mib=2512 half_forked=15 heap_paid_kb=5919 frames_back=yes after=ok desktop_program=ok largest_ends=ok card=ok -> PASS ::
+:: KEPTPAGES: clock=ok native=ok same_blocks=yes saver=ok program=ok name=ok cut=ok over=ok reads_with_clock_held=0 -> PASS ::
+:: SELFBUILD1 to 5 -> PASS ::
+:: SELFBUILD6: dyn=ok lld_dyn=skip rustc_version=ok rustc_hello=ok proc_macro=ok relocs=240780 ms=6842 -> PASS ::
+:: SELFBUILD7: fionbio=ok std_found=3/3 lld_dyn=skip(window) hello_warm_ms=1619 cargo_version=ok cargo_build=ok ran=ok unchanged=ok edit_3s=ok edit_same_second=ok threads_max=64 sigmask=per-thread eintr=ok cloexec=ok mtime=ok -> PASS ::
+syskat7 ok ... ask=ok ... checks=117
+hello: none kept 4.6 s, cold 4.1 s, warm 1.6 s; cargo build 11.0 s, unchanged 1.5 s, after an edit 4.4 and 3.7 s
+:: INPUTSTALL: key_queue_max_ms=1 comp_max_ms=0 hid_gap_max_ms=183 strand_pct=0 bound=50 -> FAIL ::   (who=xhci-poll:8, at the start; after the sign-in 36 ms at worst, 548 before SR10882)
+The lane said NOT-ALL-OK for rung 6's lld_dyn=skip (QUEUE LOWIMAGE), which it now passes over as it did rung 7's.
+Part of every time above is the toolchain's own: on plain Linux the other seat's 29-crate build takes the musl rustc 1.7 times the glibc one's processor time.
+
+== The stamp rule (unafs-records.md R7a) against the other seat's tables (matrix.md, keepdate.md, clockback.md, stamps-d3440535e.md; read, not run here)
+No difference found. Ahead of the clock without room: 1,991 ms at most (the text: under 2 s). Both without room: 11 of 12 edits missed; dep-info
+without room: 12 of 12 needless builds (the text has both). Clock back 1 s, 10 s, 2 h: nothing missed; back 25 h by somebody: all missed (the text: followed, and said).
