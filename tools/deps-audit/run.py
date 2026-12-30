@@ -301,7 +301,7 @@ def selftest() -> int:
         (ROOT / "f").write_text('PIN="1.2.9"\n')
         today, old = date.today().isoformat(), (date.today() - timedelta(days=outside.MAX_AGE + 1)).isoformat()
         row = 'asked = "%s"\nfailed = "%s"\n[[outside]]\nname = "p"\npinned = "1.2.9"\nlatest = "%s"\nfile = "f"\nat = "%s"\n%s\n'
-        tags, hold = 'probe = "tags"', 'needs = "a real machine"\nreleases = "the owner"\nsince = "2026-12-30"\nheld = "%s"'
+        tags, hold = 'probe = "tags"', 'needs = "a real machine"\nreleases = "the owner"\nsince = "2026-12-30"\nheld = "%s"\n'
         out = []
         for want, *cell in (((0, 0), today, "", "1.2.9", "1.2.9", tags),            # current
                             ((1, 0), today, "", "1.2.10", "1.2.9", tags),           # behind
@@ -311,7 +311,11 @@ def selftest() -> int:
                             ((1, 0), today, "", "1.2.9", "1.2.9", 'none = "x"'),    # exempt by a sentence
                             ((0, 1), today, "", "1.2.10", "1.2.9", hold % "why"),   # held
                             ((1, 0), today, "", "1.2.10", "1.2.9", hold % ""),      # held with no reason
-                            ((1, 0), today, "", "1.2.10", "1.2.9", hold.replace("a real machine", "patience") % "why")):
+                            ((1, 0), today, "", "1.2.10", "1.2.9", hold.replace("a real machine", "patience") % "why"),
+                            ((1, 0), today, "", "1.2.8", "1.2.9", tags),            # past the stable release, not held
+                            ((0, 1), today, "", "1.2.8", "1.2.9", hold.replace("a real machine", outside.AHEAD) % "why" + tags),
+                            ((1, 0), today, "", "1.2.9", "1.2.9", hold.replace("a real machine", outside.AHEAD) % "why" + tags),   # it caught up
+                            ((1, 0), today, "", "2026-12-30 aa", "1.2.9", 'probe = "head"')):   # a newer commit
             (ROOT / "t.toml").write_text(row % tuple(cell))
             out.append(outside.check(ROOT, ROOT / "t.toml") == want)
     ok = all(out) and any("git dependency" in u for u in UNSEEN) and any("unparsable" in u for u in UNSEEN)

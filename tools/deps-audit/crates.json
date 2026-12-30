@@ -24,7 +24,7 @@
   "dispatch2": ["0.3.1", null],
   "dotenvy": ["0.15.7", null],
   "ed25519-dalek": ["3.0.0", null],
-  "epoxy": ["0.1.3", null],
+  "epoxy": ["0.2.0", null],
   "fatfs": ["0.3.6", null],
   "fdt": ["0.1.5", "0.2.0-alpha3"],
   "font8x8": ["0.3.1", null],

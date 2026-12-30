@@ -22,6 +22,7 @@ def key(v: str) -> tuple:
     """every number in the version, in order; a pre-release word after them sorts below the release"""
     if re.fullmatch(r"20\d\d[a-z]", v):   # the time zone database: 2026f
         v = f"{v[:4]}.{ord(v[4]) - 96}"
+    v = v.replace("-errata", ".")          # AV1's specification: 1.0.0-errata1
     m = re.search(r"\d+(?:[._-]\d+)*", v)
     if not m:
         return ()
@@ -39,8 +40,8 @@ def load(table: Path = TABLE) -> dict:
 
 
 MAX_AGE = 30          # days a refresh stays good; after that the gate is red until the next one
-WITHIN = 180          # days a commit pin may trail its upstream's newest commit, where upstream makes no releases (a row may say less)
-NEEDS = ("a real machine", "the owner's files", "a missing SDK")   # the only reasons a pin may be held
+AHEAD = "a stable release"   # held because the tree is past the newest stable release: a downgrade is never made
+NEEDS = ("a real machine", "the owner's files", "a missing SDK", AHEAD)   # the only reasons a pin may be held
 REFRESH = "run tools/deps-audit/run.py --refresh"
 
 
@@ -68,6 +69,8 @@ def age_fault(t: dict, what: str) -> str | None:
         days = (date.today() - date.fromisoformat(t.get("asked", ""))).days
     except ValueError:
         return f"{what}: no date of a refresh; {REFRESH}"
+    if days < 0:
+        return f"{what}: last refreshed {t['asked']}, a day that has not come; {REFRESH}"
     if days > MAX_AGE:
         return f"{what}: last refreshed {t['asked']}, {days} days ago (more than {MAX_AGE}); {REFRESH}"
     return None
@@ -78,10 +81,11 @@ def behind(r: dict) -> str | None:
     if not latest:
         return f"no answer saved; {REFRESH}"
     if r["probe"] == "bytes":
-        return None if latest == "same" else f"its upstream files: {latest}"
-    if r["probe"] == "head" or "within" in r:
-        d = (date.fromisoformat(latest) - date.fromisoformat(r["pinned"])).days
-        return f"pinned {r['pinned']}, newest {latest}, {d} days apart (more than {r.get('within', WITHIN)})" if d > r.get("within", WITHIN) else None
+        return None if latest.startswith("same") else f"its upstream files: {latest}"
+    if r["probe"] == "head":   # no releases: the newest commit, as of the last refresh
+        return None if latest == r["pinned"] else f"pinned commit {r['pinned']}, newest commit {latest}"
+    if newer(r["pinned"], latest):
+        return f"pinned {r['pinned']} is past the newest stable release, {latest}: hold it, needs = \"{AHEAD}\""
     # `commit <id>`: a commit older than the release `latest` names
     if r["pinned"].startswith("commit ") or newer(latest, r["pinned"]):
         return f"pinned {r['pinned']}, latest stable {latest}"
@@ -97,6 +101,11 @@ def judge(root: Path, r: dict) -> tuple[str, str]:
         return "fault", f"`{r['at']}` is not in {r['file']}: the pin moved and its row did not"
     if any(k in r for k in ("held", "needs", "releases", "since")):
         why = hold_fault(r)
+        if not why and r["needs"] == AHEAD:   # over as soon as a stable release has caught up
+            if not r.get("latest"):
+                why = f"no answer saved; {REFRESH}"
+            elif not newer(r["pinned"], r["latest"]):
+                return "behind", f"held at {r['pinned']} until a stable release reached it: {r['latest']} has"
         return ("fault", why) if why else ("held", hold_line(r["name"], r["pinned"], r.get("latest", ""), r))
     if r.get("probe") not in ("tags", "page", "head", "bytes"):
         return "fault", "no way to ask for a newer one (`probe`), and not held"
@@ -129,7 +138,7 @@ def check(root: Path, table: Path = TABLE) -> tuple[int, int]:
 
 def get(url: str, ctx) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "deps-audit"})
-    for again in (2, 8, 0):
+    for again in (2, 8, 30, 0):
         try:
             with urllib.request.urlopen(req, context=ctx, timeout=120) as f:
                 return f.read()
@@ -139,9 +148,11 @@ def get(url: str, ctx) -> bytes:
             time.sleep(again)
 
 
-def commit_date(repo: str, ctx, sha: str = "", path: str = "") -> str:
+def commit(repo: str, ctx, sha: str = "", path: str = "") -> str:
+    """`<date> <id>` of the newest commit (under `path`), of the main branch or as seen from `sha`"""
     q = f"https://api.github.com/repos/{repo}/commits?per_page=1" + (f"&sha={sha}" if sha else "") + (f"&path={path}" if path else "")
-    return json.loads(get(q, ctx))[0]["commit"]["committer"]["date"][:10]
+    c = json.loads(get(q, ctx))[0]
+    return f"{c['commit']['committer']['date'][:10]} {c['sha'][:12]}"
 
 
 def get_or_ask(url: str, ctx) -> bytes | None:
@@ -173,16 +184,18 @@ def same_bytes(text: str, only: str, ctx) -> str:
             if not row[1]:
                 return "nodigest"
             b = get_or_ask(row[0], ctx)
-            return "" if b is None or hashlib.sha256(b).hexdigest() == row[1] else "changed"
+            if b is None:
+                return "large"
+            return "" if hashlib.sha256(b).hexdigest() == row[1] else "changed"
         except urllib.error.HTTPError as e:
             if e.code in (404, 410):
                 return "gone"
             raise
-    with cf.ThreadPoolExecutor(6) as ex:
+    with cf.ThreadPoolExecutor(4) as ex:
         got = list(ex.map(one, sorted(set(rows))))
     n = {k: got.count(k) for k in ("changed", "gone", "nodigest")}
     if not any(n.values()):
-        return "same"
+        return "same" + (f"; {got.count('large')} of {len(got)} are over 4 MB and were only asked for" if "large" in got else "")
     return f"{n['changed']} changed, {n['gone']} gone, {n['nodigest']} without a digest, of {len(got)}"
 
 
@@ -192,10 +205,11 @@ def ask(r: dict, ctx, root: Path) -> str | None:
         return same_bytes((root / r["file"]).read_text(), r.get("only", ""), ctx)
     if r["probe"] == "head":
         repo = r["read"].removeprefix("https://github.com/")
-        real = commit_date(repo, ctx, sha=re.search(r"[0-9a-f]{12,40}", r["at"]).group(0))
+        path = r.get("path", "")
+        real = commit(repo, ctx, re.search(r"[0-9a-f]{12,40}", r["at"]).group(0), path)
         if real != r["pinned"]:
-            raise ValueError(f"the pinned commit is of {real}, the row says {r['pinned']}")
-        return max(commit_date(repo, ctx, path=r.get("path", "")), real)
+            raise ValueError(f"the pinned commit is {real}, the row says {r['pinned']}")
+        return commit(repo, ctx, path=path)
     if r["probe"] == "tags":
         out = subprocess.run(["git", "-c", "http.userAgent=git", "ls-remote", "--tags", r["read"]],
                              capture_output=True, text=True, timeout=120).stdout
@@ -208,10 +222,10 @@ def ask(r: dict, ctx, root: Path) -> str | None:
         for v, sha in ids.items():
             if pin and key(v) == key(r["pinned"]) and sha != pin.group(0):
                 raise ValueError(f"release {v} is commit {sha}, the tree pins {pin.group(0)}")
-        got = list(ids)
+        got = [v if "errata" in v else v.replace("_", ".").replace("-", ".") for v in ids]
     else:
         got = re.findall(r["match"], get(r["read"], ctx).decode(errors="replace"))
-    return max(got, key=key).replace("_", ".") if got else None
+    return max(got, key=key) if got else None
 
 
 def refresh(ctx, root: Path, table: Path = TABLE) -> int:
@@ -262,14 +276,12 @@ def markdown(root: Path) -> str:
         body = (root / r["file"]).read_text(errors="replace")
         i = body.find(r["at"])
         line = body.count("\n", 0, i) + 1 if i >= 0 else "?"
-        latest = {"head": f"commit of {r.get('latest', '')}"}.get(r.get("probe"), r.get("latest", ""))
+        latest = ("commit " if r.get("probe") == "head" else "") + r.get("latest", "")
         state, words = judge(root, r)
         if state == "held":
             state = f"held since {r['since']}: {r['held']} ({r['releases']})"
         elif state != "current":
             state = f"**{state}**: {words}"
-        elif r["probe"] in ("tags", "page") and newer(r["pinned"], latest):
-            state = "current: ahead of the last release"
         cells = (r["name"], r["pinned"], f"`{r['file']}:{line}`", r["read"], r.get("how", ""), latest, state)
         L.append("| " + " | ".join(c.replace("|", "\\|") for c in cells) + " |")
     return "\n".join(L) + "\n"

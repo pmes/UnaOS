@@ -10,7 +10,7 @@ below is parsed (nested braces, brace elision, symbolic enumerators), padded
 the way C pads a short initializer, and checked against its declared size --
 a count that does not match aborts the generator.
 
-    python3 tools/gen_tables.py <libvpx checkout> > src/tables.rs
+    python3 tools/gen_tables.py <libvpx v1.17.0 checkout> > src/tables.rs
 
 Files read: vp9/common/{vp9_entropy.c, vp9_entropymode.c, vp9_entropymv.c,
 vp9_scan.c, vp9_filter.c, vp9_quant_common.c, vp9_common_data.c}.

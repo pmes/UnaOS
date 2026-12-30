@@ -1,5 +1,5 @@
 # Argon2 known answers extracted verbatim from the reference implementation's test harness:
-# https://raw.githubusercontent.com/P-H-C/phc-winner-argon2/f57e61e19229e23c4445b85494dbf7c07de721cb/src/test.c
+# https://raw.githubusercontent.com/P-H-C/phc-winner-argon2/20190702/src/test.c
 # fields: type version t log2(m_KiB) p password salt tag(hex, 32 bytes). TEST_LARGE_RAM (1 GiB) cases omitted.
 
 i 0x10 2 16 1 password somesalt f6c4db4a54e2a370627aff3db6176b94a2a209a62c8e36152711802f7b30c694

@@ -12,7 +12,7 @@
 # are right.
 #
 # usage: gen_tables.py <dir holding the fetched .c/.h files>  > src/tables.rs
-#   fetched from https://raw.githubusercontent.com/webmproject/libvpx/main/vp8/common/<file>
+#   fetched from https://raw.githubusercontent.com/webmproject/libvpx/v1.17.0/vp8/common/<file>
 import re, sys
 
 d = sys.argv[1]

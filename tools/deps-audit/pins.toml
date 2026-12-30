@@ -14,24 +14,24 @@
 
 [[pin]]
 crate = "cxx-qt"
-held = "Quartzite's optional `qt` part: 0.10 changes the bridge macros and its build runs qmake; no host here has the Qt 6 SDK, so its callers cannot be compiled"
+held = "needs Qt 6 SDK installed; the owner's leave"
 needs = "a missing SDK"
-releases = "the seat, on the first host with Qt 6"
+releases = "the owner"
 since = "2026-10-05"
 until = "0.10.0"
 
 [[pin]]
 crate = "cxx-qt-lib"
-held = "moves with cxx-qt"
+held = "needs Qt 6 SDK installed; the owner's leave (moves with cxx-qt)"
 needs = "a missing SDK"
-releases = "the seat, on the first host with Qt 6"
+releases = "the owner"
 since = "2026-10-05"
 until = "0.10.0"
 
 [[pin]]
 crate = "cxx-qt-build"
-held = "moves with cxx-qt; its build script runs qmake"
+held = "needs Qt 6 SDK installed; the owner's leave (moves with cxx-qt)"
 needs = "a missing SDK"
-releases = "the seat, on the first host with Qt 6"
+releases = "the owner"
 since = "2026-10-05"
 until = "0.10.0"

@@ -9,18 +9,17 @@
 #   read    the upstream address     how     what pins the bytes
 #   probe   how a newer one is found:
 #     "tags"   git tags;    "page"  a web page;  match = regex, group 1 = a stable version. A tag's commit must be the one in `at`.
-#     "head"   a project that makes no releases, pinned by commit: pinned = that commit's date, latest = the newest commit's
-#              (under `path`); behind when they are more than 180 days apart, or `within` (a dated "page" may use it too)
+#     "head"   a project that publishes no releases: pinned and latest are `<date> <commit>`, the newest commit (that touched
+#              `path`) as of the last refresh. Any other newest commit is BEHIND: no number of days is allowed for (SR10829)
 #     "bytes"  a list of single files without versions: latest = "same" while every address in `file` (that matches `only`)
 #              still answers with the SHA-256 beside it (a file over 4 MB is only asked for)
-#   HELD, only for want of a real machine, of the owner's files or of an SDK:
-#     held = the reason, needs = which of the three, releases = who releases it, since = the date it was held
-# NO ROW: a test's answers that lie in the tree, made once with an outside program that no build and no test runs. The one
-# known to be older than its program: audio_core/tests/data/opus, made by libopus 1.5.2's fixed-point decoder, to which
-# audio_core is bit-exact. libopus 1.6.1 changed that arithmetic (6 of the 18 decodes are equal; t06 differs by at most 5 of
-# 32768): following it means changing the decoder, not a pin.
+#   HELD, only for want of a real machine, of the owner's files, of an SDK, or because the tree is past the newest stable
+#   release and no pin is ever moved down ("a stable release": behind again as soon as one has caught up):
+#     held = the reason, needs = which of the four, releases = who releases it, since = the date it was held
+# WHAT A PIN IS: a thing fetched, a source something is generated or ported from, a program whose ANSWERS a test compares with.
+# A file that is only an INPUT of a test (a stream, a font, a certificate), whatever wrote it, has no newer version.
 asked = "2026-12-30"
-failed = ""
+failed = "2026-12-30: h264_core test files, AV1 specification tables (av1_core)"
 
 [[outside]]
 name = "Rust toolchain"
@@ -75,7 +74,11 @@ at = 'SELFBUILD_BB_REV="fc71374dfccd46448c62947269a35f1420d7ee28"'
 read = "https://busybox.net/"
 probe = "page"
 match = 'BusyBox (\d+\.\d+\.\d+) \(stable\)'
-how = "tag by commit id. busybox.net calls 1.38.0 and 1.37.0 unstable and 1.36.1 (2023-05) its newest stable; the tree was already past that one, so going there would be a downgrade"
+how = "tag by commit id; busybox.net calls 1.38.0 unstable. The tree was on a snapshot of 2024-07 before"
+held = "ahead of the newest stable (1.36.1); returns to stable at the first stable release at or above it"
+needs = "a stable release"
+releases = "the seat"
+since = "2026-12-30"
 
 [[outside]]
 name = "tinycc"
@@ -86,7 +89,11 @@ at = 'SELFBUILD_TCC_REV="43c7708b85681a2fd4451c8a541af4494a8919b2"'
 read = "https://repo.or.cz/tinycc.git"
 probe = "tags"
 match = 'release_(\d+_\d+_\d+)'
-how = "commit id of 2026-10-03; the last release is of 2017, going to it would be a downgrade"
+how = "commit id of 2026-10-03"
+held = "ahead of the newest stable (0.9.27, of 2017); returns to stable at the first stable release at or above it"
+needs = "a stable release"
+releases = "the seat"
+since = "2026-12-30"
 
 [[outside]]
 name = "Noto Sans Arabic"
@@ -275,15 +282,15 @@ match = '(\d+\.\d+\.\d+)'
 how = "generated tables"
 
 [[outside]]
-name = "FreeType source (font_core hint tables)"
-pinned = "0.24.0"
-latest = "0.24.0"
-file = "unaos/libs/text/font_core/oracle/vectors.txt"
-at = "freetype-sys-0.24.0.crate"
-read = "https://index.crates.io/fr/ee/freetype-sys"
-probe = "page"
-match = '"vers":"(\d+\.\d+\.\d+)"'
-how = "freetype-sys crate by SHA-256"
+name = "FreeType (font_core hinter, ported)"
+pinned = "2.13.2"
+latest = "2.15.0"
+file = "unaos/libs/text/font_core/src/hint/mod.rs"
+at = "derived from FreeType 2.13.2"
+read = "https://github.com/freetype/freetype.git"
+probe = "tags"
+match = 'VER-(\d+-\d+-\d+)'
+how = "the source the hinter is a port of; its tables are generated from the freetype-sys crate, by SHA-256"
 
 [[outside]]
 name = "Mozilla root certificates (certifi)"
@@ -298,20 +305,19 @@ how = "SHA-256; tools/trust-bundle --repin"
 
 [[outside]]
 name = "Certificate Transparency log list"
-pinned = "2026-12-30"
-latest = "2026-12-30"
+pinned = "2026-12-30 88a6de0c76f5"
+latest = "2026-12-30 88a6de0c76f5"
 file = "system/trust/SOURCE"
 at = "chromium/chromium@a5a3914055c2"
 read = "https://github.com/chromium/chromium"
 how = "SHA-256; tools/trust-bundle --repin"
 probe = "head"
 path = "components/certificate_transparency/data/log_list.json"
-within = 70
 
 [[outside]]
 name = "all-MiniLM-L6-v2 model"
 pinned = "SHA-256"
-latest = "same"
+latest = "same; 1 of 1 are over 4 MB and were only asked for"
 file = "tools/una-models"
 at = "913d7300ceae"
 read = "https://chroma-onnx-models.s3.amazonaws.com/all-MiniLM-L6-v2/onnx.tar.gz"
@@ -397,8 +403,8 @@ how = "commit id and SHA-256"
 
 [[outside]]
 name = "wycheproof vectors"
-pinned = "2026-09-02"
-latest = "2026-11-09"
+pinned = "2026-09-02 3fa63dd0344a"
+latest = "2026-11-09 d5f724a21e44"
 file = "unaos/libs/sys/crypto_core/kat/vectors.txt"
 at = "3fa63dd0344abb611f1fb1d77e119938603ea230"
 read = "https://github.com/C2SP/wycheproof"
@@ -408,8 +414,8 @@ path = "testvectors_v1"
 
 [[outside]]
 name = "html5lib-tests"
-pinned = "2026-06-22"
-latest = "2026-11-05"
+pinned = "2026-06-22 9329e64694e7"
+latest = "2026-11-05 c5495c539ca8"
 file = "unaos/libs/web/html_core/vectors.txt"
 at = "9329e64694e7835d0dcff9811e22856ef6ad16f9"
 read = "https://github.com/html5lib/html5lib-tests"
@@ -418,8 +424,8 @@ probe = "head"
 
 [[outside]]
 name = "test262"
-pinned = "2026-09-23"
-latest = "2026-12-20"
+pinned = "2026-09-23 7ab7fafa0003"
+latest = "2026-12-20 3bdf15a6e251"
 file = "unaos/libs/web/js_core/tests/test262.rs"
 at = "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd"
 read = "https://github.com/tc39/test262"
@@ -428,8 +434,8 @@ probe = "head"
 
 [[outside]]
 name = "web-platform-tests"
-pinned = "2026-10-05"
-latest = "2026-12-30"
+pinned = "2026-10-05 da1f6d20caf4"
+latest = "2026-12-30 70b4854e7f37"
 file = "handlers/aether/tests/wpt_dom.rs"
 at = "da1f6d20caf40b4003ae288dda8c97f252dd9264"
 read = "https://github.com/web-platform-tests/wpt"
@@ -438,13 +444,14 @@ probe = "head"
 
 [[outside]]
 name = "argon2 reference vectors"
-pinned = "2021-06-25"
-latest = "2021-06-25"
+pinned = "20190702"
+latest = "20190702"
 file = "unaos/libs/sys/crypto_core/kat/vectors.txt"
-at = "f57e61e19229e23c4445b85494dbf7c07"
-read = "https://github.com/P-H-C/phc-winner-argon2"
-how = "commit id and SHA-256"
-probe = "head"
+at = "P-H-C/phc-winner-argon2/20190702/"
+read = "https://github.com/P-H-C/phc-winner-argon2.git"
+how = "tag and SHA-256"
+probe = "tags"
+match = '(20\d{6})'
 
 [[outside]]
 name = "av1_core test files"
@@ -489,7 +496,7 @@ probe = "bytes"
 [[outside]]
 name = "hevc_core test files"
 pinned = "SHA-256 list"
-latest = "same"
+latest = "same; 5 of 83 are over 4 MB and were only asked for"
 file = "unaos/libs/media/hevc_core/tests/vectors.txt"
 at = "http"
 read = "the address on each line"
@@ -499,7 +506,7 @@ probe = "bytes"
 [[outside]]
 name = "audio_core test files"
 pinned = "SHA-256 list"
-latest = "same"
+latest = "same; 10 of 146 are over 4 MB and were only asked for"
 file = "unaos/libs/media/audio_core/tests/vectors.txt"
 at = "http"
 read = "the address on each line"
@@ -515,21 +522,6 @@ at = "http"
 read = "the address on each line"
 how = "SHA-256 for each file"
 probe = "bytes"
-
-[[outside]]
-name = "QEMU machine type"
-pinned = "pc-q35-10.0"
-latest = "11.2"
-file = "unaos/arroyo"
-at = "pc-q35-10.0"
-read = "https://gitlab.com/qemu-project/qemu.git"
-probe = "tags"
-match = 'v(\d+\.\d+)\.\d+'
-how = "a setting, no bytes"
-held = "nothing is fetched: it is the machine every building host's own QEMU must offer, so it moves when all of them do"
-needs = "a real machine"
-releases = "the seat, when every host that builds has the newer QEMU"
-since = "2026-12-30"
 
 [[outside]]
 name = "test-f sample files (image)"
@@ -574,23 +566,12 @@ how = "SHA-256 for each file"
 [[outside]]
 name = "infer_core model and UCD 8 and 9 (test)"
 pinned = "SHA-256 list"
-latest = "same"
+latest = "same; 1 of 4 are over 4 MB and were only asked for"
 file = "unaos/libs/ml/infer_core/vectors.txt"
 at = "ucd-8.0.0"
 read = "the address on each line"
 probe = "bytes"
 how = "SHA-256; the model was made with those two UCD versions"
-
-[[outside]]
-name = "tls_core RFC 8448 and ECDSA vectors"
-pinned = "SHA-256 list"
-latest = "same"
-file = "unaos/libs/sys/tls_core/vectors.txt"
-at = "transcripts.vec"
-read = "the address on each line"
-probe = "bytes"
-only = "botan|s2n-tls|mbedtls|wycheproof"
-how = "SHA-256 under each address"
 
 [[outside]]
 name = "HTML entity list"
@@ -616,8 +597,8 @@ how = "SHA-256 for each file"
 
 [[outside]]
 name = "merkle proof vectors"
-pinned = "2026-09-21"
-latest = "2026-09-21"
+pinned = "2026-07-27 5362033c6992"
+latest = "2026-07-27 5362033c6992"
 file = "unaos/libs/sys/tls_core/vectors.txt"
 at = "fbbcd741c3d1c69d8498487baa8edc9e5824847c"
 read = "https://github.com/transparency-dev/merkle"
@@ -627,8 +608,8 @@ how = "commit id and SHA-256"
 
 [[outside]]
 name = "web-platform-tests URL files"
-pinned = "2026-10-04"
-latest = "2026-12-09"
+pinned = "2026-10-04 13748c36fdf9"
+latest = "2026-12-09 db49fbe837e0"
 file = "unaos/libs/net/http_core/vectors.txt"
 at = "wpt/564b9b1eb1387ef42456f1cba77d2d38599fad61"
 read = "https://github.com/web-platform-tests/wpt"
@@ -638,8 +619,8 @@ how = "commit id and SHA-256"
 
 [[outside]]
 name = "http-state vectors"
-pinned = "2017-08-09"
-latest = "2017-08-09"
+pinned = "2017-08-09 155e45c6168e"
+latest = "2017-08-09 155e45c6168e"
 file = "unaos/libs/net/http_core/vectors.txt"
 at = "http-state/155e45c6168e6de2eb727193010fd12e3c789185"
 read = "https://github.com/abarth/http-state"
@@ -648,8 +629,8 @@ how = "commit id and SHA-256"
 
 [[outside]]
 name = "hpack-test-case vectors"
-pinned = "2019-05-31"
-latest = "2019-05-31"
+pinned = "2019-05-31 8a1406e7d14b"
+latest = "2019-05-31 8a1406e7d14b"
 file = "unaos/libs/net/http_core/vectors.txt"
 at = "hpack-test-case/8a1406e7d14bfcb6c046021f13cc15cfb162726d"
 read = "https://github.com/http2jp/hpack-test-case"
@@ -687,13 +668,12 @@ at = "VERSION 2026-12-23"
 read = "https://publicsuffix.org/list/public_suffix_list.dat"
 probe = "page"
 match = 'VERSION: (\d{4}-\d\d-\d\d)'
-within = 90
 how = "generated table, input by SHA-256"
 
 [[outside]]
 name = "WHATWG encoding indexes (aether)"
-pinned = "2026-05-21"
-latest = "2026-05-21"
+pinned = "2024-10-04 2c3853e461af"
+latest = "2024-10-04 2c3853e461af"
 file = "handlers/aether/src/api/encoding/gen_index.py"
 at = "whatwg/encoding/a985b62a9b45c17da3e17a9f0a0b4e30c34c4a8a"
 read = "https://github.com/whatwg/encoding"
@@ -703,13 +683,14 @@ how = "generated table, input by commit id and SHA-256"
 
 [[outside]]
 name = "AV1 specification tables (av1_core)"
-pinned = "2023-06-12"
-latest = "2023-06-12"
+pinned = "1.0.0-errata1"
+latest = "1.0.0-errata1"
 file = "unaos/libs/media/av1_core/src/tables.rs"
-at = "av1-spec at 5e04f3f75e73a5898d7616c47c52f032144b8f80"
-read = "https://github.com/AOMediaCodec/av1-spec"
-probe = "head"
-how = "generated table, input by commit id"
+at = "av1-spec at 4f2ff41559ab4ac241d1957a17e1f1c2814e26d2"
+read = "https://github.com/AOMediaCodec/av1-spec.git"
+probe = "tags"
+how = "tag by commit id; generated table"
+match = 'v(\d+\.\d+\.\d+(?:-errata\d+)?)'
 
 [[outside]]
 name = "OpenSSL (tls_core test oracle)"
@@ -721,3 +702,188 @@ read = "https://github.com/openssl/openssl.git"
 probe = "tags"
 match = 'openssl-(\d+\.\d+\.\d+)'
 how = "tag"
+
+[[outside]]
+name = "RFC 8448 traces (Botan)"
+pinned = "3.14.1"
+latest = "3.14.1"
+file = "unaos/libs/sys/tls_core/vectors.txt"
+at = "randombit/botan/3.14.1/"
+read = "https://github.com/randombit/botan.git"
+probe = "tags"
+match = '(\d+\.\d+\.\d+)'
+how = "SHA-256"
+
+[[outside]]
+name = "RFC 8448 secrets (s2n-tls)"
+pinned = "1.7.17"
+latest = "1.7.17"
+file = "unaos/libs/sys/tls_core/vectors.txt"
+at = "aws/s2n-tls/v1.7.17/"
+read = "https://github.com/aws/s2n-tls.git"
+probe = "tags"
+match = 'v(\d+\.\d+\.\d+)'
+how = "SHA-256"
+
+[[outside]]
+name = "RFC 8448 keys (Mbed TLS)"
+pinned = "4.3.0"
+latest = "4.3.0"
+file = "unaos/libs/sys/tls_core/vectors.txt"
+at = "Mbed-TLS/mbedtls/v4.3.0/"
+read = "https://github.com/Mbed-TLS/mbedtls.git"
+probe = "tags"
+match = '(?:mbedtls-|v)(\d+\.\d+\.\d+)'
+how = "SHA-256"
+
+[[outside]]
+name = "wycheproof vectors (tls_core)"
+pinned = "2026-05-12 878e53660087"
+latest = "2026-11-09 d5f724a21e44"
+file = "unaos/libs/sys/tls_core/vectors.txt"
+at = "C2SP/wycheproof/878e5366008753df2064d40c49f8e2f50f9c6af7"
+read = "https://github.com/C2SP/wycheproof"
+probe = "head"
+path = "testvectors_v1"
+how = "commit id and SHA-256"
+
+[[outside]]
+name = "libopus (audio_core answers)"
+pinned = "1.5.2"
+latest = "1.6.1"
+file = "unaos/libs/media/audio_core/oracle/gen-opus.sh"
+at = "git checkout v1.5.2"
+read = "https://github.com/xiph/opus.git"
+probe = "tags"
+match = 'v(\d+\.\d+(?:\.\d+)?)'
+how = "tag; its decodes are in the tree as MD5"
+
+[[outside]]
+name = "faad2 (audio_core answers)"
+pinned = "2.11.4"
+latest = "2.11.4"
+file = "unaos/libs/media/audio_core/oracle/gen-aac.sh"
+at = "faad2 2.11.4"
+read = "https://github.com/knik0/faad2.git"
+probe = "tags"
+match = 'v?(\d+[._]\d+[._]\d+)'
+how = "tag; its decodes are in the tree"
+
+[[outside]]
+name = "FFmpeg (audio_core HE-AAC answers)"
+pinned = "6.1.1"
+latest = "9.1"
+file = "unaos/libs/media/audio_core/oracle/gen-aac.sh"
+at = "FFmpeg 6.1.1"
+read = "https://github.com/FFmpeg/FFmpeg.git"
+probe = "tags"
+match = 'n(\d+\.\d+(?:\.\d+)?)'
+how = "release; its decodes are in the tree"
+
+[[outside]]
+name = "HarfBuzz, by uharfbuzz (font_core answers)"
+pinned = "0.56.2"
+latest = "0.57.0"
+file = "unaos/libs/text/font_core/oracle/vectors.txt"
+at = "uharfbuzz 0.56.2"
+read = "https://pypi.org/pypi/uharfbuzz/json"
+probe = "page"
+match = '"version": ?"(\d+\.\d+\.\d+)"'
+how = "release; its answers are in the tree"
+
+[[outside]]
+name = "fontTools (font_core answers)"
+pinned = "4.66.1"
+latest = "4.69.1"
+file = "unaos/libs/text/font_core/oracle/vectors.txt"
+at = "fontTools 4.66.1"
+read = "https://pypi.org/pypi/fonttools/json"
+probe = "page"
+match = '"version": ?"(\d+\.\d+\.\d+)"'
+how = "release; its answers are in the tree"
+
+[[outside]]
+name = "freetype-py (font_core answers)"
+pinned = "2.5.1"
+latest = "2.5.1"
+file = "unaos/libs/text/font_core/oracle/vectors.txt"
+at = "freetype-py 2.5.1"
+read = "https://pypi.org/pypi/freetype-py/json"
+probe = "page"
+match = '"version": ?"(\d+\.\d+\.\d+)"'
+how = "release; brings the FreeType whose answers are in the tree"
+
+[[outside]]
+name = "fluster suites (hevc_core)"
+pinned = "commit 5d9d2bc676d9"
+latest = "0.8.0"
+file = "unaos/libs/media/hevc_core/tests/vectors.txt"
+at = "fluendo/fluster @5d9d2bc676d9"
+read = "https://github.com/fluendo/fluster.git"
+probe = "tags"
+match = 'v(\d+\.\d+\.\d+)'
+how = "commit id; addresses and frame MD5s copied from its lists"
+
+[[outside]]
+name = "libsbc (sbc_core, ported)"
+pinned = "2022-09-13 6e505650145c"
+latest = "2022-09-13 6e505650145c"
+file = "unaos/libs/media/sbc_core/src/sbc.rs"
+at = "google/libsbc @ 6e505650145c9973d08a0bdd5e5f5e1914305e40"
+read = "https://github.com/google/libsbc"
+probe = "head"
+how = "commit id"
+
+[[outside]]
+name = "BLAKE2 vectors"
+pinned = "20190724"
+latest = "20190724"
+file = "unaos/libs/sys/crypto_core/kat/vectors.txt"
+at = "BLAKE2/BLAKE2/20190724/"
+read = "https://github.com/BLAKE2/BLAKE2.git"
+probe = "tags"
+match = '(20\d{6})'
+how = "tag and SHA-256"
+
+[[outside]]
+name = "libvpx tables (vp8_core)"
+pinned = "1.17.0"
+latest = "1.17.0"
+file = "unaos/libs/media/vp8_core/tools/gen_tables.py"
+at = "libvpx/v1.17.0/vp8/common"
+read = "https://github.com/webmproject/libvpx.git"
+probe = "tags"
+match = 'v(\d+\.\d+\.\d+)'
+how = "tag; generated table"
+
+[[outside]]
+name = "libvpx tables (vp9_core)"
+pinned = "1.17.0"
+latest = "1.17.0"
+file = "unaos/libs/media/vp9_core/tools/gen_tables.py"
+at = "libvpx v1.17.0"
+read = "https://github.com/webmproject/libvpx.git"
+probe = "tags"
+match = 'v(\d+\.\d+\.\d+)'
+how = "tag; generated table"
+
+[[outside]]
+name = "html5lib-tests, processing instructions"
+pinned = "2026-10-01 c777c408b610"
+latest = "2026-11-05 c5495c539ca8"
+file = "unaos/libs/web/html_core/vectors.txt"
+at = "html5lib-tests/c777c408b61078ea2eb4acefc2535f54dbc8b28a"
+read = "https://github.com/html5lib/html5lib-tests"
+probe = "head"
+how = "commit id and SHA-256"
+
+[[outside]]
+name = "Certificate Transparency log list (m9_ct test)"
+pinned = "2026-10-04 afa7acbce47c"
+latest = "2026-12-30 88a6de0c76f5"
+file = "unaos/libs/sys/tls_core/tests/m9_ct.rs"
+at = "chromium/chromium/750ecf97c4cafe8acf7bb4ec645fe3fbafc776c4"
+read = "https://github.com/chromium/chromium"
+probe = "head"
+path = "components/certificate_transparency/data/log_list.json"
+how = "commit id and SHA-256; goes with the certificates captured that day"
