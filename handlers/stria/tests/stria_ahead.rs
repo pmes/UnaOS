@@ -12,6 +12,9 @@ extern crate alloc;
 mod ahead;
 #[path = "../../../unaos/crates/user-stria/src/lock.rs"]
 mod lock;
+#[path = "../../../unaos/crates/user-stria/src/budget/words.rs"]
+#[allow(dead_code)]
+mod words;
 
 const STALE_MS: u64 = 250;
 
@@ -39,11 +42,15 @@ mod ui {
 
 mod reader {
     pub fn seek(d: &mut demux_core::Demuxer, i: usize, ns: i64) -> Result<Option<i64>, demux_core::Error> {
-        Ok(d.seek_track(i, ns))
+        d.try_seek_track(i, ns)
+    }
+    pub fn say_stop(_: &demux_core::Error) -> &'static str {
+        super::words::PICTURES_DAMAGED
     }
 }
 
 mod budget {
+    pub(crate) use super::words;
     use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
     static ROOM: budget_core::Account = budget_core::Account::new();
     static CANCEL: AtomicBool = AtomicBool::new(false);
@@ -321,6 +328,34 @@ fn one_wrong_time_is_passed() {
     times[33] = 33 + 20 * 25;
     let mut p = Pictures::new(film(&times, None, 0), (W, H), 1 << 30).unwrap();
     assert_eq!(Win::new().play(&mut p, 0, 1, 20), numbers(0..60));
+}
+
+/// The merge of exec-demuxsize: two recordings in one file, read by Cluster as the program does. The demuxer puts the second one's times
+/// behind the first's, so nothing here begins anew and no picture is passed; one of another kind ends the film, which says so until a seek.
+#[test]
+fn a_recording_behind_another_goes_on_or_ends_the_film() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let part = |w: usize| {
+        let samples = (0..60i64).map(|i| SampleSpec { data: vec![i as u8, 0], dts: i * 1000, pts: i * 1000, duration: 1000, keyframe: i % 10 == 0 }).collect();
+        mkv(&[MediaTrack { spec: TrackSpec::test_pattern(1, w as u16, H as u16, 25), samples }], &MkvOptions::default())
+    };
+    for (second, same) in [(W, true), (2 * W, false)] {
+        let file: Vec<u8> = [part(W), part(second)].concat();
+        let d = demux_core::Demuxer::open_indexed_at(std::sync::Arc::new(file), demux_core::OpenOptions { by_cluster: true, ..Default::default() }).unwrap();
+        let vt = d.video_track().unwrap().clone();
+        let mut p = Pictures::new(Pics::new(d, media::VDec::default(), vt, 0, 40), (W, H), 1 << 30).unwrap();
+        let mut want = numbers(0..60);
+        if same {
+            want.extend(numbers(0..60).into_iter().map(|(t, n)| (t + 2_400, n)));
+        }
+        let said = (!same).then_some(words::FILM_OTHER_KIND);
+        for _ in 0..2 {
+            assert_eq!(Win::new().play(&mut p, 0, 1, 20), want, "same {same}");
+            let n = p.counts();
+            assert_eq!((p.done(), n.said, n.dropped, n.cut), (true, said, 0, false), "same {same}");
+            p.seek(0);
+        }
+    }
 }
 
 #[test]
