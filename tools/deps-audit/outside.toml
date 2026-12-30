@@ -20,7 +20,7 @@
 # audio_core is bit-exact. libopus 1.6.1 changed that arithmetic (6 of the 18 decodes are equal; t06 differs by at most 5 of
 # 32768): following it means changing the decoder, not a pin.
 asked = "2026-12-30"
-failed = "2026-12-30: busybox"
+failed = ""
 
 [[outside]]
 name = "Rust toolchain"

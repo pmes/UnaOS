@@ -16,3 +16,5 @@ Columns x rows of the whole panel, before and after:
 What does change, inside the cell: a capital is 9 rows high where it was 8 (face 16; 10 as before at face 20), the
 baseline is 2 rows lower, and the strokes are sharper. console-font-old-above-new-3x.png: face 16, old above new, 3 times
 enlarged.
+A QEMU screenshot (UNAOS_QMP_SHOT on `./arroyo test`, 1280x800) shows the prompt in another, older pixel face, not this one:
+that lane does not draw Noto letters, so it has no before and after to show, and none is kept here.
