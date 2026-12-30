@@ -46,6 +46,8 @@ pub(crate) struct Index {
     why: Option<Error>,
     /// The first that is not only damage to one page: with it there is no list of them all.
     hard: Option<Error>,
+    /// The file did not give all that was asked of it meanwhile: a page that is lost may be there the next time.
+    unsure: bool,
 }
 
 impl Index {
@@ -117,6 +119,7 @@ impl Document {
     /// Page `i`, read now. Its `contents` are left in the file: [`Document::contents_of`] and the renderer read them.
     pub fn page(&self, i: usize) -> Result<Page, Error> {
         let _turn = self.turn();
+        self.look_again(i);
         self.all_read(|| {
             let ix = self.index()?;
             let why = ix.why.clone().unwrap_or(Error::Missing);
@@ -128,6 +131,18 @@ impl Document {
             let (d, inherit) = self.leaf(&ix, &leaf)?;
             self.page_of(d, leaf.obj, inherit, None)
         })
+    }
+
+    /// Page `i` is lost, and the disk may be why: the pages are listed anew. (Only for such a page, and once each time it is asked for:
+    /// a disk with a bad place on it has every page's list read as often as the pages there are looked at, no more.)
+    fn look_again(&self, i: usize) {
+        let lost = |ix: &Rc<Index>| ix.unsure && ix.leaves.get(i).map_or(i < ix.count(), |l| l.node == LOST);
+        if !matches!(&*self.index.borrow(), Some(Ok(ix)) if lost(ix)) {
+            return;
+        }
+        if let Some(Ok(ix)) = self.index.borrow_mut().take() {
+            self.meter().free(ix.nodes.len() * core::mem::size_of::<Node>() + ix.leaves.capacity() * core::mem::size_of::<Leaf>());
+        }
     }
 
     /// `f`, or [`Error::Read`] when the file did not give all it was asked for meanwhile: much of what is not there is null, and
@@ -203,7 +218,8 @@ impl Document {
         // Every page is looked at once, wherever it is in the file: that is paid for beside the work of a call.
         self.meter().set_aside(if self.file().in_memory() { 0 } else { FIRST_LOOK });
         let failures = self.file().failures();
-        let built = self.meter().lend(FIRST_LOOK, || self.build()).map(Rc::new);
+        let built = self.meter().lend(FIRST_LOOK, || self.build());
+        let built = built.map(|ix| Rc::new(Index { unsure: self.file().failures() != failures, ..ix }));
         self.meter().set_aside(0);
         if built.is_err() {
             // What was held for it is not; what was read meanwhile still is.

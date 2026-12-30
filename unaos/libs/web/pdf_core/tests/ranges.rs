@@ -246,6 +246,40 @@ fn a_disk_that_fails_later_is_said() {
     assert_eq!(drawn(0), Ok((0, vec![])));
 }
 
+/// One bad read while the pages are listed is not kept: the page that was lost by it is there when it is asked for again, and the
+/// others were there all along.
+#[test]
+fn a_page_lost_to_one_bad_read_comes_back() {
+    let mut b = common::PdfBuilder::new(1);
+    let kids: String = (0..300).map(|i| format!("{} 0 R ", 10 + i)).collect();
+    b.obj(1, "<</Type/Catalog/Pages 2 0 R>>").obj(2, &format!("<</Type/Pages/Kids[{kids}]/Count 300/MediaBox[0 0 40 40]>>")).stream(3, "", b"0 g 0 0 40 40 re f");
+    for i in 0..300 {
+        // Each in blocks of its own.
+        b.obj(10 + i, &format!("<</Type/Page/Parent 2 0 R/Contents 3 0 R/Junk({})>>", "j".repeat(20_000)));
+    }
+    let b = b.classic();
+    let from = b.windows(9).position(|x| x == b"\n160 0 ob").unwrap() as u64;
+    let bad = Rc::new(Cell::new(true));
+    let (no, read) = (bad.clone(), Rc::new(Cell::new(0)));
+    let src = Disk { len: b.len() as u64, read: read.clone(), at: move |at, out: &mut [u8]| {
+        out.copy_from_slice(&b[at as usize..][..out.len()]);
+        !no.get() || at + out.len() as u64 <= from || at > from + 9
+    } };
+    let d = Document::parse_source(Box::new(src), b"", &ROOM).unwrap();
+    // It, and the three before it: an object is read with what is after it.
+    assert_eq!((d.page_count(), d.pages_lost()), (Ok(300), Ok(4)));
+    let drawn = |i: usize| d.page(i).and_then(|p| p.render(&d, 72.0, &mut TextLog::default())).map(|r| r.pixmap.data[(20 * 40 + 20) * 4]);
+    let held = d.page(0).map(|_| ()).and(d.page_count());
+    assert_eq!((drawn(150), drawn(146), held), (Err(Error::Read), Ok(0), Ok(300)));
+    read.set(0);
+    assert_eq!(drawn(7), Ok(0));
+    assert!(read.get() < MIB as u64 / 2, "the list is read again for a page that is not lost: {}", read.get());
+    bad.set(false);
+    for _ in 0..50 {
+        assert_eq!((drawn(150), d.pages_lost()), (Ok(0), Ok(0)));
+    }
+}
+
 /// The same for a picture alone: a grey box, and a name.
 #[test]
 fn a_picture_the_disk_does_not_give_is_a_named_box() {
@@ -308,7 +342,10 @@ fn a_large_file_that_was_cut_off_is_damaged() {
     }
 }
 
-/// Files of 300 MB that lie about what is where: each is refused or shown after a bounded number of bytes, half of it at most.
+/// Files of 300 MB that lie about what is where: each is refused or shown after a bounded number of bytes. One whose
+/// tables can be used is opened by what one call may read, 250 million units at 4 a byte: 64 MiB. One without is read through for
+/// its objects, once, and that has a thousand million units of its own. No byte of it is cheaper than one looked at for the
+/// `endstream` that a stream does not have: read (4) and searched for one word (3), 32 KiB at a time with 20,000 for the way there.
 #[test]
 fn a_file_that_lies_is_read_a_bounded_number_of_times() {
     let len = 300 * MIB as u64;
@@ -375,13 +412,13 @@ fn a_file_that_lies_is_read_a_bounded_number_of_times() {
     p.put(MIB as u64 + 9, vec![b'['; 60]);
     all.push(("no table, an array that does not end", p));
 
-    for (name, p) in all {
+    for (through, (name, p)) in [false, false, true, true, false, true, true].into_iter().zip(all) {
         let (src, read) = p.open(len);
         let (r, held) = peak(|| Document::parse_source(src, b"", &ROOM));
         let opened = read.replace(0);
         eprintln!("{name}: {opened} bytes read, {held} held, {:?}", r.as_ref().err());
-        // Where its tables are of no use it is read through once: 11 units a byte of a thousand million, and those of one call.
-        assert!(opened <= 160 * MIB as u64, "{name}: {opened} read");
+        let most = if through { 1_250_000_000 * (32 << 10) / (20_000 + 7 * (32 << 10)) } else { 64 * MIB as u64 };
+        assert!(opened <= most, "{name}: {opened} read");
         assert!(held <= ROOM.read.mem + 2 * MIB, "{name}: {held} held");
         if let Ok(d) = r {
             let (_, held) = peak(|| d.page(0).and_then(|p| p.render(&d, 72.0, &mut TextLog::default())).map(|r| r.refused));

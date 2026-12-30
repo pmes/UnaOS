@@ -149,7 +149,11 @@ fn draw(b: &[u8], budget: &Budget, dpi: f64) -> Rendered {
 /// The page `s` fills, drawn at `dpi` in AETHER.ELF's room, is the scan's own mean: over all its pixels to `most` of 255, and
 /// over each 8 x 8 of them (where a pixel's place counts for less) to 40.
 fn like(name: &str, s: &Scan, b: &[u8], dpi: f64, most: f64) {
-    let r = draw(b, &ROOM, dpi);
+    like_in(&ROOM, name, s, b, dpi, most);
+}
+
+fn like_in(room: &Budget, name: &str, s: &Scan, b: &[u8], dpi: f64, most: f64) {
+    let r = draw(b, room, dpi);
     assert!(r.refused.is_empty(), "{name}: {:?}", r.refused);
     let (w, h) = (r.pixmap.w, r.pixmap.h);
     let (sx, sy) = (s.w as f64 / w as f64, s.h as f64 / h as f64);
@@ -187,11 +191,11 @@ fn scanned(dpi: usize) {
         ("JBIG2 by MMR", at(&format!("{GREY1}/Filter/JBIG2Decode"), &s.jbig2(true))),
         ("Flate, 1 bit", at(&format!("{GREY1}/Filter/FlateDecode"), &zip(&s.bits()))),
     ] {
-        like(&format!("{name}, {dpi} dpi"), &s, &b, 96.0, 17.0);
+        like(&format!("{name}, {dpi} dpi"), &s, &b, 96.0, 14.0);
     }
     let s = a4(dpi, 1);
     let up = format!("/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/FlateDecode/DecodeParms<</Predictor 12/Columns {}>>", s.w);
-    like(&format!("Flate, grey, {dpi} dpi"), &s, &page(&s, &up, &zip(&s.up()), 595.0, 842.0), 96.0, 17.0);
+    like(&format!("Flate, grey, {dpi} dpi"), &s, &page(&s, &up, &zip(&s.up()), 595.0, 842.0), 96.0, 14.0);
 }
 
 #[test]
@@ -214,7 +218,7 @@ fn a_colour_scan_and_a_screenshot_are_shown() {
     let rgb = "/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode";
     for dpi in [200, 300] {
         let s = a4(dpi, 3);
-        like(&format!("Flate, RGB, {dpi} dpi"), &s, &page(&s, rgb, &zip(&s.flat()), 595.0, 842.0), 96.0, 17.0);
+        like(&format!("Flate, RGB, {dpi} dpi"), &s, &page(&s, rgb, &zip(&s.flat()), 595.0, 842.0), 96.0, 14.0);
     }
     let mut s = a4(233, 3);
     (s.w, s.h) = (1920, 1080);
@@ -223,6 +227,12 @@ fn a_colour_scan_and_a_screenshot_are_shown() {
     for (w, h) in [(960.0, 540.0), (480.0, 270.0), (1200.0, 675.0)] {
         like(&format!("a screenshot on {w} points"), &s, &page(&s, rgb, &zip(&s.flat()), w, h), 96.0, 14.0);
     }
+    // One for one on 1920 x 1080: that canvas is 8.3 MB of the 10.5 there are to draw with in AETHER.ELF's room, and painting a
+    // picture that covers it takes 2.1 more. There it is not drawn, and named (QUEUE PDFWIDECANVAS; the program's window is 288
+    // pixels wide at most). It is judged in a document's largest room.
+    let b = page(&s, rgb, &zip(&s.flat()), 1440.0, 810.0);
+    assert_eq!(draw(&b, &ROOM, 96.0).refused, ["budget"]);
+    like_in(&Budget::of_room(32 << 20, 8 << 20, 128 << 10), "a screenshot on 1440 points", &s, &b, 96.0, 14.0);
 }
 
 /// What cannot be decoded is a grey box and is named: nothing is left out without a mark.
@@ -270,7 +280,7 @@ fn a_colour_scan_of_600_dpi_is_shown_whole() {
         let t = std::time::Instant::now();
         draw(&b, &ROOM, 96.0);
         eprintln!("{name}: drawn in {} ms", t.elapsed().as_millis());
-        like(name, &s, &b, 96.0, 17.0);
+        like(name, &s, &b, 96.0, 14.0);
     }
     // Four inks, each its own: only that the picture is whole, the same on its last rows as a small one of the same colours.
     let ink = |w: usize, h: usize| (0..h).flat_map(|y| (0..w).flat_map(move |x| [(x * 200 / w) as u8, (y * 200 / h) as u8, 40, 10])).collect::<Vec<u8>>();

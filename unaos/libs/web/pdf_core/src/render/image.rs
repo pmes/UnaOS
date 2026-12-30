@@ -109,6 +109,7 @@ fn decode(
     depth: usize,
     named: &mut Vec<&'static str>,
 ) -> Result<Img, &'static str> {
+    let before = m.spare();
     let d = &s.dict;
     let get = |k: &[u8]| d.get(k).map(|o| doc.get(o));
     let int = |k: &[u8]| get(k).and_then(|o| o.as_int());
@@ -160,7 +161,7 @@ fn decode(
             let row = kind.row_bytes(w).ok_or("image size")?;
             // Made when the first row is there: a JBIG2 page has been put together by then, and what that took is free again.
             let (mut kind, mut to) = (Some(kind), None);
-            let mut start = || Reduce::new(w, h, kind.take().ok_or(TOO_LARGE)?, shown, masks, m);
+            let mut start = || Reduce::new(w, h, kind.take().ok_or(TOO_LARGE)?, shown, masks, before, m);
             let mut take = |r: &[u8]| to.get_or_insert_with(&mut start).as_mut().is_ok_and(|to| to.row(r));
             let ended = if coded.is_some() {
                 bytes()
@@ -322,8 +323,9 @@ struct Reduce<'m> {
 const MOST: usize = 4096;
 
 impl<'m> Reduce<'m> {
-    /// `masked`: a mask of its size will want room too.
-    fn new(w: usize, h: usize, kind: Kind, shown: (f64, f64), masked: bool, m: &'m Rc<Meter>) -> Result<Reduce<'m>, &'static str> {
+    /// `masked`: a mask of its size will want room too. `before`: the room there was before it was decoded, and is again when it is painted.
+    #[allow(clippy::too_many_arguments)]
+    fn new(w: usize, h: usize, kind: Kind, shown: (f64, f64), masked: bool, before: usize, m: &'m Rc<Meter>) -> Result<Reduce<'m>, &'static str> {
         let spare = m.spare();
         let small = |k: usize| {
             let (ow, oh) = (w.div_ceil(k), h.div_ceil(k));
@@ -334,12 +336,15 @@ impl<'m> Reduce<'m> {
         let each = if let Kind::Samples { n, each, .. } = &kind { each.saturating_add(cost::SAMPLE * 2 * *n as u64) } else { cost::SAMPLE };
         let fits = |n: usize, room: usize| n <= room && n as u64 / 4 <= m.budget.pixels && (n as u64 / 4).saturating_mul(each) <= m.left() / 2;
         let mut k = 1;
-        // Most of the room: reduced to what is shown of it, so that the rest of the page has some, and none of it is skipped.
+        // Most of the room: reduced to what is shown of it, and further until it leaves the rest of the page some.
         if whole > spare / 4 || !fits(whole, spare / (1 + masked as usize)) {
             let part = |n: usize, on: f64| if on >= 1.0 { (n as f64 / on) as usize } else { n };
             k = part(w, shown.0).min(part(h, shown.1)).clamp(1, MOST);
             if k > 1 || !fits(whole, spare / (1 + masked as usize)) {
-                while !fits(small(k).2 + if k > 1 { small(k).0 * 4 * kind.sums() } else { 0 }, spare / 2) {
+                // Painting it takes a byte for each pixel it covers; a mask, as much again as the picture.
+                let paint = (shown.0 * shown.1) as usize;
+                let room = if masked { spare / 2 } else { (spare / 4 * 3).min(before.saturating_sub(paint)).max(spare / 2) };
+                while !fits(small(k).2 + if k > 1 { small(k).0 * 4 * kind.sums() } else { 0 }, room) {
                     if k >= w.max(h).min(MOST) {
                         return Err(TOO_LARGE);
                     }
@@ -543,7 +548,7 @@ fn fill_grey(px: &mut [u8]) {
 fn raw(data: &[u8], w: usize, h: usize, cs: ColourSpace, m: &Rc<Meter>) -> Result<(Kept<Pixmap>, usize), &'static str> {
     let kind = Kind::of(8, cs, None, m)?;
     let n = kind.row_bytes(w).ok_or(TOO_LARGE)?;
-    let mut to = Reduce::new(w, h, kind, (w as f64, h as f64), false, m)?;
+    let mut to = Reduce::new(w, h, kind, (w as f64, h as f64), false, m.spare(), m)?;
     let k = to.k;
     data.chunks(n.max(1)).all(|r| to.row(r));
     Ok((to.end(None, false, &mut Vec::new())?, k))
