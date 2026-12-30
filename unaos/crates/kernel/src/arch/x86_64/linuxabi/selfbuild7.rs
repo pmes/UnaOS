@@ -12,7 +12,7 @@
 //!    ([`super::calls`]) and what rustc said. (SR10792: a busy disk used to take a library's name out of its folder's listing.)
 //! 4. `cargo_version`, `cargo_build`, `ran` — cargo offline, one job, on `/lib/rustc/ws` (a program with a build script, a path
 //!    dependency and a proc-macro; its `.cargo/config.toml` names the static-PIE lld in place of `cc`), when it is
-//!    staged; the calls it met that this kernel does not answer are listed by number.
+//!    staged; then `unchanged`, `edit_3s`, `edit_same_second` ([`cargo`]); the calls it met that this kernel does not answer are listed by number.
 //!
 //! `lld_dyn=skip(window)`: the toolchain's own rust-lld needs more low memory than an image may have (QUEUE LOWIMAGE).
 
@@ -145,12 +145,13 @@ fn room(dir: &str) -> (u32, u32) {
     (n, full)
 }
 
-/// The cargo legs: `cargo --version`, `cargo build --offline` of a copy of the workspace, the program it made; and the program
-/// after an edit of its source in the very second of the build's last write (SR10806), built again.
-fn cargo(home: &str) -> [&'static str; 4] {
+/// The cargo legs: `cargo --version`; `cargo build --offline` of a copy of the workspace; the program it made; a second build with
+/// nothing changed, which must compile nothing; an edit 3 s later, built, and the program must print the new text (SR10807); an edit in the
+/// very second of that build's last write, the same (SR10806).
+fn cargo(home: &str) -> [&'static str; 6] {
     use super::selfbuild6::{RUSTC, SH};
     if !exists(CARGO) {
-        return ["skip(not-staged)"; 4];
+        return ["skip(not-staged)"; 6];
     }
     let word = |ok: bool| if ok { "ok" } else { "fail" };
     let mut leg = |what: &str, cmd: String, ms: u64, want: &str| {
@@ -177,25 +178,32 @@ fn cargo(home: &str) -> [&'static str; 4] {
     );
     let build = leg("cargo-build", make("cp -r /lib/rustc/ws ws &&"), 3_000_000, "Finished");
     let ran = leg("cargo-ran", alloc::format!("{}ws/target/debug/app", home), 60_000, "cargo built this: sum=55 macro=55 script=55");
-    let mut edited = "fail";
+    let (mut unchanged, mut later, mut edited) = ("fail", "fail", "fail");
     if ran == "ok" {
         let (n, full) = room(&alloc::format!("{}ws/target", home));
         serial_println!("[selfbuild7] times: inodes={} without_room={}", n, full);
+        unchanged = leg("cargo-unchanged", alloc::format!("{} | tee {}out; grep -q Compiling {}out && echo built-again || echo nothing-built", make(""), home, home), 3_000_000, "nothing-built");
         let last = || crate::fs::unafs::with_unafs_read(|fs| fs.last_stamp()).unwrap_or_default();
-        let before = last();
-        let hold = &crate::fs::unafstime::HOLD;
-        hold.store(before.secs, core::sync::atomic::Ordering::Relaxed);
-        let sed = alloc::format!("cd {h}ws/app/src && sed 's/built this/built anew/' main.rs > {h}new.rs && cat {h}new.rs > main.rs", h = home);
-        let _ = run_cap(SH, &["sh", "-c", sed.as_str()], 60_000);
-        let source = super::sys::stat_meta(&alloc::format!("{}ws/app/src/main.rs", home), &super::sys::who()).map_or(Default::default(), |m| m.2[1]);
-        hold.store(0, core::sync::atomic::Ordering::Relaxed);
-        serial_println!("[selfbuild7] edit: last_write={}.{:09} source={}.{:09}", before.secs, before.ns, source.secs, source.ns);
-        let again = leg("cargo-again", make(""), 3_000_000, "Finished");
-        let new = leg("cargo-edited", alloc::format!("{}ws/target/debug/app", home), 60_000, "cargo built anew: sum=55 macro=55 script=55");
-        edited = word(again == "ok" && new == "ok" && source.secs == before.secs);
+        // The program's text changed to `built <to>` after `wait` seconds, built, run; and the last time before and the source's after.
+        let mut edit = |to: &str, wait: u32| {
+            let before = last();
+            let sed = alloc::format!("sleep {wait}; cd {h}ws/app/src && sed 's/cargo built [a-z]*/cargo built {to}/' main.rs > {h}new.rs && cat {h}new.rs > main.rs", h = home);
+            if wait == 0 {
+                crate::fs::unafstime::HOLD.store(before.secs, core::sync::atomic::Ordering::Relaxed);
+            }
+            let _ = run_cap(SH, &["sh", "-c", sed.as_str()], 60_000);
+            let source = super::sys::stat_meta(&alloc::format!("{}ws/app/src/main.rs", home), &super::sys::who()).map_or(Default::default(), |m| m.2[1]);
+            crate::fs::unafstime::HOLD.store(0, core::sync::atomic::Ordering::Relaxed);
+            serial_println!("[selfbuild7] edit {}: last_write={}.{:09} source={}.{:09}", to, before.secs, before.ns, source.secs, source.ns);
+            let again = leg("cargo-again", make(""), 3_000_000, "Finished");
+            let new = leg("cargo-edited", alloc::format!("{}ws/target/debug/app", home), 60_000, alloc::format!("cargo built {}: sum=55 macro=55 script=55", to).as_str());
+            word(again == "ok" && new == "ok" && (source.secs == before.secs) == (wait == 0))
+        };
+        later = edit("later", 3);
+        edited = edit("anew", 0);
     }
-    let _ = run_cap(SH, &["sh", "-c", alloc::format!("rm -rf {h}ws {h}ch", h = home).as_str()], 120_000);
-    [version, build, ran, edited]
+    let _ = run_cap(SH, &["sh", "-c", alloc::format!("rm -rf {h}ws {h}ch {h}out {h}new.rs", h = home).as_str()], 120_000);
+    [version, build, ran, unchanged, later, edited]
 }
 
 /// `tests selfbuild7`.
@@ -208,7 +216,7 @@ pub fn selftest() {
     let (kat, k7) = (kat(), kat7());
     let staged = [super::selfbuild6::RUSTC, super::selfbuild6::HELLO_RS, super::selfbuild6::SH, super::selfbuild6::LLD].iter().all(|p| exists(p));
     let (mut good, mut warm) = (0, 0);
-    let mut c = ["skip(not-staged)"; 4];
+    let mut c = ["skip(not-staged)"; 6];
     if staged {
         let home = super::selfbuild::fx_prefix();
         calls::arm(true);
@@ -226,10 +234,10 @@ pub fn selftest() {
     super::selfbuild::fx_end();
     let verdict = if kat == "fail" || (staged && good < RUNS) || c.contains(&"fail") || k7.contains(&"fail") {
         "FAIL"
-    } else if kat == "ok" && k7[1] == "ok" && staged && c == ["ok"; 4] {
+    } else if kat == "ok" && k7[1] == "ok" && staged && c == ["ok"; 6] {
         "PASS"
     } else {
         "SKIP"
     };
-    serial_println!(":: SELFBUILD7: fionbio={} std_found={}/{} lld_dyn=skip(window) hello_warm_ms={} cargo_version={} cargo_build={} ran={} edit_same_second={} threads_max={} sigmask={} eintr={} cloexec={} mtime={} -> {} ::", kat, good, RUNS, warm, c[0], c[1], c[2], c[3], super::thread::PEAK.load(core::sync::atomic::Ordering::Acquire), k7[0], k7[1], k7[2], k7[3], verdict);
+    serial_println!(":: SELFBUILD7: fionbio={} std_found={}/{} lld_dyn=skip(window) hello_warm_ms={} cargo_version={} cargo_build={} ran={} unchanged={} edit_3s={} edit_same_second={} threads_max={} sigmask={} eintr={} cloexec={} mtime={} -> {} ::", kat, good, RUNS, warm, c[0], c[1], c[2], c[3], c[4], c[5], super::thread::PEAK.load(core::sync::atomic::Ordering::Acquire), k7[0], k7[1], k7[2], k7[3], verdict);
 }

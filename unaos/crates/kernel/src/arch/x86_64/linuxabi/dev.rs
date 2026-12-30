@@ -8,7 +8,8 @@
 //!
 //! * `/dev/null` (reads end, writes vanish) and `/dev/zero`: std opens the first for every program started with no stdin.
 //!   `/dev/urandom` only on a machine whose generator is seeded by the processor's own (`rand.rs`: rdseed, rdrand); where it has
-//!   only timing to draw from the name is absent, and a program asks `getrandom` or says so. Nothing else is under `/dev`.
+//!   only timing to draw from the name is absent, and a program asks `getrandom` or says so. Nothing else is under `/dev`,
+//!   and no program changes a name there.
 //! * The execute bit: shown for a file with no extension, or `.LNX` / `.so` / `.sh`, that begins with an ELF header or `#!`:
 //!   what `execve` here would run. Cargo's and rustc's programs have such names; a source file is never opened to be asked.
 //! * The two clocks: `CLOCK_REALTIME` and its kin read the kernel's wall clock (`clock.rs`: the RTC at boot, then SNTP), the
@@ -37,6 +38,12 @@ pub fn at(path: &str) -> Option<Dev> {
         }
         _ => None,
     }
+}
+
+/// `/dev` and every name under it are the kernel's: no program makes, renames, replaces or removes one, whoever it runs as
+/// (SR10807; a compiler told to write to `/dev/null` renames its finished file over the name).
+pub fn ours(path: &str) -> bool {
+    path == "/dev" || path.starts_with("/dev/")
 }
 
 pub fn read(d: Dev, n: usize) -> Vec<u8> {

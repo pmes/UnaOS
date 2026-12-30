@@ -14,6 +14,8 @@
  *           54 AT_FDCWD with the upper half of the register clear names the working folder
  *           58 59 fcntl record locks: refused, told, granted beside, waited for, given up
  *           60 61 existence before permission: mkdir, open O_EXCL, unlink, rmdir, rename
+ *           42 to 48 the times of a file: the same from 5, 6, 262 and 332 as from 4, new, and as set by 280, 261 and 235
+ *           65 no name under /dev is changed (on UnaOS only)
  *           62 63 64 limits, modes and owners granted hold; execve with 2,001 arguments
  *   clock   55 REALTIME is a real date and agrees with a file written now   56 MONOTONIC does not go back   57 a bad id is -EINVAL
  * Prints "syskat7 ok threads=64 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok clock=ok clock_ns=<per call> checks=<n>" and exits 0.
@@ -227,6 +229,24 @@ static void t_cloexec(void)
 g_ce_end:;
 }
 
+/* the times of `file` by each number that tells them: bit n set = the n-th of 4 5 6 262 262(fd) 332 332(fd) differs from `w`,
+   six words, atime mtime ctime with nanoseconds; with `first` the first of them fills `w` */
+static u64 tell(const char *file, i64 f, i64 *w, int first)
+{
+    u64 bad = 0;
+    for (int n = 0; n < 7; n++) {
+        i64 s[32] = { 0 }, t[6], r;
+        r = n == 0 ? S2(4, file, s) : n == 1 ? S2(5, f, s) : n == 2 ? S2(6, file, s) : n == 3 ? S4(262, -100, file, s, 0)
+          : n == 4 ? S4(262, f, "", s, 0x1000) : n == 5 ? sc6(332, -100, (i64)file, 0, 0x7ff, (i64)s, 0) : sc6(332, f, (i64)"", 0x1000, 0x7ff, (i64)s, 0);
+        if (n < 5) for (int i = 0; i < 6; i++) t[i] = s[9 + i];
+        else { t[0] = s[8]; t[1] = (u32)s[9]; t[2] = s[14]; t[3] = (u32)s[15]; t[4] = s[12]; t[5] = (u32)s[13]; }
+        if (n == 0 && first) for (int i = 0; i < 6; i++) w[i] = t[i];
+        if (r) bad |= 1UL << n;
+        for (int i = 0; i < 6; i++) if (t[i] != w[i]) bad |= 1UL << n;
+    }
+    return bad;
+}
+
 static void t_mtime(const char *file)
 {
     i64 a[18], b[18], x[32], y[32];
@@ -236,6 +256,30 @@ static void t_mtime(const char *file)
     CHECK(g_mt, 40, sc6(332, f, (i64)"", 0x1000, 0x7ff, (i64)x, 0) == 0 && sc6(332, -100, (i64)file, 0, 0x7ff, (i64)y, 0) == 0);
     CHECK(g_mt, 40, a[11] > 1700000000 && a[11] == b[11] && a[12] == b[12] && x[14] == a[11] && y[14] == a[11]);
     CHECK(g_mt, 41, S4(439, -100, file, 4, 0) == 0 && S4(439, -100, "no/such/file", 0, 0) == -2);
+    {
+        i64 w[6] = { 0 }, ts[4] = { 1700000001, 123456789, 1700000001, 123456789 }, tv[4] = { 1700000002, 250000, 1700000003, 750000 };
+        i64 no[4] = { 1, 1000000, 1, 0 };
+        u64 bad;
+        S3(1, f, "y", 1);
+        bad = tell(file, f, w, 1);
+        CHECK(g_mt, 40, w[0] > 1700000000 && w[2] > 1700000000 && w[4] > 1700000000 && !(bad & 1));
+        CHECK(g_mt, 42, !(bad & 2)); /* 5 */
+        CHECK(g_mt, 43, !(bad & 4)); /* 6 */
+        CHECK(g_mt, 44, !(bad & 030)); /* 262 */
+        CHECK(g_mt, 45, !(bad & 0140)); /* 332 */
+        /* a time set (as cargo does: by path, both the same) is told by all of them, to the nanosecond */
+        CHECK(g_mt, 46, S4(280, -100, file, ts, 0) == 0 && S2(4, file, a) == 0);
+        w[0] = w[2] = ts[0]; w[1] = w[3] = ts[1]; w[4] = a[13]; w[5] = a[14];
+        CHECK(g_mt, 46, tell(file, f, w, 0) == 0);
+        for (int n = 0; n < 2; n++) {
+            CHECK(g_mt, 47 + n, (n ? S2(235, file, no) : S3(261, -100, file, no)) == -22);
+            CHECK(g_mt, 47 + n, (n ? S2(235, file, tv) : S3(261, -100, file, tv)) == 0 && S2(4, file, a) == 0);
+            w[0] = tv[0]; w[1] = 250000000; w[2] = tv[2]; w[3] = 750000000; w[4] = a[13]; w[5] = a[14];
+            CHECK(g_mt, 47 + n, tell(file, f, w, 0) == 0);
+            tv[0] += 10; tv[2] += 10;
+        }
+        CHECK(g_mt, 48, S2(235, file, 0) == 0 && S2(4, file, a) == 0 && a[11] > 1700000100);
+    }
 g_mt_end:
     S1(87, file);
 }
@@ -300,6 +344,17 @@ static void t_dev(const char *file)
         q = S0(57);
         if (q == 0) { S3(59, self, many, envp); S1(231, 99); }
         CHECK(g_dv, 64, q > 0 && S4(61, q, &st, 0, 0) == q && (st & 0xffff) == (2001 & 0xff) << 8);
+    }
+    {
+        /* no program changes a name under /dev. Asked on UnaOS only: as root on another system it would cost the device */
+        static char un[400];
+        S1(63, un);
+        if (un[65] == 'u' && un[66] == 'n' && un[67] == 'a' && un[68] == 'o' && un[69] == 's' && !un[70]) {
+            CHECK(g_dv, 65, S2(82, file, "/dev/null") == -13 && S2(4, file, a) == 0 && S2(82, "/dev/null", two) == -13 && S2(4, two, a) == -2);
+            CHECK(g_dv, 65, S1(87, "/dev/null") == -13 && S1(84, "/dev/null") == -13 && S2(83, "/dev/null", 0755) == -17 && S2(83, "/dev/new", 0755) == -13);
+            CHECK(g_dv, 65, S4(257, -100, "/dev/new", 0101, 0644) == -13 && S2(82, file, "/dev/new") == -13 && S2(4, "/dev/new", a) == -2);
+            CHECK(g_dv, 65, S2(4, "/dev/null", a) == 0 && ((u32)a[3] & 0170000) == 0020000);
+        }
     }
 g_dv_end:
     S1(87, file);

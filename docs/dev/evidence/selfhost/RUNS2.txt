@@ -1,0 +1,99 @@
+Wire lines of round 2 (SELFBUILD7), 2026-12-30. QEMU with KVM, 6 GB, 6 cores, nothing on a real machine. Cut to 420 characters; cargo's progress lines left out.
+
+== RED: kept pages under blocks, length and time at first ==
+:: SELFBUILD1: tcc=ok hello=ok probe=busybox probe_syscalls=164 probe_missing=[] -> PASS ::
+:: KEPTPAGES: clock=fail native=fail same_blocks=yes saver=fail program=fail name=ok cut=fail over=fail reads_with_clock_held=0 -> FAIL ::
+
+== RED: the comparing rule ==
+:: KEPTPAGES: clock=ok native=fail same_blocks=yes saver=ok program=ok name=ok cut=ok over=fail reads_with_clock_held=0 -> FAIL ::
+:: SELFBUILD1: tcc=ok hello=ok probe=busybox probe_syscalls=165 probe_missing=[] -> PASS ::
+
+== first cargo build; 4 KiB writes, no record locks ==
+:: SELFBUILD1: tcc=ok hello=ok probe=busybox probe_syscalls=165 probe_missing=[] -> PASS ::
+:: LISTBUSY: names=4 list=Err(Backend("busy")) window=Err(Backend("busy")) cleared=(Ok(4), Ok(4)) -> PASS ::
+:: KEPTPAGES: clock=ok program=ok other=ok name=ok reads_with_clock_held=0 -> PASS ::
+[selfbuild7] syskat6 ok fionbio=ok fionread=ok cloexec=ok utimens=ok link=ok statfs=ok random=ok checks=54 fail=none
+[selfbuild7] syskat7 ok threads=64 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok clock=ok clock_ns=800 checks=42
+[linuxabi] cost what=hello-none-kept total_ms=167883 faults=28579:123307ms fill_look=27876:30055ms fill_read=22223:92581ms load=1:9763ms calls=4336:43238ms waits=48:280619ms disk_commands=922413
+[linuxabi] cost what=hello-cold total_ms=120423 faults=28581:82612ms fill_look=7395:9584ms fill_read=7344:73298ms load=1:6087ms calls=4344:36933ms waits=48:172337ms disk_commands=678208
+[linuxabi] cost what=hello-warm total_ms=35782 faults=28581:5650ms fill_look=1328:1473ms fill_read=1199:3862ms load=1:3247ms calls=4331:29552ms waits=50:57921ms disk_commands=214144
+[selfbuild7] hello: none_kept=1:167590ms cold=1:120198ms warm=1:35720ms
+[selfbuild7] rustc run=1/3 ok=1 ms=34674
+[selfbuild7] rustc run=2/3 ok=1 ms=32610
+[selfbuild7] rustc run=3/3 ok=1 ms=34706
+[linuxabi] cost what=cargo-version total_ms=3744 faults=1071:2028ms fill_look=244:246ms fill_read=241:2217ms load=1:1230ms calls=342:1622ms waits=0:0ms disk_commands=27800
+[selfbuild7] cargo-version: cargo 1.101.0-nightly (cad07cf8e 2026-10-23)
+[selfbuild7] :: LINUXABI: path=cargo-version exit=0 syscalls=343 enosys=[] ms=3708 -> PASS ::
+[1m[33mwarning[0m: failed to save last-use data
+[linuxabi] cost what=cargo-build total_ms=389076 faults=96964:31148ms fill_look=5652:6488ms fill_read=5108:23510ms load=8:23239ms calls=18063:354870ms waits=439:1185223ms disk_commands=2343104
+[selfbuild7] cargo-build: [1m[33mwarning[0m: failed to save last-use data
+[selfbuild7] cargo-build: This may prevent cargo from accurately tracking what is being used in its global cache. This information is used for automatically removing unused data in the cache.
+[selfbuild7] cargo-build: 
+[selfbuild7] cargo-build: disk I/O error
+[selfbuild7] cargo-build: 
+[selfbuild7] cargo-build: Caused by:
+[selfbuild7] cargo-build:   Error code 3850: disk I/O error
+[selfbuild7] cargo-build: [1m[92m   Compiling[0m app v0.1.0 (/home/una/SELFBLD7/ws/app)
+[selfbuild7] :: LINUXABI: path=cargo-build exit=0 syscalls=18554 enosys=[324,326] ms=388910 -> PASS ::
+[linuxabi] cost what=cargo-ran total_ms=445 faults=171:203ms fill_look=41:44ms fill_read=27:145ms load=0:0ms calls=45:145ms waits=0:0ms disk_commands=2104
+[selfbuild7] cargo-ran: cargo built this: sum=55 macro=55 script=55
+[selfbuild7] :: LINUXABI: path=cargo-ran exit=0 syscalls=46 enosys=[] ms=402 -> PASS ::
+:: SELFBUILD7: fionbio=ok std_found=3/3 lld_dyn=skip(window) hello_warm_ms=35720 cargo_version=ok cargo_build=ok ran=ok threads_max=0 sigmask=per-thread eintr=ok cloexec=ok mtime=ok -> PASS ::
+:: TESTS: ran=1 pass=7 fail=1 failed=[selfbuild7] skipped=[] ::
+
+== change numbers, record locks, 256 KiB writes; keptpages over= fault was the test's ==
+:: KEPTPAGES: clock=ok native=ok same_blocks=yes saver=ok program=ok name=ok cut=ok over=fail reads_with_clock_held=0 -> FAIL ::
+:: SELFBUILD1: tcc=ok hello=ok probe=busybox probe_syscalls=165 probe_missing=[] -> PASS ::
+:: SELFBUILD2: kat2=ok probe=ok hi=1 cat_lines=23 probe_syscalls=47 probe_missing=[] -> PASS ::
+:: LISTBUSY: names=4 list=Err(Backend("busy")) window=Err(Backend("busy")) cleared=(Ok(4), Ok(4)) -> PASS ::
+[selfbuild7] syskat6 ok fionbio=ok fionread=ok cloexec=ok utimens=ok link=ok statfs=ok random=ok checks=54 fail=none
+[selfbuild7] syskat7 ok threads=64 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok clock=ok clock_ns=950 checks=50
+[linuxabi] cost what=hello-none-kept total_ms=134356 faults=28577:95169ms fill_look=26055:23468ms fill_read=22231:71801ms load=1:7810ms calls=4335:37982ms waits=49:220275ms disk_commands=927711
+[linuxabi] cost what=hello-cold total_ms=120869 faults=28583:81346ms fill_look=12597:8800ms fill_read=7362:67546ms load=1:5295ms calls=4346:38780ms waits=49:176529ms disk_commands=711820
+[linuxabi] cost what=hello-warm total_ms=46107 faults=28570:8160ms fill_look=2113:1846ms fill_read=1199:5408ms load=1:3346ms calls=4325:37477ms waits=50:77258ms disk_commands=244528
+[selfbuild7] hello: none_kept=1:134209ms cold=1:120109ms warm=1:45920ms
+[selfbuild7] rustc run=1/3 ok=1 ms=52235
+[selfbuild7] rustc run=2/3 ok=1 ms=57678
+[selfbuild7] rustc run=3/3 ok=1 ms=47007
+[linuxabi] cost what=cargo-version total_ms=5710 faults=1071:3151ms fill_look=241:378ms fill_read=241:3412ms load=1:1898ms calls=342:2438ms waits=0:0ms disk_commands=27776
+[selfbuild7] cargo-version: cargo 1.101.0-nightly (cad07cf8e 2026-10-23)
+[selfbuild7] :: LINUXABI: path=cargo-version exit=0 syscalls=343 enosys=[] ms=5650 -> PASS ::
+[linuxabi] cost what=cargo-build total_ms=327073 faults=97123:40427ms fill_look=5125:7561ms fill_read=5125:31238ms load=8:29616ms calls=18754:282875ms waits=469:1068767ms disk_commands=1597066
+[selfbuild7] cargo-build: [1m[92m   Compiling[0m app v0.1.0 (/home/una/SELFBLD7/ws/app)
+[selfbuild7] :: LINUXABI: path=cargo-build exit=0 syscalls=19275 enosys=[324,326] ms=326357 -> PASS ::
+[linuxabi] cost what=cargo-ran total_ms=429 faults=172:163ms fill_look=12:15ms fill_read=12:145ms load=0:0ms calls=45:164ms waits=0:0ms disk_commands=1664
+[selfbuild7] cargo-ran: cargo built this: sum=55 macro=55 script=55
+[selfbuild7] :: LINUXABI: path=cargo-ran exit=0 syscalls=46 enosys=[] ms=382 -> PASS ::
+:: SELFBUILD7: fionbio=ok std_found=3/3 lld_dyn=skip(window) hello_warm_ms=45920 cargo_version=ok cargo_build=ok ran=ok threads_max=64 sigmask=per-thread eintr=ok cloexec=ok mtime=ok -> PASS ::
+:: TESTS: ran=1 pass=6 fail=1 failed=[selfbuild7] skipped=[] ::
+
+== nanosecond times; edit in the same second ==
+:: KEPTPAGES: clock=ok native=ok same_blocks=yes saver=ok program=ok name=ok cut=ok over=ok reads_with_clock_held=0 -> PASS ::
+[selfbuild7] syskat6 ok fionbio=ok fionread=ok cloexec=ok utimens=ok link=ok statfs=ok random=ok checks=54 fail=none
+[selfbuild7] syskat7 ok threads=64 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok clock=ok clock_ns=1000 checks=50
+[linuxabi] cost what=hello-none-kept total_ms=166934 faults=28947:113499ms fill_look=27555:28390ms fill_read=22227:85000ms load=1:10132ms calls=4340:52700ms waits=48:263782ms disk_commands=972613
+[linuxabi] cost what=hello-cold total_ms=106210 faults=28580:72769ms fill_look=7343:8594ms fill_read=7343:64111ms load=1:4962ms calls=4335:32641ms waits=47:159847ms disk_commands=678824
+[linuxabi] cost what=hello-warm total_ms=40873 faults=28582:6779ms fill_look=1199:1650ms fill_read=1199:4812ms load=1:3370ms calls=4320:33501ms waits=48:67810ms disk_commands=215048
+[selfbuild7] hello: none_kept=1:166708ms cold=1:106104ms warm=1:40798ms
+[selfbuild7] rustc run=1/3 ok=1 ms=48848
+[selfbuild7] rustc run=2/3 ok=1 ms=43520
+[selfbuild7] rustc run=3/3 ok=1 ms=43040
+[linuxabi] cost what=cargo-version total_ms=4964 faults=1071:2718ms fill_look=241:332ms fill_read=241:2929ms load=1:1633ms calls=342:2134ms waits=0:0ms disk_commands=27792
+[selfbuild7] cargo-version: cargo 1.101.0-nightly (cad07cf8e 2026-10-23)
+[selfbuild7] :: LINUXABI: path=cargo-version exit=0 syscalls=343 enosys=[] ms=4908 -> PASS ::
+[linuxabi] cost what=cargo-build total_ms=282134 faults=97124:34717ms fill_look=5125:6636ms fill_read=5125:26739ms load=8:27235ms calls=18063:244131ms waits=446:945676ms disk_commands=1604458
+[selfbuild7] cargo-build: [1m[92m   Compiling[0m app v0.1.0 (/home/una/SELFBLD7/ws/app)
+[selfbuild7] :: LINUXABI: path=cargo-build exit=0 syscalls=18561 enosys=[324,326] ms=281947 -> PASS ::
+[linuxabi] cost what=cargo-ran total_ms=391 faults=172:140ms fill_look=12:13ms fill_read=12:123ms load=0:0ms calls=45:157ms waits=0:0ms disk_commands=1688
+[selfbuild7] cargo-ran: cargo built this: sum=55 macro=55 script=55
+[selfbuild7] :: LINUXABI: path=cargo-ran exit=0 syscalls=46 enosys=[] ms=351 -> PASS ::
+[selfbuild7] times: inodes=68 without_room=0
+[selfbuild7] edit: last_write=1798653456.503000000 source=1798653456.503000008
+[linuxabi] cost what=cargo-again total_ms=99006 faults=26530:8039ms fill_look=1214:1908ms fill_read=1214:5680ms load=2:3602ms calls=5922:89938ms waits=141:315829ms disk_commands=502684
+[selfbuild7] cargo-again: [1m[92m   Compiling[0m app v0.1.0 (/home/una/SELFBLD7/ws/app)
+[selfbuild7] :: LINUXABI: path=cargo-again exit=0 syscalls=6079 enosys=[324,326] ms=98767 -> PASS ::
+[linuxabi] cost what=cargo-edited total_ms=382 faults=173:140ms fill_look=12:13ms fill_read=12:123ms load=0:0ms calls=45:144ms waits=0:0ms disk_commands=1672
+[selfbuild7] cargo-edited: cargo built anew: sum=55 macro=55 script=55
+[selfbuild7] :: LINUXABI: path=cargo-edited exit=0 syscalls=46 enosys=[] ms=337 -> PASS ::
+:: SELFBUILD7: fionbio=ok std_found=3/3 lld_dyn=skip(window) hello_warm_ms=40798 cargo_version=ok cargo_build=ok ran=ok edit_same_second=ok threads_max=64 sigmask=per-thread eintr=ok cloexec=ok mtime=ok -> PASS ::
+:: TESTS: ran=1 pass=11 fail=1 failed=[selfbuild7] skipped=[] ::

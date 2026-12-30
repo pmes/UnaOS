@@ -708,7 +708,7 @@ pub fn sys_name(nr: u64) -> &'static str {
         34 => "pause", 40 => "sendfile", 44 => "sendto", 45 => "recvfrom", 53 => "socketpair", 73 => "flock", 76 => "truncate",
         77 => "ftruncate", 130 => "rt_sigsuspend", 232 => "epoll_wait", 233 => "epoll_ctl", 281 => "epoll_pwait", 285 => "fallocate",
         284 => "eventfd", 290 => "eventfd2", 291 => "epoll_create1", 213 => "epoll_create", // SELFBUILD2
-        86 => "link", 137 => "statfs", 138 => "fstatfs", 265 => "linkat", 280 => "utimensat", // SELFBUILD7
+        86 => "link", 137 => "statfs", 138 => "fstatfs", 265 => "linkat", 280 => "utimensat", 235 => "utimes", 261 => "futimesat", // SELFBUILD7
         25 => "mremap", 309 => "getcpu", 28 => "madvise", // SELFBUILD5
         _ => "?",
     }

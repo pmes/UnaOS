@@ -198,8 +198,11 @@ pub fn mode(x: &Ext) -> u32 {
 // statx
 // ---------------------------------------------------------------------------------------------
 
-/// `(mode, size, ino, times)` of an open descriptor, for `fstat` and `statx`; 0 = the medium keeps none.
-pub fn fd_meta(p: &LinuxProc, fdn: u64) -> Result<(u32, u64, u64, super::meta::Times), i64> {
+/// `(mode, size, ino, times)`; times of 0 = the medium keeps none.
+pub type Meta = (u32, u64, u64, super::meta::Times);
+
+/// Of an open descriptor.
+pub fn fd_meta(p: &LinuxProc, fdn: u64) -> Result<Meta, i64> {
     let none = super::meta::Times::default();
     let d = sys::get(p, fdn).ok_or(-EBADF)?;
     let k = fd::lk(&d.k);
@@ -219,34 +222,29 @@ pub fn fd_meta(p: &LinuxProc, fdn: u64) -> Result<(u32, u64, u64, super::meta::T
     })
 }
 
+/// The same of the name `path` at `dirfd`, or with `empty` and no name of `dirfd` itself. `stat` (4), `lstat` (6), `newfstatat` (262)
+/// and `statx` (332) all answer from here and `fstat` (5) from [`fd_meta`], so no two of them can tell a file's times apart (SR10807).
+pub fn meta_at(p: &LinuxProc, dirfd: i64, path_va: u64, empty: bool) -> Result<Meta, i64> {
+    let full = if empty && p.asp.read_cstr(path_va, 2).is_some_and(|s| s.is_empty()) {
+        if dirfd as i32 as i64 != sys::AT_FDCWD {
+            return fd_meta(p, dirfd as i32 as u32 as u64);
+        }
+        p.cwd.clone()
+    } else {
+        sys::resolve(p, dirfd, path_va)?
+    };
+    let (dir, size, times) = sys::stat_meta(&full, &p.principal)?; // PATHAUTH3 R2.3 (SR10269): one ask, as the program's person
+    Ok((super::dev::mode(&full, dir, &p.principal), size, sys::ino_of(&full), times))
+}
+
 /// `statx(dirfd, path, flags, mask, buf)` (332) — the `struct statx` std's `fs::metadata` prefers. Answers STATX_BASIC_STATS
 /// (`0x7ff`): type+mode, nlink 1, uid/gid 0, ino, size, blocks, and atime/mtime/ctime where the medium keeps them, with nanoseconds on UnaFS.
 fn statx(p: &mut LinuxProc, a: [u64; 6]) -> i64 {
     const AT_EMPTY_PATH: u64 = 0x1000;
     let (dirfd, path_va, flags, buf) = (a[0] as i32 as i64, a[1], a[2], a[4]);
-    let Some(path) = p.asp.read_cstr(path_va, 4096) else { return -EFAULT };
-    let (mode, size, ino, times) = if path.is_empty() {
-        if flags & AT_EMPTY_PATH == 0 {
-            return -ENOENT;
-        }
-        if dirfd == sys::AT_FDCWD {
-            (0o040755, 0, sys::ino_of(&p.cwd), Default::default())
-        } else {
-            match fd_meta(p, dirfd as u64) {
-                Ok(m) => m,
-                Err(e) => return e,
-            }
-        }
-    } else {
-        let full = match sys::resolve(p, dirfd, path_va) {
-            Ok(f) => f,
-            Err(e) => return e,
-        };
-        let (dir, size, mt) = match sys::stat_meta(&full, &p.principal) {
-            Ok(v) => v, // PATHAUTH3 R2.3 (SR10269): the mtime from the same ask as the program's person
-            Err(e) => return e,
-        };
-        (super::dev::mode(&full, dir, &p.principal), size, sys::ino_of(&full), mt)
+    let (mode, size, ino, times) = match meta_at(p, dirfd, path_va, flags & AT_EMPTY_PATH != 0) {
+        Ok(m) => m,
+        Err(e) => return e,
     };
     let mut s = [0u8; 256];
     s[0..4].copy_from_slice(&0x7ffu32.to_le_bytes()); // stx_mask = STATX_BASIC_STATS

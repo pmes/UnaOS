@@ -369,6 +369,9 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
             if flags & O_CREAT == 0 || e != -ENOENT { // SR10299: nothing is created over a name the volume did not answer for
                 return e;
             }
+            if super::dev::ours(&full) {
+                return -EACCES; // SR10807
+            }
             if let Err(e) = vfs(|mt| mt.create(&full, NodeKind::File, &who)) {
                 return acl_errno(e); // PATHAUTH2 (SR10257): created AS the person (it carries their row)
             }
@@ -400,19 +403,9 @@ pub fn ino_of(path: &str) -> u64 {
     crate::fs::openobj::ino_at(path) // PATHAUTH3 R2.14 (SR10269): the object's identity, the number fstat gives its pin
 }
 
-fn stat_path(p: &LinuxProc, dirfd: i64, path_va: u64, buf: u64) -> i64 {
-    let full = match resolve(p, dirfd, path_va) {
-        Ok(f) => f,
-        Err(e) => return e,
-    };
-    match stat_meta(&full, &p.principal) {
-        Ok((dir, size, times)) => put_stat(p, buf, super::dev::mode(&full, dir, &p.principal), size, ino_of(&full), times),
-        Err(e) => e,
-    }
-}
-
-fn fstat(p: &LinuxProc, fd: u64, buf: u64) -> i64 {
-    match super::sys3::fd_meta(p, fd) {
+/// `stat`, `lstat`, `fstat` and `newfstatat` are this one answer (SR10807).
+fn stat_out(p: &LinuxProc, m: Result<super::sys3::Meta, i64>, buf: u64) -> i64 {
+    match m {
         Ok((mode, size, ino, times)) => put_stat(p, buf, mode, size, ino, times),
         Err(e) => e,
     }
@@ -878,6 +871,9 @@ fn do_access(p: &LinuxProc, dirfd: i64, path_va: u64, mode: u64) -> i64 {
 
 /// Does the program's person hold WRITE there? `-EACCES`, or `-EAGAIN` for a volume that stayed busy (never a refusal).
 fn may_write(full: &str, who: &str, intent: crate::fs::pathauth::Intent) -> Result<(), i64> {
+    if super::dev::ours(full) {
+        return Err(-EACCES); // SR10807
+    }
     vfs(|mt| crate::fs::pathauth::may_write(mt, full, who, intent)).map_err(|e| errno(e, -EACCES))
 }
 
@@ -1000,15 +996,9 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
             p.fds[a[0] as usize] = None; // dropping the last Arc<Desc> of a pipe end is the EOF/EPIPE edge
             0
         }
-        4 | 6 => stat_path(p, AT_FDCWD, a[0], a[1]),
-        5 => fstat(p, a[0], a[1]),
-        262 => {
-            // newfstatat(dirfd, path, buf, flags)
-            if a[3] & AT_EMPTY_PATH != 0 && p.asp.read_cstr(a[1], 2).is_some_and(|s| s.is_empty()) {
-                return fstat(p, a[0], a[2]);
-            }
-            stat_path(p, a[0] as i64, a[1], a[2])
-        }
+        4 | 6 => stat_out(p, super::sys3::meta_at(p, AT_FDCWD, a[0], false), a[1]),
+        5 => stat_out(p, super::sys3::fd_meta(p, a[0]), a[1]),
+        262 => stat_out(p, super::sys3::meta_at(p, a[0] as i64, a[1], a[3] & AT_EMPTY_PATH != 0), a[2]),
         7 => do_poll(p, a[0], a[1], a[2] as i32 as i64),
         271 => {
             // ppoll(fds, n, timespec*, sigmask, sz)

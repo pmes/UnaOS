@@ -116,13 +116,34 @@ pub(super) fn set_times(pin: &ObjRef, who: &str, t: [Time; 2]) -> i64 {
     r.map_or_else(|e| sys::errno(e, -EPERM), |_| 0)
 }
 
-/// `utimensat(dirfd, path, times, flags)`; `path` NULL = the open file `dirfd` (`futimens`).
-fn utimensat(p: &LinuxProc, dirfd: i64, path: u64, va: u64, flags: u64) -> i64 {
+/// The two times of `utimes` and `futimesat`: seconds and microseconds, and no word for "now" or "keep" but a NULL for both now.
+fn times_us(p: &LinuxProc, va: u64) -> Result<[Time; 2], i64> {
+    let mut b = [0u64; 4];
+    for (i, w) in b.iter_mut().enumerate() {
+        let mut one = [0u8; 8];
+        if va == 0 {
+            return Ok([Time::Now; 2]);
+        }
+        if !va.checked_add(8 * i as u64).is_some_and(|at| p.asp.copy_in(at, &mut one)) {
+            return Err(-EFAULT);
+        }
+        *w = u64::from_le_bytes(one);
+    }
+    let one = |s: u64, us: u64| match us {
+        0..=999_999 => Ok(Time::At(if (s as i64) < 0 { Stamp::default() } else { Stamp { secs: s, ns: us as u32 * 1000 } })),
+        _ => Err(-EINVAL),
+    };
+    Ok([one(b[0], b[1])?, one(b[2], b[3])?])
+}
+
+/// `utimensat(dirfd, path, times, flags)`, `futimesat(dirfd, path, times)` and `utimes(path, times)`; `path` NULL = the open file
+/// `dirfd` (`futimens`).
+fn utimensat(p: &LinuxProc, dirfd: i64, path: u64, t: Result<[Time; 2], i64>, flags: u64) -> i64 {
     let dirfd = dirfd as i32 as i64;
     if flags & !AT_SYMLINK_NOFOLLOW != 0 {
         return -EINVAL;
     }
-    let t = match times(p, va) {
+    let t = match t {
         Ok(t) => t,
         Err(e) => return e,
     };
@@ -233,7 +254,10 @@ pub fn handle(p: &LinuxProc, nr: u64, a: [u64; 6]) -> Option<i64> {
         265 => linkat(p, (a[0] as i32 as i64, a[1]), (a[2] as i32 as i64, a[3]), a[4]),
         137 => statfs(p, a[0], a[1]),
         138 => fstatfs(p, a[0], a[1]),
-        280 => utimensat(p, a[0] as i32 as i64, a[1], a[2], a[3]),
+        280 => utimensat(p, a[0] as i64, a[1], times(p, a[2]), a[3]),
+        261 => utimensat(p, a[0] as i64, a[1], times_us(p, a[2]), 0), // SR10807
+        235 if a[0] == 0 => -EFAULT,
+        235 => utimensat(p, sys::AT_FDCWD, a[0], times_us(p, a[1]), 0),
         318 => getrandom(p, a[0], a[1], a[2]),
         _ => return None,
     })

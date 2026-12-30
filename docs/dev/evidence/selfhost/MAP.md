@@ -49,22 +49,28 @@ was printed during rung 5, which was then counted as failed; that this is the re
 ## 3. The steps, in order
 
 ### a. cargo
-Needs: a cargo that runs on UnaOS. Exists: none. **No arroyo recipe stages a cargo**; rustc is staged, cargo is not.
-A recipe for the tree's own pin (`nightly-2026-10-26`) would fetch
-`https://static.rust-lang.org/dist/2026-10-26/cargo-nightly-x86_64-unknown-linux-musl.tar.xz`,
-sha256 `2b6574ad5c388448c7c107ac17fb888a91640f90ced296069a2aab3233445534` (from the local rustup manifest, which gives no size).
-The staged rustc is another nightly (2026-07-15, 1.99.0) than the tree's pin (1.101.0). Building the tree needs the pin's rustc too:
-`rustc-nightly-x86_64-unknown-linux-musl.tar.xz` of 2026-10-26, sha256 `3d491411df85acc0e1e86446736457868ecb98566c7d9c9db7d8478029ddb100`.
+Runs since round 2. `./arroyo` stages cargo, rustc, std and rust-src of the tree's own pin, `nightly-2026-10-26`, each by sha256
+(SR10798: cargo 12,184,716 bytes, rustc 109,484,884 bytes as fetched). `tests selfbuild7` builds a workspace offline:
+a library, a proc-macro, and a program with a build script, five units; and runs the program.
 
-From the kernel side: about 130 syscalls are answered; every other one gets `-ENOSYS` and one `[linuxabi] enosys nr=` line. A strace of a small
-offline cargo build on the host used three that linuxabi lacks: `utimensat` (280), `linkat` (265), `statfs` (137). Also: `fstat` by
-descriptor gives mtime 0 and path mtimes are whole seconds, which cargo's freshness check reads; there is no `/dev/null`.
-At most 16 processes and 12 threads live at once. A fork is copy-on-write but copies page tables and the loader's tables, about 3 MB for a
-rustc. A pipe holds 64 KiB. The host-side list comes from the cloud's exec-rmbp-selfsurf.
+- **Linker.** cargo's configuration names `/apps/LLD.LNX` (static PIE) in place of `cc`. The kernel's log shows it started for the
+  proc-macro (a shared object) and for the build script. The `gcc-ld/ld.lld` wrapper is not used.
+- **Not answered.** A build meets two numbers that get `-ENOSYS`: 324 `membarrier` (each rustc) and 326 `copy_file_range` (cargo,
+  once). Both programs go on without.
+- **Record locks.** SQLite, in which cargo keeps its last-use data, asks for `fcntl` locks. They were refused and cargo warned `disk I/O error`;
+  answered since SR10803.
+- **Limits.** 16 processes and 64 threads live at once. A fork is copy-on-write but copies page tables and the loader's tables,
+  about 3 MB for a rustc. A pipe holds 64 KiB.
+- **Existence before permission.** `mkdir` on a folder that is there is EEXIST whatever the parent's rights (SR10804). std's
+  `create_dir_all` failed for any target directory straight in the home folder.
 
 ### b. An offline build
 Needs: every crate on the disk. Exists: no vendor folder. The kernel workspace has 87 packages, 45 from the registry, 32 MB unpacked, none from
 git. rust-src for build-std is 80 MB.
+
+The packer (exec-rmbp-selfcard) leaves `docs/dev/evidence` out of SRC.TGZ: 151.5 MB, 5,169 files. By the cloud's count 20 test files
+(aether, doc_core, vugface_core, vug-view) compile evidence files in, so those tests do not build from a card's source. No product code does.
+Not cured.
 
 The two lists side by side, for the x86_64 kernel, the bootloader and the builder (ours by `cargo tree --offline --locked`,
 2026-12-30; the cloud's is `docs/dev/evidence/selfhost-cloud/offline.md` at 715290e13):
@@ -92,8 +98,33 @@ toolchain 530 MB, kernel and program output 392 MB: about 1.3 GB, so it fits. Th
 kernel is 20 MB, under the 128 MiB bound of `ftruncate`.
 Speed is the weak point. In the guest a program file was read at about 2.7 MiB/s (818320 bytes in 285 ms), and the volume's small commits
 wrote about 2.3 MiB/s (112 commits, 10.6 MiB). The rustc driver alone is 232 MB. These are QEMU figures, not the MacBook's SSD.
-`rustc hello.rs` took 178 s in the guest and 0.14 s on the host, with 48200 file page faults over rung 6. How much of that is
-the disk and how much is the fault path was not split.
+`rustc hello.rs` took 178 s in the guest and 0.14 s on the host in round 1. Split by phase in round 2 (`cost.rs`, SR10795), one
+compile and link of hello with std on the 26 October toolchain, KVM, 6 GB guest, one run each; ms, and disk commands of one
+512-byte sector each (`drivers/ahci.rs:684`):
+
+| | first: none kept | first: warm | now: cold | now: warm |
+|---|---|---|---|---|
+| total ms | 192634 | 106205 | 130919 | **36111** |
+| page faults, ms (count) | 94397 (29389) | 40548 (29373) | 93703 (28582) | 5401 (28594) |
+| of these, reading pages (reads) | 74405 (22476) | 36045 (6521) | 81973 (7344) | 3719 (1200) |
+| all calls, ms (count) | 96868 (4033) | 65064 (4027) | 36460 (4344) | 30135 (4571) |
+| munmap (the output's write-back) | 50782 | 34583 | 9044 | 5471 |
+| readlink | 15071 | 10557 | 2747 | 2603 |
+| open + openat | 9732 | 7007 | 8423 | 8064 |
+| stat | 6016 | 4222 | 3200 | 3024 |
+| ftruncate | 2787 | 2008 | 3661 | 2991 |
+| execve (with the loader) | 8139 | 3723 | 4725 | 3492 |
+| getdents64 | 1413 | 1042 | 1431 | 1432 |
+| **disk commands** | 1256588 | 975227 | 678464 | **214344** |
+
+"First" and "now" are two boots; other builds loaded the host more in the second (load 11 to 12), so the disk commands compare
+better than the ms. Cured: a file's pages and a name's answer are kept, a mapped file's changed pages go home in runs of 256.
+Left in the warm run: 0.17 ms of wall time for each disk command. The driver's one sector a command is with the storage builder
+(exec-storage); this table is what its gain is read against. The target of 10 s is not met.
+
+A cargo build of the five units took 389 s in the same guest with one job (2,343,104 disk commands). By call: `sendfile` 133 s for 33
+calls, `open` 52 s, `execve` 25 s, `stat` 23 s. `sendfile` is how std copies a file; it wrote 4 KiB at a time, and each write
+is a commit of the volume. A piece is 256 KiB since, and in the next boot the same build took 326 s with 1,597,066 disk commands, `sendfile` 14 s.
 
 ### e. External tools
 Left to the cloud's exec-rmbp-selftools.
@@ -109,9 +140,11 @@ Pi 4: can take a kernel built on an x86 UnaOS (cross build), not build one.
 Orin: the same. A native build needs the personality ported and the aarch64 musl toolchain staged.
 
 ### h. Security
-Holds today: every file call goes through the volume's access rules as the signed-in person (`anon` without a session); no network sockets; no device
-files; a file mapping cannot be writable and executable.
-Open: `getrandom` is a xorshift over the clock and is not fit for keys; addresses are not randomised; RELRO is not re-protected; `getuid` answers 0, so a program
+Holds today: every file call goes through the volume's access rules as the signed-in person (`anon` without a session); no network sockets; of device
+files only `/dev/null`, `/dev/zero` and, with a hardware source of random numbers, `/dev/urandom`; a file mapping cannot be writable and executable.
+`getrandom` draws from the kernel's generator (`rand::drbg_fill`); where the processor has no RDRAND, as in QEMU's `qemu64`, that is seeded from timing jitter
+and there is no `/dev/urandom`.
+Open: addresses are not randomised; RELRO is not re-protected; `getuid` answers 0, so a program
 believes it is root. A build script and a proc-macro run any code as the person, with the person's whole home: a build should
 get a principal that sees only its source and output folders. A built kernel must be checked before it is installed, and the old one kept bootable.
 
@@ -125,7 +158,7 @@ Needs: the kernel image written to the boot partition from UnaOS, the old one ke
 
 ## 4. The next three rungs
 
-**SELFBUILD7: rustc is dependable, then cargo runs.** First line of the work: no recipe stages a cargo. Goal: rustc compiles hello ten times out of ten,
+**SELFBUILD7: rustc is dependable, then cargo runs.** (Round 2; the ledger has the result.) Goal: rustc compiles hello ten times out of ten,
 and the staged cargo builds a two-crate project with a build script, offline. Work: FIONBIO, the E0463 fault, `utimensat`, `linkat`, `statfs`,
 mtime by descriptor, the cargo recipe. Size: medium.
 `:: SELFBUILD7: rustc_runs=10/10 cargo_version=ok build=ok crates=2 build_rs=ok fresh=ok enosys=[] ms=<n> -> PASS ::`
