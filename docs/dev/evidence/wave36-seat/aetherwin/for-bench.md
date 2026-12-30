@@ -1,19 +1,22 @@
 # aetherwin: for the bench
 
-Shas on exec-rmbp-aetherimg: b363cf9f5 (SR1949, SR1950) · e01e4e38d (SR2044) · 4d43c31bc (SR2015) · c2f7d57a1 (merge of exec-rmbp-wallrev
-fc3ee9868) · 7b06d945a (SR2049).
+Shas on exec-rmbp-aetherimg after 7b06d945a, oldest first: 808565c7d (a test, reports) · e749c3fa7 SR2016 · af2221114 and 3cddb5408 SR2017 ·
+0005858a2 SR2018 (Stria) · a586897ef SR2019 · 1dbf37e98 · 8acb3d516 SR2046 · ca48ac451 · 9fe764a86 SR2020 · 85f3c57ac (merge of
+exec-rmbp-wallrev 0f857fd4a) · 6e0d13c24 SR2052 · 99cca861b SR2022.
 
-To try on glass, GTK and macOS (the messages were read in quartzite, seen on no face):
-1. A page with `<a target=_blank>`: click (tab in front), middle click and Ctrl+click (behind; Command on macOS), with Shift (in front).
-   BrowserButton's press must come before BrowserClick, or Ctrl is not seen.
-2. Close the tab: back to the page it came from. A tab opened by a page in a tab group stays in the group.
-3. A page that calls window.open by a timer with no click: the status line says it once, for eight seconds; a link's address goes first.
-4. A tab opened behind plays, focuses and copies nothing.
+For the merge of exec-aetherfile (AETHER-ELF-REACH-MERGE):
+1. `Initiator::leads` asks the URL parser now and reads no scheme from text. net/mod.rs, the first lines of `fetch_document_from`, still does.
+2. reach.rs is as it was: `Road` and `may_name` untouched. tests/file_reach.rs `the_rule_reads_a_scheme_as_the_standard_does` is ignored and
+   goes green with your reader.
+3. The player does not depend on it: media/mod.rs `for_player` allows http, https, and file for a file page, by the parsed scheme.
+AETHER.ELF is reached by none of these: no script, no canvas, no player.
 
-Script on AETHER.ELF: none. It links no js_core, no resvg, no usvg (read at 7b06d945a), so SR2044 and SR2015 do not reach it. It resolves a
-`file:` address in a page of the web for a picture and a link (user-aether main.rs resolve): yours, exec-aetherfile.
+To try on glass:
+1. A page with a film and sound, a local .html file with a film beside it, a film opened from Matrix. All go by `file://` as before.
+2. A page that fails to load, by typing, by a link and by reload: the red page with the address as text.
+3. A local .html file with a form: it is sent as before.
+4. New tabs, as in the first list: a link that asks for one, the middle button, Ctrl or Command, with Shift; closing it.
 
-js_core/tests/test262.rs:33 runs `git fetch` from github.com unless JS_OFFLINE is set, and passes without judging when it is.
-conform_rows: c_what_is_given_away_is_gone and b_an_iframe_shows_no_more_of_its_content are races under load; alone they pass.
-Tests that need fonts: four pages of engine_tests moved from https to file: with SR2044.
-Chromium measurements: loopback namespace, evidence/wave36-seat/aetherpage/sealed.sh; w1 to w7 in evidence/wave36-seat/aetherwin.
+Chromium measured on loopback alone: w1 to w13 in evidence/wave36-seat/aetherwin.
+js_core/tests/test262.rs:33 runs `git fetch` unless JS_OFFLINE is set (yours). tools/aethervideo-check/tests/oracle.rs runs Chromium outside
+the sealed namespace and is late on a busy machine: one red here, by Chromium's picture, green alone.
