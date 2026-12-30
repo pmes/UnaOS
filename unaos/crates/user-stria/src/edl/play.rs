@@ -91,7 +91,7 @@ fn fitted(tl: &Timeline, p: &Parts, runs: usize, pic: (u32, u32), room: usize) -
 
 /// What the admission counts of `tl` over its open reels: the decode runs at once (R4.3: 4 whenever a mix or a stack is
 /// scheduled, else the video tracks, at most 4), the bytes outside the core (every reel's cost, what the runs hold of the
-/// largest table, the face's own share; `None` on overflow), and the steps.
+/// largest table, the face's own share and the worker's stack; `None` on overflow), and the steps.
 fn weigh(tl: &Timeline, end: i64, reels: &Reels) -> Result<(Vec<timeline_core::schedule::Step>, usize, Option<usize>), timeline_core::schedule::ScheduleError> {
     let steps = timeline_core::schedule::schedule(&tl.playing(), 0..end, reels)?;
     let mixed = steps.iter().any(|s| s.kind == Kind::Video && (s.vmix.is_some() || s.stack != timeline_core::schedule::NO_STACK));
@@ -101,7 +101,7 @@ fn weigh(tl: &Timeline, end: i64, reels: &Reels) -> Result<(Vec<timeline_core::s
     // layer and a crossfade's under layer, render.rs `SoundState`)
     let sounds = 2 * tl.tracks.iter().filter(|t| t.kind == Kind::Audio).count();
     let held = reels.reels.iter().map(|r| crate::reader::table_cost(&r.demux, runs + sounds, sounds)).max().unwrap_or(0);
-    let files = reels.reels.iter().try_fold(budget::add(held, budget::FACE).unwrap_or(usize::MAX), |t, r| t.checked_add(r.cost));
+    let files = reels.reels.iter().try_fold(budget::add(held, budget::FACE + crate::sys::THREAD_STACK).unwrap_or(usize::MAX), |t, r| t.checked_add(r.cost));
     Ok((steps, runs, files))
 }
 
@@ -247,6 +247,10 @@ pub struct Player {
     lent_b: usize,
     /// One picture is owed while paused: a seek, a resize or an edit changed what stands under the playhead.
     still: bool,
+    /// Its renderer is under way.
+    drawing: Option<Drawing>,
+    /// The last pass's picture was not there yet.
+    owed: bool,
     /// The shuttle's rate (1, or 2 / 4 / 8 forward, which has no sound).
     pub rate: i64,
     /// The timeline the renderers are built over, as [`played`] reads it.
@@ -264,6 +268,18 @@ pub struct Player {
     /// Why it stopped, or that parts were damaged, in words for the window: main.rs takes it once.
     pub say: Option<String>,
 }
+
+/// A still picture being made: the tick its renderer goes to, and since when (wall ms) another one is asked for.
+#[derive(Clone, Copy)]
+struct Drawing {
+    t: i64,
+    turned: Option<u64>,
+}
+
+/// A still that is under way is left for another place after this long (ms), so that what a person did last is on its way within
+/// 100 ms; a place up to `ON_MS` further on is reached by the same renderer.
+const TURN_MS: u64 = 80;
+const ON_MS: u64 = 1_000;
 
 /// The open's refusal: its reason (the wire) and its words (the window).
 fn refuse(reason: String, say: String) -> Refusal {
@@ -327,6 +343,9 @@ impl Player {
             }
         }
         reels.sync(tl, room.saturating_sub(need));
+        if !reels.staff() {
+            return Err(refuse(String::from("thread"), String::from(budget::words::EDIT_THREAD)));
+        }
         let tb = tl.tb;
         let built = played(tl);
         let adm = Admission { need, room, budget_b, runs, raster };
@@ -358,6 +377,8 @@ impl Player {
             fit_said: SizePolicy::Letterbox,
             lent_b: 0,
             still: false,
+            drawing: None,
+            owed: false,
             rate: 1,
             built,
             meters: None,
@@ -403,7 +424,7 @@ impl Player {
     /// scaled as they were), and a still picture is drawn again.
     pub fn resized(&mut self, pic: (u32, u32)) {
         self.parts.pic = pic;
-        self.still = true;
+        self.still = true; // one under way at this raster goes on: it is drawn for the window as it is then
         let (raster, sm) = fitted(&self.st.timeline, &self.parts, self.adm.runs, pic, self.adm.room);
         if raster == self.opt.raster {
             return;
@@ -414,6 +435,7 @@ impl Player {
         }
         (self.opt.raster, self.adm.raster, self.adm.need) = (raster, raster, sm.need);
         self.adm.budget_b = self.adm.room.saturating_sub(sm.outside).saturating_sub(sm.slack);
+        self.drawing = None;
         if self.playing {
             self.restart(self.now_t, now_ms());
         }
@@ -442,7 +464,7 @@ impl Player {
                 self.adm.budget_b = self.adm.room.saturating_sub(sm.outside).saturating_sub(sm.slack);
             }
         }
-        (self.stopped, self.still) = (None, true);
+        (self.stopped, self.still, self.drawing) = (None, true, None);
         let t = self.st.playhead;
         if self.playing {
             self.restart(t, now_ms());
@@ -484,6 +506,9 @@ impl Player {
     pub fn lend(&mut self, per_px: usize) -> Result<(), String> {
         let small = Options { raster: Some((1, 1)), ..self.opt };
         self.r = Renderer::new(&self.st.timeline, 0..self.end, &self.reels, &self.reels, Budget::bytes(0), small).map_err(|e| render_refusal(e).say)?;
+        self.drawing = None;
+        self.reels.settle();
+        self.reels.offline();
         self.reels.sync(&self.st.timeline, 0);
         let (w, h) = self.parts.prog;
         let enc = budget::mul(budget::mul(w as usize, h as usize).unwrap_or(usize::MAX), per_px);
@@ -507,6 +532,7 @@ impl Player {
     pub fn lent_back(&mut self) {
         self.reels.sync(&self.st.timeline, self.adm.room.saturating_sub(self.adm.need));
         (self.still, self.stopped, self.ended) = (true, None, false);
+        self.reels.pass();
     }
 
     /// A picture is due on this pass or the next: the editor's scans wait.
@@ -515,26 +541,45 @@ impl Player {
     }
 
     /// The picture under a playhead that stands still, by a renderer of its own. `true` = the window's picture changed.
-    fn draw_still(&mut self, win: &mut Win) -> bool {
+    /// While its picture is being decoded it stays owed, and the next pass goes on with it.
+    fn draw_still(&mut self, now: u64, win: &mut Win) -> bool {
+        self.still = false;
         if self.end <= 0 {
+            self.drawing = None;
             win.black(); // every clip is gone
             return true;
         }
-        let t = self.now_t.clamp(0, (self.end - 1).max(0));
-        let mut r = match self.renderer(t..self.end) {
-            Ok(r) => r,
+        let want = self.now_t.clamp(0, (self.end - 1).max(0));
+        let (t, turned) = match self.drawing {
+            Some(d) if d.t == want || (d.t < want && ms_of(want - d.t, self.tb) <= ON_MS) => (want, None),
+            Some(d) if now.saturating_sub(d.turned.unwrap_or(now)) < TURN_MS => (d.t, d.turned.or(Some(now))),
+            _ => {
+                match self.renderer(want..self.end) {
+                    Ok(r) => self.r = r, // the one before stops here
+                    Err(e) => {
+                        self.stop_on(want, &e);
+                        return true;
+                    }
+                }
+                (want, None)
+            }
+        };
+        self.drawing = Some(Drawing { t, turned });
+        let mut sink = WinOut { win, tl: &self.st.timeline, said: &mut self.fit_said, tap: None, shown: false };
+        let v = self.r.video(&mut self.reels, Some(t), &mut sink);
+        let shown = sink.shown;
+        match v {
+            Ok(Video::Waiting { .. }) => self.still = true,
+            Ok(_) => {
+                self.reels.stepped();
+                self.drawing = None;
+                self.still = t != want;
+            }
             Err(e) => {
+                self.drawing = None;
                 self.stop_on(t, &e);
                 return true;
             }
-        };
-        let mut sink = WinOut { win, tl: &self.st.timeline, said: &mut self.fit_said, tap: None, shown: false };
-        let v = r.video(&mut self.reels, Some(t), &mut sink);
-        let shown = sink.shown;
-        self.r = r;
-        if let Err(e) = v {
-            self.stop_on(t, &e);
-            return true;
         }
         shown
     }
@@ -561,7 +606,7 @@ impl Player {
             m.open();
         }
         self.refusals_said = 0;
-        self.ended = false;
+        (self.ended, self.drawing, self.owed) = (false, None, false);
     }
 
     fn stop_on(&mut self, out_t: i64, e: &render::Error) {
@@ -604,8 +649,10 @@ impl Player {
     /// One pass of the program's loop. `true` = the window's picture changed.
     pub fn tick(&mut self, now: u64, win: &mut Win) -> bool {
         if !self.playing || self.ended {
-            return core::mem::take(&mut self.still) && self.draw_still(win);
+            self.reels.pass();
+            return self.still && self.draw_still(now, win);
         }
+        self.reels.pass();
         self.still = false;
         // 1. the stream, once per renderer
         if let Some((rate, ch)) = self.r.format() {
@@ -684,6 +731,10 @@ impl Player {
         if shown {
             self.shown += 1;
         }
+        self.owed = matches!(v, Video::Waiting { .. });
+        if !self.owed {
+            self.reels.stepped();
+        }
         // 5. the budget's refusals, named once each
         let all = self.r.refusals();
         let fresh: Vec<render::Refusal> = all[self.refusals_said.min(all.len())..].to_vec();
@@ -741,6 +792,7 @@ impl crate::Play for Player {
         } else {
             self.playing = false;
             self.audio_stop();
+            self.still |= core::mem::take(&mut self.owed); // the picture it stopped before
         }
     }
     fn seek(&mut self, ms: u64) {

@@ -245,7 +245,7 @@ enum PlaneData {
     U16([Vec<u16>; 3]),
 }
 
-/// STRIAHOME C2: one decoded picture the EDL source holds (`edl::source::Pic = Rc<Planes>`, the render core's
+/// STRIAHOME C2: one decoded picture the EDL source holds (`edl::source::Pic = Arc<Planes>`, the render core's
 /// `Picture`): its planes at its own size, its presentation time and the track's colour it converts by.
 pub struct Planes {
     pub pts_ns: i64,
@@ -285,7 +285,7 @@ fn tight<T: Copy>(p: &yuv_core::Picture<'_, T>, cw: usize, ch: usize) -> Option<
 }
 
 /// STRIAHOME: what one held picture of a `w x h` track of `codec` costs in this heap (the render core's
-/// `VideoFacts::pic_bytes`, DESIGN R2.2): its three plane classes plus the `Rc` box — `u8` planes for VP8 and 8-bit
+/// `VideoFacts::pic_bytes`, DESIGN R2.2): its three plane classes plus the `Arc` box — `u8` planes for VP8 and 8-bit
 /// H.264, `u16` for VP9, AV1 and H.264 whose avcC `profile_idc >= 110`. A 4:4:4 stream is learnt only at its first
 /// picture; `Planes::bytes` then reports the real cost.
 pub fn pic_cost(codec: &Codec, config: &[u8], w: u32, h: u32) -> usize {
@@ -334,7 +334,7 @@ impl Planes {
         Some(Planes { pts_ns, w: w as u32, h: h as u32, cw, ss, mono, bit_depth, colour: how.0, up: how.1, data, _held: Some(held) })
     }
 
-    /// What holding it costs in this heap: the class of each plane allocation plus the `Rc` box (DESIGN R2.2).
+    /// What holding it costs in this heap: the class of each plane allocation plus the `Arc` box (DESIGN R2.2).
     pub fn bytes(&self) -> usize {
         let planes = match &self.data {
             PlaneData::U8(d) => d.iter().map(|v| if v.is_empty() { 0 } else { class(v.len()) }).sum::<usize>(),
@@ -623,9 +623,6 @@ impl VDec {
 
     /// [`Self::each_in`] within the packet's share of the film's work.
     fn each<R>(&mut self, data: &[u8], pts_ns: i64, f: &mut dyn FnMut(PicRef<'_>, i64, How) -> R) -> Result<Option<R>, Refused> {
-        if !crate::sys::on_worker() {
-            crate::input::packet();
-        }
         let room = self.room.with_work(self.allow.packet(crate::sys::now_ms()));
         match &mut self.pic {
             Pic::Vp8(d) => d.set_budget(room),

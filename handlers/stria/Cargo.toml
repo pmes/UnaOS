@@ -49,3 +49,5 @@ av1_core = { path = "../../unaos/libs/media/av1_core", features = ["std"] }
 demux_core = { path = "../../unaos/libs/media/demux_core", features = ["testkit"] }
 # CODECSIZE (LEDGER SR10637): tests/stria_ahead.rs runs STRIA.ELF's picture worker (its own file, by path) against a decoder of its own.
 budget_core = { path = "../../unaos/libs/sys/budget_core", features = ["std"] }
+# CODECSIZE (LEDGER SR10639): tests/stria_desk.rs runs its edit worker and its event store the same way.
+una-abi = { path = "../../unaos/crates/una-abi" }

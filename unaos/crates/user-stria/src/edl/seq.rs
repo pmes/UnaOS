@@ -137,7 +137,9 @@ impl Seq {
         if s.duration > q.ticks() {
             return Err(refuse("seq-length", alloc::format!("Reel {}: the edit uses {} frames, {} to {} are {}.", s.reel, s.duration, first, last, q.ticks())));
         }
-        let (w, h, _) = q.read(first).map_err(|e| refuse("seq-read", alloc::format!("Reel {}: {}", s.reel, words(&e))))?;
+        let d = q.file(first).read().map_err(|e| refuse("seq-read", alloc::format!("Reel {}: {}", s.reel, words(&e))))?;
+        q.keep(first, &d);
+        let (w, h) = (d.w, d.h);
         (q.w, q.h) = (w, h);
         let mut l = Line::new(b":: STRIA: edl reel ");
         l.put(s.reel.as_bytes()).put(b" path=").put(q.path(first).as_bytes()).put(b" codec=seq frames=").dec((last - first + 1) as i64);
@@ -210,10 +212,37 @@ impl Seq {
         Some((w, h, (*px).clone()))
     }
 
-    /// File `n` read, decoded upright, and kept when there is room for it.
-    pub fn read(&mut self, n: u64) -> Result<(u32, u32, Vec<u8>), Error> {
-        let p = self.path(n);
-        let Ok(st) = stamp(&p) else { return Err(Error::Demux(alloc::format!("{} is missing", p))) };
+    /// File `n`, to be read.
+    pub fn file(&self, n: u64) -> File {
+        File { path: self.path(n), suffix: self.suffix.clone() }
+    }
+
+    /// File `n`'s picture kept, when there is room for it.
+    pub fn keep(&mut self, n: u64, d: &Decoded) {
+        if d.rgba.len() <= self.kept.1 {
+            self.kept.put(n, d.w, d.h, Arc::new(d.rgba.clone()), d.stamp);
+        }
+    }
+}
+
+/// One file of a sequence, for whoever reads it.
+pub struct File {
+    path: String,
+    suffix: String,
+}
+
+/// A file's picture, upright, and its stamp from before it was read.
+pub struct Decoded {
+    pub w: u32,
+    pub h: u32,
+    pub rgba: Vec<u8>,
+    stamp: Option<Stamp>,
+}
+
+impl File {
+    pub fn read(&self) -> Result<Decoded, Error> {
+        let p = &self.path;
+        let Ok(stamp) = stamp(p) else { return Err(Error::Demux(alloc::format!("{} is missing", p))) };
         let bytes = read_file(p.as_bytes(), crate::FILE_CAP).map_err(|e| Error::Demux(alloc::format!("{} (code {})", p, e)))?;
         let (fmt, kind) = seq::format(&self.suffix).ok_or_else(|| Error::Decode(alloc::format!("{} is not a picture a sequence takes", p)))?;
         if pixel_core::sniff(&bytes) != Some(fmt) {
@@ -221,10 +250,7 @@ impl Seq {
         }
         let img = seq::decode(&bytes).map_err(|e| Error::Decode(alloc::format!("{}: {}", p, e)))?;
         drop(bytes);
-        if img.rgba.len() <= self.kept.1 {
-            self.kept.put(n, img.width, img.height, Arc::new(img.rgba.clone()), st);
-        }
-        Ok((img.width, img.height, img.rgba))
+        Ok(Decoded { w: img.width, h: img.height, rgba: img.rgba, stamp })
     }
 }
 

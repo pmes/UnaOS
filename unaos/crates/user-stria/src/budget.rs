@@ -82,7 +82,8 @@ fn free() -> usize {
     if n == 0 { 0 } else { 1 << n.ilog2() }
 }
 
-/// Nobody waits any more for the packet the worker decodes: a seek ([`cancel`]), or the film's end ([`leave`]).
+/// Nobody waits any more for the packet the worker decodes: a seek, a clip left ([`cancel`]), or the film's or the edit's end
+/// ([`leave`]).
 static CANCEL: AtomicBool = AtomicBool::new(false);
 static LEAVE: AtomicBool = AtomicBool::new(false);
 
@@ -94,13 +95,10 @@ pub fn leave(on: bool) {
     LEAVE.store(on, Ordering::Release);
 }
 
-/// Every decoder's meter asks this: on the worker the film's, on the window's thread the events' (input.rs).
+/// Every decoder's meter asks this. The window's thread decodes only what the program itself brought (the self-test's reel) and
+/// a poster, where no window waits.
 fn stop() -> bool {
-    if crate::sys::on_worker() {
-        CANCEL.load(Ordering::Acquire) || LEAVE.load(Ordering::Acquire) || crate::sys::ended()
-    } else {
-        crate::input::busy()
-    }
+    crate::sys::on_worker() && (CANCEL.load(Ordering::Acquire) || LEAVE.load(Ordering::Acquire) || crate::sys::ended())
 }
 
 /// What a picture decoder opened now may make and hold. Its work is set for each packet (media.rs `VDec`).
@@ -139,6 +137,8 @@ pub mod words {
     pub const FILM_NONE: &str = "Stria cannot decode the picture of this film. Colour bars stand in for it.";
     /// A film not opened: the kernel gave no thread to decode on, or the heap no stack for it.
     pub const FILM_THREAD: &str = "Stria could not start this film: there is no memory or no thread left for it. Close something and open it again.";
+    /// The same of an edit.
+    pub const EDIT_THREAD: &str = "The computer has no room to play this edit now. Close another program, then open the edit again.";
     /// STRIAEDLBADPKT: at the end of an edit that went on past packets of which some would not decode.
     pub const EDIT_DAMAGED: &str = "Some parts of this edit could not be decoded, and were not shown or heard.";
     /// The same when each of them was refused the memory or the work.

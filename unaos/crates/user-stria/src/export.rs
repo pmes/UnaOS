@@ -119,7 +119,7 @@ impl Watch {
     /// `false`: stop.
     fn go_on(&mut self, win: &mut Win, line: impl FnOnce() -> String) -> bool {
         let now = now_ms();
-        if now.saturating_sub(self.at) < LOOK_MS {
+        if now.saturating_sub(self.at) < LOOK_MS && !crate::input::left() {
             return true;
         }
         self.at = now;
@@ -152,9 +152,7 @@ pub fn run(e: &mut Edit, win: &mut Win, line: &str) -> End {
     let t = now_ms();
     e.p.set_playing(false);
     e.f.scan.drop_picture();
-    crate::input::exporting(true);
     let r = export(e, win, line, &mut w);
-    crate::input::exporting(false);
     e.p.lent_back();
     e.f.dirty = true;
     let ok = r.is_ok();
@@ -257,6 +255,11 @@ where
             Ok(rep) => return Ok((rep, silent as u32)),
             Err(f) => DriveFail::Export(f),
         },
+        // the picture it waited for was left for Escape or the close, which stand in the events still
+        Err(DriveFail::Render(_)) if crate::input::left() => {
+            w.go_on(win, String::new);
+            DriveFail::Stopped
+        }
         Err(f) => f,
     };
     let kind = fail.why();

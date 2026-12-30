@@ -532,6 +532,7 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
         res.fail("unfit-raster");
     }
     let mut off_hash: u64 = 0xcbf2_9ce4_8422_2325;
+    p.reels.offline();
     {
         let (mut pics, mut pics_n, mut runs_eq, mut runs_n, mut pcm_n) = (0usize, 0usize, 0usize, 0usize, 0usize);
         match p.renderer(0..p.end()) {

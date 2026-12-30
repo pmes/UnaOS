@@ -1,86 +1,77 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-// CODECSIZE (LEDGER SR10637): the window's events. A film decodes on a worker, so the window's thread always answers; an edit's
-// pictures decode on that thread, and one hostile packet could keep it for seconds. So its decoders ask [`busy`] whether to
-// stop: it reads the events that came meanwhile and keeps them for the loop, a close ends the program at once, and anything
-// else a person does ends a packet that has already taken long.
+// CODECSIZE (LEDGER SR10637, SR10639): the window's events. No picture decodes on the window's thread, so the loop always comes
+// back for them; only an export stays in one call for long, and it looks here ([`left`]). An event stands in the store until the
+// loop has taken it, so none is forgotten. A pointer that runs is one event, its newest place: the kernel's ring is 32 long and
+// drops what comes when it is full, so it is emptied at every look, and no run of moves stands before a key or the close.
 
-use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use una_abi::{input_ev_payload, input_ev_type, SYS_INPUT_POLL};
 
-use crate::sys::{exit, now_ms, sys};
+use crate::sys::{now_ms, sys};
 
 /// Events kept; with none free the kernel keeps the rest.
 const KEEP: usize = 64;
-/// A packet of an edit is left for a person's act from here on (an honest one is done by then).
-const LONG_MS: u64 = 500;
+/// The most events one look takes out of the kernel.
+const LOOK: usize = 256;
+/// A long call looks this often (ms).
 const LOOK_MS: u64 = 20;
 
 // all of it the window's thread's alone
 static KEPT: [AtomicU64; KEEP] = [const { AtomicU64::new(0) }; KEEP];
 static FROM: AtomicUsize = AtomicUsize::new(0);
 static TO: AtomicUsize = AtomicUsize::new(0);
-static BEGAN: AtomicU64 = AtomicU64::new(0);
 static LOOKED: AtomicU64 = AtomicU64::new(0);
-static ACT: AtomicBool = AtomicBool::new(false);
-static EXPORT: AtomicBool = AtomicBool::new(false);
 
 /// The next event, or a negative number: none.
 pub fn next() -> i64 {
+    look();
     let at = FROM.load(Relaxed);
-    if at != TO.load(Relaxed) {
-        FROM.store(at + 1, Relaxed);
-        return KEPT[at % KEEP].load(Relaxed) as i64;
+    if at == TO.load(Relaxed) {
+        return una_abi::EAGAIN;
     }
-    sys(SYS_INPUT_POLL, 0, 0, 0, 0)
+    FROM.store(at + 1, Relaxed);
+    KEPT[at % KEEP].load(Relaxed) as i64
 }
 
-/// An export runs, or no more: then only a close or Escape is an act, and the export itself answers it.
-pub fn exporting(on: bool) {
-    EXPORT.store(on, Relaxed);
-}
-
-/// A packet begins on the window's thread.
-pub fn packet() {
-    BEGAN.store(now_ms(), Relaxed);
-    ACT.store(false, Relaxed);
-}
-
-/// Whether the packet being decoded on the window's thread is to stop.
-pub fn busy() -> bool {
-    let now = now_ms();
-    if now.saturating_sub(LOOKED.load(Relaxed)) >= LOOK_MS {
-        LOOKED.store(now, Relaxed);
-        look();
-    }
-    ACT.load(Relaxed) && (EXPORT.load(Relaxed) || now.saturating_sub(BEGAN.load(Relaxed)) >= LONG_MS)
-}
-
+/// What the kernel holds, into the store.
 fn look() {
-    loop {
-        let to = TO.load(Relaxed);
-        if to - FROM.load(Relaxed) == KEEP {
+    for _ in 0..LOOK {
+        let (from, to) = (FROM.load(Relaxed), TO.load(Relaxed));
+        if to - from == KEEP {
             return;
         }
         let ev = sys(SYS_INPUT_POLL, 0, 0, 0, 0);
         if ev < 0 {
             return;
         }
-        let (ev, p) = (ev as u64, input_ev_payload(ev as u64));
-        KEPT[to % KEEP].store(ev, Relaxed);
-        TO.store(to + 1, Relaxed);
-        let export = EXPORT.load(Relaxed);
-        let act = match input_ev_type(ev) {
-            una_abi::INPUT_EV_CLOSE_REQ if !export => exit(0),
-            una_abi::INPUT_EV_CLOSE_REQ => true,
-            una_abi::INPUT_EV_KEY_DOWN => !export || p as u8 == una_abi::KEY_ESC,
-            una_abi::INPUT_EV_WIN_RESIZE | una_abi::INPUT_EV_BUTTON | una_abi::INPUT_EV_ACTION | una_abi::INPUT_EV_MENU_PICK => !export,
-            _ => false,
-        };
-        if act {
-            ACT.store(true, Relaxed);
+        let ev = ev as u64;
+        match input_ev_type(ev) {
+            una_abi::INPUT_EV_MOUSE_REL => {} // Stria goes by the place alone
+            una_abi::INPUT_EV_MOUSE_ABS if to != from && input_ev_type(KEPT[(to - 1) % KEEP].load(Relaxed)) == una_abi::INPUT_EV_MOUSE_ABS => KEPT[(to - 1) % KEEP].store(ev, Relaxed),
+            _ => {
+                KEPT[to % KEEP].store(ev, Relaxed);
+                TO.store(to + 1, Relaxed);
+            }
         }
     }
+}
+
+/// Escape or the window's close was asked for, and nobody has answered it yet. For a call that stays long: it looks itself.
+pub fn left() -> bool {
+    let now = now_ms();
+    if now.saturating_sub(LOOKED.load(Relaxed)) >= LOOK_MS {
+        LOOKED.store(now, Relaxed);
+        look();
+    }
+    (FROM.load(Relaxed)..TO.load(Relaxed)).any(|i| {
+        let ev = KEPT[i % KEEP].load(Relaxed);
+        match input_ev_type(ev) {
+            una_abi::INPUT_EV_CLOSE_REQ => true,
+            una_abi::INPUT_EV_KEY_DOWN => input_ev_payload(ev) as u8 == una_abi::KEY_ESC,
+            _ => false,
+        }
+    })
 }

@@ -71,10 +71,12 @@ extern crate alloc;
 mod ahead;
 mod bar;
 mod budget;
+mod desk;
 mod edl;
 mod export;
 mod face;
 mod input;
+mod lock;
 mod media;
 mod playback;
 mod poster;
@@ -1496,7 +1498,7 @@ pub extern "C" fn _start() -> ! {
                     t.sec = sec;
                     win.bar(&pos, &t);
                 }
-                sleep_ms(if pos.playing { 5 } else { 10 });
+                sleep_ms(if pos.playing || e.p.busy() { 5 } else { 10 });
                 continue;
             }
             Some(Cur::Film(s)) => s,

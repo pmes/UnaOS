@@ -4844,6 +4844,7 @@ dependencies = [
  "text_host",
  "timeline_core",
  "tokio",
+ "una-abi",
 ]
 
 [[package]]

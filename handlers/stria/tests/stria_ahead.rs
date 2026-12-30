@@ -10,6 +10,8 @@ extern crate alloc;
 #[path = "../../../unaos/crates/user-stria/src/ahead.rs"]
 #[allow(dead_code)]
 mod ahead;
+#[path = "../../../unaos/crates/user-stria/src/lock.rs"]
+mod lock;
 
 const STALE_MS: u64 = 250;
 

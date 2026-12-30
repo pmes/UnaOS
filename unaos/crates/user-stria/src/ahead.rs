@@ -24,12 +24,12 @@
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
-use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use budget_core::Held;
 use demux_core::{Demuxer, Packet, Track};
 
+use crate::lock::Lock;
 use crate::media::{Dst, Out, Show, VDec};
 use crate::sys::{self, now_ms, sleep_ms};
 use crate::{budget, reader, ui, Line, STALE_MS};
@@ -39,35 +39,6 @@ const DEPTH: usize = 3;
 const JUMP_MS: u64 = 1_000;
 /// Room the buffers leave alone.
 const SPARE: usize = 2 << 20;
-
-/// A value one thread at a time holds. The holder may sleep in a read, so a waiter does not spin for long.
-struct Lock<T> {
-    held: AtomicBool,
-    v: UnsafeCell<T>,
-}
-// SAFETY: `v` is reached only through `with`, by the thread that set `held`.
-unsafe impl<T> Sync for Lock<T> {}
-
-impl<T> Lock<T> {
-    fn new(v: T) -> Lock<T> {
-        Lock { held: AtomicBool::new(false), v: UnsafeCell::new(v) }
-    }
-    fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        let mut n = 0u32;
-        while self.held.swap(true, Ordering::Acquire) {
-            n += 1;
-            if n < 64 {
-                core::hint::spin_loop();
-            } else {
-                sys::leave_if_ended(); // the holder died with it
-                sleep_ms(1);
-            }
-        }
-        let r = f(unsafe { &mut *self.v.get() });
-        self.held.store(false, Ordering::Release);
-        r
-    }
-}
 
 /// What decoding has come to. `eos`: no picture is left in the file or the decoder.
 #[derive(Clone, Copy, Default)]
