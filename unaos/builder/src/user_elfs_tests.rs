@@ -122,15 +122,19 @@ fn the_window_check_says_what_the_script_said() {
 #[test]
 fn a_program_is_stamped_after_the_strip_and_a_wrong_one_is_refused() {
     let unaos = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let linked = image(&[(X, 100)], None);
-    let (plain, said) = finish(&linked, None, None).unwrap();
-    assert_eq!((plain.clone(), said), (elf_out::strip(&linked).unwrap(), format!("{} B file, {}", plain.len(), window(&linked).unwrap())));
+    let linked = crate::entry_check::tests::image(X, &[0x90; 100], &[1], 0);
+    let (plain, said) = finish("X", &linked, None, None).unwrap();
+    let runs = ":: ELFENTRY: X entry=0x10000200000 insns=100 rip_refs=0 -> PASS ::";
+    assert_eq!((plain.clone(), said), (elf_out::strip(&linked).unwrap(), format!("{} B file, {}\n{runs}", plain.len(), window(&linked).unwrap())));
+    let halts = crate::entry_check::tests::image(X, &[0xF4; 100], &[1], 0);
+    let e = finish("X", &halts, None, None).unwrap_err();
+    assert!(e.contains("cannot run at its entry") && e.contains("refused entry-insn at entry+0x0"), "{e}");
     let res = unaos.join("crates/user-midden/res");
-    let (stamped, _) = finish(&linked, Some(&res), Some("abc")).unwrap();
+    let (stamped, _) = finish("X", &linked, Some(&res), Some("abc")).unwrap();
     assert_eq!(stamped, una_res::stamp(&plain, &una_res::build_block(&res, Some("abc")).unwrap()).unwrap());
-    assert!(finish(&image(&[(0, 16385)], None), Some(&res), None).unwrap_err().contains("does not fit"));
-    assert!(finish(b"\x7fELF", None, None).is_err());
-    assert!(hello(&plain).unwrap_err().contains("no section .text"));
+    assert!(finish("X", &image(&[(0, 16385)], None), Some(&res), None).unwrap_err().contains("does not fit"));
+    assert!(finish("X", b"\x7fELF", None, None).is_err());
+    assert!(hello(&elf_out::strip(&image(&[(X, 100)], None)).unwrap()).unwrap_err().contains("no section .text"));
     let other = std::fs::read(std::env::current_exe().unwrap()).unwrap();
     if other.starts_with(b"\x7fELF\x02\x01") {
         assert!(hello(&other).unwrap_err().starts_with("does not start with _start"), "another program's .text");

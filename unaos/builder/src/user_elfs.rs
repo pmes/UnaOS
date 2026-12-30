@@ -7,7 +7,7 @@
 // The only program it starts is cargo, once for each, with the folder, RUSTFLAGS and arguments arroyo's functions gave it
 // (builder/recorded/ holds those lines and what records them). It names no linker: cargo's own configuration does. What
 // LLVM's tools, rustc, Python and una-res were started for is done here (elf_out.rs, witness_owners.rs, the una-res
-// library). Not here: the check of a program's first instructions, scripts/elf-entry-check.sh.
+// library), and so is the check of its first instructions (entry_check.rs).
 //
 // No knob changes a line. A program is written only when it has passed every check, and the old one goes first, so what
 // stands in target/ after a refusal is no older build's.
@@ -16,7 +16,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{elf_out, witness_owners};
+use crate::{elf_out, entry_check, witness_owners};
 use elf_core::sections::Image;
 use elf_core::{PT_GNU_STACK, PT_LOAD};
 use una_abi::{USER_FIXED_WINDOW_BYTES, USER_STACK_DEFAULT, USER_STACK_MAX, USER_WINDOW_BYTES, USER_XWIN_VA_X86};
@@ -181,9 +181,14 @@ fn window(elf: &[u8]) -> Res<String> {
 }
 
 /// A linked program made ready for the media: stripped, checked, stamped with its resources if it has any.
-fn finish(linked: &[u8], res: Option<&Path>, build: Option<&str>) -> Res<(Vec<u8>, String)> {
+fn finish(name: &str, linked: &[u8], res: Option<&Path>, build: Option<&str>) -> Res<(Vec<u8>, String)> {
     let elf = elf_out::strip(linked)?;
     let said = format!("{} B file, {}", elf.len(), window(&elf)?);
+    let (seen, runs) = entry_check::check(name, &elf);
+    if !runs {
+        return Err(format!("cannot run at its entry:\n{seen}"));
+    }
+    let said = format!("{said}\n{}", seen.trim_end());
     let Some(res) = res else { return Ok((elf, said)) };
     let stamped = una_res::stamp(&elf, &una_res::build_block(res, build)?)?;
     let said = format!("{said}, stamped {} B", stamped.len());
@@ -203,7 +208,7 @@ fn build(unaos: &Path, p: &Program) -> Res<()> {
     write(&syms, elf_out::symbols(&linked)?.as_bytes())?;
     let res = unaos.join("crates").join(p.krate).join("res");
     let sha = std::env::var("UNAOS_GIT_SHA").ok();
-    let (bytes, said) = finish(&linked, res.is_dir().then_some(&res), sha.as_deref())?;
+    let (bytes, said) = finish(&format!("{}-X86.ELF", p.name), &linked, res.is_dir().then_some(&res), sha.as_deref())?;
     write(&elf, &bytes)?;
     println!("   {}-X86.ELF: {said}", p.name);
     Ok(())

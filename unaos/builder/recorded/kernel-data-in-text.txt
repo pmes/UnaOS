@@ -1,0 +1,34 @@
+# Data the kernel's own assembly keeps in .text, by the symbol it stands behind (LEDGER SR2195). At these places, and only
+# these, a linear walk (x86_core) and llvm-objdump part in code objdump does not call <unknown>: objdump starts again at
+# every label, a linear walk reads on from the data. Each was looked at: messages, names and queries for the ring-3 test
+# programs, their lengths, and the build stamp.
+UNAOS_BUILD_STAMP
+unaos_user_busxm_other
+unaos_user_dmg_table
+unaos_user_msg
+unaos_user_sock2_msg
+unaos_user_sock3_msg
+unaos_user_sock3_query
+unaos_user_sock4_msg
+unaos_user_stor1wr_blob_end
+unaos_user_u10cx_name
+unaos_user_u10x_name
+unaos_user_u10x_name_end
+unaos_user_u11m2_name
+unaos_user_u11m2_pattern
+unaos_user_u11x_name
+unaos_user_u5x_msg
+unaos_user_u5x_msglen
+unaos_user_u6gx_name
+unaos_user_u6x_msg_post
+unaos_user_u6x_msg_pre_len
+unaos_user_u8x_msg2
+unaos_user_u9x_name
+zdns_blockedquery
+zdns_blockedquerylen
+zdns_builtinlen
+zdns_builtinlist
+zdns_fwdmsg
+zdns_nearquery
+zdns_realquery
+zdns_subquery
