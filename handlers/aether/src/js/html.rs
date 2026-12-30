@@ -1676,7 +1676,7 @@ fn img_natural(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 fn img_current_src(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
     let src = img_selected_url(el); // AETHERIMGNATURALSRCSET (SR1222): HTML currentSrc: the selected source's absolute url, "" when none
-    Ok(s(&src.unwrap_or_default()))
+    Ok(s(crate::images::bare(&src.unwrap_or_default())))
 }
 
 fn image_ctor(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
@@ -2271,7 +2271,7 @@ pub fn img_fetch_settled(abs: &str, ok: bool) {
 /// `sizes`, `media` or `type` (that picture's imgs).
 pub fn img_relevant_mutation(el: usize, local: &str, set: bool) {
     let imgs: Vec<usize> = with_doc(|d| match d.element(NodeId(el)) {
-        Some(e) if e.is_html("img") && (local == "src" && set || matches!(local, "srcset" | "sizes")) => vec![el],
+        Some(e) if e.is_html("img") && (local == "src" && set || matches!(local, "srcset" | "sizes" | "crossorigin")) => vec![el],
         Some(e) if e.is_html("source") && matches!(local, "srcset" | "sizes" | "media" | "type") => d.parent(NodeId(el)).filter(|&pa| d.element(pa).is_some_and(|pe| pe.is_html("picture"))).map(|pa| d.children(pa).filter(|c| d.element(*c).is_some_and(|ce| ce.is_html("img"))).map(|c| c.0).collect()).unwrap_or_default(),
         _ => Vec::new(),
     });

@@ -293,7 +293,7 @@ fn image_source(vm: &mut Vm, v: &Value) -> JsResult<Option<(u32, u32, Rc<Vec<u8>
         let tag = with_doc(|d| d.element(NodeId(el)).map(|e| e.local.clone()));
         match tag.as_deref() {
             Some("img") => {
-                let src = attr_value(el, "src").and_then(|x| dom::resolve_url(dom::node_document(el), &x));
+                let src = super::html::img_selected_url(el);
                 let theirs = src.as_deref().is_some_and(|u| crate::images::theirs(u) && crate::images::get(u).is_some());
                 own_only(vm, theirs, "image element contains")?;
                 return Ok(src.and_then(|u| crate::images::get(&u)).map(|img| (img.width(), img.height(), Rc::new(img.as_raw().clone()))));

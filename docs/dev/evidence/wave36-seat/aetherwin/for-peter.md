@@ -35,9 +35,7 @@ One new line can appear at the bottom of the window, once for each page. The wor
 - A page that opens an empty window and writes into it, as some do for printing, shows you nothing.
 - Some windows of advertisements in locked frames are refused, where Chromium opens them locked.
 - A link that runs a script or shows data made by the page itself opens nothing when it asks for a new tab.
-- A page that edits pictures from another site may say that it cannot read them, also where that site allows it. Chromium asks the
-  other site; Aether does not do that yet.
-- A page can take the tab only to web addresses. Chromium also lets it show data that the page itself made.
+- A page can take the tab only to web addresses. Chromium also lets it show data that the page itself made, and an empty page.
 - Shift and a click give a tab, not a second window. Aether has one window.
 
 ## What does not work yet

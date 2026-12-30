@@ -454,10 +454,15 @@ fn ensure_cached(src: &str) -> bool {
     let set = inflight.get_or_insert_with(HashSet::new);
     if set.insert(src.to_string()) {
         let (s, ctx) = (src.to_string(), crate::security::RequestContext::for_subresource("video", true));
+        let asking = crate::images::leave(src).map(|credentials| crate::api::asking::Asking::new(src, "video", credentials)); // SR2022
         std::thread::Builder::new()
             .name("aether-media-fetch".into())
             .spawn(move || {
-                let r = fetch_to_cache(&s, &dest, FETCH_CHUNK, ctx).map(|rep| {
+                let got = match asking {
+                    Some(a) => leave::fetch(&s, &dest, FETCH_CHUNK, a),
+                    None => fetch_to_cache(&s, &dest, FETCH_CHUNK, ctx),
+                };
+                let r = got.map(|rep| {
                     eprintln!("[AETHER] :: media cached {s} ({} bytes, ranged={}, {} requests)", rep.bytes, rep.ranged, rep.requests);
                 });
                 if let Some(set) = INFLIGHT.lock().unwrap().as_mut() {
@@ -678,6 +683,8 @@ pub fn scan(doc: &NodeRef, base: &str) -> bool {
             // AETHERDEBT SR93: media-src and mixed content (passive media autoupgrades) decide the fetch.
             let dest = if node.as_element().is_some_and(|e| e.name.local.as_ref() == "video") { "video" } else { "audio" };
             let allowed = for_player(&src, base).and_then(|u| crate::security::subresource_url(&u, dest));
+            let co = node.as_element().and_then(|e| e.attributes.borrow().get("crossorigin").map(str::to_string));
+            let allowed = allowed.map(|u| if is_remote(&u) { crate::images::kept_as(&u, co.as_deref()) } else { u }); // SR2022
             let refused = allowed.is_none();
             let src = allowed.unwrap_or(src);
             // http(s): Stria plays the cache file; the fetch may still be running. AETHERMEDIA2: under
@@ -1666,6 +1673,7 @@ pub fn clock_text(ns: i64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+mod leave;
 pub mod mse;
 pub mod tracks;
 
