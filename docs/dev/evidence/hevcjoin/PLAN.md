@@ -45,15 +45,33 @@ Row 6. 4 GiB is the number of their `for_host`, not of the decoder; ours is half
 (16,384 x 8,704, ten bits) with the six references its level allows holds some 8 GB by arithmetic: a good file, on a machine that has the room. No file of
 that size is at hand. Their tests state the 4 GiB themselves.
 
+**What the default room did, 2026-12-30.** At 07:00 the kernel's out-of-memory killer took this session: the test program `conformance` held 9.0 GB, on a
+machine where others were building. The decoder was not what held it. The test kept every frame of the stream, then their bytes, then those bytes again as one
+list. ExplicitRdpcm_B_BBC_2, 150 frames of 2560x1600, 4:4:4, 12 bits: 5.1 GB of frames and 6.8 of bytes. The decoder at the same stream, its frames taken as
+they come, counts 311 MB held at the most, and the whole process has 343 MB resident; nothing that is only counted is allocated. The test now hashes each frame as
+it comes and keeps none (SR10773).
+
+The default is still a hazard: half the free memory for one caller is too much where others work, and free memory is asked once. So a caller on a shared
+machine names its room (`Decoder::new(budget)`, `HevcDecoder::within`). Every H.265 test here does. What the programs pass today:
+
+- **Stria**: none. `dsp::video` opens `HevcDecoder::new`, which is `room::host()`: half the free memory, 12 GiB at most, one account for the whole process.
+- **Facet**: none of its own. `decode_heif` takes the less of `room::host()` and 48 bytes a pixel of the size the file states, and 64 MB: 3.1 GB for 64 million pixels.
+
+Neither is changed here.
+
 ## 5. What the build changed
 
 - Row 2 was to be counted in the meter's units. A picture begun and never decoded costs theirs three quarters of a whole one and the meter a twentieth, so
   pictures of 14 bytes would never have ended. So the film has their count and their unit (`limits::FilmWork`), and the meter the call.
 - `Decoder::with_budget` is `Decoder::new`, their name, for its six callers. One name.
 - What this tree had tested beyond theirs is in tests/budget_hevc.rs and gneiss_pal's tests/tiles_heic.rs, whole; sizes_hevc.rs and sizes_heic.rs are theirs.
-- The two sizes files are changed in 8 lines: `Refused` imported; `Refused::Bytes`, `Refused::Work`, `TooLarge` (twice) and "over the budget: bytes held" for their
+- The two sizes files were changed in 8 lines (at 36428ba83, where the cloud's other files are byte for byte): `Refused` imported; `Refused::Bytes`, `Refused::Work`, `TooLarge` (twice) and "over the budget: bytes held" for their
   sentences; `max_output` for `max_pixels`; and 4 GiB written out where `for_host()` was their 4 GiB (sizes_hevc.rs, the film with every reference).
   The last is not a name: `for_host()` here is half the free memory, so the number their test was written for is in the test.
+- After that every test names a room (SR10773): `for_host_of(64 << 20)`, 32 MB, for `for_host()`; 1 GB for a picture of 8K; in the six files of the cloud and
+  the two sizes files nothing else is changed.
+- Fifteen screen-content streams (`rext/scc`) are refused by all three decoders alike: "intra block copy outside the decoded region". They are the
+  Recommendation's own streams, so that is a fault of the decoder's, older than the join, and open.
 
 Frames a second, best of six turns each, the three decoders one after another, on a machine another build was using (load 9 to 13), release, one thread, the
 frames alike by a sum over every 97th luma sample:
