@@ -947,6 +947,10 @@ into the page's ledger at its next request or script (`security::drain`). Proces
 - [x] **What a page draws of another site it does not read back (AETHER-CANVAS-CLEAN, LEDGER SR2019): cured, unflown.** A canvas that a
   picture or a film of another origin was drawn on gives script no pixel, by any road, and what is made of it neither. Whose a picture
   is goes by where it came from and not by its address alone (`images/whose.rs`). Until Aether asks with CORS, no leave counts.
+- [x] **A page in its own sandbox is nobody's (AETHER-TOP-SANDBOX, LEDGER SR2020): cured, unflown.** A page of the tab whose policy says
+  `sandbox` has an origin no other has, no storage, no cookies and no name of its site, unless `allow-same-origin` says so; no script
+  without `allow-scripts`; its frames are in the sandbox with it. One rule reads the directive for a tab and a frame
+  (`security/frame_load.rs` `sandbox_of`).
 - [x] **An error in another site's script is not the page's to read (AETHER-SCRIPT-MUTED-ERRORS, LEDGER SR2015): cured, unflown.**
   What came without CORS is muted (`js/muted.rs`): "Script error." and nothing else, no rejection, in a page and in a worker. A script
   the shell fetched ahead, which was asked for without CORS, answers a plain `<script src>` alone and no module or `import()`.

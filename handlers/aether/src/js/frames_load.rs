@@ -158,7 +158,7 @@ fn arrived(vm: &mut Vm, id: ContextId, got: Result<Got, String>) {
     if c.container.is_some() && !frame_load::may_embed(&around(id), &r.url, &got.headers) {
         return refused(vm, &c);
     }
-    let own = Sandbox::within(sandbox_of(&c), frame_load::sandbox(&got.headers).map(|v| Sandbox::parse(&v)));
+    let own = Sandbox::within(sandbox_of(&c), frame_load::sandbox(&got.headers));
     let (markup, origin) = (markup_for(r), tree::url_origin(&r.url));
     let ctype = if r.content_type.is_empty() { "text/html" } else { &r.content_type };
     enter(vm, &c, remote::Given { url: &r.url, markup: &markup, charset: r.charset, origin: &origin, sandbox: own, headers: &got.headers }, ctype);
