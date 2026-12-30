@@ -8,4 +8,4 @@ license = "LGPL-3.0-or-later"
 bandy = { path = "../bandy" }
 anyhow = "1.0.104"
 cpal = "0.18"
-ringbuf = "0.5"
+ringbuf = "0.6"
