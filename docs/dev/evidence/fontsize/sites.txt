@@ -246,6 +246,7 @@ Callers                 svg_core, pdf_core pass; text_host 85 passed, 1 failed; 
                         ignored: the failures are those of round 5, which 48f9cd707 has too.
 Type checks             the kernel: x86_64 with wc, and the arm-pi-image leg, a placeholder for the user blob. aether, una, midden, lumen,
                         elessar: x86_64 and aarch64. Not run in a kernel or on a machine. softfloat/timing.txt is of round 5.
+kernelwall              34 findings, as many as on 48f9cd707. ledger-check: rc=1, no finding on SR10610 to SR10619.
 
 RUNS OF ROUND 5 (2026-12-29)
 The crate's suite       optimised, no network: 120 passed, 1 failed (coverage_integrates_to_the_outline_area, KATRASTERSHARE, as before),
