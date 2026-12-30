@@ -49,7 +49,7 @@ Then three steps, in this order. `stage-pi4.sh` writes nothing; it only answers 
 
 ## 2. Before the owner starts
 
-- Write the size of the Pi's card into step 1 of the guide, as `lsblk` prints it. `flash-pi4.sh` checks neither the card nor whether
+- `flash-pi4.sh` checks neither the card nor whether
   it is mounted; the guide's step 1 does.
 - `FLASH VERIFIED` compares the first 1 MiB only, which holds no byte of the kernel. The `[heapprobe]` lines show the right one started.
 - Find the port of the Pi's serial probe. The guide says `/dev/ttyACM0`; if it is another, change it in the guide's steps 5 and 6.

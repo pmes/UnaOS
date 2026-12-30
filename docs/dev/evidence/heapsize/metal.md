@@ -15,8 +15,8 @@ computer, not the toolbox. If you do not see what is written, stop and tell the 
 
        lsblk -o NAME,SIZE,LABEL,MOUNTPOINTS /dev/mmcblk0
 
-   *You will see* one card with the label `UNAOS-PI` and the size **<the seat writes it here>**. If the label or the size is
-   different, or there is no label, do not go on. Tell the seat.
+   *You will see* one card. Its label must be `UNAOS-PI`, and its size must match the size printed on the Pi's card (a 32 GB
+   card shows about 29 G). If either differs, or there is no label, stop. Tell the seat.
 
    If a path stands under `MOUNTPOINTS`, paste this, and then the `lsblk` line again. Nothing may stand there now.
 
