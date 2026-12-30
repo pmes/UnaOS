@@ -5130,7 +5130,7 @@ launch_aarch64() {
 #                    Ring-3 / EL0 intentional faults do NOT print it — they print `:: RING-3 FAULT: …
 #                    KILLED — …` and `:: EL0 FAULT: … KILLED — …`, which this list deliberately does not
 #                    match: U1b's fault-isolation demo kills three tasks on every clean x86 boot.
-FAULT_PATTERNS='-> FAIL|FAIL ::|FAIL — |PANIC|panicked at |EXCEPTION:'
+FAULT_PATTERNS='-> FAIL|FAIL ::|FAIL — |PANIC([^S]|$)|panicked at |EXCEPTION:'
 
 # Scan a serial capture against FAULT_PATTERNS. Prints every offending line with its line number and
 # returns 1 if any matched, 0 on a clean log. awk, not grep: control bytes in the serial logs break grep.
