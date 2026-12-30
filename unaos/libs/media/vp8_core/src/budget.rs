@@ -138,16 +138,19 @@ impl Meter {
         if n > self.budget.max_bytes { Err(Refused::Bytes) } else { Ok(()) }
     }
 
+    /// `n` more bytes are about to be taken: the live heap keeps its own. (Under a page is not worth its lock.)
+    pub fn take(&self, n: usize) -> Result<(), Refused> {
+        match self.budget.live {
+            Some(l) if n >= 4096 && ((l.free)() as u64) < (n as u64).saturating_add(l.keep) => Err(Refused::Memory),
+            _ => Ok(()),
+        }
+    }
+
     /// Room for `n`, and nothing in it. The live heap is asked, and the filling is work (8 bytes a unit).
     pub fn room<T>(&self, n: usize) -> Result<Vec<T>, Refused> {
         let bytes = n.saturating_mul(size_of::<T>());
         self.charge(bytes / 8, 1)?;
-        if let Some(l) = self.budget.live
-            && bytes >= 4096
-            && ((l.free)() as u64) < (bytes as u64).saturating_add(l.keep)
-        {
-            return Err(Refused::Memory);
-        }
+        self.take(bytes)?;
         let mut o = Vec::new();
         o.try_reserve_exact(n).map_err(|_| Refused::Memory)?;
         Ok(o)

@@ -7,12 +7,13 @@
 //! (8.2.5.2), and picture output by the bumping process of C.4.5.3.
 
 use alloc::collections::VecDeque;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use crate::budget::{Budget, OVER_BUDGET};
+use crate::budget::Meter;
 use crate::picture::{Picture, RefState};
 use crate::ps::{Mmco, SliceHeader, SliceType, Sps};
-use crate::{Error, Frame, Result};
+use crate::{Error, Frame, Refused, Result};
 
 /// "no reference picture" in a reference list.
 pub const NO_REF: usize = usize::MAX;
@@ -152,14 +153,15 @@ impl PocState {
 pub struct Outbox {
     frames: VecDeque<Frame>,
     bytes: u64,
-    pub budget: Budget,
+    /// The decoder's one count: pictures ask it too.
+    pub meter: Meter,
     /// Why a frame was dropped instead of queued: the decoder's next answer.
     pub lost: Option<Error>,
 }
 
 impl Outbox {
-    pub fn new(budget: Budget) -> Outbox {
-        Outbox { budget, ..Outbox::default() }
+    pub fn new(meter: Meter) -> Outbox {
+        Outbox { meter, ..Outbox::default() }
     }
 
     fn size(f: &Frame) -> u64 {
@@ -169,11 +171,8 @@ impl Outbox {
     /// The cropped copy of `p`, `held` bytes of pictures being kept beside the queue.
     fn push(&mut self, p: &Picture, held: u64) {
         let need = p.crop.2 as u64 * p.crop.3 as u64 * 3 / 2;
-        if held + self.bytes + need > self.budget.max_bytes {
-            self.lost = Some(Error::Unsupported(OVER_BUDGET));
-            return;
-        }
-        match self.frames.try_reserve(1).map_err(|_| Error::Unsupported(crate::budget::NO_MEMORY)).and_then(|()| Frame::from_picture(p)) {
+        let room = self.meter.bytes(held + self.bytes + need).and_then(|()| self.frames.try_reserve(1).map_err(|_| Refused::Memory));
+        match room.map_err(Error::from).and_then(|()| Frame::from_picture(p, &self.meter)) {
             Ok(f) => {
                 self.bytes += Self::size(&f);
                 self.frames.push_back(f);
@@ -193,7 +192,7 @@ impl Outbox {
     }
 
     pub fn clear(&mut self) {
-        *self = Outbox::new(self.budget);
+        *self = Outbox::new(core::mem::take(&mut self.meter));
     }
 }
 
@@ -328,9 +327,15 @@ impl Dpb {
         Ok(())
     }
 
-    /// Bytes of the pictures held.
+    /// Bytes of the pictures held; the one the inferred frames share is counted once.
     pub fn bytes(&self) -> u64 {
-        self.pics.iter().map(|p| (p.mb_w * p.mb_h * Picture::MB) as u64).sum()
+        let own = self.pics.iter().filter(|p| p.blank.is_none()).chain(self.blank().map(|b| &**b)).map(|p| (p.mb_w * p.mb_h * Picture::MB) as u64);
+        own.sum()
+    }
+
+    /// The picture every inferred frame held shares ([`Picture::inferred`]).
+    pub fn blank(&self) -> Option<&Arc<Picture>> {
+        self.pics.iter().find_map(|p| p.blank.as_ref())
     }
 
     fn count_refs(&self) -> usize {

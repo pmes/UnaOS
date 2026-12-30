@@ -56,6 +56,8 @@ use alloc::vec::Vec;
 extern crate std;
 
 pub mod bits;
+#[allow(dead_code)]
+#[path = "../../vp8_core/src/budget.rs"]
 pub mod budget;
 pub mod cabac;
 pub mod cavlc;
@@ -64,6 +66,7 @@ pub mod decoder;
 pub mod dpb;
 pub mod inter;
 pub mod intra;
+pub mod limits;
 pub mod mb;
 pub mod nal;
 pub mod picture;
@@ -88,15 +91,33 @@ impl core::fmt::Display for Error {
         match self {
             Error::Truncated => f.write_str("h264: truncated"),
             Error::Invalid(s) => write!(f, "h264: invalid ({s})"),
-            Error::Unsupported(s) => write!(f, "h264: unsupported ({s})"),
+            Error::Unsupported(s) => match self.refusal() {
+                Some(r) => write!(f, "h264: {}", r.words()),
+                None => write!(f, "h264: unsupported ({s})"),
+            },
         }
     }
 }
 
+impl From<Refused> for Error {
+    fn from(r: Refused) -> Error {
+        Error::Unsupported(r.words())
+    }
+}
+
 impl Error {
-    /// The picture was refused for its size against the caller's [`Budget`], not for what it says.
+    /// Whether the picture was refused for what it would take, not for what it says, and by which limit. (It rides in
+    /// [`Error::Unsupported`] so that a caller's whole match still holds.)
+    pub fn refusal(&self) -> Option<Refused> {
+        match self {
+            Error::Unsupported(s) => Refused::of(s),
+            _ => None,
+        }
+    }
+
+    /// The picture was refused by the caller's [`Budget`].
     pub fn over_budget(&self) -> bool {
-        *self == Error::Unsupported(budget::OVER_BUDGET)
+        self.refusal().is_some_and(|r| r != Refused::Memory)
     }
 }
 
@@ -105,7 +126,7 @@ impl std::error::Error for Error {}
 
 pub type Result<T> = core::result::Result<T, Error>;
 
-pub use budget::Budget;
+pub use budget::{Budget, Refused};
 pub use decoder::Decoder;
 
 /// A decoded frame in output order, cropped (7.4.2.1.1): 8-bit Y, Cb, Cr planes (4:2:0 for h264_core; hevc_core: `chroma`), each
@@ -132,17 +153,16 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// The cropped planes of a decoded picture, or [`budget::NO_MEMORY`].
-    pub fn from_picture(p: &picture::Picture) -> Result<Frame> {
+    /// The cropped planes of a decoded picture, when `meter` and the heap have the room.
+    pub fn from_picture(p: &picture::Picture, meter: &budget::Meter) -> Result<Frame> {
         let (x0, y0, w, h) = p.crop;
         let crop = |pl: &picture::Plane, x0: usize, y0: usize, w: usize, h: usize| {
-            let mut v = Vec::new();
-            v.try_reserve_exact(w * h).map_err(|_| Error::Unsupported(budget::NO_MEMORY))?;
+            let mut v = meter.room(w * h)?;
             for r in 0..h {
                 let o = (y0 + r) * pl.w + x0;
                 v.extend_from_slice(&pl.data[o..o + w]);
             }
-            Ok(v)
+            Ok::<_, Error>(v)
         };
         let (x0, y0, w, h) = (x0 as usize, y0 as usize, w as usize, h as usize);
         Ok(Frame {

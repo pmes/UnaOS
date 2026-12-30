@@ -245,6 +245,21 @@ fn a_macroblock_is_decoded_once() {
     });
 }
 
+/// CODECSIZE (SR10635): sixteen frames missing from frame_num are sixteen names for one picture of samples (1.4 MB each,
+/// 22 MB if every one had its own), and what is predicted from them is what it was.
+#[test]
+fn a_gap_is_one_picture_however_long() {
+    within("a_gap_is_one_picture_however_long", 20, 10, Vec::new, |_| {
+        let say = Say { sps: Some((4, 16)), frame_num_bits: 8, ..Say::default() };
+        let mut d = Decoder::new();
+        d.decode_annexb(&[sets(&say, 60, 34), flat(&say, 0, 2040), skipped(&say, 100, 2040, &[]), skipped(&say, 200, 2040, &[])].concat()).unwrap();
+        d.flush();
+        let f = d.take_frames();
+        assert_eq!(f.len(), 3);
+        assert!(f[1..].iter().all(|f| f.planes[0].iter().all(|&v| v == 0) && f.planes[1].iter().all(|&v| v == 128)));
+    });
+}
+
 /// 16 MiB for a picture of 4,096 by 2,304 with its motion: the allocator says no and the decoder says why.
 #[test]
 fn a_heap_that_is_full_is_an_answer() {

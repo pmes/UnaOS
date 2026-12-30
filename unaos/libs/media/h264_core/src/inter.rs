@@ -141,7 +141,7 @@ impl<'a> SliceCtx<'a> {
     /// The co-located 4x4 block (8.4.1.2.1) for the 4x4 block (x, y) of the macroblock:
     /// (mvCol, refIdxCol, DPB id of the picture refIdxCol refers to).
     fn colocated(&self, addr: usize, x: usize, y: usize) -> Result<(Mv, i32, i32)> {
-        let col = self.ref_pic(1, 0)?;
+        let col = self.ref_pic(1, 0)?.source();
         let (cx, cy) = if self.sps.direct_8x8_inference { (if x < 2 { 0 } else { 3 }, if y < 2 { 0 } else { 3 }) } else { (x, y) };
         let g = self.g4(addr, cx, cy);
         if g >= col.motion.ref_idx.len() {
@@ -347,7 +347,7 @@ impl<'a> SliceCtx<'a> {
                 continue;
             }
             used[l] = true;
-            let rp = self.ref_pic(l, m.r[l])?;
+            let rp = self.ref_pic(l, m.r[l])?.source();
             let mv = m.mv[l];
             luma_mc(&rp.planes[0], px as i32, py as i32, mv, bw, bh, &mut pred[0][l]);
             for c in 1..3 {

@@ -11,7 +11,7 @@
 use alloc::vec::Vec;
 
 use crate::bits::BitReader;
-use crate::budget::MAX_FRAME_MBS;
+use crate::limits::MAX_SIDE_MBS;
 use crate::tables::{DEFAULT_4X4_INTER, DEFAULT_4X4_INTRA, DEFAULT_8X8_INTER, DEFAULT_8X8_INTRA};
 use crate::{Error, Result};
 
@@ -315,12 +315,10 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps> {
         return Err(Error::Truncated);
     }
     // ue(v) is at most 2^32 - 2, so the sides are asked before height_mbs() doubles one of them.
-    if s.width_mbs > 1024 || s.height_map_units > 1024 || s.height_mbs() > 1024 {
+    if s.width_mbs > MAX_SIDE_MBS || s.height_map_units > MAX_SIDE_MBS || s.height_mbs() > MAX_SIDE_MBS {
         return Err(Error::Invalid("picture larger than 16384 samples on a side"));
     }
-    if s.width_mbs * s.height_mbs() > MAX_FRAME_MBS {
-        return Err(Error::Invalid("picture larger than level 6.2 allows (139264 macroblocks)"));
-    }
+    // The area is the caller's budget's to refuse, when a picture is begun.
     if s.max_num_ref_frames > 16 {
         return Err(Error::Invalid("max_num_ref_frames > 16"));
     }
@@ -458,7 +456,7 @@ pub fn parse_pps(rbsp: &[u8], chroma_format_idc: impl Fn(u32) -> u32) -> Result<
             6 => {
                 let n = r.ue() + 1;
                 let bits = 32 - (num_slice_groups - 1).leading_zeros();
-                if n > MAX_FRAME_MBS || r.bits_left() < n as isize * bits as isize {
+                if n > MAX_SIDE_MBS * MAX_SIDE_MBS || r.bits_left() < n as isize * bits as isize {
                     return Err(Error::Invalid("pic_size_in_map_units_minus1"));
                 }
                 r.skip(n as usize * bits as usize);
