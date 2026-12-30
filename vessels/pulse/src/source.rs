@@ -43,14 +43,16 @@ pub trait PulseSource: Send {
 
 /// v1: the host operating system's own per-core CPU statistics, via `sysinfo`.
 pub struct HostPulseSource {
-    sys: System,
+    /// `None` on a host sysinfo cannot read: no cores are reported.
+    sys: Option<System>,
 }
 
 impl HostPulseSource {
     pub fn new() -> Self {
         let sys = System::new_with_specifics(
-            RefreshKind::nothing().with_cpu(CpuRefreshKind::nothing().with_cpu_usage()),
-        );
+            RefreshKind::nothing().with_cpu(CpuRefreshKind::nothing().with_usage()),
+        )
+        .ok();
         Self { sys }
     }
 }
@@ -63,11 +65,11 @@ impl Default for HostPulseSource {
 
 impl PulseSource for HostPulseSource {
     fn sample(&mut self) -> Vec<f32> {
-        self.sys.refresh_cpu_usage();
-        self.sys
-            .cpus()
+        let Some(sys) = self.sys.as_mut() else { return Vec::new() };
+        sys.refresh_cpu_usage();
+        sys.cpus()
             .iter()
-            .map(|cpu| (cpu.cpu_usage() / 100.0).clamp(0.0, 1.0))
+            .map(|cpu| (cpu.usage() / 100.0).clamp(0.0, 1.0))
             .collect()
     }
 }
