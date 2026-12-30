@@ -5916,7 +5916,10 @@ pub(crate) mod textscale {
     /// collisions (a run crossing a control it is not inside), the runs a collision clipped, and the kit's relations
     /// (the UI line fits every text-bearing box; the card holds two lines; a pill fits its column row).
     #[cfg(feature = "witness")]
+    #[derive(Default)]
     pub struct Probe {
+        /// The first text run across a control: its tab, the run, the control.
+        pub at: Option<(usize, [u16; 4], [u16; 4])>,
         pub runs: usize,
         pub hits: usize,
         pub tt: usize,
@@ -5946,12 +5949,12 @@ pub(crate) mod textscale {
             && super::PILL_H() <= super::COL_ROW()
             && super::BTN_H() <= super::ROW_H();
         let inter = |a: &[u16; 4], b: &[u16; 4]| {
-            let (ax, ay, aw, ah) = (a[0] as usize, a[1] as usize, a[2] as usize, a[3] as usize);
-            let (bx, by, bw, bh) = (b[0] as usize, b[1] as usize, b[2] as usize, b[3] as usize);
+            let [ax, ay, aw, ah] = a.map(usize::from);
+            let [bx, by, bw, bh] = b.map(usize::from);
             aw > 0 && ah > 0 && bw > 0 && bh > 0 && ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
         };
         let inside = |a: &[u16; 4], b: &[u16; 4]| a[0] >= b[0] && a[1] >= b[1] && a[0] as usize + a[2] as usize <= b[0] as usize + b[2] as usize && a[1] as usize + a[3] as usize <= b[1] as usize + b[3] as usize;
-        let mut p = Probe { runs: 0, hits: 0, tt: 0, tc: 0, clipped: 0, stacked: 0, kit, row: super::ROW_H(), win_h: WIN_H(), line: crate::video::theme::metrics().line };
+        let mut p = Probe { kit, row: super::ROW_H(), win_h: WIN_H(), line: crate::video::theme::metrics().line, ..Default::default() };
         for tab in 0..TABS {
             let mut st = State::new(WIN_W, WIN_H(), core::mem::take(&mut buf), 1, true, col_scrolled(0, tab, TABS));
             let mut v = v0.clone();
@@ -5963,7 +5966,10 @@ pub(crate) mod textscale {
                 p.stacked += q.stacked;
                 for (i, a) in q.drawn.iter().enumerate() {
                     p.tt += q.drawn[i + 1..].iter().filter(|b| inter(a, *b)).count();
-                    p.tc += st.hits.iter().filter(|h| inter(a, *h) && !inside(a, *h)).count();
+                    for h in st.hits.iter().filter(|h| inter(a, *h) && !inside(a, *h)) {
+                        p.tc += 1;
+                        p.at.get_or_insert((tab, *a, *h));
+                    }
                 }
             }
             p.hits += st.hits.len();

@@ -124,6 +124,13 @@ impl DiskTurn {
 }
 /// r44: what a fixture needs before it runs, by its name (a session at the desktop); the turn it runs in, if it needs one.
 pub static BEFORE: crate::sync::Mutex<Option<fn(&str) -> Option<DiskTurn>>> = crate::sync::Mutex::new(None);
+/// NOTRUN (LEDGER SR10716): what says that this image cannot judge a fixture (its name, the disk port it would use).
+pub static UNJUDGED: crate::sync::Mutex<Option<fn(&str, u8) -> bool>> = crate::sync::Mutex::new(None);
+/// Asked before a fixture runs: `true` = it said `NOT RUN` and why.
+pub fn unjudged(name: &str, port: u8) -> bool {
+    let f = *UNJUDGED.lock();
+    f.is_some_and(|f| f(name, port))
+}
 /// The turn, for a fixture that must wait for one of [`DISK`] to end first and so asks from its own body (F36, SR10477).
 pub fn disk_turn(name: &str) -> Option<DiskTurn> {
     DiskTurn::wait(name)
@@ -147,8 +154,7 @@ impl Drop for DiskTurn {
 /// check that failed, SKIPs with the name and nothing is touched); then every one of those names it left is removed. A
 /// folder on no mounted volume cannot hold a name before the run, and nothing is removed from it after.
 fn call(name: &'static str, f: fn()) {
-    #[cfg(feature = "witness")]
-    if crate::fs::notrun::said(name) { return; }
+    if unjudged(name, 0) { return; }
     let _turn = DiskTurn::take(name);
     let before = *BEFORE.lock();
     let _seat = before.and_then(|b| b(name));
@@ -5953,6 +5959,10 @@ fn settingsmap_selftest() {
     let (changed, arrived) = if wrote.is_ok() {
         let c0 = arrived_n();
         let n = crate::prefs::reload_session(&old);
+        if n != 1 {
+            let now = crate::prefs::snapshot();
+            for (s, key, v) in now.entries().filter(|(s, key, v)| *key != k && old.get(s, key) != Some(*v)) { serial_println!("[settingsmap] reload also changed {}.{} was={:?} now={:?}", s, key, old.get(s, key), v); }
+        }
         (n, c0.and_then(|c| arrived_n().map(|c1| c1.wrapping_sub(c))))
     } else {
         (0, None)
@@ -7569,6 +7579,7 @@ fn textscale_selftest() {
                     "[textscale] step css={} cap={} eff={} line={} row={} win_h={} runs={} hits={} tt={} tc={} kit={} clipped={} stacked={}",
                     css, cap, eff, p.line, p.row, p.win_h, p.runs, p.hits, p.tt, p.tc, if p.kit { "ok" } else { "bad" }, p.clipped, p.stacked
                 );
+                if let Some((tab, run, control)) = p.at { serial_println!("[textscale] cross css={} tab={} run={:?} control={:?}", css, tab, run, control); }
                 overlap += p.tt + p.tc;
                 clipped += p.clipped; tsw.stacked = p.stacked; // TEXTSCALE3 (B849): the last step is the largest (32 css)
                 kit &= p.kit;

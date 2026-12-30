@@ -1327,8 +1327,7 @@ fn sata_fixture() -> bool {
     }
     let Some((port, mut disk, c)) = chosen else { return false };
 
-    #[cfg(all(feature = "ahciroot", feature = "witness"))]
-    if crate::fs::notrun::root_disk(port) { return true; }
+    if crate::tests::unjudged("install", port) { return true; }
     let id_str = disk.id();
     let sel = disk.identity();
     serial_println!(":: INSTALL: fixture start — SATA port={} carries a valid GPT ::", port);

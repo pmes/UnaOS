@@ -83,15 +83,17 @@ fn bond(key: &[u8], val: Option<&[u8]>) -> Option<(bool, bool)> {
 
 /// Register `tests pathauth` once (`tests::ensure_shellux`).
 pub fn ensure(a: &'static Apps) {
-    APPS.store(a as *const Apps as *mut Apps, core::sync::atomic::Ordering::Release);
     use core::sync::atomic::{AtomicBool, Ordering};
+    APPS.store(a as *const Apps as *mut Apps, Ordering::Release);
     static DONE: AtomicBool = AtomicBool::new(false);
     if !DONE.swap(true, Ordering::AcqRel) {
+        crate::fs::notrun::ensure();
         crate::tests::register_root("pathauth", whole);
         #[cfg(feature = "login")]
-        crate::fs::glasswit::nobody_ensure(false); // NOBODYDESK (SR10481)
-        #[cfg(feature = "login")]
-        crate::fs::heldwit::ensure(); // `tests heldhome` (SR10305): a witness file is named by witness files only (SR10434)
+        {
+            crate::fs::glasswit::nobody_ensure(false); // NOBODYDESK (SR10481)
+            crate::fs::heldwit::ensure(); // `tests heldhome` (SR10305): a witness file is named by witness files only (SR10434)
+        }
     }
 }
 

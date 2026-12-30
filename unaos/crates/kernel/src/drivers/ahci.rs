@@ -1091,13 +1091,9 @@ pub mod dongle {
         READS[ix].fetch_add(1, Relaxed);
     }
 
-    /// `read_block_at` calls so far this boot, on every disk but the one the UnaFS root rides (a stat there reads it).
-    pub fn reads() -> u64 {
-        #[cfg(feature = "ahciroot")]
-        let root = crate::install::ahciroot::root_port();
-        #[cfg(not(feature = "ahciroot"))]
-        let root = None;
-        READS.iter().enumerate().filter(|(i, _)| root.is_none() || crate::drivers::block::ahci_port_at(*i) != root).map(|(_, n)| n.load(Relaxed)).sum()
+    /// `read_block_at` calls so far this boot, on every disk but the one at `skip`.
+    pub fn reads(skip: Option<usize>) -> u64 {
+        READS.iter().enumerate().filter(|(i, _)| Some(*i) != skip).map(|(_, n)| n.load(Relaxed)).sum()
     }
 
     pub(super) fn forced() -> bool {

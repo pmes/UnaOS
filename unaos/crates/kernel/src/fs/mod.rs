@@ -224,7 +224,7 @@ pub mod battery;
 #[cfg(feature = "login")]
 pub mod heldhome;
 /// NOTRUN (LEDGER SR10716): the fixtures this image cannot judge — test code, compiled into witness images only.
-#[cfg(feature = "witness")]
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 pub mod notrun;
 /// HELDHOME (LEDGER SR10305): `tests heldhome` — test code, compiled into test images only.
 #[cfg(all(feature = "login", feature = "witness", feature = "tests-at-boot"))]

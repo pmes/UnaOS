@@ -7,8 +7,13 @@
 //! `:: <WORD>: <what is missing> -> NOT RUN ::`. Each answer is a fact of the build or of the machine, never a lane's name.
 //! Compiled into witness images only: an image without this file judges every one of them.
 
+/// `tests::call` and the partition fixture ask through this (`pathwit::ensure`): no file of an ordinary image names this one.
+pub fn ensure() {
+    *crate::tests::UNJUDGED.lock() = Some(|name, port| if name == "install" { root_disk(port) } else { said(name) });
+}
+
 /// Is `name` a fixture this image cannot judge? Says so, once per run asked for.
-pub fn said(name: &str) -> bool {
+fn said(name: &str) -> bool {
     let (word, why) = match name {
         // A witness image compiles the boot splash's scene out, and no takeover gave the desktop its picture.
         "startscene" if !picture() => ("STARTSCENE", "splash=absent"),
@@ -26,9 +31,11 @@ pub fn said(name: &str) -> bool {
 }
 
 /// The partition fixture's target would be the disk this machine runs from.
-#[cfg(feature = "ahciroot")]
-pub fn root_disk(port: u8) -> bool {
+fn root_disk(port: u8) -> bool {
+    #[cfg(feature = "ahciroot")]
     let own = crate::install::ahciroot::root_port() == Some(port);
+    #[cfg(not(feature = "ahciroot"))]
+    let own = false;
     if own {
         serial_println!(":: INSTALL: target=root-disk port={} -> NOT RUN ::", port);
     }
