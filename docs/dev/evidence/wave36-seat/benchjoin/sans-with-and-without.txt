@@ -1,5 +1,5 @@
 P3 TEXT-HOST-SANS (SR2091): aether's tests with and without the change, on one machine (109 font files, fontconfig 2.15.0), one run each.
-Results moved: none. NOT RUN: none on either side.
+Results moved: none. Not run on both sides alike: one ignored test of the lib.
 Printed text that differs and is neither a time, an address nor an order of threads: the font line, on every binary that writes it:
   without: [fonts] generics os=linux sans=Liberation Sans serif=Liberation Serif mono=DejaVu Sans Mono ui=none
   with:    [fonts] generics os=linux sans=Liberation Sans serif=Liberation Serif mono=DejaVu Sans Mono ui=Inter
