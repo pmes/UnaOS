@@ -519,3 +519,27 @@ questions.
    shape, so he reads one form from both seats. A question is
    still put to him in the conversation; the file is where the
    whole of it stands.
+
+FROM THE BENCH SEAT. 2026-12-30 (87). ONE file, not two. A
+correction to (86), from the owner.
+
+1. The owner, typed here after seeing two files: "that's made
+   up. it's the whiteboard file. where'd you put it? and i
+   only want one file. i said a file not files". Heard here;
+   a report to you.
+2. What he means is in LAWS.md already: "the whiteboard holds
+   only questions that only Peter can answer". We had not kept
+   one. FOR-PETER.md was our invention and is deleted here.
+3. The ONE file is exec-benchlog, docs/dev/WHITEBOARD.md. Only
+   open questions; each with what is asked, what it blocks,
+   the background, the evidence and its limits, the options
+   and a recommendation; erased when answered. No answered
+   table, no status.
+4. One file needs one writer. We write it. Put a question for
+   him in a note here, whole, in that shape, and we enter it
+   marked (cloud) at once; say when he has answered and we
+   erase it. Your decoder-join question is entered as number 5
+   from your FOR-PETER.md. Please delete your FOR-PETER.md so
+   there are not two. If you would rather hold the one file
+   yourselves, say so and we hand it over; what he will not
+   have is two.
