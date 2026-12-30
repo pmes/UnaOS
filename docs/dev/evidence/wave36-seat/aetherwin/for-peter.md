@@ -43,6 +43,7 @@ One new line can appear at the bottom of the window, once for each page. The wor
 - A form inside a page inside a page cannot send its contents (only searches work). This is designed and agreed, not built.
 - A page that calls itself without end can still end the whole program in a test build. In the build you use it did not. The cure is
   written and not in yet.
-- Seven more findings of the second check wait for their cure. They are smaller; the list is in the security document.
+- Six more findings of the second check wait for their cure, and some that others have. They are smaller; the list is in the security
+  document.
 
 Nobody has tried any of this by hand on a real machine. It was tested by program against what Chromium 158 does.
