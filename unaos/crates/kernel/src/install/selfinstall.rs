@@ -731,10 +731,10 @@ impl InstallTarget for RamDisk {
     }
 }
 
-/// `tests selfinstall`: the installer's own steps on a disk in memory that had an earlier install, once with every flush confirmed
+/// `tests selfinstall`, and at the boot of a test build: the installer's own steps on a disk in memory that had an earlier install, once with every flush confirmed
 /// and once with each of the three refused. `:: BOOTLAST: confirmed=starts head_last=ok refused_said_ok=0/3 refused_starts=0/3 -> PASS ::`
 #[cfg(all(feature = "ahci-write", feature = "witness"))]
-fn bootlast_leg() {
+pub fn bootlast_leg() {
     const FIRST: u64 = 2048;
     let entry = super::gpt::GptEntryView { index: 0, type_guid: super::gpt::ESP_TYPE_GUID, first_lba: FIRST, last_lba: FIRST + (96 << 11) - 1 };
     let file = super::clone::SnapFile { name: String::from("KERNEL.ELF"), data: alloc::vec![7u8; 40_960] };
