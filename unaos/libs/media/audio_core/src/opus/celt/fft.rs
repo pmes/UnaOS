@@ -129,8 +129,19 @@ fn bfly5(f: &mut [i32], base: usize, fstride: usize, m: usize, n: usize, mm: usi
     }
 }
 
+/// `fft_downshift`: up to `step` of the `total` bits still to be scaled away, before one stage.
+fn downshift(f: &mut [i32], total: &mut i32, step: i32) {
+    let shift = step.min(*total);
+    *total -= shift;
+    if shift == 1 {
+        for v in f.iter_mut() { *v >>= 1; }
+    } else if shift > 0 {
+        for v in f.iter_mut() { *v = pshr32(*v, shift); }
+    }
+}
+
 /// `opus_fft_impl` on interleaved (re, im) `i32` pairs starting at `base` (in complex units of `f`).
-pub fn fft_impl(st: &FftState, f: &mut [i32]) {
+pub fn fft_impl(st: &FftState, f: &mut [i32], mut total: i32) {
     let shift = if st.shift > 0 { st.shift as usize } else { 0 };
     let mut fstride = [0usize; 9];
     fstride[0] = 1;
@@ -146,14 +157,16 @@ pub fn fft_impl(st: &FftState, f: &mut [i32]) {
     for i in (0..l).rev() {
         let m2 = if i != 0 { st.factors[2 * i - 1] as usize } else { 1 };
         match st.factors[2 * i] {
-            2 => bfly2(f, 0, fstride[i]),
-            4 => bfly4(f, 0, fstride[i] << shift, m, fstride[i], m2),
-            3 => bfly3(f, 0, fstride[i] << shift, m, fstride[i], m2),
-            5 => bfly5(f, 0, fstride[i] << shift, m, fstride[i], m2),
+            2 => { downshift(f, &mut total, 1); bfly2(f, 0, fstride[i]) }
+            4 => { downshift(f, &mut total, 2); bfly4(f, 0, fstride[i] << shift, m, fstride[i], m2) }
+            3 => { downshift(f, &mut total, 2); bfly3(f, 0, fstride[i] << shift, m, fstride[i], m2) }
+            5 => { downshift(f, &mut total, 3); bfly5(f, 0, fstride[i] << shift, m, fstride[i], m2) }
             _ => {}
         }
         m = m2;
     }
+    let rest = total;
+    downshift(f, &mut total, rest);
 }
 
 /// `clt_mdct_backward`: `input` is read with `stride` starting at `in_off`; `out` receives N/2+overlap/2
@@ -167,13 +180,24 @@ pub fn mdct_backward(input: &[i32], in_off: usize, out: &mut [i32], window: &[i1
     let n4 = n >> 2;
     let st = &FFT_STATES[shift];
     let ho = overlap >> 1;
+    // Scale the input up to use the headroom, and split the way back between the FFT and the post-rotation.
+    let mut maxval = 0i32;
+    let mut sumval = n2 as i32;
+    for i in 0..n2 {
+        let v = input[in_off + i * stride];
+        maxval = maxval.max(v.wrapping_abs());
+        sumval = sumval.wrapping_add((v >> 11).wrapping_abs());
+    }
+    let pre_shift = 0.max(29 - celt_zlog2(maxval.wrapping_add(1)));
+    let post_shift = 0.max(19 - celt_ilog2(sumval.wrapping_abs())).min(pre_shift);
+    let fft_shift = pre_shift - post_shift;
     {
         let bitrev = st.bitrev;
         let mut xp1 = in_off;
         let mut xp2 = in_off + stride * (n2 - 1);
         for i in 0..n4 {
             let rev = bitrev[i] as usize;
-            let (a1, a2) = (input[xp1], input[xp2]);
+            let (a1, a2) = (shl32(input[xp1], pre_shift), shl32(input[xp2], pre_shift));
             let yr = s_mul(a2, trig[i] as i32).wrapping_add(s_mul(a1, trig[n4 + i] as i32));
             let yi = s_mul(a1, trig[i] as i32).wrapping_sub(s_mul(a2, trig[n4 + i] as i32));
             out[ho + 2 * rev + 1] = yr;
@@ -182,21 +206,21 @@ pub fn mdct_backward(input: &[i32], in_off: usize, out: &mut [i32], window: &[i1
             xp2 = xp2.wrapping_sub(2 * stride);
         }
     }
-    fft_impl(st, &mut out[ho..ho + n2]);
+    fft_impl(st, &mut out[ho..ho + n2], fft_shift);
     {
         let mut yp0 = ho;
         let mut yp1 = ho + n2 - 2;
         for i in 0..(n4 + 1) >> 1 {
             let (re, im) = (out[yp0 + 1], out[yp0]);
             let (t0, t1) = (trig[i] as i32, trig[n4 + i] as i32);
-            let yr = s_mul(re, t0).wrapping_add(s_mul(im, t1));
-            let yi = s_mul(re, t1).wrapping_sub(s_mul(im, t0));
+            let yr = pshr32(s_mul(re, t0).wrapping_add(s_mul(im, t1)), post_shift);
+            let yi = pshr32(s_mul(re, t1).wrapping_sub(s_mul(im, t0)), post_shift);
             let (re, im) = (out[yp1 + 1], out[yp1]);
             out[yp0] = yr;
             out[yp1 + 1] = yi;
             let (t0, t1) = (trig[n4 - i - 1] as i32, trig[n2 - i - 1] as i32);
-            let yr = s_mul(re, t0).wrapping_add(s_mul(im, t1));
-            let yi = s_mul(re, t1).wrapping_sub(s_mul(im, t0));
+            let yr = pshr32(s_mul(re, t0).wrapping_add(s_mul(im, t1)), post_shift);
+            let yi = pshr32(s_mul(re, t1).wrapping_sub(s_mul(im, t0)), post_shift);
             out[yp1] = yr;
             out[yp0 + 1] = yi;
             yp0 += 2;

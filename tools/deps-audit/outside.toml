@@ -745,10 +745,10 @@ how = "commit id and SHA-256"
 
 [[outside]]
 name = "libopus (audio_core answers)"
-pinned = "1.5.2"
+pinned = "1.6.1"
 latest = "1.6.1"
 file = "unaos/libs/media/audio_core/oracle/gen-opus.sh"
-at = "git checkout v1.5.2"
+at = "git checkout v1.6.1"
 read = "https://github.com/xiph/opus.git"
 probe = "tags"
 match = 'v(\d+\.\d+(?:\.\d+)?)'

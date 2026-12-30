@@ -10,9 +10,9 @@ pub fn celt_lpc(lpc_out: &mut [i16], ac: &[i32], p: usize) {
     let mut error = ac[0];
     if ac[0] != 0 {
         for i in 0..p {
-            let mut rr = 0i32;
-            for j in 0..i { rr = rr.wrapping_add(mult32_32_q31(lpc[j], ac[i - j])); }
-            rr = rr.wrapping_add(ac[i + 1] >> 6);
+            let mut acc = 0i64;
+            for j in 0..i { acc = acc.wrapping_add(lpc[j] as i64 * ac[i - j] as i64); }
+            let rr = ((acc >> 31) as i32).wrapping_add(ac[i + 1] >> 6);
             let r = frac_div32(shl32(rr, 6), error).wrapping_neg();
             lpc[i] = r >> 6;
             for j in 0..(i + 1) >> 1 {
@@ -68,15 +68,17 @@ pub fn celt_autocorr(x: &[i16], ac: &mut [i32], window: Option<&[i16]>, overlap:
             xx[n - i - 1] = mult16_16_q15(x[n - i - 1] as i32, w[i] as i32) as i16;
         }
     }
+    let ac0_shift = celt_ilog2((n + (n >> 4)) as i32);
     let mut ac0 = 1i32 + ((n as i32) << 7);
-    if n & 1 != 0 { ac0 = ac0.wrapping_add(mult16_16(xx[0] as i32, xx[0] as i32) >> 9); }
+    if n & 1 != 0 { ac0 = ac0.wrapping_add(mult16_16(xx[0] as i32, xx[0] as i32) >> ac0_shift); }
     let mut i = n & 1;
     while i < n {
-        ac0 = ac0.wrapping_add(mult16_16(xx[i] as i32, xx[i] as i32) >> 9);
-        ac0 = ac0.wrapping_add(mult16_16(xx[i + 1] as i32, xx[i + 1] as i32) >> 9);
+        ac0 = ac0.wrapping_add(mult16_16(xx[i] as i32, xx[i] as i32) >> ac0_shift);
+        ac0 = ac0.wrapping_add(mult16_16(xx[i + 1] as i32, xx[i + 1] as i32) >> ac0_shift);
         i += 2;
     }
-    let mut shift = (celt_ilog2(ac0) - 30 + 10) / 2;
+    ac0 = ac0.wrapping_add(ac0 >> 7); // the rounding when the signal is scaled
+    let mut shift = (celt_ilog2(ac0) - 30 + ac0_shift + 1) / 2;
     if shift > 0 {
         for v in xx.iter_mut() { *v = pshr32(*v as i32, shift) as i16; }
     } else {
@@ -217,7 +219,7 @@ pub fn pitch_search(x_lp: &[i16], y: &[i16], len: usize, max_pitch: usize) -> i3
     for j in 0..lag >> 2 { y_lp4[j] = y[2 * j]; }
     let xmax = celt_maxabs16(&x_lp4);
     let ymax = celt_maxabs16(&y_lp4);
-    let mut shift = celt_ilog2(1.max(xmax.max(ymax))) - 11;
+    let mut shift = celt_ilog2(1.max(xmax.max(ymax))) - 14 + celt_ilog2(len as i32) / 2;
     if shift > 0 {
         for v in x_lp4.iter_mut() { *v >>= shift; }
         for v in y_lp4.iter_mut() { *v >>= shift; }

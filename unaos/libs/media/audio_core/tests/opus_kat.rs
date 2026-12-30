@@ -2,7 +2,7 @@
 //! (`opus_demo -silk8k_test … -celt_hq_test`, sweeps, random frame sizes, restricted-lowdelay, FEC+DTX;
 //! see `oracle/gen-opus.sh`), decoded at 48 kHz stereo. Every packet's final range must equal the one the
 //! encoder recorded in the `.bit` file (RFC 6716 §6 / RFC 8251 testvector format), and the whole PCM output
-//! must be bit-exact with the libopus 1.5.2 fixed-point decoder (`opus_demo -d 48000 2`), checked by MD5.
+//! must be bit-exact with the libopus 1.6.1 fixed-point decoder (`opus_demo -d 48000 2`), checked by MD5.
 //! `AUDIO_CORE_OPUS_REF=<dir with tNN.dec>` reports the first differing sample instead of just the MD5.
 use audio_core::md5::Md5;
 use audio_core::opus::OpusDecoder;

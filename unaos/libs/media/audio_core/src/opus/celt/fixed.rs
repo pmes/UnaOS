@@ -5,9 +5,13 @@
 #![allow(dead_code)]
 
 pub const Q15ONE: i32 = 32767;
+pub const Q31ONE: i32 = 2147483647;
 pub const SIG_SHIFT: i32 = 12;
-pub const SIG_SAT: i32 = 300_000_000;
-pub const DB_SHIFT: i32 = 10;
+pub const SIG_SAT: i32 = 536_870_911;
+/// Band energies (`celt_glog`) are Q24 in an i32.
+pub const DB_SHIFT: i32 = 24;
+/// Normalised coefficients (`celt_norm`) are Q24 in an i32.
+pub const NORM_SHIFT: i32 = 24;
 
 #[inline(always)] pub fn mult16_16(a: i32, b: i32) -> i32 { (a as i16 as i32).wrapping_mul(b as i16 as i32) }
 #[inline(always)] pub fn mult16_16su(a: i32, b: i32) -> i32 { (a as i16 as i32).wrapping_mul(b as u16 as i32) }
@@ -64,12 +68,12 @@ pub fn celt_maxabs32(x: &[i32]) -> i32 {
 
 /// Base-2 log, Q14 in, Q10 out.
 pub fn celt_log2(x: i32) -> i32 {
-    const C: [i32; 5] = [-6801 + (1 << (13 - DB_SHIFT)), 15746, -5217, 2545, -1401];
+    const C: [i32; 5] = [-6801 + (1 << 3), 15746, -5217, 2545, -1401];
     if x == 0 { return -32767; }
     let i = celt_ilog2(x);
     let n = (vshr32(x, i - 15) - 32768 - 16384) as i16 as i32;
     let frac = add16(C[0], mult16_16_q15(n, add16(C[1], mult16_16_q15(n, add16(C[2], mult16_16_q15(n, add16(C[3], mult16_16_q15(n, C[4]))))))));
-    add16(shl16(i - 13, DB_SHIFT), frac >> (14 - DB_SHIFT)) // SHL16(..)+SHR16(..) then stored as val16
+    add16(shl16(i - 13, 10), frac >> 4) // SHL16(..)+SHR16(..) then stored as val16
 }
 fn celt_exp2_frac(x: i32) -> i32 {
     let frac = shl16(x, 4);
@@ -84,6 +88,10 @@ pub fn celt_exp2(x: i32) -> i32 {
     let frac = celt_exp2_frac(x - shl16(integer, 10)) as i16 as i32;
     vshr32(frac, -integer - 2)
 }
+/// `celt_exp2_db`: Q24 in, Q16 out (through the Q10 approximation).
+pub fn celt_exp2_db(x: i32) -> i32 { celt_exp2(pshr32(x, DB_SHIFT - 10)) }
+/// `celt_exp2_db_frac`: the fractional part, Q24 in, Q28 out.
+pub fn celt_exp2_db_frac(x: i32) -> i32 { shl32(celt_exp2_frac(pshr32(x, DB_SHIFT - 10)), 14) }
 pub fn celt_rcp(x: i32) -> i32 {
     let i = celt_ilog2(x);
     let n = (vshr32(x, i - 15) - 32768) as i16 as i32;
@@ -111,14 +119,21 @@ pub fn celt_rsqrt_norm(x: i32) -> i32 {
     let y = shl16(sub16(add16(mult16_16_q15(r2, n), r2), 16384), 1);
     add16(r, mult16_16_q15(r, mult16_16_q15(y, sub16(mult16_16_q15(y, 12288), 16384))))
 }
+/// `celt_rsqrt_norm32`: Q31 in, Q29 out (one Newton-Raphson step on the 16-bit estimate).
+pub fn celt_rsqrt_norm32(x: i32) -> i32 {
+    let r = shl32(celt_rsqrt_norm(x >> 15), 15);
+    let t = mult32_32_q31(1073741824, mult32_32_q31(r, r));
+    let t = mult32_32_q31(x, t);
+    shl32(mult32_32_q31(r, 201326592i32.wrapping_sub(t)), 4)
+}
 pub fn celt_sqrt(x: i32) -> i32 {
-    const C: [i32; 5] = [23175, 11561, -3011, 1699, -664];
+    const C: [i32; 6] = [23171, 11574, -2901, 1592, -1002, 336];
     if x == 0 { return 0; }
     if x >= 1073741824 { return 32767; }
     let k = (celt_ilog2(x) >> 1) - 7;
     let x = vshr32(x, 2 * k);
     let n = (x - 32768) as i16 as i32;
-    let rt = add16(C[0], mult16_16_q15(n, add16(C[1], mult16_16_q15(n, add16(C[2], mult16_16_q15(n, add16(C[3], mult16_16_q15(n, C[4]))))))));
+    let rt = C[0] + mult16_16_q15(n, add16(C[1], mult16_16_q15(n, add16(C[2], mult16_16_q15(n, add16(C[3], mult16_16_q15(n, add16(C[4], mult16_16_q15(n, C[5])))))))));
     vshr32(rt, 7 - k)
 }
 fn cos_pi_2(x: i32) -> i32 {

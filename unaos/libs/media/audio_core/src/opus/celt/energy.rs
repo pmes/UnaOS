@@ -61,9 +61,9 @@ pub fn laplace_decode(dec: &mut RangeDecoder, fs: u32, decay: i32) -> i32 {
     val
 }
 
-pub fn unquant_coarse(start: usize, end: usize, old: &mut [i16], intra: bool, dec: &mut RangeDecoder, c: usize, lm: i32) {
+pub fn unquant_coarse(start: usize, end: usize, old: &mut [i32], intra: bool, dec: &mut RangeDecoder, c: usize, lm: i32) {
     let prob = &E_PROB_MODEL[lm as usize][intra as usize];
-    let mut prev = [0i32; 2];
+    let mut prev = [0i64; 2];
     let (coef, beta) = if intra { (0, BETA_INTRA) } else { (PRED_COEF[lm as usize], BETA_COEF[lm as usize]) };
     let budget = dec.storage as i32 * 8;
     for i in start..end {
@@ -82,38 +82,38 @@ pub fn unquant_coarse(start: usize, end: usize, old: &mut [i16], intra: bool, de
             };
             let q = shl32(qi, DB_SHIFT);
             let k = i + ch * NB_EBANDS;
-            old[k] = (old[k] as i32).max(-(9 << DB_SHIFT)) as i16;
-            let mut tmp = pshr32(mult16_16(coef, old[k] as i32), 8).wrapping_add(prev[ch]).wrapping_add(shl32(q, 7));
-            tmp = tmp.max(-(28 << (DB_SHIFT + 7)));
-            old[k] = pshr32(tmp, 7) as i16;
-            prev[ch] = prev[ch].wrapping_add(shl32(q, 7)).wrapping_sub(mult16_16(beta, pshr32(q, 8)));
+            let e = old[k].max(-(9 << DB_SHIFT));
+            let tmp = (mult16_32_q15(coef, e) as i64).wrapping_add(prev[ch]).wrapping_add(q as i64) as i32;
+            old[k] = tmp.clamp(-(28 << DB_SHIFT), 28 << DB_SHIFT);
+            prev[ch] = prev[ch].wrapping_add(q as i64).wrapping_sub(mult16_32_q15(beta, q) as i64);
         }
     }
 }
 
-pub fn unquant_fine(start: usize, end: usize, old: &mut [i16], fine_quant: &[i32], dec: &mut RangeDecoder, c: usize) {
+pub fn unquant_fine(start: usize, end: usize, old: &mut [i32], fine_quant: &[i32], dec: &mut RangeDecoder, c: usize) {
     for i in start..end {
         if fine_quant[i] <= 0 { continue; }
+        if dec.tell() + c as i32 * fine_quant[i] > dec.storage as i32 * 8 { continue; }
         for ch in 0..c {
             let q2 = dec.bits(fine_quant[i] as u32) as i32;
-            let offset = sub16((shl32(q2, DB_SHIFT) + 512) >> fine_quant[i], 512);
+            let offset = vshr32(2 * q2 + 1, fine_quant[i] - DB_SHIFT + 1).wrapping_sub(1 << (DB_SHIFT - 1));
             let k = i + ch * NB_EBANDS;
-            old[k] = (old[k] as i32 + offset) as i16;
+            old[k] = old[k].wrapping_add(offset);
         }
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn unquant_finalise(start: usize, end: usize, old: &mut [i16], fine_quant: &[i32], fine_priority: &[i32], mut bits_left: i32, dec: &mut RangeDecoder, c: usize) {
+pub fn unquant_finalise(start: usize, end: usize, old: &mut [i32], fine_quant: &[i32], fine_priority: &[i32], mut bits_left: i32, dec: &mut RangeDecoder, c: usize) {
     for prio in 0..2 {
         let mut i = start;
         while i < end && bits_left >= c as i32 {
             if fine_quant[i] >= MAX_FINE_BITS || fine_priority[i] != prio { i += 1; continue; }
             for ch in 0..c {
                 let q2 = dec.bits(1) as i32;
-                let offset = (shl16(q2, DB_SHIFT) - 512) >> (fine_quant[i] + 1);
+                let offset = shl32(q2, DB_SHIFT).wrapping_sub(1 << (DB_SHIFT - 1)) >> (fine_quant[i] + 1);
                 let k = i + ch * NB_EBANDS;
-                old[k] = (old[k] as i32 + offset) as i16;
+                old[k] = old[k].wrapping_add(offset);
                 bits_left -= 1;
             }
             i += 1;

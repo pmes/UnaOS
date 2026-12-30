@@ -1,9 +1,9 @@
 #!/bin/sh
-# AUDIOCODEC (SR30): how tests/data/opus/ was made — the normative reference (libopus 1.5.2, RFC 6716 §1)
+# AUDIOCODEC (SR30): how tests/data/opus/ was made — the normative reference (libopus 1.6.1, RFC 6716 §1)
 # encodes a deterministic test signal with its own conformance modes (the ones the RFC 6716/8251 test
 # vectors were made with), and the FIXED-POINT reference decoder produces the expected PCM, recorded as an
 # MD5 in expected*.txt (the .dec files are 0.5–1.2 MB each and are not committed).
-#   git clone https://github.com/xiph/opus && cd opus && git checkout v1.5.2
+#   git clone https://github.com/xiph/opus && cd opus && git checkout v1.6.1
 #   make -f Makefile.unix opus_demo                         # float build (encoder; either works)
 #   cp -r . ../opus-fixed && make -C ../opus-fixed -f Makefile.unix FIXED_POINT=1 opus_demo
 # opus-sig.py (next to this script) writes the

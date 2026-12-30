@@ -25,6 +25,10 @@ const PLC_PITCH_LAG_MIN: usize = 100;
 const COMBFILTER_MINPERIOD: i32 = 15;
 const SPREAD_NORMAL: i32 = 2;
 
+/// What the last frame was; the pitch concealment only searches again when it did not run just before.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrameType { None, Normal, PlcNoise, PlcPeriodic }
+
 pub struct CeltDecoder {
     pub channels: usize,
     pub stream_channels: usize,
@@ -35,6 +39,8 @@ pub struct CeltDecoder {
     pub error: bool,
     last_pitch_index: i32,
     loss_duration: i32,
+    plc_duration: i32,
+    last_frame_type: FrameType,
     skip_plc: bool,
     postfilter_period: i32,
     postfilter_period_old: i32,
@@ -46,10 +52,10 @@ pub struct CeltDecoder {
     preemph_mem: [i32; 2],
     decode_mem: [Vec<i32>; 2],
     lpc: [[i16; LPC_ORDER]; 2],
-    old_band_e: [i16; 2 * NB_EBANDS],
-    old_log_e: [i16; 2 * NB_EBANDS],
-    old_log_e2: [i16; 2 * NB_EBANDS],
-    background_log_e: [i16; 2 * NB_EBANDS],
+    old_band_e: [i32; 2 * NB_EBANDS],
+    old_log_e: [i32; 2 * NB_EBANDS],
+    old_log_e2: [i32; 2 * NB_EBANDS],
+    background_log_e: [i32; 2 * NB_EBANDS],
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -83,7 +89,8 @@ fn comb_filter(x: &mut [i32], x_off: usize, mut out: Option<&mut [i32]>, t0: i32
             .wrapping_add(mult16_32_q15(mult16_16_q15(Q15ONE - f, g02), x[b + i + 2 - t0].wrapping_add(x[b + i - t0 - 2])))
             .wrapping_add(mult16_32_q15(mult16_16_q15(f, g10), x2))
             .wrapping_add(mult16_32_q15(mult16_16_q15(f, g11), x1.wrapping_add(x3)))
-            .wrapping_add(mult16_32_q15(mult16_16_q15(f, g12), x0.wrapping_add(x4)));
+            .wrapping_add(mult16_32_q15(mult16_16_q15(f, g12), x0.wrapping_add(x4)))
+            .wrapping_sub(3); // the reference's bias
         y = saturate(y, SIG_SAT);
         match out.as_deref_mut() { Some(o) => o[i] = y, None => x[b + i] = y }
         x4 = x3; x3 = x2; x2 = x1; x1 = x0;
@@ -104,7 +111,8 @@ fn comb_filter(x: &mut [i32], x_off: usize, mut out: Option<&mut [i32]>, t0: i32
         let mut y = x[b + i]
             .wrapping_add(mult16_32_q15(g10, x2))
             .wrapping_add(mult16_32_q15(g11, x1.wrapping_add(x3)))
-            .wrapping_add(mult16_32_q15(g12, x0.wrapping_add(x4)));
+            .wrapping_add(mult16_32_q15(g12, x0.wrapping_add(x4)))
+            .wrapping_sub(1);
         y = saturate(y, SIG_SAT);
         match out.as_deref_mut() { Some(o) => o[i] = y, None => x[b + i] = y }
         x4 = x3; x3 = x2; x2 = x1; x1 = x0;
@@ -151,6 +159,8 @@ impl CeltDecoder {
             error: false,
             last_pitch_index: 0,
             loss_duration: 0,
+            plc_duration: 0,
+            last_frame_type: FrameType::None,
             skip_plc: false,
             postfilter_period: 0,
             postfilter_period_old: 0,
@@ -177,6 +187,8 @@ impl CeltDecoder {
         self.error = false;
         self.last_pitch_index = 0;
         self.loss_duration = 0;
+        self.plc_duration = 0;
+        self.last_frame_type = FrameType::None;
         self.postfilter_period = 0;
         self.postfilter_period_old = 0;
         self.postfilter_gain = 0;
@@ -189,8 +201,8 @@ impl CeltDecoder {
         self.lpc = [[0; LPC_ORDER]; 2];
         self.old_band_e = [0; 2 * NB_EBANDS];
         self.background_log_e = [0; 2 * NB_EBANDS];
-        self.old_log_e = [-(28 << DB_SHIFT) as i16; 2 * NB_EBANDS];
-        self.old_log_e2 = [-(28 << DB_SHIFT) as i16; 2 * NB_EBANDS];
+        self.old_log_e = [-(28 << DB_SHIFT); 2 * NB_EBANDS];
+        self.old_log_e2 = [-(28 << DB_SHIFT); 2 * NB_EBANDS];
         self.skip_plc = true;
     }
 
@@ -202,7 +214,7 @@ impl CeltDecoder {
             let base = DECODE_BUFFER_SIZE - n;
             let x = &self.decode_mem[c];
             for j in 0..n {
-                let tmp = x[base + j].wrapping_add(m);
+                let tmp = saturate(x[base + j].wrapping_add(m), SIG_SAT);
                 m = mult16_32_q15(coef0, tmp);
                 if accum {
                     pcm[j * cc + c] = sat16(pcm[j * cc + c] as i32 + sig2word16(tmp) as i32) as i16;
@@ -215,7 +227,7 @@ impl CeltDecoder {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn synthesis(&mut self, x: &[i16], old_band_e: &[i16], start: usize, eff_end: usize, c: usize, cc: usize, is_transient: bool, lm: i32, silence: bool) {
+    fn synthesis(&mut self, x: &[i32], old_band_e: &[i32], start: usize, eff_end: usize, c: usize, cc: usize, is_transient: bool, lm: i32, silence: bool) {
         let m = 1i32 << lm;
         let n = SHORT_MDCT_SIZE << lm;
         let (b, nb, shift) = if is_transient { (m as usize, SHORT_MDCT_SIZE, MAX_LM as usize) } else { (1, SHORT_MDCT_SIZE << lm, (MAX_LM - lm) as usize) };
@@ -270,18 +282,18 @@ impl CeltDecoder {
         let overlap = OVERLAP;
         let loss_duration = self.loss_duration;
         let start = self.start;
-        let noise_based = loss_duration >= 40 || start != 0 || self.skip_plc;
+        let noise_based = self.plc_duration >= 40 || start != 0 || self.skip_plc;
         if noise_based {
             let end = self.end;
             let eff_end = start.max(end.min(NB_EBANDS));
-            let mut x = vec![0i16; c * n];
+            let mut x = vec![0i32; c * n];
             for ch in 0..c { self.decode_mem[ch].copy_within(n..DECODE_BUFFER_SIZE + overlap, 0); }
             if self.prefilter_and_fold { self.prefilter_and_fold(n); }
-            let decay = if loss_duration == 0 { 1536 } else { 512 };
+            let decay = if loss_duration == 0 { 3 << (DB_SHIFT - 1) } else { 1 << (DB_SHIFT - 1) };
             for ch in 0..c {
                 for i in start..end {
                     let k = ch * NB_EBANDS + i;
-                    self.old_band_e[k] = (self.background_log_e[k] as i32).max(self.old_band_e[k] as i32 - decay) as i16;
+                    self.old_band_e[k] = self.background_log_e[k].max(self.old_band_e[k].wrapping_sub(decay));
                 }
             }
             let mut seed = self.rng;
@@ -291,20 +303,27 @@ impl CeltDecoder {
                     let blen = ((EBAND5MS[i + 1] - EBAND5MS[i]) as usize) << lm;
                     for j in 0..blen {
                         seed = lcg_rand(seed);
-                        x[boffs + j] = ((seed as i32) >> 20) as i16;
+                        x[boffs + j] = shl32((seed as i32) >> 20, NORM_SHIFT - 14);
                     }
-                    renormalise_vector(&mut x[boffs..boffs + blen], blen, Q15ONE);
+                    renormalise_vector(&mut x[boffs..boffs + blen], blen, Q31ONE);
                 }
             }
             self.rng = seed;
             let obe = self.old_band_e;
             self.synthesis(&x, &obe, start, eff_end, c, c, false, lm, false);
+            // the post-filter goes on with its last parameters
+            let (p, g, t) = (self.postfilter_period, self.postfilter_gain, self.postfilter_tapset);
+            self.postfilter(n, lm, c, p, g, t);
+            self.postfilter_period_old = self.postfilter_period;
+            self.postfilter_gain_old = self.postfilter_gain;
+            self.postfilter_tapset_old = self.postfilter_tapset;
             self.prefilter_and_fold = false;
             self.skip_plc = true;
         } else {
             let mut fade = Q15ONE;
             let pitch_index;
-            if loss_duration == 0 {
+            let first = self.last_frame_type != FrameType::PlcPeriodic;
+            if first {
                 pitch_index = self.plc_pitch_search(c);
                 self.last_pitch_index = pitch_index;
             } else {
@@ -325,7 +344,7 @@ impl CeltDecoder {
                     }
                 }
                 let exc0 = LPC_ORDER; // exc = exc_buf + LPC_ORDER
-                if loss_duration == 0 {
+                if first {
                     let mut ac = [0i32; LPC_ORDER + 1];
                     lpc::celt_autocorr(&exc_buf[exc0..], &mut ac, Some(window), overlap, LPC_ORDER, MAX_PERIOD);
                     ac[0] = ac[0].wrapping_add(ac[0] >> 13);
@@ -375,7 +394,7 @@ impl CeltDecoder {
                     }
                     buf[DECODE_BUFFER_SIZE - n + i] = shl32(mult16_16_q15(attenuation, exc_buf[exc0 + extrapolation_offset + j] as i32) as i16 as i32, SIG_SHIFT);
                     let tmp = sround16(buf[DECODE_BUFFER_SIZE - MAX_PERIOD - n + extrapolation_offset + j], SIG_SHIFT);
-                    s1 = s1.wrapping_add(mult16_16(tmp, tmp) >> 10);
+                    s1 = s1.wrapping_add(mult16_16(tmp, tmp) >> 11);
                     j += 1;
                 }
                 {
@@ -389,7 +408,7 @@ impl CeltDecoder {
                     let mut s2 = 0i32;
                     for i in 0..extrapolation_len {
                         let tmp = sround16(buf[DECODE_BUFFER_SIZE - n + i], SIG_SHIFT);
-                        s2 = s2.wrapping_add(mult16_16(tmp, tmp) >> 10);
+                        s2 = s2.wrapping_add(mult16_16(tmp, tmp) >> 11);
                     }
                     if !(s1 > s2 >> 2) {
                         for i in 0..extrapolation_len { buf[DECODE_BUFFER_SIZE - n + i] = 0; }
@@ -408,6 +427,24 @@ impl CeltDecoder {
             self.prefilter_and_fold = true;
         }
         self.loss_duration = 10000.min(loss_duration + (1 << lm));
+        self.plc_duration = 10000.min(self.plc_duration + (1 << lm));
+        self.last_frame_type = if noise_based { FrameType::PlcNoise } else { FrameType::PlcPeriodic };
+    }
+
+    /// The pitch post-filter over the new frame: the first 2.5 ms cross-fade from the old parameters to the
+    /// current ones, the rest from the current ones to `period`/`gain`/`tapset`.
+    fn postfilter(&mut self, n: usize, lm: i32, cc: usize, period: i32, gain: i32, tapset: i32) {
+        self.postfilter_period = self.postfilter_period.max(COMBFILTER_MINPERIOD);
+        self.postfilter_period_old = self.postfilter_period_old.max(COMBFILTER_MINPERIOD);
+        let off = DECODE_BUFFER_SIZE - n;
+        for ch in 0..cc {
+            comb_filter(&mut self.decode_mem[ch], off, None, self.postfilter_period_old, self.postfilter_period, SHORT_MDCT_SIZE,
+                self.postfilter_gain_old, self.postfilter_gain, self.postfilter_tapset_old, self.postfilter_tapset, &WINDOW120, OVERLAP);
+            if lm != 0 {
+                comb_filter(&mut self.decode_mem[ch], off + SHORT_MDCT_SIZE, None, self.postfilter_period, period, n - SHORT_MDCT_SIZE,
+                    self.postfilter_gain, gain, self.postfilter_tapset, tapset, &WINDOW120, OVERLAP);
+            }
+        }
     }
 
     /// `celt_decode_with_ec`: decode one CELT frame of `frame_size` samples (48 kHz) into interleaved `pcm`.
@@ -478,20 +515,20 @@ impl CeltDecoder {
         if !intra_ener && self.loss_duration != 0 {
             for ch in 0..2 {
                 let missing = 10.min(self.loss_duration >> lm);
-                let safety = if lm == 0 { 1536 } else if lm == 1 { 512 } else { 0 };
+                let safety = if lm == 0 { 3 << (DB_SHIFT - 1) } else if lm == 1 { 1 << (DB_SHIFT - 1) } else { 0 };
                 for i in start..end {
                     let k = ch * NB_EBANDS + i;
-                    if (self.old_band_e[k] as i32) < (self.old_log_e[k] as i32).max(self.old_log_e2[k] as i32) {
-                        let mut e0 = self.old_band_e[k] as i32;
-                        let e1 = self.old_log_e[k] as i32;
-                        let e2 = self.old_log_e2[k] as i32;
-                        let slope = (e1 - e0).max((e2 - e0) >> 1);
-                        e0 -= 0.max((1 + missing) * slope);
-                        self.old_band_e[k] = (-(20 << DB_SHIFT)).max(e0) as i16;
+                    if self.old_band_e[k] < self.old_log_e[k].max(self.old_log_e2[k]) {
+                        let mut e0 = self.old_band_e[k];
+                        let e1 = self.old_log_e[k];
+                        let e2 = self.old_log_e2[k];
+                        let slope = (e1 - e0).max((e2 - e0) >> 1).min(2 << DB_SHIFT);
+                        e0 = e0.wrapping_sub(0.max((1 + missing) * slope));
+                        self.old_band_e[k] = (-(20 << DB_SHIFT)).max(e0);
                     } else {
                         self.old_band_e[k] = self.old_band_e[k].min(self.old_log_e[k]).min(self.old_log_e2[k]);
                     }
-                    self.old_band_e[k] = (self.old_band_e[k] as i32 - safety) as i16;
+                    self.old_band_e[k] = self.old_band_e[k].wrapping_sub(safety);
                 }
             }
         }
@@ -534,7 +571,7 @@ impl CeltDecoder {
         energy::unquant_fine(start, end, &mut self.old_band_e, &fine_quant, dec, c);
         for ch in 0..cc { self.decode_mem[ch].copy_within(n..DECODE_BUFFER_SIZE + OVERLAP, 0); }
         let mut collapse_masks = vec![0u8; c * NB_EBANDS];
-        let mut x = vec![0i16; c * n];
+        let mut x = vec![0i32; c * n];
         let mut rng = self.rng;
         quant_all_bands(start, end, &mut x, c, &mut collapse_masks, &pulses, short_blocks, spread_decision, alloc.dual_stereo, alloc.intensity,
             &tf_res, ((len * 8) << BITRES) as i32 - anti_collapse_rsv, alloc.balance, dec, lm, alloc.coded_bands, &mut rng, self.disable_inv);
@@ -545,22 +582,12 @@ impl CeltDecoder {
             anti_collapse(&mut x, &collapse_masks, lm, c, n, start, end, &self.old_band_e, &self.old_log_e, &self.old_log_e2, &pulses, self.rng);
         }
         if silence {
-            for i in 0..c * NB_EBANDS { self.old_band_e[i] = -(28 << DB_SHIFT) as i16; }
+            for i in 0..c * NB_EBANDS { self.old_band_e[i] = -(28 << DB_SHIFT); }
         }
         if self.prefilter_and_fold { self.prefilter_and_fold(n); }
         let obe = self.old_band_e;
         self.synthesis(&x, &obe, start, eff_end, c, cc, is_transient, lm, silence);
-        for ch in 0..cc {
-            self.postfilter_period = self.postfilter_period.max(COMBFILTER_MINPERIOD);
-            self.postfilter_period_old = self.postfilter_period_old.max(COMBFILTER_MINPERIOD);
-            let off = DECODE_BUFFER_SIZE - n;
-            comb_filter(&mut self.decode_mem[ch], off, None, self.postfilter_period_old, self.postfilter_period, SHORT_MDCT_SIZE,
-                self.postfilter_gain_old, self.postfilter_gain, self.postfilter_tapset_old, self.postfilter_tapset, &WINDOW120, OVERLAP);
-            if lm != 0 {
-                comb_filter(&mut self.decode_mem[ch], off + SHORT_MDCT_SIZE, None, self.postfilter_period, postfilter_pitch, n - SHORT_MDCT_SIZE,
-                    self.postfilter_gain, postfilter_gain, self.postfilter_tapset, postfilter_tapset, &WINDOW120, OVERLAP);
-            }
-        }
+        self.postfilter(n, lm, cc, postfilter_pitch, postfilter_gain, postfilter_tapset);
         self.postfilter_period_old = self.postfilter_period;
         self.postfilter_gain_old = self.postfilter_gain;
         self.postfilter_tapset_old = self.postfilter_tapset;
@@ -582,21 +609,23 @@ impl CeltDecoder {
         } else {
             for i in 0..2 * NB_EBANDS { self.old_log_e[i] = self.old_log_e[i].min(self.old_band_e[i]); }
         }
-        let max_background_increase = 160.min(self.loss_duration + m) * 1;
+        let max_background_increase = 160.min(self.loss_duration + m) * 16777; // 0.001 in Q24
         for i in 0..2 * NB_EBANDS {
-            self.background_log_e[i] = (self.background_log_e[i] as i32 + max_background_increase).min(self.old_band_e[i] as i32) as i16;
+            self.background_log_e[i] = self.background_log_e[i].wrapping_add(max_background_increase).min(self.old_band_e[i]);
         }
         for ch in 0..2 {
             for i in (0..start).chain(end..NB_EBANDS) {
                 let k = ch * NB_EBANDS + i;
                 self.old_band_e[k] = 0;
-                self.old_log_e[k] = -(28 << DB_SHIFT) as i16;
-                self.old_log_e2[k] = -(28 << DB_SHIFT) as i16;
+                self.old_log_e[k] = -(28 << DB_SHIFT);
+                self.old_log_e2[k] = -(28 << DB_SHIFT);
             }
         }
         self.rng = dec.rng;
         self.deemphasis(n, pcm, accum);
         self.loss_duration = 0;
+        self.plc_duration = 0;
+        self.last_frame_type = FrameType::Normal;
         self.prefilter_and_fold = false;
         if dec.tell() > 8 * len as i32 { return Err(crate::Error::Invalid("CELT frame overrun")); }
         if dec.error { self.error = true; }

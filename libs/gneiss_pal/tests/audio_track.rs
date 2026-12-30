@@ -8,7 +8,7 @@
 //! AUDIOCODEC already proved:
 //!
 //! * **Opus** — the twelve libopus conformance streams (`audio_core/tests/data/opus`): untrimmed,
-//!   the PCM MD5 equals libopus 1.5.2's (`expected.txt`), in both containers; trimmed, the output
+//!   the PCM MD5 equals libopus 1.6.1's (`expected.txt`), in both containers; trimmed, the output
 //!   is that PCM minus the 312-sample pre-skip, whether the pre-skip is stated by the Matroska
 //!   `OpusHead`, an MP4 edit list, or (no edit list) the MP4 `dOps` alone.
 //! * **Vorbis** — the ten libvorbis streams (`data/vorbis/*.ogg`) re-muxed into WebM with a

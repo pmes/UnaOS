@@ -15,7 +15,9 @@ use alloc::vec::Vec;
 
 pub const SPREAD_NONE: i32 = 0;
 pub const SPREAD_AGGRESSIVE: i32 = 3;
-const NORM_SCALING: i32 = 16384;
+const NORM_SCALING: i32 = 1 << NORM_SHIFT;
+/// `QCONST32(.70710678f, 31)`, the constant as C's float has it.
+const SQRT_HALF: i32 = 1518500224;
 
 #[inline] pub fn lcg_rand(seed: u32) -> u32 { seed.wrapping_mul(1664525).wrapping_add(1013904223) }
 #[inline] fn frac_mul16(a: i32, b: i32) -> i32 { (16384 + (a as i16 as i32) * (b as i16 as i32)) >> 15 }
@@ -91,28 +93,31 @@ fn decode_pulses(y: &mut [i32], n: usize, k: usize, dec: &mut RangeDecoder) -> i
 }
 
 // ---- vq.c ----
-fn exp_rotation1(x: &mut [i16], len: usize, stride: usize, c: i32, s: i32) {
+fn exp_rotation1(x: &mut [i32], len: usize, stride: usize, c: i32, s: i32) {
     let ms = -s;
+    // the rotation itself is done on Q14 values
+    for v in x[..len].iter_mut() { *v = pshr32(*v, NORM_SHIFT - 14); }
     if len > stride {
         for i in 0..len - stride {
-            let x1 = x[i] as i32;
-            let x2 = x[i + stride] as i32;
-            x[i + stride] = pshr32(mac16_16(mult16_16(c, x2), s, x1), 15) as i16;
-            x[i] = pshr32(mac16_16(mult16_16(c, x1), ms, x2), 15) as i16;
+            let x1 = x[i];
+            let x2 = x[i + stride];
+            x[i + stride] = pshr32(mac16_16(mult16_16(c, x2), s, x1), 15) as i16 as i32;
+            x[i] = pshr32(mac16_16(mult16_16(c, x1), ms, x2), 15) as i16 as i32;
         }
     }
     let start = len as isize - 2 * stride as isize - 1;
     let mut i = start;
     while i >= 0 {
         let iu = i as usize;
-        let x1 = x[iu] as i32;
-        let x2 = x[iu + stride] as i32;
-        x[iu + stride] = pshr32(mac16_16(mult16_16(c, x2), s, x1), 15) as i16;
-        x[iu] = pshr32(mac16_16(mult16_16(c, x1), ms, x2), 15) as i16;
+        let x1 = x[iu];
+        let x2 = x[iu + stride];
+        x[iu + stride] = pshr32(mac16_16(mult16_16(c, x2), s, x1), 15) as i16 as i32;
+        x[iu] = pshr32(mac16_16(mult16_16(c, x1), ms, x2), 15) as i16 as i32;
         i -= 1;
     }
+    for v in x[..len].iter_mut() { *v = shl32(*v, NORM_SHIFT - 14); }
 }
-fn exp_rotation(x: &mut [i16], len: usize, dir: i32, stride: usize, k: i32, spread: i32) {
+fn exp_rotation(x: &mut [i32], len: usize, dir: i32, stride: usize, k: i32, spread: i32) {
     const SPREAD_FACTOR: [i32; 3] = [15, 10, 5];
     if 2 * k >= len as i32 || spread == SPREAD_NONE { return; }
     let factor = SPREAD_FACTOR[(spread - 1) as usize];
@@ -137,11 +142,11 @@ fn exp_rotation(x: &mut [i16], len: usize, dir: i32, stride: usize, k: i32, spre
         }
     }
 }
-fn normalise_residual(iy: &[i32], x: &mut [i16], n: usize, ryy: i32, gain: i32) {
+fn normalise_residual(iy: &[i32], x: &mut [i32], n: usize, ryy: i32, gain: i32) {
     let k = celt_ilog2(ryy) >> 1;
-    let t = vshr32(ryy, 2 * (k - 7));
-    let g = mult16_16_p15(celt_rsqrt_norm(t), gain);
-    for i in 0..n { x[i] = pshr32(mult16_16(g, iy[i]), k + 1) as i16; }
+    let t = vshr32(ryy, 2 * (k - 7) - 15);
+    let g = mult32_32_q31(celt_rsqrt_norm32(t), gain);
+    for i in 0..n { x[i] = vshr32(mult16_32_q15(iy[i], g), k + 15 - NORM_SHIFT); }
 }
 fn extract_collapse_mask(iy: &[i32], n: usize, b: usize) -> u32 {
     if b <= 1 { return 1; }
@@ -154,7 +159,7 @@ fn extract_collapse_mask(iy: &[i32], n: usize, b: usize) -> u32 {
     }
     mask
 }
-fn alg_unquant(x: &mut [i16], n: usize, k: i32, spread: i32, b: usize, dec: &mut RangeDecoder, gain: i32) -> u32 {
+fn alg_unquant(x: &mut [i32], n: usize, k: i32, spread: i32, b: usize, dec: &mut RangeDecoder, gain: i32) -> u32 {
     let mut iy = vec![0i32; n];
     let ryy = decode_pulses(&mut iy, n, k as usize, dec);
     normalise_residual(&iy, x, n, ryy, gain);
@@ -166,17 +171,27 @@ pub fn inner_prod(x: &[i16], y: &[i16], n: usize) -> i32 {
     for i in 0..n { s = mac16_16(s, x[i] as i32, y[i] as i32); }
     s
 }
-pub fn renormalise_vector(x: &mut [i16], n: usize, gain: i32) {
-    let e = 1i32.wrapping_add(inner_prod(x, x, n));
+/// `celt_inner_prod_norm_shift`: Q24 inputs, Q28 out.
+fn inner_prod_norm_shift(x: &[i32], y: &[i32], n: usize) -> i32 {
+    let mut s = 0i64;
+    for i in 0..n { s = s.wrapping_add(x[i] as i64 * y[i] as i64); }
+    (s >> (2 * (NORM_SHIFT - 14))) as i32
+}
+pub fn renormalise_vector(x: &mut [i32], n: usize, gain: i32) {
+    let mut e = 1i32;
+    for v in x[..n].iter_mut() {
+        *v = pshr32(*v, NORM_SHIFT - 14);
+        e = e.wrapping_add(v.wrapping_mul(*v));
+    }
     let k = celt_ilog2(e) >> 1;
     let t = vshr32(e, 2 * (k - 7));
-    let g = mult16_16_p15(celt_rsqrt_norm(t), gain);
-    for i in 0..n { x[i] = pshr32(mult16_16(g, x[i] as i32), k + 1) as i16; }
+    let g = mult32_32_q31(celt_rsqrt_norm(t), gain);
+    for v in x[..n].iter_mut() { *v = shl32(pshr32(mult16_16(g, *v), k + 1) as i16 as i32, NORM_SHIFT - 14); }
 }
 
 // ---- bands.c ----
 #[allow(clippy::too_many_arguments)]
-pub fn denormalise_bands(x: &[i16], freq: &mut [i32], band_log_e: &[i16], start: usize, end: usize, m: i32, downsample: i32, silence: bool) {
+pub fn denormalise_bands(x: &[i32], freq: &mut [i32], band_log_e: &[i32], start: usize, end: usize, m: i32, downsample: i32, silence: bool) {
     let n = (m * SHORT_MDCT_SIZE as i32) as usize;
     let mut bound = (m * eb(end)) as usize;
     if downsample != 1 { bound = bound.min(n / downsample as usize); }
@@ -188,39 +203,28 @@ pub fn denormalise_bands(x: &[i16], freq: &mut [i32], band_log_e: &[i16], start:
     for i in start..end {
         let mut j = m * eb(i);
         let band_end = m * eb(i + 1);
-        let lg = sat16((band_log_e[i] as i32).wrapping_add(shl32(E_MEANS[i] as i32, 6)));
-        let mut shift = 16 - (lg >> DB_SHIFT);
-        let g;
-        if shift > 31 {
+        let lg = band_log_e[i].wrapping_add(shl32(E_MEANS[i] as i32, DB_SHIFT - 4));
+        let mut shift = 17 - (lg >> DB_SHIFT);
+        let mut g = 0;
+        if shift >= 31 {
             shift = 0;
-            g = 0;
         } else {
-            g = {
-                let fr = shl16(lg & ((1 << DB_SHIFT) - 1), 4);
-                add16(16383, mult16_16_q15(fr, add16(22804, mult16_16_q15(fr, add16(14819, mult16_16_q15(10204, fr))))))
-            };
+            g = shl32(celt_exp2_db_frac(lg & ((1 << DB_SHIFT) - 1)), 2);
         }
-        if shift < 0 {
-            let (g, shift) = if shift <= -2 { (16384, -2) } else { (g, shift) };
-            loop {
-                freq[f] = shl32(mult16_16(x[xi] as i32, g), -shift);
-                f += 1; xi += 1; j += 1;
-                if j >= band_end { break; }
-            }
-        } else {
-            loop {
-                freq[f] = mult16_16(x[xi] as i32, g) >> shift;
-                f += 1; xi += 1; j += 1;
-                if j >= band_end { break; }
-            }
+        // An extreme gain, only from a corrupted stream: capped.
+        if shift < 0 { g = Q31ONE; shift = 0; }
+        loop {
+            freq[f] = pshr32(mult32_32_q31(shl32(x[xi], 30 - NORM_SHIFT), g), shift);
+            f += 1; xi += 1; j += 1;
+            if j >= band_end { break; }
         }
     }
     for v in freq[bound..n].iter_mut() { *v = 0; }
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn anti_collapse(x_: &mut [i16], collapse_masks: &[u8], lm: i32, c: usize, size: usize, start: usize, end: usize,
-    log_e: &[i16], prev1: &[i16], prev2: &[i16], pulses: &[i32], mut seed: u32) {
+pub fn anti_collapse(x_: &mut [i32], collapse_masks: &[u8], lm: i32, c: usize, size: usize, start: usize, end: usize,
+    log_e: &[i32], prev1: &[i32], prev2: &[i32], pulses: &[i32], mut seed: u32) {
     for i in start..end {
         let n0 = eb(i + 1) - eb(i);
         let depth = (((1 + pulses[i]) as u32 / n0 as u32) >> lm) as i32;
@@ -235,76 +239,65 @@ pub fn anti_collapse(x_: &mut [i16], collapse_masks: &[u8], lm: i32, c: usize, s
             sqrt_1 = celt_rsqrt_norm(t);
         }
         for ch in 0..c {
-            let mut p1 = prev1[ch * NB_EBANDS + i] as i32;
-            let mut p2 = prev2[ch * NB_EBANDS + i] as i32;
+            let mut p1 = prev1[ch * NB_EBANDS + i];
+            let mut p2 = prev2[ch * NB_EBANDS + i];
             if c == 1 {
-                p1 = p1.max(prev1[NB_EBANDS + i] as i32);
-                p2 = p2.max(prev2[NB_EBANDS + i] as i32);
+                p1 = p1.max(prev1[NB_EBANDS + i]);
+                p2 = p2.max(prev2[NB_EBANDS + i]);
             }
-            let ediff = (log_e[ch * NB_EBANDS + i] as i32 - p1.min(p2)).max(0);
-            let mut r: i32;
-            if ediff < 16384 {
-                let r32 = celt_exp2(-(ediff as i16 as i32)) >> 1;
-                r = (2 * 16383.min(r32)) as i16 as i32;
-            } else {
-                r = 0;
-            }
-            if lm == 3 { r = mult16_16_q14(23170, 23169.min(r)) as i16 as i32; }
-            r = (thresh.min(r) >> 1) as i16 as i32;
-            r = (mult16_16_q15(sqrt_1, r) >> shift) as i16 as i32;
+            let ediff = log_e[ch * NB_EBANDS + i].wrapping_sub(p1.min(p2)).max(0);
+            let mut r: i32 = if ediff < 16 << DB_SHIFT { 2 * 16383.min(celt_exp2_db(-ediff) >> 1) } else { 0 };
+            if lm == 3 { r = mult16_16_q14(23170, 23169.min(r)); }
+            r = thresh.min(r) >> 1;
+            r = vshr32(mult16_16_q15(sqrt_1, r), shift + 14 - NORM_SHIFT);
             let xo = ch * size + (eb(i) << lm) as usize;
             let mut renorm = false;
             for k in 0..(1usize << lm) {
                 if collapse_masks[i * c + ch] as u32 & (1 << k) == 0 {
                     for j in 0..n0 as usize {
                         seed = lcg_rand(seed);
-                        x_[xo + (j << lm) + k] = (if seed & 0x8000 != 0 { r } else { -r }) as i16;
+                        x_[xo + (j << lm) + k] = if seed & 0x8000 != 0 { r } else { -r };
                     }
                     renorm = true;
                 }
             }
             if renorm {
                 let len = (n0 << lm) as usize;
-                renormalise_vector(&mut x_[xo..xo + len], len, Q15ONE);
+                renormalise_vector(&mut x_[xo..xo + len], len, Q31ONE);
             }
         }
     }
 }
 
-fn stereo_merge(w: &mut [i16], x: usize, y: usize, mid: i32, n: usize) {
-    let mut xp = 0i32;
-    let mut side = 0i32;
-    for i in 0..n {
-        xp = mac16_16(xp, w[y + i] as i32, w[x + i] as i32);
-        side = mac16_16(side, w[y + i] as i32, w[y + i] as i32);
-    }
-    xp = mult16_32_q15(mid, xp);
-    let mid2 = mid >> 1;
-    let el = mult16_16(mid2, mid2).wrapping_add(side).wrapping_sub(2 * xp);
-    let er = mult16_16(mid2, mid2).wrapping_add(side).wrapping_add(2 * xp);
+fn stereo_merge(w: &mut [i32], x: usize, y: usize, mid: i32, n: usize) {
+    let xp = mult32_32_q31(mid, inner_prod_norm_shift(&w[y..], &w[x..], n));
+    let side = inner_prod_norm_shift(&w[y..], &w[y..], n);
+    let mid2 = mult32_32_q31(mid, mid) >> 3;
+    let el = mid2.wrapping_add(side).wrapping_sub(xp.wrapping_mul(2));
+    let er = mid2.wrapping_add(side).wrapping_add(xp.wrapping_mul(2));
     if er < 161061 || el < 161061 {
         for i in 0..n { w[y + i] = w[x + i]; }
         return;
     }
     let mut kl = celt_ilog2(el) >> 1;
     let mut kr = celt_ilog2(er) >> 1;
-    let lgain = celt_rsqrt_norm(vshr32(el, (kl - 7) << 1));
-    let rgain = celt_rsqrt_norm(vshr32(er, (kr - 7) << 1));
+    let lgain = celt_rsqrt_norm32(vshr32(el, (kl << 1) - 29));
+    let rgain = celt_rsqrt_norm32(vshr32(er, (kr << 1) - 29));
     if kl < 7 { kl = 7; }
     if kr < 7 { kr = 7; }
     for j in 0..n {
-        let l = mult16_16_p15(mid, w[x + j] as i32) as i16 as i32;
-        let r = w[y + j] as i32;
-        w[x + j] = pshr32(mult16_16(lgain, sub16(l, r)), kl + 1) as i16;
-        w[y + j] = pshr32(mult16_16(rgain, add16(l, r)), kr + 1) as i16;
+        let l = mult32_32_q31(mid, w[x + j]);
+        let r = w[y + j];
+        w[x + j] = vshr32(mult32_32_q31(lgain, l.wrapping_sub(r)), kl - 15);
+        w[y + j] = vshr32(mult32_32_q31(rgain, l.wrapping_add(r)), kr - 15);
     }
 }
 
 static ORDERY_TABLE: [usize; 30] = [1, 0, 3, 0, 2, 1, 7, 0, 4, 3, 6, 1, 5, 2, 15, 0, 8, 7, 12, 3, 11, 4, 14, 1, 9, 6, 13, 2, 10, 5];
 
-fn deinterleave_hadamard(x: &mut [i16], n0: usize, stride: usize, hadamard: bool) {
+fn deinterleave_hadamard(x: &mut [i32], n0: usize, stride: usize, hadamard: bool) {
     let n = n0 * stride;
-    let mut tmp = vec![0i16; n];
+    let mut tmp = vec![0i32; n];
     if hadamard {
         let ordery = &ORDERY_TABLE[stride - 2..];
         for i in 0..stride { for j in 0..n0 { tmp[ordery[i] * n0 + j] = x[j * stride + i]; } }
@@ -313,9 +306,9 @@ fn deinterleave_hadamard(x: &mut [i16], n0: usize, stride: usize, hadamard: bool
     }
     x[..n].copy_from_slice(&tmp);
 }
-fn interleave_hadamard(x: &mut [i16], n0: usize, stride: usize, hadamard: bool) {
+fn interleave_hadamard(x: &mut [i32], n0: usize, stride: usize, hadamard: bool) {
     let n = n0 * stride;
-    let mut tmp = vec![0i16; n];
+    let mut tmp = vec![0i32; n];
     if hadamard {
         let ordery = &ORDERY_TABLE[stride - 2..];
         for i in 0..stride { for j in 0..n0 { tmp[j * stride + i] = x[ordery[i] * n0 + j]; } }
@@ -324,14 +317,14 @@ fn interleave_hadamard(x: &mut [i16], n0: usize, stride: usize, hadamard: bool) 
     }
     x[..n].copy_from_slice(&tmp);
 }
-pub fn haar1(x: &mut [i16], n0: usize, stride: usize) {
+pub fn haar1(x: &mut [i32], n0: usize, stride: usize) {
     let n0 = n0 >> 1;
     for i in 0..stride {
         for j in 0..n0 {
-            let tmp1 = mult16_16(23170, x[stride * 2 * j + i] as i32);
-            let tmp2 = mult16_16(23170, x[stride * (2 * j + 1) + i] as i32);
-            x[stride * 2 * j + i] = pshr32(tmp1.wrapping_add(tmp2), 15) as i16;
-            x[stride * (2 * j + 1) + i] = pshr32(tmp1.wrapping_sub(tmp2), 15) as i16;
+            let tmp1 = mult32_32_q31(SQRT_HALF, x[stride * 2 * j + i]);
+            let tmp2 = mult32_32_q31(SQRT_HALF, x[stride * (2 * j + 1) + i]);
+            x[stride * 2 * j + i] = tmp1.wrapping_add(tmp2);
+            x[stride * (2 * j + 1) + i] = tmp1.wrapping_sub(tmp2);
         }
     }
 }
@@ -427,7 +420,7 @@ fn compute_theta(ctx: &mut Ctx, ec: &mut RangeDecoder, n: i32, b: &mut i32, bb: 
     Split { inv, imid, iside, delta, itheta, qalloc }
 }
 
-fn quant_band_n1(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i16], x: usize, y: Option<usize>, lowband_out: Option<usize>) -> u32 {
+fn quant_band_n1(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i32], x: usize, y: Option<usize>, lowband_out: Option<usize>) -> u32 {
     let mut cur = x;
     let stereo = y.is_some();
     for c in 0..1 + stereo as usize {
@@ -436,7 +429,7 @@ fn quant_band_n1(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i16], x: usize, 
             sign = ec.bits(1);
             ctx.remaining_bits -= 1 << BITRES;
         }
-        w[cur] = (if sign != 0 { -NORM_SCALING } else { NORM_SCALING }) as i16;
+        w[cur] = if sign != 0 { -NORM_SCALING } else { NORM_SCALING };
         if c == 0 { if let Some(yy) = y { cur = yy; } }
     }
     if let Some(lo) = lowband_out { w[lo] = w[x] >> 4; }
@@ -444,7 +437,7 @@ fn quant_band_n1(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i16], x: usize, 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn quant_partition(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i16], x: usize, n: i32, b: i32, bb: i32, lowband: Option<usize>, lm: i32, gain: i32, fill: i32) -> u32 {
+fn quant_partition(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i32], x: usize, n: i32, b: i32, bb: i32, lowband: Option<usize>, lm: i32, gain: i32, fill: i32) -> u32 {
     let i = ctx.i;
     let cache = cache_slice(i, lm);
     let b0 = bb;
@@ -458,7 +451,7 @@ fn quant_partition(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i16], x: usize
         let bb = (bb + 1) >> 1;
         let mut b = b;
         let sc = compute_theta(ctx, ec, n, &mut b, bb, b0, lm, false, &mut fill);
-        let (mid, side) = (sc.imid, sc.iside);
+        let (mid, side) = (sc.imid << 16, sc.iside << 16);
         let mut delta = sc.delta;
         let itheta = sc.itheta;
         if b0 > 1 && (itheta & 0x3fff) != 0 {
@@ -470,15 +463,15 @@ fn quant_partition(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i16], x: usize
         let next_lowband2 = lowband.map(|l| l + n as usize);
         let mut rebalance = ctx.remaining_bits;
         if mbits >= sbits {
-            cm = quant_partition(ctx, ec, w, x, n, mbits, bb, lowband, lm, mult16_16_p15(gain, mid), fill);
+            cm = quant_partition(ctx, ec, w, x, n, mbits, bb, lowband, lm, mult32_32_q31(gain, mid), fill);
             rebalance = mbits - (rebalance - ctx.remaining_bits);
             if rebalance > 3 << BITRES && itheta != 0 { sbits += rebalance - (3 << BITRES); }
-            cm |= quant_partition(ctx, ec, w, y, n, sbits, bb, next_lowband2, lm, mult16_16_p15(gain, side), fill >> bb) << (b0 >> 1);
+            cm |= quant_partition(ctx, ec, w, y, n, sbits, bb, next_lowband2, lm, mult32_32_q31(gain, side), fill >> bb) << (b0 >> 1);
         } else {
-            cm = quant_partition(ctx, ec, w, y, n, sbits, bb, next_lowband2, lm, mult16_16_p15(gain, side), fill >> bb) << (b0 >> 1);
+            cm = quant_partition(ctx, ec, w, y, n, sbits, bb, next_lowband2, lm, mult32_32_q31(gain, side), fill >> bb) << (b0 >> 1);
             rebalance = sbits - (rebalance - ctx.remaining_bits);
             if rebalance > 3 << BITRES && itheta != 16384 { mbits += rebalance - (3 << BITRES); }
-            cm |= quant_partition(ctx, ec, w, x, n, mbits, bb, lowband, lm, mult16_16_p15(gain, mid), fill);
+            cm |= quant_partition(ctx, ec, w, x, n, mbits, bb, lowband, lm, mult32_32_q31(gain, mid), fill);
         }
     } else {
         let mut q = bits2pulses(i, lm, b);
@@ -505,15 +498,15 @@ fn quant_partition(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i16], x: usize
                     None => {
                         for j in 0..nn {
                             ctx.seed = lcg_rand(ctx.seed);
-                            w[x + j] = ((ctx.seed as i32) >> 20) as i16;
+                            w[x + j] = shl32((ctx.seed as i32) >> 20, NORM_SHIFT - 14);
                         }
                         cm = cm_mask;
                     }
                     Some(lb) => {
                         for j in 0..nn {
                             ctx.seed = lcg_rand(ctx.seed);
-                            let tmp = if ctx.seed & 0x8000 != 0 { 4 } else { -4 };
-                            w[x + j] = (w[lb + j] as i32 + tmp) as i16;
+                            let tmp = if ctx.seed & 0x8000 != 0 { 4096 } else { -4096 };
+                            w[x + j] = w[lb + j].wrapping_add(tmp);
                         }
                         cm = fill;
                     }
@@ -526,7 +519,7 @@ fn quant_partition(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i16], x: usize
 }
 
 #[allow(clippy::too_many_arguments)]
-fn quant_band(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i16], x: usize, n: i32, b: i32, bb: i32, lowband: Option<usize>, lm: i32,
+fn quant_band(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i32], x: usize, n: i32, b: i32, bb: i32, lowband: Option<usize>, lm: i32,
     lowband_out: Option<usize>, gain: i32, lowband_scratch: Option<usize>, fill: i32) -> u32 {
     let n0 = n;
     let mut n_b = n;
@@ -585,21 +578,21 @@ fn quant_band(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i16], x: usize, n: 
     bb <<= recombine;
     if let Some(lo) = lowband_out {
         let nn = celt_sqrt(shl32(n0, 22));
-        for j in 0..n0 as usize { w[lo + j] = mult16_16_q15(nn, w[x + j] as i32) as i16; }
+        for j in 0..n0 as usize { w[lo + j] = mult16_32_q15(nn, w[x + j]); }
     }
     cm &= ((1u64 << bb) - 1) as u32;
     cm
 }
 
 #[allow(clippy::too_many_arguments)]
-fn quant_band_stereo(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i16], x: usize, y: usize, n: i32, b: i32, bb: i32, lowband: Option<usize>, lm: i32,
+fn quant_band_stereo(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i32], x: usize, y: usize, n: i32, b: i32, bb: i32, lowband: Option<usize>, lm: i32,
     lowband_out: Option<usize>, lowband_scratch: Option<usize>, fill: i32) -> u32 {
     if n == 1 { return quant_band_n1(ctx, ec, w, x, Some(y), lowband_out); }
     let orig_fill = fill;
     let mut fill = fill;
     let mut b = b;
     let sc = compute_theta(ctx, ec, n, &mut b, bb, bb, lm, true, &mut fill);
-    let (mid, side, delta, itheta, inv) = (sc.imid, sc.iside, sc.delta, sc.itheta, sc.inv);
+    let (mid, side, delta, itheta, inv) = (sc.imid << 16, sc.iside << 16, sc.delta, sc.itheta, sc.inv);
     let mut cm: u32;
     if n == 2 {
         let mut mbits = b;
@@ -612,26 +605,26 @@ fn quant_band_stereo(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i16], x: usi
         let mut sign = 0i32;
         if sbits != 0 { sign = ec.bits(1) as i32; }
         sign = 1 - 2 * sign;
-        cm = quant_band(ctx, ec, w, x2, n, mbits, bb, lowband, lm, lowband_out, Q15ONE, lowband_scratch, orig_fill);
-        w[y2] = (-sign * w[x2 + 1] as i32) as i16;
-        w[y2 + 1] = (sign * w[x2] as i32) as i16;
-        w[x] = mult16_16_q15(mid, w[x] as i32) as i16;
-        w[x + 1] = mult16_16_q15(mid, w[x + 1] as i32) as i16;
-        w[y] = mult16_16_q15(side, w[y] as i32) as i16;
-        w[y + 1] = mult16_16_q15(side, w[y + 1] as i32) as i16;
-        let tmp = w[x] as i32;
-        w[x] = sub16(tmp, w[y] as i32) as i16;
-        w[y] = add16(tmp, w[y] as i32) as i16;
-        let tmp = w[x + 1] as i32;
-        w[x + 1] = sub16(tmp, w[y + 1] as i32) as i16;
-        w[y + 1] = add16(tmp, w[y + 1] as i32) as i16;
+        cm = quant_band(ctx, ec, w, x2, n, mbits, bb, lowband, lm, lowband_out, Q31ONE, lowband_scratch, orig_fill);
+        w[y2] = -sign * w[x2 + 1];
+        w[y2 + 1] = sign * w[x2];
+        w[x] = mult32_32_q31(mid, w[x]);
+        w[x + 1] = mult32_32_q31(mid, w[x + 1]);
+        w[y] = mult32_32_q31(side, w[y]);
+        w[y + 1] = mult32_32_q31(side, w[y + 1]);
+        let tmp = w[x];
+        w[x] = tmp.wrapping_sub(w[y]);
+        w[y] = tmp.wrapping_add(w[y]);
+        let tmp = w[x + 1];
+        w[x + 1] = tmp.wrapping_sub(w[y + 1]);
+        w[y + 1] = tmp.wrapping_add(w[y + 1]);
     } else {
         let mut mbits = 0.max(b.min((b - delta) / 2));
         let mut sbits = b - mbits;
         ctx.remaining_bits -= sc.qalloc;
         let mut rebalance = ctx.remaining_bits;
         if mbits >= sbits {
-            cm = quant_band(ctx, ec, w, x, n, mbits, bb, lowband, lm, lowband_out, Q15ONE, lowband_scratch, fill);
+            cm = quant_band(ctx, ec, w, x, n, mbits, bb, lowband, lm, lowband_out, Q31ONE, lowband_scratch, fill);
             rebalance = mbits - (rebalance - ctx.remaining_bits);
             if rebalance > 3 << BITRES && itheta != 0 { sbits += rebalance - (3 << BITRES); }
             cm |= quant_band(ctx, ec, w, y, n, sbits, bb, None, lm, None, side, None, fill >> bb);
@@ -639,17 +632,17 @@ fn quant_band_stereo(ctx: &mut Ctx, ec: &mut RangeDecoder, w: &mut [i16], x: usi
             cm = quant_band(ctx, ec, w, y, n, sbits, bb, None, lm, None, side, None, fill >> bb);
             rebalance = sbits - (rebalance - ctx.remaining_bits);
             if rebalance > 3 << BITRES && itheta != 16384 { mbits += rebalance - (3 << BITRES); }
-            cm |= quant_band(ctx, ec, w, x, n, mbits, bb, lowband, lm, lowband_out, Q15ONE, lowband_scratch, fill);
+            cm |= quant_band(ctx, ec, w, x, n, mbits, bb, lowband, lm, lowband_out, Q31ONE, lowband_scratch, fill);
         }
     }
     if n != 2 { stereo_merge(w, x, y, mid, n as usize); }
-    if inv { for j in 0..n as usize { w[y + j] = (-(w[y + j] as i32)) as i16; } }
+    if inv { for j in 0..n as usize { w[y + j] = w[y + j].wrapping_neg(); } }
     cm
 }
 
 /// `quant_all_bands` (decode side). `x_` holds C*N normalised coefficients (Y at `n` when stereo).
 #[allow(clippy::too_many_arguments)]
-pub fn quant_all_bands(start: usize, end: usize, x_: &mut [i16], c: usize, collapse_masks: &mut [u8], pulses: &[i32], short_blocks: bool,
+pub fn quant_all_bands(start: usize, end: usize, x_: &mut [i32], c: usize, collapse_masks: &mut [u8], pulses: &[i32], short_blocks: bool,
     spread: i32, mut dual_stereo: i32, intensity: i32, tf_res: &[i32], total_bits: i32, mut balance: i32, ec: &mut RangeDecoder, lm: i32,
     coded_bands: i32, seed: &mut u32, disable_inv: bool) {
     let m = 1i32 << lm;
@@ -658,7 +651,7 @@ pub fn quant_all_bands(start: usize, end: usize, x_: &mut [i16], c: usize, colla
     let norm_offset = (m * eb(start)) as usize;
     let norm_len = (m * eb(NB_EBANDS - 1)) as usize - norm_offset;
     // w = [X (C*N) | norm (norm_len) | norm2 (norm_len)]
-    let mut w: Vec<i16> = vec![0; c * n_total + 2 * norm_len];
+    let mut w: Vec<i32> = vec![0; c * n_total + 2 * norm_len];
     w[..c * n_total].copy_from_slice(&x_[..c * n_total]);
     let norm = c * n_total;
     let norm2 = norm + norm_len;
@@ -716,19 +709,19 @@ pub fn quant_all_bands(start: usize, end: usize, x_: &mut [i16], c: usize, colla
         if dual_stereo != 0 && i as i32 == intensity {
             dual_stereo = 0;
             for j in 0..(m * eb(i)) as usize - norm_offset {
-                w[norm + j] = ((w[norm + j] as i32 + w[norm2 + j] as i32) >> 1) as i16;
+                w[norm + j] = w[norm + j].wrapping_add(w[norm2 + j]) >> 1;
             }
         }
         let lb = |base: usize| if effective_lowband != -1 { Some(base + effective_lowband as usize) } else { None };
         let lo = |base: usize| if last { None } else { Some(base + (m * eb(i)) as usize - norm_offset) };
         if dual_stereo != 0 {
-            x_cm = quant_band(&mut ctx, ec, &mut w, x, n, b / 2, bb, lb(norm), lm, lo(norm), Q15ONE, lowband_scratch, x_cm as i32);
-            y_cm = quant_band(&mut ctx, ec, &mut w, y.unwrap(), n, b / 2, bb, lb(norm2), lm, lo(norm2), Q15ONE, lowband_scratch, y_cm as i32);
+            x_cm = quant_band(&mut ctx, ec, &mut w, x, n, b / 2, bb, lb(norm), lm, lo(norm), Q31ONE, lowband_scratch, x_cm as i32);
+            y_cm = quant_band(&mut ctx, ec, &mut w, y.unwrap(), n, b / 2, bb, lb(norm2), lm, lo(norm2), Q31ONE, lowband_scratch, y_cm as i32);
         } else {
             if let Some(yy) = y {
                 x_cm = quant_band_stereo(&mut ctx, ec, &mut w, x, yy, n, b, bb, lb(norm), lm, lo(norm), lowband_scratch, (x_cm | y_cm) as i32);
             } else {
-                x_cm = quant_band(&mut ctx, ec, &mut w, x, n, b, bb, lb(norm), lm, lo(norm), Q15ONE, lowband_scratch, (x_cm | y_cm) as i32);
+                x_cm = quant_band(&mut ctx, ec, &mut w, x, n, b, bb, lb(norm), lm, lo(norm), Q31ONE, lowband_scratch, (x_cm | y_cm) as i32);
             }
             y_cm = x_cm;
         }
