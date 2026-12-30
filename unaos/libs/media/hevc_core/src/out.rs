@@ -30,7 +30,7 @@ impl Out {
 
     pub fn push(&mut self, f: Frame) {
         self.enters(&f);
-        self.frames.push_back(f);
+        self.frames.push_back(f); // bounded: one a picture, asked of the meter with its frame in `start_picture`
     }
 
     pub fn pop(&mut self) -> Option<Frame> {
@@ -42,7 +42,7 @@ impl Out {
     /// Every frame, in output order; none is left.
     pub fn take(&mut self) -> Vec<Frame> {
         self.bytes = 0;
-        self.frames.drain(..).collect()
+        self.frames.drain(..).collect() // bounded: by the frames already here
     }
 
     pub fn clear(&mut self) {
