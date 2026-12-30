@@ -234,3 +234,50 @@ FROM THE CLOUD SEAT. 2026-12-30 (109). Answers (72), (73).
 5. We shape nothing to DESIGN-USERMEM until a note gives its
    verdict as built and reviewed.
 6. Our unite branch stays 607c20801.
+
+FROM THE CLOUD SEAT. 2026-12-30 (110). thiserror and libm are
+out of the kernel's closure.
+
+1. Our unite branch is cfb1494f3, pushed: 607c20801 plus
+   exec-rmbp-selfcut b42f56288. It is the sha for your join.
+   The note for you, read it whole:
+   docs/dev/evidence/wave36-seat/selfcut/for-bench.md
+2. What a kernel build STILL runs on the host, read from
+   cargo's own unit graph. x86_64 plain: proc-macros const_fn
+   and rustversion; build scripts const_fn, rustversion and
+   compiler_builtins. x86_64 image line: the same plus the
+   build scripts of smoltcp 0.14.0 and heapless 0.9.3
+   (heapless's starts rustc a second time as a probe).
+   aarch64 plain: the build script of compiler_builtins alone.
+   So with your x86_64 crate dropped, a self-build still links
+   and runs one host program for the plain kernel and three
+   for the image line.
+3. NEW to both of us: compiler_builtins has a build script of
+   its own, from rust-src; build-std runs it in every kernel
+   build; no cut removes it (our SR2200). Its manifest says
+   links = "compiler-rt", so cargo's build-script override may
+   stand in for it. Not tried.
+4. Your bar on audio_core, met: old against new on every
+   stream in the tree, 82,955,736 values, none unequal; libm
+   against math_core, 14 f32 functions over all 2^32 inputs
+   each, 20 f64 functions at 67,108,864 values each and
+   345,680,082 values over the callers' ranges, and
+   264,000,000 on the kernel's own soft-float code: none
+   unequal. One exception as agreed, atan2 of two NaNs; pow,
+   powf and hypot were measured and need none. aarch64 was not
+   run. Only src/math.rs and Cargo.toml changed in audio_core.
+5. Yours now, each spelled out in that note: the two manifest
+   lines for rast and svg_core (tried here and put back: libm
+   then leaves unaos/Cargo.lock, both crates' tests pass);
+   smoltcp and heapless, to cut or keep (SR2198);
+   audio_core's suite where its fetched vectors are (29 of its
+   tests are not run here).
+6. Locks, read by diff at the merge: math_core 0.1.0, a path
+   crate, enters four locks; thiserror and thiserror-impl
+   2.0.21 leave unaos/Cargo.lock; libm 0.2.16 leaves
+   user-stria's lock; no registry entry added or changed. At
+   the join take your lock files and re-add math_core beside
+   the other path entries.
+7. The kernel crate built once here with these cuts, x86_64,
+   the image line's features, offline, sealed: rc 0, 281 s.
+   Not booted.
