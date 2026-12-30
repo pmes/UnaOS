@@ -1169,7 +1169,7 @@ fn omni_enter(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
                 // A scheme-less name: a file beside the page when the volume has one (`keys.html`), else the web.
                 // Only a VOLUME file is probed: beside a network page the name would resolve to a URL, and probing it would be
                 // a navigation of its own.
-                let beside = if has_scheme { None } else { crate::resolve(&page.path, &u).ok().map(|(p, _)| p).filter(|p| !crate::net::is_net(p) && crate::read_volume(p).is_ok()) };
+                let beside = if has_scheme { None } else { crate::net::given(&page.path, &u).ok().map(|(p, _)| p).filter(|p| !crate::net::is_net(p) && crate::read_volume(p).is_ok()) };
                 match beside {
                     Some(_) => (b"file", u),
                     None if has_scheme => (b"url", u),
@@ -1183,7 +1183,7 @@ fn omni_enter(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
     let mut l = Line::new(b":: AETHER: omnibox -> PASS how=enter kind=");
     l.put(kind).put(b" text=").put(cut(t.as_bytes(), 64)).put(b" ::");
     l.wire();
-    crate::follow(app, page, fonts, &target, b"omnibox", Asker::Person);
+    crate::open_given(app, page, fonts, &target, b"omnibox");
 }
 
 /// A key while the field has the keys.
@@ -2448,11 +2448,11 @@ pub fn blit(app: &App, cv: &Canvas, fonts: &Fonts) {
 }
 
 /// ONEINSTANCE (rmbp-ledger B734): a second launch's argument (a URL or a file path) opens in a NEW tab, the omnibox left
-/// unfocused (the page is the point); `follow` resolves it as a typed address does. `:: AETHER: open_arg n= tabs= ::`.
+/// unfocused (the page is the point); `open_given` resolves it as a typed address. `:: AETHER: open_arg n= tabs= ::`.
 pub fn open_arg_tab(app: &mut App, page: &mut Page, fonts: &mut Fonts, arg: &str) {
     new_tab(app, page, fonts);
     app.ch.omni = None;
-    crate::follow(app, page, fonts, arg, b"open-arg", Asker::Person);
+    crate::open_given(app, page, fonts, arg, b"open-arg");
     app.dirty = true;
     Line::new(b":: AETHER: open_arg n=").dec(arg.len() as i64).put(b" tabs=").dec(app.ch.strip.len() as i64).put(b" ::").wire();
 }

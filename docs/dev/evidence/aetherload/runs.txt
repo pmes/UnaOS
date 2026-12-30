@@ -157,3 +157,9 @@ Not run  the sentences for -23, -24 and -19 in QEMU (host tests only); TLS in a 
 Round 8 (review L32, L36), 2026-12-30, host only
 Found    a_socket_is_kept_for_the_page failed once: a picture made way for a page although the page's worker had just started and only not
          taken it yet (parts.rs `may_wait`). Cured; then elf_chrome ran five times.
+
+Join with exec-readers 2dd21cac8 and exec-sockclose 1aa086e86 (branch exec-aetherjoin), 2026-12-30
+Tests    elf_text 10, elf_chrome 93 passed, three runs of three. New: two PDFs loaded at once, over a disk in memory. With one time for all
+         loads, each_load_has_its_own_time failed; with names not looked at, no_two_files_have_one_name failed (80 files, one name).
+Lookups  the kernel now gives a program 2 at a time. Four sockets still fit in its 6. Pictures had up to three lookups under way, which would
+         have kept a page's waiting: they have one together now (net.rs `Turn`), and the other is a page's. A page asks again for 10 s.

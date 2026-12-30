@@ -300,10 +300,11 @@ impl Own {
             s.key.get_or_insert(fresh);
             s.made += 1;
             s.live.push(path.clone());
-            break Ok((path, s.made));
+            break Ok((path, s.made, s.live.len()));
         };
         fresh.zeroize();
-        let (path, no) = made?;
+        let (path, no, files) = made?;
+        say("begun", files, 0);
         let most = crate::net::SPOOL_MAX.saturating_sub(others(&dir, &path));
         Ok((path, Own { no, most, next: COUNT }))
     }

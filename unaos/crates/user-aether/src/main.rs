@@ -47,6 +47,8 @@
 //   parsed, cascaded and laid out as the first page was; the old page's arena is freed. Session history is a list
 //   of paths: Backspace / Left / mouse button 4 go Back, Right / button 5 Forward. Wire `:: AETHER: nav -> PASS
 //   how=<click|enter|back|fwd> path=<p> lines=<n> hist=<i>/<n> ::` (FAIL carries `reason=`).
+//   A page of the web reaches no `file:` address by link, picture or icon (`reason=file-refused`, SR10590); one the
+//   person typed or gave opens.
 // * DRAG (left button): SELECT — the anchor is the hit's nearest grapheme boundary at the press, the focus follows
 //   the pointer, the highlight is painted (`paint::Mark`); past the window's top or bottom the page scrolls. On the
 //   release `:: AETHER: select -> PASS chars=<n> ::`. The middle button drags the page (grab scroll); the wheel
@@ -89,6 +91,13 @@ pub mod legacy {
 mod sockets; // AETHERLOAD (SR10736): the program's sockets, `SOCKETS` at most
 mod parts; // AETHERLOAD (LEDGER SR10730): the page's pictures and icon, fetched and decoded by worker threads
 mod thread; // AETHERLOAD (SR10730): the threads and the lock
+/// AETHER-ELF-FILE-REACH (SR10590): what a page may name, the host engine's own rule (handlers/aether/src/security/reach.rs).
+#[allow(dead_code)] // `Road`'s script, module and worker rows: this program runs no script
+#[path = "../../../../handlers/aether/src/security/reach.rs"]
+mod reach;
+mod security {
+    pub(crate) use crate::reach;
+}
 mod net; // AETHERNET (LEDGER SR110): http:// and https:// pages — the net module's head has the mechanism
 mod paint;
 mod style;
@@ -511,20 +520,6 @@ fn esc(s: &str) -> String {
     o
 }
 
-/// Resolve `href` against the page at `cur` (`file://<cur>`, WHATWG URL): the volume path and the fragment.
-fn resolve(cur: &str, href: &str) -> Result<(String, Option<String>), &'static [u8]> {
-    let base = if net::is_net(cur) { String::from(cur) } else { alloc::format!("file://{}", cur) }; // AETHERNET: a network page is its own base
-    let u = html_core::url::Url::parse_str_with_base(href, Some(&base)).map_err(|_| b"bad-url" as &[u8])?;
-    if net::is_net_scheme(u.scheme()) {
-        return Ok((u.serialize(true), u.fragment().map(String::from))); // AETHERNET (SR110): fetched by a worker (`load`)
-    }
-    if u.scheme() != "file" {
-        return Err(b"not-a-file-url");
-    }
-    let path = html_core::url::percent::percent_decode_str(&u.pathname());
-    Ok((path, u.fragment().map(String::from)))
-}
-
 /// Read `path` off the volume (its `/boot` twin when the root is the card): (bytes, the path that answered) or the
 /// first refusal's code. It makes no request.
 fn read_volume(path: &str) -> Result<(Vec<u8>, String), i64> {
@@ -759,9 +754,22 @@ fn asker(page: &Page) -> net::Asker {
     if page.own || page.path == chrome::NEWTAB { net::Asker::Person } else { net::asker(&page.path) }
 }
 
-/// Follow `href` from the current page, for `by`.
-fn follow(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, href: &str, how: &'static [u8], by: net::Asker) {
-    match resolve(&page.path, href) {
+/// Follow the page's own link `href` (a click, Enter).
+fn follow_link(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, href: &str, how: &'static [u8]) {
+    let (to, by) = (net::link(&page.path, href), asker(page));
+    go_to(app, page, fonts, to, href, how, by);
+}
+
+/// Open `address`, the person's (the address field, the command line, a second launch).
+fn open_given(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, address: &str, how: &'static [u8]) {
+    let to = net::given(&page.path, address);
+    go_to(app, page, fonts, to, address, how, net::Asker::Person);
+}
+
+/// Go where `href` came out, `to`, from the current page, for `by`.
+#[allow(clippy::too_many_arguments)]
+fn go_to(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, to: net::To, href: &str, how: &'static [u8], by: net::Asker) {
+    match to {
         Err(r) => {
             Line::new(b":: AETHER: nav -> FAIL reason=").put(r).put(b" how=").put(how).put(b" href=").put(cut(href.as_bytes(), 64)).put(b" ::").wire();
             app.flash_address("cannot open ", String::from(href), chrome::base_of(page));
@@ -906,7 +914,7 @@ const LOADING: &str = "Loading... ";
 
 /// Whether the link `l` leads to `path`.
 fn leads_to(page: &Page, l: NodeId, path: &str) -> bool {
-    resolve(&page.path, &ui::href(page.doc, l)).is_ok_and(|r| r.0 == path)
+    net::link(&page.path, &ui::href(page.doc, l)).is_ok_and(|r| r.0 == path)
 }
 
 /// Over the page: the focused link's outline and the status line (the pointer is the compositor's sprite).
@@ -984,8 +992,7 @@ fn page_input(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, ev: u64) {
             b'\n' | b'\r' => {
                 if let Some(l) = app.focus.and_then(|k| page.links.get(k).copied()) {
                     let h = ui::href(page.doc, l);
-                    let by = asker(page);
-                    follow(app, page, fonts, &h, b"enter", by);
+                    follow_link(app, page, fonts, &h, b"enter");
                 }
             }
             0x08 | 0x7F | KEY_LEFT => back(app, page, fonts),
@@ -1064,8 +1071,7 @@ fn page_input(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, ev: u64) {
                     hover_at(app, page, &fonts);
                     if let Some(l) = app.hover {
                         let h = ui::href(page.doc, l);
-                        let by = asker(page);
-                        follow(app, page, fonts, &h, b"click", by);
+                        follow_link(app, page, fonts, &h, b"click");
                     }
                 }
             }
@@ -1305,7 +1311,7 @@ pub extern "C" fn _start() -> ! {
             app.dirty |= more; // DOCSIZE (SR10655): a PDF page waits for the next frame
         }
         if let Some(u) = start_url.take_if(|_| reported) {
-            follow(&mut app, &mut page, &mut fonts, &u, b"argv", net::Asker::Person);
+            open_given(&mut app, &mut page, &mut fonts, &u, b"argv");
         }
         spool::again();
         sleep_ms(16);

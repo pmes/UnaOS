@@ -3,8 +3,8 @@
 //
 // AETHERLOAD (LEDGER SR10736): the program's sockets, counted in one place. The kernel gives one program 6 (smolnet.rs `ROW_MAX`;
 // aarch64 net_phy.rs) and all programs together 24, so this program holds [`SOCKETS`] at most: each lookup, each connection and each
-// parked connection has a [`Permit`]. (A lookup's socket is the kernel's own, one of 4 for all programs; its permit keeps pictures from
-// taking them all.) A parked one is closed for whoever needs it, after `fetchseq::IDLE_MS`, and once no page loads
+// parked connection has a [`Permit`]. (A lookup's socket comes beside the 6, 2 for one program; it has a permit all the same: the worker that
+// waits for a name connects next. net.rs `Turn` keeps one of the two for pages.) A parked one is closed for whoever needs it, after `fetchseq::IDLE_MS`, and once no page loads
 // anything ([`tidy`], each frame).
 //
 // A page goes before pictures, and the page the tab on view waits for goes before those of other tabs ([`PART`], [`PAGE`], [`FRONT`]):
@@ -14,7 +14,8 @@ use alloc::string::String;
 
 use vein_ring3::net::Tcp;
 
-use crate::net::{clock, fetchseq::Pool};
+use crate::net::clock;
+use crate::net::fetchseq::Pool;
 use crate::thread::Lock;
 
 /// The sockets this program holds at one time: three for parts of pages ([`PARTS`]) and one kept for a page, so that pictures that stall

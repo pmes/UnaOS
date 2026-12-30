@@ -22,7 +22,14 @@ static SENT: Mutex<Vec<(String, String, u64)>> = Mutex::new(Vec::new());
 /// Other programs have every place for a lookup; and they hold every socket.
 pub static NO_PLACE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 pub static NO_SOCKET: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// The lookups under way, and the most there were.
+static LOOKS: Mutex<(usize, usize)> = Mutex::new((0, 0));
 static ONE: Mutex<()> = Mutex::new(());
+
+/// The most lookups at one time.
+pub fn looked() -> usize {
+    LOOKS.lock().unwrap().1
+}
 
 /// The network is `answers` while the guard lives; the program's network state is one for the process, so one test has it at a time, and
 /// nothing of the last one's pages is still on its way.
@@ -35,6 +42,7 @@ pub fn network(answers: Vec<Answer>) -> MutexGuard<'static, ()> {
     *ANSWERS.lock().unwrap() = answers;
     ASKED.lock().unwrap().clear();
     SENT.lock().unwrap().clear();
+    *LOOKS.lock().unwrap() = (0, 0);
     g
 }
 
@@ -160,11 +168,19 @@ impl Io for Stand<'_, '_> {
     }
     fn resolve(&mut self, _: &str) -> Result<[u8; 4], i64> {
         self.elf.at.refused()?;
-        self.elf.at.lookup(|| match () {
-            _ if NO_NAME.load(Ordering::Relaxed) => Err(una_abi::ENOENT),
-            _ if NO_PLACE.load(Ordering::Relaxed) => Err(una_abi::EAGAIN),
-            _ if NO_ADAPTER.load(Ordering::Relaxed) => Err(una_abi::ENODEV),
-            _ => Ok([0; 4]),
+        self.elf.at.lookup(|| {
+            {
+                let mut l = LOOKS.lock().unwrap();
+                *l = (l.0 + 1, l.1.max(l.0 + 1));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            LOOKS.lock().unwrap().0 -= 1;
+            match () {
+                _ if NO_NAME.load(Ordering::Relaxed) => Err(una_abi::ENOENT),
+                _ if NO_PLACE.load(Ordering::Relaxed) => Err(una_abi::EAGAIN),
+                _ if NO_ADAPTER.load(Ordering::Relaxed) => Err(una_abi::ENODEV),
+                _ => Ok([0; 4]),
+            }
         })
     }
     fn connect(&mut self, _: [u8; 4], _: u16) -> Result<Sock, i64> {

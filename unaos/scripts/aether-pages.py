@@ -11,6 +11,7 @@
              /next         a short page          /silent       takes the request and never answers
              /slow/<k>     a short page, after 5 s
              /spoof        sends on, after 5 s, to /spoofed at this address with a user-info that reads as another host
+             /long.pdf     a PDF of 4.2 MB, which AETHER.ELF puts on the disk, sealed, while it is open
              /panic        three pictures; at /plant-panic.png an AETHER.ELF built with UNAOS_AETHER_PAGES=1 panics in the worker
   relay  PORT
          One connection of the guest, on stdin and stdout, to the server. QEMU starts one for each (`guestfwd=...-cmd:`).
@@ -20,7 +21,7 @@
          QEMU was started with -S: it runs only if `check` agrees, else it is ended. Then the operator's part, step by step, each held
          on what the last one left on the serial wire. Exit: 0 every step seen, 1 a step missed, 3 not isolated.
 """
-import argparse, http.server, json, os, re, select, socket, struct, sys, threading, time, zlib
+import argparse, http.server, json, mmap, os, re, select, socket, struct, sys, threading, time, zlib
 
 HOST = "10.0.2.100"
 SOCKETS = 4  # user-aether sockets.rs
@@ -40,6 +41,23 @@ def page(title, body):
     return ("<!doctype html><title>%s</title><h1>%s</h1><p><a href=/next>next</a> <a href=/silent>silent</a></p>%s" % (title, title, body)).encode()
 
 
+def pdf():
+    """One page, and a stream nobody asks for whose text can be looked for on the disk."""
+    text = b"BT /F1 24 Tf 20 40 Td (A long PDF) Tj ET"
+    pad = WORDS * (4250000 // len(WORDS))
+    part = lambda d, s: b"<< %s/Length %d >>\nstream\n%s\nendstream" % (d, len(s), s)
+    out, at = b"%PDF-1.4\n", []
+    for k, o in enumerate((b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                           b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+                           part(b"", text), b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", part(b"", pad))):
+        at.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (k + 1, o)
+    n = len(out)
+    out += b"xref\n0 7\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % a for a in at)
+    return out + b"trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % n
+
+
+WORDS = b"the words of somebody's bank statement\n"
 LINES = "".join("<p>line %d</p>" % k for k in range(60))
 GALLERY = "".join("<p><img alt=x width=40 height=30 src=/%s/%d.png> %d</p>" % ("pic" if k < 8 else "stall", k, k) for k in range(12))
 PAGES = {
@@ -98,6 +116,8 @@ def serve(a):
             elif self.path.startswith("/pic/"):
                 time.sleep(0.2)
                 ctype, body = "image/png", png(int(re.sub(r"\D", "", self.path) or 0))
+            elif self.path.split("?")[0] == "/long.pdf":
+                ctype, body = "application/pdf", pdf()
             elif self.path == "/plant-panic.png":
                 ctype, body = "image/png", png(3)
             elif self.path[1:] in files:
@@ -316,6 +336,20 @@ class Op:
     def closed(self, what="no socket is held"):
         self.see(what, ":: AETHER: sockets used=0 ", secs=20)
 
+    def sealed(self):
+        """The guest's disks, as they are now: no words of the PDF in clear. (Whether the files' own names are there says if they can be read
+        at all: a volume with a key hides both.)"""
+        names, words = set(), 0
+        for a in self.args:
+            for f in re.findall(r"file=([^,]+)", a):
+                if os.path.isfile(f):
+                    with open(f, "rb") as d, mmap.mmap(d.fileno(), 0, access=mmap.ACCESS_READ) as m:
+                        names |= set(re.findall(rb"2(?:2[4-9]|3[01])-[1-9]\d?-\d{4,8}(?!\d)", m))
+                        words += m.find(WORDS) >= 0
+        self.note("the PDF's words on the disk", "%s; the names of its files: %d" % ("SEEN" if words else "none", len(names)))
+        if words:
+            self.miss("a PDF off the network lies on the disk in clear")
+
     def left(self):
         """The connections the server still has, a second after the program said it has none."""
         time.sleep(1)
@@ -475,7 +509,27 @@ class Op:
         s.closed()
         s.left()
         s.quit("closed")
-        # 7. A worker panics.
+        # 7. Two tabs load a long PDF each, side by side. Each has a file of its own, which goes with its tab.
+        s.launch(home + "next")
+        s.see("a page", ":: AETHER: nav -> PASS", "/next", secs=60)
+        s.go(home + "long.pdf")
+        s.see("the first PDF goes to the disk", ":: AETHER: spool begun files=1 ", secs=90)
+        time.sleep(3)
+        s.keys("ctrl", "t")
+        s.go(home + "long.pdf?2")
+        s.see("its file is seen there", ":: AETHER: spool swept files=1 left=1 ", secs=90)
+        s.see("the second has its own", ":: AETHER: spool begun files=2 ", secs=30)
+        s.see("the second PDF opens", ":: AETHER: pdf -> PASS pages=1 ", secs=150)
+        s.shot("pdf")
+        s.sealed()
+        s.keys("ctrl", "w")
+        s.see("its tab closed: its file goes", ":: AETHER: spool removed files=1 left=0 ", secs=20)
+        s.see("the first PDF opens in its tab", ":: AETHER: pdf -> PASS pages=1 ", secs=150)
+        s.go(home + "next")
+        s.see("another page there: no file is left", ":: AETHER: spool removed files=0 left=0 ", secs=60)
+        s.closed()
+        s.quit("closed")
+        # 8. A worker panics.
         s.launch(home + "panic")
         s.see("a worker panics", ":: AETHER: panic ::", secs=90)
         time.sleep(3)
@@ -512,6 +566,7 @@ def drive(a):
         print("REFUSED: the guest is not isolated: " + why, flush=True)
         op.do("quit")
         return 3
+    op.args = args
     print("ISOLATED: -netdev " + args[args.index("-netdev") + 1], flush=True)
     op.do("cont")
     rc = 0

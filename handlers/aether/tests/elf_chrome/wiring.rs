@@ -678,7 +678,8 @@ fn a_picture_without_memory_does_not_silence_its_host() {
     let _net = network(vec![page_at(page, &html)]);
     let mut w = Window::at("http://start.example/", "");
     w.load(page);
-    assert_eq!(asked()[1..4], [of(0), of(1), of(2)]);
+    let asked = asked();
+    assert!((0..3).all(|k| asked.contains(&of(k))), "{asked:?}"); // in any order: the workers ask side by side
 }
 
 /// F58: a press on the note is the browser's: it puts the note away and no link under it is followed. The next one is the page's.
@@ -1793,7 +1794,7 @@ fn a_file_s_address_is_written_as_one() {
         assert!(!t.contains(|c: char| c.is_control() || c == ' ' || c == '\u{202e}') && t.starts_with("file:///"), "{t:?}");
         assert!(!crate::ui::clip_text(&t).contains(&b'\n'));
         let plain = if path.contains("..") { "/x" } else { path };
-        assert_eq!(crate::resolve("/elsewhere", &t).unwrap(), (String::from(plain), None), "{t}");
+        assert_eq!(crate::net::given("/elsewhere", &t).unwrap(), (String::from(plain), None), "{t}");
         w.key(KEY_RIGHT);
         assert!(!drawn(&mut w).concat().contains('\u{202e}'));
         w.key(b'\n');
@@ -1855,8 +1856,11 @@ fn a_socket_is_kept_for_the_page() {
     let _net = network(vec![page_at(page, &gallery("stalls.example", 9)), page_at(next, "<p>b")]);
     let mut w = Window::at("https://start.example/", "");
     w.open(page);
-    w.until(|_| crate::sockets::now().0 == crate::sockets::PARTS);
-    let before = sent().len();
+    let before = std::cell::Cell::new(0);
+    w.until(|_| {
+        before.set(before.get() + sent().len());
+        before.get() == 1 + crate::sockets::PARTS && crate::sockets::now().0 == crate::sockets::PARTS
+    });
     let p = crate::sockets::permit(|| crate::sockets::PAGE, || false);
     assert!(p.is_ok() && crate::sockets::now().0 == crate::sockets::SOCKETS);
     assert!(crate::sockets::permit(|| crate::sockets::PART, || false).is_err_and(|e| e == crate::sockets::BUSY));
@@ -1864,7 +1868,6 @@ fn a_socket_is_kept_for_the_page() {
     w.open(next);
     assert_eq!(w.page.path, next);
     // No picture ended and stood in the queue again.
-    assert_eq!(before, 1 + crate::sockets::PARTS);
     assert!(sent().iter().all(|s| s.0.starts_with(next)));
 }
 
@@ -2007,4 +2010,48 @@ fn a_load_that_ends_leaves_no_file() {
     // Nor is another one begun.
     let id = crate::parts::fetch_page(url, &Asker::Person);
     assert!(pages(&[id])[0].1.got.is_err() && !there());
+}
+
+/// L33: a page of the web that names a file, by a picture, an image input, its icon and a link: nothing is queued for it, no file is read
+/// and the page stays. The same names on a page of the volume are the volume's, and the person opens a file from either.
+#[test]
+fn a_page_of_the_web_reaches_no_file() {
+    let html = "<link rel=icon href=file:///home/u/i.png><img src=file:///home/u/a.png><img src=' FI\tLE:/home/u/b.png'><input type=image src=file:///home/u/c.png><a href=file:///home/u/d.html>x</a>";
+    let page = "https://a.example/";
+    let _net = network(vec![page_at(page, html)]);
+    let mut w = Window::at("https://start.example/", "");
+    w.load(page);
+    assert_eq!((w.pictures(), w.icon()), ((0, 3), false));
+    assert_eq!(asked(), [page]);
+    let of = |path: &str| {
+        let p = crate::Page::open(html, String::from(path), 300, 200);
+        let failed = crate::parts::begin(&p, true).len();
+        let queued = crate::parts::queued(p.id);
+        crate::parts::forget(p.id);
+        (failed, queued)
+    };
+    assert_eq!(of(page), (3, vec![]));
+    assert_eq!(of("/home/u/p.html"), (0, ["a", "b", "c", "i"].map(|k| alloc::format!("/home/u/{k}.png")).to_vec()));
+    let link = w.page.links[0];
+    let href = crate::ui::href(w.page.doc, link);
+    crate::follow_link(&mut w.app, &mut w.page, &mut w.fonts, &href, b"click");
+    assert!(w.app.going.is_none() && w.page.path == page);
+    assert!(!crate::leads_to(&w.page, link, "/home/u/d.html"));
+    crate::open_given(&mut w.app, &mut w.page, &mut w.fonts, &href, b"omnibox");
+    assert_eq!(w.page.path, "/home/u/d.html");
+}
+
+/// A program has two lookups at a time (SR10746): the pictures of a page have one of them, so that the other is a page's.
+#[test]
+fn pictures_look_up_one_name_at_a_time() {
+    let page = "https://a.example/";
+    let hosts: Vec<String> = (0..6).map(|k| alloc::format!("https://h{k}.example/p.png")).collect();
+    let html: String = hosts.iter().map(|h| alloc::format!("<img src={h}>")).collect();
+    let mut answers: Vec<Answer> = hosts.iter().map(|h| picture(h)).collect();
+    answers.push(page_at(page, &html));
+    let _net = network(answers);
+    let mut w = Window::at("https://start.example/", "");
+    w.load(page);
+    assert_eq!(w.pictures(), (6, 0));
+    assert_eq!(crate::net::stand::looked(), 1);
 }

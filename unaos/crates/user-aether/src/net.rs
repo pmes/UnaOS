@@ -62,7 +62,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use http_core::cookie::{parse_set_cookie, CookieContext, CookieJar};
 use http_core::encoding::{self, Coding};
@@ -87,7 +87,11 @@ use crate::Line;
 #[path = "../../../../handlers/aether/src/net/fetchseq.rs"]
 pub(crate) mod fetchseq;
 use fetchseq::{fail, Fail, Gate, Session};
-pub use fetchseq::{is_net_scheme, Asker};
+pub use fetchseq::Asker;
+// AETHER-ELF-FILE-REACH (SR10590): what a page's or the person's address resolves to, host-tested the same way.
+#[path = "../../../../handlers/aether/src/net/pageaddr.rs"]
+mod pageaddr;
+pub use pageaddr::{given, icon, is_net, link, picture, To};
 /// The host's test has no network: a list of answers stands for it, and the requests are written down.
 #[cfg(test)]
 #[path = "../../../../handlers/aether/tests/elf_chrome/stand.rs"]
@@ -103,21 +107,15 @@ pub(crate) const BODY_MAX: usize = 4 * 1024 * 1024; // PDF4KERNEL (B999): a PDF 
 const UA: &str = "Mozilla/5.0 (UnaOS) Aether/1";
 const ACCEPT: &str = "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8";
 
-/// An absolute http(s) URL (what `fetch` takes and what a network page's `path` is).
-pub fn is_net(s: &str) -> bool {
-    let b = s.as_bytes();
-    let pre = |p: &[u8]| b.len() > p.len() && b[..p.len()].eq_ignore_ascii_case(p);
-    pre(b"http://") || pre(b"https://")
-}
-
-/// `aether <url>`: argv[1] when it is an http(s) URL — the page to open after the first one is reported.
+/// `aether <address>`: argv[1] when it is an http(s) URL, a `file:` address or a volume path (SR10590) — the page to open after
+/// the first one is reported.
 pub fn arg_url() -> Option<String> {
     #[cfg(target_os = "none")]
     let a = una_abi::args()?;
     #[cfg(not(target_os = "none"))]
     let a: Vec<&[u8]> = Vec::new(); // a host's test has none
     let u = core::str::from_utf8(a.get(1)?).ok()?;
-    if is_net(u) { Some(String::from(u)) } else { None }
+    if pageaddr::opens_at_launch(u) { Some(String::from(u)) } else { None }
 }
 
 // ---- state --------------------------------------------------------------------------------------------------
@@ -597,10 +595,15 @@ impl Contact {
         }
     }
 
-    /// `f` looks a name up, with a permit. The kernel has 4 places for the lookups of all programs and says -EAGAIN when it waited about 2 s
-    /// in vain for one; nothing was asked of the network. It is asked again for [`LOOKUP_MS`], within what the page may take; then the
-    /// answer is [`NO_LOOKUP`]. No permit is held between.
+    /// `f` looks a name up, with a permit. The kernel gives one program 2 lookups at a time (SR10746) and says -EAGAIN when it waited
+    /// about 2 s in vain for one; nothing was asked of the network. It is asked again for [`LOOKUP_MS`], within what the page may take; then the
+    /// answer is [`NO_LOOKUP`]. No permit is held between. Parts of pages have one of the two together, so that names nobody
+    /// answers for never hold up a page.
     fn lookup(&self, mut f: impl FnMut() -> Result<[u8; 4], i64>) -> Result<[u8; 4], i64> {
+        let _turn = match &self.sub {
+            Some(_) => Some(Turn::take()?),
+            None => None,
+        };
         let till = clock() + LOOKUP_MS;
         loop {
             let r = {
@@ -628,6 +631,31 @@ impl Contact {
         let r = f();
         at.store(whole, Ordering::Relaxed);
         r
+    }
+}
+
+/// The one lookup that parts of pages have under way together.
+struct Turn(());
+static TURN: AtomicBool = AtomicBool::new(false);
+
+impl Turn {
+    /// [`BUSY`]: what this worker does is over before it came.
+    fn take() -> Result<Turn, i64> {
+        while TURN.swap(true, Ordering::Acquire) {
+            if !tick() {
+                return Err(BUSY);
+            }
+            crate::sys::sleep_ms(10);
+            #[cfg(test)]
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        Ok(Turn(()))
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        TURN.store(false, Ordering::Release);
     }
 }
 

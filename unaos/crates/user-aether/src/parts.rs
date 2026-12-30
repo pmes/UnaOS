@@ -27,7 +27,9 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use html_core::Document;
 use pixel_core::Image;
 
-use crate::net::{self, clock, Asker};
+use crate::net;
+use crate::net::clock;
+use crate::net::Asker;
 use crate::sockets;
 use crate::thread::{self, Held, Lock, Thread, WORKERS};
 use crate::{chrome, pdf, style, Line, Page};
@@ -263,7 +265,7 @@ pub fn begin(page: &Page, icon: bool) -> BTreeSet<usize> {
     let nodes = doc.descendants(Document::ROOT).filter(|&id| style::img_fetched(&style::N { doc, id }));
     for id in nodes.take(PICTURES) {
         let src = doc.element(id).and_then(|e| e.attr("src")).map(str::trim).filter(|s| !s.is_empty() && !s.starts_with("data:"));
-        match src.and_then(|s| crate::resolve(&page.path, s).ok()) {
+        match src.and_then(|s| net::picture(&page.path, s).ok()) {
             Some((src, _)) => queue.push((Want::Picture(id.0), src)),
             None => {
                 failed.insert(id.0);
@@ -276,7 +278,10 @@ pub fn begin(page: &Page, icon: bool) -> BTreeSet<usize> {
     }
     if icon {
         match icon_of(page) {
-            Some(src) => queue.push((Want::Icon, src)),
+            Some(Ok(src)) => queue.push((Want::Icon, src)),
+            Some(Err((why, href))) => {
+                Line::new(b":: AETHER: favicon -> SKIP reason=").put(why).put(b" src=").put(crate::cut(href.as_bytes(), 72)).put(b" ::").wire(); // SR10590: `file-refused`
+            }
             None => Line::new(b":: AETHER: favicon -> SKIP reason=none ::").wire(), // AETHERLANE (rmbp-ledger B1004): a page with no icon is not a failure
         }
     }
@@ -287,8 +292,8 @@ pub fn begin(page: &Page, icon: bool) -> BTreeSet<usize> {
 }
 
 /// AETHERSIDETABS2 (SR143): the page's icon: the first `<link>` whose `rel` names one (`data:` skipped), else `/favicon.ico` on a network
-/// page's origin (the host engine's `net::favicon_url` rule).
-fn icon_of(page: &Page) -> Option<String> {
+/// page's origin (the host engine's `net::favicon_url` rule). `Err`: an address the page may not name, or no address, and why.
+fn icon_of(page: &Page) -> Option<Result<String, (&'static [u8], String)>> {
     const RELS: [&str; 4] = ["icon", "shortcut", "apple-touch-icon", "apple-touch-icon-precomposed"];
     let doc = page.doc;
     let declared = doc.descendants(Document::ROOT).find_map(|n| {
@@ -300,7 +305,7 @@ fn icon_of(page: &Page) -> Option<String> {
         (!href.is_empty() && !href.starts_with("data:")).then_some(href)
     });
     let href = declared.or(net::is_net(&page.path).then_some("/favicon.ico"))?;
-    crate::resolve(&page.path, href).ok().map(|r| r.0)
+    Some(net::icon(&page.path, href).map(|r| r.0).map_err(|why| (why, String::from(href))))
 }
 
 /// `:: AETHER: images -> n=<pictures> decoded=<k> fail=<n-k> ::`, once for a page that has any.
@@ -647,6 +652,12 @@ pub fn now(id: u64) -> (usize, u64) {
     let mut road = ROAD.lock();
     let busy = road.hands.iter().filter(|h| **h == Hand::Busy).count();
     (busy, road.rec(id).map_or(0, |r| r.bytes))
+}
+
+/// What is queued for the page.
+#[cfg(test)]
+pub fn queued(id: u64) -> Vec<String> {
+    ROAD.lock().rec(id).map_or(Vec::new(), |r| r.queue.iter().map(|q| q.1.clone()).collect())
 }
 
 /// The time the page's decoders took.
