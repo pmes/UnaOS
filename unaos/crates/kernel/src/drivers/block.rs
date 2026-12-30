@@ -701,6 +701,7 @@ pub fn read_block_usb_ix(ix: usize, lba: u64, buf: &mut [u8]) -> Result<usize, B
     }
     // WEDGE-8 (F3): a claimed LOAN, not a held lock — the BOT pump below runs with no lock held.
     let mut xhci = claim_xhci_for_io()?;
+    let mark = usbshort::lay(xhci.storage_data_ptr_on(dev.slot_id), dev.block_size as usize);
     match xhci.storage_read10_on(dev.slot_id, disk.lun, read10_lba32("read-usb", lba)?, 1) { // LBA32 (SR15): refuse, never truncate — see `read10_lba32` at the file tail.
         Ok(res) if res.status == CswStatus::Passed => {}
         other => {
@@ -709,6 +710,7 @@ pub fn read_block_usb_ix(ix: usize, lba: u64, buf: &mut [u8]) -> Result<usize, B
         }
     }
     let src = xhci.storage_data_ptr_on(dev.slot_id).ok_or(BlockError::Io)?;
+    usbshort::whole(mark, src, dev.block_size as usize, lba)?;
     let n = (dev.block_size as usize).min(buf.len());
     unsafe {
         core::ptr::copy_nonoverlapping(src, buf.as_mut_ptr(), n);
@@ -775,6 +777,9 @@ pub fn publish_usb_geometry(dev: BlockDeviceInfo) {
 /// it to know whether this disk is the primary (index 0) or one of the extra cards.
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
 pub fn publish_usb_geometry_lun(dev: BlockDeviceInfo, lun: u8) -> usize {
+    if dev.block_size as usize != SECTOR_BYTES {
+        return refused_sectors(dev);
+    }
     let ix = registry_place(dev, lun);
     // Claim the global only while USB is still the active backend; once the SD has registered, leave
     // BLOCK_DEVICE (the SD's geometry) untouched — the stick stays reachable through the registry.
@@ -802,6 +807,9 @@ pub fn publish_usb_geometry(dev: BlockDeviceInfo) {
 /// USBREG: the LUN-carrying form — see the `baremetal` twin above. Returns the registry index.
 #[cfg(not(all(target_arch = "aarch64", feature = "baremetal")))]
 pub fn publish_usb_geometry_lun(dev: BlockDeviceInfo, lun: u8) -> usize {
+    if dev.block_size as usize != SECTOR_BYTES {
+        return refused_sectors(dev);
+    }
     let ix = registry_place(dev, lun);
     // USBREG: the global is the PRIMARY disk's, and only the primary's. Before this, every publish
     // claimed it, so the last mass-storage unit to configure owned the boot volume — the coin flip
@@ -1478,11 +1486,17 @@ fn span_blocks(dev: &BlockDeviceInfo, lba: u64, len: usize) -> Result<usize, Blo
     if count > MAX_BLOCKS_PER_OP {
         return Err(BlockError::Io); // larger than the staging buffer; chunk against MAX_BLOCKS_PER_OP
     }
+    in_range(dev, lba, count)?;
+    Ok(count)
+}
+
+/// `count` blocks from `lba` lie on the disk.
+fn in_range(dev: &BlockDeviceInfo, lba: u64, count: usize) -> Result<(), BlockError> {
     let end = lba.checked_add(count as u64).ok_or(BlockError::BadLba)?;
     if end > dev.num_blocks {
         return Err(BlockError::BadLba); // the LAST block must be in range, not just the first
     }
-    Ok(count)
+    Ok(())
 }
 
 /// MULTIBLK: read `buf.len() / block_size` consecutive blocks starting at `lba` into `buf`, in ONE
@@ -1508,6 +1522,7 @@ pub fn read_blocks(lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> {
     // lock IS the F3 deadlock) and otherwise waits its own bounded, unmasked budget.
     let mut loan = claim_xhci_for_io()?;
     let xhci = &mut *loan;
+    let mark = usbshort::lay(xhci.storage_data_ptr(), buf.len());
     match xhci.storage_read10(read10_lba32("read", lba)?, count as u16) { // LBA32 (SR15): the COUNTED form truncated the head argument, so a wrap walked `count` sectors of the wrong disk.
         Ok(res) if res.status == CswStatus::Passed => {}
         other => {
@@ -1516,6 +1531,7 @@ pub fn read_blocks(lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> {
         }
     }
     let src = xhci.storage_data_ptr().ok_or(BlockError::Io)?;
+    usbshort::whole(mark, src, buf.len(), lba)?;
     unsafe { core::ptr::copy_nonoverlapping(src, buf.as_mut_ptr(), buf.len()); }
     Ok(buf.len())
 }
@@ -1578,6 +1594,7 @@ pub fn read_blocks_usb_ix(ix: usize, lba: u64, buf: &mut [u8]) -> Result<usize, 
     // lock IS the F3 deadlock) and otherwise waits its own bounded, unmasked budget.
     let mut loan = claim_xhci_for_io()?;
     let xhci = &mut *loan;
+    let mark = usbshort::lay(xhci.storage_data_ptr_on(dev.slot_id), buf.len());
     match xhci.storage_read10_on(dev.slot_id, disk.lun, read10_lba32("read-usb", lba)?, count as u16) { // LBA32 (SR15): counted form, same rule as the single-block twin above.
         Ok(res) if res.status == CswStatus::Passed => {}
         other => {
@@ -1586,6 +1603,7 @@ pub fn read_blocks_usb_ix(ix: usize, lba: u64, buf: &mut [u8]) -> Result<usize, 
         }
     }
     let src = xhci.storage_data_ptr_on(dev.slot_id).ok_or(BlockError::Io)?;
+    usbshort::whole(mark, src, buf.len(), lba)?;
     unsafe { core::ptr::copy_nonoverlapping(src, buf.as_mut_ptr(), buf.len()); }
     Ok(buf.len())
 }
@@ -2808,20 +2826,15 @@ pub fn read_block_ahci(lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> {
 }
 
 /// AHCI: the counted twin of [`read_block_ahci_ix`] — `buf.len() / block_size` consecutive blocks in
-/// one call. Bounded by the shared [`span_blocks`] rules so they cannot drift between handles.
-///
-/// The driver's primitive is a SINGLE-sector READ DMA EXT, so this LOOPS it — byte-for-byte the same
-/// disk traffic a per-sector caller produces, in the same order, exactly the shape
-/// `read_blocks_sdhc`'s write twin uses for the same reason. A multi-sector PRDT would lift this
-/// with no change above the seam.
+/// one call. DISKRUN (LEDGER SR10848): any length; the driver issues ONE command for each `ahci::RUN_BYTES`.
 #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
 pub fn read_blocks_ahci_ix(ix: usize, lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> {
     let dev = ahci_info_ix(ix).ok_or(BlockError::NotReady)?;
-    let count = span_blocks(&dev, lba, buf.len())?;
-    let bs = dev.block_size as usize;
-    for i in 0..count {
-        read_block_ahci_ix(ix, lba + i as u64, &mut buf[i * bs..(i + 1) * bs])?;
+    if buf.is_empty() || buf.len() % SECTOR_BYTES != 0 {
+        return Err(BlockError::Io);
     }
+    in_range(&dev, lba, buf.len() / SECTOR_BYTES)?;
+    crate::drivers::ahci::read_run_at(ix, lba, buf).map_err(ahci_err)?;
     Ok(buf.len())
 }
 
@@ -3163,9 +3176,9 @@ pub fn lba32_selftest() {
 //     `install::partition::mint_grant`, which runs only after `census()` has read the whole GPT and
 //     `check_partition()` has passed every refusal in the ladder (boot device, transport, existence,
 //     ESP, content, foreign type, size).
-//   * [`write_sectors_granted`] is the ONE caller of `drivers::ahci::write_block_at`, which is
+//   * [`write_sectors_granted`] is the ONE caller of `drivers::ahci::write_run_at`, which is
 //     `pub(crate)` precisely so that stays true. Two greps are the whole audit:
-//         grep -rn 'write_block_at'  unaos/crates/kernel/src   -> declaration + this call
+//         grep -rn 'write_run_at'  unaos/crates/kernel/src   -> declaration + this call
 //         grep -rn 'WriteGrant::new' unaos/crates/kernel/src   -> declaration + mint_grant
 //   * The PLAIN path is UNCHANGED. [`write_block_ahci`], [`write_block_ahci_port`] and
 //     [`write_blocks_ahci_port`] still return `NotReady` with the same one-shot witness, in this cfg
@@ -3220,7 +3233,7 @@ impl WriteGrant {
 }
 
 /// AHCIWRITE: write `buf.len()/block_size` consecutive sectors at ABSOLUTE `lba` on the port the
-/// grant names — the ONLY path in this tree that reaches `drivers::ahci::write_block_at`.
+/// grant names — the ONLY path in this tree that reaches `drivers::ahci::write_run_at`.
 ///
 /// Every sector is checked against the grant INDIVIDUALLY before it is issued, so a run that starts
 /// inside the grant and walks off the end is refused at the first offending sector and the sectors
@@ -3232,7 +3245,7 @@ impl WriteGrant {
 /// Three independent bounds guard one write and they live in three files on purpose: the
 /// `PartitionTarget`'s `map()` (install/partition.rs) refuses anything past the partition's length,
 /// this range check (drivers/block.rs) refuses anything outside the granted extent, and
-/// `ahci::write_block_at` (drivers/ahci.rs) refuses anything past the device's own sector count. A
+/// `ahci::write_run_at` (drivers/ahci.rs) refuses anything past the device's own sector count. A
 /// single mistake has to be made three times, in three files, to reach the medium.
 #[cfg(all(target_arch = "x86_64", feature = "ahci-write"))]
 pub fn write_sectors_granted(grant: &WriteGrant, lba: u64, buf: &[u8]) -> Result<(), BlockError> {
@@ -3242,23 +3255,24 @@ pub fn write_sectors_granted(grant: &WriteGrant, lba: u64, buf: &[u8]) -> Result
     if bs == 0 || buf.is_empty() || buf.len() % bs != 0 {
         return Err(BlockError::BadLba);
     }
+    // DISKRUN (SR10848): the whole run is judged before any of it is written, then ONE command for each `RUN_BYTES`.
     let count = buf.len() / bs;
-    for i in 0..count {
-        let abs = lba.checked_add(i as u64).ok_or(BlockError::BadLba)?;
-        if !grant.allows(abs) {
-            serial_println!(
-                ":: [ahci] write REFUSED lba={} outside grant port={} {}..{} — nothing written ::",
-                abs,
-                grant.port(),
-                grant.first_lba(),
-                grant.last_lba()
-            );
-            return Err(BlockError::BadLba);
-        }
-        if abs >= dev.num_blocks {
-            return Err(BlockError::BadLba);
-        }
-        started_step(i > 0, || crate::drivers::ahci::write_block_at(ix, abs, &buf[i * bs..(i + 1) * bs]).map_err(ahci_err))?;
+    let last = lba.checked_add(count as u64 - 1).ok_or(BlockError::BadLba)?;
+    if let Some(out) = [lba, last].into_iter().find(|&l| !grant.allows(l)) {
+        serial_println!(
+            ":: [ahci] write REFUSED lba={} outside grant port={} {}..{} — nothing written ::",
+            out,
+            grant.port(),
+            grant.first_lba(),
+            grant.last_lba()
+        );
+        return Err(BlockError::BadLba);
+    }
+    in_range(&dev, lba, count)?;
+    const RUN: usize = crate::drivers::ahci::RUN_BYTES;
+    for (i, c) in buf.chunks(RUN).enumerate() {
+        let at = lba + (i * (RUN / bs)) as u64;
+        started_step(i > 0, || crate::drivers::ahci::write_run_at(ix, at, c).map_err(ahci_err))?;
     }
     Ok(())
 }
@@ -3597,7 +3611,7 @@ pub fn write_blocks_sdhc_mb(lba: u64, count: usize, buf: &[u8]) -> Result<(), Bl
 //     `install ssd --write` cannot run over the live root.
 //   * With no live grant covering the sector, [`ahci_port_write`] returns [`BlockError::Denied`]
 //     (-EPERM) and prints `:: [ahci] write -EPERM … ::` (first few per boot, then counted).
-//   * A granted write goes through `write_sectors_granted` (the one caller of `ahci::write_block_at`)
+//   * A granted write goes through `write_sectors_granted` (the one caller of `ahci::write_run_at`)
 //     and every sector is READ BACK and compared. The flush is the commit barrier: UnaFS's
 //     `SdSectorDevice::flush` (its pre-root-flip barrier) calls [`flush_ahci_port`] on an AHCI handle.
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
@@ -3721,7 +3735,9 @@ pub fn hold_ahci_grant_for_boot(g: WriteGrant) -> bool {
 #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
 pub fn flush_ahci_port(port: u8) -> Result<(), BlockError> {
     let ix = ahci_ix_of_port(port).ok_or(BlockError::NotReady)?;
-    crate::drivers::ahci::flush_at(ix).map_err(ahci_err)
+    crate::drivers::ahci::flush_at(ix).map_err(ahci_err)?;
+    flush_done();
+    Ok(())
 }
 
 /// AHCIROOT: THE plain SATA port write. -EPERM unless the live grant names this port and covers
@@ -3751,11 +3767,14 @@ pub fn ahci_port_write(port: u8, lba: u64, buf: &[u8]) -> Result<(), BlockError>
         }
     };
     write_sectors_granted(&g, lba, buf)?;
-    let mut rb = [0u8; SECTOR_BYTES];
-    for i in 0..n as usize {
-        started_step(true, || read_block_ahci_port(port, lba + i as u64, &mut rb))?;
-        if rb[..] != buf[i * SECTOR_BYTES..(i + 1) * SECTOR_BYTES] {
-            serial_println!(":: [ahci] write readback MISMATCH port={} lba={} — the medium does not hold what was written ::", port, lba + i as u64);
+    // Read back a run at a time (DISKRUN SR10848), compared sector by sector.
+    const RUN: usize = crate::drivers::ahci::RUN_BYTES;
+    let mut rb = alloc::vec![0u8; buf.len().min(RUN)];
+    for (k, c) in buf.chunks(RUN).enumerate() {
+        let at = lba + (k * (RUN / SECTOR_BYTES)) as u64;
+        started_step(true, || read_blocks_ahci_port(port, at, &mut rb[..c.len()]))?;
+        if let Some(i) = c.chunks(SECTOR_BYTES).zip(rb.chunks(SECTOR_BYTES)).position(|(w, r)| w != r) {
+            serial_println!(":: [ahci] write readback MISMATCH port={} lba={} — the medium does not hold what was written ::", port, at + i as u64);
             return Err(BlockError::Io);
         }
     }
@@ -4110,7 +4129,9 @@ pub fn nvme_run_census() -> (u32, u32) {
 /// completes it as a no-op, NVMe 1.4).
 #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
 pub fn flush_nvme() -> Result<(), BlockError> {
-    crate::drivers::nvme::flush().map_err(nvme_err)
+    crate::drivers::nvme::flush().map_err(nvme_err)?;
+    flush_done();
+    Ok(())
 }
 
 /// NVMEBOOT: the NVMe root's standing write refusal, as [`handle_write_veto`] reports it (the root-granted
@@ -6039,18 +6060,23 @@ fn ahci_err(e: crate::drivers::ahci::PortErr) -> BlockError {
 /// How long a write that already put a sector on the disk waits for the port to finish.
 #[cfg(target_arch = "x86_64")]
 const STARTED_MS: u64 = 1_500;
+/// The same for a caller with interrupts on (it gives its core away while it asks). DISKSLOW (SR10840): another program's
+/// call may have the disk for `diskcmd::CALL_MS`, and is not a reason to call a landed root record unsure.
+#[cfg(target_arch = "x86_64")]
+const STARTED_LONG_MS: u64 = crate::drivers::diskcmd::CALL_MS + 2_000;
 
 /// One step of a disk write. `Busy` promises that NOTHING was written, so only the first sector may answer it. Once a
-/// sector is on the disk (`started`) a busy port is asked again for [`STARTED_MS`], then the answer is `BusyLanded`: a
+/// sector is on the disk (`started`) a busy port is asked again for [`STARTED_MS`] ([`STARTED_LONG_MS`]), then the answer is `BusyLanded`: a
 /// root record that landed must never be reported as one that did not, or the whole operation would be applied twice.
 #[cfg(target_arch = "x86_64")]
 #[allow(dead_code)]
 fn started_step<R>(started: bool, mut step: impl FnMut() -> Result<R, BlockError>) -> Result<R, BlockError> {
     let t0 = crate::arch::now_cycles();
+    let limit = if !crate::arch::irqs_masked() && !crate::arch::sched::preemptoff::witness().0 { STARTED_LONG_MS } else { STARTED_MS };
     loop {
         match step() {
             Err(BlockError::Busy) if started => {
-                if crate::arch::now_cycles().wrapping_sub(t0) >= wait::cycles_ms(STARTED_MS) {
+                if crate::arch::now_cycles().wrapping_sub(t0) >= wait::cycles_ms(limit) {
                     return Err(BlockError::BusyLanded);
                 }
                 core::hint::spin_loop();
@@ -6115,4 +6141,183 @@ pub fn park_plain() -> bool {
     }
     #[cfg(not(target_arch = "x86_64"))]
     false
+}
+
+// ===================== DISKFLUSH (LEDGER SR10842) — the one barrier call =====================
+
+/// What a barrier that answered can say.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Barrier {
+    /// Every write that answered before the call is on the medium.
+    Durable,
+    /// The writes reached the disk in order. It was not asked to empty its cache, so it may still hold them there.
+    IssueOrderOnly,
+}
+
+/// Flushes the SSD drivers saw complete without an error.
+#[cfg(target_arch = "x86_64")]
+static FLUSHES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+#[cfg(target_arch = "x86_64")]
+#[allow(dead_code)]
+pub fn flush_done() {
+    FLUSHES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+}
+#[cfg(all(target_arch = "x86_64", feature = "witness"))]
+pub fn flushes_done() -> u64 {
+    FLUSHES.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// FLUSHDOUBT (LEDGER SR10861): how often this boot the disk under `handle` was reset while it held writes that no flush had
+/// covered. They may be gone, and a later flush answers Ok all the same: its cache is empty. So who writes and then asks for
+/// a [`barrier`] compares this number with what it was before the first write; when it moved, the writes are NOT on the medium
+/// whatever the barrier said. A drive that missed a flush is counted here too.
+#[allow(unused_variables)]
+pub fn losses(handle: BlockHandle) -> u32 {
+    match handle {
+        #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
+        BlockHandle::Ahci { port } => crate::drivers::ahci::dongle::lost(port),
+        #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+        BlockHandle::Nvme => crate::drivers::nvme::lost(),
+        _ => 0,
+    }
+}
+
+/// The one flush of the block layer: the device's own command, answered when it completed. `Busy`: nothing was sent.
+/// * SATA, NVMe: FLUSH CACHE EXT, Flush.
+/// * The SD hosts of the Mac and the Pi: a write there answers after the card finished programming and said so (CMD13), and
+///   neither driver turns a card's cache on, so there is nothing left to send.
+/// * USB: SYNCHRONIZE CACHE lives in `drivers/xhci/mod.rs` and is not written yet; the Orin's SD writer does not wait for
+///   programming (QUEUE ORINSDFLUSH). Both say so by [`Barrier::IssueOrderOnly`].
+pub fn barrier(handle: BlockHandle) -> Result<Barrier, BlockError> {
+    match handle {
+        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
+        BlockHandle::Ahci { port } => flush_ahci_port(port).map(|()| Barrier::Durable),
+        #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+        BlockHandle::Nvme => match nvme_info() {
+            Some(_) => flush_nvme().map(|()| Barrier::Durable),
+            None => Err(BlockError::NotReady),
+        },
+        #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
+        BlockHandle::Sdhc => sdhc_info().map(|_| Barrier::Durable).ok_or(BlockError::NotReady),
+        BlockHandle::Usb => usb_info().map(|_| Barrier::IssueOrderOnly).ok_or(BlockError::NotReady),
+        BlockHandle::Global => {
+            info().ok_or(BlockError::NotReady)?;
+            #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+            if BACKEND.load(Ordering::Acquire) == BACKEND_SD {
+                return Ok(Barrier::Durable);
+            }
+            Ok(Barrier::IssueOrderOnly)
+        }
+        #[allow(unreachable_patterns)]
+        _ => Ok(Barrier::IssueOrderOnly),
+    }
+}
+
+// ===================== USBSHORT (LEDGER SR10845) — a USB read that came back short, and a disk of another sector size =====================
+
+/// USB disks are read and written in 512-byte sectors by everything above. One with another size is not published: its
+/// numbers would name other sectors than the ones meant. The answer is the registry's "no index" (as when it is full).
+fn refused_sectors(dev: BlockDeviceInfo) -> usize {
+    serial_println!("[storage] usb disk slot={} not used: its sectors are {} bytes, not 512", dev.slot_id, dev.block_size);
+    crate::fs::removable::say_unusable();
+    MAX_USB_DISKS
+}
+
+/// A stick may answer a READ with less than was asked and still say it passed; what is left of the driver's buffer is then
+/// the read before. The end of the buffer is marked before the command, and a mark that is still there after it is an
+/// error. The residue the stick reports is not asked: some sticks report one after a whole read. x86_64 only: DMA sees the
+/// CPU's stores there, and on aarch64 a mark in the cache could be written back over the data (QUEUE USBSHORTARM).
+pub mod usbshort {
+    use super::BlockError;
+    #[cfg(target_arch = "x86_64")]
+    use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    #[cfg(all(target_arch = "x86_64", feature = "witness"))]
+    pub(super) static SHORT_FOR: AtomicU64 = AtomicU64::new(0);
+
+    #[cfg(target_arch = "x86_64")]
+    fn end(buf: *const u8, len: usize) -> [u64; 2] {
+        // SAFETY: `buf` is the driver's staging buffer, which holds `len` bytes (a whole number of sectors), on loan to the
+        // caller for this command; volatile, as the device writes it.
+        unsafe { [core::ptr::read_volatile(buf.add(len - 16).cast()), core::ptr::read_volatile(buf.add(len - 8).cast())] }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    fn put(buf: *mut u8, len: usize, m: [u64; 2]) {
+        // SAFETY: as `end`; no command is under way on the buffer.
+        unsafe {
+            core::ptr::write_volatile(buf.add(len - 16).cast(), m[0]);
+            core::ptr::write_volatile(buf.add(len - 8).cast(), m[1]);
+        }
+    }
+
+    /// Mark the end of the `len` bytes the command is to fill.
+    pub(super) fn lay(buf: Option<*mut u8>, len: usize) -> [u64; 2] {
+        #[cfg(target_arch = "x86_64")]
+        {
+            static N: AtomicU64 = AtomicU64::new(1);
+            let n = N.fetch_add(1, Relaxed);
+            let m = [crate::arch::now_cycles().wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, n.wrapping_mul(0xD6E8_FEB8_6659_FD93)];
+            if let Some(b) = buf {
+                put(b, len, m);
+            }
+            m
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            let _ = (buf, len);
+            [0; 2]
+        }
+    }
+
+    /// Did the command fill it to the end?
+    pub(super) fn whole(mark: [u64; 2], buf: *mut u8, len: usize, lba: u64) -> Result<(), BlockError> {
+        #[cfg(target_arch = "x86_64")]
+        {
+            #[cfg(feature = "witness")]
+            if SHORT_FOR.load(Relaxed) != 0 && crate::arch::sched::current_id() == Some(SHORT_FOR.load(Relaxed)) {
+                put(buf, len, mark); // as if the stick had not sent the end
+            }
+            if end(buf, len) == mark {
+                serial_println!("[storage] usb read lba={} bytes={} came back short: refused", lba, len);
+                return Err(BlockError::Io);
+            }
+        }
+        let _ = (mark, buf, len, lba);
+        Ok(())
+    }
+
+    /// `tests usbshort`: a whole read, a read whose end never came, a whole read again, on both USB roads; then a disk with
+    /// 4096-byte sectors must not be published.
+    /// `:: USBSHORT: whole=ok short=error counted=error after=ok sectors4k=refused -> PASS ::`
+    #[cfg(all(target_arch = "x86_64", feature = "witness"))]
+    pub fn selftest() {
+        use super::{publish_usb_geometry_lun, read_block_usb, read_blocks_usb, unpublish_usb_geometry, usb_info, usb_publish_gen, BlockDeviceInfo, MAX_USB_DISKS};
+        let refused = {
+            let dev = BlockDeviceInfo { slot_id: 251, block_size: 4096, num_blocks: 64, vendor: [0; 8], product: [0; 16] };
+            let ix = publish_usb_geometry_lun(dev, 0);
+            unpublish_usb_geometry(251, usb_publish_gen()); // nothing to take back unless it was published
+            ix >= MAX_USB_DISKS
+        };
+        let w = |ok: bool, s: &'static str| if ok { s } else { "FAIL" };
+        if usb_info().is_none() {
+            serial_println!(":: USBSHORT: sectors4k={} -> SKIP reason=no-usb-disk ::", w(refused, "refused"));
+            return;
+        }
+        let (mut a, mut b, mut c) = ([0u8; 512], [0u8; 512], [0u8; 2048]);
+        let short = |f: &mut dyn FnMut() -> bool| {
+            SHORT_FOR.store(crate::arch::sched::current_id().unwrap_or(0), Relaxed);
+            let r = f();
+            SHORT_FOR.store(0, Relaxed);
+            r
+        };
+        let whole = read_block_usb(0, &mut a).is_ok();
+        let s1 = short(&mut || matches!(read_block_usb(1, &mut b), Err(BlockError::Io)));
+        let s2 = short(&mut || matches!(read_blocks_usb(0, &mut c), Err(BlockError::Io)));
+        let after = read_block_usb(0, &mut b).is_ok() && a == b && read_blocks_usb(0, &mut c).is_ok() && c[..512] == a;
+        serial_println!(
+            ":: USBSHORT: whole={} short={} counted={} after={} sectors4k={} -> {} ::",
+            w(whole, "ok"), w(s1, "error"), w(s2, "error"), w(after, "ok"), w(refused, "refused"),
+            if whole && s1 && s2 && after && refused { "PASS" } else { "FAIL" }
+        );
+    }
 }

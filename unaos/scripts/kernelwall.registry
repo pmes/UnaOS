@@ -143,7 +143,7 @@ file bus/attr.rs KERNEL size=4152 mods=0 mentions=0 tokens=0 -- the bus attribut
 file census.rs KERNEL size=2836 mods=0 mentions=0 tokens=0 -- the boot census of what runs at boot (boot path)
 file clock.rs KERNEL size=8943 mods=2 mentions=0 tokens=0 -- the kernel wall clock
 file dma.rs KERNEL size=2935 mods=0 mentions=0 tokens=0 -- the kernel DMA allocator (memory)
-file drivers/ahci.rs KERNEL size=22239 mods=2 mentions=0 tokens=4 -- the AHCI SATA driver (block)
+file drivers/ahci.rs KERNEL size=27854 mods=2 mentions=0 tokens=4 ledger=SR10861 -- the AHCI SATA driver (block)
 file drivers/bcma.rs KERNEL size=68290 mods=0 mentions=0 tokens=0 -- Broadcom Wi-Fi backplane read-only probe (driver)
 file drivers/bench_ride.rs KERNEL size=3783 mods=0 mentions=0 tokens=0 -- read-only driver evidence probes on the rMBP (driver self-test)
 file drivers/bt/l2cap.rs KERNEL size=1591 mods=0 mentions=0 tokens=0 -- the Bluetooth L2CAP link (driver protocol state machine)
@@ -172,9 +172,12 @@ file drivers/gpu/kepler_vblank.rs KERNEL size=75990 mods=0 mentions=0 tokens=0 -
 file drivers/gpu/mod.rs KERNEL size=807 mods=10 mentions=0 tokens=0 -- the GPU driver module root
 file drivers/gpu/pcihealth.rs KERNEL size=19638 mods=0 mentions=0 tokens=0 -- GPU PCI link health (driver)
 file drivers/hda_stream.rs KERNEL size=12835 mods=0 mentions=0 tokens=0 -- the HDA stream discipline (audio driver device side)
-file drivers/mod.rs KERNEL size=1187 mods=26 mentions=0 tokens=0 ledger=SR10383 -- the driver module root
+file drivers/diskcmd.rs KERNEL size=5815 mods=1 mentions=0 tokens=0 ledger=SR10860 -- what every SSD command shares: its time, who holds the disk, what a miss costs (driver)
+file drivers/diskslow.rs KERNEL size=10506 mods=0 mentions=0 tokens=0 ledger=SR10866 -- `tests diskslow` and `tests diskrun` over the disk drivers (driver)
+file fs/diskflush.rs KERNEL size=5725 mods=0 mentions=0 tokens=0 ledger=SR10864 -- the one name for "is it on the disk" (filesystem)
+file drivers/mod.rs KERNEL size=1330 mods=28 mentions=0 tokens=0 ledger=SR10855 -- the driver module root
 file drivers/mt7925.rs KERNEL size=76073 mods=0 mentions=0 tokens=0 -- the MT7925 Wi-Fi radio driver
-file drivers/nvme.rs KERNEL size=19938 mods=0 mentions=0 tokens=4 -- the NVMe driver (block)
+file drivers/nvme.rs KERNEL size=26486 mods=0 mentions=0 tokens=4 ledger=SR10862 -- the NVMe driver (block)
 file drivers/pci.rs KERNEL size=11121 mods=0 mentions=0 tokens=0 -- PCI enumeration (bus driver)
 file drivers/realsense_xu.rs KERNEL size=5457 mods=0 mentions=0 tokens=0 -- the D435i extension unit register data (driver)
 file drivers/sdhc.rs KERNEL size=71689 mods=1 mentions=0 tokens=0 -- the SDHCI card reader driver (block)
@@ -188,7 +191,7 @@ file drivers/xhci/ring.rs KERNEL size=6677 mods=0 mentions=0 tokens=0 -- xHCI tr
 file drivers/xhci/trb.rs KERNEL size=327 mods=0 mentions=0 tokens=0 -- xHCI transfer request blocks (driver)
 file flight_recorder.rs KERNEL size=12893 mods=1 mentions=0 tokens=1 -- the serial boot log capture ring (boot path)
 file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesystem
-file fs/fat/replace.rs KERNEL size=81790 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
+file fs/fat/replace.rs KERNEL size=82372 mods=5 mentions=0 tokens=0 ledger=SR10863 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
 file fs/openobj.rs KERNEL size=17171 mods=0 mentions=0 tokens=0 ledger=SR10269 -- the open-object table: a descriptor holds the object it opened, not a name
 file fs/pathauth.rs KERNEL size=43215 mods=0 mentions=0 tokens=0 ledger=SR10692 -- the ring-3 path door: one body on both arches, always as the caller
 file fs/pathwit.rs KERNEL size=60403 mods=0 mentions=0 tokens=0 ledger=SR10257 -- the path door's self-test (test images only)
@@ -196,7 +199,7 @@ file fs/volbind.rs KERNEL size=6626 mods=0 mentions=0 tokens=0 ledger=SR10538 --
 file stacks.rs KERNEL size=6827 mods=0 mentions=0 tokens=0 ledger=SR10277 -- the kernel stack verdict: high-water and overrun of every task
 file fs/fatperf.rs KERNEL size=639 mods=0 mentions=0 tokens=0 -- FAT listing and launch timing (filesystem instrument)
 file fs/mountcache.rs KERNEL size=17031 mods=0 mentions=0 tokens=0 ledger=SR10302 -- the held mount table and its generation: the namespace every path syscall resolves in
-file fs/mod.rs KERNEL size=1303 mods=42 mentions=0 tokens=0 ledger=SR10495 -- the filesystem layer root
+file fs/mod.rs KERNEL size=2176 mods=43 mentions=0 tokens=0 ledger=SR10857 -- the filesystem layer root
 file fs/sdhc4c.rs KERNEL size=7592 mods=0 mentions=0 tokens=0 -- the SD card write permit (block)
 file fs/unafsgrow.rs KERNEL size=2666 mods=0 mentions=0 tokens=0 -- the unafs grow path (filesystem)
 file gui_watchdog.rs KERNEL size=1985 mods=0 mentions=0 tokens=0 -- the input path watchdog and mode-transition witnesses (kernel instrument)
@@ -732,8 +735,19 @@ mitem drivers/block.rs::BlockHandle kernel -- the block layer: block devices reg
 mitem drivers/block.rs::MAX_BLOCKS_PER_OP kernel -- the block layer: block devices register and move blocks through it
 mitem drivers/block.rs::default_writable kernel -- the block layer: block devices register and move blocks through it
 mitem drivers/block.rs::evaluate_boot_medium_once kernel -- the block layer: block devices register and move blocks through it
-mitem drivers/block.rs::flush_ahci_port kernel -- the block layer: the device flush behind a FAT replace
-mitem drivers/block.rs::flush_nvme kernel -- the block layer: the device flush behind a FAT replace
+mitem drivers/block.rs::usb_disk kernel -- the block layer: one USB disk's record (SR10843)
+mitem drivers/block.rs::barrier kernel -- the block layer: the disk's own flush, and what it is worth (SR10842)
+mitem drivers/block.rs::Barrier kernel -- the block layer: the disk's own flush, and what it is worth (SR10842)
+mitem drivers/block.rs::usbshort kernel -- the block layer: a short USB read is found (SR10845)
+mitem fs/removable.rs::say_unusable kernel -- the notice of a disk that cannot be used (SR10845)
+mitem fs/unafs.rs::diskrun_block_leg kernel -- the native volume: one block through a fresh device (SR10848)
+mitem fs/unafs.rs::diskslow_file_leg kernel -- the native volume: a file written while a disk command is lost (SR10840)
+mitem fs/removable.rs::as_if_written kernel -- the eject fixture counts a write (SR10843)
+mitem fs/removable.rs::eject kernel -- the eject fixture ejects a stick and puts it back (SR10843)
+mitem fs/removable.rs::mounted_names kernel -- the eject fixture ejects a stick and puts it back (SR10843)
+mitem fs/removable.rs::unplug_target kernel -- the eject fixture ejects a stick and puts it back (SR10843)
+mitem fs/removable.rs::Kept kernel -- what an ejected disk said about its data (SR10843)
+mitem fs/removable.rs::ejected_says kernel -- what an ejected disk said about its data (SR10843)
 mitem drivers/block.rs::hold kernel -- the block layer: block devices register and move blocks through it
 mitem drivers/block.rs::info kernel -- the block layer: block devices register and move blocks through it
 mitem drivers/block.rs::nvme_info kernel -- the block layer: block devices register and move blocks through it
@@ -1295,7 +1309,7 @@ raise fs/attrsys.rs ceiling=10492 ledger=SR10553 -- r39 +2252: exec-wcverify: wi
 raise video/appmenu.rs ceiling=7948 ledger=SR10554 -- r39 +486: exec-striacut: the media player and the editor leave the kernel (SR10301)
 raise video/clipboard.rs ceiling=8220 ledger=SR10555 -- r39 +182: exec-striacut: the media player and the editor leave the kernel (SR10301)
 raise video/desktop.rs ceiling=90949 ledger=SR10547 -- r40 +195, r39 +18, r39 +306: the join of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10297, SR10301)
-raise video/desktopbuild.rs ceiling=19139 ledger=SR10556 -- r40 +262, r39 +147: exec-wcverify: windows past 288 pixels and memory kept for each program (SR10268); exec-platform: notifications are drawn by a ring-3 program (SR10297)
+raise video/desktopbuild.rs ceiling=18847 ledger=SR10556 -- r40 +262, r39 +147: exec-wcverify: windows past 288 pixels and memory kept for each program (SR10268); exec-platform: notifications are drawn by a ring-3 program (SR10297)
 raise video/fnrow.rs ceiling=4381 ledger=SR10557 -- r39 +24: exec-striacut: the media player and the editor leave the kernel (SR10301); exec-platform: notifications are drawn by a ring-3 program (SR10297)
 raise video/powerui.rs ceiling=6066 ledger=SR10559 -- r39 +66: exec-platform: notifications are drawn by a ring-3 program (SR10297)
 raise video/quarry/attrcols.rs ceiling=14246 ledger=SR10560 -- r39 +1604: exec-striacut: the media player and the editor leave the kernel (SR10301)
@@ -1343,3 +1357,18 @@ repair fs/users.rs mentions=+1 tokens=+1 ledger=SR10687 -- Log Out ends the desk
 repair main.rs mentions=+2 tokens=+4 ledger=SR10688 -- one call that registers the callouts, at two boot roads, and the dialog pass on the login road
 repair tests.rs mentions=+2 tokens=+2 ledger=SR10689 -- the fixtures of the desktop program
 repair video/wm.rs mentions=+6 tokens=+1 ledger=SR10690 -- layers, big windows and what lies behind a layer
+raise drivers/block.rs ceiling=113481 ledger=SR10850 -- exec-storage +5226: the disk's own flush under one name (SR10842), a short USB read found (SR10845), a run of sectors in one command (SR10848)
+raise fs/unafs.rs ceiling=181942 ledger=SR10851 -- exec-storage +1495: the commit's flush says what the disk said (SR10842), and the volume is read and written in runs (SR10848)
+raise fs/removable.rs ceiling=28770 ledger=SR10852 -- exec-storage +1195: Eject says what is true (SR10843), and a clean mark that cannot be read is not clean (SR10846)
+raise tests.rs ceiling=320101 ledger=SR10853 -- exec-storage +1000: the rows that run `tests diskslow`, `diskrun`, `diskflush`, `ejectsaid`, `sdhold` and `usbshort`, and the new words of `tests unplug`
+raise video/quarry/sidebar.rs ceiling=7602 ledger=SR10854 -- exec-storage +47: the sentence after Eject is the one that is true (SR10843)
+raise drivers/block.rs ceiling=113805 ledger=SR10841 -- exec-storage +324: the count of resets that may have cost writes (SR10861)
+raise fs/unafs.rs ceiling=185140 ledger=SR10859 -- exec-storage +3198: a commit is refused after such a reset, the read-ahead is emptied, and the fixture for both (SR10861)
+raise fs/removable.rs ceiling=30576 ledger=SR10867 -- exec-storage +1806: a stick with an unreadable mark is marked dirty, a write that failed part-way is owed a flush, and the fixture (SR10864)
+raise fs/vfs.rs ceiling=133027 ledger=SR10868 -- exec-storage +143: busy at a barrier is busy (SR10863)
+raise tests.rs ceiling=320173 ledger=SR10869 -- exec-storage +72: the row that runs `tests disksick`
+mitem drivers/block.rs::losses kernel -- the block layer: resets that may have cost writes (SR10861)
+mitem drivers/block.rs::landed kernel -- the block layer: a step after an entry landed waits its turn (SR10863)
+mitem fs/unafs.rs::disksick_leg kernel -- the native volume: a flush after a reset (SR10861)
+mitem fs/unafs.rs::disksick_sector kernel -- the native volume: a sector the root's grant covers (SR10862)
+mitem fs/removable.rs::mark_leg kernel -- the eject fixture: a mark that could not be read (SR10864)

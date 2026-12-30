@@ -1,0 +1,160 @@
+# Three changes asked for in `drivers/xhci/mod.rs`
+
+That file is guarded: nothing in it was edited. Each diff is against 227eb2e6a and applies alone. Each alone and the three together were
+type-checked in a copy of the tree outside it (x86_64; together also aarch64), and the kernel with all three and the block-layer half of 2
+was built and run in QEMU there. Findings: H1, D7 and D6 of the block-driver study. LEDGER SR10849. Diffs 2 and 3 and their sentences were
+corrected after the review of 40223f730. The refusal in the block layer that goes with 3 was in three of its four reads in that build; no
+short read was made in it.
+
+## 1. H1: pulling a USB disk while it is being read or written
+
+For the owner: **"Pulling a USB stick while it is being read or written gives an error for that file instead of a chance of stopping the
+whole machine; the risk is small, because the new check runs only after each step of a transfer and does nothing while the stick is in."**
+
+What it does: the wait for a transfer handles "a disk was unplugged" itself and frees that disk's two transfer rings. The code after the
+wait takes the rings with `unwrap()`, which panics when they are gone. The four `unwrap()` answer `NoDevice` instead, and
+`run_bot_stage` answers `NoDevice` when the rings went during its wait. The block layer already turns that into an I/O error.
+
+```diff
+--- a/unaos/crates/kernel/src/drivers/xhci/mod.rs
++++ b/unaos/crates/kernel/src/drivers/xhci/mod.rs
+@@ -8720,5 +8720,5 @@
+         self.bot_cbw_trb = 0;
+         let (cbw_trb_phys, cbw_idx, cbw_wrapped) = {
+-            let ring = self.slots[slot_id as usize].bulk_out_ring.as_mut().unwrap();
++            let ring = self.slots[slot_id as usize].bulk_out_ring.as_mut().ok_or(BotError::NoDevice)?;
+             let base = ring.get_ptr();
+             let idx = ring.push(Trb { parameter: cbw_phys, status: 31, control: (1 << 10) | (1 << 5) })
+@@ -8752,7 +8752,7 @@
+             let (data_dci, data_trb_phys, data_trb_idx) = {
+                 let ring = if data_out {
+-                    self.slots[slot_id as usize].bulk_out_ring.as_mut().unwrap()
++                    self.slots[slot_id as usize].bulk_out_ring.as_mut().ok_or(BotError::NoDevice)?
+                 } else {
+-                    self.slots[slot_id as usize].bulk_in_ring.as_mut().unwrap()
++                    self.slots[slot_id as usize].bulk_in_ring.as_mut().ok_or(BotError::NoDevice)?
+                 };
+                 let base = ring.get_ptr();
+@@ -8919,5 +8919,5 @@
+         // CBW was pushed — a refusal here would have stranded it.
+         let csw_trb_phys = {
+-            let ring = self.slots[slot_id as usize].bulk_in_ring.as_mut().unwrap();
++            let ring = self.slots[slot_id as usize].bulk_in_ring.as_mut().ok_or(BotError::NoDevice)?;
+             let base = ring.get_ptr();
+             let idx = ring.push(Trb { parameter: csw_phys, status: 13, control: (1 << 10) | (1 << 5) })
+@@ -11475,4 +11475,9 @@
+         }
+         pump?;
++        // The pump handles a disconnect inline: the disk may have left while this stage was awaited.
++        let s = &self.slots[slot_id as usize];
++        if s.bulk_in_ring.is_none() || s.bulk_out_ring.is_none() {
++            return Err(BotError::NoDevice);
++        }
+         let p = pending.ok_or(BotError::Timeout)?;
+         // BPACE: the first BOT stage this boot ever completed. One-shot — this function runs
+```
+
+Not in it: `bot_transfer_chained_read` (9072, 9080, 9104) has the same `unwrap()`; it is a Pi experiment, not a road of the file system.
+
+## 2. D7: a real flush for USB disks
+
+For the owner: **"After saving to a USB stick, and again at Eject, the computer asks the stick to finish saving, so that 'You can remove it' is said only when the stick itself says it is done; the cost is that every save to a stick waits for the stick twice, about 4 thousandths of a second in the emulator and possibly seconds on a slow real stick, and a stick that pauses too long or restarts itself when asked shows a failed save instead of a false 'saved'."**
+
+What it does: adds one method that sends SYNCHRONIZE CACHE(10) for the whole disk, with no data. `Ok(true)`: the stick says its cache is on
+the medium. `Ok(false)` only when its sense says ILLEGAL REQUEST: it does not know the command. Every other failed answer is an error, and
+so is a flush that needed a reset: what the cache held may be gone, and a second flush would say "passed" of an empty one (SR10861).
+
+```diff
+--- a/unaos/crates/kernel/src/drivers/xhci/mod.rs
++++ b/unaos/crates/kernel/src/drivers/xhci/mod.rs
+@@ -12040,8 +12040,32 @@
+             0, (blocks >> 8) as u8, blocks as u8, 0];
+         self.bot_transfer(slot, &cdb, data_phys, len, Direction::Out)
+     }
+ 
++    /// SCSI SYNCHRONIZE CACHE(10) (0x35), no data, LBA 0 and count 0: the whole medium. `Ok(true)`: the disk says its cache is
++    /// on the medium. `Ok(false)`: it does not know the command (ILLEGAL REQUEST). Everything else is an error, a flush that
++    /// needed a reset too: what the cache held may be gone, and the retry would say "passed" of an empty one.
++    pub fn storage_sync_cache_on(&mut self, slot: u8, lun: u8) -> Result<bool, BotError> {
++        if slot == 0 || slot as usize >= self.slots.len() { return Err(BotError::NoDevice); }
++        self.slots[slot as usize].bot_lun = lun;
++        let cdb = [0x35u8, 0, 0, 0, 0, 0, 0, 0, 0, 0];
++        let resets = BOT_RECOVER_COUNT.load(Ordering::Relaxed);
++        // The latch keeps the driver's own sense-and-retry out: the sense is read here, and a UNIT ATTENTION is not retried.
++        let was = BOT_SENSE_ACTIVE.swap(true, Ordering::Relaxed);
++        let sent = self.bot_transfer(slot, &cdb, 0, 0, Direction::None);
++        let sense = match &sent {
++            Ok(r) if r.status == CswStatus::Failed => self.bot_sense_fetch(slot),
++            _ => None,
++        };
++        BOT_SENSE_ACTIVE.store(was, Ordering::Relaxed);
++        if BOT_RECOVER_COUNT.load(Ordering::Relaxed) != resets { return Err(BotError::Timeout); }
++        match (sent?.status, sense) {
++            (CswStatus::Passed, _) => Ok(true),
++            (CswStatus::Failed, Some((0x5, _, _))) => Ok(false),
++            _ => Err(BotError::Stall),
++        }
++    }
++
+     // ---- STORSLOT: the storage RECORDS — one per enumerated mass-storage device ---------------
+     //
+     // Every one of these is a lookup BY SLOT ID. The index a record happens to sit at is an
+     // address, not an identity: record 0 is the primary because it is the first device published
+```
+
+With it, in `drivers/block.rs` (not guarded), `barrier` for `Usb`, and for `Global` when that is a USB disk, calls the method through
+`claim_xhci_for_io`: `Ok(true)` is `Barrier::Durable`; `Ok(false)` is `Barrier::IssueOrderOnly`, remembered until another disk is published;
+an error is `BlockError::Io`. The sentences of Eject then need no change. The barrier is also UnaFS's and the FAT replace's, so every save to
+a stick pays for it, not Eject alone.
+
+Cost, in headless QEMU with 2, 3 and this half in place (a copy of the tree): a flush after a 32 KiB write to the stick took 2.2 ms (20 writes: 9.8 ms
+without, 53.8 ms with). A UnaFS save sends 2 flushes (counted on the SATA root: one save of 64 KiB), so about 4.4 ms for each save there; UnaFS on a
+stick was not itself timed. QEMU's stick is a file on an SSD: a real one can take far longer, and nobody has measured one. `tests ejectsaid` then
+says `written=safe`, and `tests diskflush` fails at `usb_not_confirmed`, which expects today's answer and is to be changed with the diff.
+
+Open: one attempt has the driver's own budget, about 6 s. A stick that takes longer goes through the driver's reset, and the save or the Eject
+is reported as failed, not as safe. Whether a stick that says "passed" has really saved is known only to the stick.
+
+## 3. D6: a faulty stick's old bytes returned as good data
+
+For the owner: **"If a faulty USB stick sends only part of what was asked and says it sent all, the computer reports a read error instead of using leftover data from an earlier read; the normal case where a stick may send less, such as when it is asked for its name, is still accepted, and the risk is that a stick which works today only by luck will show errors."**
+
+What it does: two roads end a read with "passed" although the data did not all arrive: the disk skipped the data and sent only its
+answer (the fold), and the data step stalled. In both, `residue` now says how many bytes did not come, by the controller's own count and not by
+the stick's claim.
+
+```diff
+--- a/unaos/crates/kernel/src/drivers/xhci/mod.rs
++++ b/unaos/crates/kernel/src/drivers/xhci/mod.rs
+@@ -8521,9 +8521,10 @@
+                 if cycled { "device re-enumerates cold; bring-up re-runs on the fresh slot" }
+                 else { "cycle refused/failed — the surrender path owns what remains" });
+         }
+ 
+-        Some(BotResult { status, residue })
++        // Nothing of the data arrived, whatever the disk claims.
++        Some(BotResult { status, residue: data_len })
+     }
+ 
+     /// [usb41] boot24 — drain the IN pipe of replayed CSWs after a fold. Evidence chain, one
+     /// boot per link: boot22 proved the CSW's tail leaks into the next data buffer; boot23 proved
+@@ -9037,8 +9038,11 @@
+                 serial_println!(":: BOT: fault-inject synthetic Failed CSW (slot {}, once) ::", slot_id);
+                 status = CswStatus::Failed;
+                 BOT_FAULT_CC_ACTIVE.store(true, Ordering::Relaxed);
+             }
++            // A read's missing bytes by the controller's count, not by the disk's claim: a data stage that stalled left old
++            // bytes in the buffer.
++            let residue = if data_out { residue } else { data_len.saturating_sub(data_moved) };
+             Ok(BotResult { status, residue })
+         }
+     }
+ 
+```
+
+With it, the block layer's sector reads (`read_block`, `read_blocks`, the two `_usb` ones) refuse `residue != 0` as an I/O error. What the
+protocol allows stays accepted: fewer bytes than asked, with a residue that says so, from a command whose length is a maximum (INQUIRY, REQUEST
+SENSE, READ CAPACITY; Bulk-Only Transport 6.7.2, the device has less than the host asked). They look at `status` only and are not touched. A
+sector read asks for an exact length, so any byte missing there is old data. A residue that a stick claims after a whole read never reaches this
+rule: when no stall came before it the driver already refuses it today as a stick out of step (`bot_residue_phase_fault`), and the diff does not
+change that; after a stall the controller's count is used and the claim is ignored.

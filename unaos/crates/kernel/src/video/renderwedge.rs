@@ -195,9 +195,17 @@ mod imp {
     /// The render task's acquire of `m`: spin until it is free, at most the bound for `what`. `true` = free (take
     /// it now); `false` = the bound passed — `[render] wait-timeout what= ms= holder=` is printed and the caller
     /// refuses. Not the render task: `true` at once (every other caller keeps the old unbounded acquire).
+    /// DISKBOUND (LEDGER SR10860): while a disk keeps its caller waiting, whoever holds `m` may be that caller, for seconds. The
+    /// render task is refused at once then; any other task that can give its core away does, instead of spinning masked.
     #[inline]
     pub fn wait_unlocked<T: ?Sized>(m: &crate::sync::Mutex<T>, what: u8) -> bool {
-        if !m.is_locked() || !on_render() {
+        if !m.is_locked() {
+            return true;
+        }
+        if !on_render() {
+            while m.is_locked() && crate::drivers::diskcmd::stuck() && !crate::arch::irqs_masked() && !crate::arch::sched::preemptoff::witness().0 {
+                crate::arch::sched::yield_now();
+            }
             return true;
         }
         wait_free(m, what, MOUNT_BOUND_MS, false)
@@ -218,7 +226,7 @@ mod imp {
                 break true;
             }
             let ms = now_us().saturating_sub(t0) / 1000;
-            if ms >= bound_ms {
+            if ms >= bound_ms || (!force && crate::drivers::diskcmd::stuck()) {
                 break false;
             }
             core::hint::spin_loop();
@@ -227,7 +235,10 @@ mod imp {
             WAIT_WHAT.store(0, Relaxed);
         }
         if !ok {
-            WAIT_TIMEOUTS.fetch_add(1, Relaxed);
+            let n = WAIT_TIMEOUTS.fetch_add(1, Relaxed);
+            if !force && n > 40 {
+                return false; // a disk that is stuck refuses many frames: said often enough
+            }
             let h = if what == W_UNAFS { unafs_holder() } else { fix_holder() };
             serial_println!(
                 "[render] wait-timeout what={} ms={} holder={} on={} (RENDERWEDGE: the render task continues; the caller refuses)",

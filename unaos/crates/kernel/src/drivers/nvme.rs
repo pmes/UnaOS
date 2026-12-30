@@ -14,13 +14,14 @@
 //! established. NVMe 1.4 base specification, cleanroom: no driver code from any other OS was consulted.
 //!
 //! **Polled, with one completion vector (NVMEMSIX, zenbook-ledger Z45):** a command's completion is polled on the CQ
-//! phase bit against a TSC deadline ([`T_CMD_MS`]) — the phase bit is the ONLY authority. The I/O CQ is created with
+//! phase bit against a TSC deadline (`diskcmd::attempt_ms`) — the phase bit is the ONLY authority. The I/O CQ is created with
 //! `IEN=1, IV=0` and [`arm_irq`] points MSI-X table entry 0 (else single-message MSI) at a `vectors::alloc`'d vector
 //! whose handler only sets a hint and counts (`irqs=` on the test line); the admin queue shares vector 0 and is idle
 //! after probe, so it stays polled with no INTMS/INTMC write. NVMEIRQWAIT (zenbook-ledger Z49): an I/O command whose
 //! caller came in UNMASKED, on the CPU the vector targets, sleeps between polls ([`cq_wait`]: `sti; hlt`, woken by the
-//! vector or the tick); every other wait is the spin. A miss prints `[nvme] cmd timeout opcode=0x<op> ...` and MARKS the controller
-//! (DONGLEBOOT's rule, rmbp-ledger B658): every later command is refused at once.
+//! vector or the tick); every other wait is the spin. A miss prints `[nvme] cmd timeout opcode=0x<op> ...`, then [`recover`]
+//! (Abort; if the command does not come back, a controller reset and new queues) and the command is issued once more
+//! (DISKSLOW, LEDGER SR10840). Only a controller that does not recover is closed: every later command is refused at once.
 //!
 //! **Rung 2 — NVMEBOOT (zenbook-ledger Z9):** the namespace is `BlockHandle::Nvme` / `fs::fat::BlockSource::Nvme`,
 //! so the root walk sees it; the boot's NVMe root grant (one UnaFS extent, `block::hold_nvme_root_grant`)
@@ -40,14 +41,11 @@
 //!
 //! # Lock
 //!
-//! [`CTRL`] holds the whole controller (rings, heads/tails, phases, the PRP list page, the bounce). It is
-//! held ONLY through [`with_ctrl`]: interrupts masked (no preemption inside the hold) and acquired with a
-//! bounded `try_lock` — DONGLEBOOT's discipline, minimal half (no render path reaches this driver in
-//! rung 1; lifting `ahci::dongle::with_port` into one shared hold is owed row DISKHOLD). One command is
-//! outstanding at a time, so one lock is a correctness requirement. The mask is the holder's NON-PREEMPTION (masked
-//! callers, e.g. the UnaFS MOUNT hold, spin on `CTRL`: WEDGE-8 F3, block.rs). NVMEIRQWAIT (Z49): a holder that sleeps in
-//! [`cq_wait`] has interrupts on for that window; NVMEPREEMPTOFF (Z52): it holds the scheduler's preempt-off count
-//! (`arch::sched::preemptoff`), so it is never preempted and no contender runs on its CPU meanwhile.
+//! [`CTRL`] is the whole controller (rings, heads/tails, phases, the PRP list page, the bounce), LENT to one caller at a
+//! time through [`with_ctrl`] (`diskcmd::Loan`, SR10840): no lock is held while a command runs, another caller waits
+//! `diskcmd::T_HOLD_MS` and is told Busy, and one command is outstanding at a time. The holder runs with preemption off
+//! (masked callers, e.g. the UnaFS MOUNT hold, wait on the loan: WEDGE-8 F3, block.rs). NVMEIRQWAIT (Z49): a holder that
+//! sleeps in [`cq_wait`] has interrupts on for that window; NVMEPREEMPTOFF (Z52): it is never switched out meanwhile.
 //!
 //! # Wire
 //!
@@ -65,7 +63,7 @@
 //! file is never lexed, the block-layer hunk is cfg-erased at `block.rs`'s tail, and the `pci.rs` probe
 //! call and the `tests.rs` registration are LINE-NEUTRAL folds that vanish.
 
-use crate::sync::Mutex;
+use crate::drivers::diskcmd::{self, Kind, Loan, T_HOLD_MS};
 use core::sync::atomic::{fence, AtomicBool, AtomicU32, Ordering};
 
 // ── NVMe 1.4 §3.1: controller registers ─────────────────────────────────────────────────────────
@@ -91,6 +89,8 @@ const CSTS_CFS: u32 = 1 << 1;
 const ADM_CREATE_IO_SQ: u32 = 0x01;
 const ADM_CREATE_IO_CQ: u32 = 0x05;
 const ADM_IDENTIFY: u32 = 0x06;
+const ADM_ABORT: u32 = 0x08;
+const IO_FLUSH: u32 = 0x00;
 const IO_WRITE: u32 = 0x01;
 const IO_READ: u32 = 0x02;
 
@@ -104,11 +104,10 @@ const BOUNCE_BYTES: usize = BOUNCE_PAGES * PAGE;
 const SQE_BYTES: u64 = 64;
 const CQE_BYTES: u64 = 16;
 
-/// A command's completion budget. IDENTIFY and a 32 KiB read are microsecond-scale on a healthy
-/// device; a second is a deadline, not an expectation (AHCI's `T_CMD_MS`).
-const T_CMD_MS: u64 = 1000;
-/// How long a caller may wait for [`CTRL`] before refusing.
-const T_HOLD_MS: u64 = T_CMD_MS + 500;
+/// How long an Abort, and then the aborted command, may take to come back before the controller is reset.
+const T_ABORT_MS: u64 = 1_000;
+/// An admin command of the bring-up or of a reset.
+const ADMIN_MS: u64 = 5_000;
 /// QEMU's emulated controller's default model number (`-device nvme`, `mn` unset).
 const QEMU_MN: &[u8] = b"QEMU NVMe Ctrl";
 /// The scratch leg: 8 blocks ending 64 blocks before the namespace's end (below a GPT backup array).
@@ -119,11 +118,6 @@ const SCRATCH_FROM_END: u64 = 72;
 // `drivers/block.rs`). `arch::ms()` is not usable: the probe runs inside `pci::init` with interrupts masked,
 // where the APIC tick does not advance.
 use crate::drivers::block::wait::{bounded as wait_ms, cycles_ms};
-
-#[inline]
-fn elapsed_ms(start: u64) -> u64 {
-    crate::arch::now_cycles().wrapping_sub(start) / cycles_ms(1).max(1)
-}
 
 // ── MMIO: BAR0 is identity-mapped Uncacheable, so accesses are strongly ordered on x86.
 #[inline]
@@ -157,6 +151,7 @@ fn dma_alloc(size: usize) -> u64 {
 
 /// One queue pair: the SQ and CQ rings (one page each), the SQ tail we own, the CQ head we own, and
 /// the phase tag the next valid completion will carry.
+#[derive(Clone, Copy)]
 struct Queue {
     qid: u16,
     sq: u64,
@@ -174,14 +169,19 @@ impl Queue {
 }
 
 /// The brought-up controller.
+#[derive(Clone, Copy)]
 struct Ctrl {
     bar0: u64,
+    /// `CAP.TO`: how long the controller may take to come ready or to stop.
+    to_ms: u64,
     dstrd: u32,
     admin: Queue,
     io: Queue,
     cid: u16,
     prp_list: u64,
     bounce: u64,
+    /// [`recover`]'s own IDENTIFY lands here: the bounce still holds the write that is to be tried again.
+    idpage: u64,
     /// Bytes one command may move: min(the bounce, MDTS).
     max_xfer: usize,
     /// log2 of the namespace's LBA size (9 = 512 B .. 12 = 4 KiB; NVME4KN, zenbook-ledger Z31).
@@ -190,83 +190,290 @@ struct Ctrl {
     mn: [u8; 40],
     /// NVMEIRQWAIT (Z49): the current hold's caller came in UNMASKED (set by [`with_ctrl`]), so an I/O wait may sleep.
     sleep_ok: bool,
+    /// The end of the call the record is out for ([`with_ctrl`]).
+    until: diskcmd::Until,
+    /// The I/O command a call left behind on the queue.
+    lost: Option<u16>,
 }
 
 /// THE controller. Held only through [`with_ctrl`].
-static CTRL: Mutex<Option<Ctrl>> = Mutex::new(None);
-/// A command missed its bound this boot: every later command is refused at once.
+static CTRL: Loan<Ctrl> = Loan::new();
+fn health() -> &'static diskcmd::Health {
+    diskcmd::health(diskcmd::NVME)
+}
+
+/// FLUSHDOUBT (SR10861): how often the controller was reset with writes that no flush had covered.
+pub fn lost() -> u32 {
+    health().lost()
+}
+
+/// The controller did not recover this boot: every later command is refused at once.
 static DEAD: AtomicBool = AtomicBool::new(false);
 static DEAD_SAID: AtomicBool = AtomicBool::new(false);
 /// Acquires of [`CTRL`] that gave up at the bound (the first few print).
 static BUSY_REFUSED: AtomicU32 = AtomicU32::new(0);
 
-/// Submit one command on the admin (`admin`) or the I/O queue and poll its completion. Returns DW0.
-fn submit(c: &mut Ctrl, admin: bool, cmd: &mut [u32; 16]) -> Result<u32, ()> {
-    let opc = cmd[0] & 0xFF;
-    if DEAD.load(Ordering::Acquire) {
-        if !DEAD_SAID.swap(true, Ordering::AcqRel) {
-            serial_println!("[nvme] ctrl marked — opcode={:#04x} refused at once (it missed its bound earlier this boot)", opc);
-        }
-        return Err(());
-    }
+/// How one attempt ended.
+enum Done {
+    /// Completed with success; DW0.
+    Ok(u32),
+    /// The device answered an error: `(SCT, SC)`.
+    Answered(u32, u32),
+    /// Nothing inside the bound.
+    Missed,
+}
+
+/// Put one command on the admin (`admin`) or the I/O queue and ring the doorbell. Returns its identifier.
+fn post(c: &mut Ctrl, admin: bool, cmd: &mut [u32; 16]) -> u16 {
     let cid = c.cid;
     c.cid = c.cid.wrapping_add(1);
     cmd[0] = (cmd[0] & 0xFF) | ((cid as u32) << 16);
-    let bar0 = c.bar0;
-    let dstrd = c.dstrd;
-    let may_sleep = !admin && c.sleep_ok; // NVMEIRQWAIT (Z49): the admin queue stays polled
+    let (bar0, dstrd) = (c.bar0, c.dstrd);
     let q = if admin { &mut c.admin } else { &mut c.io };
-
     let slot = q.sq + (q.tail as u64) * SQE_BYTES;
     for (i, dw) in cmd.iter().enumerate() {
+        // SAFETY: `slot` is entry `tail` (< depth) of this queue's own page; one command is outstanding, so the
+        // controller is not reading this entry.
         unsafe { core::ptr::write_volatile((slot + (i as u64) * 4) as *mut u32, *dw) };
     }
     q.tail = (q.tail + 1) % q.depth;
     fence(Ordering::SeqCst);
     w32(bar0, db_off(q.qid * 2, dstrd), q.tail as u32);
+    cid
+}
 
-    let ent = q.cq + (q.head as u64) * CQE_BYTES;
+/// Wait `bound` ms for command `cid`. A completion of an EARLIER command (one that was aborted and came back late) is
+/// taken off the queue and dropped. `hide_ms`: `diskcmd::inject`'s, 0 outside its fixtures.
+fn reap(c: &mut Ctrl, admin: bool, cid: u16, bound: u64, hide_ms: u64) -> Done {
+    let (bar0, dstrd) = (c.bar0, c.dstrd);
+    let may_sleep = !admin && c.sleep_ok; // NVMEIRQWAIT (Z49): the admin queue stays polled
+    let q = if admin { &mut c.admin } else { &mut c.io };
     let start = crate::arch::now_cycles();
-    let budget = cycles_ms(T_CMD_MS);
+    let budget = cycles_ms(bound);
+    let hidden = cycles_ms(hide_ms.min(u32::MAX as u64));
     loop {
         // NVMEMSIX (Z45): the vector's hint is consumed first, then the phase bit decides — a hint never completes a
-        // command (the idle admin CQ shares the vector). Under `with_ctrl`'s masked hold the message latches in the
-        // LAPIC IRR and is delivered at the hold's release, so the hint is seen here only when another CPU took it.
+        // command (the idle admin CQ shares the vector).
         let _hint = CQ_PENDING.swap(false, Ordering::AcqRel);
+        let ent = q.cq + (q.head as u64) * CQE_BYTES;
+        let age = crate::arch::now_cycles().wrapping_sub(start);
+        // SAFETY: entry `head` (< depth) of this queue's own page, which the controller writes and is never freed.
         let dw3 = unsafe { core::ptr::read_volatile((ent + 12) as *const u32) };
-        if ((dw3 >> 16) & 1 == 1) == q.phase {
-            break;
+        if (hide_ms == 0 || age >= hidden) && ((dw3 >> 16) & 1 == 1) == q.phase {
+            fence(Ordering::SeqCst);
+            // SAFETY: as above; the phase bit says the entry is whole.
+            let (dw0, dw3) = unsafe { (core::ptr::read_volatile(ent as *const u32), core::ptr::read_volatile((ent + 12) as *const u32)) };
+            q.head = (q.head + 1) % q.depth;
+            if q.head == 0 {
+                q.phase = !q.phase;
+            }
+            w32(bar0, db_off(q.qid * 2 + 1, dstrd), q.head as u32);
+            if (dw3 & 0xFFFF) as u16 != cid {
+                serial_println!("[nvme] late completion dropped qid={} cid={} (waiting for {})", q.qid, dw3 & 0xFFFF, cid);
+                continue;
+            }
+            let (sc, sct) = ((dw3 >> 17) & 0xFF, (dw3 >> 25) & 0x7);
+            return if sc == 0 && sct == 0 { Done::Ok(dw0) } else { Done::Answered(sct, sc) };
         }
-        if crate::arch::now_cycles().wrapping_sub(start) >= budget {
-            DEAD.store(true, Ordering::Release);
-            serial_println!(
-                "[nvme] cmd timeout opcode={:#04x} qid={} cid={} ms={} bound_ms={} csts={:#010x} -> ctrl marked",
-                opc, q.qid, cid, elapsed_ms(start), T_CMD_MS, r32(bar0, REG_CSTS)
-            );
-            return Err(());
+        if age >= budget {
+            return Done::Missed;
         }
         cq_wait(may_sleep); // NVMEIRQWAIT (Z49): sleep on the vector when the caller is unmasked on its CPU, else the spin
     }
-    fence(Ordering::SeqCst);
-    let dw0 = unsafe { core::ptr::read_volatile(ent as *const u32) };
-    let dw3 = unsafe { core::ptr::read_volatile((ent + 12) as *const u32) };
-    q.head = (q.head + 1) % q.depth;
-    if q.head == 0 {
-        q.phase = !q.phase;
-    }
-    w32(bar0, db_off(q.qid * 2 + 1, dstrd), q.head as u32);
+}
 
-    let sc = (dw3 >> 17) & 0xFF;
-    let sct = (dw3 >> 25) & 0x7;
-    if sc != 0 || sct != 0 {
-        serial_println!("[nvme] cmd error opcode={:#04x} qid={} sct={} sc={:#04x}", opc, q.qid, sct, sc);
-        return Err(());
+/// An admin command of the bring-up or of [`recover`]: one attempt.
+fn admin(c: &mut Ctrl, cmd: &mut [u32; 16], bound: u64) -> Result<u32, ()> {
+    let opc = cmd[0] & 0xFF;
+    let cid = post(c, true, cmd);
+    match reap(c, true, cid, bound, 0) {
+        Done::Ok(dw0) => Ok(dw0),
+        Done::Answered(sct, sc) => {
+            serial_println!("[nvme] cmd error opcode={:#04x} qid=0 sct={} sc={:#04x}", opc, sct, sc);
+            Err(())
+        }
+        Done::Missed => {
+            serial_println!("[nvme] cmd timeout opcode={:#04x} qid=0 cid={} bound_ms={} csts={:#010x}", opc, cid, bound, r32(c.bar0, REG_CSTS));
+            Err(())
+        }
     }
-    if (dw3 & 0xFFFF) as u16 != cid {
-        serial_println!("[nvme] cmd cid mismatch opcode={:#04x} qid={} want={} got={}", opc, q.qid, cid, dw3 & 0xFFFF);
-        return Err(());
+}
+
+/// One I/O command to its end: at most `diskcmd::attempts` issues, [`recover`] after each miss (DISKSLOW, SR10840), all
+/// inside the call's one bound (DISKBOUND, SR10860).
+fn submit(c: &mut Ctrl, cmd: &mut [u32; 16], bytes: usize) -> Result<u32, NvmeErr> {
+    let opc = cmd[0] & 0xFF;
+    let kind = match opc {
+        IO_FLUSH => Kind::Flush,
+        IO_WRITE => Kind::Write,
+        _ => Kind::Read,
+    };
+    let h = health();
+    if kind == Kind::Write {
+        h.wrote();
     }
-    Ok(dw0)
+    for _ in 1..=diskcmd::attempts(kind) {
+        let hide = diskcmd::inject::hide();
+        let bound = diskcmd::attempt_ms(kind, bytes, c.until.left());
+        let cid = post(c, false, cmd);
+        let mut done = reap(c, false, cid, bound, hide);
+        if let Done::Missed = done {
+            TIMEOUTS.fetch_add(1, Ordering::Relaxed);
+            serial_println!(
+                "[nvme] cmd timeout opcode={:#04x} qid={} cid={} bound_ms={} fixture={} csts={:#010x}",
+                opc, c.io.qid, cid, bound, (hide != 0) as u8, r32(c.bar0, REG_CSTS)
+            );
+            if diskcmd::on_render() {
+                // The task that draws does not reset a disk: the command stays, and the next caller sees to it. A read may
+                // be asked again; of a write nobody can say yet whether it landed.
+                c.lost = Some(cid);
+                h.leave();
+                return Err(if kind == Kind::Read { NvmeErr::Busy } else { NvmeErr::Io });
+            }
+            h.missed();
+            done = recovered(c, Some(cid), hide != 0)?;
+        }
+        match done {
+            Done::Ok(dw0) => {
+                h.answered();
+                if kind == Kind::Flush {
+                    h.flushed();
+                }
+                return Ok(dw0);
+            }
+            Done::Answered(sct, sc) => {
+                h.answered();
+                serial_println!("[nvme] cmd error opcode={:#04x} qid={} sct={} sc={:#04x}", opc, c.io.qid, sct, sc);
+                return Err(NvmeErr::Io);
+            }
+            Done::Missed if c.until.left() < 100 => break,
+            Done::Missed => {}
+        }
+    }
+    serial_println!("[nvme] opcode={:#04x} given up: no answer; the disk stays open", opc);
+    if h.strike() {
+        close("it answers resets and no commands");
+    }
+    Err(NvmeErr::Io)
+}
+
+/// [`recover`], and what it came to on one line. `Ok`: the queue is quiet.
+fn recovered(c: &mut Ctrl, lost: Option<u16>, deaf: bool) -> Result<Done, NvmeErr> {
+    let h = health();
+    h.leave(); // until it is back
+    let until = c.until;
+    let back = recover(c, lost, deaf);
+    c.until = until;
+    match back {
+        Ok((how, late)) => {
+            RECOVERED.fetch_add(1, Ordering::Relaxed);
+            serial_println!("[nvme] recovered: {}", how);
+            c.lost = None;
+            h.quiet();
+            Ok(late)
+        }
+        Err((why, last)) => {
+            c.lost = None; // its queue is gone, or half gone: the next caller starts with the reset
+            serial_println!("[nvme] not back yet: {}", why);
+            if last || h.strike() {
+                close(why);
+            }
+            Err(NvmeErr::Io)
+        }
+    }
+}
+
+/// DISKBOUND (SR10860): the last call left a command or a half-finished reset, or its task died. `Ok`: the queue is quiet, and
+/// the bounce is the caller's.
+fn settle(c: &mut Ctrl) -> Result<(), NvmeErr> {
+    let render = diskcmd::on_render();
+    if let Some(cid) = c.lost {
+        let wait = if render { 0 } else { diskcmd::attempt_ms(Kind::Read, 0, c.until.left()) };
+        if !matches!(reap(c, false, cid, wait, 0), Done::Missed) {
+            c.lost = None;
+            health().quiet();
+            return Ok(());
+        }
+    }
+    if render {
+        return Err(NvmeErr::Busy);
+    }
+    health().missed();
+    recovered(c, c.lost, false).map(|_| ())
+}
+
+fn close(why: &str) {
+    DEAD.store(true, Ordering::Release);
+    serial_println!("[nvme] the disk is closed until restart: {}", why);
+}
+
+/// Status of a command that an Abort took back (NVMe 1.4 figure 126, generic status 07h).
+const SC_ABORTED: (u32, u32) = (0, 0x07);
+
+/// The controller lets go of the outstanding command. First an Abort (NVMe 1.4 §5.1) of `lost`, which is best effort:
+/// it counts only if the command's own completion then arrives, and that completion may be its real answer (the second
+/// value; `Done::Missed` = the command has to be issued again). Else the controller is disabled, which ends every
+/// command and all its DMA, and is brought up again with new queues; it must show the same namespace.
+/// `deaf`: a fixture hides the completion, so the Abort is not asked. `Err((why, true))`: the disk is not to be used again;
+/// `Err((why, false))`: it is not back inside [`diskcmd::RECOVER_MS`], and the next caller goes on.
+fn recover(c: &mut Ctrl, lost: Option<u16>, deaf: bool) -> Result<(&'static str, Done), (&'static str, bool)> {
+    if diskcmd::inject::recovery_fails() {
+        return Err(("a fixture refuses it", true));
+    }
+    // It has its own share of the call, and every wait below is inside it.
+    c.until = c.until.first(diskcmd::RECOVER_MS);
+    if let Some(cid) = lost.filter(|_| !deaf) {
+        let mut cmd = [0u32; 16];
+        cmd[0] = ADM_ABORT;
+        cmd[10] = ((cid as u32) << 16) | IO_QID as u32;
+        let bound = c.until.of(T_ABORT_MS);
+        if admin(c, &mut cmd, bound).is_ok() {
+            let bound = c.until.of(T_ABORT_MS);
+            match reap(c, false, cid, bound, 0) {
+                Done::Missed => {}
+                Done::Answered(sct, sc) if (sct, sc) == SC_ABORTED => return Ok(("the command was aborted", Done::Missed)),
+                late => return Ok(("the command came back late", late)),
+            }
+        }
+    }
+    health().reset();
+    if !enable(c) {
+        return Err(("the controller does not come back from its reset", false));
+    }
+    let (nsze, shift) = identify_ns(c, c.idpage).ok_or(("no answer to IDENTIFY after the reset", false))?;
+    if (nsze, shift) != (c.nsze, c.lba_shift) {
+        return Err(("another namespace answers", true));
+    }
+    create_io(c).ok_or(("the I/O queues were refused after the reset", false))?;
+    Ok(("controller reset, same namespace", Done::Missed))
+}
+
+/// `diskcmd::task_dead`: a controller that task `tid` had out comes back.
+pub fn task_dead(tid: u64) {
+    if CTRL.dead(tid) {
+        health().back();
+    }
+}
+
+/// Commands that missed their bound, and recoveries that worked.
+static TIMEOUTS: AtomicU32 = AtomicU32::new(0);
+static RECOVERED: AtomicU32 = AtomicU32::new(0);
+
+/// `(commands that missed, recoveries that worked)` this boot.
+pub fn misses() -> (u32, u32) {
+    (TIMEOUTS.load(Ordering::Relaxed), RECOVERED.load(Ordering::Relaxed))
+}
+
+pub fn closed() -> bool {
+    DEAD.load(Ordering::Acquire)
+}
+
+/// The fixtures only: a controller they closed is recovered and opened.
+pub fn reopen() -> bool {
+    DEAD.store(false, Ordering::Release);
+    DEAD_SAID.store(false, Ordering::Release);
+    health().forget();
+    with_ctrl(0, 0, |c| recovered(c, None, false).map(|_| ())).is_ok()
 }
 
 /// UNWINDPOISON (SR10338): why a command gave nothing. `Busy` = the controller's lock was not free inside the bound and
@@ -277,18 +484,19 @@ pub enum NvmeErr {
     Io,
 }
 
-/// The ONE way [`CTRL`] is held: interrupts masked, a bounded try, never an unbounded spin.
-fn with_ctrl<R>(lba: u64, f: impl FnOnce(&mut Ctrl) -> Result<R, ()>) -> Result<R, NvmeErr> {
+/// The ONE way [`CTRL`] is had: on loan, preemption off, a bounded try, never an unbounded spin. `f` runs on a disk that is
+/// open and a queue that is quiet: nothing touches the bounce before (BUFFEROWNED, SR10862).
+fn with_ctrl<R>(lba: u64, bytes: usize, f: impl FnOnce(&mut Ctrl) -> Result<R, NvmeErr>) -> Result<R, NvmeErr> {
     // NVMEIRQWAIT (Z49): the caller's own mask, read before the hold masks (an unmasked caller's holds may sleep).
     // NVMEPREEMPTOFF (Z52): a holder asleep in `cq_wait` holds the preempt-off count, so no contender ever runs on its
     // CPU while it holds `CTRL`: the yield and the at-once refusal are retired; the busy line's bounded path stays.
     let open = !crate::arch::irqs_masked();
     // if open { irqwait_yield(); }   (NVMEIRQWAIT Z49; retired by NVMEPREEMPTOFF Z52)
-    let at_once = false; // was `!open && sleeper_here()` (NVMEIRQWAIT Z49; retired by NVMEPREEMPTOFF Z52)
+    let at_once = diskcmd::on_render(); // SDHOLD (SR10844): the task that draws never waits for a held disk
     crate::drivers::block::hold::with(
         T_HOLD_MS,
         at_once,
-        || CTRL.try_lock(),
+        || CTRL.try_take(),
         |spun| {
             let n = BUSY_REFUSED.fetch_add(1, Ordering::Relaxed) + 1;
             if n <= 4 {
@@ -296,10 +504,27 @@ fn with_ctrl<R>(lba: u64, f: impl FnOnce(&mut Ctrl) -> Result<R, ()>) -> Result<
             }
             Err(NvmeErr::Busy)
         },
-        |mut guard| match &mut *guard {
+        |mut lent| match &mut lent.val {
             Some(c) => {
+                if closed() {
+                    if !DEAD_SAID.swap(true, Ordering::AcqRel) {
+                        serial_println!("[nvme] refused at once (the disk was closed earlier this boot)");
+                    }
+                    return Err(NvmeErr::Io);
+                }
                 c.sleep_ok = open;
-                f(c).map_err(|()| NvmeErr::Io)
+                let h = health();
+                let until = h.out(bytes);
+                c.until = until;
+                if core::mem::take(&mut lent.stale) {
+                    c.lost = None; // the last holder's task died, and its queue indexes with it
+                    h.leave();
+                }
+                let r = if h.is_left() { settle(c) } else { Ok(()) };
+                c.until = until;
+                let r = r.and_then(|()| f(c));
+                h.back();
+                r
             }
             None => Err(NvmeErr::Io),
         },
@@ -307,7 +532,7 @@ fn with_ctrl<R>(lba: u64, f: impl FnOnce(&mut Ctrl) -> Result<R, ()>) -> Result<
 }
 
 /// One READ/WRITE of `bytes` (whole blocks, <= `max_xfer`) between the namespace and the bounce.
-fn io_cmd(c: &mut Ctrl, opc: u32, lba: u64, bytes: usize) -> Result<(), ()> {
+fn io_cmd(c: &mut Ctrl, opc: u32, lba: u64, bytes: usize) -> Result<(), NvmeErr> {
     let pages = (bytes + PAGE - 1) / PAGE;
     let prp1 = c.bounce;
     let prp2 = if pages <= 1 {
@@ -324,7 +549,7 @@ fn io_cmd(c: &mut Ctrl, opc: u32, lba: u64, bytes: usize) -> Result<(), ()> {
     };
     let nlb = (bytes >> c.lba_shift) as u32;
     if nlb == 0 {
-        return Err(());
+        return Err(NvmeErr::Io);
     }
     let mut cmd = [0u32; 16];
     cmd[0] = opc;
@@ -339,20 +564,25 @@ fn io_cmd(c: &mut Ctrl, opc: u32, lba: u64, bytes: usize) -> Result<(), ()> {
     if opc == IO_WRITE {
         IO_WRITE_CMDS.fetch_add(1, Ordering::Relaxed); // NVMEBATCH (Z22): what `tests nvme`'s `batch=` counts
     } else if opc == IO_READ { IO_READ_CMDS.fetch_add(1, Ordering::Relaxed); IO_READ_BLOCKS.fetch_add(nlb as u64, Ordering::Relaxed); } // NVMEBATCHREAD (Z24): what `tests nvme`'s `rbatch=` / `rblocks=` / `rcmds=` count
-    submit(c, false, &mut cmd).map(|_| ())
+    submit(c, &mut cmd, bytes).map(|_| ())
+}
+
+/// Only a call that sent nothing may say Busy.
+fn started(done: usize, r: Result<(), NvmeErr>) -> Result<(), NvmeErr> {
+    if done == 0 { r } else { r.map_err(|_| NvmeErr::Io) }
 }
 
 /// Move `len` bytes (whole blocks) at `lba`, chunked by `max_xfer`, through the bounce.
 fn transfer(lba: u64, ptr: *mut u8, len: usize, write: bool) -> Result<(), NvmeErr> {
-    with_ctrl(lba, |c| {
+    with_ctrl(lba, len, |c| {
         let bs = 1usize << c.lba_shift;
         if len == 0 || len % bs != 0 {
-            return Err(());
+            return Err(NvmeErr::Io);
         }
         let blocks = (len / bs) as u64;
         match lba.checked_add(blocks) {
             Some(end) if end <= c.nsze => {}
-            _ => return Err(()),
+            _ => return Err(NvmeErr::Io),
         }
         let per = (c.max_xfer / bs).max(1) * bs;
         let mut done = 0usize;
@@ -361,7 +591,7 @@ fn transfer(lba: u64, ptr: *mut u8, len: usize, write: bool) -> Result<(), NvmeE
             let at = lba + (done / bs) as u64;
             if write {
                 unsafe { core::ptr::copy_nonoverlapping(ptr.add(done) as *const u8, c.bounce as *mut u8, n) };
-                io_cmd(c, IO_WRITE, at, n)?;
+                started(done, io_cmd(c, IO_WRITE, at, n))?;
             } else {
                 io_cmd(c, IO_READ, at, n)?;
                 unsafe { core::ptr::copy_nonoverlapping(c.bounce as *const u8, ptr.add(done), n) };
@@ -480,42 +710,22 @@ fn bring_up(bus: u8, slot: u8, func: u8, vend: u16, devid: u16, bar0: u64) -> Op
     }
     let io_depth = core::cmp::min(IO_DEPTH as u32, mqes) as u16;
 
-    // Reset: the firmware's NVMe driver usually leaves the controller enabled.
-    let cc = r32(bar0, REG_CC);
-    if cc & CC_EN != 0 {
-        w32(bar0, REG_CC, cc & !CC_EN);
-    }
-    if !wait_ms(to_ms, || r32(bar0, REG_CSTS) & CSTS_RDY == 0) {
-        serial_println!("[nvme] disable timeout csts={:#010x} to_ms={}", r32(bar0, REG_CSTS), to_ms);
-        return None;
-    }
-
     let asq = dma_alloc(PAGE);
     let acq = dma_alloc(PAGE);
     let iosq = dma_alloc(PAGE);
     let iocq = dma_alloc(PAGE);
     let prp_list = dma_alloc(PAGE);
     let bounce = dma_alloc(BOUNCE_BYTES);
-    if asq == 0 || acq == 0 || iosq == 0 || iocq == 0 || prp_list == 0 || bounce == 0 {
+    let idpage = dma_alloc(PAGE);
+    if idpage == 0 || asq == 0 || acq == 0 || iosq == 0 || iocq == 0 || prp_list == 0 || bounce == 0 {
         serial_println!("[nvme] DMA allocation failed — controller not brought up");
-        return None;
-    }
-
-    let aq = (ADMIN_DEPTH - 1) as u32;
-    w32(bar0, REG_AQA, (aq << 16) | aq);
-    w64(bar0, REG_ASQ, asq);
-    w64(bar0, REG_ACQ, acq);
-    w32(bar0, REG_CC, CC_IOCQES | CC_IOSQES);
-    w32(bar0, REG_CC, CC_IOCQES | CC_IOSQES | CC_EN);
-    let ready = wait_ms(to_ms, || r32(bar0, REG_CSTS) & (CSTS_RDY | CSTS_CFS) != 0);
-    let csts = r32(bar0, REG_CSTS);
-    if !ready || csts & CSTS_CFS != 0 || csts & CSTS_RDY == 0 {
-        serial_println!("[nvme] enable timeout csts={:#010x} to_ms={}", csts, to_ms);
         return None;
     }
 
     let mut c = Ctrl {
         bar0,
+        to_ms,
+        idpage,
         dstrd,
         admin: Queue::new(0, asq, acq, ADMIN_DEPTH),
         io: Queue::new(IO_QID, iosq, iocq, io_depth),
@@ -527,7 +737,13 @@ fn bring_up(bus: u8, slot: u8, func: u8, vend: u16, devid: u16, bar0: u64) -> Op
         nsze: 0,
         mn: [b' '; 40],
         sleep_ok: false,
+        until: diskcmd::Until::never(),
+        lost: None,
     };
+
+    if !enable(&mut c) {
+        return None;
+    }
 
     // IDENTIFY controller (CNS 1).
     let mut cmd = [0u32; 16];
@@ -535,27 +751,13 @@ fn bring_up(bus: u8, slot: u8, func: u8, vend: u16, devid: u16, bar0: u64) -> Op
     cmd[6] = bounce as u32;
     cmd[7] = (bounce >> 32) as u32;
     cmd[10] = 1;
-    submit(&mut c, true, &mut cmd).ok()?;
+    admin(&mut c, &mut cmd, ADMIN_MS).ok()?;
     let id = unsafe { core::slice::from_raw_parts(bounce as *const u8, PAGE) };
     c.mn.copy_from_slice(&id[24..64]);
     let mdts = id[77] as usize;
     c.max_xfer = if mdts == 0 || mdts >= 4 { BOUNCE_BYTES } else { PAGE << mdts };
 
-    // IDENTIFY namespace 1 (CNS 0).
-    let mut cmd = [0u32; 16];
-    cmd[0] = ADM_IDENTIFY;
-    cmd[1] = 1;
-    cmd[6] = bounce as u32;
-    cmd[7] = (bounce >> 32) as u32;
-    submit(&mut c, true, &mut cmd).ok()?;
-    let ns = unsafe { core::slice::from_raw_parts(bounce as *const u8, PAGE) };
-    let mut nsze_b = [0u8; 8];
-    nsze_b.copy_from_slice(&ns[0..8]);
-    let nsze = u64::from_le_bytes(nsze_b);
-    let flbas = (ns[26] & 0x0F) as usize;
-    let lbaf_at = 128 + 4 * flbas;
-    let lbaf = u32::from_le_bytes([ns[lbaf_at], ns[lbaf_at + 1], ns[lbaf_at + 2], ns[lbaf_at + 3]]);
-    let lbads = (lbaf >> 16) & 0xFF;
+    let (nsze, lbads) = identify_ns(&mut c, bounce)?;
     if nsze == 0 {
         serial_println!("[nvme] refused ns=1 nsze=0 (namespace 1 inactive)");
         return None;
@@ -567,23 +769,83 @@ fn bring_up(bus: u8, slot: u8, func: u8, vend: u16, devid: u16, bar0: u64) -> Op
     c.nsze = nsze;
     c.lba_shift = lbads;
 
-    // CREATE I/O CQ (qid 1, physically contiguous, interrupts on at vector 0 — NVMEMSIX, Z45), then CREATE I/O SQ on it.
-    let qsz = ((io_depth - 1) as u32) << 16;
+    create_io(&mut c)?;
+    Some(c)
+}
+
+/// Disable the controller (its firmware driver usually leaves it enabled; a recovery finds it so), give it empty admin
+/// and I/O rings, enable it. Both waits are `CAP.TO`'s, inside the call's bound. Once `CSTS.RDY` is 0 it touches no host memory.
+fn enable(c: &mut Ctrl) -> bool {
+    let (bar0, to_ms) = (c.bar0, c.until.of(c.to_ms));
+    let cc = r32(bar0, REG_CC);
+    if cc & CC_EN != 0 {
+        w32(bar0, REG_CC, cc & !CC_EN);
+    }
+    if !wait_ms(to_ms, || r32(bar0, REG_CSTS) & CSTS_RDY == 0) {
+        serial_println!("[nvme] disable timeout csts={:#010x} to_ms={}", r32(bar0, REG_CSTS), to_ms);
+        return false;
+    }
+    for q in [&mut c.admin, &mut c.io] {
+        // SAFETY: the two rings are this driver's own pages, never freed, and the controller is disabled.
+        unsafe {
+            core::ptr::write_bytes(q.sq as *mut u8, 0, PAGE);
+            core::ptr::write_bytes(q.cq as *mut u8, 0, PAGE);
+        }
+        *q = Queue::new(q.qid, q.sq, q.cq, q.depth);
+    }
+    fence(Ordering::SeqCst);
+    let aq = (ADMIN_DEPTH - 1) as u32;
+    w32(bar0, REG_AQA, (aq << 16) | aq);
+    w64(bar0, REG_ASQ, c.admin.sq);
+    w64(bar0, REG_ACQ, c.admin.cq);
+    w32(bar0, REG_CC, CC_IOCQES | CC_IOSQES);
+    w32(bar0, REG_CC, CC_IOCQES | CC_IOSQES | CC_EN);
+    let ready = wait_ms(c.until.of(c.to_ms), || r32(bar0, REG_CSTS) & (CSTS_RDY | CSTS_CFS) != 0);
+    let csts = r32(bar0, REG_CSTS);
+    if !ready || csts & CSTS_CFS != 0 || csts & CSTS_RDY == 0 {
+        serial_println!("[nvme] enable timeout csts={:#010x} to_ms={}", csts, to_ms);
+        return false;
+    }
+    true
+}
+
+/// IDENTIFY namespace 1 (CNS 0) into the DMA page `at`: its size in blocks, and log2 of its block size.
+fn identify_ns(c: &mut Ctrl, at: u64) -> Option<(u64, u32)> {
+    let mut cmd = [0u32; 16];
+    cmd[0] = ADM_IDENTIFY;
+    cmd[1] = 1;
+    cmd[6] = at as u32;
+    cmd[7] = (at >> 32) as u32;
+    let bound = c.until.of(ADMIN_MS);
+    admin(c, &mut cmd, bound).ok()?;
+    // SAFETY: `at` is one of this driver's own DMA pages and the command that wrote it has completed.
+    let ns = unsafe { core::slice::from_raw_parts(at as *const u8, PAGE) };
+    let mut nsze_b = [0u8; 8];
+    nsze_b.copy_from_slice(&ns[0..8]);
+    let lbaf_at = 128 + 4 * (ns[26] & 0x0F) as usize;
+    let lbaf = u32::from_le_bytes([ns[lbaf_at], ns[lbaf_at + 1], ns[lbaf_at + 2], ns[lbaf_at + 3]]);
+    Some((u64::from_le_bytes(nsze_b), (lbaf >> 16) & 0xFF))
+}
+
+/// CREATE I/O CQ (qid 1, physically contiguous, interrupts on at vector 0 — NVMEMSIX, Z45), then CREATE I/O SQ on it.
+fn create_io(c: &mut Ctrl) -> Option<()> {
+    let bound = c.until.of(ADMIN_MS);
+    let qsz = ((c.io.depth - 1) as u32) << 16;
     let mut cmd = [0u32; 16];
     cmd[0] = ADM_CREATE_IO_CQ;
-    cmd[6] = iocq as u32;
-    cmd[7] = (iocq >> 32) as u32;
+    cmd[6] = c.io.cq as u32;
+    cmd[7] = (c.io.cq >> 32) as u32;
     cmd[10] = qsz | IO_QID as u32;
     cmd[11] = 0b11; // PC=1, IEN=1, IV=0 (NVMEMSIX, Z45: MSI-X entry 0 / the one MSI message, shared with the idle admin CQ)
-    submit(&mut c, true, &mut cmd).ok()?;
+    admin(c, &mut cmd, bound).ok()?;
     let mut cmd = [0u32; 16];
     cmd[0] = ADM_CREATE_IO_SQ;
-    cmd[6] = iosq as u32;
-    cmd[7] = (iosq >> 32) as u32;
+    cmd[6] = c.io.sq as u32;
+    cmd[7] = (c.io.sq >> 32) as u32;
     cmd[10] = qsz | IO_QID as u32;
     cmd[11] = ((IO_QID as u32) << 16) | 1; // CQID 1, PC=1
-    submit(&mut c, true, &mut cmd).ok()?;
-    Some(c)
+    admin(c, &mut cmd, bound).ok()?;
+    Some(())
 }
 
 /// The one entry point. Called once from `arch::x86_64::pci::init`, behind the `nvme` feature.
@@ -612,7 +874,7 @@ pub fn probe() {
     if irq != "none" {
         IRQ_APIC.store(crate::arch::apic::apic_id() as u32, Ordering::Release); // NVMEIRQWAIT (Z49): the CPU `arm_irq`'s message names
     }
-    crate::arch::without_interrupts(|| *CTRL.lock() = Some(c));
+    CTRL.publish(Some(c));
     if crate::drivers::block::register_nvme(blocks, lba, &mn) {
         if irq == "none" {
             serial_println!("[nvme] ctrl mn=\"{}\" ns=1 lba={} blocks={} -> ready irq=none vector=-", trimmed(&mn), lba, blocks);
@@ -633,7 +895,7 @@ pub fn selftest() {
         }
     };
     let bs = dev.block_size as usize;
-    let held = with_ctrl(0, |c| Ok(c.mn));
+    let held = with_ctrl(0, 0, |c| Ok(c.mn));
     let mn = held.unwrap_or([b' '; 40]);
     let identify = held.is_ok() && dev.num_blocks > 0 && !trimmed(&mn).is_empty();
 
@@ -692,7 +954,7 @@ fn scratch_rw(lba: u64, bs: usize) -> &'static str {
     for (i, b) in pat.iter_mut().enumerate() {
         *b = (i as u64 ^ lba.wrapping_mul(0x9E37_79B9) ^ (i as u64 >> 9)) as u8;
     }
-    let expect = match with_ctrl(lba, |c| Ok(len.div_ceil((c.max_xfer / bs).max(1) * bs) as u32)) {
+    let expect = match with_ctrl(lba, 0, |c| Ok(len.div_ceil((c.max_xfer / bs).max(1) * bs) as u32)) {
         Ok(n) => n,
         Err(_) => return "bad:busy",
     };
@@ -727,11 +989,11 @@ fn scratch_rw(lba: u64, bs: usize) -> &'static str {
 /// NVM Flush (opcode 0x00) on namespace 1, through the one hold — what `block::flush_nvme` forwards, the
 /// K8a pre-flip barrier of a UnaFS root on the NVMe.
 pub(crate) fn flush() -> Result<(), NvmeErr> {
-    with_ctrl(0, |c| {
+    with_ctrl(0, 0, |c| {
         let mut cmd = [0u32; 16];
-        cmd[0] = 0x00; // NVM Flush
+        cmd[0] = IO_FLUSH;
         cmd[1] = 1; // NSID 1
-        submit(c, false, &mut cmd).map(|_| ())
+        submit(c, &mut cmd, 0).map(|_| ())
     })
 }
 
@@ -772,6 +1034,11 @@ static LAST_BATCH: AtomicU32 = AtomicU32::new(0);
 
 /// NVMEBATCHREAD: I/O READ commands submitted this boot (bumped in [`io_cmd`], the twin of [`IO_WRITE_CMDS`]).
 static IO_READ_CMDS: AtomicU32 = AtomicU32::new(0);
+/// READ and WRITE commands so far (`tests diskrun`).
+#[cfg(feature = "witness")]
+pub fn data_cmds() -> u32 {
+    IO_READ_CMDS.load(Ordering::Relaxed).wrapping_add(IO_WRITE_CMDS.load(Ordering::Relaxed))
+}
 /// NVMEBATCHREAD: logical blocks those READ commands moved (`rblocks=`; `rblocks / rcmds` is the batch a read rides).
 static IO_READ_BLOCKS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 /// NVMEBATCHREAD: the READ commands the scratch leg's 8-block `block::read_blocks_nvme` cost (0 = the leg did not
@@ -918,3 +1185,40 @@ fn cq_wait(may_sleep: bool) {
 /// READSIDEFIX (LEDGER SR10249, F2): an NVMe controller was found and not taken or not brought up (no namespace published).
 /// The accounts seat reads it as a disk that exists and did not start (doubt), never as "no NVMe".
 pub static DECLINED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// `tests bufowned`: the first bytes of the bounce, as one number.
+#[cfg(feature = "witness")]
+pub fn buffer_word() -> u64 {
+    CTRL.peek().map_or(0, |c| {
+        // SAFETY: the bounce is this driver's own, longer than this, and never freed; a racing command changes what is read,
+        // which the fixture would report.
+        (0..64).fold(0u64, |a, i| a.rotate_left(7) ^ unsafe { ((c.bounce + i * 8) as *const u64).read_volatile() })
+    })
+}
+
+/// `tests diskslow`: a write that is tried again after a miss puts its own bytes on the disk. QEMU's controller only, on the
+/// scratch blocks of [`scratch_rw`], which are put back. `""` = right.
+#[cfg(feature = "witness")]
+pub fn retry_write_leg() -> &'static str {
+    let Some(dev) = crate::drivers::block::nvme_info() else { return "skip(no-disk)" };
+    let mn = with_ctrl(0, 0, |c| Ok(c.mn)).unwrap_or([0; 40]);
+    let lba = dev.num_blocks.saturating_sub(SCRATCH_FROM_END);
+    let rooted = crate::drivers::block::nvme_root_grant().is_some_and(|(a, b)| lba <= b && lba + SCRATCH_BLOCKS > a);
+    if !mn.starts_with(QEMU_MN) || rooted || dev.num_blocks < SCRATCH_FROM_END * 2 {
+        return "skip(no-scratch)";
+    }
+    let mut orig = alloc::vec![0u8; dev.block_size as usize];
+    if read_at(lba, &mut orig).is_err() {
+        return "read";
+    }
+    let new: alloc::vec::Vec<u8> = orig.iter().enumerate().map(|(i, b)| b ^ 0x5A ^ i as u8).collect();
+    let wrote = diskcmd::inject::miss(1, false, || write_at(lba, &new));
+    let mut back = alloc::vec![0u8; orig.len()];
+    let read = read_at(lba, &mut back);
+    let restored = write_at(lba, &orig);
+    match (wrote, read, restored) {
+        (Ok(()), Ok(()), Ok(())) if back == new => "",
+        (Ok(()), Ok(()), Ok(())) => "wrong-bytes",
+        _ => "refused",
+    }
+}
