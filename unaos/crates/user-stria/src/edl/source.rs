@@ -157,10 +157,10 @@ pub struct Reels {
     files: Vec<(SourceId, u64, Seat<Task>)>,
 }
 
-/// Why a reel did not open (the open line's `reason=` and the window's words).
 /// The most sequence files asked for at once: a clip's, the one's it dissolves from, two layers', and one to spare.
 const FILES: usize = 5;
 
+/// Why a reel did not open (the open line's `reason=` and the window's words).
 pub struct OpenErr {
     pub reason: String,
     pub say: String,
@@ -294,15 +294,14 @@ impl Reels {
             let audio = match demux.audio_track().and_then(|t| demux.track_index(t.id).map(|i| (i, t.clone()))) {
                 Some((i, t)) => {
                     let plays = audio_core::container::plays(demux.format(), &t.codec);
-                    // rate and channels from audio_core's own view of the stream (one probe open, dropped), else the container's
-                    let (rate, channels) = if plays {
-                        audio_core::container::open_demuxed(demux.share()).map(|src| {
-                            let inf = src.info();
-                            (inf.rate, inf.channels)
-                        })
-                        .unwrap_or((t.sample_rate, t.channels))
-                    } else {
-                        (t.sample_rate, t.channels)
+                    // rate and channels from audio_core's own view of the stream (one probe open, dropped), else the container's: but
+                    // where the probe had no memory those may be half the real ones, and the reel is refused for that
+                    let (rate, channels) = match plays.then(|| audio_core::container::open_demuxed(demux.share())) {
+                        Some(Ok(src)) => (src.info().rate, src.info().channels),
+                        Some(Err(e)) if audio_core::container::why(&e) == demux_core::Why::Memory => {
+                            return Err(err(alloc::format!("reel-sound reel={} ({})", s.reel, e), String::from(words::EDIT_ROOM)));
+                        }
+                        _ => (t.sample_rate, t.channels),
                     };
                     Some(AInfo { i, origin: origin(&demux, i).map_err(table)?, rate, channels, preroll: preroll(&demux, &t), plays })
                 }
