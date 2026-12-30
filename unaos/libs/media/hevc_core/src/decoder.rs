@@ -22,12 +22,12 @@ use alloc::vec::Vec;
 use crate::budget::{Budget, Meter, Refused};
 use crate::ctu::{SliceDecoder, Storage};
 use crate::deblock::deblock_picture;
-use crate::dpb::{Dpb, RefList, Rps};
+use crate::dpb::{Dpb, RefList, Rps, MAX_POC};
 use crate::inter::InterCtx;
 use crate::limits;
 use crate::nal::{self, NalHeader, AUD_NUT, CRA_NUT, EOB_NUT, EOS_NUT, PPS_NUT, SPS_NUT, SUFFIX_SEI_NUT, VPS_NUT};
 use crate::picture::{Picture, SliceInfo};
-use crate::ps::{parse_pps, parse_sps, parse_vps, Geometry, Pps, Sps, Vps};
+use crate::ps::{parse_pps, parse_sps, parse_vps, Geometry, Pps, Sps, Vps, MAX_DPB};
 use crate::sao::sao_picture;
 use crate::sei::{self, HashCheck, PictureHash};
 use crate::slice::{parse_slice_header, peek_pps_id, SliceHeader, SliceType};
@@ -420,7 +420,7 @@ impl Decoder {
             let pps = self.pps.get(pps_id).cloned().flatten().ok_or(Error::Invalid("slice references a missing PPS"))?;
             let sps = self.sps.get(pps.sps_id as usize).cloned().flatten().ok_or(Error::Invalid("PPS references a missing SPS"))?;
             let sh = parse_slice_header(rbsp, nal, &sps, &pps, None)?;
-            let poc = self.picture_order(nal, &sh, &sps);
+            let poc = self.picture_order(nal, &sh, &sps)?;
             if self.strict_levels {
                 crate::level::check_level(&sps, &pps)?;
             }
@@ -453,7 +453,7 @@ impl Decoder {
     }
 
     /// 8.3.1 PicOrderCntVal, NoRaslOutputFlag and the prevTid0Pic bookkeeping of the picture starting with `sh`.
-    fn picture_order(&mut self, nal: &NalHeader, sh: &SliceHeader, sps: &Sps) -> i32 {
+    fn picture_order(&mut self, nal: &NalHeader, sh: &SliceHeader, sps: &Sps) -> Result<i32> {
         let irap = nal.is_irap();
         let no_rasl = irap && (nal.is_idr() || nal.is_bla() || self.first_picture || nal.nal_type != CRA_NUT);
         if irap {
@@ -475,6 +475,9 @@ impl Decoder {
             }
         };
         let poc = msb + lsb;
+        if (poc as i64).abs() > MAX_POC {
+            return Err(Error::Invalid("PicOrderCntVal past 2^30")); // prevTid0Pic stays, so the sums above never pass 2^31
+        }
         if nal.temporal_id == 0 && !nal.is_rasl() && !nal.is_radl() && !nal.is_slnr() {
             self.prev_tid0_poc = poc;
         }
@@ -487,7 +490,7 @@ impl Decoder {
             self.dpb.clear();
         }
         self.first_picture = false;
-        poc
+        Ok(poc)
     }
 
     fn start_picture(&mut self, nal: &NalHeader, sh: &SliceHeader, sps: Sps, pps: Pps, poc: i32) -> Result<()> {
@@ -501,6 +504,7 @@ impl Decoder {
         self.settle();
         self.meter.hold_total(self.held_bytes() + need)?;
         self.meter.prepay(lost, n * limits::SAMPLE)?;
+        self.meter.prepay(n as usize, limits::MADE)?;
         let mut pic = Picture::with_chroma(sps.width as usize, sps.height as usize, &geo, chroma);
         pic.poc = poc;
         pic.tag = self.tag;
@@ -519,8 +523,14 @@ impl Decoder {
         }
         pic.crop = (x0, y0, pic.width - cw, pic.height - chh);
         let o = sps.highest_ordering();
-        let latency = if o.max_latency_increase_plus1 != 0 { o.max_num_reorder_pics + o.max_latency_increase_plus1 - 1 } else { 0 };
-        self.bump = (o.max_num_reorder_pics, latency, o.max_dec_pic_buffering_minus1 + 1);
+        let latency = if o.max_latency_increase_plus1 != 0 { o.max_num_reorder_pics.saturating_add(o.max_latency_increase_plus1 - 1) } else { 0 };
+        self.bump = (o.max_num_reorder_pics.min(MAX_DPB), latency, o.max_dec_pic_buffering_minus1.min(MAX_DPB) + 1);
+        // 7.4.2.4.2: another SPS may be activated only where the DPB is emptied. A stream that changes its size, format or depth
+        // elsewhere refers to pictures that cannot stand for its own: they are shown, and none is kept (SR2080).
+        if self.dpb.pics.iter().any(|d| !d.pic.same_shape(&pic)) {
+            self.bump_all();
+            self.dpb.clear();
+        }
         // 8.3.2 (an IRAP with NoRaslOutputFlag 1 marks every picture unused), then C.5.2.2: make room in the DPB.
         let rps = self.dpb.apply_rps(sh, &sps, &geo, poc, nal.is_irap() && self.skip_rasl)?.with_curr(pps.scc.curr_pic_ref_enabled_flag, poc);
         let (reorder, latency, max_dec) = self.bump;
@@ -635,5 +645,25 @@ impl Decoder {
     /// absent here stayed grey: the DPB was empty or the nearest picture did not fit).
     pub fn take_concealed(&mut self) -> Vec<crate::dpb::Concealed> {
         core::mem::take(&mut self.dpb.concealed)
+    }
+}
+
+#[cfg(test)]
+mod hevcbudget_tests {
+    use super::*;
+
+    /// SR2080: PicOrderCntVal stops at 2^30, and the sum that reaches it does not wrap.
+    #[test]
+    fn a_picture_order_past_every_stream_is_refused() {
+        let nal = NalHeader { nal_type: 1, layer_id: 0, temporal_id: 0 };
+        let sps = Sps { log2_max_poc_lsb: 16, ..Default::default() };
+        let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
+        d.first_picture = false;
+        d.prev_tid0_poc = (1 << 30) - 65_536;
+        let sh = |lsb| SliceHeader { pic_order_cnt_lsb: lsb, ..Default::default() };
+        assert_eq!(d.picture_order(&nal, &sh(32_768), &sps), Ok((1 << 30) - 32_768));
+        assert_eq!(d.picture_order(&nal, &sh(0), &sps), Ok(1 << 30));
+        assert!(d.picture_order(&nal, &sh(1), &sps).is_err());
+        assert!(d.picture_order(&nal, &sh(1), &sps).is_err(), "a refused picture moves nothing");
     }
 }

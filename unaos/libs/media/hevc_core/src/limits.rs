@@ -13,7 +13,7 @@ use crate::{ChromaFormat, Frame};
 pub const fn picture_work(w: u32, h: u32) -> u64 {
     // whole coding tree blocks of 64
     let n = w.div_ceil(64) as u64 * h.div_ceil(64) as u64 * 4096;
-    SLICE + 3 * n * (SAMPLE + DEBLOCK + SAO + SHOW) + n / 8 * IN
+    SLICE + 3 * n * (SAMPLE + DEBLOCK + SAO + SHOW + MADE) + n / 8 * IN
 }
 
 // Counts of basic steps (budget_core's unit), the dearest tools assumed; fixed, whatever a build does in a second.
@@ -24,6 +24,8 @@ pub(crate) const DEBLOCK: u64 = 6;
 pub(crate) const SAO: u64 = 5;
 /// A sample of a frame that goes out: cropped and narrowed.
 pub(crate) const SHOW: u64 = 2;
+/// A sample of a picture made, its records with it: a slice that ends at its first block has made one all the same (SR10753).
+pub(crate) const MADE: u64 = 2;
 /// A sample hashed, when the stream carries a hash.
 pub(crate) const HASH: u64 = 20;
 /// A slice's header, lists and contexts.

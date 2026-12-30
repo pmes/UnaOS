@@ -250,7 +250,7 @@ pub fn parse_slice_header(rbsp: &[u8], nal: &NalHeader, sps: &Sps, pps: &Pps, pr
                 }
                 h.num_long_term_sps = num_lt_sps;
                 let num_lt_pics = r.ue();
-                if num_lt_sps + num_lt_pics > 32 {
+                if num_lt_pics > 32 - num_lt_sps { // num_lt_sps is at most the SPS's 32
                     return Err(Error::Invalid("num_long_term_pics"));
                 }
                 for i in 0..num_lt_sps + num_lt_pics {
@@ -329,7 +329,7 @@ pub fn parse_slice_header(rbsp: &[u8], nal: &NalHeader, sps: &Sps, pps: &Pps, pr
                 if ld > 7 {
                     return Err(Error::Invalid("luma_log2_weight_denom"));
                 }
-                let cd = if chroma { ld as i32 + r.se() } else { 0 };
+                let cd = if chroma { r.se().saturating_add(ld as i32) } else { 0 };
                 if !(0..=7).contains(&cd) {
                     return Err(Error::Invalid("delta_chroma_log2_weight_denom"));
                 }
@@ -350,7 +350,7 @@ pub fn parse_slice_header(rbsp: &[u8], nal: &NalHeader, sps: &Sps, pps: &Pps, pr
             h.use_integer_mv_flag = if idc == 2 { r.flag() } else { idc == 1 };
         }
         h.qp_delta = r.se();
-        let qp = pps.init_qp + h.qp_delta;
+        let qp = pps.init_qp.saturating_add(h.qp_delta);
         let off = 6 * (sps.bit_depth_luma as i32 - 8);
         if qp < -off || qp > 51 {
             return Err(Error::Invalid("SliceQpY out of range"));
@@ -412,7 +412,10 @@ pub fn parse_slice_header(rbsp: &[u8], nal: &NalHeader, sps: &Sps, pps: &Pps, pr
                 return Err(Error::Invalid("offset_len_minus1"));
             }
             for _ in 0..n {
-                h.entry_point_offsets.push(r.u(len) + 1);
+                if r.overran() {
+                    return Err(Error::Truncated); // 21,120 offsets are not read from nothing (SR2080)
+                }
+                h.entry_point_offsets.push(r.u(len).saturating_add(1));
             }
         }
     }

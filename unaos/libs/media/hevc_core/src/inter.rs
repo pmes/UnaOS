@@ -471,7 +471,9 @@ pub fn predict_pu(pic: &mut Picture, ctx: &InterCtx, sh: &SliceHeader, pps: &Pps
     } && sh.pred_weights.is_some();
     // HEVCREXT (SR334): (SubWidthC, SubHeightC) of the chroma planes.
     let (sub_w, sub_h) = { let (a, b) = pic.chroma.sub(); (a as i32, b as i32) };
-    for c in 0..3 {
+    // A grey picture has no chroma planes to predict (SR2080: a valid P picture of one read past them).
+    let nc = if pic.chroma == h264_core::ChromaFormat::Mono { 1 } else { 3 };
+    for c in 0..nc {
         let (cx, cy, cw, ch) = if c == 0 { (x, y, w, h) } else { (x / sub_w, y / sub_h, w / sub_w, h / sub_h) };
         let bd = if c == 0 { bd_y } else { bd_c };
         let n = (cw * ch) as usize;

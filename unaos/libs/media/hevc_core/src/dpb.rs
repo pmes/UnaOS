@@ -139,9 +139,18 @@ impl Dpb {
             let mut p = lt.poc_lsb as i32;
             let msb = lt.delta_poc_msb_cycle.is_some();
             if msb {
-                p += poc - cycle * max_lsb - (poc & (max_lsb - 1));
+                // 33 cycles of 2^20 by 2^16: taken where it cannot wrap, and held to what a picture of the stream may have.
+                let far = p as i64 + poc as i64 - cycle as i64 * max_lsb as i64 - (poc & (max_lsb - 1)) as i64;
+                if far.abs() > MAX_POC {
+                    return Err(Error::Invalid("delta_poc_msb_cycle_lt"));
+                }
+                p = far as i32;
             }
             if lt.used { lt_curr.push((p, msb)) } else { lt_foll.push((p, msb)) }
+        }
+        // A.4.2: a DPB holds 16 pictures at most. Every one of the set that is missing is made (8.3.3.2), a whole picture each.
+        if before.len() + after.len() + st_foll.len() + sh.long_term.len() > 16 {
+            return Err(Error::Invalid("reference picture set holds more than 16 pictures"));
         }
         let find_lt = |pics: &[DpbPic], (p, msb): (i32, bool)| {
             pics.iter().position(|d| d.is_ref() && if msb { d.pic.poc == p } else { d.pic.poc & (max_lsb - 1) == p })
@@ -275,6 +284,10 @@ impl Dpb {
         }
     }
 }
+
+/// The largest PicOrderCntVal a picture may have, either way: any two differ by less than 2^31, so no difference of two wraps.
+/// A stream that never starts over passes it after 200 days at 60 pictures a second.
+pub(crate) const MAX_POC: i64 = 1 << 30;
 
 impl Rps {
     /// HEVCREXTSCC (SR357): the set with the current picture (PicOrderCntVal `poc`) as a reference when `on`
