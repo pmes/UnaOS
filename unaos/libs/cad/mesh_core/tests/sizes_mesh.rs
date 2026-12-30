@@ -78,8 +78,10 @@ fn parts_of_nothing_are_counted() {
 /// SR2082: the largest a person opens, in a desktop's room: ten thousand parts, and a plate of a hundred copies of 100,000 triangles.
 #[test]
 fn a_plate_and_an_assembly_are_read() {
-    let one = Budget { max_bytes: 1, ..Budget::for_host() };
-    assert_eq!(threemf::read(&parts(2, 1), &one), Err(ThreeMfError::Over(Over::Bytes)), "the bytes are asked");
+    let small = Budget { max_bytes: 8192, ..Budget::for_host() };
+    assert_eq!(threemf::read(&parts(4, 10), &small), Err(ThreeMfError::Over(Over::Bytes)), "the bytes are asked, a thousand parts' of nothing too");
+    let less = Budget { max_bytes: 100, ..Budget::for_host() };
+    assert!(matches!(threemf::read(&parts(2, 1), &less), Err(ThreeMfError::Zip(zip_core::Refusal::TooLarge { .. }))), "and the text's before it is unpacked");
     assert_eq!(threemf::read(&parts(5, 10), &Budget::for_host()).unwrap().parts.len(), 10_000);
     let side = 223; // 224 x 224 points, 99,458 triangles
     let mut m = String::from("<model xmlns='http://schemas.microsoft.com/3dmanufacturing/core/2015/02'><resources><object id='1'><mesh><vertices>");

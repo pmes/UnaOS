@@ -216,3 +216,23 @@ GORED tiff.rs: 'p.undo(d, h, row)?' -> 'p.undo(d, if find(&p.e, 324).is_some() {
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.04s
     error: test failed, to rerun pass `-p still_core --test sizes_still`
     reverted, bytes equal: True
+
+SR2085
+GORED read.rs: '.min(cd.len() / CENTRAL_LEN)' -> ''
+    test a_stated_count_takes_no_memory ... FAILED
+    RED a_stated_count_takes_no_memory: signal: 6 (SIGABRT): SIZES file=22 B | memory allocation of 3145632 bytes failed
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.01s
+    error: test failed, to rerun pass `-p zip_core --test sizes_zip`
+    reverted, bytes equal: True
+GORED read.rs: '        if self.size > max {' -> '        if false {'
+    test an_entry_is_read_in_its_room ... FAILED
+    RED an_entry_is_read_in_its_room: signal: 6 (SIGABRT): SIZES file=1133 B | memory allocation of 4194304 bytes failed
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.09s
+    error: test failed, to rerun pass `-p zip_core --test sizes_zip`
+    reverted, bytes equal: True
+GORED read.rs: 'self.size.min(self.compressed.len() as u64 * 4) as usize' -> 'self.size.min(1 << 26) as usize'
+    test a_stated_size_takes_no_memory ... FAILED
+    RED a_stated_size_takes_no_memory: signal: 6 (SIGABRT): SIZES file=112 B | memory allocation of 67108864 bytes failed
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.02s
+    error: test failed, to rerun pass `-p zip_core --test sizes_zip`
+    reverted, bytes equal: True
