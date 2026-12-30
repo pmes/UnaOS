@@ -482,6 +482,32 @@ fn place(d: &Desc, to: Option<u64>) -> u64 {
 pub static WRITE_MAX_US: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 pub static WRITE_WHOLE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+/// How much one piece of a write is now: a piece is a commit, during which the core is not given up, so on a slow disk it is made smaller
+/// until it takes a few milliseconds (SR10885), and larger again when it is quick, since many small commits cost more in all (SR10795).
+static PIECE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(WRITE_PIECE);
+const PIECE_LEAST: usize = 16 << 10;
+/// The longest piece in microseconds, by its size: 16, 32, 64, 128 and 256 KiB (`tests writeyield`).
+pub static PIECE_MAX_US: [core::sync::atomic::AtomicU64; 5] = [const { core::sync::atomic::AtomicU64::new(0) }; 5];
+
+/// Write one piece of `v` at `at` of the open object, as its opener: how much of it is written.
+pub fn write_piece(pin: &crate::fs::openobj::Pin, at: u64, v: &[u8]) -> (usize, Result<usize, crate::fs::vfs::VfsError>) {
+    let whole = WRITE_WHOLE.load(Ordering::Relaxed);
+    let size = if whole { WRITE_PIECE } else { PIECE.load(Ordering::Relaxed) };
+    let n = v.len().min(size);
+    let t0 = crate::hidstall::now_us();
+    let r = crate::fs::diskwait::run(|| crate::fs::openobj::write_obj(pin, at, &v[..n]));
+    let us = crate::hidstall::now_us().saturating_sub(t0);
+    if n == size && !whole {
+        PIECE_MAX_US[(size / PIECE_LEAST).ilog2().min(4) as usize].fetch_max(us, Ordering::Relaxed);
+        if us > 20_000 {
+            PIECE.store((size / 2).max(PIECE_LEAST), Ordering::Relaxed);
+        } else if us < 6_000 {
+            PIECE.store((size * 2).min(WRITE_PIECE), Ordering::Relaxed);
+        }
+    }
+    (n, r)
+}
+
 /// Between two pieces of a long read or write, with no descriptor's lock held: the core's other tasks run (SR10885). `true` = the program
 /// is being ended.
 fn between() -> bool {
@@ -615,8 +641,8 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
                 why = -EINTR; // F66 (SR10523): what is written is the answer
                 break;
             }
-            let n = (v.len() - done).min(WRITE_PIECE); // each piece is a commit of the volume (SR10795)
-            match crate::fs::diskwait::run(|| crate::fs::openobj::write_obj(pin, (at + done) as u64, &v[done..done + n])) { // PATHAUTH3 R2.5: the open object, as its opener
+            let (n, r) = write_piece(pin, (at + done) as u64, &v[done..]);
+            match r {
                 Ok(w) if w > 0 => done += w,
                 Err(e) => {
                     why = errno(e, -EIO);

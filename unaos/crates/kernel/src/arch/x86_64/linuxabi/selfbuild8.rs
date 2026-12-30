@@ -72,9 +72,11 @@ fn step(s: &Step) {
     calls::arm(true);
     cost::start();
     let t0 = crate::arch::ms();
+    // As the builder does it: the kernel has its flags from here, the bootloader its own from the configuration.
+    let flags = if n == 9 { "" } else { "RUSTFLAGS='-C panic=abort -C force-frame-pointers=yes'" };
     let cmd = alloc::format!(
         "mkdir {h}tmp && cd {SRC}/unaos/{dir} && HOME={h} TMPDIR={h}tmp CARGO_HOME={h}ch CARGO_TARGET_DIR={h}target RUSTC={RUSTC} \
-         RUSTFLAGS='-C panic=abort -C force-frame-pointers=yes' /lib/rustc/bin/cargo build --offline --locked --release \
+         {flags} /lib/rustc/bin/cargo build --offline --locked --release \
          -Z build-std=core,compiler_builtins,alloc -Z build-std-features=compiler-builtins-mem {args} 2>&1",
         dir = s.dir, args = s.args
     );

@@ -20,3 +20,4 @@ rustflags = ["-Clinker-flavor=ld.lld", "-Clink-self-contained=yes", "-L/lib/dyn"
 linker = "/apps/LLD.LNX"
 [target.x86_64-unknown-uefi]
 linker = "/apps/LLD.LNX"
+rustflags = ["-Clink-arg=/Brepro"] # the loader's header holds a sum of the file in the place of the time it was linked

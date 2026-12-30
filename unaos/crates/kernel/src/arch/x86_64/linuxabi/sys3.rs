@@ -319,8 +319,7 @@ fn put(pin: &crate::fs::openobj::Pin, at: u64, bytes: &[u8]) -> i64 {
         if done > 0 && crate::fs::diskwait::pause() {
             return -EINTR;
         }
-        let n = (bytes.len() - done).min(sys::WRITE_PIECE);
-        match sys::pin(|| crate::fs::openobj::write_obj(pin, at + done as u64, &bytes[done..done + n])) {
+        match sys::write_piece(pin, at + done as u64, &bytes[done..]).1 {
             Ok(w) if w > 0 => done += w,
             Err(e) => return sys::errno(e, -EIO),
             _ => return -EIO,

@@ -4418,9 +4418,9 @@ selfbuild_expect() {
     [ -f "$sb/EXPECT" ] && [ "$(awk 'NR == 1 { print $2 }' "$sb/EXPECT")" = "$(cat "$lib/src/tree")" ] || echo "tree $(cat "$lib/src/tree")" > "$sb/EXPECT"
     while read -r what dir out args; do
         [ $# -eq 0 ] || case " $* " in *" $what "*) ;; *) continue ;; esac
-        t0=$(date +%s)
+        t0=$(date +%s); local flags="RUSTFLAGS='-C panic=abort -C force-frame-pointers=yes'"; [ "$what" != bootloader ] || flags=""   # its flags are in the configuration
         unshare -rmnpf --mount-proc="$root/proc" bash -c 'for d in null zero urandom; do mount --bind /dev/$d "$1/dev/$d"; done; exec env -i PATH=/bin LD_LIBRARY_PATH=/lib64 "$2" "$1" /bin/sh -c "$3"' _ "$root" "$(command -v chroot)" \
-            "mkdir -p $h/tmp && cd /lib/src/unaos/$dir && HOME=$h TMPDIR=$h/tmp CARGO_HOME=$h/ch CARGO_TARGET_DIR=$h/target RUSTC=/lib/rustc/bin/rustc RUSTFLAGS='-C panic=abort -C force-frame-pointers=yes' \
+            "mkdir -p $h/tmp && cd /lib/src/unaos/$dir && HOME=$h TMPDIR=$h/tmp CARGO_HOME=$h/ch CARGO_TARGET_DIR=$h/target RUSTC=/lib/rustc/bin/rustc $flags \
              /lib/rustc/bin/cargo build --offline --locked --release -Z build-std=core,compiler_builtins,alloc -Z build-std-features=compiler-builtins-mem $args" < /dev/null > "$sb/$what.log" 2>&1 \
             || { echo -e "${COLOR_RED}✖ selfbuild-expect: $what did not build; $sb/$what.log${COLOR_RESET}"; tail -15 "$sb/$what.log"; return 1; }
         f="$(compgen -G "$root$h/target/$out")" && cp "$f" "$sb/$what.out" || { echo -e "${COLOR_RED}✖ selfbuild-expect: $what: no $out${COLOR_RESET}"; return 1; }   # one file: a library's name ends in its hash
