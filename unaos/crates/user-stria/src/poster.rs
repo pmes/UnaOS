@@ -23,6 +23,7 @@ use thumb_core::{FirstPicture, Rgba};
 use crate::media::{self, Dst, Out, Sound, VDec};
 use crate::reader::{self, Found, Src};
 use crate::sys::{append, attr_int, attrs, now_ms, sleep_ms, stat};
+use crate::budget::words;
 use crate::{budget, Line};
 
 const PATH: &str = "/dev/quicklook/poster";
@@ -155,27 +156,35 @@ fn one_line(s: &str) -> String {
 
 /// The facts (one a line) and the picture of the file at `path`.
 fn look(path: &str, w: usize, h: usize) -> (String, Option<Picture>) {
-    let unread = |e: i64| (alloc::format!("Could not read it (code {}).", e), None);
+    // what a person reads; the reason goes on the wire
+    let no = |say: &str, why: String| {
+        Line::new(b":: STRIA: poster unopened why=").put(crate::ui::fit(&why, 120).as_bytes()).put(b" ::").wire();
+        (String::from(say), None)
+    };
     let room = budget::room();
     let src = match Found::new(path).and_then(|f| f.open()) {
         Ok(s) => s,
-        Err(e) => return unread(e),
+        Err(e) => return no(words::OPEN_READ, alloc::format!("code {}", e)),
     };
     let head = match src.head(16) {
         Ok(h) => h,
-        Err(e) => return (alloc::format!("Could not read it ({}).", e), None),
+        Err(e) => return no(words::OPEN_READ, e),
     };
+    let kind = || if src.file.as_ref().is_some_and(|f| f.fault() != 0) { words::OPEN_READ } else { words::OPEN_KIND };
     let Some(format) = demux_core::probe(&head) else {
-        let Some(snd) = src.sound().ok().and_then(|d| Sound::new(d).ok()) else { return (String::from("Not a format Stria plays."), None) };
+        let Some(snd) = src.sound().ok().and_then(|d| Sound::new(d).ok()) else { return no(kind(), String::from("not-media")) };
         return (sound_lines(&snd, sound_ms(path, &src, &snd)), None);
     };
     let mut d = match open(&src, format, room) {
         Ok(d) => d,
-        Err(e) => return (alloc::format!("{}", e), None),
+        Err(e) => return no(crate::reader::unopened(src.file.as_deref(), &e), alloc::format!("{}", e)),
     };
     let Some(vt) = d.video_track().cloned() else {
         let snd = audio_core::container::open_demuxed(d.share()).ok().map(audio_core::Decoder::from_source).and_then(|d| Sound::new(d).ok());
-        return (snd.map_or(String::from("Not a format Stria plays."), |s| sound_lines(&s, d.duration_ns() / 1_000_000)), None);
+        return match snd {
+            Some(s) => (sound_lines(&s, d.duration_ns() / 1_000_000), None),
+            None => no(if kind() == words::OPEN_READ { words::OPEN_READ } else { words::OPEN_NOTHING }, String::from("nothing-to-play")),
+        };
     };
     let sound = d.audio_track().map_or("none", |a| media::tok(&a.codec));
     let fps = match rate(&mut d, &vt) {

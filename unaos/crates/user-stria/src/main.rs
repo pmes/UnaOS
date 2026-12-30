@@ -648,13 +648,17 @@ impl Session {
                 0 => refuse(alloc::format!("not-media ({:?})", e), String::from(budget::words::OPEN_KIND)),
                 code => refuse(alloc::format!("read-fault code={}", code), String::from(budget::words::OPEN_READ)),
             })?;
-            let snd = Sound::new(dec).map_err(|e| refuse(alloc::format!("sound ({})", e), String::from(budget::words::OPEN_KIND)))?;
+            let snd = Sound::new(dec).map_err(|e| {
+                let read = src.file.as_ref().is_some_and(|f| f.fault() != 0);
+                refuse(alloc::format!("sound ({})", e), String::from(if read { budget::words::OPEN_READ } else { budget::words::OPEN_KIND }))
+            })?;
             s.a_codec = snd.codec;
             s.dur_ms = poster::sound_ms(path, &src, &snd);
             s.sound = Some(snd);
             return Ok(s);
         }
-        let mut d = src.demux(room, false).map_err(|e| refuse(alloc::format!("demux ({})", e), String::from(budget::words::OPEN_KIND)))?;
+        let bad = |e: demux_core::Error| refuse(alloc::format!("demux ({})", e), String::from(reader::unopened(src.file.as_deref(), &e)));
+        let mut d = src.demux(room, false).map_err(bad)?;
         // three demuxers are held over this open (the picture's, `share`, the sound's own) and one sound
         let held = held.saturating_add(reader::table_cost(&d, 3, 1));
         s.need = held.saturating_add(budget::SIDE);
@@ -664,7 +668,7 @@ impl Session {
                 String::from(budget::words::OPEN_ROOM),
             ));
         }
-        media::open_colour(&mut d).map_err(|e| refuse(alloc::format!("demux ({})", e), String::from(budget::words::OPEN_KIND)))?;
+        media::open_colour(&mut d).map_err(bad)?;
         s.dur_ms = d.duration_ns() / 1_000_000;
         let mut video = None;
         if let Some(v) = d.video_track().cloned() {
@@ -697,7 +701,7 @@ impl Session {
                 dec
             });
             let first = d.track_index(v.id).map_or(Ok(None), |i| d.first_pts(i));
-            let vpts0 = first.map_err(|e| refuse(alloc::format!("demux ({})", e), String::from(budget::words::OPEN_KIND)))?.unwrap_or(0);
+            let vpts0 = first.map_err(bad)?.unwrap_or(0);
             if v.sample_count > 0 && v.duration_ns > 0 {
                 s.frame_ms = (v.duration_ns / v.sample_count / 1_000_000).clamp(1, 1000);
             }

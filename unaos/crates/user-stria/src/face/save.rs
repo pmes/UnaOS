@@ -171,7 +171,7 @@ pub fn why(code: i64) -> String {
     match code {
         una_abi::EACCES | una_abi::EPERM => String::from("you may not write there"),
         una_abi::ENOSPC => String::from("the disk is full"),
-        c => alloc::format!("code {}", c),
+        _ => String::from("the disk refused it"),
     }
 }
 

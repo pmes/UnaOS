@@ -117,7 +117,7 @@ impl Seq {
         let refuse = |code: &str, say: String| err(alloc::format!("{} reel={}", code, s.reel), say);
         let (stem, shape) = match &s.seq_path {
             Some(p) => {
-                let (stem, w, x) = pattern(p).ok_or_else(|| refuse("seq-refused", alloc::format!("Reel {}: {} is not a file pattern.", s.reel, p)))?;
+                let (stem, w, x) = pattern(p).ok_or_else(|| refuse("seq-refused", alloc::format!("Reel {}: {} is not the name of numbered pictures.", s.reel, p)))?;
                 (if stem.starts_with('/') { String::from(stem) } else { alloc::format!("{}/{}", dir, stem) }, Some((w, String::from(x))))
             }
             None => {
@@ -129,13 +129,13 @@ impl Seq {
             }
         };
         let Some((width, suffix, first, last)) = find(&stem, shape) else {
-            return Err(refuse("seq-refused", alloc::format!("Reel {}: no numbered pictures in {}.", s.reel, stem)));
+            return Err(refuse("seq-refused", alloc::format!("Reel {}: there are no numbered pictures in {}.", s.reel, stem)));
         };
-        let fine = || refuse("seq-rate", alloc::format!("Reel {}: its rate is too fine for this edit.", s.reel));
+        let fine = || refuse("seq-rate", alloc::format!("The frame rate of reel {} does not fit this edit.", s.reel));
         let rate = seq::rate_tick(seq::source_rate(s), tb).map_err(|()| fine())?;
         let mut q = Seq { id: s.id, reel: s.reel.clone(), stem, width, suffix, first, last, w: 0, h: 0, rate, hold: s.seq_holes, kept: Kept(Vec::new(), 0), bad: Vec::new() };
         if s.duration > q.ticks() {
-            return Err(refuse("seq-length", alloc::format!("Reel {}: the edit uses {} frames, {} to {} are {}.", s.reel, s.duration, first, last, q.ticks())));
+            return Err(refuse("seq-length", alloc::format!("This edit uses {} frames of reel {}, which has {}.", s.duration, s.reel, q.ticks())));
         }
         let d = q.file(first).read().map_err(|e| refuse(&alloc::format!("seq-read ({})", words(&e)), alloc::format!("Reel {}: its first picture could not be read or shown.", s.reel)))?;
         q.keep(first, &d);

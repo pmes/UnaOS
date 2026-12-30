@@ -170,7 +170,10 @@ impl Edit {
         let path = self.p.path.clone();
         let r = match timeline_core::edl::write(&self.p.st.timeline, stem(&path)) {
             Ok(text) => save::save(&path, text.as_bytes()).map(|c| save::lost_words(name(&path), c)).map_err(|r| save::words(name(&path), &r)),
-            Err(e) => Err(alloc::format!("Not saved: {}.", e)),
+            Err(e) => {
+                Line::new(b":: STRIA: edl write refused (").put(alloc::format!("{:?}", e).as_bytes()).put(b") ::").wire();
+                Err(alloc::string::String::from(crate::budget::words::EDL_WRITE))
+            },
         };
         let ok = r.is_ok();
         let (word, say) = match r {

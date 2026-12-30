@@ -134,7 +134,10 @@ pub struct Reels {
     pub reels: Vec<Reel>,
     pub seqs: Vec<Seq>,
     pub titles: Option<Titles>,
+    /// Since the edit was last started ([`Reels::anew`]).
     pub damaged: Damaged,
+    /// What the editor's small pictures met: on the wire, and in nobody's sentence.
+    aside: Damaged,
     /// Where the pictures are decoded, once the edit is admitted ([`Reels::staff`]).
     desk: Option<Desk<Task>>,
     /// The sequence files asked for.
@@ -195,7 +198,7 @@ impl Reels {
     /// by x86's APPFAULT kill or an oom. A stated size is the core's to judge (RENDERGUARD SR1400, `play::guard_probe`);
     /// `media::pic_cost` here is checked (an overflow is `usize::MAX`, over any room).
     pub fn load(tl: &Timeline, dir: &str, given: Option<Given>, room: usize) -> Result<Reels, OpenErr> {
-        let mut reels = Reels { tb: tl.tb, reels: Vec::new(), seqs: Vec::new(), titles: None, damaged: Damaged::default(), desk: None, files: Vec::new() };
+        let mut reels = Reels { tb: tl.tb, reels: Vec::new(), seqs: Vec::new(), titles: None, damaged: Damaged::default(), aside: Damaged::default(), desk: None, files: Vec::new() };
         let mut files = 0usize; // the reels opened so far, by cost
         for s in &tl.sources {
             if s.title.is_some() {
@@ -215,7 +218,7 @@ impl Reels {
                     reels.seqs.push(q);
                     continue;
                 }
-                return Err(err(alloc::format!("reel-missing reel={} codes={}", s.reel, codes), alloc::format!("No file for reel {} beside the EDL.", s.reel)));
+                return Err(err(alloc::format!("reel-missing reel={} codes={}", s.reel, codes), alloc::format!("There is no file for reel {} beside this edit.", s.reel)));
             };
             let (demux, cost, file) = match given.filter(|g| g.0 == path) {
                 Some((_, d, f)) => (d.share(), 0, f.cloned()),
@@ -238,7 +241,8 @@ impl Reels {
                         return Err(over(need));
                     }
                     let src = found.open().map_err(unread)?;
-                    let bad = |e: demux_core::Error| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, words::OPEN_KIND));
+                    let file = src.file.clone();
+                    let bad = |e: demux_core::Error| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, crate::reader::unopened(file.as_deref(), &e)));
                     let mut d = src.demux(room, true).map_err(bad)?;
                     media::open_colour(&mut d).map_err(bad)?;
                     // the reel's own table stays; the audio probe below opens (and drops) one share and one sound
@@ -251,7 +255,7 @@ impl Reels {
                     (d, cost, src.file)
                 }
             };
-            let table = |e: demux_core::Error| err(alloc::format!("reel-table reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, words::OPEN_KIND));
+            let table = |e: demux_core::Error| err(alloc::format!("reel-table reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, crate::reader::unopened(file.as_deref(), &e)));
             let video = match demux.video_track().and_then(|t| demux.track_index(t.id).map(|i| (i, t.clone()))) {
                 Some((i, t)) => {
                     let o = origin(&demux, i).map_err(table)?;
@@ -298,6 +302,10 @@ impl Reels {
         self.desk = Desk::new();
         self.desk.is_some()
     }
+    /// The edit starts, or starts from another place: what is left out is counted from here. A run given up counts on by itself.
+    pub fn anew(&mut self) {
+        self.damaged = Damaged::default();
+    }
     /// A pass of the window's loop begins (desk.rs).
     pub fn pass(&self) {
         self.desk.iter().for_each(Desk::pass);
@@ -334,7 +342,7 @@ impl Reels {
             origin,
             drained: false,
             held: None,
-            damaged: self.damaged.clone(),
+            damaged: if low { self.aside.clone() } else { self.damaged.clone() },
         };
         Ok(VRun { seat: desk.seat(Task::Film(film), low), src, size, origin, none })
     }
@@ -492,8 +500,8 @@ impl Film {
             Ok(d) => self.dec = Some(d),
             Err(why) => {
                 self.none.store(true, Relaxed);
+                self.damaged.kind.fetch_add(1, Relaxed); // the whole clip
                 if !self.said.swap(true, Relaxed) {
-                    self.damaged.kind.fetch_add(1, Relaxed); // the whole clip
                     Line::new(b":: STRIA: edl standin reel=").put(self.name.as_bytes()).put(b" why=").put(crate::ui::fit(&why, 80).as_bytes()).put(b" ::").wire();
                 }
             }
