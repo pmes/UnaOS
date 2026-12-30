@@ -30,6 +30,12 @@ pub(crate) const MADE: u64 = 2;
 pub(crate) const HASH: u64 = 20;
 /// A slice's header, lists and contexts.
 pub(crate) const SLICE: u64 = 20_000;
+/// A parameter set: the 48 tables of its scaling lists (22 KB), its reference sets, and the ones it takes the place of (SR10757).
+pub(crate) const SET: u64 = 60_000;
+/// A byte of a packet, for the lengths before its units, gone through twice.
+pub(crate) const PREFIX: u64 = 1;
+/// The facts of one slice kept with its picture: its weights, and its lists in the log.
+pub(crate) const SLICE_BYTES: u64 = 2048;
 /// A byte of the compressed data: as many as 8 symbols, each some twenty steps.
 pub(crate) const IN: u64 = 150;
 
@@ -46,7 +52,7 @@ const TREE: u64 = size_of::<SaoParams>() as u64 + 4 + 12;
 /// The bytes a stored picture holds.
 pub(crate) fn picture(p: &Picture) -> u64 {
     let planes: usize = p.planes.iter().map(|p| p.data.len() * 2).sum();
-    planes as u64 + p.motion.len() as u64 * BLOCK + p.sao.len() as u64 * TREE
+    planes as u64 + p.motion.len() as u64 * BLOCK + p.sao.len() as u64 * TREE + p.slices.len() as u64 * SLICE_BYTES
 }
 
 /// The bytes of a picture to be made.

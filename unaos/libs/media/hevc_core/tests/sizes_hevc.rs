@@ -195,6 +195,105 @@ fn missing_references_are_held_to_the_budget() {
     });
 }
 
+/// A stream whose second picture names 16 pictures by their full numbers (long-term), or one twice: as long-term and as
+/// short-term, which no one picture is.
+fn unlike_what_is_held(both: bool) -> Vec<u8> {
+    let cfg = SpsCfg { width: 1024, height: 1024, log2_ctb: 5, ..Default::default() };
+    let x = common::InterSps { max_dec_pic_buffering_minus1: 4, long_term_refs: true, ..Default::default() };
+    let mut e = CabacEnc::new(common::idr_slice_header(false, false, false, false), 0, 26);
+    e.split_cu(0, false);
+    e.dc_cu(1);
+    let mut b = BitWriter::default();
+    b.bit(1);
+    b.ue(0);
+    b.ue(2); // I
+    b.u(1, 8); // POC 1
+    b.bit(0);
+    b.ue(both as u32); // the picture before, short-term
+    b.ue(0);
+    if both {
+        b.ue(0);
+        b.bit(1);
+    }
+    let n = if both { 1 } else { 16 };
+    b.ue(n);
+    for _ in 0..n {
+        b.u(0, 8); // the low bits of the IDR picture's
+        b.bit(1);
+        b.flag(!both); // delta_poc_msb_present_flag
+        if !both {
+            b.ue(1); // one cycle more each: -256, -512 ..
+        }
+    }
+    b.se(0);
+    b.bit(1);
+    b.trailing();
+    [vps(false), nal(33, &common::sps_rbsp_ext(&cfg, &x)), pps(&PpsCfg { init_qp: 26, ..Default::default() }), nal(19, &e.finish().out), nal(1, &b.out)].concat()
+}
+
+/// READFIX (SR10757): the budget is asked for every reference that is made, by the rule that makes it. Sixteen of 6 MB were made in a room of 40.
+#[test]
+fn a_reference_that_is_made_is_asked_for() {
+    for (both, room) in [(false, 40), (true, 21)] {
+        within("a_reference_that_is_made_is_asked_for", 20, 256, || unlike_what_is_held(both), |b| {
+            let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30).with_bytes(room << 20));
+            assert_eq!(d.decode_annexb(b), Err(Error::Refused(Refused::Bytes)), "{} MB held in a room of {room}", d.held_bytes() >> 20);
+            assert!(d.held_bytes() <= room << 20);
+        });
+    }
+    // and with room they are made: what a player conceals
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
+    let _ = d.decode_annexb(&unlike_what_is_held(false));
+    assert_eq!(d.take_generated_refs().len(), 16);
+}
+
+/// READFIX (SR10757): a PPS of some bytes with scaling lists fills 48 tables, and a slice of some bytes copies its sets: both are counted.
+#[test]
+fn small_units_are_counted() {
+    let lists = {
+        let mut b = BitWriter::default();
+        b.ue(0);
+        b.ue(0);
+        b.u(0, 7);
+        b.ue(0);
+        b.ue(0);
+        b.se(0);
+        b.u(0, 3);
+        b.se(0);
+        b.se(0);
+        b.u(0, 4);
+        b.u(0, 2); // tiles, entropy_coding_sync
+        b.bit(1);
+        b.bit(0); // deblocking control
+        b.bit(1); // scaling lists
+        for size in 0..4 {
+            for _ in 0..if size == 3 { 2 } else { 6 } {
+                b.bit(0);
+                b.ue(0);
+            }
+        }
+        b.bit(0);
+        b.ue(0);
+        b.u(0, 2);
+        b.trailing();
+        nal(34, &b.out)
+    };
+    let work = |s: &[u8]| {
+        let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
+        let mut n = 0;
+        for u in hevc_core::nal::annexb_units(s) {
+            let _ = d.decode_nal(u);
+            n += d.work_done();
+        }
+        (n, d.pps(0).is_some_and(|p| p.scaling_list.is_some()))
+    };
+    let (n, there) = work(&lists.repeat(1000));
+    assert!(there && n > 1000 * 20_000, "{n} units for 48,000 tables");
+    let set = [sps(&SpsCfg::default()), lists].concat();
+    let (n, _) = work(&[set, nal(1, &[0xC0]).repeat(1000)].concat()); // each ends in its header
+    assert!(n > 1000 * 20_000, "{n} units for a thousand slices");
+}
+
 /// Pictures of ten bytes: one call goes over so many samples and no more, and the decoder stays so until it is given more.
 #[test]
 fn a_call_of_small_pictures_ends() {

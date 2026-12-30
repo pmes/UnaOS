@@ -236,19 +236,24 @@ impl Decoder {
 
     /// Decode one length-prefixed sample (one access unit, ISO/IEC 14496-15) and finish its picture.
     pub fn decode_sample(&mut self, data: &[u8]) -> Result<()> {
-        let units = nal::length_prefixed_units(data, self.nal_length_size)?;
         self.meter.begin(self.held_bytes())?;
-        let mut first_err = None;
-        for u in units {
+        self.meter.prepay(data.len(), limits::PREFIX)?;
+        nal::each_length_prefixed(data, self.nal_length_size, |_| {})?; // every length is right before the first unit is decoded
+        let (mut first_err, mut over) = (None, false);
+        nal::each_length_prefixed(data, self.nal_length_size, |u| {
+            if over {
+                return;
+            }
             if let Err(e) = self.unit(u) {
                 // a unit past the work, or that the caller stopped, is the last one looked at
                 if matches!(e.refusal(), Some(Refused::Work | Refused::Stopped)) {
                     first_err = Some(e);
-                    break;
+                    over = true;
+                } else {
+                    first_err.get_or_insert(e);
                 }
-                first_err.get_or_insert(e);
             }
-        }
+        })?;
         self.end_access_unit();
         match first_err.or_else(|| self.take_lost()) {
             Some(e) => Err(e),
@@ -356,6 +361,9 @@ impl Decoder {
     }
 
     fn decode_rbsp(&mut self, h: &NalHeader, rbsp: &[u8]) -> Result<()> {
+        if matches!(h.nal_type, VPS_NUT | SPS_NUT | PPS_NUT) {
+            self.meter.charge(1, limits::SET)?;
+        }
         match h.nal_type {
             0..=9 | 16..=21 => self.decode_slice(h, rbsp),
             VPS_NUT => {
@@ -415,6 +423,7 @@ impl Decoder {
         if nal.is_rasl() && self.skip_rasl {
             return Ok(());
         }
+        self.meter.charge(1, limits::SLICE)?;
         let pps_id = peek_pps_id(rbsp, nal)? as usize;
         if first {
             let pps = self.pps.get(pps_id).cloned().flatten().ok_or(Error::Invalid("slice references a missing PPS"))?;
@@ -496,14 +505,14 @@ impl Decoder {
     fn start_picture(&mut self, nal: &NalHeader, sh: &SliceHeader, sps: Sps, pps: Pps, poc: i32) -> Result<()> {
         let chroma = sps.chroma_format().ok_or(Error::Unsupported("separate colour planes (HEVCREXT)"))?;
         self.meter.output(sps.width as u64 * sps.height as u64)?;
-        let geo = Geometry::new(&sps, &pps)?;
-        // This picture, those that stand in for lost references, and beside them the copy SAO reads or the frame going out.
-        let lost = self.dpb.missing(sh, &sps, poc, nal.is_irap() && self.skip_rasl);
         let n = limits::samples(sps.width as u64 * sps.height as u64, chroma);
-        let need = limits::made(&sps, &geo, chroma) * (1 + lost as u64) + 3 * n;
         self.settle();
+        self.meter.fits(2 * n)?; // the tables of the geometry are smaller than its planes
+        let geo = Geometry::new(&sps, &pps)?;
+        // This picture, and beside it the copy SAO reads or the frame going out.
+        let one = limits::made(&sps, &geo, chroma);
+        let need = one + 3 * n;
         self.meter.hold_total(self.held_bytes() + need)?;
-        self.meter.prepay(lost, n * limits::SAMPLE)?;
         self.meter.prepay(n as usize, limits::MADE)?;
         let mut pic = Picture::with_chroma(sps.width as usize, sps.height as usize, &geo, chroma);
         pic.poc = poc;
@@ -532,7 +541,14 @@ impl Decoder {
             self.dpb.clear();
         }
         // 8.3.2 (an IRAP with NoRaslOutputFlag 1 marks every picture unused), then C.5.2.2: make room in the DPB.
-        let rps = self.dpb.apply_rps(sh, &sps, &geo, poc, nal.is_irap() && self.skip_rasl)?.with_curr(pps.scc.curr_pic_ref_enabled_flag, poc);
+        // Each picture that stands in for a lost reference is asked for where it is made (SR10757).
+        let mut all = self.held_bytes() + need;
+        let mut ask = || {
+            all += one;
+            self.meter.hold_total(all)?;
+            Ok(self.meter.prepay(n as usize, limits::SAMPLE + limits::MADE)?)
+        };
+        let rps = self.dpb.apply_rps(sh, &sps, &geo, poc, nal.is_irap() && self.skip_rasl, &mut ask)?.with_curr(pps.scc.curr_pic_ref_enabled_flag, poc);
         let (reorder, latency, max_dec) = self.bump;
         // HEVCSCCTAIL (SR365, HEVCREXT-SCC-DPB; SPEC-CHECK): C.5.2.2 with the current picture's own slot when it is a
         // reference of its own slices (pps_curr_pic_ref_enabled_flag).
@@ -543,10 +559,12 @@ impl Decoder {
     }
 
     fn decode_segment(&mut self, sh: SliceHeader, rbsp: &[u8]) -> Result<()> {
-        self.meter.charge(1, limits::SLICE)?;
+        let held = self.held_bytes();
         let Some(cur) = self.cur.as_mut() else {
             return Err(Error::Invalid("no picture"));
         };
+        let n = limits::samples((cur.pic.width * cur.pic.height) as u64, cur.pic.chroma);
+        self.meter.hold_total(held + 3 * n + limits::SLICE_BYTES)?;
         let (slice_idx, addr_rs) = if sh.dependent_slice_segment_flag {
             if cur.pic.slices.is_empty() {
                 self.cur = None;

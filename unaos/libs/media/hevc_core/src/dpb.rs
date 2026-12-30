@@ -115,8 +115,8 @@ impl Dpb {
     /// 8.3.2 for the current picture (PicOrderCntVal `poc`) whose first slice header is `sh`. An IRAP picture with
     /// NoRaslOutputFlag 1 first marks every picture unused. A picture of StCurrBefore / StCurrAfter / LtCurr that is
     /// not in the DPB is generated (8.3.3.2, [`Dpb::generate_missing`] at the picture geometry `geo`; HEVCINTERCIP
-    /// SR688); missing Foll pictures are allowed.
-    pub fn apply_rps(&mut self, sh: &SliceHeader, sps: &Sps, geo: &Geometry, poc: i32, irap_no_rasl: bool) -> Result<Rps> {
+    /// SR688); missing Foll pictures are allowed. `ask` is asked before each is made (SR10757).
+    pub fn apply_rps(&mut self, sh: &SliceHeader, sps: &Sps, geo: &Geometry, poc: i32, irap_no_rasl: bool, ask: &mut dyn FnMut() -> Result<()>) -> Result<Rps> {
         if irap_no_rasl {
             self.unmark_all();
         }
@@ -158,7 +158,10 @@ impl Dpb {
         let mut keep_lt = Vec::new();
         let mut lt_curr_poc = Vec::new();
         for &e in lt_curr.iter() {
-            let i = find_lt(&self.pics, e).unwrap_or_else(|| self.generate_missing(e.0, true, sps, geo));
+            let i = match find_lt(&self.pics, e) {
+                Some(i) => i,
+                None => ask().map(|_| self.generate_missing(e.0, true, sps, geo))?,
+            };
             keep_lt.push(i);
             lt_curr_poc.push(self.pics[i].pic.poc);
         }
@@ -172,7 +175,10 @@ impl Dpb {
         };
         let mut keep_st = Vec::new();
         for &p in before.iter().chain(after.iter()) {
-            keep_st.push(find_st(&self.pics, p).unwrap_or_else(|| self.generate_missing(p, false, sps, geo)));
+            keep_st.push(match find_st(&self.pics, p) {
+                Some(i) => i,
+                None => ask().map(|_| self.generate_missing(p, false, sps, geo))?,
+            });
         }
         for &p in st_foll.iter() {
             if let Some(i) = find_st(&self.pics, p) {
@@ -187,18 +193,6 @@ impl Dpb {
             }
         }
         Ok(Rps { st_curr_before: before, st_curr_after: after, lt_curr: lt_curr_poc, curr: None })
-    }
-
-    /// CODECSIZE (SR10637): how many pictures [`Self::apply_rps`] will make for `sh`: the references it uses that are not here (a
-    /// long-term one told by its low bits alone).
-    pub fn missing(&self, sh: &SliceHeader, sps: &Sps, poc: i32, irap_no_rasl: bool) -> usize {
-        let mask = (1i32 << sps.log2_max_poc_lsb) - 1;
-        let here = |p: i32, m: i32| !irap_no_rasl && self.pics.iter().any(|d| d.is_ref() && d.pic.poc & m == p & m);
-        let short = sh.rps(sps).map_or(0, |r| {
-            let of = |d: &[i32], u: &[bool]| d.iter().zip(u).filter(|&(&d, &u)| u && !here(poc + d, -1)).count();
-            of(&r.delta_poc_s0, &r.used_s0) + of(&r.delta_poc_s1, &r.used_s1)
-        });
-        short + sh.long_term.iter().filter(|l| l.used && !here(l.poc_lsb as i32, mask)).count()
     }
 
     fn ref_index(&self, poc: i32) -> Option<usize> {

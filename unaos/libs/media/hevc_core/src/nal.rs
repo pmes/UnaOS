@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use crate::{Error, Result};
 
-pub use h264_core::nal::{annexb_units, length_prefixed_units, unescape};
+pub use h264_core::nal::{annexb_units, each_length_prefixed, length_prefixed_units, unescape};
 
 /// nal_unit_type values (Table 7-1).
 pub const TRAIL_N: u8 = 0;
