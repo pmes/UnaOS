@@ -71,3 +71,17 @@ NOT RUN, as meant: INSTALL, VERDICTS, TESTF, PREFSBUSY, STARTSCENE, SHIMMERIDLE,
 | LOGINECHO 25 ms (bound 16; 7 ms in native-5) | time bound | no |
 | JOBSCAN bar_ms=252 (bound 200), max_chunk_ms=36 (bound 50) | time bound | no |
 | FILESEARCH 21 ms (bound 2) | time bound | no |
+
+## x86-7, fat-7, sockclose-7 and pages-7, on 57f82fb48
+
+All four ended by themselves. Host load: x86 3.90 at its end, fat 4.22, sockclose 3.92, pages 10.08 (other builders).
+
+| lane | verdict line |
+|---|---|
+| x86 | MBENCH FAIL — 9/9 required witnesses, 39 forbidden hit(s), 12655 lines scanned, 1 unreachable FORBID(s) [full wall 1800.8s] |
+| fat | MBENCH FAIL — 45/46 required witnesses, 7 forbidden hit(s), 5758 lines scanned, 13 unreachable FORBID(s) [full wall 900.9s] |
+| sockclose | sockclose-lane: -> PASS (WIRE: guest_connections=107 ended_by_fin=106 ended_by_reset=1 never_ended=0) |
+| pages | aether-pages: closed: no line with ('[sysmenu] quit owner=', 'answer=closed') in 20 s; 10 steps before it -> FAIL |
+
+Red names, x86: USBSTOR, MACHINESTORE, ROOTACL, PREFSBUSY, UNINSTALL, MENUBATT, DOCKID, TEXTEDIT, vugres, DOCKPIN, SETTINGS-USERS, APPMENU2, DESKTOPCRAFT veil, STARFIELD, TEXTSCALE, REASK, KEYCHARS, SCROLLVIEW, SETTINGSMAP (reload, switch), TEXTSCALE2. The image has no login and no UnaFS root, and its disk refuses writes.
+Red names, fat: DMG-REFUSE, RING-3 FAULT bg-user, MACHINESTORE, ROOTACL, PREEMPTOFF not-fired.
