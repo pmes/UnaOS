@@ -25,7 +25,7 @@ pub fn selftest() {
     let saved = wm::focus_asid();
     wm::focus_changed(0);
     let up = wm::layers::any(); // still there when the desktop took its place
-    let id = wm::create(OWNER, &raw const SURF as usize, core::mem::size_of_val(&raw const SURF), 8, 8, 32, b"deskfloor");
+    let id = wm::create(OWNER, &raw const SURF as usize, 64 * 4, 8, 8, 32, b"deskfloor");
     let mut order = alloc::vec::Vec::new();
     wm::cycle_order(&mut order);
     let seen = id != wm::WIN_NONE && order.contains(&id);
