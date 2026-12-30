@@ -10866,14 +10866,33 @@ test_ptr() {
 # fresh card, the first-user form typed with typist.sh's test password; tests-at-boot stays off. UNAOS_TESTF=0
 # (on the builder's own line too) and cargo --offline: the builder gets its media samples with curl on this host, and this lane fetches
 # nothing.
+# The guest starts from a disk of the lane's own, target/aether-pages/disk.img (aether_pages_disk): a person has a home to write in only on
+# a UnaFS root, and a long PDF is kept there while it is open.
 # Serial: target/serial-aether-pages.log; the server's log and the screens: target/aether-pages/.
+
+# The lane's disk: GPT, p1 the ESP tree, p2 a UnaFS of 1 GiB with /apps and /system, laid as `esp_x86_unafs_card` lays the card. NOT A CARD:
+# it has no trust bundle (the lane speaks http only), so it stays in target/aether-pages and goes on no medium.
+aether_pages_disk() {
+    local d="${WORKSPACE_DIR}/target/aether-pages" t="${WORKSPACE_DIR}/target" m="${WORKSPACE_DIR}/../tools/unafs/Cargo.toml" src tree
+    rm -f "$d/unafs.img" "$d/disk.img"
+    cargo run -q --offline --manifest-path "$m" -- init -p "$d/unafs.img" -s 1024 || return 1
+    for src in x86_64_esp/APPS:/apps x86_64_data/APPS:/apps x86_64_esp/system:/system x86_64_data/system:/system; do
+        [ -d "$t/${src%:*}" ] || continue
+        cargo run -q --offline --manifest-path "$m" -- put "$t/${src%:*}" "${src##*:}" -i "$d/unafs.img" || return 1
+    done
+    cargo run -q --offline --manifest-path "$m" -- filetypes -i "$d/unafs.img" || return 1
+    for tree in /apps /system; do cargo run -q --offline --manifest-path "$m" -- attr-set "$tree" owner '"system"' -i "$d/unafs.img" || return 1; done
+    cargo run -q --offline --manifest-path "${WORKSPACE_DIR}/../tools/una-card/Cargo.toml" -- --esp "$t/x86_64_esp" --data "$t/x86_64_data" \
+        --skip APPS --skip LIB --skip system --unafs "$d/unafs.img" -o "$d/disk.img" || return 1
+    rm -f "$d/unafs.img"
+}
 test_aether_pages() {
     local secs="${1:-2700}" d="${WORKSPACE_DIR}/target/aether-pages" log="${WORKSPACE_DIR}/target/serial-aether-pages.log" py srv="" bld="" port="" qmp=4524 rc=0
     if [ -n "${UNAOS_NET:-}${UNAOS_USBNET:-}${UNAOS_QEMU_EXTRA:-}" ]; then # on both entries
         echo -e "${COLOR_RED}✖ test-aether-pages: UNAOS_NET, UNAOS_USBNET or UNAOS_QEMU_EXTRA is set — refused: the guest must be isolated${COLOR_RESET}"; return 3
     fi
     if [ "${UNAOS_AETHER_PAGES_ENTRY:-}" != 2 ]; then
-        exec env -u UNAOS_TESTS_AT_BOOT -u UNAOS_QMP_SHOT UNAOS_AETHER_PAGES_ENTRY=2 UNAOS_NETRING3=1 CARGO_NET_OFFLINE=true UNAOS_AETHER_PAGES=1 UNAOS_WC=1 UNAOS_LOGIN=1 UNAOS_WITNESS=1 UNAOS_CENSUS=1 \
+        exec env -u UNAOS_TESTS_AT_BOOT -u UNAOS_QMP_SHOT UNAOS_AETHER_PAGES_ENTRY=2 UNAOS_NETRING3=1 CARGO_NET_OFFLINE=true UNAOS_AETHER_PAGES=1 UNAOS_WC=1 UNAOS_LOGIN=1 UNAOS_WITNESS=1 UNAOS_CENSUS=1 UNAOS_AHCIROOT=1 UNAOS_UNAFS=1 UNAOS_BUSREG=1 \
             UNAOS_PLATFORM=zenbook_um5606w UNAOS_QEMU_FULL=1 UNAOS_TESTF=0 "$0" test-aether-pages "$secs"
     fi
     export CARGO_NET_OFFLINE=true UNAOS_AETHER_PAGES=1 UNAOS_TESTF=0 # whatever the caller had set
@@ -10882,12 +10901,15 @@ test_aether_pages() {
     build_user_hello_x86
     build_user_elessar_x86   # the kernel is pinned to it (the builder's ELESSAR pin)
     build_kernel_x86_64
+    (cd "$WORKSPACE_DIR/builder" && UNAOS_PACKAGE_ONLY=1 UNAOS_NET=isolated cargo run --offline --release) \
+        || { echo -e "${COLOR_RED}✖ test-aether-pages: the builder staged no ESP${COLOR_RESET}"; return 1; }
+    aether_pages_disk || { echo -e "${COLOR_RED}✖ test-aether-pages: no disk for the guest${COLOR_RESET}"; return 1; }
     "$py" -I "${WORKSPACE_DIR}/scripts/aether-pages.py" serve --port-file "$d/port" --log "$d/server.log" ${UNAOS_PAGES_FILE:+--file "$UNAOS_PAGES_FILE"} & srv=$!
     while [ ! -s "$d/port" ]; do kill -0 "$srv" 2>/dev/null || { echo -e "${COLOR_RED}✖ test-aether-pages: the server did not start${COLOR_RESET}"; return 1; }; sleep 0.1; done
     port="$(cat "$d/port")"
     while lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do qmp=$((qmp + 1)); done
     (cd "$WORKSPACE_DIR/builder" && exec setsid env UNAOS_NET=isolated UNAOS_NET_FWD="${py} -I ${WORKSPACE_DIR}/scripts/aether-pages.py relay ${port}" \
-        UNAOS_QEMU_EXTRA="-S -qmp tcp:127.0.0.1:${qmp},server,nowait" UNAOS_SERIAL_LOG="$log" UNAOS_TEST_SECS="$((secs + 900))" UNAOS_TESTF=0 cargo run --offline --release) & bld=$!
+        UNAOS_QEMU_EXTRA="-S -qmp tcp:127.0.0.1:${qmp},server,nowait" UNAOS_SERIAL_LOG="$log" UNAOS_BOOT_DISK="$d/disk.img" UNAOS_TEST_SECS="$((secs + 900))" UNAOS_TESTF=0 cargo run --offline --release) & bld=$!
     while ! lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do
         kill -0 "$bld" 2>/dev/null || { kill "$srv" 2>/dev/null || true; echo -e "${COLOR_RED}✖ test-aether-pages: the builder ended before QEMU ran${COLOR_RESET}"; return 1; }
         sleep 1

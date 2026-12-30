@@ -163,3 +163,23 @@ Tests    elf_text 10, elf_chrome 93 passed, three runs of three. New: two PDFs l
          loads, each_load_has_its_own_time failed; with names not looked at, no_two_files_have_one_name failed (80 files, one name).
 Lookups  the kernel now gives a program 2 at a time. Four sockets still fit in its 6. Pictures had up to three lookups under way, which would
          have kept a page's waiting: they have one together now (net.rs `Turn`), and the other is a page's. A page asks again for 10 s.
+Cores    pixel_core: the 409 kept digests are the same. pdf_core's tests passed. budget_core/src is the readers' (tree 30e178d2f).
+Checked  kernel x86_64 (wc,facet,witness; wc,quarry) and aarch64 (deskcascade,witness,login; the Pi image's features); all ring-3 crates, both
+         arches. AETHER.ELF and STRIA.ELF link, both arches.
+Lane     ./arroyo test-aether-pages, whole, QEMU x86_64 (TCG), http only. Three runs before it failed, two of them at the PDF step: the guest's
+         root was the FAT stick, where the kernel refuses a person's writes at home (-13). The lane now makes a disk with a UnaFS root
+         (UNAOS_AHCIROOT) and says so if it is not the root. The other failure was the lane's: UnaFS tells AETHER.ELF from aether.elf.
+    reloads of the picture page          200 of 200 in 222 s, all pictures each time
+    the first PDF goes to the disk       30.43 s  :: AETHER: spool begun files=1 left=0 ::
+    its file is seen there               28.95 s  :: AETHER: spool swept files=1 left=1 ::      (the second tab's load leaves it alone)
+    the second has its own                0.00 s  :: AETHER: spool begun files=2 left=0 ::
+    the second PDF opens                  5.87 s  :: AETHER: pdf -> PASS pages=1 page=1/1 dpi=98 w=272 h=136 painted=1692 bytes=4250649 ::
+    the PDF's words on the disk          none; the names of its files: 2
+    its tab closed: its file goes         0.00 s  :: AETHER: spool removed files=1 left=0 ::
+    the first PDF opens in its tab        0.00 s  :: AETHER: pdf -> PASS pages=1 page=1/1 dpi=98 w=272 h=136 painted=1692 bytes=4250649 ::
+    another page there: no file is left   0.00 s  :: AETHER: spool removed files=0 left=0 ::
+    aether-pages: 82 steps, all seen -> PASS
+         A busy disk refused one append three times (-11); it was asked again and taken.
+Lane     ./arroyo test-sockclose, once: SOCKCLOSE left=0 foreign=refused lookups=true -> PASS; sockclose-lane: -> PASS
+Not run  TLS in a worker; the pages lane on aarch64; metal; ./arroyo check or gates. kernelwall-check.py is RED on this tree: see the
+         commit; the registry was not counted again here, that is the boot tree's join (readers/JOIN.md J3).

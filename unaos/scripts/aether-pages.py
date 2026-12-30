@@ -191,7 +191,7 @@ def self_test():
 
 # ---- the operator -----------------------------------------------------------------------------------------------------------
 
-SHIFT = {":": "semicolon", "_": "minus", "?": "slash"}
+SHIFT = {":": "semicolon", "_": "minus", "?": "slash", **{c.upper(): c for c in "abcdefghijklmnopqrstuvwxyz"}}
 PLAIN = {" ": "spc", "-": "minus", ".": "dot", "/": "slash", "=": "equal", "\n": "ret", "\t": "tab"}
 
 
@@ -319,6 +319,8 @@ class Op:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "typist.sh")) as f:
             word = re.search(r'^TYPIST_TEST_PW="([a-z-]+)"', f.read(), re.M)[1]
         self.see("the first-user form", "[login] installer: first-user form open", secs=300)
+        if ":: UNAFSX86: root=unafs " not in self.log():
+            raise Missed("the lane's disk is not the root: a person's home takes no file there")
         time.sleep(4)
         self.text("una\t%s\t%s\n" % (word, word))
         end = time.time() + 120
@@ -344,7 +346,7 @@ class Op:
             for f in re.findall(r"file=([^,]+)", a):
                 if os.path.isfile(f):
                     with open(f, "rb") as d, mmap.mmap(d.fileno(), 0, access=mmap.ACCESS_READ) as m:
-                        names |= set(re.findall(rb"2(?:2[4-9]|3[01])-[1-9]\d?-\d{4,8}(?!\d)", m))
+                        names |= set(re.findall(rb"(?<!\d)2(?:2[4-9]|3[01])-\d{1,2}-\d{4,8}(?!\d)", m))
                         words += m.find(WORDS) >= 0
         self.note("the PDF's words on the disk", "%s; the names of its files: %d" % ("SEEN" if words else "none", len(names)))
         if words:
@@ -359,7 +361,7 @@ class Op:
             self.miss("the program had closed its sockets and the server still had %d open connections" % n)
 
     def launch(self, url):
-        self.text("bg /apps/aether.elf %s\n" % url)
+        self.text("bg /apps/AETHER.ELF %s\n" % url)
 
     def gone(self, what, code):
         """The shell is asked for its jobs until the program is reaped: a worker inside a network call holds it up to about 2 s."""
