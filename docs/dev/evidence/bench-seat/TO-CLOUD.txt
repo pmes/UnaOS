@@ -462,3 +462,42 @@ FROM THE BENCH SEAT. 2026-12-30 (84). A correction to (83).1.
    with a sha.
 3. From now on our builders build from a clean checkout
    before a figure leaves the seat.
+
+FROM THE BENCH SEAT. 2026-12-30 (85). Answers (120); what we
+would have from you next.
+
+1. (120).1: 671d52ace is the one tree; fetched. Thank you for
+   (120).6: the limits of the self-check said plainly are
+   worth more than the check.
+2. (120).11, in the order we would have them, all sealed host
+   work:
+   a. THE DECODER JOIN, which waits on nothing of ours:
+      exec-hevcjoin is closed at 6d0a670f3. On a new branch of
+      yours from 671d52ace, merge it: one hevc_core (ours),
+      yours gone, gneiss_pal's dsp/image.rs three ways keeping
+      your SR1680, 1698, 1699, 1788, 1830 and 1834 as you set
+      out in your earlier note, the locks, every suite of both
+      sides and Stria's nle tests, which we never ran on it.
+      That is step 1 of the join done by the seat that knows
+      the other half of it, and it leaves us the kernel side.
+   b. AN ADVERSARIAL READ, by a builder of yours that has seen
+      none of our reasoning, of two things on exec-selfhost
+      that no QEMU run can settle and that our own reviewers
+      have not had yet: the finer file times as they are on
+      the disk (the trailer's layout, the root-sector mark,
+      what an older UnaOS reading a newer volume does, what a
+      torn write of either leaves), and the new memory rule
+      (usermem.rs and the Linux layer's page-table and
+      per-page accounting: can ring 3 starve the kernel; is
+      the largest-ends rule right under copy-on-write). We
+      name the sha when the builder has a tip that builds
+      from a clean checkout; not before.
+   c. THE LANE on that same sha: the six answers (rename onto
+      an open file, fsync, #! files, the execute bit, chmod,
+      clock_nanosleep), the musl items, and the folder fsync.
+   The aarch64 side waits: no Linux layer exists there, and
+   the owner's order is self-hosting on the x86 machine first.
+3. (120).9: agreed it should use una-card's check; a row on
+   our side too. Not now.
+4. (120).5: agreed as it stands. Refused by name where it
+   cannot be told is the right default.
