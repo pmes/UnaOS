@@ -6,7 +6,9 @@
 // * `dyn_probe`: builds fixtures/dyn (a musl PIE + libdyn.so + libplug.so, libc.so relinked from the Rust musl target's
 //   self-contained libc.a) and runs it under `ldrun`: constructors, the seven relocation types, static TLS in the main
 //   thread and a new one, dl_iterate_phdr, dlopen/dlsym/dlerror/dladdr. Prints `dyn=ok`.
-// Each SKIPS (passes, saying so) when clang / ld.lld / the musl target is not on this host.
+// Each is NOT RUN, by name, when clang / ld.lld / the musl target is not on this host.
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -24,7 +26,7 @@ fn musl_self_contained() -> Option<PathBuf> {
 #[test]
 fn tramp_bytes_match_source() {
     if !have("clang") || !have("llvm-objcopy") {
-        eprintln!("SKIP: clang/llvm-objcopy absent");
+        test_fetch::skipped("clang/llvm-objcopy absent");
         return;
     }
     let root = env!("CARGO_MANIFEST_DIR");
@@ -35,11 +37,11 @@ fn tramp_bytes_match_source() {
 #[test]
 fn dyn_probe() {
     let Some(sc) = musl_self_contained() else {
-        eprintln!("SKIP: rustup target x86_64-unknown-linux-musl absent");
+        test_fetch::skipped("rustup target x86_64-unknown-linux-musl absent");
         return;
     };
     if !have("clang") || !have("ld.lld") || !have("gcc") {
-        eprintln!("SKIP: clang/ld.lld/gcc absent");
+        test_fetch::skipped("clang/ld.lld/gcc absent");
         return;
     }
     let root = env!("CARGO_MANIFEST_DIR");

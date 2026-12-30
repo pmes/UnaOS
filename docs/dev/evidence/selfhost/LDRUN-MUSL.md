@@ -39,3 +39,35 @@ So "program-header table out of range" is not met by this musl nightly. The musl
 
 The kernel face loaded the same rustc with the same counts (pages_mapped=57014 relocs=265481 lookups=13882), in 5.4 to 7.3 s in QEMU against 0.02 s here.
 It skipped `rust-lld`: `skip(window): ET_EXEC at 0x400000..0x8d34000 is outside the image window 0x10000..0x4000000`.
+
+# Again, on the pin's toolchain and the cloud's loader
+
+Run on 2026-12-30 on the build host, offline. ldso_core from 715290e13 with our SR10242 kept (`Space::open` may answer an
+error). Staged objects: rustc 1.101.0-nightly (76456a688 2026-10-25), cargo 1.101.0-nightly (cad07cf8e 2026-10-23), LLD
+23.1.4, all host x86_64-unknown-linux-musl. Library path as before.
+
+Refusals by name: **none**. No run printed a loader refusal.
+
+| run | exit | what it printed | wall | peak RSS |
+|---|---|---|---|---|
+| `rustc --version` | 0 | `rustc 1.101.0-nightly (76456a688 2026-10-25)` | 0.04 s | 39384 KiB |
+| `rustc -C codegen-units=1 -O hello.rs`, host `ld.lld` | 0 | the result printed `hello from rustc on ldso_core: sum=55` | 0.19 s | 154796 KiB |
+| the same, linked by the staged `rust-lld` under ldrun | 0 | the same line | 0.21 s | 157972 KiB |
+| `rustc --crate-type proc-macro pm.rs` | 0 | nothing | 0.15 s | 164820 KiB |
+| `rustc user.rs --extern pm=libpm.so` (dlopen) | 0 | the result printed `proc_macro: derived Hello for Probe` | 0.08 s | 137608 KiB |
+| `rustc bad.rs` (a type error, on purpose) | 1 | the normal diagnostic | 0.07 s | 130740 KiB |
+| `rust-lld -flavor gnu --version` | 0 | `LLD 23.1.4 (...f738f3b0...) (compatible with GNU linkers)` | 0.00 s | 21056 KiB |
+| `cargo --version` | 0 | `cargo 1.101.0-nightly (cad07cf8e 2026-10-23)` | 0.02 s | 16860 KiB |
+
+| object | bytes | type | e_phoff | RELRO | IRELATIVE relocations |
+|---|---|---|---|---|---|
+| `bin/rustc` | 9528 | DYN | 64 | yes | 0 |
+| `lib/librustc_driver-dee6c51b44641aa9.so` | 237877968 | DYN | 64 | yes | 0 |
+| `bin/cargo` | 47119328 | DYN | 64 | yes | 0 |
+| `rust-lld` | 165843672 | EXEC at 0x400000 to 0x8ee7e18 | 64 | yes | 0 |
+| `LIB/dyn/libc.so` (relinked by our recipe) | 1699024 | DYN | 64 | yes | 0 |
+
+So on musl neither the far program-header table nor IFUNC is met. libc.so starts with its RELRO locked.
+The loader's own host tests: 6 + 2 + 14 pass. `tests/toolchain.rs` fails here before it reaches the loader: its fixture
+`fixtures/gnu/build.sh` links the host's static glibc and ld.lld answers `duplicate symbol: __modf_avx` (this host's libc.a
+and libm.a both hold it).
