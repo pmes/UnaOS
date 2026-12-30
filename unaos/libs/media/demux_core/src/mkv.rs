@@ -29,7 +29,7 @@
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use crate::at::Fetch;
 use crate::read::Reader;
@@ -1171,11 +1171,54 @@ impl Spans {
 }
 
 /// DEMUXSIZE (SR10603): the damage a by-Cluster open and every [`crate::Demuxer::share`] of it passed over. Reading it twice adds nothing.
+/// And what of it ONE reader went past ([`Damage::here`]).
 #[derive(Clone, Default, Debug)]
-pub struct Damage(Arc<(AtomicBool, AtomicU64, AtomicU64)>);
+pub struct Damage(Arc<(AtomicBool, AtomicU64, AtomicU64)>, Arc<Here>);
+
+/// One reader's way: where the damage it met begins (the last [`HERE`] places, each as its byte + 1), its first packet since it was
+/// sought (the same; 0: none yet), and whether a packet after such a place, or the end, was handed out since.
+#[derive(Default, Debug)]
+struct Here {
+    met: [AtomicU64; HERE],
+    n: AtomicUsize,
+    first: AtomicU64,
+    past: AtomicBool,
+}
+/// More than the places one Cluster, or the way to the next, can have between two packets of a file that is still played.
+const HERE: usize = 16;
 
 impl Damage {
+    /// The same record for a reader of its own: what is known of the file, and nothing gone past.
+    pub(crate) fn share(&self) -> Damage {
+        let new = Here { n: AtomicUsize::new(self.1.n.load(Relaxed)), ..Here::default() };
+        new.met.iter().zip(&self.1.met).for_each(|(a, b)| a.store(b.load(Relaxed), Relaxed));
+        Damage(self.0.clone(), Arc::new(new))
+    }
+    /// The reader goes to another place.
+    pub(crate) fn sought(&self) {
+        self.1.first.store(0, Relaxed);
+        self.1.past.store(false, Relaxed);
+    }
+    /// The reader hands out the bytes at `pos`; `None`: it is at the end.
+    pub(crate) fn goes_by(&self, pos: Option<u64>) {
+        let (h, at) = (&*self.1, pos.map_or(u64::MAX, |p| p + 1));
+        let _ = h.first.compare_exchange(0, at, Relaxed, Relaxed);
+        if h.n.load(Relaxed) > 0 {
+            let first = h.first.load(Relaxed);
+            if h.met.iter().map(|m| m.load(Relaxed)).any(|m| m > first && m <= at) {
+                h.past.store(true, Relaxed);
+            }
+        }
+    }
+    /// This reader itself went past damage since it was last sought: not what lies before the place it was sought to, nor what it
+    /// has read ahead of its packets, nor what another reader met.
+    pub fn here(&self) -> bool {
+        self.1.past.load(Relaxed)
+    }
     fn add(&self, from: u64, to: u64, file: u64) {
+        if self.1.met.iter().all(|m| m.load(Relaxed) != from + 1) {
+            self.1.met[self.1.n.fetch_add(1, Relaxed) % HERE].store(from + 1, Relaxed);
+        }
         // the 64ths of the file whose middle was passed over
         let part = |i: u64| (file as u128 * (2 * i as u128 + 1) / 128) as u64;
         let bits = (0..64).filter(|&i| (from..to).contains(&part(i))).fold(0u64, |b, i| b | 1 << i);
@@ -1189,6 +1232,7 @@ impl Damage {
     /// A part of the film is missing, whatever its bytes were.
     pub fn note(&self) {
         self.0.0.store(true, Relaxed);
+        self.1.past.store(true, Relaxed);
     }
     /// The film ends before the file does: what follows is another recording, whose tracks are not this one's.
     pub fn other_kind(&self) -> bool {

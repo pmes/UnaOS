@@ -487,7 +487,7 @@ impl Demuxer {
             decode_time: self.decode_time.clone(),
             edits: self.edits.clone(),
             index: self.index.clone(),
-            lazy: self.lazy.clone(),
+            lazy: self.lazy.clone().map(Lazy::shared),
             paged: self.paged.as_ref().map(|p| p.share()), // DEMUX-READ-TABLE (SR1476): the tables through an Arc, never a copy
         }
     }
@@ -546,6 +546,7 @@ impl Demuxer {
     }
     /// DEMUXSIZE (SR10608): an index open whose window no longer begins at the first span reads that span again at the next packet.
     pub fn rewind(&mut self) {
+        self.sought();
         self.pos = 0;
         if let Some(lz) = self.lazy.as_mut().filter(|lz| lz.cut || lz.loaded.start > 0) {
             self.order.clear();
@@ -836,6 +837,23 @@ struct Lazy {
     ended: Option<(u64, i64)>,
     /// DEMUXSIZE (SR10603): where each track begins, once it was asked; one record for every share of the open.
     firsts: Arc<Vec<AtomicI64>>,
+}
+
+impl Lazy {
+    /// For another reader: the damage it goes past is its own ([`mkv::Damage::here`]).
+    fn shared(mut self) -> Lazy {
+        if let SpanReader::Mkv(mkv::Spans { probe: Some(p), .. }) = &mut self.reader {
+            p.hurt = p.hurt.share();
+        }
+        self
+    }
+    /// The damage record of a by-Cluster open.
+    fn hurt(&self) -> Option<&mkv::Damage> {
+        match &self.reader {
+            SpanReader::Mkv(sp) => sp.probe.as_ref().filter(|p| p.trust).map(|p| &p.hurt),
+            _ => None,
+        }
+    }
 }
 
 /// DEMUXSIZE (SR10602): one span read: its samples per track, or (more than [`EXPAND_MAX`] of a stated size) their runs.
@@ -1386,10 +1404,14 @@ impl Demuxer {
     /// DEMUXSIZE (SR10603): the damage passed over (by Cluster it does not end the film) by this demuxer or any [`Demuxer::share`]
     /// of it, at the open too. `None`: another kind of open, where damage is an error or ends the stream.
     pub fn damage(&self) -> Option<mkv::Damage> {
-        match &self.lazy.as_ref()?.reader {
-            SpanReader::Mkv(sp) => sp.probe.as_ref().filter(|p| p.trust).map(|p| p.hurt.clone()),
-            _ => None,
-        }
+        self.lazy.as_ref()?.hurt().cloned()
+    }
+    /// The cursor hands out the bytes at `pos` (`None`: the end), or (`sought`) was moved.
+    pub(crate) fn went(&self, pos: Option<u64>) {
+        self.lazy.iter().filter_map(Lazy::hurt).for_each(|h| h.goes_by(pos));
+    }
+    fn sought(&self) {
+        self.lazy.iter().filter_map(Lazy::hurt).for_each(mkv::Damage::sought);
     }
 
     /// SR1474: visited Cluster `k` read into samples (its end recorded), checked as any span is.
@@ -1529,6 +1551,7 @@ impl Demuxer {
     /// Cluster with no probe (no Cluster can start earlier: every resync starts at or after it).
     /// DEMUXSIZE (SR10603): `false`: no such keyframe within `within` bytes back; the window is then the target's own Cluster.
     fn load_at_probed(&mut self, track_index: usize, target_ns: i64, within: u64) -> Result<bool, Error> {
+        self.sought();
         self.heed_cut();
         self.thin();
         let cued = if self.index.is_empty() { None } else { self.cued(track_index, target_ns)? };

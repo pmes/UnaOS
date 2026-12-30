@@ -637,3 +637,55 @@ fn tables_over_the_opens_read_are_too_large() {
     let e = Demuxer::open_indexed_at(Src::new(f, 32 << 10), OpenOptions { open_read: 100 << 10, ..opts(1 << 12) }).map(drop).unwrap_err();
     assert_eq!(e.why(), demux_core::Why::TooLarge, "{e}");
 }
+
+/// R6 of the review of 5ee63d501: whose damage it is. A reader went past it only when a packet behind it, or the end, was handed out
+/// since it was sought: not a reader of what lies before it (the window read ahead or not), nor one sought behind it, nor another's.
+#[test]
+fn damage_is_told_to_the_reader_that_went_past_it() {
+    const S: i64 = 1_000_000_000;
+    let good = film(&MkvOptions { cluster_blocks: 25, ..Default::default() }, 25);
+    let at = clusters(&good);
+    let k = at.len() / 2;
+    let whole = Demuxer::open(good.clone()).expect("opens");
+    let time = |s: &demux_core::Sample| whole.tracks()[s.track_index].to_ns(s.pts);
+    // the head of a Block in the middle of a Cluster; and a Cluster's own
+    let block = whole.samples().iter().find(|s| s.offset as usize > at[k] + 5000).expect("a block").offset as usize;
+    let head = (block - 12..block).rev().find(|&i| good[i] == 0xA3).expect("its head");
+    let last = whole.samples().iter().rfind(|s| (s.offset as usize) < at[k]).map(time).expect("one");
+    let next = whole.samples().iter().find(|s| s.offset as usize > at[k + 1]).map(time).expect("one");
+    for (name, f) in [("in a Cluster", ff(&good, head, 512)), ("a Cluster's head", ff(&good, at[k], 64))] {
+        let d = held(f);
+        let here = |d: &Demuxer| d.damage().expect("by Cluster").here();
+        for ti in 0..2 {
+            let run = |from: i64, to: i64| {
+                let mut r = d.share();
+                assert!(!here(&r), "{name}");
+                r.try_seek_track(ti, from).expect("seeks").expect("a key");
+                while let Some(s) = r.try_next_of(ti).expect("reads") {
+                    if r.tracks()[ti].to_ns(s.pts) >= to {
+                        break;
+                    }
+                }
+                here(&r)
+            };
+            assert!(!run(0, last - S / 2), "{name}, track {ti}: before it");
+            assert!(run(0, next + S), "{name}, track {ti}: over it");
+            assert!(run(0, i64::MAX), "{name}, track {ti}: all of it");
+            assert!(!run(next + S, i64::MAX), "{name}, track {ti}: behind it");
+            assert!(!run(0, S), "{name}, track {ti}: before it, now that it is known");
+        }
+        assert!(hurt(&d) && !here(&d), "{name}: the open knows it, and its own cursor did not move");
+        // one reader, sought over and over
+        let mut r = d.share();
+        packets(&mut r, usize::MAX);
+        assert!(here(&r), "{name}");
+        r.try_seek_track(0, next + S).expect("seeks");
+        packets(&mut r, 20);
+        assert!(!here(&r), "{name}: sought behind it");
+        r.rewind();
+        packets(&mut r, 20);
+        assert!(!here(&r), "{name}: rewound");
+        packets(&mut r, usize::MAX);
+        assert!(here(&r), "{name}: and over it again");
+    }
+}

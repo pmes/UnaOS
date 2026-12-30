@@ -494,8 +494,12 @@ impl crate::Demuxer {
         }
         // DEMUXSEEK (SR200): an indexed open reads the next span at the window's end (a Cluster of no block is passed over)
         while self.pos >= self.order.len() && self.lazy.is_some() && self.load_next()? {}
-        let Some(&s) = self.order.get(self.pos) else { return Ok(None) };
+        let Some(&s) = self.order.get(self.pos) else {
+            self.went(None);
+            return Ok(None);
+        };
         let p = self.packet_of(s)?;
+        self.went(Some(s.offset));
         self.pos += 1;
         Ok(Some(p))
     }
@@ -525,6 +529,7 @@ impl crate::Demuxer {
             }
             while let Some(&s) = self.order.get(self.pos) {
                 self.pos += 1;
+                self.went(Some(s.offset));
                 if s.track_index == ti {
                     return Ok(Next::Sample(s));
                 }
@@ -535,6 +540,7 @@ impl crate::Demuxer {
                 }
             }
             if self.lazy.is_none() || !self.load_next()? {
+                self.went(None);
                 return Ok(Next::End);
             }
         }
