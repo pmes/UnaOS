@@ -9573,6 +9573,7 @@ pub mod preemptoff {
             return;
         }
         const BOUND_MS: u64 = 200;
+        let ticks = || percpu::this_cpu().ticks.load(Ordering::Relaxed);
         let want = 2 * QUANTUM_TICKS as u64 + 1;
         disable();
         let cpu = this_cpu();
@@ -9584,23 +9585,23 @@ pub mod preemptoff {
         let tid0 = SCHED[cpu].current_tid.load(Ordering::Relaxed);
         let sw0 = ACCT[cpu].ctx_switches.load(Ordering::Relaxed);
         let f0 = FIRED[cpu].load(Ordering::Relaxed);
-        let t0 = percpu::this_cpu().ticks.load(Ordering::Relaxed);
+        let t0 = ticks();
         let m0 = crate::arch::ms();
-        while percpu::this_cpu().ticks.load(Ordering::Relaxed).wrapping_sub(t0) < want
+        while ticks().wrapping_sub(t0) < want
             && crate::arch::ms().wrapping_sub(m0) < BOUND_MS
         {
             core::hint::spin_loop();
         }
-        let held_ticks = percpu::this_cpu().ticks.load(Ordering::Relaxed).wrapping_sub(t0);
+        let held_ticks = ticks().wrapping_sub(t0);
         let switched = (this_cpu() != cpu) as u64
             + ACCT[cpu].ctx_switches.load(Ordering::Relaxed).wrapping_sub(sw0)
             + (SCHED[cpu].current_tid.load(Ordering::Relaxed) != tid0) as u64;
         let pending = PENDING[cpu].load(Ordering::Relaxed);
         enable();
         // The deferred switch comes with this CPU's next tick: the wait counts ticks, for a busy host may hold them back.
-        let (m1, t1) = (crate::arch::ms(), percpu::this_cpu().ticks.load(Ordering::Relaxed));
+        let (m1, t1) = (crate::arch::ms(), ticks());
         while FIRED[cpu].load(Ordering::Relaxed) == f0
-            && (percpu::this_cpu().ticks.load(Ordering::Relaxed).wrapping_sub(t1) < want || crate::arch::ms().wrapping_sub(m1) < BOUND_MS)
+            && ticks().wrapping_sub(t1) < want
             && crate::arch::ms().wrapping_sub(m1) < 25 * BOUND_MS
         {
             core::hint::spin_loop();

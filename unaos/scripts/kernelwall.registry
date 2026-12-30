@@ -866,6 +866,7 @@ mitem fs/removable.rs::unfinished kernel -- the sticks a Log Out could not finis
 mitem fs/users.rs::lost_later kernel -- what a Log Out could not save, told at the next sign-in (SR10509)
 mitem tests.rs::off_pump kernel -- a boot battery the pump comes to runs on the fixture task (SR10540)
 mitem tests.rs::disk_turn kernel -- the disk turn, asked from a fixture body (SR10505)
+mitem tests.rs::unjudged kernel -- a self-test asks whether this image can judge it and says NOT RUN (SR10716)
 mitem drivers/block.rs::ahci_info_port kernel -- the SATA disk on a port
 mitem fs/removable.rs::settle kernel -- what was written to a stick is finished at Log Out (SR10498)
 mitem fs/unafs.rs::view_on kernel -- a UnaFS volume opened to be read only (SR10501)
@@ -1207,7 +1208,7 @@ group AETHER ceiling=11060
 group AULE ceiling=100970
 group CAMERA ceiling=28020
 group COMSCAN ceiling=261501
-group DESKTOP ceiling=4822437
+group DESKTOP ceiling=4822413
 group FACET ceiling=66479
 group GEODE ceiling=13056
 group HOLOCRON ceiling=250586
@@ -1227,7 +1228,7 @@ group TESTS ceiling=320681
 group VEIN ceiling=10796
 group VUG ceiling=17424
 group ZIRCON ceiling=173373
-total app-debt-size=8505911
+total app-debt-size=8505887
 
 # ── includes reaching outside crates/kernel/src (data: a row each; code: only the seeded ones, size-ratcheted) ──
 include unaos/crates/kernel/src/arch/aarch64/syscall.rs :: concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/user_blob.bin") -- the ring-3 test blob the aarch64 kernel carries (data, built by arroyo before the kernel)
