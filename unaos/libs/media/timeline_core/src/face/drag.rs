@@ -196,7 +196,7 @@ pub fn release(input: &Input, st: &mut State, ed: &mut EditorState, at: &At) -> 
 pub fn scroll(input: &Input, st: &mut State, ed: &mut EditorState, l: &Layout) -> Option<bool> {
     let Input::Scroll { dy } = *input else { return None };
     st.wheel += dy;
-    let steps = libm::trunc(st.wheel / WHEEL_STEP);
+    let steps = math_core::trunc(st.wheel / WHEEL_STEP);
     if steps == 0.0 {
         return Some(false);
     }

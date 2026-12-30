@@ -199,8 +199,9 @@ pub enum Thumb {
     /// THUMB-HEIC (LEDGER SR1680): a photo by the small picture its camera stored beside it, which can be older than an
     /// edited photo; nothing replaces it, and the card says what it is. `of`: the photo's own size, as above.
     Stored { pic: Rgba, of: Option<(u32, u32)> },
-    /// A sound's strip (one height 0..=255 per window) and its length.
-    Strip { peaks: Vec<u8>, length_ns: Option<u64> },
+    /// A sound's strip (one height 0..=255 per window) and its length. `window_us`: how long a stretch of the sound each height was drawn of, in
+    /// microseconds: [`Caps::window_ms`], or less where the sound is faster than [`strip::MAX_RATE`] (LEDGER SR2115).
+    Strip { peaks: Vec<u8>, length_ns: Option<u64>, window_us: u32 },
     /// A sound's length only (no way to seek into it within the cap).
     Length(u64),
     /// No picture: the card's words only.

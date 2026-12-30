@@ -42,8 +42,9 @@ fn a_window_is_held_to_its_bytes() {
 #[test]
 fn a_strip_is_drawn_at_any_rate() {
     let of = |rate| make(Kind::Sound, Arc::new(wav(rate)), &Caps::HOST, &Arc::new(AtomicBool::new(false)), &mut common::TestHost::new());
-    for rate in [8_000, 192_000, thumb_core::strip::MAX_RATE, thumb_core::strip::MAX_RATE + 1, 2_822_400] {
-        assert!(matches!(of(rate), Thumb::Strip { ref peaks, .. } if peaks.len() == Caps::HOST.windows as usize), "{rate}: {:?}", of(rate));
+    // SR2115: how long a stretch each height is of: a quarter of a second, or what 192,000 frames are at a faster rate.
+    for (rate, us) in [(8_000, 250_000), (192_000, 250_000), (thumb_core::strip::MAX_RATE, 250_000), (thumb_core::strip::MAX_RATE + 1, 249_999), (2_822_400, 68_027)] {
+        assert!(matches!(of(rate), Thumb::Strip { ref peaks, window_us, .. } if peaks.len() == Caps::HOST.windows as usize && window_us == us), "{rate}: {:?}", of(rate));
     }
     // 65,536 frames at this rate are 15 us of sound: no strip can be placed in it, and its length is all there is to say.
     eprintln!("{:?}", of(u32::MAX));

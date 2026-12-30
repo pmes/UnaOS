@@ -1,0 +1,35 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=0
+circle pl sketch=s1 centre=s1p1 r=50
+extrude imp sketch=s1 outer=pl dir=[0 0 1] length=4
+sketch s2 o=[0 0 4] z=[0 0 1] x=[1 0 0]
+point s2p2 sketch=s2 x=0 y=0
+circle hb sketch=s2 centre=s2p2 r=12
+extrude hub sketch=s2 outer=hb dir=[0 0 1] length=20 as=join into=imp
+fillet nose on=hub edges=[[edge [operand 1 [extrude cap_end 0 0]] [operand 1 [swept extrude hb]]]] r=5
+sketch s3 o=[0 0 4] z=[0 0 1] x=[1 0 0]
+point s3p3 sketch=s3 x=8.539655856917 y=1.16214597617
+point s3p4 sketch=s3 x=9.460344143083 y=-1.16214597617
+line v0 sketch=s3 a=s3p3 b=s3p4
+point s3p5 sketch=s3 x=-3.889636006333 y=32.540087332769
+arc v1 sketch=s3 centre=s3p5 r=36.25 start=-1.193643054745 end=0.121154631481
+point s3p6 sketch=s3 x=32.094642453214 y=36.921206338887
+point s3p7 sketch=s3 x=29.612968076694 y=36.619060200534
+line v2 sketch=s3 a=s3p6 b=s3p7
+point s3p8 sketch=s3 x=-3.889636006333 y=32.540087332769
+arc v3 sketch=s3 centre=s3p8 r=33.75 start=-1.193643054745 end=0.121154631481
+extrude vane sketch=s3 outer=v0 dir=[0 0 1] length=14 as=join into=imp
+pattern vanes of=vane kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=6
+fillet feet on=vanes edges=[[edge [extrude cap_end 0 0] [operand 1 [swept extrude v1]]] [edge [extrude cap_end 0 0] [operand 1 [swept extrude v3]]] [edge [extrude cap_end 0 0] [operand 1 [instance 1 [swept extrude v1]]]] [edge [extrude cap_end 0 0] [operand 1 [instance 1 [swept extrude v3]]]] [edge [extrude cap_end 0 0] [operand 1 [instance 2 [swept extrude v1]]]] [edge [extrude cap_end 0 0] [operand 1 [instance 2 [swept extrude v3]]]] [edge [extrude cap_end 0 0] [operand 1 [instance 3 [swept extrude v1]]]] [edge [extrude cap_end 0 0] [operand 1 [instance 3 [swept extrude v3]]]] [edge [extrude cap_end 0 0] [operand 1 [instance 4 [swept extrude v1]]]] [edge [extrude cap_end 0 0] [operand 1 [instance 4 [swept extrude v3]]]] [edge [extrude cap_end 0 0] [operand 1 [instance 5 [swept extrude v1]]]] [edge [extrude cap_end 0 0] [operand 1 [instance 5 [swept extrude v3]]]]] r=1
+hole bore on=imp face=[extrude cap_start 0 0] at=[0 0] d=10 depth=thru
+sketch s4 o=[0 0 -1] z=[0 0 1] x=[1 0 0]
+point s4p9 sketch=s4 x=0 y=-1.5
+point s4p10 sketch=s4 x=6.4 y=-1.5
+point s4p11 sketch=s4 x=6.4 y=1.5
+point s4p12 sketch=s4 x=0 y=1.5
+line k0 sketch=s4 a=s4p9 b=s4p10
+line k1 sketch=s4 a=s4p10 b=s4p11
+line k2 sketch=s4 a=s4p11 b=s4p12
+line k3 sketch=s4 a=s4p12 b=s4p9
+extrude key sketch=s4 outer=k0 dir=[0 0 1] length=27 as=cut into=imp

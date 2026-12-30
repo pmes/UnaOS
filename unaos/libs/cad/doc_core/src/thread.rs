@@ -7,8 +7,9 @@
 //! `on`'s finished body carries an ISO metric thread. NO GEOMETRY: the body, its volume, its mesh and its STEP file are the plain
 //! cylinder's; a face draws the note as a fine line with its words beside it, and a study says that the thread is not modelled.
 //!
-//! WHAT IT CHECKS. A shaft must be the thread's own diameter d; a hole between the minor diameter and the tap drill d - P, both
-//! counted; else it is refused with the figure wanted. The line stands at the BASIC MINOR DIAMETER of the ISO basic profile (its D1),
+//! WHAT IT CHECKS. A shaft must be the thread's own diameter d; a hole between the minor diameter and the tap drill ([`tap`]),
+//! both counted; else it is refused with the figure wanted. TAP-DRILL (LEDGER SR1990): the tap drill is d - P, and where P is 1.25 the next tenth up, 6.8 mm for
+//! M8, as the drill charts give it (recalled). The largest minor diameter a class allows (ISO 965) is not held here, so no hole is checked against it. The line stands at the BASIC MINOR DIAMETER of the ISO basic profile (its D1),
 //! d - 2 (5/8) (sqrt(3) / 2) P = d - 1.0825 P: the crest of a nut's thread, not a bolt's root, which is deeper (d - 1.2269 P).
 //! `pitch=` absent: the coarse pitch. A fine one is given in mm and is one of the size's own (THREADS-FINE, LEDGER SR1692: a table recalled
 //! from ISO 261); any other is refused with the ones there are.
@@ -42,11 +43,17 @@ pub fn minor(d: f64, p: f64) -> f64 {
     d - 1.25 * (libm::sqrt(3.0) / 2.0) * p
 }
 
+/// The widest hole a thread `d` wide of pitch `p` is tapped in: d - p. That ends in .75 where the pitch is 1.25, which no chart gives: they round it up to the next
+/// tenth (SR1990, recalled). Where d - p ends in .25 they round down, which is within it.
+pub fn tap(d: f64, p: f64) -> f64 {
+    d - p + if (p - 1.25).abs() <= 1e-9 { 0.05 } else { 0.0 }
+}
+
 /// The coarse thread a round face `d` wide takes: a shaft its own size, a hole the one whose minor diameter and tap drill it lies between.
 pub fn fits(d: f64, inside: bool, tol: Tol) -> Option<&'static Thread> {
     METRIC.iter().find(|t| match inside {
         false => (t.nominal_mm - d).abs() <= tol.lin,
-        true => d >= minor(t.nominal_mm, t.pitch_mm) - tol.lin && d <= t.nominal_mm - t.pitch_mm + tol.lin,
+        true => d >= minor(t.nominal_mm, t.pitch_mm) - tol.lin && d <= tap(t.nominal_mm, t.pitch_mm) + tol.lin,
     })
 }
 
@@ -132,9 +139,10 @@ pub(crate) fn place(id: &str, on: &str, b: &Brep, f: u32, c: &Callout, tol: Tol)
     let mm = |x: f64| f64_text(libm::round(x * 1e3) / 1e3);
     let takes = || fits(wide, inside, tol).map(|t| format!(", or call it {}", t.name)).unwrap_or_default();
     if inside {
-        if wide < low - tol.lin || wide > d - p + tol.lin {
-            let (lo, hi) = (libm::ceil(low * 1e3 - 1e-6) / 1e3, d - p);
-            return Err(format!("{} is tapped in a hole {} to {} mm wide, and this one is {} mm; bore it {} mm{}", c.text(), f64_text(lo), mm(hi), mm(wide), mm(hi), takes()));
+        if wide < low - tol.lin || wide > tap(d, p) + tol.lin {
+            let (lo, hi) = (libm::ceil(low * 1e3 - 1e-6) / 1e3, tap(d, p));
+            let why = if hi > d - p + tol.lin { format!(" ({} - {} is {}, and the drill charts give {})", mm(d), mm(p), mm(d - p), mm(hi)) } else { String::new() };
+            return Err(format!("{} is tapped in a hole {} to {} mm wide{why}, and this one is {} mm; bore it {} mm{}", c.text(), f64_text(lo), mm(hi), mm(wide), mm(hi), takes()));
         }
     } else if (wide - d).abs() > tol.lin {
         return Err(format!("{} is cut on a shaft {} mm wide, and this one is {} mm; make it {} mm{}", c.text(), mm(d), mm(wide), mm(d), takes()));

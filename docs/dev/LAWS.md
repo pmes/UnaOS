@@ -114,12 +114,21 @@ seat. Peter's own words are never paraphrased here: they live verbatim in
   once per staged image, the named doc update.
 - **Commit only on your own track or executor branch.** Message `subsystem: imperative summary`
   plus the model's `Co-Authored-By`; a message carrying code goes through `git commit -F`.
-- **The seat never pushes; Peter does.** Name every push he will need in your first turn, batched,
-  including pushes for commits not yet written. Before announcing any sha: `flatpak-spawn --host git
-  ls-remote --heads origin` and `git log --oneline -1 <sha>` (in-sandbox `ls-remote` dies on
-  publickey). A locally readable object is not a pushed one: the worktrees share one object store.
-  An unpushed sha is not a deliverable (Peter 2026-08-03). Re-fetch before reporting a push as
-  outstanding.
+- **Only `main` is protected: neither seat pushes it; Peter does** (R150, R151). Name every push to `main` he will need in
+  your first turn, batched. **Every other branch is pushed by the seat that owns it** (R143, R149): a seat process pushes
+  each live work branch every few minutes, fast-forward only, never forced; an executor's work is not reported as done
+  while its tip is unpushed, and at every hand-back the seat checks the tip is on the remote (`git ls-remote`; on the bench
+  through `flatpak-spawn --host`, since in-sandbox `ls-remote` dies on publickey). A locally readable object is not a pushed
+  one: the worktrees share one object store. An unpushed sha is not a deliverable (Peter 2026-08-03), work in progress
+  included. Re-fetch before reporting a push as outstanding.
+- **A machine can die at any minute** (R149). Commit small and before every long run; a long run writes its progress to a
+  committed file. Nothing lives only in scratch: designs, measurements, review records, the seat's log and notes for Peter
+  or the other seat are committed in the tree. Uncommitted work counts as not done in a hand-back. After a restart the seat
+  restarts the pusher first and lists what was lost before rebuilding anything.
+- **A branch belongs to the session or executor that made it** (R152). Nobody else commits on it, pushes it, resets it,
+  deletes it or merges into it; the other seat's branches are read by sha and never written. To change something there,
+  send a note. **Pushed is not reviewed:** a branch on the remote may be mid-work; it is reviewed only when a note gives
+  its sha as reviewed, and whoever cites it names the sha read.
 - **Any sentence containing a remote sha or an owed count is an announce:** re-derive it that turn
   or replace it with a predicate (`git merge-base --is-ancestor <sha> <fresh-ref>`). `ls-remote`
   answers value; `git reflog show origin/<b> --date=iso` answers movement. Refs older than a minute

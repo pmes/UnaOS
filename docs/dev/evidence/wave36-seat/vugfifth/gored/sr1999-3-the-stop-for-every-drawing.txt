@@ -1,0 +1,14 @@
+sr1999-3-the-stop-for-every-drawing
+unaos/libs/cad/brep_core/src/tess.rs
+-                 let got = earcut(&rings[0], &rings[1..])
++                 if rings.iter().map(Vec::len).sum::<usize>() > CROSSED { return Err(PassErr::Crossed(f.id, usize::MAX)); }
+                let got = earcut(&rings[0], &rings[1..])
+cargo test -p brep_core --test near_outlines many
+rc=101 RED; undone, bytes the same (sha256 42b2c443be18ae04)
+
+test a_face_of_many_points_is_drawn ... FAILED
+thread 'a_face_of_many_points_is_drawn' (493) panicked at unaos/libs/cad/brep_core/tests/near_outlines.rs:108:48:
+called `Result::unwrap()` on an `Err` value: Triangulation { face: Id(1521) }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.07s
+error: test failed, to rerun pass `-p brep_core --test near_outlines`
+error: 1 target failed:

@@ -164,7 +164,7 @@ impl core::fmt::Display for CodecError {
 }
 
 // `core::error::Error` is re-exported as `std::error::Error` under std, so this
-// single impl satisfies thiserror's `#[from]` in both std and no_std builds.
+// single impl serves both std and no_std builds.
 impl core::error::Error for CodecError {}
 
 impl From<DecodeError> for CodecError {

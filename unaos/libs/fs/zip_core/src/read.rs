@@ -97,6 +97,7 @@ impl Entry<'_> {
             return Err(Refusal::TooLarge { name: self.name.to_string(), size: self.size });
         }
         let out = match self.method {
+            Method::Stored if self.compressed.len() as u64 != self.size => return Err(Refusal::SizeMismatch { name: self.name.to_string() }), // before it is copied (SR2110)
             Method::Stored => self.compressed.to_vec(),
             Method::Deflated => {
                 let mut src = Src { d: self.compressed, p: 0 };

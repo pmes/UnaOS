@@ -1,0 +1,14 @@
+sr1998-2-always-the-rims-road
+unaos/libs/cad/brep_core/src/fillet/mod.rs
+- Err(_) if one_rim => {}
++ _ if one_rim => {}
+cargo test -p brep_core --test rim_opened every_arc
+rc=101 RED; undone, bytes the same (sha256 d4364c3767467116)
+
+test every_arc_listed_where_the_seam_parts_them ... FAILED
+thread 'every_arc_listed_where_the_seam_parts_them' (17600) panicked at unaos/libs/cad/brep_core/tests/rim_opened.rs:252:5:
+assertion `left == right` failed: a blend for each arc, as it was
+  left: 1
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.30s
+error: test failed, to rerun pass `-p brep_core --test rim_opened`
+error: 1 target failed:

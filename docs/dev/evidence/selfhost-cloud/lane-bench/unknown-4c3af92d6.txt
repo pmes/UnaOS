@@ -1,0 +1,97 @@
+una-lane: unaos/crates/kernel/src/arch/x86_64/linuxabi holds 96 things the lane does not understand (cure: hand.tsv, or the reader):
+  sys.rs:429: fn do_read changed since hand.tsv `0,17` was written (2d27fc6d685854df -> 82ef9055dcc0fd57). Read it; the line said: read | at most 1 MiB a call; a descriptor opened by path reads what is at that path now
+  sys.rs:490: fn do_write changed since hand.tsv `1,18` was written (51dde97a90d5ef25 -> 5de39d378c243b87). Read it; the line said: write | at most 1 MiB a call
+  sys.rs:504: fn write_desc changed since hand.tsv `desc-write` was written (34632bc4e764a07b -> 71dc6d32056b6740). Read it; the line said: note | a pipe takes what fits and returns, also when blocking; a file that is gone answers EIO
+  sys.rs:574: fn iov_io changed since hand.tsv `19,20` was written (548a739893fdd4f9 -> 277d66c5de452517). Read it; the line said: iov | each element clamped to 1 MiB; ends at the first short one
+  sys.rs:308: fn do_open changed since hand.tsv `2,257` was written (99229f662b38aabc -> 704deb51e885399b). Read it; the line said: open | EACCES for a write outside /home/<user>/; no O_NOFOLLOW, O_TMPFILE, O_PATH, O_SYNC (dropped); O_TRUNC unlinks and creates anew
+  sys.rs:873: fn may_write changed since hand.tsv `write-rule` was written (af86b3e99748141c -> cba89560270c48c6). Read it; the line said: note | only under the session user's home
+  sys.rs:72: fn home_prefix changed since hand.tsv `home` was written (7d7106ed45d9e9b6 -> 444c1a1c52a62213). Read it; the line said: note | /home/<user>/ of the logged-in user
+  sys.rs:137: fn resolve changed since hand.tsv `path` was written (912c222868901bb2 -> 18aa627c334750e1). Read it; the line said: note | a path is normalised by its letters, at most 4096 bytes
+  sys.rs:387: fn put_stat changed since hand.tsv `4,5,6,262` was written (e00bb53d567fbc6b -> 8d890f4c6d5cb6b5). Read it; the line said: stat | mode 0644 or 0755 always (no execute bit), link count 1, owner 0, all three times 0
+  hand.tsv `stat-path`: fn stat_path is not in sys.rs (nor alone elsewhere) in this copy
+  hand.tsv `stat-fd`: fn fstat is not in sys.rs (nor alone elsewhere) in this copy
+  sys.rs:402: fn ino_of changed since hand.tsv `ino` was written (8fcc01a236eefaba -> fbe9b53629295658). Read it; the line said: note | an inode number is a hash of the path: it changes with a rename
+  sys3.rs:242: fn statx changed since hand.tsv `332` was written (03bea63e56f6ffbe -> c78b8a8661b8dc68). Read it; the line said: stat | times in whole seconds by path and 0 by descriptor; mask 0x7ff; same modes as stat
+  sys3.rs:205: fn fd_meta changed since hand.tsv `statx-fd` was written (71615ccedd0cc581 -> edc5be9b3e12038c). Read it; the line said: note | the descriptor's view for statx
+  sys.rs:990: this arm changed since hand.tsv `3` was written (24995a6ed7af3aec -> 517ed77b1083d3bc). Read it; the line said: linux | close
+  sys.rs:652: fn do_lseek changed since hand.tsv `8` was written (98cf87239227ec9f -> b9bd809542da6e14). Read it; the line said: lseek | SET, CUR and END only; a directory only to 0
+  vm.rs:917: fn mmap changed since hand.tsv `9` was written (d2112fd1713c6ad1 -> 2bf4572500ddf2f7). Read it; the line said: mmap | EACCES for writable and executable; the address hint is ignored; MAP_FIXED only inside its windows
+  vm.rs:1031: fn mprotect changed since hand.tsv `10` was written (ee17ba265eefc357 -> 0622d124182a1bea). Read it; the line said: mprotect | EACCES for writable and executable
+  vm.rs:1016: fn munmap changed since hand.tsv `11` was written (1f3f85882fa13ed1 -> 5a0564b40c678a98). Read it; the line said: linux | munmap
+  vm.rs:1133: fn brk changed since hand.tsv `12` was written (8e37d0b7975307d3 -> b9ccc4ad82ef9931). Read it; the line said: linux | brk, up to 1008 MiB
+  vm.rs:1080: fn msync changed since hand.tsv `26` was written (fbe578c3b52bfb7d -> de0a5bdf0b827ce8). Read it; the line said: msync | writes the pages of a shared map to the file; no device flush
+  sys.rs:1186: this arm changed since hand.tsv `74,75` was written (07fc0807b4bd06fd -> 2881ec60a52c73f6). Read it; the line said: fsync | 0 at once: writes went through the volume already. Bench (47), not read in our copy: theirs writes back mapped pages (and the directory entry on FAT) and flushes no device
+  vm.rs:1056: fn madvise changed since hand.tsv `28` was written (5e2bdbaeed82608e -> 08c92f1f1baa583f). Read it; the line said: madvise | DONTNEED and FREE drop the pages; every other advice answers 0
+  vm.rs:378: fn populate changed since hand.tsv `page` was written (9d482c34068c6efc -> c4f80997eae49b12). Read it; the line said: note | a page of a file that is gone reads as zeroes; past its end SIGBUS
+  remap.rs:67: fn mremap changed since hand.tsv `25` was written (fa5eaafc1c2f7139 -> 19a2e5009124fae6). Read it; the line said: linux | mremap
+  signal.rs:137: fn sigaction changed since hand.tsv `13` was written (a391ed29b19aec1b -> e4089c30705712e1). Read it; the line said: linux | rt_sigaction
+  signal.rs:177: fn sigprocmask changed since hand.tsv `14` was written (2dcb6eb3e4f375dc -> 1747f9e85e69c3dc). Read it; the line said: sigmask | one mask for the whole process
+  signal.rs:391: fn sigreturn changed since hand.tsv `15` was written (08d98ff5141cab0b -> 55ba16ce66b739f2). Read it; the line said: sigreturn | rt_sigreturn
+  signal.rs:213: fn sigsuspend changed since hand.tsv `130` was written (239e9efd96ed876f -> 95e754981a9a4095). Read it; the line said: linux | rt_sigsuspend
+  signal.rs:312: fn deliver changed since hand.tsv `deliver` was written (ecdfde2e579d5309 -> 27fce91fb7932b7e). Read it; the line said: note | a handler is entered at the end of a system call only
+  signal.rs:278: fn interrupts changed since hand.tsv `interrupts` was written (bade82fd6b10337e -> 6ce784447b204093). Read it; the line said: note | any thread waiting in a call takes a signal of the process
+  signal.rs:236: fn post changed since hand.tsv `post` was written (85079bd5bc98844e -> 1dd41e4c0d8c7ef0). Read it; the line said: note | a signal is queued for the process, one of a kind
+  sys.rs:1024: this arm changed since hand.tsv `16` was written (e42bff729a70f42e -> 6a4079e3d879dba2). Read it; the line said: ioctl | a terminal's TCGETS and TIOCGWINSZ; everything else ENOTTY, FIONBIO on a pipe with it
+  sys.rs:1024: this arm changed since hand.tsv `16/0x5401` was written (e42bff729a70f42e -> 6a4079e3d879dba2). Read it; the line said: ioctl | TCGETS on the console: 36 zero bytes
+  sys.rs:1024: this arm changed since hand.tsv `16/0x5413` was written (e42bff729a70f42e -> 6a4079e3d879dba2). Read it; the line said: ioctl | TIOCGWINSZ on descriptors 0 to 2 whatever they are, and on the console
+  sys.rs:856: fn do_access changed since hand.tsv `21,269` was written (9679fd9c995c49c2 -> 27aae32f96d1f36c). Read it; the line said: access | there, and for writing under the home; no other permission exists
+  thread.rs:604: fn wait changed since hand.tsv `202/0,202/1,202/3,202/4,202/9,202/10` was written (1df7e0de78a9afbb -> 67c0fe98e7ffac6f). Read it; the line said: linux | WAIT and WAIT_BITSET deadlines are uptime on every clock
+  proc.rs:347: fn fork changed since hand.tsv `57,58` was written (30339633eb17f61c -> 6e2ded8a572b5728). Read it; the line said: clone | copy on write; the parent does not wait for a vfork; EAGAIN at 16 processes
+  thread.rs:234: fn clone_thread changed since hand.tsv `threads` was written (f79fef2d003461c0 -> eca6ca8a40e6b622). Read it; the line said: note | EAGAIN at 12 threads of a session that are not the first of their process
+  thread.rs:368: fn on_exit changed since hand.tsv `exit` was written (86a071c242294f55 -> 768db4ea5c85f10a). Read it; the line said: note | a thread's end clears its word and wakes one waiter
+  proc.rs:450: fn execve changed since hand.tsv `59` was written (7a59207f89b0b0e0 -> fb871b48a17711f1). Read it; the line said: execve | at most 256 arguments and 256 names, 256 KiB each list; not ELF is ENOEXEC; no execute bit is asked for
+  proc.rs:429: fn read_strv changed since hand.tsv `strings` was written (4662fbe90279a895 -> ab06c44b89b7fdcd). Read it; the line said: note | E2BIG past the bounds, EFAULT for one string of 32768 bytes or more
+  exec.rs:70: fn image changed since hand.tsv `image` was written (5aa4d3b0d69bb756 -> 2b870e4189dfc2c3). Read it; the line said: note | the head of a static program
+  ldso.rs:234: fn load changed since hand.tsv `ldso` was written (72b668bd49e96e65 -> 0cec26a0bbea4bf9). Read it; the line said: note | a program with an interpreter goes through UnaOS's own loader
+  sys.rs:1111: this arm changed since hand.tsv `80` was written (002defcfc42cb89b -> 5be551c2cf08f71d). Read it; the line said: path | chdir
+  sys.rs:932: fn do_rename changed since hand.tsv `82` was written (da9409dee9d1595f -> b4fefac2e06e4933). Read it; the line said: rename | any failure of the volume is EACCES; an existing target is such a failure
+  ^fs/vfs.rs:2397: fn rename#3 changed since hand.tsv `rename-exists` was written (b4d384c851cc464d -> bccd51c481d431d0). Read it; the line said: note | the UnaFS volume refuses an existing target ("exists")
+  ^fs/vfs.rs:1809: fn rename#2 changed since hand.tsv `rename-exists-fat` was written (f7518931c1aa3b4d -> 37a1c700140419af). Read it; the line said: note | so does a FAT volume
+  sys.rs:880: fn do_mkdir changed since hand.tsv `83,258` was written (39a2fc41fdb6be71 -> cfadafd117b3db35). Read it; the line said: mkdir | EACCES outside the home, before anything else is looked at
+  sys.rs:908: fn do_unlink changed since hand.tsv `84,87,263` was written (42d3c42eb27a5205 -> 3e556049d2e74db2). Read it; the line said: unlink | EACCES outside the home
+  sys2.rs:57: fn readlink changed since hand.tsv `89,267` was written (f22c1377048eb03f -> c4f5d1ee66f8f026). Read it; the line said: readlink | there are no links: EINVAL for all that exists, but /proc/self/exe
+  sys.rs:1137: this arm changed since hand.tsv `96` was written (2c8c1c44abbd8299 -> e4a3f78b34d2cbb7). Read it; the line said: clock | uptime, in ms
+  sys.rs:972: fn now_ts changed since hand.tsv `228` was written (a6eb2061563a2da8 -> cc6699884e70c289). Read it; the line said: clock | uptime in ms, whatever clock is asked: the date is 1970
+  sys2.rs:159: this arm changed since hand.tsv `201` was written (3b61b5be21500c33 -> c57b2af061aa7837). Read it; the line said: clock | uptime in seconds
+  sys.rs:1147: this arm changed since hand.tsv `302` was written (490095497bbce49e -> b45fe65c53fc3667). Read it; the line said: rlimit | the same; a new limit is taken and forgotten
+  sys.rs:611: fn getdents changed since hand.tsv `217` was written (079dac2591974538 -> c8f42f2f8736b76a). Read it; the line said: getdents | . and .. first, then the volume's order
+  meta.rs:261: this arm changed since hand.tsv `318` was written (6502f2463322e079 -> 489f2f56f88758b8). Read it; the line said: getrandom | at most 4096 bytes a call
+  sys2.rs:129: this arm changed since hand.tsv `90,268` was written (a647e518fe280179 -> 6fe9985bf1298edb). Read it; the line said: chmod | 0 if it exists, and nothing is kept
+  sys2.rs:137: this arm changed since hand.tsv `91,93` was written (6481a3941236fdc3 -> fe20d16bd8f3e980). Read it; the line said: fdzero | 0 on an open descriptor, and nothing is kept
+  sys3.rs:347: fn ftruncate changed since hand.tsv `77` was written (679561c282d5aae5 -> b47e24cad0f5b245). Read it; the line said: ftruncate | EFBIG over 128 MiB
+  sys3.rs:360: fn truncate_path changed since hand.tsv `76` was written (34b0951546e96598 -> 0ad4bcdc279a3252). Read it; the line said: ftruncate | EFBIG over 128 MiB, EACCES outside the home
+  sys3.rs:270: fn set_len changed since hand.tsv `size` was written (61e316b66ce3c247 -> 70a3c289549baef1). Read it; the line said: note | where the 128 MiB is held
+  sys3.rs:381: fn fallocate changed since hand.tsv `285` was written (3da9f79a6662d84a -> 13ab3c445b101ec4). Read it; the line said: fallocate | mode 0 grows the file; KEEP_SIZE does nothing; the others EOPNOTSUPP
+  sys3.rs:436: fn flock changed since hand.tsv `73` was written (4bff927409f85eaa -> 2e8809338ce76f69). Read it; the line said: linux | flock, by open description
+  sys3.rs:609: fn sendfile changed since hand.tsv `40` was written (2a5f2426c55347c9 -> 57fc57d09eab325a). Read it; the line said: linux | from a file
+  ldso.rs:295: fn gate changed since hand.tsv `7504,7505,7506,7507` was written (0588fe34306f844c -> 4a78233c3f601466). Read it; the line said: absent | UnaOS's own loader's calls: ENOSYS to a program that it did not load
+  thread.rs:368: fn on_exit changed since hand.tsv `60,231` was written (86a071c242294f55 -> 768db4ea5c85f10a). Read it; the line said: linux | exit, exit_group
+  mod.rs:830: fn run_inner changed since hand.tsv `1st-session` was written (b746a45b1c1fd5ca -> ba89a5925b4f93e2). Read it; the line said: note | the session ends with its first program: what is left is killed
+  ^shell.rs:7637: fn vfs_mount_table changed since hand.tsv `mounts` was written (4b8c1fc243cb2090 -> f61226ddd0696519). Read it; the line said: note | the mounts are /, /boot, /apps, /lib, the data and hot-plug volumes; none serves /dev, /proc or /sys, and no code makes them. A folder of that name on the root volume would show
+  ^fs/bootdisk.rs:1390: fn bind changed since hand.tsv `binds` was written (4367bba3418236d3 -> fadbf80fabc3c6e7). Read it; the line said: note | where those mounts are made
+  sys.rs:1182: call 228 (clock_gettime) has an arm with a condition and hand.tsv has no line `228-if` for it: `if a [0] > 11` (fa8905cf58844248)
+  meta.rs:259: call 235 (utimes) has an arm with a condition and hand.tsv has no line `235-if` for it: `if a [0] == 0` (59eb0a4ee2eb4480)
+  sys.rs:1101: call 72 (fcntl) has an arm with a condition and hand.tsv has no line `72-if` for it: `if (5 ..= 7) . contains (& a [1])` (d38988d1d5f9bf07)
+  sys2.rs:136: call 91 (fchmod) has an arm with a condition and hand.tsv has no line `91-if` for it: `if super :: sys :: get (p , a [0]) . is_none ()` (25c66650e9f28658)
+  sys2.rs:136: call 93 (fchown) has an arm with a condition and hand.tsv has no line `93-if` for it: `if super :: sys :: get (p , a [0]) . is_none ()` (25c66650e9f28658)
+  meta.rs:253: call 86 (link) is served here and hand.tsv has no line for it: `linkat (p , (sys :: AT_FDCWD , a [0]) , (sys :: AT_FDCWD , a [1]) , 0)`
+  sys2.rs:139: call 92 (chown) is served here and hand.tsv has no line for it: `{ let (dirfd , path , uid , gid) = if nr == 260 { (a [0] as i64 , a [1] , a [2] , a [3]) }…`
+  sys2.rs:139: call 94 (lchown) is served here and hand.tsv has no line for it: `{ let (dirfd , path , uid , gid) = if nr == 260 { (a [0] as i64 , a [1] , a [2] , a [3]) }…`
+  meta.rs:255: call 137 (statfs) is served here and hand.tsv has no line for it: `statfs (p , a [0] , a [1])`
+  meta.rs:256: call 138 (fstatfs) is served here and hand.tsv has no line for it: `fstatfs (p , a [0] , a [1])`
+  sys2.rs:128: call 160 (setrlimit) is served here and hand.tsv has no line for it: `setrlimit (p , a [0] , a [1])`
+  meta.rs:260: call 235 (utimes) is served here and hand.tsv has no line for it: `utimensat (p , sys :: AT_FDCWD , a [0] , times_us (p , a [1]) , 0)`
+  sys2.rs:139: call 260 (fchownat) is served here and hand.tsv has no line for it: `{ let (dirfd , path , uid , gid) = if nr == 260 { (a [0] as i64 , a [1] , a [2] , a [3]) }…`
+  meta.rs:258: call 261 (futimesat) is served here and hand.tsv has no line for it: `utimensat (p , a [0] as i64 , a [1] , times_us (p , a [2]) , 0)`
+  meta.rs:254: call 265 (linkat) is served here and hand.tsv has no line for it: `linkat (p , (a [0] as i32 as i64 , a [1]) , (a [2] as i32 as i64 , a [3]) , a [4])`
+  meta.rs:257: call 280 (utimensat) is served here and hand.tsv has no line for it: `utimensat (p , a [0] as i64 , a [1] , times (p , a [2]) , a [3])`
+  sys.rs:1049: call 439 (faccessat2) is served here and hand.tsv has no line for it: `do_access (p , a [0] as i64 , a [1] , a [2])`
+  sys.rs:1024: ioctl request 0x541b is served and hand.tsv has no line `16/0x541b`
+  sys.rs:1024: ioctl request 0x5421 is served and hand.tsv has no line `16/0x5421`
+  sys.rs:1024: ioctl request 0x5450 is served and hand.tsv has no line `16/0x5450`
+  sys.rs:1024: ioctl request 0x5451 is served and hand.tsv has no line `16/0x5451`
+  dev.rs:32: names "/dev/null", a path the lane does not know how the layer serves
+  dev.rs:33: names "/dev/zero", a path the lane does not know how the layer serves
+  dev.rs:34: names "/dev/urandom", a path the lane does not know how the layer serves
+  dev.rs:46: names "/dev", a path the lane does not know how the layer serves
+  dev.rs:46: names "/dev/", a path the lane does not know how the layer serves

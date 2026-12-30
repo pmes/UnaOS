@@ -1,0 +1,23 @@
+ 20:59:17 up  3:04,  0 user,  load average: 6.50, 5.61, 4.05
+old 80000 pictures, 720067 bytes: 20.381112091s, 80000 frames, counted 0 B, resident +32 MB, None
+tip 80000 pictures, 720067 bytes: 208.16449ms, 80000 frames, counted 42503046 B, resident +19 MB, None
+control (-16,-16): ACCEPTED, luma rows 28..32 from x 16:
+   [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200]
+   [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200]
+   [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200]
+   [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200]
+own block whole (0,0): hevc: unsupported (intra block copy outside the decoded region (HEVCREXT-SCC))
+own block by 1 sample (-15,-15): hevc: unsupported (intra block copy outside the decoded region (HEVCREXT-SCC))
+own first 4x4 (-12,-12): hevc: unsupported (intra block copy outside the decoded region (HEVCREXT-SCC))
+(-11,-12), past the first 4x4: hevc: unsupported (intra block copy outside the decoded region (HEVCREXT-SCC))
+second block from the first block of its own coding unit (0,-16) then (0,-8): hevc: unsupported (intra block copy outside the decoded region (HEVCREXT-SCC))
+
+H41 control, two whole pictures: [Ok(())], lost None, frames (poc, a sample of each block) [(0, [200, 200, 200, 200]), (1, [50, 50, 50, 50])]
+H41 first half of 0, second half of 1: [Ok(())], lost None, frames (poc, a sample of each block) [(0, [200, 200, 50, 50])]
+H41 the same in one length-prefixed sample: [Ok(())], lost None, frames (poc, a sample of each block) [(0, [200, 200, 50, 50])]
+H41 the same, an access unit's end between: [Ok(()), Err(Invalid("a picture without all its slices")), Err(Invalid("slice segment without its picture's first segment"))], lost None, frames (poc, a sample of each block) []
+H41 the same with a delimiter between: [Err(Invalid("a picture without all its slices"))], lost None, frames (poc, a sample of each block) []
+H41 a slice over blocks already written, one POC: [Ok(())], lost None, frames (poc, a sample of each block) [(0, [200, 50, 50, 50])]
+H41 all blocks written twice: [Ok(())], lost None, frames (poc, a sample of each block) [(0, [200, 50, 50, 50])]
+H41 two IDR pictures, which have no POC to compare: [Ok(())], lost None, frames (poc, a sample of each block) [(0, [200, 200, 50, 50])]
+H41 a trailing picture's half and an IDR's: [Ok(())], lost None, frames (poc, a sample of each block) [(0, [200, 200, 50, 50])]

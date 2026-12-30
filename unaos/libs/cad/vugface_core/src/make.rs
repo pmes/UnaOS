@@ -113,6 +113,10 @@ pub fn execute(job: &Job, watch: &mut dyn FnMut(f64) -> bool) -> Result<Vec<Chec
     check_sides(&job.doc, &r, &limits(job.work), watch)
 }
 
+/// How long one of brep_core's looks takes (`brep_core::meshwork`), in nanoseconds: measured 2026-12-30 on the cloud seat's machine, release, over 33 meshings of the kept
+/// parts, 56 to 90 with the machine its own. The face's figure, and only for saying whether a person will wait.
+pub const LOOK_NS: f64 = 75.0;
+
 /// What the sides are called.
 fn names(doc: &Doc) -> Vec<String> {
     let later = doc.stmts.iter().filter_map(|s| if let doc_core::Stmt::Side(s) = s.plain() { Some(format!("side {}", s.id)) } else { None });
@@ -243,8 +247,8 @@ pub fn lines<X: Face>(view: &View<X>) -> Vec<(String, bool)> {
             if s.long.cutting {
                 out.push(("this check takes more than two seconds; Esc stops it".to_string(), false));
             }
-            if s.long.meshing {
-                out.push(("laying this part out takes more than two seconds, and that stretch cannot be stopped once begun: Esc closes this view at once, and the next check waits for it".to_string(), false));
+            if s.long.meshing as f64 * LOOK_NS > 2e9 {
+                out.push(("laying this part out takes more than two seconds; Esc stops it".to_string(), false));
             }
         }
         Said::Refused(w) => out.push((format!("no program: {w}"), true)),

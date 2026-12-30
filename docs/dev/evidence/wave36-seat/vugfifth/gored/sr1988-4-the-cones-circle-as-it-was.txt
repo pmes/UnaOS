@@ -1,0 +1,25 @@
+sr1988-4-the-cones-circle-as-it-was
+unaos/libs/cad/brep_core/src/fillet/chain.rs
+- r: rr + s * (dw * lean.cos) }),
++ r: rr }),
+cargo test -p brep_core --test draft_rim
+rc=101 RED; undone, bytes the same (sha256 33fb8d817da6b470)
+
+test how_large_and_what_is_refused ... FAILED
+test an_open_run_with_round_corners ... FAILED
+test the_foot_of_a_drafted_boss ... FAILED
+test the_top_of_a_drafted_plate ... FAILED
+test a_drafted_pocket ... FAILED
+thread 'how_large_and_what_is_refused' (4993) panicked at unaos/libs/cad/brep_core/tests/draft_rim.rs:245:71:
+2 round corners: 7.380204625584614: VertexOffCurve { edge: Id(76), vertex: Id(73) }
+thread 'an_open_run_with_round_corners' (4992) panicked at unaos/libs/cad/brep_core/tests/draft_rim.rs:208:56:
+2 Round(0.5): the shape could not be made there; change its size or its place a little
+thread 'the_foot_of_a_drafted_boss' (4995) panicked at unaos/libs/cad/brep_core/tests/draft_rim.rs:165:56:
+1 Round(0.5): the shape could not be made there; change its size or its place a little
+thread 'the_top_of_a_drafted_plate' (4996) panicked at unaos/libs/cad/brep_core/tests/draft_rim.rs:144:56:
+1 Round(0.5): the shape could not be made there; change its size or its place a little
+thread 'a_drafted_pocket' (4991) panicked at unaos/libs/cad/brep_core/tests/draft_rim.rs:188:115:
+1 Round(0.5): the shape could not be made there; change its size or its place a little
+test result: FAILED. 1 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+error: test failed, to rerun pass `-p brep_core --test draft_rim`
+error: 1 target failed:

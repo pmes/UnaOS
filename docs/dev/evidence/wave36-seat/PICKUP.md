@@ -1,0 +1,54 @@
+# What waits behind the self-hosting push (cloud seat, written 2026-12-30)
+
+The owner turned both seats to the core system and self-hosting on 2026-12-30. On the same day the cloud seat's container was
+replaced and its disk lost. This file is the list of what to pick up afterwards, kept in the tree so that it survives the next loss.
+Everything named by sha is on the remote.
+
+## 1. Host Aether: nine cures that were made and LOST, to be made again
+Branch `exec-rmbp-aetherimg` stands at 14a60924b (on trunk). An executor then cured the faults below on that branch; none was pushed and
+the code is gone. The designs were measured against Chromium, passed by the seat, and accepted where they touched the bench. In order:
+- SR2042 a blob: address is its maker's alone, by every use (js/host.rs local_script, api/subdocument.rs).
+- SR2045 every road that sends another window elsewhere asks windows::may_navigate (seven setters, open by name); an auxiliary
+  window's opener may send it; cross-origin frames were to be measured and pinned first.
+- SR2041 `__proto__` in js/broadcast.rs `de` case 'O' defines an own property; Map, Set, arrays, Error.
+- SR2043 frames_windows.rs MAKER: the other traps of HTML 7.2.3 for cross-origin window and location.
+- SR2048 isSecureContext: one `secure` answer in frame_identity::Identity; data: false, blob: by its origin, a secure frame in a
+  plain-http page loses caches, locks, service workers; workers get the name.
+- SR2102 Cross-Origin-Resource-Policy on pictures, script-added sheets and film: one question added to gneiss_pal api/hops.rs
+  (`answer(url, fields)`, default yes), put to final and cached answers.
+- SR2103 a page keeps the policies it came with (found on the way).
+- SR2047 COEP require-corp and credentialless for frames, pictures, scripts, sheets, fetch, workers; crossOriginIsolated stays absent.
+- SR2101 generic `serif`, `cursive`, `fantasy` fall to the generic itself when the named face is refused; `monospace` pinned.
+- SR2126 (designed, not finished) nested dispatch depth: a count of 44 in `invoke`, and `stack_floor` in js_core's Vm (default 0 =
+  today's behaviour) as ONE commit of its own, which the bench has agreed to keep at the join; holes (a) run_classic and (b)
+  custom-element reactions of an element that changes itself.
+Still open and never started: SR2096, SR2098, SR2099, SR2100, SR2117, SR2079, SR2021, SR2023, SR2050, SR2054, SR2095, SR690 (bold in
+a variable web font), the walks of HOST-WALKS (js/dom.rs clone_node, node_equals, namespace lookups, XMLSerializer; js/range.rs
+extract_or_clone; js/html.rs innerText; dom/mod.rs import_subtree), AETHER-DEPTH-HOST-LEFT (needs the bench's cores), the bench's rows
+HOSTADDRESS, HOSTMIXED, HOSTSAMESITE, and wpt_apis / wpt_dom printing passed for 48 tests that judge nothing.
+
+## 2. CAD and FEA
+On trunk: the fifth ten parts and CAD limits (exec-rmbp-cadjoin 5b73b8c58), warm studies and materials (exec-rmbp-feamulti 2de0578d9).
+Parked, each at its last pushed commit; uncommitted files in both worktrees were lost with the disk:
+- `exec-rmbp-vugmesh` 0ef88f85e (the mesher; 4 files were uncommitted).
+- `exec-rmbp-thumbmore` 4d489e886 (thumbnails; 13 files were uncommitted).
+Open rows: SR2105 (three roundings in one corner), SR1993, SR1994, SR2121 (callers meshing with no stop; face_choices 18.7 s a mesh;
+a design is wanted first), SR2122 (one nearly flat ellipse sets the mesh step), SR2123 (opening runs on the window's thread; the
+slowest kept document takes 5.0 s). For the owner to look at: frames feathread 05, 06, 08 and feawarm 01 would read otherwise if
+re-made; drill sizes 6.8, 8.8 and 10.8 mm are recalled, not looked up.
+
+## 3. Readers and media
+The one hevc_core is the bench's exec-hevcjoin (b263cd1fc and a further sha to come); the cloud's verdict is ACCEPT WITH NAMED CHANGES
+(exec-rmbp-hevcaccept 78440f32e). At the trunk join: gneiss_pal dsp/image.rs is merged three ways and keeps SR1680, 1698, 1699, 1788,
+1830, 1834; our budget.rs goes; mesh_core, step_core and still_core move to budget_core (frozen at ee738cd63). The cloud runs its six
+hevc test files and the probes once more on the bench's final sha. Open, ours: SR2117 (no bound on one page's pictures together).
+
+## 4. Seat debts
+RULINGS.md rows not yet written: R140, R144, the owner's rulings of 2026-12-29 and 2026-12-30 (four executors; kernel compile at this
+seat allowed for self-hosting; the musl toolchain may be downloaded; self-hosting only until further word). Six old worktrees were
+never examined and are gone with the disk; their branches, if pushed, are on the remote: aetherfonthermetic, fatchainswap, join,
+ledgergate, ledgerowner, sheets. The 20 tests that compile files of docs/dev/evidence in are the bench's to move.
+
+## 5. How a lost container is survived
+Every executor commit is pushed within minutes by a seat process. Notes for the owner and the bench are written inside the tree's
+evidence folders, not only in scratch. Nothing that matters is left uncommitted across a hand-back.

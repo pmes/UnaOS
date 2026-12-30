@@ -1,0 +1,19 @@
+sr1997-7-a-rim-cut-shorter
+unaos/libs/cad/brep_core/src/bool/mod.rs
+-     end || round >= whole - tol.ang
++     round >= whole - tol.ang
+cargo test -p brep_core --test tie_on_round
+rc=101 RED; undone, bytes the same (sha256 c34ae3a6825dff60)
+
+test cut_rim::a_rim_in_two_arcs ... FAILED
+test cut_rim::two_sides_of_one_vane ... FAILED
+test end_to_end::into_a_hub_that_cuts_the_rim_shorter ... FAILED
+thread 'cut_rim::a_rim_in_two_arcs' (13324) panicked at unaos/libs/cad/brep_core/tests/tie_on_round.rs:438:36:
+called `Result::unwrap()` on an `Err` value: Undecided { a: Plane, b: Torus, why: Tangent }
+thread 'cut_rim::two_sides_of_one_vane' (13325) panicked at unaos/libs/cad/brep_core/tests/tie_on_round.rs:408:77:
+called `Result::unwrap()` on an `Err` value: Undecided { a: Plane, b: Torus, why: Tangent }
+thread 'end_to_end::into_a_hub_that_cuts_the_rim_shorter' (13346) panicked at unaos/libs/cad/brep_core/tests/tie_on_round.rs:335:61:
+called `Result::unwrap()` on an `Err` value: Undecided { a: Plane, b: Torus, why: Tangent }
+test result: FAILED. 10 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 44.70s
+error: test failed, to rerun pass `-p brep_core --test tie_on_round`
+error: 1 target failed:

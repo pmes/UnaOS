@@ -1,0 +1,14 @@
+sr1992-1-what-lies-between-not-asked
+unaos/libs/cad/doc_core/src/order.rs
+- .find(|&j| doc.stmts[j].refs().contains(&f.id.as_str()))
++ .find(|_| false)
+cargo test -p doc_core --test join_order
+rc=101 RED; undone, bytes the same (sha256 9caddfec15ca224d)
+
+test which_line_is_named ... FAILED
+thread 'which_line_is_named' (32029) panicked at unaos/libs/cad/doc_core/tests/join_order.rs:81:5:
+assertion `left == right` failed
+  left: ("line 21, far: the body would be in 2 pieces, and a body is one piece; change it so that it holds together", 1)
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+error: test failed, to rerun pass `-p doc_core --test join_order`
+error: 1 target failed:

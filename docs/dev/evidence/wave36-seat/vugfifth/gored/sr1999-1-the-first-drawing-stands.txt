@@ -1,0 +1,13 @@
+sr1999-1-the-first-drawing-stands
+unaos/libs/cad/brep_core/src/tess.rs
+- EarFail::Stuck => PassErr::Crossed(f.id, rings.iter().map(Vec::len).sum()),
++ EarFail::Stuck => PassErr::Refuse(Refusal::Triangulation { face: f.id }),
+cargo test -p brep_core --test near_outlines
+rc=101 RED; undone, bytes the same (sha256 42b2c443be18ae04)
+
+test a_boss_near_the_plates_edge ... FAILED
+thread 'a_boss_near_the_plates_edge' (23411) panicked at unaos/libs/cad/brep_core/tests/near_outlines.rs:28:69:
+0.1 0.05 1: Triangulation { face: Id(10) }
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+error: test failed, to rerun pass `-p brep_core --test near_outlines`
+error: 1 target failed:

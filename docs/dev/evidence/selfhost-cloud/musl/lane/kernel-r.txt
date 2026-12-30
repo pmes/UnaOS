@@ -1,0 +1,103 @@
+2258 |     let start = unaos_syscall_entry as *const () as usize as u64;
+
+4019 | fdt = "0.1.5"
+help: consider removing the dependency on `fdt`
+3933 | volatile = "0.6.1"
+help: consider removing the dependency on `volatile`
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+
+
+ANSWERED AS UNAOS DOES, where Linux would answer otherwise (in order of first use): 18 kinds, 84675 calls
+  stat                        22367  build_script_build 2, cargo 6808, rust-lld 441, rustc 15116
+      first at 0.006 s, cargo[26283]: fstat "/etc/ld.so.cache" -> 0   (sys.rs:237)
+  stat.mode                     554  cargo 26, rust-lld 46, rustc 482
+      first at 0.006 s, cargo[26283]: fstat "/usr/lib/x86_64-linux-gnu/libc.so.6": no execute bit -> 0   (sys.rs:237)
+  set_robust_list                95  cargo 1, rust-lld 10, rustc 84
+      first at 0.006 s, cargo[26283]: set_robust_list(0x7f377dedea60, 0x18) -> 0   (sys.rs:970)
+  rseq                           95  cargo 1, rust-lld 10, rustc 84
+      first at 0.006 s, cargo[26283]: rseq(0x7f377dedf0a0, 0x20, 0x0) -> ENOSYS   (sys.rs: no arm)
+  rlimit                         95  cargo 1, rust-lld 10, rustc 84
+      first at 0.007 s, cargo[26283]: limit of resource 3 -> 0   (sys.rs:934)
+  path./proc/self/maps           95  cargo 1, rust-lld 10, rustc 84
+      first at 0.007 s, cargo[26283]: openat "/proc/self/maps" -> ENOENT   (^shell.rs:7440)
+  clock                       34567  cargo 32936, rust-lld 10, rustc 1621
+      first at 0.017 s, cargo[26283]: clock_gettime(0x1) -> 0   (sys.rs:760)
+  console                     15785  cargo 5253, rust-lld 10, rustc 10522
+      first at 0.017 s, cargo[26283]: ioctl(fd 2, TIOCGWINSZ) on the console -> 0   (sys.rs:816)
+  stat.time                   10467  build_script_build 1, cargo 4361, rust-lld 10, rustc 6095
+      first at 0.019 s, cargo[26283]: stat "/home/user/exec/selfmusl/unaos/crates/kernel/.cargo/config.toml": time 0 by path -> 0   (sys.rs:237)
+  path./dev/urandom              12  cargo 2, rust-lld 10
+      first at 0.036 s, cargo[26283]: open "/dev/urandom" -> ENOENT   (^shell.rs:7440)
+  read.clamp                    186  cargo 8, rustc 178
+      first at 0.112 s, rustc[26289]: pread64(2915856 bytes) -> 1048576   (sys.rs:284)
+  path./proc/self/statm          84  rustc 84
+      first at 0.148 s, rustc[26289]: open "/proc/self/statm" -> ENOENT   (^shell.rs:7440)
+  membarrier                     95  cargo 1, rust-lld 10, rustc 84
+      first at 0.148 s, rustc[26289]: membarrier(0x10, 0x0, 0x0) -> ENOSYS   (sys.rs: no arm)
+  path./proc/self/cgroup         81  rustc 81
+      first at 0.152 s, rustc[26289]: open "/proc/self/cgroup" -> ENOENT   (^shell.rs:7440)
+  fcntl.F_SETLK                   7  cargo 7
+      first at 1.179 s, cargo[26283]: fcntl(F_SETLK) -> EINVAL   (sys.rs:567)
+  write.clamp                    86  cargo 17, rustc 69
+      first at 58.438 s, rustc[26312]: write(1703984 bytes) -> 1048576   (sys.rs:343)
+  exec.args                       3  cargo* 3
+      first at 69.387 s, cargo*[27305]: execve "t/2026-10-26/sys/bin/rustc": its arguments -> E2BIG   (proc.rs:295)
+  sched_yield                     1  cargo 1
+      first at 1114.231 s, cargo[26283]: sched_yield(0x0, 0x7f377aff7a00) -> 0   (sys.rs:841)
+
+WAIVED: Linux answered, where UnaOS would answer otherwise: 6 kinds, 12023 calls
+  stat.fdtime                 11796  build_script_build 1, cargo 2447, rust-lld 411, rustc 8937
+      first at 0.006 s, cargo[26283]: fstat "/etc/ld.so.cache": time 0 by descriptor -> 0   (sys.rs:237)
+  path./dev/null                 94  build_script_build 5, cargo 89
+      first at 0.102 s, cargo[26283]: open "/dev/null" -> ENOENT   (^shell.rs:7440)
+  ioctl.FIONBIO                  48  build_script_build 9, cargo 9, rustc 30
+      first at 0.105 s, cargo[26283]: ioctl(fd 7, FIONBIO) on a pipe -> ENOTTY   (sys.rs:816)
+  utimensat                      83  cargo 83
+      first at 2.680 s, cargo[26283]: utimensat(0xffffffffffffff9c, 0x7f37769a2d38, 0x7f37769a2ed0) -> ENOSYS   (sys.rs: no arm)
+  linkat                          1  cargo 1
+      first at 1114.141 s, cargo[26283]: linkat(0xffffffffffffff9c, 0x7f37756f9d90, 0xffffffffffffff9c) -> ENOSYS   (sys.rs: no arm)
+  tgkill                          1  cargo 1
+      first at 1114.230 s, cargo[26283]: tkill(thread 26308, signal 10) -> 0   (proc.rs:458)
+
+PROCESSES: 197 programs started; at once at most 3 processes, 10 threads (8 not the first of their process)
+     3050 MiB resident    3399 MiB mapped   5 threads  exit 0    rustc -L t/2026-10-26/dyn /root/unaos-bench/scratch/cloud/
+     1139 MiB resident    1487 MiB mapped   5 threads  exit 0    rustc --crate-name core
+      665 MiB resident     904 MiB mapped   5 threads  exit 0    rustc --crate-name timeline_core
+      387 MiB resident     623 MiB mapped   5 threads  exit 0    rustc --crate-name alloc
+      386 MiB resident     608 MiB mapped   5 threads  exit 0    rustc --crate-name audio_core
+      373 MiB resident     598 MiB mapped   5 threads  exit 0    rustc --crate-name font_core
+      348 MiB resident     569 MiB mapped   5 threads  exit 0    rustc --crate-name demux_core
+      311 MiB resident     535 MiB mapped   5 threads  exit 0    rustc --crate-name av1_core
+      298 MiB resident     526 MiB mapped   5 threads  exit 0    rustc --crate-name unafs
+      290 MiB resident     540 MiB mapped   5 threads  exit 0    rustc --crate-name syn
+      275 MiB resident     498 MiB mapped   5 threads  exit 0    rustc --crate-name smoltcp
+      272 MiB resident     495 MiB mapped   5 threads  exit 0    rustc -L t/2026-10-26/dyn /root/unaos-bench/scratch/cloud/
+  sum of all at one moment (sampled): 3147 MiB resident
+
+UNSHAPED, not judged by this run:
+  loader                     95  programs started that ask for an interpreter; the host's own ld.so loads them; UnaOS's ldso_core refuses a glibc program by name (SR2144) and carries its own bounds
+  mmap-address                0  mmap calls that hint an address; UnaOS ignores the hint and places maps in its two windows
+  resident-budget             0  sysinfo calls; UnaOS bounds resident pages by its heap share and frame pool; see the peak below
+  signal-mask              5578  mask changes in a process of more than one thread; UnaOS keeps one mask for the whole process (signal.rs)
+  signal-delivery             1  handlers that ran and returned; UnaOS enters a handler at a system call's end only; a fault is never delivered to one
+  dir-order                2155  directory reads; the order of names is the volume's
+  unlinked-open               3  unlinks of a file some process has open or mapped; UnaOS names an open file by its path: later reads find nothing
+      first at 80.094 s, cargo[26283]: unlink "lh/home/una/tmp/cargo-argfile.O7ZxQg", open in 26283
+  renamed-open               10  renames of a file some process has open or mapped; the same
+      first at 94.802 s, rust-lld[27582]: rename "lh/home/una/target/release/build/libm/1c5b6543248601c5/out/build_script_build.tmpf1e07ef", open in 27582
+  pipe-partial-write       2275  writes over 4096 bytes into a pipe; UnaOS takes what fits and returns; Linux waits until all is written
+  futex-shared              338  futex calls without the private flag; UnaOS keys a futex by address space: one shared by two processes never wakes
+  futex-realtime              0  futex waits with a deadline on the real-time clock; UnaOS compares it with its uptime; Linux with the date
+  vfork-memory               17  vfork, or clone with CLONE_VM and CLONE_VFORK; UnaOS gives a plain fork: the child cannot tell the parent of a failed execve through memory
+  socketpair-stream          87  socketpairs that are not SOCK_STREAM; UnaOS serves them as a byte stream, without message bounds
+  iov-clamp                   0  readv and writev calls; UnaOS stops at the first element over 1 MiB
+  wait4-rusage                0  wait4 calls that ask for resource use; UnaOS does not write it
+  sleep-absolute              0  clock_nanosleep calls with a flag; UnaOS reads the time as a span
+  fsync                       0  fsync and fdatasync calls; no device flush there: what a power cut would lose cannot be shown here
+  msync                       0  msync calls; UnaOS writes the pages and flushes no device
+  o-sync                      0  opens with O_SYNC or O_DSYNC; UnaOS drops the flag
+  exec-self                   0  execve of /proc/self/exe; answered by Linux, as UnaOS answers it
+
+HAND-WRITTEN: 121 lines of hand.tsv stand for 114 of the 130 calls served; 83 say the answer is not Linux's
+RUN: exit 0 after 1114.3 s; 2380394 calls asked, 405 vDSO images patched
+una-lane: exit=0 NOT JUDGED: loader=95 mmap-address=0 resident-budget=0 signal-mask=5578 signal-delivery=1 dir-order=2155 unlinked-open=3 renamed-open=10 pipe-partial-write=2275 futex-shared=338 futex-realtime=0 vfork-memory=17 socketpair-stream=87 iov-clamp=0 wait4-rusage=0 sleep-absolute=0 fsync=0 msync=0 o-sync=0 exec-self=0

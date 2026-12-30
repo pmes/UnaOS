@@ -1,0 +1,49 @@
+// The cast lever with its foot's drafted rim rounded 3 (DRAFT-RIM, SR1988), and either the boss's foot or the web's, from the drawing alone: rustc -O, no crate of ours. 40 million points each.
+use std::f64::consts::PI;
+fn t(d: f64) -> f64 { d.to_radians().tan() }
+fn on_seg(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, f64) { // along, across
+    let d = (b.0 - a.0, b.1 - a.1); let l = d.0.hypot(d.1);
+    (((p.0 - a.0) * d.0 + (p.1 - a.1) * d.1) / l, ((p.0 - a.0) * d.1 - (p.1 - a.1) * d.0) / l)
+}
+fn turn(p: (f64, f64), c: (f64, f64), lo: f64, hi: f64) -> Option<f64> { // the distance from c, where the angle lies in lo..hi degrees
+    let a = (p.1 - c.1).atan2(p.0 - c.0).to_degrees(); let a = lo + (a - lo).rem_euclid(360.0);
+    (a <= hi).then(|| (p.0 - c.0).hypot(p.1 - c.1))
+}
+fn patch(p: (f64, f64), k: (f64, f64), a: (f64, f64), c: (f64, f64), b: (f64, f64), r: f64) -> bool {
+    let q = [k, a, c, b]; let s: Vec<f64> = (0..4).map(|i| on_seg(p, q[i], q[(i + 1) % 4]).1).collect();
+    (s.iter().all(|x| *x >= 0.0) || s.iter().all(|x| *x <= 0.0)) && (p.0 - c.0).hypot(p.1 - c.1) > r
+}
+fn rooted(x: f64, y: f64, z: f64) -> bool {
+    let k = t(2.0); let (c2, s2) = (2f64.to_radians().cos(), 2f64.to_radians().sin());
+    let q = (x + 15.0).hypot(y);
+    if q < 11.0 || (x - 29.0).hypot(y.abs() - 14.0) < 3.5 { return false; }
+    if z < 12.0 { let (a, b) = (x.abs() - 32.0, y.abs() - 17.0); let (h, r) = (12.0 - z, 3.0); let w = if h < r - r * s2 { r / t(46.0) + h * k - (r * r - (r - h) * (r - h)).sqrt() } else { 0.0 };
+        return a.max(0.0).hypot(b.max(0.0)) + a.max(b).min(0.0) - 8.0 < -z * k - w; }
+    let wall = |z: f64| 20.0 - (z - 12.0) * k;
+    let web = z < 32.0 && x > -15.0 && x < 30.0 - (z - 12.0) * k && y.abs() < 4.0 - (z - 12.0) * k;
+    let foot = { let c = (wall(13.5) + 1.5 / c2, 13.5); patch((q, z), (20.0, 12.0), (c.0, 12.0), c, (c.0 - 1.5 * c2, c.1 - 1.5 * s2), 1.5) };
+    let top = { let c = (wall(43.0) - 2.0 / c2, 43.0); patch((q, z), (wall(45.0), 45.0), (c.0, 45.0), c, (c.0 + 2.0 * c2, c.1 + 2.0 * s2), 2.0) };
+    web || foot || (q < wall(z) && z < 45.0 && !top)
+}
+fn webbed(x: f64, y: f64, z: f64) -> bool {
+    let k = t(2.0); let (c2, s2) = (2f64.to_radians().cos(), 2f64.to_radians().sin());
+    let q = (x + 15.0).hypot(y);
+    if q < 11.0 || (x - 29.0).hypot(y.abs() - 14.0) < 3.5 { return false; }
+    if z < 12.0 { let (a, b) = (x.abs() - 32.0, y.abs() - 17.0); let (h, r) = (12.0 - z, 3.0); let w = if h < r - r * s2 { r / t(46.0) + h * k - (r * r - (r - h) * (r - h)).sqrt() } else { 0.0 };
+        return a.max(0.0).hypot(b.max(0.0)) + a.max(b).min(0.0) - 8.0 < -z * k - w; }
+    let wall = |z: f64| 20.0 - (z - 12.0) * k;
+    let web = z < 32.0 && x > -15.0 && x < 30.0 - (z - 12.0) * k && y.abs() < 4.0 - (z - 12.0) * k;
+    // The web's cove, sides and end, its corners mitred: at h over the plate the web is wider by w on all three.
+    let h = z - 12.0; let r = 1.5; let w = if h < r - r * s2 { r / t(46.0) + h * k - (r * r - (r - h) * (r - h)).sqrt() } else { 0.0 };
+    let web = web || w > 0.0 && x > -15.0 && x < 30.0 - h * k + w && y.abs() < 4.0 - h * k + w;
+    let top = { let c = (wall(43.0) - 2.0 / c2, 43.0); patch((q, z), (wall(45.0), 45.0), (c.0, 45.0), c, (c.0 + 2.0 * c2, c.1 + 2.0 * s2), 2.0) };
+    web || (q < wall(z) && z < 45.0 && !top)
+}
+fn main() {
+    let parts: [(&str, fn(f64, f64, f64) -> bool, [f64; 6]); 2] = [("03-cast-lever-rim-and-root", rooted, [-40.0, 40.0, -25.0, 25.0, 0.0, 45.0]), ("03-cast-lever-rim-and-web", webbed, [-40.0, 40.0, -25.0, 25.0, 0.0, 45.0])];
+    let (g1, g2, g3) = (0.8191725133961645f64, 0.6710436067037893f64, 0.5497004779019703f64); let n = 40_000_000u64;
+    for (name, f, b) in parts {
+        let hits = (0..n).filter(|&i| { let at = |g: f64, k: usize| b[k] + (b[k + 1] - b[k]) * (0.5 + i as f64 * g).fract(); f(at(g1, 0), at(g2, 2), at(g3, 4)) }).count();
+        println!("{name} counted {:.3}", (b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4]) * hits as f64 / n as f64);
+    }
+}

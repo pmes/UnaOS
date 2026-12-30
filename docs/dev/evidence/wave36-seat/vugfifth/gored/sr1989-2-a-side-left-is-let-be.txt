@@ -1,0 +1,39 @@
+sr1989-2-a-side-left-is-let-be
+unaos/libs/cad/brep_core/src/fillet/foot.rs
+-             _ => return Ok(Err(keys
++             _ if reach > 0.0 => continue,
+            _ => return Ok(Err(keys
+cargo test -p brep_core --test web_foot
+rc=101 RED; undone, bytes the same (sha256 6d58b028bf69554e)
+
+test a_webs_foot_against_a_round_boss ... FAILED
+test a_drafted_web_on_a_drafted_boss ... FAILED
+test both_feet_and_the_end_in_one_go ... FAILED
+test chamfered ... FAILED
+test how_far_it_runs_on ... FAILED
+test a_curved_vanes_foot_into_its_hub ... FAILED
+test how_large_and_where_it_stops ... FAILED
+test into_a_thin_tube ... FAILED
+test what_is_still_refused ... FAILED
+thread 'a_webs_foot_against_a_round_boss' (8332) panicked at unaos/libs/cad/brep_core/tests/web_foot.rs:54:5:
+one, r 0.5, seam 0: 1.3641607879544608 and 1.3641941560323279
+thread 'a_drafted_web_on_a_drafted_boss' (8331) panicked at unaos/libs/cad/brep_core/tests/web_foot.rs:54:5:
+draft 1 on 1, r 0.5: 2.6192056997970212 and 2.6192688874432766
+thread 'both_feet_and_the_end_in_one_go' (8334) panicked at unaos/libs/cad/brep_core/tests/web_foot.rs:54:5:
+three edges, r 0.5: 3.1814928337407764 and 3.1815595702377015
+thread 'chamfered' (8335) panicked at unaos/libs/cad/brep_core/tests/web_foot.rs:54:5:
+a foot chamfered 1.5: 57.38542235549539 and 57.411476678495234
+thread 'how_far_it_runs_on' (8336) panicked at unaos/libs/cad/brep_core/tests/web_foot.rs:54:5:
+0.04, the last length: 0.01476713630836457 and 0.014797334556475998
+thread 'a_curved_vanes_foot_into_its_hub' (8330) panicked at unaos/libs/cad/brep_core/tests/web_foot.rs:54:5:
+outside of the vane, r 0.5, seam 0: 1.9043752254801802 and 1.904780459337323
+thread 'how_large_and_where_it_stops' (8337) panicked at unaos/libs/cad/brep_core/tests/web_foot.rs:256:85:
+Ok(14)
+thread 'into_a_thin_tube' (8338) panicked at unaos/libs/cad/brep_core/tests/web_foot.rs:54:5:
+a tube's wall of 6, r 1.5: 12.300487102504121 and 12.301965284003073
+thread 'what_is_still_refused' (8340) panicked at unaos/libs/cad/brep_core/tests/web_foot.rs:359:9:
+assertion `left == right` failed
+  left: RadiusTooLarge { edge: Id(20), max: 0.15875622669978018 }
+test result: FAILED. 2 passed; 9 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+error: test failed, to rerun pass `-p brep_core --test web_foot`
+error: 1 target failed:

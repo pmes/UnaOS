@@ -1,0 +1,13 @@
+sr1991-4-the-check-does-not-pass-it-on
+unaos/libs/cad/doc_core/src/make.rs
+- &mut |_| watch(0.0))
++ &mut |_| watch(0.0) || true)
+cargo test -p vugface_core --test make long_check
+rc=101 RED; undone, bytes the same (sha256 a22cf95da18d6e32)
+
+test a_long_check_says_so_before_it_is_begun ... FAILED
+thread 'a_long_check_says_so_before_it_is_begun' (17262) panicked at unaos/libs/cad/vugface_core/tests/make.rs:115:5:
+65 Err(MakeFault { line: 0, id: "", refusal: Stopped })
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 38.76s
+error: test failed, to rerun pass `-p vugface_core --test make`
+error: 1 target failed:

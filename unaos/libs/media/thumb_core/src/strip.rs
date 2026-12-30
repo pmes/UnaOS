@@ -131,7 +131,13 @@ fn sound(src: &Arc<Counted>, caps: &Caps, cancel: &Arc<AtomicBool>, host: &mut d
             Err(w) => return Err(w),
         }
     }
-    Ok(Thumb::Strip { peaks, length_ns: Some(total_ns) })
+    let window_us = (window_frames(info.rate, caps) as u64 * 1_000_000 / info.rate as u64) as u32;
+    Ok(Thumb::Strip { peaks, length_ns: Some(total_ns), window_us })
+}
+
+/// The frames of a window: its time at the sound's rate, or at [`MAX_RATE`] if that is less (LEDGER SR2077).
+fn window_frames(rate: u32, caps: &Caps) -> usize {
+    (rate.min(MAX_RATE) as u64 * caps.window_ms as u64 / 1000).max(1) as usize
 }
 
 /// The height of window `i` of `n` spread over the sound; None when it cannot be sought there.
@@ -141,7 +147,7 @@ fn window(dec: &mut Decoder, src: &Arc<Counted>, caps: &Caps, total_ns: u64, i: 
     }
     let info = dec.info();
     let ch = info.channels as usize;
-    let frames = (info.rate.min(MAX_RATE) as u64 * caps.window_ms as u64 / 1000).max(1) as usize;
+    let frames = window_frames(info.rate, caps);
     let mut buf = vec![0f32; frames * ch];
     let total_ms = total_ns / 1_000_000;
     match dec.seek(total_ms * i / n + total_ms / (2 * n)) {

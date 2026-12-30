@@ -1,0 +1,18 @@
+sr1990-2-a-twentieth-for-every-pitch
+unaos/libs/cad/doc_core/src/thread.rs
+- { 0.05 } else { 0.0 }
++ { 0.05 } else { 0.05 }
+cargo test -p doc_core --test thread
+rc=101 RED; undone, bytes the same (sha256 0b7a106638888e9f)
+
+test every_way_it_says_no ... FAILED
+test the_drill_the_charts_give ... FAILED
+thread 'every_way_it_says_no' (12868) panicked at unaos/libs/cad/doc_core/tests/thread.rs:125:5:
+assertion `left == right` failed
+  left: "M10 x 1.5 is tapped in a hole 8.377 to 8.55 mm wide (10 - 1.5 is 8.5, and the drill charts give 8.55), and this one is 6.75 mm; bore it 8.55 mm, or call it M8"
+thread 'the_drill_the_charts_give' (12870) panicked at unaos/libs/cad/doc_core/tests/thread.rs:48:5:
+assertion `left == right` failed: thread th1 on=nut face=[operand 1 [swept revolve h1.bore]] std=M10
+  left: 0
+test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+error: test failed, to rerun pass `-p doc_core --test thread`
+error: 1 target failed:

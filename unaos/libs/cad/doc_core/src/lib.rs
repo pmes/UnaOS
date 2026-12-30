@@ -139,6 +139,7 @@ mod study; // VUGSTUDYSOLVE (SR1371)
 mod suggest;
 pub mod sweep; // SWEEP-PATH (SR1629)
 pub mod thread; // THREAD-CALLOUT (SR1671)
+pub mod order; // JOIN-ORDER (SR1992)
 pub mod rims; // MAKE-SINK-BEVEL (SR1965)
 pub mod sides; // MAKE-SIDES (SR1964)
 mod words; // DEBUG-NAMES (SR1758)

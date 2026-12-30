@@ -209,3 +209,45 @@ fn what_stands_in_the_way_is_named() {
     }
     assert!(fillet(&flanged, &[id], 2.9, T).is_ok());
 }
+
+/// RIM-PARTED (LEDGER SR1998): a rim that the wall's own seam parts beside what opened it, with every arc of it listed. The body is that of one arc listed.
+#[test]
+fn every_arc_listed_where_the_seam_parts_them() {
+    let plate = boxed((-40.0, 40.0), (-40.0, 40.0), (0.0, 8.0));
+    let boss = union(&plate, &rod(12.0, (8.0, 28.0)), T).unwrap();
+    // The seam stands at 0.1; the rib goes out along -x, so the foot is one arc in two pieces.
+    let f = Frame::new(Vec3::new(0.0, 3.0, 0.0), Vec3::Y * -1.0, Vec3::X).unwrap();
+    let rib = |b: &Brep| union(b, &prism(&f, &[(-35.0, 8.0), (-8.0, 8.0), (-8.0, 26.0)], 6.0), T).unwrap();
+    let cut = rib(&boss);
+    let arcs = at(&cut, 12.0, 8.0);
+    assert_eq!((arcs.len(), rim_pieces(&cut, arcs[0], T)), (2, 1));
+    for how in [Ease::Round(3.0), Ease::Chamfer(3.0, 3.0), Ease::Chamfer(1.0, 4.0)] {
+        let first = rib(&ease(&boss, &at(&boss, 12.0, 8.0), how).unwrap());
+        let one = ease(&cut, &arcs[..1], how).unwrap();
+        for ids in [vec![arcs[0], arcs[1]], vec![arcs[1], arcs[0]]] {
+            let all = ease(&cut, &ids, how).unwrap_or_else(|e| panic!("{how:?}: {e:?}"));
+            validate(&all, T).unwrap();
+            let (v, w) = (volume(&all).unwrap(), volume(&first).unwrap());
+            println!("{how:?}: {v:.9}, eased first {w:.9}");
+            assert!((v - w).abs() <= 1e-12 * w);
+            assert_eq!((volume(&one).unwrap(), one.faces.len()), (v, all.faces.len()));
+        }
+        // And with another edge in the list.
+        let side = cut.edges.iter().find(|e| { let p = e.curve.point((e.t0 + e.t1) * 0.5); p.dist(Vec3::new(40.0, 40.0, 4.0)) < 1e-9 }).unwrap().id;
+        let with = ease(&cut, &[arcs[0], side, arcs[1]], how).unwrap();
+        let alone = volume(&cut).unwrap() - volume(&ease(&cut, &[side], how).unwrap()).unwrap();
+        assert!((volume(&with).unwrap() - volume(&one).unwrap() + alone).abs() < 1e-8);
+    }
+    // A pocket across the foot is in the way whichever arcs are listed, and named the same.
+    let pocket = difference(&cut, &boxed((-3.0, 3.0), (10.0, 20.0), (5.0, 9.0)), T).unwrap();
+    let arcs = at(&pocket, 12.0, 8.0);
+    assert!(arcs.len() > 2, "{}", arcs.len());
+    let by = |ids: &[Id]| match fillet(&pocket, ids, 0.5, T) { Err(Refusal::RimBlocked { by, .. }) => by, r => panic!("{:?}", r.map(|b| volume(&b))) };
+    assert_eq!(by(&arcs), by(&arcs[..1]));
+    // Where the chain's own road builds, it is still that road: half a disc on the plate, its flat through the axis, the seam's two pieces square to it at both ends.
+    let half = difference(&rod(12.0, (0.0, 20.0)), &boxed((-20.0, 0.0), (-20.0, 20.0), (-1.0, 21.0)), T).unwrap();
+    let top = at(&half, 12.0, 20.0);
+    assert_eq!(top.len(), 2);
+    let b = fillet(&half, &top, 2.0, T).unwrap();
+    assert_eq!(b.faces.iter().filter(|f| matches!(f.surface, Surface::Torus { .. })).count(), 2, "a blend for each arc, as it was");
+}

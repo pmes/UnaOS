@@ -1,0 +1,3 @@
+aarch64-unaos: instructions in the built objects of each library
+libm fused=0 fmul=2119 fadd=1761 fsqrt=0
+math_core fused=0 fmul=607 fadd=486 fsqrt=0

@@ -1,0 +1,14 @@
+[package]
+name = "math_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later AND MIT"
+description = "MATHCORE (SR2197): the one float math of the no_std cores — libm 0.2.16's routines, bit for bit, with no build script."
+
+# SELFCUT (SR2197): the kernel's closure took these from the `libm` crate, whose build script made every kernel build link
+# and run a host program. NO dependencies, ever, and no build script. libm is the test's oracle on the host alone: a path
+# dependency's dev-dependencies enter no other workspace's lock, so the kernel's closure and unaos/Cargo.lock never see it.
+[dependencies]
+
+[dev-dependencies]
+libm = { version = "0.2", default-features = false }

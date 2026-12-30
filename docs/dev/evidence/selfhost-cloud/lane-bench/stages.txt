@@ -1,0 +1,20 @@
+start 18:44:36 load 4.01 4.69 4.45
+core core-b rc=0 s=.7088973 target=1M
+end 18:44:41
+start 18:44:41 load 3.85 4.64 4.44
+builder builder-b rc=0 s=13.68593 target=7M
+end 18:44:56
+start 18:44:57 load 4.03 4.64 4.44
+boot boot-b rc=0 s=44.95378 target=148M
+end 18:45:42
+start 18:45:42 load 4.57 4.68 4.47
+kernel kernel-b rc=0 s=580.4184 target=448M
+end 18:55:25
+033490c33f9a0ccd35cc984891653617d9a70a9ed8c1a4d7ad390918cf53024d  w/home/una/target/x86_64-unaos/release/unaos-kernel
+CHAIN-END
+start 18:56:44 load 2.31 4.26 4.59
+kernel kern-off rc=0 s=465.2034 target=287M
+end 19:04:31
+033490c33f9a0ccd35cc984891653617d9a70a9ed8c1a4d7ad390918cf53024d  w/home/una/target/x86_64-unaos/release/unaos-kernel
+033490c33f9a0ccd35cc984891653617d9a70a9ed8c1a4d7ad390918cf53024d  kernel-lane.elf
+OFF-END

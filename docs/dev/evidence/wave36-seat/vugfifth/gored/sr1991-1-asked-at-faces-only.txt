@@ -1,0 +1,13 @@
+sr1991-1-asked-at-faces-only
+unaos/libs/cad/brep_core/src/meshwork.rs
+- QUIET: u64 = 1_500_000
++ QUIET: u64 = 1 << 62
+cargo test --release -p doc_core --test mesh_work -- --ignored inside
+rc=101 RED; undone, bytes the same (sha256 71259ddf656083a8)
+
+test stopped_inside_one_face ... FAILED
+thread 'stopped_inside_one_face' (13895) panicked at unaos/libs/cad/doc_core/tests/mesh_work.rs:93:5:
+assertion failed: n > b.faces.len() + 30
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 14.00s
+error: test failed, to rerun pass `-p doc_core --test mesh_work`
+error: 1 target failed:

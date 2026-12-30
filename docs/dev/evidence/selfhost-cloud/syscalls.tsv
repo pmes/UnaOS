@@ -1,0 +1,1848 @@
+size	program	nr	syscall	shape	count
+hello	cc	21	access	-> ENOENT	46
+hello	cc	21	access	R_OK	46
+hello	cc	21	access	R_OK|W_OK|X_OK	1
+hello	cc	21	access	X_OK	14
+hello	cc	158	arch_prctl	ARCH_SET_FS	1
+hello	cc	12	brk	grow	2
+hello	cc	12	brk	query	2
+hello	cc	3	close		6
+hello	cc	59	execve		1
+hello	cc	231	exit_group		1
+hello	cc	5	fstat	file	2
+hello	cc	318	getrandom	len=8 GRND_NONBLOCK	1
+hello	cc	16	ioctl	-> ENOTTY	1
+hello	cc	16	ioctl	TCGETS on pipe	1
+hello	cc	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	1
+hello	cc	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	1
+hello	cc	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	1
+hello	cc	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	1
+hello	cc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	2
+hello	cc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	1
+hello	cc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	1
+hello	cc	10	mprotect	PROT_READ	3
+hello	cc	11	munmap	<=64K	1
+hello	cc	262	newfstatat	-> ENOENT	32
+hello	cc	262	newfstatat	path 0	66
+hello	cc	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	2
+hello	cc	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_EXCL mode=0600	1
+hello	cc	293	pipe2	O_CLOEXEC	1
+hello	cc	17	pread64	file	2
+hello	cc	302	prlimit64	RLIMIT_STACK get	2
+hello	cc	302	prlimit64	RLIMIT_STACK set	1
+hello	cc	0	read	file	1
+hello	cc	0	read	pipe	1
+hello	cc	89	readlink		404
+hello	cc	89	readlink	-> EINVAL	372
+hello	cc	89	readlink	-> ENOENT	22
+hello	cc	334	rseq	0x20 0 0x53053053	1
+hello	cc	13	rt_sigaction	SIGCHLD SIG_DFL SA_RESTORER|SA_RESTART	1
+hello	cc	13	rt_sigaction	SIGHUP SIG_IGN SA_RESTORER|SA_RESTART	1
+hello	cc	13	rt_sigaction	SIGHUP handler SA_RESTORER|SA_RESTART	1
+hello	cc	13	rt_sigaction	SIGINT SIG_IGN SA_RESTORER|SA_RESTART	1
+hello	cc	13	rt_sigaction	SIGINT handler SA_RESTORER|SA_RESTART	1
+hello	cc	13	rt_sigaction	SIGPIPE SIG_IGN SA_RESTORER|SA_RESTART	1
+hello	cc	13	rt_sigaction	SIGPIPE handler SA_RESTORER|SA_RESTART	1
+hello	cc	13	rt_sigaction	SIGTERM SIG_IGN SA_RESTORER|SA_RESTART	1
+hello	cc	13	rt_sigaction	SIGTERM handler SA_RESTORER|SA_RESTART	1
+hello	cc	273	set_robust_list	24	1
+hello	cc	218	set_tid_address		1
+hello	cc	87	unlink		1
+hello	cc	58	vfork		1
+hello	cc	61	wait4	0	1
+hello	collect2	21	access	-> ENOENT	1
+hello	collect2	21	access	R_OK	1
+hello	collect2	21	access	R_OK|W_OK|X_OK	1
+hello	collect2	21	access	X_OK	4
+hello	collect2	158	arch_prctl	ARCH_SET_FS	1
+hello	collect2	12	brk	grow	1
+hello	collect2	12	brk	query	2
+hello	collect2	3	close		7
+hello	collect2	59	execve		1
+hello	collect2	231	exit_group		1
+hello	collect2	5	fstat	file	2
+hello	collect2	318	getrandom	len=8 GRND_NONBLOCK	1
+hello	collect2	16	ioctl	-> ENOTTY	1
+hello	collect2	16	ioctl	TCGETS on pipe	1
+hello	collect2	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	1
+hello	collect2	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	1
+hello	collect2	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	1
+hello	collect2	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	1
+hello	collect2	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	2
+hello	collect2	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	1
+hello	collect2	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	1
+hello	collect2	10	mprotect	PROT_READ	3
+hello	collect2	11	munmap	<=64K	1
+hello	collect2	262	newfstatat	-> ENOENT	61
+hello	collect2	262	newfstatat	path 0	66
+hello	collect2	262	newfstatat	path AT_SYMLINK_NOFOLLOW	2
+hello	collect2	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	2
+hello	collect2	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_EXCL mode=0600	2
+hello	collect2	293	pipe2	O_CLOEXEC	1
+hello	collect2	17	pread64	file	2
+hello	collect2	302	prlimit64	RLIMIT_STACK get	1
+hello	collect2	0	read	file	1
+hello	collect2	0	read	pipe	1
+hello	collect2	334	rseq	0x20 0 0x53053053	1
+hello	collect2	13	rt_sigaction	SIGALRM SIG_IGN SA_RESTORER|SA_RESTART	1
+hello	collect2	13	rt_sigaction	SIGALRM handler SA_RESTORER|SA_RESTART	1
+hello	collect2	13	rt_sigaction	SIGBUS SIG_IGN SA_RESTORER|SA_RESTART	1
+hello	collect2	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_RESTART	1
+hello	collect2	13	rt_sigaction	SIGCHLD SIG_DFL SA_RESTORER|SA_RESTART	1
+hello	collect2	13	rt_sigaction	SIGHUP SIG_IGN SA_RESTORER|SA_RESTART	1
+hello	collect2	13	rt_sigaction	SIGHUP handler SA_RESTORER|SA_RESTART	1
+hello	collect2	13	rt_sigaction	SIGINT SIG_IGN SA_RESTORER|SA_RESTART	1
+hello	collect2	13	rt_sigaction	SIGINT handler SA_RESTORER|SA_RESTART	1
+hello	collect2	13	rt_sigaction	SIGPIPE SIG_IGN SA_RESTORER|SA_RESTART	1
+hello	collect2	13	rt_sigaction	SIGPIPE handler SA_RESTORER|SA_RESTART	1
+hello	collect2	13	rt_sigaction	SIGQUIT SIG_IGN SA_RESTORER|SA_RESTART	1
+hello	collect2	13	rt_sigaction	SIGQUIT handler SA_RESTORER|SA_RESTART	1
+hello	collect2	13	rt_sigaction	SIGSEGV SIG_IGN SA_RESTORER|SA_RESTART	1
+hello	collect2	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_RESTART	1
+hello	collect2	13	rt_sigaction	SIGTERM SIG_IGN SA_RESTORER|SA_RESTART	1
+hello	collect2	13	rt_sigaction	SIGTERM handler SA_RESTORER|SA_RESTART	1
+hello	collect2	273	set_robust_list	24	1
+hello	collect2	218	set_tid_address		1
+hello	collect2	87	unlink		2
+hello	collect2	58	vfork		1
+hello	collect2	61	wait4	0	1
+hello	lld-wrapper		(path)	/proc/self/maps ok	1
+hello	lld-wrapper		(path)	readlink /proc/self/exe ok	1
+hello	lld-wrapper		(path)	readlinkat /proc/self/exe ok	1
+hello	lld-wrapper	21	access	-> ENOENT	1
+hello	lld-wrapper	21	access	R_OK	1
+hello	lld-wrapper	158	arch_prctl	ARCH_SET_FS	1
+hello	lld-wrapper	12	brk	grow	1
+hello	lld-wrapper	12	brk	query	2
+hello	lld-wrapper	3	close		5
+hello	lld-wrapper	59	execve		1
+hello	lld-wrapper	5	fstat	/proc/self/maps	1
+hello	lld-wrapper	5	fstat	file	4
+hello	lld-wrapper	318	getrandom	len=8 GRND_NONBLOCK	1
+hello	lld-wrapper	186	gettid		1
+hello	lld-wrapper	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	1
+hello	lld-wrapper	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	3
+hello	lld-wrapper	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	3
+hello	lld-wrapper	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	3
+hello	lld-wrapper	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	2
+hello	lld-wrapper	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	1
+hello	lld-wrapper	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	1
+hello	lld-wrapper	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	3
+hello	lld-wrapper	10	mprotect	PROT_NONE	1
+hello	lld-wrapper	10	mprotect	PROT_READ	5
+hello	lld-wrapper	11	munmap	<=64K	1
+hello	lld-wrapper	262	newfstatat	-> ENOENT	4
+hello	lld-wrapper	262	newfstatat	path 0	4
+hello	lld-wrapper	257	openat	-> ENOENT	4
+hello	lld-wrapper	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	9
+hello	lld-wrapper	7	poll	fds=3 timeout=0	1
+hello	lld-wrapper	17	pread64	file	2
+hello	lld-wrapper	302	prlimit64	RLIMIT_STACK get	2
+hello	lld-wrapper	0	read	/proc/self/maps	4
+hello	lld-wrapper	0	read	file	3
+hello	lld-wrapper	89	readlink		1
+hello	lld-wrapper	267	readlinkat		1
+hello	lld-wrapper	334	rseq	0x20 0 0x53053053	1
+hello	lld-wrapper	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	1
+hello	lld-wrapper	13	rt_sigaction	SIGBUS query	1
+hello	lld-wrapper	13	rt_sigaction	SIGPIPE SIG_DFL SA_RESTORER|SA_RESTART	1
+hello	lld-wrapper	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	1
+hello	lld-wrapper	13	rt_sigaction	SIGSEGV query	1
+hello	lld-wrapper	204	sched_getaffinity	size=32	1
+hello	lld-wrapper	273	set_robust_list	24	1
+hello	lld-wrapper	218	set_tid_address		1
+hello	lld-wrapper	131	sigaltstack	query	1
+hello	lld-wrapper	131	sigaltstack	set ss_size=11952	1
+hello	rust-lld		(path)	/dev/urandom ok	1
+hello	rust-lld		(path)	readlinkat /proc/self/exe ok	1
+hello	rust-lld	21	access	-> ENOENT	73
+hello	rust-lld	21	access	F_OK	81
+hello	rust-lld	21	access	R_OK	1
+hello	rust-lld	158	arch_prctl	ARCH_SET_FS	1
+hello	rust-lld	12	brk	grow	16
+hello	rust-lld	12	brk	query	2
+hello	rust-lld	435	clone3	CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID	4
+hello	rust-lld	3	close		53
+hello	rust-lld	59	execve		1
+hello	rust-lld	231	exit_group		1
+hello	rust-lld	5	fstat	file	50
+hello	rust-lld	5	fstat	pipe	2
+hello	rust-lld	77	ftruncate		2
+hello	rust-lld	202	futex	-> EAGAIN	45
+hello	rust-lld	202	futex	FUTEX_WAIT_BITSET_PRIVATE|FUTEX_CLOCK_REALTIME	214
+hello	rust-lld	202	futex	FUTEX_WAIT_PRIVATE	38
+hello	rust-lld	202	futex	FUTEX_WAKE_PRIVATE	883
+hello	rust-lld	318	getrandom	len=8 GRND_NONBLOCK	1
+hello	rust-lld	16	ioctl	-> ENOTTY	1
+hello	rust-lld	16	ioctl	TCGETS on pipe	1
+hello	rust-lld	8	lseek	-> ESPIPE	2
+hello	rust-lld	8	lseek	SEEK_CUR	2
+hello	rust-lld	6	lstat		1
+hello	rust-lld	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	4
+hello	rust-lld	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_DENYWRITE anon addr=NULL	1
+hello	rust-lld	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	4
+hello	rust-lld	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	1
+hello	rust-lld	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	7
+hello	rust-lld	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	8
+hello	rust-lld	9	mmap	PROT_READ MAP_PRIVATE|MAP_NORESERVE file addr=NULL	20
+hello	rust-lld	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	9
+hello	rust-lld	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	8
+hello	rust-lld	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	2
+hello	rust-lld	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	9
+hello	rust-lld	9	mmap	PROT_READ|PROT_WRITE MAP_SHARED|MAP_NORESERVE file addr=NULL	2
+hello	rust-lld	10	mprotect	PROT_NONE	1
+hello	rust-lld	10	mprotect	PROT_READ	10
+hello	rust-lld	10	mprotect	PROT_READ|PROT_WRITE	363
+hello	rust-lld	11	munmap	<=1M	2
+hello	rust-lld	11	munmap	<=4K	1
+hello	rust-lld	11	munmap	<=64K	1
+hello	rust-lld	11	munmap	<=64M	10
+hello	rust-lld	262	newfstatat	-> ENOENT	13
+hello	rust-lld	262	newfstatat	path 0	16
+hello	rust-lld	257	openat	-> ENOENT	25
+hello	rust-lld	257	openat	AT_FDCWD O_RDONLY	1
+hello	rust-lld	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	75
+hello	rust-lld	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC mode=0666	1
+hello	rust-lld	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC mode=0777	1
+hello	rust-lld	17	pread64	file	25
+hello	rust-lld	302	prlimit64	RLIMIT_STACK get	1
+hello	rust-lld	0	read	/dev/urandom	1
+hello	rust-lld	0	read	file	8
+hello	rust-lld	267	readlinkat		1
+hello	rust-lld	82	rename		1
+hello	rust-lld	334	rseq	0x20 0 0x53053053	5
+hello	rust-lld	13	rt_sigaction	SIGABRT handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	1
+hello	rust-lld	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	1
+hello	rust-lld	13	rt_sigaction	SIGFPE handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	1
+hello	rust-lld	13	rt_sigaction	SIGHUP handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	1
+hello	rust-lld	13	rt_sigaction	SIGILL handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	1
+hello	rust-lld	13	rt_sigaction	SIGINT handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	1
+hello	rust-lld	13	rt_sigaction	SIGQUIT handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	1
+hello	rust-lld	13	rt_sigaction	SIGRT_1 handler SA_RESTORER|SA_ONSTACK|SA_RESTART|SA_SIGINFO	1
+hello	rust-lld	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	1
+hello	rust-lld	13	rt_sigaction	SIGSYS handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	1
+hello	rust-lld	13	rt_sigaction	SIGTERM handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	1
+hello	rust-lld	13	rt_sigaction	SIGTRAP handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	1
+hello	rust-lld	13	rt_sigaction	SIGUSR1 handler SA_RESTORER|SA_ONSTACK	1
+hello	rust-lld	13	rt_sigaction	SIGUSR2 handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	1
+hello	rust-lld	13	rt_sigaction	SIGXCPU handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	1
+hello	rust-lld	13	rt_sigaction	SIGXFSZ handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	1
+hello	rust-lld	14	rt_sigprocmask	SIG_BLOCK ~[]	4
+hello	rust-lld	14	rt_sigprocmask	SIG_SETMASK []	49
+hello	rust-lld	14	rt_sigprocmask	SIG_SETMASK ~[RTMIN RT_1]	41
+hello	rust-lld	14	rt_sigprocmask	SIG_UNBLOCK [RTMIN RT_1]	1
+hello	rust-lld	204	sched_getaffinity	size=128	3
+hello	rust-lld	273	set_robust_list	24	5
+hello	rust-lld	218	set_tid_address		1
+hello	rust-lld	131	sigaltstack	query	1
+hello	rust-lld	131	sigaltstack	set ss_size=67584	1
+hello	rust-lld	4	stat		2
+hello	rust-lld	4	stat	-> ENOENT	2
+hello	rust-lld	87	unlink		1
+hello	rustc		(path)	/proc/self/cgroup ok	1
+hello	rustc		(path)	/proc/self/maps ok	1
+hello	rustc		(path)	/proc/self/statm ok	1
+hello	rustc		(path)	/proc/sys/vm/overcommit_memory ok	1
+hello	rustc		(path)	/sys/fs/cgroup/cpu/cpu.cfs_period_us ok	1
+hello	rustc		(path)	/sys/fs/cgroup/cpu/cpu.cfs_quota_us ok	1
+hello	rustc		(path)	/sys/kernel/mm/transparent_hugepage/enabled ok	1
+hello	rustc		(path)	readlinkat /proc/self/exe ok	1
+hello	rustc		(path)	statx /sys/fs/cgroup/cpu/ ok	1
+hello	rustc	21	access	-> ENOENT	1
+hello	rustc	21	access	R_OK	1
+hello	rustc	158	arch_prctl	ARCH_SET_FS	1
+hello	rustc	12	brk	query	2
+hello	rustc	56	clone	CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD	1
+hello	rustc	435	clone3	CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID	5
+hello	rustc	3	close		77
+hello	rustc	33	dup2		2
+hello	rustc	59	execve		4
+hello	rustc	59	execve	-> ENOENT	3
+hello	rustc	60	exit		4
+hello	rustc	231	exit_group		1
+hello	rustc	439	faccessat2	F_OK AT_EACCESS	1
+hello	rustc	72	fcntl	F_GETFL	3
+hello	rustc	72	fcntl	F_SETFD FD_CLOEXEC	3
+hello	rustc	72	fcntl	F_SETFL O_RDONLY	1
+hello	rustc	72	fcntl	F_SETFL O_RDONLY|O_NONBLOCK	1
+hello	rustc	5	fstat	/proc/self/maps	1
+hello	rustc	5	fstat	file	19
+hello	rustc	202	futex	FUTEX_WAIT_BITSET_PRIVATE	9
+hello	rustc	202	futex	FUTEX_WAIT_BITSET_PRIVATE|FUTEX_CLOCK_REALTIME	1
+hello	rustc	202	futex	FUTEX_WAIT_BITSET|FUTEX_CLOCK_REALTIME	4
+hello	rustc	202	futex	FUTEX_WAKE_PRIVATE	598
+hello	rustc	79	getcwd		4
+hello	rustc	217	getdents64		8
+hello	rustc	39	getpid		2
+hello	rustc	318	getrandom	len=16 GRND_INSECURE	2
+hello	rustc	186	gettid		12
+hello	rustc	16	ioctl	-> ENOTTY	9
+hello	rustc	16	ioctl	FIONBIO on pipe	3
+hello	rustc	16	ioctl	TCGETS on file	9
+hello	rustc	8	lseek	SEEK_CUR	7
+hello	rustc	8	lseek	SEEK_END	1
+hello	rustc	8	lseek	SEEK_SET	43
+hello	rustc	28	madvise	MADV_DONTNEED	41
+hello	rustc	28	madvise	MADV_FREE	1
+hello	rustc	83	mkdir	-> EEXIST	1
+hello	rustc	83	mkdir	mode=0777	4
+hello	rustc	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_DENYWRITE anon addr=NULL	2
+hello	rustc	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	5
+hello	rustc	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	43
+hello	rustc	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	7
+hello	rustc	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	9
+hello	rustc	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	11
+hello	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	5
+hello	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE anon addr=NULL	17
+hello	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	6
+hello	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	3
+hello	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	11
+hello	rustc	10	mprotect	PROT_NONE	8
+hello	rustc	10	mprotect	PROT_READ	11
+hello	rustc	10	mprotect	PROT_READ|PROT_WRITE	5
+hello	rustc	11	munmap	<=1M	14
+hello	rustc	11	munmap	<=4K	3
+hello	rustc	11	munmap	<=64K	19
+hello	rustc	11	munmap	<=64M	16
+hello	rustc	11	munmap	>64M	1
+hello	rustc	262	newfstatat	-> ENOENT	13
+hello	rustc	262	newfstatat	path 0	14
+hello	rustc	2	open	O_RDONLY	1
+hello	rustc	2	open	O_RDONLY|O_CLOEXEC	1
+hello	rustc	257	openat	-> ENOENT	20
+hello	rustc	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	80
+hello	rustc	257	openat	AT_FDCWD O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY	2
+hello	rustc	257	openat	AT_FDCWD O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY	1
+hello	rustc	257	openat	AT_FDCWD O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC mode=0666	4
+hello	rustc	257	openat	dirfd O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY	1
+hello	rustc	293	pipe2	O_CLOEXEC	3
+hello	rustc	7	poll	fds=2 timeout=-1	1
+hello	rustc	7	poll	fds=3 timeout=0	1
+hello	rustc	157	prctl	PR_SET_NAME	4
+hello	rustc	17	pread64	file	6
+hello	rustc	302	prlimit64	RLIMIT_STACK get	3
+hello	rustc	0	read	/proc/self/cgroup	4
+hello	rustc	0	read	/proc/self/maps	8
+hello	rustc	0	read	/proc/self/statm	2
+hello	rustc	0	read	/proc/sys/vm/overcommit_memory	1
+hello	rustc	0	read	/sys/fs/cgroup/cpu/cpu.cfs_period_us	2
+hello	rustc	0	read	/sys/fs/cgroup/cpu/cpu.cfs_quota_us	2
+hello	rustc	0	read	/sys/kernel/mm/transparent_hugepage/enabled	1
+hello	rustc	0	read	file	54
+hello	rustc	0	read	pipe	4
+hello	rustc	89	readlink		691
+hello	rustc	89	readlink	-> EINVAL	688
+hello	rustc	89	readlink	-> ENOENT	3
+hello	rustc	267	readlinkat		1
+hello	rustc	45	recvfrom		1
+hello	rustc	334	rseq	0x20 0 0x53053053	6
+hello	rustc	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|0xffffffff00000000	1
+hello	rustc	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	1
+hello	rustc	13	rt_sigaction	SIGBUS query	1
+hello	rustc	13	rt_sigaction	SIGILL handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|0xffffffff00000000	1
+hello	rustc	13	rt_sigaction	SIGINT handler SA_RESTORER|SA_RESTART	1
+hello	rustc	13	rt_sigaction	SIGPIPE SIG_DFL SA_RESTORER|SA_RESTART	1
+hello	rustc	13	rt_sigaction	SIGRT_1 handler SA_RESTORER|SA_ONSTACK|SA_RESTART|SA_SIGINFO	1
+hello	rustc	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|0xffffffff00000000	1
+hello	rustc	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	1
+hello	rustc	13	rt_sigaction	SIGSEGV query	1
+hello	rustc	13	rt_sigaction	SIGUSR1 handler SA_RESTORER|SA_SIGINFO	1
+hello	rustc	14	rt_sigprocmask	SIG_BLOCK ~[RT_1]	4
+hello	rustc	14	rt_sigprocmask	SIG_BLOCK ~[]	6
+hello	rustc	14	rt_sigprocmask	SIG_SETMASK []	13
+hello	rustc	14	rt_sigprocmask	SIG_SETMASK ~[RTMIN RT_1]	2
+hello	rustc	14	rt_sigprocmask	SIG_UNBLOCK [RTMIN RT_1]	1
+hello	rustc	15	rt_sigreturn		1
+hello	rustc	15	rt_sigreturn	-> EINTR	1
+hello	rustc	204	sched_getaffinity	size=128	2
+hello	rustc	204	sched_getaffinity	size=32	6
+hello	rustc	24	sched_yield		1
+hello	rustc	273	set_robust_list	24	7
+hello	rustc	218	set_tid_address		1
+hello	rustc	131	sigaltstack	disable	4
+hello	rustc	131	sigaltstack	query	6
+hello	rustc	131	sigaltstack	set ss_size=11952	6
+hello	rustc	131	sigaltstack	set ss_size=77488	1
+hello	rustc	53	socketpair	AF_UNIX SOCK_SEQPACKET|SOCK_CLOEXEC 0	1
+hello	rustc	332	statx	-> ENOENT	10
+hello	rustc	332	statx	fd AT_STATX_SYNC_AS_STAT|AT_EMPTY_PATH STATX_ALL	49
+hello	rustc	332	statx	path AT_STATX_SYNC_AS_STAT STATX_ALL	75
+hello	rustc	332	statx	path AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW STATX_ALL	4
+hello	rustc	234	tgkill		1
+hello	rustc	87	unlink		2
+hello	rustc	263	unlinkat	0	2
+hello	rustc	263	unlinkat	AT_REMOVEDIR	3
+hello	rustc	61	wait4	0	1
+hello	rustc	1	write	file	4
+hello	rustc	1	write	pipe	2
+elf_core	cargo		(path)	/dev/null ok	4
+elf_core	cargo		(path)	/dev/urandom ok	2
+elf_core	cargo		(path)	/proc/self/maps ok	1
+elf_core	cargo		(path)	readlink /proc/self/exe ok	1
+elf_core	cargo		(path)	readlinkat /proc/self/exe ok	1
+elf_core	cargo	21	access	-> ENOENT	4
+elf_core	cargo	21	access	F_OK	5
+elf_core	cargo	21	access	R_OK	2
+elf_core	cargo	158	arch_prctl	ARCH_SET_FS	1
+elf_core	cargo	12	brk	grow	298
+elf_core	cargo	12	brk	query	2
+elf_core	cargo	80	chdir		1
+elf_core	cargo	56	clone	CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD	1
+elf_core	cargo	435	clone3	CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID	3
+elf_core	cargo	435	clone3	CLONE_VM|CLONE_VFORK|CLONE_CLEAR_SIGHAND	3
+elf_core	cargo	3	close		731
+elf_core	cargo	33	dup2		12
+elf_core	cargo	59	execve		1
+elf_core	cargo	60	exit		2
+elf_core	cargo	231	exit_group		1
+elf_core	cargo	72	fcntl	F_GETFD	2
+elf_core	cargo	72	fcntl	F_GETFL	2
+elf_core	cargo	72	fcntl	F_SETFD 0	2
+elf_core	cargo	72	fcntl	F_SETFL O_RDONLY	1
+elf_core	cargo	72	fcntl	F_SETFL O_RDONLY|O_NONBLOCK	3
+elf_core	cargo	72	fcntl	F_SETLK {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741824, l_len=N}	2
+elf_core	cargo	72	fcntl	F_SETLK {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741826, l_len=N}	3
+elf_core	cargo	72	fcntl	F_SETLK {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=0, l_len=N}	2
+elf_core	cargo	72	fcntl	F_SETLK {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741824, l_len=N}	3
+elf_core	cargo	72	fcntl	F_SETLK {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741824, l_len=N}	1
+elf_core	cargo	72	fcntl	F_SETLK {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741825, l_len=N}	1
+elf_core	cargo	72	fcntl	F_SETLK {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741826, l_len=N}	1
+elf_core	cargo	73	flock	LOCK_EX|LOCK_NB	6
+elf_core	cargo	73	flock	LOCK_SH|LOCK_NB	4
+elf_core	cargo	73	flock	LOCK_UN	10
+elf_core	cargo	5	fstat	/proc/self/maps	1
+elf_core	cargo	5	fstat	file	124
+elf_core	cargo	202	futex	-> EAGAIN	2
+elf_core	cargo	202	futex	FUTEX_WAIT_BITSET_PRIVATE	5
+elf_core	cargo	202	futex	FUTEX_WAIT_BITSET_PRIVATE timeout	5
+elf_core	cargo	202	futex	FUTEX_WAIT_BITSET|FUTEX_CLOCK_REALTIME	1
+elf_core	cargo	202	futex	FUTEX_WAKE_PRIVATE	42
+elf_core	cargo	79	getcwd		2
+elf_core	cargo	217	getdents64		222
+elf_core	cargo	107	geteuid		3
+elf_core	cargo	39	getpid		15
+elf_core	cargo	318	getrandom	len=16 GRND_INSECURE	1
+elf_core	cargo	318	getrandom	len=48 0	1
+elf_core	cargo	318	getrandom	len=8 GRND_NONBLOCK	1
+elf_core	cargo	186	gettid		8
+elf_core	cargo	102	getuid		3
+elf_core	cargo	16	ioctl	-> ENOTTY	9
+elf_core	cargo	16	ioctl	FIONBIO on pipe	9
+elf_core	cargo	16	ioctl	TCGETS on file	9
+elf_core	cargo	6	lstat		3
+elf_core	cargo	28	madvise	MADV_DONTNEED	2
+elf_core	cargo	83	mkdir	-> EEXIST	2
+elf_core	cargo	83	mkdir	-> ENOENT	2
+elf_core	cargo	83	mkdir	mode=0777	12
+elf_core	cargo	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	3
+elf_core	cargo	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	3
+elf_core	cargo	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	1
+elf_core	cargo	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	6
+elf_core	cargo	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	6
+elf_core	cargo	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	6
+elf_core	cargo	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	11
+elf_core	cargo	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	7
+elf_core	cargo	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	1
+elf_core	cargo	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	6
+elf_core	cargo	10	mprotect	PROT_NONE	4
+elf_core	cargo	10	mprotect	PROT_READ	8
+elf_core	cargo	10	mprotect	PROT_READ|PROT_WRITE	6
+elf_core	cargo	11	munmap	<=1M	5
+elf_core	cargo	11	munmap	<=64K	6
+elf_core	cargo	11	munmap	<=64M	7
+elf_core	cargo	262	newfstatat	-> ENOENT	3
+elf_core	cargo	262	newfstatat	path 0	4
+elf_core	cargo	257	openat	-> ENOENT	440
+elf_core	cargo	257	openat	AT_FDCWD O_RDONLY	3
+elf_core	cargo	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	599
+elf_core	cargo	257	openat	AT_FDCWD O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY	532
+elf_core	cargo	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_CLOEXEC mode=0666	8
+elf_core	cargo	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC mode=0644	1
+elf_core	cargo	257	openat	AT_FDCWD O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC mode=0666	7
+elf_core	cargo	293	pipe2	O_CLOEXEC	9
+elf_core	cargo	7	poll	fds=2 timeout=-1	17
+elf_core	cargo	7	poll	fds=3 timeout=0	1
+elf_core	cargo	157	prctl	PR_SET_NAME	1
+elf_core	cargo	17	pread64	file	7
+elf_core	cargo	302	prlimit64	RLIMIT_NOFILE get	18
+elf_core	cargo	302	prlimit64	RLIMIT_STACK get	2
+elf_core	cargo	0	read	-> EAGAIN	13
+elf_core	cargo	0	read	/dev/urandom	2
+elf_core	cargo	0	read	/proc/self/maps	6
+elf_core	cargo	0	read	file	1211
+elf_core	cargo	0	read	pipe	53
+elf_core	cargo	89	readlink		47
+elf_core	cargo	89	readlink	-> EINVAL	42
+elf_core	cargo	89	readlink	-> ENOENT	4
+elf_core	cargo	267	readlinkat		1
+elf_core	cargo	45	recvfrom		1
+elf_core	cargo	334	rseq	0x20 0 0x53053053	4
+elf_core	cargo	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	1
+elf_core	cargo	13	rt_sigaction	SIGBUS query	1
+elf_core	cargo	13	rt_sigaction	SIGPIPE SIG_DFL SA_RESTORER	3
+elf_core	cargo	13	rt_sigaction	SIGPIPE SIG_DFL SA_RESTORER|SA_RESTART	1
+elf_core	cargo	13	rt_sigaction	SIGPIPE SIG_IGN SA_RESTORER|SA_RESTART	1
+elf_core	cargo	13	rt_sigaction	SIGRT_1 handler SA_RESTORER|SA_ONSTACK|SA_RESTART|SA_SIGINFO	1
+elf_core	cargo	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	1
+elf_core	cargo	13	rt_sigaction	SIGSEGV query	1
+elf_core	cargo	13	rt_sigaction	SIGUSR1 handler SA_RESTORER|SA_SIGINFO	1
+elf_core	cargo	14	rt_sigprocmask	SIG_BLOCK NULL	3
+elf_core	cargo	14	rt_sigprocmask	SIG_BLOCK ~[RT_1]	2
+elf_core	cargo	14	rt_sigprocmask	SIG_BLOCK ~[]	7
+elf_core	cargo	14	rt_sigprocmask	SIG_SETMASK []	13
+elf_core	cargo	14	rt_sigprocmask	SIG_UNBLOCK [RTMIN RT_1]	1
+elf_core	cargo	15	rt_sigreturn		1
+elf_core	cargo	15	rt_sigreturn	-> EINTR	1
+elf_core	cargo	204	sched_getaffinity	size=32	4
+elf_core	cargo	24	sched_yield		1
+elf_core	cargo	273	set_robust_list	24	5
+elf_core	cargo	218	set_tid_address		1
+elf_core	cargo	131	sigaltstack	disable	2
+elf_core	cargo	131	sigaltstack	query	4
+elf_core	cargo	131	sigaltstack	set ss_size=11952	4
+elf_core	cargo	53	socketpair	AF_UNIX SOCK_SEQPACKET|SOCK_CLOEXEC 0	1
+elf_core	cargo	4	stat		14
+elf_core	cargo	4	stat	-> ENOENT	7
+elf_core	cargo	137	statfs		13
+elf_core	cargo	332	statx	-> ENOENT	657
+elf_core	cargo	332	statx	fd AT_STATX_SYNC_AS_STAT|AT_EMPTY_PATH STATX_ALL	565
+elf_core	cargo	332	statx	path AT_STATX_SYNC_AS_STAT STATX_ALL	4260
+elf_core	cargo	234	tgkill		1
+elf_core	cargo	87	unlink		1
+elf_core	cargo	87	unlink	-> ENOENT	1
+elf_core	cargo	280	utimensat	0	1
+elf_core	cargo	61	wait4	0	4
+elf_core	cargo	1	write	file	12
+elf_core	cargo	1	write	pipe	1
+elf_core	rustc		(path)	/dev/fd/N ok	2
+elf_core	rustc		(path)	/proc/self/cgroup ok	2
+elf_core	rustc		(path)	/proc/self/maps ok	4
+elf_core	rustc		(path)	/proc/self/statm ok	4
+elf_core	rustc		(path)	/proc/sys/vm/overcommit_memory ok	4
+elf_core	rustc		(path)	/sys/fs/cgroup/cpu/cpu.cfs_period_us ok	2
+elf_core	rustc		(path)	/sys/fs/cgroup/cpu/cpu.cfs_quota_us ok	2
+elf_core	rustc		(path)	/sys/kernel/mm/transparent_hugepage/enabled ok	4
+elf_core	rustc		(path)	readlinkat /proc/self/exe ok	4
+elf_core	rustc		(path)	statx /sys/fs/cgroup/cpu/ ok	2
+elf_core	rustc	21	access	-> ENOENT	4
+elf_core	rustc	21	access	R_OK	4
+elf_core	rustc	158	arch_prctl	ARCH_SET_FS	4
+elf_core	rustc	12	brk	query	8
+elf_core	rustc	435	clone3	CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID	9
+elf_core	rustc	3	close		83
+elf_core	rustc	59	execve		4
+elf_core	rustc	60	exit		5
+elf_core	rustc	231	exit_group		4
+elf_core	rustc	439	faccessat2	F_OK AT_EACCESS	4
+elf_core	rustc	72	fcntl	F_GETFL	3
+elf_core	rustc	72	fcntl	F_SETFD FD_CLOEXEC	3
+elf_core	rustc	72	fcntl	F_SETFL O_RDONLY	1
+elf_core	rustc	72	fcntl	F_SETFL O_RDONLY|O_NONBLOCK	1
+elf_core	rustc	5	fstat	/proc/self/maps	4
+elf_core	rustc	5	fstat	file	47
+elf_core	rustc	5	fstat	pipe	6
+elf_core	rustc	202	futex	-> EAGAIN	2
+elf_core	rustc	202	futex	FUTEX_WAIT_BITSET_PRIVATE	10
+elf_core	rustc	202	futex	FUTEX_WAIT_BITSET_PRIVATE|FUTEX_CLOCK_REALTIME	4
+elf_core	rustc	202	futex	FUTEX_WAIT_BITSET|FUTEX_CLOCK_REALTIME	3
+elf_core	rustc	202	futex	FUTEX_WAIT_PRIVATE	2
+elf_core	rustc	202	futex	FUTEX_WAKE_PRIVATE	1055
+elf_core	rustc	79	getcwd		12
+elf_core	rustc	217	getdents64		10
+elf_core	rustc	39	getpid		3
+elf_core	rustc	318	getrandom	len=16 GRND_INSECURE	5
+elf_core	rustc	186	gettid		24
+elf_core	rustc	16	ioctl	-> ENOTTY	24
+elf_core	rustc	16	ioctl	TCGETS on pipe	24
+elf_core	rustc	8	lseek	-> ESPIPE	4
+elf_core	rustc	8	lseek	SEEK_CUR	14
+elf_core	rustc	8	lseek	SEEK_END	1
+elf_core	rustc	8	lseek	SEEK_SET	9
+elf_core	rustc	28	madvise	MADV_DONTNEED	68
+elf_core	rustc	28	madvise	MADV_FREE	4
+elf_core	rustc	83	mkdir	-> EEXIST	1
+elf_core	rustc	83	mkdir	mode=0777	4
+elf_core	rustc	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_DENYWRITE anon addr=NULL	8
+elf_core	rustc	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	9
+elf_core	rustc	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	10
+elf_core	rustc	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	28
+elf_core	rustc	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	36
+elf_core	rustc	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	44
+elf_core	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	20
+elf_core	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE anon addr=NULL	40
+elf_core	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	13
+elf_core	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	12
+elf_core	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	44
+elf_core	rustc	10	mprotect	PROT_NONE	21
+elf_core	rustc	10	mprotect	PROT_READ	44
+elf_core	rustc	10	mprotect	PROT_READ|PROT_WRITE	9
+elf_core	rustc	11	munmap	<=1M	8
+elf_core	rustc	11	munmap	<=4K	10
+elf_core	rustc	11	munmap	<=64K	11
+elf_core	rustc	11	munmap	<=64M	9
+elf_core	rustc	11	munmap	>64M	1
+elf_core	rustc	262	newfstatat	-> ENOENT	52
+elf_core	rustc	262	newfstatat	path 0	56
+elf_core	rustc	2	open	O_RDONLY	4
+elf_core	rustc	2	open	O_RDONLY|O_CLOEXEC	4
+elf_core	rustc	257	openat	-> ENOENT	80
+elf_core	rustc	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	144
+elf_core	rustc	257	openat	AT_FDCWD O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY	3
+elf_core	rustc	257	openat	AT_FDCWD O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY	2
+elf_core	rustc	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC mode=0666	1
+elf_core	rustc	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_TRUNC|O_CLOEXEC mode=0666	2
+elf_core	rustc	257	openat	AT_FDCWD O_WRONLY|O_CLOEXEC	1
+elf_core	rustc	257	openat	AT_FDCWD O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC mode=0666	4
+elf_core	rustc	293	pipe2	O_CLOEXEC	1
+elf_core	rustc	7	poll	fds=3 timeout=0	4
+elf_core	rustc	157	prctl	PR_SET_NAME	8
+elf_core	rustc	17	pread64	file	24
+elf_core	rustc	302	prlimit64	RLIMIT_STACK get	8
+elf_core	rustc	0	read	/dev/null	1
+elf_core	rustc	0	read	/proc/self/cgroup	8
+elf_core	rustc	0	read	/proc/self/maps	32
+elf_core	rustc	0	read	/proc/self/statm	8
+elf_core	rustc	0	read	/proc/sys/vm/overcommit_memory	4
+elf_core	rustc	0	read	/sys/fs/cgroup/cpu/cpu.cfs_period_us	4
+elf_core	rustc	0	read	/sys/fs/cgroup/cpu/cpu.cfs_quota_us	4
+elf_core	rustc	0	read	/sys/kernel/mm/transparent_hugepage/enabled	4
+elf_core	rustc	0	read	file	41
+elf_core	rustc	0	read	pipe	2
+elf_core	rustc	89	readlink		117
+elf_core	rustc	89	readlink	-> EINVAL	106
+elf_core	rustc	89	readlink	-> ENOENT	11
+elf_core	rustc	267	readlinkat		4
+elf_core	rustc	82	rename		2
+elf_core	rustc	334	rseq	0x20 0 0x53053053	13
+elf_core	rustc	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|0xffffffff00000000	4
+elf_core	rustc	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	4
+elf_core	rustc	13	rt_sigaction	SIGBUS query	4
+elf_core	rustc	13	rt_sigaction	SIGILL handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|0xffffffff00000000	4
+elf_core	rustc	13	rt_sigaction	SIGINT handler SA_RESTORER|SA_RESTART	4
+elf_core	rustc	13	rt_sigaction	SIGPIPE SIG_DFL SA_RESTORER|SA_RESTART	4
+elf_core	rustc	13	rt_sigaction	SIGRT_1 handler SA_RESTORER|SA_ONSTACK|SA_RESTART|SA_SIGINFO	4
+elf_core	rustc	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|0xffffffff00000000	4
+elf_core	rustc	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	4
+elf_core	rustc	13	rt_sigaction	SIGSEGV query	4
+elf_core	rustc	13	rt_sigaction	SIGUSR1 handler SA_RESTORER|SA_SIGINFO	1
+elf_core	rustc	14	rt_sigprocmask	SIG_BLOCK ~[RT_1]	5
+elf_core	rustc	14	rt_sigprocmask	SIG_BLOCK ~[]	10
+elf_core	rustc	14	rt_sigprocmask	SIG_SETMASK []	20
+elf_core	rustc	14	rt_sigprocmask	SIG_SETMASK ~[RTMIN RT_1]	1
+elf_core	rustc	14	rt_sigprocmask	SIG_UNBLOCK [RTMIN RT_1]	4
+elf_core	rustc	15	rt_sigreturn		1
+elf_core	rustc	15	rt_sigreturn	-> EINTR	1
+elf_core	rustc	204	sched_getaffinity	size=128	6
+elf_core	rustc	204	sched_getaffinity	size=32	13
+elf_core	rustc	24	sched_yield		1
+elf_core	rustc	273	set_robust_list	24	13
+elf_core	rustc	218	set_tid_address		4
+elf_core	rustc	131	sigaltstack	disable	5
+elf_core	rustc	131	sigaltstack	query	13
+elf_core	rustc	131	sigaltstack	set ss_size=11952	13
+elf_core	rustc	131	sigaltstack	set ss_size=77488	4
+elf_core	rustc	332	statx	-> ENOENT	15
+elf_core	rustc	332	statx	fd AT_STATX_SYNC_AS_STAT|AT_EMPTY_PATH STATX_ALL	21
+elf_core	rustc	332	statx	path AT_STATX_SYNC_AS_STAT STATX_ALL	23
+elf_core	rustc	332	statx	path AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW STATX_ALL	7
+elf_core	rustc	234	tgkill		1
+elf_core	rustc	87	unlink		2
+elf_core	rustc	87	unlink	-> ENOENT	1
+elf_core	rustc	263	unlinkat	0	3
+elf_core	rustc	263	unlinkat	AT_REMOVEDIR	3
+elf_core	rustc	1	write	file	18
+elf_core	rustc	1	write	pipe	25
+vertex	build-script		(path)	/dev/null ok	6
+vertex	build-script		(path)	/proc/self/maps ok	6
+vertex	build-script	21	access	-> ENOENT	6
+vertex	build-script	21	access	R_OK	6
+vertex	build-script	158	arch_prctl	ARCH_SET_FS	6
+vertex	build-script	12	brk	grow	6
+vertex	build-script	12	brk	query	12
+vertex	build-script	435	clone3	CLONE_VM|CLONE_VFORK|CLONE_CLEAR_SIGHAND	6
+vertex	build-script	3	close		53
+vertex	build-script	33	dup2		16
+vertex	build-script	59	execve		6
+vertex	build-script	231	exit_group		6
+vertex	build-script	72	fcntl	F_GETFL	1
+vertex	build-script	72	fcntl	F_SETFD FD_CLOEXEC	1
+vertex	build-script	5	fstat	/proc/self/maps	6
+vertex	build-script	5	fstat	file	19
+vertex	build-script	217	getdents64		2
+vertex	build-script	318	getrandom	len=8 GRND_NONBLOCK	6
+vertex	build-script	186	gettid		6
+vertex	build-script	16	ioctl	FIONBIO on pipe	15
+vertex	build-script	83	mkdir	mode=0777	1
+vertex	build-script	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	6
+vertex	build-script	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	12
+vertex	build-script	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	12
+vertex	build-script	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	12
+vertex	build-script	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	12
+vertex	build-script	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	12
+vertex	build-script	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	6
+vertex	build-script	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	12
+vertex	build-script	10	mprotect	PROT_NONE	6
+vertex	build-script	10	mprotect	PROT_READ	24
+vertex	build-script	11	munmap	<=64K	12
+vertex	build-script	262	newfstatat	-> ENOENT	36
+vertex	build-script	262	newfstatat	path 0	48
+vertex	build-script	257	openat	-> ENOENT	60
+vertex	build-script	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	89
+vertex	build-script	257	openat	AT_FDCWD O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY	1
+vertex	build-script	257	openat	AT_FDCWD O_WRONLY|O_CLOEXEC	1
+vertex	build-script	257	openat	AT_FDCWD O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC mode=0666	2
+vertex	build-script	293	pipe2	O_CLOEXEC	10
+vertex	build-script	7	poll	fds=2 timeout=-1	9
+vertex	build-script	7	poll	fds=3 timeout=0	6
+vertex	build-script	17	pread64	file	12
+vertex	build-script	302	prlimit64	RLIMIT_NOFILE get	32
+vertex	build-script	302	prlimit64	RLIMIT_STACK get	12
+vertex	build-script	0	read	-> EAGAIN	4
+vertex	build-script	0	read	/proc/self/maps	18
+vertex	build-script	0	read	file	12
+vertex	build-script	0	read	pipe	24
+vertex	build-script	334	rseq	0x20 0 0x53053053	6
+vertex	build-script	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	6
+vertex	build-script	13	rt_sigaction	SIGBUS query	6
+vertex	build-script	13	rt_sigaction	SIGPIPE SIG_DFL SA_RESTORER	6
+vertex	build-script	13	rt_sigaction	SIGPIPE SIG_IGN SA_RESTORER|SA_RESTART	6
+vertex	build-script	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	6
+vertex	build-script	13	rt_sigaction	SIGSEGV query	6
+vertex	build-script	14	rt_sigprocmask	SIG_BLOCK NULL	6
+vertex	build-script	14	rt_sigprocmask	SIG_BLOCK ~[]	6
+vertex	build-script	14	rt_sigprocmask	SIG_SETMASK []	12
+vertex	build-script	204	sched_getaffinity	size=32	6
+vertex	build-script	273	set_robust_list	24	6
+vertex	build-script	218	set_tid_address		6
+vertex	build-script	131	sigaltstack	query	6
+vertex	build-script	131	sigaltstack	set ss_size=11952	6
+vertex	build-script	332	statx	path AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW STATX_ALL	1
+vertex	build-script	263	unlinkat	0	2
+vertex	build-script	263	unlinkat	AT_REMOVEDIR	1
+vertex	build-script	61	wait4	0	6
+vertex	build-script	1	write	file	2
+vertex	build-script	1	write	pipe	54
+vertex	cargo		(path)	/dev/null ok	40
+vertex	cargo		(path)	/dev/urandom ok	2
+vertex	cargo		(path)	/proc/self/maps ok	1
+vertex	cargo		(path)	readlink /proc/self/exe ok	1
+vertex	cargo		(path)	readlinkat /proc/self/exe ok	1
+vertex	cargo	21	access	-> ENOENT	4
+vertex	cargo	21	access	F_OK	5
+vertex	cargo	21	access	R_OK	2
+vertex	cargo	158	arch_prctl	ARCH_SET_FS	1
+vertex	cargo	12	brk	grow	298
+vertex	cargo	12	brk	query	2
+vertex	cargo	80	chdir		37
+vertex	cargo	56	clone	CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD	37
+vertex	cargo	435	clone3	CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID	39
+vertex	cargo	435	clone3	CLONE_VM|CLONE_VFORK|CLONE_CLEAR_SIGHAND	3
+vertex	cargo	3	close		1311
+vertex	cargo	33	dup2		120
+vertex	cargo	59	execve		1
+vertex	cargo	60	exit		38
+vertex	cargo	231	exit_group		1
+vertex	cargo	439	faccessat2	F_OK AT_EACCESS	4
+vertex	cargo	72	fcntl	F_GETFD	74
+vertex	cargo	72	fcntl	F_GETFL	74
+vertex	cargo	72	fcntl	F_SETFD 0	74
+vertex	cargo	72	fcntl	F_SETFL O_RDONLY	1
+vertex	cargo	72	fcntl	F_SETFL O_RDONLY|O_NONBLOCK	75
+vertex	cargo	72	fcntl	F_SETLK {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741824, l_len=N}	3
+vertex	cargo	72	fcntl	F_SETLK {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741826, l_len=N}	5
+vertex	cargo	72	fcntl	F_SETLK {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=0, l_len=N}	3
+vertex	cargo	72	fcntl	F_SETLK {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741824, l_len=N}	5
+vertex	cargo	72	fcntl	F_SETLK {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741824, l_len=N}	2
+vertex	cargo	72	fcntl	F_SETLK {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741825, l_len=N}	2
+vertex	cargo	72	fcntl	F_SETLK {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741826, l_len=N}	2
+vertex	cargo	73	flock	LOCK_EX|LOCK_NB	6
+vertex	cargo	73	flock	LOCK_SH|LOCK_NB	4
+vertex	cargo	73	flock	LOCK_UN	10
+vertex	cargo	5	fstat	/proc/self/maps	1
+vertex	cargo	5	fstat	file	127
+vertex	cargo	202	futex	-> EAGAIN	3
+vertex	cargo	202	futex	-> ETIMEDOUT	116
+vertex	cargo	202	futex	FUTEX_WAIT_BITSET_PRIVATE	18
+vertex	cargo	202	futex	FUTEX_WAIT_BITSET_PRIVATE timeout	274
+vertex	cargo	202	futex	FUTEX_WAIT_BITSET|FUTEX_CLOCK_REALTIME	1
+vertex	cargo	202	futex	FUTEX_WAIT_PRIVATE	6
+vertex	cargo	202	futex	FUTEX_WAKE_PRIVATE	571
+vertex	cargo	79	getcwd		2
+vertex	cargo	217	getdents64		226
+vertex	cargo	107	geteuid		3
+vertex	cargo	39	getpid		14
+vertex	cargo	318	getrandom	len=16 GRND_INSECURE	1
+vertex	cargo	318	getrandom	len=48 0	1
+vertex	cargo	318	getrandom	len=8 GRND_NONBLOCK	1
+vertex	cargo	186	gettid		80
+vertex	cargo	102	getuid		3
+vertex	cargo	16	ioctl	-> ENOTTY	9
+vertex	cargo	16	ioctl	FIONBIO on pipe	9
+vertex	cargo	16	ioctl	TCGETS on file	9
+vertex	cargo	265	linkat	0	1
+vertex	cargo	6	lstat		3
+vertex	cargo	28	madvise	MADV_DONTNEED	38
+vertex	cargo	83	mkdir	-> EEXIST	20
+vertex	cargo	83	mkdir	-> ENOENT	62
+vertex	cargo	83	mkdir	mode=0777	228
+vertex	cargo	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	3
+vertex	cargo	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS anon addr=given	2
+vertex	cargo	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	5
+vertex	cargo	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	1
+vertex	cargo	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	6
+vertex	cargo	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	6
+vertex	cargo	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	6
+vertex	cargo	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	11
+vertex	cargo	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	43
+vertex	cargo	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	1
+vertex	cargo	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	6
+vertex	cargo	10	mprotect	PROT_NONE	40
+vertex	cargo	10	mprotect	PROT_READ	8
+vertex	cargo	10	mprotect	PROT_READ|PROT_WRITE	10
+vertex	cargo	11	munmap	<=1M	5
+vertex	cargo	11	munmap	<=64K	42
+vertex	cargo	11	munmap	<=64M	7
+vertex	cargo	262	newfstatat	-> ENOENT	3
+vertex	cargo	262	newfstatat	path 0	4
+vertex	cargo	257	openat	-> ENOENT	508
+vertex	cargo	257	openat	AT_FDCWD O_RDONLY	3
+vertex	cargo	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	800
+vertex	cargo	257	openat	AT_FDCWD O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY	540
+vertex	cargo	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_CLOEXEC mode=0666	8
+vertex	cargo	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC mode=0644	1
+vertex	cargo	257	openat	AT_FDCWD O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC mode=0666	194
+vertex	cargo	293	pipe2	O_CLOEXEC	81
+vertex	cargo	7	poll	fds=1 timeout=-1	12
+vertex	cargo	7	poll	fds=2 timeout=-1	173
+vertex	cargo	7	poll	fds=3 timeout=0	1
+vertex	cargo	157	prctl	PR_SET_NAME	1
+vertex	cargo	17	pread64	file	31
+vertex	cargo	302	prlimit64	RLIMIT_NOFILE get	18
+vertex	cargo	302	prlimit64	RLIMIT_STACK get	2
+vertex	cargo	0	read	-> EAGAIN	133
+vertex	cargo	0	read	/dev/urandom	2
+vertex	cargo	0	read	/proc/self/maps	6
+vertex	cargo	0	read	file	1367
+vertex	cargo	0	read	pipe	523
+vertex	cargo	89	readlink		3040
+vertex	cargo	89	readlink	-> EINVAL	3035
+vertex	cargo	89	readlink	-> ENOENT	4
+vertex	cargo	267	readlinkat		1
+vertex	cargo	45	recvfrom		37
+vertex	cargo	219	restart_syscall		1
+vertex	cargo	334	rseq	0x20 0 0x53053053	40
+vertex	cargo	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	1
+vertex	cargo	13	rt_sigaction	SIGBUS query	1
+vertex	cargo	13	rt_sigaction	SIGPIPE SIG_DFL SA_RESTORER	3
+vertex	cargo	13	rt_sigaction	SIGPIPE SIG_DFL SA_RESTORER|SA_RESTART	37
+vertex	cargo	13	rt_sigaction	SIGPIPE SIG_IGN SA_RESTORER|SA_RESTART	1
+vertex	cargo	13	rt_sigaction	SIGRT_1 handler SA_RESTORER|SA_ONSTACK|SA_RESTART|SA_SIGINFO	1
+vertex	cargo	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	1
+vertex	cargo	13	rt_sigaction	SIGSEGV query	1
+vertex	cargo	13	rt_sigaction	SIGUSR1 handler SA_RESTORER|SA_SIGINFO	1
+vertex	cargo	14	rt_sigprocmask	SIG_BLOCK NULL	3
+vertex	cargo	14	rt_sigprocmask	SIG_BLOCK ~[RT_1]	38
+vertex	cargo	14	rt_sigprocmask	SIG_BLOCK ~[]	42
+vertex	cargo	14	rt_sigprocmask	SIG_SETMASK []	84
+vertex	cargo	14	rt_sigprocmask	SIG_UNBLOCK [RTMIN RT_1]	1
+vertex	cargo	204	sched_getaffinity	size=32	40
+vertex	cargo	273	set_robust_list	24	77
+vertex	cargo	218	set_tid_address		1
+vertex	cargo	131	sigaltstack	disable	38
+vertex	cargo	131	sigaltstack	query	40
+vertex	cargo	131	sigaltstack	set ss_size=11952	40
+vertex	cargo	53	socketpair	AF_UNIX SOCK_SEQPACKET|SOCK_CLOEXEC 0	37
+vertex	cargo	4	stat		16
+vertex	cargo	4	stat	-> ENOENT	9
+vertex	cargo	137	statfs		13
+vertex	cargo	332	statx	-> ENOENT	802
+vertex	cargo	332	statx	fd AT_STATX_SYNC_AS_STAT|AT_EMPTY_PATH STATX_ALL	668
+vertex	cargo	332	statx	path AT_STATX_SYNC_AS_STAT STATX_ALL	4631
+vertex	cargo	332	statx	path AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW STATX_ALL	1
+vertex	cargo	87	unlink		31
+vertex	cargo	87	unlink	-> ENOENT	31
+vertex	cargo	280	utimensat	0	37
+vertex	cargo	61	wait4	0	40
+vertex	cargo	1	write	file	271
+vertex	cargo	1	write	pipe	35
+vertex	cc	21	access	-> ENOENT	398
+vertex	cc	21	access	R_OK	396
+vertex	cc	21	access	R_OK|W_OK|X_OK	9
+vertex	cc	21	access	X_OK	126
+vertex	cc	158	arch_prctl	ARCH_SET_FS	9
+vertex	cc	12	brk	grow	18
+vertex	cc	12	brk	query	18
+vertex	cc	3	close		54
+vertex	cc	59	execve		9
+vertex	cc	231	exit_group		9
+vertex	cc	5	fstat	file	18
+vertex	cc	318	getrandom	len=8 GRND_NONBLOCK	10
+vertex	cc	16	ioctl	-> ENOTTY	9
+vertex	cc	16	ioctl	TCGETS on pipe	9
+vertex	cc	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	9
+vertex	cc	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	9
+vertex	cc	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	9
+vertex	cc	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	9
+vertex	cc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	18
+vertex	cc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	9
+vertex	cc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	9
+vertex	cc	10	mprotect	PROT_READ	27
+vertex	cc	11	munmap	<=64K	9
+vertex	cc	262	newfstatat	-> ENOENT	288
+vertex	cc	262	newfstatat	path 0	594
+vertex	cc	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	18
+vertex	cc	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_EXCL mode=0600	9
+vertex	cc	293	pipe2	O_CLOEXEC	9
+vertex	cc	17	pread64	file	18
+vertex	cc	302	prlimit64	RLIMIT_STACK get	18
+vertex	cc	302	prlimit64	RLIMIT_STACK set	9
+vertex	cc	0	read	file	9
+vertex	cc	0	read	pipe	9
+vertex	cc	89	readlink		6437
+vertex	cc	89	readlink	-> EINVAL	6084
+vertex	cc	89	readlink	-> ENOENT	263
+vertex	cc	334	rseq	0x20 0 0x53053053	9
+vertex	cc	13	rt_sigaction	SIGCHLD SIG_DFL SA_RESTORER|SA_RESTART	9
+vertex	cc	13	rt_sigaction	SIGHUP SIG_IGN SA_RESTORER|SA_RESTART	9
+vertex	cc	13	rt_sigaction	SIGHUP handler SA_RESTORER|SA_RESTART	9
+vertex	cc	13	rt_sigaction	SIGINT SIG_IGN SA_RESTORER|SA_RESTART	9
+vertex	cc	13	rt_sigaction	SIGINT handler SA_RESTORER|SA_RESTART	9
+vertex	cc	13	rt_sigaction	SIGPIPE SIG_IGN SA_RESTORER|SA_RESTART	9
+vertex	cc	13	rt_sigaction	SIGPIPE handler SA_RESTORER|SA_RESTART	9
+vertex	cc	13	rt_sigaction	SIGTERM SIG_IGN SA_RESTORER|SA_RESTART	9
+vertex	cc	13	rt_sigaction	SIGTERM handler SA_RESTORER|SA_RESTART	9
+vertex	cc	273	set_robust_list	24	9
+vertex	cc	218	set_tid_address		9
+vertex	cc	87	unlink		9
+vertex	cc	58	vfork		9
+vertex	cc	61	wait4	0	9
+vertex	collect2	21	access	-> ENOENT	9
+vertex	collect2	21	access	R_OK	9
+vertex	collect2	21	access	R_OK|W_OK|X_OK	9
+vertex	collect2	21	access	X_OK	36
+vertex	collect2	158	arch_prctl	ARCH_SET_FS	9
+vertex	collect2	12	brk	grow	9
+vertex	collect2	12	brk	query	18
+vertex	collect2	3	close		63
+vertex	collect2	59	execve		9
+vertex	collect2	231	exit_group		9
+vertex	collect2	5	fstat	file	18
+vertex	collect2	318	getrandom	len=8 GRND_NONBLOCK	9
+vertex	collect2	16	ioctl	-> ENOTTY	9
+vertex	collect2	16	ioctl	TCGETS on pipe	9
+vertex	collect2	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	9
+vertex	collect2	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	9
+vertex	collect2	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	9
+vertex	collect2	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	9
+vertex	collect2	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	18
+vertex	collect2	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	9
+vertex	collect2	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	9
+vertex	collect2	10	mprotect	PROT_READ	27
+vertex	collect2	11	munmap	<=64K	9
+vertex	collect2	262	newfstatat	-> ENOENT	549
+vertex	collect2	262	newfstatat	path 0	594
+vertex	collect2	262	newfstatat	path AT_SYMLINK_NOFOLLOW	18
+vertex	collect2	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	18
+vertex	collect2	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_EXCL mode=0600	18
+vertex	collect2	293	pipe2	O_CLOEXEC	9
+vertex	collect2	17	pread64	file	18
+vertex	collect2	302	prlimit64	RLIMIT_STACK get	9
+vertex	collect2	0	read	file	9
+vertex	collect2	0	read	pipe	9
+vertex	collect2	334	rseq	0x20 0 0x53053053	9
+vertex	collect2	13	rt_sigaction	SIGALRM SIG_IGN SA_RESTORER|SA_RESTART	9
+vertex	collect2	13	rt_sigaction	SIGALRM handler SA_RESTORER|SA_RESTART	9
+vertex	collect2	13	rt_sigaction	SIGBUS SIG_IGN SA_RESTORER|SA_RESTART	9
+vertex	collect2	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_RESTART	9
+vertex	collect2	13	rt_sigaction	SIGCHLD SIG_DFL SA_RESTORER|SA_RESTART	9
+vertex	collect2	13	rt_sigaction	SIGHUP SIG_IGN SA_RESTORER|SA_RESTART	9
+vertex	collect2	13	rt_sigaction	SIGHUP handler SA_RESTORER|SA_RESTART	9
+vertex	collect2	13	rt_sigaction	SIGINT SIG_IGN SA_RESTORER|SA_RESTART	9
+vertex	collect2	13	rt_sigaction	SIGINT handler SA_RESTORER|SA_RESTART	9
+vertex	collect2	13	rt_sigaction	SIGPIPE SIG_IGN SA_RESTORER|SA_RESTART	9
+vertex	collect2	13	rt_sigaction	SIGPIPE handler SA_RESTORER|SA_RESTART	9
+vertex	collect2	13	rt_sigaction	SIGQUIT SIG_IGN SA_RESTORER|SA_RESTART	9
+vertex	collect2	13	rt_sigaction	SIGQUIT handler SA_RESTORER|SA_RESTART	9
+vertex	collect2	13	rt_sigaction	SIGSEGV SIG_IGN SA_RESTORER|SA_RESTART	9
+vertex	collect2	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_RESTART	9
+vertex	collect2	13	rt_sigaction	SIGTERM SIG_IGN SA_RESTORER|SA_RESTART	9
+vertex	collect2	13	rt_sigaction	SIGTERM handler SA_RESTORER|SA_RESTART	9
+vertex	collect2	273	set_robust_list	24	9
+vertex	collect2	218	set_tid_address		9
+vertex	collect2	87	unlink		18
+vertex	collect2	58	vfork		9
+vertex	collect2	61	wait4	0	9
+vertex	lld-wrapper		(path)	/proc/self/maps ok	9
+vertex	lld-wrapper		(path)	readlink /proc/self/exe ok	9
+vertex	lld-wrapper		(path)	readlinkat /proc/self/exe ok	9
+vertex	lld-wrapper	21	access	-> ENOENT	9
+vertex	lld-wrapper	21	access	R_OK	9
+vertex	lld-wrapper	158	arch_prctl	ARCH_SET_FS	9
+vertex	lld-wrapper	12	brk	grow	9
+vertex	lld-wrapper	12	brk	query	18
+vertex	lld-wrapper	3	close		45
+vertex	lld-wrapper	59	execve		9
+vertex	lld-wrapper	5	fstat	/proc/self/maps	9
+vertex	lld-wrapper	5	fstat	file	36
+vertex	lld-wrapper	318	getrandom	len=8 GRND_NONBLOCK	9
+vertex	lld-wrapper	186	gettid		9
+vertex	lld-wrapper	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	9
+vertex	lld-wrapper	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	27
+vertex	lld-wrapper	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	27
+vertex	lld-wrapper	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	27
+vertex	lld-wrapper	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	18
+vertex	lld-wrapper	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	9
+vertex	lld-wrapper	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	9
+vertex	lld-wrapper	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	27
+vertex	lld-wrapper	10	mprotect	PROT_NONE	9
+vertex	lld-wrapper	10	mprotect	PROT_READ	45
+vertex	lld-wrapper	11	munmap	<=64K	9
+vertex	lld-wrapper	262	newfstatat	-> ENOENT	36
+vertex	lld-wrapper	262	newfstatat	path 0	36
+vertex	lld-wrapper	257	openat	-> ENOENT	36
+vertex	lld-wrapper	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	81
+vertex	lld-wrapper	7	poll	fds=3 timeout=0	9
+vertex	lld-wrapper	17	pread64	file	18
+vertex	lld-wrapper	302	prlimit64	RLIMIT_STACK get	18
+vertex	lld-wrapper	0	read	/proc/self/maps	36
+vertex	lld-wrapper	0	read	file	27
+vertex	lld-wrapper	89	readlink		9
+vertex	lld-wrapper	267	readlinkat		9
+vertex	lld-wrapper	334	rseq	0x20 0 0x53053053	9
+vertex	lld-wrapper	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	9
+vertex	lld-wrapper	13	rt_sigaction	SIGBUS query	9
+vertex	lld-wrapper	13	rt_sigaction	SIGPIPE SIG_DFL SA_RESTORER|SA_RESTART	9
+vertex	lld-wrapper	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	9
+vertex	lld-wrapper	13	rt_sigaction	SIGSEGV query	9
+vertex	lld-wrapper	204	sched_getaffinity	size=32	9
+vertex	lld-wrapper	273	set_robust_list	24	9
+vertex	lld-wrapper	218	set_tid_address		9
+vertex	lld-wrapper	131	sigaltstack	query	9
+vertex	lld-wrapper	131	sigaltstack	set ss_size=11952	9
+vertex	rust-lld		(path)	/dev/urandom ok	9
+vertex	rust-lld		(path)	readlinkat /proc/self/exe ok	9
+vertex	rust-lld	21	access	-> ENOENT	657
+vertex	rust-lld	21	access	F_OK	731
+vertex	rust-lld	21	access	R_OK	9
+vertex	rust-lld	158	arch_prctl	ARCH_SET_FS	9
+vertex	rust-lld	12	brk	grow	157
+vertex	rust-lld	12	brk	query	18
+vertex	rust-lld	435	clone3	CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID	36
+vertex	rust-lld	3	close		542
+vertex	rust-lld	59	execve		9
+vertex	rust-lld	231	exit_group		9
+vertex	rust-lld	5	fstat	file	515
+vertex	rust-lld	5	fstat	pipe	18
+vertex	rust-lld	77	ftruncate		18
+vertex	rust-lld	202	futex	-> EAGAIN	425
+vertex	rust-lld	202	futex	FUTEX_WAIT_BITSET_PRIVATE|FUTEX_CLOCK_REALTIME	1831
+vertex	rust-lld	202	futex	FUTEX_WAIT_PRIVATE	248
+vertex	rust-lld	202	futex	FUTEX_WAKE_PRIVATE	7674
+vertex	rust-lld	318	getrandom	len=8 GRND_NONBLOCK	9
+vertex	rust-lld	16	ioctl	-> ENOTTY	9
+vertex	rust-lld	16	ioctl	TCGETS on pipe	9
+vertex	rust-lld	8	lseek	-> ESPIPE	18
+vertex	rust-lld	8	lseek	SEEK_CUR	18
+vertex	rust-lld	6	lstat		9
+vertex	rust-lld	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	32
+vertex	rust-lld	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS anon addr=given	4
+vertex	rust-lld	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_DENYWRITE anon addr=NULL	9
+vertex	rust-lld	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	36
+vertex	rust-lld	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	9
+vertex	rust-lld	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	63
+vertex	rust-lld	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	72
+vertex	rust-lld	9	mmap	PROT_READ MAP_PRIVATE|MAP_NORESERVE file addr=NULL	242
+vertex	rust-lld	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	81
+vertex	rust-lld	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	69
+vertex	rust-lld	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	18
+vertex	rust-lld	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	81
+vertex	rust-lld	9	mmap	PROT_READ|PROT_WRITE MAP_SHARED|MAP_NORESERVE file addr=NULL	18
+vertex	rust-lld	10	mprotect	PROT_NONE	9
+vertex	rust-lld	10	mprotect	PROT_READ	90
+vertex	rust-lld	10	mprotect	PROT_READ|PROT_WRITE	4960
+vertex	rust-lld	11	munmap	<=1M	27
+vertex	rust-lld	11	munmap	<=4K	9
+vertex	rust-lld	11	munmap	<=64K	9
+vertex	rust-lld	11	munmap	<=64M	68
+vertex	rust-lld	262	newfstatat	-> ENOENT	117
+vertex	rust-lld	262	newfstatat	path 0	144
+vertex	rust-lld	257	openat	-> ENOENT	225
+vertex	rust-lld	257	openat	AT_FDCWD O_RDONLY	9
+vertex	rust-lld	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	740
+vertex	rust-lld	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC mode=0666	9
+vertex	rust-lld	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC mode=0777	9
+vertex	rust-lld	17	pread64	file	228
+vertex	rust-lld	302	prlimit64	RLIMIT_STACK get	9
+vertex	rust-lld	0	read	/dev/urandom	9
+vertex	rust-lld	0	read	file	72
+vertex	rust-lld	267	readlinkat		9
+vertex	rust-lld	82	rename		9
+vertex	rust-lld	334	rseq	0x20 0 0x53053053	45
+vertex	rust-lld	13	rt_sigaction	SIGABRT handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	9
+vertex	rust-lld	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	9
+vertex	rust-lld	13	rt_sigaction	SIGFPE handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	9
+vertex	rust-lld	13	rt_sigaction	SIGHUP handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	9
+vertex	rust-lld	13	rt_sigaction	SIGILL handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	9
+vertex	rust-lld	13	rt_sigaction	SIGINT handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	9
+vertex	rust-lld	13	rt_sigaction	SIGQUIT handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	9
+vertex	rust-lld	13	rt_sigaction	SIGRT_1 handler SA_RESTORER|SA_ONSTACK|SA_RESTART|SA_SIGINFO	9
+vertex	rust-lld	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	9
+vertex	rust-lld	13	rt_sigaction	SIGSYS handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	9
+vertex	rust-lld	13	rt_sigaction	SIGTERM handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	9
+vertex	rust-lld	13	rt_sigaction	SIGTRAP handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	9
+vertex	rust-lld	13	rt_sigaction	SIGUSR1 handler SA_RESTORER|SA_ONSTACK	9
+vertex	rust-lld	13	rt_sigaction	SIGUSR2 handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	9
+vertex	rust-lld	13	rt_sigaction	SIGXCPU handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	9
+vertex	rust-lld	13	rt_sigaction	SIGXFSZ handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	9
+vertex	rust-lld	14	rt_sigprocmask	SIG_BLOCK ~[]	36
+vertex	rust-lld	14	rt_sigprocmask	SIG_SETMASK []	506
+vertex	rust-lld	14	rt_sigprocmask	SIG_SETMASK ~[RTMIN RT_1]	434
+vertex	rust-lld	14	rt_sigprocmask	SIG_UNBLOCK [RTMIN RT_1]	9
+vertex	rust-lld	204	sched_getaffinity	size=128	27
+vertex	rust-lld	273	set_robust_list	24	45
+vertex	rust-lld	218	set_tid_address		9
+vertex	rust-lld	131	sigaltstack	query	9
+vertex	rust-lld	131	sigaltstack	set ss_size=67584	9
+vertex	rust-lld	4	stat		18
+vertex	rust-lld	4	stat	-> ENOENT	18
+vertex	rust-lld	87	unlink		9
+vertex	rustc		(path)	/dev/fd/N ok	64
+vertex	rustc		(path)	/proc/self/cgroup ok	33
+vertex	rustc		(path)	/proc/self/maps ok	40
+vertex	rustc		(path)	/proc/self/statm ok	40
+vertex	rustc		(path)	/proc/sys/vm/overcommit_memory ok	40
+vertex	rustc		(path)	/sys/fs/cgroup/cpu/cpu.cfs_period_us ok	33
+vertex	rustc		(path)	/sys/fs/cgroup/cpu/cpu.cfs_quota_us ok	33
+vertex	rustc		(path)	/sys/kernel/mm/transparent_hugepage/enabled ok	40
+vertex	rustc		(path)	readlinkat /proc/self/exe ok	40
+vertex	rustc		(path)	statx /sys/fs/cgroup/cpu/ ok	33
+vertex	rustc	21	access	-> ENOENT	40
+vertex	rustc	21	access	R_OK	40
+vertex	rustc	158	arch_prctl	ARCH_SET_FS	40
+vertex	rustc	12	brk	query	80
+vertex	rustc	56	clone	CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD	9
+vertex	rustc	435	clone3	CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID	381
+vertex	rustc	3	close		2746
+vertex	rustc	33	dup2		18
+vertex	rustc	59	execve		67
+vertex	rustc	59	execve	-> ENOENT	27
+vertex	rustc	60	exit		341
+vertex	rustc	231	exit_group		40
+vertex	rustc	439	faccessat2	F_OK AT_EACCESS	35
+vertex	rustc	72	fcntl	F_GETFL	94
+vertex	rustc	72	fcntl	F_SETFD FD_CLOEXEC	94
+vertex	rustc	72	fcntl	F_SETFL O_RDONLY	1
+vertex	rustc	72	fcntl	F_SETFL O_RDONLY|O_NONBLOCK	1
+vertex	rustc	5	fstat	/dev/null	1
+vertex	rustc	5	fstat	/proc/self/maps	40
+vertex	rustc	5	fstat	file	808
+vertex	rustc	5	fstat	pipe	103
+vertex	rustc	202	futex	-> EAGAIN	56
+vertex	rustc	202	futex	-> ETIMEDOUT	1
+vertex	rustc	202	futex	FUTEX_WAIT_BITSET_PRIVATE	680
+vertex	rustc	202	futex	FUTEX_WAIT_BITSET_PRIVATE timeout	55
+vertex	rustc	202	futex	FUTEX_WAIT_BITSET_PRIVATE|FUTEX_CLOCK_REALTIME	36
+vertex	rustc	202	futex	FUTEX_WAIT_BITSET|FUTEX_CLOCK_REALTIME	107
+vertex	rustc	202	futex	FUTEX_WAIT_PRIVATE	12
+vertex	rustc	202	futex	FUTEX_WAKE_PRIVATE	20321
+vertex	rustc	79	getcwd		363
+vertex	rustc	217	getdents64		336
+vertex	rustc	39	getpid		92
+vertex	rustc	318	getrandom	len=16 GRND_INSECURE	73
+vertex	rustc	186	gettid		831
+vertex	rustc	16	ioctl	-> ENOTTY	370
+vertex	rustc	16	ioctl	FIONBIO on pipe	27
+vertex	rustc	16	ioctl	TCGETS on /dev/null	9
+vertex	rustc	16	ioctl	TCGETS on pipe	361
+vertex	rustc	8	lseek	-> ESPIPE	39
+vertex	rustc	8	lseek	SEEK_CUR	597
+vertex	rustc	8	lseek	SEEK_END	31
+vertex	rustc	8	lseek	SEEK_SET	541
+vertex	rustc	28	madvise	MADV_DONTNEED	10823
+vertex	rustc	28	madvise	MADV_FREE	40
+vertex	rustc	83	mkdir	-> EEXIST	32
+vertex	rustc	83	mkdir	mode=0777	126
+vertex	rustc	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_DENYWRITE anon addr=NULL	80
+vertex	rustc	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	182
+vertex	rustc	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	1252
+vertex	rustc	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	284
+vertex	rustc	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	360
+vertex	rustc	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	444
+vertex	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	200
+vertex	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE anon addr=NULL	842
+vertex	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	417
+vertex	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	120
+vertex	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	448
+vertex	rustc	10	mprotect	PROT_NONE	497
+vertex	rustc	10	mprotect	PROT_READ	444
+vertex	rustc	10	mprotect	PROT_READ|PROT_WRITE	182
+vertex	rustc	11	munmap	<=1M	463
+vertex	rustc	11	munmap	<=4K	160
+vertex	rustc	11	munmap	<=64K	670
+vertex	rustc	11	munmap	<=64M	494
+vertex	rustc	11	munmap	>64M	62
+vertex	rustc	262	newfstatat	-> ENOENT	556
+vertex	rustc	262	newfstatat	path 0	614
+vertex	rustc	2	open	O_RDONLY	40
+vertex	rustc	2	open	O_RDONLY|O_CLOEXEC	40
+vertex	rustc	257	openat	-> ENOENT	938
+vertex	rustc	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	3122
+vertex	rustc	257	openat	AT_FDCWD O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY	85
+vertex	rustc	257	openat	AT_FDCWD O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY	74
+vertex	rustc	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC mode=0666	22
+vertex	rustc	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_TRUNC|O_CLOEXEC mode=0666	47
+vertex	rustc	257	openat	AT_FDCWD O_WRONLY|O_CLOEXEC	32
+vertex	rustc	257	openat	AT_FDCWD O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC mode=0666	214
+vertex	rustc	257	openat	dirfd O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY	9
+vertex	rustc	293	pipe2	O_CLOEXEC	19
+vertex	rustc	7	poll	fds=2 timeout=-1	9
+vertex	rustc	7	poll	fds=3 timeout=0	40
+vertex	rustc	157	prctl	PR_SET_NAME	318
+vertex	rustc	17	pread64	file	240
+vertex	rustc	302	prlimit64	RLIMIT_STACK get	89
+vertex	rustc	0	read	/dev/null	1
+vertex	rustc	0	read	/proc/self/cgroup	132
+vertex	rustc	0	read	/proc/self/maps	326
+vertex	rustc	0	read	/proc/self/statm	80
+vertex	rustc	0	read	/proc/sys/vm/overcommit_memory	40
+vertex	rustc	0	read	/sys/fs/cgroup/cpu/cpu.cfs_period_us	66
+vertex	rustc	0	read	/sys/fs/cgroup/cpu/cpu.cfs_quota_us	66
+vertex	rustc	0	read	/sys/kernel/mm/transparent_hugepage/enabled	40
+vertex	rustc	0	read	file	1355
+vertex	rustc	0	read	pipe	83
+vertex	rustc	89	readlink		18700
+vertex	rustc	89	readlink	-> EINVAL	18539
+vertex	rustc	89	readlink	-> ENOENT	161
+vertex	rustc	267	readlinkat		40
+vertex	rustc	45	recvfrom		9
+vertex	rustc	82	rename		45
+vertex	rustc	334	rseq	0x20 0 0x53053053	420
+vertex	rustc	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|0xffffffff00000000	40
+vertex	rustc	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	40
+vertex	rustc	13	rt_sigaction	SIGBUS query	40
+vertex	rustc	13	rt_sigaction	SIGILL handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|0xffffffff00000000	40
+vertex	rustc	13	rt_sigaction	SIGINT handler SA_RESTORER|SA_RESTART	40
+vertex	rustc	13	rt_sigaction	SIGPIPE SIG_DFL SA_RESTORER|SA_RESTART	40
+vertex	rustc	13	rt_sigaction	SIGRT_1 handler SA_RESTORER|SA_ONSTACK|SA_RESTART|SA_SIGINFO	40
+vertex	rustc	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|0xffffffff00000000	40
+vertex	rustc	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	40
+vertex	rustc	13	rt_sigaction	SIGSEGV query	40
+vertex	rustc	13	rt_sigaction	SIGUSR1 handler SA_RESTORER|SA_SIGINFO	31
+vertex	rustc	14	rt_sigprocmask	SIG_BLOCK ~[RT_1]	341
+vertex	rustc	14	rt_sigprocmask	SIG_BLOCK ~[]	440
+vertex	rustc	14	rt_sigprocmask	SIG_SETMASK []	938
+vertex	rustc	14	rt_sigprocmask	SIG_SETMASK ~[RTMIN RT_1]	118
+vertex	rustc	14	rt_sigprocmask	SIG_UNBLOCK [RTMIN RT_1]	40
+vertex	rustc	15	rt_sigreturn		58
+vertex	rustc	15	rt_sigreturn	-> EINTR	57
+vertex	rustc	204	sched_getaffinity	size=128	73
+vertex	rustc	204	sched_getaffinity	size=32	418
+vertex	rustc	24	sched_yield		59
+vertex	rustc	273	set_robust_list	24	429
+vertex	rustc	218	set_tid_address		40
+vertex	rustc	131	sigaltstack	disable	341
+vertex	rustc	131	sigaltstack	query	417
+vertex	rustc	131	sigaltstack	set ss_size=11952	417
+vertex	rustc	131	sigaltstack	set ss_size=77488	40
+vertex	rustc	53	socketpair	AF_UNIX SOCK_SEQPACKET|SOCK_CLOEXEC 0	9
+vertex	rustc	332	statx	-> ENOENT	657
+vertex	rustc	332	statx	fd AT_STATX_SYNC_AS_STAT|AT_EMPTY_PATH STATX_ALL	2020
+vertex	rustc	332	statx	path AT_STATX_SYNC_AS_STAT STATX_ALL	3126
+vertex	rustc	332	statx	path AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW STATX_ALL	151
+vertex	rustc	234	tgkill		59
+vertex	rustc	87	unlink		141
+vertex	rustc	87	unlink	-> ENOENT	23
+vertex	rustc	263	unlinkat	0	88
+vertex	rustc	263	unlinkat	AT_REMOVEDIR	94
+vertex	rustc	61	wait4	0	9
+vertex	rustc	1	write	file	954
+vertex	rustc	1	write	pipe	148
+abiprobe	build-script		(path)	/proc/self/maps ok	1
+abiprobe	build-script	21	access	-> ENOENT	1
+abiprobe	build-script	21	access	R_OK	1
+abiprobe	build-script	158	arch_prctl	ARCH_SET_FS	1
+abiprobe	build-script	12	brk	grow	1
+abiprobe	build-script	12	brk	query	2
+abiprobe	build-script	3	close		4
+abiprobe	build-script	59	execve		1
+abiprobe	build-script	231	exit_group		1
+abiprobe	build-script	5	fstat	/proc/self/maps	1
+abiprobe	build-script	5	fstat	file	3
+abiprobe	build-script	79	getcwd		1
+abiprobe	build-script	318	getrandom	len=8 GRND_NONBLOCK	1
+abiprobe	build-script	186	gettid		1
+abiprobe	build-script	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	1
+abiprobe	build-script	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	2
+abiprobe	build-script	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	2
+abiprobe	build-script	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	2
+abiprobe	build-script	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	2
+abiprobe	build-script	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	1
+abiprobe	build-script	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	1
+abiprobe	build-script	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	2
+abiprobe	build-script	10	mprotect	PROT_NONE	1
+abiprobe	build-script	10	mprotect	PROT_READ	4
+abiprobe	build-script	11	munmap	<=64K	1
+abiprobe	build-script	262	newfstatat	-> ENOENT	3
+abiprobe	build-script	262	newfstatat	path 0	4
+abiprobe	build-script	257	openat	-> ENOENT	5
+abiprobe	build-script	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	9
+abiprobe	build-script	7	poll	fds=3 timeout=0	1
+abiprobe	build-script	17	pread64	file	2
+abiprobe	build-script	302	prlimit64	RLIMIT_STACK get	2
+abiprobe	build-script	0	read	/proc/self/maps	4
+abiprobe	build-script	0	read	file	2
+abiprobe	build-script	334	rseq	0x20 0 0x53053053	1
+abiprobe	build-script	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	1
+abiprobe	build-script	13	rt_sigaction	SIGBUS query	1
+abiprobe	build-script	13	rt_sigaction	SIGPIPE SIG_IGN SA_RESTORER|SA_RESTART	1
+abiprobe	build-script	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	1
+abiprobe	build-script	13	rt_sigaction	SIGSEGV query	1
+abiprobe	build-script	204	sched_getaffinity	size=32	1
+abiprobe	build-script	273	set_robust_list	24	1
+abiprobe	build-script	218	set_tid_address		1
+abiprobe	build-script	131	sigaltstack	query	1
+abiprobe	build-script	131	sigaltstack	set ss_size=11952	1
+abiprobe	build-script	1	write	pipe	147
+abiprobe	cargo		(path)	/dev/null ok	12
+abiprobe	cargo		(path)	/dev/urandom ok	2
+abiprobe	cargo		(path)	/proc/self/maps ok	1
+abiprobe	cargo		(path)	readlink /proc/self/exe ok	1
+abiprobe	cargo		(path)	readlinkat /proc/self/exe ok	1
+abiprobe	cargo	21	access	-> ENOENT	4
+abiprobe	cargo	21	access	F_OK	5
+abiprobe	cargo	21	access	R_OK	2
+abiprobe	cargo	158	arch_prctl	ARCH_SET_FS	1
+abiprobe	cargo	12	brk	grow	41
+abiprobe	cargo	12	brk	query	2
+abiprobe	cargo	80	chdir		6
+abiprobe	cargo	56	clone	CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD	6
+abiprobe	cargo	435	clone3	CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID	8
+abiprobe	cargo	435	clone3	CLONE_VM|CLONE_VFORK|CLONE_CLEAR_SIGHAND	6
+abiprobe	cargo	3	close		249
+abiprobe	cargo	33	dup2		36
+abiprobe	cargo	59	execve		1
+abiprobe	cargo	60	exit		7
+abiprobe	cargo	231	exit_group		1
+abiprobe	cargo	439	faccessat2	F_OK AT_EACCESS	257
+abiprobe	cargo	93	fchown		1
+abiprobe	cargo	72	fcntl	F_GETFD	12
+abiprobe	cargo	72	fcntl	F_GETFL	12
+abiprobe	cargo	72	fcntl	F_SETFD 0	12
+abiprobe	cargo	72	fcntl	F_SETFL O_RDONLY	1
+abiprobe	cargo	72	fcntl	F_SETFL O_RDONLY|O_NONBLOCK	13
+abiprobe	cargo	72	fcntl	F_SETLK {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741824, l_len=N}	3
+abiprobe	cargo	72	fcntl	F_SETLK {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741826, l_len=N}	5
+abiprobe	cargo	72	fcntl	F_SETLK {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=0, l_len=N}	3
+abiprobe	cargo	72	fcntl	F_SETLK {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741824, l_len=N}	5
+abiprobe	cargo	72	fcntl	F_SETLK {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741824, l_len=N}	2
+abiprobe	cargo	72	fcntl	F_SETLK {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741825, l_len=N}	2
+abiprobe	cargo	72	fcntl	F_SETLK {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741826, l_len=N}	2
+abiprobe	cargo	73	flock	LOCK_EX|LOCK_NB	11
+abiprobe	cargo	73	flock	LOCK_SH|LOCK_NB	6
+abiprobe	cargo	73	flock	LOCK_UN	17
+abiprobe	cargo	5	fstat	/proc/self/maps	1
+abiprobe	cargo	5	fstat	file	27
+abiprobe	cargo	74	fsync		4
+abiprobe	cargo	202	futex	-> EAGAIN	7
+abiprobe	cargo	202	futex	-> ETIMEDOUT	27
+abiprobe	cargo	202	futex	FUTEX_WAIT_BITSET_PRIVATE	21
+abiprobe	cargo	202	futex	FUTEX_WAIT_BITSET_PRIVATE timeout	59
+abiprobe	cargo	202	futex	FUTEX_WAIT_BITSET|FUTEX_CLOCK_REALTIME	1
+abiprobe	cargo	202	futex	FUTEX_WAIT_PRIVATE	1
+abiprobe	cargo	202	futex	FUTEX_WAKE_PRIVATE	128
+abiprobe	cargo	79	getcwd		3
+abiprobe	cargo	217	getdents64		24
+abiprobe	cargo	107	geteuid		4
+abiprobe	cargo	39	getpid		16
+abiprobe	cargo	318	getrandom	len=16 GRND_INSECURE	1
+abiprobe	cargo	318	getrandom	len=48 0	1
+abiprobe	cargo	318	getrandom	len=8 GRND_NONBLOCK	1
+abiprobe	cargo	186	gettid		18
+abiprobe	cargo	102	getuid		3
+abiprobe	cargo	16	ioctl	-> ENOTTY	9
+abiprobe	cargo	16	ioctl	FIONBIO on pipe	18
+abiprobe	cargo	16	ioctl	TCGETS on file	9
+abiprobe	cargo	265	linkat	0	1
+abiprobe	cargo	6	lstat		3
+abiprobe	cargo	28	madvise	MADV_DONTNEED	7
+abiprobe	cargo	83	mkdir	-> EEXIST	6
+abiprobe	cargo	83	mkdir	-> ENOENT	11
+abiprobe	cargo	83	mkdir	mode=0777	50
+abiprobe	cargo	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	3
+abiprobe	cargo	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS anon addr=given	1
+abiprobe	cargo	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	5
+abiprobe	cargo	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	1
+abiprobe	cargo	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	6
+abiprobe	cargo	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	6
+abiprobe	cargo	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	6
+abiprobe	cargo	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	4
+abiprobe	cargo	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	15
+abiprobe	cargo	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	1
+abiprobe	cargo	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	6
+abiprobe	cargo	10	mprotect	PROT_NONE	9
+abiprobe	cargo	10	mprotect	PROT_READ	8
+abiprobe	cargo	10	mprotect	PROT_READ|PROT_WRITE	13
+abiprobe	cargo	11	munmap	<=1M	1
+abiprobe	cargo	11	munmap	<=64K	14
+abiprobe	cargo	11	munmap	<=64M	4
+abiprobe	cargo	262	newfstatat	-> ENOENT	3
+abiprobe	cargo	262	newfstatat	path 0	4
+abiprobe	cargo	257	openat	-> ENOENT	122
+abiprobe	cargo	257	openat	AT_FDCWD O_RDONLY	3
+abiprobe	cargo	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	148
+abiprobe	cargo	257	openat	AT_FDCWD O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY	101
+abiprobe	cargo	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_CLOEXEC mode=0666	14
+abiprobe	cargo	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC mode=0644	2
+abiprobe	cargo	257	openat	AT_FDCWD O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC mode=0666	35
+abiprobe	cargo	293	pipe2	O_CLOEXEC	25
+abiprobe	cargo	7	poll	fds=1 timeout=-1	2
+abiprobe	cargo	7	poll	fds=2 timeout=-1	60
+abiprobe	cargo	7	poll	fds=3 timeout=0	1
+abiprobe	cargo	157	prctl	PR_SET_NAME	1
+abiprobe	cargo	17	pread64	file	26
+abiprobe	cargo	302	prlimit64	RLIMIT_NOFILE get	36
+abiprobe	cargo	302	prlimit64	RLIMIT_STACK get	2
+abiprobe	cargo	18	pwrite64	file	14
+abiprobe	cargo	0	read	-> EAGAIN	48
+abiprobe	cargo	0	read	/dev/urandom	2
+abiprobe	cargo	0	read	/proc/self/maps	6
+abiprobe	cargo	0	read	file	238
+abiprobe	cargo	0	read	pipe	291
+abiprobe	cargo	89	readlink		9177
+abiprobe	cargo	89	readlink	-> EINVAL	9171
+abiprobe	cargo	89	readlink	-> ENOENT	5
+abiprobe	cargo	267	readlinkat		1
+abiprobe	cargo	45	recvfrom		6
+abiprobe	cargo	82	rename		1
+abiprobe	cargo	334	rseq	0x20 0 0x53053053	9
+abiprobe	cargo	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	1
+abiprobe	cargo	13	rt_sigaction	SIGBUS query	1
+abiprobe	cargo	13	rt_sigaction	SIGPIPE SIG_DFL SA_RESTORER	6
+abiprobe	cargo	13	rt_sigaction	SIGPIPE SIG_DFL SA_RESTORER|SA_RESTART	6
+abiprobe	cargo	13	rt_sigaction	SIGPIPE SIG_IGN SA_RESTORER|SA_RESTART	1
+abiprobe	cargo	13	rt_sigaction	SIGRT_1 handler SA_RESTORER|SA_ONSTACK|SA_RESTART|SA_SIGINFO	1
+abiprobe	cargo	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	1
+abiprobe	cargo	13	rt_sigaction	SIGSEGV query	1
+abiprobe	cargo	13	rt_sigaction	SIGUSR1 handler SA_RESTORER|SA_SIGINFO	1
+abiprobe	cargo	14	rt_sigprocmask	SIG_BLOCK NULL	6
+abiprobe	cargo	14	rt_sigprocmask	SIG_BLOCK ~[RT_1]	7
+abiprobe	cargo	14	rt_sigprocmask	SIG_BLOCK ~[]	15
+abiprobe	cargo	14	rt_sigprocmask	SIG_SETMASK []	29
+abiprobe	cargo	14	rt_sigprocmask	SIG_UNBLOCK [RTMIN RT_1]	1
+abiprobe	cargo	15	rt_sigreturn		1
+abiprobe	cargo	15	rt_sigreturn	-> EINTR	1
+abiprobe	cargo	204	sched_getaffinity	size=32	9
+abiprobe	cargo	24	sched_yield		1
+abiprobe	cargo	273	set_robust_list	24	15
+abiprobe	cargo	218	set_tid_address		1
+abiprobe	cargo	131	sigaltstack	disable	7
+abiprobe	cargo	131	sigaltstack	query	9
+abiprobe	cargo	131	sigaltstack	set ss_size=11952	9
+abiprobe	cargo	53	socketpair	AF_UNIX SOCK_SEQPACKET|SOCK_CLOEXEC 0	6
+abiprobe	cargo	4	stat		18
+abiprobe	cargo	4	stat	-> ENOENT	9
+abiprobe	cargo	137	statfs		23
+abiprobe	cargo	332	statx	-> ENOENT	212
+abiprobe	cargo	332	statx	fd AT_STATX_SYNC_AS_STAT|AT_EMPTY_PATH STATX_ALL	90
+abiprobe	cargo	332	statx	path AT_STATX_SYNC_AS_STAT STATX_ALL	527
+abiprobe	cargo	332	statx	path AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW STATX_ALL	14
+abiprobe	cargo	234	tgkill		1
+abiprobe	cargo	87	unlink		6
+abiprobe	cargo	87	unlink	-> ENOENT	5
+abiprobe	cargo	280	utimensat	0	6
+abiprobe	cargo	61	wait4	0	12
+abiprobe	cargo	1	write	file	49
+abiprobe	cargo	1	write	pipe	5
+abiprobe	cc	21	access	-> ENOENT	46
+abiprobe	cc	21	access	R_OK	46
+abiprobe	cc	21	access	R_OK|W_OK|X_OK	1
+abiprobe	cc	21	access	X_OK	14
+abiprobe	cc	158	arch_prctl	ARCH_SET_FS	1
+abiprobe	cc	12	brk	grow	2
+abiprobe	cc	12	brk	query	2
+abiprobe	cc	3	close		6
+abiprobe	cc	59	execve		1
+abiprobe	cc	231	exit_group		1
+abiprobe	cc	5	fstat	file	2
+abiprobe	cc	318	getrandom	len=8 GRND_NONBLOCK	1
+abiprobe	cc	16	ioctl	-> ENOTTY	1
+abiprobe	cc	16	ioctl	TCGETS on pipe	1
+abiprobe	cc	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	1
+abiprobe	cc	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	1
+abiprobe	cc	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	1
+abiprobe	cc	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	1
+abiprobe	cc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	2
+abiprobe	cc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	1
+abiprobe	cc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	1
+abiprobe	cc	10	mprotect	PROT_READ	3
+abiprobe	cc	11	munmap	<=64K	1
+abiprobe	cc	262	newfstatat	-> ENOENT	32
+abiprobe	cc	262	newfstatat	path 0	66
+abiprobe	cc	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	2
+abiprobe	cc	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_EXCL mode=0600	1
+abiprobe	cc	293	pipe2	O_CLOEXEC	1
+abiprobe	cc	17	pread64	file	2
+abiprobe	cc	302	prlimit64	RLIMIT_STACK get	2
+abiprobe	cc	302	prlimit64	RLIMIT_STACK set	1
+abiprobe	cc	0	read	file	1
+abiprobe	cc	0	read	pipe	1
+abiprobe	cc	89	readlink		555
+abiprobe	cc	89	readlink	-> EINVAL	522
+abiprobe	cc	89	readlink	-> ENOENT	23
+abiprobe	cc	334	rseq	0x20 0 0x53053053	1
+abiprobe	cc	13	rt_sigaction	SIGCHLD SIG_DFL SA_RESTORER|SA_RESTART	1
+abiprobe	cc	13	rt_sigaction	SIGHUP SIG_IGN SA_RESTORER|SA_RESTART	1
+abiprobe	cc	13	rt_sigaction	SIGHUP handler SA_RESTORER|SA_RESTART	1
+abiprobe	cc	13	rt_sigaction	SIGINT SIG_IGN SA_RESTORER|SA_RESTART	1
+abiprobe	cc	13	rt_sigaction	SIGINT handler SA_RESTORER|SA_RESTART	1
+abiprobe	cc	13	rt_sigaction	SIGPIPE SIG_IGN SA_RESTORER|SA_RESTART	1
+abiprobe	cc	13	rt_sigaction	SIGPIPE handler SA_RESTORER|SA_RESTART	1
+abiprobe	cc	13	rt_sigaction	SIGTERM SIG_IGN SA_RESTORER|SA_RESTART	1
+abiprobe	cc	13	rt_sigaction	SIGTERM handler SA_RESTORER|SA_RESTART	1
+abiprobe	cc	273	set_robust_list	24	1
+abiprobe	cc	218	set_tid_address		1
+abiprobe	cc	87	unlink		1
+abiprobe	cc	58	vfork		1
+abiprobe	cc	61	wait4	0	1
+abiprobe	collect2	21	access	-> ENOENT	1
+abiprobe	collect2	21	access	R_OK	1
+abiprobe	collect2	21	access	R_OK|W_OK|X_OK	1
+abiprobe	collect2	21	access	X_OK	4
+abiprobe	collect2	158	arch_prctl	ARCH_SET_FS	1
+abiprobe	collect2	12	brk	grow	1
+abiprobe	collect2	12	brk	query	2
+abiprobe	collect2	3	close		7
+abiprobe	collect2	59	execve		1
+abiprobe	collect2	231	exit_group		1
+abiprobe	collect2	5	fstat	file	2
+abiprobe	collect2	318	getrandom	len=8 GRND_NONBLOCK	1
+abiprobe	collect2	16	ioctl	-> ENOTTY	1
+abiprobe	collect2	16	ioctl	TCGETS on pipe	1
+abiprobe	collect2	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	1
+abiprobe	collect2	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	1
+abiprobe	collect2	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	1
+abiprobe	collect2	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	1
+abiprobe	collect2	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	2
+abiprobe	collect2	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	1
+abiprobe	collect2	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	1
+abiprobe	collect2	10	mprotect	PROT_READ	3
+abiprobe	collect2	11	munmap	<=64K	1
+abiprobe	collect2	262	newfstatat	-> ENOENT	61
+abiprobe	collect2	262	newfstatat	path 0	66
+abiprobe	collect2	262	newfstatat	path AT_SYMLINK_NOFOLLOW	2
+abiprobe	collect2	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	2
+abiprobe	collect2	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_EXCL mode=0600	2
+abiprobe	collect2	293	pipe2	O_CLOEXEC	1
+abiprobe	collect2	17	pread64	file	2
+abiprobe	collect2	302	prlimit64	RLIMIT_STACK get	1
+abiprobe	collect2	0	read	file	1
+abiprobe	collect2	0	read	pipe	1
+abiprobe	collect2	334	rseq	0x20 0 0x53053053	1
+abiprobe	collect2	13	rt_sigaction	SIGALRM SIG_IGN SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	13	rt_sigaction	SIGALRM handler SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	13	rt_sigaction	SIGBUS SIG_IGN SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	13	rt_sigaction	SIGCHLD SIG_DFL SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	13	rt_sigaction	SIGHUP SIG_IGN SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	13	rt_sigaction	SIGHUP handler SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	13	rt_sigaction	SIGINT SIG_IGN SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	13	rt_sigaction	SIGINT handler SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	13	rt_sigaction	SIGPIPE SIG_IGN SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	13	rt_sigaction	SIGPIPE handler SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	13	rt_sigaction	SIGQUIT SIG_IGN SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	13	rt_sigaction	SIGQUIT handler SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	13	rt_sigaction	SIGSEGV SIG_IGN SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	13	rt_sigaction	SIGTERM SIG_IGN SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	13	rt_sigaction	SIGTERM handler SA_RESTORER|SA_RESTART	1
+abiprobe	collect2	273	set_robust_list	24	1
+abiprobe	collect2	218	set_tid_address		1
+abiprobe	collect2	87	unlink		2
+abiprobe	collect2	58	vfork		1
+abiprobe	collect2	61	wait4	0	1
+abiprobe	lld-wrapper		(path)	/proc/self/maps ok	1
+abiprobe	lld-wrapper		(path)	readlink /proc/self/exe ok	1
+abiprobe	lld-wrapper		(path)	readlinkat /proc/self/exe ok	1
+abiprobe	lld-wrapper	21	access	-> ENOENT	1
+abiprobe	lld-wrapper	21	access	R_OK	1
+abiprobe	lld-wrapper	158	arch_prctl	ARCH_SET_FS	1
+abiprobe	lld-wrapper	12	brk	grow	1
+abiprobe	lld-wrapper	12	brk	query	2
+abiprobe	lld-wrapper	3	close		5
+abiprobe	lld-wrapper	59	execve		1
+abiprobe	lld-wrapper	5	fstat	/proc/self/maps	1
+abiprobe	lld-wrapper	5	fstat	file	4
+abiprobe	lld-wrapper	318	getrandom	len=8 GRND_NONBLOCK	1
+abiprobe	lld-wrapper	186	gettid		1
+abiprobe	lld-wrapper	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	1
+abiprobe	lld-wrapper	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	3
+abiprobe	lld-wrapper	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	3
+abiprobe	lld-wrapper	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	3
+abiprobe	lld-wrapper	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	2
+abiprobe	lld-wrapper	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	1
+abiprobe	lld-wrapper	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	1
+abiprobe	lld-wrapper	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	3
+abiprobe	lld-wrapper	10	mprotect	PROT_NONE	1
+abiprobe	lld-wrapper	10	mprotect	PROT_READ	5
+abiprobe	lld-wrapper	11	munmap	<=64K	1
+abiprobe	lld-wrapper	262	newfstatat	-> ENOENT	4
+abiprobe	lld-wrapper	262	newfstatat	path 0	4
+abiprobe	lld-wrapper	257	openat	-> ENOENT	4
+abiprobe	lld-wrapper	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	9
+abiprobe	lld-wrapper	7	poll	fds=3 timeout=0	1
+abiprobe	lld-wrapper	17	pread64	file	2
+abiprobe	lld-wrapper	302	prlimit64	RLIMIT_STACK get	2
+abiprobe	lld-wrapper	0	read	/proc/self/maps	4
+abiprobe	lld-wrapper	0	read	file	3
+abiprobe	lld-wrapper	89	readlink		1
+abiprobe	lld-wrapper	267	readlinkat		1
+abiprobe	lld-wrapper	334	rseq	0x20 0 0x53053053	1
+abiprobe	lld-wrapper	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	1
+abiprobe	lld-wrapper	13	rt_sigaction	SIGBUS query	1
+abiprobe	lld-wrapper	13	rt_sigaction	SIGPIPE SIG_DFL SA_RESTORER|SA_RESTART	1
+abiprobe	lld-wrapper	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	1
+abiprobe	lld-wrapper	13	rt_sigaction	SIGSEGV query	1
+abiprobe	lld-wrapper	204	sched_getaffinity	size=32	1
+abiprobe	lld-wrapper	273	set_robust_list	24	1
+abiprobe	lld-wrapper	218	set_tid_address		1
+abiprobe	lld-wrapper	131	sigaltstack	query	1
+abiprobe	lld-wrapper	131	sigaltstack	set ss_size=11952	1
+abiprobe	rust-lld		(path)	/dev/urandom ok	2
+abiprobe	rust-lld		(path)	readlinkat /proc/self/exe ok	2
+abiprobe	rust-lld	21	access	-> ENOENT	75
+abiprobe	rust-lld	21	access	F_OK	83
+abiprobe	rust-lld	21	access	R_OK	2
+abiprobe	rust-lld	158	arch_prctl	ARCH_SET_FS	2
+abiprobe	rust-lld	12	brk	grow	21
+abiprobe	rust-lld	12	brk	query	4
+abiprobe	rust-lld	435	clone3	CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID	8
+abiprobe	rust-lld	3	close		69
+abiprobe	rust-lld	59	execve		2
+abiprobe	rust-lld	231	exit_group		2
+abiprobe	rust-lld	5	fstat	file	63
+abiprobe	rust-lld	5	fstat	pipe	4
+abiprobe	rust-lld	77	ftruncate		4
+abiprobe	rust-lld	202	futex	-> EAGAIN	73
+abiprobe	rust-lld	202	futex	FUTEX_WAIT_BITSET_PRIVATE|FUTEX_CLOCK_REALTIME	281
+abiprobe	rust-lld	202	futex	FUTEX_WAIT_PRIVATE	46
+abiprobe	rust-lld	202	futex	FUTEX_WAKE_PRIVATE	1453
+abiprobe	rust-lld	318	getrandom	len=8 GRND_NONBLOCK	2
+abiprobe	rust-lld	16	ioctl	-> ENOTTY	2
+abiprobe	rust-lld	16	ioctl	TCGETS on pipe	2
+abiprobe	rust-lld	8	lseek	-> ESPIPE	4
+abiprobe	rust-lld	8	lseek	SEEK_CUR	4
+abiprobe	rust-lld	6	lstat		2
+abiprobe	rust-lld	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	7
+abiprobe	rust-lld	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS anon addr=given	1
+abiprobe	rust-lld	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_DENYWRITE anon addr=NULL	2
+abiprobe	rust-lld	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	8
+abiprobe	rust-lld	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	2
+abiprobe	rust-lld	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	14
+abiprobe	rust-lld	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	16
+abiprobe	rust-lld	9	mmap	PROT_READ MAP_PRIVATE|MAP_NORESERVE file addr=NULL	23
+abiprobe	rust-lld	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	18
+abiprobe	rust-lld	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	12
+abiprobe	rust-lld	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	4
+abiprobe	rust-lld	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	18
+abiprobe	rust-lld	9	mmap	PROT_READ|PROT_WRITE MAP_SHARED|MAP_NORESERVE file addr=NULL	4
+abiprobe	rust-lld	10	mprotect	PROT_NONE	2
+abiprobe	rust-lld	10	mprotect	PROT_READ	20
+abiprobe	rust-lld	10	mprotect	PROT_READ|PROT_WRITE	391
+abiprobe	rust-lld	11	munmap	<=1M	4
+abiprobe	rust-lld	11	munmap	<=4K	2
+abiprobe	rust-lld	11	munmap	<=64K	3
+abiprobe	rust-lld	11	munmap	<=64M	13
+abiprobe	rust-lld	262	newfstatat	-> ENOENT	26
+abiprobe	rust-lld	262	newfstatat	path 0	32
+abiprobe	rust-lld	257	openat	-> ENOENT	50
+abiprobe	rust-lld	257	openat	AT_FDCWD O_RDONLY	2
+abiprobe	rust-lld	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	113
+abiprobe	rust-lld	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC mode=0666	2
+abiprobe	rust-lld	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC mode=0777	2
+abiprobe	rust-lld	17	pread64	file	30
+abiprobe	rust-lld	302	prlimit64	RLIMIT_STACK get	2
+abiprobe	rust-lld	0	read	/dev/urandom	2
+abiprobe	rust-lld	0	read	file	16
+abiprobe	rust-lld	267	readlinkat		2
+abiprobe	rust-lld	82	rename		2
+abiprobe	rust-lld	334	rseq	0x20 0 0x53053053	10
+abiprobe	rust-lld	13	rt_sigaction	SIGABRT handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	2
+abiprobe	rust-lld	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	2
+abiprobe	rust-lld	13	rt_sigaction	SIGFPE handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	2
+abiprobe	rust-lld	13	rt_sigaction	SIGHUP handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	2
+abiprobe	rust-lld	13	rt_sigaction	SIGILL handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	2
+abiprobe	rust-lld	13	rt_sigaction	SIGINT handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	2
+abiprobe	rust-lld	13	rt_sigaction	SIGQUIT handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	2
+abiprobe	rust-lld	13	rt_sigaction	SIGRT_1 handler SA_RESTORER|SA_ONSTACK|SA_RESTART|SA_SIGINFO	2
+abiprobe	rust-lld	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	2
+abiprobe	rust-lld	13	rt_sigaction	SIGSYS handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	2
+abiprobe	rust-lld	13	rt_sigaction	SIGTERM handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	2
+abiprobe	rust-lld	13	rt_sigaction	SIGTRAP handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	2
+abiprobe	rust-lld	13	rt_sigaction	SIGUSR1 handler SA_RESTORER|SA_ONSTACK	2
+abiprobe	rust-lld	13	rt_sigaction	SIGUSR2 handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	2
+abiprobe	rust-lld	13	rt_sigaction	SIGXCPU handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	2
+abiprobe	rust-lld	13	rt_sigaction	SIGXFSZ handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|SA_SIGINFO|0xffffffff00000000	2
+abiprobe	rust-lld	14	rt_sigprocmask	SIG_BLOCK ~[]	8
+abiprobe	rust-lld	14	rt_sigprocmask	SIG_SETMASK []	61
+abiprobe	rust-lld	14	rt_sigprocmask	SIG_SETMASK ~[RTMIN RT_1]	45
+abiprobe	rust-lld	14	rt_sigprocmask	SIG_UNBLOCK [RTMIN RT_1]	2
+abiprobe	rust-lld	204	sched_getaffinity	size=128	6
+abiprobe	rust-lld	273	set_robust_list	24	10
+abiprobe	rust-lld	218	set_tid_address		2
+abiprobe	rust-lld	131	sigaltstack	query	2
+abiprobe	rust-lld	131	sigaltstack	set ss_size=67584	2
+abiprobe	rust-lld	4	stat		4
+abiprobe	rust-lld	4	stat	-> ENOENT	4
+abiprobe	rust-lld	87	unlink		2
+abiprobe	rustc		(path)	/dev/fd/N ok	10
+abiprobe	rustc		(path)	/dev/tty ENXIO	4
+abiprobe	rustc		(path)	/proc/self/cgroup ok	9
+abiprobe	rustc		(path)	/proc/self/maps ok	11
+abiprobe	rustc		(path)	/proc/self/statm ok	11
+abiprobe	rustc		(path)	/proc/sys/vm/overcommit_memory ok	11
+abiprobe	rustc		(path)	/sys/fs/cgroup/cpu/cpu.cfs_period_us ok	9
+abiprobe	rustc		(path)	/sys/fs/cgroup/cpu/cpu.cfs_quota_us ok	9
+abiprobe	rustc		(path)	/sys/kernel/mm/transparent_hugepage/enabled ok	11
+abiprobe	rustc		(path)	readlinkat /proc/self/exe ok	11
+abiprobe	rustc		(path)	statx /sys/fs/cgroup/cpu/ ok	9
+abiprobe	rustc	21	access	-> ENOENT	11
+abiprobe	rustc	21	access	R_OK	11
+abiprobe	rustc	158	arch_prctl	ARCH_SET_FS	11
+abiprobe	rustc	12	brk	query	22
+abiprobe	rustc	56	clone	CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD	2
+abiprobe	rustc	435	clone3	CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID	66
+abiprobe	rustc	3	close		1069
+abiprobe	rustc	33	dup2		4
+abiprobe	rustc	59	execve		14
+abiprobe	rustc	59	execve	-> ENOENT	3
+abiprobe	rustc	60	exit		55
+abiprobe	rustc	231	exit_group		11
+abiprobe	rustc	439	faccessat2	F_OK AT_EACCESS	11
+abiprobe	rustc	72	fcntl	F_GETFL	17
+abiprobe	rustc	72	fcntl	F_SETFD FD_CLOEXEC	17
+abiprobe	rustc	72	fcntl	F_SETFL O_RDONLY	4
+abiprobe	rustc	72	fcntl	F_SETFL O_RDONLY|O_NONBLOCK	4
+abiprobe	rustc	5	fstat	/proc/self/maps	11
+abiprobe	rustc	5	fstat	file	182
+abiprobe	rustc	5	fstat	pipe	21
+abiprobe	rustc	202	futex	-> EAGAIN	11
+abiprobe	rustc	202	futex	FUTEX_WAIT_BITSET_PRIVATE	184
+abiprobe	rustc	202	futex	FUTEX_WAIT_BITSET_PRIVATE timeout	5
+abiprobe	rustc	202	futex	FUTEX_WAIT_BITSET_PRIVATE|FUTEX_CLOCK_REALTIME	10
+abiprobe	rustc	202	futex	FUTEX_WAIT_BITSET|FUTEX_CLOCK_REALTIME	17
+abiprobe	rustc	202	futex	FUTEX_WAKE_PRIVATE	4726
+abiprobe	rustc	79	getcwd		206
+abiprobe	rustc	217	getdents64		64
+abiprobe	rustc	39	getpid		14
+abiprobe	rustc	318	getrandom	len=16 GRND_INSECURE	16
+abiprobe	rustc	186	gettid		150
+abiprobe	rustc	16	ioctl	-> ENOTTY	242
+abiprobe	rustc	16	ioctl	FIONBIO on pipe	6
+abiprobe	rustc	16	ioctl	TCGETS on pipe	230
+abiprobe	rustc	16	ioctl	TIOCGWINSZ on /dev/null	4
+abiprobe	rustc	16	ioctl	TIOCGWINSZ on pipe	8
+abiprobe	rustc	265	linkat	0	17
+abiprobe	rustc	8	lseek	-> ESPIPE	11
+abiprobe	rustc	8	lseek	SEEK_CUR	638
+abiprobe	rustc	8	lseek	SEEK_END	5
+abiprobe	rustc	8	lseek	SEEK_SET	74
+abiprobe	rustc	28	madvise	MADV_DONTNEED	8872
+abiprobe	rustc	28	madvise	MADV_FREE	11
+abiprobe	rustc	83	mkdir	-> EEXIST	5
+abiprobe	rustc	83	mkdir	mode=0777	22
+abiprobe	rustc	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_DENYWRITE anon addr=NULL	22
+abiprobe	rustc	9	mmap	PROT_NONE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	39
+abiprobe	rustc	9	mmap	PROT_READ MAP_PRIVATE file addr=NULL	127
+abiprobe	rustc	9	mmap	PROT_READ MAP_PRIVATE|MAP_DENYWRITE file addr=NULL	77
+abiprobe	rustc	9	mmap	PROT_READ MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	99
+abiprobe	rustc	9	mmap	PROT_READ|PROT_EXEC MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	121
+abiprobe	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS anon addr=NULL	55
+abiprobe	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE anon addr=NULL	189
+abiprobe	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_ANONYMOUS|MAP_STACK anon addr=NULL	76
+abiprobe	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_ANONYMOUS anon addr=given	33
+abiprobe	rustc	9	mmap	PROT_READ|PROT_WRITE MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE file addr=given	121
+abiprobe	rustc	10	mprotect	PROT_NONE	98
+abiprobe	rustc	10	mprotect	PROT_READ	121
+abiprobe	rustc	10	mprotect	PROT_READ|PROT_WRITE	39
+abiprobe	rustc	11	munmap	<=1M	71
+abiprobe	rustc	11	munmap	<=4K	29
+abiprobe	rustc	11	munmap	<=64K	87
+abiprobe	rustc	11	munmap	<=64M	64
+abiprobe	rustc	11	munmap	>64M	1
+abiprobe	rustc	262	newfstatat	-> ENOENT	143
+abiprobe	rustc	262	newfstatat	path 0	154
+abiprobe	rustc	2	open	O_RDONLY	11
+abiprobe	rustc	2	open	O_RDONLY|O_CLOEXEC	11
+abiprobe	rustc	257	openat	-> ENOENT	234
+abiprobe	rustc	257	openat	-> ENXIO	4
+abiprobe	rustc	257	openat	AT_FDCWD O_RDONLY|O_CLOEXEC	1168
+abiprobe	rustc	257	openat	AT_FDCWD O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY	15
+abiprobe	rustc	257	openat	AT_FDCWD O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY	29
+abiprobe	rustc	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC mode=0666	5
+abiprobe	rustc	257	openat	AT_FDCWD O_RDWR|O_CREAT|O_TRUNC|O_CLOEXEC mode=0666	6
+abiprobe	rustc	257	openat	AT_FDCWD O_WRONLY|O_CLOEXEC	5
+abiprobe	rustc	257	openat	AT_FDCWD O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC mode=0666	51
+abiprobe	rustc	257	openat	dirfd O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY	2
+abiprobe	rustc	293	pipe2	O_CLOEXEC	8
+abiprobe	rustc	7	poll	fds=2 timeout=-1	2
+abiprobe	rustc	7	poll	fds=3 timeout=0	11
+abiprobe	rustc	157	prctl	PR_SET_NAME	60
+abiprobe	rustc	17	pread64	file	66
+abiprobe	rustc	302	prlimit64	RLIMIT_STACK get	24
+abiprobe	rustc	0	read	/dev/null	2
+abiprobe	rustc	0	read	/proc/self/cgroup	36
+abiprobe	rustc	0	read	/proc/self/maps	88
+abiprobe	rustc	0	read	/proc/self/statm	22
+abiprobe	rustc	0	read	/proc/sys/vm/overcommit_memory	11
+abiprobe	rustc	0	read	/sys/fs/cgroup/cpu/cpu.cfs_period_us	18
+abiprobe	rustc	0	read	/sys/fs/cgroup/cpu/cpu.cfs_quota_us	18
+abiprobe	rustc	0	read	/sys/kernel/mm/transparent_hugepage/enabled	11
+abiprobe	rustc	0	read	file	1463
+abiprobe	rustc	0	read	pipe	28
+abiprobe	rustc	89	readlink		1300
+abiprobe	rustc	89	readlink	-> EINVAL	1264
+abiprobe	rustc	89	readlink	-> ENOENT	36
+abiprobe	rustc	267	readlinkat		11
+abiprobe	rustc	45	recvfrom		2
+abiprobe	rustc	82	rename		8
+abiprobe	rustc	334	rseq	0x20 0 0x53053053	76
+abiprobe	rustc	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|0xffffffff00000000	11
+abiprobe	rustc	13	rt_sigaction	SIGBUS handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	11
+abiprobe	rustc	13	rt_sigaction	SIGBUS query	11
+abiprobe	rustc	13	rt_sigaction	SIGILL handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|0xffffffff00000000	11
+abiprobe	rustc	13	rt_sigaction	SIGINT handler SA_RESTORER|SA_RESTART	11
+abiprobe	rustc	13	rt_sigaction	SIGPIPE SIG_DFL SA_RESTORER|SA_RESTART	11
+abiprobe	rustc	13	rt_sigaction	SIGRT_1 handler SA_RESTORER|SA_ONSTACK|SA_RESTART|SA_SIGINFO	11
+abiprobe	rustc	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_NODEFER|SA_RESETHAND|0xffffffff00000000	11
+abiprobe	rustc	13	rt_sigaction	SIGSEGV handler SA_RESTORER|SA_ONSTACK|SA_SIGINFO	11
+abiprobe	rustc	13	rt_sigaction	SIGSEGV query	11
+abiprobe	rustc	13	rt_sigaction	SIGUSR1 handler SA_RESTORER|SA_SIGINFO	5
+abiprobe	rustc	14	rt_sigprocmask	SIG_BLOCK ~[RT_1]	55
+abiprobe	rustc	14	rt_sigprocmask	SIG_BLOCK ~[]	71
+abiprobe	rustc	14	rt_sigprocmask	SIG_SETMASK []	156
+abiprobe	rustc	14	rt_sigprocmask	SIG_SETMASK ~[RTMIN RT_1]	20
+abiprobe	rustc	14	rt_sigprocmask	SIG_UNBLOCK [RTMIN RT_1]	11
+abiprobe	rustc	15	rt_sigreturn		5
+abiprobe	rustc	15	rt_sigreturn	-> EINTR	5
+abiprobe	rustc	204	sched_getaffinity	size=128	20
+abiprobe	rustc	204	sched_getaffinity	size=32	76
+abiprobe	rustc	24	sched_yield		5
+abiprobe	rustc	273	set_robust_list	24	78
+abiprobe	rustc	218	set_tid_address		11
+abiprobe	rustc	131	sigaltstack	disable	55
+abiprobe	rustc	131	sigaltstack	query	76
+abiprobe	rustc	131	sigaltstack	set ss_size=11952	76
+abiprobe	rustc	131	sigaltstack	set ss_size=77488	11
+abiprobe	rustc	53	socketpair	AF_UNIX SOCK_SEQPACKET|SOCK_CLOEXEC 0	2
+abiprobe	rustc	332	statx	-> ENOENT	870
+abiprobe	rustc	332	statx	fd AT_STATX_SYNC_AS_STAT|AT_EMPTY_PATH STATX_ALL	1393
+abiprobe	rustc	332	statx	path AT_STATX_SYNC_AS_STAT STATX_ALL	1857
+abiprobe	rustc	332	statx	path AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW STATX_ALL	33
+abiprobe	rustc	234	tgkill		5
+abiprobe	rustc	87	unlink		57
+abiprobe	rustc	87	unlink	-> ENOENT	3
+abiprobe	rustc	263	unlinkat	0	14
+abiprobe	rustc	263	unlinkat	AT_REMOVEDIR	17
+abiprobe	rustc	61	wait4	0	2
+abiprobe	rustc	1	write	file	1193
+abiprobe	rustc	1	write	pipe	69

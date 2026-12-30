@@ -161,6 +161,10 @@ impl Space for Host {
         unsafe { core::ptr::copy_nonoverlapping(va as *const u8, out.as_mut_ptr(), out.len()) };
         true
     }
+    /// Linux tells how many threads there are, not their thread pointers: only a program with one thread can be answered for.
+    fn thread_pointers(&mut self) -> Option<Vec<u64>> {
+        (std::fs::read_dir("/proc/self/task").ok()?.count() == 1).then(Vec::new)
+    }
 }
 
 // ---- the gates: the program calls these through the trampoline's G_* slots ----

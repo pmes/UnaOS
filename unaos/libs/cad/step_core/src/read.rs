@@ -792,10 +792,13 @@ impl<'a> Rd<'a> {
                 .collect();
             let uv = match f.surface {
                 Surface::Plane { .. } => None,
-                _ => Some(uv_box(&b, &f.surface, !f.same, &loops, self.tol).map_err(|why| Refusal::Unsupported {
-                    entity: format!("ADVANCED_FACE ({why})"),
-                    instance: f.id,
-                })?),
+                _ => {
+                    self.meter.fits(WALKED * loops.iter().map(|l| l.len() as u64).sum::<u64>())?;
+                    Some(uv_box(&b, &f.surface, !f.same, &loops, self.tol).map_err(|why| Refusal::Unsupported {
+                        entity: format!("ADVANCED_FACE ({why})"),
+                        instance: f.id,
+                    })?)
+                }
             };
             fmap.push(b.add_face(nm(f.id, f.solid), f.surface, !f.same, uv, &loops));
         }
@@ -881,6 +884,8 @@ impl<'a> Rd<'a> {
 
 /// Samples per co-edge along the boundary (a full circle: π/16 apart, well inside the unwrap's ±π).
 const SAMPLES: usize = 32;
+/// The bytes the walks of a curved face's loops hold for each of their co-edges at most, one face at a time (LEDGER SR2112; sizes_step.rs `a_walk_holds_no_more_than_is_asked`).
+const WALKED: u64 = 8192;
 /// The highest degree a spline is read at. What CAD programs write stops under 30; a point costs the square of it.
 const MAX_DEGREE: usize = 64;
 /// The points of a spline an edge's ends are placed by, at most (`project`, for both).

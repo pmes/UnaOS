@@ -399,7 +399,7 @@ impl Decoder {
         };
         let poc = msb + lsb;
         if (poc as i64).abs() > MAX_POC {
-            return Err(Error::Invalid("PicOrderCntVal past 2^30")); // prevTid0Pic stays, so the sums above never pass 2^31
+            return Err(Error::Invalid("PicOrderCntVal past 2^29")); // prevTid0Pic stays, so the sums above never pass 2^31
         }
         if nal.temporal_id == 0 && !nal.is_rasl() && !nal.is_radl() && !nal.is_slnr() {
             self.prev_tid0_poc = poc;
@@ -577,17 +577,17 @@ impl Decoder {
 mod hevcbudget_tests {
     use super::*;
 
-    /// SR2080: PicOrderCntVal stops at 2^30, and the sum that reaches it does not wrap.
+    /// SR2080: PicOrderCntVal stops at 2^29, and the sum that reaches it does not wrap.
     #[test]
     fn a_picture_order_past_every_stream_is_refused() {
         let nal = NalHeader { nal_type: 1, layer_id: 0, temporal_id: 0 };
         let sps = Sps { log2_max_poc_lsb: 16, ..Default::default() };
         let mut d = Decoder::new(Budget::for_host());
         d.first_picture = false;
-        d.prev_tid0_poc = (1 << 30) - 65_536;
+        d.prev_tid0_poc = (1 << 29) - 65_536;
         let sh = |lsb| SliceHeader { pic_order_cnt_lsb: lsb, ..Default::default() };
-        assert_eq!(d.picture_order(&nal, &sh(32_768), &sps), Ok((1 << 30) - 32_768));
-        assert_eq!(d.picture_order(&nal, &sh(0), &sps), Ok(1 << 30));
+        assert_eq!(d.picture_order(&nal, &sh(32_768), &sps), Ok((1 << 29) - 32_768));
+        assert_eq!(d.picture_order(&nal, &sh(0), &sps), Ok(1 << 29));
         assert!(d.picture_order(&nal, &sh(1), &sps).is_err());
         assert!(d.picture_order(&nal, &sh(1), &sps).is_err(), "a refused picture moves nothing");
     }

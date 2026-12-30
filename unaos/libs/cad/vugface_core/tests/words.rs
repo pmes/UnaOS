@@ -40,7 +40,7 @@ fn what_the_screen_refuses_it_says() {
         plain(format!("{e:?}"), words::obj(&e));
     }
     use step_core::Refusal as S;
-    for e in [S::Unwritable { what: "solid with a void shell" }, S::Unwritable { what: "edge out of range" }, S::NoShape, S::Units { instance: 3, what: "length" }] {
+    for e in [S::Unwritable { what: "solid with a void shell" }, S::Unwritable { what: "edge out of range" }, S::NoShape, S::Units { instance: 3, what: "length" }, S::Over(step_core::Over::Faces), S::Over(step_core::Over::Bytes), S::Over(step_core::Over::Work)] {
         plain(format!("{e:?}"), words::step(&e));
     }
 }

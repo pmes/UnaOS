@@ -427,12 +427,18 @@ pub(crate) fn start_angle(s: &Seg2) -> f64 {
     }
 }
 
-/// The signed bend of a segment at its start, left positive: 0 on a line, 1 / r on an arc, a flat's section of a torus by torcut.rs; None on a conic.
+/// The signed bend of a segment at its start, left positive: 0 on a line, 1 / r on an arc, a flat's section of a torus by torcut.rs, an ellipse by its own (WEB-FOOT, SR1989: a
+/// rounding cut off at a slope, against the flat it touches); None on a parabola or hyperbola.
 pub(crate) fn start_bend(s: &Seg2) -> Option<f64> {
     match s {
         Seg2::Line(..) => Some(0.0),
         Seg2::Arc(k) => Some(k.sweep.signum() / k.radius),
-        Seg2::Oval(_) | Seg2::Conic(_) => None,
+        // Its second derivative is the way to its middle.
+        Seg2::Oval(k) => {
+            let w = k.way(k.start);
+            Some(w.cross(k.c - k.at(k.start)) / libm::pow(w.mag(), 3.0))
+        }
+        Seg2::Conic(_) => None,
         Seg2::Ring(k) => k.bend(),
     }
 }

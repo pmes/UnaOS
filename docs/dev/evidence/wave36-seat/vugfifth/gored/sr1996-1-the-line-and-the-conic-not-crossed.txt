@@ -1,0 +1,17 @@
+sr1996-1-the-line-and-the-conic-not-crossed
+unaos/libs/cad/brep_core/src/bool/meet.rs
+- .filter(|p| curve_dist(e, p.0) <= tol.lin).collect())
+        }
+        _ => Ok(Vec::new()),
++ .filter(|_| false).collect())
+        }
+        _ => Ok(Vec::new()),
+cargo test -p brep_core --test tie_on_round leaning
+rc=101 RED; undone, bytes the same (sha256 e1dd5029c3013fbb)
+
+test in_a_leaning_flat::a_cove_along_a_leaning_web_into_a_post ... FAILED
+thread 'in_a_leaning_flat::a_cove_along_a_leaning_web_into_a_post' (25328) panicked at unaos/libs/cad/brep_core/tests/tie_on_round.rs:168:107:
+called `Result::unwrap()` on an `Err` value: Contact { what: "edge meets edge", a: Id(46), b: Id(15) }
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 40.91s
+error: test failed, to rerun pass `-p brep_core --test tie_on_round`
+error: 1 target failed:

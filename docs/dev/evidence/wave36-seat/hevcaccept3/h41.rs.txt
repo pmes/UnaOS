@@ -1,0 +1,50 @@
+//! H41, in scratch: what is stored when a later slice is another picture's.
+mod common;
+use common::*;
+use hevc_core::{Budget, Decoder, Error};
+/// `n` of the four 16x16 blocks from `at` on, every luma sample `v`.
+fn slice(ty: u8, poc_lsb: u32, at: u32, n: usize, v: u16) -> Vec<u8> {
+    let c = SliceCfg { nal_type: ty, slice_type: 2, poc_lsb, deblocking_disabled: true, segment: (at > 0).then_some((at, 2, None)), ..Default::default() };
+    let mut e = CabacEnc::new(slice_header(&c), 0, 26);
+    for k in 0..n {
+        e.split_cu(0, false);
+        e.pcm_samples_fmt(4, 8, 8, &[v; 256], &[90; 64], &[90; 64], (2, 2));
+        if k + 1 < n { e.terminate(0); }
+    }
+    nal(ty, &e.finish().out)
+}
+#[test]
+fn h41() {
+    let cfg = SpsCfg { width: 32, height: 32, log2_ctb: 4, log2_max_tb: 4, pcm: Some((8, 8, 3, 4, true)), ..Default::default() };
+    let sets = [vps(false), sps(&cfg), pps(&PpsCfg { init_qp: 26, deblocking_disabled: true, ..Default::default() })].concat();
+    let say = |what: &str, end: Option<usize>, sample: bool, units: Vec<Vec<u8>>| {
+        let mut d = Decoder::new(Budget::for_host_of(64 << 20));
+        d.decode_annexb(&sets).unwrap();
+        let mut r: Vec<Result<(), Error>> = Vec::new();
+        if sample {
+            let s: Vec<u8> = units.iter().flat_map(|u| { let u = hevc_core::nal::annexb_units(u)[0]; [&(u.len() as u32).to_be_bytes()[..], u].concat() }).collect();
+            r.push(d.decode_sample(&s));
+        } else if let Some(k) = end {
+            r.push(d.decode_annexb(&units[..k].concat()));
+            d.end_access_unit();
+            r.push(d.take_lost().map_or(Ok(()), Err));
+            r.push(d.decode_annexb(&units[k..].concat()));
+        } else {
+            r.push(d.decode_annexb(&units.concat()));
+        }
+        d.flush();
+        let lost = d.take_lost();
+        let f: Vec<_> = d.take_frames().iter().map(|f| (f.poc, [0, 16, 512, 528].map(|i| f.planes[0][i]))).collect();
+        println!("H41 {what}: {r:?}, lost {lost:?}, frames (poc, a sample of each block) {f:?}");
+    };
+    say("control, two whole pictures", None, false, vec![slice(1, 0, 0, 2, 200), slice(1, 0, 2, 2, 200), slice(1, 1, 0, 2, 50), slice(1, 1, 2, 2, 50)]);
+    let torn = || vec![slice(1, 0, 0, 2, 200), slice(1, 1, 2, 2, 50)];
+    say("first half of 0, second half of 1", None, false, torn());
+    say("the same in one length-prefixed sample", None, true, torn());
+    say("the same, an access unit's end between", Some(1), false, torn());
+    say("the same with a delimiter between", None, false, vec![slice(1, 0, 0, 2, 200), nal(35, &[0x50]), slice(1, 1, 2, 2, 50)]);
+    say("a slice over blocks already written, one POC", None, false, vec![slice(1, 0, 0, 2, 200), slice(1, 0, 1, 3, 50)]);
+    say("all blocks written twice", None, false, vec![slice(1, 0, 0, 4, 200), slice(1, 1, 1, 3, 50)]);
+    say("two IDR pictures, which have no POC to compare", None, false, vec![slice(19, 0, 0, 2, 200), slice(19, 0, 2, 2, 50)]);
+    say("a trailing picture's half and an IDR's", None, false, vec![slice(1, 0, 0, 2, 200), slice(19, 0, 2, 2, 50)]);
+}

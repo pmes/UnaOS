@@ -218,7 +218,7 @@ fn measure_the_meshing() {
     }
 }
 
-/// Every kept part: what its mesh costs beside how many places its round faces have (`doc_core::make::long` reads the same).
+/// Every kept part: what its mesh costs beside how many places its round faces have (what `doc_core::make::long` read before BREP-MESH-STOP, SR1991).
 #[test]
 #[ignore = "measures"]
 fn measure_the_meshing_of_every_kept_part() {
@@ -265,7 +265,8 @@ tool number=1 kind=drill dc=6 lf=300 apmx=3 nof=2 sig=2\nstock shape=box size=[6
         )).unwrap();
         let r = replay(&d, d.tol);
         assert!(r.program.is_some(), "{f} {:?}", r.failures);
-        long(&d, &r, &limits(1 << 40)).meshing
+        // Old -> new (BREP-MESH-STOP, SR1991): yes or no by a count of places -> the work in looks; at 75 ns each two seconds are 27 million.
+        long(&d, &r, &limits(1 << 40)).meshing > 27_000_000
     };
     assert!(on("10-hand-wheel.vug") && on("14-bend-with-drain.vug"));
     for f in ["03-pipe-elbow.vug", "02-v-pulley.vug", "08-gear-blank.vug", "11-link.vug"] {
@@ -276,8 +277,9 @@ tool number=1 kind=drill dc=6 lf=300 apmx=3 nof=2 sig=2\nstock shape=box size=[6
         let r = replay(&d, d.tol);
         long(&d, &r, &limits(1 << 40))
     };
-    assert_eq!(pocket(3.0), Long::default());
-    assert_eq!(pocket(0.005), Long { meshing: false, cutting: true });
+    let (short, fine) = (pocket(3.0), pocket(0.005));
+    assert!(short.meshing < 1_000_000 && short == Long { cutting: false, ..short }, "{short:?}");
+    assert_eq!(fine, Long { cutting: true, ..short });
 }
 
 /// The document names itself to the check: any difference in what it says is another document, whether or not a move changes.

@@ -4,6 +4,7 @@
 //! cannot then be clipped returns `Undecided`, not a guessed mesh.
 
 use geom_core::{Predicate, Vec2, orient2d};
+use crate::meshwork::{Stopped, Tally};
 use alloc::vec::Vec;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +13,14 @@ pub(crate) enum EarFail {
     Stuck,
     /// No ear or bridge where some predicate was Uncertain.
     Undecided,
+    /// BREP-MESH-STOP (LEDGER SR1991): the watch said no.
+    Stopped,
+}
+
+impl From<Stopped> for EarFail {
+    fn from(_: Stopped) -> Self {
+        EarFail::Stopped
+    }
 }
 
 type Node = (u32, Vec2);
@@ -59,7 +68,7 @@ fn edges(poly: &[Node]) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
     (0..poly.len()).map(move |i| (poly[i].1, poly[(i + 1) % poly.len()].1))
 }
 
-fn bridge(ctx: &mut Ctx, poly: &mut Vec<Node>, hole: &[Node], rest: &[&[Node]]) -> Result<(), EarFail> {
+fn bridge(ctx: &mut Ctx, poly: &mut Vec<Node>, hole: &[Node], rest: &[&[Node]], work: &mut Tally) -> Result<(), EarFail> {
     let mut mi = 0;
     for (i, h) in hole.iter().enumerate() {
         if h.1.x > hole[mi].1.x {
@@ -90,6 +99,7 @@ fn bridge(ctx: &mut Ctx, poly: &mut Vec<Node>, hole: &[Node], rest: &[&[Node]]) 
             continue;
         }
         let mut blocked = false;
+        work.did((poly.len() + hole.len() + rest.iter().map(|r| r.len()).sum::<usize>()) as u64)?;
         for (q1, q2) in edges(poly).chain(edges(hole)).collect::<Vec<_>>() {
             if ctx.crosses(m, p, q1, q2) {
                 blocked = true;
@@ -123,7 +133,7 @@ fn bridge(ctx: &mut Ctx, poly: &mut Vec<Node>, hole: &[Node], rest: &[&[Node]]) 
 
 /// Triangulate the region inside `outer` (counter-clockwise) minus `holes` (clockwise). Triangles are node triples,
 /// counter-clockwise.
-pub(crate) fn earcut(outer: &[Node], holes: &[Vec<Node>]) -> Result<Vec<[u32; 3]>, EarFail> {
+pub(crate) fn earcut(outer: &[Node], holes: &[Vec<Node>], work: &mut Tally) -> Result<Vec<[u32; 3]>, EarFail> {
     let mut ctx = Ctx { undecided: false };
     let mut poly: Vec<Node> = outer.to_vec();
     let maxx = |h: &Vec<Node>| h.iter().map(|n| n.1.x).fold(f64::NEG_INFINITY, f64::max);
@@ -131,7 +141,7 @@ pub(crate) fn earcut(outer: &[Node], holes: &[Vec<Node>]) -> Result<Vec<[u32; 3]
     hs.sort_by(|a, b| maxx(*b).partial_cmp(&maxx(*a)).unwrap_or(core::cmp::Ordering::Equal));
     for k in 0..hs.len() {
         let rest: Vec<&[Node]> = hs[k + 1..].iter().map(|h| h.as_slice()).collect();
-        bridge(&mut ctx, &mut poly, hs[k], &rest)?;
+        bridge(&mut ctx, &mut poly, hs[k], &rest, work)?;
     }
 
     let mut v = poly;
@@ -149,7 +159,9 @@ pub(crate) fn earcut(outer: &[Node], holes: &[Vec<Node>]) -> Result<Vec<[u32; 3]
                 continue;
             }
             let mut ok = true;
+            let mut looks = 0;
             for (k, p) in v.iter().enumerate() {
+                looks += 1;
                 if k == i || k == ip || k == inx || p.1 == a.1 || p.1 == b.1 || p.1 == c.1 {
                     continue;
                 }
@@ -167,6 +179,7 @@ pub(crate) fn earcut(outer: &[Node], holes: &[Vec<Node>]) -> Result<Vec<[u32; 3]
                     break;
                 }
             }
+            work.did(looks)?;
             if ok {
                 found = Some(i);
                 break;

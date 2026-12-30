@@ -100,7 +100,7 @@ fn m_in_a_hole_and_what_it_says_no_to() {
     for (t, says) in [
         ("", "type a size from M1.6 to M30 (M8), a fine pitch behind an x (M8x1), and a length behind a comma if only part is threaded (M8,20)"),
         ("M7", "type a size from M1.6 to M30 (M8), a fine pitch behind an x (M8x1), and a length behind a comma if only part is threaded (M8,20)"),
-        ("M8", "M8 x 1.25 is tapped in a hole 6.647 to 6.75 mm wide, and this one is 9 mm; bore it 6.75 mm"),
+        ("M8", "M8 x 1.25 is tapped in a hole 6.647 to 6.8 mm wide (8 - 1.25 is 6.75, and the drill charts give 6.8), and this one is 9 mm; bore it 6.8 mm"),
         ("M10x1,9", "the thread is 9 mm long and the face 8 mm; give a length above 0 and no longer than the face"),
     ] {
         f.typed(t);

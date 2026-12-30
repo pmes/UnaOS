@@ -62,6 +62,12 @@ struct Plan<'a> {
     len: dir::Entry,
     /// The bytes of them all as they are stored, one named twice counted twice.
     stored: u64,
+    /// What every strip or tile is undone by, read once: a directory may have 65,535 entries, and a picture millions of tiles (LEDGER SR2107).
+    predictor: u32,
+    fill: u32,
+    options: u32,
+    /// Where the JPEG tables lie, which are read again for each.
+    tables: Option<(usize, usize)>,
 }
 
 impl<'a> Plan<'a> {
@@ -138,7 +144,9 @@ impl<'a> Plan<'a> {
         if stored > (b.len() as u64).saturating_mul(4).saturating_add(SHARED) {
             return Err(Error::Malformed("tiff strips over one another"));
         }
-        let p = Plan { r, e, w, h, bits, samples, colours, photometric, coding, planar, tw, th, across, down, at, len, stored };
+        let (predictor, fill, options) = (get(317).unwrap_or(1), get(266).unwrap_or(1), get(292).unwrap_or(0));
+        let tables = find(&e, 347).filter(|_| coding == 7).and_then(|x| r.value_span(x));
+        let p = Plan { predictor, fill, options, tables, r, e, w, h, bits, samples, colours, photometric, coding, planar, tw, th, across, down, at, len, stored };
         // The picture's memory is taken for a file that can hold it. A fax's blank page is a bit a line: its size alone bounds it.
         let held = p.stored.min(b.len() as u64);
         if !matches!(p.coding, 2..=4) && (p.w * p.h * p.samples * p.bits / 8) as u64 > held.saturating_mul(MOST_OF_A_BYTE) {
@@ -156,10 +164,10 @@ impl<'a> Plan<'a> {
         let together = if self.planar { 1 } else { self.samples };
         ((self.tw * together * self.bits).div_ceil(8) * self.rows()) as u64
     }
-    /// The bytes gone over to undo them all: each as it is stored, and as it is undone.
+    /// The bytes gone over to undo them all: each as it is stored, and as it is undone; the JPEG tables once for each.
     fn work(&self) -> u64 {
         let n = self.across * self.down * if self.planar { self.samples } else { 1 };
-        self.stored.saturating_add(self.piece_most().saturating_mul(n as u64))
+        self.stored.saturating_add((self.piece_most() + self.tables.map_or(0, |t| t.1 as u64)).saturating_mul(n as u64))
     }
 
     /// The bytes of strip or tile `i`.
@@ -180,13 +188,13 @@ impl<'a> Plan<'a> {
             32773 => packbits(d, most),
             _ => {
                 let turned: Vec<u8>;
-                let d = if one(&self.r, &self.e, 266) == Some(2) {
+                let d = if self.fill == 2 {
                     turned = d.iter().map(|b| b.reverse_bits()).collect();
                     &turned
                 } else {
                     d
                 };
-                let two = one(&self.r, &self.e, 292).unwrap_or(0) & 1;
+                let two = self.options & 1;
                 let k = match self.coding {
                     4 => -1,
                     3 => two as i64,
@@ -206,7 +214,7 @@ impl<'a> Plan<'a> {
         if self.bits == 16 && self.r.le {
             v.as_chunks_mut::<2>().0.iter_mut().for_each(|p| p.swap(0, 1));
         }
-        match one(&self.r, &self.e, 317).unwrap_or(1) {
+        match self.predictor {
             2 if matches!(self.coding, 5 | 8 | 32946) => filters::predict(&v, 2, if self.planar { 1 } else { self.samples }, self.bits, self.tw).map_err(pdf),
             3 => Err(Error::Unsupported("tiff predictor")),
             _ => Ok(v),
@@ -221,7 +229,7 @@ impl<'a> Plan<'a> {
             // Its samples are R, G and B as they are: what Adobe's marker says with transform 0.
             f.extend(*b"\xFF\xEE\0\x0EAdobe\0\x64\0\0\0\0\0");
         }
-        if let Some((s, n)) = find(&self.e, 347).and_then(|e| self.r.value_span(e)) {
+        if let Some((s, n)) = self.tables {
             let t = &self.r.b[s..s + n];
             f.extend(t.strip_prefix(&[0xFF, 0xD8]).map(|t| t.strip_suffix(&[0xFF, 0xD9]).unwrap_or(t)).unwrap_or(&[]));
         }

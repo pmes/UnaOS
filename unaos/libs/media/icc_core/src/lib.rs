@@ -21,7 +21,7 @@
 //! source too, and RGBA16 through [`Transform::apply_rgba16`] (KERNEL-ICC-INT-LUT / KERNEL-PNG16-ICC, SR380); a caller opening
 //! many files keeps one built transform per profile in a [`TransformCache`] (KERNEL-ICC-CACHE, SR376).
 //!
-//! `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`; the one dependency is libm (`powf`, `cbrtf`).
+//! `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`; the one dependency is math_core (`powf`, `cbrtf`).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -107,7 +107,7 @@ pub fn code_points_to_srgb(primaries: u16, transfer: u16) -> Option<Transform> {
 /// MaxCLL), 1000 where there is none; `y` is a half at 1000 and more, and nearer 1 the less there is to bring in. A peak
 /// of 203 or less is only cut.
 pub fn hdr_to_srgb(primaries: u16, transfer: u16, max_cll: Option<u16>, rgba: &mut [u8]) -> bool {
-    use libm::{expf, log2f, powf, sqrtf};
+    use math_core::{expf, log2f, powf, sqrtf};
     const NITS: f32 = 203.0;
     /// The steps of the tables, each over the square root of what it is of: fine where the eye is.
     const STEPS: usize = 4096;
@@ -161,7 +161,7 @@ pub fn hdr_to_srgb(primaries: u16, transfer: u16, max_cll: Option<u16>, rgba: &m
                 let ([xa, ga, ma], [xb, gb, mb]) = (points[k], points[k + 1]);
                 let (h, u) = (xb - xa, (x - xa) / (xb - xa));
                 let (u2, u3) = (u * u, u * u * u);
-                libm::exp2f((2.0 * u3 - 3.0 * u2 + 1.0) * ga + (u3 - 2.0 * u2 + u) * h * ma + (3.0 * u2 - 2.0 * u3) * gb + (u3 - u2) * h * mb)
+                math_core::exp2f((2.0 * u3 - 3.0 * u2 + 1.0) * ga + (u3 - 2.0 * u2 + u) * h * ma + (3.0 * u2 - 2.0 * u3) * gb + (u3 - u2) * h * mb)
             }
         })
         .collect();

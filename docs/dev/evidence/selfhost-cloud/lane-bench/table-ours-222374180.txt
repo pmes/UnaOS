@@ -1,0 +1,190 @@
+   0 read               shape read         sys.rs:284     read     at most 1 MiB a call; a descriptor opened by path reads what is at that path now
+   1 write              shape write        sys.rs:343     read     at most 1 MiB a call
+   2 open               shape open         sys.rs:182     read     EACCES for a write outside /home/<user>/; no O_NOFOLLOW, O_TMPFILE, O_PATH, O_SYNC (dropped); O_TRUNC unlinks and creates anew
+   3 close              as Linux           sys.rs:778     -        close
+   4 stat               shape stat         sys.rs:237     read     mode 0644 or 0755 always (no execute bit), link count 1, owner 0, all three times 0
+   5 fstat              shape stat         sys.rs:237     read     mode 0644 or 0755 always (no execute bit), link count 1, owner 0, all three times 0
+   6 lstat              shape stat         sys.rs:237     read     mode 0644 or 0755 always (no execute bit), link count 1, owner 0, all three times 0
+   7 poll               shape poll         sys.rs:606     read     EINVAL over 256 descriptors; ppoll ignores its mask
+   8 lseek              shape lseek        sys.rs:472     read     SET, CUR and END only; a directory only to 0
+   9 mmap               shape mmap         vm.rs:649      read     EACCES for writable and executable; the address hint is ignored; MAP_FIXED only inside its windows
+  10 mprotect           shape mprotect     vm.rs:736      read     EACCES for writable and executable
+  11 munmap             as Linux           vm.rs:720      -        munmap
+  12 brk                as Linux           vm.rs:816      -        brk, up to 1008 MiB
+  13 rt_sigaction       as Linux           signal.rs:104  -        rt_sigaction
+  14 rt_sigprocmask     shape sigmask      signal.rs:143  read     one mask for the whole process
+  15 rt_sigreturn       shape sigreturn    signal.rs:338  -        rt_sigreturn
+  16 ioctl              shape ioctl        sys.rs:816     read     a terminal's TCGETS and TIOCGWINSZ; everything else ENOTTY, FIONBIO on a pipe with it
+       request 0x5401     shape ioctl        sys.rs:816     read     TCGETS on the console: 36 zero bytes
+       request 0x5413     shape ioctl        sys.rs:816     read     TIOCGWINSZ on descriptors 0 to 2 whatever they are, and on the console
+       any other request ENOTTY sys.rs:816
+  17 pread64            shape read         sys.rs:284     read     at most 1 MiB a call; a descriptor opened by path reads what is at that path now
+  18 pwrite64           shape write        sys.rs:343     read     at most 1 MiB a call
+  19 readv              shape iov          sys.rs:409     read     each element clamped to 1 MiB; ends at the first short one
+  20 writev             shape iov          sys.rs:409     read     each element clamped to 1 MiB; ends at the first short one
+  21 access             shape access       sys.rs:673     read     there, and for writing under the home; no other permission exists
+  22 pipe               as Linux           sys.rs:503     -        pipe, pipe2
+  24 sched_yield        answers 0          sys.rs:841     -        a constant in the source
+  25 mremap             as Linux           remap.rs:66    -        mremap
+  26 msync              shape msync        vm.rs:780      read     writes the pages of a shared map to the file; no device flush
+  27 mincore            as Linux           vm.rs:795      -        mincore
+  28 madvise            shape madvise      vm.rs:760      read     DONTNEED and FREE drop the pages; every other advice answers 0
+  32 dup                as Linux           sys.rs:525     -        dup, dup2, dup3
+  33 dup2               as Linux           sys.rs:525     -        dup, dup2, dup3
+  34 pause              as Linux           sys.rs:863     -        pause
+  35 nanosleep          shape sleep        sys.rs:655     read     a span in whole ms, at most an hour; the absolute flag is not read
+  39 getpid             as Linux           sys.rs:858     -        getpid
+  40 sendfile           as Linux           sys3.rs:510    -        from a file
+  44 sendto             as Linux           sys3.rs:503    -        on a socketpair's end
+  45 recvfrom           as Linux           sys3.rs:503    -        on a socketpair's end
+  51 getsockname        shape notsock      sys2.rs:155    read     ENOTSOCK, on a socketpair too
+  52 getpeername        shape notsock      sys2.rs:155    read     ENOTSOCK, on a socketpair too
+  53 socketpair         shape socketpair   sys3.rs:470    read     AF_UNIX; datagram and seqpacket are byte streams
+  56 clone              shape clone        proc.rs:250    read     CLONE_VM with CLONE_VFORK is a plain fork; CLONE_VM alone ENOSYS
+  57 fork               shape clone        proc.rs:196    read     copy on write; the parent does not wait for a vfork; EAGAIN at 16 processes
+  58 vfork              shape clone        proc.rs:196    read     copy on write; the parent does not wait for a vfork; EAGAIN at 16 processes
+  59 execve             shape execve       proc.rs:295    read     at most 256 arguments and 256 names, 256 KiB each list; not ELF is ENOEXEC; no execute bit is asked for
+  60 exit               as Linux           thread.rs:357  -        exit, exit_group
+  61 wait4              shape wait4        proc.rs:397    read     WNOHANG only; resource use is not written
+  62 kill               shape kill         proc.rs:458    read     tkill and tgkill find the thread's process and signal that
+  63 uname              shape uname        sys.rs:882     read     release 6.1.0-unaos
+  72 fcntl              shape fcntl        sys.rs:542     read     DUPFD, GETFD, SETFD, GETFL, SETFL; every other EINVAL, locks with them
+       request 0x0        as Linux           sys.rs:545     -        the five served
+       request 0x1        as Linux           sys.rs:546     -        the five served
+       request 0x2        as Linux           sys.rs:547     -        the five served
+       request 0x3        as Linux           sys.rs:553     -        the five served
+       request 0x4        as Linux           sys.rs:562     -        the five served
+       request 0x406      as Linux           sys.rs:545     -        the five served
+       any other request EINVAL sys.rs:567
+  73 flock              as Linux           sys3.rs:337    -        flock, by open description
+  74 fsync              shape fsync        sys.rs:985     read     0 at once: writes went through the volume already. Bench (47), not read in our copy: theirs writes back mapped pages (and the directory entry on FAT) and flushes no device
+  75 fdatasync          shape fsync        sys.rs:985     read     0 at once: writes went through the volume already. Bench (47), not read in our copy: theirs writes back mapped pages (and the directory entry on FAT) and flushes no device
+  76 truncate           shape ftruncate    sys3.rs:270    read     EFBIG over 128 MiB, EACCES outside the home
+  77 ftruncate          shape ftruncate    sys3.rs:253    read     EFBIG over 128 MiB
+  79 getcwd             as Linux           sys.rs:890     -        getcwd
+  80 chdir              shape path         sys.rs:898     -        chdir
+  82 rename             shape rename       sys.rs:730     read     any failure of the volume is EACCES; an existing target is such a failure
+  83 mkdir              shape mkdir        sys.rs:687     read     EACCES outside the home, before anything else is looked at
+  84 rmdir              shape unlink       sys.rs:705     read     EACCES outside the home
+  87 unlink             shape unlink       sys.rs:705     read     EACCES outside the home
+  89 readlink           shape readlink     sys2.rs:32     read     there are no links: EINVAL for all that exists, but /proc/self/exe
+  90 chmod              shape chmod        sys2.rs:110    read     0 if it exists, and nothing is kept
+  91 fchmod             shape fdzero       sys2.rs:119    read     0 on an open descriptor, and nothing is kept
+  92 chown              answers 0          sys2.rs:123    -        a constant in the source
+  93 fchown             shape fdzero       sys2.rs:119    read     0 on an open descriptor, and nothing is kept
+  94 lchown             answers 0          sys2.rs:123    -        a constant in the source
+  95 umask              as Linux           sys.rs:919     -        umask
+  96 gettimeofday       shape clock        sys.rs:924     read     uptime, in ms
+  97 getrlimit          shape rlimit       sys.rs:931     read     stack 8 MiB, files 256, everything else without bound
+  98 getrusage          shape zeros        sys2.rs:129    read     getrusage is all zero
+  99 sysinfo            shape sysinfo      sys.rs:940     read     the page budget of the process as the machine's memory
+ 100 times              shape times        sys2.rs:130    read     zero, and uptime in ticks
+ 102 getuid             answers 0          sys.rs:984     -        a constant in the source
+ 104 getgid             answers 0          sys.rs:984     -        a constant in the source
+ 105 setuid             answers 0          sys.rs:984     -        a constant in the source
+ 106 setgid             answers 0          sys.rs:984     -        a constant in the source
+ 107 geteuid            answers 0          sys.rs:984     -        a constant in the source
+ 108 getegid            answers 0          sys.rs:984     -        a constant in the source
+ 109 setpgid            as Linux           proc.rs:489    -        setpgid
+ 110 getppid            as Linux           sys.rs:866     -        getppid
+ 111 getpgrp            as Linux           sys.rs:875     -        getpgrp
+ 112 setsid             as Linux           sys.rs:877     -        setsid
+ 113 setreuid           answers 0          sys.rs:984     -        a constant in the source
+ 114 setregid           answers 0          sys.rs:984     -        a constant in the source
+ 121 getpgid            as Linux           proc.rs:503    -        getpgid
+ 124 getsid             as Linux           sys.rs:881     -        getsid
+ 130 rt_sigsuspend      as Linux           signal.rs:177  -        rt_sigsuspend
+ 131 sigaltstack        as Linux           remap.rs:227   -        sigaltstack, per thread
+ 135 personality        answers 0          sys2.rs:108    -        a constant in the source
+ 157 prctl              shape prctl        sys2.rs:124    read     the thread's name only; every other EINVAL
+       request 0xf        answers 0          sys2.rs:125    -        a constant in the source
+       request 0x10       shape prctl        sys2.rs:126    read     PR_GET_NAME answers linuxabi
+       any other request EINVAL sys2.rs:127
+ 158 arch_prctl         shape arch_prctl   sys.rs:951     read     the FS base only
+       request 0x1002     as Linux           sys.rs:952     -        ARCH_SET_FS, ARCH_GET_FS
+       request 0x1003     as Linux           sys.rs:963     -        ARCH_SET_FS, ARCH_GET_FS
+       any other request EINVAL sys.rs:967
+ 160 setrlimit          answers 0          sys2.rs:109    -        a constant in the source
+ 186 gettid             as Linux           thread.rs:175  -        gettid
+ 200 tkill              shape kill         proc.rs:458    read     tkill and tgkill find the thread's process and signal that
+ 201 time               shape clock        sys2.rs:137    read     uptime in seconds
+ 202 futex              shape futex        thread.rs:589  read     six operations; keyed by address space
+       request 0x0        as Linux           thread.rs:595  read     WAIT and WAIT_BITSET deadlines are uptime on every clock
+       request 0x1        as Linux           thread.rs:596  read     WAIT and WAIT_BITSET deadlines are uptime on every clock
+       request 0x3        as Linux           thread.rs:603  read     WAIT and WAIT_BITSET deadlines are uptime on every clock
+       request 0x4        as Linux           thread.rs:603  read     WAIT and WAIT_BITSET deadlines are uptime on every clock
+       request 0x9        as Linux           thread.rs:595  read     WAIT and WAIT_BITSET deadlines are uptime on every clock
+       request 0xa        as Linux           thread.rs:596  read     WAIT and WAIT_BITSET deadlines are uptime on every clock
+       any other request ENOSYS thread.rs:616
+ 203 sched_setaffinity  answers 0          sys2.rs:107    -        a constant in the source
+ 204 sched_getaffinity  shape affinity     sys2.rs:100    read     one core
+ 213 epoll_create       as Linux           sys3.rs:377    -        epoll_create
+ 217 getdents64         shape getdents     sys.rs:439     read     . and .. first, then the volume's order
+ 218 set_tid_address    as Linux           thread.rs:180  -        set_tid_address
+ 228 clock_gettime      shape clock        sys.rs:760     read     uptime in ms, whatever clock is asked: the date is 1970
+ 229 clock_getres       shape clock        sys2.rs:144    read     one ms
+ 230 clock_nanosleep    shape sleep        sys.rs:655     read     a span in whole ms, at most an hour; the absolute flag is not read
+ 231 exit_group         as Linux           thread.rs:357  -        exit, exit_group
+ 232 epoll_wait         as Linux           sys3.rs:420    read     edge triggering is served as level
+ 233 epoll_ctl          as Linux           sys3.rs:384    -        epoll_ctl
+ 234 tgkill             shape kill         proc.rs:458    read     tkill and tgkill find the thread's process and signal that
+ 247 waitid             shape waitid       proc.rs:417    read     all, one process or one group; no pidfd
+ 257 openat             shape open         sys.rs:182     read     EACCES for a write outside /home/<user>/; no O_NOFOLLOW, O_TMPFILE, O_PATH, O_SYNC (dropped); O_TRUNC unlinks and creates anew
+ 258 mkdirat            shape mkdir        sys.rs:687     read     EACCES outside the home, before anything else is looked at
+ 260 fchownat           answers 0          sys2.rs:123    -        a constant in the source
+ 262 newfstatat         shape stat         sys.rs:237     read     mode 0644 or 0755 always (no execute bit), link count 1, owner 0, all three times 0
+ 263 unlinkat           shape unlink       sys.rs:705     read     EACCES outside the home
+ 267 readlinkat         shape readlink     sys2.rs:32     read     there are no links: EINVAL for all that exists, but /proc/self/exe
+ 268 fchmodat           shape chmod        sys2.rs:110    read     0 if it exists, and nothing is kept
+ 269 faccessat          shape access       sys.rs:673     read     there, and for writing under the home; no other permission exists
+ 271 ppoll              shape poll         sys.rs:606     read     EINVAL over 256 descriptors; ppoll ignores its mask
+ 273 set_robust_list    answers 0          sys.rs:970     -        a constant in the source
+ 281 epoll_pwait        as Linux           sys3.rs:420    read     edge triggering is served as level
+ 284 eventfd            as Linux           sys3.rs:369    -        eventfd
+ 285 fallocate          shape fallocate    sys3.rs:285    read     mode 0 grows the file; KEEP_SIZE does nothing; the others EOPNOTSUPP
+ 290 eventfd2           as Linux           sys3.rs:369    -        eventfd
+ 291 epoll_create1      as Linux           sys3.rs:377    -        epoll_create
+ 292 dup3               as Linux           sys.rs:525     -        dup, dup2, dup3
+ 293 pipe2              as Linux           sys.rs:503     -        pipe, pipe2
+ 302 prlimit64          shape rlimit       sys.rs:934     read     the same; a new limit is taken and forgotten
+ 309 getcpu             shape getcpu       remap.rs:313   read     always core 0
+ 318 getrandom          shape getrandom    sys.rs:971     read     at most 4096 bytes a call
+ 332 statx              shape stat         sys3.rs:168    read     times in whole seconds by path and 0 by descriptor; mask 0x7ff; same modes as stat
+ 435 clone3             shape clone        thread.rs:312  read     reads 64 bytes of the struct; no CLONE_PIDFD
+every other number: ENOSYS
+1st-session: mod.rs:789 read the session ends with its first program: what is left is killed
+binds: ^fs/bootdisk.rs:1350 read where those mounts are made
+deliver: signal.rs:264 read a handler is entered at the end of a system call only
+desc-write: sys.rs:357 read a pipe takes what fits and returns, also when blocking; a file that is gone answers EIO
+exit: thread.rs:357 - a thread's end clears its word and wakes one waiter
+fds: sys.rs:51 read EMFILE at 256 descriptors
+home: sys.rs:68 read /home/<user>/ of the logged-in user
+image: exec.rs:53 read the head of a static program
+ino: sys.rs:248 read an inode number is a hash of the path: it changes with a rename
+interrupts: signal.rs:230 read any thread waiting in a call takes a signal of the process
+ldso: ldso.rs:181 read a program with an interpreter goes through UnaOS's own loader
+mounts: ^shell.rs:7440 inferred the mounts are /, /boot, /apps, /lib, the data and hot-plug volumes; none serves /dev, /proc or /sys, and no code makes them. A folder of that name on the root volume would show
+normal: ^shell.rs:59 read the letters of a path, without asking the disk
+page: vm.rs:407 read a page of a file that is gone reads as zeroes; past its end SIGBUS
+path: sys.rs:103 read a path is normalised by its letters, at most 4096 bytes
+pipe: fd.rs:66 - a ring of 64 KiB, as Linux's default
+post: signal.rs:198 read a signal is queued for the process, one of a kind
+ready: sys.rs:572 - what is ready, by kind of descriptor
+rename-exists: ^fs/vfs.rs:1968 read the UnaFS volume refuses an existing target ("exists")
+rename-exists-fat: ^fs/vfs.rs:1555 read so does a FAT volume
+self-exe: sys2.rs:26 read the one path of /proc that is known, to readlink and execve
+size: sys3.rs:215 read where the 128 MiB is held
+stat-fd: sys.rs:267 read console 0020620, pipe 0010600 with the bytes waiting as its size
+stat-path: sys.rs:256 read stat and lstat are one
+statx-fd: sys3.rs:154 read the descriptor's view for statx
+strings: proc.rs:270 read E2BIG past the bounds, EFAULT for one string of 32768 bytes or more
+threads: thread.rs:226 read EAGAIN at 12 threads of a session that are not the first of their process
+wake: thread.rs:488 - FUTEX_WAKE
+write-rule: sys.rs:82 read only under the session user's home
+limits: fds 256 threads 12 processes 16 file 134217728 execve 256 strings 262144 bytes 32768 each, read/write 1048576, poll 256, fixed image 0x10000..0x4000000
+limit cites: {"fds": "sys.rs:45", "max_file": "sys3.rs:38", "procs": "proc.rs:16", "threads": "thread.rs:32", "window": "elf.rs:25"}
+rlimits: [(Some(3), 8388608, 18446744073709551615), (Some(7), 256, 256), (None, 18446744073709551615, 18446744073709551615)]
+uname: ["Linux", "unaos", "6.1.0-unaos", "#1 UnaOS linuxabi", "x86_64", "(none)"]
+paths: ["/proc/self/exe"]
+socketpair: domain 1 types [1, 2, 5]; a thread needs flags 0x10f00
+hand-written lines: 121

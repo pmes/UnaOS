@@ -66,10 +66,9 @@ fn flat(w: u32, h: u32) -> [Vec<u8>; 4] {
     [bare(vps(false)), bare(sps(&SpsCfg { width: w, height: h, log2_ctb: 5, ..Default::default() })), bare(pps(&PpsCfg { init_qp: 26, ..Default::default() })), bare(nal(19, &e.finish().out))]
 }
 
-/// The pictures one packet holds beyond the first wait in the adapter, where the decoder's budget no longer sees them: a film of ten small
-/// pictures a packet, 60 KB, fills the memory with frames as it plays.
+/// The pictures one packet holds beyond the first wait to be taken, and the decoder's budget counts them (SR2108): a film of ten small pictures a
+/// packet, 3 KB each, is refused at its room, with the budget's own words, where it filled the memory as it played.
 #[test]
-#[ignore = "red: LEDGER SR2108"]
 fn frames_that_wait_are_held_to_the_budget() {
     use gneiss_pal::dsp::demux::{Codec, Demuxer, Packet, build};
     use gneiss_pal::dsp::video::{VideoDecoder, hevc::HevcDecoder};
@@ -87,13 +86,15 @@ fn frames_that_wait_are_held_to_the_budget() {
         let file = build::mp4(&[build::MediaTrack { spec: build::TrackSpec::test_pattern(1, 1024, 1024, 25), samples }], &build::Mp4Options::default());
         let mut t = Demuxer::open(file).unwrap().tracks()[0].clone();
         (t.codec, t.config) = (Codec::Hevc, Vec::new());
-        let mut d = HevcDecoder::new(&t).unwrap();
+        let mut d = HevcDecoder::within(&t, hevc_core::Budget { max_bytes: 64 << 20, ..hevc_core::Budget::for_host() }).unwrap();
         for k in 0..20 {
             let r = d.decode(&Packet { track: t.id, pts: k, dts: k, duration: 1, keyframe: true, data: b.to_vec(), discard_ns: 0 });
-            if r.is_err() {
-                return; // said, and not held
+            if let Err(e) = r {
+                assert!(k > 0 && e.to_string().contains("more memory than the budget's bytes"), "{k}: {e}");
+                return;
             }
         }
+        panic!("twenty packets of ten pictures were taken in the room of forty");
     });
 }
 
@@ -125,15 +126,77 @@ fn tiles_outside_the_picture_are_not_decoded() {
     });
 }
 
-/// A photo whose box says 64 by 64 and whose stream says 2,048 by 2,048: the face was told of 100 KB, and holds what the stream says.
+/// A photo whose box says 64 by 64 and whose stream says 2,048 by 2,048 (SR2114): the face was told of the box, and the stream is held to it.
 #[test]
-#[ignore = "red: LEDGER SR2114"]
 fn a_stream_larger_than_its_box_is_not_decoded() {
     let make = || {
         let [v, s, p, i] = flat(2048, 2048);
         build::still(1, &[ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&i), props: vec![build::hvcc(&build::hvcc_record(&[&v, &s, &p])), build::ispe(64, 64)], ..Default::default() }])
     };
     within("a_stream_larger_than_its_box_is_not_decoded", 60, 16, make, |b| {
-        assert!(decode_heif(b).is_err());
+        assert_eq!(decode_heif(b).err(), Some(Error::Unsupported("a picture larger than the budget's pixels (HEVC-BUDGET)")));
     });
+}
+
+/// SR2108: what goes in comes out, once and in the order it is shown: three groups of nine pictures decoded 0 4 2 1 3 8 6 5 7, each group begun by an IDR
+/// that lets go of all that wait, so packets give none and flushes several.
+#[test]
+fn a_reordered_film_loses_no_picture() {
+    use gneiss_pal::dsp::demux::{Codec, Demuxer, Packet, build};
+    use gneiss_pal::dsp::video::{VideoDecoder, hevc::HevcDecoder};
+    use hevc_kit::{CabacEnc, InterSps, PpsCfg, SliceCfg, idr_slice_header, nal, picture, pps, skip_picture, sps_rbsp_ext, vps};
+    let cfg = SpsCfg { width: 32, height: 32, log2_ctb: 4, log2_max_tb: 4, ..Default::default() };
+    let sets = [vps(false), nal(33, &sps_rbsp_ext(&cfg, &InterSps { max_dec_pic_buffering_minus1: 4, max_num_reorder_pics: 2, ..Default::default() })), pps(&PpsCfg { init_qp: 26, deblocking_disabled: true, ..Default::default() })].concat();
+    let mut e = CabacEnc::new(idr_slice_header(false, false, false, true), 0, 26);
+    for k in 0..4 {
+        e.split_cu(0, false);
+        e.dc_cu(1);
+        if k < 3 {
+            e.terminate(0);
+        }
+    }
+    let idr = nal(19, &e.finish().out);
+    let b = |poc: u32, neg: &[i32], pos: &[i32]| {
+        let set = |s: &[i32]| s.iter().map(|&d| (d, true)).collect();
+        let c = SliceCfg { nal_type: 1, slice_type: if pos.is_empty() { 1 } else { 0 }, poc_lsb: poc, neg: set(neg), pos: set(pos), five_minus_max_num_merge_cand: 4, deblocking_disabled: true, ..Default::default() };
+        picture(&c, skip_picture)
+    };
+    // (its place in the group, its bytes), as they are decoded.
+    let group = [(0, idr), (4, b(4, &[-4], &[])), (2, b(2, &[-2], &[2])), (1, b(1, &[-1], &[1, 3])), (3, b(3, &[-1], &[1])), (8, b(8, &[-4], &[])), (6, b(6, &[-2], &[2])), (5, b(5, &[-1], &[1, 3])), (7, b(7, &[-1], &[1]))];
+    let samples = vec![build::SampleSpec { data: vec![0], dts: 0, pts: 0, duration: 1000, keyframe: true }];
+    let spec = build::TrackSpec { timescale: 1000, ..build::TrackSpec::test_pattern(1, 32, 32, 25) };
+    let mut t = Demuxer::open(build::mp4(&[build::MediaTrack { spec, samples }], &build::Mp4Options::default())).unwrap().tracks()[0].clone();
+    (t.codec, t.config) = (Codec::Hevc, Vec::new());
+    let mut d = HevcDecoder::new(&t).unwrap();
+    let (mut fed, mut out, mut none) = (0, Vec::new(), 0);
+    for g in 0..3 {
+        for (k, (place, data)) in group.iter().enumerate() {
+            let data = if k == 0 { [&sets[..], data].concat() } else { data.clone() };
+            let f = d.decode(&Packet { track: t.id, pts: g * 9 + place, dts: fed, duration: 1, keyframe: k == 0, data, discard_ns: 0 }).unwrap_or_else(|e| panic!("group {g}, picture {place}: {e}"));
+            fed += 1;
+            none += f.is_none() as i32;
+            out.extend(f);
+        }
+    }
+    let last = d.flush();
+    assert!(none > 0 && last.len() > 1, "{none} packets gave none, and the end {}", last.len());
+    out.extend(last);
+    assert_eq!((fed, out.iter().map(|f| f.pts_ns / 1_000_000).collect::<Vec<_>>()), (27, (0..27).collect::<Vec<_>>()));
+}
+
+/// SR2114 on good input: photos of every small shape and one of 12 million pixels are decoded in the room their box gives: coded sizes go up to the next
+/// whole block, 8 at the least and 32 here, and the window cuts them back.
+#[test]
+fn a_photo_is_decoded_in_its_boxs_room() {
+    let photo = |w: u32, h: u32| {
+        let (cw, ch) = (w.next_multiple_of(32), h.next_multiple_of(32));
+        let mut u = flat(cw, ch);
+        let window = SpsCfg { width: cw, height: ch, log2_ctb: 5, conf_win: Some([0, (cw - w) / 2, 0, (ch - h) / 2]), ..Default::default() };
+        u[1] = hevc_core::nal::annexb_units(&sps(&window))[0].to_vec();
+        build::still(1, &[ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&u[3]), props: vec![build::hvcc(&build::hvcc_record(&[&u[0], &u[1], &u[2]])), build::ispe(w, h)], ..Default::default() }])
+    };
+    for (w, h) in [(2, 2), (2, 1000), (34, 30), (512, 512), (4032, 3024)] {
+        let p = decode_heif(&photo(w, h)).unwrap_or_else(|e| panic!("{w} by {h}: {e}"));
+        assert_eq!((p.width, p.height), (w, h));
+    }
 }

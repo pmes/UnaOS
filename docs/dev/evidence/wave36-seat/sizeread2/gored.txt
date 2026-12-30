@@ -35,3 +35,75 @@ GORED tracks.rs: 'if rep.bytes > crate::net::MAX_BODY as u64' -> 'if rep.bytes >
     test a_text_track_past_its_room_is_an_error ... FAILED
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.55s
     reverted, bytes equal: True
+
+GORED tiff.rs: 'self.tables.map_or(0, |t| t.1 as u64)' -> '0'
+    test a_tables_bytes_are_counted_for_every_tile ... FAILED
+    RED a_tables_bytes_are_counted_for_every_tile: HANG, stopped after 20 s: SIZES file=17302063 B
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 20.08s
+    reverted, bytes equal: True
+GORED tiff.rs: 'match self.predictor {' -> 'match one(&self.r, &self.e, 317).unwrap_or(1) {'
+    test a_directory_is_not_gone_over_for_every_tile ... FAILED
+    RED a_directory_is_not_gone_over_for_every_tile: HANG, stopped after 20 s: SIZES file=8720146 B
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 20.04s
+    reverted, bytes equal: True
+
+GORED dpb.rs: 'MAX_POC: i64 = 1 << 29' -> 'MAX_POC: i64 = 1 << 30'
+    test two_picture_orders_at_the_ends_do_not_wrap ... FAILED
+    RED two_picture_orders_at_the_ends_do_not_wrap: exit status: 101: SIZES file=245899 B | thread 'two_picture_orders_at_the_ends_do_not_wrap' (32595) panicked at unaos/libs/media/hevc_core/tests/sizes_hevc.rs:643:9: | assertion `left == r
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 2.90s
+    reverted, bytes equal: True
+GORED decoder.rs: 'self.dpb.meter.waiting = self.out' -> 'self.dpb.meter.waiting = 0 * self.out'
+    test frames_that_wait_are_held_to_the_budget ... FAILED
+    RED frames_that_wait_are_held_to_the_budget: signal: 6 (SIGABRT): SIZES file=3060 B | memory allocation of 262144 bytes failed
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 11.97s
+    reverted, bytes equal: True
+GORED hevc.rs: 'std::iter::from_fn(|| self.next()).collect()' -> 'std::iter::from_fn(|| self.next()).take(1).collect()'
+    test a_reordered_film_loses_no_picture ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s
+    reverted, bytes equal: True
+
+GORED sizes_step.rs: '(2 * n + 6) * 8192)' -> '(2 * n + 6) * 3072)'
+    test a_walk_holds_no_more_than_is_asked ... FAILED
+    RED a_walk_holds_no_more_than_is_asked: signal: 6 (SIGABRT): SIZES file=205854 B | memory allocation of 8449536 bytes failed
+    reverted, bytes equal: True
+GORED sizes_step.rs: '(2 * n + 6) * 8192)' -> '(2 * n + 6) * 4096)'
+    test a_walk_holds_no_more_than_is_asked ... FAILED
+    RED a_walk_holds_no_more_than_is_asked: signal: 6 (SIGABRT): SIZES file=205854 B | memory allocation of 16899072 bytes failed
+    reverted, bytes equal: True
+GORED sizes_step.rs: '(2 * n + 6) * 8192)' -> '(2 * n + 6) * 5120)'
+    test a_walk_holds_no_more_than_is_asked ... FAILED
+    RED a_walk_holds_no_more_than_is_asked: signal: 6 (SIGABRT): SIZES file=205854 B | memory allocation of 33554432 bytes failed
+    reverted, bytes equal: True
+GORED sizes_step.rs: '(2 * n + 6) * 8192)' -> '(2 * n + 6) * 6144)'
+    test a_walk_holds_no_more_than_is_asked ... ok
+    reverted, bytes equal: True
+GORED sizes_step.rs: '(2 * n + 6) * 8192)' -> '(2 * n + 6) * 7168)'
+    test a_walk_holds_no_more_than_is_asked ... ok
+    reverted, bytes equal: True
+GORED read.rs: 'self.meter.fits(WALKED * loops.iter()' -> 'self.meter.fits(0 * loops.iter()'
+    test a_curved_faces_walk_is_held_to_the_budget ... FAILED
+    RED a_curved_faces_walk_is_held_to_the_budget: signal: 6 (SIGABRT): SIZES file=3005873 B | memory allocation of 1073741824 bytes failed
+    reverted, bytes equal: True
+GORED budget.rs: 'if self.bytes.get().saturating_add(n) > self.budget.max_bytes { Err(Refusal::Ove' -> 'self.bytes.set(self.bytes.get().saturating_add(n)); if self.'
+    test a_file_of_many_faces_is_read ... FAILED
+    RED a_file_of_many_faces_is_read: exit status: 101: SIZES file=94011058 B | thread 'a_file_of_many_faces_is_read' (16634) panicked at unaos/libs/cad/step_core/tests/sizes_step.rs:175:87: | called `Result::unwrap()` on an `Err` value: Ov
+    reverted, bytes equal: True
+GORED read.rs: 'if self.compressed.len() as u64 != self.size => return' -> 'if false => return'
+    test a_stored_entry_is_compared_before_it_is_copied ... FAILED
+    RED a_stored_entry_is_compared_before_it_is_copied: signal: 6 (SIGABRT): SIZES file=8388708 B | memory allocation of 8388608 bytes failed
+    reverted, bytes equal: True
+
+GORED image.rs: '(w as u64 + 64).saturating_mul(ht as u64 + 64).min(MAX_PIXELS as u64)' -> '((w + ht) as u64).max(MAX_PIXELS as u64)'
+    test a_stream_larger_than_its_box_is_not_decoded ... FAILED
+    RED a_stream_larger_than_its_box_is_not_decoded: signal: 6 (SIGABRT): SIZES file=1455 B | memory allocation of 8388608 bytes failed
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.03s
+    reverted, bytes equal: True
+GORED image.rs: '(w as u64 + 64).saturating_mul(ht as u64 + 64)' -> '(w as u64).saturating_mul(ht as u64)'
+    test a_photo_is_decoded_in_its_boxs_room ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+    reverted, bytes equal: True
+
+GORED strip.rs: '(window_frames(info.rate, caps) as u64 * 1_000_000 / info.rate as u64) as u32' -> 'caps.window_ms * 1000'
+    test a_strip_is_drawn_at_any_rate ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 3.81s
+    reverted, bytes equal: True

@@ -51,7 +51,9 @@ pub const DT_INIT_ARRAYSZ: u64 = 27;
 pub const DT_FINI_ARRAYSZ: u64 = 28;
 pub const DT_RUNPATH: u64 = 29;
 pub const DT_FLAGS: u64 = 30;
+pub const DT_RELRSZ: u64 = 35;
 pub const DT_RELR: u64 = 36;
+pub const DT_RELRENT: u64 = 37;
 pub const DT_GNU_HASH: u64 = 0x6FFF_FEF5;
 pub const DT_VERSYM: u64 = 0x6FFF_FFF0;
 pub const DT_VERDEF: u64 = 0x6FFF_FFFC;
@@ -59,6 +61,7 @@ pub const DT_VERDEFNUM: u64 = 0x6FFF_FFFD;
 pub const DT_VERNEED: u64 = 0x6FFF_FFFE;
 pub const DT_VERNEEDNUM: u64 = 0x6FFF_FFFF;
 pub const DF_TEXTREL: u64 = 4;
+pub const DF_STATIC_TLS: u64 = 0x10;
 
 pub const SHN_UNDEF: u16 = 0;
 pub const STB_LOCAL: u8 = 0;
@@ -68,7 +71,8 @@ pub const STB_GNU_UNIQUE: u8 = 10;
 pub const STT_TLS: u8 = 6;
 pub const STT_GNU_IFUNC: u8 = 10;
 
-/// The relocation types the M1 probe found in rustc, its driver, libc.so and libgcc_s.so.1 — and no others.
+/// The relocation types the M1 probe found in the musl rustc, its driver, libc.so and libgcc_s.so.1, and IRELATIVE, which a glibc has;
+/// no others.
 pub const R_X86_64_NONE: u32 = 0;
 pub const R_X86_64_64: u32 = 1;
 pub const R_X86_64_GLOB_DAT: u32 = 6;
@@ -77,6 +81,7 @@ pub const R_X86_64_RELATIVE: u32 = 8;
 pub const R_X86_64_DTPMOD64: u32 = 16;
 pub const R_X86_64_DTPOFF64: u32 = 17;
 pub const R_X86_64_TPOFF64: u32 = 18;
+pub const R_X86_64_IRELATIVE: u32 = 37;
 
 /// A relocation type's name, for the refusal line.
 pub fn rel_name(t: u32) -> &'static str {

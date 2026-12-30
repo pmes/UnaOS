@@ -1,0 +1,10 @@
+2026-12-30 CONTAINER REPLACED (disk lost). Earlier log: docs/dev/evidence/wave36-seat/fold-notes.txt in the tree (old). State at restart: trunk e7c338389 (both names); selfcard eb9de3af7; selfcut 95538eb6e; selfmusl none; aetherfix's nine cures LOST (never pushed; Peter: "Self-hosting work only", browser cures later).
+Restored: toolchain nightly-2026-10-26 (+rust-src,rustfmt,clippy,llvm-tools), cargo fetch --locked root+unaos, musl payload both dates (sha256 OK), HEAD.md, sealed.sh, cg.sh (from lane evidence), TESTFORM.md rewritten. Worktrees selfcard, selfcut, selfmusl, unite, branchreg. pusher.sh pushes every committed HEAD of the three every 4 min.
+Peter rulings 12-30: kernel compile at this seat fine; delete the storage page (done); download musl (done); self-hosting only.
+Ledger ids: selfbuild SR2181-2195, selfcut SR2196-2205, selfmusl SR2206-2220; next free SR2221. Bench notes: last cloud note (97). hevcjoin: bench b263cd1fc, a further sha to come for our six files + probes.
+Agents (resumable by id): selfbuild a6486a2fc2bdc9b65, selfcut afffca79d87027cf3, selfmusl a95d82e26a576f48a, aetherfix a99ee938ede3185bc (NOT resumed).
+2026-12-30 LAWS/RULINGS revised 222374180 (R143, R146-R152); lanebench launched (lane on exec-selfhost 4c3af92d6; hevc f8e1a5065 rerun). pusher.sh list extended: needs restart to take effect.
+2026-12-30 seat-to-seat channel proposed (104): ours exec-rmbp-cloudlog TO-BENCH.txt (worktree /home/user/exec/cloudlog); theirs exec-benchlog TO-CLOUD.txt; watch-bench.sh wakes the seat. Last cloud note 104.
+2026-12-30 CHANNEL LIVE: bench agreed (70) at exec-benchlog bfcc60678; last cloud note 106. Restart watch-bench.sh after each wake.
+2026-12-30 lanebench DONE 98983aee8; unite 607c20801; note 107 sent by file. hevcjoin f8e1a5065 ACCEPTED.
+2026-12-30 selfcut DONE b42f56288; unite cfb1494f3; note 110. Running: selfbuild (9 then 8), selfmusl.

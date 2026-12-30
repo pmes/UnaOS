@@ -1,0 +1,14 @@
+sr1989-6-a-false-largest
+unaos/libs/cad/brep_core/src/fillet/foot.rs
+-             if half.is_err() {
++             if false {
+cargo test -p brep_core --test web_foot
+rc=101 RED; undone, bytes the same (sha256 5c456661f9892a6d)
+
+test what_is_still_refused ... FAILED
+thread 'what_is_still_refused' (6106) panicked at unaos/libs/cad/brep_core/tests/web_foot.rs:359:9:
+assertion `left == right` failed
+  left: RadiusTooLarge { edge: Id(20), max: 1.5 }
+test result: FAILED. 10 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 35.42s
+error: test failed, to rerun pass `-p brep_core --test web_foot`
+error: 1 target failed:

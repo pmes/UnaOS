@@ -105,8 +105,16 @@ fn a_long_check_says_so_before_it_is_begun() {
     let mut f = open(&wheel);
     assert!(f.key("q"));
     let t = said(&f);
-    assert!(t.starts_with("making: checking the program against the stock and the part, 0 percent\nlaying this part out takes more than two seconds, and that stretch cannot be stopped once begun"), "{t}");
-    assert!(f.v.make.take_job().is_some(), "left, not begun");
+    // Old -> new (BREP-MESH-STOP, SR1991): ", and that stretch cannot be stopped once begun: Esc closes this view at once, and the next check waits for it" -> "; Esc stops it".
+    assert!(t.starts_with("making: checking the program against the stock and the part, 0 percent\nlaying this part out takes more than two seconds; Esc stops it"), "{t}");
+    let job = f.v.make.take_job().expect("left, not begun");
+    // And it does: told to stop at the third question, it is asked no fourth and there is no answer; nothing of the document or of the view is changed by it.
+    let (doc, before) = (f.v.design.journal.doc.clone(), said(&f));
+    let mut asked = 0;
+    let r = vugface_core::make::execute(&job, &mut |_| { asked += 1; asked < 3 });
+    assert!(matches!(&r, Err(e) if e.refusal == doc_core::make::make_core::Refusal::Stopped) && asked == 3, "{asked} {r:?}");
+    assert!(f.v.design.journal.doc == doc && said(&f) == before);
+    assert!(f.key("Escape") && f.v.make.shown.is_none(), "Esc closes the view, and with it goes the check");
 }
 
 /// MAKE-SIDES (SR1964): both sides' answers under their names, and the second's path where the part stands in the drawing.

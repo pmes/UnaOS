@@ -1,0 +1,22 @@
+sr1989-4-no-mitre
+unaos/libs/cad/brep_core/src/fillet/foot.rs
+- far * (1.0 + libm::sqrt(1.0 - c * c) / c)
++ 0.0
+cargo test -p brep_core --test web_foot
+rc=101 RED; undone, bytes the same (sha256 5c456661f9892a6d)
+
+test all_round_the_top_of_a_drafted_block ... FAILED
+test both_feet_and_the_end_in_one_go ... FAILED
+test one_side_of_a_drafted_block ... FAILED
+test a_drafted_web_on_a_drafted_boss ... FAILED
+thread 'all_round_the_top_of_a_drafted_block' (2414) panicked at unaos/libs/cad/brep_core/tests/web_foot.rs:312:59:
+0.05 1: something stands in the way of that rounding or chamfer: metal that stands proud across the rim (a fin, a key above its shaft), or a pocket across the foot; ease the edge before that is added, or keep it clear of the rim
+thread 'both_feet_and_the_end_in_one_go' (2416) panicked at unaos/libs/cad/brep_core/tests/web_foot.rs:137:58:
+0.5: the edges meet at a corner whose rounding is not built; round all three edges there by one size, or leave the corner square
+thread 'one_side_of_a_drafted_block' (2509) panicked at unaos/libs/cad/brep_core/tests/web_foot.rs:197:57:
+2 1: something stands in the way of that rounding or chamfer: metal that stands proud across the rim (a fin, a key above its shaft), or a pocket across the foot; ease the edge before that is added, or keep it clear of the rim
+thread 'a_drafted_web_on_a_drafted_boss' (2412) panicked at unaos/libs/cad/brep_core/tests/web_foot.rs:155:62:
+1 0.5: something stands in the way of that rounding or chamfer: metal that stands proud across the rim (a fin, a key above its shaft), or a pocket across the foot; ease the edge before that is added, or keep it clear of the rim
+test result: FAILED. 7 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.87s
+error: test failed, to rerun pass `-p brep_core --test web_foot`
+error: 1 target failed:

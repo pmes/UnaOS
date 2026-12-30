@@ -127,8 +127,11 @@ fn corner(b: &Brep, e: u32, kind: Kind, tol: Tol) -> Result<Option<(Brep, bool)>
     Ok(Some((prism, convex)))
 }
 
+/// The body with a corner worked; or the face of it that is in the way, if one is; or what refused.
+pub(super) type Piece = Result<Result<Brep, Option<Id>>, Refusal>;
+
 /// The body with the corner worked, or the face of it beside a side that is left where none should be; `None` for no corner of that size, or a body in two.
-fn worked(b: &Brep, m: &Along, e: u32, kind: Kind, tol: Tol) -> Result<Result<Brep, Option<Id>>, Refusal> {
+fn worked(b: &Brep, m: &Along, e: u32, kind: Kind, tol: Tol) -> Piece {
     let Some((prism, convex)) = corner(b, e, kind, tol)? else { return Ok(Err(None)) };
     let mut out = if convex { difference(b, &prism, tol) } else { union(b, &prism, tol) }?;
     let mut key = m.of.clone();
@@ -156,7 +159,13 @@ pub(super) fn eased(b: &Brep, m: &Along, kind: Kind, tol: Tol) -> Result<Brep, R
     // Found by its ends and its faces' words: a boolean before this one mints every Id anew.
     let same = |e: &u32| along(b, *e, tol).is_some_and(|x| x.of == m.of && (0..2).any(|i| x.ends[0].dist(m.ends[i]) <= tol.lin && x.ends[1].dist(m.ends[1 - i]) <= tol.lin));
     let e = (0..b.edges.len() as u32).find(same).ok_or(Refusal::Contact { what: "fillet regions meet", a: m.id, b: m.id })?;
-    let left = match worked(b, m, e, kind, tol) {
+    eased_by(m.id, kind, &|k| worked(b, m, e, k, tol))
+}
+
+/// What `work` gives for `kind`; and where that does not fit, the largest size of its shape that does, found by at most [`TRIALS`] more. WEB-FOOT (LEDGER SR1989) asks
+/// it too.
+pub(super) fn eased_by(id: Id, kind: Kind, work: &dyn Fn(Kind) -> Piece) -> Result<Brep, Refusal> {
+    let left = match work(kind) {
         Ok(Ok(out)) => return Ok(out),
         other => other,
     };
@@ -171,16 +180,16 @@ pub(super) fn eased(b: &Brep, m: &Along, kind: Kind, tol: Tol) -> Result<Brep, R
             break;
         }
         let x = (lo + hi) * 0.5;
-        if matches!(worked(b, m, e, part(x).1, tol), Ok(Ok(_))) {
+        if matches!(work(part(x).1), Ok(Ok(_))) {
             (lo, most) = (x, Some(x));
         } else {
             hi = x;
         }
     }
     Err(match (most, left) {
-        (Some(x), _) => Refusal::RadiusTooLarge { edge: m.id, max: part(x).0 },
+        (Some(x), _) => Refusal::RadiusTooLarge { edge: id, max: part(x).0 },
         // None at all: what stands in the way, or what the shape itself says.
-        (None, Ok(Err(Some(by)))) => Refusal::RimBlocked { edge: m.id, by },
+        (None, Ok(Err(Some(by)))) => Refusal::RimBlocked { edge: id, by },
         (None, Ok(_)) => Refusal::Unsupported(if let Kind::Fillet { .. } = kind { NO_ROOM } else { FILLET_CUT }),
         (None, Err(e)) => e,
     })

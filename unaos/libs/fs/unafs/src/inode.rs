@@ -18,16 +18,16 @@ use crate::storage::BLOCK_SIZE;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
-use thiserror::Error;
+// InodeError's Display, Error and From are in errors.rs.
 
 /// Error types related to Inode operations.
-#[derive(Error, Debug)]
+#[derive(Debug)]
 pub enum InodeError {
-    #[error("Inode too large: {0} bytes (max {1})")]
+    /// Prints `Inode too large: {0} bytes (max {1})`.
     InodeTooLarge(usize, u64),
-    #[error("Serialization error: {0}")]
-    Serialization(#[from] crate::codec::CodecError),
-    #[error("Malformed inode meta trailer: {0}")]
+    /// Prints `Serialization error: {0}`.
+    Serialization(crate::codec::CodecError),
+    /// Prints `Malformed inode meta trailer: {0}`.
     BadMeta(&'static str),
 }
 

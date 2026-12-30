@@ -1,0 +1,22 @@
+sr1990-1-the-chart-s-drill-refused
+unaos/libs/cad/doc_core/src/thread.rs
+- { 0.05 } else { 0.0 }
++ { 0.0 } else { 0.0 }
+cargo test -p doc_core --test thread --test ten_fifth
+rc=101 RED; undone, bytes the same (sha256 0b7a106638888e9f)
+
+test the_rod_ends_thread_as_drawn ... FAILED
+thread 'the_rod_ends_thread_as_drawn' (12634) panicked at unaos/libs/cad/doc_core/tests/ten_fifth.rs:126:5:
+line 43, m8: Thread: M8 x 1.25 - 6H is tapped in a hole 6.647 to 6.75 mm wide, and this one is 6.8 mm; bore it 6.75 mm
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.11s
+test every_way_it_says_no ... FAILED
+test the_drill_the_charts_give ... FAILED
+thread 'every_way_it_says_no' (12662) panicked at unaos/libs/cad/doc_core/tests/thread.rs:124:5:
+assertion `left == right` failed
+  left: "M8 x 1.25 is tapped in a hole 6.647 to 6.75 mm wide, and this one is 9 mm; bore it 6.75 mm"
+thread 'the_drill_the_charts_give' (12664) panicked at unaos/libs/cad/doc_core/tests/thread.rs:228:13:
+M8 in 6.8: line 14, th1: Thread: M8 x 1.25 is tapped in a hole 6.647 to 6.75 mm wide, and this one is 6.8 mm; bore it 6.75 mm
+test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+error: test failed, to rerun pass `-p doc_core --test ten_fifth`
+error: test failed, to rerun pass `-p doc_core --test thread`
+error: 2 targets failed:

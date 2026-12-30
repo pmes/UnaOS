@@ -1,0 +1,33 @@
+audio_core of 09a363474 (libm) against the new one (math_core), one program, every value by its bits (audio-old-new.rs).
+
+== with the streams the tree holds (last run, at the committed code)
+decode aac             cases   12  values      649240  unequal 0
+decode flac            cases   15  values     1214925  unequal 0
+decode m4a             cases    4  values      269512  unequal 0
+decode mp3             cases    1  values       11027  unequal 0
+decode ogg             cases   10  values     2106895  unequal 0
+decode our own aac     cases   65  values     9938050  unequal 0
+encode aac             cases   82  values     1759314  unequal 0
+gain table             cases    1  values      160002  unequal 0
+meters                 cases   74  values       23108  unequal 0
+resample               cases  169  values    34962926  unequal 0
+stretch                cases  194  values    31860737  unequal 0
+total cases 627 values 82955736 unequal 0; refused alike 19: black.mp4 dark-then-light.mp4 t01.bit t02.bit t03.bit t04.bit t05.bit t06.bit t07.bit t08.bit t09.bit t10.bit t11.bit t12.bit av1.mp4 test-1s.webm test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm test-v-128k-320x240-24fps-8kfr.mp4 vp9.mp4
+
+== with the fetched test vectors as well: run 2026-12-30 before the first container's disk was lost, copied from the run's output
+decode adts            cases    1  values       14338  unequal 0
+decode aiff            cases    4  values       35008  unequal 0
+decode flac            cases   69  values    56287200  unequal 0
+decode m4a             cases    5  values      282215  unequal 0
+decode mp3             cases    5  values     1080842  unequal 0
+decode mp4             cases    2  values      491524  unequal 0
+decode ogg             cases   16  values     2997285  unequal 0
+decode opus            cases   12  values     6342432  unequal 0
+decode our own aac     cases   65  values     9938050  unequal 0
+decode wav             cases    9  values      140818  unequal 0
+encode aac             cases  153  values     5963248  unequal 0
+gain table             cases    1  values      160002  unequal 0
+meters                 cases  161  values       87842  unequal 0
+resample               cases  232  values    55765876  unequal 0
+stretch                cases  281  values    56812478  unequal 0
+total cases 1031 values 197869652 unequal 0; refused alike 20: black.mp4 dark-then-light.mp4 t01.bit t02.bit t03.bit t04.bit t05.bit t06.bit t07.bit t08.bit t09.bit t10.bit t11.bit t12.bit chromium-bear-audio-main-aac.aac av1.mp4 test-1s.webm test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm test-v-128k-320x240-24fps-8kfr.mp4 vp9.mp4
