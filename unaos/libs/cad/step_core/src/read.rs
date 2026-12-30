@@ -27,6 +27,7 @@
 //! crate wrote reads back into the same arena order.
 
 use crate::Refusal;
+use crate::budget::{Budget, Meter};
 use crate::p21::{self, Body, Instance, Param, Table};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -126,10 +127,11 @@ const ROOTS: &[&str] = &[
 
 const ABSR: &str = "ADVANCED_BREP_SHAPE_REPRESENTATION";
 
-/// Read every advanced B-rep shape representation of a Part 21 AP214 file, in instance order, one `Brep` each.
-pub fn read(text: &str, tol: Tol) -> Result<Vec<Brep>, Refusal> {
+/// Read every advanced B-rep shape representation of a Part 21 AP214 file, in instance order, one `Brep` each. Within `budget`
+/// ([`Budget::for_host`] on a desktop).
+pub fn read(text: &str, tol: Tol, budget: &Budget) -> Result<Vec<Brep>, Refusal> {
     let t = p21::parse(text)?;
-    let rd = Rd { t: &t, tol };
+    let rd = Rd { t: &t, tol, meter: Meter::new(*budget, text.len()) };
     let mut out = Vec::new();
     let mut consumed = BTreeSet::new();
     for i in t.data.values() {
@@ -217,11 +219,15 @@ fn prefix(p: &str) -> Option<f64> {
 struct Rd<'a> {
     t: &'a Table,
     tol: Tol,
+    /// What this document has asked for (LEDGER SR2083): every instance is reached through [`Rd::inst`], which counts it.
+    meter: Meter,
 }
 
 impl<'a> Rd<'a> {
     fn inst(&self, id: u64) -> Result<&'a Instance, Refusal> {
-        self.t.get(id).ok_or(Refusal::Undefined { instance: id, line: 0, col: 0 })
+        let i = self.t.get(id).ok_or(Refusal::Undefined { instance: id, line: 0, col: 0 })?;
+        self.meter.visit(i.records().len())?;
+        Ok(i)
     }
 
     /// The refusal for an instance in a position whose entity is not taken there.
@@ -490,19 +496,27 @@ impl<'a> Rd<'a> {
                     let pts = match self.carrier(along, u)? {
                         Some(k) => k.guide(),
                         None => match self.curve(along, u, depth + 1)? {
-                            Curve::Nurbs(c) => crate::cross::guide(&c),
+                            Curve::Nurbs(c) => self.guide(&c)?,
                             _ => return Err(no(format!("{n} whose curve is neither a conic nor a B-spline"))),
                         },
                     };
                     return crate::conic::exact(&pts, &of, self.tol).map_err(no);
                 }
                 match self.curve(along, u, depth + 1)? {
-                    Curve::Nurbs(c) => crate::cross::exact(&crate::cross::guide(&c), &of, self.tol).map_err(no),
+                    Curve::Nurbs(c) => crate::cross::exact(&self.guide(&c)?, &of, self.tol).map_err(no),
                     _ => Err(no(format!("{n} whose curve is not a B-spline"))),
                 }
             }
             _ => Err(self.refuse(i)),
         }
+    }
+
+    /// The points along a section's spline: eight for each of its control points, each found by going over them.
+    fn guide(&self, c: &NurbsCurve) -> Result<Vec<Vec3>, Refusal> {
+        let n = 8 * c.ctrl().len() as u64 + 1;
+        self.meter.hold(n * 24)?;
+        self.meter.work(n * point_steps(c))?;
+        Ok(crate::cross::guide(c))
     }
 
     /// CUT-CONE (SR1627): an ELLIPSE, PARABOLA or HYPERBOLA as the guide of a section (conic.rs); `None` for another entity.
@@ -553,7 +567,7 @@ impl<'a> Rd<'a> {
                 )
             }
         };
-        let Ok(p) = usize::try_from(degree.0) else { return Err(self.bad(i, degree.1, 0, "degree >= 0")) };
+        let Some(p) = usize::try_from(degree.0).ok().filter(|&p| p <= MAX_DEGREE) else { return Err(self.bad(i, degree.1, 0, "degree 0..=64")) };
         let mut pts = Vec::new();
         for k in 0..ctrl.0.len() {
             pts.push(self.point(self.rf(i, ctrl.1, ctrl.0, k)?, u)?);
@@ -561,6 +575,10 @@ impl<'a> Rd<'a> {
         if mults.0.len() != knots.0.len() {
             return Err(self.bad(i, K, 0, "one multiplicity per knot"));
         }
+        // A spline is read again for every edge that names it: its lists are steps, 64 knots a multiplicity.
+        let lists = (ctrl.0.len() + weights.map_or(0, |w| w.len()) + 64 * knots.0.len()) as u64;
+        self.meter.hold(lists * 32)?;
+        self.meter.work(lists)?;
         let mut kv = Vec::new();
         for k in 0..knots.0.len() {
             let m = self.int(i, mults.1, mults.0, k)?;
@@ -580,9 +598,9 @@ impl<'a> Rd<'a> {
                 v
             }
         };
-        NurbsCurve::new(p, kv, pts, ws)
-            .map(Curve::Nurbs)
-            .map_err(|refusal| Refusal::Geometry { instance: i.id, refusal })
+        let c = NurbsCurve::new(p, kv, pts, ws).map_err(|refusal| Refusal::Geometry { instance: i.id, refusal })?;
+        self.meter.work(PLACED * point_steps(&c))?;
+        Ok(Curve::Nurbs(c))
     }
 
     fn surface(&self, id: u64, u: Units) -> Result<Surface, Refusal> {
@@ -651,6 +669,7 @@ impl<'a> Rd<'a> {
 
     fn face(&self, fid: u64, solid: u32, u: Units, g: &mut Gather) -> Result<FaceRec, Refusal> {
         const F: &str = "ADVANCED_FACE";
+        self.meter.face()?;
         let fi = self.inst(fid)?;
         let fps = self.rec(fi, F, 4)?;
         let bounds = self.list(fi, F, fps, 1)?;
@@ -679,6 +698,8 @@ impl<'a> Rd<'a> {
                 let ec = self.rf(oi, "ORIENTED_EDGE", ops, 3)?;
                 let o = self.boolean(oi, "ORIENTED_EDGE", ops, 4)?;
                 self.edge(ec, solid, u, g)?;
+                // `uv_box` walks each loop of a curved face twice, [`SAMPLES`] points an edge.
+                self.meter.work(2 * SAMPLES as u64 * g.edges.get(&ec).map_or(1, |e| if let Curve::Nurbs(c) = &e.curve { point_steps(c) } else { 1 }))?;
                 ces.push((ec, o));
             }
             if ces.is_empty() {
@@ -860,6 +881,15 @@ impl<'a> Rd<'a> {
 
 /// Samples per co-edge along the boundary (a full circle: π/16 apart, well inside the unwrap's ±π).
 const SAMPLES: usize = 32;
+/// The highest degree a spline is read at. What CAD programs write stops under 30; a point costs the square of it.
+const MAX_DEGREE: usize = 64;
+/// The points of a spline an edge's ends are placed by, at most (`project`, for both).
+const PLACED: u64 = 1024;
+
+/// The steps one point of a spline takes: its knots gone over, its degree squared of blends.
+fn point_steps(c: &NurbsCurve) -> u64 {
+    (c.ctrl().len() + c.degree() * c.degree()) as u64
+}
 
 fn wrap_pi(x: f64) -> f64 {
     x - TAU * libm::round(x / TAU)
@@ -892,13 +922,22 @@ struct Walk {
 fn uv_area(u: &[Option<f64>], v: &[f64]) -> f64 {
     let n = u.len();
     let mut pts: Vec<(f64, f64)> = Vec::new();
+    // The next defined u after each sample, found once from the end (it was looked for from every sample: LEDGER SR2083).
+    let mut after = u.iter().flatten().next().copied();
+    let mut nexts = vec![None; n];
+    for i in (0..n).rev() {
+        nexts[i] = after;
+        after = u[i].or(after);
+    }
+    let mut prev = u.iter().rev().flatten().next().copied();
     for i in 0..n {
         match u[i] {
-            Some(x) => pts.push((x, v[i])),
+            Some(x) => {
+                pts.push((x, v[i]));
+                prev = Some(x);
+            }
             None => {
-                let prev = (1..n).find_map(|k| u[(i + n - k) % n]);
-                let next = (1..n).find_map(|k| u[(i + k) % n]);
-                if let (Some(a), Some(b)) = (prev, next) {
+                if let (Some(a), Some(b)) = (prev, nexts[i]) {
                     pts.push((a, v[i]));
                     pts.push((b, v[i]));
                 }
@@ -1123,4 +1162,23 @@ fn uv_rect(b: &Brep, s: &Surface, reversed: bool, loops: &[Vec<(u32, bool)>], to
         }
     }
     Ok(UvBox { u0, u1, v0, v1 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::uv_area;
+    use alloc::vec::Vec;
+
+    /// SR2083: samples on the axis stand between their neighbours' u, round the loop's end too, and a long run of them is one walk.
+    #[test]
+    fn a_loop_along_the_axis_has_its_area_in_one_walk() {
+        // (0, 0), (2, 0), then the pole at v 1 with no u, twice: the rectangle 2 by 1.
+        assert_eq!(uv_area(&[Some(0.0), Some(2.0), None, None], &[0.0, 0.0, 1.0, 1.0]), 2.0);
+        assert_eq!(uv_area(&[None, Some(0.0), Some(2.0), None], &[1.0, 0.0, 0.0, 1.0]), 2.0);
+        assert_eq!(uv_area(&[None, None], &[1.0, 2.0]), 0.0);
+        let n = 400_000;
+        let u: Vec<_> = (0..n).map(|i| if i < 2 { Some(2.0 * i as f64) } else { None }).collect();
+        let v: Vec<_> = (0..n).map(|i| if i < 2 { 0.0 } else { 1.0 }).collect();
+        assert_eq!(uv_area(&u, &v), 2.0);
+    }
 }

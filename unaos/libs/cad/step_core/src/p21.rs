@@ -509,6 +509,9 @@ impl<'a> Parser<'a> {
     }
 
     fn param(&mut self, depth: u32) -> Result<Param, Refusal> {
+        if depth > MAX_DEPTH {
+            return Err(self.err("nesting deeper than 64")); // a typed parameter in a typed parameter (LEDGER SR2083)
+        }
         let p = match core::mem::replace(&mut self.tok, Tok::Eof) {
             Tok::Int(i) => Param::Int(i),
             Tok::Real(r) => Param::Real(r),

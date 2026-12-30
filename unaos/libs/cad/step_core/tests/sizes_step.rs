@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! SIZEREAD (LEDGER SR2074): a STEP file's lists against the bytes it holds. The runner is demux_core's
+//! SIZEREAD (LEDGER SR2074, cured by SR2083): a STEP file's lists against the bytes it holds. The runner is demux_core's
 //! `sizes_kit`.
 
 #[path = "../../../media/demux_core/tests/sizes_kit/mod.rs"]
 mod sizes_kit;
 use brep_core::Tol;
 use sizes_kit::within;
+use step_core::{Budget, Over, Refusal};
 
 #[global_allocator]
 static A: sizes_kit::Capped = sizes_kit::Capped;
@@ -23,7 +24,7 @@ fn cube(n: usize) -> Vec<u8> {
 }
 
 fn read(b: &[u8]) -> bool {
-    step_core::read(std::str::from_utf8(b).unwrap(), Tol::DEFAULT).is_ok()
+    step_core::read(std::str::from_utf8(b).unwrap(), Tol::DEFAULT, &step_core::Budget::for_host()).is_ok()
 }
 
 /// The control: the cube said once is read.
@@ -33,9 +34,59 @@ fn the_cube_said_once_is_read() {
 }
 
 #[test]
-#[ignore = "SR2074 open: a shell, a face and a loop that name the same thing many times are read as many times"]
 fn a_list_of_the_same_thing_is_bounded() {
     within("a_list_of_the_same_thing_is_bounded", 10, 256, || cube(2_000), |b| {
-        read(b);
+        assert_eq!(step_core::read(std::str::from_utf8(b).unwrap(), Tol::DEFAULT, &Budget::for_host()), Err(Refusal::Over(Over::Work)));
     });
+}
+
+/// SR2083: a typed parameter in a typed parameter, a hundred thousand deep, where only lists were counted.
+#[test]
+fn a_type_of_types_does_not_end_the_stack() {
+    let make = || {
+        let s = String::from_utf8(cube(1)).unwrap();
+        let (a, b) = s.split_once("DATA;").unwrap();
+        format!("{a}DATA;\n#999999=X({}1{});{b}", "A(".repeat(100_000), ")".repeat(100_000)).into_bytes()
+    };
+    within("a_type_of_types_does_not_end_the_stack", 10, 256, make, |b| {
+        assert!(matches!(step_core::read(std::str::from_utf8(b).unwrap(), Tol::DEFAULT, &Budget::for_host()), Err(Refusal::Syntax { what: "nesting deeper than 64", .. })));
+    });
+}
+
+/// SR2083: a spline of 200,000 control points followed along its length: each point goes over them all.
+#[test]
+fn a_long_spline_is_not_followed_by_its_square() {
+    let make = || {
+        let s = String::from_utf8(cube(1)).unwrap();
+        let line = s.lines().find(|l| l.contains("=LINE(") || l.contains("= LINE(")).unwrap().to_string();
+        let id = line.split(['=', ' ']).next().unwrap().to_string();
+        let point = s.lines().find(|l| l.contains("CARTESIAN_POINT(")).unwrap().split(['=', ' ']).next().unwrap().to_string();
+        let n = 200_000;
+        let of = |k: usize| vec![format!("#{k}"); 2].join(",");
+        let new = [
+            format!("{id}=INTERSECTION_CURVE('',#900001,({}),.CURVE_3D.);", of(900_002)),
+            format!("#900001=B_SPLINE_CURVE_WITH_KNOTS('',1,({}),.UNSPECIFIED.,.F.,.F.,(2,{}2),({}),.UNSPECIFIED.);", vec![point; n].join(","), "1,".repeat(n - 2), (0..n).map(|k| format!("{k}.")).collect::<Vec<_>>().join(",")),
+            "#900002=CYLINDRICAL_SURFACE('',#900003,1.);".to_string(),
+            "#900003=AXIS2_PLACEMENT_3D('',#900004,$,$);".to_string(),
+            "#900004=CARTESIAN_POINT('',(0.,0.,0.));".to_string(),
+        ];
+        s.replace(&line, &new.join("\n")).into_bytes()
+    };
+    within("a_long_spline_is_not_followed_by_its_square", 20, 512, make, |b| {
+        assert_eq!(step_core::read(std::str::from_utf8(b).unwrap(), Tol::DEFAULT, &Budget::for_host()), Err(Refusal::Over(Over::Work)));
+    });
+}
+
+/// SR2083: the limits are asked one by one, and the largest thing a person has is far within them.
+#[test]
+fn a_document_is_held_to_each_limit() {
+    let cube = cube(1);
+    let text = std::str::from_utf8(&cube).unwrap();
+    let host = Budget::for_host();
+    let of = |b: Budget| step_core::read(text, Tol::DEFAULT, &b).map(|b| b.len());
+    assert_eq!(of(host), Ok(1));
+    assert_eq!(of(Budget { max_faces: 5, ..host }), Err(Refusal::Over(Over::Faces)));
+    assert_eq!(of(Budget { max_bytes: 1000, ..host }), Err(Refusal::Over(Over::Bytes)));
+    // The bytes of the file itself are room enough for it: 1,024 steps each, and it takes no fifth of them.
+    assert_eq!(of(Budget { max_work: 0, ..host }), Ok(1));
 }

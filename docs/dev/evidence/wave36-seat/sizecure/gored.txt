@@ -177,3 +177,23 @@ GORED ply.rs: 'if el.props.is_empty() {' -> 'if false {'
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 5.02s
     error: test failed, to rerun pass `-p mesh_core --test sizes_mesh`
     reverted, bytes equal: True
+
+SR2083
+GORED read.rs: '        self.meter.visit(i.records().len())?;\n' -> ''
+    test a_list_of_the_same_thing_is_bounded ... FAILED
+    RED a_list_of_the_same_thing_is_bounded: signal: 6 (SIGABRT): SIZES file=65846 B | memory allocation of 32768 bytes failed
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 7.98s
+    error: test failed, to rerun pass `-p step_core --test sizes_step`
+    reverted, bytes equal: True
+GORED p21.rs: '        if depth > MAX_DEPTH {\n            return Err(self.err("nesting deeper t' -> '        if false {\n            return Err(self.err("nesting '
+    test a_type_of_types_does_not_end_the_stack ... FAILED
+    RED a_type_of_types_does_not_end_the_stack: signal: 6 (SIGABRT): SIZES file=305890 B | thread 'a_type_of_types_does_not_end_the_stack' (7971) has overflowed its stack | fatal runtime error: stack overflow, aborting
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.01s
+    error: test failed, to rerun pass `-p step_core --test sizes_step`
+    reverted, bytes equal: True
+GORED read.rs: '        self.meter.work(n * point_steps(c))?;\n' -> ''
+    test a_long_spline_is_not_followed_by_its_square ... FAILED
+    RED a_long_spline_is_not_followed_by_its_square: HANG, stopped after 20 s: SIZES file=2695020 B
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 20.23s
+    error: test failed, to rerun pass `-p step_core --test sizes_step`
+    reverted, bytes equal: True

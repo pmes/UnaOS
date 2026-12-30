@@ -8,7 +8,12 @@
 use brep_core::{Arc2, Brep, Curve, EntityId, Frame, Profile, Tol, Vec2, Vec3, difference, extrude, fillet, revolve, validate, volume};
 use brep_core::sketch_core::{Edge, Loop};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
-use step_core::{Header, Refusal, read, write};
+use step_core::{Header, Refusal, write};
+
+/// The reader in a desktop's room.
+fn read(text: &str, tol: brep_core::Tol) -> Result<Vec<brep_core::Brep>, step_core::Refusal> {
+    step_core::read(text, tol, &step_core::Budget::for_host())
+}
 
 const T: Tol = Tol::DEFAULT;
 

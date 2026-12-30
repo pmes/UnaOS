@@ -72,7 +72,7 @@ fn a_part_leaves_as_stl_and_step_beside_its_document() {
     assert_eq!(line(&mut vw, "export part.step"), None);
     println!("{}", corner(&vw));
     assert!(corner(&vw).starts_with("exported part.step: STEP AP214, millimetres"));
-    let back = step_core::read(&std::fs::read_to_string(d.join("part.step")).unwrap(), brep_core::Tol::DEFAULT).unwrap();
+    let back = step_core::read(&std::fs::read_to_string(d.join("part.step")).unwrap(), brep_core::Tol::DEFAULT, &step_core::Budget::for_host()).unwrap();
     let v = brep_core::properties(&back[0], brep_core::Tol::DEFAULT).unwrap().volume;
     assert!((v - 20795.225735).abs() < 1e-5, "{v}");
     assert!(!d.join("part.stl.part").exists() && !d.join("part.step.part").exists());

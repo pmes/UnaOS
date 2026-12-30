@@ -11,7 +11,7 @@ const T: Tol = Tol::DEFAULT;
 fn trip(what: &str, b: &Brep) -> String {
     let h = step_core::Header { name: "m", timestamp: "t", author: "a", organization: "o", originating_system: "s", description: "d" };
     let s = step_core::write(core::slice::from_ref(b), &h, T).unwrap_or_else(|e| panic!("{what}: {e:?}"));
-    let r = step_core::read(&s, T).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+    let r = step_core::read(&s, T, &step_core::Budget::for_host()).unwrap_or_else(|e| panic!("{what}: {e:?}"));
     assert_eq!(r.len(), 1, "{what}");
     validate(&r[0], T).unwrap_or_else(|e| panic!("{what}: {e:?}"));
     assert_eq!((r[0].faces.len(), r[0].edges.len()), (b.faces.len(), b.edges.len()), "{what}");
@@ -73,9 +73,9 @@ fn a_countersink_into_a_hole_and_a_hole_across_a_taper() {
         over = over.replace(cut, &format!("{add}{}", cut.replace(&format!("(#{},", id(cut, 3)), &format!("(#{c},"))));
     }
     assert_ne!(over, s);
-    let r = step_core::read(&over, T).unwrap_or_else(|e| panic!("{e:?}"));
+    let r = step_core::read(&over, T, &step_core::Budget::for_host()).unwrap_or_else(|e| panic!("{e:?}"));
     validate(&r[0], T).unwrap();
-    assert!((volume(&r[0]).unwrap() - volume(&step_core::read(&s, T).unwrap()[0]).unwrap()).abs() <= 1e-9);
+    assert!((volume(&r[0]).unwrap() - volume(&step_core::read(&s, T, &step_core::Budget::for_host()).unwrap()[0]).unwrap()).abs() <= 1e-9);
     trip("round a hole", &difference(&difference(&plate, &sunk(14.5, 5.0), T).unwrap(), &hole, T).unwrap());
     for (b, d) in [(5.0, 8.0), (3.5, 7.0)] {
         let s = trip("into each other", &difference(&difference(&plate, &sunk(14.0, 5.0), T).unwrap(), &sunk(14.0 + d, b), T).unwrap());

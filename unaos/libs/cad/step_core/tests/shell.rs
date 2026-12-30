@@ -7,7 +7,12 @@
 use brep_core::sketch_core::{Edge as PEdge, Loop as PLoop};
 use brep_core::{Arc2, EntityId, Frame, Profile, Surface, Tol, Vec2, Vec3};
 use std::f64::consts::{FRAC_PI_2, PI};
-use step_core::{Header, read, write};
+use step_core::{Header, write};
+
+/// The reader in a desktop's room.
+fn read(text: &str, tol: brep_core::Tol) -> Result<Vec<brep_core::Brep>, step_core::Refusal> {
+    step_core::read(text, tol, &step_core::Budget::for_host())
+}
 
 const T: Tol = Tol::DEFAULT;
 
