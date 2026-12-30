@@ -12,6 +12,7 @@
 //! `tests rootacl` → `:: ROOTACL: owner=system trees=4 anon_write=refused admin_write=ok -> PASS :: …`.
 
 use alloc::string::String;
+use crate::fs::fixture;
 use crate::fs::vfs::{AttrValue, MountTable, NodeKind, VfsError, KERNEL_PRINCIPAL};
 
 /// The owner value of the system trees. Never matched as a NAME (a program or user called `system` is not it).
@@ -71,7 +72,7 @@ fn stamped(mt: &MountTable, path: &str) -> bool {
 pub fn stamp(mt: &MountTable) -> (usize, usize) {
     use core::sync::atomic::{AtomicBool, Ordering};
     static REG: AtomicBool = AtomicBool::new(false);
-    if !REG.swap(true, Ordering::AcqRel) {
+    if !cfg!(feature = "tests-at-boot") && !REG.swap(true, Ordering::AcqRel) {
         crate::tests::register("rootacl", selftest);
     }
     let (mut trees, mut wrote) = (0usize, 0usize);
@@ -103,11 +104,11 @@ pub fn selftest() {
     // FIXTURESAFE (SR10275): the location (/system/filetypes's ACL) is what this tests, so its two names are fixed; when
     // either is already there the fixture SKIPs and touches nothing. F is an exclusive create (fs::fixture::Fx::names_in);
     // G is removed at the end only if the anon create (which must be refused) made it.
-    if let Some(n) = [F, G].iter().find(|n| crate::fs::fixture::taken(&mt, n)) {
-        serial_println!(":: ROOTACL: owner={} trees={} anon_write=- admin_write=- -> SKIP reason={} ::", owner, trees, crate::fs::fixture::taken_why(&mt, n));
+    if let Some(n) = [F, G].iter().find(|n| fixture::taken(&mt, n)) {
+        serial_println!(":: ROOTACL: owner={} trees={} anon_write=- admin_write=- -> SKIP reason={} ::", owner, trees, fixture::taken_why(&mt, n));
         return;
     }
-    let mut fx = crate::fs::fixture::Fx::names_in(TREES[1], KERNEL_PRINCIPAL);
+    let mut fx = fixture::Fx::names_in(TREES[1], KERNEL_PRINCIPAL);
     let made = fx.file_at(&mt, F, b"rootacl");
     let anon = "anon";
     let tok = |r: bool| if r { "refused" } else { "ADMITTED" };
@@ -126,7 +127,7 @@ pub fn selftest() {
         }
         None => "no-admin",
     };
-    if !c && crate::fs::fixture::taken(&mt, G) {
+    if !c && fixture::taken(&mt, G) {
         fx.own(G, false);
     }
     let _ = fx.close(&mt);
@@ -199,11 +200,11 @@ fn machine_store_leg(mt: &MountTable) -> bool {
     // is already there the leg SKIPs and touches nothing. The write probe targets the fixture's own scratch file, never
     // the person's `general` store (before, `general` itself took the anon write and a truncate back).
     let plant = alloc::format!("{}/machinestore-plant", dir);
-    if let Some(n) = [&scratch, &anon_new, &plant].iter().find(|n| crate::fs::fixture::taken(&mt, n)) {
+    if let Some(n) = [&scratch, &anon_new, &plant].iter().find(|n| fixture::taken(&mt, n)) {
         if made_dir {
             let _ = mt.remove_dir(&dir, KERNEL_PRINCIPAL);
         }
-        serial_println!(":: MACHINESTORE: owner={} write=- create=- read=- plant=- boot=- fat-create=- fat-rename=- -> SKIP reason={} ::", if owned { SYSTEM_OWNER } else { "none" }, crate::fs::fixture::taken_why(&mt, n));
+        serial_println!(":: MACHINESTORE: owner={} write=- create=- read=- plant=- boot=- fat-create=- fat-rename=- -> SKIP reason={} ::", if owned { SYSTEM_OWNER } else { "none" }, fixture::taken_why(&mt, n));
         return false;
     }
     let _ = general;
@@ -379,7 +380,7 @@ fn machine_store_fat_leg() -> (bool, bool, bool) {
     let fat_create = matches!(c, Err(VfsError::Denied));
     // FIXTURESAFE (SR10275): the rename's source is a name no one keeps; if one is there the probe is not sent (a broken
     // wall would then move it over the machine's prefs.toml), and the leg answers false.
-    let fat_rename = !crate::fs::fixture::taken(&t, "/machinestore-fat.toml") && matches!(t.rename("/machinestore-fat.toml", "/settings/prefs.toml", "anon"), Err(VfsError::Denied));
+    let fat_rename = !fixture::taken(&t, "/machinestore-fat.toml") && matches!(t.rename("/machinestore-fat.toml", "/settings/prefs.toml", "anon"), Err(VfsError::Denied));
     let fat_near = match t.resolve("/") {
         Ok((root, _)) => t.machine_store_wall(root, "settingsx/a", "anon").is_ok() && t.machine_store_wall(root, "settings/x", KERNEL_PRINCIPAL).is_ok(),
         Err(_) => false,

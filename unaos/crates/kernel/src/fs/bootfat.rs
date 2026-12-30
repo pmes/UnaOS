@@ -202,12 +202,14 @@ impl Writer {
 }
 
 /// What a person is told when this computer's boot partition takes no writes from UnaOS, the updater's included.
-pub const NO_UPDATE: &str = "UnaOS cannot update itself on this computer: its startup disk's boot partition is read-only.";
+pub const NO_UPDATE: &str = "UnaOS cannot update itself on this computer yet. It does not write to the startup partition of an internal SATA disk.";
+/// The same where the disk that refuses is another kind.
+const NO_UPDATE_HERE: &str = "UnaOS cannot update itself on this computer yet. It does not write to this startup partition.";
 
-/// [`NO_UPDATE`] where the boot partition rides a disk whose own rule refuses every file write (an internal SATA disk).
+/// The sentence, where the boot partition rides a disk UnaOS's own rule refuses every file write to.
 pub fn no_update() -> Option<&'static str> {
     match crate::fs::bootdisk::locate() {
-        crate::fs::bootdisk::Verdict::Bound(f) => f.source.write_veto().map(|_| NO_UPDATE),
+        crate::fs::bootdisk::Verdict::Bound(f) => f.source.write_veto().map(|_| if f.source.name().starts_with("ahci") { NO_UPDATE } else { NO_UPDATE_HERE }),
         _ => None,
     }
 }

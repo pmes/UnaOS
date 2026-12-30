@@ -4738,11 +4738,11 @@ pub(crate) mod sysimg {
         let said = match owed {
             Owed::Stage(v) => Some(match abimage::stage_from_in(src, &v) {
                 Ok(_) => String::new(),
-                Err(w) => format!("{} was not staged: {}", v, w),
+                Err(w) => w,
             }),
             Owed::Remove => Some(match abimage::remove_set_aside() {
                 Ok(()) => String::from("The set-aside image was removed"),
-                Err(w) => format!("Remove failed: {}", w),
+                Err(w) => abimage::says_remove(w),
             }),
             Owed::None => None,
         };
@@ -5855,7 +5855,7 @@ pub(crate) mod textscale {
                     clip = clip.min(o.x.saturating_sub(GAP).max(r.x + 1));
                 }
             }
-            if clip < r.clip && r.lab && stack(&mut st.surf, pw, ph, &mut q, r, clip) {
+            if r.pen > clip && r.lab && stack(&mut st.surf, pw, ph, &mut q, r, clip) {
                 continue; // TEXTSCALE3 (B849): the label drew as two lines inside its row
             }
             if clip < r.clip {

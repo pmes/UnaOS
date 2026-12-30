@@ -523,7 +523,7 @@ file smallfix4.rs APP-DEBT ceiling=1989 owner=TESTS queue=KWOUT-TESTS ruled:R142
 file smallfix5.rs APP-DEBT ceiling=1399 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=7 tokens=7 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
 file smallfix6.rs APP-DEBT ceiling=2021 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=7 tokens=7 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
 file smallfix7.rs APP-DEBT ceiling=1372 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=4 tokens=3 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
-file tests.rs APP-DEBT ceiling=282949 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=996 tokens=1082 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
+file tests.rs APP-DEBT ceiling=282949 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=980 tokens=1069 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
 file tests_watch.rs APP-DEBT ceiling=7441 owner=TESTS queue=KWOUT-TESTS ruled:R142 mentions=6 tokens=6 -- the test suite as a kernel command, holding app fixtures (self-tests of kernel parts stay kernel; split owed)
 file bootwit.rs APP-DEBT ceiling=4264 owner=VEIN queue=KWOUT-VEIN ruled:R142 mentions=7 tokens=1 -- mixed by the mention rule: names app code (shell.rs 1; diag_core 6) (split owed: the kernel part stays)
 file selfdiag.rs APP-DEBT ceiling=6532 owner=VEIN queue=KWOUT-VEIN ruled:R142 -- self-diagnosis (crates/user-diag is its ring-3 program)
@@ -543,6 +543,7 @@ file fs/glasswit.rs WITNESS ledger=SR10433 -- `tests glassauth`: the desktop fil
 file fs/heldwit.rs WITNESS ledger=SR10434 -- `tests heldhome`: set-aside homes, closed and given back
 file fs/heldwit/latewit.rs WITNESS ledger=SR10711 -- the login screen's test legs, and the session a desktop fixture needs
 file fs/notrun.rs WITNESS ledger=SR10716 -- the fixtures an image cannot judge say so
+file fs/notrun/updwit.rs WITNESS ledger=SR10718 -- `tests updateui`: the pane, and what it says when a stage stops
 raise arch/aarch64/syscall.rs ceiling=558739 ledger=SR10278 -- r39 +16461, exec-fatreplace +6094, exec-fatmove +3061, exec-vugf2 +380, exec-pathauth +7286, exec-fixturesafe +5777, review-802058341 +370, exec-heldhome+exec-guardpage +28816, exec-readside +7485, the join +14, the join -19, exec-netlock +69: the owner-table fences of the FAT replace and of a relocated entry, and the dialog drop at tenant teardown; the descriptor surface and the bus verbs ask the one path-authority core as the caller; the ring-3 boot battery's names are in its own folder, and its disk rungs run only in a test-lane boot or by a typed command; a deleted file's durable owner row goes after the delete, and only while the slot has no other owner; a syscall that meets a busy volume says so, and an owned FAT file keeps its owner row; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); a raw lock named to the lock registry; one namespace hold in an open, not two (SR10429)
 raise arch/x86_64/syscall.rs ceiling=612324 ledger=SR10279 -- r39 +19727, r14 +192, exec-stor1mv +8027, exec-vugf2 +574, exec-blockbusy +790, exec-pathauth -2748, exec-fixturesafe +983, exec-guardpage +1942, exec-readside +1130, exec-kernelhangs +28, exec-netlock +79: ladder fixtures placed off the launcher core, the dialog drop at tenant teardown, and path syscalls that wait on a busy disk; the ring-3 boot battery's names are in its own folder on the boot FAT; a syscall that meets a busy volume says so, and an owned FAT file keeps its owner row; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); a file read waits for a busy disk and a failed one is an error, never zeros or an empty file; the disk registries cannot stop a core; a volume a failed write closed opens again (SR10336, SR10337, SR10338)
 raise shell.rs ceiling=191001 ledger=SR10324 -- exec-readers -38, r40 +884, r39 +1830, r24 +122, r21 +84, r19 +292, r15 +7, r14 +6350, the join +127, exec-fixturesafe +2327, exec-pathreadcost+exec-heldhome+exec-guardpage +661, exec-maskedbind +65, exec-quarryprincipal +2460, exec-unafsreplace +6659, the join +27: the mount table registers the resident faces with the path door before the first face is kept; `tests` alone lists and runs nothing, and the raw storm writes only a blank sector; the held mount table, `homes` and `owner`; a half-finished move says so in one sentence, and nothing offers to delete the file; the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262); the owner verb names its arch, so an x86 image with login builds
@@ -583,8 +584,8 @@ raise arch/x86_64/linuxabi/selfbuild6.rs ceiling=5424 ledger=SR10345 -- exec-fix
 raise fs/apptrust.rs ceiling=30748 ledger=SR10346 -- exec-fixturesafe +299, exec-readside+exec-quarryprincipal +302: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298)
 raise fs/assoc.rs ceiling=38928 ledger=SR10347 -- r30 +296, r28 +271, r14 +471, exec-fixturesafe +642, exec-readside+exec-quarryprincipal +3328: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298)
 raise fs/filetype.rs ceiling=15893 ledger=SR10348 -- exec-fixturesafe +136, exec-readside+exec-quarryprincipal +1566: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298)
-raise fs/rootacl.rs ceiling=10887 ledger=SR10349 -- exec-fixturesafe +289, exec-heldhome +79, exec-readside +269: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a missing row is not an open one; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
-raise install/abimage.rs ceiling=22208 ledger=SR10350 -- exec-fixturesafe +379, exec-readside+exec-quarryprincipal +1330: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298)
+raise fs/rootacl.rs ceiling=10864 ledger=SR10349 -- exec-fixturesafe +289, exec-heldhome +79, exec-readside +269: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a missing row is not an open one; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
+raise install/abimage.rs ceiling=22140 ledger=SR10350 -- exec-fixturesafe +379, exec-readside+exec-quarryprincipal +1330: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298)
 raise install/uninstall.rs ceiling=8832 ledger=SR10351 -- exec-fixturesafe +121: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
 raise selfdiag.rs ceiling=9177 ledger=SR10352 -- exec-fixturesafe +350, exec-readside +40, exec-unafsreplace +2255: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
 raise video/facet_raw.rs ceiling=12574 ledger=SR10353 -- exec-fixturesafe +134, exec-quarryprincipal -2: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file; the file roads of the desktop act as the person logged in (SR10298)
@@ -605,7 +606,7 @@ raise shelltask.rs ceiling=21253 ledger=SR10365 -- exec-heldhome +8, exec-quarry
 raise video/crystal.rs ceiling=37678 ledger=SR10366 -- exec-guardpage +479: the menu test measures how long a press takes to show
 raise video/launcher.rs ceiling=25506 ledger=SR10367 -- exec-heldhome +1350, exec-quarryprincipal +255: file names only for the person who may see them, walked in steps; the file roads of the desktop act as the person logged in (SR10298)
 raise video/quarry/toolbar.rs ceiling=14785 ledger=SR10368 -- exec-heldhome +3331: the search field shows only what the asker may see
-raise video/settings.rs ceiling=194154 ledger=SR10369 -- exec-readers -23, r39 +354, r16 +119, r14 +37, exec-heldhome +10726, exec-quarryprincipal +67, exec-unafsreplace +1: Settings > Users > Kept Folders; the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
+raise video/settings.rs ceiling=194117 ledger=SR10369 -- exec-readers -23, r39 +354, r16 +119, r14 +37, exec-heldhome +10726, exec-quarryprincipal +67, exec-unafsreplace +1: Settings > Users > Kept Folders; the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
 raise video/wallpaper.rs ceiling=21769 ledger=SR10370 -- exec-guardpage +36, exec-quarryprincipal +188: two tasks run on stacks that hold them; the file roads of the desktop act as the person logged in (SR10298)
 raise video/wincap.rs ceiling=4326 ledger=SR10371 -- exec-guardpage +75: no more programs than guarded stacks
 raise video/quarry/undo.rs ceiling=12065 ledger=SR10376 -- r39 +258, r14 +1196, exec-maskedbind +339, exec-quarryprincipal +125: a half-finished move says so in one sentence, and nothing offers to delete the file; the file roads of the desktop act as the person logged in (SR10298)
@@ -644,10 +645,7 @@ raise smolnet.rs ceiling=54527 ledger=SR10454 -- r14 +1303, past the silent head
 raise smolnet.rs ceiling=69189 ledger=SR10745 -- exec-sockclose +14662: sockets: closing connections kept until the peer is told, the limits per program and per machine, and their test programs
 repair fs/unafs.rs mentions=+1 tokens=+1 ledger=SR10393 -- the SATA root reader answers the accounts store through here, so that `fs/users.rs` names no installer module (SR10256)
 repair fs/users.rs mentions=+11 tokens=+11 ledger=SR10394 -- the accounts store that cannot be read yet is said on the login screen, and a login is told what the last logout ended (SR10256, SR10298)
-repair tests.rs mentions=+6 tokens=+6 ledger=SR10396 -- the test verbs of the two branches (SR10256, SR10298)
-repair tests.rs mentions=+3 tokens=+3 ledger=SR10421 -- the test verbs of exec-unafsreplace (SR10262)
-repair tests.rs mentions=+1 tokens=+1 ledger=SR10428 -- the test verb `maphome` of exec-kernelhangs (SR10336)
-repair tests.rs mentions=+6 tokens=+6 ledger=SR10568 -- the test verbs of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10301, SR10297)
+repair tests.rs mentions=+0 tokens=+3 ledger=SR10568 -- the test verbs of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10301, SR10297)
 
 # ── items of MIXED files named by KERNEL files: kernel (any file may name it) or app (only the seeded namers) ──
 mitem arch/aarch64/display_tegra.rs::beam_position kernel -- Orin scan-out: beam position and EL0 fault note
@@ -870,7 +868,6 @@ mitem tests.rs::disk_turn kernel -- the disk turn, asked from a fixture body (SR
 mitem drivers/block.rs::ahci_info_port kernel -- the SATA disk on a port
 mitem fs/removable.rs::settle kernel -- what was written to a stick is finished at Log Out (SR10498)
 mitem fs/unafs.rs::view_on kernel -- a UnaFS volume opened to be read only (SR10501)
-mitem fs/bootfat.rs::no_update kernel -- why a boot partition that refuses writes takes no update (SR10718)
 mitem fs/bootfat.rs::unchosen_veto kernel -- the refusal to write a disk nobody chose (SR10482)
 mitem fs/users.rs::nobody_desktop kernel -- is this the desktop of a machine with no accounts and nobody signed in (SR10474)
 mitem drivers/block.rs::MAX_AHCI_DISKS kernel -- how many SATA disks there can be
@@ -1213,7 +1210,7 @@ group DESKTOP ceiling=4822437
 group FACET ceiling=66479
 group GEODE ceiling=13056
 group HOLOCRON ceiling=250586
-group INSTALLER ceiling=340623
+group INSTALLER ceiling=340615
 group LUMEN ceiling=38585
 group MATRIX ceiling=574951
 group MICA ceiling=20726
@@ -1229,7 +1226,7 @@ group TESTS ceiling=320681
 group VEIN ceiling=10796
 group VUG ceiling=17424
 group ZIRCON ceiling=173373
-total app-debt-size=8505919
+total app-debt-size=8505911
 
 # ── includes reaching outside crates/kernel/src (data: a row each; code: only the seeded ones, size-ratcheted) ──
 include unaos/crates/kernel/src/arch/aarch64/syscall.rs :: concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/user_blob.bin") -- the ring-3 test blob the aarch64 kernel carries (data, built by arroyo before the kernel)

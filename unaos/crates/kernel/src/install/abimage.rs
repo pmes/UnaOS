@@ -102,18 +102,18 @@ fn read_rec(mt: &MountTable, name: &str) -> Result<Option<Vec<u8>>, &'static str
 fn put(mt: &MountTable, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
     let p = esp(name);
     if mt.stat(&p).is_ok() {
-        mt.truncate(&p, 0, KERNEL_PRINCIPAL).map_err(|_| "truncate")?;
+        mt.truncate(&p, 0, KERNEL_PRINCIPAL).map_err(|e| on_esp(e, "truncate"))?;
     } else {
-        mt.create(&p, NodeKind::File, KERNEL_PRINCIPAL).map_err(|_| "create")?;
+        mt.create(&p, NodeKind::File, KERNEL_PRINCIPAL).map_err(|e| on_esp(e, "create"))?;
     }
-    mt.write_all_at(&p, 0, bytes, KERNEL_PRINCIPAL).map(|_| ()).map_err(|_| "write") // VFSPUTSWEEP (B983)
+    mt.write_all_at(&p, 0, bytes, KERNEL_PRINCIPAL).map(|_| ()).map_err(|e| on_esp(e, "write")) // VFSPUTSWEEP (B983)
 }
 
 fn drop_file(mt: &MountTable, name: &str) -> Result<(), &'static str> {
     if !exists(mt, name)? {
         return Ok(());
     }
-    mt.unlink(&esp(name), KERNEL_PRINCIPAL).map_err(|_| "unlink")
+    mt.unlink(&esp(name), KERNEL_PRINCIPAL).map_err(|e| on_esp(e, "unlink"))
 }
 
 /// The loader's `KELF max=`: the highest `vaddr + memsz` over the image's PT_LOAD segments (`elf_core`, the one reader).
@@ -185,7 +185,7 @@ fn kelf_put_row(mt: &MountTable, slot: u8, row: Option<&[u8]>) -> Result<(), &'s
     }
     let mut out = [0u8; kelfsha::MAX];
     let n = kelfsha::with_row(old.as_deref().unwrap_or(&[]), slot, row, &mut out).ok_or("kelfsha-full")?;
-    put(mt, kelfsha::NAME, &out[..n]).map_err(|_| "kelfsha-write")
+    put(mt, kelfsha::NAME, &out[..n])
 }
 
 /// KELFSTAGE: the record after KERNEL.NEW became KERNEL.ELF — the B row respelled as A; with no B row the A row would
@@ -238,11 +238,11 @@ pub fn stage_image(path: &str) -> Result<Staged, &'static str> {
 fn stage_core(src: &MountTable, path: &str, from: &str, src_sha: &str) -> Result<Staged, &'static str> {
     if let Some(w) = bootfat::no_update() { return Err(w); } // said before anything is read or unlocked
     let mt = crate::shell::vfs_mount_table();
-    let st = src.stat(path).map_err(|_| "source-missing")?;
+    let st = src.stat(path).map_err(|e| on_src(e, "source-missing"))?;
     if st.kind != NodeKind::File || st.size == 0 {
         return Err("source-not-a-file");
     }
-    let head = src.read(path, 0, (st.size as usize).min(64 << 10)).map_err(|_| "source-read")?;
+    let head = src.read(path, 0, (st.size as usize).min(64 << 10)).map_err(|e| on_src(e, "source-read"))?;
     let kelf = kelf_of(&head).ok_or("not-a-kernel-elf")?;
     let _unlock = bootfat::fat_unlock(Writer::Updater, "KERNEL.NEW + KELF.SHA + STAGE.REC");
     if !bootfat::allows() {
@@ -253,22 +253,25 @@ fn stage_core(src: &MountTable, path: &str, from: &str, src_sha: &str) -> Result
     drop_file(&mt, abslot::OLD)?;
     let new = esp(abslot::NEW);
     if mt.stat(&new).is_ok() {
-        mt.truncate(&new, 0, KERNEL_PRINCIPAL).map_err(|_| "new-truncate")?;
+        mt.truncate(&new, 0, KERNEL_PRINCIPAL).map_err(|e| on_esp(e, "new-truncate"))?;
     } else {
-        mt.create(&new, NodeKind::File, KERNEL_PRINCIPAL).map_err(|_| "new-create")?;
+        mt.create(&new, NodeKind::File, KERNEL_PRINCIPAL).map_err(|e| on_esp(e, "new-create"))?;
     }
     let mut crc = crate::hash::Crc32::new();
     let mut off = 0u64;
     while off < st.size {
         let want = ((st.size - off) as usize).min(CHUNK);
-        let buf = src.read(path, off, want).map_err(|_| "source-read")?;
+        let buf = src.read(path, off, want).map_err(|e| on_src(e, "source-read"))?;
         if buf.len() != want {
             return Err("source-short");
         }
         crc.update(&buf);
         match mt.write(&new, off, &buf, KERNEL_PRINCIPAL) {
             Ok(n) if n == want => {}
-            _ => return Err("new-write"),
+            r => {
+                let _ = drop_file(&mt, abslot::NEW); // half an image keeps no room
+                return Err(r.map_or_else(|e| on_esp(e, "new-write"), |_| "new-write"));
+            }
         }
         off += want as u64;
     }
@@ -279,7 +282,7 @@ fn stage_core(src: &MountTable, path: &str, from: &str, src_sha: &str) -> Result
     let mut off = 0u64;
     while off < st.size {
         let want = ((st.size - off) as usize).min(CHUNK);
-        let buf = mt.read(&new, off, want).map_err(|_| "new-reread")?;
+        let buf = mt.read(&new, off, want).map_err(|e| on_esp(e, "new-reread"))?;
         if off == 0 {
             key = kelfsha::key_of(&buf, st.size, &crypto_core::sha2::sha256(kelfsha::head(&buf)));
         }
@@ -316,7 +319,10 @@ pub fn verb(out: &mut dyn FnMut(&str), args: &[&str]) {
     };
     match stage_image(path) {
         Ok(s) => out(&format!("stage {}: staged kelf={:#x} bytes={} crc={:#010x} — Restart when you choose; nothing restarts on its own", path, s.kelf, s.bytes, s.crc)),
-        Err(w) => out(&format!("stage {}: refused ({}) — no new image armed", path, w)),
+        Err(w) => {
+            serial_println!("[update] stage {} -> refused:{}", path, w);
+            out(&says(w, path, crate::shell::vfs_mount_table().stat(path).map_or(0, |s| s.size)));
+        }
     }
 }
 
@@ -739,7 +745,7 @@ fn src_sha(text: &[u8]) -> Option<String> {
 /// One volume's verdict: its image (`KERNEL.ELF`, else an `UnaOS-*.img`) and its `SRC.SHA`.
 fn probe(src: &MountTable, vol: &str) -> Result<Candidate, &'static str> {
     let root = format!("/volumes/{}", vol);
-    let rows = src.read_dir(&root).map_err(|_| "volume-unreadable")?;
+    let rows = src.read_dir(&root).map_err(|e| on_src(e, "volume-unreadable"))?;
     let file = |e: &&DirEnt| e.kind == NodeKind::File;
     let image = rows.iter().filter(file).find(|e| e.name.eq_ignore_ascii_case(abslot::ELF)).or_else(|| {
         rows.iter().filter(file).find(|e| {
@@ -749,7 +755,7 @@ fn probe(src: &MountTable, vol: &str) -> Result<Candidate, &'static str> {
     });
     let image = image.ok_or("no-image")?;
     let sha = rows.iter().filter(file).find(|e| e.name.eq_ignore_ascii_case("SRC.SHA")).ok_or("no-src-sha")?;
-    let text = src.read(&format!("{}/{}", root, sha.name), 0, 512).map_err(|_| "src-sha-unreadable")?;
+    let text = src.read(&format!("{}/{}", root, sha.name), 0, 512).map_err(|e| on_src(e, "src-sha-unreadable"))?;
     let sha = src_sha(&text).ok_or("src-sha-bad")?;
     Ok(Candidate { vol: String::from(vol), image: format!("{}/{}", root, image.name), sha })
 }
@@ -766,21 +772,67 @@ pub fn volumes() -> Vec<Candidate> {
 }
 
 /// Stage `/volumes/<vol>`'s image through `src`: the administrator gate the `stage` verb's arm asks (R100), the
-/// volume's probe (an image and its `SRC.SHA`), then [`stage_image`]'s own path. One wire line either way.
-pub fn stage_from_in(src: &MountTable, vol: &str) -> Result<Staged, &'static str> {
+/// volume's probe (an image and its `SRC.SHA`), then [`stage_image`]'s own path. One wire line either way; `Err` is the
+/// sentence for a person ([`says`]), the code goes to the wire only.
+pub fn stage_from_in(src: &MountTable, vol: &str) -> Result<Staged, String> {
     let mut sha = String::from("-");
+    let mut need = 0;
     let r = (|| {
         #[cfg(feature = "login")]
         crate::fs::users::admin_authority("stage")?;
         let c = probe(src, vol)?;
         sha = c.sha.clone();
+        need = src.stat(&c.image).map_or(0, |s| s.size);
         stage_core(src, &c.image, &c.vol, &c.sha)
     })();
     match &r {
         Ok(_) => serial_println!("[update] ui stage from={} sha={} -> staged", vol, sha),
         Err(w) => serial_println!("[update] ui stage from={} sha={} -> refused:{}", vol, sha, w),
     }
-    r
+    r.map_err(|w| says(w, vol, need))
+}
+
+/// A write to the startup partition failed: full and busy are told apart, anything else keeps the step's own word.
+fn on_esp(e: VfsError, step: &'static str) -> &'static str {
+    match e {
+        VfsError::Backend("nospace") => "esp-full",
+        VfsError::Backend(crate::fs::vfs::BUSY) => "esp-busy",
+        _ => step,
+    }
+}
+
+/// The same for a read of the volume the image comes from.
+fn on_src(e: VfsError, step: &'static str) -> &'static str {
+    if e == VfsError::Backend(crate::fs::vfs::BUSY) { "source-busy" } else { step }
+}
+
+/// NOUPDATEWORDS (LEDGER SR10718): what a person is told when the stage of an image from `from` stopped with the code
+/// `w`; `need` = the image's size in bytes.
+pub fn says(w: &'static str, from: &str, need: u64) -> String {
+    const SAME: &str = "The UnaOS you are running was not changed.";
+    match w {
+        w if w.contains(' ') => String::from(w), // a sentence already (`bootfat::no_update`)
+        "not-admin" => String::from("Only an administrator can update UnaOS."),
+        "no-admin-session" => String::from("Log in as an administrator to update UnaOS."),
+        "no-image" | "source-missing" | "source-not-a-file" => format!("There is no UnaOS image on {}.", from),
+        "no-src-sha" | "src-sha-bad" => format!("{} does not say which UnaOS it holds: its SRC.SHA file is missing or damaged. Make it again.", from),
+        "not-a-kernel-elf" => format!("The image on {} is damaged or is not UnaOS. Make it again.", from),
+        "source-busy" => format!("{} is busy. Try again.", from),
+        "volume-unreadable" | "src-sha-unreadable" | "source-read" | "source-short" => format!("{} could not be read. Connect it again and try again. {}", from, SAME),
+        "esp-full" => format!("The startup partition is full. The update needs {} MB free there. {}", (need >> 20) + 1, SAME),
+        "esp-busy" => format!("The startup partition is busy. Try again. {}", SAME),
+        "esp-unreadable" | "kelfsha-unreadable" => format!("The startup partition could not be read. Try again. {}", SAME),
+        "new-reread" | "new-verify" => format!("The update was not copied correctly to the startup partition and will not be used. Try again. {}", SAME),
+        _ => format!("The update could not be written to the startup partition. Try again. {}", SAME),
+    }
+}
+
+/// [`says`] for the pane's Remove.
+pub fn says_remove(w: &'static str) -> String {
+    match w {
+        "not-admin" | "no-admin-session" | "esp-busy" => says(w, "", 0),
+        _ => String::from("The set-aside image could not be removed from the startup partition. Try again."),
+    }
 }
 
 /// The pane's Remove on a set-aside image: [`unstage`] (`KERNEL.NEW`, the records and the sidecar go).
@@ -794,75 +846,6 @@ pub fn remove_set_aside() -> Result<(), &'static str> {
         Err(w) => serial_println!("[update] ui remove -> refused:{}", w),
     }
     r
-}
-
-/// `tests updateui`'s RAM volume: a flat, read-only name -> bytes map mounted under `/volumes/<name>` in the fixture's
-/// own table (nothing in the namespace sees it).
-struct RamVol {
-    name: String,
-    files: Vec<(String, Vec<u8>)>,
-}
-
-impl RamVol {
-    fn find(&self, rel: &str) -> Option<&Vec<u8>> {
-        let leaf = rel.trim_start_matches('/');
-        self.files.iter().find(|(n, _)| n.eq_ignore_ascii_case(leaf)).map(|(_, d)| d)
-    }
-}
-
-impl VfsBackend for RamVol {
-    fn volume_name(&self) -> &str {
-        &self.name
-    }
-    fn volume_id(&self) -> Option<u64> {
-        None
-    }
-    fn read_dir(&self, rel: &str) -> Result<Vec<DirEnt>, VfsError> {
-        if !rel.trim_start_matches('/').is_empty() {
-            return Err(VfsError::NoSuchPath);
-        }
-        Ok(self.files.iter().map(|(n, d)| DirEnt { name: n.clone(), kind: NodeKind::File, size: d.len() as u64, mtime: None }).collect())
-    }
-    fn stat(&self, rel: &str) -> Result<Stat, VfsError> {
-        if rel.trim_start_matches('/').is_empty() {
-            return Ok(Stat { kind: NodeKind::Dir, size: 0, id: None, mtime: None });
-        }
-        self.find(rel).map(|d| Stat { kind: NodeKind::File, size: d.len() as u64, id: None, mtime: None }).ok_or(VfsError::NoSuchPath)
-    }
-    fn read(&self, rel: &str, offset: u64, len: usize) -> Result<Vec<u8>, VfsError> {
-        let d = self.find(rel).ok_or(VfsError::NoSuchPath)?;
-        let a = (offset as usize).min(d.len());
-        Ok(d[a..(a + len).min(d.len())].to_vec())
-    }
-    fn authorize_read(&self, _rel: &str, _principal: &str) -> Result<(), VfsError> {
-        Ok(())
-    }
-}
-
-/// The fixture's two sticks, read-only in RAM: `/volumes/UPDTEST` (a copy of the running `KERNEL.ELF` + a `SRC.SHA`
-/// stamp) and `/volumes/NOSHA` (a kernel and no stamp). Returns the table and the two leaves.
-pub fn fixture_table() -> Result<(MountTable, [String; 2]), &'static str> {
-    let mt = crate::shell::vfs_mount_table();
-    let src = esp(abslot::ELF);
-    let st = mt.stat(&src).map_err(|_| "no-running-kernel")?;
-    let mut elf = Vec::new();
-    let mut off = 0u64;
-    while off < st.size {
-        let want = ((st.size - off) as usize).min(CHUNK);
-        let b = mt.read(&src, off, want).map_err(|_| "kernel-read")?;
-        if b.len() != want {
-            return Err("kernel-short");
-        }
-        elf.extend_from_slice(&b);
-        off += want as u64;
-    }
-    let head = elf[..elf.len().min(64 << 10)].to_vec();
-    let stamp = b"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  SRC.TGZ\ncommit 7e57ab1e00000000000000000000000000000000\n".to_vec();
-    let (a, b) = (String::from("UPDTEST"), String::from("NOSHA"));
-    let mut t = MountTable::new();
-    t.mount(&format!("/volumes/{}", a), alloc::boxed::Box::new(RamVol { name: a.clone(), files: alloc::vec![(String::from("KERNEL.ELF"), elf), (String::from("SRC.SHA"), stamp)] }));
-    t.mount(&format!("/volumes/{}", b), alloc::boxed::Box::new(RamVol { name: b.clone(), files: alloc::vec![(String::from("KERNEL.ELF"), head)] }));
-    Ok((t, [a, b]))
 }
 
 /// The fixture's stand-in for the LOADER's fallback write (`abslot::Write::Fallback`: `why=fallback`, `STAGE.REC`

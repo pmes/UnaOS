@@ -26,8 +26,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 /// The lane's own account.
 const ME: (&[u8], &[u8]) = (b"una", b"correct-horse");
 /// The fixtures that need a person signed in and the desktop built.
-const SEATED: [&str; 12] = [
-    "settings", "settingsmap", "prefs", "dockpins", "memline", "power", "uninstall", "appmenu", "firstuser", "loginwindow",
+const SEATED: [&str; 13] = [
+    "settings", "settingsmap", "prefs", "dockpins", "memline", "power", "uninstall", "appmenu", "firstuser", "loginwindow", "updateui",
     // a sign-in reads the person's settings, and the look with them, so these two take their turn as well
     "softy", "softydots",
 ];
