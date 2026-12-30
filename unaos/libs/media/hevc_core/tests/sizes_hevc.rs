@@ -73,8 +73,48 @@ fn pps_with(qp: i32, cols: &[u32]) -> Vec<u8> {
 fn a_small_picture_is_answered() {
     within("a_small_picture_is_answered", 10, 32, || stream(256, 64, true, pps_with(0, &[1])), |b| {
         let mut d = Decoder::new(Budget::for_host_of(64 << 20));
-        assert!(!matches!(d.decode_annexb(b), Err(Error::Unsupported(_))));
+        // read to its slice's end, which comes too soon: no refusal, neither by name nor for room (SR10786)
+        assert_eq!(d.decode_annexb(b), Err(Error::Truncated));
         assert!(d.pps(0).is_some_and(|p| p.num_tile_columns == 2), "the PPS is read as written");
+    });
+}
+
+/// The same picture with a whole slice is decoded: two tiles of flat blocks (SR10786).
+#[test]
+fn a_small_picture_of_two_tiles_is_decoded() {
+    let make = || {
+        let mut e = CabacEnc::new(BitWriter::default(), 0, 26);
+        let fresh = e.state;
+        let mut first = 0;
+        for k in 0..4 {
+            e.split_cu((k > 1) as usize, true); // the tree block on the left is split, and in the same tile
+            for _ in 0..4 {
+                e.split_cu(0, false);
+                e.dc_cu(1);
+            }
+            if k < 3 {
+                e.terminate(0);
+            }
+            if k == 0 {
+                e.terminate(1); // end_of_subset_one_bit: the second tile begins
+                e.zero_align();
+                first = e.bw.out.len() as u32;
+                e.restart();
+                e.state = fresh;
+            }
+        }
+        let data = e.finish().out;
+        let sl = common::SliceCfg { nal_type: 19, slice_type: 2, ..Default::default() };
+        let mut rbsp = common::slice_header_scc(&sl, &common::SliceScc { entry_points: Some((15, vec![first - 1])), ..Default::default() }).out;
+        rbsp.extend(data);
+        [vps(false), sps(&SpsCfg { width: 256, height: 64, ..Default::default() }), pps_with(0, &[1]), nal(19, &rbsp)].concat()
+    };
+    within("a_small_picture_of_two_tiles_is_decoded", 10, 32, make, |b| {
+        let mut d = Decoder::new(Budget::for_host_of(64 << 20));
+        assert_eq!(d.decode_annexb(b), Ok(()));
+        d.flush();
+        let f = d.take_frames();
+        assert!(f.len() == 1 && (f[0].width, f[0].height) == (256, 64) && f[0].planes[0].iter().all(|&v| v == 128));
     });
 }
 

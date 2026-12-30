@@ -263,9 +263,23 @@ fn inter_slices_high_bit_depth_and_422_are_refused_by_name() {
         let mut s = headers(&cfg, &PpsCfg { init_qp: 26, ..Default::default() });
         let hdr = idr_slice_header(false, false, false, false);
         let mut e = CabacEnc::new(hdr, 0, 26);
-        all_dc_ctu(&mut e, false);
+        // all_dc_ctu's six units, without chroma syntax where there is none: with it the monochrome slice was no stream, and nobody saw (SR10786)
+        for _ in 0..6 {
+            e.split_cu(0, false);
+            e.dc_cu_fmt(1, cfg.chroma_format_idc);
+        }
         s.extend(nal(19, &e.finish().out));
-        assert!(!matches!(Decoder::new(hevc_core::Budget::for_host_of(64 << 20)).decode_annexb(&s), Err(Error::Unsupported(_))), "{what} is no longer refused by name");
+        // decoded, not merely "not refused by name": a refusal for room has another name (SR10786)
+        let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+        assert_eq!(d.decode_annexb(&s), Ok(()), "{what}");
+        d.flush();
+        let f = d.take_frames();
+        assert_eq!(f.iter().map(|f| (f.width, f.height, f.bit_depth as u32)).collect::<Vec<_>>(), [(64, 48, cfg.bit_depth)], "{what}");
+        let grey = 1u16 << (cfg.bit_depth - 1);
+        match &f[0].planes16 {
+            Some(p) => assert!(p[0].len() == 64 * 48 && p[0].iter().all(|&v| v == grey), "{what}"),
+            None => assert!(f[0].planes[0].len() == 64 * 48 && f[0].planes[0].iter().all(|&v| v as u16 == grey), "{what}"),
+        }
     }
 }
 
