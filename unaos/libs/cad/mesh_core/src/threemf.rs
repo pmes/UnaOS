@@ -25,6 +25,7 @@ use svg_core::xml::Document;
 use zip_core::{Archive, Entry, Method, Refusal};
 
 use crate::geom::Mat4;
+use crate::budget::{Budget, Meter, Over};
 use crate::{Mesh, Vec3};
 
 /// The OPC relationship type of the 3D model part (3MF Core §2.1).
@@ -33,6 +34,8 @@ pub const MODEL_REL: &str = "http://schemas.microsoft.com/3dmanufacturing/2013/0
 pub const NS_CORE: &str = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02";
 /// The model part's conventional name, used when `_rels/.rels` names none.
 const DEFAULT_MODEL: &str = "3D/3dmodel.model";
+/// The most components one in the next. An assembly has a handful; each is a call of [`expand`]'s (LEDGER SR2082).
+pub const MAX_DEPTH: usize = 64;
 
 /// An object's `type` (3MF Core §4.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +87,10 @@ pub enum ThreeMfError {
     NoSuchObject { id: u32 },
     /// A component chain that reaches its own object.
     ComponentCycle { id: u32 },
+    /// Components more than [`MAX_DEPTH`] deep, at this object.
+    TooDeep { id: u32 },
+    /// More than the caller's [`Budget`] (which limit).
+    Over(Over),
     /// A number that does not parse (`what` names the attribute; `object` is 0 outside an object).
     Number { object: u32, what: &'static str },
     /// A vertex with a NaN or infinite coordinate.
@@ -103,6 +110,12 @@ pub enum ThreeMfError {
 impl From<Refusal> for ThreeMfError {
     fn from(r: Refusal) -> Self {
         ThreeMfError::Zip(r)
+    }
+}
+
+impl From<Over> for ThreeMfError {
+    fn from(o: Over) -> Self {
+        ThreeMfError::Over(o)
     }
 }
 
@@ -240,7 +253,9 @@ fn expand(
     m: Mat4,
     stack: &mut Vec<u32>,
     parts: &mut Vec<Part>,
+    meter: &mut Meter,
 ) -> Result<(), ThreeMfError> {
+    meter.work(crate::budget::VISIT)?;
     let obj = objects.get(&id).ok_or(ThreeMfError::NoSuchObject { id })?;
     if obj.ty != ObjectType::Model {
         return Ok(()); // listed in `ignored` by name
@@ -249,11 +264,17 @@ fn expand(
         return Err(ThreeMfError::ComponentCycle { id });
     }
     match &obj.body {
-        Body::Mesh(mesh) => parts.push(Part { object: id, mesh: mesh.clone(), transform: m }),
+        Body::Mesh(mesh) => {
+            meter.part(mesh.positions.len(), mesh.triangles.len())?;
+            parts.push(Part { object: id, mesh: mesh.clone(), transform: m });
+        }
         Body::Components(cs) => {
+            if stack.len() == MAX_DEPTH {
+                return Err(ThreeMfError::TooDeep { id });
+            }
             stack.push(id);
             for &(cid, cm) in cs {
-                expand(objects, cid, m * cm, stack, parts)?;
+                expand(objects, cid, m * cm, stack, parts, meter)?;
             }
             stack.pop();
         }
@@ -261,8 +282,9 @@ fn expand(
     Ok(())
 }
 
-/// Read a 3MF package: every mesh object its build reaches, placed, in millimetres; refusals by name.
-pub fn read(b: &[u8]) -> Result<ThreeMf, ThreeMfError> {
+/// Read a 3MF package: every mesh object its build reaches, placed, in millimetres; refusals by name. Within `budget`
+/// ([`Budget::for_host`] on a desktop).
+pub fn read(b: &[u8], budget: &Budget) -> Result<ThreeMf, ThreeMfError> {
     let z = zip_core::read(b)?;
     let name = model_name(&z)?;
     let model = part(&z, &name).ok_or(ThreeMfError::NoModel)?;
@@ -302,11 +324,12 @@ pub fn read(b: &[u8]) -> Result<ThreeMf, ThreeMfError> {
 
     let build = child(&doc, root, "build").ok_or(ThreeMfError::NoBuild)?;
     let mut parts = Vec::new();
+    let mut meter = Meter::new(*budget);
     let mut stack = Vec::new();
     for item in children(&doc, build, "item") {
         let id: u32 = num(&doc, item, "objectid", 0, "item objectid")?;
         let m = transform(doc.nodes[item].attr("transform"), unit)?;
-        expand(&objects, id, m, &mut stack, &mut parts)?;
+        expand(&objects, id, m, &mut stack, &mut parts, &mut meter)?;
     }
     Ok(ThreeMf { parts, ignored })
 }

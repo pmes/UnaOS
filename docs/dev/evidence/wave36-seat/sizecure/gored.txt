@@ -149,3 +149,31 @@ GORED image.rs: 'hevc_core::Budget { max_pixels: MAX_PIXELS as u64, ..hevc_core:
     test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
     error: test failed, to rerun pass `-p gneiss_pal --test sizes_heic`
     reverted, bytes equal: True
+
+SR2082
+GORED threemf.rs: '            meter.part(mesh.positions.len(), mesh.triangles.len())?;\n' -> ''
+    test a_part_of_parts_is_bounded ... FAILED
+    test a_chain_of_parts_does_not_end_the_stack ... ok
+    RED a_part_of_parts_is_bounded: exit status: 101: SIZES file=381 B | thread 'a_part_of_parts_is_bounded' (2385) panicked at unaos/libs/cad/mesh_core/tests/sizes_mesh.rs:38:9: | assertion `left == right` failed |   left: Err(Over(Work)) |  right: Err(Over(Parts))
+    test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 2.76s
+    error: test failed, to rerun pass `-p mesh_core --test sizes_mesh`
+    reverted, bytes equal: True
+GORED threemf.rs: 'if stack.len() == MAX_DEPTH {' -> 'if false {'
+    test a_chain_of_parts_does_not_end_the_stack ... FAILED
+    RED a_chain_of_parts_does_not_end_the_stack: signal: 6 (SIGABRT): SIZES file=534211 B | thread 'a_chain_of_parts_does_not_end_the_stack' (2486) has overflowed its stack | fatal runtime error: stack overflow, aborting
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 1.85s
+    error: test failed, to rerun pass `-p mesh_core --test sizes_mesh`
+    reverted, bytes equal: True
+GORED threemf.rs: '    meter.work(crate::budget::VISIT)?;\n' -> ''
+    test an_element_of_nothing_is_not_counted ... ok
+    test parts_of_nothing_are_counted ... FAILED
+    RED parts_of_nothing_are_counted: HANG, stopped after 30 s: SIZES file=393 B
+    test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 30.02s
+    error: test failed, to rerun pass `-p mesh_core --test sizes_mesh`
+    reverted, bytes equal: True
+GORED ply.rs: 'if el.props.is_empty() {' -> 'if false {'
+    test an_element_of_nothing_is_not_counted ... FAILED
+    RED an_element_of_nothing_is_not_counted: HANG, stopped after 5 s: SIZES file=158 B
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 5.02s
+    error: test failed, to rerun pass `-p mesh_core --test sizes_mesh`
+    reverted, bytes equal: True

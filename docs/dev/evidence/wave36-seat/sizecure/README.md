@@ -20,6 +20,13 @@ named test seen red, the file put back and compared byte for byte.
 | SR2080 | slice.rs entry points, ps.rs VPS timing sets | 21,120 and 1,024 of them from a few bytes | the end of the bytes | each | a_header_is_not_read_past_its_bytes |
 | SR2080 | ctu.rs `next_rice` | StatCoeff | u64 | the product | a_rice_parameter_of_31_has_a_next |
 | SR2081 | gneiss_pal dsp/image.rs `heic_tile` | the picture's size in the STREAM, where only the box's was asked | `MAX_PIXELS`, by hevc_core's budget | the first plane (it was compared after the decode) | gneiss_pal tests/sizes_heic.rs, 2 |
+| SR2082 | mesh_core threemf.rs `expand` | components, by item and by level | `Budget`: 65,536 parts, 1 GiB of meshes, 2^26 steps (an object visited is 64) | each part, before its mesh is copied | a_part_of_parts_is_bounded, parts_of_nothing_are_counted, a_plate_and_an_assembly_are_read |
+| SR2082 | the same | components, one deep in the next | 64 (`MAX_DEPTH`) | the call | a_chain_of_parts_does_not_end_the_stack |
+| SR2082 | mesh_core ply.rs `read` | the count of an element with no property | it has no bytes: passed over | the loop | an_element_of_nothing_is_not_counted |
+| SR2083 | step_core read.rs `Rd::inst` | names in a shell, a face, a loop, a shape, a spline | `Budget`: 4,194,304 faces, 4 GiB, 2^32 steps and 1,024 more a byte of the text; a visit is 4,096, so once for every four bytes | each instance, by the one door to it | a_list_of_the_same_thing_is_bounded, a_document_is_held_to_each_limit |
+| SR2083 | read.rs `bspline`, `guide`, `face` | a spline's control points and degree, by the points taken along it | the same count: points by (control points + degree squared); a degree past 64 is refused | each spline placed, followed or walked | a_long_spline_is_not_followed_by_its_square |
+| SR2083 | p21.rs `param` | a typed parameter in a typed parameter | 64, as lists were | the call | a_type_of_types_does_not_end_the_stack |
+| SR2083 | read.rs `uv_area` | samples of a loop on its surface's axis | one walk (it looked for a neighbour from each) | - | a_loop_along_the_axis_has_its_area_in_one_walk |
 
 ## Who asks again, and where the answer is kept
 
@@ -30,6 +37,8 @@ named test seen red, the file put back and compared byte for byte.
   answers next is not known from what it answered last.
 - SR2080: a player goes on to the next packet after a refusal; a picture past the pixels or the bytes is refused again at once, before
   anything is made, and a film past its work is refused at every packet after. Thumbnails: the cache of SR2077. Facet decodes a file once when it is opened.
+- SR2082, SR2083: nothing reads a 3MF or a STEP file but tests today (Vug writes both), so no person sees these refusals and nobody asks
+  twice. vugface_core's words for a STEP refusal name the new kind with the reader's others, which the writer cannot give.
 
 ## Seen in Aether and not cured here
 
@@ -67,3 +76,10 @@ hash verdicts (4 to 24 bytes a picture) grow until they are taken. The bit reade
 - `decode_heif`'s grid, not cured: a tile is held to `MAX_PIXELS` and the canvas is, but a tile may be any number of times the canvas, and each of up to
   65,536 is decoded whole and cut. 65,536 names of one 100-byte tile of 8,192 by 8,192 are 4 x 10^12 samples (read, not run). Cure: refuse a grid
   whose last column or row lies outside the output (ISO/IEC 23008-12 has none), once the first tile's size is known: tw (columns - 1) >= width.
+
+## The CAD readers' room
+
+No default: `threemf::read(bytes, &Budget)` and `step_core::read(text, tol, &Budget)`; their callers are tests, which say `for_host()`. PLY takes none: every
+record that is read is a byte of the file at least. The largest named: an assembly of 10,000 parts and a plate of a hundred copies of 99,458 triangles
+are read in the host's room by test; half a gigabyte of STEP is counted on paper (a visit for fifty bytes against one for four), not run.
+Linear and left as it is: a STEP file's table is some twenty bytes a byte of text, a PLY's faces up to sixteen.
