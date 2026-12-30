@@ -11,12 +11,17 @@ mod hevc_kit;
 #[path = "../../../unaos/libs/media/demux_core/tests/sizes_kit/mod.rs"]
 mod sizes_kit;
 use demux_core::heif::build::{self, ItemSpec};
-use gneiss_pal::dsp::image::{Error, decode_heif, heic_kat};
+use gneiss_pal::dsp::image::{Error, Image, decode_heif_within, heic_kat};
 use hevc_kit::{SpsCfg, sps};
 use sizes_kit::within;
 
 #[global_allocator]
 static A: sizes_kit::Capped = sizes_kit::Capped;
+
+/// In a room of 512 MB (SR10773).
+fn decode_heif(b: &[u8]) -> Result<Image, Error> {
+    decode_heif_within(b, hevc_core::Budget::for_host_of(1 << 30))
+}
 
 /// The parameter sets and one flat grey picture of `w` by `h` (whole blocks of 32), without start codes.
 fn flat(w: u32, h: u32) -> [Vec<u8>; 4] {
