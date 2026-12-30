@@ -36,3 +36,21 @@ A truncated run is not a pass. Reds are listed, not explained away.
 | FILESEARCH 30 ms, PUMPWEDGE 2143 ms (bound 2000), PREEMPTOFF one not-fired of three | time bounds; to be measured alone | no |
 
 NOT RUN, as meant: INSTALL, VERDICTS, TESTF, PREFSBUSY, STARTSCENE, SHIMMERIDLE, VEILCOST.
+
+## gates-5 and native-5, on d0a1b392b
+
+- gates: `GATES: 30 run 28 green -> FAIL` (deps: 91 crates, 37 failing; kernelwall: red=55).
+- native: `❌ x86_64 test FAILED — the serial log carries fault text`. Ended by itself at the lane's wall, rc=1. Host load 5.29 / 5.40 / 5.73 at its end; other builders were running.
+- Green now: LOGINRENDER 39 ms (bound 100), LOGINECHO 7 ms (bound 16), DESKTOPBUILT 270 ms, UPDATEUI (`boot=refuses-writes said_before=1 said_after=1 staged=0 sentences=9/9 keeps=24/24`), ROOTACL, JOBSUI, UNINSTALL. No red from GATESTEAL, CONSOLEPICK, ROOTDISK2, BOOTFAT, OVERLAYS, SCROLLVIEW, the DNS launcher, PREEMPTOFF.
+- NOT RUN, as meant: VERDICTS, TESTF, PREFSBUSY, STARTSCENE, SHIMMERIDLE, VEILCOST.
+
+| red | cause as read | cured after this run (not yet run) |
+|---|---|---|
+| PINCHZOOM swipe=bad | PRODUCT: with only a banner up, the desktop taking the front was placed above every window opened later (`wm::focus_changed`) | yes, SR10994 |
+| ABIMAGE, KELFSTAGE | expected a staged update on a startup partition that refuses writes | yes: they expect the refusal, as UPDATEUI does |
+| INSTALL | ran before the hook that says NOT RUN was in place | yes: no hook to wait for |
+| MEMROOM kill | likeliest: the fixture took another program's memory slot for its own | yes: the slot of its own launch |
+| SETTINGSMAP live | read the window before it had painted the tab | yes: waits for the state |
+| SOFTYDOTS cam, TEXTSCALE overlap=1 | likeliest: a text measured in one face and painted in the other while the font lock was busy | yes: compared again when that happened |
+| PUMPWEDGE x4, 2046 to 2096 ms (bound 2000) | the usb-pump, re-homed by GATESTEAL's fixture, shares core 2 with a Linux program that held a descriptor's lock 2712 ms (`fd.rs:43`) with interrupts masked | no |
+| JOBSCAN 69 ms (bound 50), FILESEARCH 31 ms (bound 2) | time bounds; to be measured alone | no |
