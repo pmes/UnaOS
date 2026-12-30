@@ -4781,7 +4781,7 @@ pub fn win_close_slot(s: usize) {
         }
     }
     for id in doomed {
-        wc_shim::destroy(id);
+        wc_shim::destroy(id, s + 1);
     }
     crate::video::wm::close_owner(s as u64 + 1); // BIGWIN: any row of this owner no entry named any more: `sweep` frees what a row could still show
     crate::video::wm::surface::sweep(s); // BIGWIN (condition 1): the entries are out and the wm rows are clear; now every surface run the slot still names goes back, before `slot_end` reads its books
@@ -4851,8 +4851,10 @@ mod wc_shim {
     }
 
     /// `video::wm::close`. Runs a drain barrier, so every caller invokes it with `WINDOWS` RELEASED.
-    pub fn destroy(id: WinId) {
-        if id != WIN_NONE {
+    /// A Log Out closes a running program's windows by owner, and the next window (the sign-in screen's) may take the id:
+    /// only a row that is still `owner`'s is closed (SR10996).
+    pub fn destroy(id: WinId, owner: usize) {
+        if wm::owner_of(id) == Some(owner as u64) {
             wm::close(id);
         }
     }
@@ -17960,7 +17962,7 @@ fn winx_elf_image() -> alloc::vec::Vec<u8> {
 /// side. PASS requires the loader to have accepted a genuine two-segment ELF64, the program to have run
 /// correctly from its biased entry (its exit STATUS is the same 7-bit witness bitmask the inline fixture
 /// reports — so every window verb was exercised through the ELF path), and the row to reap clean.
-fn winx3_launcher(_demo_cpu: usize) {
+fn winx3_launcher(_c: usize) {
     static DONE: AtomicBool = AtomicBool::new(false);
     if DONE.swap(true, Ordering::Relaxed) {
         return;
@@ -17968,19 +17970,16 @@ fn winx3_launcher(_demo_cpu: usize) {
     let img = winx_elf_image();
     // Prove the VALIDATOR directly too, before the mapper ever sees it: this is the field-by-field
     // parse, and its plan is what the mapper trusts.
-    let plan_ok = match super::elf::validate_elf(&img, user_window_size()) {
-        Ok(p) => p.nsegs == 2 && p.min_vaddr == 0,
-        Err(_) => false,
-    };
+    let plan_ok = super::elf::validate_elf(&img, user_window_size()).is_ok_and(|p| p.nsegs == 2 && p.min_vaddr == 0);
     // And prove it REJECTS what it must — the same image with e_machine forged to aarch64's 183. A
     // validator that accepted this would map an aarch64 image into an x86 address space.
     let mut wrong_arch = img.clone();
     wrong_arch[18..20].copy_from_slice(&183u16.to_le_bytes());
-    let rejects_wrong_arch = super::elf::validate_elf(&wrong_arch, user_window_size()).is_err();
+    let rej_arch = super::elf::validate_elf(&wrong_arch, user_window_size()).is_err();
     // And a W+X segment — the W^X refusal, which is the one validation failure with security weight.
     let mut wx = img.clone();
     wx[64 + 4..64 + 8].copy_from_slice(&7u32.to_le_bytes()); // PF_R|PF_W|PF_X
-    let rejects_wx = super::elf::validate_elf(&wx, user_window_size()).is_err();
+    let rej_wx = super::elf::validate_elf(&wx, user_window_size()).is_err();
     // And the WINX-8 defence-in-depth refusal, BOTH polarities (validate-only — the mapper never
     // sees these images, so the text/data vaddr overlap the stretch creates is immaterial).
     // BROKEN shape: the text p_memsz stretched so the RX span crosses into the FINAL window page —
@@ -17990,21 +17989,22 @@ fn winx3_launcher(_demo_cpu: usize) {
     let mut rx_cross = img.clone();
     let cross = (user_window_size() - 0x1000 + 1) as u64; // one byte INTO the final page
     rx_cross[64 + 40..64 + 48].copy_from_slice(&cross.to_le_bytes()); // text p_memsz
-    let rejects_rx_cross = super::elf::validate_elf(&rx_cross, user_window_size()).is_err();
+    let rej_rxcross = super::elf::validate_elf(&rx_cross, user_window_size()).is_err();
     // FIXED shape: the RX span ending exactly AT the final-page boundary owns no byte of the final
     // page and MUST load — the refusal is `end > boundary`, not `>=`. This is the boundary the
     // repaired VUG-X86.ELF layout sits under (its RX memsz 0x1fe5 ends well below it).
     let mut rx_edge = img.clone();
     let edge = (user_window_size() - 0x1000) as u64;
     rx_edge[64 + 40..64 + 48].copy_from_slice(&edge.to_le_bytes()); // text p_memsz
-    let loads_rx_edge = super::elf::validate_elf(&rx_edge, user_window_size()).is_ok();
+    let edge_loads = super::elf::validate_elf(&rx_edge, user_window_size()).is_ok();
 
     serial_println!(
         ":: WINX-3: ELF loader — a synthesized two-segment ELF64 ({} bytes) through spawn_user_image_bg, the same path `bg` takes ::",
         img.len()
     );
 
-    let presents_before = fb_present_count();
+    let session = crate::fs::pathauth::session_gen();
+    let p0 = fb_present_count();
     WIN_EVER.store(0, Ordering::Release);
     let (pid, slot, entry) = match spawn_user_image_bg(&img) {
         Ok(v) => v,
@@ -18028,14 +18028,14 @@ fn winx3_launcher(_demo_cpu: usize) {
     // SR10443: the program ends by itself, perhaps before this task runs again after the spawn: the window it made is read
     // from the call that made it, not only from the looks above.
     windowed |= WIN_EVER.load(Ordering::Acquire) >> (slot & 63) & 1 != 0;
-    let presents = fb_present_count() - presents_before;
+    let presents = fb_present_count() - p0;
     let status = match bg_poll(pid, true) {
         BgPoll::Exited(s) => s,
         _ => -1,
     };
     let gone = matches!(bg_poll(pid, false), BgPoll::Gone);
-    let tdeadline = crate::arch::ticks() + 2_000;
-    while winx_slot_has_window(slot) && crate::arch::ticks() < tdeadline {
+    let end = crate::arch::ticks() + 2_000;
+    while winx_slot_has_window(slot) && crate::arch::ticks() < end {
         crate::arch::sched::yield_now();
     }
     let cleared = !winx_slot_has_window(slot);
@@ -18046,24 +18046,28 @@ fn winx3_launcher(_demo_cpu: usize) {
     }
 
     let ok = plan_ok
-        && rejects_wrong_arch
-        && rejects_wx
-        && rejects_rx_cross
-        && loads_rx_edge
+        && rej_arch
+        && rej_wx
+        && rej_rxcross
+        && edge_loads
         && status == WINX_WITNESS_ALL as i32
         && windowed
         && presents >= 2
         && gone
         && cleared;
-    if ok {
+    if !ok && crate::fs::pathauth::session_gen() != session {
+        // A sign-in fixture's Log Out took the program's window: run it again.
+        DONE.store(false, Ordering::Relaxed);
+        winx3_launcher(_c)
+    } else if ok {
         serial_println!(
             ":: WINX-3: ELF loader — 2 PT_LOADs mapped W^X, entry {:#x}, ring-3 witness {:#x} through the ELF path, {} presents, wrong-arch + W+X + rx-crosses-final-window-page images refused (edge loads), reap clean -> PASS ::",
             entry, status, presents
         );
     } else {
         serial_println!(
-            ":: WINX-3: ELF loader FAIL — plan={} rej_arch={} rej_wx={} rej_rxcross={} edge_loads={} status={:#x} windowed={} presents={} gone={} cleared={} (want true/true/true/true/true/{:#x}/true/>=2/true/true) ::",
-            plan_ok, rejects_wrong_arch, rejects_wx, rejects_rx_cross, loads_rx_edge, status,
+            ":: WINX-3: ELF loader FAIL — plan={} rej_arch={} rej_wx={} rej_rxcross={} edge_loads={} status={:#x} windowed={} presents={} gone={} cleared={} (want {:#x}) ::",
+            plan_ok, rej_arch, rej_wx, rej_rxcross, edge_loads, status,
             windowed, presents, gone, cleared, WINX_WITNESS_ALL
         );
     }
@@ -19230,7 +19234,7 @@ fn dmg_refuse_witness(demo_cpu: usize) {
     // prober's two windows while lower rows remain free — it is free at plant time and provably stays so.
     let Some(id_free) = (0..DMG_MASK_ROWS).rev().find(|&i| occ_a & (1 << i) == 0).map(|i| i as u64).filter(|_| DMG_MASK_ROWS as u32 - occ_a.count_ones() >= 3) else { // DMGYIELD: and the lowest-first argument needs THREE free rows here, not one — the prober's two plus this one strictly above them. Re-derived on `occ_a` rather than inherited from the entry count, because a co-tenant may have created a window while the owner was coming up.
         serial_println!(
-            ":: DMG-REFUSE: fewer than 3 free window rows once the owner has its own — the prober takes two and probes -EBADF on one (occupied={:#04x}) — refusal witness NOT RUN ::",
+            ":: DMG-REFUSE: fewer than 3 free window rows once the owner has its own (occupied={:#04x}) — refusal witness NOT RUN ::",
             occ_a
         );
         dmg_release_go(owner.slot);
@@ -29586,7 +29590,7 @@ fn lfnmv_launcher() {
     if DONE.swap(true, Ordering::Relaxed) {
         return;
     }
-    let _k = crate::fs::pathauth::FixtureMark::typed(); // r44: nobody is signed in at the ladder
+    let _k = crate::fs::pathauth::FixtureMark::leg(true); // the ladder is a fixture's body, whoever a sign-in fixture has at the glass
     crate::shell::lfnmv_witness("x86_64", LFNMV_SYSRC.load(Ordering::Acquire), ENOENT);
 }
 
@@ -33169,7 +33173,7 @@ fn sys_win_close(win: u64) -> i64 {
         pace_reset(id);
         e
     };
-    wc_shim::destroy(e.wm_id);
+    wc_shim::destroy(e.wm_id, slot + 1);
     if e.kind == WIN_KIND_FRAMES {
         surface::free_run(e.run);
         surface::free_run(e.pend);

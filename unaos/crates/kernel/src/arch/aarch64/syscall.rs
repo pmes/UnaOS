@@ -12888,7 +12888,7 @@ fn sys_win_close(win: u64) -> i64 {
         Ok(v) => v,
         Err(err) => return err,
     };
-    let slot = (asid - 1) as usize; let mut runs = (0usize, 0usize);
+    let slot = (asid - 1) as usize; let runs;
     let wm_id = {
         let _irq = IrqGuard::mask_save();
         let mut t = WINDOWS.lock();
@@ -12898,13 +12898,13 @@ fn sys_win_close(win: u64) -> i64 {
         let e = t[id];
         if e.kind != WIN_KIND_FRAMES { unsafe { super::uslots::unmap_slot_fb_win(slot, e.rslot as usize, e.pages as usize) } }; // BIGWIN (condition 6): a frames row's number is no region slot; its leaves go with its run
         fb_info_clear_win(slot, e.rslot as usize);
-        t[id] = WinEntry::FREE; (runs.0, runs.1) = (e.run, e.pend);
+        t[id] = WinEntry::FREE; runs = (e.run, e.pend);
         e.wm_id
     };
     // WC-INT: `video::wm::close`. Deliberately OUTSIDE the `WINDOWS` hold — `wm::close` runs a drain barrier
     // that spins until in-flight composites finish, and the surface it is draining has just been unmapped
     // above, so the drain must not be nested inside the lock a racing presenter may be waiting on.
-    wc_shim::destroy(wm_id); crate::video::wm::surface::free_run(runs.0); crate::video::wm::surface::free_run(runs.1); // BIGWIN (condition 1): the entry is out, the wm row is clear, only now the runs
+    wc_shim::destroy(wm_id, asid); crate::video::wm::surface::free_run(runs.0); crate::video::wm::surface::free_run(runs.1); // BIGWIN (condition 1): the entry is out, the wm row is clear, only now the runs
     { #[cfg(feature = "orintenant")] super::display_tegra::orin_tenant_note_close(asid, win); 0 } // ORIN-TENANT: the owner-close wire witness, after the WINDOWS release and the wm drain above. Line-NEUTRAL per this file's PANIC-Location rule.
 }
 
@@ -12934,8 +12934,8 @@ pub fn win_close_asid(asid: u64) {
         }
     }
     // WC-INT: outside the `WINDOWS` hold, for the drain-barrier reason spelled out in `sys_win_close`.
-    for &wm_id in closed.iter() {
-        wc_shim::destroy(wm_id);
+    for id in closed {
+        wc_shim::destroy(id, asid);
     }
     crate::video::wm::close_owner(asid); // BIGWIN: the belt for a row whose entry a racing close already took out; before `sweep`, which frees what a row could still show
     crate::video::wm::surface::sweep(slot); // BIGWIN (condition 1): entries out, wm rows clear: every surface run the slot still names goes back, before `slot_end` reads its books
@@ -13020,8 +13020,9 @@ mod wc_shim {
     }
 
     /// `video::wm::close`. Runs a drain barrier, so every caller invokes it with `WINDOWS` RELEASED.
-    pub fn destroy(id: WinId) {
-        if id != WIN_NONE {
+    /// Only a row that is still `owner`'s is closed: a Log Out may have closed it and the id be another window's (SR10996).
+    pub fn destroy(id: WinId, owner: u64) {
+        if wm::owner_of(id) == Some(owner) {
             wm::close(id);
         }
     }
