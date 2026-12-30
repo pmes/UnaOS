@@ -2320,7 +2320,6 @@ fn fetch_css_text(u: String, everywhere: bool, done: impl FnOnce(Option<String>)
     std::thread::Builder::new()
         .name("aether-link-css".into())
         .spawn(move || {
-            use std::io::Read;
             let text = (|| -> Option<String> {
                 let client = crate::net::blocking_client_builder(ctx).timeout(std::time::Duration::from_secs(30)).build().ok()?;
                 let mut resp = client.get(&u).send().ok()?; note_link_redirect(&u, &resp.url().to_string());
@@ -2328,9 +2327,7 @@ fn fetch_css_text(u: String, everywhere: bool, done: impl FnOnce(Option<String>)
                 if !(200..300).contains(&resp.status().as_u16()) || !css {
                     return None;
                 }
-                let mut body = Vec::new();
-                resp.read_to_end(&mut body).ok()?;
-                (body.len() <= 10 << 20).then(|| String::from_utf8(body).ok()).flatten()
+                String::from_utf8(crate::net::read_within(&mut resp, crate::net::MAX_BODY).ok()?).ok()
             })();
             if text.is_none() {
                 crate::ledger::record_css(&format!("stylesheet-fetch-failed:{u}"));

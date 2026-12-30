@@ -21,12 +21,12 @@ const MB: usize = 192;
 /// have filled the memory first: the ceiling alone does not tell.
 static SENT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Runs `road` over an endless answer; what was taken of it stays by the 10 MiB such a response may be (and what lies in the sockets).
-fn stops(test: &str, road: impl FnOnce(String)) {
+/// Runs `road` over an endless answer; what was taken of it stays by the `cap` MiB of that road (and what lies in the sockets).
+fn stops(test: &str, cap: usize, road: impl FnOnce(String)) {
     within(test, 45, MB, Vec::new, |_| {
         road(serve());
         let sent = SENT.load(std::sync::atomic::Ordering::Relaxed) >> 20;
-        assert!(sent <= 32, "{sent} MiB were taken");
+        assert!(sent <= cap + 16, "{sent} MiB were taken where {cap} may be");
     });
 }
 
@@ -42,17 +42,31 @@ fn serve() -> String {
                 let n = c.read(&mut b).unwrap_or(0);
                 let path = String::from_utf8_lossy(&b[..n]).split(' ').nth(1).unwrap_or("/").to_string();
                 let kind = [(".css", "text/css"), (".js", "text/javascript"), (".png", "image/png")].iter().find(|k| path.ends_with(k.0)).map_or("text/html", |k| k.1);
-                let head = match path.as_str() {
+                let bare = path.split('?').next().unwrap();
+                if bare == "/big.png" {
+                    let mut png = pixel_core::png::encode::encode_rgba(1024, 1024, &[200; 4 << 20]).unwrap();
+                    png.resize(6 << 20, 0); // what stands behind the end is not read
+                    let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", png.len()).as_bytes());
+                    let _ = c.write_all(&png);
+                    return;
+                }
+                let head = match bare {
                     "/film" => "206 Partial Content\r\nContent-Range: bytes 0-1048575/1048576\r\n",
                     "/turn" => "302 Found\r\nLocation: /s/x.png\r\n",
                     _ => "200 OK\r\n",
                 };
                 let _ = c.write_all(format!("HTTP/1.1 {head}Content-Type: {kind}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").as_bytes());
-                let whole: &[u8] = match path.as_str() {
+                let whole: &[u8] = match bare {
                     "/s/x.css" => b"p { color: red }",
                     "/s/x.js" => b"var ran = 1;",
                     "/s/x.png" => include_bytes!("data/clean/dot.png"),
+                    "/long.vtt" => {
+                        let _ = c.write_all(b"WEBVTT\n\n");
+                        return (0..176).for_each(|_| _ = c.write_all(&[b' '; 65536])); // 11 MiB
+                    }
                     "/film" | "/turn" | "/x.css" | "/x.js" | "/x.png" => {
+                        // What a reader that keeps the beginning would show.
+                        let _ = c.write_all(if bare == "/x.css" { b"body { color: rgb(1, 2, 3) }" } else { b"var ran = 1;" });
                         while c.write_all(&[b' '; 65536]).is_ok() {
                             SENT.fetch_add(65536, std::sync::atomic::Ordering::Relaxed);
                         }
@@ -71,11 +85,16 @@ fn serve() -> String {
 fn page(at: &str, script: &str) -> String {
     aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "sizes_roads");
     let mut e = AetherEngine::new();
-    e.load_html(&format!("{at}/p"), &format!("<!doctype html><body><script>var out = ''; var ask = (t, k, u) => {{ var e = document.createElement(t); e.onload = () => out = 'load'; e.onerror = () => out = 'error'; if (t == 'link') e.rel = 'stylesheet'; e[k] = u; document.body.append(e); }}; {script}</script>"), true);
+    e.load_html(&format!("{at}/p"), &format!("<!doctype html><body><script>var out = ''; var ask = (t, k, u, c) => {{ var e = document.createElement(t); if (c) e.setAttribute('crossorigin', c); e.onload = () => out = 'load'; e.onerror = () => out = 'error'; if (t == 'link') e.rel = 'stylesheet'; e[k] = u; document.body.append(e); }}; {script}</script>"), true);
     let end = Instant::now() + Duration::from_secs(40);
     while Instant::now() < end {
         e.tick();
         e.render_frame();
+        for m in e.take_media_requests() {
+            if let bandy::SMessage::MediaError { .. } = m {
+                e.on_media_message(&m); // it goes over the bus and comes back
+            }
+        }
         let said = e.js_engine.as_mut().unwrap().eval_string("out").unwrap();
         if !said.is_empty() {
             return said;
@@ -108,49 +127,105 @@ fn small_answers_are_read_on_every_road() {
     within("small_answers_are_read_on_every_road", 60, MB, Vec::new, |_| {
         let at = serve();
         assert!(lazy(&at, None, "/s/x.png") && lazy(&at, Some("anonymous"), "/s/x.png"));
-        assert_eq!(page(&at, "ask('link', 'href', '/s/x.css')"), "load");
-        assert_eq!(page(&at, "ask('script', 'src', '/s/x.js')"), "load");
+        for asked in ["ask('link', 'href', '/s/x.css')", "ask('script', 'src', '/s/x.js')", "ask('img', 'src', '/s/x.png')", "ask('img', 'src', '/s/x.png', 'anonymous')"] {
+            assert_eq!(page(&at, asked), "load", "{asked}");
+        }
     });
 }
 
 #[test]
-#[ignore = "red: LEDGER SR2106"]
 fn a_lazy_picture_that_never_ends_is_refused() {
-    stops("a_lazy_picture_that_never_ends_is_refused", |at| assert!(!lazy(&at, None, "/x.png")));
+    stops("a_lazy_picture_that_never_ends_is_refused", 64, |at| assert!(!lazy(&at, None, "/x.png")));
 }
 
 /// The road of SR2022, which came to trunk after SR2078's cure: it counts, but to a film's gigabyte, and in memory.
 #[test]
-#[ignore = "red: LEDGER SR2106"]
 fn a_picture_asked_for_with_cors_that_never_ends_is_refused() {
-    stops("a_picture_asked_for_with_cors_that_never_ends_is_refused", |at| assert!(!lazy(&at, Some("anonymous"), "/x.png")));
+    stops("a_picture_asked_for_with_cors_that_never_ends_is_refused", 64, |at| assert!(!lazy(&at, Some("anonymous"), "/x.png")));
 }
 
 #[test]
-#[ignore = "red: LEDGER SR2106"]
 fn a_sheet_a_script_adds_that_never_ends_is_refused() {
-    stops("a_sheet_a_script_adds_that_never_ends_is_refused", |at| assert_eq!(page(&at, "ask('link', 'href', '/x.css')"), "error"));
+    stops("a_sheet_a_script_adds_that_never_ends_is_refused", 4, |at| assert_eq!(page(&at, "ask('link', 'href', '/x.css')"), "error"));
 }
 
 #[test]
-#[ignore = "red: LEDGER SR2106"]
 fn a_script_a_script_adds_that_never_ends_is_refused() {
-    stops("a_script_a_script_adds_that_never_ends_is_refused", |at| assert_eq!(page(&at, "ask('script', 'src', '/x.js')"), "error"));
+    stops("a_script_a_script_adds_that_never_ends_is_refused", 4, |at| assert_eq!(page(&at, "ask('script', 'src', '/x.js')"), "error"));
 }
 
 #[test]
-#[ignore = "red: LEDGER SR2106"]
 fn a_workers_script_that_never_ends_is_refused() {
-    stops("a_workers_script_that_never_ends_is_refused", |at| {
+    stops("a_workers_script_that_never_ends_is_refused", 4, |at| {
         assert_eq!(page(&at, "try { var w = new Worker('/x.js'); w.onerror = () => out = 'error' } catch (x) { out = 'error' }"), "error");
+    });
+}
+
+/// What a page is told of a picture that is refused: `error`, on both roads, as Chromium tells it of a load that failed; it is not shown, and has no size.
+#[test]
+fn a_refused_picture_is_an_error_to_the_page() {
+    stops("a_refused_picture_is_an_error_to_the_page", 64, |at| assert_eq!(page(&at, "ask('img', 'src', '/x.png')"), "error"));
+}
+
+#[test]
+fn a_picture_refused_with_cors_is_an_error_to_the_page() {
+    stops("a_picture_refused_with_cors_is_an_error_to_the_page", 64, |at| assert_eq!(page(&at, "ask('img', 'src', '/x.png', 'anonymous')"), "error"));
+}
+
+/// Nothing of a refused answer is used: no rule of the sheet, no statement of the script, no size of the picture.
+#[test]
+fn the_beginning_of_a_refused_answer_is_not_used() {
+    let all = "var n = 3, no = () => { if (!--n) out = [typeof ran, getComputedStyle(document.body).color == 'rgb(1, 2, 3)', i.naturalWidth, i.complete].join(' ') }; var i = document.createElement('img'), l = document.createElement('link'), s = document.createElement('script'); \
+        for (const e of [i, l, s]) { e.onerror = no; e.onload = () => out = 'loaded ' + e.tagName; } l.rel = 'stylesheet'; l.href = '/x.css'; i.src = '/x.png'; s.src = '/x.js'; document.body.append(i, l, s)";
+    stops("the_beginning_of_a_refused_answer_is_not_used", 78, |at| assert_eq!(page(&at, all), "undefined false 0 true"));
+}
+
+/// A film's subtitles are read whole into memory once they are here: no more of them than of a sheet.
+#[test]
+fn a_text_track_past_its_room_is_an_error() {
+    within("a_text_track_past_its_room_is_an_error", 45, MB, Vec::new, |_| {
+        aether::media::set_cache_dir(&std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sizes_roads_text_{}", std::process::id())));
+        let ask = "var v = document.createElement('video'), t = document.createElement('track'); t.onload = () => out = 'load'; t.onerror = () => out = 'error'; t.src = '/long.vtt'; t.default = true; v.append(t); document.body.append(v); t.track.mode = 'showing'";
+        assert_eq!(page(&serve(), ask), "error");
+    });
+}
+
+/// The film's element has its `error` too, on both roads; and a text track that never ends.
+#[test]
+fn a_refused_film_is_an_error_to_the_page() {
+    stops("a_refused_film_is_an_error_to_the_page", 1, |at| {
+        aether::media::set_cache_dir(&std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sizes_roads_film_{}", std::process::id())));
+        assert_eq!(page(&at, "ask('video', 'src', '/film')"), "error");
+        assert_eq!(page(&at, "ask('video', 'src', '/film?2', 'anonymous')"), "error");
+    });
+}
+
+/// SR2117: the pictures of one page are held together to nothing. Fifty lazy ones, each a file of 6 MiB and 1,024 by 1,024 decoded.
+#[test]
+#[ignore = "red: LEDGER SR2117"]
+fn the_pictures_of_a_page_are_held_together() {
+    within("the_pictures_of_a_page_are_held_together", 120, 4096, Vec::new, |_| {
+        let at = serve();
+        aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "sizes_roads");
+        let mut e = AetherEngine::new();
+        e.load_html(&format!("{at}/p"), "<!doctype html><p>x</p>", true);
+        let held = |k: &str| std::fs::read_to_string("/proc/self/status").unwrap().lines().find_map(|l| l.strip_prefix(k)?.trim().trim_end_matches(" kB").parse::<usize>().ok()).unwrap() >> 10;
+        let before = held("VmRSS:");
+        (0..50).for_each(|k| aether::images::request_lazy(&format!("{at}/big.png?{k}")));
+        let (mut n, end) = (0, Instant::now() + Duration::from_secs(100));
+        while n < 50 && Instant::now() < end {
+            n += aether::images::take_lazy_loaded();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let (most, after) = (held("VmHWM:") - before, held("VmRSS:") - before);
+        assert!(n == 50 && most <= 64, "{n} pictures, 300 MiB of files, 200 decoded: {most} MiB at the most, {after} after");
     });
 }
 
 /// A film is asked for a mebibyte at a time; the part that comes is read whole, whatever was asked.
 #[test]
-#[ignore = "red: LEDGER SR2106"]
 fn a_films_part_that_never_ends_is_refused() {
-    stops("a_films_part_that_never_ends_is_refused", |at| {
+    stops("a_films_part_that_never_ends_is_refused", 1, |at| {
         let to = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sizes_roads_{}", std::process::id()));
         assert!(aether::media::fetch_to_cache(&format!("{at}/film"), &to, 1 << 20, aether::security::RequestContext::none()).is_err());
     });

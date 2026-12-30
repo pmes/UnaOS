@@ -80,16 +80,13 @@ pub fn fetch_script(url: &str, module: bool, crossorigin: Option<&str>, integrit
             timeout_ms: 10_000,
         };
         let r = std::thread::spawn(move || -> Result<(String, bool), String> {
-            let ex = crate::api::fetch::policed_send(&req, &ctx)?;
+            let mut ex = crate::api::fetch::policed_send(&req, &ctx)?;
             let status = ex.resp.status().as_u16();
             if !(200..300).contains(&status) {
                 return Err(format!("HTTP {status} for {}", req.url));
             }
             let opaque = ex.kind == "opaque";
-            let bytes = ex.resp.bytes().map_err(|e| e.to_string())?;
-            if bytes.len() > 4 * 1024 * 1024 {
-                return Err(format!("{}: script larger than 4 MiB", req.url));
-            }
+            let bytes = crate::net::read_within(&mut ex.resp, crate::net::SCRIPT_MAX).map_err(|e| format!("{}: script {e}", req.url))?;
             if !ctx.integrity.is_empty() {
                 crate::security::sri::check(&ctx.integrity, &bytes, !opaque).map_err(|e| {
                     crate::security::refusal("sri", &req.url, &format!("Failed to find a valid digest in the 'integrity' attribute for resource '{}': {e}. The resource has been blocked.", req.url), None)
@@ -201,7 +198,7 @@ pub fn fetch_worker_script_full(url: &str, ctx: &crate::security::RequestContext
     };
     let ctx = ctx.clone();
     std::thread::spawn(move || -> Result<(String, String, Vec<(String, String)>), String> {
-        let ex = crate::api::fetch::policed_send(&req, &ctx)?;
+        let mut ex = crate::api::fetch::policed_send(&req, &ctx)?;
         let status = ex.resp.status().as_u16();
         if !(200..300).contains(&status) {
             return Err(format!("HTTP {status} for {}", req.url));
@@ -221,10 +218,7 @@ pub fn fetch_worker_script_full(url: &str, ctx: &crate::security::RequestContext
         if ex.kind == "opaque" {
             headers.push((OPAQUE.into(), String::new())); // SR2015
         }
-        let bytes = ex.resp.bytes().map_err(|e| e.to_string())?;
-        if bytes.len() > 4 * 1024 * 1024 {
-            return Err(format!("{}: script larger than 4 MiB", req.url));
-        }
+        let bytes = crate::net::read_within(&mut ex.resp, crate::net::SCRIPT_MAX).map_err(|e| format!("{}: script {e}", req.url))?;
         Ok((String::from_utf8_lossy(&bytes).into_owned(), ctype, headers))
     })
     .join()

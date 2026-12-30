@@ -390,22 +390,16 @@ pub fn fetch_to_cache(src: &str, dest: &Path, chunk: u64, ctx: crate::security::
             206 => {
                 rep.ranged = true;
                 let cr = resp.headers().get(http::header::CONTENT_RANGE).and_then(content_range);
-                let Some((a, _b, total)) = cr else { return Err(format!("{src}: 206 without a Content-Range")) };
+                let Some((a, b, total)) = cr else { return Err(format!("{src}: 206 without a Content-Range")) };
                 if a != have {
                     return Err(format!("{src}: asked for byte {have}, got a range from {a}"));
                 }
-                let mut body = Vec::new();
-                resp.read_to_end(&mut body).map_err(|e| format!("{src}: {e}"))?;
-                file.write_all(&body).map_err(|e| e.to_string())?;
-                have += body.len() as u64;
-                if have > FETCH_MAX {
-                    return Err(format!("{src}: larger than the {} MiB cache limit", FETCH_MAX >> 20));
-                }
+                let n = leave::pieces(|| resp.chunk().map_err(|e| e.to_string()), &mut file, &mut have, b.saturating_add(1)).map_err(|e| format!("{src}: {e}"))?;
                 let done = match total {
                     Some(t) => have >= t,
-                    None => (body.len() as u64) < chunk,
+                    None => n < chunk,
                 };
-                if done || body.is_empty() {
+                if done || n == 0 {
                     break;
                 }
             }

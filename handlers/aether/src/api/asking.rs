@@ -17,7 +17,29 @@ pub(crate) struct Asking {
 pub(crate) struct Given {
     pub status: u16,
     pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
+    body: Body,
+}
+
+enum Body {
+    Whole(Option<Vec<u8>>),
+    Net(gneiss_pal::api::http::blocking::Response),
+}
+
+impl Given {
+    /// The next piece as it comes; None at the end.
+    pub fn next(&mut self) -> Result<Option<Vec<u8>>, String> {
+        match &mut self.body {
+            Body::Whole(b) => Ok(b.take()),
+            Body::Net(r) => r.chunk().map_err(|e| e.to_string()),
+        }
+    }
+    /// The whole of it, if it is no more than `cap` (LEDGER SR2106).
+    pub fn whole(self, cap: usize) -> Result<Vec<u8>, String> {
+        match self.body {
+            Body::Whole(b) => b.filter(|b| b.len() <= cap).ok_or(format!("larger than {} MiB", cap >> 20)),
+            Body::Net(mut r) => crate::net::read_within(&mut r, cap),
+        }
+    }
 }
 
 impl Asking {
@@ -39,21 +61,14 @@ impl Asking {
             use crate::workers::sw::{SwAnswer, SwRequest};
             match h.fetch(&SwRequest { method: "GET", url, headers: &headers[..headers.len().min(1)], body: &[], client: *client, mode: &self.ctx.mode, destination: &self.ctx.destination }) {
                 SwAnswer::Respond(r) if r.kind == "opaque" => return Err("an answer that may not be read".into()),
-                SwAnswer::Respond(r) => return Ok(Given { status: r.status, headers: r.headers, body: r.body }),
+                SwAnswer::Respond(r) => return Ok(Given { status: r.status, headers: r.headers, body: Body::Whole(Some(r.body)) }),
                 SwAnswer::Error(e) => return Err(e),
                 SwAnswer::Network => {}
             }
         }
         let req = HttpReq { method: "GET".into(), url: url.to_string(), headers, body: Vec::new(), redirect: "follow".into(), timeout_ms: 0 };
-        let mut ex = policed_send(&req, &self.ctx)?;
-        let mut body = Vec::new();
-        while let Some(c) = ex.resp.chunk().map_err(|e| e.to_string())? {
-            body.extend_from_slice(&c);
-            if body.len() as u64 > crate::media::FETCH_MAX {
-                return Err("larger than what is kept".into());
-            }
-        }
+        let ex = policed_send(&req, &self.ctx)?;
         let headers = ex.resp.headers().iter().map(|(k, v)| (k.to_ascii_lowercase(), v.to_string())).collect();
-        Ok(Given { status: ex.resp.status().as_u16(), headers, body })
+        Ok(Given { status: ex.resp.status().as_u16(), headers, body: Body::Net(ex.resp) })
     }
 }
