@@ -109,10 +109,16 @@ pub(crate) fn picture(p: &Picture) -> u64 {
     planes as u64 + p.motion.len() as u64 * BLOCK + p.sao.len() as u64 * TREE + p.slices.len() as u64 * SLICE_BYTES
 }
 
-/// The bytes of the frame `n` samples go out as, at most: a byte each, and above 8 bits as decoded beside that.
+/// The bytes of the frame `n` samples go out as, at most: a byte each, above 8 bits as decoded beside that, and [`FRAME`].
 pub(crate) fn shown(n: u64, deep: bool) -> u64 {
-    if deep { 3 * n } else { n }
+    (if deep { 3 * n } else { n }) + FRAME
 }
+
+/// A slot in the list of the frames that wait: the [`Frame`] itself, with the heads of its buffers (SR10787).
+pub(crate) const SLOT: u64 = size_of::<Frame>() as u64;
+/// What a frame holds beside its samples: its slot, and for each of its six buffers at most 32 bytes of the heap's own (a head and the rounding: glibc's
+/// smallest piece is 32 bytes, for one). A picture of one sample was counted as one byte, and held some two hundred.
+pub(crate) const FRAME: u64 = SLOT + 6 * 32;
 
 /// What `hold_total` does not ask: that the live heap has `n` bytes now, for buffers that are taken infallibly.
 pub(crate) fn live(m: &Meter, n: u64) -> Result<(), Refused> {
@@ -133,12 +139,12 @@ pub(crate) fn made(sps: &Sps, c: ChromaFormat) -> u64 {
     samples(sps.width as u64 * sps.height as u64, c) * 2 + (ctbs << (2 * (sps.log2_ctb - 2))) * BLOCK + ctbs * TREE
 }
 
-/// The bytes of a frame given out.
+/// The bytes of a frame that waits: what [`shown`] asked for, by its own planes.
 pub(crate) fn frame(f: &Frame) -> u64 {
     #[cfg(test)]
     MEASURED.with(|m| m.set(m.get() + 1));
     let wide = f.planes16.as_ref().map_or(0, |p| p.iter().map(|p| p.len() * 2).sum::<usize>());
-    (f.planes.iter().map(|p| p.len()).sum::<usize>() + wide) as u64
+    (f.planes.iter().map(|p| p.len()).sum::<usize>() + wide) as u64 + FRAME
 }
 
 #[cfg(test)]

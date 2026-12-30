@@ -233,7 +233,7 @@ impl Dpb {
         self.pics.retain(|p| p.output_needed || p.is_ref());
     }
 
-    fn waiting(&self) -> usize {
+    pub(crate) fn waiting(&self) -> usize {
         self.pics.iter().filter(|p| p.output_needed).count()
     }
 

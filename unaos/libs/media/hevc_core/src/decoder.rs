@@ -550,7 +550,7 @@ impl Decoder {
         let n = limits::samples(size, chroma);
         self.settle();
         // This picture with its scans, and beside it the copy SAO reads and the frame going out: before the first is made.
-        let need = limits::made(&sps, chroma) + limits::beside(n, sps.bit_depth_luma.max(sps.bit_depth_chroma) > 8);
+        let need = limits::made(&sps, chroma) + limits::beside(n, sps.bit_depth_luma.max(sps.bit_depth_chroma) > 8) + self.out.growth(self.dpb.waiting() + 1);
         self.dpb.meter.hold_total(self.held_bytes() + need)?;
         limits::live(&self.dpb.meter, need)?;
         self.dpb.film.spend(size * (limits::PASSES + self.dpb.forward.len() as u64))?;

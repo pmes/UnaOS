@@ -30,7 +30,7 @@ impl Out {
 
     pub fn push(&mut self, f: Frame) {
         self.enters(&f);
-        self.frames.push_back(f); // bounded: one a picture, asked of the meter with its frame in `start_picture`
+        self.frames.push_back(f); // bounded: `start_picture` asks the meter for a frame's samples and slot, and for the list's growth
     }
 
     pub fn pop(&mut self) -> Option<Frame> {
@@ -41,28 +41,38 @@ impl Out {
 
     /// Every frame, in output order; none is left.
     pub fn take(&mut self) -> Vec<Frame> {
-        self.bytes = 0;
-        self.frames.drain(..).collect() // bounded: by the frames already here
+        let v = self.frames.drain(..).collect(); // bounded: by the frames already here
+        self.clear();
+        v
     }
 
     pub fn clear(&mut self) {
-        self.bytes = 0;
-        self.frames.clear();
+        *self = Self::default(); // the list's room too
     }
 
     pub fn is_empty(&self) -> bool {
         self.frames.is_empty()
     }
 
-    /// The bytes of the frames that wait here.
+    /// The bytes of the frames that wait here, and of the slots that are free: the list grows by doubling, and stays as it is when frames are taken one by one.
     pub fn bytes(&self) -> u64 {
-        self.bytes
+        self.bytes + self.free()
+    }
+
+    fn free(&self) -> u64 {
+        (self.frames.capacity() - self.frames.len()) as u64 * limits::SLOT
+    }
+
+    /// The bytes the list's next growth takes, if `more` frames need one: the old list is there until the new one is made.
+    pub(crate) fn growth(&self, more: usize) -> u64 {
+        let (n, cap) = (self.frames.len() + more, self.frames.capacity());
+        if n <= cap { 0 } else { n.max(2 * cap).max(4) as u64 * limits::SLOT }
     }
 
     /// The same by going through them all: for tests, which compare.
     #[cfg(test)]
     pub(crate) fn walked(&self) -> u64 {
-        self.frames.iter().map(limits::frame).sum()
+        self.frames.iter().map(limits::frame).sum::<u64>() + self.free()
     }
 }
 

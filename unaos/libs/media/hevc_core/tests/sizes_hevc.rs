@@ -10,7 +10,7 @@ mod common;
 mod sizes_kit;
 use common::{BitWriter, CabacEnc, PpsCfg, SpsCfg, nal, pps, sps, vps};
 use hevc_core::{Budget, Decoder, Error, Refused};
-use sizes_kit::within;
+use sizes_kit::{live, within};
 
 #[global_allocator]
 static A: sizes_kit::Capped = sizes_kit::Capped;
@@ -683,5 +683,62 @@ fn two_picture_orders_at_the_ends_do_not_wrap() {
         assert_eq!(said.split_off(said.len() - 2), [past.clone(), past]);
         assert!(said.iter().all(|r| r.is_ok()) && shown == 16_386, "{shown} shown");
         assert_eq!(d.take_generated_refs(), [-(1 << 29)]);
+    });
+}
+
+// ---- HEVCJOIN (LEDGER SR10787): the frames that wait ----
+
+/// `n` pictures in one sample of length-prefixed units, each 8 by 8, grey, and cut to one sample.
+fn tiny(n: usize) -> Vec<u8> {
+    let cfg = SpsCfg { width: 8, height: 8, log2_ctb: 4, log2_max_tb: 3, chroma_format_idc: 0, conf_win: Some([0, 7, 0, 7]), ..Default::default() };
+    let mut e = CabacEnc::new(common::idr_slice_header(false, false, false, true), 0, 26);
+    e.part_mode_2nx2n();
+    e.prev_intra(true);
+    e.mpm_idx(1);
+    e.cbf_luma(0, false);
+    let pic = nal(19, &e.finish().out);
+    let mut s = Vec::new();
+    let mut put = |u: &[u8]| {
+        let u = hevc_core::nal::annexb_units(u)[0];
+        s.extend((u.len() as u32).to_be_bytes());
+        s.extend(u);
+    };
+    put(&vps(false));
+    put(&sps(&cfg));
+    put(&pps(&PpsCfg { init_qp: 26, deblocking_disabled: true, ..Default::default() }));
+    (0..n).for_each(|_| put(&pic));
+    s
+}
+
+/// A frame of one sample was counted as one byte. It is counted as what it holds: the bytes asked of the allocator, and what the process grows by, which
+/// has the heap's own bytes in it; and not many times that.
+#[test]
+fn a_tiny_frame_that_waits_is_counted_whole() {
+    const N: usize = 200_000;
+    let resident = || std::fs::read_to_string("/proc/self/statm").ok()?.split(' ').nth(1)?.parse::<u64>().ok().map(|n| n * 4096);
+    within("a_tiny_frame_that_waits_is_counted_whole", 60, 512, || tiny(N), |b| {
+        let mut d = Decoder::new(Budget::for_host_of(4 << 30));
+        let (was, before, empty) = (resident(), live(), d.held_bytes());
+        d.decode_sample(b).unwrap();
+        d.flush();
+        let (counted, asked) = (d.held_bytes() - empty, (live() - before) as u64);
+        let grown = resident().zip(was).map(|(a, b)| a - b);
+        eprintln!("TINY {N} frames: counted {counted}, asked of the allocator {asked}, the process grew by {grown:?}");
+        assert!(counted >= asked && counted >= N as u64 * size_of::<hevc_core::Frame>() as u64);
+        if let Some(g) = grown {
+            assert!(counted >= g && counted <= 4 * g);
+        }
+        assert_eq!(d.take_frames().len(), N);
+    });
+}
+
+/// So a room of 8 MB ends such a sample, and the process stays under twice that.
+#[test]
+fn tiny_frames_fill_a_room() {
+    within("tiny_frames_fill_a_room", 60, 16, || tiny(200_000), |b| {
+        let mut d = Decoder::new(Budget::for_host_of(4 << 30).with_bytes(8 << 20));
+        assert_eq!(d.decode_sample(b), Err(Error::Refused(Refused::Bytes)));
+        d.flush();
+        assert!(d.held_bytes() <= 8 << 20 && d.take_frames().len() > 1000);
     });
 }
