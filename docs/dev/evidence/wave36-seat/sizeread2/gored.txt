@@ -102,3 +102,8 @@ GORED image.rs: '(w as u64 + 64).saturating_mul(ht as u64 + 64)' -> '(w as u64).
     test a_photo_is_decoded_in_its_boxs_room ... FAILED
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
     reverted, bytes equal: True
+
+GORED strip.rs: '(window_frames(info.rate, caps) as u64 * 1_000_000 / info.rate as u64) as u32' -> 'caps.window_ms * 1000'
+    test a_strip_is_drawn_at_any_rate ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 3.81s
+    reverted, bytes equal: True
