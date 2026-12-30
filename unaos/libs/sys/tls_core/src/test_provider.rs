@@ -221,9 +221,9 @@ impl CryptoProvider for RustCryptoProvider {
     }
 }
 
-fn rsa_key(n: &[u8], e: &[u8]) -> Result<rsa::RsaPublicKey, CryptoError> {
+fn rsa_key(n: &[u8], e: &[u8]) -> Result<rsa::PublicKey, CryptoError> {
     let bits = (n.len() * 8) as u32;
     let n = rsa::BoxedUint::from_be_slice(n, bits).map_err(|_| CryptoError::BadKey)?;
     let e = rsa::BoxedUint::from_be_slice(e, (e.len() * 8).max(64) as u32).map_err(|_| CryptoError::BadKey)?;
-    rsa::RsaPublicKey::new(n, e).map_err(|_| CryptoError::BadKey)
+    rsa::PublicKey::new(n, e).map_err(|_| CryptoError::BadKey)
 }
