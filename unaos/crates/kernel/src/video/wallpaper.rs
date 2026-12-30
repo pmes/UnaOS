@@ -370,6 +370,10 @@ impl<T> Road<T> {
         }
         self.runs.store(false, Ordering::Release);
     }
+    /// Something is asked for that no job has taken yet.
+    pub fn owes(&self) -> bool {
+        self.owed.load(Ordering::Acquire)
+    }
     pub fn busy(&self) -> bool {
         self.runs.load(Ordering::Acquire) || self.owed.load(Ordering::Acquire)
     }

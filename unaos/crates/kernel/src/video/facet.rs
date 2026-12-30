@@ -1123,6 +1123,10 @@ pub fn service() {
     let busy = OPENS.pass();
     let waits = OPENS.waiting();
     if busy && waits.is_none() {
+        // a request no job has taken yet, and another task's pass is with it: the keys for what is up wait for the next one
+        if OPENS.owes() {
+            cmds.into_iter().filter(|c| !matches!(c, Cmd::Next | Cmd::Prev | Cmd::Delete)).for_each(push_cmd);
+        }
         return;
     }
     cmds.into_iter().for_each(apply); // (what is up is the person's until another begins to be opened)
