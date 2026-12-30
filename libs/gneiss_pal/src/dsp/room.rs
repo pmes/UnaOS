@@ -5,30 +5,56 @@
 //! held any. Pictures decoded side by side, and the films beside them, share it, so none is promised what another has.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
 use budget_core::{Account, Allowance, Budget, Live};
 
 static ROOM: Account = Account::new();
 
-thread_local!(static STOP: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) });
+/// Who asks for pictures, a page or a window: whether it has gone, and how long its pictures have waited for memory.
+#[derive(Default)]
+pub struct Asker {
+    gone: AtomicBool,
+    waited_ms: AtomicU64,
+}
+
+impl Asker {
+    /// All the waiting for memory one asker has, ms, however many its pictures are.
+    pub const WAIT_MS: u64 = 30_000;
+
+    /// One who does not wait for memory at all: a thread that shows a window.
+    pub fn at_once() -> Arc<Asker> {
+        Arc::new(Asker { waited_ms: AtomicU64::new(Self::WAIT_MS), ..Default::default() })
+    }
+
+    /// Nobody waits for them any more.
+    pub fn leave(&self) {
+        self.gone.store(true, Relaxed);
+    }
+
+    pub fn gone(&self) -> bool {
+        self.gone.load(Relaxed)
+    }
+}
+
+thread_local!(static ASKER: RefCell<Option<Arc<Asker>>> = const { RefCell::new(None) });
 
 /// Whether whoever asked this thread for a picture has gone.
 pub fn stopped() -> bool {
-    STOP.with(|s| s.borrow().as_ref().is_some_and(|s| s.load(Relaxed)))
+    ASKER.with(|a| a.borrow().as_ref().is_some_and(|a| a.gone()))
 }
 
-/// `f`, its decoders ending with a refusal soon after `stop` is set.
-pub fn until<T>(stop: &Arc<AtomicBool>, f: impl FnOnce() -> T) -> T {
-    struct Back(Option<Arc<AtomicBool>>);
+/// `f` for `asker`: its decoders end with a refusal soon after [`Asker::leave`].
+pub fn until<T>(asker: &Arc<Asker>, f: impl FnOnce() -> T) -> T {
+    struct Back(Option<Arc<Asker>>);
     impl Drop for Back {
         fn drop(&mut self) {
-            STOP.with(|s| *s.borrow_mut() = self.0.take());
+            ASKER.with(|a| *a.borrow_mut() = self.0.take());
         }
     }
-    let _back = Back(STOP.with(|s| s.borrow_mut().replace(stop.clone())));
+    let _back = Back(ASKER.with(|a| a.borrow_mut().replace(asker.clone())));
     f()
 }
 
@@ -40,36 +66,60 @@ pub fn host() -> Budget {
     b.with_live(Live { free: || usize::MAX, keep: 0, account: Some(&ROOM) }).with_stop(stopped)
 }
 
-/// A film's, `picture` being its core's `picture_work` of the size its track states: a packet's share of the work.
-pub fn film(w: u32, h: u32, picture: fn(u32, u32) -> u64) -> Budget {
-    // a track may state no size, or too small a one
-    host().with_work(Allowance::SHARE * picture(w.clamp(1920, 16_384), h.clamp(1088, 16_384)))
+/// A film's: the one room, and each packet its share of the work the film's time brings, as STRIA.ELF gives it. A decoder that
+/// was refused stays so until it is given the next packet's ([`Film::packet`]).
+pub struct Film {
+    room: Budget,
+    allow: Allowance,
+    from: Instant,
 }
 
-/// `f` again while it finds no memory and others hold some: one at a time, for half a minute at most. So a page of good
-/// pictures is slower on a small machine, and whole.
-pub fn turns<T, E: PartialEq>(no_memory: E, mut f: impl FnMut() -> Result<T, E>) -> Result<T, E> {
-    let r = f();
-    if !matches!(&r, Err(e) if *e == no_memory) || ROOM.out() == 0 {
-        return r;
+impl Film {
+    /// `picture`: its core's `picture_work`, asked for the size its track states.
+    pub fn new(w: u32, h: u32, picture: fn(u32, u32) -> u64) -> Film {
+        // a track may state no size, or too small a one
+        Film { room: host(), allow: Allowance::new(picture(w.clamp(1920, 16_384), h.clamp(1088, 16_384))), from: Instant::now() }
     }
+
+    /// The next packet's budget.
+    pub fn packet(&mut self) -> Budget {
+        self.room.with_work(self.allow.packet(self.from.elapsed().as_millis() as u64))
+    }
+
+    /// The work that packet took.
+    pub fn spent(&mut self, work: u64) {
+        self.allow.spent(work);
+    }
+}
+
+/// `f` again while it finds no memory and others hold some: one at a time in this process, and for as long as its asker may
+/// wait in all ([`Asker::WAIT_MS`]; a thread without one, that long each time). So a page of good pictures is slower on a
+/// small machine, and whole. The wait ends when the asker goes, also in the queue.
+pub fn turns<T, E: PartialEq>(no_memory: E, mut f: impl FnMut() -> Result<T, E>) -> Result<T, E> {
+    const LOOK_MS: u64 = 20;
     static TURN: Mutex<()> = Mutex::new(());
-    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-    let until = Instant::now() + Duration::from_secs(30);
-    let mut r = r;
+    let asker = ASKER.with(|a| a.borrow().clone()).unwrap_or_default();
+    let mut r = f();
     let mut held = u64::MAX;
-    while matches!(&r, Err(e) if *e == no_memory) && !stopped() {
+    while matches!(&r, Err(e) if *e == no_memory) && ROOM.out() > 0 && !asker.gone() {
+        let turn = match TURN.try_lock() {
+            Ok(t) => Some(t),
+            Err(TryLockError::Poisoned(t)) => Some(t.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        };
         let now = ROOM.out();
-        if now < held {
+        if turn.is_some() && now < held {
             // somebody gave some back since the last look
             held = now;
             r = f();
-        } else if Instant::now() < until {
-            held = now;
-            std::thread::sleep(Duration::from_millis(20));
-        } else {
+            continue;
+        }
+        drop(turn);
+        if asker.waited_ms.fetch_add(LOOK_MS, Relaxed) >= Asker::WAIT_MS {
             break;
         }
+        held = held.max(now);
+        std::thread::sleep(Duration::from_millis(LOOK_MS));
     }
     r
 }
@@ -81,7 +131,8 @@ mod tests {
 
     #[test]
     fn a_stop_is_this_threads_alone_and_ends_with_its_call() {
-        let s = Arc::new(AtomicBool::new(true));
+        let s = Arc::new(Asker::default());
+        s.leave();
         assert!(!stopped());
         assert!(until(&s, || stopped() && !std::thread::spawn(stopped).join().unwrap()));
         assert!(!stopped());
@@ -101,6 +152,33 @@ mod tests {
         });
         assert_eq!(r, Ok(7));
         assert_eq!(turns("none", || Err::<(), _>("other")), Err("other"));
+    }
+
+    /// C36: the wait is the asker's in all, ends when it goes, and one who shows a window has none.
+    #[test]
+    fn a_wait_is_bounded_and_ends_with_its_asker() {
+        host();
+        let _hold = ROOM.hold(1).unwrap();
+        let none = || Err::<(), _>("none");
+        let t = Instant::now();
+        assert_eq!(until(&Asker::at_once(), || turns("none", none)), Err("none"));
+        assert!(t.elapsed() < Duration::from_secs(1));
+        let short = Arc::new(Asker { waited_ms: AtomicU64::new(Asker::WAIT_MS - 200), ..Default::default() });
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| until(&short, || turns("none", none)));
+            }
+        });
+        assert!(t.elapsed() < Duration::from_secs(5) && short.waited_ms.load(Relaxed) >= Asker::WAIT_MS);
+        let long = Arc::new(Asker::default());
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| until(&long, || turns("none", none)));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            long.leave();
+        });
+        assert!(t.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

@@ -1857,7 +1857,18 @@ impl AetherEngine {
     /// `net::fetch_page`) applied after the document's own `<style>` blocks.
     pub fn load_html_styled(&mut self, url: &str, html: &str, external_css: &[String], add_history: bool) {
         let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
+        images::leave_page(); // CODECSIZE (SR10642): the old page's pictures are not this one's
         self.load_impl(url, html, external_css, None, add_history);
+    }
+
+    /// CODECSIZE (SR10642): whether pictures of the page are still to come.
+    pub fn images_loading(&self) -> bool {
+        images::loading()
+    }
+
+    /// CODECSIZE (SR10642): the person pressed Stop: the pictures still to come do not, and show as ones that failed.
+    pub fn stop_images(&self) {
+        images::stop();
     }
 
     /// Loads a fully fetched Page: installs its images and runs its scripts
@@ -1868,6 +1879,7 @@ impl AetherEngine {
         let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         if let Some(bytes) = page.pdf { return self.load_pdf(&page.base_url, bytes, add_history); } // PDF4 (SR324)
         images::set_page(&page.base_url, page.images);
+        page.late.ask(); // CODECSIZE (SR10642): the pictures still to come, asked for before a script looks at them
         css::parser_links_from_shell(page.sheet_urls); // AETHERPARSERLINKLIVE (SR1241): the shell's parser-link identity, taken by this load's seed
         self.load_impl(
             &page.base_url,

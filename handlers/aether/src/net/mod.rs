@@ -409,6 +409,43 @@ pub fn collect_stylesheet_links(base_url: &str, html: &str) -> Vec<SheetLink> {
     out
 }
 
+/// CODECSIZE (LEDGER SR10642): the images of a page that is shown before they come: each its fetch url and the keys it is
+/// painted by.
+#[derive(Default)]
+pub struct LateImages {
+    list: Vec<(String, Vec<String>)>,
+    partition: Option<String>,
+    sw: Option<crate::workers::sw::SwHandle>,
+}
+
+impl LateImages {
+    /// Ask for them all, for the page this thread's engine has just been given (`images::ask_page`).
+    pub(crate) fn ask(self) {
+        for (url, keys) in self.list {
+            let (partition, sw) = (self.partition.clone(), self.sw.clone());
+            crate::images::ask_page(keys, Box::new(move |asker| {
+                // A worker's own small runtime; the client, its cache and its connections are the process's.
+                let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+                let got = rt.block_on(async {
+                    let mut look = tokio::time::interval(std::time::Duration::from_millis(50));
+                    let mut load = start(Load::Image(url.clone(), url), partition, sw);
+                    loop {
+                        tokio::select! {
+                            r = &mut load => match r {
+                                Loaded::Image(_, _, r) => return r.map_err(|e| e.to_string()),
+                                _ => return Err("not an image".to_string()),
+                            },
+                            _ = look.tick() => if asker.gone() { return Err("the page was left".to_string()) },
+                        }
+                    }
+                });
+                rt.shutdown_background(); // a service worker's answer nobody waits for
+                got
+            }));
+        }
+    }
+}
+
 /// Everything a page load needs, fetched up front (fetch-then-apply).
 #[derive(Default)]
 pub struct Page {
@@ -418,6 +455,8 @@ pub struct Page {
     /// AETHERPARSERLINKLIVE (SR1241): each CSP-admitted parser `<link rel=stylesheet>` in document order: (fetched url, arrived); `sheets` holds the arrived texts in the same order.
     pub sheet_urls: Vec<(String, bool)>,
     pub images: Vec<(String, image::RgbaImage)>,
+    /// CODECSIZE (SR10642): the images not fetched yet ([`fetch_page_first`]): `load_page` asks for them.
+    pub late: LateImages,
     /// Script sources in DOCUMENT ORDER: inline bodies and fetched external
     /// `src` texts interleaved as they appear (execution order matters).
     pub scripts: Vec<String>,
@@ -561,7 +600,7 @@ pub fn favicon_url(base_url: &str, html: &str) -> Option<String> {
 pub async fn fetch_favicon(url: &str) -> Option<(u32, u32, Vec<u8>)> {
     if url.starts_with("data:") { return crate::images::get(url).map(|i| (i.width(), i.height(), i.as_raw().clone())); } // PDF4 (SR324): the PDF glyph
     let bytes = fetch_image_bytes(url).await.ok()?;
-    let decoded = crate::images::decode_raster(&bytes).or_else(|| crate::images::decode_svg(&bytes))?;
+    let decoded = blocking(move || crate::images::decode_now(&bytes).or_else(|| crate::images::decode_svg(&bytes))).await??; // CODECSIZE (SR10642): not on the tab's thread
     let (w, h) = decoded.dimensions();
     if w == 0 || h == 0 {
         return None;
@@ -980,6 +1019,16 @@ fn start(load: Load, partition: Option<String>, sw: Option<crate::workers::sw::S
 /// (its fonts, its images) is queued as the sheet arrives. Resource failures are skipped (and ledgered),
 /// never fatal to the page load.
 pub async fn fetch_page(input: &str) -> Result<Page> {
+    fetch_page_with(input, false).await
+}
+
+/// CODECSIZE (LEDGER SR10642): [`fetch_page`] for a window: all but the images, which `AetherEngine::load_page` asks for and
+/// its ticks take as they come.
+pub async fn fetch_page_first(input: &str) -> Result<Page> {
+    fetch_page_with(input, true).await
+}
+
+async fn fetch_page_with(input: &str, first: bool) -> Result<Page> {
     use futures_util::StreamExt as _;
     // A new page: the memory tier starts empty (the disk tier still answers).
     http_cache().clear_memory();
@@ -1040,10 +1089,23 @@ pub async fn fetch_page(input: &str) -> Result<Page> {
     // the decoded image is stored under both.
     let mut refs: Vec<(String, String)> = collect_image_urls(&base, &html).into_iter().map(|u| (u.clone(), u)).collect();
     collect_css_image_refs(&base, &base, &html, &mut refs);
-    for (u, key) in &refs {
-        if let Some(fu) = policy.subresource(u, "image") {
-            loader.push(Load::Image(fu, key.clone()));
+    let mut late = LateImages { partition, sw: loader.sw.clone(), ..Default::default() };
+    let mut image = |loader: &mut Loader, u: &str, key: &str| {
+        let Some(fu) = policy.subresource(u, "image") else { return };
+        if !first {
+            return loader.push(Load::Image(fu, key.to_string()));
         }
+        let i = late.list.iter().position(|l| l.0 == fu).unwrap_or_else(|| {
+            late.list.push((fu.clone(), vec![fu]));
+            late.list.len() - 1
+        });
+        let keys = &mut late.list[i].1;
+        if !keys.iter().any(|k| k == key) {
+            keys.push(key.to_string());
+        }
+    };
+    for (u, key) in &refs {
+        image(&mut loader, u, key);
     }
 
     let mut images = Vec::new();
@@ -1077,9 +1139,7 @@ pub async fn fetch_page(input: &str) -> Result<Page> {
                 let before = refs.len();
                 collect_css_image_refs(&sheet_url, &base, &css, &mut refs);
                 for (u, key) in refs[before..].to_vec() {
-                    if let Some(fu) = policy.subresource(&u, "image") {
-                        loader.push(Load::Image(fu, key));
-                    }
+                    image(&mut loader, &u, &key);
                 }
                 sheet_texts[i] = Some(css);
             }
@@ -1132,7 +1192,7 @@ pub async fn fetch_page(input: &str) -> Result<Page> {
         }
     }
     let favicon = favicon_url(&base, &html);
-    Ok(Page { base_url: base, html, sheets, sheet_urls, images, scripts, script_nodes, script_urls, favicon, pdf: None })
+    Ok(Page { base_url: base, html, sheets, sheet_urls, images, late, scripts, script_nodes, script_urls, favicon, pdf: None })
 }
 
 #[cfg(test)]

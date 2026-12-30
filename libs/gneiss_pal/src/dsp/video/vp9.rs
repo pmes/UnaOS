@@ -16,6 +16,7 @@ use crate::dsp::demux::{Packet, Timebase, Track};
 
 pub struct Vp9Decoder {
     dec: vp9_core::Decoder,
+    film: crate::dsp::room::Film,
     timebase: Timebase,
     open: Option<crate::dsp::demux::colour::Colour>, // VP9INBANDSWITCH (SR400): the open's colour (`Track::colour`), what a key-frame switch merges under
     inband: yuv_core::inband::InBand, // VP9INBANDSWITCH (SR400): the ONE switch state, kept across `reset` (a seek)
@@ -25,7 +26,8 @@ impl Vp9Decoder {
     pub fn new(track: &Track) -> Result<Vp9Decoder, DecodeError> {
         // vpcC (MP4) / CodecPrivate (WebM) carry profile and bit depth; the bitstream's own
         // header is authoritative, so a profile the decoder refuses is reported at decode time.
-        Ok(Vp9Decoder { dec: vp9_core::Decoder::with_budget(crate::dsp::room::film(track.width, track.height, vp9_core::picture_work)), timebase: track.timebase, open: track.colour, inband: Default::default() })
+        let mut film = crate::dsp::room::Film::new(track.width, track.height, vp9_core::picture_work);
+        Ok(Vp9Decoder { dec: vp9_core::Decoder::with_budget(film.packet()), film, timebase: track.timebase, open: track.colour, inband: Default::default() })
     }
 }
 
@@ -39,11 +41,14 @@ impl VideoDecoder for Vp9Decoder {
             return Ok(None);
         }
         let pts_ns = self.timebase.to_ns(pkt.pts);
-        let f = match self.dec.decode(&pkt.data) {
+        self.dec.set_budget(self.film.packet());
+        let r = self.dec.decode(&pkt.data);
+        self.film.spent(self.dec.work_done());
+        let f = match r {
             Ok(Some(f)) => f,
             Ok(None) => return Ok(None),
             Err(e @ vp9_core::Error::Unsupported(_)) => return Err(DecodeError::Unsupported(format!("{e}"))),
-            Err(e) => return Err(DecodeError::Corrupt(format!("{e}"))),
+            Err(e) => return Err(e.refusal().map_or_else(|| DecodeError::Corrupt(e.to_string()), |r| super::over(r, &e))),
         };
         if f.ss_x != 1 || f.ss_y != 1 {
             return Err(DecodeError::Unsupported(format!("vp9: chroma subsampling {}x{} (4:2:0 only)", f.ss_x, f.ss_y)));

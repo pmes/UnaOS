@@ -39,10 +39,10 @@ pub fn decode_heif(bytes: &[u8]) -> Result<Image, Error> {
     super::room::turns(Error::OutOfMemory, || heif_once(bytes))
 }
 
-/// CODECSIZE (SR10637): [`decode_heif`] for a caller who may go away: soon after `stop` is set it ends with [`GONE`].
+/// CODECSIZE (SR10637): [`decode_heif`] for a caller who may go away: soon after `asker` has it ends with [`GONE`].
 #[cfg(any(feature = "hevc", feature = "av1"))]
-pub fn decode_heif_until(bytes: &[u8], stop: &std::sync::Arc<std::sync::atomic::AtomicBool>) -> Result<Image, Error> {
-    super::room::until(stop, || decode_heif(bytes))
+pub fn decode_heif_until(bytes: &[u8], asker: &std::sync::Arc<super::room::Asker>) -> Result<Image, Error> {
+    super::room::until(asker, || decode_heif(bytes))
 }
 
 /// The answer to a caller who went away.

@@ -19,6 +19,7 @@ use crate::dsp::demux::{Packet, Timebase, Track};
 
 pub struct H264Decoder {
     dec: h264_core::Decoder,
+    film: crate::dsp::room::Film,
     timebase: Timebase,
     /// Samples are length-prefixed (an avcC was present) rather than Annex B.
     length_prefixed: bool,
@@ -27,7 +28,8 @@ pub struct H264Decoder {
 
 fn map_err(e: h264_core::Error) -> DecodeError {
     match e {
-        h264_core::Error::Unsupported(_) | h264_core::Error::Refused(_) => DecodeError::Unsupported(format!("{e}")),
+        h264_core::Error::Refused(r) => super::over(r, &e),
+        h264_core::Error::Unsupported(_) => DecodeError::Unsupported(format!("{e}")),
         _ => DecodeError::Corrupt(format!("{e}")),
     }
 }
@@ -78,12 +80,13 @@ pub(crate) fn to_frame(mut f: h264_core::Frame) -> Frame {
 
 impl H264Decoder {
     pub fn new(track: &Track) -> Result<H264Decoder, DecodeError> {
-        let mut dec = h264_core::Decoder::with_budget(crate::dsp::room::film(track.width, track.height, h264_core::picture_work));
+        let mut film = crate::dsp::room::Film::new(track.width, track.height, h264_core::picture_work);
+        let mut dec = h264_core::Decoder::with_budget(film.packet());
         let length_prefixed = !track.config.is_empty();
         if length_prefixed {
             dec.configure_avcc(&track.config).map_err(map_err)?;
         }
-        Ok(H264Decoder { dec, timebase: track.timebase, length_prefixed, ready: VecDeque::new() })
+        Ok(H264Decoder { dec, film, timebase: track.timebase, length_prefixed, ready: VecDeque::new() })
     }
 
     fn collect(&mut self) {
@@ -102,6 +105,7 @@ impl VideoDecoder for H264Decoder {
         if pkt.data.is_empty() {
             return Ok(self.ready.pop_front());
         }
+        self.dec.set_budget(self.film.packet());
         self.dec.set_tag(self.timebase.to_ns(pkt.pts));
         let r = if self.length_prefixed {
             self.dec.decode_sample(&pkt.data)
@@ -110,6 +114,7 @@ impl VideoDecoder for H264Decoder {
             self.dec.end_access_unit();
             r
         };
+        self.film.spent(self.dec.work_done());
         self.collect();
         r.map_err(map_err)?;
         Ok(self.ready.pop_front())
