@@ -29768,7 +29768,7 @@ pub fn wincycle_selftest() {
 // module exists; everywhere else these are constant-false / no-ops and every fill is the flat colour.
 #[cfg(all(feature = "facet", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
 #[inline]
-fn wp_active() -> bool { super::wallpaper::active() }
+fn wp_active() -> bool { super::wallpaper::shown() }
 #[cfg(all(feature = "facet", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
 #[inline]
 fn wp_row(layer: &super::FrameBuffer, py: usize, x: usize, w: usize) { super::wallpaper::row(layer, py, x, w) }
