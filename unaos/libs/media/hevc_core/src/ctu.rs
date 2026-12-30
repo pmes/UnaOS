@@ -1145,10 +1145,12 @@ impl<'a> SliceDecoder<'a> {
             m
         };
         // SCCIBC (SR10774): where the current picture may be referred to, an 8x8 block of two different vectors, neither of whole samples, keeps
-        // the first alone, merged or coded.
+        // the first alone, merged or coded. HEVCJOIN (SR10780): and only where a loop filter may be on, so that the picture is held twice
+        // (TwoVersionsOfCurrDecPicFlag, as two readers remember it; a filter may be on in every conformance stream that comes here).
+        let filters = self.sps.sample_adaptive_offset_enabled_flag || !self.pps.pps_deblocking_filter_disabled_flag || self.pps.deblocking_filter_override_enabled_flag;
         let whole = |v: [i32; 2]| (v[0] | v[1]) & 3 == 0;
         let [a, b] = motion.mv;
-        if motion.pred == 3 && (pb.w, pb.h) == (8, 8) && self.pps.scc.curr_pic_ref_enabled_flag && !whole(a) && !whole(b) && (a != b || motion.ref_poc[0] != motion.ref_poc[1]) {
+        if motion.pred == 3 && (pb.w, pb.h) == (8, 8) && self.pps.scc.curr_pic_ref_enabled_flag && filters && !whole(a) && !whole(b) && (a != b || motion.ref_poc[0] != motion.ref_poc[1]) {
             motion.pred = 1;
             ctx.complete(&mut motion);
         }
@@ -1370,23 +1372,27 @@ impl<'a> SliceDecoder<'a> {
 
     /// The scaling qP of component `c` (8.6.1 Qp'Y / Qp'Cb / Qp'Cr; HEVCREXTTOOLS SR345: + CuQpOffsetCb / Cr), lifted from
     /// residual so the palette escape shares it. HEVCREXTSCC (SR357, SPEC-CHECK): in a transform unit with
-    /// tu_residual_act_flag, + PpsActQpOffset + SliceActQpOffset of the component, clamped at 0.
+    /// tu_residual_act_flag, + PpsActQpOffset + SliceActQpOffset of the component, clamped at 0: for chroma in the place of the PPS's and the
+    /// slice's ordinary offsets (HEVCJOIN SR10780: two readers' memory of 8.6.1; no conformance stream sets both, so none tells).
     fn qp_prime(&self, c: usize) -> i32 {
         let bd = if c == 0 { self.sps.bit_depth_luma } else { self.sps.bit_depth_chroma };
         let off = 6 * (bd as i32 - 8);
         let qp = if c == 0 {
             self.qp_y + off
         } else {
-            let (po, so, co) = if c == 1 {
+            let (mut po, mut so, co) = if c == 1 {
                 (self.pps.cb_qp_offset, self.sh.cb_qp_offset, self.cu_qp_offset.0)
             } else {
                 (self.pps.cr_qp_offset, self.sh.cr_qp_offset, self.cu_qp_offset.1)
             };
+            if self.act {
+                (po, so) = (self.pps.scc.act_qp_offset[c], self.sh.slice_act_qp_offset[c]);
+            }
             let qpi = (self.qp_y + po + so + co).clamp(-off, 57);
             // 8.6.1: Table 8-10 at ChromaArrayType 1, else Min(qPi, 51) (HEVCREXT SR334).
             (if self.sps.chroma_array_type() == 1 { qpc_420(qpi) } else { qpi.min(51) }) + off
         };
-        if self.act { (qp + self.pps.scc.act_qp_offset[c] + self.sh.slice_act_qp_offset[c]).max(0) } else { qp }
+        if self.act && c == 0 { (qp + self.pps.scc.act_qp_offset[0] + self.sh.slice_act_qp_offset[0]).max(0) } else { qp }
     }
 
     /// Add a block's residual to its prediction, or (HEVCREXTSCC) hold it for the transform unit's inverse colour

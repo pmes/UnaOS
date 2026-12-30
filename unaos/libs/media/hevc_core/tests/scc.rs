@@ -562,19 +562,20 @@ fn l_act_of_a_lossy_unit_has_no_lifting() {
 }
 
 /// An IDR picture of 8x8 pcm samples, then one 8x8 unit that predicts from it: from list 0 by `a` alone, or by `a` and from list 1 by `b`.
-/// `curr`: the PPS lets the current picture be referred to, and it stands second in each list.
-fn one_8x8(curr: bool, a: [i32; 2], b: Option<[i32; 2]>) -> Vec<u8> {
+/// `curr`: the PPS lets the current picture be referred to, and it stands second in each list. `filter`: the PPS leaves deblocking on (one block has
+/// no edge to filter).
+fn one_8x8(curr: bool, filter: bool, a: [i32; 2], b: Option<[i32; 2]>) -> Vec<u8> {
     let cfg = SpsCfg { width: 8, height: 8, log2_ctb: 4, log2_max_tb: 3, pcm: Some((8, 8, 3, 3, true)), ..Default::default() };
     let x = InterSps { max_dec_pic_buffering_minus1: 2, ..Default::default() };
-    let mut s = hdr(&cfg, &x, &SpsScc { curr_pic_ref: true, ..Default::default() }, &pps_qp(26), &PpsRext::default(), &PpsScc { curr_pic_ref: curr, ..Default::default() });
+    let mut s = hdr(&cfg, &x, &SpsScc { curr_pic_ref: true, ..Default::default() }, &PpsCfg { init_qp: 26, deblocking_disabled: !filter, ..Default::default() }, &PpsRext::default(), &PpsScc { curr_pic_ref: curr, ..Default::default() });
     let y: Vec<u16> = (0..64).map(|i| ((i % 8) * (i % 8) * 4 + (i / 8) * 3) as u16).collect();
-    let mut e = CabacEnc::new(idr_slice_header(false, false, false, true), 0, 26);
+    let mut e = CabacEnc::new(idr_slice_header(false, false, false, !filter), 0, 26);
     e.part_mode_2nx2n();
     e.pcm_samples_fmt(3, 8, 8, &y, &[90; 16], &[150; 16], (2, 2));
     s.extend(nal(19, &e.finish().out));
     let slice_type = if b.is_some() { 0 } else { 1 };
     let n = if curr { 2 } else { 1 };
-    let sl = SliceCfg { num_ref: Some((n, n)), five_minus_max_num_merge_cand: 4, deblocking_disabled: true, slice_type, ..p_slice(1, vec![(-1, true)]) };
+    let sl = SliceCfg { num_ref: Some((n, n)), five_minus_max_num_merge_cand: 4, deblocking_disabled: !filter, slice_type, ..p_slice(1, vec![(-1, true)]) };
     let mut e = CabacEnc::new(slice_header(&sl), init_type(slice_type), 26);
     e.cu_skip(0, false);
     e.pred_inter();
@@ -598,11 +599,14 @@ fn one_8x8(curr: bool, a: [i32; 2], b: Option<[i32; 2]>) -> Vec<u8> {
 fn m_an_8x8_block_of_two_fractional_vectors_keeps_the_first() {
     let last = |s: &[u8]| decode(s).expect("decode").pop().unwrap().planes;
     let (a, b) = ([5, 0], [-6, 0]);
-    let one = last(&one_8x8(true, a, None));
-    assert_eq!(last(&one_8x8(true, a, Some(b))), one);
-    assert_ne!(last(&one_8x8(false, a, Some(b))), one, "two are two where the current picture is no reference");
-    assert_ne!(last(&one_8x8(true, a, Some([-8, 0]))), last(&one_8x8(true, a, None)), "and where one is whole");
-    assert_eq!(last(&one_8x8(true, a, Some([-8, 0]))), last(&one_8x8(false, a, Some([-8, 0]))));
+    let one = last(&one_8x8(true, true, a, None));
+    assert_eq!(last(&one_8x8(true, true, a, Some(b))), one);
+    assert_ne!(last(&one_8x8(false, true, a, Some(b))), one, "two are two where the current picture is no reference");
+    let bare = last(&one_8x8(true, false, a, Some(b)));
+    assert_eq!(bare, last(&one_8x8(false, false, a, Some(b))), "and where no loop filter may be on (SR10780)");
+    assert_ne!(bare, last(&one_8x8(true, false, a, None)));
+    assert_ne!(last(&one_8x8(true, true, a, Some([-8, 0]))), last(&one_8x8(true, true, a, None)), "and where one is whole");
+    assert_eq!(last(&one_8x8(true, true, a, Some([-8, 0]))), last(&one_8x8(false, true, a, Some([-8, 0]))));
 }
 
 /// Rule 7: a collocated block that was copied from its own picture gives its vector, as one to a long-term picture. The second picture's right half
@@ -754,4 +758,27 @@ fn q_the_context_of_a_palette_run_goes_by_the_index_as_coded() {
             assert_eq!(f.planes[c][i] as u16, [E0, E1][map[i] as usize][c], "plane {c} sample {i}");
         }
     }
+}
+
+/// HEVCJOIN (SR10780): under the colour transform a chroma block's QP takes the transform's offsets in the place of pps_cb_qp_offset.
+#[test]
+fn r_act_offsets_stand_in_the_place_of_the_ordinary_ones() {
+    for (cb_qp_offset, act) in [(0, 0), (6, 0), (0, 6), (6, 6), (-12, 6)] {
+        let ps = PpsScc { act: Some((false, [0, act, 0])), ..Default::default() };
+        let mut s = hdr(&cfg444(8, 8), &InterSps::default(), &SpsScc::default(), &PpsCfg { cb_qp_offset, ..pps_qp(26) }, &PpsRext::default(), &ps);
+        let mut e = CabacEnc::new(idr_slice_header(false, false, false, true), 0, 26);
+        act_cu_head(&mut e, false);
+        e.cbf_chroma(0, true);
+        e.cbf_chroma(0, false);
+        e.cbf_luma(0, false);
+        e.decision(TU_ACT, 1);
+        dc(&mut e, 15, true, 5);
+        s.extend(nal(19, &e.finish().out));
+        let cg = dc_residual_8x8(5, 26 + act as i64);
+        let f = &decode(&s).expect("decode")[0];
+        for (c, want) in [cg, -cg, -cg].into_iter().enumerate() {
+            assert!(f.planes[c].iter().all(|&v| v as i32 == 128 + want), "plane {c}, {cb_qp_offset} and {act}: {want}, {:?}", &f.planes[c][..8]);
+        }
+    }
+    assert_ne!(dc_residual_8x8(5, 26), dc_residual_8x8(5, 32));
 }
