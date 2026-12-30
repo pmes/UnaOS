@@ -29,8 +29,8 @@ type Res<T> = Result<T, String>;
 
 /// The top-level folders of the trees that live on p2.
 const ON_VOLUME: [&str; 3] = ["APPS", "LIB", "system"];
-/// The least the volume has, in MiB (the card is 64 GB, LIB/rustc alone some 420 MB).
-const FLOOR: u64 = 4096;
+/// The room beside the content, and the least the volume has, in MiB (the card is 64 GB, LIB/rustc alone some 420 MB).
+const ROOM: (u64, u64) = (512, 4096);
 
 /// Firmware that is never in the tree (CLEAN_ROOM_POLICY 4): it comes from the bench's own folder. The kernel takes only a set
 /// whose every digest is its pin; here the digests are shown beside the pins.
@@ -83,7 +83,7 @@ struct Ask<'a> {
     /// The commit's time, for the files on p1.
     date: Option<u64>,
     knob: &'a dyn Fn(&str) -> Option<String>,
-    floor: u64,
+    room: (u64, u64),
     say: &'a dyn Fn(&str),
 }
 
@@ -131,9 +131,9 @@ fn takes_kib(d: &Path) -> Res<u64> {
     Ok(n)
 }
 
-/// The content, a quarter more, 512 MiB; no less than the floor. The knob raises it and never lowers it.
-fn volume_mib(content: u64, asked: Option<&str>, floor: u64) -> u64 {
-    let m = (content + content / 4 + 512).max(floor);
+/// The content, a quarter more, and the room beside it; no less than the floor. The knob raises it and never lowers it.
+fn volume_mib(content: u64, asked: Option<&str>, (beside, floor): (u64, u64)) -> u64 {
+    let m = (content + content / 4 + beside).max(floor);
     asked.and_then(|a| a.parse().ok()).map_or(m, |a: u64| a.max(m))
 }
 
@@ -216,9 +216,7 @@ impl Drop for Unfinished<'_> {
 
 /// The volume, mounted for one step, as each of the tools mounted it: what they wrote is what this writes.
 fn mount(vol: &Path) -> Res<UnaFS<FileVolume>> {
-    let mut fs = UnaFS::mount(FileVolume::open(vol).map_err(|e| io(vol, e))?).map_err(|e| format!("{}: {e}", vol.display()))?;
-    fs.set_versioning(true);
-    Ok(fs)
+    UnaFS::mount(FileVolume::open(vol).map_err(|e| io(vol, e))?).map_err(|e| format!("{}: {e}", vol.display()))
 }
 
 /// Fill the volume at `vol`.
@@ -297,8 +295,8 @@ fn lay(a: &Ask) -> Res<()> {
     }
     let on_volume = ON_VOLUME.iter().flat_map(|n| [esp.join(n), data.join(n)]).filter(|d| d.is_dir());
     let content = on_volume.map(|d| takes_kib(&d)).sum::<Res<u64>>()? / 1024;
-    let mib = volume_mib(content, (a.knob)("UNAOS_X86_UNAFS_MB").as_deref(), a.floor);
-    say!(a, "⚡ ROOTDISK2: UnaFS volume {mib} MiB (content {content} MiB: apps + lib + system; floor {})", a.floor);
+    let mib = volume_mib(content, (a.knob)("UNAOS_X86_UNAFS_MB").as_deref(), a.room);
+    say!(a, "⚡ ROOTDISK2: UnaFS volume {mib} MiB (content {content} MiB: apps + lib + system; floor {})", a.room.1);
     trust(a)?;
 
     let mut unfinished = Unfinished(vec![&vol]);
@@ -353,7 +351,7 @@ pub fn command() -> bool {
     }
     let root = Path::new("../..");
     unafs::clock::set_clock_hook(now);
-    let done = src_along::commit_time(root).and_then(|t| lay(&Ask { root, target, out: &out, bootlist, date: Some(t), knob: &|k| std::env::var(k).ok(), floor: FLOOR, say: &|l| println!("{l}") }));
+    let done = src_along::commit_time(root).and_then(|t| lay(&Ask { root, target, out: &out, bootlist, date: Some(t), knob: &|k| std::env::var(k).ok(), room: ROOM, say: &|l| println!("{l}") }));
     if let Err(e) = done {
         eprintln!("❌ {e} — no card image");
         std::process::exit(1);

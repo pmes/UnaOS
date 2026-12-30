@@ -58,7 +58,7 @@ impl Small {
     }
     fn lay_to(&self, target: &Path, out: &Path) -> Res<()> {
         self.said.borrow_mut().clear();
-        lay(&Ask { root: &self.at("root"), target, out, bootlist: self.bootlist, date: Some(DAY), knob: &|k| self.knobs.get(k).cloned(), floor: 64, say: &|l| self.said.borrow_mut().push(l.into()) })
+        lay(&Ask { root: &self.at("root"), target, out, bootlist: self.bootlist, date: Some(DAY), knob: &|k| self.knobs.get(k).cloned(), room: (16, 1), say: &|l| self.said.borrow_mut().push(l.into()) })
     }
     fn lay(&self) -> Res<()> {
         self.lay_to(&self.at("target"), &self.card())
@@ -125,7 +125,7 @@ fn a_card_has_what_was_staged_and_twice_the_same_bytes() {
     assert!(!s.at("target/unafs-x86.img").exists(), "the volume was left behind");
     s.lay().unwrap();
     assert!(fs::read(s.card()).unwrap() == first, "the same trees, date and clock, and another card");
-    for l in ["TRUST: not needed", "UnaFS volume 512 MiB", "ROOTACL: /lib owner=system", "BOOTLIST (B817/B874): staged TESTS.LIST", "AUTOLOCK3"] {
+    for l in ["TRUST: not needed", "UnaFS volume 16 MiB", "ROOTACL: /lib owner=system", "BOOTLIST (B817/B874): staged TESTS.LIST", "AUTOLOCK3"] {
         s.heard(l);
     }
     s.heard(&format!("sha256: {}", sha256_of(&s.card()).unwrap()));
@@ -273,8 +273,8 @@ fn firmware_is_staged_with_its_digests_beside_the_pins() {
 
 #[test]
 fn the_volume_is_as_large_as_arroyo_made_it() {
-    for (content, asked, floor, want) in [(0, None, 4096, 4096), (2867, None, 4096, 4096), (2868, None, 4096, 4097), (4000, None, 4096, 5512), (0, Some("5000"), 4096, 5000), (4000, Some("5000"), 4096, 5512), (0, Some("4095"), 4096, 4096), (0, Some("much"), 4096, 4096), (0, Some(""), 4096, 4096)] {
-        assert_eq!(volume_mib(content, asked, floor), want, "{content} {asked:?}");
+    for (content, asked, room, want) in [(0, None, ROOM, 4096), (2867, None, ROOM, 4096), (2868, None, ROOM, 4097), (4000, None, ROOM, 5512), (0, Some("5000"), ROOM, 5000), (4000, Some("5000"), ROOM, 5512), (0, Some("4095"), ROOM, 4096), (0, Some("much"), ROOM, 4096), (0, Some(""), ROOM, 4096)] {
+        assert_eq!(volume_mib(content, asked, room), want, "{content} {asked:?}");
     }
     let s = Small::new("size");
     put(s.at("d/a"), [0; 4097]);
@@ -346,7 +346,7 @@ fn the_builders_card_is_the_tools_card() {
     let p = |x: PathBuf| x.to_str().unwrap().to_string();
     let (vol, theirs) = (p(s.at("v.img")), p(s.at("theirs.img")));
     let (esp, data) = (p(target.join("x86_64_esp")), p(target.join("x86_64_data")));
-    let mib = "525"; // 11 MiB of content, a quarter of it, and 512, in arroyo's whole numbers
+    let mib = "141"; // 11 MiB of content, a quarter of it, and 128 here, in whole numbers
     run("unafs", &["init", "-p", &vol, "-s", mib]);
     for (from, to) in [("x86_64_esp/APPS", "/apps"), ("x86_64_data/APPS", "/apps"), ("x86_64_esp/LIB", "/lib"), ("x86_64_esp/system", "/system"), ("x86_64_data/system", "/system")] {
         run("unafs", &["put", &p(target.join(from)), to, "-i", &vol]);
@@ -360,7 +360,7 @@ fn the_builders_card_is_the_tools_card() {
     let date = DAY.to_string();
     let card = run("una-card", &["--esp", &esp, "--data", &data, "--skip", "APPS", "--skip", "LIB", "--skip", "system", "--unafs", &vol, "-o", &theirs, "--date", &date]);
 
-    lay(&Ask { root: &root, target: &target, out: &s.card(), bootlist: false, date: Some(DAY), knob: &|_| None, floor: 64, say: &|l| s.said.borrow_mut().push(l.into()) }).unwrap();
+    lay(&Ask { root: &root, target: &target, out: &s.card(), bootlist: false, date: Some(DAY), knob: &|_| None, room: (128, 1), say: &|l| s.said.borrow_mut().push(l.into()) }).unwrap();
     s.heard(&format!("UnaFS volume {mib} MiB"));
     // The lines a log reader keys on.
     for l in said.lines().filter(|l| l.contains(":: UNAOSVOLUME:")).chain(card.lines()) {

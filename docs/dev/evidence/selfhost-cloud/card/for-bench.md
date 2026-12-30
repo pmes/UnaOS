@@ -29,6 +29,8 @@ ones said nothing. Nothing we build today is hit.
     anything in the program points there. The script's walk
     reads over it.
 
+ f. A card with no kernel.elf on the ESP tree.
+
 A QUESTION. /jobs/owed is made from the newest FLIGHT<n>.md,
 which is evidence and so is not on the card. A card built ON
 UnaOS will have no /jobs/owed. I read your kernel so
@@ -71,6 +73,12 @@ COMMITS, in order
   fd5a09020  9, x86_core. Alone it does not pass --locked,
   69af57382  its lock entries do
   3e1d1e990  9, entry-check, and user-elfs asks it
+  316b8e458  9, gaps closed, notes and row
+  2701acfc0  8, the move into unafs_stage; does not pass
+  bdb8ba2c8  --locked without this one, its lock entry
+  118dbf171  8, una-card as a library
+  0891e35b4  8, builder card; does not pass --locked
+  5c0c59add  without this one, its lock entries
 
 USB. Your storage faults (47).3 are not cured yet, so:
  a. The BUILD's working files (target folders, staging folder,
@@ -307,3 +315,51 @@ STEP 9. The entry gate.
     a bad load inside another instruction, with nothing that
     points there. None of the 17 has one. In a large program it
     can happen by chance; it stops nothing.
+
+STEP 8. The card.
+ 1. Replaces esp_x86_unafs_card (9897-9985) and its thirteen
+    `cargo run`s. One line, in unaos/builder:
+      cargo run -q --release -- card || exit $?
+    With --bootlist it also does bootlist_stage's work for the
+    media verb (10147, _BOOTLIST_MEDIA=1). -o <card> names
+    another place; default target/unaos-x86-card.img.
+    10776 and 15447 call the same function.
+ 2. It reads the same knobs: UNAOS_X86_UNAFS_MB, UNAOS_NETRING3
+    or UNAOS_LUMEN (the trust bundle), UNAOS_AUTOLOCK_FIXTURE,
+    UNAOS_WIFI_FW_PATH, UNAOS_MT7925_FW_PATH,
+    UNAOS_KEPLER_FW_PATH, UNAOS_NVME_4K. Same lines in the log.
+ 3. KEEP: 14950 jobs_into_volume for jobs-image, and 10880
+    autolock_fixture_stage for the Pi and the Orin.
+ 4. PINS, what is held to what:
+      trust   system/trust/roots.pem.sha256. No match: no card.
+      b43     unaos/firmware/b43.pins     ucode initvals
+              bsinitvals
+      mt7925  unaos/firmware/mt7925.pins  patch ram
+      kepler  unaos/firmware/kepler.pins  fecs_code fecs_data
+              gpccs_code gpccs_data
+    As in your script a firmware digest that is not its pin is
+    said (UNPINNED, MISMATCH) and the card is made: your kernel
+    refuses the set. A missing file or a path that is not
+    absolute: no card. None is weaker than it was.
+ 5. After any refusal there is no card and no volume, and no
+    older card either. Your script left the volume.
+ 6. The size: content, a quarter more, 512 MiB, at least 4096.
+    I count a file in whole 4 KiB blocks where you ask du, so
+    past the floor the figure can differ by a few MiB.
+ 7. The card's files have the commit's date (point c).
+ 8. -o <device>: the rules of point d. A file or a device, it
+    is what the caller names. The volume is written to
+    target/unafs-x86.img first: internal disk, please.
+ 9. AN OFFER. That second file is 4 GiB, mostly holes. If UnaFS
+    does not keep holes, or the room is short, p2 can be laid
+    straight into the card: some 80 lines, a window on the card
+    file as the volume's device. It saves one copy of p2's
+    content and the second file. Say if you want it.
+    On the build machine the whole step takes 32 s, and the
+    card's 4,442,816,512 bytes take 138 MB there.
+10. To hold it against the tools once more:
+      cargo build -p unafs-cli -p mica -p una-card
+      UNAOS_CARD_TOOLS=<target>/debug cargo test \
+        -p unaos-builder card::      (from unaos/)
+11. The builder now compiles unafs, and so thiserror with its
+    procedural macro. The kernel does already; the pack has it.
