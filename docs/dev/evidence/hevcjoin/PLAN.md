@@ -83,3 +83,50 @@ frames alike by a sum over every 97th luma sample:
 | GENERAL_12b_444_RExt_Sony_2 | 26.9 | 32.8 | 33.2 |
 | INITQP_B_Main10_Sony_1 | 205.9 | 227.1 | 222.1 |
 | WAVETILES_RExt_Sony_2 | 23.3 | 30.1 | 30.5 |
+
+The same three streams at 9e80c4379, after the screen-content cures, 2026-12-30, on the same machine at load 4 to 6 (it was 9 to 13 above, so the two tables
+are not to be compared with each other). Twelve turns of three decodes each, the three decoders in a rotating order; frames a second, best and median:
+
+| stream | 577eacd81 | 9e80c4379 | theirs, 343eedc9f |
+|---|---|---|---|
+| GENERAL_12b_444_RExt_Sony_2 | 45.7, 35.4 | 42.8, 35.5 | 44.4, 35.8 |
+| INITQP_B_Main10_Sony_1 | 304, 246 | 301, 236 | 293, 227 |
+| WAVETILES_RExt_Sony_2 | 42.4, 32.6 | 39.4, 31.5 | 39.2, 29.9 |
+
+Six turns before those, in a fixed order, had the bests at 44.6, 44.6, 44.5; 301, 294, 304; 41.4, 40.7, 40.5. The differences are smaller than those between
+two turns of one decoder. The frames are the same in all three, by a sum. No cost is seen; one under some 5% would not be seen here.
+
+## 6. Where `transform.rs` and `ctu/palette_cu.rs` differ from 343eedc9f's, for the other seat
+
+All of it, by `git diff 343eedc9f 9e80c4379`; nothing after that commit touches the two files. For each rule it was taken out alone, all else as it is, and
+twelve of the fifteen screen-content streams decoded: the ones that carry a hash of every picture. "Falls" is pictures that no longer match, or a refusal.
+
+| file, line | theirs | here | fault cured (SR10774) | with this alone taken out |
+|---|---|---|---|---|
+| transform.rs:227-235 | nothing | `inverse_ycgco`, a function added; the one above it is untouched | 5: a lossy unit's colour transform has no lifting. `act_finish` in ctu.rs takes this one unless cu_transquant_bypass_flag is 1 | ten fall, every picture: Delta_QP_Chroma_QP_Offsets_A, HT_A, HT_B, HT_C, MVRESIDC_A, _B, _C, PPI_A, Slice_ACT_QP_Offsets_A, Zero_and_One_Palette_Size_A. Bipred_8by8_A and PPI_B, which do not need it, stand |
+| palette_cu.rs:86-87 | `final_copy = self.eng.bypass() == 1` | `final_copy = self.eng.decision(PALETTE_COPY_ABOVE) == 1`, and a comment | 2: copy_above_indices_for_final_run_flag is coded in the context of copy_above_palette_indices_flag | eleven are refused before their first picture is out; Bipred_8by8_A stands |
+| palette_cu.rs:112 | nothing | `let mut idx_idc = 0;` | 3, with the two below | |
+| palette_cu.rs:130 | nothing | `idx_idc = raw;` | 3: the index as coded is kept, before it is moved past the one it cannot be | |
+| palette_cu.rs:144 | `if copy { 0 } else { map[ic] as u32 }` | `idx_idc` | 3: the first bin of a run takes its context by palette_idx_idc as coded, not by the index it stands for | ten are refused before their first picture is out; Bipred_8by8_A and HT_A stand |
+
+All twelve match by every picture's hash with the rules in, and all fifteen by the md5 of their whole output. PPI_B_InterDigital_2 is the clearest for 2 and 3:
+33 pictures that need both and not 5. The other three streams (DPB_Loop_Filters_A, IBF_Disabled_A, _B) carry no hash and were left out of the trial.
+`tests/common/mod.rs` differs in the palette writer for 2 and 3, the same two changes from the coder's side.
+
+## 7. Two open questions for the seat that has the text (review H10, H11)
+
+Neither is a known fault. Both readings of each were built and run over the fifteen streams: the twelve that carry hashes match them by both,
+and the luma sums of the other three are equal. So **none of the
+fifteen tells the readings apart**, and only the text can.
+
+1. **H10, ctu.rs:1151: does the 8x8 rule ask whether a loop filter may be on?** An 8x8 block of two different vectors, neither whole, keeps the first alone.
+   The code asks pps_curr_pic_ref_enabled_flag and no more. The reviewer remembers TwoVersionsOfCurrDecPicFlag: that flag, and SAO enabled, or deblocking not
+   disabled in the PPS, or its override allowed. Counted: the rule was applied 9 times in Bipred_8by8_A_Qualcomm_2, 245 in HT_A_SCC_Apple_2, 5 in
+   MVRESIDC_A_MS_2, in no other; a loop filter may be on in all three. What would tell: a B picture with SAO off and deblocking disabled without override.
+   decoder.rs:586 has the same shortening for the picture's own place in the DPB, with a SPEC-CHECK mark since SR365.
+2. **H11, ctu.rs:1374-1389: do the colour transform's chroma QP offsets stand beside pps and slice cb/cr offsets, or in their place?** The code adds
+   PpsActQpOffset + slice_act_qp_offset after the ordinary offsets, the clip and the table. The reviewer remembers them in place of the ordinary two, inside the
+   clip. Counted, lossy chroma blocks with tu_residual_act_flag 1: Slice_ACT_QP_Offsets_A 2926, HT_A 232, HT_C 219, HT_B 189, Zero_and_One_Palette_Size_A 121,
+   Delta_QP_Chroma_QP_Offsets_A 100, MVRESIDC_A 68, _B 64, _C 62, DPB_Loop_Filters_A 18, IBF_Disabled_A 14, PPI_A 13; none in Bipred_8by8_A, IBF_Disabled_B,
+   PPI_B. In not one of them is pps_cb/cr_qp_offset + slice_cb/cr_qp_offset other than 0, and not one gets another QP by the other reading. What would tell:
+   that flag, and pps_cb_qp_offset 6.
