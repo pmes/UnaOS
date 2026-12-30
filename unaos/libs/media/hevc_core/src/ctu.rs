@@ -30,7 +30,7 @@ use crate::palette::PalettePredictor;
 use crate::ps::{Geometry, Pps, ScalingList, Sps, SCAN_ORDER};
 use crate::slice::{SliceHeader, SliceType};
 use crate::tables::*;
-use crate::transform::{add_residual, inverse_transform_range, inverse_ycgco_r, scale_range, transform_skip_range};
+use crate::transform::{add_residual, inverse_transform_range, inverse_ycgco, inverse_ycgco_r, scale_range, transform_skip_range};
 use crate::{Error, Result};
 
 mod palette_cu;
@@ -648,11 +648,11 @@ impl<'a> SliceDecoder<'a> {
         let cat = self.sps.chroma_array_type();
         let chroma_here = cat != 0 && (log2 > 2 || cat == 3);
         let (ccb, ccr) = if chroma_here { (cb, cr) } else if cat != 0 { (parent_cb, parent_cr) } else { (0, 0) };
-        // HEVCREXTSCC (SR357) 7.3.8.10: tu_residual_act_flag in an inter coding unit or a 2Nx2N intra one with
-        // intra_chroma_pred_mode 4.
+        // HEVCREXTSCC (SR357) 7.3.8.10: tu_residual_act_flag in an inter coding unit or an intra one whose every
+        // intra_chroma_pred_mode is 4: one, or four of NxN (SCCIBC SR10774).
         self.act = (cbf_luma || ccb != 0 || ccr != 0)
             && self.pps.scc.residual_adaptive_colour_transform_enabled_flag
-            && (!self.cu_intra || (self.nxn_cmodes.is_none() && self.chroma_dm[0]))
+            && (!self.cu_intra || self.chroma_dm[..if self.nxn_cmodes.is_some() { 4 } else { 1 }].iter().all(|&dm| dm))
             && self.eng.decision(TU_ACT) == 1;
         if self.act {
             let n = 1usize << (2 * log2);
@@ -1104,12 +1104,15 @@ impl<'a> SliceDecoder<'a> {
         };
         let max_merge = self.sh.max_num_merge_cand;
         let merge = skip || self.eng.decision(MERGE_FLAG) == 1;
-        let motion = if merge {
+        let mut motion = if merge {
             let idx = if max_merge > 1 { self.tr_ctx(MERGE_IDX, 1, max_merge - 1) } else { 0 };
             let mut mm = merge_motion(self.pic, self.geo, &ctx, self.sh, self.pps, pb, idx as usize);
             // HEVCREXTSCC (SR357, SPEC-CHECK): integer vectors under use_integer_mv_flag.
-            if self.sh.use_integer_mv_flag {
-                mm.mv = mm.mv.map(int_mv);
+            // SCCIBC (SR10774): and to the current picture, whatever that flag says.
+            for x in 0..2 {
+                if self.sh.use_integer_mv_flag || ctx.is_cur(x, mm.ref_idx[x]) {
+                    mm.mv[x] = int_mv(mm.mv[x]);
+                }
             }
             mm
         } else {
@@ -1134,12 +1137,21 @@ impl<'a> SliceDecoder<'a> {
                 if m.uses(x) {
                     let mvp = amvp(self.pic, self.geo, &ctx, self.sh, pb, x, m.ref_idx[x] as usize)[flag[x] as usize];
                     // HEVCREXTSCC (SR357): under use_integer_mv_flag MvdLX is in integer samples and the predictor floored.
-                    let (mvp, s) = if self.sh.use_integer_mv_flag { (int_mv(mvp), 2) } else { (mvp, 0) };
+                    // SCCIBC (SR10774): and to the current picture, whatever that flag says.
+                    let (mvp, s) = if self.sh.use_integer_mv_flag || ctx.is_cur(x, m.ref_idx[x]) { (int_mv(mvp), 2) } else { (mvp, 0) };
                     m.mv[x] = [wrap_mv(mvp[0] + (mvd[x][0] << s)), wrap_mv(mvp[1] + (mvd[x][1] << s))];
                 }
             }
             m
         };
+        // SCCIBC (SR10774): where the current picture may be referred to, an 8x8 block of two different vectors, neither of whole samples, keeps
+        // the first alone, merged or coded.
+        let whole = |v: [i32; 2]| (v[0] | v[1]) & 3 == 0;
+        let [a, b] = motion.mv;
+        if motion.pred == 3 && (pb.w, pb.h) == (8, 8) && self.pps.scc.curr_pic_ref_enabled_flag && !whole(a) && !whole(b) && (a != b || motion.ref_poc[0] != motion.ref_poc[1]) {
+            motion.pred = 1;
+            ctx.complete(&mut motion);
+        }
         if !self.ibc_region_ok(&ctx, pb, &motion) {
             return Err(Error::Unsupported("intra block copy outside the decoded region (HEVCREXT-SCC)"));
         }
@@ -1392,7 +1404,7 @@ impl<'a> SliceDecoder<'a> {
     fn act_finish(&mut self, x0: usize, y0: usize, log2: u32) {
         self.act = false;
         let [mut ry, mut rcb, mut rcr] = core::mem::take(&mut self.act_res);
-        inverse_ycgco_r(&mut ry, &mut rcb, &mut rcr);
+        (if self.cu_bypass { inverse_ycgco_r } else { inverse_ycgco })(&mut ry, &mut rcb, &mut rcr);
         let (bdy, bdc) = (self.sps.bit_depth_luma, self.sps.bit_depth_chroma);
         add_residual(&mut self.pic.planes[0], x0, y0, log2, &ry, bdy);
         add_residual(&mut self.pic.planes[1], x0, y0, log2, &rcb, bdc);

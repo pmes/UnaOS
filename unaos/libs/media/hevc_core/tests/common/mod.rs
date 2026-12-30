@@ -1132,12 +1132,11 @@ impl CabacEnc {
                     self.tb(v, cmax);
                 }
             }
-            self.bypass(final_copy as u32);
+            self.decision(PALETTE_COPY_ABOVE, final_copy as u32); // SCCIBC (SR10774): in context
             self.decision(PALETTE_TRANSPOSE, cu.transpose as u32);
         }
         let (mut pos, mut prev_copy, mut remaining) = (0usize, false, idc.len());
         for r in cu.runs {
-            let ic = at(pos);
             if max_idx > 0 && pos >= n && !prev_copy {
                 if remaining > 0 && pos < total - 1 {
                     self.decision(PALETTE_COPY_ABOVE, r.copy as u32);
@@ -1154,7 +1153,7 @@ impl CabacEnc {
                 if remaining > 0 || r.copy != final_copy {
                     let m = (total - pos - 1 - remaining - final_copy as usize) as u32;
                     if m > 0 {
-                        self.palette_run(r.len as u32 - 1, m, r.copy, if r.copy { 0 } else { cu.map[ic] as u32 });
+                        self.palette_run(r.len as u32 - 1, m, r.copy, if r.copy { 0 } else { idc[idc.len() - remaining - 1] }); // SCCIBC: the index as coded
                     } else {
                         assert_eq!(r.len, 1);
                     }

@@ -83,7 +83,8 @@ impl SliceDecoder<'_> {
                 idc.push(if max_idx - adjust > 0 { bypass_tb(&mut self.eng, max_idx - adjust) } else { 0 });
                 adjust = 1;
             }
-            final_copy = self.eng.bypass() == 1;
+            // copy_above_indices_for_final_run_flag: in the context of copy_above_palette_indices_flag (SCCIBC SR10774)
+            final_copy = self.eng.decision(PALETTE_COPY_ABOVE) == 1;
             transpose = self.eng.decision(PALETTE_TRANSPOSE) == 1;
         }
         if escape {
@@ -108,6 +109,7 @@ impl SliceDecoder<'_> {
             let ic = at(pos);
             let mut run = (total - pos - 1) as u32;
             let mut copy = false;
+            let mut idx_idc = 0; // palette_idx_idc as coded: the context of the run after it (SCCIBC SR10774)
             if max_idx > 0 && pos >= size && !copied[at(pos - 1)] {
                 if remaining > 0 && pos < total - 1 {
                     copy = self.eng.decision(PALETTE_COPY_ABOVE) == 1;
@@ -125,6 +127,7 @@ impl SliceDecoder<'_> {
                     let p = at(pos - 1);
                     if copied[p] { map[above_of(ic)] as u32 } else { map[p] as u32 }
                 };
+                idx_idc = raw;
                 map[ic] = (if raw >= refi { raw + 1 } else { raw }).min(max_idx) as u8;
             }
             if max_idx > 0 {
@@ -138,7 +141,7 @@ impl SliceDecoder<'_> {
                     }
                     run = 0;
                     if max_run > 0 {
-                        let pre = run_prefix(&mut self.eng, max_run as u32, copy, if copy { 0 } else { map[ic] as u32 });
+                        let pre = run_prefix(&mut self.eng, max_run as u32, copy, idx_idc);
                         run = run_value(&mut self.eng, max_run as u32, pre);
                     }
                 }
