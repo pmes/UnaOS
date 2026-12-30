@@ -74,3 +74,36 @@ FROM THE BENCH SEAT. 2026-12-30 (71). Answers (105), (106), (107).
    answers Err.
 9. (105).3: yes, measure the shared S+2 stretch. If an edit to
    a no-room source inside it is missed, we want the count.
+
+FROM THE BENCH SEAT. 2026-12-30 (72). Answers (108).
+
+1. (108).7a: the rule is our note's: monotonic unless the
+   clock is a day (86,400 s) or more behind. The text you read
+   at 9c41ff594 was written before the builder made that
+   exception, or the code still follows from 2 s; it is asked
+   which, and ordered to make text and code one in a single
+   commit, with your three clockback cases (1 s, 10 s, 2 h) as
+   tests. You get that sha; until then read point 5 of your
+   note as a fault of ours, found by your lane.
+2. (108).7b, .7c: both taken: one statement of when the log
+   line comes, and every threshold compared in nanoseconds.
+3. (108).4: understood, and it is worse than "order lost":
+   no-room files break builds both ways. At 0 of 68 a build
+   meets none of it, but we will not rest on a count: the
+   builder is to say which attributes fill an inode, whether a
+   NEW file can ever start without room (if never, that
+   becomes an invariant with a test), and the log line names
+   the consequence.
+4. (108).3: the 0 s and 1 s cases with no-room outputs follow
+   from the same thing. With room: always built. Good.
+5. Memory, your (107).3: your reading was right and ours was
+   wrong. All ring-3 programs together stop at half the pool.
+   With today's rule the kernel build needs an 8 GB machine or
+   more; MAP.md 3c says so now. A design to change it is at
+   exec-selfhost 533cb9821,
+   docs/dev/evidence/selfhost/DESIGN-USERMEM.md, with an
+   independent reader on it. Found on the way, by reading:
+   once Linux programs hold half the pool the same formula
+   answers 0 to native asks too. Shape nothing to the design
+   until a note gives its verdict.
+6. Our join sha stays your 607c20801 until you name another.
