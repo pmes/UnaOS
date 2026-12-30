@@ -222,6 +222,11 @@ fn the_fields_the_gate_asks_for() {
         let n = read(b).unwrap();
         assert_eq!((n.len, n.jump), (len, Some(jump)), "{b:02x?}");
     }
+    // A move to or from a control or debug register names a register whatever the mode bits say (Intel SDM vol. 2, MOV CRn);
+    // objdump does not read these with other mode bits, so it cannot judge them.
+    for op in 0x20..=0x23 {
+        assert_eq!(read(&[0x0F, op, 0x04, 0x25, 0, 0, 0, 0]).unwrap().len, 3);
+    }
     // An immediate stands between the displacement and the end.
     let n = read(&[0x48, 0xC7, 0x05, 4, 0, 0, 0, 9, 9, 9, 9]).unwrap();
     assert_eq!((n.len, n.rip, n.target(100, 4)), (11, Some(4), Some(115)));

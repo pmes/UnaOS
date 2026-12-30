@@ -115,6 +115,7 @@ fn each_rule_is_the_scripts() {
     same("an address before the image", &with(XWIN, &rip(false, to(-1))), &["refused dangling"]);
     same("one past the end", &with(XWIN, &rip(false, to(size))), &[]);
     same("two past the end", &with(XWIN, &rip(false, to(size + 1))), &["refused dangling"]);
+    same("below address 0", &with(0, &rip(false, to(-1))), &["refused dangling"]);
     // The fixed model may reach its window's landmarks.
     same("fixed: the last landmark", &with(0, &rip(false, to(0x14_8FFF))), &[]);
     same("fixed: past the landmarks", &with(0, &rip(true, to(0x14_9000))), &["refused dangling"]);
@@ -122,6 +123,7 @@ fn each_rule_is_the_scripts() {
     // Near the entry, where that is not the start; and a refusal before the entry.
     let late = code(&[&rip(true, 140 - 7), &nops]);
     same("a load from the entry's bytes", &image(XWIN, &late, &[1], 100), &["refused got-at-0 at entry-0x64"]);
+    same("a load from the image's start, the entry elsewhere", &image(XWIN, &code(&[&rip(true, -7), &nops]), &[1], 100), &["refused got-at-0 at entry-0x64"]);
     // Not of the shape: another size, a segment, a 32-bit address, a store, an immediate behind it.
     for other in [&[0x44u8, 0x8B, 0x2D][..], &[0x64, 0x4C, 0x8B, 0x2D], &[0x4C, 0x89, 0x2D], &[0x48, 0xC7, 0x05], &[0x48, 0x63, 0x05]] {
         same("another shape", &with(XWIN, &[other, &(-200i32).to_le_bytes(), &[0; 4]].concat()), &[]);
@@ -197,7 +199,12 @@ fn a_load_behind_data_is_seen_where_anything_points_at_it() {
     let t = [&nops[..], &[0xEB, 2, 0x48, 0xB8], &rip(true, -1000)].concat();
     std::fs::write(d.join("X.ELF"), image(XWIN, &code(&[&t]), &[1], 0)).unwrap();
     match theirs(&d.join("X.ELF")) {
-        Some((said, ok)) => assert!(ok, "the script sees it by now: {said}"),
+        Some((said, ok)) => {
+            assert!(ok, "the script sees it by now: {said}");
+            // The count is the linear walk's, however often a place is walked from.
+            let count = |s: &str| s.split_whitespace().find(|w| w.starts_with("insns=")).unwrap().to_string();
+            assert_eq!(count(&check("X.ELF", &std::fs::read(d.join("X.ELF")).unwrap()).0), count(&said));
+        }
         None => crate::test_fetch::skipped(NEEDS),
     }
     std::fs::remove_dir_all(&d).unwrap();

@@ -10,6 +10,34 @@ workspace. unafs, una-card and mica are. Step 8 links them into
 the builder as libraries; no `cargo run --manifest-path
 ../tools/...` may remain on that road.
 
+THE PACK. VENDOR.TGZ: 80 crates, 6,595,185 bytes. The kernel
+with every feature of image-line.env was built from it alone,
+no network: 5 min 44 s.
+
+STRICTER THAN YOUR ARROYO. The new gates refuse where the old
+ones said nothing. Nothing we build today is hit.
+ a. A kernel without a symbol table. arroyo sends llvm-nm's
+    error to /dev/null (3549-3550) and takes the empty list for
+    a pass.
+ b. A program with bytes at its entry that are no instruction.
+ c. A program without a code section, or with its entry
+    outside it.
+ d. A privileged instruction at the entry behind a prefix, as
+    `rep insb`: elf-entry-check.sh looks at the first word,
+    `rep`, and lets it pass.
+ e. A load of a bad address behind data in the code, if
+    anything in the program points there. The script's walk
+    reads over it.
+
+A QUESTION. /jobs/owed is made from the newest FLIGHT<n>.md,
+which is evidence and so is not on the card. A card built ON
+UnaOS will have no /jobs/owed. I read your kernel so
+(crates/kernel/src/fs/jobs.rs:530-539): no file gives no flight
+and no names, and `jobs next` ranks without them, as on a card
+older than that file. Is that what you want? The builder says
+at that point: "This source has no flight papers, so the card
+does not say what the last flight still owed."
+
 COMMITS, in order
   5b056ff9b  5b, evidence stays off the card
   132596b77  the 20 tests that cannot be built from a card
@@ -36,6 +64,13 @@ COMMITS, in order
   5201ba8f4  tar_core reads cargo's archives
   15d87fcf8  V, vendor-along
   359d10474  V, its tests
+  facce919c  V, notes and rows
+  10290518f  7, kernel-gates
+  5af172248  7, two gaps closed
+  36e70eed0  7, notes and row
+  fd5a09020  9, x86_core. Alone it does not pass --locked,
+  69af57382  its lock entries do
+  3e1d1e990  9, entry-check, and user-elfs asks it
 
 USB. Your storage faults (47).3 are not cured yet, so:
  a. The BUILD's working files (target folders, staging folder,
@@ -115,11 +150,8 @@ STEP 3. The ring-3 programs. `builder user-elfs [NAME...]`
  2. The calling line:
       ( cd "$WORKSPACE_DIR/builder" && cargo run --release -q \
         -- user-elfs ) || exit 1
- 3. KEEP, until our step 9: one run of the entry gate after it
-      bash "$WORKSPACE_DIR/scripts/elf-entry-check.sh" \
-        "$WORKSPACE_DIR"/target/*-X86.ELF || exit 1
-    It passes the 17 here. ABIPROBE-X86.ELF, if built, is there
-    too.
+ 3. The entry gate is in it now (step 9): no call of
+    elf-entry-check.sh is needed for these 17.
  4. ADD: build_user_linux_hello_x86 (3947) by itself. It hung
     inside build_user_vug_x86 (3941) and brings HELLO.LNX and
     the SELFBUILD fixtures.
@@ -239,3 +271,39 @@ STEP V. vendor-along puts the crates beside the source.
     2 jobs, 5 GB of memory in use at most, on the whole
     machine), the loader with unaos_ivb, the builder.
  7. NOT JUDGED: cargo on UnaOS reading it. That is yours.
+
+STEP 7. The gates of the built kernel.
+ 1. Replaces arroyo 10116 (.rodata), 10117 (kernel.syms) and
+    10129-10130 (banner-cert). One line, in unaos/builder:
+      cargo run -q --release -- kernel-gates \
+        "$WORKSPACE_DIR/target/x86_64_esp/kernel.elf" \
+        --features "${_feats%,}" || exit $?
+    Exit 1: a fault. 2: no verdict. As banner-cert.sh.
+    It writes target/kernel.syms, demangled, equal to
+    llvm-nm -n -C (33,338 lines on a real kernel, 0.2 s). If it
+    cannot, it warns and leaves no old one.
+ 2. The table of features stays in banner-cert.sh. The builder
+    reads it there, so knob-parity.sh:120 and your planted row
+    (arroyo:15046) go on as they are. A row it cannot read is
+    refused by name: four fields, a feature's name, measured...
+    or unmeasured-here. It prints how many rows it read.
+ 3. The flat Pi image, the aarch64 kernels and --registry stay
+    the script's. build_kernel_x86_64 (3754-3759) can use the
+    same line; its banner_artifact_check I did not touch.
+ 4. builder/recorded/image-line.features is the list your
+    builder handed cargo under image-line.env. Only tests read
+    it. Record it again when the line changes.
+ 5. The kernel I measured on: builder/kernel-elf.md, sha256 and
+    command. I never started it.
+
+STEP 9. The entry gate.
+ 1. `builder entry-check <ELF>...` for one built by hand
+    (ABIPROBE-X86.ELF, HELLO). user-elfs asks it by itself.
+    Same last line as the script. A refusal shows the bytes of
+    the instruction and not its name.
+ 2. aarch64 programs have no entry gate. They had none: the
+    script refuses them as no x86_64 ELF.
+ 3. A line "perhaps ... not refused" names bytes that look like
+    a bad load inside another instruction, with nothing that
+    points there. None of the 17 has one. In a large program it
+    can happen by chance; it stops nothing.
