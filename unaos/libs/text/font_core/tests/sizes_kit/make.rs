@@ -211,8 +211,8 @@ pub fn costly_glyphs() -> Vec<(&'static str, Vec<u8>)> {
         ("components", face(16, parts(770), &[])),
         ("component-list", face(16, parts(700_000), &[])),
         ("tuples", face(16, line(700, &|k| ((k % 200) as i16, (k % 90) as i16, true)), &[fvar(), gvar(700, 200, false)])),
-        // Advances out of `gvar`, past the budget of one and inside it.
-        ("slow-advance", face(16, line(3000, &|k| ((k % 16) as i16, (k % 14) as i16, true)), &[fvar(), gvar(3000, 2, false)])),
+        // Advances out of `gvar`, past the budget of one (its many tuples, as no more than the phantom points are unpacked) and inside it.
+        ("slow-advance", face(16, line(3000, &|k| ((k % 16) as i16, (k % 14) as i16, true)), &[fvar(), gvar(3000, 2300, false)])),
         ("advance", face(16, line(700, &|k| ((k % 16) as i16, (k % 14) as i16, true)), &[fvar(), gvar(700, 2, false)])),
         ("shared-numbers", face(16, line(4, &|k| ([0, 0, 9, 9][k], [0, 9, 9, 0][k], true)), &[fvar(), gvar(4, 0, true)])),
         ("charstring-numbers", em1000(ops(&[&[28u8, 1, 1].repeat(40)[..], &[18]].concat(), 1500))),

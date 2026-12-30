@@ -334,9 +334,10 @@ fn lay(p: &mut Page, fonts: &mut txt::Fonts, w: i32, h: i32) {
         p.doc_h = 0.0;
         return;
     }
-    fonts.begin(); // FONTSIZE (SR10610)
+    // FONTSIZE (SR10610): on the allowance of the page's layouts.
+    fonts.begin(txt::Part::Layout);
     let tree = layout_core::layout(&style::Doc(p.doc), &p.sty, fonts, (w as f32, h as f32));
-    fonts.end(true);
+    fonts.end(txt::Part::Layout);
     p.lines = tree.inline.values().map(|il| il.lines.len()).sum();
     p.blocks = tree
         .node_map
@@ -1027,7 +1028,7 @@ pub extern "C" fn _start() -> ! {
         }
         // FONTSIZE (SR10610): the last layout ran out of its frame's budget and put some text off.
         let owed = fonts.owed_layout();
-        app.dirty |= owed;
+        app.dirty |= owed | fonts.owed_paint(); // or a paint left glyphs blank
         if app.relayout || owed {
             lay(&mut page, &mut fonts, app.w, app.h);
             app.relayout = false;
@@ -1050,12 +1051,12 @@ pub extern "C" fn _start() -> ! {
             if cv.w != app.w || cv.h != app.h {
                 cv = paint::Canvas::new(app.w, app.h);
             }
-            fonts.begin();
+            app.dirty = false;
             if let Some(v) = page.pdf.as_mut() {
                 v.paint(&mut cv, app.scroll); // PDF4KERNEL (B999): the pages in place of the (empty) document
             } else {
                 match page.tree.as_ref() {
-                    Some(t) => paint::paint(&mut cv, t, app.scroll, page.bg, &fonts, &page.inks, &marks(&app, &page)),
+                    Some(t) => fonts.part(txt::Part::Paint, || paint::paint(&mut cv, t, app.scroll, page.bg, &fonts, &page.inks, &marks(&app, &page))),
                     None => cv.fill(0, 0, cv.w, cv.h, page.bg),
                 }
             }
@@ -1064,10 +1065,8 @@ pub extern "C" fn _start() -> ! {
                 report(path, src.is_some(), &page, &cv, now_ms().saturating_sub(t_parse), now_ms().saturating_sub(t0)); fixed_selftest(&mut fonts); // AETHERELFFIXEDSTICKY (SR9728)
             }
             wheel_wire(&app, &page, &cv); // AETHERELFPANELSCROLL (SR9729)
-            overlay(&app, &page, &mut cv, &fonts);
+            fonts.part(txt::Part::Names, || overlay(&app, &page, &mut cv, &fonts));
             chrome::blit(&app, &cv, &fonts); // SR109: the chrome on top, the page under it
-            fonts.end(false);
-            app.dirty = fonts.owed_paint(); // glyphs left blank this time
         }
         if let Some(u) = start_url.take_if(|_| reported) {
             follow(&mut app, &mut page, &mut fonts, &u, b"argv");

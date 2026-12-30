@@ -1722,6 +1722,7 @@ impl App {
         }
     }
     fn paint(&mut self) {
+        self.dirty |= self.face.as_mut().is_some_and(|t| t.turn(now_ms()));
         if !self.dirty || self.win < 0 {
             return;
         }

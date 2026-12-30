@@ -89,7 +89,7 @@ use una_abi::{
 
 use crate::paint::Canvas;
 use crate::sys::sys;
-use crate::txt::Fonts;
+use crate::txt::{Fonts, Part};
 use crate::{cursor_shape, cut, App, Line, Page, MAX_H, MAX_W};
 
 // ---- the host chrome's model, linked (handlers/aether/src/chrome/*.rs; std-free: core + alloc) ----------------
@@ -1207,7 +1207,7 @@ fn hit(ch: &Chrome, x: i32, y: i32) -> Hot {
 
 /// The byte offset in `text` nearest x (field px from the text's origin).
 fn caret_at(fonts: &Fonts, text: &str, x: f32) -> usize {
-    let mut t = fonts.0.borrow_mut();
+    let mut t = fonts.ui();
     let mut best = (0usize, f32::MAX);
     for (i, _) in text.char_indices().chain(core::iter::once((text.len(), ' '))) {
         let d = (t.measure(&text[..i], FontSel::default(), font()) - x).abs();
@@ -1622,7 +1622,7 @@ fn glyph(cv: &mut Canvas, g: Glyph, cx: f32, cy: f32, c: u32) {
 #[allow(clippy::too_many_arguments)]
 fn label_at(cv: &mut Canvas, fonts: &Fonts, s: &str, x: f32, top: i32, h: i32, ink: u32, x0: i32, x1: i32, size: f32) -> f32 {
     let sel = FontSel::default();
-    let mut t = fonts.0.borrow_mut();
+    let mut t = fonts.ui();
     let (a, d, _) = t.line_metrics(sel, size);
     let base = top as f32 + ((h as f32 + a - d) / 2.0);
     let base = font_core::fmath::floor(base);
@@ -1642,10 +1642,16 @@ fn label(cv: &mut Canvas, fonts: &Fonts, s: &str, x: f32, top: i32, h: i32, ink:
     label_at(cv, fonts, s, x, top, h, ink, x0, x1, font())
 }
 
+/// The most characters of an address or a title that are looked at: more do not fit a window, and a page may name millions.
+const LABEL_MAX: usize = 1024;
+
 /// `s` cut (with an ellipsis) to fit `w` px.
 fn fit(fonts: &Fonts, s: &str, w: f32) -> String {
-    let mut t = fonts.0.borrow_mut();
-    if t.measure(s, FontSel::default(), font()) <= w {
+    let mut t = fonts.ui();
+    let most = s.char_indices().nth(LABEL_MAX).map_or(s.len(), |(i, _)| i);
+    let whole = most == s.len();
+    let s = &s[..most];
+    if whole && t.measure(s, FontSel::default(), font()) <= w {
         return String::from(s);
     }
     let mut out = String::new();
@@ -1718,7 +1724,7 @@ fn tab_tile(cv: &mut Canvas, ch: &Chrome, fonts: &Fonts, sk: &Skin, t: &tabs::Ta
     rrect(cv, x, y, s, s, TILE_R, if on { sk.tile } else { sk.tile_dim }, false);
     let mut letter = [0u8; 4];
     let letter: &str = t.initial().encode_utf8(&mut letter);
-    let lw = fonts.0.borrow_mut().measure(letter, FontSel::default(), font_small());
+    let lw = fonts.ui().measure(letter, FontSel::default(), font_small());
     label_at(cv, fonts, letter, x as f32 + (s as f32 - lw) / 2.0, y, s, sk.bar, x, x + s, font_small());
 }
 
@@ -1785,7 +1791,7 @@ fn paint_side(ch: &Chrome, cv: &mut Canvas, fonts: &Fonts, sk: &Skin) {
                 let count = alloc::format!("{}", ch.strip.group_tabs(gid).len());
                 let cx = (cw - 8 - ctl() / 2) as f32;
                 glyph(cv, if g.collapsed { Glyph::Fwd } else { Glyph::Down }, cx, (y + rh / 2) as f32, sk.dim);
-                let nw = fonts.0.borrow_mut().measure(&count, FontSel::default(), font_small());
+                let nw = fonts.ui().measure(&count, FontSel::default(), font_small());
                 let nx = cx - ctl() as f32 / 2.0 - nw;
                 label_at(cv, fonts, &count, nx, y, rh, sk.dim, 0, cw, font_small());
                 let t0 = bx + 10 + SIDE_TILE + TILE_GAP;
@@ -1839,7 +1845,7 @@ fn paint_menu(ch: &Chrome, cv: &mut Canvas, fonts: &Fonts, sk: &Skin) {
         let x1 = mx + mw - 2 * MENU_PAD;
         let mut t1 = x1;
         if !key.is_empty() {
-            let kw = fonts.0.borrow_mut().measure(key, FontSel::default(), font_small().min(ch.menu_m().face));
+            let kw = fonts.ui().measure(key, FontSel::default(), font_small().min(ch.menu_m().face));
             let kx = x1 as f32 - kw;
             label_at(cv, fonts, key, kx, ry, menu_row(ch), sk.dim, mx, x1, font_small().min(ch.menu_m().face));
             t1 = kx as i32 - GAP;
@@ -1852,10 +1858,17 @@ fn paint_menu(ch: &Chrome, cv: &mut Canvas, fonts: &Fonts, sk: &Skin) {
 /// Paint the header into `cv` (the whole window): in the top layout the strip and the toolbar across the top, in the
 /// side layout the column down the left and the toolbar over the page; then the open menu over everything.
 fn paint_chrome(app: &App, cv: &mut Canvas, fonts: &Fonts) {
+    let g = geo(&app.ch);
+    // FONTSIZE (SR10610): the titles are the pages' words and have their own allowance; the address has one that nothing else spends.
+    fonts.part(Part::Names, || paint_tabs(app, cv, fonts, &g));
+    fonts.part(Part::Bar, || paint_bar(app, cv, fonts, &g));
+}
+
+/// The strip or the side column.
+fn paint_tabs(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
     let ch = &app.ch;
     let sk = skin();
-    let g = geo(ch);
-    let (x0, bt, by) = (ch.page_x(), ch.bar_top(), ch.bar_y());
+    let (x0, bt) = (ch.page_x(), ch.bar_top());
     if ch.is_side() {
         paint_side(ch, cv, fonts, &sk);
     } else {
@@ -1914,7 +1927,13 @@ fn paint_chrome(app: &App, cv: &mut Canvas, fonts: &Fonts) {
         }
         glyph(cv, Glyph::Plus, g.plus.0 as f32 + g.plus.1 as f32 / 2.0, TAB_TOP as f32 + body_h as f32 / 2.0, sk.dim);
     }
-    // The toolbar.
+}
+
+/// The toolbar with the address field, and the open menu.
+fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
+    let ch = &app.ch;
+    let sk = skin();
+    let (x0, by) = (ch.page_x(), ch.bar_y());
     control(cv, ch, &sk, g.back, Hot::Back, app.hist.can_go(-1), Glyph::Back);
     control(cv, ch, &sk, g.fwd, Hot::Fwd, app.hist.can_go(1), Glyph::Fwd);
     if let Some(r) = g.reload {
@@ -1941,7 +1960,7 @@ fn paint_chrome(app: &App, cv: &mut Canvas, fonts: &Fonts) {
             }
         }
         let s = if on { "\u{2605}" } else { "\u{2606}" };
-        let gw = fonts.0.borrow_mut().measure(s, FontSel::default(), font());
+        let gw = fonts.ui().measure(s, FontSel::default(), font());
         let ink = if on { sk.accent } else if enabled { sk.ink } else { sk.dim };
         label(cv, fonts, s, star.0 as f32 + (star.1 as f32 - gw) / 2.0, by, ctl(), ink, star.0, star.0 + star.1);
     }
@@ -1958,7 +1977,7 @@ fn paint_chrome(app: &App, cv: &mut Canvas, fonts: &Fonts) {
     let mut x1 = fx + fw - FIELD_PAD;
     if ch.zoom != 100 {
         let z = alloc::format!("{}%", ch.zoom);
-        let zw = fonts.0.borrow_mut().measure(&z, FontSel::default(), font_small());
+        let zw = fonts.ui().measure(&z, FontSel::default(), font_small());
         let zx = (fx + fw - FIELD_PAD) as f32 - zw;
         label_at(cv, fonts, &z, zx, ft, fh, sk.dim, fx, fx + fw - FIELD_PAD / 2, font_small());
         x1 = zx as i32 - GAP;
@@ -1969,7 +1988,7 @@ fn paint_chrome(app: &App, cv: &mut Canvas, fonts: &Fonts) {
             let text = o.buf.text().to_string();
             let sel = o.buf.selections()[0];
             let (caret, s0, s1) = {
-                let mut t = fonts.0.borrow_mut();
+                let mut t = fonts.ui();
                 let m = |t: &mut crate::txt::Txt, b: usize| t.measure(&text[..b.min(text.len())], FontSel::default(), font());
                 (m(&mut *t, sel.head), m(&mut *t, sel.start()), m(&mut *t, sel.end()))
             };
@@ -2131,7 +2150,7 @@ impl Chrome {
 fn menu_need(ch: &Chrome, fonts: &Fonts) -> i32 {
     let face = ch.menu_m().face;
     let small = font_small().min(face);
-    let mut t = fonts.0.borrow_mut();
+    let mut t = fonts.ui();
     let mut need = 0f32;
     for (name, key) in MENU.iter().take(ch.menu_n()) {
         let mut w = 5.0 * MENU_PAD as f32 + t.measure(name, FontSel::default(), face);

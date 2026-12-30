@@ -520,18 +520,23 @@ struct Call<'w, 'f> {
     work: &'w ShapeWork,
     lookups: &'w Lookups<'f>,
     plans: Vec<(Script, bool, Plan<'w, 'f>)>,
+    /// The caller's memory of advances, and this face's place in it.
+    advance: Option<(usize, Advances<'w>)>,
 }
+
+/// The advance of a glyph of the face in that place, from whoever keeps them (FONTSIZE, SR10610).
+type Advances<'w> = &'w dyn Fn(usize, u16) -> u16;
 
 impl<'w, 'f> Call<'w, 'f> {
     fn new(work: &'w ShapeWork, lookups: &'w Lookups<'f>) -> Self {
-        Call { work, lookups, plans: Vec::new() }
+        Call { work, lookups, plans: Vec::new(), advance: None }
     }
 }
 
 /// One run, paid from the budget of its `call`.
 #[allow(clippy::too_many_arguments)]
 fn shape_run_in<'f>(font: &Font<'f>, text: &str, start: usize, end: usize, script: Script, rtl: bool, opts: &ShapeOptions, extra: &[Tag], call: &mut Call<'_, 'f>) -> Vec<GlyphPos> {
-    let work = call.work;
+    let (work, kept) = (call.work, call.advance.filter(|_| font.advance_from_gvar()));
     let at = call.plans.iter().position(|p| p.0 == script && p.1 == rtl).unwrap_or_else(|| {
         if call.plans.len() >= PLANS {
             call.plans.clear();
@@ -606,7 +611,11 @@ fn shape_run_in<'f>(font: &Font<'f>, text: &str, start: usize, end: usize, scrip
     pos.resize(info.len(), GlyphPosition::default());
     // GPOS.
     for (g, p) in info.iter().zip(pos.iter_mut()) {
-        *p = GlyphPosition { x_advance: font.advance_in(g.glyph, &work.steps) as i32, ..Default::default() };
+        let a = match kept {
+            Some((face, f)) => f(face, g.glyph),
+            None => font.advance_in(g.glyph, &work.steps),
+        };
+        *p = GlyphPosition { x_advance: a as i32, ..Default::default() };
     }
     let zero_marks = plan.shaper != Shaper::Indic;
     if let Some(gp) = font.gpos {
@@ -703,11 +712,12 @@ pub fn shape_fallback(fonts: &[&Font], text: &str, opts: &ShapeOptions, dir: Dir
 /// [`shape_fallback`] with user features `extra` (FONTSCRAFT, B640); AETHERFONTFACEURANGESHAPING (SR1260): a font draws a cluster only where `usable(font index, char)`.
 pub fn shape_fallback_masked(fonts: &[&Font], text: &str, opts: &ShapeOptions, dir: Direction, extra: &[Tag], usable: &dyn Fn(usize, char) -> bool) -> Vec<(usize, GlyphPos)> {
     let works: Vec<ShapeWork> = fonts.iter().map(|_| ShapeWork::of("")).collect();
-    shape_fallback_on(fonts, text, opts, dir, extra, usable, &works)
+    shape_fallback_on(fonts, text, opts, dir, extra, usable, &works, None)
 }
 
-/// [`shape_fallback_masked`] with a budget for each face, by the text it shapes: one that spends its own leaves the next what it had.
-pub(crate) fn shape_fallback_on(fonts: &[&Font], text: &str, opts: &ShapeOptions, dir: Direction, extra: &[Tag], usable: &dyn Fn(usize, char) -> bool, works: &[ShapeWork]) -> Vec<(usize, GlyphPos)> {
+/// [`shape_fallback_masked`] with the caller's memory of advances, and a budget for each face, by the text it shapes: one that spends its own leaves the next what it had.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shape_fallback_on(fonts: &[&Font], text: &str, opts: &ShapeOptions, dir: Direction, extra: &[Tag], usable: &dyn Fn(usize, char) -> bool, works: &[ShapeWork], advance: Option<Advances>) -> Vec<(usize, GlyphPos)> {
     let mut out = Vec::new();
     if text.is_empty() || fonts.is_empty() {
         return out;
@@ -720,7 +730,7 @@ pub(crate) fn shape_fallback_on(fonts: &[&Font], text: &str, opts: &ShapeOptions
             .unwrap_or(0)
     };
     let lookups: Vec<_> = fonts.iter().map(|_| Lookups::default()).collect();
-    let mut calls: Vec<Call> = works.iter().zip(&lookups).map(|(w, l)| Call::new(w, l)).collect();
+    let mut calls: Vec<Call> = works.iter().zip(&lookups).enumerate().map(|(k, (w, l))| Call { advance: advance.map(|f| (k, f)), ..Call::new(w, l) }).collect();
     let bidi = BidiInfo::new(text, dir);
     for &(ps, pe, _) in &bidi.paragraphs {
         for (rs, re, level) in bidi.visual_runs(ps, pe) {

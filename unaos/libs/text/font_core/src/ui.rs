@@ -254,6 +254,10 @@ pub struct Engine<'a> {
     latin: Vec<bool>,
     clock: Clock,
     frame: Option<FrameBudget>,
+    /// What new work may cost outside of frames ([`Engine::set_allowance`]).
+    standing: Option<FrameBudget>,
+    /// The width of each text measured, by [`Engine::width_key`]: `fit` loops ask for every prefix of a text at every redraw.
+    widths: BTreeMap<u64, f32>,
     /// Advances and metrics, whoever asked for them: the console asks for one at every cell it draws.
     answers: RefCell<BTreeMap<Ask, [f32; 3]>>,
     /// Faces no longer trusted when the runs were shaped.
@@ -289,6 +293,8 @@ impl<'a> Engine<'a> {
             latin: Vec::new(),
             clock: Clock::default(),
             frame: None,
+            standing: None,
+            widths: BTreeMap::new(),
             answers: RefCell::new(BTreeMap::new()),
             left_out: 0,
             made: Vec::new(),
@@ -310,8 +316,7 @@ impl<'a> Engine<'a> {
             self.latin.push(has_latin(&font));
             self.slots.push(Slot { name, role, bold, font });
             self.trust.push(Trust::default());
-            self.runs.clear();
-            self.run_next = 0;
+            self.forget_runs();
         }
     }
 
@@ -323,12 +328,33 @@ impl<'a> Engine<'a> {
         &self.slots
     }
 
-    /// The time, in ms from any start: the records of faces that went over a budget age by it ([`trust::FORGET_MS`]). Optional: an
-    /// engine that is never told counts the questions it is asked, which is slower ([`trust`]).
+    /// The time, in ms from any start: the records of faces that went over a budget age by it ([`trust::FORGET_MS`]), and an engine's own
+    /// allowance is filled by it. An engine that is never told counts the questions it is asked ([`trust::FORGET_ASKED`]).
     pub fn set_now(&mut self, ms: u64) {
         if self.clock.set(ms) {
             self.forgive();
         }
+        if self.standing.as_ref().is_some_and(|s| s.refill(ms)) {
+            self.drop_put_off();
+        }
+    }
+
+    /// All new work outside of frames is paid from `budget` ([`FrameBudget::standing`]), which [`Engine::set_now`] fills again by the
+    /// time that passed: for a caller that has no frames to begin and end. While it is empty, texts not in the cache are laid out
+    /// unshaped and glyphs not in the cache are left blank. `None` for no bound over calls.
+    pub fn set_allowance(&mut self, budget: Option<FrameBudget>) {
+        self.standing = budget;
+        self.drop_put_off();
+    }
+
+    /// Something was put off for want of allowance, and there is some again: draw anew. Said one time.
+    pub fn owed(&self) -> bool {
+        self.standing.as_ref().is_some_and(FrameBudget::owed)
+    }
+
+    /// What pays for new work now: the frame that was begun, else the engine's own allowance.
+    fn purse(&self) -> Option<&FrameBudget> {
+        self.frame.as_ref().or(self.standing.as_ref())
     }
 
     fn asked(&mut self) {
@@ -340,9 +366,24 @@ impl<'a> Engine<'a> {
     /// Forgets the records that are old enough, and with them what was kept in place of what went over.
     fn forgive(&mut self) {
         let now = self.clock.now();
-        if self.trust.iter().fold(false, |was, t| t.forgive(now) || was) {
-            self.flush_all();
+        for i in 0..self.trust.len() {
+            if !self.trust[i].forgive(now) {
+                continue;
+            }
             self.forget_runs();
+            self.answers.borrow_mut().retain(|k, _| k.1 != i as u8);
+            for a in &mut self.atlases {
+                let n = a.map.len();
+                let mut freed = 0;
+                a.map.retain(|k, b| {
+                    let keep = k.font as u8 != i as u8;
+                    freed += if keep { 0 } else { ENTRY_OVERHEAD + b.as_ref().map_or(0, |b| b.data.len()) };
+                    keep
+                });
+                a.bytes -= freed;
+                self.stats.cache_bytes -= freed;
+                self.stats.evictions += (n - a.map.len()) as u64;
+            }
         }
     }
 
@@ -413,8 +454,7 @@ impl<'a> Engine<'a> {
         if k != self.px_per_pt {
             self.px_per_pt = k;
             self.flush_all();
-            self.runs.clear();
-            self.run_next = 0;
+            self.forget_runs();
         }
     }
 
@@ -519,7 +559,7 @@ impl<'a> Engine<'a> {
     /// [`Engine::line_metrics`] of the face and instance `style` draws with.
     pub fn style_metrics(&self, style: &Style) -> Option<(f32, f32, f32)> {
         let (p, size) = (self.primary(style.role, style.bold)?, style.size);
-        let [a, d, g] = self.answer(1, p, 0, Some(style), ITEM, &metrics);
+        let [a, d, g] = self.answer(1, p, 0, Some(style), false, ITEM, &metrics);
         let s = size / self.slots[p].font.units_per_em.max(1) as f32;
         Some((a * s, -d * s, (a - d + g) * s))
     }
@@ -530,14 +570,14 @@ impl<'a> Engine<'a> {
         let p = self.primary(role, false)?;
         let f = &self.slots[p].font;
         let upem = f.units_per_em.max(1) as f32;
-        let [a, d, _] = self.answer(1, p, 0, None, ITEM, &metrics);
+        let [a, d, _] = self.answer(1, p, 0, None, false, ITEM, &metrics);
         let em_h = (a - d) / upem;
         if em_h <= 0.0 {
             return None;
         }
         let mut size = cell_h / em_h;
         if let Some(w) = cell_w {
-            let adv = self.advance_of(p, f.glyph_index('0'), None) / upem;
+            let adv = self.advance_of(p, f.glyph_index('0'), None, false) / upem;
             if adv > 0.0 {
                 size = size.min(w / adv);
             }
@@ -553,7 +593,7 @@ impl<'a> Engine<'a> {
         let p = self.primary(role, bold)?;
         let upem = self.slots[p].font.units_per_em.max(1) as f32;
         let letters = |f: &Font, work: &Work| [('a'..='z').map(|c| f.advance_in(f.glyph_index(c), work) as u32).sum::<u32>() as f32, 0.0, 0.0];
-        let sum = self.answer(2, p, 0, Some(&Style::new(role, bold, size)), 4 * ITEM, &letters)[0];
+        let sum = self.answer(2, p, 0, Some(&Style::new(role, bold, size)), false, 4 * ITEM, &letters)[0];
         let mean = sum / 26.0 / upem;
         if mean <= 0.0 {
             return Some(size);
@@ -597,6 +637,7 @@ impl<'a> Engine<'a> {
                 && r.style.tracking == style.tracking
                 && r.style.opsz == style.opsz
                 && r.text == text
+                && (r.how != Answer::PutOff || self.purse().is_some_and(|f| !f.left()))
         }) {
             return Some(i);
         }
@@ -619,12 +660,14 @@ impl<'a> Engine<'a> {
     fn forget_runs(&mut self) {
         self.runs.clear();
         self.run_next = 0;
+        self.widths.clear();
     }
 
     /// What `get` says of slot `face` as `style` instances it (`None`: as it was loaded), for at most `budget`; kept, so it is read
     /// from the font one time while the answers last. What goes over is a strike, and answered from the font's stored values, as is
-    /// what is asked of a face that is not trusted, or when the frame is spent.
-    fn answer(&self, kind: u8, face: usize, glyph: u16, style: Option<&Style>, budget: u64, get: &dyn Fn(&Font, &Work) -> [f32; 3]) -> [f32; 3] {
+    /// what is asked of a face that is not trusted, or when the frame is spent; in the middle of a text (`begun`) it pays and is not asked.
+    #[allow(clippy::too_many_arguments)]
+    fn answer(&self, kind: u8, face: usize, glyph: u16, style: Option<&Style>, begun: bool, budget: u64, get: &dyn Fn(&Font, &Work) -> [f32; 3]) -> [f32; 3] {
         let (font, t) = (&self.slots[face].font, &self.trust[face]);
         let stored = || get(font, &Work::new(0));
         let ask = match style {
@@ -637,7 +680,7 @@ impl<'a> Engine<'a> {
         }
         // Not by size: what goes over at one goes over at all.
         let name = trust::key(&[1, kind as u64, glyph as u64], b"");
-        if !t.trusted() || t.knows(name) || self.frame.as_ref().is_some_and(|f| !f.open()) {
+        if !t.trusted() || t.knows(name) || !begun && self.purse().is_some_and(|f| !f.open()) {
             return stored();
         }
         let work = Work::new(budget);
@@ -656,19 +699,24 @@ impl<'a> Engine<'a> {
     }
 
     fn pay_frame(&self, steps: u64) {
-        if let Some(f) = &self.frame {
+        if let Some(f) = self.purse() {
             f.pay(steps);
         }
     }
 
     /// In font units.
-    fn advance_of(&self, face: usize, glyph: u16, style: Option<&Style>) -> f32 {
-        self.answer(0, face, glyph, style, ITEM, &|f, w| [f.advance_in(glyph, w) as f32, 0.0, 0.0])[0]
+    fn advance_of(&self, face: usize, glyph: u16, style: Option<&Style>, begun: bool) -> f32 {
+        self.answer(0, face, glyph, style, begun, ITEM, &|f, w| [f.advance_in(glyph, w) as f32, 0.0, 0.0])[0]
     }
 
     /// The name a face's record has a text by: `what` went over, its shaping or the drawing of its line.
     fn text_key(what: u64, text: &[u8], style: &Style) -> u64 {
         trust::key(&[what, style.size.to_bits() as u64, style.opsz.to_bits() as u64, style.weight as u64 | (style.features as u64) << 16 | (style.bold as u64) << 24], text)
+    }
+
+    /// The name of a text in a style, all of it.
+    fn width_key(text: &[u8], style: &Style) -> u64 {
+        trust::key(&[Self::text_key(7, text, style), style.role as u64, style.tracking.to_bits() as u64], b"")
     }
 
     /// The one shaping path (bidi, script runs, per-cluster fallback over [`Engine::stack`], variable instances,
@@ -698,7 +746,8 @@ impl<'a> Engine<'a> {
         let mut pen = 0f32;
         let mut glyphs = Vec::new();
         let name = Self::text_key(2, text, &style);
-        let (shaped, how) = trust::shape(&fonts, &trust, name, self.clock.now(), self.frame.as_ref(), &s, &ShapeOptions::default(), Direction::Auto, &extra, &|_, _| true);
+        let advance = |k: usize, g: u16| self.advance_of(stack[k], g, Some(&qs), true) as u16;
+        let (shaped, how) = trust::shape(&fonts, &trust, name, self.clock.now(), self.purse(), &s, &ShapeOptions::default(), Direction::Auto, &extra, &|_, _| true, &advance);
         for (fi, g) in shaped {
             let f = fonts[fi];
             let sc = size / f.units_per_em.max(1) as f32;
@@ -723,10 +772,23 @@ impl<'a> Engine<'a> {
 
     /// Advance width of `text` in px (unhinted, fractional). 0 when no face can draw it.
     pub fn measure(&mut self, text: &[u8], style: Style) -> f32 {
-        match self.shape_run(text, style) {
-            Some(i) => self.runs[i].width,
-            None => 0.0,
+        let name = Self::width_key(text, &style);
+        if let Some(&w) = self.widths.get(&name) {
+            self.asked();
+            // The records may have been forgotten just now, and the widths with them.
+            if self.widths.contains_key(&name) && self.left_out == self.trust.iter().filter(|t| !t.trusted()).count() {
+                return w;
+            }
         }
+        let Some(i) = self.shape_run(text, style) else { return 0.0 };
+        let (w, how) = (self.runs[i].width, self.runs[i].how);
+        if how != Answer::PutOff {
+            if self.widths.len() >= trust::KEPT {
+                self.widths.clear();
+            }
+            self.widths.insert(name, w);
+        }
+        w
     }
 
     /// The shaped glyphs of `text` (px, visual order), for callers that place them themselves.
@@ -808,7 +870,7 @@ impl<'a> Engine<'a> {
             if self.trust[face as usize].knows(over) {
                 return if glyph == 0 { None } else { self.glyph(ai, face, 0, style, sub_x, line) };
             }
-            if line.spent() || self.frame.as_ref().is_some_and(|f| !f.open()) {
+            if line.spent() || self.purse().is_some_and(|f| !f.open()) {
                 return None;
             }
             let step = 1.0 / SUBPIXEL_STEPS as f32;
@@ -980,14 +1042,17 @@ impl<'a> Engine<'a> {
                 (g != 0).then_some((i, g))
             })
             .unwrap_or((first, 0));
-        let adv = self.advance_of(face, gid, Some(&style)) * style.size / self.slots[face].font.units_per_em.max(1) as f32;
+        let adv = self.advance_of(face, gid, Some(&style), false) * style.size / self.slots[face].font.units_per_em.max(1) as f32;
         self.made.clear();
         let lut = if luma(ink) < 128 { &PREBLEND_DARK } else { &PREBLEND_LIGHT };
         let (ix, sx) = split_position(x);
         let iy = round(baseline) as i32;
         self.stats.glyphs_drawn += 1;
         let ai = self.atlas_for(&style);
-        if let Some(bm) = self.glyph(ai, face as u8, gid, &style, sx, &Self::line_work(style.size, 1)) {
+        // A cell has no room for a box no real glyph has, and copying its pixels for each of a screen's cells would take longer than
+        // making it: left blank.
+        let most = trust::VAST_EM2 * style.size * style.size + trust::VAST_MARGIN;
+        if let Some(bm) = self.glyph(ai, face as u8, gid, &style, sx, &Self::line_work(style.size, 1)).filter(|b| b.data.len() as f32 <= most) {
             let w = bm.width as i32;
             for ry in 0..bm.height as i32 {
                 for cx in 0..w {

@@ -9,8 +9,9 @@
 //! make them again. Only what no real glyph comes near counts ([`dear`], [`VAST_EM2`]), and only when it is made AGAIN. Nothing pays
 //! that back but time: an answer out of a cache says nothing about the font.
 //!
-//! A record ages out ([`FORGET_MS`]), so no face is lost for good; one that was put out waits twice as long each time. Hence a hostile
-//! font costs its strikes again after each wait, not one time ever. A heap with no room is never a strike.
+//! A record ages out ([`FORGET_MS`], or [`FORGET_ASKED`] questions when nobody tells the time), so no face is lost for good; each wait
+//! with a strike in it is twice as long as the last. Hence a hostile font costs its strikes again after each wait, not one time ever.
+//! A heap with no room is never a strike.
 
 use crate::bidi::Direction;
 use crate::budget::{FrameBudget, GlyphWork, ShapeWork, Work, ITEM};
@@ -25,12 +26,15 @@ use core::cell::{Cell, RefCell};
 pub const STRIKES: usize = 8;
 /// A record is forgotten this long after the face's last new strike: ten minutes.
 pub const FORGET_MS: u64 = 10 * 60 * 1000;
-/// A face put out again waits twice as long as the last time, up to 2^6 times [`FORGET_MS`]: some eleven hours.
+/// A face struck again waits twice as long as the last time, up to 2^6 times [`FORGET_MS`]: some eleven hours. One that kept clean for
+/// as long as that begins anew.
 const DOUBLINGS: u32 = 6;
-/// Steps a face may spend on making dear things again, within one [`FORGET_MS`]: about a quarter of a second with software float. And
+/// Steps a face may spend on making dear things again, before the debt is forgotten: about a quarter of a second with software float. And
 /// so many whole budgets of the thing, or one large title in a small cache would be enough.
 const DEBT: u64 = 1 << 28;
 const DEBT_BUDGETS: u64 = 8;
+/// A debt that put no face out is kept for so many [`FORGET_MS`].
+const DEBT_WAITS: u64 = 8;
 /// The largest box a real glyph is known to have is some 11 square ems of the size asked for; past this, and the pixels of a small
 /// one's margins, it is vast.
 pub(crate) const VAST_EM2: f32 = 16.0;
@@ -47,8 +51,9 @@ pub struct Trust {
     debt: Cell<u64>,
     /// When the record was begun or last added to, in ms.
     since: Cell<u64>,
-    /// Times the face was put out.
-    outs: Cell<u32>,
+    /// Records with a strike in them that were forgotten, and when the last was.
+    rounds: Cell<u32>,
+    forgiven: Cell<u64>,
     /// All it has been charged.
     pub(crate) paid: Cell<u64>,
     seen: RefCell<Vec<u64>>,
@@ -67,20 +72,18 @@ impl Trust {
     pub fn strikes(&self) -> usize {
         self.over.borrow().len()
     }
-    fn out(&self) {
-        if !self.broken.replace(true) {
-            self.outs.set(self.outs.get() + 1);
-        }
-    }
     /// `key` went over a budget, at `now` ms.
     pub fn strike(&self, key: u64, now: u64) {
         let mut o = self.over.borrow_mut();
         if !o.contains(&key) && o.len() < STRIKES {
+            if o.is_empty() && now.saturating_sub(self.forgiven.get()) > FORGET_MS << DOUBLINGS {
+                self.rounds.set(0);
+            }
             o.push(key);
             self.since.set(now);
         }
         if o.len() >= STRIKES {
-            self.out();
+            self.broken.set(true);
         }
     }
     pub(crate) fn pay(&self, steps: u64) {
@@ -100,7 +103,7 @@ impl Trust {
             self.debt.set(self.debt.get().saturating_add(steps));
             if self.debt.get() > DEBT.max(had.saturating_mul(DEBT_BUDGETS)) {
                 self.since.set(now);
-                self.out();
+                self.broken.set(true);
             }
         }
         *w |= b;
@@ -118,7 +121,8 @@ impl Trust {
     }
     /// Forgets a record that is old enough. `true` when something was remembered as over, so what was kept in its place is to go too.
     pub fn forgive(&self, now: u64) -> bool {
-        let wait = FORGET_MS << self.outs.get().saturating_sub(1).min(DOUBLINGS);
+        // A debt alone puts nothing out, so there is no haste to forget it.
+        let wait = if self.strikes() == 0 && self.trusted() { FORGET_MS * DEBT_WAITS } else { FORGET_MS << self.rounds.get().min(DOUBLINGS) };
         if self.debt.get() == 0 && self.strikes() == 0 && self.trusted() || now.saturating_sub(self.since.get()) < wait {
             return false;
         }
@@ -127,6 +131,10 @@ impl Trust {
         self.seen.borrow_mut().clear();
         self.debt.set(0);
         self.broken.set(false);
+        if was {
+            self.rounds.set(self.rounds.get().saturating_add(1));
+            self.forgiven.set(now);
+        }
         was
     }
 }
@@ -145,38 +153,52 @@ pub fn key(parts: &[u64], text: &[u8]) -> u64 {
     h ^ h >> 32
 }
 
-/// The time records age by. A caller that tells the time ([`Clock::set`]) is believed; for one that never does, the questions it asks
-/// are a slow clock: eight to the millisecond, so ten minutes are some five million cells or lines drawn.
+/// The time records age by. A caller that tells the time ([`Clock::set`]) is believed. For one that never does, or whose time stands
+/// still for [`STILL`] questions, the questions it asks are the clock: so many of them ([`FORGET_ASKED`]) are [`FORGET_MS`], few enough
+/// that a screen that hardly changes gets its face back while it is looked at, and enough that a hostile font's strikes are spread thin.
 #[derive(Default)]
 pub(crate) struct Clock {
-    asked: u64,
+    now: u64,
     told: Option<u64>,
+    /// Questions since the time last moved.
+    still: u64,
     looked: u64,
 }
 
-const ASKED_PER_MS: u64 = 8;
+/// A record is forgotten after so many questions when nobody tells the time.
+pub const FORGET_ASKED: u64 = 1024;
+const STILL: u64 = 1 << 16;
 /// How often the records are looked at.
 const LOOK_MS: u64 = 1000;
 
 impl Clock {
     pub fn now(&self) -> u64 {
-        self.told.unwrap_or(self.asked / ASKED_PER_MS)
+        self.now
     }
     pub fn set(&mut self, ms: u64) -> bool {
-        self.told = Some(ms.max(self.told.unwrap_or(0)));
+        let moved = ms.saturating_sub(self.told.unwrap_or(ms));
+        // One that went back counts on from there.
+        if self.told != Some(ms) {
+            self.still = 0;
+        }
+        self.told = Some(ms);
+        self.now = self.now.saturating_add(moved);
         self.due()
     }
     /// One more question. `true` when the records are to be looked at.
     #[inline]
     pub fn tick(&mut self) -> bool {
-        self.asked += 1;
-        self.asked % (ASKED_PER_MS * LOOK_MS) == 0 && self.told.is_none() && self.due()
+        self.still += 1;
+        if self.told.is_some() && self.still <= STILL {
+            return false;
+        }
+        self.now = self.now.saturating_add(FORGET_MS.div_ceil(FORGET_ASKED));
+        self.due()
     }
     fn due(&mut self) -> bool {
-        let now = self.now();
-        let due = now >= self.looked.saturating_add(LOOK_MS);
+        let due = self.now >= self.looked.saturating_add(LOOK_MS);
         if due {
-            self.looked = now;
+            self.looked = self.now;
         }
         due
     }
@@ -194,9 +216,10 @@ pub enum Answer {
 }
 
 /// The one road of shaping for callers that remember: `fonts` with their records, the thing asked named `name`. A face that is not
-/// trusted, or known to go over on this, is left out, and one that goes over now is left out of a second try.
+/// trusted, or known to go over on this, is left out, and one that goes over now is left out of a second try; a character that only it
+/// has is still drawn from it, unshaped, while it is trusted. `advance` is the caller's memory of advances read from `gvar`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn shape(fonts: &[&Font], trust: &[&Trust], name: u64, now: u64, frame: Option<&FrameBudget>, text: &str, opts: &ShapeOptions, dir: Direction, extra: &[Tag], usable: &dyn Fn(usize, char) -> bool) -> (Vec<(usize, GlyphPos)>, Answer) {
+pub(crate) fn shape(fonts: &[&Font], trust: &[&Trust], name: u64, now: u64, frame: Option<&FrameBudget>, text: &str, opts: &ShapeOptions, dir: Direction, extra: &[Tag], usable: &dyn Fn(usize, char) -> bool, advance: &dyn Fn(usize, u16) -> u16) -> (Vec<(usize, GlyphPos)>, Answer) {
     let mut out = None;
     for _ in 0..2 {
         let sel: Vec<usize> = (0..fonts.len()).filter(|&i| trust[i].trusted() && !trust[i].knows(name)).collect();
@@ -208,8 +231,8 @@ pub(crate) fn shape(fonts: &[&Font], trust: &[&Trust], name: u64, now: u64, fram
         }
         let some: Vec<&Font> = sel.iter().map(|&i| fonts[i]).collect();
         let works: Vec<ShapeWork> = sel.iter().map(|_| ShapeWork::of("")).collect();
-        let glyphs = shape_fallback_on(&some, text, opts, dir, extra, &|k, c| usable(sel[k], c), &works);
-        out = Some(glyphs.into_iter().map(|(k, g)| (sel[k], g)).collect());
+        let glyphs = shape_fallback_on(&some, text, opts, dir, extra, &|k, c| usable(sel[k], c), &works, Some(&|k, g| advance(sel[k], g)));
+        out = Some((glyphs.into_iter().map(|(k, g)| (sel[k], g)).collect::<Vec<_>>(), sel.len()));
         let mut over = false;
         for (&i, w) in sel.iter().zip(&works) {
             trust[i].charge(name, &w.steps, now);
@@ -226,7 +249,19 @@ pub(crate) fn shape(fonts: &[&Font], trust: &[&Trust], name: u64, now: u64, fram
         }
     }
     match out {
-        Some(o) => (o, Answer::Whole),
+        Some((mut o, asked)) => {
+            if (0..fonts.len()).filter(|&i| trust[i].trusted()).count() > asked {
+                for (i, g) in o.iter_mut().filter(|(_, g)| g.glyph == 0) {
+                    let Some(c) = text.get(g.cluster..).and_then(|t| t.chars().next()) else { continue };
+                    if let [(k, p)] = plain(fonts, trust, c.encode_utf8(&mut [0; 4]), usable)[..] {
+                        if p.glyph != 0 {
+                            (*i, *g) = (k, GlyphPos { cluster: g.cluster, ..p });
+                        }
+                    }
+                }
+            }
+            (o, Answer::Whole)
+        }
         None => (plain(fonts, trust, text, usable), Answer::Plain),
     }
 }
@@ -244,13 +279,14 @@ fn plain(fonts: &[&Font], trust: &[&Trust], text: &str, usable: &dyn Fn(usize, c
     .collect()
 }
 
-/// The advance of `gid`, and whether it may be kept. One that is known to go over, or goes over now, is the one `hmtx` stores.
-pub(crate) fn advance(font: &Font, trust: &Trust, now: u64, frame: Option<&FrameBudget>, gid: u16) -> (u16, bool) {
+/// The advance of `gid`, and whether it may be kept. One that is known to go over, or goes over now, is the one `hmtx` stores. In the
+/// middle of a text (`begun`) the frame pays and is not asked.
+pub(crate) fn advance(font: &Font, trust: &Trust, now: u64, frame: Option<&FrameBudget>, begun: bool, gid: u16) -> (u16, bool) {
     let (name, stored) = (key(&[4, gid as u64], b""), font.advance_stored(gid));
     if !font.is_instanced() || !trust.trusted() || trust.knows(name) {
         return (stored, true);
     }
-    if frame.is_some_and(|f| !f.open()) {
+    if !begun && frame.is_some_and(|f| !f.open()) {
         return (stored, false);
     }
     let work = Work::new(ITEM);
@@ -267,7 +303,7 @@ pub(crate) fn advance(font: &Font, trust: &Trust, now: u64, frame: Option<&Frame
 #[derive(Default)]
 pub struct Book {
     trust: BTreeMap<u32, Trust>,
-    advances: BTreeMap<(u32, u16), u16>,
+    advances: RefCell<BTreeMap<(u32, u16), u16>>,
     clock: Clock,
     frame: Option<FrameBudget>,
 }
@@ -280,7 +316,11 @@ impl Book {
     pub fn set_now(&mut self, ms: u64) -> bool {
         self.clock.set(ms) && {
             let now = self.clock.now();
-            self.trust.values().fold(false, |was, t| t.forgive(now) || was)
+            let was = self.trust.values().fold(false, |was, t| t.forgive(now) || was);
+            if was {
+                self.advances.borrow_mut().clear();
+            }
+            was
         }
     }
     pub fn begin_frame(&mut self, frame: FrameBudget) {
@@ -334,22 +374,28 @@ impl Book {
             self.trust.entry(id).or_default();
         }
         let trust: Vec<&Trust> = ids.iter().filter_map(|id| self.trust.get(id)).collect();
-        shape(fonts, &trust, key(&[2, opts.ligatures as u64], text.as_bytes()), self.clock.now(), self.frame.as_ref(), text, opts, dir, extra, usable)
+        let advance = |k: usize, g: u16| self.kept_advance(ids[k], fonts[k], trust[k], true, g);
+        shape(fonts, &trust, key(&[2, opts.ligatures as u64], text.as_bytes()), self.clock.now(), self.frame.as_ref(), text, opts, dir, extra, usable, &advance)
     }
     /// The advance of `gid` in font units.
     pub fn advance(&mut self, id: u32, font: &Font, gid: u16) -> u16 {
         if !font.is_instanced() {
             return font.advance_stored(gid);
         }
-        if let Some(&a) = self.advances.get(&(id, gid)) {
+        self.trust.entry(id).or_default();
+        self.kept_advance(id, font, &self.trust[&id], false, gid)
+    }
+    fn kept_advance(&self, id: u32, font: &Font, trust: &Trust, begun: bool, gid: u16) -> u16 {
+        if let Some(&a) = self.advances.borrow().get(&(id, gid)) {
             return a;
         }
-        let (a, keep) = advance(font, self.trust.entry(id).or_default(), self.clock.now(), self.frame.as_ref(), gid);
+        let (a, keep) = advance(font, trust, self.clock.now(), self.frame.as_ref(), begun, gid);
         if keep {
-            if self.advances.len() >= KEPT {
-                self.advances.clear();
+            let mut kept = self.advances.borrow_mut();
+            if kept.len() >= KEPT {
+                kept.clear();
             }
-            self.advances.insert((id, gid), a);
+            kept.insert((id, gid), a);
         }
         a
     }

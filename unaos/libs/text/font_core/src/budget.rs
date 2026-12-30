@@ -46,6 +46,10 @@ impl Work {
             self.all.set(self.all.get() + n);
         }
     }
+    /// Gives back `n` of what was paid.
+    fn refill(&self, n: u64) {
+        self.left.set(self.left.get().saturating_add(n).min(self.all.get()));
+    }
     pub fn spent(&self) -> bool {
         self.left.get() == 0
     }
@@ -61,14 +65,20 @@ impl Work {
 /// What the NEW work of one frame, or of one document, may cost over all its calls: texts shaped, glyphs and advances made. The caller
 /// makes one and hands it to [`crate::ui::Engine::begin_frame`] or [`crate::trust::Book::begin_frame`]. When it is spent, what is not
 /// in a cache is answered cheaply for this frame and none of it is kept; the caller sees [`FrameBudget::put_off`] and draws again with
-/// [`FrameBudget::next`]. The thing at the edge is finished, so every frame gets on by at least one.
+/// [`FrameBudget::next`]. The thing at the edge is finished, so every frame gets on by at least one. [`Allowance`] keeps the books for
+/// a caller that has a clock. One for each party that draws: a page and the window around it never share one.
 #[derive(Clone, Debug)]
 pub struct FrameBudget {
     work: Work,
     steps: u64,
-    /// How often it may still double.
+    /// How often it may still double; and what it began with, steps and doublings.
     doublings: u32,
+    first: (u64, u32),
     put_off: Cell<bool>,
+    /// Of a [`FrameBudget::standing`] one: steps given back for each ms, the time of the last, and the steps spent past the end.
+    per_ms: u64,
+    at: Cell<Option<u64>>,
+    owing: Cell<u64>,
 }
 
 /// Steps of one frame: an eighth to a quarter of a second with software float.
@@ -76,44 +86,123 @@ const FRAME: u64 = 1 << 27;
 /// Steps of one layout or one paint of a document on a host with a float unit: half a second to one.
 const DOCUMENT: u64 = 1 << 30;
 /// A page that needs more than a frame has, and more than the caches keep, would never be done: each frame that put something off is
-/// followed by one twice as large, so many times. After that the cheap answers stand. The largest is 2^31 steps, a document's 2^32.
+/// followed by one twice as large, so many times. The largest is 2^31 steps, a document's 2^32; after that it goes on at a slow rate
+/// ([`FrameBudget::wait_ms`]). A frame that put nothing off is followed by one of the first size.
 const DOUBLINGS: u32 = 4;
 const DOCUMENT_DOUBLINGS: u32 = 2;
+/// The slow rate: a ms for so many steps of the budget, about an eighth of the time with software float.
+const SLOW: u32 = 16;
+/// A standing budget, for a caller with no frames: what it holds at the most, half a second with software float, and what it is
+/// given back for each ms, a quarter of one.
+const STANDING: u64 = 1 << 28;
+const STANDING_PER_MS: u64 = 1 << 17;
 
 impl FrameBudget {
+    fn of(steps: u64, doublings: u32) -> Self {
+        FrameBudget { work: Work::new(steps), steps, doublings, first: (steps, doublings), put_off: Cell::new(false), per_ms: 0, at: Cell::new(None), owing: Cell::new(0) }
+    }
     pub fn new(steps: u64) -> Self {
-        FrameBudget { work: Work::new(steps), steps, doublings: DOUBLINGS, put_off: Cell::new(false) }
+        Self::of(steps, DOUBLINGS)
     }
     pub fn frame() -> Self {
         Self::new(FRAME)
     }
     pub fn document() -> Self {
-        FrameBudget { doublings: DOCUMENT_DOUBLINGS, ..Self::new(DOCUMENT) }
+        Self::of(DOCUMENT, DOCUMENT_DOUBLINGS)
+    }
+    /// For [`crate::ui::Engine::set_allowance`]: not one frame's but the engine's own, given back by time.
+    pub fn standing() -> Self {
+        Self::standing_of(STANDING, STANDING_PER_MS)
+    }
+    pub fn standing_of(steps: u64, per_ms: u64) -> Self {
+        FrameBudget { per_ms, ..Self::of(steps, 0) }
     }
     /// Something was answered cheaply.
     pub fn put_off(&self) -> bool {
         self.put_off.get()
     }
-    /// Something was put off, and another frame can do better.
+    /// Something was put off, and a larger frame can follow at once.
     pub fn again(&self) -> bool {
         self.put_off() && self.doublings > 0
     }
-    /// The budget of the frame after this one: twice this when something was put off, else the same.
+    /// How long to wait before what was put off is asked for again; `None` when nothing was. At the largest size the wait is some
+    /// eight times what the frame may take, so a page that is never done leaves the program most of its time.
+    pub fn wait_ms(&self) -> Option<u64> {
+        self.put_off().then(|| if self.doublings > 0 { 0 } else { self.steps >> SLOW })
+    }
+    /// The budget of the frame after this one: twice this when something was put off, while it may double; else the first.
     pub fn next(&self) -> Self {
-        let more = self.again() as u32;
-        FrameBudget { doublings: self.doublings - more, ..Self::new(self.steps << more) }
+        let (steps, doublings) = match (self.put_off(), self.doublings) {
+            (false, _) => self.first,
+            (true, 0) => (self.steps, 0),
+            (true, n) => (self.steps << 1, n - 1),
+        };
+        FrameBudget { first: self.first, ..Self::of(steps, doublings) }
     }
     /// The steps paid.
     pub fn paid(&self) -> u64 {
         self.work.count().0
     }
+    pub(crate) fn left(&self) -> bool {
+        !self.work.spent()
+    }
     pub(crate) fn open(&self) -> bool {
-        let open = !self.work.spent();
+        let open = self.left();
         self.put_off.set(self.put_off.get() || !open);
         open
     }
     pub(crate) fn pay(&self, steps: u64) {
+        if self.per_ms > 0 {
+            self.owing.set(self.owing.get().saturating_add(steps.saturating_sub(self.work.left())));
+        }
         self.work.take(steps as usize);
+    }
+    /// The time is `now`: a standing budget gets its steps back, what it owes first. `true` when it had none and has some again.
+    pub(crate) fn refill(&self, now: u64) -> bool {
+        let was = self.left();
+        let ms = now.saturating_sub(self.at.get().unwrap_or(now));
+        self.at.set(Some(now));
+        let n = ms.saturating_mul(self.per_ms);
+        let owed = self.owing.get().min(n);
+        self.owing.set(self.owing.get() - owed);
+        self.work.refill(n - owed);
+        !was && self.left()
+    }
+    /// Something was put off since this was last asked, and there is an eighth of the whole to do it with.
+    pub(crate) fn owed(&self) -> bool {
+        self.put_off() && self.work.left() >= self.steps / 8 && {
+            self.put_off.set(false);
+            true
+        }
+    }
+}
+
+/// One party's frames, from one to the next: what the next may cost, and when what was put off is to be asked for again.
+#[derive(Clone, Debug)]
+pub struct Allowance {
+    next: FrameBudget,
+    due: Option<u64>,
+}
+
+impl Allowance {
+    pub fn new(first: FrameBudget) -> Self {
+        Allowance { next: first, due: None }
+    }
+    /// For [`crate::ui::Engine::begin_frame`].
+    pub fn frame(&self) -> FrameBudget {
+        self.next.clone()
+    }
+    /// That frame, ended at `now` ms.
+    pub fn done(&mut self, frame: &FrameBudget, now: u64) {
+        self.next = frame.next();
+        if let Some(w) = frame.wait_ms() {
+            let at = now.saturating_add(w);
+            self.due = Some(self.due.map_or(at, |d| d.min(at)));
+        }
+    }
+    /// Whether to lay out or draw again now, because of what was put off: said one time.
+    pub fn owed(&mut self, now: u64) -> bool {
+        self.due.is_some_and(|d| now >= d) && self.due.take().is_some()
     }
 }
 

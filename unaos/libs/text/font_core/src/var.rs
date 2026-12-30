@@ -724,9 +724,65 @@ impl<'a> Gvar<'a> {
     }
 
     pub(crate) fn deltas_in(&self, gid: u16, n: usize, outline: Option<(&[(f32, f32)], &[usize])>, coords: &[f32], work: &Work) -> Option<Vec<(f32, f32)>> {
-        if coords.iter().all(|&c| c == 0.0) {
+        self.glyph_data(gid)?;
+        if coords.iter().all(|&c| c == 0.0) || !work.take_each(n, LOOK) {
             return None;
         }
+        let mut out: Vec<(f32, f32)> = vec![(0.0, 0.0); n];
+        let mut any = false;
+        self.walk(gid, coords, work, &mut |mut r, pts, scalar| {
+            let npts = pts.as_ref().map_or(n, |v| v.len());
+            if !work.take_each(n + npts, DELTA) {
+                return None;
+            }
+            let xs = read_deltas(&mut r, npts)?;
+            let ys = read_deltas(&mut r, npts)?;
+            any = true;
+            match pts {
+                None => {
+                    for (i, o) in out.iter_mut().enumerate() {
+                        o.0 += xs[i] as f32 * scalar;
+                        o.1 += ys[i] as f32 * scalar;
+                    }
+                }
+                Some(list) => {
+                    let mut dx = vec![0f32; n];
+                    let mut dy = vec![0f32; n];
+                    let mut touched = vec![false; n];
+                    for (k, &pi) in list.iter().enumerate() {
+                        let pi = pi as usize;
+                        if pi < n {
+                            dx[pi] += xs[k] as f32;
+                            dy[pi] += ys[k] as f32;
+                            touched[pi] = true;
+                        }
+                    }
+                    if let Some((orig, ends)) = outline {
+                        let ox: Vec<f32> = orig.iter().map(|p| p.0).collect();
+                        let oy: Vec<f32> = orig.iter().map(|p| p.1).collect();
+                        let mut start = 0usize;
+                        for &e in ends {
+                            if e >= orig.len() || e < start {
+                                break;
+                            }
+                            iup_axis(&ox, &mut dx, &touched, start, e);
+                            iup_axis(&oy, &mut dy, &touched, start, e);
+                            start = e + 1;
+                        }
+                    }
+                    for i in 0..n {
+                        out[i].0 += dx[i] * scalar;
+                        out[i].1 += dy[i] * scalar;
+                    }
+                }
+            }
+            Some(())
+        })?;
+        if any { Some(out) } else { None }
+    }
+
+    /// Each tuple of `gid` that applies at `coords`: its own packed deltas, its point numbers (`None` = all of them), its scalar.
+    fn walk(&self, gid: u16, coords: &[f32], work: &Work, each: &mut dyn FnMut(Reader, &Option<Vec<u16>>, f32) -> Option<()>) -> Option<()> {
         let gd = self.glyph_data(gid)?;
         let tvc = u16_at(gd, 0)?;
         let count = (tvc & COUNT_MASK) as usize;
@@ -734,11 +790,6 @@ impl<'a> Gvar<'a> {
         let mut ser = Reader::at(gd, data_off)?;
         let shared_pts = if tvc & SHARED_POINT_NUMBERS != 0 { read_points(&mut ser, work)? } else { None };
         let ac = self.axis_count as usize;
-        if !work.take_each(n, LOOK) {
-            return None;
-        }
-        let mut out: Vec<(f32, f32)> = vec![(0.0, 0.0); n];
-        let mut any = false;
         let mut hdr = 4usize;
         let mut peak = [0f32; 64];
         let mut ist = [0f32; 64];
@@ -797,52 +848,60 @@ impl<'a> Gvar<'a> {
             } else {
                 &shared_pts
             };
-            let npts = pts.as_ref().map_or(n, |v| v.len());
-            if !work.take_each(n + npts, DELTA) {
-                return None;
-            }
-            let xs = read_deltas(&mut r, npts)?;
-            let ys = read_deltas(&mut r, npts)?;
-            any = true;
-            match pts {
+            each(r, pts, scalar)?;
+        }
+        Some(())
+    }
+
+    /// How far the advance of `gid` moves: the second phantom point's delta less the first's, for a glyph of `n` points without them.
+    /// Nothing else is unpacked, so a glyph of a thousand points costs about what one of ten does. (No inference: a phantom point
+    /// that is not named does not move.) FONTSIZE (LEDGER SR10610).
+    pub(crate) fn advance_delta_in(&self, gid: u16, n: usize, coords: &[f32], work: &Work) -> f32 {
+        let mut at = [0f32; 2];
+        let mut wanted: Vec<(usize, usize)> = Vec::new();
+        let done = self.walk(gid, coords, work, &mut |mut r, pts, scalar| {
+            // Where the two stand in the list of deltas, ascending.
+            wanted.clear();
+            let count = match pts {
                 None => {
-                    for (i, o) in out.iter_mut().enumerate() {
-                        o.0 += xs[i] as f32 * scalar;
-                        o.1 += ys[i] as f32 * scalar;
-                    }
+                    wanted.extend([(n, 0), (n + 1, 1)]);
+                    n + 4
                 }
                 Some(list) => {
-                    let mut dx = vec![0f32; n];
-                    let mut dy = vec![0f32; n];
-                    let mut touched = vec![false; n];
-                    for (k, &pi) in list.iter().enumerate() {
-                        let pi = pi as usize;
-                        if pi < n {
-                            dx[pi] += xs[k] as f32;
-                            dy[pi] += ys[k] as f32;
-                            touched[pi] = true;
-                        }
+                    if !work.take_each(list.len(), LOOK) {
+                        return None;
                     }
-                    if let Some((orig, ends)) = outline {
-                        let ox: Vec<f32> = orig.iter().map(|p| p.0).collect();
-                        let oy: Vec<f32> = orig.iter().map(|p| p.1).collect();
-                        let mut start = 0usize;
-                        for &e in ends {
-                            if e >= orig.len() || e < start {
-                                break;
-                            }
-                            iup_axis(&ox, &mut dx, &touched, start, e);
-                            iup_axis(&oy, &mut dy, &touched, start, e);
-                            start = e + 1;
-                        }
-                    }
-                    for i in 0..n {
-                        out[i].0 += dx[i] * scalar;
-                        out[i].1 += dy[i] * scalar;
+                    wanted.extend(list.iter().enumerate().filter(|&(_, &p)| p as usize == n || p as usize == n + 1).map(|(k, &p)| (k, p as usize - n)));
+                    list.len()
+                }
+            };
+            let (mut dx, mut k, mut next) = ([0f32; 2], 0usize, 0usize);
+            while next < wanted.len() && k < count {
+                if !work.take(PASS) {
+                    return None;
+                }
+                let ctl = r.u8()?;
+                let run = ((ctl & 0x3F) as usize + 1).min(count - k);
+                let size = [1, 2, 0, 4][(ctl >> 6) as usize];
+                let own = r.bytes(run * size)?;
+                while let Some(&(p, which)) = wanted.get(next).filter(|w| w.0 < k + run) {
+                    let mut v = Reader::at(own, (p - k) * size)?;
+                    dx[which] += match size {
+                        0 => 0,
+                        1 => v.i8()? as i32,
+                        2 => v.i16()? as i32,
+                        _ => v.i32()?,
+                    } as f32;
+                    next += 1;
+                    if !work.take(LOOK) {
+                        return None;
                     }
                 }
+                k += run;
             }
-        }
-        if any { Some(out) } else { None }
+            at = [at[0] + dx[0] * scalar, at[1] + dx[1] * scalar];
+            Some(())
+        });
+        if done.is_some() { at[1] - at[0] } else { 0.0 }
     }
 }

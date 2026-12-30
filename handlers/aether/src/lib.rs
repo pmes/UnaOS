@@ -38,8 +38,8 @@ pub struct AetherEngine {
     pub js_engine: Option<js::Engine>,
     pub needs_repaint: bool,
     /// FONTSIZE (LEDGER SR10610): what new text and glyphs one layout or one paint may cost, and whether the last one put some off.
-    font_budget: font_core::FrameBudget,
-    font_owed: bool,
+    font: font_core::Allowance,
+    font_clock: std::time::Instant,
     /// What a new document starts with.
     font_first: fn() -> font_core::FrameBudget,
     pub damage_rects: Vec<(u32, u32, u32, u32)>, // x, y, w, h
@@ -147,8 +147,8 @@ impl AetherEngine {
             layout_tree: None,
             js_engine: None,
             needs_repaint: false,
-            font_budget: font_core::FrameBudget::document(),
-            font_owed: false,
+            font: font_core::Allowance::new(font_core::FrameBudget::document()),
+            font_clock: std::time::Instant::now(),
             font_first: font_core::FrameBudget::document,
             damage_rects: Vec::new(),
             scroll_x: 0.0,
@@ -283,7 +283,7 @@ impl AetherEngine {
         fonts::raster::book(|b| {
             let first = !b.framed();
             if first {
-                b.begin_frame(self.font_budget.clone());
+                b.begin_frame(self.font.frame());
             }
             first
         })
@@ -292,8 +292,7 @@ impl AetherEngine {
     /// Texts and glyphs put off are asked for again at the next [`Self::tick`].
     fn end_fonts(&mut self, framed: bool) {
         if let Some(f) = framed.then(|| fonts::raster::book(|b| b.end_frame())).flatten() {
-            self.font_owed |= f.again();
-            self.font_budget = f.next();
+            self.font.done(&f, self.font_clock.elapsed().as_millis() as u64);
         }
     }
 
@@ -701,7 +700,7 @@ impl AetherEngine {
             }
         }
 
-        if std::mem::take(&mut self.font_owed) && self.document.is_some() {
+        if self.font.owed(self.font_clock.elapsed().as_millis() as u64) && self.document.is_some() {
             // FONTSIZE (SR10610): widths and glyphs of the last frame stand in for some: laid out on no kept box, and painted whole.
             (self.layout_tree, self.last_snap, self.paint_diff) = (None, None, None);
             self.relayout();
@@ -2003,7 +2002,7 @@ impl AetherEngine {
         // (MediaPoster) queues now, so its first frame is on the way as layout lands.
         media::scan(&document, url);
 
-        self.font_budget = (self.font_first)();
+        self.font = font_core::Allowance::new((self.font_first)());
         let framed = self.begin_fonts();
         let mut layout_tree = layout::build_tree(&document, self.width as f32, self.height as f32);
         // AETHERPAINTPERF (SR130): a new document's first cascade is whole and records itself for the restyles after it.

@@ -1096,6 +1096,7 @@ impl App {
 
     /// Repaint now if something changed and the window is visible.
     fn paint(&mut self) {
+        self.dirty |= tt().is_some_and(|t| t.turn(now_ms()));
         if !self.dirty || unsafe { self.flags.read_volatile() } & 2 != 0 {
             return;
         }

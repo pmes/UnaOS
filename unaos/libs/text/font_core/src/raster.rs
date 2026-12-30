@@ -107,7 +107,7 @@ impl Rasterizer {
     }
 
     fn over(w: usize, h: usize, steps: u64) -> Result<Self, Refused> {
-        Ok(Self::on(w, h, zeroed((w + 2).checked_mul(h).ok_or(Refused::Over)?)?, steps))
+        Ok(Self::on(w, h, zeroed(w.checked_add(2).and_then(|w| w.checked_mul(h)).ok_or(Refused::Over)?)?, steps))
     }
 
     fn on(w: usize, h: usize, acc: Vec<f32>, steps: u64) -> Self {

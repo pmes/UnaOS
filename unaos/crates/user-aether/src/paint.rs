@@ -481,7 +481,7 @@ pub fn status(cv: &mut Canvas, fonts: &Fonts, s: &str, accent: bool) {
     cv.fill(0, y, cv.w, 1, th.status_rule);
     let sel = FontSel::default();
     let ink = th.status_ink;
-    let mut t = fonts.0.borrow_mut();
+    let mut t = fonts.ui();
     let (a, _, _) = t.line_metrics(sel, crate::chrome::font());
     t.draw(4.0, (y + 2) as f32 + a, s, sel, crate::chrome::font(), ink, &mut |gx, gy, cov| cv.blend(gx, gy, ink, cov));
 }

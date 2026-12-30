@@ -1,7 +1,7 @@
 //! The font: table directory (OpenType spec, "Organization of an OpenType Font"), TrueType Collections,
 //! and the metric tables `head`, `hhea`, `maxp`, `hmtx`, `OS/2`, `post`.
 
-use crate::budget::{GlyphWork, Work, COMPONENT, DELTA, ITEM, TABLES};
+use crate::budget::{GlyphWork, Work, COMPONENT, ITEM, POINT, TABLES};
 use crate::cff::Cff;
 use crate::cmap::{Cmap, CmapSubtable};
 use crate::glyf::Glyf;
@@ -418,6 +418,11 @@ impl<'a> Font<'a> {
         u16_at(self.hmtx, 4 * (gid as usize).min(self.num_hmetrics as usize - 1)).unwrap_or(0)
     }
 
+    /// Whether an advance here is read from the glyph's own variation data: `gvar`, and no `HVAR`.
+    pub(crate) fn advance_from_gvar(&self) -> bool {
+        self.is_instanced() && self.hvar.is_none() && self.gvar.is_some() && matches!(self.outlines, Outlines::Glyf(_))
+    }
+
     pub(crate) fn advance_in(&self, gid: u16, work: &Work) -> u16 {
         let base = self.advance_stored(gid);
         if !self.is_instanced() {
@@ -442,11 +447,8 @@ impl<'a> Font<'a> {
         if let (Some(gv), Outlines::Glyf(g)) = (&self.gvar, &self.outlines) {
             // A composite's records are counted against what is left, and paid with its points.
             let records = Work::new(work.left() / COMPONENT as u64);
-            if let Some(n) = g.var_point_count_in(gid, &records).filter(|&n| work.take_each(records.count().0 as usize, COMPONENT) && work.take_each(1 + n, DELTA)) {
-                if let Some(d) = gv.deltas_in(gid, n + 4, None, self.coords(), work) {
-                    // Phantom points 1 and 2 (no inference: an unreferenced phantom point does not move).
-                    return d[n + 1].0 - d[n].0;
-                }
+            if let Some(n) = g.var_point_count_in(gid, &records).filter(|_| work.take_each(records.count().0 as usize, COMPONENT) && work.take(POINT)) {
+                return gv.advance_delta_in(gid, n, self.coords(), work);
             }
         }
         0.0

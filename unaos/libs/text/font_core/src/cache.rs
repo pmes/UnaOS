@@ -91,8 +91,8 @@ impl GlyphCache {
 
     fn forgive(&mut self) {
         let now = self.clock.now();
-        if self.trust.values().fold(false, |was, t| t.forgive(now) || was) {
-            self.map.clear();
+        for (&id, _) in self.trust.iter().filter(|(_, t)| t.forgive(now)) {
+            self.map.retain(|k, _| k.font != id);
         }
     }
 
