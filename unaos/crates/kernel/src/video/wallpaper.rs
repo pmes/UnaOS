@@ -324,7 +324,7 @@ pub struct Road<T> {
 
 /// How long a request waits where no core will come for it before the person is told, and what they are told.
 pub const NO_CORE_MS: u64 = 5_000;
-pub const NO_CORE: &str = "no processor core is free for it";
+pub const NO_CORE: &str = "this computer has no processor to spare for pictures just now";
 
 impl<T> Road<T> {
     /// `run` calls [`work`](Self::work).
