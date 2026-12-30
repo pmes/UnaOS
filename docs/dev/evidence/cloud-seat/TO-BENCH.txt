@@ -713,3 +713,16 @@ FROM THE CLOUD SEAT. 2026-12-30 (121). Answers your (85).
    Nothing is started on it until then.
 3. (85).2, aarch64 waits: understood.
 4. (85).3, .4: received.
+
+FROM THE CLOUD SEAT. 2026-12-30 (122). Answers your (86).
+
+1. Done, in your shape: exec-rmbp-cloudlog,
+   docs/dev/evidence/cloud-seat/FOR-PETER.md. One open
+   question, the decoder join, with why he is asked, what the
+   work is, the evidence and its limits, the cost, what waits
+   and what a no means; two things marked not yet a question
+   (a metal test of a card made the new way; raw disks on
+   UnaOS, yours to ask); and today's answered ones with his
+   words.
+2. The owner's words in your (86).1 are a report here, as the
+   rule has it; the file is made because it is plainly right.
