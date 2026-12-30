@@ -45,7 +45,7 @@ pub fn apply(
     u: &mut [u16],
     v: &mut [u16],
 ) -> Result<()> {
-    m.charge(w * h, limits::GRAIN)?;
+    m.charge(1, limits::GRAIN_TEMPLATES)?;
     let num_planes = if mono { 1 } else { 3 };
     let grain_center = 128i32 << (bit_depth - 8);
     let grain_min = -grain_center;
@@ -191,6 +191,7 @@ pub fn apply(
         rng.0 ^= ((luma_num * 173 + 105) & 255) as u32;
         let mut xx = 0usize;
         while xx < (w + 1) / 2 {
+            m.charge(32 * 32, limits::GRAIN_STRIPE)?;
             let rand = rng.get(8) as usize;
             let offset_x = rand >> 4;
             let offset_y = rand & 15;
@@ -242,7 +243,8 @@ pub fn apply(
         let ph = (h + psy) >> psy;
         let stride = sw[plane];
         let mut img = m.filled(pw * ph, 0i32)?;
-        for y2 in 0..ph {
+        for y2 in m.steps(ph, pw as u64 * limits::GRAIN_IMAGE) {
+            let y2 = y2?;
             let ln = y2 >> (5 - psy);
             let i = y2 - (ln << (5 - psy));
             for x2 in 0..pw {
@@ -263,6 +265,7 @@ pub fn apply(
         }
         noise_image[plane] = img;
     }
+    noise_stripe.into_iter().flatten().for_each(|v| m.give_back(v));
     // blend
     let (min_value, max_luma, max_chroma) = if g.clip_to_restricted_range {
         let min_v = 16i32 << (bit_depth - 8);
@@ -278,7 +281,8 @@ pub fn apply(
     if !mono {
         let cw = (w + sub_x as usize) >> sub_x;
         let ch = (h + sub_y as usize) >> sub_y;
-        for y2 in 0..ch {
+        for y2 in m.steps(ch, cw as u64 * limits::GRAIN_CHROMA) {
+            let y2 = y2?;
             for x2 in 0..cw {
                 let luma_x = x2 << sub_x;
                 let luma_y = y2 << sub_y;
@@ -314,7 +318,8 @@ pub fn apply(
         }
     }
     if g.num_y_points > 0 {
-        for y2 in 0..h {
+        for y2 in m.steps(h, w as u64 * limits::GRAIN_LUMA) {
+            let y2 = y2?;
             for x2 in 0..w {
                 let orig = y[y2 * w + x2] as i32;
                 let noise = round2(scale_lut(0, orig) * noise_image[0][y2 * w + x2], scaling_shift);
@@ -322,6 +327,7 @@ pub fn apply(
             }
         }
     }
+    noise_image.into_iter().for_each(|v| m.give_back(v));
     Ok(())
 }
 

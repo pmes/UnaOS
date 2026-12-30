@@ -12,7 +12,6 @@ use crate::{limits, Result};
 /// planes are the input).
 pub fn upscale(m: &Meter, fs: &FrameState, h: &FrameHeader, input: &[Plane; 3]) -> Result<[Plane; 3]> {
     let maxv = (1i64 << fs.bit_depth) - 1;
-    m.charge(fs.mi_rows * fs.mi_cols, limits::SUPERRES)?;
     let mk = |plane: usize| Plane::new(m, limits::upscaled(h.upscaled_width, fs.ss_x, plane), input[plane].rows);
     let mut out = [mk(0)?, mk(1)?, mk(2)?];
     for plane in 0..fs.num_planes {
@@ -32,7 +31,8 @@ pub fn upscale(m: &Meter, fs: &FrameState, h: &FrameHeader, input: &[Plane; 3]) 
         let max_x = mi_w * MI_SIZE as i64 - 1;
         let src = &input[plane];
         let dst = &mut out[plane];
-        for y in 0..plane_h as usize {
+        for y in m.steps(plane_h as usize, upscaled_plane_w as u64 * limits::SUPERRES) {
+            let y = y?;
             for x in 0..upscaled_plane_w {
                 let src_x = -(1i64 << sb) + initial_subpel_x + x * step_x;
                 let src_x_px = src_x >> sb;

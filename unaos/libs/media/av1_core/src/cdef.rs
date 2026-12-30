@@ -10,7 +10,6 @@ use crate::{limits, Result};
 
 pub fn cdef_frame(m: &Meter, fs: &FrameState, h: &FrameHeader) -> Result<[Plane; 3]> {
     let mut out = Plane::copies(m, &fs.planes)?;
-    m.charge(fs.mi_rows * fs.mi_cols, limits::CDEF)?;
     let step4 = NUM_4X4_BLOCKS_WIDE[BLOCK_8X8] as usize;
     let cdef_size4 = NUM_4X4_BLOCKS_WIDE[BLOCK_64X64] as usize;
     let cdef_mask4 = !(cdef_size4 - 1);
@@ -18,6 +17,9 @@ pub fn cdef_frame(m: &Meter, fs: &FrameState, h: &FrameHeader) -> Result<[Plane;
     while r < fs.mi_rows {
         let mut c = 0;
         while c < fs.mi_cols {
+            if c % limits::RUN == 0 {
+                m.charge(step4 * (fs.mi_cols - c).min(limits::RUN), limits::CDEF)?;
+            }
             let base_r = r & cdef_mask4;
             let base_c = c & cdef_mask4;
             let idx = fs.cdef_idx[fs.mi(base_r, base_c)];

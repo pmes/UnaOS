@@ -106,7 +106,7 @@ fn noise(n: u64) -> Vec<Vec<u8>> {
 fn damaged_films_stay_in_their_budget() {
     let secs = 8;
     sizes_kit::within("damaged_films_stay_in_their_budget", mutate_kit::wall(secs), 64, Vec::new, |_| {
-        let budget = Budget { max_work: 1 << 28, ..Budget::of_bytes(56 << 20) };
+        let budget = Budget { max_work: 1 << 28, ..Budget::of_free(u64::MAX, 0, 56 << 20, 5 << 35) };
         let films = films();
         let (mut shown, mut noisy) = (0, 0);
         mutate_kit::rounds(secs, |n| {

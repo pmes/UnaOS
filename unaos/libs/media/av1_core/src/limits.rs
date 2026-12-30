@@ -17,32 +17,46 @@ use crate::refs::{RefFrame, RefStore};
 ///
 /// The work of one `w` by `h` picture with every tool on, of one bit a pixel: what a caller multiplies for a picture's share.
 pub const fn picture_work(w: u32, h: u32) -> u64 {
-    HEADER + (w.div_ceil(4) as u64 * h.div_ceil(4) as u64) * (MI + MOTION + DEBLOCK + CDEF + SUPERRES + RESTORE) + w as u64 * h as u64 * (SHOW + GRAIN) + w as u64 * h as u64 / 8 * IN
+    let (mi, n) = (w.div_ceil(4) as u64 * h.div_ceil(4) as u64, w as u64 * h as u64);
+    HEADER + GRAIN_TEMPLATES + mi * (MI + 4 * MOTION + 6 * DEBLOCK + CDEF + RESTORE) + n * (6 * SUPERRES + 3 * SHOW + GRAIN) + n / 8 * IN
 }
 
-// Measured optimised on the ten streams of tests/fixtures/speed (SR10635): 66 to 160 ns a sample, counted 140 to 190; the two of
-// more than a bit a sample, 450 to 580, counted 210 to 530.
+/// The 4x4 blocks along a row that CDEF and restoration do between two asks.
+pub(crate) const RUN: usize = 64;
+
+// Counts of basic steps (budget_core's unit), the dearest tools assumed; fixed, whatever a build does in a second.
 /// A unit's headers, and the copies of the probabilities a frame makes.
 pub(crate) const HEADER: u64 = 100_000;
 /// A tile's own copy of the probabilities.
 pub(crate) const TILE: u64 = 40_000;
-/// A 4x4 block of the tile decode: modes, coefficients, prediction, transforms.
+/// A 4x4 block of the tile decode: modes, coefficients, and for each of 24 to 48 samples a prediction of eight taps both ways and
+/// a transform.
 pub(crate) const MI: u64 = 1_000;
-/// The motion field: a 4x4 block's share, projected and stored.
+/// The motion field: a 4x4 block stored; an 8x8 block of one reference projected to seven.
 pub(crate) const MOTION: u64 = 30;
-/// The filters, a 4x4 block's share each: edges, CDEF, a super-resolution pass, restoration.
-pub(crate) const DEBLOCK: u64 = 300;
+pub(crate) const PROJECT: u64 = 60;
+/// Four samples along an edge, one way, of one plane.
+pub(crate) const DEBLOCK: u64 = 100;
+/// A 4x4 block, every plane: CDEF's direction and its twelve taps; restoration's seven taps both ways, a margin of rows with each.
 pub(crate) const CDEF: u64 = 1_000;
-pub(crate) const SUPERRES: u64 = 300;
 pub(crate) const RESTORE: u64 = 1_500;
-/// A sample of the output: cropped, and with film grain.
+/// A sample made by a super-resolution pass: eight taps.
+pub(crate) const SUPERRES: u64 = 8;
+/// A sample of the output, cropped.
 pub(crate) const SHOW: u64 = 1;
-pub(crate) const GRAIN: u64 = 20;
+/// Film grain: its templates (73 by 82, 24 taps, three planes); a pixel of a noise stripe; a sample of the noise image; one of
+/// chroma blended, both planes; one of luma. And all of them for a pixel in 4:4:4.
+pub(crate) const GRAIN_TEMPLATES: u64 = 450_000;
+pub(crate) const GRAIN_STRIPE: u64 = 7;
+pub(crate) const GRAIN_IMAGE: u64 = 2;
+pub(crate) const GRAIN_CHROMA: u64 = 14;
+pub(crate) const GRAIN_LUMA: u64 = 7;
+pub(crate) const GRAIN: u64 = GRAIN_STRIPE + 3 * GRAIN_IMAGE + GRAIN_CHROMA + GRAIN_LUMA;
 /// A pixel painted to RGBA.
 pub(crate) const PAINT: u64 = 6;
 /// A sample predicted from a second reference, or from one of another scale, beside what a block costs anyway.
 pub(crate) const PREDICT: u64 = 20;
-/// A byte of the compressed data.
+/// A byte of the compressed data: as many as 8 symbols, each some 25 steps.
 pub(crate) const IN: u64 = 200;
 
 /// What a frame takes whatever its size: the tile's and the saved CDFs, the block scratch, the masks and the grain's own
@@ -161,7 +175,7 @@ mod tests {
             (frame(&s, &f, Filters::default()), kept)
         };
         let work = |samples: u64, frames: u64, bytes: u64| {
-            frames * samples / 16 * (MI + 2 * MOTION + DEBLOCK + CDEF + RESTORE) + samples * (SHOW + GRAIN) + bytes * IN
+            frames * samples / 16 * (MI + 4 * MOTION + 6 * DEBLOCK + CDEF + RESTORE) + samples * (3 * SHOW + GRAIN) + bytes * IN
         };
         let (film, kept) = of(8192, 4352, 1);
         assert!(4 * (8 * kept + film) <= HOST.max_bytes, "{}", 8 * kept + film);

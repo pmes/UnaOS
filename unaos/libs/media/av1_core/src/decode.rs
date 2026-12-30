@@ -30,6 +30,10 @@ impl Plane {
         let n = w.checked_mul(h).ok_or(Refused::Memory)?;
         Ok(Plane { data: m.filled(n, 0)?, stride: w, rows: h })
     }
+    /// The room of three planes that go before the call ends.
+    pub(crate) fn give_back(m: &Meter, p: [Plane; 3]) {
+        p.into_iter().for_each(|p| m.give_back(p.data));
+    }
     /// A copy of a frame's three planes.
     pub(crate) fn copies(m: &Meter, p: &[Plane; 3]) -> Result<[Plane; 3]> {
         let one = |p: &Plane| Ok::<_, Error>(Plane { data: m.copied(&p.data)?, stride: p.stride, rows: p.rows });

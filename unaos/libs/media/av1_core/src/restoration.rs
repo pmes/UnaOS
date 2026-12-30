@@ -41,11 +41,13 @@ pub fn lr_frame(m: &Meter, fs: &FrameState, h: &FrameHeader, cur: &[Plane; 3], c
     if !h.uses_lr {
         return Ok(out);
     }
-    m.charge(h.frame_height.div_ceil(4) as usize * h.upscaled_width.div_ceil(4) as usize, limits::RESTORE)?;
     let mut y = 0;
     while y < h.frame_height as usize {
         let mut x = 0;
         while x < h.upscaled_width as usize {
+            if x % (MI_SIZE * limits::RUN) == 0 {
+                m.charge((h.upscaled_width as usize - x).div_ceil(MI_SIZE).min(limits::RUN), limits::RESTORE)?;
+            }
             for plane in 0..fs.num_planes {
                 if h.frame_restoration_type[plane] != RESTORE_NONE as u32 {
                     let row = y >> MI_SIZE_LOG2;

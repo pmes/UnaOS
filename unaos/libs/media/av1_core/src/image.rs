@@ -111,6 +111,11 @@ impl Decoder {
         self.meter.spent()
     }
 
+    /// The most units of work between two asks so far ([`crate::budget::STEP`]).
+    pub fn widest_step(&self) -> u64 {
+        self.meter.widest()
+    }
+
     /// The bytes the reference frames hold between two calls, as [`Budget::max_bytes`] counts them.
     pub fn held_bytes(&self) -> u64 {
         limits::references(&self.refs)
@@ -132,7 +137,7 @@ impl Decoder {
     pub fn decode(&mut self, data: &[u8], first_only: bool) -> Result<Vec<Planes>> {
         self.meter.begin()?;
         let r = self.more(data, first_only);
-        self.meter.held(self.held_bytes());
+        self.meter.release_to(self.held_bytes());
         r
     }
 
@@ -147,7 +152,7 @@ impl Decoder {
 
     /// [`Self::decode`], its work added to the call going on.
     fn more(&mut self, data: &[u8], first_only: bool) -> Result<Vec<Planes>> {
-        self.meter.charge(data.len(), limits::IN)?;
+        self.meter.prepay(data.len(), limits::IN)?; // read all through the tiles, each superblock a step
         for o in obus(data) {
             o?; // a unit that does not split is refused whole
         }
@@ -226,7 +231,8 @@ impl Decoder {
         fh.render_width = f.render_width;
         fh.render_height = f.render_height;
         fh.order_hint = f.order_hint;
-        self.meter.bytes(self.held_bytes() + shown + limits::output(seq, &fh, self.filters))?;
+        self.meter.release_to(self.held_bytes() + shown); // what the frame before this one gave back
+        self.meter.hold_total(self.held_bytes() + shown + limits::output(seq, &fh, self.filters))?;
         if hdr.frame_type == KEY_FRAME as u8 {
             // reference frame loading process + update with refresh_frame_flags = allFrames
             let order_hint = self.refs.order_hint[idx];
@@ -245,7 +251,8 @@ impl Decoder {
     /// pictures already shown in this call hold.
     fn decode_frame(&mut self, seq: &SequenceHeader, hdr: &FrameHeader, groups: &[&[u8]], shown: u64) -> Result<Option<Planes>> {
         self.meter.pixels(hdr.upscaled_width as u64 * hdr.frame_height as u64)?;
-        self.meter.bytes(self.held_bytes() + shown + limits::frame(seq, hdr, self.filters))?;
+        self.meter.release_to(self.held_bytes() + shown); // what the frame before this one gave back
+        self.meter.hold_total(self.held_bytes() + shown + limits::frame(seq, hdr, self.filters))?;
         let meter = &self.meter;
         let mut fs = FrameState::new(meter, seq, hdr)?;
         // the frame CDFs: init_non_coeff_cdfs + init_coeff_cdfs, or load_cdfs(prev)
@@ -266,7 +273,6 @@ impl Decoder {
             }
         }
         if hdr.use_ref_frame_mvs {
-            meter.charge(fs.mi_rows * fs.mi_cols, limits::MOTION)?;
             crate::mvpred::motion_field_estimation(meter, seq, hdr, &self.refs, &mut fs)?;
         }
         let saved_cdf;
@@ -285,10 +291,12 @@ impl Decoder {
         let lr = postfilter(meter, hdr, &mut fs, self.filters)?;
         // motion field motion vector storage (§7.19)
         let n = fs.mi_rows * fs.mi_cols;
-        meter.charge(n, limits::MOTION)?;
         let mut mf_ref_frames = meter.filled(n, NONE as i8)?;
         let mut mf_mvs = meter.filled(n, [0i32; 2])?;
         for k in 0..n {
+            if k % fs.mi_cols == 0 {
+                meter.charge(fs.mi_cols, limits::MOTION)?;
+            }
             for list in 0..2 {
                 let r = fs.ref_frames[k][list] as i32;
                 if r > INTRA_FRAME as i32 {
@@ -393,27 +401,33 @@ impl StreamDecoder {
     /// sequence header stays valid.
     pub fn reset(&mut self) {
         self.dec.refs.clear();
-        self.dec.meter.held(0);
+        self.dec.meter.release_to(0);
     }
 }
 
 /// decode_frame_wrapup (§7.4) steps 1–5: deblock → CDEF → superres upscaling → loop restoration. Takes the frame's planes.
 fn postfilter(m: &Meter, hdr: &FrameHeader, fs: &mut FrameState, filters: Filters) -> Result<[Plane; 3]> {
     if filters.deblock && (hdr.loop_filter_level[0] != 0 || hdr.loop_filter_level[1] != 0) {
-        m.charge(fs.mi_rows * fs.mi_cols, limits::DEBLOCK)?;
-        crate::loopfilter::loop_filter_frame(fs, hdr);
+        crate::loopfilter::loop_filter_frame(m, fs, hdr)?;
     }
     let cdef_planes = if filters.cdef { crate::cdef::cdef_frame(m, fs, hdr)? } else { Plane::copies(m, &fs.planes)? };
-    let up_cdef = if hdr.use_superres { crate::superres::upscale(m, fs, hdr, &cdef_planes)? } else { cdef_planes };
+    let up_cdef = if hdr.use_superres {
+        let up = crate::superres::upscale(m, fs, hdr, &cdef_planes)?;
+        Plane::give_back(m, cdef_planes);
+        up
+    } else {
+        cdef_planes
+    };
     let lr = if !(filters.restoration && hdr.uses_lr) {
         up_cdef
-    } else if hdr.use_superres {
-        crate::restoration::lr_frame(m, fs, hdr, &crate::superres::upscale(m, fs, hdr, &fs.planes)?, &up_cdef)?
     } else {
-        crate::restoration::lr_frame(m, fs, hdr, &fs.planes, &up_cdef)?
+        let up = if hdr.use_superres { Some(crate::superres::upscale(m, fs, hdr, &fs.planes)?) } else { None };
+        let lr = crate::restoration::lr_frame(m, fs, hdr, up.as_ref().unwrap_or(&fs.planes), &up_cdef)?;
+        up.into_iter().chain([up_cdef]).for_each(|p| Plane::give_back(m, p));
+        lr
     };
     for p in &mut fs.planes {
-        p.data = Vec::new();
+        m.give_back(core::mem::take(&mut p.data));
     }
     Ok(lr)
 }
@@ -426,13 +440,13 @@ fn output_planes(m: &Meter, seq: &SequenceHeader, hdr: &FrameHeader, lr: &[Plane
     let (ssx, ssy) = (cc.subsampling_x, cc.subsampling_y);
     let crop = |p: &Plane, pw: u32, ph: u32| -> Result<Vec<u16>> {
         let mut v = m.room(pw as usize * ph as usize)?;
-        for y in 0..ph as usize {
+        for y in m.steps(ph as usize, pw as u64 * limits::SHOW) {
+            let y = y?;
             v.extend_from_slice(&p.data[y * p.stride..y * p.stride + pw as usize]);
         }
         Ok(v)
     };
     let (cw, ch) = ((w + ssx) >> ssx, (h + ssy) >> ssy);
-    m.charge(w as usize * h as usize, limits::SHOW)?;
     let mut y = crop(&lr[0], w, h)?;
     let mut u = if cc.mono_chrome { Vec::new() } else { crop(&lr[1], cw, ch)? };
     let mut v = if cc.mono_chrome { Vec::new() } else { crop(&lr[2], cw, ch)? };
@@ -566,10 +580,12 @@ pub fn planes_to_rgba_with(p: &Planes, up: Upsampling, conv: Conversion, budget:
     };
     let meter = Meter::new(*budget);
     meter.pixels(w as u64 * h as u64)?;
-    meter.bytes(limits::picture(p) + w as u64 * h as u64 * 4)?;
-    meter.charge(w * h, limits::PAINT)?;
+    meter.hold_total(limits::picture(p) + w as u64 * h as u64 * 4)?;
     let mut rgba = meter.filled(w * h * 4, 0u8)?;
-    yuv_core::to_rgba(&pic, m, chroma, false, &mut rgba);
+    for y in meter.steps(h, w as u64 * limits::PAINT) {
+        let y = y?;
+        yuv_core::to_rgba_rows(&pic, y, y + 1, m, chroma, false, &mut rgba[y * w * 4..(y + 1) * w * 4]);
+    }
     Ok(Image { w: p.width, h: p.height, rgba })
 }
 

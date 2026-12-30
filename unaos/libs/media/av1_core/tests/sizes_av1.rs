@@ -208,7 +208,7 @@ fn grain_of_a_frame_that_is_no_reference_is_refused() {
 fn a_frame_shown_again_and_again_is_refused() {
     let make = || [seq(1024, 1024, false), frame(None, &[(1, 1), (1, 0), (1, 0)], &[], &[0xFF; 4096]), [3 << 3 | 2, 1, 0x80].repeat(1000)].concat();
     within("a_frame_shown_again_and_again_is_refused", 30, 256, make, |b| {
-        assert!(matches!(StreamDecoder::with_budget(&[], av1_core::Budget::for_host_of(16 << 30)).unwrap().decode_temporal_unit_all(b), Err(av1_core::Error::Unsupported(_))));
+        assert!(matches!(StreamDecoder::with_budget(&[], av1_core::Budget::for_host_of(16 << 30)).unwrap().decode_temporal_unit_all(b), Err(av1_core::Error::Refused(_))));
     });
 }
 

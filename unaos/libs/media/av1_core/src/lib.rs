@@ -68,6 +68,8 @@ pub enum Error {
     Invalid(&'static str),
     /// A valid feature this decoder does not implement yet (see the honest ceiling in the doc).
     Unsupported(&'static str),
+    /// CODECSIZE (SR10632): perhaps a good stream, but past the caller's [`Budget`], out of memory, or stopped.
+    Refused(Refused),
 }
 
 impl core::fmt::Display for Error {
@@ -75,26 +77,23 @@ impl core::fmt::Display for Error {
         match self {
             Error::Truncated => write!(f, "truncated data"),
             Error::Invalid(s) => write!(f, "invalid: {s}"),
-            Error::Unsupported(s) => match self.refusal() {
-                Some(r) => f.write_str(r.words()),
-                None => write!(f, "unsupported: {s}"),
-            },
+            Error::Unsupported(s) => write!(f, "unsupported: {s}"),
+            Error::Refused(r) => f.write_str(r.words()),
         }
     }
 }
 
 impl From<Refused> for Error {
     fn from(r: Refused) -> Error {
-        Error::Unsupported(r.words())
+        Error::Refused(r)
     }
 }
 
 impl Error {
-    /// Whether the frame was refused for what it would take, not for what it says, and by which limit. (It rides in
-    /// [`Error::Unsupported`] so that a caller's whole match still holds.)
+    /// Whether the frame was refused for what it would take, not for what it says, and by which limit.
     pub fn refusal(&self) -> Option<Refused> {
         match self {
-            Error::Unsupported(s) => Refused::of(s),
+            Error::Refused(r) => Some(*r),
             _ => None,
         }
     }

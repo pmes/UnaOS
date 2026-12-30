@@ -75,7 +75,7 @@ fn the_count_is_not_under_what_is_held() {
 #[test]
 fn a_reset_keeps_the_budget() {
     let (config, packets) = film();
-    let mut d = StreamDecoder::with_budget(&config, Budget::of_bytes(1000)).unwrap();
+    let mut d = StreamDecoder::with_budget(&config, Budget::of_free(u64::MAX, 0, 1000, 5 << 35)).unwrap();
     d.reset();
     assert!(d.decode_temporal_unit(&packets[0]).unwrap_err().over_budget());
     let mut d = StreamDecoder::with_budget(&config, av1_core::Budget::for_host_of(16 << 30)).unwrap();
@@ -170,4 +170,18 @@ fn real_films_at_8k_are_far_from_the_work() {
             assert!(4 * times * d.dec.work_done() <= Budget::for_host_of(16 << 30).max_work, "{name} {}", times * d.dec.work_done());
         }
     }
+}
+
+/// Whoever stops the decoder is answered within one step (budget_core's rule), whatever the picture's size: each is a superblock,
+/// a run of 64 blocks, or a row of the widest frame there is (65,536), and these films of some hundred samples a row, every tool
+/// among them, stay far under it.
+#[test]
+fn no_stretch_of_work_goes_unasked() {
+    for name in ["grain", "lowq", "mono", "move10", "qm", "screen", "superres", "svtmove", "still12", "lossless"] {
+        let mut d = StreamDecoder::with_budget(&[], Budget::for_host_of(16 << 30)).unwrap();
+        ivf(name).iter().for_each(|p| drop(d.decode_temporal_unit_all(p).unwrap()));
+        let widest = d.dec.widest_step();
+        assert!(widest > 0 && widest <= 1_200_000, "{name} {widest}");
+    }
+    assert!(1_200_000 * 8 <= av1_core::budget::STEP);
 }
