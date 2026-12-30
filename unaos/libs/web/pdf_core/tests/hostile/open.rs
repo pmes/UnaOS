@@ -7,7 +7,7 @@
 use pdf_core::{Budget, Document, Error};
 
 /// AETHER.ELF's room (`user-aether/src/pdf.rs`), as it is there and not at the most: half of what is left of its 64 MiB window
-/// beside 4 kept and 12 for the program, its faces and its page; no block over 8 MiB, half of a 256 KiB stack.
+/// beside 4 kept and 12 for the program (4.4), its faces and its page (4.3 at the start); no block over 8 MiB, half of a 256 KiB stack.
 pub const ROOM: Budget = Budget::of_room(24 << 20, 8 << 20, 128 << 10);
 
 pub fn open(b: &[u8]) -> Result<Document, Error> {

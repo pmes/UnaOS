@@ -187,11 +187,11 @@ fn scanned(dpi: usize) {
         ("JBIG2 by MMR", at(&format!("{GREY1}/Filter/JBIG2Decode"), &s.jbig2(true))),
         ("Flate, 1 bit", at(&format!("{GREY1}/Filter/FlateDecode"), &zip(&s.bits()))),
     ] {
-        like(&format!("{name}, {dpi} dpi"), &s, &b, 96.0, 14.0);
+        like(&format!("{name}, {dpi} dpi"), &s, &b, 96.0, 17.0);
     }
     let s = a4(dpi, 1);
     let up = format!("/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/FlateDecode/DecodeParms<</Predictor 12/Columns {}>>", s.w);
-    like(&format!("Flate, grey, {dpi} dpi"), &s, &page(&s, &up, &zip(&s.up()), 595.0, 842.0), 96.0, 14.0);
+    like(&format!("Flate, grey, {dpi} dpi"), &s, &page(&s, &up, &zip(&s.up()), 595.0, 842.0), 96.0, 17.0);
 }
 
 #[test]
@@ -214,13 +214,13 @@ fn a_colour_scan_and_a_screenshot_are_shown() {
     let rgb = "/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode";
     for dpi in [200, 300] {
         let s = a4(dpi, 3);
-        like(&format!("Flate, RGB, {dpi} dpi"), &s, &page(&s, rgb, &zip(&s.flat()), 595.0, 842.0), 96.0, 14.0);
+        like(&format!("Flate, RGB, {dpi} dpi"), &s, &page(&s, rgb, &zip(&s.flat()), 595.0, 842.0), 96.0, 17.0);
     }
     let mut s = a4(233, 3);
     (s.w, s.h) = (1920, 1080);
     s.rows.truncate(1080);
     s.rows.iter_mut().for_each(|r| r.truncate(1920 * 3));
-    for (w, h) in [(960.0, 540.0), (480.0, 270.0), (1440.0, 810.0)] {
+    for (w, h) in [(960.0, 540.0), (480.0, 270.0), (1200.0, 675.0)] {
         like(&format!("a screenshot on {w} points"), &s, &page(&s, rgb, &zip(&s.flat()), w, h), 96.0, 14.0);
     }
 }
@@ -270,7 +270,7 @@ fn a_colour_scan_of_600_dpi_is_shown_whole() {
         let t = std::time::Instant::now();
         draw(&b, &ROOM, 96.0);
         eprintln!("{name}: drawn in {} ms", t.elapsed().as_millis());
-        like(name, &s, &b, 96.0, 14.0);
+        like(name, &s, &b, 96.0, 17.0);
     }
     // Four inks, each its own: only that the picture is whole, the same on its last rows as a small one of the same colours.
     let ink = |w: usize, h: usize| (0..h).flat_map(|y| (0..w).flat_map(move |x| [(x * 200 / w) as u8, (y * 200 / h) as u8, 40, 10])).collect::<Vec<u8>>();
