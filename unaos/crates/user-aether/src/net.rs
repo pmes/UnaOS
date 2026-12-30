@@ -77,7 +77,7 @@ use tls_core::x509::TrustStore;
 use tls_core::CryptoProvider;
 
 use crate::parts::{self, Host};
-use crate::sockets::{self, Permit, Sock, BUSY, EMFILE};
+use crate::sockets::{self, Permit, Sock, BUSY, EMFILE, ENFILE};
 use crate::thread::{self, Lock, WORKERS};
 use crate::Line;
 
@@ -233,33 +233,19 @@ fn trust_by(page: bool, load: impl FnOnce() -> Result<(TrustStore, bool), i64>) 
     t
 }
 
-/// A lookup that found nothing is made this many times more for a part of a page, the first after this long, each after twice as long; not
-/// one that took [`AT_ONCE_MS`], which the network answered.
-const LOOKUPS: u32 = 4;
-const LOOKUP_MS: u64 = if cfg!(test) { 20 } else { 250 };
-const AT_ONCE_MS: u64 = 50;
-
-/// Whether the machine has no network: no adapter that works, and on aarch64 also no cable or no address (net_phy.rs `lookup`). Its lookup says so before it looks for a socket or sends anything.
-fn no_adapter() -> bool {
-    #[cfg(test)]
-    return stand::NO_ADAPTER.load(Ordering::Relaxed);
-    #[cfg(not(test))]
-    return vein_ring3::net::resolve("localhost") == Err(una_abi::ENODEV);
-}
-
 /// The code of a page that needs the certificate store when there is none to be had; no errno.
 pub const NO_STORE: i64 = -10_001;
 
 /// What the browser says of a page of the network that failed with `code`: the heading, the sentence, and what stands before the address on
-/// the status line. Wording for the owner. Each is what is known and no more: a lookup says the same for a name there is not and for a
-/// machine that has no socket left for it. `None`: only the code is known.
+/// the status line. Wording for the owner. Each is what is known and no more. The kernel tells a program that has all it may have ([`EMFILE`]) from
+/// a machine that is full ([`ENFILE`]) and from no network; [`BUSY`] is this program's own count. `None`: only the code is known.
 pub fn why(code: i64) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match code {
-        EMFILE => ("No connection is free", "every network connection this computer has is taken. Closing Aether, or another program that uses the network, frees some.", "no connection is free: "),
-        BUSY => ("No connection is free", "Aether's own connections are all in use by other pages. Close one of them, or wait until it is loaded, and try again.", "no connection is free: "),
+        ENFILE => ("No connection is free", "every network connection this computer has is taken. Closing Aether, or another program that uses the network, frees some.", "no connection is free: "),
+        EMFILE | BUSY => ("No connection is free", "Aether's own connections are all in use by other pages. Close one of them, or wait until it is loaded, and try again.", "no connection is free: "),
         una_abi::ENODEV => ("No network", "this computer is not connected to a network: the network cable is not connected, or there is no network adapter that works, or the network gave no address.", "no network: "),
         NO_STORE => ("Cannot check who this is", "the list of certificate authorities this computer trusts is missing or could not be read, and without it no https page is opened.", "no certificates: "),
-        una_abi::ENOENT => ("Not found", "the lookup of its name failed. There is no such name, or the network gave no answer, or no connection was free to ask.", "not found: "),
+        una_abi::ENOENT => ("Not found", "the lookup of its name failed. There is no such name, or the network gave no answer.", "not found: "),
         _ => return None,
     })
 }
@@ -441,22 +427,15 @@ impl Contact {
         sockets::permit(parts::rank, tick)
     }
 
-    /// `f` asks the kernel for a socket; other programs may hold the last one, which is waited for [`sockets::WAIT_MS`] at most. Only
-    /// a connection says so: a lookup that finds none answers -ENOENT, as for a name there is not, and is not asked again. (To ask the
-    /// kernel for a socket to tell the two apart cost a socket each time, QUEUE SOCKCLOSE.)
-    ///
-    /// The kernel says the same where there is no adapter; its lookup knows better.
+    /// `f` asks the kernel for a socket: one that this program may not have more of, or that the machine has none of, is waited for,
+    /// [`sockets::WAIT_MS`] at most.
     fn patient<T>(&self, mut f: impl FnMut() -> Result<T, i64>) -> Result<T, i64> {
         let till = clock() + sockets::WAIT_MS;
-        let mut asked = self.sub.is_some();
         loop {
             match f() {
-                Err(EMFILE) => {
-                    if !core::mem::replace(&mut asked, true) && no_adapter() {
-                        return Err(una_abi::ENODEV);
-                    }
+                Err(e @ (EMFILE | ENFILE)) => {
                     if clock() >= till || !tick() {
-                        return Err(EMFILE);
+                        return Err(e);
                     }
                     crate::sys::sleep_ms(50);
                 }
@@ -465,32 +444,11 @@ impl Contact {
         }
     }
 
-    /// `f` looks a name up, with a permit. AETHERLOAD (SR10736): where the machine has no socket for it the kernel says "no such name" and
-    /// says it at once, so a part of a page asks [`LOOKUPS`] times more, about 4 s in all, before its host is held to be gone for the page;
-    /// the other parts of that host wait for what it finds, and meanwhile no permit is held.
+    /// `f` looks a name up, with a permit. The kernel has 4 sockets for the lookups of all programs and says -EAGAIN when it waited in vain
+    /// for one: the machine is full, and nothing was asked of the network.
     fn lookup(&self, mut f: impl FnMut() -> Result<[u8; 4], i64>) -> Result<[u8; 4], i64> {
-        let mut wait = LOOKUP_MS;
-        for left in (0..=LOOKUPS).rev() {
-            let (r, t0) = {
-                let _one = self.permit()?;
-                let t0 = clock(); // the wait for the permit is no answer of the network's
-                (self.patient(&mut f), t0)
-            };
-            if r != Err(una_abi::ENOENT) || self.sub.is_none() || left == 0 || clock() - t0 >= AT_ONCE_MS {
-                return r;
-            }
-            let till = clock() + wait;
-            while clock() < till {
-                if !tick() {
-                    return Err(ECANCELED);
-                }
-                crate::sys::sleep_ms(10);
-                #[cfg(test)]
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
-            wait *= 2;
-        }
-        Err(una_abi::ENOENT)
+        let _one = self.permit()?;
+        self.patient(|| f().map_err(|e| if e == una_abi::EAGAIN { ENFILE } else { e }))
     }
 
     /// `f` connects: for a part of a page, in [`SUB_CONNECT_MS`] at most.
@@ -733,7 +691,7 @@ fn fetch_by(n: &mut Net, url: &str, by: &Asker, sub: Option<Sub>) -> Result<part
     // after that, a connection cut in the answer too, is that picture's alone. That no socket was free, or that the picture made way for a
     // page, says nothing of the host (SR10736).
     if let Err(f) = &out {
-        if f.code == EMFILE || f.code == BUSY || parts::yields() {
+        if matches!(f.code, EMFILE | ENFILE | BUSY) || parts::yields() {
             if io.at.trying {
                 io.at.found(None);
             }

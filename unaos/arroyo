@@ -10868,7 +10868,7 @@ test_ptr() {
 # nothing.
 # Serial: target/serial-aether-pages.log; the server's log and the screens: target/aether-pages/.
 test_aether_pages() {
-    local secs="${1:-900}" d="${WORKSPACE_DIR}/target/aether-pages" log="${WORKSPACE_DIR}/target/serial-aether-pages.log" py srv="" bld="" port="" qmp=4524 rc=0
+    local secs="${1:-2700}" d="${WORKSPACE_DIR}/target/aether-pages" log="${WORKSPACE_DIR}/target/serial-aether-pages.log" py srv="" bld="" port="" qmp=4524 rc=0
     if [ -n "${UNAOS_NET:-}${UNAOS_USBNET:-}${UNAOS_QEMU_EXTRA:-}" ]; then # on both entries
         echo -e "${COLOR_RED}✖ test-aether-pages: UNAOS_NET, UNAOS_USBNET or UNAOS_QEMU_EXTRA is set — refused: the guest must be isolated${COLOR_RESET}"; return 3
     fi
@@ -15759,7 +15759,7 @@ case "${1:-}" in
         test_ptr "${2:-120}"
         ;;
     test-aether-pages)
-        test_aether_pages "${2:-900}"   # AETHERLOAD: not a leg of `check`
+        test_aether_pages "${2:-2700}"   # AETHERLOAD: not a leg of `check`
         ;;
     test-sockclose)
         test_sockclose "${2:-420}"   # SOCKCLOSE (SR10742): not a leg of `check`

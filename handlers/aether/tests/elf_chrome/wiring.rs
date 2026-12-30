@@ -1119,7 +1119,7 @@ fn the_window_answers_while_a_page_stalls() {
     let mut w = Window::at("https://start.example/", "");
     w.open(page);
     let id = w.page.id;
-    w.until(|_| crate::sockets::now().0 == crate::sockets::SOCKETS);
+    w.until(|_| crate::sockets::now().0 == crate::sockets::PARTS); // and one is left for a page
     w.app.flash = None;
     let before = w.paint();
     asked();
@@ -1233,10 +1233,10 @@ fn a_tab_keeps_what_it_loads() {
     assert!(w.app.going.is_none() && !crate::parts::owes(id));
 }
 
-/// L1 of the review: on hosts that keep connections open the program holds two sockets at most, some of them parked, and none once the
+/// L1 of the review: on hosts that keep connections open the program holds no more sockets than it gave itself, some of them parked, and none once the
 /// page is loaded, or its loading given up.
 #[test]
-fn two_sockets_at_most() {
+fn no_more_sockets_than_its_own_limit() {
     let page = "http://keeps.example/";
     let hosts = ["keeps.example", "keeps.a.example", "keeps.b.example"];
     let html: String = hosts.iter().map(|h| gallery(h, 5).replace("https:", "http:")).collect();
@@ -1259,7 +1259,7 @@ fn two_sockets_at_most() {
         w.frame(); // and nothing loads any more
         let (used, parked, most) = crate::sockets::now();
         assert_eq!((used, parked), (0, 0), "{how}");
-        assert!(most <= crate::sockets::SOCKETS && (how == "given up" || most == 2), "{how}: {most}");
+        assert!(most <= crate::sockets::SOCKETS && (how == "given up" || most >= 2), "{how}: {most}");
     }
 }
 
@@ -1439,7 +1439,7 @@ fn a_failed_lookup_holds_nothing() {
     }
     no_name(false);
     let text = w.page.doc.text_content(html_core::Document::ROOT);
-    assert!(w.page.own && text.contains("Not found") && text.contains("no connection was free to ask"), "{text}");
+    assert!(w.page.own && text.contains("Not found") && !text.contains("connection"), "{text}");
 }
 
 /// L13: what the store takes beyond its room comes off the pictures' budget.
@@ -1611,7 +1611,7 @@ fn each_want_has_its_sentence() {
     };
     let t = text(&[&NO_ROOTS]);
     assert!(t.contains("certificate authorities") && !t.contains("lookup") && !t.contains("Not found"), "{t}");
-    let t = text(&[&NO_SOCKET, &NO_ADAPTER]);
+    let t = text(&[&NO_ADAPTER]);
     assert!(t.contains("cable is not connected") && t.contains("no network adapter") && !t.contains("taken"), "{t}");
     let t = text(&[&NO_SOCKET]);
     assert!(t.contains("taken") && !t.contains("adapter"), "{t}");
@@ -1632,7 +1632,7 @@ fn a_store_without_its_intermediates_is_read_again() {
     assert_eq!(stores(1, 0, false, true, true), (whole, 0));
 }
 
-/// L24: where the machine has no socket for a lookup for a moment, no picture of the host is lost; a name there is not is given up soon.
+/// L24: where the machine has no socket for a lookup for a moment, no picture of the host is lost; a name there is not is asked for once.
 #[test]
 fn a_lookup_without_a_socket_costs_no_picture() {
     let page = "https://a.example/";
@@ -1640,13 +1640,14 @@ fn a_lookup_without_a_socket_costs_no_picture() {
     answers.extend((0..6).map(|k| picture(&alloc::format!("https://p.example/{k}.png"))));
     let _net = network(answers);
     let no_name = |on| crate::net::stand::NO_NAME.store(on, std::sync::atomic::Ordering::Relaxed);
+    let no_socket = |on| crate::net::stand::NO_SOCKET.store(on, std::sync::atomic::Ordering::Relaxed);
     let mut w = Window::at("https://start.example/", "");
     w.open(page);
-    no_name(true);
+    no_socket(true);
     let t0 = Instant::now();
     w.until(|_| t0.elapsed() > Duration::from_millis(100));
     assert_eq!(w.pictures().1, 0);
-    no_name(false);
+    no_socket(false);
     w.settle();
     assert_eq!(w.pictures(), (6, 0));
     w.open(page);
@@ -1829,28 +1830,35 @@ fn a_title_does_not_stand_for_an_address() {
     assert!(!html.contains('\u{202e}') && !html.contains("welcome.html)"));
 }
 
-/// L29: a lookup that waited for a permit first is made again all the same.
+// ---- round 7 --------------------------------------------------------------------------------------------------------
+
+/// Pictures that stall leave one socket for a page: it is there at once, and none of them has made way for it.
 #[test]
-fn a_wait_for_a_permit_is_no_answer() {
-    use crate::sockets::{permit, FRONT};
-    let page = "https://a.example/";
-    let mut answers = vec![page_at(page, &gallery("p.example", 6))];
-    answers.extend((0..6).map(|k| picture(&alloc::format!("https://p.example/{k}.png"))));
-    let _net = network(answers);
-    let no_name = |on| crate::net::stand::NO_NAME.store(on, std::sync::atomic::Ordering::Relaxed);
+fn a_socket_is_kept_for_the_page() {
+    let (page, next) = ("https://a.example/", "https://b.example/");
+    let _net = network(vec![page_at(page, &gallery("stalls.example", 9)), page_at(next, "<p>b")]);
     let mut w = Window::at("https://start.example/", "");
-    w.go(page);
-    w.arrive();
-    let both = [(); 2].map(|_| permit(|| FRONT, || true).unwrap_or_else(|e| panic!("{e}")));
-    no_name(true);
-    let wait = |w: &mut Window, ms| {
-        let t0 = Instant::now();
-        w.until(|_| t0.elapsed() > Duration::from_millis(ms));
-    };
-    wait(&mut w, 150);
-    drop(both);
-    wait(&mut w, 40);
-    no_name(false);
-    w.settle();
-    assert_eq!(w.pictures(), (6, 0));
+    w.open(page);
+    w.until(|_| crate::sockets::now().0 == crate::sockets::PARTS);
+    let before = sent().len();
+    let p = crate::sockets::permit(|| crate::sockets::PAGE, || false);
+    assert!(p.is_ok() && crate::sockets::now().0 == crate::sockets::SOCKETS);
+    assert!(crate::sockets::permit(|| crate::sockets::PART, || false).is_err_and(|e| e == crate::sockets::BUSY));
+    drop(p);
+    w.open(next);
+    assert_eq!(w.page.path, next);
+    // No picture ended and stood in the queue again.
+    assert_eq!(before, 1 + crate::sockets::PARTS);
+    assert!(sent().iter().all(|s| s.0.starts_with(next)));
+}
+
+/// Each of the kernel's three words has its own sentence, and no other's.
+#[test]
+fn the_kernel_s_words_have_their_sentences() {
+    use crate::sockets::{BUSY, EMFILE, ENFILE};
+    let says = |code: i64| crate::net::why(code).unwrap().1;
+    assert_eq!((EMFILE, ENFILE, una_abi::ENODEV), (-24, -23, -19));
+    assert!(says(-24).starts_with("Aether's own connections") && says(BUSY) == says(-24));
+    assert!(says(-23).starts_with("every network connection this computer has is taken"));
+    assert!(says(-19).contains("cable is not connected") && says(-19).contains("no network adapter"));
 }

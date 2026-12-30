@@ -12,9 +12,9 @@ use core::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use crate::sys::sleep_ms;
 
-/// Threads at one time: two for pictures, as many as may have a socket (sockets.rs), and the last slot for pages alone (parts.rs).
+/// Threads at one time: one for each socket (sockets.rs), the last slot for pages alone (parts.rs).
 /// aarch64's kernel has 8 for all programs together.
-pub const WORKERS: usize = crate::sockets::SOCKETS + 1;
+pub const WORKERS: usize = crate::sockets::SOCKETS;
 
 // ---- the program's end ----------------------------------------------------------------------------------------------
 

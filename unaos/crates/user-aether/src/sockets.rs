@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-// AETHERLOAD (LEDGER SR10736): the program's sockets, counted in one place. The kernel has 4 for all programs together, name lookups
-// included (smolnet.rs `NSOCK`; aarch64 net_phy.rs), so this program holds [`SOCKETS`] at most: each lookup, each connection and each
-// parked connection has a [`Permit`]. A parked one is closed for whoever needs it, after `fetchseq::IDLE_MS`, and once no page loads
-// anything ([`tidy`], each frame). The kernel does not close a socket yet (QUEUE SOCKCLOSE): until then a closed one is lost to every
-// program until this one ends.
+// AETHERLOAD (LEDGER SR10736): the program's sockets, counted in one place. The kernel gives one program 6 (smolnet.rs `ROW_MAX`;
+// aarch64 net_phy.rs) and all programs together 24, so this program holds [`SOCKETS`] at most: each lookup, each connection and each
+// parked connection has a [`Permit`]. (A lookup's socket is the kernel's own, one of 4 for all programs; its permit keeps pictures from
+// taking them all.) A parked one is closed for whoever needs it, after `fetchseq::IDLE_MS`, and once no page loads
+// anything ([`tidy`], each frame).
 //
 // A page goes before pictures, and the page the tab on view waits for goes before those of other tabs ([`PART`], [`PAGE`], [`FRONT`]):
 // while one waits for a permit, what is under way below it ends at its next wait and stands in the queue again (parts.rs `may_wait`).
@@ -17,17 +17,22 @@ use vein_ring3::net::Tcp;
 use crate::net::{clock, fetchseq::Pool};
 use crate::thread::Lock;
 
-/// The sockets this program holds at one time.
-pub const SOCKETS: usize = 2;
-/// The kernel's word for "no socket is free".
+/// The sockets this program holds at one time: three for parts of pages ([`PARTS`]) and one kept for a page, so that pictures that stall
+/// never hold up a document. It is under the kernel's 6 because each has a worker (thread.rs), of which aarch64 has 8 for all programs.
+pub const SOCKETS: usize = 4;
+/// What parts of pages may have of them.
+pub const PARTS: usize = SOCKETS - 1;
+/// The kernel's word for "this program has all the sockets it may have".
 pub const EMFILE: i64 = -24;
+/// And for "the machine has none left for programs".
+pub const ENFILE: i64 = -23;
 /// This program's own [`SOCKETS`] are all in use, and stayed so.
 pub const BUSY: i64 = -16;
 /// Who asks for a socket, the last before the others: a part of a page, a page, the page the tab on view waits for.
 pub const PART: usize = 0;
 pub const PAGE: usize = 1;
 pub const FRONT: usize = 2;
-/// How long other programs' sockets are waited for.
+/// How long the kernel is asked again for a socket.
 pub const WAIT_MS: u64 = if cfg!(test) { 300 } else { 5_000 };
 
 struct Table {
@@ -85,7 +90,7 @@ pub fn permit(rank: fn() -> usize, go_on: fn() -> bool) -> Result<Permit, i64> {
                 t.waiting[as_] -= 1;
             }
             let first = !t.above(rank);
-            if t.used < SOCKETS && first {
+            if t.used < (if rank == PART { PARTS } else { SOCKETS }) && first {
                 t.used += 1;
                 t.most = t.most.max(t.used);
                 break Ok(Permit(()));

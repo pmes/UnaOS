@@ -138,3 +138,17 @@ Tests    elf_text 10, elf_chrome 72 passed (six new). With the field's view free
          for the untouched address switched off alone made no test fail: the encoded address is no search either.
 Checked  both arches type-checked.
 Not run  the lane; the look of the dim address and the line on a screen; aarch64; metal; ./arroyo check or gates.
+
+Round 7 (merge of exec-sockclose 78fdd7c90), 2026-12-30, ./arroyo test-aether-pages once, whole, QEMU x86_64 (TCG), without the trust files
+    connections the server still has     0        (after the first page; it was 4)
+    a name there is not                   1.92 s   five times, code=-2; the page after them 0.00 s
+    closed while pictures stall           0.03 s   the program had ended after 6.3 s
+    reloads of the picture page          200 of 200 in 227 s, all pictures each time (Enter on the untouched address)
+    no socket is held                     0.06 s  :: AETHER: sockets used=0 permits_most=3 ::
+    connections the server still has     0
+    permits out at one time, most        3        connections the server had, most  3
+    aether-pages: 70 steps, all seen -> PASS
+Tests    elf_text 10, elf_chrome 73 passed (at first one of them failed on a wrong expectation of its own: the next page's icon is asked for too).
+Linked   AETHER.ELF and STRIA.ELF, x86_64 and aarch64.
+Not run  the sentences for -23, -24 and -19 in QEMU (host tests only); TLS in a worker; aarch64; metal; ./arroyo check or gates;
+         test-sockclose on the merged tree.

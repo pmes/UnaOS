@@ -19,7 +19,7 @@ static ANSWERS: Mutex<Vec<Answer>> = Mutex::new(Vec::new());
 static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Each request that reached a host: the address, its cookies, and how long it may wait to connect.
 static SENT: Mutex<Vec<(String, String, u64)>> = Mutex::new(Vec::new());
-/// Other programs hold every socket.
+/// Other programs hold every socket: the kernel's word for it to a lookup.
 pub static NO_SOCKET: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static ONE: Mutex<()> = Mutex::new(());
 
@@ -135,7 +135,8 @@ impl Io for Stand<'_, '_> {
         self.elf.at.refused()?;
         self.elf.at.lookup(|| match () {
             _ if NO_NAME.load(Ordering::Relaxed) => Err(una_abi::ENOENT),
-            _ if NO_SOCKET.load(Ordering::Relaxed) => Err(EMFILE),
+            _ if NO_SOCKET.load(Ordering::Relaxed) => Err(una_abi::EAGAIN),
+            _ if NO_ADAPTER.load(Ordering::Relaxed) => Err(una_abi::ENODEV),
             _ => Ok([0; 4]),
         })
     }

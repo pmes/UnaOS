@@ -7,6 +7,7 @@
          Serves pages made here, on 127.0.0.1 alone. The log has each connection's opening and closing with how many are open, and each
          request. `--file` serves one more file at /NAME (a large PDF, say).
              /             twelve pictures: eight that come after 0.2 s, four that never do (/stall/<k>.png), and lines to scroll
+             /pics         eight pictures that all come
              /next         a short page          /silent       takes the request and never answers
              /slow/<k>     a short page, after 5 s
              /spoof        sends on, after 5 s, to /spoofed at this address with a user-info that reads as another host
@@ -22,6 +23,8 @@
 import argparse, http.server, json, os, re, select, socket, struct, sys, threading, time, zlib
 
 HOST = "10.0.2.100"
+SOCKETS = 4  # user-aether sockets.rs
+RELOADS, RELOAD_SECS = 200, 1500
 
 
 # ---- the server -----------------------------------------------------------------------------------------------------------
@@ -41,6 +44,7 @@ LINES = "".join("<p>line %d</p>" % k for k in range(60))
 GALLERY = "".join("<p><img alt=x width=40 height=30 src=/%s/%d.png> %d</p>" % ("pic" if k < 8 else "stall", k, k) for k in range(12))
 PAGES = {
     "/": page("Gallery", GALLERY + LINES),
+    "/pics": page("Pictures", GALLERY.split("<p><img alt=x width=40 height=30 src=/stall")[0] + LINES),
     "/spoofed": page("Your mail", "<p>Not that of mail.example.</p>"),
     "/next": page("Next", "<p>The next page.</p>" + LINES),
     "/panic": page("Panic", "".join("<p><img alt=x width=40 height=30 src=/%s.png></p>" % s for s in ("pic/0", "plant-panic", "pic/1")) + LINES),
@@ -207,14 +211,15 @@ class Op:
         except OSError:
             return ""
 
-    def see(self, what, *want, secs=60):
+    def see(self, what, *want, secs=60, note=True):
         """The first line after the last one seen that holds all of `want`; how long it took is noted."""
         t0 = time.time()
         while time.time() < min(t0 + secs, self.end):
             for m in re.finditer(r"[^\n]*\n", self.log()[self.at:]):
                 if all(w in m[0] for w in want):
                     self.at += m.end()
-                    self.note(what, "%5.2f s  %s" % (time.time() - t0, m[0].strip()))
+                    if note:
+                        self.note(what, "%5.2f s  %s" % (time.time() - t0, m[0].strip()))
                     return m[0].strip()
             time.sleep(0.03)
         self.miss("%s: no line with %s in %.0f s" % (what, want, time.time() - t0))
@@ -311,6 +316,14 @@ class Op:
     def closed(self, what="no socket is held"):
         self.see(what, ":: AETHER: sockets used=0 ", secs=20)
 
+    def left(self):
+        """The connections the server still has, a second after the program said it has none."""
+        time.sleep(1)
+        n = int(re.findall(r"now=(\d+)", self.log(self.a.server_log))[-1])
+        self.note("connections the server still has", str(n))
+        if n:
+            self.miss("the program had closed its sockets and the server still had %d open connections" % n)
+
     def launch(self, url):
         self.text("bg /apps/aether.elf %s\n" % url)
 
@@ -364,12 +377,9 @@ class Op:
         s.keys("esc")
         s.see("Esc ends the pictures", ":: AETHER: images -> n=12", secs=5)
         s.closed()
-        time.sleep(1)
-        left = int(re.findall(r"now=(\d+)", s.log(a.server_log))[-1])
-        s.note("connections the server still has", str(left))
+        s.left()
         s.quit("closed when idle")
-        # 2. A page that never answers: the old one scrolls, Esc gives it up; a new address does too. (Each launch keeps to four connections:
-        # while the kernel closes none, a program has no more.)
+        # 2. A page that never answers: the old one scrolls, Esc gives it up; a new address does too.
         s.launch(home + "next")
         s.see("the program's page", ":: AETHER: nav -> PASS", "/next", secs=60)
         s.go(home + "silent")
@@ -419,7 +429,7 @@ class Op:
         s.quit("closed")
         if "mail.example" in "".join(s.shows()):
             raise Missed("the field showed a user-info")
-        # Names there are not: more of them than the machine has sockets, and the network is still there.
+        # Names there are not, and the network is still there.
         s.launch(home + "next")
         s.see("the program's page", ":: AETHER: nav -> PASS", "/next", secs=60)
         for k in range(5):
@@ -450,7 +460,22 @@ class Op:
         time.sleep(3)
         s.keys("esc")
         s.gone("Esc ends the program", "0")
-        # 6. A worker panics.
+        # 6. The picture page again and again: Enter on its untouched address. Every picture comes each time, and at the end no socket is held.
+        s.launch(home + "pics")
+        came = (":: AETHER: images -> n=8 decoded=8 fail=0 ",)
+        s.see("the picture page", *came, secs=90)
+        t0, n = time.time(), 0
+        while n < RELOADS and time.time() < t0 + RELOAD_SECS:
+            s.keys("ctrl", "l")
+            s.keys("ret")
+            s.see("reload %d" % (n + 1), ":: AETHER: nav -> PASS", " path=%spics " % home, note=False)
+            s.see("the pictures of reload %d" % (n + 1), *came, note=False)
+            n += 1
+        s.note("reloads of the picture page", "%d of %d in %.0f s, all pictures each time" % (n, RELOADS, time.time() - t0))
+        s.closed()
+        s.left()
+        s.quit("closed")
+        # 7. A worker panics.
         s.launch(home + "panic")
         s.see("a worker panics", ":: AETHER: panic ::", secs=90)
         time.sleep(3)
@@ -459,10 +484,11 @@ class Op:
         held = max(int(m) for m in re.findall(r":: AETHER: sockets used=\d+ permits_most=(\d+)", s.log()))
         s.note("permits out at one time, most", "%d (the program's own count of its sockets, not the kernel's)" % held)
         s.note("the heap's peak", "%s KiB" % max((int(m) for m in re.findall(r":: AETHER: [^\n]* (?:heap_kib|peak)=(\d+)", s.log())), default=0))
-        if held > 2:
-            raise Missed("more than two permits")
-        if left:
-            raise Missed("the program had closed its sockets and the server still had %d open connections (QUEUE SOCKCLOSE)" % left)
+        s.note("connections the server had, most", max(re.findall(r"most=(\d+)", s.log(a.server_log)), key=int))
+        if held > SOCKETS:
+            raise Missed("more than %d permits" % SOCKETS)
+        if n < RELOADS:
+            raise Missed("%d reloads of %d fitted" % (n, RELOADS))
 
 
 def cmdline(pid):
