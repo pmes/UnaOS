@@ -57,6 +57,7 @@ pub mod history; // UNLINKRING-SAVE (SR10262): `tests linuxhistory`
 #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
 pub mod writepause; // WRITEPAUSED (SR10431): `tests writepaused`
 pub mod selfbuild6; // SELFBUILD6 (B360): `tests selfbuild6`
+pub mod cost; // SELFBUILD7 (SR10795): where a program's time goes
 pub mod calls; // SELFBUILD7 (SR10792): the last file calls that failed
 pub mod filewait; // LNXZEROPAGE (SR10336): a page's file reads, and `tests filewait`
 
@@ -596,6 +597,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         proc::exit_current(&info, a0, nr == 231); // never returns
     }
     let args = [a0, a1, a2, a3, a4, a5];
+    let t0 = cost::call_t0();
     LAST_SYS.store(nr, Ordering::Release); // SELFBUILDMETAL (B367): the fault line's syscall=
     let lp = info.lp.clone();
     let mut blocked = false;
@@ -653,6 +655,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
     }
     call.leave();
     calls::note(info.pid, nr, rc);
+    cost::call(nr, t0, blocked);
     crate::arch::sched::kill_check_current();
     rc
 }

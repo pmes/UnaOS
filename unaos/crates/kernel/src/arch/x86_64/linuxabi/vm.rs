@@ -389,7 +389,9 @@ impl AddrSpace {
         let mut want = 0usize; // LNXZEROPAGE (SR10336): the page's bytes the file holds; fewer read is an error, not zeros
         if let Some((pin, off)) = &file {
             // SELFBUILD4: a page wholly past EOF is SIGBUS (Linux), not zeroes; the page holding EOF reads zero past it.
+            let look = super::cost::span(super::cost::LOOK);
             let size = super::filewait::stat_page(pin).map_err(Refuse::disk)?.1;
+            drop(look);
             if *off >= size {
                 return Err(Refuse::Bus);
             }
@@ -399,6 +401,7 @@ impl AddrSpace {
         if let Some((pin, off)) = file {
             // Fill BEFORE the PTE goes live: no other thread of the process can see a half-read page.
             // LNXZEROPAGE (SR10336): all of them, or the page is not mapped.
+            let _read = super::cost::span(super::cost::READ);
             let mut done = 0usize;
             while done < want {
                 match super::filewait::read_page(&pin, off + done as u64, want - done) {
@@ -745,6 +748,7 @@ enum Ask {
 /// (a task may sleep in its own fault as in its own syscall: its kernel stack, no lock held), bounded and killable; past
 /// the bound the program ends (SIGBUS). A page the disk did not give is never mapped.
 pub fn fault(cr2: u64, err: u64) -> bool {
+    let _cost = super::cost::span(super::cost::FAULT);
     let mut mark = None; // SR10522
     let mut w = Wait::alone(); // the process's syscall clock belongs to the thread that holds its lock
     loop {

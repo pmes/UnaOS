@@ -110,7 +110,9 @@ fn compile_and_run(tag: &str, rustc_args: &str, out: &str, want: &str) -> Probe 
          -C relocation-model=static -C target-feature=+crt-static -o {}",
         home.trim_end_matches('/'), RUSTC, rustc_args, LLD, out
     );
+    super::cost::start();
     let c = probe(tag, SH, &["sh", "-c", cmd.as_str()], 1_800_000, "");
+    super::cost::stop(tag);
     if c.verdict != "ok" {
         return c;
     }

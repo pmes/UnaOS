@@ -233,6 +233,7 @@ pub fn wants(pin: &crate::fs::openobj::Pin) -> Result<bool, i64> {
 /// and the loader's synthetic program headers.
 pub fn load(asp: &mut AddrSpace, main: &crate::fs::openobj::ObjRef, who: &str) -> Result<elf::Plan, String> {
     let full: &str = &main.path;
+    let _cost = super::cost::span(super::cost::LOAD);
     let t0 = crate::arch::ms();
     LAST_READ.store(0, Ordering::Relaxed);
     LAST_WINDOW_REFUSAL.store(0, Ordering::Relaxed);
