@@ -1,0 +1,37 @@
+# ./arroyo test-sockclose, QEMU x86_64, three runs, 2026-12-29/30 (host lines; the guest's serial is not kept)
+
+## run 1, e21217741: the test never ran (this lane has no /boot); ended by hand
+[bootlist] list=absent path=/boot/TESTS.LIST (nothing runs)
+
+## run 2, 47fb455a9
+ISOLATED: -netdev user,id=n0,restrict=on,dhcpstart=10.0.2.20,guestfwd=tcp:10.0.2.100:80-cmd:/usr/bin/python3 -I unaos/scripts/sockclose-lane.py relay 40321
+seen: [login] installer: first-user form open
+seen: [desktop] built
+seen: [desktop] built
+panel 1280x800 (the tile is known for 1280x800)
+seen: [dock] press
+seen: :: SOCKCLOSE: 
+SERIAL: :: SOCKCLOSE: table=32 per_program=6 cycled=-2 want=40 left=0 ended_holding=6/6 last=1560 left=0 killed_holding=6 left=0 kill="killed, row reaped" foreign=refused in_use=0->0 closing=0 ms=85646 -> FAIL ::
+SERVER: last line: close now=0 most=5 served=78
+WIRE: guest_connections=79 ended_by_fin=78 ended_by_reset=1 never_ended=0
+sockclose-lane: -> FAIL
+❌ test-sockclose (rc 1); serial: unaos/target/serial-sockclose.log
+LANE rc=1
+connects by number of SYNs sent, off the capture: 65 x 1, 1 x 2, 13 x 3
+
+## run 3, d1c0c7a54
+ISOLATED: -netdev user,id=n0,restrict=on,dhcpstart=10.0.2.20,guestfwd=tcp:10.0.2.100:80-cmd:/usr/bin/python3 -I unaos/scripts/sockclose-lane.py relay 35931
+seen: [login] installer: first-user form open
+seen: [desktop] built
+seen: [desktop] built
+panel 1280x800 (the tile is known for 1280x800)
+seen: [dock] press
+seen: :: SOCKCLOSE: 
+SERIAL: :: SOCKCLOSE: table=32 per_program=6 cycled=40 want=40 left=0 ended_holding=6/6 last=1560 left=0 killed_holding=6 left=0 kill="killed, row reaped" foreign=refused in_use=0->0 closing=0 ms=12377 -> PASS ::
+SERVER: last line: close now=0 most=6 served=83
+WIRE: guest_connections=83 ended_by_fin=83 ended_by_reset=0 never_ended=0
+sockclose-lane: -> PASS
+✅ test-sockclose
+LANE rc=0
+connects by number of SYNs sent, off the capture (count x SYNs):
+83 x 1
