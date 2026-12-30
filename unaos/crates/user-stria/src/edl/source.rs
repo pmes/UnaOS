@@ -18,7 +18,7 @@ use demux_core::{Demuxer, Track};
 use timeline_core::render::{NOT_YET, AudioFacts, AudioRun, Error, Event, Facts, Picture, Source, VideoFacts, VideoRun};
 use timeline_core::{Kind, SourceId, SourceIndex, Timebase, Timeline, TitleStyle};
 
-use crate::budget::words::{self, LeftOut, Why};
+use crate::budget::words::{self, LeftOut, Cause};
 use crate::media::{self, Planes, VDec};
 use crate::reader::{seek, table_cost, FileAt, Found, Given};
 use super::seq::{Decoded, File, Seq};
@@ -53,9 +53,9 @@ impl Damaged {
     pub fn left(&self) -> LeftOut {
         let (n, large, other) = (self.count(), self.large.load(Relaxed), self.other.load(Relaxed));
         let why = match (large, other) {
-            (0, 0) => Why::Damaged,
-            (_, 0) if large == n => Why::Large,
-            _ => Why::Mixed,
+            (0, 0) => Cause::Damaged,
+            (_, 0) if large == n => Cause::Large,
+            _ => Cause::Mixed,
         };
         LeftOut { n, why, grey: self.grey.load(Relaxed) > 0 }
     }

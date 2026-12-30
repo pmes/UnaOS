@@ -11,20 +11,20 @@ extern crate alloc;
 mod words;
 
 use timeline_core::edl::{parse, write, EdlError};
-use words::{exported, unwritten, LeftOut, Why, EDIT_DAMAGED, EDIT_LARGE, EDIT_MIXED};
+use words::{exported, unwritten, LeftOut, Cause, EDIT_DAMAGED, EDIT_LARGE, EDIT_MIXED};
 
-const NONE: LeftOut = LeftOut { n: 0, why: Why::Damaged, grey: false };
+const NONE: LeftOut = LeftOut { n: 0, why: Cause::Damaged, grey: false };
 
 #[test]
 fn an_export_says_what_is_not_in_it_how_much_and_why() {
     assert_eq!(exported(240, "/a", false, &NONE), "Exported 240 frames to /a.");
     let of = |n, why, grey| exported(1, "/a", false, &LeftOut { n, why, grey });
-    assert_eq!(of(12, Why::Damaged, false), "Exported 1 frame to /a. 12 pictures or pieces of sound were left out, because they are damaged.");
-    assert_eq!(of(1, Why::Damaged, false), "Exported 1 frame to /a. 1 picture or piece of sound was left out, because it is damaged.");
-    assert_eq!(of(2, Why::Large, false), "Exported 1 frame to /a. 2 pictures or pieces of sound were left out, because they are too large, or take too much work, for Stria.");
-    assert_eq!(of(1, Why::Large, false), "Exported 1 frame to /a. 1 picture or piece of sound was left out, because it is too large, or takes too much work, for Stria.");
-    assert_eq!(of(3, Why::Mixed, false), "Exported 1 frame to /a. 3 pictures or pieces of sound were left out, because Stria could not read or show them.");
-    assert_eq!(of(0, Why::Damaged, true), "Exported 1 frame to /a. Stria cannot show the picture of one or more clips, so they are grey.");
+    assert_eq!(of(12, Cause::Damaged, false), "Exported 1 frame to /a. 12 pictures or pieces of sound were left out, because they are damaged.");
+    assert_eq!(of(1, Cause::Damaged, false), "Exported 1 frame to /a. 1 picture or piece of sound was left out, because it is damaged.");
+    assert_eq!(of(2, Cause::Large, false), "Exported 1 frame to /a. 2 pictures or pieces of sound were left out, because they are too large, or take too much work, for Stria.");
+    assert_eq!(of(1, Cause::Large, false), "Exported 1 frame to /a. 1 picture or piece of sound was left out, because it is too large, or takes too much work, for Stria.");
+    assert_eq!(of(3, Cause::Mixed, false), "Exported 1 frame to /a. 3 pictures or pieces of sound were left out, because Stria could not read or show them.");
+    assert_eq!(of(0, Cause::Damaged, true), "Exported 1 frame to /a. Stria cannot show the picture of one or more clips, so they are grey.");
     assert_eq!(exported(1, "/a", true, &NONE), "Exported 1 frame to /a. Stria cannot play the sound of one or more reels, so they are silent.");
 }
 
@@ -33,11 +33,11 @@ fn an_edits_end_and_the_wire_name_the_same_cause() {
     let of = |n, why, grey| LeftOut { n, why, grey };
     for (l, say, word) in [
         (NONE, None, "none"),
-        (of(1, Why::Damaged, false), Some(EDIT_DAMAGED), "damaged"),
-        (of(1, Why::Large, false), Some(EDIT_LARGE), "large"),
-        (of(1, Why::Mixed, false), Some(EDIT_MIXED), "mixed"),
-        (of(0, Why::Damaged, true), Some(EDIT_MIXED), "mixed"),
-        (of(4, Why::Damaged, true), Some(EDIT_MIXED), "mixed"),
+        (of(1, Cause::Damaged, false), Some(EDIT_DAMAGED), "damaged"),
+        (of(1, Cause::Large, false), Some(EDIT_LARGE), "large"),
+        (of(1, Cause::Mixed, false), Some(EDIT_MIXED), "mixed"),
+        (of(0, Cause::Damaged, true), Some(EDIT_MIXED), "mixed"),
+        (of(4, Cause::Damaged, true), Some(EDIT_MIXED), "mixed"),
     ] {
         assert_eq!((l.played(), l.word()), (say, word), "{l:?}");
     }

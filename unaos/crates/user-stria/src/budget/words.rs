@@ -129,9 +129,9 @@ pub fn exported(frames: u64, dir: &str, silent: bool, out: &LeftOut) -> String {
     if out.n > 0 {
         let (what, are) = if out.n == 1 { ("picture or piece of sound was", "it is") } else { ("pictures or pieces of sound were", "they are") };
         let why = match out.why {
-            Why::Damaged => format!("because {are} damaged"),
-            Why::Large => format!("because {are} too large, or take{} too much work, for Stria", if out.n == 1 { "s" } else { "" }),
-            Why::Mixed => format!("because Stria could not read or show {}", if out.n == 1 { "it" } else { "them" }),
+            Cause::Damaged => format!("because {are} damaged"),
+            Cause::Large => format!("because {are} too large, or take{} too much work, for Stria", if out.n == 1 { "s" } else { "" }),
+            Cause::Mixed => format!("because Stria could not read or show {}", if out.n == 1 { "it" } else { "them" }),
         };
         s.push_str(&format!(" {} {what} left out, {why}.", out.n));
     }
@@ -142,12 +142,12 @@ pub fn exported(frames: u64, dir: &str, silent: bool, out: &LeftOut) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LeftOut {
     pub n: u64,
-    pub why: Why,
+    pub why: Cause,
     /// A clip has no decoder here: it is grey from end to end, and not in `n`.
     pub grey: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Why {
+pub enum Cause {
     Damaged,
     Large,
     /// Of a kind no decoder here has, or for more than one reason.
@@ -158,8 +158,8 @@ impl LeftOut {
     pub fn played(&self) -> Option<&'static str> {
         match (self.n, self.why, self.grey) {
             (0, _, false) => None,
-            (_, Why::Damaged, false) => Some(EDIT_DAMAGED),
-            (_, Why::Large, false) => Some(EDIT_LARGE),
+            (_, Cause::Damaged, false) => Some(EDIT_DAMAGED),
+            (_, Cause::Large, false) => Some(EDIT_LARGE),
             _ => Some(EDIT_MIXED),
         }
     }
@@ -167,8 +167,8 @@ impl LeftOut {
     pub fn word(&self) -> &'static str {
         match (self.n, self.why, self.grey) {
             (0, _, false) => "none",
-            (_, Why::Damaged, false) => "damaged",
-            (_, Why::Large, false) => "large",
+            (_, Cause::Damaged, false) => "damaged",
+            (_, Cause::Large, false) => "large",
             _ => "mixed",
         }
     }

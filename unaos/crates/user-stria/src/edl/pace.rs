@@ -117,7 +117,7 @@ const PIECE: usize = 1 << 20;
 /// Where the pictures of a second do not fit, they are kept at a half, then a quarter, of their sides: softer, and it plays.
 const SHRINK: [usize; 3] = [1, 2, 4];
 
-struct Kept<H> {
+struct Ready<H> {
     out_t: i64,
     size: (u32, u32),
     pieces: Vec<Vec<u8>>,
@@ -127,7 +127,7 @@ struct Kept<H> {
 
 /// Pictures (RGBA) made and not shown yet, in their order. `H`: what holds a picture's bytes in the program's account.
 pub struct Store<H> {
-    pics: VecDeque<Kept<H>>,
+    pics: VecDeque<Ready<H>>,
     /// What they take, and may take, with `whole`.
     bytes: usize,
     cap: usize,
@@ -221,7 +221,7 @@ impl<H> Store<H> {
             pieces.push(v);
         }
         self.bytes = bytes;
-        self.pics.push_back(Kept { out_t, size, pieces, cost, _held: held });
+        self.pics.push_back(Ready { out_t, size, pieces, cost, _held: held });
         Some(())
     }
 

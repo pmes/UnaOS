@@ -40,7 +40,7 @@ pub trait Work: Send {
 }
 
 /// One seat. `work` is out while the worker is at it.
-struct Place<W: Work> {
+struct Spot<W: Work> {
     id: u64,
     /// After the ones that are not.
     low: bool,
@@ -51,7 +51,7 @@ struct Place<W: Work> {
 }
 
 struct Board<W: Work> {
-    places: Vec<Place<W>>,
+    places: Vec<Spot<W>>,
     /// The seat the worker is at (0: none).
     at: u64,
     ids: u64,
@@ -66,7 +66,7 @@ struct Shared<W: Work> {
 }
 
 enum Turn<W: Work> {
-    Drop(Place<W>),
+    Drop(Spot<W>),
     Do(u64, Box<W>),
     Idle,
 }
@@ -139,7 +139,7 @@ impl<W: Work> Desk<W> {
         let work = Some(Box::new(w));
         let id = self.s.b.with(|b| {
             b.ids += 1;
-            b.places.push(Place { id: b.ids, low, asked: false, gone: false, work, out: None });
+            b.places.push(Spot { id: b.ids, low, asked: false, gone: false, work, out: None });
             b.ids
         });
         Seat { s: self.s.clone(), id }

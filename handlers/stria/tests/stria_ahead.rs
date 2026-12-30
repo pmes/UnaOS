@@ -15,15 +15,16 @@ mod lock;
 
 const STALE_MS: u64 = 250;
 
-struct Line;
-impl Line {
-    fn new(_: &[u8]) -> Line {
-        Line
+struct Wire;
+use Wire as Line;
+impl Wire {
+    fn new(_: &[u8]) -> Wire {
+        Wire
     }
-    fn put(&mut self, _: &[u8]) -> &mut Line {
+    fn put(&mut self, _: &[u8]) -> &mut Wire {
         self
     }
-    fn dec(&mut self, _: i64) -> &mut Line {
+    fn dec(&mut self, _: i64) -> &mut Wire {
         self
     }
     fn wire(&mut self) {}

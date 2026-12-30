@@ -96,7 +96,7 @@ fn one() -> MutexGuard<'static, ()> {
 type Log = Arc<Mutex<Vec<String>>>;
 
 /// Pictures 0, 1, 2 … of `name`, each `ms` long; from `heavy` on they never end.
-struct Clip {
+struct Reel {
     name: &'static str,
     n: u32,
     ms: u64,
@@ -104,7 +104,7 @@ struct Clip {
     log: Log,
 }
 
-impl Work for Clip {
+impl Work for Reel {
     type Out = u32;
     fn next(&mut self) -> u32 {
         self.log.lock().unwrap().push(format!("{}{}", self.name, self.n));
@@ -117,18 +117,18 @@ impl Work for Clip {
     }
 }
 
-impl Drop for Clip {
+impl Drop for Reel {
     fn drop(&mut self) {
         self.log.lock().unwrap().push(format!("-{}", self.name));
     }
 }
 
-fn clip(log: &Log, name: &'static str, ms: u64, heavy: u32) -> Clip {
-    Clip { name, n: 0, ms, heavy, log: log.clone() }
+fn clip(log: &Log, name: &'static str, ms: u64, heavy: u32) -> Reel {
+    Reel { name, n: 0, ms, heavy, log: log.clone() }
 }
 
 /// Passes of the window's loop until the seat has its picture, or `secs` have gone; and the longest pass.
-fn passes(d: &Desk<Clip>, s: &Seat<Clip>, secs: u64) -> (Option<u32>, Duration) {
+fn passes(d: &Desk<Reel>, s: &Seat<Reel>, secs: u64) -> (Option<u32>, Duration) {
     let (t0, mut longest) = (Instant::now(), Duration::ZERO);
     while t0.elapsed() < Duration::from_secs(secs) {
         let t = Instant::now();
