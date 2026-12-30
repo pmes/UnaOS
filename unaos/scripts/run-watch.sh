@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# run-watch.sh <unaos dir> [--once] — `./arroyo watch` (BUILDWATCH): builds the small terminal reader and runs it.
+#
+# Its own target folder: with the shared one cargo would wait for the very build a person wants to look at.
+# The terminal is put back HERE as well as in the program: a signal ends the program without its last lines, and a shell trap
+# still runs. `--once` prints the list and always exits 0: it reports, it does not judge.
+U="$1"; shift
+once=0; for a in "$@"; do [ "$a" != --once ] || once=1; done
+[ -t 0 ] && [ -t 1 ] || once=1
+if ! (cd "$U/.." && cargo build -q --release -p aule-watch --target-dir "$U/target/watch") >&2; then
+    echo "The view could not be built. The builds themselves are not touched by this."
+    [ "$once" = 1 ] && exit 0; exit 1
+fi
+BIN="$U/target/watch/release/aule-watch"
+if [ "$once" = 1 ]; then "$BIN" --once "$U"; exit 0; fi
+
+saved="$(stty -g 2>/dev/null)"
+restore() { printf '\033[0m\033[?7h\033[?25h\033[?1049l'; [ -z "$saved" ] || stty "$saved" 2>/dev/null; }
+stop() { trap '' INT TERM HUP; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; restore; trap - EXIT; exit "$1"; }
+pid=""
+trap 'stop 130' INT; trap 'stop 143' TERM; trap 'stop 129' HUP; trap restore EXIT
+"$BIN" "$U" <&0 &      # in the background, so that a signal to this script is acted on at once and not when the program ends
+pid=$!
+rc=0; wait "$pid" || rc=$?
+exit "$rc"

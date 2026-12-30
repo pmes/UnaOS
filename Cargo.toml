@@ -14,6 +14,7 @@ members = [
     "unaos/libs/sys/jobs_core", # UNAOSVOLUME (B427): the jobs record model both rings link
     "handlers/mica", # UNAOSVOLUME (B427): Mica, the Ledger — the jobs' only writer
     "unaos/libs/fs/exfat_core", # EXFAT (B392): the exFAT reader the kernel's removable volumes and the host KATs share
+    "unaos/libs/sys/aule_core", # BUILDWATCH (SR10700): Aulë's no_std watch core (a run's record, its state, the live log, every sentence) the terminal view links; a window and the UnaOS program later
     "unaos/libs/sys/prefs_core",
     "unaos/libs/sys/palette_core", # PALETTECORE (B559): the one no_std palette table the kernel and the four ring-3 programs link
     "unaos/libs/sys/keyname_core", # KEYNAMECORE (SR1399): the names of keys as a ring-3 program receives them (ring byte <-> key + modifiers, the named keys' GTK / AppKit / ring names); timeline_core::keys re-exports it
@@ -135,6 +136,7 @@ members = [
     "tools/holocron",
     "tools/crypto-check",
     "tools/eyes",
+    "tools/aule-watch", # BUILDWATCH (SR10700): `./arroyo watch`, the terminal face over aule_core; small on purpose (it is built beside a running build)
     "tools/una-res", # APPRES (B398): the program resource writer
     "vessels/lumen",
     "vessels/pulse",

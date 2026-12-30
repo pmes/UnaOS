@@ -97,7 +97,7 @@ while [ "${#queue[@]}" -gt 0 ]; do
   cur=""
   while IFS= read -r line; do
     # subshell form on one line: (cd "$WORKSPACE_DIR/X" && cargo ... check|build ...)
-    if [[ $line =~ \(cd\ \"\$\{?WORKSPACE_DIR\}?/([^\"]+)\"\ \&\&\ cargo ]]; then
+    if [[ $line =~ \(cd\ \"\$\{?WORKSPACE_DIR\}?/([^\"]+)\"\ \&\&\ (_step_run\ [a-z-]+\ )?cargo ]]; then
       p="${BASH_REMATCH[1]}"
       if [[ $line =~ cargo(\ \+nightly)?\ (check|build)([[:space:]]|$) ]]; then
         case "$p" in ..*) ;; *) mark "$p" "$fn";; esac

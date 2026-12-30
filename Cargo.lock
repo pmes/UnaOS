@@ -293,6 +293,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "aule-watch"
+version = "0.1.0"
+dependencies = [
+ "aule_core",
+]
+
+[[package]]
+name = "aule_core"
+version = "0.1.0"
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,15 @@
+[package]
+name = "aule-watch"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "`./arroyo watch` (BUILDWATCH): the terminal face over aule_core, and the reader of run folders on a host."
+
+[[bin]]
+name = "aule-watch"
+path = "src/main.rs"
+
+# Small on purpose: it is built in a folder of its own, on a machine that is busy building. Not handlers/aule, which brings elessar and
+# gneiss_pal. The core and std, nothing else.
+[dependencies]
+aule_core = { path = "../../unaos/libs/sys/aule_core" }

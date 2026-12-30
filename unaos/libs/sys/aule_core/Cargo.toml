@@ -1,0 +1,9 @@
+[package]
+name = "aule_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "Aulë's watch core (BUILDWATCH): the record of a build run, what state the run is in, the live log and every sentence a person reads about it. Shared by the terminal view now, a window and the UnaOS program later."
+
+# The `midden_core` shape: `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`, no dependencies, a member of the root host workspace.
+[dependencies]

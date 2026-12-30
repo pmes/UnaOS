@@ -16,6 +16,7 @@
 #                          certifies both splash witnesses on the booted ELF. See test_splash().
 #   ./arroyo state         One line: branch@HEAD, behind-trunk, ahead-of-trunk, owed-above-origin, dirty
 #                          (read-only; the four drifts a seat must never have to volunteer)
+#   ./arroyo watch         Every run of every worktree, live: what is red, the steps, the live log (`--once`: the list as text)
 #   ./arroyo check         Syntax check: kernel (both targets, default + cfg-gated feature legs,
 #                          including the x86 pairwise-mix legs — see GATE-CFG-MIX below)
 #                          + the ring-3 user-* crates
@@ -41,6 +42,8 @@ COLOR_YELLOW="\033[0;33m"
 COLOR_RED="\033[0;31m"
 
 WORKSPACE_DIR="$(cd "$(dirname "$0")" && pwd)"
+# BUILDWATCH: the terminal view of every run. Here, before the features are worked out: it builds and prints nothing of them.
+if [ "${1:-}" = watch ]; then exec bash "$WORKSPACE_DIR/scripts/run-watch.sh" "$WORKSPACE_DIR" "${@:2}"; fi
 
 # DEFAULT-QUIET (witness): the regression BATTERIES re-prove the full fixture set, so arm the kernel's
 # `witness` cargo feature for exactly the battery commands — `test`/`test-fat` (x86, via the builder),
@@ -5390,7 +5393,7 @@ test_aarch64() {
     fi
 
     local logf="${WORKSPACE_DIR}/target/serial-arm.log"
-    rm -f "$logf"
+    rm -f "$logf"; _run_boot_log "$logf"
     echo -e "${COLOR_CYAN}⚡ Headless aarch64 test (${secs}s). Serial -> ${logf}${COLOR_RESET}"
     qemu-system-aarch64 \
         -machine virt,virtualization=on,gic-version=2 ${GICV3_ARG} -cpu cortex-a72 -smp 4 -m 1G \
@@ -6158,7 +6161,7 @@ test_x86_64() {
     fi
 
     echo -e "${COLOR_CYAN}⚡ Headless x86_64 test (${secs}s). Serial -> ${SERIAL_LOG}${COLOR_RESET}"
-    rm -f "$SERIAL_LOG"
+    rm -f "$SERIAL_LOG"; _run_boot_log "$SERIAL_LOG"
     cd "$WORKSPACE_DIR/builder"
     local xt0 xwall
     xt0=$(date +%s.%N)
@@ -6313,6 +6316,7 @@ test_x86_64() {
     # order it the other way, or the same capture would be called TRUNCATED here and FAIL there.
     # Both are rc=1; what differs is which sentence the reader is sent to investigate.
     if [ "$X86_TEST_VERDICT" != complete ]; then
+        _RUN_V=truncated
         case "$X86_TEST_VERDICT" in
           truncated)
             echo -e "${COLOR_RED}❌ x86_64 test -> TRUNCATED (did not reach ${X86_TEST_MARKER} in ${secs}s; rc=1)${COLOR_RESET}" ;;
@@ -6443,8 +6447,10 @@ check_user_arch() {
         # `|| _rc=...` keeps set -e from aborting the loop; the failure is recorded and reported below.
         if RUSTFLAGS="$_rustflags" cargo check --release -Z json-target-spec $_targ_arg; then
             echo -e "${COLOR_GREEN}  ✅ ${_crate} (${_arch})${COLOR_RESET}"
+            _step_result "user-$_want" "$_crate" 0
         else
             echo -e "${COLOR_RED}  ❌ ${_crate} (${_arch}) FAILED to compile${COLOR_RESET}"
+            _step_result "user-$_want" "$_crate" 1
             _failed="${_failed} ${_crate}"
             _rc=1
         fi
@@ -8773,6 +8779,7 @@ _cfg_slot_worker() {
     while IFS=$'\t' read -r _fs _fleg _ftgt _ffeats; do
         [ "$_fs" = "$_s" ] || continue
         _t0=$(date +%s.%N)
+        _step_log kernel-features "${_fleg}" "${_res}/${_fleg}.log"
         # `if ... else` (not a bare command) so `set -e` cannot abort the worker on the first red leg.
         # An EMPTY _slotbase means the default target dir (UNAOS_CHECK_P unset): no --target-dir at all,
         # so the leg is the old serial gate's cargo line verbatim and shares the dir every other verb uses.
@@ -8784,6 +8791,7 @@ _cfg_slot_worker() {
         # so it must not exist until the leg has actually finished.
         printf '%s %s %s\n' "$_t0" "$_t1" "$_s" > "${_res}/${_fleg}.t"
         printf '%s\n' "$_lrc" > "${_res}/${_fleg}.rc"
+        _step_result kernel-features "$_fleg" "$_lrc"
         echo -e "${COLOR_CYAN}  · ${_fleg} (slot ${_s}) $(awk "BEGIN{printf \"%.1f\", ${_t1}-${_t0}}")s rc=${_lrc}${COLOR_RESET}"
     done < "${_res}/feed"
     return 0   # a red leg is recorded in its .rc file, never in this worker's exit status
@@ -8811,6 +8819,7 @@ check_kernel_cfg() {
     fi
     local _res="$WORKSPACE_DIR/target/check-slots/.results"
     rm -rf "$_res"; mkdir -p "$_res"
+    _step kernel-features "of=${#_rows[@]}"
     echo -e "${COLOR_YELLOW}⚡ Syntax Check: kernel cfg-gated coverage (${#_rows[@]} legs)...${COLOR_RESET}"
     if [ "${UNAOS_CFG_SWEEP:-0}" != "1" ]; then
         echo -e "${COLOR_CYAN}  (${#KERNEL_CFG_MATRIX[@]} board + ${#KERNEL_CFG_MIX[@]} x86 pairwise-mix; UNAOS_CFG_SWEEP=1 adds the per-feature sweep)${COLOR_RESET}"
@@ -9117,6 +9126,11 @@ check_both() {
     # bench-connect / card-watch scripts. A syntax defect in one of those is invisible to `check` and
     # surfaces at the BENCH, with a board attached and an operator sitting in front of it — which is
     # exactly the price GATE-ROOTS was written to stop paying for binaries. All 22 parse today.
+    _run_plan shell-syntax braces user-blob kernel-x86_64 kernel-aarch64 bootloader-aarch64-unknown-uefi bootloader-x86_64-unknown-uefi \
+        bootloader-features bootloader-ivb kernel-features user-x86_64 user-aarch64 midden-tests foreman-tests host-tests host-tests-kernel \
+        mbench-selftest arch-families append-position verb-alias fixture-reachable builder user-linux-hello user-linux-rust check-roots \
+        spec-roots $(_gates_steps) test-roots fc2 lba32 ledgers
+    _step shell-syntax
     local _ssrc=0
     local _ssn=0
     local _ssf
@@ -9124,6 +9138,7 @@ check_both() {
         _ssn=$((_ssn + 1))
         bash -n "$_ssf" || { echo -e "${COLOR_RED}  ❌ ${_ssf#$WORKSPACE_DIR/} does not parse${COLOR_RESET}"; _ssrc=1; }
     done
+    _step_end shell-syntax "$_ssrc"
     if [ "$_ssrc" -eq 0 ]; then
         echo -e "${COLOR_GREEN}  ✅ shell syntax (bash -n over arroyo and ${_ssn} file(s), every verb and every script)${COLOR_RESET}"
     else
@@ -9167,7 +9182,7 @@ check_both() {
     # string, inside a comment, and a `'{'` char literal beside a lifetime). rc 2 is NO VERDICT,
     # and a gate that gave no verdict is not a pass.
     local _brrc=0
-    python3 - "$WORKSPACE_DIR/crates" <<'BRACEPY' || _brrc=$?
+    _step_run braces python3 - "$WORKSPACE_DIR/crates" <<'BRACEPY' || _brrc=$?
 import os, sys
 
 def counts(src):
@@ -9266,16 +9281,18 @@ BRACEPY
     # GATE-BLOB (above). BEFORE the first cargo invocation, not inside check_kernel_cfg: the DEFAULT
     # aarch64 leg below carries `tegra_el0` too whenever the operator's own knobs do
     # (`UNAOS_TEGRA_EL0=1 ./arroyo check`), so a blob supplied later would be supplied too late.
+    _step user-blob
     ensure_user_blob
+    _step_end user-blob 0
     echo -e "${COLOR_YELLOW}⚡ Syntax Check: x86_64...${COLOR_RESET}"
     cd "$WORKSPACE_DIR/crates/kernel"
-    cargo check --release \
+    _step_run kernel-x86_64 cargo check --release \
       --target ../../x86_64-unaos.json \
       $NIGHTLY_FLAGS $KERNEL_FEATURES
     echo -e "${COLOR_GREEN}✅ x86_64 OK${COLOR_RESET}"
 
     echo -e "${COLOR_YELLOW}⚡ Syntax Check: aarch64...${COLOR_RESET}"
-    cargo check --release \
+    _step_run kernel-aarch64 cargo check --release \
       --target ../../aarch64-unaos.json \
       $NIGHTLY_FLAGS $(arm_features)
     cd "$WORKSPACE_DIR"
@@ -9299,12 +9316,12 @@ BRACEPY
     echo -e "${COLOR_YELLOW}⚡ Syntax Check: bootloader (aarch64-unknown-uefi, x86_64-unknown-uefi, +feature leg)...${COLOR_RESET}"
     cd "$WORKSPACE_DIR/crates/bootloader"
     for _bl_target in aarch64-unknown-uefi x86_64-unknown-uefi; do
-        cargo check --release --target "$_bl_target" \
+        _step_run "bootloader-$_bl_target" cargo check --release --target "$_bl_target" \
           $BOOTLOADER_FEATURES \
           -Z build-std=core,compiler_builtins,alloc \
           -Z build-std-features=compiler-builtins-mem
     done
-    cargo check --release --target aarch64-unknown-uefi \
+    _step_run bootloader-features cargo check --release --target aarch64-unknown-uefi \
       --features bootdiag,jb8lever \
       -Z build-std=core,compiler_builtins,alloc \
       -Z build-std-features=compiler-builtins-mem
@@ -9316,7 +9333,7 @@ BRACEPY
     # loader half WITHOUT it — the two halves of the shared struct were never checked in agreement by
     # any leg. x86 target only: that is the path that ships it; an aarch64 cross reflects nothing that
     # boots.
-    cargo check --release --target x86_64-unknown-uefi --features unaos_ivb \
+    _step_run bootloader-ivb cargo check --release --target x86_64-unknown-uefi --features unaos_ivb \
       -Z build-std=core,compiler_builtins,alloc -Z build-std-features=compiler-builtins-mem
     cd "$WORKSPACE_DIR"
     echo -e "${COLOR_GREEN}✅ bootloader OK${COLOR_RESET}"
@@ -9337,6 +9354,7 @@ BRACEPY
     [ -f "${WORKSPACE_DIR}/target/user_blob.bin" ] || build_user_blob
     local _krc=0
     check_kernel_cfg || _krc=1
+    _step_end kernel-features "$_krc"
 
     # GATE-USER: the ring-3 crates, per arch, AFTER the kernel legs. Ordering is deliberate — the kernel
     # is what most edits touch, so its diagnostics stay at the top of the scrollback; and a userspace stub
@@ -9346,8 +9364,8 @@ BRACEPY
     # first failure: one run should name every broken crate. `_urc` carries the verdict past the second
     # leg so a green aarch64 can never mask a red x86_64.
     local _urc=0
-    check_user_arch x86_64  || _urc=1
-    check_user_arch aarch64 || _urc=1
+    _step_run user-x86_64 check_user_arch x86_64 || _urc=1
+    _step_run user-aarch64 check_user_arch aarch64 || _urc=1
 
     # GATE-CORE: the HOST unit tests of the shared no_std cores the kernel links. `midden_core` is
     # the shell's one command table, parser and bare-name resolver (unaos/libs/sys/midden_core), and
@@ -9364,7 +9382,7 @@ BRACEPY
     # convention as `libs/fs/unafs` and `libs/sys/helm`, so `-p` is resolved from `WORKSPACE_DIR/..`.
     local _crc=0
     echo -e "${COLOR_YELLOW}⚡ Host tests: shared cores (midden_core)...${COLOR_RESET}"
-    if (cd "$WORKSPACE_DIR/.." && cargo test -p midden_core); then
+    if (cd "$WORKSPACE_DIR/.." && _step_run midden-tests cargo test -p midden_core); then
         echo -e "${COLOR_GREEN}✅ midden_core tests OK${COLOR_RESET}"
     else
         echo -e "${COLOR_RED}  ❌ midden_core host tests FAILED${COLOR_RESET}"
@@ -9397,7 +9415,7 @@ BRACEPY
     local _fmrc=0
     echo -e "${COLOR_YELLOW}⚡ Host tests: foreman ↔ mbench agreement...${COLOR_RESET}"
     if (cd "$WORKSPACE_DIR/.." && mkdir -p target/foreman-agreement-tmp \
-            && TMPDIR="$(pwd)/target/foreman-agreement-tmp" cargo test -p foreman --test agreement); then
+            && TMPDIR="$(pwd)/target/foreman-agreement-tmp" _step_run foreman-tests cargo test -p foreman --test agreement); then
         echo -e "${COLOR_GREEN}  ✅ foreman agrees with mbench (verdict table and exit code)${COLOR_RESET}"
     else
         echo -e "${COLOR_RED}  ❌ foreman DISAGREES with mbench — two verdict tables, one bench${COLOR_RESET}"
@@ -9442,10 +9460,10 @@ BRACEPY
     local _htrc=0
     echo -e "${COLOR_YELLOW}⚡ Host tests: every green host-runnable suite (GATE-HOSTTESTS)...${COLOR_RESET}"
     if (cd "$WORKSPACE_DIR/.." && mkdir -p target/host-tests-tmp \
-            && UNAOS_VECTORS_OFFLINE=1 TMPDIR="$(pwd)/target/host-tests-tmp" cargo test \
+            && UNAOS_VECTORS_OFFLINE=1 TMPDIR="$(pwd)/target/host-tests-tmp" _step_run host-tests cargo test \
                 -p gneiss_pal -p quartzite -p elessar -p unafs -p ibus -p helm -p pca9685 \
                 -p bandy -p euclase -p vein -p matrix -p comscan -p aule -p tabula -p midden \
-                -p principia -p vertex -p foreman -p pulse -p lux -p edit_core); then
+                -p principia -p vertex -p foreman -p pulse -p lux -p edit_core -p aule_core -p aule-watch); then
         echo -e "${COLOR_GREEN}  ✅ host suites, root workspace (20 crates)${COLOR_RESET}"
     else
         echo -e "${COLOR_RED}  ❌ a root-workspace host test suite FAILED${COLOR_RESET}"
@@ -9455,7 +9473,7 @@ BRACEPY
     # no_std)]` precisely so a plain `cargo test` can run them on the host: net's 29 TCP assertions
     # guard a crate the kernel links, and rast's golden images are the "same scene ⇒ same pixels on
     # both arches" oracle. Neither was run by anything.
-    if (cd "$WORKSPACE_DIR" && cargo test -p net -p rast -p una-abi); then
+    if (cd "$WORKSPACE_DIR" && _step_run host-tests-kernel cargo test -p net -p rast -p una-abi); then
         echo -e "${COLOR_GREEN}  ✅ host suites, kernel workspace (net, rast)${COLOR_RESET}"
     else
         echo -e "${COLOR_RED}  ❌ a kernel-workspace host test suite FAILED${COLOR_RESET}"
@@ -9464,7 +9482,7 @@ BRACEPY
     # mbench's own self-test: 38 scenarios, no hardware, and it is the SCORER every bench verdict in
     # this tree comes from — `test`, `test-fat`, `kernel8-test` and every `--replay` quote its table.
     # `./arroyo mbench --self-test` has always been typeable and was run by no gate.
-    if python3 "$WORKSPACE_DIR/scripts/mbench.py" --self-test; then
+    if _step_run mbench-selftest python3 "$WORKSPACE_DIR/scripts/mbench.py" --self-test; then
         echo -e "${COLOR_GREEN}  ✅ mbench self-test (the scorer every verdict in this tree comes from)${COLOR_RESET}"
     else
         echo -e "${COLOR_RED}  ❌ mbench self-test FAILED — no verdict this tree prints can be trusted${COLOR_RESET}"
@@ -9487,7 +9505,7 @@ BRACEPY
     # with the reason, and the gate is green. The script's failure text asks the three questions the
     # reason has to answer (what is shared, which axis truly differs, would a parameter have done).
     local _frc=0
-    if "$WORKSPACE_DIR/scripts/arch-families.sh"; then
+    if _step_run arch-families "$WORKSPACE_DIR/scripts/arch-families.sh"; then
         echo -e "${COLOR_GREEN}  ✅ arch families (no per-platform copy added silently)${COLOR_RESET}"
     else
         _frc=1
@@ -9514,7 +9532,7 @@ BRACEPY
     # first build this round, and until now every seat reviewing a same-line append re-derived the check
     # by inspection, per patch. See scripts/append-position.sh for why the naive form is unshippable
     # (seven prose false positives in this tree) and what the discriminator is.
-    if "$WORKSPACE_DIR/scripts/append-position.sh"; then
+    if _step_run append-position "$WORKSPACE_DIR/scripts/append-position.sh"; then
         echo -e "${COLOR_GREEN}  ✅ append position (no statement hiding after a comment marker)${COLOR_RESET}"
     else
         echo -e "${COLOR_RED}❌ append-position gate FAILED${COLOR_RESET}"
@@ -9538,7 +9556,7 @@ BRACEPY
     # measured; exit 2 is NO VERDICT (no dispatcher, no groups, or no guard to examine) and is never a
     # pass. See scripts/verb-alias-closure.sh for why the trailing-comment strip is load-bearing.
     local _varc=0
-    "$WORKSPACE_DIR/scripts/verb-alias-closure.sh" "$WORKSPACE_DIR/arroyo" || _varc=$?
+    _step_run verb-alias "$WORKSPACE_DIR/scripts/verb-alias-closure.sh" "$WORKSPACE_DIR/arroyo" || _varc=$?
     if [ "$_varc" -eq 0 ]; then
         echo -e "${COLOR_GREEN}  ✅ verb alias closure (no \$1-keyed guard names a subset of a verb's spellings)${COLOR_RESET}"
     else
@@ -9556,7 +9574,7 @@ BRACEPY
     # point renamed away) is NO VERDICT and is never a pass. See scripts/fixture-reachable.sh for why
     # the universal form ("every -> PASS in the ELF must appear in some capture") is unshippable.
     local _dfrc=0
-    "$WORKSPACE_DIR/scripts/fixture-reachable.sh" "$WORKSPACE_DIR/.." || _dfrc=$?
+    _step_run fixture-reachable "$WORKSPACE_DIR/scripts/fixture-reachable.sh" "$WORKSPACE_DIR/.." || _dfrc=$?
     if [ "$_dfrc" -eq 0 ]; then
         echo -e "${COLOR_GREEN}  ✅ fixture reachability (no leg added to an entry point a headless boot never runs)${COLOR_RESET}"
     else
@@ -9581,14 +9599,14 @@ BRACEPY
     # probe: crates/kernel must be enumerated AND resolved as a root of check_both, or exit 2, no verdict.
     local _rrc=0
     echo -e "${COLOR_YELLOW}⚡ Syntax Check: builder (host)...${COLOR_RESET}"
-    if (cd "$WORKSPACE_DIR/builder" && cargo check --release); then
+    if (cd "$WORKSPACE_DIR/builder" && _step_run builder cargo check --release); then
         echo -e "${COLOR_GREEN}  ✅ builder (host)${COLOR_RESET}"
     else
         echo -e "${COLOR_RED}  ❌ builder (host) FAILED to compile${COLOR_RESET}"
         _rrc=1
     fi
     echo -e "${COLOR_YELLOW}⚡ Syntax Check: user-linux-hello (host fixture generator, LINUXABI)...${COLOR_RESET}"
-    if (cd "$WORKSPACE_DIR/crates/user-linux-hello" && cargo check --release); then
+    if (cd "$WORKSPACE_DIR/crates/user-linux-hello" && _step_run user-linux-hello cargo check --release); then
         echo -e "${COLOR_GREEN}  ✅ user-linux-hello (host)${COLOR_RESET}"
     else
         echo -e "${COLOR_RED}  ❌ user-linux-hello (host) FAILED to compile${COLOR_RESET}"
@@ -9597,13 +9615,13 @@ BRACEPY
     # SELFBUILD4's RUST.LNX probe (crates/user-linux-rust, its own workspace): plain std, so the host target type-checks
     # every line; build_selfbuild4_x86 builds it for x86_64-unknown-linux-musl, a media build this gate does not count.
     echo -e "${COLOR_YELLOW}⚡ Syntax Check: user-linux-rust (host, the RUST.LNX probe, SELFBUILD4)...${COLOR_RESET}"
-    if (cd "$WORKSPACE_DIR/crates/user-linux-rust" && cargo check --release); then
+    if (cd "$WORKSPACE_DIR/crates/user-linux-rust" && _step_run user-linux-rust cargo check --release); then
         echo -e "${COLOR_GREEN}  ✅ user-linux-rust (host)${COLOR_RESET}"
     else
         echo -e "${COLOR_RED}  ❌ user-linux-rust (host) FAILED to compile${COLOR_RESET}"
         _rrc=1
     fi
-    if "$WORKSPACE_DIR/scripts/check-roots.sh"; then
+    if _step_run check-roots "$WORKSPACE_DIR/scripts/check-roots.sh"; then
         echo -e "${COLOR_GREEN}  ✅ check roots (every binary target is named by a leg of this gate)${COLOR_RESET}"
     else
         _rrc=1
@@ -9624,7 +9642,7 @@ BRACEPY
     #   code mention MUST) plus one fact about this tree (pi4-regression.spec resolves GATED), or
     #   exit 2 and NO verdict.
     local _srrc=0
-    "$WORKSPACE_DIR/scripts/spec-roots.sh" "$WORKSPACE_DIR" || _srrc=$?
+    _step_run spec-roots "$WORKSPACE_DIR/scripts/spec-roots.sh" "$WORKSPACE_DIR" || _srrc=$?
     if [ "$_srrc" -eq 0 ]; then
         echo -e "${COLOR_GREEN}  ✅ spec roots (every replay spec is named by a verb or a declared command)${COLOR_RESET}"
     else
@@ -9667,7 +9685,7 @@ BRACEPY
     #   over (an unreadable arroyo, a registry row with no reason, two crates sharing a package
     #   name). Any of them failing is exit 2 and NO verdict.
     local _trrc=0
-    "$WORKSPACE_DIR/scripts/test-roots.sh" "$WORKSPACE_DIR/.." || _trrc=$?
+    _step_run test-roots "$WORKSPACE_DIR/scripts/test-roots.sh" "$WORKSPACE_DIR/.." || _trrc=$?
     if [ "$_trrc" -eq 0 ]; then
         echo -e "${COLOR_GREEN}  ✅ test roots (every test suite is run by a leg, a declared command, or registered)${COLOR_RESET}"
     else
@@ -9687,7 +9705,7 @@ BRACEPY
     # rediscover (cfg_if arm inheritance, file-cfg inheritance, comment stripping). A control failure
     # exits 2, and a gate that gave no verdict is NOT a pass.
     local _f2rc=0
-    "$WORKSPACE_DIR/scripts/fc2-check.sh" || _f2rc=$?
+    _step_run fc2 "$WORKSPACE_DIR/scripts/fc2-check.sh" || _f2rc=$?
     if [ "$_f2rc" -eq 0 ]; then
         echo -e "${COLOR_GREEN}  ✅ fc2 (no module declared wider than every path that can reach it)${COLOR_RESET}"
     else
@@ -9711,7 +9729,7 @@ BRACEPY
     # pass. Go-red proven two ways: one `emmc2.rs` call site reverted to `lba as u32` (rc=1), and
     # `LBA32_REGISTRY=/dev/null` against the unmutated tree (rc=1) for this wiring.
     local _lbrc=0
-    "$WORKSPACE_DIR/scripts/lba32-check.sh" || _lbrc=$?
+    _step_run lba32 "$WORKSPACE_DIR/scripts/lba32-check.sh" || _lbrc=$?
     if [ "$_lbrc" -eq 0 ]; then
         echo -e "${COLOR_GREEN}  ✅ lba32 (no 64-bit LBA narrowed to 32 bits outside a registered refusal)${COLOR_RESET}"
     else
@@ -9736,7 +9754,7 @@ BRACEPY
     # Prose outside a table is never judged. Agreed rmbp 11 ↔ orin 13; go-red proven by tree mutation
     # (see scripts/ledger-check.sh tail) before it shipped.
     local _lrc=0
-    if "$WORKSPACE_DIR/scripts/ledger-check.sh" "$WORKSPACE_DIR/.."; then
+    if _step_run ledgers "$WORKSPACE_DIR/scripts/ledger-check.sh" "$WORKSPACE_DIR/.."; then
         echo -e "${COLOR_GREEN}  ✅ ledgers (ids, status enum, owners, cross-refs, shas, evidence in git)${COLOR_RESET}"
     else
         _lrc=1
@@ -11615,7 +11633,7 @@ k8_lock_acquire() {
     [ "$dotted" -eq 1 ] && echo "" >&2
     echo $$ > "$K8_LOCKDIR/pid"
     K8_LOCK_HELD=1
-    trap 'k8_lock_release' EXIT INT TERM
+    trap '_k8x=$?; k8_lock_release; _run_exit $_k8x' EXIT   # BUILDWATCH: not INT TERM, which only dropped the lock and let the build go on; EXIT runs on both
 }
 
 # VUGSTAGE (PARITY §6.6b): one aarch64 image of crates/user-vug, named by $1 (the target/ basename) and
@@ -13297,7 +13315,7 @@ test_kernel8() {
     local max_tries=3           # 1 launch + 2 retries
     local qpid="" attempt=1 launched=0
     while [ "$attempt" -le "$max_tries" ]; do
-        rm -f "$logf"
+        rm -f "$logf"; _run_boot_log "$logf"
         qemu-system-aarch64 \
             -machine raspi4b \
             -kernel "$KERNEL8_DIR/kernel8.img" \
@@ -15073,15 +15091,19 @@ gates() {
         *) echo "usage: ./arroyo gates [--list|--selftest]"; return 2 ;;
     esac
     mkdir -p "$WORKSPACE_DIR/target/gates"
+    [ "$_RUN_VERB" != gates ] || _run_plan $(_gates_steps)
     for p in $GATES_SET; do
         n="${p%%:*}"; rc=0
+        _step "gate-$n"; _step_log "gate-$n" "gate-$n" "$WORKSPACE_DIR/target/gates/$n.log"
         line="$(_gates_one "$R" "$n" "$WORKSPACE_DIR/target/gates/$n.log")" || rc=$?
         echo "$line"
+        _step_end "gate-$n" "$rc" "why=$line"
         run=$((run+1)); [ "$rc" -eq 0 ] && green=$((green+1)); [ "$rc" -gt "$worst" ] && worst=$rc
     done
     echo "GATES: ${run} run ${green} green -> $([ "$green" -eq "$run" ] && echo PASS || echo FAIL)  (logs: target/gates/)"
     return $worst
 }
+_gates_steps() { local p; for p in $GATES_SET; do echo "gate-${p%%:*}"; done; }   # the names BUILDWATCH plans
 gates_selftest() {
     local R C n p tok rc plants=0 caught=0 log line
     R="$(cd "$WORKSPACE_DIR/.." && pwd)"
@@ -15253,8 +15275,140 @@ _lnx_cargoenv() { # darwin: the musl target's linker is the Rust toolchain's ld.
     return 0
 }
 
+# --- BUILDWATCH: the record of a run (read by unaos/libs/sys/aule_core; `./arroyo watch`) ---
+# One folder per run, target/runs/<UTC>-<pid>/: `record` (one event a line, tabs between fields, a last field `.`) and the
+# steps' logs. THE RULE: a run is never changed by its record. Every function here returns 0 but `_step_run`, which returns the
+# command's own status; with no folder, a full disk or a read-only one the command runs as if this block were not here.
+# `done=1` is written by the last line of this script and nothing else, so a run that was killed cannot say it passed.
+# No pipe: a step writes to its file and the file is shown after (or followed by `tail -f`, on a terminal), so a process a step
+# leaves behind holds a file and never the build. A step's log is one name in the run's own folder, never a path.
+_RUN_DIR=""; _RUN_VERB=""; _RUN_ONE=""; _RUN_V=""; _RUN_DONE=0; _RUN_LOGS=0; _RUN_TAIL=""; _RUN_TAILPID=""
+
+_run_rec() { [ -z "$_RUN_DIR" ] || _run_put "$@" 2>/dev/null || :; }   # under `||`: errexit is off in all of _run_put
+_run_put() { # <kind> key=value...   one append
+    local LC_ALL=C l="$1" u=- t a; shift
+    read -r u _ < /proc/uptime || u=-
+    printf -v t '%(%s)T' -1 || t="$(date +%s)"
+    l="$l"$'\t'"$t"$'\t'"$u"
+    for a in "$@"; do
+        a="${a//\\/\\\\}"; a="${a//$'\t'/\\t}"; a="${a//$'\n'/\\n}"; a="${a//[$'\001'-$'\037'$'\177']/?}"
+        case "$a" in steps=*) ;; *) a="${a:0:200}" ;; esac
+        l="$l"$'\t'"$a"
+    done
+    printf '%s\t.\n' "$l" >> "$_RUN_DIR/record"
+}
+_run_open() { # <verb> [args]   called under `||`: a failure in here leaves a build without a record, never a red one
+    local d id a args="" p="-" b n f
+    case "${1:-}" in
+        ""|state|mbench|clean) return 0 ;;
+        gates) [ "${2:-}" != --list ] || return 0 ;;
+        knoboff) [ -n "${2:-}" ] || return 0 ;;
+        battery) [ -z "${UNAOS_BATTERY_DRY:-}" ] || return 0 ;;
+    esac
+    if [ -n "${ARROYO_RUN:-}" ]; then
+        if [ "${ARROYO_RUN_PID:-}" = "$$" ] && [ -f "$ARROYO_RUN/record" ]; then   # this process again, after an `exec`
+            _RUN_DIR="$ARROYO_RUN"; _RUN_VERB="${ARROYO_RUN_VERB:-$1}"; _RUN_ONE="$_RUN_VERB"
+            trap '_run_exit $?' EXIT; return 0
+        fi
+        # An arroyo that a run of this tree started is a part of that run's one step. In another tree it is a run of its own.
+        case "$ARROYO_RUN" in "$WORKSPACE_DIR"/target/runs/*) kill -0 "${ARROYO_RUN_PID:-0}" 2>/dev/null && return 0 ;; esac
+    fi
+    id="$(date -u +%Y%m%dT%H%M%SZ)-$$"; d="$WORKSPACE_DIR/target/runs/$id"
+    { mkdir -p "$WORKSPACE_DIR/target/runs" && mkdir -m 700 "$d" && printf 'una-run\t1\n' > "$d/record"; } 2>/dev/null \
+        || { rm -rf "$d" 2>/dev/null; return 0; }
+    _RUN_DIR="$d"; _RUN_VERB="$1"
+    export ARROYO_RUN="$d" ARROYO_RUN_PID="$$" ARROYO_RUN_VERB="$1"
+    trap '_run_exit $?' EXIT
+    for a in "${@:2}"; do case "$a" in *[!A-Za-z0-9_.-]*) a="..." ;; esac; args="${args:+$args }${a:0:40}"; done
+    # boot id : pid namespace : start time — whether that pid is still this run, for a reader in the same namespace
+    { read -r b < /proc/sys/kernel/random/boot_id && n="$(readlink /proc/self/ns/pid)" && read -r p < "/proc/$$/stat"; } 2>/dev/null \
+        && { read -r -a f <<< "${p##*) }"; n="${n//[!0-9]/}"; p="$b:$n:${f[19]}"; } || p="-"
+    b="$(git -C "$WORKSPACE_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null)" || b="-"
+    _run_rec run "verb=$_RUN_VERB" "args=$args" "branch=$b" "sha=$_sha_base" "dirty=$([ -z "$_sha_suffix" ] && echo 0 || echo 1)" \
+        "feats=${KERNEL_FEATURES#--features }" "pid=$$" "proc=$p"
+    # A step's output goes to a file only where there is room for it (512 MB): with less it stays where it was.
+    a="$(df -Pk "$d" 2>/dev/null | awk 'NR==2{print $4}')"
+    [ "${a:-0}" -ge 524288 ] 2>/dev/null && { printf 'x' > "$d/.try"; } 2>/dev/null && _RUN_LOGS=1
+    rm -f "$d/.try" 2>/dev/null || :
+    [ ! -t 1 ] || case "$(tail --help 2>&1)" in *--pid*) _RUN_TAILPID="--pid=$$" ;; esac
+    case "$_RUN_VERB:${2:-}" in
+        check:*) ;;
+        gates:) ;;
+        *) _run_one ;;
+    esac
+    _run_tidy || :
+}
+_run_one() { # a verb that is one step. Its log is the caller's own file, when its output was sent to one: a second name, no copy
+    _RUN_ONE="$_RUN_VERB"
+    _run_plan "$_RUN_ONE"; _step "$_RUN_ONE"
+    if [ -f "/proc/$$/fd/1" ] && ln -L "/proc/$$/fd/1" "$_RUN_DIR/output.log" 2>/dev/null; then _run_rec log "name=$_RUN_ONE" log=output.log; fi
+}
+_run_tidy() { # keeps the newest 20 runs; removes only a folder of the exact form of a run, that has ended or is a week old
+    local d n=0
+    for d in $(ls -1r "$WORKSPACE_DIR/target/runs" 2>/dev/null); do
+        [[ $d =~ ^[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]] || continue
+        n=$((n + 1)); [ "$n" -gt 20 ] || continue
+        d="$WORKSPACE_DIR/target/runs/$d"; [ -d "$d" ] && [ ! -L "$d" ] || continue
+        if awk -F'\t' '$1=="end"{f=1} END{exit !f}' "$d/record" 2>/dev/null || [ -n "$(find "$d" -maxdepth 0 -mtime +7 2>/dev/null)" ]; then rm -rf -- "${d:?}"; fi
+    done
+}
+_run_drop() { [ -z "$_RUN_DIR" ] || rm -rf -- "${_RUN_DIR:?}" 2>/dev/null || :; _RUN_DIR=""; }   # an unknown verb is no run
+_run_done() { _RUN_DONE=1; }
+_run_exit() { # <status>   the EXIT trap. Only the process that opened the run ends it: never a subshell, never a nested arroyo
+    [ "${ARROYO_RUN_PID:-}" = "$$" ] && [ "${BASH_SUBSHELL:-0}" -eq 0 ] && [ -n "$_RUN_DIR" ] || return 0
+    [ -z "$_RUN_TAIL" ] || kill "$_RUN_TAIL" 2>/dev/null || :
+    if [ -n "$_RUN_ONE" ]; then
+        case "$1:$_RUN_DONE" in 0:0|129:*|130:*|143:*) ;; *)   # those were stopped: the step stays open, and the view says where
+            local k=0
+            [ ! -f "$_RUN_DIR/boot.log" ] || k="$(awk '/(^|[^A-Za-z])SKIP(PED)?([^A-Za-z]|$)/{n++} END{print n+0}' "$_RUN_DIR/boot.log" 2>/dev/null)" || k=0
+            [ ! -f "$_RUN_DIR/output.log" ] || _run_rec log "name=$_RUN_ONE" log=output.log
+            case "$_RUN_ONE:$1" in *test*:3|*test*:5) _RUN_V=truncated ;; *test*:4) _RUN_V=noverdict ;; esac
+            _step_end "$_RUN_ONE" "$1" "skips=${k:-0}" ;;
+        esac
+    fi
+    _run_rec end "rc=$1" "done=$_RUN_DONE"
+    return 0
+}
+_run_boot_log() { # <serial log>   gives the run a second name for it, before QEMU writes; also from a nested arroyo
+    [ -n "${ARROYO_RUN:-}" ] && [ -f "$ARROYO_RUN/record" ] || return 0
+    { rm -f "$ARROYO_RUN/boot.log" && : > "$ARROYO_RUN/boot.log" && ln "$ARROYO_RUN/boot.log" "$1"; } 2>/dev/null || return 0
+    local _RUN_DIR="$ARROYO_RUN"; _run_rec log "name=${ARROYO_RUN_VERB:-}" log=boot.log
+}
+_run_plan() { local IFS=,; _run_rec plan "steps=$*"; }
+_step() { _run_rec step "name=$1" "${@:2}"; }
+_step_v() { case "$1" in 0) echo pass ;; 2) echo noverdict ;; 126|127) echo notrun ;; 129|130|137|143) echo truncated ;; *) echo fail ;; esac; }
+_step_end() { # <step> <status> [key=value...]
+    [ -n "$_RUN_DIR" ] || return 0
+    local v; v="$(_step_v "$2")"; [ "$2" = 0 ] || [ -z "$_RUN_V" ] || v="$_RUN_V"
+    _run_rec step-end "name=$1" "v=$v" "rc=$2" "${@:3}"
+}
+_step_result() { [ -z "$_RUN_DIR" ] || _run_rec result "step=$1" "name=$2" "v=$(_step_v "$3")" "log=$([ ! -f "$_RUN_DIR/$2.log" ] || echo "$2.log")"; }
+_step_log() { # <step> <name> <file>   <file> is about to be written by `>`: the run holds it as <name>.log too
+    [ "$_RUN_LOGS" = 1 ] || return 0
+    { rm -f "$3" && : > "$_RUN_DIR/$2.log" && ln "$_RUN_DIR/$2.log" "$3"; } 2>/dev/null || { rm -f "$_RUN_DIR/$2.log" 2>/dev/null; return 0; }
+    _run_rec log "name=$1" "log=$2.log"
+}
+_step_run() { # <step> <command...>   runs it with its output in <step>.log; returns ITS status, whatever happens to the record
+    local n="$1" log="" rc=0; shift
+    [ -n "$_RUN_DIR" ] || { "$@"; return; }
+    if [ "$_RUN_LOGS" = 1 ] && { : > "$_RUN_DIR/$n.log"; } 2>/dev/null; then log="$_RUN_DIR/$n.log"; fi
+    _step "$n" ${log:+"log=$n.log"} "tests=$(case " $* " in *" cargo test "*) echo 1 ;; *) echo 0 ;; esac)"
+    if [ -z "$log" ]; then "$@" || rc=$?
+    elif [ -t 1 ]; then
+        tail -n +1 -f $_RUN_TAILPID "$log" 2>/dev/null & _RUN_TAIL=$!
+        CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-always}" "$@" > "$log" 2>&1 || rc=$?
+        sleep 0.3; kill "$_RUN_TAIL" 2>/dev/null || :; wait "$_RUN_TAIL" 2>/dev/null || :; _RUN_TAIL=""
+    else
+        "$@" > "$log" 2>&1 || rc=$?
+        cat "$log" 2>/dev/null || :
+    fi
+    _step_end "$n" "$rc"
+    return "$rc"
+}
+
 # --- Entry Point ---
 
+_run_open "$@" || :
 case "${1:-}" in
     x86|x86_64)
         show_expectations_x86
@@ -15451,8 +15605,10 @@ case "${1:-}" in
         done
         ;;
     *)
+        _run_drop
         echo -e "${COLOR_RED}Unknown command: $1${COLOR_RESET}"
-        echo "Usage: ./arroyo [state|x86|arm|test [secs]|test-arm [secs]|check|build|esp-x86|esp-arm|esp-jetson|esp-jetson-img|vm-image|fat-img|test-fat [part|gpt|p16|sf] [secs]|test-selfhost [part|gpt|p16|sf] [secs]|test-install [secs]|test-ptr [secs]|test-splash [secs]|kernel8|kernel8-run|kernel8-test [--desk] [secs] (the Pi desktop: ./arroyo kernel8-test --desk 300)|kernel8-install [secs]|battery|knoboff <feature> [baseline-ref]|gates [--list|--selftest]|jobs-image|twoboot [--card] [--judge <log1> [<log2> [<log3> <log4>]]]|clean]"
+        echo "Usage: ./arroyo [watch [--once]|state|x86|arm|test [secs]|test-arm [secs]|check|build|esp-x86|esp-arm|esp-jetson|esp-jetson-img|vm-image|fat-img|test-fat [part|gpt|p16|sf] [secs]|test-selfhost [part|gpt|p16|sf] [secs]|test-install [secs]|test-ptr [secs]|test-splash [secs]|kernel8|kernel8-run|kernel8-test [--desk] [secs] (the Pi desktop: ./arroyo kernel8-test --desk 300)|kernel8-install [secs]|battery|knoboff <feature> [baseline-ref]|gates [--list|--selftest]|jobs-image|twoboot [--card] [--judge <log1> [<log2> [<log3> <log4>]]]|clean]"
         exit 1
         ;;
 esac
+_run_done   # BUILDWATCH: the last line, reached only by a verb that came to its end

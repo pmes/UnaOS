@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//! EVERY sentence and word a person reads in the build view. Nothing else in the core or a face holds one, but the key sheet
+//! (`keys.rs`). `{}` is filled with counts, times and cleaned text.
+
+use crate::host::Refused;
+use crate::model::{State, Verdict};
+use alloc::format;
+use alloc::string::{String, ToString};
+
+pub const TITLE: &str = "Builds";
+pub const KEYS_TITLE: &str = "Keys";
+pub const WHAT_IS_RED: &str = "What is red";
+pub const STEPS: &str = "Steps";
+pub const EMPTY: &str = "No builds yet. They show up here when someone runs ./arroyo.";
+pub const FOOT_RUNS: &str = "Enter opens a build   l its live log   ? keys   q quit";
+pub const FOOT_RUN: &str = "Enter or l opens the log   Esc back   ? keys";
+pub const FOOT_LOG: &str = "f first red line   n next   N previous   Esc back   ? keys";
+pub const FOOT_KEYS: &str = "Esc back";
+
+pub const RUNNING_STEP: &str = "running";
+pub const WAITING: &str = "not started yet";
+pub const NEVER_BEGAN: &str = "not run";
+pub const LEFT_OPEN: &str = "did not finish";
+pub const TIME_NOT_KNOWN: &str = "time not known";
+pub const NOT_COUNTED: &str = "tests not counted";
+pub const DIRTY: &str = "+";
+
+pub const NOT_COUNTED_NOTE: &str = "Some tests may have skipped themselves. This view cannot tell.";
+pub const STOPPED_BEFORE: &str = "The build ended early, before its first step. It is not a pass.";
+pub const FAILED_BEFORE: &str = "The build failed before its first step.";
+pub const FAILED_BETWEEN: &str = "The build failed between two steps.";
+pub const DIED_BEFORE: &str = "The build is gone and did not say how it ended. It is not a pass.";
+pub const NO_RESULT: &str = "The build ended without a result. It neither passed nor failed.";
+pub const TOO_LONG: &str = "This record is too long. Only its first part and its end are shown, so it cannot be called passed.";
+pub const UNREADABLE: &str = "This record is in a form this program does not know. A newer version may read it.";
+pub const NO_LOG: &str = "This step keeps no log.";
+pub const LOG_NOT_BEGUN: &str = "The log has not been started yet.";
+pub const LOG_EMPTY: &str = "Nothing in the log yet.";
+pub const LOG_GONE: &str = "The log is not there any more.";
+pub const LOG_OUTSIDE: &str = "This log is outside the build's folder and is not opened from here.";
+pub const LOG_STARTED_OVER: &str = "The log started over. This is the new one.";
+pub const FOLLOWING: &str = "showing new lines as they come";
+pub const NOT_FOLLOWING: &str = "End goes back to the newest line";
+pub const NO_RED_LINE: &str = "No line in this log looks like an error.";
+pub const NO_RED_YET: &str = "No line so far looks like an error. The log is still being read.";
+pub const NO_MORE_BELOW: &str = "No red line further down.";
+pub const NO_MORE_ABOVE: &str = "No red line further up.";
+
+pub fn state(s: State) -> &'static str {
+    match s {
+        State::Passed => "passed",
+        State::InPart => "passed in part",
+        State::Incomplete => "incomplete",
+        State::Stopped => "stopped",
+        State::Failed => "failed",
+        State::NoResult => "no result",
+        State::Running => "running",
+        State::Died => "died",
+        State::NotKnown => "not known",
+        State::Unreadable => "cannot be read",
+    }
+}
+
+pub fn verdict(v: Verdict) -> &'static str {
+    match v {
+        Verdict::Pass => "passed",
+        Verdict::Fail => "failed",
+        Verdict::CutOff => "cut off",
+        Verdict::NoResult => "no result",
+        Verdict::NotRun => "not run",
+    }
+}
+
+/// "40 s", "12 min", "3 h 5 min".
+pub fn time(s: u64) -> String {
+    match s {
+        0..=59 => format!("{s} s"),
+        60..=3599 => format!("{} min", s / 60),
+        _ if s % 3600 < 60 => format!("{} h", s / 3600),
+        _ => format!("{} h {} min", s / 3600, s % 3600 / 60),
+    }
+}
+pub fn time_or(s: Option<u64>) -> String {
+    s.map_or(TIME_NOT_KNOWN.to_string(), time)
+}
+
+/// Year, month, day of a day counted from 1970 (the civil calendar).
+fn day(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, doy - (153 * mp + 2) / 5 + 1)
+}
+
+/// The day a moment is in, where the clock on the wall is `offset` seconds from UTC. A moment no calendar holds is none.
+pub fn day_of(at: u64, offset: i32) -> Option<i64> {
+    let at = i64::try_from(at).ok().filter(|&a| a < 1 << 40)?;
+    Some((at + i64::from(offset)).div_euclid(86_400))
+}
+
+/// "14:02", or "12-28 14:02" for another day than `now`'s.
+pub fn when(at: u64, now: Option<u64>, offset: i32) -> String {
+    let Some(d) = day_of(at, offset) else { return TIME_NOT_KNOWN.to_string() };
+    let s = (at as i64 + i64::from(offset)).rem_euclid(86_400);
+    let (h, m) = (s / 3600, s % 3600 / 60);
+    if now.and_then(|n| day_of(n, offset)) == Some(d) {
+        return format!("{h:02}:{m:02}");
+    }
+    let (_, month, dom) = day(d);
+    format!("{month:02}-{dom:02} {h:02}:{m:02}")
+}
+
+pub fn size(n: u64) -> String {
+    match n {
+        0..=1023 => format!("{n} B"),
+        1024..=1_048_575 => format!("{} KB", n / 1024),
+        _ => format!("{} MB", n / 1_048_576),
+    }
+}
+
+pub fn count_line(running: usize, failed: usize) -> String {
+    format!("{running} running, {failed} failed today")
+}
+pub fn counts(passed: u64, not_run: u64, failed: u64) -> String {
+    format!("{passed} passed   {not_run} not run   {failed} failed")
+}
+pub fn unsure(n: usize) -> String {
+    format!("   {n} without a result")
+}
+pub fn waiting(n: usize) -> String {
+    format!("   {n} not started yet")
+}
+pub fn steps_of(done: usize, planned: usize) -> String {
+    format!("{done} of {planned}")
+}
+pub fn head(started: &str, elapsed: &str, running: bool) -> String {
+    if running { format!("started {started}, {elapsed} so far") } else { format!("started {started}, took {elapsed}") }
+}
+pub fn features(f: &str) -> String {
+    format!("features: {f}")
+}
+pub fn first_red(name: &str) -> String {
+    format!("first red: {name}")
+}
+pub fn now_in(step: &str) -> String {
+    format!("in {step}")
+}
+pub fn was_in(step: &str) -> String {
+    format!("it was in {step}")
+}
+pub fn in_part(n: u64) -> String {
+    format!("Nothing failed, but {n} were not run.")
+}
+pub fn in_part_skips(lines: u64) -> String {
+    format!("Nothing failed, but {lines} lines of the boot's log say that something was skipped.")
+}
+pub fn in_part_uncounted(steps: usize) -> String {
+    format!("Nothing failed, but the tests of {steps} steps were not counted, so some may not have run.")
+}
+pub fn incomplete(n: usize) -> String {
+    format!("The build says it passed, but {n} planned steps did not finish. It is not a pass.")
+}
+pub const INCOMPLETE_RECORD: &str = "The build says it passed, but its record does not show it. It is not a pass.";
+pub fn damaged(n: u32) -> String {
+    format!("{n} lines of this record are damaged and were left out. So it cannot be called passed.")
+}
+pub fn stopped(step: &str) -> String {
+    format!("The build ended early, in {step}. It is not a pass.")
+}
+pub const STOPPED_BETWEEN: &str = "The build ended early, between two steps. It is not a pass.";
+pub fn died(step: &str) -> String {
+    format!("The build is gone and did not say how it ended. It was in {step}. It is not a pass.")
+}
+pub fn not_known(t: &str) -> String {
+    format!("Nothing new for {t}. It cannot be seen from here whether the build is still going.")
+}
+pub fn failed_step(step: &str, code: Option<u64>) -> String {
+    code.map_or(format!("{step} failed."), |c| format!("{step} failed (exit code {c})."))
+}
+pub fn last_time(t: &str) -> String {
+    format!("last time this took {t}")
+}
+pub fn quiet(t: &str, last: Option<&str>) -> String {
+    match last {
+        Some(l) => format!("No output for {t}. Last time this step took {l}."),
+        None => format!("No output for {t}."),
+    }
+}
+pub fn skipped_lines(n: u64) -> String {
+    format!("{n} lines say that something was skipped")
+}
+pub fn results(done: usize, of: u64) -> String {
+    if of > 0 { format!("{done} of {of}") } else { format!("{done} done") }
+}
+pub fn too_many(shown: usize, all: usize) -> String {
+    format!("Showing the newest {shown} of {all} builds.")
+}
+pub fn log_head(size: &str, red: usize, more: bool, ago: Option<&str>) -> String {
+    let more = if more { "more than " } else { "" };
+    let ago = ago.map_or(String::new(), |a| format!(", last output {a} ago"));
+    format!("{size}, {more}{red} lines that look like errors{ago}")
+}
+pub fn log_reading(at: &str, of: &str) -> String {
+    format!("Reading the log: {at} of {of}")
+}
+pub fn long_line(n: usize) -> String {
+    format!(" (long line: {n} more characters)")
+}
+pub fn refused(r: Refused) -> &'static str {
+    match r {
+        Refused::Gone => LOG_GONE,
+        Refused::Outside => LOG_OUTSIDE,
+        Refused::NotAFile => "The log cannot be opened: it is not a file.",
+        Refused::Denied => "The log cannot be opened: you may not read it.",
+        Refused::Failed => "The log cannot be opened: reading it failed.",
+    }
+}
