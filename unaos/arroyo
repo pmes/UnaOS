@@ -5608,6 +5608,9 @@ SERIAL_LOG="${WORKSPACE_DIR}/target/serial.log"
 # one a pass may rest on — a stopping decision that went wrong (a killed waiter, a lost stamp)
 # cannot talk this verb into rc=0, because the verdict re-reads the capture from scratch.
 X86_TEST_SPEC="${WORKSPACE_DIR}/scripts/specs/x86-test.spec"
+# CARDPIN (LEDGER SR10684): a `login` image asks which disk is the system's, and on these lanes it is never the card, so the
+# kernel's record is not written there (SR10495). The other half of the pin is its own spec; the lanes below name theirs.
+[ -n "${UNAOS_LOGIN:-}" ] && X86_TEST_SPEC="${WORKSPACE_DIR}/scripts/specs/x86-test-othercard.spec"
 # SPLASHGATE (rmbp-ledger B149): THE ONE LEG WHOSE END-OF-RUN CANNOT BE x86-test.spec's, and that is
 # a fact about the BUILD rather than a preference. Every other x86 leg is `witness`-armed by the case
 # at the head of this file, and x86-test.spec's COMPLETE marker — the zeolite metrics line — is

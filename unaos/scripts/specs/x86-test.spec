@@ -235,3 +235,8 @@ FORBID :: ACCTBUSY: .* -> FAIL
 # BIGWIN F1 (frames, TAIL-APPENDED): `tests frames` runs at `frames::init`'s tail on this tests-at-boot lane — two runs from the
 # bottom, three pages from the top, the split granule re-joins, a zeroed page reads zero, the pool ends as it started.
 REQUIRE :: FRAMES: src=uefi .* -> PASS ::
+
+# CARDPIN (LEDGER SR10684): this spec is for a lane whose card IS the system's disk (no `login` in the image: every disk is).
+# With `UNAOS_LOGIN` arroyo reads x86-test-othercard.spec, which pins the other half (SR10495: `armed=0` and its reason).
+FORBID :: SDHC4C: reserve NAME=UNALOG.BIN permit=UNARMED \(this card is not the system's disk
+FORBID :: SDHC4C: tally .* armed=0
