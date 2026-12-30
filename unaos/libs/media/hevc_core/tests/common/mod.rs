@@ -5,6 +5,10 @@
 //! shared copy with h264_core's tests/structure.rs).
 #![allow(dead_code)]
 
+// hevc_core's own unit tests take this file too, and that crate has no std (SR10783)
+extern crate alloc;
+#[allow(unused_imports)]
+use alloc::{vec, vec::Vec};
 use h264_core::tables::{RANGE_TAB_LPS, TRANS_IDX_LPS, TRANS_IDX_MPS};
 use hevc_core::cabac::initial_contexts;
 use hevc_core::tables::*;

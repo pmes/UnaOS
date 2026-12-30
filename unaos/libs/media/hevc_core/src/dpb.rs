@@ -10,15 +10,15 @@
 //! pictures (C.5.2.2 removal, C.5.2.3 storage and "bumping", C.5.2.4). A picture is output as h264_core's `Frame` by
 //! [`Picture::to_frame`] when it is bumped.
 
-use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use crate::budget::Meter;
 use crate::limits::{self, FilmWork};
+use crate::out::Out;
 use crate::picture::Picture;
 use crate::ps::{Geometry, Sps};
 use crate::slice::{SliceHeader, SliceType};
-use crate::{Error, Frame, Result};
+use crate::{Error, Result};
 
 /// The reference marking of a stored picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,11 +243,11 @@ impl Dpb {
 
     /// C.5.2.4 "bumping": output the picture with the smallest PicOrderCntVal that waits for output (and drop it when
     /// it is no reference). False when nothing waits.
-    pub fn bump(&mut self, out: &mut VecDeque<Frame>) -> bool {
+    pub fn bump(&mut self, out: &mut Out) -> bool {
         let Some(i) = (0..self.pics.len()).filter(|&i| self.pics[i].output_needed).min_by_key(|&i| self.pics[i].pic.poc) else {
             return false;
         };
-        out.push_back(self.pics[i].pic.to_frame());
+        out.push(self.pics[i].pic.to_frame());
         self.pics[i].output_needed = false;
         if !self.pics[i].is_ref() {
             self.pics.remove(i);
@@ -255,7 +255,7 @@ impl Dpb {
         true
     }
 
-    pub fn bump_all(&mut self, out: &mut VecDeque<Frame>) {
+    pub fn bump_all(&mut self, out: &mut Out) {
         while self.bump(out) {}
         self.prune();
     }
@@ -264,7 +264,7 @@ impl Dpb {
     /// neither waiting nor referenced, then bump while too many pictures wait, one waited too long, or the DPB is full.
     /// HEVCSCCTAIL (SR365, HEVCREXT-SCC-DPB): a picture held in two versions (`Pps::two_versions`) has a slot of its own while it
     /// is decoded (A.4.2's maxDpbPicBuf 7), so the decoder passes `max_dec` less that slot.
-    pub fn make_room(&mut self, reorder: u32, latency: u32, max_dec: u32, out: &mut VecDeque<Frame>) {
+    pub fn make_room(&mut self, reorder: u32, latency: u32, max_dec: u32, out: &mut Out) {
         self.prune();
         while self.over(reorder, latency) || (!self.pics.is_empty() && self.pics.len() as u32 >= max_dec) {
             if !self.bump(out) {
@@ -275,7 +275,7 @@ impl Dpb {
 
     /// C.5.2.3: store the decoded current picture (marked "used for short-term reference", waiting for output when
     /// its PicOutputFlag is 1), then bump while too many pictures wait or one waited too long.
-    pub fn store(&mut self, pic: Picture, reorder: u32, latency: u32, out: &mut VecDeque<Frame>) {
+    pub fn store(&mut self, pic: Picture, reorder: u32, latency: u32, out: &mut Out) {
         let output = pic.output;
         if output {
             for p in self.pics.iter_mut().filter(|p| p.output_needed) {

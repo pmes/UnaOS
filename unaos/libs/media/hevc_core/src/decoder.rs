@@ -15,7 +15,6 @@
 //!   picture start the reference picture set is applied (8.3.2) before the C.5.2.2 removal, and every independent P
 //!   / B slice gets its reference picture lists (8.3.4, [`Decoder::slice_ref_lists`]) and the collocated picture.
 
-use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -26,6 +25,7 @@ use crate::dpb::{Dpb, RefList, Rps, MAX_POC};
 use crate::inter::InterCtx;
 use crate::limits;
 use crate::nal::{self, NalHeader, AUD_NUT, CRA_NUT, EOB_NUT, EOS_NUT, PPS_NUT, SPS_NUT, SUFFIX_SEI_NUT, VPS_NUT};
+use crate::out::Out;
 use crate::picture::{Picture, SliceInfo};
 use crate::ps::{parse_pps, parse_sps, parse_vps, Geometry, Pps, Sps, Vps, MAX_DPB};
 use crate::sao::sao_within;
@@ -60,7 +60,7 @@ pub struct Decoder {
     hashes: Vec<(i32, HashCheck)>,
     /// HEVCSCCTAIL (SR365): refuse an SPS / PPS above its level by name ([`Decoder::set_strict_levels`]).
     strict_levels: bool,
-    out: VecDeque<Frame>,
+    pub(crate) out: Out,
     tag: i64,
     nal_length_size: usize,
     rbsp: Vec<u8>,
@@ -136,7 +136,7 @@ impl Decoder {
             lists_log: Vec::new(),
             hashes: Vec::new(),
             strict_levels: false,
-            out: VecDeque::new(),
+            out: Out::default(),
             tag: 0,
             nal_length_size: 4,
             rbsp: Vec::new(),
@@ -177,7 +177,7 @@ impl Decoder {
     /// Bytes of pictures, output frames and the unit read last held now, and of the frames the waiting pictures will go out as: an end of
     /// sequence or a flush makes them all at once, and has nobody to refuse to (SR10761).
     pub fn held_bytes(&self) -> u64 {
-        self.dpb.bytes() + self.cur.as_ref().map_or(0, |c| limits::picture(&c.pic)) + self.out.iter().map(limits::frame).sum::<u64>() + self.rbsp_bytes
+        self.dpb.bytes() + self.cur.as_ref().map_or(0, |c| limits::picture(&c.pic)) + self.out.bytes() + self.rbsp_bytes
     }
 
     /// Why a picture was dropped at its end (past the budget), once. [`Self::decode_nal`] and [`Self::decode_sample`] answer it
@@ -291,14 +291,14 @@ impl Decoder {
 
     /// The next frame in output order, if one is ready.
     pub fn next_frame(&mut self) -> Option<Frame> {
-        let f = self.out.pop_front();
+        let f = self.out.pop();
         self.settle();
         f
     }
 
     /// Every frame ready for output, in output order.
     pub fn take_frames(&mut self) -> Vec<Frame> {
-        let v = self.out.drain(..).collect();
+        let v = self.out.take();
         self.settle();
         v
     }

@@ -135,6 +135,14 @@ pub(crate) fn made(sps: &Sps, c: ChromaFormat) -> u64 {
 
 /// The bytes of a frame given out.
 pub(crate) fn frame(f: &Frame) -> u64 {
+    #[cfg(test)]
+    MEASURED.with(|m| m.set(m.get() + 1));
     let wide = f.planes16.as_ref().map_or(0, |p| p.iter().map(|p| p.len() * 2).sum::<usize>());
     (f.planes.iter().map(|p| p.len()).sum::<usize>() + wide) as u64
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// The frames [`frame`] went over (SR10783).
+    pub(crate) static MEASURED: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
 }

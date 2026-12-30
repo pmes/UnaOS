@@ -540,7 +540,7 @@ fn generated_reference_is_grey_intra_and_never_output() {
         assert!(d.pic.planes.iter().all(|p| p.data.iter().all(|&v| v == grey)), "POC {poc} grey {grey}");
         assert!(d.pic.is_intra_at(0, 0) && d.pic.is_intra_at(15, 15));
     }
-    let mut out = std::collections::VecDeque::new();
+    let mut out = hevc_core::out::Out::default();
     dpb.bump_all(&mut out);
     assert!(out.is_empty(), "a generated picture is never output");
 }
