@@ -140,6 +140,8 @@ pub struct BlockRequest {
     /// File ops: the folder a bare name starts in (`fs::battery::top` of the SUBMITTER: this service task is nobody's
     /// battery), 0 = the volume's root, [`NO_TOP`] = refuse. An absolute name always starts at the root.
     pub top: u32,
+    /// `block::usb_publish_gen` when `top` was read: a folder's cluster number is of that disk only.
+    pub of: u64,
     /// Outcome: `>= 0` a byte count / 0 success, `< 0` a negative errno. Written by the service task
     /// (Release) before `done.post()`; read by the submitter (Acquire) after `done.wait()` returns.
     pub result: AtomicI32,
@@ -160,6 +162,7 @@ impl BlockRequest {
             name: [0u8; NAME_MAX],
             name_len: 0,
             top: 0,
+            of: 0,
             result: AtomicI32::new(0),
             done: Semaphore::new(0),
         }
@@ -168,6 +171,7 @@ impl BlockRequest {
     /// A fresh file-op request over `name[..name_len]` at byte `offset`, `len` bytes to/from the
     /// KERNEL buffer `buf`. The submitter calls `done.init()` then `submit()`.
     pub fn new_file(op: BlockOp, name: &[u8], offset: u32, buf: *mut u8, len: usize) -> Self {
+        let of = block::usb_publish_gen(); // before `top`
         let mut nb = [0u8; NAME_MAX];
         let n = name.len().min(NAME_MAX);
         nb[..n].copy_from_slice(&name[..n]);
@@ -180,6 +184,7 @@ impl BlockRequest {
             name: nb,
             name_len: n,
             top: if name.first() == Some(&b'/') { 0 } else { crate::fs::battery::top().unwrap_or(NO_TOP) },
+            of,
             result: AtomicI32::new(0),
             done: Semaphore::new(0),
         }
@@ -393,8 +398,9 @@ fn service_task(_: usize) {
 /// Mount the volume once, caching its geometry; return a reference for the file ops. `None` if no FAT
 /// volume is present (the caller then fails the request `-EIO`).
 /// `top` is the request's ([`BlockRequest::top`]), set on every call: the cache is shared by all submitters.
-fn mounted<'a>(fs: &'a mut Option<crate::fs::fat::FatFs>, top: u32) -> Option<&'a crate::fs::fat::FatFs> {
-    if top == NO_TOP {
+/// IRQTOP (SR10865): with another disk in place since the request was made (`of`), its folder is not on it: refused.
+fn mounted<'a>(fs: &'a mut Option<crate::fs::fat::FatFs>, top: u32, of: u64) -> Option<&'a crate::fs::fat::FatFs> {
+    if top == NO_TOP || (top != 0 && of != block::usb_publish_gen()) {
         return None;
     }
     // IRQSWAP (SR10847): another disk may stand where the cached one did.
@@ -461,7 +467,7 @@ fn resolve_path(fs: &crate::fs::fat::FatFs, name: &str) -> Option<(crate::fs::fa
 /// delivered (`>= 0`), or `-EIO` (no volume / not found / a directory / an I/O error). The syscall
 /// already clamped `len` to the descriptor's EOF; `read_at` re-clamps to the live on-disk size.
 fn service_read_file(req: &mut BlockRequest, fs: &mut Option<crate::fs::fat::FatFs>) -> i32 {
-    let Some(fs) = mounted(fs, req.top) else { return EIO };
+    let Some(fs) = mounted(fs, req.top, req.of) else { return EIO };
     let Ok(name) = core::str::from_utf8(&req.name[..req.name_len]) else { return EIO };
     // DIRNS: a PATH through the shared resolver (a bare leaf walks the old `find_located` exactly).
     let Some((de, _lba, _off)) = resolve_path(fs, name).filter(|t| !t.0.is_dir) else { return EIO };
@@ -484,7 +490,7 @@ fn service_read_file(req: &mut BlockRequest, fs: &mut Option<crate::fs::fat::Fat
 /// bounded — it never grows the file, allocs/frees clusters, or touches the directory/FAT — so this
 /// persists a bounded overwrite synchronously. Returns the byte count written (`>= 0`), or `-EIO`.
 fn service_write_file(req: &mut BlockRequest, fs: &mut Option<crate::fs::fat::FatFs>) -> i32 {
-    let Some(fs) = mounted(fs, req.top) else { return EIO };
+    let Some(fs) = mounted(fs, req.top, req.of) else { return EIO };
     let Ok(name) = core::str::from_utf8(&req.name[..req.name_len]) else { return EIO };
     // DIRNS: a PATH through the shared resolver (a bare leaf walks the old `find_located` exactly).
     let Some((de, _lba, _off)) = resolve_path(fs, name).filter(|t| !t.0.is_dir) else { return EIO };
@@ -500,7 +506,7 @@ fn service_write_file(req: &mut BlockRequest, fs: &mut Option<crate::fs::fat::Fa
 /// (the `create_in_root` "caller must confirm absent" contract; never plant a duplicate 8.3 slot) — else
 /// `create_in_root(name, 0x20)`. Allocates NO clusters. Returns `0` (present or created) or `-EIO`.
 fn service_create_file(req: &mut BlockRequest, fs: &mut Option<crate::fs::fat::FatFs>) -> i32 {
-    let Some(fs) = mounted(fs, req.top) else { return EIO };
+    let Some(fs) = mounted(fs, req.top, req.of) else { return EIO };
     let Ok(name) = core::str::from_utf8(&req.name[..req.name_len]) else { return EIO };
     // DIRNS: one call does BOTH halves — the shared resolver locates the leaf in its parent and, when
     // absent, creates it there (`create_in_dir`, which for the root IS `create_in_root`). The
@@ -521,7 +527,7 @@ fn service_create_file(req: &mut BlockRequest, fs: &mut Option<crate::fs::fat::F
 /// `-EIO` (no volume / not found / a directory / an I/O error). `write_grow` publishes the new size +
 /// chain head to the directory itself.
 fn service_grow_file(req: &mut BlockRequest, fs: &mut Option<crate::fs::fat::FatFs>) -> i32 {
-    let Some(fs) = mounted(fs, req.top) else { return EIO };
+    let Some(fs) = mounted(fs, req.top, req.of) else { return EIO };
     let Ok(name) = core::str::from_utf8(&req.name[..req.name_len]) else { return EIO };
     // DIRNS: a PATH through the shared resolver (a bare leaf walks the old `find_located` exactly).
     let Some((de, lba, off)) = resolve_path(fs, name).filter(|t| !t.0.is_dir) else { return EIO };
@@ -537,7 +543,7 @@ fn service_grow_file(req: &mut BlockRequest, fs: &mut Option<crate::fs::fat::Fat
 /// `0` (the last-close delete of an already-reaped file, or a metal re-run), so a benign double-delete
 /// never surfaces as an error. Returns `0` (deleted or already gone) or `-EIO` (an I/O error).
 fn service_delete_file(req: &mut BlockRequest, fs: &mut Option<crate::fs::fat::FatFs>) -> i32 {
-    let Some(fs) = mounted(fs, req.top) else { return EIO };
+    let Some(fs) = mounted(fs, req.top, req.of) else { return EIO };
     let Ok(name) = core::str::from_utf8(&req.name[..req.name_len]) else { return EIO };
     // DIRNS: resolved as a PATH. The three outcomes are unchanged — delete a file, refuse a directory,
     // treat an absent name as already done — but the resolver's error space says WHICH, so a missing
@@ -563,7 +569,7 @@ fn service_delete_file(req: &mut BlockRequest, fs: &mut Option<crate::fs::fat::F
 /// no demo/test file approaches it). Absent -> `-ENOENT`; a real mount/I/O error -> `-EIO`. Reads only
 /// the directory (via `find_located`), allocates nothing.
 fn service_stat_file(req: &mut BlockRequest, fs: &mut Option<crate::fs::fat::FatFs>) -> i32 {
-    let Some(fs) = mounted(fs, req.top) else { return EIO };
+    let Some(fs) = mounted(fs, req.top, req.of) else { return EIO };
     let Ok(name) = core::str::from_utf8(&req.name[..req.name_len]) else { return EIO };
     // DIRNS: resolved as a PATH — this is the call that gives x86's `SYS_OPEN` a directory namespace.
     // `sys_open`'s dynamic arm submits the whole path here and sizes the descriptor off the answer, so
@@ -590,7 +596,7 @@ fn service_stat_file(req: &mut BlockRequest, fs: &mut Option<crate::fs::fat::Fat
 /// the namespace end to end on this arch instead of depending on what the media script happened to
 /// stage. Single-writer by construction: it runs on this task, roster row 3.
 fn service_mkdir(req: &mut BlockRequest, fs: &mut Option<crate::fs::fat::FatFs>) -> i32 {
-    let Some(fs) = mounted(fs, req.top) else { return EIO };
+    let Some(fs) = mounted(fs, req.top, req.of) else { return EIO };
     let Ok(name) = core::str::from_utf8(&req.name[..req.name_len]) else { return EIO };
     match crate::fs::vfs::el0_mkdir(fs, name) {
         Ok(_) => 0, // created, or already a directory
@@ -606,7 +612,7 @@ fn service_mkdir(req: &mut BlockRequest, fs: &mut Option<crate::fs::fat::FatFs>)
 /// directory is refused by `fat::remove_dir` (it scans rather than orphaning a chain) and reports
 /// `-EIO`. Single-writer by construction: it runs on this task, roster row 3.
 fn service_rmdir(req: &mut BlockRequest, fs: &mut Option<crate::fs::fat::FatFs>) -> i32 {
-    let Some(fs) = mounted(fs, req.top) else { return EIO };
+    let Some(fs) = mounted(fs, req.top, req.of) else { return EIO };
     let Ok(name) = core::str::from_utf8(&req.name[..req.name_len]) else { return EIO };
     match crate::fs::vfs::el0_rmdir(fs, name) {
         Ok(_) => 0, // removed, or already absent
@@ -819,7 +825,7 @@ pub unsafe fn submit_rename(src: &[u8], dst: &[u8]) -> i32 {
 /// X86 FAT-MUTATOR ROSTER's row 3), so it adds no writer and no roster row.
 fn service_rename(req: &mut BlockRequest, fs: &mut Option<crate::fs::fat::FatFs>) -> i32 {
     use crate::fs::fat::FatError;
-    let Some(fs) = mounted(fs, req.top) else { return EIO };
+    let Some(fs) = mounted(fs, req.top, req.of) else { return EIO };
     let Ok(src) = core::str::from_utf8(&req.name[..req.name_len]) else { return EINVAL };
     if req.buf.is_null() || req.len == 0 || req.len > NAME_MAX {
         return EINVAL;
