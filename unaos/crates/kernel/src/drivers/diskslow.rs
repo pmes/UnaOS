@@ -188,9 +188,9 @@ fn nvme() -> Option<Disk> {
     })
 }
 
-/// `tests disksick` (DISKBOUND SR10860, BUFFEROWNED SR10862): what a call costs on a disk that has stopped
-/// answering, by the real bounds; and whose the DMA buffer is when the disk is closed.
-/// `:: DISKSICK: disk=ahci read=ok(<ms>) flush=ok(<ms>) draw=busy(<ms>) after=ok buffer=kept -> PASS ::`
+/// `tests disksick` (DISKBOUND SR10860, FLUSHDOUBT SR10861, BUFFEROWNED SR10862): what a call costs on a disk that has stopped
+/// answering, by the real bounds; what a flush says after a reset; and whose the DMA buffer is when the disk is closed.
+/// `:: DISKSICK: disk=ahci read=ok(<ms>) flush=ok(<ms>) draw=busy(<ms>) after=ok flush_missed=err write_missed=<told|skip> window=disk buffer=kept -> PASS ::`
 fn sick_legs(d: &Disk) {
     use alloc::format;
     const SLACK_MS: u64 = 700;
@@ -211,7 +211,18 @@ fn sick_legs(d: &Disk) {
     let draw_ok = said == Err(BlockError::Busy) && draw_ms <= 300;
     let after = read().is_ok() && (d.flush)().is_ok();
 
-    // 3. The disk is closed with a command in it: a later write's bytes do not reach the buffer.
+    // 3. A flush that needed a reset is an error, and the one after it is not.
+    let flush_missed = inject::miss(1, false, || (d.flush)()).is_err();
+    let flush_next = (d.flush)().is_ok();
+
+    // 4. A write that needed one lands, and the writes before it are not said to be on the medium.
+    let (write, window) = match () {
+        #[cfg(feature = "unafs")]
+        _ if crate::fs::unafs::mount_bound_handle() == Some(d.handle) => crate::fs::unafs::disksick_leg(),
+        _ => ("skip", "skip"),
+    };
+
+    // 5. The disk is closed with a command in it: a later write's bytes do not reach the buffer.
     let mut sec = [0u8; 512];
     let buffer = match (d.root_sector)(&mut sec) {
         None => "skip",
@@ -231,12 +242,12 @@ fn sick_legs(d: &Disk) {
     let back = (d.reopen)() && read().is_ok();
     let fine = |w: &str| !w.starts_with("FAIL");
     let word = |ok: bool| if ok { "ok" } else { "FAIL" };
-    let pass = read_ok && flush_ok && draw_ok && after && fine(buffer) && back;
+    let pass = read_ok && flush_ok && draw_ok && after && flush_missed && flush_next && fine(write) && fine(window) && fine(buffer) && back;
     serial_println!(
-        ":: DISKSICK: disk={} read={}({}) flush={}({}) draw={} after={} buffer={} -> {} ::",
+        ":: DISKSICK: disk={} read={}({}) flush={}({}) draw={} after={} flush_missed={} write_missed={} window={} buffer={} -> {} ::",
         d.name, word(read_ok), r_ms, word(flush_ok), f_ms,
         if draw_ok { format!("busy({})", draw_ms) } else { format!("FAIL({:?},{})", said, draw_ms) },
-        word(after), buffer, if pass && fine(word(back)) { "PASS" } else { "FAIL" }
+        word(after), if flush_missed && flush_next { "err" } else { "FAIL" }, write, window, buffer, if pass && fine(word(back)) { "PASS" } else { "FAIL" }
     );
 }
 

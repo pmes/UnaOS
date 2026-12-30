@@ -6167,6 +6167,21 @@ pub fn flushes_done() -> u64 {
     FLUSHES.load(core::sync::atomic::Ordering::Relaxed)
 }
 
+/// FLUSHDOUBT (LEDGER SR10861): how often this boot the disk under `handle` was reset while it held writes that no flush had
+/// covered. They may be gone, and a later flush answers Ok all the same: its cache is empty. So who writes and then asks for
+/// a [`barrier`] compares this number with what it was before the first write; when it moved, the writes are NOT on the medium
+/// whatever the barrier said. A drive that missed a flush is counted here too.
+#[allow(unused_variables)]
+pub fn losses(handle: BlockHandle) -> u32 {
+    match handle {
+        #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
+        BlockHandle::Ahci { port } => crate::drivers::ahci::dongle::lost(port),
+        #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+        BlockHandle::Nvme => crate::drivers::nvme::lost(),
+        _ => 0,
+    }
+}
+
 /// The one flush of the block layer: the device's own command, answered when it completed. `Busy`: nothing was sent.
 /// * SATA, NVMe: FLUSH CACHE EXT, Flush.
 /// * The SD hosts of the Mac and the Pi: a write there answers after the card finished programming and said so (CMD13), and

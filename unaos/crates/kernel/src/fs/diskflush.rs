@@ -16,6 +16,9 @@
 //! * `Err(Failed::Busy)`: another program has the disk, NOTHING was asked of it; ask again for as long as the caller may wait.
 //!   `Err(Failed::Io)`: the disk refused, or it did not answer and is being recovered: what was written since the last flush
 //!   that answered may be gone. Asking again does not bring it back, so the error goes to the program.
+//! * FLUSHDOUBT (SR10861): a disk that was reset with unflushed writes in it answers the next flush Ok, with those writes gone.
+//!   [`run_since`] takes the caller's own mark ([`mark`], read when the file was opened) and gives `Io` once for each mark, so
+//!   every program that has the file open hears of it. [`run`] has one mark for the machine: the first caller hears of it.
 //! * It may take 15 s (`diskcmd::CALL_MS`). Call it from a task, with interrupts on and no lock held.
 
 use crate::drivers::block::{self, Barrier, BlockError, BlockHandle};
@@ -77,7 +80,43 @@ fn root() -> Option<BlockHandle> {
     None
 }
 
+/// How often the disk(s) of `which` were reset with unflushed writes, so far.
+pub fn mark(which: Which) -> u32 {
+    let of = |s: BlockSource| block::losses(fat::handle_of(s));
+    match which {
+        Which::Root => root().map_or(0, block::losses),
+        Which::Of(src) => of(src),
+        Which::All => fat::live_sources().into_iter().map(of).chain(root().map(block::losses)).fold(0, u32::wrapping_add),
+    }
+}
+
+/// [`run`] for a caller that has kept its own [`mark`] since before its writes. It is moved when the answer says so.
+pub fn run_since(which: Which, seen: &mut u32) -> Result<Reached, Failed> {
+    let r = ask(which);
+    let now = mark(which);
+    if r != Err(Failed::Busy) && now != *seen {
+        *seen = now;
+        return Err(Failed::Io);
+    }
+    r
+}
+
 pub fn run(which: Which) -> Result<Reached, Failed> {
+    use core::sync::atomic::{AtomicU32, Ordering::{Acquire, Release}};
+    /// The root, a FAT volume's disk (by its slot), all.
+    static SEEN: [AtomicU32; 34] = [const { AtomicU32::new(0) }; 34];
+    let cell = &SEEN[match which {
+        Which::Root => 0,
+        Which::Of(src) => 1 + fat::replace::slot_of(src).min(31),
+        Which::All => 33,
+    }];
+    let mut seen = cell.load(Acquire);
+    let r = run_since(which, &mut seen);
+    cell.store(seen, Release);
+    r
+}
+
+fn ask(which: Which) -> Result<Reached, Failed> {
     match which {
         Which::Root => one(root().ok_or(Failed::Gone)?),
         Which::Of(src) => of(src),

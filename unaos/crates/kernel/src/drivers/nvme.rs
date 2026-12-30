@@ -202,6 +202,12 @@ fn health() -> &'static diskcmd::Health {
     diskcmd::health(diskcmd::NVME)
 }
 
+/// FLUSHDOUBT (SR10861): how often the controller was reset with writes that no flush had covered.
+pub fn lost() -> u32 {
+    health().lost()
+}
+
+/// The controller did not recover this boot: every later command is refused at once.
 static DEAD: AtomicBool = AtomicBool::new(false);
 static DEAD_SAID: AtomicBool = AtomicBool::new(false);
 /// Acquires of [`CTRL`] that gave up at the bound (the first few print).
@@ -303,6 +309,9 @@ fn submit(c: &mut Ctrl, cmd: &mut [u32; 16], bytes: usize) -> Result<u32, NvmeEr
         _ => Kind::Read,
     };
     let h = health();
+    if kind == Kind::Write {
+        h.wrote();
+    }
     for _ in 1..=diskcmd::attempts(kind) {
         let hide = diskcmd::inject::hide();
         let bound = diskcmd::attempt_ms(kind, bytes, c.until.left());
@@ -327,6 +336,9 @@ fn submit(c: &mut Ctrl, cmd: &mut [u32; 16], bytes: usize) -> Result<u32, NvmeEr
         match done {
             Done::Ok(dw0) => {
                 h.answered();
+                if kind == Kind::Flush {
+                    h.flushed();
+                }
                 return Ok(dw0);
             }
             Done::Answered(sct, sc) => {
@@ -424,6 +436,7 @@ fn recover(c: &mut Ctrl, lost: Option<u16>, deaf: bool) -> Result<(&'static str,
             }
         }
     }
+    health().reset();
     if !enable(c) {
         return Err(("the controller does not come back from its reset", false));
     }

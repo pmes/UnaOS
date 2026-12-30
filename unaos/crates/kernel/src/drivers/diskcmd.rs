@@ -15,8 +15,9 @@
 //! * DISKBOUND (SR10860): all of it, waits, reset and second try, ends inside [`CALL_MS`]; then the caller has its error.
 //!   What is not back by then is left as it is ([`Health::leave`]) and the next caller goes on with it before anything else,
 //!   the DMA buffer untouched until the controller is quiet.
-//! * A command the device ANSWERED with an error is never tried again here. For a flush that matters: the drive may have
-//!   dropped what it could not write, and a second flush would then answer Ok for data that is gone.
+//! * A flush is never sent again (FLUSHDOUBT, SR10861), nor is a command the device ANSWERED with an error. A reset may have
+//!   cost the drive its cache: [`Health::lost`] is counted when one happens with writes that no flush has covered, and who
+//!   wrote them must be told (`block::losses`).
 //! * A disk is closed when another one answers in its place, or when [`STRIKES`] commands in a row came to nothing.
 //!
 //! [`Loan`]: a command runs with NO lock held. The holder takes the disk's record out under a short masked lock and puts
@@ -37,9 +38,9 @@ pub enum Kind {
     Flush,
 }
 
-/// The issue and one more.
-pub fn attempts(_: Kind) -> u32 {
-    2
+/// The issue and one more; for a flush the issue only.
+pub fn attempts(kind: Kind) -> u32 {
+    if kind == Kind::Flush { 1 } else { 2 }
 }
 /// Commands in a row that came to nothing before the disk is closed.
 pub const STRIKES: u32 = 3;
@@ -123,6 +124,9 @@ pub struct Health {
     out_since: AtomicU64,
     /// A command, or a reset that was not finished, is still on it.
     left: AtomicBool,
+    /// Writes that no flush has covered.
+    dirty: AtomicBool,
+    lost: AtomicU32,
 }
 
 /// AHCI ports by number, then the NVMe controller.
@@ -149,6 +153,8 @@ impl Health {
             missed_at: AtomicU64::new(0),
             out_since: AtomicU64::new(0),
             left: AtomicBool::new(false),
+            dirty: AtomicBool::new(false),
+            lost: AtomicU32::new(0),
         }
     }
     /// A caller has the disk out for `bytes`: when it must be done.
@@ -185,6 +191,24 @@ impl Health {
     }
     pub fn quiet(&self) {
         self.left.store(false, Release);
+    }
+    /// A write is about to be sent.
+    pub fn wrote(&self) {
+        self.dirty.store(true, Release);
+    }
+    /// A flush answered Ok.
+    pub fn flushed(&self) {
+        self.dirty.store(false, Release);
+    }
+    /// The device is being reset: writes that no flush has covered may be gone.
+    pub fn reset(&self) {
+        if self.dirty.load(Acquire) {
+            self.lost.fetch_add(1, AcqRel);
+        }
+    }
+    /// How often that happened this boot.
+    pub fn lost(&self) -> u32 {
+        self.lost.load(Acquire)
     }
     /// The fixtures only: the disk is as after its bring-up.
     pub fn forget(&self) {

@@ -127,7 +127,7 @@ pub struct SdSectorDevice {
     sectors: u64,
     /// BOOT80 (B350): the read-ahead window (one multi-block command's worth of sectors) — armed on
     /// the SD card's handle only, where a command costs what a sector does; window 0 elsewhere.
-    disk: Option<crate::fs::mountcache::DiskId>, /* SR10302: the USB disk it was opened on; it writes to no other */ ro: bool, /* SEATDISKS (SR10460): writes nothing */ ra: RaSet, // VFSTXCOST (B522): sixteen such windows, LRU, write-through — see `RaSet` at this file's tail
+    disk: Option<crate::fs::mountcache::DiskId>, /* SR10302: the USB disk it was opened on; it writes to no other */ ro: bool, /* SEATDISKS (SR10460): writes nothing */ phase: bool, /* FLUSHDOUBT (SR10861): the split commit's own device */ ra: RaSet, // VFSTXCOST (B522): sixteen such windows, LRU, write-through — see `RaSet` at this file's tail
 }
 
 /// SDSEAM: the live geometry row for `handle`.
@@ -258,7 +258,7 @@ impl SdSectorDevice {
             #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
             block::BlockHandle::SdMmc => dev.num_blocks, #[cfg(all(target_arch = "x86_64", feature = "ahci"))] block::BlockHandle::Ahci { .. } => dev.num_blocks, #[cfg(all(target_arch = "x86_64", feature = "nvme"))] block::BlockHandle::Nvme => dev.num_blocks, // UNAFSX86: a dedicated per-port row
         };
-        Ok(Self { handle, sectors, disk, ro: false, ra: RaSet::new(ra_window(handle)) })
+        Ok(Self { handle, sectors, disk, ro: false, phase: false, ra: RaSet::new(ra_window(handle)) })
     }
 
     /// The handle this device reads, writes and was sized from. Exposed so a caller that built a
@@ -332,6 +332,7 @@ impl SectorDevice for SdSectorDevice {
         }
         let handle = self.handle;
         let sectors = self.sectors;
+        self.ra.of_disk(handle);
         self.ra.read(lba, buf, sectors, |start, b| handle_read_multi(handle, start, b))
     }
 
@@ -354,12 +355,13 @@ impl SectorDevice for SdSectorDevice {
     fn flush(&mut self) -> Result<(), SectorError> {
         #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
         writeheal::refuse_flush()?;
-        match block::barrier(self.handle) {
+        match block::barrier(self.handle).and_then(|b| self.not_lost().map(|()| b)) {
             Ok(b) => {
                 barrier_said(self.handle, b);
                 Ok(())
             }
             Err(e) => {
+                self.flush_failed(&e);
                 note_sector_busy(&e);
                 writeheal::refused(self.handle, &e);
                 Err(SectorError::Io(format!("the disk did not flush: {:?}", e)))
@@ -373,11 +375,46 @@ impl SectorDevice for SdSectorDevice {
         #[cfg(target_arch = "x86_64")]
         {
             let handle = self.handle;
-            block::landed(|| block::barrier(handle).map(|b| barrier_said(handle, b)))
-                .map_err(|e| SectorError::Io(format!("the disk did not flush: {:?}", e)))
+            block::landed(|| block::barrier(handle).map(|b| barrier_said(handle, b))).and_then(|()| self.not_lost()).map_err(|e| {
+                self.flush_failed(&e);
+                SectorError::Io(format!("the disk did not flush: {:?}", e))
+            })
         }
         #[cfg(not(target_arch = "x86_64"))]
         self.flush()
+    }
+}
+
+/// FLUSHDOUBT (SR10861): `block::losses` of a disk (an AHCI port, or the NVMe one) as the last failed flush of its mount left it.
+/// One for the mount and for the split commit's device: a block the operation wrote through the one may be lost before the flush
+/// of the other.
+static LOSSES_SEEN: [core::sync::atomic::AtomicU32; 33] = [const { core::sync::atomic::AtomicU32::new(0) }; 33];
+
+fn losses_seen(handle: block::BlockHandle) -> &'static core::sync::atomic::AtomicU32 {
+    match handle {
+        #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
+        block::BlockHandle::Ahci { port } => &LOSSES_SEEN[(port & 31) as usize],
+        _ => &LOSSES_SEEN[32], // the handles that are never reset count no loss
+    }
+}
+
+impl SdSectorDevice {
+    /// Did the disk keep every write since the mount's last answer? A flush that says Ok after a reset has an empty cache to
+    /// speak of, so the commit is refused and the root stays where it is.
+    fn not_lost(&self) -> Result<(), BlockError> {
+        if block::losses(self.handle) == losses_seen(self.handle).load(Ordering::Acquire) { Ok(()) } else { Err(BlockError::Io) }
+    }
+
+    /// A flush failed: nothing kept in memory may stand for the disk from here (the settle of a doubtful root reads the disk).
+    /// The mount's own device has then heard of the loss; the split commit's leaves it for the mount to hear.
+    fn flush_failed(&mut self, e: &BlockError) {
+        self.ra.invalidate();
+        if !matches!(e, BlockError::Busy | BlockError::BusyLanded) && !self.phase {
+            let now = block::losses(self.handle);
+            if block::losses(self.handle) != losses_seen(self.handle).swap(now, Ordering::AcqRel) {
+                serial_println!("[unafs] this save failed: the disk was reset with unsaved writes in it; the last saved state stands");
+            }
+        }
     }
 }
 
@@ -3315,12 +3352,14 @@ pub fn tx_io() -> (u64, u64) {
 /// `ReadAheadCache`'s, so `SdSectorDevice`'s BOOT80 call sites are unchanged.
 pub struct RaSet {
     window: u64,
+    /// `block::losses` when the windows were filled (FLUSHDOUBT SR10861).
+    losses: u32,
     slots: alloc::vec::Vec<unafs::readahead::ReadAheadCache>, #[cfg(all(target_arch = "x86_64", feature = "wc"))] seen: u64, // UNAFSWRITE (B825): the `splitwrite::RA_GEN` these windows were filled under
 }
 
 impl RaSet {
     fn new(window: u64) -> Self {
-        Self { window, slots: alloc::vec::Vec::new(), #[cfg(all(target_arch = "x86_64", feature = "wc"))] seen: 0 }
+        Self { window, losses: 0, slots: alloc::vec::Vec::new(), #[cfg(all(target_arch = "x86_64", feature = "wc"))] seen: 0 }
     }
 
     fn window_sectors(&self) -> u64 {
@@ -3329,6 +3368,16 @@ impl RaSet {
 
     fn invalidate(&mut self) {
         self.slots.iter_mut().for_each(|s| s.invalidate());
+    }
+
+    /// FLUSHDOUBT (SR10861). A write replaces its sectors in every window (or empties them all, when it failed); a reset of the
+    /// disk with unflushed writes in it, and a failed flush, empty them all: what is read next comes from the disk.
+    fn of_disk(&mut self, handle: block::BlockHandle) {
+        let now = block::losses(handle);
+        if now != self.losses {
+            self.losses = now;
+            self.invalidate();
+        }
     }
 
     fn write_through(&mut self, lba: u64, data: &[u8]) {
@@ -4769,7 +4818,7 @@ pub mod splitwrite {
     /// uses (`SdSectorDevice::open_on`, `BlockAdapter::for_partition`). `false` on any refusal, also when it opened another disk than the mount's.
     fn write_phase(s: &StagedCommit, handle: block::BlockHandle, span: &PartitionSpan, disk: Option<crate::fs::mountcache::DiskId>) -> bool {
         match SdSectorDevice::open_on(handle) {
-            Ok(dev) if dev.disk != disk => false, Ok(dev) => super::rawrote::write_noted(s, dev, span, RA_GEN.load(Ordering::Acquire) + 1), // F39UNAFSLOCK (B1098): the phase's sector spans noted for ra_sync (file tail)
+            Ok(dev) if dev.disk != disk => false, Ok(dev) => super::rawrote::write_noted(s, SdSectorDevice { phase: true, ..dev }, span, RA_GEN.load(Ordering::Acquire) + 1), // F39UNAFSLOCK (B1098): the phase's sector spans noted for ra_sync (file tail)
             Err(_) => false,
         }
     }
@@ -5788,7 +5837,7 @@ pub fn nvme_read_leg(lba: u64, out: &mut [u8]) -> bool {
 fn nvme_lba_open(dev: &block::BlockDeviceInfo) -> Result<SdSectorDevice, MountError> {
     let k = block::nvme_sector_shift().ok_or(MountError::BadSectorSize(dev.block_size))?;
     let sectors = dev.num_blocks.checked_shl(k).ok_or(MountError::BadSectorSize(dev.block_size))?;
-    Ok(SdSectorDevice { handle: block::BlockHandle::Nvme, sectors, disk: None, ro: false, ra: RaSet::new(ra_window(block::BlockHandle::Nvme)) })
+    Ok(SdSectorDevice { handle: block::BlockHandle::Nvme, sectors, disk: None, ro: false, phase: false, ra: RaSet::new(ra_window(block::BlockHandle::Nvme)) })
 }
 
 /// NVME4KN: every UnaFS volume on a k > 0 namespace, in GPT entry order, as 512 B view spans.
@@ -8624,8 +8673,9 @@ fn met_busy(e: &MountError) -> bool {
     matches!(e, MountError::Busy) || format!("{e:?}").contains(SECTOR_BUSY)
 }
 
-/// `tests diskslow` (SR10840): a file saved on the root while one command of the save is lost by the disk: the save answers
-/// Ok and the file reads back from the disk after a fresh mount. `""` = right.
+/// `tests diskslow` (SR10840): a file saved on the root while one command of the save is lost by the disk. FLUSHDOUBT (SR10861):
+/// a save that says Ok reads back after a fresh mount; one that lost a command after its first write says it failed (some
+/// round must) and leaves one whole version, and the next save works. `""` = right.
 #[cfg(all(target_arch = "x86_64", feature = "witness", any(feature = "ahci", feature = "nvme")))]
 pub fn diskslow_file_leg() -> &'static str {
     const LEAF: &str = "diskslow.tmp";
@@ -8638,7 +8688,8 @@ pub fn diskslow_file_leg() -> &'static str {
     });
     let Ok(Some((var, id))) = made else { return "skip(no-file)" };
     let mut why = "";
-    let mut met = 0;
+    let (mut met, mut told) = (0, 0);
+    let mut last = [0u8; 6000];
     // The lost command is the save's first, then one further on, until a save ends before it is reached: data, maps, the
     // root record and the two flushes are all lost once in some round.
     for n in 1..=60u8 {
@@ -8646,15 +8697,28 @@ pub fn diskslow_file_leg() -> &'static str {
         let (saved, reached) = crate::drivers::diskcmd::inject::miss_after(n as u32 - 1, || matches!(with_unafs(|fs| fs.write_data(id, 0, &body)), Ok(Ok(()))));
         met += reached as u32;
         force_remount();
-        let same = matches!(with_unafs(|fs| fs.read_data(id, 0, body.len() as u64)), Ok(Ok(d)) if d == body);
-        if !saved || !same {
-            why = if saved { "saved-and-lost" } else { "not-saved" };
+        let now = with_unafs(|fs| fs.read_data(id, 0, body.len() as u64)).ok().and_then(|r| r.ok()).unwrap_or_default();
+        why = match (saved, now == body, now == last || (n == 1 && now.is_empty())) {
+            (true, false, _) => "saved-and-lost",
+            (false, _, _) if !reached => "not-saved",
+            (false, false, false) => "torn",
+            _ => why,
+        };
+        if !saved && why.is_empty() {
+            told += 1;
+            if !matches!(with_unafs(|fs| fs.write_data(id, 0, &body)), Ok(Ok(()))) {
+                why = "no-save-after";
+            }
         }
+        last = body;
         if !why.is_empty() || !reached {
             break;
         }
     }
-    serial_println!("[diskslow] file leg: {} saves, each with one command lost", met);
+    if why.is_empty() && told == 0 {
+        why = "never-told";
+    }
+    serial_println!("[diskslow] file leg: {} saves, each with one command lost; {} said that they failed", met, told);
     let _ = with_unafs(|fs| fs.unlink(var, LEAF));
     why
 }
@@ -8675,4 +8739,41 @@ pub fn disksick_sector(b: &mut [u8; 512]) -> Option<u64> {
 #[cfg(all(target_arch = "x86_64", feature = "witness", not(feature = "wc"), any(feature = "ahci", feature = "nvme")))]
 pub fn disksick_sector(_: &mut [u8; 512]) -> Option<u64> {
     None
+}
+
+/// `tests disksick` (FLUSHDOUBT SR10861), on a device of its own over the root's disk, with the mount held: the partition's first
+/// block is written with the bytes it has. `(what a flush says after a write that needed a reset, where the next read comes from)`.
+#[cfg(all(target_arch = "x86_64", feature = "witness", any(feature = "ahci", feature = "nvme")))]
+pub fn disksick_leg() -> (&'static str, &'static str) {
+    use crate::drivers::diskcmd::inject;
+    let mut b = [0u8; 512];
+    let Some(lba) = disksick_sector(&mut b) else { return ("skip", "skip") };
+    with_unafs(|fs| {
+        let mut d = SdSectorDevice::open_on(fs.device().sector_device().handle).ok()?;
+        let mut block = alloc::vec![0u8; 4096];
+        d.read_sectors(lba, &mut block).ok()?;
+        d.flush().ok()?;
+        let fills = |d: &mut SdSectorDevice| {
+            let n = TX_FILLS.load(Ordering::Relaxed);
+            let mut back = alloc::vec![0u8; 4096];
+            let same = d.read_sectors(lba, &mut back).is_ok() && back == block;
+            (same, TX_FILLS.load(Ordering::Relaxed) - n)
+        };
+        let resident = fills(&mut d) == (true, 0);
+        let wrote = inject::miss(1, false, || d.write_sectors(lba, &block)).is_ok();
+        let after_write = fills(&mut d) == (true, 1);
+        let first = d.flush().is_err();
+        let second = d.flush().is_ok();
+        let warm = fills(&mut d).0 && fills(&mut d) == (true, 0);
+        let missed = inject::miss(1, false, || d.flush()).is_err();
+        let after_flush = fills(&mut d) == (true, 1);
+        let end = d.flush().is_ok();
+        Some((
+            if wrote && first && second && missed && end { "told" } else { "FAIL" },
+            if resident && after_write && warm && after_flush { "disk" } else { "FAIL" },
+        ))
+    })
+    .ok()
+    .flatten()
+    .unwrap_or(("FAIL(no-device)", "skip"))
 }

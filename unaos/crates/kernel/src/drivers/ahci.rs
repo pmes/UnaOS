@@ -495,6 +495,9 @@ fn issue_f(p: &AhciPort, cmd: u8, feat: u8, lba: u64, count: u16, bytes: usize, 
     // DISKSLOW (SR10840): a miss is recovered from and the same command issued once more, all inside the caller's loan
     // and, DISKBOUND (SR10860), inside the call's one bound.
     let (h, kind) = (dongle::health(p.port), kind_of(cmd, write));
+    if write {
+        h.wrote();
+    }
     for attempt in 1..=diskcmd::attempts(kind) {
         if dongle::marked(p.port) {
             dongle::refused_marked(p.port, cmd);
@@ -503,6 +506,9 @@ fn issue_f(p: &AhciPort, cmd: u8, feat: u8, lba: u64, count: u16, bytes: usize, 
         match issue_once(p, cmd, feat, lba, count, bytes, write, diskcmd::inject::hide()) {
             Ok(()) => {
                 h.answered();
+                if kind == Kind::Flush {
+                    h.flushed();
+                }
                 return Ok(());
             }
             Err(Fail::Answered) => {
@@ -567,6 +573,7 @@ fn recover(p: &AhciPort) -> Result<(), (&'static str, bool)> {
     let until = p.until.first(diskcmd::RECOVER_MS);
     let h = dongle::health(port);
     h.leave(); // until it is back
+    h.reset();
     pw32(abar, port, P_CMD, pr32(abar, port, P_CMD) & !PCMD_ST);
     wait_ms(until.of(T_PORT_MS), || pr32(abar, port, P_CMD) & PCMD_CR == 0);
     pw32(abar, port, P_CMD, pr32(abar, port, P_CMD) | PCMD_FRE); // the device's first FIS after the reset must land
@@ -1156,7 +1163,7 @@ fn ata_error_names(err: u8) -> &'static str {
     }
 }
 
-/// AHCIROOT: `FLUSH CACHE EXT` on the disk at registry index `port_ix`. Bounded by `diskcmd::CALL_MS`;
+/// AHCIROOT: `FLUSH CACHE EXT` on the disk at registry index `port_ix`. Bounded by `diskcmd::CALL_MS`, never sent twice;
 /// a failure is printed by [`issue`] with the error register decoded.
 #[cfg(feature = "ahciroot")]
 pub(crate) fn flush_at(port_ix: usize) -> Result<(), PortErr> {
@@ -1230,6 +1237,11 @@ pub mod dongle {
 
     pub(super) fn health(port: u8) -> &'static Health {
         diskcmd::health((port & 31) as usize)
+    }
+
+    /// FLUSHDOUBT (SR10861): how often the disk on `port` was reset with writes that no flush had covered.
+    pub fn lost(port: u8) -> u32 {
+        health(port).lost()
     }
 
     /// What [`super::recover`] came to, on one line. `true`: the port is back.

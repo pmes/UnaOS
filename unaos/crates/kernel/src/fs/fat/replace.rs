@@ -414,11 +414,13 @@ pub(crate) struct FatSwapVol<'a> {
     /// R14: why the old chain was NOT freed after the publish (`publish-lost` = the read-back under DIR found the
     /// slot naming the old chain again; `readback-failed` = that read failed).
     lost: Option<&'static str>,
+    /// `block::losses` before this swap wrote anything (FLUSHDOUBT SR10861).
+    since: u32,
 }
 
 impl<'a> FatSwapVol<'a> {
     pub(crate) fn new(fs: &'a FatFs) -> Self {
-        FatSwapVol { fs, at: None, old: None, published: false, new_first: 0, new_chain: Vec::new(), leaked: false, deferred: false, ns: None, adm: None, lost: None }
+        FatSwapVol { fs, at: None, old: None, published: false, new_first: 0, new_chain: Vec::new(), leaked: false, deferred: false, ns: None, adm: None, lost: None, since: crate::drivers::block::losses(super::handle_of(fs.source)) }
     }
 
     /// `(leaked, deferred)`; consumes the volume, which releases the NAMESPACE hold if one is still held.
@@ -582,7 +584,7 @@ impl ChainVolume for FatSwapVol<'_> {
     }
 
     fn barrier(&mut self) -> Result<(), Fault<FatError>> {
-        barrier_of(self.fs.source)
+        barrier_of(self.fs.source, self.since)
     }
 
     fn publish_if(&mut self, at: SlotAt, old: EntryFacts, first: u32, size: u32) -> Result<Publish, Fault<FatError>> {
@@ -675,8 +677,11 @@ pub(crate) fn barrier_kind_of(source: BlockSource) -> BarrierKind {
     }
 }
 
-fn barrier_of(source: BlockSource) -> Result<(), Fault<FatError>> {
-    match crate::drivers::block::barrier(super::handle_of(source)) {
+/// `since`: `block::losses` before the first write this barrier is for (FLUSHDOUBT SR10861).
+fn barrier_of(source: BlockSource, since: u32) -> Result<(), Fault<FatError>> {
+    let disk = super::handle_of(source);
+    match crate::drivers::block::barrier(disk) {
+        Ok(_) if crate::drivers::block::losses(disk) != since => Err(dev(FatError::Io)),
         Ok(_) => Ok(()),
         Err(crate::drivers::block::BlockError::Busy) => Err(Fault::Busy),
         Err(_) => Err(dev(FatError::Io)),
