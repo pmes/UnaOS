@@ -3234,13 +3234,11 @@ pub fn focus_changed(asid: u64) {
             // raised in (1); compat rows are INCLUDED even though they are also exempt, so that the
             // FV-EXEMPT contradiction below stays at zero by construction rather than by luck.
             let mut floor = u32::MAX;
-            for i in 0..t.rows.len() {
-                let r = &t.rows[i];
-                if !r.used || r.z == PARKED_Z || is_kernel_owner(r.owner_asid) {
-                    continue;
-                }
-                if r.z < floor {
-                    floor = r.z;
+            for r in t.rows.iter() {
+                // A layer's or the modal row's z has a bit above every window's (`layers.rs`): with only a banner up the floor
+                // went there, and every program window opened afterwards lay below the desktop, not drawn (SR10994).
+                if r.used && r.z != PARKED_Z && r.z < t.next_z && !is_kernel_owner(r.owner_asid) {
+                    floor = floor.min(r.z);
                 }
             }
             // Live z's are `wrapping_add(1).max(1)` and therefore `>= 1`, so `floor - 1` cannot
