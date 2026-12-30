@@ -68,6 +68,10 @@ impl Meter {
         self.bytes.set(self.bytes.get().saturating_add(n));
         if self.bytes.get() > self.budget.max_bytes { Err(Refusal::Over(Over::Bytes)) } else { Ok(()) }
     }
+    /// Whether `n` bytes that are held for a moment, and let go before the next such, are there beside what is kept (LEDGER SR2112).
+    pub fn fits(&self, n: u64) -> Result<(), Refusal> {
+        if self.bytes.get().saturating_add(n) > self.budget.max_bytes { Err(Refusal::Over(Over::Bytes)) } else { Ok(()) }
+    }
     /// An instance of `records` partial records is about to be read.
     pub fn visit(&self, records: usize) -> Result<(), Refusal> {
         self.hold(KEPT)?;

@@ -138,20 +138,17 @@ fn tiles_that_share_their_tables_are_read() {
     });
 }
 
-/// SR2107: 16 MiB of JPEG tables are copied and read again for each of 65,536 tiles of 8 by 8: a terabyte, of a file of 17 MB. The
-/// budget's work counts what the tiles name and make, not the tables.
+/// SR2107: 16 MiB of JPEG tables would be copied and read again for each of 65,536 tiles of 8 by 8: a terabyte, of a file of 17 MB. They are
+/// work like the tiles' own bytes, and refused.
 #[test]
-#[ignore = "red: LEDGER SR2107"]
 fn a_tables_bytes_are_counted_for_every_tile() {
     within("a_tables_bytes_are_counted_for_every_tile", 20, 128, || jpeg_tiles(2048, 16 << 20), |b| {
-        let _ = tiff::decode(b, &still_core::Budget::for_host());
+        assert_eq!(tiff::decode(b, &still_core::Budget::for_host()), Err(still_core::Error::TooLarge));
     });
 }
 
-/// SR2107: four million tiles of one pixel, and a directory of 60,000 entries gone over for each of them (the predictor's tag is looked
-/// for at every tile, and is not there).
+/// SR2107: four million tiles of one pixel and a directory of 60,000 entries, gone over once and not for each of them. It is a picture, and is read.
 #[test]
-#[ignore = "red: LEDGER SR2107"]
 fn a_directory_is_not_gone_over_for_every_tile() {
     let make = || {
         let (side, extra) = (2000u32, 60_000);
@@ -160,10 +157,10 @@ fn a_directory_is_not_gone_over_for_every_tile() {
         let one = |t, v| (t, 4, 1, v);
         let mut e = vec![one(256, side), one(257, side), one(258, 8), one(259, 1), one(262, 1), one(277, 1), one(322, 1), one(323, 1), (324, 3, n, at), (325, 3, n, at), one(284, 1)];
         e.extend((0..extra).map(|_| one(65_000, 0)));
-        tiff_of(&e, &1u16.to_le_bytes().repeat(n as usize)) // every tile: one byte, at 1
+        tiff_of(&e, &1u16.to_le_bytes().repeat(n as usize)) // every tile: one byte, the file's second
     };
     within("a_directory_is_not_gone_over_for_every_tile", 20, 128, make, |b| {
-        let _ = tiff::decode(b, &still_core::Budget::for_host());
+        assert_eq!(tiff::decode(b, &still_core::Budget::for_host()).map(|i| (i.width, i.rgba[0])), Ok((2000, b'I')));
     });
 }
 

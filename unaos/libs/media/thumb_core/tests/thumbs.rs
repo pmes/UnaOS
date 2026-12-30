@@ -223,7 +223,7 @@ fn amberthumbs_sound_2h_strip_reads_its_windows_only() {
     let src = Probe::new(snd, u64::MAX, f.clone());
     let t = make(Kind::Sound, src.clone(), &Caps::HOST, &f, &mut TestHost::new());
     let (read, reads) = (src.bytes.load(Relaxed), src.reads.load(Relaxed));
-    let Thumb::Strip { peaks, length_ns } = t else { panic!("{t:?}") };
+    let Thumb::Strip { peaks, length_ns, window_us: 250_000 } = t else { panic!("{t:?}") };
     println!("MEASURE sound {total} B: {} windows after {read} B in {reads} reads, length {length_ns:?}", peaks.len());
     assert_eq!(peaks.len(), Caps::HOST.windows as usize);
     let secs = length_ns.unwrap() / 1_000_000_000;
@@ -255,22 +255,22 @@ fn thumbsound_opus_vorbis_and_flac_show_something() {
     let run = |rel: &str, caps: &Caps| {
         let src = Probe::new(bytes_of(read(&format!("{dir}{rel}"))), u64::MAX, flag());
         let t = make(Kind::Sound, src.clone(), caps, &flag(), &mut TestHost::new());
-        println!("MEASURE {rel} of {} B: {} B read in {} reads: {}", src.len(), src.bytes.load(Relaxed), src.reads.load(Relaxed), match &t { Thumb::Strip { peaks, length_ns } => format!("{} windows, {length_ns:?}", peaks.len()), o => format!("{o:?}") });
+        println!("MEASURE {rel} of {} B: {} B read in {} reads: {}", src.len(), src.bytes.load(Relaxed), src.reads.load(Relaxed), match &t { Thumb::Strip { peaks, length_ns, .. } => format!("{} windows, {length_ns:?}", peaks.len()), o => format!("{o:?}") });
         (t, src.bytes.load(Relaxed), src.len())
     };
     for rel in ["lossy/chromium-bear-opus.ogg", "lossy/chromium-sfx.ogg"] {
         let (t, read, len) = run(rel, &Caps::HOST);
-        let Thumb::Strip { peaks, length_ns: Some(ns) } = t else { panic!("{rel}: {t:?}") };
+        let Thumb::Strip { peaks, length_ns: Some(ns), .. } = t else { panic!("{rel}: {t:?}") };
         assert_eq!(peaks.len(), Caps::HOST.windows as usize);
         assert!(ns > 100_000_000 && peaks.iter().any(|&p| p > 0), "{rel}: {ns}");
         assert!(read <= len + 5 * 32 * 1024, "{rel}: the file once and its opening, {read} of {len}");
     }
     // Under the budget at 8 MB, over it at the host's: all its windows, then as many as 4 MB buys, spread the same way.
     let (all, _, _) = run("flac/subset-35.flac", &Caps { sound_bytes: 64 << 20, ..Caps::HOST });
-    let Thumb::Strip { peaks, length_ns } = all else { panic!() };
+    let Thumb::Strip { peaks, length_ns, .. } = all else { panic!() };
     assert_eq!(peaks.len(), 40);
     let (few, read, len) = run("flac/subset-35.flac", &Caps::HOST);
-    let Thumb::Strip { peaks: some, length_ns: same } = few else { panic!("{few:?}") };
+    let Thumb::Strip { peaks: some, length_ns: same, .. } = few else { panic!("{few:?}") };
     assert!(len > Caps::HOST.sound_bytes && read <= Caps::HOST.sound_bytes, "{read} of {len}");
     assert!((strip::FEWEST as usize..40).contains(&some.len()) && same == length_ns, "{}", some.len());
     // Too little even for the fewest: its length, never nothing.

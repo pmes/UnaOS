@@ -18,7 +18,33 @@ without them at opt-level 2.
 | SR2085 | a zip's stated sizes and counts | HOLDS for deflated entries, data descriptors and ZIP64; a stored entry is copied first (SR2110) |
 | SR2086 | a photo's tiles counted together | HOLDS (its bytes are held by thumb_core's one counted door besides) |
 
-## The findings
+## What was cured after the read, and what it is held to
+
+Each cure's go-red is in `gored.txt`.
+
+| row | cure | asked before | tests |
+|---|---|---|---|
+| SR2106 | net/mod.rs `read_within`: a sheet 10 MiB, a script 4, a saved part 10, a picture 64; media/leave.rs `pieces`: a film's part to its own end and the film cache's 1 GiB, on disk; a text track 10 MiB | a stated length before a byte, each piece before it is kept | sizes_roads.rs, 13; chrome/host.rs, 1 |
+| SR2107 | tiff.rs: the JPEG tables are work once a tile; three tags read once | the first tile | sizes_still.rs, 2 and a control |
+| SR2108 | hevc.rs: no queue in the adapter, `HevcDecoder::within` | the next picture | sizes_heic.rs, 2: 27 pictures in, 27 out in order |
+| SR2109 | dpb.rs `MAX_POC` 2^29 | the picture | sizes_hevc.rs, 16,388 pictures |
+| SR2110 | read.rs: lengths compared | the copy | sizes_zip.rs, 1 |
+| SR2112 | `Meter::fits`, 8,192 bytes a co-edge, one face at a time; the worst loop holds between 5,120 and 6,144 | the walk | sizes_step.rs, 3 |
+| SR2114 | `heic_tile`: (w + 64)(h + 64) pixels of the box, 48 bytes each | the first plane | sizes_heic.rs, 2 |
+| SR2115 | `Thumb::Strip::window_us` | - | sizes_thumb.rs |
+| SR2116 | words.rs lists `Over` | - | words.rs |
+
+Open: SR2111 and SR2113 (the bench's files), SR2117 (below), SR2079.
+
+- SR2117, the pictures of one page together: fifty lazy ones, each a file of 6 MiB and 1,024 by 1,024 decoded, on loopback: 877 MiB at the most, 640 kept
+  (a second run 910). `request_lazy` starts a thread for each at once, and the store is a map with no end but the page's.
+- A HEIC past its box: Facet says "heic: unsupported: a picture larger than the budget's pixels (HEVC-BUDGET)". Recalled, not measured: no phone or program is
+  known to write such a file; the box is the picture's size by ISO/IEC 23008-12, and thumb_core and libheif compare the two.
+- `Thumb` is in no golden, message or file: `thumb_core::Cache` is memory. Its matches: strip.rs, lib.rs, Matrix's thumbs.rs twice and remake_cost.rs, and the
+  crate's own tests; each compiles.
+- A good STEP file of 65,538 faces is 94 MB of text and is read in a sixteenth of every limit; a million faces at once was not run.
+
+## The findings, as they were read
 
 | row | severity | where | hostile input | what happens | cure in words |
 |---|---|---|---|---|---|

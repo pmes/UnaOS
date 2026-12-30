@@ -59,3 +59,5 @@ fn a_small_answer_a_page_does_not_read_is_held() {
 fn an_answer_a_page_does_not_read_waits() {
     within("an_answer_a_page_does_not_read_waits", 40, 192, Vec::new, |_| unread("/endless", 20));
 }
+
+mod loopback; // SR1885: no request leaves this computer
