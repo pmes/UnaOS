@@ -303,21 +303,15 @@ fn parse_said(p: &str, text: &[u8]) -> Result<PrefTree, prefs_core::ParseError> 
 /// The domains in `<home>/settings` (a `<d>.new` alone counts: its swap was interrupted). `Err` = the volume refused the
 /// listing (an absent folder is an empty list).
 fn domains_on_volume(own: &Owner) -> Result<Vec<String>, crate::fs::vfs::VfsError> {
-    let mut v: Vec<String> = Vec::new();
-    match store_mt().read_dir(&own.dir()) {
-        Err(crate::fs::vfs::VfsError::NoSuchPath) => {} // no settings folder yet (no volume yet is a refusal, as in `read_got`)
-        Err(e) => return Err(e), // BUSYKERNEL (SR10235): unreadable is not "no domains"
-        Ok(ents) => for e in ents {
-            if !matches!(e.kind, crate::fs::vfs::NodeKind::File) {
-                continue;
-            }
-            let d = e.name.strip_suffix(".new").unwrap_or(&e.name);
-            if prefs_core::files::valid_domain(d) && !v.iter().any(|x| x == d) {
-                v.push(String::from(d));
-            }
-        },
+    let mt = store_mt();
+    match mt.read_dir(&own.dir()) {
+        Err(crate::fs::vfs::VfsError::NoSuchPath) => Ok(Vec::new()), // no settings folder yet (no volume yet is a refusal, as in `read_got`)
+        Err(e) => Err(e), // BUSYKERNEL (SR10235): unreadable is not "no domains"
+        Ok(ents) => {
+            let files = ents.iter().filter(|e| matches!(e.kind, crate::fs::vfs::NodeKind::File)).map(|e| &e.name[..]);
+            Ok(prefs_core::files::listed(files, |n| mt.stat(&own.file(n)).is_ok()))
+        }
     }
-    Ok(v)
 }
 
 /// Why [`read_domain`] refused: the volume refused a READ of the named file (worth the one re-read), or the domain did not parse.

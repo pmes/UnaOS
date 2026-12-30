@@ -154,7 +154,7 @@ static SURF_AT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsiz
 fn surf() -> &'static mut [u32] { super::super::metrics::login_surf(&SURF_AT, super::super::metrics::size(W) * super::super::metrics::size(H())) } // SECREVIEW F1: grows with the live scale (was sized once, then sliced at the new scale)
 
 #[derive(Clone, Copy, PartialEq)]
-enum State {
+pub(crate) enum State {
     Closed,
     /// The form is up (log in only since LOGIN13 M1; a user is created by root's `adduser`).
     Open,
@@ -176,8 +176,8 @@ enum Focus {
     Old,
 }
 
-struct Form {
-    state: State,
+pub(crate) struct Form {
+    pub(crate) state: State,
     focus: Focus,
     name: [u8; FIELD_MAX],
     name_len: usize,
@@ -194,12 +194,12 @@ struct Form {
     chg: u8,
     old: [u8; FIELD_MAX],
     old_len: usize,
-    message: &'static str,
+    pub(crate) message: &'static str,
     /// The screen was drawn with a real `wm` window (else headless).
     windowed: bool,
 }
 
-static FORM: crate::sync::Mutex<Form> = crate::sync::Mutex::new(Form {
+pub(crate) static FORM: crate::sync::Mutex<Form> = crate::sync::Mutex::new(Form {
     state: State::Closed,
     focus: Focus::Name,
     name: [0; FIELD_MAX],
@@ -218,7 +218,7 @@ static FORM: crate::sync::Mutex<Form> = crate::sync::Mutex::new(Form {
 static WIN: AtomicU32 = AtomicU32::new(wm::WIN_NONE);
 static OPENED_ONCE: AtomicBool = AtomicBool::new(false);
 /// Set for the fixture's duration: `open` never names a surface (see the module doc).
-static HEADLESS: AtomicBool = AtomicBool::new(false);
+pub(crate) static HEADLESS: AtomicBool = AtomicBool::new(false);
 /// Sessions opened through this screen (a counter for the witness).
 static LOGINS: AtomicU32 = AtomicU32::new(0);
 /// LOGINCLOSE — how many times [`heal_if_row_gone`] has put a stranded screen back (a counter for the
@@ -343,7 +343,7 @@ fn cu_form() -> bool {
     FORM.lock().state == State::CreateUser
 }
 
-fn setpw_form() -> bool {
+pub(crate) fn setpw_form() -> bool {
     FORM.lock().state == State::SetPw
 }
 
@@ -613,7 +613,7 @@ pub fn open_once() {
     open();
 }
 
-fn open() {
+pub(crate) fn open() {
     open_as(State::Open);
 }
 
@@ -730,7 +730,7 @@ fn open_as(state: State) {
     crate::splash::hold_release("first-screen"); #[cfg(target_arch = "x86_64")] { let _ = crate::video::wm::fbdirect::expose_all("screen-open"); } // FBDIRECT (B536): the screen is up and the splash released — every direct-paint rect still on the glass (the stage word, an OVER line, a PUMPWEDGE/TESTWATCH band) is handed back to the compositor once. SPLASH2 M3: the first real screen (setter / create-user / login) is PAINTED — the splash gives the glass up now
 }
 
-fn take_down() {
+pub(crate) fn take_down() {
     LOCKED.store(false, Ordering::Relaxed); // SCREENLOCK: the locked mode ends with the row, whichever way it ends
     let id = WIN.swap(wm::WIN_NONE, Ordering::Relaxed);
     if id != wm::WIN_NONE {
@@ -767,10 +767,10 @@ fn close_into_session() {
 /// Log Out comes here too (the crystal's row and the shell's `logout`), and is refused while the store
 /// has nobody to log in as (`users::root_logout_refused`, which prints why).
 /// LOGOUTDESK: set when Log Out swept the desktop; the next login's [`close_into_session`] re-mints the furniture once.
-static SWEPT: AtomicBool = AtomicBool::new(false);
+pub(crate) static SWEPT: AtomicBool = AtomicBool::new(false);
 /// LOGINFLOW2 M3: how many windows the last sweep closed, and how many times a session re-minted the furniture after one.
 static SWEPT_N: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-static REIGNITED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub(crate) static REIGNITED: AtomicU32 = AtomicU32::new(0);
 
 pub fn reopen_after_logout() {
     if let Some(reason) = users::root_logout_reason() {
@@ -1773,133 +1773,39 @@ pub fn sign_in(name: &[u8], password: &[u8]) -> bool {
 }
 /// Both fields, typed.
 #[cfg(feature = "loginst")]
-fn type_in(name: &[u8], password: &[u8]) {
+pub(crate) fn type_in(name: &[u8], password: &[u8]) {
     { let mut f = FORM.lock(); f.name_len = 0; f.pw_len = 0; f.focus = Focus::Name; }
     name.iter().for_each(|&b| { let _ = consume_key(b); });
     let _ = consume_key(b'\t');
     password.iter().for_each(|&b| { let _ = consume_key(b); });
 }
 
-/// BP-security-20's leg: a submit that is right for one person but slow, given up on, and then a wrong password for another.
+/// BP-security-20's hooks: where a test image holds a submit's worker, and how long the form waits for it.
 #[cfg(feature = "loginst")]
 pub mod late {
     use super::*;
     /// A worker whose number is this or later waits after its password check (0 = none waits).
-    static HOLD: AtomicU32 = AtomicU32::new(0);
-    static CHECKED: AtomicU32 = AtomicU32::new(0);
-    pub(super) static ENDED: AtomicU32 = AtomicU32::new(0);
-    pub(super) static BOUND: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(SUBMIT_BOUND_MS);
+    pub(crate) static HOLD: AtomicU32 = AtomicU32::new(0);
+    pub(crate) static CHECKED: AtomicU32 = AtomicU32::new(0);
+    pub(crate) static ENDED: AtomicU32 = AtomicU32::new(0);
+    pub(crate) static BOUND: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(SUBMIT_BOUND_MS);
 
-    fn nap() {
+    pub(crate) fn nap() {
         #[cfg(target_arch = "x86_64")]
         crate::arch::sched::sleep_ms(5);
         #[cfg(target_arch = "aarch64")]
         crate::arch::sched::yield_now();
     }
-    pub(super) fn hold(n: u32) {
+    pub(crate) fn hold(n: u32) {
         CHECKED.store(n, Ordering::Release);
         while n != 0 && (1..=n).contains(&HOLD.load(Ordering::Acquire)) {
             nap();
         }
     }
-    fn wait(bound: u64, f: impl Fn() -> bool) -> bool {
-        let t0 = crate::arch::ms();
-        while !f() {
-            if crate::arch::ms().saturating_sub(t0) > bound {
-                return false;
-            }
-            nap();
-        }
-        true
-    }
-
-    /// The screen is up. `ok` = the late worker opened nothing and the second submit got its own answer.
-    pub fn leg(name: &[u8], password: &[u8], other: &[u8], wrong: &[u8]) -> &'static str {
-        let mut word = "no-turn"; // another fixture kept the worker's core: nothing was tried
-        for _ in 0..6 {
-            let slow = NUMBER.load(Ordering::Acquire) + 1;
-            HOLD.store(slow, Ordering::Release);
-            type_in(name, password);
-            let _ = consume_key(b'\n');
-            if !wait(SUBMIT_BOUND_MS, || CHECKED.load(Ordering::Acquire) == slow) {
-                HOLD.store(0, Ordering::Release);
-                settle();
-                if !is_open() {
-                    return "early"; // it got its turn at the last moment, and signed in
-                }
-                continue;
-            }
-            BOUND.store(0, Ordering::Relaxed);
-            settle(); // the form gives up while the worker waits
-            BOUND.store(SUBMIT_BOUND_MS, Ordering::Relaxed);
-            let gave_up = is_open() && FORM.lock().message == "Could not finish - try again";
-            type_in(other, wrong);
-            let _ = consume_key(b'\n');
-            HOLD.store(slow + 1, Ordering::Release); // the slow one goes on, with the second submit in flight
-            let ended = wait(SUBMIT_BOUND_MS, || ENDED.load(Ordering::Acquire) == slow);
-            submit_drain();
-            HOLD.store(0, Ordering::Release);
-            settle();
-            if users::session_key() != 0 || !is_open() {
-                return "fail";
-            }
-            word = if !gave_up { "not-given-up" } else if !ended { "stuck" } else { "ok" };
-            if FORM.lock().message == "Login failed" {
-                return word;
-            }
-            word = "no-answer"; // the second one had no turn in its 15 s: again
-        }
-        word
-    }
-
-    /// The screen is up with nobody logged in, and is again after it. `name` unlocks, then changes the password, and Log Out
-    /// comes while the worker computes. `ok` = the late outcome left the login screen up, with its keys, and wrote nothing.
-    pub fn logout_leg(name: &[u8], password: &[u8]) -> &'static str {
-        for setpw in [false, true] {
-            let mut turn = false;
-            for _ in 0..6 {
-                if !sign_in(name, password) {
-                    return "no-login";
-                }
-                let up = if setpw { let _ = open_change_password(name); setpw_form() } else { lock() };
-                if !up {
-                    reopen_after_logout();
-                    return "no-form";
-                }
-                let slow = NUMBER.load(Ordering::Acquire) + 1;
-                HOLD.store(slow, Ordering::Release);
-                let feed = |s: &[u8]| s.iter().for_each(|&b| { let _ = consume_key(b); });
-                feed(password);
-                if setpw {
-                    feed(b"\tin-flight-pw\tin-flight-pw");
-                }
-                feed(b"\n");
-                turn = wait(SUBMIT_BOUND_MS, || CHECKED.load(Ordering::Acquire) == slow);
-                reopen_after_logout();
-                HOLD.store(0, Ordering::Release);
-                let ended = !turn || wait(SUBMIT_BOUND_MS, || ENDED.load(Ordering::Acquire) == slow);
-                settle();
-                if !is_open() || users::session_key() != 0 || !consume_key(b'x') {
-                    open(); // nobody is logged in and no screen is up: the rest of the lane needs one
-                    return if setpw { "setpw-down" } else { "unlock-down" };
-                }
-                if !ended {
-                    return "stuck";
-                }
-                if turn {
-                    break; // else another fixture kept the worker's core: again
-                }
-            }
-            if !turn {
-                return "no-turn";
-            }
-        }
-        if users::verify(name, password) { "ok" } else { "written" }
-    }
 }
 /// Return, and its answer.
 #[cfg(feature = "loginst")]
-fn enter() {
+pub(crate) fn enter() {
     let _ = consume_key(b'\n');
     settle();
 }
@@ -2021,13 +1927,6 @@ pub fn fixture_form_is(name: &[u8], password: bool) -> bool {
 
 /// LOGIN13 M3 fixture (`loginst`): put the screen back where the rest of the battery expects it — no
 /// row, console resumed, form `Closed` (a login leaves it `Session`, which no later leg starts from).
-/// LOGIN14 fixture: the set-password form is up for `name`.
-#[cfg(feature = "loginst")]
-pub fn fixture_setpw_for(name: &[u8]) -> bool {
-    let f = FORM.lock();
-    f.state == State::SetPw && f.name_len == name.len() && f.name[..name.len()] == *name
-}
-
 #[cfg(feature = "loginst")]
 pub fn fixture_reset() {
     take_down();
@@ -2292,43 +2191,8 @@ pub fn boot2_fixture(name: &[u8], password: &[u8]) {
         ":: FIRSTBOOT-LOGIN: user={} screen_first={} root_wrong={} wrong={} opened={} desktop_bare={} -> {} ::",
         core::str::from_utf8(name).unwrap_or("?"), screen_first, if root_refused { "refused" } else { "ACCEPTED" }, if wrong_refused { "refused" } else { "ACCEPTED" }, opened, reignited, if ok { "PASS" } else { "FAIL —" }
     );
-}
-
-/// LOGINFLOW2 M2 (LOGOUTUI M4) fixture (`loginst`): (1) a refused Log Out's alert opens and OK/Enter closes it
-/// (`:: LOGOUTUI: close=ok`); (2) an accepted Log Out (session open as `name`) puts the screen back over an empty
-/// desktop, and logging in again re-mints the furniture. Registered in `tests` as "logout".
-#[cfg(feature = "loginst")]
-pub fn logout_fixture(name: &[u8], password: &[u8]) {
-    let was = HEADLESS.swap(true, Ordering::Relaxed);
-    let mut nb = [0u8; users::NAME_MAX];
-    // 1 — the refused Log Out's alert
-    FORM.lock().state = State::Closed;
-    let dwas = crate::video::dialog::headless(true); // DIALOG2: the refusal is the alert widget now — model-only here
-    refused_alert("no-users");
-    let alert_up = crate::video::dialog::is_up() && !is_open();
-    let passes = !consume_key(b'\n'); crate::video::dialog::answer(crate::video::dialog::Answer::Default); // the screen takes nothing; OK closes the alert
-    let alert_closed = passes && !is_open() && !crate::video::dialog::is_up();
-    crate::video::dialog::headless(dwas);
-    FORM.lock().state = State::Closed;
-    // 2 — the accepted Log Out round trip
-    let _ = users::logout();
-    let in_ok = users::login(name, password).is_ok();
-    let r0 = REIGNITED.load(Ordering::Relaxed);
-    reopen_after_logout();
-    let screen_back = is_open() && users::whoami(&mut nb).is_none() && SWEPT.load(Ordering::Relaxed);
-    let feed = |s: &[u8]| { for &b in s { let _ = consume_key(b); } };
-    feed(name); let _ = consume_key(b'\t'); feed(password); enter();
-    let back_in = !is_open() && matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == name);
-    let furniture = REIGNITED.load(Ordering::Relaxed).wrapping_sub(r0) == 1 && !SWEPT.load(Ordering::Relaxed) && crate::loginfurn::nothing_posted(); // LOGINFURN (R88): relogin is BARE too
-    let _ = users::logout();
-    take_down();
-    FORM.lock().state = State::Closed;
-    HEADLESS.store(was, Ordering::Relaxed);
-    let ok = alert_up && alert_closed && in_ok && screen_back && back_in && furniture;
-    serial_println!(
-        ":: LOGOUT: alert_open={} alert_ok_closes={} session={} screen_back_empty={} relogin={} desktop_bare={} -> {} ::",
-        alert_up, alert_closed, in_ok, screen_back, back_in, furniture, if ok { "PASS" } else { "FAIL —" }
-    );
+    users::logout(); // r44: it ends with nobody signed in, as the fixtures after it expect
+    fixture_reset();
 }
 
 /// GLASSEYES (B343) — set by [`shot_lock`] when the shot verb itself put the lock screen up, so [`shot_release`]
@@ -2605,14 +2469,14 @@ static DONE: crate::sync::Mutex<Option<Done>> = crate::sync::Mutex::new(None);
 static BUSY: AtomicBool = AtomicBool::new(false);
 static BUSY_T0_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 /// The longest a submit may be on the worker before the form is released (adduser + two KDFs measured 2.2 s).
-const SUBMIT_BOUND_MS: u64 = 15_000;
+pub(crate) const SUBMIT_BOUND_MS: u64 = 15_000;
 /// BP-security-20: the submit the form waits for, `number << 1 | begun`; 0 = none. Only the live number's worker may begin
 /// what lasts (a session, a written password), and only its outcome is applied. Once begun, the form waits it out.
 static LIVE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 /// The live submit opens a session when it is right (a sign-in, not an unlock or a password change).
 static OPENS: AtomicBool = AtomicBool::new(false);
 /// The last number given.
-static NUMBER: AtomicU32 = AtomicU32::new(0);
+pub(crate) static NUMBER: AtomicU32 = AtomicU32::new(0);
 
 fn live(n: u32) -> bool {
     LIVE.load(Ordering::Acquire) >> 1 == n as u64
@@ -2871,6 +2735,10 @@ pub fn submit_drain() { crate::video::lock::service(); civil_tick(); // CLOCKPAI
 /// DESKTOPBUILT (B387): how many windows the last sweep closed (Log Out's LOGOUTDESK sweep; nothing else sweeps).
 pub fn swept_n() -> u32 {
     SWEPT_N.load(Ordering::Relaxed)
+}
+#[cfg(feature = "loginst")]
+pub fn swept_none() {
+    SWEPT_N.store(0, Ordering::Relaxed);
 }
 
 // ── DIALOG2 (rmbp-ledger B404, MACPARITY row 33) — the login screen's POWER ROW ─────────────────────────────────

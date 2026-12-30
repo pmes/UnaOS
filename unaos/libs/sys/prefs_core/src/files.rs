@@ -72,6 +72,22 @@ pub fn valid_domain(d: &str) -> bool {
     crate::valid_segment(d)
 }
 
+/// The domains a listing of the settings folder names (a `<d>.new` alone counts: its swap was interrupted). A FAT folder
+/// lists `general` as `GENERAL`, and a second domain by that name would be saved over the first one's file (LEDGER
+/// SR10714): a name with no small letter is the small-letter one when the volume `finds` a file by it.
+pub fn listed<'a>(names: impl Iterator<Item = &'a str>, finds: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for n in names {
+        let low = n.to_ascii_lowercase();
+        let n = if n == n.to_ascii_uppercase() && n != low && finds(&low) { low } else { String::from(n) };
+        let d = n.strip_suffix(".new").unwrap_or(&n);
+        if valid_domain(d) && !v.iter().any(|x| x == d) {
+            v.push(String::from(d));
+        }
+    }
+    v
+}
+
 /// The settings pane (or the program) a domain belongs to — the `by` of a write made from Settings.
 pub fn pane_of(domain: &str) -> &'static str {
     match domain {

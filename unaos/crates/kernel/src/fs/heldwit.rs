@@ -7,6 +7,10 @@
 //! ring-3 path door as other people would, and given back by an administrator. One line per leg and one summary line,
 //! `:: HELDHOME: legs=<n> refused=<n> -> PASS ::`. Compiled into test images only.
 
+/// r44 (LEDGER SR10711): the legs over the login screen, and the session a desktop fixture needs.
+#[cfg(all(target_arch = "x86_64", feature = "wc", feature = "loginst", feature = "witness", feature = "tests-at-boot"))]
+mod latewit;
+
 use crate::fs::vfs::{AttrValue, MountTable, NodeKind, KERNEL_PRINCIPAL as K};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -23,6 +27,8 @@ pub fn ensure() {
     use core::sync::atomic::{AtomicBool, Ordering};
     static DONE: AtomicBool = AtomicBool::new(false);
     if !DONE.swap(true, Ordering::AcqRel) {
+        #[cfg(all(target_arch = "x86_64", feature = "wc", feature = "loginst"))]
+        latewit::ensure();
         crate::tests::register_root("heldhome", selftest);
     }
 }

@@ -523,10 +523,7 @@ fn mem_note() -> MemLine {
     let used = crate::allocator::heap_used() as u64;
     let high = (crate::allocator::heap_high() as u64).max(used);
     let furn = furniture_bytes(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] memcensus::at_build(); // MEMLINE2 (B821): the census at every build line (the first is the reference). LINE-NEUTRAL append, code first
-    let first = match MEM_FIRST_HIGH.compare_exchange(0, high.max(1), AcqRel, Acquire) {
-        Ok(_) => high.max(1),
-        Err(v) => v,
-    };
+    let first = MEM_FIRST_HIGH.compare_exchange(0, high.max(1), AcqRel, Acquire).err().unwrap_or(high.max(1));
     let delta = delta_pct(first, high);
     MEM_USED.store(used, Relaxed);
     MEM_HIGH.store(high, Relaxed);
@@ -541,9 +538,9 @@ fn mem_note() -> MemLine {
 /// logout_delta_pct=<n> -> PASS|FAIL :: src=<logout|rebuild> builds=<n> first_high_kb=<n>`.
 pub fn memline_selftest() {
     let builds0 = MEM_BUILDS.load(Acquire);
+    let no = |v: &str| serial_println!(":: MEMLINE: -> {}", v);
     if builds0 == 0 {
-        serial_println!(":: MEMLINE: -> SKIP :: reason=no-desktop-built");
-        return;
+        return no("SKIP :: reason=no-desktop-built");
     }
     // A boot battery's log-ins and log-outs have other fixtures between them, so there the round trip is this fixture's own.
     if memline_logout_refused(builds0) { return; }
@@ -554,21 +551,23 @@ pub fn memline_selftest() {
         teardown("memline");
         build("memline");
         let t0 = crate::arch::ms();
-        while MEM_BUILDS.load(Acquire) == builds0 && crate::arch::ms().saturating_sub(t0) < REBUILD_WAIT_MS {
+        while MEM_BUILDS.load(Acquire) == builds0 {
+            if crate::arch::ms() - t0 >= REBUILD_WAIT_MS {
+                return no("FAIL :: reason=no-build-line"); // r44: never the numbers of a build before it
+            }
             #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
             service(); // no device-service pass off x86: drive the build and its read-back from here
             crate::arch::sched::yield_now();
         }
         "rebuild"
     };
-    let builds = MEM_BUILDS.load(Acquire);
-    let (used, high, furn, delta) = (MEM_USED.load(Relaxed), MEM_HIGH.load(Relaxed), MEM_FURN.load(Relaxed), MEM_DELTA.load(Relaxed)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let (delta, rl) = memcensus::report(MEM_FIRST_HIGH.load(Relaxed), high, delta, src); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let src = rl.as_str(); // MEMLINE2 (B821): the census lines; the delta scored is net of the count-once growth (raw printed beside). MEMLINEREBUILD (B1009): a rebuild scored net of the session's retained set; `src=` carries `retained_kb= leaked_kb=`. LINE-NEUTRAL append, code first
-    let furn_read = furn != u64::MAX;
-    let (high_kb, furn_kb) = (high / 1024, if furn_read { furn / 1024 } else { 0 });
-    let pass = builds > 1 && high > 0 && furn_read && delta < 3;
+    let (builds, first) = (MEM_BUILDS.load(Acquire), MEM_FIRST_HIGH.load(Relaxed));
+    let (used, high, furn, delta) = (MEM_USED.load(Relaxed), MEM_HIGH.load(Relaxed), MEM_FURN.load(Relaxed), MEM_DELTA.load(Relaxed)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let (delta, rl) = memcensus::report(first, high, delta, src); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let src = rl.as_str(); // MEMLINE2 (B821): the census lines; the delta scored is net of the count-once growth (raw printed beside). MEMLINEREBUILD (B1009): a rebuild scored net of the session's retained set; `src=` carries `retained_kb= leaked_kb=`. LINE-NEUTRAL append, code first
+    let (high_kb, furn_kb) = (high / 1024, (furn != u64::MAX).then_some(furn / 1024));
+    let pass = high > 0 && furn_kb.is_some() && delta < 3;
     serial_println!(
         ":: MEMLINE: heap_kb={} high_kb={} furniture_kb={} bar_kb={} under={} logout_delta_pct={} -> {} :: src={} builds={} first_high_kb={}",
-        used / 1024, high_kb, Kb(if furn_read { Some(furn_kb) } else { None }), BAR_KB, (high_kb + furn_kb <= BAR_KB) as u8, delta, if pass { "PASS" } else { "FAIL" }, src, builds, MEM_FIRST_HIGH.load(Relaxed) / 1024
+        used / 1024, high_kb, Kb(furn_kb), BAR_KB, (high_kb + furn_kb.unwrap_or(0) <= BAR_KB) as u8, delta, if pass { "PASS" } else { "FAIL" }, src, builds, first / 1024
     );
 }
 

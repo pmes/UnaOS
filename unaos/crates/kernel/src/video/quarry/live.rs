@@ -3042,19 +3042,21 @@ pub fn hover_selftest() {
         hover_poll();
         (cover, landed)
     };
-    let p0 = HOVER_PAINTS.load(Ordering::Relaxed);
+    let paints = || HOVER_PAINTS.load(Ordering::Relaxed);
     LAST_PTR.store(u64::MAX, Ordering::Relaxed);
+    hover_poll(); // what the pointer lay on before: not counted
+    let p0 = paints();
     let c1 = put(0);
     let h1 = hover_now();
-    let p1 = HOVER_PAINTS.load(Ordering::Relaxed);
+    let p1 = paints();
     hover_poll(); // the pointer did not move: no repaint
-    let p1b = HOVER_PAINTS.load(Ordering::Relaxed);
+    let p1b = paints();
     let c2 = put(1);
     let h2 = hover_now();
-    let p2 = HOVER_PAINTS.load(Ordering::Relaxed);
+    let p2 = paints();
     let c3 = put(2);
     let h3 = hover_now();
-    let p3 = HOVER_PAINTS.load(Ordering::Relaxed);
+    let p3 = paints();
     let rows_ok = h1 == Hover::Tree(0) && p1 - p0 == 1 && p1b == p1;
     let side_ok = h2 == Hover::Side(1) && p2 - p1 == 1;
     let tool_ok = h3 == Hover::Tool(2) && p3 - p2 == 1;

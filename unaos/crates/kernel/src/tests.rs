@@ -122,6 +122,8 @@ impl DiskTurn {
         }
     }
 }
+/// r44: what a fixture needs before it runs, by its name (a session at the desktop); the turn it runs in, if it needs one.
+pub static BEFORE: crate::sync::Mutex<Option<fn(&str) -> Option<DiskTurn>>> = crate::sync::Mutex::new(None);
 /// The turn, for a fixture that must wait for one of [`DISK`] to end first and so asks from its own body (F36, SR10477).
 pub fn disk_turn(name: &str) -> Option<DiskTurn> {
     DiskTurn::wait(name)
@@ -146,6 +148,8 @@ impl Drop for DiskTurn {
 /// folder on no mounted volume cannot hold a name before the run, and nothing is removed from it after.
 fn call(name: &'static str, f: fn()) {
     let _turn = DiskTurn::take(name);
+    let before = *BEFORE.lock();
+    let _seat = before.and_then(|b| b(name));
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
     let _fx = crate::allocator::census::fx_enter(name); // FIXTURERETAIN (B1017), on every road a fixture runs by
     let Some((_, word, leaves)) = WRITES.iter().find(|r| r.0 == name) else { return f() };
@@ -3351,8 +3355,14 @@ fn softydots_selftest() {
             lock_word = alloc::string::String::from("skip(screen-up)");
         } else if autolock_credential(NAME, PW).is_none() { lock_word = alloc::string::String::from("skip(credential-not-fixture)"); } else { // AUTOLOCK4 (B885): AUTOLOCK2's guard (`users::verify`, the screen's one verdict) BEFORE the lock and any typing, both knob states; a human's `una` SKIPs, never locked (FLIGHT37 §7). LINE-NEUTRAL fold, code first.
             let entered = login::lock() && lock::active();
-            wm::composite();
-            let gone = entered && taskbar::painted_rect().is_none();
+            // A pass that another core's refuses is owed, not done: up to 2 s for the band to leave.
+            let t0 = crate::arch::ms();
+            let mut gone = false;
+            while entered && !gone && crate::arch::ms().wrapping_sub(t0) < 2_000 {
+                wm::composite();
+                crate::arch::sched::yield_now();
+                gone = taskbar::painted_rect().is_none();
+            }
             let centred = lock::card().map(|(_, (_, y, _, h))| (y + h / 2).abs_diff(ph / 2) <= 2).unwrap_or(false);
             let mut back = false;
             if entered {

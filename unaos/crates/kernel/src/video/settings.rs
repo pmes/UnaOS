@@ -2165,13 +2165,7 @@ fn craft_check() -> Result<(), &'static str> {
 
 #[cfg(feature = "witness")]
 fn craft_dark(e: &'static str) -> &'static str {
-    match e {
-        "icons" => "icons-dark",
-        "hairline" => "hairline-dark",
-        "round" => "round-dark",
-        "sets" => "sets-dark",
-        x => x,
-    }
+    ["icons-dark", "hairline-dark", "round-dark", "sets-dark"].into_iter().find(|d| d.starts_with(e)).unwrap_or(e)
 }
 
 /// One set's probe: the General pane painted into a fresh surface; returns the pane's face.
@@ -2184,34 +2178,34 @@ fn craft_probe() -> Result<u32, &'static str> {
     let mut st = State::new(WIN_W, WIN_H(), surf, 1, true, col_scrolled(0, 0, TABS));
     let mut v = CUR.lock().clone();
     v.tab = 0;
-    paint(&mut st, &v);
-    let px = |x: i32, y: i32| -> u32 { if x < 0 || y < 0 { return u32::MAX; } st.surf.get(y as usize * pw + x as usize).map_or(u32::MAX, |p| p & 0x00FF_FFFF) };
-    let (face, sb, fill) = (theme::surface_window(), sidebar_bg(), theme::group_fill());
-    let hair = draw::blend(fill, theme::text_primary(), theme::HAIRLINE_ALPHA);
-    if sb == face { return Err("sets"); }
-    // icons
-    for k in 0..TABS {
-        let iy = pill_y(k, 0) + (PILL_H() - ICON) / 2;
-        let (x0, y0, t) = (e(ICON_X), e(iy), ew(ICON_X, ICON));
-        let tile = icon_tile(k);
-        if px(x0, y0) == tile { return Err("icons"); }
-        let (mut on, mut ink) = (0, 0);
-        for yy in y0 + 1..y0 + t - 1 {
-            for xx in x0 + 1..x0 + t - 1 {
-                if px(xx, yy) == tile { on += 1; } else { ink += 1; }
+    // The column shows COL_VIS of the tabs: its last rows, then its first.
+    for top in [col_clamp(TABS, TABS), 0] {
+        st.col_top = top;
+        paint(&mut st, &v);
+        let px = |x: i32, y: i32| st.surf.get(y as usize * pw + x as usize).map_or(u32::MAX, |p| p & 0xFF_FFFF);
+        let (face, sb, fill) = (theme::surface_window(), sidebar_bg(), theme::group_fill());
+        let hair = draw::blend(fill, theme::text_primary(), theme::HAIRLINE_ALPHA);
+        if sb == face { return Err("sets"); }
+        // icons: every tab's
+        for k in top..(top + COL_VIS()).min(TABS) {
+            let (x0, y0, t) = (e(ICON_X), e(pill_y(k, top) + (PILL_H() - ICON) / 2), ew(ICON_X, ICON));
+            let tile = icon_tile(k);
+            let mut on = 0;
+            for yy in y0 + 1..y0 + t - 1 {
+                for xx in x0 + 1..x0 + t - 1 {
+                    on += (px(xx, yy) == tile) as i32;
+                }
             }
+            if px(x0, y0) == tile || on < 4 || (t - 2) * (t - 2) - on < 3 { return Err("icons"); }
         }
-        if on < 4 || ink < 3 { return Err("icons"); }
+        // hairline: the Sound box (rows 0-1) — its top edge, and the separator between its rows
+        let (bx, by) = (e(BOX_X), e(row_top(0) + GAP));
+        let (mx, sy) = (e(BOX_X + BOX_W / 2), e(row_top(1)));
+        if px(mx, by) != hair || px(mx, by - 1) != face || px(mx, by + 1) != fill || px(e(LABEL_X) + 2, sy) != hair || px(bx + 2, sy) != fill { return Err("hairline"); }
+        // round: the box's corner and the selected (General) pill's corner are the ground under them
+        if px(bx, by) != face || px(e(PILL_X), e(pill_y(0, 0))) != sb { return Err("round"); }
     }
-    // hairline: the Sound box (rows 0-1) — its top edge, and the separator between its rows
-    let (bx, by) = (e(BOX_X), e(row_top(0) + GAP));
-    let mx = e(BOX_X + BOX_W / 2);
-    if px(mx, by) != hair || px(mx, by - 1) != face || px(mx, by + 1) != fill { return Err("hairline"); }
-    let sy = e(row_top(1));
-    if px(e(LABEL_X) + 2, sy) != hair || px(bx + 2, sy) != fill { return Err("hairline"); }
-    // round: the box's corner and the selected (General) pill's corner are the ground under them
-    if px(bx, by) != face || px(e(PILL_X), e(pill_y(0, 0))) != sb { return Err("round"); }
-    Ok(face)
+    Ok(theme::surface_window())
 }
 
 /// SETTINGS-USERS — the Users tab's ops against the real table: list, add `tmpuser`, delete it, and the refusals

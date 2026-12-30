@@ -3754,6 +3754,12 @@ pub fn vacate_off() -> bool {
     strip::vacate_by("dock", r, None, false, "dock::vacate_off", "logout")
 }
 
+/// No desktop, or a locked one: the strip of either look leaves the glass (the Softy taskbar stayed up over a locked
+/// session, LEDGER SR10715).
+pub fn off() -> bool {
+    vacate_off() | super::softy::taskbar::vacate()
+}
+
 // ── PREFSUI (rmbp-ledger B389, R91) — login items launch through the dock's own seams ──────────────────────────
 
 /// Is the table app behind `owner` a login item? (The menu's checkbox; never blocks.)
@@ -4822,28 +4828,28 @@ pub fn dockgone_selftest() {
     if no_desktop("DOCKGONE") {
         return;
     }
-    let (g0, p0) = (GONE.load(Ordering::Relaxed), PAINTS.load(Ordering::Relaxed));
+    let n = |a: &AtomicU64| a.load(Ordering::Relaxed);
+    let (g0, p0) = (n(&GONE), n(&PAINTS));
     for s in 0..180u32 {
-        if s % 20 == 0 {
-            PASS_OWED.store(true, Ordering::Release);
-        }
-        if PASS_OWED.swap(false, Ordering::AcqRel) {
+        if PASS_OWED.swap(false, Ordering::AcqRel) || s % 20 == 0 {
             wm::composite();
+            // Another core's pass may hold the gate, and this one is then owed to it. (x86: a sleeper on the Pi's QEMU never wakes.)
+            #[cfg(target_arch = "x86_64")]
+            crate::arch::sched::sleep_ms(20);
         }
         wm::service_damage();
     }
-    let vac = GONE.load(Ordering::Relaxed) - g0;
-    let paints = PAINTS.load(Ordering::Relaxed) - p0;
+    let vac = n(&GONE) - g0;
+    let paints = n(&PAINTS) - p0;
     let reg = crate::video::panel_info_nonblocking().and_then(|p| strip_rect(p.width, p.height));
-    let present = SLOT.sig() != 0 && SLOT.packed() != 0 && (reg.is_none() || autohide() || reg.map_or(false, |r| {
-        let (sx, sy, sw, sh) = SLOT.rect();
-        sx <= r.0 && sy <= r.1 && sx + sw >= r.0 + r.2 && sy + sh >= r.1 + r.3
+    let present = SLOT.sig() != 0 && SLOT.packed() != 0 && (autohide() || reg.is_none_or(|(x, y, w, h)| {
+        let s = SLOT.rect();
+        s.0 <= x && s.1 <= y && s.0 + s.2 >= x + w && s.1 + s.3 >= y + h
     }));
     let (ends, ends_px, ends_ok) = strip::bands_check((55, 1640, 2770, 130), (192, 1640, 2496, 130));
-    let pass = vac == 0 && present && ends == 2 && ends_px == 35620 && ends_ok;
     serial_println!(
         ":: DOCKGONE: vacates={} paints={} present={} ends={} ends_px={} -> {} ::",
-        vac, paints, present as u8, ends, ends_px, if pass { "PASS" } else { "FAIL" }
+        vac, paints, present as u8, ends, ends_px, if vac == 0 && present && ends == 2 && ends_px == 35620 && ends_ok { "PASS" } else { "FAIL" }
     );
 }
 
@@ -5051,8 +5057,8 @@ fn dockpins_register() {
     #[cfg(target_arch = "x86_64")]
     {
         static DONE: AtomicBool = AtomicBool::new(false);
-        if !DONE.load(Ordering::Relaxed) && !DONE.swap(true, Ordering::AcqRel) {
-            crate::tests::register("dockpins", dockpins_selftest);
+        if !DONE.swap(true, Ordering::AcqRel) {
+            crate::tests::register_root("dockpins", dockpins_selftest); // r44: two of its programs are files, and one asks for a home
         }
     }
 }

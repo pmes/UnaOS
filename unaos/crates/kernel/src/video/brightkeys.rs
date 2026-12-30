@@ -27,19 +27,20 @@
 //! `indicator=1` is measured (the bezel is armed or showing brightness right after the key),
 //! `gmux_written=1` only when the register READ BACK the value written (BRIGHTFLOOR).
 
-use crate::video::keymap::Action;
+use crate::video::{bezel::{self, K_BRIGHT}, keymap::Action};
 use core::sync::atomic::{AtomicU8, Ordering};
 
 /// Backlight steps (`0..=16` in the step rule; the lit range is `backlight::FLOOR..=STEPS`).
 pub const STEPS: u8 = crate::video::backlight::STEPS;
 
-/// 0 = nothing pending, 1 = pending `down`, 2 = pending `up` (last key wins).
+/// 0 = nothing pending, 1 = pending `down`, 2 = pending `up` (last key wins); +4 = the bezel was armed at the key: a
+/// volume key pressed before the desktop pass arms it anew (r44).
 static PENDING: AtomicU8 = AtomicU8::new(0);
 
 /// The pure step rule: one notch, clamped to `0..=STEPS`. (The FLOOR is applied by the caller through
 /// `backlight::stage`/`set_level_via` — the rule stays the plain notch the aarch64 checks pin.)
 pub const fn step(level: u8, up: bool) -> u8 {
-    if up { if level >= STEPS { STEPS } else { level + 1 } } else if level == 0 { 0 } else { level - 1 }
+    if up { if level >= STEPS { STEPS } else { level + 1 } } else { level.saturating_sub(1) }
 }
 
 /// Called by `pal::push_event` for a brightness action. Non-blocking, no port I/O: the level is STAGED
@@ -48,11 +49,12 @@ pub fn key(act: Action) {
     let up = matches!(act, Action::BrightnessUp);
     // GLASSLAG M3 (B370): the step is judged against the register's known value — a Down that would not
     // darken (the panel already at or below the floor) writes nothing; see `backlight::next_level`.
-    crate::video::bezel::arm(crate::video::bezel::K_BRIGHT); // BEZEL (B405): the bezel shows on every press, at the limit too
+    bezel::arm(bezel::K_BRIGHT); // BEZEL (B405): the bezel shows on every press, at the limit too
     let Some(_lv) = crate::video::backlight::stage_step(up) else {
         return;
     };
-    PENDING.store(if up { 2 } else { 1 }, Ordering::Release);
+    let shown = bezel::pending() == K_BRIGHT;
+    PENDING.store(1 + up as u8 + 4 * shown as u8, Ordering::Release);
 }
 
 /// Desktop service pass: apply a pending step through THE backlight writer and witness it. R80: the
@@ -60,8 +62,8 @@ pub fn key(act: Action) {
 pub fn service() {
     crate::video::backlight::seed_from_hw(); // GLASSLAG M3 (B370): once — the panel's own level, before the first step
     apply(true);
-    crate::video::fnrow::ensure_registered(); crate::video::bezel::ensure_registered(); // `tests xhcimedia` first: at boot each runs as it registers, and it moves the same keys (R80)
-    crate::video::bezel::service(); // after the write: the level sent is the register's readback
+    crate::video::fnrow::ensure_registered(); bezel::ensure_registered(); // `tests xhcimedia` first: at boot each runs as it registers, and it moves the same keys (R80)
+    bezel::service(); // after the write: the level sent is the register's readback
 }
 
 /// The BRIGHTKEYS key-path fixture (an up step and a down step through the real [`key`] path, no
@@ -72,7 +74,7 @@ pub fn selftest() {
         key(act);
         apply(false);
     }
-    crate::video::bezel::arm(crate::video::bezel::K_NONE); // BEZEL: the fixture's keys do not flash the bezel
+    bezel::arm(bezel::K_NONE); // BEZEL: the fixture's keys do not flash the bezel
     let _ = crate::video::backlight::stage(prev);
 }
 
@@ -85,10 +87,10 @@ fn apply(write: bool) {
     // BRIGHTFLOOR: `gmux_written` is the READBACK verdict now (the register holds the value written,
     // nonzero), not "the transaction completed".
     let written = write && crate::video::backlight::set_level_via(lv, "keys").on;
-    let indicator = crate::video::bezel::pending() == crate::video::bezel::K_BRIGHT;
+    let indicator = p > 4;
     serial_println!(
         ":: BRIGHTKEYS: key={} level={}/{} gmux_written={} indicator={} -> {} ::",
-        if p == 2 { "up" } else { "down" }, lv, STEPS, written as u8, indicator as u8,
+        if p & 2 != 0 { "up" } else { "down" }, lv, STEPS, written as u8, indicator as u8,
         if indicator { "PASS" } else { "FAIL" }
     );
 }

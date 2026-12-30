@@ -31959,9 +31959,6 @@ mod scrollview {
     /// A press at surface `(sx, sy)` of `win`: on the thumb it takes the thumb (the drag runs on [`scroll_service`]),
     /// on the track it pages (a viewport, on the line grid). `true` = the gutter took it.
     pub fn scroll_press(win: WinId, sx: usize, sy: usize) -> bool {
-        if !SCROLL_LIVE.load(Relaxed) {
-            return false;
-        }
         let Some(r) = reg_at(win, sx, sy) else { return false };
         let (vx, vy, vw, vh) = r.view.viewport;
         if sx < vx + vw {
@@ -31976,7 +31973,7 @@ mod scrollview {
             Some((ty, _)) => {
                 let q = r.view.line.max(1);
                 let page = (vh / q).max(1) * q;
-                let _ = scroll_by(win, r.pane, if rel < ty { -(page as isize) } else { page as isize });
+                scroll_by(win, r.pane, if rel < ty { -(page as isize) } else { page as isize });
             }
             None => {}
         }
@@ -32118,18 +32115,19 @@ mod scrollview {
     /// registered pages it or takes its thumb ([`scroll_press`]). Kernel rows are declined (their own press routes claim
     /// theirs). `Some((window, owner))` = the gutter took the press; one relaxed load when no window has a model.
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-    pub fn scroll_press_ring3(x: i32, y: i32) -> Option<(WinId, u64)> {
+    /// `focus` runs after the gutter took it and before the program is told (r44): a program that gets the keyboard starts
+    /// with an empty ring, and the page it was sent before that was lost.
+    pub fn scroll_press_ring3(x: i32, y: i32, focus: impl FnOnce(u64)) -> Option<(WinId, u64)> {
         if !SCROLL_LIVE.load(Relaxed) {
             return None;
         }
         let (win, owner, sx, sy) = surface_at(x, y)?;
-        if super::is_kernel_owner(owner) || !reg(win, 0).is_some_and(|r| r.owner == owner) {
-            return None;
-        }
+        reg_at(win, sx, sy).filter(|r| r.owner == owner && sx >= r.view.viewport.0 + r.view.viewport.2 && !super::is_kernel_owner(owner))?;
+        focus(owner);
         RING3_PRESS.store(true, Relaxed);
-        let took = scroll_press(win, sx, sy);
+        scroll_press(win, sx, sy);
         RING3_PRESS.store(false, Relaxed);
-        took.then_some((win, owner))
+        Some((win, owner))
     }
 
     /// The wire word of a ring-3 step: ` press=drag` while `win`'s thumb is held, ` press=page` during a gutter page,

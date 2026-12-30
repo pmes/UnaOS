@@ -17676,7 +17676,7 @@ fn winx_launcher(demo_cpu: usize) {
     // pinned (no later fixture may inherit a re-tiled panel — moot here, but the rule is the
     // rule), and it MOVES the real pointer, which no earlier fixture may inherit either.
     #[cfg(all(feature = "witness", feature = "wc"))]
-    { crate::tests::register("dmgovlp", crate::video::wm::dmgovlp_selftest); crate::tests::register_root("bigwin", bigwin_selftest); crate::tests::register_root("wmcap", crate::video::elessarapp::wmcap_selftest); #[cfg(feature = "login")] crate::tests::register_root("elessar", crate::video::elessarapp::elessar_selftest); #[cfg(all(feature = "witness", feature = "loginst"))] crate::tests::register_root("elessar-login", crate::video::elessarapp::login_selftest); } // BIGWIN: after the overlap leg, whose rows are gone
+    { crate::tests::register("dmgovlp", crate::video::wm::dmgovlp_selftest); crate::tests::register_root("bigwin", bigwin_selftest); crate::tests::register_root("wmcap", crate::video::elessarapp::wmcap_selftest); #[cfg(feature = "login")] crate::tests::register_root("elessar", crate::video::elessarapp::elessar_selftest); } // BIGWIN: after the overlap leg, whose rows are gone
     #[cfg(all(feature = "wc", feature = "quarry"))]
     crate::tests::register("quarryops", crate::video::quarry::ops_selftest); crate::tests::register("trash", crate::fs::trash::selftest); // TRASH (R75) — trash/restore/trash/empty a scratch file under /home, verified by listing + the `.Trash/.index`; folded here (same cfg) so no line is added. // QUARRYOPS (R75) — mkdir/rename(LFN)/copy/delete on a scratch folder under /home, verified by listing.
     // VUGRES (D-3 RESUMEPAINT) — the pause/resume first-present witness, both arms, and the
@@ -21883,7 +21883,8 @@ fn u9x_launcher(demo_cpu: usize) {
     // names without a leading `/` is in the battery's own folder on the boot FAT, not in its root. Refused (the folder is
     // somebody else's, or could not be checked or made): the chain stops here and says so. Without a FAT volume
     // (`HELLO_STAGED` false) no rung reaches the disk and none is mounted for this.
-    if HELLO_STAGED.load(Ordering::Acquire) && !crate::fs::battery::open() {
+    // r44: staged here when the chain comes first (x86 with a disk): it ran in the volume's root without its folder.
+    if (HELLO_STAGED.load(Ordering::Acquire) || stage_hello()) && !crate::fs::battery::open() {
         let _ = crate::fs::battery::ready("LADDER");
         crate::fs::battery::close();
         LADDER_DONE.store(true, Ordering::Release);
@@ -29588,6 +29589,7 @@ fn lfnmv_launcher() {
     if DONE.swap(true, Ordering::Relaxed) {
         return;
     }
+    let _k = crate::fs::pathauth::FixtureMark::typed(); // r44: nobody is signed in at the ladder
     crate::shell::lfnmv_witness("x86_64", LFNMV_SYSRC.load(Ordering::Acquire), ENOENT);
 }
 
@@ -32454,12 +32456,14 @@ pub fn scroll_ring3_probe() -> Result<usize, &'static str> {
 /// the chrome arm's own primitives, and the press is consumed (the caller drops its release). `false` = not a gutter press.
 #[cfg(feature = "wc")]
 fn wc_scroll_press(x: i32, y: i32, cur: u64) -> bool {
-    let Some((win, owner)) = crate::video::wm::scroll_press_ring3(x, y) else { return false };
-    if owner_is_focus_exempt(owner) {
-        furniture_keyboard_to_shell(owner, cur);
-    } else if owner != cur {
-        user_input_set_active(owner);
-    }
+    let focus = |owner| {
+        if owner_is_focus_exempt(owner) {
+            furniture_keyboard_to_shell(owner, cur);
+        } else if owner != cur {
+            user_input_set_active(owner);
+        }
+    };
+    let Some((win, owner)) = crate::video::wm::scroll_press_ring3(x, y, focus) else { return false };
     crate::video::wm::focus_changed(owner);
     clickroute_witness(x, y, win, owner, cur, "scroll", 0);
     true
@@ -32511,9 +32515,11 @@ fn scroll_ring3_press_legs(win: crate::video::wm::WinId, id: u32, owner: u64, bu
         let q = v.line.max(1);
         let page = ((vh / q).max(1) * q).min(v.max_offset());
         let n = user_input_take(owner, &mut scratch);
-        match (n, if n == 1 { una_abi::input_ev_scroll(scratch[0]) } else { None }) {
-            (1, Some((w, off))) if w == id && off as usize == page => {}
-            (1, Some(_)) => return Err("page-offset"),
+        // The window did not have the focus: its arrival puts the pointer's place in the ring first (AETHERPTR2).
+        let mut ev = scratch[..n].iter().filter_map(|&e| una_abi::input_ev_scroll(e));
+        match (ev.next(), ev.next()) {
+            (Some((w, off)), None) if w == id && off as usize == page => {}
+            (Some(_), None) => return Err("page-offset"),
             _ => return Err("page-events"),
         }
         // DRAG: the level held first (so no service pass ends the grab), the press on the thumb's centre.

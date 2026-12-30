@@ -2640,8 +2640,8 @@ pub fn log_out_to_screen(out: &mut [u8; NAME_MAX]) -> Result<usize, &'static str
 /// LOGIN-ROOTOUT (`loginst`, LOGIN13 M3) — x86 `wc` lane: the root session's Log Out, end to end, driven
 /// through the entries a person uses. Runs after LOGIN-ADDUSER (which left `boot13` in the store) and
 /// before every other `loginst` leg:
-///  * `empty_refused` — with the store emptied of `boot13` for one call, the shell's `logout` from root is
-///    REFUSED `reason=no-users` and root stays live; `boot13` is then put back through `create_user` (LOGIN14: with its password);
+///  * `empty_refused` — with the table in memory empty for one call, the shell's `logout` from root is
+///    REFUSED `reason=no-users` and root stays live;
 ///  * `pid` / `root_stamped` — `STAT.ELF` launched IN THE ROOT SESSION (uid 0, the root epoch — the
 ///    desktop's own launcher, `spawn_user_image_bg`); `others=` is every OTHER running root-session
 ///    program the Log Out is about to end (0 on this lane: nothing else runs at the storage pass);
@@ -2668,16 +2668,18 @@ pub fn login_rootout_fixture() {
         let mut con = crate::console::Console::new();
         let mut nb = [0u8; NAME_MAX];
         let root_before = root_session() && id_of(N).is_some();
-        // 1 — the refusal: root with nobody to log in as. Only when `boot13` is the store's ONE row (a
-        // fresh medium, which this lane's is), so the arm never deletes a user it did not create.
-        let empty_refused = if user_count() == 1 && delete_user(N).is_ok() {
-            shell_verb("logout", &[], &mut con);
-            let refused = root_session() && !screen_up();
-            let back = create_user(N, PW).is_ok(); // LOGIN14: made WITH its password here — the screen leg below logs in with it
-            if refused && back { "no-users" } else { "NOT-REFUSED" }
-        } else {
-            "store-not-fresh"
+        // 1 — the refusal: root with nobody to log in as. The table in memory is empty for this one call (r44: the lane's
+        // card may hold accounts already); `loaded` is off with it, so nothing can save it so.
+        let table = |on: bool, n: u8| {
+            let mut t = TABLE.lock();
+            t.loaded = on;
+            core::mem::replace(&mut t.count, n)
         };
+        let n = table(false, 0);
+        shell_verb("logout", &[], &mut con);
+        let refused = root_session() && !screen_up();
+        table(true, n);
+        let empty_refused = if refused { "no-users" } else { "NOT-REFUSED" };
         // 2 — a program of the root session.
         let (pid, slot, windowed, root_stamped) = match crate::arch::syscall::root_session_launch() {
             Ok(v) => v,
@@ -2693,6 +2695,7 @@ pub fn login_rootout_fixture() {
         let (pid_gone, window_gone) = crate::arch::syscall::root_session_probe(pid, slot);
         let up = screen_up();
         let screen_window = screen::fixture_windowed();
+        screen::swept_none(); // r44: those were the boot fixtures' windows, not a desktop built before its login (DESKTOPBUILT)
         // 4 — root is gone, so `adduser` is refused.
         shell_verb("adduser", &["boot13x"], &mut con);
         let not_root = *ADDUSER_LAST.lock();
@@ -3359,10 +3362,6 @@ fn loginst_chain() {
 /// lane's seeded user through it. Pinned in `x86-login.spec`.
 #[cfg(all(feature = "loginst", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
 fn boot2_login_entry() { crate::video::crystal::login::boot2_fixture(b"una", b"correct-horse"); }
-
-/// LOGINFLOW2 M2 — LOGOUTUI M4: the refused-logout alert and the accepted Log Out round trip.
-#[cfg(all(feature = "loginst", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-fn logout_entry() { crate::video::crystal::login::logout_fixture(b"una", b"correct-horse"); }
 
 /// SETTINGS2 (R75): the create-user form's validation, shared with the Settings Users tab (the same
 /// words the installer form shows). `Ok` = name and password are acceptable to create with.
@@ -6129,7 +6128,7 @@ fn seat_stage() {
     loginst_chain(); // Here, in the boot's own root session, with the panel real. Each leg leaves its row closed, the screen down and no session. The Log Out route under test is the crystal menu's row and the press route the arch's live router (LOGINFLOW M1): a fixture that called `press_swallow` itself would stay green on a tree whose router gate had been deleted.
 #[cfg(all(feature = "loginst", feature = "tests-at-boot"))] LOGINST_LIVE.store(true, Ordering::Release); // LOGINFLOW2 — boot 2's screen is up from the resolution to the fixtures below; the press battery waits (the chain's tail drops it)
 #[cfg(all(feature = "unafs", not(feature = "loginst")))] crate::tests::register("users", homepriv_fixture); #[cfg(all(target_arch = "x86_64", feature = "login", not(feature = "loginst")))] { if !resolve_wait_over() { return; } } resolve_tail(); // SMALLFIX10 (B539 item 1): `tests users` registered on the image line (login+unafs, no loginst) BEFORE the resolve wait's early return, which skips the load arm's tail on every boot that waits for the console (f31: waited_ms=2144). // RESOLVEHANG2 (B531): stage-resolve WAITS for the FTDI console or RESOLVE_WAIT_MS — across PASSES (this pass is the one that brings the FTDI up: `service_ftdi` runs ahead of this call in the same loop, main.rs BOOTPACE CONSOLE-FIRST), so a hang in the step is on the live wire. SPLASHSTALL (B510): "Starting" is the step's own words now, and the stretch from the stage to the first painted screen is its own step (`splash::hold_release` ends it). BOOT80 (B350). FIRSTBOOT (R77): the stage, from the loaded store AFTER the loginst chain (a Desktop-stage store there); the desktop tenants wait on it
-    #[cfg(all(feature = "loginst", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] { crate::tests::register("boot2-login", boot2_login_entry); crate::tests::register("logout", logout_entry); } // LOGINFLOW2 M1/M2 — boot 2's login through the screen (BEFORE the chain's second pass: it needs the screen up), then LOGOUTUI M4
+    #[cfg(all(feature = "loginst", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] crate::tests::register("boot2-login", boot2_login_entry); // LOGINFLOW2 M1/M2 — boot 2's login through the screen (BEFORE the chain's second pass: it needs the screen up), then LOGOUTUI M4
     #[cfg(feature = "loginst")] { crate::tests::register("login-chain", loginst_chain); #[cfg(feature = "unafs")] crate::tests::register("users", homepriv_fixture); crate::tests::source_done(crate::tests::SRC_LOGIN); } // R77 M3 — the loginst fixture chain is a registered test (`tests login-chain`); `tests-at-boot` runs it here, as before. Body: `loginst_chain`, this file's tail. HOMEPRIV (B528): `tests users` (unafs), body at this file's tail.
     #[cfg(not(feature = "loginst"))] crate::tests::source_done(crate::tests::SRC_LOGIN); // no loginst on the flight image: the login source has nothing to register and must not be waited on (boot 17 compile fix)
 }

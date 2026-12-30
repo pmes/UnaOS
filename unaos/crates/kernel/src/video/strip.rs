@@ -709,11 +709,11 @@ pub fn compose_all() -> bool {
     }
     #[cfg(feature = "login")]
     if !super::desktopbuild::built() {
-        let a = super::dock::vacate_off();
+        let a = super::dock::off();
         let b = if super::menubar::enabled() { false } else { super::menubar::compose() }; // OFF: its own one-shot erase
         return a | b;
     }
-    #[cfg(feature = "login")] if super::lock::veiled() { let a = super::dock::vacate_off(); let b = super::menubar::compose(); bar_rollup_tick(); return a | b; } let a = super::dock::compose(); // crawl A 13: under the session lock (BP-video-28) the dock is vacated and no dropdown composes; the bar paints its clock only (menubar's model fold)
+    #[cfg(feature = "login")] if super::lock::veiled() { let a = super::dock::off(); let b = super::menubar::compose(); bar_rollup_tick(); return a | b; } let a = super::dock::compose(); // crawl A 13: under the session lock (BP-video-28) the dock is vacated and no dropdown composes; the bar paints its clock only (menubar's model fold)
     let b = super::menubar::compose();
     // CRYSTAL — the SHARD menu's dropdown is a TRANSIENT surface, not a registered strip tenant (it
     // takes no occlusion slot), so it is not in `TENANTS`/`rects`; but its per-pass compose belongs

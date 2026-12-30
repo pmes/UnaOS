@@ -510,8 +510,10 @@ fn step(d: &mut Dec, b: u8) {
 /// IRQ1 when that is live, and is polled otherwise. Untranslated (XLAT applies to the keyboard's
 /// bytes, not to 0xD2's).
 pub fn inject(byte: u8) -> bool {
+    // The buffer holds ONE byte (r44): the one before is taken first, or this one replaces it and its E0 is lost.
+    let taken = wait(200, || status() & ST_OBF == 0);
     let _g = CTRL.lock();
-    command(C_WRITE_KBD_OBUF) && write_data(byte)
+    taken && command(C_WRITE_KBD_OBUF) && write_data(byte)
 }
 
 /// The current modifier byte of the synthetic report and the decoder hand-off count.
@@ -519,16 +521,21 @@ fn snapshot() -> (u8, u32) {
     (DEC.lock().report[0], DECODED.load(Ordering::Relaxed))
 }
 
-/// Wait until the pump has decoded `want` reports in total, or the budget runs out.
-fn wait_decoded(want: u32, budget_ms: u64) -> bool {
+/// Wait until `f`, or the budget runs out.
+fn wait(budget_ms: u64, f: impl Fn() -> bool) -> bool {
     let t0 = crate::arch::ms();
-    while DECODED.load(Ordering::Relaxed) < want {
+    while !f() {
         if crate::arch::ms().wrapping_sub(t0) > budget_ms {
             return false;
         }
         crate::arch::sched::sleep_ticks(1);
     }
     true
+}
+
+/// Wait until the pump has decoded `want` reports in total.
+fn wait_decoded(want: u32) -> bool {
+    wait(500, || DECODED.load(Ordering::Relaxed) >= want)
 }
 
 /// `tests i8042` (M3): the table KAT, the init verdict, and a loopback through 0xD2 — Right Ctrl
@@ -544,10 +551,7 @@ pub fn selftest() {
         && set1_usage(true, 0x2A) == 0
         && set1_usage(false, 0x7F) == 0;
     // init runs at usb-pump entry; give it the boot's time to get there.
-    let t0 = crate::arch::ms();
-    while STATE.load(Ordering::Acquire) == 0 && crate::arch::ms().wrapping_sub(t0) < 5000 {
-        crate::arch::sched::sleep_ticks(1);
-    }
+    wait(5000, || STATE.load(Ordering::Acquire) != 0);
     let irq = if IRQ_LIVE.load(Ordering::Acquire) { "routed" } else { "polled" };
     let tbl = if table_ok { "ok" } else { "bad" };
     match STATE.load(Ordering::Acquire) {
@@ -567,10 +571,10 @@ pub fn selftest() {
     }
     let (_, base) = snapshot();
     let down = inject(0xE0) && inject(0x1D);
-    let got_down = down && wait_decoded(base + 1, 500);
+    let got_down = down && wait_decoded(base + 1);
     let (m_down, _) = snapshot();
     let up = inject(0xE0) && inject(0x9D);
-    let got_up = up && wait_decoded(base + 2, 500);
+    let got_up = up && wait_decoded(base + 2);
     let (m_up, n) = snapshot();
     let dropped = DROPPED.load(Ordering::Relaxed);
     let leds = leds_round_trip();

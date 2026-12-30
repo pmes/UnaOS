@@ -474,7 +474,8 @@ FORBID \[ioapic\] armed .* masked=true
 # own cross-check — the pad's rel_x/rel_y equal 10 x our abs delta on both captured pairs. The two
 # `mismatch_*` fields are M3's rule, the wire beats the register: each direction named exactly once.
 # --- TPSCALE (B214): `d=` is now the SCALED delta the router takes (raw -30/-12 -> -5/-1, -3/-5 -> 0/0 at curve 8/3@24).
-REQUIRE :: TPFRAME: frames=7 fingers_max=1 deltas_ok=true click_edges=down@4,up@5 corpus=3 d=-5/-1,0/0 lift_reset=true relx10=2/2 wit_1in64=true legacy_ok=true mismatch_yes=true mismatch_no=true -> PASS ::
+# --- FINEMOTION (f606caec4, SR9860) made that -7/-3 and -1/0, and TPDRAG's below -21/0 and 6/0: pinned anew in r44.
+REQUIRE :: TPFRAME: frames=7 fingers_max=1 deltas_ok=true click_edges=down@4,up@5 corpus=3 d=-7/-3,-1/0 lift_reset=true relx10=2/2 wit_1in64=true legacy_ok=true mismatch_yes=true mismatch_no=true -> PASS ::
 FORBID :: TPFRAME: .* -> FAIL ::
 # ── LFNMV (2026-09-23, rmbp-ledger B202), TAIL-APPENDED past IOAPIC2 ──────────────────────────────────
 # A RENAME TO A LONG NAME, MEASURED. `lfnmv_launcher` runs right after STOR2-MV (whose ring-3 program
@@ -501,7 +502,7 @@ FORBID :: NETFETCH: .* -> FAIL ::
 # ── TPDRAG (rmbp-ledger B219), TAIL-APPENDED ──────────────────────────────────────────────────────
 # finger[1] is decoded and the pointer follows the finger that MOVES (held finger drives the button). The synthetic two-finger sequence
 # runs through the live decode + `mt_step`. GO-RED: hard-code `mover = 0` in `mt_step` -> mover_seq reads 0000 and the line FAILs.
-REQUIRE :: TPDRAG: decoded=true mover_seq=0110 buttons=0111 d1=-15/0 d3=5/0 -> PASS ::
+REQUIRE :: TPDRAG: decoded=true mover_seq=0110 buttons=0111 d1=-21/0 d3=6/0 -> PASS ::
 FORBID :: TPDRAG: .* -> FAIL ::
 # The metal-only live witnesses (QEMU has no two-finger pad, so no REQUIRE here): a malformed raw dump or mover field is forbidden.
 # `:: TPRAW2: fingers=N bytes=<hex> ::` is the one-shot raw frame of the first report declaring >=2 fingers; a hex run shorter than one record is wrong.
