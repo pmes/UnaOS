@@ -108,9 +108,16 @@ pub fn decoder() -> Budget {
     Budget::new(1 << 26, una_abi::USER_WINDOW_BYTES as u64, 0).with_live(live).with_stop(stop)
 }
 
-/// `n` bytes of a picture kept, drawn on [`ROOM`] while the answer lives. `None`: the account or the heap has not the room.
+/// `n` bytes of a picture kept, drawn on [`ROOM`] while the answer lives. `None`: the heap has not the room. The account may
+/// have been filled when the heap had less (C74): short, it is filled again with what the heap has now.
 pub fn held(n: usize) -> Option<Held> {
-    if free() >= n { ROOM.hold(n as u64) } else { None }
+    if free() < n {
+        return None;
+    }
+    ROOM.hold(n as u64).or_else(|| {
+        ROOM.refill(room().saturating_sub(SIDE) as u64);
+        ROOM.hold(n as u64)
+    })
 }
 
 /// `n` times `v`, or `None` where the heap has not the room.

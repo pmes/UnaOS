@@ -123,18 +123,23 @@ pub fn want(next: Option<i64>, now: i64, second: i64) -> Option<i64> {
 const PIECE: usize = 1 << 20;
 /// Where the pictures of a second do not fit, they are kept at a half, then a quarter, of their sides: softer, and it plays.
 const SHRINK: [usize; 3] = [1, 2, 4];
+/// So many kept pictures are made smaller for one new one at most.
+const AGAIN: usize = 2;
 
 struct Ready<H> {
     out_t: i64,
     size: (u32, u32),
     pieces: Vec<Vec<u8>>,
+    /// It is kept at one over this of its sides.
+    k: usize,
     cost: usize,
     _held: H,
 }
 
 impl<H> Ready<H> {
-    /// It at its own size, kept at one over `k`; `keep` made the room of `out`.
-    fn whole(&self, k: usize, out: &mut Vec<u8>) {
+    /// It at its own size; `keep` made the room of `out`.
+    fn whole(&self, out: &mut Vec<u8>) {
+        let k = self.k;
         out.clear();
         if k == 1 {
             self.pieces.iter().for_each(|c| out.extend_from_slice(c));
@@ -157,7 +162,7 @@ pub struct Store<H> {
     /// What they take, and may take, with `whole`.
     bytes: usize,
     cap: usize,
-    /// Each is kept at one over this of its sides.
+    /// The next is kept at one over this of its sides.
     shrink: usize,
     exact: bool,
     /// The one on its way to the window.
@@ -208,25 +213,42 @@ impl<H> Store<H> {
         self.try_keep(out_t, size, px, hold).is_some()
     }
 
-    /// The same, and where there is no memory for it, all of them at the next smaller size before it gives up.
+    /// The same, and where there is no memory for it, at the next smaller size before it gives up. Those kept before make room for
+    /// it one at a time, the last first, [`AGAIN`] in one call at most: each is written out whole on the window's thread (C75).
     pub fn fit(&mut self, out_t: i64, size: (u32, u32), px: &[u8], hold: impl Fn(usize) -> Option<H>) -> bool {
+        let mut again = 0;
         loop {
             if self.keep(out_t, size, px, &hold) {
                 return true;
             }
-            let Some(k) = SHRINK.into_iter().find(|k| *k > self.shrink && !self.exact) else { return false };
-            let (mut old, from) = (core::mem::take(&mut self.pics), self.shrink);
-            (self.bytes, self.shrink) = (0, k);
-            while let Some(p) = old.pop_front() {
-                // its own bytes are given back before the smaller ones are asked for
-                let (out_t, size) = (p.out_t, p.size);
-                p.whole(from, &mut self.whole);
-                drop(p);
-                let px = core::mem::take(&mut self.whole);
-                self.put(out_t, size, &px, &hold);
-                self.whole = px;
+            if self.exact {
+                return false;
+            }
+            if let Some(i) = self.pics.iter().rposition(|p| p.k < self.shrink).filter(|_| again < AGAIN) {
+                again += 1;
+                self.smaller(i, &hold);
+            } else if let Some(k) = SHRINK.into_iter().find(|k| *k > self.shrink) {
+                self.shrink = k;
+            } else {
+                return false;
             }
         }
+    }
+
+    /// The `i`-th picture kept, at the size the next is kept at. Its own bytes are given back before the smaller ones are asked
+    /// for, so only another program that takes them meanwhile loses it.
+    fn smaller(&mut self, i: usize, hold: impl Fn(usize) -> Option<H>) {
+        let Some(p) = self.pics.remove(i) else { return };
+        let (out_t, size) = (p.out_t, p.size);
+        self.bytes -= p.cost;
+        p.whole(&mut self.whole);
+        drop(p);
+        let px = core::mem::take(&mut self.whole);
+        if self.put(out_t, size, &px, hold).is_some() {
+            // `put` adds at the end
+            self.pics.make_contiguous()[i..].rotate_right(1);
+        }
+        self.whole = px;
     }
 
     fn try_keep(&mut self, out_t: i64, size: (u32, u32), px: &[u8], hold: impl FnOnce(usize) -> Option<H>) -> Option<()> {
@@ -274,7 +296,7 @@ impl<H> Store<H> {
             pieces.push(v);
         }
         self.bytes = bytes;
-        self.pics.push_back(Ready { out_t, size, pieces, cost, _held: held });
+        self.pics.push_back(Ready { out_t, size, pieces, k, cost, _held: held });
         Some(())
     }
 
@@ -287,7 +309,7 @@ impl<H> Store<H> {
             self.bytes -= last.as_ref().map_or(0, |p| p.cost);
         }
         let p = last?;
-        p.whole(self.shrink, &mut self.whole);
+        p.whole(&mut self.whole);
         Some((p.out_t, p.size, &self.whole, n as u64 - 1))
     }
 }

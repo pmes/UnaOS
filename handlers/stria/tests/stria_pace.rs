@@ -319,15 +319,25 @@ fn a_store_keeps_pictures_smaller_before_it_keeps_none() {
     for (heap, k) in [(25, 1), (10, 2), (3, 4), (1, 0)] {
         let heap = heap * Store::<Taken>::cost(size, 1);
         let used = std::rc::Rc::new(std::cell::Cell::new(0));
-        let hold = |n: usize| (used.get() + n <= heap).then(|| Taken::of(&used, n));
+        let asked = std::cell::Cell::new(0);
+        let hold = |n: usize| {
+            asked.set(asked.get() + 1);
+            (used.get() + n <= heap).then(|| Taken::of(&used, n))
+        };
         let mut s = Store::new();
         assert!(s.open(PLENTY * 100, 25, size, false) && s.shrink() == 1);
-        let all = (0..25).all(|t| s.fit(t, size, &px, hold));
+        let all = (0..25).all(|t| {
+            asked.set(0);
+            // C75: a new one, at three sizes, and two that make room for it, are all that is done in one call
+            s.fit(t, size, &px, hold) && asked.get() <= 7
+        });
         assert_eq!((all, if all { s.shrink() } else { 0 }), (k > 0, k), "{heap}");
         if all {
-            let (t, z, got, passed) = s.due(24).unwrap();
-            assert_eq!((t, z, passed), (24, size, 24), "none was lost on the way");
-            assert!(got.iter().zip(&px).all(|(a, b)| a.abs_diff(*b) <= 1));
+            for i in 0..25 {
+                let (t, z, got, passed) = s.due(i).unwrap();
+                assert_eq!((t, z, passed), (i, size, 0), "none was lost on the way, or changed its place");
+                assert!(got.iter().zip(&px).all(|(a, b)| a.abs_diff(*b) <= 1));
+            }
             assert_eq!(used.get(), 0);
         }
         // the self-test's are kept at their own size, or not
