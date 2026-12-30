@@ -186,7 +186,7 @@ fn an_address_shows_whose_it_is() {
     // A host of 300 characters, and one that is only wider than the place: its end, from a dot on.
     let long = format!("{}evil.example", "accounts.bank.example.".repeat(13));
     assert!(long.len() > 290);
-    for (host, w) in [(long.as_str(), 300.0), ("accounts.bank.example.evil.example", 180.0), ("accounts.bank.example.evil.example", 160.0)] {
+    for (host, w) in [(long.as_str(), 300.0), ("accounts.bank.example.evil.example", 180.0), ("accounts.bank.example.evil.example", 170.0)] {
         for rest in ["", "/", login, &format!("/{x}")] {
             let t = show(&format!("https://{host}{rest}"), None, w);
             assert!(t.starts_with("https://\u{2026}.") && t.trim_end_matches("/\u{2026}").ends_with(".evil.example"), "{t}");
@@ -195,11 +195,9 @@ fn an_address_shows_whose_it_is() {
     }
     let t = show(&format!("https://{long}:8443/"), None, 300.0);
     assert!(t.ends_with(".evil.example:8443"), "{t}");
-    // One label too wide for any place, and hardly any place: still the end, and the scheme.
-    let t = show(&format!("https://{}.example/", "a".repeat(3000)), None, 200.0);
-    assert!(t.starts_with("https://\u{2026}aa") && t.ends_with("a.example"), "{t}");
-    let t = show("https://bank.example.evil.example/", None, 90.0);
-    assert!(t.starts_with("https://\u{2026}") && "bank.example.evil.example".ends_with(t.trim_start_matches("https://\u{2026}")) && t.len() > 12, "{t}");
+    // One label too wide for any place: cut at its left, and the mark says so.
+    let t = show(&format!("https://{}.example/", "a".repeat(900)), None, 200.0);
+    assert!(t.starts_with("[\u{2026}]aa") && t.ends_with("a.example"), "{t}");
     // Another alphabet: as the parser writes it, which is what the address field showed before.
     let t = show("https://b\u{fc}cher.example/\u{fc}", None, 600.0);
     assert_eq!(t, "https://xn--bcher-kva.example/%C3%BC");
@@ -259,4 +257,138 @@ fn a_shortened_address_has_the_same_host() {
     }
     println!("{parsed} addresses");
     assert!(parsed > 5000);
+}
+
+/// F42: a host is cut at its dots only, never inside its registrable domain without the mark for that.
+#[test]
+fn a_host_is_cut_between_labels() {
+    let fonts = Fonts::new(txt::load().0);
+    let mut width = |s: &str| fonts.ui().measure(s, FontSel::default(), 11.0);
+    let mut show = |s: &str, w: f32| elide::address(s, None, w, &mut width);
+    // The address field has 114 px, a tab at the top 92.
+    for (s, field) in [
+        ("https://notmybank.com/login", "\u{2026}//notmybank.com"),
+        ("https://signin.bank.com/login", "https://\u{2026}.bank.com"),
+        ("https://wwwwebay.com/login", "\u{2026}//wwwwebay.com"),
+        ("https://login.ebay.com/login", "https://\u{2026}.ebay.com"),
+        ("http://a.very.long.name.evilbank.co.uk/", "\u{2026}.evilbank.co.uk"),
+        ("https://192.168.10.20/a", "\u{2026}//192.168.10.20"),
+    ] {
+        let t = show(s, 114.0);
+        assert!(t.trim_end_matches("/\u{2026}") == field || s.starts_with(t.trim_end_matches('\u{2026}')), "{s}: {t}");
+        println!("{s}: {t} | {}", show(s, 92.0));
+    }
+    for (host, own) in [
+        ("notmybank.com", "notmybank.com"),
+        ("signin.bank.com", "bank.com"),
+        ("a.b.c.d.evilbank.co.uk", "evilbank.co.uk"),
+        ("bank.com.someone.github.io", "someone.github.io"),
+        ("192.168.10.20", "192.168.10.20"),
+        ("[2001:db8::1:2:3]", "[2001:db8::1:2:3]"),
+        ("localhost", "localhost"),
+        ("www.bank.com.", "bank.com."),
+        ("secure.xn--bcher-kva.example", "xn--bcher-kva.example"),
+    ] {
+        for port in ["", ":8443"] {
+            for path in ["/", "/accounts/login"] {
+                for w in 0..260 {
+                    let t = show(&format!("https://{host}{port}{path}"), w as f32);
+                    let whole = format!("{host}{port}");
+                    // A part of the registrable domain is shown behind its own mark alone.
+                    if let Some(end) = t.strip_prefix("[\u{2026}]") {
+                        assert!(format!("{own}{port}").ends_with(end), "{w}: {t}");
+                        continue;
+                    }
+                    if t.starts_with(&format!("https://{whole}")) || t == format!("\u{2026}//{whole}") {
+                        continue;
+                    }
+                    let end = t.strip_prefix("https://").unwrap_or(&t).strip_prefix('\u{2026}').unwrap_or_else(|| panic!("{w}: {t}"));
+                    let end = end.trim_end_matches("/\u{2026}");
+                    assert!(end.starts_with('.') && whole.ends_with(end) && end.ends_with(&format!(".{own}{port}")), "{w}: {t}");
+                }
+            }
+        }
+    }
+}
+
+/// F43: a host no name can have is not parsed, a long user-info is not either, and one address is taken apart one time.
+#[test]
+fn a_long_host_does_not_hold_the_browser() {
+    let mut width = |s: &str| s.chars().count() as f32;
+    let cjk: String = (0..90_000u32).filter_map(|i| char::from_u32(if i < 20_000 { 0x4e00 + i } else { 0x20000 + i % 40_000 })).collect();
+    let long = "https: address too long to show";
+    let t0 = std::time::Instant::now();
+    assert_eq!(elide::address(&format!("https://{cjk}.example/"), None, 600.0, &mut width), long);
+    assert_eq!(elide::address(&format!("//u@{cjk}.example/a"), Some("https://page.example/"), 600.0, &mut width), long);
+    assert_eq!(elide::address(&format!("https:{cjk}@{cjk}.example/a"), None, 600.0, &mut width), long);
+    assert_eq!(elide::address("a", Some(&format!("https://{cjk}.example/")), 600.0, &mut width), long);
+    assert_eq!(elide::address(&format!("file://{cjk}/a"), Some("file:///a"), 600.0, &mut width), "file: address too long to show");
+    assert_eq!(elide::address(&format!("https://{cjk}@evil.example/a"), None, 600.0, &mut width), "https://evil.example/a");
+    // A long name of a file next to the page is no host.
+    let name = "a".repeat(2000);
+    for s in [name.clone(), format!("https:{name}")] {
+        let t = elide::address(&s, Some("https://page.example/b"), 600.0, &mut width);
+        assert!(t.starts_with("https://page.example/aaa") && t.ends_with("aaa"), "{t}");
+    }
+    // A path that leads up from far away: where to is not said.
+    let up = format!("https://a.example/{}{}/evil", "b/".repeat(50_000), "../".repeat(50_000));
+    assert_eq!(elide::address(&up, None, 600.0, &mut width), "https://a.example/\u{2026}");
+    println!("long hosts: {} ms", t0.elapsed().as_millis());
+    // Kept: 1,000 paints of a link of 1 MB, with tabs beside it.
+    let kept = elide::Addresses::default();
+    let link = format!("https://evil.example/{}", "\u{4e2d}".repeat(350_000));
+    let tabs: Vec<String> = (0..20).map(|k| format!("https://u@tab{k}.example/")).collect();
+    let once = std::time::Instant::now();
+    let first = kept.show(&link, None, 60.0, &mut width);
+    let once = once.elapsed();
+    for k in 0..1000 {
+        assert_eq!(kept.show(&link, None, 60.0, &mut width), first);
+        assert_eq!(kept.show(&tabs[k % 20], None, 60.0, &mut width), format!("https://tab{}.example/", k % 20));
+    }
+    println!("1 MB: {} us", once.as_micros());
+    // The same text from another page is another address.
+    assert_eq!(kept.show("x", Some("https://a.example/"), 60.0, &mut width), "https://a.example/x");
+    assert_eq!(kept.show("x", Some("https://b.example/"), 60.0, &mut width), "https://b.example/x");
+}
+
+/// F44, F45: a file's address leads where it says; and no form shows a user-info or a character that turns the text around.
+#[test]
+fn no_form_of_an_address_deceives() {
+    let mut width = |s: &str| s.chars().count() as f32;
+    let mut show = |s: &str, base: Option<&str>| elide::address(s, base, 600.0, &mut width);
+    let page = Some("file:///system/doc/welcome.html");
+    for base in [None, page] {
+        assert_eq!(show("file:///system/doc/keys.html/../../../home/u/x.html", base), "file:///home/u/x.html");
+        assert_eq!(show("file:///a/./b/..", base), "file:///a/");
+        assert_eq!(show("file:///\u{202e}lmth.elpmaxe.knab//:sptth", base), "file:///%E2%80%AElmth.elpmaxe.knab//:sptth");
+    }
+    assert_eq!(show("file:///system/doc/%2e%2e/%2E%2e/home/u/x.html", page), "file:///home/u/x.html");
+    assert_eq!(show("file:///system/doc/%2e%2e%2f%2e%2e%2fhome/u", page), "file:///home/u");
+    assert_eq!(show("../%E2%80%AEx y", page), "file:///system/%E2%80%AEx y");
+    for (s, want) in [
+        ("https://bank.example@evil.example:99999/", "https://evil.example:99999/"),
+        ("https://bank.example@evil.example:99999", "https://evil.example:99999"),
+        ("https:bank.example@a@evil.example:99999/@b", "https:evil.example:99999/@b"),
+        ("https://evil.example:99999\\@bank.example/", "https://evil.example:99999/@bank.example/"),
+        ("foo://bank.example\\@evil.example:99999/", "foo://evil.example:99999/"),
+        ("bank.example@evil.example/x", "evil.example/x"),
+        ("https://exa mple/\u{202e}\u{200b}", "https://exa mple/%E2%80%AE%E2%80%8B"),
+        ("view-source:https://bank.example@evil.example/", "view-source:https://evil.example/"),
+        ("VIEW-source: https://bank.example@evil.example:99999/", "view-source:https://evil.example:99999/"),
+        ("blob:https://bank.example@evil.example/1-2", "blob:https://evil.example/1-2"),
+        ("blob:view-source:https:bank.example@evil.example/", "blob:view-source:https://evil.example/"),
+        ("jar:http://bank.example@evil.example/", "jar:http://evil.example/"),
+        ("mailto:me@bank.example", "mailto:me@bank.example"),
+    ] {
+        for base in [None, Some("https://page.example/")] {
+            if base.is_some() && !s.contains(':') || s.starts_with("https:b") && base.is_some() {
+                continue; // a file beside the page
+            }
+            assert_eq!(show(s, base), want, "{s}");
+        }
+    }
+    assert_eq!(show("https:http://bank.example@evil.example/", Some("https://page.example/")), "https://page.example/http://bank.example@evil.example/");
+    assert_eq!(show(&"blob:".repeat(100_000), None), "blob:blob:blob:blob:\u{2026}");
+    let long = format!("view-source:https://{}@evil.example/", "x".repeat(100_000));
+    assert_eq!(show(&long, None), "view-source:https://evil.example/");
 }

@@ -129,6 +129,24 @@ fn every_place_shows_the_real_host() {
     assert!(html.contains(">https://evil.example/xxx") && label.contains("/accounts/login</a>"), "{label}");
 }
 
+/// Two hosts that end alike are two pictures, in the field, in the tab and in the status line.
+#[test]
+fn a_host_that_ends_like_another_looks_different() {
+    let page = "https://page.example/";
+    for (a, b) in [("https://notmybank.com/login", "https://signin.bank.com/login"), ("https://wwwwebay.com/login", "https://login.ebay.com/login")] {
+        assert!(Window::at(a, "").paint() != Window::at(b, "").paint());
+        let shown = Window::at(a, "");
+        let t = address(&shown.fonts, a, 114.0);
+        assert!(t.contains(a.split('/').nth(2).unwrap()), "{t}");
+        let hover = |link: &str| {
+            let mut w = Window::at(page, link);
+            w.app.hover = Some(w.page.links[0]);
+            w.paint()
+        };
+        assert!(hover(a) != hover(b));
+    }
+}
+
 /// A click into a long address that is scrolled to its middle puts the caret where the click is, in the whole text.
 #[test]
 fn a_click_lands_in_the_whole_address() {

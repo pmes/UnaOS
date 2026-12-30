@@ -1645,7 +1645,7 @@ fn label(cv: &mut Canvas, fonts: &Fonts, s: &str, x: f32, top: i32, h: i32, ink:
 
 /// An address in the body size, in `w` px.
 fn address(fonts: &Fonts, s: &str, w: f32) -> String {
-    elide::address(s, None, w, &mut |s| fonts.ui().measure(s, FontSel::default(), font()))
+    fonts.3.show(s, None, w, &mut |s| fonts.ui().measure(s, FontSel::default(), font()))
 }
 
 /// What a tab says in `w` px: its title, or without one its address.
@@ -1658,9 +1658,9 @@ fn tab_label(fonts: &Fonts, tab: &tabs::Tab, w: f32) -> String {
 }
 
 /// A tab's letter: without a title the real host's ([`elide::address`]), not the user-info's.
-fn tab_letter(tab: &tabs::Tab) -> char {
+fn tab_letter(fonts: &Fonts, tab: &tabs::Tab) -> char {
     if tab.title.trim().is_empty() && !tab.url.is_empty() {
-        tabs::Tab { url: elide::address_text(&tab.url), ..tab.clone() }.initial()
+        tabs::Tab { url: fonts.3.text(&tab.url), title: String::new(), ..*tab }.initial()
     } else {
         tab.initial()
     }
@@ -1744,7 +1744,7 @@ fn tab_tile(cv: &mut Canvas, ch: &Chrome, fonts: &Fonts, sk: &Skin, t: &tabs::Ta
     }
     rrect(cv, x, y, s, s, TILE_R, if on { sk.tile } else { sk.tile_dim }, false);
     let mut letter = [0u8; 4];
-    let letter: &str = tab_letter(t).encode_utf8(&mut letter);
+    let letter: &str = tab_letter(fonts, t).encode_utf8(&mut letter);
     let lw = fonts.ui().measure(letter, FontSel::default(), font_small());
     label_at(cv, fonts, letter, x as f32 + (s as f32 - lw) / 2.0, y, s, sk.bar, x, x + s, font_small());
 }
