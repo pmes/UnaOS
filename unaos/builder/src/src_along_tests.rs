@@ -43,6 +43,10 @@ fn checkout(tag: &str) -> PathBuf {
     put(&d, "a/b/c.rs", b"fn main() {}\n");
     put(&d, "empty", b"");
     put(&d, "tools/run.sh", b"#!/bin/sh\necho\n");
+    put(&d, "docs/dev/evidence/round/log.txt", b"twelve bytes");
+    put(&d, "docs/dev/evidence/shot.png", b"four");
+    put(&d, "docs/dev/evidence.md", b"beside the folder: packed\n");
+    put(&d, "sub/docs/dev/evidence/x", b"another folder of that name: packed\n");
     put(&d, &format!("{}/{}", "deep".repeat(20), "n".repeat(120)), b"needs a pax record");
     #[cfg(unix)]
     {
@@ -90,7 +94,11 @@ fn packed(root: &Path, tag: &str) -> (PathBuf, Vec<u8>, Vec<String>) {
 fn is_git_archive_and_the_manifest(root: &Path) -> usize {
     let s = Source::open(root).unwrap();
     let ours = s.tar(ROOM).unwrap();
-    let theirs = git(root, &["archive", "--format=tar", "HEAD"]);
+    // git's own word for the same thing: the commit less the prefix, its comment and its folders as git writes them.
+    let without: Vec<String> = LEFT_OUT.iter().map(|p| format!(":(exclude){}", p.trim_end_matches('/'))).collect();
+    let mut args = vec!["archive", "--format=tar", "HEAD", "--", "."];
+    args.extend(without.iter().map(String::as_str));
+    let theirs = git(root, &args);
     let end = theirs.iter().rposition(|&b| b != 0).unwrap().next_multiple_of(512);
     assert!(ours[..end] == theirs[..end], "differs from git archive at byte {:?}", ours.iter().zip(&theirs[..end]).position(|(a, b)| a != b));
     let rest = tar_core::read(&ours[end..]).unwrap().members;
@@ -103,6 +111,10 @@ fn is_git_archive_and_the_manifest(root: &Path) -> usize {
 fn a_checkout_packs_as_git_archive_does() {
     let d = checkout("git");
     is_git_archive_and_the_manifest(&d);
+    let s = Source::open(&d).unwrap();
+    assert_eq!(s.left, [Left { prefix: "docs/dev/evidence/".into(), files: 2, bytes: 16 }]);
+    assert!(s.files.contains_key("docs/dev/evidence.md") && s.files.contains_key("sub/docs/dev/evidence/x"), "only the prefix");
+    assert!(s.manifest().contains("\nedited no\nleft-out 2 16 docs/dev/evidence/\nfiles 11\n"), "{}", s.manifest());
     assert_eq!(Source::open(&d).unwrap().branch, "main");
     // A changed worktree is stamped and not packed.
     let before = packed(&d, "one");
@@ -127,7 +139,11 @@ fn this_repository_packs_as_git_archive_does() {
         return crate::test_fetch::skipped("this source is no git checkout");
     }
     let t = std::time::Instant::now();
-    println!("{} files, {:?}", is_git_archive_and_the_manifest(&root), t.elapsed());
+    let n = is_git_archive_and_the_manifest(&root);
+    let s = Source::open(&root).unwrap();
+    println!("{n} files, {:?}, left out {:?}", t.elapsed(), s.left);
+    // The prefix is where the tree's size is: without the exclusion the archive is some 200 MiB larger.
+    assert!(s.left[0].files > 1000 && s.left[0].bytes > 100 << 20 && !s.files.keys().any(|p| p.starts_with("docs/dev/evidence/")));
 }
 
 #[test]
@@ -141,9 +157,13 @@ fn an_unpacked_archive_packs_again_byte_for_byte() {
         put(&tree, "unaos/target/x86_64/kernel.elf", b"\x7fELF");
         put(&tree, "disk.img", b"card");
         put(&tree, "sub/local", b"");
+        // Someone puts the folder back, with the old files or with others: still left out, and no edit.
+        put(&tree, "docs/dev/evidence/round/log.txt", b"twelve bytes");
+        put(&tree, "docs/dev/evidence/new/notes.md", b"mine");
         let second = packed(&tree, &format!("out{i}"));
         assert!(first.1 == second.1, "plain={plain}: not the same archive");
         assert_eq!(first.2, second.2);
+        assert_eq!(first.2[3], "left-out 2 files 16 bytes docs/dev/evidence/");
         assert_eq!(Source::open(&tree).unwrap().branch, "-");
     }
 }
@@ -180,8 +200,9 @@ fn an_edited_tree_packs_as_it_stands_and_stays_marked() {
 fn one_edit_of_any_kind_marks_the_tree() {
     let d = checkout("one-edit");
     let first = packed(&d, "one").0;
-    let edits: [(&str, fn(&Path)); 4] = [
+    let edits: [(&str, fn(&Path)); 5] = [
         ("nothing", |_| {}),
+        ("a file named as the left-out folder", |t| put(t, "docs/dev/evidence", b"")),
         ("changed", |t| put(t, "a.txt", b"0ne\n")),
         ("new", |t| put(t, "new", b"")),
         ("deleted", |t| fs::remove_file(t.join("empty")).unwrap()),
@@ -224,7 +245,11 @@ fn a_tree_that_cannot_be_packed_is_refused_by_name() {
         (a.clone(), a.replace("a.txt", "a/b"), "a file and a folder"),
         (line("tools/link"), format!("{}x", line("tools/link")), "not the one of its id"),
         (format!("{a}\n"), String::new(), "files named"),
-        ("unaos-src 1".into(), "unaos-src 2".into(), "version 2"),
+        ("unaos-src 2".into(), "unaos-src 1".into(), "version 1"),
+        ("left-out 2 16 docs/dev/evidence/\n".into(), String::new(), "`left-out` expected"),
+        ("left-out 2 16 docs/dev/evidence/".into(), "left-out 2 16 docs/".into(), "this builder leaves out"),
+        ("left-out 2 16 ".into(), "left-out two 16 ".into(), "no left-out line"),
+        ("docs/dev/evidence.md".into(), "docs/dev/evidence/md".into(), "listed and left out"),
         ("edited no".into(), "edited maybe".into(), "maybe"),
     ] {
         fs::write(bare.join(MANIFEST), good.replacen(&from, &to, 1)).unwrap();

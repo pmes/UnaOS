@@ -69,6 +69,15 @@ pair and starts no program. `arroyo` still calls git and gzip; it is one line to
 - With neither, or with a tree it cannot pack truly (a submodule, `export-ignore`, a file that changes meanwhile, a
   manifest that disagrees with itself, an archive over 512 MiB), it refuses by name and leaves no pair on the media.
 
+`docs/dev/evidence/` stays off the card (SELFSRC-LEFTOUT, LEDGER SR2181): it is the one entry of `LEFT_OUT` in
+`src_along.rs`, and nothing else is ever dropped. What was left out is said three times: by the run; by `SRC.SHA`, whose
+fifth line is `left-out <files> files <bytes> bytes <prefix>`; and by `.src-manifest` (version 2; version 1 is refused by
+name), whose line `left-out <files> <bytes> <prefix>` stands between `edited` and `files`. The unpacked archive is then
+`git archive HEAD -- . ':(exclude)docs/dev/evidence'`, byte for byte, and the manifest. An unpacked tree into which somebody
+puts that folder packs without it and is not edited by it. In a checkout, `-dirty` still answers for the whole worktree,
+that folder too. Twenty test files in `handlers/aether`, `doc_core`, `vugface_core` and `vug-view` compile pictures of that
+folder in, so those tests do not build from a card's own source; no product code does.
+
 `describe` is the first twelve digits of the commit. `branch` is `-` without a checkout: the archive depends on the
 commit alone and does not know the branch.
 

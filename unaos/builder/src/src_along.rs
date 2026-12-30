@@ -15,6 +15,9 @@
 //
 // The archive is `git archive HEAD`'s, byte for byte, with the manifest added, so it is a function of the commit alone
 // (time = the commit's, owner root). The branch is not in it: it stands in SRC.SHA, and is `-` where nobody knows it.
+//
+// What stands below a LEFT_OUT prefix is not packed (SR2181). The run, SRC.SHA and the manifest each name the prefix with
+// the files and bytes that stood there.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -26,6 +29,8 @@ use git_core::object::hash_object;
 use git_core::{Commit, HashKind, Kind, ObjectId, Repository};
 
 const MANIFEST: &str = ".src-manifest";
+/// The parts of the tree that stay off the card, each a folder with its last slash. Nothing else is ever dropped.
+const LEFT_OUT: &[&str] = &["docs/dev/evidence/"];
 const FILE: u32 = 0o100644;
 const EXEC: u32 = 0o100755;
 const LINK: u32 = 0o120000;
@@ -38,6 +43,18 @@ struct Item {
     id: ObjectId,
     /// A link's target.
     target: String,
+}
+
+/// What stood below one LEFT_OUT prefix in the commit.
+#[derive(Clone, Debug, PartialEq)]
+struct Left {
+    prefix: String,
+    files: usize,
+    bytes: u64,
+}
+
+fn left_out(path: &str) -> Option<usize> {
+    LEFT_OUT.iter().position(|p| path.starts_with(p))
 }
 
 enum Bytes {
@@ -55,6 +72,8 @@ struct Source {
     dirty: bool,
     branch: String,
     files: BTreeMap<String, Item>,
+    /// One for each LEFT_OUT prefix, in its order.
+    left: Vec<Left>,
     from: Bytes,
 }
 
@@ -88,8 +107,14 @@ impl Source {
         let tree = commit.tree().ok_or("git: a commit without a tree")?;
         let time = commit.committer().ok_or("git: a commit without a committer")?.time;
         let mut files = BTreeMap::new();
+        let mut left: Vec<Left> = LEFT_OUT.iter().map(|p| Left { prefix: p.to_string(), files: 0, bytes: 0 }).collect();
         for (path, (mode, id)) in repo.flatten_tree(&tree).map_err(g)? {
             let path = String::from_utf8(path).map_err(|e| format!("{}: the name is not UTF-8", String::from_utf8_lossy(e.as_bytes())))?;
+            if let Some(i) = left_out(&path) {
+                left[i].files += 1;
+                left[i].bytes += repo.read(&id).map_err(g)?.1.len() as u64;
+                continue;
+            }
             let target = match mode {
                 LINK => String::from_utf8(repo.read(&id).map_err(g)?.1).map_err(|_| format!("{path}: the link's target is not UTF-8"))?,
                 0o160000 => return Err(format!("{path}: a submodule; its source would be missing from the archive")),
@@ -101,7 +126,7 @@ impl Source {
         }
         let dirty = repo.is_dirty().map_err(g)?;
         let branch = branch.map_or("HEAD".into(), |b| b.trim_start_matches("refs/heads/").to_string());
-        Ok(Source { commit: id.to_hex(), time: time.max(0) as u64, edited: false, dirty, branch, files, from: Bytes::Git(repo) })
+        Ok(Source { commit: id.to_hex(), time: time.max(0) as u64, edited: false, dirty, branch, files, left, from: Bytes::Git(repo) })
     }
 
     fn unpacked(root: &Path) -> Res<Source> {
@@ -166,7 +191,11 @@ impl Source {
     }
 
     fn manifest(&self) -> String {
-        let mut m = format!("unaos-src 1\ncommit {}\ntime {}\nedited {}\nfiles {}\n", self.commit, self.time, if self.edited { "yes" } else { "no" }, self.files.len());
+        let mut m = format!("unaos-src 2\ncommit {}\ntime {}\nedited {}\n", self.commit, self.time, if self.edited { "yes" } else { "no" });
+        for l in &self.left {
+            m += &format!("left-out {} {} {}\n", l.files, l.bytes, l.prefix);
+        }
+        m += &format!("files {}\n", self.files.len());
         for (path, i) in &self.files {
             m += &format!("{:o} {} {path}", i.mode, i.id);
             if i.mode == LINK {
@@ -242,7 +271,7 @@ fn parse(text: &str) -> Res<Source> {
         l.strip_prefix(key).and_then(|v| v.strip_prefix(' ')).map(str::to_string).ok_or(format!("`{key}` expected, not {l:?}"))
     };
     let version = head("unaos-src")?;
-    if version != "1" {
+    if version != "2" {
         return Err(format!("version {version} is not known here"));
     }
     let commit = head("commit")?;
@@ -255,8 +284,19 @@ fn parse(text: &str) -> Res<Source> {
         "no" => false,
         e => return Err(format!("edited {e:?}")),
     };
+    let mut left = Vec::new();
+    for want in LEFT_OUT {
+        let l = head("left-out")?;
+        let mut f = l.splitn(3, ' ');
+        let (Some(files), Some(bytes), Some(prefix)) = (f.next(), f.next(), f.next()) else { return Err(format!("{l:?} is no left-out line")) };
+        let (Ok(files), Ok(bytes)) = (files.parse(), bytes.parse()) else { return Err(format!("{l:?} is no left-out line")) };
+        if prefix != *want {
+            return Err(format!("the archive left out {prefix:?}, this builder leaves out {want:?}"));
+        }
+        left.push(Left { prefix: prefix.into(), files, bytes });
+    }
     let count: usize = head("files")?.parse().map_err(|_| "the count is no number")?;
-    let mut s = Source { commit, time, edited, dirty: false, branch: "-".into(), files: BTreeMap::new(), from: Bytes::Folder(PathBuf::new()) };
+    let mut s = Source { commit, time, edited, dirty: false, branch: "-".into(), files: BTreeMap::new(), left, from: Bytes::Folder(PathBuf::new()) };
     let hash = s.kind();
     for l in lines {
         let bad = || format!("{l:?} is no file line");
@@ -267,6 +307,9 @@ fn parse(text: &str) -> Res<Source> {
         let (path, target) = if mode == LINK { rest.split_once('\t').ok_or_else(bad)? } else { (rest, "") };
         if !tar_core::safe_path(path) || path == MANIFEST {
             return Err(format!("the path {path:?} leaves the tree"));
+        }
+        if left_out(path).is_some() {
+            return Err(format!("{path} is listed and left out"));
         }
         if mode == LINK && blob(hash, target.as_bytes()) != id {
             return Err(format!("{path}: the link's target is not the one of its id"));
@@ -329,7 +372,7 @@ fn new_files(root: &Path, rel: &str, known: &BTreeMap<String, Item>, ig: &mut Ig
         let ty = e.file_type().map_err(|x| io(&e.path(), x))?;
         let name = e.file_name().into_string().map_err(|n| format!("{base}{}: the name is not UTF-8", n.to_string_lossy()))?;
         let path = format!("{base}{name}");
-        if name == ".git" || path == MANIFEST || known.contains_key(&path) || ig.is_excluded(path.as_bytes(), ty.is_dir()) {
+        if (ty.is_dir() && left_out(&format!("{path}/")).is_some()) || name == ".git" || path == MANIFEST || known.contains_key(&path) || ig.is_excluded(path.as_bytes(), ty.is_dir()) {
             continue;
         }
         if ty.is_dir() {
@@ -364,8 +407,14 @@ fn pack(root: &Path, dest: &Path, room: u64) -> Res<String> {
     s.check(&tar_core::gunzip(&packed, size).map_err(|e| e.to_string())?)?;
     let digest: String = crypto_core::sha2::sha256(&packed).iter().map(|b| format!("{b:02x}")).collect();
     fs::write(&tgz, &packed).map_err(|e| io(&tgz, e))?;
-    fs::write(&sha, format!("{digest}  SRC.TGZ\ncommit   {}\nbranch   {}\ndescribe {}\n", s.commit, s.branch, s.describe())).map_err(|e| io(&sha, e))?;
-    Ok(format!("SRC.TGZ: {} files, {size} bytes in {}, {} sha256 {digest}", s.files.len(), packed.len(), s.describe()))
+    let mut stamp = format!("{digest}  SRC.TGZ\ncommit   {}\nbranch   {}\ndescribe {}\n", s.commit, s.branch, s.describe());
+    let mut said = format!("SRC.TGZ: {} files, {} sha256 {digest}\n  unpacked {size} bytes, {} left of {room}; packed {}", s.files.len(), s.describe(), room - size, packed.len());
+    for l in &s.left {
+        stamp += &format!("left-out {} files {} bytes {}\n", l.files, l.bytes, l.prefix);
+        said += &format!("\n  left out {}: {} files, {} bytes", l.prefix, l.files, l.bytes);
+    }
+    fs::write(&sha, stamp).map_err(|e| io(&sha, e))?;
+    Ok(said)
 }
 
 /// `builder src-along <folder> [source root]`: true if this was that command.
