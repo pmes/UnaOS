@@ -58,7 +58,7 @@ static OPEN: AtomicBool = AtomicBool::new(false);
 /// back (the furniture disc, `wm::close_all_furniture`) clears it and runs [`close_hook`]; stored under the `PANEL` hold.
 static WIN: AtomicU32 = AtomicU32::new(wm::WIN_NONE);
 static SHOWN: AtomicU32 = AtomicU32::new(0);
-/// `poster::landed` as the panel last drew.
+/// [`landed`] and [`dropped`] as the panel last drew.
 static POSTERS: AtomicU32 = AtomicU32::new(0);
 
 pub(super) fn is_open() -> bool {
@@ -429,7 +429,7 @@ pub(super) fn service() {
         return;
     }
     super::poster::service();
-    let n = landed();
+    let n = landed().wrapping_add(dropped());
     if POSTERS.swap(n, Ordering::AcqRel) != n && is_open() {
         rerender(); // STRIACUT (SR10301): a film's poster landed
     }
@@ -518,6 +518,13 @@ pub(super) fn landed() -> u32 {
 
 static PICS_LANDED: AtomicU32 = AtomicU32::new(0);
 
+/// P42: counts the pictures that were asked for and are not made after all: a card or a panel that still waits for one asks again.
+pub(super) fn dropped() -> u32 {
+    PICS_DROPPED.load(Ordering::Acquire)
+}
+
+static PICS_DROPPED: AtomicU32 = AtomicU32::new(0);
+
 /// A file as it was, the box it is drawn in and the session that asked: another person's picture is never found.
 #[cfg(feature = "facet")]
 type PicKey = (String, u64, i64, usize, usize, u32);
@@ -589,7 +596,9 @@ fn make_or_stop() {
             *w = None;
         }
     });
-    if mine && looked {
+    if mine && !looked {
+        PICS_DROPPED.fetch_add(1, Ordering::AcqRel);
+    } else if mine {
         made(&mut PICS.lock(), k, Err(String::from(crate::video::wallpaper::NO_CORE)));
     }
 }
@@ -609,6 +618,7 @@ fn make_all(_: usize) {
         FOR.store(k.5, Ordering::Release);
         let ended = || MAKING.unwanted() || crate::prefs::session_gen() != FOR.load(Ordering::Acquire);
         if ended() {
+            PICS_DROPPED.fetch_add(1, Ordering::AcqRel);
             return;
         }
         PICS.lock().now = Some(k.clone());
@@ -618,7 +628,9 @@ fn make_all(_: usize) {
         });
         let mut g = PICS.lock();
         g.now = None;
-        if !ended() {
+        if ended() {
+            PICS_DROPPED.fetch_add(1, Ordering::AcqRel);
+        } else {
             made(&mut g, k, r);
         }
     });

@@ -65,6 +65,8 @@ static PREV: crate::sync::Mutex<Option<Prev>> = crate::sync::Mutex::new(None);
 static WANT: crate::sync::Mutex<Option<(String, usize, usize)>> = crate::sync::Mutex::new(None);
 /// `poster::landed` when a card was last drawn.
 static POSTERS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// `quicklook::dropped` when a card was last drawn.
+static DROPPED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 /// The last `(panes, path)` the glass witness printed.
 static SAID: crate::sync::Mutex<(usize, String)> = crate::sync::Mutex::new((0, String::new()));
 
@@ -295,6 +297,16 @@ pub(super) fn service() {
     if POSTERS.swap(n, core::sync::atomic::Ordering::AcqRel) != n {
         if let Some(p) = PREV.lock().as_ref() {
             WANT.lock().get_or_insert((p.path.clone(), p.w, p.h));
+        }
+    }
+    // P42: the card's picture may be one that was stopped, when another view was up: it is drawn, and asked for, again. Only while
+    // the card is seen, or what it asks for would be stopped again.
+    if super::is_open() && super::toolbar::view() == super::toolbar::View::Columns {
+        let d = super::quicklook::dropped();
+        if DROPPED.swap(d, core::sync::atomic::Ordering::AcqRel) != d {
+            if let Some(p) = PREV.lock().as_ref() {
+                WANT.lock().get_or_insert((p.path.clone(), p.w, p.h));
+            }
         }
     }
     let Some((path, w, h)) = WANT.try_lock().and_then(|mut g| g.take()) else { return };
