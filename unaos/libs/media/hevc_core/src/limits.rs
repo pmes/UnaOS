@@ -55,6 +55,12 @@ pub(crate) fn picture(p: &Picture) -> u64 {
     planes as u64 + p.motion.len() as u64 * BLOCK + p.sao.len() as u64 * TREE + p.slices.len() as u64 * SLICE_BYTES
 }
 
+/// The bytes of the frame a stored picture will go out as ([`Picture::to_frame`]).
+pub(crate) fn shown(p: &Picture) -> u64 {
+    let n = samples((p.crop.2 * p.crop.3) as u64, p.chroma);
+    if p.bit_depth > 8 || p.bit_depth_c > 8 { 3 * n } else { n }
+}
+
 /// The bytes of a picture to be made.
 pub(crate) fn made(sps: &Sps, geo: &Geometry, c: ChromaFormat) -> u64 {
     samples(sps.width as u64 * sps.height as u64, c) * 2 + (geo.w4 * geo.h4) as u64 * BLOCK + (geo.width_ctbs * geo.height_ctbs) as u64 * TREE

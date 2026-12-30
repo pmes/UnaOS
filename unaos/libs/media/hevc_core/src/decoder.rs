@@ -151,6 +151,7 @@ impl Decoder {
     /// Another budget from the next call on. A decoder whose work had run out goes on only through this.
     pub fn set_budget(&mut self, budget: Budget) {
         self.meter.set(budget);
+        self.lost = None; // it was the other budget's
     }
 
     pub fn budget(&self) -> Budget {
@@ -167,10 +168,12 @@ impl Decoder {
         self.meter.widest()
     }
 
-    /// Bytes of pictures, output frames and the unit read last held now.
+    /// Bytes of pictures, output frames and the unit read last held now, and of the frames the waiting pictures will go out as: an end of
+    /// sequence or a flush makes them all at once, and has nobody to refuse to (SR10761).
     pub fn held_bytes(&self) -> u64 {
         let pics = self.dpb.pics.iter().map(|d| &d.pic).chain(self.cur.as_ref().map(|c| &c.pic));
-        pics.map(limits::picture).sum::<u64>() + self.out.iter().map(limits::frame).sum::<u64>() + self.rbsp_bytes
+        let waiting = self.dpb.pics.iter().filter(|d| d.output_needed).map(|d| limits::shown(&d.pic)).sum::<u64>();
+        waiting + pics.map(limits::picture).sum::<u64>() + self.out.iter().map(limits::frame).sum::<u64>() + self.rbsp_bytes
     }
 
     /// Why a picture was dropped at its end (past the budget), once. [`Self::decode_nal`] and [`Self::decode_sample`] answer it
@@ -255,7 +258,8 @@ impl Decoder {
             }
         })?;
         self.end_access_unit();
-        match first_err.or_else(|| self.take_lost()) {
+        let lost = self.take_lost(); // told now or not at all: it is not the next sample's (SR10761)
+        match first_err.or(lost) {
             Some(e) => Err(e),
             None => Ok(()),
         }

@@ -90,6 +90,7 @@ impl Decoder {
     /// Another budget from the next call on. A decoder whose work had run out goes on only through this.
     pub fn set_budget(&mut self, budget: Budget) {
         self.out.meter.set(budget);
+        self.out.lost = None; // it was the other budget's
     }
 
     /// The work of the last [`Self::decode_annexb`], [`Self::decode_sample`] or [`Self::decode_nal`], with what
@@ -159,7 +160,8 @@ impl Decoder {
             }
         })?;
         self.end_access_unit();
-        match first_err.or_else(|| self.take_lost()) {
+        let lost = self.take_lost(); // told now or not at all: it is not the next sample's (SR10761)
+        match first_err.or(lost) {
             Some(e) => Err(e),
             None => Ok(()),
         }

@@ -206,7 +206,7 @@ fn still_room(stated: Option<(u32, u32)>, tiles: u64, tile: (u32, u32)) -> budge
     let stated = stated.filter(|&(w, h)| w != 0 && h != 0);
     let pixels = stated.map_or(MOST, |(w, h)| w as u64 * h as u64).min(MOST);
     let past = |a: u32, t: u32| a as u64 + t.min(a.max(1024)) as u64;
-    let coded = stated.map_or(MOST, |(w, h)| past(w, tile.0) * past(h, tile.1)).min(4 * MOST);
+    let coded = stated.map_or(MOST, |(w, h)| past(w, tile.0).saturating_mul(past(h, tile.1))).min(4 * MOST);
     let of = |w: u32, h: u32| {
         #[cfg(feature = "av1")]
         let a = av1_core::picture_work(w, h);
@@ -230,8 +230,8 @@ fn still_room(stated: Option<(u32, u32)>, tiles: u64, tile: (u32, u32)) -> budge
 #[cfg(any(feature = "hevc", feature = "av1"))]
 fn item_room(room: &budget_core::Budget, ispe: Option<(u32, u32)>, past: u64, beside: u64) -> budget_core::Budget {
     ispe.filter(|&(w, _)| w != 0).map_or(*room, |(w, h)| {
-        let n = (w as u64 + past) * (h as u64 + past);
-        room.with_output(n).with_bytes(room.max_bytes.min(48 * n + beside))
+        let n = (w as u64 + past).saturating_mul(h as u64 + past);
+        room.with_output(n).with_bytes(room.max_bytes.min(n.saturating_mul(48).saturating_add(beside)))
     })
 }
 
@@ -333,12 +333,12 @@ fn heic_tile(
     fallback: Option<demux_core::heif::Nclx>,
     room: &mut budget_core::Budget,
 ) -> Result<(u32, u32, Vec<u8>), Error> {
-    // SR10637: held to `room`, whose work it uses up, as `avif_tile`
-    let mut d = hevc_core::Decoder::with_budget(item_room(room, item.ispe, 64, 1 << 20)); // COLOURONE422 (SR359): to_frame carries 4:2:2 / 4:4:4 and both depths; no 4:2:0-only opt-in
-    let rec = item.hvcc.as_deref().ok_or(Error::Malformed("heic: hvc1 item has no hvcC"))?;
     if let Some((w, ht)) = item.ispe {
         heic_dims(w, ht)?;
     }
+    // SR10637: held to `room`, whose work it uses up, as `avif_tile`
+    let mut d = hevc_core::Decoder::with_budget(item_room(room, item.ispe, 64, 1 << 20)); // COLOURONE422 (SR359): to_frame carries 4:2:2 / 4:4:4 and both depths; no 4:2:0-only opt-in
+    let rec = item.hvcc.as_deref().ok_or(Error::Malformed("heic: hvc1 item has no hvcC"))?;
     let nclx = item.nclx.or(fallback);
     d.configure_hvcc(rec).map_err(heic_hevc_err)?;
     room.max_work = room.max_work.saturating_sub(d.work_done());

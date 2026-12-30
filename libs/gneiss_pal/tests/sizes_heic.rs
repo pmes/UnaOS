@@ -187,6 +187,22 @@ fn a_tile_larger_than_its_box_is_not_decoded() {
     assert_eq!(decode_heif(&photo(64)).err(), Some(Error::TooLarge));
 }
 
+/// READFIX (SR10761): a box may say 4,294,967,295 a side: no product of the two wraps or panics.
+#[test]
+fn a_box_past_every_number_is_an_answer() {
+    let [v, s, p, i] = flat(64, 64);
+    let photo = |w: u32, h: u32, grid: bool| {
+        let tile = ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&i), props: vec![build::hvcc(&build::hvcc_record(&[&v, &s, &p])), build::ispe(w, h)], ..Default::default() };
+        let own = ItemSpec { kind: *b"grid", data: build::grid_data(1, 1, 64, 64), props: vec![build::ispe(w, h)], dimg: vec![2], construction: 1 };
+        if grid { build::still(1, &[own, tile]) } else { build::still(1, &[tile]) }
+    };
+    for (w, h) in [(u32::MAX, u32::MAX), (1 << 30, 1 << 30), (u32::MAX, 1)] {
+        for grid in [false, true] {
+            assert_eq!(decode_heif(&photo(w, h, grid)).err(), Some(Error::TooLarge), "{w} by {h}, {grid}");
+        }
+    }
+}
+
 /// SR2108: what goes in comes out, once and in the order it is shown: three groups of nine pictures decoded 0 4 2 1 3 8 6 5 7, each group begun by an IDR
 /// that lets go of all that wait, so packets give none and flushes several.
 #[test]
