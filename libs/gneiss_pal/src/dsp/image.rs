@@ -240,8 +240,11 @@ fn still_room(host: budget_core::Budget, stated: Option<(u32, u32)>, tiles: u64,
 #[cfg(any(feature = "hevc", feature = "av1"))]
 fn item_room(room: &budget_core::Budget, ispe: Option<(u32, u32)>, past: u64, beside: u64) -> budget_core::Budget {
     ispe.filter(|&(w, _)| w != 0).map_or(*room, |(w, h)| {
-        // and never past what any picture may be: a box at the edge has no room beside it (SR2114, SR10785)
-        let n = (w as u64 + past).saturating_mul(h as u64 + past).min(MAX_PIXELS as u64);
+        // MAX_PIXELS is for what is shown, and `heic_dims` holds the box to it. A picture is coded in whole blocks: past it the stream has room up to
+        // the next multiple of 64 a side, the largest smallest-coding-block there is, and none beside that (SR2114, SR10785, SR10789)
+        let blocks = |a: u32| if past == 0 { a as u64 } else { (a as u64).next_multiple_of(64) };
+        let most = blocks(w).saturating_mul(blocks(h)).max(MAX_PIXELS as u64);
+        let n = (w as u64 + past).saturating_mul(h as u64 + past).min(most);
         room.with_output(n).with_bytes(room.max_bytes.min(n.saturating_mul(48).saturating_add(beside)))
     })
 }

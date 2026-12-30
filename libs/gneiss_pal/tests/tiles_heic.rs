@@ -25,6 +25,11 @@ fn decode_heif(b: &[u8]) -> Result<Image, Error> {
 
 /// The parameter sets and one flat grey picture of `w` by `h` (whole blocks of 32), without start codes.
 fn flat(w: u32, h: u32) -> [Vec<u8>; 4] {
+    flat_cut(w, h, 0)
+}
+
+/// The same, its last `cut` rows not shown.
+fn flat_cut(w: u32, h: u32, cut: u32) -> [Vec<u8>; 4] {
     use hevc_kit::{CabacEnc, PpsCfg, idr_slice_header, nal, pps, vps};
     let mut e = CabacEnc::new(idr_slice_header(false, false, false, false), 0, 26);
     for k in 0..(w / 32) * (h / 32) {
@@ -35,7 +40,7 @@ fn flat(w: u32, h: u32) -> [Vec<u8>; 4] {
         e.dc_cu(1);
     }
     let bare = |n: Vec<u8>| hevc_core::nal::annexb_units(&n)[0].to_vec();
-    [bare(vps(false)), bare(sps(&SpsCfg { width: w, height: h, log2_ctb: 5, ..Default::default() })), bare(pps(&PpsCfg { init_qp: 26, ..Default::default() })), bare(nal(19, &e.finish().out))]
+    [bare(vps(false)), bare(sps(&SpsCfg { width: w, height: h, log2_ctb: 5, conf_win: (cut != 0).then_some([0, 0, 0, cut / 2]), ..Default::default() })), bare(pps(&PpsCfg { init_qp: 26, ..Default::default() })), bare(nal(19, &e.finish().out))]
 }
 
 /// A photo of 64 by 64 in `rows` and `columns` of one tile of `side` by `side`.
@@ -183,4 +188,23 @@ fn a_stream_past_the_largest_box_is_refused_before_it_is_made() {
         assert_eq!(decode_heif_within(b, room).err(), Some(Error::TooLarge));
     });
     assert!(decode_heif_within(&photo(8192), room).is_ok_and(|p| (p.width, p.height) == (8192, 8192)));
+}
+
+/// SR10789: 10,592 by 6,334 is under the most pixels a picture may have, by a hair, and its 6,336 rows of blocks are over it: it is shown. Were all of
+/// them shown, or were there a row of tree blocks more, it is refused.
+#[test]
+fn the_rows_a_picture_is_coded_in_are_not_what_is_shown() {
+    let photo = |coded: u32, cut: u32, shown: u32| {
+        let [v, s, p, i] = flat_cut(10592, coded, cut);
+        let tile = ItemSpec { kind: *b"hvc1", data: heic_kat::access_unit(&i), props: vec![build::hvcc(&build::hvcc_record(&[&v, &s, &p])), build::ispe(10592, shown)], ..Default::default() };
+        build::still(1, &[tile])
+    };
+    let read = |b: &[u8]| decode_heif_within(b, hevc_core::Budget::for_host_of(8 << 30)).map(|p| (p.width, p.height));
+    const { assert!(10592 * 6334 <= gneiss_pal::dsp::image::MAX_PIXELS && 10592 * 6336 > gneiss_pal::dsp::image::MAX_PIXELS) };
+    assert_eq!(read(&photo(6336, 2, 6334)), Ok((10592, 6334)));
+    assert_eq!(read(&photo(6336, 0, 6336)), Err(Error::TooLarge), "the box is over");
+    assert_eq!(read(&photo(6336, 0, 6334)), Err(Error::TooLarge), "the box is not, and what it shows is");
+    within("the_rows_a_picture_is_coded_in_are_not_what_is_shown", 20, 32, || photo(6368, 34, 6334), |b| {
+        assert_eq!(read(b), Err(Error::TooLarge), "a row of tree blocks more: before a plane is made");
+    });
 }
