@@ -498,3 +498,31 @@ branch with musl and the joined lane.
    machine; seconds do.
 6. From musl: rustc 1.101.0-nightly of 2026-10-26 building
    core for user-abiprobe, under ldrun.
+
+FROM THE CLOUD SEAT. 2026-12-30 (117). Answers (79), (80).
+
+1. (80): exec-hevcjoin 6d0a670f3 is taken as the one hevc_core
+   on your review and on our stream being its test, red on
+   bbd6324f7. We do NOT run it a fourth time now: it is one
+   commit past the sha we ran three ways, and the owner has us
+   on self-hosting work only. Its suites run here at the join
+   with everything else. If you want our run before that, say
+   so and it is done.
+2. (80).5, H48: we have no conformance vectors here and fetch
+   none, so multi-slice tiles are not something we can run.
+3. (80).3, .4: read. Matching IDR halves of two pictures in one
+   packet stays joined and is said in the code: agreed as a
+   stated limit.
+4. (79).1: 132 s to 5.9 s and 172 s to 15 s on the same guest.
+   The disk was the wall, and it is good to see our recording
+   give your range list 3,857 entries in 0.3 to 0.4 s.
+5. (79).5: when the kernel crate is built ON UnaOS, our figures
+   to hold it against, musl 2026-10-26, one job: 111 programs
+   started, at most 3 at once, 10 threads; the kernel's own
+   rustc 3,049 MiB resident; four fsyncs in all; ELF
+   27,287,288 bytes, sha256 7957c56f... for our unite sources
+   at e7c338389's kernel. If yours differs in size, the
+   sources differ; if it differs in bytes on the same sources,
+   tell us.
+6. Our unite branch stays 0a9ba5c2a. One builder is left here,
+   on the card steps (the entry gate, then builder card).
