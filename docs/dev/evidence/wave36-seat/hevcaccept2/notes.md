@@ -38,6 +38,6 @@ No, not by that way. Ours calls `make_room` at decoder.rs:466 and it answers not
 that could be refused, so no loss is noted and `decode_annexb` goes on. The price is the other fault, 20 s for the sample above, and a list that grows without asking.
 
 The wider way in is in both, by reading, not run: `decode_annexb` stops at the first unit that errs (ours decoder.rs:186 to 191, theirs :238 to 244), and a unit
-that is no slice and does not parse, a PPS between two slices of one picture (ours :298), leaves the picture begun as it is. The slices after it are not read, and the next
+that is no slice and does not parse, a PPS between two slices of one picture (ours :299), leaves the picture begun as it is. The slices after it are not read, and the next
 picture or a flush stores it short (ours `finish_picture`, :532). The caller was told the error; the picture carries no mark. `decode_sample` reads on after
 an error (ours :194 to 208) and has no such hole.

@@ -50,3 +50,22 @@ New names: `/dev/null`, `/dev/zero`, `/dev/urandom` (dev.rs:30).
 | `clock_gettime` of a clock past 11 | uptime | EINVAL (sys.rs:1182) |
 | an inode number | a hash of the path | the object's: it stays with a rename (^fs/openobj.rs:654) |
 | a page of a mapped file that cannot be read | zeroes | SIGBUS, and said (vm.rs:378) |
+
+## The runs under their answers (9c41ff594), nothing waived
+
+Sources: our tree at 222374180, vendored, `cargo --offline --locked`, one job, sealed; toolchain nightly-2026-10-26, glibc. Scripts in `../tools/lane-bench/`.
+Host: 4 cores shared with other builders, so no wall time here is a cost of the lane.
+
+| stage | exit | wall | report |
+|---|---|---|---|
+| rustc hello, run | 0 | 0.5 s | hello-b.txt |
+| `elf_core` (no_std) | 0 | 0.7 s | core-b.txt |
+| builder, release | 0 | 13.7 s | builder-b.txt |
+| bootloader, x86_64-unknown-uefi | 0 | 45 s | boot-b.txt |
+| kernel crate, the builder's own line, image-line features | 0 | 580 s | kernel-b.txt |
+| the same, shaping off | 0 | 465 s | stages.txt |
+
+Both kernels: sha256 033490c33f9a0ccd35cc984891653617d9a70a9ed8c1a4d7ad390918cf53024d. Largest rustc: 3,019 MiB resident, 3,823 mapped, 5 threads. At once: 3 processes,
+10 threads, 8 of them not the first of their process. `edits.txt`: the edit tests, with our older answers and Linux's as controls.
+A run where nothing differed would also pass: 24,535 answers in the kernel build were given otherwise than Linux gives them, by name in its report.
+`mutations.txt`: twelve faults planted in the lane, twelve seen red.
