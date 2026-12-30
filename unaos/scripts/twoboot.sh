@@ -70,6 +70,8 @@
 #        120 each, `--card` only: the native root's mounts and one Argon2id under TCG), UNAOS_TWOBOOT_GRACE (s,
 #        default 5: the FASTTEST grace after each COMPLETE), UNAOS_QEMU_MACHINE (auto: the newest pc-q35 this QEMU has
 #        when it lacks the builder's pinned pc-q35-10.0).
+#        UNAOS_TWOBOOT_UNLOCKBUSY=<ms> (SR10695): a kernel that holds the disk's port for that long as boot 2's unlock binds;
+#        boot 2 passes only with its `:: UNLOCKBUSY: ... -> PASS ::` line. The card image it staged is deleted at the end.
 # exit:  0 PASS · 1 FAIL · 2 NO VERDICT (the line or the list refused, SELFBUILD staging ran, no capture) · 127 no qemu/arroyo
 # wire:  TWOBOOT: boot1=<desktop-built|wedge@"<last line>"> boot2=<console|hang@<last step>|no-user@users-load|not-run(<why>)> wall_s=<n> -> PASS|FAIL
 #        (wall_s = the two QEMU walls, the leg's own cost; the one build is reported beside it as build_s.)
@@ -294,6 +296,11 @@ else
         echo "TWOBOOT: boot 2 booted a DIFFERENT kernel.elf than boot 1 (${sha1:-none} -> ${sha2:-none}) — not the same image -> NO VERDICT rc=2"; rm -f "$stamp"; exit 2
     fi
     if [ -s "$T/twoboot-2.log" ]; then b2="$(judge2 "$T/twoboot-2.log")"; r2=$?; else b2='hang@"<no serial bytes>"'; fi
+    if [ -n "${UNAOS_TWOBOOT_UNLOCKBUSY:-}" ]; then   # UNLOCKBUSY (SR10695): the unlock met a disk held for that long, and opened the root
+        ub="$(awk 'index($0,":: UNLOCKBUSY: held_ms=") { sub(/.*:: UNLOCKBUSY: /, ""); sub(/ ::.*/, ""); l = $0 } END { print l }' "$T/twoboot-2.log" 2>/dev/null)"
+        echo "TWOBOOT: unlock on a held disk: ${ub:-no line}"
+        case "$ub" in *"-> PASS") ;; *) r2=1; b2="${b2}+unlock-busy-road-not-met" ;; esac
+    fi
 fi
 # --- KEYBOOT4 (B864) `--card`: boots 3-4 on a native card, keyed at boot 3's first-user form, unlocked at boot 4 --------
 b3="" r3=1 b4="" r4=1 qw3="" qw4=""
@@ -346,6 +353,7 @@ if [ "$CARD" = 1 ]; then
     fi
 fi
 rm -f "$stamp"
+[ -z "${UNAOS_TWOBOOT_UNLOCKBUSY:-}" ] || rm -f "$T/unaos-x86-card.img" "$T/twoboot-sys.img"   # its kernel carries the witness's hold: never a card for a machine
 t1=$(date +%s)
 wall="$(awk -v a="${qw1:-0}" -v b="${qw2:-0}" -v c="${qw3:-0}" -v d="${qw4:-0}" 'BEGIN { a += 0; b += 0; c += 0; d += 0; printf "%.0f", a + b + c + d }')"
 echo "TWOBOOT: system_disk=target/twoboot-sys.img (boots 1-2)"

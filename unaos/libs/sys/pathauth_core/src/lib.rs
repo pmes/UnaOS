@@ -1399,7 +1399,13 @@ pub fn inner_link(dir: u64, entry: &str, child: u64, parent: u64, name: Option<&
 /// Must this attribute of an object inside a kept folder go before the folder is anybody's? The rows always; what the
 /// Trash wrote unless the folder goes back to its own person; what was remembered of an earlier setting-aside.
 pub fn inner_strip(key: &str, put_back: bool) -> bool {
-    key == "owner" || key.starts_with("grants:") || key.starts_with("una:held-") || (!put_back && key.starts_with("una:trash-"))
+    key == "owner" || key.starts_with("grants:") || key.starts_with("una:held-") || (!put_back && key.starts_with(trash_keys()))
+}
+
+/// What every key the Trash writes starts with: the registry's own key without its last word.
+fn trash_keys() -> &'static str {
+    let k = una_abi::attr_keys::TRASH_ORIGIN;
+    k.strip_suffix("origin").unwrap_or(k)
 }
 
 /// Why nothing was done.
@@ -1739,10 +1745,11 @@ mod tests {
         for n in ["", ".", "..", "a/b", "a\0", "a\n", "\u{85}"] {
             assert_eq!(inner_link(10, n, 11, 10, None, true), Err("bad-name"), "{n:?}");
         }
-        for k in ["owner", "grants:user:x#1", "una:trash-origin", "una:held-name"] {
+        for k in ["owner", "grants:user:x#1", una_abi::attr_keys::TRASH_ORIGIN, una_abi::attr_keys::TRASH_TIME, una_abi::attr_keys::TRASH_BY, "una:held-name"] {
             assert!(inner_strip(k, false), "{k}");
         }
-        assert!(!inner_strip("una:trash-origin", true) && inner_strip("owner", true) && !inner_strip("una:type", false));
+        assert!(trash_keys().ends_with("trash-"));
+        assert!(!inner_strip(una_abi::attr_keys::TRASH_ORIGIN, true) && inner_strip("owner", true) && !inner_strip(una_abi::attr_keys::TYPE, false));
     }
 
     /// Step 7: the journal, and what the start makes of it.

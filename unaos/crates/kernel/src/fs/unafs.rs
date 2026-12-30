@@ -415,6 +415,8 @@ pub enum MountError {
     /// or an `Io`: the WEDGE family's standing rule is that a refusal from CONTENTION must never be
     /// indistinguishable on the wire from a refusal by dead hardware.
     Busy,
+    /// SR10695: another volume is bound at the root. It does not pass by waiting, so it is not `Busy`.
+    OtherVolume,
 }
 
 /// A mounted read-only UnaFS volume over the kernel block layer.
@@ -1458,14 +1460,14 @@ pub fn answer_of(e: &MountError) -> wholefile_core::presence::Answer {
     match e {
         MountError::NoStorage => Answer::NoDevice,
         MountError::BadSectorSize(_) | MountError::NoVolume => Answer::NoVolume,
-        MountError::Busy => Answer::Busy,
+        MountError::Busy | MountError::OtherVolume => Answer::Busy,
         MountError::Part(PartError::Device(d)) if sector_busy(d) => Answer::Busy,
         MountError::Part(p) => ::unafs::presence::of_part(p),
         MountError::Fs(f) => ::unafs::presence::of_fs(f),
     }
 }
 
-/// READSIDEFIX (SR10249): the words `SdSectorDevice` gives a block-layer `Busy` (`format!("block layer: {e:?}")`).
+/// READSIDEFIX (SR10249): the words `SdSectorDevice` gives a block-layer `Busy` (written by [`map_block_err`] alone).
 const SECTOR_BUSY: &str = "block layer: Busy";
 
 /// READSIDEFIX (SR10249): is this sector error the block layer's busy refusal?
@@ -3132,6 +3134,9 @@ fn map_block_err(at: u64, e: BlockError) -> SectorError {
         BlockError::BadLba => SectorError::OutOfBounds(at),
         e => {
             note_sector_busy(&e);
+            if matches!(e, BlockError::Busy) {
+                return SectorError::Io(SECTOR_BUSY.into()); // the one spelling its readers compare with (SR10695)
+            }
             SectorError::Io(format!("block layer: {e:?}"))
         }
     }
@@ -3910,7 +3915,7 @@ pub fn keyboot_unwrap(u: &::unafs::Unlock<'_>, mine: &dyn Fn() -> bool) -> Resul
 /// KEYBOOT2 — the RENDER half (`login::kb_apply`): bind the target with the parked key. The root: the mount is built
 /// first (its sector reads outside any hold of ours), then RENDERWEDGE's bounded wait and ONE short masked MOUNT
 /// install. `Ok(true)` bound now, `Ok(false)` already bound (moot), `Busy` when MOUNT stayed held past the bound or
-/// ANOTHER volume holds it, or when the disk was in use. On `Busy` the key stays parked ([`keyboot_pending_drop`] wipes it).
+/// when the disk was in use; `OtherVolume` when another volume is bound at the root. On `Busy` alone the key stays parked ([`keyboot_pending_drop`] wipes it).
 pub fn keyboot_bind() -> Result<bool, MountError> {
     let t = crate::arch::ms();
     let Some((target, key)) = kb_masked(|| KB_PENDING.lock().take()) else {
@@ -3930,6 +3935,7 @@ pub fn keyboot_bind() -> Result<bool, MountError> {
     let outcome = match &r {
         Ok(_) => "ok",
         Err(MountError::Busy) => "busy",
+        Err(MountError::OtherVolume) => "other",
         Err(_) => "disk",
     };
     kb_report(|rep| {
@@ -3969,7 +3975,7 @@ fn kb_bind_root(handle: block::BlockHandle, key: ::unafs::VolumeKey) -> Result<b
     let Some(bound) = bound else {
         let k = kb_masked(|| core::mem::replace(&mut *KB_KEY.lock(), prev));
         drop(k); // crawl B 4: another volume holds MOUNT — the key goes (wiped, BP-security-11); the boot never releases onto the wrong root
-        return Err(MountError::Busy);
+        return Err(MountError::OtherVolume); // SR10695: said at once, not tried again as a busy disk
     };
     drop(prev);
     KB_UNLOCKED.set(1); // SR10302: LAST, after the bind above: a build before this line answered for the locked root
@@ -8530,6 +8536,7 @@ fn error_again(e: &MountError) -> MountError {
         MountError::BadSectorSize(n) => MountError::BadSectorSize(*n),
         MountError::NoVolume => MountError::NoVolume,
         MountError::Busy => MountError::Busy,
+        MountError::OtherVolume => MountError::OtherVolume,
         MountError::Part(p) => MountError::Part(p.clone()),
         MountError::Fs(F::KeyRequired) => MountError::Fs(F::KeyRequired),
         MountError::Fs(F::KeySlot(k)) => MountError::Fs(F::KeySlot(*k)),

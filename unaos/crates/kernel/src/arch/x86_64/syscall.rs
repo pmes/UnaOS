@@ -17642,7 +17642,7 @@ fn winx_launcher(demo_cpu: usize) {
     // pinned (no later fixture may inherit a re-tiled panel — moot here, but the rule is the
     // rule), and it MOVES the real pointer, which no earlier fixture may inherit either.
     #[cfg(all(feature = "witness", feature = "wc"))]
-    { crate::tests::register("dmgovlp", crate::video::wm::dmgovlp_selftest); crate::tests::register_root("bigwin", bigwin_selftest); crate::tests::register_root("wmcap", crate::video::notify::wmcap_selftest); #[cfg(feature = "login")] crate::tests::register_root("elessar", crate::video::notify::elessar_selftest); #[cfg(all(feature = "witness", feature = "loginst"))] crate::tests::register_root("elessar-login", crate::video::notify::login_selftest); } // BIGWIN: after the overlap leg, whose rows are gone
+    { crate::tests::register("dmgovlp", crate::video::wm::dmgovlp_selftest); crate::tests::register_root("bigwin", bigwin_selftest); crate::tests::register_root("wmcap", crate::video::elessarapp::wmcap_selftest); #[cfg(feature = "login")] crate::tests::register_root("elessar", crate::video::elessarapp::elessar_selftest); #[cfg(all(feature = "witness", feature = "loginst"))] crate::tests::register_root("elessar-login", crate::video::elessarapp::login_selftest); } // BIGWIN: after the overlap leg, whose rows are gone
     #[cfg(all(feature = "wc", feature = "quarry"))]
     crate::tests::register("quarryops", crate::video::quarry::ops_selftest); crate::tests::register("trash", crate::fs::trash::selftest); // TRASH (R75) — trash/restore/trash/empty a scratch file under /home, verified by listing + the `.Trash/.index`; folded here (same cfg) so no line is added. // QUARRYOPS (R75) — mkdir/rename(LFN)/copy/delete on a scratch folder under /home, verified by listing.
     // VUGRES (D-3 RESUMEPAINT) — the pause/resume first-present witness, both arms, and the
@@ -30753,6 +30753,9 @@ pub static LADDER_DONE: AtomicBool = AtomicBool::new(false);
 fn ladder_register() {
     static ARMED: AtomicBool = AtomicBool::new(false);
     if !ARMED.swap(true, Ordering::AcqRel) {
+        #[cfg(feature = "tests-at-boot")]
+        crate::tests::off_pump("ladder", || crate::tests::register("ladder", ladder_selftest)); // SR10693: the pump comes here
+        #[cfg(not(feature = "tests-at-boot"))]
         crate::tests::register("ladder", ladder_selftest);
         crate::tests::source_done(crate::tests::SRC_DESK); // SMALLFIX7 (B501): the desktop source's last registration was `u8x_launcher`'s, now behind `tests ladder` — signalled here, so `TESTS: deferred` prints again
     }
@@ -33268,7 +33271,7 @@ pub fn bigwin_selftest() {
     use crate::usermem as um;
     use crate::video::wm::surface;
     let (kzero, quiet, inflight) = bigwin_kernel_legs();
-    crate::video::notify::apps_wait();
+    crate::video::elessarapp::apps_wait();
     let mt = crate::shell::vfs_mount_table();
     let full = crate::shell::vfs_path("/apps/BIG.ELF");
     let bytes = mt.stat(&full).ok().and_then(|s| mt.read(&full, 0, s.size as usize).ok().filter(|b| b.len() as u64 == s.size));

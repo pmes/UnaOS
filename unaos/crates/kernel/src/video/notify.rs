@@ -813,7 +813,3 @@ pub fn current_is_glass() -> bool {
     }
     false
 }
-
-/// The desktop program's fixtures, registered by the test suite from here.
-#[cfg(feature = "witness")]
-pub use super::elessarapp::*;

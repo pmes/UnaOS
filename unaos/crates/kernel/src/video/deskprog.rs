@@ -1,4 +1,4 @@
-//! CHARTER: Kernel — kernel-by-ruling (R82's exception, 2026-12-15: one resident desktop program; its life and the answers to its ops)
+//! CHARTER: Kernel — OWED: app code, its home is ring 3 (no ruling holds it here: GATE-KERNELWALL is red for it)
 //!
 //! DESKPROG (SHELLPLAT "Elessar", LEDGER SR10297): what the kernel does for the program that holds the window-manager
 //! capability (`wmcap.rs` decides who that is, and asks this file nothing). Two halves: a holder's `SYS_SHELL` op answered
@@ -16,6 +16,8 @@ const _: () = {
 
 /// The turn of a loop that has no login pass: the program's look, then Settings' saves.
 pub fn pass() {
+    #[cfg(all(feature = "login", target_arch = "aarch64", not(feature = "baremetal")))]
+    super::crystal::login::kb_inline_drain(); // SR10695: the Orin's loop has no render pulse and no worker core
     service();
     super::notifypane::service();
 }

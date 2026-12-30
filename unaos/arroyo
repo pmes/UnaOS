@@ -223,6 +223,10 @@ if [ -n "${UNAOS_ACCTBUSY:-}" ]; then
     esac
     echo "⚡ accounts busy injection: ${UNAOS_ACCTBUSY} (witness QEMU builds only; never media)"
 fi
+# UNLOCKBUSY (LEDGER SR10695): the twoboot leg's own injection (video/login.rs `KB_HELD`), refused on every other verb.
+if [ -n "${UNAOS_TWOBOOT_UNLOCKBUSY:-}" ] && [ "${1:-}" != twoboot ]; then
+    echo "✖ UNAOS_TWOBOOT_UNLOCKBUSY is the twoboot leg's injection and rides no other verb ('${1:-}'): unset it"; exit 1
+fi
 #
 # RTCCLOCK (R75) / CLOCKPAINTERS (B719): the display-offset build knob is RETIRED. The CMOS RTC is read and anchored
 # as UTC; the zone is Principia's `system.locale.tz` (Settings > Date & Time), applied when a second is printed

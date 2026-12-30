@@ -1166,6 +1166,7 @@ pub fn shown() -> String {
 
 /// Close the window and free the surface and the base image.
 pub fn close() {
+    let _ = LISTED.lock().take();
     let id = WIN.swap(wm::WIN_NONE, Ordering::Relaxed);
     if id == wm::WIN_NONE {
         return;
@@ -1198,20 +1199,38 @@ fn colour_name(c: u8) -> &'static str {
     }
 }
 
+static LISTED: crate::sync::Mutex<Option<(String, Vec<(String, Option<crate::fs::vfs::VfsTime>)>)>> = crate::sync::Mutex::new(None);
+
 /// `(folder, sorted image names with their file times)` for `path`'s folder — PNG only (no JPEG
 /// decoder exists in this tree). Case-insensitive order, so Next/Prev are stable.
+/// SIBLINGSBUSY (SR10697): a folder whose disk is in use for the moment is not an empty folder: the window's last listing of
+/// the same folder answers. It goes with the window ([`close`]), so no other person's names are kept.
 fn siblings(path: &str) -> (String, Vec<(String, Option<crate::fs::vfs::VfsTime>)>) {
     let cut = path.rfind('/').unwrap_or(0);
     let dir = if cut == 0 { String::from("/") } else { String::from(&path[..cut]) };
     let mut v: Vec<(String, Option<crate::fs::vfs::VfsTime>)> = Vec::new();
-    if let Ok(ents) = crate::fs::pathauth::Actor::person().map_err(crate::fs::vfs::VfsError::from).and_then(|a| a.read_dir(&dir)) {
-        for e in ents {
-            if matches!(e.kind, crate::fs::vfs::NodeKind::File) && is_png_name(&e.name) {
-                v.push((e.name, e.mtime));
+    match crate::fs::pathauth::Actor::person().map_err(crate::fs::vfs::VfsError::from).and_then(|a| a.read_dir(&dir)) {
+        Ok(ents) => {
+            for e in ents {
+                if matches!(e.kind, crate::fs::vfs::NodeKind::File) && is_png_name(&e.name) {
+                    v.push((e.name, e.mtime));
+                }
             }
+        }
+        Err(e) => {
+            let busy = crate::fs::vfs::is_busy(&e);
+            serial_println!("[facet] folder not read err={:?} busy={} dir={}", e, busy as u8, dir);
+            if !is_open() {
+                let _ = LISTED.lock().take(); // no window yet: a listing left by an earlier one is not this one's
+            }
+            if let Some((_, l)) = LISTED.lock().as_ref().filter(|(d, _)| busy && *d == dir) {
+                v = l.clone();
+            }
+            return (dir, v);
         }
     }
     v.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+    *LISTED.lock() = Some((dir.clone(), v.clone()));
     (dir, v)
 }
 
@@ -2206,6 +2225,9 @@ pub fn imgview_selftest() {
     let closed = !is_open();
     let _ = fx.close(&mt);
     let ok = opened && zoomed && fitted && browsed && pal_ok && back && junk_ok && closed;
+    if !ok {
+        serial_println!("[imgview] opened={} zoomed={} fitted={} browsed={} pal={} back={} junk={} closed={}", opened, zoomed, fitted, browsed, pal_ok, back, junk_ok, closed);
+    }
     serial_println!(
         ":: IMGVIEW: path={} WxH=64x64 zoom={} fit={} browse_n={} colour=rgba pal={} refusal-window={} -> {} ::",
         pa, zoom, fitted as u8, n, pal_ok as u8, junk_ok as u8, if ok { "PASS" } else { "FAIL" }

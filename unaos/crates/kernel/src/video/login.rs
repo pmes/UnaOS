@@ -2400,7 +2400,7 @@ pub fn field_rect_panel() -> Option<(usize, usize, usize, usize)> {
 /// posts, on the same window-safe pass.
 pub fn notice_service() {
     #[cfg(feature = "lumen")] crate::keyring::holocron_backstop(); // MEMROOM (SBRKCEIL R8, 2): Holocron closed by memory is started again here
-    #[cfg(target_arch = "x86_64")] { crate::video::panicscreen::register(); crate::video::panicscreen::next_boot_service(); } crate::video::dialog::service(); crate::video::deskprog::service(); crate::video::notifypane::service(); /* ELESSAR (SR10297) */ // PANICSCREEN (B406): `tests panicscreen` and the previous boot's panic line + dialog, once. DIALOG (B395): the alert's open/slide/countdown and the toast's show/expire, on the same window-safe pass
+    #[cfg(target_arch = "x86_64")] { crate::video::panicscreen::register(); crate::video::panicscreen::next_boot_service(); } crate::video::dialog::service(); #[cfg(target_arch = "x86_64")] kb_inline_drain(); crate::video::deskprog::service(); crate::video::notifypane::service(); /* ELESSAR (SR10297) */ // PANICSCREEN (B406): `tests panicscreen` and the previous boot's panic line + dialog, once. DIALOG (B395): the alert's open/slide/countdown and the toast's show/expire, on the same window-safe pass
 }
 
 /// `tests notice` (CONSOLEFIX M2, on DIALOG2's surfaces): an ERROR alert (owned by nobody the console is) and an
@@ -2748,7 +2748,10 @@ fn dispatch_old(job: Job, n: &[u8], p: &[u8], o: &[u8]) {
     w.fill(n, p, o);
     let _ = crate::hidstall::scope_masked_take(); let _ = crate::hidstall::scope_masked_by(); let (out, kdf_ms, adduser_ms) = compute(&w); let (masked_ms, masked_by, on_cpu, pump_cpu) = submit_place(); // MASKCENSUS (B1028): the holder's window opens with the scope's. LOGINSTALL (B1008): the scope opened before the slow half, read after it (LINE-NEUTRAL fold, code first; body at the tail)
     w.wipe();
-    let d = Done { n: 0, out, name: w.name, nlen: w.nlen, kdf_ms, adduser_ms, on_worker: false, blocked_ms: crate::arch::ms().saturating_sub(t0), masked_ms, on_cpu, pump_cpu, masked_by };
+    let mut d = Done { n: 0, out, name: w.name, nlen: w.nlen, kdf_ms, adduser_ms, on_worker: false, blocked_ms: crate::arch::ms().saturating_sub(t0), masked_ms, on_cpu, pump_cpu, masked_by };
+    if kb_inline_busy(&mut d, t0) {
+        return; // the disk was in use: the loop's next passes try again, as for a worker's outcome
+    }
     say(&d, job_word(job));
     apply(&d);
 }
@@ -2774,14 +2777,14 @@ fn submit_worker(_: usize) {
     }
     let _ = crate::hidstall::scope_masked_take(); let _ = crate::hidstall::scope_masked_by(); let (out, kdf_ms, adduser_ms) = compute(&w); let (masked_ms, masked_by, on_cpu, pump_cpu) = submit_place(); // MASKCENSUS (B1028): the holder's window opens with the scope's. LOGINSTALL (B1008): as the inline arm (LINE-NEUTRAL fold, code first; body at the tail)
     w.wipe();
-    let landed = {
+    let landed = kb_port_held(matches!(out, Outcome::VolUnlock { ok: true, .. }), || {
         let mut g = DONE.lock();
         let yes = live(w.n);
         if yes {
             *g = Some(Done { n: w.n, out, name: w.name, nlen: w.nlen, kdf_ms, adduser_ms, on_worker: true, blocked_ms: 0, masked_ms, on_cpu, pump_cpu, masked_by });
         }
         yes
-    };
+    });
     if !landed {
         serial_println!("[login] submit n={} kind={} came late -> dropped (the form had given up on it)", w.n, job_word(w.job));
     }
@@ -3835,6 +3838,7 @@ fn kb_apply(ok: bool, why: &'static str) {
         "unsupported" => "This disk's key needs a newer UnaOS",
         "memory" => "Not enough memory - try again",
         "busy" => "The disk is busy - try again",
+        "other" => "Another disk is in use as the system disk",
         _ => "Could not read the disk - try again",
     };
     clear_passwords(&mut f);
@@ -4032,6 +4036,8 @@ fn kb_tick() {
 
 /// KEYBOOT2: INPUTSTALL's bound released a submit — an unlock key the worker parked is dropped (wiped).
 fn kb_released() {
+    KB_BIND_T0.store(0, Ordering::Relaxed); // SR10695: a given-up unlock's clock is not the next one's
+    let _ = KB_BOUND.lock().take();
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     crate::fs::unafs::keyboot_pending_drop();
 }
@@ -4050,6 +4056,7 @@ fn kb_bind() -> (bool, &'static str) {
         match crate::fs::unafs::keyboot_bind() {
             Ok(_) => (true, ""),
             Err(crate::fs::unafs::MountError::Busy) => (false, "busy"),
+            Err(crate::fs::unafs::MountError::OtherVolume) => (false, "other"),
             Err(_) => (false, "disk"),
         }
     }
@@ -4906,11 +4913,27 @@ static KB_BOUND: crate::sync::Mutex<Option<(bool, &'static str)>> = crate::sync:
 /// When this unlock's first bind was refused, in ms (0 = none was).
 static KB_BIND_T0: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
+/// The least time between two tries: a try is a whole keyed mount, and a loop's pass may be much shorter.
+const KB_BIND_GAP_MS: u64 = 50;
+/// When the last try ended, and how many this unlock had.
+static KB_BIND_LAST: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static KB_BIND_N: AtomicU32 = AtomicU32::new(0);
+
 /// One try at the unlock's bind. `false`: the disk was busy, `d` is posted again.
 fn kb_bind_try(d: &Done) -> bool {
+    let t0 = KB_BIND_T0.load(Ordering::Relaxed);
+    if t0 != 0 && (crate::arch::ms() as u64).saturating_sub(KB_BIND_LAST.load(Ordering::Relaxed)) < KB_BIND_GAP_MS {
+        *DONE.lock() = Some(*d);
+        kb_tick();
+        return false;
+    }
+    if t0 == 0 {
+        KB_BIND_N.store(0, Ordering::Relaxed);
+    }
     let r = kb_bind();
     let now = (crate::arch::ms() as u64).max(1);
-    let t0 = KB_BIND_T0.load(Ordering::Relaxed);
+    KB_BIND_LAST.store(now, Ordering::Relaxed);
+    let n = KB_BIND_N.fetch_add(1, Ordering::Relaxed) + 1;
     if r == (false, "busy") && (t0 == 0 || now.saturating_sub(t0) < KB_BIND_MS) {
         if t0 == 0 {
             KB_BIND_T0.store(now, Ordering::Relaxed);
@@ -4921,9 +4944,70 @@ fn kb_bind_try(d: &Done) -> bool {
         return false;
     }
     if t0 != 0 {
-        serial_println!("[login] unlock bind after a busy disk ok={} waited_ms={}", r.0 as u8, now.saturating_sub(t0));
+        serial_println!("[login] unlock bind after a busy disk ok={} waited_ms={} tries={}", r.0 as u8, now.saturating_sub(t0), n);
     }
+    kb_held_verdict(r.0, if t0 != 0 { now.saturating_sub(t0) } else { 0 }, n);
     KB_BIND_T0.store(0, Ordering::Relaxed);
     *KB_BOUND.lock() = Some(r);
     true
+}
+
+/// SR10695: the same road where no core is free for the slow half (the Orin, a machine with one core): the unlock ran in
+/// the loop itself, and its outcome is posted for the loop's next passes. `true`: posted.
+fn kb_inline_busy(d: &mut Done, t0: u64) -> bool {
+    if !matches!(d.out, Outcome::VolUnlock { ok: true, .. }) || BUSY.swap(true, Ordering::AcqRel) {
+        return false;
+    }
+    BUSY_T0_MS.store(t0, Ordering::Relaxed);
+    d.n = NUMBER.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
+    OPENS.store(false, Ordering::Release);
+    LIVE.store((d.n as u64) << 1, Ordering::Release);
+    if !kb_bind_try(d) {
+        return true;
+    }
+    LIVE.store(0, Ordering::Release);
+    BUSY.store(false, Ordering::Release);
+    false
+}
+
+/// The pass of a loop that has no render pulse of its own: an unlock waiting for its disk is tried again.
+pub fn kb_inline_drain() {
+    if submit_busy() && kb_worker(Job::VolUnlock { words: false }).is_none() && crate::arch::sched::current_name() != Some("usb-pump") {
+        submit_drain();
+    }
+}
+
+/// `UNAOS_TWOBOOT_UNLOCKBUSY=<ms>` (scripts/twoboot.sh; `witness` builds, and QEMU's own machine only): the disk's port lock
+/// is held for that long from just before the first unlock's outcome is posted, so the bind meets a disk in use.
+#[cfg(all(target_arch = "x86_64", feature = "ahci", feature = "witness"))]
+const KB_HELD: Option<&str> = option_env!("UNAOS_TWOBOOT_UNLOCKBUSY");
+#[cfg(not(all(target_arch = "x86_64", feature = "ahci", feature = "witness")))]
+const KB_HELD: Option<&str> = None;
+
+fn kb_held_ms() -> Option<u64> {
+    let ms = KB_HELD?.parse().ok()?;
+    (crate::hw::platform() == crate::hw::Platform::Qemu).then_some(ms)
+}
+
+/// Run `post`, with the port held around it and after it where the witness asks (once a boot).
+fn kb_port_held<R>(unlocked: bool, post: impl FnOnce() -> R) -> R {
+    #[cfg(all(target_arch = "x86_64", feature = "ahci", feature = "witness"))]
+    if let Some(ms) = kb_held_ms().filter(|_| unlocked) {
+        static ONCE: AtomicBool = AtomicBool::new(false);
+        if !ONCE.swap(true, Ordering::AcqRel) {
+            serial_println!("[login] the disk's port is held for {} ms (witness)", ms);
+            return crate::drivers::ahci::dongle::held_for(ms, post);
+        }
+    }
+    let _ = unlocked;
+    post()
+}
+
+/// The witness's one line: the first unlock's bind met the held port, was tried again, and opened the root with no second password.
+fn kb_held_verdict(ok: bool, waited: u64, tries: u32) {
+    static ONCE: AtomicBool = AtomicBool::new(false);
+    if let Some(ms) = kb_held_ms().filter(|_| !ONCE.swap(true, Ordering::AcqRel)) {
+        let pass = ok && tries > 1 && waited + 500 >= ms && waited < KB_BIND_MS;
+        serial_println!(":: UNLOCKBUSY: held_ms={} tries={} waited_ms={} ok={} -> {} ::", ms, tries, waited, ok as u8, if pass { "PASS" } else { "FAIL" });
+    }
 }

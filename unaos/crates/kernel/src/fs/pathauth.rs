@@ -742,22 +742,32 @@ fn session_ended(principal: &str) -> bool {
 /// The words (`pathauth_core::notice_fits` holds that they fit the dialog).
 const DOUBT: pathauth_core::Notice = pathauth_core::FILE_CLOSED;
 
-/// Listings and searches in flight (each asks every entry): a Doubt met there hides the entry and is not said.
-static DOUBT_QUIET: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// The tasks a listing or search is running on (each asks every entry): a Doubt met there hides the entry and is not said.
+/// By task (SR10692): one count for the machine let any program's listing silence the notice of another's refused open.
+/// 0 = free. With every place taken a listing holds none, and a Doubt in it is said: too much, never too little.
+static DOUBT_QUIET: [core::sync::atomic::AtomicU64; 32] = [const { core::sync::atomic::AtomicU64::new(0) }; 32];
+
+/// The asking task, never 0. The boot before the first task counts as one.
+fn quiet_me() -> u64 {
+    crate::arch::sched::current_id().map_or(u64::MAX, |id| id.wrapping_add(1).max(1))
+}
 
 /// Held by a listing or search filter while it asks about its entries.
-pub struct QuietDoubts;
+pub struct QuietDoubts(Option<usize>);
 
 impl QuietDoubts {
     pub fn hold() -> Self {
-        DOUBT_QUIET.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
-        QuietDoubts
+        use core::sync::atomic::Ordering::{AcqRel, Relaxed};
+        let me = quiet_me();
+        QuietDoubts(DOUBT_QUIET.iter().position(|s| s.compare_exchange(0, me, AcqRel, Relaxed).is_ok()))
     }
 }
 
 impl Drop for QuietDoubts {
     fn drop(&mut self) {
-        DOUBT_QUIET.fetch_sub(1, core::sync::atomic::Ordering::AcqRel);
+        if let Some(i) = self.0 {
+            DOUBT_QUIET[i].store(0, core::sync::atomic::Ordering::Release);
+        }
     }
 }
 
@@ -767,7 +777,7 @@ static DOUBT_SAID: crate::sync::Mutex<[u64; 16]> = crate::sync::Mutex::new([0; 1
 /// A non-kernel principal was refused object `id` because its row could not be decided: one serial line and one
 /// notice on the glass, once per object per boot (the last 16 objects remembered).
 pub fn say_doubt(id: u64, principal: &str) {
-    if principal == crate::fs::vfs::KERNEL_PRINCIPAL || DOUBT_QUIET.load(core::sync::atomic::Ordering::Acquire) != 0 {
+    if principal == crate::fs::vfs::KERNEL_PRINCIPAL || { let me = quiet_me(); DOUBT_QUIET.iter().any(|s| s.load(core::sync::atomic::Ordering::Acquire) == me) } {
         return; // a listing or a search only asks what may be shown: nobody tried to open the file
     }
     let first = crate::arch::without_interrupts(|| {

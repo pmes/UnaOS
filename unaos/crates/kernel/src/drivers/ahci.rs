@@ -1248,6 +1248,21 @@ pub mod dongle {
         (refused, if refused { RENDER_SPIN_US.load(Relaxed) } else { u64::MAX })
     }
 
+    /// The unlock's witness (`login::kb_port_held`): run `f` with the port lock held, and keep it for `ms` altogether.
+    #[cfg(feature = "witness")]
+    pub fn held_for<R>(ms: u64, f: impl FnOnce() -> R) -> R {
+        crate::arch::sched::preemptoff::scoped(|| {
+            let g = PORTS.lock();
+            let t0 = crate::arch::now_cycles();
+            let r = f();
+            while cycles_to_us(crate::arch::now_cycles().wrapping_sub(t0)) < ms * 1000 {
+                core::hint::spin_loop();
+            }
+            drop(g);
+            r
+        })
+    }
+
     /// The census the fixture line carries: `(timeouts, render_refused, busy_refused, max_hold_ms)`.
     pub fn census() -> (u32, u32, u32, u64) {
         (TIMEOUTS.load(Relaxed), RENDER_REFUSED.load(Relaxed), BUSY_REFUSED.load(Relaxed), MAX_HOLD_US.load(Relaxed) / 1000)

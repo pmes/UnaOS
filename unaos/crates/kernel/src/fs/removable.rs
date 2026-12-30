@@ -382,6 +382,7 @@ fn reconcile() {
                 crate::callout::post(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume
                 changed = true;
             }
+            Err(_) if !d.here() => continue, // pulled while it was read: it went, it is not a disk that cannot be opened (SR10694)
             Err(e) => {
                 let (kind, ty) = sniff(*ix, d.num_blocks);
                 // EXFAT (B392): no FAT volume and the boot sector says exFAT — the shared core mounts it.
