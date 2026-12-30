@@ -478,10 +478,21 @@ fn a_running_step_says_how_long_and_whether_it_is_quiet() {
     h.wall += 300;
     v.turn(&mut h);
     let t = text(&v);
-    assert!(t.contains("No output for 5 min. Last time this step took 10 min."), "{t}");
+    assert!(t.contains("in a, no output for 5 min, last time this took 10 min"), "{t}");
     h.alive = Alive::No;
     v.turn(&mut h);
     assert!(text(&v).contains("gone") && text(&v).contains("it was in a"), "{}", text(&v));
+    // Nobody knows how long it took: no time, in the list and on its own screen, however late it is.
+    h.wall += 90_000;
+    v.scan(&mut h);
+    let row = text(&v).lines().find(|l| l.contains("gone")).unwrap().to_string();
+    assert!(!row.contains(" h ") && !row.contains(" min "), "{row}");
+    v.press(&mut h, Key::Enter);
+    let place = text(&v).lines().nth(1).unwrap().to_string();
+    assert!(place.contains("started ") && !place.contains("took"), "{place}");
+    // A second `run` or `plan` line is damage.
+    let twice = |more: &str| Rec::new("check").add("plan steps=a").add(more).run().damaged;
+    assert_eq!([twice("note x=1"), twice("run verb=check"), twice("plan steps=b")], [0, 1, 1]);
 }
 
 #[test]

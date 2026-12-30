@@ -233,6 +233,8 @@ file lists JOBS, ranked, and a ledger row that is a record rather than a job sta
 · NEW 2026-12-29 (SR10700) BUILDWATCH-UNAOS: the ring-3 program over the same core, a `host::Host` of ring-3 file calls; `PATH_R_LIST` lists only the caller's own home, so it begins with a runs folder there.
 · NEW 2026-12-29 (SR10700) BUILDWATCH-COUNTS: when `host-tests` and `scripts/test-count.py` merge, `_step_run` passes a `cargo test` step's log, where it has one (output sent to a file), to `test-count.py --read` and writes `pass= notrun= fail=` on `step-end` (the core reads them already); `host-tests` gets a result per crate. Until then those steps say "tests not counted" and `check` is at best "passed in part".
 · NEW 2026-12-29 (SR10700) BUILDWATCH-STEPS: `battery`, `twoboot`, `knoboff`, `kernel8` and the esp verbs are one step each, so they read "passed in part" at best, and on a terminal or in a pipe they keep no log of their own output (only a test verb's serial log).
+· NEW 2026-12-29 (SR10700) BUILDWATCH-GATELOG: a run holds `target/gates/<n>.log` by a second name; a later run with UNAOS_WATCH=0, or an older arroyo, writes into that same file, and the old run then shows the new text (view only). Cure: the run's own copy at the step's end, without the view calling it a new log.
+· NEW 2026-12-29 (SR10700) BUILDWATCH-FULLDISK: tests/writer.rs unwraps every file it makes, so a full disk turns it red; it should print NOT RUN.
 · NEW 2026-12-29 (SR10700) BUILDWATCH-MAC: the writer under bash 3.2, `/dev/fd/1 -ef`, no /proc (so no log in a file), `ps -eo args`, `stty`, and whether a process lives (no /proc: the view says "not known") were not tried on macOS.
 
 ## 6. NEEDS PETER (not jobs until he rules)

@@ -24,9 +24,11 @@ arroyo never stands between a step and its output.
 |---|---|---|
 | a terminal | runs on it | begin, end, exit code. "It was shown on the terminal where it was started. No log was kept." |
 | a regular file (`check > log 2>&1`) | writes into it | the file and its size at the step's begin and end: the live log is that part of it. At the end the run keeps its own copy, 64 MB at most |
-| a pipe, or anything else | writes into it | begin, end, exit code. "Its output went to the program that started the build. No log was kept." |
+| a pipe, or anything else | writes into it | begin, end, exit code. "Its output did not go to a file. No log was kept." |
 
 The legs of kernel-features and the gates write their own logs in every case, and these are live: the run has a second name for each.
+A test verb's serial log is live too: it is made, empty, before QEMU starts, so that the run can hold it. When nothing opened it, it goes away
+again before the verb looks at it, and "(no serial log produced)" is printed as before (tried with a stand-in for QEMU).
 The view opens the caller's file by a link in the run's folder that carries its device and inode number: only that very file, and only
 when it belongs to the owner of the folder. macOS has no /proc, so there a step in a file keeps no log (not tried).
 

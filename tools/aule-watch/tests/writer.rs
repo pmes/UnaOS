@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 
 const ARROYO: &str = include_str!("../../../unaos/arroyo");
 
+/// This test may itself be a step of a recorded run, or of one with the record turned off: none of that is for the runs it starts.
+const OWN: [&str; 4] = ["ARROYO_RUN", "ARROYO_RUN_PID", "ARROYO_RUN_VERB", "UNAOS_WATCH"];
+
 /// What arroyo has where the block stands, and a `check` of three steps. `$CASE` says what happens in the second.
 const BEFORE: &str = "#!/bin/bash\nset -e\nWORKSPACE_DIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\n_sha_base=0123abcd; _sha_suffix=; KERNEL_FEATURES='--features wc'\n";
 const AFTER: &str = r#"
@@ -78,12 +81,13 @@ impl Fixture {
         self.0.join("unaos")
     }
     fn cmd(&self, file: &str, case: &str, args: &[&str]) -> Command {
-        // INT as a person's shell leaves it. What a script starts with `&` ignores it, and so does all below, this test too if so begun.
+        // The signals as a person's shell leaves them. What a script starts with `&` ignores INT, what `nohup` starts ignores HUP, and so does
+        // all below, this test too if so begun.
         let mut c = Command::new("python3");
-        c.args(["-c", "import os,signal,sys; signal.signal(signal.SIGINT,signal.SIG_DFL); signal.signal(signal.SIGPIPE,signal.SIG_DFL); os.execv(sys.argv[1],sys.argv[1:])"]);
+        c.args(["-c", "import os,signal,sys; [signal.signal(s,signal.SIG_DFL) for s in (signal.SIGINT,signal.SIGPIPE,signal.SIGHUP,signal.SIGTERM)]; os.execv(sys.argv[1],sys.argv[1:])"]);
         c.arg(self.unaos().join(file)).args(args).env("CASE", case).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        for v in ["ARROYO_RUN", "ARROYO_RUN_PID", "ARROYO_RUN_VERB"] {
-            c.env_remove(v); // this test may itself be a step of a recorded run
+        for v in OWN {
+            c.env_remove(v);
         }
         c
     }
@@ -145,7 +149,7 @@ fn on_a_terminal(t: &Fixture, file: &str, case: &str, pause: f32) -> Output {
     let run = "import os,pty,sys,time\npid,fd=pty.fork()\nif pid==0: os.dup2(os.open('/dev/null',os.O_RDONLY),0); os.execv(sys.argv[1],[sys.argv[1],'check'])\ntime.sleep(float(sys.argv[2]))\nwhile True:\n    try: b=os.read(fd,65536)\n    except OSError: break\n    if not b: break\n    os.write(1,b)\nsys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,0)[1]))";
     let mut c = Command::new("python3");
     c.args(["-c", run]).arg(t.unaos().join(file)).arg(pause.to_string()).env("CASE", case);
-    for v in ["ARROYO_RUN", "ARROYO_RUN_PID", "ARROYO_RUN_VERB"] {
+    for v in OWN {
         c.env_remove(v);
     }
     c.output().unwrap()
@@ -169,7 +173,7 @@ fn what_a_run_does_is_the_same_with_and_without_its_record() {
                 let mut c = t.cmd(file, case, &[]);
                 let mut c2 = Command::new("bash");
                 c2.args(["-c", &sh]).env("CASE", case).envs(c.stdin(Stdio::null()).get_envs().filter_map(|(k, v)| Some((k, v?)))).stdin(Stdio::null());
-                for v in ["ARROYO_RUN", "ARROYO_RUN_PID", "ARROYO_RUN_VERB"] {
+                for v in OWN {
                     c2.env_remove(v);
                 }
                 c2.output().unwrap()
@@ -411,7 +415,7 @@ fn a_reader_that_goes_away_ends_the_step() {
                         let sh = format!("import os,signal; signal.signal(signal.SIGPIPE,signal.SIG_DFL); os.dup2(1,2); p={:?}; os.execv(p,[p,'check'])", t.unaos().join(file));
                         c = Command::new("python3");
                         c.args(["-c", &sh]).env("CASE", case).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-                        for v in ["ARROYO_RUN", "ARROYO_RUN_PID", "ARROYO_RUN_VERB"] {
+                        for v in OWN {
                             c.env_remove(v);
                         }
                     }
@@ -436,7 +440,7 @@ fn a_disk_that_fills_in_the_middle_of_a_step_costs_it_nothing() {
             let sh = format!("mount -t tmpfs -o size=150m none target || exit 99; CASE=fill ./{file} check {tail}");
             let mut c = Command::new("unshare");
             c.args(["-Urm", "bash", "-c", &sh]).current_dir(t.unaos()).stdin(Stdio::null());
-            for v in ["ARROYO_RUN", "ARROYO_RUN_PID", "ARROYO_RUN_VERB"] {
+            for v in OWN {
                 c.env_remove(v);
             }
             let o = c.output().unwrap_or_else(|_| not_run("no unshare here"));
@@ -513,9 +517,10 @@ fn no_run_for_an_unknown_verb_and_only_old_runs_are_tidied() {
 
 #[test]
 fn what_the_script_says_is_in_the_one_table() {
+    use aule_core::words as w;
     let script = include_str!("../../../unaos/scripts/run-watch.sh");
     for said in script.lines().filter_map(|l| l.split_once("echo \"")).map(|(_, r)| r.split('"').next().unwrap()) {
-        assert!([aule_core::words::BUILDING_VIEW, aule_core::words::VIEW_NOT_BUILT].contains(&said), "{said}");
+        assert!([w::BUILDING_VIEW, w::VIEW_NOT_BUILT, w::VIEW_LAST, w::VIEW_KEPT, w::VIEW_LATER].contains(&said), "{said}");
     }
 }
 
@@ -597,6 +602,76 @@ fn a_verb_whose_parts_are_not_recorded_is_never_passed() {
             let to = from + ARROYO[from..].find("\n}\n").unwrap() + 3;
             let sh = format!("{}\n_RUN_ONE={verb}; _RUN_DIR=/nowhere; _run_seen", &ARROYO[from..to]);
             assert_eq!(Command::new("bash").args(["-c", &sh]).status().unwrap().success(), seen, "{verb}");
+        }
+    });
+}
+
+/// `./arroyo watch` with a cargo that only says that it was asked: it builds when the program is missing or older than its source, and
+/// never while a build of this tree runs.
+#[test]
+fn the_view_is_built_only_when_it_must_be_and_never_beside_a_build() {
+    use aule_core::words as w;
+    here("the_view_is_built_only_when_it_must_be_and_never_beside_a_build", || {
+        let t = Fixture::new("view");
+        let (bin, src) = (t.unaos().join("target/watch/release/aule-watch"), t.0.join("tools/aule-watch/src/main.rs"));
+        for f in [&bin, &src, &t.unaos().join("libs/sys/aule_core/src/lib.rs"), &t.0.join("bin/cargo")] {
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, "").unwrap();
+        }
+        let script = |p: &Path, s: &str| {
+            fs::write(p, format!("#!/bin/bash\n{s}\n")).unwrap();
+            assert!(Command::new("chmod").arg("+x").arg(p).status().unwrap().success());
+        };
+        fs::write(t.unaos().join("scripts/run-watch.sh"), include_str!("../../../unaos/scripts/run-watch.sh")).unwrap();
+        let cargo = |rc: u8| script(&t.0.join("bin/cargo"), &format!("echo CARGO; exit {rc}"));
+        let old = |p: &Path| assert!(Command::new("touch").args(["-t", "202001010000"]).arg(p).status().unwrap().success());
+        let watch = || {
+            let path = format!("{}:{}", t.0.join("bin").display(), std::env::var("PATH").unwrap());
+            let o = Command::new("bash").arg(t.unaos().join("scripts/run-watch.sh")).arg(t.unaos()).arg("--once").env("PATH", path).output().unwrap();
+            assert!(o.status.success());
+            (String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())
+        };
+        let lines = |l: &[&str]| l.iter().map(|l| format!("{l}\n")).collect::<String>();
+        cargo(0);
+        script(&bin, "echo VIEW");
+        old(&src);
+        old(&t.unaos().join("libs/sys/aule_core/src/lib.rs"));
+        assert_eq!(watch(), ("VIEW\n".into(), String::new())); // it is there and newer: no cargo
+        old(&bin);
+        fs::write(&src, "").unwrap();
+        cargo(1);
+        assert_eq!(watch(), ("VIEW\n".into(), lines(&[w::BUILDING_VIEW, "CARGO", w::VIEW_NOT_BUILT, w::VIEW_LAST])));
+        cargo(0);
+        assert_eq!(watch(), ("VIEW\n".into(), lines(&[w::BUILDING_VIEW, "CARGO"])));
+        assert_eq!(watch(), ("VIEW\n".into(), String::new()));
+        // A build runs.
+        old(&bin);
+        let mut c = t.cmd("arroyo", "slow", &["check"]).spawn().unwrap();
+        wait("step two", || in_step_two(&t.unaos()));
+        assert_eq!(watch(), ("VIEW\n".into(), lines(&[w::VIEW_KEPT])));
+        fs::remove_file(&bin).unwrap();
+        assert_eq!(watch(), (String::new(), lines(&[w::VIEW_LATER])));
+        let sleep = child_of(c.id());
+        signal("KILL", c.id()); // it is gone without an end in its record: no build runs
+        c.wait().unwrap();
+        signal("KILL", sleep);
+        cargo(1);
+        assert_eq!(watch(), (String::new(), lines(&[w::BUILDING_VIEW, "CARGO", w::VIEW_NOT_BUILT])));
+    });
+}
+
+/// QEMU never starts: no serial log is found, as without a record. It starts and says nothing: the empty log stays.
+#[test]
+fn a_serial_log_that_nothing_opened_is_not_there() {
+    here("a_serial_log_that_nothing_opened_is_not_there", || {
+        for (qemu, found) in [(":", false), (": > \"$1\"", true), ("echo x > \"$1\"", true)] {
+            let t = Fixture::new(&format!("unopened{}", qemu.len()));
+            let from = ARROYO.find("# --- BUILDWATCH: the record of a run").unwrap();
+            let to = ARROYO.find("# --- Entry Point ---").unwrap();
+            let after = format!("_run_open test || :\nset -- \"$WORKSPACE_DIR/target/serial.log\"\nrm -f \"$1\"; _run_boot_log \"$1\"\nsleep 0.1; {qemu}\n_run_boot_none \"$1\"\n[ -f \"$1\" ] && echo found || echo none\n_run_done\n");
+            fs::write(t.unaos().join("arroyo"), [BEFORE, &ARROYO[from..to], &after].concat()).unwrap();
+            let o = t.run("arroyo", "", &[]);
+            assert_eq!(String::from_utf8_lossy(&o.stdout), if found { "found\n" } else { "none\n" }, "{qemu}");
         }
     });
 }

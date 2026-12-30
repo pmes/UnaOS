@@ -21,14 +21,14 @@ From `unaos/libs/sys/aule_core/src/words.rs` and the key sheet in `keys.rs`, for
 | ended {t} / since {t} / started {t} | row of a build that is over / that runs / that never said its end |
 | {n} passed   {n} not run   {n} failed | row of a red build; a build's screen; a step with results |
 | {n} without a result / {n} not started yet | after those counts on a build's screen |
-| started {t}, {t} so far / started {t}, took {t} | a build's screen, second line |
+| started {t}, {t} so far / started {t}, took {t} / started {t} (it is gone, or not known) | a build's screen, second line |
 | features: {list} | a build's screen, when it was built with features |
 | + | after the commit |
 | + after the commit: files had been changed since that commit. | a build's screen, when the + is there |
 | first to fail: {step} | row of a build with a red step |
 | in {step} / it was in {step} | row of a running build / of one that was stopped or is gone |
 | last time this took {t} | a running step, when an earlier build like this one passed it |
-| No output for {t}. / No output for {t}. Last time this step took {t}. | a running step, after 60 seconds without output |
+| no output for {t} / no output for {t}, last time this took {t} | a running step, after 60 seconds without output |
 | tests not counted | a `cargo test` step |
 | Some tests may have skipped themselves. This view cannot tell. | a build's screen, when there is such a step |
 | Nothing failed, but {n} step or test was not run. / … steps or tests were not run. | passed in part |
@@ -66,7 +66,7 @@ From `unaos/libs/sys/aule_core/src/words.rs` and the key sheet in `keys.rs`, for
 | Nothing in the log yet. / There is nothing in this log. | an empty log: the build runs / is over |
 | The log has not been started yet. / This step did not run, so it has no log. | `l` on a step that has not begun: the build runs / is over |
 | It was shown on the terminal where it was started. No log was kept. | a build's screen, and `l` on such a step: it was started on a terminal |
-| Its output went to the program that started the build. No log was kept. | a build's screen, and `l` on such a step: its output went into a pipe |
+| Its output did not go to a file. No log was kept. | a build's screen, and `l` on such a step: its output went into a pipe or to /dev/null |
 | This step keeps no log. | `l` on any other step without one |
 | The log is not there any more. | the file is gone |
 | This log is outside the build's folder and is not opened from here. | a link, or a name that is a path |
@@ -75,5 +75,8 @@ From `unaos/libs/sys/aule_core/src/words.rs` and the key sheet in `keys.rs`, for
 | No line further down looks like an error. / No line further up looks like an error. | `n` / `N` |
 | move / move by a page / go to the start, the end; in a log, End shows new lines as they come / in a log, see the rest of long lines / open / back / open the live log / first line that looks like an error / the next, the previous one / these keys / quit; the builds go on | the key sheet (keys.rs) |
 | This is not a terminal. Try: ./arroyo watch --once | standard error, the program started without a terminal |
-| Building the view. This happens once and can take a minute. | standard error, before the first start (run-watch.sh) |
-| The view could not be built. The builds themselves are not touched by this. | cargo could not build it (run-watch.sh) |
+| Building the view. This can take a minute. | standard error, each time it is built (run-watch.sh) |
+| The view could not be built. The builds themselves are not touched by this. | standard error, cargo could not build it (run-watch.sh) |
+| This is the last one that was built. | after the sentence before, when an earlier view is there |
+| A build is running here, so the view is not built anew now. This is the last one that was built. | standard error, the view is older than its source while a build of this tree runs |
+| A build is running here, so the view cannot be built now. Try again when the build has ended. | the same, and there is no earlier view |

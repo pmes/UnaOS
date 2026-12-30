@@ -5234,7 +5234,7 @@ QEMU_GRACE_DEFAULT=20
 # flush, teardown — and turn `stale` into a systematic false result, and a check that fires every
 # time gets deleted within the week.
 qemu_run_sidecar() { # $1 = log file  $2..= key=value pairs, already decided
-    local logf="$1"; shift
+    local logf="$1"; shift; _run_boot_none "$logf"
     [ -f "$logf" ] || return 0
     {
         printf '%s\n' "$@"
@@ -6208,7 +6208,7 @@ test_x86_64() {
     # The capture is FINISHED here — the builder has already killed QEMU and `cargo run` has
     # returned — which is precisely the precondition `--settled` needs and the same ordering rule
     # `qemu_run_sidecar` documents: nothing further can land in the log.
-    x86_test_completion "$SERIAL_LOG"
+    _run_boot_none "$SERIAL_LOG"; x86_test_completion "$SERIAL_LOG"
     # The boot MEDIA, not the kernel alone: a witness the VUG prints (`:: VUGART:`) lives in APPS/VUG.ELF.
     local QEMU_RUN_ARTIFACT="${WORKSPACE_DIR}/target/x86_64_esp"
     # `wall=` is the VERB's wall and has always included the cargo build; `qemu_wall=` is the
@@ -15379,7 +15379,7 @@ _run_tidy() { # keeps the newest 20 runs and at most 2 GB of them; removes only 
         n=$((n + 1)); kb=$((kb + ${k:-0}))
         [ "$n" -gt 1 ] && { [ "$n" -gt 20 ] || [ "$kb" -gt 2097152 ]; } || continue
         if awk -F'\t' '$1=="end"{f=1} END{exit !f}' "$d/record" 2>/dev/null || [ -n "$(find "$d" -maxdepth 0 -mtime +7 2>/dev/null)" ]; then
-            rm -rf -- "${d:?}"; kb=$((kb - ${k:-0}))
+            rm -rf -- "${d:?}" 2>/dev/null || :; kb=$((kb - ${k:-0}))
         fi
     done
 }
@@ -15416,6 +15416,12 @@ _run_log() { # <step> <log> <file>   <file> is about to be written anew: the run
 _run_boot_log() { # <serial log>   the same, before QEMU writes; also from a nested arroyo
     [ -f "${ARROYO_RUN:-/nowhere}/record" ] || return 0
     local _RUN_DIR="$ARROYO_RUN"; _run_log "${ARROYO_RUN_VERB:-}" boot "$1"
+    touch -r "$1" "$_RUN_DIR/boot.made" 2>/dev/null || :
+}
+_run_boot_none() { # <serial log>   nothing ever opened it, so QEMU never started: it goes away again, for the verb to find what it would find without a record
+    local d="${ARROYO_RUN:-/nowhere}"
+    [ ! -s "$1" ] && [ -f "$d/boot.made" ] && [ "$1" -ef "$d/boot.log" ] && [ ! "$1" -nt "$d/boot.made" ] || return 0
+    rm -f "${1:?}" 2>/dev/null || :
 }
 _run_plan() { local IFS=,; _run_rec plan "steps=$*"; }
 _run_step() { _run_rec step "name=$1" "${@:2}"; }

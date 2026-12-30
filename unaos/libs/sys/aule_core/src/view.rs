@@ -435,7 +435,7 @@ impl View {
             .and(Tone::Dim, &col(&sha, 9))
             .and(if red { Tone::Bad } else { tone(e.state) }, &col(words::state(e.state), 14))
             .and(Tone::Plain, &col(&bar, 25))
-            .and(Tone::Plain, &col(&words::time_or(r.elapsed(now)), 14))
+            .and(Tone::Plain, &col(&took(e, now).unwrap_or_default(), 14))
             .and(Tone::Dim, &col(&when, 19))
             .and(if red { Tone::Bad } else { Tone::Plain }, &self.remark(e))
     }
@@ -497,7 +497,7 @@ impl View {
         let mut place = e.tree_name.clone();
         if let Some(b) = r.begin {
             place.push_str("   ");
-            place += &words::head(&words::when(b.wall, now.wall, now.offset), &words::time_or(r.elapsed(now)), r.end.is_none() && e.state == State::Running);
+            place += &words::head(&words::when(b.wall, now.wall, now.offset), took(e, now).as_deref(), r.end.is_none() && e.state == State::Running);
         }
         let mut head = vec![title, Row::of(Tone::Plain, &place)];
         let mut counts = words::counts(t.passed as u64, t.not_run as u64, t.failed as u64);
@@ -720,4 +720,9 @@ fn says(e: &Entry, board: &Board) -> Vec<String> {
     out.extend((damaged > 0).then(|| words::damaged(damaged, e.state == State::Incomplete)));
     out.extend(r.too_long.then(|| words::TOO_LONG.to_string()));
     out
+}
+
+/// How long a build took, or takes until now. Of one that is gone or cannot be seen nobody knows it.
+fn took(e: &Entry, now: &crate::host::Now) -> Option<String> {
+    (e.run.end.is_some() || e.state == State::Running).then(|| words::time_or(e.run.elapsed(now)))
 }

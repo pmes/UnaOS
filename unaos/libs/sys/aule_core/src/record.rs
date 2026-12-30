@@ -147,6 +147,7 @@ pub fn parse(head: &[u8], tail: Option<&[u8]>) -> Run {
 fn take(run: &mut Run, l: &Line, results: &mut usize) {
     match l.kind.as_slice() {
         b"run" => {
+            run.damaged = run.damaged.saturating_add(u32::from(run.begin.is_some())); // a second one
             run.verb = l.text("verb");
             run.args = l.text("args");
             run.branch = l.text("branch");
@@ -164,6 +165,7 @@ fn take(run: &mut Run, l: &Line, results: &mut usize) {
             };
         }
         b"plan" => {
+            run.damaged = run.damaged.saturating_add(u32::from(!run.plan.is_empty()));
             let steps = l.raw("steps").unwrap_or(b"");
             run.plan = steps.split(|&b| b == b',').filter(|s| !s.is_empty()).take(STEPS).map(|s| field(s, VALUE)).collect();
         }

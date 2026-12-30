@@ -38,7 +38,7 @@ pub const UNREADABLE: &str = "This record is in a form this program does not kno
 pub const NO_LOG: &str = "This step keeps no log.";
 /// Of a step, and of a build. Its text is in front of the person who started it, and nowhere else.
 pub const ON_THE_TERMINAL: &str = "It was shown on the terminal where it was started. No log was kept.";
-pub const TO_THE_CALLER: &str = "Its output went to the program that started the build. No log was kept.";
+pub const TO_THE_CALLER: &str = "Its output did not go to a file. No log was kept.";
 pub const LOG_NOT_BEGUN: &str = "The log has not been started yet.";
 pub const LOG_NEVER: &str = "This step did not run, so it has no log.";
 pub const LOG_EMPTY: &str = "There is nothing in this log.";
@@ -58,8 +58,12 @@ pub const NO_MORE_BELOW: &str = "No line further down looks like an error.";
 pub const NO_PLAN: &str = "Nothing failed, but the list of planned steps is missing from the record, so some may not have run.";
 /// Said by the terminal program, and by scripts/run-watch.sh before there is one (a test holds the two together).
 pub const NOT_A_TERMINAL: &str = "This is not a terminal. Try: ./arroyo watch --once";
-pub const BUILDING_VIEW: &str = "Building the view. This happens once and can take a minute.";
+pub const BUILDING_VIEW: &str = "Building the view. This can take a minute.";
 pub const VIEW_NOT_BUILT: &str = "The view could not be built. The builds themselves are not touched by this.";
+/// After the sentence before it, when an earlier program is there.
+pub const VIEW_LAST: &str = "This is the last one that was built.";
+pub const VIEW_KEPT: &str = "A build is running here, so the view is not built anew now. This is the last one that was built.";
+pub const VIEW_LATER: &str = "A build is running here, so the view cannot be built now. Try again when the build has ended.";
 pub const NO_MORE_ABOVE: &str = "No line further up looks like an error.";
 
 pub fn state(s: State) -> &'static str {
@@ -158,8 +162,13 @@ pub fn waiting(n: usize) -> String {
 pub fn steps_of(done: usize, planned: usize) -> String {
     format!("{done} of {planned} steps")
 }
-pub fn head(started: &str, elapsed: &str, running: bool) -> String {
-    if running { format!("started {started}, {elapsed} so far") } else { format!("started {started}, took {elapsed}") }
+/// With no time for a build that never said its end: nobody knows how long it took.
+pub fn head(started: &str, elapsed: Option<&str>, running: bool) -> String {
+    match elapsed {
+        Some(t) if running => format!("started {started}, {t} so far"),
+        Some(t) => format!("started {started}, took {t}"),
+        None => format!("started {started}"),
+    }
 }
 pub fn features(f: &str) -> String {
     format!("features: {f}")
@@ -230,10 +239,8 @@ pub fn last_time(t: &str) -> String {
     format!("last time this took {t}")
 }
 pub fn quiet(t: &str, last: Option<&str>) -> String {
-    match last {
-        Some(l) => format!("No output for {t}. Last time this step took {l}."),
-        None => format!("No output for {t}."),
-    }
+    let last = last.map_or(String::new(), |l| format!(", {}", last_time(l)));
+    format!("no output for {t}{last}")
 }
 pub fn skipped_lines(n: u64) -> String {
     format!("{} that something was skipped", some(n, "line says", "lines say"))
