@@ -1,0 +1,41 @@
+Each fault put into the product code alone, the test seen red, the file put back and compared byte for byte. One mutant stayed green:
+the frame's own check of the focus taken out. The page's record holds the keys without it; with both out it is red (last entry).
+
+RED: a window of another origin answers by any name (js/frames_windows.rs): [('a_window_and_a_location_of_another_origin', 'FAILED')]
+    thread 'a_window_and_a_location_of_another_origin' (14682) panicked at handlers/aether/tests/conform_rows.rs:271:5:
+    a-window: 18 of 121 lines
+RED: whoever asks may navigate (js/frames_windows.rs): [('d_who_may_send_a_window_elsewhere', 'FAILED')]
+    thread 'd_who_may_send_a_window_elsewhere' (18148) panicked at handlers/aether/tests/conform_rows.rs:271:5:
+    d-navigate: 13 of 205 lines
+RED: a message goes to any origin (js/frames_message.rs): [('c_a_message_goes_to_the_origin_it_names', 'FAILED')]
+    thread 'c_a_message_goes_to_the_origin_it_names' (27450) panicked at handlers/aether/tests/conform_rows.rs:271:5:
+    c-target: 91 of 259 lines
+RED: storage is not kept by the page's site (frame_identity.rs): [('c_channels_and_stores_are_kept_apart', 'FAILED')]
+    thread 'c_channels_and_stores_are_kept_apart' (31848) panicked at handlers/aether/tests/conform_rows.rs:271:5:
+    c-channels: 14 of 67 lines
+RED: any page may show any document (security/frame_load.rs): [('e_a_document_is_shown_where_it_may_be', 'FAILED')]
+    thread 'e_a_document_is_shown_where_it_may_be' (21003) panicked at handlers/aether/tests/conform_rows.rs:297:5:
+    e-embed: 28 of 206 lines
+STILL GREEN: a frame takes the focus (js/frames_follow.rs): [('h_the_keys_stay_where_the_person_put_them', 'ok')]
+RED: a load is believed of any engine (js/frames_remote.rs): [('g_only_its_engine_speaks_for_a_frame', 'FAILED')]
+    thread 'g_only_its_engine_speaks_for_a_frame' (3884) panicked at handlers/aether/tests/conform_letters.rs:120:5:
+      left: ("3", 2)
+     right: ("0", 2)
+RED: the engine around is not asked who holds the focus (js/frames_remote.rs): [('g_an_answer_nobody_asked_for_does_nothing', 'FAILED')]
+    thread 'g_an_answer_nobody_asked_for_does_nothing' (9531) panicked at handlers/aether/tests/conform_letters.rs:93:9:
+      left: "0,IFRAME,true,0"
+     right: "0,BODY,true,0"
+RED: no cap on engines (frame_mail.rs): [('i_a_frame_at_a_cap_leaves_the_page_working', 'FAILED')]
+    thread 'i_a_frame_at_a_cap_leaves_the_page_working' (22219) panicked at handlers/aether/tests/conform_letters.rs:252:9:
+RED: clicks are counted from the wrong corner (frames.rs): [('h_a_click_goes_to_what_is_seen', 'FAILED')]
+    thread 'h_a_click_goes_to_what_is_seen' (24981) panicked at handlers/aether/tests/conform_input.rs:136:5:
+    nothing, the page's own: 6 points, first (116, 135) drawn one 0, heard by one 1
+    page scrolled, the page's own: 6 points, first (116, 135) drawn one 0, heard by one 1
+RED: a document has no policies of its maker (['frame_identity.rs']): [('e_a_document_without_an_address_is_its_makers', 'FAILED')]
+    thread 'e_a_document_without_an_address_is_its_makers' (3537) panicked at handlers/aether/tests/conform_rows.rs:297:5:
+    e-documents: 2 of 140 lines
+RED: neither the frame nor the page asks who holds the focus (['js/frames_follow.rs', 'js/frames_remote.rs']): [('h_the_keys_stay_where_the_person_put_them', 'FAILED')]
+    thread 'h_the_keys_stay_where_the_person_put_them' (7866) panicked at handlers/aether/tests/conform_rows.rs:648:17:
+      left: "abcd"
+     right: "abc"
+git diff of the sources afterwards: ''

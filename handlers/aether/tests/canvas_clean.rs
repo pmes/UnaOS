@@ -141,3 +141,20 @@ fn a_picture_that_came_with_the_page_is_whose_it_was() {
         for (const [n, i] of [['own', own], ['red', red], ['other', other], ['named', named], ['moved', moved]]) {{ var c = cv(); x(c).drawImage(i, 0, 0); out.push(n + ' ' + i.naturalWidth + ' ' + await T(() => {{ x(c).getImageData(0, 0, 1, 1) }})) }} out.push('done') }})().catch(e => out.push(e.name + e.message, 'done')); ''"));
     assert_eq!(until(&mut e, "done"), "own 1 ok\nred 1 SecurityError\nother 1 SecurityError\nnamed 1 SecurityError\nmoved 1 SecurityError\ndone");
 }
+
+/// A film is played from the cache, which outlives the program: it is the page's own only with a mark that says every part of it came
+/// from the origin of its address. Without one, as those cached before there were marks, it plays and is not read.
+#[test]
+fn a_film_without_a_mark_is_shown_and_not_read() {
+    aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "canvas_clean");
+    aether::media::set_cache_dir(&std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("canvas_clean_{}", std::process::id())));
+    let port = serve();
+    let old = aether::media::cache_path(&format!("http://127.0.0.1:{port}/old"));
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, "a film").unwrap();
+    let mut e = AetherEngine::new();
+    e.load_html(&format!("http://127.0.0.1:{port}/p"), "<!doctype html><body>", true);
+    eval(&mut e, &format!("{TOOLS} (async () => {{ for (const u of ['/new', '/old', '/r?to=http://localhost:{port}/v', '/r?to=http://127.0.0.1:{port}/v']) {{
+        var v = document.createElement('video'); v.muted = true; await new Promise(r => {{ v.onloadeddata = r; v.src = u; document.body.append(v) }}); var c = cv(); x(c).drawImage(v, 0, 0); out.push(v.videoWidth + ' ' + await T(() => {{ x(c).getImageData(0, 0, 1, 1) }})) }} out.push('done') }})(); ''"));
+    assert_eq!(until(&mut e, "done"), "4 ok\n4 SecurityError\n4 SecurityError\n4 ok\ndone");
+}

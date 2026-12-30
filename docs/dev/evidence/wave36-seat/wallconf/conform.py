@@ -1,6 +1,6 @@
 """Measures the rows in rows/*.txt in Chromium, on loopback alone:  sealed.sh python3 conform.py rows/a.txt ... > (writes rows/a.chromium.txt)
 A row file: '#@ /path | Header: value' begins a page (the first one is the top page; the header Status is the answer's number), '#! verb args' is a step done once the pages are quiet:
-click x y, move x y, key k, eval js; '#* NAME: a ;; b' runs all of it once for each value of {NAME}.  In a page {LIB} is lib.js, {A} {B} {C} are origins of three sites, {S} another port of {A}'s,
+click x y, move x y, key k, eval js, await js (until it is true); '#* NAME: a ;; b' runs all of it once for each value of {NAME}.  In a page {LIB} is lib.js, {A} {B} {C} are origins of three sites, {S} another port of {A}'s,
 {D1} {D2} two hosts of one site (a file with -domain in its name is shown from {D1}), {ROWS} the directory of these files, {attr:/p} page /p as an attribute's text, {data:/p} the same as a data: address.
 handlers/aether/tests/conform_rows.rs reads the same files the same way and compares."""
 import sys,os,re,time,threading,http.server,html,urllib.parse
@@ -54,6 +54,11 @@ def one(s,t,host):
         if v=='click': x,y=map(float,a.split()); s.move(x,y); s.click(x,y)
         elif v=='move': x,y=map(float,a.split()); s.move(x,y)
         elif v=='key': s.key(a)
+        elif v=='await':
+            for _ in range(200):
+                if s.eval('!!('+expand(pages,a)+')') is True: break
+                time.sleep(.1)
+            else: raise SystemExit('waited for '+a)
         elif v=='eval': s.eval(expand(pages,a)+';0')
         quiet(s)
     r=s.eval("typeof out=='object'?out.join('\\n'):'TOP GONE '+location.pathname")

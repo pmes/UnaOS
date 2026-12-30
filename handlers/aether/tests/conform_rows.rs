@@ -150,8 +150,19 @@ fn eval(e: &mut AetherEngine, src: &str) -> String {
     e.js_engine.as_mut().unwrap().eval_string(src).unwrap_or_else(|err| format!("THROW {err}"))
 }
 
-/// What the pages say, sorted, as Chromium's file has it.
-fn show(name: &str, text: &str) -> Vec<String> {
+/// Runs the pages until `there` answers true, a minute at most: it is an event that is waited for, and what it was is said.
+fn wait(e: &mut AetherEngine, what: &str, mut there: impl FnMut(&mut AetherEngine) -> bool) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while !there(e) {
+        assert!(Instant::now() < end, "waited a minute for {what}; the pages had said:\n{}", eval(e, "typeof out == 'object' ? out.join('\\n') : ''"));
+        quiet(e);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// What the pages say, sorted, as Chromium's file has it. A line whose name is in `owed` is waited for: how long an engine takes
+/// to answer is the machine's affair, that it answers is what is asked.
+fn show(name: &str, text: &str, owed: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let keep = std::env::var_os("CONFORM_KEEP");
     for (variant, text) in variants(text) {
@@ -186,6 +197,10 @@ fn show(name: &str, text: &str) -> Vec<String> {
                     let (x, y) = point();
                     e.handle_event(Event::MouseMove(x, y));
                 }
+                "await" => {
+                    let js = format!("!!({})", p.expand(rest));
+                    wait(&mut e, rest, |e| eval(e, &js) == "true");
+                }
                 "key" => {
                     e.handle_event(Event::KeyDown(rest.into()));
                     if rest.chars().count() == 1 {
@@ -199,6 +214,14 @@ fn show(name: &str, text: &str) -> Vec<String> {
             quiet(&mut e);
             // What a shell would do: an answer of 204 leaves the page there.
             gone = gone.or(e.take_pending_nav().map(|n| n.url.strip_prefix("http://").and_then(|u| u.find('/').map(|i| u[i..].to_string())).unwrap_or(n.url)).filter(|u| !p.answer(u).is_some_and(|a| a.0.iter().any(|h| h.1 == "204"))));
+        }
+        let here: Vec<&str> = owed.iter().filter_map(|o| o.strip_prefix(variant.as_str())).filter(|o| !variant.is_empty() || !o.contains(" | ")).collect();
+        let plain = |e: &mut AetherEngine| p.hosts.iter().fold(eval(e, "out.join('\\n')"), |s, (k, v)| s.replace(v.as_str(), &format!("{{{k}}}")));
+        if gone.is_none() {
+            wait(&mut e, &format!("{name}: {variant}a line of each of {here:?}"), |e| {
+                let said = plain(e);
+                here.iter().all(|o| said.split('\n').any(|l| l.strip_prefix(o).is_some_and(|r| r.starts_with(": "))))
+            });
         }
         let said = match gone {
             Some(url) => format!("TOP GONE {url}"),
@@ -245,9 +268,11 @@ type Lines = BTreeMap<String, Vec<String>>;
 
 /// Every line where Aether and Chromium differ: its name, Aether's answer, Chromium's; `-` for a line that one of them has not.
 /// The pages are shown on a thread with the stack the shell gives a page.
-fn differ((name, rows, chromium): Rows) -> (usize, Vec<(String, String, String)>) {
-    let got: Lines = std::thread::Builder::new().stack_size(64 << 20).spawn(move || by_name(show(name, rows).into_iter())).unwrap().join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+/// Every line of Chromium's is owed, but for those of the forms `never`.
+fn differ((name, rows, chromium): Rows, never: &[&str]) -> (usize, Vec<(String, String, String)>) {
     let want = by_name(chromium.trim_end_matches('\n').split('\n').map(String::from));
+    let owed: Vec<String> = want.keys().filter(|k| !k.contains("TOP GONE") && !never.iter().any(|n| is_like(k, n))).cloned().collect();
+    let got: Lines = std::thread::Builder::new().stack_size(64 << 20).spawn(move || by_name(show(name, rows, &owed).into_iter())).unwrap().join().unwrap_or_else(|e| std::panic::resume_unwind(e));
     let of = |m: &Lines, k: &str| m.get(k).map_or("-".to_string(), |v| v.join(" || "));
     let names: BTreeSet<&String> = got.keys().chain(want.keys()).collect();
     (want.len(), names.into_iter().map(|k| (k.clone(), of(&got, k), of(&want, k))).filter(|x| x.1 != x.2).collect())
@@ -256,7 +281,8 @@ fn differ((name, rows, chromium): Rows) -> (usize, Vec<(String, String, String)>
 /// Every line as Chromium has it, but for `ours`: (the lines of that form, the form of Aether's answer, why it gives a page no more than
 /// Chromium's does), and for `found`, the forms a test of their own has ([`finding`]).
 fn as_chromium(rows: Rows, ours: &[(&str, &str, &str)], found: &[&str]) {
-    let (of, all) = differ(rows);
+    let never: Vec<&str> = ours.iter().filter(|o| o.1 == "-").map(|o| o.0).chain(found.iter().copied()).collect();
+    let (of, all) = differ(rows, &never);
     let mut used = vec![false; ours.len()];
     let mut bad = Vec::new();
     for (k, got, want) in all {
@@ -276,7 +302,7 @@ fn as_chromium(rows: Rows, ours: &[(&str, &str, &str)], found: &[&str]) {
 /// A finding: the lines of the forms `found` are to be Chromium's. Ignored until it is cured; then `ignore` goes, and the forms
 /// go from the row's own test.
 fn finding(rows: Rows, found: &[&str]) {
-    let bad: Vec<_> = differ(rows).1.into_iter().filter(|(k, ..)| found.iter().any(|f| is_like(k, f))).map(|(k, got, want)| format!("{k}\n   aether   {got}\n   chromium {want}")).collect();
+    let bad: Vec<_> = differ(rows, &["*"]).1.into_iter().filter(|(k, ..)| found.iter().any(|f| is_like(k, f))).map(|(k, got, want)| format!("{k}\n   aether   {got}\n   chromium {want}")).collect();
     assert!(bad.is_empty(), "{}\n{}", rows.0, bad.join("\n"));
 }
 
@@ -398,7 +424,8 @@ fn c_what_is_given_away_is_gone() {
             ("list is null", "sent", "nothing is transferred"),
             ("list is an object", "sent", "the same"),
         ],
-        &[],
+        // Lost now and then: SR2052, which conform_letters.rs `c_a_port_takes_its_messages_along` has without a race.
+        &["site port hears"],
     );
 }
 
@@ -574,13 +601,53 @@ fn f_three_deep() {
     let of = |own: &str| ["page", "e", "b", "b2", "c", "a2", "d"].map(|n| format!("{n} {}", if n == own { "*" } else { "SecurityError" })).join(", ");
     let (page, a2, b, b2) = (of("page"), of("a2"), of("b"), of("b2"));
     let ours = [("* ancestors", "none here", "it tells nothing"), ("page reads *", page.as_str(), apart), ("a2 reads *", &a2, apart), ("b reads *", &b, apart), ("b2 reads *", &b2, apart)];
-    as_chromium(rows!("f-nested"), &ours, NOBODYS);
+    as_chromium(rows!("f-nested"), &ours, &[]);
 }
 
 const NOBODYS: &[&str] = &["d sends *", "e sends *"];
 
 #[test]
-#[ignore = "LEDGER SR2046: two documents of nobody's origin, in different sites' frames, send each other elsewhere (HTML 7.4.2.1)"]
 fn f_nobodys_documents_do_not_send_each_other() {
     finding(rows!("f-nested"), NOBODYS);
+}
+
+/// H. HTML 6.6: who has the keys, whoever tries to take them. In Chromium a frame of another origin may take the focus from the
+/// page before the person has touched anything; not here (SR1774). So the answer is not Chromium's but this: the keys are the
+/// document's that was pressed last, at first the page's; only the one that has them, or the page, can give them on.
+#[test]
+fn h_the_keys_stay_where_the_person_put_them() {
+    let (name, rows, chromium) = rows!("h-focus");
+    let said = std::thread::Builder::new().stack_size(64 << 20).spawn(move || show(name, rows, &[])).unwrap().join().unwrap();
+    fn keys<'a>(mut lines: impl Iterator<Item = &'a str>, line: &str) -> String {
+        lines.find_map(|l| l.strip_prefix(line)?.split(' ').next().map(String::from)).unwrap_or_else(|| panic!("no line '{line}'"))
+    }
+    let mut n = 0;
+    for tries in ["window.focus()", "field.focus()", "parent.focus()", "frames_of(parent, 0)", "frames_of(parent, 1)", "top.focus(); field.focus()", "blurs()"] {
+        for who in ["page", "one", "two"] {
+            let mut has = "page";
+            let mut want = BTreeMap::from([("page", String::new()), ("one", String::new()), ("two", String::new())]);
+            for (key, pressed) in [("a", ""), ("b", "page"), ("c", "one"), ("d", "two")] {
+                has = if pressed.is_empty() { has } else { pressed };
+                if who == has || who == "page" {
+                    has = match tries {
+                        "parent.focus()" | "top.focus(); field.focus()" => "page",
+                        "frames_of(parent, 0)" => "one",
+                        "frames_of(parent, 1)" => "two",
+                        "blurs()" => has,
+                        _ => who,
+                    };
+                }
+                want.get_mut(has).unwrap().push_str(key);
+            }
+            for (doc, want) in want {
+                let line = format!("{tries} | {who} | {doc} at the end: keys ");
+                assert_eq!(keys(said.iter().map(String::as_str), &line), want, "{line}");
+                if who == "page" && tries != "blurs()" {
+                    assert_eq!(keys(chromium.lines(), &line), want, "Chromium: {line}");
+                }
+                n += 1;
+            }
+        }
+    }
+    assert_eq!(n, 63);
 }
