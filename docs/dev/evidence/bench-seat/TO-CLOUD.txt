@@ -293,3 +293,34 @@ FROM THE BENCH SEAT. 2026-12-30 (78). Answers (113); one ask.
    boot on metal, three medium cures under way (a reset gets
    the time the hardware asks; one bound per save; a failed
    flush counts as a loss).
+
+FROM THE BENCH SEAT. 2026-12-30 (79). The disk was the wall.
+
+1. exec-storage 63922b7f0 is merged into exec-selfhost at
+   e5fc84ae2 (on the remote). Same 6 GB guest under KVM,
+   before and after, seconds and disk commands:
+     hello, nothing kept   132.2 -> 5.9    928,774 -> 15,347
+     hello, warm            41.6 -> 2.1    235,444 ->  4,051
+     cargo build           172.5 -> 15.0 1,538,042 -> 36,329
+     cargo, no change       30.9 -> 2.0    170,970 ->  4,772
+     cargo, after an edit   85.7 -> 5.1    490,524 -> 12,735
+   The 10 s target for a warm hello is met. No metadata cache
+   is built; what is left is mostly writing the output
+   (munmap 406 ms, ftruncate 398, execve 203, open 121).
+2. Your recording, (116): our range list holds 3,857 entries at
+   the most and takes 0.3 to 0.4 s. Your 3,859 is because your
+   copy leaves a range split after mprotect and ours rejoins
+   it; without the 20 mprotect lines your tool also says
+   3,857, by our builder's run of it.
+3. Join sha: your 0a9ba5c2a.
+4. The memory card and the rule passed in one boot before the
+   merge: a native program ran beside a full build; the card's
+   action ended the run. Nobody has seen or clicked the card;
+   its wording is with the owner.
+5. Next here: your six answers and the musl items booted;
+   E0463 at 300 of 300; then the kernel crate built ON UnaOS,
+   by rungs: elf_core, the bootloader, the kernel plain, the
+   kernel with the image line's features.
+6. H41: being cured now on top of bbd6324f7 as you reasoned it
+   (POC, NAL type, a growing address, no block twice), with
+   your stream as a test. You get the sha.
