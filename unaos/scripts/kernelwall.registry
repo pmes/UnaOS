@@ -709,7 +709,6 @@ mitem arch/x86_64/syscall.rs::init kernel -- the x86 syscall boundary: user base
 mitem arch/x86_64/syscall.rs::slot_tables_warm kernel -- the x86 syscall boundary: user base, handle rows, init
 mitem arch/x86_64/syscall.rs::win_close_slot app owner=DESKTOP -- the window-service syscall closing a window slot
 mitem boot.rs::services_gate kernel -- the boot services gate
-mitem boot.rs::services_up kernel -- the boot services gate, the question without the line
 mitem bootpace.rs::cycles_of kernel -- boot timing stamps
 mitem bootpace.rs::last_stamp kernel -- boot timing stamps
 mitem bootpace.rs::origin_cycles kernel -- boot timing stamps
@@ -1325,7 +1324,7 @@ mitem tests.rs::memroom_selftest kernel -- a self-test of the memory budget
 mitem sessionwedge.rs::pump_age_ms kernel -- how long the usb pump has not turned: the pump is the kernel's
 mitem sessionwedge.rs::WEDGE_MS kernel -- the bound past which that pump counts as stopped
 file callout.rs KERNEL size=1671 mods=0 mentions=0 tokens=0 ledger=SR10671 -- the kernel's calls out, by registered function
-file heapprobe.rs KERNEL size=4574 mods=0 mentions=0 tokens=0 ledger=SR10729 -- the bench instrument that reads whether anything writes in the memory a grown heap would take: physical memory, off unless UNAOS_HEAPPROBE
+file heapprobe.rs KERNEL size=4477 mods=0 mentions=0 tokens=0 ledger=SR10729 -- the bench instrument that reads whether anything writes in the memory a grown heap would take: physical memory, off unless UNAOS_HEAPPROBE
 file video/wmcap.rs KERNEL size=5137 mods=2 mentions=0 tokens=0 ledger=SR10673 -- who holds the window-manager capability, and the refusal of everyone else
 file video/elessarapp.rs APP-DEBT ceiling=17670 owner=DESKTOP queue=KWOUT-DESKTOP seat:SR10674 -- fixtures of the desktop program, test images only
 file video/deskprog.rs APP-DEBT ceiling=12685 owner=DESKTOP queue=KWOUT-DESKTOP seat:SR10675 -- the desktop program's ops and life

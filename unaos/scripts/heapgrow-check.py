@@ -9,7 +9,7 @@ Every file of the repo is read, but for prose (docs/, *.md), target/ and large b
 .cargo/config.toml, build.rs, the kernel's source. A line that names the knob is RED unless it is, whole, one of the lines
 listed below at the place listed there. A shell comment after such a line is allowed only as ` # text` with no quote, `$` or
 backtick in it, so nothing hides behind a `#` inside a string or a second command on the line. The kernel's own decision
-(`let grows = …` and the two calls of `pick`) is held to the letter.
+(`let grows = …`, the calls of `pick` and the body of `pick`) is held to the letter.
 
 What no reader of text can see is a name put together from parts. For that, `./arroyo kernel8` reads the finished card file
 (`k8_card_check`) and deletes it if the feature's own string is in it; this gate holds that call in place.
@@ -63,7 +63,19 @@ DECISION = {
     'let grows = cfg!(feature = "heapgrow") && !cfg!(feature = "heapprobe") && s.src == Source::Mailbox && dtb.1 == 0 && dtb.0 < HEAP_LO;',
     "let (start, size, why) = pick(&s.b, s.ram, !grows)?;",
     "pick(&s.b, s.ram, false).map_or((0, 0), |(a, l, _)| (a, a + l))",
+    "pick(&b, ram, held).map(|(s, l, why)| (s / M, l / M, why))",  # `tests frames`, on banks of its own
+    "fn pick(b: &Build, ram: u64, held: bool) -> Option<(u64, u64, &'static str)> {",
 }
+# The rule itself (H30): a held board gets 48 MiB and nothing else. Spaces and comment lines do not count.
+PICK = """fn pick(b: &Build, ram: u64, held: bool) -> Option<(u64, u64, &'static str)> {
+let sizes: &[u64] = if held { &[48] } else if ram >= 900 << 20 { &[256, 128, 64, 48] } else { &[128, 64, 48] };
+for (i, &mib) in sizes.iter().enumerate() {
+if let Some(s) = lowest(b, mib << 20) {
+return Some((s, mib << 20, if held { "held" } else if i == 0 { "rule" } else { "gap" }));
+}
+}
+None
+}"""
 TAIL = re.compile(r"\s+# [^\"'`$]*$")
 red, seen, held, files = [], {}, set(), 0
 
@@ -134,9 +146,18 @@ for base, sub, names in os.walk(ROOT):
         if rel == ARROYO:
             arroyo(text)
             continue
+        if decision:
+            at = next((i for i, l in enumerate(text) if l.startswith("fn pick(")), None)
+            if at is not None:
+                end = next(i for i in range(at, len(text)) if text[i] == "}")
+                body = "\n".join(c for c in (l.strip() for l in text[at:end + 1]) if c and not c.startswith("//"))
+                if body == PICK:
+                    seen["pick"] = 1
+                else:
+                    bad(rel, at + 1, "the rule `pick` is not the one this gate holds", text[at])
         for n, l in enumerate(text, 1):
             code = l.strip()
-            if decision and not code.startswith("//") and re.search(r"\bgrows\b|\bpick\(&s\.", code):
+            if decision and not code.startswith("//") and re.search(r"\bgrows\b|\bpick\b", code):
                 if code in DECISION:
                     seen[("decision", code)] = seen.get(("decision", code), 0) + 1
                 else:
@@ -156,6 +177,8 @@ missing = [f"{p or 'top level'}: {c[:60]}" for (p, c), k in ARROYO_LINES.items()
 missing += [f"{p}: {c[:60]}" for (p, c) in ARROYO_HOLD if (p, c) not in held]
 missing += [f"{r}: {c[:60]}" for r, cs in FILE_LINES.items() for c in cs if not seen.get((r, c))]
 missing += [f"decision: {c[:60]}" for c in DECISION if seen.get(("decision", c), 0) != 1]
+if "pick" not in seen:
+    missing.append("the rule `pick`")
 text = open(os.path.join(ROOT, ARROYO), encoding="utf-8").read()
 i = text.find("\n" + IF)
 block = text[i:text.find("\nfi\n", i)] if i >= 0 else ""

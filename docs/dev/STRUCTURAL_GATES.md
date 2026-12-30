@@ -2873,13 +2873,13 @@ to be QEMU raspi4b, but a real Pi with no DTB on its card looks the same (`make-
 is no DTB. The gate reads every file of the repo but prose (`docs/`, `*.md`), `target/` and files over 8 MiB: scripts, env
 files, every `Cargo.toml`, `.cargo/config.toml`, `build.rs`, the kernel. A line that names the knob is RED unless it is, whole,
 one of the lines listed in the gate, at the place listed there; a comment after it may hold no quote, `$` or backtick. The
-kernel line that decides (`let grows = …`) and the calls that use it are held to the letter.
+kernel line that decides (`let grows = …`), the rule itself (`pick`) and its calls are held to the letter.
 
 **Controls (exit 2, no verdict).** Every listed line must be found as often as listed, the refusal must name the card verbs,
 and `kernel8()` must still read its finished card file.
 
 **Go-red.** `export UNAOS_HEAPGROW=1` added to image-line-pi.env: exit 1, `RED unaos/scripts/image-line-pi.env:43 a metal
-image recipe or env file names the knob`. Removed: exit 0. Seven more plants, each red, and one that gives no verdict:
+image recipe or env file names the knob`. Removed: exit 0. Nine more plants, each red, and one that gives no verdict:
 docs/dev/evidence/heapsize/README.md, round 3.
 
 **What it does not do.** A name put together from parts in shell is not seen by a reader of text; `k8_card_check` looks in the

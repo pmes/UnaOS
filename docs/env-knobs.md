@@ -5397,7 +5397,7 @@ the `usb_xhci.md` paragraph is kept, marked retired.
   ```
 - **unaos/arroyo:1480**
   ```
-  local SDIMG="${UNAOS_SDIMG:-${WORKSPACE_DIR}/target/UnaOS-pi4-baremetal.img}"
+  local SDIMG="${UNAOS_SDIMG:-${WORKSPACE_DIR}/target/UnaOS-pi4-qemu.img}"
   ```
 - **unaos/arroyo:1507**
   ```
@@ -5405,7 +5405,7 @@ the `usb_xhci.md` paragraph is kept, marked retired.
   ```
 - **unaos/arroyo:1509**
   ```
-  local SDIMG="${UNAOS_SDIMG:-${WORKSPACE_DIR}/target/UnaOS-pi4-baremetal.img}"
+  local SDIMG="${UNAOS_SDIMG:-${WORKSPACE_DIR}/target/UnaOS-pi4-qemu.img}"
   ```
 - **unaos/arroyo:1535**
   ```

@@ -146,18 +146,18 @@ pub fn tick(desk: u64) {
             for (slot, x) in FOREIGN.iter().zip([pa, got, count, n]) { slot.store(x, Ordering::Relaxed); }
         }
     }
-    // What was true at this readback, not earlier. The device services start once somebody has logged in, so that is `user`.
-    let (user, usb, net) = (crate::boot::services_up(), usb_now(), net_now());
+    // What was true at this readback, not earlier. Not asked: whether somebody logged in. The Pi shows no login screen and
+    // never says so (pi-queue PILOGINSERVICE); its desktop is up from `desk` on.
+    let (usb, net) = (usb_now(), net_now());
     let since = now.saturating_sub(desk) / 1000;
-    let weak = if user && usb && net { "" } else { " WEAK:" };
-    let (w1, w2, w3) = (
-        if user { "" } else { " nobody-logged-in" },
+    let weak = if usb && net { "" } else { " WEAK:" };
+    let (w1, w2) = (
         if usb { "" } else { " no-usb-device-in-use" },
         if net { "" } else { " no-network-lease" },
     );
     let [pa, got, words, at] = [0, 1, 2, 3].map(|i: usize| FOREIGN[i].load(Ordering::Relaxed));
     let (ours_at, ours) = (OURS[0].load(Ordering::Relaxed), OURS[1].load(Ordering::Relaxed));
-    let tail = format_args!("since_desktop_s={} user={} usb={} net={}{}{}{}{}", since, user as u8, usb as u8, net as u8, weak, w1, w2, w3);
+    let tail = format_args!("since_desktop_s={} usb={} net={}{}{}{}", since, usb as u8, net as u8, weak, w1, w2);
     if at != 0 {
         serial_println!(
             "[heapprobe] readback {} CHANGED first={:#x} words={} at_readback={} want={:#x} got={:#x} now_words={} now_last={:#x} ours_words={} bytes={:#x} {}",
