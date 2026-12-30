@@ -1,0 +1,33 @@
+P3 TEXT-HOST-SANS (SR2091): aether's tests with and without the change, on one machine (109 font files, fontconfig 2.15.0), one run each.
+Results moved: none. NOT RUN: none on either side.
+Printed text that differs and is neither a time, an address nor an order of threads: the font line, on every binary that writes it:
+  without: [fonts] generics os=linux sans=Liberation Sans serif=Liberation Serif mono=DejaVu Sans Mono ui=none
+  with:    [fonts] generics os=linux sans=Liberation Sans serif=Liberation Serif mono=DejaVu Sans Mono ui=Inter
+
+lib ['ok. 3497 passed; 0 failed; 1 ignored'] ['ok. 3497 passed; 0 failed; 1 ignored']
+a11y ['ok. 25 passed; 0 failed; 0 ignored'] ['ok. 25 passed; 0 failed; 0 ignored']
+animations ['ok. 2 passed; 0 failed; 0 ignored'] ['ok. 2 passed; 0 failed; 0 ignored']
+dom_oracle ['ok. 1 passed; 0 failed; 0 ignored'] ['ok. 1 passed; 0 failed; 0 ignored']
+forms_oracle ['ok. 1 passed; 0 failed; 0 ignored'] ['ok. 1 passed; 0 failed; 0 ignored']
+frame_scroll ['ok. 9 passed; 0 failed; 0 ignored'] ['ok. 9 passed; 0 failed; 0 ignored']
+frame_pointer ['ok. 10 passed; 0 failed; 0 ignored'] ['ok. 10 passed; 0 failed; 0 ignored']
+frame_select ['ok. 11 passed; 0 failed; 0 ignored'] ['ok. 11 passed; 0 failed; 0 ignored']
+id_owner ['ok. 2 passed; 0 failed; 0 ignored'] ['ok. 2 passed; 0 failed; 0 ignored']
+innertext ['ok. 1 passed; 0 failed; 0 ignored'] ['ok. 1 passed; 0 failed; 0 ignored']
+media_element ['ok. 5 passed; 0 failed; 0 ignored'] ['ok. 5 passed; 0 failed; 0 ignored']
+perf_paint ['ok. 9 passed; 0 failed; 0 ignored'] ['ok. 9 passed; 0 failed; 0 ignored']
+positions ['ok. 2 passed; 0 failed; 0 ignored'] ['ok. 2 passed; 0 failed; 0 ignored']
+render_frags ['ok. 4 passed; 0 failed; 0 ignored'] ['ok. 4 passed; 0 failed; 0 ignored']
+sidetabs ['ok. 10 passed; 0 failed; 0 ignored'] ['ok. 10 passed; 0 failed; 0 ignored']
+style_oracle ['ok. 1 passed; 0 failed; 0 ignored'] ['ok. 1 passed; 0 failed; 0 ignored']
+style_time ['ok. 3 passed; 0 failed; 0 ignored'] ['ok. 3 passed; 0 failed; 0 ignored']
+text_oracle ['ok. 2 passed; 0 failed; 0 ignored'] ['ok. 2 passed; 0 failed; 0 ignored']
+wpt2_gaps ['ok. 9 passed; 0 failed; 0 ignored'] ['ok. 9 passed; 0 failed; 0 ignored']
+wpt3_gaps ['ok. 9 passed; 0 failed; 0 ignored'] ['ok. 9 passed; 0 failed; 0 ignored']
+wpt4_gaps ['ok. 10 passed; 0 failed; 0 ignored'] ['ok. 10 passed; 0 failed; 0 ignored']
+error_page ['ok. 2 passed; 0 failed; 0 ignored'] ['ok. 2 passed; 0 failed; 0 ignored']
+
+Chromium 158.0.8127.36 on the same machine, "Hello world" at 100px:
+  system-ui 533.79   sans 533.79   Inter 533.79   sans-serif 494.63   serif 480.47
+
+The stock rules here: 364, of them 8 family edits; the longest family list they make: 112 (Arial). Kept at most: 4096 and 1024.

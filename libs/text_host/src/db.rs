@@ -325,7 +325,8 @@ impl FontDb {
             return r;
         }
         let r = self.installed(name).or_else(|| {
-            let expanded = self.config.expand(&[name]);
+            // The generic that a configuration gives a name it does not know is for a generic name alone: Skia takes no stranger for another.
+            let expanded = self.config.expand_by(&[name], substitutable(name));
             expanded.iter().find_map(|cand| {
                 let inst = self.installed(cand)?;
                 (substitutable(name) || equivalent(name, &inst)).then_some(inst)
@@ -740,6 +741,46 @@ mod tests {
         if wd.is_empty() {
             crate::test_fetch::skipped("no family that the configuration names for sans-serif is here");
         }
+    }
+
+    /// TEXT-HOST-SANS (LEDGER SR2091): `sans`, which is what `system-ui` is on Linux, is the configuration's sans-serif. By the rule of
+    /// the stock fonts.conf, and by that of 49-sansserif.conf where the first is not there; a name no rule knows is still nobody's.
+    #[test]
+    fn sans_is_the_sans_serif_of_the_configuration() {
+        let to = r#"<match target="pattern"><test qual="any" name="family"><string>sans</string></test><edit name="family" mode="assign" binding="same"><string>sans-serif</string></edit></match>"#;
+        let last = r#"<match target="pattern"><test qual="all" name="family" compare="not_eq"><string>sans-serif</string></test><edit name="family" mode="append_last"><string>sans-serif</string></edit></match>"#;
+        let alias = "<alias><family>sans-serif</family><prefer><family>Desk Sans</family><family>Noto Sans CJK SC</family></prefer></alias>";
+        for rules in [to.to_string() + last, to.to_string(), last.to_string()] {
+            let mut c = Config::default();
+            c.read_str(&format!("<fontconfig>{rules}{alias}</fontconfig>"), Path::new("/etc/fonts"));
+            let d = fake_db(&["Other", "Noto Sans CJK SC", "Desk Sans"], c);
+            for name in ["sans", "Sans", d.generic_in(false, "system-ui")] {
+                assert_eq!(d.resolve_family(name).as_deref(), Some("Desk Sans"), "{name}: {rules}");
+            }
+            for name in ["NoSuchFamily", "Helvetica Neue", "sans-seriff"] {
+                assert_eq!(d.resolve_family(name), None, "{name}: {rules}");
+            }
+            // SimHei may have Noto Sans CJK SC in its place (Skia's table), but only from a rule about SimHei: fontconfig's own answer here
+            // is Desk Sans, which Skia refuses.
+            assert_eq!(d.resolve_family("SimHei"), None, "{rules}");
+        }
+        assert_eq!(fake_db(&["Desk Sans"], Config::default()).resolve_family("sans"), None, "no configuration names one");
+    }
+
+    /// TEXT-HOST-SANS (SR2091): the same questions to fc-match, with the same configuration and the faces of the tree.
+    #[test]
+    fn own_faces_families_vs_fontconfig() {
+        let (db, file) = own_config("families");
+        for (name, want) in [("sans", "Noto Sans"), ("serif", "Inter Variable"), ("monospace", "JetBrains Mono"), (db.generic_in(false, "system-ui"), "Noto Sans"), ("Nobody", "Noto Sans")] {
+            let first = db.config.expand(&[name]).iter().find_map(|f| db.installed(f));
+            assert_eq!(first.as_deref(), Some(want), "{name}");
+            assert_eq!(db.resolve_family(name).as_deref(), (name != "Nobody").then_some(want), "{name}: a stranger is taken for a generic name alone");
+            match std::process::Command::new("fc-match").args(["--format", "%{family}", name]).env("FONTCONFIG_FILE", &file).output() {
+                Ok(o) => assert_eq!(String::from_utf8_lossy(&o.stdout), want, "fc-match {name}"),
+                Err(_) => crate::test_fetch::skipped("fontconfig's fc-match is not here"),
+            }
+        }
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 
     /// A configuration of this test's own: the three faces of the tree (fonts/), what the stock files say of `sans` and of a name they do
