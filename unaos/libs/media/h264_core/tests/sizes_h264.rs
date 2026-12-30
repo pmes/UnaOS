@@ -285,3 +285,40 @@ fn a_level_past_its_range_stays_in_the_integers() {
         }
     }
 }
+
+/// READFIX (SR10761): a refusal is told once. A sample whose work runs out while its picture is open refused the next one too.
+#[test]
+fn a_refused_sample_does_not_spoil_the_next() {
+    let sample = |b: &[u8]| h264_core::nal::annexb_units(b).iter().flat_map(|u| [&(u.len() as u32).to_be_bytes()[..], u].concat()).collect::<Vec<u8>>();
+    let good = [sets(&Say::default(), 2, 2), flat(&Say::default(), 0, 4)].concat();
+    let work = {
+        let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
+        d.decode_sample(&sample(&good)).unwrap();
+        d.work_done()
+    };
+    let filler = [&[0, 0, 0, 1, 12][..], &vec![0xFF; 1 << 20]].concat();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30).with_work(2 * work));
+    let refused = Err(h264_core::Error::Refused(h264_core::budget::Refused::Work));
+    assert_eq!(d.decode_sample(&sample(&[&good[..], &filler].concat())), refused);
+    assert_eq!(d.take_lost(), None);
+    d.set_budget(d.budget()); // the next packet's share, as a player gives it
+    assert_eq!(d.decode_sample(&sample(&good)), Ok(()));
+    d.flush();
+    assert_eq!(d.take_frames().len(), 1);
+}
+
+/// READFIX (SR10761): each frame that goes out asks for itself, also when all that wait go at once.
+#[test]
+fn a_flush_stays_in_the_room() {
+    let say = Say::default();
+    let mut b = [sets(&say, 40, 40), flat(&say, 0, 1600)].concat();
+    b.extend(skipped(&say, 1, 1600, &[]));
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
+    d.decode_annexb(&b).unwrap();
+    d.end_access_unit();
+    let held = d.held_bytes();
+    // room for what is held and half a frame
+    d.set_budget(Budget::for_host_of(16 << 30).with_bytes(held + 300_000));
+    d.flush();
+    assert!(d.held_bytes() <= held + 300_000, "{} of {held}", d.held_bytes());
+}

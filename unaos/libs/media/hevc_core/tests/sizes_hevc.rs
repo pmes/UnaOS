@@ -247,6 +247,66 @@ fn a_reference_that_is_made_is_asked_for() {
     assert_eq!(d.take_generated_refs().len(), 16);
 }
 
+/// READFIX (SR10761): the frames of the pictures that wait are counted while they wait: an end of sequence, a new IDR picture and a flush make them all
+/// at once, beside the pictures that are still references. Sixteen of 2.4 MB, ten bits, 4:4:4, in a room of 48 MB.
+#[test]
+fn the_frames_of_waiting_pictures_are_counted() {
+    let make = || {
+        let cfg = SpsCfg { width: 512, height: 512, log2_ctb: 5, bit_depth: 10, chroma_format_idc: 3, ..Default::default() };
+        let x = common::InterSps { max_dec_pic_buffering_minus1: 15, max_num_reorder_pics: 15, ..Default::default() };
+        let mut s = [vps(false), nal(33, &common::sps_rbsp_ext(&cfg, &x)), pps(&PpsCfg { init_qp: 26, ..Default::default() })].concat();
+        for poc in 0..15u32 {
+            let neg = (1..=poc as i32).map(|k| (-k, true)).collect();
+            let mut e = CabacEnc::new(common::slice_header(&common::SliceCfg { nal_type: 1, slice_type: 2, poc_lsb: poc, neg, ..Default::default() }), 0, 26);
+            e.split_cu(0, false);
+            e.dc_cu(1);
+            s.extend(nal(1, &e.finish().out));
+        }
+        s
+    };
+    within("the_frames_of_waiting_pictures_are_counted", 20, 256, make, |b| {
+        let room = 48 << 20;
+        for end in 0..2 {
+            let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30).with_bytes(room));
+            let mut refused = 0;
+            for u in hevc_core::nal::annexb_units(b) {
+                match d.decode_nal(u) {
+                    Ok(()) => {}
+                    Err(Error::Refused(Refused::Bytes)) => refused += 1,
+                    Err(e) => panic!("{e}"),
+                }
+            }
+            if end == 0 { d.decode_nal(&[36 << 1, 1]).unwrap() } else { d.flush() }
+            assert!(d.held_bytes() <= room, "{} MB held in a room of 48", d.held_bytes() >> 20);
+            assert!(refused > 0 && d.take_frames().len() > 5, "{refused} refused");
+        }
+        // and in a room for them all, all are shown
+        let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
+        d.decode_annexb(b).unwrap();
+        d.flush();
+        assert_eq!(d.take_frames().len(), 15);
+    });
+}
+
+/// READFIX (SR10761): a refusal is told once. A sample whose work runs out while its picture is open refused the next one too.
+#[test]
+fn a_refused_sample_does_not_spoil_the_next() {
+    let sets = [sps(&SpsCfg { width: 32, height: 32, log2_ctb: 5, ..Default::default() }), pps(&PpsCfg { init_qp: 26, ..Default::default() })].concat();
+    let mut e = CabacEnc::new(common::idr_slice_header(false, false, false, false), 0, 26);
+    e.split_cu(0, false);
+    e.dc_cu(1);
+    let good = [&sets[..], &nal(19, &e.finish().out)].concat();
+    let sample = |b: &[u8]| hevc_core::nal::annexb_units(b).iter().flat_map(|u| [&(u.len() as u32).to_be_bytes()[..], u].concat()).collect::<Vec<u8>>();
+    let heavy = [&good[..], &pps(&PpsCfg { init_qp: 26, ..Default::default() }).repeat(100)].concat();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30).with_work(1_000_000));
+    assert_eq!(d.decode_sample(&sample(&heavy)), Err(Error::Refused(Refused::Work)));
+    assert_eq!(d.take_lost(), None);
+    d.set_budget(d.budget()); // the next packet's share, as a player gives it
+    assert_eq!(d.decode_sample(&sample(&good)), Ok(()));
+    d.flush();
+    assert_eq!(d.take_frames().len(), 1);
+}
+
 /// READFIX (SR10757): a PPS of some bytes with scaling lists fills 48 tables, and a slice of some bytes copies its sets: both are counted.
 #[test]
 fn small_units_are_counted() {

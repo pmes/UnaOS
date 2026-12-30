@@ -3,6 +3,9 @@
 //! WINDOW_UPDATEs, a gzip body decoded, a 300 KB POST that must wait for the server's 64 KiB windows to reopen,
 //! a 302 followed, a response with trailers — all on ONE connection (Node's session count is the proof).
 
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
+
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -33,7 +36,7 @@ fn sha256(b: &[u8]) -> String {
 #[test]
 fn h2_against_node_http2() {
     if !have("node", "--version") || !have("openssl", "version") {
-        println!("H2 ORACLE SKIPPED: node and openssl needed");
+        test_fetch::skipped(&format!("H2 ORACLE: node and openssl needed"));
         return;
     }
     let dir = std::env::temp_dir().join(format!("httpcore-h2-{}", std::process::id()));

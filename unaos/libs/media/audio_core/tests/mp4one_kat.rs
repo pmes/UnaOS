@@ -3,8 +3,10 @@
 //! is byte-identity with the retired `audio_core::mp4` reader: every MP4 vector's full decode (FNV-1a over the f32
 //! bits), its frame count, and its seek points (byte, sample, landed, the PCM after the seek) hash to the values the
 //! old reader produced on the cut tip (pinned below, recorded before the reader was deleted). TEST.M4A comes from
-//! `$UNAOS_TESTF_DIR` or `unaos/target/testf` (absent: SKIPPED out loud).
+//! `$UNAOS_TESTF_DIR` or `unaos/target/testf` (absent: the test is NOT RUN by name).
 use audio_core::{AudioDecoder, Decoder};
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 use std::path::PathBuf;
 
 fn data() -> PathBuf { PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/aac") }
@@ -62,7 +64,7 @@ fn mp4_byte_identical() {
     let mut seen = 0;
     for (name, want) in PINNED {
         let p = if name.starts_with("TEST.") { testf().join(name) } else { data().join(name) };
-        let Ok(b) = std::fs::read(&p) else { eprintln!("SKIP {name}: not staged"); continue };
+        let Ok(b) = std::fs::read(&p) else { test_fetch::skipped(&format!("{name} is not staged")); continue };
         let got = fingerprint(&b);
         eprintln!("{name} {got}");
         assert_eq!(&got, want, "{name}");
@@ -139,7 +141,7 @@ fn with_video(audio: demux_core::build::MediaTrack, edit: Option<i64>, fragment:
 /// test-pattern video track (progressive and fragmented), decode to the audio-only file's PCM.
 #[test]
 fn aac_beside_video() {
-    let Ok(b) = std::fs::read(testf().join("TEST.M4A")) else { eprintln!("SKIP TEST.M4A: not staged"); return };
+    let Ok(b) = std::fs::read(testf().join("TEST.M4A")) else { test_fetch::skipped("TEST.M4A is not staged"); return };
     let (rate, ch, want) = decode(&b);
     let d = demux_core::Demuxer::open(b).unwrap();
     let ai = d.tracks().iter().position(|t| t.kind == demux_core::TrackKind::Audio).unwrap();
@@ -163,7 +165,7 @@ fn aac_beside_video() {
 /// frames, one access unit each, decode to the bare frames' PCM.
 #[test]
 fn mp3_beside_video() {
-    let Ok(b) = std::fs::read(testf().join("TEST.MP3")) else { eprintln!("SKIP TEST.MP3: not staged"); return };
+    let Ok(b) = std::fs::read(testf().join("TEST.MP3")) else { test_fetch::skipped("TEST.MP3 is not staged"); return };
     let mut p = if b.len() >= 10 && &b[..3] == b"ID3" { 10 + ((b[6] as usize & 127) << 21 | (b[7] as usize & 127) << 14 | (b[8] as usize & 127) << 7 | (b[9] as usize & 127)) } else { 0 };
     let mut frames = Vec::new();
     let mut rate = 0;

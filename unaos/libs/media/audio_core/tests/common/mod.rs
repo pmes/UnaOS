@@ -1,9 +1,11 @@
 //! Test-time vector fetching: `vectors.txt` lists `<kind> <sha256> <local> <url>`; a missing file is
 //! fetched with `curl` (through the session's HTTPS proxy) and its sha256 checked with `sha256sum`;
-//! offline → the vector is skipped, never failed.
+//! not here and not to be fetched → the vector is skipped and the test named as NOT RUN, never failed.
 #![allow(dead_code)]
 pub mod synth;
 pub mod oggmux;
+#[path = "../../../../test_fetch.rs"]
+pub mod test_fetch;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -34,28 +36,29 @@ pub fn vectors(kind: &str) -> Vec<Vector> {
 }
 
 fn sha256(p: &Path) -> Option<String> {
-    let o = Command::new("sha256sum").arg(p).output().ok()?;
-    String::from_utf8(o.stdout).ok()?.split_whitespace().next().map(String::from)
+    let o = Command::new("sha256sum").arg(p).output().ok();
+    let sum = o.and_then(|o| String::from_utf8(o.stdout).ok()?.split_whitespace().next().map(String::from));
+    if sum.is_none() { test_fetch::skipped("sha256sum did not run, so no vector can be trusted"); }
+    sum
 }
 
 /// The vector's bytes, fetching it if needed; None = unavailable (offline): skip.
 /// ORACLE-CHROMIUM-BUILD (LEDGER SR1452): a test never contacts a host on its own: a vector not staged is fetched only
-/// when `AUDIO_CORE_FETCH=1` says so, else it is a printed SKIP.
+/// when `UNAOS_TEST_FETCH=1` says so, the one knob of every crate (SR10575), else the test is NOT RUN by name.
 pub fn fetch(v: &Vector) -> Option<Vec<u8>> {
-    if !v.path.exists() && std::env::var("AUDIO_CORE_FETCH").map(|x| x != "1").unwrap_or(true) {
-        eprintln!("SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) {}", v.url);
+    if !v.path.exists() && !test_fetch::may_fetch(&v.url) {
         return None;
     }
     if !v.path.exists() {
-        std::fs::create_dir_all(v.path.parent().unwrap()).ok()?;
+        std::fs::create_dir_all(v.path.parent().unwrap()).unwrap();
         let tmp = v.path.with_extension("part");
         let ok = Command::new("curl").args(["-sSfL", "-m", "300", "-o"]).arg(&tmp).arg(&v.url).status().map(|s| s.success()).unwrap_or(false);
-        if !ok { let _ = std::fs::remove_file(&tmp); eprintln!("SKIP (offline?) {}", v.url); return None; }
-        std::fs::rename(&tmp, &v.path).ok()?;
+        if !ok { let _ = std::fs::remove_file(&tmp); test_fetch::skipped(&format!("{} could not be fetched", v.url)); return None; }
+        std::fs::rename(&tmp, &v.path).unwrap();
     }
     let got = sha256(&v.path)?;
     assert_eq!(got, v.sha, "sha256 of {}", v.path.display());
-    std::fs::read(&v.path).ok()
+    Some(std::fs::read(&v.path).unwrap())
 }
 
 pub fn big() -> bool { std::env::var("AUDIO_CORE_BIG").map(|v| v == "1").unwrap_or(false) }
@@ -110,7 +113,7 @@ pub fn chromium_build() -> Option<String> {
 /// (`http://localhost/oracle.html`) is fulfilled by Playwright itself, so it runs offline and contacts no host.
 pub fn chromium(jobs: &[(PathBuf, u32)]) -> Vec<Option<Ref>> {
     let Some(build) = chromium_build() else {
-        eprintln!("SKIP oracle: no node/Playwright here, so no browser build to key a reference by");
+        test_fetch::skipped("no node or Playwright here, so no browser build to key a reference by");
         return jobs.iter().map(|_| None).collect();
     };
     let dir = root().join("vectors").join("oracle").join(format!("chromium-{build}"));
@@ -136,7 +139,7 @@ pub fn chromium(jobs: &[(PathBuf, u32)]) -> Vec<Option<Ref>> {
             .output();
         match st {
             Ok(o) => eprint!("{}", String::from_utf8_lossy(&o.stdout)),
-            Err(e) => eprintln!("SKIP oracle: node unavailable ({})", e),
+            Err(e) => test_fetch::skipped(&format!("the Chromium oracle: node did not run ({e})")),
         }
     }
     jobs.iter().map(|(p, r)| read_ref(&out_of(p, *r))).collect()

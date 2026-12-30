@@ -99,6 +99,7 @@ fn intra_block_copy_monochrome_avif() {
     let h = fnv64(&[&p.y]);
     if std::env::var("AV1_PRINT_PINS").is_ok() {
         println!("PIN_MONOCHROME = 0x{h:016x}");
+        common::test_fetch::skipped("it was told to write its record, not to judge by it");
         return;
     }
     assert_eq!(h, PIN_MONOCHROME, "Monochrome planes changed (0x{h:016x})");
@@ -228,6 +229,7 @@ fn layered_avif_decodes_its_top_layer() {
     let h = fnv64(&[&p.y, &p.u, &p.v]);
     if std::env::var("AV1_PRINT_PINS").is_ok() {
         println!("PIN_FRUITS = 0x{h:016x}");
+        common::test_fetch::skipped("it was told to write its record, not to judge by it");
         return;
     }
     assert_eq!(h, PIN_FRUITS, "fruits_2layer planes changed (0x{h:016x})");

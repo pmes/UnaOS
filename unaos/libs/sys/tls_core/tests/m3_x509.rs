@@ -2,6 +2,8 @@
 //! (tests/gen_x509_fixtures.py) — an independent DER encoder — plus the system Mozilla bundle and Wycheproof.
 
 mod common;
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 use common::*;
 
 use tls_core::error::CertError;
@@ -176,7 +178,7 @@ fn trust_store_from_pem_bundle() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../system/trust/roots.pem");
     for path in [root.to_str().unwrap(), "/etc/ssl/certs/ca-certificates.crt"] {
         let Ok(text) = std::fs::read_to_string(path) else {
-            println!("trust bundle {path}: absent, skipped");
+            test_fetch::skipped(&format!("trust bundle {path}: absent, skipped"));
             continue;
         };
         let (store, rep) = TrustStore::from_pem(&text);
@@ -212,11 +214,15 @@ fn b64(d: &[u8]) -> String {
 }
 
 /// Wycheproof ECDSA P-256/SHA-256 (DER signatures) through `CryptoProvider::ecdsa_verify` — the exact seam
-/// CRYPTOCORE will implement. Fetched at test time (URL + sha256 in vectors.txt); skipped offline.
+/// CRYPTOCORE will implement. Fetched at test time, only with `UNAOS_TEST_FETCH=1` (LEDGER SR10575): from a branch (`main`), not a
+/// commit, and into no cache.
 #[test]
 fn wycheproof_ecdsa_p256_sha256_through_the_trait() {
     use tls_core::crypto::{CryptoProvider, EcCurve, HashAlg};
     const URL: &str = "https://raw.githubusercontent.com/C2SP/wycheproof/main/testvectors_v1/ecdsa_secp256r1_sha256_test.json";
+    if !test_fetch::may_fetch("wycheproof ecdsa_secp256r1_sha256_test.json") {
+        return;
+    }
     let script = r#"
 import json,sys
 d=json.load(sys.stdin)
@@ -230,12 +236,12 @@ for g in d['testGroups']:
         .arg(format!("curl -sSf --max-time 20 {URL} | python3 -c \"{}\"", script.replace('"', "\\\"")))
         .output();
     let Ok(out) = out else {
-        println!("wycheproof: no shell, skipped");
+        test_fetch::skipped(&format!("wycheproof: no shell, skipped"));
         return;
     };
     let text = String::from_utf8_lossy(&out.stdout);
     if text.lines().count() < 10 {
-        println!("wycheproof: offline or fetch failed, skipped");
+        test_fetch::skipped("wycheproof ecdsa_secp256r1_sha256: offline or fetch failed");
         return;
     }
     let p = RustCryptoProvider::new();

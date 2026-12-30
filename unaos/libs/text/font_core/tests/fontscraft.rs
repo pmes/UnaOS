@@ -195,7 +195,7 @@ fn engine_chain_opsz_weight_tracking_atlases() {
         assert_eq!(e.placed(s.as_bytes(), st)[0].face as usize, dslot, "U+{only_dv:04X} falls to DejaVu Sans");
         eprintln!("FONTSCRAFT chain: U+{only_noto:04X} -> noto-sans, U+{only_dv:04X} -> dejavu-sans");
     } else {
-        eprintln!("SKIP chain's DejaVu step: DejaVu not installed");
+        common::test_fetch::skipped(&format!("chain's DejaVu step: DejaVu not installed"));
     }
     // opsz from the size in pt (26 px at 2 px/pt = 13 pt -> opsz 14 clamp; 80 px = 40 pt -> 32 clamp), wght for bold.
     let body = e.primary_instance(&st).unwrap();
@@ -269,7 +269,7 @@ fn compare(var: &Font, stat: &Font) -> (usize, usize, usize) {
 
 #[test]
 fn oracle_static_instances() {
-    let Ok(dir) = std::env::var("FONTSCRAFT_ORACLE_DIR") else { return eprintln!("SKIP: FONTSCRAFT_ORACLE_DIR unset") };
+    let Ok(dir) = std::env::var("FONTSCRAFT_ORACLE_DIR") else { return common::test_fetch::skipped(&format!("FONTSCRAFT_ORACLE_DIR unset")) };
     let ttc: &'static [u8] = Box::leak(std::fs::read(format!("{dir}/Inter.ttc")).unwrap().into_boxed_slice());
     let f = inter();
     for (name, settings) in [

@@ -295,7 +295,7 @@ fn fvar_named_instances() {
 #[test]
 fn inter_variable_instances_when_present() {
     let Some(d) = common::load("fonts/inter/InterVariable.ttf", None) else {
-        eprintln!("fvar: fonts/inter/InterVariable.ttf absent — real-font leg skipped");
+        common::test_fetch::skipped(&format!("fvar: fonts/inter/InterVariable.ttf absent — real-font leg skipped"));
         return;
     };
     let d: &'static [u8] = Box::leak(d.into_boxed_slice());

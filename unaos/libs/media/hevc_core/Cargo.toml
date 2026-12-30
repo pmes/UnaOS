@@ -11,7 +11,7 @@ description = "HEVCPARSE (SR199): a from-specification H.265 / HEVC bitstream pa
 # Lines that make a buffer and do not say its bound yet (GATE-BUFFERS, exact both ways: a cure lowers the
 # number in its own commit; a higher one needs a new line `# raise: <reason>`). The host's alone; its budget is
 # asked a picture at a time.
-# budget_core: open 156
+# budget_core: open 155
 # raise: the count began at 154 (SR10643), and is 156 since the gate's list of forms grew (SR10648); no buffer was added
 [dependencies]
 h264_core = { path = "../h264_core" }

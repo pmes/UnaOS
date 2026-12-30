@@ -232,30 +232,28 @@ impl Picture {
         let (sw, sh) = self.chroma.sub();
         // HEVCREXTTOOLS (SR345): a monochrome frame carries empty Cb / Cr planes (the consumer's grey fill is gneiss_pal's).
         let (cw, ch) = if self.chroma == ChromaFormat::Mono { (0, 0) } else { (w / sw, h / sh) };
-        let crop = |pl: &Plane, x0: usize, y0: usize, w: usize, h: usize| {
+        // Nothing is made beside the frame itself: `limits::shown` counts it whole (SR10761).
+        fn crop<T>(pl: &Plane, (x0, y0): (usize, usize), (w, h): (usize, usize), of: impl Fn(u16) -> T) -> Vec<T> {
             let mut v = Vec::with_capacity(w * h);
             for r in 0..h {
                 let o = (y0 + r) * pl.w + x0;
-                v.extend_from_slice(&pl.data[o..o + w]);
+                v.extend(pl.data[o..o + w].iter().map(|&s| of(s)));
             }
             v
-        };
-        let planes16 = [
-            crop(&self.planes[0], x0, y0, w, h),
-            crop(&self.planes[1], x0 / sw, y0 / sh, cw, ch),
-            crop(&self.planes[2], x0 / sw, y0 / sh, cw, ch),
-        ];
+        }
+        let (at, size, at_c, size_c) = ((x0, y0), (w, h), (x0 / sw, y0 / sh), (cw, ch));
+        let [p0, p1, p2] = &self.planes;
         let (shift, shift_c) = (self.bit_depth - 8, self.bit_depth_c - 8);
-        let narrow = |p: &Vec<u16>, shift: u32| p.iter().map(|&v| (v >> shift) as u8).collect::<Vec<u8>>();
+        let deep = shift > 0 || shift_c > 0;
         Frame {
             width: w as u32,
             height: h as u32,
-            planes: [narrow(&planes16[0], shift), narrow(&planes16[1], shift_c), narrow(&planes16[2], shift_c)],
+            planes: [crop(p0, at, size, |s| (s >> shift) as u8), crop(p1, at_c, size_c, |s| (s >> shift_c) as u8), crop(p2, at_c, size_c, |s| (s >> shift_c) as u8)],
             poc: self.poc,
             tag: self.tag,
             full_range: self.full_range,
             bit_depth: self.bit_depth as u8,
-            planes16: if self.bit_depth > 8 || self.bit_depth_c > 8 { Some(planes16) } else { None },
+            planes16: deep.then(|| [crop(p0, at, size, |s| s), crop(p1, at_c, size_c, |s| s), crop(p2, at_c, size_c, |s| s)]),
             chroma: self.chroma,
             bit_depth_c: self.bit_depth_c as u8,
         }
