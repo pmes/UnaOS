@@ -139,6 +139,8 @@ mod study; // VUGSTUDYSOLVE (SR1371)
 mod suggest;
 pub mod sweep; // SWEEP-PATH (SR1629)
 pub mod thread; // THREAD-CALLOUT (SR1671)
+pub mod rims; // MAKE-SINK-BEVEL (SR1965)
+pub mod sides; // MAKE-SIDES (SR1964)
 mod words; // DEBUG-NAMES (SR1758)
 mod write;
 
@@ -324,6 +326,13 @@ pub enum Stmt {
     /// MAKE-VERIFY (SR1955): `setup [under=<mm>] [chuck=<mm>]`, one a document, how the stock stands on the machine ([`make`]). An older build refuses it
     /// `UnknownVerb`.
     Setup(make_core::Setup),
+    /// MAKE-HOLDER (SR1963): `holder tool=<n> [shank=[<flutes> <width>]] stack=[[d0 d1 h] ..]`, what holds a tool, and `nose stack=[..]`, the spindle's nose on top of it.
+    /// An older build refuses both `UnknownVerb`.
+    Holder(make_core::Holder),
+    Nose(Vec<make_core::Section>),
+    /// MAKE-SIDES (SR1964): `side <id> down=<face> | up=[x y z] zero=[x y z] ..`: the part set down again; what stands after it is cut there
+    /// ([`sides`]). An older build refuses it `UnknownVerb`.
+    Side(sides::Side),
     /// An Op on a feature (BP-vug-3); the refused variants are data like the rest.
     Op { id: String, on: String, op: Op },
     /// MAKE-FOLLOW (SR1957): an operation that takes its places, outline and depth from the feature `on` at replay ([`follow`]). An older
@@ -682,11 +691,12 @@ impl Stmt {
             Stmt::Referenced { edit, .. } => edit.id(), // VUGDOCNAMES (SR1339)
             Stmt::Pattern { id, .. } | Stmt::Mirror { id, .. } => Some(id), // VUGPATTERN (SR1351)
             Stmt::Shell { id, .. } => Some(id), // SHELL (SR1552)
+            Stmt::Side(s) => Some(&s.id), // MAKE-SIDES (SR1964)
             Stmt::Hole { id, .. } => Some(id), // VUG-HOLE-FEATURE (SR1560)
             Stmt::Contact { id, .. } => Some(id), // FEA-CONTACT (SR1636)
             Stmt::Thread { id, .. } => Some(id), // THREAD-CALLOUT (SR1671)
             Stmt::Material { id, .. } | Stmt::Study { id, .. } | Stmt::Support { id, .. } | Stmt::Load { id, .. } | Stmt::Heat { id, .. } => Some(id), // VUGSTUDY (SR1370)
-            Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Setup(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
+            Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Setup(_) | Stmt::Holder(_) | Stmt::Nose(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
         }
     }
 
@@ -765,7 +775,7 @@ impl Stmt {
             | Stmt::Tool(_)
             | Stmt::Stock(_)
             | Stmt::Fixture(_)
-            | Stmt::Setup(_)
+            | Stmt::Setup(_) | Stmt::Holder(_) | Stmt::Nose(_) | Stmt::Side(_)
             | Stmt::Scan { .. } | Stmt::Photo { .. } => Vec::new(), // VUGDOCPHOTOREF (SR652)
         }
     }
@@ -842,6 +852,8 @@ pub enum What {
     /// A second stock for the one machine.
     SecondStock,
     SecondSetup,
+    /// MAKE-SIDES (SR1964): what a `side` line, or a line after one, cannot say.
+    SideKeys(&'static str),
     /// An axis / tool / stock / fixture before the machine it belongs to.
     Orphan,
     /// A token where `key=value` is expected.
@@ -960,7 +972,7 @@ pub(crate) const AXES: [(&str, AxisId); 6] = [
     ("b", AxisId::B),
     ("c", AxisId::C),
 ];
-pub(crate) const TOOL_KINDS: [(&str, ToolKind); 7] = [
+pub(crate) const TOOL_KINDS: [(&str, ToolKind); 11] = [
     ("flat_end", ToolKind::FlatEnd),
     ("ball_end", ToolKind::BallEnd),
     ("drill", ToolKind::Drill),
@@ -968,6 +980,10 @@ pub(crate) const TOOL_KINDS: [(&str, ToolKind); 7] = [
     ("beam", ToolKind::Beam),
     ("torch", ToolKind::Torch),
     ("turning", ToolKind::Turning), // MAKE-TURN (SR1959)
+    ("boring", ToolKind::Boring), // MAKE-TURN-INSIDE (SR1966)
+    ("parting", ToolKind::Parting), // MAKE-PART-OFF (SR1967)
+    ("threading", ToolKind::Threading), // MAKE-THREAD-CUT (SR1968)
+    ("chamfer", ToolKind::Chamfer), // MAKE-SINK-BEVEL (SR1965)
 ];
 pub(crate) const SIDES: [(&str, Side); 2] = [("outside", Side::Outside), ("inside", Side::Inside)];
 /// The fold composed SR479 / SR483 onto the document: a pocket's `climb=` and a face's `along=` words.

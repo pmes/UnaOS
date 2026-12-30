@@ -1,0 +1,13 @@
+sr1933-6-the-widest-place-not-asked
+unaos/libs/cad/brep_core/src/torcut.rs
+-                 if i == 0 {
++                 if i == 9 {
+cargo test -p brep_core --test ball_scallop the_bands
+rc=101 RED; undone, bytes the same (sha256 c08de65fdc9d7a56)
+
+test the_bands_hold ... FAILED
+thread 'the_bands_hold' (25307) panicked at unaos/libs/cad/brep_core/tests/ball_scallop.rs:74:32:
+widest at 18.0000000001: built, not by a thousandth of the ball's radius at least
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 32.90s
+error: test failed, to rerun pass `-p brep_core --test ball_scallop`
+error: 1 target failed:

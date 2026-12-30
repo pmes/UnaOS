@@ -1,0 +1,42 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=17.320508075689 y=0
+point s1p2 sketch=s1 x=8.660254037844 y=15
+point s1p3 sketch=s1 x=-8.660254037844 y=15
+point s1p4 sketch=s1 x=-17.320508075689 y=0
+point s1p5 sketch=s1 x=-8.660254037844 y=-15
+point s1p6 sketch=s1 x=8.660254037844 y=-15
+line h0 sketch=s1 a=s1p1 b=s1p2
+line h1 sketch=s1 a=s1p2 b=s1p3
+line h2 sketch=s1 a=s1p3 b=s1p4
+line h3 sketch=s1 a=s1p4 b=s1p5
+line h4 sketch=s1 a=s1p5 b=s1p6
+line h5 sketch=s1 a=s1p6 b=s1p1
+extrude ad sketch=s1 outer=h0 dir=[0 0 1] length=10
+sketch s2 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s2p7 sketch=s2 x=14.5 y=0
+point s2p8 sketch=s2 x=18 y=0
+point s2p9 sketch=s2 x=18 y=2.020725942164
+line b0 sketch=s2 a=s2p7 b=s2p8
+line b1 sketch=s2 a=s2p8 b=s2p9
+line b2 sketch=s2 a=s2p9 b=s2p7
+revolve bev sketch=s2 outer=b0 axis_o=[0 0] axis_d=[0 1] angle=6.283185307179586 as=cut into=ad
+sketch s3 o=[0 0 10] z=[0 0 1] x=[1 0 0]
+point s3p10 sketch=s3 x=0 y=0
+circle sp sketch=s3 centre=s3p10 r=10
+extrude spig sketch=s3 outer=sp dir=[0 0 1] length=20 as=join into=ad
+sketch s4 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s4p11 sketch=s4 x=8.8 y=10
+point s4p12 sketch=s4 x=12 y=10
+point s4p13 sketch=s4 x=12 y=13
+point s4p14 sketch=s4 x=8.8 y=13
+line g0 sketch=s4 a=s4p11 b=s4p12
+line g1 sketch=s4 a=s4p12 b=s4p13
+line g2 sketch=s4 a=s4p13 b=s4p14
+line g3 sketch=s4 a=s4p14 b=s4p11
+revolve groove sketch=s4 outer=g0 axis_o=[0 0] axis_d=[0 1] angle=6.283185307179586 as=cut into=ad
+chamfer tip on=groove edges=[[edge [operand 1 [extrude cap_end 0 0]] [operand 1 [swept extrude sp]]]] d1=1.5 d2=1.5
+hole tap on=ad face=[extrude cap_start 0 0] at=[0 0] d=8.5 depth=16
+hole way on=ad face=[operand 1 [extrude cap_end 0 0]] at=[0 0] d=6 depth=thru
+thread m20 on=ad face=[operand 1 [swept extrude sp]] std=M20 pitch=1.5 length=14 at=[0 0 30] class=6g
+thread m10 on=ad face=[operand 1 [swept revolve tap.bore]] std=M10 length=13 at=[0 0 0] class=6H

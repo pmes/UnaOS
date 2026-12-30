@@ -358,9 +358,10 @@ mod tests {
     #[test]
     fn letter_spacing_kat() {
         let sel = crate::fonts::FontSel::new(crate::fonts::MONO, 400, false);
-        if crate::fonts::face(&sel).is_none() {
+        if !crate::loopback::test_fetch::has_font("") {
             return;
         }
+        assert!(crate::fonts::face(&sel).is_some(), "a font is installed: the stack ends at one");
         let a0 = Advancer::new(sel, 10.0, 0.0);
         let a2 = Advancer::new(sel, 10.0, 2.0);
         assert!((a2.str("abc") - a0.str("abc") - 6.0).abs() < 1e-3);

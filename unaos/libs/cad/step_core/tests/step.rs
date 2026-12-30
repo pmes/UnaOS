@@ -8,7 +8,12 @@ use brep_core::{Arc2, EntityId, Profile, Tol, Vec2, Vec3};
 use brep_core::primitives::{box_, cone, cylinder, sphere, torus};
 use brep_core::{Brep, Curve, Frame, OpKind, Role, extrude, properties, revolve, validate};
 use std::f64::consts::{PI, TAU};
-use step_core::{Header, Refusal, p21, read, write};
+use step_core::{Header, Refusal, p21, write};
+
+/// The reader in a desktop's room.
+fn read(text: &str, tol: brep_core::Tol) -> Result<Vec<brep_core::Brep>, step_core::Refusal> {
+    step_core::read(text, tol, &step_core::Budget::for_host())
+}
 
 const T: Tol = Tol::DEFAULT;
 const CUBE: &str = include_str!("fixtures/cube.step");
@@ -489,7 +494,7 @@ fn a_keyed_shaft_goes_through_step_to_the_bit() {
         let s = keyed(z0, x0);
         let hdr = step_core::Header { name: "keyway", timestamp: "2026-12-21T00:00:00", author: "Vug", organization: "UnaOS", originating_system: "step_core tests", description: "CUT-CURVED round trip" };
         let text = step_core::write(&[s.clone()], &hdr, t).unwrap();
-        let back = step_core::read(&text, t).unwrap_or_else(|e| panic!("keyway z0 {z0} x0 {x0}: {e:?}"));
+        let back = step_core::read(&text, t, &step_core::Budget::for_host()).unwrap_or_else(|e| panic!("keyway z0 {z0} x0 {x0}: {e:?}"));
         brep_core::validate(&back[0], t).unwrap();
         let (v0, v1) = (brep_core::volume(&s).unwrap(), brep_core::volume(&back[0]).unwrap());
         println!("keyway z0 {z0} x0 {x0}: {v0:.12} ({:#018x}) -> STEP -> {v1:.12} ({:#018x})", v0.to_bits(), v1.to_bits());

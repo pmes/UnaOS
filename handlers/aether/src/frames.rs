@@ -48,6 +48,8 @@ pub struct Sandbox {
     pub same_origin: bool,
     pub forms: bool,
     pub popups: bool,
+    /// A window it opens is not sandboxed.
+    pub escape: bool,
     pub modals: bool,
     pub top_navigation: bool,
 }
@@ -63,6 +65,7 @@ impl Sandbox {
                 "allow-same-origin" => s.same_origin = true,
                 "allow-forms" => s.forms = true,
                 "allow-popups" => s.popups = true,
+                "allow-popups-to-escape-sandbox" => s.escape = true,
                 "allow-modals" => s.modals = true,
                 "allow-top-navigation" => s.top_navigation = true,
                 _ => {}
@@ -80,6 +83,7 @@ impl Sandbox {
                 same_origin: a.same_origin && b.same_origin,
                 forms: a.forms && b.forms,
                 popups: a.popups && b.popups,
+                escape: a.escape && b.escape,
                 modals: a.modals && b.modals,
                 top_navigation: a.top_navigation && b.top_navigation,
             }),
@@ -110,7 +114,7 @@ pub struct BrowsingContext {
     /// The active document (page-arena Document node id).
     pub document: usize,
     pub url: String,
-    /// The origin's serialization; `null#<id>` for an opaque origin (unique to this context).
+    /// The origin's serialization; that of [`nobody`] for an opaque origin (unique to this document).
     pub origin: String,
     /// The browsing-context name (`window.name`; the container's `name` attribute at creation).
     pub name: String,
@@ -463,6 +467,14 @@ pub fn url_origin(url: &str) -> String {
         Ok(u) => u.origin(),
         Err(_) => "null".to_string(),
     }
+}
+
+/// AETHER-OPAQUE-NAME (LEDGER SR2046): the name of a new origin of nobody's: no other has it, in this engine or in any other of the
+/// program, and none can be guessed. Names are compared as text, and an engine's own count of its contexts starts at 1 in each.
+/// Script is shown "null" ([`display_origin`]).
+pub fn nobody() -> String {
+    let name: String = crate::api::platform::entropy(16).iter().map(|b| format!("{b:02x}")).collect();
+    format!("null#{name}")
 }
 
 /// Same origin: equal tuple origins. An opaque origin is same-origin only with itself, and the

@@ -1,0 +1,14 @@
+sr1933-7-a-pole-no-edge-runs-to-not-asked
+unaos/libs/cad/brep_core/src/trim.rs
+- s.at(v) > tol.lin || ends.iter()
++ s.at(v) > tol.lin || true || ends.iter()
+cargo test -p brep_core --test ball_pole a_pole_no
+rc=101 RED; undone, bytes the same (sha256 0c92d821d5ad31d5)
+
+test a_pole_no_edge_runs_to_is_refused ... FAILED
+thread 'a_pole_no_edge_runs_to_is_refused' (6481) panicked at unaos/libs/cad/brep_core/tests/ball_pole.rs:120:9:
+assertion `left == right` failed: a hole over the pole
+  left: Err(Contact { what: "edge meets edge", a: Id(6), b: Id(5) })
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.02s
+error: test failed, to rerun pass `-p brep_core --test ball_pole`
+error: 1 target failed:

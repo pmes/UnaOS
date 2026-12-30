@@ -58,6 +58,10 @@
 //! the callback only ever writes an atomic, and the cadence task turns that
 //! into bus traffic on a calm ~30 Hz beat.
 
+#[cfg(test)]
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
+
 pub mod media;
 pub mod media_bus;
 pub mod media_open; // DEMUX-READ-SPANS-PLAYER (LEDGER SR1435): what the Player plays from, opened once, a file through its source

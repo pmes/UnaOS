@@ -1,0 +1,26 @@
+sr1987-1-the-ring-turned-away-for-the-point
+unaos/libs/cad/brep_core/src/bool/mod.rs
+-     cf.z.cross(g.z).mag() <= tol.ang && libm::hypot(x, y) <= tol.lin
+
++     let (Surface::Cone { r0, k, .. }, Some(uv)) = (f.surface, f.uv) else { return false };
+    (r0 + k * uv.v0).min(r0 + k * uv.v1) > tol.lin && cf.z.cross(g.z).mag() <= tol.ang && libm::hypot(x, y) <= tol.lin
+
+cargo test -p brep_core --test drill_point
+rc=101 RED; undone, bytes the same (sha256 96ebf1b20ecc8e9e)
+
+test leaning_and_mirrored_and_ring_on_ring ... FAILED
+test a_solid_cone_that_comes_to_its_point ... FAILED
+test a_drill_through_the_bottom_of_a_drilled_hole ... FAILED
+test by_the_point ... FAILED
+thread 'leaning_and_mirrored_and_ring_on_ring' (2705) panicked at unaos/libs/cad/brep_core/tests/drill_point.rs:114:113:
+called `Result::unwrap()` on an `Err` value: Unsupported("section on a cone, sphere or torus face")
+thread 'a_solid_cone_that_comes_to_its_point' (2703) panicked at unaos/libs/cad/brep_core/tests/drill_point.rs:101:61:
+called `Result::unwrap()` on an `Err` value: Unsupported("section on a cone, sphere or torus face")
+thread 'a_drill_through_the_bottom_of_a_drilled_hole' (2702) panicked at unaos/libs/cad/brep_core/tests/drill_point.rs:75:82:
+called `Result::unwrap()` on an `Err` value: Unsupported("section on a cone, sphere or torus face")
+thread 'by_the_point' (2704) panicked at unaos/libs/cad/brep_core/tests/drill_point.rs:162:5:
+assertion `left == right` failed
+  left: Err(Unsupported("section on a cone, sphere or torus face"))
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+error: test failed, to rerun pass `-p brep_core --test drill_point`
+error: 1 target failed:

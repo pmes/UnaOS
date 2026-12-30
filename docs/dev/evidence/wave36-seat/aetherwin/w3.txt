@@ -1,0 +1,190 @@
+# addresses that are not of the web
+## click _blank data:text/html,<title>d</title>hi
+  new: [('data:text/html,<title>d</title>hi', 'opener', 'cannot')] | this page: hidden /p out=
+## middle data:text/html,<title>d</title>hi
+  new: [] | this page: visible /p out=
+## ctrl data:text/html,<title>d</title>hi
+  new: [] | this page: visible /p out=
+## open data:text/html,<title>d</title>hi
+  new: [('', 'opener', 'can access')] | this page: hidden /p out=a window
+## click _blank javascript:alert(1)
+  new: [('about:blank', 'opener', 'cannot')] | this page: hidden /p out=
+## middle javascript:alert(1)
+  new: [] | this page: visible /p out=
+## ctrl javascript:alert(1)
+  new: [] | this page: visible /p out=
+## click _blank file:///etc/hostname
+  new: [] | this page: visible /p out=
+## middle file:///etc/hostname
+  new: [] | this page: visible /p out=
+## ctrl file:///etc/hostname
+  new: [] | this page: visible /p out=
+## open file:///etc/hostname
+  new: [] | this page: visible /p out=null
+## click _blank about:blank
+  new: [('about:blank', 'opener', 'cannot')] | this page: hidden /p out=
+## middle about:blank
+  new: [('about:blank', 'no openerId', 'cannot')] | this page: visible /p out=
+## ctrl about:blank
+  new: [('about:blank', 'no openerId', 'cannot')] | this page: visible /p out=
+## open about:blank
+  new: [('about:blank', 'opener', 'can access')] | this page: hidden /p out=a window
+## click _blank chrome://version
+  new: [] | this page: visible /p out=
+## middle chrome://version
+  new: [] | this page: visible /p out=
+## ctrl chrome://version
+  new: [] | this page: visible /p out=
+## open chrome://version
+  new: [] | this page: visible /p out=null
+## click _blank ftp://a.localhost/x
+  new: [('ftp://a.localhost/x', 'opener', 'cannot')] | this page: hidden /p out=
+## middle ftp://a.localhost/x
+  new: [('ftp://a.localhost/x', 'no openerId', 'cannot')] | this page: visible /p out=
+## ctrl ftp://a.localhost/x
+  new: [('ftp://a.localhost/x', 'no openerId', 'cannot')] | this page: visible /p out=
+## open ftp://a.localhost/x
+  new: [('', 'opener', 'can access')] | this page: hidden /p out=a window
+## click _blank mailto:a@b
+  new: [] | this page: visible /p out=
+## middle mailto:a@b
+  new: [] | this page: visible /p out=
+## ctrl mailto:a@b
+  new: [] | this page: visible /p out=
+## open mailto:a@b
+  new: [] | this page: visible /p out=a window
+## open javascript:
+  new: [('', 'opener', 'can access')] | this page: hidden /p out=a window
+# POST forms in a frame. /r307, /r303 redirect to /n; /nxfo refuses to be framed
+## frame of the page, target=itself, to the page site
+  new: [] | this page: visible /p out=
+  POST /n cookies=strict=1; lax=1; none=1; q=1 origin=http://a.localhost:33881 referer=http://a.localhost:P/f site=same-origin user=?1 body=a=1+2
+  says opener=null name="me" visible referrer=yes history=3 active=false
+## frame of the page, target=itself, to the other site
+  new: [] | this page: visible /p out=
+  POST /n cookies=None origin=http://a.localhost:33881 referer=http://a.localhost:P/ site=cross-site user=?1 body=a=1+2
+  says opener=null name="me" visible referrer=yes history=4 active=false
+## frame of the page, target=_top, to the page site
+  new: [] | this page: (the page was left)
+  POST /n cookies=strict=1; lax=1; none=1; q=1 origin=http://a.localhost:33881 referer=http://a.localhost:P/f site=same-origin user=?1 body=a=1+2
+  says opener=null name="" visible referrer=yes history=5 active=false
+## frame of the page, target=_top, to the other site
+  new: [] | this page: (the page was left)
+  POST /n cookies=none=1 origin=http://a.localhost:33881 referer=http://a.localhost:P/ site=cross-site user=?1 body=a=1+2
+  says opener=null name="" visible referrer=yes history=7 active=false
+## frame of the page, target=_blank, to the page site
+  new: [('http://a.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  POST /n cookies=strict=1; lax=1; none=1; q=1 origin=http://a.localhost:33881 referer=http://a.localhost:P/f site=same-origin user=?1 body=a=1+2
+  says opener=null name="" visible referrer=yes history=1 active=false
+## frame of the page, target=_blank, to the other site
+  new: [('http://b.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  POST /n cookies=none=1; q=1 origin=http://a.localhost:33881 referer=http://a.localhost:P/ site=cross-site user=?1 body=a=1+2
+  says opener=null name="" visible referrer=yes history=1 active=false
+## frame of the page, target=kid, to the page site
+  new: [] | this page: visible /p out=
+  POST /n cookies=strict=1; lax=1; none=1; q=1 origin=http://a.localhost:33881 referer=http://a.localhost:P/f site=same-origin user=?1 body=a=1+2
+  says opener=null name="kid" visible referrer=yes history=8 active=true
+## frame of the page, target=kid, to the other site
+  new: [] | this page: visible /p out=
+  POST /n cookies=None origin=http://a.localhost:33881 referer=http://a.localhost:P/ site=cross-site user=?1 body=a=1+2
+  says opener=null name="kid" visible referrer=yes history=8 active=false
+## frame foreign, target=itself, to the page site
+  new: [] | this page: visible /p out=
+  POST /n cookies=None origin=http://b.localhost:33881 referer=http://b.localhost:P/ site=cross-site user=?1 body=a=1+2
+  says opener=null name="me" visible referrer=yes history=9 active=false
+## frame foreign, target=itself, to the other site
+  new: [] | this page: visible /p out=
+  POST /n cookies=None origin=http://b.localhost:33881 referer=http://b.localhost:P/f site=same-origin user=?1 body=a=1+2
+  says opener=null name="me" visible referrer=yes history=10 active=false
+## frame foreign, target=_top, to the page site
+  new: [] | this page: (the page was left)
+  POST /n cookies=none=1; q=1 origin=http://b.localhost:33881 referer=http://b.localhost:P/ site=cross-site user=None body=a=1+2
+  says opener=null name="" visible referrer=yes history=11 active=false
+## frame foreign, target=_top, to the other site
+  new: [] | this page: (the page was left)
+  POST /n cookies=strict=1; lax=1; none=1; q=1 origin=http://b.localhost:33881 referer=http://b.localhost:P/f site=same-origin user=None body=a=1+2
+  says opener=null name="" visible referrer=yes history=13 active=false
+## frame foreign, target=_blank, to the page site
+  new: [('http://a.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  POST /n cookies=none=1; q=1 origin=http://b.localhost:33881 referer=http://b.localhost:P/ site=cross-site user=?1 body=a=1+2
+  says opener=null name="" visible referrer=yes history=1 active=false
+## frame foreign, target=_blank, to the other site
+  new: [('http://b.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  POST /n cookies=strict=1; lax=1; none=1; q=1 origin=http://b.localhost:33881 referer=http://b.localhost:P/f site=same-origin user=?1 body=a=1+2
+  says opener=null name="" visible referrer=yes history=1 active=false
+## frame foreign, target=kid, to the page site
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=
+  POST /n cookies=none=1; q=1 origin=http://b.localhost:33881 referer=http://b.localhost:P/ site=cross-site user=None body=a=1+2
+  says opener=yes name="kid" visible referrer=yes history=1 active=false
+## frame foreign, target=kid, to the other site
+  new: [('http://b.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=
+  POST /n cookies=strict=1; lax=1; none=1; q=1 origin=http://b.localhost:33881 referer=http://b.localhost:P/f site=same-origin user=None body=a=1+2
+  says opener=yes name="kid" visible referrer=yes history=1 active=false
+## 307 across sites, itself
+  new: [] | this page: visible /p out=
+  POST /r307?b=1 cookies=strict=1; lax=1; none=1; q=1 origin=http://a.localhost:33881 body=a=1+2
+  POST /n cookies=None origin=null referer=http://a.localhost:P/ site=cross-site user=?1 body=a=1+2
+  says opener=null name="me" visible referrer=yes history=15 active=false
+## 303 across sites, itself
+  new: [] | this page: visible /p out=
+  POST /r303?b=1 cookies=strict=1; lax=1; none=1; q=1 origin=http://a.localhost:33881 body=a=1+2
+  GET /n cookies=None origin=None referer=http://a.localhost:P/ site=cross-site user=?1
+  says opener=null name="me" visible referrer=yes history=16 active=false
+## 307, _top
+  new: [] | this page: (the page was left)
+  POST /r307 cookies=strict=1; lax=1; none=1; q=1 origin=http://b.localhost:33881 body=a=1+2
+  POST /n cookies=none=1; q=1 origin=null referer=http://b.localhost:P/ site=cross-site user=None body=a=1+2
+  says opener=null name="" visible referrer=yes history=17 active=false
+## X-Frame-Options DENY, itself
+  new: [] | this page: visible /p out=
+  POST /nxfo cookies=strict=1; lax=1; none=1; q=1 origin=http://a.localhost:33881 site=same-origin body=a=1+2
+## X-Frame-Options DENY, _top
+  new: [] | this page: (the page was left)
+  POST /nxfo cookies=none=1; q=1 origin=http://b.localhost:33881 site=cross-site body=a=1+2
+  says shown
+## sandbox allow-forms, itself
+  new: [] | this page: visible /p out=
+  POST /n cookies=None origin=null referer= site=cross-site user=?1 body=a=1+2
+## sandbox allow-forms, _top
+  new: [] | this page: visible /p out=
+## sandbox allow-forms allow-top-navigation, _top
+  new: [] | this page: (the page was left)
+  POST /n cookies=none=1; q=1 origin=null referer= site=cross-site user=None body=a=1+2
+  says opener=null name="" visible referrer=none history=23 active=false
+## sandbox allow-forms, _blank
+  new: [] | this page: visible /p out=
+## sandbox allow-popups, _blank (no allow-forms)
+  new: [] | this page: visible /p out=
+## text/plain, _blank
+  new: [('http://a.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  POST /n cookies=strict=1; lax=1; none=1; q=1 origin=http://a.localhost:33881 referer=http://a.localhost:P/f site=same-origin user=?1 body=a=1 2
+
+  says opener=null name="" visible referrer=yes history=1 active=false
+## _blank rel=opener
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=
+  POST /n cookies=strict=1; lax=1; none=1; q=1 origin=http://a.localhost:33881 referer=http://a.localhost:P/f site=same-origin user=None body=a=1+2
+  says opener=yes name="" visible referrer=yes history=1 active=false
+## ctrl click on the button
+  new: [('http://a.localhost:P/n', 'no openerId', 'cannot')] | this page: visible /p out=
+  POST /n cookies=strict=1; lax=1; none=1; q=1 origin=http://a.localhost:33881 referer=http://a.localhost:P/f site=same-origin user=?1 body=a=1+2
+  says opener=null name="" hidden referrer=yes history=1 active=false
+## middle click on the button
+  new: [] | this page: visible /p out=
+## foreign frame, _top by script with no act
+  new: [] | this page: (the page was left)
+## foreign frame, _blank by script with no act
+  new: [] | this page: visible /p out=
+# the page itself
+## page, target=itself, to another site
+  new: [] | this page: (the page was left)
+  POST /n cookies=none=1; q=1 origin=http://a.localhost:33881 referer=http://a.localhost:P/ site=cross-site user=?1 body=a=1+2
+  says opener=null name="" visible referrer=yes history=27 active=false
+## page, target=_blank, to another site
+  new: [('http://b.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  POST /n cookies=none=1; q=1 origin=http://a.localhost:33881 referer=http://a.localhost:P/ site=cross-site user=?1 body=a=1+2
+  says opener=null name="" visible referrer=yes history=1 active=false
+## GET form, _blank
+  new: [('http://b.localhost:P/n?a=1+2', 'opener', 'cannot')] | this page: hidden /p out=
+  GET /n?a=1+2 cookies=lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/ site=cross-site user=?1
+  says opener=null name="" visible referrer=yes history=1 active=false
+rc=0

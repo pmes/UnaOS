@@ -39,7 +39,7 @@ fn every_part_leaves_as_step_and_comes_back_the_same() {
     for (name, b, _) in parts() {
         let v = brep_core::properties(&b, T).unwrap().volume;
         let e = export(&b, Format::Step, name, "2026-12-17T00:00:00", T).unwrap();
-        let back = step_core::read(core::str::from_utf8(&e.bytes).unwrap(), T).unwrap();
+        let back = step_core::read(core::str::from_utf8(&e.bytes).unwrap(), T, &step_core::Budget::for_host()).unwrap();
         assert_eq!(back.len(), 1);
         let w = brep_core::properties(&back[0], T).unwrap().volume;
         println!("{name}: {} -> {w} mm3; \"{}\"", v, e.words);

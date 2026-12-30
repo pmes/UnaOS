@@ -299,7 +299,9 @@ mod tests {
 
     fn dejavu() -> Option<TextStyle> {
         let st = TextStyle::new(&["DejaVu Sans"], 13.0);
-        (st.primary()?.family == "DejaVu Sans").then_some(st)
+        let here = crate::test_fetch::has_font("DejaVu Sans");
+        assert!(!here || st.primary().is_some_and(|f| f.family == "DejaVu Sans"), "DejaVu Sans is installed and not found");
+        here.then_some(st)
     }
 
     /// Widths are font_core's shaped advances (kerning applied): `AV` is narrower than `A` + `V`.

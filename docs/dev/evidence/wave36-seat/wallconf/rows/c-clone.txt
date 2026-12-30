@@ -1,0 +1,41 @@
+## HTML 2.7 (StructuredSerialize, StructuredDeserialize): every kind of value that is there, to a frame of another site and back:
+## it is refused where it is sent, or it is a value of the receiver's own realm.
+#@ /top
+<!doctype html><title>top</title>{LIB}<script src="/kinds.js"></script><iframe id=i src="{B}/frame"></iframe><div id=node></div>
+<script>addEventListener('message', function (e) { if (e.data && e.data.kind) told('up', e) }); addEventListener('messageerror', function (e) { say('messageerror at the page: ' + e.data) })</script>
+#@ /frame
+<!doctype html><title>frame</title>{LIB}<script src="/kinds.js"></script><div id=node></div>
+<script>addEventListener('message', function (e) { if (e.data === 'go') send('up', parent); else if (e.data && e.data.kind) told('down', e) }); addEventListener('messageerror', function (e) { say('messageerror at the frame: ' + e.data) })</script>
+#@ /kinds.js
+function mine(v) { if (v === null || typeof v !== 'object') return typeof v; var t = Object.prototype.toString.call(v).slice(8, -1), c = window[t]; return t + (Object.getPrototypeOf(v) === null ? ' without a prototype' : typeof c === 'function' && Object.getPrototypeOf(v) === c.prototype ? ' of mine' : v instanceof Object ? ' under Object of mine' : ' of ANOTHER realm') }
+function told(way, e) { var k = e.data.kind; row(way + ' ' + k + ' arrived', function () { var v = e.data.v; return mine(v) + ' ' + (SHOW[k] || function (v) { return typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v) })(v) }) }
+class Mine { constructor() { this.a = 1; this.b = () => 1 } get c() { return 2 } }
+class Plain { constructor() { this.a = 1 } get c() { return 2 } }
+function deep() { var a = { n: 1 }; a.self = a; a.list = [a, a.list]; return a }
+var KINDS = {
+    'undefined': () => undefined, 'null': () => null, 'minus zero': () => -0, 'NaN': () => NaN, 'bigint': () => 12345678901234567890n, 'half a pair': () => 'a\ud800b', 'long text': () => 'x'.repeat(100000),
+    'symbol': () => Symbol('x'), 'function': () => function f() {}, 'class': () => Mine, 'boxed': () => [Object(1), Object('s'), Object(true), Object(1n)], 'boxed symbol': () => Object(Symbol('x')),
+    'date': () => new Date(5), 'bad date': () => new Date(NaN), 'regexp': () => { var r = /a(b)/gi; r.lastIndex = 3; r.x = 1; return r },
+    'map': () => { var m = new Map([[{ k: 1 }, [2]], [NaN, m]]); m.set('me', m); m.extra = 1; return m }, 'set': () => new Set([1, 'a', { b: 2 }]), 'weakmap': () => new WeakMap(), 'weakref': () => new WeakRef({}), 'promise': () => Promise.resolve(1),
+    'cycle': deep, 'holes': () => { var a = [1, , 3]; a.name = 'x'; a[5] = 6; return a }, 'proto key': () => JSON.parse('{"__proto__":{"bent":1},"constructor":{"prototype":2}}'), 'null proto': () => { var o = Object.create(null); o.a = 1; return o },
+    'getter': () => ({ get a() { return 7 } }), 'throwing getter': () => ({ get a() { throw new RangeError('x') } }), 'hidden and symbols': () => { var o = { a: 1, [Symbol('s')]: 2 }; Object.defineProperty(o, 'h', { value: 3 }); return o },
+    'instance': () => new Plain(), 'instance with a function': () => new Mine(), 'proxy': () => new Proxy({ a: 1 }, {}), 'frozen': () => Object.freeze({ a: 1 }), 'arguments': () => (function () { return arguments })(1, 2), 'generator': () => (function* () {})(), 'to JSON': () => ({ a: 1, toJSON: 5 }),
+    'fake tag': () => ({ [Symbol.toStringTag]: 'Map', a: 1 }), 'fake port': () => ({ postMessage: 1, a: 1 }),
+    'error': () => new TypeError('m'), 'error of a kind': () => { var e = new RangeError('m'); e.name = 'Else'; e.extra = 1; return e }, 'error with a cause': () => new Error('m', { cause: { a: 1 } }), 'aggregate': () => new AggregateError([1], 'm'), 'DOMException': () => new DOMException('m', 'AbortError'),
+    'buffer': () => new Uint8Array([1, 2, 3]).buffer, 'views': () => { var b = new ArrayBuffer(16); new Uint8Array(b)[8] = 9; return [new Uint8Array(b, 8, 2), new DataView(b, 8, 4), new Float64Array(b)] }, 'every view': () => [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array].map(C => new C(1)),
+    'shared buffer': () => typeof SharedArrayBuffer === 'undefined' ? 'none here' : new SharedArrayBuffer(4), 'shared by wasm': () => new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }).buffer, 'wasm module': () => new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])),
+    'blob': () => new Blob(['abc'], { type: 'text/x' }), 'file': () => new File(['abc'], 'n.txt', { type: 'text/x', lastModified: 5 }), 'file list': () => { var i = document.createElement('input'); i.type = 'file'; return i.files }, 'image data': () => new ImageData(1, 1), 'point': () => new DOMPoint(1, 2, 3, 4), 'rect': () => new DOMRect(1, 2, 3, 4), 'matrix': () => new DOMMatrix([1, 2, 3, 4, 5, 6]), 'quad': () => new DOMQuad(),
+    'node': () => node, 'document': () => document, 'window': () => window, 'other window': () => top === self ? frames[0] : parent, 'location': () => location, 'event': () => new Event('x'), 'url': () => new URL('http://x/'), 'headers': () => new Headers(), 'signal': () => new AbortController().signal, 'storage': () => localStorage, 'style': () => node.style, 'navigator': () => navigator, 'list': () => document.childNodes,
+    'port not given': () => new MessageChannel().port1, 'stream not given': () => new ReadableStream(), 'offscreen not given': () => new OffscreenCanvas(1, 1), 'channel': () => new BroadcastChannel('x'), 'worker': () => new Worker(URL.createObjectURL(new Blob(['']))),
+};
+var tag = v => Object.prototype.toString.call(v).slice(8, -1);
+var SHOW = {
+    'minus zero': v => 1 / v, 'half a pair': v => v.length + ' ' + v.charCodeAt(1).toString(16), 'long text': v => v.length, 'boxed': v => v.map(x => mine(x) + ' ' + typeof x.valueOf()), 'date': v => v.getTime(), 'bad date': v => v.getTime(),
+    'regexp': v => v + ' ' + v.lastIndex + ' ' + v.x, 'map': v => [v.size, v.get('me') === v, mine([...v.keys()][0]), mine([...v.values()][0]), v.extra].join(), 'set': v => [...v].map(mine), 'cycle': v => [v.self === v, v.list[0] === v, mine(v.list)].join(), 'holes': v => [v.length, 1 in v, v.name, v[5]].join(),
+    'proto key': v => [Object.keys(v).join(' '), v.bent, ({}).bent, Object.getPrototypeOf(v) === Object.prototype].join(), 'error': v => [v.name, v.message, v instanceof TypeError, typeof v.stack].join(), 'error of a kind': v => [v.name, v.message, v.extra, v instanceof RangeError].join(), 'error with a cause': v => [v.name, JSON.stringify(v.cause)].join(), 'aggregate': v => [v.name, v.errors].join(),
+    'DOMException': v => [v.name, v.message, v.code].join(), 'buffer': v => new Uint8Array(v).join(), 'views': v => [v[0].buffer === v[1].buffer, v[0][0], v[1].getUint8(0), v[2].length, v[0].byteOffset, mine(v[0]), mine(v[1])].join(), 'every view': v => v.map(x => mine(x)).join(),
+    'blob': v => v.size + ' ' + v.type, 'file': v => [v.size, v.name, v.type, v.lastModified].join(), 'file list': v => v.length, 'image data': v => v.width + ' ' + v.data.length, 'hidden and symbols': v => Object.keys(v) + ' ' + v.h + ' ' + Object.getOwnPropertySymbols(v).length, 'point': v => v.x + ' ' + v.w, 'rect': v => v.width, 'matrix': v => v.f, 'quad': v => mine(v.p1), 'wasm module': v => 'a module', 'shared by wasm': v => 'SHARED ' + v.byteLength, 'shared buffer': v => v === 'none here' ? v : 'SHARED',
+};
+function send(way, w) { Object.keys(KINDS).forEach(k => { var v; try { v = KINDS[k]() } catch (e) { say(way + ' ' + k + ' made: ' + e.name); return } row(way + ' ' + k + ' sent', () => { w.postMessage({ kind: k, v: v }, '*'); return 'sent' }) }) }
+#! eval send('down', i.contentWindow)
+#! eval i.contentWindow.postMessage('go', '*')

@@ -1,0 +1,13 @@
+sr1933-1-the-pole-left-out
+unaos/libs/cad/brep_core/src/trim.rs
+-                 info.push((true, adv, v, v, um, from, adv * 0.5, None));
++                 let _ = (adv, um);
+cargo test -p brep_core --test ball_pole a_dome
+rc=101 RED; undone, bytes the same (sha256 0c92d821d5ad31d5)
+
+test a_dome_is_cut ... FAILED
+thread 'a_dome_is_cut' (21351) panicked at unaos/libs/cad/brep_core/tests/ball_pole.rs:25:60:
+a hole across, upright: Unsupported("a cut region that winds about the axis: the cut takes away a full ring of the cylinder face; cut it in two steps, or make the ring a separate revolve") a cut region that winds about the axis: the cut takes away a full ring of the cylinder face; cut it in two steps, or make the ring a separate revolve
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s
+error: test failed, to rerun pass `-p brep_core --test ball_pole`
+error: 1 target failed:

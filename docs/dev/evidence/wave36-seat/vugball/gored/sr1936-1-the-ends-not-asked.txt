@@ -1,0 +1,13 @@
+sr1936-1-the-ends-not-asked
+unaos/libs/cad/brep_core/src/conewalk.rs
+-             by = by.max((uc.v1 - wide.0).min(wide.1 - uc.v0));
++             let _ = (uc.v1 - wide.0).min(wide.1 - uc.v0);
+cargo test -p brep_core --test half_round_taper the_bounds
+rc=101 RED; undone, bytes the same (sha256 5f22443e6d18feab)
+
+test the_bounds_hold_on_a_taper ... FAILED
+thread 'the_bounds_hold_on_a_taper' (27229) panicked at unaos/libs/cad/brep_core/tests/half_round_taper.rs:113:53:
+called `Option::unwrap()` on a `None` value
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s
+error: test failed, to rerun pass `-p brep_core --test half_round_taper`
+error: 1 target failed:

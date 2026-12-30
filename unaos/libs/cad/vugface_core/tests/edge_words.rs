@@ -78,6 +78,43 @@ fn every_letter_a_refusal_holds_is_drawn() {
     assert!(missing.is_empty(), "{missing:?}");
 }
 
+/// SEAM-SPLIT-RIM (LEDGER SR1931), ROOT-ON-BALL (SR1932): the rim of a neck on a ball, parted by the ball's own seam, one piece pointed at: the statement names
+/// the whole edge, all of it is rounded, nothing is said of a number, and the document read back is the body on the screen.
+#[test]
+fn one_piece_of_a_seam_split_rim_is_the_rim() {
+    let ball = "sketch s o=[0 0 0] z=[0 -1 0] x=[1 0 0]\npoint o sketch=s x=0 y=0\npoint a sketch=s x=-12 y=0\npoint b sketch=s x=-12 y=16\npoint c sketch=s x=12 y=16\npoint d sketch=s x=12 y=0\nline l0 sketch=s a=d b=c\n\
+                arc l1 sketch=s centre=o r=20 start=0.9272952180016122 end=2.214297435588181\nline l2 sketch=s a=b b=a\nline l3 sketch=s a=a b=d\nrevolve ball sketch=s outer=l0 axis_o=[0 0] axis_d=[1 0] angle=6.283185307179586\n\
+                sketch n o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint m sketch=n x=0 y=0\ncircle k sketch=n centre=m r=6\nextrude neck sketch=n outer=k dir=[0 0 1] length=30 as=join into=ball\n";
+    let mut f = open(&format!("{HEAD}{ball}"));
+    let rim = |b: &brep_core::Brep| b.edges.iter().filter(|e| matches!(&e.curve, brep_core::Curve::Circle { f, r } if (r - 6.0).abs() < 1e-9 && (f.o.z - 364f64.sqrt()).abs() < 1e-6)).count();
+    assert!(rim(&f.v.design.body.as_ref().unwrap().breps[0]) > 1, "in pieces");
+    // On the rim at 45 degrees round, 364^(1/2) up.
+    let p = 6.0 * core::f64::consts::FRAC_1_SQRT_2;
+    let (x, y) = [[p, -p], [-p, -p], [p, p], [-p, p]].iter().find_map(|q| {
+        let at = f.v.project_f64([q[0], q[1], 364f64.sqrt()])?;
+        f.hover(at.0, at.1);
+        let hit = f.key("f") && f.v.fillet.as_ref().is_some_and(|t| t.edge.is_some());
+        f.key("Escape");
+        hit.then_some(at)
+    }).expect("a place of the rim in view");
+    f.hover(x, y);
+    f.key("f");
+    f.typed("2");
+    f.key("Return");
+    assert!(f.v.fillet.is_none(), "{:?}", f.v.fillet.as_ref().and_then(|t| t.note.clone()));
+    assert_eq!(f.v.design.journal.note.as_deref(), None);
+    let text = doc_core::write(&f.v.design.journal.doc);
+    let last = text.lines().last().unwrap();
+    println!("{last}");
+    assert!(last.starts_with("fillet f0 on=neck edges=[[edge [") && last.ends_with("] r=2") && !last.contains("vertex"), "{last}");
+    let b = &f.v.design.body.as_ref().unwrap().breps[0];
+    assert_eq!(rim(b), 0, "no piece of the old edge is left");
+    let d = doc_core::read(&text).unwrap();
+    let r = doc_core::replay(&d, d.tol);
+    assert!(r.failures.is_empty(), "{}", r.failures[0]);
+    assert_eq!(brep_core::volume(&r.bodies[0].brep), brep_core::volume(b));
+}
+
 /// RIM-OPENED (LEDGER SR1752): a round edge two keyways have cut into pieces, one piece pointed at: the statement names the whole edge, all of it
 /// is rounded, and the tree's note says so.
 #[test]

@@ -1,0 +1,13 @@
+sr1935-6-the-reader-by-the-surfaces-alone
+unaos/libs/cad/step_core/src/cross.rs
+- if !brep_core::cylcyl::sided(f1, *r1, f2, *r2).is_empty() =>
++ if false =>
+cargo test -p step_core --test half_round
+rc=101 RED; undone, bytes the same (sha256 3acd57d465722cce)
+
+test out_and_back ... FAILED
+thread 'out_and_back' (22532) panicked at unaos/libs/cad/step_core/tests/half_round.rs:37:55:
+as drawn, cut: Unsupported { entity: "INTERSECTION_CURVE of two cylinders: NotClosedForm { a: Cylinder, b: Cylinder }", instance: 119 }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+error: test failed, to rerun pass `-p step_core --test half_round`
+error: 1 target failed:

@@ -64,6 +64,8 @@ pub(super) fn op_stmt(verb: &str, f: &mut Fields) -> Result<Read, Refusal> {
         "contour" => !typed(&["profile", "top", "depth", "side"]),
         "pocket" => !typed(&["outline", "islands", "top", "depth"]),
         "slice" => !typed(&["triangles"]), // MAKE-PRINT (SR1961)
+        "countersink" | "counterbore" | "bevel" => true, // MAKE-SINK-BEVEL (SR1965)
+        "bore" | "part_off" | "cut_thread" => true, // MAKE-THREAD-CUT (SR1968), MAKE-TURN-INSIDE (SR1966), MAKE-PART-OFF (SR1967)
         "turn" => true, // MAKE-TURN (SR1959): it has no typed form
         _ => false,
     };
@@ -103,6 +105,36 @@ fn from_op(verb: &str, f: &mut Fields) -> Result<crate::follow::FromOp, Refusal>
             rpm: f.f64("rpm")?,
         });
     }
+    // MAKE-THREAD-CUT (SR1968)
+    if verb == "cut_thread" {
+        let line = f.line;
+        let (lead, out) = (f.f64("in")?, f.f64("out")?);
+        let flip = f.opt("flip").map(|v| pick(&v, "flip", line, &YESNO)).transpose()?.unwrap_or(false);
+        return Ok(FromOp::CutThread { lead, out, flip, tool: f.u32("tool")?, rpm: f.f64("rpm")? });
+    }
+    // MAKE-TURN-INSIDE (SR1966)
+    if verb == "bore" || verb == "part_off" || (verb == "drill" && f.items.iter().any(|it| it.key == "to")) {
+        let line = f.line;
+        let flip = |f: &mut Fields| f.opt("flip").map(|v| pick(&v, "flip", line, &YESNO)).transpose().map(|v| v.unwrap_or(false));
+        if verb == "drill" {
+            return Ok(FromOp::Centre { to: f.f64("to")?, peck: f.f64("peck")?, flip: flip(f)?, tool: f.u32("tool")?, feed: f.f64("feed")?, rpm: f.f64("rpm")? });
+        }
+        if verb == "part_off" {
+            let one = |f: &mut Fields, k: &'static str| f.opt(k).map(|v| num(&v, k, line)).transpose();
+            return Ok(FromOp::PartOff { stub: one(f, "stub")?, past: one(f, "past")?, flip: flip(f)?, tool: f.u32("tool")?, feed: f.f64("feed")?, rpm: f.f64("rpm")? });
+        }
+        return Ok(FromOp::Bore {
+            step: f.f64("step")?,
+            leave: f.f64("leave")?,
+            chord: f.f64("chord")?,
+            to: f.opt("to").map(|v| num(&v, "to", line)).transpose()?,
+            flip: flip(f)?,
+            tool: f.u32("tool")?,
+            feed: f.f64("feed")?,
+            finish: f.f64("finish")?,
+            rpm: f.f64("rpm")?,
+        });
+    }
     if verb == "slice" {
         let line = f.line;
         let far = |f: &mut Fields, k: &'static str, or: f64| f.opt(k).map(|v| num(&v, k, line)).transpose().map(|v| v.unwrap_or(or));
@@ -111,6 +143,12 @@ fn from_op(verb: &str, f: &mut Fields) -> Result<crate::follow::FromOp, Refusal>
         let (overhang, air) = (far(f, "overhang", crate::follow::OVERHANG)?, far(f, "air", crate::follow::AIR)?);
         let up = f.opt("up").map(|v| nums::<3>(&v, "up", line)).transpose()?.unwrap_or([0.0, 0.0, 1.0]);
         return Ok(FromOp::Slice { chord, up, print: make_core::print::Print { params, overhang, air } });
+    }
+    // MAKE-SINK-BEVEL (SR1965)
+    if matches!(verb, "countersink" | "counterbore" | "bevel") {
+        let tool = f.u32("tool")?;
+        let feeds = Feeds { feed: f.f64("feed")?, plunge: f.f64("plunge")?, rpm: f.f64("rpm")? };
+        return Ok(if verb == "bevel" { FromOp::Bevel { tool, feeds } } else { FromOp::Sink { bore: verb == "counterbore", tool, feeds } });
     }
     let peck = if verb == "drill" { f.f64("peck")? } else { 0.0 };
     let stepover = if verb == "pocket" { f.f64("stepover")? } else { 0.0 };
@@ -289,6 +327,9 @@ pub(super) fn thread_fields(f: &mut Fields) -> Result<crate::thread::Callout, Re
 /// MAKE-VERIFY (SR1955): `setup [under=<mm>]`, one a document.
 pub(super) fn setup_stmt(f: &mut Fields, st: &mut State, col: u32) -> Result<Stmt, Refusal> {
     let line = f.line;
+    if st.side {
+        return Err(Refusal { line, col, what: What::SideKeys("a side says what is free under it on its own line, with under=; put the setup line before the first side") });
+    }
     if core::mem::replace(&mut st.setup, true) {
         return Err(Refusal { line, col, what: What::SecondSetup });
     }
@@ -300,7 +341,7 @@ pub(super) fn setup_stmt(f: &mut Fields, st: &mut State, col: u32) -> Result<Stm
         },
     };
     let (under, chuck) = (length("under")?, length("chuck")?);
-    Ok(Stmt::Setup(make_core::Setup { under, chuck, print: None }))
+    Ok(Stmt::Setup(make_core::Setup { under, chuck, ..make_core::Setup::default() }))
 }
 
 /// MAKE-TURN (SR1959): `tool number= kind=turning re=<nose radius> lead=<deg> back=<deg> lf= apmx=`: a lathe's tool, its two edges' angles in
@@ -318,6 +359,24 @@ pub(super) fn tool_stmt(f: &mut Fields) -> Result<Stmt, Refusal> {
     let kind = f.pick("kind", &TOOL_KINDS)?;
     if kind == make_core::ToolKind::Turning {
         turning_tool(f, number) // MAKE-TURN (SR1959)
+    } else if kind == make_core::ToolKind::Threading {
+        // MAKE-THREAD-CUT (SR1968): `kind=threading angle=<its point's, degrees> width=<its widest> apmx=<the deepest pass>`.
+        let (sig, dc, apmx) = (f.f64("angle")?, f.f64("width")?, f.f64("apmx")?);
+        Ok(Stmt::Tool(Tool { number, kind, dc, lf: dc, apmx, nof: 1, sig, ramp_deg: None, centre_cutting: None }))
+    } else if kind == make_core::ToolKind::Parting {
+        // MAKE-PART-OFF (SR1967): `kind=parting width=<the blade's> lf=<how deep it reaches>`.
+        let (dc, lf) = (f.f64("width")?, f.f64("lf")?);
+        Ok(Stmt::Tool(Tool { number, kind, dc, lf, apmx: lf, nof: 1, sig: 0.0, ramp_deg: None, centre_cutting: None }))
+    } else if kind == make_core::ToolKind::Boring {
+        // MAKE-TURN-INSIDE (SR1966): `kind=boring re=<nose radius> lead=<deg> dmin=<the least hole it goes into> lf= apmx=`.
+        let (re, lead, dmin, lf, apmx) = (f.f64("re")?, f.f64("lead")?, f.f64("dmin")?, f.f64("lf")?, f.f64("apmx")?);
+        Ok(Stmt::Tool(Tool { number, kind, dc: 2.0 * re, lf, apmx, nof: 1, sig: lead, ramp_deg: Some(dmin), centre_cutting: None }))
+    } else if kind == make_core::ToolKind::Chamfer {
+        // MAKE-SINK-BEVEL (SR1965): `kind=chamfer dc= tip=<how wide its flat point is> angle=<its cone's whole angle, degrees> lf= apmx= nof= [cc=]`.
+        let (dc, tip, angle, lf, apmx) = (f.f64("dc")?, f.f64("tip")?, f.f64("angle")?, f.f64("lf")?, f.f64("apmx")?);
+        let nof = int_max(&f.req("nof")?, "nof", line, u8::MAX as u64, f.lin)? as u8;
+        let centre_cutting = f.opt("cc").map(|v| pick(&v, "cc", line, &YESNO)).transpose()?;
+        Ok(Stmt::Tool(Tool { number, kind, dc, lf, apmx, nof, sig: angle.to_radians(), ramp_deg: Some(tip), centre_cutting }))
     } else {
         let dc = f.f64("dc")?;
         let lf = f.f64("lf")?;
@@ -360,4 +419,47 @@ fn slice_params(f: &mut Fields) -> Result<SliceParams, Refusal> {
         hotend_c: f.f64("hotend_c")?,
         bed_c: f.f64("bed_c")?,
     })
+}
+
+/// MAKE-HOLDER (SR1963): `stack=[[d0 d1 h] ..]`, cones and cylinders from the bottom up; what they may measure is judged at replay.
+pub(super) fn stack(f: &mut Fields) -> Result<Vec<make_core::Section>, Refusal> {
+    let line = f.line;
+    let v = f.req("stack")?;
+    list(&v, "stack", line)?.iter().map(|s| nums::<3>(s, "stack", line).map(|[d0, d1, h]| make_core::Section { d0, d1, h })).collect()
+}
+
+/// `holder tool= [shank=[<flutes> <width>]] stack=`.
+pub(super) fn holder(f: &mut Fields) -> Result<make_core::Holder, Refusal> {
+    let line = f.line;
+    let tool = f.u32("tool")?;
+    let shank = f.opt("shank").map(|v| nums::<2>(&v, "shank", line)).transpose()?.map(|[flutes, d]| make_core::Shank { flutes, d }); // MAKE-REACH (SR1969)
+    Ok(make_core::Holder { tool, stack: stack(f)?, shank })
+}
+
+/// MAKE-SIDES (SR1964): `side <id> down=<face> | up=[x y z] zero=[x y z] [x=[x y z]] [stop=<face>] [under=<mm>]`.
+pub(super) fn side(id: (String, u32), mut f: Fields, st: &mut State, col: u32) -> Result<Stmt, Refusal> {
+    let line = f.line;
+    let keys = |s| Refusal { line, col, what: What::SideKeys(s) };
+    if !st.machine {
+        return Err(Refusal { line, col, what: What::Orphan });
+    }
+    let word = |f: &mut Fields, k: &'static str, st: &State| f.opt(k).map(|v| face_word(&v, k, line, st)).transpose();
+    let (down, up) = (word(&mut f, "down", st)?, f.opt("up").map(|v| nums::<3>(&v, "up", line)).transpose()?);
+    if down.is_some() == up.is_some() {
+        return Err(keys("a side says how the part stands with down=<the flat face it stands on>, or with up=[x y z] where there is none: exactly one of the two"));
+    }
+    let zero = f.nums::<3>("zero")?;
+    let x = f.opt("x").map(|v| nums::<3>(&v, "x", line)).transpose()?;
+    let stop = word(&mut f, "stop", st)?;
+    let under = match f.opt("under") {
+        None => 0.0,
+        Some(v) => match num(&v, "under", line)? {
+            u if u >= 0.0 => u,
+            _ => return Err(bad(&v, "under", line)),
+        },
+    };
+    f.done()?;
+    let id = st.declare(id, line, Kind::Machine, None)?;
+    (st.side, st.fresh) = (true, true);
+    Ok(Stmt::Side(crate::sides::Side { id, down, up, zero, x, stop, under }))
 }

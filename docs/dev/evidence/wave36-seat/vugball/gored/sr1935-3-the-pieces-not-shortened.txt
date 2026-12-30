@@ -1,0 +1,13 @@
+sr1935-3-the-pieces-not-shortened
+unaos/libs/cad/brep_core/src/cylcyl.rs
+- .min(near / 1.6)
++ 
+cargo test -p brep_core --test half_round a_seat
+rc=101 RED; undone, bytes the same (sha256 da6f02f4eeb1a82f)
+
+test a_seat_builds ... FAILED
+thread 'a_seat_builds' (22011) panicked at unaos/libs/cad/brep_core/tests/half_round.rs:47:5:
+out to the last of it, seams 0 0, false, core: 792.8536050835389 against 792.8536086384604, -4.483704732445875e-9 of it
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.81s
+error: test failed, to rerun pass `-p brep_core --test half_round`
+error: 1 target failed:

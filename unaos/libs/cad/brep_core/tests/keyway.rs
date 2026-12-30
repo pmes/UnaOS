@@ -69,6 +69,13 @@ fn key(side: f64, z0: f64, z1: f64) -> Brep {
     moved(b, Vec3::new(x0, -A, z0))
 }
 
+/// What an end mill as wide as the keyway of [`key`]`(-1, 5, 25)` leaves at its two ends: half rounds about lines along x.
+fn round_end() -> Brep {
+    let turn = brep_core::Transform::from_rotation(brep_core::Quat::from_axis_angle(Vec3::Y, core::f64::consts::FRAC_PI_2).unwrap()).unwrap();
+    let at = |z: f64| brep_core::primitives::cylinder(A, 3.5, T).unwrap().transformed(&turn).unwrap().transformed(&brep_core::Transform::from_translation(Vec3::new(-ZB - 3.5, 0.0, z))).unwrap();
+    union(&union(&at(5.0), &key(-1.0, 5.0, 25.0), T).unwrap(), &at(25.0), T).unwrap()
+}
+
 fn v0() -> f64 {
     PI * (R * R * 30.0 + 64.0 * 30.0)
 }
@@ -180,13 +187,17 @@ fn the_refusals_say_what_to_do() {
     // the keyway. The step itself is 4 mm wide.
     assert!(fillet(&b, &[e], 1.0, T).is_ok());
     assert_eq!(fillet(&b, &[e], 5.5, T).map(|_| ()), Err(Refusal::RadiusTooLarge { edge: e, max: 4.0 }));
-    // Along the keyway's own long edge on the shaft it is refused as before.
+    // Along the keyway's own long edge on the shaft. Old -> new (ROOT-ON-ROUND, SR1938): refused, `FILLET_CUT`; it ends on square flats and rounds (root_on_round.rs). One
+    // that ends on a round wall is refused in the same words.
     let long = b.loops[b.faces[f as usize].outer as usize].coedges.iter().chain(b.faces[f as usize].inner.iter().flat_map(|&l| &b.loops[l as usize].coedges)).copied().find(|&c| {
         let e = &b.edges[b.coedges[c as usize].edge as usize];
         matches!(e.curve, Curve::Line { .. }) && b.coedges.iter().filter(|x| x.edge == b.coedges[c as usize].edge).any(|x| b.loops[x.loop_ as usize].face != f)
     });
     let long = b.edges[b.coedges[long.expect("a long edge") as usize].edge as usize].id;
-    assert_eq!(fillet(&b, &[long], 0.5, T), Err(Refusal::Unsupported(brep_core::fillet::FILLET_CUT)));
+    assert!(brep_core::volume(&fillet(&b, &[long], 0.5, T).unwrap()).unwrap() < brep_core::volume(&b).unwrap());
+    // The same keyway by an end mill, its ends half rounds.
+    let b = difference(&b, &round_end(), T).unwrap();
+    let long = b.edges.iter().find(|e| matches!(e.curve, Curve::Line { dir, .. } if dir.z.abs() > 0.5) && e.curve.point(e.t0).dist(e.curve.point(e.t1)) > 5.0 && fillet(&b, &[e.id], 0.5, T) == Err(Refusal::Unsupported(brep_core::fillet::FILLET_CUT))).expect("an edge that ends on a round").id;
     // SADDLE-ROUND (SR1817): told apart by the edge. A keyway or a slot leaves straight and round edges on a shaft, so of those the words blame the keyway
     // or the slot. Where two round faces cross, or a flat a ring, the edge is neither, and there may be no keyway at all (torus_cut.rs; doc_core cross.rs).
     assert!(matches!(b.edges.iter().find(|e| e.id == long).unwrap().curve, Curve::Line { .. }));

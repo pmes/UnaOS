@@ -10,6 +10,10 @@
 //! ([`policy`]), proves the caller saw it ([`signer`]), and carries it on the bus ([`bus`]). The
 //! CLIs are `amber` (`list / plan / apply / verify / recover`) and the forensic `amber_bytes`.
 
+#[cfg(test)]
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
+
 pub mod bus;
 pub mod disks;
 pub mod layout;

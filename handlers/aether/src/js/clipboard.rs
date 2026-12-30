@@ -43,22 +43,23 @@ fn allowed() -> bool {
     crate::frame_identity::get().is_none_or(|i| i.clipboard)
 }
 
-/// Text is on its way to the clipboard: to the shell, or out of a frame's engine to the one around it.
-fn hand_over(text: String) {
+/// Text is on its way to the clipboard: to the shell, or out of a frame's engine to the one around it. `by_command`: from
+/// js/copy_command.rs, and from nowhere else.
+pub(super) fn hand_over(text: String, by_command: bool) {
     if crate::frame_identity::is_frame() {
-        frames::with_post(|p| p.send(p.me, p.me, Mail::Wrote(text)));
+        frames::with_post(|p| p.send(p.me, p.me, Mail::Wrote(text, by_command)));
     } else {
         WRITTEN.with(|w| *w.borrow_mut() = Some(text));
     }
 }
 
 /// The engine of frame `id` says that its page wrote. What it may, this side knows by itself: that it was allowed when it was
-/// loaded, that the frame has the focus, that the person clicked or typed in it just now, and how much is too much.
-pub(crate) fn frame_wrote(id: frames::ContextId, text: String) {
-    let given = frames::remote(id, |r| r.document.identity.clipboard && r.given.is_some_and(|t| t.elapsed().as_millis() as f64 <= super::activation::TRANSIENT_MS)).unwrap_or(false);
+/// loaded (but for the copy command, which asks for no `allow`), that the frame has the focus, that the person clicked or typed in it just now, and how much is too much.
+pub(crate) fn frame_wrote(id: frames::ContextId, text: String, by_command: bool) {
+    let given = frames::remote(id, |r| (by_command || r.document.identity.clipboard) && r.given.is_some_and(|t| t.elapsed().as_millis() as f64 <= super::activation::TRANSIENT_MS)).unwrap_or(false);
     let focus = frames::get(id).and_then(|c| c.container).is_some_and(contexts::focus_is_in);
     if given && focus && text.len() <= MOST && !super::page(|p| p.behind) {
-        hand_over(text);
+        hand_over(text, by_command);
     }
 }
 
@@ -94,7 +95,7 @@ fn native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             let text = vm.to_string(&t)?.to_rust();
             let may = may_write(vm) && text.len() <= MOST;
             if may {
-                hand_over(text);
+                hand_over(text, false);
             }
             Ok(Value::Bool(may))
         }
@@ -202,7 +203,7 @@ mod tests {
     /// What a frame's engine says it wrote is held against what the page's side knows, whatever that engine asked itself.
     #[test]
     fn frame_wrote_is_checked() {
-        for allow in [true, false] {
+        for (allow, by_command) in [(true, false), (false, false), (false, true)] {
             let mut e = crate::AetherEngine::new();
             let give = if allow { "allow=clipboard-write" } else { "" };
             e.load_html("http://wrote.test/", &format!("<iframe id=i sandbox=allow-scripts {give} srcdoc='<p>x</p>'></iframe>"), true);
@@ -214,7 +215,7 @@ mod tests {
             let _pg = crate::js::scope(&e.js_engine);
             let id = frames::post_order()[0];
             let wrote = |n: usize| {
-                frame_wrote(id, "x".repeat(n));
+                frame_wrote(id, "x".repeat(n), by_command);
                 take_written().map(|t| t.len())
             };
             assert_eq!(wrote(1), None, "the person did nothing in it");
@@ -226,8 +227,8 @@ mod tests {
             given(5200);
             assert_eq!(wrote(1), None, "a click too long ago");
             given(0);
-            assert_eq!(wrote(1), allow.then_some(1), "allowed: {allow}");
-            assert_eq!(wrote(MOST), allow.then_some(MOST), "at the cap");
+            assert_eq!(wrote(1), (allow || by_command).then_some(1), "allowed: {allow}, by the command: {by_command}");
+            assert_eq!(wrote(MOST), (allow || by_command).then_some(MOST), "at the cap");
             assert_eq!(wrote(MOST + 1), None, "one over");
             crate::js::page(|p| p.behind = true);
             assert_eq!(wrote(1), None, "behind another tab");

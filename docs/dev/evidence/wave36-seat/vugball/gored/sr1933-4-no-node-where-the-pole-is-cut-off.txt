@@ -1,0 +1,13 @@
+sr1933-4-no-node-where-the-pole-is-cut-off
+unaos/libs/cad/brep_core/src/tess.rs
+- extra[ei].is_empty() && caps.is_empty()
++ extra[ei].is_empty()
+cargo test -p brep_core --test ball_scallop a_scallop
+rc=101 RED; undone, bytes the same (sha256 44f6187eee51d368)
+
+test a_scallop_builds ... FAILED
+thread 'a_scallop_builds' (27061) panicked at unaos/libs/cad/brep_core/tests/common/ball.rs:77:60:
+a dome, 1.5 at 2, 1.3 at 0.3: Triangulation { face: Id(10) }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 16.49s
+error: test failed, to rerun pass `-p brep_core --test ball_scallop`
+error: 1 target failed:

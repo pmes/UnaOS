@@ -111,8 +111,18 @@ pub fn durations(p: &Program, m: &Machine, tol: Tol) -> (Vec<f64>, u32) {
     let mut untimed = 0u32;
     let mut pos: Option<Vec3> = None;
     let mut e_now = 0.0f64;
+    let mut turns = 0.0f64;
     for mv in &p.moves {
+        if let Move::Spindle(s) = mv {
+            turns = s.turns();
+        }
         let t = match mv {
+            // A thread's speed is its pitch by the spindle's turns (MAKE-THREAD-CUT SR1968); up to a turn more is the wait for its place.
+            Move::Thread { to, pitch } => {
+                let t = pos.map_or(0.0, |s| straight(m, s, *to, Some(pitch * turns), tol)) + if turns > 0.0 { 60.0 / turns } else { 0.0 };
+                pos = Some(*to);
+                t
+            }
             Move::Rapid { to } => {
                 let t = match pos {
                     Some(s) => straight(m, s, *to, None, tol),

@@ -165,6 +165,12 @@ pub(crate) fn section_at(c: &Section, t: f64) -> (Vec3, Vec3, Vec3) {
         Section::Spoke(c) => c.eval(t),
         Section::Lean(c) => c.eval(t), // SLANTED-ROUND (SR1813): refused with them.
         Section::Taper(c) => c.eval(t),
+        // CUT-BALL-FACE (SR1930): a circle. Such a face is refused at the body read too, and [`Section::of`] never hands one over.
+        Section::Ball(c) => {
+            let (x, y) = (c.f.x * c.r, c.f.y * c.r);
+            let (cos, sin) = (libm::cos(t), libm::sin(t));
+            (c.f.o + x * cos + y * sin, y * cos - x * sin, -(x * cos) - y * sin)
+        }
         Section::Flat(o) => {
             let (x, y) = (o.f.x * o.a, o.f.y * o.b);
             let (cos, sin) = (libm::cos(t), libm::sin(t));
@@ -548,7 +554,7 @@ pub(crate) fn check_body(b: &Brep, tol: Tol) -> Result<(), Refusal> {
         n => return Err(Refusal::MultipleSolids { solids: n as u32 }),
     }
     brep_core::validate(b, tol)?;
-    for f in &b.faces {
+    for (i, f) in b.faces.iter().enumerate() {
         match (f.surface, f.uv) {
             (Surface::Plane { .. }, _) | (Surface::Cylinder { .. }, Some(_)) => {}
             // MESH-QUADRIC (SR1522): a patch clear of the axis (no pole, no apex) whose distance from it changes by
@@ -561,12 +567,16 @@ pub(crate) fn check_body(b: &Brep, tol: Tol) -> Result<(), Refusal> {
                     return Err(Refusal::UnsupportedSurface { face: f.id, kind: s.kind() });
                 }
             }
-            (s @ Surface::Sphere { .. }, Some(uv)) if sphere_road(&s, &uv, tol).is_some() => {}
+            // BALL-CUT (SR1718): a ball's face with a cut in it (SR1930) has edges that are no parallel and no meridian: refused, not read as one.
+            (s @ Surface::Sphere { .. }, Some(uv)) if sphere_road(&s, &uv, tol).is_some() && !brep_core::trim::is_cut(b, i as u32) => {}
             (s, _) => return Err(Refusal::UnsupportedSurface { face: f.id, kind: s.kind() }),
         }
     }
     for e in &b.edges {
-        if !matches!(e.curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_)) {
+        // KEY-SEAT (SR1679): a crossing that is no whole turn (the seat of a half-round key, SR1935, SR1936) has no point outside its stretch, and the size,
+        // the angle and the chain here ask over a turn.
+        let part = matches!(&e.curve, Curve::CylCyl(c) if c.open().is_some()) || matches!(&e.curve, Curve::ConeCyl(c) if c.span.is_some());
+        if part || !matches!(e.curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_)) {
             return Err(Refusal::UnsupportedCurve { edge: e.id });
         }
     }
@@ -761,6 +771,7 @@ pub(crate) fn chain(c: &Curve, t0: f64, t1: f64, f: &Field3, tol: Tol) -> Vec<f6
             Section::Ring(x) => x.speed(t0, t1),
             Section::Spoke(x) => x.speed(),
             Section::Lean(x) => x.speed(),
+            Section::Ball(x) => x.r,
         };
         let cum = size::cumulative(speed * (t1 - t0), 1.0, f.min, t0, t1, &|t| {
             let (p, d, _) = section_at(&x, t);

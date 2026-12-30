@@ -30,7 +30,7 @@ use crate::topo::{Brep, Id, UvBox};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
-use core::f64::consts::{FRAC_PI_2, TAU};
+use core::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// The mesh, the face Id of each triangle (`face_of[t]` for `mesh.triangles[t]`), and the chord it was made to.
 #[derive(Clone, Debug, PartialEq)]
@@ -53,6 +53,10 @@ fn base_step(b: &Brep, chord: f64) -> Result<f64, Refusal> {
         }
         // CUT-TORUS (SR1721): its own pieces too ([`section_nodes`]).
         if let Curve::Conic(_) | Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_) = e.curve {
+            continue;
+        }
+        // HALF-ROUND-KEY (SR1935): it turns sharply by its ends, and the rest of the body has nothing of that.
+        if matches!(&e.curve, Curve::CylCyl(c) if c.open().is_some()) || matches!(&e.curve, Curve::ConeCyl(c) if c.span.is_some()) {
             continue;
         }
         if let Some(r) = e.curve.max_radius(e.t0, e.t1) {
@@ -107,8 +111,25 @@ fn coedge_nodes(b: &Brep, es: &[Vec<u32>], ce: u32) -> Vec<u32> {
 /// narrow end, and [`unroll`] halves an inside edge until it is narrower than a step, which it never is beside a wider boundary edge.
 fn section_nodes(b: &Brep, ei: u32, n: usize, step: f64, sag: f64) -> Option<Vec<f64>> {
     let e = &b.edges[ei as usize];
+    // CUT-BALL-FACE (SR1930): a circle across a ball face, whose even steps are wide ones about the ball's axis near a pole.
+    if let Curve::Circle { .. } = e.curve {
+        let ball = b.coedges.iter().filter(|c| c.edge == ei).find_map(|c| {
+            let f = &b.faces[b.loops[c.loop_ as usize].face as usize];
+            let s = f.uv.and_then(|uv| crate::trim::Round::face(&f.surface, &uv)).filter(crate::trim::Round::is_ball)?;
+            crate::section::Section::on_face(&e.curve, &s)
+        })?;
+        return Some(ring_nodes(b, ei, &ball, n, step, sag));
+    }
     if let (Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_), Some(c)) = (&e.curve, crate::section::Section::of(&e.curve)) {
         return Some(ring_nodes(b, ei, &c, n, step, sag));
+    }
+    if let (Curve::CylCyl(k), Some(c)) = (&e.curve, crate::section::Section::of(&e.curve)) {
+        return k.open().map(|_| ring_nodes(b, ei, &c, n, step, sag)); // HALF-ROUND-KEY (SR1935)
+    }
+    if let (Curve::ConeCyl(k), Some(c)) = (&e.curve, crate::section::Section::of(&e.curve)) {
+        if k.span.is_some() {
+            return Some(ring_nodes(b, ei, &c, n, step, sag)); // HALF-ROUND-KEY (SR1936)
+        }
     }
     let cones: Vec<crate::trim::Round> = b
         .coedges
@@ -178,7 +199,7 @@ fn ring_nodes(b: &Brep, ei: u32, c: &crate::section::Section, n: usize, step: f6
 }
 
 #[allow(clippy::too_many_arguments)]
-fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[Option<Vec<UvBox>>], tol: Tol) -> Result<Tessellation, PassErr> {
+fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[Option<Vec<UvBox>>], poles: &[(u32, f64)], tol: Tol) -> Result<Tessellation, PassErr> {
     let mut pos: Vec<Vec3> = b.vertices.iter().map(|v| v.p).collect();
     let mut es: Vec<Vec<u32>> = Vec::with_capacity(b.edges.len());
     for (ei, e) in b.edges.iter().enumerate() {
@@ -187,12 +208,17 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
             _ => pieces(e.t1 - e.t0, step)?,
         };
         let mut s = vec![e.v[0]];
+        // BALL-FACE-POLE (SR1933): the node where a pole is cut off, on each edge that runs to it.
+        let caps: Vec<f64> = poles.iter().filter(|_| matches!(e.curve, Curve::Circle { .. })).flat_map(|&(n, g)| {
+            let d = g.min(step) * 0.5;
+            [(e.v[0] == n).then_some(e.t0 + d), (e.v[1] == n).then_some(e.t1 - d)]
+        }).flatten().collect();
         if let Some(ts) = section_nodes(b, ei as u32, n, step, chord * 0.5 * fine) {
             for &t in &ts[1..ts.len() - 1] {
                 pos.push(e.curve.point(t));
                 s.push((pos.len() - 1) as u32);
             }
-        } else if extra[ei].is_empty() {
+        } else if extra[ei].is_empty() && caps.is_empty() {
             for k in 1..n {
                 pos.push(e.curve.point(e.t0 + (e.t1 - e.t0) * k as f64 / n as f64));
                 s.push((pos.len() - 1) as u32);
@@ -206,6 +232,7 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
                     ts.push(t);
                 }
             }
+            ts.extend(caps.into_iter().filter(|c| !ts.contains(c)).collect::<Vec<_>>());
             ts.sort_by(|a, c| a.partial_cmp(c).unwrap_or(core::cmp::Ordering::Equal));
             for t in ts {
                 pos.push(e.curve.point(t));
@@ -247,7 +274,7 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
                 }
             }
             (s, Some(_)) if cuts[fi as usize].is_none() && crate::trim::is_cut(b, fi) => {
-                for t in unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord)? {
+                for t in unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord, poles)? {
                     tris.push(t);
                     face_of.push(f.id);
                 }
@@ -274,15 +301,15 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
             // CUT-CONE (SR1627): a whole cone face whose rim carries nodes its grid does not meet (a cut that ends on the rim).
             (s @ Surface::Cone { .. }, Some(uv)) if !on_grid(b, fi, &s, &uv, &es, &pos, step, tol)? => {
                 let clear = crate::trim::Round::of(&s).is_some_and(|r| r.at(uv.v0).min(r.at(uv.v1)) > tol.lin);
-                let ts = if clear { unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord)? } else { fan(b, fi, &s, &es, &pos, chord, tol)? };
+                let ts = if clear { unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord, poles)? } else { fan(b, fi, &s, &es, &pos, chord, tol)? };
                 for t in ts {
                     tris.push(t);
                     face_of.push(f.id);
                 }
             }
-            // CUT-TORUS (SR1721): the same of a whole rounding beside a cut that ends on its rim (refused before: its grid has no such node).
-            (s @ Surface::Torus { .. }, Some(uv)) if crate::trim::Round::face(&s, &uv).is_some_and(|r| r.slim(&uv) > tol.lin) && !on_grid(b, fi, &s, &uv, &es, &pos, step, tol)? => {
-                for t in unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord)? {
+            // CUT-TORUS (SR1721), CUT-BALL-FACE (SR1930): the same of a whole rounding or ball face beside a cut that ends on its rim (refused before: its grid has no such node).
+            (s @ (Surface::Torus { .. } | Surface::Sphere { .. }), Some(uv)) if crate::trim::Round::face(&s, &uv).is_some_and(|r| if r.is_ball() { crate::trim::poles_held(&r, &uv, &corners_of(b, fi), tol) } else { r.slim(&uv) > tol.lin }) && !on_grid(b, fi, &s, &uv, &es, &pos, step, tol)? => {
+                for t in unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord, poles)? {
                     tris.push(t);
                     face_of.push(f.id);
                 }
@@ -368,6 +395,54 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
     Ok(Tessellation { mesh: Mesh { positions: pos, triangles: tris }, face_of, chord })
 }
 
+/// BALL-FACE-POLE (SR1933): how far, as an angle, pole `v` of a ball face stands from the nearest place of its boundary that is not the pole itself: a
+/// corner, or the highest place of a slanted edge.
+fn near_pole(rd: &crate::trim::Round, all: &[Vec<crate::trim::Piece>], v: f64) -> f64 {
+    let far = |x: f64| libm::fabs(v - x);
+    let of = |p: &crate::trim::Piece| match p.bow {
+        Some(q) => {
+            let (lo, hi) = q.c.on(&rd.f).v_range(q.ta.min(q.tb), q.ta.max(q.tb));
+            far(lo).min(far(hi))
+        }
+        None => [p.va, p.vb].into_iter().map(far).filter(|&d| d > crate::trim::NEARLY).fold(PI, f64::min),
+    };
+    all.iter().flatten().filter(|p| !p.pole(rd)).map(of).fold(PI, f64::min)
+}
+
+/// The poles that the body's cut ball faces hold, each a vertex with the least [`near_pole`] of the faces about it: they cut it off at one height, where
+/// the edges that run to it get a node.
+fn pole_gaps(b: &Brep) -> Result<Vec<(u32, f64)>, Refusal> {
+    let mut out: Vec<(u32, f64)> = Vec::new();
+    for fi in 0..b.faces.len() as u32 {
+        let f = &b.faces[fi as usize];
+        let Some(rd) = f.uv.and_then(|uv| crate::trim::Round::face(&f.surface, &uv)).filter(|r| r.is_ball()) else { continue };
+        if !crate::trim::is_cut(b, fi) {
+            continue;
+        }
+        let all = crate::trim::unrolled(b, fi)?;
+        for p in all.iter().flatten().filter(|p| p.pole(&rd)) {
+            let Some(n) = pole_vertex(b, &rd, p.va) else { continue };
+            let g = near_pole(&rd, &all, p.va);
+            match out.iter_mut().find(|x| x.0 == n) {
+                Some(x) => x.1 = x.1.min(g),
+                None => out.push((n, g)),
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The vertex at pole `v` of a ball.
+fn pole_vertex(b: &Brep, rd: &crate::trim::Round, v: f64) -> Option<u32> {
+    let p = rd.f.o + rd.f.z * (rd.m * v.signum());
+    b.vertices.iter().position(|x| rd.pole(x.p) == Some(v) && x.p.dist(p) <= rd.m * 0.5).map(|i| i as u32)
+}
+
+/// The corners of a face.
+fn corners_of(b: &Brep, fi: u32) -> Vec<Vec3> {
+    b.face_loops(fi).flat_map(|l| &b.loops[l as usize].coedges).map(|&c| b.vertices[b.coedge_ends(c).0 as usize].p).collect()
+}
+
 /// SLANTED-MOUTH-RIM (LEDGER SR1727): two edges between the same two corners, each sampled as one straight piece, are one edge of the mesh with
 /// four triangles on it (a collar's rim a hair under the top of a hole's mouth, square or slanted): the round one of them gets its middle. Where the
 /// two are a face's whole loop, that face has no triangle and the mesh closes as it stands.
@@ -404,7 +479,7 @@ fn part_twins(b: &Brep, es: &mut [Vec<u32>], pos: &mut Vec<Vec3>) {
 fn on_grid(b: &Brep, fi: u32, s: &Surface, uv: &UvBox, es: &[Vec<u32>], pos: &[Vec3], step: f64, tol: Tol) -> Result<bool, Refusal> {
     let nu = pieces(uv.u1 - uv.u0, step)?;
     let mut grid: Vec<Vec3> = (0..=nu).flat_map(|i| [uv.v0, uv.v1].map(|v| s.point(uv.u0 + (uv.u1 - uv.u0) * i as f64 / nu as f64, v))).collect();
-    if let Surface::Torus { .. } = s {
+    if let Surface::Torus { .. } | Surface::Sphere { .. } = s {
         let nv = pieces(uv.v1 - uv.v0, step)?;
         grid.extend((1..nv).flat_map(|j| [uv.u0, uv.u1].map(|u| s.point(u, uv.v0 + (uv.v1 - uv.v0) * j as f64 / nv as f64))));
     }
@@ -504,6 +579,50 @@ fn delaunay(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32
     }
 }
 
+/// BALL-SPECKS (LEDGER SR1937): the plane is stretched without end round a pole, and flips made there leave thin triangles that stand on edge on the ball and show as
+/// streaks. All the nodes are on one ball, where the best triangles are those of their hull: an edge whose two triangles make a hollow, seen from outside, is turned, and
+/// each turn adds to what the mesh holds, by more than that can be told to, so it ends. The face's own edges stay.
+fn hull(tri: &mut [[u32; 3]], pos: &[Vec3], rim: &[(u32, u32)], o: Vec3, out: f64) {
+    let rim: BTreeSet<(u32, u32)> = rim.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
+    let p = |i: u32| pos[i as usize] - o;
+    let six = |a: u32, b: u32, c: u32| p(a).dot(p(b).cross(p(c))) * out;
+    let mut side: BTreeMap<(u32, u32), usize> = tri.iter().enumerate().flat_map(|(n, t)| (0..3).map(move |k| ((t[k], t[(k + 1) % 3]), n))).collect();
+    let mut todo: Vec<(u32, u32)> = side.keys().copied().filter(|e| e.0 < e.1).collect();
+    // Six volumes of the ball's size are told apart to a few last places of its cube.
+    let least = tri.first().map_or(0.0, |t| 1e-13 * p(t[0]).mag() * p(t[0]).dot(p(t[0])));
+    let mut turns = 64 * tri.len();
+    while let Some((i, j)) = todo.pop() {
+        if turns == 0 {
+            return;
+        }
+        if rim.contains(&(i.min(j), i.max(j))) {
+            continue;
+        }
+        let (Some(&n), Some(&m)) = (side.get(&(i, j)), side.get(&(j, i))) else { continue };
+        let third = |t: &[u32; 3]| t.iter().copied().find(|x| *x != i && *x != j);
+        let (Some(c), Some(d)) = (third(&tri[n]), third(&tri[m])) else { continue };
+        // Turned already the other way elsewhere, or the same four nodes: left alone.
+        if c == d || side.contains_key(&(c, d)) || side.contains_key(&(d, c)) {
+            continue;
+        }
+        // Six times what the two triangles hold with the ball's middle, before and after.
+        let (was, now) = ([six(i, j, c), six(j, i, d)], [six(c, i, d), six(d, j, c)]);
+        if !(now[0] > 0.0 && now[1] > 0.0) || now[0] + now[1] - was[0] - was[1] <= least {
+            continue;
+        }
+        turns -= 1;
+        side.remove(&(i, j));
+        side.remove(&(j, i));
+        (tri[n], tri[m]) = ([c, i, d], [d, j, c]);
+        for (t, q) in [(n, tri[n]), (m, tri[m])] {
+            for k in 0..3 {
+                side.insert((q[k], q[(k + 1) % 3]), t);
+            }
+        }
+        todo.extend([(c.min(i), c.max(i)), (i.min(d), i.max(d)), (d.min(j), d.max(j)), (j.min(c), j.max(c))]);
+    }
+}
+
 /// CUT-CROSS (SR1562): a cylinder face with cross-section edges, or a cut cone face (CUT-CONE SR1627, its plane at the face's largest
 /// radius: a map of (u, v), not an isometry, which the cut and the flips do not need): its loops' nodes laid out in the unrolled plane (side r u, so
 /// the loops run counter-clockwise whichever way the face looks), ear-cut there, its interior edges flipped until the
@@ -511,7 +630,7 @@ fn delaunay(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32
 /// step halved, its middle lifted to the cylinder, until none is. Both triangles at an edge see the same edge, and no
 /// boundary edge is ever split, so the face stays sewn to its neighbours node for node. The chord witness is the grid's.
 #[allow(clippy::too_many_arguments)]
-fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: &mut Vec<Vec3>, step: f64, chord: f64) -> Result<Vec<[u32; 3]>, PassErr> {
+fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: &mut Vec<Vec3>, step: f64, chord: f64, poles: &[(u32, f64)]) -> Result<Vec<[u32; 3]>, PassErr> {
     let id = b.faces[fi as usize].id;
     let Some((rd, uv)) = b.faces[fi as usize].uv.and_then(|uv| crate::trim::Round::face(s, &uv).map(|r| (r, uv))) else { return Err(PassErr::Refuse(Refusal::Triangulation { face: id })) };
     // The plane's other side: v itself, or on a torus m v (CUT-TORUS SR1721).
@@ -522,11 +641,36 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
     let mut at: Vec<(u32, Vec2)> = Vec::new();
     let mut rings: Vec<Vec<(u32, Vec2)>> = Vec::new();
     let mut fixed: BTreeSet<(u32, u32)> = BTreeSet::new();
-    for (lp, row) in b.face_loops(fi).zip(crate::trim::unrolled(b, fi)?) {
+    let mut fans: Vec<[u32; 3]> = Vec::new();
+    let all = crate::trim::unrolled(b, fi)?;
+    for (lp, row) in b.face_loops(fi).zip(&all) {
         let first = at.len();
-        for (&ce, p) in b.loops[lp as usize].coedges.iter().zip(&row) {
+        let mut ces = b.loops[lp as usize].coedges.iter();
+        // The places where a pole is cut off: the first of its own nodes, how many, and its vertex.
+        let mut caps: Vec<(usize, usize, u32)> = Vec::new();
+        let mut from_pole = false;
+        for p in row {
+            // BALL-FACE-POLE (SR1933): the pole is one place on the ball and a whole side of the plane, where a triangle the right way round may be turned over
+            // on the ball. So it is cut off: nodes stand round it, a step apart and nearer than any edge but those that run to it, the
+            // plane ends at them, and a fan joins them to it.
+            if p.pole(&rd) {
+                let k = libm::ceil(libm::fabs(p.ub - p.ua) / (step * 0.999)).max(1.0) as usize;
+                let Some(pole) = pole_vertex(b, &rd, p.va) else { return Err(PassErr::Refuse(Refusal::Triangulation { face: id })) };
+                let gap = poles.iter().find(|x| x.0 == pole).map_or_else(|| near_pole(&rd, &all, p.va), |x| x.1);
+                let v = p.va - p.va.signum() * gap.min(step) * 0.5;
+                caps.push((at.len(), k - 1, pole));
+                for i in 1..k {
+                    let u = p.ua + (p.ub - p.ua) * i as f64 / k as f64;
+                    pos.push(s.point(u, v));
+                    at.push(((pos.len() - 1) as u32, Vec2::new(w * u, tall * v)));
+                }
+                from_pole = true;
+                continue;
+            }
+            let Some(&ce) = ces.next() else { return Err(PassErr::Refuse(Refusal::Triangulation { face: id })) };
             let nodes = coedge_nodes(b, es, ce);
-            for (k, &n) in nodes[..nodes.len() - 1].iter().enumerate() {
+            let skip = core::mem::take(&mut from_pole) as usize;
+            for (k, &n) in nodes[..nodes.len() - 1].iter().enumerate().skip(skip) {
                 let (x, y, mut z) = f.local(pos[n as usize]);
                 if rd.m > 0.0 {
                     // A side of the box is straight here to the bit.
@@ -548,6 +692,11 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
                 };
                 at.push((n, Vec2::new(w * u, z)));
             }
+        }
+        for &(i, k, pole) in &caps {
+            let n = at.len() - first;
+            let on = |j: usize| at[first + (i - first + n + j - 1) % n].0;
+            fans.extend((0..=k).map(|j| [pole, on(j + 1), on(j)]));
         }
         rings.push((first..at.len()).map(|i| (i as u32, at[i].1)).collect());
         for i in first..at.len() {
@@ -635,9 +784,13 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
             delaunay(&mut tri, &at, &fixed, steps);
         }
     }
-    let mut got = Vec::with_capacity(tri.len());
-    for t in tri {
-        let t = [at[t[0] as usize].0, at[t[1] as usize].0, at[t[2] as usize].0];
+    let mut got = Vec::with_capacity(tri.len() + fans.len());
+    let polar = !fans.is_empty();
+    let mut on: Vec<[u32; 3]> = tri.into_iter().map(|t| t.map(|i| at[i as usize].0)).chain(fans).collect();
+    if polar {
+        hull(&mut on, pos, &fixed.iter().map(|&(i, j)| (at[i as usize].0, at[j as usize].0)).collect::<Vec<_>>(), f.o, if reversed { -1.0 } else { 1.0 });
+    }
+    for t in on {
         let (a, c, d) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
         let probes = [(a + c + d) / 3.0, (a + c) * 0.5, (c + d) * 0.5, (d + a) * 0.5];
         if probes.iter().any(|q| s.distance(*q) > chord) {
@@ -808,10 +961,11 @@ pub fn tessellate(b: &Brep, chord: f64, tol: Tol) -> Result<Tessellation, Refusa
     }
     let mut step = base_step(b, chord)?;
     let (extra, cuts) = cut_cells(b, tol)?;
+    let poles = pole_gaps(b)?;
     let mut last = None;
     let mut fine = 1.0;
     for _ in 0..7 {
-        match pass(b, step, fine, chord, &extra, &cuts, tol) {
+        match pass(b, step, fine, chord, &extra, &cuts, &poles, tol) {
             Ok(t) if !shares_an_edge(&t.mesh) => return Ok(t),
             // SLANTED-ROUND (SR1813): never handed on; finer, as a pass that does not close.
             Ok(_) => last = None,

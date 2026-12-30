@@ -1,0 +1,9 @@
+sr1930-6-the-edge-s-nodes-not-refined
+unaos/libs/cad/brep_core/src/tess.rs
+-         return Some(ring_nodes(b, ei, &ball, n, step, sag));
++         let _ = &ball;
+        return None;
+cargo test -p brep_core --test ball_cut an_edge_close
+rc=124: the test never ends (stopped by the 200 s limit; it takes about a second with the line in place): the mesher halves edges beside a side it may not split, for ever. RED by the clock, not by an assert; undone, bytes the same (sha256 934b5c29f7ec8455)
+
+

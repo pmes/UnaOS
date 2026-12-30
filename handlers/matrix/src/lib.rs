@@ -13,6 +13,9 @@
 //
 // You should have received a copy of the GNU Lesser General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#[cfg(test)]
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 
 use bandy::{MatrixEvent, SMessage, Synapse};
 use std::path::{Path, PathBuf};

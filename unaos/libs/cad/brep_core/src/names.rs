@@ -914,7 +914,7 @@ impl Brep {
     fn mouth_of(&self, adj: &Adj, e: u32) -> Option<u32> {
         let (hole, r, far) = match &self.edges.get(e as usize)?.curve {
             Curve::CylCyl(c) => (c.f, c.r, c.far),
-            Curve::ConeCyl(c) => (c.f, c.r, c.far), // CONE-CYL (SR1665): a round hole's two mouths in a taper
+            Curve::ConeCyl(c) if c.span.is_none() => (c.f, c.r, c.far), // CONE-CYL (SR1665): a round hole's two mouths in a taper
             // SPOKE (SR1755): through a rounding the same; a hole through a whole ring opens it four times, and none of the four has a word.
             Curve::Spoke(c) => (c.f, c.r, c.far),
             Curve::Lean(c) => (c.f, c.r, !c.enters), // SLANTED-ROUND (SR1813): in at one mouth and out at the other
@@ -1035,6 +1035,15 @@ impl Brep {
         let rim = crate::fillet::rim_of(self, self.edges.get(e as usize)?.id, tol);
         let r = Ref::Edge(EdgeRef { faces: self.pair(&Adj::of(self), e).ok()?, ends: None });
         (rim.len() > 1 && self.edges_of(&r).iter().all(|&x| rim.contains(&self.edges[x as usize].id))).then_some(r)
+    }
+
+    /// SEAM-SPLIT-RIM (LEDGER SR1931): the word of the whole closed edge that edge `e` is a nameless piece of ([`crate::fillet::turn_of`]): its two faces, no
+    /// ends. None where that word names an edge that is no piece of it.
+    pub fn turn_ref(&self, e: u32, tol: geom_core::Tol) -> Option<Ref> {
+        let turn = crate::fillet::turn_of(self, self.edges.get(e as usize)?.id, tol);
+        let r = Ref::Edge(EdgeRef { faces: self.pair(&Adj::of(self), e).ok()?, ends: None });
+        let of = self.edges_of(&r);
+        (turn.len() > 1 && of.len() == turn.len() && of.iter().all(|&x| turn.contains(&self.edges[x as usize].id))).then_some(r)
     }
 
     /// The edges a reference names, by its readings in turn; an edge word's missing face is the refusal.

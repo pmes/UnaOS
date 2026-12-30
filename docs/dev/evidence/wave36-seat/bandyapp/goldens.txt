@@ -1,0 +1,246 @@
+8f7a6024506a4dd7 "StateInvalidated"
+2aa457ad2e6cad42 "Ping"
+86129fb32c1bb55c {"Kill":"watchdog: vug unresponsive"}
+feb3d67dde39b553 {"Log":{"level":"INFO","source":"vein","content":"ignition sequence complete"}}
+6fa5cabbd40adf84 {"CorePulse":{"loads":[0.5,0.25,1.0,0.0]}}
+508f99283a029371 {"EuclaseResize":[1920,1080]}
+7fef5edf9d1a83c6 "VugPulse"
+df4572eafab4612d {"AudioChunk":{"source_id":"resonance","samples":[0.5,-0.5],"sample_rate":48000}}
+24b43e11c298fef3 {"Spectrum":{"magnitude":[0.0,0.25]}}
+a76cd9a8555152d3 {"UserPrompt":"hello una"}
+4b1847bd3c0e60d0 {"AiToken":"tok"}
+1479c16a834403fa {"AnalyzeContext":{"id":"ctx-1","content":"fn main() {}"}}
+093c313c052ce515 {"NetworkLog":"GET /v1/models"}
+f7af8ddf3ec33a39 {"NetworkState":"online"}
+6c32d1472704c9b9 {"GetDiff":{"commit_a":"7c75ead","commit_b":"HEAD"}}
+a80df9a7d8e064f2 {"DiffPayload":{"diff":"+one line"}}
+dce803fd7d116f63 {"FileEvent":{"path":"/una/src/lib.rs","event":"modified"}}
+b561fbec2ad4bfae {"StorageQuery":{"receipt_id":7,"embedding":[0.5,0.25]}}
+539b157c823fbd79 {"StorageQueryResult":{"receipt_id":7,"memories":["m1"],"directives":[],"engrams":["e1"],"chrono":[]}}
+5f652d4b54afb492 {"StorageQuery":{"receipt_id":7,"embedding":[0.5],"embed_model":"local/all-MiniLM-L6-v2"}}
+eeff51d39b5f44a2 {"ReEmbed":{"receipt_id":3,"embed_model":"gemini/text-embedding-004","limit":32}}
+d95d1fc0c20cce0a {"ReEmbedBatch":{"receipt_id":3,"items":[[5,"hi"]],"stale_total":9}}
+7fc7a9cedcd2632a {"ReEmbedWrite":{"receipt_id":3,"embed_model":"off/none","vectors":[[5,[1.0]]]}}
+356d79fe3b6d4294 {"ReEmbedDone":{"receipt_id":3,"written":1,"remaining":8,"error":null}}
+49148828820f5f28 {"StorageSave":{"receipt_id":8,"sender":"vein","content":"engram body","timestamp":"2026-07-13T00:00:00Z","embedding":[0.0],"memory_type":"engram"}}
+0364023b2b506031 {"StorageSaveResult":{"receipt_id":8,"success":true,"error":null}}
+b5b9e8c52efca61b {"StorageSaveResult":{"receipt_id":8,"success":false,"error":"disk full"}}
+dac9697c0e37786c {"StorageLoadPaged":{"receipt_id":9,"offset":0,"limit":32}}
+d0f24140ba0f3509 {"StorageLoadPagedResult":{"receipt_id":9,"records":[{"id":"d-1","origin":{"LocalUser":"peter"},"display_name":"Peter","subject":"greeting","timestamp":"2026-07-13T00:00:00Z","content":"hello","is_chat":true}]}}
+c991dca8deb8da2a {"OpenDocument":{"url":"https://una.os/"}}
+b4c3b4168fa069ec {"SurfaceBlit":{"url":"https://una.os/","width":2,"height":1,"pixels":[1,2,3,4,5,6,7,8]}}
+e03c815ad817a35d {"SurfaceBlit":{"url":"viewport","width":2,"height":2,"pixels":[5,6,7,8,1,2,3,4],"damage":[[0,1,2,1]]}}
+37a2470bd20e3650 {"PlayMedia":{"url":"https://una.os/a.mp3","title":"A","mime":"audio/mpeg"}}
+9b6c8840cd478e4a "BrowserNavBack"
+57245a195083b28c "BrowserNavForward"
+c94ecf6b8189478c "BrowserNavReload"
+302d6e7977c39ea3 {"BrowserScroll":[0.0,120.5]}
+73e2243219f5bcb4 {"BrowserClick":[12.5,40.0]}
+f53f918ced37ecab {"BrowserResize":[800,600]}
+e590b8b49587aae4 {"BrowserKey":"Enter"}
+8d6f892a7847b6ae {"BrowserText":"una"}
+97bde70adde78569 {"BrowserPaste":"una\nos"}
+d9f8bd58db1228a0 {"BrowserUrlChanged":"https://una.os/next"}
+5d2845eb49d54627 {"BrowserTitleChanged":"UnaOS"}
+9736aed254ec7fa8 {"BrowserFaviconChanged":{"width":1,"height":1,"rgba":[255,0,0,255]}}
+118d06370c3558a6 "BrowserCopy"
+fb9eaf94dd7a6e15 "BrowserSelectAll"
+92f627b941624f23 {"BrowserClipboardSet":"line one\nline two"}
+0ac0b8954422b787 {"BrowserGo":{"input":"una os","search":"https://html.duckduckgo.com/html/?q=%s"}}
+794f2a2081779d48 "BrowserNavStop"
+30ce622f056cf914 "BrowserTabNew"
+a1501284954c60da {"BrowserTabClose":3}
+b159026d01f2b03d {"BrowserTabClose":null}
+064f7410d89387f8 {"BrowserTabSelect":2}
+d44ee62accc04c28 {"BrowserTabStep":-1}
+7be2691bc1e1281d {"BrowserZoom":1}
+1ba688cc930193f9 {"BrowserFind":{"query":"una","forward":false}}
+3a30acaab76e9c80 "BrowserFindClose"
+bb31c7bf2f71b38e "BrowserBookmarkToggle"
+8b158f93a22e23a3 "BrowserPageInfoAsk"
+fc600bdb0d557b61 {"BrowserTabs":{"active":2,"tabs":[{"id":1,"label":"UnaOS","url":"https://una.os/","loading":false,"group":1,"initial":"U"},{"id":2,"label":"New Tab","url":"","loading":true,"group":null,"initial":"+"}],"groups":[{"id":1,"name":"work","color":"blue","rgb":1733608,"collapsed":false}]}}
+50ec8f5a34a650e1 {"BrowserTabMove":{"id":3,"to":0}}
+f7b607672e9b8a5e {"BrowserTabGroupNew":{"tabs":[1,3],"name":"work","color":null}}
+080dee8817bf537e {"BrowserTabGroupAdd":{"id":4,"group":1}}
+3a0bae1db695ce16 {"BrowserTabUngroup":4}
+d566022e3647ad0e {"BrowserTabGroupToggle":1}
+9f100f96333ff1b4 {"BrowserTabGroupRename":{"group":1,"name":"play"}}
+4d184795e3083620 {"BrowserTabGroupRecolor":{"group":1,"color":"green"}}
+56e9872af2377d04 {"BrowserTabGroupDissolve":1}
+9ae9a2044a8e8e10 {"BrowserTabFavicon":{"id":2,"size":1,"rgba":[0,128,255,255]}}
+bd4e894857c83e59 {"BrowserNavState":{"can_back":true,"can_forward":false,"loading":true,"zoom_pct":110}}
+8e6b695443c4432e {"BrowserFindResult":{"query":"una","matches":4,"current":1}}
+c498df2b535231a7 {"BrowserStatus":"https://una.os/a"}
+d2725e8195fd1241 {"BrowserBookmarks":{"items":[["UnaOS","https://una.os/"]],"current":true}}
+3eb7917309bfd3eb {"BrowserPageInfo":{"url":"https://una.os/","secure":true,"summary":"TLS 1.3"}}
+155d485799bfcafc {"BrowserDownload":{"id":7,"name":"una.iso","received":512,"total":1024,"done":false,"error":null}}
+bbb5fc72c4932615 {"BrowserDevtoolsKey":{"key":"F12","ctrl":false,"shift":false,"alt":false}}
+e763f462e2e22613 {"BrowserDevtoolsDock":{"bottom":true}}
+4049ddb0ea083633 {"BrowserDevtoolsShare":40}
+8cc3b898725517e3 {"BrowserDevtoolsPanel":"Network"}
+fe7fb847b514ce8a {"BrowserDevtoolsEval":"1+1"}
+9dda8b9fd5dac851 {"BrowserDevtoolsGoto":{"url":"http://a/x.js","line":7}}
+8145576d5fbf1e7f {"BrowserDevtoolsLayout":{"bottom":false,"page":[0,0,600,800],"pane":[600,0,400,800]}}
+90e7ea95dcc30c0c {"BrowserDevtoolsLayout":{"bottom":true,"page":[0,0,1000,800],"pane":null}}
+77e11c015077a78e {"BrowserDevtoolsLines":["[Elements]  Console"," <html>"]}
+fd5c2c2cc6ffbba1 {"BrowserA11y":"Tree"}
+843b7d68edb43164 {"BrowserA11y":"Skip"}
+d08ebd9d75f5d280 {"BrowserA11y":{"NextHeading":{"backward":true,"level":2}}}
+61773cb5af518d3d {"BrowserA11y":{"NextLandmark":{"backward":false}}}
+182664229daf5981 {"BrowserA11yLines":["RootWebArea","  main"]}
+8de1b3c9810dd257 {"BrowserA11yPrefs":{"reduce_motion":true,"contrast":"more","forced_colors":false}}
+5b1246176f733d05 {"BrowserButton":{"down":true,"x":12.5,"y":40.0}}
+07ef9d070715f235 {"BrowserButton":{"down":true,"x":12.5,"y":40.0,"mods":5}}
+f2de7ca99c44c769 {"BrowserButton":{"down":true,"x":12.5,"y":40.0,"surface":2}}
+8e4f150032924e38 {"BrowserMouseMove":[1.0,2.0,3]}
+6c8b9dd78ca2742e {"BrowserMouseMove":[1.0,2.0]}
+2fe5a15cbcdc111d {"BrowserScroll":[0.0,120.5,1]}
+4d955d0bd1cd93d7 {"BrowserClick":[12.5,40.0,1]}
+4658b67c95698e8d {"BrowserAuxButton":{"button":1,"down":true,"x":12.5,"y":40.0}}
+8aafd808aaec2d6f {"BrowserAuxButton":{"button":2,"down":false,"x":1.0,"y":2.0,"mods":2,"surface":3}}
+0076951113209e88 {"BrowserPinch":{"scale":1.25,"x":3.0,"y":4.0}}
+e375b50d6b309881 {"BrowserAuxButton":{"button":1,"down":true,"x":1.0,"y":2.0}}
+d92f11289709f65b {"BrowserPinch":{"scale":0.9,"x":1.0,"y":2.0}}
+39a67f27f1938ea6 {"BrowserButton":{"down":false,"x":1.0,"y":2.0,"mods":1}}
+6c8b9dd78ca2742e {"BrowserMouseMove":[1.0,2.0]}
+97dd3aa1229e2c82 {"BrowserScroll":[0.0,3.0]}
+9fe513a374b8a1df {"BrowserClick":[4.0,5.0]}
+5d9a47536f9b820d {"BrowserMouseMove":[1.0,2.0,7]}
+95497f2666316286 {"MediaPoster":{"url":"file:///v.webm"}}
+42356eac50b5771f {"MediaPause":{"url":"u"}}
+6c641c2ccd2fa563 {"MediaResume":{"url":"u"}}
+ca1411603c7754f8 {"MediaSeek":{"url":"u","position_ns":1500000000}}
+4c6c7d79fffa643a {"MediaStop":{"url":"u"}}
+43686f041827895c {"MediaMute":{"url":"u","muted":true}}
+d845d41cf9b90c8e {"MediaVolume":{"url":"u","volume":0.5}}
+9ed296f91b961e8a {"MediaRate":{"url":"u","rate":1.5}}
+40758e6eaea6e666 {"MediaOpened":{"url":"u","duration_ns":1000000000,"width":320,"height":240,"video":"av01","audio":"","real_video":false,"audio_clock":false}}
+96b6d8209629a29f {"MediaFrame":{"url":"u","pts_ns":40000000,"width":1,"height":1,"rgba":[1,2,3,255]}}
+fb8b5d6309bf0206 {"MediaFrame":{"url":"u","pts_ns":50000000,"width":0,"height":0,"rgba":[],"levels":[[0.5,0.25],[1.0,0.0]]}}
+56a1d50d6f4ca39c {"MediaEnded":{"url":"u","presented":10,"dropped":0}}
+ef6ac47d7789139a {"MediaWaiting":{"url":"u","waiting":true}}
+bc569dd21a00e279 {"MediaError":{"url":"u","error":"no such file"}}
+da682683730f638c {"ProbeList":{"probes":[]}}
+e5e3cf2df8783f22 {"ProbeList":{"probes":[["replay:d435i","Intel RealSense D435i (replay)",["depth","ir","color"]]]}}
+83246c24f23cd3c8 {"ProbeOpen":{"id":"replay:d435i","stream":"depth","width":848,"height":480,"fps":30}}
+2262cb59c1f9d422 {"ProbeFrame":{"id":"replay:d435i","stream":"depth","format":"Z16","seq":7,"timestamp_us":233331,"width":2,"height":1,"stride":4,"depth_scale":0.001,"intrinsics":[3.0,3.0,1.0,0.5],"data":[232,3,0,0]}}
+de8af08334ab4035 {"ProbeFrame":{"id":"replay:d435i","stream":"color","format":"YUY2","seq":0,"timestamp_us":0,"width":2,"height":1,"stride":4,"depth_scale":0.0,"intrinsics":null,"data":[16,128,235,128]}}
+3875c6a23744965e {"ProbeClose":{"id":"replay:d435i","stream":"depth"}}
+8f2302e8631a8c94 {"ProbeClose":{"id":"replay:d435i","stream":""}}
+f2fc982f6b500da6 {"EditorLoad":{"path":"/una/x.rs","content":"fn main(){}","language":"rust"}}
+29b1a07014ddb54a {"EditorEdited":{"content":"edited"}}
+d61e1b2d935853ed "EditorSaveRequest"
+4c4a3b0f1fae8671 {"ConsoleAppend":"out"}
+9e38e298109e198a {"ConsoleInput":"ls -la"}
+a9f165ba83ad77a2 "NoOp"
+b8fca40ed00812d9 {"TerminalOutput":"line1\nline2"}
+169de5e0a9de4657 {"TerminalError":"E: no vug"}
+18f037ae1f90b8ec {"FileSystemEvent":"created /una/tmp"}
+813dcfdc19746e67 {"TriggerUpload":"/una/upload.bin"}
+f048c94f928fc470 {"Principia":{"SetSystemRoot":"/una"}}
+c859b783480b339c {"Principia":{"SystemRootChanged":"/una"}}
+b07b4b3194e59073 {"Principia":{"PrefGet":{"ns":"aether","key":"homepage"}}}
+d6d04a00e5644725 {"Principia":{"PrefValueIs":{"ns":"aether","key":"homepage","value":{"Str":"https://una.os/"}}}}
+6c675aec10ccb9ef {"Principia":{"PrefValueIs":{"ns":"aether","key":"homepage","value":null}}}
+75c3a2f72d05cca2 {"Principia":{"PrefSet":{"ns":"aether","key":"window.width","value":{"Int":1280}}}}
+62dfc68a0baafc04 {"Principia":{"PrefList":{"ns":"system"}}}
+880b323d3aaa08b3 {"Principia":{"PrefListIs":{"ns":"system","entries":[["locale",{"Str":"en-US"}],["scale",{"Float":1.5}]]}}}
+1976d89227b1ee1b {"Principia":{"PrefChanged":{"ns":"stria","key":"muted","value":{"Bool":true}}}}
+ac71a17724d03980 {"Principia":{"PrefChanged":{"ns":"system","key":"display.brightness","value":{"Int":16},"clamped":true}}}
+e10f5dece0add206 {"Principia":{"PrefError":{"ns":"aether","key":"window..width","message":"empty key segment"}}}
+ce3e53d05499f588 {"Principia":{"PrefUnset":{"ns":"vug","key":"photo.camera_mm"}}}
+4a173208779bbc82 {"Principia":{"PrefChanged":{"ns":"vug","key":"photo.camera_mm","value":null}}}
+98fcd05cb6215685 {"Str":"x"}
+17011625f0d04671 {"Int":1}
+022a7662cc187597 {"Float":1.0}
+28de1dc9964e9a3f {"Bool":false}
+f58127e9d47f410d {"Matrix":{"IngestTopology":{"ui_dag":"dag-ui","semantic_dag":"dag-sem"}}}
+785734e155c428a3 {"Matrix":{"GraftTopology":{"target_id":"n1","payload":"symbols"}}}
+cf92ee9d4d5f87ce {"Matrix":{"FocusSector":"euclase"}}
+cb760227019fa548 {"Matrix":{"SectorFocused":{"target":"euclase","context":"raw sector context"}}}
+1272d7c5ae64abd5 {"Matrix":{"NodeSelected":"/una/node.rs"}}
+7b3dfa24443fc77e {"Matrix":{"TopologyMutated":[["a","crate",0],["b","fn",2]]}}
+d417b95fd599aab7 {"Matrix":{"BrowseTo":{"principal":{"LocalUser":"peter"},"path":"handlers/matrix"}}}
+de80e1c9993a2eef {"Matrix":{"DirListed":{"path":"src","parent":"","breadcrumbs":[["",""],["src","src"]],"entries":[{"path":"src/sub","name":"sub","kind":"Dir","size":0,"is_symlink":false},{"path":"src/main.rs","name":"main.rs","kind":"File","size":42,"is_symlink":false}]}}}
+435b2ed3e15a5321 {"Matrix":{"FileOp":{"principal":{"LocalUser":"peter"},"verb":"Rename","path":"notes.md","arg":"renamed.md","confirmed":false}}}
+119abe5af0b5402a {"Matrix":{"FsOpResult":{"principal":{"LocalUser":"peter"},"verb":"Delete","path":"notes.md","outcome":{"Denied":{"reason":"read-only volume"}}}}}
+38cb32318ff75d06 {"Input":{"target":"chat","text":"hi"}}
+576c6c22b29c75da {"TemplateAction":3}
+72450172ab5c83d8 {"NavSelect":1}
+38104d3abe101b24 {"DockAction":2}
+0c2b4771311cc4f9 "UploadRequest"
+257e11f3b2318094 {"FileSelected":"/una/pick.txt"}
+7b014dd8f1e360aa "ToggleSidebar"
+5f461c21fa7a8774 {"LoadHistory":{"offset":100}}
+cd6539863f25063d {"UpdateMatrixSelection":["a","b"]}
+237084d2d399c7b2 {"MatrixFileClick":"/una/map.rs"}
+ce9d300f42aa5997 "AuleIgnite"
+16cf5255de1116c7 "Timer"
+e57043cceb2b8252 {"CreateNode":{"model":"una-prime","history":true,"temperature":0.5,"system_prompt":"be kind"}}
+2e26340e29bcb9ac {"NodeAction":{"action":"pause","active":false}}
+c69e8c5079843dd7 {"ComplexInput":{"target":"vein","subject":"subject","body":"body","point_break":true,"action":"send"}}
+f9093a947b1cc039 {"ShardSelect":"s9"}
+195de73a45256b57 {"DispatchPayload":"payload"}
+edad23cb1613d648 {"ToggleMatrixNode":"kernel"}
+b9d45231d134baf9 "UiReady"
+a53bed6634189796 {"Logs":{"LogFilter":"gpu"}}
+ad6efe066281d2e2 {"Logs":{"LogSource":"All"}}
+576a14a2f599fb01 {"Logs":{"LogSource":{"Subsystem":"kernel"}}}
+8bf719934a22e185 {"Logs":{"LogPause":true}}
+3d51256634f26488 {"Logs":{"LogTail":{"lines":[{"seq":1,"level":"info","source":"net","content":"link up"}],"dropped":2,"paused":false}}}
+bf5f362c5c45e131 {"Facet":{"ImageOpen":{"receipt_id":7,"principal":{"LocalUser":"una"},"path":"/una/a.png"}}}
+5c0c2d12aac47f9e {"Facet":{"ImageOpened":{"receipt_id":7,"handle":1,"info":{"path":"/una/a.png","format":"png","source_width":4,"source_height":2,"width":2,"height":4,"orientation":6,"colour":"sRGB chunk","bit_depth":8,"has_alpha":true,"frames":1,"bytes":99,"edits":0}}}}
+44a9802db324647a {"Facet":{"ImageInfo":{"receipt_id":8,"handle":1}}}
+6d0361453d8500dc {"Facet":{"ImageInfoIs":{"receipt_id":8,"handle":1,"info":{"path":"/una/a.png","format":"png","source_width":4,"source_height":2,"width":2,"height":4,"orientation":6,"colour":"sRGB chunk","bit_depth":8,"has_alpha":true,"frames":1,"bytes":99,"edits":0}}}}
+ba8859b33597404d {"Facet":{"ImageEdit":{"receipt_id":9,"handle":1,"edit":{"Crop":{"x":1,"y":2,"width":3,"height":4}}}}}
+249117ef5778fd03 {"Facet":{"ImageEdit":{"receipt_id":10,"handle":1,"edit":{"Adjust":{"brightness":1.5,"contrast":0.5}}}}}
+7d545faf59c2063b {"Facet":{"ImageEdit":{"receipt_id":11,"handle":1,"edit":"Undo"}}}
+6f1b62c2867b2557 {"Facet":{"ImageRender":{"receipt_id":12,"handle":1,"width":640,"height":480,"view":{"zoom":{"Percent":200},"pan_x":-3,"pan_y":4,"quarter_turns":1,"flip_h":true,"flip_v":false}}}}
+f25203f5c435b4e4 {"Facet":{"ImageRender":{"receipt_id":13,"handle":1,"width":2,"height":2,"view":{"zoom":"Fit","pan_x":0,"pan_y":0,"quarter_turns":0,"flip_h":false,"flip_v":false}}}}
+79140a61df85ce38 {"Facet":{"ImageRendered":{"receipt_id":13,"handle":1,"width":1,"height":1,"rgba":[1,2,3,255]}}}
+9ca637ec3ab7c7a7 {"Facet":{"ImageExport":{"receipt_id":14,"handle":1,"path":"/una/out.png","format":"Png","overwrite":false}}}
+f6e58e32d27740f4 {"Facet":{"ImageExported":{"receipt_id":14,"handle":1,"path":"/una/out.png","bytes":321}}}
+9404dcb91b208f17 {"Facet":{"ImageClose":{"handle":1}}}
+9c3c0d6b94a7378d {"Facet":{"ImageError":{"receipt_id":15,"handle":null,"message":"no such file"}}}
+2f74e1a73e3111fa {"Tabula":{"EditorOpen":{"principal":{"LocalUser":"una"},"path":"/una/x.rs"}}}
+67659304443d7520 {"Tabula":{"EditorLoaded":{"path":"/una/x.rs","content":"fn main() {}\n","lines":1,"language":"rust","read_only":false}}}
+5a46c8ca93f2625b {"Tabula":{"EditorLoaded":{"path":"/mnt/UNAOS.LOG","content":":: log ::\n","lines":1,"language":"txt","read_only":true}}}
+f44b321d5045ed9a {"Tabula":{"EditorSave":{"principal":{"LocalUser":"una"},"path":"/una/x.rs"}}}
+f051a10844b736c9 {"Tabula":{"EditorSaved":{"path":"/una/x.rs"}}}
+7746db4b8e28a494 {"Tabula":{"EditorGoto":{"principal":{"System":"vein"},"path":"/una/x.rs","line":3,"col":7}}}
+90d095bc2527e61d {"Tabula":{"EditorInsert":{"principal":{"LocalUser":"una"},"path":"/una/x.rs","text":"// hi\n"}}}
+c0a8a917fb6a0c5f {"Tabula":{"EditorDirty":{"path":"/una/x.rs","dirty":true}}}
+45de2cb353b684e6 {"Tabula":{"EditorClosed":{"path":"/una/x.rs"}}}
+c03646106d5131a7 {"Tabula":{"EditorError":{"path":"/una/nope.rs","why":"No such file or directory (os error 2)"}}}
+2fca3c6e4ec51ccb {"ContextTelemetry":{"skeletons":[{"path":"/una/ctx/vein.rs","score":0.5}]}}
+6caf554dfb5fa9f0 {"ContextTelemetry":{"skeletons":[{"path":"/una/ctx/vein.rs","score":0.5,"content":"smuggled"}]}}
+35e298c94a2d931a {"BrowserResize":[800,600,1]}
+f53f918ced37ecab {"BrowserResize":[800,600]}
+2ff0da9a9a6729b7 {"BrowserResize":[800,600,2]}
+1fa7987eb95f3ef5 {"SurfaceBlit":{"url":"viewport","width":3,"height":2,"pixels":[1,2,3,4,5,6,7,8,9,10,11,12],"damage":[[1,0,1,1],[0,1,2,1]]}}
+5057d6b89d2da349 {"SurfaceResend":{"url":"viewport"}}
+4928d5ba55eb5065 {"SurfaceBlit":{"url":"viewport","width":2,"height":2,"pixels":[5,6,7,8,1,2,3,4],"damage":[[0,1,2,1]],"scroll":[0,-1]}}
+c73753bfddf9df11 {"BrowserSave":{"name":"form.pdf","mime":"application/pdf","bytes":[37,80,68,70]}}
+37550ebf31d4959d {"BrowserSaved":{"path":"/home/una/Downloads/form (1).pdf"}}
+0bd0dae1dc4e4bb9 {"BrowserSaveFailed":{"why":"Permission denied"}}
+100c793aa5163959 {"BrowserSaveAs":{"name":"form.pdf","mime":"application/pdf","bytes":[37,80,68,70]}}
+354a57fcef79d3aa {"SavePanel":{"url":"viewport","name":"form.pdf"}}
+aa6140c227be5620 {"SavePanel":{"url":"viewport","name":"form.pdf","folder":"/home/p/Documents"}}
+e210f409b4a000a6 {"SavePanelChose":{"url":"viewport","path":"/home/una/form.pdf"}}
+5e2b809c0e3a3708 {"SavePanelChose":{"url":"viewport","path":null}}
+91c6e2d8aaa493f3 {"OpenPanel":{"url":"viewport","filters":["pdf"]}}
+6c7de1024fd3d203 {"OpenPanel":{"url":"viewport","filters":[],"folder":"/home/p/Documents"}}
+eb24571398285ccd {"OpenPanelChose":{"url":"viewport","path":"/home/una/doc.pdf"}}
+12bf4d3c79cc35f3 {"OpenPanelChose":{"url":"viewport","path":null}}
+283ea00d9f48e71e {"Pump":{"PumpStart":{"principal":{"LocalUser":"una"},"program":"00000000deadbeef","dialect":"grbl","port":"mock"}}}
+4b93058967844d62 {"Pump":{"Squawk":{"sent":12,"acked":9,"total":40,"state":"streaming"}}}
+f417162da4042f53 {"Pump":{"PumpHome":{"principal":{"LocalUser":"una"}}}}
+909802634ef5775d {"Pump":{"PumpJog":{"principal":{"LocalUser":"una"},"dx":1.0,"dy":-2.0,"dz":0.5,"feed":600.0}}}
+d74e4f119e06433f {"Pump":{"Commissioned":{"port":"tcp://127.0.0.1:23","name":"UNA-A50285BI"}}}
+247a2d8e3918d358 {"Pump":{"PumpDeclare":{"principal":{"LocalUser":"una"},"name":"mill","x":120.0,"y":300.0,"z":100.0,"dialect":"grbl"}}}
+572458abed4b678b {"Pump":{"PumpLink":{"principal":{"LocalUser":"una"},"port":"tcp://192.168.1.40:23","dialect":"grbl"}}}
+3447fbcc6ca1fc41 {"Pump":{"PumpEnvelope":{"declared":[350.0,350.0,110.0],"read":[200.0,null,null],"position":[150.0,0.0,-2.5]}}}
+80d10320dee4a96c {"Intent":{"Propose":{"principal":{"LocalUser":"una"},"context":"vug-doc version=1 lin=1e-6 ang=1e-9","measurements":"l1 len=49.7 sigma=0.4","images":[{"media_type":"image/png","bytes":[137,80,78,71]}],"request":7}}}
+8f8330055d2e78ab {"Intent":{"Proposals":{"request":7,"proposals":[{"stmt":"parallel c8 sketch=s1 a=l1 b=l3","confidence":0.93,"why":"The two long edges measure 0.3 deg apart."}]}}}
+0e0224c8ae5fa58a {"Intent":{"Refused":{"request":7,"why":"ProseAroundJson"}}}
+f2826fdba5428b24 {"Intent":{"Proposal":{"request":7,"index":1,"proposal":{"stmt":"parallel c8 sketch=s1 a=l1 b=l3","confidence":0.93,"why":"The two long edges measure 0.3 deg apart."}}}}

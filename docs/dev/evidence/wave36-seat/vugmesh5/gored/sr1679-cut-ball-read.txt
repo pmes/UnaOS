@@ -1,0 +1,28 @@
+go-red sr1679-cut-ball-read: volmesh_core/src/surface.rs
+-  && !brep_core::trim::is_cut(b, i as u32) => {}
++  => {}
+tests: -p volmesh_core --test quadric a_part_crossing
+rc=101
+test a_part_crossing_and_a_cut_ball_are_refused_by_name ... FAILED
+thread 'a_part_crossing_and_a_cut_ball_are_refused_by_name' (7381) panicked at unaos/libs/cad/volmesh_core/tests/quadric.rs:334:143:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+error: test failed, to rerun pass `-p volmesh_core --test quadric`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/quadric.rs:334:143:
+a round began
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_part_crossing_and_a_cut_ball_are_refused_by_name
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   
+restored byte for byte by sha256: True

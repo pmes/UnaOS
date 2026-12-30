@@ -3,7 +3,7 @@
 //! staged by the builder from `unaos/builder/testf.list`) and the FLAC subset vectors. The proof: the PCM after a
 //! seek is the full decode's PCM from the landed sample on — bit-exact for the lossless formats, within the
 //! codec's pre-roll tolerance for the lossy ones — and every seek lands within one frame of its target.
-//! Absent samples are SKIPPED out loud.
+//! A test without its samples is NOT RUN by name.
 mod common;
 use audio_core::{AudioDecoder, Decoder, SeekPoint};
 use std::path::PathBuf;
@@ -57,6 +57,8 @@ fn check(name: &str, b: &[u8], table: &str, frame: u64, lossless: bool, targets:
         let target = (ms * rate as u64 / 1000).min(total);
         let (p, got) = after_seek(b, ms);
         let p = p.unwrap_or_else(|| panic!("{name}: no seek table at {ms} ms"));
+        // the MP3 seek names its end: TEST.MP3 is 250 ms long to the sample, so its last target is that end
+        let table = if table == "frames" && target == total { "end" } else { table };
         assert_eq!(p.table, table, "{name} @ {ms} ms");
         assert!(p.landed.abs_diff(target) <= frame, "{name} @ {ms} ms: landed {} vs target {target} (frame {frame})", p.landed);
         if lossless {
@@ -81,7 +83,7 @@ fn check(name: &str, b: &[u8], table: &str, frame: u64, lossless: bool, targets:
 fn testf(name: &str) -> Option<Vec<u8>> {
     match std::fs::read(dir().join(name)) {
         Ok(b) => Some(b),
-        Err(_) => { eprintln!("SKIP {name}: not staged (unaos/builder/testf.list)"); None }
+        Err(_) => { common::test_fetch::skipped(&format!("{name} is not staged (unaos/builder/testf.list)")); None }
     }
 }
 

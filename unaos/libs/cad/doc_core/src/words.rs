@@ -162,7 +162,7 @@ impl What {
             }
             What::Modes { study, asked } => format!("study {study} asks for {asked} modes; a study takes 1 to 20"),
             What::UnknownStd(name) => format!("no size {name} in the table (ISO 273, M1.6 to M30); write the diameter as d=<mm>"),
-            What::HoleKeys(s) | What::ThreadKeys(s) => (*s).into(),
+            What::HoleKeys(s) | What::ThreadKeys(s) | What::SideKeys(s) => (*s).into(),
             What::ModesOnStatic { study } => format!("study {study} has modes= but no kind=; modes are for kind=modal or kind=buckling"),
             What::KindOfSeveral { study, kind, contact } => format!("contact {contact} is in study {study}, which is kind={kind}: how much of a contact is pressed changes with the load, so there is no one stiffness for a frequency or a buckling; without the contact the two bodies are glued, and that is answered"),
             What::ContactBodies { contact, found } => format!("contact {contact} is between two bodies, and of= names {found}; write of=[<body> <body>]"),
@@ -353,7 +353,14 @@ pub(crate) fn make_words(e: &make_core::Refusal) -> String {
         M::Gouge { at, deep, x, y, z } => format!("move {} cuts {} mm or more into the finished part, near {} {} {}; make the cut smaller, move it, or use a narrower tool", at + 1, up(*deep), mm(*x), mm(*y), mm(*z)),
         M::PartOutsideStock { by } => format!("the part stands {} mm outside its stock; use larger stock, or move it with origin=", up(*by)),
         M::CheckTooLarge { .. } => "this program is too long or its stock too large to check here with a tool this small, so it is not checked; split it into documents, or check it on a larger machine".into(),
+        M::CheckStale => "the document changed since the check; check it again".into(), // HELM-CHECKED (SR1962)
         M::Stopped => "the check was stopped; nothing is known of this program yet".into(),
+        // MAKE-HOLDER (SR1963)
+        M::HolderHitsFixture { at, tool, what, fixture } => format!("move {} runs {} into the fixture {fixture}; move the fixture, use a longer tool, or {}", at + 1, above(*what, *tool), slimmer(*what)),
+        M::HolderInMetal { at, tool, what, part, clear, x, y, z } => format!(
+            "move {} brings {} to {}, near {} {} {}, or too near it to be sure (about {} mm between them is needed); use a longer tool, {}, or cut less deep",
+            at + 1, above(*what, *tool), if *part { "the finished part" } else { "metal that is still there" }, mm(*x), mm(*y), mm(*z), up(*clear), slimmer(*what)
+        ),
         // MAKE-TURN (SR1959)
         M::NotThisMachine { lathe: true, .. } => "the machine is a lathe, and this program is not a lathe's; use turn on=<revolve>, or another machine".into(),
         M::NotThisMachine { .. } => "this is a lathe's program, and the machine is not a lathe; write kind=lathe2 on the machine's line".into(),
@@ -366,13 +373,27 @@ pub(crate) fn make_words(e: &make_core::Refusal) -> String {
         M::BarTooThin { by } => format!("the bar is {} mm too thin, on the radius, for the part; use a thicker bar", up(*by)),
         M::BarTooShort { by } => format!("the bar ends {} mm short of the part's free end; move it out with origin=, or use a longer one", up(*by)),
         M::CutTooDeep { at, tool, deep, max } => format!("move {} takes a cut {} mm deep, and tool {tool} takes {} mm; cut in more steps, or start where the metal is already away", at + 1, up(*deep), mm(*max)),
+        // MAKE-TURN-INSIDE (SR1966)
+        M::HoleTooNarrow { tool, hole, dmin } => format!("the hole is {} mm wide when tool {tool} goes in, and it needs {} mm; drill a wider one first, or use a slimmer boring bar", mm(*hole), mm(*dmin)),
+        M::BarTooWide { at, tool, across, dmin } => format!("move {} takes tool {tool} into the bar at {} mm across, and the tool itself is up to {} mm wide; use a slimmer boring bar", at + 1, mm(*across), mm(*dmin)),
+        M::Undercut { z } => format!("the hole widens again {} mm from the free end, and a boring bar cuts none that is wider inside than at its mouth; stop before it with to=, or bore it from the other end, which is a second setup", mm(-z)),
+        M::PartedOff { at } => format!("move {} comes after the part was cut off its bar, and nothing holds it then; cut the part off last", at + 1), // MAKE-PART-OFF (SR1967)
+        // MAKE-THREAD-CUT (SR1968)
+        M::ThreadToolNarrow { tool, wide, needs } => format!("tool {tool} is {} mm wide, and this thread's groove is {} mm at its full depth; use a wider one", mm(*wide), up(*needs)),
+        M::ThreadTooFast { rpm, most } => format!("at {} turns a minute this pitch is faster than the machine moves along the bar; turn at {} or slower", mm(*rpm), mm(*most)),
+        M::ThreadRunIn { has, needs } => format!("in= gives the tool {} mm ahead of the thread, and it needs {} mm to come up to speed clear of the bar; make in= larger, or turn slower", mm(*has), up(*needs)),
+        M::ThreadRunOut { has, needs, room: false } => format!("out= gives the tool {} mm past the thread to come out of the metal in, and it needs a pitch, {} mm; make out= larger", mm(*has), up(*needs)),
+        M::ThreadRunOut { has, needs, .. } => format!("past the thread's end there are {} mm before the part gets thicker or ends, and the tool needs {} mm to come out in; draw a relief there, make the thread shorter, or use a smaller out= or a narrower tool", mm(*has), up(*needs)),
+        M::ThreadOffIndex { at } => format!("move {} cuts a thread from another place, at another pitch or at another speed than the pass before it, so it would cut across it; start every pass alike", at + 1),
         // MAKE-PRINT (SR1961)
         M::Hangs { z, area, of } => format!("at {} mm above the bed {} mm2 of a layer's {} start in the air, and supports are not made here; turn the body with up=, change it, or say what may hang with air=<mm2> and overhang=<degrees>", mm(*z), up(*area), mm(*of)),
         M::PlasticOff { z, laid, holds } => format!("the layer {} mm above the bed is laid {} mm3 of plastic, and the body holds {} there: walls thinner than their beads are not laid right; use fewer perimeters= or a smaller width=, or make the wall thicker", mm(*z), mm(*laid), mm(*holds)),
         M::PlasticOutside { at, z } => format!("move {} lays plastic outside the body, {} mm above the bed; slice the body again", at + 1, mm(*z)),
         M::NotCheckable { what } => match *what {
             "no stock" => "there is no stock in the document, so the program cannot be checked against it; add a stock line",
+            "a later side" => "this side cannot be checked, since the sides before it are not known; check the document from its first side",
             "no program" => "there is no program to check; add an operation, or mend the ones that failed",
+            "a drill off the centre" => "a drill on a lathe cuts on the centre line only; move it there",
             "no printing figures" => "nothing in the document says how the part is to be printed; use slice on=<body>",
             "several parts" => "the operations cut more than one body, and one is checked at a time; keep one body a document",
             "part not closed" | "part not meshed" | "no part" => "the finished part cannot be laid out to check against; change its shape a little",
@@ -383,6 +404,25 @@ pub(crate) fn make_words(e: &make_core::Refusal) -> String {
 }
 
 /// make_core's short reasons, said.
+fn above(what: make_core::Above, tool: u32) -> String {
+    use make_core::Above as A;
+    match what {
+        A::Shank => format!("the shank of tool {tool}, above its cutting edges,"),
+        A::Holder => format!("the holder of tool {tool}"),
+        A::Nose => format!("the spindle's nose, over tool {tool},"),
+    }
+}
+
+fn slimmer(what: make_core::Above) -> &'static str {
+    use make_core::Above as A;
+    match what {
+        A::Shank => "one with longer flutes or a slimmer shank",
+        A::Holder => "a slimmer holder",
+        A::Nose => "a longer holder",
+    }
+}
+
+/// A name make_core gives a figure, as a sentence.
 fn shop(what: &str) -> &'static str {
     match what {
         "stock size not positive" => "the stock has a side of 0 mm or less; give each a size",
@@ -393,8 +433,26 @@ fn shop(what: &str) -> &'static str {
         "rest tool not smaller than the first" => "the second tool is not narrower than the first; use a narrower one",
         "ramp angle outside (0, 90) degrees" => "ramp= takes an angle between 0 and 90 degrees; change it",
         "face rectangle min above max" => "the two corners of the face are the wrong way round; swap lo= and hi=",
+        "a holder on this machine" => "holder and nose shapes are checked on a mill only; take those lines out, and see to the holder by hand",
+        "a section of a holder or a nose" => "each section of a holder or a nose is [bottom width, top width, height], all above 0 mm, and a holder has one at least; change it",
+        "a shank" => "shank= is [how far up the tool cuts, how wide it is above that], both above 0 mm, the first less than the tool's lf=; change it",
+        "a chamfering tool for an upright wall" => "a tool with a cone at its end cuts no upright wall and no flat floor; use an end mill here",
+        "not a chamfering tool" => "that tool has no cone at its end; name one with kind=chamfer, its dc=, tip= and angle=",
+        "the chamfer is wider than the tool" => "the chamfer is as high as the tool's cone or higher; use a wider tool",
+        "the chamfering tool is wider than the hole" => "the hole is too narrow for this tool to go round inside it; use one with a smaller tip=",
+        "two holders for one tool" => "a tool has two holder lines; keep one",
         "no round bar" => "a lathe turns a round bar; write stock shape=cylinder with its radius, its length and where its end in the chuck is",
         "not a turning tool" => "that tool is no turning tool; name one with kind=turning, its lead= and back= angles above 0 and together under 180",
+        "not a boring tool" => "that tool is no boring bar; name one with kind=boring, its lead= angle from 90 to less than 180, its dmin= wider than its nose",
+        "not a parting tool" => "that tool is no parting blade; name one with kind=parting, its width= and its lf=, how deep it reaches",
+        "the stub" => "stub= takes more than 0 mm and less than the bar is wide; change it, or use past= to cut right through",
+        "past the centre" => "past= takes 0 mm to half the blade's width; change it",
+        "not a threading tool" => "that tool cuts no thread; name one with kind=threading, its angle= under 180 and its width= above 0",
+        "a thread's size" => "the thread has no length, no pitch, or is as deep as its shaft is thick; change the thread line",
+        "a threading tool's pass" => "the tool's apmx= is the deepest pass it takes; give it more than 0 mm, and enough for 200 passes at the most",
+        "no Z axis" => "the machine has no axis along the bar; add its axis line",
+        "not a drill" => "that tool is no drill; name one with kind=drill",
+        "nothing to bore" => "the hole is no wider than the drill made it, so the boring bar has no metal to take; take this step out, or drill it narrower first",
         "step" => "step= takes more than 0 mm and at most the depth the tool cuts, its apmx=; change it",
         "leave" => "leave= takes more than 0 mm and at most step=; change it",
         "the stretch to turn" => "from= and to= are distances from the free end, from= the smaller, to= within the part; change them",

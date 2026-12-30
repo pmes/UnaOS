@@ -22,6 +22,11 @@ pub fn set_guard(g: Guard) -> bool {
     GUARD.set(g).is_ok()
 }
 
+/// Whether a name may be looked up before a request is made. A name server is another machine too: where a guard is set, none is asked.
+pub fn may_look_up() -> bool {
+    GUARD.get().is_none()
+}
+
 /// The same for a request that says where it goes.
 pub(crate) fn asked_for(req: &http_core::host::Request, pinned: &[(String, SocketAddr)]) {
     match GUARD.get() {

@@ -167,7 +167,7 @@ fn self_history_shallow() {
     let url = format!("file://{}", src.display());
     let out = common::git_raw(&dir, &["clone", "-q", "--bare", "--no-local", "--single-branch", "--depth", &depth, &url, "c.git"], None);
     if !out.status.success() {
-        println!("SKIPPED (shallow clone of self failed: {})", String::from_utf8_lossy(&out.stderr));
+        common::test_fetch::skipped(&format!("shallow clone of self failed: {}", String::from_utf8_lossy(&out.stderr)));
         return;
     }
     let repo = dir.join("c.git");

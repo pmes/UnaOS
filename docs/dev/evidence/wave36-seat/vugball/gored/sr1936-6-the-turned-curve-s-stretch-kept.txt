@@ -1,0 +1,13 @@
+sr1936-6-the-turned-curve-s-stretch-kept
+unaos/libs/cad/brep_core/src/conecyl.rs
+- span: Some((-hi, -lo))
++ span: Some((lo, hi))
+cargo test -p step_core --test half_round_taper
+rc=101 RED; undone, bytes the same (sha256 50f4e471734553d7)
+
+test out_and_back ... FAILED
+thread 'out_and_back' (7034) panicked at unaos/libs/cad/step_core/tests/half_round_taper.rs:37:51:
+narrowing, cut: BadParam("edge parameter range")
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+error: test failed, to rerun pass `-p step_core --test half_round_taper`
+error: 1 target failed:

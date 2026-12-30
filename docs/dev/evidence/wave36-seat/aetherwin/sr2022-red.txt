@@ -1,0 +1,45 @@
+tests/cors_pictures.rs on the tree of 6e0d13c24:
+thread 'a_page_that_comes_with_its_pictures' (8390) panicked at handlers/aether/tests/cors_pictures.rs:248:5:
+assertion `left == right` failed
+  left: "SecurityError,SecurityError,SecurityError,SecurityError\ndone"
+ right: "SecurityError,not shown,read,SecurityError\ndone"
+--
+thread 'cookies_go_by_the_mode' (8419) panicked at handlers/aether/tests/cors_pictures.rs:171:9:
+assertion `left == right` failed: img
+  left: [true, true, true, true, true, true]
+ right: [true, true, true, false, true, true]
+--
+thread 'every_part_of_a_film_needs_leave' (8460) panicked at handlers/aether/tests/cors_pictures.rs:98:9:
+not done:
+null all SecurityError
+null first SecurityError
+--
+thread 'leave_is_asked_and_kept_to' (10928) panicked at handlers/aether/tests/cors_pictures.rs:98:9:
+not done:
+img | no header | none | SecurityError
+img | no header | "anonymous" | SecurityError
+--
+thread 'leave_is_for_who_asked_and_how' (11491) panicked at handlers/aether/tests/cors_pictures.rs:185:13:
+assertion `left == right` failed: img 36705
+  left: "SecurityError\ndone"
+ right: "read\ndone"
+--
+thread 'the_name_is_not_the_leave' (11497) panicked at handlers/aether/tests/cors_pictures.rs:219:5:
+assertion `left == right` failed
+  left: "SecurityError SecurityError SecurityError\nSecurityError SecurityError SecurityError\nSecurityError SecurityError SecurityError\nSecurityError SecurityError SecurityError\ntrue,true,true\ndone"
+ right: "SecurityError error SecurityError\nSecurityError error SecurityError\nSecurityError error SecurityError\nSecurityError error SecurityError\ntrue,true,true\ndone"
+--
+thread 'what_a_worker_and_the_page_itself_give' (11545) panicked at handlers/aether/tests/cors_pictures.rs:266:5:
+assertion `left == right` failed
+  left: "/app/own read\n/app/leave read\n/app/opaque read\nread\nread\nread\ndone"
+ right: "/app/own read\n/app/leave read\n/app/opaque error\nread\nread\nread\ndone"
+test how_long_it_takes ... TIME page seen 482 ms, picture seen 482 ms (median of 15)
+after: test how_long_it_takes ... TIME page seen 395 ms, picture seen 445 ms (median of 15)
+    `-p aether --test cors_pictures`
+test no_cookies_for_what_another_site_sent_back ... FAILED
+thread 'no_cookies_for_what_another_site_sent_back' (26277) panicked at handlers/aether/tests/cors_pictures.rs:198:5:
+assertion `left == right` failed
+  left: [(true, true), (true, true), (true, true), (true, true), (true, false)]
+ right: [(false, true), (true, true), (false, true), (true, true), (true, false)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.87s

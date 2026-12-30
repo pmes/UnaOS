@@ -1356,6 +1356,7 @@ REQUIRE LAST-WITNESS PASS\n";
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../unaos/scripts/specs");
         if !dir.is_dir() {
+            crate::test_fetch::skipped("unaos/scripts/specs is not in this checkout");
             return; // spec corpus not present in this checkout
         }
         let mut seen = 0;

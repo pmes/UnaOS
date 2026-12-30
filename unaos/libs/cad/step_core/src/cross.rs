@@ -38,7 +38,8 @@ fn hermite(c: &dyn Fn(f64) -> (Vec3, Vec3, Vec3), t0: f64, t1: f64, n: usize) ->
 
 /// The spline over [t0, t1] and the largest distance measured from it to the exact curve at the same parameter.
 pub(crate) fn spline(c: &CylCyl, t0: f64, t1: f64, tol: Tol) -> Result<(NurbsCurve, f64), Refusal> {
-    let n = libm::ceil((t1 - t0) / c.piece() * 4.0).max(1.0) as usize;
+    // HALF-ROUND-KEY (SR1935): an open stretch as often as its own pieces.
+    let n = if c.open().is_some() { c.pieces(t0, t1).len() * 4 } else { libm::ceil((t1 - t0) / c.piece() * 4.0).max(1.0) as usize };
     follow(&|t| c.eval(t), t0, t1, n, tol).map_err(|what| Refusal::Unwritable { what })
 }
 
@@ -65,7 +66,7 @@ pub(crate) fn label(off: f64) -> String {
 
 /// CONE-CYL (SR1665): the same of a cylinder's section of a cone.
 pub(crate) fn taper_spline(c: &ConeCyl, t0: f64, t1: f64, tol: Tol) -> Result<(NurbsCurve, f64), Refusal> {
-    let n = libm::ceil((t1 - t0) / c.piece() * 4.0).max(1.0) as usize;
+    let n = if c.span.is_some() { c.pieces(t0, t1).len() * 4 } else { libm::ceil((t1 - t0) / c.piece() * 4.0).max(1.0) as usize }; // HALF-ROUND-KEY (SR1936)
     follow(&|t| c.eval(t), t0, t1, n, tol).map_err(|what| Refusal::Unwritable { what })
 }
 
@@ -78,7 +79,13 @@ fn taper(pts: &[Vec3], s: &[Surface; 2], tol: Tol) -> Result<Curve, String> {
     let cs = match intersect(&s[0], &s[1], tol) {
         Ok(Intersection::Curves(cs)) => cs,
         Ok(_) => return Err(String::from("INTERSECTION_CURVE of a cylinder and a cone that do not cross")),
-        Err(e) => return Err(format!("INTERSECTION_CURVE of a cylinder and a cone: {e:?}")),
+        // HALF-ROUND-KEY (SR1936): a disc set into a taper.
+        Err(e) => match s {
+            [Surface::Cylinder { f, r }, Surface::Cone { f: g, r0, k }] | [Surface::Cone { f: g, r0, k }, Surface::Cylinder { f, r }] if !brep_core::conewalk::sided(f, *r, g, *r0, *k).is_empty() => {
+                brep_core::conewalk::sided(f, *r, g, *r0, *k).into_iter().map(|c| Curve::ConeCyl(Box::new(c))).collect()
+            }
+            _ => return Err(format!("INTERSECTION_CURVE of a cylinder and a cone: {e:?}")),
+        },
     };
     let off = |c: &ConeCyl| pts.iter().map(|p| c.dist(*p)).fold(0.0, f64::max);
     let best = cs
@@ -110,6 +117,11 @@ pub(crate) fn ring_spline(c: &TorusCut, t0: f64, t1: f64, tol: Tol) -> Result<(N
 
 pub(crate) fn ring_label(off: f64) -> String {
     format!("section of a torus; the spline is within {off:.1e} mm of it")
+}
+
+/// BALL-FACE-POLE (SR1933): the same of a round cut beside a ball's middle.
+pub(crate) fn ball_label(off: f64) -> String {
+    format!("section of a ball and a cylinder; the spline is within {off:.1e} mm of it")
 }
 
 /// SPOKE (SR1755): the same of a square round cut's section of a torus.
@@ -208,7 +220,8 @@ pub(crate) fn exact(pts: &[Vec3], s: &[Surface; 2], tol: Tol) -> Result<Curve, S
         return taper(pts, s, tol);
     }
     // CUT-TORUS (SR1722)
-    if matches!(s, [Surface::Torus { .. }, Surface::Plane { .. } | Surface::Cylinder { .. }] | [Surface::Plane { .. } | Surface::Cylinder { .. }, Surface::Torus { .. }]) {
+    // BALL-FACE-POLE (SR1933): or a ball and a cylinder beside its middle.
+    if matches!(s, [Surface::Torus { .. }, Surface::Plane { .. } | Surface::Cylinder { .. }] | [Surface::Plane { .. } | Surface::Cylinder { .. }, Surface::Torus { .. }] | [Surface::Sphere { .. }, Surface::Cylinder { .. }] | [Surface::Cylinder { .. }, Surface::Sphere { .. }]) {
         return ring(pts, s, tol);
     }
     if !s.iter().all(|x| matches!(x, Surface::Cylinder { .. })) {
@@ -217,7 +230,13 @@ pub(crate) fn exact(pts: &[Vec3], s: &[Surface; 2], tol: Tol) -> Result<Curve, S
     let cs = match intersect(&s[0], &s[1], tol) {
         Ok(Intersection::Curves(cs)) => cs,
         Ok(_) => return Err(String::from("INTERSECTION_CURVE of two cylinders that do not cross")),
-        Err(e) => return Err(format!("INTERSECTION_CURVE of two cylinders: {e:?}")),
+        // HALF-ROUND-KEY (SR1935): neither passes through the other; the edge's own points choose among the branches on their open stretches.
+        Err(e) => match s {
+            [Surface::Cylinder { f: f1, r: r1 }, Surface::Cylinder { f: f2, r: r2 }] if !brep_core::cylcyl::sided(f1, *r1, f2, *r2).is_empty() => {
+                brep_core::cylcyl::sided(f1, *r1, f2, *r2).into_iter().map(|c| Curve::CylCyl(Box::new(c))).collect()
+            }
+            _ => return Err(format!("INTERSECTION_CURVE of two cylinders: {e:?}")),
+        },
     };
     let mut best: Option<(f64, CylCyl)> = None;
     for c in cs {

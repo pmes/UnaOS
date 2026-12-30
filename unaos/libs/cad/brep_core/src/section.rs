@@ -9,6 +9,7 @@
 //! its major half-axis leaning along it, and its centre on it. So the ellipse's own parameter IS the angle about the axis, from
 //! where the major axis points, and the height is a cosine: u = u0 +- t, v = v0 + a (f.x . axis) cos t. Every answer is closed form.
 
+use crate::ballcut::{self, Small};
 use crate::curve::{Curve, Frame};
 use crate::conecyl::{self, ConeCyl};
 use crate::conic::ConeFlat;
@@ -98,6 +99,8 @@ pub enum Section {
     Spoke(Spoke),
     /// SLANTED-ROUND (LEDGER SR1813): a slanted round cut's section of a torus, on either (lean.rs).
     Lean(Lean),
+    /// CUT-BALL-FACE (LEDGER SR1930): a circle on a ball face, neither about its axis nor through its poles (ballcut.rs).
+    Ball(Small),
 }
 
 impl Section {
@@ -114,6 +117,14 @@ impl Section {
             Curve::Line { .. } | Curve::Circle { .. } | Curve::Nurbs(_) => None,
         }
     }
+    /// CUT-BALL-FACE (SR1930): the section an edge's curve is on the face `s` reads: on a ball a circle too, one that is neither about its axis nor
+    /// through its poles; on every other face as [`Section::of`].
+    pub fn on_face(c: &Curve, s: &Round) -> Option<Section> {
+        match c {
+            Curve::Circle { f, r } if s.is_ball() && !s.level(c) && !s.rung(c) => Some(Section::Ball(Small { f: *f, r: *r, o: s.f.o, z: s.f.z })),
+            _ => Section::of(c),
+        }
+    }
     pub fn point(&self, t: f64) -> Vec3 {
         match self {
             Section::Cross(c) => c.point(t),
@@ -123,6 +134,7 @@ impl Section {
             Section::Ring(c) => c.point(t),
             Section::Spoke(c) => c.point(t),
             Section::Lean(c) => c.point(t),
+            Section::Ball(c) => c.point(t),
         }
     }
     pub fn param(&self, p: Vec3) -> f64 {
@@ -134,6 +146,7 @@ impl Section {
             Section::Ring(c) => c.param(p),
             Section::Spoke(c) => c.param(p),
             Section::Lean(c) => c.param(p),
+            Section::Ball(c) => c.param(p),
         }
     }
     pub fn arc_dist(&self, t0: f64, t1: f64, p: Vec3) -> f64 {
@@ -145,19 +158,21 @@ impl Section {
             Section::Ring(c) => c.arc_dist(t0, t1, p),
             Section::Spoke(c) => c.arc_dist(t0, t1, p),
             Section::Lean(c) => c.arc_dist(t0, t1, p),
+            Section::Ball(c) => c.arc_dist(t0, t1, p),
         }
     }
     /// [ta, tb] (either order) in pieces a 16-point Gauss rule takes (an ellipse's integrands on a cylinder are cosines: an eighth of
     /// a turn).
     pub(crate) fn pieces(&self, ta: f64, tb: f64) -> Vec<(f64, f64)> {
         match self {
-            Section::Cross(c) => quad::pieces(ta, tb, c.piece()).collect(),
+            Section::Cross(c) => c.pieces(ta, tb),
             Section::Flat(_) => quad::pieces(ta, tb, FRAC_PI_4).collect(),
             Section::Cone(c) => c.pieces(ta, tb),
-            Section::Taper(c) => quad::pieces(ta, tb, c.piece()).collect(),
+            Section::Taper(c) => c.pieces(ta, tb),
             Section::Ring(c) => c.pieces(ta, tb),
             Section::Spoke(c) => quad::pieces(ta, tb, c.piece()).collect(),
             Section::Lean(c) => c.pieces(ta, tb),
+            Section::Ball(c) => c.pieces(ta, tb),
         }
     }
     /// The arc from `ta` to `tb` as a face on `s` reads it. A flat's section of a cone carries that cone; where two countersinks of one
@@ -198,6 +213,7 @@ impl Section {
             Section::Ring(c) => On::Ring(c.on(fr)),
             Section::Spoke(c) => On::Spoke(c.on(fr)),
             Section::Lean(c) => On::Lean(c.on(fr)),
+            Section::Ball(c) => On::Ball(c.on(fr)),
             Section::Flat(c) => On::Flat(FlatOn {
                 c: *c,
                 fr: *fr,
@@ -242,6 +258,7 @@ pub enum On {
     Ring(torcut::On),
     Spoke(spoke::On),
     Lean(lean::On),
+    Ball(ballcut::On),
 }
 
 impl On {
@@ -253,6 +270,7 @@ impl On {
             On::Ring(o) => o.du(ta, t),
             On::Spoke(o) => o.du(ta, t),
             On::Lean(o) => o.du(ta, t),
+            On::Ball(o) => o.du(ta, t),
             On::Flat(o) => o.sigma * (t - ta),
             On::Cone(o) => o.sigma * (t - ta),
         }
@@ -264,6 +282,7 @@ impl On {
             On::Ring(o) => o.v(t),
             On::Spoke(o) => o.v(t),
             On::Lean(o) => o.v(t),
+            On::Ball(o) => o.v(t),
             On::Flat(o) => o.fr.local(o.c.point(t)).2,
             On::Cone(o) => o.fr.local(o.c.point(t)).2,
         }
@@ -276,6 +295,7 @@ impl On {
             On::Ring(o) => o.speed(t),
             On::Spoke(o) => o.speed(t),
             On::Lean(o) => o.speed(t),
+            On::Ball(o) => o.speed(t),
             On::Flat(o) => (o.sigma, o.c.tangent(t).dot(o.fr.z)),
             On::Cone(o) => (o.sigma, o.c.tangent(t).dot(o.fr.z)),
         }
@@ -288,6 +308,7 @@ impl On {
             On::Ring(o) => o.turns(),
             On::Spoke(o) => o.turns(),
             On::Lean(o) => o.turns(),
+            On::Ball(o) => o.turns(),
             On::Flat(_) | On::Cone(_) => Vec::new(),
         }
     }
@@ -299,6 +320,7 @@ impl On {
             On::Ring(o) => o.cross_u(ta, tb, u),
             On::Spoke(o) => o.cross_u(ta, tb, u),
             On::Lean(o) => o.cross_u(ta, tb, u),
+            On::Ball(o) => o.cross_u(ta, tb, u),
             On::Flat(FlatOn { sigma, u0, .. }) | On::Cone(ConeOn { sigma, u0, .. }) => {
                 let (lo, hi) = (ta.min(tb), ta.max(tb));
                 let t = lo + wrap(sigma * (u - u0) - lo);
@@ -314,6 +336,7 @@ impl On {
             On::Ring(o) => o.out(t),
             On::Spoke(o) => o.out(t),
             On::Lean(o) => o.out(t),
+            On::Ball(o) => o.out(t),
             On::Flat(o) => {
                 let (x, y, _) = o.fr.local(o.c.point(t));
                 (o.fr.x * x + o.fr.y * y) * (1.0 / libm::hypot(x, y))
@@ -330,6 +353,7 @@ impl On {
             On::Ring(o) => o.v_range(t0, t1),
             On::Spoke(o) => o.v_range(t0, t1),
             On::Lean(o) => o.v_range(t0, t1),
+            On::Ball(o) => o.v_range(t0, t1),
             On::Flat(_) | On::Cone(_) => {
                 let at = if let On::Cone(o) = self { o.c.tips() } else { [0.0, PI] };
                 let tips = at.into_iter().map(|t| t0 + wrap(t - t0)).filter(|t| *t < t1);

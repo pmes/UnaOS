@@ -1,0 +1,37 @@
+sr1930-1-a-slanted-circle-read-as-level
+unaos/libs/cad/brep_core/src/section.rs
+- if s.is_ball() && !s.level(c)
++ if false && s.is_ball() && !s.level(c)
+cargo test -p brep_core --test ball_cut
+rc=101 RED; undone, bytes the same (sha256 605092d3ba47d26b)
+
+test a_hole_beside_the_middle_is_refused ... FAILED
+test a_hole_through_the_middle_takes_two_caps_and_a_bar ... FAILED
+test a_flat_takes_a_cap_and_a_neck_adds_what_stands_out ... FAILED
+test a_ball_read_as_a_ring_of_no_radius ... FAILED
+test cuts_that_cross_on_the_ball ... FAILED
+test moved_and_mirrored_it_is_the_same ... FAILED
+test near_a_pole_the_margin_is_stated ... FAILED
+test a_circle_a_hair_off_level_or_off_upright_is_read_the_same ... FAILED
+test a_shallow_hole_through_the_middle ... FAILED
+thread 'a_hole_beside_the_middle_is_refused' (26028) panicked at unaos/libs/cad/brep_core/tests/ball_cut.rs:291:38:
+called `Result::unwrap()` on an `Err` value: Unsupported("a cut region that winds about the axis: the cut takes away a full ring of the cylinder face; cut it in two steps, or make the ring a separate revolve")
+thread 'a_hole_through_the_middle_takes_two_caps_and_a_bar' (26029) panicked at unaos/libs/cad/brep_core/tests/ball_cut.rs:106:71:
+90 degrees, r 8, turned 0, 0: Unsupported("a cut region that winds about the axis: the cut takes away a full ring of the cylinder face; cut it in two steps, or make the ring a separate revolve")
+thread 'a_flat_takes_a_cap_and_a_neck_adds_what_stands_out' (26027) panicked at unaos/libs/cad/brep_core/tests/ball_cut.rs:136:95:
+a flat 18 along Vec3 { x: 1.0, y: 0.0, z: 0.0 }, turned 0: NotClosed { edge: Id(2) }
+thread 'a_ball_read_as_a_ring_of_no_radius' (26025) panicked at unaos/libs/cad/brep_core/tests/ball_cut.rs:226:40:
+called `Result::unwrap()` on an `Err` value: CoEdgeCount { edge: Id(7), uses: 3 }
+thread 'cuts_that_cross_on_the_ball' (26031) panicked at unaos/libs/cad/brep_core/tests/ball_cut.rs:162:55:
+called `Result::unwrap()` on an `Err` value: Contact { what: "tangent curves meet", a: Id(7), b: Id(7) }
+thread 'moved_and_mirrored_it_is_the_same' (26032) panicked at unaos/libs/cad/brep_core/tests/ball_cut.rs:323:102:
+called `Result::unwrap()` on an `Err` value: CoEdgeCount { edge: Id(7), uses: 3 }
+thread 'near_a_pole_the_margin_is_stated' (26033) panicked at unaos/libs/cad/brep_core/tests/ball_cut.rs:258:30:
+called `Result::unwrap()` on an `Err` value: CoEdgeCount { edge: Id(7), uses: 3 }
+thread 'a_circle_a_hair_off_level_or_off_upright_is_read_the_same' (26026) panicked at unaos/libs/cad/brep_core/tests/ball_cut.rs:202:9:
+off level by 1.1000000000000001e-9: -4.545727279037237e-7
+thread 'a_shallow_hole_through_the_middle' (26030) panicked at unaos/libs/cad/brep_core/tests/ball_cut.rs:313:31:
+called `Result::unwrap()` on an `Err` value: Unsupported("a cut region that winds about the axis: the cut takes away a full ring of the cylinder face; cut it in two steps, or make the ring a separate revolve")
+test result: FAILED. 0 passed; 9 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+error: test failed, to rerun pass `-p brep_core --test ball_cut`
+error: 1 target failed:

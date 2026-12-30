@@ -974,7 +974,14 @@ fn node_name(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 
 /// The document base URL (HTML §2.4.1): the first `<base href>` of the document, else its URL.
 pub fn base_url(doc: usize) -> String {
-    let url = crate::frame_identity::base_of(page(|p| p.docs.get(&doc).map(|m| m.url.clone())).unwrap_or_else(super::page_url));
+    let url = page(|p| p.docs.get(&doc).map(|m| m.url.clone())).unwrap_or_else(super::page_url);
+    // SR2049: a document without an address of its own has the base of who made it: this engine's own document that of the page
+    // around the frame, which made it; one in a frame of it, that of the document the frame is in; any other none.
+    let url = match url.starts_with("about:") {
+        true if doc == main_doc() => crate::frame_identity::base_of(url),
+        true => super::window::frames::maker_of(doc).map_or(url, base_url),
+        false => url,
+    };
     let base = with_doc(|d| {
         d.query_first(NodeId(doc), |d, i| d.element(i).is_some_and(|e| e.is_html("base") && e.attr("href").is_some()))
             .and_then(|i| d.element(i).and_then(|e| e.attr("href")).map(str::to_string))

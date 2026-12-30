@@ -112,7 +112,7 @@ mod tests {
             .map(Path::new)
             .find(|p| std::fs::metadata(p).map(|m| m.file_type().is_block_device()).unwrap_or(false))
         else {
-            eprintln!("SKIP: no block device node in this container");
+            crate::test_fetch::skipped("no block device node in this container");
             return;
         };
         let canon = dev.canonicalize().unwrap();

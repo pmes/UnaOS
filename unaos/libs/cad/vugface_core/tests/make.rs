@@ -94,3 +94,58 @@ fn a_printed_part_is_drawn_one_layer_in_several() {
     assert_eq!((z.len(), z[0], z[24]), (25, 2000, 50000));
     assert!(beads.iter().all(|q| q.x > 0.0 && q.x < 60.0 && q.y > 0.0 && q.y < 40.0));
 }
+
+/// HELM-CHECKED (SR1962): a check of more than two seconds says so before any of it is done; a short one does not.
+#[test]
+fn a_long_check_says_so_before_it_is_begun() {
+    let mut f = open(&doc("contour-metal"));
+    assert!(f.key("q"));
+    assert_eq!(lines(&f.v).len(), 2, "{}", said(&f)); // the line of the check, and the document's own note
+    let wheel = std::fs::read_to_string(format!("{}/../../../../docs/dev/evidence/wave36-seat/vugmake2/parts/01-hand-wheel-boss.vug", env!("CARGO_MANIFEST_DIR"))).expect("the document");
+    let mut f = open(&wheel);
+    assert!(f.key("q"));
+    let t = said(&f);
+    assert!(t.starts_with("making: checking the program against the stock and the part, 0 percent\nlaying this part out takes more than two seconds, and that stretch cannot be stopped once begun"), "{t}");
+    assert!(f.v.make.take_job().is_some(), "left, not begun");
+}
+
+/// MAKE-SIDES (SR1964): both sides' answers under their names, and the second's path where the part stands in the drawing.
+#[test]
+fn a_document_of_two_sides_says_both_and_draws_both() {
+    let t = std::fs::read_to_string(format!("{}/../../../../docs/dev/evidence/wave36-seat/vugmake2/parts/03-flange-two-sides.vug", env!("CARGO_MANIFEST_DIR"))).expect("the document");
+    let mut f = open(&t);
+    make(&mut f);
+    let s = said(&f);
+    assert!(s.starts_with("the first side:\nchecked: "), "{s}");
+    let i = s.find("\nside back:\nchecked: ").expect("the second side");
+    assert!(s[i..].contains("\nnot checked:\n- the first side is taken to have been run to its end, and the part to be set down for side back just so: "), "{s}");
+    // The seats are cut from below the drawing's plate: their floors at 6, their ways in under 0.
+    use doc_core::make::make_core::Move;
+    let shown = f.v.make.shown.as_ref().unwrap();
+    let cut: Vec<f64> = shown.moves.iter().filter_map(|m| if let Move::Linear { to, .. } = m { Some(to.z) } else { None }).collect();
+    let at = shown.moves.iter().position(|m| *m == Move::Home).expect("between the two");
+    assert!(shown.moves[at..].iter().all(|m| !matches!(m, Move::Arc { .. })) && cut.iter().any(|z| (z - 6.0).abs() < 1e-9));
+    let fast: Vec<f64> = shown.moves[at..].iter().filter_map(|m| if let Move::Rapid { to } = m { Some(to.z) } else { None }).collect();
+    assert!(fast.iter().all(|z| *z <= 0.0) && fast.contains(&-30.0), "{fast:?}");
+    // A step of the second side that is not made is what is said.
+    let mut f = open(&t.replace("tool number=2 kind=flat_end dc=6 ", "tool number=2 kind=flat_end dc=12 "));
+    make(&mut f);
+    assert!(said(&f).starts_with("no program: seats: "), "{}", said(&f));
+}
+
+/// MAKE-THREAD-CUT (SR1968): a lathe's program, its thread's passes among it, is drawn where the part stands in the drawing.
+#[test]
+fn a_thread_is_drawn_on_its_shaft() {
+    let t = std::fs::read_to_string(format!("{}/../../../../docs/dev/evidence/wave36-seat/vugmake2/parts/05-threaded-stud.vug", env!("CARGO_MANIFEST_DIR"))).expect("the document");
+    let mut f = open(&t);
+    make(&mut f);
+    assert!(said(&f).starts_with("checked: 182 moves, "), "{}", said(&f));
+    let shown = f.v.make.shown.as_ref().unwrap();
+    let on: Vec<_> = shown.moves.iter().filter_map(|m| if let doc_core::make::make_core::Move::Thread { to, .. } = m { Some(*to) } else { None }).collect();
+    // The shaft stands up along z, its free end at 42: the passes end at 20.8 on it and come out 2 lower.
+    assert_eq!(on.len(), 38);
+    for (k, q) in on.iter().enumerate() {
+        let r = q.x.hypot(q.y);
+        assert!((q.z - if k % 2 == 0 { 20.8 } else { 18.8 }).abs() < 1e-9 && r > 4.9 && r < 6.3, "{q:?}");
+    }
+}

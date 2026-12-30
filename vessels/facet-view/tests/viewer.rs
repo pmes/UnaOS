@@ -154,3 +154,26 @@ fn savedialog_viewer_save_as() {
     assert_eq!(&std::fs::read(&chosen).unwrap()[1..4], b"PNG", "the chosen file was replaced by the PNG");
     assert!(!dir.path().join("chosen.png.part").exists(), "no .part left behind");
 }
+
+/// SURFACE-LEAVE and WHEEL-NOTCH (LEDGER SR1836, SR1837): neither asks Facet for anything; the scroll does what it did.
+#[test]
+fn surface_facts_ask_for_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("pic.png");
+    std::fs::copy(CARD, &src).unwrap();
+    let mut after = Vec::new();
+    for told in [false, true] {
+        let mut f = facet::Facet::new();
+        let mut v = Viewer::new(src.to_str().unwrap(), Origin::LocalUser("t".into()), (64, 64));
+        let s = v.start();
+        pump(&mut v, &mut f, s);
+        if told {
+            assert!(v.input(&SMessage::SurfaceState { url: facet_view::SURFACE.into(), shown: true, focused: true, pointer: true }).is_empty());
+            assert!(v.input(&SMessage::SurfaceNotch { dx: 0.0, dy: -1.0, surface: 0 }).is_empty());
+        }
+        let asked = v.input(&SMessage::BrowserScroll(0.0, -3.0, 0));
+        assert!(!asked.is_empty());
+        after.push((format!("{asked:?}"), v.title()));
+    }
+    assert_eq!(after[0], after[1]);
+}

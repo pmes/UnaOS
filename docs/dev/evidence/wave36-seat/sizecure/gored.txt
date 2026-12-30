@@ -1,0 +1,243 @@
+GORED poster.rs (SR2076): the file as it was on trunk
+    demux_core --test spans_table paged_is_the_default_and_no_caller_outside_reads_an_empty_accessor: FAILED, naming poster.rs:189 and :190
+    put back, bytes equal: True
+
+SR2077
+GORED strip.rs: ' || info.rate > MAX_RATE' -> ''
+    test a_window_is_held_to_its_bytes ... FAILED
+    test a_sound_of_a_real_rate_is_drawn ... ok
+    test a_strip_ends_at_the_stated_rate ... FAILED
+    RED a_window_is_held_to_its_bytes: signal: 6 (SIGABRT): SIZES file=1048620 B | memory allocation of 34359738336 bytes failed
+    test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.91s
+    error: test failed, to rerun pass `-p thumb_core --test sizes_thumb`
+    reverted, bytes equal: True
+
+SR2077, as it stands (a shorter window)
+GORED strip.rs: 'info.rate.min(MAX_RATE)' -> 'info.rate'
+    test a_window_is_held_to_its_bytes ... FAILED
+    test a_sound_of_a_real_rate_is_drawn ... ok
+    error: test failed, to rerun pass `-p thumb_core --test sizes_thumb`
+    reverted, bytes equal: True
+
+SR2078
+GORED mod.rs: 'piece.len() > cap - body.len()' -> 'false && cap < body.len()'
+    test a_length_that_lies_is_held ... ok
+    test a_page_whose_sheet_never_ends_is_opened ... FAILED
+    test a_long_response_is_refused_at_the_cap ... FAILED
+    test a_response_of_the_whole_cap_is_read ... ok
+    test a_small_response_without_a_length_is_read ... ok
+    test a_page_whose_script_never_ends_is_opened ... FAILED
+    test a_response_that_never_ends_is_refused_at_the_cap ... FAILED
+    test an_answer_to_a_form_that_never_ends_is_refused_at_the_cap ... FAILED
+    test a_page_a_worker_sends_on_that_never_ends_is_refused_at_the_cap ... FAILED
+    RED a_page_whose_sheet_never_ends_is_opened: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 134217728 bytes failed
+    RED a_long_response_is_refused_at_the_cap: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 267591680 bytes failed
+    RED a_page_whose_script_never_ends_is_opened: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 267591680 bytes failed
+    RED a_response_that_never_ends_is_refused_at_the_cap: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 267591680 bytes failed
+    RED an_answer_to_a_form_that_never_ends_is_refused_at_the_cap: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 267591680 bytes failed
+    RED a_page_a_worker_sends_on_that_never_ends_is_refused_at_the_cap: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 134217728 bytes failed
+    test result: FAILED. 3 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.12s
+    error: test failed, to rerun pass `-p aether --test sizes_net`
+    reverted, bytes equal: True
+
+SR2080
+GORED ps.rs: 'explicit.iter().map(|&n| n as u64).sum()' -> 'explicit.iter().fold(0u32, |a, &n| a.wrapping_add(n)) as u64'
+    test a_tile_wider_than_the_picture_is_refused ... FAILED
+    RED a_tile_wider_than_the_picture_is_refused: exit status: 101: SIZES file=102 B | thread 'a_tile_wider_than_the_picture_is_refused' (25946) panicked at unaos/libs/media/hevc_core/src/ps.rs:1068:29: | attempt to add with overflow
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.01s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED decoder.rs: '|d| !d.pic.same_shape(&pic)' -> '|_| false'
+    test a_reference_of_another_format_is_refused ... FAILED
+    RED a_reference_of_another_format_is_refused: exit status: 101: SIZES file=1153 B | thread 'a_reference_of_another_format_is_refused' (26244) panicked at unaos/libs/media/hevc_core/src/inter.rs:577:43: | min > max. min = 0, max = -1
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.03s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED ps.rs: 'if !(-74..=25).contains(&qp)' -> 'if false'
+    test a_quantiser_past_its_range_is_refused ... FAILED
+    RED a_quantiser_past_its_range_is_refused: exit status: 101: SIZES file=89 B | thread 'a_quantiser_past_its_range_is_refused' (26359) panicked at unaos/libs/media/hevc_core/src/ps.rs:920:17: | attempt to add with overflow
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.02s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED inter.rs: '== h264_core::ChromaFormat::Mono { 1 }' -> '== h264_core::ChromaFormat::Mono { 3 }'
+    test a_grey_p_picture_is_decoded ... FAILED
+    RED a_grey_p_picture_is_decoded: exit status: 101: SIZES file=1123 B | thread 'a_grey_p_picture_is_decoded' (26485) panicked at unaos/libs/media/hevc_core/src/inter.rs:577:43: | min > max. min = 0, max = -1
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.02s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED ps.rs: 'ue_max(&mut r, 4, "log2_parallel_merge_level_minus2")? + 2' -> 'r.ue() + 2'
+    test a_parameter_past_its_range_is_refused ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED decoder.rs: '(o.max_num_reorder_pics.min(MAX_DPB), latency, o.max_dec_pic_buffering_minus1.mi' -> '(o.max_num_reorder_pics, latency, o.max_dec_pic_buffering_mi'
+    test a_reorder_depth_past_the_dpb_does_not_keep_every_picture ... FAILED
+    RED a_reorder_depth_past_the_dpb_does_not_keep_every_picture: exit status: 101: SIZES file=565 B | thread 'a_reorder_depth_past_the_dpb_does_not_keep_every_picture' (6537) panicked at unaos/libs/media/hevc_core/tests/sizes_hevc.rs:497:9: | they leave as others come
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.02s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED dpb.rs: 'let far = p as i64 + poc as i64 - cycle as i64 * max_lsb as i64 - (poc & (max_ls' -> 'let far = (p + poc - cycle * max_lsb - (poc & (max_lsb - 1))'
+    test a_long_term_picture_past_every_stream_is_refused ... FAILED
+    RED a_long_term_picture_past_every_stream_is_refused: exit status: 101: SIZES file=182 B | thread 'a_long_term_picture_past_every_stream_is_refused' (6776) panicked at unaos/libs/media/hevc_core/src/dpb.rs:145:38: | attempt to multiply with overflow
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.02s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED slice.rs: '                if r.overran() {\n                    return Err(Error::Truncated' -> '                if false {\n                    return Err(Er'
+    test a_header_is_not_read_past_its_bytes ... FAILED
+    RED a_header_is_not_read_past_its_bytes: HANG, stopped after 10 s: SIZES file=1140047 B
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 10.01s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED decoder.rs: 'if (poc as i64).abs() > MAX_POC' -> 'if false'
+    test decoder::hevcbudget_tests::a_picture_order_past_every_stream_is_refused ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+    error: test failed, to rerun pass `-p hevc_core --lib`
+    reverted, bytes equal: True
+GORED ctu.rs: 'abs as u64 <= 3u64 << rice' -> 'abs <= 3 * (1 << rice)'
+    test ctu::a_rice_parameter_of_31_has_a_next ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+    error: test failed, to rerun pass `-p hevc_core --lib`
+    reverted, bytes equal: True
+GORED ps.rs: '            if r.overran() {\n                return Err(Error::Truncated); // 1,' -> '            if false {\n                return Err(Error::Tru'
+    test a_header_is_not_read_past_its_bytes ... FAILED
+    RED a_header_is_not_read_past_its_bytes: HANG, stopped after 10 s: SIZES file=1140047 B
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 10.02s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED decoder.rs: 'self.dpb.meter.picture(sps.width, sps.height)?;' -> ''
+    test a_long_term_picture_past_every_stream_is_refused ... ok
+    test a_picture_past_every_level_is_refused ... FAILED
+    RED a_picture_past_every_level_is_refused: signal: 6 (SIGABRT): SIZES file=86 B | memory allocation of 536870912 bytes failed
+    test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 1.26s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED dpb.rs: 'self.meter.hold(self.bytes(), more)?;' -> ''
+    test missing_references_are_held_to_the_budget ... FAILED
+    RED missing_references_are_held_to_the_budget: signal: 6 (SIGABRT): SIZES file=88 B | memory allocation of 4177920 bytes failed
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.25s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED decoder.rs: '        self.dpb.meter.spend((w * h) as u64 * (PASSES + self.dpb.forward.len() a' -> ''
+    test a_film_of_small_pictures_ends ... FAILED
+    RED a_film_of_small_pictures_ends: HANG, stopped after 60 s: SIZES file=280071 B
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 60.02s
+    error: test failed, to rerun pass `-p hevc_core --test sizes_hevc`
+    error: 1 target failed:
+    reverted, bytes equal: True
+GORED budget.rs: '            self.over = true;' -> ''
+    test budget::the_count_is_one_for_the_whole_film ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+    error: test failed, to rerun pass `-p hevc_core --lib`
+    reverted, bytes equal: True
+
+SR2081
+GORED image.rs: 'hevc_core::Budget { max_pixels: MAX_PIXELS as u64, ..hevc_core::Budget::for_host' -> 'hevc_core::Budget::for_host()'
+    test the_small_picture_is_decoded ... ok
+    test a_picture_past_the_pixels_is_refused_before_it_is_made ... FAILED
+    RED a_picture_past_the_pixels_is_refused_before_it_is_made: signal: 6 (SIGABRT): SIZES file=649 B | memory allocation of 135266304 bytes failed
+    test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+    error: test failed, to rerun pass `-p gneiss_pal --test sizes_heic`
+    reverted, bytes equal: True
+
+SR2082
+GORED threemf.rs: '            meter.part(mesh.positions.len(), mesh.triangles.len())?;\n' -> ''
+    test a_part_of_parts_is_bounded ... FAILED
+    test a_chain_of_parts_does_not_end_the_stack ... ok
+    RED a_part_of_parts_is_bounded: exit status: 101: SIZES file=381 B | thread 'a_part_of_parts_is_bounded' (2385) panicked at unaos/libs/cad/mesh_core/tests/sizes_mesh.rs:38:9: | assertion `left == right` failed |   left: Err(Over(Work)) |  right: Err(Over(Parts))
+    test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 2.76s
+    error: test failed, to rerun pass `-p mesh_core --test sizes_mesh`
+    reverted, bytes equal: True
+GORED threemf.rs: 'if stack.len() == MAX_DEPTH {' -> 'if false {'
+    test a_chain_of_parts_does_not_end_the_stack ... FAILED
+    RED a_chain_of_parts_does_not_end_the_stack: signal: 6 (SIGABRT): SIZES file=534211 B | thread 'a_chain_of_parts_does_not_end_the_stack' (2486) has overflowed its stack | fatal runtime error: stack overflow, aborting
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 1.85s
+    error: test failed, to rerun pass `-p mesh_core --test sizes_mesh`
+    reverted, bytes equal: True
+GORED threemf.rs: '    meter.work(crate::budget::VISIT)?;\n' -> ''
+    test an_element_of_nothing_is_not_counted ... ok
+    test parts_of_nothing_are_counted ... FAILED
+    RED parts_of_nothing_are_counted: HANG, stopped after 30 s: SIZES file=393 B
+    test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 30.02s
+    error: test failed, to rerun pass `-p mesh_core --test sizes_mesh`
+    reverted, bytes equal: True
+GORED ply.rs: 'if el.props.is_empty() {' -> 'if false {'
+    test an_element_of_nothing_is_not_counted ... FAILED
+    RED an_element_of_nothing_is_not_counted: HANG, stopped after 5 s: SIZES file=158 B
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 5.02s
+    error: test failed, to rerun pass `-p mesh_core --test sizes_mesh`
+    reverted, bytes equal: True
+
+SR2083
+GORED read.rs: '        self.meter.visit(i.records().len())?;\n' -> ''
+    test a_list_of_the_same_thing_is_bounded ... FAILED
+    RED a_list_of_the_same_thing_is_bounded: signal: 6 (SIGABRT): SIZES file=65846 B | memory allocation of 32768 bytes failed
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 7.98s
+    error: test failed, to rerun pass `-p step_core --test sizes_step`
+    reverted, bytes equal: True
+GORED p21.rs: '        if depth > MAX_DEPTH {\n            return Err(self.err("nesting deeper t' -> '        if false {\n            return Err(self.err("nesting '
+    test a_type_of_types_does_not_end_the_stack ... FAILED
+    RED a_type_of_types_does_not_end_the_stack: signal: 6 (SIGABRT): SIZES file=305890 B | thread 'a_type_of_types_does_not_end_the_stack' (7971) has overflowed its stack | fatal runtime error: stack overflow, aborting
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.01s
+    error: test failed, to rerun pass `-p step_core --test sizes_step`
+    reverted, bytes equal: True
+GORED read.rs: '        self.meter.work(n * point_steps(c))?;\n' -> ''
+    test a_long_spline_is_not_followed_by_its_square ... FAILED
+    RED a_long_spline_is_not_followed_by_its_square: HANG, stopped after 20 s: SIZES file=2695020 B
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 20.23s
+    error: test failed, to rerun pass `-p step_core --test sizes_step`
+    reverted, bytes equal: True
+
+SR2084
+GORED tiff.rs: 'if stored > (b.len() as u64).saturating_mul(4).saturating_add(SHARED) {' -> 'if false {'
+    test a_strip_of_one_byte_does_not_inflate_half_a_gigabyte ... FAILED
+    RED a_strip_of_one_byte_does_not_inflate_half_a_gigabyte: exit status: 101: SIZES file=3266119 B | thread 'a_strip_of_one_byte_does_not_inflate_half_a_gigabyte' (11267) panicked at unaos/libs/media/still_core/tests/sizes_still.rs:80:9: | assertion `left == right` failed |   left: Err(TooLarge) |  ri
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.20s
+    error: test failed, to rerun pass `-p still_core --test sizes_still`
+    reverted, bytes equal: True
+GORED tiff.rs: 'p.w as u64 * p.h as u64 > budget.max_pixels || holds(b)? > budget.max_bytes || p' -> 'p.w as u64 * p.h as u64 > budget.max_pixels || holds(b)? > b'
+    test a_picture_is_held_to_each_limit ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.12s
+    error: test failed, to rerun pass `-p still_core --test sizes_still`
+    reverted, bytes equal: True
+GORED tiff.rs: 'p.undo(d, h, row)?' -> 'p.undo(d, if find(&p.e, 324).is_some() { p.th } else { h }, '
+    test a_tile_is_not_sixty_million_times_the_picture ... FAILED
+    RED a_tile_is_not_sixty_million_times_the_picture: exit status: 101: SIZES file=438889 B | thread 'a_tile_is_not_sixty_million_times_the_picture' (11377) panicked at unaos/libs/media/still_core/tests/sizes_still.rs:87:9: | assertion `left == right` failed: the padding is not undone |   left: Err(Out
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.04s
+    error: test failed, to rerun pass `-p still_core --test sizes_still`
+    reverted, bytes equal: True
+
+SR2085
+GORED read.rs: '.min(cd.len() / CENTRAL_LEN)' -> ''
+    test a_stated_count_takes_no_memory ... FAILED
+    RED a_stated_count_takes_no_memory: signal: 6 (SIGABRT): SIZES file=22 B | memory allocation of 3145632 bytes failed
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.01s
+    error: test failed, to rerun pass `-p zip_core --test sizes_zip`
+    reverted, bytes equal: True
+GORED read.rs: '        if self.size > max {' -> '        if false {'
+    test an_entry_is_read_in_its_room ... FAILED
+    RED an_entry_is_read_in_its_room: signal: 6 (SIGABRT): SIZES file=1133 B | memory allocation of 4194304 bytes failed
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.09s
+    error: test failed, to rerun pass `-p zip_core --test sizes_zip`
+    reverted, bytes equal: True
+GORED read.rs: 'self.size.min(self.compressed.len() as u64 * 4) as usize' -> 'self.size.min(1 << 26) as usize'
+    test a_stated_size_takes_no_memory ... FAILED
+    RED a_stated_size_takes_no_memory: signal: 6 (SIGABRT): SIZES file=112 B | memory allocation of 67108864 bytes failed
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.02s
+    error: test failed, to rerun pass `-p zip_core --test sizes_zip`
+    reverted, bytes equal: True
+
+SR2086 (the tests were run on the file before the cure, which is the cure taken out)
+    test heif::tests::sizes_a_grids_pieces_are_counted ... FAILED      left: Err(NoPicture)  right: Err(TooLarge)
+    RED a_grid_is_counted_before_its_tiles: HANG, stopped after 20 s: SIZES file=8571 B
+    after the cure: both ok

@@ -474,6 +474,7 @@ seat. Peter's own words are never paraphrased here: they live verbatim in
   looking present, while a COUNT or a non-empty log can. Enforcer: `ladder_tail_check` in
   `unaos/arroyo` (LADDER-TAIL), exit 5 = no verdict, with a census line naming the furthest rung
   reached; go-red is a short wall, go-green a sufficient one, both on the same tree.
+- **A TEST THAT DID NOT RUN IS NEVER A PASSED ONE** (2026-12-29, SR10581): a test that finds it cannot judge says `NOT RUN <crate>::<test>: <reason>` by `unaos/libs/test_fetch.rs`, and says it only when something other than the code under test shows what is missing (a file, `fc-list`, a socket); a count is `passed= not_run= failed=`. Enforcer: `./arroyo host-tests`, which counts a test that says so apart from the passed, gives no total without naming a crate it could not count, and refuses a folder with a `#[test]` that no run reaches. A test that skips in silence, or gives a wrong reason, it cannot see: that is the reviewer's.
 - **THE BANNER AND THE ARTIFACT MUST AGREE, and an unarmed family certifies nothing** (orin,
   2026-09-13). `⚡ kernel features:` states what cargo was handed; only `LC_ALL=C grep -a -o -F` on
   the BUILT ELF states what is in the image. A DONE gate that says "build `UNAOS_TEGRA=1`, certify

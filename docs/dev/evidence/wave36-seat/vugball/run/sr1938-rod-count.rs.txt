@@ -1,0 +1,51 @@
+// The connecting rod of the fourth ten with its roots of 6 (vugball/parts/06-connecting-rod.vug), got from the drawing alone: rustc -O, no crate of ours. The solid
+// is vugcross/run/fourth-ten-count.rs.txt's, whose clause for the roots was open on one side and was not used there; here it is drawn anew; 40 million points, or as many as asked, of a Kronecker sequence in the box x -22 to 113, y +-22, z +-10. And the roots by hand:
+// the corner between the web's side, the eye and the ball of 6, a polygon less a sector and the eye's bow.
+fn h(a: f64, b: f64) -> f64 { a.hypot(b) }
+fn rod(x: f64, y: f64, z: f64) -> bool {
+    let (a, b) = (h(x, y), h(x - 100.0, y)); let az = z.abs(); let ya = y.abs();
+    if a < 16.0 || b < 8.0 || az > 10.0 { return false }
+    let eye = |r: f64, big: f64| r < big && !(r > big - 1.0 && az > 9.0 && h(r - big + 1.0, az - 9.0) > 1.0);
+    let l = h(100.0, 5.0); let n = (5.0 / l, 100.0 / l); let c0 = n.1 * 14.0;
+    let out = x * n.0 + ya * n.1 - c0; // out from the web's side
+    let web = az < 6.0 && x > 0.0 && x < 100.0 && out < 0.0;
+    // The root: within the four corners edge, foot, the ball's middle, its touch on the eye; outside the eye and the ball.
+    let (up, on) = (c0 + 6.0, ((28.0f64).powi(2) - (c0 + 6.0).powi(2)).sqrt());
+    let p = (x * n.1 - ya * n.0, x * n.0 + ya * n.1);
+    let q = [((484.0 - c0 * c0).sqrt(), c0), (on, c0), (on, up), (on * 22.0 / 28.0, up * 22.0 / 28.0)];
+    let inside = (0..4).all(|i| { let (u, v) = (q[i], q[(i + 1) % 4]); (v.0 - u.0) * (p.1 - u.1) - (v.1 - u.1) * (p.0 - u.0) >= 0.0 });
+    let root = az < 6.0 && inside && a >= 22.0 && h(p.0 - on, p.1 - up) > 6.0;
+    if !(eye(a, 22.0) || eye(b, 13.0) || web || root) { return false }
+    if az > 2.0 && x > 34.0 && x < 78.0 {
+        let m = h(44.0, 2.5); let side = (8.0 - 2.5 / 44.0 * (x - 34.0) - ya) * 44.0 / m; // in from the pocket's side
+        if side > 0.0 {
+            // Corners of 2: its centre 2 from the end and from the side.
+            let t = |e: f64, s0: f64, ex: f64| -> bool { let _ = s0; let cx = 34.0 + ex; let cx = if e > 0.0 { cx } else { 78.0 - ex }; let cy = 8.0 - 2.5 / 44.0 * (cx - 34.0) - 2.0 * m / 44.0;
+                // Past the corner's centre both ways, and further than 2 from it.
+                let (dx, dy) = (x - cx, ya - cy); let (sx, sy) = (2.5 / m, 44.0 / m); let up = dx * sx + dy * sy; let to = dx * -e; let on = dx * sy - dy * sx; let _ = up;
+                to > 0.0 && (if e > 0.0 { on < 0.0 } else { on > 0.0 }) && dy > 0.0 && h(dx, dy) > 2.0 };
+            if !(t(1.0, 0.0, 2.0) || t(-1.0, 0.0, 2.0)) { return false }
+        }
+    }
+    let q = 0.5f64.sqrt(); let (px, pz) = (x + 24.0, z - 14.0); let s = q * (px - pz); !(s > 0.0 && s < 14.0 && h(y, q * (px + pz)) < 1.5)
+}
+fn main() {
+    let (g1, g2, g3) = (0.8191725133961645f64, 0.6710436067037893f64, 0.5497004779019703f64);
+    let n: u64 = std::env::args().nth(1).map_or(40_000_000, |s| s.parse().unwrap());
+    let hits = (0..n).filter(|&i| {
+        let at = |g: f64| (0.5 + i as f64 * g).fract();
+        rod(at(g1) * 135.0 - 22.0, at(g2) * 44.0 - 22.0, at(g3) * 20.0 - 10.0)
+    }).count();
+    println!("counted {:.3}", 135.0 * 44.0 * 20.0 * hits as f64 / n as f64);
+    // The web's side stands c0 from the eye's middle; along it, s and up from it.
+    let c0 = 14.0 * 100.0 / h(100.0, 5.0);
+    let c = (((28.0f64).powi(2) - (c0 + 6.0).powi(2)).sqrt(), c0 + 6.0);
+    let (e, a, t) = (((484.0 - c0 * c0).sqrt(), c0), (c.0, c0), (c.0 * 22.0 / 28.0, c.1 * 22.0 / 28.0));
+    let q = [e, a, c, t];
+    let poly = (0..4).map(|i| q[i].0 * q[(i + 1) % 4].1 - q[i].1 * q[(i + 1) % 4].0).sum::<f64>().abs() / 2.0;
+    // The ball's sector, from straight down to the way to the eye's middle; and the eye's bow.
+    let w = c.0.atan2(c.1);
+    let u = t.1.atan2(t.0) - e.1.atan2(e.0);
+    let corner = poly - 18.0 * w - 242.0 * (u - u.sin());
+    println!("the two roots {:.9}", 24.0 * corner);
+}

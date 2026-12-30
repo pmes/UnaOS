@@ -1,0 +1,55 @@
+at first entries: {B}/f?secret=1,0,0,0,0,0,0,0,0,0,, {B}/go,0,0,0,0,0,0,0,0,0,, {B}/none,0,0,0,0,0,0,0,0,0,, {C}/f?quiet,0,0,0,0,0,0,0,0,0,, {C}/f?told,0,0,0,0,0,0,0,0,0,,
+at first history: true
+at first i its address: SecurityError
+at first i its document: null
+at first i its history: SecurityError
+at first i src: {B}/f?secret=1
+at first n its address: SecurityError
+at first n its document: null
+at first n its history: SecurityError
+at first n src: {B}/none
+at first r its address: SecurityError
+at first r its document: null
+at first r its history: SecurityError
+at first r src: {B}/go
+at first the loads: {"i":1,"r":1,"n":1,"q":1,"u":1}
+at {B} ?secret=1 ancestors: {A}
+at {B} ?secret=1 name: given
+at {B} ?secret=1 navigation: [[0,"navigate"]]
+at {B} ?secret=1 referrer: {A}/
+at {B} ?where=secret ancestors: {A}
+at {B} ?where=secret name: 
+at {B} ?where=secret navigation: [[1,"navigate"]]
+at {B} ?where=secret referrer: {A}/
+at {C} ?arrived ancestors: {A}
+at {C} ?arrived name: a secret of B
+at {C} ?arrived navigation: [[0,"navigate"]]
+at {C} ?arrived referrer: {B}/
+at {C} ?quiet ancestors: {A}
+at {C} ?quiet name: 
+at {C} ?quiet navigation: [[0,"navigate"]]
+at {C} ?quiet referrer: 
+at {C} ?told ancestors: {A}
+at {C} ?told name: 
+at {C} ?told navigation: [[0,"navigate"]]
+at {C} ?told referrer: {A}/top
+at {C} reads the page before: {C}/f?arrived
+at {C} state: null
+later entries: {B}/f?secret=1,0,0,0,0,0,0,0,0,0,, {B}/go,0,0,0,0,0,0,0,0,0,, {B}/none,0,0,0,0,0,0,0,0,0,, {C}/f?quiet,0,0,0,0,0,0,0,0,0,, {C}/f?told,0,0,0,0,0,0,0,0,0,,
+later history: true
+later i its address: SecurityError
+later i its document: null
+later i its history: SecurityError
+later i src: {B}/f?secret=1
+later n its address: SecurityError
+later n its document: null
+later n its history: SecurityError
+later n src: {B}/none
+later r its address: SecurityError
+later r its document: null
+later r its history: SecurityError
+later r src: {B}/go
+later the loads: {"i":2,"r":1,"n":1,"q":1,"u":1}
+of whom: {A}
+the name in what the page put there: a secret of B
+the page of an error: ran

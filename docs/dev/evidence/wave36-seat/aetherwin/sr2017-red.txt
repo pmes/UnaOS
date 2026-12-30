@@ -1,0 +1,22 @@
+    `-p aether --test player_reach`
+test what_is_refused_is_an_error_and_says_nothing_of_the_file ... FAILED
+test a_page_that_is_a_file_has_its_films ... FAILED
+test a_page_of_the_web_asks_the_player_for_no_file has been running for over 60 seconds
+test a_page_of_the_web_asks_the_player_for_no_file ... FAILED
+thread 'what_is_refused_is_an_error_and_says_nothing_of_the_file' (3834) panicked at handlers/aether/tests/player_reach.rs:72:9:
+assertion `left == right` failed: data:text/html,x /etc/passwd
+  left: "loadstart|||2|0|0|NotAllowedError"
+ right: "loadstart,error|4|MEDIA_ELEMENT_ERROR: Format error|3|0|0|NotSupportedError"
+thread 'a_page_that_is_a_file_has_its_films' (3833) panicked at handlers/aether/tests/player_reach.rs:84:5:
+assertion `left == right` failed
+  left: ["MediaPoster { url: \"file:///home/u/film.webm\" }", "MediaPoster { url: \"mediasource:/x\" }"]
+ right: ["MediaPoster { url: \"file:///home/u/film.webm\" }", "MediaPoster { url: \"file:///home/u/other.webm\" }"]
+    `-p aether --test player_reach`
+test an_address_without_a_base_is_none ... FAILED
+test a_page_that_is_a_file_has_its_films ... ok
+thread 'an_address_without_a_base_is_none' (29688) panicked at handlers/aether/tests/player_reach.rs:91:13:
+assertion `left == right` failed: "data:text/html,x" "/F"
+  left: "/F"
+ right: ""
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.07s

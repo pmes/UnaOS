@@ -1,0 +1,19 @@
+an engine nobody told is in front | RED an_engine_is_in_front_until_told | ok 0 | restored True
+a page loaded behind starts there | RED a_page_hears_that_it_goes_and_comes | ok 0 | restored True
+a frame made behind starts there | RED a_frame_hears_and_goes_on | ok 0 | restored True
+a frame does not forget its field | RED a_frame_hears_and_goes_on | ok 0 | restored True
+hasFocus() behind | RED a_page_hears_that_it_goes_and_comes | ok 0 | restored True
+a document in no window | RED an_engine_is_in_front_until_told | ok 0 | restored True
+timers wait | RED timers_run_once_a_second_behind | ok 0 | restored True
+no timer is lost | RED timers_run_once_a_second_behind | ok 0 | restored True
+no animation frame, the frame loop alone | NOT RED (the pass itself refuses too) | ok 1 | restored True
+no animation frame, both guards out | RED timers_run_once_a_second_behind | ok 0 | restored True
+a thread knows when a timer may run | RED a_frames_thread_sleeps | ok 0 | restored True
+a thread sleeps longer | RED a_frames_thread_sleeps | ok 0 | restored True
+sound: playing | RED timers_go_on_while_it_sounds | ok 0 | restored True
+sound: not held | RED timers_go_on_while_it_sounds | ok 0 | restored True
+sound: not muted | RED timers_go_on_while_it_sounds | ok 0 | restored True
+sound: not turned down | RED timers_go_on_while_it_sounds | ok 0 | restored True
+sound: heard | RED timers_go_on_while_it_sounds | ok 0 | restored True
+full screen behind | RED behind_nothing_of_the_persons_act_is_left | ok 0 | restored True
+what was typed is said | RED a_field_goes_on_where_it_was | ok 0 | restored True

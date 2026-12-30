@@ -6,6 +6,9 @@
 // responder on the loopback (legacy unicast: the same road the real 224.0.0.251 question takes), silence said
 // `found: none`, and the card's squawk row. Nothing here dials or posts to the bus.
 
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
+
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
@@ -176,7 +179,7 @@ fn the_walk_reads_aaaa_beside_a() {
 #[test]
 fn the_v6_socket_road_collects_a_loopback_responders_answer() {
     let Ok(responder) = UdpSocket::bind("[::1]:0") else {
-        eprintln!("skip: no IPv6 loopback");
+        test_fetch::skipped(&format!("no IPv6 loopback"));
         return;
     };
     responder.set_read_timeout(Some(Duration::from_secs(5))).unwrap();

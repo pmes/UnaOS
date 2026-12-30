@@ -21,7 +21,8 @@
 //!   gates the loader calls, the navigation headers, and [`may_embed`] (X-Frame-Options + frame-ancestors)
 //!   for AETHERFRAMES.
 
-pub mod address; #[cfg(test)] mod space_tests; pub mod cors; pub mod frame_load; pub mod hop; pub mod initiator;
+pub mod address; #[cfg(test)] mod space_tests; pub mod cors; pub mod frame_load; pub mod hop; pub mod initiator; pub mod notice;
+pub mod reach;
 pub mod csp;
 pub mod mixed;
 pub mod origin;
@@ -161,6 +162,8 @@ pub struct DocHeaders {
     pub referrer_policy: ReferrerPolicy,
     pub endpoints: Vec<(String, String)>,
     pub sandboxed: bool,
+    /// What the policies' `sandbox` leaves it: the strictest of each where there are several.
+    pub sandbox: Option<crate::frames::Sandbox>,
 }
 
 fn pending_headers() -> &'static Mutex<HashMap<String, DocHeaders>> {
@@ -198,7 +201,11 @@ pub fn set_document_headers(url: &str, headers: &[(String, String)]) {
             _ => {}
         }
     }
-    h.sandboxed = h.csp.iter().any(|p| !p.report_only && p.get("sandbox").is_some_and(|l| !l.iter().any(|t| t.eq_ignore_ascii_case("allow-same-origin"))));
+    h.sandbox = frame_load::sandbox_of(&h.csp);
+    if h.sandbox.is_some_and(|s| !s.scripts) {
+        h.csp.push(csp::Policy::parse("script-src 'none'", false, false)); // SR2020: by the one rule every script road asks
+    }
+    h.sandboxed = h.sandbox.is_some_and(|s| !s.same_origin);
     if let Ok(mut m) = pending_headers().lock() {
         if m.len() > 64 {
             m.clear();
@@ -215,6 +222,10 @@ pub struct Came {
     headers: DocHeaders,
     /// The class of the address it was fetched from (SR1893).
     space: Option<address::Space>,
+    /// What it and the frames in it were refused of the person's own (SR1948).
+    refused: notice::Refused,
+    /// AETHER-TOP-SANDBOX (LEDGER SR2020): the origin of a document that its own policy leaves without one, and its name.
+    nobody: Option<(Origin, String)>,
 }
 
 impl Came {
@@ -222,14 +233,22 @@ impl Came {
     pub(crate) fn of(url: &str) -> Came {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let headers = pending_headers().lock().ok().and_then(|m| m.get(url.split('#').next().unwrap_or(url)).cloned()).unwrap_or_default();
-        let space = address::arrived().or_else(|| crate::frame_identity::get().and_then(|i| i.space));
-        Came { id: N.fetch_add(1, std::sync::atomic::Ordering::Relaxed), headers, space }
+        let (me, arrived) = (crate::frame_identity::get(), address::arrived());
+        let space = arrived.0.or_else(|| me.as_ref().and_then(|i| i.space));
+        let refused = me.map_or(arrived.1, |i| i.refused);
+        let nobody = headers.sandboxed.then(|| (Origin::opaque(), crate::frames::nobody()));
+        Came { id: N.fetch_add(1, std::sync::atomic::Ordering::Relaxed), headers, space, refused, nobody }
     }
 }
 
 /// This thread's document (number 0: no script engine has one).
 fn came() -> std::rc::Rc<Came> {
     crate::js::page(|p| p.came.clone()).unwrap_or_default()
+}
+
+/// The record of what this thread's document was refused, for a frame in it.
+pub(crate) fn refused_record() -> notice::Refused {
+    came().refused.clone()
 }
 
 /// Where this thread's document came from, when that is known.
@@ -240,6 +259,25 @@ pub(crate) fn page_space() -> Option<address::Space> {
 /// Whether the page's own policy leaves it without an origin.
 pub(crate) fn page_sandboxed() -> bool {
     came().headers.sandboxed
+}
+
+/// The origin such a page has instead, and the name it is compared by.
+pub(crate) fn page_nobody() -> Option<(Origin, String)> {
+    came().nobody.clone()
+}
+
+/// The document of the tab came: its frames are in its sandbox, and it is what its policy leaves it (SR2020). A frame's own is what
+/// the page around it says (`frame_identity`).
+pub(crate) fn enter_sandbox() {
+    let (sandbox, nobody) = (came().headers.sandbox, page_nobody());
+    if !crate::frame_identity::is_frame() {
+        crate::frames::update(crate::frames::TOP, |c| {
+            c.sandbox = sandbox;
+            if let Some((_, name)) = nobody {
+                c.origin = name;
+            }
+        });
+    }
 }
 
 #[derive(Default)]
@@ -402,6 +440,8 @@ pub struct RequestContext {
     pub policies: Arc<csp::PolicyList>,
     /// Where the client's document came from, when that is known (SR1893).
     pub space: Option<address::Space>,
+    /// Where a refusal by the address rule is noted: the client's document's record (SR1948).
+    pub refused: notice::Refused,
     /// For a request for a document: where it is found.
     pub found: address::Found,
 }
@@ -422,6 +462,7 @@ impl RequestContext {
             integrity: String::new(),
             policies: Arc::new(csp::PolicyList::default()),
             space: None,
+            refused: Default::default(),
             found: Default::default(),
         }
     }
@@ -449,6 +490,7 @@ impl RequestContext {
             integrity: String::new(),
             policies,
             space: page_space(),
+            refused: refused_record(),
             found: Default::default(),
             client_url: url,
         }
@@ -479,6 +521,7 @@ impl RequestContext {
             integrity: String::new(),
             policies,
             space: page_space(),
+            refused: refused_record(),
             found: Default::default(),
             client_url: url,
         }
@@ -805,6 +848,9 @@ pub fn style_element_allowed(el: usize, text: &str) -> bool {
 /// mixed content (`style` is blockable), then `style-src-elem` for the URL (a nonce on the link
 /// admits it). The URL to fetch, or None when refused.
 pub fn stylesheet_url(el: Option<usize>, url: &str) -> Option<String> {
+    if !reach::page_may_name(url, reach::Road::Other) {
+        return None; // SR2044
+    }
     let Some(p) = current_policies() else { return Some(url.to_string()) };
     let client = DOC.with(|d| d.borrow().url.clone());
     let url = match mixed::check(&client, url, "style", p.upgrade_insecure(), p.block_all_mixed()) {
@@ -838,6 +884,9 @@ pub fn stylesheet_integrity_ok(el: usize, url: &str, text: &str, eligible: bool)
 /// `media-src`. The URL to fetch, or None when refused. Callable from any thread (a refusal off the
 /// page thread is queued for [`drain`]).
 pub fn subresource_url(url: &str, destination: &str) -> Option<String> {
+    if !reach::page_may_name(url, reach::Road::Other) {
+        return None; // SR2044
+    }
     let Some(p) = current_policies() else { return Some(url.to_string()) };
     let client = DOC.with(|d| d.borrow().url.clone());
     let url = match mixed::check(&client, url, destination, p.upgrade_insecure(), p.block_all_mixed()) {
@@ -942,6 +991,7 @@ pub struct LoadPolicy {
     sandboxed: bool,
     /// Where the document was found (SR1893).
     pub(crate) space: Option<address::Space>,
+    pub(crate) refused: notice::Refused,
 }
 
 impl LoadPolicy {
@@ -972,7 +1022,7 @@ impl LoadPolicy {
         if headers.sandboxed {
             pl.self_origin = Origin::opaque();
         }
-        LoadPolicy { url: url.to_string(), endpoints: headers.endpoints, policies: pl, sandboxed: headers.sandboxed, space: None }
+        LoadPolicy { url: url.to_string(), endpoints: headers.endpoints, policies: pl, sandboxed: headers.sandboxed, space: None, refused: Default::default() }
     }
 
     /// SR1892: [`RequestContext::for_subresource`] for the document this load is of, which is the page all its frames will be in.
@@ -988,6 +1038,7 @@ impl LoadPolicy {
             credentials: if everywhere { "include" } else { "same-origin" }.into(),
             destination: destination.into(),
             space: self.space,
+            refused: self.refused.clone(),
             ..RequestContext::none()
         }
     }

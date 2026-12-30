@@ -45,11 +45,11 @@
 //! per-task instruction budget turns a runaway script into a reported, uncatchable termination.
 
 /// AETHERAPIS (SR145): HTML §6.4 user activation (sticky, transient, history-action).
-pub mod activation;
+pub mod activation; pub(crate) mod muted;
 // AETHERSTYLE3B (SR115): the Web Animations API and the typed transition / animation events.
 pub mod animations;
 /// AETHERAPIS (SR145): the Clipboard API over the shell's clipboard seam.
-pub mod clipboard; pub mod clip_event;
+pub mod clipboard; pub mod clip_event; pub(crate) mod copy_command; pub(crate) mod visibility;
 /// AETHERAPIS (SR145): close watchers (HTML §6.6.5) and the CloseWatcher interface.
 pub mod closewatcher;
 /// AETHERAPIS (SR145): the Fullscreen API.
@@ -289,6 +289,14 @@ pub(crate) struct PageState {
     pub came: Option<std::rc::Rc<crate::security::Came>>,
     /// Another tab is in front of this page (SR1889).
     pub behind: bool,
+    /// The window has not the person's keys: it is behind, or about to be (SR1947).
+    pub away: bool,
+    /// The tabs it asked for (SR1949).
+    pub tabs: window::frames::Tabs,
+    /// Behind: no timer runs before this time of the page's clock.
+    pub timers_at: f64,
+    /// The field that had the focus when text was picked elsewhere: that text is what is selected now (SR1945).
+    pub picked_over: Option<usize>,
     pub external_css: Vec<String>,
     pub scroll: (f64, f64),
     /// Laid-out tree cache keyed by `version`.
@@ -309,7 +317,7 @@ pub(crate) struct PageState {
     /// Uncaught errors seen (for diagnostics and tests).
     pub errors: Vec<String>,
     /// Pre-fetched external script sources by absolute URL.
-    pub script_sources: HashMap<String, String>,
+    pub script_sources: HashMap<String, String>, pub muted: std::collections::HashSet<String>, // SR2015
     pub inline_module_seq: u32,
     /// Console lines (level, text) — kept for tests and the headless report.
     pub console: Vec<(u8, String)>,
@@ -823,6 +831,7 @@ impl Engine {
             p.viewport = (width, height);
             p.external_css = external_css;
             p.ready_state = "loading";
+            p.behind = visibility::starts_behind();
         });
         idl::reset();
         range::reset();
@@ -961,6 +970,7 @@ impl Engine {
             let root = p.doc.as_ref().map(|d| d.id().0).unwrap_or(0);
             p.docs.insert(root, DocMeta { html: true, content_type: "text/html".into(), url: url.to_string(), quirks: false, charset: crate::frame_identity::charset() });
         });
+        crate::security::enter_sandbox();
         net::note_url(url);
     }
 
@@ -1035,7 +1045,7 @@ impl Engine {
     /// One animation frame: the callbacks registered so far. Returns how many ran.
     pub fn drain_raf_once(&mut self) -> usize {
         let _pg = self.scope();
-        let n = page(|p| p.raf.len());
+        let n = page(|p| if p.behind { 0 } else { p.raf.len() }); // SR1947
         if n > 0 {
             window::run_raf_pass(&mut self.vm);
         }

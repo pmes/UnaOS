@@ -1,0 +1,38 @@
+a buffer for another origin: 0
+a buffer: 0 0 undefined
+a port again: DataCloneError
+a port for another origin: sent
+a port in the data only: DataCloneError
+a port through its other end: sent
+a port through itself: DataCloneError
+a port twice: DataCloneError
+a port: sent
+box port hears: hello of site
+handed by: {B} true
+handed port hears: before
+handed port hears: hello of third
+its view after: DataCloneError
+kept by that: 4
+list is a blob: DataCloneError
+list is a fake port: DataCloneError
+list is a list of an object: DataCloneError
+list is a list of null: TypeError
+list is a node: DataCloneError
+list is a number: TypeError
+list is a set of nothing: sent
+list is a text: TypeError
+list is a view: DataCloneError
+list is a window: DataCloneError
+list is an object: TypeError
+list is null: TypeError
+port to site hears: hello of site,true,,0,true
+site got 1:  ports 0
+site got buffer: [object Uint8Array] 8 7 ports 0
+site got options: [object ArrayBuffer] 3 0 ports 0
+site port hears: hello of box
+that port after: DataCloneError
+the first holder writes: sent
+the same again: DataCloneError
+through options: 0
+twice in a list: DataCloneError
+writing to the one given: sent

@@ -64,9 +64,11 @@ mod conic2;
 pub mod curve;
 pub mod cylcyl; // CUT-CROSS (SR1562): two cylinders' section
 pub mod conecyl; // CONE-CYL (SR1665)
+pub mod conewalk; // HALF-ROUND-KEY (SR1936)
 pub mod spoke;
 pub mod lean; // SLANTED-ROUND (SR1813)
 pub mod torcut; // CUT-TORUS (SR1720)
+pub mod ballcut; // CUT-BALL-FACE (SR1930)
 mod earcut;
 // VUGBREP3 (SR502): fillets and chamfers.
 pub mod fillet;
@@ -99,7 +101,7 @@ pub use conecyl::ConeCyl; // CONE-CYL (SR1665)
 pub use torcut::{Cutter, TorusCut}; // CUT-TORUS (SR1720)
 pub use spoke::{Spoke, square_cuts}; // SPOKE (SR1755)
 pub use lean::Lean; // SLANTED-ROUND (SR1813)
-pub use fillet::{chamfer, fillet, rim_of, rim_pieces};
+pub use fillet::{chamfer, fillet, rim_of, rim_pieces, turn_of};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
 pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, ROW, Step, pattern, unchanged}; // VUGPATTERN (SR1350)
 pub use geom_core::{Plane, Quat, Transform}; // VUGPATTERN (SR1350): the motion argument types, geom_core's own
@@ -188,6 +190,9 @@ pub enum Refusal {
     /// CUT-TORUS (LEDGER SR1720): the cut's edge on a torus runs where it crosses itself: the flat, or the side of the round cut, stands
     /// between `under` and `over` from the middle of the ring (torcut.rs).
     CrossesItself { under: f64, over: f64 },
+    /// HALF-ROUND-KEY (LEDGER SR1935): a round cut that reaches the side of the round it is set into, where the edge turns too sharply to be followed: it would
+    /// have to end `by` mm sooner there (cylcyl.rs `faced`).
+    PastSide { by: f64 },
     /// RIM-OPENED (LEDGER SR1752): the ring that eases the rim of `edge`, which something has cut into arcs, does not meet the corner all
     /// round: metal stands proud across it, or the air of a pocket lies under it; `by` is a face of what does.
     RimBlocked { edge: Id, by: Id },
@@ -241,9 +246,18 @@ impl Refusal {
                 mm(*under),
                 libm::ceil(*over * 1e3 - 1e-6) / 1e3
             )),
+            Refusal::PastSide { by } => Some(alloc::format!(
+                "a round cut set across a round face reaches the side of it there, or nearly, where its edge turns too sharply to be followed: end the cut {} mm sooner on that side, \
+                 or on both if it stands evenly",
+                libm::ceil(*by * 1e3 - 1e-6) / 1e3
+            )),
             // CUT-TORUS (LEDGER SR1670), SPOKE (SR1755): a hole at a slant through a rounded rim or a bend's side.
             Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Torus } | Refusal::NotClosedForm { a: SurfaceKind::Torus, b: SurfaceKind::Cylinder } => {
                 Some(spoke::SLANTED.into())
+            }
+            // CUT-BALL-FACE (LEDGER SR1930): a hole or a bar beside the middle of a ball.
+            Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Sphere } | Refusal::NotClosedForm { a: SurfaceKind::Sphere, b: SurfaceKind::Cylinder } => {
+                Some(BESIDE_MIDDLE.into())
             }
             Refusal::RimBlocked { .. } => Some(RIM_BLOCKED.into()),
             // FLAT-INTO-ROUND (LEDGER SR1751): the boolean's contacts, each with its short name after it.
@@ -324,6 +338,10 @@ fn kind_words(k: SurfaceKind) -> &'static str {
         SurfaceKind::Torus => "a rounded edge or a bend",
     }
 }
+
+/// CUT-BALL-FACE (LEDGER SR1930): what a round hole or bar says that passes beside a ball's middle.
+pub const BESIDE_MIDDLE: &str = "a round hole or bar passes beside the middle of a ball face at a slant to the line the ball was turned about, and that edge is not built yet; let its \
+                                 line run through the ball's middle, or along the line the ball was turned about, or keep it clear of the ball";
 
 /// RIM-OPENED (LEDGER SR1752): what a rim says that something stands across.
 pub const RIM_BLOCKED: &str = "something stands in the way of that rounding or chamfer: metal that stands proud across the rim (a fin, a key above its \

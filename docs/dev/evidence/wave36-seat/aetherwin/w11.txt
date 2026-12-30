@@ -1,0 +1,20 @@
+sandbox allow-scripts | none | origin null storage SecurityError inner SecurityError popup false
+sandbox allow-scripts | own "" | silent
+sandbox allow-scripts | own "allow-scripts" | origin null storage SecurityError inner SecurityError popup false
+sandbox allow-scripts | own "allow-scripts allow-same-origin" | origin null storage SecurityError inner SecurityError popup false
+sandbox allow-scripts | own "allow-scripts allow-forms allow-same-origin" | origin null storage SecurityError inner SecurityError popup false
+sandbox allow-scripts allow-forms | none | form sent
+sandbox allow-scripts allow-forms | own "" | silent
+sandbox allow-scripts allow-forms | own "allow-scripts" | origin null storage SecurityError inner SecurityError popup false
+sandbox allow-scripts allow-forms | own "allow-scripts allow-same-origin" | origin null storage SecurityError inner SecurityError popup false
+sandbox allow-scripts allow-forms | own "allow-scripts allow-forms allow-same-origin" | form sent
+sandbox allow-scripts allow-same-origin allow-forms | none | form sent
+sandbox allow-scripts allow-same-origin allow-forms | own "" | silent
+sandbox allow-scripts allow-same-origin allow-forms | own "allow-scripts" | origin null storage SecurityError inner SecurityError popup false
+sandbox allow-scripts allow-same-origin allow-forms | own "allow-scripts allow-same-origin" | origin http://a.localhost:P storage 0 inner http://a.localhost:P popup false
+sandbox allow-scripts allow-same-origin allow-forms | own "allow-scripts allow-forms allow-same-origin" | form sent
+no policy | none | form sent
+no policy | own "" | silent
+no policy | own "allow-scripts" | origin null storage SecurityError inner SecurityError popup false
+no policy | own "allow-scripts allow-same-origin" | origin http://a.localhost:P storage 0 inner http://a.localhost:P popup false
+no policy | own "allow-scripts allow-forms allow-same-origin" | form sent

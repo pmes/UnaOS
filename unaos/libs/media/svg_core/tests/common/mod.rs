@@ -1,6 +1,9 @@
 //! Shared test helpers: fonts, PNG write (stored deflate), PNG read through pixel_core, scoring.
 #![allow(dead_code)]
 
+#[path = "../../../../test_fetch.rs"]
+pub mod test_fetch;
+
 use std::path::Path;
 use svg_core::{DecodedImage, FontSet};
 

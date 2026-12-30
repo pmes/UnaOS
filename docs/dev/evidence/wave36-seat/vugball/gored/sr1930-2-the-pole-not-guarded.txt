@@ -1,0 +1,14 @@
+sr1930-2-the-pole-not-guarded
+unaos/libs/cad/brep_core/src/bool/split.rs
+-     if rd.slim(&uv) <= tol.lin {
++     if !rd.is_ball() && rd.slim(&uv) <= tol.lin {
+cargo test -p brep_core --test ball_cut
+rc=101 RED; undone, bytes the same (sha256 36851b5981d21aa4)
+
+test near_a_pole_the_margin_is_stated ... FAILED
+thread 'near_a_pole_the_margin_is_stated' (26164) panicked at unaos/libs/cad/brep_core/tests/ball_cut.rs:260:13:
+assertion `left == right` failed
+  left: Err(Unsupported("a cut region that winds about the axis: the cut takes away a full ring of the cylinder face; cut it in two steps, or make the ring a separate revolve"))
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.30s
+error: test failed, to rerun pass `-p brep_core --test ball_cut`
+error: 1 target failed:

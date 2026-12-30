@@ -82,6 +82,30 @@ pub(super) fn curve_surface(c: &Curve, s: &Surface, tol: Tol) -> Result<Meet, Re
                 _ => Meet::At(Vec::new()),
             })
         }
+        // CUT-BALL-FACE (SR1930): a line against a ball is geom_core's; a circle meets it where it meets the circle its own flat cuts from the ball.
+        (Curve::Line { o, dir }, Surface::Sphere { .. }) => {
+            let rev = s.revolution().ok_or(Refusal::BadRef { what: "a ball with no radius" })?;
+            Ok(match line_revolution(&Line::new(*o, *dir)?, &rev, tol) {
+                LineRevolution::On => Meet::On,
+                LineRevolution::Hits(h) => Meet::At(h),
+            })
+        }
+        (Curve::Circle { f: cf, r }, Surface::Sphere { .. }) => Ok(match intersect(&Surface::Plane { f: *cf }, s, tol)? {
+            Intersection::Curves(cs) => {
+                let Some(Curve::Circle { f: g, r: q }) = cs.first() else { return Ok(Meet::Open) };
+                let (x, y, _) = cf.local(g.o);
+                let ang = |q: Vec2| libm::atan2(q.y, q.x);
+                match circle_circle2(&Circle2::new(Vec2::new(0.0, 0.0), *r)?, &Circle2::new(Vec2::new(x, y), *q)?, tol) {
+                    CircleCircle::Coincident => Meet::On,
+                    CircleCircle::Two(p, q) => Meet::At(vec![(ang(p), false), (ang(q), false)]),
+                    CircleCircle::Tangent(p) => Meet::At(vec![(ang(p), true)]),
+                    _ => Meet::At(Vec::new()),
+                }
+            }
+            // Its flat only touches the ball: a circle through that place touches it there.
+            Intersection::Point(p) if curve_dist(c, p) <= tol.lin => Meet::At(vec![(curve_param(c, p), true)]),
+            _ => Meet::At(Vec::new()),
+        }),
         // CUT-CONE (SR1627): a line against a cone is geom_core's (its double cone: a hit on the other nappe is outside every
         // face); a circle square to the cone's axis is two circles; a flat's section holds or meets another flat in closed form.
         (Curve::Line { o, dir }, Surface::Cone { .. }) => {
@@ -109,6 +133,8 @@ pub(super) fn curve_surface(c: &Curve, s: &Surface, tol: Tol) -> Result<Meet, Re
                 _ => Meet::At(Vec::new()),
             })
         }
+        // HALF-ROUND-KEY (SR1936): one that leans to it.
+        (Curve::Circle { f: cf, r }, Surface::Cone { f, r0, k }) => Ok(Meet::At(near::ring_on_cone(cf, *r, f, *r0, *k, tol))),
         (Curve::Conic(c), Surface::Plane { f }) => Ok(c.meets(f, tol).map_or(Meet::On, Meet::At)),
         // Where its radius is the cylinder's (a bore reamed out through a keyed chamfer).
         (Curve::Conic(k), Surface::Cylinder { f, r }) if k.f.z.cross(f.z).mag() <= tol.ang && libm::hypot(f.local(k.f.o).0, f.local(k.f.o).1) <= tol.lin => {
@@ -129,7 +155,7 @@ pub(super) fn curve_surface(c: &Curve, s: &Surface, tol: Tol) -> Result<Meet, Re
             Ok(if on { Meet::On } else { Meet::Open })
         }
         // COLLAR-OVER-CUT (SR1726): an edge that lies on the cylinder, and a flat square to the wall across it.
-        (Curve::CylCyl(_), Surface::Cylinder { .. }) if (0..9).all(|i| s.distance(c.point(TAU * i as f64 / 9.0)) <= tol.lin) => Ok(Meet::On),
+        (Curve::CylCyl(k), Surface::Cylinder { .. }) if { let (lo, hi) = k.open().unwrap_or((0.0, TAU)); (0..9).all(|i| s.distance(c.point(lo + (hi - lo) * i as f64 / 9.0)) <= tol.lin) } => Ok(Meet::On),
         (Curve::CylCyl(x), Surface::Plane { f }) => Ok(near::mouth_at(x, f, tol)?.map_or(Meet::Open, Meet::At)),
         (Curve::CylCyl(_) | Curve::Conic(_) | Curve::ConeCyl(_), _) | (_, Surface::Cone { .. }) => Ok(Meet::Open),
         // CUT-SLOPE (SR1626): a flat meets an ellipse as it does a circle (its half-axes for the radius); a cylinder either holds the
@@ -153,6 +179,18 @@ pub(super) fn curve_surface(c: &Curve, s: &Surface, tol: Tol) -> Result<Meet, Re
         }
         _ => Err(Refusal::Unsupported("an ellipse or NURBS edge, or an edge against a cone, sphere or torus face")),
     }
+}
+
+/// BALL-FACE-POLE (SR1933): how a line or a circle meets a ball, answered as torcut.rs `pierces` answers of a ring.
+pub(crate) fn on_ball(c: &Curve, s: &Surface, tol: Tol) -> Result<Option<Option<Vec<(f64, bool)>>>, Refusal> {
+    Ok(match c {
+        Curve::Line { .. } | Curve::Circle { .. } => match curve_surface(c, s, tol)? {
+            Meet::On => Some(None),
+            Meet::At(ts) => Some(Some(ts)),
+            Meet::Open => None,
+        },
+        _ => None,
+    })
 }
 
 pub(super) fn wrap(a: f64) -> f64 {
@@ -187,6 +225,8 @@ pub(super) fn edge_meets(
     };
     if let Meet::Open = meet {
         let why = match (&face.surface, &e.curve) {
+            (Surface::Sphere { .. }, _) => BALL_NEAR,
+            (_, Curve::Torus(k)) if k.major == 0.0 => BALL_NEAR, // BALL-FACE-POLE (SR1933): a scallop's edge on a ball
             (_, Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_)) | (Surface::Torus { .. }, _) => near::RING_NEAR, // CUT-TORUS (SR1721)
             (_, Curve::ConeCyl(_)) => TAPER_NEAR,
             (Surface::Cone { .. }, _) => ON_CONE,
@@ -225,7 +265,7 @@ pub(super) fn edge_meets(
     Ok(out)
 }
 
-pub(super) fn curve_dist(c: &Curve, p: Vec3) -> f64 {
+pub(crate) fn curve_dist(c: &Curve, p: Vec3) -> f64 {
     match c {
         Curve::Line { o, dir } => {
             let d = p - *o;

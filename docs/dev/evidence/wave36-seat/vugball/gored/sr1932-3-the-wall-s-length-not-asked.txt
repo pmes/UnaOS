@@ -1,0 +1,13 @@
+sr1932-3-the-wall-s-length-not-asked
+unaos/libs/cad/brep_core/src/fillet/ball.rs
+-     if r > max - tol.lin {
++     if r > max * 9.0 - tol.lin {
+cargo test -p brep_core --test ball_root the_largest
+rc=101 RED; undone, bytes the same (sha256 2f151189cc6cfa10)
+
+test the_largest_rounding_is_said ... FAILED
+thread 'the_largest_rounding_is_said' (854) panicked at unaos/libs/cad/brep_core/tests/ball_root.rs:146:18:
+a short neck: Ok(Brep { vertices: [Vertex { id: Id(1), name: Name { op: Revolve, role: CapStart, a: 0, b: 1 }, p: Vec3 { x: 16.61324772583615, y: 0.0, z: -20.0 } }, Vertex { id: Id(4), name: Name { op: Revolve, role: CapStart, a: 0, b: 2 }, p: Vec3 { x: 16.61324772583615, y: 0.0, z: 20.0 } }, Vertex { id: Id(7), name: Name { op: Revolve, role: CapStart, a: 0, b: 1 }, p: Vec3 { x: 10.79422432076527
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.12s
+error: test failed, to rerun pass `-p brep_core --test ball_root`
+error: 1 target failed:

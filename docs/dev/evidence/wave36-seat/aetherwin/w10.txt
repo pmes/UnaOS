@@ -1,0 +1,104 @@
+## sandbox
+  no script
+  new tabs [] | after the form /p
+   asked /p cookie=strict=1; lax=1; none=1 origin=None site=none
+   asked /f cookie=None origin=None site=cross-site
+   asked /favicon.ico cookie=None origin=None site=cross-site
+## sandbox allow-scripts
+  localStorage SecurityError
+  sessionStorage SecurityError
+  cookie SecurityError
+  set cookie SecurityError
+  caches SecurityError
+  sw SecurityError
+  worker SecurityError
+  domain SecurityError
+  origin null
+  location.origin http://a.localhost:P
+  indexedDB SecurityError
+  locks SecurityError
+  blob blob:null
+  history /other
+  alert returned
+  broadcast ok
+  secure true
+  fetch TypeError
+  from null same: origin null storage SecurityError parent SecurityError cookie=SecurityError
+  from null srcdoc: origin null
+  own frame SecurityError
+  blank frame SecurityError
+  blank origin SecurityError
+  open null
+  referrer policy href /other
+  new tabs [] | after the form /other
+   asked /p cookie=strict=1; lax=1; none=1 origin=None site=none
+   asked /f cookie=None origin=None site=cross-site
+   asked /f cookie=None origin=null site=cross-site
+   asked /favicon.ico cookie=None origin=None site=cross-site
+## sandbox allow-scripts allow-popups allow-forms
+  localStorage SecurityError
+  sessionStorage SecurityError
+  cookie SecurityError
+  set cookie SecurityError
+  caches SecurityError
+  sw SecurityError
+  worker SecurityError
+  domain SecurityError
+  origin null
+  location.origin http://a.localhost:P
+  indexedDB SecurityError
+  locks SecurityError
+  blob blob:null
+  history /other
+  alert returned
+  broadcast ok
+  secure true
+  fetch TypeError
+  from null same: origin null storage SecurityError parent SecurityError cookie=SecurityError
+  from null srcdoc: origin null
+  own frame SecurityError
+  blank frame SecurityError
+  blank origin SecurityError
+  open SecurityError
+  referrer policy href /other
+  new tabs ['http://a.localhost:P/f'] | after the form /sent
+   asked /p cookie=strict=1; lax=1; none=1 origin=None site=none
+   asked /f cookie=None origin=None site=cross-site
+   asked /f cookie=None origin=null site=cross-site
+   asked /favicon.ico cookie=None origin=None site=cross-site
+   asked /f cookie=lax=1; none=1 origin=None site=cross-site
+   asked /favicon.ico cookie=None origin=None site=cross-site
+   asked /sent cookie=lax=1; none=1 origin=None site=cross-site
+   asked /favicon.ico cookie=strict=1; lax=1; none=1 origin=None site=same-origin
+## sandbox allow-scripts allow-same-origin
+  domain SecurityError
+  origin http://a.localhost:P
+  location.origin http://a.localhost:P
+  localStorage 0
+  sessionStorage 0
+  cookie "strict=1; lax=1; none=1"
+  set cookie ok
+  blob blob:http:
+  worker made
+  history /other
+  alert returned
+  broadcast ok
+  secure true
+  sw there
+  fetch 200
+  from http://a.localhost:P same: origin http://a.localhost:P storage 0 parent http://a.localhost:P/other cookie=strict=1; lax=1; none=1; a=1
+  caches there
+  from http://a.localhost:P srcdoc: origin http://a.localhost:P
+  locks held
+  indexedDB opened
+  own frame http://a.localhost:P/f
+  blank frame about:blank
+  blank origin http://a.localhost:P
+  open null
+  referrer policy href /other
+  new tabs [] | after the form /other
+   asked /p cookie=strict=1; lax=1; none=1 origin=None site=none
+   asked /f cookie=strict=1; lax=1; none=1 origin=None site=same-origin
+   asked /f cookie=strict=1; lax=1; none=1; a=1 origin=None site=same-origin
+   asked /w.js cookie=strict=1; lax=1; none=1; a=1 origin=None site=same-origin
+   asked /favicon.ico cookie=strict=1; lax=1; none=1; a=1 origin=None site=same-origin

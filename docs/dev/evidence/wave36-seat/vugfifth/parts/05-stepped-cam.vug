@@ -1,0 +1,46 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=0
+arc c0 sketch=s1 centre=s1p1 r=30 start=0.071489449886 end=2.022905652508
+point s1p2 sketch=s1 x=-12.2321892362 y=25.186773244896
+arc c1 sketch=s1 centre=s1p2 r=2 start=2.022905652508 end=3.665191429188
+point s1p3 sketch=s1 x=-13.964240043769 y=24.186773244896
+point s1p4 sketch=s1 x=-12.961481396816 y=22.449944320644
+line c2 sketch=s1 a=s1p3 b=s1p4
+point s1p5 sketch=s1 x=-14.693532204385 y=21.449944320644
+arc c3 sketch=s1 centre=s1p5 r=2 start=-0.97019841054 end=0.523598775598
+point s1p6 sketch=s1 x=0 y=0
+arc c4 sketch=s1 centre=s1p6 r=24 start=2.17139424305 end=4.097755426749
+point s1p7 sketch=s1 x=-12.686501957672 y=-17.97366596101
+arc c5 sketch=s1 centre=s1p7 r=2 start=4.097755426749 end=5.759586531581
+point s1p8 sketch=s1 x=-10.954451150103 y=-18.97366596101
+point s1p9 sketch=s1 x=-9.949874371066 y=-17.233687939614
+line c6 sketch=s1 a=s1p8 b=s1p9
+point s1p10 sketch=s1 x=-8.217823563497 y=-18.233687939614
+arc c7 sketch=s1 centre=s1p10 r=2 start=1.147364972358 end=2.617993877991
+point s1p11 sketch=s1 x=0 y=0
+arc c8 sketch=s1 centre=s1p11 r=18 start=4.288957625948 end=6.183017886018
+point s1p12 sketch=s1 x=19.899748742132 y=-2
+arc c9 sketch=s1 centre=s1p12 r=2 start=1.570796326795 end=3.041425232428
+point s1p13 sketch=s1 x=19.899748742132 y=0
+point s1p14 sketch=s1 x=27.928480087538 y=0
+line c10 sketch=s1 a=s1p13 b=s1p14
+point s1p15 sketch=s1 x=27.928480087538 y=2
+arc c11 sketch=s1 centre=s1p15 r=2 start=-1.570796326795 end=0.071489449886
+extrude cam sketch=s1 outer=c0 dir=[0 0 1] length=10
+sketch s2 o=[0 0 10] z=[0 0 1] x=[1 0 0]
+point s2p16 sketch=s2 x=0 y=0
+circle hb sketch=s2 centre=s2p16 r=12
+extrude hub sketch=s2 outer=hb dir=[0 0 1] length=12 as=join into=cam
+hole bore on=cam face=[extrude cap_start 0 0] at=[0 0] d=14 depth=thru
+sketch s3 o=[0 0 -1] z=[0 0 1] x=[1 0 0]
+point s3p17 sketch=s3 x=0 y=-2.5
+point s3p18 sketch=s3 x=9.3 y=-2.5
+point s3p19 sketch=s3 x=9.3 y=2.5
+point s3p20 sketch=s3 x=0 y=2.5
+line k0 sketch=s3 a=s3p17 b=s3p18
+line k1 sketch=s3 a=s3p18 b=s3p19
+line k2 sketch=s3 a=s3p19 b=s3p20
+line k3 sketch=s3 a=s3p20 b=s3p17
+extrude key sketch=s3 outer=k0 dir=[0 0 1] length=24 as=cut into=cam
+chamfer ease on=key edges=[[edge [extrude cap_start 0 0] [swept extrude c0]] [edge [extrude cap_start 0 0] [swept extrude c1]] [edge [extrude cap_start 0 0] [swept extrude c2]] [edge [extrude cap_start 0 0] [swept extrude c3]] [edge [extrude cap_start 0 0] [swept extrude c4]] [edge [extrude cap_start 0 0] [swept extrude c5]] [edge [extrude cap_start 0 0] [swept extrude c6]] [edge [extrude cap_start 0 0] [swept extrude c7]] [edge [extrude cap_start 0 0] [swept extrude c8]] [edge [extrude cap_start 0 0] [swept extrude c9]] [edge [extrude cap_start 0 0] [swept extrude c10]] [edge [extrude cap_start 0 0] [swept extrude c11]] [edge [extrude cap_end 0 0] [swept extrude c0]] [edge [extrude cap_end 0 0] [swept extrude c1]] [edge [extrude cap_end 0 0] [swept extrude c2]] [edge [extrude cap_end 0 0] [swept extrude c3]] [edge [extrude cap_end 0 0] [swept extrude c4]] [edge [extrude cap_end 0 0] [swept extrude c5]] [edge [extrude cap_end 0 0] [swept extrude c6]] [edge [extrude cap_end 0 0] [swept extrude c7]] [edge [extrude cap_end 0 0] [swept extrude c8]] [edge [extrude cap_end 0 0] [swept extrude c9]] [edge [extrude cap_end 0 0] [swept extrude c10]] [edge [extrude cap_end 0 0] [swept extrude c11]]] d1=0.5 d2=0.5

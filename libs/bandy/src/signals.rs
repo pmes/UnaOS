@@ -579,6 +579,14 @@ pub enum SMessage {
     /// measurements and photos, Vein answers proposals or a refusal by name. APPENDED so no earlier wire tag moves; the
     /// [`SMessage::Pump`] sub-enum shape.
     Intent(IntentEvent),
+    /// Face -> owner (SURFACE-LEAVE, LEDGER SR1836): how the person has Surface `url` now, whole, each time any of it changes and
+    /// once when it begins to listen: whether it can be seen at all (its window is not minimised or on another desk), whether its
+    /// window has the keyboard, and whether the pointer is over it. APPENDED so no earlier wire tag moves.
+    SurfaceState { url: String, shown: bool, focused: bool, pointer: bool },
+    /// Face -> owner (WHEEL-NOTCH, LEDGER SR1837): the `BrowserScroll` that follows came from a mouse's wheel, by this many notches;
+    /// without one before it a scroll is in pixels. `surface` is the Surface's number (see `BrowserScroll`), omitted when 0. APPENDED
+    /// so no earlier wire tag moves.
+    SurfaceNotch { dx: f64, dy: f64, #[serde(default, skip_serializing_if = "no_surface")] surface: u32 },
 }
 
 /// A typed preference value — the whole value domain of the Principia
@@ -1185,7 +1193,8 @@ impl SMessage {
             | SMessage::BrowserMouseMove(_, _, surface)
             | SMessage::BrowserScroll(_, _, surface)
             | SMessage::BrowserClick(_, _, surface)
-            | SMessage::BrowserResize(_, _, surface) => Some(*surface),
+            | SMessage::BrowserResize(_, _, surface)
+            | SMessage::SurfaceNotch { surface, .. } => Some(*surface), // WHEEL-NOTCH (SR1837)
             _ => None,
         }
     }
@@ -1198,7 +1207,8 @@ impl SMessage {
             | SMessage::BrowserMouseMove(_, _, surface)
             | SMessage::BrowserScroll(_, _, surface)
             | SMessage::BrowserClick(_, _, surface)
-            | SMessage::BrowserResize(_, _, surface) => Some(surface),
+            | SMessage::BrowserResize(_, _, surface)
+            | SMessage::SurfaceNotch { surface, .. } => Some(surface), // WHEEL-NOTCH (SR1837)
             _ => None,
         }
     }

@@ -24,12 +24,14 @@ use crate::cabac::{init_type, Contexts, Engine};
 use crate::inter::{amvp, int_mv, merge_motion, predict_pu, wrap_mv, InterCtx, Part, Pb, PRED_BI, PRED_L0, PRED_L1};
 use crate::intra::{chroma_mode, chroma_mode_422, luma_mode, predict_rext, IntraRext, DC};
 use crate::picture::{Picture, PuMotion, SaoParams, F_BYPASS, F_CBF, F_EDGE_H, F_EDGE_V, F_PCM, F_PU_EDGE_H, F_PU_EDGE_V, F_SKIP};
-use crate::palette::{bypass_tb, escape_val, reconstruct, run_prefix, run_value, traverse, PalettePredictor};
+use crate::palette::PalettePredictor;
 use crate::ps::{Geometry, Pps, ScalingList, Sps, SCAN_ORDER};
 use crate::slice::{SliceHeader, SliceType};
 use crate::tables::*;
 use crate::transform::{add_residual, inverse_transform_range, inverse_ycgco_r, scale_range, transform_skip_range};
 use crate::{Error, Result};
+
+mod palette_cu;
 
 /// The CABAC and QP state that outlives one slice segment within a picture (9.3.2.4 TableStateIdxWpp /
 /// TableStateIdxDs; qPY_PREV across dependent slice segments).
@@ -95,6 +97,9 @@ pub struct SliceDecoder<'a> {
     /// until the inverse colour transform.
     act: bool,
     act_res: [Vec<i32>; 3],
+    /// HEVC-BUDGET (SR2080): the CTBs this segment may still decode, and those it has.
+    pub(crate) ctbs_left: u64,
+    pub(crate) ctbs_done: u64,
 }
 
 impl<'a> SliceDecoder<'a> {
@@ -147,6 +152,8 @@ impl<'a> SliceDecoder<'a> {
             plt_pred: PalettePredictor::default(),
             act: false,
             act_res: Default::default(),
+            ctbs_left: u64::MAX,
+            ctbs_done: 0,
         }
     }
 
@@ -216,6 +223,10 @@ impl<'a> SliceDecoder<'a> {
         // qPY_PREV: SliceQpY at the first quantization group of a slice, a tile, or a wavefront row.
         self.reset_qp_prev = !self.sh.dependent_slice_segment_flag || self.first_in_tile(ts) || (wpp && self.row_start(ts, rs));
         loop {
+            if self.ctbs_left == self.ctbs_done {
+                return Err(crate::budget::Over::Work.into());
+            }
+            self.ctbs_done += 1;
             self.coding_tree_unit()?;
             let end = self.eng.terminate() == 1;
             if wpp && (rs % w == 1 || (w > 1 && rs > 1 && g.tile_id[ts as usize] != g.tile_id[g.rs_to_ts[rs as usize - 2] as usize])) {
@@ -916,9 +927,7 @@ impl<'a> SliceDecoder<'a> {
                         first_rem = false;
                     }
                     abs[k] = abs[k].saturating_add(r).min(cap);
-                    if abs[k] > 3 * (1 << rice) {
-                        rice = if persistent { rice + 1 } else { (rice + 1).min(4) };
-                    }
+                    rice = next_rice(abs[k], rice, persistent);
                 }
                 if abs[k] >= 2 {
                     first2 = 0;
@@ -1234,6 +1243,23 @@ impl<'a> SliceDecoder<'a> {
     }
 }
 
+/// cRiceParam after a level of `abs` (9.3.3.11). StatCoeff can start it at 31, whose three times 2^31 is past u32 (SR2080).
+fn next_rice(abs: u32, rice: u32, persistent: bool) -> u32 {
+    if abs as u64 <= 3u64 << rice {
+        rice
+    } else if persistent {
+        rice + 1
+    } else {
+        (rice + 1).min(4)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_rice_parameter_of_31_has_a_next() {
+    assert_eq!((next_rice(1 << 22, 31, true), next_rice(4, 0, true), next_rice(3, 0, true), next_rice(49, 4, false)), (31, 1, 0, 4));
+}
+
 /// sig_coeff_flag ctxInc (9.3.4.2.5); HEVCREXTTOOLS (SR345): `ts_ctx` is transform_skip_context_enabled_flag with
 /// transform_skip_flag or cu_transquant_bypass_flag — sigCtx 42 (luma) / 16 (chroma, ctxInc 27 + 16).
 pub fn sig_ctx(xc: usize, yc: usize, xs: usize, ys: usize, log2: u32, chroma: bool, scan_idx: usize, prev_csbf: u32, ts_ctx: bool) -> usize {
@@ -1390,161 +1416,5 @@ impl<'a> SliceDecoder<'a> {
             }
         }
         true
-    }
-
-    /// HEVCREXTSCC: a coding unit with palette_mode_flag 1 — its facts (intra, DC for the MPM of its neighbours, the
-    /// palette mark for deblocking), palette_coding() (7.3.8.13), the samples (8.4.4.2.7) and the predictor update.
-    fn palette_cu(&mut self, x0: i32, y0: i32, log2: u32, depth: u32) -> Result<()> {
-        let size = 1usize << log2;
-        let (xu, yu) = (x0 as usize, y0 as usize);
-        let bypass = self.cu_bypass;
-        self.pic.fill4(xu, yu, size, size, |p, i| {
-            p.ctdepth[i] = depth as u8;
-            p.flags[i] = (p.flags[i] & !(F_PCM | F_BYPASS)) | if bypass { F_BYPASS } else { 0 };
-            p.intra_mode[i] = DC as u8;
-            p.palette[i] = true;
-        });
-        self.mark_edges(xu, yu, size);
-        let sps = self.sps;
-        let ncomp = if sps.chroma_array_type() == 0 { 1 } else { 3 };
-        let bd = [sps.bit_depth_luma, sps.bit_depth_chroma, sps.bit_depth_chroma];
-        let max_size = sps.scc.palette_max_size as usize;
-        // The predictor reuse (palette_predictor_run, EG0) and CurrentPaletteEntries.
-        let psize = self.plt_pred.size();
-        let mut reuse = vec![false; psize];
-        let mut cur: [Vec<u16>; 3] = Default::default();
-        let mut i = 0usize;
-        while i < psize && cur[0].len() < max_size {
-            let run = self.eng.bypass_egk(0).min(256) as usize;
-            if run == 1 {
-                break;
-            }
-            if run > 1 {
-                i += run - 1;
-            }
-            if i >= psize {
-                return Err(Error::Invalid("palette_predictor_run past the predictor"));
-            }
-            reuse[i] = true;
-            for (c, row) in cur.iter_mut().enumerate() {
-                row.push(self.plt_pred.entries[c][i]);
-            }
-            i += 1;
-        }
-        let npred = cur[0].len();
-        let nnew = if npred < max_size { self.eng.bypass_egk(0) as usize } else { 0 };
-        if npred + nnew > max_size {
-            return Err(Error::Invalid("num_signalled_palette_entries"));
-        }
-        for (c, row) in cur.iter_mut().enumerate() {
-            for _ in 0..nnew {
-                row.push(if c < ncomp { self.eng.bypass_bits(bd[c]) as u16 } else { 0 });
-            }
-        }
-        let size_cur = npred + nnew;
-        let escape = size_cur == 0 || self.eng.bypass() == 1;
-        // MaxPaletteIndex = CurrentPaletteSize - 1 + palette_escape_val_present_flag.
-        let max_idx = (size_cur + escape as usize).saturating_sub(1) as u32;
-        let total = size * size;
-        let mut idc: Vec<u32> = Vec::new();
-        let (mut final_copy, mut transpose) = (false, false);
-        let mut num_indices = 0usize;
-        if max_idx > 0 {
-            num_indices = self.eng.coeff_abs_level_remaining(3 + ((max_idx + 1) >> 3)) as usize + 1;
-            if num_indices > total {
-                return Err(Error::Invalid("num_palette_indices_minus1"));
-            }
-            let mut adjust = 0;
-            for _ in 0..num_indices {
-                idc.push(if max_idx - adjust > 0 { bypass_tb(&mut self.eng, max_idx - adjust) } else { 0 });
-                adjust = 1;
-            }
-            final_copy = self.eng.bypass() == 1;
-            transpose = self.eng.decision(PALETTE_TRANSPOSE) == 1;
-        }
-        if escape {
-            if self.pps.cu_qp_delta_enabled_flag && !self.is_cu_qp_delta_coded {
-                self.delta_qp()?;
-            }
-            if self.sh.cu_chroma_qp_offset_enabled_flag && !self.cu_bypass && !self.chroma_qp_offset_coded {
-                self.cu_chroma_qp_offset();
-            }
-        }
-        // The index map ([y * nCbS + x]) in traverse scan, runs of an index or of the row above.
-        let at = |p: usize| {
-            let (x, y) = traverse(log2, p, transpose);
-            y * size + x
-        };
-        let above_of = |i: usize| if transpose { i - 1 } else { i - size };
-        let mut map = vec![0u8; total];
-        let mut copied = vec![false; total];
-        let mut remaining = num_indices;
-        let mut pos = 0usize;
-        while pos < total {
-            let ic = at(pos);
-            let mut run = (total - pos - 1) as u32;
-            let mut copy = false;
-            if max_idx > 0 && pos >= size && !copied[at(pos - 1)] {
-                if remaining > 0 && pos < total - 1 {
-                    copy = self.eng.decision(PALETTE_COPY_ABOVE) == 1;
-                } else {
-                    copy = !(pos == total - 1 && remaining > 0);
-                }
-            }
-            if !copy {
-                // 7.4.9.13: palette_idx_idc skips adjustedRefPaletteIndex, the index on the left in scan order (or
-                // above the current sample after a copy run).
-                let raw = idc.get(num_indices - remaining).copied().unwrap_or(0);
-                let refi = if pos == 0 {
-                    max_idx + 1
-                } else {
-                    let p = at(pos - 1);
-                    if copied[p] { map[above_of(ic)] as u32 } else { map[p] as u32 }
-                };
-                map[ic] = (if raw >= refi { raw + 1 } else { raw }).min(max_idx) as u8;
-            }
-            if max_idx > 0 {
-                if !copy {
-                    remaining = remaining.checked_sub(1).ok_or(Error::Invalid("palette indices exhausted"))?;
-                }
-                if remaining > 0 || copy != final_copy {
-                    let max_run = (total - pos - 1) as i64 - remaining as i64 - final_copy as i64;
-                    if max_run < 0 {
-                        return Err(Error::Invalid("PaletteMaxRunMinus1"));
-                    }
-                    run = 0;
-                    if max_run > 0 {
-                        let pre = run_prefix(&mut self.eng, max_run as u32, copy, if copy { 0 } else { map[ic] as u32 });
-                        run = run_value(&mut self.eng, max_run as u32, pre);
-                    }
-                }
-            }
-            if run as usize > total - pos - 1 {
-                return Err(Error::Invalid("PaletteRunMinus1"));
-            }
-            for _ in 0..=run {
-                let ir = at(pos);
-                copied[ir] = copy;
-                map[ir] = if copy { map[above_of(ir)] } else { map[ic] };
-                pos += 1;
-            }
-        }
-        // palette_escape_val per component, at the chroma sample positions of the format.
-        let mut esc: [Vec<u32>; 3] = [vec![0; total], vec![0; total], vec![0; total]];
-        if escape {
-            let (sw, sh) = self.pic.chroma.sub();
-            for (c, row) in esc.iter_mut().enumerate().take(ncomp) {
-                for p in 0..total {
-                    let (x, y) = traverse(log2, p, transpose);
-                    if map[y * size + x] as u32 == max_idx && (c == 0 || (x % sw == 0 && y % sh == 0)) {
-                        row[y * size + x] = escape_val(&mut self.eng, self.cu_bypass, bd[c]);
-                    }
-                }
-            }
-        }
-        let qp = [self.qp_prime(0), self.qp_prime(1), self.qp_prime(2)];
-        reconstruct(self.pic, xu, yu, log2, &cur, &map, &esc, if escape { Some(max_idx) } else { None }, self.cu_bypass, qp, bd, ncomp);
-        self.plt_pred.update(&cur, &reuse, sps.scc.palette_max_predictor_size() as usize);
-        self.finish_cu(xu, yu, size)
     }
 }

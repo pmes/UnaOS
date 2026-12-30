@@ -25,6 +25,9 @@ use crate::{Caps, Host, Thumb, Why};
 
 /// The most channels a window is decoded at (the peak bound [`Caps::peak_bytes`] states).
 pub const MAX_CHANNELS: u16 = 8;
+/// The rate a window's buffer is sized for at most, in frames a second (LEDGER SR2077): Stria's `BARE_RATES` ends here, four times
+/// the fastest a studio records at. The rate is the FILE's word: a faster sound is drawn of shorter windows, never of a larger buffer.
+pub const MAX_RATE: u32 = 768_000;
 
 /// The strip `src` shows, within `caps`, and the sound's length.
 pub fn make(src: Arc<dyn ReadAt>, caps: &Caps, cancel: &Arc<AtomicBool>, host: &mut dyn Host) -> Thumb {
@@ -138,7 +141,7 @@ fn window(dec: &mut Decoder, src: &Arc<Counted>, caps: &Caps, total_ns: u64, i: 
     }
     let info = dec.info();
     let ch = info.channels as usize;
-    let frames = (info.rate as u64 * caps.window_ms as u64 / 1000).max(1) as usize;
+    let frames = (info.rate.min(MAX_RATE) as u64 * caps.window_ms as u64 / 1000).max(1) as usize;
     let mut buf = vec![0f32; frames * ch];
     let total_ms = total_ns / 1_000_000;
     match dec.seek(total_ms * i / n + total_ms / (2 * n)) {

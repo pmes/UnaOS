@@ -10,7 +10,10 @@ use html_core::url::Url;
 use std::path::PathBuf;
 
 fn load(name: &str) -> Option<Json> {
-    let dir = std::env::var_os("UNAOS_WPT_DIR")?;
+    let Some(dir) = std::env::var_os("UNAOS_WPT_DIR") else {
+        common::test_fetch::skipped("UNAOS_WPT_DIR is not set");
+        return None;
+    };
     let p = PathBuf::from(dir).join("url/resources").join(name);
     let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     Some(parse_json(&text))

@@ -421,7 +421,7 @@ impl fmt::Display for Refusal {
                 write!(f, "UnsupportedSurface: face {:?} is a {:?}; {}", face, kind, surfaces_taken(*kind))
             }
             Refusal::UnsupportedCurve { edge } => {
-                write!(f, "UnsupportedCurve: edge {:?} is a free-form curve; the mesher takes lines, circles and the edge a cut leaves on a cylinder or a cone", edge)
+                write!(f, "UnsupportedCurve: edge {:?} is a free-form curve, or a crossing that is no whole turn; the mesher takes lines, circles and the edge a cut leaves on a cylinder or a cone", edge)
             }
             Refusal::SharpEdge { edge, degrees } => write!(
                 f,

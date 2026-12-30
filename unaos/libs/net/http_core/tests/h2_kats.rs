@@ -6,7 +6,7 @@ mod common;
 
 use std::process::Command;
 
-use common::{cache_dir, crate_dir, parse_json, vectors, Json};
+use common::{cache_dir, crate_dir, may_fetch, parse_json, vectors, Json};
 use http_core::h2::frame::{self, ErrorCode, Frame, H2Error};
 use http_core::h2::hpack::{Decoder, Encoder};
 
@@ -16,6 +16,9 @@ fn fetch_hpack() -> Option<std::path::PathBuf> {
     let dir = cache_dir().join("hpack-8a1406e7");
     let missing: Vec<&String> = names.iter().filter(|n| !dir.join(n).exists()).collect();
     if !missing.is_empty() {
+        if !may_fetch("http2jp/hpack-test-case") {
+            return None;
+        }
         let mut cfg = String::new();
         for n in &missing {
             let out = dir.join(n);
@@ -26,7 +29,7 @@ fn fetch_hpack() -> Option<std::path::PathBuf> {
         std::fs::write(&cfgp, cfg).ok()?;
         let st = Command::new("curl").args(["-sSfL", "--parallel", "--parallel-max", "16", "--max-time", "300", "-K"]).arg(&cfgp).status();
         if !matches!(st, Ok(s) if s.success()) {
-            eprintln!("SKIP (offline?): could not fetch hpack-test-case");
+            common::test_fetch::skipped(&format!("could not fetch hpack-test-case"));
             return None;
         }
     }
@@ -42,7 +45,7 @@ fn fetch_hpack() -> Option<std::path::PathBuf> {
     let got = String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap_or("").to_string();
     let _ = std::fs::remove_file(&catp);
     if got != sha {
-        eprintln!("SKIP: hpack aggregate sha256 {got} != {sha}");
+        common::test_fetch::skipped(&format!("hpack aggregate sha256 {got} != {sha}"));
         return None;
     }
     Some(dir)

@@ -1,0 +1,34 @@
+## Rows A, C and D three deep: a page of A with a data: document (e), a frame of B (b) that has one of C (c), in which is another
+## data: document (d), and one of the page's own origin (a2); and a second one of B (b2). Everyone tries everyone. A navigation
+## goes to an address that answers 204, so what is allowed changes nothing and the next one finds the same windows.
+#@ /top
+<!doctype html><title>top</title>{LIB}<script src="/all.js"></script><script>start('page')</script><iframe src="{data:/e}"></iframe><iframe src="{B}/b"></iframe><iframe src="{B}/leaf?b2"></iframe>
+#@ /e
+<title>e</title>{LIB}<script src="{A}/all.js"></script><script>start('e')</script>
+#@ /d
+<title>d</title>{LIB}<script src="{A}/all.js"></script><script>start('d')</script>
+#@ /b
+<title>b</title>{LIB}<script src="/all.js"></script><script>start('b')</script><iframe src="{C}/c"></iframe><iframe src="{A}/leaf?a2"></iframe>
+#@ /c
+<title>c</title>{LIB}<script src="/all.js"></script><script>start('c')</script><iframe src="{data:/d}"></iframe>
+#@ /leaf
+<title>leaf</title>{LIB}<script src="/all.js"></script><script>start(location.search.slice(1))</script>
+#@ /empty | Status: 204
+#@ /all.js
+var me, ALL = { page: function () { return top }, e: function () { return top[0] }, b: function () { return top[1] }, b2: function () { return top[2] }, c: function () { return top[1][0] }, a2: function () { return top[1][1] }, d: function () { return top[1][0][0] } }, heard = [];
+function start(n) { me = n; addEventListener('message', function (e) { var d = e.data || {};
+    if (d.from) heard.push(d.from + ' ' + e.origin + ' ' + (e.source === ALL[d.from]()) + ' ' + d.aim);
+    if (d.who === me) window['do_' + d.do](d.arg) }) }
+function each(what, f) { say(me + ' ' + what + ': ' + Object.keys(ALL).map(function (k) { return k + ' ' + at(function () { return f(ALL[k](), k) }) }).join(', ')) }
+function do_look() { each('reads documents', function (w) { return w.document.title }); each('reads names', function (w) { return typeof w.name }); each('reads globals', function (w) { return w.me }); each('counts', function (w) { return w.length }); each('parent is', function (w) { return w.parent === ALL[{ page: 'page', e: 'page', b: 'page', b2: 'page', c: 'b', a2: 'b', d: 'c' }[Object.keys(ALL).filter(function (k) { return ALL[k]() === w })[0]]]() }); each('top is', function (w) { return w.top === top });
+    each('reads addresses', function (w) { return w.location.href.length > 0 }); say(me + ' frameElement: ' + at(function () { return frameElement === null ? 'null' : 'an element' })); say(me + ' ancestors: ' + (location.ancestorOrigins ? Array.from(location.ancestorOrigins).join() : 'none here')) }
+function do_go() { each('sends elsewhere', function (w, k) { if (k === me) return 'itself'; w.location.replace('{C}/empty'); return 'ok' }) }
+function do_href() { each('sends by href', function (w, k) { if (k === me) return 'itself'; w.location.href = '{C}/empty'; return 'ok' }) }
+function do_post() { each('writes to', function (w) { w.postMessage({ from: me, aim: 'any' }, '*'); w.postMessage({ from: me, aim: 'A' }, '{A}'); w.postMessage({ from: me, aim: 'B' }, '{B}'); w.postMessage({ from: me, aim: 'C' }, '{C}'); w.postMessage({ from: me, aim: 'own' }, '/'); return 'ok' }) }
+function do_tell() { say(me + ' heard: ' + heard.sort().join(', ')) }
+function ask(what) { Object.keys(ALL).forEach(function (k) { ALL[k]().postMessage({ who: k, do: what }, '*') }) }
+#! eval ask('look')
+#! eval ask('post')
+#! eval ask('tell')
+#! eval ask('go')
+#! eval ask('href')

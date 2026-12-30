@@ -1,0 +1,13 @@
+sr1932-2-the-ring-s-seam-not-on-the-wall-s
+unaos/libs/cad/brep_core/src/fillet/ball.rs
+- .filter(|&f| !crate::trim::is_cut(b, f))
++ .filter(|_| false)
+cargo test -p brep_core --test ball_root a_neck
+rc=101 RED; undone, bytes the same (sha256 2f151189cc6cfa10)
+
+test a_neck_s_root_is_rounded ... FAILED
+thread 'a_neck_s_root_is_rounded' (32632) panicked at unaos/libs/cad/brep_core/tests/ball_root.rs:91:67:
+a neck 8 along Vec3 { x: 0.0, y: 1.0, z: 0.0 }, turned 1.5707963267948966, rounded 0.5: Contact { what: "partial overlap of coincident cylinder faces", a: Id(20), b: Id(12) }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.05s
+error: test failed, to rerun pass `-p brep_core --test ball_root`
+error: 1 target failed:

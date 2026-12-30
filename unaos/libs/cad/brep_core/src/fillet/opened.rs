@@ -100,6 +100,36 @@ pub fn rim_of(b: &Brep, id: Id, tol: Tol) -> Vec<Id> {
     rim(b, e, tol).map_or(Vec::new(), |m| arcs(b, &m.c, tol).iter().filter(|a| mine(b, &m, a)).map(|a| b.edges[a.0 as usize].id).collect())
 }
 
+/// SEAM-SPLIT-RIM (LEDGER SR1931): every edge of the closed curve that edge `id` is a part of, itself among them, where those of its curve and its own two
+/// faces (by their sources) join end to end into the whole turn: a neck's rim on a ball, or on a ring, that the ball's own seam parts. No name
+/// tells such pieces apart, and none is wanted: to a person they are one edge. None where a piece is missing (something has cut the rim), or for an
+/// edge that is whole.
+pub fn turn_of(b: &Brep, id: Id, tol: Tol) -> Vec<Id> {
+    let Some(Entity::Edge(e)) = b.find(id) else { return Vec::new() };
+    let sides = |e: u32| {
+        let mut s: Vec<&Source> = b.coedges.iter().filter(|c| c.edge == e).map(|c| &b.faces[b.loops[c.loop_ as usize].face as usize].src).collect();
+        s.sort();
+        s
+    };
+    let on = |a: &crate::topo::Edge, c: &crate::topo::Edge| [a.t0, (a.t0 + a.t1) * 0.5, a.t1].iter().all(|&t| crate::boolean::curve_dist(&c.curve, a.curve.point(t)) <= tol.lin);
+    let (mine, of) = (&b.edges[e as usize], sides(e));
+    let parts: Vec<u32> = (0..b.edges.len() as u32).filter(|&i| on(&b.edges[i as usize], mine) && on(mine, &b.edges[i as usize]) && sides(i) == of).collect();
+    // From its end on, one piece at each corner, back to its start.
+    let (mut turn, mut at) = (vec![e], mine.v[1]);
+    while at != mine.v[0] {
+        let next: Vec<u32> = parts.iter().copied().filter(|p| !turn.contains(p) && b.edges[*p as usize].v.contains(&at)).collect();
+        let [n] = next[..] else { return Vec::new() };
+        let v = b.edges[n as usize].v;
+        at = if v[0] == at { v[1] } else { v[0] };
+        turn.push(n);
+    }
+    if turn.len() < 2 {
+        return Vec::new();
+    }
+    turn.sort_unstable();
+    turn.into_iter().map(|e| b.edges[e as usize].id).collect()
+}
+
 /// How many pieces a person sees the rim of edge `id` in: its arcs, two that meet end to end (at a seam) counted once; 0 for no opened rim.
 pub fn rim_pieces(b: &Brep, id: Id, tol: Tol) -> usize {
     let ends: Vec<u32> = rim_of(b, id, tol).iter().filter_map(|i| b.edges.iter().find(|e| e.id == *i)).flat_map(|e| e.v).collect();
@@ -201,7 +231,7 @@ fn v_on(b: &Brep, wall: u32, p: Vec3) -> f64 {
 }
 
 /// A face of the body itself beside face `fi` of a result: what stands in the ring's way there.
-fn beside(out: &Brep, fi: u32, rim: &[Source; 2]) -> Option<u32> {
+pub(super) fn beside(out: &Brep, fi: u32, rim: &[Source; 2]) -> Option<u32> {
     let mine: Vec<u32> = out.face_loops(fi).flat_map(|l| &out.loops[l as usize].coedges).map(|&c| out.coedges[c as usize].edge).collect();
     // The rim's own flat and wall only when nothing else is.
     let of = |f: u32| if let Source::Operand { k: 0, of } = &out.faces[f as usize].src { Some(rim.contains(of)) } else { None };
@@ -210,7 +240,7 @@ fn beside(out: &Brep, fi: u32, rim: &[Source; 2]) -> Option<u32> {
 }
 
 /// The face of `b` that face `k` of the result is a part of, by its source and surface.
-fn was(b: &Brep, out: &Brep, k: u32) -> Id {
+pub(super) fn was(b: &Brep, out: &Brep, k: u32) -> Id {
     let f = &out.faces[k as usize];
     let of = |x: &crate::topo::Face| matches!(&f.src, Source::Operand { k: 0, of } if **of == x.src) && x.surface == f.surface;
     b.faces.iter().find(|x| of(x)).map_or(f.id, |x| x.id)

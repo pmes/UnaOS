@@ -1,0 +1,41 @@
+G21 G90 G18 G8 G95 G97 G40
+(X is the radius in mm, Z runs along the bar from the finished end face, away from the chuck)
+(tool 1: nose radius 0.4 mm, edges 95 and 32 degrees, zeroed where the nose touches a diameter and a face)
+(the spindle holds 1000 turns a minute at every diameter)
+M3 S1000
+G0 X15 Z3
+G0 X15 Z0.5
+G1 X-0.4 Z0.5 F0.2
+G1 X-0.4 Z1.5 F0.2
+G0 X15 Z1.5
+G0 X15 Z0
+G1 X-0.4 Z0 F0.2
+G1 X-0.4 Z1 F0.2
+G0 X15 Z1
+G0 X15 Z3
+G0 X12.5 Z3
+G1 X12.5 Z-30.4 F0.2
+G1 X12.8312 Z-30.0688 F0.2
+G0 X15 Z-30.0688
+G0 X15 Z3
+... 2 lines ...
+G1 X12.3 Z-30.4 F0.2
+G1 X15 Z-30.4 F0.2
+G0 X15 Z3
+G0 X12 Z3
+G1 X12 Z-0.4 F0.08
+G1 X12 Z-30.4 F0.08
+G1 X15 Z-30.4 F0.08
+G0 X15 Z3
+M5
+(X is the radius in mm, Z runs along the bar from the finished end face, away from the chuck)
+(tool 4: a parting blade 3 mm wide, zeroed at its corner on the chuck's side)
+T4 M6
+M3 S600
+(a stub 3 mm thick is left to hold the part)
+G0 X15 Z3
+G0 X15 Z-33
+G1 X1.5 Z-33 F0.05
+G0 X15 Z-33
+M5
+M2

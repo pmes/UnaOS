@@ -16,8 +16,12 @@
 
 extern crate alloc;
 
+#[cfg(feature = "tiff")]
+mod budget;
 pub mod ico;
 #[cfg(feature = "tiff")]
 pub mod tiff;
 
+#[cfg(feature = "tiff")]
+pub use budget::Budget;
 pub use pixel_core::{Error, Image};

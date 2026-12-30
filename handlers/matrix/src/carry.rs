@@ -806,7 +806,7 @@ mod tests {
         let at = t.top.join("dst");
         let mount = |args: &[&str], at: &Path| std::process::Command::new("mount").args(args).arg(at).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
         if !mount(&["-t", "tmpfs", "-o", "size=4m", "tmpfs"], &at) {
-            eprintln!("nothing can be mounted here, so nothing was tested");
+            crate::test_fetch::skipped("nothing can be mounted here, so nothing was tested");
             return;
         }
         let r = std::panic::catch_unwind(|| {

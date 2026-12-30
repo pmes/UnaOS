@@ -387,6 +387,10 @@ fn merge_edges(kept: &mut [(Sub, bool)], we: &mut Vec<WEdge>, own: &mut Vec<Vec<
         if a != b || !same_curve(e1, e2, tol) {
             continue;
         }
+        // BALL-FACE-POLE (LEDGER SR1933): the point a ball face was turned about is a corner of it (trim.rs), though both edges there be one great circle.
+        if a.iter().any(|&i| matches!(kept[i].0.surface, Surface::Sphere { f, .. } if (wv[v].p - f.o).cross(f.z).mag() <= crate::trim::NEARLY)) {
+            continue;
+        }
         touched[w1 as usize] = true;
         touched[w2 as usize] = true;
         jobs.push((w1, w2, v as u32));

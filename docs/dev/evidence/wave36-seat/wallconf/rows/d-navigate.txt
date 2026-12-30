@@ -1,0 +1,24 @@
+## HTML 7.4.2.1 (allowed by sandboxing to navigate), 7.1.5: who may send the page, or a frame beside it, elsewhere, with an act of
+## the person in the frame and without one.
+#* F: data-none ;; sandbox="allow-scripts" ;; sandbox="allow-scripts allow-same-origin" ;; sandbox="allow-scripts allow-top-navigation" ;; sandbox="allow-scripts allow-top-navigation-by-user-activation" ;; sandbox="allow-scripts allow-same-origin allow-top-navigation"
+#* SRC: {A} ;; {B}
+#* WHEN: told ;; pressed
+#* ACT: top.location = '/taken' ;; open('/taken', '_top') ;; link('_parent') ;; parent.frames[1].location = '/beside' ;; open('/beside', 'sib')
+#@ /top
+<!doctype html><title>top</title>{LIB}<style>body{margin:0}iframe{display:block;border:0;width:300px;height:100px}</style><iframe id=i {F} src="{SRC}/f"></iframe><iframe name=sib src="{A}/still"></iframe>
+<script>addEventListener('load', function () { say('the page: stays') })</script>
+#@ /f
+<!doctype html><title>frame</title>{LIB}<style>body{margin:0;height:100px}</style><script>
+function link(t) { var a = document.createElement('a'); a.href = '/taken'; a.target = t; document.body.appendChild(a); a.click() }
+function form(t) { var f = document.createElement('form'); f.action = '/taken'; f.target = t; document.body.appendChild(f); f.submit() }
+function act() { row('in the frame', function () { {ACT}; return 'no throw' }) }
+addEventListener('message', function (e) { if (e.data === 'told') act() }); addEventListener('click', function () { if ('{WHEN}' === 'pressed') act() });
+</script>
+#@ /still
+<!doctype html><p>beside
+#@ /beside
+<!doctype html><script>top.postMessage({ say: 'the frame beside: was sent' }, '*')</script>
+#@ /taken
+<!doctype html><title>taken</title>
+#! eval if ('{WHEN}' === 'told') i.contentWindow.postMessage('told', '*')
+#! click 50 50

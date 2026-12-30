@@ -75,7 +75,7 @@ fn self_clone() -> Option<std::path::PathBuf> {
     let url = format!("file://{}", common::self_repo().display());
     let o = common::git_raw(&dir, &["clone", "-q", "--bare", "--no-local", "--single-branch", &url, "full.git"], None);
     if !o.status.success() {
-        println!("SKIPPED (clone of self failed: {})", String::from_utf8_lossy(&o.stderr));
+        common::test_fetch::skipped(&format!("clone of self failed: {}", String::from_utf8_lossy(&o.stderr)));
         return None;
     }
     Some(dir.join("full.git"))

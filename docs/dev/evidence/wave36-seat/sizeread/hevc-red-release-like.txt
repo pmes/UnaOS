@@ -1,0 +1,4 @@
+RED a_picture_past_every_level_is_refused: signal: 6 (SIGABRT): SIZES file=86 B | memory allocation of 536870912 bytes failed
+RED a_reference_of_another_format_is_refused: exit status: 101: SIZES file=1153 B | thread 'a_reference_of_another_format_is_refused' (1354) panicked at unaos/libs/media/hevc_core/src/inter.rs:575:43: | min > max. min = 0, max = -1
+RED a_tile_wider_than_the_picture_is_refused: exit status: 101: SIZES file=102 B | thread 'a_tile_wider_than_the_picture_is_refused' (1362) panicked at unaos/libs/media/hevc_core/src/ps.rs:1087:41: | index out of bounds: the len is 4 but the index is 4
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s

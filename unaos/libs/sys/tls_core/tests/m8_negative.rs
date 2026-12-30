@@ -117,26 +117,29 @@ fn downgrade_sentinel_is_present_and_accepted_by_a_12_only_client() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// ONLINE (skipped without HTTPS_PROXY or the egress CA): the public path with a TLS-1.2-ONLY client. No
+/// ONLINE (only with `UNAOS_TEST_FETCH=1`; skipped without HTTPS_PROXY or the egress CA): the public path with a TLS-1.2-ONLY client. No
 /// 1.2-only public host is reachable here (badssl.com is refused by the egress policy, and every allowed host is
 /// re-terminated by the egress gateway), so this proves the next best thing: a 1.2-only handshake with a real,
 /// non-local TLS stack — the gateway's — verified against its CA (never in place of Mozilla), and a real HTTP
 /// answer from api.anthropic.com through it.
 #[test]
 fn online_tls12_only_through_the_egress_gateway() {
+    if !test_fetch::may_fetch("an answer of api.anthropic.com by way of HTTPS_PROXY") {
+        return;
+    }
     use std::io::{Read, Write};
     let Ok(proxy) = std::env::var("HTTPS_PROXY").or_else(|_| std::env::var("https_proxy")) else {
-        println!("ONLINE SKIPPED: no HTTPS_PROXY");
+        test_fetch::skipped(&format!("ONLINE: no HTTPS_PROXY"));
         return;
     };
     let Ok(pem) = std::fs::read_to_string("/root/.ccr/ca-bundle.crt") else {
-        println!("ONLINE SKIPPED: no egress CA bundle");
+        test_fetch::skipped(&format!("ONLINE: no egress CA bundle"));
         return;
     };
     let host = "api.anthropic.com";
     let hp = proxy.trim_start_matches("http://").trim_end_matches('/').to_string();
     let Ok(mut s) = std::net::TcpStream::connect(&hp) else {
-        println!("ONLINE SKIPPED: proxy unreachable");
+        test_fetch::skipped(&format!("ONLINE: proxy unreachable"));
         return;
     };
     s.set_read_timeout(Some(std::time::Duration::from_secs(20))).unwrap();
@@ -145,13 +148,13 @@ fn online_tls12_only_through_the_egress_gateway() {
     let mut b = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") {
         if s.read(&mut b).unwrap_or(0) == 0 {
-            println!("ONLINE SKIPPED: proxy closed");
+            test_fetch::skipped(&format!("ONLINE: proxy closed"));
             return;
         }
         head.push(b[0]);
     }
     if !String::from_utf8_lossy(&head).contains(" 200") {
-        println!("ONLINE SKIPPED: CONNECT refused: {}", String::from_utf8_lossy(&head).lines().next().unwrap_or(""));
+        test_fetch::skipped(&format!("ONLINE: CONNECT refused: {}", String::from_utf8_lossy(&head).lines().next().unwrap_or("")));
         return;
     }
     let (roots, _) = tls_core::x509::TrustStore::from_pem(&pem);

@@ -1,3 +1,5 @@
+pub mod whose;
+pub use whose::{bare, kept_as, leave, theirs};
 use html_core::url;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -26,7 +28,7 @@ pub fn set_page(base_url: &str, images: Vec<(String, Raster)>) {
     forget_failed(); forget_env_upgrades(); STORE.with(|s| {
         let mut s = s.borrow_mut();
         s.base_url = base_url.to_string();
-        s.images = images.into_iter().map(|(k, v)| (k, Rc::new(v))).collect();
+        s.images = images.into_iter().filter(|(k, _)| leave(k).is_none()).map(|(k, v)| (k, Rc::new(v))).collect(); // SR2022: what came ahead was not asked for with CORS
     });
 }
 
@@ -462,14 +464,16 @@ pub fn request_lazy(abs: &str) {
             return;
         }
     }
-    let key = abs.to_string(); let ctx = crate::security::RequestContext::for_subresource("image", true); let me = std::thread::current().id(); let blob = url.starts_with("blob:").then(|| blob_bytes(&url)); // AETHERCONTENTEDITABLEBLOB (SR1271): a blob: url's bytes come from the store (this realm's origin), decoded on the same off-thread road
+    let key = abs.to_string(); let asked = key.clone(); let ctx = crate::security::RequestContext::for_subresource("image", true); let me = std::thread::current().id(); let blob = url.starts_with("blob:").then(|| blob_bytes(&url)); // AETHERCONTENTEDITABLEBLOB (SR1271): a blob: url's bytes come from the store (this realm's origin), decoded on the same off-thread road
+    let asking = leave(abs).map(|credentials| crate::api::asking::Asking::new(&url, "image", credentials)); // SR2022
     std::thread::Builder::new()
         .name("aether-lazy-img".into())
         .spawn(move || {
             use std::io::Read;
-            let fetched = if let Some(b) = blob { b } else { (|| -> Result<Vec<u8>, String> {
+            let fetched = if let Some(b) = blob { b } else if let Some(a) = asking { a.get(&url, None).and_then(|r| if (200..300).contains(&r.status) { Ok(r.body) } else { Err(format!("HTTP {}", r.status)) }) } else { (|| -> Result<Vec<u8>, String> {
                 let client = crate::net::blocking_client_builder(ctx).build().map_err(|e| e.to_string())?;
                 let mut resp = client.get(&url).send().map_err(|e| e.to_string())?;
+                whose::came_from(&asked, &resp.url().to_string());
                 let status = resp.status().as_u16();
                 if !(200..300).contains(&status) {
                     return Err(format!("HTTP {status}"));
@@ -511,15 +515,14 @@ pub fn page_base() -> String {
     STORE.with(|s| s.borrow().base_url.clone())
 }
 
-/// Resolves a possibly-relative URL against a base.
+/// Resolves a possibly-relative URL against a base. SR2017: what the parser cannot read, alone or against `base`, is no address: the
+/// empty one, and never the page's text back (a page at a `data:` address is a base for nothing).
 pub fn resolve(base: &str, src: &str) -> String {
-    if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("data:") {
+    let whole = url::Url::parse(src);
+    if src.starts_with("data:") || whole.is_ok() && (src.starts_with("http://") || src.starts_with("https://")) {
         return src.to_string();
     }
-    url::Url::parse(base)
-        .and_then(|b| b.join(src))
-        .map(|u| u.to_string())
-        .unwrap_or_else(|_| src.to_string())
+    url::Url::parse(base).and_then(|b| b.join(src)).or(whole).map(|u| u.to_string()).unwrap_or_default()
 }
 
 /// AETHER-ICO (SR1700): a JPEG that ended early, asked once more with the end marker it lacks. JPEG-CUT-TABLE (SR1747): cut inside a
@@ -724,6 +727,12 @@ pub fn select_candidate_density(candidates: &[Candidate], source_size: f32, dpr:
 /// AETHERIMGDENSITYCORRECTED (SR1229): [`img_source`]'s ONE selection (the `<picture>` walk, then the img's own set), answering
 /// the selected url with its pixel density.
 pub fn img_source_density(img: &crate::dom::NodeRef, vp: (f32, f32)) -> Option<(String, f32)> {
+    let co = img.as_element()?.attributes.borrow().get("crossorigin").map(str::to_string);
+    img_selection(img, vp).map(|(u, d)| (kept_as(&u, co.as_deref()), d)) // SR2022
+}
+
+/// The selection itself, by address alone.
+fn img_selection(img: &crate::dom::NodeRef, vp: (f32, f32)) -> Option<(String, f32)> {
     let el = img.as_element()?; let (vp, dpr) = selection_vp(vp); // AETHERIMGDENSITYDPR (SR1242): the SELECTION_VIEWPORT token reads the engine's viewport; the engine's ratio
     if let Some(parent) = img.parent() {
         if parent.as_element().is_some_and(|p| p.name.local.as_ref() == "picture") {
@@ -865,6 +874,9 @@ pub fn img_source_wanted(img: &crate::dom::NodeRef) -> Option<(String, f32)> {
 /// in order, then its own — at the current environment: what an art-direction flip keeps showing while the new set's pick loads.
 pub fn img_stored_fallback(img: &crate::dom::NodeRef) -> Option<(String, f32)> {
     let el = img.as_element()?;
+    if el.attributes.borrow().get("crossorigin").is_some() {
+        return None; // SR2022: what is here by another candidate's address was not asked for with CORS
+    }
     let ((vp, dpr), base) = (selection_environment(), page_base());
     let mut sets: Vec<(Vec<Candidate>, Option<String>)> = Vec::new();
     if let Some(parent) = img.parent().filter(|p| p.as_element().is_some_and(|p| p.name.local.as_ref() == "picture")) {
@@ -932,6 +944,7 @@ fn count_svg_inline_raster() {}
 #[cfg(feature = "svg")]
 fn svg_options(bytes: &[u8]) -> resvg::usvg::Options<'static> {
     let mut o = resvg::usvg::Options::default();
+    o.image_href_resolver.resolve_string = Box::new(|_, _| None); // SR2044: an `<image href>` in a picture reads no file
     if bytes.windows(5).any(|w| w == b"<text") {
         let (db, serif) = svg_fontdb();
         o.fontdb = db;

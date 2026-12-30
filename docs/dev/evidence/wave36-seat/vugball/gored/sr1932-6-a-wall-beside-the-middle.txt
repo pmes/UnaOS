@@ -1,0 +1,14 @@
+sr1932-6-a-wall-beside-the-middle
+unaos/libs/cad/brep_core/src/surface.rs
+-     if d > EVEN * tol.lin * other
++     if d > tol.lin * other
+cargo test -p brep_core --test ball_root
+rc=101 RED; undone, bytes the same (sha256 947ef2e46c6f7ff7)
+
+test a_wall_beside_the_middle_is_not_rounded ... FAILED
+thread 'a_wall_beside_the_middle_is_not_rounded' (1193) panicked at unaos/libs/cad/brep_core/tests/ball_root.rs:174:67:
+assertion `left == right` failed: 1.046634504964483e-9
+  left: Ok(Brep { vertices: [Vertex { id: Id(1), name: Name { op: Revolve, role: CapStart, a: 0, b: 1 }, p: Vec3 { x: 16.61324772583615, y: 0.0, z: -20.0 } }, Vertex { id: Id(4), name: Name { op: Revolve, role: CapStart, a: 0, b: 2 }, p: Vec3 { x: 16.61324772583615, y: 0.0, z: 20.0 } }, Vertex { id: Id(7), name: Name { op: Revolve, role: CapStart, a: 0, b: 1 }, p: Vec3 { x: 8.87098168473777, y: 24
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 37.21s
+error: test failed, to rerun pass `-p brep_core --test ball_root`
+error: 1 target failed:

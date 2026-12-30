@@ -64,7 +64,7 @@ fn print(density: f64) -> Print {
 
 fn held(p: &Program, q: &Print, part: &[[Vec3; 3]]) -> Result<Checked, Refusal> {
     let setup = Setup { print: Some(*q), ..Setup::default() };
-    verify(p, &printer(), &setup, part, &Limits { cell: None, max_cells: 1 << 24, max_work: 1 << 40, part_err: 0.01 }, T)
+    verify(p, &printer(), &setup, part, &Limits { cell: None, max_cells: 1 << 24, max_work: 1 << 40, part_err: 0.01, of: None }, T)
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn the_plastic_laid_is_the_plastic_the_body_holds() {
         to.x += 40.0;
     }
     assert!(matches!(held(&astray, &q, &part), Err(Refusal::PlasticOutside { at, .. }) if at == k));
-    assert!(matches!(verify(&p, &printer(), &Setup::default(), &part, &Limits { cell: None, max_cells: 1 << 24, max_work: 1 << 40, part_err: 0.01 }, T), Err(Refusal::NotCheckable { .. })));
+    assert!(matches!(verify(&p, &printer(), &Setup::default(), &part, &Limits { cell: None, max_cells: 1 << 24, max_work: 1 << 40, part_err: 0.01, of: None }, T), Err(Refusal::NotCheckable { .. })));
 }
 
 #[test]

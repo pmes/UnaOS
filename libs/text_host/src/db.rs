@@ -701,10 +701,10 @@ mod tests {
 
     #[test]
     fn style_of_dejavu() {
-        let Ok(d) = std::fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") else { return };
+        let Ok(d) = std::fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") else { return crate::test_fetch::skipped("DejaVuSans-Bold.ttf is not installed here") };
         let f = Font::parse(&d).unwrap();
         assert_eq!(style_of(&f), st(700.0, Slant::Normal, 100.0));
-        let Ok(d) = std::fs::read("/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf") else { return };
+        let Ok(d) = std::fs::read("/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf") else { return crate::test_fetch::skipped("LiberationSerif-Italic.ttf is not installed here") };
         assert_eq!(style_of(&Font::parse(&d).unwrap()).slant, Slant::Italic);
     }
 
@@ -712,10 +712,14 @@ mod tests {
     #[test]
     fn resolution_and_fallback_vs_fontconfig() {
         let db = db();
-        if db.faces.is_empty() {
+        if !crate::test_fetch::has_font("") {
             return;
         }
-        let has = |f: &str| db.installed(f).is_some();
+        let has = |f: &str| {
+            let here = crate::test_fetch::has_font(f);
+            assert!(!here || db.installed(f).is_some(), "{f} is installed and not in the database");
+            here
+        };
         if has("Liberation Sans") {
             assert_eq!(db.resolve_family("Arial").as_deref(), Some("Liberation Sans"), "metric-compatible");
             assert_eq!(db.resolve_family("arial").as_deref(), Some("Liberation Sans"));
@@ -729,7 +733,7 @@ mod tests {
         assert_eq!(db.resolve_family("Helvetica Neue"), None, "a non-equivalent substitute is refused");
         assert_eq!(db.resolve_family("NoSuchFamily"), None);
         // fc-match -s sans-serif is the oracle for the fallback order (skipped without fontconfig's tools).
-        let Some((of, wd)) = fallback_vs_fc(db, db.fallback_order()) else { return };
+        let Some((of, wd)) = fallback_vs_fc(db, db.fallback_order()) else { return crate::test_fetch::skipped("fontconfig's fc-match is not here") };
         assert_eq!(of, wd, "family order (typographic family) of the first fc-match -s sans-serif faces");
     }
 
@@ -788,19 +792,20 @@ mod tests {
     #[test]
     fn fontdb_oracle_rejects_swapped_order() {
         let db = db();
-        if db.faces.is_empty() {
+        if !crate::test_fetch::has_font("") {
             return;
         }
         let order = db.fallback_order();
-        let Some((_, wd)) = fallback_vs_fc(db, order) else { return };
+        let Some((_, wd)) = fallback_vs_fc(db, order) else { return crate::test_fetch::skipped("fontconfig's fc-match is not here") };
         if wd.len() < 2 {
+            crate::test_fetch::skipped("fewer than two families here");
             return;
         }
         let first = typographic_family(&db.faces[order[0]]);
-        let Some(k) = order.iter().position(|&i| typographic_family(&db.faces[i]) != first) else { return };
+        let Some(k) = order.iter().position(|&i| typographic_family(&db.faces[i]) != first) else { return crate::test_fetch::skipped("fewer than two families here") };
         let mut swapped = vec![order[k]];
         swapped.extend(order.iter().copied().filter(|&i| i != order[k]));
-        let Some((of, wd)) = fallback_vs_fc(db, &swapped) else { return };
+        let Some((of, wd)) = fallback_vs_fc(db, &swapped) else { return crate::test_fetch::skipped("fontconfig's fc-match is not here") };
         assert_ne!(of, wd, "a swapped fallback order must fail the fc-match oracle");
     }
 
@@ -841,6 +846,9 @@ mod tests {
         let mut files = Vec::new();
         walk_dir(Path::new("/usr/share/fonts"), &mut files, 0);
         let (mut header_bytes, mut whole_bytes) = (0u64, 0u64);
+        if files.is_empty() {
+            crate::test_fetch::skipped("no font is installed here");
+        }
         for p in &files {
             let Ok(data) = std::fs::read(p) else { continue };
             let (head, n) = faces_in_header(p);
@@ -988,7 +996,7 @@ mod tests {
     #[test]
     fn fallback_order_unchanged_on_host() {
         let db = db();
-        if db.faces.is_empty() {
+        if !crate::test_fetch::has_font("") {
             return;
         }
         assert_eq!(db.fallback_order(), &whole_order(db)[..], "the host's fallback order");
@@ -1038,13 +1046,14 @@ mod tests {
     #[test]
     fn fallback_within_family_vs_fc_match() {
         let db = db();
-        if db.faces.is_empty() {
+        if !crate::test_fetch::has_font("") {
             return;
         }
         let Ok(out) = std::process::Command::new("fc-match")
             .args(["-a", "--format", "%{file}#%{index}\\n", "sans-serif"])
             .output()
         else {
+            crate::test_fetch::skipped("fontconfig's fc-match is not here");
             return;
         };
         let key = |f: &FaceInfo| format!("{}#{}", f.path.display(), f.index);
@@ -1381,7 +1390,7 @@ mod fcpattern_tests {
     #[test]
     fn fc_style_oracle_vs_fc_match() {
         let db = db();
-        if db.faces.is_empty() {
+        if !crate::test_fetch::has_font("") {
             return;
         }
         let (n, i, o) = (Slant::Normal, Slant::Italic, Slant::Oblique);
@@ -1410,6 +1419,7 @@ mod fcpattern_tests {
                     c as u32
                 );
                 let Ok(out) = std::process::Command::new("fc-match").args(["--format", "%{file}#%{index}", &pattern]).output() else {
+                    crate::test_fetch::skipped("fontconfig's fc-match is not here");
                     return;
                 };
                 let line = String::from_utf8_lossy(&out.stdout).trim().to_string();

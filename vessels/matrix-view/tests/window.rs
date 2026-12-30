@@ -2,9 +2,12 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! BROWSER-CARD-WINDOW (LEDGER SR1829): the real window, a person's pointer and keys, and what is then on the screen. It
-//! needs a build with `--features gtk` and an Xvfb of its own (no network, nobody's screen); where there is none it says so
-//! and passes. `MATRIX_SHOTS` keeps the pictures, `MATRIX_FOLDER` shows a folder of yours in place of the made one.
+//! needs a build with `--features gtk` and an Xvfb of its own (no network, nobody's screen); where there is none it is
+//! NOT RUN by name. `MATRIX_SHOTS` keeps the pictures, `MATRIX_FOLDER` shows a folder of yours in place of the made one.
 #![cfg(all(target_os = "linux", feature = "gtk"))]
+
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -73,12 +76,62 @@ fn have(cmd: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
 }
 
+/// The window on `folder`, 900 x 600 at the left of a screen `wide` pixels wide with a pointer and keys, its person's home `home`. None: this
+/// machine cannot show it, and the running test is NOT RUN by name.
+fn shown(home: &Path, folder: &Path, wide: usize) -> Option<(Person, [Held; 2])> {
+    if !have("Xvfb") || !have("python3") {
+        test_fetch::skipped("this machine has no Xvfb (or no python3) to show the window on");
+        return None;
+    }
+    let mut x = Command::new("Xvfb")
+        .args(["-displayfd", "1", "-screen", "0", &format!("{wide}x600x24"), "-nolisten", "tcp"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(Held)
+        .unwrap();
+    let mut n = String::new();
+    BufReader::new(x.0.stdout.take().unwrap()).read_line(&mut n).unwrap();
+    if n.trim().is_empty() {
+        test_fetch::skipped("Xvfb does not start on this machine");
+        return None;
+    }
+    let display = format!(":{}", n.trim());
+    let mut py = Command::new("python3")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/xdrive.py"))
+        .env("DISPLAY", &display)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map(Held)
+        .unwrap();
+    let mut me = Person { says: py.0.stdin.take().unwrap(), hears: BufReader::new(py.0.stdout.take().unwrap()), _py: py, dir: home.to_path_buf() };
+    let mut l = String::new();
+    me.hears.read_line(&mut l).unwrap();
+    if l.trim() != "ready" {
+        test_fetch::skipped(&format!("no pointer to move here ({})", l.trim()));
+        return None;
+    }
+    let runtime = home.join("run");
+    std::fs::create_dir(&runtime).unwrap();
+    std::fs::set_permissions(&runtime, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let window = Command::new(env!("CARGO_BIN_EXE_matrix-view"))
+        .arg(folder)
+        .args(["--size", "900x600"])
+        .envs([("DISPLAY", display.as_str()), ("GDK_BACKEND", "x11"), ("GSK_RENDERER", "cairo"), ("GTK_A11Y", "none"), ("GIO_USE_VFS", "local"), ("DBUS_SESSION_BUS_ADDRESS", "disabled:")])
+        .env("HOME", home)
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .env("XDG_CONFIG_HOME", home)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(Held)
+        .unwrap();
+    Some((me, [window, x]))
+}
+
 #[test]
 fn matrixwindow_on_a_screen() {
-    if !have("Xvfb") || !have("python3") {
-        println!("skipped: this machine has no Xvfb (or no python3) to show the window on");
-        return;
-    }
     // The folder is in the person's home of this test, so that is where its Trash is.
     let home = tempfile::tempdir().unwrap();
     let made = home.path().join("Pictures");
@@ -91,50 +144,7 @@ fn matrixwindow_on_a_screen() {
         std::fs::write(made.join("notes.txt"), "Thursday\n- call about the tap\n").unwrap();
         made.clone()
     });
-    let mut x = Command::new("Xvfb")
-        .args(["-displayfd", "1", "-screen", "0", "900x600x24", "-nolisten", "tcp"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(Held)
-        .unwrap();
-    let mut n = String::new();
-    BufReader::new(x.0.stdout.take().unwrap()).read_line(&mut n).unwrap();
-    if n.trim().is_empty() {
-        println!("skipped: Xvfb does not start on this machine");
-        return;
-    }
-    let display = format!(":{}", n.trim());
-    let mut py = Command::new("python3")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/xdrive.py"))
-        .env("DISPLAY", &display)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map(Held)
-        .unwrap();
-    let mut me = Person { says: py.0.stdin.take().unwrap(), hears: BufReader::new(py.0.stdout.take().unwrap()), _py: py, dir: home.path().to_path_buf() };
-    let mut l = String::new();
-    me.hears.read_line(&mut l).unwrap();
-    if l.trim() != "ready" {
-        println!("skipped: no pointer to move here ({})", l.trim());
-        return;
-    }
-    let runtime = home.path().join("run");
-    std::fs::create_dir(&runtime).unwrap();
-    std::fs::set_permissions(&runtime, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-    let _window = Command::new(env!("CARGO_BIN_EXE_matrix-view"))
-        .arg(&folder)
-        .args(["--size", "900x600"])
-        .envs([("DISPLAY", display.as_str()), ("GDK_BACKEND", "x11"), ("GSK_RENDERER", "cairo"), ("GTK_A11Y", "none"), ("GIO_USE_VFS", "local"), ("DBUS_SESSION_BUS_ADDRESS", "disabled:")])
-        .env("HOME", home.path())
-        .env("XDG_RUNTIME_DIR", &runtime)
-        .env("XDG_CONFIG_HOME", home.path())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(Held)
-        .unwrap();
+    let Some((mut me, _held)) = shown(home.path(), &folder, 900) else { return };
     // The list: a light bar across the top, and a second row under the first.
     let all = (0, 0, 900, 600);
     // The window's own grey, not the white GTK shows until the first picture is there.
@@ -207,4 +217,59 @@ fn matrixwindow_on_a_screen() {
         assert_eq!(std::fs::read_dir(&trash).unwrap().count(), 1, "its notes alone");
         assert!(folder.join("another.txt").exists() && folder.join("Trip/p4.dat").exists());
     }
+}
+
+/// SURFACE-LEAVE (LEDGER SR1836): a card goes when the pointer leaves the window or another has the keyboard, long before its ten
+/// seconds are over; and it can be had in a window that has not the keyboard.
+#[test]
+fn matrixwindow_the_card_goes_with_the_person() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("Pictures");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("notes.txt"), "Thursday\n- call about the tap\n").unwrap();
+    let Some((mut me, _held)) = shown(home.path(), &folder, 1000) else { return };
+    let all = (0, 0, 900, 600);
+    me.order("move 950 300");
+    me.order("focus");
+    let list = me.until("20-list", |s| [(880, 10), (450, 400)].iter().all(|(x, y)| (200..250).contains(&s.2[(y * s.0 + x) * 3])));
+    for (n, leaves) in ["move 950 300", "blur", "move 950 300"].into_iter().enumerate() {
+        me.order("move 300 400");
+        me.order("move 90 35");
+        me.until("21-card", |s| differ(s, &list, all) > 5_000);
+        let t = Instant::now();
+        me.order(leaves);
+        // `until` waits for two pictures alike, 300 ms apart.
+        me.until("22-gone", |s| differ(s, &list, all) == 0);
+        println!("MEASURE {n} {leaves}: gone and seen to be gone within {} ms", t.elapsed().as_millis());
+        assert!(t.elapsed() < Duration::from_secs(5), "its ten seconds were not waited for");
+    }
+}
+
+/// WHEEL-NOTCH (LEDGER SR1837): a notch of a real wheel is a row of the grid, whatever the pointer is over.
+#[test]
+fn matrixwindow_a_notch_is_a_row() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("Things");
+    std::fs::create_dir(&folder).unwrap();
+    // Names all different, so that no row looks like another.
+    (0..90).for_each(|i| std::fs::write(folder.join(format!("{} {i:02}.dat", "abcdefghi".repeat(1 + i % 7 / 3))), "x").unwrap());
+    let Some((mut me, _held)) = shown(home.path(), &folder, 1000) else { return };
+    me.order("move 300 400");
+    let list = me.until("30-list", |s| [(880, 10), (890, 590)].iter().all(|(x, y)| (200..250).contains(&s.2[(y * s.0 + x) * 3])));
+    me.order("key g");
+    me.order("move 950 300");
+    let top = me.until("31-grid", |s| differ(s, &list, (0, 0, 900, 600)) > 5_000);
+    // What is at `y` of `a` is `by` higher in `b`.
+    let higher = |a: &Shot, b: &Shot, by: usize| (22..600 - by).all(|y| (0..890).all(|x| a.2[((y + by) * a.0 + x) * 3..][..3] == b.2[(y * b.0 + x) * 3..][..3]));
+    me.order("move 893 300");
+    me.order("wheel 1");
+    me.order("move 950 300");
+    let one = me.until("32-a-notch", |s| differ(s, &top, (0, 0, 900, 600)) > 5_000);
+    assert!(higher(&top, &one, 112) && !higher(&top, &top, 112), "one row");
+    me.order("move 893 300");
+    me.order("wheel 2");
+    me.order("wheel -1");
+    me.order("move 950 300");
+    let two = me.until("33-two-and-one-back", |s| differ(s, &one, (0, 0, 900, 600)) > 5_000);
+    assert!(higher(&one, &two, 112), "one more");
 }

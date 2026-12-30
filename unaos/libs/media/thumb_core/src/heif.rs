@@ -29,6 +29,9 @@ pub(crate) const FTYP: u64 = 64;
 /// What a decoder holds a pixel at most, its picture as RGBA included (the film's measured figure, `poster.rs`).
 const PIXEL: u64 = 24;
 
+/// The pieces a tile's bytes may lie in, over all the tiles (SR2086): a phone writes each in one.
+const PIECES: usize = 16;
+
 pub(crate) fn is(head: &[u8]) -> bool {
     heif::is_heic(head) || heif::is_avif(head)
 }
@@ -266,10 +269,17 @@ fn tiles(src: &Arc<Counted>, h: &Heif, of: &Item, g: heif::Grid, caps: &Caps, ho
         return Err(Why::Unreadable);
     }
     let mut c = Canvas::new(v, caps)?;
+    let place = |i: usize| ((i as u64 % g.columns as u64) * w as u64, (i as u64 / g.columns as u64) * ht as u64);
+    // SR2086: one tile may be named for all of them, so they are counted together before any is read.
+    let seen = (0..all.len()).map(place).filter(|&(x, y)| c.part(x, y, w, ht).is_some()).count() as u64;
+    let pieces: usize = all.iter().map(|i| i.extents.as_ref().map_or(0, |e| e.len())).sum();
+    if (w as u64 * ht as u64).saturating_mul(seen) > caps.tiled_pixels || pieces > all.len() * PIECES {
+        return Err(Why::TooLarge);
+    }
     room(caps, c.sum.len() as u64 * 32, w, ht, all.iter().map(|i| bytes_of(i)).max().unwrap_or(0), host)?;
     let mut says = stated(h, of);
     for (i, tile) in all.into_iter().enumerate() {
-        let (x, y) = ((i as u64 % g.columns as u64) * w as u64, (i as u64 / g.columns as u64) * ht as u64);
+        let (x, y) = place(i);
         if c.part(x, y, w, ht).is_none() {
             continue;
         }
@@ -362,6 +372,33 @@ mod tests {
                 assert_eq!((got.w, got.h, got.rgba), want, "{t:?}");
             }
         }
+    }
+
+    /// SR2086: a tile named many times is asked for its pieces as many times, so the pieces are counted first.
+    #[test]
+    fn sizes_a_grids_pieces_are_counted() {
+        struct Blind;
+        impl Host for Blind {
+            fn video(&mut self, _: &demux_core::Track) -> Option<alloc::boxed::Box<dyn crate::FirstPicture>> {
+                None
+            }
+            fn still(&mut self, _: &Item, _: Option<Nclx>, _: &[u8]) -> Option<Rgba> {
+                None
+            }
+            fn bare_audio(&mut self, _: Arc<dyn demux_core::ReadAt>) -> alloc::boxed::Box<dyn audio_core::io::Read> {
+                unreachable!()
+            }
+        }
+        let item = |kind, side, extents, dimg| Item { id: 2, kind, extents: Ok(extents), hvcc: None, av1c: None, pixi: None, icc: false, ispe: Some((side, side)), nclx: None, max_cll: None, transforms: vec![], dimg };
+        let of = |pieces: usize| {
+            let own = Item { id: 1, ..item(ItemKind::Grid, 4096, vec![], vec![2; 256 * 256]) };
+            let h = Heif { brands: vec![], primary: 1, items: vec![own, item(ItemKind::Hvc1, 16, vec![(0, 0); pieces], vec![])], refs: vec![], icc: None };
+            let src = Counted::new(Arc::new(vec![0u8; 16]), 1 << 20, Arc::default());
+            let g = heif::Grid { rows: 256, columns: 256, width: 4096, height: 4096 };
+            tiles(&src, &h, &h.items[0], g, &Caps::HOST, &mut Blind).map(|_| ())
+        };
+        assert_eq!(of(16), Err(Why::NoPicture), "sixteen pieces a tile are read");
+        assert_eq!(of(17), Err(Why::TooLarge));
     }
 
     /// Whatever the pieces and the ratio, the bytes are those of THE box scaler over the whole picture.

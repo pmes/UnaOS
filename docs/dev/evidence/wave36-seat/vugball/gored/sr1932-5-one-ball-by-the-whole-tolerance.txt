@@ -1,0 +1,14 @@
+sr1932-5-one-ball-by-the-whole-tolerance
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- <= crate::surface::EVEN * tol.lin { Ok(()) }
++ <= tol.lin { Ok(()) }
+cargo test -p brep_core --test ball_on_ball
+rc=101 RED; undone, bytes the same (sha256 5c15b5da377b2413)
+
+test what_one_ball_is ... FAILED
+thread 'what_one_ball_is' (1092) panicked at unaos/libs/cad/brep_core/tests/ball_on_ball.rs:107:17:
+assertion `left == right` failed: 1.1e-9 along Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+  left: Ok(Brep { vertices: [Vertex { id: Id(1), name: Name { op: Revolve, role: CapStart, a: 0, b: 1 }, p: Vec3 { x: 16.61324772583615, y: 0.0, z: -20.0 } }, Vertex { id: Id(4), name: Name { op: Revolve, role: CapStart, a: 0, b: 2 }, p: Vec3 { x: 24.73863375370596, y: 0.0, z: 8.0 } }, Vertex { id: Id(6), name: Name { op: Boolean, role: Section, a: 5, b: 3 }, p: Vec3 { x: 13.366340861933605, y: 20
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.95s
+error: test failed, to rerun pass `-p brep_core --test ball_on_ball`
+error: 1 target failed:

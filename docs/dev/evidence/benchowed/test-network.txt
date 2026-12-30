@@ -1,0 +1,40 @@
+Every road by which a test, a build.rs or a script a test starts could ask another machine (SR10575).
+Read on exec-benchowed 2026-12-29: unaos/libs, handlers, vessels, tools, libs. Looked for: every program a test starts, every
+socket, name look-up and HTTP client in tests/ and in #[cfg(test)], every script beside them, every build.rs. The files that came
+up were read at those places; the bodies of the other tests were not read, so a road written in some other way could be missed.
+
+KNOB = only with UNAOS_TEST_FETCH=1 (AETHER_TEST_FETCH=1 is the same); without it the test is NOT RUN by name.
+
+By curl or git, KNOB
+  http_core    tests/common/mod.rs, cookies_http_state.rs, h2_kats.rs     raw.githubusercontent.com
+  font_core    tests/common/mod.rs     raw.githubusercontent.com, by the branch main; sha256 the only pin
+  html_core, css_core    tests/common/mod.rs     raw.githubusercontent.com
+  vp8_core, vp9_core, av1_core, h264_core (hevc_core by it), infer_core    tests/common/mod.rs     the URLs of tests/vectors.txt
+  crypto_core    kat/mod.rs (tools/crypto-check by it)     the URLs of kat/vectors.txt
+  audio_core    tests/common/mod.rs     the URLs of tests/vectors.txt (until SR10585 by a knob of its own, AUDIO_CORE_FETCH=1, which is retired and does nothing now)
+  tls_core    m3_x509.rs (wycheproof, branch main, no pin), m9_ct.rs     raw.githubusercontent.com
+  js_core    tests/test262.rs     git, github.com
+  aether    tests/style_time.rs (curl), wpt_apis.rs, wpt_dom.rs (git, github.com; widening a checkout without blobs asks too, now)
+  tools/play-check    tests/audio_oracle.rs     the URLs of tests/data/audio-vectors.txt
+
+By a socket, KNOB
+  tls_core    m4_oracle.rs oracle_public_hosts (nine hosts), m8_negative.rs online_tls12_only_through_the_egress_gateway
+  http_core    host_e2e.rs online_api_anthropic_com, online_connect_proxy
+  vein_ring3    veintls.rs public_api_anthropic_com
+
+By a name server
+  aether    src/security/address.rs look_up: refused in a test binary (gneiss_pal::api::dial::may_look_up); the loopback guard of
+            SR1885 refuses the request itself
+
+This computer alone, no gate needed
+  tls_core m5-m7, m10, m11, support; http_core aia_e2e, h2_e2e, host_e2e (tlscore.test and wrong.test pinned to 127.0.0.1), host/upgrade.rs;
+  vein_ring3 src/tls.rs and the rest of veintls.rs; git_core http.rs (127.0.0.1), diff.rs and pack.rs (file://); gneiss_pal api/http.rs,
+  hops.rs, tests.rs, forge.rs; vein tests/intent.rs, provider.rs; comscan tcp.rs, ws.rs, discovery.rs (loopback; 192.168.1.40 is only a
+  name in console.rs, the opener is a mock); una-installer provider.rs (a fake); holocron e2e.rs and matrix-view xdrive.py (unix sockets)
+  Chromium by node, on pages of 127.0.0.1 or file: only, skipped where node is not: html_core m3_oracle.rs, http_core host_e2e.rs,
+  aether text_oracle.rs and script_oracle.rs (only to record), tools/aethervideo-check, tools/play-check. What the browser itself may ask was not read.
+  gneiss_pal local_embed_golden.rs, pixel_core, svg_core, demux_core: read a cache a person fills, NOT RUN without it
+
+build.rs (libs/quartzite, vessels/aether-shell, unaos/crates/xusb-fw): none asks for anything.
+Started by hand, by no test: fetch-vectors.sh of pixel_core and svg_core, build_openssl35.sh, chromium_ct.js, run_fontbidi.sh, the tools/gen_*
+and css_core/tools/*.mjs scripts, tools/trust-bundle, tools/una-models, tools/deps-audit.

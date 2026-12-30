@@ -197,7 +197,7 @@ fn no_road_to_a_copy() {
     quiet(&mut e);
     eval(&mut e, &format!("i.contentWindow.postMessage(1, '*'); {tries} i.contentWindow.focus(); 0"));
     quiet(&mut e);
-    assert_eq!(eval(&mut e, "told.join('|')"), "tried c,copy", "the frame heard itself and nobody else");
+    assert_eq!(eval(&mut e, "told.join('|')"), "tried c,copy,copy", "the frame heard itself, its own command too (SR1945), and nobody else");
     assert!(e.take_copied().is_none(), "no copy came of it");
     // The person's own: the text goes to the shell, and the page hears of no key and no copy.
     eval(&mut e, "seen.length = told.length = 0");
@@ -230,6 +230,30 @@ fn the_road_to_the_clipboard() {
     }
 }
 
+/// The tab is in front, or is not (SR1947): one word from the page's engine to the frame's, and none back. Neither script can say it
+/// for the other or for itself; both hear the same, that they are not in front, and nothing of what is.
+#[test]
+fn the_road_of_the_tab() {
+    let hear = "var seen = []; document.addEventListener('visibilitychange', e => e.isTrusted && seen.push(document.visibilityState + document.hasFocus() + Object.keys(e).filter(k => k != 'isTrusted')));\
+        function tries() { for (const w of [window, parent, top, window.frames[0]]) { try { w.document.dispatchEvent(new Event('visibilitychange')) } catch (e) {} try { w.postMessage({ Shown: false }, '*') } catch (e) {} }\
+            for (const k of ['hidden', 'visibilityState']) try { document[k] = 'x' } catch (e) {} try { __activation('shown', false) } catch (e) {} }\
+        var now = () => document.visibilityState + document.hasFocus() + '/' + seen.splice(0)";
+    let inner = format!("<script>{hear}; onmessage = e => {{ if (e.data === 1) {{ tries(); top.postMessage('frame ' + now(), '*') }} }}</script>");
+    let mut e = load(&format!("<script>{hear}</script><iframe id=i sandbox=allow-scripts srcdoc=\"{}\"></iframe>", attr(&inner)));
+    let mut ask = |e: &mut AetherEngine| {
+        eval(e, "tries(); i.contentWindow.postMessage(1, '*'); 0");
+        quiet(e);
+        eval(e, "now() + '|' + told.splice(0).filter(t => typeof t == 'string').join()")
+    };
+    assert_eq!(ask(&mut e), "visibletrue/|frame visiblefalse/", "no script says it");
+    e.set_shown(false);
+    quiet(&mut e);
+    assert_eq!(ask(&mut e), "hiddenfalse/hiddenfalse|frame hiddenfalse/hiddenfalse", "once each");
+    e.set_shown(true);
+    quiet(&mut e);
+    assert_eq!(ask(&mut e), "visibletrue/visibletrue|frame visiblefalse/visiblefalse");
+}
+
 /// What the person pastes (SR1890), both ways: it is the document's that has the focus. The other side hears nothing of it, and no
 /// script has a paste come, for itself or for the other.
 #[test]
@@ -254,6 +278,27 @@ fn the_road_of_a_paste() {
     e.paste("for the frame");
     quiet(&mut e);
     assert_eq!(eval(&mut e, "heard.join() + '|' + told.join() + '|' + f.value"), "|paste for the frame,beforeinput ,input for the frame|for the page");
+}
+
+/// To a tab of its own (SR1950): one road out. A frame asks for an address and no more, by an act of the person's in it that the page's
+/// engine saw; the page's script hears nothing of it, and the frame hears no more than whether it has a window.
+#[test]
+fn the_road_to_a_new_tab() {
+    let inner = "<title>frame</title><script>function tries() { var n = []; for (const w of [window, parent, top]) { for (var i = 0; i < 20; i++) { try { n.push(w.open('http://shop.test/' + i, '_blank') === null ? 'null' : 'a window') } catch (e) { n.push(e.name) } } }\
+        var a = document.createElement('a'); a.href = 'http://shop.test/a'; a.target = '_blank'; document.body.append(a); a.click(); top.postMessage([...new Set(n)].join(), '*') } onclick = e => e.isTrusted && tries(); onmessage = tries</script>";
+    let mut e = load(&format!("<script>var seen = []; for (const t of ['click', 'mousedown', 'blur']) document.addEventListener(t, () => seen.push(t))</script><iframe id=i sandbox='allow-scripts allow-popups allow-popups-to-escape-sandbox' srcdoc=\"{}\"></iframe>", attr(inner)));
+    let tabs = |e: &mut AetherEngine| e.take_new_tabs().iter().map(|t| (t.nav.url.clone(), t.front, t.from.context().client_url)).collect::<Vec<_>>();
+    // The page was pressed just now, and has the frame try.
+    e.handle_event(Event::MouseDown(700.0, 500.0));
+    e.handle_event(Event::MouseUp(700.0, 500.0));
+    eval(&mut e, "seen.length = 0; i.contentWindow.postMessage(1, '*'); 0");
+    quiet(&mut e);
+    assert_eq!((eval(&mut e, "told.splice(0).join('|')").as_str(), tabs(&mut e)), ("null,SecurityError", vec![]));
+    let at: Vec<f64> = eval(&mut e, "var r = i.getBoundingClientRect(); [r.left + 20, r.top + 20].join()").split(',').map(|v| v.parse().unwrap()).collect();
+    e.handle_event(Event::MouseDown(at[0], at[1]));
+    e.handle_event(Event::MouseUp(at[0], at[1]));
+    quiet(&mut e);
+    assert_eq!((eval(&mut e, "told.splice(0).join('|') + seen.join()").as_str(), tabs(&mut e)), ("a window,null,SecurityError", vec![("http://shop.test/0".into(), true, String::new())]));
 }
 
 mod loopback; // SR1885: no request leaves this computer

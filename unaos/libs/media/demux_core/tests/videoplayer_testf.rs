@@ -2,7 +2,9 @@
 //! VIDEOPLAYER (rmbp-ledger B434): the kernel Player's chain (`crates/kernel/src/video/vplay.rs`) over the test-f
 //! video samples (`$UNAOS_TESTF_DIR` or `unaos/target/testf`): every picture packet decodes through vp8_core /
 //! av1_core, and TEST.WEBM's Vorbis track (Matroska CodecPrivate, Xiph-laced headers) decodes through
-//! audio_core::vorbis. Absent samples are SKIPPED out loud.
+//! audio_core::vorbis. A test without its samples is NOT RUN by name.
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 use demux_core::{Codec, Demuxer};
 use std::path::PathBuf;
 
@@ -42,7 +44,7 @@ fn xiph_split(c: &[u8]) -> Option<Vec<&[u8]>> {
 fn testf_video_decodes() {
     for (name, codec) in [("TEST.WEBM", Codec::Vp8), ("TEST.MP4", Codec::Av1)] {
         let Ok(b) = std::fs::read(dir().join(name)) else {
-            eprintln!("SKIP {name}: not fetched");
+            test_fetch::skipped(&format!("{name}: not fetched"));
             continue;
         };
         let mut d = Demuxer::open(b).unwrap();
@@ -79,7 +81,7 @@ fn testf_video_decodes() {
 #[test]
 fn testf_webm_vorbis_sound() {
     let Ok(b) = std::fs::read(dir().join("TEST.WEBM")) else {
-        eprintln!("SKIP TEST.WEBM: not fetched");
+        test_fetch::skipped("TEST.WEBM: not fetched");
         return;
     };
     let mut d = Demuxer::open(b).unwrap();
@@ -111,7 +113,7 @@ fn testf_webm_opus_sound() {
     use audio_core::{AudioDecoder, Decoder};
     use demux_core::build::{MediaTrack, MkvOptions, SampleSpec, TrackSpec};
     let Ok(b) = std::fs::read(dir().join("TEST.OPUS")) else {
-        eprintln!("SKIP TEST.OPUS: not fetched");
+        test_fetch::skipped("TEST.OPUS: not fetched");
         return;
     };
     let mut r = audio_core::ogg::OggReader::new(ByteStream::new(Box::new(VecReader::new(b.clone()))));

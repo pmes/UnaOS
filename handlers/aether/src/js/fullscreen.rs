@@ -95,7 +95,7 @@ const PRELUDE: &str = r#"
             if (!el.isConnected) { error = true; }
             if (typeof __tl_is_popover_showing === 'function' && __tl_is_popover_showing(el)) { error = true; }
             if (!enabled()) { error = true; }
-            if (!__activation('transient')) { error = true; }
+            if (!__activation('transient') || !__activation('shown')) { error = true; }
             if (error) {
                 fire(el, 'fullscreenerror');
                 queue(function () { reject(new TypeError("Failed to execute 'requestFullscreen' on 'Element': Fullscreen request denied")); });

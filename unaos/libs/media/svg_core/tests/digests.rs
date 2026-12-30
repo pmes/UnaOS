@@ -14,7 +14,7 @@ fn pinned_digests() {
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../target/svg-vectors")));
     if !dir.join("fonts").exists() {
-        eprintln!("SKIP: no vectors at {} (run fetch-vectors.sh)", dir.display());
+        common::test_fetch::skipped(&format!("no vectors at {} (run fetch-vectors.sh)", dir.display()));
         return;
     }
     let fonts = common::fonts_from(&dir.join("fonts"));
@@ -57,9 +57,13 @@ fn pinned_digests() {
         let (m, s) = row.map(|p| (p.get(2).cloned().unwrap_or_default(), p.get(3).cloned().unwrap_or_default())).unwrap_or_default();
         out.push_str(&format!("{rel}\t{crc}\t{m}\t{s}\n"));
     }
+    if missing > 0 {
+        common::test_fetch::skipped(&format!("{missing} of the listed vectors are not here"));
+    }
     eprintln!("digests: {checked} rendered, {missing} vectors missing, {} differ", bad.len());
     if write {
         std::fs::write(dpath, out).unwrap();
+        common::test_fetch::skipped("it was told to write its record, not to judge by it");
         return;
     }
     assert!(bad.is_empty(), "renders differ from the pinned (oracle-scored) digests:\n{}", bad.join("\n"));

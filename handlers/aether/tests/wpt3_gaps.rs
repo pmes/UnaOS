@@ -447,12 +447,15 @@ fn o8_auxiliary_contexts_and_navigation_api() {
 var M = [], H = 0, N = [], K = 0;
 addEventListener('message', function (e) { M.push(e.data); });
 addEventListener('hashchange', function () { H++; });
-var w = window.open();
+// Each window comes of a press of the person's (SR1949): the test presses, and the script goes on to its next one.
+var w, w2, w3, w4, kid, e0;
+var steps = (function* () {
+yield; w = window.open();
 R.push(w !== null && w !== window, w.opener === window, w.top === w, w.parent === w, w.name === '', w.closed, w.document.URL, w.frameElement);
-var w2 = window.open('', 'named'), w3 = window.open('about:blank', 'NAMED'), w4 = window.open('about:blank', 'named');
+yield; w2 = window.open('', 'named'); yield; w3 = window.open('about:blank', 'NAMED'); w4 = window.open('about:blank', 'named');
 R.push(w2 === w4, w2 !== w3, w2.name);
-R.push(window.open('', '', ' noopener') === null, window.open('', '', 'noopener=0') !== null, window.open('', '', 'NOREFERRER=-1') === null,
-       window.open('', '', 'noopenerRRR') !== null, window.open('', '', 'foo=\u000Cnoopener') !== null, window.open('', '', 'noopener=1.5') === null);
+R.push((yield, window.open)('', '', ' noopener') === null, (yield, window.open)('', '', 'noopener=0') !== null, (yield, window.open)('', '', 'NOREFERRER=-1') === null,
+       (yield, window.open)('', '', 'noopenerRRR') !== null, (yield, window.open)('', '', 'foo=\u000Cnoopener') !== null, (yield, window.open)('', '', 'noopener=1.5') === null);
 try { window.open('http://[bad'); R.push('no-throw'); } catch (x) { R.push(x.name); }
 R.push(window.open('', '_self') === window, window.open('', '_top') === window);
 w.document.body.appendChild(w.document.createElement('iframe'));
@@ -462,7 +465,7 @@ R.push(w.closed, w[0].closed);
 w2.opener = null;
 R.push(w2.opener, w3.opener === window);
 // A blob: address, of this page's origin: a data: one runs no script since SR1742 (AETHER-FRAME-GATE, tests/frame_gate.rs).
-var kid = window.open(URL.createObjectURL(new Blob(['<script>opener.postMessage("hi:" + (opener !== null) + ":" + name + ":" + (parent === window) + ":" + (top === window), "*")<\/script>'], { type: 'text/html' })), 'kid');
+yield; kid = window.open(URL.createObjectURL(new Blob(['<script>opener.postMessage("hi:" + (opener !== null) + ":" + name + ":" + (parent === window) + ":" + (top === window), "*")<\/script>'], { type: 'text/html' })), 'kid');
 R.push(kid !== null);
 
 navigation.onnavigate = function (e) {
@@ -473,7 +476,7 @@ navigation.onnavigate = function (e) {
 navigation.oncurrententrychange = function (e) { N.push('cec:' + e.navigationType + ':' + e.from.index); };
 navigation.onnavigatesuccess = function () { K++; };
 navigation.onnavigateerror = function (e) { N.push('err:' + e.error.name); };
-var e0 = navigation.currentEntry;
+e0 = navigation.currentEntry;
 R.push(navigation.entries().length, e0.index, e0.url.split('/').pop(), navigation.canGoBack);
 navigation.navigate('#a', { state: { s: 1 }, info: 'x' });
 R.push(location.hash, navigation.currentEntry.getState().s, navigation.currentEntry.index, navigation.canGoBack);
@@ -483,10 +486,14 @@ location.hash = 'i';
 R.push(location.hash, String(history.state), navigation.entries().length);
 try { new NavigateEvent('navigate'); } catch (x) { R.push(x.name); }
 R.push(navigation.activation.navigationType);
+})();
 "#,
         ),
         5_000,
     );
+    while eval(&mut e, "steps.next().done") == "false" {
+        e.handle_event(aether::api::events::Event::MouseDown(5.0, 5.0));
+    }
     assert_eq!(
         eval(&mut e, "R.join('|')"),
         "true|true|true|true|true|false|about:blank||true|true|named|true|true|true|true|true|true|SyntaxError|true|true|1|true|false||true|true\

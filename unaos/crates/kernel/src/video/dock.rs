@@ -4512,7 +4512,7 @@ pub(crate) fn empty_trash_now() -> Result<(usize, u64, u64, usize), alloc::strin
     TRASH_BYTES.store(0, Ordering::Relaxed);
     TRASH_FULL.store(false, Ordering::Relaxed);
     PASS_OWED.store(true, Ordering::Release);
-    let line = alloc::format!("{} {}, {} erased", n, if n == 1 { "item" } else { "items" }, size_words(bytes));
+    let line = alloc::format!("{} {}, {} erased{}", n, if n == 1 { "item" } else { "items" }, size_words(bytes), crate::fs::trash::kept_words());
     EMPTIED_TOASTS.fetch_add(1, Ordering::Relaxed);
     let _ = crate::video::notify::post_full(b"Trash", b"Trash emptied", line.as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
     Ok((n, bytes, ms, dropped))

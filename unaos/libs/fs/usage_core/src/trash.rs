@@ -194,6 +194,10 @@ pub trait Bin {
     fn empty(&mut self, _yes: Agreed) -> Result<(), String> {
         Err(NOT_HERE.into())
     }
+    /// How many lines of its notes nobody can read. Emptying keeps them.
+    fn unread(&mut self) -> usize {
+        0
+    }
     /// How it ended, once; asked once a frame.
     fn emptied(&mut self) -> Option<Emptied> {
         None
@@ -293,6 +297,14 @@ pub fn emptied(e: &Emptied) -> String {
             let s = |n: usize| if n == 1 { "1 thing".into() } else { format!("{n} things") };
             format!("Not all of it could be removed: {why}. {} removed, {} still in the Trash.", s(*removed), s(*left))
         }
+    }
+}
+/// After it was emptied: what of its notes is still there. Nothing for none.
+pub fn kept(unread: usize) -> String {
+    match unread {
+        0 => String::new(),
+        1 => String::from(" 1 line of its notes could not be read and is kept."),
+        n => format!(" {n} lines of its notes could not be read and are kept."),
     }
 }
 /// Back from the Trash's own place, where the person stays: it says where it is.

@@ -168,12 +168,26 @@ fn a_page_load() {
         html += &format!("<link rel=stylesheet href='{at}/{w}/css-p'><script src='{at}/{w}/script-p'></script><script type=module src='{at}/{w}/module-p'></script><img src='{at}/{w}/img-p'><link rel=stylesheet crossorigin href='{at}/{w}/css-anon'><script crossorigin src='{at}/{w}/script-anon'></script><link rel=stylesheet crossorigin=use-credentials href='{at}/{w}/css-cred'><script type=module crossorigin=use-credentials src='{at}/{w}/script-cred'></script><style>@font-face{{font-family:F{w};src:url('{at}/{w}/font-p')}} p{{background:url('{at}/{w}/bg-p')}}</style>");
     }
     BODY.lock().unwrap().insert("/doc-p".into(), html);
-    rt().block_on(net::fetch_page(&format!("http://127.0.0.1:{port}/doc-p"))).expect("the page loads");
+    let page = rt().block_on(net::fetch_page(&format!("http://127.0.0.1:{port}/doc-p"))).expect("the page loads");
     asked.lock().unwrap().extend(asked2.lock().unwrap().drain(..));
     assert_eq!(came(&asked, &mut None, "/doc-p"), ALL, "the document a person asked for");
-    check(&asked, &mut None, &[&FROM_THE_PAGE[..], &["module"]].concat(), "p", want);
-    check(&asked, &mut None, &["css", "script"], "anon", |_| [ALL, "-", "-"]);
+    // Ahead of the page: all but a module, and a script that says `crossorigin`, of another origin (SR2015).
+    check(&asked, &mut None, &FROM_THE_PAGE, "p", want);
+    check(&asked, &mut None, &["css"], "anon", |_| [ALL, "-", "-"]);
     check(&asked, &mut None, &["css", "script"], "cred", |_| [ALL, ALL, "none"]);
+    assert_eq!(["/own/module-p", "/own/script-anon"].map(|p| came(&asked, &mut None, p)), [ALL, ALL]);
+    let left = ["/site/module-p", "/site/script-anon", "/other/module-p", "/other/script-anon"];
+    assert!(!asked.lock().unwrap().iter().any(|a| left.contains(&a.1.as_str())), "asked for ahead of the page, without CORS");
+    // Those the page asks for itself, with CORS.
+    let mut e = AetherEngine::new();
+    e.load_page(page, true);
+    let mut e = Some(e);
+    for path in &left[..2] {
+        came(&asked2, &mut e, path);
+    }
+    asked.lock().unwrap().extend(asked2.lock().unwrap().drain(..));
+    check(&asked, &mut e, &["module"], "p", want);
+    check(&asked, &mut e, &["script"], "anon", |_| [ALL, "-", "-"]);
 }
 
 const LATER: [&str; 10] = ["img", "css", "css-import", "font", "video", "audio", "track", "es", "escred", "ws"];

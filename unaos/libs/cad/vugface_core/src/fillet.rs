@@ -200,9 +200,14 @@ fn commit<X: Face>(view: &mut View<X>) {
         let Some(src) = body.breps.get(edge.brep as usize) else { return };
         word = source_word(&view.design.journal.doc, src, edge.edge);
         pieces = brep_core::rim_pieces(src, edge.edge, tol);
+        // SEAM-SPLIT-RIM (SR1931): and all its pieces are rounded, as the word says.
+        let whole = match src.find(edge.edge) {
+            Some(Entity::Edge(e)) if src.edge_ref(e).is_err() && src.turn_ref(e, tol).is_some() => brep_core::turn_of(src, edge.edge, tol),
+            _ => vec![edge.edge],
+        };
         let got = match mode {
-            Mode::Fillet => brep_core::fillet(src, &[edge.edge], vals[0], tol),
-            Mode::Chamfer => brep_core::chamfer(src, &[edge.edge], vals[0], *vals.get(1).unwrap_or(&vals[0]), tol),
+            Mode::Fillet => brep_core::fillet(src, &whole, vals[0], tol),
+            Mode::Chamfer => brep_core::chamfer(src, &whole, vals[0], *vals.get(1).unwrap_or(&vals[0]), tol),
         };
         match got {
             Ok(nb) => {
@@ -275,7 +280,8 @@ pub fn source_word(doc: &doc_core::Doc, b: &Brep, id: Id) -> Result<String, Stri
     if let Some(w) = b.rim_ref(e, geom_core::Tol::DEFAULT).and_then(|r| doc_core::edge_word(doc, &r)) {
         return Ok(w);
     }
-    let r = b.edge_ref(e).map_err(|n| String::from(crate::words::by_number(&n)))?;
+    // SEAM-SPLIT-RIM (SR1931): a piece no name tells from the others is the whole edge.
+    let r = b.edge_ref(e).or_else(|n| b.turn_ref(e, geom_core::Tol::DEFAULT).ok_or(n)).map_err(|n| String::from(crate::words::by_number(&n)))?;
     doc_core::edge_word(doc, &r).ok_or_else(|| String::from(crate::words::NO_NAME))
 }
 

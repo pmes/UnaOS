@@ -18,7 +18,7 @@
 //! machine moves (CODEX §5: "the stream passes its gate (Principia's levels: pass / ask / refuse)").
 //!
 //! The second per-machine domain of the [`helm`](crate) core (VUGHELM, LEDGER SR475). Where [`crate::rover`] holds a
-//! live control loop, this module holds the gate in front of a planned program: it reads make_core's [`Review`] (the
+//! live control loop, this module holds the gate in front of a planned program: it reads a [`Checked`]'s own [`Review`] (the
 //! facts: refusals by name, asks by name) against a [`Policy`] of [`Level`]s and the caller's [`Approved`] record, and
 //! returns one [`Verdict`]. Comscan (VUG-COMSCAN) pumps a stream on a [`Verdict::Pass`] for the program it names and
 //! nothing else.
@@ -36,8 +36,17 @@
 //! make_core asks [`Ask::FirstRun`] for every program because it keeps no history. A person's approval of a program
 //! digest ([`make_core::Program::digest`]) is a durable, preference-like fact, so it belongs in Principia's store,
 //! never in a dotfile: this module keeps it as a value the caller persists ([`Approved`] in and out), and [`approve`]
-//! is the one way a digest becomes remembered. An approval covers [`Ask::FirstRun`] only; a tool change or a power
-//! value at [`Level::Ask`] is asked on every run.
+//! is the one way a digest becomes remembered. A program's approval covers [`Ask::FirstRun`] only; a tool change or a power
+//! value at [`Level::Ask`] is asked on every run. [`Ask::NotChecked`] has a digest of its own and is approved by it alone.
+//!
+//! # Only what was checked (HELM-CHECKED, LEDGER SR1962)
+//!
+//! [`gate`] takes a [`Checked`] and nothing less: the program held against its stock, its clamps and its finished part, which only
+//! make_core's `verify` makes. There is no way in for a bare program or a bare review. The caller says which document it is about to run
+//! ([`make_core::program::digest_of`], doc_core's `make::source`); a check made for any other is refused. What the check did not look at
+//! is asked every time, in its own sentences, whatever the policy; a person's approval is of that very list for that very program.
+//!
+//! The way out is as narrow: only [`gate`] makes a [`Pass`] (COMSCAN-VERDICT-SEALED, LEDGER SR10576), and none comes over the bus.
 //!
 //! # Purity
 //!
@@ -47,7 +56,7 @@
 //!
 //! # The gate invariants (each proved by a named test in `tests/machine_invariants.rs`)
 //!
-//! - **G1 refusal-wins** — a review with any refusal is [`Verdict::Refuse`] under every policy, approved or not.
+//! - **G1 refusal-wins** — a check that is not of the document at hand is [`Verdict::Refuse`] under every policy, approved or not.
 //! - **G2 first-run remembered** — an approved digest drops its `FirstRun`; a changed program asks again.
 //! - **G3 never-by-name** — an ask whose level is [`Level::Never`] refuses, carrying that ask by name.
 //! - **G4 pass-level drops** — an ask whose level is [`Level::Pass`] is not asked.
@@ -55,17 +64,18 @@
 //! - **G6 approval is per digest only** — an approval never drops a `ToolChange` or a `PowerAbove`.
 //! - **G7 approve is idempotent** — a digest approved twice is one record, the first person kept.
 //! - **G8 a pass names its program** — a Pass carries the digest of the program reviewed (the review's own
-//!   `FirstRun`); a review naming no program is [`Verdict::Unbound`], never Pass (VUG-HELM-BIND, LEDGER SR489).
+//!   `FirstRun`; VUG-HELM-BIND, LEDGER SR489).
 //! - **G9 a pass names its machine** — a Pass carries the reviewed machine's identity (`Review::machine`,
 //!   `make_core::Machine::digest`): the same program passed for two machines is two different passes
 //!   (VUG-HELM-BIND-MACHINE, LEDGER SR498).
+//! - **G10 what was not checked is asked** — under every policy, until a person approves that very list.
 
 extern crate alloc;
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-pub use make_core::{Ask, Refusal, Review};
+pub use make_core::{Ask, Checked, Refusal, Review};
 
 /// A level on Principia's spectrum, for one ask kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +95,8 @@ pub enum AskKind {
     FirstRun,
     ToolChange,
     PowerAbove,
+    /// HELM-CHECKED (SR1962): what the check did not look at. No level of a [`Policy`] speaks of it.
+    NotChecked,
 }
 
 impl AskKind {
@@ -94,6 +106,7 @@ impl AskKind {
             Ask::FirstRun { .. } => AskKind::FirstRun,
             Ask::ToolChange { .. } => AskKind::ToolChange,
             Ask::PowerAbove { .. } => AskKind::PowerAbove,
+            Ask::NotChecked { .. } => AskKind::NotChecked,
         }
     }
 }
@@ -120,6 +133,7 @@ impl Policy {
             AskKind::FirstRun => self.first_run,
             AskKind::ToolChange => self.tool_change,
             AskKind::PowerAbove => self.power_above,
+            AskKind::NotChecked => Level::Ask,
         }
     }
 }
@@ -151,14 +165,39 @@ impl Approved {
 // pumps a `Pass` only for the program whose digest it carries. VUG-HELM-BIND-MACHINE (SR498): the pass names the
 // machine too, read from the review's own `machine` (`make_core::Machine::digest`, identity only, never the setup);
 // Comscan's desk refuses a pass naming any machine but the one it declared.
+/// What a pass names: the program and the machine it was given for. COMSCAN-VERDICT-SEALED (LEDGER SR10576): only [`gate`] makes one;
+/// the fields are private and there is no constructor, so a pass written by hand does not compile.
+///
+/// ```compile_fail,E0451
+/// fn forge(p: &make_core::Program, m: &make_core::Machine) -> helm::machine::Verdict {
+///     helm::machine::Verdict::Pass(helm::machine::Pass { digest: p.digest(), machine: m.digest() })
+/// }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pass {
+    digest: u64,
+    machine: u64,
+}
+
+impl Pass {
+    /// The program's `make_core::Program::digest`.
+    pub fn digest(&self) -> u64 {
+        self.digest
+    }
+    /// The machine's `make_core::Machine::digest`.
+    pub fn machine(&self) -> u64 {
+        self.machine
+    }
+}
+
 /// The gate's answer. Comscan pumps on `Pass` for the program it names and nothing else.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Verdict {
     /// Nothing refuses and nothing is left to ask, for the program with this digest on the machine with this identity.
-    Pass { digest: u64, machine: u64 },
+    Pass(Pass),
     /// A person must confirm these, in review order.
     Ask(Vec<Ask>),
-    /// The machine's refusals (never overridable) and the asks the policy holds at [`Level::Never`], both by name.
+    /// The check's refusals (never overridable) and the asks the policy holds at [`Level::Never`], both by name.
     Refuse { refusals: Vec<Refusal>, never: Vec<Ask> },
     /// Nothing refuses or asks, but the review names no program (it carries no [`Ask::FirstRun`], which make_core's
     /// `review` always asks): there is nothing a pass could name, so nothing passes.
@@ -168,7 +207,15 @@ pub enum Verdict {
 impl Verdict {
     /// `true` only for [`Verdict::Pass`].
     pub fn is_pass(&self) -> bool {
-        matches!(self, Verdict::Pass { .. })
+        self.pass().is_some()
+    }
+
+    /// The program and the machine a [`Verdict::Pass`] names.
+    pub fn pass(&self) -> Option<Pass> {
+        match self {
+            Verdict::Pass(p) => Some(*p),
+            _ => None,
+        }
     }
 }
 
@@ -180,31 +227,37 @@ fn reviewed_digest(review: &Review) -> Option<u64> {
     })
 }
 
-/// The gate: any refusal or any ask at [`Level::Never`] refuses; else the asks at [`Level::Ask`] that `approved` does
-/// not cover are asked; else the program passes, naming its digest (or is [`Verdict::Unbound`] when the review names
-/// no program).
-pub fn gate(review: &Review, policy: &Policy, approved: &Approved) -> Verdict {
+/// The gate for the program `job` holds, about to be run for the document `of`: a check made for another document, or for none, refuses
+/// ([`Refusal::CheckStale`]), as does any refusal of the review and any ask at [`Level::Never`]; else the asks at [`Level::Ask`] that
+/// `approved` does not cover are asked; else the program passes, naming its digest and its machine.
+pub fn gate(job: &Checked, of: u64, policy: &Policy, approved: &Approved) -> Verdict {
+    let review = job.review();
+    let mut refusals = review.refusals.clone();
+    if job.of() != Some(of) {
+        refusals.push(Refusal::CheckStale);
+    }
     let never: Vec<Ask> = review.asks.iter().filter(|a| policy.level(a) == Level::Never).cloned().collect();
-    if !review.refusals.is_empty() || !never.is_empty() {
-        return Verdict::Refuse { refusals: review.refusals.clone(), never };
+    if !refusals.is_empty() || !never.is_empty() {
+        return Verdict::Refuse { refusals, never };
     }
     let asks: Vec<Ask> = review
         .asks
         .iter()
         .filter(|a| policy.level(a) == Level::Ask)
-        .filter(|a| !matches!(a, Ask::FirstRun { digest } if approved.covers(*digest)))
+        .filter(|a| !matches!(a, Ask::FirstRun { digest } | Ask::NotChecked { digest, .. } if approved.covers(*digest)))
         .cloned()
         .collect();
     if !asks.is_empty() {
         return Verdict::Ask(asks);
     }
     match reviewed_digest(review) {
-        Some(digest) => Verdict::Pass { digest, machine: review.machine },
+        Some(digest) => Verdict::Pass(Pass { digest, machine: review.machine }),
         None => Verdict::Unbound,
     }
 }
 
-/// Remember that `who` approved the program with `digest` at `when_us`: the one way a first run becomes remembered.
+/// Remember that `who` approved `digest` at `when_us`, a program's ([`Ask::FirstRun`]) or a list's ([`Ask::NotChecked`]): the one way either
+/// becomes remembered.
 /// Idempotent: an already-covered digest keeps its first record and returns `false`.
 pub fn approve(approved: &mut Approved, digest: u64, who: &str, when_us: u64) -> bool {
     if approved.covers(digest) {
