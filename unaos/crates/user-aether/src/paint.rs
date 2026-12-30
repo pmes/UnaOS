@@ -599,7 +599,7 @@ fn file_color(cv: &mut Canvas, cx: &Cx, id: NodeId, ink: &Ink, x: f32, y: f32, t
 // ---- AETHERIMAGEINPUTELF (LEDGER SR683): an image input's bitmap (named tail block) ----
 
 /// AETHERIMAGEINPUTELF (SR683): the host render's img blit for an image input (AETHERIMAGEINPUTFETCH SR461) on this ring:
-/// the decoded bitmap `style::with_image` holds for box `id`'s node (main.rs `image_inputs` fetched it), drawn into the
+/// the decoded bitmap `style::with_image` holds for box `id`'s node (parts.rs fetched it), drawn into the
 /// content box (the border box: ua_control gives an image input no UA edges) whose border box's top-left is (`x`, `y`),
 /// nearest-sampled to the box layout_core's img rule sized (object-fit is not read: the initial `fill`), clipped to the
 /// canvas; straight alpha 255 is stored, 0 < a < 255 blends over what is there. True when a bitmap was drawn, so
@@ -610,7 +610,8 @@ fn image_blit(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) -> bool {
     let (ox, oy) = (x + l.border.left + l.padding.left, y + l.border.top + l.padding.top);
     let ow = l.size.width - l.border.left - l.padding.left - l.border.right - l.padding.right;
     let oh = l.size.height - l.border.top - l.padding.top - l.border.bottom - l.padding.bottom;
-    let drawn = crate::style::with_image(n, |img| {
+    let drawn = crate::style::with_image(n, |p| {
+        let img = &p.img;
         let (x0, y0, x1, y1) = (fl(ox), fl(oy), fl(ox + ow), fl(oy + oh));
         let (dw, dh) = ((x1 - x0) as i64, (y1 - y0) as i64);
         if dw <= 0 || dh <= 0 {

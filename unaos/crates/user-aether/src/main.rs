@@ -77,7 +77,7 @@
 // AETHERSIDETABS2 (LEDGER SR143): the page's ORIGIN is the chrome's (`Chrome::page_x`/`page_y`: (0, CHROME_H) with the
 // tabs on top, (the side column's width, BAR_H) with them on the side); the frame loop hands `chrome::prefs` what
 // `theme::due` saw (a PrefChanged under `aether.tabs.` re-reads `aether.tabs.layout`), so the switch is live. `load`
-// fetches the page's icon once (`favicon`, pixel_core) for the tab's favicon tile.
+// has the page's icon fetched once (parts.rs) for the tab's favicon tile.
 
 extern crate alloc;
 // The host's test of the whole program (handlers/aether/Cargo.toml `elf_chrome`) has no font8x8 to link: a grid of blanks.
@@ -88,6 +88,9 @@ pub mod legacy {
     pub static BASIC_LEGACY: [[u8; 8]; 128] = [[0; 8]; 128];
 }
 
+mod sockets; // AETHERLOAD (SR10736): the program's sockets, `SOCKETS` at most
+mod parts; // AETHERLOAD (LEDGER SR10730): the page's pictures and icon, fetched and decoded by worker threads
+mod thread; // AETHERLOAD (SR10730): the threads and the lock
 /// AETHER-ELF-FILE-REACH (SR10590): what a page may name, the host engine's own rule (handlers/aether/src/security/reach.rs).
 #[allow(dead_code)] // `Road`'s script, module and worker rows: this program runs no script
 #[path = "../../../../handlers/aether/src/security/reach.rs"]
@@ -244,7 +247,21 @@ fn landmark_base() -> u64 {
     }
 }
 
+/// `./arroyo test-aether-pages` builds the program with this: it says when a worker starts and leaves, how many sockets it holds and where
+/// the page is scrolled to, and a worker that has fetched `/plant-panic.png` panics.
+const PAGES_LANE: bool = option_env!("UNAOS_AETHER_PAGES").is_some();
+
+/// A number used once: what a page and its parts come under (parts.rs).
+fn number() -> u64 {
+    static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed)
+}
+
 struct Page {
+    /// AETHERLOAD (SR10730): [`number`].
+    id: u64,
+    /// AETHERLOAD (SR10733): who asked for it: what a reload asks as.
+    by: net::Asker,
     doc: &'static html_core::Document,
     sty: style::Styled,
     tree: Option<style::Tree>,
@@ -280,6 +297,8 @@ impl Page {
         let sty = style::compute(doc, w as f32, h as f32);
         let links = ui::links(doc);
         Page {
+            id: number(),
+            by: net::Asker::Person,
             doc,
             sty,
             tree: None,
@@ -301,6 +320,8 @@ impl Page {
 
     /// Drop the page and then its arena (nothing else holds a handle into it: links are `NodeId`s).
     fn free(self) {
+        parts::forget(self.id);
+        style::forget_images(self.doc);
         let doc = self.doc as *const html_core::Document as *mut html_core::Document;
         drop(self);
         // SAFETY: `doc` came from `Box::leak` in `open`; the only borrowers (the tree's node handles) were dropped
@@ -339,6 +360,31 @@ struct App {
     /// AETHERMETAL4 (SR109): the active tab's session history (the host model), and the chrome.
     hist: chrome::history::SessionHistory,
     ch: chrome::Chrome,
+    // ---- AETHERLOAD (SR10735) ----
+    /// What the active tab loads, while its last page is still on view.
+    going: Option<Going>,
+    /// Until then (`net::clock`) Esc was meant for a loading that has just ended.
+    calm: u64,
+}
+
+/// A page on its way.
+struct Going {
+    /// What it comes under ([`parts::page`]).
+    id: u64,
+    path: String,
+    how: &'static [u8],
+    entry: Entry,
+    by: net::Asker,
+}
+
+/// What a page that comes does to the tab's history.
+enum Entry {
+    /// A new entry after the present one.
+    New,
+    /// The present one stays (a reload).
+    Same,
+    /// The step to an entry the history has, and its URL.
+    Step(i32, String),
 }
 
 /// What the status line says for a while.
@@ -357,6 +403,9 @@ impl App {
         if v != self.scroll {
             self.scroll = v;
             self.dirty = true;
+            if PAGES_LANE {
+                Line::new(b":: AETHER: scroll y=").dec(v as i64).put(b" ::").wire();
+            }
         }
     }
     /// Bring the document band [`top`, `bottom`) into the window above the status line.
@@ -502,15 +551,7 @@ fn esc(s: &str) -> String {
 }
 
 /// Read `path` off the volume (its `/boot` twin when the root is the card): (bytes, the path that answered) or the
-/// first refusal's code.
-fn fetch(path: &str) -> Result<(Vec<u8>, String), i64> {
-    if net::is_net(path) {
-        return net::fetch(path); // AETHERNET (SR110): (body, final URL) off the network
-    }
-    read_volume(path)
-}
-
-/// [`fetch`] for what must not make a request: the volume alone.
+/// first refusal's code. It makes no request.
 fn read_volume(path: &str) -> Result<(Vec<u8>, String), i64> {
     #[cfg(test)]
     if let Some(b) = net::stand::read_volume(path) {
@@ -536,21 +577,59 @@ fn read_volume(path: &str) -> Result<(Vec<u8>, String), i64> {
     Err(err)
 }
 
-/// FONTSIZE (SR10610): THE road of everything a page holds, whatever its kind (this program has two: a picture, [`image_inputs`],
-/// and the page's icon, [`favicon`]). `src` is what the kind's own rule let through, never what the page wrote: `net::picture` and
-/// `net::icon` refuse a page of the web a file (SR10590). What an `https` page holds is asked for over `https` or not at all
-/// (`net::fetch_sub`), so nothing on an `https` page came over `http`. A page of the volume has no mark either, and its `http`
-/// pictures are fetched as they are.
-fn subresource(page: &str, src: &str) -> Result<Vec<u8>, i64> {
-    let got = if net::is_net(src) { net::fetch_sub(page, src) } else { read_volume(src) };
-    got.map(|(bytes, _)| bytes)
+/// Load `path` as the page, asked for by `by`, in place of whatever the tab was loading. AETHERLOAD (SR10735): a page of the network is
+/// fetched by a worker and shown when it is there ([`frame`]); until then the last one stays, and works.
+fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how: &'static [u8], entry: Entry, by: net::Asker) {
+    cancel(app);
+    let mut g = Going { id: 0, path: String::from(path), how, entry, by };
+    if net::is_net(path) {
+        g.id = parts::fetch_page(path, &g.by);
+        app.going = Some(g);
+        app.ch.strip.update(app.ch.strip.active(), None, None, Some(true));
+        app.flash = None; // the status line says what is loading
+        app.dirty = true;
+        Line::new(b":: AETHER: loading how=").put(how).put(b" path=").put(cut(path.as_bytes(), 72)).put(b" ::").wire();
+        return;
+    }
+    page.pdf = None; // SR10656: its room, before another is read
+    let fetched = if path == chrome::NEWTAB {
+        parts::Fetched { got: Ok((pdf::Got::Bytes(chrome::newtab_html(app).into_bytes()), String::from(path))), ctype: None, lost: None } // SR109
+    } else {
+        pdf::read(path)
+    };
+    arrive(app, page, fonts, g, fetched);
 }
 
-/// Load `path` as the page (`push` = a new history entry; Back/Forward move along the list instead).
-fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how: &[u8], push: bool) {
-    page.pdf = None; // SR10656: whatever comes takes this page's place; its file goes, and its room, before another is read
-    let fetched = if path == chrome::NEWTAB { (Ok((pdf::Got::Bytes(chrome::newtab_html(app).into_bytes()), String::from(path))), None) } else { pdf::fetch(path) }; // SR109
-    let source = match &fetched.0 {
+/// AETHERLOAD (SR10735): the tab loads nothing any more, and its page stays. Whether it did.
+fn cancel(app: &mut App) -> bool {
+    let Some(g) = app.going.take() else { return false };
+    parts::forget(g.id);
+    app.ch.strip.update(app.ch.strip.active(), None, None, Some(false));
+    app.dirty = true;
+    Line::new(b":: AETHER: loading stopped how=").put(g.how).put(b" path=").put(cut(g.path.as_bytes(), 72)).put(b" ::").wire();
+    true
+}
+
+/// Esc: the page on its way is given up, or else what the page on view still loads. Whether that is what Esc meant: something was
+/// loading, or was a moment ago.
+fn stop(app: &mut App, page: &Page) -> bool {
+    if cancel(app) {
+        app.calm = net::clock() + parts::LATE_MS;
+        return true;
+    }
+    parts::stop(page.id) || net::clock() < app.calm
+}
+
+/// The page `g` names is there, or has failed: it takes the place of the last one. It is shown without its pictures and its icon: they
+/// come later ([`frame`]).
+fn arrive(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, g: Going, fetched: parts::Fetched) {
+    let Going { path, how, entry, by, .. } = g;
+    let path = path.as_str();
+    if let Entry::Step(delta, _) = &entry {
+        app.hist.go(*delta); // no other step was made meanwhile: each one cancels
+    }
+    page.pdf = None; // SR10656: this page's place is taken; its file goes, and its room, before another one is opened
+    let source = match &fetched.got {
         Ok((pdf::Got::Bytes(b), _)) if net::is_net(path) => {
             let mut v = Vec::new();
             v.try_reserve_exact(b.len()).ok().map(|()| {
@@ -563,6 +642,18 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
     let (fetched, view) = pdf::take(path, fetched, fonts, app.w, app.h - paint::status_h()); // PDF4KERNEL (B999): a PDF opens as a pdf::View
     let (html, got, code) = match fetched {
         Ok((b, got)) => (String::from_utf8_lossy(&b).into_owned(), Some(got), 0),
+        Err(e) if net::is_net(path) && net::why(e).is_some() => {
+            let (head, why, _) = net::why(e).unwrap_or_default();
+            let page = esc(&elide::address_text(path));
+            (
+                alloc::format!(
+                    "<!doctype html><title>Aether</title><style>body{{color:#5a1010}}</style><h1>{head}</h1>\
+<p>The page <code>{page}</code> was not loaded: {why}</p><p>Backspace goes back.</p>"
+                ),
+                None,
+                e,
+            )
+        }
         Err(e) => (
             alloc::format!(
                 "<!doctype html><title>Aether</title><style>body{{color:#5a1010}}</style><h1>Not found</h1>\
@@ -580,15 +671,17 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
     new.pdf = view; // PDF4KERNEL (B999)
     new.own = !read;
     new.source = source;
+    new.by = by;
     drop(html);
     let old = core::mem::replace(page, new);
-    old.free(); image_inputs(page); // AETHERIMAGEINPUTELF (SR683): an image input's bitmap before lay, which sizes its box
+    old.free();
+    begin_parts(page, read && page.path != chrome::NEWTAB);
     fonts.new_page();
     lay(page, fonts, app.w, app.h);
     app.scroll = 0.0;
     app.find = None;
     app.reset_view();
-    if push {
+    if matches!(entry, Entry::New) {
         app.hist.push_document(&page.path);
     }
     let mut l = Line::new(b":: AETHER: nav -> ");
@@ -603,90 +696,120 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
     match (read, chrome::url_of(&page.path)) {
         (true, url) if url.is_empty() => app.flash(page.path.clone()),
         (true, url) => app.flash_address("", url, None),
-        _ => app.flash_address("not found: ", chrome::url_of(path), None),
+        _ => app.flash_address(net::why(code).filter(|_| net::is_net(path)).map_or("not found: ", |w| w.2), chrome::url_of(path), None),
     }
+    app.ch.set_icon(app.ch.strip.active(), None); // the last page's; this one's is on its way
     chrome::loaded(app, page, read);
-    if read && page.path != chrome::NEWTAB {
-        favicon(app, page); // AETHERSIDETABS2 (SR143): the tab's favicon tile, one fetch per page load
+    if let Entry::Step(_, url) = &entry {
+        chrome::traversed(app, page, url);
     }
 }
 
-/// AETHERSIDETABS2 (SR143): the page's icon — the first `<link>` whose `rel` names an icon (`icon`, `shortcut icon`,
-/// `apple-touch-icon[-precomposed]`; `data:` skipped), else `/favicon.ico` on a network page's origin (the host
-/// engine's `net::favicon_url` rule) — fetched ONCE through `subresource` (the volume or AETHERNET), decoded by pixel_core
-/// (the still-image core http_core already links: PNG, JPEG, GIF, BMP, QOI, WebP; an ICO is refused, no icon), and
-/// handed to the chrome as `sidetabs::favicon_tile`'s 16 px tile for the active tab — or `None`, the letter tile.
-/// Wire: `:: AETHER: favicon -> PASS w=<w> h=<h> src=<url> ::` / `SKIP reason=none ::` (no icon declared: not a failure,
-/// AETHERLANE B1004) / `SKIP reason=<file-refused|bad-url|not-a-file-url> src=<href> ::` (an address the page may not name or no address, SR10590) / `FAIL reason=<fetch|decode> src=<url> ::`.
-fn favicon(app: &mut App, page: &Page) {
-    const RELS: [&str; 4] = ["icon", "shortcut", "apple-touch-icon", "apple-touch-icon-precomposed"];
-    let doc = page.doc;
-    let declared = doc.descendants(html_core::Document::ROOT).find_map(|n| {
-        let e = doc.element(n).filter(|e| e.is_html("link"))?;
-        let rel = e.attr("rel")?;
-        if !rel.split_ascii_whitespace().any(|w| RELS.iter().any(|k| w.eq_ignore_ascii_case(k))) {
-            return None;
-        }
-        let href = e.attr("href")?.trim();
-        (!href.is_empty() && !href.starts_with("data:")).then(|| String::from(href))
-    });
-    let href = declared.or_else(|| net::is_net(&page.path).then(|| String::from("/favicon.ico")));
-    let id = app.ch.strip.active();
-    let mut l = Line::new(b":: AETHER: favicon -> ");
-    let Some(href) = href else {
-        app.ch.set_icon(id, None);
-        l.put(b"SKIP reason=none ::").wire(); // AETHERLANE (rmbp-ledger B1004): a page with no icon is not a failure
-        return;
-    };
-    let src = match net::icon(&page.path, &href) {
-        Ok((p, _)) => p,
-        Err(why) => {
-            app.ch.set_icon(id, None);
-            l.put(b"SKIP reason=").put(why).put(b" src=").put(cut(href.as_bytes(), 72)).put(b" ::").wire(); // SR10590: `file-refused`
-            return;
-        }
-    };
-    let tile = match subresource(&page.path, &src) {
-        Err(_) => Err(b"fetch" as &[u8]),
-        Ok(bytes) => pixel_core::decode_first_frame_within(&bytes, &pixel_core::still_of(PICTURES - style::image_bytes().min(PICTURES)))
-            .ok()
-            .and_then(|i| chrome::sidetabs::favicon_tile(i.width, i.height, &i.rgba).map(|t| (i.width, i.height, t)))
-            .ok_or(b"decode" as &[u8]),
-    };
-    match tile {
-        Ok((w, h, t)) => {
-            app.ch.set_icon(id, Some(t));
-            l.put(b"PASS w=").dec(w as i64).put(b" h=").dec(h as i64).put(b" src=").put(cut(src.as_bytes(), 72)).put(b" ::");
-        }
-        Err(why) => {
-            app.ch.set_icon(id, None);
-            l.put(b"FAIL reason=").put(why).put(b" src=").put(cut(src.as_bytes(), 72)).put(b" ::");
+/// AETHERLOAD (SR10730): the page's parts set out (parts.rs); a picture that leads nowhere has failed already.
+fn begin_parts(page: &Page, icon: bool) {
+    for id in parts::begin(page, icon) {
+        style::put_image(page.doc, id, None);
+    }
+}
+
+/// AETHERLOAD (SR10730): what came for `page`, shown in tab `tab`: its pictures are put where layout and paint find them. `None`:
+/// nothing; else whether the page has to be laid out again. The icon's wire: `:: AETHER: favicon -> PASS w=<w> h=<h> src=<url> ::` /
+/// `FAIL reason=<why> src=<url> ::`.
+fn take_parts(ch: &mut chrome::Chrome, tab: u64, page: &Page) -> Option<bool> {
+    let b = parts::take(page.id)?;
+    let mut relay = false;
+    for d in b.done {
+        match (d.want, d.got) {
+            (parts::Want::Picture(id), got) => {
+                relay = true;
+                style::put_image(page.doc, id, got.ok().and_then(|g| match g {
+                    parts::Got::Picture(p) => Some(p),
+                    _ => None,
+                }));
+            }
+            (parts::Want::Icon, got) => {
+                let mut l = Line::new(b":: AETHER: favicon -> ");
+                match got {
+                    Ok(parts::Got::Icon(w, h, tile)) => {
+                        ch.set_icon(tab, Some(tile));
+                        l.put(b"PASS w=").dec(w as i64).put(b" h=").dec(h as i64);
+                    }
+                    got => {
+                        l.put(b"FAIL reason=").put(got.err().unwrap_or(b"decode"));
+                    }
+                }
+                l.put(b" src=").put(cut(d.src.as_bytes(), 72)).put(b" ::").wire();
+            }
+            (parts::Want::Page | parts::Want::Trust | parts::Want::Files, _) => {} // under its own number, which is no page's (`parts::page`)
         }
     }
-    l.wire();
+    if let Some((n, came)) = b.last {
+        parts::said(n, came);
+    }
+    Some(relay)
+}
+
+/// AETHERLOAD (SR10730): the page laid out again because pictures came, under the hands of whoever reads it: the text at the top of the
+/// window stays there, a panel keeps its scroll, and while the text is the same so do the selection, the matches and the pointer's hold.
+fn relay(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts) {
+    let panels: Vec<(usize, (f32, f32))> = page.tree.as_ref().map_or(Vec::new(), |t| t.scroll.iter().filter_map(|(k, v)| Some((t.node_map.get(k)?.id.0, *v))).collect());
+    let old = core::mem::take(&mut page.flat);
+    let top = page.boxes.iter().position(|b| b.bottom > app.scroll).filter(|_| app.scroll > 0.0).map(|i| (old.at(i, 0), page.boxes[i].top));
+    lay(page, fonts, app.w, app.h);
+    if let Some(t) = page.tree.as_mut().filter(|_| !panels.is_empty()) {
+        for (id, (x, y)) in panels {
+            let k = t.node_map.iter().find(|(_, n)| n.id.0 == id).map(|(k, _)| *k);
+            if let Some(k) = k {
+                layout_core::scroll::set_offset(t, k, x, y);
+            }
+        }
+        page.boxes = layout_core::hit::text_boxes(t);
+    }
     app.dirty = true;
+    if page.flat.text == old.text {
+        if let Some((i, was)) = top.and_then(|(at, was)| Some((page.flat.box_at(at)?, was))) {
+            app.scroll += page.boxes[i].top - was;
+        }
+        app.scroll = app.scroll.clamp(0.0, app.max_scroll(page));
+    } else {
+        let (focus, scroll) = (app.focus, app.scroll);
+        app.reset_view();
+        app.focus = focus;
+        find_refresh(app, page, false);
+        app.scroll = scroll.clamp(0.0, app.max_scroll(page)); // the matches are found again, and not gone to
+    }
+    if !app.pressed && !app.ch.over() {
+        hover_at(app, page, fonts);
+    }
+}
+
+/// A link of `page` asks for an address: the page does, and the person where the browser wrote the page.
+fn asker(page: &Page) -> net::Asker {
+    if page.own || page.path == chrome::NEWTAB { net::Asker::Person } else { net::asker(&page.path) }
 }
 
 /// Follow the page's own link `href` (a click, Enter).
-fn follow_link(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, href: &str, how: &[u8]) {
-    let to = net::link(&page.path, href);
-    go_to(app, page, fonts, to, href, how);
+fn follow_link(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, href: &str, how: &'static [u8]) {
+    let (to, by) = (net::link(&page.path, href), asker(page));
+    go_to(app, page, fonts, to, href, how, by);
 }
 
 /// Open `address`, the person's (the address field, the command line, a second launch).
-fn open_given(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, address: &str, how: &[u8]) {
+fn open_given(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, address: &str, how: &'static [u8]) {
     let to = net::given(&page.path, address);
-    go_to(app, page, fonts, to, address, how);
+    go_to(app, page, fonts, to, address, how, net::Asker::Person);
 }
 
-/// Go where `href` came out, `to`, from the current page.
-fn go_to(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, to: net::To, href: &str, how: &[u8]) {
+/// Go where `href` came out, `to`, from the current page, for `by`.
+#[allow(clippy::too_many_arguments)]
+fn go_to(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, to: net::To, href: &str, how: &'static [u8], by: net::Asker) {
     match to {
         Err(r) => {
             Line::new(b":: AETHER: nav -> FAIL reason=").put(r).put(b" how=").put(how).put(b" href=").put(cut(href.as_bytes(), 64)).put(b" ::").wire();
             app.flash_address("cannot open ", String::from(href), chrome::base_of(page));
         }
         Ok((path, frag)) if path == page.path && frag.is_some() => {
+            cancel(app);
             // Same document: scroll to the element with that id (its first text box); a same-document entry (SR109).
             let id = frag.unwrap_or_default();
             let top = scroll_to_frag(app, page, &id);
@@ -697,7 +820,7 @@ fn go_to(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, to: net::To, hr
             l.wire();
         }
         Ok((path, _)) if chrome::is_download(&path) => chrome::download(app, &path, b"link"), // SR109
-        Ok((path, _)) => load(app, page, fonts, &path, how, true),
+        Ok((path, _)) => load(app, page, fonts, &path, how, Entry::New, by),
     }
 }
 
@@ -820,6 +943,16 @@ fn marks(app: &App, page: &Page) -> NodeMap<Vec<paint::Mark>> {
     m
 }
 
+/// AETHERLOAD (SR10735): what the status line says before the address of a page on its way (wording for the owner).
+const LOADING: &str = "Loading... ";
+/// And while it has not begun because other tabs load; in place of a tab's name too (wording for the owner).
+const WAITING: &str = "Waiting for other tabs... ";
+
+/// Whether the link `l` leads to `path`.
+fn leads_to(page: &Page, l: NodeId, path: &str) -> bool {
+    net::link(&page.path, &ui::href(page.doc, l)).is_ok_and(|r| r.0 == path)
+}
+
 /// Over the page: the focused link's outline and the status line (the pointer is the compositor's sprite).
 fn overlay(app: &App, page: &Page, cv: &mut paint::Canvas, fonts: &txt::Fonts) {
     if let Some(link) = app.focus.and_then(|k| page.links.get(k).copied()) {
@@ -838,12 +971,208 @@ fn overlay(app: &App, page: &Page, cv: &mut paint::Canvas, fonts: &txt::Fonts) {
             alloc::format!("Find: {}_  {}/{}", f.q, f.cur + 1, f.hits.len())
         };
         paint::status(cv, fonts, &s, None, !f.q.is_empty() && f.hits.is_empty());
+    } else if let Some(g) = app.going.as_ref().filter(|g| app.flash.is_none() && app.hover.is_none_or(|l| leads_to(page, l, &g.path))) {
+        // AETHERLOAD (SR10735): here and not in the address field, which says whose the page on view is: a page must not be able to have
+        // another's address over itself by a link that is slow to answer.
+        let says = if app.ch.stands.contains(&app.ch.strip.active()) { WAITING } else { LOADING };
+        paint::status(cv, fonts, says, Some((&chrome::url_of(&g.path), None)), false);
     } else if let Some(l) = app.hover {
         paint::status(cv, fonts, "", Some((&ui::href(page.doc, l), chrome::base_of(page).as_deref())), false);
     } else if let Some(f) = &app.flash {
         paint::status(cv, fonts, &f.text, f.address.as_ref().map(|(a, b)| (a.as_str(), b.as_deref())), false);
     } else if let Some(v) = &page.pdf {
         paint::status(cv, fonts, &v.status(app.scroll, app.h - paint::status_h()), None, false); // PDF4KERNEL (B999): "Page p / n"
+    }
+}
+
+/// One event of the ring that the chrome left to the page.
+fn page_input(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, ev: u64) {
+    let p = input_ev_payload(ev);
+    let page_step = (app.h as f32 - STEP).max(STEP);
+    match input_ev_type(ev) {
+        // The find bar takes the typing while it is open (arrows still scroll).
+        INPUT_EV_KEY_DOWN if app.find.is_some() && !matches!(p as u8, KEY_UP | KEY_DOWN) => match p as u8 {
+            KEY_ESC => {
+                app.find = None;
+                app.dirty = true;
+            }
+            b'\n' | b'\r' => find_refresh(app, page, true),
+            0x08 | 0x7F => {
+                if let Some(f) = app.find.as_mut() {
+                    f.q.pop();
+                }
+                find_refresh(app, page, false);
+            }
+            c @ 0x20..=0x7E => {
+                if let Some(f) = app.find.as_mut() {
+                    if f.q.len() < 48 {
+                        f.q.push(c as char);
+                    }
+                }
+                find_refresh(app, page, false);
+            }
+            _ => {}
+        },
+        INPUT_EV_KEY_DOWN => match p as u8 {
+            KEY_ESC if stop(app, page) => app.flash(String::from("stopped")), // AETHERLOAD (SR10730): what the page still loads, first
+            KEY_ESC if app.sel.is_some() || app.focus.is_some() => {
+                app.sel = None;
+                app.focus = None;
+                app.dirty = true;
+            }
+            KEY_ESC => quit(0),
+            KEY_UP => app.scroll_to(app.scroll - STEP, page),
+            KEY_DOWN => app.scroll_to(app.scroll + STEP, page),
+            b' ' => app.scroll_to(app.scroll + page_step, page),
+            // M3: links, history, find, copy.
+            b'\t' => focus_next(app, page),
+            b'\n' | b'\r' => {
+                if let Some(l) = app.focus.and_then(|k| page.links.get(k).copied()) {
+                    let h = ui::href(page.doc, l);
+                    follow_link(app, page, fonts, &h, b"enter");
+                }
+            }
+            0x08 | 0x7F | KEY_LEFT => back(app, page, fonts),
+            KEY_RIGHT => forward(app, page, fonts),
+            0x06 | b'/' => {
+                app.find = Some(ui::Find::default());
+                app.dirty = true;
+            }
+            0x03 => copy(app, page),
+            _ => {}
+        },
+        INPUT_EV_ACTION if matches!(p, ACTION_COPY | ACTION_SELECT_ALL | ACTION_DESELECT) => match p {
+            ACTION_COPY => copy(app, page),
+            ACTION_SELECT_ALL => {
+                app.sel = Some((0, page.flat.text.len()));
+                app.dirty = true;
+            }
+            _ => {
+                app.sel = None;
+                app.dirty = true;
+            }
+        },
+        INPUT_EV_MOUSE_ABS => {
+            // AETHERPTR (B543): the system pointer in window px; the motion is the step from the last one.
+            let (nx, ny) = input_ev_xy(p);
+            let (dx, dy) = app.raw.map_or((0, 0), |(x, y)| (nx - x, ny - y));
+            app.raw = Some((nx, ny));
+            if app.buttons & 4 != 0 {
+                app.scroll_to(app.scroll - dy as f32, page); // the middle button drags the page
+            } else if app.pressed {
+                // A selection dragged past the window's edge scrolls the page under it, by the travel out there.
+                if ny < 0 && dy < 0 {
+                    app.scroll_to(app.scroll + dy as f32, page);
+                } else if ny > app.h - 1 && dy > 0 {
+                    app.scroll_to(app.scroll + dy as f32, page);
+                }
+            }
+            app.ptr = (nx.clamp(0, app.w - 1), ny.clamp(0, app.h - 1));
+            app.dirty = true;
+            if app.pressed {
+                app.travel += dx.abs() + dy.abs();
+                if app.travel >= DRAG_PX {
+                    app.dragged = true;
+                }
+            }
+            if app.pressed && app.dragged {
+                cursor_shape(CURSOR_TEXT); // CURSORSHAPE (B550): a selection drag is text under the pointer
+                if let (Some(a), Some(f)) = (app.anchor, flat_at(page, fonts, app.ptr, app.scroll)) {
+                    app.sel = Some((a, f));
+                }
+            } else {
+                hover_at(app, page, &fonts);
+            }
+        }
+        INPUT_EV_BUTTON => {
+            let (m, was) = (p as u8, app.buttons);
+            app.buttons = m;
+            if m & 1 != 0 && was & 1 == 0 {
+                app.pressed = true;
+                app.travel = 0;
+                app.dragged = false;
+                app.anchor = flat_at(page, fonts, app.ptr, app.scroll);
+                app.sel = None;
+                app.dirty = true;
+            }
+            if m & 1 == 0 && was & 1 != 0 && app.pressed {
+                app.pressed = false;
+                if app.dragged {
+                    if let Some((a, b)) = app.sel.filter(|(a, b)| a != b) {
+                        let n = page.flat.slice(a, b).chars().count();
+                        Line::new(b":: AETHER: select -> PASS chars=").dec(n as i64).put(b" ::").wire();
+                        app.flash(alloc::format!("{} chars selected", n));
+                    }
+                    hover_at(app, page, &fonts);
+                } else {
+                    hover_at(app, page, &fonts);
+                    if let Some(l) = app.hover {
+                        let h = ui::href(page.doc, l);
+                        follow_link(app, page, fonts, &h, b"click");
+                    }
+                }
+            }
+            if m & 8 != 0 && was & 8 == 0 {
+                back(app, page, fonts);
+            }
+            if m & 16 != 0 && was & 16 == 0 {
+                forward(app, page, fonts);
+            }
+        }
+        INPUT_EV_ACTION => match p {
+            ACTION_PAGE_UP => app.scroll_to(app.scroll - page_step, page),
+            ACTION_PAGE_DOWN => app.scroll_to(app.scroll + page_step, page),
+            ACTION_TOP | ACTION_LINE_START => app.scroll_to(0.0, page),
+            ACTION_BOTTOM | ACTION_LINE_END => app.scroll_to(f32::MAX, page),
+            _ => {}
+        },
+        INPUT_EV_WHEEL => {
+            let n = p as u8 as i8 as f32; // positive = toward the top (Lumen's sense)
+            let rest = wheel_panels(app, page, -n * 3.0 * STEP); // AETHERELFPANELSCROLL (SR9729): the panel under the pointer first
+            app.scroll_to(app.scroll + rest, page);
+        }
+        INPUT_EV_WIN_RESIZE => {
+            let w = (((p >> 16) & 0xffff) as i32).clamp(64, MAX_W);
+            let h = ((p & 0xffff) as i32).clamp(64, MAX_H);
+            if w != app.w || h != app.h {
+                app.relayout = w != app.w;
+                app.w = w;
+                app.h = h;
+                app.dirty = true;
+            }
+        }
+        INPUT_EV_CLOSE_REQ => quit(0), // the WM asks us to quit: nothing unsaved
+        _ => {}
+    }
+}
+
+/// The page brought up to date for this frame: the one the tab was loading, its parts that came, and a layout when something asks for one.
+fn frame(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts) {
+    parts::front(app.going.as_ref().map_or(0, |g| g.id));
+    parts::tend();
+    chrome::stands(app);
+    chrome::parked_parts(app);
+    if let Some(got) = app.going.as_ref().filter(|_| !app.pressed).and_then(|g| parts::page(g.id)) {
+        if let Some(g) = app.going.take() {
+            arrive(app, page, fonts, g, got);
+            app.calm = net::clock() + parts::LATE_MS;
+        }
+    }
+    let tab = app.ch.strip.active();
+    // While a button is down nothing moves under it: the release is at the link the press was at.
+    let came = if app.pressed { None } else { take_parts(&mut app.ch, tab, page) };
+    app.dirty |= came.is_some();
+    // FONTSIZE (SR10610): the last layout ran out of its frame's budget and put some text off.
+    let owed = fonts.owed_layout();
+    app.dirty |= owed | fonts.owed_paint(); // or a paint left glyphs blank
+    if app.relayout || owed {
+        lay(page, fonts, app.w, app.h);
+        app.relayout = false;
+        app.scroll = app.scroll.clamp(0.0, app.max_scroll(page));
+        app.reset_view(); // the text boxes moved: selection offsets and the hover are stale
+        find_refresh(app, page, false);
+    } else if came == Some(true) {
+        relay(app, page, fonts);
     }
 }
 
@@ -872,6 +1201,7 @@ pub extern "C" fn _start() -> ! {
         l.wire();
         exit(1);
     }
+    sys::WINDOW.store(win as u64, core::sync::atomic::Ordering::Relaxed);
     pdf::begin(win); // SR10656: what an Aether that did not end well left on the disk, and how much memory there is with no page open
     let mut app = App {
         win,
@@ -896,6 +1226,8 @@ pub extern "C" fn _start() -> ! {
         flash: None,
         hist: chrome::history::SessionHistory::new(),
         ch: chrome::Chrome::new(),
+        going: None,
+        calm: 0,
     };
 
     // The page off the volume.
@@ -957,7 +1289,7 @@ pub extern "C" fn _start() -> ! {
     };
     drop(bytes);
     // The page owns its arena (`Page::open`); a navigation frees it after the layout tree that borrows it.
-    let mut page = Page::open(&html, String::from_utf8_lossy(path).into_owned(), app.w, app.h); image_inputs(&page); // AETHERIMAGEINPUTELF (SR683)
+    let mut page = Page::open(&html, String::from_utf8_lossy(path).into_owned(), app.w, app.h); begin_parts(&page, false);
     drop(html);
     let mut fonts = txt::Fonts::new(txt);
     radius_witness(&mut fonts); // KERNELRADIUSTWIN (SR9679): the elliptical-corner witness, before the page's own layout
@@ -967,9 +1299,11 @@ pub extern "C" fn _start() -> ! {
     chrome::start(&mut app, &page); // SR109: the person's files, the first tab's title
     let mut cv = paint::Canvas::new(app.w, app.h);
     let mut reported = false;
+    parts::warm(); // AETHERLOAD (SR10737)
     let mut start_url = net::arg_url(); // AETHERNET (SR110): `aether <url>` opens it once the volume page is reported
 
     loop {
+        thread::leave_if_ended(); // AETHERLOAD (SR10730): a worker panicked
         let mut k = 0;
         while k < 32 {
             let ev = sys(SYS_INPUT_POLL, 0, 0, 0, 0);
@@ -981,174 +1315,10 @@ pub extern "C" fn _start() -> ! {
                 k += 1;
                 continue;
             };
-            let p = input_ev_payload(ev);
-            let page_step = (app.h as f32 - STEP).max(STEP);
-            match input_ev_type(ev) {
-                // The find bar takes the typing while it is open (arrows still scroll).
-                INPUT_EV_KEY_DOWN if app.find.is_some() && !matches!(p as u8, KEY_UP | KEY_DOWN) => match p as u8 {
-                    KEY_ESC => {
-                        app.find = None;
-                        app.dirty = true;
-                    }
-                    b'\n' | b'\r' => find_refresh(&mut app, &page, true),
-                    0x08 | 0x7F => {
-                        if let Some(f) = app.find.as_mut() {
-                            f.q.pop();
-                        }
-                        find_refresh(&mut app, &page, false);
-                    }
-                    c @ 0x20..=0x7E => {
-                        if let Some(f) = app.find.as_mut() {
-                            if f.q.len() < 48 {
-                                f.q.push(c as char);
-                            }
-                        }
-                        find_refresh(&mut app, &page, false);
-                    }
-                    _ => {}
-                },
-                INPUT_EV_KEY_DOWN => match p as u8 {
-                    KEY_ESC if app.sel.is_some() || app.focus.is_some() => {
-                        app.sel = None;
-                        app.focus = None;
-                        app.dirty = true;
-                    }
-                    KEY_ESC => quit(0),
-                    KEY_UP => app.scroll_to(app.scroll - STEP, &page),
-                    KEY_DOWN => app.scroll_to(app.scroll + STEP, &page),
-                    b' ' => app.scroll_to(app.scroll + page_step, &page),
-                    // M3: links, history, find, copy.
-                    b'\t' => focus_next(&mut app, &page),
-                    b'\n' | b'\r' => {
-                        if let Some(l) = app.focus.and_then(|k| page.links.get(k).copied()) {
-                            let h = ui::href(page.doc, l);
-                            follow_link(&mut app, &mut page, &mut fonts, &h, b"enter");
-                        }
-                    }
-                    0x08 | 0x7F | KEY_LEFT => back(&mut app, &mut page, &mut fonts),
-                    KEY_RIGHT => forward(&mut app, &mut page, &mut fonts),
-                    0x06 | b'/' => {
-                        app.find = Some(ui::Find::default());
-                        app.dirty = true;
-                    }
-                    0x03 => copy(&mut app, &page),
-                    _ => {}
-                },
-                INPUT_EV_ACTION if matches!(p, ACTION_COPY | ACTION_SELECT_ALL | ACTION_DESELECT) => match p {
-                    ACTION_COPY => copy(&mut app, &page),
-                    ACTION_SELECT_ALL => {
-                        app.sel = Some((0, page.flat.text.len()));
-                        app.dirty = true;
-                    }
-                    _ => {
-                        app.sel = None;
-                        app.dirty = true;
-                    }
-                },
-                INPUT_EV_MOUSE_ABS => {
-                    // AETHERPTR (B543): the system pointer in window px; the motion is the step from the last one.
-                    let (nx, ny) = input_ev_xy(p);
-                    let (dx, dy) = app.raw.map_or((0, 0), |(x, y)| (nx - x, ny - y));
-                    app.raw = Some((nx, ny));
-                    if app.buttons & 4 != 0 {
-                        app.scroll_to(app.scroll - dy as f32, &page); // the middle button drags the page
-                    } else if app.pressed {
-                        // A selection dragged past the window's edge scrolls the page under it, by the travel out there.
-                        if ny < 0 && dy < 0 {
-                            app.scroll_to(app.scroll + dy as f32, &page);
-                        } else if ny > app.h - 1 && dy > 0 {
-                            app.scroll_to(app.scroll + dy as f32, &page);
-                        }
-                    }
-                    app.ptr = (nx.clamp(0, app.w - 1), ny.clamp(0, app.h - 1));
-                    app.dirty = true;
-                    if app.pressed {
-                        app.travel += dx.abs() + dy.abs();
-                        if app.travel >= DRAG_PX {
-                            app.dragged = true;
-                        }
-                    }
-                    if app.pressed && app.dragged {
-                        cursor_shape(CURSOR_TEXT); // CURSORSHAPE (B550): a selection drag is text under the pointer
-                        if let (Some(a), Some(f)) = (app.anchor, flat_at(&page, &fonts, app.ptr, app.scroll)) {
-                            app.sel = Some((a, f));
-                        }
-                    } else {
-                        hover_at(&mut app, &page, &fonts);
-                    }
-                }
-                INPUT_EV_BUTTON => {
-                    let (m, was) = (p as u8, app.buttons);
-                    app.buttons = m;
-                    if m & 1 != 0 && was & 1 == 0 {
-                        app.pressed = true;
-                        app.travel = 0;
-                        app.dragged = false;
-                        app.anchor = flat_at(&page, &fonts, app.ptr, app.scroll);
-                        app.sel = None;
-                        app.dirty = true;
-                    }
-                    if m & 1 == 0 && was & 1 != 0 && app.pressed {
-                        app.pressed = false;
-                        if app.dragged {
-                            if let Some((a, b)) = app.sel.filter(|(a, b)| a != b) {
-                                let n = page.flat.slice(a, b).chars().count();
-                                Line::new(b":: AETHER: select -> PASS chars=").dec(n as i64).put(b" ::").wire();
-                                app.flash(alloc::format!("{} chars selected", n));
-                            }
-                            hover_at(&mut app, &page, &fonts);
-                        } else {
-                            hover_at(&mut app, &page, &fonts);
-                            if let Some(l) = app.hover {
-                                let h = ui::href(page.doc, l);
-                                follow_link(&mut app, &mut page, &mut fonts, &h, b"click");
-                            }
-                        }
-                    }
-                    if m & 8 != 0 && was & 8 == 0 {
-                        back(&mut app, &mut page, &mut fonts);
-                    }
-                    if m & 16 != 0 && was & 16 == 0 {
-                        forward(&mut app, &mut page, &mut fonts);
-                    }
-                }
-                INPUT_EV_ACTION => match p {
-                    ACTION_PAGE_UP => app.scroll_to(app.scroll - page_step, &page),
-                    ACTION_PAGE_DOWN => app.scroll_to(app.scroll + page_step, &page),
-                    ACTION_TOP | ACTION_LINE_START => app.scroll_to(0.0, &page),
-                    ACTION_BOTTOM | ACTION_LINE_END => app.scroll_to(f32::MAX, &page),
-                    _ => {}
-                },
-                INPUT_EV_WHEEL => {
-                    let n = p as u8 as i8 as f32; // positive = toward the top (Lumen's sense)
-                    let rest = wheel_panels(&mut app, &mut page, -n * 3.0 * STEP); // AETHERELFPANELSCROLL (SR9729): the panel under the pointer first
-                    app.scroll_to(app.scroll + rest, &page);
-                }
-                INPUT_EV_WIN_RESIZE => {
-                    let w = (((p >> 16) & 0xffff) as i32).clamp(64, MAX_W);
-                    let h = ((p & 0xffff) as i32).clamp(64, MAX_H);
-                    if w != app.w || h != app.h {
-                        app.relayout = w != app.w;
-                        app.w = w;
-                        app.h = h;
-                        app.dirty = true;
-                    }
-                }
-                INPUT_EV_CLOSE_REQ => quit(0), // the WM asks us to quit: nothing unsaved
-                _ => {}
-            }
+            page_input(&mut app, &mut page, &mut fonts, ev);
             k += 1;
         }
-        // FONTSIZE (SR10610): the last layout ran out of its frame's budget and put some text off.
-        let owed = fonts.owed_layout();
-        app.dirty |= owed | fonts.owed_paint(); // or a paint left glyphs blank
-        if app.relayout || owed {
-            lay(&mut page, &mut fonts, app.w, app.h);
-            app.relayout = false;
-            app.scroll = app.scroll.clamp(0.0, app.max_scroll(&page));
-            app.reset_view(); // the text boxes moved: selection offsets and the hover are stale
-            find_refresh(&mut app, &page, false);
-        }
+        frame(&mut app, &mut page, &mut fonts);
         if app.flash.as_ref().is_some_and(|f| now_ms() >= f.until) {
             app.flash = None;
             app.dirty = true;
@@ -1186,7 +1356,6 @@ pub extern "C" fn _start() -> ! {
         if let Some(u) = start_url.take_if(|_| reported) {
             open_given(&mut app, &mut page, &mut fonts, &u, b"argv");
         }
-        spool::again();
         sleep_ms(16);
     }
 }
@@ -1254,58 +1423,6 @@ fn open_arg(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts) {
     match core::str::from_utf8(&b[..n]) {
         Ok(u) => chrome::open_arg_tab(app, page, fonts, u),
         Err(_) => Line::new(b":: AETHER: open_arg -> FAIL reason=not-utf8 n=").dec(n as i64).put(b" ::").wire(),
-    }
-}
-
-/// PIXELSIZE (SR10624): what this program's pictures may take: half of its window (32 MiB, 8 megapixels), since its allocator
-/// rounds up to powers of two and the page lives there too. Past it a picture is a failed one, with its caption; an
-/// allocation that finds no room anywhere else ends the program.
-const PICTURES: u64 = una_abi::USER_WINDOW_BYTES as u64 / 2;
-
-// ---- AETHERIMAGEINPUTELF (LEDGER SR683): an image input's src, fetched and decoded on the favicon's road (named tail block) ----
-
-/// AETHERIMAGEINPUTELF (SR683): the host's `collect_image_urls` image-input leg (AETHERIMAGEINPUTFETCH SR461) on this ring.
-/// Every element layout_core's ONE `is_image_input` admits (at most 30, the host's cap), its trimmed `src` (empty and
-/// `data:` skipped) read through `subresource`, as `favicon` reads its icon (the volume or AETHERNET), and decoded by pixel_core; the bitmaps replace `style`'s store ALWAYS (an empty map on a page with
-/// none), before `lay`, so layout_core sizes the box by the decoded size (`ImgHost::img_intrinsic`) and paint.rs
-/// `image_blit` draws it; a failed or missing image leaves the AltText caption. Wire (only on a page with an image
-/// input): `:: AETHER: images -> n=<inputs> decoded=<k> fail=<n-k> ::`.
-///
-/// PIXELSIZE (SR10624): one frame of each, the only one drawn, and all of a page's within the one budget; the old page's are
-/// given back before the first is decoded, so the budget is all this program's pictures ever hold.
-fn image_inputs(page: &Page) {
-    net::new_page();
-    let doc = page.doc;
-    style::set_images(doc, Default::default(), Default::default());
-    let mut got: alloc::collections::BTreeMap<usize, pixel_core::Image> = alloc::collections::BTreeMap::new();
-    let room = pixel_core::still_of(PICTURES); // PIXELSIZE (SR10624): what the page's pictures may take, bytes and time
-    let mut held = 0;
-    let (mut n, mut ok) = (0i64, 0i64); let mut failed = alloc::collections::BTreeSet::new(); // AETHERIMGALTELF (SR695): the admitted nodes that got no bitmap
-    for id in doc.descendants(html_core::Document::ROOT) {
-        if !style::img_fetched(&style::N { doc, id }) { // AETHERIMGELF (SR685): imgs (not loading=lazy) with the image inputs
-            continue;
-        }
-        if n >= 30 {
-            break;
-        }
-        n += 1;
-        let src = doc.element(id).and_then(|e| e.attr("src")).map(str::trim).filter(|s| !s.is_empty() && !s.starts_with("data:"));
-        room.lap(pixel_core::cost::STILL_WORK.saturating_sub(room.spent()) / 2); // one that takes for ever leaves the others their time
-        let img = src
-            .and_then(|s| net::picture(&page.path, s).ok())
-            .and_then(|(p, _)| subresource(&page.path, &p).ok())
-            .and_then(|bytes| pixel_core::decode_first_frame_within(&bytes, &room).ok())
-            .filter(|i| i.width > 0 && i.height > 0 && i.rgba.len() >= (i.width as usize) * (i.height as usize) * 4);
-        room.give_to(held); // what its decode held, or a failed one left
-        if let Some(i) = img.filter(|i| room.take(style::bytes_of(i)).is_ok()) {
-            held += style::bytes_of(&i);
-            got.insert(id.0, i);
-            ok += 1;
-        } else { failed.insert(id.0); } // AETHERIMGALTELF (SR695): admitted, no bitmap -> Failed (ImgHost::img_state)
-    }
-    style::set_images(doc, got, failed); // AETHERIMGALTELF (SR695)
-    if n > 0 {
-        Line::new(b":: AETHER: images -> n=").dec(n).put(b" decoded=").dec(ok).put(b" fail=").dec(n - ok).put(b" ::").wire();
     }
 }
 

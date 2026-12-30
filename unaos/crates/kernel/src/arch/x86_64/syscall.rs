@@ -9240,17 +9240,13 @@ fn sys_socket(domain: u64, ty: u64, proto: u64) -> i64 {
         return EACCES; // no process-scoped socket in the shared kernel window (no teardown to free it)
     }
     let is_tcp = ty == 1;
-    let opened = if is_tcp {
-        crate::smolnet::stack_open_tcp(row)
-    } else {
-        crate::smolnet::stack_open(row)
-    };
-    let Some(sid) = opened else {
-        return EMFILE; // the persistent socket set is full (too many concurrent sockets) / no NIC
+    let sid = match crate::smolnet::Sock::open(row, is_tcp) {
+        Ok(sid) => sid,
+        Err(why) => return why.errno(), // SR10747: -EMFILE its own limit, -ENFILE a full machine, -ENODEV no network
     };
     let Some(h) = handle_install(row, HANDLE_RESERVING) else {
         crate::smolnet::stack_close(sid); // no handle slot — release the socket we just claimed (no leak)
-        return EAGAIN;
+        return EMFILE;
     };
     // Publish kind + rights, then the live value LAST (Release) — a resolver that sees the live value
     // also sees Socket + its rights. Value = the GEN-FENCED socket-id `(gen << 32) | (sid + 1)` (never
@@ -9316,17 +9312,20 @@ fn socket_id_of(row: usize, handle: u64, req: u32) -> Result<usize, i64> {
 /// under the current owner) fails the owner check: either way the received handle stays dead (fails
 /// `sock_valid`) — never rebinding to a different tenant, never re-migrating a moved socket.
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-fn xfer_socket_migrate(kind: u8, target: u64, from_row: u64, new_row: usize) {
+///
+/// False (SR10746): not now; nothing was touched, and the deposit must stay in the inbox.
+fn xfer_socket_migrate(kind: u8, target: u64, from_row: u64, new_row: usize) -> bool {
     if kind != KIND_SOCKET {
-        return;
+        return true;
     }
     let Ok(from_row) = usize::try_from(from_row) else {
-        return; // a disowned record (u64::MAX sender) owns nothing on 32-bit-usize targets either
+        return true; // a disowned record (u64::MAX sender) owns nothing on 32-bit-usize targets either
     };
     if let Some(sid) = ((target & 0xFFFF_FFFF) as usize).checked_sub(1) {
         let generation = (target >> 32) as u32;
-        crate::smolnet::reassign_owner(sid, generation, from_row, new_row);
+        return crate::smolnet::reassign_owner(sid, generation, from_row, new_row).is_some();
     }
+    true
 }
 
 /// SYS_BIND(handle, port) -> 0, or a negative errno. Binds the socket the handle names to a local UDP
@@ -9525,8 +9524,8 @@ fn sys_sock_recv(handle: u64, buf_ptr: u64, buf_len: u64) -> i64 {
     }
     let cap = (buf_len as usize).min(crate::smolnet::TCP_MAX_CHUNK);
     let mut kbuf = [0u8; crate::smolnet::TCP_MAX_CHUNK];
-    match crate::smolnet::stack_recv(sid, &mut kbuf[..cap]) {
-        crate::smolnet::RecvOutcome::Data(n) => {
+    match sid.recv(&mut kbuf[..cap]) {
+        Some(crate::smolnet::RecvOutcome::Data(n)) => {
             // Copy the stream bytes out through the WRITE seam (`n <= cap <= buf_len`, a subrange of the
             // range validated above — `copy_to_user` re-checks and cannot fail here).
             if let Err(e) = copy_to_user(buf_ptr, &kbuf[..n]) {
@@ -9534,8 +9533,9 @@ fn sys_sock_recv(handle: u64, buf_ptr: u64, buf_len: u64) -> i64 {
             }
             n as i64
         }
-        crate::smolnet::RecvOutcome::WouldBlock => EAGAIN,
-        crate::smolnet::RecvOutcome::Eof => 0,
+        Some(crate::smolnet::RecvOutcome::WouldBlock) => EAGAIN,
+        Some(crate::smolnet::RecvOutcome::Eof) => 0,
+        None => EBADF, // closed under the wait
     }
 }
 
@@ -9587,10 +9587,10 @@ fn sys_accept(handle: u64) -> i64 {
             // socket-id `sid` remains armed and its handle valid). The connection occupies its own reg
             // slot + stream buffers; the listener was re-armed on a fresh buffer set inside `stack_accept`.
             let Some(h) = handle_install(row, HANDLE_RESERVING) else {
-                // No handle slot free — the peeled connection is owned by this row and reachable on the
-                // next accept-drained slot; ring 3 retries for a handle slot. (The connection is not lost:
-                // it lives in its reg slot until the row's teardown or an explicit close reaps it.)
-                return EAGAIN;
+                // No handle slot free, so nothing could ever name this connection: close it (SOCKCLOSE SR10740; the
+                // aarch64 rule). It was left open, unreachable, until the program ended.
+                crate::smolnet::stack_close(conn_sid);
+                return EMFILE;
             };
             handle_set_kind(row, h, KIND_SOCKET);
             // Derive, don't mint: intersect with the listener handle's CURRENT rights so an attenuated
@@ -9602,6 +9602,7 @@ fn sys_accept(handle: u64) -> i64 {
             h as i64
         }
         crate::smolnet::AcceptOutcome::Pending => EAGAIN,
+        crate::smolnet::AcceptOutcome::NoSocket(why) => why.errno(), // the connection waits on the listener (SR10747)
         crate::smolnet::AcceptOutcome::NotListening => EINVAL,
     }
 }
@@ -10062,21 +10063,25 @@ fn sys_seek(handle: u64, offset: u64) -> i64 {
 /// capability right — `handle_resolve(row, handle, 0)` admits any live handle the caller holds (kind + descriptor
 /// identity are still enforced). Semantics:
 ///   * a live `File` -> free descriptor + clear handle -> `0`;
-///   * a `Console`/`Socket`/`Child` kind -> `-EINVAL`, object table UNTOUCHED (not closeable this arc — never
+///   * a live `Socket` -> the connection is shut (a FIN, `smolnet::hang_up`), its slot is free at once -> `0`
+///     ([`socket_close`], SOCKCLOSE SR10740);
+///   * a `Console`/`Child` kind -> `-EINVAL`, object table UNTOUCHED (not closeable this arc — never
 ///     corrupt it by freeing a File slot it does not own);
-///   * an unresolvable handle (Empty / out-of-range / RESERVING / revoked), or a `File` whose descriptor is
-///     already stale/closed (`file_desc_validate` fails) -> `-EBADF` — so a double-close returns cleanly and a
-///     use-after-close is denied.
+///   * an unresolvable handle (Empty / out-of-range / RESERVING / revoked), or a `File` or `Socket` that is
+///     already stale/closed (`file_desc_validate`, `smolnet::close_own`) -> `-EBADF` — so a double-close returns
+///     cleanly and a use-after-close is denied.
 /// Only the caller's OWN descriptor slot is freed. x86 divergence from pi4: `files_free` DISCARDS any un-flushed
 /// dirty bytes (the staged write-back is a whole-task-teardown event, `clear_files_row`), so an explicit close of
 /// a dirty RW descriptor drops the un-flushed write exactly as a revoke does — the demo closes RO handles.
 fn sys_close(handle: u64) -> i64 {
     let row = caller_row();
-    // Resolve for NO right (close is always permitted on a handle you hold). A non-File kind is refused without
+    // Resolve for NO right (close is always permitted on a handle you hold). A kind with no close is refused without
     // being touched; anything that does not resolve falls through to -EBADF (already closed / never opened).
     let file_id = match handle_resolve(row, handle, 0) {
         Ok(HandleTarget::File(id)) => id,
-        Ok(_) => return EINVAL, // Console/Socket/Child — not a closeable File this arc; leave it intact
+        #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+        Ok(HandleTarget::Socket(raw)) => return socket_close(row, handle as usize, raw),
+        Ok(_) => return EINVAL, // Console/Child — not closeable this arc; leave it intact
         Err(_) => return EBADF, // no such handle (already closed / never opened / oob / revoked)
     };
     // The handle is a live File, but its descriptor may already be gone (a sibling revoke freed the slot, or this
@@ -10088,6 +10093,21 @@ fn sys_close(handle: u64) -> i64 {
     files_free(row, idx); // release the slot + its writable staging (if any) + bump the generation
     handle_clear(row, handle as usize);
     0
+}
+
+/// SOCKCLOSE (SR10740): `sys_close` of a socket handle whose value word reads `raw` (resolved just now, so `idx` is in
+/// range). The handle is taken first, by compare-and-swap: two threads closing it get one `0` and one `-EBADF`. A handle
+/// whose socket is not this program's any more (closed, or handed on by `SYS_XFER`) names nothing: it is given back, -EBADF.
+#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+fn socket_close(row: usize, idx: usize, raw: u64) -> i64 {
+    if HANDLES[row][idx].compare_exchange(raw, HANDLE_RESERVING, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return EBADF;
+    }
+    let closed = ((raw & 0xFFFF_FFFF) as usize)
+        .checked_sub(1)
+        .is_some_and(|sid| crate::smolnet::close_own(crate::smolnet::Sock::of(row, sid, (raw >> 32) as u32)));
+    handle_clear(row, idx);
+    if closed { 0 } else { EBADF }
 }
 
 /// SYS_UNLINK(handle) -> `0`, or a negative errno (U10 M3; the aarch64 pi4 U10 twin). DELETE the runtime-CREATED
@@ -14118,12 +14138,29 @@ fn sys_recv() -> i64 {
 /// U8x kernel-side check drives the SAME code path with scratch rows (no ring-3 detour, no duplicate
 /// logic). The SHARED_ROW refusal lives in the `sys_recv` wrapper above (a ring-3 caller invariant).
 fn sys_recv_for(row: usize) -> i64 {
-    if row >= XFER_SLOT_TX.len() {
-        return EAGAIN; // defensive; a real ring-3 caller always has an in-range row
+    loop {
+        if let Some(r) = recv_scan(row) {
+            return r;
+        }
     }
+}
+
+/// One pass over the inbox. `None`: a socket could not be moved (SR10746) and waits in the inbox again; the next pass waits for
+/// the stack and asks for room before it claims.
+fn recv_scan(row: usize) -> Option<i64> {
+    if row >= XFER_SLOT_TX.len() {
+        return Some(EAGAIN); // defensive; a real ring-3 caller always has an in-range row
+    }
+    let mut none = EAGAIN;
     for k in 0..NXFER {
         let tx = XFER_SLOT_TX[row][k].load(Ordering::Acquire);
         if tx == 0 || tx == HANDLE_RESERVING {
+            continue;
+        }
+        // SOCKLIMIT (SR10746): a socket waits in the inbox while the receiver has all it may have. Asked before the claim: it may sleep.
+        #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+        if XFER_SLOT_KIND[row][k].load(Ordering::Acquire) == KIND_SOCKET && !crate::smolnet::Sock::room(row) {
+            none = EMFILE;
             continue;
         }
         // Claim-to-consume (tx-exact): losing means a racing retract/teardown owns the slot — move on.
@@ -14161,37 +14198,33 @@ fn sys_recv_for(row: usize) -> i64 {
         // (restore the tx — we own the slot, so a plain Release store is safe) and returns -EAGAIN.
         let Some(h) = handle_install(row, HANDLE_RESERVING) else {
             XFER_SLOT_TX[row][k].store(tx, Ordering::Release);
-            return EAGAIN;
+            return Some(EAGAIN);
         };
+        // SOCK-4: a received Socket cap MOVES the persistent socket's registry ownership to THIS row, so
+        // the moved cap actually resolves (`sock_valid` is owner-scoped). A no-op for non-Socket kinds; a stale deposit (socket
+        // freed+reused since XFER) fails the gen check inside and the received handle stays dead — no cross-tenant rebind. The
+        // migration also demands the transfer's SENDER (from the record) still OWNS the socket: a sender whose socket
+        // already moved to an earlier grantee cannot use a second deposit to steal it back (its residual
+        // CAP_GRANT handle is delegation-dead once ownership left it).
+        //
+        // SR10746: before anything of the deposit is consumed, and it never waits (NETDEVLOCK SR10339: a task killed in a sleep
+        // here never comes back, and nobody would release the slot). Refused, by a busy stack or because another thread of this
+        // program took its last place since `room` above: the entry is freed and the deposit is as it was.
+        #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+        if !xfer_socket_migrate(kind, target, XFER_REC_SENDER[(rec - 1) as usize].load(Ordering::Acquire), row) {
+            handle_clear(row, h);
+            XFER_SLOT_TX[row][k].store(tx, Ordering::Release);
+            return None;
+        }
         handle_set_kind(row, h, kind);
         handle_set_rights(row, h, rights);
         HANDLE_XFER_REC[row][h].store(rec, Ordering::Release); // the revocation hook, pre-live
         HANDLE_DERIV[row][h].store(node, Ordering::Release); // the derivation edge, pre-live (U8x)
-        // SOCK-4: a received Socket cap MOVES the persistent socket's registry ownership to THIS row, so
-        // the moved cap actually resolves (`sock_valid` is owner-scoped). Done after the handle install
-        // committed (a re-queue on a full table above never migrates), before the live value publish. A
-        // no-op for non-Socket kinds; a stale deposit (socket freed+reused since XFER) fails the gen
-        // check inside and the received handle stays dead — no cross-tenant rebind. The migration also
-        // demands the transfer's SENDER (from the record) still OWNS the socket: a sender whose socket
-        // already moved to an earlier grantee cannot use a second deposit to steal it back (its residual
-        // CAP_GRANT handle is delegation-dead once ownership left it). The whole line is knob-gated, so
-        // knob-off / aarch64 (where no socket is ever transferable) is byte-identical.
-        //
-        // NETDEVLOCK (LEDGER SR10339): the migration may SLEEP on the stack's lock, and a task killed in that sleep never
-        // comes back here. So the inbox slot is given back first: the reserved handle carries the record and the node now,
-        // and the teardown wipes a reserved handle, while it leaves a reserved SLOT to the frame that reserved it.
         xfer_slot_release(row, k); // consume the inbox slot (record ownership moved to the handle)
-        #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-        xfer_socket_migrate(
-            kind,
-            target,
-            XFER_REC_SENDER[(rec - 1) as usize].load(Ordering::Acquire),
-            row,
-        );
         handle_set(row, h, target);
-        return h as i64;
+        return Some(h as i64);
     }
-    EAGAIN
+    Some(none)
 }
 
 /// SYS_CAP XREVOKE(transfer id): the SENDER invalidates a transfer it made. Single-level: the received
@@ -15211,12 +15244,12 @@ fn handle_get(slot: usize, idx: usize) -> Option<u64> {
 
 /// Clear (0 = Empty) the handle at `HANDLES[slot][idx]` AND its rights + kind sidecars — consumed when its
 /// child is reaped in `sys_wait`, revoked by `sys_cap_revoke`, or released when a failed `sys_spawn` unwinds
-/// its reservation. Clears the value first (Empty => `handle_resolve` bails before reading rights/kind),
-/// then the rights and kind, mirroring the aarch64 twin's `handle_clear`, so a dropped capability never
-/// leaves a stale rights/kind word behind an Empty slot for a later re-install to inherit.
+/// its reservation. SOCKCLOSE (SR10744): the entry
+/// is RESERVING while it is wiped (it resolves to nothing and `handle_install` passes it by) and 0 only when all of it is
+/// clean. It was freed first, so another thread of the program could take it, and the wipe then hit the new handle.
 fn handle_clear(slot: usize, idx: usize) {
     debug_assert!(slot < HANDLES.len() && idx < NHANDLE, "handle_clear: out of range");
-    HANDLES[slot][idx].store(0, Ordering::Release);
+    HANDLES[slot][idx].store(HANDLE_RESERVING, Ordering::Release);
     HANDLE_RIGHTS[slot][idx].store(0, Ordering::Release);
     HANDLE_KIND[slot][idx].store(KIND_EMPTY, Ordering::Release);
     // U7x: if this was a RECEIVED (transferred) capability, dropping the handle ends the transfer — free
@@ -15236,6 +15269,7 @@ fn handle_clear(slot: usize, idx: usize) {
     if dn != 0 {
         deriv_drop(dn);
     }
+    HANDLES[slot][idx].store(0, Ordering::Release);
 }
 
 /// SYS_SPAWN(): instantiate the pre-staged program (HELLO.BIN) in a fresh slot, run it ring-3 as a

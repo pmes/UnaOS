@@ -955,10 +955,16 @@ impl E1000 {
     /// Drain all completed RX descriptors, handing each frame to `net::ingress`. Each frame is copied out under its own
     /// short hold of [`NET_DEVICE`]; the parsing, the prints and the replies run with that lock free.
     pub fn poll(&mut self) {
+        self.poll_while(|| true);
+    }
+
+    /// [`E1000::poll`], for as long as `mine` says the frames are the engine's. Asked under the ring's lock before each frame
+    /// (SOCKCLOSE SR10743): whoever claims the ring and then sends finds the answer still in it, whatever pass was under way.
+    fn poll_while(&mut self, mine: impl Fn() -> bool) {
         let mut buf = core::mem::take(&mut self.rx_buf);
         buf.resize(RX_BUF_SIZE, 0); // first pass only: the buffer comes back below
         loop {
-            let got = NET_DEVICE.lock().as_mut().and_then(|n| n.rx_frame_raw(&mut buf).map(|len| (len, n.rx_count)));
+            let got = NET_DEVICE.lock().as_mut().filter(|_| mine()).and_then(|n| n.rx_frame_raw(&mut buf).map(|len| (len, n.rx_count)));
             let Some((len, count)) = got else { break };
             let frame = &buf[..len];
             if let Some(eth) = EthernetFrame::new(frame) {
@@ -1215,14 +1221,12 @@ pub fn service_net() {
     // Somebody waits for a reply through smoltcp, which reads the same receive ring: the engine leaves the frames to it, or it
     // would take the reply and drop it.
     #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-    let mine = !crate::smolnet::waiting();
+    let mine = || !crate::smolnet::waiting();
     #[cfg(not(all(feature = "smolnet", target_arch = "x86_64")))]
-    let mine = true;
+    let mine = || true;
     if let Some(mut g) = ENGINE.try_lock() {
         if let Some(nic) = g.as_mut() {
-            if mine {
-                nic.poll();
-            }
+            nic.poll_while(mine);
             nic.selftest_tick();
             nic.tcp_tick();
             TCP_CONNS.store(nic.tcp.active_conns(), Ordering::Relaxed);

@@ -76,6 +76,9 @@ const TAIL: usize = 64 << 10;
 /// beside it. Where it does not fit there is nothing but [`NONE`].
 ///
 /// What does not parse is shown as plain text, without what would be its user-info.
+///
+/// The gate: `no_user_info_is_ever_drawn` (handlers/aether/tests/elf_chrome/wiring.rs) reads every text drawn on the roads it lists. The
+/// types do not stop a new place from drawing an address as it is (QUEUE ADDRESSTYPE): it calls this, and its road goes into that test.
 pub fn address(s: &str, base: Option<&str>, w: f32, width: &mut dyn FnMut(&str) -> f32) -> String {
     Address::of(s, base).show(w, width)
 }
@@ -83,6 +86,42 @@ pub fn address(s: &str, base: Option<&str>, w: f32, width: &mut dyn FnMut(&str) 
 /// [`address`] for a page's text, which is laid out in lines: all of one that is not long.
 pub fn address_text(s: &str) -> String {
     address(s, None, 0.0, &mut |_| 0.0)
+}
+
+/// Whose page `s` is, for a list of titles in a page's text: the registrable domain, with its port; an address without a host is shown as one.
+pub fn site_text(s: &str) -> String {
+    Address::of(s, None).least().unwrap_or_else(|| address_text(s))
+}
+
+/// The page's address `s` as a person may copy or edit it: whole, in one line, but never with the user-info. The browser's name for a file
+/// (`chrome::url_of`) holds the volume's path as it is; here it is written as an address, which leads to the same file.
+pub fn bare(s: &str) -> String {
+    if let Some(path) = s.strip_prefix("file://").filter(|p| p.starts_with('/')) {
+        let mut o = String::from("file://");
+        for c in path.chars() {
+            if matches!(c, ' ' | '%' | '#' | '?' | '\\' | '|') {
+                o.push_str(&alloc::format!("%{:02X}", c as u32));
+            } else {
+                o.push(c);
+            }
+        }
+        return escaped(&o);
+    }
+    match authority(s, None).and_then(|(a, b)| s[a..b].rfind('@').map(|i| (a, a + i + 1))) {
+        Some((a, host)) => escaped(&alloc::format!("{}{}", &s[..a], &s[host..])),
+        None => escaped(s),
+    }
+}
+
+/// The part of [`bare`]'s text that says whose page it is: the registrable domain with its port, or without a host the scheme.
+pub fn site(s: &str) -> (usize, usize) {
+    let Some((a, b)) = authority(s, None).filter(|(a, b)| a < b) else {
+        let c = scheme(s).map_or(0, |c| c + 1);
+        return (0, c + s[c..].bytes().take_while(|&c| c == b'/').count().min(2));
+    };
+    let host = &s[a..b];
+    let port = host.rfind(':').filter(|&i| host[i + 1..].bytes().all(|c| c.is_ascii_digit())).unwrap_or(host.len());
+    (a + registrable(&host[..port]), b)
 }
 
 /// The addresses shown lately, taken apart: the header and the status line are painted again and again.
@@ -102,6 +141,14 @@ impl Addresses {
     /// The width under which nothing of an address is shown ([`NONE`]); 0 for one that may be cut anywhere.
     pub fn least(&self, s: &str, width: &mut dyn FnMut(&str) -> f32) -> f32 {
         self.get(s, None).least().map_or(0.0, |t| width(&t))
+    }
+    /// Where the registrable domain, with its port, stands in `shown`, which [`Addresses::show`] made of `s`.
+    pub fn site(&self, s: &str, shown: &str) -> Option<(usize, usize)> {
+        let a = self.get(s, None);
+        let own = &a.host[registrable(&a.host[..a.name])..];
+        let origin = a.scheme.len() + a.host.len();
+        let end = if shown.starts_with(&alloc::format!("{}{}", a.scheme, a.host)) { origin } else { shown.len() };
+        (!own.is_empty() && shown[..end].ends_with(own)).then(|| (end - own.len(), end))
     }
     /// [`address_text`].
     pub fn text(&self, s: &str) -> String {

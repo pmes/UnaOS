@@ -48,6 +48,8 @@ font8x8 = { version = "0.3.1", default-features = false }
 # engine's gneiss_pal transport drives); cookie and partition sites through psl_core (no_std, no alloc).
 vein_core = { path = "../../libs/sys/vein_core", default-features = false }
 vein_ring3 = { path = "../../libs/sys/vein_ring3" }
+# AETHERLOAD (SR10737): the types of the one certificate store and of each worker's provider (vein_ring3 links the same crate).
+tls_core = { path = "../../libs/sys/tls_core" }
 http_core = { path = "../../libs/net/http_core" }
 psl_core = { path = "../../libs/net/psl_core" }
 # AETHERMETAL4 (SR109): the omnibox's buffer of record — Tabula's editing core (SR73), the one the host Tabula and

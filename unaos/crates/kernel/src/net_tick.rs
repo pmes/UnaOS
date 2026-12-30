@@ -21,7 +21,19 @@ static WITNESSED: AtomicBool = AtomicBool::new(false);
 /// printed `SOCK-5: … no offer` every ~5 s, seven times per boot — 2 s of a parked compositor each time,
 /// under Peter's "delay in interactivity". The render clock now only STARTS the `net-tick` task (once) and
 /// returns; that task, off the compositor, runs [`tick_body`] on the same 5 s cadence.
+///
+/// SOCKCLOSE (SR10740): on aarch64 it runs the client once, at bring-up. Each socket a program opens calls it too, and that starts
+/// the `net-tick` task there unless it runs: the persistent stack's idle service, which x86's main loop has in `e1000::service_net`.
 pub fn service_tick() {
+    #[cfg(all(feature = "net6", target_arch = "aarch64"))]
+    if crate::arch::sched::current_task_asid() != 0 {
+        if !crate::net_phy::net6::TICKING.swap(true, Ordering::SeqCst) {
+            // The boot core runs tasks on every aarch64 machine; where its timer is off (Orin, QEMU `virt`) it is the one that never idles.
+            let cpu = if crate::arch::timer::is_live() { crate::arch::percpu::this_cpu().cpu_index as usize } else { 0 };
+            crate::arch::sched::spawn("net-tick", net_task, 0, cpu);
+        }
+        return;
+    }
     if !crate::boot::services_gate("net-tick") {
         return; // INSTALLBARE (R86): no lease, no SNTP before the Desktop's services
     }
@@ -37,11 +49,11 @@ pub fn service_tick() {
         }
         return;
     }
-    #[allow(unreachable_code)]
+    #[cfg(all(feature = "sntp6", target_arch = "aarch64"))]
     tick_body()
 }
 
-/// GLASSLAG M2: the `net-tick` task has been started (x86).
+/// GLASSLAG M2: the `net-tick` task has been started.
 #[cfg(target_arch = "x86_64")]
 static NET_TASK: AtomicBool = AtomicBool::new(false);
 /// GLASSLAG M2: the task's cadence — the render clock's own 5 s.
@@ -57,7 +69,15 @@ fn net_task(_: usize) {
     }
 }
 
+/// SOCKCLOSE (SR10740): the `net-tick` task body (aarch64); it ends when no socket is left (SR10740). It never runs [`tick_body`]:
+/// the clock client waits for its answer without giving way where no tick wakes a sleeper, and that core draws the Orin's desktop.
+#[cfg(all(feature = "net6", target_arch = "aarch64"))]
+fn net_task(_: usize) {
+    crate::net_phy::net6::service();
+}
+
 /// The tick itself (the body `service_tick` ran inline before GLASSLAG M2).
+#[cfg(any(feature = "sntp6", target_arch = "x86_64"))]
 fn tick_body() {
     #[cfg(all(feature = "smolnet", feature = "usbnet", target_arch = "x86_64"))]
     { let _s = scope(Who::Dhcp); crate::smolnet::dhcp_link_tick(); } // IDLENET (B672): its sends are the DHCP starter's. USBNET6 M3: the dongle's lease is asked for once its PHY has link (no-op once leased / with an e1000)

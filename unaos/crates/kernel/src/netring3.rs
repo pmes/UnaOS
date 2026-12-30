@@ -41,7 +41,7 @@ pub fn resolve(name: &[u8]) -> Result<[u8; RESOLVE_OUT_LEN], i64> {
             return Err(ENODEV); // no e1000 and no USB dongle: a dark NIC, not an error of the name
         }
         let s = core::str::from_utf8(name).map_err(|_| EINVAL)?; let _idl = crate::net_tick::scope(crate::net_tick::Who::Ring3); let t0 = crate::arch::now_cycles(); // AETHERNET2 (SR187): t0 for the `[dns]` line (LINE-NEUTRAL append, code before this comment). IDLENET (B672): ring 3's lookup is Ring3's on the ledger (LINE-NEUTRAL append)
-        return match dns_said(name, t0, crate::smolnet::resolve(s)) { // AETHERNET2 (SR187): every lookup says itself (`dns_said`, file tail). LINE-NEUTRAL
+        return match dns_said(name, t0, crate::smolnet::Sock::lookup(s).map_err(|()| una_abi::EAGAIN)?) { // AETHERNET2 (SR187): every lookup says itself (`dns_said`, file tail). LINE-NEUTRAL
             Some(ip) => { crate::fs::apptrust::net_name_note(name, ip); // GRANTNAMES (B742): the answer recorded for the ask (ip -> the name asked), aarch64 sys_resolve's call. LINE-NEUTRAL append, code before this comment
                 let mut out = [0u8; RESOLVE_OUT_LEN];
                 out[..4].copy_from_slice(&ip);
@@ -213,6 +213,7 @@ fn net6_resolve(name: &[u8]) -> Result<[u8; RESOLVE_OUT_LEN], i64> {
     let s = core::str::from_utf8(name).map_err(|_| EINVAL)?;
     match crate::net_phy::net6::lookup(s) {
         crate::net_phy::net6::Lookup::Dark => Err(ENODEV),
+        crate::net_phy::net6::Lookup::Busy => Err(una_abi::EAGAIN),
         crate::net_phy::net6::Lookup::NoAnswer => Err(ENOENT),
         crate::net_phy::net6::Lookup::A(ip) => {
             let mut out = [0u8; RESOLVE_OUT_LEN];

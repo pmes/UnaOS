@@ -4677,11 +4677,12 @@ fn handle_get(asid: u64, idx: usize) -> Option<u64> {
 
 /// Clear (0 = Empty) the handle at `HANDLES[asid][idx]` AND its sidecar rights + kind — the handle is consumed
 /// when its child is reaped in `sys_wait`, released when a failed `sys_spawn` unwinds its reservation, or
-/// dropped by `sys_cap` REVOKE. Value cleared first (Empty => `handle_resolve` bails before reading rights/
-/// kind), then the rights and kind, so no intermediate state is ever a live handle carrying stale rights/kind.
+/// dropped by `sys_cap` REVOKE. SOCKCLOSE (SR10744): the entry
+/// is RESERVING while it is wiped (it resolves to nothing and `handle_install` passes it by) and 0 only when all of it is
+/// clean. It was freed first, so another thread of the program could take it, and the wipe then hit the new handle.
 fn handle_clear(asid: u64, idx: usize) {
     debug_assert!((asid as usize) < HANDLES.len() && idx < NHANDLE, "handle_clear: out of range");
-    HANDLES[asid as usize][idx].store(0, Ordering::Release);
+    HANDLES[asid as usize][idx].store(HANDLE_RESERVING, Ordering::Release);
     HANDLE_RIGHTS[asid as usize][idx].store(0, Ordering::Release);
     HANDLE_KIND[asid as usize][idx].store(KIND_EMPTY, Ordering::Release);
     // U7: if this was a RECEIVED (transferred) capability, dropping the handle ends the transfer — free its
@@ -4701,6 +4702,7 @@ fn handle_clear(asid: u64, idx: usize) {
     if dn != 0 {
         deriv_drop(dn);
     }
+    HANDLES[asid as usize][idx].store(0, Ordering::Release);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -9556,22 +9558,26 @@ fn sys_unlink(handle: u64) -> i64 {
 /// not a mutation of the underlying object, so it requires NO capability right — `handle_resolve(asid, handle,
 /// 0)` admits any live handle the caller holds (kind + descriptor identity are still enforced). Semantics:
 ///   * a live `File` -> free descriptor + clear handle -> `0`;
-///   * a `Console`/`Socket`/`Child` kind -> `-EINVAL`, object table UNTOUCHED (not closeable this arc — never
+///   * a live `Socket` -> the connection is shut (a FIN, `net6::hang_up`), its slot is free at once -> `0`
+///     ([`net6_sys_close`], SOCKCLOSE SR10740);
+///   * a `Console`/`Child` kind -> `-EINVAL`, object table UNTOUCHED (not closeable this arc — never
 ///     corrupt it by freeing a File slot it does not own);
-///   * an unresolvable handle (Empty / out-of-range / RESERVING / revoked), or a `File` whose descriptor is
-///     already stale/closed (`file_desc_validate` fails) -> `-EBADF` — so a double-close returns cleanly and a
-///     use-after-close is denied.
+///   * an unresolvable handle (Empty / out-of-range / RESERVING / revoked), or a `File` or `Socket` that is
+///     already stale/closed (`file_desc_validate`, `net6::close_own`) -> `-EBADF` — so a double-close returns cleanly
+///     and a use-after-close is denied.
 /// Only the caller's OWN descriptor slot is freed; a file another process holds open is unaffected (the
 /// cross-process open lifetime is the open-file refcount). U11-M2: this drop decrements that refcount, and if it
 /// is the LAST close of an `unlink_pending` file the deferred chain-free runs HERE — block I/O is legal in
 /// syscall context (unlike teardown). The common case (a non-unlinked or not-last close) still does no I/O.
 fn sys_close(handle: u64) -> i64 {
     let asid = current_asid();
-    // Resolve for NO right (close is always permitted on a handle you hold). A non-File kind is refused without
+    // Resolve for NO right (close is always permitted on a handle you hold). A kind with no close is refused without
     // being touched; anything that does not resolve falls through to -EBADF (already closed / never opened).
     let file_id = match handle_resolve(asid, handle, 0) {
         Ok(HandleTarget::File(id)) => id,
-        Ok(_) => return EINVAL, // Console/Socket/Child — not a closeable File this arc; leave it intact
+        #[cfg(feature = "net6")]
+        Ok(HandleTarget::Socket(raw)) => return net6_sys_close(asid, handle as usize, raw),
+        Ok(_) => return EINVAL, // Console/Child — not closeable this arc; leave it intact
         Err(_) => return EBADF, // no such handle (already closed / never opened / oob / revoked)
     };
     // The handle is a live File, but its descriptor may already be gone (a sibling unlink freed the slot, or this
@@ -24495,7 +24501,7 @@ pub fn virt_el0_verdict(_: usize) {
     let exp = EL0_KILLED_EXPECTED.load(Ordering::Acquire);
     let unexp = EL0_KILLED_UNEXPECTED.load(Ordering::Acquire);
     if ok == 1 && err == 0 && exp == 0 && unexp == 0 {
-        serial_println!(":: VIRT-EL0: el0-hello round-trip -> PASS ::"); net6_el0_witness(); // NET6 — the EL0 SOCKET fixture runs HERE and nowhere else: at EL1, inside an existing kernel task, AFTER `el0-hello` has been judged (so neither leg disturbs the other's counters) and after the user window is installed. Staged from this file rather than from `main.rs`'s `virt_el0_start_maybe` because the brief scopes `main.rs` out — and because this task already owns the bounded-CNTPCT wait discipline the fixture needs. It is on the PASS arm only: a boot where `el0-hello` did not round-trip has no working EL0 regime, and running a socket fixture on top of that would report a network failure for a userspace cause. ⚠ LINE-NEUTRAL append — `#[inline(always)]`-empty without `net6`+`virt_el0`, body at the FILE TAIL.
+        serial_println!(":: VIRT-EL0: el0-hello round-trip -> PASS ::"); net6_el0_witness(); sockclose_witness(); // NET6 — the EL0 SOCKET fixture runs HERE and nowhere else: at EL1, inside an existing kernel task, AFTER `el0-hello` has been judged (so neither leg disturbs the other's counters) and after the user window is installed. Staged from this file rather than from `main.rs`'s `virt_el0_start_maybe` because the brief scopes `main.rs` out — and because this task already owns the bounded-CNTPCT wait discipline the fixture needs. It is on the PASS arm only: a boot where `el0-hello` did not round-trip has no working EL0 regime, and running a socket fixture on top of that would report a network failure for a userspace cause. ⚠ LINE-NEUTRAL append — `#[inline(always)]`-empty without `net6`+`virt_el0`, body at the FILE TAIL.
     } else {
         serial_println!(
             ":: VIRT-EL0: el0-hello round-trip -> FAIL — exited_ok={} exited_err={} killed_expected={} killed_unexpected={} (want 1/0/0/0) ::",
@@ -24600,12 +24606,13 @@ fn net6_sys_socket(domain: u64, ty: u64, proto: u64) -> i64 {
         return EINVAL;
     }
     let asid = current_asid();
-    let Some(sid) = crate::net_phy::net6::open(asid, ty == 1) else {
-        return NET6_EMFILE;
+    let sid = match crate::net_phy::net6::open_as(asid, ty == 1, false) {
+        Ok(sid) => sid,
+        Err(why) => return why.errno(), // SR10747: -EMFILE its own limit, -ENFILE a full machine, -ENODEV no network
     };
     let Some(h) = handle_install(asid, HANDLE_RESERVING) else {
         crate::net_phy::net6::close(sid); // no handle slot — release the socket, never leak it
-        return EAGAIN;
+        return NET6_EMFILE;
     };
     // Publish kind + rights FIRST, the live value LAST (Release), so a resolver that observes the
     // value also observes both — the U5/U6 install discipline this file enforces everywhere.
@@ -24613,6 +24620,20 @@ fn net6_sys_socket(domain: u64, ty: u64, proto: u64) -> i64 {
     handle_set_rights(asid, h, CAP_READ | una_abi::CAP_WRITE | una_abi::CAP_GRANT);
     handle_set(asid, h, net6_pack(sid));
     h as i64
+}
+
+/// SOCKCLOSE (SR10740): `sys_close` of a socket handle whose value word reads `raw` (resolved just now, so `idx` is in range):
+/// x86's `socket_close`. The handle is taken by compare-and-swap, so two threads closing it get one `0` and one `-EBADF`.
+#[cfg(feature = "net6")]
+fn net6_sys_close(asid: u64, idx: usize, raw: u64) -> i64 {
+    if HANDLES[asid as usize][idx].compare_exchange(raw, HANDLE_RESERVING, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return EBADF;
+    }
+    let closed = ((raw & 0xFFFF_FFFF) as usize)
+        .checked_sub(1)
+        .is_some_and(|sid| crate::net_phy::net6::close_own(crate::net_phy::net6::Sock::of(asid, sid, (raw >> 32) as u32)));
+    handle_clear(asid, idx);
+    if closed { 0 } else { EBADF }
 }
 
 /// SYS_BIND(handle, port) -> 0 / -errno. Names a local UDP port. Needs `CAP_WRITE` (binding is a
@@ -24768,6 +24789,7 @@ fn net6_sys_sock_recv(handle: u64, buf: u64, len: u64) -> i64 {
         }
         crate::net_phy::net6::RecvOutcome::WouldBlock => NET6_EAGAIN,
         crate::net_phy::net6::RecvOutcome::Eof => 0,
+        crate::net_phy::net6::RecvOutcome::Gone => EBADF,
     }
 }
 
@@ -27031,7 +27053,7 @@ fn net6_sys_listen(handle: u64, port: u64) -> i64 {
 }
 
 /// SYS_ACCEPT(handle) -> a FRESH socket HANDLE for the accepted connection / `-EAGAIN` / `-EINVAL`
-/// (not a listener). With no handle slot free the peeled connection is CLOSED and `-EAGAIN` returned:
+/// (not a listener). With no handle slot free the peeled connection is CLOSED and `-EMFILE` returned:
 /// a four-slot set cannot afford x86's "reaped at teardown" leak.
 #[cfg(feature = "net6")]
 fn net6_sys_accept(handle: u64) -> i64 {
@@ -27044,7 +27066,7 @@ fn net6_sys_accept(handle: u64) -> i64 {
         crate::net_phy::net6::AcceptOutcome::Connected(conn) => {
             let Some(h) = handle_install(asid, HANDLE_RESERVING) else {
                 crate::net_phy::net6::close(conn); // no handle slot — release the connection, never leak it
-                return NET6_EAGAIN;
+                return NET6_EMFILE;
             };
             // Kind + rights FIRST, the live value LAST (Release) — the install discipline `net6_sys_socket` keeps.
             handle_set_kind(asid, h, KIND_SOCKET);
@@ -27054,6 +27076,7 @@ fn net6_sys_accept(handle: u64) -> i64 {
             h as i64
         }
         crate::net_phy::net6::AcceptOutcome::Pending => NET6_EAGAIN,
+        crate::net_phy::net6::AcceptOutcome::NoSocket(why) => why.errno(), // the connection waits on the listener (SR10747)
         crate::net_phy::net6::AcceptOutcome::NotListening => EINVAL,
     }
 }
@@ -30638,3 +30661,409 @@ fn sys_win_set_title(win: u64, ptr: u64, len: u64) -> i64 {
         _ => EINVAL,
     }
 }
+
+// SOCKCLOSE (SR10742, SR10749): x86's three programs (smolnet.rs `unaos_sockclose_*`), for the boot core of QEMU `virt`, against the
+// same stand-in server (`./arroyo test-sockclose-arm`). One page each, entered at the first byte. The exit statuses are x86's.
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+core::arch::global_asm!(
+    r#"
+    .balign 16
+    .globl unaos_sockclose_cycle
+unaos_sockclose_cycle:
+    mov  x19, #0                          // rounds done
+1:  mov  x0, #2                           // SYS_SOCKET(AF_INET, SOCK_STREAM, 0)
+    mov  x1, #1
+    mov  x2, #0
+    mov  x8, #40
+    svc  #0
+    mov  x20, #1                          // step 1: a socket
+    tbnz x0, #63, 9f
+    mov  x21, x0
+    mov  x22, #16
+2:  mov  x0, x21                          // SYS_CONNECT(handle, peer, 8)
+    adr  x1, 90f
+    mov  x2, #8
+    mov  x8, #44
+    svc  #0
+    cbz  x0, 3f
+    mov  x20, #2                          // step 2: connected
+    cmn  x0, #115
+    b.ne 9f
+    subs x22, x22, #1
+    b.ne 2b
+    b    9f
+3:  mov  x0, x21                          // SYS_SEND(handle, "hi?\n", 4)
+    adr  x1, 91f
+    mov  x2, #4
+    mov  x8, #45
+    svc  #0
+    mov  x20, #3                          // step 3: sent
+    cmp  x0, #4
+    b.ne 9f
+    mov  x22, #8
+4:  mov  x0, x21                          // SYS_SOCK_RECV(handle, buf, 1 in the first round, then 64)
+    sub  x1, sp, #256
+    mov  x2, #64
+    cmp  x19, #0
+    csinc x2, x2, xzr, ne
+    mov  x8, #46
+    svc  #0
+    mov  x20, #4                          // step 4: the answer
+    cmp  x0, #1
+    b.eq 6f
+    cmp  x0, #4
+    b.eq 5f
+    cmn  x0, #11
+    b.ne 9f
+    subs x22, x22, #1
+    b.ne 4b
+    b    9f
+5:  mov  x0, x21                          // SYS_SEND(handle, "bye\n", 4), and no wait
+    adr  x1, 92f
+    mov  x2, #4
+    mov  x8, #45
+    svc  #0
+    cmp  x0, #4
+    b.ne 9f
+6:  mov  x0, x21                          // SYS_CLOSE(handle)
+    mov  x8, #17
+    svc  #0
+    mov  x20, #5                          // step 5: closed
+    cbnz x0, 9f
+    mov  x0, x21                          // and once more
+    mov  x8, #17
+    svc  #0
+    mov  x20, #6                          // step 6: -EBADF
+    cmn  x0, #9
+    b.ne 9f
+    add  x19, x19, #1
+    cmp  x19, #{rounds}
+    b.lo 1b
+    mov  x0, x19
+    b    10f
+9:  mov  x1, #1000
+    madd x0, x20, x1, x19
+    neg  x0, x0
+10: mov  x8, #2
+    svc  #0
+    b    .
+    .balign 8
+90: .byte 10, 0, 2, 100, 80, 0, 0, 0
+91: .ascii "hi?\n"
+92: .ascii "bye\n"
+    .balign 4
+    .globl unaos_sockclose_cycle_end
+unaos_sockclose_cycle_end:
+
+    // Connect sockets until one is refused and close none; then end, or, when the last word of the image is not 0, give way until killed.
+    .balign 16
+    .globl unaos_sockclose_hold
+unaos_sockclose_hold:
+    mov  x19, #0                          // sockets held
+1:  mov  x0, #2
+    mov  x1, #1
+    mov  x2, #0
+    mov  x8, #40
+    svc  #0
+    tbnz x0, #63, 4f
+    mov  x21, x0
+    mov  x22, #16
+2:  mov  x0, x21
+    adr  x1, 90f
+    mov  x2, #8
+    mov  x8, #44
+    svc  #0
+    cbz  x0, 3f
+    cmn  x0, #115
+    b.ne 8f
+    subs x22, x22, #1
+    b.ne 2b
+8:  mov  x0, #-2000
+    sub  x0, x0, x19
+    b    9f
+3:  add  x19, x19, #1
+    b    1b
+4:  ldr  w1, 91f
+    cbnz w1, 5f
+    lsl  x1, x19, #8
+    sub  x0, x1, x0
+9:  mov  x8, #2
+    svc  #0
+    b    .
+5:  mov  x8, #4                           // SYS_YIELD
+    svc  #0
+    b    5b
+    .balign 8
+90: .byte 10, 0, 2, 100, 80, 0, 0, 0
+91: .word 0
+    .globl unaos_sockclose_hold_end
+unaos_sockclose_hold_end:
+
+    .balign 16
+    .globl unaos_sockclose_race
+unaos_sockclose_race:
+    sub  x23, sp, #1024                   // the second thread's result
+    adr  x0, 6f                           // SYS_THREAD_SPAWN(entry, sp, arg, a sibling core if there is one)
+    sub  x1, sp, #4096
+    mov  x2, x23
+    mov  x3, #1
+    mov  x8, #21
+    svc  #0
+    mov  x24, x0
+    tbnz x24, #63, 8f
+    bl   7f
+    mov  x25, x0
+    mov  x0, x24                          // SYS_THREAD_JOIN
+    mov  x8, #23
+    svc  #0
+    cbnz x0, 8f
+    mov  x0, x25
+    cbnz x0, 9f
+    ldr  x0, [x23]
+    cbnz x0, 9f
+    mov  x19, #0
+1:  mov  x0, #2
+    mov  x1, #2
+    mov  x2, #0
+    mov  x8, #40
+    svc  #0
+    tbnz x0, #63, 2f
+    add  x19, x19, #1
+    b    1b
+2:  lsl  x1, x19, #8
+    sub  x0, x1, x0
+    b    9f
+8:  mov  x0, #-9000
+9:  mov  x8, #2
+    svc  #0
+    b    .
+6:  mov  x23, x0
+    bl   7f
+    str  x0, [x23]
+    mov  x8, #22                          // SYS_THREAD_EXIT
+    svc  #0
+    b    .
+7:  mov  x19, #{turns}
+71: mov  x0, #2                           // SYS_SOCKET(AF_INET, SOCK_DGRAM, 0)
+    mov  x1, #2
+    mov  x2, #0
+    mov  x8, #40
+    svc  #0
+    mov  x20, #1000
+    tbnz x0, #63, 72f
+    mov  x21, x0
+    mov  w1, #49300                       // SYS_BIND
+    mov  x8, #41
+    svc  #0
+    mov  x20, #2000
+    cbnz x0, 72f
+    mov  x0, x21
+    mov  x8, #17
+    svc  #0
+    mov  x20, #3000
+    cbnz x0, 72f
+    mov  x8, #4                           // SYS_YIELD: one core, so the other thread's turn
+    svc  #0
+    subs x19, x19, #1
+    b.ne 71b
+    mov  x0, #0
+    ret
+72: add  x0, x20, x19
+    neg  x0, x0
+    ret
+    .globl unaos_sockclose_race_end
+unaos_sockclose_race_end:
+"#,
+    rounds = const SOCKCLOSE_ROUNDS,
+    turns = const 200,
+);
+
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+const SOCKCLOSE_ROUNDS: usize = crate::net_phy::net6::NSOCK + 8;
+
+/// `tests sockclose` for aarch64 (SR10749), run by the EL0 verdict task of QEMU `virt`; x86's twin is `smolnet::sockclose`. What
+/// differs: one core and no tick, so a program killed here is killed between two calls, not in a receive, and after the last
+/// socket call only the `net-tick` task polls: `idle_polls` counts them, and the closing connections must all end by them.
+///
+/// Two parts run on core 1 as kernel tasks, beside core 0, because here no two programs run at once and a system call is not
+/// interrupted: `ping` and `arp` while `net-tick` polls the same card (SR10740), and [`sockclose_handles`].
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+fn sockclose_witness() {
+    use crate::net_phy::net6::{close, connect, now_ms, open, open_as, polls, service_poll, sock_use, ConnectOutcome, Refused, LOOKUP_MAX, NSOCK, ROW_MAX, TICKING};
+    unsafe extern "C" {
+        static unaos_sockclose_cycle: u8;
+        static unaos_sockclose_cycle_end: u8;
+        static unaos_sockclose_hold: u8;
+        static unaos_sockclose_hold_end: u8;
+        static unaos_sockclose_race: u8;
+        static unaos_sockclose_race_end: u8;
+    }
+    const RING3: usize = NSOCK - 8;
+    const CROWD: usize = RING3 / ROW_MAX;
+    const ENDS: usize = NSOCK / ROW_MAX + 1;
+    fn image(from: *const u8, to: *const u8) -> alloc::vec::Vec<u8> {
+        // SAFETY: two labels of the assembly block above, in this order; the bytes between them are read-only kernel text.
+        unsafe { core::slice::from_raw_parts(from, to as usize - from as usize) }.to_vec()
+    }
+    fn wait(cap_ms: i64, mut done: impl FnMut() -> bool) -> bool {
+        let t0 = now_ms();
+        while !done() {
+            if now_ms() - t0 >= cap_ms {
+                return false;
+            }
+            super::sched::yield_now();
+        }
+        true
+    }
+    fn left(asid: u64) -> usize {
+        wait(2_000, || sock_use(asid).0 == 0);
+        sock_use(asid).0
+    }
+    fn run(image: &[u8], cap_ms: i64) -> (i64, usize) {
+        let Ok((pid, asid)) = net6_spawn_pinned(image) else { return (-1, 0) };
+        let mut status = -2;
+        let ended = wait(cap_ms, || match bg_poll(pid, true) {
+            BgPoll::Running => false,
+            BgPoll::Exited(s) => { status = s as i64; true }
+            _ => { status = -3; true }
+        });
+        if !ended {
+            let _ = bg_kill(pid, asid);
+        }
+        (status, left(asid))
+    }
+    let up = open(u64::MAX, true).is_some_and(|sid| {
+        let up = connect(sid, [10, 0, 2, 100], 80) == ConnectOutcome::Established;
+        close(sid);
+        up
+    });
+    if !up {
+        serial_println!(":: SOCKCLOSE: arch=aarch64 -> SKIP reason=no-server (./arroyo test-sockclose-arm brings one) ::");
+        return;
+    }
+    let t0 = now_ms();
+    let used0 = sock_use(0).1;
+    let (cycled, cycle_left) = run(&image(&raw const unaos_sockclose_cycle, &raw const unaos_sockclose_cycle_end), 60_000);
+    let (threads, race_left) = run(&image(&raw const unaos_sockclose_race, &raw const unaos_sockclose_race_end), 60_000);
+    let want = (ROW_MAX * 256 + 24) as i64;
+    let mut hold = image(&raw const unaos_sockclose_hold, &raw const unaos_sockclose_hold_end);
+    let (mut ends, mut end_left, mut last) = (0, 0, 0);
+    for _ in 0..ENDS {
+        let (status, n) = run(&hold, 30_000);
+        (last, end_left) = (status, end_left + n);
+        ends += (status == want) as usize;
+    }
+    let mode = hold.len().saturating_sub(4);
+    if let Some(m) = hold.get_mut(mode) {
+        *m = 1;
+    }
+    let mut crowd = [None; CROWD];
+    for c in crowd.iter_mut() {
+        *c = net6_spawn_pinned(&hold).ok();
+    }
+    wait(30_000, || sock_use(0).1 == RING3);
+    let full = sock_use(0).1;
+    // SR10740: their sockets are open, so `net-tick` polls.
+    let ticking = TICKING.load(Ordering::SeqCst);
+    super::sched::spawn("sc-verbs", sockclose_verbs, 0, 1);
+    wait(60_000, || {
+        // `net-tick`'s own poll, as often as on a core with no other program: here four of them take turns with it.
+        (0..256).for_each(|_| service_poll());
+        SC_DONE.load(Ordering::Acquire) == 1
+    });
+    let [pings, arps, ..] = SC_COUNT.each_ref().map(|c| c.load(Ordering::Relaxed));
+    // SR10744: one entry of the first program's table is free; both cores take it, name it, read it back and clear it.
+    if let Some(&(_, asid)) = crowd.iter().flatten().next() {
+        super::sched::spawn("sc-handles", sockclose_handles, asid as usize, 1);
+        sockclose_handles(asid as usize);
+        wait(30_000, || SC_DONE.load(Ordering::Acquire) == 3);
+    }
+    let [_, _, turns, wiped] = SC_COUNT.each_ref().map(|c| c.load(Ordering::Relaxed));
+    if let Some(m) = hold.get_mut(mode) {
+        *m = 0;
+    }
+    let (refused, _) = run(&hold, 30_000);
+    let before = sock_use(0).2;
+    let (mut crowd_left, mut together) = (0, 0);
+    let p0 = polls();
+    for &(pid, asid) in crowd.iter().flatten() {
+        let _ = bg_kill(pid, asid);
+    }
+    for &(_, asid) in crowd.iter().flatten() {
+        crowd_left += left(asid);
+        together = together.max(sock_use(0).2);
+    }
+    let quiet = wait(15_000, || sock_use(0).2 == 0);
+    let idle = polls().wrapping_sub(p0);
+    // SR10740: with no socket left `net-tick` ends; a program that ends with open connections starts it again and has them closed.
+    let ended = wait(20_000, || !TICKING.load(Ordering::SeqCst));
+    let (again, _) = run(&hold, 30_000);
+    let restarted = again == want && TICKING.load(Ordering::SeqCst) && wait(15_000, || sock_use(0).2 == 0);
+    // SR10746: owners no program has.
+    let asks: alloc::vec::Vec<_> = (0..=LOOKUP_MAX).map(|_| 1000).chain([1001]).map(|o| open_as(o, false, true)).collect();
+    asks.iter().flatten().for_each(|&sid| close(sid));
+    let lookups = asks.iter().enumerate().all(|(i, r)| if i == LOOKUP_MAX { matches!(r, Err(Refused::Program)) } else { r.is_ok() });
+    let (_, used, closing) = sock_use(0);
+    let more = ticking && pings == SC_PINGS && arps == SC_ROUNDS && wiped == 0 && turns == 2 * SC_TURNS && ended && restarted && lookups;
+    let ok = more && cycled == SOCKCLOSE_ROUNDS as i64 && cycle_left == 0 && threads == want && race_left == 0 && ends == ENDS && end_left == 0
+        && full == RING3 && refused == 23 && crowd_left == 0 && together > 8 && quiet && idle > 0 && used == used0;
+    serial_println!(
+        ":: SOCKCLOSE: arch=aarch64 table={} per_program={} cycled={} want={} left={} ended_holding={}/{} last={} left={} threads={}/{} left={} crowd={} next={} net_tick={} ping={}/{} arp={}/{} handles_wiped={}/{} closing={}->{} left={} idle_polls={} net_tick_ended={} restarted={} lookups={} in_use={}->{} closing={} ms={} -> {} ::",
+        NSOCK, ROW_MAX, cycled, SOCKCLOSE_ROUNDS, cycle_left, ends, ENDS, last, end_left, threads, want, race_left, full, refused, ticking,
+        pings, SC_PINGS, arps, SC_ROUNDS, wiped, turns, before, together, crowd_left, idle, ended, restarted, lookups, used0, used, closing, now_ms() - t0, if ok { "PASS" } else { "FAIL" }
+    );
+}
+
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+const SC_ROUNDS: u32 = 5;
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+const SC_PINGS: u32 = SC_ROUNDS * 4;
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+const SC_TURNS: u32 = 200_000;
+/// Echo replies, ARP answers, handle turns, handles found wiped.
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+static SC_COUNT: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+/// Parts over: the verbs, then the two sides of the handle test.
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+static SC_DONE: AtomicU32 = AtomicU32::new(0);
+
+/// The two shell verbs; the address is forgotten before each `arp`, so that it asks the wire.
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+fn sockclose_verbs(_: usize) {
+    use crate::net_phy::net6::{arp, neigh_forget, ping};
+    for _ in 0..SC_ROUNDS {
+        SC_COUNT[0].fetch_add(ping([10, 0, 2, 2], 4).map_or(0, |p| p.received as u32), Ordering::Relaxed);
+        neigh_forget();
+        SC_COUNT[1].fetch_add(arp([10, 0, 2, 2]).is_some() as u32, Ordering::Relaxed);
+    }
+    SC_DONE.fetch_add(1, Ordering::Release);
+}
+
+/// SR10744: what two threads that open and close do to their table, on two cores at once: take an entry, name it, read the name
+/// back, clear it. With the old order of [`handle_clear`] (freed, then wiped) one side wipes the name the other has just written.
+#[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
+fn sockclose_handles(asid: usize) {
+    let asid = asid as u64;
+    let (mut turns, mut wiped) = (0, 0);
+    let t0 = crate::net_phy::net6::now_ms();
+    while turns < SC_TURNS && crate::net_phy::net6::now_ms() - t0 < 20_000 {
+        let Some(h) = handle_install(asid, HANDLE_RESERVING) else {
+            core::hint::spin_loop();
+            continue;
+        };
+        handle_set_kind(asid, h, KIND_SOCKET);
+        handle_set_rights(asid, h, 1);
+        turns += 1;
+        for _ in 0..8 {
+            core::hint::spin_loop();
+        }
+        wiped += (handle_kind(asid, h) != KIND_SOCKET || HANDLE_RIGHTS[asid as usize][h].load(Ordering::Acquire) != 1) as u32;
+        handle_clear(asid, h);
+    }
+    SC_COUNT[2].fetch_add(turns, Ordering::Relaxed);
+    SC_COUNT[3].fetch_add(wiped, Ordering::Relaxed);
+    SC_DONE.fetch_add(1, Ordering::Release);
+}
+#[cfg(not(all(feature = "net6", feature = "virt_el0", feature = "witness")))]
+#[allow(dead_code)]
+fn sockclose_witness() {}

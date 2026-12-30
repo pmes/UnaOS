@@ -1,0 +1,77 @@
+# ./arroyo test-sockclose, QEMU x86_64, three runs, 2026-12-29/30 (host lines; the guest's serial is not kept)
+
+## run 1, e21217741: the test never ran (this lane has no /boot); ended by hand
+[bootlist] list=absent path=/boot/TESTS.LIST (nothing runs)
+
+## run 2, 47fb455a9
+ISOLATED: -netdev user,id=n0,restrict=on,dhcpstart=10.0.2.20,guestfwd=tcp:10.0.2.100:80-cmd:/usr/bin/python3 -I unaos/scripts/sockclose-lane.py relay 40321
+seen: [login] installer: first-user form open
+seen: [desktop] built
+seen: [desktop] built
+panel 1280x800 (the tile is known for 1280x800)
+seen: [dock] press
+seen: :: SOCKCLOSE: 
+SERIAL: :: SOCKCLOSE: table=32 per_program=6 cycled=-2 want=40 left=0 ended_holding=6/6 last=1560 left=0 killed_holding=6 left=0 kill="killed, row reaped" foreign=refused in_use=0->0 closing=0 ms=85646 -> FAIL ::
+SERVER: last line: close now=0 most=5 served=78
+WIRE: guest_connections=79 ended_by_fin=78 ended_by_reset=1 never_ended=0
+sockclose-lane: -> FAIL
+❌ test-sockclose (rc 1); serial: unaos/target/serial-sockclose.log
+LANE rc=1
+connects by number of SYNs sent, off the capture: 65 x 1, 1 x 2, 13 x 3
+
+## run 3, d1c0c7a54
+ISOLATED: -netdev user,id=n0,restrict=on,dhcpstart=10.0.2.20,guestfwd=tcp:10.0.2.100:80-cmd:/usr/bin/python3 -I unaos/scripts/sockclose-lane.py relay 35931
+seen: [login] installer: first-user form open
+seen: [desktop] built
+seen: [desktop] built
+panel 1280x800 (the tile is known for 1280x800)
+seen: [dock] press
+seen: :: SOCKCLOSE: 
+SERIAL: :: SOCKCLOSE: table=32 per_program=6 cycled=40 want=40 left=0 ended_holding=6/6 last=1560 left=0 killed_holding=6 left=0 kill="killed, row reaped" foreign=refused in_use=0->0 closing=0 ms=12377 -> PASS ::
+SERVER: last line: close now=0 most=6 served=83
+WIRE: guest_connections=83 ended_by_fin=83 ended_by_reset=0 never_ended=0
+sockclose-lane: -> PASS
+✅ test-sockclose
+LANE rc=0
+connects by number of SYNs sent, off the capture (count x SYNs):
+83 x 1
+
+# Round 2, both lanes once at df28d4b42, 2026-12-30
+Before that, from uncommitted trees: aarch64 once, ended by hand (the older NET6 fixture hung in a sleep no tick ends: SR10749), then once to PASS.
+
+## ./arroyo test-sockclose (x86_64)
+SERIAL: :: SOCKCLOSE: table=32 per_program=6 cycled=40 want=40 left=0 ended_holding=6/6 last=1560 left=0 killed_holding=6 left=0 kill="killed, row reaped" threads=1560/1560 left=0 crowd=24 next=23 closing=16->40 left=0 foreign=refused in_use=0->0 closing=0 ms=13038 -> PASS ::
+SERVER: last line: close now=0 most=21 served=107 byes=39
+WIRE: guest_connections=107 ended_by_fin=106 ended_by_reset=1 never_ended=0
+sockclose-lane: -> PASS
+LANE rc=0
+
+## ./arroyo test-sockclose-arm (aarch64, QEMU virt)
+SERIAL: :: SOCKCLOSE: arch=aarch64 table=32 per_program=6 cycled=40 want=40 left=0 ended_holding=6/6 last=1560 left=0 threads=1560/1560 left=0 crowd=24 next=23 closing=16->40 left=0 idle_polls=31 in_use=0->0 closing=0 ms=13898 -> PASS ::
+SERVER: last line: close now=0 most=19 served=101 byes=39
+WIRE: guest_connections=101 ended_by_fin=100 ended_by_reset=1 never_ended=0
+sockclose-lane: -> PASS
+LANE rc=0
+the older fixture in the same boot: :: NET6: el0 socket family over virtio-net — socket=true bind=true sendto=true recvfrom=false socket-tcp=false connect=false send=false sock_recv=false -> FAIL ::
+
+## kernelwall, the same tree
+GATE-KERNELWALL controls: edges=57 kernel-crate-edges-checked=33 kernel-crate-files-scanned=178 dirs=25 manifest-tables=6 build-sites=9 kernel-files-naming-app-code=2 mixed-items-named=1802 kernel-size=3597029 kernel-headroom=507605
+GATE-KERNELWALL closure: crates=68 via=23 includes=16 raised=895884 strict=off (unit: bytes, comments and whitespace removed)
+GATE-KERNELWALL: deps=45 kernel=25 app-debt=20 files=465 app-debt-files=279 app-debt-bytes=9211631 red=34
+
+# Closing round, aarch64 with faults planted back (not committed), 2026-12-30: the old order of handle_clear, the old ping
+SERIAL: :: SOCKCLOSE: arch=aarch64 table=32 per_program=6 cycled=40 want=40 left=0 ended_holding=6/6 last=1560 left=0 threads=1560/1560 left=0 crowd=24 next=23 net_tick=true ping=18/20 arp=5/5 handles_wiped=59511/400000 closing=16->40 left=0 idle_polls=24 net_tick_ended=true restarted=true lookups=true in_use=0->0 closing=0 ms=37189 -> FAIL ::
+LANE rc=1
+An earlier planted run, in which net-tick shared core 0 with four programs, lost no ping (20/20); the lane now polls as often as net-tick does alone.
+
+# Closing round, both lanes once at 8551f4a8e, 2026-12-30
+SERIAL: :: SOCKCLOSE: table=32 per_program=6 cycled=40 want=40 left=0 ended_holding=6/6 last=1560 left=0 killed_holding=6 left=0 kill="killed, row reaped" threads=1560/1560 left=0 crowd=24 next=23 closing=16->40 left=0 foreign=refused handover=true lookups=true in_use=0->0 closing=0 ms=12972 -> PASS ::
+SERVER: last line: close now=0 most=21 served=107 byes=39
+WIRE: guest_connections=107 ended_by_fin=106 ended_by_reset=1 never_ended=0
+LANE rc=0
+SERIAL: :: SOCKCLOSE: arch=aarch64 table=32 per_program=6 cycled=40 want=40 left=0 ended_holding=6/6 last=1560 left=0 threads=1560/1560 left=0 crowd=24 next=23 net_tick=true ping=20/20 arp=5/5 handles_wiped=0/400000 closing=16->40 left=0 idle_polls=28 net_tick_ended=true restarted=true lookups=true in_use=0->0 closing=0 ms=38514 -> PASS ::
+SERVER: last line: close now=0 most=24 served=107 byes=39
+WIRE: guest_connections=107 ended_by_fin=106 ended_by_reset=1 never_ended=0
+LANE rc=0
+kernelwall:
+GATE-KERNELWALL: deps=45 kernel=25 app-debt=20 files=465 app-debt-files=279 app-debt-bytes=9215178 red=34

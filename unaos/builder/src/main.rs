@@ -2453,6 +2453,13 @@ fn main() {
         // Rootless L2 link to a host injector (scripts/net-inject.py) for automated
         // ARP/ICMP responder testing without privileges. QEMU listens; injector connects.
         cmd.arg("-netdev").arg("socket,id=n0,listen=127.0.0.1:5555");
+    } else if net_mode == "isolated" {
+        // AETHERLOAD, `./arroyo test-aether-pages`: the guest reaches no machine, this one included, but for port 80 of 10.0.2.100,
+        // where each connection is one run of UNAOS_NET_FWD: the relay to the stand-in server on 127.0.0.1 (scripts/aether-pages.py,
+        // which reads this line off the running QEMU before it lets the guest start).
+        let fwd = std::env::var("UNAOS_NET_FWD").expect("UNAOS_NET=isolated needs UNAOS_NET_FWD, the command that serves one connection");
+        assert!(!fwd.contains(','), "UNAOS_NET_FWD: no comma");
+        cmd.arg("-netdev").arg(format!("user,id=n0,restrict=on,dhcpstart=10.0.2.20,guestfwd=tcp:10.0.2.100:80-cmd:{fwd}"));
     } else {
         // dhcpstart shifts slirp's DHCP pool so a successful lease (10.0.2.20) is visibly
         // distinct from the guest's static fallback (10.0.2.15) — makes DHCP easy to confirm.

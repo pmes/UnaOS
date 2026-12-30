@@ -213,6 +213,8 @@ impl Txt {
     /// Draw `s` with its pen origin at (`x`, `baseline`) in `sel` at `size`; covered pixels go to
     /// `put(x, y, coverage)`. Italic is a shear of the upright face.
     pub fn draw(&mut self, x: f32, baseline: f32, s: &str, sel: FontSel, size: f32, ink: u32, put: &mut dyn FnMut(i32, i32, u8)) {
+        #[cfg(test)]
+        DRAWN.with_borrow_mut(|d| d.push(alloc::string::String::from(s)));
         let fs = self.fstyle(sel, size);
         let italic = sel.italic;
         let ink = ink & 0x00FF_FFFF;
@@ -255,6 +257,12 @@ impl Txt {
     pub fn name(&self) -> &'static [u8] {
         if self.eng.is_some() { b"dejavu-sans" } else { b"font8x8" }
     }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// Every text this thread has drawn.
+    pub static DRAWN: RefCell<Vec<alloc::string::String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// `layout_core::Fonts` over [`Txt`]. The engine's run and glyph caches mutate on every measure, and the core

@@ -53,7 +53,7 @@
 //   selected; typing, Backspace, Left/Right, Home/End and the APPCLIP actions (copy, cut, paste, select-all, the
 //   caret and selection actions) edit through edit_core (the core the host Tabula links); Enter navigates — a path
 //   (`/…`) or a name beside the page opens off the volume, a URL is followed (an http(s) URL — typed, or a bare name
-//   completed to `https://` — through AETHERNET's `net::fetch`, SR110, its `:: AETHER: net` line before the nav
+//   completed to `https://` — through AETHERNET's fetch, SR110, its `:: AETHER: net` line before the nav
 //   line), anything else is a search through Principia's `aether.search` template, fetched the same way; Esc restores the URL and gives the page its keys back.
 // * FIND (`find::find_all`, ui.rs): main.rs's Ctrl+F bar, the matcher now the model's (Unicode simple case fold).
 // * BOOKMARKS (`bookmarks::Bookmarks`): Ctrl+D (0x04) or the star toggles the page; the file is the host's
@@ -88,10 +88,11 @@ use una_abi::{
     KEY_DOWN, KEY_ESC, KEY_LEFT, KEY_RIGHT, KEY_UP,
 };
 
+use crate::net::Asker;
 use crate::paint::Canvas;
 use crate::sys::sys;
 use crate::txt::{Fonts, Part};
-use crate::{cursor_shape, cut, App, Line, Page, MAX_H, MAX_W};
+use crate::{cursor_shape, cut, App, Entry, Line, Page, MAX_H, MAX_W};
 
 // ---- the host chrome's model, linked (handlers/aether/src/chrome/*.rs; std-free: core + alloc) ----------------
 #[allow(dead_code, unused_imports)]
@@ -162,6 +163,8 @@ fn field_r() -> i32 { ctl() / 2 }
 const FIELD_PAD: i32 = 10;
 /// FONTSIZE (SR10610): the room at the field's left for the mark of a page that is not secure ([`Glyph::Warn`]); no text enters it.
 const WARN_W: i32 = 14;
+/// AETHERLOAD (SR10735): the room before a text that the person types, for the sign that it is that ([`Glyph::Edit`]).
+const EDIT_W: i32 = 14;
 /// What the mark means (the pointer on it, or a click).
 const NOT_SECURE: &str = "Not secure: others on the network can read and change this page.";
 const RING: i32 = 2;
@@ -207,20 +210,57 @@ struct Parked {
     id: u64,
     page: Page,
     hist: SessionHistory,
+    going: Option<crate::Going>,
     scroll: f32,
     w: i32,
     h: i32,
 }
 
-/// The address field while it has the keys.
+/// The address field while it has the keys. AETHERLOAD (SR10735): an address the page supplied is shown by [`elide::address`] here too, all
+/// of it selected, until the caret is placed ([`Omni::touched`]). Then its text is shown, but until the person edits it no part of it without
+/// its registrable domain ([`Omni::view`]); from the first edit on it is the person's text, around the caret, with a line under it.
 struct Omni {
+    /// The page's address without its user-info ([`elide::bare`]), which is what is copied, or what the person made of it.
     buf: Buffer,
-    /// The URL it showed when focused (Esc puts it back).
+    /// The page's address, as in `buf` when the field got the keys (Esc puts it back).
     saved: String,
     /// The field's horizontal scroll (keeps the caret visible), px.
     scroll: Cell<f32>,
     /// The byte the shown part of a long address starts at ([`elide::window`]); the scroll counts from there.
     from: Cell<usize>,
+}
+
+impl Omni {
+    /// The text is not the page's address any more.
+    fn edited(&self) -> bool {
+        self.buf.text().to_string() != self.saved
+    }
+    /// The field shows its text and its caret, and not the page's address in the form for showing.
+    fn touched(&self) -> bool {
+        let s = self.buf.selections()[0];
+        s.start() != 0 || s.end() != self.buf.len() || s.head != 0 || self.edited()
+    }
+    /// The part of `text`, the page's address, that is shown in `room` px: the one with the caret, as far as the whole registrable domain
+    /// ([`elide::site`]) stays in view, which is returned; the caret may be outside. `None`: there is no room for the domain.
+    fn view(&self, fonts: &Fonts, text: &str, caret: Option<usize>, room: f32) -> Option<(usize, usize)> {
+        let (s0, s1) = elide::site(text);
+        let (from, to) = elide::window(text, 0, s1);
+        if from > s0 {
+            return None;
+        }
+        let m = |b: usize| fonts.ui().measure(&text[from..b], FontSel::default(), font());
+        let (first, last) = ((m(s1) - room + 2.0).max(0.0), m(s0));
+        if first > last {
+            return None;
+        }
+        let mut sc = self.scroll.get();
+        if let Some(c) = caret.filter(|c| (from..=to).contains(c)).map(m) {
+            sc = sc.max(c - room + 2.0).min(c);
+        }
+        self.from.set(from);
+        self.scroll.set(sc.clamp(first, last));
+        Some((s0, s1))
+    }
 }
 
 /// A place on the chrome the pointer can be over.
@@ -248,6 +288,8 @@ enum Hot {
 pub struct Chrome {
     pub strip: tabs::TabStrip,
     parked: Vec<Parked>,
+    /// The tabs whose page has not begun to load, because other tabs load ([`stands`]).
+    pub stands: Vec<u64>,
     /// The window's size (the surface the chrome and the page share) and the zoom, percent.
     pub pw: i32,
     pub ph: i32,
@@ -295,6 +337,7 @@ impl Chrome {
         Chrome {
             strip,
             parked: Vec::new(),
+            stands: Vec::new(),
             pw: MAX_W,
             ph: MAX_H,
             zoom: 100,
@@ -380,7 +423,7 @@ impl Chrome {
         self.menu && x >= mx && x < mx + mw && y >= my && y < my + mh
     }
 
-    fn over(&self) -> bool {
+    pub fn over(&self) -> bool {
         let (x, y) = self.ptr;
         x >= 0 && y >= 0 && x < self.pw && y < self.ph && (y < self.page_y() || x < self.page_x() || self.in_menu(x, y) || self.in_note(x, y))
     }
@@ -472,7 +515,17 @@ impl Chrome {
 
     /// The address field's inset at its left: the mark of a page that is not secure stands in it.
     fn field_x(&self) -> i32 {
+        self.sign_x() + if self.edits() { EDIT_W } else { 0 }
+    }
+
+    /// Where the page's mark ends in the field, and what is typed, with its sign, begins.
+    fn sign_x(&self) -> i32 {
         FIELD_PAD + if self.mark() { WARN_W } else { 0 }
+    }
+
+    /// Whether the sign of an edit is on view: the text is the person's and not the page's address, and there is room for both.
+    fn edits(&self) -> bool {
+        self.omni.as_ref().is_some_and(Omni::edited) && self.pw - self.page_x() - 2 * EDGE - FIELD_PAD - self.sign_x() - EDIT_W >= type_min()
     }
 
     /// Whether the page is marked: not secure, and not one the browser wrote.
@@ -491,9 +544,23 @@ impl Chrome {
         self.omni.is_some() && self.pw - self.page_x() - 3 * EDGE - ctl() - FIELD_PAD - self.field_x() < type_min()
     }
 
+    /// AETHERLOAD (SR10735): the page at `url` is on view from now: its address and its mark with it, whatever the person was doing in the
+    /// field. A field that has the keys and shows the last page's address untouched shows this one's, selected; what was typed or cut in it
+    /// stays, as an edit whose Esc leads to this page's address. The mark is the page's and never the typed text's.
+    fn show(&mut self, url: String, own: bool) {
+        (self.url, self.own, self.note) = (url, own, false);
+        let Some(o) = &mut self.omni else { return };
+        let url = elide::bare(&self.url);
+        if o.edited() {
+            o.saved = url;
+        } else if o.saved != url {
+            self.focus_omni();
+        }
+    }
+
     /// Give the address field the keys, the URL selected; its start is on view, because the page has the say over its end.
     fn focus_omni(&mut self) {
-        let t = self.url.clone();
+        let t = elide::bare(&self.url);
         let mut buf = Buffer::new(&t);
         buf.set_selections(&[Selection::new(t.len(), 0)]);
         self.omni = Some(Omni { buf, saved: t, scroll: Cell::new(0.0), from: Cell::new(0) });
@@ -560,10 +627,10 @@ pub fn newtab_html(app: &App) -> String {
     let ch = &app.ch;
     let mut s = String::from(
         "<!doctype html><title>New Tab</title><style>body{margin:8px;font-size:12px}h1{font-size:16px;margin:2px 0 6px}\
-h2{font-size:13px;margin:10px 0 2px}ul{margin:0;padding-left:16px}li{margin:1px 0}p{margin:2px 0}</style>\
+h2{font-size:13px;margin:10px 0 2px}ul{margin:0;padding-left:16px}li{margin:1px 0;overflow-wrap:anywhere}p{margin:2px 0}</style>\
 <h1>Aether</h1><p>Type a path or a search in the address bar (Ctrl+L).</p>",
     );
-    let list = |s: &mut String, head: &str, items: &mut dyn Iterator<Item = (String, String)>| {
+    let list = |s: &mut String, head: &str, whose: bool, items: &mut dyn Iterator<Item = (String, String)>| {
         let mut any = false;
         for (url, title) in items {
             if !any {
@@ -572,22 +639,33 @@ h2{font-size:13px;margin:10px 0 2px}ul{margin:0;padding-left:16px}li{margin:1px 
                 s.push_str("</h2><ul>");
                 any = true;
             }
-            let label = if title.trim().is_empty() { elide::address_text(&url) } else { title };
+            let titled = !title.trim().is_empty();
+            // Nothing in a title turns what stands beside it.
+            let turns = |c: char| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+            let label = if titled { title.replace(turns, "") } else { elide::address_text(&url) };
             s.push_str("<li><a href=\"");
             s.push_str(&esc_attr(&url));
             s.push_str("\">");
             s.push_str(&esc_attr(&label));
-            s.push_str("</a></li>");
+            s.push_str("</a>");
+            // AETHERLOAD (SR10735): a title is the page's word, and may be an address; beside it stands whose page it is.
+            if titled && whose {
+                s.push_str(" (");
+                s.push_str(&esc_attr(&elide::site_text(&url)));
+                s.push(')');
+            }
+            s.push_str("</li>");
         }
         if any {
             s.push_str("</ul>");
         }
     };
-    list(&mut s, "Bookmarks", &mut ch.bookmarks.items().iter().map(|b| (b.url.clone(), b.title.clone())));
-    list(&mut s, "Recently visited", &mut ch.visits.iter().rev().take(12).cloned());
+    list(&mut s, "Bookmarks", true, &mut ch.bookmarks.items().iter().map(|b| (b.url.clone(), b.title.clone())));
+    list(&mut s, "Recently visited", true, &mut ch.visits.iter().rev().take(12).cloned());
     list(
         &mut s,
         "On this volume",
+        false,
         &mut [("file:///system/doc/welcome.html", "Welcome to Aether"), ("file:///system/doc/keys.html", "Aether keys")]
             .into_iter()
             .map(|(u, t)| (String::from(u), String::from(t))),
@@ -643,7 +721,7 @@ pub fn prefs(app: &mut App, moved: bool) {
     l.wire();
 }
 
-/// A page became the active tab's (main.rs `load`, and a same-document traversal): the tab's title and URL, the
+/// A page became the active tab's (main.rs `arrive`, and a same-document traversal): the tab's title and URL, the
 /// visit, the field.
 pub fn loaded(app: &mut App, page: &Page, read: bool) {
     let url = url_of(&page.path);
@@ -661,25 +739,30 @@ pub fn loaded(app: &mut App, page: &Page, read: bool) {
             l.wire();
         }
     }
-    app.ch.url = url;
-    app.ch.own = page.own;
-    app.ch.note = false;
+    app.ch.show(url, page.own);
     app.dirty = true;
 }
 
 /// A same-document history step (main.rs): what the active entry's URL is now.
 pub fn traverse(app: &mut App, page: &mut Page, fonts: &mut crate::txt::Fonts, delta: i32) {
     let how: &[u8] = if delta < 0 { b"back" } else { b"fwd" };
+    // AETHERLOAD (SR10735): a step whose page is still on its way counts: Back twice is two entries, Back and Forward none.
+    let delta = match app.going.as_ref().map(|g| &g.entry) {
+        Some(Entry::Step(d, _)) if d + delta == 0 => {
+            crate::cancel(app);
+            return;
+        }
+        Some(Entry::Step(d, _)) => d + delta,
+        _ => delta,
+    };
     match app.hist.go(delta) {
         Some(Traversal::CrossDocument { url }) => {
-            let (path, frag) = split_frag(&url);
-            crate::load(app, page, fonts, &path, how, false);
-            app.hist.commit_traversal_load(&url);
-            if let Some(f) = frag {
-                crate::scroll_to_frag(app, page, &f);
-            }
+            app.hist.go(-delta); // AETHERLOAD (SR10735): the step is made when the page is there (`traversed`)
+            let by = crate::asker(page); // AETHERLOAD (SR10733): from the page left, as before, but this tab's
+            crate::load(app, page, fonts, &split_frag(&url).0, how, Entry::Step(delta, url), by);
         }
         Some(Traversal::SameDocument { url, .. }) => {
+            crate::cancel(app);
             let (_, frag) = split_frag(&url);
             let ok = match &frag {
                 Some(f) => crate::scroll_to_frag(app, page, f),
@@ -695,6 +778,14 @@ pub fn traverse(app: &mut App, page: &mut Page, fonts: &mut crate::txt::Fonts, d
             l.wire();
         }
         None => {}
+    }
+}
+
+/// The entry stepped to has its page: its URL, and the place in it.
+pub fn traversed(app: &mut App, page: &Page, url: &str) {
+    app.hist.commit_traversal_load(url);
+    if let Some(f) = split_frag(url).1 {
+        crate::scroll_to_frag(app, page, &f);
     }
 }
 
@@ -728,7 +819,8 @@ fn tab_wire(app: &mut App, how: &[u8]) {
 fn park(app: &mut App, page: &mut Page, placeholder: Page, id: u64) {
     let cur = core::mem::replace(page, placeholder);
     let hist = core::mem::take(&mut app.hist);
-    app.ch.parked.push(Parked { id, page: cur, hist, scroll: app.scroll, w: app.w, h: app.h });
+    let going = app.going.take(); // AETHERLOAD (SR10735): what the tab loads comes when it is chosen again
+    app.ch.parked.push(Parked { id, page: cur, hist, going, scroll: app.scroll, w: app.w, h: app.h });
 }
 
 /// Make parked tab `id` the live one (the page in `page` is freed).
@@ -738,6 +830,7 @@ fn unpark(app: &mut App, page: &mut Page, id: u64) -> bool {
     let old = core::mem::replace(page, p.page);
     old.free();
     app.hist = p.hist;
+    app.going = p.going;
     app.find = None;
     app.reset_view();
     app.scroll = p.scroll;
@@ -752,6 +845,28 @@ fn unpark(app: &mut App, page: &mut Page, id: u64) -> bool {
     true
 }
 
+/// AETHERLOAD (SR10736): the tabs whose page waits for a worker say so.
+pub fn stands(app: &mut App) {
+    let on = app.going.iter().map(|g| (app.ch.strip.active(), g.id));
+    let all = on.chain(app.ch.parked.iter().filter_map(|p| p.going.as_ref().map(|g| (p.id, g.id))));
+    let now: Vec<u64> = all.filter(|(_, page)| crate::parts::stands(*page)).map(|(tab, _)| tab).collect();
+    app.dirty |= now != app.ch.stands;
+    app.ch.stands = now;
+}
+
+/// AETHERLOAD (SR10730): what came for the pages of the other tabs: their icons show, and their pictures when the tab is chosen.
+pub fn parked_parts(app: &mut App) {
+    let mut parked = core::mem::take(&mut app.ch.parked);
+    for p in &mut parked {
+        let came = crate::take_parts(&mut app.ch, p.id, &p.page);
+        app.dirty |= came.is_some();
+        if came == Some(true) {
+            p.w = 0; // laid out at no size the window has: `unpark` lays it out again
+        }
+    }
+    app.ch.parked = parked;
+}
+
 fn placeholder(app: &App) -> Page {
     Page::open("", String::from(NEWTAB), app.w, app.h)
 }
@@ -763,15 +878,16 @@ fn new_tab(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
     park(app, page, ph, id);
     app.ch.strip.open();
     app.ch.omni = None;
-    crate::load(app, page, fonts, NEWTAB, b"newtab", true);
+    crate::load(app, page, fonts, NEWTAB, b"newtab", Entry::New, Asker::Person);
     app.ch.focus_omni();
     tab_wire(app, b"new");
 }
 
 /// Ctrl+W / ×: close the active tab; the strip's rule picks the next (the last one closed opens a fresh one).
-fn close_tab(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
+pub fn close_tab(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
     let id = app.ch.strip.active();
     app.ch.omni = None;
+    crate::cancel(app);
     match app.ch.strip.close(id) {
         Some(next) if unpark(app, page, next) => {}
         _ => {
@@ -779,7 +895,7 @@ fn close_tab(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
                 app.ch.strip.open();
             }
             app.hist = SessionHistory::new();
-            crate::load(app, page, fonts, NEWTAB, b"newtab", true);
+            crate::load(app, page, fonts, NEWTAB, b"newtab", Entry::New, Asker::Person);
             app.ch.focus_omni();
         }
     }
@@ -840,7 +956,8 @@ fn toggle_group(app: &mut App, page: &mut Page, g: tabs::GroupId) {
 fn reload(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
     app.ch.omni = None;
     let path = page.path.clone();
-    crate::load(app, page, fonts, &path, b"reload", false);
+    let by = page.by.clone();
+    crate::load(app, page, fonts, &path, b"reload", Entry::Same, by);
 }
 
 /// AETHERSIDETABS2 (SR143): one of the menu's rows (`MENU`'s order).
@@ -851,7 +968,7 @@ fn menu_item(app: &mut App, page: &mut Page, fonts: &mut Fonts, i: usize) {
     match i {
         0 => new_tab(app, page, fonts),
         1 => bookmark(app, page),
-        2 => crate::load(app, page, fonts, NEWTAB, b"menu", true),
+        2 => crate::load(app, page, fonts, NEWTAB, b"menu", Entry::New, Asker::Person),
         3 => {
             let d = &app.ch.downloads;
             let msg = match d.items().last() {
@@ -946,7 +1063,7 @@ pub(crate) fn content_type(path: &str) -> Option<&'static str> {
 }
 
 /// Whether following a link to `path` saves it rather than opens it. A network URL always opens: its type is the
-/// server's, not its last path segment's (`?q=rust+1.80`, `/page.php`), and net::fetch reads the page either way.
+/// server's, not its last path segment's (`?q=rust+1.80`, `/page.php`), and the page is read either way.
 pub fn is_download(path: &str) -> bool {
     path != NEWTAB && !crate::net::is_net(path) && !downloads::renderable(content_type(path)) && content_type(path) != Some("application/pdf") // PDF4KERNEL (B999): a PDF opens, as on the host
 }
@@ -960,7 +1077,9 @@ pub fn download(app: &mut App, path: &str, how: &[u8]) {
 /// again.
 fn save_page(app: &mut App, page: &Page) {
     if crate::net::is_net(&page.path) {
-        save(app, &page.path, b"save", || page.source.as_deref().map(Cow::Borrowed).ok_or(una_abi::ENOENT));
+        // AETHERLOAD (SR10734): a page that did load, and of which no copy could be kept.
+        let none = if page.own { una_abi::ENOENT } else { una_abi::ENOMEM };
+        save(app, &page.path, b"save", || page.source.as_deref().map(Cow::Borrowed).ok_or(none));
     } else {
         download(app, &page.path, b"save");
     }
@@ -982,7 +1101,12 @@ fn save<'a>(app: &mut App, path: &str, how: &[u8], read: impl FnOnce() -> Result
         Ok(b) => b,
         Err(e) => {
             fail(&mut l, b"unreadable", e);
-            app.flash_address(if crate::net::is_net(path) { "not saved, did not load: " } else { "download: cannot read " }, url, None);
+            let why = match e {
+                _ if !crate::net::is_net(path) => "download: cannot read ",
+                una_abi::ENOMEM => "not saved, no memory: ",
+                _ => "not saved, did not load: ",
+            };
+            app.flash_address(why, url, None);
             return;
         }
     };
@@ -1045,7 +1169,9 @@ fn omni_enter(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
     if t.is_empty() {
         return;
     }
-    let (kind, target): (&[u8], String) = if t.starts_with('/') {
+    let (kind, target): (&[u8], String) = if !o.edited() {
+        (b"url", text.clone()) // the page's address leads there again, whatever it looks like
+    } else if t.starts_with('/') {
         (b"path", String::from(t))
     } else {
         match omnibox::resolve(t, &app.ch.search) {
@@ -1278,7 +1404,7 @@ fn hit(ch: &Chrome, x: i32, y: i32) -> Hot {
     if y < by || y >= by + ctl() {
         return Hot::None;
     }
-    if ch.mark() && within(x, (g.omni.0, ch.field_x())) {
+    if ch.mark() && within(x, (g.omni.0, ch.sign_x())) {
         return Hot::Warn;
     }
     let opt = [(g.back, Hot::Back), (g.fwd, Hot::Fwd), (g.reload, Hot::Reload), (g.star, Hot::Star), (g.zout, Hot::ZoomOut), (g.zin, Hot::ZoomIn)];
@@ -1476,9 +1602,13 @@ pub fn input(app: &mut App, page: &mut Page, fonts: &mut Fonts, ev: u64) -> Opti
                     let (g, inset) = (geo(&app.ch), app.ch.field_x());
                     if let Some(o) = app.ch.omni.as_mut() {
                         let text = o.buf.text().to_string();
-                        let x = (app.ch.ptr.0 - g.omni.0 - inset) as f32 + o.scroll.get();
-                        let at = caret_at(fonts, &text, o.from.get(), x);
-                        o.buf.set_cursor(at);
+                        // In the page's address the click counts in the part that is shown from now on.
+                        let room = (g.omni.1 - FIELD_PAD - inset).max(8) as f32;
+                        if o.edited() || fonts.part(Part::Bar, || o.view(fonts, &text, None, room)).is_some() {
+                            let x = (app.ch.ptr.0 - g.omni.0 - inset) as f32 + o.scroll.get();
+                            let at = caret_at(fonts, &text, o.from.get(), x);
+                            o.buf.set_cursor(at);
+                        }
                     } else {
                         app.ch.focus_omni();
                     }
@@ -1634,6 +1764,7 @@ fn seg(cv: &mut Canvas, x0: f32, y0: f32, x1: f32, y1: f32, wd: f32, c: u32) {
 /// The glyphs the toolbar and the strip draw as strokes (the font's `<` / `+` read as text, not as controls).
 #[derive(Clone, Copy)]
 enum Glyph {
+    Edit,
     Back,
     Fwd,
     Plus,
@@ -1706,6 +1837,12 @@ fn glyph(cv: &mut Canvas, g: Glyph, cx: f32, cy: f32, c: u32) {
                 seg(cv, x0, y0, x1, y1, 1.2, c);
             }
         }
+        // A pencil over a line.
+        Glyph::Edit => {
+            seg(cv, cx - 1.8, cy + 1.4, cx + 3.0, cy - 3.4, 2.4, c);
+            seg(cv, cx - 3.6, cy + 3.2, cx - 1.8, cy + 1.4, 1.0, c);
+            seg(cv, cx - 0.4, cy + 4.0, cx + 4.0, cy + 4.0, 1.0, c);
+        }
         Glyph::Dots => {
             for k in -1..=1 {
                 let y = cy + k as f32 * (a - 0.5);
@@ -1744,14 +1881,28 @@ fn label(cv: &mut Canvas, fonts: &Fonts, s: &str, x: f32, top: i32, h: i32, ink:
     label_at(cv, fonts, s, x, top, h, ink, x0, x1, font())
 }
 
+/// An address in the field: `site`, whose page it is, in the field's ink and the rest dim. Without one all of it is as `site` is.
+#[allow(clippy::too_many_arguments)]
+fn site_label(cv: &mut Canvas, fonts: &Fonts, s: &str, x: f32, top: i32, h: i32, sk: &Skin, site: Option<(usize, usize)>, x0: i32, x1: i32) {
+    let at = |b: usize| (x + fonts.ui().measure(&s[..b], FontSel::default(), font())) as i32;
+    let (a, b) = site.map_or((x0, x1), |(a, b)| (at(a).clamp(x0, x1.max(x0)), at(b).clamp(x0, x1.max(x0))));
+    for (ink, x0, x1) in [(sk.dim, x0, a), (sk.field_ink, a, b), (sk.dim, b, x1)] {
+        if x0 < x1 {
+            label(cv, fonts, s, x, top, h, ink, x0, x1);
+        }
+    }
+}
+
 /// An address in the body size, in `w` px.
 fn address(fonts: &Fonts, s: &str, w: f32) -> String {
     fonts.3.show(s, None, w, &mut |s| fonts.ui().measure(s, FontSel::default(), font()))
 }
 
-/// What a tab says in `w` px: its title, or without one its address.
-fn tab_label(fonts: &Fonts, tab: &tabs::Tab, w: f32) -> String {
-    if tab.title.trim().is_empty() && !tab.url.is_empty() {
+/// What a tab says in `w` px: its title, or without one its address; while its page waits for other tabs, that instead.
+pub fn tab_label(ch: &Chrome, fonts: &Fonts, tab: &tabs::Tab, w: f32) -> String {
+    if ch.stands.contains(&tab.id) {
+        fit(fonts, crate::WAITING.trim_end(), w)
+    } else if tab.title.trim().is_empty() && !tab.url.is_empty() {
         address(fonts, &tab.url, w)
     } else {
         fit(fonts, tab.label(), w)
@@ -1887,7 +2038,7 @@ fn paint_side(ch: &Chrome, cv: &mut Canvas, fonts: &Fonts, sk: &Skin) {
                 let t0 = tx + SIDE_TILE + TILE_GAP;
                 let t1 = if hov { cw - cbox } else { bx + bw - 6 };
                 if t1 > t0 + 4 {
-                    let s = tab_label(fonts, t, (t1 - t0) as f32);
+                    let s = tab_label(ch, fonts, t, (t1 - t0) as f32);
                     label(cv, fonts, &s, t0 as f32, y, rh, if on { sk.ink } else { sk.dim }, t0, t1);
                 }
                 if hov {
@@ -2032,7 +2183,7 @@ fn paint_tabs(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
         let t0 = tile_x + TILE + TILE_GAP;
         let t1 = if show_close { close_x(tx, tw) - GAP } else { tx + tw - TAB_PAD };
         if t1 > t0 + 4 {
-            let s = tab_label(fonts, tab, (t1 - t0) as f32);
+            let s = tab_label(ch, fonts, tab, (t1 - t0) as f32);
             label(cv, fonts, &s, t0 as f32, TAB_TOP, body_h, if on { sk.ink } else { sk.dim }, t0, t1);
         }
         if show_close {
@@ -2115,12 +2266,31 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
     }
     let tx0 = fx + ch.field_x();
     match &ch.omni {
+        Some(o) if !o.touched() => {
+            (o.scroll.set(0.0), o.from.set(0));
+            let s = if ch.url.is_empty() { String::new() } else { address(fonts, &ch.url, (x1 - tx0) as f32) };
+            field_wire(&s);
+            let w = fonts.ui().measure(&s, FontSel::default(), font());
+            cv.fill(tx0, ft + 4, (w as i32).clamp(0, (x1 - tx0).max(0)), fh - 8, sk.field_sel);
+            site_label(cv, fonts, &s, tx0 as f32, ft, fh, &sk, fonts.3.site(&ch.url, &s), tx0, x1);
+            cv.fill(tx0, ft + 5, 1, fh - 10, sk.accent);
+        }
+        Some(o) if !o.edited() && o.view(fonts, &o.buf.text().to_string(), Some(o.buf.selections()[0].head), (x1 - tx0).max(8) as f32).is_none() => {
+            field_wire(elide::NONE);
+            label(cv, fonts, elide::NONE, tx0 as f32, ft, fh, sk.field_ink, tx0, x1);
+            cv.fill(tx0, ft + 5, 1, fh - 10, sk.accent);
+        }
         Some(o) => {
             let text = o.buf.text().to_string();
+            field_wire(&text);
             let sel = o.buf.selections()[0];
-            // FONTSIZE (SR10610): of a long address the part around the caret is shaped, and no more.
-            let (from, to) = elide::window(&text, o.from.get(), sel.head);
+            let own = o.edited();
+            // FONTSIZE (SR10610): of a long address the part around the caret is shaped, and no more. Of the page's, the part of
+            // [`Omni::view`], just set.
+            let (from, to) = if own { elide::window(&text, o.from.get(), sel.head) } else { elide::shown(&text, o.from.get()) };
             o.from.set(from);
+            let site = if own { None } else { Some(elide::site(&text)).filter(|s| s.1 > s.0).map(|s| (s.0 - from, s.1 - from)) };
+            let seen = (from..=to).contains(&sel.head);
             let text = &text[from..to];
             let (caret, s0, s1) = {
                 let mut t = fonts.ui();
@@ -2129,13 +2299,15 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
             };
             let vw = (x1 - tx0).max(8) as f32;
             let mut sc = o.scroll.get();
-            if caret - sc > vw - 2.0 {
-                sc = caret - vw + 2.0;
+            if own {
+                if caret - sc > vw - 2.0 {
+                    sc = caret - vw + 2.0;
+                }
+                if caret < sc {
+                    sc = caret;
+                }
+                o.scroll.set(sc.max(0.0));
             }
-            if caret < sc {
-                sc = caret;
-            }
-            o.scroll.set(sc.max(0.0));
             let ox = tx0 as f32 - sc;
             if !sel.is_empty() {
                 let (a, b) = ((ox + s0) as i32, (ox + s1) as i32);
@@ -2144,10 +2316,14 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
                     cv.fill(a, ft + 4, b - a, fh - 8, sk.field_sel);
                 }
             }
-            label(cv, fonts, text, ox, ft, fh, sk.field_ink, tx0, x1);
+            site_label(cv, fonts, text, ox, ft, fh, &sk, site, tx0, x1);
             let cx = (ox + caret) as i32;
-            if cx >= tx0 && cx <= x1 {
+            if seen && cx >= tx0 && cx <= x1 {
                 cv.fill(cx, ft + 5, 1, fh - 10, sk.accent);
+            }
+            if own {
+                // The sign that this is the person's text and no page's address: it takes no room, so it is there at every width.
+                cv.fill(tx0, ft + fh - 4, x1 - tx0, 2, sk.dim);
             }
         }
         None if ch.url.is_empty() => {
@@ -2155,12 +2331,20 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
         }
         None => {
             let s = address(fonts, &ch.url, (x1 - tx0) as f32);
-            label(cv, fonts, &s, tx0 as f32, ft, fh, sk.field_ink, tx0, x1);
+            field_wire(&s);
+            site_label(cv, fonts, &s, tx0 as f32, ft, fh, &sk, fonts.3.site(&ch.url, &s), tx0, x1);
         }
     }
     // Over all that the field shows ([`Chrome::mark`]).
     if ch.mark() {
         glyph(cv, Glyph::Warn, (fx + FIELD_PAD + 3) as f32 + 0.5, ft as f32 + fh as f32 / 2.0 + 0.5, crate::theme::cur().warn);
+    }
+    if ch.edits() {
+        let x = fx + ch.sign_x();
+        if ch.mark() {
+            cv.fill(x - 2, ft + 5, 1, fh - 10, sk.field_line); // the mark is the page's, and what is right of this the person's
+        }
+        glyph(cv, Glyph::Edit, x as f32 + 5.5, ft as f32 + fh as f32 / 2.0, sk.dim);
     }
     // The hairline between the header and the page.
     cv.fill(x0, ch.page_y() - 1, cv.w - x0, 1, sk.rule);
@@ -2168,6 +2352,15 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
         paint_note(ch, cv, fonts, &sk);
     }
     paint_menu(ch, cv, fonts, &sk);
+}
+
+/// In the lane of `test-aether-pages`: what the address field shows, when that has changed.
+fn field_wire(s: &str) {
+    static LAST: crate::thread::Lock<String> = crate::thread::Lock::new(String::new());
+    if crate::PAGES_LANE && *LAST.lock() != s {
+        *LAST.lock() = String::from(s);
+        Line::new(b":: AETHER: field shows=").put(cut(s.as_bytes(), 96)).put(b" ::").wire();
+    }
 }
 
 /// FONTSIZE (SR10610): what the mark means, whole at every width: under the bar, as many lines as it takes.

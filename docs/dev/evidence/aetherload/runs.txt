@@ -1,0 +1,218 @@
+AETHERLOAD (LEDGER SR10730 to SR10734): what was run, on the build host, 2026-12-29.
+
+Tests    unshare -rn cargo test -p aether --test elf_text --test elf_chrome (no network): 10 and 47 passed, 0 failed. AETHER.ELF's own
+         code in a surface of the test's own; the sockets and TLS sessions are stood in for (handlers/aether/tests/elf_chrome/stand.rs),
+         the threads are the host's, and the wait hook that ends a stalled wait is the program's.
+Stall    the_window_answers_while_pictures_stall: 30 pictures of a host that takes the connection and says nothing. Time of each event
+         with the frame after it, unoptimised build, while both ELF files were being linked on the same machine: the page 169 ms; a new
+         tab 33 ms; Esc, which lays the page out with 30 failed pictures, 87 ms; every other event (a key down, the wheel, each letter
+         in the address field, Esc in the field, the first tab again) under 1 ms. An earlier run on a quieter machine: 74 ms for the page.
+         Laying a page out is the window's own work, at 16 ms or more a frame here; no event waited for the network.
+Batches  pictures_come_in_batches: 30 pictures of 60 ms each came in 0.78 s and laid the page out 4 times.
+Builds   AETHER.ELF type-checked and linked in release for x86_64 and aarch64 with unaos/arroyo's flags (x86_64: 4,725,200 bytes, elf-entry-check PASS;
+         aarch64: 4,781,688 bytes, which that check does not take); no relocations left, stack 256 KiB in both.
+Not run  the real thread calls, sockets and TLS from a worker; any real network; QEMU; metal; ./arroyo check or gates; the aether
+         library's tests; the page's 20 s in full (its arithmetic is tested, and the run with 300 ms left).
+
+ROUND 2 (LEDGER SR10735 to SR10739), build host, 2026-12-29.
+
+Tests    the same two targets, no network: elf_text 10, elf_chrome 54 passed, 0 failed. New: the_window_answers_while_a_page_stalls,
+         a_new_address_ends_the_loading, back_moves_when_the_page_is_there, a_tab_keeps_what_it_loads, two_sockets_at_most,
+         no_socket_is_no_silent_host, one_store_for_all_threads. The sockets of these tests are permits without a connection.
+Stall    the_window_answers_while_a_page_stalls: a page whose host says nothing, asked for from a page with 30 stalled pictures: it had its
+         connection after 2 ms (in ring 3 a picture inside a network call gives way only when that returns, up to about 2 s); the longest
+         event with its frame 36 ms.
+Broken   with a cure taken out its test fails: the count of sockets; the closing of parked ones; pictures making way for a page; no free
+         socket told from a silent host; the typed address's https twin.
+Heap     vein_ring3 `heap` tests: 7 passed, 0 failed.
+Builds   AETHER.ELF type-checked and linked in release for x86_64 (4,734,712 bytes, elf-entry-check PASS) and aarch64 (4,791,864 bytes).
+Not run  QEMU: the Aether lane has no page server and its guest is on the open network, so no worker, socket, TLS session, stack
+         measurement or exit has run in ring 3 on either arch; the certificate store's real size and load time; metal; ./arroyo check or
+         gates; the aether library's tests.
+
+ROUND 3, QEMU x86_64 (TCG), 2026-12-29: ./arroyo test-aether-pages 900, the whole of it, ended by its own last step (rc 1, for QUEUE SOCKCLOSE).
+
+         The trust files were the bench's (roots.pem, inters.pem, ctlogs.jsn, each at its pin), copied in for the run and removed. The time
+         before a line is how long the operator waited for it after its own keys. Seven runs before this one stopped early on the lane's own
+         faults (a program not built, no desktop, no shell window, where the dialog stands, no focus after it, asking once for the ended program) and on the
+         kernel's sockets; the last of these is what the red line says.
+
+  ISOLATED: -netdev user,id=n0,restrict=on,dhcpstart=10.0.2.20,guestfwd=tcp:10.0.2.100:80-cmd:/usr/bin/python3 -I /home/pmes/src/github.com/pmes/exec/fontsize/unaos/scripts/aether-pages.py relay 38281
+    the desktop                           0.00 s  [desktop] built at=login ok bar_ms=45 battery=absent dock=painted pins=6 held_ms=2 batt_ms=7 gap_max_ms=7 heap_kb=33845 high_kb=33845 furniture_kb=304 high_delta_pct=0
+    the shell                             0.00 s  [dock] press at (801,761) app=shell -> armed (launches on release)
+    the certificate store                 2.08 s  :: AETHER: trust roots=121 inters=2526 kib=16071 ms=1224 code=0 ::
+    a worker starts                       0.00 s  :: AETHER: worker start slot=1 ::
+    the kernel asks                       0.00 s  [net] grant app=aether dst=10.0.2.100:80 decision=asked
+    the person answers                    0.00 s  [netgrant] answer=always app=aether dst=10.0.2.100:80 kept=1
+    the page came                         0.00 s  :: AETHER: nav -> PASS how=argv path=http://10.0.2.100/ lines=76 hist=2/2 ::
+    a picture's worker                    0.00 s  :: AETHER: worker start slot=1 ::
+    a picture came                        0.00 s  :: AETHER: net url=http://10.0.2.100/pic/0.png status=200 bytes=97 ms=189 tls=off proto=h1 hops=0 conn=reused coding=identity -> PASS ::
+    Tab while pictures stall              0.00 s  :: AETHER: focus -> PASS href=/next at=9,146,43 ::
+    Down while pictures stall             0.00 s  :: AETHER: scroll y=20 ::
+    the field while pictures stall        0.00 s  :: AETHER: omnibox -> PASS how=esc text=http://10.0.2.100/ ::
+    Esc ends the pictures                 0.00 s  :: AETHER: images -> n=12 decoded=8 fail=4 ::
+    no socket is held                     3.09 s  :: AETHER: sockets used=0 ::
+    connections the server still has     4
+    closed when idle                      0.00 s  [sysmenu] quit owner=0x2 answer=closed after_ms=50
+    the program has ended (2.1 s)         0.00 s  :: BGRUN: jobs — pid=59 exit=0 reaped ::
+    the program's page                    1.47 s  :: AETHER: nav -> PASS how=argv path=http://10.0.2.100/next lines=65 hist=2/2 ::
+    a silent page is asked for            0.00 s  :: AETHER: loading how=omnibox path=http://10.0.2.100/silent ::
+    the old page scrolls                  0.00 s  :: AETHER: scroll y=20 ::
+    Esc gives it up                       0.00 s  :: AETHER: loading stopped how=omnibox path=http://10.0.2.100/silent ::
+    no socket is held                     1.64 s  :: AETHER: sockets used=0 ::
+    a new address ends the loading        0.00 s  :: AETHER: loading stopped how=omnibox path=http://10.0.2.100/silent ::
+    the new page came                     0.00 s  :: AETHER: nav -> PASS how=omnibox path=http://10.0.2.100/next lines=65 hist=3/3 ::
+    closed                                0.00 s  [sysmenu] quit owner=0x2 answer=closed after_ms=50
+    the program has ended (2.1 s)         0.00 s  :: BGRUN: jobs — pid=73 exit=0 reaped ::
+    this host's own port is refused       1.07 s  :: AETHER: net url=http://10.0.2.2:38281/next status=0 bytes=0 ms=7 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=connect code=-111 ::
+    an outside address is refused         0.00 s  :: AETHER: net url=http://1.1.1.1/ status=0 bytes=0 ms=2 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=connect code=-111 ::
+    closed                                0.00 s  [sysmenu] quit owner=0x2 answer=closed after_ms=50
+    the program has ended (2.1 s)         0.00 s  :: BGRUN: jobs — pid=90 exit=0 reaped ::
+    closed while pictures stall           0.00 s  [sysmenu] quit owner=0x2 answer=closed after_ms=50
+    the program has ended (6.3 s)         0.00 s  :: BGRUN: jobs — pid=100 exit=0 reaped ::
+    Esc ends the pictures                 0.00 s  :: AETHER: images -> n=12 decoded=8 fail=4 ::
+    Esc ends the program (2.1 s)          0.00 s  :: BGRUN: jobs — pid=111 exit=0 reaped ::
+    a worker panics                       1.95 s  :: AETHER: panic ::
+    and the program with it (2.1 s)       0.00 s  :: BGRUN: jobs — pid=121 exit=3 reaped ::
+    sockets at one time, program         most=2
+  aether-pages: the program had closed its sockets and the server still had 4 open connections (QUEUE SOCKCLOSE); 38 steps before it -> FAIL
+
+Again    the lane ran whole twice more with the same steps seen and the same last line; the last time with UNAOS_TESTF=0, as it stands now.
+         Before that the builder had fetched its 20 pinned media samples from raw.githubusercontent.com on the build host, once, in the first
+         run (builder `stage_testf`); every lane that boots the builder's medium does so on an empty cache.
+Stack    the most a worker used: 7,264 or 8,168 bytes for the store, 23,936 for pages and pictures over http, of 262,144.
+Store    121 roots, 2526 intermediates: 15,174 to 16,507 KiB of heap, 0.85 to 1.22 s, on a worker's thread.
+Panic    the window is gone, exit code 3, nothing on the screen says so.
+Tests    elf_text 10, elf_chrome 54 passed. pictures_come_in_batches had failed once in nine: its bound left out the last batch, which goes
+         at once.
+Builds   AETHER.ELF type-checked for both arches; STRIA.ELF linked for x86_64.
+Not run  TLS in a worker; 200 reloads; aarch64; a large PDF; metal; ./arroyo check or gates.
+
+Round 4 (review L10-L19), 2026-12-29, x86_64 under TCG, the same isolated guest, UNAOS_TESTF=0, cargo offline
+Lane     run twice, whole both times: 55 steps seen, last line FAIL for SOCKCLOSE alone. In the first run the kernel had no SYS_RESOLVE
+         (code -38), so its lookups said nothing; UNAOS_NETRING3=1 is in the lane since. From the second run:
+    the program's page                    1.28 s  :: AETHER: nav -> PASS how=argv path=http://10.0.2.100/next lines=65 hist=2/2 ::
+    the page takes the last one's place   4.92 s  :: AETHER: field at commit edited=0 text=http://10.0.2.100/slow/1 page=http://10.0.2.100/slow/1 ::
+    Esc in the field                      0.00 s  :: AETHER: omnibox -> PASS how=esc text=http://10.0.2.100/slow/1 ::
+    the page takes the last one's place   4.55 s  :: AETHER: field at commit edited=1 text=abc page=http://10.0.2.100/slow/2 ::
+    Esc in the field                      0.00 s  :: AETHER: omnibox -> PASS how=esc text=http://10.0.2.100/slow/2 ::
+    closed                                0.03 s  [sysmenu] quit owner=0x2 answer=closed after_ms=50
+    the program has ended (2.1 s)         0.00 s  :: BGRUN: jobs — pid=88 exit=0 reaped ::
+    the program's page                    1.10 s  :: AETHER: nav -> PASS how=argv path=http://10.0.2.100/next lines=65 hist=2/2 ::
+    a name there is not                   1.91 s  :: AETHER: net url=http://none0.example/ status=0 bytes=0 ms=2004 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=dns code=-2 ::
+    a name there is not                   2.09 s  :: AETHER: net url=http://none1.example/ status=0 bytes=0 ms=2000 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=dns code=-2 ::
+    a name there is not                   2.09 s  :: AETHER: net url=http://none2.example/ status=0 bytes=0 ms=2001 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=dns code=-2 ::
+    a name there is not                   2.09 s  :: AETHER: net url=http://none3.example/ status=0 bytes=0 ms=2001 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=dns code=-2 ::
+    a name there is not                   2.09 s  :: AETHER: net url=http://none4.example/ status=0 bytes=0 ms=2003 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=dns code=-2 ::
+    a page after five lost names          0.09 s  :: AETHER: nav -> PASS how=omnibox path=http://10.0.2.100/next?after lines=65 hist=8/8 ::
+Screens  the field untouched shows the new address over the new page with its mark; typed text stays beside the page's mark.
+Store    before: 16,077 KiB live, the heap grown by 41,652, peak 37,835. After: 14,024, 20,736, 26,861; over eight starts 20,736 to 21,514
+         grown and 27,293 at most as the peak.
+Peak     the lane's own line for the heap's peak took kernel lines too in that run (32,359,480); its pattern was cured after it and read
+         27,293 off the same log.
+Tests    elf_text 10, elf_chrome 60 passed. With the cures of L10, L15 and L16 switched off, their three tests failed and no other.
+Not run  TLS in a worker; the two "No connection is free" pages in QEMU; aarch64; metal; ./arroyo check or gates.
+
+Round 5 (review L20-L25), 2026-12-30, the same lane once, without the trust files: 63 steps seen, last line FAIL for SOCKCLOSE alone
+    the page takes the last one's place   4.89 s  :: AETHER: nav -> PASS how=omnibox path=http://10.0.2.100/slow/1 lines=5 hist=3/3 ::
+    the field then                       shows http://10.0.2.100
+    Esc in the field                      0.00 s  :: AETHER: omnibox -> PASS how=esc text=http://10.0.2.100/slow/1 ::
+    the page takes the last one's place   4.51 s  :: AETHER: nav -> PASS how=omnibox path=http://10.0.2.100/slow/2 lines=5 hist=4/4 ::
+    the field then                       shows abc
+    Esc in the field                      0.00 s  :: AETHER: omnibox -> PASS how=esc text=http://10.0.2.100/slow/2 ::
+    closed                                0.00 s  [sysmenu] quit owner=0x2 answer=closed after_ms=50
+    the program has ended (2.1 s)         0.00 s  :: BGRUN: jobs — pid=89 exit=0 reaped ::
+    the program's page                    1.34 s  :: AETHER: nav -> PASS how=argv path=http://10.0.2.100/next lines=65 hist=2/2 ::
+    the page it is sent to                4.96 s  :: AETHER: nav -> PASS how=omnibox path=http://mail.example-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:pw@10.0.2.100/spoofed lines=5 hist=3/3 ::
+    the field then                       shows http://10.0.2.100
+    Esc in the field                      0.00 s  :: AETHER: omnibox -> PASS how=esc text=http://10.0.2.100/spoofed ::
+Screens  sent on to http://mail.example-xxx...:pw@10.0.2.100/spoofed under a field with the keys, the field shows http://10.0.2.100, selected,
+         with the page's mark; "abc" typed stands right of the mark, a thin line and a grey pencil.
+Tests    elf_text 10, elf_chrome 66 passed. With the focused field drawing the raw address the gate failed: "the field with the keys:
+         https://mail.example-xxxx:secret@evil.example/there" (and the long-host test with it).
+Not run  the five sentences in QEMU but the lookup's; TLS in a worker; aarch64; metal; ./arroyo check or gates.
+
+Round 6 (review L26-L31), 2026-12-30, host only; the QEMU lane was not run
+Tests    elf_text 10, elf_chrome 72 passed (six new). With the field's view free to follow the caret, the_real_host_stays_in_view_under_the_caret
+         failed; with the lookup's clock started before the permit, a_wait_for_a_permit_is_no_answer failed; no other did. Enter's own road
+         for the untouched address switched off alone made no test fail: the encoded address is no search either.
+Checked  both arches type-checked.
+Not run  the lane; the look of the dim address and the line on a screen; aarch64; metal; ./arroyo check or gates.
+
+Round 7 (merge of exec-sockclose 78fdd7c90), 2026-12-30, ./arroyo test-aether-pages once, whole, QEMU x86_64 (TCG), without the trust files
+    connections the server still has     0        (after the first page; it was 4)
+    a name there is not                   1.92 s   five times, code=-2; the page after them 0.00 s
+    closed while pictures stall           0.03 s   the program had ended after 6.3 s
+    reloads of the picture page          200 of 200 in 227 s, all pictures each time (Enter on the untouched address)
+    no socket is held                     0.06 s  :: AETHER: sockets used=0 permits_most=3 ::
+    connections the server still has     0
+    permits out at one time, most        3        connections the server had, most  3
+    aether-pages: 70 steps, all seen -> PASS
+Tests    elf_text 10, elf_chrome 73 passed (at first one of them failed: the next page's icon is asked for too; it could still fail
+         now and then, see round 8).
+Linked   AETHER.ELF and STRIA.ELF, x86_64 and aarch64.
+Not run  the sentences for -23, -24 and -19 in QEMU (host tests only); TLS in a worker; aarch64; metal; ./arroyo check or gates;
+         test-sockclose on the merged tree.
+
+Round 8 (review L32, L36), 2026-12-30, host only
+Found    a_socket_is_kept_for_the_page failed once: a picture made way for a page although the page's worker had just started and only not
+         taken it yet (parts.rs `may_wait`). Cured; then elf_chrome ran five times.
+
+Join with exec-readers 2dd21cac8 and exec-sockclose 1aa086e86 (branch exec-aetherjoin), 2026-12-30
+Tests    elf_text 10, elf_chrome 93 passed, three runs of three. New: two PDFs loaded at once, over a disk in memory. With one time for all
+         loads, each_load_has_its_own_time failed; with names not looked at, no_two_files_have_one_name failed (80 files, one name).
+Lookups  the kernel now gives a program 2 at a time. Four sockets still fit in its 6. Pictures had up to three lookups under way, which would
+         have kept a page's waiting: they have one together now (net.rs `Turn`), and the other is a page's. A page asks again for 10 s.
+Cores    pixel_core: the 409 kept digests are the same. pdf_core's tests passed. budget_core/src is the readers' (tree 30e178d2f).
+Checked  kernel x86_64 (wc,facet,witness; wc,quarry) and aarch64 (deskcascade,witness,login; the Pi image's features); all ring-3 crates, both
+         arches. AETHER.ELF and STRIA.ELF link, both arches.
+Lane     ./arroyo test-aether-pages, whole, QEMU x86_64 (TCG), http only. Three runs before it failed, two of them at the PDF step: the guest's
+         root was the FAT stick, where the kernel refuses a person's writes at home (-13). The lane now makes a disk with a UnaFS root
+         (UNAOS_AHCIROOT) and says so if it is not the root. The other failure was the lane's: UnaFS tells AETHER.ELF from aether.elf.
+    reloads of the picture page          200 of 200 in 222 s, all pictures each time
+    the first PDF goes to the disk       30.43 s  :: AETHER: spool begun files=1 left=0 ::
+    its file is seen there               28.95 s  :: AETHER: spool swept files=1 left=1 ::      (the second tab's load leaves it alone)
+    the second has its own                0.00 s  :: AETHER: spool begun files=2 left=0 ::
+    the second PDF opens                  5.87 s  :: AETHER: pdf -> PASS pages=1 page=1/1 dpi=98 w=272 h=136 painted=1692 bytes=4250649 ::
+    the PDF's words on the disk          none; the names of its files: 2
+    its tab closed: its file goes         0.00 s  :: AETHER: spool removed files=1 left=0 ::
+    the first PDF opens in its tab        0.00 s  :: AETHER: pdf -> PASS pages=1 page=1/1 dpi=98 w=272 h=136 painted=1692 bytes=4250649 ::
+    another page there: no file is left   0.00 s  :: AETHER: spool removed files=0 left=0 ::
+    aether-pages: 82 steps, all seen -> PASS
+         A busy disk refused one append three times (-11); it was asked again and taken.
+Lane     ./arroyo test-sockclose, once: SOCKCLOSE left=0 foreign=refused lookups=true -> PASS; sockclose-lane: -> PASS
+Not run  TLS in a worker; the pages lane on aarch64; metal; ./arroyo check or gates. kernelwall-check.py is RED on this tree: see the
+         commit; the registry was not counted again here, that is the boot tree's join (readers/JOIN.md J3).
+
+Closing round (review of 98b645264, M1 to M6), 2026-12-30
+Tests    elf_text 10, elf_chrome 98 passed. The 97 before the last one was added ran three times. With each cure taken back its test failed: a page
+         made way, or all pictures did (one_picture_makes_way_and_no_page); the tab waited for the disk; the second PDF was not told; the
+         sentence was the full disk's. a_click_does_not_begin_a_pdf_again passed with M1's cure taken back too, because there a picture
+         asked first: the rule is judged by one_picture_makes_way_and_no_page.
+Checked  user-aether type-checked for both arches.
+Lane     ./arroyo test-aether-pages, whole, two boots, QEMU x86_64 (TCG), http only. Three runs before it failed on the lane's own steps: it
+         wanted the closed tab's file gone before the other PDF opened, which M3 turned round; the FAT boot had a SATA driver, with which
+         nobody can log in there; and it did not answer the kernel's question about the network.
+    the home takes no file               32.89 s  :: AETHER: net url=http://10.0.2.100/long.pdf ... -> FAIL reason=pdf-no-write code=-13 ::
+    the page says so                      0.00 s  :: AETHER: page says=This PDF is larger than 4 MB. To open it, Aether must keep it in your
+                                                  home folder for a while, and Aether is not allowed to write there. ::
+    aether-pages: FAT root: 12 steps, all seen -> PASS
+    the PDF's words on the disk          none; the names of its files: 2; looked at 4 images, 1238 MiB
+    the first PDF opens in its tab        0.00 s  (on the wire before the closed tab's file was removed)
+    the closed tab's file goes            0.00 s  :: AETHER: spool removed files=1 left=0 ::
+    aether-pages: 82 steps, all seen -> PASS
+Not run  M1 and M4 in ring 3 (host tests only); the lane's step that fails when the disk was not looked at was not seen to fail; TLS in a worker;
+         the pages lane on aarch64; metal; ./arroyo check or gates; kernelwall-check.py after this round (no kernel file changed).
+
+M1 again, to the seat's design (one worker kept for the tab on view), 2026-12-30
+Limits   Four workers for the tabs in the back and one kept: five threads and five sockets, where there were four. With four a click behind four
+         tabs that load had no socket. The kernel gives a program 6 sockets, and aarch64 has 8 threads for all programs.
+Tests    elf_text 10, elf_chrome 101 passed three times. Taken back one at a time, each was seen by a test that failed: no worker kept; the page on
+         view counted with those in the back; the last in the queue first; every page looks a name up at once.
+Checked  user-aether type-checked for both arches.
+Lane     ./arroyo test-aether-pages, once, whole, two boots, QEMU x86_64 (TCG), http only. New: four tabs left while their pages do not come.
+    aether-pages: FAT root: 12 steps, all seen -> PASS
+    a page behind four tabs that load     0.03 s  :: AETHER: nav -> PASS how=omnibox path=http://10.0.2.100/next?fifth lines=65 hist=2/2 ::
+    permits out at one time, most        5 (the program's own count of its sockets, not the kernel's)
+    aether-pages: 86 steps, all seen -> PASS
+Not run  In ring 3: the queue and its sentence, a picture that makes way. Five threads on aarch64; TLS in a worker; metal; ./arroyo check or gates.

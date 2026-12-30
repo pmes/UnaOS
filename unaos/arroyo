@@ -10867,6 +10867,144 @@ test_ptr() {
     test_x86_64 "$secs"
 }
 
+# AETHERLOAD: `./arroyo test-aether-pages [secs]` — AETHER.ELF on real pages off a stand-in server, in a guest that reaches no other
+# machine. scripts/aether-pages.py makes and serves the pages on 127.0.0.1, looks at the running QEMU's network arguments before the
+# guest's first instruction (-S) and ends it if they leave a way out, then is the operator over QMP and judges each step off the serial
+# log. UNAOS_AETHER_PAGES=1 builds AETHER.ELF with the lane's witnesses and the planted panic (user-aether main.rs `PAGES_LANE`): build
+# AETHER.ELF again before it goes on any other medium (every other verb that stages it does). UNAOS_PAGES_FILE=<name>=<path> serves one
+# more file at http://10.0.2.100/<name>. The desktop lights in QEMU as test-zenbook's does: its platform knob (which takes WITNESS), a
+# fresh card, the first-user form typed with typist.sh's test password; tests-at-boot stays off. UNAOS_TESTF=0
+# (on the builder's own line too) and cargo --offline: the builder gets its media samples with curl on this host, and this lane fetches
+# nothing.
+# The guest starts from a disk of the lane's own, target/aether-pages/disk.img (aether_pages_disk): a person has a home to write in only on
+# a UnaFS root, and a long PDF is kept there while it is open. Before that it starts once from the FAT ESP, where a long PDF must say that
+# Aether may not write in the home (serial-aether-pages-fat.log).
+# Serial: target/serial-aether-pages.log; the server's log and the screens: target/aether-pages/.
+
+# The lane's disk: GPT, p1 the ESP tree, p2 a UnaFS of 1 GiB with /apps and /system, laid as `esp_x86_unafs_card` lays the card. NOT A CARD:
+# it has no trust bundle (the lane speaks http only), so it stays in target/aether-pages and goes on no medium.
+aether_pages_disk() {
+    local d="${WORKSPACE_DIR}/target/aether-pages" t="${WORKSPACE_DIR}/target" m="${WORKSPACE_DIR}/../tools/unafs/Cargo.toml" src tree
+    rm -f "$d/unafs.img" "$d/disk.img"
+    cargo run -q --offline --manifest-path "$m" -- init -p "$d/unafs.img" -s 1024 || return 1
+    for src in x86_64_esp/APPS:/apps x86_64_data/APPS:/apps x86_64_esp/system:/system x86_64_data/system:/system; do
+        [ -d "$t/${src%:*}" ] || continue
+        cargo run -q --offline --manifest-path "$m" -- put "$t/${src%:*}" "${src##*:}" -i "$d/unafs.img" || return 1
+    done
+    cargo run -q --offline --manifest-path "$m" -- filetypes -i "$d/unafs.img" || return 1
+    for tree in /apps /system; do cargo run -q --offline --manifest-path "$m" -- attr-set "$tree" owner '"system"' -i "$d/unafs.img" || return 1; done
+    cargo run -q --offline --manifest-path "${WORKSPACE_DIR}/../tools/una-card/Cargo.toml" -- --esp "$t/x86_64_esp" --data "$t/x86_64_data" \
+        --skip APPS --skip LIB --skip system --unafs "$d/unafs.img" -o "$d/disk.img" || return 1
+    rm -f "$d/unafs.img"
+}
+# One boot of the lane and its judge; the caller's d, py, port, secs, srv. $1 the serial log, $2 one word for the builder's env, $3 the judge's flag.
+aether_pages_boot() {
+    local log="$1" bld qmp=4524 rc=0
+    : > "$log"
+    while lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do qmp=$((qmp + 1)); done
+    (cd "$WORKSPACE_DIR/builder" && exec setsid env "$2" UNAOS_NET=isolated UNAOS_NET_FWD="${py} -I ${WORKSPACE_DIR}/scripts/aether-pages.py relay ${port}" \
+        UNAOS_QEMU_EXTRA="-S -qmp tcp:127.0.0.1:${qmp},server,nowait" UNAOS_SERIAL_LOG="$log" UNAOS_TEST_SECS="$((secs + 900))" UNAOS_TESTF=0 cargo run --offline --release) & bld=$!
+    while ! lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do
+        kill -0 "$bld" 2>/dev/null || { echo -e "${COLOR_RED}✖ test-aether-pages: the builder ended before QEMU ran${COLOR_RESET}"; return 1; }
+        sleep 1
+    done
+    "$py" "${WORKSPACE_DIR}/scripts/aether-pages.py" drive --qmp "$qmp" --port "$port" --secs "$secs" --serial "$log" --server-log "$d/server.log" --shots "$d" ${3:+"$3"} || rc=$?
+    kill -- "-$bld" 2>/dev/null || true; wait "$bld" 2>/dev/null || true
+    return "$rc"
+}
+test_aether_pages() {
+    local secs="${1:-2700}" d="${WORKSPACE_DIR}/target/aether-pages" log="${WORKSPACE_DIR}/target/serial-aether-pages.log" py srv="" port="" rc=0
+    if [ -n "${UNAOS_NET:-}${UNAOS_USBNET:-}${UNAOS_QEMU_EXTRA:-}" ]; then # on both entries
+        echo -e "${COLOR_RED}✖ test-aether-pages: UNAOS_NET, UNAOS_USBNET or UNAOS_QEMU_EXTRA is set — refused: the guest must be isolated${COLOR_RESET}"; return 3
+    fi
+    if [ "${UNAOS_AETHER_PAGES_ENTRY:-}" != 2 ]; then
+        exec env -u UNAOS_TESTS_AT_BOOT -u UNAOS_QMP_SHOT UNAOS_AETHER_PAGES_ENTRY=2 UNAOS_NETRING3=1 CARGO_NET_OFFLINE=true UNAOS_AETHER_PAGES=1 UNAOS_WC=1 UNAOS_LOGIN=1 UNAOS_WITNESS=1 UNAOS_CENSUS=1 UNAOS_AHCIROOT=1 UNAOS_UNAFS=1 UNAOS_BUSREG=1 \
+            UNAOS_PLATFORM=zenbook_um5606w UNAOS_QEMU_FULL=1 UNAOS_TESTF=0 "$0" test-aether-pages "$secs"
+    fi
+    export CARGO_NET_OFFLINE=true UNAOS_AETHER_PAGES=1 UNAOS_TESTF=0 # whatever the caller had set
+    py="$(command -v python3)"; mkdir -p "$d"; : > "$d/port"; : > "$d/server.log"; : > "$log"; rm -f "${WORKSPACE_DIR}/target/sdcard.img"
+    build_user_aether_x86
+    build_user_hello_x86
+    build_user_elessar_x86   # the kernel is pinned to it (the builder's ELESSAR pin)
+    build_kernel_x86_64
+    (cd "$WORKSPACE_DIR/builder" && UNAOS_PACKAGE_ONLY=1 UNAOS_NET=isolated cargo run --offline --release) \
+        || { echo -e "${COLOR_RED}✖ test-aether-pages: the builder staged no ESP${COLOR_RESET}"; return 1; }
+    aether_pages_disk || { echo -e "${COLOR_RED}✖ test-aether-pages: no disk for the guest${COLOR_RESET}"; return 1; }
+    "$py" -I "${WORKSPACE_DIR}/scripts/aether-pages.py" serve --port-file "$d/port" --log "$d/server.log" ${UNAOS_PAGES_FILE:+--file "$UNAOS_PAGES_FILE"} & srv=$!
+    while [ ! -s "$d/port" ]; do kill -0 "$srv" 2>/dev/null || { echo -e "${COLOR_RED}✖ test-aether-pages: the server did not start${COLOR_RESET}"; return 1; }; sleep 0.1; done
+    port="$(cat "$d/port")"
+    # First, and short, from the ESP directory: the FAT stick is the root, and a person's home takes no file (SR10656).
+    # That kernel has no SATA driver: with one the ESP is a disk it only reads, and nobody can log in.
+    aether_pages_boot "${log%.log}-fat.log" -uUNAOS_AHCIROOT --fat || rc=$?
+    [ "$rc" -ne 0 ] || aether_pages_boot "$log" UNAOS_BOOT_DISK="$d/disk.img" "" || rc=$?
+    kill "$srv" 2>/dev/null || true; wait "$srv" 2>/dev/null || true
+    if [ "$rc" -eq 0 ]; then echo -e "${COLOR_GREEN}✅ test-aether-pages${COLOR_RESET}"; else echo -e "${COLOR_RED}❌ test-aether-pages (rc ${rc}); serial: ${log}${COLOR_RESET}"; fi
+    return "$rc"
+}
+
+# SOCKCLOSE (LEDGER SR10742): `./arroyo test-sockclose [secs]` — ring-3 programs open, close, end and are killed with sockets, against a
+# stand-in server on 127.0.0.1, in a guest that reaches no other machine. scripts/sockclose-lane.py looks at the running QEMU's network
+# arguments before the guest's first instruction (-S), types the first-user form and `tests sockclose`, and judges the serial line, the server's count and the
+# wire (every connection must be ended by the guest). The desktop lights as test-zenbook's does. UNAOS_TESTF=0: the builder gets its media samples with curl, and this lane fetches nothing.
+# Serial: target/serial-sockclose.log; the server's log and the capture: target/sockclose/.
+test_sockclose() {
+    local secs="${1:-420}" d="${WORKSPACE_DIR}/target/sockclose" log="${WORKSPACE_DIR}/target/serial-sockclose.log" py srv="" bld="" port="" qmp=4564 rc=0
+    if [ -z "${UNAOS_SOCKCLOSE_LANE:-}" ]; then
+        if [ -n "${UNAOS_NET:-}${UNAOS_USBNET:-}${UNAOS_QEMU_EXTRA:-}" ]; then
+            echo -e "${COLOR_RED}✖ test-sockclose: UNAOS_NET, UNAOS_USBNET or UNAOS_QEMU_EXTRA is set — refused: the guest must be isolated${COLOR_RESET}"; return 3
+        fi
+        exec env -u UNAOS_TESTS_AT_BOOT -u UNAOS_QMP_SHOT UNAOS_SOCKCLOSE_LANE=1 UNAOS_WC=1 UNAOS_LOGIN=1 UNAOS_WITNESS=1 UNAOS_CENSUS=1 \
+            UNAOS_PLATFORM=zenbook_um5606w UNAOS_QEMU_FULL=1 UNAOS_TESTF=0 "$0" test-sockclose "$secs"
+    fi
+    py="$(command -v python3)"; mkdir -p "$d"; : > "$d/port"; : > "$d/server.log"; : > "$log"; rm -f "${WORKSPACE_DIR}/target/sdcard.img" "$d/net.pcap"
+    build_user_hello_x86
+    build_user_elessar_x86   # the kernel is pinned to it (the builder's ELESSAR pin)
+    build_kernel_x86_64
+    "$py" -I "${WORKSPACE_DIR}/scripts/sockclose-lane.py" serve --port-file "$d/port" --log "$d/server.log" & srv=$!
+    while [ ! -s "$d/port" ]; do kill -0 "$srv" 2>/dev/null || { echo -e "${COLOR_RED}✖ test-sockclose: the server did not start${COLOR_RESET}"; return 1; }; sleep 0.1; done
+    port="$(cat "$d/port")"
+    while lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do qmp=$((qmp + 1)); done
+    (cd "$WORKSPACE_DIR/builder" && exec setsid env UNAOS_NET=isolated UNAOS_NET_FWD="${py} -I ${WORKSPACE_DIR}/scripts/sockclose-lane.py relay ${port}" \
+        UNAOS_SERIAL_LOG="$log" UNAOS_TEST_SECS="$((secs + 900))" \
+        UNAOS_QEMU_EXTRA="-S -qmp tcp:127.0.0.1:${qmp},server,nowait -object filter-dump,id=sc0,netdev=n0,file=${d}/net.pcap" cargo run --release) & bld=$!
+    while ! lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do
+        kill -0 "$bld" 2>/dev/null || { kill "$srv" 2>/dev/null || true; echo -e "${COLOR_RED}✖ test-sockclose: the builder ended before QEMU ran${COLOR_RESET}"; return 1; }
+        sleep 1
+    done
+    "$py" "${WORKSPACE_DIR}/scripts/sockclose-lane.py" drive --qmp "$qmp" --secs "$secs" --serial "$log" --server-log "$d/server.log" --pcap "$d/net.pcap" || rc=$?
+    kill -- "-$bld" 2>/dev/null || true; kill "$srv" 2>/dev/null || true; wait "$bld" "$srv" 2>/dev/null || true
+    if [ "$rc" -eq 0 ]; then echo -e "${COLOR_GREEN}✅ test-sockclose${COLOR_RESET}"; else echo -e "${COLOR_RED}❌ test-sockclose (rc ${rc}); serial: ${log}${COLOR_RESET}"; fi
+    return "$rc"
+}
+
+# SOCKCLOSE (LEDGER SR10749): `./arroyo test-sockclose-arm [secs]` — the same on aarch64: QEMU `virt`, whose EL0 verdict task runs the
+# programs at boot (nothing is typed), the stack on virtio-net, the same server, isolation look and wire judge.
+# Serial: target/serial-sockclose-arm.log; the server's log and the capture: target/sockclose-arm/.
+test_sockclose_arm() {
+    local secs="${1:-240}" d="${WORKSPACE_DIR}/target/sockclose-arm" log="${WORKSPACE_DIR}/target/serial-sockclose-arm.log" py srv="" vm="" port="" qmp=4664 rc=0
+    if [ -z "${UNAOS_SOCKCLOSE_LANE:-}" ]; then
+        if [ -n "${UNAOS_NET:-}${UNAOS_USBNET:-}${UNAOS_QEMU_EXTRA:-}" ]; then
+            echo -e "${COLOR_RED}✖ test-sockclose-arm: UNAOS_NET, UNAOS_USBNET or UNAOS_QEMU_EXTRA is set — refused: the guest must be isolated${COLOR_RESET}"; return 3
+        fi
+        exec env -u UNAOS_TESTS_AT_BOOT UNAOS_SOCKCLOSE_LANE=1 UNAOS_GICV3=1 UNAOS_VIRT_EL0=1 UNAOS_VNET=1 UNAOS_WITNESS=1 UNAOS_TESTF=0 "$0" test-sockclose-arm "$secs"
+    fi
+    py="$(command -v python3)"; prepare_aarch64
+    mkdir -p "$d"; : > "$d/port"; : > "$d/server.log"; : > "$log"; rm -f "$d/net.pcap"
+    "$py" -I "${WORKSPACE_DIR}/scripts/sockclose-lane.py" serve --port-file "$d/port" --log "$d/server.log" & srv=$!
+    while [ ! -s "$d/port" ]; do kill -0 "$srv" 2>/dev/null || { echo -e "${COLOR_RED}✖ test-sockclose-arm: the server did not start${COLOR_RESET}"; return 1; }; sleep 0.1; done
+    port="$(cat "$d/port")"
+    while lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do qmp=$((qmp + 1)); done
+    qemu-system-aarch64 -machine virt,virtualization=on ${GICV3_ARG} -cpu cortex-a72 -smp 4 -m 1G \
+        -drive if=pflash,format=raw,readonly=on,file="$AAVMF_PATH" -drive format=raw,file=fat:rw:"$ESP_DIR_ARM" \
+        -serial "file:${log}" -device ramfb -display none -no-reboot -no-shutdown \
+        -netdev "user,id=n0,restrict=on,dhcpstart=10.0.2.20,guestfwd=tcp:10.0.2.100:80-cmd:${py} -I ${WORKSPACE_DIR}/scripts/sockclose-lane.py relay ${port}" \
+        -device virtio-net-device,netdev=n0 -object filter-dump,id=sc0,netdev=n0,file="$d/net.pcap" -S -qmp "tcp:127.0.0.1:${qmp},server,nowait" & vm=$!
+    "$py" "${WORKSPACE_DIR}/scripts/sockclose-lane.py" drive --at-boot --qmp "$qmp" --secs "$secs" --serial "$log" --server-log "$d/server.log" --pcap "$d/net.pcap" || rc=$?
+    kill "$vm" "$srv" 2>/dev/null || true; wait "$vm" "$srv" 2>/dev/null || true
+    if [ "$rc" -eq 0 ]; then echo -e "${COLOR_GREEN}✅ test-sockclose-arm${COLOR_RESET}"; else echo -e "${COLOR_RED}❌ test-sockclose-arm (rc ${rc}); serial: ${log}${COLOR_RESET}"; fi
+    return "$rc"
+}
+
 # SPLASHGATE: `./arroyo test-splash [secs]` — THE SHIPPED POLARITY, BOOTED, so the boot splash stops
 # being a thing no gate in this repo has ever been able to see.
 #
@@ -15677,6 +15815,15 @@ case "${1:-}" in
         # Fold-gate command, not a leg of `check`.
         test_ptr "${2:-120}"
         ;;
+    test-aether-pages)
+        test_aether_pages "${2:-2700}"   # AETHERLOAD: not a leg of `check`
+        ;;
+    test-sockclose)
+        test_sockclose "${2:-420}"   # SOCKCLOSE (SR10742): not a leg of `check`
+        ;;
+    test-sockclose-arm)
+        test_sockclose_arm "${2:-240}"   # SOCKCLOSE (SR10749): not a leg of `check`
+        ;;
     test-splash|test_splash)
         # SPLASHGATE: the SHIPPED-polarity leg — the only x86 QEMU verb this script does NOT arm
         # `witness` for (the case at the head of the file deliberately omits both spellings), so
@@ -15773,7 +15920,7 @@ case "${1:-}" in
         ;;
     *)
         echo -e "${COLOR_RED}Unknown command: $1${COLOR_RESET}"
-        echo "Usage: ./arroyo [state|x86|arm|test [secs]|test-arm [secs]|check|build|esp-x86|esp-arm|esp-jetson|esp-jetson-img|vm-image|fat-img|test-fat [part|gpt|p16|sf] [secs]|test-selfhost [part|gpt|p16|sf] [secs]|test-install [secs]|test-ptr [secs]|test-splash [secs]|kernel8|kernel8-run|kernel8-test [--desk] [secs] (the Pi desktop: ./arroyo kernel8-test --desk 300)|kernel8-install [secs]|battery|knoboff <feature> [baseline-ref]|gates [--list|--selftest]|jobs-image|twoboot [--card] [--judge <log1> [<log2> [<log3> <log4>]]]|clean]"
+        echo "Usage: ./arroyo [state|x86|arm|test [secs]|test-arm [secs]|check|build|esp-x86|esp-arm|esp-jetson|esp-jetson-img|vm-image|fat-img|test-fat [part|gpt|p16|sf] [secs]|test-selfhost [part|gpt|p16|sf] [secs]|test-install [secs]|test-ptr [secs]|test-splash [secs]|test-aether-pages [secs]|kernel8|kernel8-run|kernel8-test [--desk] [secs] (the Pi desktop: ./arroyo kernel8-test --desk 300)|kernel8-install [secs]|battery|knoboff <feature> [baseline-ref]|gates [--list|--selftest]|jobs-image|twoboot [--card] [--judge <log1> [<log2> [<log3> <log4>]]]|clean]"
         exit 1
         ;;
 esac

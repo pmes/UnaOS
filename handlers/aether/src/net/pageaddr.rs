@@ -215,19 +215,21 @@ mod tests {
         let mut files = Vec::new();
         read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../unaos/crates/user-aether/src"), &mut files);
         let file = |name: &str| files.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("no {name}")).1.clone();
-        let (main, chrome, net) = (file("main.rs"), file("chrome.rs"), file("net.rs"));
-        let body = |head: &str| {
-            let at = main.find(head).unwrap_or_else(|| panic!("no {head}"));
-            let rest = &main[at..];
+        let (main, chrome, net, parts) = (file("main.rs"), file("chrome.rs"), file("net.rs"), file("parts.rs"));
+        let body_in = |file: &str, head: &str| {
+            let at = file.find(head).unwrap_or_else(|| panic!("no {head}"));
+            let rest = &file[at..];
             rest[..rest.find("\n}").unwrap()].to_string()
         };
+        let body = |head: &str| body_in(&main, head);
         let once = |s: &str, what: &str| assert_eq!(s.matches(what).count(), 1, "{what}");
-        once(&body("fn favicon("), "net::icon(&page.path, ");
-        once(&body("fn image_inputs("), "net::picture(&page.path, ");
+        once(&body_in(&parts, "fn icon_of("), "net::icon(&page.path, ");
+        once(&body_in(&parts, "pub fn begin("), "net::picture(&page.path, ");
         once(&body("fn follow_link("), "net::link(&page.path, href)");
+        once(&body("fn leads_to("), "net::link(&page.path, "); // the status line: it opens nothing
         once(&body("fn open_given("), "net::given(&page.path, address)");
-        once(&main, "follow_link(&mut app, &mut page, &mut fonts, &h, b\"enter\")");
-        once(&main, "follow_link(&mut app, &mut page, &mut fonts, &h, b\"click\")");
+        once(&main, "follow_link(app, page, fonts, &h, b\"enter\")");
+        once(&main, "follow_link(app, page, fonts, &h, b\"click\")");
         once(&main, "open_given(&mut app, &mut page, &mut fonts, &u, b\"argv\")");
         once(&chrome, "crate::open_given(app, page, fonts, &target, b\"omnibox\")");
         once(&chrome, "crate::open_given(app, page, fonts, arg, b\"open-arg\")");
@@ -239,8 +241,9 @@ mod tests {
             n
         };
         assert_eq!(of("net::given"), [("chrome.rs", 1), ("main.rs", 1)]);
-        for road in ["net::link", "net::picture", "net::icon"] {
-            assert_eq!(of(road), [("main.rs", 1)], "{road}");
+        assert_eq!(of("net::link"), [("main.rs", 2)]);
+        for road in ["net::picture", "net::icon"] {
+            assert_eq!(of(road), [("parts.rs", 1)], "{road}");
         }
         assert_eq!(of("open_given"), [("chrome.rs", 2), ("main.rs", 2)]);
         assert_eq!(of("follow_link"), [("main.rs", 3)]);

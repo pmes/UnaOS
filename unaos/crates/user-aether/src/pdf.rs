@@ -7,7 +7,7 @@
 // opens with — a page is drawn by pdf_core's `Page::render` through `GlyphSink` exactly as the host's
 // `PdfDocument::pixmap` draws it. No parser, filter, rasterizer or font reader lives here.
 //
-// MECHANISM. `main::load` hands every fetched body to [`take`]: a PDF (its Content-Type — `net::last_ctype` for a
+// MECHANISM. `main::load` hands every fetched body to [`take`]: a PDF (its Content-Type — the server's for a
 // network page, `chrome::content_type` for a volume path — or the `%PDF-` sniff unless it says HTML: [`is_pdf`]) is
 // opened as a [`View`] held by the `Page` beside an EMPTY document titled for it (the host's shape: the session history,
 // Back / Forward, the title and every per-page reset stay `load`'s own). `main::lay` re-fits it at every layout
@@ -54,6 +54,8 @@ use pdf_core::render::Pixmap;
 use pdf_core::{Budget, Document};
 
 use crate::paint::Canvas;
+use crate::parts::Fetched;
+use crate::spool::disk;
 use crate::Line;
 
 /// Device px between pages and around the stack (the host's GAP, CSS px at 100 %).
@@ -82,6 +84,8 @@ pub struct Volume {
     path: String,
     pub len: u64,
     own: Option<crate::spool::Own>,
+    /// The disk took nothing: there is no file.
+    none: bool,
     was: Option<Seen>,
 }
 
@@ -117,32 +121,41 @@ impl Volume {
         }
         let s = vein_ring3::files::stat(path.as_bytes()).ok()?;
         let was = Seen { path: String::from(path), size: s.size, id: s.id, mtime: s.mtime };
-        Some(Volume { path: String::from(path), len: s.size, own: None, was: Some(was) })
+        Some(Volume { path: String::from(path), len: s.size, own: None, none: false, was: Some(was) })
     }
 
     /// An empty file of our own, made by the first [`Volume::append`].
-    pub fn spool() -> Result<Volume, &'static str> {
-        let (path, own) = crate::spool::Own::new()?;
-        Ok(Volume { path, len: 0, own: Some(own), was: None })
+    /// `said`: how long the server says it is.
+    pub fn spool(said: u64) -> Result<Volume, &'static str> {
+        let (path, own) = crate::spool::Own::new(said)?;
+        Ok(Volume { path, len: 0, own: Some(own), none: false, was: None })
     }
 
     #[cfg(test)]
     pub fn of(own: crate::spool::Own) -> Volume {
-        Volume { path: String::new(), len: 0, own: Some(own), was: None }
+        Volume { path: String::new(), len: 0, own: Some(own), none: false, was: None }
     }
 
-    /// How long one of our own may become.
-    pub fn most(&self) -> u64 {
-        self.own.as_ref().map_or(0, |o| o.most)
+    /// Whether one of our own may become `len` long.
+    pub fn room(&self, len: u64) -> bool {
+        self.own.as_ref().is_some_and(|o| o.room(&self.path, len))
+    }
+
+    /// It has come whole.
+    pub fn whole(&self) {
+        if let Some(o) = &self.own {
+            o.whole(&self.path, self.len);
+        }
     }
 
     /// `b` at the end of the file; it is sealed in its place first.
     pub fn append(&mut self, b: &mut [u8], req: &mut Vec<u8>) -> Result<(), i64> {
         use una_abi::{PATH_IO_HDR_LEN, PATH_IO_MAX};
-        // Never in clear: with the key gone nothing is written.
-        if self.own.as_ref().is_some_and(|own| !own.seal(self.len, b)) {
-            return Err(una_abi::EIO);
-        }
+        // Never in clear: with the key gone nothing is written. While this one is held the program's end waits before it removes the file.
+        let _writing = match &self.own {
+            Some(own) => Some(own.write(self.len, b).ok_or(una_abi::EIO)?),
+            None => None,
+        };
         let need = PATH_IO_HDR_LEN + self.path.len() + PATH_IO_MAX;
         if req.len() < need {
             req.try_reserve_exact(need - req.len()).map_err(|_| una_abi::ENOMEM)?;
@@ -151,14 +164,17 @@ impl Volume {
         for part in b.chunks(PATH_IO_MAX) {
             // Each ask waits up to 2 s for a busy volume. That alone is no reason to lose a download: it is asked again while the load has time.
             let n = loop {
-                let n = vein_ring3::files::append(vein_ring3::files::Files::Path, self.path.as_bytes(), self.len, self.len == 0, part, req);
-                if n != una_abi::EAGAIN || !crate::net::has_time() {
+                let n = disk::append(&self.path, self.len, part, req);
+                if n != una_abi::EAGAIN || !crate::net::has_time() || crate::spool::over() {
                     break n;
                 }
             };
             match n {
                 n if n == part.len() as i64 => self.len += n as u64,
-                n if n < 0 => return Err(n),
+                n if n < 0 => {
+                    self.none = self.len == 0 && n == una_abi::EACCES;
+                    return Err(n);
+                }
                 _ => return Err(una_abi::EIO),
             }
         }
@@ -172,7 +188,7 @@ impl Volume {
 impl Drop for Volume {
     fn drop(&mut self) {
         if let Some(own) = &self.own {
-            own.close(&self.path);
+            own.close(&self.path, self.none);
         }
     }
 }
@@ -182,24 +198,21 @@ impl pdf_core::source::Source for Volume {
         self.len
     }
     fn read_at(&self, at: u64, out: &mut [u8]) -> bool {
-        let ok = vein_ring3::files::read(vein_ring3::files::Files::Path, self.path.as_bytes(), at, out) == out.len() as i64;
+        let ok = disk::read(&self.path, at, out) == out.len() as i64;
         ok && self.own.as_ref().is_none_or(|own| own.seal(at, out))
     }
 }
 
-/// `main::load`'s read: a PDF off a volume is opened where it is, whatever its size; anything else is `main::fetch`'s. The second
-/// value: the network's answer was a PDF, and this is why it is not here.
-pub fn fetch(path: &str) -> (Result<(Got, String), i64>, Option<&'static str>) {
-    if crate::net::is_net(path) {
-        return crate::net::fetch_page(path);
-    }
+/// `main::load`'s read of the volume: a PDF is opened where it is, whatever its size; anything else is `main::read_volume`'s.
+pub fn read(path: &str) -> Fetched {
+    let of = |got| Fetched { got, ctype: None, lost: None };
     let twin = path.starts_with("/system/").then(|| alloc::format!("/boot{path}"));
     for t in core::iter::once(path).chain(twin.as_deref()) {
         if let Some(v) = Volume::open(t) {
-            return (Ok((Got::File(v), String::from(t))), None);
+            return of(Ok((Got::File(v), String::from(t))));
         }
     }
-    (crate::fetch(path).map(|(b, at)| (Got::Bytes(b), at)), None)
+    of(crate::read_volume(path).map(|(b, at)| (Got::Bytes(b), at)))
 }
 
 /// pdf_core's refusal, named for the wire.
@@ -226,6 +239,9 @@ const KEEP: usize = 4 << 20;
 
 /// What the heap can still give: what it holds and has not handed out, and what the kernel would add.
 fn free() -> usize {
+    #[cfg(test)]
+    return 64 << 20; // the host's test has no such heap
+    #[cfg(not(test))]
     crate::HEAP.spare().saturating_add(vein_ring3::heap::room())
 }
 
@@ -295,9 +311,10 @@ fn refusal(why: &str) -> String {
     String::from(match why {
         "net-over-cap" => return alloc::format!("This PDF is larger than {} MB, the most Aether opens from the network. Aether opens larger ones from a disk.", mb(crate::net::SPOOL_MAX)),
         "net-compressed" => return alloc::format!("This PDF is larger than {held} MB and the server sent it compressed. Aether opens such PDFs only up to {held} MB."),
-        "net-no-room" => return alloc::format!("Aether keeps at most {} MB of PDFs from the network at once, and this one does not fit beside those that are open. Close one of them and try again.", mb(crate::net::SPOOL_MAX)),
+        "net-no-room" => return alloc::format!("Aether keeps at most {} MB of PDFs from the network at once, and this one does not fit beside those that are open or loading. Close one of them and try again.", mb(crate::net::SPOOL_MAX)),
         "net-no-home" => return alloc::format!("This PDF is larger than {held} MB. To open it, Aether must keep it in your home folder for a while, and this session has none."),
         "net-too-large" => "The server did not send the PDF you asked for.",
+        "net-no-write" => return alloc::format!("This PDF is larger than {held} MB. To open it, Aether must keep it in your home folder for a while, and Aether is not allowed to write there."),
         "net-disk" => "This PDF could not be saved to the disk while it was loading. The disk may be full.",
         "net-timeout" => "This PDF took too long to load.",
         "net-lost" => "This PDF did not arrive completely. Try again.",
@@ -530,11 +547,11 @@ fn blit(cv: &mut Canvas, pm: &Pixmap, x0: i32, y0: i32) {
     }
 }
 
-/// `main::load`'s hook: a fetched PDF becomes (an empty document titled for it, its [`View`]) or (a page naming the
+/// `main::arrive`'s hook: a fetched PDF becomes (an empty document titled for it, its [`View`]) or (a page naming the
 /// refusal, None); any other answer passes through. `w` is the page's width, `vh` its view above the status line.
 pub fn take(
     path: &str,
-    (fetched, lost): (Result<(Got, String), i64>, Option<&'static str>),
+    Fetched { got: fetched, ctype, lost }: Fetched,
     fonts: &crate::txt::Fonts,
     w: i32,
     vh: i32,
@@ -544,13 +561,16 @@ pub fn take(
         // A PDF that did not come is not one that is not there.
         (Err(_), Some(why)) => {
             Line::new(b":: AETHER: pdf -> ").put(b"FAIL reason=").put(why.as_bytes()).put(b" bytes=0 ::").wire();
+            if crate::PAGES_LANE {
+                Line::new(b":: AETHER: page says=").put(refusal(why).as_bytes()).put(b" ::").wire();
+            }
             return (Ok((refused_page(path, why), String::from(path))), None);
         }
         (Err(e), None) => return (Err(e), None),
     };
     let (n, file) = match file {
         Got::Bytes(bytes) => {
-            let ctype = if crate::net::is_net(path) { crate::net::last_ctype() } else { crate::chrome::content_type(&got).map(String::from) };
+            let ctype = if crate::net::is_net(path) { ctype } else { crate::chrome::content_type(&got).map(String::from) };
             if !is_pdf(ctype.as_deref().unwrap_or(""), &bytes) {
                 return (Ok((bytes, got)), None);
             }

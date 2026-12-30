@@ -64,7 +64,23 @@ pub fn now_ms() -> u64 {
     una_abi::getinfo_ticks_to_ms(info[1])
 }
 
+/// The program's end, from any thread: a worker's (its panic) leaves the status for the window's thread (thread.rs).
 pub fn exit(code: u64) -> ! {
+    #[cfg(test)]
+    panic!("exit {code}");
+    #[cfg(not(test))]
+    exit_all(code)
+}
+
+/// The program's window (none yet: a number no window has).
+pub static WINDOW: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(u64::MAX);
+
+#[cfg(not(test))]
+fn exit_all(code: u64) -> ! {
+    crate::thread::ending(code);
+    // AETHERLOAD (SR10738): the window goes now. The kernel would keep it until the last worker has left, and one that is in a call for
+    // the network leaves up to 2 s later; none is waited for.
+    sys(una_abi::SYS_WIN_CLOSE, WINDOW.load(core::sync::atomic::Ordering::Relaxed), 0, 0, 0);
     sys(una_abi::SYS_EXIT, code, 0, 0, 0);
     loop {
         core::hint::spin_loop();

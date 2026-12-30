@@ -6,7 +6,7 @@
 //! behind [`Io`]: the ELF implements it over its syscalls, the tests below over a stub.
 //!
 //! MOVED from user-aether/src/net.rs (AETHERNET SR110, AETHERNET2 SR187), not copied: `Fail`, `fail`, `is_net_scheme`, the
-//! answer cache (`address`), the pool (`take_idle` -> [`Seq::take`], `park` -> [`Seq::park`]), `Hop`, `hop`, `tls_why`,
+//! answer cache (`address`), the pool ([`Pool`], held by the [`Io`] since AETHERLOAD SR10736), `Hop`, `hop`, `tls_why`,
 //! `site_of` and `fetch`'s redirect loop ([`navigate`]); HTTPFAIL (SR212): `http_fail`, http_core's error -> the `reason=`
 //! words, its errnos read from [`Io`]. The wire line stays in net.rs and reads [`Nav`].
 
@@ -17,7 +17,8 @@ use crate::security::reach::{may_name, Road};
 use html_core::url::{Host, Url};
 
 /// A parked keep-alive socket older than this is closed rather than reused (servers time idle ones out).
-pub const IDLE_MS: u64 = 15_000;
+/// AETHERLOAD (SR10736): a few seconds, because the machine has few sockets for all its programs.
+pub const IDLE_MS: u64 = 3_000;
 /// Parked sockets across every origin.
 pub const POOL_MAX: usize = 16;
 /// A resolver answer is reused this long.
@@ -138,6 +139,10 @@ pub trait Io {
     /// HTTP/1.1 connections to one origin.
     const PER_ORIGIN: usize;
     fn now(&mut self) -> u64;
+    /// A connection parked for `origin` ([`Pool::take`]).
+    fn parked(&mut self, origin: &str) -> Option<Self::Conn>;
+    /// Park `conn` for the next request to `origin` ([`Pool::park`]).
+    fn park(&mut self, origin: String, conn: Self::Conn);
     fn resolve(&mut self, host: &str) -> Result<[u8; 4], i64>;
     fn connect(&mut self, ip: [u8; 4], port: u16) -> Result<Self::Conn, i64>;
     fn context(&mut self, cross_site: bool, partition: Option<String>) -> Self::Ctx;
@@ -161,21 +166,27 @@ struct Idle<C> {
     at: u64,
 }
 
-/// The sequencer's state across navigations: the answer cache, the parked sockets, the last page's site.
-pub struct Seq<C> {
-    dns: Vec<(String, [u8; 4], u64)>,
-    pool: Vec<Idle<C>>,
-    /// The registrable domain of the last page fetched (the site-for-cookies of the next navigation).
-    pub site: Option<String>,
+/// AETHERLOAD (SR10733): who asks for an address, which decides what counts as the same site.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asker {
+    /// The person, by hand: the address is its own site.
+    Person,
+    /// A page, by a link or a part of it: the page's site ([`site_of`]; a page of the volume has none, and nothing is of its site).
+    Page(Option<String>),
 }
 
-impl<C> Seq<C> {
+/// The sequencer's state across navigations: the answer cache.
+pub struct Seq {
+    dns: Vec<(String, [u8; 4], u64)>,
+}
+
+impl Seq {
     pub const fn new() -> Self {
-        Seq { dns: Vec::new(), pool: Vec::new(), site: None }
+        Seq { dns: Vec::new() }
     }
 
     /// The IPv4 address of `url`'s host: a literal as written, else the resolver (cached).
-    fn address<I: Io<Conn = C>>(&mut self, io: &mut I, url: &Url) -> Result<[u8; 4], Fail> {
+    fn address<I: Io>(&mut self, io: &mut I, url: &Url) -> Result<[u8; 4], Fail> {
         match url.host() {
             Some(Host::Ipv4(v)) => Ok(v.to_be_bytes()),
             Some(Host::Domain(d)) => {
@@ -196,24 +207,44 @@ impl<C> Seq<C> {
         }
     }
 
-    /// A parked socket for `origin`, freshest first (stale ones closed on the way).
-    pub fn take<I: Io<Conn = C>>(&mut self, io: &mut I, origin: &str) -> Option<C> {
-        let now = io.now();
-        self.pool.retain(|i| now.saturating_sub(i.at) < IDLE_MS); // dropping an Idle closes its socket
-        let k = self.pool.iter().rposition(|i| i.origin == origin)?;
-        Some(self.pool.remove(k).conn)
+}
+
+/// The parked sockets. What leaves it is given back, to be closed by the caller.
+pub struct Pool<C>(Vec<Idle<C>>);
+
+impl<C> Pool<C> {
+    pub const fn new() -> Self {
+        Pool(Vec::new())
     }
 
-    /// Park `conn` for `origin` — never past `PER_ORIGIN` for one origin (one is in flight while we fetch, so at most
-    /// `PER_ORIGIN - 1` wait) nor `POOL_MAX` overall (the oldest goes).
-    pub fn park<I: Io<Conn = C>>(&mut self, io: &mut I, origin: String, conn: C) {
-        if self.pool.iter().filter(|i| i.origin == origin).count() + 1 >= I::PER_ORIGIN {
-            return;
+    /// A parked socket for `origin`, freshest first, none that is stale.
+    pub fn take(&mut self, now: u64, origin: &str) -> Option<C> {
+        let k = self.0.iter().rposition(|i| i.origin == origin && now.saturating_sub(i.at) < IDLE_MS)?;
+        Some(self.0.remove(k).conn)
+    }
+
+    /// Park `conn` for `origin` — never past `per_origin` for one origin (one is in flight while we fetch, so at most
+    /// `per_origin - 1` wait) nor `POOL_MAX` overall (the oldest goes): the one to close.
+    pub fn park(&mut self, now: u64, origin: String, conn: C, per_origin: usize) -> Option<C> {
+        if self.0.iter().filter(|i| i.origin == origin).count() + 1 >= per_origin {
+            return Some(conn);
         }
-        if self.pool.len() >= POOL_MAX {
-            self.pool.remove(0);
-        }
-        self.pool.push(Idle { origin, conn, at: io.now() });
+        let old = if self.0.len() >= POOL_MAX { self.oldest() } else { None };
+        self.0.push(Idle { origin, conn, at: now });
+        old
+    }
+
+    pub fn oldest(&mut self) -> Option<C> {
+        if self.0.is_empty() { None } else { Some(self.0.remove(0).conn) }
+    }
+
+    /// The stale ones.
+    pub fn stale(&mut self, now: u64) -> Option<C> {
+        self.0.first().is_some_and(|i| now.saturating_sub(i.at) >= IDLE_MS).then(|| self.oldest()).flatten()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
     }
 }
 
@@ -222,12 +253,24 @@ fn origin_key(url: &Url, port: u16) -> String {
     alloc::format!("{}://{}:{}", url.scheme(), url.hostname(), port)
 }
 
-/// psl_core's site (registrable domain, or the host itself for an IP / a bare suffix) of `url`.
+/// The site of `url`: its scheme and psl_core's site (registrable domain, or the host itself for an IP / a bare suffix).
+/// AETHERLOAD (SR10731): the scheme counts, so `http://a.test` is another site than `https://a.test`; only the network has sites.
 pub fn site_of(url: &Url) -> Option<String> {
-    match url.host()? {
-        Host::Domain(d) => Some(String::from(psl_core::site_host(d))),
-        h => Some(alloc::format!("{}", h)),
+    if !is_net_scheme(url.scheme()) {
+        return None;
     }
+    let own = match url.host()? {
+        Host::Domain(d) => String::from(psl_core::site_host(d)),
+        h => alloc::format!("{}", h),
+    };
+    Some(alloc::format!("{}://{}", url.scheme(), own))
+}
+
+/// Whether `b` is `a` over `https` and nothing else: the same host, path and query, at each scheme's own port. Whoever can write the `http`
+/// answer chooses no more than that.
+fn twin(a: &Url, b: &Url) -> bool {
+    let own = |u: &Url, port| u.port_or_default() == Some(port);
+    a.scheme() == "http" && b.scheme() == "https" && own(a, 80) && own(b, 443) && a.hostname() == b.hostname() && a.pathname() == b.pathname() && a.search() == b.search()
 }
 
 fn connect_fail<I: Io>(e: i64) -> Fail {
@@ -235,7 +278,7 @@ fn connect_fail<I: Io>(e: i64) -> Fail {
 }
 
 /// One request for `url` (GET, top-level navigation) and its whole answer.
-fn hop<I: Io>(io: &mut I, seq: &mut Seq<I::Conn>, url: &Url, ctx: &I::Ctx) -> Result<(I::Resp, Hop<I::Issuer>), Fail> {
+fn hop<I: Io>(io: &mut I, seq: &mut Seq, url: &Url, ctx: &I::Ctx) -> Result<(I::Resp, Hop<I::Issuer>), Fail> {
     let tls = url.scheme() == "https";
     let port = url.port_or_default().unwrap_or(if tls { 443 } else { 80 });
     let req = io.request(url, tls, ctx).ok_or(fail("bad-request", 0))?;
@@ -244,10 +287,10 @@ fn hop<I: Io>(io: &mut I, seq: &mut Seq<I::Conn>, url: &Url, ctx: &I::Ctx) -> Re
     if !tls {
         let origin = origin_key(url, port);
         // A parked socket first; a reused one the server already closed fails before any answer: retry once, fresh.
-        if let Some(mut c) = seq.take(io, &origin) {
+        if let Some(mut c) = io.parked(&origin) {
             if let Ok((r, keep)) = io.exchange(&mut c, &req) {
                 if keep {
-                    seq.park(io, origin, c);
+                    io.park(origin, c);
                 }
                 return Ok((r, Hop { tls: 0, cipher: "", h2: false, reused: true, issuer: None }));
             }
@@ -255,7 +298,7 @@ fn hop<I: Io>(io: &mut I, seq: &mut Seq<I::Conn>, url: &Url, ctx: &I::Ctx) -> Re
         let mut c = io.connect(ip, port).map_err(connect_fail::<I>)?;
         let (r, keep) = io.exchange(&mut c, &req)?;
         if keep {
-            seq.park(io, origin, c);
+            io.park(origin, c);
         }
         return Ok((r, Hop { tls: 0, cipher: "", h2: false, reused: false, issuer: None }));
     }
@@ -279,8 +322,10 @@ pub struct Nav<R, V> {
     pub last: Option<Hop<V>>,
 }
 
-/// Fetch `url` (an absolute http/https URL) as a top-level navigation, following redirects.
-pub fn navigate<I: Io>(io: &mut I, seq: &mut Seq<I::Conn>, url: &str) -> Nav<I::Resp, I::Issuer> {
+/// Fetch `url` (an absolute http/https URL), asked for by `by`, following redirects. AETHERLOAD (SR10732): a chain that was once at another
+/// site than the asker's stays cross-site to its end, wherever it goes back to. SR10739: an address the person typed that is sent on to
+/// itself over `https` is still what they typed ([`twin`]).
+pub fn navigate<I: Io>(io: &mut I, seq: &mut Seq, by: &Asker, url: &str) -> Nav<I::Resp, I::Issuer> {
     let mut cur = match Url::parse(url) {
         Ok(u) if is_net_scheme(u.scheme()) => Ok(u),
         Ok(_) => Err(fail("not-http", 0)),
@@ -288,14 +333,19 @@ pub fn navigate<I: Io>(io: &mut I, seq: &mut Seq<I::Conn>, url: &str) -> Nav<I::
     };
     let mut hops = 0usize;
     let mut last: Option<Hop<I::Issuer>> = None;
+    let mut home = match by {
+        Asker::Person => cur.as_ref().ok().and_then(site_of),
+        Asker::Page(site) => site.clone(),
+    };
+    let mut cross_site = false;
     let out: Result<I::Resp, Fail> = loop {
         let u = match &cur {
             Ok(u) => u.clone(),
             Err(f) => break Err(*f),
         };
         let target_site = site_of(&u);
-        let cross_site = matches!((&seq.site, &target_site), (Some(a), Some(b)) if a != b);
-        let ctx = io.context(cross_site, target_site.clone());
+        cross_site |= target_site.is_none() || target_site != home;
+        let ctx = io.context(cross_site, target_site);
         let (r, h) = match hop(io, seq, &u, &ctx) {
             Ok(x) => x,
             Err(f) => break Err(f),
@@ -304,7 +354,6 @@ pub fn navigate<I: Io>(io: &mut I, seq: &mut Seq<I::Conn>, url: &str) -> Nav<I::
         io.store_cookies(&u, &r, &ctx);
         match io.next_hop(&r, &u) {
             None => {
-                seq.site = target_site;
                 cur = Ok(u);
                 break Ok(r);
             }
@@ -318,7 +367,9 @@ pub fn navigate<I: Io>(io: &mut I, seq: &mut Seq<I::Conn>, url: &str) -> Nav<I::
                 if hops > I::MAX_REDIRECTS {
                     break Err(fail("too-many-redirects", hops as i64));
                 }
-                seq.site = target_site; // the redirecting response's site is the next hop's site-for-cookies
+                if hops == 1 && *by == Asker::Person && twin(&u, &next) {
+                    home = site_of(&next);
+                }
                 cur = Ok(next);
             }
         }
@@ -352,7 +403,12 @@ mod tests {
         stale: Vec<u32>,
         /// Every answer redirects here (`Some(None)` = a redirect not followed).
         redirect: Option<Option<&'static str>>,
+        /// The redirects still to come, last first (then `redirect` answers).
+        chain: Vec<&'static str>,
+        /// What each hop's cookie context was told.
+        crossed: Vec<bool>,
         quiet_now: bool,
+        pool: Pool<u32>,
     }
 
     fn stub() -> Stub {
@@ -369,7 +425,10 @@ mod tests {
             keep: false,
             stale: Vec::new(),
             redirect: None,
+            chain: Vec::new(),
+            crossed: Vec::new(),
             quiet_now: false,
+            pool: Pool::new(),
         }
     }
 
@@ -390,6 +449,14 @@ mod tests {
             }
             self.t
         }
+        fn parked(&mut self, origin: &str) -> Option<u32> {
+            let t = self.now();
+            self.pool.take(t, origin)
+        }
+        fn park(&mut self, origin: String, c: u32) {
+            let t = self.now();
+            self.pool.park(t, origin, c, Self::PER_ORIGIN);
+        }
         fn resolve(&mut self, host: &str) -> Result<[u8; 4], i64> {
             self.log.push(format!("resolve {host}"));
             self.dns
@@ -402,6 +469,7 @@ mod tests {
         }
         fn context(&mut self, cross_site: bool, _partition: Option<String>) -> bool {
             self.log.push(String::from("context"));
+            self.crossed.push(cross_site);
             cross_site
         }
         fn request(&mut self, url: &Url, _tls: bool, _ctx: &bool) -> Option<String> {
@@ -438,6 +506,9 @@ mod tests {
         }
         fn next_hop(&mut self, _r: &u16, _url: &Url) -> Option<Result<Url, ()>> {
             self.log.push(String::from("next_hop"));
+            if let Some(to) = self.chain.pop() {
+                return Some(Ok(Url::parse(to).unwrap()));
+            }
             match self.redirect? {
                 Some(to) => Some(Ok(Url::parse(to).unwrap())),
                 None => Some(Err(())),
@@ -445,8 +516,8 @@ mod tests {
         }
     }
 
-    fn go(s: &mut Stub, seq: &mut Seq<u32>, url: &str) -> Nav<u16, &'static str> {
-        navigate(s, seq, url)
+    fn go(s: &mut Stub, seq: &mut Seq, url: &str) -> Nav<u16, &'static str> {
+        navigate(s, seq, &Asker::Person, url)
     }
 
     fn why(n: &Nav<u16, &'static str>) -> Option<(&'static str, i64)> {
@@ -464,7 +535,6 @@ mod tests {
         let h = n.last.as_ref().unwrap();
         assert_eq!((h.tls, h.cipher, h.h2, h.reused, h.issuer), (0, "", false, false, None));
         assert_eq!(s.log, vec!["context", "request a.test", "now", "resolve a.test", "now", "connect 10.0.0.1:80", "exchange #1", "now", "cookies", "next_hop"]);
-        assert_eq!(seq.site.as_deref(), Some("a.test"));
 
         let mut s = stub();
         let mut seq = Seq::new();
@@ -510,20 +580,48 @@ mod tests {
             let n = go(&mut s, &mut seq, url);
             assert_eq!(why(&n), want, "{name}");
         }
-        // The redirect loop: 20 hops followed, the 21st refused; the cookie site follows the redirecting answer.
+        // The redirect loop: 20 hops followed, the 21st refused.
         let mut s = stub();
         s.redirect = Some(Some("http://c.test/"));
         let mut seq = Seq::new();
         let n = go(&mut s, &mut seq, "http://a.test/");
         assert_eq!(n.hops, 21);
         assert_eq!(s.log.iter().filter(|l| l.starts_with("request")).count(), 21);
-        assert_eq!(seq.site.as_deref(), Some("c.test"));
         assert!(n.cur.is_ok());
         // A parse failure is the final URL's failure too (the wire shows the URL as typed).
         let mut s = stub();
         let n = go(&mut s, &mut Seq::new(), "http://[");
         assert_eq!(n.cur.err(), Some(fail("bad-url", 0)));
         assert!(n.last.is_none() && s.log.is_empty());
+    }
+
+    /// AETHERLOAD (SR10731, SR10732, SR10733): what each hop is told, by who asks and by where the chain has been.
+    #[test]
+    fn aetherload_cross_site_kat() {
+        let page = |u: &str| Asker::Page(site_of(&Url::parse(u).unwrap()));
+        let (bank, evil) = ("https://www.bank.test/x", "https://evil.test/");
+        let rows: Vec<(&str, Asker, &str, Vec<&'static str>, Vec<bool>)> = vec![
+            ("typed", Asker::Person, bank, vec![], vec![false]),
+            ("typed, sent on", Asker::Person, bank, vec!["https://other.test/"], vec![false, true]),
+            ("typed http, sent to https", Asker::Person, "http://bank.test/", vec!["https://bank.test/"], vec![false, false]),
+            ("typed http, sent to another place over https", Asker::Person, "http://bank.test/", vec!["https://bank.test/pay"], vec![false, true]),
+            ("typed http, sent to another name over https", Asker::Person, "http://bank.test/", vec!["https://www.bank.test/"], vec![false, true]),
+            ("typed http, sent there late", Asker::Person, "http://bank.test/", vec!["http://bank.test/a", "https://bank.test/a"], vec![false, false, true]),
+            ("a link over http, sent to https", page("http://bank.test/"), "http://bank.test/", vec!["https://bank.test/"], vec![false, true]),
+            ("a link of the site", page("https://bank.test/"), bank, vec!["https://login.bank.test/"], vec![false, false]),
+            ("a link of the site, away and back", page(bank), bank, vec!["https://evil.test/", "https://bank.test/act"], vec![false, true, true]),
+            ("a link of the site over http", page("http://bank.test/"), bank, vec![], vec![true]),
+            ("a link of another site", page(evil), bank, vec!["https://bank.test/b"], vec![true, true]),
+            ("a link of a page of the volume", Asker::Page(None), bank, vec!["https://bank.test/b"], vec![true, true]),
+        ];
+        for (name, by, url, mut chain, want) in rows {
+            let mut s = stub();
+            chain.reverse();
+            s.chain = chain;
+            navigate(&mut s, &mut Seq::new(), &by, url);
+            assert_eq!(s.crossed, want, "{name}");
+        }
+        assert_eq!(site_of(&Url::parse("file:///system/doc/welcome.html").unwrap()), None);
     }
 
     #[test]
@@ -635,15 +733,15 @@ mod tests {
         go(&mut s, &mut seq, "https://b.test/");
         go(&mut s, &mut seq, "https://b.test/");
         assert_eq!(s.log.iter().filter(|l| l.starts_with("connect")).count(), 2);
-        assert!(seq.pool.is_empty());
+        assert_eq!(s.pool.len(), 0);
         // The per-origin cap: at most PER_ORIGIN - 1 wait.
         let mut s = stub();
         s.quiet_now = true;
-        let mut seq: Seq<u32> = Seq::new();
         for c in 0..10 {
-            seq.park(&mut s, String::from("http://a.test:80"), c);
+            s.park(String::from("http://a.test:80"), c);
         }
-        assert_eq!(seq.pool.len(), <Stub as Io>::PER_ORIGIN - 1);
+        assert_eq!(s.pool.len(), <Stub as Io>::PER_ORIGIN - 1);
+        assert_eq!((s.pool.stale(s.t + IDLE_MS - 1), s.pool.stale(s.t + IDLE_MS)), (None, Some(0)));
     }
 
     #[test]

@@ -4,7 +4,7 @@
 // AETHERNET (LEDGER SR110): Aether's pages off the NETWORK — `http://` and `https://` on the image. CODEX §2: Aether
 // owns the Web; seam `shared-core` (every rule below is a shared no_std core's, linked; this file only sequences them).
 //
-// MECHANISM (one navigation, `fetch(url)`):
+// MECHANISM (one navigation, `Worker::fetch_page`, on a worker thread: AETHERLOAD SR10735):
 // 1. URL — `http_core::url` (= html_core::url, URLCORE SR87, the one WHATWG parser). Only http/https; IPv6 refused.
 // 2. NAME — `vein_ring3::net::resolve` = SYS_RESOLVE (57, una-abi), the kernel resolver over the DHCP-leased DNS
 //    (netring3.rs → smolnet::resolve on x86; aarch64 answers -ENODEV until the NET6 resolver is bound, owed there).
@@ -38,12 +38,12 @@
 //    core's credential rule holds (cookies recomputed by the jar for the new URL; no Authorization is ever sent).
 // 9. CONNECTIONS — plain-HTTP keep-alive sockets are parked per origin and reused; at most `MAX_PER_ORIGIN` (=
 //    `http_core::MAX_H1_PER_ORIGIN`, the no_std const the host pool reads too — ONE limit, NETDEBT2 SR113) are
-//    open to one origin, idle ones dropped after `IDLE_MS`. A TLS session lives inside `with_session`'s closure, so an
+//    open to one origin, and `sockets::SOCKETS` in all (sockets.rs says when parked ones are closed). A TLS session lives inside `with_session`'s closure, so an
 //    https request is one connection with `Connection: close`.
 //
 // SECURITY POLICY (SR86 AETHERORIGIN). Its CORS / CSP / mixed-content / SRI / Referrer modules live in
 // handlers/aether/src/security (std, host-only) and are not linked here. This program runs no script and fetches two kinds of
-// sub-resource, pictures and the page's icon; main.rs `subresource` decides for both, and its rule is [`fetch_sub`]
+// sub-resource, pictures and the page's icon; parts.rs `one` fetches both, and its rule is [`Worker::fetch_sub`]
 // (FONTSIZE, SR10610): what a page that came over `https` holds is asked for over `https` or not at all. The parts of SR86 that live in the shared cores ARE the ones used: the RFC 6265bis jar (cookie.rs) and the
 // redirect credential rule (redirect.rs). Nothing is re-implemented here, so there is no second switch.
 //
@@ -58,28 +58,36 @@
 // stub: the answer cache, the keep-alive pool, the hop order, the redirect count and the `reason=` words live there; this
 // file implements its `Io` over vein_ring3 + http_core (the `Elf` below) and writes the wire line from its `Nav`.
 
+use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use http_core::cookie::{CookieContext, CookieJar};
+use http_core::cookie::{parse_set_cookie, CookieContext, CookieJar};
 use http_core::encoding::{self, Coding};
 use http_core::h1::{self, BodyDecoder};
 use http_core::h2::H2Conn;
 use http_core::url::Url;
 use http_core::{redirect, Conn, Headers};
 use vein_core::client::Transport as VeinTransport;
-use vein_core::prefs::Verify;
 use vein_ring3::net::{Tcp, ECANCELED};
+use vein_ring3::tls::TlsContext;
+use tls_core::x509::TrustStore;
+use tls_core::CryptoProvider;
 
-use crate::sys::now_ms;
+use crate::parts::{self, Host};
+use crate::pdf::Got;
+use crate::sockets::{self, Permit, Sock, BUSY, EMFILE, ENFILE};
+use crate::thread::{self, Lock, WORKERS};
 use crate::Line;
 
 // AETHERLIB (SR193): the sequencer's model — the bytes the host test drives (handlers/aether/src/net/fetchseq.rs).
 #[allow(dead_code)]
 #[path = "../../../../handlers/aether/src/net/fetchseq.rs"]
-mod fetchseq;
+pub(crate) mod fetchseq;
 use fetchseq::{fail, Fail, Gate, Session};
+pub use fetchseq::Asker;
 // AETHER-ELF-FILE-REACH (SR10590): what a page's or the person's address resolves to, host-tested the same way.
 #[path = "../../../../handlers/aether/src/net/pageaddr.rs"]
 mod pageaddr;
@@ -110,39 +118,172 @@ pub fn arg_url() -> Option<String> {
     if pageaddr::opens_at_launch(u) { Some(String::from(u)) } else { None }
 }
 
-// ---- state (one thread: the program's) ----------------------------------------------------------------------
+// ---- state --------------------------------------------------------------------------------------------------
 
+/// What one thread fetches with. AETHERLOAD (SR10730): each worker has one for its life ([`Worker::take`]). The window's thread has none:
+/// it fetches nothing (SR10735).
 struct Net {
-    tls: Option<vein_ring3::TlsSetup>,
-    jar: CookieJar,
-    /// AETHERLIB (SR193): the answer cache, the parked sockets and the last page's site (the site-for-cookies of the
-    /// next navigation) — the model's state.
-    seq: fetchseq::Seq<Tcp>,
-    /// PDF4KERNEL (rmbp-ledger B999): the last navigation's final `Content-Type` (None after a failure) — what `load`'s
-    /// PDF branch (`pdf::take`) reads for a network page.
-    ctype: Option<String>,
-    /// FONTSIZE (SR10610): the hosts and ports that gave the parts of the page no answer, and the code ([`new_page`] clears it).
-    dead: Vec<(String, u16, i64)>,
+    /// The cryptography, with a random source of its own (a `RefCell`): made on a worker's first https fetch, and never another thread's.
+    crypto: Option<Box<dyn CryptoProvider>>,
+    /// AETHERLIB (SR193): the answer cache — the model's state.
+    seq: fetchseq::Seq,
 }
 
-static mut NET: Option<Net> = None;
-
-fn state() -> &'static mut Net {
-    // SAFETY: AETHER.ELF is single-threaded and nothing here re-enters `state` while a borrow is live (the tick hook
-    // reads only `DEADLINE`).
-    unsafe { (*core::ptr::addr_of_mut!(NET)).get_or_insert_with(|| Net { tls: None, jar: CookieJar::new(), seq: fetchseq::Seq::new(), ctype: None, dead: Vec::new() }) }
+/// A provider of the product's cryptography; `None` without entropy, or built without it (as the host's test is).
+#[allow(unexpected_cfgs)] // the feature is this program's, which the host's test is not
+fn crypto() -> Option<Box<dyn CryptoProvider>> {
+    #[cfg(feature = "cryptocore")]
+    return vein_ring3::provider::product().ok();
+    #[cfg(not(feature = "cryptocore"))]
+    None
 }
 
-static DEADLINE: AtomicU64 = AtomicU64::new(0);
+/// The certificate store: read by all threads, written by none. AETHERLOAD (SR10737): there is one, because it may take 12 MiB (with
+/// the staged intermediates) of the program's 64. Or the reader's errno when there is none.
+type Trust = Result<Arc<TrustStore>, i64>;
 
-/// vein_ring3's wait hook: false (→ ECANCELED) once the navigation's deadline has passed.
+/// A store once loaded, or that the volume has none (-ENOENT), holds until the program ends; after any other answer, a busy volume's say,
+/// the next https fetch reads again. With `false` its intermediates could not be read: the store serves, and the next page reads again.
+static TRUST: Lock<Option<(Trust, bool)>> = Lock::new(None);
+/// What it takes of the heap, for the pictures' budget (parts.rs): what the heap grew by, because the blocks its files were read into serve
+/// nothing but requests of their own size afterwards (heap.rs).
+pub static TRUST_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// The store: loaded once, by a worker when the program starts ([`Worker::warm`]); an https fetch before that waits for it here. The
+/// window's thread never does.
+/// `page`: it is for a page, and not for a part of one.
+fn trust(p: &dyn CryptoProvider, page: bool) -> Trust {
+    trust_by(page, || {
+        use vein_ring3::trust::{self, INTERS_MAX, INTERS_PATH, ROOTS_MAX, ROOTS_PATH};
+        // `vein_ring3::trust::load`'s files and rules, in less memory: with that one the heap grew by 41 MiB for the same store.
+        let (mut s, _) = trust::parse(&whole(ROOTS_PATH, ROOTS_MAX)?).map_err(|f| f.errno())?;
+        let all = match whole(INTERS_PATH, INTERS_MAX) {
+            Ok(text) => {
+                pool(&mut s, core::str::from_utf8(&text).unwrap_or(""));
+                true
+            }
+            Err(una_abi::ENOENT) => true,
+            Err(e) => {
+                Line::new(b":: AETHER: trust inters=unread code=").dec(e).put(b" -> no intermediate pool until the next page ::").wire();
+                false
+            }
+        };
+        s.ct = trust::load_ct(p);
+        Ok((s, all))
+    })
+}
+
+/// The certificates of `text` into the store's untrusted pool, one after the other, so that their bytes are never all there twice.
+fn pool(s: &mut TrustStore, text: &str) {
+    let _ = s.intermediates.try_reserve_exact(text.matches("-----BEGIN CERTIFICATE-----").count());
+    for one in text.split_inclusive("-----END CERTIFICATE-----") {
+        s.add_intermediates_pem(one);
+    }
+}
+
+/// The file whole, or the refusal, in one buffer of its size (`read_whole` takes a second one of twice that for the last piece, QUEUE
+/// WHOLEREAD2).
+fn whole(path: &str, max: usize) -> Result<Vec<u8>, i64> {
+    use vein_ring3::files;
+    let size = match files::stat(path.as_bytes()) {
+        Ok(s) if s.kind == 0 && s.size <= max as u64 => s.size as usize,
+        _ => return files::read_whole(path.as_bytes(), max),
+    };
+    let mut v = Vec::new();
+    v.try_reserve_exact(size).map_err(|_| una_abi::ENOMEM)?;
+    v.resize(size, 0);
+    let n = files::read_whole_into(path.as_bytes(), &mut v)?;
+    v.truncate(n);
+    Ok(v)
+}
+
+fn trust_by(page: bool, load: impl FnOnce() -> Result<(TrustStore, bool), i64>) -> Trust {
+    let mut at = TRUST.lock();
+    if let Some((t, all)) = &*at {
+        if *all || !page {
+            return t.clone();
+        }
+    }
+    let (t0, room) = (clock(), parts::alone());
+    // (live, live and free)
+    let heap = || {
+        let live = crate::HEAP.usage().0;
+        (live, live + crate::HEAP.spare())
+    };
+    let was = heap();
+    let (t, all): (Trust, bool) = match load() {
+        Ok((s, all)) => (Ok(Arc::new(s)), all),
+        Err(e) => (Err(e), true),
+    };
+    // What another worker's fetch took meanwhile is counted too: a few MiB at most, on the safe side.
+    let now = heap();
+    let (live, grown) = (now.0.saturating_sub(was.0) as u64, now.1.saturating_sub(was.1) as u64);
+    TRUST_BYTES.fetch_max(live.max(grown), Ordering::Relaxed);
+    drop(room);
+    let (roots, inters) = t.as_ref().map_or((0, 0), |s| (s.anchors.len(), s.intermediates.len()));
+    let mut l = Line::new(b":: AETHER: trust roots=");
+    l.dec(roots as i64).put(b" inters=").dec(inters as i64).put(b" kib=").dec(live as i64 / 1024).put(b" grown=").dec(grown as i64 / 1024).put(b" peak=").dec(crate::HEAP.usage().1 as i64 / 1024).put(b" ms=").dec(clock().saturating_sub(t0) as i64).put(b" code=").dec(*t.as_ref().err().unwrap_or(&0)).put(b" ::");
+    l.wire();
+    match (&t, &*at) {
+        (Err(_), Some((old, _))) => return old.clone(), // the one without its intermediates still serves
+        (Ok(_) | Err(una_abi::ENOENT), _) => *at = Some((t.clone(), all)),
+        _ => {}
+    }
+    t
+}
+
+/// The code of a page that needs the certificate store when there is none to be had; no errno.
+pub const NO_STORE: i64 = -10_001;
+
+/// The code of a lookup that found no free place in the kernel for [`LOOKUP_MS`]; no errno (-EAGAIN is a page's that got no thread).
+pub const NO_LOOKUP: i64 = -10_002;
+const LOOKUP_MS: u64 = if cfg!(test) { 300 } else { 10_000 };
+
+/// What the browser says of a page of the network that failed with `code`: the heading, the sentence, and what stands before the address on
+/// the status line. Wording for the owner. Each is what is known and no more. The kernel tells a program that has all it may have ([`EMFILE`]) from
+/// a machine that is full ([`ENFILE`]) and from no network; [`BUSY`] is this program's own count. `None`: only the code is known.
+pub fn why(code: i64) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match code {
+        ENFILE => ("No connection is free", "every network connection this computer has is taken. Closing Aether, or another program that uses the network, frees some.", "no connection is free: "),
+        EMFILE | BUSY => ("No connection is free", "Aether's own connections are all in use by other pages. Close one of them, or wait until it is loaded, and try again.", "no connection is free: "),
+        NO_LOOKUP => ("Not looked up", "its name could not be looked up just now, because too many names are being looked up. Try again in a moment.", "not looked up: "),
+        una_abi::ENODEV => ("No network", "this computer is not connected to a network: the network cable is not connected, or there is no network adapter that works, or the network gave no address.", "no network: "),
+        NO_STORE => ("Cannot check who this is", "the list of certificate authorities this computer trusts is missing or could not be read, and without it no https page is opened.", "no certificates: "),
+        una_abi::ENOENT => ("Not found", "the lookup of its name failed. There is no such name, or the network gave no answer.", "not found: "),
+        _ => return None,
+    })
+}
+
+/// The cookies, for every thread: taken for the reading of a request's and for the storing of an answer's.
+static JAR: Lock<Option<CookieJar>> = Lock::new(None);
+/// The answer caches of the workers that left.
+static SPARE: Lock<Vec<fetchseq::Seq>> = Lock::new(Vec::new());
+
+/// When each worker's fetch ends, by its slot.
+static ENDS: [AtomicU64; WORKERS] = [const { AtomicU64::new(0) }; WORKERS];
+
+fn end() -> &'static AtomicU64 {
+    &ENDS[thread::me().unwrap_or(0)]
+}
+
+/// Milliseconds since boot; on a host, where the program's clock stands still, the host's own.
+#[cfg(not(test))]
+pub use crate::sys::now_ms as clock;
+#[cfg(test)]
+pub fn clock() -> u64 {
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+/// vein_ring3's wait hook, one for all threads: false (→ ECANCELED) once this worker's fetch has passed its deadline, what it fetches is
+/// no longer wanted, or the program ends. The window's thread waits for nothing.
 fn tick() -> bool {
     has_time()
 }
 
-/// Whether the load under way may go on.
+/// Whether the load this worker has under way may go on: its own time, and nobody else's (SR10656).
 pub fn has_time() -> bool {
-    now_ms() < DEADLINE.load(Ordering::Relaxed)
+    !thread::ended() && clock() < end().load(Ordering::Relaxed) && thread::me().is_some_and(parts::may_wait)
 }
 
 // ---- failure ----------------------------------------------------------------------------------------------
@@ -186,9 +327,9 @@ struct Resp {
 
 /// The longest PDF taken off the network, onto the disk, and the most that all of them there take together (`spool::Own`).
 pub const SPOOL_MAX: u64 = 512 << 20;
-/// All of its loading ends inside this; no byte for [`FETCH_MS`] ends it sooner. (Aether answers nothing meanwhile: QUEUE
-/// PDFNETPROGRESS.)
-const SPOOL_MS: u64 = 120_000;
+/// All of its loading ends inside this; no byte for [`FETCH_MS`] ends it sooner. (What came is not
+/// shown meanwhile: QUEUE PDFNETPROGRESS.)
+const SPOOL_MS: u64 = if cfg!(test) { 5_000 } else { 120_000 };
 
 /// What this navigation does with a PDF longer than [`BODY_MAX`], and what became of it.
 #[derive(Default)]
@@ -229,7 +370,7 @@ impl<'a> Body<'a> {
     fn add(&mut self, chunk: Vec<u8>) -> Result<(), Fail> {
         if self.long.may && self.whole && self.is_pdf() {
             // It is coming in: longer than a page may take, not for ever.
-            DEADLINE.store((now_ms() + FETCH_MS).min(self.long.began + SPOOL_MS), Ordering::Relaxed);
+            end().store((clock() + FETCH_MS).min(self.long.began + SPOOL_MS), Ordering::Relaxed);
         }
         let len = self.kept.len() + chunk.len();
         if self.long.file.is_none() && len <= BODY_MAX {
@@ -247,10 +388,7 @@ impl<'a> Body<'a> {
             if said > SPOOL_MAX {
                 return Err(fail("pdf-too-large", una_abi::E2BIG));
             }
-            let f = self.long.file.insert(crate::pdf::Volume::spool().map_err(|why| fail(why, una_abi::EIO))?);
-            if said > f.most() {
-                return Err(fail("pdf-no-room", una_abi::E2BIG));
-            }
+            self.long.file = Some(crate::pdf::Volume::spool(said).map_err(|why| fail(why, if why == "pdf-no-room" { una_abi::E2BIG } else { una_abi::EIO }))?);
             let mut kept = core::mem::take(&mut self.kept);
             self.write(&mut kept)?;
         }
@@ -279,11 +417,18 @@ impl<'a> Body<'a> {
         if len > SPOOL_MAX {
             return Err(fail("pdf-too-large", una_abi::E2BIG));
         }
-        if len > f.most() {
+        if !f.room(len) {
             return Err(fail("pdf-no-room", una_abi::E2BIG));
         }
         // Still busy when the load's time ends: that is slow, not full.
-        f.append(b, &mut self.req).map_err(|e| fail(if e == una_abi::EAGAIN { "timeout" } else { "pdf-disk" }, e))
+        f.append(b, &mut self.req).map_err(|e| {
+            let why = match e {
+                una_abi::EAGAIN => "timeout",
+                una_abi::EACCES => "pdf-no-write", // a FAT root takes no person's files
+                _ => "pdf-disk",
+            };
+            fail(why, e)
+        })
     }
 
     /// The body, or its failure told to the page that stands in for a PDF.
@@ -292,6 +437,9 @@ impl<'a> Body<'a> {
         if self.long.file.is_some() {
             let mut rest = core::mem::take(&mut self.kept);
             r = r.and_then(|()| self.write(&mut rest));
+            if let (Ok(()), Some(f)) = (&r, &self.long.file) {
+                f.whole();
+            }
         }
         r.map(|()| self.kept).inspect_err(|f| {
             self.long.file = None;
@@ -302,6 +450,7 @@ impl<'a> Body<'a> {
                 "pdf-too-large" => "net-over-cap",
                 "pdf-no-room" => "net-no-room",
                 "pdf-no-home" => "net-no-home",
+                "pdf-no-write" => "net-no-write",
                 "pdf-disk" => "net-disk",
                 "timeout" => "net-timeout",
                 _ => "net-lost",
@@ -373,48 +522,155 @@ struct Req {
 
 /// `fetchseq::Io` over vein_ring3 (sockets, SYS_RESOLVE, TLS) and http_core (framing, the jar, the redirect rule).
 struct Elf<'a> {
-    tls: &'a mut Option<vein_ring3::TlsSetup>,
-    jar: &'a mut CookieJar,
-    /// FONTSIZE (SR10610): set when what is fetched is a part of a page ([`fetch_sub`]).
+    crypto: &'a mut Option<Box<dyn CryptoProvider>>,
+    trust: Option<Arc<TrustStore>>,
+    at: Contact,
+    /// SR10656: what becomes of a PDF too long to hold; this load's own.
+    long: Long,
+}
+
+/// The host a fetch speaks to, and for whom.
+struct Contact {
+    /// FONTSIZE (SR10610): set when what is fetched is a part of a page ([`Worker::fetch_sub`]).
     sub: Option<Sub>,
-    dead: &'a mut Vec<(String, u16, i64)>,
     /// The host and port asked, until an answer came.
     asking: Option<(String, u16)>,
-    long: Long,
+    /// AETHERLOAD (SR10730): this is the page's first contact with it: the other workers wait for what it finds.
+    trying: bool,
+    /// It took the request: what goes wrong from here is not the host's silence.
+    reached: bool,
 }
 
 /// FONTSIZE (SR10610): the page a picture or an icon is fetched for.
 struct Sub {
+    /// The page's number (parts.rs), which knows the hosts it asked.
+    page: u64,
     /// The page came over `https`: no hop leaves it.
     secure: bool,
     /// The page's site, which decides what cookies go; a page of the volume has none.
     site: Option<String>,
 }
 
-impl Elf<'_> {
-    /// A host that gave the page's parts no answer once is not asked again for that page.
-    fn refused(&self) -> Result<(), i64> {
-        let gone = self.dead.iter().find(|d| self.asking.as_ref().is_some_and(|a| a.0 == d.0 && a.1 == d.1));
-        match gone {
-            Some(d) if self.sub.is_some() => Err(d.2),
-            _ => Ok(()),
+impl Contact {
+    /// A host that gave the page's parts no answer once is not asked again for that page; while one worker tries it, the others wait.
+    fn refused(&mut self) -> Result<(), i64> {
+        let (Some(sub), Some(at)) = (&self.sub, &self.asking) else { return Ok(()) };
+        while !self.trying {
+            match parts::host(sub.page, at) {
+                None => self.trying = true,
+                Some(Host::There) => break,
+                Some(Host::Gone(code)) => return Err(code),
+                Some(Host::Trying) if tick() => crate::sys::sleep_ms(10),
+                Some(Host::Trying) => return Err(ECANCELED),
+            }
+        }
+        Ok(())
+    }
+
+    /// The host took the connection (and, for TLS, the handshake).
+    fn reached(&mut self) {
+        self.reached = true;
+        if core::mem::take(&mut self.trying) {
+            self.found(Some(Host::There));
+        }
+    }
+
+    fn found(&self, h: Option<Host>) {
+        if let (Some(sub), Some(at)) = (&self.sub, &self.asking) {
+            parts::host_is(sub.page, at, h);
+        }
+    }
+
+    /// A socket's permit. A page's document goes before what other pages hold.
+    fn permit(&self) -> Result<Permit, i64> {
+        sockets::permit(parts::rank, tick)
+    }
+
+    /// `f` asks the kernel for a socket: one that this program may not have more of, or that the machine has none of, is waited for,
+    /// [`sockets::WAIT_MS`] at most.
+    fn patient<T>(&self, mut f: impl FnMut() -> Result<T, i64>) -> Result<T, i64> {
+        let till = clock() + sockets::WAIT_MS;
+        loop {
+            match f() {
+                Err(e @ (EMFILE | ENFILE)) => {
+                    if clock() >= till || !tick() {
+                        return Err(e);
+                    }
+                    crate::sys::sleep_ms(50);
+                }
+                r => return r,
+            }
+        }
+    }
+
+    /// `f` looks a name up, with a permit. The kernel gives one program 2 lookups at a time (SR10746) and says -EAGAIN when it waited
+    /// about 2 s in vain for one; nothing was asked of the network. It is asked again for [`LOOKUP_MS`], within what the page may take; then the
+    /// answer is [`NO_LOOKUP`]. No permit is held between. Parts of pages and the pages of tabs in the back have one of the two
+    /// together, so that names nobody answers for never hold up the tab on view.
+    fn lookup(&self, mut f: impl FnMut() -> Result<[u8; 4], i64>) -> Result<[u8; 4], i64> {
+        let _turn = Turn::take()?;
+        let till = clock() + LOOKUP_MS;
+        loop {
+            let r = {
+                let _one = self.permit()?;
+                f()
+            };
+            if r != Err(una_abi::EAGAIN) {
+                return r;
+            }
+            if clock() >= till || !tick() {
+                return Err(NO_LOOKUP);
+            }
+            crate::sys::sleep_ms(100);
+            #[cfg(test)]
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
 
     /// `f` connects: for a part of a page, in [`SUB_CONNECT_MS`] at most.
     fn connecting<T>(&self, f: impl FnOnce() -> T) -> T {
-        let end = DEADLINE.load(Ordering::Relaxed);
+        let (at, whole) = (end(), end().load(Ordering::Relaxed));
         if self.sub.is_some() {
-            DEADLINE.store(end.min(now_ms() + SUB_CONNECT_MS), Ordering::Relaxed);
+            at.store(whole.min(clock() + SUB_CONNECT_MS), Ordering::Relaxed);
         }
         let r = f();
-        DEADLINE.store(end, Ordering::Relaxed);
+        at.store(whole, Ordering::Relaxed);
         r
     }
 }
 
+/// The one lookup that everything has under way together which the tab on view does not wait for.
+struct Turn(());
+static TURN: AtomicBool = AtomicBool::new(false);
+
+impl Turn {
+    /// `None`: the tab on view waits for this one, which needs none. [`BUSY`]: what this worker does is over before it came.
+    fn take() -> Result<Option<Turn>, i64> {
+        loop {
+            if parts::rank() == sockets::FRONT {
+                return Ok(None);
+            }
+            if !TURN.swap(true, Ordering::Acquire) {
+                return Ok(Some(Turn(())));
+            }
+            if !tick() {
+                return Err(BUSY);
+            }
+            crate::sys::sleep_ms(10);
+            #[cfg(test)]
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        TURN.store(false, Ordering::Release);
+    }
+}
+
 impl fetchseq::Io for Elf<'_> {
-    type Conn = Tcp;
+    type Conn = Sock;
     type Req = Req;
     type Resp = Resp;
     type Ctx = CookieContext;
@@ -426,29 +682,41 @@ impl fetchseq::Io for Elf<'_> {
     const PER_ORIGIN: usize = MAX_PER_ORIGIN;
 
     fn now(&mut self) -> u64 {
-        now_ms()
+        clock()
+    }
+
+    fn parked(&mut self, origin: &str) -> Option<Sock> {
+        sockets::parked(origin)
+    }
+
+    fn park(&mut self, origin: String, s: Sock) {
+        sockets::park(origin, s, MAX_PER_ORIGIN);
     }
 
     fn resolve(&mut self, host: &str) -> Result<[u8; 4], i64> {
-        self.refused()?;
-        vein_ring3::net::resolve(host)
+        self.at.refused()?;
+        self.at.lookup(|| vein_ring3::net::resolve(host))
     }
 
-    fn connect(&mut self, ip: [u8; 4], port: u16) -> Result<Tcp, i64> {
-        self.refused()?;
-        self.connecting(|| Tcp::connect(ip, port))
+    fn connect(&mut self, ip: [u8; 4], port: u16) -> Result<Sock, i64> {
+        self.at.reached = false; // a parked socket may have failed before
+        self.at.refused()?;
+        let permit = self.at.permit()?;
+        let tcp = self.at.patient(|| self.at.connecting(|| Tcp::connect(ip, port)))?;
+        Ok(Sock::new(Some(tcp), permit))
     }
 
     fn context(&mut self, cross_site: bool, partition: Option<String>) -> CookieContext {
-        match &self.sub {
+        match &self.at.sub {
             None => CookieContext { cross_site, top_level_navigation: true, safe_method: true, partition },
             // FONTSIZE (SR10610): `partition` is the site of the address asked; a part of a page is no navigation.
-            Some(s) => CookieContext { cross_site: partition.is_none() || partition != s.site, top_level_navigation: false, safe_method: true, partition: s.site.clone() },
+            Some(s) => CookieContext { cross_site, top_level_navigation: false, safe_method: true, partition: s.site.clone() },
         }
     }
 
     fn request(&mut self, url: &Url, tls: bool, ctx: &CookieContext) -> Option<Req> {
-        self.asking = Some((url.hostname(), url.port_or_default().unwrap_or(if tls { 443 } else { 80 })));
+        self.at.asking = Some((url.hostname(), url.port_or_default().unwrap_or(if tls { 443 } else { 80 })));
+        self.at.reached = false;
         let mut target = url.pathname();
         if target.is_empty() {
             target.push('/');
@@ -460,14 +728,16 @@ impl fetchseq::Io for Elf<'_> {
         let _ = h.set("Accept-Encoding", encoding::ACCEPT_ENCODING);
         let _ = h.set("Connection", if tls { "close" } else { "keep-alive" });
         let unix = vein_ring3::sys::unix_time().unwrap_or(0);
-        if let Some(c) = self.jar.cookie_header_in(url, unix, true, ctx) {
+        if let Some(c) = JAR.lock().get_or_insert_with(CookieJar::new).cookie_header_in(url, unix, true, ctx) {
             let _ = h.set("Cookie", &c);
         }
         let head = h1::encode_request_head("GET", &target, &url.host_str(), &h, None).ok()?;
         Some(Req { head, target, h })
     }
 
-    fn exchange(&mut self, c: &mut Tcp, req: &Req) -> Result<(Resp, bool), Fail> {
+    fn exchange(&mut self, c: &mut Sock, req: &Req) -> Result<(Resp, bool), Fail> {
+        let c = c.tcp.as_mut().ok_or(fail("io", una_abi::EIO))?;
+        self.at.reached();
         exchange(c, &req.head, false, &mut self.long).map(|r| {
             let keep = r.keep;
             (r, keep)
@@ -475,27 +745,36 @@ impl fetchseq::Io for Elf<'_> {
     }
 
     fn tls_ready(&mut self) -> Result<(), Gate> {
-        if self.tls.is_none() {
-            *self.tls = Some(vein_ring3::TlsSetup::load()); // VEINTLS: provider, /system/trust/roots.pem, the CT list — once
+        if self.crypto.is_none() {
+            *self.crypto = crypto();
         }
-        let setup = self.tls.as_ref().ok_or(Gate::NoContext)?;
-        match setup.verify() {
-            Verify::Ready => {}
-            Verify::NoProvider => return Err(Gate::NoProvider),
-            Verify::NoTrustStore | Verify::TrustUnreadable => return Err(Gate::NoTrustStore(setup.trust_fail.map_or(0, |f| f.errno()))), // BUSYACCOUNTS (SR10241): the gate carries the reader's errno, so an unreadable store already says so
-            Verify::NoClock => return Err(Gate::NoClock(una_abi::EAGAIN)),
+        let p = self.crypto.as_deref().ok_or(Gate::NoProvider)?;
+        // Loading the store is no wait for the network: neither the fetch's time nor the page's runs.
+        let (t0, page) = (clock(), self.at.sub.as_ref().map(|s| s.page));
+        page.inspect(|id| parts::waits(*id, false));
+        let t = trust(p, self.at.sub.is_none()); // VEINTLS: /system/trust/roots.pem, the intermediates, the CT list
+        page.inspect(|id| parts::waits(*id, true));
+        end().fetch_add(clock().saturating_sub(t0), Ordering::Relaxed);
+        // `vein_ring3::TlsSetup::verify`'s order: the provider, the store, the clock.
+        self.trust = Some(t.map_err(Gate::NoTrustStore)?); // BUSYACCOUNTS (SR10241): the gate carries the reader's errno, so an unreadable store already says so
+        if !vein_ring3::clock::is_set() {
+            return Err(Gate::NoClock(una_abi::EAGAIN));
         }
-        setup.context().map(|_| ()).ok_or(Gate::NoContext)
+        Ok(())
     }
 
-    fn tls_exchange(&mut self, c: &mut Tcp, url: &Url, req: &Req) -> Result<Session<Resp, vein_ring3::Verified>, (&'static str, i64)> {
-        let setup = self.tls.as_ref().ok_or(("tls-no-context", 0))?;
-        let ctx_tls = setup.context().ok_or(("tls-no-context", 0))?;
+    fn tls_exchange(&mut self, c: &mut Sock, url: &Url, req: &Req) -> Result<Session<Resp, vein_ring3::Verified>, (&'static str, i64)> {
+        let none = ("tls-no-context", 0);
+        let c = c.tcp.as_mut().ok_or(none)?;
+        let store = self.trust.as_deref().ok_or(none)?;
+        let ctx_tls = TlsContext { provider: self.crypto.as_deref().ok_or(none)?, store, clock: &vein_ring3::clock::SysClock };
         let long = &mut self.long;
         let host = url.hostname();
         let authority = url.host_str();
         // NETDEBT2 (SR113): offer h2 first; the server's choice picks the exchange.
+        let at = &mut self.at;
         let done = vein_ring3::tls::with_session_alpn(c, &host, &ctx_tls, vein_ring3::tls::ALPN_H2_HTTP1, |s, v| {
+            at.reached();
             let h2 = s.is_h2();
             let out = if h2 { exchange_h2(s, &authority, &req.target, &req.h, long) } else { exchange(s, &req.head, true, long) };
             Session { out, ver: s.version(), cipher: s.cipher(), h2, issuer: v, late: None }
@@ -510,10 +789,15 @@ impl fetchseq::Io for Elf<'_> {
     }
 
     fn store_cookies(&mut self, url: &Url, r: &Resp, ctx: &CookieContext) {
-        self.asking = None;
+        self.at.asking = None;
         let unix = vein_ring3::sys::unix_time().unwrap_or(0);
+        let mut jar = JAR.lock();
         for v in r.headers.get_all("set-cookie") {
-            self.jar.set_cookie_in(url, v, unix, true, ctx);
+            // AETHERLOAD (SR10734): a page of the volume has no partition: a cookie for one would be kept as everyone's.
+            if ctx.partition.is_none() && parse_set_cookie(v).is_some_and(|c| c.partitioned) {
+                continue;
+            }
+            jar.get_or_insert_with(CookieJar::new).set_cookie_in(url, v, unix, true, ctx);
         }
     }
 
@@ -523,7 +807,7 @@ impl fetchseq::Io for Elf<'_> {
 
     fn next_hop(&mut self, r: &Resp, url: &Url) -> Option<Result<Url, ()>> {
         let next = redirect::next_hop(r.status, "GET", url, r.headers.get("location"))?.map(|h| h.url).map_err(|_| ());
-        if !self.sub.as_ref().is_some_and(|s| s.secure) {
+        if !self.at.sub.as_ref().is_some_and(|s| s.secure) {
             return Some(next);
         }
         // An `https` address that sends to its own `http` twin would only be asked again. One that sends to itself, as with a cookie
@@ -548,72 +832,92 @@ fn upgraded(mut u: Url) -> Result<Url, ()> {
 /// FONTSIZE (SR10610): how long a part of a page waits for a connection.
 const SUB_CONNECT_MS: u64 = 4_000;
 
-/// FONTSIZE (SR10610): a page's parts are about to be fetched: every host may be asked again.
-pub fn new_page() {
-    state().dead.clear();
-}
+/// AETHERLOAD (SR10730): what a worker fetches with.
+pub struct Worker(Net);
 
-/// FONTSIZE (SR10610): [`fetch`] for a part of the page at `page` (a URL, or a path of the volume). When the page came over `https`, an
-/// `http` address, the first or one it is sent on to, is asked for over `https`, and what does not answer there fails: no request is
-/// made over `http`. Its cookies are those of a part of that page, not of a navigation, and it leaves no trace on the next navigation's.
-/// A host and port that gave no answer are not asked again until [`new_page`].
-pub fn fetch_sub(page: &str, url: &str) -> Result<(Vec<u8>, String), i64> {
-    let base = Url::parse(page).ok();
-    let secure = base.as_ref().is_some_and(|b| b.scheme() == "https");
-    let sub = Sub { secure, site: base.as_ref().and_then(fetchseq::site_of) };
-    if !secure {
-        return fetch_by(url, Some(sub));
+impl Worker {
+    pub fn take() -> Worker {
+        Worker(Net { crypto: None, seq: SPARE.lock().pop().unwrap_or(fetchseq::Seq::new()) })
     }
-    let u = Url::parse(url).map_err(|_| ()).and_then(upgraded).map_err(|_| una_abi::EINVAL)?;
-    fetch_by(&u.serialize(false), Some(sub))
+    /// Load the certificate store, and say on the wire what it takes.
+    pub fn warm(&mut self) {
+        self.0.crypto = crypto();
+        if let Some(p) = &self.0.crypto {
+            let _ = trust(p.as_ref(), true); // the next https fetch reads it again if it must
+        }
+    }
+    pub fn give_back(self) {
+        SPARE.lock().push(self.0.seq);
+    }
+
+    /// Fetch `url` (an absolute http/https URL) as a top-level navigation asked for by `by`: the final URL without its fragment is the
+    /// page's path (its relative hrefs resolve against it). Writes the `:: AETHER: net` line, as every fetch does.
+    pub fn fetch_page(&mut self, url: &str, by: &Asker) -> parts::Fetched {
+        fetch_by(&mut self.0, url, by, None, true)
+    }
+
+    /// FONTSIZE (SR10610): [`Worker::fetch_page`] for a part of the page `id` at `page` (a URL, or a path of the volume). When the page came over
+    /// `https`, an `http` address, the first or one it is sent on to, is asked for over `https`, and what does not answer there fails: no
+    /// request is made over `http`. Its cookies are those of a part of that page, not of a navigation. A host and port that gave no
+    /// answer are not asked again for that page. The page's allowance runs while it waits (parts.rs).
+    pub fn fetch_sub(&mut self, id: u64, page: &str, url: &str) -> Result<(Vec<u8>, String), i64> {
+        let base = Url::parse(page).ok();
+        let secure = base.as_ref().is_some_and(|b| b.scheme() == "https");
+        let site = base.as_ref().and_then(fetchseq::site_of);
+        let by = Asker::Page(site.clone());
+        let mut to = String::from(url);
+        if secure {
+            to = Url::parse(url).map_err(|_| ()).and_then(upgraded).map_err(|_| una_abi::EINVAL)?.serialize(false);
+        }
+        parts::waits(id, true);
+        let r = fetch_by(&mut self.0, &to, &by, Some(Sub { page: id, secure, site }), false);
+        parts::waits(id, false);
+        match r.got? {
+            (Got::Bytes(body), shown) => Ok((body, shown)),
+            (Got::File(_), _) => Err(una_abi::EIO), // never: a part of a page is not put on the disk
+        }
+    }
 }
 
-/// Fetch `url` (an absolute http/https URL) as a top-level navigation: `(body, final URL)` — the final URL without
-/// its fragment is the page's path (its relative hrefs resolve against it) — or the failure's code. Writes the
-/// `:: AETHER: net` line either way.
-pub fn fetch(url: &str) -> Result<(Vec<u8>, String), i64> {
-    fetch_by(url, None)
+/// AETHERLOAD (SR10733): the page at `path` asks, by one of its links.
+pub fn asker(path: &str) -> Asker {
+    Asker::Page(Url::parse(path).ok().as_ref().and_then(fetchseq::site_of))
 }
 
-fn fetch_by(url: &str, sub: Option<Sub>) -> Result<(Vec<u8>, String), i64> {
-    go(url, false, sub).0.map(|(body, _, at)| (body, at))
-}
-
-/// [`fetch`] for the page itself: a PDF longer than [`BODY_MAX`] comes as a file. The second value: the answer was a PDF, and
-/// this is why it is not here.
-pub fn fetch_page(url: &str) -> (Result<(crate::pdf::Got, String), i64>, Option<&'static str>) {
-    let (r, why) = go(url, true, None);
-    let got = |(body, file, at): (_, Option<crate::pdf::Volume>, _)| (file.map_or(crate::pdf::Got::Bytes(body), crate::pdf::Got::File), at);
-    (r.map(got), why)
-}
-
-#[allow(clippy::type_complexity)]
-fn go(url: &str, may: bool, sub: Option<Sub>) -> (Result<(Vec<u8>, Option<crate::pdf::Volume>, String), i64>, Option<&'static str>) {
-    let t0 = now_ms();
-    DEADLINE.store(t0 + FETCH_MS, Ordering::Relaxed);
-    vein_ring3::net::set_tick(Some(tick));
-    let n = state();
-    let kept = sub.is_some().then(|| n.seq.site.clone());
-    let mut io = Elf { tls: &mut n.tls, jar: &mut n.jar, sub, dead: &mut n.dead, asking: None, long: Long { may, began: t0, ..Long::default() } };
+/// `may`: a PDF longer than [`BODY_MAX`] comes as a file; for a page alone, never for a part of one.
+fn fetch_by(n: &mut Net, url: &str, by: &Asker, sub: Option<Sub>, may: bool) -> parts::Fetched {
+    let t0 = clock();
+    end().store(t0 + FETCH_MS, Ordering::Relaxed);
+    vein_ring3::net::set_tick(Some(tick)); // the one hook of all threads: it is never taken away
+    let mut io = Elf {
+        crypto: &mut n.crypto,
+        trust: None,
+        at: Contact { sub, asking: None, trying: false, reached: false },
+        long: Long { may, began: t0, ..Long::default() },
+    };
     // AETHERLIB (SR193): the model sequences the hops; the values below are the ones this line always read.
     let fetchseq::Nav { cur, out, hops, last } = {
         #[cfg(not(test))]
-        let nav = fetchseq::navigate(&mut io, &mut n.seq, url);
+        let nav = fetchseq::navigate(&mut io, &mut n.seq, by, url);
         #[cfg(test)]
-        let nav = stand::navigate(&mut io, &mut n.seq.site, url);
+        let nav = stand::navigate(&mut io, by, url);
         nav
     };
-    // What the host said wrongly is the picture's fault, and no memory for it is ours; that it said nothing is the host's.
-    if let (Some((host, port)), Err(f), Some(_)) = (io.asking.take(), &out, &kept) {
-        if !matches!(f.why, "body-too-large" | "body-memory" | "http-framing" | "truncated" | "h2-protocol" | "bad-request") {
-            io.dead.push((host, port, f.code));
+    // AETHERLOAD (SR10734): a host is silent when its name, its connection or its handshake failed, or the time ran out. What went wrong
+    // after that is that picture's alone: a connection cut in the answer, what the host said wrongly ("body-too-large", "http-framing",
+    // "truncated", "h2-protocol", "bad-request"), and that there was no memory for it ("body-memory"). That no socket was free, or that the
+    // picture made way for a page, says nothing of the host (SR10736).
+    if let Err(f) = &out {
+        if matches!(f.code, EMFILE | ENFILE | BUSY | NO_LOOKUP) || parts::yields() {
+            if io.at.trying {
+                io.at.found(None);
+            }
+        } else if io.at.trying || io.at.reached && f.why == "timeout" {
+            io.at.found(Some(Host::Gone(f.code)));
         }
     }
-    if let Some(site) = kept {
-        n.seq.site = site;
-    }
     let Long { file, mut why, .. } = io.long;
-    n.ctype = out.as_ref().ok().and_then(|r| r.headers.get("content-type")).map(String::from); // PDF4KERNEL (B999)
+    let ctype = out.as_ref().ok().and_then(|r| r.headers.get("content-type")).map(String::from); // PDF4KERNEL (B999)
     // Undo the content codings (gzip/deflate/br; any other is a named refusal).
     let mut coding: &[u8] = b"identity";
     let out = out.and_then(|r| {
@@ -641,8 +945,7 @@ fn go(url: &str, may: bool, sub: Option<Sub>) -> (Result<(Vec<u8>, Option<crate:
             f
         })
     });
-    vein_ring3::net::set_tick(None);
-    let ms = now_ms().saturating_sub(t0);
+    let ms = clock().saturating_sub(t0);
     let shown = match &cur {
         Ok(u) => u.serialize(true),
         Err(_) => String::from(url),
@@ -678,15 +981,10 @@ fn go(url: &str, may: bool, sub: Option<Sub>) -> (Result<(Vec<u8>, Option<crate:
         }
     }
     l.wire();
-    let r = match out {
-        Ok((_, body)) => Ok((body, file, shown)),
+    let got = match out {
+        Ok((_, body)) => Ok((file.map_or(Got::Bytes(body), Got::File), shown)),
+        Err(f) if f.why == "tls-no-trust-store" => Err(NO_STORE),
         Err(f) => Err(if f.code != 0 { f.code } else { una_abi::EIO }),
     };
-    (r, why)
-}
-
-/// PDF4KERNEL (rmbp-ledger B999): the last navigation's final `Content-Type`, read by `pdf::take` right after `fetch`
-/// answers (a later fetch — the favicon — overwrites it).
-pub fn last_ctype() -> Option<String> {
-    state().ctype.clone()
+    parts::Fetched { got, ctype, lost: why }
 }
