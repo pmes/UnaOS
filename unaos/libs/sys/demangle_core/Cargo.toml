@@ -1,0 +1,10 @@
+[package]
+name = "demangle_core"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "SELFNAMES: a linker symbol's name as a person reads it, Rust's two manglings, no_std, no allocator."
+
+# The elf_core shape: `#![no_std]`, `#![forbid(unsafe_code)]`, no dependencies, no allocator. A member of the ROOT host
+# workspace; unaos/builder links it by path.
+[dependencies]
