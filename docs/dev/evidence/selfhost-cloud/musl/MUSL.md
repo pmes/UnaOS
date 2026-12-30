@@ -56,7 +56,7 @@ relinked as arroyo relinks it. Unless a date is given the figures are the pin's.
 
 **What the maps cost.** linuxabi keeps one entry a call in a sorted `Vec`, never joined: `mmap` looks for the first gap from the start, `munmap` walks the list twice. Its own lines (vm.rs, `Vm`) driven by the recorded calls of the
 rustc that builds `core`: 213,112 `mmap` 7.2 s, 213,053 `munmap` 6.7 s, at 43,627 entries (`maps.txt`; this host, under load; 5.6 and 5.1 when quiet). That is the list alone: each `munmap` also reloads CR3.
-The remedy with the least code, tried on the same stream (`tools/vmbench.rs`, 14 lines): join an anonymous map to a neighbour of the same rights, as Linux does: **3,859 entries at most, 0.6 s in all.**
+The remedy with the least code, tried on the same stream (`tools/vmbench.rs`, 14 lines): join an anonymous map to a neighbour of the same rights, as Linux does: **3,859 entries at most, 0.6 s in all.** The recording and its replay: `vmbench/README.md` (on a quieter host 9.4 to 9.8 s, joined 0.4).
 
 ## 3. The lane
 

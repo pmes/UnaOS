@@ -36,6 +36,8 @@ Table: stamps-d3440535e.md, 4 rounds a cell. Before, at
    it. With an anonymous map joined to a neighbour of the same
    rights: 3,859 entries, 0.6 s. 14 lines, in
    tools/vmbench.rs (insert_joined). maps.txt.
+   The recording itself, for your own list: vmbench/ (README.md:
+   format, origin, replay). Quiet host: 9.4 to 9.8 s, joined 0.4.
 3. No madvise at all. mremap(MAYMOVE) is used, 414 in vertex.
 4. Threads: clone 56 with glibc's flags and 0x400000.
    Programs: fork 57, or clone(VM|VFORK|SIGCHLD); the child

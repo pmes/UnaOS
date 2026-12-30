@@ -1,4 +1,4 @@
-# maps.py <trace> [out]: per process image of the toolchain (ldrun's own part left out): mmap by size, munmap, the most maps alive at once, counted as linuxabi
+# maps.py <trace> [out]: per process image of the toolchain (ldrun's own part left out, but for its first maps, before its own thread pointer: 5): mmap by size, munmap, the most maps alive at once, counted as linuxabi
 # keeps them (one a call, never joined); with [out], the stream of the process with most maps: "m addr len" "u addr len" "p addr len"
 import sys,re,collections
 C=collections.Counter; tg={}; pend={}; img={}
