@@ -1,5 +1,8 @@
 exec-storage, 2026-12-30, headless x86_64 QEMU. red-*: this branch's tests over the old rules put back; green-*: the code of 998c049be.
 red-ejectsaid: only Eject's rule put back. Type-check x86_64 and aarch64: rc=0 on each of the first seven commits; the eighth's tree likewise.
+The six raw serial logs of the second round (red-second-*, red-lows-ahci, ask-diffs-ahci, green-second-*) are not kept in the tree: their
+verdict lines and the lines the record cites are below, under the names they had. The full logs, 1.5 MB, stay on the build machine in
+exec/scratch/storage/rawlogs/, and in this branch's history up to ec5d386f3.
 Not run: a real machine; tests unplug (it skips in every lane here); a baseline battery at 227eb2e6a; XHCI-ASK's diffs.
 
 == green-ahci-serial.log
