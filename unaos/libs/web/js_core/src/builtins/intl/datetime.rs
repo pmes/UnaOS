@@ -859,7 +859,8 @@ fn full_pattern(f: &DtFmt, bc: bool) -> String {
 
 // ============================================================================================ zone names
 
-/// The localized GMT format (UTS #35 Part 4 §7.3): long "GMT+01:00", short "GMT+1" / "GMT+5:30"; a zero offset is written like any other.
+/// The localized GMT format (UTS #35 Part 4 §7.3): long "GMT+01:00", short "GMT+1" / "GMT+5:30"; a zero offset is written like any other,
+/// "GMT+00:00" and "UTC+0" in that section's own examples: CLDR 49 took `gmtZeroFormat` ("GMT") out of its data.
 fn gmt(f: &DtFmt, off: f64, long: bool) -> String {
     let m = crate::numconv::libm_floor(off / 60_000.0 + 0.5) as i64;
     let hf = f.loc.s(slot::TZ_HOURFORMAT);

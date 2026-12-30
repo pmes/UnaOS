@@ -86,6 +86,20 @@ fn tz_lord_howe_half_hour_daylight_time() {
 }
 
 #[test]
+fn a_zero_offset_is_written_out() {
+    // London is in the metazone "British" since CLDR 49, which has short names in en-GB and none in en-US.
+    let f = |zone: &str, name: &str| format!("new Intl.DateTimeFormat('en-US', {{timeZone: '{zone}', timeZoneName: '{name}'}}).format(Date.UTC(2024, 0, 15))");
+    check(&[
+        (&f("Europe/London", "longOffset"), "1/15/2024, GMT+00:00"),
+        (&f("Europe/London", "shortOffset"), "1/15/2024, GMT+0"),
+        (&f("Europe/London", "short"), "1/15/2024, GMT+0"),
+        (&f("Europe/London", "short").replace("en-US", "en-GB"), "15/01/2024, GMT"),
+        (&f("Africa/Abidjan", "short"), "1/15/2024, GMT"),
+        (&f("UTC", "short"), "1/15/2024, UTC"),
+    ]);
+}
+
+#[test]
 fn tz_apia_2011_date_line_jump() {
     let z = zone("Pacific/Apia");
     // 2011-12-29 24:00 at -10 (daylight) became 2011-12-31 00:00 at +14: 2011-12-30T10:00Z.
