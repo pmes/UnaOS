@@ -214,20 +214,23 @@ pub fn stat_full(path: &str, who: &str) -> Result<(bool, u64), i64> {
     stat_meta(path, who).map(|(d, s, _)| (d, s))
 }
 
-/// PATHAUTH3 R2.3 (SR10269): `stat_full` with the mtime (0 = none) — one ask, as the program's person.
-pub fn stat_meta(path: &str, who: &str) -> Result<(bool, u64, u64), i64> {
+/// PATHAUTH3 R2.3 (SR10269): `stat_full` with the times (0 = none) — one ask, as the program's person.
+pub fn stat_meta(path: &str, who: &str) -> super::names::Seen {
     if super::dev::at(path).is_some() {
-        return Ok((false, 0, 0)); // SR10800
+        return Ok((false, 0, Default::default())); // SR10800
     }
     super::names::of(path, who, || ask_meta(path, who)) // SELFBUILD7 (SR10795)
 }
 
-fn ask_meta(path: &str, who: &str) -> Result<(bool, u64, u64), i64> {
+fn ask_meta(path: &str, who: &str) -> super::names::Seen {
     use crate::fs::vfs::NodeKind;
     let mt = crate::fs::bootdisk::live_table();
     match vfs(|mt| mt.open_read(path, who)) { // PATHAUTH2 (SR10257): as the program's person; no ENOENT oracle on another home
-        Ok(s) => Ok((matches!(s.kind, NodeKind::Dir), s.size, s.mtime.unwrap_or(0))),
-        Err(_) if path == "/" || mount_ancestor(&mt, path) => Ok((true, 0, 0)),
+        Ok(s) => {
+            let native = s.id.filter(|_| super::names::native(path));
+            Ok((matches!(s.kind, NodeKind::Dir), s.size, super::meta::times_of(native, s.mtime)?))
+        }
+        Err(_) if path == "/" || mount_ancestor(&mt, path) => Ok((true, 0, Default::default())),
         Err(e) => Err(hide(path, who, seen_errno(e))),
     }
 }
@@ -378,7 +381,7 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
     }
 }
 
-fn put_stat(p: &LinuxProc, buf: u64, mode: u32, size: u64, ino: u64, mtime: u64) -> i64 {
+fn put_stat(p: &LinuxProc, buf: u64, mode: u32, size: u64, ino: u64, times: super::meta::Times) -> i64 {
     let mut s = [0u8; 144];
     s[8..16].copy_from_slice(&ino.to_le_bytes());
     s[16..24].copy_from_slice(&1u64.to_le_bytes()); // st_nlink
@@ -386,8 +389,9 @@ fn put_stat(p: &LinuxProc, buf: u64, mode: u32, size: u64, ino: u64, mtime: u64)
     s[48..56].copy_from_slice(&size.to_le_bytes());
     s[56..64].copy_from_slice(&4096u64.to_le_bytes()); // st_blksize
     s[64..72].copy_from_slice(&size.div_ceil(512).to_le_bytes()); // st_blocks
-    for at in [72usize, 88, 104] {
-        s[at..at + 8].copy_from_slice(&mtime.to_le_bytes()); // st_atime / st_mtime / st_ctime, as statx (SR10796)
+    for (at, t) in [72usize, 88, 104].into_iter().zip(times) {
+        s[at..at + 8].copy_from_slice(&t.secs.to_le_bytes()); // st_atim / st_mtim / st_ctim (SR10806)
+        s[at + 8..at + 16].copy_from_slice(&(t.ns as u64).to_le_bytes());
     }
     if p.asp.copy_out(buf, &s, false) { 0 } else { -EFAULT }
 }
@@ -402,14 +406,14 @@ fn stat_path(p: &LinuxProc, dirfd: i64, path_va: u64, buf: u64) -> i64 {
         Err(e) => return e,
     };
     match stat_meta(&full, &p.principal) {
-        Ok((dir, size, mtime)) => put_stat(p, buf, super::dev::mode(&full, dir, &p.principal), size, ino_of(&full), mtime),
+        Ok((dir, size, times)) => put_stat(p, buf, super::dev::mode(&full, dir, &p.principal), size, ino_of(&full), times),
         Err(e) => e,
     }
 }
 
 fn fstat(p: &LinuxProc, fd: u64, buf: u64) -> i64 {
     match super::sys3::fd_meta(p, fd) {
-        Ok((mode, size, ino, mtime)) => put_stat(p, buf, mode, size, ino, mtime),
+        Ok((mode, size, ino, times)) => put_stat(p, buf, mode, size, ino, times),
         Err(e) => e,
     }
 }
@@ -526,6 +530,7 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
             } else {
                 off.unwrap_or(*pos) as usize
             };
+            super::meta::coarse(pin);
             let _ = who; // PATHAUTH3 R2.5: a file write goes as the pin's opener (the principal captured at its open)
             let (mut done, mut why) = (0usize, -EIO);
             while done < v.len() {

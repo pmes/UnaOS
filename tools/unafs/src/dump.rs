@@ -263,7 +263,19 @@ fn dump_inode_block(id: u64, pb: u64, b: &[u8], indexed: bool, out: &mut String)
         t.u64("IndirectTrailer.total_extents")?;
         let ol = t.u64("IndirectTrailer.overflow_len")?;
         let idx = t.extents("IndirectTrailer.index", "IndirectTrailer.index[]")?;
+        off += 32 + idx.len() * unafs::inode::EXTENT_ENC_LEN;
         spill = Some((idx, ol));
+    }
+    // §R7a times trailer: last, after the versions trailer if there is one.
+    let mut past = unafs::inode::Inode::new(0, unafs::FileKind::File);
+    off += past.apply_versions(b.get(off..).unwrap_or_default())?;
+    if tag8(off) == Some(unafs::inode::INODE_NS_MAGIC) {
+        let _ = writeln!(out, "# §R7a times trailer");
+        let mut t = Rec::new(&b[off..], format!("{tag}.times"), out);
+        t.u64("magic")?;
+        for f in ["len", "ctime_ns", "mtime_ns", "atime_ns"] {
+            t.u32(f)?;
+        }
     }
     Ok(InodeView { kind, size, chunks, spill, large })
 }

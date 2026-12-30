@@ -198,12 +198,13 @@ pub fn mode(x: &Ext) -> u32 {
 // statx
 // ---------------------------------------------------------------------------------------------
 
-/// `(mode, size, ino, mtime)` of an open descriptor, for `fstat` and `statx`; mtime 0 = the medium keeps none.
-pub fn fd_meta(p: &LinuxProc, fdn: u64) -> Result<(u32, u64, u64, u64), i64> {
+/// `(mode, size, ino, times)` of an open descriptor, for `fstat` and `statx`; 0 = the medium keeps none.
+pub fn fd_meta(p: &LinuxProc, fdn: u64) -> Result<(u32, u64, u64, super::meta::Times), i64> {
+    let none = super::meta::Times::default();
     let d = sys::get(p, fdn).ok_or(-EBADF)?;
     let k = fd::lk(&d.k);
     Ok(match &*k {
-        Kind::Console => (0o020620, 0, 1, 0),
+        Kind::Console => (0o020620, 0, 1, none),
         // PATHAUTH3 R2.5/R2.14: the open object
         Kind::File { pin, .. } | Kind::Dir { pin, .. } => {
             let (dir, size, mtime) = match sys::pin(|| crate::fs::openobj::stat_obj(pin)) {
@@ -211,25 +212,25 @@ pub fn fd_meta(p: &LinuxProc, fdn: u64) -> Result<(u32, u64, u64, u64), i64> {
                 Err(crate::fs::vfs::VfsError::NoSuchPath) => (matches!(&*k, Kind::Dir { .. }), 0, None),
                 Err(e) => return Err(sys::obj_errno(e)),
             };
-            (super::dev::mode(&pin.path, dir, &p.principal), if dir { 0 } else { size }, crate::fs::openobj::ino(pin), mtime.unwrap_or(0))
+            (super::dev::mode(&pin.path, dir, &p.principal), if dir { 0 } else { size }, crate::fs::openobj::ino(pin), super::meta::times_of(super::meta::native_id(pin), mtime)?)
         }
-        Kind::PipeR(pp) | Kind::PipeW(pp) => (0o010600, fd::lk(&pp.buf).len() as u64, 2, 0),
-        Kind::Ext(x) => (mode(x), 0, 3, 0),
+        Kind::PipeR(pp) | Kind::PipeW(pp) => (0o010600, fd::lk(&pp.buf).len() as u64, 2, none),
+        Kind::Ext(x) => (mode(x), 0, 3, none),
     })
 }
 
 /// `statx(dirfd, path, flags, mask, buf)` (332) — the `struct statx` std's `fs::metadata` prefers. Answers STATX_BASIC_STATS
-/// (`0x7ff`): type+mode, nlink 1, uid/gid 0, ino, size, blocks, and atime/mtime/ctime from the VFS stamp where the medium keeps one.
+/// (`0x7ff`): type+mode, nlink 1, uid/gid 0, ino, size, blocks, and atime/mtime/ctime where the medium keeps them, with nanoseconds on UnaFS.
 fn statx(p: &mut LinuxProc, a: [u64; 6]) -> i64 {
     const AT_EMPTY_PATH: u64 = 0x1000;
     let (dirfd, path_va, flags, buf) = (a[0] as i32 as i64, a[1], a[2], a[4]);
     let Some(path) = p.asp.read_cstr(path_va, 4096) else { return -EFAULT };
-    let (mode, size, ino, mtime) = if path.is_empty() {
+    let (mode, size, ino, times) = if path.is_empty() {
         if flags & AT_EMPTY_PATH == 0 {
             return -ENOENT;
         }
         if dirfd == sys::AT_FDCWD {
-            (0o040755, 0, sys::ino_of(&p.cwd), 0)
+            (0o040755, 0, sys::ino_of(&p.cwd), Default::default())
         } else {
             match fd_meta(p, dirfd as u64) {
                 Ok(m) => m,
@@ -255,8 +256,9 @@ fn statx(p: &mut LinuxProc, a: [u64; 6]) -> i64 {
     s[32..40].copy_from_slice(&ino.to_le_bytes());
     s[40..48].copy_from_slice(&size.to_le_bytes());
     s[48..56].copy_from_slice(&size.div_ceil(512).to_le_bytes()); // stx_blocks
-    for off in [64usize, 96, 112] {
-        s[off..off + 8].copy_from_slice(&mtime.to_le_bytes()); // atime / ctime / mtime (tv_sec)
+    for (off, t) in [64usize, 112, 96].into_iter().zip(times) {
+        s[off..off + 8].copy_from_slice(&t.secs.to_le_bytes()); // stx_atime / stx_mtime / stx_ctime
+        s[off + 8..off + 12].copy_from_slice(&t.ns.to_le_bytes());
     }
     if p.asp.copy_out(buf, &s, false) { 0 } else { -EFAULT }
 }

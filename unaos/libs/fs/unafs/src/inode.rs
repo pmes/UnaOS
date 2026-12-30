@@ -159,6 +159,10 @@ pub struct Inode {
     /// Unix seconds of the last access WRITE (noatime: stamped at create and
     /// write only — under CoW a read that wrote would cost a commit).
     pub atime: u64,
+    /// The nanoseconds of the three times (SR10806), in the block's last trailer ([`INODE_NS_MAGIC`]).
+    pub ctime_ns: u32,
+    pub mtime_ns: u32,
+    pub atime_ns: u32,
     /// FILEVERSIONS (rmbp-ledger B714): the payload of the inode block's `una:versions` trailer
     /// (unafs-records.md §R17) — empty = no trailer. NOT part of the §R6 record (an older reader stops
     /// before it); the crate's `fs::versions` module owns its meaning (a file's version ring, or the
@@ -203,7 +207,63 @@ pub const INODE_META_NAME_MAX: usize = 255;
 /// The name-length sentinel for "name not stored".
 pub const INODE_META_NO_NAME: u16 = 0xFFFF;
 
+/// SR10806: magic opening the TIMES trailer ("UNAFSNS1"): the last part of an inode block, after the versions trailer. Then its
+/// own length `u32` ([`INODE_NS_LEN`]; a longer one is of a later build, and its tail is passed over) and the nanoseconds of
+/// ctime, mtime and atime, `u32` each. A block without it holds times of whole seconds. A reader built before it stops at the
+/// versions trailer, or where that would be.
+pub const INODE_NS_MAGIC: u64 = u64::from_le_bytes(*b"UNAFSNS1");
+/// Bytes of the times trailer this build writes.
+pub const INODE_NS_LEN: usize = 24;
+
 impl Inode {
+    /// The times trailer; empty when all three times are whole seconds.
+    pub fn ns_bytes(&self) -> Vec<u8> {
+        let ns = [self.ctime_ns, self.mtime_ns, self.atime_ns];
+        let mut out = Vec::new();
+        if ns != [0; 3] {
+            out.extend_from_slice(&INODE_NS_MAGIC.to_le_bytes());
+            out.extend_from_slice(&(INODE_NS_LEN as u32).to_le_bytes());
+            for n in ns {
+                out.extend_from_slice(&n.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    /// Parse a times trailer at the head of `bytes`; absent = whole seconds.
+    fn apply_ns(&mut self, bytes: &[u8]) -> Result<(), InodeError> {
+        let word = |o: usize| bytes.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        if bytes.get(..8) != Some(&INODE_NS_MAGIC.to_le_bytes()[..]) {
+            return Ok(());
+        }
+        let (Some(len), Some(c), Some(m), Some(a)) = (word(8), word(12), word(16), word(20)) else {
+            return Err(InodeError::BadMeta("truncated times trailer"));
+        };
+        if (len as usize) < INODE_NS_LEN || len as usize > bytes.len() || [c, m, a].iter().any(|n| *n >= 1_000_000_000) {
+            return Err(InodeError::BadMeta("times trailer"));
+        }
+        (self.ctime_ns, self.mtime_ns, self.atime_ns) = (c, m, a);
+        Ok(())
+    }
+
+    /// Can the block of this inode, written now, hold a times trailer beside `meta` bytes of meta trailer? Said before anything is
+    /// allocated, for the most pieces its other parts can come in.
+    pub fn ns_fits(&self, meta: usize, spill: bool) -> Result<bool, InodeError> {
+        let mut bare = Self::new(self.id, self.kind.clone());
+        bare.attributes = self.attributes.clone();
+        bare.large_attributes = self.large_attributes.clone();
+        let fixed = crate::codec::serialize(&bare)?.len().saturating_add(meta).saturating_add(INODE_NS_LEN);
+        let extents = self.chunks.len().saturating_mul(EXTENT_ENC_LEN);
+        let (inline, stored) = match self.versions.len() {
+            0 => (0, 0),
+            n => (INODE_VERSIONS_FIXED + n, INODE_VERSIONS_FIXED + 8 + n.div_ceil(BLOCK_SIZE as usize) * EXTENT_ENC_LEN),
+        };
+        let fits = |rest: usize| fixed.saturating_add(rest) <= BLOCK_SIZE as usize;
+        Ok(fits(extents.saturating_add(inline))
+            || fits(extents.saturating_add(stored))
+            || (spill && !self.chunks.is_empty() && fits(stored + SPILL_TRAILER_RESERVE)))
+    }
+
     /// Create a new Inode with the given ID and default File kind.
     pub fn new(id: u64, kind: FileKind) -> Self {
         Self {
@@ -218,6 +278,9 @@ impl Inode {
             ctime: 0,
             mtime: 0,
             atime: 0,
+            ctime_ns: 0,
+            mtime_ns: 0,
+            atime_ns: 0,
             versions: Vec::new(),
             versions_store: None,
         }
@@ -252,12 +315,12 @@ impl Inode {
     }
 
     /// FILEVERSIONS (B714): parse a versions trailer at the head of `bytes` into this inode
-    /// (`versions` for the inline form, `versions_store` for the extent-backed one). `Ok(false)` when the
-    /// magic is absent; bounded refusals otherwise (form, reserved word, lengths against the bytes left and
+    /// (`versions` for the inline form, `versions_store` for the extent-backed one). The length it takes; 0 when
+    /// its magic is absent; bounded refusals otherwise (form, reserved word, lengths against the bytes left and
     /// the record budget) — never a panic, never an allocation past the block.
-    pub fn apply_versions(&mut self, bytes: &[u8]) -> Result<bool, InodeError> {
+    pub fn apply_versions(&mut self, bytes: &[u8]) -> Result<usize, InodeError> {
         if bytes.len() < 8 || u64::from_le_bytes(bytes[0..8].try_into().unwrap()) != INODE_VERSIONS_MAGIC {
-            return Ok(false);
+            return Ok(0);
         }
         if bytes.len() < INODE_VERSIONS_FIXED {
             return Err(InodeError::BadMeta("truncated versions trailer"));
@@ -276,6 +339,7 @@ impl Inode {
                 }
                 self.versions = rest[..len as usize].to_vec();
                 self.versions_store = None;
+                Ok(INODE_VERSIONS_FIXED + len as usize)
             }
             1 => {
                 if rest.len() < 8 {
@@ -293,10 +357,10 @@ impl Inode {
                 }
                 self.versions = Vec::new();
                 self.versions_store = Some(VersionsStore { len, index });
+                Ok(INODE_VERSIONS_FIXED + 8 + n as usize * EXTENT_ENC_LEN)
             }
-            _ => return Err(InodeError::BadMeta("versions trailer form")),
+            _ => Err(InodeError::BadMeta("versions trailer form")),
         }
-        Ok(true)
     }
 
     /// The hand-packed v6 META TRAILER (little-endian):
@@ -425,7 +489,8 @@ impl Inode {
             }
         }
         if bytes.len() > len {
-            inode.apply_versions(&bytes[len..])?;
+            len += inode.apply_versions(&bytes[len..])?;
+            inode.apply_ns(bytes.get(len..).unwrap_or_default())?;
         }
         Ok((inode, spill))
     }
@@ -601,6 +666,9 @@ impl Decode for Inode {
             ctime: 0,
             mtime: 0,
             atime: 0,
+            ctime_ns: 0,
+            mtime_ns: 0,
+            atime_ns: 0,
             versions: Vec::new(),
             versions_store: None,
         })

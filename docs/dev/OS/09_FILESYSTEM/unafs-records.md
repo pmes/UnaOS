@@ -20,7 +20,7 @@ Companion documents: the B+tree node (`btree.md`, referenced from §R11a), the p
 * Block 0 — the superblock (§R2) at byte 0, zero padding to 4096; on a KEYED volume the key slot
   (§R2a) at byte 512 (sector 1). Zero bytes at 512 = unkeyed (every volume before VOLKEY).
 * Block 1 — the two root slots: slot A = sector 0 (bytes 0..512), slot B = sector 1 (512..1024),
-  each a root record (§R12) at the sector's head, zero padding. Bytes 1024..4096 are zero.
+  each a root record (§R12) at the sector's head, zero padding (but the last time given, §R12a). Bytes 1024..4096 are zero.
 * Every other block is reached from the active root: map leaves and index nodes (§R13), inode
   blocks (§R3), data/directory/system-object extents, indirect blocks (§R8), B+tree nodes (§R11a).
 * Versions: 3 (K8 CoW), 4 (+extent spill §R8), 5 (+two-level legacy refmap), 6 (+B+tree catalog
@@ -191,7 +191,7 @@ A volume whose key slot (§R2a) says `cipher = 1`. Every block but block 0 is XT
 ## §R3 Inode block (one 4096 B block per inode)
 
 ```
- [ Inode record §R6 ][ meta trailer §R7 (v6+) ][ spill trailer §R8 (v4+, only if spilled) ][ versions trailer §R17 (only if any) ][ zeros ]
+ [ Inode record §R6 ][ meta trailer §R7 (v6+) ][ spill trailer §R8 (v4+, only if spilled) ][ versions trailer §R17 (only if any) ][ times trailer §R7a (v6+, only if any) ][ zeros ]
 ```
 
 The inode map (§R13) names each inode's current block by its LOGICAL id. The trailers are
@@ -256,6 +256,40 @@ KAT: `Inode::new(101, File)` = `6500000000000000 00000000 0000000000000000 00000
 
 Refused: magic present but fewer than 42 bytes; `name_len` > 255 (and ≠ 0xFFFF) or past the block;
 a name that is not UTF-8.
+
+## §R7a Inode times trailer (v6+, hand-packed, 24 bytes; SR10806)
+
+The nanoseconds inside the seconds of §R7. It is the LAST part of the block, straight after the versions trailer, or where that
+would be.
+
+| off | len | field |
+| ---: | ---: | :--- |
+| 0 | 8 | magic `"UNAFSNS1"` (bytes `55 4e 41 46 53 4e 53 31`) |
+| 8 | 4 | `len` `u32`: the whole trailer's bytes, 24. A longer one is of a later build: its first 24 bytes are read, the rest is passed over |
+| 12 | 4 | `ctime_ns` `u32` |
+| 16 | 4 | `mtime_ns` `u32` |
+| 20 | 4 | `atime_ns` `u32` |
+
+All little-endian. Refused: magic present but fewer than 24 bytes left; `len` < 24 or past the block; a value ≥ 1,000,000,000.
+Absent = three times of whole seconds; it is not written when all three are 0, nor on v3 to v5 volumes.
+The superblock version, ROCOMPAT and INCOMPAT words do not change: a reader built before it stops at the versions trailer, or
+finds no magic it knows, and reads the same seconds. A writer built before it drops it.
+
+**The order.** The times a build gives on one volume rise strictly, whatever the file and across restarts (`UnaFS::stamp`):
+
+1. the clock is past the last time given (§R12a): the clock's time;
+2. it is not: one nanosecond after the last;
+3. a clock that a person or a time server set is 2 s or more behind the last (rule 4's seconds not counted): the clock's time, and the
+   last time goes back with it. The log says so. Files made before then look newer than edits made after. A clock that runs from
+   a battery only, or from nothing, never does this;
+4. the inode has no room for 24 bytes (few extents, and attributes that nearly fill the block): the next whole second, 0 ns, and the
+   last time given becomes that. Such a file's time may lie ahead of the clock. This is done at most twice before
+   the clock has passed the last time again; after that the file gets the second of its stamp, cut, which may be equal to or
+   below times given before, and the log says so: order is not kept there;
+5. a clock with whole seconds only (an embedder's `set_clock_hook`): its seconds as they are, in no order, nothing recorded.
+
+Times a program sets (`set_times`, `set_stamps`) are stored as given, cut to the second where there is no room, and do not move the last time.
+A v3 to v5 volume keeps no times (§R7): every one reads 0, so there is no order to keep and none is claimed. A FAT volume keeps them to 2 s.
 
 ## §R8 Spill trailer `IndirectTrailer` (v4+, record codec)
 
@@ -338,6 +372,20 @@ before SR159 test bits 0, 1 and (from SR154) the ROCOMPAT word only, so they ign
 that must lock THOSE readers out still needs the stamp. The dry-run fsck also names `versions-flag-missing`
 (`FsckReport::versions_flag_missing`, counted by `is_clean`): rings hold versions under a root without the
 `VERSIONS` bit (a B714 volume); `fsck --repair` sets the bit (SR154) and reports the finding it healed.
+
+## §R12a The last time given (32 bytes after the root record, in the same sector; SR10806)
+
+| off in the sector | len | field |
+| ---: | ---: | :--- |
+| 80 | 8 | magic `"UNAFSHS1"` |
+| 88 | 8 | `secs` `u64` unix seconds |
+| 96 | 4 | `ns` `u32` |
+| 100 | 4 | 0 |
+| 104 | 8 | FNV-1a 64 of bytes 80..104 |
+
+The highest time given on the volume at that commit; it goes to the disk in the commit's own sector write. A bad magic, checksum or
+`ns` ≥ 1,000,000,000 reads as "none", as does a sector an older build wrote (zeros). With none, a changed file's own time stands for it if the clock is
+less than 2 s behind that. An older reader reads bytes 0..80 only.
 
 ## §R13 Maps (hand-packed raw arrays)
 

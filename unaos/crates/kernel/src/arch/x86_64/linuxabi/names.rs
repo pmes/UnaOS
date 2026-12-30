@@ -15,7 +15,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-pub type Seen = Result<(bool, u64, u64), i64>;
+pub type Seen = Result<(bool, u64, super::meta::Times), i64>;
 
 const MOST: usize = 4096;
 

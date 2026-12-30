@@ -50,6 +50,7 @@ use crate::index::{CatalogRecord, IndexFact, ReadStore};
 use crate::inode::{AttributeValue, Extent, ExtentList, FileKind, Inode, InodeError};
 use crate::maptree::{Shape, Tree, block_sum, is_paged_node};
 use crate::refmap::RefMap;
+use crate::clock::Stamp;
 use crate::root::{ROOT_BLOCK, RootRecord, RootSlot};
 use crate::storage::{BLOCK_SIZE, BlockDevice, Error as StorageError};
 use crate::superblock::{
@@ -567,6 +568,10 @@ pub struct UnaFS<D: BlockDevice> {
     changes: BTreeMap<u64, u64>,
     /// The number of the whole tree itself.
     tree_no: u64,
+    /// The highest time given on this volume (SR10806), begun from the root's ([`RootRecord::last`]) and saved with each commit.
+    last: Stamp,
+    /// How often it was rounded up to a whole second since the clock was last above it ([`whole`](Self::whole)).
+    rounded: u8,
     /// UNAFSWRITE2 (B844): the held blocks (block, bytes), newest copy per block. Every read of a write_fresh-class block
     /// looks here first ([`read_held`]); a commit writes them before its barrier, a [`stage`](Self::stage) copies them
     /// into its capture; cleared where a commit LANDS (`commit_flip`) and by `txn_unwind`.
@@ -1411,6 +1416,8 @@ impl<D: BlockDevice> UnaFS<D> {
             imap: alloc::vec![0u64; 1], // id 0 reserved/invalid
             changes: BTreeMap::new(),
             tree_no: next_change(),
+            last: Stamp::default(),
+            rounded: 0,
             root: RootRecord {
                 generation: 0,
                 imap_block: 0,
@@ -1420,6 +1427,7 @@ impl<D: BlockDevice> UnaFS<D> {
                 refmap_leaves: 0,
                 free_blocks: 0,
                 flags: 0,
+                last: Stamp::default(),
             },
             // Dummy: the format commit writes `other()` == slot A.
             active_slot: RootSlot::B,
@@ -1617,6 +1625,8 @@ impl<D: BlockDevice> UnaFS<D> {
             imap: loaded.imap,
             changes: BTreeMap::new(),
             tree_no: next_change(),
+            last: loaded.root.last,
+            rounded: 0,
             root: loaded.root,
             active_slot: loaded.active_slot,
             imap_tree: loaded.imap_tree,
@@ -2004,6 +2014,7 @@ impl<D: BlockDevice> UnaFS<D> {
         self.device.flush().map_err(|_| FileSystemError::MustRemount)?;
         let loaded = Self::load_committed(&mut self.device, &self.superblock).map_err(|_| FileSystemError::MustRemount)?;
         self.root = loaded.root;
+        self.last = self.last.max(loaded.root.last);
         self.active_slot = loaded.active_slot;
         self.imap = loaded.imap;
         self.new_view();
@@ -2106,6 +2117,94 @@ impl<D: BlockDevice> UnaFS<D> {
     fn new_view(&mut self) {
         self.changes.clear();
         self.tree_no = next_change();
+    }
+
+    /// The highest time this volume has given; (0, 0) = none.
+    pub fn last_stamp(&self) -> Stamp {
+        self.last
+    }
+
+    /// The time of a change made now (SR10806). On one volume every time given is later than all given before it, whatever the
+    /// file and across restarts, so what was written after is seen to be newer:
+    ///
+    /// * the clock is past the last time given: the clock's;
+    /// * it is not: one nanosecond after the last;
+    /// * a clock that someone set lies 2 s or more behind (what [`whole`](Self::whole) ran ahead not counted): the clock's, and
+    ///   the volume's last time goes back with it, which is said;
+    /// * a clock without nanoseconds: its seconds as they are, in no order.
+    pub fn stamp(&mut self) -> Stamp {
+        self.stamp_at(crate::clock::read())
+    }
+
+    fn stamp_at(&mut self, now: crate::clock::Now) -> Stamp {
+        if !now.fine {
+            return now.at;
+        }
+        if now.at > self.last {
+            self.rounded = 0;
+            self.last = now.at;
+        } else if self.last != Stamp::default() {
+            if now.sure && self.last.secs.saturating_sub(now.at.secs) >= 2 + self.rounded as u64 {
+                crate::warnlog::warn("[UNAFS] :: the clock was set back: files changed from now on look older than those before it, and a build may miss an edit");
+                self.rounded = 0;
+                self.last = now.at;
+            } else if self.last.ns < 999_999_999 {
+                self.last.ns += 1;
+            } else {
+                self.last = Stamp { secs: self.last.secs.saturating_add(1), ns: 0 };
+            }
+        }
+        self.last
+    }
+
+    /// [`stamp`](Self::stamp) for a change of `inode`. A volume last written by an older build has no last time: there the file's own
+    /// stands for it, if the clock is less than 2 s behind that.
+    fn stamp_after(&mut self, inode: &Inode) -> Stamp {
+        let now = crate::clock::read();
+        if now.fine && self.last == Stamp::default() {
+            let own = Stamp { secs: inode.ctime, ns: inode.ctime_ns }.max(Stamp { secs: inode.mtime, ns: inode.mtime_ns });
+            if own.secs.saturating_sub(now.at.secs) < 2 {
+                self.last = own;
+            }
+        }
+        self.stamp_at(now)
+    }
+
+    /// The whole second that stands for `t` in an inode without room for nanoseconds: the next one, and no later time given on the
+    /// volume is below it. Twice at most before the clock has passed it, so that such files cannot run away from the clock;
+    /// then `t`'s own second, which may be equal to or below earlier times, and is said.
+    fn whole(&mut self, t: Stamp) -> u64 {
+        let next = t.secs.saturating_add(1);
+        if t.ns == 0 || t > self.last {
+            return t.secs;
+        }
+        if next > self.last.secs {
+            if self.rounded >= 2 {
+                crate::warnlog::warn("[UNAFS] :: files without room for exact times are changing faster than one a second: a build here may miss an edit");
+                return t.secs;
+            }
+            self.rounded += 1;
+            self.last = Stamp { secs: next, ns: 0 };
+        }
+        next
+    }
+
+    /// Stamp every time (creation).
+    fn stamp_all(&mut self, inode: &mut Inode) {
+        self.stamp_data(inode);
+    }
+
+    /// Stamp a data change (POSIX: a data write changes mtime AND ctime).
+    fn stamp_data(&mut self, inode: &mut Inode) {
+        let t = self.stamp_after(inode);
+        (inode.ctime, inode.mtime, inode.atime) = (t.secs, t.secs, t.secs);
+        (inode.ctime_ns, inode.mtime_ns, inode.atime_ns) = (t.ns, t.ns, t.ns);
+    }
+
+    /// Stamp a metadata-only change (attributes, rename).
+    fn stamp_meta(&mut self, inode: &mut Inode) {
+        let t = self.stamp_after(inode);
+        (inode.ctime, inode.ctime_ns) = (t.secs, t.ns);
     }
 
     /// Mark the inode-map leaf holding `id` dirty, and number the change.
@@ -2594,6 +2693,7 @@ impl<D: BlockDevice> UnaFS<D> {
             refmap_leaves: self.refmap.leaf_count(),
             free_blocks,
             flags: (self.root_flags & !crate::root::ROOT_ROCOMPAT_MASK) | self.rocompat,
+            last: self.last,
         };
         Ok((new_root, self.active_slot.other()))
     }
@@ -3086,7 +3186,18 @@ impl<D: BlockDevice> UnaFS<D> {
         }
         let old = self.imap[idx];
 
-        let block = self.encode_inode_block(inode)?;
+        let mut whole = None;
+        if self.superblock.indexed()
+            && (inode.ctime_ns, inode.mtime_ns, inode.atime_ns) != (0, 0, 0)
+            && !inode.ns_fits(inode.meta_bytes().len(), self.superblock.spill_capable())?
+        {
+            let mut i = inode.clone();
+            for (secs, ns) in [(&mut i.ctime, &mut i.ctime_ns), (&mut i.mtime, &mut i.mtime_ns), (&mut i.atime, &mut i.atime_ns)] {
+                (*secs, *ns) = (self.whole(Stamp { secs: *secs, ns: *ns }), 0);
+            }
+            whole = Some(i);
+        }
+        let block = self.encode_inode_block(whole.as_ref().unwrap_or(inode))?;
         let nb = self.alloc_block()?;
         self.write_fresh(nb, &block)?;
 
@@ -3117,7 +3228,10 @@ impl<D: BlockDevice> UnaFS<D> {
         // FILEVERSIONS (B714): the `una:versions` trailer rides LAST (§R17): inline when it fits beside the
         // record, else its payload goes to fresh storage blocks and the trailer names them. An inode with no
         // versions payload has no trailer — its block is byte-identical to before.
-        let inline_vt = if inode.versions.is_empty() { Vec::new() } else { Inode::versions_inline_bytes(&inode.versions) };
+        let mut inline_vt = if inode.versions.is_empty() { Vec::new() } else { Inode::versions_inline_bytes(&inode.versions) };
+        // SR10806: the times trailer follows it; `write_inode` has seen that there is room.
+        let ns = if self.superblock.indexed() { inode.ns_bytes() } else { Vec::new() };
+        inline_vt.extend_from_slice(&ns);
         // Fast path: the whole inode fits one block → inline, unchanged bytes.
         match inode.to_bytes() {
             Ok(bytes) if bytes.len() + meta.len() + inline_vt.len() <= BLOCK_SIZE as usize => {
@@ -3129,7 +3243,8 @@ impl<D: BlockDevice> UnaFS<D> {
                 Ok(block)
             }
             Ok(bytes) if bytes.len() + meta.len() <= BLOCK_SIZE as usize => {
-                let (vt, store) = self.versions_store_trailer(inode)?;
+                let (mut vt, store) = self.versions_store_trailer(inode)?;
+                vt.extend_from_slice(&ns);
                 if bytes.len() + meta.len() + vt.len() <= BLOCK_SIZE as usize {
                     let mut block = alloc::vec![0u8; BLOCK_SIZE as usize];
                     let mut off = 0;
@@ -3150,7 +3265,8 @@ impl<D: BlockDevice> UnaFS<D> {
                     // v3 volume: no spill format is declared — reject as before.
                     return Err(InodeError::InodeTooLarge(0, BLOCK_SIZE).into());
                 }
-                let (vt, store) = self.versions_store_trailer(inode)?;
+                let (mut vt, store) = self.versions_store_trailer(inode)?;
+                vt.extend_from_slice(&ns);
                 self.encode_spilled_inode_block(inode, &meta, vt, store)
             }
             Err(e) => Err(e.into()),
@@ -3247,7 +3363,7 @@ impl<D: BlockDevice> UnaFS<D> {
         inode.attributes = attributes;
         inode.parent = parent;
         inode.name = name.map(String::from);
-        stamp_all(&mut inode);
+        self.stamp_all(&mut inode);
         self.write_inode(&inode)?;
         Ok(id)
     }
@@ -3409,7 +3525,7 @@ impl<D: BlockDevice> UnaFS<D> {
 
         inode.chunks = Self::emit_extents(&map, new_size);
         inode.size = new_size;
-        stamp_data(&mut inode);
+        self.stamp_data(&mut inode);
         if let Some(h) = held {
             self.version_keep(&mut inode, h, released)?;
         }
@@ -3863,7 +3979,7 @@ impl<D: BlockDevice> UnaFS<D> {
         }
         inode.chunks = Self::emit_extents(&map, new_size);
         inode.size = new_size;
-        stamp_data(&mut inode);
+        self.stamp_data(&mut inode);
         if let Some(h) = held {
             self.version_keep(&mut inode, h, released)?;
         }
@@ -3999,7 +4115,7 @@ impl<D: BlockDevice> UnaFS<D> {
         }
         inode.chunks = chunks;
         inode.size = new_size;
-        stamp_data(&mut inode);
+        self.stamp_data(&mut inode);
         if let Some(h) = held {
             self.version_keep(&mut inode, h, released)?;
         }
@@ -4114,7 +4230,6 @@ impl<D: BlockDevice> UnaFS<D> {
         let mut stub = Inode::new(0, FileKind::File);
         stub.parent = parent_id;
         stub.name = Some(String::from(name));
-        stamp_all(&mut stub);
         let any = Extent { logical_offset: u64::MAX, physical_block: u64::MAX, length: u64::MAX };
         for (key, value) in attributes {
             if attr_spills(value) {
@@ -4146,7 +4261,7 @@ impl<D: BlockDevice> UnaFS<D> {
                 vt_extra = 36usize.saturating_add(crate::inode::EXTENT_ENC_LEN.saturating_mul(rb as usize));
             }
         }
-        let meta = if self.superblock.indexed() { stub.meta_bytes().len() } else { 0 };
+        let meta = if self.superblock.indexed() { stub.meta_bytes().len() + crate::inode::INODE_NS_LEN } else { 0 };
         let inline = stub.inline_extent_count_with(meta.saturating_add(vt_extra))?;
         let worst = data_blocks as usize;
         if worst > inline {
@@ -4634,7 +4749,7 @@ impl<D: BlockDevice> UnaFS<D> {
         let mut inode = Inode::new(id, FileKind::File);
         inode.parent = parent_id;
         inode.name = Some(String::from(name));
-        stamp_all(&mut inode);
+        self.stamp_all(&mut inode);
         for (key, value) in attributes {
             if attr_spills(value) { // UNAFSPERMIT (SR10262): the one spill test the room charge reads too
                 let data = crate::codec::serialize(value)?;
@@ -4814,7 +4929,7 @@ impl<D: BlockDevice> UnaFS<D> {
             inode.attributes.insert(String::from(key), value.clone());
             inode.large_attributes.remove(key);
         }
-        stamp_meta(&mut inode);
+        self.stamp_meta(&mut inode);
 
         self.write_inode(&inode)?;
         let removes: Vec<IndexFact> = old
@@ -5199,7 +5314,7 @@ impl<D: BlockDevice> UnaFS<D> {
             let mut inode = self.read_inode(moved.inode_id)?;
             inode.parent = new_parent_id;
             inode.name = Some(String::from(new_name));
-            stamp_meta(&mut inode);
+            self.stamp_meta(&mut inode);
             self.write_inode(&inode)?;
         }
         if old_name != new_name {
@@ -5382,7 +5497,7 @@ impl<D: BlockDevice> UnaFS<D> {
 
         inode.attributes.remove(key);
         let spilled = inode.large_attributes.remove(key);
-        stamp_meta(&mut inode);
+        self.stamp_meta(&mut inode);
         self.write_inode(&inode)?;
 
         if let Some(extents) = spilled {
@@ -5831,6 +5946,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// Take a loaded committed state whole: root, inode map, refcount map.
     fn adopt(&mut self, loaded: LoadedState) {
         self.root = loaded.root;
+        self.last = self.last.max(loaded.root.last);
         self.active_slot = loaded.active_slot;
         self.imap = loaded.imap;
         self.new_view();
@@ -6252,7 +6368,7 @@ impl<D: BlockDevice> UnaFS<D> {
         let mut inode = self.read_inode(inode_id)?;
         let old_chunks = core::mem::replace(&mut inode.chunks, new_chunks);
         inode.size = data.len() as u64;
-        stamp_data(&mut inode);
+        self.stamp_data(&mut inode);
         self.write_inode(&inode)?;
         self.decref_extents(&old_chunks);
         Ok(())
@@ -6503,6 +6619,10 @@ pub struct Stat {
     pub ctime: u64,
     pub mtime: u64,
     pub atime: u64,
+    /// The nanoseconds of the three.
+    pub ctime_ns: u32,
+    pub mtime_ns: u32,
+    pub atime_ns: u32,
 }
 
 /// Longest parent chain [`UnaFS::path_of`] follows before calling the volume
@@ -6524,27 +6644,6 @@ impl From<BtreeError> for FileSystemError {
             BtreeError::NodeOverflow(_) => FileSystemError::CorruptVolume("index node overflow"),
         }
     }
-}
-
-/// Stamp every timestamp (creation).
-fn stamp_all(inode: &mut Inode) {
-    let now = crate::clock::now();
-    inode.ctime = now;
-    inode.mtime = now;
-    inode.atime = now;
-}
-
-/// Stamp a data change (POSIX: a data write changes mtime AND ctime).
-fn stamp_data(inode: &mut Inode) {
-    let now = crate::clock::now();
-    inode.ctime = now;
-    inode.mtime = now;
-    inode.atime = now;
-}
-
-/// Stamp a metadata-only change (attributes, rename).
-fn stamp_meta(inode: &mut Inode) {
-    inode.ctime = crate::clock::now();
 }
 
 /// Where a query's candidates come from: the v6 trees, or the v3–v5 flat list.
@@ -7067,6 +7166,9 @@ impl<D: BlockDevice> UnaFS<D> {
             ctime: inode.ctime,
             mtime: inode.mtime,
             atime: inode.atime,
+            ctime_ns: inode.ctime_ns,
+            mtime_ns: inode.mtime_ns,
+            atime_ns: inode.atime_ns,
         })
     }
 
@@ -7077,14 +7179,26 @@ impl<D: BlockDevice> UnaFS<D> {
     /// facts). A v3–v5 volume has no meta trailer, so there the times are not kept, as on every write.
     /// One transaction.
     pub fn set_times(&mut self, inode_id: u64, ctime: u64, mtime: u64, atime: u64) -> Result<(), FileSystemError> {
+        let at = |secs| Stamp { secs, ns: 0 };
+        self.txn_guard(|fs| fs.set_times_staged(inode_id, at(ctime), at(mtime), at(atime)))
+    }
+
+    /// [`set_times`](Self::set_times) with nanoseconds. A file whose inode has no room for them keeps the seconds given.
+    pub fn set_stamps(&mut self, inode_id: u64, ctime: Stamp, mtime: Stamp, atime: Stamp) -> Result<(), FileSystemError> {
         self.txn_guard(|fs| fs.set_times_staged(inode_id, ctime, mtime, atime))
     }
 
-    fn set_times_staged(&mut self, inode_id: u64, ctime: u64, mtime: u64, atime: u64) -> Result<(), FileSystemError> {
+    fn set_times_staged(&mut self, inode_id: u64, ctime: Stamp, mtime: Stamp, atime: Stamp) -> Result<(), FileSystemError> {
+        if [ctime, mtime, atime].iter().any(|t| t.ns >= 1_000_000_000) {
+            return Err(InodeError::BadMeta("nanoseconds past the second").into());
+        }
         let mut inode = self.read_inode(inode_id)?;
-        inode.ctime = ctime;
-        inode.mtime = mtime;
-        inode.atime = atime;
+        (inode.ctime, inode.mtime, inode.atime) = (ctime.secs, mtime.secs, atime.secs);
+        if inode.ns_fits(inode.meta_bytes().len(), self.superblock.spill_capable())? {
+            (inode.ctime_ns, inode.mtime_ns, inode.atime_ns) = (ctime.ns, mtime.ns, atime.ns);
+        } else {
+            (inode.ctime_ns, inode.mtime_ns, inode.atime_ns) = (0, 0, 0);
+        }
         self.write_inode(&inode)?;
         self.maybe_commit()
     }

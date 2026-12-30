@@ -96,6 +96,8 @@ const CLASSES: &[(&str, Class)] = &[
     ("mount_instance", Accessor),
     ("change_of", Accessor), // KEPTPAGES (SR10795)
     ("view_number", Accessor),
+    ("last_stamp", Accessor), // SR10806
+    ("stamp", Config),
     ("root_write_in_doubt", Accessor),
     ("ram_clean", Accessor),
     ("free::grow", Lifecycle),
@@ -146,6 +148,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("reclaim_enqueue", Mutate),
     ("reclaim_drain", Mutate),
     ("set_times", Mutate),
+    ("set_stamps", Mutate),
     ("grow", Mutate),
     ("grow_interrupted_before_superblock", Mutate),
     ("migrate_interrupted_before_superblock", Mutate),
@@ -192,7 +195,7 @@ const CLASSES: &[(&str, Class)] = &[
 
 /// Pinned counts per class: a change here is a deliberate classification, never an accident.
 const PINNED: &[(Class, usize)] =
-    &[(Mutate, 42), (Read, 31), (Accessor, 30), (Config, 8), (Lifecycle, 14), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
+    &[(Mutate, 43), (Read, 31), (Accessor, 31), (Config, 9), (Lifecycle, 14), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
 
 /// UNAFSCONTRACT3 (SR10250): names that must not exist on the type — an instance-level doubt or resolve could hand a
 /// caller another commit's fate as its own (D1); `last_commit` was SR10246's.
@@ -1042,6 +1045,7 @@ fn mutations(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, MutOp)> {
         ("snapshot_drop_enqueue", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.snapshot_drop_enqueue(999)))),
         ("reclaim_enqueue", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.reclaim_enqueue(unafs::ReclaimEntry { generation: 1, blocks: vec![] })))),
         ("reclaim_drain", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.reclaim_drain()))),
+        ("set_stamps", Box::new(move |fs: &mut UnaFS<Dev>| mr(fs.set_stamps(id, Default::default(), Default::default(), Default::default())))),
         ("set_times", Box::new(move |fs: &mut UnaFS<Dev>| mr(fs.set_times(id, 1, 2, 3)))),
         ("grow", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.grow(VOL + 64)))),
         ("grow_interrupted_before_superblock", Box::new(|fs: &mut UnaFS<Dev>| mr(fs.grow_interrupted_before_superblock(VOL + 64)))),

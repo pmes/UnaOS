@@ -115,11 +115,42 @@ fn std_found(home: &str) -> u32 {
     good
 }
 
-/// The three cargo legs: `cargo --version`, `cargo build --offline` of a copy of the workspace, the program it made.
-fn cargo(home: &str) -> [&'static str; 3] {
+/// Files and folders under the UnaFS folder `dir`, and how many of their records have no room for nanoseconds.
+fn room(dir: &str) -> (u32, u32) {
+    let abs = match crate::fs::vfs::native_volume_abs(&crate::fs::bootdisk::live_table(), dir) {
+        Ok(a) => a,
+        Err(_) => return (0, 0),
+    };
+    let ask = |id: Option<u64>| {
+        let look = || {
+            crate::fs::unafs::with_unafs_read(|fs| {
+                let id = id.or_else(|| fs.resolve_path(&abs).ok())?;
+                let i = fs.read_inode(id).ok()?;
+                let full = !i.ns_fits(i.meta_bytes().len(), true).unwrap_or(false);
+                let inner = if i.kind == ::unafs::FileKind::Directory { fs.ls(id).ok()? } else { Default::default() };
+                Some((full, inner.into_iter().map(|e| e.inode_id).collect::<alloc::vec::Vec<_>>()))
+            })
+            .map_err(|_| crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY))
+        };
+        super::sys::pin(look).ok().flatten()
+    };
+    let (mut n, mut full, mut todo) = (0, 0, alloc::vec![None]);
+    while let Some(id) = todo.pop() {
+        if let Some((f, inner)) = ask(id) {
+            n += 1;
+            full += f as u32;
+            todo.extend(inner.into_iter().map(Some));
+        }
+    }
+    (n, full)
+}
+
+/// The cargo legs: `cargo --version`, `cargo build --offline` of a copy of the workspace, the program it made; and the program
+/// after an edit of its source in the very second of the build's last write (SR10806), built again.
+fn cargo(home: &str) -> [&'static str; 4] {
     use super::selfbuild6::{RUSTC, SH};
     if !exists(CARGO) {
-        return ["skip(not-staged)"; 3];
+        return ["skip(not-staged)"; 4];
     }
     let word = |ok: bool| if ok { "ok" } else { "fail" };
     let mut leg = |what: &str, cmd: String, ms: u64, want: &str| {
@@ -140,13 +171,31 @@ fn cargo(home: &str) -> [&'static str; 3] {
         word(ok)
     };
     let version = leg("cargo-version", alloc::format!("HOME={h} CARGO_HOME={h}ch {c} --version", h = home, c = CARGO), 120_000, "cargo 1.");
-    let build = leg("cargo-build", alloc::format!(
-        "cd {h} && cp -r /lib/rustc/ws ws && cd ws && HOME={h} TMPDIR={h} CARGO_HOME={h}ch RUSTC={r} CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 {c} build --offline 2>&1",
+    let make = |first: &str| alloc::format!(
+        "cd {h} && {first} cd ws && HOME={h} TMPDIR={h} CARGO_HOME={h}ch RUSTC={r} CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 {c} build --offline 2>&1",
         h = home, r = RUSTC, c = CARGO
-    ), 3_000_000, "Finished");
+    );
+    let build = leg("cargo-build", make("cp -r /lib/rustc/ws ws &&"), 3_000_000, "Finished");
     let ran = leg("cargo-ran", alloc::format!("{}ws/target/debug/app", home), 60_000, "cargo built this: sum=55 macro=55 script=55");
+    let mut edited = "fail";
+    if ran == "ok" {
+        let (n, full) = room(&alloc::format!("{}ws/target", home));
+        serial_println!("[selfbuild7] times: inodes={} without_room={}", n, full);
+        let last = || crate::fs::unafs::with_unafs_read(|fs| fs.last_stamp()).unwrap_or_default();
+        let before = last();
+        let hold = &crate::fs::unafstime::HOLD;
+        hold.store(before.secs, core::sync::atomic::Ordering::Relaxed);
+        let sed = alloc::format!("cd {h}ws/app/src && sed 's/built this/built anew/' main.rs > {h}new.rs && cat {h}new.rs > main.rs", h = home);
+        let _ = run_cap(SH, &["sh", "-c", sed.as_str()], 60_000);
+        let source = super::sys::stat_meta(&alloc::format!("{}ws/app/src/main.rs", home), &super::sys::who()).map_or(Default::default(), |m| m.2[1]);
+        hold.store(0, core::sync::atomic::Ordering::Relaxed);
+        serial_println!("[selfbuild7] edit: last_write={}.{:09} source={}.{:09}", before.secs, before.ns, source.secs, source.ns);
+        let again = leg("cargo-again", make(""), 3_000_000, "Finished");
+        let new = leg("cargo-edited", alloc::format!("{}ws/target/debug/app", home), 60_000, "cargo built anew: sum=55 macro=55 script=55");
+        edited = word(again == "ok" && new == "ok" && source.secs == before.secs);
+    }
     let _ = run_cap(SH, &["sh", "-c", alloc::format!("rm -rf {h}ws {h}ch", h = home).as_str()], 120_000);
-    [version, build, ran]
+    [version, build, ran, edited]
 }
 
 /// `tests selfbuild7`.
@@ -159,7 +208,7 @@ pub fn selftest() {
     let (kat, k7) = (kat(), kat7());
     let staged = [super::selfbuild6::RUSTC, super::selfbuild6::HELLO_RS, super::selfbuild6::SH, super::selfbuild6::LLD].iter().all(|p| exists(p));
     let (mut good, mut warm) = (0, 0);
-    let mut c = ["skip(not-staged)"; 3];
+    let mut c = ["skip(not-staged)"; 4];
     if staged {
         let home = super::selfbuild::fx_prefix();
         calls::arm(true);
@@ -177,10 +226,10 @@ pub fn selftest() {
     super::selfbuild::fx_end();
     let verdict = if kat == "fail" || (staged && good < RUNS) || c.contains(&"fail") || k7.contains(&"fail") {
         "FAIL"
-    } else if kat == "ok" && k7[1] == "ok" && staged && c == ["ok"; 3] {
+    } else if kat == "ok" && k7[1] == "ok" && staged && c == ["ok"; 4] {
         "PASS"
     } else {
         "SKIP"
     };
-    serial_println!(":: SELFBUILD7: fionbio={} std_found={}/{} lld_dyn=skip(window) hello_warm_ms={} cargo_version={} cargo_build={} ran={} threads_max={} sigmask={} eintr={} cloexec={} mtime={} -> {} ::", kat, good, RUNS, warm, c[0], c[1], c[2], super::thread::PEAK.load(core::sync::atomic::Ordering::Acquire), k7[0], k7[1], k7[2], k7[3], verdict);
+    serial_println!(":: SELFBUILD7: fionbio={} std_found={}/{} lld_dyn=skip(window) hello_warm_ms={} cargo_version={} cargo_build={} ran={} edit_same_second={} threads_max={} sigmask={} eintr={} cloexec={} mtime={} -> {} ::", kat, good, RUNS, warm, c[0], c[1], c[2], c[3], super::thread::PEAK.load(core::sync::atomic::Ordering::Acquire), k7[0], k7[1], k7[2], k7[3], verdict);
 }

@@ -34,6 +34,7 @@
 //! is a compile-time constant, enforced ≤ 512 both by `const` assert and by
 //! the golden-vector KAT (`tests/kat_vectors.rs`).
 
+use crate::clock::Stamp;
 use crate::storage::{BlockDevice, Error as StorageError};
 
 /// The block that carries the two root slots.
@@ -135,6 +136,26 @@ pub struct RootRecord {
     /// bits 2..31 the INCOMPAT word ([`ROOT_INCOMPAT_MASK`]: none defined, a set bit refuses the mount);
     /// bits 32..63 the ROCOMPAT word ([`ROOT_ROCOMPAT_MASK`]: [`ROOT_FLAG_VERSIONS`], the rest reserved).
     pub flags: u64,
+    /// The highest time this volume has given (SR10806). Not part of the 80-byte record: it lies after it in the slot's
+    /// sector ([`LAST_AT`]), under its own magic and checksum, where an older reader does not look. (0, 0) = none.
+    pub last: Stamp,
+}
+
+/// SR10806: where the slot's sector holds [`RootRecord::last`]: magic, seconds `u64`, nanoseconds `u32`, zero `u32`, and the
+/// FNV-1a of those 24 bytes.
+pub const LAST_AT: usize = ROOT_RECORD_SIZE;
+const LAST_END: usize = LAST_AT + 32;
+/// The magic of that part.
+pub const LAST_MAGIC: [u8; 8] = *b"UNAFSHS1";
+
+fn last_of(sector: &[u8]) -> Stamp {
+    let Some(b) = sector.get(LAST_AT..LAST_END) else { return Stamp::default() };
+    let rd = |o: usize| u64::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3], b[o + 4], b[o + 5], b[o + 6], b[o + 7]]);
+    let ns = u32::from_le_bytes([b[16], b[17], b[18], b[19]]);
+    if b[..8] != LAST_MAGIC || crate::hash::hash_bytes(&b[..24]) != rd(24) || ns >= 1_000_000_000 {
+        return Stamp::default();
+    }
+    Stamp { secs: rd(8), ns }
 }
 
 impl RootRecord {
@@ -201,6 +222,7 @@ impl RootRecord {
             refmap_leaves: rd(48),
             free_blocks: rd(56),
             flags: rd(64),
+            last: last_of(sector),
         };
         if rec.generation == 0 {
             return None;
@@ -244,5 +266,13 @@ pub fn write_slot<D: BlockDevice>(
 ) -> Result<(), StorageError> {
     let mut sector = [0u8; ROOT_SECTOR_SIZE];
     sector[0..ROOT_RECORD_SIZE].copy_from_slice(&record.to_bytes());
+    if record.last != Stamp::default() {
+        let b = &mut sector[LAST_AT..LAST_END];
+        b[..8].copy_from_slice(&LAST_MAGIC);
+        b[8..16].copy_from_slice(&record.last.secs.to_le_bytes());
+        b[16..20].copy_from_slice(&record.last.ns.to_le_bytes());
+        let sum = crate::hash::hash_bytes(&b[..24]);
+        b[24..32].copy_from_slice(&sum.to_le_bytes());
+    }
     device.write_sector_in_block(ROOT_BLOCK, slot.sector(), &sector)
 }

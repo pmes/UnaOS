@@ -230,6 +230,7 @@ fn hand_packed_parsers_never_panic() {
             refmap_leaves: r.u64(),
             free_blocks: r.u64(),
             flags: r.u64(),
+            last: Default::default(),
         }
         .to_bytes();
         sector[..good.len()].copy_from_slice(&good);

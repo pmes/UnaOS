@@ -109,8 +109,12 @@ fn inline_small_file_inode_is_byte_identical() {
     assert_eq!(&block[..inline.len()], &inline[..], "inline prefix unchanged");
     let meta = inode.meta_bytes();
     assert_eq!(&block[inline.len()..inline.len() + meta.len()], &meta[..], "v6 meta trailer follows");
+    // SR10806: then the nanoseconds of its times, if they have any.
+    let ns = inode.ns_bytes();
+    let end = inline.len() + meta.len() + ns.len();
+    assert_eq!(&block[end - ns.len()..end], &ns[..], "times trailer follows");
     assert!(
-        block[inline.len() + meta.len()..].iter().all(|&b| b == 0),
+        block[end..].iter().all(|&b| b == 0),
         "tail is zero padding, not a spill trailer"
     );
 

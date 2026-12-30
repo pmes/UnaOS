@@ -153,6 +153,7 @@ fn kat_root_record_fits_one_sector() {
         refmap_leaves: 1,
         free_blocks: 4000,
         flags: 0,
+        last: Default::default(),
     };
     let bytes = rr.to_bytes();
     assert_eq!(bytes.len(), ROOT_RECORD_SIZE);

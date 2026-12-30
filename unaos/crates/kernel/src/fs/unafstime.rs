@@ -4,14 +4,16 @@
 //! CHARTER: Kernel — fs-core
 //!
 //! UNAFSTIME (B308, kernel half of audit B292): the kernel is the clock the UnaFS crate stamps
-//! inodes with. F3F4 gave v6 inodes `ctime/mtime/atime` and a hook (`unafs::clock::set_clock_hook`);
+//! inodes with, seconds and nanoseconds of one reading (SR10806; `unafs::clock::set_fine_clock_hook`);
 //! without it a `no_std` build stamps 0. [`install_clock_hook`] runs at every mount attempt
 //! (`fs/unafs.rs` `mount_on`, beside the warn hook) and is idempotent.
 //!
 //! The hook is called INSIDE `with_unafs`'s masked `MOUNT` hold, so it must never spin: it reads
-//! [`crate::clock::try_unix_now`] and, on a momentarily contended anchor, answers the last second it
-//! saw (never a guess past it). An unanchored clock answers 0 — the crate's honest "unknown", which
-//! the VFS renders as `None`, never a fabricated date.
+//! [`crate::clock::try_unix_fine`] and, on a momentarily contended anchor, answers the last second it
+//! saw (never a guess past it). An unanchored clock answers 0: on a volume that has never been given a time the crate keeps
+//! that as "unknown" (`None` in the VFS); on any other its stamps go on from the volume's last one, so an edit is still newer
+//! than what was made before it. Such a date is a lower bound of the real one. Only a clock set by a person or a time server
+//! may take a volume's time back.
 //!
 //! The VFS face: [`vfs_time`] turns an inode stamp into the listing's `VfsTime`; [`ctime_of`] reads a
 //! native object's ctime through `UnaFS::stat` (`vfs::Stat` gains no field: keep-both fold).
@@ -26,15 +28,25 @@ static LAST_SECS: AtomicU64 = AtomicU64::new(0);
 
 /// The hook body: unix seconds, never blocking.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn kernel_unix_secs() -> u64 {
-    match crate::clock::try_unix_now() {
-        Some(s) => {
-            LAST_SECS.fetch_max(s, Ordering::Relaxed);
-            s
+fn kernel_now() -> ::unafs::clock::Now {
+    use crate::clock::ClockSource;
+    use ::unafs::clock::{Now, Stamp};
+    #[cfg(feature = "witness")]
+    if let secs @ 1.. = HOLD.load(Ordering::Relaxed) {
+        return Now { at: Stamp { secs, ns: 0 }, fine: true, sure: false };
+    }
+    match crate::clock::try_unix_fine() {
+        Some((secs, ns, source)) => {
+            LAST_SECS.fetch_max(secs, Ordering::Relaxed);
+            Now { at: Stamp { secs, ns }, fine: true, sure: matches!(source, ClockSource::Manual | ClockSource::Sntp { .. }) }
         }
-        None => LAST_SECS.load(Ordering::Relaxed),
+        None => Now { at: Stamp { secs: LAST_SECS.load(Ordering::Relaxed), ns: 0 }, fine: true, sure: false },
     }
 }
+
+/// A test holds the volumes' clock at this second; 0 = it runs.
+#[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
+pub static HOLD: AtomicU64 = AtomicU64::new(0);
 
 /// Install the kernel clock into the unafs crate (once; later calls are no-ops).
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
@@ -43,7 +55,7 @@ pub fn install_clock_hook() {
         if let Some(s) = crate::clock::try_unix_now() {
             LAST_SECS.store(s, Ordering::Relaxed);
         }
-        ::unafs::clock::set_clock_hook(kernel_unix_secs);
+        ::unafs::clock::set_fine_clock_hook(kernel_now);
     }
 }
 

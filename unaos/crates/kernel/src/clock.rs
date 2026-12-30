@@ -401,13 +401,21 @@ pub fn unix_now() -> Option<u64> {
 /// already uses for the same lock. A `None` here is therefore never a lie: it is the absence of a
 /// reading, not a fabricated time.
 pub fn try_unix_now() -> Option<u64> {
+    try_unix_fine().map(|(secs, ..)| secs)
+}
+
+/// The same with the nanoseconds of the second and the anchor's source, all of one reading (SR10806).
+pub fn try_unix_fine() -> Option<(u64, u32, ClockSource)> {
     let guard = UNIX_ANCHOR.try_lock()?;
     let a = guard.as_ref()?;
-    let elapsed = match monotonic() {
-        Some((ticks, freq)) => ticks.wrapping_sub(a.anchor_ticks) / freq,
-        None => 0, // no calibrated counter (x86 pre-calibration): frozen at the anchored value
+    let (secs, ns) = match monotonic() {
+        Some((ticks, freq)) => {
+            let t = ticks.wrapping_sub(a.anchor_ticks);
+            (t / freq, (t % freq) as u128 * 1_000_000_000 / freq as u128)
+        }
+        None => (0, 0), // no calibrated counter (x86 pre-calibration): frozen at the anchored value
     };
-    Some(a.base_unix.saturating_add(elapsed))
+    Some((a.base_unix.saturating_add(secs), ns as u32, a.source))
 }
 
 /// The source of the current anchor, or `ClockSource::Unset` while never anchored.

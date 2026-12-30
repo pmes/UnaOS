@@ -29,6 +29,60 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 /// The registered clock, stored as a `usize`-cast `fn() -> u64`. 0 = none.
 static CLOCK_HOOK: AtomicUsize = AtomicUsize::new(0);
+/// The same for the clock with nanoseconds, a `fn() -> Now`; it goes before [`CLOCK_HOOK`].
+static FINE_HOOK: AtomicUsize = AtomicUsize::new(0);
+
+/// A moment as a volume keeps it: unix seconds and the nanoseconds inside the second. (0, 0) = unknown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Stamp {
+    pub secs: u64,
+    pub ns: u32,
+}
+
+/// One reading of the clock, seconds and nanoseconds together (two readings could lie either side of a second).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Now {
+    pub at: Stamp,
+    /// The clock has a part below the second. Without one, stamps are its seconds as they are, and no order is made in them.
+    pub fine: bool,
+    /// Someone set the clock (a time server, a person). A clock that only runs from a battery, or from nothing, never takes
+    /// a volume's time back.
+    pub sure: bool,
+}
+
+/// Install a clock with nanoseconds.
+pub fn set_fine_clock_hook(hook: fn() -> Now) {
+    FINE_HOOK.store(hook as usize, Ordering::Release);
+}
+
+/// One reading of the installed clock, else of `SystemTime` under `std`, else 0.
+pub fn read() -> Now {
+    if let Some(f) = hook::<Now>(&FINE_HOOK) {
+        return f();
+    }
+    if let Some(f) = hook::<u64>(&CLOCK_HOOK) {
+        return Now { at: Stamp { secs: f(), ns: 0 }, fine: false, sure: false };
+    }
+    #[cfg(feature = "std")]
+    {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(Now::default(), |d| Now {
+            at: Stamp { secs: d.as_secs(), ns: d.subsec_nanos() },
+            fine: true,
+            sure: true,
+        })
+    }
+    #[cfg(not(feature = "std"))]
+    {
+        Now::default()
+    }
+}
+
+fn hook<T>(slot: &'static AtomicUsize) -> Option<fn() -> T> {
+    let raw = slot.load(Ordering::Acquire);
+    // SAFETY: a slot holds 0 or what its one setter stored: `CLOCK_HOOK` a `fn() -> u64` (`set_clock_hook`), `FINE_HOOK` a
+    // `fn() -> Now` (`set_fine_clock_hook`), and `T` is that type at both calls above; a fn pointer survives a usize unchanged.
+    (raw != 0).then(|| unsafe { core::mem::transmute::<usize, fn() -> T>(raw) })
+}
 
 /// Install the wall clock (unix seconds) the crate stamps inodes with.
 pub fn set_clock_hook(hook: fn() -> u64) {
@@ -38,27 +92,11 @@ pub fn set_clock_hook(hook: fn() -> u64) {
 /// Remove an installed clock hook (tests; an embedder whose clock went bad).
 pub fn clear_clock_hook() {
     CLOCK_HOOK.store(0, Ordering::Release);
+    FINE_HOOK.store(0, Ordering::Release);
 }
 
 /// Now, in unix seconds: the hook if installed, else `SystemTime` under
 /// `std`, else 0.
 pub fn now() -> u64 {
-    let raw = CLOCK_HOOK.load(Ordering::Acquire);
-    if raw != 0 {
-        // SAFETY: the only writer is `set_clock_hook`, which stores a valid
-        // `fn() -> u64`; a fn pointer round-trips through usize losslessly.
-        let f: fn() -> u64 = unsafe { core::mem::transmute::<usize, fn() -> u64>(raw) };
-        return f();
-    }
-    #[cfg(feature = "std")]
-    {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0)
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        0
-    }
+    read().at.secs
 }

@@ -6,7 +6,7 @@
 //! SELFBUILD7 (LEDGER SR10796) — a file's times, its names, its volume's room, and random bytes: what cargo asks beside `sys.rs`.
 //!
 //! * `utimensat` (280) sets the times of a file on a UnaFS volume, as the program's person; the record's own change stamp is the
-//!   clock's. A FAT file's times are the driver's: `-EPERM`, never a silent yes.
+//!   volume's next one, seconds and nanoseconds (SR10806). A FAT file's times are the driver's: `-EPERM`, never a silent yes.
 //! * `link` (86) / `linkat` (265): no volume here keeps two names for one file. After the errors Linux finds first (the source,
 //!   a taken target) the answer is `-EPERM`, Linux's own word for such a file system; cargo and rustc then copy.
 //! * `statfs` (137) / `fstatfs` (138): the room of a UnaFS volume as a person may use it. Another volume does not count its
@@ -14,6 +14,9 @@
 //! * `getrandom` (318): the kernel's generator (`rand.rs`), seeded by RDRAND, or by its named fallback.
 
 use super::fd::{self, Kind};
+use ::unafs::clock::Stamp;
+use alloc::collections::BTreeSet;
+use alloc::string::String;
 use super::{sys, LinuxProc};
 use crate::fs::openobj::{ObjKey, ObjRef};
 use crate::fs::unafs::{KernelUnaFS, MountError};
@@ -30,16 +33,48 @@ const AT_SYMLINK_FOLLOW: u64 = 0x400;
 const UTIME_NOW: i64 = 0x3fff_ffff;
 const UTIME_OMIT: i64 = 0x3fff_fffe;
 
+/// A file's access, change of contents, and change of record.
+pub type Times = [Stamp; 3];
+
+pub fn native_id(pin: &ObjRef) -> Option<u64> {
+    if let ObjKey::Native(id) = pin.key { Some(id) } else { None }
+}
+
+/// The times of the UnaFS file `native`; of any other its `mtime`, in whole seconds (SR10806).
+pub fn times_of(native: Option<u64>, mtime: Option<u64>) -> Result<Times, i64> {
+    let Some(id) = native else { return Ok([Stamp { secs: mtime.unwrap_or(0), ns: 0 }; 3]) };
+    let r = sys::pin(|| {
+        crate::fs::unafs::with_unafs_read(|fs| fs.stat(id).map_err(|_| VfsError::NoSuchPath)).map_err(mount)?
+    });
+    let s = r.map_err(sys::obj_errno)?;
+    Ok([Stamp { secs: s.atime, ns: s.atime_ns }, Stamp { secs: s.mtime, ns: s.mtime_ns }, Stamp { secs: s.ctime, ns: s.ctime_ns }])
+}
+
+/// A Linux program writes to `pin`. If its volume keeps times to two seconds, that is said, once for the volume and the boot.
+pub fn coarse(pin: &ObjRef) {
+    static SAID: crate::sync::Mutex<BTreeSet<String>> = crate::sync::Mutex::new(BTreeSet::new());
+    if native_id(pin).is_some() {
+        return;
+    }
+    let Ok(name) = crate::fs::bootdisk::live_table().volume_name(&pin.path) else { return };
+    let first = x86_64::instructions::interrupts::without_interrupts(|| SAID.lock().insert(name.clone()));
+    if first {
+        let t = alloc::format!("{}: this volume keeps file times only to two seconds; a build here may miss an edit\n", name);
+        serial_print!("[linuxabi] {}", t);
+        fd::out_push(t.as_bytes());
+    }
+}
+
 fn mount(e: MountError) -> VfsError {
     VfsError::Backend(if matches!(e, MountError::Busy) { vfs::BUSY } else { "io" })
 }
 
 /// One of `utimensat`'s two times.
 #[derive(Clone, Copy, PartialEq)]
-enum Time {
+pub(super) enum Time {
     Now,
     Keep,
-    At(u64),
+    At(Stamp),
 }
 
 fn times(p: &LinuxProc, va: u64) -> Result<[Time; 2], i64> {
@@ -54,13 +89,13 @@ fn times(p: &LinuxProc, va: u64) -> Result<[Time; 2], i64> {
     let one = |i: usize| match (word(i), word(i + 8)) {
         (_, UTIME_NOW) => Ok(Time::Now),
         (_, UTIME_OMIT) => Ok(Time::Keep),
-        (s, 0..=999_999_999) => Ok(Time::At(s.max(0) as u64)), // the record keeps whole seconds from 1970
+        (s, n @ 0..=999_999_999) => Ok(Time::At(if s < 0 { Stamp::default() } else { Stamp { secs: s as u64, ns: n as u32 } })), // the record begins at 1970
         _ => Err(-EINVAL),
     };
     Ok([one(0)?, one(16)?])
 }
 
-fn set_times(pin: &ObjRef, who: &str, t: [Time; 2]) -> i64 {
+pub(super) fn set_times(pin: &ObjRef, who: &str, t: [Time; 2]) -> i64 {
     let ObjKey::Native(id) = pin.key else { return -EPERM };
     let abs = vfs::native_volume_abs(&crate::fs::bootdisk::live_table(), &pin.path).ok();
     let r = sys::pin(|| {
@@ -68,13 +103,13 @@ fn set_times(pin: &ObjRef, who: &str, t: [Time; 2]) -> i64 {
             let named = abs.as_deref().filter(|a| fs.resolve_path(a).ok() == Some(id)); // the path only while it names this object
             vfs::native_write_or_say(fs, id, who, pathauth_core::Want::Modify, named)?;
             let i = fs.read_inode(id).map_err(|_| VfsError::Backend("io"))?;
-            let now = crate::clock::try_unix_now().unwrap_or(i.ctime);
-            let pick = |t: Time, old: u64| match t {
+            let now = fs.stamp();
+            let pick = |t: Time, secs: u64, ns: u32| match t {
                 Time::Now => now,
-                Time::Keep => old,
+                Time::Keep => Stamp { secs, ns },
                 Time::At(s) => s,
             };
-            fs.set_times(id, now, pick(t[1], i.mtime), pick(t[0], i.atime)).map_err(|_| VfsError::Backend("io"))
+            fs.set_stamps(id, now, pick(t[1], i.mtime, i.mtime_ns), pick(t[0], i.atime, i.atime_ns)).map_err(|_| VfsError::Backend("io"))
         })
         .map_err(mount)?
     });

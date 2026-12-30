@@ -368,7 +368,7 @@ impl<D: BlockDevice> UnaFS<D> {
         }
         inode.chunks = chosen.extents;
         inode.size = chosen.size;
-        stamp_data(&mut inode);
+        self.stamp_data(&mut inode);
         self.write_inode(&inode)?;
         self.maybe_commit()
     }
