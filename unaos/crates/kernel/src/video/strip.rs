@@ -1698,8 +1698,8 @@ pub fn login_press_fixture(name: &[u8], password: &[u8]) -> bool {
     let behind_named = matches!(wm::hit_test(px, py), Some((w, _, _)) if w == ctrl);
     // 2 — SCREEN DOWN. The control: this point is NOT furniture, so the router falls through to its
     // window arm and the row behind takes the press.
-    let screen_was_up = login::is_open();
-    let down_swallowed = crate::fs::users::screen_press(px, py);
+    let was = login::is_open(); // LOGINZ + SO44: a screen that is up is topmost and takes every press; with none up the press is the window's
+    let down_ok = crate::fs::users::screen_press(px, py) == was;
     let down_routed = press_route(px, py);
     // 3 — SCREEN UP.
     login::reopen_after_logout();
@@ -1708,24 +1708,15 @@ pub fn login_press_fixture(name: &[u8], password: &[u8]) -> bool {
     let up_at_corner = press_route(0, 0);
     let gone_after_logout = !matches!(wm::hit_test(px, py), Some((w, _, _)) if w == ctrl); // R69/LOGOUTDESK: Log Out closes every row, so the stand-in behind the screen is GONE
     // Down again, through the form, exactly as a person does it.
-    for &b in name {
-        let _ = login::consume_key(b);
-    }
-    let _ = login::consume_key(b'\t');
-    for &b in password {
-        let _ = login::consume_key(b);
-    }
-    let _ = login::consume_key(b'\n');
-    login::settle();
-    let logged_in = !login::is_open();
+    let logged_in = login::sign_in(name, password);
     let after_login = press_route(px, py);
     crate::fs::users::logout();
     if ctrl != wm::WIN_NONE {
         wm::close(ctrl);
     }
     let ok = behind_named
-        && down_swallowed == screen_was_up // LOGINZ + SO44: a screen that is up is topmost and takes every press; with none up the press is the window's (the control)
-        && down_routed == screen_was_up
+        && down_ok
+        && down_routed == was
         && up
         && up_at_window
         && up_at_corner
@@ -1733,8 +1724,8 @@ pub fn login_press_fixture(name: &[u8], password: &[u8]) -> bool {
         && logged_in
         && !after_login;
     serial_println!(
-        ":: LOGIN-PRESS: win={} at=({},{}) behind_named={} screen_was_up={} screen_down_routed={} screen_up={} up_at_window={} up_at_corner={} gone_after_logout={} logged_in={} after_login_routed={} -> {} ::",
-        ctrl, px, py, behind_named, screen_was_up, down_routed, up, up_at_window, up_at_corner, gone_after_logout,
+        ":: LOGIN-PRESS: win={} at=({},{}) behind_named={} was_up={} screen_down_routed={} screen_up={} up_at_window={} up_at_corner={} gone_after_logout={} logged_in={} after_login_routed={} -> {} ::",
+        ctrl, px, py, behind_named, was, down_routed, up, up_at_window, up_at_corner, gone_after_logout,
         logged_in, after_login,
         if ok { "PASS" } else { "FAIL —" }
     );

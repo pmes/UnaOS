@@ -158,18 +158,20 @@ pub fn loginfurn_selftest() {
     let p = PREFILL_FIRST.load(Relaxed);
     let opened = p != u64::MAX;
     let ring = if opened { 0 } else { ring_tail_lines() }; // SMALLFIX7 (B501): no console this boot — the login's own record
-    let rest = s == 0 && BARE.load(Relaxed) >= 1 && (if opened { p > 0 } else { ring > 0 });
-    let pass = rest && w == 0;
-    if cfg!(feature = "tests-at-boot") && rest && w != 0 {
-        // The first login of a test image is a fixture's, and the next fixture opens its window at once.
-        serial_println!(":: LOGINFURN: at_login windows={} services=0 -> SKIP reason=boot-fixtures-open-windows ::", w);
-        return;
-    }
-    if !pass {
+    let prefill = if opened { alloc::format!("{}", p) } else { alloc::string::String::from("none") };
+    let word = if s != 0 || BARE.load(Relaxed) == 0 || (if opened { p } else { ring as u64 }) == 0 {
+        "FAIL"
+    } else if w == 0 {
+        "PASS"
+    } else if cfg!(feature = "tests-at-boot") {
+        "SKIP reason=fixture-windows" // the first login of a test image is a fixture's, and the next one opens its window at once
+    } else {
+        "FAIL"
+    };
+    if word == "FAIL" {
         serial_println!(
             ":: LOGINFURN: reason=windows={} first_owner={:#x} services={} first_self={} bare={} prefill={} ::",
-            w, FIRST_AT_LOGIN_OWNER.load(Relaxed), s, FIRST_SELF.try_lock().map(|f| *f).unwrap_or("?"), BARE.load(Relaxed),
-            if opened { alloc::format!("{}", p) } else { alloc::string::String::from("none") }
+            w, FIRST_AT_LOGIN_OWNER.load(Relaxed), s, FIRST_SELF.try_lock().map(|f| *f).unwrap_or("?"), BARE.load(Relaxed), prefill
         );
     }
     serial_println!(
@@ -177,10 +179,10 @@ pub fn loginfurn_selftest() {
         w,
         ITEM_WINDOWS.load(Relaxed),
         s,
-        if opened { alloc::format!("{}", p) } else { alloc::string::String::from("none") },
+        prefill,
         if opened { alloc::string::String::new() } else { alloc::format!(" ring_tail_lines={}", ring) },
-        if pass { "PASS" } else { "FAIL" },
-        if opened { "" } else { " console=unopened (ring_tail_lines = what the console's prefill replays when it opens: the current boot's tail in the one ring)" }
+        word,
+        if opened { "" } else { " console=unopened" } // ring_tail_lines: what the console's prefill replays when it opens
     );
 }
 

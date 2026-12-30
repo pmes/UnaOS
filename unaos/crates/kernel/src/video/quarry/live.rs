@@ -2991,9 +2991,6 @@ fn hover_now() -> Hover {
 ///
 /// `:: QUARRYHOVER: rows=ok sidebar=ok toolbar=ok repaints=<n> wheel_panes=<n> -> PASS ::`
 pub fn hover_selftest() {
-    /// Where each target was: in the surface, on the panel, and the window's origin.
-    static AT: crate::sync::Mutex<Vec<(usize, usize, i64, i64, usize, usize)>> = crate::sync::Mutex::new(Vec::new());
-    AT.lock().clear();
     let saved_focus = wm::focus_asid();
     let was_open = is_open();
     if !was_open {
@@ -3049,7 +3046,9 @@ pub fn hover_selftest() {
         let (cx, cy) = crate::pal::cursor::pos(pw, ph);
         let landed = (cx as i64 - px).abs() <= 1 && (cy as i64 - py).abs() <= 1;
         hover_poll();
-        AT.lock().push((sx, sy, px, py, info.x, info.y));
+        if hover_now() == Hover::None {
+            serial_println!("[quarryhover] target={} surface={},{} panel={},{} window={},{}", what, sx, sy, px, py, info.x, info.y);
+        }
         (cover, landed)
     };
     let p0 = HOVER_PAINTS.load(Ordering::Relaxed);
@@ -3131,9 +3130,6 @@ pub fn hover_selftest() {
     let w = |b: bool| if b { "ok" } else { "FAIL" };
     let landed = [c1.1, c2.1, c3.1].iter().filter(|&&b| b).count(); // QUARRYHOVERRAISE (B1100)
     serial_println!("[quarryhover] seen tree={:?} sidebar={:?} toolbar={:?} paints={},{},{},{} idle_repaint={} wheel={} drive=synthetic cover={}{}{} landed={}/3", h1, h2, h3, p0, p1, p2, p3, p1b - p1, wheel_hits, c1.0, c2.0, c3.0, landed);
-    if !ok {
-        serial_println!("[quarryhover] targets (surface x, y, panel x, y, window x, y): {:?}", *AT.lock());
-    }
     serial_println!(
         ":: QUARRYHOVER: rows={} sidebar={} toolbar={} repaints={} wheel_panes={} drive=synthetic raised={} -> {} ::",
         w(rows_ok), w(side_ok), w(tool_ok), p3 - p0, wheel_panes, if raised { "ok" } else { "no" }, if ok { "PASS" } else { "FAIL" }

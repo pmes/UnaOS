@@ -546,14 +546,10 @@ pub fn memline_selftest() {
         return;
     }
     // A boot battery's log-ins and log-outs have other fixtures between them, so there the round trip is this fixture's own.
-    if builds0 >= 2 && memline_logout_refused(builds0) { return; }
+    if memline_logout_refused(builds0) { return; }
     let src = if builds0 >= 2 && !cfg!(feature = "tests-at-boot") {
         "logout"
     } else {
-        if !settled() {
-            serial_println!(":: MEMLINE: -> SKIP :: reason=build-in-flight builds={}", builds0);
-            return;
-        }
         teardown("memline");
         build("memline");
         let t0 = crate::arch::ms();
