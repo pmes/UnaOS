@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! PDFRANGES (LEDGER SR10655): where the bytes of a document come from. A [`Source`] has a length and reads bytes at an offset;
+//! PDFRANGES (LEDGER SR10656): where the bytes of a document come from. A [`Source`] has a length and reads bytes at an offset;
 //! a [`File`] is one with a few blocks of it kept. The cross-reference, the objects and the streams are read through it when they
 //! are asked for, so what is held of a document does not grow with its file: a scan of 300 MB takes what one of its pages takes.
 //!

@@ -76,6 +76,8 @@ lexer.rs, object.rs, content.rs
            tokens, strings, names       paid and held
            arrays, dictionaries         a slot grown by a quarter, both copies counted; a repeated key sorted, not searched
            nesting                      MAX_DEPTH and the stack allowance
+           a file not in memory         source.rs: 64 blocks of 8 KiB held; a longer read goes straight to its place; every read paid (20,000
+                                        and 4 a byte); an offset past the end is an error, not a read
            /Length                      checked against the file; the one word there compared, 64 bytes of white space before
                                         it at most (round 1 read a whole token there, unpaid); the search for `endstream` paid
            inline images                the search for EI paid; the operands of one operator held at a time
@@ -116,6 +118,7 @@ render/*   forms, patterns, soft masks, Type 3
            functions                    4,096 parts, 64 inputs or outputs, sample table sizes checked, paid by weight
            colour spaces                64 components, paid by weight; a profile held
            resources                    the keys before the one asked for paid, each time
+           masks                        /Mask, /Matte and a damaged /SMask are not used, and named "picture mask" (QUEUE PDFIMGMASK)
            images                       w x h checked (2^28); rows go straight to the pixels, one for one or the mean of k x k
                                         samples, k the least that fits, in room and in what its colours cost, at most
                                         4,096; cut short or not decodable: a grey box, named, never a part
@@ -140,7 +143,8 @@ WHAT THE PROGRAMS SHOW ABOUT SIGNATURES today: nothing. By search, no program ca
 outside a unit test (handlers/aether/src/pdf/sign.rs). No person is told that a signature is good.
 
 CALLERS, by reading
-  AETHER.ELF, a PDF   net::BODY_MAX 4 MiB from the network, 8 MiB from a volume; user-aether/src/pdf.rs states its room (above);
+  AETHER.ELF, a PDF   any size from a volume, read by ranges; from the network 4 MiB in memory, past that a file in the home, 512 MiB;
+                      user-aether/src/pdf.rs states its room (above);
                       visible pages are drawn when they are shown; a page past the budget shows what was drawn, and the
                       status line and the wire (PART) say so. Its stack is 256 KiB here (1 MiB with SR10595); 128 are allowed.
   AETHER.ELF, an SVG  its pixel_core has no `svg` feature: an SVG picture is not decoded. svg_core runs there for CSS and SVG
@@ -175,8 +179,8 @@ OUTPUT UNCHANGED, base against branch, by hash of the pixels, text and annotatio
   In the room, large pictures are the mean of several samples, so those hashes are their own.
 
 WHAT STILL KEEPS A WHOLE PDF FROM OPENING IN AETHER.ELF (each with its own sentence, user-aether/src/pdf.rs `refusal`)
-  a file over 8 MiB (4 from the network); a password; an encryption not read here; no memory for the file's own copy, or a
-  catalog that stands past the objects there is room for (XREFCOMPACT); no catalog or no page tree at all.
+  from the network: over 512 MiB, or over 4 MiB and compressed, or with no home to put it in; a password; an encryption not read
+  here; a catalog that stands past the objects there is room for (XREFCOMPACT); no catalog or no page tree at all.
   No longer: a page object that is damaged or too large, a node inside itself, too deep a tree, a tree or a table past the room.
 
 MUTATED DOCUMENTS, round 3, in a scratch join with exec-pixelsize 8983a7ade and after-pixelsize.patch (on this branch alone the JPEG
@@ -185,3 +189,17 @@ panic of SR10622 is reached): 114,558 made from 242 files, 67,243 with a page, 3
 MUTATION RUN by hand in round 1, fixed seed, against pixel_core of exec-pixelsize and font_core of exec-fontsize: 156,060 documents in
 300 s, no panic, none past its budget. Against THIS branch's pixel_core the same run stops in pixel_core/src/jpeg.rs:210 (a
 sequential scan with Ah not 0): SR10622, cured on exec-pixelsize. The two belong in one image.
+
+A FILE READ BY RANGES (round 4, tests/ranges.rs), in AETHER.ELF's room, counted by the allocator:
+  a made file of 377,071,868 bytes, 500 pages of A4 scans: opened with 1,136,829 bytes held and 6,217,588 read; pages 1, 250 and 500
+  shown, some 0.77 MB read for each; 12,998,928 bytes held at most.
+  seven lying files of 300 MB (tables in circles, /Prev chains, offsets past the end, no table): at most 33.4 MB read.
+  242 documents, the made ones and the encrypted ones, by ranges against whole: 258 pages, the same pixels and names.
+  Data that ends early is named "picture incomplete": ten lines of digests.txt (five made documents whose data is
+  short) changed: named, and the part that did not come is marked grey.
+
+SCRATCH JOIN, round 4: this branch, exec-pixelsize c6291cf98, exec-fontsize 194500eb5 and after-pixelsize.patch.
+  svg_core's and pdf_core's own tests end ok there, a_shape_of_200_000_edges_is_drawn through font_core's with_budget, the 12
+  megapixel progressive JPEG and the 7 MB JPEG in a PDF, and a 12 megapixel PNG in an SVG shown smaller in 16 MiB. pixel_core's
+  tests/sizes_round2.rs too (feature svg). The kernel (svg,facet,quarry,wc) and AETHER.ELF type-check for both architectures.
+  Mutated documents, each also read by ranges: 78,941, 49,630 with a page, 300 s, run to its end, no panic, none over the budget.

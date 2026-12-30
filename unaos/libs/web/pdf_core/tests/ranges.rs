@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! PDFRANGES (LEDGER SR10655): a document read from its file by ranges, in AETHER.ELF's room. What is held does not grow with
+//! PDFRANGES (LEDGER SR10656): a document read from its file by ranges, in AETHER.ELF's room. What is held does not grow with
 //! the file, what is read of it is what a page needs, a file that lies is read a bounded number of times, and what is drawn is
 //! what a document held whole draws.
 
