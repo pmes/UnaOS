@@ -5,7 +5,12 @@
 
 use brep_core::primitives::cylinder;
 use brep_core::{Brep, Curve, Quat, Tol, Transform, Vec3, area, difference, fillet, validate, volume};
-use step_core::{Header, read, write};
+use step_core::{Header, write};
+
+/// The reader in a desktop's room.
+fn read(text: &str, tol: brep_core::Tol) -> Result<Vec<brep_core::Brep>, step_core::Refusal> {
+    step_core::read(text, tol, &step_core::Budget::for_host())
+}
 
 const T: Tol = Tol::DEFAULT;
 

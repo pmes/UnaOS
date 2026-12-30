@@ -132,7 +132,9 @@ pub fn bootstrap_image_surface_held(id: &str, synapse: Synapse) -> (NativeView, 
     // SURFACE-RESEND (SR1835): what was sent before this Surface listened is lost to it, so it asks for its picture; a sender
     // that begins later sends its first to a Surface that hears it.
     resend.fire(SMessage::SurfaceResend { url: target_id.clone() });
+    let listens = person(&drawing_area, &synapse, id); // SURFACE-LEAVE (SR1836)
     let task = gtk4::glib::spawn_future_local(async move {
+        let _listens = listens;
         loop {
             match rx.recv().await {
                 Ok(SMessage::SurfaceBlit { url, width, height, pixels, damage, scroll }) if url == target_id => {
@@ -398,7 +400,9 @@ fn pointer_aux(da: &DrawingArea, synapse: &Synapse, surface: u32, dim: Rc<RefCel
         let s = synapse.clone();
         scroll.connect_scroll(move |c, dx, dy| {
             let wheel = c.unit() == gtk4::gdk::ScrollUnit::Wheel;
-            if let Some(m) = wire::scroll_wire(dx, dy, wheel, button_mods(c.current_event_state()), surface) {
+            let mods = button_mods(c.current_event_state());
+            // WHEEL-NOTCH (SR1837): what it is in notches, then the scroll as ever.
+            for m in [wire::notch_wire(dx, dy, wheel, mods, surface), wire::scroll_wire(dx, dy, wheel, mods, surface)].into_iter().flatten() {
                 s.fire(m);
             }
             gtk4::glib::Propagation::Stop
@@ -424,4 +428,48 @@ fn pointer_aux(da: &DrawingArea, synapse: &Synapse, surface: u32, dim: Rc<RefCel
         });
     }
     da.add_controller(zoom);
+}
+
+/// SURFACE-LEAVE (LEDGER SR1836): how the person has this Surface, said whole when it begins to listen and at every change
+/// ([`super::wire::StateWire`]). It is said while what this answers is held, by the subscriber: a Surface that is replaced goes from
+/// the screen after the one of the same name in its place is on it, and has nothing more to say.
+fn person(da: &DrawingArea, synapse: &Synapse, id: &str) -> Rc<()> {
+    use gtk4::gdk::{Toplevel, ToplevelState as T};
+    use gtk4::glib::{Object, SignalHandlerId};
+    let listens = Rc::new(());
+    let pointer = gtk4::EventControllerMotion::new();
+    let wire = RefCell::new(super::wire::StateWire::new(id));
+    let (alive, area, over, bus) = (Rc::downgrade(&listens), da.downgrade(), pointer.downgrade(), synapse.clone());
+    let say = Rc::new(move || {
+        let (Some(_), Some(da), Some(over)) = (alive.upgrade(), area.upgrade(), over.upgrade()) else { return };
+        let window = da.root().and_downcast::<gtk4::Window>();
+        let state = window.as_ref().and_then(|w| w.surface()).and_downcast::<Toplevel>().map_or(T::empty(), |t| t.state());
+        let shown = da.is_mapped() && !state.intersects(T::MINIMIZED | T::SUSPENDED);
+        if let Some(m) = wire.borrow_mut().now(shown, window.is_some_and(|w| w.is_active()), over.contains_pointer()) {
+            bus.fire(m);
+        }
+    });
+    let s = say.clone();
+    pointer.connect_contains_pointer_notify(move |_| s());
+    da.add_controller(pointer);
+    let s = say.clone();
+    da.connect_map(move |_| s());
+    let s = say.clone();
+    da.connect_unmap(move |_| s());
+    // The window it is in, for as long as it is in it.
+    let heard: Rc<RefCell<Vec<(Object, SignalHandlerId)>>> = Rc::default();
+    let (h, s) = (heard.clone(), say.clone());
+    da.connect_realize(move |da| {
+        let Some(w) = da.root().and_downcast::<gtk4::Window>() else { return };
+        let mut h = h.borrow_mut();
+        if let Some(t) = w.surface().and_downcast::<Toplevel>() {
+            let s = s.clone();
+            h.push((t.clone().upcast(), t.connect_state_notify(move |_| s())));
+        }
+        let s = s.clone();
+        h.push((w.clone().upcast(), w.connect_is_active_notify(move |_| s())));
+    });
+    da.connect_unrealize(move |_| heard.take().into_iter().for_each(|(o, id)| o.disconnect(id)));
+    say();
+    listens
 }

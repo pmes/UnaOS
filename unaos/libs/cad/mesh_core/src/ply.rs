@@ -134,6 +134,9 @@ pub fn read(b: &[u8]) -> Result<Mesh, PlyError> {
         if is_face && fi.is_none() {
             return Err(PlyError::NoFaceList);
         }
+        if el.props.is_empty() {
+            continue; // it has no bytes, whatever its count says (LEDGER SR2082); every other record takes one at least
+        }
         for r in 0..el.count {
             let mut p = Vec3::ZERO;
             for (k, prop) in el.props.iter().enumerate() {

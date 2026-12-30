@@ -33,8 +33,9 @@
 //! thing to the Trash of [`Files::bin`]; a face without one answers in words ([`Files::refused`]), and so does everything else the
 //! by-size view asks to remove.
 //!
-//! **A card does not stay for ever.** A surface may not say that the pointer has left it, so a card goes [`LINGER_MS`] after
-//! the last thing a person did and the last news in it. Moving the pointer again brings it back.
+//! **A card does not stay for ever.** It goes when the pointer or the keyboard leaves the window ([`Window::person`]). A surface may
+//! not say so, and a person may leave the pointer where it is: then it goes [`LINGER_MS`] after the last thing a person did and the
+//! last news in it. Moving the pointer again brings it back.
 
 use alloc::format;
 use alloc::string::String;
@@ -421,7 +422,8 @@ impl Window {
 
     /// The Trash was emptied, or some of it: everything that shows it follows.
     fn after_empty(&mut self, e: &Emptied, files: &mut dyn Files) {
-        self.note = Some(trash::emptied(e));
+        let unread = if matches!(e, Emptied::Done(_)) { files.bin().map_or(0, |b| b.unread()) } else { 0 };
+        self.note = Some(trash::emptied(e) + &trash::kept(unread));
         let had: Vec<Taken> = self.place.as_ref().map_or(Vec::new(), |p| p.things().iter().map(|t| t.taken.clone()).collect());
         if let Some(p) = &mut self.place {
             p.emptying = false;
@@ -493,6 +495,19 @@ impl Window {
     /// A mouse's wheel turned by `notches` (down: more than 0): a row of the grid each, three of the list.
     pub fn wheel(&mut self, notches: i32) -> bool {
         self.scroll(notches * if self.list.mode() == Mode::Grid && self.place.is_none() { CELL } else { 3 * ROW_H })
+    }
+
+    /// SURFACE-LEAVE (LEDGER SR1836): how the person has the window now, at each change of it: it can be seen at all, it has the keyboard,
+    /// the pointer is over it. A card goes with the pointer or the keyboard. What is shown is kept true while it can be seen, with
+    /// or without the keyboard: a window beside the one a person works in is still read. True when the picture may have changed.
+    pub fn person(&mut self, seen: bool, focused: bool, pointer: bool, files: &mut dyn Files) -> bool {
+        files.looking(seen);
+        let marked = |w: &Window| w.carded() || w.by_size().is_some_and(|f| f.hover.is_some());
+        let was = marked(self);
+        if !(seen && focused && pointer) {
+            self.left();
+        }
+        was != marked(self)
     }
 
     /// The pointer has left the window (a surface that can tell says so; else a card's time runs out).

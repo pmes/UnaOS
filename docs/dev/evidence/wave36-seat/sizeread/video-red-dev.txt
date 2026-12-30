@@ -1,0 +1,7 @@
+RED a_height_past_the_integers_is_refused: exit status: 101: SIZES file=41 B | thread 'a_height_past_the_integers_is_refused' (15607) panicked at unaos/libs/media/h264_core/src/ps.rs:143:9: | attempt to multiply with overflow
+RED a_picture_past_every_level_is_refused: signal: 6 (SIGABRT): SIZES file=35 B | memory allocation of 268435456 bytes failed
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+RED a_frame_past_every_level_is_refused: signal: 6 (SIGABRT): SIZES file=94 B | memory allocation of 8589934592 bytes failed
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+RED a_frame_is_held_to_its_bytes: signal: 6 (SIGABRT): SIZES file=74 B | memory allocation of 268435456 bytes failed
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s

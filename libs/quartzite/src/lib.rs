@@ -21,6 +21,10 @@
 //! emulate the host; we abstract it. We are polite guests, but we maintain
 //! our architectural purity.
 
+#[cfg(test)]
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
+
 pub mod platforms;
 pub mod spline;
 pub mod surface;

@@ -89,6 +89,8 @@ pub struct Caps {
     pub jpeg_file: u64,
     pub coef_bytes: u64,
     pub jpeg_out_pixels: u64,
+    /// SR2086: the pixels of all the tiles decoded for one phone's photo (each is held to [`Caps::picture_peak`] beside).
+    pub tiled_pixels: u64,
     /// THUMB-PDF (SR1642): what a document's streams decode to at most, all together (its images apart), and its page's
     /// content alone.
     pub page_streams: u64,
@@ -113,6 +115,7 @@ impl Caps {
         jpeg_file: 64 << 20,
         coef_bytes: 96 << 20,
         jpeg_out_pixels: 1 << 22,
+        tiled_pixels: 1 << 30, // five times a phone's 200 million
         page_streams: 48 << 20,
         page_content: 4 << 20,
     };
@@ -155,9 +158,9 @@ impl Caps {
         self.film_bytes.saturating_add(self.max_pixels.saturating_mul(4).saturating_mul(2)).saturating_add(self.boxed())
     }
     /// A sound's: the bytes read, held (a small one is sought in memory, SR1614) and in the decoder's hands, and one
-    /// window's samples (at most [`strip::MAX_CHANNELS`] channels of f32 at 192 kHz).
+    /// window's samples (at most [`strip::MAX_CHANNELS`] channels of f32 at [`strip::MAX_RATE`]).
     pub fn sound_peak(&self) -> u64 {
-        self.sound_bytes.saturating_mul(2).saturating_add(192_000 * strip::MAX_CHANNELS as u64 * 4 * self.window_ms as u64 / 1000)
+        self.sound_bytes.saturating_mul(2).saturating_add(strip::MAX_RATE as u64 * strip::MAX_CHANNELS as u64 * 4 * self.window_ms as u64 / 1000)
     }
     fn boxed(&self) -> u64 {
         self.box_w as u64 * self.box_h as u64 * 4

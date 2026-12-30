@@ -1,0 +1,95 @@
+# links, by the person
+## click, target=_blank, same origin
+  new: [('http://a.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=null name="" visible referrer=yes history=1 active=false
+## click, target=_blank, another site
+  new: [('http://b.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  GET /n cookies=lax=1; none=1 origin=None referer=http://a.localhost:P/ site=cross-site user=?1
+  says opener=null name="" visible referrer=yes history=1 active=false
+## click, _blank rel=opener
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=yes name="" visible referrer=yes history=1 active=false
+## click, _blank rel=opener, another site
+  new: [('http://b.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/ site=cross-site user=?1
+  says opener=yes name="" visible referrer=yes history=1 active=false
+## click, _blank rel=noreferrer
+  new: [('http://a.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer= site=same-origin user=?1
+  says opener=null name="" visible referrer=none history=1 active=false
+## click, target=name
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=yes name="kid" visible referrer=yes history=1 active=false
+## click, target=name rel=noopener
+  new: [('http://a.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=null name="kid" visible referrer=yes history=1 active=false
+## middle click, a plain link
+  new: [('http://b.localhost:P/n', 'no openerId', 'cannot')] | this page: visible /p out=auxclick1 active=true
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/ site=cross-site user=?1
+  says opener=null name="" hidden referrer=yes history=1 active=false
+## ctrl click, a plain link
+  new: [('http://b.localhost:P/n', 'no openerId', 'cannot')] | this page: visible /p out=click0c active=true
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/ site=cross-site user=?1
+  says opener=null name="" hidden referrer=yes history=1 active=false
+## shift click, a plain link
+  new: [('http://b.localhost:P/n', 'no openerId', 'cannot')] | this page: visible /p out=click0s active=true
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/ site=cross-site user=?1
+  says opener=null name="" visible referrer=yes history=1 active=false
+## ctrl+shift click, a plain link
+  new: [('http://b.localhost:P/n', 'no openerId', 'cannot')] | this page: hidden /p out=click0cs active=true
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/ site=cross-site user=?1
+  says opener=null name="" visible referrer=yes history=1 active=false
+## middle+shift click, a plain link
+  new: [('http://b.localhost:P/n', 'no openerId', 'cannot')] | this page: hidden /p out=auxclick1s active=true
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/ site=cross-site user=?1
+  says opener=null name="" visible referrer=yes history=1 active=false
+## meta click, a plain link
+  new: [] | this page: (the page was left)
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/ site=cross-site user=?1
+  says opener=null name="" visible referrer=yes history=3 active=false
+## alt click, a plain link
+  new: [] | this page: visible /p out=click0 active=true
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/ site=cross-site user=None
+## right click, a plain link
+  new: [] | this page: visible /p out=auxclick2 active=true
+## middle click, _blank rel=opener
+  new: [('http://a.localhost:P/n', 'no openerId', 'cannot')] | this page: visible /p out=
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=null name="" hidden referrer=yes history=1 active=false
+## ctrl click, target=name rel=opener
+  new: [('http://a.localhost:P/n', 'no openerId', 'cannot')] | this page: visible /p out=
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=null name="" hidden referrer=yes history=1 active=false
+## middle, auxclick prevented
+  new: [] | this page: visible /p out=
+## middle, click prevented
+  new: [('http://a.localhost:P/n', 'no openerId', 'cannot')] | this page: visible /p out=
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=null name="" hidden referrer=yes history=1 active=false
+## middle, mousedown prevented
+  new: [('http://a.localhost:P/n', 'no openerId', 'cannot')] | this page: visible /p out=
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=null name="" hidden referrer=yes history=1 active=false
+## ctrl, click prevented
+  new: [] | this page: visible /p out=
+## Enter, _blank
+  new: [('http://a.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=null name="" visible referrer=yes history=1 active=false
+## ctrl+Enter, plain
+  new: [('http://a.localhost:P/n', 'no openerId', 'cannot')] | this page: visible /p out=
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=null name="" hidden referrer=yes history=1 active=false
+## middle click on a javascript: link
+  new: [] | this page: visible /p out=
+## ctrl click on a javascript: link
+  new: [] | this page: visible /p out=
+## click, javascript: _blank
+  new: [('about:blank', 'opener', 'cannot')] | this page: hidden /p out=
+## middle click on a #fragment link
+  new: [('http://a.localhost:P/p#n', 'no openerId', 'cannot')] | this page: visible /p out=
+# scripts and frames: void in this run. A bare open() in an onclick attribute is document.open(). w2.txt has them, by window.open().

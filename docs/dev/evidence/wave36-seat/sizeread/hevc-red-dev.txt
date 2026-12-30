@@ -1,0 +1,5 @@
+RED a_picture_past_every_level_is_refused: signal: 6 (SIGABRT): SIZES file=86 B | memory allocation of 536870912 bytes failed
+RED a_quantiser_past_its_range_is_refused: exit status: 101: SIZES file=89 B | thread 'a_quantiser_past_its_range_is_refused' (32397) panicked at unaos/libs/media/hevc_core/src/ps.rs:912:17: | attempt to add with overflow
+RED a_reference_of_another_format_is_refused: exit status: 101: SIZES file=1153 B | thread 'a_reference_of_another_format_is_refused' (32401) panicked at unaos/libs/media/hevc_core/src/inter.rs:575:43: | min > max. min = 0, max = -1
+RED a_tile_wider_than_the_picture_is_refused: exit status: 101: SIZES file=102 B | thread 'a_tile_wider_than_the_picture_is_refused' (32410) panicked at /root/.rustup/toolchains/nightly-2026-10-26-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/iter/traits/accum.rs:206:1: | attempt to add with overflow
+test result: FAILED. 1 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s

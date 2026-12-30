@@ -1,0 +1,13 @@
+    `-p stria --test asked_files`
+test a_journal_is_a_plain_file ... FAILED
+test what_is_no_file_address_is_refused_in_words ... FAILED
+thread 'a_journal_is_a_plain_file' (15463) panicked at handlers/stria/tests/asked_files.rs:93:5:
+assertion `left == right` failed: the link's bytes are never read; the plain file's are, and are no journal
+  left: [false, false]
+ right: [false, true]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+thread 'what_is_no_file_address_is_refused_in_words' (15464) panicked at handlers/stria/tests/asked_files.rs:71:13:
+assertion `left == right` failed: /root/unaos-bench/scratch/cloud/wave36/tgt-aetherwin/tmp/asked_files/film.webm
+  left: "opened"
+ right: "only local files (file://) are opened by Stria"
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s

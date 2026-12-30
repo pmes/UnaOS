@@ -240,6 +240,10 @@ fn viewer_takes_the_real_buttons() {
     // A wheel tilt (dx only) zooms nothing.
     assert!(!vw.input(&SMessage::BrowserScroll(5.0, 0.0, 0)));
     assert_eq!(vw.view.camera, before);
+    // SURFACE-LEAVE and WHEEL-NOTCH (LEDGER SR1836, SR1837): not this window's; its zoom is the scroll's alone.
+    assert!(!vw.input(&SMessage::SurfaceState { url: SURFACE.into(), shown: true, focused: false, pointer: false }));
+    assert!(!vw.input(&SMessage::SurfaceNotch { dx: 0.0, dy: 1.0, surface: 0 }));
+    assert_eq!(vw.view.camera, before);
     // The pinch zooms in toward the model point under the fingers and keeps it there.
     let (p, _) = vw.view.hit(&vw.model, x, y).expect("hit");
     let d0 = (p - vw.view.camera.eye).magnitude();

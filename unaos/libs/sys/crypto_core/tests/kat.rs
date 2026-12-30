@@ -12,7 +12,7 @@ fn run(prefixes: &[&str]) {
     for p in prefixes {
         for t in kat::run_all(Some(p)) {
             match &t.skipped {
-                Some(why) => println!("{:<36} SKIPPED ({why})", t.name),
+                Some(why) => kat::test_fetch::skipped(&format!("{}: {why}", t.name)),
                 None if t.unsupported > 0 => println!("{:<36} pass={:<6} fail={} unsupported={}", t.name, t.pass, t.fail, t.unsupported),
                 None => println!("{:<36} pass={:<6} fail={}", t.name, t.pass, t.fail),
             }

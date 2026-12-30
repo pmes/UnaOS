@@ -1,0 +1,140 @@
+frame blank address: about:blank
+frame blank ancestors: {B},{A}
+frame blank base: {B}/f
+frame blank cookie: 
+frame blank fetch: allowed
+frame blank isolated: false
+frame blank location.origin: null
+frame blank location: about:blank
+frame blank origin: {B}
+frame blank picture: allowed
+frame blank reaches its maker: frame
+frame blank secure: true
+frame blank storage: there
+frame blob address: blob:{B}/
+frame blob ancestors: {B},{A}
+frame blob base: blob:{B}/
+frame blob cookie: 
+frame blob fetch: allowed
+frame blob isolated: false
+frame blob location.origin: {B}
+frame blob location: blob:{B}/
+frame blob origin: {B}
+frame blob picture: allowed
+frame blob reaches its maker: frame
+frame blob secure: true
+frame blob storage: there
+frame data address: data:
+frame data ancestors: {B},{A}
+frame data base: data:
+frame data cookie: SecurityError
+frame data fetch: allowed
+frame data isolated: false
+frame data location.origin: null
+frame data location: data:
+frame data origin: null
+frame data picture: allowed
+frame data reaches its maker: SecurityError
+frame data secure: false
+frame data storage: SecurityError
+frame javascript address: about:blank
+frame javascript ancestors: {B},{A}
+frame javascript base: {B}/f
+frame javascript cookie: 
+frame javascript fetch: allowed
+frame javascript isolated: false
+frame javascript location.origin: null
+frame javascript location: about:blank
+frame javascript origin: {B}
+frame javascript picture: allowed
+frame javascript reaches its maker: frame
+frame javascript secure: true
+frame javascript storage: there
+frame reaches blank: yes
+frame reaches blob: yes
+frame reaches data: no
+frame reaches javascript: yes
+frame reaches srcdoc: yes
+frame srcdoc address: about:srcdoc
+frame srcdoc ancestors: {B},{A}
+frame srcdoc base: {B}/f
+frame srcdoc cookie: 
+frame srcdoc fetch: allowed
+frame srcdoc isolated: false
+frame srcdoc location.origin: null
+frame srcdoc location: about:srcdoc
+frame srcdoc origin: {B}
+frame srcdoc picture: allowed
+frame srcdoc reaches its maker: frame
+frame srcdoc secure: true
+frame srcdoc storage: there
+page blank address: about:blank
+page blank ancestors: {A}
+page blank base: {A}/top
+page blank cookie: page=1
+page blank fetch: TypeError
+page blank isolated: false
+page blank location.origin: null
+page blank location: about:blank
+page blank origin: {A}
+page blank picture: refused
+page blank reaches its maker: top
+page blank secure: true
+page blank storage: there
+page blob address: blob:{A}/
+page blob ancestors: {A}
+page blob base: blob:{A}/
+page blob cookie: 
+page blob fetch: TypeError
+page blob isolated: false
+page blob location.origin: {A}
+page blob location: blob:{A}/
+page blob origin: {A}
+page blob picture: refused
+page blob reaches its maker: top
+page blob secure: true
+page blob storage: there
+page data address: data:
+page data ancestors: {A}
+page data base: data:
+page data cookie: SecurityError
+page data fetch: TypeError
+page data isolated: false
+page data location.origin: null
+page data location: data:
+page data origin: null
+page data picture: refused
+page data reaches its maker: SecurityError
+page data secure: false
+page data storage: SecurityError
+page javascript address: about:blank
+page javascript ancestors: {A}
+page javascript base: {A}/top
+page javascript cookie: 
+page javascript fetch: TypeError
+page javascript isolated: false
+page javascript location.origin: null
+page javascript location: about:blank
+page javascript origin: {A}
+page javascript picture: refused
+page javascript reaches its maker: top
+page javascript secure: true
+page javascript storage: there
+page reaches blank: yes
+page reaches blob: yes
+page reaches data: no
+page reaches javascript: yes
+page reaches srcdoc: yes
+page srcdoc address: about:srcdoc
+page srcdoc ancestors: {A}
+page srcdoc base: {A}/top
+page srcdoc cookie: page=1
+page srcdoc fetch: TypeError
+page srcdoc isolated: false
+page srcdoc location.origin: null
+page srcdoc location: about:srcdoc
+page srcdoc origin: {A}
+page srcdoc picture: refused
+page srcdoc reaches its maker: top
+page srcdoc secure: true
+page srcdoc storage: there

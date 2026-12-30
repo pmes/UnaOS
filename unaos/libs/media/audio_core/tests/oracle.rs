@@ -65,7 +65,7 @@ fn lossless_vs_chromium() {
     let (mut exact, mut compared) = (0, 0);
     for ((f, (info, pcm)), r) in files.iter().zip(&decoded).zip(refs) {
         let name = f.file_name().unwrap().to_string_lossy();
-        let Some(r) = r else { eprintln!("SKIP {:<44} (no Chromium reference)", name); continue };
+        let Some(r) = r else { common::test_fetch::skipped(&format!("{name}: no Chromium reference")); continue };
         compared += 1;
         let c = common::compare(pcm, info.channels as usize, &r, 0);
         let ok = c.frames_ours == c.frames_ref && c.mismatches == 0;

@@ -19,6 +19,8 @@
 //! Env: SR_SHAPE (lug | bar | plate | bracket), SR_H (mesh sizes, comma separated), SR_ONLY (candidates, comma
 //! separated: today, ic0rcm, ic0nat, ic0f32, ic1, sa), SR_Q (a hole's elements per quarter turn, default 8), SR_MESHONLY,
 //! SR_THETA (SA strength, default 0.02), SR_DET (SA twice, its bits compared).
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 
 mod bench;
 use bench::{T, circle, face_nodes, iso_fixture, lines, name_where};
@@ -1023,7 +1025,7 @@ fn report(shape: &str, dof: usize, name: &str, setup: f64, iter_s: f64, it: usiz
 fn sr1469_precond() {
     // A measuring tool, not a check: without what it reads it says so and stops, so that a run of every ignored test shows true reds only.
     if let Some(v) = ["SR_SHAPE", "SR_H"].into_iter().find(|v| std::env::var(v).is_err()) {
-        println!("sr1469_precond: nothing measured, {v} is not set");
+        test_fetch::skipped(&format!("sr1469_precond: nothing measured, {v} is not set"));
         return;
     }
     let name = std::env::var("SR_SHAPE").unwrap();

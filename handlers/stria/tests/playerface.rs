@@ -12,6 +12,8 @@
 //! The harness is deterministic: a 50 Hz display (one `tick` per 20 ms of a `ManualTime`), and a capture device that
 //! accepts up to half a second, plays exactly rate/50 frames per tick (no frames while paused), drops what it holds on
 //! `flush`, and keeps what it played. "Heard" PCM is what the device played.
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
@@ -311,6 +313,7 @@ fn playerface_golden_old_player() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, &got).unwrap();
         println!("PLAYERFACE golden recorded: {} lines, {} bytes", got.lines().count(), got.len());
+        test_fetch::skipped("it was told to write its record, not to judge by it");
         return;
     }
     let want = std::fs::read_to_string(&path).expect("tests/golden/playerface.txt (record it from the OLD Player: PLAYERFACE_RECORD=1)");
@@ -517,8 +520,8 @@ fn playerface_one_open_one_parse_by_the_reads() {
         if name == "pattern+pcm mkv" {
             // NOCUES-PLAYER (SR1535): a cue-less Matroska opens by its head; after it the Player reads only Clusters (the head's
             // first for the reel's origin, DEMUX-NOCUES-LOADMIN; the first stretch walked, media/walkgate.rs FIRST_WALK_NS),
-            // through the core's 64 KiB fetch windows: pinned exactly
-            assert_eq!((walk_calls, walked), (48, 673_056), "{name}: the Clusters read at open (pinned)");
+            // through the core's fetch windows, small after a jump and growing (SR1681; 48 calls, 673,056 B before it): pinned exactly
+            assert_eq!((walk_calls, walked), (57, 552_224), "{name}: the Clusters read at open (pinned)");
         }
     }
 }

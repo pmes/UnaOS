@@ -199,3 +199,41 @@ fn filewindow_a_folder_as_pictures() {
         assert_eq!(f.window.list().view().scroll, to);
     }
 }
+
+/// WHEEL-NOTCH (LEDGER SR1837): a wheel's notch is a row, the scroll that is sent with it is not a second one, and once the Surface has said its
+/// state a scroll without a notch is in pixels, three whole ones too.
+#[test]
+fn wheelnotch_a_notch_is_a_row_and_three_pixels_are_three() {
+    let d = tempfile::tempdir().unwrap();
+    (0..90).for_each(|i| std::fs::write(d.path().join(format!("n{i:02}.dat")), "x").unwrap());
+    let mut f = open(d.path());
+    f.on(&SMessage::BrowserKey("g".into()));
+    f.frame();
+    let mut at = 0;
+    let mut moves = |f: &mut FinderFace, m: &[SMessage], by: i32, what: &str| {
+        m.iter().for_each(|m| f.on(m));
+        at += by;
+        assert_eq!(f.window.list().view().scroll, at, "{what}");
+    };
+    let scroll = |dy| SMessage::BrowserScroll(0.0, dy, 0);
+    let notch = |dy: f64| [SMessage::SurfaceNotch { dx: 0.0, dy, surface: 0 }, scroll(3.0 * dy)];
+    moves(&mut f, &[scroll(3.0)], CELL, "a Surface that says no states: a guess");
+    f.on(&SMessage::SurfaceState { url: "other".into(), shown: true, focused: true, pointer: true });
+    moves(&mut f, &[scroll(3.0)], CELL, "that was another's");
+    f.on(&SMessage::SurfaceState { url: SURFACE.into(), shown: true, focused: true, pointer: true });
+    moves(&mut f, &[scroll(3.0)], 3, "pixels");
+    moves(&mut f, &[scroll(-3.0)], -3, "pixels");
+    moves(&mut f, &notch(1.0), CELL, "a notch");
+    moves(&mut f, &[scroll(3.0)], 3, "the scroll after its own is pixels again");
+    moves(&mut f, &notch(-2.0), -2 * CELL, "two at once, back");
+    // A fine wheel: two and a half add up, and ten tenths are one.
+    for (by, rows) in [(0.5, 0), (0.5, 1), (0.5, 0), (1.0, 1), (-0.5, 0)] {
+        moves(&mut f, &notch(by), rows * CELL, "halves");
+    }
+    (0..9).for_each(|_| moves(&mut f, &notch(0.1), 0, "tenths"));
+    moves(&mut f, &notch(0.1), CELL, "tenths");
+    // Sideways, and another Surface's.
+    moves(&mut f, &[SMessage::SurfaceNotch { dx: 1.0, dy: 0.0, surface: 0 }, SMessage::BrowserScroll(3.0, 0.0, 0)], 0, "sideways");
+    moves(&mut f, &[SMessage::SurfaceNotch { dx: 0.0, dy: 1.0, surface: 1 }, SMessage::BrowserScroll(0.0, 3.0, 1)], 0, "another's");
+    moves(&mut f, &[scroll(5.0)], 5, "which leaves nothing behind");
+}

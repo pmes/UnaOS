@@ -89,6 +89,46 @@ const CONFIG_FIXTURE: &str = "\u{feff}# leading comment\n\
 [core]\n\
 \tafter = include\n";
 
+/// HOST-REDS-10 (LEDGER SR2093): whitespace inside a value is the value's own, tab for tab; before it, after it and before a comment it is
+/// not. The expected values are written here: git 2.53 on the bench gives `a   b\t\tc`, an older git (2.43) spaces for the tabs.
+#[test]
+fn config_keeps_the_whitespace_inside_a_value() {
+    let cases: [(&str, &[u8]); 11] = [
+        ("  a   b\t\tc   \n", b"a   b\t\tc"),
+        ("a\t; comment\n", b"a"),
+        ("a\tb \t# comment\n", b"a\tb"),
+        ("a \t b\t \t\r\n", b"a \t b"),
+        ("\"a\tb\t\" \n", b"a\tb\t"),
+        ("\"a\t\"\tb\n", b"a\t\tb"),
+        (" \t \n", b""),
+        (" \t ; comment\n", b""),
+        ("a\r\n", b"a"),
+        ("a\t\\\n\tb\n", b"a\t\tb"),
+        ("a\t", b"a"),
+    ];
+    for (text, want) in cases {
+        let mut c = Config::new();
+        c.load(b"values", format!("[p]\n\tv ={text}").as_bytes(), &mut config::NoIncludes).unwrap();
+        assert_eq!(c.get(b"p.v").unwrap().escape_ascii().to_string(), want.escape_ascii().to_string(), "{text:?}");
+    }
+}
+
+/// The same, asked of the git that is here: None without one. Some(false): an older one, which writes a space for every tab inside a value.
+fn git_keeps_tabs(dir: &Path) -> Option<bool> {
+    if std::process::Command::new("git").arg("--version").output().is_err() {
+        common::test_fetch::skipped("no git here to compare with");
+        return None;
+    }
+    std::fs::write(dir.join("tab.cfg"), "[p]\n\tv = a\tb\n").unwrap();
+    let said = common::git(dir, &["config", "--file", "tab.cfg", "--get", "p.v"]);
+    assert!(said == b"a\tb\n" || said == b"a b\n", "{said:?}");
+    let keeps = said == b"a\tb\n";
+    if !keeps {
+        println!("the git here is older than the rule: it writes a space for a tab inside a value");
+    }
+    Some(keeps)
+}
+
 #[test]
 fn config_matches_git_list() {
     let dir = common::scratch("config");
@@ -97,10 +137,18 @@ fn config_matches_git_list() {
     std::fs::create_dir_all(dir.join("inc")).unwrap();
     std::fs::write(dir.join("inc/one.cfg"), "[inc]\n\tlevel = 1\n[include]\n\tpath = two.cfg\n").unwrap();
     std::fs::write(dir.join("inc/two.cfg"), "[inc]\n\tlevel = 2\n\tsize = 3k\n").unwrap();
-    let want = common::git(&dir, &["config", "--file", f.to_str().unwrap(), "--includes", "--list"]);
+    let Some(keeps) = git_keeps_tabs(&dir) else { return };
+    // What git lists, with the one value that has tabs in it as it is written: an older git's own is checked, then set right.
+    let listed = |out: Vec<u8>| {
+        let out = String::from_utf8(out).unwrap();
+        let (old, new) = ("core.spaced=a   b  c\n", "core.spaced=a   b\t\tc\n");
+        assert_eq!(out.matches(if keeps { new } else { old }).count(), 1, "{out}");
+        out.replace(old, new)
+    };
+    let want = listed(common::git(&dir, &["config", "--file", f.to_str().unwrap(), "--includes", "--list"]));
     let mut c = Config::new();
     c.load(f.to_str().unwrap().as_bytes(), CONFIG_FIXTURE.as_bytes(), &mut FsIncluder).unwrap();
-    assert_eq!(String::from_utf8_lossy(&c.list()), String::from_utf8_lossy(&want));
+    assert_eq!(String::from_utf8_lossy(&c.list()), want);
     // typed values against git --type
     for (k, ty) in [("core.bare", "bool"), ("core.filemode", "bool"), ("core.empty", "bool"), ("inc.size", "int")] {
         let g = common::git(&dir, &["config", "--file", f.to_str().unwrap(), "--includes", &format!("--type={ty}"), "--get", k]);
@@ -131,11 +179,11 @@ fn config_matches_git_list() {
     assert_eq!(get("remote.origin.pushurl").1, b" spaced; value\t\n");
     assert_eq!(get("newsec.sub.key").1, b"line1\nline2\n");
     assert_eq!(get("core.cont").0, Some(1));
-    assert_eq!(get("core.spaced").1, b"a   b  c\n"); // git keeps the run length, tabs become spaces
-    let all = common::git(&dir, &["config", "--file", f2.to_str().unwrap(), "--list"]);
+    assert_eq!(get("core.spaced").1, if keeps { &b"a   b\t\tc\n"[..] } else { b"a   b  c\n" });
+    let all = listed(common::git(&dir, &["config", "--file", f2.to_str().unwrap(), "--list"]));
     let mut c2 = Config::new();
     c2.load(b"edited", &text, &mut config::NoIncludes).unwrap();
-    assert_eq!(String::from_utf8_lossy(&c2.list()), String::from_utf8_lossy(&all));
+    assert_eq!(String::from_utf8_lossy(&c2.list()), all);
 }
 
 fn write(root: &Path, rel: &str, data: &str) {

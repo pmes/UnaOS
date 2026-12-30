@@ -1,0 +1,13 @@
+    `-p aether --test error_page`
+test a_page_does_not_lead_the_tab_to_data ... FAILED
+test a_failed_address_is_printed_and_does_nothing ... FAILED
+thread 'a_page_does_not_lead_the_tab_to_data' (8118) panicked at handlers/aether/tests/error_page.rs:78:9:
+assertion `left == right` failed: location
+  left: Some("data:text/html,<b>went")
+ right: None
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+thread 'a_failed_address_is_printed_and_does_nothing' (8117) panicked at handlers/aether/tests/error_page.rs:47:17:
+assertion `left == right` failed: data:text/html,<title>x</title></p><script>window.ran = 1</script><img src=x onerror='window.ran = 2'> | no | again false
+  left: "2"
+ right: "undefined"
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.96s

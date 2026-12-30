@@ -109,6 +109,7 @@ fn identity(c: &tree::BrowsingContext, d: Given) -> Identity {
     let clipboard = me.as_ref().is_none_or(|i| i.clipboard) && crate::js::clipboard::allow_gives(&allow, d.origin, &origin_of(parent), of_src);
     Identity {
         origin: (!d.origin.starts_with("null") && d.origin != "file://").then(|| d.origin.to_string()),
+        known_as: if d.origin.starts_with("null#") { d.origin.to_string() } else { tree::nobody() },
         foreign_between: me.as_ref().is_some_and(|i| i.foreign_between || i.origin.as_deref().map(site) != Some(site(&top_url))),
         top_url,
         base: dom::base_url(document_of(parent)),
@@ -169,6 +170,7 @@ pub(super) fn service(vm: &mut Vm) -> usize {
             Mail::Focus => give_focus(vm, &l, id),
             Mail::NotUsed(n) if current => crate::frame_scroll::not_used(id, l.engine, n),
             Mail::Wrote(text, by_command) if current => crate::js::clipboard::frame_wrote(id, text, by_command),
+            Mail::Open { url, origin } if current => tab::frame_asks(id, url, origin),
             Mail::Copied(n, text) if current => crate::frame_copy::arrived(id, l.engine, n, text),
             Mail::Failed(why) if current => failed(vm, id, &why),
             Mail::Navigate { url, origin } => navigate(l.from, l.to, id, url, origin, current),

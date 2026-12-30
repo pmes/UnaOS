@@ -43,6 +43,9 @@ fn latin(s: &str) -> Vec<u8> {
 
 #[test]
 fn about_what_each_kind_says() {
+    if !staged(&[MP3_VECTOR, "aac/chromium-bear-640x360-a_frag.mp4", "gen/f32-stereo-44100.wav", "flac/subset-38.flac", "gen/opus-t01.opus"]) {
+        return;
+    }
     let v = |rel: &str| read(&format!("{V}{rel}"));
     assert_eq!(of(Kind::Film, read(FILM)).0, says("vp9", "", 0, 0, ""));
     let (film, _) = of(Kind::Film, v("vectors/aac/chromium-bear-640x360-a_frag.mp4"));
@@ -63,6 +66,9 @@ fn about_what_each_kind_says() {
 /// A cover of three megabytes before the sound: the title and the codec all the same, for the head, the sound's first bytes and the end.
 #[test]
 fn about_a_cover_in_the_tag() {
+    if !staged(&[MP3_VECTOR]) {
+        return;
+    }
     let b = tagged(&[(b"TIT2", latin("Blue in Green")), (b"APIC", vec![0x41; 3 << 20])]);
     let (a, read) = of(Kind::Sound, b);
     assert_eq!(a, says("", "mp3", 44_100, 2, "Blue in Green"));
@@ -78,6 +84,9 @@ fn about_a_cover_in_the_tag() {
 
 #[test]
 fn about_cut_short_and_let_go_of() {
+    if !staged(&[MP3_VECTOR, "aac/chromium-bear-640x360-a_frag.mp4"]) {
+        return;
+    }
     let files = [(Kind::Film, read(FILM)), (Kind::Film, read(&format!("{V}vectors/aac/chromium-bear-640x360-a_frag.mp4"))), (Kind::Sound, tagged(&[(b"TIT2", latin("T"))])), (Kind::Sound, read(&format!("{V}data/vorbis/v02.ogg")))];
     for (kind, b) in &files {
         for k in (0..2000).chain((2000..b.len()).step_by(b.len() / 40)) {
@@ -105,6 +114,9 @@ fn about_cut_short_and_let_go_of() {
 /// A film of 7 GB and a sound of two hours.
 #[test]
 fn about_costs_what_it_says() {
+    if !staged(&[MP3_VECTOR]) {
+        return;
+    }
     for (what, kind, src) in [("a 7 GB film", Kind::Film, film_7gb() as Arc<dyn ReadAt>), ("a 2 hour MP3", Kind::Sound, sound_2h() as Arc<dyn ReadAt>)] {
         let f = Arc::new(AtomicBool::new(false));
         let src = Probe::new(src, u64::MAX, f.clone());

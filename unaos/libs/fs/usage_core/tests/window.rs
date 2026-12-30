@@ -38,6 +38,8 @@ struct Disk {
     looks: std::cell::Cell<usize>,
     /// Folders listed for the window.
     lists: usize,
+    /// What it was told of being seen.
+    seen: Vec<bool>,
 }
 
 /// A Trash that writes down what it is asked; `no`: what it refuses.
@@ -75,7 +77,7 @@ impl Disk {
         m.counted("/Letters/one.txt", 8, 3_000, NOW);
         m.counted("/plan.pdf", 700, 350_000, NOW - 86_400 * 3);
         let count = Count::new(m.costs, CFG);
-        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![], news: None, opened: vec![], heard: None, bin: None, looks: 0.into(), lists: 0 }
+        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![], news: None, opened: vec![], heard: None, bin: None, looks: 0.into(), lists: 0, seen: vec![] }
     }
     fn shown(&mut self, folder: &str) {
         if self.folder != folder {
@@ -87,6 +89,9 @@ impl Disk {
 impl usage_core::fresh::Changes for Disk {
     fn since(&mut self, _: &[&str]) -> Option<usage_core::fresh::Changed> {
         self.news.take()
+    }
+    fn looking(&mut self, seen: bool) {
+        self.seen.push(seen);
     }
 }
 
@@ -357,6 +362,52 @@ fn window_a_card_does_not_stay_for_ever() {
         r.after(LINGER_MS / 2);
         assert!(r.w.carded(), "{n}");
     }
+}
+
+/// SURFACE-LEAVE (LEDGER SR1836): the card goes with the pointer or the keyboard, in every view, whatever opened it; one can be had
+/// in a window without the keyboard; the volume is told whether anybody can see, and nothing else.
+#[test]
+fn surfaceleave_the_card_goes_with_the_person() {
+    let mut r = Rig::new();
+    let mut told = vec![];
+    for view in ["list", "grid", "by size"] {
+        match view {
+            "grid" => r.key(Key::Char('g')),
+            "by size" => r.key(Key::Char('u')),
+            _ => {}
+        }
+        r.after(DWELL_MS * 4);
+        for by_key in [false, true] {
+            for (seen, focused, pointer) in [(true, true, false), (true, false, true), (false, false, false)] {
+                let p = r.w.by_size().map(|f| f.pane_rect());
+                if by_key {
+                    r.key(Key::Down);
+                    if p.is_some() {
+                        r.key(Key::Char('i'));
+                    }
+                } else {
+                    let (x, y) = p.map_or((40, BAR_H + 13), |p| (p.x + 20, p.y + 9));
+                    r.on(Input::Move { x, y });
+                }
+                r.after(DWELL_MS);
+                assert!(r.w.carded(), "{view} {by_key}");
+                assert!(!r.w.person(true, true, true, &mut r.d) && r.w.carded(), "it stays with the person");
+                assert!(r.w.person(seen, focused, pointer, &mut r.d) && !r.w.carded(), "{view} {by_key}");
+                assert!(!r.w.person(seen, focused, pointer, &mut r.d));
+                r.after(DWELL_MS * 4);
+                assert!(!r.w.carded() && !r.w.waits(), "nor does it come back by itself");
+                told.extend([true, seen, seen]);
+            }
+        }
+        assert_eq!(r.d.seen, told);
+    }
+    // Beside the window that has the keyboard: the pointer comes, rests, and has its card.
+    let mut r = Rig::new();
+    assert!(!r.w.person(true, false, true, &mut r.d));
+    let plan = r.row("plan.pdf");
+    r.on(Input::Move { x: plan.0, y: plan.1 });
+    r.after(DWELL_MS);
+    assert!(r.w.carded());
 }
 
 #[test]

@@ -3,6 +3,7 @@
 """A person at an X display (BROWSER-CARD-WINDOW, LEDGER SR1829), for tests/window.rs: reads one order a line, answers one line.
 
 move X Y | key KEYSYM (or Control_L+KEYSYM) | click | wheel NOTCHES (down: more than 0) | shot FILE   ("shot" writes the whole screen as a binary PPM)
+focus | blur   (the window under the pointer has the keyboard; no window has it)
 Xlib and XTest through ctypes; exit 3 when this machine has neither."""
 import ctypes as c
 import ctypes.util
@@ -55,6 +56,8 @@ for order in sys.stdin:
         for _ in range(abs(int(a[1]))):
             for down in (1, 0):
                 t.XTestFakeButtonEvent(d, 5 if int(a[1]) > 0 else 4, down, 0)
+    elif a[0] in ("focus", "blur"):
+        x.XSetInputFocus(d, 1 if a[0] == "focus" else 0, 1, 0)  # PointerRoot, None
     elif a[0] == "key":
         codes = [x.XKeysymToKeycode(d, x.XStringToKeysym(k.encode())) for k in a[1].split("+")]
         x.XSetInputFocus(d, 1, 1, 0)  # PointerRoot: there is no window manager to give the window the keyboard

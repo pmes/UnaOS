@@ -7,7 +7,7 @@ use brep_core::{Arc2, Brep, Curve, Frame, Id, Tol, Transform, Vec2, Vec3, area, 
 use brep_core::primitives::box_;
 use brep_core::sketch_core::{Edge, EntityId, Loop, Profile};
 use std::f64::consts::{PI, TAU};
-use step_core::{Header, read, write};
+use step_core::{Budget, Header, read, write};
 
 const T: Tol = Tol::DEFAULT;
 
@@ -42,7 +42,7 @@ fn out_and_back() {
     for (what, g) in [("the oblong", o), ("the lever", fillet(&lever, &feet, 1.5, T).unwrap()), ("the block", fillet(&b, &top, 1.0, T).unwrap())] {
         assert!(what == "the oblong" || g.edges.iter().any(|e| matches!(e.curve, Curve::Ellipse { .. })), "{what}: a mitre");
         let hdr = Header { name: "part", timestamp: "2026-12-29T00:00:00", author: "Vug", organization: "UnaOS", originating_system: "step_core tests", description: "" };
-        let back = read(&write(core::slice::from_ref(&g), &hdr, T).unwrap(), T).unwrap().remove(0);
+        let back = read(&write(core::slice::from_ref(&g), &hdr, T).unwrap(), T, &Budget::for_host()).unwrap().remove(0);
         validate(&back, T).unwrap();
         assert_eq!((back.edges.len(), back.faces.len()), (g.edges.len(), g.faces.len()), "{what}");
         for (x, y) in [(volume(&back).unwrap(), volume(&g).unwrap()), (area(&back).unwrap(), area(&g).unwrap())] {

@@ -325,7 +325,8 @@ impl FontDb {
             return r;
         }
         let r = self.installed(name).or_else(|| {
-            let expanded = self.config.expand(&[name]);
+            // The generic that a configuration gives a name it does not know is for a generic name alone: Skia takes no stranger for another.
+            let expanded = self.config.expand_by(&[name], substitutable(name));
             expanded.iter().find_map(|cand| {
                 let inst = self.installed(cand)?;
                 (substitutable(name) || equivalent(name, &inst)).then_some(inst)
@@ -701,10 +702,10 @@ mod tests {
 
     #[test]
     fn style_of_dejavu() {
-        let Ok(d) = std::fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") else { return };
+        let Ok(d) = std::fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") else { return crate::test_fetch::skipped("DejaVuSans-Bold.ttf is not installed here") };
         let f = Font::parse(&d).unwrap();
         assert_eq!(style_of(&f), st(700.0, Slant::Normal, 100.0));
-        let Ok(d) = std::fs::read("/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf") else { return };
+        let Ok(d) = std::fs::read("/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf") else { return crate::test_fetch::skipped("LiberationSerif-Italic.ttf is not installed here") };
         assert_eq!(style_of(&Font::parse(&d).unwrap()).slant, Slant::Italic);
     }
 
@@ -712,10 +713,14 @@ mod tests {
     #[test]
     fn resolution_and_fallback_vs_fontconfig() {
         let db = db();
-        if db.faces.is_empty() {
+        if !crate::test_fetch::has_font("") {
             return;
         }
-        let has = |f: &str| db.installed(f).is_some();
+        let has = |f: &str| {
+            let here = crate::test_fetch::has_font(f);
+            assert!(!here || db.installed(f).is_some(), "{f} is installed and not in the database");
+            here
+        };
         if has("Liberation Sans") {
             assert_eq!(db.resolve_family("Arial").as_deref(), Some("Liberation Sans"), "metric-compatible");
             assert_eq!(db.resolve_family("arial").as_deref(), Some("Liberation Sans"));
@@ -728,9 +733,96 @@ mod tests {
         }
         assert_eq!(db.resolve_family("Helvetica Neue"), None, "a non-equivalent substitute is refused");
         assert_eq!(db.resolve_family("NoSuchFamily"), None);
-        // fc-match -s sans-serif is the oracle for the fallback order (skipped without fontconfig's tools).
-        let Some((of, wd)) = fallback_vs_fc(db, db.fallback_order()) else { return };
+        // fc-match -s sans-serif is the oracle for the fallback order (skipped without fontconfig's tools), for the families that the
+        // host's configuration names. Behind them come those it does not name, in an order of fontconfig's own that is not ours
+        // (HOST-REDS-10, SR2092): `own_faces_fallback_vs_fontconfig` judges that place with one face in it.
+        let Some((of, wd)) = fallback_vs_fc(db, db.fallback_order(), None) else { return crate::test_fetch::skipped("fontconfig's fc-match is not here") };
         assert_eq!(of, wd, "family order (typographic family) of the first fc-match -s sans-serif faces");
+        if wd.is_empty() {
+            crate::test_fetch::skipped("no family that the configuration names for sans-serif is here");
+        }
+    }
+
+    /// TEXT-HOST-SANS (LEDGER SR2091): `sans`, which is what `system-ui` is on Linux, is the configuration's sans-serif. By the rule of
+    /// the stock fonts.conf, and by that of 49-sansserif.conf where the first is not there; a name no rule knows is still nobody's.
+    #[test]
+    fn sans_is_the_sans_serif_of_the_configuration() {
+        let to = r#"<match target="pattern"><test qual="any" name="family"><string>sans</string></test><edit name="family" mode="assign" binding="same"><string>sans-serif</string></edit></match>"#;
+        let last = r#"<match target="pattern"><test qual="all" name="family" compare="not_eq"><string>sans-serif</string></test><edit name="family" mode="append_last"><string>sans-serif</string></edit></match>"#;
+        let alias = "<alias><family>sans-serif</family><prefer><family>Desk Sans</family><family>Noto Sans CJK SC</family></prefer></alias>";
+        for rules in [to.to_string() + last, to.to_string(), last.to_string()] {
+            let mut c = Config::default();
+            c.read_str(&format!("<fontconfig>{rules}{alias}</fontconfig>"), Path::new("/etc/fonts"));
+            let d = fake_db(&["Other", "Noto Sans CJK SC", "Desk Sans"], c);
+            for name in ["sans", "Sans", d.generic_in(false, "system-ui")] {
+                assert_eq!(d.resolve_family(name).as_deref(), Some("Desk Sans"), "{name}: {rules}");
+            }
+            for name in ["NoSuchFamily", "Helvetica Neue", "sans-seriff"] {
+                assert_eq!(d.resolve_family(name), None, "{name}: {rules}");
+            }
+            // SimHei may have Noto Sans CJK SC in its place (Skia's table), but only from a rule about SimHei: fontconfig's own answer here
+            // is Desk Sans, which Skia refuses.
+            assert_eq!(d.resolve_family("SimHei"), None, "{rules}");
+        }
+        assert_eq!(fake_db(&["Desk Sans"], Config::default()).resolve_family("sans"), None, "no configuration names one");
+    }
+
+    /// TEXT-HOST-SANS (SR2091): the same questions to fc-match, with the same configuration and the faces of the tree.
+    #[test]
+    fn own_faces_families_vs_fontconfig() {
+        let (db, file) = own_config("families");
+        for (name, want) in [("sans", "Noto Sans"), ("serif", "Inter Variable"), ("monospace", "JetBrains Mono"), (db.generic_in(false, "system-ui"), "Noto Sans"), ("Nobody", "Noto Sans")] {
+            let first = db.config.expand(&[name]).iter().find_map(|f| db.installed(f));
+            assert_eq!(first.as_deref(), Some(want), "{name}");
+            assert_eq!(db.resolve_family(name).as_deref(), (name != "Nobody").then_some(want), "{name}: a stranger is taken for a generic name alone");
+            match std::process::Command::new("fc-match").args(["--format", "%{family}", name]).env("FONTCONFIG_FILE", &file).output() {
+                Ok(o) => assert_eq!(String::from_utf8_lossy(&o.stdout), want, "fc-match {name}"),
+                Err(_) => crate::test_fetch::skipped("fontconfig's fc-match is not here"),
+            }
+        }
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
+    /// A configuration of this test's own: the three faces of the tree (fonts/), what the stock files say of `sans` and of a name they do
+    /// not know (fonts.conf, 49-sansserif.conf), and one family or two for each generic. The host's fonts and files are not in it.
+    fn own_config(test: &str) -> (FontDb, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("text-host-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let not = |g: &str| format!(r#"<test qual="all" name="family" compare="not_eq"><string>{g}</string></test>"#);
+        let alias = |g: &str, to: &[&str]| format!("<alias><family>{g}</family><prefer>{}</prefer></alias>", to.iter().map(|f| format!("<family>{f}</family>")).collect::<String>());
+        let text = format!(
+            r#"<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd"><fontconfig><dir>{}</dir><cachedir>{}</cachedir>
+            <match target="pattern"><test qual="any" name="family"><string>sans</string></test><edit name="family" mode="assign" binding="same"><string>sans-serif</string></edit></match>
+            <match target="pattern">{}{}{}<edit name="family" mode="append_last"><string>sans-serif</string></edit></match>{}{}{}</fontconfig>"#,
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts").canonicalize().unwrap().display(),
+            dir.join("cache").display(),
+            not("sans-serif"),
+            not("serif"),
+            not("monospace"),
+            alias("sans-serif", &["Noto Sans", "Inter Variable"]),
+            alias("serif", &["Inter Variable"]),
+            alias("monospace", &["JetBrains Mono"]),
+        );
+        let file = dir.join("fonts.conf");
+        std::fs::write(&file, text).unwrap();
+        let mut c = Config::default();
+        c.read_file(&file, 0);
+        (FontDb::discover(c), file)
+    }
+
+    /// HOST-REDS-10 (SR2092): the fallback order over faces and a configuration that are the same on every machine: the two families it
+    /// names in its order, then the one it does not. Written out here, and asked of fc-match where there is one.
+    #[test]
+    fn own_faces_fallback_vs_fontconfig() {
+        let (db, file) = own_config("fallback");
+        let want = ["Noto Sans", "Inter Variable", "JetBrains Mono"];
+        let ours: Vec<&str> = db.fallback_order().iter().map(|&i| db.faces[i].families[0].as_str()).collect();
+        assert_eq!(ours, want);
+        match fallback_vs_fc(&db, db.fallback_order(), Some(&file)) {
+            Some((of, wd)) => assert_eq!((of, wd.len()), (wd, 3), "fc-match, asked with the same configuration"),
+            None => crate::test_fetch::skipped("fontconfig's fc-match is not here"),
+        }
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 
     // AETHERFONTDBORACLE (SR430): the fc-match oracle keyed on the family both sides agree on. fontconfig lists a
@@ -752,16 +844,21 @@ mod tests {
 
     /// The fallback family order `ours` against `fc-match -s sans-serif`: (ours' first families, fc-match's first
     /// families), both keyed by [`typographic_family`] and consecutive-deduped, over the first six fc-match faces
-    /// this database indexes. None without fontconfig's tools.
-    fn fallback_vs_fc(db: &FontDb, ours: &[usize]) -> Option<(Vec<String>, Vec<String>)> {
+    /// this database indexes. `own`: the configuration both read; None: the host's, and then of both orders only the families that it
+    /// names. None without fontconfig's tools.
+    fn fallback_vs_fc(db: &FontDb, ours: &[usize], own: Option<&Path>) -> Option<(Vec<String>, Vec<String>)> {
+        let named = db.config.expand(&["sans-serif"]);
+        let counts = |i: &usize| own.is_some() || db.faces[*i].families.iter().any(|f| named.iter().any(|n| family_eq(n, f)));
         let out = std::process::Command::new("fc-match")
             .args(["-s", "--format", "%{file}#%{index}\\n", "sans-serif"])
+            .envs(own.map(|f| ("FONTCONFIG_FILE", f)))
             .output()
             .ok()?;
         let key = |f: &FaceInfo| format!("{}#{}", f.path.display(), f.index);
         let want: Vec<usize> = String::from_utf8_lossy(&out.stdout)
             .lines()
             .filter_map(|l| db.faces.iter().position(|f| key(f) == l))
+            .filter(counts)
             .collect();
         let mut wd: Vec<String> = Vec::new();
         for &i in want.iter().take(6) {
@@ -771,7 +868,7 @@ mod tests {
             }
         }
         let mut of: Vec<String> = Vec::new();
-        for &i in ours {
+        for &i in ours.iter().filter(|i| counts(i)) {
             if of.len() == wd.len() {
                 break;
             }
@@ -787,21 +884,21 @@ mod tests {
     /// to the front is rejected by the same comparison (skipped without faces, fontconfig's tools or two families).
     #[test]
     fn fontdb_oracle_rejects_swapped_order() {
-        let db = db();
-        if db.faces.is_empty() {
-            return;
+        let (own, file) = own_config("swapped");
+        for (db, conf) in [(&own, Some(file.as_path())), (db(), None)] {
+            let order = db.fallback_order();
+            let Some((_, wd)) = fallback_vs_fc(db, order, conf) else { return crate::test_fetch::skipped("fontconfig's fc-match is not here") };
+            if wd.len() < 2 {
+                crate::test_fetch::skipped("fewer than two of the families that the configuration names are here");
+                break;
+            }
+            let k = order.iter().position(|&i| typographic_family(&db.faces[i]) == wd[1]).unwrap();
+            let mut swapped = vec![order[k]];
+            swapped.extend(order.iter().copied().filter(|&i| i != order[k]));
+            let (of, wd) = fallback_vs_fc(db, &swapped, conf).unwrap();
+            assert_ne!(of, wd, "a swapped fallback order must fail the fc-match oracle");
         }
-        let order = db.fallback_order();
-        let Some((_, wd)) = fallback_vs_fc(db, order) else { return };
-        if wd.len() < 2 {
-            return;
-        }
-        let first = typographic_family(&db.faces[order[0]]);
-        let Some(k) = order.iter().position(|&i| typographic_family(&db.faces[i]) != first) else { return };
-        let mut swapped = vec![order[k]];
-        swapped.extend(order.iter().copied().filter(|&i| i != order[k]));
-        let Some((of, wd)) = fallback_vs_fc(db, &swapped) else { return };
-        assert_ne!(of, wd, "a swapped fallback order must fail the fc-match oracle");
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 
     // AETHER-FONTDB-LAZY (SR419): header-only discovery.
@@ -841,6 +938,9 @@ mod tests {
         let mut files = Vec::new();
         walk_dir(Path::new("/usr/share/fonts"), &mut files, 0);
         let (mut header_bytes, mut whole_bytes) = (0u64, 0u64);
+        if files.is_empty() {
+            crate::test_fetch::skipped("no font is installed here");
+        }
         for p in &files {
             let Ok(data) = std::fs::read(p) else { continue };
             let (head, n) = faces_in_header(p);
@@ -988,7 +1088,7 @@ mod tests {
     #[test]
     fn fallback_order_unchanged_on_host() {
         let db = db();
-        if db.faces.is_empty() {
+        if !crate::test_fetch::has_font("") {
             return;
         }
         assert_eq!(db.fallback_order(), &whole_order(db)[..], "the host's fallback order");
@@ -1038,13 +1138,14 @@ mod tests {
     #[test]
     fn fallback_within_family_vs_fc_match() {
         let db = db();
-        if db.faces.is_empty() {
+        if !crate::test_fetch::has_font("") {
             return;
         }
         let Ok(out) = std::process::Command::new("fc-match")
             .args(["-a", "--format", "%{file}#%{index}\\n", "sans-serif"])
             .output()
         else {
+            crate::test_fetch::skipped("fontconfig's fc-match is not here");
             return;
         };
         let key = |f: &FaceInfo| format!("{}#{}", f.path.display(), f.index);
@@ -1381,7 +1482,7 @@ mod fcpattern_tests {
     #[test]
     fn fc_style_oracle_vs_fc_match() {
         let db = db();
-        if db.faces.is_empty() {
+        if !crate::test_fetch::has_font("") {
             return;
         }
         let (n, i, o) = (Slant::Normal, Slant::Italic, Slant::Oblique);
@@ -1410,6 +1511,7 @@ mod fcpattern_tests {
                     c as u32
                 );
                 let Ok(out) = std::process::Command::new("fc-match").args(["--format", "%{file}#%{index}", &pattern]).output() else {
+                    crate::test_fetch::skipped("fontconfig's fc-match is not here");
                     return;
                 };
                 let line = String::from_utf8_lossy(&out.stdout).trim().to_string();

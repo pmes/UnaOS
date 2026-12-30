@@ -40,6 +40,11 @@ fn flags(vm: &Vm, e: Obj) -> u32 {
     slot_num(vm, e, E_FLAGS) as u32
 }
 
+/// An event that goes out of a shadow tree.
+pub(super) fn composed(vm: &mut Vm, e: Obj) {
+    set_flag(vm, e, F_COMPOSED, true);
+}
+
 pub(super) fn set_flag(vm: &mut Vm, e: Obj, f: u32, on: bool) {
     let cur = flags(vm, e);
     let v = if on { cur | f } else { cur & !f };
@@ -999,8 +1004,8 @@ fn activation_behavior(vm: &mut Vm, a: usize, target: usize, trusted: bool, lega
             // navigates here (fragment navigations stay in the document). A `javascript:` URL is
             // evaluated by the page either way (the shell cannot run it).
             if let Some(href) = dom::attr_value(a, "href") {
-                if javascript_url_source(&href).is_some() || !trusted || super::window::frames::in_frame(a) { // SR1744: a frame's link is the frame's
-                    follow_hyperlink_from(vm, Some(a), &href);
+                if javascript_url_source(&href).is_some() || !trusted || super::window::frames::in_frame(a) || super::window::frames::leads_elsewhere(a) { // SR1744: a frame's link is the frame's
+                    follow_hyperlink_from(vm, Some(a), &href, trusted);
                 }
             }
         }
@@ -1074,11 +1079,11 @@ fn javascript_url_source(href: &str) -> Option<String> {
 /// HTML "follow the hyperlink": a `javascript:` URL queues a task (navigation and traversal task
 /// source) that runs its script as a classic script; any other URL navigates.
 /// `el`: the hyperlink element (the CSP violation's target).
-fn follow_hyperlink_from(vm: &mut Vm, el: Option<usize>, href: &str) {
+fn follow_hyperlink_from(vm: &mut Vm, el: Option<usize>, href: &str, trusted: bool) {
     match javascript_url_source(href) {
         // AETHERDEBT SR93 (CSP3 §4.2.4): a `javascript:` navigation runs only when `script-src-elem`
         // admits the URL as inline script.
-        Some(_) if el.is_some_and(|el| !super::window::frames::scripts_allowed(el)) => {} // SR1742
+        Some(_) if el.is_some_and(|el| !super::window::frames::scripts_allowed(el) || super::window::frames::leads_elsewhere(el)) => {} // SR1742; SR1949: no script for another window
         Some(_) if !crate::security::javascript_url_allowed(el, href.trim()) => {}
         Some(src) => {
             let fp = vm.intr().function_proto;
@@ -1087,7 +1092,7 @@ fn follow_hyperlink_from(vm: &mut Vm, el: Option<usize>, href: &str) {
             page(|p| p.tasks.push_back(super::Task::Callback(r)));
         }
         None => {
-            super::window::frames::follow(vm, el, href);
+            super::window::frames::follow(vm, el, href, trusted);
         }
     }
 }
@@ -1567,7 +1572,7 @@ pub fn user_wheel(vm: &mut Vm, n: usize, client: (f64, f64), delta: (f64, f64)) 
 /// The compatibility `mousedown` / `mouseup` of [`user_button`].
 fn mouse_button(vm: &mut Vm, n: usize, ty: &str, client: (f64, f64)) -> bool {
     let init = vm.new_plain_object();
-    let ri = root(vm, Value::Object(init));
+    let ri = root(vm, Value::Object(init)); super::window::frames::held_members(vm, init);
     let buttons = if ty == "mousedown" { 1.0 } else { 0.0 };
     let view = view_of(vm, n);
     let _ = vm.create_data_property(init, PropertyKey::from_str("view"), view);
@@ -1614,7 +1619,7 @@ pub fn user_key(vm: &mut Vm, focused: Option<usize>, ty: &str, k: &crate::api::u
     let e = new_event(vm, "KeyboardEvent", ty, true, true, Some(init));
     set_flag(vm, e, F_COMPOSED, true);
     let r = root(vm, Value::Object(e));
-    let acts = ty == "keydown" && !matches!(k.key.as_str(), "Escape" | "Shift" | "Control" | "Alt" | "Meta" | "AltGraph" | "CapsLock" | "Fn" | "NumLock" | "ScrollLock" | "Symbol");
+    let acts = ty == "keydown" && super::activation::is_act(&k.key);
     if acts {
         super::activation::note(); // before the event is dispatched (HTML 6.4.3): its listener acts for the person (SR1889)
     }
@@ -2253,12 +2258,13 @@ pub fn report_exception(vm: &mut Vm, err: &Value) {
     let mut canceled = false;
     if !nested && !super::engine_poisoned() {
         let init = vm.new_plain_object();
-        let (file, line, col) = super::error_site(vm, err); // JSPOS (SR127): the throw site
-        let _ = vm.create_data_property(init, PropertyKey::from_str("message"), s(&format!("Uncaught {msg}")));
+        let muted = vm.is_muted(err); // SR2015: another site's script: the page hears that, and no more
+        let (file, line, col) = if muted { (String::new(), 0, 0) } else { super::error_site(vm, err) }; // JSPOS (SR127): the throw site
+        let _ = vm.create_data_property(init, PropertyKey::from_str("message"), s(&if muted { "Script error.".to_string() } else { format!("Uncaught {msg}") }));
         let _ = vm.create_data_property(init, PropertyKey::from_str("filename"), s(&file));
         let _ = vm.create_data_property(init, PropertyKey::from_str("lineno"), num(line as f64));
         let _ = vm.create_data_property(init, PropertyKey::from_str("colno"), num(col as f64));
-        let _ = vm.create_data_property(init, PropertyKey::from_str("error"), err.clone());
+        let _ = vm.create_data_property(init, PropertyKey::from_str("error"), if muted { Value::Null } else { err.clone() });
         let e = new_event(vm, "ErrorEvent", "error", false, true, Some(init));
         let r = root(vm, Value::Object(e));
         let (ok, _) = dispatch(vm, e, TargetKey::Window);
@@ -2573,7 +2579,7 @@ fn click_init(vm: &mut Vm, n: usize, init: Obj) {
         let _ = vm.create_data_property(init, PropertyKey::from_str(k), num(v));
     }
     let _ = vm.create_data_property(init, PropertyKey::from_str("pointerType"), s(if real.is_some() { "mouse" } else { "" }));
-    let _ = vm.create_data_property(init, PropertyKey::from_str("isPrimary"), Value::Bool(false));
+    let _ = vm.create_data_property(init, PropertyKey::from_str("isPrimary"), Value::Bool(false)); super::window::frames::held_members(vm, init); // SR1949
 }
 
 /// AETHERINPUTCLICKPATH (SR1295): the `dblclick` after a click whose count is 2 (UI Events §5.3.3: a MouseEvent, bubbling,

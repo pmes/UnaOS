@@ -18,13 +18,14 @@ pub mod ledger;
 pub mod security;
 pub mod storage;
 pub mod workers;
+mod error_page;
 pub mod event_loop;
 pub mod fonts;
 pub mod api;
 pub mod media;
 pub mod selection;
 pub mod frames; pub mod frame_identity; pub mod frame_mail; pub mod remote_frame; // SR1743: a frame of another origin in an engine of its own
-mod frame_paint; pub mod frame_view; pub mod frame_scroll; mod frame_tab; pub mod frame_copy; // SR1744, SR1772, SR1774
+mod frame_paint; pub mod frame_view; pub mod frame_scroll; mod frame_tab; pub mod frame_copy; pub use js::window::frames::NewTab; // SR1744, SR1772, SR1774
 use security::initiator::{Initiator, Trail}; // SR1896
 pub mod chrome;
 // AETHERDEVTOOLS (SR112): the developer-tools pane — a std reader of the engine, beside the std-free chrome model.
@@ -66,7 +67,7 @@ pub struct AetherEngine {
     /// (innermost first). Empty when the pointer is over nothing or has not moved yet.
     pub hover_path: Vec<crate::dom::NodeRef>,
     /// The last pointer position (viewport px) a `MouseMove` delivered.
-    views: frame_view::FrameViews, steps: frame_scroll::Steps, behind: bool, told: security::notice::Line, pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, scroll_ending: Vec<usize>, wheel_quiet: bool, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
+    views: frame_view::FrameViews, steps: frame_scroll::Steps, behind: bool, told: security::notice::Line, told_window: security::notice::Line, pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, scroll_ending: Vec<usize>, wheel_quiet: bool, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
     /// The cursor keyword the shell was last told about, and one it has not been told about yet.
     cursor: String,
     pending_cursor: Option<String>, pending_save: Option<bandy::SMessage>, key_pending: Option<KeyPending>, // PDF4FORMSAVE (SR354): a staged BrowserSave (Ctrl/Cmd+S on a PDF), `take_pending_save`
@@ -166,7 +167,7 @@ impl AetherEngine {
             arriving: Initiator::person(),
             trail: Trail::default(),
             hover_path: Vec::new(),
-            views: Default::default(), steps: Default::default(), behind: false, told: Default::default(), pointer: None, scroll_events: Vec::new(), scroll_ending: Vec::new(), wheel_quiet: false,
+            views: Default::default(), steps: Default::default(), behind: false, told: Default::default(), told_window: Default::default(), pointer: None, scroll_events: Vec::new(), scroll_ending: Vec::new(), wheel_quiet: false,
             cursor: "default".to_string(),
             pending_cursor: None, pending_save: None, key_pending: None, // AETHERINPUTKEYPATH (SR1296): the key whose keyup is owed (`key_up_after`)
             button_down: false,
@@ -747,7 +748,7 @@ impl AetherEngine {
         &self.cursor
     }
 
-    pub fn handle_event(&mut self, event: api::events::Event) {
+    pub(crate) fn event_now(&mut self, event: api::events::Event) {
         let _pg = js::scope(&self.js_engine); self.adopt_script_focus(); if self.frame_event(&event) { return; } if !matches!(event, api::events::Event::Text(_)) { self.key_up_flush(); } // AETHERINPUTKEYPATH (SR1296): an owed keyup goes out before any other event; AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry; AETHERTEXTCHANGEFOCUSSYNC (SR1261): a script focus() / blur() / removal reaches the engine before the event routes
         match event {
             api::events::Event::Scroll(dx, dy) => {
@@ -833,7 +834,7 @@ impl AetherEngine {
                 self.key_down_seq(&key); // AETHERINPUTKEYPATH (SR1296): keydown, keypress, the default (`key_down_seq`)
                 self.key_up_after(key); // AETHERINPUTKEYPATH (SR1296): keyup now, or after the shell's Text
             }
-            api::events::Event::MouseMove(x, y) => self.pointer_moved(x, y),
+            api::events::Event::MouseMove(x, y) => self.pointer_moved(x, y), api::events::Event::Held(_) => {} api::events::Event::Middle(x, y, _) => self.middle_at(x, y), // SR1949
             api::events::Event::MouseDown(x, y) => {
                 // AETHEREVENTS (SR80): a trusted `mousedown` first; a canceled one starts no selection.
                 let pressed = self.press_begin(x, y); if self.button_event("mousedown", x, y) { // AETHERINPUTCLICKPATH (SR1295): the press count and the pressed element before the dispatch
@@ -882,7 +883,7 @@ impl AetherEngine {
                 while let Some(n) = cur {
                     if let Some(el) = n.as_element() {
                         match el.name.local.as_ref() {
-                            "a" if js::window::frames::in_frame(n.id().0) => return, // SR1744: the click followed it
+                            "a" if js::window::frames::in_frame(n.id().0) || js::window::frames::leads_elsewhere(n.id().0) => return, // SR1744, SR1949: the click followed it
                             "a" => {
                                 if let Some(href) = el.attributes.borrow().get("href") {
                                     // AETHERDEBT SR93: a `javascript:` URL is the page's — the click's
@@ -1723,12 +1724,14 @@ impl AetherEngine {
         Ok(())
     }
 
+    /// The page of a load that failed (`error_page`).
     pub fn load_error_page(&mut self, url: &str, error: &str) {
-        let html = format!(
-            "<html><head><title>Error</title></head><body style=\"background-color: #f8d7da; color: #721c24; padding: 20px; font-family: sans-serif;\"><h1>Navigation Error</h1><p>Failed to load {}: {}</p></body></html>",
-            url, error
-        );
-        self.load_html(url, &html, true);
+        self.load_html(url, &error_page::page(url, error), true);
+    }
+
+    /// The same for a traversal or a reload that failed: it makes no entry.
+    pub fn load_error_page_again(&mut self, url: &str, error: &str) {
+        self.load_html(url, &error_page::page(url, error), false);
     }
 
     pub fn load_html(&mut self, url: &str, html: &str, add_history: bool) {
@@ -1747,7 +1750,7 @@ impl AetherEngine {
     /// Stages `nav` for the shell, caused by the document that is shown, or by the frame of origin `frame` (SR1896).
     pub(crate) fn stage(&mut self, nav: forms::OpenDocument, frame: Option<String>) {
         self.pending_from = frame.map_or_else(|| Initiator::document(&self.current_url()), |o| Initiator::frame(&o));
-        self.pending_nav = Some(nav);
+        self.pending_nav = Some(nav).filter(|n| self.pending_from.leads(&n.url)); // SR2044
     }
 
     /// Who caused the navigation [`Self::take_pending_nav`] gave last (SR1896).

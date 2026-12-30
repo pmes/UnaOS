@@ -1,0 +1,11 @@
+SURFACE-LEAVE (SR1836), debug build, 4 cores shared with other programs.
+A window of 30 pictures hidden for 8 s while one picture is saved over and another file comes: 0 things looked at (before: each file on the
+  screen and the folder every 2 s: 49 lstat and 0.21 ms a round for the usual screen, ../matrixbus). Seen again: both changes on the
+  screen after 24 ms; 62 things looked at (30 files and the folder, then the 31 files the folder has now); 2 pictures made.
+The real window under Xvfb, a card open, until the card is gone and the screen has been seen twice alike 300 ms apart:
+  the pointer leaves the window: 685 ms and 680 ms; the keyboard goes: 743 ms. Before: 10 s.
+Not seen here: a window minimised, or one the compositor has suspended (Wayland). Xvfb without a window manager can do neither; hidden and
+  shown again was seen by GTK's own unmap and map.
+
+WHEEL-NOTCH (SR1837): one notch of a wheel (XTest, button 5) over the real window's grid under Xvfb: every pixel of the picture is 112 higher, one row;
+  two on and one back: one row more.

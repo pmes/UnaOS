@@ -39,12 +39,12 @@ fn fetch(name: &str) -> Option<Vector> {
     let files = jvt::unpack(&zip, &rel)?;
     let stream = files.iter().find(|p| p.ends_with(bitstream)).unwrap_or_else(|| panic!("{rel}: {bitstream} is not in the zip"));
     let yuv = files.iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("yuv"))).and_then(|p| std::fs::read(p).ok());
-    Some(Vector { stream: std::fs::read(stream).ok()?, md5: md5.clone(), yuv })
+    Some(Vector { stream: std::fs::read(stream).unwrap(), md5: md5.clone(), yuv })
 }
 
 /// Decode a whole Annex B stream: the frames in output order and every picture's hash verdict.
 fn decode_all(stream: &[u8]) -> Result<(Vec<Frame>, Vec<(i32, HashCheck)>), Error> {
-    let mut d = Decoder::new();
+    let mut d = Decoder::new(hevc_core::Budget::for_host());
     d.set_strict_levels(true);
     let (mut frames, mut checks) = (Vec::new(), Vec::new());
     for u in hevc_core::nal::annexb_units(stream) {

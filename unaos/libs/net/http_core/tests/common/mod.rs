@@ -7,6 +7,12 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "../../../../test_fetch.rs"]
+pub mod test_fetch;
+/// Whether a test may ask another machine for `what`: only with `UNAOS_TEST_FETCH=1` (LEDGER SR10575; SR1898's `AETHER_TEST_FETCH=1`
+/// still works). Else the test that needs it is skipped, by name.
+pub use test_fetch::may_fetch;
+
 pub fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -40,16 +46,6 @@ fn sha256_file(p: &std::path::Path) -> Option<String> {
     s.split_whitespace().next().map(|x| x.to_string())
 }
 
-/// Whether a test may ask another machine for `what`: only when a person says so, by `AETHER_TEST_FETCH=1` (the switch of SR1885,
-/// LEDGER SR1898: one name for all of them). Else the test that needs it is skipped, and this line says so.
-pub fn may_fetch(what: &str) -> bool {
-    let may = std::env::var_os("AETHER_TEST_FETCH").is_some_and(|v| v == "1");
-    if !may {
-        eprintln!("SKIP: {what} is not in {}, and is fetched only with AETHER_TEST_FETCH=1", cache_dir().display());
-    }
-    may
-}
-
 /// Fetch `url` into the cache (once, and only when [`may_fetch`]), verify sha256; `None` (with a note on stderr) when offline or mismatched.
 pub fn fetch(url: &str, sha: &str) -> Option<String> {
     let name: String = url.rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("__");
@@ -61,12 +57,12 @@ pub fn fetch(url: &str, sha: &str) -> Option<String> {
         }
         let st = Command::new("curl").args(["-sSfL", "--max-time", "60", "-o"]).arg(&path).arg(url).status();
         if !matches!(st, Ok(s) if s.success()) {
-            eprintln!("SKIP (offline?): could not fetch {url}");
+            test_fetch::skipped(&format!("could not fetch {url} (offline?)"));
             return None;
         }
         let got = sha256_file(&path);
         if got.as_deref() != Some(sha) {
-            eprintln!("SKIP: sha256 mismatch for {url}: got {got:?}, want {sha}");
+            test_fetch::skipped(&format!("sha256 mismatch for {url}: got {got:?}, want {sha}"));
             return None;
         }
     }

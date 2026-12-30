@@ -61,13 +61,15 @@ mod open;
 mod remote;
 #[path = "frames_scroll.rs"]
 mod scroll;
+#[path = "frames_tab.rs"]
+mod tab;
 #[path = "frames_windows.rs"]
 pub(in crate::js) mod windows;
-pub use follow::{element_hears, engines_hear, focus_is_here, focus_is_in, focus_is_of, window_hears, pressing, script_focuses, script_may_focus, top_focus, focus_moves, follow, form_base, frame_focus, has_focus, hears_no_focus, in_frame, key_target, submit};
+pub use follow::{element_hears, engines_hear, focus_is_here, focus_is_in, focus_is_of, window_hears, pressing, script_focuses, script_may_focus, top_focus, focus_moves, follow, form_base, frame_focus, has_focus, hears_no_focus, in_frame, key_target, maker_of, submit};
 pub use load::Loads;
 pub use message::post_message;
 pub use scroll::{root_offset, scroll_args, scroll_root};
-pub use open::{parse_boolean_feature, tokenize_features, window_open};
+pub use tab::{act_begins, acted_in, held, held_members, leads_elsewhere, wished, Acted, NewTab, Tabs}; pub use open::{parse_boolean_feature, tokenize_features, window_open};
 
 use html_core::url;
 use crate::frames::{self as tree, ContextId, Readiness, Sandbox, TOP};
@@ -130,6 +132,9 @@ pub(in crate::js) struct Aux {
     opener: Option<ContextId>,
     /// "is closing" (§7.2.2.1 `close()`): `closed` reads true before the queued close runs.
     closing: bool,
+    /// Who made it, and whether it is to come in front (SR1949).
+    maker: ContextId,
+    front: bool,
 }
 
 fn aux(id: ContextId) -> Option<Aux> {
@@ -232,7 +237,7 @@ fn origin_of(id: ContextId) -> String {
     if id == TOP {
         return crate::frame_identity::context_origin().unwrap_or_else(|| tree::url_origin(&crate::js::page_url()));
     }
-    tree::get(id).map(|c| c.origin).unwrap_or_else(|| format!("null#{id}"))
+    tree::get(id).map(|c| c.origin).unwrap_or_else(tree::nobody)
 }
 
 fn same_origin(a: ContextId, b: ContextId) -> bool {
@@ -499,7 +504,7 @@ fn create_child(vm: &mut Vm, parent: ContextId, container: usize) -> Option<Cont
     let origin = origin_of(parent);
     let id = tree::create(parent, container, doc, "about:blank", &origin, &name, sandbox)?;
     if sandbox.is_some_and(|s| !s.same_origin) {
-        tree::update(id, |c| c.origin = format!("null#{id}"));
+        tree::update(id, |c| c.origin = tree::nobody());
     }
     attach_realm(vm, id, doc);
     if !same_origin(id, TOP) {
@@ -1081,10 +1086,6 @@ fn unload_events(vm: &mut Vm, id: ContextId, navigating: bool) {
     crate::js::checkpoint(vm);
 }
 
-fn escape_text(t: &str) -> String {
-    t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-}
-
 /// The markup a response becomes (HTML §7.4.6 "loading a document" by type): HTML as is, XML parsed
 /// as HTML (ledgered), plain text in a `<pre>`, an image in an `<img>`. OPENANYTYPE (SR408): an image is tested before
 /// XML (an `image/svg+xml` document is drawn by the image path, not parsed as markup), and `video/*` / `audio/*` is a
@@ -1096,17 +1097,17 @@ pub(crate) fn markup_for(r: &crate::api::fetch::SubDocument) -> String {
         return r.body.clone();
     }
     if ct.starts_with("image/") {
-        return format!("<html><body style=\"margin:0\"><img src=\"{}\"></body></html>", escape_text(&r.url).replace('"', "&quot;"));
+        return format!("<html><body style=\"margin:0\"><img src=\"{}\"></body></html>", crate::error_page::escape(&r.url));
     }
     if ct.starts_with("video/") || ct.starts_with("audio/") {
         let tag = if ct.starts_with("video/") { "video" } else { "audio" };
-        return format!("<html><body style=\"margin:0\"><{tag} src=\"{}\" controls autoplay></{tag}></body></html>", escape_text(&r.url).replace('"', "&quot;"));
+        return format!("<html><body style=\"margin:0\"><{tag} src=\"{}\" controls autoplay></{tag}></body></html>", crate::error_page::escape(&r.url));
     }
     if ct.contains("xml") {
         crate::ledger::record_dom("frames-xml-parsed-as-html");
         return r.body.clone();
     }
-    format!("<html><head></head><body><pre>{}</pre></body></html>", escape_text(&r.body))
+    format!("<html><head></head><body><pre>{}</pre></body></html>", crate::error_page::escape(&r.body))
 }
 
 /// Percent-decodes a `javascript:` URL's script.
@@ -1135,6 +1136,10 @@ fn navigate_now(vm: &mut Vm, nav: NavRequest) -> bool {
     let container = c.container;
     if container.is_none() && !is_aux(nav.ctx) {
         return false;
+    }
+    if is_aux(nav.ctx) && !["about:", "data:", "blob:", "javascript:"].iter().any(|s| nav.url.starts_with(s)) {
+        tab::leaves(nav.ctx, nav.url); // SR1949: a tab of the shell's
+        return true;
     }
     if !container_live(&c) {
         return false;
@@ -1225,7 +1230,7 @@ fn enter(vm: &mut Vm, c: &tree::BrowsingContext, d: remote::Given, ctype: &str) 
     if c.readiness != Readiness::InitialBlank && !tree::is_remote(c.id) {
         unload_events(vm, c.id, true);
     }
-    let origin = if d.sandbox.is_some_and(|s| !s.same_origin) || d.origin == "null" { format!("null#{}", c.id) } else { d.origin.to_string() };
+    let origin = if d.sandbox.is_some_and(|s| !s.same_origin) || d.origin == "null" { tree::nobody() } else { d.origin.to_string() };
     let d = remote::Given { origin: &origin, ..d };
     if !remote::offer(vm, c, d) {
         show(vm, c.id, d, ctype);
@@ -1335,8 +1340,8 @@ fn run_scripts(vm: &mut Vm, id: ContextId, doc: usize) {
         }
         let (src, external) = match dom::attr_value(el, "src") {
             Some(v) => {
-                let fetched = dom::resolve_url(doc, &v).map(|u| match page(|p| p.script_sources.get(&u).cloned()) {
-                    Some(t) => Ok(t),
+                let fetched = dom::resolve_url(doc, &v).map(|u| match crate::js::muted::fetched_ahead(&u, false) {
+                    Some(t) => crate::security::reach::script(&u, false).map(|()| t),
                     None => crate::js::host::fetch_script_text(&u),
                 });
                 match fetched {

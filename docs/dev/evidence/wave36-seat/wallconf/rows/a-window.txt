@@ -1,0 +1,72 @@
+## HTML 7.2.1.3.1 CrossOriginProperties(Window), 7.2.1.3.3-7.2.1.3.8, 7.2.3 (WindowProxy), 7.2.4 (Location): both ways, over
+## every name either side's window has, by every operation. The list of names is the window's own and not one written here.
+#@ /top
+<!doctype html><title>top</title>{LIB}<script src="/probe.js"></script><script>var secret = 1; function own() {} </script>
+<div id=anElement></div><iframe id=i name=child src="{B}/frame"></iframe>
+<script>i.onload = function () { i.onload = null; probe('frame', i.contentWindow); seal('frame', i.contentWindow) }</script>
+#@ /frame
+<!doctype html><title>frame</title>{LIB}<script src="/probe.js"></script><script>var secret = 2; function own() {}</script>
+<div id=anElement></div><iframe name=nested></iframe><iframe></iframe><script>probe('page', parent); probe('top', top); seal('page', parent)</script>
+#@ /probe.js
+function names() {
+    var s = new Set();
+    for (var o = window; o; o = Object.getPrototypeOf(o)) Object.getOwnPropertyNames(o).forEach(function (k) { if (!/^__/.test(k)) s.add(k) });
+    ['secret', 'own', 'anElement', 'nested', 'child', 'nothingOfTheName', 'toString', 'valueOf', '__proto__', 'constructor', 'hasOwnProperty', '0', '-1', '01', '99', 'eval', 'Function', 'Object'].forEach(function (k) { s.add(k) });
+    return Array.from(s);
+}
+// Of all names, those for which `f` does not answer SecurityError, each with what it answered.
+function open_(w, f) {
+    var o = {};
+    names().forEach(function (k) { var v = at(function () { return f(w, k) }); if (v !== 'SecurityError') (o[v] = o[v] || []).push(k) });
+    return Object.keys(o).sort().map(function (v) { var n = o[v].sort(); return v + ' <- ' + (n.length > 24 ? n.length + ' names' : n.join(' ')) }).join('; ');
+}
+function kind(v) { return v === null ? 'null' : v === undefined ? 'undefined' : typeof v }
+var WELL = ['hasInstance', 'isConcatSpreadable', 'iterator', 'match', 'matchAll', 'replace', 'search', 'species', 'split', 'toPrimitive', 'toStringTag', 'unscopables', 'asyncIterator'];
+function probe(n, w) {
+    row(n + ' get', function () { return open_(w, function (w, k) { return kind(w[k]) }) });
+    row(n + ' set', function () { return open_(w, function (w, k) { if (k === 'location') return 'skipped'; w[k] = 1; return 'written' }) });
+    row(n + ' has', function () { return open_(w, function (w, k) { return k in w }) });
+    row(n + ' describe', function () { return open_(w, function (w, k) { var d = Object.getOwnPropertyDescriptor(w, k); return d && [kind(d.value), typeof d.get, typeof d.set, d.writable, d.enumerable, d.configurable].join('/') }) });
+    row(n + ' define', function () { return open_(w, function (w, k) { Object.defineProperty(w, k, { value: 1, configurable: true }); return 'defined' }) });
+    row(n + ' delete', function () { return open_(w, function (w, k) { return delete w[k] }) });
+    row(n + ' reflect set', function () { return open_(w, function (w, k) { return k === 'location' ? 'skipped' : Reflect.set(w, k, 1) }) });
+    row(n + ' through a child object', function () { var o = Object.create(w); return open_(o, function (o, k) { return kind(o[k]) }) });
+    row(n + ' own keys', function () { return Object.getOwnPropertyNames(w).sort().join(' ') });
+    row(n + ' own symbols', function () { return Object.getOwnPropertySymbols(w).map(String).sort().join(' ') });
+    row(n + ' symbols read', function () { return WELL.map(function (s) { return at(function () { return kind(w[Symbol[s]]) }) }).join(' ') });
+    row(n + ' symbol of mine', function () { return at(function () { return w[Symbol('x')] }) + ' ' + at(function () { return w[Symbol.for('x')] }) });
+    row(n + ' symbol set', function () { return at(function () { w[Symbol.toStringTag] = 1 }) });
+    row(n + ' enumerable', function () { return Object.keys(w).join(' ') + '|' + at(function () { var a = []; for (var k in w) a.push(k); return a.join(' ') }) });
+    row(n + ' prototype', function () { return [Object.getPrototypeOf(w), w.__proto__].join() });
+    row(n + ' prototype get', function () { return String(Object.getPrototypeOf(w)) });
+    row(n + ' prototype set', function () { return at(function () { return Object.setPrototypeOf(w, {}) }) + ' ' + at(function () { return Object.setPrototypeOf(w, null) === w }) + ' ' + Reflect.setPrototypeOf(w, {}) });
+    row(n + ' instance', function () { return at(function () { return w instanceof Window }) + ' ' + at(function () { return w instanceof Object }) });
+    row(n + ' as text', function () { return at(function () { return '' + w }) + ' ' + Object.prototype.toString.call(w) });
+    row(n + ' as json', function () { return JSON.stringify(w) });
+    row(n + ' call of eval', function () { return w.eval('secret') });
+    row(n + ' functions are mine', function () { return ['postMessage', 'close', 'focus', 'blur'].map(function (k) { return w[k] instanceof Function && w[k].constructor === Function && w[k] === w[k] }).join() });
+    row(n + ' functions shape', function () { return ['postMessage', 'close', 'focus', 'blur'].map(function (k) { return w[k].name + '/' + w[k].length }).join() });
+    row(n + ' descriptor getters are mine', function () { return ['closed', 'length', 'parent'].map(function (k) { var d = Object.getOwnPropertyDescriptor(w, k); return !d.get || d.get instanceof Function }).join() });
+    row(n + ' my getters on it', function () { return ['document', 'name', 'localStorage', 'navigator', 'history', 'innerWidth', 'origin', 'frameElement', 'location', 'length', 'closed'].map(function (k) { var o = window, d; while (o && !(d = Object.getOwnPropertyDescriptor(o, k))) o = Object.getPrototypeOf(o); return k + ' ' + at(function () { if (!d.get) return 'data'; var v = d.get.call(w); return v === d.get.call(window) ? 'my own' : kind(v) }) }).join(', ') });
+    row(n + ' my methods on it', function () { return ['getComputedStyle', 'setTimeout', 'addEventListener', 'dispatchEvent', 'getSelection', 'matchMedia'].map(function (k) { return k + ' ' + at(function () { var v = window[k].call(w, k === 'getComputedStyle' ? document.body : k === 'dispatchEvent' ? new Event('x') : k === 'setTimeout' ? function () {} : 'x', function () {}); return kind(v) }) }).join(', ') });
+    row(n + ' values', function () { return [w.window === w, w.self === w, w.frames === w, w.closed, w.length, w.top === top, w.opener, w.then].join() });
+    var l = w.location;
+    row(n + ' location is one', function () { return w.location === w.location });
+    var LK = ['href', 'origin', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'assign', 'reload', 'replace', 'toString', 'valueOf', 'ancestorOrigins', 'constructor', 'then', 'nothing', '0'];
+    function each(f) { return LK.map(function (k) { return k + ' ' + at(function () { return f(k) }) }).filter(function (s) { return !/SecurityError$/.test(s) }).join(', ') }
+    row(n + ' location get', function () { return each(function (k) { return kind(l[k]) }) });
+    row(n + ' location set', function () { return each(function (k) { if (k === 'href') return 'skipped'; l[k] = '#x'; return 'written' }) });
+    row(n + ' location has', function () { return each(function (k) { return k in l }) });
+    row(n + ' location describe', function () { return each(function (k) { var d = Object.getOwnPropertyDescriptor(l, k); return d && [kind(d.value), typeof d.get, typeof d.set, d.writable, d.enumerable, d.configurable].join('/') }) });
+    row(n + ' location define', function () { return each(function (k) { Object.defineProperty(l, k, { value: 1, configurable: true }); return 'defined' }) });
+    row(n + ' location delete', function () { return each(function (k) { return delete l[k] }) });
+    row(n + ' location keys', function () { return Object.getOwnPropertyNames(l).sort().join(' ') + '|' + Object.keys(l).join() });
+    row(n + ' location prototype', function () { return String(Object.getPrototypeOf(l)) + ' ' + at(function () { return Object.setPrototypeOf(l, {}) }) });
+    row(n + ' location as text', function () { return at(function () { return '' + l }) + ' ' + Object.prototype.toString.call(l) + ' ' + at(function () { return JSON.stringify(l) }) });
+    row(n + ' my location getters on it', function () { return ['href', 'pathname', 'hash', 'origin'].map(function (k) { return k + ' ' + at(function () { var d = Object.getOwnPropertyDescriptor(location, k) || Object.getOwnPropertyDescriptor(Location.prototype, k); var v = d.get.call(l); return v === location[k] ? 'my own' : v }) }).join(', ') });
+    row(n + ' my location methods on it', function () { return ['toString'].map(function (k) { return k + ' ' + at(function () { var v = location[k].call(l); return v === location[k]() ? 'my own' : v }) }).join(', ') });
+}
+function seal(n, w) {
+    row(n + ' sealed', function () { return Object.isExtensible(w) + ' ' + at(function () { return Object.preventExtensions(w) }) + ' ' + at(function () { return Object.freeze(w) }) + ' ' + at(function () { return Object.isExtensible(w) }) });
+    row(n + ' sealed, by Reflect', function () { return at(function () { return Reflect.preventExtensions(w) }) + ' ' + Object.isExtensible(w) });
+}

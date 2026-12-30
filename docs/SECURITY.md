@@ -919,17 +919,51 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   with their ports, navigations, sizes, the person's events. A window of another origin shows the names HTML 7.2.3.3 gives it and
   no more. The frame asks, stores and keeps cookies as the site it is, apart by the page's site; a sandboxed one as nobody.
   At most eight engines a page. It fails closed: a frame that gets no engine (one too many, no thread, a panic) is painted and
-  runs nothing, by the one predicate `scripts_allowed` (SR1742). Tested by twenty-one roads out of a frame and sixteen into it (four each way are the clipboard's: SR1888 to SR1890), each
+  runs nothing, by the one predicate `scripts_allowed` (SR1742). Tested by twenty-two roads out of a frame and sixteen into it (four each way are the clipboard's: SR1888 to SR1890), each
   seen open with the wall taken out (`handlers/aether/tests/frame_wall.rs`; `docs/dev/evidence/wave36-seat/aetherrealm/`, whose
   `realm.txt` names every store two engines share). It is a wall between script engines in ONE process: a fault in the engine's own
   code is not held by it. A frame of the page's own origin is not isolated, as in any browser; its global is its own now.
 - [x] **A person's click in a frame is the frame's (AETHER-FRAME-POINTER, LEDGER SR1744).** The page's script hears that its window
   lost the focus and nothing else; the frame gets the point counted from its own corner. A link or a form in a frame moves the page
   only by `target=_top` or `_parent`, and from a sandbox only with `allow-top-navigation`; a form in a sandbox needs `allow-forms`.
-  What is not built (a new window, a POST) is refused by name and never sent as the page's.
+  What is not built (a POST) is refused by name and never sent as the page's. A new tab: SR1950.
 - [x] **A frame cannot scroll the page (AETHER-FRAME-SCROLL, LEDGER SR1772).** What an engine of a frame may say of a wheel step or
   a key is that it did not use it: a number, no amounts. The page does the step it kept, once, within a second, and only if it had
   handed that step to that engine. A frame that answers wrongly, twice, late or never moves nothing and holds up nothing.
+- [x] **A page of the web reads no file of this computer (AETHER-FILE-REACH, LEDGER SR2044): cured, unflown.** Open since e1c5da0f1
+  (2026-10-05) in the host's Aether, by script: any page could read a JSON file whose path it named, run a local script, and tell
+  which files there are. Since later, by a picture inside an SVG picture, whose pixels a canvas gave back, and seen or heard but not
+  read: text tracks, fonts, film. One rule (`security/reach.rs`) is asked before a cache, the disk or the network answers; refused,
+  absent and unreadable are one to the page, and only the console names the file. No link or script takes the tab to a file either,
+  unless the page is one. AETHER.ELF runs no script and has no SVG library; it shows a file's picture and follows a link to a file
+  for a page of the web, and nothing goes back to that page (AETHER-ELF-FILE-REACH).
+- [x] **The page Aether writes for a failed load runs nothing (AETHER-ERROR-PAGE, LEDGER SR2016): cured, unflown.** The failed address
+  and the reason are printed as text by one function (`error_page.rs`), in a document with no script, no request and no origin. A
+  page of the web takes the tab only to http and https; a page that is a file, to files too (`Initiator::leads`, by the parsed scheme).
+- [x] **A page makes the player open nothing but what was fetched for it (AETHER-PLAYER-REACH, LEDGER SR2017): cured, unflown.** An
+  allow list of parsed schemes stands before the player (`media/mod.rs` `for_player`): http, https, and a file for a page that is one.
+  No text of the page's reaches it, `mediasource:` least of all. What the page hears of a refusal is one text for every file.
+  Stria is the second wall (SR2018): it opens `file://` with a whole path, and a `mediasource:` journal only in the one folder it was told.
+- [x] **What a page draws of another site it does not read back (AETHER-CANVAS-CLEAN, LEDGER SR2019): cured, unflown.** A canvas that a
+  picture or a film of another origin was drawn on gives script no pixel, by any road, and what is made of it neither. Whose a picture
+  is goes by where it came from and not by its address alone (`images/whose.rs`). What says `crossorigin` is asked for with CORS
+  (SR2022) and kept under a name of its own, by who asked and how; with the other site's leave it is read, without it not shown.
+- [x] **A page in its own sandbox is nobody's (AETHER-TOP-SANDBOX, LEDGER SR2020): cured, unflown.** A page of the tab whose policy says
+  `sandbox` has an origin no other has, no storage, no cookies and no name of its site, unless `allow-same-origin` says so; no script
+  without `allow-scripts`; its frames are in the sandbox with it. One rule reads the directive for a tab and a frame
+  (`security/frame_load.rs` `sandbox_of`).
+- [x] **An error in another site's script is not the page's to read (AETHER-SCRIPT-MUTED-ERRORS, LEDGER SR2015): cured, unflown.**
+  What came without CORS is muted (`js/muted.rs`): "Script error." and nothing else, no rejection, in a page and in a worker. A script
+  the shell fetched ahead, which was asked for without CORS, answers a plain `<script src>` alone and no module or `import()`.
+- [x] **A frame of another site is told the page's origin and no address (AETHER-BASE-LEAK, LEDGER SR2049): cured, unflown.** Open since
+  frames have engines of their own (SR1743): a document the frame made without an address had the page's base, path and query. Such a
+  document has its maker's.
+- [x] **A page opens a tab only by an act of the person's (AETHER-NEW-TAB, LEDGER SR1949, SR1950).** One rule for a link, a form,
+  `window.open`, the middle button and Ctrl (`js/frames_tab.rs`): a press or a key in that very document within five seconds, one tab
+  for each, nothing from behind another tab, `http:` and `https:` alone. A frame in an engine of its own sends an address
+  (`Mail::Open`); the act is the page's engine's own record of what it gave the frame, used up by the first letter, and nothing goes
+  back. The new tab gets the address, a form's body and who caused it, so no Strict cookie goes where another site led; it has no
+  opener. A sandbox without `allow-popups-to-escape-sandbox` opens none: a tab cannot be sandboxed yet (AETHER-WINDOW-SANDBOX).
 - [x] **How a frame gets its document (AETHER-FRAME-CORS, LEDGER SR1773).** Checked on the page's thread before anything is asked:
   mixed content and the page's `frame-src`; on the fetching thread at every redirect the same again, and that a page from the
   internet does not reach this computer or a private network (`security/address.rs`; the address that was checked is the one
@@ -951,6 +985,22 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   hostile frame cannot take the focus by script, hear a key typed anywhere else, or learn that it was refused; it cannot move the
   focus by an answer to a Tab it was not given, twice, or late. It can keep the keys once the person has clicked or tabbed into it,
   until the next click; a frame the person clicked in may hand the keys to another frame or the page, as in Chromium.
+- [x] **The wall is checked a second time** (SR2040, `handlers/aether/tests/conform_rows.rs`): the standard's own lists, each answer
+  compared with Chromium 158's. Open by it, each with a test that waits for its cure:
+- [x] Two documents of nobody's origin in different sites' frames sent each other elsewhere (SR2046): cured, unflown. The name of such
+  an origin is random and one for the whole program (`frames.rs` `nobody`).
+- [ ] Boxes nested 3,000 deep in a frame, or 20,000 deep in a page, end the whole program: a full stack is no panic (SR2051,
+  `layout_core` `build_taffy_tree`; script makes any depth by itself).
+- [ ] A frame under a transform or a clip-path is pressed where it is not drawn; an inert one, and another site's under a modal
+  dialog, are pressed (SR2054).
+- [ ] A `blob:` address of another origin runs as a script and counts as a sheet (SR2042, `js/host.rs`).
+- [ ] A sender of another origin chooses the prototype of an object that arrives (SR2041, `js/broadcast.rs`).
+- [ ] A sandboxed frame of the page's own origin sends the page elsewhere (SR2045, `js/frames.rs`, `js/frames_open.rs`).
+- [ ] A page's `Cross-Origin-Embedder-Policy` is not kept (SR2047, `security/frame_load.rs`); `isSecureContext` is always true (SR2048,
+  `js/window.rs`).
+- [ ] The page takes a navigation, a message's origin and a console line on the word of a frame's engine, not of its own record
+  (SR2050, `js/frames_remote.rs`); no script can write one.
+- [ ] A window of another origin can be sealed, for the caller alone (SR2043, `js/frames_windows.rs`).
 - [ ] Open beside it, by name: a font file one page has fetched is there for any other by its address (AETHER-FONT-STORE-SITE).
 - [x] **What documents tell each other (AETHER-FRAME-LEAK, LEDGER SR1741).** Five smaller leaks beside the open one:
   `document.activeElement` answers the iframe, never the element inside; an event's `relatedTarget` is null across documents and

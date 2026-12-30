@@ -1,0 +1,197 @@
+img | no header | none | SecurityError
+img | no header | "anonymous" | error
+img | no header | "use-credentials" | error
+img | * | none | SecurityError
+img | * | "anonymous" | read
+img | * | "" | read
+img | * | "nonsense" | read
+img | * | "use-credentials" | error
+img | *, cred true | none | SecurityError
+img | *, cred true | "anonymous" | read
+img | *, cred true | "use-credentials" | error
+img | my origin | none | SecurityError
+img | my origin | "anonymous" | read
+img | my origin | "use-credentials" | error
+img | my origin, cred true | none | SecurityError
+img | my origin, cred true | "anonymous" | read
+img | my origin, cred true | "use-credentials" | read
+img | my origin, cred TRUE | none | SecurityError
+img | my origin, cred TRUE | "anonymous" | read
+img | my origin, cred TRUE | "use-credentials" | error
+img | another origin | none | SecurityError
+img | another origin | "anonymous" | error
+img | another origin | "use-credentials" | error
+img | null | none | SecurityError
+img | null | "anonymous" | error
+img | null | "use-credentials" | error
+img | same site | none | read
+img | same site | "anonymous" | read
+img | same site | "use-credentials" | read
+img | same, on to *  | none | SecurityError
+img | same, on to *  | "anonymous" | read
+img | same, on to *  | "use-credentials" | error
+img | same, on to null | none | SecurityError
+img | same, on to null | "anonymous" | error
+img | same, on to null | "use-credentials" | error
+img | same, on to no header | none | SecurityError
+img | same, on to no header | "anonymous" | error
+img | same, on to no header | "use-credentials" | error
+img | * on to same, no header | none | SecurityError
+img | * on to same, no header | "anonymous" | error
+img | * on to same, no header | "use-credentials" | error
+img | * on to same, * | none | SecurityError
+img | * on to same, * | "anonymous" | read
+img | * on to same, * | "use-credentials" | error
+img | no header on to same | none | SecurityError
+img | no header on to same | "anonymous" | error
+img | no header on to same | "use-credentials" | error
+img | data: | none | read
+img | data: | "anonymous" | read
+img | data: | "use-credentials" | read
+img | cached | plain, then anonymous | SecurityError read
+img | cached | anonymous, then plain | read SecurityError
+img | cached | plain, then use-credentials | SecurityError error
+img | cached, no header | plain, anonymous, plain | SecurityError error SecurityError
+img | set later | plain, then anonymous | SecurityError read
+video | no header | none | SecurityError
+video | no header | "anonymous" | error
+video | no header | "use-credentials" | error
+video | * | none | SecurityError
+video | * | "anonymous" | read
+video | * | "" | read
+video | * | "nonsense" | read
+video | * | "use-credentials" | error
+video | *, cred true | none | SecurityError
+video | *, cred true | "anonymous" | read
+video | *, cred true | "use-credentials" | error
+video | my origin | none | SecurityError
+video | my origin | "anonymous" | read
+video | my origin | "use-credentials" | error
+video | my origin, cred true | none | SecurityError
+video | my origin, cred true | "anonymous" | read
+video | my origin, cred true | "use-credentials" | read
+video | my origin, cred TRUE | none | SecurityError
+video | my origin, cred TRUE | "anonymous" | read
+video | my origin, cred TRUE | "use-credentials" | error
+video | another origin | none | SecurityError
+video | another origin | "anonymous" | error
+video | another origin | "use-credentials" | error
+video | null | none | SecurityError
+video | null | "anonymous" | error
+video | null | "use-credentials" | error
+video | same site | none | read
+video | same site | "anonymous" | read
+video | same site | "use-credentials" | read
+video | same, on to *  | none | SecurityError
+video | same, on to *  | "anonymous" | read
+video | same, on to *  | "use-credentials" | error
+video | same, on to null | none | SecurityError
+video | same, on to null | "anonymous" | error
+video | same, on to null | "use-credentials" | error
+video | same, on to no header | none | SecurityError
+video | same, on to no header | "anonymous" | error
+video | same, on to no header | "use-credentials" | error
+video | * on to same, no header | none | SecurityError
+video | * on to same, no header | "anonymous" | error
+video | * on to same, no header | "use-credentials" | error
+video | * on to same, * | none | SecurityError
+video | * on to same, * | "anonymous" | read
+video | * on to same, * | "use-credentials" | error
+video | no header on to same | none | SecurityError
+video | no header on to same | "anonymous" | error
+video | no header on to same | "use-credentials" | error
+video | cached | plain, then anonymous | SecurityError read
+video | cached | anonymous, then plain | read read
+video | cached | plain, then use-credentials | SecurityError error
+video | cached, no header | plain, anonymous, plain | SecurityError error read
+done
+## asked
+/i?&n=0 origin=None cookie=no mode=no-cors
+/i?&n=1 origin=http://a.localhost:P cookie=no mode=cors
+/i?&n=2 origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=*&n=3 origin=None cookie=no mode=no-cors
+/i?acao=*&n=4 origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=*&n=5 origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=*&n=6 origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=*&n=7 origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=*&cred=true&n=8 origin=None cookie=no mode=no-cors
+/i?acao=*&cred=true&n=9 origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=*&cred=true&n=10 origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=me&n=11 origin=None cookie=no mode=no-cors
+/i?acao=me&n=12 origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=me&n=13 origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=me&cred=true&n=14 origin=None cookie=no mode=no-cors
+/i?acao=me&cred=true&n=15 origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=me&cred=true&n=16 origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=me&cred=TRUE&n=17 origin=None cookie=no mode=no-cors
+/i?acao=me&cred=TRUE&n=18 origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=me&cred=TRUE&n=19 origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=http://x.localhost&n=20 origin=None cookie=no mode=no-cors
+/i?acao=http://x.localhost&n=21 origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=http://x.localhost&n=22 origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=null&n=23 origin=None cookie=no mode=no-cors
+/i?acao=null&n=24 origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=null&n=25 origin=http://a.localhost:P cookie=no mode=cors
+/i?&n=26 origin=None cookie=yes mode=no-cors
+/i?&n=27 origin=http://a.localhost:P cookie=yes mode=cors
+/i?&n=28 origin=http://a.localhost:P cookie=yes mode=cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fi%3Facao%3D* origin=None cookie=yes mode=no-cors
+/i?acao=* origin=None cookie=no mode=no-cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fi%3Facao%3D* origin=http://a.localhost:P cookie=yes mode=cors
+/i?acao=* origin=http://a.localhost:P cookie=no mode=cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fi%3Facao%3D* origin=http://a.localhost:P cookie=yes mode=cors
+/i?acao=* origin=http://a.localhost:P cookie=no mode=cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fi%3Facao%3Dnull origin=None cookie=yes mode=no-cors
+/i?acao=null origin=None cookie=no mode=no-cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fi%3Facao%3Dnull origin=http://a.localhost:P cookie=yes mode=cors
+/i?acao=null origin=http://a.localhost:P cookie=no mode=cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fi%3Facao%3Dnull origin=http://a.localhost:P cookie=yes mode=cors
+/i?acao=null origin=http://a.localhost:P cookie=no mode=cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fi%3F origin=None cookie=yes mode=no-cors
+/i? origin=None cookie=no mode=no-cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fi%3F origin=http://a.localhost:P cookie=yes mode=cors
+/i? origin=http://a.localhost:P cookie=no mode=cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fi%3F origin=http://a.localhost:P cookie=yes mode=cors
+/i? origin=http://a.localhost:P cookie=no mode=cors
+/r?acao=*&to=http%3A%2F%2Fa.localhost%3AP%2Fi%3F origin=None cookie=no mode=no-cors
+/i? origin=None cookie=yes mode=no-cors
+/r?acao=*&to=http%3A%2F%2Fa.localhost%3AP%2Fi%3F origin=http://a.localhost:P cookie=no mode=cors
+/i? origin=null cookie=no mode=cors
+/r?acao=*&to=http%3A%2F%2Fa.localhost%3AP%2Fi%3F origin=http://a.localhost:P cookie=no mode=cors
+/r?acao=*&to=http%3A%2F%2Fa.localhost%3AP%2Fi%3Facao%3D* origin=None cookie=no mode=no-cors
+/i?acao=* origin=None cookie=yes mode=no-cors
+/r?acao=*&to=http%3A%2F%2Fa.localhost%3AP%2Fi%3Facao%3D* origin=http://a.localhost:P cookie=no mode=cors
+/i?acao=* origin=null cookie=no mode=cors
+/r?acao=*&to=http%3A%2F%2Fa.localhost%3AP%2Fi%3Facao%3D* origin=http://a.localhost:P cookie=no mode=cors
+/r?to=http%3A%2F%2Fa.localhost%3AP%2Fi%3Facao%3D* origin=None cookie=no mode=no-cors
+/i?acao=* origin=None cookie=yes mode=no-cors
+/r?to=http%3A%2F%2Fa.localhost%3AP%2Fi%3Facao%3D* origin=http://a.localhost:P cookie=no mode=cors
+/r?to=http%3A%2F%2Fa.localhost%3AP%2Fi%3Facao%3D* origin=http://a.localhost:P cookie=no mode=cors
+/i?keep=1&acao=*&k=plain%2C%20then%20anonymous origin=None cookie=no mode=no-cors
+/i?keep=1&acao=*&k=anonymous%2C%20then%20plain origin=http://a.localhost:P cookie=no mode=cors
+/i?keep=1&acao=*&k=plain%2C%20then%20use-credentials origin=None cookie=no mode=no-cors
+/i?keep=1&k=noneimg origin=None cookie=no mode=no-cors
+/i?acao=*&late=1 origin=None cookie=no mode=no-cors
+/i?acao=*&late=1 origin=http://a.localhost:P cookie=no mode=cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fv%3Facao%3D* origin=None cookie=yes mode=no-cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fv%3Facao%3D* origin=None cookie=yes mode=cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fv%3Facao%3D* origin=None cookie=yes mode=cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fv%3Facao%3Dnull origin=None cookie=yes mode=no-cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fv%3Facao%3Dnull origin=None cookie=yes mode=cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fv%3Facao%3Dnull origin=None cookie=yes mode=cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fv%3F origin=None cookie=yes mode=no-cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fv%3F origin=None cookie=yes mode=cors
+/r?to=http%3A%2F%2Fb.localhost%3AP%2Fv%3F origin=None cookie=yes mode=cors
+/r?acao=*&to=http%3A%2F%2Fa.localhost%3AP%2Fv%3F origin=None cookie=no mode=no-cors
+/r?acao=*&to=http%3A%2F%2Fa.localhost%3AP%2Fv%3F origin=http://a.localhost:P cookie=no mode=cors
+/r?acao=*&to=http%3A%2F%2Fa.localhost%3AP%2Fv%3F origin=http://a.localhost:P cookie=no mode=cors
+/r?acao=*&to=http%3A%2F%2Fa.localhost%3AP%2Fv%3Facao%3D* origin=None cookie=no mode=no-cors
+/r?acao=*&to=http%3A%2F%2Fa.localhost%3AP%2Fv%3Facao%3D* origin=http://a.localhost:P cookie=no mode=cors
+/r?acao=*&to=http%3A%2F%2Fa.localhost%3AP%2Fv%3Facao%3D* origin=http://a.localhost:P cookie=no mode=cors
+/r?to=http%3A%2F%2Fa.localhost%3AP%2Fv%3Facao%3D* origin=None cookie=no mode=no-cors
+/r?to=http%3A%2F%2Fa.localhost%3AP%2Fv%3Facao%3D* origin=http://a.localhost:P cookie=no mode=cors
+/r?to=http%3A%2F%2Fa.localhost%3AP%2Fv%3Facao%3D* origin=http://a.localhost:P cookie=no mode=cors
+/v?keep=1&acao=*&k=plain%2C%20then%20anonymous origin=None cookie=no mode=no-cors
+/v?keep=1&acao=*&k=anonymous%2C%20then%20plain origin=http://a.localhost:P cookie=no mode=cors
+/v?keep=1&acao=*&k=plain%2C%20then%20use-credentials origin=None cookie=no mode=no-cors
+/v?keep=1&k=nonevideo origin=None cookie=no mode=no-cors

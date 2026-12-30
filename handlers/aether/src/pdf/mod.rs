@@ -463,10 +463,6 @@ fn save_name(title: Option<&str>, url: &str) -> String {
     if base.to_ascii_lowercase().ends_with(".pdf") { base } else { format!("{base}.pdf") }
 }
 
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
-
 // =================================================================================================
 // The engine's PDF hooks (lib.rs calls each from one line while `pdf` is Some).
 // =================================================================================================
@@ -479,7 +475,7 @@ impl crate::AetherEngine {
         match PdfDocument::open(bytes) {
             Ok(pdf) => {
                 let title = pdf.title.clone().unwrap_or_else(|| file_name(url));
-                let html = format!("<html><head><title>{}</title></head><body></body></html>", escape(&title));
+                let html = format!("<html><head><title>{}</title></head><body></body></html>", crate::error_page::escape(&title));
                 self.load_impl(url, &html, &[], None, add_history);
                 self.pdf = Some(pdf);
                 self.pdf_dirty();
@@ -493,8 +489,8 @@ impl crate::AetherEngine {
                 };
                 let html = format!(
                     "<html><head><title>{}</title></head><body style=\"font-family: sans-serif; padding: 20px;\"><h1>PDF</h1><p>{}</p></body></html>",
-                    escape(&file_name(url)),
-                    escape(&msg)
+                    crate::error_page::escape(&file_name(url)),
+                    crate::error_page::escape(&msg)
                 );
                 self.load_impl(url, &html, &[], None, add_history);
             }

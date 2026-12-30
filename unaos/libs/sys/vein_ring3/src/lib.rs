@@ -27,6 +27,11 @@
 #![no_std]
 
 extern crate alloc;
+#[cfg(test)]
+extern crate std;
+#[cfg(all(test, feature = "tls"))]
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 
 pub mod bus; // DROPLOOPS (SR179): the program's ONE mailbox keep and bus::ask (BP-ring3-19)
 #[cfg(feature = "tls")]

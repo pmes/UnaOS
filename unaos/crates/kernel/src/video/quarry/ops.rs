@@ -811,7 +811,7 @@ fn do_empty_trash() {
     if empty_armed() {
         EMPTY_ARMED.store(0, Ordering::Relaxed);
         match crate::fs::trash::empty() {
-            Ok(n) => say(alloc::format!("emptied the Trash ({} items)", n)),
+            Ok(n) => say(alloc::format!("emptied the Trash ({} items{})", n, crate::fs::trash::kept_words())),
             Err(e) => {
                 refuse_notice(&e);
                 say(alloc::format!("empty refused ({})", e));

@@ -125,16 +125,19 @@ fn create_aux(vm: &mut Vm, source: ContextId, name: &str, opener: Option<Context
         c.parent = None;
         c.container = None;
         if opener.is_none() || sandbox.is_some_and(|s| !s.same_origin) {
-            c.origin = format!("null#{id}");
+            c.origin = tree::nobody();
         }
     });
-    AUX.with(|a| a.borrow_mut().insert(id, Aux { opener, closing: false }));
+    AUX.with(|a| a.borrow_mut().insert(id, Aux { opener, closing: false, maker: source, front: tab::front() }));
     attach_realm(vm, id, doc);
+    if opener.is_some() && sandbox.is_some_and(|s| !s.same_origin) {
+        windows::make_other(vm, id); // of an origin of its own: the subset, not nothing (SR1950)
+    }
     Some(id)
 }
 
 /// §7.3.1.7 "the rules for choosing a navigable" for `name` from `current`.
-fn choose_navigable(vm: &mut Vm, name: &str, current: ContextId, noopener: bool) -> (Option<ContextId>, WindowType) {
+fn choose_navigable(vm: &mut Vm, name: &str, current: ContextId, noopener: bool, url: Option<&str>) -> (Option<ContextId>, WindowType) {
     let lower = name.to_ascii_lowercase();
     if lower.is_empty() || lower == "_self" {
         return (Some(current), WindowType::Existing);
@@ -157,9 +160,8 @@ fn choose_navigable(vm: &mut Vm, name: &str, current: ContextId, noopener: bool)
             }
         }
     }
-    // A new top-level traversable: refused under the sandboxed auxiliary navigation browsing context flag.
-    if tree::get(current).and_then(|c| c.sandbox).is_some_and(|s| !s.popups) {
-        crate::ledger::record_js("window.open-sandboxed-popups");
+    // A new top-level traversable: by the one rule for them (SR1949).
+    if !tab::may_name(url) || !tab::may_open(current, false) {
         return (None, WindowType::Existing);
     }
     let target_name = if lower == "_blank" { "" } else { name };
@@ -222,7 +224,7 @@ pub fn window_open(vm: &mut Vm, ctx: &CallCtx, source: ContextId) -> JsResult<Va
         }
         return Ok(if noopener { Value::Null } else { windows::window(vm, w) });
     }
-    let (chosen, wtype) = choose_navigable(vm, &target, source, noopener);
+    let (chosen, wtype) = choose_navigable(vm, &target, source, noopener, url_record.as_deref());
     let Some(chosen) = chosen else { return Ok(Value::Null) };
     match wtype {
         WindowType::NewUnrestricted | WindowType::NewNoOpener => {

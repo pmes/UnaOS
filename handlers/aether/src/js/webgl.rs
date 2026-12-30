@@ -274,6 +274,14 @@ fn prec_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 
 // ------------------------------------------------------------------------------------------------ image sources
 
+/// SR2019: another origin's picture makes no texture, so nothing a page draws or reads here holds one (WebGL 1.0, 4.2).
+fn own_only(vm: &mut Vm, theirs: bool, what: &str) -> JsResult<()> {
+    if theirs {
+        return throw_dom(vm, "SecurityError", &format!("Failed to execute 'texImage2D' on 'WebGLRenderingContext': The {what} cross-origin data, and may not be loaded."));
+    }
+    Ok(())
+}
+
 /// A TexImageSource as straight RGBA8 (WebGL 1.0 texImage2D's ImageData / HTMLImageElement /
 /// HTMLCanvasElement / HTMLVideoElement / ImageBitmap). Ok(None) = not available (nothing uploaded).
 fn image_source(vm: &mut Vm, v: &Value) -> JsResult<Option<(u32, u32, Rc<Vec<u8>>)>> {
@@ -285,12 +293,15 @@ fn image_source(vm: &mut Vm, v: &Value) -> JsResult<Option<(u32, u32, Rc<Vec<u8>
         let tag = with_doc(|d| d.element(NodeId(el)).map(|e| e.local.clone()));
         match tag.as_deref() {
             Some("img") => {
-                let src = attr_value(el, "src").and_then(|x| dom::resolve_url(dom::node_document(el), &x));
+                let src = super::html::img_selected_url(el);
+                let theirs = src.as_deref().is_some_and(|u| crate::images::theirs(u) && crate::images::get(u).is_some());
+                own_only(vm, theirs, "image element contains")?;
                 return Ok(src.and_then(|u| crate::images::get(&u)).map(|img| (img.width(), img.height(), Rc::new(img.as_raw().clone()))));
             }
             Some("canvas") => {
                 let (w, h) = canvas_dims(el);
                 let snap = canvas::element_surface(el).and_then(|id| canvas::with(id, |c| c.snapshot()));
+                own_only(vm, snap.as_ref().is_some_and(|b| b.theirs), "canvas has been tainted by")?;
                 return Ok(Some(match snap {
                     Some(b) => (b.w as u32, b.h as u32, b.rgba),
                     None => (w, h, Rc::new(vec![0u8; (w as usize) * (h as usize) * 4])),
@@ -299,6 +310,7 @@ fn image_source(vm: &mut Vm, v: &Value) -> JsResult<Option<(u32, u32, Rc<Vec<u8>
             Some("video") => {
                 let node = dom::node_ref(el);
                 let pic = crate::media::paint_for(&node).and_then(|p| p.picture);
+                own_only(vm, pic.is_some() && crate::media::theirs(&node), "video element contains")?;
                 return Ok(pic.map(|img| (img.width(), img.height(), Rc::new(img.as_raw().clone()))));
             }
             _ => return type_err(vm),
@@ -313,6 +325,7 @@ fn image_source(vm: &mut Vm, v: &Value) -> JsResult<Option<(u32, u32, Rc<Vec<u8>
         }
         Some(T_BMP_CANVAS) => {
             let (w, h) = (slot_num(vm, o, 0) as u32, slot_num(vm, o, 1) as u32);
+            own_only(vm, slot_num(vm, o, 3) == 1.0, "ImageBitmap contains")?;
             let buf = slot(vm, o, 2);
             match buf.as_object().map(|b| &vm.heap.get(b).kind) {
                 Some(Kind::ArrayBuffer(d)) => Ok(Some((w, h, Rc::new(d.data.clone())))),

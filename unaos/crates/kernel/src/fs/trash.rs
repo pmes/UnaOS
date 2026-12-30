@@ -205,6 +205,14 @@ pub fn empty() -> Result<usize, String> {
     r
 }
 
+/// For the words after an [`empty`]: the lines of the index that name nothing are kept (`trash_core::forget`), and the person is told.
+pub fn kept_words() -> String {
+    match trash_core::unread(&mut Mt(mt()), &home_base()) {
+        0 => String::new(),
+        n => alloc::format!(", {} unreadable note line(s) kept", n),
+    }
+}
+
 /// The shell verb: `trash <path>` · `trash ls` (or `list`) · `trash restore <name>` · `trash empty`.
 pub fn shell_verb(args: &[&str], console: &mut crate::console::Console) {
     match args.first().copied() {
@@ -224,7 +232,7 @@ pub fn shell_verb(args: &[&str], console: &mut crate::console::Console) {
             None => console.println("usage: trash restore <name>"),
         },
         Some("empty") => match empty() {
-            Ok(n) => console.println(&alloc::format!("emptied {} item(s)", n)),
+            Ok(n) => console.println(&alloc::format!("emptied {} item(s){}", n, kept_words())),
             Err(e) => console.println(&alloc::format!("trash: empty failed ({})", e)),
         },
         Some(p) => {

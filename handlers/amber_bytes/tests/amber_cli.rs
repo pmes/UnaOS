@@ -8,6 +8,8 @@
 //! the golden card plan's — `amber_core::kat::golden_card_plan` — pinned byte for byte here AND
 //! against una-card's output in `tools/una-card/tests/card_table.rs`). UnaFS has no third-party
 //! reader: its oracle is the unafs crate's own mount + fsck, run on the bytes as written.
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,7 +33,7 @@ fn amber(args: &[&str]) -> (i32, String, String) {
 
 fn tool(name: &str) -> Option<String> {
     ["/usr/sbin", "/sbin", "/usr/bin", "/bin"].iter().map(|d| format!("{d}/{name}")).find(|p| Path::new(p).exists()).or_else(|| {
-        eprintln!("SKIP: oracle `{name}` not installed");
+        test_fetch::skipped(&format!("oracle `{name}` not installed"));
         None
     })
 }

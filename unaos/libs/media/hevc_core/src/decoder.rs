@@ -19,13 +19,14 @@ use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::budget::{frame_bytes, samples, Budget, NAL_WORK, PASSES, SLICE_BYTES};
 use crate::ctu::{SliceDecoder, Storage};
 use crate::deblock::deblock_picture;
-use crate::dpb::{Dpb, RefList, Rps};
+use crate::dpb::{Dpb, RefList, Rps, MAX_POC};
 use crate::inter::InterCtx;
 use crate::nal::{self, NalHeader, AUD_NUT, CRA_NUT, EOB_NUT, EOS_NUT, PPS_NUT, SPS_NUT, SUFFIX_SEI_NUT, VPS_NUT};
 use crate::picture::{Picture, SliceInfo};
-use crate::ps::{parse_pps, parse_sps, parse_vps, Geometry, Pps, Sps, Vps};
+use crate::ps::{parse_pps, parse_sps, parse_vps, Geometry, Pps, Sps, Vps, MAX_DPB};
 use crate::sao::sao_picture;
 use crate::sei::{self, HashCheck, PictureHash};
 use crate::slice::{parse_slice_header, peek_pps_id, SliceHeader, SliceType};
@@ -77,12 +78,6 @@ pub struct Decoder {
     chroma_420_only: bool,
 }
 
-impl Default for Decoder {
-    fn default() -> Self {
-        Decoder::new()
-    }
-}
-
 /// The refusals by name (the crate doc): what an activated SPS / PPS may not use. HEVCREXT (SR334): 4:2:2, 4:4:4, 12
 /// bits and unequal luma / chroma depths decode. HEVCREXTTOOLS (SR345): every range extension tool, monochrome and the
 /// 16-bit profiles decode; separate colour planes are refused by name. HEVCREXTSCC (SR357): the screen content coding
@@ -119,13 +114,15 @@ fn check_supported(sps: &Sps, pps: &Pps) -> Result<()> {
 }
 
 impl Decoder {
-    pub fn new() -> Decoder {
+    /// A decoder for one film or picture file, within `budget` ([`Budget::for_host`] on a desktop); its counts run until it is dropped,
+    /// [`Decoder::reset`] included.
+    pub fn new(budget: Budget) -> Decoder {
         Decoder {
             vps: vec![None; 16],
             sps: vec![None; 16],
             pps: vec![None; 64],
             cur: None,
-            dpb: Dpb::default(),
+            dpb: Dpb::new(budget),
             lists_log: Vec::new(),
             hashes: Vec::new(),
             strict_levels: false,
@@ -178,6 +175,11 @@ impl Decoder {
     /// The tag frames decoded from the next access unit carry (a presentation time).
     pub fn set_tag(&mut self, tag: i64) {
         self.tag = tag;
+    }
+
+    /// HEVC-BUDGET (LEDGER SR2080): what this decoder may use.
+    pub fn budget(&self) -> Budget {
+        self.dpb.meter.budget()
     }
 
     /// Decode an Annex B byte stream chunk (whole NAL units with start codes).
@@ -260,6 +262,8 @@ impl Decoder {
 
     /// Decode one NAL unit (two header bytes first, no start code or length prefix).
     pub fn decode_nal(&mut self, data: &[u8]) -> Result<()> {
+        self.dpb.meter.fed(data.len());
+        self.dpb.meter.spend(NAL_WORK)?;
         if data.is_empty() {
             return Ok(());
         }
@@ -339,7 +343,7 @@ impl Decoder {
             let pps = self.pps.get(pps_id).cloned().flatten().ok_or(Error::Invalid("slice references a missing PPS"))?;
             let sps = self.sps.get(pps.sps_id as usize).cloned().flatten().ok_or(Error::Invalid("PPS references a missing SPS"))?;
             let sh = parse_slice_header(rbsp, nal, &sps, &pps, None)?;
-            let poc = self.picture_order(nal, &sh, &sps);
+            let poc = self.picture_order(nal, &sh, &sps)?;
             if self.strict_levels {
                 crate::level::check_level(&sps, &pps)?;
             }
@@ -372,7 +376,7 @@ impl Decoder {
     }
 
     /// 8.3.1 PicOrderCntVal, NoRaslOutputFlag and the prevTid0Pic bookkeeping of the picture starting with `sh`.
-    fn picture_order(&mut self, nal: &NalHeader, sh: &SliceHeader, sps: &Sps) -> i32 {
+    fn picture_order(&mut self, nal: &NalHeader, sh: &SliceHeader, sps: &Sps) -> Result<i32> {
         let irap = nal.is_irap();
         let no_rasl = irap && (nal.is_idr() || nal.is_bla() || self.first_picture || nal.nal_type != CRA_NUT);
         if irap {
@@ -394,6 +398,9 @@ impl Decoder {
             }
         };
         let poc = msb + lsb;
+        if (poc as i64).abs() > MAX_POC {
+            return Err(Error::Invalid("PicOrderCntVal past 2^30")); // prevTid0Pic stays, so the sums above never pass 2^31
+        }
         if nal.temporal_id == 0 && !nal.is_rasl() && !nal.is_radl() && !nal.is_slnr() {
             self.prev_tid0_poc = poc;
         }
@@ -406,12 +413,25 @@ impl Decoder {
             self.dpb.clear();
         }
         self.first_picture = false;
-        poc
+        Ok(poc)
     }
 
     fn start_picture(&mut self, nal: &NalHeader, sh: &SliceHeader, sps: Sps, pps: Pps, poc: i32) -> Result<()> {
-        let geo = Geometry::new(&sps, &pps)?;
         let chroma = sps.chroma_format().ok_or(Error::Unsupported("separate colour planes (HEVCREXT)"))?;
+        // HEVC-BUDGET (SR2080): the picture's size, then every byte made for it (its scans, its planes and facts, the copy the
+        // offset filter reads, the frame it is shown as), then the passes over it, all asked before the first is made. The
+        // pictures concealed and not yet refined are gone over once each when this one ends.
+        self.dpb.meter.picture(sps.width, sps.height)?;
+        let (w, h) = (sps.width as usize, sps.height as usize);
+        let nctb = sps.size_in_ctbs() as u64;
+        let n4 = nctb << (2 * (sps.log2_ctb - 2));
+        let here = nctb * 12 + n4 * 4 + Picture::bytes_of(w, h, n4, nctb, chroma) + 2 * samples(w, h, chroma) + frame_bytes(w, h, chroma);
+        self.dpb.meter.waiting = self.out.iter().map(|f| f.planes.iter().map(|p| p.len()).sum::<usize>() + f.planes16.iter().flatten().map(|p| 2 * p.len()).sum::<usize>()).sum::<usize>() as u64;
+        self.dpb.meter.current = 0;
+        self.dpb.meter.hold(self.dpb.bytes(), here)?;
+        self.dpb.meter.spend((w * h) as u64 * (PASSES + self.dpb.forward.len() as u64))?;
+        self.dpb.meter.current = here;
+        let geo = Geometry::new(&sps, &pps)?;
         let mut pic = Picture::with_chroma(sps.width as usize, sps.height as usize, &geo, chroma);
         pic.poc = poc;
         pic.tag = self.tag;
@@ -430,8 +450,14 @@ impl Decoder {
         }
         pic.crop = (x0, y0, pic.width - cw, pic.height - chh);
         let o = sps.highest_ordering();
-        let latency = if o.max_latency_increase_plus1 != 0 { o.max_num_reorder_pics + o.max_latency_increase_plus1 - 1 } else { 0 };
-        self.bump = (o.max_num_reorder_pics, latency, o.max_dec_pic_buffering_minus1 + 1);
+        let latency = if o.max_latency_increase_plus1 != 0 { o.max_num_reorder_pics.saturating_add(o.max_latency_increase_plus1 - 1) } else { 0 };
+        self.bump = (o.max_num_reorder_pics.min(MAX_DPB), latency, o.max_dec_pic_buffering_minus1.min(MAX_DPB) + 1);
+        // 7.4.2.4.2: another SPS may be activated only where the DPB is emptied. A stream that changes its size, format or depth
+        // elsewhere refers to pictures that cannot stand for its own: they are shown, and none is kept (SR2080).
+        if self.dpb.pics.iter().any(|d| !d.pic.same_shape(&pic)) {
+            self.bump_all();
+            self.dpb.clear();
+        }
         // 8.3.2 (an IRAP with NoRaslOutputFlag 1 marks every picture unused), then C.5.2.2: make room in the DPB.
         let rps = self.dpb.apply_rps(sh, &sps, &geo, poc, nal.is_irap() && self.skip_rasl)?.with_curr(pps.scc.curr_pic_ref_enabled_flag, poc);
         let (reorder, latency, max_dec) = self.bump;
@@ -455,6 +481,12 @@ impl Decoder {
             let i = cur.pic.slices.len() - 1;
             (i as u32, cur.pic.slices[i].addr_rs)
         } else {
+            // A slice leaves its facts, its lists and its weights in the picture.
+            if let Err(e) = self.dpb.meter.hold(self.dpb.bytes(), SLICE_BYTES) {
+                self.cur = None;
+                return Err(e);
+            }
+            self.dpb.meter.current += SLICE_BYTES;
             crate::dpb::keep_weights(&mut cur.pic, &sh, &cur.sps); cur.pic.slices.push(SliceInfo {
                 addr_rs: sh.segment_address,
                 deblocking_disabled: sh.deblocking_filter_disabled_flag,
@@ -478,12 +510,15 @@ impl Decoder {
                 }
             }
         }
-        let r = {
+        let ctb = 1u64 << (2 * cur.sps.log2_ctb);
+        let (r, ctbs) = {
             let poc = cur.pic.poc;
             let inter = if sh.slice_type != SliceType::I { Some(InterCtx::new(&cur.lists, &self.dpb, poc, &sh)) } else { None };
             let mut d = SliceDecoder::new(&cur.sps, &cur.pps, &cur.geo, &sh, &mut cur.pic, &mut cur.store, rbsp, slice_idx, addr_rs, inter);
-            d.decode()
+            d.ctbs_left = self.dpb.meter.left() / ctb;
+            (d.decode(), d.ctbs_done)
         };
+        let r = r.and(self.dpb.meter.spend(ctbs * ctb)); // never over: `ctbs_left` held it
         if let Err(e) = r {
             self.cur = None;
             return Err(e);
@@ -535,5 +570,25 @@ impl Decoder {
     /// absent here stayed grey: the DPB was empty or the nearest picture did not fit).
     pub fn take_concealed(&mut self) -> Vec<crate::dpb::Concealed> {
         core::mem::take(&mut self.dpb.concealed)
+    }
+}
+
+#[cfg(test)]
+mod hevcbudget_tests {
+    use super::*;
+
+    /// SR2080: PicOrderCntVal stops at 2^30, and the sum that reaches it does not wrap.
+    #[test]
+    fn a_picture_order_past_every_stream_is_refused() {
+        let nal = NalHeader { nal_type: 1, layer_id: 0, temporal_id: 0 };
+        let sps = Sps { log2_max_poc_lsb: 16, ..Default::default() };
+        let mut d = Decoder::new(Budget::for_host());
+        d.first_picture = false;
+        d.prev_tid0_poc = (1 << 30) - 65_536;
+        let sh = |lsb| SliceHeader { pic_order_cnt_lsb: lsb, ..Default::default() };
+        assert_eq!(d.picture_order(&nal, &sh(32_768), &sps), Ok((1 << 30) - 32_768));
+        assert_eq!(d.picture_order(&nal, &sh(0), &sps), Ok(1 << 30));
+        assert!(d.picture_order(&nal, &sh(1), &sps).is_err());
+        assert!(d.picture_order(&nal, &sh(1), &sps).is_err(), "a refused picture moves nothing");
     }
 }

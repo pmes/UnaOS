@@ -1073,6 +1073,7 @@ mod facegoldens_tests {
             }
             std::fs::write(&path, out).unwrap_or_else(|e| panic!("striafacegoldens: write {}: {e}", path.display()));
             println!("striafacegoldens: repinned {} rows in {}", got.len(), path.display());
+            crate::test_fetch::skipped("it was told to write its record, not to judge by it");
             return;
         }
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("striafacegoldens: read {}: {e}", path.display()));

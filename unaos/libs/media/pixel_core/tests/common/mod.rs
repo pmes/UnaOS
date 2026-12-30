@@ -3,6 +3,9 @@
 //! URLs + sha256 in `tests/vectors.txt`) and the second-opinion comparison against the `image` crate.
 #![allow(dead_code)]
 
+#[path = "../../../../test_fetch.rs"]
+pub mod test_fetch;
+
 use std::path::PathBuf;
 
 pub fn vdir() -> PathBuf {
@@ -21,7 +24,7 @@ pub fn load(rel: &str) -> Option<Vec<u8>> {
     match std::fs::read(&p) {
         Ok(b) => Some(b),
         Err(_) => {
-            eprintln!("SKIP {rel}: not in {} (run fetch-vectors.sh)", vdir().display());
+            test_fetch::skipped(&format!("{rel}: not in {} (run fetch-vectors.sh)", vdir().display()));
             None
         }
     }
@@ -37,6 +40,9 @@ pub fn list(sub: &str, ext: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default();
+    if v.is_empty() {
+        test_fetch::skipped(&format!("no *{ext} under {sub}/ in {} (run fetch-vectors.sh)", vdir().display()));
+    }
     v.sort();
     v
 }

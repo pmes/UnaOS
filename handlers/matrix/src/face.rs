@@ -31,8 +31,31 @@ use crate::finder::{FACET_RECEIPT_TAG, Finder, NotRevealed, link_target, open_wi
 use crate::thumbs::{ThumbClient, thread_cpu};
 use crate::volume::StdVolume;
 
-/// One notch of a mouse's wheel, as a Surface puts it on the bus (quartzite's `wire::scroll_wire`; AppKit's the same).
+/// One notch of a mouse's wheel, as a Surface that does not say `SurfaceNotch` puts it on the bus: AppKit's, until WHEEL-NOTCH-MAC and
+/// SURFACE-LEAVE-MAC are in (LEDGER SR1837); then this goes, and [`Wheel::told`] with it.
 const NOTCH: f64 = 3.0;
+
+/// WHEEL-NOTCH (LEDGER SR1837): what the Surface has said of a mouse's wheel.
+#[derive(Default)]
+struct Wheel {
+    /// It says its `SurfaceState`, so it says its notches too: a scroll without one is in pixels.
+    told: bool,
+    /// The scroll that comes next is the notch just heard, once more.
+    heard: bool,
+    /// What a fine wheel has turned short of a whole notch.
+    part: f64,
+}
+
+impl Wheel {
+    /// `dy` notches more: how many are whole now.
+    fn turned(&mut self, dy: f64) -> i32 {
+        self.heard = true;
+        self.part += dy;
+        let whole = (self.part + 1e-6 * self.part.signum()).trunc(); // ten tenths are a little less than one
+        self.part -= whole;
+        whole as i32
+    }
+}
 
 /// The window's own receipts to Facet, apart from those `ignite` counts for the same handler.
 const VIEW_RECEIPTS: u64 = 1 << 55;
@@ -141,6 +164,9 @@ impl Changes for Disk {
         let c = self.fresh.since(on_screen)?;
         self.overtaken = true;
         Some(c)
+    }
+    fn looking(&mut self, seen: bool) {
+        self.fresh.looking(seen);
     }
 }
 
@@ -332,6 +358,7 @@ pub struct FinderFace {
     disk: Disk,
     thumbs: Pictures,
     words: Words,
+    wheel: Wheel,
     start: Instant,
     dirty: bool,
 }
@@ -349,6 +376,7 @@ impl FinderFace {
             disk,
             thumbs: Pictures { here: thumbs, trash: HashMap::new() },
             words: Words { style: TextStyle::new(&["Inter", "sans"], 11.0).resolved(), lines: HashMap::new(), frame: 0, spent: Duration::ZERO, left: false },
+            wheel: Wheel::default(),
             start: Instant::now(),
             dirty: true,
         })
@@ -424,15 +452,31 @@ impl FinderFace {
             }
             SMessage::BrowserPaste(_) => Input::Key(Key::Paste, Mods { shift: false, cmd: true }),
             SMessage::BrowserSelectAll => Input::Key(Key::All, Mods { shift: false, cmd: true }),
-            SMessage::BrowserScroll(_, dy, 0) => {
+            SMessage::SurfaceNotch { dy, surface: 0, .. } => {
                 self.tick();
-                // A Surface sends a mouse's notch as this and nothing that tells it from three pixels of a touchpad's, which
-                // are hardly ever whole.
-                self.dirty |= if dy.abs() == NOTCH { self.window.wheel(dy.signum() as i32) } else { self.window.scroll(at(*dy)) };
+                let whole = self.wheel.turned(*dy);
+                self.dirty |= whole != 0 && self.window.wheel(whole);
+                return;
+            }
+            SMessage::BrowserScroll(_, dy, 0) => {
+                if std::mem::take(&mut self.wheel.heard) {
+                    return;
+                }
+                self.tick();
+                // From a Surface that says no notches: three whole pixels of a touchpad's are rare.
+                let notch = !self.wheel.told && dy.abs() == NOTCH;
+                self.dirty |= if notch { self.window.wheel(dy.signum() as i32) } else { self.window.scroll(at(*dy)) };
                 return;
             }
             SMessage::SurfaceResend { url } if url == SURFACE => {
                 self.dirty = true;
+                return;
+            }
+            // SURFACE-LEAVE (LEDGER SR1836).
+            SMessage::SurfaceState { url, shown, focused, pointer } if url == SURFACE => {
+                self.wheel.told = true;
+                self.tick();
+                self.dirty |= self.window.person(*shown, *focused, *pointer, &mut self.disk);
                 return;
             }
             _ => return,

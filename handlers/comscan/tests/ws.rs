@@ -5,13 +5,16 @@
 // TcpListener fakes on 127.0.0.1:0 that speak through gneiss_pal's own codec on the server side. No real controller
 // is touched.
 
+mod helm_pass;
+use helm_pass::pass_for;
+
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use bandy::{Origin, PumpEvent};
-use comscan::pump::{Opener, PumpDesk, Verdict, by_scheme, digest_hex, with_ws};
+use comscan::pump::{Opener, PumpDesk, by_scheme, digest_hex, with_ws};
 use comscan::tcp;
 use comscan::ws::{CONNECT_WAIT, Port, Refusal, opener, parse};
 use gneiss_pal::api::http::ws::{
@@ -190,7 +193,7 @@ fn an_armed_program_streams_to_done_over_a_websocket_through_the_ws_arm() {
     let fake = fake_fluidnc(l);
     let p = program();
     let mut desk = PumpDesk::new(machine()); // the fold composed SR499 onto SR498 (the desk declares its machine)
-    let digest = desk.arm(&Verdict::Pass { digest: p.digest(), machine: machine().digest() }, &p, GRBL).expect("armed by a pass");
+    let digest = desk.arm(&pass_for(&p, &machine()), &p, GRBL).expect("armed by a pass");
     let mut open = with_ws(opener(CONNECT_WAIT), by_scheme(refuse("serial"), refuse("tcp")));
     let start = PumpEvent::PumpStart {
         principal: Origin::LocalUser("una".to_string()),
@@ -471,7 +474,7 @@ fn a_close_frame_mid_program_is_link_lost_and_a_rearm_resumes_from_the_named_lin
     let at = want.line_of(5).unwrap();
     let lines = want.lines().to_vec();
     let mut desk = PumpDesk::new(machine());
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, GRBL).expect("armed by a pass");
     let mut open = with_ws(opener(CONNECT_WAIT), by_scheme(refuse("serial"), refuse("tcp")));
     let who = Origin::LocalUser("una".to_string());
@@ -570,7 +573,7 @@ async fn the_bus_turns_the_hello_on_and_the_first_ws_open_keeps_its_answer() {
     let p = program();
     let want = Pump::from_program(&p, GRBL).unwrap().lines().to_vec();
     let desk = Arc::new(Mutex::new(PumpDesk::new(machine()))); // no hello_within: the bus turns it on
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.lock().unwrap().arm(&pass, &p, GRBL).expect("armed by a pass");
     let open = with_ws(opener(CONNECT_WAIT), by_scheme(refuse("serial"), refuse("tcp")));
     let syn = Synapse::new();

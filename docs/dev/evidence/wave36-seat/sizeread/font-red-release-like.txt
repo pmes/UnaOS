@@ -1,0 +1,8 @@
+RED a_compound_of_compounds_is_bounded: HANG, stopped after 10 s: SIZES file=2272 B
+RED a_feature_named_twice_is_listed_once: signal: 6 (SIGABRT): SIZES file=131392 B | memory allocation of 268435456 bytes failed
+RED a_lookup_that_calls_itself_is_bounded: HANG, stopped after 10 s: SIZES file=1122 B
+RED a_zigzag_of_small_units_is_bounded: HANG, stopped after 10 s: SIZES file=195238 B
+RED names_over_the_same_bytes_are_bounded: signal: 6 (SIGABRT): SIZES file=96202 B | memory allocation of 16384 bytes failed | memory allocation of 1 bytes failed | skipping backtrace printing to avoid potential recursion
+RED one_letter_does_not_become_a_billion_glyphs: HANG, stopped after 10 s: SIZES file=2332 B
+RED overlapping_cmap_groups_are_listed_once: signal: 6 (SIGABRT): SIZES file=60224 B | memory allocation of 268435456 bytes failed
+test result: FAILED. 2 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.97s

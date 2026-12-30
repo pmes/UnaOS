@@ -123,6 +123,9 @@ fn look_up(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
             return Ok(s.3.clone());
         }
     }
+    if !gneiss_pal::api::dial::may_look_up() {
+        return Err(format!("resolve {host}: a test asks no name server"));
+    }
     let found: Vec<SocketAddr> = (host, port).to_socket_addrs().map_err(|e| format!("resolve {host}: {e}"))?.collect();
     if found.is_empty() {
         return Err(format!("resolve {host}: no addresses"));

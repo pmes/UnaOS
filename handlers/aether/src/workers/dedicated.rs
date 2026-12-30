@@ -79,7 +79,7 @@ pub enum Cmd {
     /// `worker.postMessage`: a serialized message and its transferred port ids (comma-separated).
     Message { data: String, ports: String },
     /// A message for one of the realm's MessagePorts (`js::ports`).
-    Port { port: u64, data: String, ports: String },
+    Port { port: u64 },
     /// A message for the realm's inbox (AETHERWORKERS2, SR125): its nested workers' `worker-message` /
     /// `worker-error`, the storage family's grants and notices — whatever `js::broadcast::post` sends to the
     /// worker's serial. Runs `__inbox(kind, payload)` as a task.
@@ -231,8 +231,8 @@ pub fn post(id: u64, data: String, ports: String) -> bool {
 }
 
 /// A MessagePort message for a port worker `id` owns (`js::ports`).
-pub fn deliver_port(id: u64, port: u64, data: &str, ports: &str) -> bool {
-    send(id, Cmd::Port { port, data: data.to_string(), ports: ports.to_string() })
+pub fn deliver_port(id: u64, port: u64) -> bool {
+    send(id, Cmd::Port { port })
 }
 
 /// AETHER-ID-OWNER (SR1770): whether the running realm made worker `id` (script can name any id).
@@ -402,6 +402,10 @@ struct WorkerHost {
 }
 
 impl Host for WorkerHost {
+    fn muted_script(&self, file: &str) -> bool {
+        MUTED.with(|m| m.borrow().contains(file) || file == "<anonymous>" && !m.borrow().is_empty())
+    }
+
     fn console(&mut self, level: u8, msg: &str) {
         let tag = ["log", "warn", "error", "debug", "info"].get(level as usize).copied().unwrap_or("log");
         eprintln!("[aether-worker] {tag}: {msg}");
@@ -506,16 +510,32 @@ fn import_native(vm: &mut Vm, c: &CallCtx) -> JsResult<Value> {
             return Ok(s(&format!("Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '{url}' failed to load: Refused to load the script (Content Security Policy script-src)")));
         }
     }
-    let src = match crate::js::host::fetch_worker_script(&url, &ctx) {
-        Ok((t, _)) => t,
+    let (src, muted) = match crate::js::host::fetch_worker_script_full(&url, &ctx) {
+        Ok((t, _, fields)) => (t, fields.iter().any(|f| f.0 == crate::js::host::OPAQUE)),
         Err(e) => {
             let e = crate::js::host::refusal_message(&e);
+            if e == crate::security::reach::NOT_LOADED {
+                return Ok(s(&format!("Failed to execute 'importScripts' on 'WorkerGlobalScope': {e}"))); // SR2044: no address in it
+            }
             return Ok(s(&format!("Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '{url}' failed to load: {e}")));
         }
     };
-    vm.run_script_str(&src)?;
+    if muted {
+        MUTED.with(|m| m.borrow_mut().insert(url.clone())); // SR2015
+    }
+    if let Err(e) = vm.run_script_str_at(&src, &url) {
+        if muted && !vm.terminated {
+            return Ok(s(&format!("Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '{url}' failed to load.")));
+        }
+        return Err(e);
+    }
     checkpoint_kill(vm)?;
     Ok(Value::Undefined)
+}
+
+thread_local! {
+    /// The scripts this worker imported from another origin without CORS (SR2015, js/muted.rs).
+    static MUTED: RefCell<std::collections::HashSet<String>> = RefCell::new(Default::default());
 }
 
 /// `__w_now()`: milliseconds since the worker started (`performance.now()`).
@@ -594,9 +614,15 @@ fn report(vm: &mut Vm, err: &Value, src: Option<&str>) {
             (line, col) = line_col(src, pe.pos);
         }
     }
+    // SR2015: of a script of another site the worker, and the page whose worker it is, hear that something went wrong.
+    let muted = vm.is_muted(err);
+    let (told, url) = if muted { ("Script error.".to_string(), String::new()) } else { (msg.clone(), url) };
+    if muted {
+        (line, col) = (0, 0);
+    }
     let mut not_canceled = true;
     if !REPORTING.with(|r| r.replace(true)) {
-        let args = [s(&msg), s(&url), Value::Number(line as f64), Value::Number(col as f64), err.clone()];
+        let args = [s(&told), s(&url), Value::Number(line as f64), Value::Number(col as f64), if muted { Value::Null } else { err.clone() }];
         let saved = vm.budget;
         vm.budget = Some(crate::js::TASK_BUDGET);
         if let Ok(v) = call_global(vm, "__w_error", &args) {
@@ -609,7 +635,7 @@ fn report(vm: &mut Vm, err: &Value, src: Option<&str>) {
     }
     if not_canceled {
         eprintln!("[aether-worker] {msg} ({url}:{line}:{col})");
-        crate::js::broadcast::post(owner, "worker-error", json!({ "id": id, "message": msg, "filename": url, "lineno": line, "colno": col }).to_string());
+        crate::js::broadcast::post(owner, "worker-error", json!({ "id": id, "message": told, "filename": url, "lineno": line, "colno": col }).to_string());
     }
 }
 
@@ -944,8 +970,8 @@ fn worker_main(mut sp: Spawn, rx: Receiver<Cmd>, shared: Arc<Shared>) {
                 task(&mut vm, None, |vm| call_global(vm, "__w_deliver", &[s(&data), s(&ports)]).map(|_| ()));
                 shared.pending.fetch_sub(1, Ordering::SeqCst);
             }
-            Ok(Cmd::Port { port, data, ports }) => {
-                task(&mut vm, None, |vm| call_global(vm, "__port_deliver", &[Value::Number(port as f64), s(&data), s(&ports)]).map(|_| ()));
+            Ok(Cmd::Port { port }) => {
+                task(&mut vm, None, |vm| call_global(vm, "__port_deliver", &[Value::Number(port as f64)]).map(|_| ()));
                 shared.pending.fetch_sub(1, Ordering::SeqCst);
             }
             Ok(Cmd::Inbox { kind, payload }) => {

@@ -1,0 +1,51 @@
+## HTML 9.5 (BroadcastChannel), 12.2 (storage events), Web Locks 2.2, Storage 4 (keys): who hears whom, among nine documents of three
+## sites in one page, some inside a document of another site. Chromium keeps them by the page's site and by whether a document of
+## another site is between.
+#@ /top
+<!doctype html><title>top</title>{LIB}<script src="/doc.js"></script><script>start('A')</script>
+<iframe src="{A}/f?A-in-A"></iframe><iframe src="{S}/f?S-in-A"></iframe><iframe src="{B}/f?B-in-A"></iframe><iframe src="{B}/f?B-again"></iframe><iframe src="{C}/mid?C-in-A"></iframe><iframe sandbox=allow-scripts src="{A}/f?box"></iframe>
+#@ /f
+<!doctype html>{LIB}<script src="/doc.js"></script><script>start(location.search.slice(1))</script>
+#@ /mid
+<!doctype html>{LIB}<script src="/doc.js"></script><script>start(location.search.slice(1))</script><iframe src="{A}/f?A-in-C"></iframe><iframe src="{B}/f?B-in-C"></iframe>
+#@ /doc.js
+var me, heard = { bc: [], storage: [], worker: [] }, bc, release, SW;
+function start(n) {
+    me = n; bc = new BroadcastChannel('ch'); bc.onmessage = function (e) { heard.bc.push(e.data + ' ' + e.origin) };
+    addEventListener('storage', function (e) { heard.storage.push(e.key + '=' + e.newValue + (e.storageArea === localStorage ? '' : ' in the session') + (e.url.indexOf('?') > 0 ? ' from ' + e.url.split('?')[1] : '')) });
+    addEventListener('message', function (e) { if (e.data && e.data.do) { for (var i = 0; i < frames.length; i++) frames[i].postMessage(e.data, '*'); if (e.data.who === undefined || e.data.who === me) window['do_' + e.data.do]() } });
+}
+function do_send() { bc.postMessage(me) }
+function do_write() { at(function () { localStorage.setItem('l-' + me, me); sessionStorage.setItem('s-' + me, me) }) }
+function keys(s) { var a = []; for (var i = 0; i < s.length; i++) a.push(s.key(i)); return a.sort().join(' ') }
+function do_tell() {
+    say(me + ' heard by channel: ' + heard.bc.sort().join(', ')); say(me + ' heard of storage: ' + heard.storage.sort().join(', '));
+    row(me + ' finds in localStorage', function () { return keys(localStorage) }); row(me + ' finds in sessionStorage', function () { return keys(sessionStorage) });
+}
+function do_lock() { var L; try { L = navigator.locks } catch (e) { say(me + ' lock: ' + e.name); return } if (!L) { say(me + ' lock: none here'); return }
+    try { L.request('k', { ifAvailable: true }, function (l) { say(me + ' lock: ' + (l ? 'got it' : 'is held')); if (l) return new Promise(function () {}) }).catch(function (e) { say(me + ' lock: ' + e.name) }) } catch (e) { say(me + ' lock: threw ' + e.name) } }
+function do_locks() { try { navigator.locks.query().then(function (q) { say(me + ' locks it sees: ' + q.held.length) }, function (e) { say(me + ' locks it sees: ' + e.name) }) } catch (e) { say(me + ' locks it sees: ' + e.name) } }
+function do_idb() { try { var r = indexedDB.open('db'), was = 0; r.onupgradeneeded = function () { r.result.createObjectStore('s') };
+    r.onsuccess = function () { var t = r.result.transaction('s', 'readwrite').objectStore('s'); t.put(me, me); var q = t.getAll(); q.onsuccess = function () { say(me + ' finds in the database: ' + q.result.sort().join(' ')) } }; r.onerror = function () { say(me + ' finds in the database: ' + r.error.name) } } catch (e) { say(me + ' finds in the database: ' + e.name) } }
+function do_cache() { try { caches.open('c').then(function (c) { return c.put('/x-' + me, new Response('')).then(function () { return c.keys() }) }).then(function (k) { say(me + ' finds in the cache: ' + k.map(function (r) { return r.url.split('/x-')[1] }).sort().join(' ')) }).catch(function (e) { say(me + ' finds in the cache: ' + e.name) }) } catch (e) { say(me + ' finds in the cache: ' + e.name) } }
+#! eval postMessage({ do: 'send' }, '*')
+#! eval postMessage({ do: 'write' }, '*')
+#! eval postMessage({ do: 'tell' }, '*')
+#! eval postMessage({ do: 'lock', who: 'A' }, '*')
+#! eval postMessage({ do: 'lock', who: 'B-in-A' }, '*')
+#! eval postMessage({ do: 'lock', who: 'A-in-A' }, '*'); postMessage({ do: 'lock', who: 'S-in-A' }, '*'); postMessage({ do: 'lock', who: 'B-again' }, '*'); postMessage({ do: 'lock', who: 'A-in-C' }, '*'); postMessage({ do: 'lock', who: 'B-in-C' }, '*'); postMessage({ do: 'lock', who: 'box' }, '*')
+#! eval postMessage({ do: 'locks' }, '*')
+#! eval postMessage({ do: 'idb', who: 'A' }, '*')
+#! eval postMessage({ do: 'idb', who: 'A-in-A' }, '*')
+#! eval postMessage({ do: 'idb', who: 'A-in-C' }, '*')
+#! eval postMessage({ do: 'idb', who: 'B-in-A' }, '*')
+#! eval postMessage({ do: 'idb', who: 'B-in-C' }, '*')
+#! eval postMessage({ do: 'idb', who: 'S-in-A' }, '*')
+#! eval postMessage({ do: 'idb', who: 'box' }, '*')
+#! eval postMessage({ do: 'cache', who: 'A' }, '*')
+#! eval postMessage({ do: 'cache', who: 'A-in-A' }, '*')
+#! eval postMessage({ do: 'cache', who: 'A-in-C' }, '*')
+#! eval postMessage({ do: 'cache', who: 'B-in-A' }, '*')
+#! eval postMessage({ do: 'cache', who: 'B-in-C' }, '*')
+#! eval postMessage({ do: 'cache', who: 'S-in-A' }, '*')
+#! eval postMessage({ do: 'cache', who: 'box' }, '*')

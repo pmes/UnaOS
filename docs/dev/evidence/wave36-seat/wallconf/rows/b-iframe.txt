@@ -1,0 +1,51 @@
+## HTML 4.8.5 (iframe: contentDocument, contentWindow, getSVGDocument), 7.2.2.3 (named access: document-tree child navigables),
+## 7.2.3.1, 7.3.1.4 (names). Each kind of frame of another origin, and one of the page's own as the control.
+#@ /top
+<!doctype html><title>top</title>{LIB}
+<iframe id=own name=nOwn src="{A}/frame"></iframe><iframe id=port name=nPort src="{S}/frame"></iframe><iframe id=site name=nSite src="{B}/frame"></iframe>
+<iframe id=box name=nBox sandbox="allow-scripts" src="{A}/frame"></iframe><iframe id=doc name=nDoc sandbox="allow-scripts" srcdoc="{attr:/frame}"></iframe><iframe id=dat name=nDat src="{data:/frame}"></iframe>
+<iframe id=site2 name=nSame src="{B}/frame"></iframe><iframe id=own2 name=nSame src="{A}/frame"></iframe>
+<object id=obj data="{B}/frame"></object><embed id=emb src="{B}/frame">
+<script>
+var IDS = ['own', 'port', 'site', 'box', 'doc', 'dat'];
+function el(id) { return document.getElementById(id) }
+function k(v) { return v === null ? 'null' : v === undefined ? 'undefined' : typeof v }
+function look(when) {
+    IDS.forEach(function (id) {
+        var f = el(id), n = when + ' ' + id;
+        row(n + ' contentDocument', function () { return k(f.contentDocument) });
+        row(n + ' getSVGDocument', function () { return k(f.getSVGDocument()) });
+        row(n + ' contentWindow', function () { return k(f.contentWindow) });
+        row(n + ' attributes', function () { return [f.name, f.getAttribute('name'), f.src.replace(/data:.*/, 'data:'), f.getAttribute('src') === f.src].join() });
+        row(n + ' its frameElement', function () { return k(f.contentWindow.frameElement) });
+        row(n + ' its name', function () { return f.contentWindow.name });
+        row(n + ' its length', function () { return f.contentWindow.length });
+        row(n + ' by index', function () { return IDS.indexOf(id) >= 0 && frames[IDS.indexOf(id)] === f.contentWindow });
+        row(n + ' by the attribute', function () { return f.getAttribute('name') + ' ' + k(window[f.getAttribute('name')]) });
+        row(n + ' by the name it took', function () { return k(window['took_' + id]) });
+        row(n + ' its document by the frame in it', function () { return k(f.contentWindow[0].parent === f.contentWindow) + ' ' + at(function () { return f.contentWindow[0].document }) });
+        row(n + ' the name in it', function () { return k(f.contentWindow.inner) });
+        row(n + ' a property of mine on the element', function () { f.mine = 1; return f.mine });
+    });
+}
+function first() {
+    look('loaded');
+    row('length', function () { return length });
+    row('two of one name', function () { return window.nSame === el('own2').contentWindow ? 'the second' : window.nSame === el('site2').contentWindow ? 'the first' : k(window.nSame) });
+    row('object', function () { return k(el('obj').contentDocument) + ' ' + k(el('obj').getSVGDocument()) });
+    row('embed', function () { return k(el('emb').getSVGDocument()) });
+}
+var ready = 0, renamed = 0, moved = 0;
+addEventListener('message', function (e) { if (e.data === 'ready') ready++; if (e.data === 'renamed') renamed++; if (e.data === 'moved') moved++ });
+</script>
+#@ /frame
+<!doctype html><title>frame</title><iframe name=inner srcdoc="x"></iframe><script>onmessage = function (e) { if (e.data && e.data.go) { name = 'took_' + e.data.go; parent.postMessage('renamed', '*') } }; addEventListener('load', function () { top.postMessage(location.search === '?next' ? 'moved' : 'ready', '*') })</script>
+#! await ready >= 8 && document.readyState === 'complete'
+#! eval first()
+#! eval IDS.forEach(function (id) { el(id).contentWindow.postMessage({ go: id }, '*') })
+#! await renamed === 6
+#! eval look('named')
+#! eval IDS.forEach(function (id) { el(id).contentWindow.location = '{C}/frame?next' })
+#! await moved === 6
+#! eval look('moved')
+#! eval IDS.forEach(function (id) { el(id).remove() }); row('all gone', function () { return length + ' ' + k(window.nSite) + ' ' + k(window.nOwn) })

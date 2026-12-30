@@ -8,7 +8,7 @@ mod common;
 fn pngsuite_matches_second_opinion() {
     let names = common::list("pngsuite", ".png");
     if names.is_empty() {
-        eprintln!("SKIP pngsuite: no vectors");
+        common::test_fetch::skipped("pngsuite: no vectors");
         return;
     }
     let (mut good, mut refused) = (0, 0);

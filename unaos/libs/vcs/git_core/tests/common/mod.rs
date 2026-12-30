@@ -2,6 +2,9 @@
 // Shared test helpers: a scratch directory under cargo's per-test tmp dir and the `git` oracle.
 #![allow(dead_code)]
 
+#[path = "../../../../test_fetch.rs"]
+pub mod test_fetch;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -19,6 +19,10 @@
 //! What this loop is NOT: it opens no device, follows no log, injects nothing,
 //! flashes nothing, and controls no power. Those are later rungs.
 
+#[cfg(test)]
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
+
 pub mod advisor;
 pub mod capture;
 pub mod context;

@@ -1,0 +1,15 @@
+RED a_long_line_of_short_dashes_is_bounded: signal: 6 (SIGABRT): SIZES file=121 B | memory allocation of 64 bytes failed
+RED a_use_of_uses_is_bounded: HANG, stopped after 10 s: SIZES file=2374 B
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.58s
+RED a_form_of_forms_is_bounded: HANG, stopped after 10 s: SIZES file=2580 B
+RED a_text_region_is_held_to_its_bytes: HANG, stopped after 10 s: SIZES file=228 B
+RED a_trailer_each_eight_bytes_is_linear: HANG, stopped after 10 s: SIZES file=2097161 B
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.08s
+RED a_window_is_held_to_its_bytes: signal: 6 (SIGABRT): SIZES file=1048620 B | memory allocation of 34359738336 bytes failed
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+RED a_chain_of_parts_does_not_end_the_stack: signal: 6 (SIGABRT): SIZES file=534211 B | thread 'a_chain_of_parts_does_not_end_the_stack' (16869) has overflowed its stack | fatal runtime error: stack overflow, aborting
+RED a_part_of_parts_is_bounded: signal: 6 (SIGABRT): SIZES file=381 B | memory allocation of 385875968 bytes failed
+RED an_element_of_nothing_is_not_counted: HANG, stopped after 5 s: SIZES file=158 B
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.90s
+RED a_list_of_the_same_thing_is_bounded: signal: 6 (SIGABRT): SIZES file=65846 B | memory allocation of 32768 bytes failed
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.82s

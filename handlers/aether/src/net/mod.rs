@@ -175,6 +175,9 @@ pub async fn fetch_document_any(input: &str) -> Result<(Doc, String)> {
 /// The same, caused by `from` (SR1896).
 async fn fetch_document_from(input: &str, from: &Initiator) -> Result<(Doc, String)> {
     from.forget();
+    if input.trim_start().to_ascii_lowercase().starts_with("file:") && !from.may_open_files() {
+        anyhow::bail!("Not allowed to load local resource"); // SR2044
+    }
     if input.starts_with("file://") {
         if let Some(opened) = crate::chrome::host::open_archive(input) { return opened.map(|(html, url)| (Doc::Text(html), url)); } // PAGESAVECOMPLETE (SR398): a .mhtml / .mht file URL opens as its archive (chrome::host); every other file stays refused
         if let Some(opened) = crate::chrome::host::open_local(input) { return opened; } // SAVERECENTOPEN (SR403): a .html / .htm file URL opens under the archive's sandbox CSP (chrome::host); OPENANYTYPE (SR408): a text, image, media or PDF file too; any other file is named on the console and refused below
@@ -318,10 +321,7 @@ async fn network_document(url: &str, from: &Initiator) -> Result<(String, String
     let final_url = response.url().to_string();
     let doc_headers: Vec<(String, String)> = response.headers().iter().map(|(k, v)| (k.to_ascii_lowercase(), v.to_string())).collect();
     crate::security::set_document_headers(&final_url, &doc_headers);
-    let bytes = response.bytes().await.context("Failed to read body")?;
-    if bytes.len() > 10 * 1024 * 1024 {
-        anyhow::bail!("Response body exceeds size limit");
-    }
+    let bytes = body_within(response, MAX_BODY).await?;
     Ok((String::from_utf8(bytes).context("Invalid UTF-8")?, final_url))
 }
 
@@ -350,6 +350,9 @@ async fn sw_subresource(h: &crate::workers::sw::SwHandle, url: &str, pri: Priori
         SwAnswer::Network => None,
         SwAnswer::Error(e) => Some(Err(anyhow::anyhow!("Service worker network error: {e}"))),
         SwAnswer::Respond(r) if r.kind == "opaque" || (200..300).contains(&r.status) => {
+            if r.kind == "opaque" {
+                crate::images::whose::came_from(url, ""); // SR2019
+            }
             if r.body.len() > 10 * 1024 * 1024 {
                 return Some(Err(anyhow::anyhow!("Response body exceeds size limit")));
             }
@@ -386,10 +389,7 @@ pub async fn post_document_from(url: &str, content_type: &str, body: &str, from:
     // SR1897: the answer to a form is a document like any other.
     let doc_headers: Vec<(String, String)> = response.headers().iter().map(|(k, v)| (k.to_ascii_lowercase(), v.to_string())).collect();
     crate::security::set_document_headers(&final_url, &doc_headers);
-    let bytes = response.bytes().await.context("Failed to read body")?;
-    if bytes.len() > 10 * 1024 * 1024 {
-        anyhow::bail!("Response body exceeds size limit");
-    }
+    let bytes = body_within(response, MAX_BODY).await?;
     Ok((String::from_utf8(bytes).context("Invalid UTF-8")?, final_url))
 }
 
@@ -658,6 +658,9 @@ pub fn collect_image_urls(base_url: &str, html: &str) -> Vec<String> {
             }
             let Some(src) = crate::images::img_source(img.as_node(), crate::images::SELECTION_VIEWPORT) else { continue };
             let src = src.as_str();
+            if crate::images::leave(src).is_some() {
+                continue; // SR2022: the page asks for it, with CORS
+            }
             if src.starts_with("data:") {
                 continue; // decoded synchronously at load, no fetch needed
             }
@@ -804,19 +807,46 @@ pub(crate) fn inline_style_blocks(html: &str) -> Vec<String> {
     out
 }
 
+/// The most a sheet, a script, a font or the answer to a form may be.
+const MAX_BODY: usize = 10 * 1024 * 1024;
+
+/// AETHER-BODY-WITHIN (LEDGER SR2078): a response's body, never holding more than `cap` of it. A length the server states is
+/// refused before a byte is read; what it does not state, or states falsely, is counted as it comes, and the reading stops
+/// (the response is dropped, and with it the connection) at the piece that would pass the cap.
+async fn body_within(mut response: http::Response, cap: usize) -> Result<Vec<u8>> {
+    if response.content_length().is_some_and(|n| n > cap as u64) {
+        anyhow::bail!("Response exceeds size limit");
+    }
+    let mut body = Vec::new();
+    while let Some(piece) = response.chunk().await.context("Failed to read body")? {
+        if piece.len() > cap - body.len() {
+            anyhow::bail!("Response body exceeds size limit");
+        }
+        body.extend_from_slice(&piece);
+    }
+    Ok(body)
+}
+
 /// Text of a subresource (a sheet or a script): success status, 10 MB cap, UTF-8.
+/// A script of the page. One that a redirect took to another origin is left to the page, which knows then whose it is (SR2015).
+async fn fetch_script_p(url: &str, partition: Option<&str>, ctx: RequestContext) -> Result<String> {
+    let response = get(url, Priority::Script, partition, ctx).await.context("Connection failure")?;
+    let origin = crate::security::origin::Origin::of;
+    if !origin(&response.url().to_string()).same_origin(&origin(url)) {
+        anyhow::bail!("redirected to another origin");
+    }
+    text_of(response).await
+}
+
 async fn fetch_text_p(url: &str, pri: Priority, partition: Option<&str>, ctx: RequestContext) -> Result<String> {
-    let response = get(url, pri, partition, ctx).await.context("Connection failure")?;
+    text_of(get(url, pri, partition, ctx).await.context("Connection failure")?).await
+}
+
+async fn text_of(response: http::Response) -> Result<String> {
     if !response.status().is_success() {
         anyhow::bail!("HTTP Error: {}", response.status());
     }
-    if response.content_length().unwrap_or(0) > 10 * 1024 * 1024 {
-        anyhow::bail!("Response exceeds size limit");
-    }
-    let bytes = response.bytes().await.context("Failed to read body")?;
-    if bytes.len() > 10 * 1024 * 1024 {
-        anyhow::bail!("Response body exceeds size limit");
-    }
+    let bytes = body_within(response, MAX_BODY).await?;
     String::from_utf8(bytes).context("Invalid UTF-8")
 }
 
@@ -830,11 +860,7 @@ async fn fetch_bytes_p(url: &str, pri: Priority, partition: Option<&str>, ctx: R
     if !response.status().is_success() {
         anyhow::bail!("HTTP Error: {}", response.status());
     }
-    let bytes = response.bytes().await.context("Failed to read body")?;
-    if bytes.len() > 10 * 1024 * 1024 {
-        anyhow::bail!("Response body exceeds size limit");
-    }
-    Ok(bytes)
+    body_within(response, MAX_BODY).await
 }
 
 /// Identifies image bytes by magic number. `None` = not an image we decode.
@@ -879,6 +905,7 @@ pub async fn fetch_image_bytes(url: &str) -> Result<Vec<u8>> {
 
 async fn fetch_image_bytes_p(url: &str, partition: Option<&str>, ctx: RequestContext) -> Result<Vec<u8>> {
     let mut response = get(url, Priority::Image, partition, ctx).await?;
+    crate::images::whose::came_from(url, &response.url().to_string()); // SR2019
     if !response.status().is_success() {
         anyhow::bail!("HTTP Error: {}", response.status());
     }
@@ -1030,7 +1057,7 @@ fn start(load: Load, partition: Option<String>, sw: Option<crate::workers::sw::S
                 Loaded::Sheet(i, u, r)
             }
             Load::Script(u) => {
-                let r = fetch_text_p(&u, Priority::Script, p, ctx).await;
+                let r = fetch_script_p(&u, p, ctx).await;
                 Loaded::Script(u, r)
             }
             Load::Font(u) => {
@@ -1108,6 +1135,10 @@ pub async fn fetch_page_from(input: &str, from: &Initiator) -> Result<Page> {
     let anonymous = anonymous_scripts(&base, &html);
     let mut script_slots: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
     for (slot, u) in external {
+        let own = crate::security::origin::Origin::of(&base).same_origin(&crate::security::origin::Origin::of(&u));
+        if !own && anonymous.contains(&u) {
+            continue; // SR2015: the page asks for it, with CORS
+        }
         script_slots.entry(u.clone()).or_default().push(slot);
         loader.push(Load::Script(u));
     }
@@ -1191,6 +1222,7 @@ pub async fn fetch_page_from(input: &str, from: &Initiator) -> Result<Page> {
                         match decoded {
                             Some(img) => {
                                 if key != img_url {
+                                    crate::images::whose::came_from(&key, &img_url); // SR2019
                                     images.push((key, img.clone()));
                                 }
                                 images.push((img_url, img));

@@ -106,7 +106,7 @@ struct Acc {
 #[test]
 fn chromium_oracle() {
     let Ok(dir) = std::env::var("FONTCORE_ORACLE_DIR") else {
-        eprintln!("SKIP chromium_oracle: set FONTCORE_ORACLE_DIR (see oracle/run.sh)");
+        common::test_fetch::skipped(&format!("chromium_oracle: set FONTCORE_ORACLE_DIR (see oracle/run.sh)"));
         return;
     };
     let dir = std::path::PathBuf::from(dir);

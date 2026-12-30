@@ -1624,6 +1624,8 @@ fn smessage_variant_name(m: &SMessage) -> &'static str {
         SMessage::BrowserPinch { .. } => "BrowserPinch",
         SMessage::Pump(_) => "Pump", // VUGCOMSCAN1 (SR476): Comscan's pump channel
         SMessage::Intent(_) => "Intent", // VUG-VEIN-BUS (SR509): Vug's propose exchange with Vein
+        SMessage::SurfaceState { .. } => "SurfaceState", // SURFACE-LEAVE (SR1836)
+        SMessage::SurfaceNotch { .. } => "SurfaceNotch", // WHEEL-NOTCH (SR1837)
     }
 }
 
@@ -2007,3 +2009,26 @@ kat!(
     }),
     r#"{"Intent":{"Proposal":{"request":7,"index":1,"proposal":{"stmt":"parallel c8 sketch=s1 a=l1 b=l3","confidence":0.93,"why":"The two long edges measure 0.3 deg apart."}}}}"#
 );
+// SURFACE-LEAVE (SR1836): how the person has a Surface now, whole.
+kat!(
+    kat_surface_state,
+    SMessage::SurfaceState { url: "matrix.files".to_string(), shown: true, focused: false, pointer: true },
+    r#"{"SurfaceState":{"url":"matrix.files","shown":true,"focused":false,"pointer":true}}"#
+);
+// WHEEL-NOTCH (SR1837): the scroll that follows came from a wheel, by this many notches; the Surface's number omitted when 0.
+kat!(
+    kat_surface_notch,
+    SMessage::SurfaceNotch { dx: 0.0, dy: -1.0, surface: 0 },
+    r#"{"SurfaceNotch":{"dx":0.0,"dy":-1.0}}"#
+);
+
+/// WHEEL-NOTCH (SR1837): a notch is routed and stamped by the one list, as the scroll it goes before; a state names its Surface by url.
+#[test]
+fn surfacenotch_is_routed_as_its_scroll() {
+    let mut m = SMessage::SurfaceNotch { dx: 0.0, dy: 1.0, surface: 0 };
+    assert_eq!(m.surface(), Some(0));
+    *m.surface_mut().unwrap() = 2;
+    assert_eq!(serde_json::to_string(&m).unwrap(), r#"{"SurfaceNotch":{"dx":0.0,"dy":1.0,"surface":2}}"#);
+    let mut s = SMessage::SurfaceState { url: "viewport".to_string(), shown: true, focused: true, pointer: false };
+    assert!(s.surface().is_none() && s.surface_mut().is_none());
+}

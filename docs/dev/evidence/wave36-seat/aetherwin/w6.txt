@@ -1,0 +1,142 @@
+## /syntax.js own
+   onerror [Uncaught SyntaxError: Unexpected identifier 'word'] [H/syntax.js] 1:8 SyntaxError:Unexpected identifier 'word'
+   event [Uncaught SyntaxError: Unexpected identifier 'word'] [H/syntax.js] 1:8 an error
+## /syntax.js other site
+   onerror [Script error.] [] 0:0 null
+   event [Script error.] [] 0:0 null
+## /syntax.js other site, crossorigin
+   onerror [Uncaught SyntaxError: Unexpected identifier 'word'] [H/syntax.js?cors] 1:8 SyntaxError:Unexpected identifier 'word'
+   event [Uncaught SyntaxError: Unexpected identifier 'word'] [H/syntax.js?cors] 1:8 an error
+## /throw.js own
+   onerror [Uncaught Error: SECRET] [H/throw.js] 1:1 Error:SECRET
+   event [Uncaught Error: SECRET] [H/throw.js] 1:1 an error
+## /throw.js other site
+   onerror [Script error.] [] 0:0 null
+   event [Script error.] [] 0:0 null
+## /throw.js other site, crossorigin
+   onerror [Uncaught Error: SECRET] [H/throw.js?cors] 1:1 Error:SECRET
+   event [Uncaught Error: SECRET] [H/throw.js?cors] 1:1 an error
+## /str.js own
+   onerror [Uncaught SECRET] [H/str.js] 1:1 string:SECRET
+   event [Uncaught SECRET] [H/str.js] 1:1 an error
+## /str.js other site
+   onerror [Script error.] [] 0:0 null
+   event [Script error.] [] 0:0 null
+## /str.js other site, crossorigin
+   onerror [Uncaught SECRET] [H/str.js?cors] 1:1 string:SECRET
+   event [Uncaught SECRET] [H/str.js?cors] 1:1 an error
+## /later.js own
+   onerror [Uncaught Error: SECRET] [H/later.js] 1:17 Error:SECRET
+   event [Uncaught Error: SECRET] [H/later.js] 1:17 an error
+## /later.js other site
+   onerror [Script error.] [] 0:0 null
+   event [Script error.] [] 0:0 null
+## /later.js other site, crossorigin
+   onerror [Uncaught Error: SECRET] [H/later.js?cors] 1:17 Error:SECRET
+   event [Uncaught Error: SECRET] [H/later.js?cors] 1:17 an error
+## /reject.js own
+   unhandledrejection Error: SECRET
+## /reject.js other site
+   
+## /reject.js other site, crossorigin
+   unhandledrejection Error: SECRET
+## /fn.js own
+   caught SECRET stack has file: true
+   onerror [Uncaught Error: SECRET] [H/fn.js] 1:19 Error:SECRET
+   event [Uncaught Error: SECRET] [H/fn.js] 1:19 an error
+   onerror [Uncaught Error: of the page] [H/p] 5:277 Error:of the page
+   event [Uncaught Error: of the page] [H/p] 5:277 an error
+## /fn.js other site
+   caught SECRET stack has file: true
+   onerror [Script error.] [] 0:0 null
+   event [Script error.] [] 0:0 null
+   onerror [Uncaught Error: of the page] [H/p] 5:277 Error:of the page
+   event [Uncaught Error: of the page] [H/p] 5:277 an error
+## /fn.js other site, crossorigin
+   caught SECRET stack has file: true
+   onerror [Uncaught Error: SECRET] [H/fn.js?cors] 1:19 Error:SECRET
+   event [Uncaught Error: SECRET] [H/fn.js?cors] 1:19 an error
+   onerror [Uncaught Error: of the page] [H/p] 5:293 Error:of the page
+   event [Uncaught Error: of the page] [H/p] 5:293 an error
+## /listen.js own
+   onerror [Uncaught Error: SECRET] [H/listen.js] 1:29 Error:SECRET
+   event [Uncaught Error: SECRET] [H/listen.js] 1:29 an error
+## /listen.js other site
+   onerror [Script error.] [] 0:0 null
+   event [Script error.] [] 0:0 null
+## /listen.js other site, crossorigin
+   onerror [Uncaught Error: SECRET] [H/listen.js?cors] 1:29 Error:SECRET
+   event [Uncaught Error: SECRET] [H/listen.js?cors] 1:29 an error
+## /report.js own
+   onerror [Uncaught Error: SECRET] [H/report.js] 1:13 Error:SECRET
+   event [Uncaught Error: SECRET] [H/report.js] 1:13 an error
+## /report.js other site
+   onerror [Script error.] [] 0:0 null
+   event [Script error.] [] 0:0 null
+## /report.js other site, crossorigin
+   onerror [Uncaught Error: SECRET] [H/report.js?cors] 1:13 Error:SECRET
+   event [Uncaught Error: SECRET] [H/report.js?cors] 1:13 an error
+## /calls.js own
+   onerror [Uncaught Error: of the page] [H/p] 2:17 Error:of the page
+   event [Uncaught Error: of the page] [H/p] 2:17 an error
+## /calls.js other site
+   onerror [Uncaught Error: of the page] [H/p] 2:17 Error:of the page
+   event [Uncaught Error: of the page] [H/p] 2:17 an error
+## /calls.js other site, crossorigin
+   onerror [Uncaught Error: of the page] [H/p] 2:17 Error:of the page
+   event [Uncaught Error: of the page] [H/p] 2:17 an error
+## /json.js own
+   onerror [Uncaught SyntaxError: Unexpected token ':'] [H/json.js] 1:10 SyntaxError:Unexpected token ':'
+   event [Uncaught SyntaxError: Unexpected token ':'] [H/json.js] 1:10 an error
+## /json.js other site
+   
+## /json.js other site, crossorigin
+   onerror [Uncaught SyntaxError: Unexpected token ':'] [H/json.js?cors] 1:10 SyntaxError:Unexpected token ':'
+   event [Uncaught SyntaxError: Unexpected token ':'] [H/json.js?cors] 1:10 an error
+## /evals.js own
+   onerror [Uncaught Error: SECRET] [H/p] 1:1 Error:SECRET
+   event [Uncaught Error: SECRET] [H/p] 1:1 an error
+## /evals.js other site
+   onerror [Script error.] [] 0:0 null
+   event [Script error.] [] 0:0 null
+## /evals.js other site, crossorigin
+   onerror [Uncaught Error: SECRET] [H/p] 1:1 Error:SECRET
+   event [Uncaught Error: SECRET] [H/p] 1:1 an error
+## /ok.js own
+   
+## /ok.js other site
+   
+## /ok.js other site, crossorigin
+   
+## own address sent on to the other site
+   onerror [Script error.] [] 0:0 null
+   event [Script error.] [] 0:0 null
+## own address sent on, syntax
+   onerror [Script error.] [] 0:0 null
+   event [Script error.] [] 0:0 null
+## other address sent on to the page's own
+   onerror [Script error.] [] 0:0 null
+   event [Script error.] [] 0:0 null
+## handler attribute set by the other site's script, inline script of a data: address
+   onerror [Uncaught Error: 1] [data:text/javascript,throw new Error(1)] 1:1 Error:1
+   event [Uncaught Error: 1] [data:text/javascript,throw new Error(1)] 1:1 an error
+## importScripts /syntax.js own
+   caught SyntaxError: Failed to execute 'importScripts' on 'WorkerGlobalScope': Unexpected identifier 'word'
+## importScripts /syntax.js other
+   caught NetworkError: Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at 'H/syntax.js' failed to load.
+## importScripts /throw.js own
+   caught Error: SECRET
+## importScripts /throw.js other
+   caught NetworkError: Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at 'H/throw.js' failed to load.
+## importScripts /later.js own
+   done
+   in worker onerror [Uncaught Error: SECRET] H/later.js 1:17 Error:SECRET
+   worker.onerror [Uncaught Error: SECRET] [H/later.js] 1
+## importScripts /later.js other
+   done
+   in worker onerror [Script error.]  0:0 null
+   worker.onerror [Script error.] [] 0
+## importScripts /str.js own
+   caught string: SECRET
+## importScripts /str.js other
+   caught NetworkError: Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at 'H/str.js' failed to load.

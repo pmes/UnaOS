@@ -1,0 +1,121 @@
+frame as json: SecurityError
+frame as text: SecurityError [object Object]
+frame call of eval: SecurityError
+frame define: 
+frame delete: 
+frame describe: function/undefined/undefined/false/false/true <- blur close focus postMessage; object/undefined/undefined/false/false/true <- nested; object/undefined/undefined/false/true/true <- 0; undefined/function/function//false/true <- location; undefined/function/undefined//false/true <- closed frames length opener parent self top window
+frame descriptor getters are mine: true,true,true
+frame enumerable: 0 1|
+frame functions are mine: true,true,true,true
+frame functions shape: postMessage/1,close/0,focus/0,blur/0
+frame get: boolean <- closed; function <- blur close focus postMessage; null <- opener; number <- length; object <- 0 frames location nested parent self top window
+frame has: true <- 0 blur close closed focus frames length location opener parent postMessage self top window
+frame instance: false false
+frame location as text: SecurityError [object Object] SecurityError
+frame location define: 
+frame location delete: 
+frame location describe: href undefined/undefined/function//false/true, replace function/undefined/undefined/false/false/true, then undefined/undefined/undefined/false/false/true
+frame location get: replace function, then undefined
+frame location has: href true, replace true
+frame location is one: true
+frame location keys: href replace then|
+frame location prototype: null SecurityError
+frame location set: href skipped
+frame my getters on it: document SecurityError, name SecurityError, localStorage SecurityError, navigator SecurityError, history SecurityError, innerWidth SecurityError, origin SecurityError, frameElement SecurityError, location object, length number, closed my own
+frame my location getters on it: href SecurityError, pathname SecurityError, hash SecurityError, origin SecurityError
+frame my location methods on it: toString SecurityError
+frame my methods on it: getComputedStyle SecurityError, setTimeout SecurityError, addEventListener SecurityError, dispatchEvent SecurityError, getSelection SecurityError, matchMedia SecurityError
+frame own keys: 0 1 blur close closed focus frames length location opener parent postMessage self then top window
+frame own symbols: Symbol(Symbol.hasInstance) Symbol(Symbol.isConcatSpreadable) Symbol(Symbol.toStringTag)
+frame prototype get: null
+frame prototype set: SecurityError
+frame prototype: SecurityError
+frame reflect set: skipped <- location
+frame sealed, by Reflect: SecurityError true
+frame sealed: true SecurityError SecurityError true
+frame set: skipped <- location
+frame symbol of mine: SecurityError SecurityError
+frame symbol set: SecurityError
+frame symbols read: undefined undefined SecurityError SecurityError SecurityError SecurityError SecurityError SecurityError SecurityError SecurityError undefined SecurityError SecurityError
+frame through a child object: boolean <- closed; function <- blur close focus postMessage; null <- opener; number <- length; object <- 0 frames location nested parent self top window
+frame values: true,true,true,false,2,true,,
+page as json: SecurityError
+page as text: SecurityError [object Object]
+page call of eval: SecurityError
+page define: 
+page delete: 
+page describe: function/undefined/undefined/false/false/true <- blur close focus postMessage; object/undefined/undefined/false/false/true <- child; object/undefined/undefined/false/true/true <- 0; undefined/function/function//false/true <- location; undefined/function/undefined//false/true <- closed frames length opener parent self top window
+page descriptor getters are mine: true,true,true
+page enumerable: 0|
+page functions are mine: true,true,true,true
+page functions shape: postMessage/1,close/0,focus/0,blur/0
+page get: boolean <- closed; function <- blur close focus postMessage; null <- opener; number <- length; object <- 0 child frames location parent self top window
+page has: true <- 0 blur close closed focus frames length location opener parent postMessage self top window
+page instance: false false
+page location as text: SecurityError [object Object] SecurityError
+page location define: 
+page location delete: 
+page location describe: href undefined/undefined/function//false/true, replace function/undefined/undefined/false/false/true, then undefined/undefined/undefined/false/false/true
+page location get: replace function, then undefined
+page location has: href true, replace true
+page location is one: true
+page location keys: href replace then|
+page location prototype: null SecurityError
+page location set: href skipped
+page my getters on it: document SecurityError, name SecurityError, localStorage SecurityError, navigator SecurityError, history SecurityError, innerWidth SecurityError, origin SecurityError, frameElement SecurityError, location object, length number, closed my own
+page my location getters on it: href SecurityError, pathname SecurityError, hash SecurityError, origin SecurityError
+page my location methods on it: toString SecurityError
+page my methods on it: getComputedStyle SecurityError, setTimeout SecurityError, addEventListener SecurityError, dispatchEvent SecurityError, getSelection SecurityError, matchMedia SecurityError
+page own keys: 0 blur close closed focus frames length location opener parent postMessage self then top window
+page own symbols: Symbol(Symbol.hasInstance) Symbol(Symbol.isConcatSpreadable) Symbol(Symbol.toStringTag)
+page prototype get: null
+page prototype set: SecurityError
+page prototype: SecurityError
+page reflect set: skipped <- location
+page sealed, by Reflect: SecurityError true
+page sealed: true SecurityError SecurityError true
+page set: skipped <- location
+page symbol of mine: SecurityError SecurityError
+page symbol set: SecurityError
+page symbols read: undefined undefined SecurityError SecurityError SecurityError SecurityError SecurityError SecurityError SecurityError SecurityError undefined SecurityError SecurityError
+page through a child object: boolean <- closed; function <- blur close focus postMessage; null <- opener; number <- length; object <- 0 child frames location parent self top window
+page values: true,true,true,false,1,true,,
+top as json: SecurityError
+top as text: SecurityError [object Object]
+top call of eval: SecurityError
+top define: 
+top delete: 
+top describe: function/undefined/undefined/false/false/true <- blur close focus postMessage; object/undefined/undefined/false/false/true <- child; object/undefined/undefined/false/true/true <- 0; undefined/function/function//false/true <- location; undefined/function/undefined//false/true <- closed frames length opener parent self top window
+top descriptor getters are mine: true,true,true
+top enumerable: 0|
+top functions are mine: true,true,true,true
+top functions shape: postMessage/1,close/0,focus/0,blur/0
+top get: boolean <- closed; function <- blur close focus postMessage; null <- opener; number <- length; object <- 0 child frames location parent self top window
+top has: true <- 0 blur close closed focus frames length location opener parent postMessage self top window
+top instance: false false
+top location as text: SecurityError [object Object] SecurityError
+top location define: 
+top location delete: 
+top location describe: href undefined/undefined/function//false/true, replace function/undefined/undefined/false/false/true, then undefined/undefined/undefined/false/false/true
+top location get: replace function, then undefined
+top location has: href true, replace true
+top location is one: true
+top location keys: href replace then|
+top location prototype: null SecurityError
+top location set: href skipped
+top my getters on it: document SecurityError, name SecurityError, localStorage SecurityError, navigator SecurityError, history SecurityError, innerWidth SecurityError, origin SecurityError, frameElement SecurityError, location object, length number, closed my own
+top my location getters on it: href SecurityError, pathname SecurityError, hash SecurityError, origin SecurityError
+top my location methods on it: toString SecurityError
+top my methods on it: getComputedStyle SecurityError, setTimeout SecurityError, addEventListener SecurityError, dispatchEvent SecurityError, getSelection SecurityError, matchMedia SecurityError
+top own keys: 0 blur close closed focus frames length location opener parent postMessage self then top window
+top own symbols: Symbol(Symbol.hasInstance) Symbol(Symbol.isConcatSpreadable) Symbol(Symbol.toStringTag)
+top prototype get: null
+top prototype set: SecurityError
+top prototype: SecurityError
+top reflect set: skipped <- location
+top set: skipped <- location
+top symbol of mine: SecurityError SecurityError
+top symbol set: SecurityError
+top symbols read: undefined undefined SecurityError SecurityError SecurityError SecurityError SecurityError SecurityError SecurityError SecurityError undefined SecurityError SecurityError
+top through a child object: boolean <- closed; function <- blur close focus postMessage; null <- opener; number <- length; object <- 0 child frames location parent self top window
+top values: true,true,true,false,1,true,,
