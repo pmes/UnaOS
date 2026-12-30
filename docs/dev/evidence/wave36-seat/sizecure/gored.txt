@@ -197,3 +197,22 @@ GORED read.rs: '        self.meter.work(n * point_steps(c))?;\n' -> ''
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 20.23s
     error: test failed, to rerun pass `-p step_core --test sizes_step`
     reverted, bytes equal: True
+
+SR2084
+GORED tiff.rs: 'if stored > (b.len() as u64).saturating_mul(4).saturating_add(SHARED) {' -> 'if false {'
+    test a_strip_of_one_byte_does_not_inflate_half_a_gigabyte ... FAILED
+    RED a_strip_of_one_byte_does_not_inflate_half_a_gigabyte: exit status: 101: SIZES file=3266119 B | thread 'a_strip_of_one_byte_does_not_inflate_half_a_gigabyte' (11267) panicked at unaos/libs/media/still_core/tests/sizes_still.rs:80:9: | assertion `left == right` failed |   left: Err(TooLarge) |  ri
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.20s
+    error: test failed, to rerun pass `-p still_core --test sizes_still`
+    reverted, bytes equal: True
+GORED tiff.rs: 'p.w as u64 * p.h as u64 > budget.max_pixels || holds(b)? > budget.max_bytes || p' -> 'p.w as u64 * p.h as u64 > budget.max_pixels || holds(b)? > b'
+    test a_picture_is_held_to_each_limit ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.12s
+    error: test failed, to rerun pass `-p still_core --test sizes_still`
+    reverted, bytes equal: True
+GORED tiff.rs: 'p.undo(d, h, row)?' -> 'p.undo(d, if find(&p.e, 324).is_some() { p.th } else { h }, '
+    test a_tile_is_not_sixty_million_times_the_picture ... FAILED
+    RED a_tile_is_not_sixty_million_times_the_picture: exit status: 101: SIZES file=438889 B | thread 'a_tile_is_not_sixty_million_times_the_picture' (11377) panicked at unaos/libs/media/still_core/tests/sizes_still.rs:87:9: | assertion `left == right` failed: the padding is not undone |   left: Err(Out
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.04s
+    error: test failed, to rerun pass `-p still_core --test sizes_still`
+    reverted, bytes equal: True

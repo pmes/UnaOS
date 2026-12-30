@@ -117,7 +117,7 @@ fn thumbtiff_a_plain_one_is_its_picture() {
         let b = of(name);
         let src = probe(b.clone());
         let p = pic(shown(src.clone(), &Caps::HOST));
-        let i = still_core::tiff::decode(&b).unwrap();
+        let i = still_core::tiff::decode(&b, &still_core::Budget::for_host()).unwrap();
         let (w, h, px) = pixel_core::orient_rgba(i.width, i.height, &i.rgba, i.orientation);
         assert_eq!((p.w, p.h), (w, h), "{name}: smaller than the box, at its own size");
         assert!(p.rgba == px, "{name}");

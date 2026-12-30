@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! SIZEREAD (LEDGER SR2066): a TIFF's strips and tiles against the bytes they name. The runner is demux_core's `sizes_kit`.
+//! SIZEREAD (LEDGER SR2066; its still_core part cured by SR2084): a TIFF's strips and tiles against the bytes they name. The runner is demux_core's `sizes_kit`.
 #![cfg(feature = "tiff")]
 
 #[path = "../../demux_core/tests/sizes_kit/mod.rs"]
@@ -70,23 +70,30 @@ fn shared(w: u32, h: u32, tile: Option<(u32, u32)>, z: &[u8]) -> Vec<u8> {
 #[test]
 fn a_small_shared_strip_is_read() {
     within("a_small_shared_strip_is_read", 10, 16, || shared(259, 4, None, &zeros(1)), |b| {
-        assert_eq!(tiff::decode(b).unwrap().height, 4);
+        assert_eq!(tiff::decode(b, &still_core::Budget::for_host()).unwrap().height, 4);
     });
 }
 
 #[test]
-#[ignore = "SR2066 open: zlib_decompress inflates to 512 MiB past its cap, once per strip"]
 fn a_strip_of_one_byte_does_not_inflate_half_a_gigabyte() {
     within("a_strip_of_one_byte_does_not_inflate_half_a_gigabyte", 10, 64, || shared(1, 2000, None, &zeros(2_000_000)), |b| {
-        let _ = tiff::decode(b);
+        assert_eq!(tiff::decode(b, &still_core::Budget::for_host()), Err(still_core::Error::Malformed("tiff strips over one another")));
     });
 }
 
 #[test]
-#[ignore = "SR2066 open: a tile's size is not held to the picture's"]
 fn a_tile_is_not_sixty_million_times_the_picture() {
     within("a_tile_is_not_sixty_million_times_the_picture", 10, 64, || shared(1, 1, Some((8192, 8192)), &zeros(270_000)), |b| {
-        let r = tiff::decode(b).map(|i| i.width);
-        assert_ne!(r, Err(still_core::Error::OutOfMemory), "the memory ran out before a cap spoke");
+        assert_eq!(tiff::decode(b, &still_core::Budget::for_host()).map(|i| (i.width, i.height)), Ok((1, 1)), "the padding is not undone");
     });
+}
+
+/// SR2084: each limit is asked, before anything is taken; a blank strip a thousand rows share is no fault.
+#[test]
+fn a_picture_is_held_to_each_limit() {
+    let (b, host) = (shared(259, 1000, None, &zeros(1)), still_core::Budget::for_host());
+    assert_eq!(tiff::decode(&b, &host).unwrap().height, 1000);
+    for room in [still_core::Budget { max_pixels: 258_999, ..host }, still_core::Budget { max_bytes: 1_000_000, ..host }, still_core::Budget { max_work: 1 << 18, ..host }] {
+        assert_eq!(tiff::decode(&b, &room), Err(still_core::Error::TooLarge), "{room:?}");
+    }
 }

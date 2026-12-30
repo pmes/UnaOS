@@ -27,6 +27,10 @@ named test seen red, the file put back and compared byte for byte.
 | SR2083 | read.rs `bspline`, `guide`, `face` | a spline's control points and degree, by the points taken along it | the same count: points by (control points + degree squared); a degree past 64 is refused | each spline placed, followed or walked | a_long_spline_is_not_followed_by_its_square |
 | SR2083 | p21.rs `param` | a typed parameter in a typed parameter | 64, as lists were | the call | a_type_of_types_does_not_end_the_stack |
 | SR2083 | read.rs `uv_area` | samples of a loop on its surface's axis | one walk (it looked for a neighbour from each) | - | a_loop_along_the_axis_has_its_area_in_one_walk |
+| SR2084 | still_core tiff.rs `decode` | TileWidth, TileLength | the rows the picture shows; `Budget` (pixels, `holds`, bytes gone over) | each tile; the picture's memory | a_tile_is_not_sixty_million_times_the_picture, a_picture_is_held_to_each_limit |
+| SR2084 | tiff.rs `Plan::of` | StripByteCounts, many naming the same bytes | their sum: four times the file and 1 MiB | the first strip | a_strip_of_one_byte_does_not_inflate_half_a_gigabyte |
+| SR2085 | zip_core read.rs `Entry::data` | an entry's uncompressed size | four times its stored bytes to begin with; the caller's room, whole | the buffer | a_stated_size_takes_no_memory, an_entry_is_read_in_its_room |
+| SR2085 | read.rs `read` | the directory's count | what the directory's bytes can hold | the list | a_stated_count_takes_no_memory |
 
 ## Who asks again, and where the answer is kept
 
@@ -39,6 +43,7 @@ named test seen red, the file put back and compared byte for byte.
   anything is made, and a film past its work is refused at every packet after. Thumbnails: the cache of SR2077. Facet decodes a file once when it is opened.
 - SR2082, SR2083: nothing reads a 3MF or a STEP file but tests today (Vug writes both), so no person sees these refusals and nobody asks
   twice. vugface_core's words for a STEP refusal name the new kind with the reader's others, which the writer cannot give.
+- SR2084: Facet decodes a file once an opening; Matrix keeps the refusal. SR2085: its one caller is the 3MF reader above.
 
 ## Seen in Aether and not cured here
 
