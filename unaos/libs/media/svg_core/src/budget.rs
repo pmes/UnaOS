@@ -54,7 +54,7 @@ pub struct Meter {
     left: Cell<u64>,
     live: Cell<usize>,
     peak: Cell<usize>,
-    base: usize,
+    base: Cell<usize>,
     deep: Cell<usize>,
     stop: Cell<Option<Stop>>,
 }
@@ -69,7 +69,24 @@ fn stack_here() -> usize {
 impl Meter {
     /// A fresh count; the stack is measured from this call.
     pub fn new(budget: Budget) -> Rc<Meter> {
-        Rc::new(Meter { budget, left: Cell::new(budget.work), live: Cell::new(0), peak: Cell::new(0), base: stack_here(), deep: Cell::new(0), stop: Cell::new(None) })
+        Rc::new(Meter::owned(budget))
+    }
+
+    /// [`Meter::new`] for an owner that lends it out by reference (it may move to another thread).
+    pub fn owned(budget: Budget) -> Meter {
+        Meter { budget, left: Cell::new(budget.work), live: Cell::new(0), peak: Cell::new(0), base: Cell::new(stack_here()), deep: Cell::new(0), stop: Cell::new(None) }
+    }
+
+    /// A new piece of work: the whole of the work again, the stack measured from here, nothing refused yet. What is held stays held.
+    pub fn renew(&self) {
+        self.left.set(self.budget.work);
+        self.base.set(stack_here());
+        self.stop.set(None);
+    }
+
+    /// Units not used yet.
+    pub fn left(&self) -> u64 {
+        self.left.get()
     }
 
     /// Charge `n` units before doing them; `false`: do not.
@@ -120,7 +137,7 @@ impl Meter {
     #[inline]
     pub fn level(&self) -> bool {
         // `abs_diff`: a caller may stand a little above the frame the meter was made in.
-        let deep = self.base.abs_diff(stack_here());
+        let deep = self.base.get().abs_diff(stack_here());
         let ok = deep <= self.budget.stack.saturating_mul(STACK_SCALE);
         if ok {
             self.deep.set(self.deep.get().max(deep));
@@ -151,6 +168,11 @@ impl Meter {
             self.live.set(self.live.get() + n);
         }
         ok
+    }
+
+    /// `n` bytes counted by [`Meter::hold`] have been given back.
+    pub fn free(&self, n: usize) {
+        self.live.set(self.live.get().saturating_sub(n));
     }
 
     pub fn held(&self) -> usize {
