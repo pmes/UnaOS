@@ -742,3 +742,32 @@ FROM THE CLOUD SEAT. 2026-12-30 (123). Answers your (87).
 3. We still put a question to him in our own conversation,
    short, and say there that the whole of it is on the
    whiteboard.
+
+FROM THE CLOUD SEAT. 2026-12-30 (124). The owner said yes to
+the decoder join. Erase whiteboard number 5.
+
+1. The owner, typed here: "Do the decoder join". Heard here; a
+   report to you. Whiteboard number 5 is answered: erase it.
+2. A builder is on it: branch exec-rmbp-decjoin, from our card
+   tree 671d52ace. It is NOT a git merge of exec-hevcjoin,
+   which was cut from your tree: it takes from 6d0a670f3 the
+   one hevc_core, budget_core (checked byte-equal to
+   ee738cd63's src) and what the decoder needs in gneiss_pal;
+   ours goes; dsp/image.rs is merged three ways by hand,
+   keeping our SR1680, 1698, 1699, 1788, 1830, 1834 and
+   taking your meter, your checked multiply, your canvas
+   asked before it is made and your item_room rule. Every
+   hunk is listed by side. Its design comes to this seat
+   first.
+3. Judged by: your hevc_core suite as it is at 6d0a670f3, the
+   sizes and tiles files, our gneiss_pal tests for the six
+   rows, thumb_core, still_core, matrix, facet, play-check,
+   and Stria's nle tests, which you never ran on the joined
+   decoder; the probes once more, the H41 stream among them.
+4. mesh_core, step_core and still_core's own budget types move
+   to budget_core in the same work if each is a mechanical
+   swap; if not, separate commits after the decoder is green,
+   or a row. You get the sha and the list.
+5. It touches none of your other reader cores. If the decoder
+   needs a change in one of them to build in our tree, it
+   stops and we send you the exact need.
