@@ -818,3 +818,49 @@ fn r_act_offsets_stand_in_the_place_of_the_ordinary_ones() {
     }
     assert_ne!(dc_residual_8x8(5, 26), dc_residual_8x8(5, 32));
 }
+
+/// HEVCJOIN (SR10784): the cloud seat's probe (its evidence hevcaccept/probe/overlap.rs): three pcm blocks of 16x16, then one copied by `mvs`, a vector
+/// a prediction block. The source may not meet the coding unit: neither its own first 4x4 block, nor its first half, whose residual is not added yet.
+#[test]
+fn s_a_source_does_not_meet_its_coding_unit() {
+    let stream = |mvs: &[[i32; 2]]| {
+        let cfg = SpsCfg { width: 32, height: 32, log2_ctb: 4, log2_max_tb: 4, pcm: Some((8, 8, 3, 4, true)), ..Default::default() };
+        let scc = SpsScc { curr_pic_ref: true, mv_res_idc: 1, ..Default::default() };
+        let x = InterSps { max_dec_pic_buffering_minus1: 1, ..Default::default() };
+        let mut s = hdr(&cfg, &x, &scc, &pps_qp(26), &PpsRext::default(), &PpsScc { curr_pic_ref: true, ..Default::default() });
+        let sl = SliceCfg { nal_type: 19, slice_type: 1, five_minus_max_num_merge_cand: 4, deblocking_disabled: true, ..Default::default() };
+        let mut e = CabacEnc::new(slice_header(&sl), 1, 26);
+        for _ in 0..3 {
+            e.split_cu(0, false);
+            e.cu_skip(0, false);
+            e.decision(PRED_MODE, 1);
+            e.pcm_samples_fmt(4, 8, 8, &[200; 256], &[90; 64], &[90; 64], (2, 2));
+            e.terminate(0);
+        }
+        e.split_cu(0, false);
+        e.cu_skip(0, false);
+        e.pred_inter();
+        if mvs.len() == 1 {
+            e.part_mode_2nx2n();
+        } else {
+            e.decision(PART_MODE, 0);
+            e.decision(PART_MODE + 1, 1); // 2NxN
+        }
+        for &v in mvs {
+            e.merge_flag(false);
+            e.mvd(v);
+            e.mvp_flag(0);
+        }
+        e.rqt_root_cbf(false);
+        s.extend(nal(19, &e.finish().out));
+        s
+    };
+    // the second vector is coded against the first
+    for good in [&[[-16, -16]][..], &[[-16, 0]], &[[0, -16]], &[[0, -16], [0, 0]]] {
+        let f = &decode(&stream(good)).expect("decode")[0];
+        assert!(f.planes[0].iter().all(|&v| v == 200), "{good:?}");
+    }
+    for bad in [&[[0, 0]][..], &[[-15, -15]], &[[-12, -12]], &[[-11, -12]], &[[0, -16], [0, 8]]] {
+        refused_region(&stream(bad));
+    }
+}
