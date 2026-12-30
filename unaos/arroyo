@@ -16,7 +16,8 @@
 #                          certifies both splash witnesses on the booted ELF. See test_splash().
 #   ./arroyo state         One line: branch@HEAD, behind-trunk, ahead-of-trunk, owed-above-origin, dirty
 #                          (read-only; the four drifts a seat must never have to volunteer)
-#   ./arroyo watch         Every run of every worktree, live: what is red, the steps, the live log (`--once`: the list as text)
+#   ./arroyo watch         Every run of every worktree, live: what failed, the steps, the live log (`--once`: the list as text).
+#                          UNAOS_WATCH=0 before any verb: that run keeps no record, and every verb does what it did without one
 #   ./arroyo check         Syntax check: kernel (both targets, default + cfg-gated feature legs,
 #                          including the x86 pairwise-mix legs — see GATE-CFG-MIX below)
 #                          + the ring-3 user-* crates
@@ -10725,7 +10726,7 @@ test_zenbook() {
     local secs="${1:-219}"   # UNAFSLANEQEMU (Z102): 213 -> 219 s, the typed `tests unafs` costs 5.57 s by the Z55 formula (4 s settle + 11 keys x 0.12 + 0.25 poll). WIFILEAVEBUILD (Z75): 206 -> 213 s, the typed `tests wifileave` (Z68) costs 6.17 s by the Z55 formula (4 s settle + 16 keys x 0.12 + 0.25 poll = 4 + 1.92 + 0.25). MT7925S10 (Z55): 200 -> 206 s, the typed `tests wpa2` costs 5.6 s (4 s settle + 11 keys x 0.12 + 0.25 poll). ZENBOOKSPECPINS (Z54): 180 -> 200 s, the three typed verbs added below cost 18.15 s (3 x 4 s settle + 45 keys x 0.12 s + 3 x 0.25 s poll)
     if [ -z "${UNAOS_ZENBOOKLANE:-}" ]; then
         local _zk="" _zv
-        for _zv in $(compgen -e); do case "$_zv" in UNAOS_QEMU_MACHINE|UNAOS_QMP_PORT|UNAOS_NVME_4K|UNAOS_NVME_DISK) ;; UNAOS_*) _zk="${_zk} ${_zv#UNAOS_}"; unset "$_zv" ;; esac; done
+        for _zv in $(compgen -e); do case "$_zv" in UNAOS_WATCH|UNAOS_QEMU_MACHINE|UNAOS_QMP_PORT|UNAOS_NVME_4K|UNAOS_NVME_DISK) ;; UNAOS_*) _zk="${_zk} ${_zv#UNAOS_}"; unset "$_zv" ;; esac; done
         echo -e "${COLOR_CYAN}⚡ test-zenbook: line=scripts/image-line-zenbook.env (minus [media]) scrubbed=[${_zk# }] platform=zenbook_um5606w${COLOR_RESET}"
         set -a; . <(awk '!index($0, "# [media]")' "$WORKSPACE_DIR/scripts/image-line-zenbook.env") || exit 1; set +a
         exec env UNAOS_ZENBOOKLANE=1 UNAOS_PLATFORM=zenbook_um5606w UNAOS_CENSUS=1 UNAOS_USBSERIAL=1 "$0" test-zenbook "$secs"
@@ -11633,6 +11634,7 @@ k8_lock_acquire() {
     [ "$dotted" -eq 1 ] && echo "" >&2
     echo $$ > "$K8_LOCKDIR/pid"
     K8_LOCK_HELD=1
+    if [ "${UNAOS_WATCH:-1}" = 0 ]; then trap 'k8_lock_release' EXIT INT TERM; return 0; fi
     trap '_k8x=$?; k8_lock_release; _run_exit $_k8x' EXIT   # BUILDWATCH: not INT TERM, which only dropped the lock and let the build go on. EXIT runs on both, and _run_exit stops the QEMU this run started
 }
 
@@ -15280,10 +15282,12 @@ _lnx_cargoenv() { # darwin: the musl target's linker is the Rust toolchain's ld.
 # steps' logs. THE RULE: a run is never changed by its record. Every function here returns 0 but `_step_run`, which returns the
 # command's own status; with no folder, a full disk or a read-only one the command runs as if this block were not here.
 # `done=1` is written by the last line of this script and nothing else, so a run that was killed cannot say it passed.
-# A step's text goes where it always went, as it comes, stdout and stderr each on its own way, through one copier a stream
-# (scripts/step-copy.py) that writes the log beside it. A step's log is one name in the run's own folder, never a path.
-# A run that is killed stops the QEMU it started (`_run_stop`), with or without a record.
-_RUN_DIR=""; _RUN_VERB=""; _RUN_ONE=""; _RUN_V=""; _RUN_DONE=0; _RUN_LOGS=0; _RUN_COPIERS=""; _RUN_FROM=0; _STEP_LOG=""
+# On a terminal a step runs on that terminal and keeps no log. Elsewhere it writes into files of the run's folder, and one follower
+# (scripts/step-copy.py, the run's own copy) shows them as they grow, each stream on its own way. The step never writes to the
+# follower, so it cannot be hurt by it; what a dead follower did not show, arroyo shows when the step ends (`_step_copied`).
+# A step's log is one name in the run's own folder, never a path. A run that is killed stops the QEMU it started (`_run_stop`).
+# UNAOS_WATCH=0 turns all of it off: no folder, no trap, no `_run_stop`; the verbs do what they did before this block was here.
+_RUN_DIR=""; _RUN_VERB=""; _RUN_ONE=""; _RUN_V=""; _RUN_DONE=0; _RUN_LOGS=0; _RUN_COPIER=""; _RUN_BOTH=""; _RUN_FROM=0; _STEP_LOG=""
 
 _run_rec() { [ -z "$_RUN_DIR" ] || _run_put "$@" 2>/dev/null || :; }   # under `||`: errexit is off in all of _run_put
 _run_put() { # <kind> key=value...   one append
@@ -15300,6 +15304,7 @@ _run_put() { # <kind> key=value...   one append
 }
 _run_open() { # <verb> [args]   called under `||`: a failure in here leaves a build without a record, never a red one
     local d i a args="" p="-" b n f
+    [ "${UNAOS_WATCH:-1}" != 0 ] || { unset ARROYO_RUN ARROYO_RUN_PID ARROYO_RUN_VERB; return 0; }
     case "${1:-}" in
         ""|state|mbench|clean) return 0 ;;
         gates) [ "${2:-}" != --list ] || return 0 ;;
@@ -15331,11 +15336,8 @@ _run_open() { # <verb> [args]   called under `||`: a failure in here leaves a bu
     b="$(git -C "$WORKSPACE_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null)" || b="-"
     _run_rec run "verb=$_RUN_VERB" "args=$args" "branch=$b" "sha=$_sha_base" "dirty=$([ -z "$_sha_suffix" ] && echo 0 || echo 1)" \
         "feats=${KERNEL_FEATURES#--features }" "pid=$$" "proc=$p"
-    # A step gets a log only where there is room for it (512 MB) and the copier runs: without, its command runs as it always did.
-    a="$(df -Pk "$d" 2>/dev/null | awk 'NR==2{print $4}')"
-    [ "${a:-0}" -ge 524288 ] 2>/dev/null && { printf 'x' > "$d/.try"; } 2>/dev/null \
-        && python3 -I -S "$WORKSPACE_DIR/scripts/step-copy.py" --try 2>/dev/null && _RUN_LOGS=1
-    rm -f "${d:?}/.try" 2>/dev/null || :
+    # A step gets a log only where the follower runs, from the run's own copy: the tree may change under a long run.
+    { cp "$WORKSPACE_DIR/scripts/step-copy.py" "$d/step-copy.py" && python3 -I -S "$d/step-copy.py" --try; } 2>/dev/null && _RUN_LOGS=1
     case "$_RUN_VERB:${2:-}" in
         check:*) ;;
         gates:) ;;
@@ -15346,7 +15348,8 @@ _run_open() { # <verb> [args]   called under `||`: a failure in here leaves a bu
 _run_one() { # a verb that is one step. Its log is the caller's own file, when its output was sent to one: a second name while it runs
     local o
     _RUN_ONE="$_RUN_VERB"
-    _run_plan "$_RUN_ONE"; _run_step "$_RUN_ONE"
+    _run_plan "$_RUN_ONE"
+    if _run_tty; then _run_step "$_RUN_ONE" tty=1; else _run_step "$_RUN_ONE"; fi
     [ -f "/proc/$$/fd/1" ] || return 0
     # An earlier run that was killed may still hold this same file by its name `output.log`. The text in it is no longer that run's.
     for o in "$WORKSPACE_DIR"/target/runs/*/output.log; do [ ! "$o" -ef "/proc/$$/fd/1" ] || rm -f "${o:?}" 2>/dev/null || :; done
@@ -15386,21 +15389,31 @@ _run_stop() { # a run that did not come to its end: stops the QEMU it started, w
     kill -KILL $pids 2>/dev/null || :
 }
 _run_drop() { [ -z "$_RUN_DIR" ] || rm -rf -- "${_RUN_DIR:?}" 2>/dev/null || :; _RUN_DIR=""; }   # an unknown verb is no run
-_run_done() { _RUN_DONE=1; }
+_run_tty() { [ -t 1 ] || [ -t 2 ]; }
+_run_room() { local k; k="$(df -Pk "$_RUN_DIR" 2>/dev/null | awk 'NR==2{print $4}')"; [ "${k:-0}" -ge 524288 ] 2>/dev/null; }   # 512 MB
+_run_seen() { # does the record hold all that a one-step verb did not run? Only of a verb that has no tests, or that is one boot whose log is here
+    case "$_RUN_ONE" in
+        build|esp-*|esp_*|kernel8|baremetal|vm-image|fat-img|jobs-image|knoboff) return 0 ;;
+        test|test-arm|test-aarch64|kernel8-test|test-pi) [ "$(awk -F'\t' '/\tlog=boot\.log\t/{n++} END{print n+0}' "$_RUN_DIR/record" 2>/dev/null)" = 1 ] ;;
+        *) return 1 ;;
+    esac
+}
+_run_done() { local r=$?; _RUN_DONE=1; return "$r"; }
 _run_exit() { # <status>   the EXIT trap. Only the process that opened the run ends it: never a subshell, never a nested arroyo
     [ "${BASH_SUBSHELL:-0}" -eq 0 ] || return 0
     [ "$_RUN_DONE" = 1 ] || _run_stop || :
-    # `exit` inside a step: its text is all delivered first. After a signal the copiers go on by themselves and lose nothing.
-    case "$1:$_RUN_DONE" in 0:0|129:*|130:*|143:*) ;; *) exec > /dev/null 2>&1; _step_copied ;; esac
+    # `exit` inside a step: its text is all delivered first. After a signal the follower goes on by itself and loses nothing.
+    case "$1:$_RUN_DONE" in 0:0|129:*|130:*|143:*) ;; *) _step_copied || : ;; esac
     [ "${ARROYO_RUN_PID:-}" = "$$" ] && [ -n "$_RUN_DIR" ] || return 0
     _run_keep 2>/dev/null || :
+    rm -f "${_RUN_DIR:?}/step-copy.py" 2>/dev/null || :
     if [ -n "$_RUN_ONE" ]; then
         case "$1:$_RUN_DONE" in 0:0|129:*|130:*|143:*) ;; *)   # those were stopped: the step stays open, and the view says where
             local k=0
             [ ! -f "$_RUN_DIR/boot.log" ] || k="$(awk '/(^|[^A-Za-z])SKIP(PED)?([^A-Za-z]|$)/{n++} END{print n+0}' "$_RUN_DIR/boot.log" 2>/dev/null)" || k=0
             [ ! -f "$_RUN_DIR/output.log" ] || _run_rec log "name=$_RUN_ONE" log=output.log
             case "$_RUN_ONE:$1" in *test*:3|*test*:5) _RUN_V=truncated ;; *test*:4) _RUN_V=noverdict ;; esac
-            _step_end "$_RUN_ONE" "$1" "skips=${k:-0}" ;;
+            _step_end "$_RUN_ONE" "$1" "skips=${k:-0}" "parts=$(_run_seen && echo seen || echo unseen)" ;;
         esac
     fi
     _run_rec end "rc=$1" "done=$_RUN_DONE"
@@ -15422,35 +15435,44 @@ _step_end() { # <step> <status> [key=value...]
 _step_result() { [ -z "$_RUN_DIR" ] || _run_rec result "step=$1" "name=$2" "v=$(_step_v "$3")" "log=$([ ! -f "$_RUN_DIR/$2.log" ] || echo "$2.log")"; }
 _step_log() { # <step> <name> <file>   sets _STEP_LOG, the file to write: the run's own <name>.log, of which <file> is a second name; else <file>
     local own="${_RUN_DIR:-/nowhere}/$2.log"
-    _STEP_LOG="$3"; [ "$_RUN_LOGS" = 1 ] || return 0
+    _STEP_LOG="$3"; [ "$_RUN_LOGS" = 1 ] && _run_room || return 0
     { rm -f "${3:?}" && : > "$own" && ln "$own" "$3"; } 2>/dev/null || { rm -f "${own:?}" 2>/dev/null; return 0; }
     _STEP_LOG="$own"
     _run_rec log "name=$1" "log=$2.log"
 }
-_step_copied() { # waits until the copiers have passed everything on: at once, or a second after when something left behind holds the step's output
-    local p
-    exec 7>&- 8>&-
-    for p in $_RUN_COPIERS; do
-        while kill -USR1 "$p" 2>/dev/null; do sleep 0.03; done
-        wait "$p" 2>/dev/null || :
-    done
-    _RUN_COPIERS=""
+_step_catch() { # <step>   opens the files the step will write and starts their follower. Not 0: nothing is open, and the step runs as it always did
+    local d="$_RUN_DIR" o="$_RUN_DIR/$1.log" e=/dev/null
+    [ "$_RUN_LOGS" = 1 ] && [ -f "$d/step-copy.py" ] && [ -e /dev/fd/1 ] && [ -e /dev/fd/2 ] && _run_room || return 1
+    { : > "$o"; } 2>/dev/null || return 1
+    _RUN_BOTH=""
+    # Both streams go to one place: one file, and their order among each other is kept. Else a file each, and the follower writes the log.
+    [ /dev/fd/1 -ef /dev/fd/2 ] || { _RUN_BOTH="$o"; o="$d/.out"; e="$d/.err"; { : > "$o" && : > "$e"; } 2>/dev/null || return 1; }
+    if ! { exec 55>> "$o" 56>> "$e" 57< "$o" 58< "$e"; } 2>/dev/null; then exec 55>&- 56>&- 57<&- 58<&-; return 1; fi
+    if [ -n "$_RUN_BOTH" ]; then rm -f "${o:?}" "${e:?}" 2>/dev/null || :; else exec 56>&55; fi
+    trap '' USR1   # the follower is born deaf to it, and hears it when it is ready
+    ( trap '' INT TERM HUP; exec python3 -I -S "$d/step-copy.py" "${_RUN_BOTH:--}" 57:1 58:59 < /dev/null 59>&2 2>/dev/null 55>&- 56>&- ) &
+    _RUN_COPIER=$!   # of an ordinary background job: every bash has it
+    trap - USR1
 }
-_step_run() { # <step> <command...>   runs it with a copy of its output in <step>.log; returns ITS status, whatever happens to the record
-    local n="$1" log="" rc=0 copy="$WORKSPACE_DIR/scripts/step-copy.py" m=""; shift
+_step_rest() { if [ -n "$_RUN_BOTH" ]; then tee -a "$_RUN_BOTH"; else cat; fi; }
+_step_copied() { # the step has ended: waits until its text is delivered, and delivers what a dead follower left
+    local p="$_RUN_COPIER" r=0
+    [ -n "$p" ] || return 0
+    _RUN_COPIER=""; exec 55>&- 56>&-
+    while kill -USR1 "$p" 2>/dev/null; do sleep 0.03; done
+    { wait "$p" || r=$?; } 2>/dev/null
+    [ "$r" = 0 ] || { _step_rest 2>/dev/null <&57; _step_rest >&2 2>/dev/null <&58; }
+    exec 57<&- 58<&-
+}
+_step_run() { # <step> <command...>   runs it, off a terminal with its output kept in <step>.log; returns ITS status, whatever happens to the record
+    local n="$1" how="" rc=0 m=""; shift
     [ -n "$_RUN_DIR" ] || { "$@"; return; }
-    if [ "$_RUN_LOGS" = 1 ] && { : > "$_RUN_DIR/$n.log"; } 2>/dev/null; then log="$_RUN_DIR/$n.log"; fi
-    _run_step "$n" ${log:+"log=$n.log"} "tests=$(case " $* " in *" cargo test "*) echo 1 ;; *) echo 0 ;; esac)"
-    if [ -z "$log" ]; then "$@" || rc=$?
+    if _run_tty; then how="tty=1"; elif _step_catch "$n"; then how="log=$n.log"; fi
+    _run_step "$n" ${how:+"$how"} "tests=$(case " $* " in *" cargo test "*) echo 1 ;; *) echo 0 ;; esac)"
+    if [ -z "$_RUN_COPIER" ]; then "$@" || rc=$?
     else
-        [ ! -t 2 ] || local -x CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-always}"   # cargo asks whether stderr is a terminal, and now it is a pipe
-        trap '' USR1   # a copier is born deaf to it, and hears it when it is ready
-        exec 7> >(trap '' INT TERM HUP; exec python3 -I -S "$copy" "$log" 2>/dev/null); _RUN_COPIERS=$!
-        if [ /dev/fd/1 -ef /dev/fd/2 ]; then exec 8>&7   # both go to one place: one copier, and their order among each other is kept too
-        else exec 8> >(trap '' INT TERM HUP; exec 7>&-; exec python3 -I -S "$copy" "$log" >&2 2>/dev/null); _RUN_COPIERS="$_RUN_COPIERS $!"; fi
-        trap - USR1
-        "$@" >&7 2>&8 7>&- 8>&- || rc=$?
-        _step_copied
+        "$@" >&55 2>&56 55>&- 56>&- 57<&- 58<&- || rc=$?
+        _step_copied || :
     fi
     [ "$rc" != 127 ] || command -v "$1" > /dev/null 2>&1 || m="missing=${1##*/}"
     _step_end "$n" "$rc" ${m:+"$m"}
@@ -15522,7 +15544,7 @@ case "${1:-}" in
         # EXISTS (`std::env::var(..).is_ok()`; UNAOS_IVB also builds the loader's entry traces), so every inherited
         # UNAOS_* is UNSET first — bar the four bench values the line does not set — then the line is loaded and arroyo is
         # re-entered as esp-x86, whose own banner names the line's features (the one above is the caller's).
-        _zk=""; for _zv in $(compgen -e); do case "$_zv" in UNAOS_MT7925_FW_PATH|UNAOS_GOP|UNAOS_NOSRC|UNAOS_X86_UNAFS_MB) ;; UNAOS_*) _zk="${_zk} ${_zv#UNAOS_}"; unset "$_zv" ;; esac; done
+        _zk=""; for _zv in $(compgen -e); do case "$_zv" in UNAOS_WATCH|UNAOS_MT7925_FW_PATH|UNAOS_GOP|UNAOS_NOSRC|UNAOS_X86_UNAFS_MB) ;; UNAOS_*) _zk="${_zk} ${_zv#UNAOS_}"; unset "$_zv" ;; esac; done
         echo -e "${COLOR_CYAN}⚡ esp-zenbook: line=scripts/image-line-zenbook.env scrubbed=[${_zk# }] gop=${UNAOS_GOP:-auto}${COLOR_RESET}"
         set -a; . "$WORKSPACE_DIR/scripts/image-line-zenbook.env" || exit 1; set +a
         exec "$WORKSPACE_DIR/arroyo" esp-x86
@@ -15658,7 +15680,7 @@ case "${1:-}" in
     *)
         _run_drop
         echo -e "${COLOR_RED}Unknown command: $1${COLOR_RESET}"
-        echo "Usage: ./arroyo [watch [--once]|state|x86|arm|test [secs]|test-arm [secs]|check|build|esp-x86|esp-arm|esp-jetson|esp-jetson-img|vm-image|fat-img|test-fat [part|gpt|p16|sf] [secs]|test-selfhost [part|gpt|p16|sf] [secs]|test-install [secs]|test-ptr [secs]|test-splash [secs]|kernel8|kernel8-run|kernel8-test [--desk] [secs] (the Pi desktop: ./arroyo kernel8-test --desk 300)|kernel8-install [secs]|battery|knoboff <feature> [baseline-ref]|gates [--list|--selftest]|jobs-image|twoboot [--card] [--judge <log1> [<log2> [<log3> <log4>]]]|clean]"
+        echo "Usage: ./arroyo [watch [--once]|state|x86|arm|test [secs]|test-arm [secs]|check|build|esp-x86|esp-arm|esp-jetson|esp-jetson-img|vm-image|fat-img|test-fat [part|gpt|p16|sf] [secs]|test-selfhost [part|gpt|p16|sf] [secs]|test-install [secs]|test-ptr [secs]|test-splash [secs]|kernel8|kernel8-run|kernel8-test [--desk] [secs] (the Pi desktop: ./arroyo kernel8-test --desk 300)|kernel8-install [secs]|battery|knoboff <feature> [baseline-ref]|gates [--list|--selftest]|jobs-image|twoboot [--card] [--judge <log1> [<log2> [<log3> <log4>]]]|clean]   (UNAOS_WATCH=0: no record of this run for ./arroyo watch)"
         exit 1
         ;;
 esac

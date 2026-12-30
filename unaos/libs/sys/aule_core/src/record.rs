@@ -3,8 +3,8 @@
 //! The record: UTF-8, one event a line, fields between tabs.
 //!
 //! `una-run<TAB>1`, then `<kind> <unix seconds> <seconds since the machine started, or -> key=value... .`
-//! Kinds: `run` (verb args branch sha dirty feats pid proc), `plan` (steps, comma-separated), `step` (name log of tests),
-//! `log` (name log: the step's log from here on), `result` (step name v log why), `step-end` (name v rc pass notrun fail skips why missing),
+//! Kinds: `run` (verb args branch sha dirty feats pid proc), `plan` (steps, comma-separated), `step` (name log of tests tty),
+//! `log` (name log: the step's log from here on), `result` (step name v log why), `step-end` (name v rc pass notrun fail skips why missing parts),
 //! `end` (rc done). `v` is pass, fail, truncated, noverdict or notrun. A kind or key that is not known is passed over; a line that is
 //! cut, too long or not of this form is DAMAGED, and a run with a damaged line is never `passed`.
 
@@ -177,6 +177,7 @@ fn take(run: &mut Run, l: &Line, results: &mut usize) {
                 log: l.log(),
                 of: l.num("of").unwrap_or(0),
                 tests: l.num("tests") == Some(1),
+                terminal: l.num("tty") == Some(1),
                 ..Step::default()
             });
         }
@@ -218,6 +219,7 @@ fn take(run: &mut Run, l: &Line, results: &mut usize) {
                 s.skips = l.num("skips").unwrap_or(0);
                 s.why = l.text("why");
                 s.missing = l.text("missing");
+                s.unseen = l.raw("parts").is_some_and(|p| p != b"seen");
                 s.log = l.log().or(s.log.take());
             }
         }

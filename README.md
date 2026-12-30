@@ -153,7 +153,7 @@ From `unaos/`:
 ```
 ./arroyo check          # type-check the kernel for both arches
 ./arroyo test [secs]    # headless x86 boot; serial -> target/serial.log
-./arroyo watch          # the runs of every worktree that writes them (20 each, 2 GB at most): what is red, the steps, the live log
+./arroyo watch          # the runs of every worktree that writes them (20 each, 2 GB at most): what failed, the steps, the live log; UNAOS_WATCH=0 keeps none
 ./arroyo x86            # x86 GUI in QEMU
 ./arroyo arm            # aarch64 GUI in QEMU
 cargo test -p net       # network-stack host unit tests

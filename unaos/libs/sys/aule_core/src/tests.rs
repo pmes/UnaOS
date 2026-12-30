@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The Architect & Una
 
 use crate::board::{RUNS, run_name_ok};
-use crate::clean::{clean, field};
+use crate::clean::{clean, counted, field};
 use crate::host::*;
 use crate::keys::{Act, KEYS, Key, act};
 use crate::log::{LINE, LOOKS_RED, Log, MARKS, STEP, Source, looks_red};
@@ -74,6 +74,7 @@ fn each_state_has_its_row() {
         (State::InPart, &[A[0], "step name=a tests=1", pass, "end rc=0 done=1"]),
         (State::InPart, &[A[0], "step name=a of=2", "result step=a name=x v=pass", pass, "end rc=0 done=1"]),
         (State::InPart, &[A[0], "step name=a", "result step=a name=x v=notrun", pass, "end rc=0 done=1"]),
+        (State::InPart, &[A[0], A[1], "step-end name=a v=pass rc=0 skips=0 parts=unseen", "end rc=0 done=1"]),
         // incomplete
         (State::Incomplete, &[b, A[1], pass, "end rc=0 done=1"]),
         (State::Incomplete, &[b, A[1], pass, "step name=b", "end rc=0 done=1"]),
@@ -94,10 +95,12 @@ fn each_state_has_its_row() {
         (State::Failed, &[A[0], A[1], "end rc=1 done=0"]),
         (State::Failed, &["end rc=1 done=0"]),
         (State::Failed, &["end rc=x done=1"]),
+        // the build says that it did not go well, and no step is red
+        (State::Failed, &[A[0], A[1], "step-end name=a v=truncated rc=1", "end rc=1 done=0"]),
+        (State::Failed, &[A[0], A[1], "step-end name=a v=noverdict rc=2", "end rc=2 done=0"]),
         // no result
-        (State::NoResult, &[A[0], A[1], "step-end name=a v=truncated rc=1", "end rc=1 done=0"]),
-        (State::NoResult, &[A[0], A[1], "step-end name=a v=noverdict rc=2", "end rc=2 done=0"]),
         (State::NoResult, &[A[0], A[1], "step-end name=a v=noverdict rc=0", "end rc=0 done=1"]),
+        (State::NoResult, &[A[0], A[1], "step-end name=a v=truncated rc=137", "end rc=0 done=1"]),
         (State::NoResult, &[A[0], A[1], "step-end name=a v=a-new-word rc=0", "end rc=0 done=1"]),
     ];
     for (want, lines) in cases {
@@ -239,7 +242,9 @@ fn nothing_harmful_is_left_in_a_text() {
         (b"\tab\tc", "    ab  c"),
         (b"\xff\xc3", "??"),
         ("ma\u{200b}in\u{200d}\u{2060}\u{ad}\u{fffa}\u{e0041}".as_bytes(), "ma?in?????"),
+        ("a\u{34f}b\u{115f}\u{1160}\u{180b}\u{180e}\u{3164}\u{fe00}\u{fe0f}\u{ffa0}\u{e0100}\u{e01ef}".as_bytes(), "a?b??????????"),
         ("é…❌".as_bytes(), "é…❌"),
+        ("⚠\u{fe0f} x".as_bytes(), "⚠ x"),
         (b"\x1bPq\x1b\\\x1b(Bz", "z"),
     ];
     for (from, to) in nasty {
@@ -247,10 +252,19 @@ fn nothing_harmful_is_left_in_a_text() {
     }
     assert_eq!(clean(&[b'x'; 50], 8), ("x".repeat(8), 42));
     assert_eq!(field(b"abcdef", 4), "abc…");
-    // A line of sequences that begin and never end is read once, not once for each of them.
-    let from = std::time::Instant::now();
-    assert_eq!(clean(&b"\x1b]".repeat(1 << 20), 4).0, "?]?]");
-    assert!(from.elapsed().as_secs() < 5, "{:?}", from.elapsed());
+    assert_eq!(field("⚠\u{fe0f}".as_bytes(), 9), "⚠?"); // in a name nothing goes unseen
+}
+
+/// By the bytes looked at, not by a clock: a busy machine changes nothing here.
+#[test]
+fn no_line_is_read_more_than_a_few_times() {
+    for piece in [&b"\x1b]"[..], b"\x1b]\x07", b"\x1b]\x1b\\", b"\x1bP;", b"\x1b[", b"\x1b[1;", b"\x1b[1m", b"\x1b", b"\x1b]\x07\x1bP"] {
+        for tail in [&b""[..], b"\x07", b"\x1b\\"] {
+            let line = [&piece.repeat(20_000), tail].concat();
+            let work = counted(&line, 4, false).2;
+            assert!(work <= 4 * line.len(), "{piece:?} {tail:?}: {work} bytes looked at for {}", line.len());
+        }
+    }
 }
 
 #[test]
@@ -416,10 +430,10 @@ fn running_builds_come_first_then_todays_bad_ones_then_the_newest() {
     v.resize(200, 40);
     v.scan(&mut h);
     let lines = v.plain();
-    assert_eq!(lines[0], "Builds   2 running, 2 failed or ended early today");
+    assert_eq!(lines[0], "Builds   2 running, 2 failed, ended early or gave no result today");
     let verbs: Vec<&str> = lines[1..].iter().map(|l| l.split(' ').next().unwrap()).collect();
     assert_eq!(verbs, ["runs-red", "runs", "red", "stopped", "new-green", "green", "yesterday-red"]);
-    assert!(lines[1].contains("running") && lines[1].contains("first red: a") && lines[1].contains("1 of 2"), "{}", lines[1]);
+    assert!(lines[1].contains("running") && lines[1].contains("first to fail: a") && lines[1].contains("1 of 2 steps") && lines[1].contains("since ") && lines[3].contains("ended "), "{}", lines[1]);
     assert!(!lines.join("").contains('%') && !lines.join("").contains('\u{1b}'));
 }
 
@@ -537,6 +551,7 @@ fn nothing_yet_and_every_refusal_have_a_sentence() {
         text(&v)
     };
     assert!(open("", None).contains(words::NO_LOG));
+    assert!(open(" tty=1", None).contains(words::ON_THE_TERMINAL));
     assert!(open(" log=../../secret", None).contains(words::LOG_OUTSIDE));
     assert!(open(" log=a.log", None).contains(words::LOG_EMPTY_YET));
     assert!(open(" log=gone.log", None).contains(words::LOG_GONE));
@@ -749,7 +764,7 @@ fn a_run_says_why_it_failed_and_what_is_missing() {
         text(&v)
     };
     let t = says(&[A[0], A[1], "step-end name=a v=fail rc=127 missing=python3", "end rc=1 done=0"]);
-    assert!(t.contains("a failed: python3 was not found."), "{t}");
+    assert!(t.contains("a failed: python3 was not found.") && t.matches("a failed").count() == 1 && t.contains("failed: python3 was not found\n"), "{t}");
     assert!(says(&[A[0], A[1], "step-end name=a v=fail rc=127", "end rc=127 done=0"]).contains("a failed: a program it needs was not found."));
     assert!(says(&[A[0], A[1], "step-end name=a v=fail rc=126", "end rc=1 done=0"]).contains("could not be started"));
     // Nothing is red and none is open: the last step that gave a code of its own.
@@ -758,7 +773,8 @@ fn a_run_says_why_it_failed_and_what_is_missing() {
     assert!(says(&[A[1], A[2], "end rc=0 done=1"]).contains(words::NO_PLAN));
     // One and many; damage beside a red is not called a reason.
     let t = says(&[A[0], A[1], "step-end name=a v=pass rc=0 notrun=1 skips=1", "end rc=0 done=1"]);
-    assert!(t.contains("but 1 step or test was not run.") && t.contains("1 line of the boot's log says"), "{t}");
+    assert!(t.contains("but 1 step or test was not run.") && t.contains("1 line of the test machine's log says"), "{t}");
+    assert!(says(&[A[0], A[1], "step-end name=a v=pass rc=0 parts=unseen", "end rc=0 done=1"]).contains(words::IN_PART_UNSEEN));
     let t = says(&[A[0], A[1], "step-end name=a v=fail rc=1", "step-end name=a v=fail rc=1", "end rc=1 done=0"]);
     assert!(t.contains("1 line of this record is damaged and left out.") && !t.contains("called passed"), "{t}");
 }

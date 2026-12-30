@@ -1,0 +1,22 @@
+# Two real steps of check (append-position, and builder: cargo check, made to compile again each time), through this arroyo with its check) arm cut to them.
+# UNAOS_WATCH=0 beside the recorded run: stdout and stderr in two files; both in one pipe; on a pseudo terminal. Cargo's own time is masked.
+warm up rc=0
+watch=0 pipe-files rc=0
+rc=0
+watch=0 pty rc=0
+watch=1 pipe-files rc=0
+rc=0
+watch=1 pty rc=0
+same: p%.out 212 bytes
+same: p%.err 159 bytes
+same: m% 376 bytes
+same: t% 487 bytes
+$ ./arroyo watch --once
+Builds   0 running, 0 failed, ended early or gave no result today
+check          exec-buildwatch          23a523b1+ passed in part [########] 2 of 2 steps   2 s            ended 20:57         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
+check          exec-buildwatch          23a523b1+ passed in part [########] 2 of 2 steps   2 s            ended 20:57         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
+check          exec-buildwatch          23a523b1+ passed in part [########] 2 of 2 steps   2 s            ended 20:57         Nothing failed, but the list of planned steps is missing from the record, so some may not have run.
+
+# On the pseudo terminal, the end of what was seen (cargo's colours and link are its own):
+^[[1m^[[92m    Checking^[[0m unaos-builder v0.1.0 (/home/pmes/src/github.com/pmes/exec/buildwatch/unaos/builder)^M
+^[[1m^[[92m    Finished^[[0m ^[]8;;https://doc.rust-lang.org/cargo/reference/profiles.html#default-profiles^[\`release` profile [optimized]^[]8;;^[\ target(s) in 0.30s^M

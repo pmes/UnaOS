@@ -1,0 +1,22 @@
+# round 3: rows by name; not run: gates or check whole
+rc=0  bash -n arroyo
+rc=0  python3 scripts/oneface-check.py ./unaos
+ONEFACE: apps=3 stria=10 aether=12 aule=0 files=789 kernel_decls=37985 findings=22 baseline=22 new=0 stale=0 -> PASS
+rc=0  python3 scripts/blueprint-check.py .
+BLUEPRINT: sheets=16 ids=306 anchors-checked findings=0 -> PASS
+rc=0  bash scripts/append-position.sh
+GATE-APPEND: OK — 443 files, no statement hiding after a comment marker, none swallowed by one inserted ahead of it (4 controls fired)
+rc=0  bash scripts/check-roots.sh
+GATE-ROOTS: OK — 23 binary targets, every one named by a leg of check_both
+rc=0  bash scripts/verb-alias-closure.sh ./unaos/arroyo
+VERBALIAS dispatcher=15485 groups=9 guards=3 violations=0 -> PASS
+rc=0  bash scripts/fixture-reachable.sh .
+DEADFIXTURE selftest.rs::run callers=1 legs_found=14 legs_declared=14 -> PASS
+rc=0  bash scripts/spec-roots.sh ./unaos
+GATE-SPECROOTS: OK — 30 replay specs, every one named by a verb or a declared command
+rc=0  bash scripts/knob-parity.sh
+✅ knob-parity OK (every default-on arroyo feature is pushed by the x86 media builder)
+rc=0  bash scripts/knob-hygiene.sh
+✔ HOST-LINT: toolchain=0 hostidiom=0 allowed=44
+rc=0  python3 scripts/k8-reach.py
+[92m  ✅ k8 reachability (202 knobs: 39 armed, 163 registered unarmed — 99 still TODO; env knobs: 25 option_env!, 17 named by arroyo, 4 dual-keyed with a _feats line, 4 unnamed and registered ENV)[0m

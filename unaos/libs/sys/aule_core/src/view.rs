@@ -289,7 +289,7 @@ impl View {
         let name = red.map_or(String::new(), |r| name_of(&e.run, r));
         let file = red.and_then(|r| r.result).and_then(|r| step?.results.get(r)?.log.clone()).or_else(|| step?.log.clone());
         match file {
-            None if red.is_some() => self.note = Some(words::NO_LOG.to_string()),
+            None if red.is_some() => self.note = Some(if step.is_some_and(|s| s.terminal) { words::ON_THE_TERMINAL } else { words::NO_LOG }.to_string()),
             None => self.note = Some(if over(e) { words::LOG_NEVER } else { words::LOG_NOT_BEGUN }.to_string()),
             Some(f) if !log_name_ok(&f) => self.note = Some(words::LOG_OUTSIDE.to_string()),
             Some(file) => {
@@ -397,15 +397,17 @@ impl View {
         let branch = if matches!(r.branch.as_str(), "" | "-" | "HEAD") { &e.tree_name } else { &r.branch };
         let t = r.tally();
         let red = r.red();
-        let bar = if t.planned > 1 { bar(t.done, t.planned, 10) + " " + &words::steps_of(t.done, t.planned) } else { String::new() };
-        let when = r.end.map(|x| x.at).or(r.begin).map_or(String::new(), |s| words::when(s.wall, now.wall, now.offset));
+        let bar = if t.planned > 1 { bar(t.done, t.planned, 8) + " " + &words::steps_of(t.done, t.planned) } else { String::new() };
+        let when = r.end.map(|x| x.at).or(r.begin).map_or(String::new(), |s| {
+            words::row_time(&words::when(s.wall, now.wall, now.offset), r.end.is_some(), e.state == State::Running)
+        });
         Row::of(Tone::Strong, &col(&verb, 14))
             .and(Tone::Plain, &col(branch, 24))
             .and(Tone::Dim, &col(&sha, 9))
             .and(if red { Tone::Bad } else { tone(e.state) }, &col(words::state(e.state), 14))
-            .and(Tone::Plain, &col(&bar, 22))
+            .and(Tone::Plain, &col(&bar, 25))
             .and(Tone::Plain, &col(&words::time_or(r.elapsed(now)), 14))
-            .and(Tone::Dim, &col(&when, 11))
+            .and(Tone::Dim, &col(&when, 19))
             .and(if red { Tone::Bad } else { Tone::Plain }, &self.remark(e))
     }
 
@@ -487,6 +489,9 @@ impl View {
         if r.steps.iter().any(Step::uncounted) {
             head.push(Row::of(Tone::Dim, words::NOT_COUNTED_NOTE));
         }
+        if r.steps.iter().any(|s| s.terminal && s.log.is_none()) {
+            head.push(Row::of(Tone::Dim, words::ON_THE_TERMINAL));
+        }
         head.push(Row::default());
 
         let items = items(e);
@@ -505,7 +510,7 @@ impl View {
                     let s = &r.steps[red.step];
                     let why = match red.result.and_then(|x| s.results.get(x)) {
                         Some(o) => o.why.clone(),
-                        None if s.why.is_empty() => step_failed(r, s),
+                        None if s.why.is_empty() => step_failed(r, s, false),
                         None => s.why.clone(),
                     };
                     Row::of(Tone::Bad, &col("!", 1)).and(Tone::Bad, &col(&name_of(r, red), 36)).and(Tone::Plain, &why)
@@ -619,9 +624,10 @@ fn over(e: &Entry) -> bool {
     e.run.end.is_some() || matches!(e.state, State::Died | State::Unreadable)
 }
 
-fn step_failed(run: &Run, s: &Step) -> String {
+fn step_failed(run: &Run, s: &Step, named: bool) -> String {
     let code = s.code.or(run.end.map(|x| x.code));
-    words::failed_step(&s.name, code, words::not_started(code, &s.missing).as_deref())
+    let why = words::not_started(code, &s.missing);
+    if named { words::failed_step(&s.name, code, why.as_deref()) } else { words::failed(code, why.as_deref()) }
 }
 
 /// What is red first, then the steps in the order they began, then those that have not.
@@ -643,7 +649,7 @@ fn says(e: &Entry, board: &Board) -> Vec<String> {
         State::Failed => match r.reds(e.state).first() {
             Some(red) => {
                 let s = &r.steps[red.step];
-                out.push(if red.result.is_some() { words::failed_step(&name_of(r, *red), None, None) } else { step_failed(r, s) });
+                out.push(if red.result.is_some() { words::failed_step(&name_of(r, *red), None, None) } else { step_failed(r, s, true) });
             }
             None => out.push(if none { words::FAILED_BEFORE } else { words::FAILED_BETWEEN }.to_string()),
         },
@@ -669,6 +675,7 @@ fn says(e: &Entry, board: &Board) -> Vec<String> {
             out.extend((n > 0).then(|| words::in_part(n)));
             out.extend((lines > 0).then(|| words::in_part_skips(lines)));
             out.extend((uncounted > 0).then(|| words::in_part_uncounted(uncounted)));
+            out.extend(counted.iter().any(|s| s.unseen).then(|| words::IN_PART_UNSEEN.to_string()));
             out.extend(r.plan.is_empty().then(|| words::NO_PLAN.to_string()));
         }
         State::NotKnown => {

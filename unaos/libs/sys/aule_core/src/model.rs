@@ -53,6 +53,10 @@ pub struct Step {
     pub verdict: Option<Verdict>,
     pub code: Option<u64>,
     pub log: Option<String>,
+    /// It ran on the terminal of the person who started it, and keeps no log.
+    pub terminal: bool,
+    /// It said that it may have left something out that the record does not name.
+    pub unseen: bool,
     /// Results expected, 0 when not said.
     pub of: u64,
     /// Its command was `cargo test`; `passed` stays `None` until somebody counted them.
@@ -93,7 +97,7 @@ impl Step {
     }
     /// Passed, and all of it ran.
     pub fn whole(&self) -> bool {
-        self.verdict == Some(Verdict::Pass) && !self.red() && !self.unsure() && self.not_run() == 0 && self.skips == 0 && !self.uncounted()
+        self.verdict == Some(Verdict::Pass) && !self.red() && !self.unsure() && self.not_run() == 0 && self.skips == 0 && !self.uncounted() && !self.unseen
     }
 }
 
@@ -265,7 +269,7 @@ pub fn state(run: &Run, alive: Alive) -> State {
         return State::Stopped;
     }
     if end.code != 0 {
-        return if any(Step::unsure) && run.open().is_none() { State::NoResult } else { State::Failed };
+        return State::Failed; // also when no step is red: the build itself says that it did not go well
     }
     if any(Step::unsure) {
         return State::NoResult;
@@ -277,9 +281,9 @@ pub fn state(run: &Run, alive: Alive) -> State {
     if !run.plan.is_empty() && counted.iter().all(|&i| run.steps[i].whole()) { State::Passed } else { State::InPart }
 }
 
-/// It is over since today and it went wrong: something is red, or it did not come to its end.
+/// It is over since today and it went wrong: something is red, it did not come to its end, or it gave no result.
 pub fn bad_today(run: &Run, state: State, now: &Now) -> bool {
-    let bad = matches!(state, State::Failed | State::Stopped | State::Died) || (state != State::Running && run.red());
+    let bad = matches!(state, State::Failed | State::Stopped | State::Died | State::NoResult) || (state != State::Running && run.red());
     let last = run.end.map(|e| e.at).or_else(|| run.steps.iter().filter_map(|s| s.end.or(s.begin)).next_back()).or(run.begin);
     let day = |at: Option<u64>| day_of(at?, now.offset);
     bad && now.wall.is_some() && day(last.map(|l| l.wall)) == day(now.wall)

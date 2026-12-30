@@ -10,9 +10,9 @@ use alloc::string::{String, ToString};
 
 pub const TITLE: &str = "Builds";
 pub const KEYS_TITLE: &str = "Keys";
-pub const WHAT_IS_RED: &str = "What is red";
+pub const WHAT_IS_RED: &str = "What failed";
 pub const STEPS: &str = "Steps";
-pub const EMPTY: &str = "No builds found. They show up here when someone runs ./arroyo in a worktree of this repository.";
+pub const EMPTY: &str = "No builds found. A build shows up here when it starts.";
 pub const FOOT_RUNS: &str = "Enter opens a build   l its live log   ? keys   q quit";
 pub const FOOT_RUN: &str = "Enter or l opens the log   Esc back   ? keys";
 pub const FOOT_LOG: &str = "f first error   n next   N previous   Esc back   ? keys";
@@ -36,6 +36,8 @@ pub const NO_RESULT: &str = "The build ended without a result. It is not a pass.
 pub const TOO_LONG: &str = "This record is too long. Only its first part and its end are shown, so it cannot be called passed.";
 pub const UNREADABLE: &str = "This record is in a form this program does not know. A newer version may read it.";
 pub const NO_LOG: &str = "This step keeps no log.";
+/// Of a step, and of a build. Its text is in front of the person who started it, and nowhere else.
+pub const ON_THE_TERMINAL: &str = "Its output is on the terminal where it was started. No log is kept here.";
 pub const LOG_NOT_BEGUN: &str = "The log has not been started yet.";
 pub const LOG_NEVER: &str = "This step did not run, so it has no log.";
 pub const LOG_EMPTY: &str = "There is nothing in this log.";
@@ -138,7 +140,7 @@ fn some(n: u64, one: &str, more: &str) -> String {
 }
 
 pub fn count_line(running: usize, bad: usize) -> String {
-    format!("{running} running, {bad} failed or ended early today")
+    format!("{running} running, {bad} failed, ended early or gave no result today")
 }
 pub fn counts(passed: u64, not_run: u64, failed: u64) -> String {
     format!("{passed} passed   {not_run} not run   {failed} failed")
@@ -150,7 +152,7 @@ pub fn waiting(n: usize) -> String {
     format!("   {n} not started yet")
 }
 pub fn steps_of(done: usize, planned: usize) -> String {
-    format!("{done} of {planned}")
+    format!("{done} of {planned} steps")
 }
 pub fn head(started: &str, elapsed: &str, running: bool) -> String {
     if running { format!("started {started}, {elapsed} so far") } else { format!("started {started}, took {elapsed}") }
@@ -159,7 +161,7 @@ pub fn features(f: &str) -> String {
     format!("features: {f}")
 }
 pub fn first_red(name: &str) -> String {
-    format!("first red: {name}")
+    format!("first to fail: {name}")
 }
 pub fn now_in(step: &str) -> String {
     format!("in {step}")
@@ -171,11 +173,12 @@ pub fn in_part(n: u64) -> String {
     format!("Nothing failed, but {} not run.", some(n, "step or test was", "steps or tests were"))
 }
 pub fn in_part_skips(lines: u64) -> String {
-    format!("Nothing failed, but {} that something was skipped.", some(lines, "line of the boot's log says", "lines of the boot's log say"))
+    format!("Nothing failed, but {} that something was skipped.", some(lines, "line of the test machine's log says", "lines of the test machine's log say"))
 }
 pub fn in_part_uncounted(steps: usize) -> String {
     format!("Nothing failed, but the tests of {} were not counted, so some may not have run.", some(steps as u64, "step", "steps"))
 }
+pub const IN_PART_UNSEEN: &str = "Nothing failed, but this build does not record what it leaves out, so some of it may not have run.";
 pub fn incomplete(n: usize) -> String {
     format!("The build says it passed, but {} did not finish. It is not a pass.", some(n as u64, "planned step", "planned steps"))
 }
@@ -205,11 +208,19 @@ pub fn not_started(code: Option<u64>, program: &str) -> Option<String> {
     }
 }
 pub fn failed_step(step: &str, code: Option<u64>, why: Option<&str>) -> String {
+    format!("{step} {}.", failed(code, why))
+}
+/// The same beside the step's name.
+pub fn failed(code: Option<u64>, why: Option<&str>) -> String {
     match (why, code) {
-        (Some(w), _) => format!("{step} failed: {w}."),
-        (None, Some(c)) => format!("{step} failed (exit code {c})."),
-        (None, None) => format!("{step} failed."),
+        (Some(w), _) => format!("failed: {w}"),
+        (None, Some(c)) => format!("failed (exit code {c})"),
+        (None, None) => "failed".to_string(),
     }
+}
+/// The time in a run's row: when it ended, or since when it runs, or when one began that never said its end.
+pub fn row_time(at: &str, ended: bool, running: bool) -> String {
+    format!("{} {at}", if ended { "ended" } else if running { "since" } else { "started" })
 }
 pub fn last_time(t: &str) -> String {
     format!("last time this took {t}")

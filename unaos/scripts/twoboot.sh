@@ -162,7 +162,7 @@ declare -A drop=()
 for k in $(awk '$1 == "drop" { print $2 }' "$LIST"); do drop[$k]=1; done
 cleared=0
 for v in $(compgen -e | awk '/^UNAOS_/'); do
-    case "$v" in UNAOS_QEMU_MACHINE|UNAOS_TWOBOOT_*) continue ;; esac
+    case "$v" in UNAOS_QEMU_MACHINE|UNAOS_TWOBOOT_*|UNAOS_WATCH) continue ;; esac
     unset "$v"; cleared=$((cleared+1))
 done
 nk=0 nd=0 added=""

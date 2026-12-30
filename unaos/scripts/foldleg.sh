@@ -91,7 +91,7 @@ for v in $(awk '/^export UNAOS_[A-Z0-9_]+=.*:\?/ { sub(/^export /, ""); sub(/=.*
     [ -n "${!v:-}" ] && keep[$v]="${!v}"
 done
 cleared=0
-for v in $(compgen -e | awk '/^UNAOS_/'); do [ -n "${keep[$v]:-}" ] && continue; unset "$v"; cleared=$((cleared+1)); done
+for v in $(compgen -e | awk '/^UNAOS_/'); do { [ -n "${keep[$v]:-}" ] || [ "$v" = UNAOS_WATCH ]; } && continue; unset "$v"; cleared=$((cleared+1)); done
 nk=0 skipped=""
 while IFS= read -r raw || [ -n "$raw" ]; do
     case "$raw" in export\ UNAOS_*) ;; *) continue ;; esac
