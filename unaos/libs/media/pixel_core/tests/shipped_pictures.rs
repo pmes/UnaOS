@@ -187,14 +187,19 @@ fn every_shipped_picture_decodes_to_the_same_bytes() {
     }
     let kept = std::fs::read_to_string(root().join("docs/dev/evidence/pixelsize/pictures-before.txt")).unwrap();
     let kept: std::collections::BTreeMap<&str, &str> = kept.lines().filter_map(|l| l.split_once(' ')).collect();
-    let mut same = 0;
+    let (mut same, mut gone) = (0, kept.clone());
     for l in all.lines() {
         let (n, d) = l.split_once(' ').unwrap();
         if let Some(k) = kept.get(n) {
             assert_eq!(*k, d, "{n}");
+            gone.remove(n);
             same += 1;
         }
     }
     println!("{same} pictures as before ({} new since)", all.lines().count() - same);
-    assert!(same > 200);
+    // a picture that is not there any more was not compared; one taken out of the tree on purpose goes from the kept file too
+    if !cfg!(feature = "svg") {
+        gone.retain(|n, _| !n.to_ascii_lowercase().ends_with(".svg"));
+    }
+    assert!(gone.is_empty(), "{} kept pictures were not made or found: {:?}", gone.len(), gone.keys());
 }
