@@ -3,7 +3,8 @@
 //
 //! FONTSIZE (LEDGER SR10610): the budgets change nothing for the faces the tree ships. Each face is read whole at five
 //! instances (names, the character map, advances, outlines, coverage, hinted coverage, shaping, the desktop engine) and hashed
-//! (FNV-1a, 64 bits). `SAME` holds the hashes this file printed on 48f9cd707, before the first budget.
+//! (FNV-1a, 64 bits). `SAME` holds the hashes this file printed on 48f9cd707, before the first budget; the hinted coverage and the
+//! desktop engine's have been taken again with the port to FreeType 2.15.0's accents (LEDGER SR10836), and nothing else moved.
 //!
 //! `FONT_SAME_DIR=<dir>` prints the hashes of every font file under `dir` instead (a wider before/after, compared by hand).
 
@@ -147,34 +148,34 @@ fn face(data: &[u8], step: usize) -> [u64; 8] {
     out
 }
 
-/// (file from the crate's directory, [names, map, advances, outlines, coverage, hinted, shaping, desktop]) on 48f9cd707.
+/// (file from the crate's directory, [names, map, advances, outlines, coverage, hinted, shaping, desktop]).
 const SAME: &[(&str, [u64; 8])] = &[
     (
         "../../../../fonts/inter/InterVariable.ttf",
         [
             0x7d76_aae0_647a_d2ef, 0xd94a_ff4d_fa3c_8acc, 0x19a6_c92f_af9a_efe5, 0xe879_bd31_5466_3120,
-            0x1c25_31d6_69d9_de8b, 0x401b_cf58_30f5_de3b, 0x6cc4_3c6d_5134_1bc7, 0x7164_4c6a_0113_d3ce,
+            0x1c25_31d6_69d9_de8b, 0x7d99_b457_b1e7_6748, 0x6cc4_3c6d_5134_1bc7, 0x4ec2_e9ee_4727_b237,
         ],
     ),
     (
         "../../../../fonts/jetbrains-mono/JetBrainsMono-Variable.ttf",
         [
             0x9c97_f0e3_3d5e_cce8, 0x352d_2e48_54f7_b343, 0x64dc_2f31_b9c6_a255, 0xe25c_2c23_15bc_37e1,
-            0xba4c_cb69_d2fb_2746, 0xdc18_958e_4c59_f6ce, 0xc31d_3c53_6ce4_9227, 0xc260_dc10_1855_feaf,
+            0xba4c_cb69_d2fb_2746, 0xf3e8_6e7c_91f9_0179, 0xc31d_3c53_6ce4_9227, 0xc260_dc10_1855_feaf,
         ],
     ),
     (
         "../../../../fonts/noto-sans/NotoSans-Variable.ttf",
         [
             0xfa20_d70d_27d7_d9cf, 0x29c2_744d_c937_999d, 0x323a_0bda_0a02_4e63, 0x442f_7e0c_746e_28de,
-            0x0e00_f52c_8b53_4c7b, 0xa5ae_8b40_ab95_af95, 0x3e15_11bc_438b_eca3, 0x924a_a9da_3713_9e08,
+            0x0e00_f52c_8b53_4c7b, 0xa2fa_c7ee_9544_b3e4, 0x3e15_11bc_438b_eca3, 0x04fb_d9bd_f8ef_f3d8,
         ],
     ),
     (
         "tests/data/fontbidi_synth.ttf",
         [
             0xc834_63a6_3f7a_c3a5, 0x2937_3532_197c_879a, 0xc5c5_486a_b8ee_b14c, 0xdd64_8112_fdb4_d6ef,
-            0x9142_d642_81d7_1218, 0xf609_934a_38ea_e829, 0x8647_e0dd_2964_f1cc, 0x18d1_670f_bd29_443c,
+            0x9142_d642_81d7_1218, 0xf609_934a_38ea_e829, 0x8647_e0dd_2964_f1cc, 0x1667_ad85_be43_0324,
         ],
     ),
 ];

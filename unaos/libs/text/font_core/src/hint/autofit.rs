@@ -1,7 +1,7 @@
 //! The light auto-hinter: FreeType's "autofit" latin writing system in `FT_RENDER_MODE_LIGHT`, which is what
 //! Chromium on Linux gets for every TrueType face when fontconfig says `hintslight` (see [`super`]).
 //!
-//! Method (FreeType 2.13.2 `src/autofit`, `aflatin.c` / `afhints.c` / `afglobal.c`, reimplemented here; the
+//! Method (FreeType 2.15.0 `src/autofit`, `aflatin.c` / `afhints.c` / `afglobal.c`, reimplemented here; the
 //! per-script data — blue strings, reference characters, Unicode ranges, style order — is generated into
 //! `autofit_tables.rs` by `oracle/gen_autofit.py`):
 //!
@@ -22,7 +22,7 @@
 //!    zone, then stems positioned (the anchor stem centred with the 32/26/38 offsets, later stems relative to it,
 //!    widths kept unrounded — light mode never adjusts stem widths), serifs and lone edges interpolated, and
 //!    finally the outline's points: edge points to their edge, strong points interpolated between edges, weak
-//!    points (IUP-style) between touched neighbours. x is only scaled.
+//!    points (IUP-style) between touched neighbours. x is only scaled. A glyph with accents gets more: [`accents`].
 //!
 //! The CJK writing system (`afcjk.c`, both dimensions, light-mode stem nudging) serves `hani`, the Indic styles
 //! and the fallback. Not implemented (the honest ceiling): HarfBuzz's full shaping of blue characters (default
@@ -35,6 +35,8 @@ use super::fixed::{corner_is_flat, div_fix, msb, mul_div, mul_fix, pix_round};
 use super::{Outline, TAG_CONIC, TAG_CUBIC, TAG_ON};
 use crate::font::Outlines;
 use crate::Font;
+mod accents;
+
 use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -85,12 +87,16 @@ const PROP_SUB_TOP: u8 = 2;
 const PROP_NEUTRAL: u8 = 4;
 const PROP_X_HEIGHT: u8 = 8;
 const PROP_LONG: u8 = 16;
+const PROP_CAPITAL_BOTTOM: u8 = 32;
+const PROP_SMALL_BOTTOM: u8 = 64;
 
 const BLUE_ACTIVE: u32 = 1 << 0;
 const BLUE_TOP: u32 = 1 << 1;
 const BLUE_SUB_TOP: u32 = 1 << 2;
 const BLUE_NEUTRAL: u32 = 1 << 3;
 const BLUE_ADJUSTMENT: u32 = 1 << 4;
+const BLUE_BOTTOM: u32 = 1 << 5;
+const BLUE_BOTTOM_SMALL: u32 = 1 << 6;
 
 const DIR_NONE: i8 = 4;
 const DIR_RIGHT: i8 = 1;
@@ -105,11 +111,14 @@ const FLAG_TOUCH_X: u16 = 1 << 2;
 const FLAG_TOUCH_Y: u16 = 1 << 3;
 const FLAG_WEAK: u16 = 1 << 4;
 const FLAG_NEAR: u16 = 1 << 5;
+/// Of a contour the hinter leaves alone (a stretched tilde).
+const FLAG_IGNORE: u16 = 1 << 6;
 
 const EDGE_ROUND: u8 = 1 << 0;
 const EDGE_SERIF: u8 = 1 << 1;
 const EDGE_DONE: u8 = 1 << 2;
 const EDGE_NEUTRAL: u8 = 1 << 3;
+const EDGE_NO_BLUE: u8 = 1 << 4;
 
 const HORZ: usize = 0;
 const VERT: usize = 1;
@@ -150,6 +159,8 @@ struct LatinMetrics {
     upem: i64,
     style: usize,
     axis: [LatinAxis; 2],
+    /// (glyph, flags) of the glyphs with accents, by glyph.
+    accents: Vec<(u16, u16)>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -234,6 +245,8 @@ struct AxisHints {
 struct Hints {
     points: Vec<Point>,
     contours: Vec<usize>,
+    /// The contours' (lowest, highest) y, when the accents were last looked at.
+    extent: Vec<(i64, i64)>,
     axis: [AxisHints; 2],
     x_scale: i64,
     y_scale: i64,
@@ -437,11 +450,14 @@ impl AutoHinter {
                 h.y_delta = m.axis[VERT].delta;
                 h.reload(&o);
                 let top_to_bottom = SCRIPTS[STYLES[style].script].top_to_bottom;
+                let accents = m.accents.binary_search_by_key(&gid, |a| a.0).map_or(0, |i| m.accents[i].1);
                 // AF_HINTS_DO_VERTICAL only: light mode disables horizontal hinting.
+                h.tildes(accents);
                 h.compute_segments(VERT);
                 let widths = m.axis[VERT].widths.clone();
                 h.link_segments(&widths, VERT);
                 h.compute_edges(VERT, m.axis[VERT].edge_distance_threshold, top_to_bottom);
+                let accent_height = h.ignore_blues(accents, m);
                 if !nonbase {
                     h.compute_blue_edges(m);
                 }
@@ -449,6 +465,7 @@ impl AutoHinter {
                 h.align_edge_points(VERT);
                 h.align_strong_points(VERT);
                 h.align_weak_points(VERT);
+                h.separate(accents, accent_height);
                 for (i, p) in h.points.iter().enumerate() {
                     o.points[i] = (p.x, p.y);
                 }
@@ -502,8 +519,8 @@ impl StyleWork {
     }
 }
 
-/// `af_shaper_get_coverage`: glyphs reachable through the style's GSUB lookups (all features of the script
-/// for a default style, the style's features otherwise) join the style when still unassigned.
+/// `af_shaper_get_coverage`: glyphs reachable through the style's GSUB lookups join the style when still unassigned: what the
+/// style's features can give, or for a default style what all features of the script make of the glyphs it already has.
 fn gsub_coverage(font: &Font, style: usize, styles: &mut [u16], default_script: bool, work: &Work) {
     let Some(gsub) = font.gsub else { return };
     let t = &gsub.0;
@@ -522,7 +539,16 @@ fn gsub_coverage(font: &Font, style: usize, styles: &mut [u16], default_script: 
     if lookups.is_empty() {
         return;
     }
-    let mut glyphs = super::coverage::gsub_outputs_in(t, &lookups, work).sorted();
+    let mut glyphs = if st.coverage == Coverage::Default {
+        let mut own = crate::budget::Ids::new();
+        for (g, _) in styles.iter().enumerate().filter(|(_, &s)| s & STYLE_MASK == style as u16) {
+            own.insert(g as u16);
+        }
+        super::coverage::gsub_closure_in(t, &lookups, &mut own, work);
+        own.sorted()
+    } else {
+        super::coverage::gsub_outputs_in(t, &lookups, work).sorted()
+    };
     if st.coverage != Coverage::Default {
         // only if the feature substitutes at least one blue character
         let found = st.blues.iter().any(|(s, _)| {
@@ -615,7 +641,7 @@ fn chars_of(s: &str) -> impl Iterator<Item = Option<char>> + '_ {
 }
 
 fn latin_metrics_init(font: &Font, style: usize, upem: i64, mapped: bool) -> Option<LatinMetrics> {
-    let mut m = LatinMetrics { upem, style, axis: [LatinAxis::default(), LatinAxis::default()] };
+    let mut m = LatinMetrics { upem, style, axis: [LatinAxis::default(), LatinAxis::default()], accents: Vec::new() };
     if !mapped {
         // FT_Select_Charmap failed: metrics stay empty, which in FreeType still "succeeds" with no blues → fails.
         return None;
@@ -625,6 +651,7 @@ fn latin_metrics_init(font: &Font, style: usize, upem: i64, mapped: bool) -> Opt
     if !init_blues(font, &mut m, work) {
         return None;
     }
+    m.accents = accents::accent_map(font, style, &work.steps);
     Some(m)
 }
 
@@ -1008,6 +1035,12 @@ fn init_blues(font: &Font, m: &mut LatinMetrics, work: &StyleWork) -> bool {
         }
         if props & PROP_X_HEIGHT != 0 {
             b.flags |= BLUE_ADJUSTMENT;
+        }
+        if props & PROP_CAPITAL_BOTTOM != 0 {
+            b.flags |= BLUE_BOTTOM;
+        }
+        if props & PROP_SMALL_BOTTOM != 0 {
+            b.flags |= BLUE_BOTTOM_SMALL;
         }
         blues.push(b);
     }
@@ -1393,7 +1426,7 @@ impl Hints {
             let (mut p_min_flags, mut p_max_flags) = (min_flags, max_flags);
             let (mut p_min_on, mut p_max_on) = (min_on, max_on);
             let mut seg: Option<usize> = None;
-            if pts[last].out_dir.abs() == major_dir && pts[point].out_dir.abs() == major_dir {
+            if pts[point].flags & FLAG_IGNORE == 0 && pts[last].out_dir.abs() == major_dir && pts[point].out_dir.abs() == major_dir {
                 last = point;
                 loop {
                     point = pts[point].prev;
@@ -1426,10 +1459,11 @@ impl Hints {
                         min_on = min_on.min(v);
                         max_on = max_on.max(v);
                     }
-                    if pts[point].out_dir != segment_dir || point == last {
+                    let ignored = pts[point].flags & FLAG_IGNORE != 0;
+                    if ignored || pts[point].out_dir != segment_dir || point == last {
                         let s = seg.unwrap();
                         let same_point = match prev_seg {
-                            Some(ps) => segs[s].first == segs[ps].last,
+                            Some(ps) => !ignored && segs[s].first == segs[ps].last,
                             None => false,
                         };
                         if !same_point {
@@ -1539,7 +1573,7 @@ impl Hints {
                     }
                     passed = true;
                 }
-                if !on_edge && (pts[point].out_dir.abs() == major_dir || point == pts[point].prev) {
+                if pts[point].flags & FLAG_IGNORE == 0 && !on_edge && (pts[point].out_dir.abs() == major_dir || point == pts[point].prev) {
                     if segs.len() > 1000 {
                         self.axis[dim].segments.clear();
                         return;
@@ -1827,7 +1861,7 @@ impl Hints {
         let scale = latin.scale;
         let ax = &mut self.axis[VERT];
         let major = ax.major_dir;
-        for edge in ax.edges.iter_mut() {
+        for edge in ax.edges.iter_mut().filter(|e| e.flags & EDGE_NO_BLUE == 0) {
             let mut best: Option<(usize, bool)> = None;
             let mut best_is_neutral = false;
             let mut best_dist = mul_fix(m.upem / 40, scale);
@@ -1876,7 +1910,13 @@ impl Hints {
         let top_to_bottom = dim == VERT && top_to_bottom;
         let blues = &m.axis[VERT].blues;
         let fit = |b: (usize, bool)| if b.1 { blues[b.0].shoot.fit } else { blues[b.0].rf.fit };
-        let edges = &mut self.axis[dim].edges;
+        let AxisHints { segments, edges, .. } = &mut self.axis[dim];
+        let pts = &self.points;
+        // The reach of an edge along its line, by the ends of its first and last segments.
+        let reach = |e: &Edge| {
+            let v = [segments[e.first].first, segments[e.first].last, segments[e.last].first, segments[e.last].last].map(|p| pts[p].v);
+            v.iter().fold((i64::MAX, i64::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)))
+        };
         let n = edges.len();
         let mut anchor: Option<usize> = None;
         let mut has_serifs = 0;
@@ -2013,6 +2053,15 @@ impl Hints {
                 let mut delta = 1000i64;
                 if let Some(s) = edges[e].serif {
                     delta = (edges[s].opos - edges[e].opos).abs();
+                    // Another edge between the two over the same stretch: no serif, but an accent close to its letter.
+                    let (bottom, top) = if edges[s].opos < edges[e].opos { (s, e) } else { (e, s) };
+                    if delta < 64 + 32 {
+                        let (a, b) = (reach(&edges[bottom]), reach(&edges[top]));
+                        let (lo, hi) = (a.0.min(b.0), a.1.max(b.1));
+                        if (bottom + 1..top).any(|k| matches!(reach(&edges[k]), (l, h) if !(h < lo || l > hi))) {
+                            continue;
+                        }
+                    }
                 }
                 if delta < 64 + 16 {
                     let s = edges[e].serif.unwrap();

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """FONTHINT (SR62): generate src/hint/autofit_tables.rs — the script / style / blue-string / Unicode-range DATA
-the light autohinter needs, read from a FreeType 2.13.2 source tree (src/autofit/{afblue.dat,afscript.h,
-afranges.c,afstyles.h}). Only data crosses over (character strings, code-point ranges, style order); the algorithm
-is font_core's own Rust (src/hint/autofit.rs). Usage:
+the light autohinter needs, read from a FreeType 2.15.0 source tree (src/autofit/{afblue.dat,afscript.h,
+afranges.c,afstyles.h,afadjust.[ch]}). Only data crosses over (character strings, code-point ranges, style order,
+which characters carry which accents); the algorithm is font_core's own Rust (src/hint/autofit.rs). Usage:
 
     gen_autofit.py <freetype2-source-root> > src/hint/autofit_tables.rs
 
-The source used is the `freetype2/` tree of the freetype-sys 0.24.0 crate (FreeType 2.13.2); see oracle/vectors.txt.
+The source used is the freetype-2.15.0 release archive; see oracle/vectors.txt.
 """
 import re, sys, os
 
@@ -51,6 +51,7 @@ for line in dat:
             cur = t; stringsets[cur] = []
 props = {'AF_BLUE_PROPERTY_LATIN_TOP': 1, 'AF_BLUE_PROPERTY_LATIN_SUB_TOP': 2, 'AF_BLUE_PROPERTY_LATIN_NEUTRAL': 4,
          'AF_BLUE_PROPERTY_LATIN_X_HEIGHT': 8, 'AF_BLUE_PROPERTY_LATIN_LONG': 16,
+         'AF_BLUE_PROPERTY_LATIN_CAPITAL_BOTTOM': 32, 'AF_BLUE_PROPERTY_LATIN_SMALL_BOTTOM': 64,
          'AF_BLUE_PROPERTY_CJK_TOP': 1, 'AF_BLUE_PROPERTY_CJK_HORIZ': 2, 'AF_BLUE_PROPERTY_CJK_RIGHT': 1}
 sets = {}
 for name, recs in stringsets.items():
@@ -107,29 +108,60 @@ for m in tok:
     else:
         styles.append((m.group(5), m.group(6), m.group(7), m.group(8), m.group(9)))
 
-# HarfBuzz script -> OpenType script tags (hb_ot_tags_from_script_and_language, the cases the table needs)
-hb2ot = {'HB_SCRIPT_LATIN': ['latn'], 'HB_SCRIPT_CYRILLIC': ['cyrl'], 'HB_SCRIPT_GREEK': ['grek'],
-         'HB_SCRIPT_HEBREW': ['hebr'], 'HB_SCRIPT_ARABIC': ['arab'], 'HB_SCRIPT_THAI': ['thai'],
-         'HB_SCRIPT_ARMENIAN': ['armn'], 'HB_SCRIPT_GEORGIAN': ['geor'], 'HB_SCRIPT_DEVANAGARI': ['dev2', 'deva'],
-         'HB_SCRIPT_BENGALI': ['bng2', 'beng'], 'HB_SCRIPT_GUJARATI': ['gjr2', 'gujr'], 'HB_SCRIPT_GURMUKHI': ['gur2', 'guru'],
-         'HB_SCRIPT_KANNADA': ['knd2', 'knda'], 'HB_SCRIPT_MALAYALAM': ['mlm2', 'mlym'], 'HB_SCRIPT_TAMIL': ['tml2', 'taml'],
-         'HB_SCRIPT_TELUGU': ['tel2', 'telu'], 'HB_SCRIPT_ORIYA': ['ory2', 'orya'], 'HB_SCRIPT_MYANMAR': ['mym2', 'mymr'],
-         'HB_SCRIPT_KHMER': ['khmr'], 'HB_SCRIPT_LAO': ['lao '], 'HB_SCRIPT_HAN': ['hani'], 'HB_SCRIPT_ETHIOPIC': ['ethi'],
-         'HB_SCRIPT_SINHALA': ['sinh'], 'HB_SCRIPT_TIBETAN': ['tibt'], 'HB_SCRIPT_MONGOLIAN': ['mong']}
+# ---- afadjust.[ch]: the accents database. FreeType finds an entry by binary search; one that stands out of order
+# (U+0051 in 2.15.0) is never found, so it has no flags there and none here.
+adjh = strip_c_comments(open(os.path.join(af, 'afadjust.h'), encoding='utf-8').read())
+adjf = {n: int(v, 16) for n, v in re.findall(r'#define\s+(AF_\w+)\s+(0x[0-9A-Fa-f]+)', adjh)}
+adjc = strip_c_comments(open(os.path.join(af, 'afadjust.c'), encoding='utf-8').read())
+adjc = re.sub(r'^#if 0\n.*?^#endif', '', adjc, flags=re.S | re.M)  # entries FreeType itself leaves out
+adjc = adjc[adjc.index('adjustment_database[]'):]
+adjc = adjc[:adjc.index('};')]
+adj = [(int(c, 16), sum({adjf[t] for t in re.findall(r'AF_\w+', f)}))
+       for c, f in re.findall(r'\{\s*(0x[0-9A-Fa-f]+)\s*,\s*([^}]*)\}', adjc)]
+
+def adj_found(cp):
+    lo, hi = 0, len(adj) - 1
+    while hi >= lo:
+        mid = (lo + hi) // 2
+        if adj[mid][0] < cp:
+            lo = mid + 1
+        elif adj[mid][0] > cp:
+            hi = mid - 1
+        else:
+            return True
+    return False
+
+adj = [(c, f if adj_found(c) else 0) for c, f in adj]
+
+# HarfBuzz script -> OpenType script tags, in its order (hb_ot_tags_from_script_and_language): the third and second Indic
+# shaping tags before the first, else the ISO 15924 code in lower case. HB_SCRIPT_INVALID gives only DFLT, which is left out.
+hb2ot = {'HB_SCRIPT_MYANMAR': ['mym2', 'mymr'], 'HB_SCRIPT_LAO': ['lao '], 'HB_SCRIPT_NKO': ['nko '], 'HB_SCRIPT_VAI': ['vai '],
+         'HB_SCRIPT_INVALID': []}
+for name, new, old in [('BENGALI', 'bng', 'beng'), ('DEVANAGARI', 'dev', 'deva'), ('GUJARATI', 'gjr', 'gujr'),
+                       ('GURMUKHI', 'gur', 'guru'), ('KANNADA', 'knd', 'knda'), ('MALAYALAM', 'mlm', 'mlym'),
+                       ('ORIYA', 'ory', 'orya'), ('TAMIL', 'tml', 'taml'), ('TELUGU', 'tel', 'telu')]:
+    hb2ot['HB_SCRIPT_' + name] = [new + '3', new + '2', old]
+for name, tag in [w.split(':') for w in """ADLAM:adlm ARABIC:arab ARMENIAN:armn AVESTAN:avst BAMUM:bamu BUHID:buhd
+        CANADIAN_SYLLABICS:cans CARIAN:cari CHAKMA:cakm CHEROKEE:cher COPTIC:copt CYPRIOT:cprt CYRILLIC:cyrl DESERET:dsrt
+        ETHIOPIC:ethi GEORGIAN:geor GLAGOLITIC:glag GOTHIC:goth GREEK:grek HAN:hani HANIFI_ROHINGYA:rohg HEBREW:hebr
+        KAYAH_LI:kali KHMER:khmr LATIN:latn LIMBU:limb LISU:lisu MEDEFAIDRIN:medf MONGOLIAN:mong OLD_TURKIC:orkh OL_CHIKI:olck
+        OSAGE:osge OSMANYA:osma SAURASHTRA:saur SHAVIAN:shaw SINHALA:sinh SUNDANESE:sund SYLOTI_NAGRI:sylo TAI_VIET:tavt
+        THAI:thai TIBETAN:tibt TIFINAGH:tfng""".split()]:
+    hb2ot['HB_SCRIPT_' + name] = [tag]
 
 def rs(s):
     return '"' + s.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 o = []
-o.append('// @generated by oracle/gen_autofit.py from FreeType 2.13.2 src/autofit (afblue.dat, afscript.h, afranges.c,')
-o.append('// afstyles.h): DATA only — blue strings, standard characters, Unicode ranges, style order. Do not edit.')
+o.append('// @generated by oracle/gen_autofit.py from FreeType 2.15.0 src/autofit (afblue.dat, afscript.h, afranges.c,')
+o.append('// afstyles.h, afadjust.c): DATA only — blue strings, standard characters, Unicode ranges, style order, accents. Do not edit.')
 o.append('#![allow(clippy::all)]')
 o.append('use super::autofit::{Coverage, ScriptRec, StyleRec, WritingSystem};')
 o.append('')
 o.append('pub static SCRIPTS: &[ScriptRec] = &[')
 for s, S, hb, ttb, std in scripts:
     rb = ranges.get((s, False), []); nb = ranges.get((s, True), [])
-    tags = hb2ot.get(hb, [])
+    tags = hb2ot[hb]
     o.append(f'    ScriptRec {{ name: {rs(s)}, top_to_bottom: {str(ttb).lower()}, standard: {rs(std)}, ot_tags: &[{", ".join(rs(t) for t in tags)}],')
     o.append(f'        ranges: &[{", ".join(f"(0x{a:04X}, 0x{b:04X})" for a, b in rb)}],')
     o.append(f'        nonbase: &[{", ".join(f"(0x{a:04X}, 0x{b:04X})" for a, b in nb)}] }},')
@@ -149,4 +181,9 @@ o.append(f'pub const STYLE_NONE_DFLT: usize = {idx["none_dflt"]};')
 o.append(f'pub const SCRIPT_LATN: usize = {script_index["LATN"]};')
 o.append('/// AF_STYLE_FALLBACK with AF_CONFIG_OPTION_CJK (FreeType\'s default build): uncovered glyphs are hinted as hani.')
 o.append(f'pub const STYLE_FALLBACK: usize = {idx["hani_dflt"]};')
+o.append('/// `adjustment_database` of afadjust.c: characters with accents, and the ADJUST_/IGNORE_ flags of `accents.rs`.')
+o.append('pub static ACCENTS: &[(u16, u16)] = &[')
+for i in range(0, len(adj), 8):
+    o.append('    ' + ' '.join(f'(0x{c:04X}, 0x{f:X}),' for c, f in adj[i:i + 8]))
+o.append('];')
 print('\n'.join(o))

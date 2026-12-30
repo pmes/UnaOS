@@ -1,7 +1,7 @@
 //! FONTHINT (SR62) M2: FreeType as the per-glyph oracle for `Hinting::Slight`.
 //!
 //! For every installed TrueType face of the corpus, every glyph the cmap gives for printable ASCII, Latin-1,
-//! Greek, Cyrillic and Hebrew, at 12 / 16 / 24 px: FreeType 2.13.2 (freetype-py, `oracle/ft_hint_oracle.py`)
+//! Greek, Cyrillic and Hebrew, at 12 / 16 / 24 px: FreeType 2.15.0 (freetype-py, `oracle/ft_hint_oracle.py`)
 //! loads the glyph with `FT_LOAD_TARGET_LIGHT` — what Chromium's Skia asks for under fontconfig `hintslight` —
 //! and font_core's auto-hinter hints the same glyph. Reported per face and size:
 //!
@@ -13,7 +13,8 @@
 //!   rasterizer against FreeType's gray rasterizer on the SAME points — curve flattening and cell arithmetic differ
 //!   by a few levels, which is why they trail the point column; Chromium itself draws hinted paths with Skia.
 //!
-//! `FONTHINT_FULL=1` runs every glyph of every cmap instead of the script sample.
+//! `FONTHINT_FULL=1` runs every glyph of every face, encoded or not, instead of the script sample; points only; `FONTHINT_FACE=<face substring>` only the
+//! faces so named, or the font file at that absolute path.
 //!
 //! SKIPs (passes) when python3 + freetype-py are missing. `FONTHINT_DUMP=<face substring>:<gid>:<size>` prints one
 //! glyph's points side by side.
@@ -64,28 +65,23 @@ pub const SIZES: [f32; 3] = [12.0, 16.0, 24.0];
 
 pub fn corpus_chars() -> Vec<char> {
     let mut v = Vec::new();
-    let full = std::env::var("FONTHINT_FULL").is_ok();
-    let ranges: &[(u32, u32)] = if full {
-        &[(0x20, 0x10FFFF)]
-    } else {
-        &[
-            (0x21, 0x7E),
-            (0xA1, 0xFF),
-            (0x386, 0x3CE),
-            (0x400, 0x45F),
-            (0x5D0, 0x5EA),
-            (0x621, 0x64A),
-            (0xE01, 0xE3A),
-            (0x531, 0x556),   // Armenian
-            (0x905, 0x939),   // Devanagari
-            (0x10D0, 0x10F0), // Georgian
-            (0x2010, 0x2027), // punctuation (latn)
-            (0x2190, 0x21FF), // arrows: no script — FreeType's fallback style (hani, CJK writing system)
-            (0x2200, 0x22FF), // math operators (fallback)
-            (0x3041, 0x3096), // hiragana (hani)
-            (0x4E00, 0x4E3F), // CJK ideographs (hani)
-        ]
-    };
+    let ranges: &[(u32, u32)] = &[
+        (0x21, 0x7E),
+        (0xA1, 0xFF),
+        (0x386, 0x3CE),
+        (0x400, 0x45F),
+        (0x5D0, 0x5EA),
+        (0x621, 0x64A),
+        (0xE01, 0xE3A),
+        (0x531, 0x556),   // Armenian
+        (0x905, 0x939),   // Devanagari
+        (0x10D0, 0x10F0), // Georgian
+        (0x2010, 0x2027), // punctuation (latn)
+        (0x2190, 0x21FF), // arrows: no script — FreeType's fallback style (hani, CJK writing system)
+        (0x2200, 0x22FF), // math operators (fallback)
+        (0x3041, 0x3096), // hiragana (hani)
+        (0x4E00, 0x4E3F), // CJK ideographs (hani)
+    ];
     for &r in ranges {
         for c in r.0..=r.1 {
             if let Some(ch) = char::from_u32(c) {
@@ -194,8 +190,12 @@ pub fn bitmap_diff(a: Option<&GlyphBitmap>, b: &FtGlyph) -> (u32, f64) {
 #[test]
 fn light_autohint_matches_freetype_per_glyph() {
     let chars = corpus_chars();
+    let full = std::env::var("FONTHINT_FULL").is_ok();
     let mut fonts = Vec::new();
-    for p in FACES {
+    let only = std::env::var("FONTHINT_FACE").unwrap_or_default();
+    let named = [only.as_str()];
+    let faces = if only.starts_with('/') { &named[..] } else { FACES };
+    for p in faces.iter().filter(|p| p.contains(&only)) {
         if let Ok(d) = std::fs::read(p) {
             fonts.push((p.to_string(), d));
         }
@@ -208,13 +208,16 @@ fn light_autohint_matches_freetype_per_glyph() {
     for (p, d) in &fonts {
         let f = Font::parse(d).unwrap();
         let mut gids: Vec<u16> = chars.iter().map(|&c| f.glyph_index(c)).filter(|&g| g != 0).collect();
+        if full {
+            gids = (1..f.num_glyphs).collect();
+        }
         gids.sort();
         gids.dedup();
         for s in SIZES {
             jobs.push((p.clone(), s, gids.clone()));
         }
     }
-    let Some(ft) = freetype(&jobs, "light") else {
+    let Some(ft) = freetype(&jobs, if full { "points" } else { "light" }) else {
         common::test_fetch::skipped(&format!("python3 freetype-py not available"));
         return;
     };
@@ -240,8 +243,8 @@ fn light_autohint_matches_freetype_per_glyph() {
                 } else if std::env::var("FONTHINT_FAILS").map(|v| p.contains(&v)).unwrap_or(false) {
                     eprintln!("FAIL {} gid {g} size {size} style {} npts {}/{}", p, h.style_name(&f, g), o.points.len(), r.points.len());
                 }
-                let bm = rasterize_path_px(&o.to_path_26_6(), *size, 0.0, 0.0, RenderMode::Exact);
-                let (mx, mean) = bitmap_diff(bm.as_ref(), r);
+                let bm = if full { None } else { rasterize_path_px(&o.to_path_26_6(), *size, 0.0, 0.0, RenderMode::Exact) };
+                let (mx, mean) = if full { (u32::MAX, f64::MAX) } else { bitmap_diff(bm.as_ref(), r) };
                 if mx == 0 {
                     be += 1;
                 }

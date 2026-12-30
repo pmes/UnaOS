@@ -37,7 +37,7 @@ least four times the largest real need, and grows with what was asked for.
  a CFF DICT                   4,096 bytes                              not measured: no CFF face on the host but this crate's own
  variation axes, region axes  64                                       2
  a layout question outside    2^22                                     15 lookups
- auto-hinter, all styles      2^24                                     round 1: 148,019
+ auto-hinter, all styles      2^24                                     round 1: 148,019; with FreeType 2.15's closure 2,515,122
  auto-hinter, one style       2^23; its outlines 16 glyphs' budgets    round 1: 2,250 components, 2,753 points
  a reference letter becomes   64 glyphs                                -
  name strings decoded         2^20 bytes                               15,312
@@ -284,6 +284,8 @@ ot.rs, shape.rs positions                 i32 sums                              
 ot.rs propagate_attachments               marks x glyphs between                       running sums         by reading
 complex.rs would_substitute               subtables x rules, for each consonant        steps                T rules_asked_of_a_consonant
 hint/coverage.rs                          ranges over the same glyphs, nested lookups  sets + steps         T coverage_ranges
+hint/coverage.rs gsub_closure_in          contextual rules calling lookups, each round 8 deep, 12 rounds, steps  T a_closure_over_a_lookup
+hint/coverage.rs substitutes, hash_order  ranges over the same glyphs, clustered keys  2^17 pairs + steps  T substitutes_of_accented
 hint/coverage.rs apply_single             as Multiple substitution                     64 glyphs            T a_reference_letter
 hint/autofit.rs reference outlines        letters x components                         per style            (same budget)
 hint/autofit.rs segments                  1,000 a dimension (was there)                loops are n^2; the CJK innermost loop runs once a pair   by reading

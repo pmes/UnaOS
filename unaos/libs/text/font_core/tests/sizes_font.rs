@@ -305,6 +305,37 @@ fn coverage_ranges_over_the_same_glyphs_are_bounded() {
     });
 }
 
+/// SR10836: the styles' closure over a lookup that calls itself 200 times, 8 deep.
+#[test]
+fn a_closure_over_a_lookup_that_calls_itself_is_bounded() {
+    let make = || {
+        const R: usize = 200;
+        let st = [w(&[3, 1, R as u16, 8 + 4 * R as u16]), w(&[0, 0]).repeat(R), w(&[1, 1, 1])].concat();
+        sfnt(2, &[cmap(1, [65, 122, 1]), gsub_of(b"latn", b"liga", 1, &[0], 1, &[w(&[5, 0, 1, 8]), st].concat(), &[])])
+    };
+    within("a_closure_over_a_lookup_that_calls_itself_is_bounded", 2, 64, make, |b| {
+        let _ = AutoHinter::new(&Font::parse(b).unwrap());
+    });
+}
+
+/// SR10836: an accented letter's substitutes: 8,000 ranges over the same 32,767 glyphs.
+#[test]
+fn substitutes_of_accented_letters_are_bounded() {
+    let make = || {
+        const N: u16 = 8000;
+        let letters: Vec<[u32; 3]> = (65..=122).map(|c| [c, c, 1]).collect();
+        let [a, b] = glyf(&[], &triangle());
+        let st = [w(&[1, 6, 1]), w(&[2, N]), w(&[0, 0x7FFE, 0]).repeat(N as usize)].concat();
+        sfnt(2, &[cmap12(&letters), a, b, gsub_of(b"latn", b"liga", 1, &[0], 1, &[w(&[1, 0, 1, 8]), st].concat(), &[])])
+    };
+    within("substitutes_of_accented_letters_are_bounded", 2, 256, make, |b| {
+        let f = Font::parse(b).unwrap();
+        let mut h = AutoHinter::new(&f);
+        assert_eq!(h.style_name(&f, 1), "latn_dflt");
+        let _ = h.hint(&f, 1, 16.0);
+    });
+}
+
 /// SR10616: a reference letter of the small capitals style becomes a thousand glyphs, three times over.
 #[test]
 fn a_reference_letter_does_not_become_a_billion_glyphs() {

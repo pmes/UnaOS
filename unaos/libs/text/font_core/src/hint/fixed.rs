@@ -1,4 +1,4 @@
-//! FreeType's fixed-point arithmetic, bit-exact (FreeType 2.13 `ftcalc.c`, 64-bit build): the hinters must round
+//! FreeType's fixed-point arithmetic, bit-exact (FreeType 2.15.0 `ftcalc.c`, 64-bit build): the hinters must round
 //! exactly as the reference does or points land one 1/64 px off and the per-glyph oracle stops matching.
 
 /// `FT_MulFix`: (a·b + 0x8000 + sign) >> 16 on 32-bit operands (the x86-64 inline form, identical to the C one).

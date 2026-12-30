@@ -1,5 +1,5 @@
 //! FONTHINT (SR62) KATs: FreeType's `FT_LOAD_TARGET_LIGHT` outlines, frozen by `oracle/gen_hint_kat.py` into
-//! `tests/data/hint_kat.tsv` (FreeType 2.13.2), must come out of font_core's hinters point for point in 26.6 —
+//! `tests/data/hint_kat.tsv` (FreeType 2.15.0), must come out of font_core's hinters point for point in 26.6 —
 //! the light auto-hinter's latin and CJK writing systems (DejaVu, Liberation, FreeSans with its OpenType-feature
 //! styles, WenQuanYi), the CJK fallback for symbols, and the Adobe CFF hint model (Loma). Each face is used only
 //! when the container's file has the sha256 the KAT was cut from (else that face SKIPs); the live, wide oracle is

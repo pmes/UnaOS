@@ -279,14 +279,14 @@ how = "generated tables"
 
 [[outside]]
 name = "FreeType (font_core hinter, ported)"
-pinned = "2.13.2"
+pinned = "2.15.0"
 latest = "2.15.0"
 file = "unaos/libs/text/font_core/src/hint/mod.rs"
-at = "derived from FreeType 2.13.2"
+at = "derived from FreeType 2.15.0"
 read = "https://github.com/freetype/freetype.git"
 probe = "tags"
 match = 'VER-(\d+-\d+-\d+)'
-how = "the source the hinter is a port of; its tables are generated from the freetype-sys crate, by SHA-256"
+how = "the source the hinter is a port of; its tables are generated from the release's archive, by SHA-256"
 
 [[outside]]
 name = "Mozilla root certificates (certifi)"

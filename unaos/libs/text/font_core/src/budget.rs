@@ -352,6 +352,9 @@ pub(crate) const STYLE: u64 = 1 << 23;
 /// Glyphs one blue character may become under a style's feature.
 pub(crate) const CLUSTER: usize = 64;
 
+/// Substitutions the auto-hinter follows from accented letters in one script (the corpus's faces have under 2^15).
+pub(crate) const SUBSTITUTES: usize = 1 << 17;
+
 /// Bytes of name strings decoded from one `name` table: its string storage is addressed by 16 bits, and this is 16 times that.
 pub(crate) const NAME_BYTES: u64 = 1 << 20;
 
@@ -390,6 +393,13 @@ impl Ids {
             Some(w) => w >> (id % 64) & 1 != 0,
             None => self.few.contains(&id),
         }
+    }
+    pub fn len(&self) -> usize {
+        if self.bits.is_empty() { self.few.len() } else { self.bits.iter().map(|w| w.count_ones() as usize).sum() }
+    }
+    pub fn iter(&self) -> impl Iterator<Item = u16> + '_ {
+        let bits = self.bits.iter().enumerate().flat_map(|(i, &w)| (0..64).filter(move |b| w >> b & 1 != 0).map(move |b| (64 * i + b) as u16));
+        self.few.iter().copied().filter(|_| self.bits.is_empty()).chain(bits)
     }
     /// The ids, ascending.
     pub fn sorted(mut self) -> Vec<u16> {
