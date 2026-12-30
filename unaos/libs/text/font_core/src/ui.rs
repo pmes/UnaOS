@@ -513,8 +513,13 @@ impl<'a> Engine<'a> {
     /// REGULAR instance at that size (`opsz` from the size, `wght` as loaded), so `MVAR` follows the optical size
     /// while a bold or heavier run never makes its line a different height.
     pub fn line_metrics(&self, role: Role, size: f32) -> Option<(f32, f32, f32)> {
-        let p = self.primary(role, false)?;
-        let [a, d, g] = self.answer(1, p, 0, Some(&Style::new(role, false, size)), ITEM, &metrics);
+        self.style_metrics(&Style::new(role, false, size))
+    }
+
+    /// [`Engine::line_metrics`] of the face and instance `style` draws with.
+    pub fn style_metrics(&self, style: &Style) -> Option<(f32, f32, f32)> {
+        let (p, size) = (self.primary(style.role, style.bold)?, style.size);
+        let [a, d, g] = self.answer(1, p, 0, Some(style), ITEM, &metrics);
         let s = size / self.slots[p].font.units_per_em.max(1) as f32;
         Some((a * s, -d * s, (a - d + g) * s))
     }

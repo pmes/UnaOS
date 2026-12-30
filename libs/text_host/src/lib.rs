@@ -72,7 +72,15 @@ pub struct Metrics {
 }
 
 impl Face {
+    /// Read from the font one time a face and thread (FONTSIZE, SR10610): an instance reads its variation tables for them, and a face
+    /// without an x-height the outline of its `x`, and layout asks at every run.
     pub fn metrics(&self) -> Metrics {
+        thread_local! {
+            static READ: std::cell::RefCell<HashMap<u32, Metrics>> = std::cell::RefCell::new(HashMap::new());
+        }
+        READ.with(|r| *r.borrow_mut().entry(self.id).or_insert_with(|| self.read_metrics()))
+    }
+    fn read_metrics(&self) -> Metrics {
         let f = &self.font;
         let (a, d, g) = f.line_metrics();
         let glyph_top =

@@ -3,7 +3,7 @@ memory, and its bound. Read at 48f9cd707, cured on exec-fontsize. "steps" are pa
 that is spent ends the walk. T = the test in tests/sizes_font.rs, red on 48f9cd707 (hang past 2 s, abort at the ceiling, or
 panic) and green here; "by reading" = no test of its own.
 
-BUDGETS (round 3)             value                                    largest real need, share of the budget (a)
+BUDGETS (round 4)             value                                    largest real need, share of the budget (a)
 One currency, the step; what each kind of work pays is in budget.rs, set from the times in softfloat/timing.txt. Each budget is at
 least four times the largest real need, and grows with what was asked for.
  components, one glyph        1,024 records                            2.7% (28)
@@ -15,8 +15,14 @@ least four times the largest real need, and grows with what was asked for.
                               32 ems left and right, 16 up and down;   2^26 is memory, not time: four times that box up to 1,180 px,
                               at most 2^26 px                          the box itself up to 2,450 px
  one advance or metric        400,000 steps                            23.8% (InterVariable without its HVAR; 0.1% with it)
- new glyphs of one line       4 glyphs + (800,000 + 10,000 px          6 glyphs 14.1%, 60 20.8%, 1,000 16.2%, 4,000 16.4%, every
-                              + 96 px^2) a character                   glyph another one; a strip painter's rows share one
+ new glyphs of one line       4 glyphs + (3,200,000 + 20,000 px        6 glyphs 8.6%, 60 7.9%, 1,000 6.1%, 4,000 6.1%, every
+                              + 96 px^2) a character                   glyph another one; a strip painter's rows share one.
+                                                                       Dense CJK, synthetic (b): 94 new glyphs 13.4% to 18.2%, 6 to 100 px
+ all new work of one frame    a caller's FrameBudget: 2^27 steps for   a page of 50 lines of 60 costly glyphs: two frames
+                              a desktop's frame, 2^30 for a layout or
+                              a paint of a host's document; twice as
+                              much after a frame that put something
+                              off, 4 times over (2^31) and 2 (2^32)
  shaping steps, one face      3,000,000 + 100,000 a character          1 character 8.6%, 6: 15.5%, 40: 13.8%, 200: 20.3%, 1,000: 19.6%,
   of one call                                                          4,000: 19.3%, 10,000: 22.0% (InterVariable without its HVAR)
  glyphs added, one call       2,048 + 16 a character                   6.4%
@@ -39,17 +45,33 @@ least four times the largest real need, and grows with what was asked for.
     up, and at its least; texts of 1 to 10,000 of a face's own characters; pages of them through ui::Engine at 13 to 200 px from a
     cache too small for them, after which no face has a strike. The kernel's text is 9 to 32 CSS px.
     NOT IN IT, for the host has none: a CJK face, an emoji face, a large CFF face, a Type 1 face in use.
+(b) tests/sizes_work.rs a_line_of_dense_glyphs_has_four_times_its_need, from the format and not from a real face: 94 glyphs of thirty
+    strokes that cross the em box, 660 points, half of them on curves, three gvar tuples that move every point, advances in HVAR.
+    Without HVAR such a face's advance costs 200,000 steps, half an ITEM, and shaping has 100,000 a character: a dense variable CJK
+    face that leaves HVAR out would go over its shaping budget (QUEUE FONTSIZE-DENSEHVAR).
 
-PAID ONCE (round 3; src/trust.rs, tests/sizes_work.rs a_hostile_line_is_paid_for_once, a_face_with_too_many_strikes_is_out,
-a_sound_face_keeps_its_trust)
- A glyph or a text past a budget is a STRIKE of its face and is not tried again: the glyph is the missing glyph, the text goes to
- the next face of the chain. At 8 strikes (STRIKES) the face is out for as long as the engine lives and is not looked at again.
+WHAT IS REMEMBERED (src/trust.rs), and for how long. "Once" was the word of round 3; it did not hold (review F12, F13, F15).
+ A glyph, an advance, a metric or a text past a budget is a STRIKE of its face and is not tried again while the record stands: the
+ glyph is the missing glyph, the advance is hmtx's, the text goes to the next face of the chain, or without one is laid out character
+ by character. At 8 strikes (STRIKES) the face is out and is not looked at.
  A line is a strike too when its budget is spent, or when one face's bitmaps for it overflow the cache and are more than eight
- times the line's area or in several boxes past 16 em^2: every redraw would make them again. A face that has things past a quarter of a
- budget made again and again runs up a debt (2^28 steps) that drawing from the cache pays back; past it, it is out.
- Kept in ui::Engine (the kernel, AETHER.ELF), GlyphCache, and text_host's glyph cache. A list of strikes holds 8 at most.
- Left: a face that stays under a quarter of each budget and in boxes of real sizes, on a screen whose glyphs do not fit the cache,
- costs up to some 4 times the densest real face at each redraw. The hosts' shaping remembers texts (Aether's cache), not faces.
+ times the line's area or in several boxes past 16 em^2. A face that has things past a quarter of a budget made again runs up a debt;
+ past 2^28 steps and eight whole budgets of the thing it is out. A glyph drawn from the cache pays nothing back.
+ A record is forgotten 10 minutes (FORGET_MS) after its last new strike; a face put out again waits twice as long as before, up to 2^6
+ times. So a hostile face costs its strikes again after each wait: 10 minutes, then 20, 40 ... some eleven hours. The clock is the
+ caller's (Engine::set_now: AETHER.ELF, the hosts); the kernel gives none, and there the questions asked are the clock, 8 to the ms.
+ A heap with no room is no strike: nothing is drawn, nothing kept, Stats::no_room counts it, the next draw tries again.
+ Advances and line metrics are kept in the engine (16,384 of them), whoever asks. The hosts share one Book of records between glyphs
+ (text_host raster.rs), texts (line.rs, Aether fonts/shape.rs) and advances.
+ Left: the first making of anything is free of debt, so new costly things cost what they cost, and only a FrameBudget bounds their
+ sum; the kernel hands in none (QUEUE FONTSIZE-KERNEL). A face that stays under a quarter of each budget and in boxes of real sizes, on
+ a screen whose glyphs do not fit the cache, costs up to some 4 times the densest real face at each redraw.
+
+LONG RUNS OF MARKS (F18). layout_core hands Fonts::measure a whole word (lines.rs place_unit) and whole runs, and AETHER.ELF hands
+ those to Engine::measure uncut, so a word of 20,000 marks is one shaping call. The budget grows with it (100,000 steps a character), but
+ each mark's look back for its base grew with the run: its square. Now the marks between are passed in one step (ot.rs mark_to_base_or_lig,
+ `passed`): 20,000 marks of one, two or four kinds on Noto Sans take 0.5% to 0.6% of the budget, and no strike. Arabic joining looks both ways
+ only from a letter, so it is linear in the run (round 1's note that it was quadratic was wrong).
 
 FreeType and HarfBuzz hold hostile fonts by the same kind of counts; no figure here is copied from either.
 
@@ -70,6 +92,22 @@ SITES OF ROUND 2 (the review of b1cf9f9ca; W = the test in tests/sizes_work.rs, 
  F9  the shaping budget is in steps timed on the soft-float build
  F10 shape.rs fallback list             a budget for each face                              W a_face_does_not_starve_the_next
  Opening a face: tables and cmap subtables looked at 256, avar and DICT bounded; softfloat/timing.txt has the times.
+
+SITES OF ROUND 4 (the review of 76125c9c2; W = the test in tests/sizes_work.rs)
+ F12 ui.rs an advance at every cell      kept, and asked of the record first                W a_console_does_not_read_an_advance_again
+     ui.rs line_metrics, fit_size(_mean) the same; one budget for the three metrics
+     var.rs MVAR records                 65,535 passed over for each tag: each pays         by reading
+     text_host Face::metrics             read at every run of text: kept for each face      by reading
+ F13 trust.rs debt paid back by hits     time only                                          W hits_do_not_pay_back
+ F15 a frame's or a document's new work  FrameBudget                                        W a_frame_ends_on_its_budget; aether
+                                                                                            text_put_off_is_finished_by_ticks
+ F16 raster.rs, ui.rs, cache.rs, text_host   Refused::NoRoom beside Refused::Over           W no_room_is_not_a_strike
+     trust.rs until restart              ages out                                           W a_record_ages_out
+ F17 ot.rs marks renamed after a ligature    each pays                                      W relabelled_marks_are_paid_for
+ F18 ot.rs a mark's look back for its base   linear in the run                              W a_long_run_of_marks_is_no_strike
+ F19 ui.rs can_draw_ui_text, can_draw_console_text                                          W whether_latin_can_be_drawn
+ F21 budget.rs a line's budget           about one glyph's for each character               W a_line_of_dense_glyphs_has_four_times_its_need
+ raster.rs Rasterizer::new and signed_area have the form they had on 48f9cd707 (blank, empty when refused), so svg_core is as it was.
 
 SITES OF ROUND 1 (where a bound reads "steps", "components + points" or "raster budget", its value is the table's above)
 SITE                                      WAS                                          BOUND NOW
@@ -152,3 +190,17 @@ tests/sizes_fuzz.rs     optimised, 20,000 cases for each of five faces and 19,73
 Callers                 svg_core, pdf_core: their suites pass. text_host: 85 passed, 1 failed (db.rs
                         resolution_and_fallback_vs_fontconfig, the order of the host's own fontconfig list); the same failure with the
                         same lists on 48f9cd707. aether: type-checked, its tests not run.
+
+RUNS OF ROUND 4 (2026-12-29)
+The crate's suite       optimised, no network: 113 passed, 1 failed (coverage_integrates_to_the_outline_area, KATRASTERSHARE, as before),
+                        4 ignored. In it tests/sizes_work.rs 22 of 22 (2 ignored, run by hand; the_largest_real_use one edit earlier, before Engine::style_metrics) and tests/sizes_font.rs 21 of 21.
+                        The new tests of sizes_work.rs were not run on an older sha: they ask for what round 4 added.
+tests/shipped_same.rs   the hashes of the four tree faces and of the 295 host faces are those of 48f9cd707.
+tests/shipped_scripts.rs   298 files: the same hashes as b1cf9f9ca.
+tests/sizes_fuzz.rs     optimised, 20,000 cases for each of six faces, no panic, abort or case past 2 s (slowest 212 ms). Dev build not run.
+Callers                 svg_core, pdf_core: their suites pass. text_host: 85 passed, 1 failed (resolution_and_fallback_vs_fontconfig, as on
+                        48f9cd707). aether, the library's tests: 3,467 passed, 2 failed, 1 ignored; the two
+                        (audit_text_cjk_breaks_between_ideographs, line_break_facts_hyphen_and_cjk_across_boundary) fail on 48f9cd707
+                        too. AETHER.ELF: type-checked for x86_64, not run; aarch64 not checked.
+Kernel type check       x86_64 with wc, and the arm-pi-image leg, a placeholder for the user blob. Not run in a kernel or on a machine.
+kernelwall              34 findings, as many as on 48f9cd707. ledger-check: rc=1, no finding on SR10610 to SR10619.
