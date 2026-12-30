@@ -11,7 +11,7 @@ use std::path::PathBuf;
 #[test]
 fn chromium_oracle() {
     let (Ok(vec_dir), Ok(chrome)) = (std::env::var("SVGCORE_VECTORS"), std::env::var("SVGCORE_ORACLE_DIR")) else {
-        eprintln!("SKIP: set SVGCORE_VECTORS and SVGCORE_ORACLE_DIR to run the Chromium oracle");
+        common::test_fetch::skipped("set SVGCORE_VECTORS and SVGCORE_ORACLE_DIR to run the Chromium oracle");
         return;
     };
     let vec_dir = PathBuf::from(vec_dir);
@@ -38,8 +38,11 @@ fn chromium_oracle() {
             }
         }
         let shot = chrome.join(format!("{}.png", rel.replace('/', "__")));
-        let (Ok(svg_bytes), Ok(png)) = (std::fs::read(vec_dir.join(rel)), std::fs::read(&shot)) else { continue };
-        let Ok(cimg) = pixel_core::decode(&png) else { continue };
+        let (Ok(svg_bytes), Ok(png)) = (std::fs::read(vec_dir.join(rel)), std::fs::read(&shot)) else {
+            common::test_fetch::skipped(&format!("{rel}: its file or its screenshot is not here"));
+            continue;
+        };
+        let cimg = pixel_core::decode(&png).unwrap_or_else(|e| panic!("{rel}: its screenshot: {e:?}"));
         let crgb: Vec<u8> = cimg.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
         let ours = match svg_core::Svg::parse(&svg_bytes) {
             Ok(s) => s.render_rgba(w, h, &opts).unwrap_or_else(|_| vec![0; (w * h * 4) as usize]),

@@ -5,6 +5,8 @@
 //! start (the verb's and a queued one's); a synthetic volume is handed through the library (`Face::with_room`), never
 //! through an environment seam. The host's reader (`HostRoom`) finds the nearest existing ancestor without creating
 //! anything and reads the volume a symlink leads to.
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -172,6 +174,8 @@ fn striaexportfit_host_room_reads_the_landing_volume() {
         let (a, b) = (via.free().unwrap(), shm.free().unwrap());
         assert!(a.abs_diff(b) < 16 * 1024 * 1024, "read on the link's volume: {a} vs /dev/shm {b}");
         assert_ne!(via.costs(), fit_core::Costs { unit: 0, per_file_blocks: 0, write_margin: 0 });
+    } else {
+        test_fetch::skipped("there is no /dev/shm here");
     }
     std::fs::write(root.join("file"), b"x").unwrap();
     let under_file = HostRoom::of(&root.join("file").join("sub"));

@@ -3,6 +3,8 @@
 
 //! MATRIX-CARRY (LEDGER SR1918; Peter, R140: "should integrate with the file browser and be fully interactive"): Ctrl+C, Ctrl+X and Ctrl+V over real files in a
 //! temporary folder, by the messages a Surface sends. What the thread does with a file is held by handlers/matrix/src/carry.rs.
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -372,7 +374,7 @@ fn carry_to_another_disk_and_back() {
     let at = p.at("Box");
     let mounted = std::process::Command::new("mount").args(["-t", "tmpfs", "-o", "size=8m", "tmpfs"]).arg(&at).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
     if !mounted {
-        eprintln!("nothing can be mounted here, so nothing was tested");
+        test_fetch::skipped("nothing can be mounted here, so nothing was tested");
         return;
     }
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

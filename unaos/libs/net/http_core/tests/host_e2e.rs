@@ -6,7 +6,7 @@
 //!   followed with the cookie sent back, 307 keeping a POST body, a paced SSE stream arriving in pieces,
 //!   keep-alive reuse (one TCP connection for many requests), HEAD, and the refusals (foreign root, wrong name).
 //! * The same server in plain HTTP.
-//! * ONLINE (only with AETHER_TEST_FETCH=1, and skipped offline): the real api.anthropic.com — through the egress CA bundle it verifies and the
+//! * ONLINE (only with UNAOS_TEST_FETCH=1, and skipped offline): the real api.anthropic.com — through the egress CA bundle it verifies and the
 //!   Messages API answers 401 without a key; against the Mozilla bundle the egress gateway's re-terminated
 //!   chain is refused `cert-unknown-issuer` (or, on a clean path, verified and 401). And a CONNECT tunnel through
 //!   the session's HTTPS proxy to a public host.
@@ -30,7 +30,7 @@ fn have(cmd: &str, arg: &str) -> bool {
 
 fn pki(tag: &str) -> Option<PathBuf> {
     if !have("python3", "--version") || !have("openssl", "version") {
-        println!("HTTPCORE ORACLE SKIPPED: python3 and openssl are both needed");
+        common::test_fetch::skipped(&format!("HTTPCORE ORACLE: python3 and openssl are both needed"));
         return None;
     }
     let dir = std::env::temp_dir().join(format!("httpcore-{}-{tag}", std::process::id()));
@@ -290,7 +290,7 @@ fn online_api_anthropic_com() {
         return;
     }
     if online_target().is_none() {
-        println!("ONLINE SKIPPED: no DNS for api.anthropic.com");
+        common::test_fetch::skipped(&format!("ONLINE: no DNS for api.anthropic.com"));
         return;
     }
     let post = |trust: Trust| {
@@ -317,10 +317,11 @@ fn online_api_anthropic_com() {
             }
         }
     } else {
-        println!("mozilla leg skipped: system/trust/roots.pem not staged (tools/trust-bundle)");
+        common::test_fetch::skipped(&format!("mozilla leg skipped: system/trust/roots.pem not staged (tools/trust-bundle)"));
     }
     let egress = "/root/.ccr/ca-bundle.crt";
     if !Path::new(egress).exists() {
+        common::test_fetch::skipped("no egress CA bundle");
         return;
     }
     let (s, t) = post(Trust::PemFile(egress.into())).expect("verified through the egress CAs");
@@ -335,11 +336,12 @@ fn online_connect_proxy() {
         return;
     }
     let Ok(proxy) = std::env::var("HTTPS_PROXY") else {
-        println!("PROXY SKIPPED: no HTTPS_PROXY");
+        common::test_fetch::skipped(&format!("PROXY: no HTTPS_PROXY"));
         return;
     };
     let egress = "/root/.ccr/ca-bundle.crt";
     if !Path::new(egress).exists() {
+        common::test_fetch::skipped("no egress CA bundle");
         return;
     }
     let a = Agent::new(AgentConfig { trust: Trust::PemFile(egress.into()), proxy: ProxyMode::Fixed(proxy.clone()), ..Default::default() });
@@ -351,7 +353,7 @@ fn online_connect_proxy() {
             println!("CONNECT via {proxy}: status={s} bytes={}", b.len());
             assert_eq!((s, b.len()), (200, 229610));
         }
-        Err(e) => println!("PROXY SKIPPED (offline?): {e}"),
+        Err(e) => common::test_fetch::skipped(&format!("PROXY: {e}")),
     }
 }
 
@@ -362,7 +364,7 @@ fn online_connect_proxy() {
 fn chromium_oracle_byte_equal() {
     let node_modules = "/opt/node22/lib/node_modules";
     if !have("node", "--version") || !Path::new(&format!("{node_modules}/playwright")).exists() {
-        println!("CHROMIUM ORACLE SKIPPED: node + playwright needed");
+        common::test_fetch::skipped(&format!("CHROMIUM ORACLE: node + playwright needed"));
         return;
     }
     let srv = Server::start(None);
@@ -374,7 +376,7 @@ fn chromium_oracle_byte_equal() {
     let urls: Vec<String> = routes.iter().map(|r| format!("{base}{r}")).collect();
     let o = Command::new("node").arg(script).arg(&out).args(&urls).env("NODE_PATH", node_modules).output().unwrap();
     if !o.status.success() {
-        println!("CHROMIUM ORACLE SKIPPED: {}", String::from_utf8_lossy(&o.stderr));
+        common::test_fetch::skipped(&format!("CHROMIUM ORACLE: {}", String::from_utf8_lossy(&o.stderr)));
         return;
     }
     print!("{}", String::from_utf8_lossy(&o.stdout));

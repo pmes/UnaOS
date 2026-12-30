@@ -11,6 +11,8 @@
 //! Chromium's default audio control; (5) the VP9 `<video>` served over http by a local
 //! python `http.server` the test starts (`oracle/serve.py`: byte ranges) — Aether fetches it into its media cache, Stria
 //! plays the file, and the counter reads N in both.
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,7 +38,7 @@ fn field(json: &str, key: &str) -> f64 {
 fn aether_matches_chromium_at_frame_n() {
     let browsers = std::env::var("PLAYWRIGHT_BROWSERS_PATH").unwrap_or_else(|_| "/opt/pw-browsers".into());
     if Command::new("node").arg("--version").output().is_err() || !Path::new(&browsers).exists() {
-        eprintln!("SKIP aether_matches_chromium_at_frame_n: node or Chromium ({browsers}) not present");
+        test_fetch::skipped(&format!("aether_matches_chromium_at_frame_n: node or Chromium ({browsers}) not present"));
         return;
     }
     let work = Path::new(env!("CARGO_TARGET_TMPDIR")).join("aethervideo-oracle");

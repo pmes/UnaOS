@@ -17,6 +17,8 @@
 //! If `python3` or `mbench.py` is not reachable, the test SKIPS loudly rather
 //! than passing quietly — a green run that proved nothing is the failure mode
 //! this whole tool exists to avoid.
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -161,7 +163,7 @@ fn write(dir: &Path, name: &str, data: &[u8]) -> PathBuf {
 fn agrees_with_mbench_on_the_shared_corpus() {
     let root = repo_root();
     if !mbench_py(&root).is_file() {
-        eprintln!("SKIP: {} not present", mbench_py(&root).display());
+        test_fetch::skipped(&format!("{} not present", mbench_py(&root).display()));
         return;
     }
     // Probe once: if python3 cannot run mbench at all, skip loudly.
@@ -170,7 +172,7 @@ fn agrees_with_mbench_on_the_shared_corpus() {
         .arg("--help")
         .output();
     if probe.map(|o| !o.status.success()).unwrap_or(true) {
-        eprintln!("SKIP: python3 could not run mbench.py");
+        test_fetch::skipped("python3 could not run mbench.py");
         return;
     }
 
@@ -222,7 +224,7 @@ fn agrees_with_mbench_on_the_shared_corpus() {
     let mut mismatches: Vec<String> = Vec::new();
     for (log, spec) in &pairs {
         let Some((mrc, mtable)) = run_mbench(&root, log, spec) else {
-            eprintln!("SKIP pair (mbench did not run): {} / {}", log.display(), spec.display());
+            test_fetch::skipped(&format!("pair (mbench did not run): {} / {}", log.display(), spec.display()));
             continue;
         };
         let (frc, ftable) = run_foreman(log, spec);
@@ -265,7 +267,7 @@ fn agrees_with_mbench_on_the_shared_corpus() {
 fn agrees_with_mbench_on_forbid_reachability() {
     let root = repo_root();
     if !mbench_py(&root).is_file() {
-        eprintln!("SKIP: {} not present", mbench_py(&root).display());
+        test_fetch::skipped(&format!("{} not present", mbench_py(&root).display()));
         return;
     }
     let tmp = std::env::temp_dir().join(format!("foreman-reach-{}", std::process::id()));
@@ -284,7 +286,7 @@ fn agrees_with_mbench_on_forbid_reachability() {
     let mut unreach_seen = false;
     for (log, art, want_unreach) in [(&good, &esp, 2usize), (&bad, &esp, 2), (&good, &kernel_only, 3)] {
         let Some((mrc, mtable)) = run_mbench_art(&root, log, &spec, Some(art)) else {
-            eprintln!("SKIP: mbench did not run");
+            test_fetch::skipped("mbench did not run");
             return;
         };
         let (frc, ftable) = run_foreman_art(log, &spec, Some(art));

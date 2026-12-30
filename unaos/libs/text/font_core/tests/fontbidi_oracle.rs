@@ -100,7 +100,7 @@ fn frozen_widths_and_visual_order() {
         eprintln!("{f}");
     }
     if n == 0 {
-        eprintln!("SKIP: fonts unavailable");
+        common::test_fetch::skipped(&format!("fonts unavailable"));
         return;
     }
     assert_eq!(w_ok, n);
@@ -140,7 +140,7 @@ fn skia_lut(contrast: f64, gamma: f64) -> [u8; 256] {
 #[test]
 fn chromium_oracle_rasters() {
     let Ok(dir) = std::env::var("FONTBIDI_ORACLE_DIR") else {
-        eprintln!("SKIP chromium_oracle_rasters: set FONTBIDI_ORACLE_DIR (see oracle/run_fontbidi.sh)");
+        common::test_fetch::skipped(&format!("chromium_oracle_rasters: set FONTBIDI_ORACLE_DIR (see oracle/run_fontbidi.sh)"));
         return;
     };
     let dir = std::path::PathBuf::from(dir);

@@ -73,7 +73,7 @@ fn complex_scripts_match_harfbuzz() {
     }
     let (n, ok) = per.values().fold((0, 0), |a, v| (a.0 + v.0, a.1 + v.1));
     if n == 0 {
-        eprintln!("SKIP: no Noto fonts");
+        common::test_fetch::skipped(&format!("no Noto fonts"));
         return;
     }
     let cl: usize = per.values().map(|v| v.2).sum();

@@ -5,9 +5,9 @@
 //
 //   cargo run --release -p crypto-check [-- <prefix>]     e.g. `-- p256/` or `-- gcm/`
 //
-// Vector files listed as FETCH in crypto_core/kat/vectors.txt are downloaded on first use into
+// Vector files listed as FETCH in crypto_core/kat/vectors.txt are downloaded on first use, only with UNAOS_TEST_FETCH=1, into
 // $CRYPTO_VECTORS_DIR (default <tmp>/unaos-crypto-vectors), verified against their pinned sha256, and
-// reported SKIPPED when offline (CRYPTO_OFFLINE=1 forces that). CRYPTO_SLOW=1 adds the 1,000,000-step
+// reported SKIPPED otherwise (CRYPTO_OFFLINE=1 forces that). CRYPTO_SLOW=1 adds the 1,000,000-step
 // X25519 iteration. Exit status: 0 when nothing failed (skips are not failures), 1 otherwise.
 
 #[path = "../../../unaos/libs/sys/crypto_core/kat/mod.rs"]

@@ -361,7 +361,7 @@ impl AacSource {
         let mut buf = Vec::new();
         let first = match units.first() {
             Some(&(o, l)) if o as u64 <= data.len() => {
-                let end = (o + l).min(data.len() as usize);
+                let end = o.saturating_add(l).min(data.len() as usize);
                 buf.resize(end - o, 0);
                 data.read(o as u64, &mut buf)?;
                 Some(&buf[..])
@@ -373,7 +373,7 @@ impl AacSource {
         let fl = dec.frame_len();
         // the container's trim is in core-rate samples; with SBR the output runs at twice that rate
         let mult = (fl / 1024) as u64;
-        let (skip, total) = (skip * mult, total.map(|t| t * mult));
+        let (skip, total) = (skip.saturating_mul(mult), total.map(|t| t.saturating_mul(mult)));
         let frames = total.or(Some((units.len() as u64 * fl as u64).saturating_sub(skip)));
         let info = Info { rate: RATES[a.sf_index] * mult as u32, channels: ch, bits: 0, frames, format: Format::Mp4, codec: Codec::Aac, float: true };
         let sbr = sbr_mode(&dec);
@@ -390,7 +390,7 @@ impl Source for AacSource {
             if self.next >= self.units.len() { return Ok(false); }
             if let Some(t) = self.total { if self.emitted >= t { return Ok(false); } }
             let (off, len) = self.units[self.next];
-            let end = (off + len).min(self.data.len() as usize);
+            let end = off.saturating_add(len).min(self.data.len() as usize);
             let start = off.min(end);
             let au: &[u8] = match &self.data {
                 crate::container::Bytes::Mem(d) => &d[start..end],
@@ -408,7 +408,7 @@ impl Source for AacSource {
             let mut start = 0usize;
             if self.skip > 0 { let s = (self.skip as usize).min(self.fl); start = s; self.skip -= s as u64; }
             let mut stop = self.fl;
-            if let Some(t) = self.total { stop = stop.min(start + (t - self.emitted) as usize); }
+            if let Some(t) = self.total { stop = stop.min(start.saturating_add((t - self.emitted) as usize)); }
             if stop <= start { continue; }
             pcm.set_float(ch, stop - start);
             for c in 0..ch { pcm.flt[c].copy_from_slice(&self.dec.out[c][start..stop]); }
@@ -422,7 +422,7 @@ impl Source for AacSource {
     /// primes the MDCT overlap; its PCM is dropped. Exact.
     fn seek(&mut self, t: u64) -> Result<Option<SeekPoint>> {
         let fl = self.fl as u64;
-        let n = ((t + self.skip0) / fl).min(self.units.len() as u64);
+        let n = (t.saturating_add(self.skip0) / fl).min(self.units.len() as u64);
         let l = n.saturating_sub(1);
         let a = Asc::parse(&self.asc)?;
         self.dec = restart(a.sf_index, &a.layout()?, self.sbr)?;

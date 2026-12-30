@@ -13,6 +13,9 @@
 //
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#[cfg(test)]
+#[path = "../../libs/test_fetch.rs"]
+mod test_fetch;
 
 use std::process::{Command, Stdio};
 
@@ -2853,7 +2856,7 @@ mod veintls_tests {
     fn trust_bundle_stages_and_pin_holds() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../system/trust/roots.pem");
         if !src.exists() {
-            println!("SKIP: system/trust/roots.pem absent (tools/trust-bundle)");
+            crate::test_fetch::skipped("system/trust/roots.pem absent (tools/trust-bundle)");
             return;
         }
         let out = std::env::temp_dir().join(format!("veintls-stage-{}", std::process::id()));
@@ -2873,12 +2876,18 @@ mod veintls_tests {
 #[cfg(test)]
 mod kernelfont_tests {
     /// The host's DejaVu faces (when installed) stage byte-identical with a licence and a manifest row each.
+    /// Whether `file` lies in a folder the stager searches: the file system's word, not the stager's.
+    fn in_a_searched_folder(file: &str, more: &[std::path::PathBuf]) -> bool {
+        more.iter().cloned().chain(super::kfont_tree_dirs()).chain(super::KFONT_DIRS.iter().map(std::path::PathBuf::from)).any(|d| d.join(file).is_file())
+    }
+
     #[test]
     fn fonts_stage_with_licences() {
         let out = std::env::temp_dir().join(format!("kfont-stage-{}", std::process::id()));
         let staged = super::stage_fonts(&[], &out);
         if !staged.iter().any(|f| f == "DejaVuSans.ttf") {
-            println!("SKIP: DejaVuSans.ttf not installed on this host");
+            assert!(!in_a_searched_folder("DejaVuSans.ttf", &[]), "on this host and not staged; staged: {staged:?}");
+            crate::test_fetch::skipped("DejaVuSans.ttf not installed on this host");
             return;
         }
         let m = std::fs::read_to_string(out.join("system/fonts/MANIFEST.txt")).unwrap();
@@ -2896,18 +2905,25 @@ mod kernelfont_tests {
     fn noto_faces_stage_ten_of_ten() {
         let out = std::env::temp_dir().join(format!("kfont-noto-{}", std::process::id()));
         let fallback = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/fonts-noto");
-        let staged = super::stage_fonts(&[fallback], &out);
+        let staged = super::stage_fonts(&[fallback.clone()], &out);
         let noto = staged.iter().filter(|f| f.starts_with("NotoSans") && *f != "NotoSans-Variable.ttf").count(); // FONTSCRAFT: the vendored Noto Sans is not a script face
         println!("KERNELFONT2 builder: faces={}/{} noto={}/4", staged.len(), super::KFONT_FACES.len(), noto);
         if noto == 0 {
-            println!("SKIP: no Noto script face on this host (ensure_kfont_noto installs fonts-noto-core)");
+            let here: Vec<&str> = super::KFONT_FACES.iter().map(|f| f.0).filter(|f| f.starts_with("NotoSans") && *f != "NotoSans-Variable.ttf" && in_a_searched_folder(f, &[fallback.clone()])).collect();
+            assert!(here.is_empty(), "on this host and not staged: {here:?}; staged: {staged:?}");
+            crate::test_fetch::skipped("no Noto script face on this host (ensure_kfont_noto installs fonts-noto-core)");
             let _ = std::fs::remove_dir_all(&out);
             return;
         }
         assert_eq!(noto, 4, "a partial Noto set: {staged:?}");
         assert!(out.join("system/fonts/LICENSES/noto.txt").is_file());
-        if staged.iter().any(|f| f == "DejaVuSans.ttf") {
-            assert_eq!(staged.len(), super::KFONT_FACES.len(), "faces=10/10 wanted: {staged:?}");
+        // A face that lies in a folder the builder searches and did not stage is a fault; one that is in none of them (the CJK
+        // face is a package of its own) is not this machine's to judge.
+        let missing: Vec<&str> = super::KFONT_FACES.iter().map(|f| f.0).filter(|f| !staged.iter().any(|s| s == f)).collect();
+        let (here, absent): (Vec<&str>, Vec<&str>) = missing.into_iter().partition(|f| in_a_searched_folder(f, &[fallback.clone()]));
+        assert!(here.is_empty(), "on this host and not staged: {here:?}; staged: {staged:?}");
+        if !absent.is_empty() {
+            crate::test_fetch::skipped(&format!("not installed on this host: {}", absent.join(", ")));
         }
         let _ = std::fs::remove_dir_all(&out);
     }

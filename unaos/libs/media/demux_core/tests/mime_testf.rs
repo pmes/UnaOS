@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //! OPENERS (rmbp-ledger B379): `mime_of` over the builder's test-f containers (fetched into `unaos/target/testf/`
 //! or `$UNAOS_TESTF_DIR`, never committed) — whole files AND their first 512 bytes (the kernel's sniff window) —
-//! and TEST.M4A demuxes: one AAC audio track whose `stsz`/`stco` samples all lie inside the file. Absent samples
-//! are SKIPPED out loud.
+//! and TEST.M4A demuxes: one AAC audio track whose `stsz`/`stco` samples all lie inside the file. A test without
+//! its samples is NOT RUN by name.
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 use std::path::PathBuf;
 
 fn dir() -> PathBuf {
@@ -15,7 +17,7 @@ fn dir() -> PathBuf {
 fn testf_containers_typed() {
     for (name, want) in [("TEST.M4A", "audio/mp4"), ("TEST.MP4", "video/mp4"), ("TEST.WEBM", "video/webm")] {
         let Ok(b) = std::fs::read(dir().join(name)) else {
-            eprintln!("SKIP {name}: not fetched (unaos/target/testf)");
+            test_fetch::skipped(&format!("{name}: not fetched (unaos/target/testf)"));
             continue;
         };
         assert_eq!(demux_core::mime::mime_of(&b), Some(want), "{name} whole");
@@ -26,7 +28,7 @@ fn testf_containers_typed() {
 #[test]
 fn testf_m4a_demuxes() {
     let Ok(b) = std::fs::read(dir().join("TEST.M4A")) else {
-        eprintln!("SKIP TEST.M4A: not fetched (unaos/target/testf)");
+        test_fetch::skipped("TEST.M4A: not fetched (unaos/target/testf)");
         return;
     };
     let len = b.len() as u64;

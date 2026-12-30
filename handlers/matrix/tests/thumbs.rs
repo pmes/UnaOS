@@ -65,10 +65,25 @@ fn answer(t: &mut Thumbs, a: &Ask, max: Duration) -> Preview {
 
 const LONG: Duration = Duration::from_secs(60);
 
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
+
+/// audio_core's own tests fetch these; without them the test is NOT RUN by name (SR10581).
+fn sounds_are_here() -> bool {
+    let missing = ["lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3"].into_iter().find(|f| !std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../unaos/libs/media/audio_core/tests/vectors").join(f).is_file());
+    if let Some(f) = missing {
+        test_fetch::skipped(&format!("audio_core's vector {f} is not here"));
+    }
+    missing.is_none()
+}
+
 // ---- what each kind shows, through the worker ----
 
 #[test]
 fn amberthumbs_host_picture_film_sound_text() {
+    if !sounds_are_here() {
+        return;
+    }
     let t = tempfile::tempdir().unwrap();
     let r = t.path();
     std::fs::write(r.join("photo.png"), png(800, 600)).unwrap();

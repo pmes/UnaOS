@@ -7,6 +7,9 @@
 //! export of SR718's table timeline, the two-pass stderr lines, and every flag arm's word in the usage. Every pinned string
 //! is one the tool prints today. Fixtures live under `CARGO_TARGET_TMPDIR` through ONE helper ([`scratch`]), never /tmp.
 
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -1076,7 +1079,7 @@ fn cli_completions_values() {
         std::fs::write(&p, text).unwrap();
         match Command::new(shell).arg("-n").arg(&p).output() {
             Ok(o) => assert!(o.status.success(), "{shell} -n: {}\n{text}", String::from_utf8_lossy(&o.stderr)),
-            Err(e) if shell != "bash" => eprintln!("cli_completions_values: {shell} -n skipped: {shell} absent ({e})"),
+            Err(e) if shell != "bash" => test_fetch::skipped(&format!("{shell} is not here to read its completions ({e})")),
             Err(e) => panic!("bash -n: {e}"),
         }
     }

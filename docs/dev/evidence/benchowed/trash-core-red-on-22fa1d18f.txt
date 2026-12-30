@@ -1,0 +1,20 @@
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test collision_names ... ok
+test attrs_store_scoped_to_this_users_trash ... ok
+test a_file_named_as_the_index_keeps_its_words_and_comes_back ... FAILED
+test a_line_of_a_thing_removed_by_hand_does_not_send_the_next_one_to_its_place ... FAILED
+test index_round_trip_and_junk ... ok
+test keys_are_the_abi_literals ... ok
+test attrs_store_trash_rename_restore_empty ... ok
+test refusals ... ok
+test restore_refuses_occupied_or_gone_origin ... ok
+test index_store_fat_shape ... ok
+thread 'a_file_named_as_the_index_keeps_its_words_and_comes_back' (46893) panicked at unaos/libs/fs/trash_core/tests/core.rs:284:9:
+assertion `left == right` failed: never the index itself
+  left: ".index"
+ right: ".index~1"
+thread 'a_line_of_a_thing_removed_by_hand_does_not_send_the_next_one_to_its_place' (46894) panicked at unaos/libs/fs/trash_core/tests/core.rs:303:5:
+  left: [47, 104, 111, 109, 101, 47, 117, 110, 97, 47, 97, 46, 116, 120, 116, 9, 97, 46, 116, 120, 116, 9, 49, 10, 47, 104, 111, 109, 101, 47, 117, 110, 97, 47, 98, 46, 116, 120, 116, 9, 98, 46, 116, 120, 116, 9, 50, 10, 47, 104, 111, 109, 101, 47, 117, 110, 97, 47, 110, 101, 119, 47, 97, 46, 116, 120, 116, 9, 97, 46, 116, 120, 116, 9, 51, 10]
+ right: [47, 104, 111, 109, 101, 47, 117, 110, 97, 47, 98, 46, 116, 120, 116, 9, 98, 46, 116, 120, 116, 9, 50, 10, 47, 104, 111, 109, 101, 47, 117, 110, 97, 47, 110, 101, 119, 47, 97, 46, 116, 120, 116, 9, 97, 46, 116, 120, 116, 9, 51, 10]
+test result: FAILED. 8 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p trash_core --test core`

@@ -22,6 +22,8 @@
 //! mean-pooled and L2-normalised. Runs ONLY when the model is installed;
 //! otherwise it prints why it skipped.
 #![cfg(feature = "local-embed")]
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 
 use gneiss_pal::api::local::{LocalEmbedder, model_dir};
 
@@ -34,7 +36,7 @@ fn cos(a: &[f32], b: &[f32]) -> f32 {
 fn minilm_matches_the_reference_on_20_sentences() {
     let name = "all-MiniLM-L6-v2";
     if !model_dir(name).join("model.onnx").is_file() {
-        eprintln!("SKIP minilm golden: {name} is not installed in {} — run `tools/una-models fetch {name}`", model_dir(name).display());
+        test_fetch::skipped(&format!("minilm golden: {name} is not installed in {} — run `tools/una-models fetch {name}`", model_dir(name).display()));
         return;
     }
     let e = LocalEmbedder::load(name, 384).expect("load");

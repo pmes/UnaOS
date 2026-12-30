@@ -5,6 +5,8 @@
 // `amber plan` dry run lists for the card plan (`amber_core::plan_apply::writes` of
 // `kat::golden_card_plan`) — run end to end through the real binary (mkfs.vfat + mcopy for p1's
 // content, a zero 64 MiB UnaFS image for p2). Skips when dosfstools/mtools are absent.
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 
 use std::fs::{self, File};
 use std::path::PathBuf;
@@ -18,7 +20,7 @@ fn have(t: &str) -> bool {
 #[test]
 fn una_card_table_is_the_dry_run() {
     if !have("mkfs.vfat") || !have("mcopy") {
-        eprintln!("SKIP: mkfs.vfat/mcopy not installed");
+        test_fetch::skipped("mkfs.vfat/mcopy not installed");
         return;
     }
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("una_card_table");
@@ -58,7 +60,7 @@ fn una_card_table_is_the_dry_run() {
 #[test]
 fn una_card_4kn_table_offsets() {
     if !have("mkfs.vfat") || !have("mcopy") {
-        eprintln!("SKIP: mkfs.vfat/mcopy not installed");
+        test_fetch::skipped("mkfs.vfat/mcopy not installed");
         return;
     }
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("una_card_4kn");

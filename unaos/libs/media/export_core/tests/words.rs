@@ -8,6 +8,8 @@
 //! - A choice's words read back to the same choice.
 //! - The fit seam (`Choice::estimate`) is the export's own `estimate`.
 //! - `crash-safe` is the fragmented MP4, needs mp4, and a full volume's refusal never says "safe".
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 
 mod common;
 use common::*;
@@ -271,6 +273,7 @@ fn striaexportwords_for_peter_is_the_table() {
     }
     if std::env::var("STRIAEXPORTWORDS_WRITE").is_ok_and(|v| v == "1") {
         std::fs::write(&path, &want).expect("write for-peter.md");
+        test_fetch::skipped("it was told to write its record, not to judge by it");
         return;
     }
     assert_eq!(text, want, "for-peter.md's help lines are the table's (run with STRIAEXPORTWORDS_WRITE=1 to write them)");

@@ -3887,7 +3887,7 @@ impl RenderSink for StriaTitleFrames {
 fn striatitleclip_no_font() -> bool {
     let none = text_host::line::TextStyle::new(&["sans"], 16.0).primary().is_none();
     if none {
-        println!("SKIP: striatitleclip: no `sans` face installed, the title's glyph checks did not run");
+        av1_vectors::test_fetch::skipped("striatitleclip: no `sans` face installed, the title's glyph checks did not run");
     }
     none
 }
@@ -9728,7 +9728,7 @@ fn striaseqinfo_repaint_reads_no_file() {
         render(&tl, 1..2, &src, &mut again).expect("the kept frame: file 8 is not read again");
         assert!(again.0 == first.0, "the repaint is the same frame");
     } else {
-        println!("striaseqinfo: SKIP the no-read leg: a 0o000 file reads here (root); the striaseqthree_kept unit tests carry it");
+        av1_vectors::test_fetch::skipped("the no-read leg: a 0o000 file reads here (root); the striaseqthree_kept unit tests carry it");
     }
     std::fs::set_permissions(&f8, std::fs::Permissions::from_mode(0o644)).unwrap();
     render(&tl, 2..3, &src, &mut StriaTitleFrames::default()).unwrap();
@@ -12462,7 +12462,7 @@ fn striaseqthree_scrub_keeps_several_frames() {
         }
         println!("striaseqthree: ticks 2, 0, 1 repainted from the kept frames with every file unreadable");
     } else {
-        println!("striaseqthree: SKIP the no-read leg: a 0o000 file reads here (root); the striaseqthree_kept unit tests carry it");
+        av1_vectors::test_fetch::skipped("the no-read leg: a 0o000 file reads here (root); the striaseqthree_kept unit tests carry it");
     }
     for f in &files {
         std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o644)).unwrap();

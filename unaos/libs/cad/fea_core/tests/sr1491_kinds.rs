@@ -15,6 +15,8 @@
 //! Buckling solves the pencil (Kg, K): K is the positive-definite side, nu = -1/lambda; the smallest nu gives the
 //! first buckling factor under the load, the largest the factor under the reversed load.
 //! Every loop is in index order; the start vectors are splitmix64 from a fixed seed: the same bits on every run.
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 
 mod bench;
 use bench::{T, extrude_sized, lines, rect};
@@ -738,7 +740,7 @@ fn beam(l: f64, b: f64, h: f64) -> VolMesh {
 fn sr1491_kinds() {
     // A measuring tool, not a check: without what it reads it says so and stops, so that a run of every ignored test shows true reds only.
     if let Some(v) = ["KINDS_CASE"].into_iter().find(|v| std::env::var(v).is_err()) {
-        println!("sr1491_kinds: nothing measured, {v} is not set");
+        test_fetch::skipped(&format!("sr1491_kinds: nothing measured, {v} is not set"));
         return;
     }
     let case = std::env::var("KINDS_CASE").unwrap();

@@ -486,7 +486,7 @@ mod tests {
     /// `woff1_zlib_table` with a stored-block deflate stream.
     #[test]
     fn woff1_roundtrip() {
-        let Ok(ttf) = std::fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf") else { return };
+        let Ok(ttf) = std::fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf") else { return crate::loopback::test_fetch::skipped("DejaVuSans.ttf is not installed here") };
         let f = Font::parse(&ttf).unwrap();
         let tags: Vec<[u8; 4]> = f.table_tags().collect();
         let n = tags.len();
@@ -542,6 +542,7 @@ mod tests {
             std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf"),
             std::fs::read("/usr/share/fonts/opentype/tlwg/Loma-Bold.otf"),
         ) else {
+            crate::loopback::test_fetch::skipped("the Loma faces are not installed here");
             return;
         };
         let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);

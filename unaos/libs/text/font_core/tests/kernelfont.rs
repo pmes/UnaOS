@@ -56,7 +56,7 @@ fn kernel_styles(e: &Engine, css_px: f32, ppi: u32) -> [(Style, f32); 3] {
 
 #[test]
 fn kernel_sizes() {
-    let Some(e) = engine(1 << 20) else { return eprintln!("SKIP: DejaVu not installed") };
+    let Some(e) = engine(1 << 20) else { return common::test_fetch::skipped(&format!("DejaVu not installed")) };
     for (ppi, label) in [(96, "no EDID / QEMU"), (227, "rMBP 13in 227 ppi"), (221, "rMBP 15in 221 ppi")] {
         let s = kernel_styles(&e, 13.0, ppi);
         eprintln!(
@@ -110,7 +110,7 @@ fn preblend_tables_are_skias_formula() {
 #[test]
 fn glyph_cache_is_bounded_and_counts_evictions() {
     let cap = 16 * 1024;
-    let Some(mut e) = engine(cap) else { return eprintln!("SKIP: DejaVu not installed") };
+    let Some(mut e) = engine(cap) else { return common::test_fetch::skipped(&format!("DejaVu not installed")) };
     let mut px = vec![0x00FF_FFFFu32; 600 * 40];
     let text = b"The quick brown fox jumps over the lazy dog 0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     for size in [12.0f32, 16.0, 20.0, 24.0, 28.0] {
@@ -131,7 +131,7 @@ fn glyph_cache_is_bounded_and_counts_evictions() {
 
 #[test]
 fn run_cache_shapes_once_and_rows_match_the_whole_draw() {
-    let Some(mut e) = engine(1 << 20) else { return eprintln!("SKIP: DejaVu not installed") };
+    let Some(mut e) = engine(1 << 20) else { return common::test_fetch::skipped(&format!("DejaVu not installed")) };
     let st = kernel_styles(&e, 13.0, 96)[1];
     let s = b"Quarry  File  Edit  View  Window  Help";
     let w = 420usize;
@@ -155,7 +155,7 @@ fn run_cache_shapes_once_and_rows_match_the_whole_draw() {
 
 #[test]
 fn clip_is_all_or_nothing() {
-    let Some(mut e) = engine(1 << 20) else { return eprintln!("SKIP: DejaVu not installed") };
+    let Some(mut e) = engine(1 << 20) else { return common::test_fetch::skipped(&format!("DejaVu not installed")) };
     let st = Style::new(Role::Sans, false, 13.0);
     let s = b"Password";
     let full = e.measure(s, st);
@@ -176,7 +176,7 @@ fn clip_is_all_or_nothing() {
 
 #[test]
 fn script_fallback_draws_through_the_stack() {
-    let Some(mut e) = engine(1 << 20) else { return eprintln!("SKIP: DejaVu not installed") };
+    let Some(mut e) = engine(1 << 20) else { return common::test_fetch::skipped(&format!("DejaVu not installed")) };
     // DejaVu Sans has Hebrew and Arabic; the stack must give the mono face's missing glyphs from the sans face.
     let st = Style::new(Role::Mono, false, 12.0);
     let p = e.placed("A שלום".as_bytes(), st);
@@ -187,7 +187,7 @@ fn script_fallback_draws_through_the_stack() {
 /// `tests/data/kernelfont_chrome.tsv`: `id  font  size  measureText  text` from the Chromium oracle.
 #[test]
 fn login_strings_match_chromium_widths() {
-    let Some(mut e) = engine(1 << 20) else { return eprintln!("SKIP: DejaVu not installed") };
+    let Some(mut e) = engine(1 << 20) else { return common::test_fetch::skipped(&format!("DejaVu not installed")) };
     let data = include_str!("data/kernelfont_chrome.tsv");
     let (mut n, mut worst) = (0, 0f32);
     for l in data.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
@@ -231,7 +231,7 @@ fn read_pgm(p: &std::path::Path) -> Option<(usize, usize, Vec<u8>)> {
 #[test]
 fn login_mock_vs_chromium_rasters() {
     let Ok(dir) = std::env::var("KERNELFONT_ORACLE_DIR") else {
-        return eprintln!("SKIP login_mock_vs_chromium_rasters: set KERNELFONT_ORACLE_DIR (oracle/run_kernelfont.sh)");
+        return common::test_fetch::skipped(&format!("login_mock_vs_chromium_rasters: set KERNELFONT_ORACLE_DIR (oracle/run_kernelfont.sh)"));
     };
     let dir = std::path::PathBuf::from(dir);
     let mut e = engine(4 << 20).expect("DejaVu");
@@ -342,7 +342,7 @@ fn px_at(n: usize, s2: u32) -> usize {
 
 #[test]
 fn kernelfont2_console_grid_follows_ppi_and_font_size() {
-    let Some(e) = engine(1 << 20) else { return eprintln!("SKIP: DejaVu not installed") };
+    let Some(e) = engine(1 << 20) else { return common::test_fetch::skipped(&format!("DejaVu not installed")) };
     assert_eq!((s2_for(0), s2_for(96), s2_for(120), s2_for(144), s2_for(221), s2_for(227), s2_for(500)), (2, 2, 3, 3, 5, 5, 8));
     for (ppi, pw, ph, want_cell, want_grid) in [(221u32, 2880usize, 1800usize, (18, 40), (160, 45)), (227, 2560, 1600, (18, 40), (142, 40)), (227, 1440, 900, (18, 40), (80, 22)), (0, 1280, 800, (7, 16), (182, 50))] {
         let s2 = s2_for(ppi);
@@ -372,7 +372,7 @@ fn kernelfont2_console_grid_follows_ppi_and_font_size() {
 /// or Devanagari, so `scripts_missing=none` is what makes those two legible on the desktop.
 #[test]
 fn kernelfont2_noto_script_faces_draw() {
-    let Some(mut e) = engine(1 << 20) else { return eprintln!("SKIP: DejaVu not installed") };
+    let Some(mut e) = engine(1 << 20) else { return common::test_fetch::skipped(&format!("DejaVu not installed")) };
     let dirs = ["/usr/share/fonts/truetype/noto", concat!(env!("CARGO_MANIFEST_DIR"), "/../../../target/fonts-noto")];
     let mut n = 0;
     for (f, name) in [("NotoSansArabic-Regular.ttf", "noto-arabic"), ("NotoSansHebrew-Regular.ttf", "noto-hebrew"), ("NotoSansDevanagari-Regular.ttf", "noto-devanagari"), ("NotoSansThai-Regular.ttf", "noto-thai")] {
@@ -382,7 +382,7 @@ fn kernelfont2_noto_script_faces_draw() {
         n += 1;
     }
     if n == 0 {
-        return eprintln!("SKIP: fonts-noto-core not installed");
+        return common::test_fetch::skipped(&format!("fonts-noto-core not installed"));
     }
     assert_eq!(n, 4, "a partial Noto set");
     let st = Style::new(Role::Sans, false, 30.0);
