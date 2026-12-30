@@ -36,10 +36,25 @@ pub use demux_core::heif::is_avif;
 /// image has `orientation` 1.
 #[cfg(any(feature = "hevc", feature = "av1"))]
 pub fn decode_heif(bytes: &[u8]) -> Result<Image, Error> {
+    super::room::turns(Error::OutOfMemory, || heif_once(bytes))
+}
+
+/// CODECSIZE (SR10637): [`decode_heif`] for a caller who may go away: soon after `stop` is set it ends with [`GONE`].
+#[cfg(any(feature = "hevc", feature = "av1"))]
+pub fn decode_heif_until(bytes: &[u8], stop: &std::sync::Arc<std::sync::atomic::AtomicBool>) -> Result<Image, Error> {
+    super::room::until(stop, || decode_heif(bytes))
+}
+
+/// The answer to a caller who went away.
+pub const GONE: Error = Error::Unsupported("heif: stopped, nobody waits for it");
+
+/// One go of [`decode_heif`].
+#[cfg(any(feature = "hevc", feature = "av1"))]
+fn heif_once(bytes: &[u8]) -> Result<Image, Error> {
     use demux_core::heif::{self, ItemKind, Transform};
     let h = heif::parse_heif(bytes).map_err(heic_demux_err)?;
     let primary = h.item(h.primary).ok_or(Error::Malformed("heif: primary item missing"))?;
-    let mut room = still_room(primary.ispe, 1);
+    let mut room = still_room(primary.ispe, 1, (0, 0));
     let (mut w, mut ht, mut rgba) = match primary.kind {
         ItemKind::Hvc1 | ItemKind::Av01 => heif_tile(&h, bytes, primary, None, &mut room)?,
         ItemKind::Grid => {
@@ -49,11 +64,12 @@ pub fn decode_heif(bytes: &[u8]) -> Result<Image, Error> {
                 return Err(Error::Malformed("heif: grid tile count is not rows x columns"));
             }
             let (gw, gh) = (g.width as usize, g.height as usize);
+            // one room for the whole grid: a tile listed again is paid for again
+            let one = h.item(primary.dimg.first().copied().unwrap_or(0)).and_then(|t| t.ispe).unwrap_or((512, 512));
+            room = still_room(Some((g.width, g.height)), primary.dimg.len() as u64, one).less((gw * gh * 4) as u64);
             let mut canvas = Vec::new();
             canvas.try_reserve_exact(gw * gh * 4).map_err(|_| Error::OutOfMemory)?;
             canvas.resize(gw * gh * 4, 0);
-            // one room for the whole grid: a tile listed again is paid for again
-            room = still_room(Some((g.width, g.height)), primary.dimg.len() as u64).less(canvas.len() as u64);
             let mut size = None;
             for (i, &id) in primary.dimg.iter().enumerate() {
                 let tile = h.item(id).ok_or(Error::Malformed("heif: grid tile item missing"))?;
@@ -109,20 +125,51 @@ pub fn decode_heif(bytes: &[u8]) -> Result<Image, Error> {
     Ok(Image { width: w, height: ht, rgba, frames: None, loop_count: None, orientation: 1, icc: None, text: Vec::new() })
 }
 
-/// SR10636: what an HEIF still may make, hold and do, from the size its container states (`None`: as many pixels as any
-/// still here) and the host's free memory. An `ispe` is the size of the picture that is shown, so a stream whose frames are
-/// larger is refused before one is made. The bytes are the dearest AV1 has (4:4:4, 12 bits, grain); the work is eight times
-/// one picture's, for layers and tiles that overlap the edge, and as much again for a small tile, each.
+/// SR10636, SR10637: what an HEIF still may make, hold and do, from the size its container states (`None`: as many pixels as any
+/// still here), over the host's one room. An `ispe` is the size of the picture that is shown, so a stream whose frames are
+/// larger is refused before one is made. The bytes are the dearest AV1 has (4:4:4, 12 bits, grain). The work is three times
+/// one picture's with every tool on, for layers, with a row and a column of `tile`s past the edge, and one small picture's for
+/// each tile: 7.5 x 10^10 units for 64 Mpx, 1.4 x 10^10 for 12 Mpx; at some 10^9 a second on a desktop, a minute and a
+/// quarter at the very most, and a file that needs more is refused. A caller who may go away has [`decode_heif_until`].
 #[cfg(any(feature = "hevc", feature = "av1"))]
-fn still_room(stated: Option<(u32, u32)>, tiles: u64) -> budget_core::Budget {
+fn still_room(stated: Option<(u32, u32)>, tiles: u64, tile: (u32, u32)) -> budget_core::Budget {
+    const MOST: u64 = MAX_PIXELS as u64;
     let stated = stated.filter(|&(w, h)| w != 0 && h != 0);
-    let pixels = stated.map_or(MAX_PIXELS, |(w, h)| w as u64 * h as u64).min(MAX_PIXELS);
-    #[cfg(feature = "av1")]
-    let work = 8 * (av1_core::picture_work(8192, (pixels / 8192) as u32 + 1) + tiles * av1_core::picture_work(64, 64));
-    #[cfg(not(feature = "av1"))]
-    let work = tiles; // hevc_core counts none yet
-    let host = budget_core::Budget::for_host();
-    budget_core::Budget::new(pixels, host.max_bytes.min(48 * pixels + (64 << 20)), work)
+    let pixels = stated.map_or(MOST, |(w, h)| w as u64 * h as u64).min(MOST);
+    let past = |a: u32, t: u32| a as u64 + t.min(a.max(1024)) as u64;
+    let coded = stated.map_or(MOST, |(w, h)| past(w, tile.0) * past(h, tile.1)).min(4 * MOST);
+    let of = |w: u32, h: u32| {
+        #[cfg(feature = "av1")]
+        let a = av1_core::picture_work(w, h);
+        #[cfg(not(feature = "av1"))]
+        let a = 0;
+        #[cfg(feature = "hevc")]
+        let b = hevc_core::picture_work(w, h);
+        #[cfg(not(feature = "hevc"))]
+        let b = 0;
+        a.max(b)
+    };
+    let work = 3 * of(8192, (coded / 8192) as u32 + 1) + tiles * of(64, 64);
+    let host = super::room::host();
+    host.with_pixels(pixels).with_bytes(host.max_bytes.min(48 * pixels + (64 << 20))).with_work(work)
+}
+
+/// `room` for one item: a tile reaches past a small grid, and an HEVC picture past what it shows by a coding tree block.
+#[cfg(any(feature = "hevc", feature = "av1"))]
+fn item_room(room: &budget_core::Budget, ispe: Option<(u32, u32)>, past: u64) -> budget_core::Budget {
+    ispe.filter(|&(w, _)| w != 0).map_or(*room, |(w, h)| room.with_pixels(room.max_pixels.max((w as u64 + past) * (h as u64 + past))))
+}
+
+/// A good picture perhaps, and not for here: said so, never "malformed".
+#[cfg(any(feature = "hevc", feature = "av1"))]
+fn refused(r: budget_core::Refused) -> Error {
+    use budget_core::Refused;
+    match r {
+        Refused::Pixels | Refused::Bytes => Error::TooLarge,
+        Refused::Memory => Error::OutOfMemory,
+        Refused::Work => Error::Unsupported("heif: too much work for its size"),
+        Refused::Stopped => GONE,
+    }
 }
 
 /// HEIFONE (SR303): one coded image item to straight RGBA through its codec's core — the per-codec tile fn
@@ -137,11 +184,9 @@ fn heif_tile(
     room: &mut budget_core::Budget,
 ) -> Result<(u32, u32, Vec<u8>), Error> {
     use demux_core::heif::ItemKind;
-    #[cfg(not(feature = "av1"))]
-    let _ = room;
     match item.kind {
         #[cfg(feature = "hevc")]
-        ItemKind::Hvc1 => heic_tile(h, bytes, item, fallback),
+        ItemKind::Hvc1 => heic_tile(h, bytes, item, fallback, room),
         #[cfg(not(feature = "hevc"))]
         ItemKind::Hvc1 => Err(Error::Unsupported("heif: hvc1 needs gneiss_pal's hevc feature")),
         #[cfg(feature = "av1")]
@@ -170,10 +215,7 @@ fn avif_tile(
     }
     let nclx = item.nclx.or(fallback).map(|n| (n.colour_primaries, n.transfer_characteristics, n.matrix_coefficients, n.full_range));
     let data = h.data(bytes, item).map_err(heic_demux_err)?;
-    let own = match ispe {
-        Some((w, ht)) => room.with_pixels(room.max_pixels.max(w as u64 * ht as u64)), // a tile reaches past a small grid
-        None => *room,
-    };
+    let own = item_room(room, ispe, 0);
     let p = decode_item_planes_within(&data, item.av1c.as_deref(), ispe, nclx, Filters::default(), own).map_err(avif_err)?;
     heic_dims(p.width, p.height)?;
     room.max_work = room.max_work.saturating_sub(p.stats.work);
@@ -184,9 +226,7 @@ fn avif_tile(
 #[cfg(feature = "av1")]
 fn avif_err(e: av1_core::Error) -> Error {
     match e {
-        // a good picture perhaps, and too large here: said so, never "malformed"
-        e if e.refusal() == Some(budget_core::Refused::Pixels) => Error::TooLarge,
-        e if e.refusal() == Some(budget_core::Refused::Memory) => Error::OutOfMemory,
+        av1_core::Error::Refused(r) => refused(r),
         av1_core::Error::Unsupported(s) => Error::Unsupported(s),
         av1_core::Error::Truncated => Error::Truncated,
         av1_core::Error::Invalid(s) => Error::Malformed(s),
@@ -201,8 +241,10 @@ fn heic_tile(
     bytes: &[u8],
     item: &demux_core::heif::Item,
     fallback: Option<demux_core::heif::Nclx>,
+    room: &mut budget_core::Budget,
 ) -> Result<(u32, u32, Vec<u8>), Error> {
-    let mut d = hevc_core::Decoder::new(); // COLOURONE422 (SR359): to_frame carries 4:2:2 / 4:4:4 and both depths; no 4:2:0-only opt-in
+    // SR10637: held to `room`, whose work it uses up, as `avif_tile`
+    let mut d = hevc_core::Decoder::with_budget(item_room(room, item.ispe, 64)); // COLOURONE422 (SR359): to_frame carries 4:2:2 / 4:4:4 and both depths; no 4:2:0-only opt-in
     let rec = item.hvcc.as_deref().ok_or(Error::Malformed("heic: hvc1 item has no hvcC"))?;
     if let Some((w, ht)) = item.ispe {
         heic_dims(w, ht)?;
@@ -211,6 +253,10 @@ fn heic_tile(
     d.configure_hvcc(rec).map_err(heic_hevc_err)?;
     d.decode_sample(&h.data(bytes, item).map_err(heic_demux_err)?).map_err(heic_hevc_err)?;
     d.flush();
+    if let Some(e) = d.take_lost() {
+        return Err(heic_hevc_err(e));
+    }
+    room.max_work = room.max_work.saturating_sub(d.work_done());
     let mut frames = d.take_frames();
     if frames.len() != 1 {
         return Err(Error::Malformed("heic: an image item must decode to exactly one picture"));
@@ -261,6 +307,7 @@ fn heic_demux_err(e: demux_core::Error) -> Error {
 #[cfg(feature = "hevc")]
 fn heic_hevc_err(e: hevc_core::Error) -> Error {
     match e {
+        hevc_core::Error::Refused(r) => refused(r),
         hevc_core::Error::Truncated => Error::Truncated,
         hevc_core::Error::Invalid(s) => Error::Malformed(s),
         hevc_core::Error::Unsupported(s) => Error::Unsupported(s),
@@ -730,6 +777,15 @@ mod avif_room_tests {
         }
     }
 
+    /// Whoever goes away is answered at once, and nothing stays drawn for them.
+    #[test]
+    fn a_still_nobody_waits_for_is_stopped() {
+        let gone = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let file = build::avif(1, &[item(64, None)]);
+        assert_eq!(decode_heif_until(&file, &gone), Err(GONE));
+        assert!(decode_heif(&file).is_ok());
+    }
+
     #[test]
     fn a_grid_has_one_room() {
         let grid = |tile| {
@@ -738,22 +794,23 @@ mod avif_room_tests {
         };
         assert_eq!(grid(item(64, Some((64, 64)))), Ok((100, 100)));
         assert_eq!(grid(item(16384, None)), Err(Error::TooLarge));
-        let mut room = still_room(Some((64, 64)), 1);
+        let mut room = still_room(Some((64, 64)), 1, (0, 0));
         let file = build::avif(1, &[item(64, None)]);
         let h = demux_core::heif::parse_heif(&file).unwrap();
         let mut n = 0;
         while let Ok(_) = avif_tile(&h, &file, h.item(1).unwrap(), None, &mut room) {
             n += 1;
         }
-        assert!((8..200).contains(&n), "a tile listed again uses up the room: {n}");
+        assert!((8..1000).contains(&n), "a tile listed again uses up the room: {n}");
     }
 
     /// The dearest good still of 64 Mpx (4:4:4, 12 bits, grain) has its bytes on a host with the memory, and its work.
     #[test]
     fn a_still_of_64_mpx_has_its_room() {
-        let r = still_room(Some((8192, 8192)), 1);
+        let r = still_room(Some((8192, 8192)), 1, (0, 0));
         assert_eq!(r.max_pixels, 1 << 26);
-        assert!(r.max_work >= 4 * av1_core::picture_work(8192, 8192));
-        assert!(budget_core::Budget::for_host().max_bytes.min(48 << 26) <= r.max_bytes);
+        assert!(r.max_work >= 3 * av1_core::picture_work(8192, 8192) && r.max_work < 80_000_000_000, "{}", r.max_work);
+        // the memory is asked for once: what the room was given, whatever the machine has a moment later
+        assert!(r.max_bytes <= (48 << 26) + (64 << 20));
     }
 }

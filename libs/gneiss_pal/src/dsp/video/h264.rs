@@ -27,7 +27,7 @@ pub struct H264Decoder {
 
 fn map_err(e: h264_core::Error) -> DecodeError {
     match e {
-        h264_core::Error::Unsupported(_) => DecodeError::Unsupported(format!("{e}")),
+        h264_core::Error::Unsupported(_) | h264_core::Error::Refused(_) => DecodeError::Unsupported(format!("{e}")),
         _ => DecodeError::Corrupt(format!("{e}")),
     }
 }
@@ -78,7 +78,7 @@ pub(crate) fn to_frame(mut f: h264_core::Frame) -> Frame {
 
 impl H264Decoder {
     pub fn new(track: &Track) -> Result<H264Decoder, DecodeError> {
-        let mut dec = h264_core::Decoder::with_budget(budget_core::Budget::for_host());
+        let mut dec = h264_core::Decoder::with_budget(crate::dsp::room::film(track.width, track.height, h264_core::picture_work));
         let length_prefixed = !track.config.is_empty();
         if length_prefixed {
             dec.configure_avcc(&track.config).map_err(map_err)?;

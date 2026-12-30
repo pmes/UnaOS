@@ -30,6 +30,8 @@ pub mod avsync;
 pub mod file_at;
 /// The still-image core (PIXELCORE, SR25): `pixel_core` re-exported — PNG/JPEG/GIF/BMP/QOI/WebP (lossless + lossy + animated) and APNG.
 pub mod image;
+/// The one room every decoder of this process draws on (CODECSIZE, SR10637).
+pub mod room;
 pub mod video;
 
 /// The container core, re-exported so pipeline users name one library.

@@ -18,7 +18,7 @@ pub struct Vp8Decoder {
 
 impl Vp8Decoder {
     pub fn new(track: &Track) -> Result<Vp8Decoder, DecodeError> {
-        Ok(Vp8Decoder { dec: vp8_core::Decoder::with_budget(budget_core::Budget::for_host()), timebase: track.timebase })
+        Ok(Vp8Decoder { dec: vp8_core::Decoder::with_budget(crate::dsp::room::film(track.width, track.height, vp8_core::picture_work)), timebase: track.timebase })
     }
 }
 
@@ -36,6 +36,7 @@ impl VideoDecoder for Vp8Decoder {
         let pic = match self.dec.decode(&pkt.data) {
             Ok(Some(p)) => p,
             Ok(None) => return Ok(None),
+            Err(e) if e.refusal().is_some() => return Err(DecodeError::Unsupported(format!("{e}"))),
             Err(e) => return Err(DecodeError::Corrupt(format!("{e}"))),
         };
         let y = vp8_core::Yuv420::from_picture(&pic);

@@ -20,7 +20,7 @@ struct PageImages {
 
 /// Installs the current page's decoded images (see net::fetch_page).
 pub fn set_page(base_url: &str, images: Vec<(String, image::RgbaImage)>) {
-    forget_failed(); forget_env_upgrades(); STORE.with(|s| {
+    leave_page(); forget_failed(); forget_env_upgrades(); STORE.with(|s| {
         let mut s = s.borrow_mut();
         s.base_url = base_url.to_string();
         s.images = images.into_iter().map(|(k, v)| (k, Rc::new(v))).collect();
@@ -109,6 +109,7 @@ pub fn decode_raster(bytes: &[u8]) -> Option<image::RgbaImage> {
     if is_avif(bytes) {
         return match gneiss_pal::dsp::image::decode_heif(bytes) {
             Ok(img) => image::RgbaImage::from_raw(img.width, img.height, img.rgba),
+            Err(gneiss_pal::dsp::image::GONE) => None, // the page went away: no fault of the picture's
             Err(e) => {
                 crate::ledger::record_dom(&format!("img-avif-refused:{e:?}"));
                 None
@@ -447,6 +448,7 @@ pub fn request_lazy(abs: &str) {
             return;
         }
     }
+    let gone = PAGE_GONE.with(|g| g.borrow().clone()); // CODECSIZE (SR10637): set when this page is left
     let key = abs.to_string(); let me = std::thread::current().id(); let blob = url.starts_with("blob:").then(|| blob_bytes(&url)); // AETHERCONTENTEDITABLEBLOB (SR1271): a blob: url's bytes come from the store (this realm's origin), decoded on the same off-thread road
     std::thread::Builder::new()
         .name("aether-lazy-img".into())
@@ -463,12 +465,14 @@ pub fn request_lazy(abs: &str) {
                 resp.read_to_end(&mut body).map_err(|e| e.to_string())?;
                 Ok(body)
             })() };
+            let settle = |key: String, img: Option<image::RgbaImage>| { let mut done = LAZY_DONE.lock().unwrap(); if !gone.load(std::sync::atomic::Ordering::Relaxed) { done.push((me, key, img)); } };
             match fetched {
-                Ok(bytes) => match decode_raster(&bytes).or_else(|| decode_svg(&bytes)) {
-                    Some(img) => LAZY_DONE.lock().unwrap().push((me, key, Some(img))),
-                    None => { crate::ledger::record_dom(&format!("img-lazy-decode-failed:{}", &key[..key.len().min(48)])); LAZY_DONE.lock().unwrap().push((me, key, None)) }
+                Ok(bytes) => match gneiss_pal::dsp::room::until(&gone, || decode_raster(&bytes).or_else(|| decode_svg(&bytes))) {
+                    _ if gone.load(std::sync::atomic::Ordering::Relaxed) => {}
+                    Some(img) => settle(key, Some(img)),
+                    None => { crate::ledger::record_dom(&format!("img-lazy-decode-failed:{}", &key[..key.len().min(48)])); settle(key, None) }
                 },
-                Err(e) => { crate::ledger::record_dom(&format!("img-lazy-fetch-failed:{}: {e}", &key[..key.len().min(48)])); LAZY_DONE.lock().unwrap().push((me, key, None)) }
+                Err(e) => { crate::ledger::record_dom(&format!("img-lazy-fetch-failed:{}: {e}", &key[..key.len().min(48)])); settle(key, None) }
             }
         })
         .ok();
@@ -891,4 +895,21 @@ pub fn svg_tree(markup: &str) -> Option<resvg::usvg::Tree> {
 /// thread to decode as it decodes network bytes (sniffed), or the error a revoked / unknown url settles with.
 fn blob_bytes(url: &str) -> Result<Vec<u8>, String> {
     crate::api::blobstore::resolve(url, Some(&crate::js::net::page_origin())).map(|e| e.bytes.to_vec()).ok_or_else(|| "revoked or unknown blob URL".to_string())
+}
+
+// ---- CODECSIZE (LEDGER SR10637): a page that is left takes its images with it (named tail block) ----
+thread_local!(static PAGE_GONE: std::cell::RefCell<std::sync::Arc<std::sync::atomic::AtomicBool>> = std::cell::RefCell::default());
+
+/// CODECSIZE (SR10637): this thread's page is left: what is still decoded for it stops, and what it asked for is asked no
+/// more, so the next page may ask for the same.
+fn leave_page() {
+    let me = std::thread::current().id();
+    let old = PAGE_GONE.with(|g| g.take());
+    let mut done = LAZY_DONE.lock().unwrap(); // held, so nobody settles in between
+    old.store(true, std::sync::atomic::Ordering::Relaxed);
+    done.retain(|e| e.0 != me);
+    drop(done);
+    if let Some(a) = LAZY_ASKED.lock().unwrap().as_mut() {
+        a.retain(|e| e.0 != me);
+    }
 }

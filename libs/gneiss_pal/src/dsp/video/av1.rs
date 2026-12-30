@@ -30,6 +30,7 @@ pub struct Av1Decoder {
 fn map_err(e: av1_core::Error) -> DecodeError {
     match e {
         av1_core::Error::Unsupported(s) => DecodeError::Unsupported(format!("AV1 {s} (AVCODEC: owed)")),
+        av1_core::Error::Refused(r) => DecodeError::Unsupported(format!("AV1: {}", r.words())),
         other => DecodeError::Corrupt(format!("AV1: {other}")),
     }
 }
@@ -38,7 +39,7 @@ impl Av1Decoder {
     /// `track.config` is the av1C record (MP4) or CodecPrivate (Matroska); empty is allowed when
     /// the stream carries its own sequence header.
     pub fn new(track: &Track) -> Result<Av1Decoder, DecodeError> {
-        Ok(Av1Decoder { inner: StreamDecoder::with_budget(&track.config, budget_core::Budget::for_host()).map_err(map_err)?, timebase: track.timebase, open: track.colour })
+        Ok(Av1Decoder { inner: StreamDecoder::with_budget(&track.config, crate::dsp::room::film(track.width, track.height, av1_core::picture_work)).map_err(map_err)?, timebase: track.timebase, open: track.colour })
     }
 }
 
