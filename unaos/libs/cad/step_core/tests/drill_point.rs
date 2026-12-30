@@ -6,7 +6,12 @@
 use brep_core::{Brep, Frame, Tol, Vec2, Vec3, area, difference, revolve, validate, volume};
 use brep_core::sketch_core::{Edge, EntityId, Loop, Profile};
 use std::f64::consts::TAU;
-use step_core::{Header, read, write};
+use step_core::{Header, write};
+
+/// The reader in a desktop's room.
+fn read(text: &str, tol: brep_core::Tol) -> Result<Vec<brep_core::Brep>, step_core::Refusal> {
+    step_core::read(text, tol, &step_core::Budget::for_host())
+}
 
 const T: Tol = Tol::DEFAULT;
 

@@ -1,0 +1,12 @@
+RED a_refined_coefficient_stays_in_its_type: exit status: 101: SIZES file=131 B | thread 'a_refined_coefficient_stays_in_its_type' (25747) panicked at unaos/libs/media/pixel_core/src/jpeg.rs:954:25: | attempt to add with overflow
+RED empty_scans_do_not_walk_the_picture_each: HANG, stopped after 10 s: SIZES file=500109 B
+RED frames_times_the_canvas_is_refused_by_name: exit status: 101: SIZES file=3020 B | thread 'frames_times_the_canvas_is_refused_by_name' (26339) panicked at unaos/libs/media/pixel_core/tests/sizes_pixel.rs:56:9: | assertion `left != right` failed: the memory ran out before a cap spoke |   left: Err(OutOfMemory) |  right: Err(OutOfMemory)
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.23s
+RED a_frame_without_bytes_is_truncated: HANG, stopped after 5 s: SIZES file=47 B
+RED a_prediction_stays_in_its_type: exit status: 101: SIZES file=47 B | thread 'a_prediction_stays_in_its_type' (2121) panicked at unaos/libs/media/raw_core/src/cr2.rs:224:17: | attempt to add with overflow
+RED a_slice_does_not_hold_a_window_each: exit status: 101: SIZES file=131119 B | thread 'a_slice_does_not_hold_a_window_each' (2126) panicked at unaos/libs/media/raw_core/tests/sizes_raw.rs:47:9: | assertion `left != right` failed: the memory ran out before a cap spoke |   left: Err(OutOfMemory) |  right: Err(OutOfMemory)
+RED four_large_black_levels_have_a_mean: exit status: 101: SIZES file=42 B | thread 'four_large_black_levels_have_a_mean' (2135) panicked at /root/.rustup/toolchains/nightly-2026-10-26-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/iter/traits/accum.rs:206:1: | attempt to add with overflow
+test result: FAILED. 1 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.27s
+RED a_strip_of_one_byte_does_not_inflate_half_a_gigabyte: HANG, stopped after 10 s: SIZES file=3266119 B
+RED a_tile_is_not_sixty_million_times_the_picture: exit status: 101: SIZES file=438889 B | thread 'a_tile_is_not_sixty_million_times_the_picture' (7657) panicked at unaos/libs/media/still_core/tests/sizes_still.rs:90:9: | assertion `left != right` failed: the memory ran out before a cap spoke |   left: Err(OutOfMemory) |  right: Err(OutOfMemory)
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.58s

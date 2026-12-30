@@ -40,7 +40,7 @@ pub use hevc_core::ps::hvcc_reorder_depth;
 
 impl HevcDecoder {
     pub fn new(track: &Track) -> Result<HevcDecoder, DecodeError> {
-        let mut dec = hevc_core::Decoder::new(); // COLOURONE422 (SR359): to_frame carries every format and depth; no 4:2:0-only opt-in
+        let mut dec = hevc_core::Decoder::new(hevc_core::Budget::for_host()); // COLOURONE422 (SR359): to_frame carries every format and depth; no 4:2:0-only opt-in
         let length_prefixed = !track.config.is_empty();
         if length_prefixed {
             dec.configure_hvcc(&track.config).map_err(map_err)?;
@@ -93,7 +93,7 @@ impl VideoDecoder for HevcDecoder {
 /// (`configure_hvcc`, `Decoder::profile_tier_level`) — what `dsp::video::profile_level` formats. `None` when the record
 /// carries no SPS that parses.
 pub fn hvcc_ptl(hvcc: &[u8]) -> Option<hevc_core::ps::Ptl> {
-    let mut d = hevc_core::Decoder::new();
+    let mut d = hevc_core::Decoder::new(hevc_core::Budget::for_host());
     d.configure_hvcc(hvcc).ok()?;
     d.profile_tier_level()
 }
@@ -120,7 +120,7 @@ mod tests {
         let sub = [(2, 2), (2, 2), (2, 1), (1, 1)][idc as usize];
         e.pcm_cu_fmt(0, 5, bdy, bdc, y, cb, cr, sub);
         s.extend(nal(19, &e.finish().out));
-        let mut d = hevc_core::Decoder::new();
+        let mut d = hevc_core::Decoder::new(hevc_core::Budget::for_host());
         d.decode_annexb(&s).expect("decode");
         d.flush();
         super::to_frame(d.take_frames().remove(0))

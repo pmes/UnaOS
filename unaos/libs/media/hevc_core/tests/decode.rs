@@ -21,7 +21,7 @@ use hevc_core::transform::{inverse_transform, scale};
 use hevc_core::{Decoder, Error, Frame};
 
 fn decode(stream: &[u8]) -> Vec<Frame> {
-    let mut d = Decoder::new();
+    let mut d = Decoder::new(hevc_core::Budget::for_host());
     d.decode_annexb(stream).expect("decode");
     d.flush();
     d.take_frames()
@@ -252,7 +252,7 @@ fn inter_slices_high_bit_depth_and_422_are_refused_by_name() {
     s.extend(nal(1, &b.out));
     // HEVCINTER (SR216) decodes P slices: this one's RPS names POC 0, which was never decoded (8.3.2); HEVCINTERCIP
     // (SR688) generates it (8.3.3.2) instead of the missing-picture Invalid, whatever the slice data then does.
-    let mut d = Decoder::new();
+    let mut d = Decoder::new(hevc_core::Budget::for_host());
     let _ = d.decode_annexb(&s);
     assert_eq!(d.take_generated_refs(), vec![0]);
 
@@ -265,7 +265,7 @@ fn inter_slices_high_bit_depth_and_422_are_refused_by_name() {
         let mut e = CabacEnc::new(hdr, 0, 26);
         all_dc_ctu(&mut e, false);
         s.extend(nal(19, &e.finish().out));
-        assert!(!matches!(Decoder::new().decode_annexb(&s), Err(Error::Unsupported(_))), "{what} is no longer refused by name");
+        assert!(!matches!(Decoder::new(hevc_core::Budget::for_host()).decode_annexb(&s), Err(Error::Unsupported(_))), "{what} is no longer refused by name");
     }
 }
 
@@ -429,7 +429,7 @@ fn picture_hash_sei_checks_the_decoded_picture() {
         rbsp.extend(payload);
         rbsp.push(0x80);
         s.extend(nal(40, &rbsp));
-        let mut d = Decoder::new();
+        let mut d = Decoder::new(hevc_core::Budget::for_host());
         d.decode_annexb(&s).expect("decode");
         d.flush();
         assert_eq!(d.take_frames().len(), 1);
@@ -464,7 +464,7 @@ fn picture_md5_sei_checks_the_decoded_picture() {
         rbsp.push(0x80);
         let mut s = all_dc_stream(false, None);
         s.extend(nal(40, &rbsp));
-        let mut d = Decoder::new();
+        let mut d = Decoder::new(hevc_core::Budget::for_host());
         d.decode_annexb(&s).expect("decode");
         d.flush();
         assert_eq!(d.take_frames().len(), 1);
@@ -527,7 +527,7 @@ fn constrained_intra_pred_substitutes_inter_neighbours() {
 #[test]
 fn generated_reference_is_grey_intra_and_never_output() {
     let (sps, _, geo, _) = unit(16, 16, 4);
-    let mut dpb = hevc_core::dpb::Dpb::default();
+    let mut dpb = hevc_core::dpb::Dpb::new(hevc_core::Budget::for_host());
     let i = dpb.generate_missing(5, true, &sps, &geo);
     let sps10 = Sps { bit_depth_luma: 10, bit_depth_chroma: 10, ..sps.clone() };
     let j = dpb.generate_missing(-3, false, &sps10, &geo);

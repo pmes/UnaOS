@@ -14,6 +14,7 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+mod budget;
 mod bytes;
 mod geom;
 
@@ -24,6 +25,7 @@ pub mod ply;
 pub mod stl;
 pub mod threemf;
 
+pub use budget::{Budget, Over};
 pub use bvh::{Bvh, Hit};
 pub use geom::{Aabb3, Mat4, Ray, Tol, Vec3};
 pub use halfedge::{HalfEdge, Topo};

@@ -91,13 +91,16 @@ impl Sink for VecSink {
 
 impl Entry<'_> {
     /// The uncompressed data: copied when stored, inflated when deflated; its length and CRC-32 checked against
-    /// the central directory's.
-    pub fn data(&self) -> Result<Vec<u8>, Refusal> {
+    /// the central directory's. `max` is the caller's room (LEDGER SR2085): an entry that states more is refused before a byte is taken.
+    pub fn data(&self, max: u64) -> Result<Vec<u8>, Refusal> {
+        if self.size > max {
+            return Err(Refusal::TooLarge { name: self.name.to_string(), size: self.size });
+        }
         let out = match self.method {
             Method::Stored => self.compressed.to_vec(),
             Method::Deflated => {
                 let mut src = Src { d: self.compressed, p: 0 };
-                let cap = self.size.min(1 << 26) as usize;
+                let cap = self.size.min(self.compressed.len() as u64 * 4) as usize; // what text comes to; the rest is asked for as it is made
                 let mut sink = VecSink { out: Vec::with_capacity(cap), max: self.size };
                 match inflate::inflate_raw(&mut src, &mut sink) {
                     Ok(_) => {}
@@ -159,7 +162,7 @@ pub fn read(b: &[u8]) -> Result<Archive<'_>, Refusal> {
         None => return Err(Refusal::Truncated { what: "central directory" }),
     };
 
-    let mut entries = Vec::with_capacity(total as usize);
+    let mut entries = Vec::with_capacity((total as usize).min(cd.len() / CENTRAL_LEN));
     let mut p = 0usize;
     for index in 0..total as u32 {
         let trunc = || Refusal::Truncated { what: "central directory" };

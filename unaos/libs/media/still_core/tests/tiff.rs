@@ -50,7 +50,7 @@ fn tiff_pictures() {
     for (name, want) in FILES {
         let b = file(name);
         assert!(tiff::is_tiff(&b), "{name}");
-        let i = tiff::decode(&b).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let i = tiff::decode(&b, &still_core::Budget::for_host()).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!((tiff::size(&b), (i.width, i.height), i.rgba.len()), (Ok((61, 43)), (61, 43), 61 * 43 * 4), "{name}");
         assert_eq!(i.orientation, if *name == "orient" { 6 } else { 1 }, "{name}");
         assert_eq!(digest(&i.rgba), *want, "{name}");
@@ -65,7 +65,7 @@ fn against_another_reader() {
     names.sort();
     for name in names {
         let theirs = std::fs::read(format!("{dir}/{name}.rgba")).unwrap_or_default();
-        match tiff::decode(&file(&name)) {
+        match tiff::decode(&file(&name), &still_core::Budget::for_host()) {
             Ok(i) if i.rgba.len() == theirs.len() => {
                 let d: Vec<u8> = i.rgba.chunks(4).zip(theirs.chunks(4)).flat_map(|(a, b)| if a[3] == 0 && b[3] == 0 { [0; 4] } else { [0, 1, 2, 3].map(|k| a[k].abs_diff(b[k])) }).collect();
                 println!("TIFF {name} {:x} most {} mean {:.3}", digest(&i.rgba), d.iter().max().unwrap(), d.iter().map(|&v| v as f64).sum::<f64>() / d.len() as f64);
@@ -92,17 +92,17 @@ fn tiff_jpeg_of_rgb_by_any_name() {
                 }
             }
         }
-        assert!(n >= 2 && tiff::decode(&old).unwrap() == tiff::decode(&b).unwrap(), "{name}: {n}");
+        assert!(n >= 2 && tiff::decode(&old, &still_core::Budget::for_host()).unwrap() == tiff::decode(&b, &still_core::Budget::for_host()).unwrap(), "{name}: {n}");
     }
 }
 
 #[test]
 fn tiff_what_is_not_read_is_named() {
-    assert_eq!(tiff::decode(&file("f32")), Err(Error::Unsupported("tiff sample format")));
-    assert_eq!(tiff::decode(b"II\x2b\0\x08\0\0\0"), Err(Error::UnknownFormat), "BigTIFF");
+    assert_eq!(tiff::decode(&file("f32"), &still_core::Budget::for_host()), Err(Error::Unsupported("tiff sample format")));
+    assert_eq!(tiff::decode(b"II\x2b\0\x08\0\0\0", &still_core::Budget::for_host()), Err(Error::UnknownFormat), "BigTIFF");
     // A camera's RAW has the same first bytes and is not taken for one.
     let raw = pixel_core::raw::raw_core::synth::arw(16, 16, &[500; 256], pixel_core::raw::raw_core::synth::Coding::Plain14);
-    assert!(!tiff::is_tiff(&raw) && tiff::decode(&raw) == Err(Error::Unsupported("a camera's RAW")));
+    assert!(!tiff::is_tiff(&raw) && tiff::decode(&raw, &still_core::Budget::for_host()) == Err(Error::Unsupported("a camera's RAW")));
 }
 
 /// Its directory entry `tag`'s value set to `v`.
@@ -136,23 +136,23 @@ fn tiff_every_lie_is_refused_before_memory_is_taken() {
         (&tile, 322, 1, Error::Truncated),
         (&tile, 323, u32::MAX, Error::Malformed("tiff tile size")),
     ] {
-        assert_eq!(tiff::decode(&with(b, tag, v)).map(|i| i.width), Err(want), "{tag} {v}");
+        assert_eq!(tiff::decode(&with(b, tag, v), &still_core::Budget::for_host()).map(|i| i.width), Err(want), "{tag} {v}");
     }
     // Known from the directory alone, before a strip is looked at.
     assert_eq!(tiff::size(&with(&strip, 256, 60_000)), Err(Error::Truncated));
     // A directory past the end, one that names itself, and every file cut anywhere.
     let mut b = strip.clone();
     b[4..8].copy_from_slice(&[0xFF; 4]);
-    assert_eq!(tiff::decode(&b), Err(Error::Truncated));
+    assert_eq!(tiff::decode(&b, &still_core::Budget::for_host()), Err(Error::Truncated));
     for (name, _) in FILES {
         let b = file(name);
         for n in (0..b.len()).step_by(1 + b.len() / 60) {
-            let _ = tiff::decode(&b[..n]);
+            let _ = tiff::decode(&b[..n], &still_core::Budget::for_host());
         }
         let mut b = b;
         for i in (8..b.len()).step_by(1 + b.len() / 90) {
             let was = core::mem::replace(&mut b[i], 0xFF);
-            let _ = tiff::decode(&b);
+            let _ = tiff::decode(&b, &still_core::Budget::for_host());
             b[i] = was;
         }
     }

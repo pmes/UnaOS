@@ -19,12 +19,14 @@
 
 extern crate alloc;
 
+mod budget;
 mod conic; // CUT-CONE (SR1627): a flat across a cone
 mod cross;
 pub mod p21;
 mod read;
 mod write;
 
+pub use budget::{Budget, Over};
 pub use read::read;
 pub use write::{Header, write};
 
@@ -55,6 +57,8 @@ pub enum Refusal {
     NoShape,
     /// brep_core refused the geometry an instance describes (a degenerate placement, a bad B-spline).
     Geometry { instance: u64, refusal: brep_core::Refusal },
+    /// The document asks for more than the caller's [`Budget`] (which limit).
+    Over(Over),
     /// The writer cannot represent this Brep honestly (named).
     Unwritable { what: &'static str },
 }

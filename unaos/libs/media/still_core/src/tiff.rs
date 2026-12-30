@@ -17,6 +17,8 @@ use pdf_core::filters::{self, ccitt};
 use pixel_core::raw::raw_core::{self, Fmt, tiff as dir};
 use pixel_core::{Error, Image, MAX_DIM, MAX_PIXELS};
 
+use crate::Budget;
+
 /// A plain TIFF: not a camera's RAW, which has the same first bytes.
 pub fn is_tiff(b: &[u8]) -> bool {
     raw_core::is_tiff(b) && raw_core::parse(b).map_or(true, |i| i.fmt == Fmt::Tiff && i.strip.is_none())
@@ -29,11 +31,13 @@ pub fn size(b: &[u8]) -> Result<(u32, u32), Error> {
 
 /// The most [`decode`] holds beside the file: the picture and, twice, its largest strip or tile undone.
 pub fn holds(b: &[u8]) -> Result<u64, Error> {
-    Plan::of(b).map(|p| p.w as u64 * p.h as u64 * 4 + (p.tw * p.th * p.samples * p.bits / 8) as u64 * 2)
+    Plan::of(b).map(|p| p.w as u64 * p.h as u64 * 4 + p.piece_most() * 2)
 }
 
 /// The most a file's directories may be before the picture's own.
 const DIRECTORIES: usize = 16;
+/// What strips that share their bytes may come to beside the file, four times over: a writer may name one blank strip for many.
+const SHARED: u64 = 1 << 20;
 /// No coding but a fax's makes more of a byte than this (LZW's longest code, 12 bits for 3,838 bytes).
 const MOST_OF_A_BYTE: u64 = 2560;
 
@@ -56,6 +60,8 @@ struct Plan<'a> {
     down: usize,
     at: dir::Entry,
     len: dir::Entry,
+    /// The bytes of them all as they are stored, one named twice counted twice.
+    stored: u64,
 }
 
 impl<'a> Plan<'a> {
@@ -127,13 +133,33 @@ impl<'a> Plan<'a> {
         if (at.count as usize) < n || (len.count as usize) < n || r.value_span(&at).is_none() || r.value_span(&len).is_none() {
             return Err(Error::Truncated);
         }
-        let p = Plan { r, e, w, h, bits, samples, colours, photometric, coding, planar, tw, th, across, down, at, len };
+        let stored = (0..n as u32).map(|i| r.uint(&len, i).unwrap_or(0) as u64).map(|v| v.min(b.len() as u64)).sum::<u64>(); // one past the end is Truncated when it is read
+        // Strips may name the same bytes, a blank one for many; not the whole file each.
+        if stored > (b.len() as u64).saturating_mul(4).saturating_add(SHARED) {
+            return Err(Error::Malformed("tiff strips over one another"));
+        }
+        let p = Plan { r, e, w, h, bits, samples, colours, photometric, coding, planar, tw, th, across, down, at, len, stored };
         // The picture's memory is taken for a file that can hold it. A fax's blank page is a bit a line: its size alone bounds it.
-        let held = (0..n as u32).map(|i| p.r.uint(&p.len, i).unwrap_or(0) as u64).sum::<u64>().min(b.len() as u64);
+        let held = p.stored.min(b.len() as u64);
         if !matches!(p.coding, 2..=4) && (p.w * p.h * p.samples * p.bits / 8) as u64 > held.saturating_mul(MOST_OF_A_BYTE) {
             return Err(Error::Truncated);
         }
         Ok(p)
+    }
+
+    /// The rows of a strip or a tile that the picture shows, at most: a tile's others are padding, and are not undone (LEDGER SR2084).
+    fn rows(&self) -> usize {
+        if self.coding == 7 { self.th } else { self.th.min(self.h) } // a JPEG is decoded whole
+    }
+    /// The most bytes one strip or tile is undone to.
+    fn piece_most(&self) -> u64 {
+        let together = if self.planar { 1 } else { self.samples };
+        ((self.tw * together * self.bits).div_ceil(8) * self.rows()) as u64
+    }
+    /// The bytes gone over to undo them all: each as it is stored, and as it is undone.
+    fn work(&self) -> u64 {
+        let n = self.across * self.down * if self.planar { self.samples } else { 1 };
+        self.stored.saturating_add(self.piece_most().saturating_mul(n as u64))
     }
 
     /// The bytes of strip or tile `i`.
@@ -251,12 +277,15 @@ fn packbits(d: &[u8], most: usize) -> Vec<u8> {
     v
 }
 
-/// The picture of a plain TIFF.
-pub fn decode(b: &[u8]) -> Result<Image, Error> {
+/// The picture of a plain TIFF, within `budget` ([`Budget::for_host`] on a desktop); one that asks more is [`Error::TooLarge`].
+pub fn decode(b: &[u8], budget: &Budget) -> Result<Image, Error> {
     if raw_core::is_tiff(b) && !is_tiff(b) {
         return Err(Error::Unsupported("a camera's RAW"));
     }
     let p = Plan::of(b)?;
+    if p.w as u64 * p.h as u64 > budget.max_pixels || holds(b)? > budget.max_bytes || p.work() > budget.max_work {
+        return Err(Error::TooLarge);
+    }
     let mut rgba: Vec<u8> = Vec::new();
     rgba.try_reserve_exact(p.w * p.h * 4).map_err(|_| Error::OutOfMemory)?;
     rgba.resize(p.w * p.h * 4, 255);
@@ -280,9 +309,9 @@ pub fn decode(b: &[u8]) -> Result<Image, Error> {
             }
             continue;
         }
-        // A tile is whole at the picture's edge; the last strip is as long as the picture.
+        // A row of a tile is whole at the picture's edge; its rows past the picture are not undone.
         let row = (p.tw * together * p.bits).div_ceil(8);
-        let v = p.undo(d, if find(&p.e, 324).is_some() { p.th } else { h }, row)?;
+        let v = p.undo(d, h, row)?;
         for y in 0..h {
             let line = &v[y * row..][..row];
             let out = &mut rgba[((y0 + y) * p.w + x0) * 4..][..w * 4];

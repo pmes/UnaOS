@@ -177,7 +177,9 @@ fn tiff(src: &Arc<Counted>, head: Vec<u8>, len: u64, caps: &Caps, host: &mut dyn
         return Err(Why::TooLarge);
     }
     host.hold(len + more + BESIDE);
-    let img = tiff::decode(&bytes).map_err(why)?;
+    // The room of a thumbnail: its caps, and four times what the file and the picture come to.
+    let room = still_core::Budget { max_pixels: caps.max_pixels, max_bytes: caps.picture_peak().saturating_sub(len), max_work: caps.picture_peak().saturating_mul(4) };
+    let img = tiff::decode(&bytes, &room).map_err(why)?;
     drop(bytes);
     if src.cancelled() {
         return Err(Why::Cancelled);

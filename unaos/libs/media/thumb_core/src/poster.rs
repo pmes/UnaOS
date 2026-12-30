@@ -186,8 +186,10 @@ impl Later<'_> {
     fn key(&mut self, ti: usize, at: i64) -> Option<Sample> {
         if self.d.indexed() {
             self.d.load_at(ti, at).ok()?;
-            let (k, _) = self.d.keyframe_before(ti, at)?;
-            return self.d.samples().get(k).copied();
+            // These two are EMPTY on any open but an indexed one: the kind is named beside each call (demux_core's
+            // `paged_is_the_default_and_no_caller_outside_reads_an_empty_accessor`).
+            let (k, _) = self.d.keyframe_before(ti, at).filter(|_| self.d.indexed())?;
+            return self.d.samples().get(k).filter(|_| self.d.indexed()).copied();
         }
         Some(self.d.try_samples_from(ti, at).next()?.ok()?.sample).filter(|s| s.keyframe)
     }

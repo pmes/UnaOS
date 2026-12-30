@@ -241,7 +241,7 @@ impl ImageSource for PixelCoreSource {
         let decoded = match format {
             "heic" | "avif" => gneiss_pal::dsp::image::decode_heif(bytes),
             "ico" => still_core::ico::decode(bytes),
-            "tiff" => still_core::tiff::decode(bytes),
+            "tiff" => still_core::tiff::decode(bytes, &still_core::Budget::for_host()),
             _ => pixel_core::decode(bytes),
         };
         decoded.map(icc_to_srgb).map(Decoded::from).map_err(|e| match e {

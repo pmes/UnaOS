@@ -77,6 +77,6 @@ pub fn step(e: &step_core::Refusal) -> String {
         S::Unwritable { .. } => "the body holds something this STEP writer cannot say; save an STL file, or change the shape a little".into(),
         S::Geometry { refusal, .. } => refusal.words(),
         S::Syntax { .. } | S::UnterminatedString { .. } | S::DuplicateInstance { .. } | S::Undefined { .. } | S::UnknownEntity { .. } | S::ParamCount { .. } | S::ParamType { .. }
-        | S::Unsupported { .. } | S::Units { .. } | S::NoShape => "the STEP file could not be made; save an STL file, or change the shape a little".into(),
+        | S::Unsupported { .. } | S::Units { .. } | S::NoShape | S::Over(_) => "the STEP file could not be made; save an STL file, or change the shape a little".into(),
     }
 }

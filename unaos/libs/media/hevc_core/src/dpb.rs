@@ -74,7 +74,6 @@ impl RefList {
     }
 }
 
-#[derive(Default)]
 pub struct Dpb {
     pub pics: Vec<DpbPic>,
     /// HEVCINTERCIP (SR688): the PicOrderCntVal of every picture [`Dpb::generate_missing`] made, until taken.
@@ -90,9 +89,16 @@ pub struct Dpb {
     /// HEVCCONCEALFORWARD (SR754): the PicOrderCntVal of every picture [`Dpb::conceal_from`] concealed, until
     /// [`Dpb::conceal_forward`] refines it at each later picture end from that picture's motion; HEVCCONCEALFORWARDDEPTH (SR1073): with one refine count per 8x8 block, kept while it is in the DPB and some block's count < [`CONCEAL_FORWARD_DEPTH`].
     pub forward: Vec<(i32, Vec<u8>)>,
+    /// HEVC-BUDGET (LEDGER SR2080): what the decoder may use and what it has used: every picture made asks here first.
+    pub(crate) meter: crate::budget::Meter,
 }
 
 impl Dpb {
+    /// An empty DPB whose pictures `budget` holds (HEVC-BUDGET, LEDGER SR2080).
+    pub fn new(budget: crate::Budget) -> Dpb {
+        Dpb { pics: Vec::new(), generated: Vec::new(), concealed: Vec::new(), conceal_misfit: 0, forward: Vec::new(), meter: crate::budget::Meter::new(budget) }
+    }
+
     pub fn len(&self) -> usize {
         self.pics.len()
     }
@@ -139,9 +145,18 @@ impl Dpb {
             let mut p = lt.poc_lsb as i32;
             let msb = lt.delta_poc_msb_cycle.is_some();
             if msb {
-                p += poc - cycle * max_lsb - (poc & (max_lsb - 1));
+                // 33 cycles of 2^20 by 2^16: taken where it cannot wrap, and held to what a picture of the stream may have.
+                let far = p as i64 + poc as i64 - cycle as i64 * max_lsb as i64 - (poc & (max_lsb - 1)) as i64;
+                if far.abs() > MAX_POC {
+                    return Err(Error::Invalid("delta_poc_msb_cycle_lt"));
+                }
+                p = far as i32;
             }
             if lt.used { lt_curr.push((p, msb)) } else { lt_foll.push((p, msb)) }
+        }
+        // A.4.2: a DPB holds 16 pictures at most. Every one of the set that is missing is made (8.3.3.2), a whole picture each.
+        if before.len() + after.len() + st_foll.len() + sh.long_term.len() > 16 {
+            return Err(Error::Invalid("reference picture set holds more than 16 pictures"));
         }
         let find_lt = |pics: &[DpbPic], (p, msb): (i32, bool)| {
             pics.iter().position(|d| d.is_ref() && if msb { d.pic.poc == p } else { d.pic.poc & (max_lsb - 1) == p })
@@ -149,7 +164,10 @@ impl Dpb {
         let mut keep_lt = Vec::new();
         let mut lt_curr_poc = Vec::new();
         for &e in lt_curr.iter() {
-            let i = find_lt(&self.pics, e).unwrap_or_else(|| self.generate_missing(e.0, true, sps, geo));
+            let i = match find_lt(&self.pics, e) {
+                Some(i) => i,
+                None => self.ask_missing(sps, geo).map(|_| self.generate_missing(e.0, true, sps, geo))?,
+            };
             keep_lt.push(i);
             lt_curr_poc.push(self.pics[i].pic.poc);
         }
@@ -163,7 +181,10 @@ impl Dpb {
         };
         let mut keep_st = Vec::new();
         for &p in before.iter().chain(after.iter()) {
-            keep_st.push(find_st(&self.pics, p).unwrap_or_else(|| self.generate_missing(p, false, sps, geo)));
+            keep_st.push(match find_st(&self.pics, p) {
+                Some(i) => i,
+                None => self.ask_missing(sps, geo).map(|_| self.generate_missing(p, false, sps, geo))?,
+            });
         }
         for &p in st_foll.iter() {
             if let Some(i) = find_st(&self.pics, p) {
@@ -261,6 +282,26 @@ impl Dpb {
                 break;
             }
         }
+    }
+}
+
+// ---- HEVC-BUDGET (LEDGER SR2080) ----
+/// The largest PicOrderCntVal a picture may have, either way: any two differ by less than 2^31, so no difference of two wraps.
+/// A stream that never starts over passes it after 200 days at 60 pictures a second.
+pub(crate) const MAX_POC: i64 = 1 << 30;
+
+impl Dpb {
+    /// The bytes of the stored pictures, and of the frames the waiting ones will be shown as.
+    pub(crate) fn bytes(&self) -> u64 {
+        self.pics.iter().map(|p| p.pic.bytes(p.output_needed)).sum()
+    }
+    /// Asked before a missing reference is made: one more picture held, made, copied from another and moved along its motion.
+    fn ask_missing(&mut self, sps: &Sps, geo: &Geometry) -> Result<()> {
+        let chroma = sps.chroma_format().unwrap_or(h264_core::ChromaFormat::Yuv420);
+        let (w, h) = (sps.width as usize, sps.height as usize);
+        let more = Picture::bytes_of(w, h, (geo.w4 * geo.h4) as u64, geo.rs_to_ts.len() as u64, chroma) + (w * h / 16) as u64;
+        self.meter.hold(self.bytes(), more)?;
+        self.meter.spend((w * h) as u64 * crate::budget::PASSES)
     }
 }
 

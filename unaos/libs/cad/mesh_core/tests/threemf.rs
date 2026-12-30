@@ -101,7 +101,7 @@ fn mat_bits(a: &Mat4, b: &Mat4) -> bool {
 
 #[test]
 fn hand_written_cube_reads() {
-    let m = threemf::read(&package(&cube_model(r#"unit="millimeter""#), Method::Deflated)).unwrap();
+    let m = threemf::read(&package(&cube_model(r#"unit="millimeter""#), Method::Deflated), &mesh_core::Budget::for_host()).unwrap();
     assert_eq!(m.parts.len(), 1);
     let p = &m.parts[0];
     assert_eq!(p.object, 1);
@@ -116,15 +116,15 @@ fn hand_written_cube_reads() {
 #[test]
 fn stored_and_deflated_packages_read_alike() {
     let xml = cube_model("");
-    let a = threemf::read(&package(&xml, Method::Stored)).unwrap();
-    let b = threemf::read(&package(&xml, Method::Deflated)).unwrap();
+    let a = threemf::read(&package(&xml, Method::Stored), &mesh_core::Budget::for_host()).unwrap();
+    let b = threemf::read(&package(&xml, Method::Deflated), &mesh_core::Budget::for_host()).unwrap();
     assert_eq!(a, b);
     assert_eq!(a.parts[0].mesh, cube());
 }
 
 #[test]
 fn rels_name_the_model_part() {
-    let m = threemf::read(&package_at("3D/Other.model", &cube_model(""), Method::Deflated)).unwrap();
+    let m = threemf::read(&package_at("3D/Other.model", &cube_model(""), Method::Deflated), &mesh_core::Budget::for_host()).unwrap();
     assert_eq!(m.parts[0].mesh, cube());
 }
 
@@ -136,13 +136,13 @@ fn write_read_is_bit_exact() {
     place.cols[2][2] = 2.0_f64.sqrt();
     let bytes = threemf::write(&[(&c, Mat4::IDENTITY), (&s, place)]).unwrap();
     assert_eq!(bytes, threemf::write(&[(&c, Mat4::IDENTITY), (&s, place)]).unwrap(), "byte-deterministic");
-    let m = threemf::read(&bytes).unwrap();
+    let m = threemf::read(&bytes, &mesh_core::Budget::for_host()).unwrap();
     assert_eq!(m.parts.len(), 2);
     assert!(same_bits(&m.parts[0].mesh, &c));
     assert!(mat_bits(&m.parts[0].transform, &Mat4::IDENTITY));
     assert!(same_bits(&m.parts[1].mesh, &s));
     assert!(mat_bits(&m.parts[1].transform, &place));
-    assert_eq!(mesh_core::read_3mf(&mesh_core::write_3mf(&[(&s, place)]).unwrap()).unwrap().parts[0].mesh, s);
+    assert_eq!(mesh_core::read_3mf(&mesh_core::write_3mf(&[(&s, place)]).unwrap(), &mesh_core::Budget::for_host()).unwrap().parts[0].mesh, s);
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn components_compose_through_transforms() {
         r#"<item objectid="1"/>
     <item objectid="2" transform="0 1 0 -1 0 0 0 0 1 0 0 5"/>"#,
     );
-    let m = threemf::read(&package(&xml, Method::Deflated)).unwrap();
+    let m = threemf::read(&package(&xml, Method::Deflated), &mesh_core::Budget::for_host()).unwrap();
     assert_eq!(m.parts.len(), 2);
     assert_eq!((m.parts[0].object, m.parts[0].transform), (1, Mat4::IDENTITY));
     let p = &m.parts[1];
@@ -177,12 +177,12 @@ fn unit_scales_to_millimetres() {
         &format!(r#"<object id="1" type="model">{CUBE_MESH}</object>"#),
         r#"<item objectid="1" transform="1 0 0 0 1 0 0 0 1 2 0 0"/>"#,
     );
-    let m = threemf::read(&package(&xml, Method::Deflated)).unwrap();
+    let m = threemf::read(&package(&xml, Method::Deflated), &mesh_core::Budget::for_host()).unwrap();
     let p = &m.parts[0];
     assert_eq!(p.mesh.positions[7], Vec3::new(25.4, 25.4, 25.4));
     assert_eq!(p.transform.cols[3], [50.8, 0.0, 0.0, 1.0]);
     assert_eq!(
-        threemf::read(&package(&cube_model(r#"unit="parsec""#), Method::Stored)),
+        threemf::read(&package(&cube_model(r#"unit="parsec""#), Method::Stored), &mesh_core::Budget::for_host()),
         Err(ThreeMfError::Unit("parsec".into()))
     );
 }
@@ -198,41 +198,41 @@ fn support_objects_are_ignored_by_name() {
         ),
         r#"<item objectid="1"/><item objectid="3"/>"#,
     );
-    let m = threemf::read(&package(&xml, Method::Deflated)).unwrap();
+    let m = threemf::read(&package(&xml, Method::Deflated), &mesh_core::Budget::for_host()).unwrap();
     assert_eq!(m.parts.len(), 1);
     assert_eq!(m.ignored, vec![(3, ObjectType::Support), (4, ObjectType::Other)]);
 }
 
 #[test]
 fn refusals_by_name() {
-    assert_eq!(threemf::read(b"solid cube\nendsolid cube\n"), Err(ThreeMfError::Zip(Refusal::NotZip)));
+    assert_eq!(threemf::read(b"solid cube\nendsolid cube\n", &mesh_core::Budget::for_host()), Err(ThreeMfError::Zip(Refusal::NotZip)));
 
     let mut w = Writer::new();
     w.add("[Content_Types].xml", CONTENT_TYPES.as_bytes(), Method::Stored).unwrap();
-    assert_eq!(threemf::read(&w.finish()), Err(ThreeMfError::NoModel));
+    assert_eq!(threemf::read(&w.finish(), &mesh_core::Budget::for_host()), Err(ThreeMfError::NoModel));
 
     let bad_index = cube_model("").replace(r#"<triangle v1="1" v2="7" v3="5"/>"#, r#"<triangle v1="1" v2="7" v3="8"/>"#);
     assert_eq!(
-        threemf::read(&package(&bad_index, Method::Deflated)),
+        threemf::read(&package(&bad_index, Method::Deflated), &mesh_core::Budget::for_host()),
         Err(ThreeMfError::IndexOutOfRange { object: 1, triangle: 11, index: 8 })
     );
 
     let repeated = cube_model("").replace(r#"<triangle v1="1" v2="7" v3="5"/>"#, r#"<triangle v1="1" v2="7" v3="7"/>"#);
     assert_eq!(
-        threemf::read(&package(&repeated, Method::Deflated)),
+        threemf::read(&package(&repeated, Method::Deflated), &mesh_core::Budget::for_host()),
         Err(ThreeMfError::RepeatedIndex { object: 1, triangle: 11 })
     );
 
     let inf = cube_model("").replace(r#"<vertex x="1" y="1" z="1"/>"#, r#"<vertex x="inf" y="1" z="1"/>"#);
-    assert_eq!(threemf::read(&package(&inf, Method::Deflated)), Err(ThreeMfError::NonFinite { object: 1, vertex: 7 }));
+    assert_eq!(threemf::read(&package(&inf, Method::Deflated), &mesh_core::Budget::for_host()), Err(ThreeMfError::NonFinite { object: 1, vertex: 7 }));
 
     assert_eq!(
-        threemf::read(&package(&cube_model(r#"requiredextensions="p""#), Method::Deflated)),
+        threemf::read(&package(&cube_model(r#"requiredextensions="p""#), Method::Deflated), &mesh_core::Budget::for_host()),
         Err(ThreeMfError::RequiredExtension("p".into()))
     );
 
     let missing = model("", &format!(r#"<object id="1" type="model">{CUBE_MESH}</object>"#), r#"<item objectid="9"/>"#);
-    assert_eq!(threemf::read(&package(&missing, Method::Deflated)), Err(ThreeMfError::NoSuchObject { id: 9 }));
+    assert_eq!(threemf::read(&package(&missing, Method::Deflated), &mesh_core::Budget::for_host()), Err(ThreeMfError::NoSuchObject { id: 9 }));
 
     let cycle = model(
         "",
@@ -240,10 +240,10 @@ fn refusals_by_name() {
     <object id="3" type="model"><components><component objectid="2"/></components></object>"#,
         r#"<item objectid="2"/>"#,
     );
-    assert_eq!(threemf::read(&package(&cycle, Method::Deflated)), Err(ThreeMfError::ComponentCycle { id: 2 }));
+    assert_eq!(threemf::read(&package(&cycle, Method::Deflated), &mesh_core::Budget::for_host()), Err(ThreeMfError::ComponentCycle { id: 2 }));
 
     let bad_transform = cube_model("").replace(r#"<item objectid="1"/>"#, r#"<item objectid="1" transform="1 0 0"/>"#);
-    assert_eq!(threemf::read(&package(&bad_transform, Method::Deflated)), Err(ThreeMfError::BadTransform));
+    assert_eq!(threemf::read(&package(&bad_transform, Method::Deflated), &mesh_core::Budget::for_host()), Err(ThreeMfError::BadTransform));
 
     // A model part compressed by a method zip_core lacks (12, bzip2): the central record names it.
     let mut z = package(&cube_model(""), Method::Deflated);
@@ -255,7 +255,7 @@ fn refusals_by_name() {
     }
     z[c + 10..c + 12].copy_from_slice(&12u16.to_le_bytes());
     assert_eq!(
-        threemf::read(&z),
+        threemf::read(&z, &mesh_core::Budget::for_host()),
         Err(ThreeMfError::Zip(Refusal::Method { name: "3D/3dmodel.model".into(), method: 12 }))
     );
 }

@@ -21,7 +21,7 @@ use hevc_core::tables::*;
 use hevc_core::{Decoder, Error, Frame};
 
 fn decode(stream: &[u8]) -> Result<Vec<Frame>, Error> {
-    let mut d = Decoder::new();
+    let mut d = Decoder::new(hevc_core::Budget::for_host());
     d.decode_annexb(stream)?;
     d.flush();
     Ok(d.take_frames())
@@ -468,7 +468,7 @@ fn two_pictures(curr: bool) -> (Vec<u8>, Vec<u8>) {
 fn i_the_current_picture_takes_a_dpb_slot_of_its_own() {
     for (curr, early) in [(true, 1), (false, 0)] {
         let (first, second) = two_pictures(curr);
-        let mut d = Decoder::new();
+        let mut d = Decoder::new(hevc_core::Budget::for_host());
         d.decode_annexb(&first).expect("first");
         d.decode_annexb(&second).expect("second");
         // C.5.2.2 before POC 1: POC 0 waits for output (reorder 1); the DPB of 2 is full only with POC 1's own slot.
