@@ -77,6 +77,8 @@ pub struct Decoder {
     chroma_420_only: bool,
     /// Why a picture was dropped at its end: the decoder's next answer.
     lost: Option<Error>,
+    /// The unit under decoding was not looked into yet.
+    unread: bool,
     /// The bytes of `rbsp`, which a slice under decoding has out of here.
     rbsp_bytes: u64,
     /// The decoded picture buffer: references and pictures waiting for output (HEVCINTER); in it the caller's budget and the count against
@@ -142,6 +144,7 @@ impl Decoder {
             bump: (0, 0, 1),
             chroma_420_only: false,
             lost: None,
+            unread: false,
             rbsp_bytes: 0,
             dpb: Dpb::new(budget),
         }
@@ -340,6 +343,21 @@ impl Decoder {
     }
 
     fn nal(&mut self, data: &[u8]) -> Result<()> {
+        let r = self.nal_within(data);
+        // A picture one of whose slices was refused is dropped: what follows would be decoded over a hole (SR10775). One that was refused before
+        // it began ends the picture before it, which is whole.
+        if let (Err(Error::Refused(_)), Ok(NalHeader { nal_type: 0..=9 | 16..=21, layer_id: 0, .. })) = (&r, nal::parse_header(data)) {
+            if self.unread && data.get(2).is_some_and(|b| b & 0x80 != 0) {
+                self.finish_picture();
+            } else {
+                self.cur = None;
+            }
+        }
+        r
+    }
+
+    fn nal_within(&mut self, data: &[u8]) -> Result<()> {
+        self.unread = true;
         self.dpb.film.fed(data.len());
         self.dpb.film.spend(limits::UNIT_SAMPLES)?;
         if data.is_empty() {
@@ -359,6 +377,7 @@ impl Decoder {
             self.rbsp_bytes = rbsp.capacity() as u64;
         }
         nal::unescape(&data[2..], &mut rbsp);
+        self.unread = false;
         let r = self.decode_rbsp(&h, &rbsp);
         self.rbsp = rbsp;
         r
@@ -516,8 +535,9 @@ impl Decoder {
         let n = limits::samples(size, chroma);
         self.settle();
         // This picture with its scans, and beside it the copy SAO reads and the frame going out: before the first is made.
-        let need = limits::made(&sps, chroma) + limits::beside(n);
+        let need = limits::made(&sps, chroma) + limits::beside(n, sps.bit_depth_luma.max(sps.bit_depth_chroma) > 8);
         self.dpb.meter.hold_total(self.held_bytes() + need)?;
+        limits::live(&self.dpb.meter, need)?;
         self.dpb.film.spend(size * (limits::PASSES + self.dpb.forward.len() as u64))?;
         self.dpb.meter.prepay(n as usize, limits::MADE)?;
         let geo = Geometry::new(&sps, &pps)?;
@@ -566,7 +586,7 @@ impl Decoder {
             return Err(Error::Invalid("no picture"));
         };
         let n = limits::samples((cur.pic.width * cur.pic.height) as u64, cur.pic.chroma);
-        if let Err(e) = self.dpb.meter.hold_total(held + limits::beside(n) + limits::SLICE_BYTES) {
+        if let Err(e) = self.dpb.meter.hold_total(held + limits::beside(n, cur.pic.deep()) + limits::SLICE_BYTES) {
             self.cur = None; // its later slices are the picture's no more (SR2080)
             return Err(Error::Refused(e));
         }

@@ -222,6 +222,11 @@ impl Picture {
         geo.tile_of_rs(cn) == geo.tile_of_rs(cc)
     }
 
+    /// Whether its frame carries the samples as decoded too: either depth is above 8.
+    pub(crate) fn deep(&self) -> bool {
+        self.bit_depth > 8 || self.bit_depth_c > 8
+    }
+
     /// The cropped picture as h264_core's frame type (7.4.3.2.1 conformance window). HEVCMAIN10 (SR311): above
     /// 8 bits `planes16` carries the samples as decoded and `planes` holds them narrowed `>> (bit_depth - 8)`; at 8 bits
     /// the narrow is a shift of 0 and `planes16` is None. HEVCREXT (SR334): the chroma planes are cropped by
@@ -244,7 +249,6 @@ impl Picture {
         let (at, size, at_c, size_c) = ((x0, y0), (w, h), (x0 / sw, y0 / sh), (cw, ch));
         let [p0, p1, p2] = &self.planes;
         let (shift, shift_c) = (self.bit_depth - 8, self.bit_depth_c - 8);
-        let deep = shift > 0 || shift_c > 0;
         Frame {
             width: w as u32,
             height: h as u32,
@@ -253,7 +257,7 @@ impl Picture {
             tag: self.tag,
             full_range: self.full_range,
             bit_depth: self.bit_depth as u8,
-            planes16: deep.then(|| [crop(p0, at, size, |s| s), crop(p1, at_c, size_c, |s| s), crop(p2, at_c, size_c, |s| s)]),
+            planes16: self.deep().then(|| [crop(p0, at, size, |s| s), crop(p1, at_c, size_c, |s| s), crop(p2, at_c, size_c, |s| s)]),
             chroma: self.chroma,
             bit_depth_c: self.bit_depth_c as u8,
         }

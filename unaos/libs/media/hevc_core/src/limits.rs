@@ -109,14 +109,22 @@ pub(crate) fn picture(p: &Picture) -> u64 {
     planes as u64 + p.motion.len() as u64 * BLOCK + p.sao.len() as u64 * TREE + p.slices.len() as u64 * SLICE_BYTES
 }
 
-/// The bytes of the frame `n` samples go out as, at most: as decoded, and narrowed.
-pub(crate) fn shown(n: u64) -> u64 {
-    3 * n
+/// The bytes of the frame `n` samples go out as, at most: a byte each, and above 8 bits as decoded beside that.
+pub(crate) fn shown(n: u64, deep: bool) -> u64 {
+    if deep { 3 * n } else { n }
+}
+
+/// What `hold_total` does not ask: that the live heap has `n` bytes now, for buffers that are taken infallibly.
+pub(crate) fn live(m: &Meter, n: u64) -> Result<(), Refused> {
+    match m.budget().live {
+        Some(l) if ((l.free)() as u64) < n.saturating_add(l.keep) => Err(Refused::Memory),
+        _ => Ok(()),
+    }
 }
 
 /// What a picture needs beside itself: SAO's copy, and the frame.
-pub(crate) fn beside(n: u64) -> u64 {
-    2 * n + shown(n)
+pub(crate) fn beside(n: u64, deep: bool) -> u64 {
+    2 * n + shown(n, deep)
 }
 
 /// The bytes of a picture to be made, its scans among them, before they are.

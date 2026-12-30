@@ -300,7 +300,7 @@ impl Dpb {
     /// The bytes of the stored pictures, and of the frames the waiting ones will go out as: an end of sequence or a flush makes them all at
     /// once, and has nobody to refuse to (SR2080, SR10761).
     pub(crate) fn bytes(&self) -> u64 {
-        let frame = |d: &DpbPic| if d.output_needed { limits::shown(limits::samples((d.pic.width * d.pic.height) as u64, d.pic.chroma)) } else { 0 };
+        let frame = |d: &DpbPic| if d.output_needed { limits::shown(limits::samples((d.pic.width * d.pic.height) as u64, d.pic.chroma), d.pic.deep()) } else { 0 };
         self.pics.iter().map(|d| limits::picture(&d.pic) + frame(d)).sum()
     }
 
@@ -308,7 +308,9 @@ impl Dpb {
     fn ask_missing(&mut self, sps: &Sps) -> Result<()> {
         let chroma = sps.chroma_format().unwrap_or(crate::ChromaFormat::Yuv420);
         self.meter.hold_total(self.bytes() + self.beside + limits::made(sps, chroma))?;
-        let size = sps.width as u64 * sps.height as u64;
+        // the frame going out and SAO's copy come after it
+        let (size, deep) = (sps.width as u64 * sps.height as u64, sps.bit_depth_luma.max(sps.bit_depth_chroma) > 8);
+        limits::live(&self.meter, limits::made(sps, chroma) + limits::beside(limits::samples(size, chroma), deep))?;
         self.film.spend(size * limits::PASSES)?;
         let n = limits::samples(size, chroma) as usize;
         Ok(self.meter.prepay(n, limits::SAMPLE + limits::MADE)?)

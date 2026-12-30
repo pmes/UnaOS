@@ -9,6 +9,7 @@ mod common;
 #[path = "../../demux_core/tests/sizes_kit/mod.rs"]
 mod sizes_kit;
 use common::{BitWriter, CabacEnc, PpsCfg, SpsCfg, idr_slice_header, nal, pps, sps, vps};
+use hevc_core::budget::Live;
 use hevc_core::tables::{GT1, GT2, LAST_X, LAST_Y, SAO_TYPE};
 use hevc_core::{Budget, Decoder, Error, Refused};
 use sizes_kit::within;
@@ -376,4 +377,91 @@ fn a_picture_with_a_slice_refused_for_room_is_dropped() {
     assert!(d.decode_annexb(&second).is_err());
     d.flush();
     assert!(d.take_frames().is_empty());
+}
+
+/// The same for a slice there is no room to read; one that begins the next picture leaves the picture before it, which is whole.
+#[test]
+fn a_picture_with_a_slice_too_long_to_read_is_dropped() {
+    let slice = |poc_lsb, segment| {
+        let mut e = CabacEnc::new(common::slice_header(&common::SliceCfg { nal_type: 1, slice_type: 2, poc_lsb, segment, ..Default::default() }), 0, 26);
+        for k in 0..2 {
+            e.split_cu(0, false);
+            e.dc_cu(1);
+            if k == 0 {
+                e.terminate(0);
+            }
+        }
+        nal(1, &e.finish().out)
+    };
+    let cfg = SpsCfg { width: 32, height: 32, log2_ctb: 4, log2_max_tb: 4, ..Default::default() };
+    let sets = [vps(false), sps(&cfg), pps(&PpsCfg { init_qp: 26, ..Default::default() })].concat();
+    let (first, second) = (slice(0, None), slice(0, Some((2, 2, None))));
+    let long = |s: &[u8]| [s, &[0x55; 1 << 20]].concat();
+    let host = Budget::for_host_of(64 << 20);
+    for (before, refused, after, shown) in [
+        ([&sets[..], &first].concat(), long(&second), &second, 0),
+        ([&sets[..], &first, &second].concat(), long(&slice(1, None)), &slice(1, Some((2, 2, None))), 1),
+    ] {
+        let mut d = Decoder::new(host);
+        d.decode_annexb(&before).unwrap();
+        d.set_budget(host.with_bytes(d.held_bytes() + (512 << 10)));
+        assert_eq!(d.decode_annexb(&refused), Err(Error::Refused(Refused::Bytes)));
+        d.set_budget(host);
+        assert!(d.decode_annexb(after).is_err());
+        d.flush();
+        assert_eq!(d.take_frames().len(), shown);
+    }
+}
+
+/// A heap that has not the room now, whatever the budget says, is a refusal before a plane is taken: for a picture, and for a lost reference.
+#[test]
+fn a_heap_that_ran_out_is_a_refusal() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    /// What the next ask is told; the ones after it find nothing.
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    fn free() -> usize {
+        NEXT.swap(0, Relaxed)
+    }
+    let room = Budget::for_host_of(256 << 20).with_live(Live { free, keep: 0, account: None });
+    let s = unlike_what_is_held(false);
+    let mut d = Decoder::new(room);
+    assert_eq!(d.decode_annexb(&s), Err(Error::Refused(Refused::Memory)));
+    assert_eq!(d.held_bytes() >> 20, 0);
+    // its last picture is begun, and the first of the sixteen it lost is not made
+    let units: Vec<&[u8]> = hevc_core::nal::annexb_units(&s);
+    let (last, sets) = units.split_last().unwrap();
+    let mut d = Decoder::new(room.with_live(Live { free: || usize::MAX, keep: 0, account: None }));
+    sets.iter().for_each(|u| d.decode_nal(u).unwrap());
+    d.set_budget(room);
+    NEXT.store(1 << 30, Relaxed);
+    let _ = d.end_access_unit();
+    NEXT.store(1 << 30, Relaxed);
+    assert_eq!(d.decode_nal(last), Err(Error::Refused(Refused::Memory)));
+    assert!(d.take_generated_refs().is_empty());
+}
+
+/// A film of 4K's shape, 8 bits, 4:2:0, at a fifteenth of its samples: six pictures kept, four of them waiting. A frame of 8 bits is a byte a sample, and was
+/// counted as three: 64 bytes a pixel, 512 MB at 4K, were too few.
+#[test]
+fn a_film_whose_frames_wait_fits_its_room() {
+    let (w, h) = (960, 576);
+    let cfg = SpsCfg { width: w, height: h, log2_ctb: 5, ..Default::default() };
+    let x = common::InterSps { max_dec_pic_buffering_minus1: 6, max_num_reorder_pics: 4, ..Default::default() };
+    let mut d = Decoder::new(Budget::for_host_of(0).with_bytes(64 * w as u64 * h as u64));
+    d.decode_annexb(&[vps(false), nal(33, &common::sps_rbsp_ext(&cfg, &x)), pps(&PpsCfg { init_qp: 26, ..Default::default() })].concat()).unwrap();
+    let mut shown = 0;
+    for poc in 0..20u32 {
+        let neg = (1..=poc.min(6) as i32).map(|k| (-k, true)).collect();
+        let mut e = CabacEnc::new(common::slice_header(&common::SliceCfg { nal_type: 1, slice_type: 2, poc_lsb: poc, neg, ..Default::default() }), 0, 26);
+        for k in 0..(w / 32) * (h / 32) {
+            if k > 0 {
+                e.terminate(0);
+            }
+            e.split_cu(0, false);
+            e.dc_cu(1);
+        }
+        d.decode_annexb(&nal(1, &e.finish().out)).unwrap_or_else(|e| panic!("picture {poc}: {e}"));
+        shown += d.take_frames().len();
+    }
+    assert_eq!(shown, 15, "four wait, and one is under decoding");
 }
