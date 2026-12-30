@@ -12,8 +12,6 @@
 //! bit depth) are refused at the first packet with the decoder's own reason, and the player keeps
 //! its labelled stand-in.
 
-use std::collections::VecDeque;
-
 use super::{DecodeError, Frame, Pixels, VideoDecoder};
 use crate::dsp::demux::{Packet, Timebase, Track};
 
@@ -23,7 +21,6 @@ pub struct H264Decoder {
     timebase: Timebase,
     /// Samples are length-prefixed (an avcC was present) rather than Annex B.
     length_prefixed: bool,
-    ready: VecDeque<Frame>,
 }
 
 fn map_err(e: h264_core::Error) -> DecodeError {
@@ -80,19 +77,18 @@ pub(crate) fn to_frame(mut f: h264_core::Frame) -> Frame {
 
 impl H264Decoder {
     pub fn new(track: &Track) -> Result<H264Decoder, DecodeError> {
-        let mut film = crate::dsp::room::Film::new(track.width, track.height, h264_core::picture_work);
+        H264Decoder::within(track, crate::dsp::room::host())
+    }
+
+    /// [`H264Decoder::new`] in the room its caller states.
+    pub fn within(track: &Track, room: budget_core::Budget) -> Result<H264Decoder, DecodeError> {
+        let mut film = crate::dsp::room::Film::within(room, track.width, track.height, h264_core::picture_work);
         let mut dec = h264_core::Decoder::with_budget(film.packet());
         let length_prefixed = !track.config.is_empty();
         if length_prefixed {
             dec.configure_avcc(&track.config).map_err(map_err)?;
         }
-        Ok(H264Decoder { dec, film, timebase: track.timebase, length_prefixed, ready: VecDeque::new() })
-    }
-
-    fn collect(&mut self) {
-        while let Some(f) = self.dec.next_frame() {
-            self.ready.push_back(to_frame(f));
-        }
+        Ok(H264Decoder { dec, film, timebase: track.timebase, length_prefixed })
     }
 }
 
@@ -103,7 +99,7 @@ impl VideoDecoder for H264Decoder {
 
     fn decode(&mut self, pkt: &Packet) -> Result<Option<Frame>, DecodeError> {
         if pkt.data.is_empty() {
-            return Ok(self.ready.pop_front());
+            return Ok(self.dec.next_frame().map(to_frame));
         }
         self.dec.set_budget(self.film.packet());
         self.dec.set_tag(self.timebase.to_ns(pkt.pts));
@@ -112,23 +108,21 @@ impl VideoDecoder for H264Decoder {
         } else {
             let r = self.dec.decode_annexb(&pkt.data);
             self.dec.end_access_unit();
-            r
+            r.and(self.dec.take_lost().map_or(Ok(()), Err))
         };
         self.film.spent(self.dec.work_done());
-        self.collect();
         r.map_err(map_err)?;
-        Ok(self.ready.pop_front())
+        // one a packet: the others wait in the core's queue, which its budget counts (SR2108)
+        Ok(self.dec.next_frame().map(to_frame))
     }
 
     fn flush(&mut self) -> Vec<Frame> {
         self.dec.flush();
-        self.collect();
-        self.ready.drain(..).collect()
+        self.dec.take_frames().into_iter().map(to_frame).collect()
     }
 
     fn reset(&mut self) {
         self.dec.reset();
-        self.ready.clear();
     }
 }
 
