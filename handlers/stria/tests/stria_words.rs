@@ -11,7 +11,7 @@ extern crate alloc;
 mod words;
 
 use timeline_core::edl::{parse, write, EdlError};
-use words::{exported, unwritten, LeftOut, Cause, EDIT_DAMAGED, EDIT_LARGE, EDIT_MIXED};
+use words::{exported, unwritten, LeftOut, Cause, EDIT_DAMAGED, EDIT_LARGE, EDIT_MIXED, EDIT_SKIPPED};
 
 const NONE: LeftOut = LeftOut { n: 0, why: Cause::Damaged, grey: false, cut: false, skipped: false };
 
@@ -31,7 +31,7 @@ fn an_export_says_what_is_not_in_it_how_much_and_why() {
     assert_eq!(exported(1, "/a", false, &cut), "Exported 1 frame to /a. 25000 pictures or pieces of sound were left out, because they are damaged. The sound of one or more clips stops early, because it is damaged.");
     // C79: damage the demuxers passed over
     let skipped = LeftOut { skipped: true, ..NONE };
-    assert_eq!(exported(1, "/a", false, &skipped), "Exported 1 frame to /a. Part of a file this edit uses is damaged. That part is skipped.");
+    assert_eq!(exported(1, "/a", false, &skipped), "Exported 1 frame to /a. A file this edit uses is damaged in places. Parts of the export may be missing.");
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn an_edits_end_and_the_wire_name_the_same_cause() {
         assert_eq!((l.played(), l.word()), (say, word), "{l:?}");
     }
     // DEMUXSIZE (SR10603): damage the demuxers passed over is damage, with no count of its own
-    for (l, say, word) in [(NONE, EDIT_DAMAGED, "damaged"), (of(1, Cause::Damaged, false), EDIT_DAMAGED, "damaged"), (of(1, Cause::Large, false), EDIT_MIXED, "mixed"), (of(0, Cause::Damaged, true), EDIT_MIXED, "mixed")] {
+    for (l, say, word) in [(NONE, EDIT_SKIPPED, "damaged"), (of(1, Cause::Damaged, false), EDIT_DAMAGED, "damaged"), (of(1, Cause::Large, false), EDIT_MIXED, "mixed"), (of(0, Cause::Damaged, true), EDIT_MIXED, "mixed")] {
         let l = LeftOut { skipped: true, ..l };
         assert_eq!((l.played(), l.word()), (Some(say), word), "{l:?}");
     }

@@ -6,8 +6,8 @@
 // SYS_PATH_WRITE, the room, and the keys while it runs.
 //
 // `stria export` ends with 0: all of the edit is in it; 1: it was not made; 2: it was made, and parts of the edit were left out,
-// or are grey or silent (the wire says how many and why, and the window's line too), or a file of it is damaged in a place the demuxer
-// passed over (C79; `left_out=` does not count it, `skipped=` says it).
+// or are grey or silent (the wire says how many and why, and the window's line too), or a clip's reader went past damage in its
+// file (C79; `left_out=` does not count it, `skipped=` says it).
 //
 // `export [<folder>] [<words>]` on the entry line, or `stria export <edl> [<folder> | <file>] [<words>]`: the words are export_core's
 // one table; the folder is `<the edit's name>-export` beside the edit when none is given; both marks set, their range. A name

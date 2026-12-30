@@ -104,8 +104,11 @@ pub const EDIT_SOFT: &str = "Some pictures of this edit are shown less sharp, be
 pub const EDIT_STILL: &str = "This edit is paused, because there is not enough memory to prepare its pictures in time. Close another program, then open the edit again.";
 pub const EDIT_TEXT: &str = "This file is not an edit: it is not plain text.";
 /// At the end of an edit: since it was last started or moved, packets of its clips would not decode, and all of those were
-/// damaged; or a file of it has damage that was passed over since it was opened. The editor's small pictures are not counted.
+/// damaged. The editor's small pictures are not counted.
 pub const EDIT_DAMAGED: &str = "Some parts of this edit are damaged and were not shown or heard.";
+/// The same when every packet decoded, and the way of a clip through its file, from the keyframe before it, went past damage that was
+/// passed over: how much of the clip that was, if any, is not known.
+pub const EDIT_SKIPPED: &str = "A file this edit uses is damaged in places. Parts of this edit may be missing.";
 /// The same when each of them was refused the memory or the work.
 pub const EDIT_LARGE: &str = "Some pictures of this edit are too large, or take too much work, for Stria and were not shown.";
 /// The same when they were of a kind no decoder here has, or were left out for more than one reason.
@@ -184,7 +187,7 @@ pub fn exported(frames: u64, dir: &str, silent: bool, out: &LeftOut) -> String {
         s.push_str(" The sound of one or more clips stops early, because it is damaged.");
     }
     if out.skipped {
-        s.push_str(" Part of a file this edit uses is damaged. That part is skipped.");
+        s.push_str(" A file this edit uses is damaged in places. Parts of the export may be missing.");
     }
     s
 }
@@ -198,7 +201,7 @@ pub struct LeftOut {
     pub grey: bool,
     /// The sound of a clip was given up as damaged: silent from there to its end, and that in `n`.
     pub cut: bool,
-    /// A file of it has damage that was passed over: how much of the edit that was is not known, so it is not in `n`.
+    /// A clip's reader went past damage in its file: how much of the edit that was is not known, so it is not in `n`.
     pub skipped: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -221,6 +224,7 @@ impl LeftOut {
     /// What a person is told at the end of an edit that was played.
     pub fn played(&self) -> Option<&'static str> {
         self.cause().map(|c| match c {
+            Cause::Damaged if self.n == 0 => EDIT_SKIPPED,
             Cause::Damaged => EDIT_DAMAGED,
             Cause::Large => EDIT_LARGE,
             Cause::Mixed => EDIT_MIXED,

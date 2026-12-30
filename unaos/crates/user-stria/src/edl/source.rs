@@ -14,7 +14,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
-use demux_core::{Demuxer, Track};
+use demux_core::{Damage, Demuxer, Track};
 use timeline_core::render::{NOT_YET, AudioFacts, AudioRun, Error, Event, Facts, Picture, Source, VideoFacts, VideoRun};
 use timeline_core::{Kind, SourceId, SourceIndex, Timebase, Timeline, TitleStyle};
 
@@ -45,13 +45,15 @@ pub struct Damaged {
     grey: Arc<AtomicU64>,
     /// The clips whose sound was given up as damaged before its end.
     cut: Arc<AtomicU64>,
+    /// A run went past damage that its demuxer passed over (SR10603): how much of the edit that was, nobody knows.
+    skipped: Arc<AtomicBool>,
 }
 
 impl Damaged {
     pub fn count(&self) -> u64 {
         self.all.load(Relaxed)
     }
-    /// What a person is told of them (budget.rs `words`), but for what the demuxers passed over ([`Reels::left`]).
+    /// What a person is told of them (budget.rs `words`).
     fn left(&self) -> LeftOut {
         let (n, large, other) = (self.count(), self.large.load(Relaxed), self.other.load(Relaxed));
         let why = match (large, other) {
@@ -59,7 +61,13 @@ impl Damaged {
             (_, 0) if large == n => Cause::Large,
             _ => Cause::Mixed,
         };
-        LeftOut { n, why, grey: self.grey.load(Relaxed) > 0, cut: self.cut.load(Relaxed) > 0, skipped: false }
+        LeftOut { n, why, grey: self.grey.load(Relaxed) > 0, cut: self.cut.load(Relaxed) > 0, skipped: self.skipped.load(Relaxed) }
+    }
+    /// `way`: the damage record of a run's own reader, asked after each thing it read.
+    fn went(&self, way: &Option<Damage>) {
+        if way.as_ref().is_some_and(Damage::here) {
+            self.skipped.store(true, Relaxed);
+        }
     }
     /// A sequence's file that did not decode: why is only in words.
     fn file(&self) {
@@ -360,8 +368,10 @@ impl Reels {
         let v = r.video.as_ref().ok_or(Error::NoStream(src, Kind::Video))?;
         let none = Arc::new(AtomicBool::new(false));
         let (size, origin) = ((v.track.width, v.track.height), v.origin);
+        let dmx = r.demux.share();
         let film = Film {
-            dmx: r.demux.share(),
+            way: dmx.damage(),
+            dmx,
             track: v.track.clone(),
             name: r.name.clone(),
             from: Some((v.i, v.origin.saturating_add(key_ns))),
@@ -382,14 +392,9 @@ impl Reels {
         Ok(desk.seat(Task::File(self.seq(src).ok_or(Error::NoSource(src))?.file(n)), low))
     }
 
-    /// DEMUXSIZE (SR10603): a reel's demuxer went on past damage. It keeps no place or time of it: met since the reel was opened, by
-    /// whatever read it.
-    fn passed_over(&self) -> bool {
-        self.reels.iter().filter_map(|r| r.demux.damage()).any(|d| d.any())
-    }
-    /// What the edit was played without: what its decoders left out, and what its demuxers passed over.
+    /// What the edit was played without since [`Self::anew`]: what its decoders left out, and what its runs' demuxers passed over.
     pub fn left(&self) -> LeftOut {
-        LeftOut { skipped: self.passed_over(), ..self.damaged.left() }
+        self.damaged.left()
     }
 
     /// The program's glyphs, read on the first ask.
@@ -515,6 +520,7 @@ impl VideoRun for VRun {
 /// before it is gone).
 pub struct Film {
     dmx: Demuxer,
+    way: Option<Damage>,
     track: Track,
     name: String,
     /// The stream to go to and the time there, until it is there.
@@ -565,7 +571,9 @@ impl Film {
         self.open()?;
         loop {
             // a read fault is the run's error (`edl stop`), never its end
-            let Some(p) = self.dmx.try_next_packet().map_err(|e| failed(e.why(), alloc::format!("{}", e)))? else { break };
+            let p = self.dmx.try_next_packet().map_err(|e| failed(e.why(), alloc::format!("{}", e)))?;
+            self.damaged.went(&self.way);
+            let Some(p) = p else { break };
             if p.track != self.track.id {
                 continue;
             }
@@ -604,6 +612,7 @@ impl Film {
 /// buffer continuing with no pts. A stand-in (no decoder for the codec) plays silence from the origin.
 pub struct ARun {
     src: Option<Box<dyn audio_core::Source>>,
+    way: Option<Damage>,
     pcm: audio_core::Pcm,
     origin: i64,
     rate: u32,
@@ -655,7 +664,9 @@ impl AudioRun for ARun {
                 return Ok(Some((self.first.take(), k)));
             };
             let mut n = 0;
-            match src.block(&mut self.pcm) {
+            let r = src.block(&mut self.pcm);
+            self.damaged.went(&self.way);
+            match r {
                 Ok(false) => return Ok(None),
                 Ok(true) if self.pcm.frames == 0 => continue,
                 Ok(true) => n = self.pcm.frames,
@@ -734,9 +745,11 @@ impl Source for Reels {
         let a = r.audio.as_ref().ok_or(Error::NoStream(src, Kind::Audio))?;
         let (origin, rate, mut ch) = (a.origin, a.rate, a.channels as usize);
         if !a.plays {
-            return Ok(ARun { src: None, pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(origin), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0, silent: 0 });
+            return Ok(ARun { src: None, way: None, pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(origin), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0, silent: 0 });
         }
-        let mut s = audio_core::container::open_demuxed(r.demux.share()).map_err(sound_failed)?;
+        let d = r.demux.share();
+        let way = d.damage();
+        let mut s = audio_core::container::open_demuxed(d).map_err(sound_failed)?;
         ch = (s.info().channels as usize).max(1); // what the decoder delivers (`channels()`), not what the container said
         // audio_core's own seek (it primes the decoder itself); never `Decoder::seek`, which drops to a ms target: the core
         // places samples by pts and discards what lies before the frame it wants
@@ -745,7 +758,7 @@ impl Source for Reels {
             Ok(None) => origin,
             Err(e) => return Err(sound_failed(e)),
         };
-        Ok(ARun { src: Some(s), pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(first), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0, silent: 0 })
+        Ok(ARun { src: Some(s), way, pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(first), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0, silent: 0 })
     }
     fn title(&mut self, text: &str, style: &TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
         self.titles().card(text, style, w, h)

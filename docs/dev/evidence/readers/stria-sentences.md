@@ -89,8 +89,9 @@ After "This edit stopped. " when it was playing; alone when it did not open. A c
 | This edit had to pause, because its pictures were not ready in time. It may pause again. | once an edit, 6 s: in the middle of play the clock stood for its pictures twice with less than 10 s of play between, or stood 2 s. The wait for the first picture after a start, a seek or a change of the edit does not count |
 | Some pictures of this edit are shown less sharp, because there is not enough memory to prepare them at full size. | once an edit, 6 s: the pictures made ahead are kept at a half or a quarter of their sides, and it plays from them. It waits for the sentence above to go |
 | This edit is paused, because there is not enough memory to prepare its pictures in time. Close another program, then open the edit again. | the clock stood twice with less than 10 s of play between, and a second of pictures, even at a quarter of their sides, has no room, at the start or since another program took it; over the picture until it is left |
-| Some parts of this edit are damaged and were not shown or heard. | at the end: since the last start or move packets did not decode, all for damage; or a demuxer of its files passed over damage since the edit was opened (in the edit's part of the file or not: it keeps no place) |
-| Some pictures of this edit are too large, or take too much work, for Stria and were not shown. | packets were left out since the last start or move, all refused memory or work, and no file has damage passed over |
+| Some parts of this edit are damaged and were not shown or heard. | at the end: since the last start or move packets did not decode, all for damage |
+| A file this edit uses is damaged in places. Parts of this edit may be missing. | at the end: every packet decoded, and since the last start or move a clip's reader went past damage in its file, between the keyframe before the clip and the clip's end (or the few pictures and pieces of sound read ahead of it) |
+| Some pictures of this edit are too large, or take too much work, for Stria and were not shown. | packets were left out since the last start or move, all refused memory or work, and no clip's reader went past damage |
 | Stria could not show or play some parts of this edit. | the same, for more than one reason, for a kind no decoder here has, or files of numbered pictures that did not decode |
 
 ## Saving an edit
@@ -116,7 +117,7 @@ After "This edit stopped. " when it was playing; alone when it did not open. A c
 | N pictures or pieces of sound were left out, because they are too large, or take too much work, for Stria. | the same, all refused memory or work |
 | N pictures or pieces of sound were left out, because Stria could not read or show them. | the same, for more than one reason or a kind no decoder here has, or files of numbered pictures that did not decode |
 | The sound of one or more clips stops early, because it is damaged. | after one of the three above: eight pieces of a clip's sound in a row did not decode, and it is silent from there. That silence is counted in N, a piece for a piece |
-| Part of a file this edit uses is damaged. That part is skipped. | a demuxer of the edit's files passed over damage since the edit was opened (in the exported part or not: it keeps no place). `stria export` then ends with 2, as for anything left out |
+| A file this edit uses is damaged in places. Parts of the export may be missing. | a clip's reader went past damage in its file in the pass that wrote the export: damage elsewhere in the file is not said. `stria export` then ends with 2, as for anything left out |
 | There is not enough memory to export this edit. | not begun: the encoder and the pictures are over the room |
 | There is nothing to export. | not begun: no clip plays, or the range has nothing of the edit |
 | The marks are past the end of this edit. | not begun: that |
@@ -135,4 +136,4 @@ After "This edit stopped. " when it was playing; alone when it did not open. A c
 Not in this table: export_core's own refusals of a value typed after `export` ("--pass takes 1 or 2"), which are the command line's
 and shown as they are, and timeline_core's notes on the editor's words.
 
-Rows: 92.
+Rows: 93.
