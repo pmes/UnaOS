@@ -16,10 +16,11 @@ const USAGE: &str = "una-lane: UnaOS-shaped Linux
   --waive LIST     names from a report, by commas: Linux answers those (a trailing * takes all that begin so;
                    threads:64 raises a limit). May be given again
   --set rung7      the bench's next rung: ioctl.FIONBIO utimensat linkat statfs fstatfs tgkill stat.fdtime threads:64
-  --set stamps-ns  the file times the bench's next kernel gives on UnaFS: nanoseconds, one rising sequence; utimensat served
-  --no-room GLOBS  with stamps-ns: files (whole paths, * = anything, by commas) that keep no nanoseconds: the next whole second
+  --set stamps-ns  the file times the bench's next kernel gives on UnaFS (unafs-records.md R7a, R12a at 9c41ff594); utimensat served
+  --no-room GLOBS  with stamps-ns: files (whole paths, * = anything, by commas) with no room for nanoseconds
   --no-room-every N  the same for every N-th new file
-  --set stamps-fat the same kernel on a FAT volume: whole seconds, so an edit may be missed
+  --clock-shift S  with stamps-ns: the volume's clock is S seconds off the host's (-10 = set back); --clock-unsure: nobody set it
+  --set stamps-fat the same kernel on a FAT volume: times to 2 s, so an edit within two seconds of a build is not built
   --off            shape nothing, only measure and count
   --report FILE    write the report there too
   --log FILE       every differing answer (the first 400 of a name), every program started, every exit
@@ -41,6 +42,7 @@ fn main() {
     let mut hand = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/hand.tsv"));
     let (mut home, mut rep, mut log, mut off) = (None, None, None, false);
     let (mut stamps, mut room) = (None, stamps::Room::default());
+    let (mut shift, mut sure) = (0i64, true);
     let mut waive: Vec<String> = Vec::new();
     let mut argv: Vec<String> = Vec::new();
     while let Some(a) = args.next() {
@@ -58,6 +60,8 @@ fn main() {
             },
             "--no-room" => room.paths.extend(val().split(',').map(String::from)),
             "--no-room-every" => room.every = val().parse().unwrap_or_else(|_| stop(2, "--no-room-every wants a number".into())),
+            "--clock-shift" => shift = val().parse::<i64>().unwrap_or_else(|_| stop(2, "--clock-shift wants seconds".into())) * 1_000_000_000,
+            "--clock-unsure" => sure = false,
             "--off" => off = true,
             "--report" => rep = Some(val()),
             "--log" => log = Some(val()),
@@ -105,6 +109,8 @@ fn main() {
         off,
         stamps,
         room,
+        shift,
+        sure,
         log: log.map(|l| std::fs::File::create(&l).unwrap_or_else(|e| stop(2, format!("{l}: {e}")))),
     };
     match sup::run(&t, cfg, &argv) {

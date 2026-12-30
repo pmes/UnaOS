@@ -53,6 +53,9 @@ pub struct Config {
     /// File times as the bench's next kernel gives them (`stamps.rs`).
     pub stamps: Option<stamps::Set>,
     pub room: stamps::Room,
+    /// How far the volume's clock is off the host's, in ns, and whether somebody set it (not a battery clock alone).
+    pub shift: i64,
+    pub sure: bool,
     pub log: Option<std::fs::File>,
 }
 

@@ -15,12 +15,12 @@ desc-write	note	sys.rs:357	write_desc	34632bc4e764a07b	read	a pipe takes what fi
 write-rule	note	sys.rs:82	may_write	af86b3e99748141c	read	only under the session user's home
 home	note	sys.rs:68	home_prefix	7d7106ed45d9e9b6	read	/home/<user>/ of the logged-in user
 path	note	sys.rs:103	resolve	912c222868901bb2	read	a path is normalised by its letters, at most 4096 bytes
-4,5,6,262	stat	sys.rs:237	put_stat	e00bb53d567fbc6b	read	mode 0644 or 0755 always (no execute bit), link count 1, owner 0, all three times 0. Bench (57), not read in our copy: theirs keeps nanoseconds beside the seconds (--set stamps-ns); on FAT 0 ns and a warning at the first write (--set stamps-fat)
+4,5,6,262	stat	sys.rs:237	put_stat	e00bb53d567fbc6b	read	mode 0644 or 0755 always (no execute bit), link count 1, owner 0, all three times 0. Not read in our copy: the bench keeps nanoseconds beside the seconds, unafs-records.md R7a and R12a at 9c41ff594 (--set stamps-ns); on FAT times to 2 s and a warning at the first write (--set stamps-fat)
 stat-path	note	sys.rs:256	stat_path	35834df4f2ace217	read	stat and lstat are one
 stat-fd	note	sys.rs:267	fstat	c0fd8e64d59316ae	read	console 0020620, pipe 0010600 with the bytes waiting as its size
 ino	note	sys.rs:248	ino_of	8fcc01a236eefaba	read	an inode number is a hash of the path: it changes with a rename
-332	stat	sys3.rs:168	statx	03bea63e56f6ffbe	read	times in whole seconds by path and 0 by descriptor; mask 0x7ff; same modes as stat. Bench (57), not read in our copy: theirs has nanoseconds by path and by descriptor; it serves utimensat: UTIME_OMIT keeps the old, UTIME_NOW takes a fresh stamp
-statx-fd	note	sys3.rs:154	fd_meta	71615ccedd0cc581	read	the descriptor's view for statx. Bench (58), not read in our copy: the stamps of a volume are one rising sequence; a file with no room for nanoseconds gets the next whole second and the sequence goes on from there (--no-room)
+332	stat	sys3.rs:168	statx	03bea63e56f6ffbe	read	times in whole seconds by path and 0 by descriptor; mask 0x7ff; same modes as stat. Bench (57) and (66), not read in our copy: theirs has nanoseconds by path and by descriptor; it serves utimensat: UTIME_OMIT keeps the old, UTIME_NOW takes a fresh stamp
+statx-fd	note	sys3.rs:154	fd_meta	71615ccedd0cc581	read	the descriptor's view for statx. Not read in our copy: the stamps of a volume are one rising sequence; a file with no room for nanoseconds gets the next whole second, twice at most, then its own (R7a rule 4 at 9c41ff594; --no-room)
 3	linux	sys.rs:778	arm	24995a6ed7af3aec	-	close
 7,271	poll	sys.rs:606	do_poll	a520634bb35e6e75	read	EINVAL over 256 descriptors; ppoll ignores its mask
 ready	note	sys.rs:572	poll_ready	6d93edcca47a71aa	-	what is ready, by kind of descriptor

@@ -2,15 +2,20 @@
 import subprocess,sys
 K='/home/user/exec/selfmusl/docs/dev/evidence/selfhost-cloud/musl/tools/'; T='tools/una-lane/src/'
 SETS={'stamps':(['-p','una-lane'],[
-('no step past the last stamp',T+'stamps.rs','real.max(self.last + 1)','real'),
-('no room, but nanoseconds kept',T+'stamps.rs','(s + SEC - 1).div_euclid(SEC) * SEC','s'),
+('no step past the last stamp',T+'stamps.rs','            self.last += 1;\n',''),
+('no room, but nanoseconds kept',T+'stamps.rs','if room || self.last % SEC == 0 {','if room || self.last != 0 {'),
+('no cap on the round-ups',T+'stamps.rs','if self.rounded >= 2 {','if self.rounded >= 2_000 {'),
+('the cap never lifted',T+'stamps.rs','            *self = Seq { last: now, rounded: 0 };\n        } else if','            self.last = now;\n        } else if'),
+('a clock set back is not followed',T+'stamps.rs','sure && self.last - now','false && self.last - now'),
+('the round-ups count as a clock set back',T+'stamps.rs','(2 + self.rounded) * SEC','2 * SEC'),
+('a clock nobody set is followed',T+'stamps.rs','sure && self.last - now','self.last - now'),
+('a given time moves the sequence',T+'stamps.rs','            [s, n] => s * SEC + if room { n } else { 0 },','            [s, n] => { self.clock.seq.last = self.clock.seq.last.max(s * SEC + n); s * SEC + if room { n } else { 0 } }'),
 ('stamped in the order of the names',T+'stamps.rs','        w.sort();\n','        w.sort_by(|a, b| b.1.cmp(&a.1));\n'),
 ('stamped one at a time, when asked',T+'stamps.rs','self.settle(file.then_some(path));','self.clock.written.clear(); self.settle(file.then_some(path));'),
-('the last stamp not raised by a no-room file',T+'stamps.rs','        self.last = self.last.max(s);\n','        if room { self.last = self.last.max(s); }\n'),
 ('UTIME_OMIT read as now',T+'stamps.rs','[_, OMIT] => mtime(&m),','[_, OMIT] => now(),'),
 ('by descriptor as before',T+'shape.rs','if let Some(set) = self.cfg.stamps {\n                (mtime','if let Some(set) = self.cfg.stamps.filter(|_| !by_fd) {\n                (mtime'),
 ('another volume in the sequence',T+'stamps.rs','if !path.starts_with(&self.cfg.home) {','if false {'),
-('FAT with nanoseconds',T+'stamps.rs','return (real.div_euclid(SEC) as u64, 0);','return (real.div_euclid(SEC) as u64, real.rem_euclid(SEC) as u32);'),
+('FAT with nanoseconds',T+'stamps.rs','div_euclid(2 * SEC) as u64 * 2, 0); // kept','div_euclid(SEC) as u64, real.rem_euclid(SEC) as u32); // kept'),
 ('FAT says nothing',T+'shape.rs','                eprintln!("una-lane: a Linux program writes','                format!("una-lane: a Linux program writes'),
 ])}
 pk,M=SETS[sys.argv[1]]

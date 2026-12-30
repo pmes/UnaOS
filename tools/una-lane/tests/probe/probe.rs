@@ -270,9 +270,14 @@ extern "C" fn main(sp: *const u64) -> ! {
             t[3] = 0x3fff_fffe;
             sys(280, [CWD, b"a\0".as_ptr() as u64, t.as_ptr() as u64, 0, 0, 0]);
             say("omitted", at(b"a\0", &mut b));
+            // a given time ahead (by less than what would count as a clock set back) is no part of the sequence: what is stamped after is below it
+            let ahead = tc + 1_500_000_000;
+            let far = [0u64, 0x3fff_fffe, (ahead / 1_000_000_000) as u64, (ahead % 1_000_000_000) as u64];
+            sys(280, [CWD, b"c\0".as_ptr() as u64, far.as_ptr() as u64, 0, 0, 0]);
             t[3] = 0x3fff_ffff;
             sys(280, [CWD, b"a\0".as_ptr() as u64, t.as_ptr() as u64, 0, 0, 0]);
             say("fresh", (at(b"a\0", &mut b) > tc) as i64);
+            say("below_given", (at(b"a\0", &mut b) < ahead) as i64);
             t[3] = 1_000_000_000;
             say("odd", sys(280, [CWD, b"a\0".as_ptr() as u64, t.as_ptr() as u64, 0, 0, 0]));
         }

@@ -353,12 +353,13 @@ fn off_shapes_nothing() {
 #[test]
 fn stamps_rise_in_the_order_of_the_writes() {
     if let Ok(bin) = probe() {
-        // a file of another volume, dated an hour ahead: the home's sequence does not go on from it
+        // a file of another volume, dated a little ahead: the home's sequence does not go on from it
         let f = std::fs::File::create(bin.join("elsewhere")).unwrap();
-        f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600)).unwrap();
+        f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_millis(1900)).unwrap();
     }
     let Some(r) = ask("stamps", &[], &["--set", "stamps-ns"]) else { return };
-    assert!((r.at("a_sec") as u64) < std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 60, "{}", r.1);
+    r.is("below_given", 1);
+    assert!(r.1.contains("; 0 answers lay ahead of the clock"), "{}", r.1);
     for (k, v) in [("rising", 1), ("again", 1), ("by_fd", 1), ("set", 0), ("given", 1_000_000_000_000_000_007), ("omitted", 1_000_000_000_000_000_007), ("fresh", 1), ("odd", -22)] {
         r.is(k, v);
     }
@@ -369,7 +370,7 @@ fn stamps_rise_in_the_order_of_the_writes() {
         for (k, v) in [("rising", 1), ("b_ns", 0), ("c_above_b", 1), ("by_fd", 1)] {
             r.is(k, v);
         }
-        assert!(r.1.contains("1 files that keep no nanoseconds"), "{}", r.1);
+        assert!(r.1.contains("1 files with no room for nanoseconds"), "{}", r.1);
         assert!(!r.1.contains(" 0 answers lay ahead"), "{}", r.1);
     }
 }
@@ -380,7 +381,8 @@ fn stamps_on_fat_are_whole_seconds_and_say_so() {
     for (k, v) in [("a_ns", 0), ("b_ns", 0), ("set", 0), ("given", 1_000_000_000_000_000_000)] {
         r.is(k, v);
     }
-    assert_eq!(r.1.matches("an edit may be missed").count(), 1, "{}", r.1);
+    assert_eq!(r.1.matches("within two seconds of a build is not built again").count(), 1, "{}", r.1);
+    assert_eq!(r.at("a_sec") % 2, 0);
     // and neither set is on by itself
     ask("stamps", &[], &[]).unwrap().is("set", -38);
 }

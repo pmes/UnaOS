@@ -648,7 +648,7 @@ impl Sup<'_> {
         if write || fl & O_CREAT != 0 {
             self.written(&path);
             if self.cfg.stamps == Some(crate::stamps::Set::Fat) && !std::mem::replace(&mut self.fat_warned, true) {
-                eprintln!("una-lane: a Linux program writes to a FAT volume: its file times are whole seconds, an edit may be missed");
+                eprintln!("una-lane: a Linux program writes to a FAT volume: a file changed within two seconds of a build is not built again");
             }
         }
         Reply::Linux
