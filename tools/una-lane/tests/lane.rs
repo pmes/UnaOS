@@ -348,3 +348,33 @@ fn off_shapes_nothing() {
     assert!(ask("clock", &[], &["--off"]).unwrap().at("vsec") > 1_700_000_000);
     assert_eq!(ask("threads", &[], &["--off"]).unwrap().at("started"), 80);
 }
+
+/// The bench's next file times (57), (58): one rising sequence, in the order of the writes and not of the questions.
+#[test]
+fn stamps_rise_in_the_order_of_the_writes() {
+    let Some(r) = ask("stamps", &[], &["--set", "stamps-ns"]) else { return };
+    for (k, v) in [("rising", 1), ("again", 1), ("by_fd", 1), ("set", 0), ("given", 1_000_000_000_000_000_007), ("omitted", 1_000_000_000_000_000_007), ("fresh", 1), ("odd", -22)] {
+        r.is(k, v);
+    }
+    assert_ne!((r.at("a_ns"), r.at("b_ns")), (0, 0));
+    // b keeps no nanoseconds: the next whole second, and c, written after it, stays above it
+    for opts in [["--no-room", "*/b"], ["--no-room-every", "2"]] {
+        let r = ask("stamps", &[], &["--set", "stamps-ns", opts[0], opts[1]]).unwrap();
+        for (k, v) in [("rising", 1), ("b_ns", 0), ("c_above_b", 1), ("by_fd", 1)] {
+            r.is(k, v);
+        }
+        assert!(r.1.contains("1 files that keep no nanoseconds"), "{}", r.1);
+        assert!(!r.1.contains(" 0 answers lay ahead"), "{}", r.1);
+    }
+}
+
+#[test]
+fn stamps_on_fat_are_whole_seconds_and_say_so() {
+    let Some(r) = ask("stamps", &[], &["--set", "stamps-fat"]) else { return };
+    for (k, v) in [("a_ns", 0), ("b_ns", 0), ("set", 0), ("given", 1_000_000_000_000_000_000)] {
+        r.is(k, v);
+    }
+    assert_eq!(r.1.matches("an edit may be missed").count(), 1, "{}", r.1);
+    // and neither set is on by itself
+    ask("stamps", &[], &[]).unwrap().is("set", -38);
+}

@@ -67,6 +67,7 @@ struct Meta {
     size: u64,
     ino: u64,
     mtime: u64,
+    nsec: u32,
     real_mode: u32,
     file: bool,
 }
@@ -82,6 +83,7 @@ fn stat_bytes(m: &Meta, mode: u32, mtime: u64) -> Vec<u8> {
     s[64..72].copy_from_slice(&m.size.div_ceil(512).to_le_bytes());
     for o in [72, 88, 104] {
         s[o..o + 8].copy_from_slice(&mtime.to_le_bytes());
+        s[o + 8..o + 12].copy_from_slice(&m.nsec.to_le_bytes());
     }
     s
 }
@@ -98,6 +100,7 @@ fn statx_bytes(m: &Meta, mode: u32, mtime: u64) -> Vec<u8> {
     s[48..56].copy_from_slice(&m.size.div_ceil(512).to_le_bytes());
     for o in [64, 96, 112] {
         s[o..o + 8].copy_from_slice(&mtime.to_le_bytes());
+        s[o + 8..o + 12].copy_from_slice(&m.nsec.to_le_bytes());
     }
     s
 }
@@ -131,6 +134,9 @@ fn uptime() -> (u64, u64) {
 impl Sup<'_> {
     pub fn answer(&mut self, c: &Call) -> Reply {
         let t = self.t;
+        if let (crate::stamps::UTIMENSAT, Some(set), false) = (c.nr, self.cfg.stamps, self.cfg.off) {
+            return self.utimensat(set, c);
+        }
         let Some(e) = t.acts.get(&c.nr) else {
             let n = names::name(c.nr);
             let id = if n == "?" { format!("nr{}", c.nr) } else { n.to_string() };
@@ -338,6 +344,7 @@ impl Sup<'_> {
                     }
                 }
                 self.held("renamed-open", c, &f);
+                self.written(&to);
                 Reply::Linux
             }
             "ftruncate" => {
@@ -536,13 +543,15 @@ impl Sup<'_> {
             _ => (AT_FDCWD, a[0], 0, a[1], false),
         };
         let empty = c.nr == 5 || (fl & EMPTY != 0 && self.cstr(c, pva, 2).is_some_and(|s| s.is_empty()));
-        let (m, by_fd, what) = if empty {
+        let seen;
+        let (mut m, by_fd, what) = if empty {
             let (md, path) = if dfd == AT_FDCWD {
                 (std::fs::metadata(format!("/proc/{}/cwd", c.tid)).ok(), std::fs::read_link(format!("/proc/{}/cwd", c.tid)).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
             } else {
                 (self.fd_meta(c, dfd as u64), self.fd_path(c, dfd as u64).unwrap_or_default())
             };
             let Some(md) = md else { return Reply::Value(-EBADF) };
+            seen = crate::stamps::mtime(&md);
             let ft = md.file_type();
             let (mode, size, ino) = if self.is_console(&md) {
                 (0o020620, 0, 1)
@@ -557,7 +566,7 @@ impl Sup<'_> {
             } else {
                 (0o600, 0, 3)
             };
-            (Meta { mode, size, ino, mtime: md.mtime() as u64, real_mode: md.mode(), file: ft.is_file() }, true, path)
+            (Meta { mode, size, ino, mtime: md.mtime() as u64, nsec: 0, real_mode: md.mode(), file: ft.is_file() }, true, path)
         } else {
             let path = match self.resolve(c, dfd, pva) {
                 Ok(p) => p,
@@ -567,8 +576,9 @@ impl Sup<'_> {
                 return r;
             }
             let Ok(md) = std::fs::metadata(&path) else { return Reply::Value(-ENOENT) };
+            seen = crate::stamps::mtime(&md);
             let (mode, size) = if md.is_dir() { (0o040755, 0) } else { (0o100644, md.len()) };
-            (Meta { mode, size, ino: ino_of(&path), mtime: md.mtime() as u64, real_mode: md.mode(), file: md.is_file() }, false, path)
+            (Meta { mode, size, ino: ino_of(&path), mtime: md.mtime() as u64, nsec: 0, real_mode: md.mode(), file: md.is_file() }, false, path)
         };
         let call = format!("{} {}", names::name(c.nr), quoted(what.as_bytes()));
         if !self.rule("stat", c, call.clone(), 0, cite) {
@@ -580,7 +590,9 @@ impl Sup<'_> {
         }
         let mut mtime = m.mtime;
         if m.file || m.mode & 0o170000 == 0o040000 {
-            if by_fd {
+            if let Some(set) = self.cfg.stamps {
+                (mtime, m.nsec) = self.stamp(set, &what, m.file, seen);
+            } else if by_fd {
                 if !fdtime && self.rule("stat.fdtime", c, format!("{call}: time 0 by descriptor"), 0, cite) {
                     mtime = 0;
                 }
@@ -592,6 +604,16 @@ impl Sup<'_> {
         }
         let b = if xt { statx_bytes(&m, mode, mtime) } else { stat_bytes(&m, mode, mtime) };
         self.give(c, buf, &b, 0)
+    }
+
+    fn utimensat(&mut self, set: crate::stamps::Set, c: &Call) -> Reply {
+        let path = if c.a[1] == 0 { self.fd_path(c, c.a[0]).ok_or(-EBADF) } else { self.resolve(c, c.a[0] as i32 as i64, c.a[1]) };
+        match path {
+            Ok(p) if std::fs::metadata(&p).is_err() => Reply::Value(-ENOENT),
+            Ok(p) if !self.may_write(&p) => Reply::Value(-EACCES),
+            Ok(p) => self.set_file_times(set, c, &p),
+            Err(e) => Reply::Value(e),
+        }
     }
 
     fn open(&mut self, c: &Call, dfd: i64, pva: u64, fl: u64, cite: &str) -> Reply {
@@ -622,6 +644,12 @@ impl Sup<'_> {
             Ok(_) => {}
             Err(_) if fl & O_CREAT != 0 && !self.may_write(&path) => return self.differs("open.write", c, call, -EACCES, cite),
             Err(_) => {}
+        }
+        if write || fl & O_CREAT != 0 {
+            self.written(&path);
+            if self.cfg.stamps == Some(crate::stamps::Set::Fat) && !std::mem::replace(&mut self.fat_warned, true) {
+                eprintln!("una-lane: a Linux program writes to a FAT volume: its file times are whole seconds, an edit may be missed");
+            }
         }
         Reply::Linux
     }

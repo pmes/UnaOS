@@ -241,6 +241,39 @@ extern "C" fn main(sp: *const u64) -> ! {
             say("access_x", s3(21, b"plain\0".as_ptr() as u64, 1, 0));
             say("access_w", s3(21, b"/etc/passwd\0".as_ptr() as u64, 2, 0));
         }
+        "stamps" => {
+            let at = |p: &[u8], b: &mut [u8]| {
+                s3(4, p.as_ptr() as u64, b.as_mut_ptr() as u64, 0);
+                word(b, 88, 8) * 1_000_000_000 + word(b, 96, 8)
+            };
+            // written a, b, c in one breath, asked for in the other order
+            for p in [b"a\0", b"b\0", b"c\0"] {
+                let f = open(p, RW) as u64;
+                s3(1, f, p.as_ptr() as u64, 1);
+                s3(3, f, 0, 0);
+            }
+            let (tc, tb, ta) = (at(b"c\0", &mut b), at(b"b\0", &mut b), at(b"a\0", &mut b));
+            say("rising", (ta < tb && tb < tc) as i64);
+            say("a_ns", ta % 1_000_000_000);
+            say("b_ns", tb % 1_000_000_000);
+            say("c_above_b", (tc > tb) as i64);
+            say("again", (at(b"b\0", &mut b) == tb) as i64);
+            let f = open(b"b\0", 0) as u64;
+            s3(5, f, b.as_mut_ptr() as u64, 0);
+            say("by_fd", (word(&b, 88, 8) * 1_000_000_000 + word(&b, 96, 8) == tb) as i64);
+            // utimensat: a given time, UTIME_OMIT, UTIME_NOW
+            let mut t = [0u64, 0x3fff_fffe, 1_000_000_000, 7];
+            say("set", sys(280, [CWD, b"a\0".as_ptr() as u64, t.as_ptr() as u64, 0, 0, 0]));
+            say("given", at(b"a\0", &mut b));
+            t[3] = 0x3fff_fffe;
+            sys(280, [CWD, b"a\0".as_ptr() as u64, t.as_ptr() as u64, 0, 0, 0]);
+            say("omitted", at(b"a\0", &mut b));
+            t[3] = 0x3fff_ffff;
+            sys(280, [CWD, b"a\0".as_ptr() as u64, t.as_ptr() as u64, 0, 0, 0]);
+            say("fresh", (at(b"a\0", &mut b) > tc) as i64);
+            t[3] = 1_000_000_000;
+            say("odd", sys(280, [CWD, b"a\0".as_ptr() as u64, t.as_ptr() as u64, 0, 0, 0]));
+        }
         "paths" => {
             say("null", open(b"/dev/null\0", 0));
             say("maps", open(b"/proc/self/maps\0", 0));

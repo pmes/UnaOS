@@ -8,6 +8,7 @@ use crate::filter;
 use crate::names;
 use crate::read::Table;
 use crate::report::{First, Proc, Stat, Stats};
+use crate::stamps;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::CString;
 use std::io::{Read, Write};
@@ -49,6 +50,9 @@ pub struct Config {
     pub raised: BTreeMap<String, u64>,
     /// Measure only: every answer is Linux's.
     pub off: bool,
+    /// File times as the bench's next kernel gives them (`stamps.rs`).
+    pub stamps: Option<stamps::Set>,
+    pub room: stamps::Room,
     pub log: Option<std::fs::File>,
 }
 
@@ -76,6 +80,8 @@ pub struct Sup<'t> {
     stdio: Vec<(u64, u64)>,
     pub patches: Vec<(u64, Vec<u8>)>,
     peaks: BTreeMap<u32, Proc>,
+    pub clock: stamps::Clock,
+    pub fat_warned: bool,
 }
 
 /// A session process as `/proc` shows it.
@@ -367,11 +373,15 @@ pub fn run(t: &Table, cfg: Config, argv: &[String]) -> Result<Stats, String> {
     }
     let mut s = Sup {
         t, cfg, st: Stats::default(), t0: Instant::now(), me: std::process::id(), tgid: HashMap::new(), label: HashMap::new(), stdio, patches, peaks: BTreeMap::new(),
+        clock: stamps::Clock::default(), fat_warned: false,
     };
+    s.stamps_begin()?;
     let listener = s.dup_fd(&Call { nr: 0, tid: child, a: [0; 6] }, l as u64).ok_or_else(|| os("take the listener"))?;
     std::fs::File::from(down_w).write_all(&[1]).map_err(|e| e.to_string())?;
     let code = s.serve(&listener, child);
     s.st.code = code;
+    s.stamps_end();
+    s.st.stamps = s.stamps_report();
     s.st.wall = s.t0.elapsed().as_secs_f64();
     // the session is its first program's lifetime (mod.rs run_inner): end what is left
     for p in s.session() {
