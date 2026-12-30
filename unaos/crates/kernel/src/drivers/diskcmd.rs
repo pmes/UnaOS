@@ -264,6 +264,11 @@ impl Health {
     pub fn must_reset(&self) -> bool {
         self.resetting() || self.again.load(Acquire)
     }
+    /// The disk restarted by itself: whatever comes next, it is reset and asked who it is first.
+    pub fn restarted(&self) {
+        self.again.store(true, Release);
+        self.leave();
+    }
     /// The task that had the disk out died with it: what it did to it last is not known.
     pub fn holder_died(&self) {
         if self.resetting() {
@@ -439,6 +444,21 @@ pub mod inject {
     }
 
     static REFUSE: AtomicU32 = AtomicU32::new(0);
+    static RESTART: AtomicU32 = AtomicU32::new(0);
+
+    /// The drive restarted since the last command.
+    pub fn restarts() -> bool {
+        mine() && RESTART.load(Relaxed) != 0 && RESTART.fetch_sub(1, Relaxed) != 0
+    }
+
+    /// Run `f`; before its first command the drive seems to have restarted.
+    #[cfg(feature = "witness")]
+    pub fn restart<R>(f: impl FnOnce() -> R) -> R {
+        RESTART.store(1, Relaxed);
+        let r = arm(0, 0, 0, false, f);
+        RESTART.store(0, Relaxed);
+        r
+    }
 
     /// The device answers this flush with an error.
     pub fn refuses() -> bool {

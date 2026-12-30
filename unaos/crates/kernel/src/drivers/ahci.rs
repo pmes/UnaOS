@@ -137,6 +137,10 @@ const TFD_BSY: u32 = 1 << 7;
 
 const PIS_TFES: u32 = 1 << 30; // Task File Error Status
 
+/// `PxSERR.DIAG.X`, "exchanged": a COMINIT came, which a drive sends when it starts (AHCI 1.3.1 §3.3.12). `PxSERR.DIAG.N` (PhyRdy
+/// changed) is not asked: a link that only slept sets it too, and one that was lost comes back by a COMINIT.
+const SERR_X: u32 = 1 << 26;
+
 /// Serial ATA: `PxSIG` for a plain SATA disk. An ATAPI device signs `0xEB14_0101`, an enclosure
 /// service `0xC33C_0101`, a port multiplier `0x9669_0101` — this arc claims only the first.
 const SIG_SATA_DISK: u32 = 0x0000_0101;
@@ -499,6 +503,13 @@ fn issue_f(p: &AhciPort, cmd: u8, feat: u8, lba: u64, count: u16, bytes: usize, 
     // DISKSLOW (SR10840): a miss is recovered from and the same command issued once more, all inside the caller's loan
     // and, DISKBOUND (SR10860), inside the call's one bound.
     let (h, kind) = (dongle::health(p.port), kind_of(cmd, write));
+    // FLUSHDOUBT (SR10861): the drive restarted since the last command (its power failed, or another one is there): what its
+    // cache held is lost, and it is asked who it is.
+    if !dongle::marked(p.port) && (pr32(p.abar, p.port, P_SERR) & SERR_X != 0 || diskcmd::inject::restarts()) {
+        serial_println!("[ahci] port {} restarted by itself (PxSERR={:#010x})", p.port, pr32(p.abar, p.port, P_SERR));
+        h.restarted();
+        settle(p)?;
+    }
     if write {
         h.wrote();
     }
@@ -761,7 +772,7 @@ fn issue_once(p: &AhciPort, cmd: u8, feat: u8, lba: u64, count: u16, bytes: usiz
             "[ahci] port {} command {:#04x} task-file error (PxIS={:#010x} PxTFD={:#010x} err={:#04x} [{}] PxSERR={:#010x})",
             port, cmd, is, tfd, (tfd >> 8) & 0xFF, ata_error_names(((tfd >> 8) & 0xFF) as u8), pr32(abar, port, P_SERR)
         );
-        if port_stop(abar, port) { pw32(abar, port, P_SERR, pr32(abar, port, P_SERR)); pw32(abar, port, P_IS, pr32(abar, port, P_IS)); if !port_start(abar, port) { dongle::health(port).leave(); } } else { dongle::health(port).leave(); } return Err(Fail::Answered); // CRAWLC: AHCI 1.3.1 §6.2.2.1 — on TFES the HBA halts with PxCI bit 0 still set; ST=0 (clears PxCI), clear SERR and IS, ST=1, so one ABORTed command (a SMART the drive refuses) does not refuse every later one as "slot 0 still busy"
+        if pr32(abar, port, P_SERR) & SERR_X != 0 { dongle::health(port).restarted(); } if port_stop(abar, port) { pw32(abar, port, P_SERR, pr32(abar, port, P_SERR)); pw32(abar, port, P_IS, pr32(abar, port, P_IS)); if !port_start(abar, port) { dongle::health(port).leave(); } } else { dongle::health(port).leave(); } return Err(Fail::Answered); // CRAWLC: AHCI 1.3.1 §6.2.2.1 — on TFES the HBA halts with PxCI bit 0 still set; ST=0 (clears PxCI), clear SERR and IS, ST=1, so one ABORTed command (a SMART the drive refuses) does not refuse every later one as "slot 0 still busy"
     }
     Ok(())
 }

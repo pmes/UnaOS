@@ -8781,8 +8781,12 @@ pub fn disksick_leg() -> (&'static str, &'static str) {
             d.phase = false;
             heard && d.flush().is_err() && d.flush().is_ok()
         };
+        // The drive restarted between the last write and the flush (AHCI says so; an NVMe one stops answering).
+        #[cfg(feature = "ahci")]
+        let refused = refused && (!matches!(d.handle, block::BlockHandle::Ahci { .. })
+            || d.write_sectors(lba, &block).is_ok() && inject::restart(|| d.flush()).is_err() && d.flush().is_ok());
         Some((
-            if !refused { "FAIL(refused-flush)" } else if wrote && first && second && missed && end { "told" } else { "FAIL" },
+            if !refused { "FAIL(refused-or-restarted)" } else if wrote && first && second && missed && end { "told" } else { "FAIL" },
             if resident && after_write && warm && after_flush { "disk" } else { "FAIL" },
         ))
     })
