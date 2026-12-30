@@ -133,6 +133,42 @@ fn relro_of_a_dlopened_object() {
     assert_eq!(says(&d.join("mini"), &["relro-dl", "plug_lazy.so"]), full.replace("gotplt=0", "gotplt=1"));
 }
 
+// ---- indirect functions (LDSOIFUNC, SR2141) ----
+
+#[test]
+fn indirect_functions_are_resolved_in_the_program() {
+    let d = built!();
+    // Three slots: the call and the pointer in the executable, the object's own.
+    assert_eq!(says(&d.join("mini"), &["ifunc"]), "asked=3\ncall=1\npointer=1\nits own=1\ndlsym=1\n");
+}
+
+/// SR2142.
+#[test]
+fn an_object_reaches_its_own_symbol_in_an_old_version() {
+    let d = built!();
+    assert_eq!(says(&d.join("mini"), &["versions"]), "from outside=2\nfrom inside=1\n");
+}
+
+/// SR2143.
+#[test]
+fn packed_relative_relocations() {
+    let d = built!();
+    assert_eq!(says(&d.join("mini"), &["relr"]), "right=200\n");
+}
+
+/// SR2144: glibc's libc.so.6 cannot start without its own ld.so. Said by name, where the program would fault.
+#[test]
+fn a_libc_that_needs_its_own_loader_is_refused() {
+    let dir = "/lib/x86_64-linux-gnu";
+    if !Path::new(dir).join("ld-linux-x86-64.so.2").exists() || !Path::new("/bin/true").exists() {
+        test_fetch::skipped("no glibc at /lib/x86_64-linux-gnu");
+        return;
+    }
+    let r = Command::new(env!("CARGO_BIN_EXE_ldrun")).args(["-L", dir, "/bin/true"]).output().expect("ldrun");
+    let err = String::from_utf8_lossy(&r.stderr);
+    assert!(r.status.code() == Some(127) && err.contains("needs its own ld.so"), "{:?} {err}", r.status);
+}
+
 // ---- TLS of a dlopened object (LDSOTLS, SR2139) ----
 
 #[test]

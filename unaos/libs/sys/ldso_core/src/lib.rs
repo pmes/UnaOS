@@ -12,8 +12,8 @@
 //!   fulfiller's search list) at first-fit bases — ASLR is OFF; an `ET_EXEC` goes at its own addresses;
 //! * resolve symbols by GNU hash (SysV hash as the fallback) with symbol versioning (`DT_VERSYM` / `DT_VERNEED` /
 //!   `DT_VERDEF`) in load order, the loader's own table first;
-//! * apply exactly the seven relocation types the M1 probe found (`RELATIVE GLOB_DAT JUMP_SLOT 64 TPOFF64 DTPMOD64
-//!   DTPOFF64`) and refuse every other one by name;
+//! * apply exactly the relocation types met so far (`RELATIVE GLOB_DAT JUMP_SLOT 64 TPOFF64 DTPMOD64 DTPOFF64 IRELATIVE`, and `DT_RELR`) and refuse
+//!   every other one by name;
 //! * lay out static TLS (variant II, [`tls`]) for every object in ONE synthetic `PT_TLS` that musl's static `__init_tls`
 //!   reads from `AT_PHDR`;
 //! * order constructors (dependencies first) and destructors (the reverse) for the ring-3 trampoline's start hook;
@@ -25,7 +25,7 @@
 //! RELRO is given up by the program itself, from the trampoline (`start.rs`: the record). A `dlopen`ed object's TLS is filled by each
 //! thread at its first use (`dl.rs`).
 //!
-//! Stays owed (said in the design doc): `dlclose` keeps the object mapped; no IFUNC / IRELATIVE / TLSDESC / COPY / RELR / TEXTREL (none in the payload).
+//! Stays owed (said in the design doc): `dlclose` keeps the object mapped; no TLSDESC / COPY / TEXTREL (none in the payload).
 
 #![cfg_attr(not(test), no_std)]
 
@@ -72,6 +72,8 @@ pub const RTLD_NOLOAD: u64 = 0x4;
 /// `dlsym` pseudo-handles.
 pub const RTLD_DEFAULT: u64 = 0;
 pub const RTLD_NEXT: u64 = u64::MAX;
+/// Set in what `dlsym` returns to the trampoline when it is the address of a resolver, still to be called (`t_dlsym`).
+pub const DLSYM_RESOLVER: u64 = 1 << 62;
 
 /// The kernel's private gate syscalls (the trampoline's `t_gate_*`).
 pub const SYS_DLOPEN: u64 = 7504;
@@ -165,6 +167,7 @@ pub struct Obj<F> {
     verneed: Vec<(u16, Vec<u8>)>,
     strtab_va: u64,
     rela: (u64, u64),
+    relr: (u64, u64),
     jmprel: (u64, u64),
     init: u64,
     init_array: (u64, u64),
@@ -413,6 +416,7 @@ impl<F: Clone> Loader<F> {
             verneed: Vec::new(),
             strtab_va: 0,
             rela: (0, 0),
+            relr: (0, 0),
             jmprel: (0, 0),
             init: 0,
             init_array: (0, 0),
@@ -463,11 +467,11 @@ impl<F: Clone> Loader<F> {
         if get(DT_TEXTREL).is_some() || get(DT_FLAGS).is_some_and(|f| f & DF_TEXTREL != 0) {
             return Err(format!("{}: text relocations refused", s(&p)));
         }
-        if get(DT_REL).is_some() || get(DT_RELR).is_some() {
-            return Err(format!("{}: DT_REL / DT_RELR refused (x86-64 RELA only)", s(&p)));
+        if get(DT_REL).is_some() {
+            return Err(format!("{}: DT_REL refused (x86-64 is RELA)", s(&p)));
         }
-        if get(DT_RELAENT).is_some_and(|e| e != 24) || get(DT_SYMENT).is_some_and(|e| e != 24) {
-            return Err(format!("{}: odd RELAENT/SYMENT", s(&p)));
+        if get(DT_RELRENT).is_some_and(|e| e != 8) || get(DT_RELAENT).is_some_and(|e| e != 24) || get(DT_SYMENT).is_some_and(|e| e != 24) {
+            return Err(format!("{}: odd RELAENT/RELRENT/SYMENT", s(&p)));
         }
         o.static_tls = get(DT_FLAGS).is_some_and(|f| f & DF_STATIC_TLS != 0);
         let phdrs = o.phdrs.clone();
@@ -601,6 +605,7 @@ impl<F: Clone> Loader<F> {
                 _ => {}
             }
         }
+        o.relr = (get(DT_RELR).unwrap_or(0), get(DT_RELRSZ).unwrap_or(0));
         o.rela = (get(DT_RELA).unwrap_or(0), get(DT_RELASZ).unwrap_or(0));
         if get(DT_JMPREL).is_some() {
             if get(DT_PLTREL).is_some_and(|k| k != DT_RELA) {
@@ -727,7 +732,8 @@ impl<F: Clone> Loader<F> {
         if v <= 1 {
             return None;
         }
-        o.verneed.iter().find(|x| x.0 == v).map(|x| x.1.as_slice())
+        // One numbering for both: a symbol it needs from another object, or one of its own that it reaches through its GOT.
+        o.verneed.iter().chain(&o.verdef).find(|x| x.0 == v).map(|x| x.1.as_slice())
     }
 
     fn version_ok(o: &Obj<F>, i: usize, want: Option<&[u8]>) -> bool {
@@ -752,7 +758,7 @@ impl<F: Clone> Loader<F> {
         let o = &self.objs[oi];
         let check = |i: usize| -> bool {
             let Some(sym) = Sym::at(&o.dynsym, i) else { return false };
-            sym.defined() && sym.kind() != STT_GNU_IFUNC && cstr(&o.dynstr, sym.name as usize) == name && Self::version_ok(o, i, want)
+            sym.defined() && cstr(&o.dynstr, sym.name as usize) == name && Self::version_ok(o, i, want)
         };
         if let Some(g) = &o.gnu {
             let bits = 64u32;
@@ -848,15 +854,15 @@ impl<F: Clone> Loader<F> {
             }
         }
         let nsyms = self.objs[oi].dynsym.len() / 24;
-        // Per symbol index: (defining object or usize::MAX for the loader / u32::MAX-ish for unresolved weak, value).
-        let mut cache: Vec<Option<(usize, u64)>> = vec![None; nsyms];
+        // Per symbol index: (defining object or usize::MAX for the loader / u32::MAX-ish for unresolved weak, value, is it a resolver).
+        let mut cache: Vec<Option<(usize, u64, bool)>> = vec![None; nsyms];
         let base = self.objs[oi].base;
         let f = self.objs[oi].file.clone();
         let phdrs = self.objs[oi].phdrs.clone();
         let path = self.objs[oi].path.clone();
         let tables = [self.objs[oi].rela, self.objs[oi].jmprel];
         const CHUNK: u64 = 2730;
-        let mut n = 0u64;
+        let mut n = self.relocate_relr(sp, oi)?;
         for (va, size) in tables {
             if size == 0 {
                 continue;
@@ -877,9 +883,14 @@ impl<F: Clone> Loader<F> {
                     let val: u64 = match t {
                         R_X86_64_NONE => continue,
                         R_X86_64_RELATIVE => base.wrapping_add(addend),
+                        R_X86_64_IRELATIVE => {
+                            self.resolvers.push([at, base.wrapping_add(addend), 0]);
+                            n += 1;
+                            continue;
+                        }
                         R_X86_64_64 | R_X86_64_GLOB_DAT | R_X86_64_JUMP_SLOT | R_X86_64_DTPMOD64 | R_X86_64_DTPOFF64 | R_X86_64_TPOFF64 => {
-                            let (def, sval) = if si == 0 {
-                                (oi, 0)
+                            let (def, sval, resolver) = if si == 0 {
+                                (oi, 0, false)
                             } else {
                                 match cache.get(si).copied().flatten() {
                                     Some(c) => c,
@@ -892,6 +903,17 @@ impl<F: Clone> Loader<F> {
                                     }
                                 }
                             };
+                            if resolver {
+                                // An indirect function: what the slot gets is the answer of a call only the program can make.
+                                let add = match t {
+                                    R_X86_64_64 => addend,
+                                    R_X86_64_GLOB_DAT | R_X86_64_JUMP_SLOT => 0,
+                                    _ => return Err(format!("{}: TLS relocation against an indirect function", s(&path))),
+                                };
+                                self.resolvers.push([at, sval, add]);
+                                n += 1;
+                                continue;
+                            }
                             match t {
                                 R_X86_64_64 => sval.wrapping_add(addend),
                                 R_X86_64_GLOB_DAT | R_X86_64_JUMP_SLOT => sval,
@@ -935,6 +957,39 @@ impl<F: Clone> Loader<F> {
         Ok(())
     }
 
+    /// DT_RELR: RELATIVE relocations whose addend is the word in place, packed. An even entry is an address: that word, and the next is
+    /// where the bitmaps go on; an odd entry is a bitmap of the 63 words from there.
+    fn relocate_relr<S: Space<File = F>>(&mut self, sp: &mut S, oi: usize) -> R<u64> {
+        let o = &self.objs[oi];
+        let (base, f, phdrs, path, (va, size)) = (o.base, o.file.clone(), o.phdrs.clone(), o.path.clone(), o.relr);
+        if size == 0 {
+            return Ok(0);
+        }
+        let table = self.vread(sp, &f, &phdrs, va, size & !7)?;
+        let (mut n, mut at) = (0u64, 0u64);
+        let mut add = |a: u64| -> R<()> {
+            let mut w = [0u8; 8];
+            if !sp.read(a, &mut w) || !sp.write(a, &u64::from_le_bytes(w).wrapping_add(base).to_le_bytes()) {
+                return Err(format!("{}: relocation store at {:#x} failed", s(&path), a));
+            }
+            n += 1;
+            Ok(())
+        };
+        for e in table.chunks_exact(8).filter_map(|c| u64_at(c, 0)) {
+            if e & 1 == 0 {
+                at = base.wrapping_add(e);
+                add(at)?;
+                at = at.wrapping_add(8);
+            } else {
+                for k in (0..63).filter(|k| e >> (k + 1) & 1 != 0) {
+                    add(at.wrapping_add(k * 8))?;
+                }
+                at = at.wrapping_add(63 * 8);
+            }
+        }
+        Ok(n)
+    }
+
     /// The TLS distance of the module defining a TLS reference.
     fn tls_def(&self, def: usize, path: &[u8]) -> R<u64> {
         match self.objs.get(def) {
@@ -943,19 +998,20 @@ impl<F: Clone> Loader<F> {
         }
     }
 
-    /// Resolve symbol `si` of object `oi`: (defining object, value). TLS values are the symbol's offset in its block.
-    fn resolve_sym(&mut self, oi: usize, si: usize, scope: &[usize]) -> R<(usize, u64)> {
+    /// Resolve symbol `si` of object `oi`: (defining object, value, is the value the address of an indirect function's resolver).
+    /// TLS values are the symbol's offset in its block.
+    fn resolve_sym(&mut self, oi: usize, si: usize, scope: &[usize]) -> R<(usize, u64, bool)> {
         let o = &self.objs[oi];
         let sym = Sym::at(&o.dynsym, si).ok_or_else(|| format!("{}: symbol index {} out of range", s(&o.path), si))?;
         let name = cstr(&o.dynstr, sym.name as usize).to_vec();
         if sym.bind() == STB_LOCAL && sym.shndx != SHN_UNDEF {
             let v = if sym.kind() == STT_TLS { sym.value } else { o.base + sym.value };
-            return Ok((oi, v));
+            return Ok((oi, v, sym.kind() == STT_GNU_IFUNC));
         }
         let want = Self::want_version(o, si).map(|w| w.to_vec());
         match self.lookup(scope, &name, want.as_deref(), false) {
-            Some((d, v, _)) => Ok((d, v)),
-            None if sym.bind() == STB_WEAK => Ok((oi, 0)),
+            Some((d, v, def)) => Ok((d, v, def.kind() == STT_GNU_IFUNC)),
+            None if sym.bind() == STB_WEAK => Ok((oi, 0, false)),
             None => Err(format!(
                 "{}: undefined symbol {}{}{}",
                 s(&self.objs[oi].path),

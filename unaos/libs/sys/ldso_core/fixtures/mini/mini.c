@@ -14,12 +14,15 @@ char *dlerror(void);
 struct dl_phdr_info { u64 addr; const char *name; const unsigned *phdr; unsigned short phnum; };
 int dl_iterate_phdr(int (*)(struct dl_phdr_info *, u64, void *), void *);
 extern u64 at_base;
+int ifn_pick(void), ifn_own(void), ifn_ran(void);
+int ver(void), ver_inside(void);
 
 static int is(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
 static int word = 1;
 static __thread int exe_tls = 3;
 static __thread int *exe_tls_ptr = &word;
 static int *const volatile relro = &word;
+static int (*volatile pick_ptr)(void) = ifn_pick;                                      /* R_X86_64_64 */
 
 static int loads(struct dl_phdr_info *i, u64 sz, void *d) {
     (void)sz;
@@ -89,6 +92,23 @@ int main(int argc, char **argv) {
         putnum("relro", writable((void *)&relro));
         putnum("record", writable((void *)data_page(0x70)));
         putnum("constructors", writable((void *)data_page(0x10)));
+        return 0;
+    }
+    if (is(c, "versions")) { putnum("from outside", ver()); putnum("from inside", ver_inside()); return 0; }
+    if (is(c, "ifunc")) {
+        int asked = ifn_ran();                                                /* before main: the slots were filled by then */
+        putnum("asked", asked);
+        putnum("call", ifn_pick() == 42 + asked);
+        putnum("pointer", pick_ptr() == 42 + asked);
+        putnum("its own", ifn_own() == 42 + asked);
+        int (*p)(void) = (int (*)(void))dlsym(0, "ifn_pick");
+        putnum("dlsym", p && p() == 43 + asked);                              /* asked once more */
+        return 0;
+    }
+    if (is(c, "relr")) {
+        void *h = open_("relr.so");
+        if (!h) return 1;
+        putnum("right", (int)call(h, "relr_right"));
         return 0;
     }
     if (is(c, "store")) {

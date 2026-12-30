@@ -42,3 +42,25 @@ objects too (none of the toolchain's objects has one); and an object refused by 
     tls plug_huge.so: static TLS surplus exhausted ... again=1
 `gored.txt`: each cure undone alone. Two of the tests were too weak at first (a rounded-up end; a signal during the copy) and were
 sharpened until they went red; the entries that say `ok` are those first tries.
+
+## SR2141 to SR2144: the real toolchain
+`ldrun` over the container's rustc 1.101.0-nightly (76456a688), its cargo and rust-lld, loopback only. They are glibc programs. The system's
+libc.so.6 cannot be used (SR2144), so its STATIC libc.a was relinked as libc.so.6, which is what arroyo does with musl's.
+What had to be cured for them to run, in the order met: SR2137, SR2143, SR2141, SR2142. What then ran, with RELRO given up and TLS filled by
+each thread as in SR2138 and SR2139:
+
+| job | result |
+|---|---|
+| `rustc --version`, `cargo --version`, `rust-lld -flavor gnu --version` | their version lines |
+| `rustc hello.rs`, and its output under ldrun again | `hello sum=55` |
+| a type error | E0308 printed, exit 1 (it unwinds through every object) |
+| a proc-macro crate, and a program that uses it | `proc_macro: derived Hello for Probe`; one dlopen (RTLD_LAZY), two dlsym |
+| the same with `-Zthreads=4`, five times | the same |
+| `cargo build --offline`, a workspace of those two | built, its program runs |
+| `cargo build --offline --locked -p ldso_core` in this tree | built: the loader's own crate |
+| `cargo build --offline --locked -p unafs` in this tree | 2 min 29 s, 88 runs of rustc, 10 proc-macro loads (serde_derive 4, tokio_macros 4, thiserror_impl 2) |
+
+The linker (`cc`) and the build scripts ran as ordinary host programs. `gcc-ld/ld.lld` finds its rust-lld through /proc/self/exe, which is
+ldrun here: it says `lld-wrapper: executable has unexpected name`. A kernel must answer that link with the PROGRAM.
+Red before: `relocation R_X86_64_IRELATIVE (37) refused`; `undefined symbol __cpu_indicator_init`, and with two versions `from
+inside=2`; `DT_REL / DT_RELR refused`; SIGSEGV with the system's glibc.

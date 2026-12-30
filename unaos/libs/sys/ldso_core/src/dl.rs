@@ -152,6 +152,8 @@ impl<F: Clone> Loader<F> {
             }
         };
         match self.lookup(&scope, name, None, false) {
+            // An indirect function: the trampoline calls the resolver and gives the program its answer.
+            Some((d, v, sym)) if d != usize::MAX && sym.kind() == STT_GNU_IFUNC => v | DLSYM_RESOLVER,
             Some((d, v, sym)) if d == usize::MAX || sym.kind() != STT_TLS => v,
             Some(_) => {
                 self.set_err(sp, &format!("dlsym: {} is a TLS symbol (not served)", s(name)));

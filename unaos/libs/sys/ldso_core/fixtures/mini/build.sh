@@ -21,5 +21,9 @@ so plug_big plug "-DBIG=16000" -z now "$L"              # its TLS image is most 
 so plug_odd plug "-DBIG=13" -z now "$L"                 # an image that is not whole words
 so plug_huge plug "-DBIG=17000" -z now "$L"             # ... and more than it
 so plug_wide plug "-DALIGN=128" -z now "$L"             # an alignment the thread pointer does not have
+so ifn ifn "" -z now "$L"                               # indirect functions
+printf "VER_1 { global: ver; ver_inside; local: *; };\nVER_2 { global: ver; } VER_1;\n" > "$OUT/o/ver.map"
+so ver ver "" -z now --version-script "$OUT/o/ver.map" "$L"   # one name, two versions
+so relr relr "" -z now -Bsymbolic --pack-dyn-relocs=relr "$L" # its RELATIVE relocations are packed
 clang $CF -fPIE "$HERE/mini.c" -o "$OUT/o/mini.o"
-ld.lld -pie --eh-frame-hdr -z now --dynamic-linker /lib/none -rpath '$ORIGIN' -o "$OUT/mini" "$OUT/o/mini.o" "$L"
+ld.lld -pie --eh-frame-hdr -z now --dynamic-linker /lib/none -rpath '$ORIGIN' -o "$OUT/mini" "$OUT/o/mini.o" "$L" "$OUT/ifn.so" "$OUT/ver.so"

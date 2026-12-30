@@ -222,6 +222,12 @@ impl<F: Clone> Loader<F> {
         }
         self.load_deps(sp, 0, usize::MAX)?;
         self.global = (0..self.objs.len()).collect();
+        // A libc made to be loaded by its own ld.so (glibc's libc.so.6) starts from tables that ld.so has filled. This loader takes a
+        // STATIC libc relinked as an object; the other would fault before it could say anything (SR2144).
+        let scope = self.global.clone();
+        if let Some((i, ..)) = self.lookup(&scope, b"_rtld_global", None, true) {
+            return Err(format!("{}: the program's libc needs its own ld.so to have run (_rtld_global); a static libc relinked -shared is what this loader starts", s(&self.objs[i].path)));
+        }
         // TLS: the executable first, then load order.
         let mods: Vec<Option<tls::Mod>> = self.objs.iter().map(|o| o.tls).collect();
         let lay = tls::layout(&mods).ok_or("TLS layout refused (a module's alignment exceeds 64)")?;
@@ -265,7 +271,6 @@ impl<F: Clone> Loader<F> {
             return Err(String::from("synthetic phdr store failed"));
         }
         // libc: the object whose real __libc_start_main the trampoline's hook hands on to.
-        let scope = self.global.clone();
         let (lc, start, _) = self
             .lookup(&scope, b"__libc_start_main", None, true)
             .ok_or("no __libc_start_main in any loaded object (is libc.so a DT_NEEDED?)")?;

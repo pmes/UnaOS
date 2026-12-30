@@ -188,7 +188,15 @@ t_dlopen:
 
         .globl t_dlsym
 t_dlsym:
-        jmp     qword ptr [rip + .Lb + G_SYM]
+        push    rbx                     // for the stack's alignment
+        call    qword ptr [rip + .Lb + G_SYM]
+        test    rax, rax                // the kernel's gate may answer -errno: that is handed on
+        js      1f
+        btr     rax, 62                 // DLSYM_RESOLVER
+        jnc     1f
+        call    rax
+1:      pop     rbx
+        ret
 
         .globl t_dlclose
 t_dlclose:
