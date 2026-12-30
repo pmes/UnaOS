@@ -15,7 +15,7 @@ description = "LAYOUTCORE (AETHERMETAL M2, SR76): Aether's layout engine — box
 # workspace, resolves the same line; the root `[workspace.dependencies] taffy` names the same version and
 # features for the host crates. taffy's `std` default is OFF: its no_std path carries its own float helpers.
 [dependencies]
-taffy = { version = "0.15", default-features = false, features = ["alloc", "taffy_tree", "block_layout", "flexbox", "grid", "calc", "content_size"] }
+taffy = { version = "0.17", default-features = false, features = ["alloc", "taffy_tree", "block_layout", "flexbox", "grid", "calc", "content_size"] }
 css_core = { path = "../css_core" }
 font_core = { path = "../../text/font_core" }
 # AETHERSTYLE3 (SR103): `filter` / `backdrop-filter` on HTML boxes run through SVGCORE's filter hook

@@ -172,7 +172,7 @@ default-members = [
 # the ring-3 program (its own workspace) resolves the same line.
 [workspace.dependencies]
 layout_core = { path = "unaos/libs/web/layout_core" }
-taffy = { version = "0.15", default-features = false, features = ["alloc", "taffy_tree", "block_layout", "flexbox", "grid", "calc", "content_size"] }
+taffy = { version = "0.17", default-features = false, features = ["alloc", "taffy_tree", "block_layout", "flexbox", "grid", "calc", "content_size"] }
 
 # Dev builds keep our crates debuggable but compile dependencies optimized —
 # selector matching / HTML parsing / rasterization live in deps, and a debug

@@ -30,7 +30,7 @@ codegen-units = 1
 
 # una-abi: the syscall numbers, the INPUT_EV_* layout, the window landmarks (zero bytes).
 # html_core / css_core / font_core / layout_core: the shared no_std cores (CODEX §2 seam `shared-core`) — the SAME
-# crates the host engine links and the kernel's video::text links (font_core). layout_core pins taffy 0.15 without std.
+# crates the host engine links and the kernel's video::text links (font_core). layout_core pins taffy 0.17 without std.
 # font8x8: the glyph grid when no face is on the volume (the SAME crate Lumen and the kernel link).
 [dependencies]
 una-abi = { path = "../una-abi" }
