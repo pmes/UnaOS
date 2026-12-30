@@ -355,6 +355,10 @@ fn why(b: &Brep, es: &[u32], tol: Tol) -> Option<&'static str> {
 
 /// What the edge road refused as `said`, by this one; `said` again where it is not this one's, or stops too.
 pub(super) fn instead(b: &Brep, ids: &[Id], kind: Kind, said: Refusal, tol: Tol) -> Result<Brep, Refusal> {
+    // DRAFT-RIM (SR1988): rounds down walls of two leans do not meet in the plane that halves their corner.
+    if said == Refusal::Unsupported(LEANS) {
+        return Err(said);
+    }
     // A largest size that is none: into a rounding made before, half of it is refused as well.
     if let Refusal::RadiusTooLarge { max, .. } = said {
         let es: Vec<u32> = ids.iter().filter_map(|&id| if let Some(Entity::Edge(e)) = b.find(id) { Some(e) } else { None }).collect();

@@ -54,6 +54,14 @@ fn frames_the_feet() {
     picture("08-pump-impeller-vane-feet", (560.0, 330.0));
 }
 
+/// DRAFT-RIM (SR1988): the lever with its drafted plate's rim rounded.
+#[test]
+#[ignore = "writes frames"]
+fn frames_the_drafted_rim() {
+    picture("03-cast-lever-rim-and-root", (560.0, 330.0));
+    picture("03-cast-lever-rim-and-web", (560.0, 330.0));
+}
+
 /// DRILL-POINT (SR1987): the adapter as drawn.
 #[test]
 #[ignore = "writes frames"]

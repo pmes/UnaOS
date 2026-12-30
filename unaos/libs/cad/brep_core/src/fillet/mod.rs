@@ -711,6 +711,7 @@ mod ball; // ROOT-ON-BALL (SR1932): the root of a neck on a ball, the mouth of a
 mod build;
 mod chain; // FILLET-CHAIN (SR1524): the chain road
 mod corner;
+pub use chain::LEANS;
 pub use foot::{ROUND_AND_STRAIGHT, THIRD_ROUNDING};
 mod foot; // WEB-FOOT (SR1989): the edges the edge road refuses for what stands at their ends
 mod lathe; // LATHE-RIM (SR1650): a rim between two faces turned about one axis

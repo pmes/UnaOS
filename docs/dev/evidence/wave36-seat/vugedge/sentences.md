@@ -463,3 +463,10 @@ Where a piece of the rim is missing the old sentence stands.
 | that edge cannot be rounded or chamfered yet; ..: a web's foot against a round boss; a curved vane's into its hub; a drafted block's top edges | it builds |
 | the same: a web's foot that runs into a boss's foot rounded before it; and, the web's rounded first, the boss's: the rounding or chamfer runs into another edge there; keep it under 1.5 mm (nothing under it built) | that edge runs into a rounding made before it, and three roundings do not meet in one corner yet; leave one of the two square |
 | the same: a round edge and a straight one that meet at a corner, in one list | a round edge and a straight one meet at a corner there, and the two are not rounded or chamfered together yet; ease the round one by itself, and leave the straight one square |
+
+## T. Walls that lean (SR1988)
+
+| was said | is said now |
+|---|---|
+| fillet chain: a wall not perpendicular to the face | it builds, where all the walls lean by one angle |
+| the same, or the edges meet at a corner whose rounding is not built; ..: walls of different leans in one run | the walls along those edges do not all lean by one angle, and one rounding or chamfer along them is not built; give all of those walls one taper, or none |

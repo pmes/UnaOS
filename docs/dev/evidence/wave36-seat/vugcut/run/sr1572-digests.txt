@@ -299,3 +299,7 @@ wave36-seat/vugfifth/parts/03-cast-lever-web-feet.vug failures 0
   foot mass c4333dade7c910d3 tess d6f90caf50714602
 wave36-seat/vugfifth/parts/08-pump-impeller-vane-feet.vug failures 0
   imp mass bba7d436e149b9aa tess b79689840a925482
+wave36-seat/vugfifth/parts/03-cast-lever-rim-and-root.vug failures 0
+  foot mass dc951144466779e4 tess a05038b88eb1f032
+wave36-seat/vugfifth/parts/03-cast-lever-rim-and-web.vug failures 0
+  foot mass 65a233644975f890 tess 23c6b31c7276760b

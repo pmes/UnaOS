@@ -60,7 +60,9 @@ fn what_stops_and_where() {
     for (sub, line, says) in [
         // Old -> new: drawn/01-threaded-adapter stopped at line 40, "that cut leaves a round face in a shape that is not built"; it builds as drawn (DRILL-POINT,
         // SR1987, below).
-        ("drawn/03-cast-lever-bracket.vug.txt", 28, "a wall not perpendicular to the face"),
+        // Old -> new: line 28, "a wall not perpendicular to the face". The drafted rim builds (DRAFT-RIM, SR1988), and the boss's foot and top after it; the web's foot
+        // would meet the boss's in one corner (SR2105).
+        ("drawn/03-cast-lever-bracket.vug.txt", 41, "three roundings do not meet in one corner yet; leave one of the two square"),
         ("drawn/06-motor-shaft.vug.txt", 34, "is 2 faces of the body"),
         ("tried/06-lips-by-their-names.vug.txt", 25, "fits 2 edges of the body"),
         ("tried/06-lips-straight-only.vug.txt", 25, "the edge runs along a round face that has been cut or joined to"),
@@ -93,6 +95,14 @@ fn the_feet_of_webs_and_vanes() {
         assert!(r.failures.is_empty(), "{sub}: {}", r.failures[0]);
         validate(&r.bodies[0].brep, Tol::DEFAULT).unwrap();
     }
+}
+
+/// DRAFT-RIM (SR1988): the lever as drawn but for one of the two feet that meet in a corner: its drafted plate's rim, with the boss's foot or with the web's; to a count of
+/// 40 million points (run/draft-rim-count.rs.txt).
+#[test]
+fn the_cast_levers_drafted_rim() {
+    near("03-cast-lever-rim-and-root", 71_022.537, 2e-5);
+    near("03-cast-lever-rim-and-web", 70_996.280, 2e-5);
 }
 
 /// DRILL-POINT (SR1987): the threaded adapter as drawn, its 6 mm way through the tapped hole's pointed bottom: what the point takes more than the flat bottom

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 
-//! WEB-FOOT (LEDGER SR1989): a web's two feet and its end rounded against a drafted boss, and a drafted block rounded all round its top, out as STEP and back.
+//! WEB-FOOT (LEDGER SR1989): a web's two feet and its end rounded against a drafted boss, a drafted block and an oblong rounded all round their tops (DRAFT-RIM, SR1988), out as STEP and back.
 
 use brep_core::{Arc2, Brep, Curve, Frame, Id, Tol, Transform, Vec2, Vec3, area, extrude_tapered, fillet, union, validate, volume};
 use brep_core::primitives::box_;
@@ -32,8 +32,15 @@ fn out_and_back() {
     assert_eq!(feet.len(), 3);
     let b = block((0.0, 15.0), (0.0, 10.0), 10.0, 0.05);
     let top = at(&b, |p| (p.z - 10.0).abs() < 1e-9);
-    for (what, g) in [("the lever", fillet(&lever, &feet, 1.5, T).unwrap()), ("the block", fillet(&b, &top, 1.0, T).unwrap())] {
-        assert!(g.edges.iter().any(|e| matches!(e.curve, Curve::Ellipse { .. })), "{what}: a mitre");
+    // DRAFT-RIM (SR1988): an oblong, its round ends cones.
+    let arc = |x: f64, a: f64, k: u32| Edge::Arc { arc: Arc2 { centre: Vec2::new(x, 0.0), radius: 8.0, start: a, sweep: PI }, src: EntityId(k) };
+    let o = drafted(vec![arc(16.0, -PI / 2.0, 0), Edge::Line { from: Vec2::new(16.0, 8.0), to: Vec2::new(-16.0, 8.0), src: EntityId(1) }, arc(-16.0, PI / 2.0, 2), Edge::Line { from: Vec2::new(-16.0, -8.0), to: Vec2::new(16.0, -8.0), src: EntityId(3) }], 512.0 + 64.0 * PI, 10.0, lean);
+    let ring = at(&o, |p| (p.z - 10.0).abs() < 1e-9);
+    assert_eq!(ring.len(), 4);
+    let o = fillet(&o, &ring, 2.0, T).unwrap();
+    assert!(!o.edges.iter().any(|e| matches!(e.curve, Curve::Ellipse { .. })));
+    for (what, g) in [("the oblong", o), ("the lever", fillet(&lever, &feet, 1.5, T).unwrap()), ("the block", fillet(&b, &top, 1.0, T).unwrap())] {
+        assert!(what == "the oblong" || g.edges.iter().any(|e| matches!(e.curve, Curve::Ellipse { .. })), "{what}: a mitre");
         let hdr = Header { name: "part", timestamp: "2026-12-29T00:00:00", author: "Vug", organization: "UnaOS", originating_system: "step_core tests", description: "" };
         let back = read(&write(core::slice::from_ref(&g), &hdr, T).unwrap(), T).unwrap().remove(0);
         validate(&back, T).unwrap();
