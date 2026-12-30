@@ -6039,18 +6039,24 @@ fn ahci_err(e: crate::drivers::ahci::PortErr) -> BlockError {
 /// How long a write that already put a sector on the disk waits for the port to finish.
 #[cfg(target_arch = "x86_64")]
 const STARTED_MS: u64 = 1_500;
+/// The same for a caller with interrupts on (it gives its core away while it asks). DISKSLOW (SR10840): another program's
+/// command may be on the disk twice for `diskcmd::bound_ms` (a flush: 30 s) with a recovery between, and is not a reason to
+/// call a landed root record unsure.
+#[cfg(target_arch = "x86_64")]
+const STARTED_LONG_MS: u64 = 75_000;
 
 /// One step of a disk write. `Busy` promises that NOTHING was written, so only the first sector may answer it. Once a
-/// sector is on the disk (`started`) a busy port is asked again for [`STARTED_MS`], then the answer is `BusyLanded`: a
+/// sector is on the disk (`started`) a busy port is asked again for [`STARTED_MS`] ([`STARTED_LONG_MS`]), then the answer is `BusyLanded`: a
 /// root record that landed must never be reported as one that did not, or the whole operation would be applied twice.
 #[cfg(target_arch = "x86_64")]
 #[allow(dead_code)]
 fn started_step<R>(started: bool, mut step: impl FnMut() -> Result<R, BlockError>) -> Result<R, BlockError> {
     let t0 = crate::arch::now_cycles();
+    let limit = if !crate::arch::irqs_masked() && !crate::arch::sched::preemptoff::witness().0 { STARTED_LONG_MS } else { STARTED_MS };
     loop {
         match step() {
             Err(BlockError::Busy) if started => {
-                if crate::arch::now_cycles().wrapping_sub(t0) >= wait::cycles_ms(STARTED_MS) {
+                if crate::arch::now_cycles().wrapping_sub(t0) >= wait::cycles_ms(limit) {
                     return Err(BlockError::BusyLanded);
                 }
                 core::hint::spin_loop();

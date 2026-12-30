@@ -8595,3 +8595,38 @@ fn bind_held() -> Option<MountError> {
 fn met_busy(e: &MountError) -> bool {
     matches!(e, MountError::Busy) || format!("{e:?}").contains(SECTOR_BUSY)
 }
+
+/// `tests diskslow` (SR10840): a file saved on the root while one command of the save is lost by the disk: the save answers
+/// Ok and the file reads back from the disk after a fresh mount. `""` = right.
+#[cfg(all(target_arch = "x86_64", feature = "witness", any(feature = "ahci", feature = "nvme")))]
+pub fn diskslow_file_leg() -> &'static str {
+    const LEAF: &str = "diskslow.tmp";
+    let made = with_unafs(|fs| {
+        let var = fs.resolve_path("/var").ok()?;
+        if fs.resolve_path("/var/diskslow.tmp").is_ok() {
+            return None; // FIXTURESAFE: left as it is
+        }
+        fs.create_file(var, String::from(LEAF)).ok().map(|id| (var, id))
+    });
+    let Ok(Some((var, id))) = made else { return "skip(no-file)" };
+    let mut why = "";
+    let mut met = 0;
+    // The lost command is the save's first, then one further on, until a save ends before it is reached: data, maps, the
+    // root record and the two flushes are all lost once in some round.
+    for n in 1..=60u8 {
+        let body = [n; 6000];
+        let (saved, reached) = crate::drivers::diskcmd::inject::miss_after(n as u32 - 1, || matches!(with_unafs(|fs| fs.write_data(id, 0, &body)), Ok(Ok(()))));
+        met += reached as u32;
+        force_remount();
+        let same = matches!(with_unafs(|fs| fs.read_data(id, 0, body.len() as u64)), Ok(Ok(d)) if d == body);
+        if !saved || !same {
+            why = if saved { "saved-and-lost" } else { "not-saved" };
+        }
+        if !why.is_empty() || !reached {
+            break;
+        }
+    }
+    serial_println!("[diskslow] file leg: {} saves, each with one command lost", met);
+    let _ = with_unafs(|fs| fs.unlink(var, LEAF));
+    why
+}

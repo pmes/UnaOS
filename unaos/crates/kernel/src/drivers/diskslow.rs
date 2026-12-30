@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! CHARTER: Kernel — driver (`tests diskslow`, witness builds)
+//!
+//! DISKSLOW (LEDGER SR10840): each SSD of this machine is slow, then silent, then gone, by `diskcmd::inject`. The real
+//! commands are issued; only their completions are hidden from this task's poll. The commands are reads of block 0, flushes,
+//! one write to the root volume when it is on the disk, and on QEMU's NVMe a write to its scratch blocks.
+//!
+//! `:: DISKSLOW: disk=<ahci|nvme> slow_read=ok(<ms>) slow_flush=ok(<ms>) other=busy(<ms>) one_miss=ok two_misses=ok write=ok file=ok gone=ok -> PASS ::`
+
+use super::diskcmd::inject;
+use crate::drivers::block::{self, BlockError, BlockHandle};
+use core::sync::atomic::{AtomicU64, AtomicU8, Ordering::*};
+
+struct Disk {
+    name: &'static str,
+    handle: BlockHandle,
+    read: fn(&mut [u8]) -> Result<(), BlockError>,
+    flush: fn() -> Result<(), BlockError>,
+    misses: fn() -> (u32, u32),
+    closed: fn() -> bool,
+    reopen: fn() -> bool,
+    write: fn() -> &'static str,
+}
+
+/// Slower than the second that used to close the disk.
+const SLOW_MS: u64 = 1_600;
+/// Longer than another caller waits.
+const HOG_MS: u64 = 3_000;
+
+fn ms_of(f: impl FnOnce() -> bool) -> (bool, u64) {
+    let t = crate::arch::now_cycles();
+    let ok = f();
+    (ok, crate::arch::now_cycles().wrapping_sub(t) / block::wait::cycles_ms(1).max(1))
+}
+
+/// The other program: one read while the disk is held. 0 = not yet, 1 = Ok, 2 = Busy, 3 = an error.
+static OTHER: AtomicU8 = AtomicU8::new(0);
+static OTHER_MS: AtomicU64 = AtomicU64::new(0);
+static OTHER_READ: crate::sync::Mutex<Option<fn(&mut [u8]) -> Result<(), BlockError>>> = crate::sync::Mutex::new(None);
+
+fn other(_: usize) {
+    let read = crate::arch::without_interrupts(|| *OTHER_READ.lock());
+    crate::arch::sched::sleep_ms(300); // the slow read is under way
+    let mut b = [0u8; 4096];
+    let mut r = Err(BlockError::NotReady);
+    let (_, ms) = ms_of(|| {
+        r = read.map_or(Err(BlockError::NotReady), |f| f(&mut b));
+        true
+    });
+    OTHER_MS.store(ms, Relaxed);
+    OTHER.store(match r { Ok(()) => 1, Err(BlockError::Busy) => 2, Err(_) => 3 }, Release);
+}
+
+fn file_leg(d: &Disk) -> &'static str {
+    #[cfg(feature = "unafs")]
+    if crate::fs::unafs::mount_bound_handle() == Some(d.handle) {
+        return crate::fs::unafs::diskslow_file_leg();
+    }
+    let _ = d;
+    "skip(not-the-root)"
+}
+
+fn legs(d: &Disk) {
+    use alloc::format;
+    let word = |ok: bool| if ok { "ok" } else { "FAIL" };
+    let mut first = [0u8; 4096];
+    let ready = (d.read)(&mut first).is_ok();
+    let good = || {
+        let mut b = [0u8; 4096];
+        (d.read)(&mut b).is_ok() && b == first
+    };
+
+    let (r, r_ms) = inject::slow(SLOW_MS, || ms_of(good));
+    let slow_read = r && r_ms >= SLOW_MS && good();
+    let (f, f_ms) = inject::slow(SLOW_MS, || ms_of(|| (d.flush)().is_ok()));
+    let slow_flush = f && f_ms >= SLOW_MS && good();
+
+    OTHER.store(0, Release);
+    crate::arch::without_interrupts(|| *OTHER_READ.lock() = Some(d.read));
+    let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
+    let away = super::diskcmd::another_core(cpu);
+    let busy = match away {
+        None => format!("skip(one-core)"),
+        Some(c) => {
+            crate::arch::sched::spawn("diskslow-other", other, 0, c, crate::arch::sched::PRIO_NORMAL);
+            let held = inject::slow(HOG_MS, good);
+            let t0 = crate::arch::ms();
+            while OTHER.load(Acquire) == 0 && crate::arch::ms().saturating_sub(t0) < 5_000 {
+                crate::arch::sched::sleep_ms(20);
+            }
+            match (held, OTHER.load(Acquire), OTHER_MS.load(Relaxed)) {
+                (true, 2, ms) if ms < HOG_MS => format!("busy({})", ms),
+                (h, o, ms) => format!("FAIL(held={} answer={} ms={})", h as u8, o, ms),
+            }
+        }
+    };
+
+    let m0 = (d.misses)();
+    let one = inject::miss(1, false, good);
+    let m1 = (d.misses)();
+    let one_miss = one && m1.0 > m0.0 && m1.1 > m0.1 && !(d.closed)() && good();
+    let two = inject::miss(2, false, good);
+    let two_misses = !two && !(d.closed)() && good(); // that one command is an error; the disk is not
+    let write = (d.write)();
+    let file = file_leg(d);
+
+    let gone = inject::miss(1, true, || {
+        let mut b = [0u8; 4096];
+        matches!((d.read)(&mut b), Err(e) if !matches!(e, BlockError::Busy))
+    }) && (d.closed)()
+        && !(d.flush)().is_ok();
+    let back = (d.reopen)() && good();
+
+    let fine = |w: &str| w.is_empty() || w.starts_with("skip");
+    let pass = ready && slow_read && slow_flush && !busy.starts_with("FAIL") && one_miss && two_misses && fine(write) && fine(file) && gone && back;
+    let said = |w: &'static str| if w.is_empty() { "ok" } else { w };
+    serial_println!(
+        ":: DISKSLOW: disk={} slow_read={}({}) slow_flush={}({}) other={} one_miss={} two_misses={} write={} file={} gone={} -> {} ::",
+        d.name, word(slow_read), r_ms, word(slow_flush), f_ms, busy, word(one_miss), word(two_misses), said(write), said(file), word(gone && back),
+        if pass { "PASS" } else { "FAIL" }
+    );
+}
+
+#[cfg(feature = "ahci")]
+fn ahci() -> Option<Disk> {
+    use crate::drivers::ahci::{self, dongle, PortErr};
+    fn at<R>(none: R, f: impl FnOnce(usize, u8) -> R) -> R {
+        dongle::first().map_or(none, |(ix, port)| f(ix, port))
+    }
+    fn err(e: PortErr) -> BlockError {
+        if e == PortErr::Busy { BlockError::Busy } else { BlockError::Io }
+    }
+    let (_, port) = dongle::first()?;
+    Some(Disk {
+        name: "ahci",
+        handle: BlockHandle::Ahci { port },
+        read: |b| at(Err(BlockError::NotReady), |ix, _| ahci::read_block_at(ix, 0, b).map_err(err)),
+        #[cfg(feature = "ahciroot")]
+        flush: || at(Err(BlockError::NotReady), |ix, _| ahci::flush_at(ix).map_err(err)),
+        #[cfg(not(feature = "ahciroot"))]
+        flush: || at(Err(BlockError::NotReady), |ix, _| ahci::read_block_at(ix, 0, &mut [0u8; 512]).map_err(err)), // no flush is built
+        misses: dongle::misses,
+        closed: || at(true, |_, p| dongle::closed(p)),
+        reopen: || at(false, dongle::reopen),
+        write: || "skip(by-file)", // a SATA write needs the root's grant: the file leg makes it
+    })
+}
+
+#[cfg(feature = "nvme")]
+fn nvme() -> Option<Disk> {
+    use crate::drivers::nvme;
+    block::nvme_info()?;
+    Some(Disk {
+        name: "nvme",
+        handle: BlockHandle::Nvme,
+        read: |b| block::read_blocks_nvme(0, b).map(|_| ()),
+        flush: block::flush_nvme,
+        misses: nvme::misses,
+        closed: nvme::closed,
+        reopen: nvme::reopen,
+        write: nvme::retry_write_leg,
+    })
+}
+
+pub fn selftest() {
+    let mut any = false;
+    #[cfg(feature = "ahci")]
+    if let Some(d) = ahci() {
+        any = true;
+        legs(&d);
+    }
+    #[cfg(feature = "nvme")]
+    if let Some(d) = nvme() {
+        any = true;
+        legs(&d);
+    }
+    if !any {
+        serial_println!(":: DISKSLOW: disk=none -> SKIP reason=no-ssd ::");
+    }
+}
