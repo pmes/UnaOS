@@ -5,6 +5,11 @@
 //! `tests/tree_digests.txt`, drawn within aarch64's share of the kernel's heap. A budget that takes a line off a good
 //! picture fails here. Offline and without fonts, so text is not judged. The CRCs are of 48f9cd707's renders, before there
 //! was a budget; `SVGCORE_DIGESTS_WRITE=1` rewrites them after an intended change.
+/// To the terminal itself: the harness keeps `println!` to itself when nothing fails.
+macro_rules! said {
+    ($($a:tt)*) => {{ let _ = std::io::Write::write_all(&mut std::io::stdout(), format!("{}\n", format_args!($($a)*)).as_bytes()); }};
+}
+
 mod common;
 #[path = "hostile/fixtures.rs"]
 mod fixtures;
@@ -49,13 +54,14 @@ fn every_svg_in_the_tree_is_drawn_as_it_was() {
     let at = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/tree_digests.txt");
     if std::env::var("SVGCORE_DIGESTS_WRITE").is_ok() {
         std::fs::write(at, now).unwrap();
+        said!("NOT RUN svg_core::every_svg_in_the_tree_is_drawn_as_it_was: the digests were written, not compared");
         return;
     }
     let pinned = std::fs::read_to_string(at).unwrap();
     // One that was added since is not judged, and is said; one that is gone or differs is a failure.
     let known = |l: &&str| pinned.lines().any(|p| p.split('\t').next() == l.split('\t').next());
     for l in now.lines().filter(|l| !known(l)) {
-        eprintln!("NOT RUN svg_core::every_svg_in_the_tree_is_drawn_as_it_was: {l} is not pinned");
+        said!("NOT RUN svg_core::every_svg_in_the_tree_is_drawn_as_it_was: {l} is not pinned");
     }
     let wrong: Vec<&str> = pinned.lines().filter(|p| !now.lines().any(|l| l == *p)).collect();
     assert!(wrong.is_empty() && pinned.lines().count() > 24, "not as pinned:\n{}", wrong.join("\n"));

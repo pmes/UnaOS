@@ -277,7 +277,7 @@ pub fn fill_polys_in(polys: &[(Vec<(f64, f64)>, bool)], rule: FillRule, w: usize
     let mut row = 0;
     while row < ch {
         let bh = fits.min(ch - row);
-        let mut r = Rasterizer::new(cw, bh);
+        let mut r = canvas_for(cw, bh, m)?;
         r.snap_26_6 = false;
         if skia_aaa {
             r.mode = font_core::RenderMode::SkiaAaa;
@@ -304,6 +304,11 @@ pub fn fill_polys_in(polys: &[(Vec<(f64, f64)>, bool)], rule: FillRule, w: usize
             }
         }
         let area = r.signed_area();
+        // A rasterizer whose own budget ran out has nothing to give: said, not taken for an empty shape.
+        if area.len() < cw * bh {
+            m.note(crate::budget::Stop::Work);
+            return None;
+        }
         for (d, &a) in data[row * cw..(row + bh) * cw].iter_mut().zip(area.iter()) {
             let mut v = a.abs();
             if rule == FillRule::EvenOdd {
@@ -326,6 +331,30 @@ pub fn fill_polys_in(polys: &[(Vec<(f64, f64)>, bool)], rule: FillRule, w: usize
         return None;
     }
     Some(Coverage { x: bx0 as usize, y: by0 as usize, w: cw, h: ch, data })
+}
+
+/// GLYPHSTEPS: a rasterizer that counts for itself is always told what `m` has left, never left to its small default. Its unit is
+/// a twenty-fourth of ours at most, and a pixel of its canvas costs it a few.
+fn canvas_for(w: usize, h: usize, m: &Meter) -> Option<Rasterizer> {
+    let steps = m.left().saturating_mul(24).saturating_add((w as u64).saturating_mul(h as u64).saturating_mul(24));
+    let r = Rasterizer::with_budget(w, h, steps).ok();
+    if r.is_none() {
+        m.note(crate::budget::Stop::Memory);
+    }
+    r
+}
+
+/// For a font_core whose rasterizer counts nothing. The day it has a `with_budget` of its own (exec-fontsize) that one is the
+/// one called above, and this trait can go.
+#[allow(dead_code)]
+trait Counted: Sized {
+    fn with_budget(w: usize, h: usize, steps: u64) -> Result<Self, ()>;
+}
+
+impl Counted for Rasterizer {
+    fn with_budget(w: usize, h: usize, _: u64) -> Result<Self, ()> {
+        Ok(Rasterizer::new(w, h))
+    }
 }
 
 /// [`paint_coverage`] within a budget: row by row, so what was paid for is painted.

@@ -214,3 +214,54 @@ fn mutated_pictures_stay_within_the_budget() {
     eprintln!("{n} mutated pictures in {} ms", t.elapsed().as_millis());
     assert!(n >= 500, "NOT RUN svg_core::mutated_pictures_stay_within_the_budget: {n} pictures in the time given");
 }
+
+/// GLYPHSTEPS: a good shape of very many edges is drawn, whoever counts them. (font_core's rasterizer, once it has a budget of
+/// its own, gives one up at some 150,000 when it is not told what we have.)
+#[test]
+fn a_shape_of_200_000_edges_is_drawn() {
+    // A comb of strokes one after the other over the whole canvas, each a closed box.
+    let mut d = String::new();
+    for i in 0..50_000 {
+        d += &format!("M{} {}h2v1h-2z", i % 100 * 2, i / 100 % 150);
+    }
+    let (stop, pix) = held("200,000 edges", &fixtures::picture(&format!("<path d='{d}' fill='red'/>")), LARGE, 1 << 20);
+    assert_eq!(stop, None);
+    let pix = pix.unwrap();
+    assert_eq!(pix.data[(75 * pix.w + 100) * 4..][..4], [255, 0, 0, 255]);
+    // One the work ends in is not there, and that is said.
+    let mut less = LARGE;
+    less.work /= 100;
+    assert_eq!(held("less work", &fixtures::picture(&format!("<path d='{d}' fill='red'/>")), less, 1 << 20).0, Some(Stop::Work));
+}
+
+/// A picture inside a drawing that is too large for the room, or damaged, is a grey box in its place; the drawing is all there.
+#[test]
+fn a_picture_inside_is_never_nothing() {
+    let b64 = hostile::b64;
+    let png = |w: u32, h: u32| -> Vec<u8> {
+        let chunk = |kind: &[u8], d: &[u8]| {
+            let body = [kind, d].concat();
+            let crc = !body.iter().fold(!0u32, |c, &b| (0..8).fold(c ^ b as u32, |c, _| if c & 1 == 1 { c >> 1 ^ 0xEDB8_8320 } else { c >> 1 }));
+            [&(d.len() as u32).to_be_bytes()[..], &body, &crc.to_be_bytes()].concat()
+        };
+        let row = [&[0][..], &[200, 0, 0].repeat(w as usize)].concat();
+        let head = [&w.to_be_bytes()[..], &h.to_be_bytes(), &[8, 2, 0, 0, 0]].concat();
+        [&b"\x89PNG\r\n\x1a\n"[..], &chunk(b"IHDR", &head), &chunk(b"IDAT", &pixel_core::deflate::compress(&row.repeat(h as usize)).unwrap()), &chunk(b"IEND", b"")].concat()
+    };
+    let mut bad = png(40, 30);
+    bad.truncate(60);
+    for (name, b, grey) in [("whole", png(40, 30), false), ("too large", png(4000, 3000), true), ("damaged", bad, true)] {
+        let url = b64(&b);
+        for s in [
+            format!("<image x='50' y='50' width='40' height='30' href='data:image/png;base64,{url}'/>"),
+            format!("<filter id='f' x='0' y='0' width='1' height='1'><feImage x='50' y='50' width='40' height='30' href='data:image/png;base64,{url}'/></filter><rect width='200' height='150' filter='url(#f)'/>"),
+        ] {
+            let (stop, pix) = held(name, &fixtures::picture(&(s + "<rect width='20' height='20' fill='lime'/>")), SMALL, 4 << 20);
+            let pix = pix.unwrap();
+            let at = |x: usize, y: usize| pix.data[(y * pix.w + x) * 4];
+            assert_eq!(stop, None, "{name}");
+            assert_eq!(pix.data[..4], [0, 255, 0, 255], "{name}");
+            assert!(at(70, 65).abs_diff(if grey { 128 } else { 200 }) <= 1, "{name}: {}", at(70, 65));
+        }
+    }
+}

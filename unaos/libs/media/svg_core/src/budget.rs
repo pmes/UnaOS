@@ -262,6 +262,11 @@ impl Meter {
         self.budget.live.is_none_or(|l| n < 4096 || (l.free)() >= n.saturating_add(l.keep))
     }
 
+    /// `n` more bytes would fit now. Asking is not wanting them: nothing is noted. The heap is not asked for less than a page.
+    pub fn has(&self, n: usize) -> bool {
+        self.live.get().checked_add(n).is_some_and(|v| v <= self.budget.mem) && self.heap_has(n)
+    }
+
     /// `n` more bytes would fit now (a short-lived buffer; nothing is recorded but the peak).
     pub fn room(&self, n: usize) -> bool {
         match self.live.get().checked_add(n).filter(|&v| v <= self.budget.mem && self.heap_has(n)) {

@@ -19,7 +19,7 @@ fn tower(levels: usize, leaf: &str, open: impl Fn(usize) -> String, close: &str,
     s
 }
 
-fn b64(b: &[u8]) -> String {
+pub fn b64(b: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     b.chunks(3)
         .flat_map(|c| {

@@ -1321,17 +1321,16 @@ impl Run<'_, '_, '_> {
             return Some(out);
         }
         let dec = self.r.opts.image_decoder?;
-        let (pix, _held) = crate::render::raster_image(dec, &data, &self.r.m)?;
-        let (iw, ih) = (pix.w as f64, pix.h as f64);
+        let pic = crate::render::raster_image(dec, &data, &self.r.m)?;
+        let (iw, ih) = pic.size;
         let it = self.ft.mul(&view_box_transform(&Rect::new(0.0, 0.0, iw, ih), &par, dst.x, dst.y, dst.w, dst.h));
-        let inv = it.invert()?;
         let mut q = Path::new();
         q.move_to(0.0, 0.0);
         q.line_to(iw, 0.0);
         q.line_to(iw, ih);
         q.line_to(0.0, ih);
         q.close();
-        let sh = Shader::Image { inv, pix: pix.take(), smooth: true, repeat: false, cubic: None };
+        let sh = pic.shader(&it, true, None)?;
         if let Some(c) = fill_coverage_in(&q.transform(&it), FillRule::NonZero, self.w, self.h, true, &self.r.m) {
             self.r.paint_coverage(&mut out, &c, &sh, 1.0);
         }

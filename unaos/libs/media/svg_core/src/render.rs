@@ -1698,9 +1698,8 @@ impl<'a> Renderer<'a> {
             return;
         }
         let Some(dec) = self.opts.image_decoder else { return };
-        let Some((pix, _held)) = raster_image(dec, &data, &self.m) else { return };
-        let img = &*pix;
-        let (iw, ih) = (img.w as f64, img.h as f64);
+        let Some(img) = raster_image(dec, &data, &self.m) else { return };
+        let (iw, ih) = img.size;
         // `auto` width/height (SVG 2 §12.3): the intrinsic size, or the other dimension times the aspect ratio.
         let (w, h) = match (wa.map(|l| self.len(l, Axis::X, ctx, st)), ha.map(|l| self.len(l, Axis::Y, ctx, st))) {
             (Some(w), Some(h)) => (w, h),
@@ -1712,7 +1711,6 @@ impl<'a> Renderer<'a> {
             return;
         }
         let it = view_box_transform(&Rect::new(0.0, 0.0, iw, ih), &par, x, y, w, h);
-        let Some(inv) = ctx.ts.mul(&it).invert() else { return };
         // Draw the intersection of the viewport and the placed image.
         let ib = Rect::new(it.e, it.f, iw * it.a, ih * it.d);
         let x0 = x.max(ib.x);
@@ -1730,7 +1728,7 @@ impl<'a> Renderer<'a> {
         r.close();
         // Upscaled raster images: a cubic filter (IMAGE_CUBIC), as Chromium's high-quality image drawing does.
         let up = ctx.ts.mul(&it).mean_scale() > 1.0;
-        let sh = Shader::Image { inv, pix: pix.take(), smooth: st.image_smooth, repeat: false, cubic: if up { IMAGE_CUBIC } else { None } };
+        let Some(sh) = img.shader(&ctx.ts.mul(&it), st.image_smooth, if up { IMAGE_CUBIC } else { None }) else { return };
         if let Some(c) = self.cover(&r, &ctx.ts, FillRule::NonZero, true) {
             self.paint_coverage(canvas, &c, &sh, 1.0);
         }
@@ -1738,28 +1736,61 @@ impl<'a> Renderer<'a> {
     }
 }
 
-/// An `<image>`'s raster, premultiplied: weighed by the size its header names before the caller's decoder sees it, since
-/// the decoder has only its own limit (256 MiB). The second value keeps its bytes counted for as long as it lives.
-pub(crate) fn raster_image(dec: crate::ImageDecoder, data: &[u8], m: &Rc<Meter>) -> Option<(Kept<Pixmap>, Kept<()>)> {
-    let (w, h) = crate::image::raster_size(data)?;
-    let n = w.checked_mul(h).filter(|&n| n > 0)?;
-    // The decoder's own work is some fifty units a pixel; its picture and ours live together for a moment.
-    if !m.room(n.checked_mul(12)?) || !m.spend_n(n, 60) || !m.spend_n(data.len(), cost::TEXT) {
-        return None;
+/// The decoder makes a picture at its full size or not at all. `false` once the callers' decoders make one smaller that does not
+/// fit (exec-pixelsize: QUEUE SVGCALLERBUDGET).
+const WHOLE_ONLY: bool = true;
+
+/// The grey a picture is drawn as when it cannot be shown.
+const NO_PICTURE: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
+
+/// An `<image>`'s raster, premultiplied, or that there is one and it cannot be shown: a grey box, never nothing.
+pub(crate) struct Inner {
+    /// The pixels, and their bytes counted for as long as this lives.
+    pix: Option<(Kept<Pixmap>, Kept<()>)>,
+    /// The picture's own size, whatever it was made at.
+    pub size: (f64, f64),
+    /// How many of its pixels one of `pix` is across.
+    k: f64,
+}
+
+impl Inner {
+    /// What paints it. `it`: from its own size to the canvas.
+    pub fn shader(self, it: &Transform, smooth: bool, cubic: Option<(f32, f32)>) -> Option<Shader> {
+        let Some((pix, _held)) = self.pix else { return Some(Shader::Solid(NO_PICTURE)) };
+        let inv = it.mul(&Transform::new(self.k, 0.0, 0.0, self.k, 0.0, 0.0)).invert()?;
+        Some(Shader::Image { inv, pix: pix.take(), smooth: smooth || self.k > 1.0, repeat: false, cubic })
     }
-    let img = dec(data)?;
-    let n = img.width.checked_mul(img.height).filter(|&n| n > 0)?.checked_mul(4)?;
-    if img.rgba.len() < n || !m.room(n.checked_mul(2)?) {
-        return None;
+}
+
+/// Weighed by the size its header names before the caller's decoder sees it. `None`: not a picture of a kind we know.
+pub(crate) fn raster_image(dec: crate::ImageDecoder, data: &[u8], m: &Rc<Meter>) -> Option<Inner> {
+    let (w, h) = crate::image::raster_size(data).filter(|&(w, h)| w > 0 && h > 0)?;
+    let grey = Inner { pix: None, size: (w as f64, h as f64), k: 1.0 };
+    // The decoder's own work is some fifty units a pixel; its planes and the picture live together for a moment. What does not
+    // fit is not asked of the meter, which would call the whole drawing refused: it is one grey box in it.
+    let n = (w as u64).saturating_mul(h as u64);
+    let work = n.saturating_mul(60).saturating_add((data.len() as u64).saturating_mul(cost::TEXT));
+    let fits = usize::try_from(n).ok().and_then(|n| n.checked_mul(12)).is_some_and(|n| m.has(n));
+    if WHOLE_ONLY && !fits || work > m.left() / 8 * 7 || !m.spend(work) {
+        return Some(grey);
     }
+    let Some(img) = dec(data) else { return Some(grey) };
+    let (dw, dh) = (img.width, img.height);
+    let Some(n) = dw.checked_mul(dh).and_then(|n| n.checked_mul(4)).filter(|&n| n > 0 && img.rgba.len() >= n && m.has(n)) else { return Some(grey) };
     let held = m.keep((), n)?;
-    let mut pix = m.got(Pixmap::try_new(img.width, img.height))?;
-    for (d, s) in pix.data.chunks_exact_mut(4).zip(img.rgba.chunks_exact(4)) {
-        let a = s[3] as u32;
-        for c in 0..3 {
-            d[c] = crate::raster::div255(s[c] as u32 * a) as u8;
+    let mut pix = Pixmap { w: dw, h: dh, data: img.rgba };
+    pix.data.truncate(n);
+    for d in pix.data.chunks_exact_mut(4) {
+        let a = d[3] as u32;
+        for c in &mut d[..3] {
+            *c = crate::raster::div255(*c as u32 * a) as u8;
         }
-        d[3] = s[3];
     }
-    Some((m.keep(pix, 0)?, held))
+    // Made at a part of its size? It may lie on its side in the file.
+    let (w, h) = if (w > h) != (dw > dh) && w != h { (h, w) } else { (w, h) };
+    let k = (w + dw / 2) / dw;
+    let part = |full: usize, made: usize| (full / k.max(1)).abs_diff(made) <= 1;
+    let reduced = !WHOLE_ONLY && k > 1 && part(w, dw) && part(h, dh);
+    let (size, k) = if reduced { ((w as f64, h as f64), k as f64) } else { ((dw as f64, dh as f64), 1.0) };
+    Some(Inner { pix: Some((m.keep(pix, 0)?, held)), size, k })
 }

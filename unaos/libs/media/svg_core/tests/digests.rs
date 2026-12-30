@@ -3,6 +3,11 @@
 //! (the frozen per-file scores ride in the same file). Vectors come from `fetch-vectors.sh`; set
 //! SVGCORE_VECTORS (default <repo>/target/svg-vectors). Missing vectors → NOT RUN. SVGCORE_DIGESTS_WRITE=1
 //! rewrites the CRC column (scores are kept) after an intended rendering change.
+/// To the terminal itself: the harness keeps `println!` to itself when nothing fails.
+macro_rules! said {
+    ($($a:tt)*) => {{ let _ = std::io::Write::write_all(&mut std::io::stdout(), format!("{}\n", format_args!($($a)*)).as_bytes()); }};
+}
+
 mod common;
 
 use std::collections::BTreeMap;
@@ -14,7 +19,7 @@ fn pinned_digests() {
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../target/svg-vectors")));
     if !dir.join("fonts").exists() {
-        eprintln!("NOT RUN svg_core::pinned_digests: no vectors at {} (run fetch-vectors.sh); tree_digests judges what is in the tree", dir.display());
+        said!("NOT RUN svg_core::pinned_digests: no vectors at {} (run fetch-vectors.sh); tree_digests judges what is in the tree", dir.display());
         return;
     }
     let fonts = common::fonts_from(&dir.join("fonts"));
@@ -58,12 +63,13 @@ fn pinned_digests() {
         out.push_str(&format!("{rel}\t{crc}\t{m}\t{s}\n"));
     }
     if checked == 0 {
-        eprintln!("NOT RUN svg_core::pinned_digests: none of the vectors is at {}", dir.display());
+        said!("NOT RUN svg_core::pinned_digests: none of the vectors is at {}", dir.display());
         return;
     }
     eprintln!("digests: {checked} rendered, {missing} vectors missing, {} differ", bad.len());
     if write {
         std::fs::write(dpath, out).unwrap();
+        said!("NOT RUN svg_core::pinned_digests: the digests were written, not compared");
         return;
     }
     assert!(bad.is_empty(), "renders differ from the pinned (oracle-scored) digests:\n{}", bad.join("\n"));
