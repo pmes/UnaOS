@@ -1,9 +1,9 @@
 ### the list
-Builds   0 running, 2 failed today
+Builds   0 running, 3 failed or ended early today
 
-gates          exec-buildwatch          75275136  failed         [##########] 26 of 26  1 min          17:19       first red: gate-deps   25 passed
-gates          exec-buildwatch          c8dbf26a+ failed         [##########] 26 of 26  2 min          17:06       first red: gate-deps   25 passed
-gates          exec-buildwatch          75275136  stopped        [----------] 2 of 26   5 s            17:19       it was in gate-attrkeys
+check          exec-buildwatch          af4fe7c3+ failed         [#########-] 52 of 56  2 h 25 min     20:22       first red: host-tests   50 passed
+check          exec-buildwatch          af4fe7c3+ stopped        [----------] 2 of 56   6 s            17:56       it was in user-blob
+gates          exec-buildwatch          af4fe7c3+ failed         [##########] 26 of 26  2 min          17:56       first red: gate-deps   25 passed
 
 
 
@@ -30,128 +30,128 @@ gates          exec-buildwatch          75275136  stopped        [----------] 2 
 
 Enter opens a build   l its live log   ? keys   q quit
 ### Enter
-gates          exec-buildwatch          75275136  failed         [##########] 26 of 26
-buildwatch   started 17:18, took 1 min
-25 passed   0 not run   1 failed
-gate-deps failed (exit code 1).
+check          exec-buildwatch          af4fe7c3+ failed         [#########-] 52 of 56
+buildwatch   started 17:56, took 2 h 25 min
+50 passed   4 not run   2 failed
+host-tests failed (exit code 101).
 features: ehcihid,kbdwit,sdw,sdhcblk,smolnet,sdwrite
++ after the commit: files had been changed since that commit.
+Some tests may have skipped themselves. This view cannot tell.
 
 What is red
+! host-tests                           host-tests failed (exit code 101).
 ! gate-deps                            gate=deps rc=1 deps-audit --check (policy any): 91 crates, 37 failing
 
 Steps
-  gate-charter                         passed          0 s
-  gate-arch                            passed          1 s
-  gate-attrkeys                        passed          7 s
-  gate-status                          passed          1 s
-  gate-prefs                           passed          7 s
-  gate-appearance                      passed          11 s
-! gate-deps                            failed          0 s            gate=deps rc=1 deps-audit --check (policy any): 91 crates, 37 failing
-  gate-knob                            passed          1 s
-  gate-verbs                           passed          0 s
-  gate-banner                          passed          0 s
-  gate-k8reach                         passed          0 s
-  gate-sanity                          passed          5 s
-  gate-image-line                      passed          0 s
-  gate-knob-parity-orin                passed          0 s
-  gate-knob-parity-pi                  passed          0 s
-  gate-mbench-selftest                 passed          3 s
-  gate-specscore                       passed          0 s
-  gate-blueprint                       passed          2 s
-  gate-nonet                           passed          2 s
+  shell-syntax                         passed          0 s
+  braces                               passed          8 s
+  user-blob                            passed          42 s
+  kernel-x86_64                        passed          3 min
+  kernel-aarch64                       passed          1 min
+  bootloader-aarch64-unknown-uefi      passed          21 s
+  bootloader-x86_64-unknown-uefi       passed          27 s
+  bootloader-features                  passed          0 s
+  bootloader-ivb                       passed          0 s
+  kernel-features                      passed          2 h 1 min      98 passed   0 not run   0 failed
+  user-x86_64                          passed          5 min          15 passed   0 not run   0 failed
+  user-aarch64                         passed          3 min          11 passed   0 not run   0 failed
+  midden-tests                         passed          1 s            tests not counted
+  foreman-tests                        passed          44 s           tests not counted
+! host-tests                           failed          4 min          tests not counted
+  host-tests-kernel                    passed          17 s           tests not counted
 Enter or l opens the log   Esc back   ? keys
 ### l
-gates / gate-deps
-12 KB, 0 lines that look like errors, last output 48 s ago
-showing new lines as they come
+check / host-tests
+27 KB, 6 lines that look like errors, last output 19 min ago
+this is the end of the log
 
-      facet-view (vessels/facet-view/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-      lumen (vessels/lumen/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-      matrix-view (vessels/matrix-view/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-      phonolite (vessels/phonolite/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-      pulse (vessels/pulse/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-      stria-view (vessels/stria-view/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-      una (vessels/una/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-      una-installer (vessels/una-installer/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-      vug-view (vessels/vug-view/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-  BEHIND toml (latest stable 1.2.3+spec-1.1.0):
-      facet (handlers/facet/Cargo.toml): lock resolved 1.1.8+spec-1.1.0 < 1.2.3+spec-1.1.0
-      vaire (handlers/vaire/Cargo.toml): lock resolved 1.1.8+spec-1.1.0 < 1.2.3+spec-1.1.0
-      eyes (tools/eyes/Cargo.toml): lock resolved 1.1.8+spec-1.1.0 < 1.2.3+spec-1.1.0
-  BEHIND uart_16550 (latest stable 0.10.0):
-      unaos-kernel (unaos/crates/kernel/Cargo.toml): requirement `0.9.0` does not admit 0.10.0 (major)
-  BEHIND uefi (latest stable 0.42.0):
-      orin-xhci-repro (tools/orin-xhci-repro/Cargo.toml): requirement `0.41.0` does not admit 0.42.0 (major)
-      bootloader (unaos/crates/bootloader/Cargo.toml): requirement `0.41.0` does not admit 0.42.0 (major)
-  BEHIND wgpu (latest stable 31.0.1):
-      euclase (libs/euclase/Cargo.toml): requirement `30.0` does not admit 31.0.1 (major)
-  BEHIND zune-core (latest stable 0.5.6):
-      lux (libs/lux/Cargo.toml): lock resolved 0.5.3 < 0.5.6
-  BEHIND zune-jpeg (latest stable 0.5.19):
-      lux (libs/lux/Cargo.toml): lock resolved 0.5.15 < 0.5.19
-  deps-audit --check (policy any): 91 crates, 37 failing
-f first red line   n next   N previous   Esc back   ? keys
+  failures:
+
+  ---- a_killed_run_is_stopped_or_died_and_never_passed stdout ----
+
+! thread 'a_killed_run_is_stopped_or_died_and_never_passed' (2185970) panicked at tools/aule-watch/tests/writer.rs:364:5:
+  assertion `left == right` failed: ExitStatus(unix_wait_status(0, "exit status: 0"))
+    left: None
+   right: Some(2)
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  ---- a_killed_run_stops_the_qemu_it_started_and_nothing_else stdout ----
+
+! thread 'a_killed_run_stops_the_qemu_it_started_and_nothing_else' (2185971) panicked at tools/aule-watch/tests/writer.rs:250:13:
+  assertion `left == right` failed: qemu: ExitStatus(unix_wait_status(0, "exit status: 0"))
+    left: None
+   right: Some(2)
+
+
+  failures:
+      a_killed_run_is_stopped_or_died_and_never_passed
+      a_killed_run_stops_the_qemu_it_started_and_nothing_else
+
+! test result: FAILED. 12 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 67.06s
+
+! error: test failed, to rerun pass `-p aule-watch --test writer`
+f first error   n next   N previous   Esc back   ? keys
 ### f
-gates / gate-deps
-12 KB, 0 lines that look like errors, last output 49 s ago
-showing new lines as they come
+check / host-tests
+27 KB, 6 lines that look like errors, last output 19 min ago
+press End to go to the last line
 
-      facet-view (vessels/facet-view/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-      lumen (vessels/lumen/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-      matrix-view (vessels/matrix-view/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-      phonolite (vessels/phonolite/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-      pulse (vessels/pulse/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-      stria-view (vessels/stria-view/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-      una (vessels/una/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-      una-installer (vessels/una-installer/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-      vug-view (vessels/vug-view/Cargo.toml): lock resolved 1.54.1 < 1.55.1
-  BEHIND toml (latest stable 1.2.3+spec-1.1.0):
-      facet (handlers/facet/Cargo.toml): lock resolved 1.1.8+spec-1.1.0 < 1.2.3+spec-1.1.0
-      vaire (handlers/vaire/Cargo.toml): lock resolved 1.1.8+spec-1.1.0 < 1.2.3+spec-1.1.0
-      eyes (tools/eyes/Cargo.toml): lock resolved 1.1.8+spec-1.1.0 < 1.2.3+spec-1.1.0
-  BEHIND uart_16550 (latest stable 0.10.0):
-      unaos-kernel (unaos/crates/kernel/Cargo.toml): requirement `0.9.0` does not admit 0.10.0 (major)
-  BEHIND uefi (latest stable 0.42.0):
-      orin-xhci-repro (tools/orin-xhci-repro/Cargo.toml): requirement `0.41.0` does not admit 0.42.0 (major)
-      bootloader (unaos/crates/bootloader/Cargo.toml): requirement `0.41.0` does not admit 0.42.0 (major)
-  BEHIND wgpu (latest stable 31.0.1):
-      euclase (libs/euclase/Cargo.toml): requirement `30.0` does not admit 31.0.1 (major)
-  BEHIND zune-core (latest stable 0.5.6):
-      lux (libs/lux/Cargo.toml): lock resolved 0.5.3 < 0.5.6
-  BEHIND zune-jpeg (latest stable 0.5.19):
-      lux (libs/lux/Cargo.toml): lock resolved 0.5.15 < 0.5.19
-  deps-audit --check (policy any): 91 crates, 37 failing
-No line in this log looks like an error.
+  test what_a_run_does_is_the_same_with_and_without_its_record ... ok
+  bash: line 1: kill: (2187567) - No such process
+> test a_killed_run_is_stopped_or_died_and_never_passed ... FAILED
+  test a_killed_run_stops_the_qemu_it_started_and_nothing_else has been running for over 60 seconds
+! test a_killed_run_stops_the_qemu_it_started_and_nothing_else ... FAILED
+
+  failures:
+
+  ---- a_killed_run_is_stopped_or_died_and_never_passed stdout ----
+
+! thread 'a_killed_run_is_stopped_or_died_and_never_passed' (2185970) panicked at tools/aule-watch/tests/writer.rs:364:5:
+  assertion `left == right` failed: ExitStatus(unix_wait_status(0, "exit status: 0"))
+    left: None
+   right: Some(2)
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  ---- a_killed_run_stops_the_qemu_it_started_and_nothing_else stdout ----
+
+! thread 'a_killed_run_stops_the_qemu_it_started_and_nothing_else' (2185971) panicked at tools/aule-watch/tests/writer.rs:250:13:
+  assertion `left == right` failed: qemu: ExitStatus(unix_wait_status(0, "exit status: 0"))
+    left: None
+   right: Some(2)
+
+
+  failures:
+f first error   n next   N previous   Esc back   ? keys
 ### Esc
-gates          exec-buildwatch          75275136  failed         [##########] 26 of 26
-buildwatch   started 17:18, took 1 min
-25 passed   0 not run   1 failed
-gate-deps failed (exit code 1).
+check          exec-buildwatch          af4fe7c3+ failed         [#########-] 52 of 56
+buildwatch   started 17:56, took 2 h 25 min
+50 passed   4 not run   2 failed
+host-tests failed (exit code 101).
 features: ehcihid,kbdwit,sdw,sdhcblk,smolnet,sdwrite
++ after the commit: files had been changed since that commit.
+Some tests may have skipped themselves. This view cannot tell.
 
 What is red
+! host-tests                           host-tests failed (exit code 101).
 ! gate-deps                            gate=deps rc=1 deps-audit --check (policy any): 91 crates, 37 failing
 
 Steps
-  gate-charter                         passed          0 s
-  gate-arch                            passed          1 s
-  gate-attrkeys                        passed          7 s
-  gate-status                          passed          1 s
-  gate-prefs                           passed          7 s
-  gate-appearance                      passed          11 s
-! gate-deps                            failed          0 s            gate=deps rc=1 deps-audit --check (policy any): 91 crates, 37 failing
-  gate-knob                            passed          1 s
-  gate-verbs                           passed          0 s
-  gate-banner                          passed          0 s
-  gate-k8reach                         passed          0 s
-  gate-sanity                          passed          5 s
-  gate-image-line                      passed          0 s
-  gate-knob-parity-orin                passed          0 s
-  gate-knob-parity-pi                  passed          0 s
-  gate-mbench-selftest                 passed          3 s
-  gate-specscore                       passed          0 s
-  gate-blueprint                       passed          2 s
-  gate-nonet                           passed          2 s
+  shell-syntax                         passed          0 s
+  braces                               passed          8 s
+  user-blob                            passed          42 s
+  kernel-x86_64                        passed          3 min
+  kernel-aarch64                       passed          1 min
+  bootloader-aarch64-unknown-uefi      passed          21 s
+  bootloader-x86_64-unknown-uefi       passed          27 s
+  bootloader-features                  passed          0 s
+  bootloader-ivb                       passed          0 s
+  kernel-features                      passed          2 h 1 min      98 passed   0 not run   0 failed
+  user-x86_64                          passed          5 min          15 passed   0 not run   0 failed
+  user-aarch64                         passed          3 min          11 passed   0 not run   0 failed
+  midden-tests                         passed          1 s            tests not counted
+  foreman-tests                        passed          44 s           tests not counted
+! host-tests                           failed          4 min          tests not counted
+  host-tests-kernel                    passed          17 s           tests not counted
 Enter or l opens the log   Esc back   ? keys
 ### ?
 Keys
@@ -163,8 +163,8 @@ Left, Right          in a log, see the rest of long lines
 Enter                open
 Esc                  back
 l                    open the live log
-f                    first red line
-n, N                 next, previous red line
+f                    first line that looks like an error
+n, N                 the next, the previous one
 ?                    these keys
 q                    quit; the builds go on
 

@@ -22,3 +22,5 @@ Now, for every one of them:
 | KILL | nothing can run after it: QEMU is left. The view says gone |
 
 A QEMU that the builder started through `sudo` belongs to root and cannot be stopped this way.
+
+An arroyo that a script starts with `&` ignores INT from its birth (the shell's rule, as before): stop it with TERM.

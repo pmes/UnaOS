@@ -77,8 +77,10 @@ impl Fixture {
         self.0.join("unaos")
     }
     fn cmd(&self, file: &str, case: &str, args: &[&str]) -> Command {
-        let mut c = Command::new(self.unaos().join(file));
-        c.args(args).env("CASE", case).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // INT as a person's shell leaves it. What a script starts with `&` ignores it, and so does all below, this test too if so begun.
+        let mut c = Command::new("python3");
+        c.args(["-c", "import os,signal,sys; signal.signal(signal.SIGINT,signal.SIG_DFL); signal.signal(signal.SIGPIPE,signal.SIG_DFL); os.execv(sys.argv[1],sys.argv[1:])"]);
+        c.arg(self.unaos().join(file)).args(args).env("CASE", case).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         for v in ["ARROYO_RUN", "ARROYO_RUN_PID", "ARROYO_RUN_VERB"] {
             c.env_remove(v); // this test may itself be a step of a recorded run
         }

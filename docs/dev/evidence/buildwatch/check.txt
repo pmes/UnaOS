@@ -1,0 +1,27 @@
+One real ./arroyo check at af4fe7c3f, cargo offline, stdout and stderr in two files: 2 h 25 min, rc=1.
+Red: host-tests and gate-deps. host-tests: two tests of this branch's writer.rs, the INT cases: the check had been started with `&`
+from a script, INT is ignored there and by all below. The test now sets INT back itself. gate-deps: 37 of 91 crates, as in every run here.
+Not reached after the red gates: test-roots fc2 lba32 ledgers.
+
+-- 20 s in, 185 GB free, stdout 6 lines, stderr 2 lines
+Builds   1 running, 2 failed or ended early today
+check          exec-buildwatch          af4fe7c3+ running        [----------] 2 of 56   20 s           17:56       in user-blob
+-- 2720 s in, 193 GB free, stdout 49 lines, stderr 1668 lines
+Builds   1 running, 2 failed or ended early today
+check          exec-buildwatch          af4fe7c3+ running        [#---------] 9 of 56   45 min         17:56       in kernel-features, 31 of 98
+-- 5420 s in, 184 GB free, stdout 94 lines, stderr 1668 lines
+Builds   1 running, 2 failed or ended early today
+check          exec-buildwatch          af4fe7c3+ running        [#---------] 9 of 56   1 h 30 min     17:56       in kernel-features, 76 of 98
+-- 8120 s in, 182 GB free, stdout 92009 lines, stderr 2078 lines
+Builds   1 running, 2 failed or ended early today
+check          exec-buildwatch          af4fe7c3+ running        [#---------] 11 of 56  2 h 15 min     17:56       in user-aarch64
+check rc=1
+Builds   0 running, 3 failed or ended early today
+check          exec-buildwatch          af4fe7c3+ failed         [#########-] 52 of 56  2 h 25 min     20:22       first red: host-tests   50 passed   4 not run   2 failed
+check          exec-buildwatch          af4fe7c3+ stopped        [----------] 2 of 56   6 s            17:56       it was in user-blob
+gates          exec-buildwatch          af4fe7c3+ failed         [##########] 26 of 26  2 min          17:56       first red: gate-deps   25 passed   0 not run   1 failed
+
+Afterwards, each by itself:
+writer.rs started with & (INT ignored): 14 passed, 0 failed.
+the host-tests line with --no-fail-fast, CUT OFF at 560 s in a matrix suite: 45 suites ended, 787 passed, 3 failed, all in handlers/matrix/tests/about.rs (No such file or directory for a media vector).
+test-roots, fc2-check, lba32-check: rc=1, findings in files this branch does not touch; test-roots reads aule_core, aule-watch::unit and ::writer as GATED.

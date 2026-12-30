@@ -1,16 +1,14 @@
-$ ./arroyo gates &   then kill -TERM of that pid, 5 s on
-cwd of 1360505: /home/pmes/src/github.com/pmes/exec/buildwatch/unaos
-Builds   1 running, 2 failed today
-gates          exec-buildwatch          75275136  failed         [##########] 26 of 26  1 min          17:19       first red: gate-deps   25 passed   0 not run   1 failed
-gates          exec-buildwatch          c8dbf26a+ failed         [##########] 26 of 26  2 min          17:06       first red: gate-deps   25 passed   0 not run   1 failed
-gates          exec-buildwatch          75275136  running        [----------] 2 of 26   5 s            17:19       in gate-attrkeys, last time this took 7 s
+$ ./arroyo check > file 2> file2 &   then kill -TERM of that pid, 6 s on
+cwd of 1685681: /home/pmes/src/github.com/pmes/exec/buildwatch/unaos
+Builds   1 running, 1 failed or ended early today
+check          exec-buildwatch          af4fe7c3+ running        [----------] 2 of 56   6 s            17:56       in user-blob
+gates          exec-buildwatch          af4fe7c3+ failed         [##########] 26 of 26  2 min          17:56       first red: gate-deps   25 passed   0 not run   1 failed
 $ kill -TERM
 rc=143
-Builds   0 running, 2 failed today
-gates          exec-buildwatch          75275136  failed         [##########] 26 of 26  1 min          17:19       first red: gate-deps   25 passed   0 not run   1 failed
-gates          exec-buildwatch          c8dbf26a+ failed         [##########] 26 of 26  2 min          17:06       first red: gate-deps   25 passed   0 not run   1 failed
-gates          exec-buildwatch          75275136  stopped        [----------] 2 of 26   5 s            17:19       it was in gate-attrkeys
-rc=0
+delivered: stdout 4 lines, stderr 0 lines
+Builds   0 running, 2 failed or ended early today
+check          exec-buildwatch          af4fe7c3+ stopped        [----------] 2 of 56   6 s            17:56       it was in user-blob
+gates          exec-buildwatch          af4fe7c3+ failed         [##########] 26 of 26  2 min          17:56       first red: gate-deps   25 passed   0 not run   1 failed
 the end of its record:
-log	1798589990	27950.04	name=gate-attrkeys	log=gate-attrkeys.log	.
-end	1798589993	27953.35	rc=0	done=0	.
+step	1798592197	30156.89	name=user-blob	.
+end	1798592197	30157.09	rc=0	done=0	.
