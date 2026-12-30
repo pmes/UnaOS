@@ -7,8 +7,8 @@
 //! glyph, line or text of the corpus needs (the tree's faces and every face of the build host's font directories, sizes from 6 to
 //! 2,000 px, texts to 10,000 characters: docs/dev/evidence/fontsize/sites.txt has the corpus and the shares), and grows with
 //! what was asked for, the pixel size or the length of the text, never with what the font says of itself. At its edge one glyph of
-//! 100 px takes some 11 ms and a line some 0.4 s with the x86_64 kernel's software float (softfloat/timing.txt there); a font
-//! pays that once, because [`crate::trust`] remembers it.
+//! 100 px takes some 11 ms and a line of text some seconds with the x86_64 kernel's software float (softfloat/timing.txt there);
+//! [`crate::trust`] remembers what went over, for as long as its record stands, and a [`FrameBudget`] bounds one frame's new work.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -55,6 +55,63 @@ impl Work {
     /// (steps paid, steps there were).
     pub fn count(&self) -> (u64, u64) {
         (self.all.get() - self.left.get(), self.all.get())
+    }
+}
+
+/// What the NEW work of one frame, or of one document, may cost over all its calls: texts shaped, glyphs and advances made. The caller
+/// makes one and hands it to [`crate::ui::Engine::begin_frame`] or [`crate::trust::Book::begin_frame`]. When it is spent, what is not
+/// in a cache is answered cheaply for this frame and none of it is kept; the caller sees [`FrameBudget::put_off`] and draws again with
+/// [`FrameBudget::next`]. The thing at the edge is finished, so every frame gets on by at least one.
+#[derive(Clone, Debug)]
+pub struct FrameBudget {
+    work: Work,
+    steps: u64,
+    doubled: u32,
+    put_off: Cell<bool>,
+}
+
+/// Steps of one frame: an eighth to a quarter of a second with software float.
+const FRAME: u64 = 1 << 27;
+/// Steps of one document, on a host with a float unit: some two to four seconds.
+const DOCUMENT: u64 = 1 << 32;
+/// A page that needs more than a frame has, and more than the caches keep, would never be done: each frame that put something off is
+/// followed by one twice as large, so many times. After that the cheap answers stand.
+const DOUBLINGS: u32 = 4;
+
+impl FrameBudget {
+    pub fn new(steps: u64) -> Self {
+        FrameBudget { work: Work::new(steps), steps, doubled: 0, put_off: Cell::new(false) }
+    }
+    pub fn frame() -> Self {
+        Self::new(FRAME)
+    }
+    pub fn document() -> Self {
+        Self::new(DOCUMENT)
+    }
+    /// Something was answered cheaply.
+    pub fn put_off(&self) -> bool {
+        self.put_off.get()
+    }
+    /// Something was put off, and another frame can do better.
+    pub fn again(&self) -> bool {
+        self.put_off() && self.doubled < DOUBLINGS
+    }
+    /// The budget of the frame after this one: twice this when something was put off, else the same.
+    pub fn next(&self) -> Self {
+        let more = self.again() as u32;
+        FrameBudget { steps: self.steps << more, doubled: self.doubled + more, ..Self::new(self.steps << more) }
+    }
+    /// The steps paid.
+    pub fn paid(&self) -> u64 {
+        self.work.count().0
+    }
+    pub(crate) fn open(&self) -> bool {
+        let open = !self.work.spent();
+        self.put_off.set(self.put_off.get() || !open);
+        open
+    }
+    pub(crate) fn pay(&self, steps: u64) {
+        self.work.take(steps as usize);
     }
 }
 
@@ -140,10 +197,11 @@ pub(crate) const RASTER: u64 = 2_000_000;
 pub(crate) const RASTER_PER_PX: u64 = 50_000;
 pub(crate) const PER_SQUARE_PX: u64 = 96;
 /// Steps of drawing one line of text whose glyphs are not in the cache: those of so many glyphs, and so many a character, more for
-/// each px of the size and of its square.
+/// each px of the size and of its square. A character has about what one glyph has, because in a line of CJK every character may be
+/// a new glyph, and a dense one (some thirty strokes, 600 points, three variation tuples) needs a fifth of it (tests/sizes_work.rs).
 pub(crate) const LINE: u64 = 4;
-pub(crate) const LINE_PER_CHAR: u64 = 800_000;
-pub(crate) const LINE_PER_CHAR_PX: u64 = 10_000;
+pub(crate) const LINE_PER_CHAR: u64 = 3_200_000;
+pub(crate) const LINE_PER_CHAR_PX: u64 = 20_000;
 /// Steps of one pixel cleared, summed up and trimmed.
 pub(crate) const PIXEL: u64 = 2;
 /// Pixels of a caller's own canvas, and the steps of drawing on it when the caller names none: so many, and so many a pixel.

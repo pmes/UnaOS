@@ -5,10 +5,10 @@
 //! here on any host. The times are docs/dev/evidence/fontsize/softfloat's.
 
 mod sizes_kit;
-use font_core::raster::Rasterizer;
-use font_core::trust::STRIKES;
+use font_core::raster::{Rasterizer, Refused};
+use font_core::trust::{Answer, Book, FORGET_MS, STRIKES};
 use font_core::ui::{Engine, Role, Style};
-use font_core::{counted, Direction, Font, GlyphCache, ShapeOptions};
+use font_core::{counted, Direction, Font, FrameBudget, GlyphCache, ShapeOptions};
 use sizes_kit::{make::*, within};
 
 #[global_allocator]
@@ -74,15 +74,18 @@ fn a_canvas_ends_on_its_budget() {
             let x = (k % 100) as f32;
             r.line((x, if k % 2 == 0 { 0.0 } else { 1e6 }), (x, if k % 2 == 0 { 1e6 } else { 0.0 }));
         }
-        (r.finish().is_some(), r.signed_area().is_some())
+        (r.finish().is_ok(), !r.signed_area().is_empty())
     };
-    assert_eq!(fill(Rasterizer::new(100, 1000).unwrap(), 100), (true, true));
-    assert_eq!(fill(Rasterizer::new(100, 1000).unwrap(), 2000), (false, false));
+    assert_eq!(fill(Rasterizer::new(100, 1000), 100), (true, true));
+    assert_eq!(fill(Rasterizer::new(100, 1000), 2000), (false, false));
     assert_eq!(fill(Rasterizer::with_budget(100, 1000, 1 << 20).unwrap(), 20), (false, false));
     assert_eq!(fill(Rasterizer::with_budget(100, 1000, 1 << 30).unwrap(), 2000), (true, true));
     assert_eq!(fill(Rasterizer::for_glyph(100, 100, 16.0).unwrap(), 20), (true, true));
     assert_eq!(fill(Rasterizer::for_glyph(100, 100, 16.0).unwrap(), 2000), (false, false));
-    assert!(Rasterizer::new(1 << 20, 1 << 20).is_none() && Rasterizer::new(usize::MAX, 2).is_none());
+    // One that cannot be had is blank, and takes edges.
+    assert_eq!(fill(Rasterizer::new(1 << 20, 1 << 20), 9), (false, false));
+    assert_eq!(fill(Rasterizer::new(usize::MAX, 2), 9), (false, false));
+    assert_eq!(Rasterizer::with_budget(1 << 20, 1 << 20, 1 << 40).err(), Some(Refused::Over));
 }
 /// F6: `gvar`'s shared point numbers are read for a glyph that has no tuple too.
 #[test]
@@ -123,11 +126,11 @@ fn draw(e: &mut Engine, text: &str, style: Style, wide: f32) -> ([u64; 2], usize
 fn plain() -> Vec<u8> {
     std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../fonts/noto-sans/NotoSans-Variable.ttf")).unwrap()
 }
-/// A hostile font pays once: glyphs past their budget, glyphs too large to stay in the cache, texts past theirs. The second draw of the
+/// A hostile font is not paid for at every redraw: glyphs past their budget, glyphs too large to stay in the cache, texts past theirs. The second draw of the
 /// same text, and every one after it, charges the face less than a hundredth of the first one's work. The next face of the chain draws
 /// the text from then on, and pays for its glyphs as ever.
 #[test]
-fn a_hostile_line_is_paid_for_once() {
+fn a_hostile_line_is_not_paid_for_again() {
     let good = plain();
     let line: String = (0..1000u32).map(|k| char::from(33 + (k * 7 % 90) as u8)).collect();
     let mut all: Vec<(String, Vec<u8>, String, f32)> = Vec::new();
@@ -211,6 +214,296 @@ fn a_sound_face_keeps_its_trust() {
         }
         assert!(e.trusted(0), "cache of {cap}");
     }
+}
+
+// ---- Round 4: every road, time, frames, long runs, dense glyphs.
+
+fn costly(name: &str) -> Vec<u8> {
+    costly_glyphs().into_iter().find(|f| f.0 == name).unwrap().1
+}
+/// F12: the console asks for an advance at every cell. One past its budget is a strike, and not read again; nor is one inside it.
+#[test]
+fn a_console_does_not_read_an_advance_again() {
+    for (name, b, struck) in [("past the budget", costly("slow-advance"), true), ("inside it", costly("advance"), false)] {
+        let mut e = Engine::new(2 << 20);
+        e.add_face("mono", Role::Mono, false, Font::parse(&b).unwrap());
+        let st = Style { bold: true, size: 14.0, role: Role::Mono, ..INK };
+        let mut redraw = |cells: usize| {
+            let before = e.steps(0);
+            for k in 0..cells {
+                e.draw_char_with(['A', 'B', ' '][k % 3], st, (k % 200) as f32 * 7.0, 14.0, 0, &mut |_, _, _| ());
+            }
+            e.fit_size_mean(Role::Mono, true, 7.0, 16.0);
+            e.line_metrics(Role::Mono, 14.0);
+            e.steps(0) - before
+        };
+        let d = [redraw(20_000), redraw(20_000), redraw(20_000)];
+        println!("console of 20,000 cells, an advance {name}: steps {d:?}, strikes {}", e.strikes(0));
+        assert!(d[0] > 0 && d[0] < 40_000_000 && d[1] == 0 && d[2] == 0, "{d:?}");
+        assert_eq!(e.strikes(0) > 0, struck);
+    }
+}
+/// F13: what is drawn from the cache does not pay for what is made again: 70 texts, more than the cache of runs holds, each shaped at
+/// half its budget or more and drawn by rows.
+#[test]
+fn hits_do_not_pay_back() {
+    let st = [w(&[1, 6, 0]), cover(1, 199)].concat();
+    let b = sfnt(200, &[letters(), layout(b"GSUB", b"DFLT", b"ccmp", 5000, 1, 0, 1, &st)]);
+    let mut e = Engine::new(2 << 20);
+    e.add_face("bad", Role::Sans, false, Font::parse(&b).unwrap());
+    let mut redraw = || {
+        let before = e.steps(0);
+        for k in 0..70 {
+            let t = format!("{}{}", "abcdefghij".repeat(2), char::from(b'a' + k as u8 % 26).to_string().repeat(1 + k / 26));
+            for row in 0..20 {
+                e.draw_with(t.as_bytes(), Style { size: 14.0, ..INK }, 0.0, 16.0, None, Some(row), 0, &mut |_, _, _| ());
+            }
+        }
+        e.steps(0) - before
+    };
+    let d: Vec<u64> = (0..6).map(|_| redraw()).collect();
+    println!("70 dear texts by rows: {d:?}");
+    assert!(d[0] > 70 * 1_250_000 && d[5] == 0, "{d:?}");
+}
+/// F16: a full heap says nothing of the font: no strike, nothing kept, and the glyph is there when the heap has room again.
+#[test]
+fn no_room_is_not_a_strike() {
+    within("no_room_is_not_a_strike", 20, 24, plain, |b| {
+        let mut e = Engine::new(8 << 20);
+        e.add_face("good", Role::Sans, false, Font::parse(b).unwrap());
+        let mut cache = GlyphCache::new(64);
+        draw(&mut e, "warm", INK, 1e6);
+        let mut full: Vec<Vec<u8>> = Vec::with_capacity(4096);
+        loop {
+            let mut v = Vec::new();
+            if v.try_reserve_exact(32 << 10).is_err() {
+                break;
+            }
+            full.push(v);
+        }
+        full.truncate(full.len() - 2);
+        let big = Style { size: 400.0, ..INK };
+        for _ in 0..20 {
+            draw(&mut e, "HAMBURG", big, 1e6);
+            cache.get(0, &Font::parse(b).unwrap(), 40, 400.0, 0, 0);
+        }
+        let (none, strikes, kept) = (e.stats.no_room, e.strikes(0), cache.len());
+        drop(full);
+        assert!(none >= 100 && strikes == 0 && e.trusted(0) && kept == 0 && cache.no_room == 20, "{none} {strikes} {kept}");
+        assert!(draw(&mut e, "HAMBURG", big, 1e6).1 > 10_000);
+        assert!(cache.get(0, &Font::parse(b).unwrap(), 40, 400.0, 0, 0).is_some());
+    });
+}
+/// A record ages out, after twice the time when the face is put out again; without a clock the questions asked are one.
+#[test]
+fn a_record_ages_out() {
+    let b = costly("tall-edges");
+    let mut e = Engine::new(2 << 20);
+    e.add_face("bad", Role::Sans, false, Font::parse(&b).unwrap());
+    let put_out = |e: &mut Engine| {
+        for k in 0..STRIKES {
+            draw(e, "A", Style { size: 20.0 + k as f32, ..INK }, 1e6);
+        }
+        assert!(!e.trusted(0));
+    };
+    e.set_now(5000);
+    put_out(&mut e);
+    e.set_now(5000 + FORGET_MS - 1);
+    assert!(!e.trusted(0));
+    e.set_now(5000 + FORGET_MS + 1000);
+    assert!(e.trusted(0) && e.strikes(0) == 0);
+    let at = 6000 + FORGET_MS;
+    put_out(&mut e);
+    e.set_now(at + FORGET_MS + 2000);
+    assert!(!e.trusted(0));
+    e.set_now(at + 2 * FORGET_MS + 4000);
+    assert!(e.trusted(0));
+
+    let mut e = Engine::new(2 << 20);
+    e.add_face("bad", Role::Sans, false, Font::parse(&b).unwrap());
+    put_out(&mut e);
+    let mut asked = 0u64;
+    while !e.trusted(0) {
+        e.measure(b"A", INK);
+        asked += 1;
+        assert!(asked < 10 * FORGET_MS);
+    }
+    assert!(asked > 7 * FORGET_MS, "{asked}");
+}
+/// F15: fifty costly new lines over frames. No frame does more than its budget and the one thing at its edge, each gets on, the
+/// caller is told, and it ends. A sound face's page comes out as without frames.
+#[test]
+fn a_frame_ends_on_its_budget() {
+    let lines: Vec<String> = (0..50u32).map(|l| (0..60u32).map(|k| char::from(33 + ((k * 7 + l * 13) % 90) as u8)).collect()).collect();
+    let bad = boxed(160, 16, 12);
+    let good = plain();
+    for (name, b, budget) in [("hostile", &bad, FrameBudget::frame()), ("sound", &good, FrameBudget::new(1 << 22))] {
+        let page = |e: &mut Engine| -> Vec<(usize, i32, i32, u8)> {
+            let mut px = Vec::new();
+            for (k, l) in lines.iter().enumerate() {
+                e.draw_with(l.as_bytes(), Style { size: 14.0 + (k % 5) as f32, ..INK }, 0.0, 20.0, None, None, 0, &mut |x, y, a| px.push((k, x, y, a)));
+            }
+            px
+        };
+        let engine = || {
+            let mut e = Engine::new(8 << 20);
+            e.add_face(name_of(name), Role::Sans, false, Font::parse(b).unwrap());
+            e
+        };
+        let (mut e, mut f) = (engine(), budget);
+        let (mut paid, mut last);
+        let mut frames = Vec::new();
+        loop {
+            let before = e.steps(0);
+            e.begin_frame(f);
+            last = page(&mut e);
+            f = e.end_frame().unwrap();
+            paid = e.steps(0) - before;
+            frames.push(paid);
+            // One glyph or one text more than the budget.
+            assert!(f.paid() <= (1 << 27 + 4) && paid <= f.paid() + 12_000_000, "{paid}");
+            if !f.again() {
+                break;
+            }
+            f = f.next();
+            assert!(frames.len() < 40);
+        }
+        println!("{name}: steps of each frame {frames:?}, put off at the end {}, trusted {}", f.put_off(), e.trusted(0));
+        assert!(frames.len() > 1 && frames[0] <= (1 << 27) + 12_000_000);
+        if name == "sound" {
+            assert!(!f.put_off() && last == page(&mut engine()), "drawn otherwise");
+        }
+    }
+}
+fn name_of(n: &'static str) -> &'static str {
+    n
+}
+/// F17: each mark given its new ligature after a ligature is paid for.
+#[test]
+fn relabelled_marks_are_paid_for() {
+    // `ccmp` makes one ligature of the base and the first mark, again and again: a ligature of one component over the base.
+    let n = 5000;
+    let lig = |set: &[u16]| [w(&[1, 8, 1, 14]), w(&[1, 1, 1]), w(&[1, 4]), w(set)].concat();
+    let classes = (b"GDEF", [w(&[1, 0, 12, 0, 0, 0]), w(&[2, 2, 1, 1, 2, 2, 60, 3])].concat()) as Table;
+    let b = sfnt(200, &[letters(), classes, layout(b"GSUB", b"DFLT", b"ccmp", 40, 4, 8, 1, &lig(&[1, 1]))]);
+    let f = Font::parse(&b).unwrap();
+    let marks = |k: usize| counted::shape(&f, &format!("A{}", "B".repeat(k))).1 .0;
+    let (few, many) = (marks(10), marks(n));
+    println!("40 ligatures of one component before {n} marks: {many} steps, before 10: {few}");
+    assert!(many - few >= 39 * n as u64, "{many} after {few}");
+}
+/// F18: a long run of marks on one base is a line's work, not its square, and no strike.
+#[test]
+fn a_long_run_of_marks_is_no_strike() {
+    let b = plain();
+    let f = Font::parse(&b).unwrap();
+    let mut e = Engine::new(2 << 20);
+    e.add_face("good", Role::Sans, false, f);
+    for marks in [&['\u{301}'][..], &['\u{301}', '\u{323}'], &['\u{300}', '\u{308}', '\u{327}', '\u{35C}']] {
+        for n in [1000, 5000, 20_000] {
+            let t: String = std::iter::once('e').chain(marks.iter().copied().cycle().take(n)).collect();
+            let (g, (paid, had)) = counted::shape(&f, &t);
+            println!("{n:6} marks of {} kinds: {} glyphs, {paid} of {had}, {:.1} %", marks.len(), g.len(), 100.0 * paid as f64 / had as f64);
+            assert!(paid <= had / 4, "{n} marks: {paid} of {had}");
+            e.measure(t.as_bytes(), INK);
+        }
+    }
+    assert_eq!(e.strikes(0), 0);
+}
+/// F21: lines of dense CJK, every glyph new: thirty strokes of 22 points in a box of one em, three tuples of `gvar` moving them all,
+/// each character its own glyph. A synthetic set, as no CJK face is on the build host.
+#[test]
+fn a_line_of_dense_glyphs_has_four_times_its_need() {
+    let b = dense();
+    let base = Font::parse(&b).unwrap();
+    let f = base.with_variations(&[(*b"wght", 700.0)]);
+    let mut e = Engine::new(512 << 10);
+    e.add_face("dense", Role::Sans, false, base);
+    let text: String = (33..=126u8).map(char::from).collect();
+    for px in [6.0, 9.0, 13.0, 16.0, 20.0, 26.0, 32.0, 40.0, 64.0, 100.0] {
+        let glyph = |g: u16| counted::glyph(&f, g, px).1;
+        let ((one, had), line) = (glyph(1), (1..=94).map(|g| glyph(g).0).sum::<u64>());
+        // The four positions of one em each: a long line of a page makes them all.
+        let share = [(one, had), (line, counted::line(px, 94)), (one, counted::line(px, 1))].map(|(a, b)| 100.0 * a as f64 / b as f64);
+        println!("dense at {px:3} px: a glyph {one}, {:.1} % of its budget; 94 new ones {:.1} % of the line's", share[0], share[1]);
+        assert!(share.iter().all(|&s| s <= 25.0), "{px}: {share:?}");
+        for _ in 0..3 {
+            draw(&mut e, &text, Style { size: px, bold: true, ..INK }, 1e6);
+        }
+    }
+    assert!(e.trusted(0) && e.strikes(0) == 0);
+}
+/// F19: whether the faces that are trusted can draw Latin, for UI text and for a console.
+#[test]
+fn whether_latin_can_be_drawn() {
+    let (good, bad) = (plain(), costly("tall-edges"));
+    let script = sfnt(200, &[cmap12(&[[0x900, 0x97F, 60]])]);
+    let ask = |faces: &[(Role, bool, &[u8])]| {
+        let mut e = Engine::new(2 << 20);
+        for &(role, bold, b) in faces {
+            e.add_face("face", role, bold, Font::parse(b).unwrap());
+        }
+        (e.can_draw_ui_text(), e.can_draw_console_text())
+    };
+    assert_eq!(ask(&[]), (false, false));
+    assert_eq!(ask(&[(Role::Script, false, &script)]), (false, false));
+    assert_eq!(ask(&[(Role::Sans, false, &script)]), (false, false));
+    assert_eq!(ask(&[(Role::Sans, true, &good)]), (false, false));
+    assert_eq!(ask(&[(Role::Mono, false, &good)]), (false, true));
+    assert_eq!(ask(&[(Role::Script, false, &script), (Role::Fallback, false, &good)]), (true, true));
+    assert_eq!(ask(&[(Role::Sans, false, &good)]), (true, true));
+    // A sans that has Latin and is put out: what is left are boxes from the script face.
+    let latin = {
+        // All of ASCII to glyph 1 of a face that costs too much.
+        let at = bad.windows(4).position(|t| t == b"cmap").unwrap();
+        let o = u32::from_be_bytes(bad[at + 8..at + 12].try_into().unwrap()) as usize;
+        let mut b = bad.clone();
+        let groups: Vec<u32> = [[33, 33, 1], [34, 126, 1]].concat();
+        b[o + 28..o + 52].copy_from_slice(&l(&groups));
+        b
+    };
+    let mut e = Engine::new(2 << 20);
+    e.add_face("script", Role::Script, false, Font::parse(&script).unwrap());
+    e.add_face("bad", Role::Sans, false, Font::parse(&latin).unwrap());
+    let had = e.can_draw_ui_text();
+    for k in 0..STRIKES {
+        draw(&mut e, "!", Style { size: 20.0 + k as f32, ..INK }, 1e6);
+    }
+    assert!(!e.trusted(1) && !e.can_draw_ui_text() && !e.chain_names(&INK).is_empty(), "{had}");
+    e.insert_face(0, "mono", Role::Mono, false, Font::parse(&good).unwrap());
+    assert!(!e.can_draw_ui_text() && e.can_draw_console_text());
+}
+/// The record a host program keeps: texts, advances, frames.
+#[test]
+fn a_book_remembers() {
+    let (bad, good) = (costly_shaping().into_iter().find(|f| f.0 == "reverse-subtables").unwrap().1, plain());
+    let (bad, good) = (Font::parse(&bad).unwrap(), Font::parse(&good).unwrap());
+    let mut b = Book::default();
+    b.set_now(1);
+    let shape = |b: &mut Book, t: &str| b.shape(&[7, 9], &[&bad, &good], t, &ShapeOptions::default(), Direction::Ltr, &[], &|_, _| true);
+    let (g, how) = shape(&mut b, "abc");
+    assert!(how == Answer::Whole && g.len() == 3 && g.iter().all(|g| g.0 == 1));
+    for k in 0..STRIKES {
+        shape(&mut b, &"abc".repeat(k + 1));
+    }
+    assert!(!b.trusted(7) && b.trusted(9));
+    // Alone, a face known to go over on a text is laid out character by character; one that is out gives nothing.
+    let one = |b: &mut Book, t: &str| b.shape(&[8], &[&bad], t, &ShapeOptions::default(), Direction::Ltr, &[], &|_, _| true);
+    one(&mut b, "abc");
+    assert!(matches!(one(&mut b, "abc"), (g, Answer::Plain) if g.len() == 3 && g[0].1.glyph == bad.glyph_index('a')));
+    b.begin_frame(FrameBudget::new(1000));
+    assert_eq!(shape(&mut b, "one").1, Answer::Whole);
+    assert_eq!(shape(&mut b, "two").1, Answer::PutOff);
+    assert!(b.put_off());
+    let f = b.end_frame().unwrap();
+    assert!(f.again());
+    b.begin_frame(f.next());
+    assert_eq!(shape(&mut b, "two").1, Answer::Whole);
+    b.end_frame();
+    assert!(b.set_now(2 * FORGET_MS) && b.trusted(7));
+    let t = costly("slow-advance");
+    let v = Font::parse(&t).unwrap().with_variations(&[(*b"wght", 700.0)]);
+    assert_eq!(b.advance(3, &v, 1), b.advance(3, &v, 1));
 }
 
 /// Writes the costly fonts to `FONT_COSTLY_DIR`, for the soft-float build to time (docs/dev/evidence/fontsize/softfloat).

@@ -413,9 +413,13 @@ impl<'a> Font<'a> {
         self.advance_in(gid, &Work::new(ITEM))
     }
 
+    /// The advance as `hmtx` has it, whatever the instance.
+    pub(crate) fn advance_stored(&self, gid: u16) -> u16 {
+        u16_at(self.hmtx, 4 * (gid as usize).min(self.num_hmetrics as usize - 1)).unwrap_or(0)
+    }
+
     pub(crate) fn advance_in(&self, gid: u16, work: &Work) -> u16 {
-        let i = (gid as usize).min(self.num_hmetrics as usize - 1);
-        let base = u16_at(self.hmtx, 4 * i).unwrap_or(0);
+        let base = self.advance_stored(gid);
         if !self.is_instanced() {
             return base;
         }
@@ -531,18 +535,26 @@ impl<'a> Font<'a> {
     /// FONTS2 (B650): the `MVAR` delta of metric `tag` at this instance, in fractional font units — 0 for a static
     /// face, the default instance, a face without `MVAR`, or a tag the table does not carry.
     pub fn metric_delta(&self, tag: [u8; 4]) -> f32 {
+        self.metric_delta_in(tag, &Work::new(ITEM))
+    }
+
+    fn metric_delta_in(&self, tag: [u8; 4], work: &Work) -> f32 {
         if !self.is_instanced() {
             return 0.0;
         }
         match &self.mvar {
-            Some(m) => m.delta(tag, self.coords()),
+            Some(m) => m.delta_in(tag, self.coords(), work),
             None => 0.0,
         }
     }
 
     /// `v` moved by the rounded `MVAR` delta of `tag` at this instance (the spec: apply the delta, then round).
     fn metric(&self, v: i16, tag: [u8; 4]) -> i16 {
-        let d = self.metric_delta(tag);
+        self.metric_in(v, tag, &Work::new(ITEM))
+    }
+
+    fn metric_in(&self, v: i16, tag: [u8; 4], work: &Work) -> i16 {
+        let d = self.metric_delta_in(tag, work);
         if d == 0.0 {
             return v;
         }
@@ -554,11 +566,16 @@ impl<'a> Font<'a> {
     /// `hlgp` move whichever source was chosen, HarfBuzz's `hb_ot_metrics_get_position` rule — the tags name the
     /// OS/2 typo fields in the spec, and a face that varies its typo metrics means its line box to follow.
     pub fn line_metrics(&self) -> (i16, i16, i16) {
+        self.line_metrics_in(&Work::new(ITEM))
+    }
+
+    /// Past the budget each is what the table stores.
+    pub(crate) fn line_metrics_in(&self, work: &Work) -> (i16, i16, i16) {
         let (a, d, g) = match self.os2 {
             Some(o) if o.fs_selection & 0x80 != 0 => (o.typo_ascender, o.typo_descender, o.typo_line_gap),
             _ => (self.ascender, self.descender, self.line_gap),
         };
-        (self.metric(a, MVAR_HASC), self.metric(d, MVAR_HDSC), self.metric(g, MVAR_HLGP))
+        (self.metric_in(a, MVAR_HASC, work), self.metric_in(d, MVAR_HDSC, work), self.metric_in(g, MVAR_HLGP, work))
     }
 
     /// FONTS2 (B650): OS/2 `usWinAscent` / `usWinDescent` (the clipping box) at this instance (`hcla`, `hcld`).

@@ -291,6 +291,8 @@ pub struct Apply<'b, 'f> {
     per_syllable: bool,
     next_lig_id: u8,
     depth: u32,
+    /// Glyphs the current lookup's search for a mark's base passes, from and to.
+    passed: (usize, usize),
     /// The shaping call's budget: every step a font can ask for again is paid from it (LEDGER SR2068).
     steps: &'b Work,
     growth: &'b Work,
@@ -329,6 +331,7 @@ impl<'b, 'f> Apply<'b, 'f> {
             per_syllable: false,
             next_lig_id,
             depth: 0,
+            passed: (0, 0),
             steps: &work.steps,
             growth: &work.growth,
         }
@@ -466,6 +469,7 @@ impl<'b, 'f> Apply<'b, 'f> {
         self.auto_zwj = req.auto_zwj;
         self.auto_zwnj = req.auto_zwnj;
         self.per_syllable = req.per_syllable;
+        self.passed = (0, 0);
         self.flag = l.flag;
         self.mark_set = l.mark_set;
         // A mark filtering set is searched at each glyph.
@@ -726,7 +730,7 @@ impl<'b, 'f> Apply<'b, 'f> {
         self.pos.splice(first..=last, out_pos);
         if !is_mark_lig && last_lig_id != 0 {
             let mut k = first + n_out;
-            while k < self.info.len() {
+            while k < self.info.len() && self.steps.take(PASS) {
                 let m = self.info[k];
                 if m.lig_id != last_lig_id {
                     break;
@@ -1205,22 +1209,30 @@ impl<'b, 'f> Apply<'b, 'f> {
         let base_array = sub(st, 0, 10)?;
         // Search backwards for a glyph the IgnoreMarks matcher accepts.
         let mut found = None;
-        let mut k = i;
+        // What is passed whatever the subtable (the marks between) is passed in one step by the next mark of the run, as HarfBuzz
+        // does: a long run of marks on one base would cost its square otherwise.
+        let (lo, hi) = self.passed;
+        let (mut k, mut low, mut run) = (i, i, true);
         while k > 0 && self.steps.take(SEEK) {
+            if (lo..hi).contains(&(k - 1)) {
+                k = lo;
+                low = if run { k } else { low };
+                continue;
+            }
             k -= 1;
-            let skip = self.may_skip(k, LOOKUP_IGNORE_MARKS, false);
-            if skip == Skip::Yes {
+            if self.may_skip(k, LOOKUP_IGNORE_MARKS, false) != Skip::No || self.info[k].mask & self.mask == 0 {
+                low = if run { k } else { low };
                 continue;
             }
-            let mask_ok = self.info[k].mask & self.mask != 0;
-            if !(mask_ok && skip == Skip::No) {
-                continue;
-            }
+            run = false;
             if !lig && !self.accept_base(k) && coverage_index(base_cov, self.info[k].glyph).is_none() {
                 continue;
             }
             found = Some(k);
             break;
+        }
+        if low < i {
+            self.passed = (low, i);
         }
         let b = found?;
         let bi = coverage_index(base_cov, self.info[b].glyph)?;

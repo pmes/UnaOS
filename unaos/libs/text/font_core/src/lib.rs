@@ -30,6 +30,7 @@ extern crate alloc;
 
 pub mod bidi;
 mod budget;
+pub use budget::FrameBudget;
 #[doc(hidden)]
 pub mod counted;
 pub mod cache;

@@ -505,11 +505,11 @@ impl<'a> Mvar<'a> {
 
     /// The table carries `tag`.
     pub fn has(&self, tag: [u8; 4]) -> bool {
-        self.record(tag).is_some()
+        self.record(tag, &Work::new(ITEM)).is_some()
     }
 
-    fn record(&self, tag: [u8; 4]) -> Option<(u16, u16)> {
-        for i in 0..self.rec_count {
+    fn record(&self, tag: [u8; 4], work: &Work) -> Option<(u16, u16)> {
+        for i in (0..self.rec_count).take_while(|_| work.take(PASS)) {
             let o = 12 + i * self.rec_size;
             if slice(self.data, o, 4)? == tag {
                 return Some((u16_at(self.data, o + 4)?, u16_at(self.data, o + 6)?));
@@ -520,8 +520,12 @@ impl<'a> Mvar<'a> {
 
     /// The delta of metric `tag` at `coords`, in fractional font units (0 for a tag the table does not carry).
     pub fn delta(&self, tag: [u8; 4], coords: &[f32]) -> f32 {
-        match self.record(tag) {
-            Some((outer, inner)) => self.store.delta(outer, inner, coords),
+        self.delta_in(tag, coords, &Work::new(ITEM))
+    }
+
+    pub(crate) fn delta_in(&self, tag: [u8; 4], coords: &[f32], work: &Work) -> f32 {
+        match self.record(tag, work) {
+            Some((outer, inner)) => self.store.delta_in(outer, inner, coords, work),
             None => 0.0,
         }
     }

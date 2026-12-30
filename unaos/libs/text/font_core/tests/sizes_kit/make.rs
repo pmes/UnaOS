@@ -211,6 +211,9 @@ pub fn costly_glyphs() -> Vec<(&'static str, Vec<u8>)> {
         ("components", face(16, parts(770), &[])),
         ("component-list", face(16, parts(700_000), &[])),
         ("tuples", face(16, line(700, &|k| ((k % 200) as i16, (k % 90) as i16, true)), &[fvar(), gvar(700, 200, false)])),
+        // Advances out of `gvar`, past the budget of one and inside it.
+        ("slow-advance", face(16, line(3000, &|k| ((k % 16) as i16, (k % 14) as i16, true)), &[fvar(), gvar(3000, 2, false)])),
+        ("advance", face(16, line(700, &|k| ((k % 16) as i16, (k % 14) as i16, true)), &[fvar(), gvar(700, 2, false)])),
         ("shared-numbers", face(16, line(4, &|k| ([0, 0, 9, 9][k], [0, 9, 9, 0][k], true)), &[fvar(), gvar(4, 0, true)])),
         ("charstring-numbers", em1000(ops(&[&[28u8, 1, 1].repeat(40)[..], &[18]].concat(), 1500))),
         ("charstring-curves", em1000(ops(&[[149u8; 48].to_vec(), vec![8]].concat(), 1500))),
@@ -237,6 +240,59 @@ pub fn boxed(edges: usize, x: i16, y: i16) -> Vec<u8> {
     let loca: Vec<u8> = (0..=190).flat_map(|k| l(&[if k % 2 == 1 { 0 } else { len }])).collect();
     let map: Vec<[u32; 3]> = (0..95).map(|k| [32 + k, 32 + k, 1 + 2 * (k % 94)]).collect();
     sfnt_em(190, 16, &[cmap12(&map), (b"glyf", g), (b"loca", loca)])
+}
+/// Ninety-four glyphs as dense as CJK's densest: thirty strokes that cross the em box, 22 points round each, half of them on curves, and
+/// three `gvar` tuples that move every point.
+pub fn dense() -> Vec<u8> {
+    let (strokes, round) = (30i16, 22i16);
+    let glyph = |nudge: i16| {
+        let mut pts = Vec::new();
+        for s in 0..strokes {
+            let at = 30 + (s / 2) * 62 + nudge;
+            for k in 0..round {
+                let half = round / 2;
+                let along = 20 + (if k < half { k } else { round - 1 - k }) * 96;
+                let across = at + if k < half { 0 } else { 34 } + (k % 3) * 2;
+                pts.push(if s % 2 == 0 { (along, across) } else { (across, along) });
+            }
+        }
+        let mut g = [w(&[strokes as u16, 0, 0, 1000, 1000]), w(&(1..=strokes).map(|s| (s * round - 1) as u16).collect::<Vec<_>>()), w(&[0])].concat();
+        g.extend((0..pts.len()).map(|k| (k % 2 == 0) as u8));
+        for axis in [0, 1] {
+            let mut last = 0i16;
+            for p in &pts {
+                let v = if axis == 0 { p.0 } else { p.1 };
+                g.extend((v - last).to_be_bytes());
+                last = v;
+            }
+        }
+        g.resize(g.len().next_multiple_of(4), 0);
+        g
+    };
+    let n = (strokes * round) as usize + 4;
+    // All points, a byte for each move.
+    let body = [vec![0], (0..2 * n).collect::<Vec<_>>().chunks(64).flat_map(|c| [vec![c.len() as u8 - 1], c.iter().map(|k| (k % 9) as u8).collect()].concat()).collect()].concat();
+    let heads = w(&[body.len() as u16, 0xA000, 0x4000]).repeat(3);
+    let mut var = [w(&[3, 4 + heads.len() as u16]), heads, body.repeat(3)].concat();
+    var.resize(var.len().next_multiple_of(4), 0);
+    let count = 95usize;
+    let (mut glyf, mut loca) = (Vec::new(), vec![0u32, 0]);
+    for k in 1..count as i16 {
+        glyf.extend(glyph(k % 20));
+        loca.push(glyf.len() as u32);
+    }
+    let at = 20 + 4 * (count as u32 + 1);
+    let offs: Vec<u32> = (0..=count as u32).map(|k| k.saturating_sub(1) * var.len() as u32).collect();
+    let gvar = [w(&[1, 0, 1, 0]), l(&[at]), w(&[count as u16, 1]), l(&[at]), l(&offs), var.repeat(count - 1)].concat();
+    // Advances from `HVAR`, as the shipped CJK variable faces have it: one region, no change.
+    let store = [w(&[1]), l(&[12]), w(&[1]), l(&[22]), w(&[1, 1, 0, 0x4000, 0x4000]), w(&[count as u16, 0, 1, 0]), vec![0; count]].concat();
+    let hvar = [w(&[1, 0]), l(&[20, 0, 0, 0]), store].concat();
+    let mut b = sfnt_em(count as u16, 1000, &[cmap12(&[[33, 126, 1]]), (b"glyf", glyf), (b"loca", l(&loca)), fvar(), (b"gvar", gvar), (b"HVAR", hvar)]);
+    // One em wide, every one of them.
+    let at = b.windows(4).position(|t| t == b"hmtx").unwrap();
+    let hmtx = u32::from_be_bytes([b[at + 8], b[at + 9], b[at + 10], b[at + 11]]) as usize;
+    b[hmtx..hmtx + 2].copy_from_slice(&w(&[1000]));
+    b
 }
 /// `(name, font, text)`: what one shaping call costs the most.
 pub fn costly_shaping() -> Vec<(&'static str, Vec<u8>, &'static str)> {
