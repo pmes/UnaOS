@@ -617,7 +617,7 @@ raise crate:pixel_core ceiling=199302 ledger=SR1578 -- JPEG scaled decode, PNG b
 raise crate:holocron_core ceiling=110168 ledger=SR10493 -- r39 +81, r21 +4138: what was paired or removed before the store was read goes over the file (SR10493)
 raise crate:ldso_core ceiling=49370 ledger=SR10378 -- exec-readside +283: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256)
 raise crate:vein_core ceiling=107624 ledger=SR10691 -- r40 +518, exec-aetherdeep: how deep a reply's markup may nest is bounded (SR10595); exec-readside +685 (SR10256)
-raise tests.rs ceiling=316917 ledger=SR10397 -- r40 +1571, r39 +19137, r37 +1351, r24 +10, r18 +125, r17 +123, r16 +22, r15 +284, r14 +815, exec-readside+exec-quarryprincipal +9556, exec-unafsreplace +326, exec-kernelhangs +326, exec-netlock and SR10431: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262); the test verbs of the three cures; the Trash fixture waits for its turn +118
+raise tests.rs ceiling=307693 ledger=SR10397 -- r40 +1571, r39 +19137, r37 +1351, r24 +10, r18 +125, r17 +123, r16 +22, r15 +284, r14 +815, exec-readside+exec-quarryprincipal +9556, exec-unafsreplace +326, exec-kernelhangs +326, exec-netlock and SR10431: a busy or failed read is told apart from an absent file, and a wait never holds a core (SR10256); the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262); the test verbs of the three cures; the Trash fixture waits for its turn +118
 raise video/login.rs ceiling=109471 ledger=SR10399 -- r40 +928, r39 +7595, r30 -1724, r28 +211, r27 +2124, exec-readside +8534: the login screen says why no account can be read yet, instead of offering to make one (SR10256)
 raise fs/bootdisk.rs ceiling=56951 ledger=SR10398 -- r40 +731, r39 +4, r23 +1070, r22 +24, r21 +2255, r20 +49, r19 +131, r14 +70, exec-readside +9422, exec-unafsreplace +6, exec-kernelhangs +115: each disk answers present, absent or busy when the root is sought (SR10256); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262); a file read waits for a busy disk and a failed one is an error, never zeros or an empty file; the disk registries cannot stop a core; a volume a failed write closed opens again (SR10336, SR10337, SR10338)
 raise tests.rs ceiling=307753 ledger=SR10749 -- exec-sockclose +60: sockets: the row that runs `tests sockclose`
@@ -646,7 +646,6 @@ raise smolnet.rs ceiling=54527 ledger=SR10454 -- r14 +1303, past the silent head
 raise smolnet.rs ceiling=69189 ledger=SR10745 -- exec-sockclose +14662: sockets: closing connections kept until the peer is told, the limits per program and per machine, and their test programs
 repair fs/unafs.rs mentions=+1 tokens=+1 ledger=SR10393 -- the SATA root reader answers the accounts store through here, so that `fs/users.rs` names no installer module (SR10256)
 repair fs/users.rs mentions=+11 tokens=+11 ledger=SR10394 -- the accounts store that cannot be read yet is said on the login screen, and a login is told what the last logout ended (SR10256, SR10298)
-repair tests.rs mentions=+0 tokens=+3 ledger=SR10568 -- the test verbs of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10301, SR10297)
 
 # ── items of MIXED files named by KERNEL files: kernel (any file may name it) or app (only the seeded namers) ──
 mitem arch/aarch64/display_tegra.rs::beam_position kernel -- Orin scan-out: beam position and EL0 fault note
@@ -1340,5 +1339,4 @@ repair arch/x86_64/syscall.rs mentions=+2 tokens=+0 ledger=SR10685 -- the deskto
 repair fs/unafs.rs mentions=+1 tokens=+1 ledger=SR10686 -- a full disk is said through the post box
 repair fs/users.rs mentions=+1 tokens=+1 ledger=SR10687 -- Log Out ends the desktop program's session
 repair main.rs mentions=+2 tokens=+4 ledger=SR10688 -- one call that registers the callouts, at two boot roads, and the dialog pass on the login road
-repair tests.rs mentions=+2 tokens=+2 ledger=SR10689 -- the fixtures of the desktop program
 repair video/wm.rs mentions=+6 tokens=+1 ledger=SR10690 -- layers, big windows and what lies behind a layer
