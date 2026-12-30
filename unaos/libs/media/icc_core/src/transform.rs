@@ -65,7 +65,7 @@ pub fn pcs_to_linear_srgb() -> [[f32; 3]; 3] {
 /// The sRGB OETF (linear 0..=1 to encoded 0..=1).
 pub fn oetf(c: f32) -> f32 {
     let c = if c.is_nan() { 0.0 } else { c.clamp(0.0, 1.0) };
-    if c <= 0.0031308 { 12.92 * c } else { 1.055 * libm::powf(c, 1.0 / 2.4) - 0.055 }
+    if c <= 0.0031308 { 12.92 * c } else { 1.055 * math_core::powf(c, 1.0 / 2.4) - 0.055 }
 }
 
 /// Lab D50 to XYZ D50.
@@ -293,7 +293,7 @@ impl Q14Run {
 
 /// A 3x3 in Q14 (rounded).
 pub(crate) fn q14_matrix(m: &M3) -> [[i32; 3]; 3] {
-    m.map(|r| r.map(|v| libm::roundf(v * 16384.0) as i32))
+    m.map(|r| r.map(|v| math_core::roundf(v * 16384.0) as i32))
 }
 
 /// One Q14 row times a 16-bit linear triple, rounded and clamped to a 16-bit linear index.
@@ -348,7 +348,7 @@ pub(crate) fn encode_thresholds(trc: &Curve) -> [u32; 255] {
     let mut run = 0f32;
     for (k, t) in th.iter_mut().enumerate() {
         run = run.max(trc.eval((k as f32 + 0.5) / 255.0) * 65535.0);
-        *t = libm::ceilf(run) as u32;
+        *t = math_core::ceilf(run) as u32;
     }
     th
 }
@@ -502,7 +502,7 @@ impl LutRun {
         let (dec, p) = dec_pool(&curves);
         let mat = lut.matrix.map(|m| {
             let rows = [[m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]]];
-            (q14_matrix(&rows), core::array::from_fn(|r| libm::round(m[9 + r] as f64 * 65535.0 * 16384.0) as i64))
+            (q14_matrix(&rows), core::array::from_fn(|r| math_core::round(m[9 + r] as f64 * 65535.0 * 16384.0) as i64))
         });
         let (rows, lab): (M3, Option<bool>) = match pcs {
             Pcs::Xyz => (out.map(|r| r.map(|v| v * (65535.0 / 32768.0))), None),
