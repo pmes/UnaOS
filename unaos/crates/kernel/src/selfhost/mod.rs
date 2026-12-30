@@ -243,14 +243,15 @@ fn on() -> &'static str {
 /// check there) and exits. No worker core: the call stays inline, as before, and is retried next pass.
 #[cfg(target_arch = "x86_64")]
 pub fn verify_source_post() {
-    static POSTED: AtomicBool = AtomicBool::new(false);
-    if POSTED.load(Ordering::Relaxed) {
+    use crate::arch::{sched, smp};
+    static SENT: AtomicBool = AtomicBool::new(false);
+    if SENT.load(Ordering::Relaxed) || extract::off() {
         return;
     }
-    match crate::arch::smp::worker_cpu(0) {
+    match smp::worker_cpu(0) {
         Some(cpu) => {
-            if !POSTED.swap(true, Ordering::AcqRel) {
-                crate::arch::sched::spawn("selfhost-witness", verify_source_worker, 0, cpu, crate::arch::sched::PRIO_NORMAL);
+            if !SENT.swap(true, Ordering::AcqRel) {
+                sched::spawn("selfhost-witness", verify_source_worker, 0, cpu, sched::PRIO_NORMAL);
             }
         }
         None => verify_source_once(),

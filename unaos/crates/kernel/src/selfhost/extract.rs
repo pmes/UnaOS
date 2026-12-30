@@ -26,13 +26,14 @@
 // insensitive collision inside one directory (README vs readme) takes the SECOND tag ([`fat_name_alt`]).
 // Every rename is logged: `[src] renamed a/b/c.rs -> SRC/a/b/c~1f2e.rs`.
 //
-// VERIFY. The extract keeps a 32-byte sha256 per member in a bounded ring of the LAST 64 files, then
-// re-reads up to 8 random ring entries from the volume and compares sha + size (`verify=ok/n`).
-// No re-inflate: the digest is taken from the same stream the writer consumed. The ring is the TAIL
-// of the archive, so this is a spot check of the write path, not of the whole tree — `src verify`
-// is the whole-tree pass (sizes of every file, hash of a 1-in-8 sample, a disk-side file count).
+// SAME (LEDGER SR10802). Over an existing /SRC a file is kept only when its bytes ARE the member's: each 64 KiB of the member is
+// compared with the file's as it goes by, and what differs is written in place (a file of another length is made anew). Length is
+// never a reason to keep one: an edit that keeps a file's length used to be dropped, and a self-build would have compiled the old
+// source. Every file written is read back whole and hashed against the member (`verify=n/n`).
+// A file or folder in /SRC that the archive does not hold is LISTED and LEFT, never removed (it may be a person's), `.src-manifest`
+// excepted, which is ours by name; `src verify` fails while there is one. `src verify` hashes every file.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -49,8 +50,6 @@ pub const ROOT_DIR: &str = "SRC";
 const BLOCK: usize = 512;
 const FILE_BUF: usize = 64 * 1024;
 const META_MAX: usize = 8192;
-const RING: usize = 64;
-const SAMPLE: usize = 8;
 const PROGRESS_EVERY: u32 = 256;
 const RENAME_LOG_MAX: u32 = 64;
 /// FAT long-name budget is 255 UTF-16 units; stay well inside it so the `~hhhh` tag always fits.
@@ -395,12 +394,6 @@ fn name_with(comp: &str, salt: u32) -> String {
 
 // ── the extracting handler ──────────────────────────────────────────────────────────────────────
 
-struct Member {
-    path: String,
-    size: u64,
-    digest: [u8; 32],
-}
-
 struct Cur {
     path: String,
     expect: u64,
@@ -408,7 +401,11 @@ struct Cur {
     first: u32,
     lba: u64,
     off: usize,
-    write: bool,
+    /// Bytes of the member seen.
+    at: u32,
+    /// The file was there with the member's length: compared, and written where it differs.
+    old: bool,
+    wrote: bool,
     sha: Sha256,
 }
 
@@ -423,8 +420,15 @@ pub struct Extractor<'a> {
     pub renamed: u32,
     pub skipped: u32,
     members: u32,
-    ring: Vec<Member>,
-    ring_at: usize,
+    /// `src verify`: compare, write nothing; what is absent or differs is counted.
+    look: bool,
+    bad: u32,
+    /// Files found equal; files written in place; files written and read back.
+    kept: u32,
+    mended: u32,
+    read_back: u32,
+    /// Every on-disk path of the archive, in lower case.
+    names: BTreeSet<String>,
     pub fail: Option<String>,
     say: &'a mut dyn FnMut(&str),
 }
@@ -435,21 +439,21 @@ fn emit(say: &mut dyn FnMut(&str), line: &str) {
 }
 
 impl<'a> Extractor<'a> {
-    fn new(fs: Option<&'a FatFs>, say: &'a mut dyn FnMut(&str)) -> Result<Self, String> {
+    fn new(fs: Option<&'a FatFs>, root: &str, say: &'a mut dyn FnMut(&str)) -> Result<Self, String> {
         let mut dirs = BTreeMap::new();
         let mut cl = 0u32;
         if let Some(f) = fs {
-            cl = match f.locate_in_dir(0, ROOT_DIR) {
+            cl = match f.locate_in_dir(0, root) {
                 Ok((de, _, _)) if de.is_dir => de.first_cluster(),
-                Ok(_) => return Err(format!("/{} exists and is a FILE", ROOT_DIR)),
+                Ok(_) => return Err(format!("/{} exists and is a FILE", root)),
                 Err(FatError::NotFound) => f
-                    .create_dir(0, ROOT_DIR)
+                    .create_dir(0, root)
                     .map(|(de, _, _)| de.first_cluster())
-                    .map_err(|e| format!("cannot create /{} ({})", ROOT_DIR, fat_reason(e)))?,
-                Err(e) => return Err(format!("cannot look up /{} ({})", ROOT_DIR, fat_reason(e))),
+                    .map_err(|e| format!("cannot create /{} ({})", root, fat_reason(e)))?,
+                Err(e) => return Err(format!("cannot look up /{} ({})", root, fat_reason(e))),
             };
         }
-        dirs.insert(String::new(), (cl, String::from(ROOT_DIR)));
+        dirs.insert(String::new(), (cl, String::from(root)));
         Ok(Self {
             fs,
             dirs,
@@ -460,8 +464,12 @@ impl<'a> Extractor<'a> {
             renamed: 0,
             skipped: 0,
             members: 0,
-            ring: Vec::new(),
-            ring_at: 0,
+            look: false,
+            bad: 0,
+            kept: 0,
+            mended: 0,
+            read_back: 0,
+            names: BTreeSet::new(),
             fail: None,
             say,
         })
@@ -509,6 +517,7 @@ impl<'a> Extractor<'a> {
         let (pc, ppath) = self.ensure_dir(parent_orig)?;
         let (name, existing) = self.pick_name(pc, comp, true)?;
         let cl = match (existing, self.fs) {
+            (None, Some(_)) if self.look => return Err(String::from("absent")),
             (Some((de, _, _)), _) => de.first_cluster(),
             (None, Some(fs)) => fs
                 .create_dir(pc, &name)
@@ -521,8 +530,16 @@ impl<'a> Extractor<'a> {
             let from = String::from(orig);
             self.note_rename(&from, &disk);
         }
+        self.names.insert(disk.to_ascii_lowercase());
         self.dirs.insert(String::from(orig), (cl, disk.clone()));
         Ok((cl, disk))
+    }
+
+    fn differs(&mut self, path: &str) {
+        self.bad += 1;
+        if self.bad <= RENAME_LOG_MAX {
+            emit(self.say, &format!("[src] absent or different: {}", path));
+        }
     }
 
     fn progress(&mut self) {
@@ -533,13 +550,22 @@ impl<'a> Extractor<'a> {
         emit(self.say, &l);
     }
 
-    fn remember(&mut self, m: Member) {
-        if self.ring.len() < RING {
-            self.ring.push(m);
-        } else {
-            self.ring[self.ring_at] = m;
-            self.ring_at = (self.ring_at + 1) % RING;
+    /// List what /SRC holds and the archive does not; how many.
+    fn extras(&mut self) -> u32 {
+        let mut n = 0;
+        let Some(fs) = self.fs else { return n };
+        for (cl, dir) in self.dirs.values() {
+            for de in fs.read_dir(*cl).unwrap_or_default() {
+                let path = format!("{}/{}", dir, de.name());
+                if !matches!(de.name(), "." | ".." | ".src-manifest") && !self.names.contains(&path.to_ascii_lowercase()) {
+                    n += 1;
+                    if n <= RENAME_LOG_MAX {
+                        emit(self.say, &format!("[src] not in the archive, left: {}", path));
+                    }
+                }
+            }
         }
+        n
     }
 }
 
@@ -556,8 +582,10 @@ impl Handler for Extractor<'_> {
             }};
         }
         if h.kind == Kind::Dir {
-            if let Err(e) = self.ensure_dir(&h.path) {
-                bail!(e);
+            match self.ensure_dir(&h.path) {
+                Err(_) if self.look => self.differs(&h.path),
+                Err(e) => bail!(e),
+                Ok(_) => {}
             }
             self.dir_count += 1;
             return Ok(());
@@ -571,6 +599,10 @@ impl Handler for Extractor<'_> {
         };
         let (pc, ppath) = match self.ensure_dir(parent_orig) {
             Ok(v) => v,
+            Err(_) if self.look => {
+                self.differs(&h.path);
+                return Ok(()); // no file is current: its bytes go by
+            }
             Err(e) => bail!(e),
         };
         let (name, existing) = match self.pick_name(pc, leaf, false) {
@@ -589,16 +621,22 @@ impl Handler for Extractor<'_> {
             first: 0,
             lba: 0,
             off: 0,
-            write: self.fs.is_some(),
+            at: 0,
+            old: false,
+            wrote: false,
             sha: Sha256::new(),
         };
         if let Some(fs) = self.fs {
             match existing {
-                // Same size as the member ⇒ a finished earlier run (size is published LAST per
-                // chunk, so a short file is never mistaken for a whole one): leave it, re-hash it.
                 Some((de, _, _)) if de.size as u64 == h.size => {
-                    cur.write = false;
-                    self.skipped += 1;
+                    cur.old = true;
+                    cur.first = de.first_cluster();
+                    cur.size = de.size;
+                }
+                _ if self.look => {
+                    self.differs(&disk);
+                    self.names.insert(disk.to_ascii_lowercase());
+                    return Ok(());
                 }
                 other => {
                     if let Some((de, l, o)) = other {
@@ -616,46 +654,61 @@ impl Handler for Extractor<'_> {
                 }
             }
         }
+        self.names.insert(disk.to_ascii_lowercase());
         self.cur = Some(cur);
         Ok(())
     }
 
     fn data(&mut self, d: &[u8]) -> Result<(), ()> {
-        let Some(cur) = self.cur.as_mut() else { return Err(()) };
+        let Some(cur) = self.cur.as_mut() else { return if self.look { Ok(()) } else { Err(()) } };
         cur.sha.update(d);
         self.bytes += d.len() as u64;
-        if cur.write {
-            if let Some(fs) = self.fs {
-                match fs.write_grow(cur.first, cur.size, cur.lba, cur.off, cur.size, d) {
-                    Ok((n, new_size, new_first)) if n == d.len() => {
-                        cur.size = new_size;
-                        cur.first = new_first;
+        if let Some(fs) = self.fs {
+            let r = if cur.old {
+                let mut was = Vec::new();
+                match fs.read_at(cur.first, cur.size, cur.at, &mut was, d.len()) {
+                    Ok(()) if was == d => Ok(d.len()),
+                    _ if self.look => {
+                        cur.wrote = true;
+                        Ok(d.len())
                     }
-                    Ok(_) => {
-                        self.fail = Some(format!("short write to {}", cur.path));
-                        return Err(());
-                    }
-                    Err(e) => {
-                        self.fail = Some(format!("write {} failed ({})", cur.path, fat_reason(e)));
-                        return Err(());
+                    _ => {
+                        cur.wrote = true;
+                        fs.write_at(cur.first, cur.size, cur.at, d)
                     }
                 }
+            } else {
+                cur.wrote = true;
+                fs.write_grow(cur.first, cur.size, cur.lba, cur.off, cur.size, d).map(|(n, size, first)| {
+                    (cur.size, cur.first) = (size, first);
+                    n
+                })
+            };
+            if r != Ok(d.len()) {
+                self.fail = Some(format!("write {} failed ({})", cur.path, r.map_or_else(fat_reason, |_| "short")));
+                return Err(());
             }
-        } else {
-            cur.size = cur.size.saturating_add(d.len() as u32);
         }
+        cur.at += d.len() as u32;
         Ok(())
     }
 
     fn end(&mut self) -> Result<(), ()> {
-        let Some(cur) = self.cur.take() else { return Err(()) };
-        if cur.size as u64 != cur.expect {
-            self.fail = Some(format!("{}: wrote {} of {} bytes", cur.path, cur.size, cur.expect));
+        let Some(cur) = self.cur.take() else { return if self.look { Ok(()) } else { Err(()) } };
+        if self.look && cur.wrote {
+            self.differs(&cur.path);
+            return Ok(());
+        }
+        let digest = cur.sha.finalize();
+        let whole = |fs: &FatFs| hash_disk_file(fs, cur.first, cur.size) == Some(digest);
+        if cur.at as u64 != cur.expect || (cur.wrote && !self.fs.is_none_or(whole)) {
+            self.fail = Some(format!("{}: not the {} bytes of the archive", cur.path, cur.expect));
             return Err(());
         }
         self.files += 1;
-        let digest = cur.sha.finalize();
-        self.remember(Member { path: cur.path, size: cur.expect, digest });
+        self.read_back += cur.wrote as u32;
+        self.mended += (cur.wrote && cur.old) as u32;
+        self.kept += (cur.old && !cur.wrote) as u32;
         Ok(())
     }
 
@@ -707,25 +760,13 @@ fn open_payload(tag: &str, say: &mut dyn FnMut(&str)) -> Option<Payload> {
     Some(Payload { fs, tgz, stamp })
 }
 
-/// Resolve an on-disk `SRC/a/b/c` path to its directory entry, component by component.
-fn walk_disk(fs: &FatFs, disk: &str) -> Result<DirEntry, FatError> {
-    let mut cl = 0u32;
-    let mut last = None;
-    for comp in disk.split('/') {
-        let (de, _, _) = fs.locate_in_dir(cl, comp)?;
-        cl = de.first_cluster();
-        last = Some(de);
-    }
-    last.ok_or(FatError::NotFound)
-}
-
-fn hash_disk_file(fs: &FatFs, de: &DirEntry) -> Option<[u8; 32]> {
+fn hash_disk_file(fs: &FatFs, first: u32, size: u32) -> Option<[u8; 32]> {
     let mut sha = Sha256::new();
     let mut pos = 0u32;
     let mut out = Vec::new();
-    while pos < de.size {
-        let want = core::cmp::min(FILE_BUF as u32, de.size - pos) as usize;
-        fs.read_at(de.first_cluster(), de.size, pos, &mut out, want).ok()?;
+    while pos < size {
+        let want = core::cmp::min(FILE_BUF as u32, size - pos) as usize;
+        fs.read_at(first, size, pos, &mut out, want).ok()?;
         if out.is_empty() {
             return None;
         }
@@ -774,7 +815,7 @@ pub fn extract(dry: bool, say: &mut dyn FnMut(&str)) -> bool {
     }
     emit(say, &format!("[src] {} /{} from SRC.TGZ on {}", if dry { "dry-run of" } else { "extracting to" }, ROOT_DIR, p.fs.source_name()));
 
-    let ex = match Extractor::new(if dry { None } else { Some(&p.fs) }, say) {
+    let ex = match Extractor::new(if dry { None } else { Some(&p.fs) }, ROOT_DIR, say) {
         Ok(e) => e,
         Err(m) => {
             // `say` was moved into the failed constructor's scope only on success; report via serial.
@@ -788,28 +829,8 @@ pub fn extract(dry: bool, say: &mut dyn FnMut(&str)) -> bool {
     let (files, dirs, bytes, renamed, skipped) =
         (stream.h.files, stream.h.dir_count, stream.h.bytes, stream.h.renamed, stream.h.skipped);
 
-    // Spot-check: up to SAMPLE random ring entries re-read from the volume.
-    let (mut ok, mut n) = (0u32, 0u32);
-    if !dry && gz_ok && fail.is_none() {
-        let ring = core::mem::take(&mut stream.h.ring);
-        let mut seed = [0u8; 32];
-        let _ = crate::rand::fill(&mut seed);
-        let take = core::cmp::min(SAMPLE, ring.len());
-        for i in 0..take {
-            let idx = (u32::from_le_bytes([seed[i * 2], seed[i * 2 + 1], seed[i * 2 + 2], 0]) as usize) % ring.len();
-            let m = &ring[idx];
-            n += 1;
-            let good = match walk_disk(&p.fs, &m.path) {
-                Ok(de) => de.size as u64 == m.size && hash_disk_file(&p.fs, &de) == Some(m.digest),
-                Err(_) => false,
-            };
-            if good {
-                ok += 1;
-            } else {
-                emit(stream.h.say, &format!("[src] verify MISMATCH {}", m.path));
-            }
-        }
-    }
+    let extra = if gz_ok && fail.is_none() { stream.h.extras() } else { 0 };
+    let (kept, mended, back) = (stream.h.kept, stream.h.mended, stream.h.read_back);
     let say = stream.h.say;
     let ms = crate::clock::uptime_ms().unwrap_or(0).saturating_sub(t0);
 
@@ -832,9 +853,9 @@ pub fn extract(dry: bool, say: &mut dyn FnMut(&str)) -> bool {
         );
         return false;
     }
-    let verify_ok = dry || (n > 0 && ok == n);
-    let verify_s = if dry { String::from("dry") } else { format!("{}/{}", ok, n) };
-    let pass = files > 0 && verify_ok;
+    let verify_s = if dry { String::from("dry") } else { format!("{0}/{0}", back) };
+    let pass = files > 0;
+    emit(say, &format!("[src] kept={} mended={} extra={}", kept, mended, extra));
     emit(
         say,
         &format!(
@@ -851,9 +872,58 @@ pub fn extract(dry: bool, say: &mut dyn FnMut(&str)) -> bool {
     pass
 }
 
+/// `./arroyo test-selfhost` runs the check at boot and its disk is the USB stick: a pass before the stick is there must not burn
+/// the one attempt (SR10802).
+#[cfg(target_arch = "x86_64")]
+pub fn off() -> bool {
+    cfg!(feature = "tests-at-boot") && crate::drivers::block::info().is_none()
+}
+
 /// The `tests srcextract` fixture: the dry run (walks, hashes and plans names; writes nothing).
 pub fn dry_run_fixture() {
     let _ = extract(true, &mut |_| {});
+    same_length();
+}
+
+/// SR10802: a small archive laid in a folder of its own, laid again, and again with one byte of one file changed and one file gone.
+fn same_length() {
+    const DIR: &str = "SRCSAME";
+    let lay = |fs: &FatFs, files: &[(&str, u8)]| {
+        let mut quiet = |_: &str| {};
+        let mut s = Stream::new(Extractor::new(Some(fs), DIR, &mut quiet)?);
+        for (name, b) in files {
+            let mut h = [0u8; BLOCK];
+            h[..name.len()].copy_from_slice(name.as_bytes());
+            h[124..135].copy_from_slice(b"00000001000");
+            h[156] = b'0';
+            h[257..262].copy_from_slice(b"ustar");
+            h[148..156].fill(b' ');
+            let sum: u32 = h.iter().map(|b| *b as u32).sum();
+            h[148..155].copy_from_slice(format!("{:06o}\0", sum).as_bytes());
+            let mut body = [b'='; BLOCK];
+            body[300] = *b;
+            h.iter().chain(&body).try_for_each(|b| s.push(*b)).map_err(|_| s.h.fail.take().unwrap_or_default())?;
+        }
+        let x = &mut s.h;
+        Ok::<_, String>((x.files, x.kept, x.mended, x.extras()))
+    };
+    let Ok(fs) = fat::mount_program_source() else { return };
+    let was = fs.locate_in_dir(0, DIR).is_ok();
+    let runs = [&[("a.rs", b'1'), ("b.rs", b'1')][..], &[("a.rs", b'1'), ("b.rs", b'1')], &[("a.rs", b'2')]].map(|f| lay(&fs, f));
+    let mut out = Vec::new();
+    if let Ok((d, ..)) = fs.locate_in_dir(0, DIR) {
+        for n in ["a.rs", "b.rs"] {
+            if let (false, Ok((de, l, o))) = (was, fs.locate_in_dir(d.first_cluster(), n)) {
+                if n == "a.rs" {
+                    let _ = fs.read_at(de.first_cluster(), de.size, 300, &mut out, 1);
+                }
+                let _ = fs.delete_located(l, o, de.first_cluster());
+            }
+        }
+        let _ = fs.remove_dir(0, DIR);
+    }
+    let pass = !was && out == b"2" && runs == [Ok((2, 0, 0, 0)), Ok((2, 2, 0, 0)), Ok((1, 0, 1, 1))];
+    serial_println!(":: SRCSAME: files/kept/mended/extra={:?} byte={:?} -> {} ::", runs, out, if pass { "PASS" } else { "FAIL" });
 }
 
 // ── M2: src status ──────────────────────────────────────────────────────────────────────────────
@@ -915,169 +985,26 @@ pub fn status(say: &mut dyn FnMut(&str)) {
 
 // ── M3: src verify ──────────────────────────────────────────────────────────────────────────────
 
-/// Handler that checks every tar file against the tree on disk: present, same size, and (1 in 8) the
-/// same sha256.
-struct Verifier<'a> {
-    fs: &'a FatFs,
-    dirs: BTreeMap<String, u32>,
-    cur: Option<(DirEntry, Sha256, bool, String)>,
-    seen: u32,
-    missing: u32,
-    size_bad: u32,
-    hashed: u32,
-    hash_bad: u32,
-    skipped: u32,
-    first_bad: Option<String>,
-}
-
-impl Verifier<'_> {
-    /// Cluster of the on-disk directory for `orig`, trying both spellings per component.
-    fn dir_cluster(&mut self, orig: &str) -> Option<u32> {
-        if orig.is_empty() {
-            if let Some(&c) = self.dirs.get("") {
-                return Some(c);
-            }
-            let (de, _, _) = self.fs.locate_in_dir(0, ROOT_DIR).ok()?;
-            self.dirs.insert(String::new(), de.first_cluster());
-            return Some(de.first_cluster());
-        }
-        if let Some(&c) = self.dirs.get(orig) {
-            return Some(c);
-        }
-        let (p, comp) = orig.rsplit_once('/').unwrap_or(("", orig));
-        let pc = self.dir_cluster(p)?;
-        let de = self.find(pc, comp, true)?;
-        self.dirs.insert(String::from(orig), de.first_cluster());
-        Some(de.first_cluster())
-    }
-
-    fn find(&self, parent: u32, comp: &str, want_dir: bool) -> Option<DirEntry> {
-        for cand in [fat_name(comp), fat_name_alt(comp)] {
-            if let Ok((de, _, _)) = self.fs.locate_in_dir(parent, &cand) {
-                if de.is_dir == want_dir {
-                    return Some(de);
-                }
-            }
-        }
-        None
-    }
-
-    fn bad(&mut self, path: &str) {
-        if self.first_bad.is_none() {
-            self.first_bad = Some(String::from(path));
-        }
-    }
-}
-
-impl Handler for Verifier<'_> {
-    fn begin(&mut self, h: &Hdr) -> Result<(), ()> {
-        if h.kind == Kind::Dir {
-            if self.dir_cluster(&h.path).is_none() {
-                self.missing += 1;
-                let p = h.path.clone();
-                self.bad(&p);
-            }
-            return Ok(());
-        }
-        self.seen += 1;
-        let (p, leaf) = h.path.rsplit_once('/').unwrap_or(("", h.path.as_str()));
-        let found = self.dir_cluster(p).and_then(|pc| self.find(pc, leaf, false));
-        match found {
-            None => {
-                self.missing += 1;
-                let hp = h.path.clone();
-                self.bad(&hp);
-                self.cur = None;
-            }
-            Some(de) => {
-                if de.size as u64 != h.size {
-                    self.size_bad += 1;
-                    let hp = h.path.clone();
-                    self.bad(&hp);
-                }
-                let sample = fnv16(&h.path, 0) % 8 == 0 && de.size as u64 == h.size;
-                self.cur = Some((de, Sha256::new(), sample, h.path.clone()));
-            }
-        }
-        Ok(())
-    }
-
-    fn data(&mut self, d: &[u8]) -> Result<(), ()> {
-        if let Some((_, sha, sample, _)) = self.cur.as_mut() {
-            if *sample {
-                sha.update(d);
-            }
-        }
-        Ok(())
-    }
-
-    fn end(&mut self) -> Result<(), ()> {
-        if let Some((de, sha, sample, path)) = self.cur.take() {
-            if sample {
-                self.hashed += 1;
-                // Zero-length files hash the empty stream; `hash_disk_file` agrees (loop never runs).
-                if hash_disk_file(self.fs, &de) != Some(sha.finalize()) {
-                    self.hash_bad += 1;
-                    self.bad(&path);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn skipped(&mut self, _path: &str, _why: &'static str) {
-        self.skipped += 1;
-    }
-}
-
 /// `src verify`: walk the tar and compare `/SRC/` against it. Returns true on PASS.
 pub fn verify(say: &mut dyn FnMut(&str)) -> bool {
     let t0 = crate::clock::uptime_ms().unwrap_or(0);
     let Some(p) = open_payload("SRCVERIFY", say) else { return false };
-    let root_cl = match p.fs.locate_in_dir(0, ROOT_DIR) {
-        Ok((de, _, _)) if de.is_dir => de.first_cluster(),
-        _ => {
-            emit(say, &format!(":: SRCVERIFY: /{} is absent -> FAIL ::", ROOT_DIR));
-            return false;
-        }
-    };
-    let v = Verifier {
-        fs: &p.fs,
-        dirs: BTreeMap::new(),
-        cur: None,
-        seen: 0,
-        missing: 0,
-        size_bad: 0,
-        hashed: 0,
-        hash_bad: 0,
-        skipped: 0,
-        first_bad: None,
-    };
-    let mut stream = Stream::new(v);
-    let (gz_ok, sha_ok, why) = drive(&p, &mut stream);
-    let v = &stream.h;
-    // Disk-side count: files on disk the tar does not account for (extras) or the reverse.
-    let disk_files = count_files(&p.fs, root_cl, 100_000).unwrap_or(u32::MAX);
-    let ms = crate::clock::uptime_ms().unwrap_or(0).saturating_sub(t0);
-    let (seen, missing, size_bad, hashed, hash_bad) = (v.seen, v.missing, v.size_bad, v.hashed, v.hash_bad);
-    if let Some(b) = &v.first_bad {
-        emit(say, &format!("[src] first mismatch: {}", b));
+    if !p.fs.locate_in_dir(0, ROOT_DIR).is_ok_and(|(de, ..)| de.is_dir) {
+        emit(say, &format!(":: SRCVERIFY: /{} is absent -> FAIL ::", ROOT_DIR));
+        return false;
     }
-    let pass = gz_ok && sha_ok && why.is_none() && missing == 0 && size_bad == 0 && hash_bad == 0 && disk_files == seen && seen > 0;
-    emit(
-        say,
-        &format!(
-            ":: SRCVERIFY: tar_files={} disk_files={} missing={} size_bad={} hashed={} hash_bad={} sha_match={} ms={} -> {} ::",
-            seen,
-            disk_files,
-            missing,
-            size_bad,
-            hashed,
-            hash_bad,
-            sha_ok as u8,
-            ms,
-            if pass { "PASS" } else { "FAIL" }
-        ),
+    let Ok(mut x) = Extractor::new(Some(&p.fs), ROOT_DIR, say) else { return false };
+    x.look = true;
+    let mut stream = Stream::new(x);
+    let (gz_ok, sha_ok, why) = drive(&p, &mut stream);
+    let x = &mut stream.h;
+    let extra = x.extras();
+    let ms = crate::clock::uptime_ms().unwrap_or(0).saturating_sub(t0);
+    let pass = gz_ok && sha_ok && why.is_none() && x.bad == 0 && extra == 0 && x.kept > 0;
+    let l = format!(
+        ":: SRCVERIFY: equal={} bad={} extra={} sha_match={} ms={} -> {} ::",
+        x.kept, x.bad, extra, sha_ok as u8, ms, if pass { "PASS" } else { "FAIL" }
     );
+    emit(x.say, &l);
     pass
 }
