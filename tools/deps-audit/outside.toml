@@ -15,6 +15,10 @@
 #              still answers with the SHA-256 beside it (a file over 4 MB is only asked for)
 #   HELD, only for want of a real machine, of the owner's files or of an SDK:
 #     held = the reason, needs = which of the three, releases = who releases it, since = the date it was held
+# NO ROW: a test's answers that lie in the tree, made once with an outside program that no build and no test runs. The one
+# known to be older than its program: audio_core/tests/data/opus, made by libopus 1.5.2's fixed-point decoder, to which
+# audio_core is bit-exact. libopus 1.6.1 changed that arithmetic (7 of the 18 decodes are equal; t06 differs by at most 5 of
+# 32768): following it means changing the decoder, not a pin.
 asked = "2026-12-30"
 failed = "2026-12-30: busybox"
 
@@ -709,22 +713,11 @@ how = "generated table, input by commit id"
 
 [[outside]]
 name = "OpenSSL (tls_core test oracle)"
-pinned = "3.5.9"
+pinned = "4.1.1"
 latest = "4.1.1"
 file = "unaos/libs/sys/tls_core/tests/oracle/build_openssl35.sh"
-at = "TAG=openssl-3.5.9"
+at = "TAG=openssl-4.1.1"
 read = "https://github.com/openssl/openssl.git"
 probe = "tags"
 match = 'openssl-(\d+\.\d+\.\d+)'
 how = "tag"
-
-[[outside]]
-name = "libopus (audio_core test data)"
-pinned = "1.5.2"
-latest = "1.6.1"
-file = "unaos/libs/media/audio_core/oracle/gen-opus.sh"
-at = "git checkout v1.5.2"
-read = "https://github.com/xiph/opus.git"
-probe = "tags"
-match = 'v(\d+\.\d+(?:\.\d+)?)'
-how = "tag; its output is in the tree"
