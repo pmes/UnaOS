@@ -9,8 +9,10 @@ description = "HEVCPARSE (SR199): a from-specification H.265 / HEVC bitstream pa
 # dependency is h264_core: its CABAC arithmetic decoding engine (H.265 9.3.4.3 is that engine bit for bit), its RBSP bit
 # reader, its NAL framing (emulation prevention, Annex B, length prefixes) and its output `Frame` are reused, not copied.
 # Lines that make a buffer and do not say its bound yet (GATE-BUFFERS, exact both ways: a cure lowers the
-# number in its own commit). The host's alone; its budget is asked a picture at a time.
+# number in its own commit; a higher one needs a new line `# raise: <reason>`). The host's alone; its budget is
+# asked a picture at a time.
 # budget_core: open 156
+# raise: the count began at 154 (SR10643), and is 156 since the gate's list of forms grew (SR10648); no buffer was added
 [dependencies]
 h264_core = { path = "../h264_core" }
 # HEVCLEVELLINE (LEDGER SR368, HEVCSEI-MD5): the second runtime dep — crypto_core's MD5 (no_std, zero dependencies) checks

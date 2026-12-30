@@ -14,7 +14,7 @@ decoders draw on, and a question whether anybody still waits. Refused { Output, 
 (vp8_core: `Error::Malformed` with its words, until pixel_core's webp.rs takes the variant), and `Error::refusal` in every core.
 A buffer grows through the Meter alone (`room`, `filled`, `copied`, `append`, `push`), and each growth asks max_bytes, the account and the live heap first.
 In every crate that links budget_core each line that takes a buffer says `// bounded: <by what>` or goes through the Meter; budget_core's test
-`buffers_beside_the_meter_say_their_bound` reads all they ship and holds it (SR10643, SR10648: GATE-BUFFERS; hevc_core: 156 lines open, a number in its Cargo.toml that is exact and only goes down).
+`buffers_beside_the_meter_say_their_bound` reads all they ship and holds it (SR10643, SR10648: GATE-BUFFERS; hevc_core: 156 lines open, a number in its Cargo.toml that is exact and goes up only with a line that says why).
 
 THE UNIT OF WORK IS A COUNT, NOT A TIME: one basic step on one item (a sample, coefficient or decoded symbol read, one add, multiply, compare or
 table look-up, written), or eight plain bytes cleared or copied. Costs are constants in each crate's limits.rs, the dearest tools assumed, and are not

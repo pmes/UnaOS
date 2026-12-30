@@ -15275,8 +15275,9 @@ GATES_SET="glassauth:unaos/scripts/glassauth-gate.sh charter:unaos/scripts/chart
 # (vp8_core's `host`: a WebP's work without the kernel's second), alone or with its whole workspace; read from `cargo tree`,
 # offline; NO VERDICT rc 2 if that fails, or a listed crate or feature is not there (kernelhost-check.sh).
 # BUFFERS (SR10648 GATE-BUFFERS): in a crate that links budget_core, a line that makes or grows a buffer asks the meter or says
-# its bound, and a crate's count of lines still to do (`# budget_core: open N` in its Cargo.toml) is exact, so it can only go
-# down. The one gate that compiles: budget_core's own tests, one file with no dependency, by rustc (~2 s; no cargo, no network).
+# its bound, and a crate's count of lines still to do (`# budget_core: open N` in its Cargo.toml) is exact; a higher
+# one is red unless a line `# raise: <reason>` came with it. The one gate that compiles: budget_core/tests/buffers.rs, one file
+# with no dependency, by rustc (~2 s; no cargo, no network). The crates it does not read it names.
 # SPECCOV (zenbook-ledger Z58 SPECCOVERAGE, BP-gates-15): every `:: TAG: … ->` verdict a typed lane's verbs print (verb -> its
 # register/defer fn -> that fn's same-file callee closure; tags by witness-owners.py's SITE, bodies by neutral-check.py's lex)
 # is named by a REQUIRE/OPTIONAL/FORBID/PENDING/COMPLETE/COUNT of the lane's spec or skipped there by `# COVERAGE-SKIP TAG why`;
