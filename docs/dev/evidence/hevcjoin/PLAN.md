@@ -70,8 +70,10 @@ Neither is changed here.
   The last is not a name: `for_host()` here is half the free memory, so the number their test was written for is in the test.
 - After that every test names a room (SR10773): `for_host_of(64 << 20)`, 32 MB, for `for_host()`; 1 GB for a picture of 8K; in the six files of the cloud and
   the two sizes files nothing else is changed.
-- Fifteen screen-content streams (`rext/scc`) are refused by all three decoders alike: "intra block copy outside the decoded region". They are the
-  Recommendation's own streams, so that is a fault of the decoder's, older than the join, and open.
+- The review of 577eacd81 (SR10775): row 11's live heap was no longer asked before a picture is made, and is; row 5's three bytes a sample is one where both
+  depths are 8, since a good 4K film with four pictures waiting was refused in 512 MB and both parents took it; row 4 holds for a slice whose bytes have no room.
+- The fifteen screen-content streams that all three decoders refused decode (SR10774). transform.rs and ctu/palette_cu.rs are therefore the cloud's no more byte for
+  byte, nor is the palette writer of tests/common/mod.rs.
 
 Frames a second, best of six turns each, the three decoders one after another, on a machine another build was using (load 9 to 13), release, one thread, the
 frames alike by a sum over every 97th luma sample:
