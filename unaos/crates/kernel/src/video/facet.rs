@@ -274,6 +274,22 @@ impl FacetError {
             FacetError::Pixel(e) => alloc::format!("pixel_core-{}", e).chars().map(|c| if c == ' ' { '-' } else { c }).collect(),
         }
     }
+
+    /// CODECSIZE (SR10641): what the window says. A picture that may well be good and is only too much for this machine is said
+    /// in a person's words (a core's budget refusal reads `over the budget: ..`, budget_core `Refused::words`); the wire has
+    /// [`Self::reason`].
+    fn say(&self) -> String {
+        const LARGE: &str = "This picture is too large to open here.";
+        const MEMORY: &str = "There is not enough memory to open this picture.";
+        match self {
+            FacetError::Size(n) if *n > 0 => String::from(LARGE),
+            FacetError::OutOfMemory(_) | FacetError::Pixel(pixel_core::Error::OutOfMemory) => String::from(MEMORY),
+            FacetError::Pixel(pixel_core::Error::TooLarge) => String::from(LARGE),
+            FacetError::Pixel(pixel_core::Error::Malformed(m)) if m.starts_with("over the budget") => String::from(LARGE),
+            FacetError::Pixel(pixel_core::Error::Malformed("out of memory")) => String::from(MEMORY),
+            e => alloc::format!("reason: {}", e.reason()),
+        }
+    }
 }
 
 // ── Scale arithmetic (pure) ─────────────────────────────────────────────────────────────────────
@@ -1345,7 +1361,7 @@ fn mint(title: &str, vw: usize, vh: usize) -> Result<wm::WinId, FacetError> {
 }
 
 /// M3 — a decode failure is shown IN a window: the file name and the reason.
-fn show_message(path: &str, reason: &str) {
+fn show_message(path: &str, say: &str) {
     close();
     let (vw, vh) = (460usize, 64usize);
     let mut surf: Vec<u32> = Vec::new();
@@ -1356,9 +1372,8 @@ fn show_message(path: &str, reason: &str) {
     let face = crate::video::text::Face::Body;
     let ch = face.cell_h();
     let l1 = alloc::format!("Cannot show {}", title_of(path));
-    let l2 = alloc::format!("reason: {}", reason);
     crate::video::text::draw_text(&mut surf, vw, vw - 8, vh, 8, 8, l1.as_bytes(), crate::video::theme::text_primary(), false, face);
-    crate::video::text::draw_text(&mut surf, vw, vw - 8, vh, 8, 8 + ch + 4, l2.as_bytes(), crate::video::theme::ink_critical(), false, face);
+    crate::video::text::draw_text(&mut surf, vw, vw - 8, vh, 8, 8 + ch + 4, say.as_bytes(), crate::video::theme::ink_critical(), false, face);
     *SURF.lock() = surf;
     match mint(&title_of(path), vw, vh) {
         Ok(id) => {
@@ -1414,7 +1429,7 @@ pub fn open_path(path: &str) {
             let why = e.reason();
             serial_println!("[facet] refuse path={} reason={}", path, why);
             serial_println!("[facet] decode refused reason={} path={}", why, path);
-            show_message(path, &why);
+            show_message(path, &e.say());
         }
     }
 }

@@ -139,3 +139,18 @@ fn no_stretch_of_work_goes_unasked() {
     let widest = d.widest_step();
     assert!(widest > 0 && widest <= vp8_core::budget::STEP, "{widest}");
 }
+
+/// CODECSIZE (SR10640, C40): the kernel's WebP road is held to about a second of work: a still of 12 Mpx is read whole, one of
+/// 64 Mpx ends as too much work, whatever its bytes say.
+#[cfg(not(feature = "host"))]
+#[test]
+fn a_kernel_still_is_a_second_of_work() {
+    let key = |w: u16, h: u16, n: usize| {
+        let tag = (1u32 << 4 | (n as u32 / 2).min((1 << 19) - 1) << 5).to_le_bytes();
+        [&tag[..3], &[0x9D, 0x01, 0x2A], &w.to_le_bytes(), &h.to_le_bytes(), &vec![0; n]].concat()
+    };
+    let y = vp8_core::decode_key_frame_strict(&key(4_000, 3_000, 1 << 20)).unwrap();
+    assert_eq!((y.width, y.height), (4_000, 3_000));
+    assert_eq!(vp8_core::decode_key_frame_strict(&key(8_192, 8_192, 8 << 20)).map(|_| ()), Err(vp8_core::Refused::Work.into()));
+    assert!(3 * vp8_core::picture_work(4_000, 3_000) < 500_000_000);
+}

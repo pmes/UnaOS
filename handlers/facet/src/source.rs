@@ -183,8 +183,11 @@ pub enum SourceError {
     Foreign(&'static str),
     /// The format was recognised but this file was not decoded (lossy WebP, a malformed stream, ...).
     Decode { format: &'static str, reason: String },
-    /// The claimed dimensions exceed [`MAX_DIM`] / [`MAX_PIXELS`] — refused before allocating.
+    /// The claimed dimensions exceed [`MAX_DIM`] / [`MAX_PIXELS`] — refused before allocating — or decoding it is more than a
+    /// core's budget (CODECSIZE, LEDGER SR10641).
     TooLarge { format: &'static str },
+    /// It may be good, and this machine has no memory for it now.
+    NoMemory { format: &'static str },
 }
 
 impl std::fmt::Display for SourceError {
@@ -193,7 +196,9 @@ impl std::fmt::Display for SourceError {
             SourceError::UnknownFormat => f.write_str("unknown format"),
             SourceError::Foreign(name) => write!(f, "{name}: no UnaOS decoder reads {name} yet (refused, no fallback)"),
             SourceError::Decode { format, reason } => write!(f, "{format}: {reason}"),
-            SourceError::TooLarge { format } => write!(f, "{format}: dimensions too large"),
+            // a person reads these two; the log has the format beside them
+            SourceError::TooLarge { .. } => f.write_str("This picture is too large to open here."),
+            SourceError::NoMemory { .. } => f.write_str("There is not enough memory to open this picture."),
         }
     }
 }
@@ -236,6 +241,9 @@ impl ImageSource for PixelCoreSource {
         decoded.map(icc_to_srgb).map(Decoded::from).map_err(|e| match e {
             pixel_core::Error::UnknownFormat => unrecognised(bytes),
             pixel_core::Error::TooLarge => SourceError::TooLarge { format },
+            pixel_core::Error::Malformed(m) if m.starts_with("over the budget") => SourceError::TooLarge { format },
+            pixel_core::Error::Unsupported("heif: too much work for its size") => SourceError::TooLarge { format },
+            pixel_core::Error::OutOfMemory | pixel_core::Error::Malformed("out of memory") => SourceError::NoMemory { format },
             e => SourceError::Decode { format, reason: e.to_string() },
         })
     }
@@ -329,7 +337,15 @@ mod tests {
         q.extend([4, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
         let e = PixelCoreSource.decode(&q).unwrap_err();
         assert_eq!(e, SourceError::TooLarge { format: "qoi" });
-        assert_eq!(e.to_string(), "qoi: dimensions too large");
+        assert_eq!(e.to_string(), "This picture is too large to open here.");
+    }
+
+    /// CODECSIZE (SR10641, C37): a WebP whose size alone is more than the decoder's budget is said in a person's words.
+    #[test]
+    fn a_webp_over_the_budget_is_too_large() {
+        let vp8 = [&[0x10, 0x01, 0, 0x9D, 0x01, 0x2A, 0xFF, 0x3F, 0xFF, 0x3F][..], &[0; 64]].concat();
+        let b = [&b"RIFF"[..], &(vp8.len() as u32 + 12).to_le_bytes(), b"WEBPVP8 ", &(vp8.len() as u32).to_le_bytes(), &vp8].concat();
+        assert_eq!(PixelCoreSource.decode(&b).unwrap_err(), SourceError::TooLarge { format: "webp" });
     }
 
     #[test]
