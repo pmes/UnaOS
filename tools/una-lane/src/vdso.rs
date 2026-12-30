@@ -7,7 +7,8 @@
 use crate::filter::CLOCK_MAGIC;
 
 /// `(offset in the vDSO, code)` for each clock function of the running kernel's vDSO.
-pub fn patches() -> Result<Vec<(u64, Vec<u8>)>, String> {
+/// `wall`: the date clocks tell the date; else every clock is the monotonic one.
+pub fn patches(wall: bool) -> Result<Vec<(u64, Vec<u8>)>, String> {
     let base = unsafe { libc::getauxval(33) } as *const u8;
     if base.is_null() {
         return Ok(Vec::new());
@@ -37,7 +38,7 @@ pub fn patches() -> Result<Vec<(u64, Vec<u8>)>, String> {
             }
             let (value, len) = (rd(e + 8, 8), rd(e + 16, 8) as usize);
             let code = match name.as_str() {
-                "__vdso_clock_gettime" => clock_gettime(),
+                "__vdso_clock_gettime" => clock_gettime(wall),
                 "__vdso_gettimeofday" => call(96),
                 "__vdso_time" => call(201),
                 "__vdso_clock_getres" => call(229),
@@ -60,9 +61,21 @@ fn call(nr: u32) -> Vec<u8> {
     c
 }
 
-/// Every clock is the monotonic one, cut to whole milliseconds (`now_ts`).
-fn clock_gettime() -> Vec<u8> {
-    let mut c = vec![0xbf, 1, 0, 0, 0, 0xba]; // mov edi, CLOCK_MONOTONIC ; mov edx,
+/// The clock cut to whole milliseconds (`now_ts`): the monotonic one, or with `wall` the date for 0, 5, 8 and 11 and the
+/// supervisor's word for a number past 11.
+fn clock_gettime(wall: bool) -> Vec<u8> {
+    let mut c = if wall {
+        vec![
+            0x31, 0xd2, // xor edx, edx: no magic
+            0x83, 0xff, 0x0b, 0x76, 0x08, // cmp edi, 11 ; jbe +8
+            0xb8, 228, 0, 0, 0, 0x0f, 0x05, 0xc3, // mov eax, 228 ; syscall ; ret
+            0xb8, 0x21, 0x09, 0, 0, // mov eax, 1 << 0 | 1 << 5 | 1 << 8 | 1 << 11
+            0x0f, 0xa3, 0xf8, 0x0f, 0x93, 0xc0, 0x0f, 0xb6, 0xf8, // bt eax, edi ; setnc al ; movzx edi, al: 0 the date, 1 monotonic
+        ]
+    } else {
+        vec![0xbf, 1, 0, 0, 0] // mov edi, CLOCK_MONOTONIC
+    };
+    c.push(0xba); // mov edx,
     c.extend(CLOCK_MAGIC.to_le_bytes());
     c.extend([0xb8, 228, 0, 0, 0, 0x0f, 0x05]); // mov eax, 228 ; syscall
     c.extend([0x85, 0xc0, 0x75, 0x1b]); // test eax, eax ; jnz ret

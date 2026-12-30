@@ -75,7 +75,7 @@ pub fn program(t: &Table) -> Vec<sock_filter> {
                 "sleep" => block(&[Test::Above(1, 0)], ask, yes),
                 "getrandom" => block(&[Test::Above(1, 4096)], ask, yes),
                 "fcntl" => block(&served(*nr).map(|c| Test::MaskIs(1, u32::MAX, c)).collect::<Vec<_>>(), yes, ask),
-                "clock" if *nr == 228 => block(&[Test::MaskIs(2, u32::MAX, CLOCK_MAGIC)], yes, ask),
+                "clock" | "clock+wall" if *nr == 228 => block(&[Test::MaskIs(2, u32::MAX, CLOCK_MAGIC)], yes, ask),
                 // private operations the layer serves; a deadline on the real-time clock is asked about
                 "futex" => {
                     let mut v = vec![Test::MaskIs(1, 0x80, 0)];

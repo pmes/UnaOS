@@ -17,6 +17,9 @@ pub const SHAPES: &[&str] = &[
     "getrandom", "ioctl", "iov", "kill", "lseek", "madvise", "mkdir", "mmap", "mprotect", "notsock", "open", "path", "poll", "prctl",
     "read", "readlink", "rename", "rlimit", "sigmask", "sigreturn", "sleep", "socketpair", "stat", "stat+fdtime", "sysinfo", "times",
     "uname", "unlink", "wait4", "waitid", "write", "zeros", "affinity",
+    // the bench's copy (hand-bench.tsv): existence before permission, files by identity, times and dates kept
+    "stat+kept", "open+place", "mkdir+seen", "unlink+seen", "rename+over", "chmod+rw", "chown", "clock+wall", "rlimit+fixed", "link",
+    "utimens", "statfs",
 ];
 
 /// Calls whose arms are read a level deeper: (nr, function holding the inner `match`, its scrutinee; `None` = the arm itself).
