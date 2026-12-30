@@ -22,6 +22,11 @@ struct Disk {
     closed: fn() -> bool,
     reopen: fn() -> bool,
     write: fn() -> &'static str,
+    /// The DMA buffer's first bytes, as one number.
+    buffer: fn() -> u64,
+    /// A sector the root's grant covers, read; its address.
+    root_sector: fn(&mut [u8; 512]) -> Option<u64>,
+    put: fn(u64, &[u8]) -> Result<(), BlockError>,
 }
 
 /// Slower than the second that used to close the disk.
@@ -51,6 +56,16 @@ fn other(_: usize) {
     });
     OTHER_MS.store(ms, Relaxed);
     OTHER.store(match r { Ok(()) => 1, Err(BlockError::Busy) => 2, Err(_) => 3 }, Release);
+}
+
+fn root_sector(b: &mut [u8; 512]) -> Option<u64> {
+    #[cfg(feature = "unafs")]
+    return crate::fs::unafs::disksick_sector(b);
+    #[cfg(not(feature = "unafs"))]
+    {
+        let _ = b;
+        None
+    }
 }
 
 fn file_leg(d: &Disk) -> &'static str {
@@ -145,6 +160,12 @@ fn ahci() -> Option<Disk> {
         closed: || at(true, |_, p| dongle::closed(p)),
         reopen: || at(false, dongle::reopen),
         write: || "skip(by-file)", // a SATA write needs the root's grant: the file leg makes it
+        buffer: dongle::buffer_word,
+        root_sector: |b| root_sector(b),
+        #[cfg(feature = "ahciroot")]
+        put: |lba, b| at(Err(BlockError::NotReady), |_, p| block::write_block_ahci_port(p, lba, b)),
+        #[cfg(not(feature = "ahciroot"))]
+        put: |_, _| Err(BlockError::Denied),
     })
 }
 
@@ -161,12 +182,15 @@ fn nvme() -> Option<Disk> {
         closed: nvme::closed,
         reopen: nvme::reopen,
         write: nvme::retry_write_leg,
+        buffer: nvme::buffer_word,
+        root_sector: |b| root_sector(b),
+        put: |lba, b| block::write_sector_nvme(lba, b),
     })
 }
 
-/// `tests disksick` (DISKBOUND SR10860): what a call costs on a disk that has stopped
-/// answering, by the real bounds.
-/// `:: DISKSICK: disk=ahci read=ok(<ms>) flush=ok(<ms>) draw=busy(<ms>) after=ok -> PASS ::`
+/// `tests disksick` (DISKBOUND SR10860, BUFFEROWNED SR10862): what a call costs on a disk that has stopped
+/// answering, by the real bounds; and whose the DMA buffer is when the disk is closed.
+/// `:: DISKSICK: disk=ahci read=ok(<ms>) flush=ok(<ms>) draw=busy(<ms>) after=ok buffer=kept -> PASS ::`
 fn sick_legs(d: &Disk) {
     use alloc::format;
     const SLACK_MS: u64 = 700;
@@ -187,15 +211,32 @@ fn sick_legs(d: &Disk) {
     let draw_ok = said == Err(BlockError::Busy) && draw_ms <= 300;
     let after = read().is_ok() && (d.flush)().is_ok();
 
+    // 3. The disk is closed with a command in it: a later write's bytes do not reach the buffer.
+    let mut sec = [0u8; 512];
+    let buffer = match (d.root_sector)(&mut sec) {
+        None => "skip",
+        Some(lba) => {
+            let _ = read(); // the buffer holds block 0
+            let shut = inject::miss(1, true, || read()).is_err() && (d.closed)();
+            let before = (d.buffer)();
+            let refused = (d.put)(lba, &sec).is_err(); // the bytes the sector has
+            let kept = (d.buffer)() == before;
+            match (shut && refused, kept) {
+                (false, _) => "FAIL(not-closed)",
+                (_, false) => "FAIL(overwritten)",
+                _ => "kept",
+            }
+        }
+    };
     let back = (d.reopen)() && read().is_ok();
     let fine = |w: &str| !w.starts_with("FAIL");
     let word = |ok: bool| if ok { "ok" } else { "FAIL" };
-    let pass = read_ok && flush_ok && draw_ok && after && back;
+    let pass = read_ok && flush_ok && draw_ok && after && fine(buffer) && back;
     serial_println!(
-        ":: DISKSICK: disk={} read={}({}) flush={}({}) draw={} after={} -> {} ::",
+        ":: DISKSICK: disk={} read={}({}) flush={}({}) draw={} after={} buffer={} -> {} ::",
         d.name, word(read_ok), r_ms, word(flush_ok), f_ms,
         if draw_ok { format!("busy({})", draw_ms) } else { format!("FAIL({:?},{})", said, draw_ms) },
-        word(after), if pass && fine(word(back)) { "PASS" } else { "FAIL" }
+        word(after), buffer, if pass && fine(word(back)) { "PASS" } else { "FAIL" }
     );
 }
 

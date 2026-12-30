@@ -8665,3 +8665,14 @@ pub fn diskrun_block_leg(handle: block::BlockHandle) -> bool {
     let mut b = [0u8; 4096];
     SdSectorDevice::open_on(handle).is_ok_and(|mut d| d.read_sectors(0, &mut b).is_ok())
 }
+
+/// `tests disksick`: the first sector of the root's partition, and its bytes.
+#[cfg(all(target_arch = "x86_64", feature = "witness", feature = "wc", any(feature = "ahci", feature = "nvme")))]
+pub fn disksick_sector(b: &mut [u8; 512]) -> Option<u64> {
+    let (handle, span) = splitread::bound_now()?;
+    (handle_read(handle, span.base_lba, b) == Ok(512)).then_some(span.base_lba)
+}
+#[cfg(all(target_arch = "x86_64", feature = "witness", not(feature = "wc"), any(feature = "ahci", feature = "nvme")))]
+pub fn disksick_sector(_: &mut [u8; 512]) -> Option<u64> {
+    None
+}

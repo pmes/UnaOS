@@ -304,12 +304,6 @@ fn submit(c: &mut Ctrl, cmd: &mut [u32; 16], bytes: usize) -> Result<u32, NvmeEr
     };
     let h = health();
     for _ in 1..=diskcmd::attempts(kind) {
-        if closed() {
-            if !DEAD_SAID.swap(true, Ordering::AcqRel) {
-                serial_println!("[nvme] refused at once (the disk was closed earlier this boot)");
-            }
-            return Err(NvmeErr::Io);
-        }
         let hide = diskcmd::inject::hide();
         let bound = diskcmd::attempt_ms(kind, bytes, c.until.left());
         let cid = post(c, false, cmd);
@@ -477,7 +471,8 @@ pub enum NvmeErr {
     Io,
 }
 
-/// The ONE way [`CTRL`] is had: on loan, preemption off, a bounded try, never an unbounded spin. `f` runs on a quiet queue.
+/// The ONE way [`CTRL`] is had: on loan, preemption off, a bounded try, never an unbounded spin. `f` runs on a disk that is
+/// open and a queue that is quiet: nothing touches the bounce before (BUFFEROWNED, SR10862).
 fn with_ctrl<R>(lba: u64, bytes: usize, f: impl FnOnce(&mut Ctrl) -> Result<R, NvmeErr>) -> Result<R, NvmeErr> {
     // NVMEIRQWAIT (Z49): the caller's own mask, read before the hold masks (an unmasked caller's holds may sleep).
     // NVMEPREEMPTOFF (Z52): a holder asleep in `cq_wait` holds the preempt-off count, so no contender ever runs on its
@@ -498,6 +493,12 @@ fn with_ctrl<R>(lba: u64, bytes: usize, f: impl FnOnce(&mut Ctrl) -> Result<R, N
         },
         |mut lent| match &mut lent.val {
             Some(c) => {
+                if closed() {
+                    if !DEAD_SAID.swap(true, Ordering::AcqRel) {
+                        serial_println!("[nvme] refused at once (the disk was closed earlier this boot)");
+                    }
+                    return Err(NvmeErr::Io);
+                }
                 c.sleep_ok = open;
                 let h = health();
                 let until = h.out(bytes);
@@ -506,7 +507,7 @@ fn with_ctrl<R>(lba: u64, bytes: usize, f: impl FnOnce(&mut Ctrl) -> Result<R, N
                     c.lost = None; // the last holder's task died, and its queue indexes with it
                     h.leave();
                 }
-                let r = if h.is_left() && !closed() { settle(c) } else { Ok(()) };
+                let r = if h.is_left() { settle(c) } else { Ok(()) };
                 c.until = until;
                 let r = r.and_then(|()| f(c));
                 h.back();
@@ -1171,6 +1172,16 @@ fn cq_wait(may_sleep: bool) {
 /// READSIDEFIX (LEDGER SR10249, F2): an NVMe controller was found and not taken or not brought up (no namespace published).
 /// The accounts seat reads it as a disk that exists and did not start (doubt), never as "no NVMe".
 pub static DECLINED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// `tests bufowned`: the first bytes of the bounce, as one number.
+#[cfg(feature = "witness")]
+pub fn buffer_word() -> u64 {
+    CTRL.peek().map_or(0, |c| {
+        // SAFETY: the bounce is this driver's own, longer than this, and never freed; a racing command changes what is read,
+        // which the fixture would report.
+        (0..64).fold(0u64, |a, i| a.rotate_left(7) ^ unsafe { ((c.bounce + i * 8) as *const u64).read_volatile() })
+    })
+}
 
 /// `tests diskslow`: a write that is tried again after a miss puts its own bytes on the disk. QEMU's controller only, on the
 /// scratch blocks of [`scratch_rw`], which are put back. `""` = right.

@@ -1287,7 +1287,8 @@ pub mod dongle {
     }
 
     /// The ONE way a disk is had for a command: on loan, preemption off, asked for with a bounded try, never waited
-    /// for by the render task. `f` runs with the port's copy and no lock held, on a quiet port.
+    /// for by the render task. `f` runs with the port's copy and no lock held, on a port that is open and quiet: nothing
+    /// touches the DMA buffer before (BUFFEROWNED, SR10862).
     pub(super) fn with_port<R>(port_ix: usize, lba: u64, bytes: usize, f: impl FnOnce(&AhciPort) -> Result<R, PortErr>) -> Result<R, PortErr> {
         let render = on_render();
         crate::drivers::block::hold::with(
@@ -1311,13 +1312,17 @@ pub mod dongle {
             },
             |mut lent| {
                 let mut p = lent.val.ok_or(PortErr::Io)?;
+                if marked(p.port) {
+                    refused_marked(p.port, 0);
+                    return Err(PortErr::Io);
+                }
                 let h = health(p.port);
                 p.until = h.out(bytes);
                 let th = crate::arch::now_cycles();
                 if core::mem::take(&mut lent.stale) {
                     h.leave(); // the last holder's task died: its command may still be on the port
                 }
-                let r = if h.is_left() && !marked(p.port) { super::settle(&p) } else { Ok(()) }.and_then(|()| f(&p));
+                let r = if h.is_left() { super::settle(&p) } else { Ok(()) }.and_then(|()| f(&p));
                 h.back();
                 let held = cycles_to_us(crate::arch::now_cycles().wrapping_sub(th));
                 drop(lent);
@@ -1348,6 +1353,16 @@ pub mod dongle {
         DEAD_SAID.fetch_and(!(1u32 << (port & 31)), AcqRel);
         health(port).forget();
         with_port(ix, 0, 0, |p| super::recover(p).map_err(|_| PortErr::Io)).is_ok()
+    }
+
+    /// `tests bufowned`: the first bytes of the DMA buffer, as one number.
+    #[cfg(feature = "witness")]
+    pub fn buffer_word() -> u64 {
+        PORTS.iter().find_map(|l| l.peek()).map_or(0, |p| {
+            // SAFETY: the buffer is this port's own, longer than this, and never freed; a racing command changes what is
+            // read, which the fixture would report.
+            (0..64).fold(0u64, |a, i| a.rotate_left(7) ^ unsafe { ((p.dma + i * 8) as *const u64).read_volatile() })
+        })
     }
 
     /// `tests dongleboot` leg 2: a disk that does not come back from its recovery is closed, and refuses at once.
