@@ -57,6 +57,7 @@ pub mod history; // UNLINKRING-SAVE (SR10262): `tests linuxhistory`
 #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
 pub mod writepause; // WRITEPAUSED (SR10431): `tests writepaused`
 pub mod selfbuild6; // SELFBUILD6 (B360): `tests selfbuild6`
+pub mod names; // SELFBUILD7 (SR10795): what a name was, while the volume is unchanged
 pub mod pages; // SELFBUILD7 (SR10795): mapped files' pages, kept between runs
 pub mod cost; // SELFBUILD7 (SR10795): where a program's time goes
 pub mod calls; // SELFBUILD7 (SR10792): the last file calls that failed

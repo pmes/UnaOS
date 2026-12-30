@@ -249,8 +249,8 @@ pub fn say(what: &str) {
     let n = |a: &AtomicU64| a.load(Relaxed);
     let (files, pages) = kept();
     serial_println!(
-        "[linuxabi] kept pages: what={} files={} pages={} hits={} reads={} no_record={} young={} changed={} staged_asks={}",
-        what, files, pages, n(&HITS), n(&READS), n(&NOT[0]), n(&NOT[1]), n(&NOT[2]), n(&NOT[3])
+        "[linuxabi] kept pages: what={} files={} pages={} hits={} reads={} no_record={} young={} changed={} staged_asks={} name_hits={}",
+        what, files, pages, n(&HITS), n(&READS), n(&NOT[0]), n(&NOT[1]), n(&NOT[2]), n(&NOT[3]), n(&super::names::HITS)
     );
 }
 

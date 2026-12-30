@@ -144,6 +144,7 @@ pub fn reset_session() {
         super::sys3::flock_reset(); // F75 (SR10530): no Linux process is left, so no lock has an owner
     }
     super::vm::told_reset(); // LNXZEROPAGE (SR10336)
+    super::names::forget();
     super::thread::reset(); // SELFBUILD2
     super::signal::reset();
 }

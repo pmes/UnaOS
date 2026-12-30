@@ -215,6 +215,10 @@ pub fn stat_full(path: &str, who: &str) -> Result<(bool, u64), i64> {
 
 /// PATHAUTH3 R2.3 (SR10269): `stat_full` with the mtime (0 = none) — one ask, as the program's person.
 pub fn stat_meta(path: &str, who: &str) -> Result<(bool, u64, u64), i64> {
+    super::names::of(path, who, || ask_meta(path, who)) // SELFBUILD7 (SR10795)
+}
+
+fn ask_meta(path: &str, who: &str) -> Result<(bool, u64, u64), i64> {
     use crate::fs::vfs::NodeKind;
     let mt = crate::fs::bootdisk::live_table();
     match vfs(|mt| mt.open_read(path, who)) { // PATHAUTH2 (SR10257): as the program's person; no ENOENT oracle on another home
