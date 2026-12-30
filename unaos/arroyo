@@ -12184,11 +12184,12 @@ build_user_el0_elf_images() {
 
 # K8IMG (H13): what the card FILE carries, read from its bytes, however the build was told. Red if the big test heap is in it.
 k8_card_check() { # $1 = the image
-    local grow probe held
+    local grow probe held quarry
     grow="$(LC_ALL=C grep -a -o -F '[heap] heapgrow image' "$1" | wc -l | tr -d ' ')"
     probe="$(LC_ALL=C grep -a -o -F '[heapprobe] mailbox' "$1" | wc -l | tr -d ' ')"
     held="$(LC_ALL=C grep -a -o -F '[heap] source=' "$1" | wc -l | tr -d ' ')"   # the control: in every kernel, so 0 = nothing was read
-    echo "card check: ${1##*/} heapgrow=${grow} heapprobe=${probe} control=${held} -> $([ "$grow" = 0 ] && [ "$held" != 0 ] && echo PASS || echo FAIL)"
+    quarry="$(LC_ALL=C grep -a -o -F '[quarry] navigate' "$1" | wc -l | tr -d ' ')"   # the file manager: said, not judged (the measuring card goes without it)
+    echo "card check: ${1##*/} heapgrow=${grow} heapprobe=${probe} quarry=${quarry} control=${held} -> $([ "$grow" = 0 ] && [ "$held" != 0 ] && echo PASS || echo FAIL)"
     [ "$grow" = 0 ] && [ "$held" != 0 ]
 }
 kernel8() {

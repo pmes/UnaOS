@@ -10,22 +10,41 @@ this build itself succeeded, so an old card file cannot slip through.
     SRC=target/UnaOS-pi4-card.img
     IMG=~/unaos-bench/flash/pi4/UnaOS-pi4-heapprobe-$(date -u +%Y%m%dT%H%MZ)-$(git rev-parse --short=7 HEAD).img
     test -z "$(git status --porcelain -uno)" \
-      && ( set -a; . scripts/image-line-pi.env; set +a
+      && ( set -a; . scripts/image-line-pi.env; set +a; export UNAOS_QUARRY=
            UNAOS_TESTF=0 UNAOS_HEAPPROBE=1 UNAOS_FBW=1920 UNAOS_FBH=1200 ./arroyo kernel8 ) \
       && test -s "$SRC" \
       && LC_ALL=C grep -a -o -F '[heapprobe] mailbox' "$SRC" \
       && ! LC_ALL=C grep -a -o -F '[heap] heapgrow image' "$SRC" \
+      && ! LC_ALL=C grep -a -o -F '[quarry] navigate' "$SRC" \
       && cp "$SRC" "$IMG" && sha256sum "$IMG" || echo "STOP: nothing to stage"
 
 The build must print this line, and the paste must end with a checksum, not with STOP:
 
-    card check: UnaOS-pi4-card.img heapgrow=0 heapprobe=2 control=1 -> PASS
+    card check: UnaOS-pi4-card.img heapgrow=0 heapprobe=2 quarry=0 control=1 -> PASS
 
 `PASS` says only that the big test heap is not in the file. That the probe is in it is `heapprobe=` not 0, and the first
-`grep`. `target/UnaOS-pi4-qemu.img` is a test image and never goes on a card.
+`grep`. That the file manager is not is `quarry=0`, and the third: it is left out (`UNAOS_QUARRY=`) to keep memory free. `target/UnaOS-pi4-qemu.img` is a test image and never goes on a card.
 
-Write the boot's question in `~/unaos-bench/PLAYBOOK-pi4.md`, run `~/unaos-bench/tools/stage-pi4.sh "$IMG"`, and add the line
-it asks for to `~/unaos-bench/flash/pi4/MANIFEST`. The card tool refuses an image that has no line there.
+Then three steps, in this order. `stage-pi4.sh` writes nothing; it only answers yes or no.
+
+1. **Write the question.** `stage-pi4.sh` wants a file `~/unaos-bench/PLAYBOOK-pi4.md` (or `--playbook <file>`) that is newer than
+   the image. There is none on this machine, so make it now, after the copy. It does not read what is in it; a person does:
+
+       printf '%s\n' "Image: $(basename "$IMG")" \
+         "The one question: does anything write in 80 to 288 MiB while USB and the network are in use? (HEAPMETAL)" \
+         "Watch for: [heapprobe] readback each minute; 'memory allocation of ... failed' = out of heap, no answer." \
+         > ~/unaos-bench/PLAYBOOK-pi4.md
+
+2. **Ask it.** `~/unaos-bench/tools/stage-pi4.sh "$IMG"` must end with `GATE PASSED`. It refuses with exit 3 if the image is not
+   there, and with 5 if the question file is missing or older than the image.
+3. **Add the image to the MANIFEST.** `flash-pi4.sh` refuses an image unless one line there holds its file name and, after it,
+   `sha256=` with the first eight characters of its checksum:
+
+       SHA=$(sha256sum "$IMG" | cut -c1-8)
+       echo "$(basename "$IMG") sha256=$SHA staged=$(date -u +%Y%m%dT%H%MZ) built-from=$(git rev-parse --short=8 HEAD) by=seat knobs=\"image-line-pi.env, UNAOS_QUARRY empty, UNAOS_HEAPPROBE=1, UNAOS_TESTF=0, 1920x1200\" content=heapprobe" >> ~/unaos-bench/flash/pi4/MANIFEST
+       echo "for the owner: sha $SHA"
+
+   Give the owner that last line. `flash-pi4.sh` prints the same eight characters (guide, step 2).
 
 ## 2. Before the owner starts
 
@@ -34,10 +53,9 @@ it asks for to `~/unaos-bench/flash/pi4/MANIFEST`. The card tool refuses an imag
 
 ## 3. Two things the QEMU boot of this card showed
 
-- **Very little memory is free: 2,080 kB at the desktop in one boot, 3,816 kB in another** (`[heap] … at=desktop`). The board adds the network and USB on top,
-  which QEMU does not have. If the capture ends with `memory allocation of … failed`, that is the small heap and no answer.
-  The same card built without the file manager (`UNAOS_QUARRY=` set after image-line-pi.env) had 5,469 kB free, one boot. It
-  answers the same question. The seat chooses; if so, "Quarry" leaves step 10 of the guide.
+- **Little memory is free: 5,874 kB at the desktop** (`[heap] … at=desktop`). With the file manager it was 2,080 kB in one boot
+  and 3,816 kB in another, which is why this card goes without. The board adds the network and USB on top, which QEMU does not
+  have. If the capture ends with `memory allocation of … failed`, that is the small heap and no answer.
 - **No account form comes.** The Pi's boot never asks for one (pi-queue PILOGINSERVICE), so the probe does not ask whether
   somebody logged in, and the desktop counts from `:: DESK: desktop armed`.
 

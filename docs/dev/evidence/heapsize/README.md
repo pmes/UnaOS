@@ -283,3 +283,14 @@ WEAK. So `user=` is gone from the line, and the lines with `user=1` in round 3 a
 
 **Free heap at the desktop**, one boot each: 2,080 kB (first card boot), 3,816 kB (second), 5,469 kB (the same card without
 `UNAOS_QUARRY`). The board adds the network and USB, which QEMU does not have; whether it fits there has not been seen.
+
+**The card as it will be built** (seat order: without the file manager, `UNAOS_QUARRY=` after image-line-pi.env), booted the same
+way. `quarry=` in the card check counts a string only the file manager prints: 6 on the full card, 0 here.
+
+```
+card check: UnaOS-pi4-card.img heapgrow=0 heapprobe=2 quarry=0 control=1 -> PASS
+[heap] source=mailbox ram_mib=960 window=[0x2000000,0x5000000) mib=48 why=held free_kb=5874 at=desktop
+[heapprobe] readback 1 UNCHANGED bytes=0xd000000 since_desktop_s=60 usb=0 net=0 WEAK: no-usb-device-in-use no-network-lease
+[heapprobe] readback 2 UNCHANGED bytes=0xd000000 since_desktop_s=120 usb=0 net=0 WEAK: no-usb-device-in-use no-network-lease
+[heapprobe] readback 3 UNCHANGED bytes=0xd000000 since_desktop_s=180 usb=0 net=0 WEAK: no-usb-device-in-use no-network-lease
+```

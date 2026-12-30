@@ -19,7 +19,7 @@ that records. It takes about 40 minutes. Paste each command as it stands. If you
 
        ~/unaos-bench/tools/flash-pi4.sh "$(ls -t ~/unaos-bench/flash/pi4/UnaOS-pi4-heapprobe-*.img | head -1)"
 
-   *You will see* `FLASH VERIFIED` at the end.
+   *You will see* `(sha ……)` in the first line, with the eight characters the seat gave you, and `FLASH VERIFIED` at the end.
 3. Put the card in the Pi. Leave the Pi without power.
 
 ## Start the recording
@@ -34,7 +34,7 @@ that records. It takes about 40 minutes. Paste each command as it stands. If you
        ls /dev/ttyACM0 && lsof /dev/ttyACM0
 
    *You will see* only `/dev/ttyACM0`. More lines mean that something else holds it.
-6. Start the recording. Leave this window open until step 15.
+6. Start the recording. Leave this window open until step 14.
 
        python3 ~/unaos-bench/tools/line-butler.py /dev/ttyACM0 ~/unaos-bench/capture/pi4-heapprobe
 
@@ -52,21 +52,19 @@ that records. It takes about 40 minutes. Paste each command as it stands. If you
    *You will see* new lines in the second window within a minute, the first ones starting with `MESS:`. If none come, pull the
    power and tell the seat.
 10. Wait, and touch nothing.
-    *You will see* boot text, then a desktop with several windows that opened by themselves: Console, Quarry, Shell, 3D, Pulse.
-    If that has not come after 15 minutes, go to step 14.
-11. If the screen asks you to make an account, make one: any name, any password, but not one you use elsewhere.
-    *You will see*, most likely, no such question. That is normal on the Pi today.
-12. Look at the clock. For **fifteen minutes** from now, move the pointer a little about once a minute. Open nothing and close
+    *You will see* boot text, then a desktop with several windows that opened by themselves: Console, Shell, 3D, Pulse.
+    If that has not come after 15 minutes, go to step 13.
+11. Look at the clock. For **fifteen minutes** from now, move the pointer a little about once a minute. Open nothing and close
     nothing: memory is very short on this boot.
     *You will see* the pointer stop for up to a second each minute. That is expected: it is the test reading memory.
-13. Look at the second window.
+12. Look at the second window.
     *You will see* a line with `[heapprobe] readback` for each minute.
-14. Pull the Pi's power. The card may be left in any state.
-15. Press Ctrl-C in both windows.
+13. Pull the Pi's power. The card may be left in any state.
+14. Press Ctrl-C in both windows.
 
 ## Read the answer
 
-16. Show the lines of this boot.
+15. Show the lines of this boot.
 
         LC_ALL=C awk 'index($0,"[heapprobe] image end="){n=0} index($0,"[heapprobe] readback"){a[n++]=$0} END{for(i=0;i<n;i++)print a[i]; if(!n)print "NO READBACK IN THE LAST BOOT"}' ~/unaos-bench/capture/pi4-heapprobe/raw.log
 

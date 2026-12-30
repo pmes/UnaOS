@@ -35,7 +35,7 @@ ARROYO_LINES = {
     ("", IF): 1,
     ("", 'echo "✖ UNAOS_HEAPGROW is for kernel8-test and kernel8-run and never rides media (\'${1}\'): unset it"; exit 1 ;;'): 1,
     ("k8_card_check", 'grow="$(LC_ALL=C grep -a -o -F \'[heap] heapgrow image\' "$1" | wc -l | tr -d \' \')"'): 1,
-    ("k8_card_check", 'echo "card check: ${1##*/} heapgrow=${grow} heapprobe=${probe} control=${held} -> $([ "$grow" = 0 ] && [ "$held" != 0 ] && echo PASS || echo FAIL)"'): 1,
+    ("k8_card_check", 'echo "card check: ${1##*/} heapgrow=${grow} heapprobe=${probe} quarry=${quarry} control=${held} -> $([ "$grow" = 0 ] && [ "$held" != 0 ] && echo PASS || echo FAIL)"'): 1,
     ("kernel8", IF): 1,
     ("kernel8", 'K8_FEATS="${K8_FEATS},heapgrow"'): 1,
     ("kernel8", 'echo -e "${COLOR_YELLOW}  • UNAOS_HEAPGROW: the heap may pass 48 MiB (a QEMU test image; do not write it to a card)${COLOR_RESET}"'): 1,
