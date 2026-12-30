@@ -366,6 +366,7 @@ name = "av1-check"
 version = "0.1.0"
 dependencies = [
  "av1_core",
+ "budget_core",
  "demux_core",
 ]
 
@@ -387,6 +388,7 @@ dependencies = [
 name = "av1_core"
 version = "0.1.0"
 dependencies = [
+ "budget_core",
  "demux_core",
  "yuv_core",
 ]
@@ -537,6 +539,10 @@ dependencies = [
  "memchr",
  "serde_core",
 ]
+
+[[package]]
+name = "budget_core"
+version = "0.1.0"
 
 [[package]]
 name = "built"
@@ -2106,6 +2112,7 @@ dependencies = [
  "audio_core",
  "av1_core",
  "bandy",
+ "budget_core",
  "chrono",
  "demux_core",
  "futures-core",
@@ -2268,6 +2275,7 @@ dependencies = [
 name = "h264_core"
 version = "0.1.0"
 dependencies = [
+ "budget_core",
  "demux_core",
  "h264enc_core",
 ]
@@ -3726,6 +3734,7 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 name = "pixel-check"
 version = "0.1.0"
 dependencies = [
+ "budget_core",
  "pixel_core",
  "vp8_core",
 ]
@@ -5589,6 +5598,7 @@ dependencies = [
 name = "vp8_core"
 version = "0.1.0"
 dependencies = [
+ "budget_core",
  "demux_core",
  "yuv_core",
 ]
@@ -5597,6 +5607,7 @@ dependencies = [
 name = "vp9_core"
 version = "0.1.0"
 dependencies = [
+ "budget_core",
  "demux_core",
 ]
 
