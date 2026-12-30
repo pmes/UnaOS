@@ -47,3 +47,9 @@ ceilf: all 4294967296 equal
 roundf: all 4294967296 equal
 [fabsf]
 fabsf: all 4294967296 equal
+[powf_encode]
+powf(x,1/2.4): all 4294967296 equal
+[powf_decode]
+powf(x,2.4): all 4294967296 equal
+[powf_2_2]
+powf(x,2.2): all 4294967296 equal
