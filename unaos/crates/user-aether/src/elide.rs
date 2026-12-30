@@ -92,8 +92,8 @@ pub struct Addresses(RefCell<Vec<(String, Option<String>, Rc<Address>)>>);
 impl Addresses {
     /// More than the tabs a window shows.
     const KEPT: usize = 32;
-    /// Bytes of addresses, but for the last one.
-    const BYTES: usize = 1 << 20;
+    /// Bytes of addresses, but for the last one: a page and its links are 4 MiB at most, so the longest stays beside the tabs'.
+    const BYTES: usize = 8 << 20;
 
     /// [`address`].
     pub fn show(&self, s: &str, base: Option<&str>, w: f32, width: &mut dyn FnMut(&str) -> f32) -> String {
@@ -233,7 +233,7 @@ impl Address {
         // Dots that lead upwards, in a part that is not parsed: where they lead is not said.
         let lost = cut && rest.len() == 1;
         let Ok(u) = Url::parse_str_with_base(&(front + &rest), base) else {
-            return Address { odd: true, ..Address::hostless(String::new(), escaped(&no_user(s)), false) };
+            return Address { odd: true, ..Address::hostless(String::new(), no_user(s), false) };
         };
         let host = u.host_str();
         let mut scheme = short_scheme(u.scheme());
@@ -250,7 +250,8 @@ impl Address {
 
 /// Where the registrable domain starts in `host`: 0 for an address of numbers, for one label, and for a public suffix itself.
 fn registrable(host: &str) -> usize {
-    psl_core::registrable_domain(host).map_or(0, |d| host.strip_suffix('.').unwrap_or(host).len() - d.len())
+    // The list is in small letters; a host of a scheme that is not the web's may have others.
+    psl_core::registrable_domain(&host.to_ascii_lowercase()).map_or(0, |d| host.strip_suffix('.').unwrap_or(host).len() - d.len())
 }
 
 /// The place of the `:` after a scheme.
@@ -267,11 +268,23 @@ fn short_scheme(s: &str) -> String {
     o
 }
 
-/// Whether what follows `scheme:` is an address of its own.
-fn wraps(scheme: &str, inner: &str) -> bool {
-    let is = |a: &str| scheme.eq_ignore_ascii_case(a);
-    let inner = inner.trim_start_matches(|c: char| c <= ' ').as_bytes();
-    is("blob") || is("view-source") || is("filesystem") || !html_core::url::is_special(&scheme.to_ascii_lowercase()) && !is("data") && !is("javascript") && !is("mailto") && inner.len() > 5 && inner[..4].eq_ignore_ascii_case(b"http") && matches!(&inner[4..6], [b':', _] | [b's' | b'S', b':'])
+/// Whether what follows `scheme:` is an address of its own: another scheme, or some, and then one of the web's or `//`.
+fn wraps(around: &str, inner: &str) -> bool {
+    let web = |s: &str| html_core::url::is_special(&short_scheme(s));
+    let named = |s: &str| ["blob", "view-source", "filesystem"].iter().any(|a| s.eq_ignore_ascii_case(a));
+    if web(around) || named(around) {
+        return named(around);
+    }
+    let mut inner = inner;
+    for _ in 0..8 {
+        inner = inner.trim_start_matches(|c: char| c <= ' ');
+        let Some(c) = scheme(inner) else { return false };
+        if web(&inner[..c]) || named(&inner[..c]) || inner[c + 1..].starts_with("//") {
+            return true;
+        }
+        inner = &inner[c + 1..];
+    }
+    true // so deep that it is not shown
 }
 
 /// The user-info, host and port in `s` (without tabs and newlines), where the parser finds them. `None`: `s` has none of its own.
@@ -322,17 +335,29 @@ fn volume_path(path: &str) -> String {
     alloc::format!("/{}", o.join("/"))
 }
 
-/// `s`, which does not parse, without what stands before an `@` in its first part.
+/// The start of `s`, which does not parse, without what stands before an `@` in its first part. The rest of it is only looked through.
 fn no_user(s: &str) -> String {
     let own = scheme(s);
-    let end = s.find(['?', '#']).unwrap_or(s.len());
     // As in an address of the web, where `\` is `/`.
-    let front = if own.is_none_or(|c| html_core::url::is_special(&s[..c].to_ascii_lowercase())) { s[..end].replace('\\', "/") } else { String::from(&s[..end]) };
+    let web = own.is_none_or(|c| html_core::url::is_special(&short_scheme(&s[..c])));
+    let slash = |c: u8| c == b'/' || web && c == b'\\';
+    let b = s.as_bytes();
     let at = own.map_or(0, |c| c + 1);
-    let at = at + front[at..].bytes().take_while(|&c| c == b'/').count();
-    let stop = front[at..].find('/').map_or(end, |i| at + i);
-    let host = front[at..stop].rfind('@').map_or(at, |i| at + i + 1);
-    alloc::format!("{}{}{}", &front[..at], &front[host..], &s[end..])
+    let at = at + b[at..].iter().take_while(|&&c| slash(c)).count();
+    let stop = b[at..].iter().position(|&c| slash(c) || matches!(c, b'?' | b'#')).map_or(b.len(), |i| at + i);
+    let host = s[at..stop].rfind('@').map_or(at, |i| at + i + 1);
+    let front = alloc::format!("{}{}", head(&s[..at]), head(&s[host..]));
+    let mut t = String::from(head(&front));
+    let cut = t.len() < s.len() - (host - at);
+    if web {
+        let end = t.find(['?', '#']).unwrap_or(t.len());
+        t = alloc::format!("{}{}", t[..end].replace('\\', "/"), &t[end..]);
+    }
+    t = escaped(&t);
+    if cut {
+        t.push('\u{2026}');
+    }
+    t
 }
 
 /// `s` with the characters that cannot be seen, or that turn the text around them, as percent signs.

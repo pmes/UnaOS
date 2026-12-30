@@ -217,7 +217,7 @@ fn an_address_shows_whose_it_is() {
     // What is no address is plain text.
     assert_eq!(show("https://exa mple/", None, 600.0), "https://exa mple/");
     let t = show(&format!("no address {x} end"), None, 300.0);
-    assert!(t.starts_with("no address") && t.ends_with(" end"), "{t}");
+    assert!(t.starts_with("no address xx") && t.ends_with("x\u{2026}"), "{t}");
     // Five megabytes of user-info: read through once, shaped not at all.
     let vast = format!("https://{}@evil.example{login}", "x".repeat(5_000_000));
     let t0 = std::time::Instant::now();
@@ -382,6 +382,14 @@ fn no_form_of_an_address_deceives() {
         ("blob:https://bank.example@evil.example/1-2", "blob:https://evil.example/1-2"),
         ("blob:view-source:https:bank.example@evil.example/", "blob:view-source:https://evil.example/"),
         ("jar:http://bank.example@evil.example/", "jar:http://evil.example/"),
+        ("jar:ftp://bank.example@evil.example/", "jar:ftp://evil.example/"),
+        ("x:ws:bank.example@evil.example/", "x:ws://evil.example/"),
+        ("x:y://bank.example@evil.example/", "x:y://evil.example/"),
+        ("jar:FTP://bank.example@evil.example:99999/", "jar:FTP://evil.example:99999/"),
+        ("x:jar:view-source: wss:\\\\bank.example@evil.example/", "x:jar:view-source:wss://evil.example/"),
+        ("a:b:c:d:e:f:g:h:i:https://bank.example@evil.example/", "a:b:c:d:\u{2026}"),
+        ("a:b:c", "a:b:c"),
+        ("data:https://bank.example@evil.example/", "data:https://evil.example/"),
         ("mailto:me@bank.example", "mailto:me@bank.example"),
     ] {
         for base in [None, Some("https://page.example/")] {
@@ -395,4 +403,34 @@ fn no_form_of_an_address_deceives() {
     assert_eq!(show(&"blob:".repeat(100_000), None), "blob:blob:blob:blob:\u{2026}");
     let long = format!("view-source:https://{}@evil.example/", "x".repeat(100_000));
     assert_eq!(show(&long, None), "view-source:https://evil.example/");
+}
+
+/// F48: a host with an empty label is one piece. F49: an address that does not parse costs its start, and is kept beside the others.
+#[test]
+fn an_odd_address_is_cheap_and_whole() {
+    let mut width = |s: &str| s.chars().count() as f32;
+    for w in 0..60 {
+        let host = "signin.the-bank-of-example.com..";
+        let t = elide::address(&format!("https://{host}/"), None, w as f32, &mut width);
+        assert!(t == "\u{2026}" || t == host || t.starts_with(&format!("https://{host}")), "{w}: {t}");
+        let t = elide::address("foo://www.a.EVIL.CO.UK/", None, w as f32, &mut width);
+        assert!(t == "\u{2026}" || t.trim_end_matches('/').ends_with("EVIL.CO.UK"), "{w}: {t}");
+    }
+    let hidden = "\u{200b}".repeat(1_390_000);
+    let vast = format!("https://x:99999/{hidden}");
+    let kept = elide::Addresses::default();
+    let tabs: Vec<String> = (0..20).map(|k| format!("http://tab{k}.example/")).collect();
+    let t0 = std::time::Instant::now();
+    let first = kept.show(&vast, None, 1e9, &mut width);
+    let once = t0.elapsed();
+    assert!(first.starts_with("https://x:99999/%E2%80%8B%E2") || first == "\u{2026}", "{first}");
+    let t0 = std::time::Instant::now();
+    for k in 0..200 {
+        assert_eq!(kept.show(&vast, None, 1e9, &mut width), first);
+        kept.show(&tabs[k % 20], None, 60.0, &mut width);
+    }
+    println!("4 MB that do not parse: {} us, then {} us", once.as_micros(), t0.elapsed().as_micros() / 200);
+    // The user-info goes, however far away its end is.
+    let far = format!("https://{}@evil.example:99999/a", "x".repeat(1_000_000));
+    assert_eq!(elide::address(&far, None, 600.0, &mut width), "https://evil.example:99999/a");
 }

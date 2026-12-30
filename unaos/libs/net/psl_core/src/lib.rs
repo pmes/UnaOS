@@ -112,9 +112,11 @@ pub fn public_suffix(host: &str) -> Option<&str> {
     public_suffix_with(host, Sections::All)
 }
 
-/// Is `host` itself a public suffix (so nothing can be registered as it, and a cookie may not be scoped to it)?
+/// Is `host` itself a public suffix (so nothing can be registered as it, and a cookie may not be scoped to it)? So is a name with an
+/// empty label (`com..`, `.com`), which nobody can register.
 pub fn is_public_suffix(host: &str) -> bool {
-    public_suffix(host).is_some_and(|s| s.len() == strip_dot(host).len())
+    let h = strip_dot(host);
+    !h.is_empty() && h.split('.').any(str::is_empty) || public_suffix(host).is_some_and(|s| s.len() == strip_dot(host).len())
 }
 
 /// The registrable domain of `host` under `sections`: its public suffix plus the label before it, as a slice
@@ -122,6 +124,9 @@ pub fn is_public_suffix(host: &str) -> bool {
 /// suffix.
 pub fn registrable_domain_with(host: &str, sections: Sections) -> Option<&str> {
     let h = strip_dot(host);
+    if h.ends_with('.') {
+        return None; // `evil.com..`: an empty label, and `public_suffix_with` would take the second dot away too
+    }
     let ps = public_suffix_with(h, sections)?;
     if ps.len() >= h.len() {
         return None;
@@ -188,6 +193,18 @@ mod tests {
         assert_eq!(registrable_domain("xn--85x722f.com.cn"), Some("xn--85x722f.com.cn"));
         assert_eq!(registrable_domain("www.xn--85x722f.xn--55qx5d.cn"), Some("xn--85x722f.xn--55qx5d.cn"));
         assert_eq!(registrable_domain("xn--55qx5d.cn"), None);
+    }
+
+    #[test]
+    fn a_name_with_an_empty_label_has_no_registrable_domain() {
+        for h in ["evil.com..", "evil.com...", "signin.the-bank.com..", "co.uk..", "evil..com", ".evil.com", ".com", "..", "a..", "evil..com."] {
+            assert_eq!(registrable_domain(h), None, "{h}");
+            assert_eq!(public_suffix(h), None, "{h}");
+            assert!(is_public_suffix(h), "{h}");
+        }
+        assert_eq!(registrable_domain("www.evil.com."), Some("evil.com"));
+        assert_eq!(site_host("evil.com.."), "evil.com."); // its own site, and no other name's
+        assert!(is_public_suffix("com.") && !is_public_suffix("evil.com.") && !is_public_suffix("") && !is_public_suffix("."));
     }
 
     #[test]

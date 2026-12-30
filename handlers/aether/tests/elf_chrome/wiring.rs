@@ -171,6 +171,9 @@ fn the_field_has_room_for_whose_page_it_is() {
             let b = w.app.ch.bar();
             let gone = [b.reload, b.fwd, b.back].iter().filter(|b| !**b).count();
             assert_eq!(w.app.ch.menu_n(), MENU.len() - 3 + gone);
+            let names: Vec<&str> = w.app.ch.menu_rows().iter().map(|&i| MENU[i].0).collect();
+            assert_eq!(names[..gone], ["Back", "Forward", "Reload"][3 - gone..]);
+            assert_eq!(names[gone], "New tab");
             assert!(!b.star && (b.reload || !b.star) && (b.fwd || !b.reload) && (b.back || !b.fwd));
             // Every button the bar has answers where it stands, and nothing stands on the field.
             let (g, y) = (geo(&w.app.ch), w.app.ch.bar_y() + 1);
@@ -195,6 +198,91 @@ fn the_field_has_room_for_whose_page_it_is() {
     let (t, room) = field(&mut w);
     println!("160 px: {t} in {room}");
     assert!(t == "notmybank.com" || t == "\u{2026}", "{t}");
+}
+
+/// Back out of the bar is the menu's first row, on view, and a click there is Back.
+#[test]
+fn back_is_the_menu_s_first_row() {
+    let mut w = Window::at("https://www.shop-of-nineteen.com/", "");
+    w.app.ch.pw = 200;
+    refit(&mut w.app);
+    w.paint();
+    assert!(!w.app.ch.bar().back);
+    menu_toggle(&mut w.app.ch, &w.fonts);
+    w.paint();
+    let (x, y, mw, _) = w.app.ch.menu_rect();
+    let at = |ch: &Chrome, k: i32| hit(ch, x + mw / 2, y + MENU_PAD + k * menu_row(ch) + 2);
+    let name = |h: Hot| if let Hot::MenuItem(i) = h { MENU[i].0 } else { "" };
+    assert_eq!([0, 1, 2, 3].map(|k| name(at(&w.app.ch, k))), ["Back", "Forward", "Reload", "New tab"]);
+}
+
+/// F46: the header of a page that is not secure has the browser's mark at every width and zoom, in both layouts, with the keys in the
+/// field and without, and whatever the address; and no other page has it.
+#[test]
+fn a_page_that_is_not_secure_is_marked() {
+    assert!(insecure("http://a.example/") && insecure("HTTP://a.example/") && insecure("ftp://a/"));
+    assert!(!insecure("https://a.example/") && !insecure("HTTPS://a.example/") && !insecure("file:///a") && !insecure(""));
+    let red = 0xff00_0000 | crate::theme::cur().warn;
+    let long = alloc::format!("{}.com/login", "a-bank-".repeat(8));
+    for rest in ["notmybank.com/login", "a.example/", "www.the-ordinary-name-of-a-shop.info/", &long] {
+        for (side, zoom, keys, typed) in [(false, 100, false, ""), (false, 100, true, ""), (false, 300, false, ""), (false, 300, true, "https://bank.com"), (true, 100, false, ""), (true, 300, true, "")] {
+            for pw in (160..=MAX_W).step_by(16) {
+                let shot = |scheme: &str| {
+                    let mut w = Window::at(&alloc::format!("{scheme}://{rest}"), "");
+                    if side {
+                        w.app.ch.layout = TabLayout::Side;
+                    }
+                    w.app.ch.zoom = zoom;
+                    w.app.ch.pw = pw;
+                    refit(&mut w.app);
+                    if keys {
+                        w.app.ch.focus_omni();
+                        if !typed.is_empty() {
+                            w.app.ch.omni.as_mut().unwrap().buf.insert(typed);
+                        }
+                    }
+                    let px = w.paint();
+                    let (g, by) = (geo(&w.app.ch), w.app.ch.bar_y());
+                    // The mark's own place, and what is of its colour outside it.
+                    let inside = |x: i32, y: i32| x >= g.omni.0 + FIELD_PAD - 3 && x < g.omni.0 + FIELD_PAD + WARN_W - 4 && y >= by && y < by + ctl();
+                    let (mut own, mut other) = (Vec::new(), 0);
+                    for y in 0..w.app.ch.page_y() {
+                        for x in 0..pw {
+                            let c = px[(y * MAX_W + x) as usize];
+                            if inside(x, y) {
+                                own.push(c);
+                            } else {
+                                other += (c == red) as usize;
+                            }
+                        }
+                    }
+                    (own, other)
+                };
+                let (mark, other) = shot("http");
+                let n = mark.iter().filter(|&&c| c == red).count();
+                let (none, elsewhere) = shot("https");
+                let what = alloc::format!("{rest} side={side} zoom={zoom} keys={keys} {pw}: {n}");
+                assert!(n >= 8 && other == 0, "{what}, {other}");
+                assert!(!none.contains(&red) && elsewhere == 0, "{what}");
+            }
+        }
+    }
+}
+
+/// F47: the field that gets the keys shows the start of the address, all of it selected; what is typed replaces it.
+#[test]
+fn a_focused_field_shows_the_start() {
+    let url = alloc::format!("https://{}.com/-----https://bank.com", "a-bank-".repeat(8));
+    for url in [url.as_str(), "http://a.example/", &alloc::format!("https://a.example/{}", "x".repeat(5000))] {
+        let mut w = Window::at(url, "");
+        w.app.ch.focus_omni();
+        w.paint();
+        let o = w.app.ch.omni.as_mut().unwrap();
+        assert!(o.scroll.get() == 0.0 && o.from.get() == 0);
+        assert_eq!(o.buf.selections()[0].range(), 0..url.len());
+        o.buf.insert("b");
+        assert_eq!(o.buf.text().to_string(), "b");
+    }
 }
 
 /// A click into a long address that is scrolled to its middle puts the caret where the click is, in the whole text.
