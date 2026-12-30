@@ -1,24 +1,24 @@
 # What a person reads: joining exec-demuxsize with exec-codecsize
 
-One home: `unaos/crates/user-stria/src/budget.rs`, `pub mod words`, of exec-codecsize (read at 28548a608; its builder is still
-revising it, so where a text differs at the merge, budget.rs's stands). Here every sentence is a constant in
+One home: `unaos/crates/user-stria/src/budget/words.rs` of exec-codecsize (read at 6861f363d; if its builder revises it again, its text
+stands). Here every sentence is a constant in
 `unaos/crates/user-stria/src/words.rs`. No sentence has a figure in it: sizes and codes are on the wire.
 
 The merge, by hand in this order:
 
-1. Move the second part of words.rs ("this branch's own") into `budget::words`. Delete words.rs and `mod words;` in main.rs.
+1. Move the second part of words.rs ("this branch's own") into `budget::words`. Delete words.rs and `mod words;` in main.rs. (Its own enum `Why` is not demux_core's: reader.rs names that one in full.)
 2. Replace `crate::words` by `crate::budget::words` (edl/play.rs, edl/source.rs, poster.rs, reader.rs); in main.rs and reader.rs `words::` stays
    under a `use`.
 3. Take the sites as the last table says.
 
-## Already in budget.rs: same name, same text (delete ours)
+## Already in budget/words.rs: same name, same text (delete ours)
 
 FILM_NONE, FILM_MUTE, OPEN_ROOM, OPEN_LARGE, OPEN_LONG, OPEN_EMPTY, OPEN_READ, OPEN_KIND, OPEN_NOTHING, EDIT_ROOM, EDIT_DAMAGED, EDIT_SIZE,
 EDIT_CLIP, EDIT_FILE, EDIT_SHORT, EDIT_WAY, EDIT_TEXT, EXPORT_ROOM, and the function `edl`.
 
 ## This branch's own: move them, names kept (none is taken there)
 
-| Here | Said when | In budget.rs |
+| Here | Said when | In budget/words.rs |
 |---|---|---|
 | OPEN_DAMAGED | the container is known and its bytes are damaged | new; it replaces OPEN_KIND there, where the cause is known |
 | OPEN_OTHER | whole, and of a kind nothing here reads | new; as above |

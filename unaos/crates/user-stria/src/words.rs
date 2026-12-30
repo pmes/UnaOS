@@ -8,7 +8,7 @@
 use alloc::{format, string::String};
 use timeline_core::edl::EdlError;
 
-// ---- the same in budget.rs `words` ----
+// ---- the same in budget/words.rs ----
 
 pub const FILM_NONE: &str = "Stria cannot show the picture of this film. Colour bars are shown instead.";
 pub const FILM_MUTE: &str = "Stria cannot play the sound of this film.";
@@ -23,7 +23,7 @@ pub const EDIT_ROOM: &str = "This edit needs more memory than Stria has.";
 pub const EDIT_DAMAGED: &str = "Some parts of this edit are damaged and were not shown or heard.";
 pub const EDIT_SIZE: &str = "The pictures of a clip in this edit are too large for Stria.";
 pub const EDIT_CLIP: &str = "A clip in this edit cannot be played.";
-pub const EDIT_FILE: &str = "A file this edit uses could not be read.";
+pub const EDIT_FILE: &str = "A file this edit uses is damaged or could not be read.";
 pub const EDIT_SHORT: &str = "A clip runs past the end of its file.";
 pub const EDIT_WAY: &str = "This edit uses clips in a way that Stria cannot play.";
 pub const EDIT_TEXT: &str = "This file is not an edit: it is not plain text.";
@@ -34,7 +34,7 @@ pub fn edl(e: &EdlError) -> String {
     match e {
         EdlError::Timecode { line } | EdlError::DropFrame { line } => format!("Line {line} of this edit has a time that Stria cannot read."),
         EdlError::Fcm { line } | EdlError::Transition { line } | EdlError::Channel { line } => format!("Line {line} of this edit asks for something Stria does not know."),
-        EdlError::Duration { line } => format!("On line {line} of this edit the two lengths do not match."),
+        EdlError::Duration { line } => format!("On line {line}, the length of the clip and the length of its place in the edit are not the same."),
         EdlError::Syntax { line } => format!("Stria does not understand line {line} of this edit."),
         EdlError::Fps => String::from("Stria cannot read the frame rate of this edit."),
         EdlError::Reel => String::from("Stria cannot read the name of a reel in this edit."),

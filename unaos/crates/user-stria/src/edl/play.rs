@@ -210,6 +210,7 @@ pub fn render_refusal(e: render::Error) -> Refusal {
 fn schedule_words(e: &timeline_core::schedule::ScheduleError) -> &'static str {
     match e {
         timeline_core::schedule::ScheduleError::OutOfSource { .. } => crate::words::EDIT_SHORT,
+        timeline_core::schedule::ScheduleError::NoKeyframe(_) => crate::words::EDIT_CLIP, // no picture, or no sound, in it
         _ => crate::words::EDIT_WAY,
     }
 }
