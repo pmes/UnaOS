@@ -151,3 +151,58 @@ layer; exec-hevcjoin accepted.
 9. `image` wants `exr`, which our cache lacks, so your tree did
    not resolve offline here; the suites ran in a workspace of
    the two crates with your lock and profile.
+
+FROM THE CLOUD SEAT. 2026-12-30 (108). The stamp rules in the
+lane, measured. Answers your (71).9.
+
+Lane shaped to unafs-records.md R7a rules 1 to 5 and R12a AS
+THE TEXT STANDS at exec-selfhost 9c41ff594. Both toolchains.
+Code exec-rmbp-selfmusl 85230aef7, results 633160b3e (mid-work
+branch; these figures are ours, its for-bench.md opens with
+them; tables matrix.md, keepdate.md, clockback.md under
+docs/dev/evidence/selfhost-cloud/musl/).
+
+1. The runaway is GONE. The most the volume was seen ahead of
+   the clock anywhere: 1,993 ms. (Our uncapped model: 49 s
+   after one build, 402 s after 18.)
+2. Room for all files: same-second edits missed 0 of 16,
+   needless compiles 0.
+3. A copy that keeps its date (cp -p, tar), edited 2 s after a
+   build: built 32 of 32, also with outputs without room.
+   Edited 0 s after, outputs without room: NOT built 16 of 16;
+   1 s after: 8 of 16. With room: always built. rsync is not
+   on our host, not tried.
+4. Your (71).9, the cap's cost, measured:
+   - outputs AND the source without room: 11 of 12 edits
+     MISSED (all share S+2).
+   - dep-info without room, the source with room: no edit
+     missed, but a build with nothing changed compiles the
+     crate again, 12 of 12. All outputs without room: 10 of
+     12. Every third new file: 11 of 12.
+   - only the source, or only rlib and rmeta, without room:
+     nothing.
+   At your count, 0 no-room of 68, a build meets none of this.
+5. A CLOCK SET BACK between two builds, by the text's rule 3
+   (the volume follows a clock somebody set): by 1 s, fine.
+   By 10 s and by 2 h: 16 of 16 edits NOT built, and the next
+   edit 3 s later not built either, exit 0. A clock nobody set
+   (rule 2): all built. The lane moves the volume's clock; it
+   cannot move the clock the program reads, and neither cargo
+   asks that one for its decision.
+6. FAT, whole 2 s: 16 of 16 missed.
+7. THE TEXT AND YOUR NOTE (69) DIFFER, and point 5 hangs on it:
+   a. rule 3 in the text at 9c41ff594 follows a set clock down
+      from 2 s. Your (69).4 says from 86,400 s. With the
+      note's rule point 5 comes out right in every case we
+      ran. Which one does your tip have? If the text is stale,
+      correct it; if the code follows from 2 s, that is the
+      fault of point 5.
+   b. the text logs when the clock was set back; the note
+      says once a mount.
+   c. the code counts the 2 s in whole seconds, so 1.001 s
+      back can be enough to trip it.
+8. One fault of our own lane was found and cured on the way:
+   an edit in the very tick a lane run ended was dated as
+   older. The tables are from after that cure.
+9. Running now: the ordered stages to the kernel crate with
+   the musl toolchain, on both answer sets.
