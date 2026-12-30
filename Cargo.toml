@@ -37,6 +37,7 @@ members = [
     "unaos/libs/web/js_core", # JSCORE (SR55): ECMAScript 2025 from the specification, no_std, zero deps
 
     "unaos/libs/sys/elf_core", # STORMFAULT (B351): the ring-3 ELF segment plan both loaders share
+    "unaos/libs/sys/demangle_core", # SELFNAMES (SR2184): Rust symbol names as llvm-nm -C writes them
     "unaos/libs/sys/type_core", # TYPECORE (B450): the one extension-to-MIME table, sniff order and ELF split both rings read
     "unaos/libs/sys/type_registry_core", # CARDREGISTRY (B833): the FILETYPES facts, built-in blocks and stamp the kernel and tools/unafs share
     "unaos/libs/sys/ldso_core", # SELFBUILD6 (B360): the dynamic loader core the kernel shim and the host runner share

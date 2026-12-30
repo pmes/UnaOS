@@ -84,6 +84,10 @@ name = "crypto_core"
 version = "0.1.0"
 
 [[package]]
+name = "demangle_core"
+version = "0.1.0"
+
+[[package]]
 name = "demux_core"
 version = "0.1.0"
 
@@ -539,6 +543,15 @@ name = "una-abi"
 version = "0.1.0"
 
 [[package]]
+name = "una-res"
+version = "0.1.0"
+dependencies = [
+ "midden_core",
+ "pixel_core",
+ "svg_core",
+]
+
+[[package]]
 name = "unafs"
 version = "0.1.0"
 dependencies = [
@@ -558,9 +571,12 @@ dependencies = [
  "amber_core",
  "crc32fast",
  "crypto_core",
+ "demangle_core",
+ "elf_core",
  "fatfs",
  "git_core",
  "tar_core",
+ "una-res",
 ]
 
 [[package]]

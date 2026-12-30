@@ -15,6 +15,11 @@ git_core = { path = "../libs/vcs/git_core", features = ["std"] }
 tar_core = { path = "../libs/fs/tar_core" }
 # SELFFAT (SR2163): the image's FAT32 volume is written by amber_core, the writer tools/una-card uses too.
 amber_core = { path = "../libs/sys/amber_core" }
+# SELFELF, SELFNAMES, SELFRES (SR2183, SR2184, SR2186): `builder user-elfs` reads and strips the ring-3 programs, writes
+# their symbols and stamps their resources itself.
+elf_core = { path = "../libs/sys/elf_core" }
+demangle_core = { path = "../libs/sys/demangle_core" }
+una-res = { path = "../../tools/una-res" }
 
 [dev-dependencies]
 # A FAT reader that is not ours, to read the image back with.
