@@ -26,7 +26,7 @@ use alloc::vec::Vec;
 use super::ccitt;
 use super::ccitt::Bits;
 use super::mq::MqDecoder;
-use crate::budget::{Budget, Meter, cost};
+use crate::budget::{Meter, cost};
 use crate::{Error, MAX_DECODED};
 
 mod halftone;
@@ -36,7 +36,7 @@ mod refine;
 use huffman::Table;
 use refine::Refine;
 
-/// A decoded bitmap, one byte per pixel, 1 = black (JBIG2's sense).
+/// A decoded bitmap, 1 = black (JBIG2's sense): rows packed MSB-first, each padded to a byte with zeros.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bitmap {
     pub w: usize,
@@ -47,15 +47,27 @@ pub struct Bitmap {
 impl Bitmap {
     /// Its bytes are held on `m` until [`Bitmap::done`], or the end of [`decode_in`].
     fn new(w: usize, h: usize, fill: u8, m: &Meter) -> Result<Bitmap, Error> {
-        let n = w.saturating_mul(h);
+        let n = w.div_ceil(8).saturating_mul(h);
         if w > 1 << 20 || h > 1 << 20 || n > MAX_DECODED || !m.spend_n(n, 1) || !m.hold(n) {
             return Err(Error::TooLarge);
         }
-        let mut data = svg_core::budget::zeroed(n).ok_or(Error::TooLarge)?;
+        let data = svg_core::budget::zeroed(n).ok_or(Error::TooLarge)?;
+        let mut bm = Bitmap { w, h, data };
         if fill != 0 {
-            data.fill(fill);
+            bm.blacken(0);
         }
-        Ok(Bitmap { w, h, data })
+        Ok(bm)
+    }
+
+    /// Rows `from..` all black.
+    fn blacken(&mut self, from: usize) {
+        let (s, w) = (self.stride(), self.w);
+        if s > 0 {
+            for r in self.data[from * s..].chunks_exact_mut(s) {
+                r.fill(0xFF);
+                r[s - 1] = last_mask(w);
+            }
+        }
     }
 
     /// Drop a bitmap that was only on its way to another.
@@ -63,31 +75,32 @@ impl Bitmap {
         m.free(self.data.len());
     }
 
+    /// Bytes a row.
     #[inline]
-    fn get(&self, x: isize, y: isize) -> u32 {
+    pub fn stride(&self) -> usize {
+        self.w.div_ceil(8)
+    }
+
+    pub fn row(&self, y: usize) -> &[u8] {
+        let s = self.stride();
+        &self.data[y * s..(y + 1) * s]
+    }
+
+    /// The pixel at (x, y), 0 outside.
+    #[inline]
+    pub fn get(&self, x: isize, y: isize) -> u32 {
         if x < 0 || y < 0 || x as usize >= self.w || y as usize >= self.h {
             return 0;
         }
-        self.data[y as usize * self.w + x as usize] as u32
+        let (x, y) = (x as usize, y as usize);
+        (self.data[y * self.stride() + x / 8] >> (7 - x % 8)) as u32 & 1
     }
 
-    /// Rows packed MSB-first, each padded to a byte; with `invert` black is written as 0 (the PDF sample sense).
-    pub fn pack(&self, invert: bool) -> Vec<u8> {
-        let row = self.w.div_ceil(8);
-        let mut out = vec![if invert { 0xFF } else { 0 }; row * self.h];
-        for y in 0..self.h {
-            for x in 0..self.w {
-                if self.data[y * self.w + x] != 0 {
-                    let m = 0x80u8 >> (x % 8);
-                    if invert {
-                        out[y * row + x / 8] &= !m;
-                    } else {
-                        out[y * row + x / 8] |= m;
-                    }
-                }
-            }
-        }
-        out
+    /// The pixel at (x, y), inside, made black.
+    #[inline]
+    fn set(&mut self, x: usize, y: usize) {
+        let s = self.stride();
+        self.data[y * s + x / 8] |= 0x80 >> (x % 8);
     }
 
     /// The columns `x0..x0 + w` (a symbol or pattern cut from a collective bitmap).
@@ -95,29 +108,18 @@ impl Bitmap {
         if x0 + w > self.w {
             return Err(BAD);
         }
-        let mut out = Bitmap::new(w, self.h, 0, m)?;
-        for y in 0..self.h {
-            out.data[y * w..(y + 1) * w].copy_from_slice(&self.data[y * self.w + x0..y * self.w + x0 + w]);
-        }
-        Ok(out)
+        self.area(x0 as i64, 0, w, self.h, m)
     }
 
     /// The `w` x `h` area at (x, y), 0 outside (a refinement region's reference taken from the page, 7.4.7.5).
     fn area(&self, x: i64, y: i64, w: usize, h: usize, m: &Meter) -> Result<Bitmap, Error> {
         let mut out = Bitmap::new(w, h, 0, m)?;
-        if !m.spend_n(w * h, cost::PLACE) {
-            return Err(Error::TooLarge);
-        }
-        for yy in 0..h {
-            for xx in 0..w {
-                out.data[yy * w + xx] = self.get((x + xx as i64) as isize, (y + yy as i64) as isize) as u8;
-            }
-        }
+        out.compose(self, -x, -y, 0, m)?;
         Ok(out)
     }
 
     /// Draw `src` at (x, y) with combination operator `op` (0 OR, 1 AND, 2 XOR, 3 XNOR, 4 REPLACE).
-    /// Only the part of it that lands here is walked, and paid for.
+    /// Only the part of it that lands here is walked, and paid for: eight pixels at a time.
     fn compose(&mut self, src: &Bitmap, x: i64, y: i64, op: u8, m: &Meter) -> Result<(), Error> {
         // The source's first and one-past-last column (row) that lie on `len` columns from `at` on.
         let clip = |at: i64, n: usize, len: usize| {
@@ -129,24 +131,47 @@ impl Bitmap {
         if x0 == x1 || y0 == y1 {
             return Ok(());
         }
-        if !m.spend_n((x1 - x0) * (y1 - y0), cost::PLACE) {
+        // The columns here, the bytes they are in, and the pixels of the first and the last that are not ours.
+        let (d0, d1) = ((x + x0 as i64) as usize, (x + x1 as i64) as usize);
+        let (b0, b1) = (d0 / 8, (d1 - 1) / 8);
+        if !m.spend_n((b1 - b0 + 4) * (y1 - y0), cost::PLACE) {
             return Err(Error::TooLarge);
         }
+        let stride = self.stride();
+        // Source column of bit 7 of byte `b0`: it may be up to 7 before the source's first.
+        let lead = x0 as isize - (d0 % 8) as isize;
+        let (skip, shift) = (lead.div_euclid(8), lead.rem_euclid(8) as u32);
         for sy in y0..y1 {
-            let at = (y + sy as i64) as usize * self.w + (x + x0 as i64) as usize;
-            let from = &src.data[sy * src.w + x0..sy * src.w + x1];
-            for (d, &s) in self.data[at..at + (x1 - x0)].iter_mut().zip(from) {
-                *d = match op {
+            let from = src.row(sy);
+            let at = |i: isize| if i < 0 { 0 } else { from.get(i as usize).copied().unwrap_or(0) as u32 };
+            let to = &mut self.data[(y + sy as i64) as usize * stride + b0..][..b1 - b0 + 1];
+            for (i, d) in to.iter_mut().enumerate() {
+                let k = skip + i as isize;
+                let s = ((at(k) << 8 | at(k + 1)) >> (8 - shift)) as u8;
+                let mut mask = 0xFFu8;
+                if i == 0 {
+                    mask &= 0xFF >> (d0 % 8);
+                }
+                if i == b1 - b0 {
+                    mask &= last_mask(d1);
+                }
+                let v = match op {
                     0 => *d | s,
                     1 => *d & s,
                     2 => *d ^ s,
-                    3 => 1 ^ (*d ^ s),
+                    3 => !(*d ^ s),
                     _ => s,
                 };
+                *d = *d & !mask | v & mask;
             }
         }
         Ok(())
     }
+}
+
+/// The bits of a row's last byte that are pixels, the row `w` wide.
+fn last_mask(w: usize) -> u8 {
+    0xFF << ((8 - w % 8) % 8)
 }
 
 const BAD: Error = Error::Syntax("JBIG2Decode segment", 0);
@@ -238,97 +263,109 @@ struct Generic {
 /// TPGDON's pseudo-pixel context, per template (6.2.5.7 Figures 8-11).
 const SLTP: [usize; 4] = [0x9B25, 0x0795, 0x00E5, 0x0195];
 
-/// 6.2.5.7, arithmetic: the context of every pixel in the standard bit order (6.2.5.3 Figures 3-6). A pixel set in
-/// `skip` (USESKIP, the halftone grey planes) is 0 and not decoded.
+/// Where a template's context comes from (6.2.5.3 Figures 3-6): so many pixels of the row being decoded, left of this one;
+/// from the row above, `n1` pixels ending `r1` to the right of it; from the one above that, `n2` ending at `r2`; each group
+/// above the last in the context's bits. The AT pixels, at their nominal places, lie inside those runs.
+struct Template {
+    n0: u32,
+    r1: usize,
+    n1: u32,
+    r2: usize,
+    n2: u32,
+    /// Each AT pixel's context bit and nominal place.
+    at: &'static [(u32, (i32, i32))],
+}
+
+const TEMPLATES: [Template; 4] = [
+    Template { n0: 4, r1: 3, n1: 7, r2: 2, n2: 5, at: &[(4, (3, -1)), (10, (-3, -1)), (11, (2, -2)), (15, (-2, -2))] },
+    Template { n0: 3, r1: 3, n1: 6, r2: 2, n2: 4, at: &[(3, (3, -1))] },
+    Template { n0: 2, r1: 2, n1: 5, r2: 1, n2: 3, at: &[(2, (2, -1))] },
+    Template { n0: 4, r1: 2, n1: 6, r2: 0, n2: 0, at: &[(4, (2, -1))] },
+];
+
+/// 6.2.5.7, arithmetic: the context of every pixel in the standard bit order (6.2.5.3 Figures 3-6), slid along the rows. An
+/// AT pixel away from its nominal place is looked up. A pixel set in `skip` (USESKIP, the halftone grey planes) is 0 and
+/// not decoded.
 #[allow(clippy::too_many_arguments)]
 fn generic(dec: &mut MqDecoder, cx: &mut [u8], w: usize, h: usize, g: &Generic, skip: Option<&Bitmap>, m: &Meter) -> Result<Bitmap, Error> {
     let mut bm = Bitmap::new(w, h, 0, m)?;
-    let at = g.at.map(|(x, y)| (x as isize, y as isize));
+    let t = &TEMPLATES[g.template as usize & 3];
+    let away: Vec<(u32, isize, isize)> =
+        t.at.iter().zip(&g.at).filter(|((_, nominal), at)| nominal != *at).map(|(&(bit, _), &(x, y))| (bit, x as isize, y as isize)).collect();
+    let keep = away.iter().fold(u32::MAX, |k, a| k & !(1 << a.0));
+    let stride = bm.stride();
+    let (m0, m1, m2) = ((1u32 << t.n0) - 1, (1u32 << t.n1) - 1, (1u32 << t.n2) - 1);
+    let none = [0u8; 0];
     let mut ltp = 0u8;
+    let mut read = dec.position();
     for y in 0..h {
-        let yi = y as isize;
-        if !m.spend(cost::PIXEL) {
+        // The row before this one, by what the coder took in for it.
+        let now = dec.position();
+        if !m.spend(cost::PIXEL * 4 + (now - read) as u64 * cost::CODED) {
             return Err(Error::TooLarge);
         }
+        read = now;
         if g.tpgdon {
             ltp ^= dec.decode(&mut cx[SLTP[g.template as usize & 3]]);
             if ltp == 1 {
                 if y > 0 {
-                    bm.data.copy_within((y - 1) * w..y * w, y * w);
+                    bm.data.copy_within((y - 1) * stride..y * stride, y * stride);
                 }
                 continue;
             }
         }
-        if !m.spend_n(w, cost::PIXEL) {
+        if !m.spend_n(w, cost::PIXEL + 3 * away.len() as u64) {
             return Err(Error::TooLarge);
         }
-        for x in 0..w {
-            if skip.is_some_and(|s| s.data[y * w + x] != 0) {
-                continue;
+        if away.is_empty() && skip.is_none() {
+            let (done, rest) = bm.data.split_at_mut(y * stride);
+            let up = |n: usize| if y >= n { &done[(y - n) * stride..(y - n + 1) * stride] } else { &none[..] };
+            let (above, above2) = (up(1), up(2));
+            let bit = |r: &[u8], x: usize| r.get(x / 8).map_or(0, |&b| (b >> (7 - x % 8)) as u32 & 1);
+            // What lies right of column 0 already.
+            let mut c1 = (0..t.r1).fold(0, |c, x| c << 1 | bit(above, x));
+            let mut c2 = (0..t.r2).fold(0, |c, x| c << 1 | bit(above2, x));
+            let mut c0 = 0u32;
+            for (b, out) in rest[..stride].iter_mut().enumerate() {
+                let n = (w - b * 8).min(8);
+                let mut v = 0u8;
+                for k in 0..n {
+                    let x = b * 8 + k;
+                    c1 = (c1 << 1 | bit(above, x + t.r1)) & m1;
+                    c2 = (c2 << 1 | bit(above2, x + t.r2)) & m2;
+                    let c = c0 | c1 << t.n0 | c2 << (t.n0 + t.n1);
+                    let p = dec.decode(&mut cx[c as usize]);
+                    c0 = (c0 << 1 | p as u32) & m0;
+                    v = v << 1 | p;
+                }
+                *out = v << (8 - n);
             }
+            continue;
+        }
+        let yi = y as isize;
+        let (mut c0, mut c1, mut c2) = (0u32, 0u32, 0u32);
+        for x in 0..t.r1 {
+            c1 = c1 << 1 | bm.get(x as isize, yi - 1);
+        }
+        for x in 0..t.r2 {
+            c2 = c2 << 1 | bm.get(x as isize, yi - 2);
+        }
+        for x in 0..w {
             let xi = x as isize;
-            let p = |dx: isize, dy: isize| bm.get(xi + dx, yi + dy);
-            let c = match g.template {
-                0 => {
-                    p(-1, 0)
-                        | p(-2, 0) << 1
-                        | p(-3, 0) << 2
-                        | p(-4, 0) << 3
-                        | p(at[0].0, at[0].1) << 4
-                        | p(2, -1) << 5
-                        | p(1, -1) << 6
-                        | p(0, -1) << 7
-                        | p(-1, -1) << 8
-                        | p(-2, -1) << 9
-                        | p(at[1].0, at[1].1) << 10
-                        | p(at[2].0, at[2].1) << 11
-                        | p(1, -2) << 12
-                        | p(0, -2) << 13
-                        | p(-1, -2) << 14
-                        | p(at[3].0, at[3].1) << 15
+            c1 = (c1 << 1 | bm.get(xi + t.r1 as isize, yi - 1)) & m1;
+            c2 = (c2 << 1 | bm.get(xi + t.r2 as isize, yi - 2)) & m2;
+            let mut p = 0;
+            if skip.is_none_or(|s| s.get(xi, yi) == 0) {
+                let mut c = (c0 | c1 << t.n0 | c2 << (t.n0 + t.n1)) & keep;
+                for &(bit, dx, dy) in &away {
+                    c |= bm.get(xi + dx, yi + dy) << bit;
                 }
-                1 => {
-                    p(-1, 0)
-                        | p(-2, 0) << 1
-                        | p(-3, 0) << 2
-                        | p(at[0].0, at[0].1) << 3
-                        | p(2, -1) << 4
-                        | p(1, -1) << 5
-                        | p(0, -1) << 6
-                        | p(-1, -1) << 7
-                        | p(-2, -1) << 8
-                        | p(2, -2) << 9
-                        | p(1, -2) << 10
-                        | p(0, -2) << 11
-                        | p(-1, -2) << 12
+                p = dec.decode(&mut cx[c as usize]);
+                if p != 0 {
+                    bm.set(x, y);
                 }
-                2 => {
-                    p(-1, 0)
-                        | p(-2, 0) << 1
-                        | p(at[0].0, at[0].1) << 2
-                        | p(1, -1) << 3
-                        | p(0, -1) << 4
-                        | p(-1, -1) << 5
-                        | p(-2, -1) << 6
-                        | p(1, -2) << 7
-                        | p(0, -2) << 8
-                        | p(-1, -2) << 9
-                }
-                _ => {
-                    p(-1, 0)
-                        | p(-2, 0) << 1
-                        | p(-3, 0) << 2
-                        | p(-4, 0) << 3
-                        | p(at[0].0, at[0].1) << 4
-                        | p(1, -1) << 5
-                        | p(0, -1) << 6
-                        | p(-1, -1) << 7
-                        | p(-2, -1) << 8
-                        | p(-3, -1) << 9
-                }
-            };
-            let v = dec.decode(&mut cx[c as usize]);
-            bm.data[y * w + x] = v;
+            }
+            c0 = (c0 << 1 | p as u32) & m0;
         }
     }
     Ok(bm)
@@ -872,21 +909,30 @@ fn text_decode(c: &mut Coder, grcx: &mut [u8], p: &TextParams, syms: &[Rc<Bitmap
 /// Packed MSB-first rows (each padded to a byte) as a bitmap.
 fn unpack(bits: &[u8], w: usize, h: usize, m: &Meter) -> Result<Bitmap, Error> {
     let mut bm = Bitmap::new(w, h, 0, m)?;
-    if !m.spend_n(w * h, cost::PLACE) {
-        return Err(Error::TooLarge);
-    }
-    let row = w.div_ceil(8);
-    for y in 0..h {
-        for x in 0..w {
-            bm.data[y * w + x] = (bits[y * row + x / 8] >> (7 - x % 8)) & 1;
-        }
+    let n = bm.data.len();
+    bm.data.copy_from_slice(bits.get(..n).ok_or(BAD)?);
+    let s = bm.stride();
+    if s > 0 {
+        bm.data.chunks_exact_mut(s).for_each(|r| r[s - 1] &= last_mask(w));
     }
     Ok(bm)
 }
 
-/// An MMR bitmap (6.2.6) through the one fax decoder.
+/// An MMR bitmap (6.2.6) through the one fax decoder, row by row; rows that do not come are white.
 fn mmr_bitmap(data: &[u8], w: usize, h: usize, m: &Meter) -> Result<Bitmap, Error> {
-    unpack(&ccitt::mmr(data, w, h, m)?, w, h, m)
+    let mut bm = Bitmap::new(w, h, 0, m)?;
+    let s = bm.stride();
+    if h == 0 || s == 0 {
+        return Ok(bm);
+    }
+    let p = ccitt::Params { k: -1, columns: w, rows: h, black_is_1: true, ..ccitt::Params::default() };
+    let mut y = 0;
+    ccitt::rows_in(data, &p, m, &mut |r| {
+        bm.data[y * s..(y + 1) * s].copy_from_slice(r);
+        y += 1;
+        y < h
+    })?;
+    Ok(bm)
 }
 
 /// A generic region segment's bitmap (7.4.6); `rows` is the row count closing a region of unknown length (7.2.7).
@@ -910,22 +956,21 @@ fn generic_region(b: &[u8], rows: Option<u32>, m: &Meter) -> Result<Bitmap, Erro
     generic(&mut dec, &mut cx, w, h, &Generic { template, tpgdon: f & 8 != 0, at }, None, m)
 }
 
-/// Undo JBIG2Decode: the page bitmap (1 = black). `globals` is the decoded /JBIG2Globals stream.
-pub fn decode(data: &[u8], globals: Option<&[u8]>) -> Result<Bitmap, Error> {
-    decode_in(data, globals, &Meter::owned(Budget::DEFAULT.draw))
-}
-
-/// [`decode`], paid for by `m`: when that runs out, the page as far as it was drawn. Nothing stays held.
+/// Undo JBIG2Decode: the page bitmap (1 = black). `globals` is the decoded /JBIG2Globals stream. Paid for by `m`: when that runs out, the page as far as it was drawn. Nothing stays held.
 pub fn decode_in(data: &[u8], globals: Option<&[u8]>, m: &Meter) -> Result<Bitmap, Error> {
     let mark = m.held();
-    let mut page = None;
-    let r = draw(data, globals, &mut page, m);
-    m.release_to(mark);
+    let (mut page, mut blank) = (None, None);
+    let r = draw(data, globals, &mut page, &mut blank, m);
     match r {
         Err(Error::TooLarge) if page.is_some() => {}
         r => r?,
     }
-    page.ok_or(Error::Syntax("JBIG2 page information missing", 0))
+    let page = match blank {
+        Some((w, h)) => Bitmap::new(w, h, 0, m).map(Some),
+        None => Ok(page),
+    };
+    m.release_to(mark);
+    page?.ok_or(Error::Syntax("JBIG2 page information missing", 0))
 }
 
 /// The symbols (or tables) the segments `refs` name left behind, shared, not copied: a segment may name one a million times.
@@ -943,7 +988,9 @@ fn gather<'a, T: 'a>(refs: &[u32], find: impl Fn(u32) -> Option<&'a [Rc<T>]>, m:
 /// The most symbols one segment refers to.
 const MAX_REFERRED: usize = 1 << 20;
 
-fn draw(data: &[u8], globals: Option<&[u8]>, page: &mut Option<Bitmap>, m: &Meter) -> Result<(), Error> {
+/// `blank`: a page of that size nothing was drawn on yet. A scan is one region as large as its page: that region becomes the
+/// page, and the two are not held side by side.
+fn draw(data: &[u8], globals: Option<&[u8]>, page: &mut Option<Bitmap>, blank: &mut Option<(usize, usize)>, m: &Meter) -> Result<(), Error> {
     let mut segs = match globals {
         Some(g) => segments(g, m)?,
         None => Vec::new(),
@@ -980,7 +1027,7 @@ fn draw(data: &[u8], globals: Option<&[u8]>, page: &mut Option<Bitmap>, m: &Mete
                         // 7.4.7.5: the referred intermediate region, else the page's area under the region.
                         let reference = match s.refs.iter().find_map(|r| inter.remove(r)) {
                             Some(r) => r,
-                            None => page.as_ref().ok_or(Error::Syntax("JBIG2 region before page information", 0))?.area(x, y, w, h, m)?,
+                            None => under(page, blank, m)?.as_ref().ok_or(Error::Syntax("JBIG2 region before page information", 0))?.area(x, y, w, h, m)?,
                         };
                         let bm = refine::region(s.data, &reference, m)?;
                         reference.done(m);
@@ -993,7 +1040,12 @@ fn draw(data: &[u8], globals: Option<&[u8]>, page: &mut Option<Bitmap>, m: &Mete
                     }
                     continue;
                 }
-                let pg = page.as_mut().ok_or(Error::Syntax("JBIG2 region before page information", 0))?;
+                if (x, y) == (0, 0) && matches!(op, 0 | 2 | 4) && *blank == Some((bm.w, bm.h)) {
+                    *blank = None;
+                    *page = Some(bm);
+                    continue;
+                }
+                let pg = under(page, blank, m)?.as_mut().ok_or(Error::Syntax("JBIG2 region before page information", 0))?;
                 if striped && y as usize + bm.h > pg.h {
                     grow(pg, y as usize + bm.h, page_def, m)?;
                 }
@@ -1012,7 +1064,14 @@ fn draw(data: &[u8], globals: Option<&[u8]>, page: &mut Option<Bitmap>, m: &Mete
                 let def = (byte(s.data, 16)? >> 2) & 1;
                 striped = h == u32::MAX;
                 page_def = def;
-                *page = None;
+                if let Some(old) = page.take() {
+                    old.done(m);
+                }
+                *blank = None;
+                if !striped && def == 0 {
+                    *blank = Some((w, h as usize));
+                    continue;
+                }
                 *page = Some(Bitmap::new(w, if striped { 0 } else { h as usize }, def, m)?);
             }
             50 => {
@@ -1030,9 +1089,17 @@ fn draw(data: &[u8], globals: Option<&[u8]>, page: &mut Option<Bitmap>, m: &Mete
     Ok(())
 }
 
+/// The page, its pixels made now if there were none yet.
+fn under<'p>(page: &'p mut Option<Bitmap>, blank: &mut Option<(usize, usize)>, m: &Meter) -> Result<&'p mut Option<Bitmap>, Error> {
+    if let Some((w, h)) = blank.take() {
+        *page = Some(Bitmap::new(w, h, 0, m)?);
+    }
+    Ok(page)
+}
+
 /// A striped page (height 0xFFFFFFFF) grows to `h` rows of its default pixel.
 fn grow(pg: &mut Bitmap, h: usize, def: u8, m: &Meter) -> Result<(), Error> {
-    let n = pg.w.saturating_mul(h);
+    let n = pg.stride().saturating_mul(h);
     if h > 1 << 20 || n > MAX_DECODED {
         return Err(Error::TooLarge);
     }
@@ -1040,8 +1107,12 @@ fn grow(pg: &mut Bitmap, h: usize, def: u8, m: &Meter) -> Result<(), Error> {
     if !m.spend_n(more, 1) || !m.grow_beside(&mut pg.data, more, 0) || !m.hold(more) {
         return Err(Error::TooLarge);
     }
-    pg.data.resize(pg.w * h, def);
+    let from = pg.h;
+    pg.data.resize(n, 0);
     pg.h = h;
+    if def != 0 {
+        pg.blacken(from);
+    }
     Ok(())
 }
 

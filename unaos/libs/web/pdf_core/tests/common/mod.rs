@@ -5,6 +5,7 @@
 //! + object-stream file, or as a hybrid (/XRefStm); plus incremental updates. PDF2 / PDF3 reuse it.
 #![allow(dead_code)]
 
+pub mod fax;
 pub mod mq;
 
 use std::collections::BTreeMap;
@@ -343,4 +344,67 @@ pub fn annot_pdf(catalog_extra: &str, pages: &[(&str, &str)], extra: &[(u32, &st
         };
     }
     b.classic()
+}
+
+/// One page with one of nearly everything this crate reads and draws.
+pub fn everything() -> PdfBuilder {
+    let mut b = PdfBuilder::new(1);
+    b.obj(1, "<</Type/Catalog/Pages 2 0 R/Outlines 7 0 R/Names<</Dests<</Names[(a)[3 0 R/XYZ 1 2 3]]>>>>/AcroForm<</Fields[8 0 R]/DA(/Helv 9 Tf 0 g)>>>>")
+        .obj(2, "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 60 60]>>")
+        .obj(3, "<</Type/Page/Parent 2 0 R/Contents 4 0 R/Rotate 90/Annots[8 0 R 9 0 R]/Resources<</Font<</f 5 0 R>>/XObject<</a 6 0 R>>/ExtGState<</g<</ca .5/BM/Screen/D[[3 1]0]>>>>/ColorSpace<</s[/Separation/x/DeviceCMYK<</FunctionType 2/N 1/Domain[0 1]/C0[0 0 0 0]/C1[1 0 1 0]>>]/i[/Indexed/DeviceRGB 1<ff000000ff00>]>>/Shading<</h<</ShadingType 3/ColorSpace/DeviceRGB/Coords[0 0 1 9 9 20]/Function<</FunctionType 2/N 1/Domain[0 1]/C0[0 0 0]/C1[1 0 1]>>>>>>/Pattern<</p<</PatternType 2/Shading<</ShadingType 2/ColorSpace/DeviceGray/Coords[0 0 9 9]/Function<</FunctionType 3/Domain[0 1]/Functions[<</FunctionType 2/N 2/Domain[0 1]>><</FunctionType 2/N 1/Domain[0 1]>>]/Bounds[.5]/Encode[0 1 1 0]>>>>>>>>>>>>")
+        .stream(4, "", b"q 1 0 0 1 5 5 cm 0 0 30 30 re W n /g gs /s cs .5 scn 0 0 40 40 re B Q 2 w [3 1] 0 d 1 j 5 5 m 50 9 20 50 9 50 c s /Pattern cs /p scn 9 9 20 20 re f* /h sh BT /f 12 Tf 1 0 0 1 5 30 Tm (Ab) Tj [(a) -200 <62>] TJ 7 Tr (b) Tj ET q 20 0 0 20 30 30 cm /a Do Q BI /W 2 /H 2 /BPC 1 /CS /G /F /AHx ID 80 40> EI")
+        .obj(5, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/FirstChar 97/Widths[500 600]/ToUnicode 10 0 R/Encoding<</BaseEncoding/WinAnsiEncoding/Differences[65/uni0041/B_b]>>>>")
+        .stream(6, "/Subtype/Image/Width 4/Height 2/BitsPerComponent 2/ColorSpace[/Indexed/DeviceRGB 3<000000ff000000ff000000ff>]/Decode[0 3]/SMask 11 0 R", b"\x1B\xE4")
+        .obj(7, "<</First 12 0 R/Last 12 0 R/Count 1>>")
+        .obj(8, "<</Subtype/Widget/FT/Tx/T(a)/V(x)/Rect[1 1 30 9]/F 4>>")
+        .obj(9, "<</Subtype/Link/Rect[1 1 30 9]/A<</S/URI/URI(http://a)>>/AP<</N<</On 6 0 R>>>>/AS/On>>")
+        .stream(10, "", b"1 begincodespacerange <00><ff> endcodespacerange 1 beginbfrange <61><63><0041> endbfrange 1 beginbfchar <64><00410042> endbfchar")
+        .stream(11, "/Subtype/Image/Width 2/Height 1/BitsPerComponent 8/ColorSpace/DeviceGray/Filter/RunLengthDecode", b"\x01\x80\xFF\x80")
+        .obj(12, "<</Title(a)/Parent 7 0 R/Dest(a)>>");
+    b
+}
+
+/// The readers under a hosted program's budget: these tests are of what they read. `tests/budget.rs` is of what it costs.
+pub mod host {
+    use pdf_core::budget::Meter;
+    use pdf_core::filters::{self, Decoded, ccitt, jbig2, jpx};
+    use pdf_core::object::{Object, Stream};
+    use pdf_core::{Budget, Document, Error};
+
+    pub fn meter() -> Meter {
+        Meter::owned(Budget::for_host().draw)
+    }
+    pub fn parse(b: &[u8]) -> Result<Document, Error> {
+        Document::parse(b, &Budget::for_host())
+    }
+    pub fn parse_with_password(b: &[u8], password: &[u8]) -> Result<Document, Error> {
+        Document::parse_within(b, password, &Budget::for_host())
+    }
+    pub fn decode(s: &Stream, resolve: &dyn Fn(&Object) -> Object) -> Result<Decoded, Error> {
+        filters::decode_in(s, resolve, pdf_core::MAX_DECODED, &meter())
+    }
+    pub fn flate(d: &[u8]) -> Result<Vec<u8>, Error> {
+        filters::flate(d, &meter())
+    }
+    pub fn lzw(d: &[u8], early: bool) -> Result<Vec<u8>, Error> {
+        filters::lzw(d, early, &meter())
+    }
+    pub fn ascii_hex(d: &[u8]) -> Result<Vec<u8>, Error> {
+        filters::ascii_hex(d, &meter())
+    }
+    pub fn ascii85(d: &[u8]) -> Result<Vec<u8>, Error> {
+        filters::ascii85(d, &meter())
+    }
+    pub fn run_length(d: &[u8]) -> Result<Vec<u8>, Error> {
+        filters::run_length(d, &meter())
+    }
+    pub fn fax(d: &[u8], p: &ccitt::Params) -> Result<Vec<u8>, Error> {
+        ccitt::decode_in(d, p, &meter())
+    }
+    pub fn jbig2(d: &[u8], globals: Option<&[u8]>) -> Result<jbig2::Bitmap, Error> {
+        jbig2::decode_in(d, globals, &meter())
+    }
+    pub fn jpx(d: &[u8]) -> Result<jpx::Image, Error> {
+        jpx::decode_in(d, &meter())
+    }
 }

@@ -64,11 +64,28 @@ pub enum CidToGid {
     Map(Vec<u16>),
 }
 
-/// A Type 3 font's glyph procedures.
+/// A Type 3 font's glyph procedures, sorted by name: a code's is looked for in a few steps.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Type3 {
-    pub char_procs: Dict,
+    char_procs: Dict,
     pub resources: Rc<Dict>,
+}
+
+impl Type3 {
+    fn new(doc: &Document, mut procs: Dict, resources: Dict) -> Type3 {
+        let n = procs.len() as u64;
+        if doc.pay(n * u64::from(n.checked_ilog2().unwrap_or(0) + 1) * cost::KEY) {
+            procs.0.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        } else {
+            procs = Dict::new();
+        }
+        Type3 { char_procs: procs, resources: Rc::new(resources) }
+    }
+
+    pub fn proc_(&self, name: &[u8]) -> Option<&Object> {
+        let v = &self.char_procs.0;
+        v.binary_search_by(|e| e.0.as_slice().cmp(name)).ok().map(|i| &v[i].1)
+    }
 }
 
 /// A font resource, read.
@@ -132,6 +149,15 @@ fn stream_data(doc: &Document, o: Option<&Object>) -> Option<(Dict, Vec<u8>)> {
     }
 }
 
+/// `n` values, or none when there is no room for them.
+fn listed<T>(doc: &Document, n: usize, values: impl Iterator<Item = T>) -> Vec<T> {
+    let mut v = doc.meter().list(n).unwrap_or_default();
+    if v.capacity() >= n {
+        v.extend(values.take(n));
+    }
+    v
+}
+
 fn matrix(doc: &Document, d: &Dict, key: &[u8]) -> Option<Matrix> {
     let a = array(doc, d, key);
     if a.len() != 6 {
@@ -159,6 +185,9 @@ fn cid_widths(doc: &Document, a: &[Object]) -> Vec<(u32, u32, f64)> {
                     // CIDs end at 65535; a list running past the end of the numbers says nothing.
                     let Some(cid) = first.checked_add(k as u32) else { break };
                     if let Some(w) = num(doc, w) {
+                        if !doc.meter().grow(&mut out, 1) {
+                            return out;
+                        }
                         out.push((cid, cid, w));
                     }
                 }
@@ -166,6 +195,9 @@ fn cid_widths(doc: &Document, a: &[Object]) -> Vec<(u32, u32, f64)> {
             }
             o => {
                 let (Some(last), Some(w)) = (o.as_f64(), a.get(i + 2).and_then(|x| num(doc, x))) else { break };
+                if !doc.meter().grow(&mut out, 1) {
+                    return out;
+                }
                 out.push((first, last as u32, w));
                 i += 3;
             }
@@ -249,13 +281,13 @@ impl<'f> PdfFont<'f> {
             f.widths.cid = cid_widths(doc, &w);
             f.widths.missing = desc_font.get(b"DW").and_then(|o| num(doc, o)).unwrap_or(1000.0);
             if let Some((_, data)) = stream_data(doc, desc_font.get(b"CIDToGIDMap")) {
-                f.cid_to_gid = CidToGid::Map(data.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect());
+                f.cid_to_gid = CidToGid::Map(listed(doc, data.len() / 2, data.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]]))));
             }
         } else {
             let w = array(doc, d, b"Widths");
             f.widths.present = !w.is_empty();
             f.widths.first = d.int(b"FirstChar").and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
-            f.widths.widths = w.iter().map(|o| num(doc, o).unwrap_or(0.0)).collect();
+            f.widths.widths = listed(doc, w.len(), w.iter().map(|o| num(doc, o).unwrap_or(0.0)));
             f.widths.missing = descriptor.get(b"MissingWidth").and_then(|o| num(doc, o)).unwrap_or(0.0);
         }
 
@@ -264,10 +296,11 @@ impl<'f> PdfFont<'f> {
             if let Some(m) = matrix(doc, d, b"FontMatrix") {
                 f.font_matrix = m;
             }
-            f.type3 = Some(Type3 {
-                char_procs: get_dict(doc, d, b"CharProcs").unwrap_or_default(),
-                resources: Rc::new(get_dict(doc, d, b"Resources").unwrap_or_default()),
-            });
+            f.type3 = Some(Type3::new(
+                doc,
+                get_dict(doc, d, b"CharProcs").unwrap_or_default(),
+                get_dict(doc, d, b"Resources").unwrap_or_default(),
+            ));
             let mut enc = Encoding::empty();
             if let Some(e) = get_dict(doc, d, b"Encoding") {
                 enc.apply_differences(doc, &array(doc, &e, b"Differences"));
@@ -368,6 +401,10 @@ impl<'f> PdfFont<'f> {
             if !doc.meter().room(n as usize * if cid_keyed { 8 } else { 80 }) || !doc.pay(n * (cost::NODE + n / 2)) {
                 return;
             }
+            let fits = if cid_keyed { cids.try_reserve_exact(n as usize).is_ok() } else { names.try_reserve_exact(n as usize).is_ok() };
+            if !fits {
+                return;
+            }
             for g in 0..n as u16 {
                 if cid_keyed {
                     if let Some(cid) = c.glyph_sid(g) {
@@ -401,9 +438,9 @@ impl<'f> PdfFont<'f> {
             }
             _ => {}
         }
-        names.sort();
+        names.sort_unstable();
         names.dedup_by(|a, b| a.0 == b.0);
-        cids.sort();
+        cids.sort_unstable();
         cids.dedup_by(|a, b| a.0 == b.0);
         self.cff_names = names;
         self.cff_cids = cids;

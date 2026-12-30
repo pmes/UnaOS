@@ -3,13 +3,13 @@
 //
 //! SIZEREAD (LEDGER SR2073): a PDF's small pieces against the work they may ask for. The runner is svg_core's
 //! `sizes_kit`. DOCSIZE (SR10655-SR10661) cured them and added the cases of `hostile`, each in a child of its own, under
-//! `Budget::PAGE`: AETHER.ELF's.
+//! `ROOM`: AETHER.ELF's.
 
 #[path = "../../../media/svg_core/tests/sizes_kit/mod.rs"]
 mod sizes_kit;
 mod hostile;
 use hostile::open::open;
-use pdf_core::filters::jbig2;
+use hostile::common;
 use pdf_core::render::TextLog;
 use sizes_kit::within;
 
@@ -74,17 +74,17 @@ fn symbols(n: u32) -> Vec<u8> {
 /// The control: ten placements are drawn.
 #[test]
 fn ten_symbols_are_placed() {
-    within("ten_symbols_are_placed", 20, 64, || symbols(10), |b| assert_eq!(jbig2::decode(b, None).unwrap().w, 1024));
+    within("ten_symbols_are_placed", 20, 64, || symbols(10), |b| assert_eq!(common::host::jbig2(b, None).unwrap().w, 1024));
 }
 
 #[test]
 fn a_text_region_is_held_to_its_bytes() {
     within("a_text_region_is_held_to_its_bytes", 10, 64, || symbols(u32::MAX), |b| {
-        let _ = jbig2::decode(b, None);
+        let _ = common::host::jbig2(b, None);
     });
 }
 
-/// The heap a case may use: `Budget::PAGE`'s 26 MiB and its page list, the file held twice, and what the caller makes of it.
+/// The heap a case may use: `ROOM`'s 26 MiB and its page list, the file held twice, and what the caller makes of it.
 const MIB: usize = 48;
 
 fn case(name: &'static str) {
@@ -100,6 +100,11 @@ macro_rules! cases {
 cases! {
     a_dictionary_of_many_keys
     pages_that_share_their_contents
+    a_length_that_names_a_string
+    an_inline_length_that_names_a_string
+    blocks_of_nothing
+    a_category_that_is_not_there
+    procedures_past_counting
     a_bomb_in_a_bomb
     a_run_length_bomb
     an_lzw_bomb

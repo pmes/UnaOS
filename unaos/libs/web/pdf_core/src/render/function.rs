@@ -118,9 +118,9 @@ impl Function {
         match self {
             Function::Sampled { domain, range, bps, samples, .. } => {
                 let (m, n) = (domain.len() / 2, range.len() / 2);
-                (own + samples.len() + 16 * (domain.len() + range.len()) * 2, cost::EVAL + (1u64 << m) * (10 * m as u64 + n as u64 * (10 + 2 * *bps as u64)))
+                (own + samples.len() + 16 * (domain.len() + range.len()) * 2, cost::EVAL + (1u64 << m) * (4 * m as u64 + n as u64 * (4 + *bps as u64)))
             }
-            Function::Exponential { c0, .. } => (own + 32 * c0.len(), 3 * cost::EVAL + 10 * c0.len() as u64),
+            Function::Exponential { c0, .. } => (own + 32 * c0.len(), 8 * cost::EVAL + 10 * c0.len() as u64),
             Function::Stitching { functions, bounds, .. } => {
                 let (b, _, max) = many(functions);
                 (own + b + 24 * bounds.len(), 2 * cost::EVAL + bounds.len() as u64 + max)

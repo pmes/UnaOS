@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::budget::{Meter, NODE_BYTES, cost};
-use crate::lexer::{Lexer, Token, find};
+use crate::lexer::{Lexer, Token, find, word_at};
 use crate::{Error, MAX_DEPTH};
 
 /// An indirect reference `num gen R` (§7.3.10).
@@ -391,10 +391,7 @@ fn parse_indirect_at(mut lx: Lexer<'_>, len_of: &mut dyn FnMut(Ref) -> Option<i6
     if let Some(len) = declared {
         if len >= 0 && (len as u64) <= (buf.len() - start) as u64 {
             let e = start + len as usize;
-            let mut after = Lexer::at(buf, e);
-            if after.next() == Some(Token::Keyword(b"endstream")) {
-                end = Some(e);
-            }
+            end = word_at(buf, e, b"endstream").map(|_| e);
         }
     }
     let end = match end {

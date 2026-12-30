@@ -946,8 +946,7 @@ fn pdf_date(t: i64) -> Vec<u8> {
 
 /// A new invisible signature widget (merged field) on `req.page`, appended to that page's /Annots.
 fn sign_widget(doc: &Document, edit: &mut Edit<'_>, req: &SignRequest<'_>, sig_ref: Ref) -> Result<Ref, Error> {
-    let pages = doc.pages()?;
-    let page = pages.get(req.page).and_then(|p| p.obj).ok_or(Error::Unsupported("page"))?;
+    let page = doc.page_refs()?.get(req.page).copied().flatten().ok_or(Error::Unsupported("page"))?;
     let mut w = Dict::new();
     w.insert(b"Type".to_vec(), Object::Name(b"Annot".to_vec()));
     w.insert(b"Subtype".to_vec(), Object::Name(b"Widget".to_vec()));

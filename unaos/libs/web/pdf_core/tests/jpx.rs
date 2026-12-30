@@ -21,7 +21,7 @@ mod common;
 
 use common::mq::MqEnc;
 use pdf_core::Error;
-use pdf_core::filters::jpx::{self, Image, Space};
+use pdf_core::filters::jpx::{Image, Space};
 
 fn unhex(s: &str) -> Vec<u8> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
@@ -96,14 +96,14 @@ const OPJ_RGB_12_RLCP: &str = concat!(
 
 #[test]
 fn openjpeg_lossless_known_answers() {
-    let g = jpx::decode(&unhex(OPJ_GREY_12)).unwrap();
+    let g = common::host::jpx(&unhex(OPJ_GREY_12)).unwrap();
     assert_eq!((g.w, g.h, g.comps, g.space), (12, 12, 1, Space::Unknown));
     assert_eq!(g.data, grey12(), "grey, 3 resolutions");
-    let j = jpx::decode(&unhex(OPJ_RGB_12_JP2)).unwrap();
+    let j = common::host::jpx(&unhex(OPJ_RGB_12_JP2)).unwrap();
     assert_eq!((j.w, j.h, j.comps, j.space), (12, 12, 3, Space::Rgb), "JP2 colr enumerated sRGB");
     assert_eq!(j.data, rgb12(), "RGB JP2, RCT, 2 resolutions");
     for (name, hex) in [("RPCL 3 layers", OPJ_RGB_12_RPCL), ("RLCP 2 layers", OPJ_RGB_12_RLCP)] {
-        let i = jpx::decode(&unhex(hex)).unwrap();
+        let i = common::host::jpx(&unhex(hex)).unwrap();
         assert_eq!((i.w, i.h, i.comps), (12, 12, 3), "{name}");
         assert_eq!(i.data, rgb12(), "{name}");
     }
@@ -749,7 +749,7 @@ fn img(w: usize, h: usize, n: usize, f: impl Fn(usize, usize, usize) -> usize) -
 }
 
 fn decoded(cs: &[u8]) -> Image {
-    jpx::decode(cs).unwrap()
+    common::host::jpx(cs).unwrap()
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -866,7 +866,7 @@ fn find(cs: &[u8], m: u16) -> usize {
 #[test]
 fn refusals_by_name() {
     let base = encode(&img(8, 8, 1, |x, y, _| x * 9 + y), &Enc::new(8, 8, 1, 1));
-    let refused = |cs: &[u8]| match jpx::decode(cs) {
+    let refused = |cs: &[u8]| match common::host::jpx(cs) {
         Err(Error::Unsupported(why)) => why,
         other => panic!("not refused by name: {:?}", other.map(|i| (i.w, i.h))),
     };
@@ -904,7 +904,7 @@ fn refusals_by_name() {
     for off in [8, 12, 24, 28] {
         cs[off..off + 4].copy_from_slice(&(1u32 << 20).to_be_bytes());
     }
-    assert_eq!(jpx::decode(&cs).map(|_| ()), Err(Error::TooLarge));
+    assert_eq!(common::host::jpx(&cs).map(|_| ()), Err(Error::TooLarge));
 }
 
 #[test]
@@ -914,12 +914,12 @@ fn truncation_never_panics() {
     let ours = encode(&img(8, 8, 1, |x, y, _| x * 37 + y * 91 + x * y * 13), &e);
     for whole in [unhex(OPJ_RGB_12_JP2), unhex(OPJ_RGB_12_RPCL), ours] {
         for n in 0..whole.len() {
-            let _ = jpx::decode(&whole[..n]);
+            let _ = common::host::jpx(&whole[..n]);
         }
         let mut flipped = whole.clone();
         for i in 0..flipped.len() {
             flipped[i] ^= 0x5A;
-            let _ = jpx::decode(&flipped);
+            let _ = common::host::jpx(&flipped);
             flipped[i] ^= 0x5A;
         }
     }

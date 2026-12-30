@@ -65,6 +65,13 @@ fn take_int(lx: &mut Lexer<'_>) -> Option<u32> {
     }
 }
 
+/// `t` onto a list the file decides the length of; where there is no room it ends.
+fn put<T>(lx: &Lexer<'_>, v: &mut Vec<T>, t: T) {
+    if lx.slot(v) {
+        v.push(t);
+    }
+}
+
 /// The most UTF-16 units one code stands for (Adobe's own limit is 512 bytes).
 const MAX_TEXT: usize = 512;
 
@@ -132,7 +139,7 @@ impl CMap {
                     while let Some(lo) = take_str(&mut lx).filter(|_| lx.node(0)) {
                         let Some(hi) = take_str(&mut lx) else { break };
                         if let (Some((l, n)), Some((h, _))) = (code_of(&lo), code_of(&hi)) {
-                            m.codespace.push((l, h, n));
+                            put(&lx, &mut m.codespace, (l, h, n));
                         }
                     }
                 }
@@ -141,7 +148,7 @@ impl CMap {
                     while let Some(lo) = take_str(&mut lx).filter(|_| lx.node(0)) {
                         let (Some(hi), Some(cid)) = (take_str(&mut lx), take_int(&mut lx)) else { break };
                         if let (Some((l, _)), Some((h, _))) = (code_of(&lo), code_of(&hi)) {
-                            if notdef { m.notdef.push((l, h, cid)) } else { m.cids.push((l, h, cid)) }
+                            if notdef { put(&lx, &mut m.notdef, (l, h, cid)) } else { put(&lx, &mut m.cids, (l, h, cid)) }
                         }
                     }
                 }
@@ -149,7 +156,7 @@ impl CMap {
                     while let Some(c) = take_str(&mut lx).filter(|_| lx.node(0)) {
                         let Some(cid) = take_int(&mut lx) else { break };
                         if let Some((l, _)) = code_of(&c) {
-                            m.cids.push((l, l, cid));
+                            put(&lx, &mut m.cids, (l, l, cid));
                         }
                     }
                 }
@@ -158,11 +165,11 @@ impl CMap {
                         let Some(dst) = lx.next() else { break };
                         let Some((l, _)) = code_of(&c) else { continue };
                         match dst {
-                            Token::Str(d) => m.bf.push((l, l, Dest::Base(utf16(&d)))),
+                            Token::Str(d) => put(&lx, &mut m.bf, (l, l, Dest::Base(utf16(&d)))),
                             // `/name` destinations (glyph names) are rare; read them through the AGL.
                             Token::Name(n) => {
                                 if let Some(s) = super::encoding::agl(&String::from_utf8_lossy(&n)) {
-                                    m.bf.push((l, l, Dest::List(alloc::vec![s])));
+                                    put(&lx, &mut m.bf, (l, l, Dest::List(alloc::vec![s])));
                                 }
                             }
                             _ => {}
@@ -174,16 +181,16 @@ impl CMap {
                         let Some(hi) = take_str(&mut lx) else { break };
                         let (Some((l, _)), Some((h, _))) = (code_of(&lo), code_of(&hi)) else { continue };
                         match lx.next() {
-                            Some(Token::Str(d)) => m.bf.push((l, h, Dest::Base(utf16(&d)))),
+                            Some(Token::Str(d)) => put(&lx, &mut m.bf, (l, h, Dest::Base(utf16(&d)))),
                             Some(Token::ArrayOpen) => {
                                 let mut list = Vec::new();
                                 while let Some(d) = take_str(&mut lx).filter(|d| lx.node(d.len())) {
-                                    list.push(utf16_string(&utf16(&d)));
+                                    put(&lx, &mut list, utf16_string(&utf16(&d)));
                                 }
                                 if matches!(lx.peek(), Some(Token::ArrayClose)) {
                                     lx.next();
                                 }
-                                m.bf.push((l, h, Dest::List(list)));
+                                put(&lx, &mut m.bf, (l, h, Dest::List(list)));
                             }
                             _ => break,
                         }

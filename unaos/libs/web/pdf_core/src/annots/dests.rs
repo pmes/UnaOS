@@ -5,7 +5,6 @@
 //! name tree (§7.9.6), a `<< /D [...] >>` dictionary unwrapped.
 
 use alloc::collections::BTreeSet;
-use alloc::vec::Vec;
 
 use crate::MAX_DEPTH;
 use crate::budget::cost;
@@ -132,7 +131,7 @@ impl Document {
     /// A named destination resolved to its page and view.
     pub fn dest(&self, name: &[u8]) -> Option<Dest> {
         let _turn = self.turn();
-        let refs: Vec<Option<Ref>> = self.pages().ok()?.iter().map(|p| p.obj).collect();
+        let refs = self.page_refs().ok()?;
         resolve(self, &Object::String(name.to_vec()), &refs)
     }
 }

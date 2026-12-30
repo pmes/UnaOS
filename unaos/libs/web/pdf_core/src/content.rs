@@ -9,7 +9,7 @@
 use alloc::vec::Vec;
 
 use crate::budget::{Meter, cost};
-use crate::lexer::{Lexer, Token, find, is_white};
+use crate::lexer::{Lexer, Token, find, is_white, word_at};
 use crate::object::{Dict, Object, parse_from};
 
 /// One operator and its operands.
@@ -101,9 +101,8 @@ fn inline_image(lx: &mut Lexer<'_>) -> Option<Op> {
     if let Some(len) = declared {
         if len >= 0 && (len as u64) <= (buf.len() - start) as u64 {
             let end = start + len as usize;
-            let mut after = Lexer::at(buf, end);
-            if after.next() == Some(Token::Keyword(b"EI")) {
-                lx.pos = after.pos;
+            if let Some(after) = word_at(buf, end, b"EI") {
+                lx.pos = after;
                 return image_op(lx, dict, &buf[start..end]);
             }
         }

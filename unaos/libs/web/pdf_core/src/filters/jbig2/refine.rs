@@ -43,7 +43,7 @@ pub(super) fn refine(
     let a2 = (g.at[1].0 as isize, g.at[1].1 as isize);
     let mut ltp = 0u8;
     for y in 0..h {
-        if !m.spend(cost::PIXEL + w as u64 * cost::PIXEL) {
+        if !m.spend(cost::REFINED + w as u64 * cost::REFINED) {
             return Err(Error::TooLarge);
         }
         if g.tpgron {
@@ -58,7 +58,9 @@ pub(super) fn refine(
             if ltp == 1 {
                 let v = q(0, 0);
                 if (-1..=1).all(|oy| (-1..=1).all(|ox| q(ox, oy) == v)) {
-                    bm.data[y * w + x] = v as u8;
+                    if v != 0 {
+                        bm.set(x, y);
+                    }
                     continue;
                 }
             }
@@ -89,7 +91,9 @@ pub(super) fn refine(
                     | q(-1, 0) << 8
                     | q(0, -1) << 9
             };
-            bm.data[y * w + x] = dec.decode(&mut cx[c as usize]);
+            if dec.decode(&mut cx[c as usize]) != 0 {
+                bm.set(x, y);
+            }
         }
     }
     Ok(bm)

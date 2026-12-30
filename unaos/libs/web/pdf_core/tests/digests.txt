@@ -1,0 +1,46 @@
+fixture 0 72 73617f2a90df956c 73617f2a90df956c
+fixture 0 131 ad4c6826eaafdac5 ad4c6826eaafdac5
+fixture 1 72 30810b85206920a5 30810b85206920a5
+fixture 1 131 9fb6139f5b0a3c63 9fb6139f5b0a3c63
+everything, a table 0 72 f6d328762389e7c9 f6d328762389e7c9
+everything, a table 0 131 170da650f92b6237 170da650f92b6237
+everything, a stream 0 72 f6d328762389e7c9 f6d328762389e7c9
+everything, a stream 0 131 170da650f92b6237 170da650f92b6237
+everything, both 0 72 f6d328762389e7c9 f6d328762389e7c9
+everything, both 0 131 170da650f92b6237 170da650f92b6237
+shadings 0 72 6dcef240ac8e252c 6dcef240ac8e252c
+shadings 0 131 19c215c3ef60b15f TooLarge
+rgb 0 72 d8af277d7a41ca05 21946b4d23479df9
+rgb 0 131 2364b9e6471669ad 2364b9e6471669ad
+cmyk_16 0 72 dfe1e1c255d35831 4b5ba8935d71c0cf
+cmyk_16 0 131 1c5f7cb908d11053 1c5f7cb908d11053
+lab 0 72 453a7963c9cc4d60 5e74837c6814e96c
+lab 0 131 c9ee4c58d8927c7f c9ee4c58d8927c7f
+a_program_a_pixel 0 72 d4137ed2ae5ce2b0 6df358ff8a5e2e42(budget)
+a_program_a_pixel 0 131 88ea63858db0c2e4 fb16a57cf82a59c2(budget)
+flate_rgb 0 72 d512ee4de6b20a05 d512ee4de6b20a05
+flate_rgb 0 131 9c39adeff0c20718 9c39adeff0c20718
+predicted 0 72 7353c84d7353a301 c7ae5a686390a78e
+predicted 0 131 9693ae90e8532178 5bdfa509724f15f7
+masked 0 72 05dfe2c2d42c2f13 5b8dddeb86c0ba0d
+masked 0 131 0366f25a4bfd26b1 6fcc97d18b2e0313
+fax_noise 0 72 fe0ba1f8c4f87142 3e02a2324b0628cf
+fax_noise 0 131 468c7af17e443f9e 612fdf6251c2e150
+fax_white 0 72 a70f27ebc243c7e5 a70f27ebc243c7e5
+fax_white 0 131 9512bf16b37c2755 9512bf16b37c2755
+jbig2_generic 0 72 be238904fb72deb4 ec409e312e87b9e1
+jbig2_generic 0 131 001bfaf407fd4328 2c2ddb7f16c040b9
+jbig2_refined 0 72 447eb2a87b22827a b30cab3e5ad9c778
+jbig2_refined 0 131 efc06fa0b668b622 3c79c10545dc1a2d
+jpx_one_tile 0 72 b357ed09eaaaa555 b357ed09eaaaa555
+jpx_one_tile 0 131 2aac45233fa80dbd 2aac45233fa80dbd
+jpx_many_tiles 0 72 b357ed09eaaaa555 b357ed09eaaaa555
+jpx_many_tiles 0 131 2aac45233fa80dbd 2aac45233fa80dbd
+jpeg_noise 0 72 d83554bbdb80a275(DCTDecode) d83554bbdb80a275(DCTDecode)
+jpeg_noise 0 131 808ae7c14d648eb3(DCTDecode) 808ae7c14d648eb3(DCTDecode)
+jpeg_scans 0 72 d83554bbdb80a275(image too large) d83554bbdb80a275(image too large)
+jpeg_scans 0 131 808ae7c14d648eb3(image too large) 808ae7c14d648eb3(image too large)
+glyphs 0 72 dc6687626d2c8e4d dc6687626d2c8e4d
+glyphs 0 131 7e8431bed0424c09 7e8431bed0424c09
+type_3_glyphs 0 72 6d139b452033e0c5 6d139b452033e0c5
+type_3_glyphs 0 131 83afccb4831afc21 83afccb4831afc21

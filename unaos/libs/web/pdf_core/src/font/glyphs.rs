@@ -278,7 +278,7 @@ fn resolve(e: &Entry<'_>, doc: &Document, face: &Face<'_>, code: u32, cid: u32) 
     let name = || font.encoding.as_ref().and_then(|e| e.name(code as u8));
     if font.kind == FontKind::Type3 {
         return match name() {
-            Some(n) if font.type3.as_ref().is_some_and(|t| t.char_procs.contains(n.as_bytes())) => Glyph::Proc(n.as_bytes().to_vec()),
+            Some(n) if font.type3.as_ref().is_some_and(|t| t.proc_(n.as_bytes()).is_some()) => Glyph::Proc(n.as_bytes().to_vec()),
             _ => Glyph::None,
         };
     }
@@ -397,7 +397,7 @@ impl Entry<'_> {
         if let Some(p) = self.procs.borrow().get(name) {
             return Some(p.clone());
         }
-        let Object::Stream(s) = doc.get(self.font.type3.as_ref()?.char_procs.get(name)?) else { return None };
+        let Object::Stream(s) = doc.get(self.font.type3.as_ref()?.proc_(name)?) else { return None };
         let data = doc.decode(&s).ok()?.data;
         if !self.hold(doc, data.len() + 64) {
             return None;

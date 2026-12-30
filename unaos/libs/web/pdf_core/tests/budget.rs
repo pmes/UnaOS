@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! DOCSIZE (LEDGER SR10655-SR10661): what a document uses is counted, and held to `Budget::PAGE`, AETHER.ELF's. The memory
+//! DOCSIZE (LEDGER SR10655-SR10661): what a document uses is counted, and held to `ROOM`, AETHER.ELF's. The memory
 //! is counted twice: by the crate, and by this binary's allocator, which the crate does not know of.
 
 mod common;
@@ -9,7 +9,9 @@ mod hostile;
 #[path = "../../../media/svg_core/tests/sizes_kit/mod.rs"]
 mod sizes_kit;
 
+use hostile::open::ROOM;
 use pdf_core::font::{Fallback, GlyphSink};
+use pdf_core::budget::{Limits, Meter};
 use pdf_core::render::TextLog;
 use pdf_core::{Budget, Document, Error, Object};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -106,10 +108,10 @@ fn held(name: &str, b: &[u8], budget: Budget, slack: usize) -> usize {
 #[test]
 fn every_hostile_document_stays_within_a_pages_budget() {
     // Those that only the work stops are stopped sooner here: `examples/pdfcost.rs` gives them all of it.
-    let mut less = Budget::PAGE;
-    (less.read.work, less.draw.work) = (Budget::PAGE.read.work / 8, Budget::PAGE.draw.work / 8);
+    let mut less = ROOM;
+    (less.read.work, less.draw.work) = (ROOM.read.work / 8, ROOM.draw.work / 8);
     let heavy = hostile::heavy().into_iter().map(|c| (c, less));
-    for ((name, b), budget) in hostile::cases().into_iter().map(|c| (c, Budget::PAGE)).chain(heavy) {
+    for ((name, b), budget) in hostile::cases().into_iter().map(|c| (c, ROOM)).chain(heavy) {
         let b = b();
         let t = Instant::now();
         let top = held(name, &b, budget, 1 << 20);
@@ -121,14 +123,14 @@ fn every_hostile_document_stays_within_a_pages_budget() {
 #[test]
 fn what_was_drawn_stays() {
     let b = hostile::one("0 0 500 500", "", &format!("0 1 0 rg 0 0 20 500 re f 1 0 0 rg {}", "50 0 400 500 re f ".repeat(60_000)), vec![]);
-    let d = Document::parse_within(&b, b"", &Budget::PAGE).unwrap();
+    let d = Document::parse_within(&b, b"", &ROOM).unwrap();
     let r = d.pages().unwrap()[0].render(&d, 72.0, &mut TextLog::default()).unwrap();
     assert_eq!(r.refused, ["budget"]);
     assert_eq!(r.pixmap.data[..4], [0, 255, 0, 255]);
     assert_eq!(r.pixmap.data[100 * 4..100 * 4 + 4], [255, 0, 0, 255]);
     // The next page has the whole budget again.
     let b = hostile::one("0 0 500 500", "", "0 1 0 rg 0 0 20 500 re f", vec![]);
-    let d = Document::parse_within(&b, b"", &Budget::PAGE).unwrap();
+    let d = Document::parse_within(&b, b"", &ROOM).unwrap();
     for _ in 0..3 {
         let r = d.pages().unwrap()[0].render(&d, 72.0, &mut TextLog::default()).unwrap();
         assert!(r.refused.is_empty() && r.pixmap.data[..4] == [0, 255, 0, 255]);
@@ -139,7 +141,7 @@ fn what_was_drawn_stays() {
 #[test]
 fn a_clip_there_is_no_room_for_hides() {
     let b = hostile::one("0 0 900 900", "", "q 0 0 9 9 re W n 0 0 900 900 re f Q 0 0 9 9 re f", vec![]);
-    let mut small = Budget::PAGE;
+    let mut small = ROOM;
     small.draw.mem = 900 * 900 * 4 + 200_000;
     let d = Document::parse_within(&b, b"", &small).unwrap();
     let r = d.pages().unwrap()[0].render(&d, 72.0, &mut TextLog::default()).unwrap();
@@ -152,19 +154,96 @@ fn a_clip_there_is_no_room_for_hides() {
 #[test]
 fn too_large_is_an_error() {
     let b = hostile::one("0 0 9000 9000", "", "", vec![]);
-    let d = Document::parse_within(&b, b"", &Budget::PAGE).unwrap();
+    let d = Document::parse_within(&b, b"", &ROOM).unwrap();
     assert!(matches!(d.pages().unwrap()[0].render(&d, 72.0, &mut TextLog::default()), Err(Error::TooLarge)));
-    let mut none = Budget::PAGE;
+    let mut none = ROOM;
     none.read.work = 1000;
     assert!(matches!(Document::parse_within(&b, b"", &none), Err(Error::TooLarge)));
-    assert_eq!(*d.budget(), Budget::PAGE);
+    assert_eq!(*d.budget(), ROOM);
+}
+
+/// A document of any number of pages opens, each read when it is asked for; one there is no room for is refused whole.
+#[test]
+fn a_book_is_all_there_or_refused() {
+    let book = |n: usize| {
+        let mut b = common::PdfBuilder::new(1);
+        b.obj(1, "<</Type/Catalog/Pages 2 0 R>>");
+        b.obj(2, &format!("<</Type/Pages/MediaBox[0 0 9 9]/Kids[{}]>>", (0..n.div_ceil(100)).map(|i| format!("{} 0 R ", 10 + i)).collect::<String>()));
+        for i in 0..n.div_ceil(100) {
+            let kids: String = (i * 100..n.min(i * 100 + 100)).map(|p| format!("{} 0 R ", 2000 + p)).collect();
+            b.obj(10 + i as u32, &format!("<</Type/Pages/Rotate {}/Kids[{kids}]>>", i % 2 * 90));
+        }
+        for p in 0..n {
+            b.obj(2000 + p as u32, &format!("<</Type/Page/MediaBox[0 0 {} 9]/Contents 5 0 R/Resources<</Font<</f 6 0 R/g 7 0 R/h 8 0 R>>/XObject<</a 9 0 R>>/ProcSet[/PDF/Text/ImageB]>>>>", 10 + p % 500));
+        }
+        b
+    };
+    for n in [1, 1250, 3000, 20_000] {
+        for b in [book(n).classic(), book(n).compressed()] {
+            let (d, p) = peak(|| Document::parse(&b, &ROOM).unwrap());
+            let (sizes, q) = peak(|| d.page_sizes().unwrap_or_else(|e| panic!("{n}: {e:?} {:?}", d.used())));
+            assert_eq!((d.page_count(), sizes.len()), (Ok(n), n));
+            assert!(p + q <= ROOM.read.mem + 2 * b.len() + (1 << 20), "{n} pages: {p} and {q} bytes");
+            let (held, q) = peak(|| {
+                for i in [0, n / 2, n - 1, n / 3].into_iter().chain((0..n).step_by(97)) {
+                    let wide = (10 + i % 500) as f32;
+                    let page = d.page(i).unwrap();
+                    assert_eq!((page.obj.unwrap().num as usize, page.crop_box[2] as f32), (2000 + i, wide));
+                    assert_eq!(sizes[i], if i / 100 % 2 == 1 { (9.0, wide) } else { (wide, 9.0) });
+                }
+                d.used().1
+            });
+            assert!(held <= ROOM.read.mem && q <= ROOM.read.mem + (1 << 20), "{n} pages: {held} counted, {q} held");
+            assert!(d.page(n).is_err());
+            eprintln!("{n} pages: {} bytes, {} KiB to open, {} KiB to read some", b.len(), p >> 10, q >> 10);
+        }
+    }
+    let b = book(20_000).classic();
+    for (mem, work) in [(2 << 20, ROOM.read.work), (ROOM.read.mem, 40_000_000)] {
+        let mut less = ROOM;
+        (less.read.mem, less.read.work) = (mem, work);
+        match Document::parse(&b, &less) {
+            Err(e) => assert_eq!(e, Error::TooLarge),
+            Ok(d) => {
+                assert_eq!((d.page_count(), d.pages().map(|p| p.len())), (Err(Error::TooLarge), Err(Error::TooLarge)));
+                assert_eq!(d.page(0).map(|_| ()), Err(Error::TooLarge));
+            }
+        }
+    }
+}
+
+/// Pages drawn in one go cost what their one sum says, not a page's budget each.
+#[test]
+fn many_pages_share_one_sum() {
+    let kids: String = (0..36).map(|i| format!("{} 0 R ", 100 + i)).collect();
+    let mut o = vec![
+        (1, b"<</Type/Catalog/Pages 2 0 R>>".to_vec()),
+        (2, format!("<</Type/Pages/MediaBox[0 0 999 1]/Kids[{kids}]>>").into_bytes()),
+        (3, hostile::stream("", "0 0 999 1 re f ".repeat(60_000).as_bytes())),
+    ];
+    o.extend((0..36).map(|i| (100 + i, b"<</Type/Page/Contents 3 0 R>>".to_vec())));
+    let d = Document::parse(&hostile::pdf(&o), &ROOM).unwrap();
+    let one = ROOM.read.work + ROOM.draw.work;
+    let sum = Meter::owned(Limits { work: one, ..ROOM.draw });
+    let (mut spent, mut whole) = (0, 0);
+    for i in 0..36 {
+        let before = sum.left();
+        match d.page(i).unwrap().render_on(&d, 72.0, &mut TextLog::default(), &sum) {
+            Ok(r) if r.refused.is_empty() => whole += 1,
+            Ok(r) => assert_eq!(r.refused, ["budget"]),
+            Err(e) => assert_eq!(e, Error::TooLarge),
+        }
+        spent += before - sum.left();
+    }
+    eprintln!("36 pages: {spent} units of {one}, {whole} whole");
+    assert!(spent <= one && (1..36).contains(&whole));
 }
 
 /// A list of pages without room for every page's content reads it when it is asked for.
 #[test]
 fn contents_come_later_when_they_do_not_fit() {
     let (_, make) = hostile::cases().into_iter().find(|c| c.0 == "pages_that_share_their_contents").unwrap();
-    let mut b = Budget::PAGE;
+    let mut b = ROOM;
     b.read.mem = 40 << 20;
     let d = Document::parse_within(&make(), b"", &b).unwrap();
     let pages = d.pages().unwrap();
@@ -197,19 +276,7 @@ fn seeds() -> Vec<Vec<u8>> {
     .iter()
     .map(|n| small(n))
     .collect();
-    let mut b = common::PdfBuilder::new(1);
-    b.obj(1, "<</Type/Catalog/Pages 2 0 R/Outlines 7 0 R/Names<</Dests<</Names[(a)[3 0 R/XYZ 1 2 3]]>>>>/AcroForm<</Fields[8 0 R]/DA(/Helv 9 Tf 0 g)>>>>")
-        .obj(2, "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 60 60]>>")
-        .obj(3, "<</Type/Page/Parent 2 0 R/Contents 4 0 R/Rotate 90/Annots[8 0 R 9 0 R]/Resources<</Font<</f 5 0 R>>/XObject<</a 6 0 R>>/ExtGState<</g<</ca .5/BM/Screen/D[[3 1]0]>>>>/ColorSpace<</s[/Separation/x/DeviceCMYK<</FunctionType 2/N 1/Domain[0 1]/C0[0 0 0 0]/C1[1 0 1 0]>>]/i[/Indexed/DeviceRGB 1<ff000000ff00>]>>/Shading<</h<</ShadingType 3/ColorSpace/DeviceRGB/Coords[0 0 1 9 9 20]/Function<</FunctionType 2/N 1/Domain[0 1]/C0[0 0 0]/C1[1 0 1]>>>>>>/Pattern<</p<</PatternType 2/Shading<</ShadingType 2/ColorSpace/DeviceGray/Coords[0 0 9 9]/Function<</FunctionType 3/Domain[0 1]/Functions[<</FunctionType 2/N 2/Domain[0 1]>><</FunctionType 2/N 1/Domain[0 1]>>]/Bounds[.5]/Encode[0 1 1 0]>>>>>>>>>>>>")
-        .stream(4, "", b"q 1 0 0 1 5 5 cm 0 0 30 30 re W n /g gs /s cs .5 scn 0 0 40 40 re B Q 2 w [3 1] 0 d 1 j 5 5 m 50 9 20 50 9 50 c s /Pattern cs /p scn 9 9 20 20 re f* /h sh BT /f 12 Tf 1 0 0 1 5 30 Tm (Ab) Tj [(a) -200 <62>] TJ 7 Tr (b) Tj ET q 20 0 0 20 30 30 cm /a Do Q BI /W 2 /H 2 /BPC 1 /CS /G /F /AHx ID 80 40> EI")
-        .obj(5, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/FirstChar 97/Widths[500 600]/ToUnicode 10 0 R/Encoding<</BaseEncoding/WinAnsiEncoding/Differences[65/uni0041/B_b]>>>>")
-        .stream(6, "/Subtype/Image/Width 4/Height 2/BitsPerComponent 2/ColorSpace[/Indexed/DeviceRGB 3<000000ff000000ff000000ff>]/Decode[0 3]/SMask 11 0 R", b"\x1B\xE4")
-        .obj(7, "<</First 12 0 R/Last 12 0 R/Count 1>>")
-        .obj(8, "<</Subtype/Widget/FT/Tx/T(a)/V(x)/Rect[1 1 30 9]/F 4>>")
-        .obj(9, "<</Subtype/Link/Rect[1 1 30 9]/A<</S/URI/URI(http://a)>>/AP<</N<</On 6 0 R>>>>/AS/On>>")
-        .stream(10, "", b"1 begincodespacerange <00><ff> endcodespacerange 1 beginbfrange <61><63><0041> endbfrange 1 beginbfchar <64><00410042> endbfchar")
-        .stream(11, "/Subtype/Image/Width 2/Height 1/BitsPerComponent 8/ColorSpace/DeviceGray/Filter/RunLengthDecode", b"\x01\x80\xFF\x80")
-        .obj(12, "<</Title(a)/Parent 7 0 R/Dest(a)>>");
+    let b = common::everything();
     v.push(b.classic());
     v.push(b.compressed());
     v.push(b.hybrid());
@@ -231,7 +298,7 @@ fn mutated_documents_stay_within_the_budget() {
         "0", "-1", "65536", "4294967295", "4294967296", "9223372036854775807", "-9223372036854775808", "1e9", "99999999999999999999.9", "-.0000001", "/", "<<", ">>", "[", "]", "(", ")", "R", " 0 R ", "3 0 R", "6 0 R", "null",
         "/FlateDecode", "/LZWDecode", "/ASCII85Decode", "/CCITTFaxDecode", "/JPXDecode", "/DCTDecode", "/JBIG2Decode", "/Type3", "/Type0", "/CIDFontType2", "endobj", "endstream", "stream\n", "obj", "q ", "Q ", "Do ", "trailer", "xref", "/DeviceN", "/Lab",
     ];
-    let mut budget = Budget::PAGE;
+    let mut budget = ROOM;
     (budget.read.work, budget.draw.work) = (8_000_000, 8_000_000);
     (budget.read.mem, budget.draw.mem, budget.stream) = (3 << 20, 3 << 20, 1 << 20);
     let mut seeds = seeds();

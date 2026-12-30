@@ -10,7 +10,6 @@ mod common;
 use common::PdfBuilder;
 use pdf_core::font::cmap::CMap;
 use pdf_core::font::{Fallback, GlyphSink, spans_to_string, spans_to_string_mapped};
-use pdf_core::Document;
 
 const W: usize = 200;
 const H: usize = 50;
@@ -25,7 +24,7 @@ fn fnv(b: &[u8]) -> u64 {
 
 /// Render page 0 through PDF2's renderer with GlyphSink as its TextSink; return the ink and the extracted text.
 fn render(pdf: &[u8], fb: Fallback<'_>) -> (Vec<u8>, String) {
-    let doc = Document::parse(pdf).unwrap();
+    let doc = common::host::parse(pdf).unwrap();
     let page = &doc.pages().unwrap()[0];
     let mut sink = GlyphSink::new(&doc, fb);
     let r = page.render(&doc, 72.0, &mut sink).unwrap();
@@ -417,8 +416,8 @@ fn type3_square() {
 /// same text (the font programs travel as stored streams).
 #[allow(clippy::ptr_arg)] // `&Vec`: `render`'s `cov` takes its type from this call before its own return
 fn assert_saved_renders_same(pdf: &[u8], fb: Fallback<'_>, cov: &Vec<u8>, text: &str) {
-    let saved = Document::parse(pdf).unwrap().save();
-    let doc = Document::parse(&saved).unwrap();
+    let saved = common::host::parse(pdf).unwrap().save();
+    let doc = common::host::parse(&saved).unwrap();
     let page = &doc.pages().unwrap()[0];
     let mut sink = GlyphSink::new(&doc, fb);
     let r = page.render(&doc, 72.0, &mut sink).unwrap();
@@ -435,7 +434,7 @@ fn text_glyph_boxes() {
     let mut b = page("BT /F1 24 Tf 10 15 Td (Hello) Tj 80 0 Td (ab) Tj /F1 12 Tf 40 0 Td (c) Tj ET");
     b.obj(4, &format!("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 32 /LastChar 126 /Widths [{}] >>", widths(95, 500)));
     let pdf = b.classic();
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     let spans = doc.pages().unwrap()[0].text(&doc, &Fallback::default());
     assert_eq!(spans.len(), 2, "the size change starts a span: {spans:?}");
     let s = &spans[0];

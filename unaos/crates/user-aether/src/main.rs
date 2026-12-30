@@ -1045,8 +1045,9 @@ pub extern "C" fn _start() -> ! {
             if cv.w != app.w || cv.h != app.h {
                 cv = paint::Canvas::new(app.w, app.h);
             }
+            let mut more = false;
             if let Some(v) = page.pdf.as_mut() {
-                v.paint(&mut cv, app.scroll); // PDF4KERNEL (B999): the pages in place of the (empty) document
+                more = v.paint(&mut cv, app.scroll); // PDF4KERNEL (B999): the pages in place of the (empty) document
             } else {
                 match page.tree.as_ref() {
                     Some(t) => paint::paint(&mut cv, t, app.scroll, page.bg, &fonts, &page.inks, &marks(&app, &page)),
@@ -1060,7 +1061,7 @@ pub extern "C" fn _start() -> ! {
             wheel_wire(&app, &page, &cv); // AETHERELFPANELSCROLL (SR9729)
             overlay(&app, &page, &mut cv, &fonts);
             chrome::blit(&app, &cv, &fonts); // SR109: the chrome on top, the page under it
-            app.dirty = false;
+            app.dirty = more; // DOCSIZE (SR10655): a PDF page waits for the next frame
         }
         if let Some(u) = start_url.take_if(|_| reported) {
             follow(&mut app, &mut page, &mut fonts, &u, b"argv");

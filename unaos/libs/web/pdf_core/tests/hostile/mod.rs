@@ -7,7 +7,7 @@
 #![allow(dead_code)]
 
 #[path = "../common/mod.rs"]
-mod common;
+pub mod common;
 pub mod open;
 
 use pdf_core::font::{Fallback, GlyphSink};
@@ -95,6 +95,40 @@ fn deflate(b: &[u8], period: usize) -> Vec<u8> {
     out
 }
 
+/// [`deflate`] of what repeats after `period` bytes, by the distance code of 5 or 6 (one bit more: 0 for 5, 1 for 6).
+fn deflate_dull(b: &[u8], period: usize) -> Vec<u8> {
+    let (mut out, mut acc, mut n) = (vec![0x78, 1], 0u64, 0);
+    let mut put = |out: &mut Vec<u8>, v: u32, bits: u32| {
+        acc |= (v as u64) << n;
+        n += bits;
+        while n >= 8 {
+            out.push(acc as u8);
+            acc >>= 8;
+            n -= 8;
+        }
+    };
+    let huff = |v: u32, bits: u32| v.reverse_bits() >> (32 - bits);
+    put(&mut out, 3, 3);
+    let mut i = 0;
+    while i < b.len() {
+        if i >= period && i + 258 <= b.len() {
+            debug_assert_eq!(b[i], b[i - period]);
+            put(&mut out, huff(0b1100_0101, 8), 8);
+            put(&mut out, huff(4, 5), 5);
+            put(&mut out, period as u32 - 5, 1);
+            i += 258;
+        } else {
+            match b[i] as u32 {
+                v @ 0..=143 => put(&mut out, huff(0x30 + v, 8), 8),
+                v => put(&mut out, huff(0x190 + v - 144, 9), 9),
+            }
+            i += 1;
+        }
+    }
+    put(&mut out, 0, 14);
+    out
+}
+
 /// Everything a program does with a document: opens it, draws and reads its first pages, lists what it lists, saves it.
 pub fn exercise(b: &[u8]) {
     let Ok(d) = open::open(b) else { return };
@@ -142,6 +176,45 @@ pub fn cases() -> Vec<(&'static str, Box<dyn Fn() -> Vec<u8>>)> {
         ];
         o.extend((0..3000).map(|i| (100 + i, b"<</Type/Page/MediaBox[0 0 9 9]/Contents 4 0 R>>".to_vec())));
         pdf(&o)
+    })));
+    v.push(("a_length_that_names_a_string", Box::new(move || {
+        // Every stream says it ends where a string of two megabytes begins.
+        let mut b = b"%PDF-1.4\n".to_vec();
+        let to = 9 + 38_000 * 52;
+        for i in 0..38_000 {
+            let start = b.len() + format!("{:06} 0 obj<</Length {:08}>>stream\n", i + 5, 0).len();
+            b.extend(format!("{:06} 0 obj<</Length {:08}>>stream\n\nendstream ", i + 5, to - start).bytes());
+            assert!(b.len() < to);
+        }
+        b.resize(to, b' ');
+        b.push(b'(');
+        b.extend([b'a'; 2 << 20]);
+        b.extend(b")trailer<</Root 1 0 R>>");
+        b
+    })));
+    v.push(("an_inline_length_that_names_a_string", Box::new(move || {
+        let (one_, n) = (|l: usize| format!("BI /W 1 /H 1 /BPC 8 /CS /G /L {l:08} ID a EI "), 20_000);
+        let len = one_(0).len();
+        let mut s: String = (0..n).map(|i| one_((n - i) * len - (len - 5))).collect();
+        s.push('(');
+        s.push_str(&"a".repeat(2 << 20));
+        one(sq, "", &s, vec![])
+    })));
+    v.push(("blocks_of_nothing", Box::new(move || {
+        // Four empty blocks of the fixed code are five bytes: bits 0, 1 0, 0000000, over and over.
+        let b = deflate_dull(&[0x02, 0x08, 0x20, 0x80, 0x00].repeat(800_000), 5);
+        let s = stream("/Filter[/FlateDecode/FlateDecode]", &b);
+        one(sq, "", "", vec![(11, s.clone()), (12, s.clone()), (13, s)]).replace_contents(b"[11 0 R 12 0 R 13 0 R]")
+    })));
+    v.push(("a_category_that_is_not_there", Box::new(move || {
+        let keys: String = (0..20_000).map(|i| format!("/k{i} 0")).collect();
+        let b = deflate_dull(&b"/a gs ".repeat(700_000), 6);
+        one(sq, &format!("/Resources<<{keys}>>"), "", vec![]).replace_contents(&stream("/Filter/FlateDecode", &b))
+    })));
+    v.push(("procedures_past_counting", Box::new(move || {
+        let keys: String = (0..60_000).map(|i| format!("/k{i} 0")).collect();
+        let f = format!("<</Type/Font/Subtype/Type3/FontBBox[0 0 9 9]/FontMatrix[1 0 0 1 0 0]/FirstChar 97/LastChar 97/Widths[1]/Encoding<</Differences[97/a]>>/CharProcs<<{keys}>>>>");
+        one(sq, "/Resources<</Font<</f 10 0 R>>>>", &format!("BT /f 1 Tf ({}) Tj ET", "a".repeat(1 << 20)), vec![(10, f.into_bytes())])
     })));
     v.push(("a_bomb_in_a_bomb", Box::new(move || {
         let b = deflate(&deflate(&vec![0; 200 << 20], 1), 13);
@@ -304,7 +377,7 @@ pub fn save_cases() -> Vec<(&'static str, Vec<u8>)> {
     vec![("the_last_object_number", last(u32::MAX)), ("a_high_object_number", last(2_000_000_000))]
 }
 
-/// Documents whose memory fits [`pdf_core::Budget::PAGE`], so that only the work can stop them: what `examples/pdfcost.rs`
+/// Documents whose memory fits [`pdf_core::ROOM`], so that only the work can stop them: what `examples/pdfcost.rs`
 /// times, and what the counts of `cost` were set by.
 pub fn heavy() -> Vec<(&'static str, Box<dyn Fn() -> Vec<u8>>)> {
     let mut v: Vec<(&'static str, Box<dyn Fn() -> Vec<u8>>)> = Vec::new();
@@ -426,7 +499,7 @@ pub fn heavy() -> Vec<(&'static str, Box<dyn Fn() -> Vec<u8>>)> {
     v
 }
 
-trait Contents {
+pub trait Contents {
     fn replace_contents(self, with: &[u8]) -> Vec<u8>;
 }
 

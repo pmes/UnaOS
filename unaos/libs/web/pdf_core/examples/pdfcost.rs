@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! DOCSIZE (LEDGER SR10655): what the hostile documents of `tests/hostile` cost under `Budget::PAGE`, each call timed: the
-//! figures behind `budget::cost`. `cargo run --release -p pdf_core --example pdfcost [name or file]`.
+//! DOCSIZE (LEDGER SR10655): what the hostile documents of `tests/hostile` cost in AETHER.ELF's room, each call timed: the
+//! figures behind `budget::cost`. `cargo run --release -p pdf_core --example pdfcost [name or file]`; DUMP=<folder>
+//! writes them there.
 
 #[path = "../tests/hostile/mod.rs"]
 mod hostile;
 
 use pdf_core::font::{Fallback, GlyphSink};
-use pdf_core::{Budget, Document};
+use pdf_core::Document;
 use std::time::Instant;
 
 fn main() {
@@ -21,6 +22,9 @@ fn main() {
     }
     let mut worst = [(0u128, String::new()), (0, String::new())];
     for (name, b) in files {
+        if let Ok(dir) = std::env::var("DUMP") {
+            std::fs::write(format!("{dir}/{name}.pdf"), &b).unwrap();
+        }
         let mut say = vec![format!("{:>9} B", b.len())];
         let mut top = 0;
         let mut timed = |what: &str, d: Option<&Document>, f: &mut dyn FnMut()| {
@@ -33,7 +37,7 @@ fn main() {
             }
         };
         let mut doc = None;
-        timed("parse", None, &mut || doc = Document::parse_within(&b, b"", &Budget::PAGE).ok());
+        timed("parse", None, &mut || doc = Document::parse_within(&b, b"", &hostile::open::ROOM).ok());
         if let Some(d) = &doc {
             let mut pages = None;
             timed("pages", doc.as_ref(), &mut || pages = d.pages().ok());

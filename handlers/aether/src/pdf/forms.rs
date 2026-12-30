@@ -198,7 +198,7 @@ impl PdfDocument {
     /// The edited file replaces the open one: re-parsed, every cache, the find hits and the selection dropped (widget
     /// text is in `Page::text`, so span indices move); the page geometry is unchanged.
     fn reload(&mut self, bytes: Vec<u8>) -> Result<(), pdf_core::Error> {
-        let doc = Document::parse(&bytes)?;
+        let doc = Document::parse(&bytes, &pdf_core::Budget::for_host())?;
         let pages = doc.pages()?;
         if pages.len() != self.pages.len() {
             return Err(pdf_core::Error::Unsupported("the edited file has another page count"));
@@ -328,7 +328,7 @@ impl crate::AetherEngine {
                     return;
                 }
                 pdf.blur();
-                let Ok(base_doc) = Document::parse(&pdf.bytes) else { return };
+                let Ok(base_doc) = Document::parse(&pdf.bytes, &pdf_core::Budget::for_host()) else { return };
                 let value = match &field.value {
                     Object::String(s) => text_string(s),
                     _ => String::new(),

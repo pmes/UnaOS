@@ -22,7 +22,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::mq::MqDecoder;
-use crate::budget::{Budget, Meter, cost};
+use crate::budget::{Meter, cost};
 use crate::{Error, MAX_DECODED};
 
 /// The colour space the JP2 colr box names: what §7.4.9 uses when the image dictionary has no /ColorSpace.
@@ -84,17 +84,29 @@ fn pow2(e: i32) -> f32 {
     f32::from_bits(((e.clamp(-126, 127) + 127) as u32) << 23)
 }
 
-/// Decode a JPXDecode stream: a JP2 file (boxes) or a raw codestream.
-pub fn decode(data: &[u8]) -> Result<Image, Error> {
-    decode_in(data, &Meter::owned(Budget::DEFAULT.draw))
+/// Decode a JPXDecode stream: a JP2 file (boxes) or a raw codestream. Paid for by `m`. Nothing stays held: the caller counts
+/// the image it gets.
+pub fn decode_in(data: &[u8], m: &Meter) -> Result<Image, Error> {
+    decode_reduced(data, 0, m)
 }
 
-/// [`decode`], paid for by `m`. Nothing stays held: the caller counts the image it gets.
-pub fn decode_in(data: &[u8], m: &Meter) -> Result<Image, Error> {
+/// [`decode_in`] without the `less` highest resolution levels: each halves the picture, and is neither decoded nor held.
+/// More than some component of some tile has is [`Error::Unsupported`].
+pub fn decode_reduced(data: &[u8], less: usize, m: &Meter) -> Result<Image, Error> {
     let mark = m.held();
-    let r = whole(data, m);
+    let r = whole(data, less, m);
     m.release_to(mark);
     r
+}
+
+/// The size and the components the codestream says it has; `None`: it has no header.
+pub fn size(data: &[u8]) -> Option<(usize, usize, usize)> {
+    let cs = if data.starts_with(&JP2_SIGNATURE) { boxes(data).ok()?.0 } else { data };
+    if !cs.starts_with(&[0xFF, 0x4F, 0xFF, 0x51]) {
+        return None;
+    }
+    let s = siz(segment(cs, 2).ok()?.1).ok()?;
+    Some((s.x1 - s.x0, s.y1 - s.y0, s.comps.len()))
 }
 
 /// `n` zero samples, held on `m`.
@@ -111,9 +123,9 @@ fn paid(ok: bool) -> Result<(), Error> {
     if ok { Ok(()) } else { Err(Error::TooLarge) }
 }
 
-fn whole(data: &[u8], m: &Meter) -> Result<Image, Error> {
+fn whole(data: &[u8], less: usize, m: &Meter) -> Result<Image, Error> {
     let (cs, space, ycc, icc) = if data.starts_with(&JP2_SIGNATURE) { boxes(data)? } else { (data, Space::Unknown, false, None) };
-    let mut img = codestream(cs, m)?;
+    let mut img = codestream(cs, less, m)?;
     img.space = space; img.icc = icc.map(<[u8]>::to_vec);
     if ycc && img.comps >= 3 {
         sycc_to_rgb(&mut img);
@@ -446,7 +458,7 @@ struct Plane {
     data: Vec<f32>,
 }
 
-fn codestream(cs: &[u8], budget: &Meter) -> Result<Image, Error> {
+fn codestream(cs: &[u8], less: usize, budget: &Meter) -> Result<Image, Error> {
     if !cs.starts_with(&[0xFF, 0x4F, 0xFF, 0x51]) {
         return Err(syn("JPX: no SOC / SIZ"));
     }
@@ -517,7 +529,9 @@ fn codestream(cs: &[u8], budget: &Meter) -> Result<Image, Error> {
         .iter()
         .map(|c| {
             let (x0, y0) = (siz.x0.div_ceil(c.dx), siz.y0.div_ceil(c.dy));
-            let (w, h) = (siz.x1.div_ceil(c.dx) - x0, siz.y1.div_ceil(c.dy) - y0);
+            let (x1, y1) = (siz.x1.div_ceil(c.dx), siz.y1.div_ceil(c.dy));
+            let (x0, y0) = (cpow(x0, less), cpow(y0, less));
+            let (w, h) = (cpow(x1, less) - x0, cpow(y1, less) - y0);
             Ok(Plane { x0, y0, w, h, data: floats(w * h, budget)? })
         })
         .collect();
@@ -525,13 +539,17 @@ fn codestream(cs: &[u8], budget: &Meter) -> Result<Image, Error> {
     for (t, slot) in tiles.iter().enumerate() {
         if let Some((co, body)) = slot {
             let mark = budget.held();
-            decode_tile(&siz, t, co, body, &mut planes, budget)?;
+            decode_tile(&siz, t, co, body, less, &mut planes, budget)?;
             budget.release_to(mark);
         }
     }
     // DC level shift (G.1.2; a signed component is shifted into the same unsigned range), clamp, to 8 bits, and the
     // subsampled components replicated onto the image grid.
-    let (w, h) = (siz.x1 - siz.x0, siz.y1 - siz.y0);
+    let (x0, y0) = (cpow(siz.x0, less), cpow(siz.y0, less));
+    let (w, h) = (cpow(siz.x1, less) - x0, cpow(siz.y1, less) - y0);
+    if w == 0 || h == 0 {
+        return Err(Error::Unsupported("JPX resolution level"));
+    }
     paid(budget.room(w * h * nc + w * 8) && budget.spend_n(w * h * nc, cost::PLANE))?;
     let mut data = svg_core::budget::zeroed(w * h * nc).ok_or(Error::TooLarge)?;
     for (c, (comp, pl)) in siz.comps.iter().zip(&planes).enumerate() {
@@ -540,9 +558,9 @@ fn codestream(cs: &[u8], budget: &Meter) -> Result<Image, Error> {
         }
         let maxv = ((1u32 << comp.depth) - 1) as f32;
         let shift = (1u32 << (comp.depth - 1)) as f32;
-        let xs: Vec<usize> = (0..w).map(|x| ((siz.x0 + x) / comp.dx).clamp(pl.x0, pl.x0 + pl.w - 1) - pl.x0).collect();
+        let xs: Vec<usize> = (0..w).map(|x| ((x0 + x) / comp.dx).clamp(pl.x0, pl.x0 + pl.w - 1) - pl.x0).collect();
         for y in 0..h {
-            let py = ((siz.y0 + y) / comp.dy).clamp(pl.y0, pl.y0 + pl.h - 1) - pl.y0;
+            let py = ((y0 + y) / comp.dy).clamp(pl.y0, pl.y0 + pl.h - 1) - pl.y0;
             let row = &pl.data[py * pl.w..(py + 1) * pl.w];
             for (x, &px) in xs.iter().enumerate() {
                 let s = ((row[px] + shift).clamp(0.0, maxv) + 0.5) as u32;
@@ -639,10 +657,14 @@ fn band_coord(x: usize, nb: usize, o: usize) -> usize {
     (-((-a).div_euclid(b))).max(0) as usize
 }
 
-fn tcomp(cod: &Cod, qcd: &Qcd, comp: &Comp, rect: (usize, usize, usize, usize), count: &mut usize, m: &Meter) -> Result<TComp, Error> {
+#[allow(clippy::too_many_arguments)]
+fn tcomp(cod: &Cod, qcd: &Qcd, comp: &Comp, rect: (usize, usize, usize, usize), less: usize, count: &mut usize, m: &Meter) -> Result<TComp, Error> {
     let (tx0, ty0, tx1, ty1) = rect;
     let (x0, y0, x1, y1) = (tx0.div_ceil(comp.dx), ty0.div_ceil(comp.dy), tx1.div_ceil(comp.dx), ty1.div_ceil(comp.dy));
     let nl = cod.levels;
+    if less > nl {
+        return Err(Error::Unsupported("JPX resolution level"));
+    }
     let mut res = Vec::with_capacity(nl + 1);
     for r in 0..=nl {
         let s = nl - r;
@@ -696,7 +718,7 @@ fn tcomp(cod: &Cod, qcd: &Qcd, comp: &Comp, rect: (usize, usize, usize, usize), 
                 pow2(comp.depth as i32 + gain - eps as i32) * (1.0 + mu as f32 / 2048.0)
             };
             let (w, h) = (bx1 - bx0, by1 - by0);
-            bands.push(Band { kind, x0: bx0, y0: by0, w, h, mb, delta, coef: floats(w * h, m)? });
+            bands.push(Band { kind, x0: bx0, y0: by0, w, h, mb, delta, coef: floats(if r + less > nl { 0 } else { w * h }, m)? });
         }
         // Precincts in band coordinates (B.6): 2^PPx (r = 0) or 2^(PPx - 1); code-blocks on their own grid (B.7).
         let (ppxb, ppyb) = if r == 0 { (ppx, ppy) } else { (ppx - 1, ppy - 1) };
@@ -748,7 +770,7 @@ fn tcomp(cod: &Cod, qcd: &Qcd, comp: &Comp, rect: (usize, usize, usize, usize), 
     Ok(TComp { x0, y0, x1, y1, dx: comp.dx, dy: comp.dy, cod: cod.clone(), res })
 }
 
-fn decode_tile(siz: &Siz, t: usize, co: &Coding, body: &[u8], planes: &mut [Plane], m: &Meter) -> Result<(), Error> {
+fn decode_tile(siz: &Siz, t: usize, co: &Coding, body: &[u8], less: usize, planes: &mut [Plane], m: &Meter) -> Result<(), Error> {
     let (p, q) = (t % siz.ntx, t / siz.ntx);
     let tx0 = (siz.tx0 + p * siz.tw).max(siz.x0);
     let ty0 = (siz.ty0 + q * siz.th).max(siz.y0);
@@ -757,7 +779,7 @@ fn decode_tile(siz: &Siz, t: usize, co: &Coding, body: &[u8], planes: &mut [Plan
     let mut count = 0;
     let mut comps = Vec::with_capacity(siz.comps.len());
     for (c, comp) in siz.comps.iter().enumerate() {
-        comps.push(tcomp(&co.cod[c], &co.qcd[c], comp, (tx0, ty0, tx1, ty1), &mut count, m)?);
+        comps.push(tcomp(&co.cod[c], &co.qcd[c], comp, (tx0, ty0, tx1, ty1), less, &mut count, m)?);
     }
     // Tier-2: the packets in progression order; a packet that runs past the data ends the tile.
     let order = packets(co, &comps, tx0, ty0, m)?;
@@ -777,7 +799,8 @@ fn decode_tile(siz: &Siz, t: usize, co: &Coding, body: &[u8], planes: &mut [Plan
     let mut out: Vec<Vec<f32>> = Vec::with_capacity(comps.len());
     for tc in comps.iter_mut() {
         let (style, rev) = (tc.cod.style, tc.cod.reversible);
-        for res in tc.res.iter_mut() {
+        let keep = tc.res.len() - less;
+        for res in tc.res[..keep].iter_mut() {
             let Res { bands, precs, .. } = res;
             for pb in precs.iter() {
                 for (bi, b) in pb.iter().enumerate() {
@@ -790,7 +813,7 @@ fn decode_tile(siz: &Siz, t: usize, co: &Coding, body: &[u8], planes: &mut [Plan
                 }
             }
         }
-        out.push(idwt(tc, m)?);
+        out.push(idwt(tc, keep, m)?);
     }
     // The component transform (Annex G) over the first three components.
     if co.mct && comps.len() >= 3 {
@@ -817,13 +840,14 @@ fn decode_tile(siz: &Siz, t: usize, co: &Coding, body: &[u8], planes: &mut [Plan
     }
     // Composition into the component planes.
     for (tc, (data, pl)) in comps.iter().zip(out.iter().zip(planes.iter_mut())) {
-        let tw = tc.x1 - tc.x0;
-        if tc.x0 < pl.x0 || tc.y0 < pl.y0 {
+        let top = &tc.res[tc.res.len() - 1 - less];
+        let tw = top.x1 - top.x0;
+        if top.x0 < pl.x0 || top.y0 < pl.y0 {
             continue;
         }
-        for y in 0..tc.y1 - tc.y0 {
-            let py = tc.y0 + y - pl.y0;
-            let px = tc.x0 - pl.x0;
+        for y in 0..top.y1 - top.y0 {
+            let py = top.y0 + y - pl.y0;
+            let px = top.x0 - pl.x0;
             if py >= pl.h || px + tw > pl.w {
                 continue;
             }
@@ -1489,12 +1513,12 @@ fn sr1d(x: &mut [f32], i0: usize, reversible: bool) {
     }
 }
 
-/// 2D_SR (F.3.2) over every resolution: interleave the four bands, then HOR_SR on the rows and VER_SR on the columns.
-fn idwt(tc: &mut TComp, m: &Meter) -> Result<Vec<f32>, Error> {
+/// 2D_SR (F.3.2) over the first `keep` resolutions: interleave the four bands, then HOR_SR on the rows and VER_SR on the columns.
+fn idwt(tc: &mut TComp, keep: usize, m: &Meter) -> Result<Vec<f32>, Error> {
     let rev = tc.cod.reversible;
     let mut a = core::mem::take(&mut tc.res[0].bands[0].coef);
     let mut aw = tc.res[0].x1 - tc.res[0].x0;
-    for r in 1..tc.res.len() {
+    for r in 1..keep {
         let (lo, rs) = (&tc.res[r - 1], &tc.res[r]);
         let (w, h) = (rs.x1 - rs.x0, rs.y1 - rs.y0);
         paid(m.spend(cost::PACKET) && m.spend_n(w * h, cost::WAVELET) && m.room(h * 4))?;

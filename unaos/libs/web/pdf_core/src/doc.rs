@@ -15,8 +15,9 @@ use crate::filters::{self, Decoded};
 use crate::lexer::{Lexer, Token, find, is_white};
 use crate::object::{Dict, Object, Ref, Stream, Weight, parse_from, parse_indirect_in, text_string};
 pub use crate::xref::XrefKind;
+use crate::tree::{Index, Level};
 use crate::xref::{self, XrefEntry};
-use crate::{Error, MAX_DEPTH, MAX_PAGES};
+use crate::{Error, MAX_DEPTH};
 
 /// One page, its inheritable attributes already resolved.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,7 +31,7 @@ pub struct Page {
     /// /Resources (empty when absent).
     pub resources: Dict,
     /// Every /Contents stream decoded and joined with a newline. Empty when the document's budget (SR10655) had no
-    /// room for one more page's: [`Document::contents_of`] reads them then, as the renderer does.
+    /// room for one more page's, and of a page asked for alone ([`Document::page`]): [`Document::contents_of`] reads them then, as the renderer does.
     pub contents: Vec<u8>,
     /// /Contents as written, when `contents` was left empty for want of room.
     later: Option<Object>,
@@ -75,8 +76,13 @@ pub struct Document {
     meter: Meter,
     turns: Cell<u32>,
     cached: Cell<usize>,
+    /// Of these, the object streams'.
+    streams: Cell<usize>,
     /// The bytes of the lists this call is making for its caller.
     given: Cell<usize>,
+    /// The page index once it was read, and the /Pages node opened last (`crate::tree`).
+    pub(crate) index: RefCell<Option<Result<Rc<Index>, Error>>>,
+    pub(crate) opened: RefCell<Option<Rc<Level>>>,
 }
 
 /// One call from outside: the whole of the work again, counted until the outermost one ends.
@@ -90,19 +96,15 @@ impl Drop for Turn<'_> {
 
 impl Document {
     /// Parse a PDF with the empty user password: an unencrypted file, or an encrypted one that opens without a
-    /// password (the common case). [`Document::parse_with_password`] for any other.
-    pub fn parse(bytes: &[u8]) -> Result<Document, Error> {
-        Document::parse_with_password(bytes, b"")
+    /// password (the common case). [`Document::parse_within`] for any other. `limit`: what this and every later call on it may cost.
+    pub fn parse(bytes: &[u8], limit: &Budget) -> Result<Document, Error> {
+        Document::parse_within(bytes, b"", limit)
     }
 
     /// Parse a PDF: header, cross-reference (reconstructed when broken), trailer. An /Encrypt dictionary is opened
     /// with `password`, the user or the owner password (`crate::crypt`, PDFCRYPT SR315): [`Error::Password`] when it is
     /// neither, [`Error::Encrypted`] for a standard dictionary the handler cannot read.
-    pub fn parse_with_password(bytes: &[u8], password: &[u8]) -> Result<Document, Error> {
-        Document::parse_within(bytes, password, &Budget::DEFAULT)
-    }
-
-    /// [`Document::parse_with_password`] with what this and every later call on the document may cost.
+    /// `limit`: what this and every later call on the document may cost.
     pub fn parse_within(bytes: &[u8], password: &[u8], limit: &Budget) -> Result<Document, Error> {
         let mut meter = Meter::owned(limit.read);
         let r = Document::open(bytes, password, limit, &mut meter);
@@ -178,14 +180,22 @@ impl Document {
             meter,
             turns: Cell::new(1),
             cached: Cell::new(0),
+            streams: Cell::new(0),
             given: Cell::new(0),
+            index: RefCell::new(None),
+            opened: RefCell::new(None),
         })
     }
 
     /// Enter a call: the outermost one has the whole of the read budget's work.
     pub(crate) fn turn(&self) -> Turn<'_> {
+        self.turn_of(u64::MAX)
+    }
+
+    /// [`Document::turn`] with `work` of it at most, when it is the outermost.
+    pub(crate) fn turn_of(&self, work: u64) -> Turn<'_> {
         if self.turns.get() == 0 {
-            self.meter.renew();
+            self.meter.renew_with(work);
             self.given.set(0);
         }
         self.turns.set(self.turns.get() + 1);
@@ -222,19 +232,37 @@ impl Document {
         self.meter.used()
     }
 
+    /// The bytes the caches hold.
+    pub(crate) fn cached(&self) -> usize {
+        self.cached.get()
+    }
+
     /// Drop every cached object and object stream.
     fn forget(&self) {
         self.cache.borrow_mut().clear();
         if let Ok(mut s) = self.objstms.try_borrow_mut() {
             s.clear();
         }
+        self.streams.set(0);
         self.meter.free(self.cached.replace(0));
     }
 
-    /// Count `n` more cached bytes, dropping what is cached when they do not fit beside it.
+    /// Drop the cached objects; an object stream is more work to read again than all that is in it.
+    fn forget_objects(&self) {
+        self.cache.borrow_mut().clear();
+        self.meter.free(self.cached.get() - self.streams.get());
+        self.cached.set(self.streams.get());
+    }
+
+    /// Count `n` more cached bytes, dropping what is cached when they do not fit beside it. The caches have half of the room
+    /// at most, so that what is read is not refused for want of what was read before.
     fn cache_room(&self, n: usize) -> bool {
-        if self.meter.spare() < n {
-            self.forget();
+        let full = || self.meter.spare() < n || self.cached.get().saturating_add(n) > self.limit.read.mem / 2;
+        if full() {
+            self.forget_objects();
+            if full() {
+                self.forget();
+            }
         }
         let ok = self.meter.spare() >= n && self.meter.hold(n);
         if ok {
@@ -352,8 +380,8 @@ impl Document {
             return Err(Error::TooLarge);
         }
         let w = obj.weight();
-        // It is cached when a copy of it fits beside it; else it is read again the next time.
-        if self.meter.spare() / 2 >= w.held() && self.cache_room(w.held()) {
+        // A large one is read again the next time.
+        if self.limit.read.mem / 8 >= w.held() && self.cache_room(w.held()) {
             let kept = self.copy(&obj, &w)?;
             if let Some((_, old)) = self.cache.borrow_mut().insert((r.num, r.generation), (kept, w)) {
                 self.meter.free(old.held());
@@ -434,9 +462,11 @@ impl Document {
                 _ => break,
             }
         }
-        if self.meter.spent() || !self.cache_room(data.len() + pairs.len() * 16) {
+        let held = data.len() + pairs.len() * 16;
+        if self.meter.spent() || !self.cache_room(held) {
             return Err(Error::TooLarge);
         }
+        self.streams.set(self.streams.get() + held);
         self.objstms.borrow_mut().insert(num, ObjStm { data, first: first as usize, pairs });
         Ok(())
     }
@@ -465,97 +495,33 @@ impl Document {
         filters::decode_in(s, &|o| self.get(o), self.limit.stream, &self.meter)
     }
 
-    /// The page tree walked in order (§7.7.3): /Kids, inherited /Resources /MediaBox /CropBox /Rotate; a node
-    /// reached twice is a loop. When the budget ends before the tree does, the pages found so far.
-    pub fn pages(&self) -> Result<Vec<Page>, Error> {
-        let _turn = self.turn();
-        let cat = self.catalog().ok_or(Error::Missing)?;
-        let root = cat.get(b"Pages").ok_or(Error::Missing)?;
-        let mut visited = BTreeSet::new();
-        if let Some(r) = root.as_ref() {
-            visited.insert(r);
-        }
-        let node = match self.get(root) {
-            Object::Dict(d) => d,
-            _ => return Err(Error::Missing),
-        };
-        let mut out = Pages { list: Vec::new(), contents: self.limit.read.mem / 8, rest: self.limit.read.mem / 4 };
-        match self.walk(&node, root.as_ref(), Inherit::default(), 0, &mut visited, &mut out) {
-            Err(Error::TooLarge) if !out.list.is_empty() && out.list.len() < MAX_PAGES => {}
-            r => r?,
-        }
-        Ok(out.list)
-    }
-
-    fn walk(
-        &self,
-        node: &Dict,
-        me: Option<Ref>,
-        mut inh: Inherit,
-        depth: usize,
-        visited: &mut BTreeSet<Ref>,
-        out: &mut Pages,
-    ) -> Result<(), Error> {
-        if depth > MAX_DEPTH || !self.meter.level() {
-            return Err(Error::Depth);
-        }
-        if !self.pay(cost::FORM) {
-            return Err(Error::TooLarge);
-        }
-        if let Object::Dict(d) = self.get(node.get(b"Resources").unwrap_or(&Object::Null)) {
-            inh.resources = Some(Rc::new(d));
-        }
-        if let Some(b) = self.rect(node.get(b"MediaBox")) {
-            inh.media = Some(b);
-        }
-        if let Some(b) = self.rect(node.get(b"CropBox")) {
-            inh.crop = Some(b);
-        }
-        if let Some(r) = node.get(b"Rotate").map(|o| self.get(o)).and_then(|o| o.as_int()) {
-            inh.rotate = Some(r);
-        }
-        let is_tree = match node.name(b"Type") {
-            Some(b"Pages") => true,
-            Some(b"Page") => false,
-            _ => node.contains(b"Kids"),
-        };
-        if is_tree {
-            let kids = self.get(node.get(b"Kids").unwrap_or(&Object::Null));
-            for kid in kids.as_array().unwrap_or(&[]) {
-                if let Some(r) = kid.as_ref() {
-                    if !visited.insert(r) {
-                        return Err(Error::Loop);
-                    }
-                }
-                if let Object::Dict(d) = self.get(kid) {
-                    self.walk(&d, kid.as_ref(), inh.clone(), depth + 1, visited, out)?;
-                }
-            }
-            return Ok(());
-        }
+    /// The page `node` is, with what it inherits. `contents`: how many bytes of decoded contents may still be read now, all
+    /// the pages of a list together; `None`: they are left where they are.
+    pub(crate) fn page_of(&self, node: Dict, me: Option<Ref>, mut inh: Inherit, contents: Option<&mut usize>) -> Result<Page, Error> {
+        inh.take(self, &node, true);
         let own = node.get(b"Annots").map(Object::weight).unwrap_or_default();
         let shared = inh.resources.as_ref().map(|d| d.weight()).unwrap_or_default();
-        let bytes = own.held() + shared.held() + core::mem::size_of::<Page>();
-        // A page whose lists were read while the work ran out would be wrong, so it is not listed.
-        if out.list.len() >= MAX_PAGES || out.rest < bytes || !self.pay(own.work() + shared.work()) {
+        // A page whose lists were read while the work ran out would be wrong.
+        if !self.give(own.held() + shared.held() + core::mem::size_of::<Page>()) || !self.pay(own.work() + shared.work()) {
             return Err(Error::TooLarge);
         }
-        out.rest -= bytes;
-        let (contents, later) = self.page_contents(node.get(b"Contents"), out);
-        let media = inh.media.unwrap_or([0.0, 0.0, 612.0, 792.0]);
-        let rot = inh.rotate.unwrap_or(0).rem_euclid(360);
-        let rotate = (((rot + 45) / 90) % 4 * 90) as i32;
-        out.list.push(Page {
-            media_box: media,
-            crop_box: inh.crop.unwrap_or(media),
-            rotate,
-            resources: inh.resources.map(|d| (*d).clone()).unwrap_or_default(),
+        let (contents, later) = match contents {
+            Some(room) => self.page_contents(node.get(b"Contents"), room),
+            None => (Vec::new(), node.get(b"Contents").cloned()),
+        };
+        if self.meter.spent() {
+            return Err(Error::TooLarge);
+        }
+        Ok(Page {
+            media_box: inh.media_box(),
+            crop_box: inh.crop_box(),
+            rotate: inh.rotation(),
+            resources: inh.resources.map(|d| Rc::try_unwrap(d).unwrap_or_else(|d| (*d).clone())).unwrap_or_default(),
             contents,
             later,
             annots: node.get(b"Annots").cloned().unwrap_or(Object::Null),
             obj: me,
-        });
-        Ok(())
+        })
     }
 
     /// Every /Contents stream decoded and joined with a newline; a stream that does not decode is skipped (a viewer
@@ -589,17 +555,17 @@ impl Document {
 
     /// A listed page's contents, or, where the list has no more room for them, what to read them from. Half of the
     /// call's work is kept for the rest of the tree.
-    fn page_contents(&self, c: Option<&Object>, out: &mut Pages) -> (Vec<u8>, Option<Object>) {
+    fn page_contents(&self, c: Option<&Object>, room: &mut usize) -> (Vec<u8>, Option<Object>) {
         let Some(c) = c else { return (Vec::new(), None) };
         let half = self.limit.read.work / 2;
-        if out.contents > 0 && self.meter.left() > half {
+        if *room > 0 && self.meter.left() > half {
             let v = self.contents(c);
-            if v.len() <= out.contents && self.meter.left() > half {
-                out.contents -= v.len();
+            if v.len() <= *room && self.meter.left() > half {
+                *room -= v.len();
                 return (v, None);
             }
         }
-        out.contents = 0;
+        *room = 0;
         (Vec::new(), Some(c.clone()))
     }
 
@@ -723,19 +689,47 @@ impl Document {
     }
 }
 
-/// The pages found, and how many more bytes of contents, and of everything else, the list may hold.
-struct Pages {
-    list: Vec<Page>,
-    contents: usize,
-    rest: usize,
-}
-
+/// What a page takes from the nodes above it.
 #[derive(Clone, Default)]
-struct Inherit {
-    resources: Option<Rc<Dict>>,
+pub(crate) struct Inherit {
+    pub(crate) resources: Option<Rc<Dict>>,
     media: Option<[f64; 4]>,
     crop: Option<[f64; 4]>,
     rotate: Option<i64>,
+}
+
+impl Inherit {
+    /// What `node` says itself wins; its /Resources only when they are wanted.
+    pub(crate) fn take(&mut self, doc: &Document, node: &Dict, resources: bool) {
+        if resources {
+            if let Object::Dict(d) = doc.get(node.get(b"Resources").unwrap_or(&Object::Null)) {
+                self.resources = Some(Rc::new(d));
+            }
+        }
+        if let Some(b) = doc.rect(node.get(b"MediaBox")) {
+            self.media = Some(b);
+        }
+        if let Some(b) = doc.rect(node.get(b"CropBox")) {
+            self.crop = Some(b);
+        }
+        if let Some(r) = node.get(b"Rotate").map(|o| doc.get(o)).and_then(|o| o.as_int()) {
+            self.rotate = Some(r);
+        }
+    }
+
+    pub(crate) fn media_box(&self) -> [f64; 4] {
+        self.media.unwrap_or([0.0, 0.0, 612.0, 792.0])
+    }
+
+    pub(crate) fn crop_box(&self) -> [f64; 4] {
+        self.crop.unwrap_or(self.media_box())
+    }
+
+    /// 0, 90, 180 or 270.
+    pub(crate) fn rotation(&self) -> i32 {
+        let rot = self.rotate.unwrap_or(0).rem_euclid(360);
+        (((rot + 45) / 90) % 4 * 90) as i32
+    }
 }
 
 // =================================================================================================
@@ -771,7 +765,7 @@ impl Document {
     /// The outline (empty when the catalog names none), destinations resolved against this document's pages.
     pub fn outlines(&self) -> Result<Vec<OutlineItem>, Error> {
         let _turn = self.turn();
-        let refs: Vec<Option<Ref>> = self.pages()?.iter().map(|p| p.obj).collect();
+        let refs = self.page_refs()?;
         self.outlines_with(&refs)
     }
 

@@ -108,6 +108,8 @@ pub enum Stop {
 pub struct Meter {
     pub budget: Budget,
     left: Cell<u64>,
+    /// What `left` was at the last [`Meter::renew`].
+    began: Cell<u64>,
     live: Cell<usize>,
     peak: Cell<usize>,
     base: Cell<usize>,
@@ -130,12 +132,19 @@ impl Meter {
 
     /// [`Meter::new`] for an owner that lends it out by reference (it may move to another thread).
     pub fn owned(budget: Budget) -> Meter {
-        Meter { budget, left: Cell::new(budget.work), live: Cell::new(0), peak: Cell::new(0), base: Cell::new(stack_here()), deep: Cell::new(0), stop: Cell::new(None) }
+        Meter { budget, left: Cell::new(budget.work), began: Cell::new(budget.work), live: Cell::new(0), peak: Cell::new(0), base: Cell::new(stack_here()), deep: Cell::new(0), stop: Cell::new(None) }
     }
 
     /// A new piece of work: the whole of the work again, the stack measured from here, nothing refused yet. What is held stays held.
     pub fn renew(&self) {
-        self.left.set(self.budget.work);
+        self.renew_with(self.budget.work);
+    }
+
+    /// [`Meter::renew`] with `work` of it at most: a share of what a caller has left for more than this.
+    pub fn renew_with(&self, work: u64) {
+        let n = work.min(self.budget.work);
+        self.left.set(n);
+        self.began.set(n);
         self.base.set(stack_here());
         self.stop.set(None);
     }
@@ -167,13 +176,27 @@ impl Meter {
         self.spend((n as u64).saturating_mul(each))
     }
 
+    /// `f` with at most `work` of what is left. The rest is there after it, however it ended.
+    pub fn within<T>(&self, work: u64, f: impl FnOnce() -> T) -> T {
+        let rest = self.left.get().saturating_sub(work);
+        let before = self.stop.get();
+        self.left.set(self.left.get() - rest);
+        let out = f();
+        if rest > 0 && self.stop.get() == Some(Stop::Work) {
+            self.stop.set(before);
+        }
+        self.left.set(self.left.get() + rest);
+        out
+    }
+
     /// The work has run out.
     #[inline]
     pub fn spent(&self) -> bool {
         self.left.get() == 0
     }
 
-    fn note(&self, s: Stop) {
+    /// Something was left out for want of `s`.
+    pub fn note(&self, s: Stop) {
         if self.stop.get().is_none() {
             self.stop.set(Some(s));
         }
@@ -186,7 +209,7 @@ impl Meter {
 
     /// Units used so far, the most bytes held at once, and the deepest level's bytes of stack.
     pub fn used(&self) -> (u64, usize, usize) {
-        (self.budget.work - self.left.get(), self.peak.get(), self.deep.get())
+        (self.began.get() - self.left.get(), self.peak.get(), self.deep.get())
     }
 
     /// There is stack for one more level of a self-calling walk.

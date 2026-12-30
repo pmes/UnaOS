@@ -5,7 +5,7 @@
 //! (Modified READ, /K > 0) coding, and ITU-T T.6 (MMR, /K < 0) — PDFFAX SR331.
 //!
 //! CHARTER: Aether — shared-core. pdf_core's ONE fax decoder: the PDF filter (through `filters::bilevel`) and JBIG2's
-//! MMR generic regions (`jbig2.rs`, T.88 6.2.6) both decode through [`decode`].
+//! MMR generic regions (`jbig2.rs`, T.88 6.2.6) both decode through [`rows_in`].
 //!
 //! A line is held as its CHANGING ELEMENTS (T.4 4.2.1.3.1): the columns where the colour changes, white first. The
 //! 2-D modes code the coding line against the reference line (the line above; all white before the first): b1 is
@@ -16,7 +16,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::budget::{Budget, Meter, cost};
+use crate::budget::{Meter, cost};
 use crate::{Error, MAX_DECODED};
 
 /// The /DecodeParms of a CCITTFaxDecode filter (Table 11).
@@ -168,15 +168,14 @@ impl Bits<'_> {
     pub(super) fn left(&self) -> usize {
         (self.data.len() * 8).saturating_sub(self.pos)
     }
-    /// The next `n` (<= 24) bits, zeros past the end.
+    /// The next `n` (1 to 24) bits, zeros past the end.
     pub(super) fn peek(&self, n: u32) -> u32 {
-        let mut v = 0u32;
-        for k in 0..n as usize {
-            let p = self.pos + k;
-            let b = self.data.get(p / 8).map(|&b| (b >> (7 - p % 8)) & 1).unwrap_or(0);
-            v = v << 1 | b as u32;
-        }
-        v
+        let at = self.pos / 8;
+        let v = match self.data.get(at..at + 4) {
+            Some(b) => u32::from_be_bytes([b[0], b[1], b[2], b[3]]),
+            None => (0..4).fold(0, |v, i| v << 8 | self.data.get(at + i).copied().unwrap_or(0) as u32),
+        };
+        (v << (self.pos % 8)) >> (32 - n)
     }
     pub(super) fn skip(&mut self, n: usize) {
         self.pos += n;
@@ -215,31 +214,29 @@ fn run(b: &mut Bits, t: &Tables, black: bool) -> Result<usize, Error> {
 }
 
 /// Changing elements: equal neighbours cancel (a zero-length run) and columns past the line drop out.
-fn push(cur: &mut Vec<usize>, p: usize, cols: usize) {
+fn push(cur: &mut Vec<u32>, p: usize, cols: usize) {
     if p >= cols {
         // Keep the parity honest: a change at the edge is no change.
         return;
     }
-    if cur.last() == Some(&p) {
+    if cur.last() == Some(&(p as u32)) {
         cur.pop();
     } else {
-        cur.push(p);
+        cur.push(p as u32);
     }
 }
 
-fn row_1d(b: &mut Bits, t: &Tables, cols: usize) -> Result<Vec<usize>, Error> {
-    let mut cur = Vec::new();
+fn row_1d(b: &mut Bits, t: &Tables, cols: usize, cur: &mut Vec<u32>) -> Result<(), Error> {
     let (mut pos, mut black) = (0usize, false);
     while pos < cols {
         pos = (pos + run(b, t, black)?).min(cols);
-        push(&mut cur, pos, cols);
+        push(cur, pos, cols);
         black = !black;
     }
-    Ok(cur)
+    Ok(())
 }
 
-fn row_2d(b: &mut Bits, t: &Tables, refl: &[usize], cols: usize) -> Result<Vec<usize>, Error> {
-    let mut cur: Vec<usize> = Vec::new();
+fn row_2d(b: &mut Bits, t: &Tables, refl: &[u32], cols: usize, cur: &mut Vec<u32>) -> Result<(), Error> {
     let mut a0: isize = -1;
     let mut black = false;
     let mut i = 0usize;
@@ -252,8 +249,8 @@ fn row_2d(b: &mut Bits, t: &Tables, refl: &[usize], cols: usize) -> Result<Vec<u
         while i < refl.len() && (refl[i] as isize <= a0 || (i % 2 == 1) != black) {
             i += 1;
         }
-        let b1 = refl.get(i).copied().unwrap_or(cols);
-        let b2 = refl.get(i + 1).copied().unwrap_or(cols);
+        let b1 = refl.get(i).map_or(cols, |&x| x as usize);
+        let b2 = refl.get(i + 1).map_or(cols, |&x| x as usize);
         if b.left() == 0 {
             return Err(BAD);
         }
@@ -268,8 +265,8 @@ fn row_2d(b: &mut Bits, t: &Tables, refl: &[usize], cols: usize) -> Result<Vec<u
                 let start = a0.max(0) as usize;
                 let a1 = (start + run(b, t, black)?).min(cols);
                 let a2 = (a1 + run(b, t, !black)?).min(cols);
-                push(&mut cur, a1, cols);
-                push(&mut cur, a2, cols);
+                push(cur, a1, cols);
+                push(cur, a2, cols);
                 a0 = a2 as isize;
             }
             Mode::Vertical(d) => {
@@ -277,7 +274,7 @@ fn row_2d(b: &mut Bits, t: &Tables, refl: &[usize], cols: usize) -> Result<Vec<u
                 if a1 < a0.max(0) || a1 > cols as isize {
                     return Err(BAD);
                 }
-                push(&mut cur, a1 as usize, cols);
+                push(cur, a1 as usize, cols);
                 a0 = a1;
                 black = !black;
             }
@@ -285,14 +282,23 @@ fn row_2d(b: &mut Bits, t: &Tables, refl: &[usize], cols: usize) -> Result<Vec<u
             Mode::None => return Err(BAD),
         }
     }
-    Ok(cur)
+    Ok(())
 }
 
 /// Undo CCITTFaxDecode: `columns`-pixel rows packed MSB-first, each padded to a byte, black written as 1 when
 /// `black_is_1` and as 0 otherwise. Rows decoded before a corrupt code are kept (the Flate rule); a stream whose
-/// first row is corrupt is refused.
-pub fn decode(data: &[u8], p: &Params) -> Result<Vec<u8>, Error> {
-    decode_in(data, p, &Meter::owned(Budget::DEFAULT.draw))
+/// first row is corrupt is refused. Paid for by `m`.
+pub fn decode_in(data: &[u8], p: &Params, m: &Meter) -> Result<Vec<u8>, Error> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut fits = true;
+    rows_in(data, p, m, &mut |r| {
+        fits = out.len() + r.len() <= MAX_DECODED && m.grow(&mut out, r.len());
+        if fits {
+            out.extend_from_slice(r);
+        }
+        fits
+    })?;
+    if fits { Ok(out) } else { Err(Error::TooLarge) }
 }
 
 /// Black (`set`) or white pixels `from..to` of a packed row.
@@ -311,8 +317,9 @@ fn fill(row: &mut [u8], from: usize, to: usize, set: bool) {
     row[a + 1..b].fill(if set { 0xFF } else { 0 });
 }
 
-/// [`decode`], paid for by `m`: a row by its width, whatever few bits it took, and the bits read.
-pub fn decode_in(data: &[u8], p: &Params, m: &Meter) -> Result<Vec<u8>, Error> {
+/// [`decode_in`], each row handed to `f` until it says `false`; only that row and where the one above it changes colour are held.
+/// Paid for by `m`: a row by its width, whatever few bits it took, and the bits read.
+pub fn rows_in(data: &[u8], p: &Params, m: &Meter, f: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Error> {
     let cols = p.columns;
     if cols == 0 || cols > 1 << 20 {
         return Err(Error::Syntax("CCITTFaxDecode /Columns", 0));
@@ -327,8 +334,12 @@ pub fn decode_in(data: &[u8], p: &Params, m: &Meter) -> Result<Vec<u8>, Error> {
         modes: mode_table(),
     };
     let mut b = Bits { data, pos: 0 };
-    let mut out: Vec<u8> = Vec::new();
-    let mut refl: Vec<usize> = Vec::new();
+    let white = if p.black_is_1 { 0 } else { 0xFF };
+    if !m.room(row_bytes) {
+        return Err(Error::TooLarge);
+    }
+    let mut row = svg_core::budget::zeroed(row_bytes).ok_or(Error::TooLarge)?;
+    let (mut refl, mut cur): (Vec<u32>, Vec<u32>) = (Vec::new(), Vec::new());
     let mut nrows = 0usize;
     'rows: while p.rows == 0 || nrows < p.rows {
         if p.byte_align {
@@ -357,9 +368,10 @@ pub fn decode_in(data: &[u8], p: &Params, m: &Meter) -> Result<Vec<u8>, Error> {
                 _ => break,
             }
         }
-        // The changes of this row and the one above it: a column each at most, and no more than there are bits.
-        let changes = (cols.min(b.left()) + refl.len()) * 2 * core::mem::size_of::<usize>();
-        if !m.grow_beside(&mut out, row_bytes, changes) || !m.room(out.len() + changes) || !m.spend(cost::ROW + 2 * row_bytes as u64) {
+        // The changes of this row beside the one above it: a column each at most, two to a mode, a mode in no less than a bit.
+        cur.clear();
+        let changes = cols.min(b.left().saturating_mul(2)) + 2;
+        if !m.grow_beside(&mut cur, changes, row_bytes + refl.capacity() * 4) || !m.spend(cost::ROW + 2 * row_bytes as u64) {
             return Err(Error::TooLarge);
         }
         let at = b.pos;
@@ -370,39 +382,25 @@ pub fn decode_in(data: &[u8], p: &Params, m: &Meter) -> Result<Vec<u8>, Error> {
         } else {
             p.k < 0
         };
-        let r = if two_d { row_2d(&mut b, &t, &refl, cols) } else { row_1d(&mut b, &t, cols) };
-        let cur = match r {
-            Ok(c) => c,
+        let r = if two_d { row_2d(&mut b, &t, &refl, cols, &mut cur) } else { row_1d(&mut b, &t, cols, &mut cur) };
+        match r {
+            Ok(()) => {}
             Err(e @ Error::Unsupported(_)) => return Err(e),
             Err(_) if nrows > 0 => break,
             Err(_) => return Err(Error::Syntax("CCITTFaxDecode code", b.pos / 8)),
         };
-        if out.len() + row_bytes > MAX_DECODED || !m.spend_n(b.pos - at, cost::BIT) {
+        if !m.spend_n(b.pos - at, cost::BIT) {
             return Err(Error::TooLarge);
         }
-        let start = out.len();
-        out.resize(start + row_bytes, if p.black_is_1 { 0 } else { 0xFF });
-        let row = &mut out[start..];
+        row.fill(white);
         for pair in cur.chunks(2) {
-            let from = pair[0];
-            let to = pair.get(1).copied().unwrap_or(cols);
-            fill(row, from, to, p.black_is_1);
+            fill(&mut row, pair[0] as usize, pair.get(1).map_or(cols, |&x| x as usize), p.black_is_1);
         }
-        refl = cur;
+        if !f(&row) {
+            break;
+        }
+        core::mem::swap(&mut refl, &mut cur);
         nrows += 1;
     }
-    Ok(out)
-}
-
-/// JBIG2's MMR generic region (T.88 6.2.6): a T.6 picture `w` x `h`, 1 = black, rows white-padded to `h`.
-pub(crate) fn mmr(data: &[u8], w: usize, h: usize, m: &Meter) -> Result<Vec<u8>, Error> {
-    let p = Params { k: -1, columns: w, rows: h, black_is_1: true, ..Params::default() };
-    // `rows` 0 would read to the end of the data: a picture of no rows has none.
-    let mut out = if h == 0 { Vec::new() } else { decode_in(data, &p, m)? };
-    let n = w.div_ceil(8).saturating_mul(h);
-    if !m.room(out.len().saturating_add(n)) || out.try_reserve(n.saturating_sub(out.len())).is_err() {
-        return Err(Error::TooLarge);
-    }
-    out.resize(n, 0);
-    Ok(out)
+    Ok(())
 }

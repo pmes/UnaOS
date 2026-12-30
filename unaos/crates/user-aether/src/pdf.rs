@@ -26,9 +26,17 @@
 // "Page p / n") restate handlers/aether/src/pdf/mod.rs :70, :182-187, :259-266, whose file is std; they move to one
 // std-free host file both rings link by `#[path]`.
 //
+// ROOM (DOCSIZE, LEDGER SR10655-SR10661): a document has at most 32 MiB of what the heap and the kernel can still give, half
+// of it because a block takes the next power of two; no block over 8 MiB. The page tree is an index and a page is read when it
+// is drawn, so a book opens; one that does not fit is refused in words, never shown short of pages. All that one frame draws
+// is paid from one sum: a page waits for the next frame, white, when the frame has not a whole page's work left. A picture is
+// shown from fewer samples where it does not fit; what a page asked for and did not get is named (`refused=`, and in the
+// status line), and that page is never PASS.
+//
 // WIRE, once per PDF navigation (before its `:: AETHER: nav` line):
 // `:: AETHER: pdf -> PASS pages=<n> page=<p>/<n> dpi=<d> w=<px> h=<px> painted=<n> bytes=<n> ::` — page 1 rendered at
-// the fit dpi, `w`/`h` its pixmap, `painted` its non-white pixels; or `:: AETHER: pdf -> FAIL reason=<why> bytes=<n> ::`
+// the fit dpi, `w`/`h` its pixmap, `painted` its non-white pixels; `PART` for `PASS`, with `refused=<what>,<what>` before
+// `bytes`, when something of page 1 was not drawn as the file asks; or `:: AETHER: pdf -> FAIL reason=<why> bytes=<n> ::`
 // (over-cap, syntax, encrypted, unsupported, depth, too-large, loop, missing, inflate, password, no-pages), the window
 // then showing a page that names the refusal.
 
@@ -36,8 +44,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use pdf_core::font::{Fallback, GlyphSink};
+use pdf_core::budget::{Limits, Live, Meter};
 use pdf_core::render::Pixmap;
-use pdf_core::{Document, Page};
+use pdf_core::{Budget, Document};
 
 use crate::paint::Canvas;
 use crate::Line;
@@ -88,20 +97,43 @@ fn why(e: pdf_core::Error) -> &'static str {
     }
 }
 
-/// An open PDF: the document, its pages, the stack at the current fit, and the rendered pages.
+/// The most one document takes, the heap's largest block, half the stack, and what is left to the rest of the program.
+const ROOM: usize = 32 << 20;
+const BLOCK: usize = 8 << 20;
+const STACK: usize = 128 << 10;
+const KEEP: usize = 4 << 20;
+
+/// What the heap can still give: what it holds and has not handed out, and what the kernel would add.
+fn free() -> usize {
+    crate::HEAP.spare().saturating_add(vein_ring3::heap::room())
+}
+
+/// The room there is for a document of `len` bytes now (pdf_core keeps a copy of it).
+fn budget(len: usize) -> Budget {
+    let room = ROOM.min(free().saturating_sub(KEEP) / 2).saturating_sub(len);
+    Budget::of_live(room, BLOCK, STACK, Live { free, keep: KEEP })
+}
+
+/// A page as it was drawn, and what was not.
+struct Drawn {
+    page: usize,
+    pixmap: Pixmap,
+    refused: Vec<&'static str>,
+}
+
+/// An open PDF: the document, the stack of its pages at the current fit, and the rendered pages.
 pub struct View {
     doc: Document,
-    pages: Vec<Page>,
     /// Each page's size in points as rendered (/CropBox, /Rotate applied — the host's `sizes`).
-    sizes: Vec<(f64, f64)>,
+    sizes: Vec<(f32, f32)>,
     /// Each page's top in document px at the current fit.
     tops: Vec<f64>,
     /// Device px per point at the current fit (0 until the first `fit`).
     scale: f64,
     /// The window width the stack was fitted to.
     w: i32,
-    /// Page `i`'s pixmap at the current fit, while it is on (or next to) the window.
-    cache: Vec<Option<Pixmap>>,
+    /// The pages on (or next to) the window, at the current fit.
+    cache: Vec<Drawn>,
     /// The faces unembedded fonts are drawn with (the DejaVu faces txt.rs read off the volume).
     faces: Fallback<'static>,
 }
@@ -112,33 +144,24 @@ impl View {
         if bytes.len() > MAX_BYTES {
             return Err("over-cap");
         }
-        // What one page may cost here: 32 MiB in all and under a second of the bench host (pdf_core::budget, SR10655).
-        let doc = Document::parse_within(bytes, b"", &pdf_core::Budget::PAGE).map_err(why)?;
-        let pages = doc.pages().map_err(why)?;
-        if pages.is_empty() {
+        let doc = Document::parse(bytes, &budget(bytes.len())).map_err(why)?;
+        let sizes = doc.page_sizes().map_err(why)?;
+        if sizes.is_empty() {
             return Err("no-pages");
         }
-        let sizes: Vec<(f64, f64)> = pages
-            .iter()
-            .map(|p| {
-                let [x0, y0, x1, y1] = p.crop_box;
-                if p.rotate == 90 || p.rotate == 270 { (y1 - y0, x1 - x0) } else { (x1 - x0, y1 - y0) }
-            })
-            .collect();
-        let cache = (0..pages.len()).map(|_| None).collect();
-        Ok(View { doc, pages, sizes, tops: Vec::new(), scale: 0.0, w: 0, cache, faces })
+        let mut tops = Vec::new();
+        tops.try_reserve_exact(sizes.len()).map_err(|_| "too-large")?;
+        Ok(View { doc, sizes, tops, scale: 0.0, w: 0, cache: Vec::new(), faces })
     }
 
     /// Stack the pages for a window `w` px wide (the widest page fills it less two gaps); the stack's height, which
     /// `main::lay` makes the page's `doc_h`. A new scale drops every rendered page.
     pub fn fit(&mut self, w: i32) -> f32 {
-        let widest = self.sizes.iter().fold(1.0f64, |m, s| if s.0 > m { s.0 } else { m });
+        let widest = self.sizes.iter().fold(1.0f32, |m, s| if s.0 > m { s.0 } else { m }) as f64;
         let lane = (w as f64 - 2.0 * GAP).max(16.0);
         let scale = lane / widest;
         if scale != self.scale {
-            for c in self.cache.iter_mut() {
-                *c = None;
-            }
+            self.cache.clear();
         }
         self.scale = scale;
         self.w = w;
@@ -146,7 +169,7 @@ impl View {
         let mut y = GAP;
         for s in &self.sizes {
             self.tops.push(y);
-            y += s.1 * scale + GAP;
+            y += s.1 as f64 * scale + GAP;
         }
         y as f32
     }
@@ -161,57 +184,72 @@ impl View {
         self.tops.partition_point(|&t| t <= y).saturating_sub(1)
     }
 
-    /// "Page p / n": p is the page under the centre of a view `vh` px tall scrolled to `scroll` (the host's `status`).
+    /// "Page p / n": p is the page under the centre of a view `vh` px tall scrolled to `scroll` (the host's `status`); and
+    /// whether all of it is there.
     pub fn status(&self, scroll: f32, vh: i32) -> String {
-        alloc::format!("Page {} / {}", self.page_at(scroll as f64 + vh as f64 / 2.0) + 1, self.pages.len())
+        let p = self.page_at(scroll as f64 + vh as f64 / 2.0);
+        let part = self.cache.iter().any(|d| d.page == p && !d.refused.is_empty());
+        alloc::format!("Page {} / {}{}", p + 1, self.sizes.len(), if part { " - parts of it could not be drawn" } else { "" })
     }
 
     /// Page `i`'s box in document px: centred in the window, at its top.
     fn rect(&self, i: usize) -> (i32, i32, i32, i32) {
-        let (pw, ph) = (self.sizes[i].0 * self.scale, self.sizes[i].1 * self.scale);
+        let (pw, ph) = (self.sizes[i].0 as f64 * self.scale, self.sizes[i].1 as f64 * self.scale);
         (((self.w as f64 - pw) / 2.0) as i32, self.tops[i] as i32, pw as i32, ph as i32)
     }
 
-    /// Page `i` rendered at the current fit (pdf_core `Page::render` through `GlyphSink`, the host's pixmap call); a page
-    /// the renderer refused is kept as a 0 x 0 pixmap and painted white (the host's rule).
-    fn render(&mut self, i: usize) -> &Pixmap {
-        if self.cache[i].is_none() {
-            let dpi = self.dpi();
-            let pm = {
+    /// What one frame's pages may cost together, with what is kept of them: one page's room, and half as much again of its work.
+    fn frame(&self) -> Meter {
+        let b = self.doc.budget();
+        let sum = Meter::owned(Limits { work: page_work(b) / 2 * 3, ..b.draw });
+        self.cache.iter().for_each(|d| drop(sum.hold(d.pixmap.data.len())));
+        sum
+    }
+
+    /// Page `i` rendered at the current fit (pdf_core `Page::render_on` through `GlyphSink`, the host's pixmap call), once; a
+    /// page the renderer refused is kept as a 0 x 0 pixmap and painted white (the host's rule). `None`: it waits, `sum` has
+    /// not a whole page's work left.
+    fn render(&mut self, i: usize, sum: &Meter) -> Option<&Drawn> {
+        let at = match self.cache.iter().position(|d| d.page == i) {
+            Some(at) => at,
+            None if sum.left() < page_work(self.doc.budget()) => return None,
+            None => {
                 let mut sink = GlyphSink::new(&self.doc, self.faces);
-                match self.pages[i].render(&self.doc, dpi, &mut sink) {
-                    Ok(r) => r.pixmap,
-                    Err(_) => Pixmap { w: 0, h: 0, data: Vec::new() },
-                }
-            };
-            self.cache[i] = Some(pm);
-        }
-        match &self.cache[i] {
-            Some(p) => p,
-            None => unreachable!(),
-        }
+                let drawn = self.doc.page(i).and_then(|p| p.render_on(&self.doc, self.dpi(), &mut sink, sum));
+                drop(sink);
+                let (pixmap, refused) = match drawn {
+                    Ok(r) => (r.pixmap, r.refused),
+                    Err(e) => (Pixmap { w: 0, h: 0, data: Vec::new() }, alloc::vec![why(e)]),
+                };
+                sum.hold(pixmap.data.len());
+                self.cache.push(Drawn { page: i, pixmap, refused });
+                self.cache.len() - 1
+            }
+        };
+        self.cache.get(at)
     }
 
     /// The frame: the backdrop, then every page on the window (`scroll` = the document y at its top), rendered on
-    /// demand; pages more than one away from the window give their pixmaps back.
-    pub fn paint(&mut self, cv: &mut Canvas, scroll: f32) {
+    /// demand; pages more than one away from the window give their pixmaps back. `true`: a page waits for another frame.
+    pub fn paint(&mut self, cv: &mut Canvas, scroll: f32) -> bool {
         cv.fill(0, 0, cv.w, cv.h, BACKDROP);
-        if self.tops.len() != self.pages.len() {
-            return; // not fitted yet
+        if self.tops.len() != self.sizes.len() {
+            return false; // not fitted yet
         }
         let (a, b) = (self.page_at(scroll as f64), self.page_at(scroll as f64 + cv.h as f64));
-        for i in 0..self.cache.len() {
-            if i + 1 < a || i > b + 1 {
-                self.cache[i] = None;
-            }
-        }
+        self.cache.retain(|d| d.page + 1 >= a && d.page <= b + 1);
+        let sum = self.frame();
+        let mut waits = false;
         for i in a..=b {
             let (x, y, w, h) = self.rect(i);
             let y = y - scroll as i32;
             cv.fill(x, y, w, h, PAPER);
-            let pm = self.render(i);
-            blit(cv, pm, x, y);
+            match self.render(i, &sum) {
+                Some(d) => blit(cv, &d.pixmap, x, y),
+                None => waits = true,
+            }
         }
+        waits
     }
 
     /// The document's title: /Info /Title when it says anything, else the file's name (the host's shape).
@@ -221,6 +259,11 @@ impl View {
             None => String::from(got.rsplit('/').next().unwrap_or(got)),
         }
     }
+}
+
+/// The most work one page is given: its reading and its drawing.
+fn page_work(b: &Budget) -> u64 {
+    b.read.work + b.draw.work
 }
 
 /// A premultiplied RGBA pixmap over white onto the canvas at (`x0`, `y0`), clipped.
@@ -270,16 +313,23 @@ pub fn take(
         Ok(mut v) => {
             drop(bytes);
             v.fit(w);
-            let pages = v.pages.len() as i64;
+            let pages = v.sizes.len() as i64;
             let shown = v.page_at(vh as f64 / 2.0) as i64 + 1;
             let dpi = (v.dpi() + 0.5) as i64;
-            let (pw, ph, painted) = {
-                let pm = v.render(0);
-                let painted = pm.data.chunks_exact(4).filter(|p| !(p[0] == 255 && p[1] == 255 && p[2] == 255)).count();
-                (pm.w as i64, pm.h as i64, painted as i64)
-            };
-            l.put(b"PASS pages=").dec(pages).put(b" page=").dec(shown).put(b"/").dec(pages);
-            l.put(b" dpi=").dec(dpi).put(b" w=").dec(pw).put(b" h=").dec(ph).put(b" painted=").dec(painted).put(b" bytes=").dec(n as i64).put(b" ::");
+            let sum = v.frame();
+            let none = Drawn { page: 0, pixmap: Pixmap { w: 0, h: 0, data: Vec::new() }, refused: Vec::new() };
+            let d = v.render(0, &sum).unwrap_or(&none);
+            let painted = d.pixmap.data.chunks_exact(4).filter(|p| !(p[0] == 255 && p[1] == 255 && p[2] == 255)).count();
+            l.put(if d.refused.is_empty() && d.pixmap.w > 0 { b"PASS pages=" } else { b"PART pages=" }).dec(pages);
+            l.put(b" page=").dec(shown).put(b"/").dec(pages);
+            l.put(b" dpi=").dec(dpi).put(b" w=").dec(d.pixmap.w as i64).put(b" h=").dec(d.pixmap.h as i64).put(b" painted=").dec(painted as i64);
+            for (i, what) in d.refused.iter().enumerate() {
+                l.put(if i == 0 { b" refused=" } else { b"," });
+                what.split(' ').enumerate().for_each(|(i, w)| {
+                    l.put(if i == 0 { b"" } else { b"-" }).put(w.as_bytes());
+                });
+            }
+            l.put(b" bytes=").dec(n as i64).put(b" ::");
             l.wire();
             let html = alloc::format!("<!doctype html><title>{}</title>", crate::esc(&v.title(&got)));
             (Ok((html.into_bytes(), got)), Some(v))
@@ -287,9 +337,14 @@ pub fn take(
         Err(r) => {
             l.put(b"FAIL reason=").put(r.as_bytes()).put(b" bytes=").dec(n as i64).put(b" ::");
             l.wire();
+            let said = match r {
+                "too-large" | "over-cap" => "This PDF is too large for Aether to open here: it needs more memory or time than one document is allowed. Nothing of it is shown.",
+                _ => "This PDF could not be opened.",
+            };
             let html = alloc::format!(
                 "<!doctype html><title>Aether</title><style>body{{color:#5a1010}}</style><h1>PDF refused</h1>\
-<p>The PDF <code>{}</code> could not be opened: open refused {} ({} bytes).</p><p>Backspace goes back.</p>",
+<p>{}</p><p><code>{}</code>: {} ({} bytes).</p><p>Backspace goes back.</p>",
+                said,
                 crate::esc(&got),
                 r,
                 n

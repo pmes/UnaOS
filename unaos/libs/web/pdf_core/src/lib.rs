@@ -32,7 +32,7 @@
 //!
 //! Everything is bounded: the work and the memory of every call by a [`budget`] (DOCSIZE SR10655), and beside it nesting
 //! and reference chains by [`MAX_DEPTH`], object counts by [`MAX_OBJECTS`], every decoded stream by [`MAX_DECODED`],
-//! the page tree by [`MAX_PAGES`] and a visited set.
+//! the page tree (`tree`) by [`MAX_PAGES`] and a visited set.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -47,6 +47,7 @@ pub mod lexer;
 pub mod object;
 pub mod xref;
 pub mod render;
+mod tree;
 pub mod font;
 pub mod crypt;
 pub mod annots;

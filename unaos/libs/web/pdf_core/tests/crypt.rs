@@ -245,7 +245,7 @@ fn empty_user_password_opens_every_kind() {
     for kind in KINDS {
         let pdf = build(&security(kind, b"", b"owner", true, false), true);
         dump(&format!("{}-empty", name_of(kind)), &pdf);
-        let doc = Document::parse(&pdf).unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+        let doc = common::host::parse(&pdf).unwrap_or_else(|e| panic!("{kind:?}: {e}"));
         reads_back(&doc);
         assert_eq!(doc.encryption(), name_of(kind));
         assert!(!doc.security().unwrap().owner());
@@ -254,7 +254,7 @@ fn empty_user_password_opens_every_kind() {
         let enc = doc.resolve(Ref { num: 9, generation: 0 }).unwrap();
         assert_eq!(enc.as_dict().unwrap().name(b"Filter"), Some(&b"Standard"[..]));
         // The owner password opens the same file as its owner; a wrong one is refused.
-        let doc = Document::parse_with_password(&pdf, b"owner").unwrap_or_else(|e| panic!("{kind:?} owner: {e}"));
+        let doc = common::host::parse_with_password(&pdf, b"owner").unwrap_or_else(|e| panic!("{kind:?} owner: {e}"));
         reads_back(&doc);
         assert!(doc.security().unwrap().owner());
     }
@@ -265,12 +265,12 @@ fn set_user_password_and_wrong_password() {
     for kind in KINDS {
         let pdf = build(&security(kind, b"user", b"owner", true, false), true);
         dump(&format!("{}-user", name_of(kind)), &pdf);
-        assert_eq!(Document::parse(&pdf).err(), Some(Error::Password), "{kind:?}");
-        assert_eq!(Document::parse_with_password(&pdf, b"nope").err(), Some(Error::Password), "{kind:?}");
-        let doc = Document::parse_with_password(&pdf, b"user").unwrap_or_else(|e| panic!("{kind:?} user: {e}"));
+        assert_eq!(common::host::parse(&pdf).err(), Some(Error::Password), "{kind:?}");
+        assert_eq!(common::host::parse_with_password(&pdf, b"nope").err(), Some(Error::Password), "{kind:?}");
+        let doc = common::host::parse_with_password(&pdf, b"user").unwrap_or_else(|e| panic!("{kind:?} user: {e}"));
         reads_back(&doc);
         assert!(!doc.security().unwrap().owner());
-        let doc = Document::parse_with_password(&pdf, b"owner").unwrap_or_else(|e| panic!("{kind:?} owner: {e}"));
+        let doc = common::host::parse_with_password(&pdf, b"owner").unwrap_or_else(|e| panic!("{kind:?} owner: {e}"));
         reads_back(&doc);
         assert!(doc.security().unwrap().owner());
         assert_eq!(doc.encryption(), name_of(kind));
@@ -281,7 +281,7 @@ fn set_user_password_and_wrong_password() {
 fn identity_crypt_filter_stream_is_read_in_the_clear() {
     for kind in [Kind::AesV2, Kind::AesV3] {
         let pdf = build(&security(kind, b"", b"owner", true, false), true);
-        let doc = Document::parse(&pdf).unwrap();
+        let doc = common::host::parse(&pdf).unwrap();
         let Object::Stream(s) = doc.resolve(Ref { num: 8, generation: 0 }).unwrap() else { panic!() };
         assert_eq!(s.data, b"in the clear");
         assert_eq!(doc.decode(&s).unwrap().data, b"in the clear");
@@ -293,7 +293,7 @@ fn identity_stmf_leaves_streams_raw_and_strings_encrypted() {
     for kind in [Kind::AesV2, Kind::AesV3] {
         let pdf = build(&security(kind, b"", b"owner", true, true), true);
         dump(&format!("{}-identity-stmf", name_of(kind)), &pdf);
-        let doc = Document::parse(&pdf).unwrap();
+        let doc = common::host::parse(&pdf).unwrap();
         reads_back(&doc);
         assert_eq!(doc.encryption(), name_of(kind));
     }
@@ -304,7 +304,7 @@ fn encrypt_metadata_false_leaves_metadata_raw() {
     for kind in [Kind::AesV2, Kind::AesV3] {
         let pdf = build(&security(kind, b"", b"owner", false, false), false);
         dump(&format!("{}-meta-clear", name_of(kind)), &pdf);
-        let doc = Document::parse(&pdf).unwrap();
+        let doc = common::host::parse(&pdf).unwrap();
         reads_back(&doc);
         let Object::Stream(s) = doc.resolve(Ref { num: 7, generation: 0 }).unwrap() else { panic!() };
         assert_eq!(s.data, XMP);
@@ -315,12 +315,12 @@ fn encrypt_metadata_false_leaves_metadata_raw() {
 fn other_security_handlers_are_refused_by_name() {
     let e = Enc { kind: Kind::AesV2, key: vec![0; 16], dict: "<< /Filter /Adobe.PubSec /V 4 /R 4 /SubFilter /adbe.pkcs7.s5 >>".into(), stm_identity: false };
     assert_eq!(
-        Document::parse(&build(&e, true)).err(),
+        common::host::parse(&build(&e, true)).err(),
         Some(Error::Unsupported("encrypt: public-key security handler"))
     );
     let e = Enc { dict: "<< /Filter /FooLock /V 2 /R 3 >>".into(), ..e };
     assert_eq!(
-        Document::parse(&build(&e, true)).err(),
+        common::host::parse(&build(&e, true)).err(),
         Some(Error::Unsupported("encrypt: security handler other than /Standard"))
     );
 }
@@ -329,7 +329,7 @@ fn other_security_handlers_are_refused_by_name() {
 /// an incremental save of an encrypted file is refused (re-encryption owed).
 fn saved_reads_back(doc: &Document) {
     let out = doc.save();
-    let back = Document::parse(&out).unwrap();
+    let back = common::host::parse(&out).unwrap();
     assert_eq!(back.encryption(), "none");
     assert!(!back.trailer().contains(b"Encrypt"));
     assert_eq!(back.pages().unwrap(), doc.pages().unwrap());
@@ -401,7 +401,7 @@ fn save_encrypted_round_trips_with_user_and_owner_passwords() {
     let plain_pdf = plain();
     let enc_src = build(&security(Kind::AesV2, b"", b"owner", true, false), true);
     for (src_name, src) in [("plain", &plain_pdf), ("aesv2-source", &enc_src)] {
-        let doc = Document::parse(src).unwrap();
+        let doc = common::host::parse(src).unwrap();
         if src_name == "plain" {
             assert!(pixels(&doc).chunks(4).any(|p| p[0] > 200 && p[1] < 60), "the fixture has red ink");
         }
@@ -409,10 +409,10 @@ fn save_encrypted_round_trips_with_user_and_owner_passwords() {
             let what = format!("{src_name} -> {kind}");
             let out = doc.save_encrypted(b"u-pw", b"o-pw", P, cipher, &SEED);
             dump(&format!("reencrypt-{src_name}-{kind}"), &out);
-            assert_eq!(Document::parse(&out).err(), Some(Error::Password), "{what}");
-            assert_eq!(Document::parse_with_password(&out, b"wrong").err(), Some(Error::Password), "{what}");
+            assert_eq!(common::host::parse(&out).err(), Some(Error::Password), "{what}");
+            assert_eq!(common::host::parse_with_password(&out, b"wrong").err(), Some(Error::Password), "{what}");
             for (pw, owner) in [(&b"u-pw"[..], false), (&b"o-pw"[..], true)] {
-                let back = Document::parse_with_password(&out, pw).unwrap_or_else(|e| panic!("{what}: {e}"));
+                let back = common::host::parse_with_password(&out, pw).unwrap_or_else(|e| panic!("{what}: {e}"));
                 assert_eq!(back.encryption(), kind, "{what}");
                 assert_eq!(back.security().unwrap().owner(), owner, "{what}");
                 assert_eq!(back.security().unwrap().permissions(), P, "{what}");
@@ -422,7 +422,7 @@ fn save_encrypted_round_trips_with_user_and_owner_passwords() {
             assert!(!contains(&out, TITLE.as_bytes()), "{what}: title in the clear");
             // An empty user password opens without one; the owner password still marks the owner.
             let open = doc.save_encrypted(b"", b"o-pw", P, cipher, &SEED);
-            let back = Document::parse(&open).unwrap_or_else(|e| panic!("{what} empty: {e}"));
+            let back = common::host::parse(&open).unwrap_or_else(|e| panic!("{what} empty: {e}"));
             assert!(!back.security().unwrap().owner());
             same_doc(&doc, &back, &what);
         }
@@ -431,10 +431,10 @@ fn save_encrypted_round_trips_with_user_and_owner_passwords() {
 
 #[test]
 fn r3_r4_o_and_u_match_the_forward_algorithms() {
-    let doc = Document::parse(&plain()).unwrap();
+    let doc = common::host::parse(&plain()).unwrap();
     for (cipher, v, r) in [(Cipher::Rc4_128, 2, 3), (Cipher::Aes128, 4, 4)] {
         let out = doc.save_encrypted(b"u-pw", b"o-pw", P, cipher, &SEED);
-        let back = Document::parse_with_password(&out, b"u-pw").unwrap();
+        let back = common::host::parse_with_password(&out, b"u-pw").unwrap();
         let (enc, id0) = encrypt_of(&back);
         assert_eq!((enc.int(b"V"), enc.int(b"R"), enc.int(b"Length")), (Some(v), Some(r), Some(128)));
         assert_eq!(enc.int(b"P"), Some(P as i64));
@@ -469,10 +469,10 @@ fn r3_r4_o_and_u_match_the_forward_algorithms() {
 
 #[test]
 fn r6_u_o_ue_oe_perms_checked_step_by_step() {
-    let doc = Document::parse(&plain()).unwrap();
+    let doc = common::host::parse(&plain()).unwrap();
     let out = doc.save_encrypted(b"u-pw", b"o-pw", P, Cipher::Aes256, &SEED);
     assert!(out.starts_with(b"%PDF-2.0"));
-    let back = Document::parse_with_password(&out, b"u-pw").unwrap();
+    let back = common::host::parse_with_password(&out, b"u-pw").unwrap();
     let (enc, _) = encrypt_of(&back);
     assert_eq!((enc.int(b"V"), enc.int(b"R"), enc.int(b"Length")), (Some(5), Some(6), Some(256)));
     let (u, o, ue, oe, perms) = (s(&enc, b"U"), s(&enc, b"O"), s(&enc, b"UE"), s(&enc, b"OE"), s(&enc, b"Perms"));
@@ -497,7 +497,7 @@ fn r6_u_o_ue_oe_perms_checked_step_by_step() {
     assert_eq!(pb[8], b'T');
     assert_eq!(&pb[9..12], b"adb");
     // The owner password opens the same file as the owner.
-    assert!(Document::parse_with_password(&out, b"o-pw").unwrap().security().unwrap().owner());
+    assert!(common::host::parse_with_password(&out, b"o-pw").unwrap().security().unwrap().owner());
 }
 
 #[test]
@@ -505,7 +505,7 @@ fn save_update_of_an_encrypted_file_reads_back_under_the_same_password() {
     for kind in KINDS {
         let pdf = build(&security(kind, b"user", b"owner", true, false), true);
         for pw in [&b"user"[..], &b"owner"[..]] {
-            let doc = Document::parse_with_password(&pdf, pw).unwrap();
+            let doc = common::host::parse_with_password(&pdf, pw).unwrap();
             let mut e = Edit::new(&doc);
             e.set_info(b"Title", "Updated Title");
             assert!(matches!(e.save_update(&pdf), Err(Error::Unsupported(_))), "{kind:?}: no entropy, refused");
@@ -513,8 +513,8 @@ fn save_update_of_an_encrypted_file_reads_back_under_the_same_password() {
             dump(&format!("update-{}-{}", name_of(kind), String::from_utf8_lossy(pw)), &out);
             assert!(out.starts_with(&pdf));
             assert!(!contains(&out[pdf.len()..], b"Updated Title"), "{kind:?}: appended title in the clear");
-            assert_eq!(Document::parse(&out).err(), Some(Error::Password), "{kind:?}");
-            let back = Document::parse_with_password(&out, pw).unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+            assert_eq!(common::host::parse(&out).err(), Some(Error::Password), "{kind:?}");
+            let back = common::host::parse_with_password(&out, pw).unwrap_or_else(|e| panic!("{kind:?}: {e}"));
             assert_eq!(back.encryption(), name_of(kind));
             assert_eq!(back.info().title.as_deref(), Some("Updated Title"), "{kind:?}");
             assert_eq!(back.pages().unwrap()[0].contents, CONTENT, "{kind:?}");
@@ -522,7 +522,7 @@ fn save_update_of_an_encrypted_file_reads_back_under_the_same_password() {
     }
     // Unencrypted: the same bytes as save_update.
     let pdf = plain();
-    let doc = Document::parse(&pdf).unwrap();
+    let doc = common::host::parse(&pdf).unwrap();
     let mut e = Edit::new(&doc);
     e.set_info(b"Title", "Updated Title");
     assert!(e.save_update(&pdf).unwrap() == e.save_update_encrypted(&pdf, &SEED).unwrap());
@@ -530,14 +530,14 @@ fn save_update_of_an_encrypted_file_reads_back_under_the_same_password() {
 
 #[test]
 fn save_encrypted_is_deterministic_per_entropy() {
-    let doc = Document::parse(&plain()).unwrap();
+    let doc = common::host::parse(&plain()).unwrap();
     for (cipher, kind) in CIPHERS {
         let a = doc.save_encrypted(b"u-pw", b"o-pw", P, cipher, &SEED);
         let b = doc.save_encrypted(b"u-pw", b"o-pw", P, cipher, &SEED);
         let c = doc.save_encrypted(b"u-pw", b"o-pw", P, cipher, &SEED2);
         assert!(a == b, "{kind}: same entropy, same bytes");
         assert!(a != c, "{kind}: other entropy, other bytes");
-        let id = |x: &[u8]| encrypt_of(&Document::parse_with_password(x, b"u-pw").unwrap()).1;
+        let id = |x: &[u8]| encrypt_of(&common::host::parse_with_password(x, b"u-pw").unwrap()).1;
         assert_ne!(id(&a), id(&c), "{kind}: /ID[0]");
     }
 }

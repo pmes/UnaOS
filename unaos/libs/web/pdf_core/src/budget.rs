@@ -1,21 +1,28 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! DOCSIZE (LEDGER SR10655): what reading or drawing a PDF may cost, whatever the file says. The caller names a
+//! DOCSIZE (LEDGER SR10655): what reading or drawing a PDF may cost, whatever the file says. The caller states a
 //! [`Budget`] ([`crate::Document::parse_within`]); the document keeps it and counts with svg_core's one [`Meter`].
 //!
 //! * [`Budget::read`]: the syntax. Tokens, objects resolved and copied, streams decoded. One call of a public function
-//!   (a parse, `pages`, `outlines`, a page's render) has the whole of it; the bytes held are the object cache, the
-//!   object streams and whatever is being decoded.
+//!   (a parse, `pages`, `outlines`, a page's render) has the whole of its work; the bytes held are the object cache, the
+//!   object streams, the page index and whatever is being decoded, for as long as the document lives.
 //! * [`Budget::draw`]: one page's drawing. Operators, paths, glyphs, pixels; the canvas, layers, clips and images held.
-//! * [`Budget::stream`]: the most bytes one filter stage may produce.
+//!   Its `pixels` is also the largest single block the heap gives: no canvas and no picture is made larger.
+//! * [`Budget::stream`]: the most bytes one filter stage may hold at once. A picture's samples are not held: they pass by
+//!   rows ([`crate::filters::rows_in`]).
+//!
+//! A caller that draws more than one page at a time holds one [`Meter`] for them all (`Page::render_on`): each page's
+//! allowance is what is left of it, at most this budget's.
 //!
 //! A depth is not a bound: a form of ten forms, twelve deep, is 10^12 drawings. So every reference followed is paid for
-//! again each time. What does not fit is left out (an object reads as null, a page keeps what was drawn so far, and
-//! `Rendered::refused` says "budget"), or the call returns [`crate::Error::TooLarge`]. The file's own bytes are not
-//! counted: the caller chose how many to hand in.
+//! again each time. A picture too large for the room is drawn from fewer samples; what does not fit at all is left out (an
+//! object reads as null, a picture is a grey box, a page keeps what was drawn so far, and `Rendered::refused` says so), or
+//! the call returns [`crate::Error::TooLarge`]. The file's own bytes are the caller's to subtract from what it states.
+//!
+//! There is no default: [`Budget::of_room`] and [`Budget::of_live`] from the heap a program has, or [`Budget::for_host`].
 
-pub use svg_core::budget::{Budget as Limits, Kept, Meter, Stop};
+pub use svg_core::budget::{Budget as Limits, Kept, Live, Meter, Stop};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budget {
@@ -25,23 +32,36 @@ pub struct Budget {
 }
 
 impl Budget {
-    /// One page in a ring-3 program on the metal: under a second of the bench host for the worst page, and 32 MiB in all:
-    /// 12 for reading, 14 for drawing, and three eighths of the reading figure again for a list of pages handed out. The stack
-    /// is half of AETHER.ELF's 256 KiB (1 MiB with SR10595).
-    pub const PAGE: Budget = Budget {
-        read: Limits { work: 250_000_000, mem: 12 << 20, stack: 128 << 10 },
-        draw: Limits { work: 430_000_000, mem: 14 << 20, stack: 128 << 10 },
-        stream: 8 << 20,
-    };
+    /// The work of reading and of drawing one page in a ring-3 program on the metal: together under a second of the bench
+    /// host for the worst page.
+    pub const READ_WORK: u64 = 250_000_000;
+    pub const DRAW_WORK: u64 = 600_000_000;
+
+    /// A program with `room` bytes for one document, the largest single block of its heap `block`, on a stack of at least
+    /// twice `stack`: three eighths of the room for reading, seven sixteenths for drawing, the rest for what a call hands out.
+    pub const fn of_room(room: usize, block: usize, stack: usize) -> Budget {
+        let read = room / 8 * 3;
+        let draw = room / 16 * 7;
+        Budget {
+            read: Limits { pixels: 0, work: Self::READ_WORK, mem: read, stack, live: None },
+            draw: Limits { pixels: block as u64 / 4, work: Self::DRAW_WORK, mem: draw, stack, live: None },
+            stream: if read / 3 * 2 < block { read / 3 * 2 } else { block },
+        }
+    }
+
+    /// [`Budget::of_room`] in a heap other parts of the program take from too: it is asked again at each allocation.
+    pub const fn of_live(room: usize, block: usize, stack: usize, live: Live) -> Budget {
+        let mut b = Self::of_room(room, block, stack);
+        b.read.live = Some(live);
+        b.draw.live = Some(live);
+        b
+    }
+
     /// A hosted program, which reads documents of hundreds of megabytes.
-    pub const HOSTED: Budget = Budget {
-        read: Limits { work: 8_000_000_000, mem: 2 << 30, stack: 512 << 10 },
-        draw: Limits { work: 8_000_000_000, mem: 2 << 30, stack: 512 << 10 },
-        stream: crate::MAX_DECODED,
-    };
-    /// What [`crate::Document::parse`] and every function without a budget use: [`Budget::PAGE`] where there is no
-    /// operating system underneath, [`Budget::HOSTED`] elsewhere.
-    pub const DEFAULT: Budget = if cfg!(target_os = "none") { Budget::PAGE } else { Budget::HOSTED };
+    pub const fn for_host() -> Budget {
+        let l = Limits { pixels: 1 << 28, work: 8_000_000_000, mem: 2 << 30, stack: 512 << 10, live: None };
+        Budget { read: l, draw: l, stream: crate::MAX_DECODED }
+    }
 }
 
 /// What each thing costs, in work units of about a nanosecond (`examples/pdfcost.rs`).
@@ -62,6 +82,11 @@ pub mod cost {
     pub const OUT: u64 = 8;
     pub const IN: u64 = 8;
     pub const STAGE: u64 = 4000;
+    /// A byte of a Flate stream nothing came out of: an empty block is ten bits, and pixel_core builds the fixed tables for
+    /// each. What did come out pays for the tables of an ordinary block: this much a byte, up to that much.
+    pub const QUIET: u64 = 700;
+    pub const CREDIT: u64 = 3;
+    pub const CREDIT_MOST: u64 = 100_000;
     /// A content operator, and saving the graphics state.
     pub const OP: u64 = 250;
     pub const SAVE: u64 = 400;
@@ -73,14 +98,19 @@ pub mod cost {
     pub const FACE: u64 = 4000;
     /// An image sample taken to RGB.
     pub const SAMPLE: u64 = 10;
+    /// A sample, or a run of 24 bits, added to a reduced picture's sums.
+    pub const GATHER: u64 = 2;
     /// One evaluation of a function's operator or sample corner.
-    pub const EVAL: u64 = 40;
+    pub const EVAL: u64 = 15;
     /// A fax row whatever is in it, a bit read, and building the run tables.
     pub const ROW: u64 = 150;
     pub const BIT: u64 = 10;
     pub const TABLES: u64 = 60_000;
-    /// JBIG2: a pixel through the arithmetic coder, one copied, one placed symbol, one segment's contexts and tables.
-    pub const PIXEL: u64 = 30;
+    /// JBIG2: a pixel through the arithmetic coder, and a byte the coder took in (its shifts and its surprises); a pixel of a
+    /// refinement; a byte of eight pixels copied; one placed symbol; one segment's contexts and tables.
+    pub const PIXEL: u64 = 7;
+    pub const CODED: u64 = 90;
+    pub const REFINED: u64 = 34;
     pub const PLACE: u64 = 2;
     pub const SYMBOL: u64 = 500;
     pub const SEGMENT: u64 = 40_000;

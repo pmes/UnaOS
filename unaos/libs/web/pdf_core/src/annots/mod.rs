@@ -114,10 +114,10 @@ impl Annot {
 }
 
 impl Page {
-    /// The page's annotations in /Annots order (destinations resolved against `doc.pages()`, listed once).
+    /// The page's annotations in /Annots order (destinations resolved against `doc.page_refs()`).
     pub fn annots(&self, doc: &Document) -> Vec<Annot> {
         let _turn = doc.turn();
-        let refs: Vec<Option<Ref>> = doc.pages().map(|p| p.iter().map(|p| p.obj).collect()).unwrap_or_default();
+        let refs = doc.page_refs().unwrap_or_default();
         self.annots_with(doc, &refs)
     }
 

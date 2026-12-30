@@ -53,7 +53,7 @@ fn gray_image(
     m: &Meter,
 ) -> Result<Vec<u32>, Error> {
     let n = w.saturating_mul(h);
-    if !m.room(n.saturating_mul(4)) || !m.spend(cost::SEGMENT) || !m.spend_n(n, (bpp as u64 + 1) * cost::PLACE) {
+    if !m.room(n.saturating_mul(4)) || !m.spend(cost::SEGMENT) || !m.spend_n(n, bpp as u64 * 4 * cost::PLACE + cost::PLACE) {
         return Err(Error::TooLarge);
     }
     let mut vals = Vec::new();
@@ -83,8 +83,8 @@ fn gray_image(
         }
     }
     for (j, p) in planes.iter().enumerate() {
-        for (v, &bit) in vals.iter_mut().zip(&p.data) {
-            *v |= (bit as u32) << j;
+        for (i, v) in vals.iter_mut().enumerate() {
+            *v |= p.get((i % w) as isize, (i / w) as isize) << j;
         }
     }
     planes.into_iter().for_each(|p| p.done(m));
@@ -115,7 +115,7 @@ pub(super) fn region(b: &[u8], pats: &[Bitmap], m: &Meter) -> Result<Bitmap, Err
         return Err(Error::TooLarge);
     }
     let mut out = Bitmap::new(w, h, def, m)?;
-    if !m.spend_n(gw.saturating_mul(gh), cost::EVAL) {
+    if !m.spend_n(gw.saturating_mul(gh), 3 * cost::EVAL) {
         return Err(Error::TooLarge);
     }
     let at = |mg: i64, ng: i64| ((gx + mg * ry + ng * rx) >> 8, (gy + mg * rx - ng * ry) >> 8);
@@ -125,7 +125,7 @@ pub(super) fn region(b: &[u8], pats: &[Bitmap], m: &Meter) -> Result<Bitmap, Err
             for ng in 0..gw {
                 let (x, y) = at(mg as i64, ng as i64);
                 if x + pw <= 0 || x >= w as i64 || y + ph <= 0 || y >= h as i64 {
-                    s.data[mg * gw + ng] = 1;
+                    s.set(ng, mg);
                 }
             }
         }

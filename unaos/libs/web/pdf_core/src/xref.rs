@@ -7,7 +7,7 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-use crate::budget::{Budget, ENTRY_BYTES, Meter, cost};
+use crate::budget::{ENTRY_BYTES, Meter, cost};
 use crate::filters;
 use crate::lexer::{Lexer, Token, find, is_delim, is_white, rfind};
 use crate::object::{Dict, Object, parse_indirect_in, parse_object};
@@ -69,16 +69,14 @@ const MAX_SECTIONS: usize = 4096;
 /// Load the cross-reference from `startxref`, following /Prev and /XRefStm. A section already present in the
 /// merged map keeps its newer entry. A broken newest section is an error (the caller reconstructs); a broken older
 /// section ends the chain.
-pub fn load(buf: &[u8]) -> Result<Loaded, Error> {
-    load_in(buf, &Meter::owned(Budget::DEFAULT.read), Budget::DEFAULT.stream)
-}
 
 /// `n` more entries were read into a map of `len` beside one of `beside`.
 fn entries_fit(m: &Meter, len: usize, beside: usize) -> bool {
     m.room((len + beside).saturating_mul(ENTRY_BYTES)) && m.spend(cost::RESOLVE)
 }
 
-/// [`load`], paid for by `m`; no xref stream decodes to more than `most` bytes.
+///
+/// Paid for by `m`; no xref stream decodes to more than `most` bytes.
 pub fn load_in(buf: &[u8], m: &Meter, most: usize) -> Result<Loaded, Error> {
     let start = find_startxref(buf).ok_or(Error::Syntax("no startxref", buf.len()))?;
     let mut entries = BTreeMap::new();
@@ -260,13 +258,6 @@ fn stream_entries(s: &crate::object::Stream, m: &Meter, most: usize, beside: usi
         }
     }
     Ok(map)
-}
-
-/// The reconstruction scan: every `N G obj` in the file (a later one wins, as an update would), and every
-/// `trailer` dictionary merged (a later key wins). Object streams and a trailer-less file's catalog are found by
-/// the document, which can resolve objects.
-pub fn reconstruct(buf: &[u8]) -> (BTreeMap<u32, XrefEntry>, Dict) {
-    reconstruct_in(buf, &Meter::owned(Budget::DEFAULT.read))
 }
 
 /// How many times over the file's length its `trailer` dictionaries may be read. Each word is read on from where it

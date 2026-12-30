@@ -4,7 +4,8 @@
 mod common;
 
 use common::{lzw_encode, zlib_stored};
-use pdf_core::filters::{self, ascii85, ascii_hex, flate, lzw, predict, run_length};
+use common::host::{ascii85, ascii_hex, flate, lzw, run_length};
+use pdf_core::filters::predict;
 use pdf_core::object::{Dict, Stream};
 use pdf_core::lexer::Lexer;
 
@@ -114,7 +115,7 @@ fn png_predictors_all_five() {
     assert_eq!(predict(&enc, 12, 3, 8, 4).unwrap(), rows.concat());
     // The same through the stream decode chain (Flate + /DecodeParms).
     let s = Stream { dict: dict("<< /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /Columns 4 >> >>"), data: zlib_stored(&enc) };
-    assert_eq!(filters::decode(&s, &|o| o.clone()).unwrap().data, rows.concat());
+    assert_eq!(common::host::decode(&s, &|o| o.clone()).unwrap().data, rows.concat());
 }
 
 #[test]
@@ -129,16 +130,16 @@ fn tiff_predictor_2() {
 #[test]
 fn filter_chains_and_image_pass_through() {
     let s = Stream { dict: dict("<< /Filter [/AHx /Fl] >>"), data: b"7801010500faff68656c6c6f062c0215>".to_vec() };
-    assert_eq!(filters::decode(&s, &|o| o.clone()).unwrap().data, b"hello");
+    assert_eq!(common::host::decode(&s, &|o| o.clone()).unwrap().data, b"hello");
     let s = Stream { dict: dict("<< /Filter [/A85 /DCTDecode] /DecodeParms [null << /ColorTransform 0 >>] >>"), data: b"87cURD]i,\"Ebo7~>".to_vec() };
-    let d = filters::decode(&s, &|o| o.clone()).unwrap();
+    let d = common::host::decode(&s, &|o| o.clone()).unwrap();
     assert_eq!(d.data, b"Hello World");
     assert_eq!(d.image_filter.as_deref(), Some(&b"DCTDecode"[..]));
     assert_eq!(d.image_parms.unwrap().int(b"ColorTransform"), Some(0));
     let s = Stream { dict: dict("<< /Filter /Crypt >>"), data: Vec::new() };
-    assert_eq!(filters::decode(&s, &|o| o.clone()).unwrap().data, b"");
+    assert_eq!(common::host::decode(&s, &|o| o.clone()).unwrap().data, b"");
     let s = Stream { dict: dict("<< /Filter /LZWDecode /DecodeParms << /EarlyChange 0 >> >>"), data: lzw_encode(b"abcabcabc", false) };
-    assert_eq!(filters::decode(&s, &|o| o.clone()).unwrap().data, b"abcabcabc");
+    assert_eq!(common::host::decode(&s, &|o| o.clone()).unwrap().data, b"abcabcabc");
 }
 
 #[test]

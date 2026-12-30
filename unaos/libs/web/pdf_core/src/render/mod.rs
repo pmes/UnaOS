@@ -37,7 +37,7 @@ pub use svg_core::raster::Pixmap;
 use self::colour::{Colour, ColourSpace};
 use self::image::Img;
 use self::state::{GState, TextMatrices, TextState, refuse};
-use crate::budget::{Kept, Meter, cost};
+use crate::budget::{Budget, Kept, Limits, Meter, cost};
 use crate::content::{Op, each_in};
 use crate::doc::{Document, Page};
 use crate::object::{Dict, Object, Stream};
@@ -128,7 +128,25 @@ impl Page {
     /// Within the document's budget ([`crate::Budget::read`] and [`crate::Budget::draw`], the whole of both for each
     /// page): when it runs out, the page is what was drawn so far, and `refused` says "budget".
     pub fn render(&self, doc: &Document, dpi: f64, sink: &mut dyn TextSink) -> Result<Rendered, Error> {
-        let _turn = doc.turn();
+        let Budget { read, draw, .. } = *doc.budget();
+        let whole = Limits { work: read.work.saturating_add(draw.work), ..draw };
+        self.render_on(doc, dpi, sink, &Meter::owned(whole))
+    }
+
+    /// [`Page::render`] for a caller that draws several pages in one go: `sum` is what they may all cost together, and
+    /// this one is paid from what is left of it. The pictures the caller keeps are its own to hold there.
+    pub fn render_on(&self, doc: &Document, dpi: f64, sink: &mut dyn TextSink, sum: &Meter) -> Result<Rendered, Error> {
+        let _turn = doc.turn_of(sum.left());
+        let mut limits = doc.budget().draw;
+        limits.work = limits.work.min(sum.left());
+        limits.mem = limits.mem.min(sum.spare());
+        let m = Meter::new(limits);
+        let r = self.draw(doc, dpi, sink, &m);
+        sum.spend(m.used().0.saturating_add(doc.meter().used().0).min(sum.left()));
+        r
+    }
+
+    fn draw(&self, doc: &Document, dpi: f64, sink: &mut dyn TextSink, m: &Rc<Meter>) -> Result<Rendered, Error> {
         let s = dpi / 72.0;
         if !(s > 0.0 && s.is_finite()) {
             return Err(Error::Unsupported("render dpi"));
@@ -143,7 +161,6 @@ impl Page {
         let (w, h) = if self.rotate == 90 || self.rotate == 270 { (ph, pw) } else { (pw, ph) };
         let base = self.device(dpi);
         let (w, h) = (w as usize, h as usize);
-        let m = Meter::new(doc.budget().draw);
         let mut canvas = m.layer(w, h).ok_or(Error::TooLarge)?;
         canvas.data.fill(255);
         let mut it = Interp {
@@ -271,7 +288,15 @@ impl Interp<'_, '_> {
     }
 
     fn resource(&self, cat: &[u8], name: &[u8]) -> Option<Object> {
+        // Every key before it is compared, each time.
+        let paid = |d: &Dict| self.m.spend_n(d.len(), cost::KEY);
+        if !paid(&self.res) {
+            return None;
+        }
         let table = self.doc.get(self.res.get(cat)?);
+        if !paid(table.as_dict()?) {
+            return None;
+        }
         let o = table.as_dict()?.get(name)?.clone();
         Some(self.doc.get(&o))
     }
@@ -393,9 +418,8 @@ impl Interp<'_, '_> {
                     match s.dict.name(b"Subtype") {
                         Some(b"Form") => self.form(s),
                         Some(b"Image") => {
-                            if let Some(img) = image::xobject(&s, &self.res, self.doc, &self.m) {
-                                self.draw_image(img);
-                            }
+                            let img = image::xobject(&s, &self.res, self.doc, &self.m, self.shown());
+                            self.draw_image(img);
                         }
                         _ => {}
                     }
@@ -404,9 +428,8 @@ impl Interp<'_, '_> {
             b"BI" => {
                 let mut given = op.operands.drain(..);
                 if let (Some(Object::Dict(d)), Some(Object::String(data))) = (given.next(), given.next()) {
-                    if let Some(img) = image::inline(d, data, &self.res, self.doc, &self.m) {
-                        self.draw_image(img);
-                    }
+                    let img = image::inline(d, data, &self.res, self.doc, &self.m, self.shown());
+                    self.draw_image(img);
                 }
             }
             // --- text (§9.3, §9.4)
@@ -620,23 +643,30 @@ impl Interp<'_, '_> {
         self.fill_device(&area, FillRule::NonZero, &p.shader, self.gs.fill_alpha);
     }
 
+    /// The pixels an image would cover, across and down.
+    fn shown(&self) -> (f64, f64) {
+        let t = &self.gs.ctm;
+        let long = |a: f64, b: f64| svg_core::fmath::sqrt(a * a + b * b);
+        (long(t.a, t.b), long(t.c, t.d))
+    }
+
     /// An image fills the unit square of user space (§8.3.4): image row 0 at the top (y = 1).
     fn draw_image(&mut self, img: Img) {
         let ctm = self.gs.ctm;
         let Some(mut c) = self.region(&rect_path(0.0, 0.0, 1.0, 1.0).transform(&ctm), FillRule::NonZero) else { return };
-        let to_image = |pix: &Pixmap| ctm.then_pre(&Transform::new(1.0 / pix.w as f64, 0.0, 0.0, -1.0 / pix.h as f64, 0.0, 1.0)).invert();
+        let to_image = |(w, h): (f64, f64)| ctm.then_pre(&Transform::new(1.0 / w, 0.0, 0.0, -1.0 / h, 0.0, 1.0)).invert();
         match img {
             Img::Refused(name) => {
                 refuse(&mut self.refused, name);
                 self.paint(c, &Shader::Solid(shading::REFUSED_GREY), self.gs.fill_alpha);
             }
-            Img::Pix { pix, smooth } => {
-                let Some(inv) = to_image(&pix) else { return };
+            Img::Pix { pix, size, smooth } => {
+                let Some(inv) = to_image(size) else { return };
                 let sh = pix.map(|pix| Shader::Image { inv, pix, smooth, repeat: false, cubic: None });
                 self.paint(c, &sh, self.gs.fill_alpha);
             }
-            Img::Stencil { pix, smooth } => {
-                let Some(inv) = to_image(&pix) else { return };
+            Img::Stencil { pix, size, smooth } => {
+                let Some(inv) = to_image(size) else { return };
                 let Some(fill) = self.shader(false) else { return };
                 let mask = pix.map(|pix| Shader::Image { inv, pix, smooth, repeat: false, cubic: None });
                 if !self.m.spend_n(c.w * c.h, svg_core::budget::cost::IMAGE) {
