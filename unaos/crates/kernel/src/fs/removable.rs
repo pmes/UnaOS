@@ -596,16 +596,17 @@ fn fat1_locate(disk: DiskId, fs: &fat::FatFs) -> Result<Option<Fat1>, crate::dri
     }))
 }
 
-/// Where the clean bit is, and whether the disk came in dirty. `None`: the disk is busy, so neither is known.
+/// Where the clean bit is, and whether the disk came in dirty (or could not say, so it is checked too). `None`: the disk is busy, so neither is known.
 fn fat1_state(disk: DiskId, fs: &fat::FatFs) -> Option<(Option<Fat1>, bool)> {
     use crate::drivers::block::BlockError::Busy;
     let fat1 = match fat1_locate(disk, fs) {
         Err(Busy) => return None,
-        r => r.ok().flatten(),
+        Err(_) => return Some((None, true)), // CLEANUNREAD (SR10846): a mark that cannot be read does not say "clean"
+        Ok(f) => f,
     };
     match fat1.as_ref().map(|f| fat1_clean(disk.ix, f)) {
         Some(Err(Busy)) => None,
-        c => Some((fat1, matches!(c, Some(Ok(false))))),
+        c => Some((fat1, matches!(c, Some(Ok(false) | Err(_))))),
     }
 }
 
