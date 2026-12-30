@@ -27,27 +27,31 @@ The build must print this line, and the paste must end with a checksum, not with
 
 Then three steps, in this order. `stage-pi4.sh` writes nothing; it only answers yes or no.
 
-1. **Write the question.** `stage-pi4.sh` wants a file `~/unaos-bench/PLAYBOOK-pi4.md` (or `--playbook <file>`) that is newer than
-   the image. There is none on this machine, so make it now, after the copy. It does not read what is in it; a person does:
+1. **Write the question.** `stage-pi4.sh` wants a file that is newer than the image, by default `~/unaos-bench/PLAYBOOK-pi4.md`,
+   which is not on this machine. Give it one of its own, now, after the copy. It does not read what is in it; a person does:
 
        printf '%s\n' "Image: $(basename "$IMG")" \
          "The one question: does anything write in 80 to 288 MiB while USB and the network are in use? (HEAPMETAL)" \
          "Watch for: [heapprobe] readback each minute; 'memory allocation of ... failed' = out of heap, no answer." \
-         > ~/unaos-bench/PLAYBOOK-pi4.md
+         > "$IMG.question.md"
 
-2. **Ask it.** `~/unaos-bench/tools/stage-pi4.sh "$IMG"` must end with `GATE PASSED`. It refuses with exit 3 if the image is not
+2. **Ask it.** The paste in step 3 does. It must say `GATE PASSED`. `stage-pi4.sh` refuses with exit 3 if the image is not
    there, and with 5 if the question file is missing or older than the image.
 3. **Add the image to the MANIFEST.** `flash-pi4.sh` refuses an image unless one line there holds its file name and, after it,
-   `sha256=` with the first eight characters of its checksum:
+   `sha256=` with the first eight characters of its checksum. This adds the line only if the gate passed:
 
        SHA=$(sha256sum "$IMG" | cut -c1-8)
+       ~/unaos-bench/tools/stage-pi4.sh --playbook "$IMG.question.md" "$IMG" && {
        echo "$(basename "$IMG") sha256=$SHA staged=$(date -u +%Y%m%dT%H%MZ) built-from=$(git rev-parse --short=8 HEAD) by=seat knobs=\"image-line-pi.env, UNAOS_QUARRY empty, UNAOS_HEAPPROBE=1, UNAOS_TESTF=0, 1920x1200\" content=heapprobe" >> ~/unaos-bench/flash/pi4/MANIFEST
-       echo "for the owner: sha $SHA"
+       echo "for the owner: sha $SHA"; }
 
    Give the owner that last line. `flash-pi4.sh` prints the same eight characters (guide, step 2).
 
 ## 2. Before the owner starts
 
+- Write the size of the Pi's card into step 1 of the guide, as `lsblk` prints it. `flash-pi4.sh` checks neither the card nor whether
+  it is mounted; the guide's step 1 does.
+- `FLASH VERIFIED` compares the first 1 MiB only, which holds no byte of the kernel. The `[heapprobe]` lines show the right one started.
 - Find the port of the Pi's serial probe. The guide says `/dev/ttyACM0`; if it is another, change it in the guide's steps 5 and 6.
 - Stop any capture or watcher that holds that port, `pi-butler-watch.sh` too: two readers share the bytes, and each gets half.
 
