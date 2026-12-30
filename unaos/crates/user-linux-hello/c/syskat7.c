@@ -13,6 +13,7 @@
  *           52 rename over an existing file replaces it   53 a program shows an execute bit, a text file does not
  *           54 AT_FDCWD with the upper half of the register clear names the working folder
  *           58 59 fcntl record locks: refused, told, granted beside, waited for, given up
+ *           60 61 existence before permission: mkdir, open O_EXCL, unlink, rmdir, rename
  *   clock   55 REALTIME is a real date and agrees with a file written now   56 MONOTONIC does not go back   57 a bad id is -EINVAL
  * Prints "syskat7 ok threads=64 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok clock=ok clock_ns=<per call> checks=<n>" and exits 0.
  */
@@ -284,6 +285,9 @@ static void t_dev(const char *file)
         CHECK(g_dv, 59, q > 0 && S3(72, f, 6, &l) == 0 && S4(61, q, &st, 0, 0) == q && (st & 0xffff) == 0);
         S1(3, f);
     }
+    /* existence is answered before permission: a folder that is there is EEXIST, a name that is not is ENOENT */
+    CHECK(g_dv, 60, S2(79, two, sizeof two) > 0 && S2(83, two, 0755) == -17 && S2(83, "/home", 0755) == -17 && S2(83, "/", 0755) == -17);
+    CHECK(g_dv, 61, S3(2, "/home", 0100 | 0200, 0644) == -17 && S1(87, "/no-such-name") == -2 && S1(84, "/no-such-name") == -2 && S2(82, "/no-such-name", "/no-such-too") == -2);
 g_dv_end:
     S1(87, file);
 }

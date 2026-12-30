@@ -319,6 +319,9 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
     }
     match stat_full(&full, &p.principal) {
         Ok((true, _)) => {
+            if flags & O_CREAT != 0 && flags & O_EXCL != 0 {
+                return -EEXIST; // SR10804
+            }
             if want_write {
                 return -EISDIR;
             }
@@ -885,13 +888,15 @@ fn do_mkdir(p: &LinuxProc, dirfd: i64, path_va: u64) -> i64 {
 pub fn mkdir_as(full: &str, who: &str) -> i64 {
     use crate::fs::vfs::NodeKind;
     let _park = crate::fs::diskwait::kept(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
-    if let Err(e) = may_write(full, who, crate::fs::pathauth::Intent::Create) {
-        return e; // PATHAUTH2 (SR10257): authorized first, as the person
-    }
+    // SR10804: existence before permission, as Linux answers. `stat_full` is the caller's own `stat`, so nothing is told here
+    // that it would not tell.
     match stat_full(full, who) {
         Ok(_) => return -EEXIST,
         Err(e) if e != -ENOENT => return e,
         Err(_) => {}
+    }
+    if let Err(e) = may_write(full, who, crate::fs::pathauth::Intent::Create) {
+        return e; // PATHAUTH2 (SR10257): authorized as the person
     }
     match vfs(|mt| mt.create(full, NodeKind::Dir, who)) {
         Ok(_) => 0,
@@ -906,13 +911,13 @@ fn do_unlink(p: &LinuxProc, dirfd: i64, path_va: u64, rmdir: bool) -> i64 {
     };
     let who = p.principal.clone();
     let _park = crate::fs::diskwait::kept(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
+    let (dir, _) = match stat_full(&full, &p.principal) {
+        Ok(v) => v,
+        Err(e) => return e, // SR10804: a name that is not there is ENOENT whatever the folder's rights
+    };
     if let Err(e) = may_write(&full, &who, crate::fs::pathauth::Intent::Object) {
         return e; // PATHAUTH2 (SR10257)
     }
-    let (dir, _) = match stat_full(&full, &p.principal) {
-        Ok(v) => v,
-        Err(e) => return e,
-    };
     if dir != rmdir {
         return if dir { -EISDIR } else { -ENOTDIR };
     }
@@ -930,11 +935,11 @@ fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
         (Err(e), _) | (_, Err(e)) => return e,
     };
     let _park = crate::fs::diskwait::kept(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
-    if let Err(e) = may_write(&f, &who, crate::fs::pathauth::Intent::Object).and_then(|()| may_write(&t, &who, crate::fs::pathauth::Intent::Create)) {
-        return e; // PATHAUTH2 (SR10257)
-    }
     if let Err(e) = stat_full(&f, &p.principal) {
         return e;
+    }
+    if let Err(e) = may_write(&f, &who, crate::fs::pathauth::Intent::Object).and_then(|()| may_write(&t, &who, crate::fs::pathauth::Intent::Create)) {
+        return e; // PATHAUTH2 (SR10257)
     }
     // UNLINKRING-SAVE (SR10262): over an existing file (an editor's `write temp, rename`), which hands its versions on. FAT has
     // no such step and refuses as before.
