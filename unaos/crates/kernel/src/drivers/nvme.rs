@@ -592,7 +592,7 @@ pub enum NvmeErr {
 }
 
 /// One look at the reset under way (`diskcmd::reset_waited`).
-pub fn look() {
+pub fn reset_turn() {
     let _ = with_ctrl(0, 0, |_| Ok(()));
 }
 

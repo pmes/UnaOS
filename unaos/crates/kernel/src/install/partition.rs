@@ -802,7 +802,7 @@ impl<T: InstallTarget> InstallTarget for PartitionTarget<'_, T> {
 /// deterministic contents. What that proves is the WRITE path: layout, directory chains, extents,
 /// and content verification. What it does not prove is the read of a real source tree, which is
 /// `clone::snapshot`'s half and is already exercised by the Pi flow.
-pub(super) fn demo_tree() -> super::clone::SnapTree {
+fn demo_tree() -> super::clone::SnapTree {
     use super::clone::{SnapDir, SnapFile, SnapTree};
 
     /// Deterministic, non-degenerate filler — not all-zero and not all-one, so a verifier that

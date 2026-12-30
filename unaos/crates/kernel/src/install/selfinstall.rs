@@ -737,7 +737,9 @@ impl InstallTarget for RamDisk {
 fn bootlast_leg() {
     const FIRST: u64 = 2048;
     let entry = super::gpt::GptEntryView { index: 0, type_guid: super::gpt::ESP_TYPE_GUID, first_lba: FIRST, last_lba: FIRST + (96 << 11) - 1 };
-    let tree = partition::demo_tree();
+    let file = super::clone::SnapFile { name: String::from("KERNEL.ELF"), data: alloc::vec![7u8; 40_960] };
+    let root = super::clone::SnapDir { files: alloc::vec![file], subdirs: alloc::vec::Vec::new() };
+    let tree = super::clone::SnapTree { root, file_count: 1, total_bytes: 40_960 };
     let run = |refuse: u32| {
         let mut disk = RamDisk { at: alloc::collections::BTreeMap::new(), first: FIRST, head_last: false };
         let mut old = [0u8; super::SECTOR];

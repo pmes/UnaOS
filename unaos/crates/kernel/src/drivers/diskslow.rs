@@ -225,7 +225,7 @@ fn nvme() -> Option<Disk> {
 
 /// `tests disksick` (DISKBOUND SR10860, FLUSHDOUBT SR10861, BUFFEROWNED SR10862): what a call costs on a disk that has stopped
 /// answering, by the real bounds; what a flush says after a reset; and whose the DMA buffer is when the disk is closed.
-/// `:: DISKSICK: disk=ahci read=ok(<ms>) flush=ok(<ms>) draw=busy(<ms>) after=ok flush_missed=err write_missed=<told|skip> window=disk fat=busy-then-waits buffer=kept slow_reset=ok(ms=<ms> calls=<n> resets=1) save=ok(ms=<ms> draw_ms=<ms> beat_ms=<ms>) reset_save=ok(ms=<ms> resets=1) -> PASS ::`
+/// `:: DISKSICK: disk=ahci read=ok(<ms>) flush=ok(<ms>) draw=busy(<ms>) after=ok flush_missed=err write_missed=<told|skip> window=disk fat=busy-then-waits buffer=kept slow_reset=ok(ms=<ms> calls=<n> resets=1) save=ok(ms=<ms> draw_ms=<ms> beat_ms=<ms>) over=ok(ms=<ms>) reset_save=ok(ms=<ms> resets=1) -> PASS ::`
 fn sick_legs(d: &Disk) {
     use alloc::format;
     const SLACK_MS: u64 = 700;
@@ -279,10 +279,24 @@ fn sick_legs(d: &Disk) {
                     break;
                 }
             }
-            match (hogged(d, || barrier_leg(src, false)), long) {
+            // The same here: "not busy" says nothing when the other program was done before the answer came.
+            let mut busy = None;
+            for _ in 0..4 {
+                let mut void = false;
+                busy = hogged(d, || {
+                    let ok = barrier_leg(src, false);
+                    void = !ok && HOG_DONE.load(Acquire);
+                    ok
+                });
+                if !void {
+                    break;
+                }
+            }
+            match (busy, long) {
                 (Some(true), Some(true)) => "busy-then-waits",
                 (None, _) | (_, None) => "skip(one-core)",
-                _ => "FAIL",
+                (Some(false), _) => "FAIL(not-busy)",
+                _ => "FAIL(did-not-wait)",
             }
         }
     };
@@ -321,15 +335,16 @@ fn sick_legs(d: &Disk) {
     let slow_reset = if came && reset_ms >= 7_000 && resets == 1 && !(d.closed)() { "ok" } else { "FAIL" };
     let back = (!(d.closed)() || (d.reopen)()) && read().is_ok() && back;
     let (save, save_ms, ask_ms, beat_ms) = save_leg(d);
+    let (over, over_ms) = over_leg(d);
     let (reset_save, rs_ms, rs_resets) = reset_save_leg(d);
     let fine = |w: &str| !w.starts_with("FAIL");
     let word = |ok: bool| if ok { "ok" } else { "FAIL" };
-    let pass = read_ok && fine(reset_save) && flush_ok && draw_ok && after && flush_missed && flush_next && fine(write) && fine(window) && fine(fat) && fine(buffer) && fine(slow_reset) && fine(save) && back;
+    let pass = read_ok && fine(over) && fine(reset_save) && flush_ok && draw_ok && after && flush_missed && flush_next && fine(write) && fine(window) && fine(fat) && fine(buffer) && fine(slow_reset) && fine(save) && back;
     serial_println!(
-        ":: DISKSICK: disk={} read={}({}) flush={}({}) draw={} after={} flush_missed={} write_missed={} window={} fat={} buffer={} slow_reset={}(ms={} calls={} resets={}) save={}(ms={} draw_ms={} beat_ms={}) reset_save={}(ms={} resets={}) -> {} ::",
+        ":: DISKSICK: disk={} read={}({}) flush={}({}) draw={} after={} flush_missed={} write_missed={} window={} fat={} buffer={} slow_reset={}(ms={} calls={} resets={}) save={}(ms={} draw_ms={} beat_ms={}) over={}(ms={}) reset_save={}(ms={} resets={}) -> {} ::",
         d.name, word(read_ok), r_ms, word(flush_ok), f_ms,
         if draw_ok { format!("busy({})", draw_ms) } else { format!("FAIL({:?},{})", said, draw_ms) },
-        word(after), if flush_missed && flush_next { "err" } else { "FAIL" }, write, window, fat, buffer, slow_reset, reset_ms, calls, resets, save, save_ms, ask_ms, beat_ms, reset_save, rs_ms, rs_resets, if pass && fine(word(back)) { "PASS" } else { "FAIL" }
+        word(after), if flush_missed && flush_next { "err" } else { "FAIL" }, write, window, fat, buffer, slow_reset, reset_ms, calls, resets, save, save_ms, ask_ms, beat_ms, over, over_ms, reset_save, rs_ms, rs_resets, if pass && fine(word(back)) { "PASS" } else { "FAIL" }
     );
 }
 
@@ -375,7 +390,7 @@ fn beats(_: usize) {
     HELPERS.fetch_sub(1, Release);
 }
 
-/// SAVEBOUND (SR10860): one save on a disk that answers every command after three seconds. `(what was wrong, ms of the save, the
+/// SAVEBOUND (SR10860): one save of a new file on a disk that answers every command after three seconds. `(what was wrong, ms of the save, the
 /// longest ask of a task that draws, the longest gap of a program beside one that waits for the root)`.
 #[cfg(feature = "unafs")]
 fn save_leg(d: &Disk) -> (&'static str, u64, u64, u64) {
@@ -399,6 +414,7 @@ fn save_leg(d: &Disk) -> (&'static str, u64, u64, u64) {
     for (name, f) in helpers {
         spawn(name, f, 0, away, PRIO_NORMAL);
     }
+    let _ = mt.unlink(P, who); // an overwrite does not give up: `over_leg`
     let (saved, ms) = inject::slow(3_000, || ms_of(|| put(2)));
     SAVE_ENDS.store(true, Release);
     while HELPERS.load(Acquire) != 0 {
@@ -425,6 +441,37 @@ fn save_leg(d: &Disk) -> (&'static str, u64, u64, u64) {
         _ => "ok",
     };
     (why, ms, draw, beat)
+}
+
+/// SAVEBOUND (SR10860): an overwrite whose time runs out after the old file was removed: it runs to its end, and the file is the new one.
+/// Every command waits half a second. `(what was wrong, ms of the save)`.
+#[cfg(feature = "unafs")]
+fn over_leg(d: &Disk) -> (&'static str, u64) {
+    const P: &str = "/var/savebound.tmp";
+    let who = crate::fs::vfs::KERNEL_PRINCIPAL;
+    if crate::fs::unafs::mount_bound_handle() != Some(d.handle) {
+        return ("skip(not-the-root)", 0);
+    }
+    let mt = crate::fs::bootdisk::live_table();
+    let put = |b: u8| mt.put_file(P, &alloc::vec![b; 20_000], who).is_ok();
+    if !put(1) && !put(1) {
+        return ("FAIL(no-file)", 0);
+    }
+    let (saved, ms) = inject::slow(500, || ms_of(|| put(2)));
+    let whole = matches!(mt.read(P, 0, 20_000), Ok(b) if b.len() == 20_000 && b.iter().all(|&x| x == 2));
+    let _ = mt.unlink(P, who);
+    let why = match () {
+        _ if !whole => "FAIL(file-lost)",
+        _ if !saved => "FAIL(said-failed)",
+        _ if ms <= super::diskcmd::SAVE_MS => "FAIL(too-short-to-say)",
+        _ => "ok",
+    };
+    (why, ms)
+}
+
+#[cfg(not(feature = "unafs"))]
+fn over_leg(_: &Disk) -> (&'static str, u64) {
+    ("skip(no-unafs)", 0)
 }
 
 /// SAVEBOUND (SR10860): a disk whose reset takes twenty seconds, and a save that comes while it is under way, in the shape of a system

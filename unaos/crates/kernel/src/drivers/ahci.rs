@@ -1422,7 +1422,7 @@ pub mod dongle {
     }
 
     /// One look at the reset under way on `port` (`diskcmd::reset_waited`).
-    pub fn look(port: u8) {
+    pub fn reset_turn(port: u8) {
         if let Some(ix) = PORTS.iter().position(|l| l.peek().is_some_and(|p| p.port == port)) {
             let _ = with_port(ix, 0, 0, |_| Ok(()));
         }

@@ -7450,9 +7450,9 @@ fn reset_waited() -> bool {
         }
         return match crate::arch::without_interrupts(|| *LAST_BOUND.lock()) {
             #[cfg(feature = "ahci")]
-            Some(block::BlockHandle::Ahci { port }) => diskcmd::reset_waited(diskcmd::health(port as usize), || crate::drivers::ahci::dongle::look(port)),
+            Some(block::BlockHandle::Ahci { port }) => diskcmd::reset_waited(diskcmd::health(port as usize), || crate::drivers::ahci::dongle::reset_turn(port)),
             #[cfg(feature = "nvme")]
-            Some(block::BlockHandle::Nvme) => diskcmd::reset_waited(diskcmd::health(diskcmd::NVME), crate::drivers::nvme::look),
+            Some(block::BlockHandle::Nvme) => diskcmd::reset_waited(diskcmd::health(diskcmd::NVME), crate::drivers::nvme::reset_turn),
             _ => false,
         };
     }
