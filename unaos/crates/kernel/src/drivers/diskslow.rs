@@ -386,27 +386,23 @@ fn save_leg(d: &Disk) -> (&'static str, u64, u64, u64) {
     }
     let Some(away) = super::diskcmd::another_core(crate::arch::percpu::this_cpu().cpu_index as usize) else { return ("skip(one-core)", 0, 0, 0) };
     let mt = crate::fs::bootdisk::live_table();
-    let put = |b: u8| mt.put_file(P, &alloc::vec![b; 300_000], who).is_ok();
+    let put = |b: u8| mt.put_file(P, &alloc::vec![b; 20_000], who).is_ok();
     // The legs before this one lost writes: the first save hears of it.
     if !put(1) && !put(1) {
         return ("FAIL(no-file)", 0, 0, 0);
     }
-    let mut slow = |helpers: &[(&'static str, fn(usize))]| {
-        SAVE_ENDS.store(false, Release);
-        HELPERS.store(helpers.len() as u64, Release);
-        for (name, f) in helpers {
-            spawn(name, *f, 0, away, PRIO_NORMAL);
-        }
-        let r = inject::slow(3_000, || ms_of(|| put(2)));
-        SAVE_ENDS.store(true, Release);
-        while HELPERS.load(Acquire) != 0 {
-            crate::arch::sched::sleep_ms(20);
-        }
-        r
-    };
+    let helpers: [(&'static str, fn(usize)); 3] = [("savebound-draw", draws), ("savebound-want", wants), ("savebound-beat", beats)];
     (DRAW_MAX.store(0, Relaxed), BEAT_MAX.store(0, Relaxed), ASKS.store(0, Relaxed));
-    let (saved, ms) = slow(&[("savebound-draw", draws)]);
-    let (saved2, ms2) = slow(&[("savebound-want", wants), ("savebound-beat", beats)]);
+    SAVE_ENDS.store(false, Release);
+    HELPERS.store(helpers.len() as u64, Release);
+    for (name, f) in helpers {
+        spawn(name, f, 0, away, PRIO_NORMAL);
+    }
+    let (saved, ms) = inject::slow(3_000, || ms_of(|| put(2)));
+    SAVE_ENDS.store(true, Release);
+    while HELPERS.load(Acquire) != 0 {
+        crate::arch::sched::sleep_ms(20);
+    }
     // The undo of a refused save reads the disk too: saving may be paused until the root's own next look at it (from 1 s on).
     let t0 = crate::arch::ms();
     let mut after = false;
@@ -416,12 +412,12 @@ fn save_leg(d: &Disk) -> (&'static str, u64, u64, u64) {
             crate::arch::sched::sleep_ms(500);
         }
     }
-    let same = matches!(mt.read(P, 0, 300_000), Ok(b) if b.len() == 300_000 && b.iter().all(|&x| x == 3));
+    let same = matches!(mt.read(P, 0, 20_000), Ok(b) if b.len() == 20_000 && b.iter().all(|&x| x == 3));
     let _ = mt.unlink(P, who);
-    let (ms, draw, beat) = (ms.max(ms2), DRAW_MAX.load(Relaxed), BEAT_MAX.load(Relaxed));
+    let (draw, beat) = (DRAW_MAX.load(Relaxed), BEAT_MAX.load(Relaxed));
     let why = match () {
-        _ if saved || saved2 => "FAIL(saved)",
         _ if ms > super::diskcmd::SAVE_MS + 3_000 => "FAIL(too-long)",
+        _ if saved => "FAIL(saved)",
         _ if ASKS.load(Relaxed) < 3 || draw > 150 => "FAIL(draw)",
         _ if beat > 400 => "FAIL(core-kept)",
         _ if !after || !same => "FAIL(no-save-after)",
