@@ -79,7 +79,10 @@ impl VideoDecoder for HevcDecoder {
     }
 
     fn flush(&mut self) -> Vec<Frame> {
+        // a share of its own, for a last picture that waits because its packet's work ran out (SR10781)
+        self.dec.set_budget(self.film.packet());
         self.dec.flush();
+        self.film.spent(self.dec.work_done());
         self.dec.take_frames().into_iter().map(to_frame).collect()
     }
 
@@ -123,6 +126,27 @@ mod tests {
         d.decode_annexb(&s).expect("decode");
         d.flush();
         super::to_frame(d.take_frames().remove(0))
+    }
+
+    /// HEVCJOIN (SR10781): the last packet of a film holds a whole picture and a slice too long for the packet's work. The picture is shown at the end.
+    #[test]
+    fn the_last_picture_is_shown_though_its_packets_work_ran_out() {
+        use crate::dsp::demux::{Codec, Demuxer, Packet, build};
+        use crate::dsp::video::VideoDecoder;
+        let samples = vec![build::SampleSpec { data: vec![0], dts: 0, pts: 0, duration: 40, keyframe: true }];
+        let file = build::mp4(&[build::MediaTrack { spec: build::TrackSpec::test_pattern(1, 32, 32, 25), samples }], &build::Mp4Options::default());
+        let mut t = Demuxer::open(file).unwrap().tracks()[0].clone();
+        (t.codec, t.config) = (Codec::Hevc, Vec::new());
+        let mut e = CabacEnc::new(idr_slice_header(false, false, false, false), 0, 26);
+        e.split_cu(0, false);
+        e.dc_cu(1);
+        let slice = nal(19, &e.finish().out);
+        let mut data = [vps(false), sps(&SpsCfg { width: 32, height: 32, log2_ctb: 5, ..Default::default() }), pps(&PpsCfg { init_qp: 26, ..Default::default() }), slice.clone(), slice].concat();
+        data.resize(48 << 20, 0x55);
+        let mut d = super::HevcDecoder::within(&t, hevc_core::Budget::for_host_of(256 << 20)).unwrap();
+        let r = d.decode(&Packet { track: t.id, pts: 0, dts: 0, duration: 1, keyframe: true, data, discard_ns: 0 });
+        assert!(r.err().is_some_and(|e| e.to_string().contains("over the budget: work")));
+        assert_eq!(d.flush().len(), 1);
     }
 
     fn bt601_limited() -> Colour {

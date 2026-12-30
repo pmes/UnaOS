@@ -276,9 +276,15 @@ impl Decoder {
         self.settle();
     }
 
-    /// End of stream: finish the current picture and output every frame still held.
+    /// End of stream: finish the current picture and output every frame still held, in output order. A whole picture that waits for work
+    /// ([`Self::decode_nal`] answered `Refused::Work`) is finished if the caller gave a new budget first ([`Self::set_budget`]); if not it is lost,
+    /// and [`Self::take_lost`] says so: after this it could only come out late (SR10781).
     pub fn flush(&mut self) {
         self.finish_picture();
+        if core::mem::take(&mut self.whole) {
+            self.cur = None;
+            self.lost = Some(Error::Refused(Refused::Work));
+        }
         self.bump_all();
         self.settle();
     }

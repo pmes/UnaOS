@@ -438,11 +438,11 @@ fn a_whole_picture_waits_for_the_work_its_end_costs() {
     d.flush();
     let want = d.take_frames();
     assert_eq!(want.len(), 1);
-    for flushed in [false, true] {
+    for ended in [false, true] {
         let mut d = Decoder::new(tight);
         assert_eq!(d.decode_annexb(&both), Err(Error::Refused(Refused::Work)));
-        if flushed {
-            d.flush();
+        if ended {
+            d.end_access_unit();
             assert!(d.take_frames().is_empty() && d.take_lost().is_none());
         }
         d.set_budget(host);
@@ -450,6 +450,40 @@ fn a_whole_picture_waits_for_the_work_its_end_costs() {
         d.flush();
         let got = d.take_frames();
         assert_eq!(got.iter().map(|f| (f.poc, &f.planes)).collect::<Vec<_>>(), want.iter().map(|f| (f.poc, &f.planes)).collect::<Vec<_>>());
+    }
+}
+
+/// HEVCJOIN (SR10781): a flush with a whole picture waiting. Orders 0, 4, 2 are decoded and 2 waits for the work its end costs: it came out after 4,
+/// or never with nobody told. With a new budget first all three come, in order; without one it is lost, and the decoder says so.
+#[test]
+fn a_flush_does_not_put_a_waiting_picture_behind_the_others() {
+    let slice = |poc_lsb| {
+        let mut e = CabacEnc::new(common::slice_header(&common::SliceCfg { nal_type: 1, slice_type: 2, poc_lsb, ..Default::default() }), 0, 26);
+        e.split_cu(0, false);
+        e.dc_cu(1);
+        nal(1, &e.finish().out)
+    };
+    let cfg = SpsCfg { width: 32, height: 32, log2_ctb: 5, ..Default::default() };
+    let x = common::InterSps { max_dec_pic_buffering_minus1: 4, max_num_reorder_pics: 3, ..Default::default() };
+    let three = [vps(false), nal(33, &common::sps_rbsp_ext(&cfg, &x)), pps(&PpsCfg { init_qp: 26, ..Default::default() }), slice(0), slice(4), slice(2)].concat();
+    let more = [&three[..], &slice(6), &[0x55; 1 << 20]].concat();
+    let host = Budget::for_host_of(64 << 20);
+    let mut d = Decoder::new(host);
+    d.decode_annexb(&three).unwrap();
+    let tight = host.with_work(d.work_done() + 100);
+    let orders = |d: &mut Decoder| d.take_frames().iter().map(|f| f.poc).collect::<Vec<_>>();
+    for (again, want, lost) in [(true, vec![0, 2, 4], None), (false, vec![0, 4], Some(Error::Refused(Refused::Work)))] {
+        let mut d = Decoder::new(tight);
+        assert_eq!(d.decode_annexb(&more), Err(Error::Refused(Refused::Work)));
+        assert!(orders(&mut d).is_empty());
+        if again {
+            d.set_budget(host);
+        }
+        d.flush();
+        assert_eq!((orders(&mut d), d.take_lost()), (want, lost));
+        d.set_budget(host);
+        d.flush();
+        assert!(orders(&mut d).is_empty(), "nothing comes late");
     }
 }
 
