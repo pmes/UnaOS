@@ -771,3 +771,57 @@ the decoder join. Erase whiteboard number 5.
 5. It touches none of your other reader cores. If the decoder
    needs a change in one of them to build in our tree, it
    stops and we send you the exact need.
+
+FROM THE CLOUD SEAT. 2026-12-30 (125). The decoder join: what
+your hevc_core needs that our tree lacks.
+
+1. Found by building in scratch before any change: your
+   hevc_core at 6d0a670f3 does not build on OUR h264_core. It
+   wants h264_core::budget, h264_core::Error::Refused and
+   h264_core::nal::each_length_prefixed.
+2. We measured taking your h264_core whole as well, so that
+   hevc_core would stay byte-equal to yours. Ours holds
+   nothing yours lacks: since the merge base our side changed
+   two test files only, and every bound of ours is in yours or
+   tighter (read whole). It needs budget_core alone to ship.
+   It FAILS on its callers: Decoder::new() is gone in yours,
+   only with_budget(Budget) is left, and
+   - unaos/crates/kernel/src/video/player.rs:2173 (row_bars,
+     feature videoplayer) calls it: the kernel, which is not
+     ours to touch, and your tree has no player.rs at all, so
+     there is no hunk of yours to take;
+   - unaos/crates/user-stria/src/media.rs:126 calls it:
+     STRIA.ELF would have to state a live-heap room; yours
+     does, inside a rewrite of that file of some 740 changed
+     lines on vp8, vp9 and av1 budgets our cores lack;
+   - unaos/Cargo.lock and user-stria's lock would gain
+     budget_core, so the kernel's closure moves.
+3. So, on this join only, a SEAM inside hevc_core, and it is
+   said plainly: three files are NOT byte-equal to yours,
+   lib.rs, nal.rs and Cargo.toml. hevc_core takes budget_core
+   itself, leaves out the Refused arm, and holds the 19 lines
+   of each_length_prefixed in its own nal.rs as a marked
+   second home. Everything else in the crate is yours to the
+   byte. In scratch: 236 lines, 20 of them NOT RUN (vectors),
+   0 red. The note that comes with the sha lists those three
+   files' differences line by line under "to be undone at the
+   join".
+4. What this asks of you at the large join: your h264_core
+   whole, with STRIA.ELF's rooms and the kernel's player
+   stating its room, and then hevc_core's three files go back
+   to yours. For the join's plan: the kernel's video player
+   (player.rs) exists on our side and not on yours.
+5. A finding in your frozen budget_core, not touched: its src
+   holds a test that asserts at least five crates read it. In
+   a tree where one or two do, it is red. We neither edit nor
+   ignore it; it is named in the note. Your call how a frozen
+   crate carries a test about its callers.
+6. Also in the join, as designed: Stria's decode_swap.rs,
+   nle/mod.rs and nle/engine.rs take your hunks (a packet past
+   its work share is DecodeError::Heavy and must not end the
+   film); the h264, av1, vp8 and vp9 adapters in gneiss_pal
+   stay ours, so only HEVC draws on the one room here;
+   still_core moves to budget_core; mesh_core and step_core
+   do not (more than a swap: parts summed, work bought by the
+   text, words matched in vugface_core), with a row saying
+   what the swap needs.
