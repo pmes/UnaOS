@@ -12,6 +12,7 @@
  *   dev     50 /dev/null reads end and writes vanish, it is a character device   51 /dev/zero reads zeros
  *           52 rename over an existing file replaces it   53 a program shows an execute bit, a text file does not
  *           54 AT_FDCWD with the upper half of the register clear names the working folder
+ *           58 59 fcntl record locks: refused, told, granted beside, waited for, given up
  *   clock   55 REALTIME is a real date and agrees with a file written now   56 MONOTONIC does not go back   57 a bad id is -EINVAL
  * Prints "syskat7 ok threads=64 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok clock=ok clock_ns=<per call> checks=<n>" and exits 0.
  */
@@ -241,9 +242,11 @@ static u64 now(int c);
 static void t_dev(const char *file)
 {
     static char two[512];
+    int pfd[2];
     char b[8] = "abcdefg";
     i64 a[18], n = S4(257, -100, "/dev/null", 02 | 02000000, 0), z = S4(257, -100, "/dev/zero", 0, 0), f, g;
     u64 len = slen(file);
+    CHECK(g_dv, 50, S1(22, pfd) == 0);
     CHECK(g_dv, 50, n >= 0 && S3(0, n, b, 8) == 0 && S3(1, n, b, 8) == 8);
     CHECK(g_dv, 50, S2(4, "/dev/null", a) == 0 && ((u32)a[3] & 0170000) == 0020000 && S2(5, n, a) == 0 && ((u32)a[3] & 0170000) == 0020000);
     CHECK(g_dv, 51, z >= 0 && S3(0, z, b, 8) == 8 && *(u64 *)b == 0);
@@ -256,6 +259,31 @@ static void t_dev(const char *file)
     /* the folder's descriptor is an int: the upper half of the register says nothing */
     CHECK(g_dv, 54, S4(262, 0xffffff9cUL, "no-such-name", a, 0) == -2 && S4(257, 0xffffff9cUL, "no-such-name", 0, 0) == -2);
     CHECK(g_dv, 53, S2(4, file, a) == 0 && !((u32)a[3] & 0111) && S2(4, self, a) == 0 && ((u32)a[3] & 0111));
+    {
+        /* fcntl's record locks: mine is refused to a child, told to it, and gone when I give it up */
+        struct { short type, whence; i64 start, len; int pid, pad; } l = { 1, 0, 100, 50, 0, 0 };
+        i64 q, st = 0, me = S0(39);
+        f = S4(257, -100, file, 02, 0);
+        CHECK(g_dv, 58, f >= 0 && S3(72, f, 6, &l) == 0);
+        q = S0(57);
+        if (q == 0) {
+            int bad = 0;
+            l.start = 149; l.len = 1;
+            if (S3(72, f, 6, &l) != -11) bad |= 1;
+            if (S3(72, f, 5, &l) != 0 || l.type != 1 || l.pid != me || l.start != 100 || l.len != 50) bad |= 2;
+            l.type = 1; l.whence = 0; l.start = 150; l.len = 0;
+            if (S3(72, f, 6, &l) != 0) bad |= 4;
+            l.start = 149; l.len = 1;
+            S3(1, pfd[1], "r", 1);
+            if (S3(72, f, 7, &l) != 0) bad |= 8;
+            S1(231, bad);
+        }
+        S3(0, pfd[0], b, 1);
+        sleep_ms(20);
+        l.type = 2; l.start = 0; l.len = 0; l.whence = 0;
+        CHECK(g_dv, 59, q > 0 && S3(72, f, 6, &l) == 0 && S4(61, q, &st, 0, 0) == q && (st & 0xffff) == 0);
+        S1(3, f);
+    }
 g_dv_end:
     S1(87, file);
 }

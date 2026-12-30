@@ -980,9 +980,11 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
         2 => do_open(p, AT_FDCWD, a[0], a[1], a[2]),
         257 => do_open(p, a[0] as i64, a[1], a[2], a[3]),
         3 => {
-            if get(p, a[0]).is_none() {
-                return -EBADF;
+            let Some(d) = get(p, a[0]) else { return -EBADF };
+            if let Kind::File { pin, .. } = &*fd::lk(&d.k) {
+                super::reclock::release(info.pid, Some(crate::fs::openobj::ino(pin))); // SR10803
             }
+            drop(d);
             p.fds[a[0] as usize] = None; // dropping the last Arc<Desc> of a pipe end is the EOF/EPIPE edge
             0
         }
@@ -1094,6 +1096,7 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
             }
             if p.asp.copy_out(a[0], &u, false) { 0 } else { -EFAULT }
         }
+        72 if (5..=7).contains(&a[1]) => super::reclock::fcntl(p, info.pid, a[0], a[1], a[2]), // SR10803
         72 => do_fcntl(p, a[0], a[1], a[2]),
         79 => {
             let mut c = Vec::from(p.cwd.as_bytes());

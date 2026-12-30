@@ -58,6 +58,7 @@ pub mod history; // UNLINKRING-SAVE (SR10262): `tests linuxhistory`
 pub mod writepause; // WRITEPAUSED (SR10431): `tests writepaused`
 pub mod selfbuild6; // SELFBUILD6 (B360): `tests selfbuild6`
 pub mod dev; // SELFBUILD7 (SR10800): /dev/null, the execute bit, the wall clock
+pub mod reclock; // SELFBUILD7 (SR10803): fcntl record locks
 pub mod names; // SELFBUILD7 (SR10795): what a name was, while the volume is unchanged
 pub mod meta; // SELFBUILD7 (SR10796): utimensat, linkat, statfs, getrandom
 pub mod pages; // SELFBUILD7 (SR10795): mapped files' pages, kept between runs

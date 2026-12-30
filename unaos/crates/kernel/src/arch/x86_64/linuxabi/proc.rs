@@ -288,6 +288,7 @@ pub fn gc() {
                 super::fs_tab_clear(i.pml4);
                 super::fpu::release_slot(i.pml4); // LINUXABI3
                 super::thread::release_all(i.pid, i.pml4); // SELFBUILD2
+                super::reclock::release(i.pid, None);
                 i.freed.store(true, Ordering::Release);
             }
         }
@@ -316,6 +317,7 @@ pub fn exit_current(info: &Arc<ProcInfo>, code: u64, group: bool) -> ! {
         g.fds.clear();
     }
     let me = info.pid;
+    super::reclock::release(me, None);
     for c in snapshot() {
         if c.ppid.load(Ordering::Acquire) == me && c.pid != me {
             c.ppid.store(1, Ordering::Release);
