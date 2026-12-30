@@ -46,3 +46,18 @@ GORED tiff.rs: 'match self.predictor {' -> 'match one(&self.r, &self.e, 317).unw
     RED a_directory_is_not_gone_over_for_every_tile: HANG, stopped after 20 s: SIZES file=8720146 B
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 20.04s
     reverted, bytes equal: True
+
+GORED dpb.rs: 'MAX_POC: i64 = 1 << 29' -> 'MAX_POC: i64 = 1 << 30'
+    test two_picture_orders_at_the_ends_do_not_wrap ... FAILED
+    RED two_picture_orders_at_the_ends_do_not_wrap: exit status: 101: SIZES file=245899 B | thread 'two_picture_orders_at_the_ends_do_not_wrap' (32595) panicked at unaos/libs/media/hevc_core/tests/sizes_hevc.rs:643:9: | assertion `left == r
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 2.90s
+    reverted, bytes equal: True
+GORED decoder.rs: 'self.dpb.meter.waiting = self.out' -> 'self.dpb.meter.waiting = 0 * self.out'
+    test frames_that_wait_are_held_to_the_budget ... FAILED
+    RED frames_that_wait_are_held_to_the_budget: signal: 6 (SIGABRT): SIZES file=3060 B | memory allocation of 262144 bytes failed
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 11.97s
+    reverted, bytes equal: True
+GORED hevc.rs: 'std::iter::from_fn(|| self.next()).collect()' -> 'std::iter::from_fn(|| self.next()).take(1).collect()'
+    test a_reordered_film_loses_no_picture ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s
+    reverted, bytes equal: True

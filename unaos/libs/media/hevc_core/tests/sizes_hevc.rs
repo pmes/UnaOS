@@ -544,9 +544,9 @@ fn a_film_with_every_reference_of_its_level_is_decoded() {
     });
 }
 
-/// SR2109: a picture of order 2^30 predicted from one of order -2^30: the two differ by 2^31, which no i32 holds. A build with checks panics.
+/// SR2109: a picture of the last order, 2^29, predicted from one of the first, -2^29, is decoded; at 2^30, which was the last, the two differed by 2^31, which
+/// no i32 holds. A stream that goes on past the last is refused, picture by picture, with an error its caller sees.
 #[test]
-#[ignore = "red: LEDGER SR2109"]
 fn two_picture_orders_at_the_ends_do_not_wrap() {
     let sps = || {
         let mut b = BitWriter::default();
@@ -621,20 +621,27 @@ fn two_picture_orders_at_the_ends_do_not_wrap() {
     let make = || {
         let mut s = [vps(false), sps(), pps(&PpsCfg { init_qp: 26, ..Default::default() })].concat();
         let (even, odd) = (slice(0, &[]), slice(32_768, &[]));
-        for k in 0..32_768 {
+        for k in 0..16_384 {
             s.extend(if k % 2 == 0 { &even } else { &odd }); // order 32,768 k
         }
-        s.extend(slice(65_535, &[(0, Some(32_767))])); // 2^30 - 1, from -2^30
-        s.extend(slice(0, &[(0, Some(32_768)), (65_535, None)])); // 2^30, from -2^30 and the last
+        s.extend(slice(65_535, &[(0, Some(16_383))])); // 2^29 - 1, from -2^29
+        s.extend(slice(0, &[(0, Some(16_384)), (65_535, None)])); // 2^29, from -2^29 and the last
+        s.extend(slice(1, &[]));
+        s.extend(slice(32_768, &[]));
         s
     };
     within("two_picture_orders_at_the_ends_do_not_wrap", 120, 64, make, |b| {
         let mut d = Decoder::new(Budget::for_host());
-        let mut last = Ok(());
+        let (mut said, mut shown) = (Vec::new(), 0);
         for u in hevc_core::nal::annexb_units(b) {
-            last = d.decode_nal(u);
-            d.take_frames();
+            said.push(d.decode_nal(u));
+            shown += d.take_frames().len();
         }
-        eprintln!("the last: {last:?}, made {:?}", d.take_generated_refs());
+        d.flush();
+        shown += d.take_frames().len();
+        let past = Err(Error::Invalid("PicOrderCntVal past 2^29"));
+        assert_eq!(said.split_off(said.len() - 2), [past.clone(), past]);
+        assert!(said.iter().all(|r| r.is_ok()) && shown == 16_386, "{shown} shown");
+        assert_eq!(d.take_generated_refs(), [-(1 << 29)]);
     });
 }
