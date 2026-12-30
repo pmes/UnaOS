@@ -2475,7 +2475,7 @@ fn bright_key(up: bool) {
 /// painted; closed: the linear mapping round-trips `reg` through a track position within one pixel's worth.
 pub fn slider_sync(reg: u32) -> bool {
     let max = crate::video::backlight::panel_range();
-    if is_open() {
+    if is_open() && set_tab_named("Display") {
         repaint();
         return PAINTED_RAW.load(Ordering::Relaxed) == reg;
     }

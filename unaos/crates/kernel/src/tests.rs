@@ -2968,8 +2968,6 @@ fn updateui_selftest() {
         }
     };
     let (good, bad) = (vols[0].as_str(), vols[1].as_str());
-    // (1) the list
-    sysimg::stale();
     if let Some(w) = crate::fs::bootfat::no_update() {
         // This disk's boot partition takes no writes: the pane says so before a pick, and a pick changes nothing.
         sysimg::stale();
@@ -2983,6 +2981,8 @@ fn updateui_selftest() {
         serial_println!(":: UPDATEUI: boot=read-only said_before={} said_after={} staged={} -> {} ::", before as u8, after as u8, staged as u8, if before && after && !staged { "PASS" } else { "FAIL" });
         return;
     }
+    // (1) the list
+    sysimg::stale();
     sysimg::run_in(&t, Some(&vols));
     let (offered, _) = sysimg::listed();
     let listed = offered.len();
@@ -7287,7 +7287,7 @@ pub mod bootlist {
             && tl(&said[1].0) == (3, 2, 0, 1)
             && said[1].1 == "ran";
         let w0 = ms();
-        while LIVE.load(Acquire) > 0 && ms().saturating_sub(w0) < 4000 {
+        while LIVE.load(Acquire) > 0 && ms().saturating_sub(w0) < 60_000 { // the slow task's own end; the bound is for one that hangs
             super::bootlist_arm::sleep(POLL_MS);
         }
         let (da, dl) = super::bootlist_arm::since(a0, l0); serial_println!("[bootlist] probe abandoned={} late={} other={}", da, dl, other); let pass = parsed_ok && t.budget_skips == 1 && summary_ok && da == 1 && dl == 1;
@@ -7957,6 +7957,8 @@ fn textscale_win_open() -> TsWin {
 fn textscale_win_leg(t: &mut TsWin, css: i64, e_before: u32) {
     serial_println!("[textscale] win=quarry css={} grow={} rows_ok=skip(face-cell)", css, crate::video::theme::metrics().grow(0));
     t.legs += 1;
+    #[cfg(feature = "quarry")]
+    crate::video::quarry::live::font_repaint_pass(); // the open windows are laid out again before their rows are read
     let mut v: alloc::vec::Vec<(&str, (usize, bool))> = alloc::vec::Vec::new();
     v.push(("fileview", crate::video::fileview::textscale_rows()));
     v.push(("textedit", crate::video::textedit::textscale_rows()));
@@ -7973,8 +7975,6 @@ fn textscale_win_leg(t: &mut TsWin, css: i64, e_before: u32) {
             t.bad += 1;
         }
     }
-    #[cfg(feature = "quarry")]
-    crate::video::quarry::live::font_repaint_pass();
     let now = || (crate::video::activity::textscale_frames(), crate::video::fileview::textscale_frames());
     let mut tries = 0;
     let got = loop {

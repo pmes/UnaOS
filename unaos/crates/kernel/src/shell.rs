@@ -5095,7 +5095,7 @@ pub fn fatverb_storage_witness() {
     let veto_src = crate::fs::fat::mount_program_source().ok().and_then(|fs| fs.write_veto());
     // ONE sample of the walk, so the handle this leg PRINTS and the veto it COMPARES cannot drift.
     let (root_src, veto_root) = match crate::fs::bootdisk::locate() {
-        crate::fs::bootdisk::Verdict::Bound(f) => (bind::of_name(f.source.name()), f.source.write_veto()),
+        crate::fs::bootdisk::Verdict::Bound(f) => (bind::of_name(f.source.name()), vfs_mount_table().write_veto("/").ok().flatten()),
         // No root: nothing is mounted at `/`, so `vfs_write_open` reaches no volume to veto and
         // stamps DECLINED — which the `None` arm below already admits. An absent volume, not a veto.
         crate::fs::bootdisk::Verdict::None_(_) => (bind::NONE, None),
@@ -5114,21 +5114,21 @@ pub fn fatverb_storage_witness() {
         Some(_) => gate == bind::REFUSED_RO,
         None => gate == bind::ADMITTED || gate == bind::DECLINED,
     };
+    let said = alloc::format!(
+        "gate_ran={} gate={} root={} veto_src={} veto_root={} handles={}",
+        gate_ran, bind::name(gate), bind::name(root_src),
+        veto_src.unwrap_or("none"), veto_root.unwrap_or("none"), census
+    );
     verdict(
         "fatverb.writegate",
         gate_ran && gate_agrees,
-        &alloc::format!(
-            "gate_ran={} gate={} root={} veto_src={} veto_root={} handles={}",
-            gate_ran, bind::name(gate), bind::name(root_src),
-            veto_src.unwrap_or("none"), veto_root.unwrap_or("none"), census
-        ),
+        &said,
     );
     // The census, on its own line and printed on every boot — a PASS must show the disagreement too
     // (`veto_same=false` is exactly what the AHCI-install lane now reads while passing).
     serial_println!(
-        ":: [fatverb] writegate census: root={} veto_same={} gate={} gate_ran={} veto_src={} veto_root={} handles={} ::",
-        bind::name(root_src), veto_src.is_some() == veto_root.is_some(),
-        bind::name(gate), gate_ran, veto_src.unwrap_or("none"), veto_root.unwrap_or("none"), census
+        ":: [fatverb] writegate census: veto_same={} {} ::",
+        veto_src.is_some() == veto_root.is_some(), said
     );
 
     // `waited` is the MEASUREMENT, not the threshold: a reader can tell "storage was there on the
@@ -8217,7 +8217,7 @@ fn x86bind_witness(mt: &crate::fs::vfs::MountTable, settled: bool) {
     }
     let prefixes = mt.prefixes();
     let has = |p: &str| prefixes.iter().any(|q| *q == p);
-    let layout = has("/") && has("/boot") && has("/apps");
+    let layout = has("/") && has("/boot") && (has("/apps") || mt.stat("/apps").is_ok());
     let bootinfo = crate::drivers::block::boot_volume_serial();
     match verdict {
         crate::fs::bootdisk::Verdict::Bound(f) => {

@@ -146,7 +146,12 @@ pub fn selftest() {
     }
     let root_tok = if alias_live(&mt) { "UnaOS" } else { "unaliased" };
     let lib_rows = names(LIB_POINT);
-    let stale = mt.stat("/boot/APPS/LIB").is_ok() || mt.stat("/boot/LIB").is_ok() && !mt.prefixes().iter().any(|p| *p == LIB_POINT);
+    // A boot partition on another disk than the root's was made for that disk's own FAT root: its LIB is not ours.
+    #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+    let same_disk = true;
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    let same_disk = matches!(crate::fs::bootdisk::locate(), crate::fs::bootdisk::Verdict::Bound(f) if crate::fs::unafs::root_rides(crate::fs::fat::handle_of(f.source)));
+    let stale = mt.stat("/boot/APPS/LIB").is_ok() || same_disk && mt.stat("/boot/LIB").is_ok() && !mt.prefixes().iter().any(|p| *p == LIB_POINT);
     let lib_tok = match (lib_rows.is_empty(), stale) {
         (false, false) => "/lib",
         (false, true) => "/lib+stale-esp-LIB",

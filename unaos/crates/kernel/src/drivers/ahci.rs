@@ -685,7 +685,7 @@ pub fn read_block_at(port_ix: usize, lba: u64, buf: &mut [u8]) -> Result<(), Por
     if buf.len() < SECTOR_BYTES || port_ix >= MAX_AHCI_DISKS {
         return Err(PortErr::Io);
     }
-    dongle::note_read();
+    dongle::note_read(port_ix);
     dongle::with_port(port_ix, lba, |p| {
         if lba >= p.num_sectors {
             return Err(PortErr::Io);
@@ -1068,7 +1068,7 @@ pub mod dongle {
     /// Ports whose refusal line was said (once each).
     static DEAD_SAID: AtomicU32 = AtomicU32::new(0);
     /// `read_block_at` calls this boot — the prefs leg's "did the stat reach this disk" counter.
-    static READS: AtomicU64 = AtomicU64::new(0);
+    static READS: [AtomicU64; MAX_AHCI_DISKS] = [const { AtomicU64::new(0) }; MAX_AHCI_DISKS];
     /// Commands that missed their bound, and the last one's wait (ms).
     static TIMEOUTS: AtomicU32 = AtomicU32::new(0);
     static LAST_TIMEOUT_MS: AtomicU64 = AtomicU64::new(0);
@@ -1087,13 +1087,17 @@ pub mod dongle {
     /// How many refusal lines a class prints before it only counts.
     const SAY_CAP: u32 = 4;
 
-    pub fn note_read() {
-        READS.fetch_add(1, Relaxed);
+    pub fn note_read(ix: usize) {
+        READS[ix].fetch_add(1, Relaxed);
     }
 
-    /// `read_block_at` calls so far this boot.
+    /// `read_block_at` calls so far this boot, on every disk but the one the UnaFS root rides (a stat there reads it).
     pub fn reads() -> u64 {
-        READS.load(Relaxed)
+        #[cfg(feature = "ahciroot")]
+        let root = crate::install::ahciroot::root_port();
+        #[cfg(not(feature = "ahciroot"))]
+        let root = None;
+        READS.iter().enumerate().filter(|(i, _)| root.is_none() || crate::drivers::block::ahci_port_at(*i) != root).map(|(_, n)| n.load(Relaxed)).sum()
     }
 
     pub(super) fn forced() -> bool {
