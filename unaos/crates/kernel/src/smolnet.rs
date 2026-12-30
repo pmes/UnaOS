@@ -368,7 +368,11 @@ const DNS_QUERY: &[u8] = &[
 /// Number of concurrent sockets the persistent set holds (process-scoped caps). A slot
 /// backs EITHER a UDP or a TCP socket (never both at once — SOCK-3 shares the id space so
 /// the handle value word's socket-id maps to one registry, one generation counter).
-const NSOCK: usize = 4;
+const NSOCK: usize = 32;
+/// SOCKLIMIT (SR10741): sockets one program may hold; its next `SYS_SOCKET` answers -EMFILE. Its handle table has room for 7.
+pub const ROW_MAX: usize = 6;
+/// Sockets all programs together may hold: the rest is the kernel's (DNS, SNTP), so programs never take the machine's names away.
+const RING3_MAX: usize = NSOCK - 4;
 /// SOCKCLOSE (SR10740): TCP connections whose socket is closed and whose goodbye is not over (the FIN is out, the peer's answer
 /// is awaited). They hold a stream-buffer set and a place in the socket set, never a `reg` slot.
 const NCLOSE: usize = 8;
@@ -918,16 +922,27 @@ pub fn init() -> bool {
     ok
 }
 
+/// SOCKLIMIT (SR10741): a free slot `owner` may have: a program within [`ROW_MAX`] and [`RING3_MAX`], the kernel any.
+fn slot_for(stack: &SmolStack, owner: usize) -> Option<usize> {
+    if owner != usize::MAX {
+        let held = |mine: &dyn Fn(usize) -> bool| stack.reg.iter().flatten().filter(|(_, o, _)| mine(*o)).count();
+        if held(&|o| o == owner) >= ROW_MAX || held(&|o| o != usize::MAX) >= RING3_MAX {
+            return None;
+        }
+    }
+    stack.reg.iter().position(|s| s.is_none())
+}
+
 /// Allocate a UDP socket in the persistent set, owned by HANDLES row `owner`. Builds the
 /// socket from the free slot's STATIC packet buffers and records the smoltcp handle.
-/// Returns the socket-id (the `reg` index) or `None` if all `NSOCK` slots are in use / no NIC.
+/// Returns the socket-id (the `reg` index) or `None` if all `NSOCK` slots are in use, `owner` is at its limit, or there is no NIC.
 pub fn stack_open(owner: usize) -> Option<usize> {
     let mut g = STACK.lock();
     if !ensure_stack(&mut g) {
         return None;
     }
     let stack = g.as_mut().unwrap();
-    let sid = stack.reg.iter().position(|s| s.is_none())?;
+    let sid = slot_for(stack, owner)?;
     // SAFETY: `sid` is a free `reg` slot, so buffer set `sid` is not borrowed by any live
     // socket; borrow its four static buffers `&'static mut` disjointly (distinct statics,
     // distinct indices) to build the socket, which then OWNS the borrows until removed.
@@ -1422,7 +1437,7 @@ pub fn stack_open_tcp(owner: usize) -> Option<usize> {
         return None;
     }
     let stack = g.as_mut().unwrap();
-    let sid = stack.reg.iter().position(|s| s.is_none())?;
+    let sid = slot_for(stack, owner)?;
     let buf = alloc_tcp_buf(stack)?;
     let socket = build_tcp_socket(buf);
     let handle = stack.sockets.add(socket);
@@ -1657,8 +1672,8 @@ fn peel_and_rearm(stack: &mut SmolStack, lsid: usize) -> AcceptOutcome {
         return AcceptOutcome::NotListening;
     }
     // Need a fresh reg slot for the peeled connection...
-    let Some(conn_sid) = stack.reg.iter().position(|s| s.is_none()) else {
-        return AcceptOutcome::Pending; // back-pressure: buffered, peeled later
+    let Some(conn_sid) = slot_for(stack, owner) else {
+        return AcceptOutcome::Pending; // back-pressure (a full table, or the program's own limit): buffered, peeled later
     };
     // ...and a fresh buffer set for the re-armed listener. (Invariant: a free slot ⇒ a free buffer.)
     let Some(new_buf) = alloc_tcp_buf(stack) else {

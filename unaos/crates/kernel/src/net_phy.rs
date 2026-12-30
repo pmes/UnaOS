@@ -968,7 +968,11 @@ pub mod net6 {
 
     /// Concurrent sockets the persistent set holds. A slot backs EITHER a UDP or a TCP socket — the
     /// id space is shared so one handle value word names one registry row and one generation.
-    pub const NSOCK: usize = 4;
+    pub const NSOCK: usize = 32;
+    /// SOCKLIMIT (SR10741): sockets one program may hold, and all programs together (`smolnet::ROW_MAX`, `RING3_MAX`).
+    pub const ROW_MAX: usize = 6;
+    const RING3_MAX: usize = NSOCK - 4;
+    const _: () = assert!(NSOCK <= 32); // `LOOKUPS` has one bit for each slot
     /// SOCKCLOSE (SR10740): closed TCP connections still saying goodbye (`smolnet::NCLOSE`): a buffer set and a place in the
     /// socket set each, never a `reg` slot.
     const NCLOSE: usize = 8;
@@ -1923,6 +1927,17 @@ pub mod net6 {
 
     // ── The socket registry: what the EL0 syscall family drives ───────────────────────────────────
 
+    /// SOCKLIMIT (SR10741): a free slot `owner` may have: a program within its limits, the kernel (`u64::MAX`) any.
+    fn slot_for(stack: &Stack, owner: u64) -> Option<usize> {
+        if owner != u64::MAX {
+            let held = |mine: &dyn Fn(u64) -> bool| stack.reg.iter().flatten().filter(|(_, o, _)| mine(*o)).count();
+            if held(&|o| o == owner) >= ROW_MAX || held(&|o| o != u64::MAX) >= RING3_MAX {
+                return None;
+            }
+        }
+        stack.reg.iter().position(|s| s.is_none())
+    }
+
     /// Allocate a socket owned by address space `owner`. `tcp` selects the transport. Returns the
     /// socket-id (the `reg` index), or `None` if every slot is in use / no NIC.
     pub fn open(owner: u64, tcp_sock: bool) -> Option<usize> {
@@ -1931,7 +1946,7 @@ pub mod net6 {
             return None;
         }
         let stack = g.as_mut().unwrap();
-        let sid = stack.reg.iter().position(|s| s.is_none())?;
+        let sid = slot_for(stack, owner)?;
         let b = if tcp_sock { alloc_buf(stack)? } else { sid };
         // SAFETY: `sid` is a FREE `reg` slot, so UDP buffer set `sid` is borrowed by no live socket (a UDP socket is removed
         // when its slot is freed); a TCP set came from `alloc_buf`, which hands each out once.
@@ -2695,7 +2710,7 @@ pub mod net6 {
         if port == 0 {
             return AcceptOutcome::NotListening;
         }
-        let Some(csid) = stack.reg.iter().position(|s| s.is_none()) else {
+        let Some(csid) = slot_for(stack, owner) else {
             return AcceptOutcome::Pending; // back-pressure: the connection stays on the listener row
         };
         let Some(b) = alloc_buf(stack) else { return AcceptOutcome::Pending };

@@ -48,3 +48,11 @@ Read from the source, not run. Paths are under `unaos/crates/kernel/src/`. The c
   `-EBADF`. The number and the argument are as they were; una-abi is not touched.
 - The end of a program uses the same road, without waiting. x86's idle service sends its FINs; on aarch64 the main loop's 5 s clock now
   polls the stack, so a dead program's FIN leaves within about 5 s, or at the next socket call.
+
+## The limit (SR10741)
+- 32 slots for the machine, 6 for one program, 28 for all programs together, so 4 are always the kernel's (DNS, SNTP).
+  32 because aarch64 keeps one bit per slot in a `u32` (`LOOKUPS`); 6 because the handle table has room for 7.
+- Cost on x86, from `nm -S` of a kernel built with `netring3,smolnet,witness`: TCP rings 163840, UDP data 65536, UDP metadata
+  12288, socket storage 17056, the stack itself 4984 bytes: 263704 in all (257.5 KiB), always there. One slot is 6944 bytes in the
+  arrays (2 x 2048, 2 x 1024, 2 x 192, 416); one of the 8 closing places is 4512. At 4 slots and no closing places the same arrays
+  were 28192 bytes (4 x 6944, and 416 for DHCP). aarch64 has the same arrays without the DHCP place; not measured there.

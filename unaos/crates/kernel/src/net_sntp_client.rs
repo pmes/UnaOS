@@ -183,7 +183,7 @@ pub fn sync_once(server: [u8; 4]) -> Result<(u64, u8), Why> {
             None => Err(Why::NoReply),
         };
     }
-    net6::close(sid); // always, on every path — a leaked slot is one of four.
+    net6::close(sid); // always, on every path — a leaked slot is lost to everybody.
     out
 }
 
