@@ -7,7 +7,8 @@
 //!
 //! 1. `MEMHOG.LNX` fills memory until mmap refuses and makes 15 children; then again with half of that, so that there is room for 15.
 //!    Each fork gives a child or -ENOMEM. The kernel heap must not have paid for it, every frame must be back, and a program must start.
-//! 2. Two programs hold 200 MiB and all the rest; `STAT.ELF` is started meanwhile and must run.
+//! 2. Two programs hold 200 MiB and all the rest; `STAT.ELF`, and `LUMEN.ELF`, whose image is asked of the frames, are started
+//!    meanwhile and must run.
 //! 3. A small program touches new memory beside a large one when all is taken: the large one is ended, the small one goes on.
 //!
 //! `:: LINUXMEM: held_mib= forked= half_mib= half_forked= heap_paid_kb= frames_back= after= desktop_program= largest_ends= -> PASS ::`
@@ -25,21 +26,20 @@ fn word(cap: &str, k: &str) -> u64 {
     cap.split_whitespace().find_map(|w| w.strip_prefix(k)).and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
-/// Start `STAT.ELF` as a launch does, its file charged to the heap and its image to the frames, and see it run for two seconds.
-fn desktop_program() -> &'static str {
+/// Start `path` as a launch does, its file charged to the heap and its image to the frames, and see it run for two seconds.
+fn desktop_program(path: &str) -> &'static str {
     use crate::arch::{sched, syscall};
-    const STAT: &str = "/apps/STAT.ELF";
-    let Ok(size) = super::sys::vfs(|mt| mt.stat(STAT)).map(|s| s.size) else { return "no-file" };
-    let Ok(_copy) = crate::usermem::image_copy_charge(STAT, size) else { return "no-room-for-the-file" };
-    let Ok(bytes) = super::sys::vfs(|mt| mt.read(STAT, 0, size as usize)) else { return "not-read" };
-    let Ok((pid, slot, _)) = syscall::spawn_user_image_bg_argv(&bytes, &[STAT]) else { return "refused" };
+    let Ok(size) = super::sys::vfs(|mt| mt.stat(path)).map(|s| s.size) else { return "no-file" };
+    let Ok(_copy) = crate::usermem::image_copy_charge(path, size) else { return "no-room-for-the-file" };
+    let Ok(bytes) = super::sys::vfs(|mt| mt.read(path, 0, size as usize)) else { return "not-read" };
+    let Ok((pid, slot, _)) = syscall::spawn_user_image_bg_argv(&bytes, &[path]) else { return "refused" };
     let s = crate::usermem::last_begun();
     let end = crate::arch::ms() + 2_000;
     while crate::arch::ms() < end {
         sched::yield_now();
     }
     let runs = matches!(syscall::bg_poll(pid, false), syscall::BgPoll::Running);
-    serial_println!("[linuxmem] STAT.ELF pid={} runs={} held_kb={} refused={}", pid, runs, crate::usermem::held(s, crate::usermem::Pool::Frames) >> 10, crate::usermem::refusals(s));
+    serial_println!("[linuxmem] {} pid={} runs={} held_kb={} refused={}", path, pid, runs, crate::usermem::held(s, crate::usermem::Pool::Frames) >> 10, crate::usermem::refusals(s));
     let none = crate::usermem::refusals(s) == 0;
     let _ = syscall::bg_kill(pid, slot);
     let _ = syscall::bg_poll(pid, true);
@@ -81,7 +81,10 @@ pub fn selftest() {
     let two = run_path(HOG, &[HOG, "two"], 300_000, false, &mut |l| {
         serial_println!("[linuxmem] {}", l);
         if l == "memhog holding" {
-            stat = desktop_program();
+            stat = match desktop_program("/apps/STAT.ELF") {
+                "ok" => desktop_program("/apps/LUMEN.ELF"),
+                r => r,
+            };
         }
     });
     let two = matches!(two, Ok(rep) if rep.pass && rep.exit == "0");
