@@ -152,3 +152,45 @@ pub fn selftest() {
     }
     serial_println!(":: DISKFLUSH: ssd={} usb={}{} -> {} ::", ssd, usb as u8, out, if pass { "PASS" } else { "FAIL" });
 }
+
+/// `tests ejectsaid` (EJECTSAID, SR10843): the first stick is ejected twice, put back each time: with nothing written, and after a
+/// write. The second may say `safe` only when the block layer has a real flush for USB; else `unconfirmed`, and the sentence does not
+/// tell the person to remove it. `:: EJECTSAID: unwritten=safe written=unconfirmed told=ok back=ok -> PASS ::`
+#[cfg(all(target_arch = "x86_64", feature = "witness"))]
+pub fn eject_selftest() {
+    use crate::drivers::block::{barrier, publish_usb_geometry_lun, unpublish_usb_geometry, usb_disk, usb_publish_gen, Barrier, BlockHandle};
+    use crate::fs::removable::{as_if_written, eject, ejected_says, mounted_names, service, unplug_target, Kept};
+    service();
+    let Some((name, disk)) = unplug_target().and_then(|(n, ix)| Some((n, usb_disk(ix)?))) else {
+        serial_println!(":: EJECTSAID: -> SKIP reason=no-removable-fat-volume ::");
+        return;
+    };
+    let mut back = true;
+    let mut again = |written: bool| {
+        if written {
+            as_if_written(&name);
+        }
+        let kept = eject(&name);
+        unpublish_usb_geometry(disk.info.slot_id, usb_publish_gen());
+        service();
+        publish_usb_geometry_lun(disk.info, disk.lun);
+        let t = crate::arch::ms();
+        while !mounted_names().iter().any(|n| *n == name) && crate::arch::ms() < t + 5_000 {
+            service();
+            crate::arch::sched::yield_now();
+        }
+        back &= mounted_names().iter().any(|n| *n == name);
+        kept
+    };
+    let unwritten = again(false);
+    let written = again(true);
+    let real = matches!(barrier(BlockHandle::Usb), Ok(Barrier::Durable));
+    let want = if real { Kept::Safe } else { Kept::Unconfirmed };
+    let told = written.is_some_and(|k| ejected_says(&name, k).contains("You can remove it") == (k == Kept::Safe));
+    let pass = unwritten == Some(Kept::Safe) && written == Some(want) && told && back;
+    serial_println!(
+        ":: EJECTSAID: unwritten={} written={} told={} back={} -> {} ::",
+        unwritten.map_or("gone", |k| k.word()), written.map_or("gone", |k| k.word()),
+        if told { "ok" } else { "FAIL" }, if back { "ok" } else { "FAIL" }, if pass { "PASS" } else { "FAIL" }
+    );
+}
