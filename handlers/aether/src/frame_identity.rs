@@ -17,7 +17,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// Said once by the engine around the frame, for one document.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Identity {
     /// The serialized origin; None for an opaque one.
     pub origin: Option<String>,
@@ -148,4 +148,22 @@ pub fn charset() -> String {
 /// The policies a document at `url` starts with from whoever made it.
 pub fn inherited(url: &str) -> Option<Arc<PolicyList>> {
     me()?.id.policies.clone().filter(|_| url.starts_with("about:") || url.starts_with("data:") || url.starts_with("blob:"))
+}
+
+#[cfg(test)]
+mod tests {
+    /// SR2046: the frame's engine knows its nameless document by the name the page gave it, and what is made in it has it too.
+    #[test]
+    fn a_frame_is_known_by_one_name() {
+        std::thread::Builder::new().stack_size(16 << 20).spawn(|| {
+            let name = crate::frames::nobody();
+            super::enter(super::Identity { known_as: name.clone(), top_url: "http://a.test/".into(), ..Default::default() });
+            assert_eq!((super::context_origin(), super::serialized()), (Some(name.clone()), Some("null".into())));
+            let mut e = crate::AetherEngine::new();
+            e.load_html("http://b.test/f", "<!doctype html><iframe></iframe>", true);
+            let _p = crate::js::scope(&e.js_engine);
+            let all = crate::frames::all();
+            assert_eq!((all.len(), all.iter().filter(|c| c.origin == name).count()), (2, 2));
+        }).unwrap().join().unwrap();
+    }
 }

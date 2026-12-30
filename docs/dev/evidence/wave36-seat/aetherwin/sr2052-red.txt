@@ -1,0 +1,16 @@
+c_a_port_takes_its_messages_along, on the tree before:
+test c_a_port_takes_its_messages_along ... FAILED
+thread 'c_a_port_takes_its_messages_along' (21952) panicked at handlers/aether/tests/conform_letters.rs:293:5:
+assertion `left == right` failed
+  left: "null has it,null the port heard three"
+ right: "null has it,null the port heard one,null the port heard two,null the port heard three"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 1.01s
+
+c_what_is_given_away_is_gone, the same fault in a row, when the machine was busy:
+c-transfer: 1 of 37 lines
+site port hears
+   aether   -
+   chromium hello of box
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+

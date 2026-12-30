@@ -988,11 +988,17 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   compared with Chromium 158's. Open by it, each with a test that waits for its cure:
 - [x] Two documents of nobody's origin in different sites' frames sent each other elsewhere (SR2046): cured, unflown. The name of such
   an origin is random and one for the whole program (`frames.rs` `nobody`).
+- [ ] Boxes nested 3,000 deep in a frame, or 20,000 deep in a page, end the whole program: a full stack is no panic (SR2051,
+  `layout_core` `build_taffy_tree`; script makes any depth by itself).
+- [ ] A frame under a transform or a clip-path is pressed where it is not drawn; an inert one, and another site's under a modal
+  dialog, are pressed (SR2054).
 - [ ] A `blob:` address of another origin runs as a script and counts as a sheet (SR2042, `js/host.rs`).
 - [ ] A sender of another origin chooses the prototype of an object that arrives (SR2041, `js/broadcast.rs`).
 - [ ] A sandboxed frame of the page's own origin sends the page elsewhere (SR2045, `js/frames.rs`, `js/frames_open.rs`).
 - [ ] A page's `Cross-Origin-Embedder-Policy` is not kept (SR2047, `security/frame_load.rs`); `isSecureContext` is always true (SR2048,
   `js/window.rs`).
+- [ ] The page takes a navigation, a message's origin and a console line on the word of a frame's engine, not of its own record
+  (SR2050, `js/frames_remote.rs`); no script can write one.
 - [ ] A window of another origin can be sealed, for the caller alone (SR2043, `js/frames_windows.rs`).
 - [ ] Open beside it, by name: a font file one page has fetched is there for any other by its address (AETHER-FONT-STORE-SITE).
 - [x] **What documents tell each other (AETHER-FRAME-LEAK, LEDGER SR1741).** Five smaller leaks beside the open one:
