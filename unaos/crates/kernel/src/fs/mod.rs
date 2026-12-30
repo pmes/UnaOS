@@ -23,7 +23,7 @@
 //! ATTRIBUTE volume — the durable home of the U6 owner/grants ACL (the FAT-bridge
 //! `UNAFS.ATR` sidecar is retired; a fixed two-mount dispatch {FAT, UnaFS}, no VFS).
 
-pub mod fat;
+pub mod fat; #[cfg(feature = "witness")] pub mod cardread; // CARDREAD: a prepared card read whole
 
 /// BOOTROOT (orin 22): find the disk this kernel is running FROM, by finding this kernel ON it.
 ///
