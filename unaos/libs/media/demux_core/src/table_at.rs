@@ -183,6 +183,9 @@ pub(crate) struct TableAt {
     keys: Option<Vec<u32>>,
     /// Each sync sample's pts (ticks), found at open.
     key_pts: Vec<i64>,
+    /// Samples between two `checks`, and between two `cchecks` ([`stride`]).
+    every: u64,
+    cevery: u64,
     checks: Vec<Check>,
     cchecks: Vec<(u64, u32)>,
     /// min(pts) and max(pts + duration), found at open ([`crate::Track::duration_ns`]).
@@ -210,6 +213,8 @@ impl TableAt {
             sdtp: None,
             keys: None,
             key_pts: Vec::new(),
+            every: CHECK,
+            cevery: CTTS_CHECK,
             checks: Vec::new(),
             cchecks: Vec::new(),
             min_pts: 0,
@@ -345,8 +350,8 @@ impl TableAt {
     }
     /// The `ctts` position of sample `k`, from its checkpoint.
     fn ctts_at(&self, src: &dyn ReadAt, c: &mut Cache, k: u64) -> Result<(u64, u32), Error> {
-        let Some(&(mut e, mut eu)) = self.cchecks.get((k / CTTS_CHECK) as usize) else { return Ok((0, 0)) };
-        let mut m = k % CTTS_CHECK;
+        let Some(&(mut e, mut eu)) = self.cchecks.get((k / self.cevery) as usize) else { return Ok((0, 0)) };
+        let mut m = k % self.cevery;
         let n = self.ctts_len();
         loop {
             (e, eu) = self.ctts_norm(src, c, e, eu)?;
@@ -366,15 +371,15 @@ impl TableAt {
 
     /// The dts of sample `k` and its `stts` position, from memory.
     pub(crate) fn dts_at(&self, k: u64) -> Result<(i64, usize, u32), Error> {
-        let cp = self.checks.get((k / CHECK) as usize).ok_or(Error::Truncated)?;
-        let (sr, su, dts) = self.stts_skip(cp.sr, cp.su, cp.dts, k % CHECK)?;
+        let cp = self.checks.get((k / self.every) as usize).ok_or(Error::Truncated)?;
+        let (sr, su, dts) = self.stts_skip(cp.sr, cp.su, cp.dts, k % self.every)?;
         Ok((dts, sr, su))
     }
 
     /// The walk positioned at sample `k` (`k < n`).
     fn walk_to(&self, src: &dyn ReadAt, c: &mut Caches, k: u64) -> Result<Walk, Error> {
-        let cp = *self.checks.get((k / CHECK) as usize).ok_or(Error::Truncated)?;
-        let (sr, su, dts) = self.stts_skip(cp.sr, cp.su, cp.dts, k % CHECK)?;
+        let cp = *self.checks.get((k / self.every) as usize).ok_or(Error::Truncated)?;
+        let (sr, su, dts) = self.stts_skip(cp.sr, cp.su, cp.dts, k % self.every)?;
         let (j, ch, f) = self.stsc_skip(cp.j, cp.c, cp.f, k)?;
         let (e, eu) = self.ctts_at(src, &mut c[CTTS], k)?;
         Ok(Walk { k, dts, sr, su, c: ch, f, j, off: None, e, eu })
@@ -403,11 +408,15 @@ impl TableAt {
                     *past = Some(base);
                     return Err(Error::Invalid(PAST));
                 }
-                let mut o = base;
-                for i in x.f..x.k {
-                    o = o.checked_add(self.size_at(src, &mut c[SIZES], i)? as u64).ok_or(Error::Invalid("chunk offset overflows"))?;
+                if let Sizes::Fixed(s) = self.sizes {
+                    (x.k - x.f).checked_mul(s as u64).and_then(|n| base.checked_add(n)).ok_or(Error::Invalid("chunk offset overflows"))?
+                } else {
+                    let mut o = base;
+                    for i in x.f..x.k {
+                        o = o.checked_add(self.size_at(src, &mut c[SIZES], i)? as u64).ok_or(Error::Invalid("chunk offset overflows"))?;
+                    }
+                    o
                 }
-                o
             }
         };
         let end = off.checked_add(size as u64).ok_or(Error::Invalid("chunk offset overflows"))?;
@@ -630,16 +639,17 @@ fn shell(f: &mut Fetch, b: &BoxHeader, parent: &[u8; 4], depth: u32, cap: u64, o
 }
 
 /// DEMUX-READ-TABLE (SR1476): every `trak`'s table from the skeleton (`shifts`: each track's edit shift, `parse_moov`'s).
-pub(crate) fn tables(sk: &[u8], moov: &BoxHeader, refs: &[Ref], shifts: &[i64], src: &dyn ReadAt) -> Result<Vec<TableAt>, Error> {
+pub(crate) fn tables(sk: &[u8], moov: &BoxHeader, refs: &[Ref], shifts: &[i64], src: &dyn ReadAt, run_max: u32) -> Result<Vec<TableAt>, Error> {
     let kids = mp4::children(sk, moov)?;
     let mut out = Vec::new();
-    let mut room = crate::Room::new(usize::try_from(src.len()).unwrap_or(usize::MAX), false); // DEMUXSIZE (SR10602): over every track
     for (i, trak) in kids.iter().filter(|b| &b.kind == b"trak").enumerate() {
         let tk = mp4::children(sk, trak)?;
         let mdia = mp4::child(&tk, b"mdia").ok_or(Error::Invalid("trak without mdia"))?;
         let minf = *mp4::child(&mp4::children(sk, mdia)?, b"minf").ok_or(Error::Invalid("mdia without minf"))?;
         let stbl = *mp4::child(&mp4::children(sk, &minf)?, b"stbl").ok_or(Error::Invalid("minf without stbl"))?;
         let st = mp4::children(sk, &stbl)?;
+        // DEMUXSIZE (SR10602): each track by itself: a run is held as a run, so tracks over the same bytes cost nothing more
+        let mut room = crate::Room::over(usize::try_from(src.len()).unwrap_or(usize::MAX), run_max, false);
         out.push(build(sk, &st, refs, shifts.get(i).copied().unwrap_or(0), src, &mut room)?);
     }
     Ok(out)
@@ -657,12 +667,15 @@ fn build(sk: &[u8], stbl: &[BoxHeader], refs: &[Ref], shift: i64, src: &dyn Read
         mp4::full(&mut r)?;
         let fixed = r.u32()?;
         t.n = r.u32()? as u64;
-        room.take(t.n as usize)?;
+        if fixed != 0 {
+            room.constant(t.n as usize, fixed)?; // DEMUXSIZE (SR10602): [`Sizes::Fixed`] holds it as a run; what no byte could be is a lie
+        }
         t.sizes = if fixed != 0 {
             Sizes::Fixed(fixed)
         } else {
             let x = rf(b)?;
             if x.len < 12 + t.n * 4 {
+                crate::table_room(0, t.n as usize)?; // DEMUX-LYING (SR1422): the name such a count always had
                 return Err(Error::Truncated);
             }
             Sizes::Paged(List { at: x.file + 12, n: t.n, bits: 32 })
@@ -673,7 +686,6 @@ fn build(sk: &[u8], stbl: &[BoxHeader], refs: &[Ref], shift: i64, src: &dyn Read
         r.skip(3)?;
         let field = r.u8()? as u32;
         t.n = r.u32()? as u64;
-        room.take(t.n as usize)?;
         if !matches!(field, 4 | 8 | 16) {
             return Err(Error::Invalid("stz2 field size"));
         }
@@ -704,7 +716,7 @@ fn build(sk: &[u8], stbl: &[BoxHeader], refs: &[Ref], shift: i64, src: &dyn Read
     if let Some(b) = mp4::child(stbl, b"stsc") {
         let mut r = mp4::body(sk, b);
         mp4::full(&mut r)?;
-        let c = r.u32()?;
+        let c = mp4::entries(&mut r, 12)?;
         let mut last: Option<u32> = None;
         for _ in 0..c {
             let first = r.u32()?;
@@ -724,7 +736,7 @@ fn build(sk: &[u8], stbl: &[BoxHeader], refs: &[Ref], shift: i64, src: &dyn Read
     let b = mp4::child(stbl, b"stts").ok_or(Error::Invalid("stbl without stts"))?;
     let mut r = mp4::body(sk, b);
     mp4::full(&mut r)?;
-    for _ in 0..r.u32()? {
+    for _ in 0..mp4::entries(&mut r, 8)? {
         let (cnt, d) = (r.u32()?, r.u32()?);
         if cnt > 0 {
             t.last_dur = d;
@@ -760,7 +772,7 @@ fn build(sk: &[u8], stbl: &[BoxHeader], refs: &[Ref], shift: i64, src: &dyn Read
     if let Some(b) = mp4::child(stbl, b"stss") {
         let mut r = mp4::body(sk, b);
         mp4::full(&mut r)?;
-        let c = r.u32()?;
+        let c = mp4::entries(&mut r, 4)?;
         let mut k = Vec::new();
         for _ in 0..c {
             let x = r.u32()? as u64;
@@ -785,8 +797,15 @@ fn build(sk: &[u8], stbl: &[BoxHeader], refs: &[Ref], shift: i64, src: &dyn Read
     Ok(t)
 }
 
-/// The open's one walk over every sample's times: checkpoints, the keyframes' pts, min pts and max pts + duration, and
-/// that `stsc` + `stco` describe every sample. Memory only, but for a paged `ctts` (its pages read once, in order).
+/// The samples between two checkpoints of `n` samples over `runs` runs: `least`, or more so that the checkpoints are no more
+/// than the runs they shorten the way through (DEMUXSIZE SR10602: a stated count alone holds nothing).
+fn stride(n: u64, runs: u64, least: u64) -> u64 {
+    n.div_ceil(runs + 1).max(least)
+}
+
+/// The open's one walk over the samples' times: checkpoints, the keyframes' pts, min pts and max pts + duration, and that
+/// `stsc` + `stco` describe every sample. Memory only, but for a paged `ctts` (its pages read once, in order).
+/// DEMUXSIZE (SR10602): from run to run, never from sample to sample: 12 hours of PCM are one step.
 fn walk_once(t: &mut TableAt, src: &dyn ReadAt) -> Result<(), Error> {
     let mut c = Cache::default();
     let (mut sr, mut su) = t.stts_norm(0, 0);
@@ -797,50 +816,70 @@ fn walk_once(t: &mut TableAt, src: &dyn ReadAt) -> Result<(), Error> {
     let mut prev: Option<i64> = None;
     let mut ki = 0usize;
     let paged = matches!(t.ctts, Ctts::Paged(..));
-    let mut checks = Vec::with_capacity(t.n.div_ceil(CHECK) as usize);
-    let mut cchecks = Vec::with_capacity(if matches!(t.ctts, Ctts::No) { 0 } else { t.n.div_ceil(CTTS_CHECK) as usize });
+    let none = matches!(t.ctts, Ctts::No);
+    t.every = stride(t.n, (t.stts.len() + t.stsc.len()) as u64, CHECK);
+    t.cevery = stride(t.n, t.ctts_len(), CTTS_CHECK);
+    let mut checks = Vec::new();
+    crate::grow(&mut checks, t.n.div_ceil(t.every) as usize)?;
+    let mut cchecks = Vec::new();
+    crate::grow(&mut cchecks, if none { 0 } else { t.n.div_ceil(t.cevery) as usize })?;
     let mut key_pts = Vec::new();
     crate::grow(&mut key_pts, t.keys.as_ref().map_or(0, |k| k.len()))?;
-    for k in 0..t.n {
-        if k % CHECK == 0 {
+    let over = Error::Invalid(mp4::OVER_TIME);
+    let mut k = 0u64;
+    while k < t.n {
+        if k % t.every == 0 {
+            (j, ch, f) = t.stsc_skip(j, ch, f, k)?;
             checks.push(Check { dts, sr, su, c: ch, f, j });
         }
-        let cto = if matches!(t.ctts, Ctts::No) {
+        // the samples from `k` that share one duration and one offset, up to the next checkpoint
+        let mut m = (t.n - k).min(t.every - k % t.every);
+        let cto = if none {
             0
         } else {
             (e, eu) = t.ctts_norm(src, &mut c, e, eu)?;
-            if k % CTTS_CHECK == 0 {
+            if k % t.cevery == 0 {
                 cchecks.push((e, eu));
+            }
+            m = m.min(t.cevery - k % t.cevery);
+            if e < t.ctts_len() {
+                m = m.min((t.ctts_entry(src, &mut c, e)?.0 - eu) as u64);
             }
             if paged {
                 c.trim(1);
             }
             t.cto(src, &mut c, e)?
         };
-        let pts = mp4::pts_of(dts, cto, t.shift)?;
-        let dur = t.delta(sr);
-        lo = lo.min(pts);
-        hi = hi.max(pts.saturating_add(dur as i64));
-        if pts != dts || prev.is_some_and(|p| pts < p) {
-            t.reordered = true;
+        if let Some((cnt, _)) = t.stts.get(sr) {
+            m = m.min((cnt - su) as u64);
         }
+        let dur = t.delta(sr) as i64;
+        let pts = mp4::pts_of(dts, cto, t.shift)?;
+        let last_dts = (m as i64 - 1).checked_mul(dur).and_then(|x| dts.checked_add(x)).ok_or(over.clone())?;
+        let last = mp4::pts_of(last_dts, cto, t.shift)?;
+        lo = lo.min(pts);
+        hi = hi.max(last.saturating_add(dur));
         if prev.is_some_and(|p| pts < p) {
             t.monotone = false;
+            t.reordered = true;
         }
-        prev = Some(pts);
+        if pts != dts {
+            t.reordered = true;
+        }
+        prev = Some(last);
         if let Some(keys) = &t.keys {
-            if keys.get(ki).is_some_and(|&x| x as u64 == k) {
-                key_pts.push(pts);
+            while let Some(&x) = keys.get(ki).filter(|&&x| (x as u64) < k + m) {
+                key_pts.push(pts + (x as u64 - k) as i64 * dur);
                 ki += 1;
             }
         }
-        dts = dts.checked_add(dur as i64).ok_or(Error::Invalid(mp4::OVER_TIME))?;
-        (sr, su) = t.stts_norm(sr, su + 1);
-        eu += 1;
-        if k + 1 == f + t.per(j) && k + 1 < t.n {
-            (j, ch, f) = t.first_live(j, ch + 1, k + 1).ok_or(Error::Invalid(FEWER))?;
-        }
+        dts = last_dts.checked_add(dur).ok_or(over.clone())?;
+        // `m` is at most what is left of the run (a run past the last has no end)
+        (sr, su) = if t.stts.get(sr).is_some() { t.stts_norm(sr, su + m as u32) } else { (sr, 0) };
+        eu = if none || e >= t.ctts_len() { 0 } else { eu + m as u32 };
+        k += m;
     }
+    t.stsc_skip(j, ch, f, t.n - 1)?;
     t.checks = checks;
     t.cchecks = cchecks;
     t.key_pts = key_pts;
@@ -1236,9 +1275,12 @@ impl crate::Demuxer {
         let mut streams = Vec::with_capacity(self.tracks.len());
         for (ti, (tr, t)) in self.tracks.iter().zip(pg.tables.iter()).enumerate() {
             let mut offs = Vec::new();
-            crate::grow(&mut offs, t.n as usize)?;
+            // DEMUXSIZE (SR10602): one entry a sample is not made for a track of more than a table's worth (hours of PCM):
+            // both lists stay empty, `frame_count` says how many there are
+            let listed = t.n <= crate::TABLE_MAX as u64;
+            crate::grow(&mut offs, if listed { t.n as usize } else { 0 })?;
             let mut keyframes = Vec::new();
-            for x in t.times(self.store.src(), 0) {
+            for x in t.times(self.store.src(), if listed { 0 } else { t.n }) {
                 let (dts, pts, _) = x?;
                 offs.push(pts.saturating_sub(dts));
                 if t.keys.is_none() {

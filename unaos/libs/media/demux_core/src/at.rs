@@ -115,7 +115,15 @@ pub struct OpenOptions {
     pub paged_table: bool,
     /// SR1476: the pages of 32 KiB a paged table keeps per list per track between reads ([`crate::table_at::PAGE_CACHE`]).
     pub page_cache: u32,
+    /// DEMUXSIZE (LEDGER SR10602): the most samples of one open (of one span, on an indexed open) that no byte of the file
+    /// backs: a `trun` of a constant size 0, a fixed lace of empty frames ([`RUN_MAX`]). Past it the file is refused as
+    /// [`Error::TooBig`] before anything is allocated for them.
+    pub run_max: u32,
 }
+
+/// DEMUXSIZE (SR10602): the default of [`OpenOptions::run_max`]: 1,048,576 samples, 12 days of one a second or 9 hours at 30
+/// a second; expanded they are 56 MiB of [`crate::Sample`]s, asked fallibly.
+pub const RUN_MAX: u32 = 1 << 20;
 
 /// SR1475: the resync read's size (measured against 256 KiB and 1 MiB: tests/spans_heap.rs, the cue-less seek table).
 pub const RESYNC_WINDOW: u32 = 32 * 1024;
@@ -126,7 +134,7 @@ pub const LAST_SCAN: u64 = 8 << 20;
 
 impl Default for OpenOptions {
     fn default() -> Self {
-        OpenOptions { head_max: HEAD_MAX, cueless_lazy: false, resync_window: RESYNC_WINDOW, resync_max: RESYNC_MAX, last_scan: LAST_SCAN, paged_table: true, page_cache: crate::table_at::PAGE_CACHE }
+        OpenOptions { head_max: HEAD_MAX, cueless_lazy: false, resync_window: RESYNC_WINDOW, resync_max: RESYNC_MAX, last_scan: LAST_SCAN, paged_table: true, page_cache: crate::table_at::PAGE_CACHE, run_max: RUN_MAX }
     }
 }
 
@@ -196,6 +204,7 @@ pub(crate) struct Fetch<'a> {
     mem: Option<&'a [u8]>,
     len: usize,
     head_max: u64,
+    run_max: u32,
     win_at: usize,
     win: Vec<u8>,
 }
@@ -203,15 +212,15 @@ pub(crate) struct Fetch<'a> {
 impl<'a> Fetch<'a> {
     /// Over bytes in hand (the slice API: chapters, probe).
     pub(crate) fn slice(b: &'a [u8]) -> Fetch<'a> {
-        Fetch { src: None, mem: Some(b), len: b.len(), head_max: u64::MAX, win_at: 0, win: Vec::new() }
+        Fetch { src: None, mem: Some(b), len: b.len(), head_max: u64::MAX, run_max: RUN_MAX, win_at: 0, win: Vec::new() }
     }
     /// Over a source: borrowed when it is one slice, else through the window.
-    pub(crate) fn source(src: &'a dyn ReadAt, head_max: u64) -> Result<Fetch<'a>, Error> {
+    pub(crate) fn source(src: &'a dyn ReadAt, opts: &OpenOptions) -> Result<Fetch<'a>, Error> {
         if let Some(b) = src.as_slice() {
-            return Ok(Fetch::slice(b));
+            return Ok(Fetch { run_max: opts.run_max, ..Fetch::slice(b) });
         }
         let len = usize::try_from(src.len()).map_err(|_| Error::TooBig { what: "file", asked: src.len(), cap: usize::MAX as u64 })?;
-        Ok(Fetch { src: Some(src), mem: None, len, head_max, win_at: 0, win: Vec::new() })
+        Ok(Fetch { src: Some(src), mem: None, len, head_max: opts.head_max, run_max: opts.run_max, win_at: 0, win: Vec::new() })
     }
     pub(crate) fn len(&self) -> usize {
         self.len
@@ -219,6 +228,10 @@ impl<'a> Fetch<'a> {
     /// The open's cap on one element read whole.
     pub(crate) fn head_max(&self) -> u64 {
         self.head_max
+    }
+    /// The open's cap on samples no byte backs ([`OpenOptions::run_max`]).
+    pub(crate) fn run_max(&self) -> u32 {
+        self.run_max
     }
     /// True over bytes in hand: every check that costs a read stays eager there.
     pub(crate) fn is_mem(&self) -> bool {
@@ -407,7 +420,7 @@ impl crate::Demuxer {
         }
         let s = match self.order.iter().find(|s| s.track_index == track_index) {
             Some(s) => *s,
-            None if self.lazy.is_some() => match self.read_span(0) {
+            None if self.lazy.is_some() => match self.read_span(0, &mut self.fresh_room()) {
                 Ok(per) => match per.get(track_index).and_then(|v| v.first()) {
                     Some(s) => *s,
                     None => return Ok(None),

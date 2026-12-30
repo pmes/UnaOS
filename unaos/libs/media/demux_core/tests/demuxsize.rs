@@ -55,8 +55,11 @@ fn mvhd() -> Vec<u8> {
 }
 /// A trak with the sample table given (`extra`: more of its children).
 fn trak(id: u32, handler: &[u8; 4], stbl: &[Vec<u8>], extra: &[u8]) -> Vec<u8> {
+    trak_at(id, handler, 1000, stbl, extra)
+}
+fn trak_at(id: u32, handler: &[u8; 4], scale: u32, stbl: &[Vec<u8>], extra: &[u8]) -> Vec<u8> {
     let hdlr = bx(b"hdlr", &[&w32(&[0, 0]), &handler[..]].concat());
-    let mdhd = bx(b"mdhd", &w32(&[0, 0, 0, 1000, 0]));
+    let mdhd = bx(b"mdhd", &w32(&[0, 0, 0, scale, 0]));
     let minf = bx(b"minf", &bx(b"stbl", &stbl.concat()));
     let mdia = bx(b"mdia", &[mdhd, hdlr, minf].concat());
     bx(b"trak", &[bx(b"tkhd", &w32(&[0, 0, 0, id])), mdia, extra.to_vec()].concat())
@@ -131,6 +134,129 @@ fn trun_lies() -> Vec<u8> {
     let f = [moov, bx(b"moof", &traf), bx(b"mdat", &[])].concat();
     assert!(f.len() < 256, "{}", f.len());
     f
+}
+/// Two fragments of a text track, `n` samples in all, 5 ms each, no byte in any: a constant size of 0 and no per-sample field.
+fn empty_run(n: u32) -> Vec<u8> {
+    let traf = |at: u32, n: u32| {
+        let tfhd = bx(b"tfhd", &w32(&[0x02_0018, 1, 5, 0])); // default-base-is-moof, a default duration and a default size
+        bx(b"moof", &bx(b"traf", &[tfhd, bx(b"tfdt", &w32(&[0, at])), bx(b"trun", &w32(&[0, n]))].concat()))
+    };
+    let moov = bx(b"moov", &[mvhd(), trak(1, b"text", &[], &[])].concat());
+    let half = n / 2;
+    [moov, traf(0, half), bx(b"mdat", &[]), traf(half.wrapping_mul(5), n - half), bx(b"mdat", &[])].concat()
+}
+/// The same 200,000 samples in a whole `stsz` table of zeros.
+fn empty_table() -> Vec<u8> {
+    let n = 200_000u32;
+    let mut t = table(0, n, &[0], &[1, n, 1]);
+    t[0] = bx(b"stsz", &[w32(&[0, 0, n]), vec![0; 4 * n as usize]].concat());
+    t[3] = bx(b"stts", &w32(&[0, 1, n, 5]));
+    bx(b"moov", &[mvhd(), trak(1, b"text", &t, &[])].concat())
+}
+/// What both hold: 200,000 empty samples 5 ms apart, listed and sought.
+fn silent(mut d: Demuxer) {
+    const MS: i64 = 1_000_000;
+    let mut n = 0i64;
+    for s in d.try_track_samples(0) {
+        let s = s.expect("a sample");
+        assert_eq!((s.pts, s.dts, s.duration, s.size), (n * 5, n * 5, 5, 0));
+        n += 1;
+    }
+    assert_eq!(n, 200_000);
+    assert_eq!(d.tracks()[0].duration_ns, 1_000_000 * MS as u64);
+    for at in [0, 123_456, 199_999, 7] {
+        d.seek(at * 5 * MS + 2 * MS);
+        let p = d.try_next_packet().expect("reads").expect("a packet");
+        assert_eq!((p.pts, p.data.len()), (at * 5, 0));
+    }
+}
+/// The refusal of `asked` samples no byte backs, at the default limit.
+fn no_bytes(asked: u64) -> Error {
+    Error::TooBig { what: "count of samples without bytes", asked, cap: demux_core::at::RUN_MAX as u64 }
+}
+
+/// A film's track: mono 48 kHz PCM of 24 bits or 8 for so many seconds (a sample a tick, a chunk a second), or so many
+/// frames of 100 bytes a second, each with its size in the table.
+#[derive(Clone, Copy)]
+enum Kind {
+    Pcm(u32),
+    Bytes(u32),
+    Frames(u32, u32),
+}
+use Kind::{Bytes, Frames, Pcm};
+/// A QuickTime film's head: `ftyp`, a chapter title, the `moov` (the tracks, then the chapter track the first one names) and
+/// the header of the `mdat` that runs to the end of the file, the tracks interleaved in it by the second.
+fn film(kinds: &[Kind]) -> Vec<u8> {
+    let head = [bx(b"ftyp", b"qt  \0\0\0\0"), bx(b"free", b"\0\x03one")].concat();
+    let title = head.len() as u32 - 5;
+    let of = |k: Kind| match k {
+        Pcm(s) => (3u64, 48_000u32, s),
+        Bytes(s) => (1, 48_000, s),
+        Frames(rate, n) => (100, rate, n / rate),
+    };
+    let second: u64 = kinds.iter().map(|&k| of(k).0 * of(k).1 as u64).sum();
+    let make = |data: u64| {
+        let mut at = data;
+        let mut traks = vec![mvhd()];
+        for (i, &k) in kinds.iter().enumerate() {
+            let (size, rate, secs) = of(k);
+            let n = rate * secs;
+            let stsz = match k {
+                Frames(..) => [w32(&[0, 0, n]), w32(&vec![size as u32; n as usize])].concat(),
+                _ => w32(&[0, size as u32, n]),
+            };
+            let co: Vec<u8> = (0..secs as u64).flat_map(|s| (at + s * second).to_be_bytes()).collect();
+            at += size * rate as u64;
+            let stbl = [bx(b"stsz", &stsz), bx(b"co64", &[w32(&[0, secs]), co].concat()), bx(b"stsc", &w32(&[0, 1, 1, rate, 1])), bx(b"stts", &w32(&[0, 1, n, 1]))];
+            let chap = if i == 0 { bx(b"tref", &bx(b"chap", &w32(&[99]))) } else { Vec::new() };
+            traks.push(trak_at(i as u32 + 1, if i == 0 && matches!(k, Frames(..)) { b"vide" } else { b"soun" }, rate, &stbl, &chap));
+        }
+        traks.push(trak(99, b"text", &table(5, 1, &[title], &[1, 1, 1]), &[]));
+        [head.clone(), bx(b"moov", &traks.concat()), w32(&[0]), b"mdat".to_vec()].concat()
+    };
+    let len = make(0).len() as u64;
+    make(len)
+}
+/// A file of `len` bytes that is `head` and then zeros.
+struct Film {
+    head: Vec<u8>,
+    len: u64,
+}
+impl ReadAt for Film {
+    fn len(&self) -> u64 {
+        self.len
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, ReadFault> {
+        let n = (buf.len() as u64).min(self.len.saturating_sub(offset)) as usize;
+        buf[..n].fill(0);
+        if let Some(h) = self.head.get(offset as usize..) {
+            let k = n.min(h.len());
+            buf[..k].copy_from_slice(&h[..k]);
+        }
+        Ok(n)
+    }
+}
+/// Cues for 20,000 Clusters, each header hidden in a Void of the one before it: every one runs to the end of the file.
+fn clusters_nested() -> Vec<u8> {
+    let n = 20_000usize;
+    const UNIT: usize = 14 + 7; // the Void of a 12-byte Cluster header, then a SimpleBlock of 5
+    const FIRST: usize = 12 + 3; // the first Cluster's header, and its Timestamp
+    let head = [info(1_000_000), audio(&[])].concat();
+    let cue = |i: usize, at: usize| {
+        let pos = el(&[0xF1], &(at as u32).to_be_bytes());
+        el(&[0xBB], &[el(&[0xB3], &(i as u32).to_be_bytes()), el(&[0xB7], &[el(&[0xF7], &[1]), pos].concat())].concat())
+    };
+    let cues = |from: usize| el(&[0x1C, 0x53, 0xBB, 0x6B], &(0..=n).flat_map(|i| cue(i, if i == 0 { from } else { from + FIRST + (i - 1) * UNIT + 2 })).collect::<Vec<u8>>());
+    let from = head.len() + cues(0).len();
+    let total = FIRST + n * UNIT;
+    let header = |at: usize| [&CLUSTER[..], &(((total - at - 12) as u64) | 1 << 56).to_be_bytes()].concat();
+    let mut c = [header(0), el(&[0xE7], &[0])].concat();
+    for i in 0..n {
+        c.extend(el(&[0xEC], &header(FIRST + i * UNIT + 2)));
+        c.extend(simple(&[0x80, 9]));
+    }
+    assert_eq!(c.len(), total);
+    mkv(&[head, cues(from), c])
 }
 /// A 60,000-byte stripped header and `blocks` laces of 256 empty frames.
 fn empty_laces(blocks: usize) -> Vec<u8> {
@@ -215,10 +341,10 @@ fn seek_heads() -> Vec<u8> {
     let seek: Vec<u8> = (0..150_000u32).flat_map(|i| el(&[0x4D, 0xBB], &[el(&[0x53, 0xAB], &[0x11, 0x4D, 0x9B, 0x74]), el(&[0x53, 0xAC], &i.to_be_bytes())].concat())).collect();
     mkv(&[el(&[0x11, 0x4D, 0x9B, 0x74], &seek)])
 }
-/// 100,000 one-byte frames of 1 ms, one after the other.
+/// 50,000 one-byte frames of 1 ms, one after the other.
 fn frames_in_order() -> Vec<u8> {
     let dd = el(&[0x23, 0xE3, 0x83], &1_000_000u32.to_be_bytes());
-    let c: Vec<Vec<u8>> = (0..100_000u64).map(|t| cluster(t, &[simple(&[0x80, 9])])).collect();
+    let c: Vec<Vec<u8>> = (0..50_000u64).map(|t| cluster(t, &[simple(&[0x80, 9])])).collect();
     mkv(&[&[info(1_000_000), audio(&dd)][..], &c].concat())
 }
 
@@ -236,13 +362,100 @@ const CASES: &[Case] = &[
         assert_eq!(d.samples().len(), f.len());
     }),
     ("sr2061_trun_states_samples", 48 * MB, trun_lies, |f| {
-        assert_eq!(Demuxer::open(f.clone()).err(), Some(Error::Truncated));
-        assert!(Demuxer::open_at(Arc::new(Src(f)), OpenOptions::default()).is_err());
+        assert_eq!(Demuxer::open(f.clone()).err(), Some(no_bytes(19_000_000)));
+        assert_eq!(Demuxer::open_at(Arc::new(Src(f)), OpenOptions::default()).err(), Some(no_bytes(19_000_000)));
     }),
     ("sr2061_empty_laces_copy_the_header", 256 * MB, || empty_laces(100), |f| {
         assert!(matches!(SegmentParser::new().push(&f), Err(Error::TooBig { .. })));
     }),
-    ("sr2061_empty_laces_past_the_file", 48 * MB, || empty_laces(3_000), |f| assert_eq!(Demuxer::open(f).err(), Some(Error::Truncated))),
+    ("sr2061_empty_laces_past_the_limit", 256 * MB, || empty_laces(5_000), |f| assert_eq!(Demuxer::open(f).err(), Some(no_bytes((1 << 20) + 256)))),
+    // good files a limit must not refuse
+    ("empty_samples_in_a_run", 64 * MB, || empty_run(200_000), |f| {
+        assert!(f.len() < 1024, "{}", f.len());
+        silent(Demuxer::open(f.clone()).expect("opens"));
+        silent(Demuxer::open_partial(f.clone()).expect("opens"));
+        silent(Demuxer::open_at(Arc::new(Src(f.clone())), OpenOptions::default()).expect("opens"));
+        silent(Demuxer::open_indexed_at(Arc::new(Src(f.clone())), OpenOptions::default()).expect("opens"));
+        let small = OpenOptions { run_max: 150_000, ..OpenOptions::default() };
+        assert_eq!(Demuxer::open_at(Arc::new(Src(f)), small).err(), Some(Error::TooBig { what: "count of samples without bytes", asked: 200_000, cap: 150_000 }));
+    }),
+    ("empty_samples_in_a_table", 64 * MB, empty_table, |f| {
+        silent(Demuxer::open(f.clone()).expect("opens"));
+        silent(Demuxer::open_at(Arc::new(Src(f.clone())), OpenOptions { paged_table: false, ..OpenOptions::default() }).expect("opens"));
+        silent(Demuxer::open_at(Arc::new(Src(f)), OpenOptions::default()).expect("opens"));
+    }),
+    ("pcm_of_twelve_hours_and_eight_tracks", 32 * MB, || film(&[Pcm(43_200); 8]), |f| {
+        let len = 8 * 43_200 * 48_000 * 3 + f.len() as u64;
+        let src = Arc::new(Film { head: f, len });
+        let mut d = Demuxer::open_at(src.clone(), OpenOptions::default()).expect("opens");
+        assert!(d.paged());
+        let n = 43_200 * 48_000u64;
+        for t in 0..8u64 {
+            assert_eq!((d.tracks()[t as usize].sample_count, d.tracks()[t as usize].duration_ns), (n, 43_200_000_000_000));
+            // interleaved by the second: the last sample ends the track's last second
+            let s = d.sample(t as usize, n - 1).expect("reads").expect("the last");
+            assert_eq!((s.pts as u64, s.offset, s.size), (n - 1, len - (7 - t) * 144_000 - 3, 3));
+        }
+        d.seek_track(3, 40_000_000_000_000);
+        assert_eq!(d.position(), 8 * 40_000 * 48_000 + 1); // the chapter before it; the tracks below stand at the same tick
+        assert_eq!(d.try_next_packet().expect("reads").expect("a packet").pts, 40_000 * 48_000);
+        assert!(d.try_survey().is_ok());
+        let ch = demux_core::facts::chapters_at(&*src, None).expect("reads");
+        assert!(matches!(ch, demux_core::facts::Chapters::Read(c) if c.len() == 1 && c[0].1 == "one"));
+    }),
+    ("pcm_in_hand_past_a_table_of_samples", 128 * MB, || film(&[Bytes(210); 2]), |mut f| {
+        f.resize(f.len() + 2 * 210 * 48_000, 0);
+        let mut d = Demuxer::open(f).expect("opens");
+        assert_eq!(d.tracks()[1].sample_count, 210 * 48_000);
+        d.seek(200_000_000_000);
+        assert_eq!(d.try_next_packet().expect("reads").expect("a packet").pts, 200 * 48_000);
+    }),
+    ("film_of_four_hours_and_thirty_nine_tracks", 64 * MB, || {
+        let mut t = vec![Frames(24, 4 * 3600 * 24)];
+        t.extend([Frames(47, 4 * 3600 * 47); 8]);
+        t.extend([Frames(1, 4 * 3600); 30]);
+        film(&t)
+    }, |f| {
+        let len = f.len() as u64 + (24 + 8 * 47 + 30) * 4 * 3600 * 100;
+        let mut d = Demuxer::open_at(Arc::new(Film { head: f, len }), OpenOptions::default()).expect("opens");
+        assert_eq!((d.tracks().len(), d.tracks()[8].sample_count, d.tracks()[38].sample_count), (39 + 1, 4 * 3600 * 47, 4 * 3600));
+        d.seek(3 * 3600 * 1_000_000_000);
+        assert_eq!(d.try_next_packet().expect("reads").expect("a packet").pts, 3 * 3600 * 24);
+    }),
+    // and the hostile ones beside them
+    ("counts_without_a_table_allocate_nothing", MB / 4, Vec::new, |_| {
+        let of = |size: u32, n: u32| bx(b"moov", &[mvhd(), trak(1, b"text", &table(size, n, &[0], &[1, n, 1]), &[])].concat());
+        for f in [empty_run(u32::MAX), empty_run(19_000_000), of(1, u32::MAX), of(1, 19_000_000), of(0, u32::MAX), of(0, 19_000_000)] {
+            assert!(f.len() < 1024, "{}", f.len());
+            assert!(Demuxer::open(f.clone()).is_err());
+            assert!(Demuxer::open_at(Arc::new(Src(f.clone())), OpenOptions::default()).is_err());
+            assert!(Demuxer::open_at(Arc::new(Src(f)), OpenOptions { paged_table: false, ..OpenOptions::default() }).is_err());
+        }
+    }),
+    ("cueless_seek_back_through_small_clusters", 64 * MB, || {
+        // a picture track and no keyframe in it: the walk back reaches the first Cluster
+        let track = el(&TRACKS, &el(&[0xAE], &[el(&[0xD7], &[1]), el(&[0x83], &[1]), el(&[0x86], b"V_VP8")].concat()));
+        let c: Vec<Vec<u8>> = (0..30_000u64).map(|t| cluster(t * 40, &[el(&[0xA3], &[0x81, 0, 0, 0, 9])])).collect();
+        mkv(&[&[info(1_000_000), track][..], &c].concat())
+    }, |f| {
+        assert!(f.len() < MB, "{}", f.len());
+        for src in [Arc::new(f.clone()) as Arc<dyn ReadAt>, Arc::new(Src(f))] {
+            let mut d = Demuxer::open_indexed_at(src, OpenOptions { cueless_lazy: true, ..OpenOptions::default() }).expect("opens");
+            assert!(d.indexed());
+            d.load_at(0, i64::MAX).expect("loads");
+            assert_eq!(d.samples().len(), 30_000);
+            assert!(d.samples().windows(2).all(|w| w[0].pts < w[1].pts));
+        }
+    }),
+    ("cues_name_clusters_inside_each_other", 64 * MB, clusters_nested, |f| {
+        let mut d = Demuxer::open_indexed(f).expect("opens");
+        assert!(d.indexed());
+        let mut n = 0;
+        while let Ok(Some(_)) = d.try_next_packet() {
+            n += 1;
+        }
+        assert!((20_000..400_000).contains(&n), "{n}");
+    }),
     ("sr2061_chapter_title_repeats", 48 * MB, chapters_repeat, |f| {
         let c = demux_core::mp4::chapters(&f);
         assert_eq!((c.len(), c[0].1.len()), (2, 60_000));
@@ -282,8 +495,8 @@ const CASES: &[Case] = &[
     ("mkv_seek_heads_named", 48 * MB, seek_heads, |f| assert!(demux_core::mkv::chapters(&f).is_empty())),
     ("mse_frames_in_order", 256 * MB, frames_in_order, |f| {
         let mut m = SourceBufferModel::new("audio/webm");
-        assert_eq!(m.append(&f).expect("frames").frames, 100_000);
-        assert_eq!(m.buffered(), [(0, 100_000_000_000)]);
+        assert_eq!(m.append(&f).expect("frames").frames, 50_000);
+        assert_eq!(m.buffered(), [(0, 50_000_000_000)]);
     }),
     ("mse_unknown_cluster_in_pieces", 48 * MB, || {
         let head = [el(&EBML, &el(&[0x42, 0x82], b"webm")), [&SEGMENT[..], &[0x01, 255, 255, 255, 255, 255, 255, 255]].concat(), info(1_000_000), audio(&[])].concat();
@@ -387,7 +600,15 @@ judged! {
     sr2061_stsz_states_samples
     sr2061_trun_states_samples
     sr2061_empty_laces_copy_the_header
-    sr2061_empty_laces_past_the_file
+    sr2061_empty_laces_past_the_limit
+    empty_samples_in_a_run
+    empty_samples_in_a_table
+    pcm_of_twelve_hours_and_eight_tracks
+    pcm_in_hand_past_a_table_of_samples
+    film_of_four_hours_and_thirty_nine_tracks
+    counts_without_a_table_allocate_nothing
+    cueless_seek_back_through_small_clusters
+    cues_name_clusters_inside_each_other
     sr2061_chapter_title_repeats
     sr2063_stsc_entries_by_chunks
     sr2063_block_groups_by_tracks

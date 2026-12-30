@@ -1,5 +1,5 @@
 DEMUXSIZE (LEDGER SR10600-SR10607): every place in unaos/libs/media/demux_core where a number a file states sizes work,
-and what bounds it now. Lines are of the commit that carries this file. F = one of the cloud seat's findings
+and what bounds it now. Lines are of 11ee34c25; ROUND 2 below replaces the bounds it names. F = one of the cloud seat's findings
 (SR2060-SR2064), + = found by reading or fuzzing the crate here, = = read, already bounded, unchanged.
 
 lib.rs
@@ -66,7 +66,23 @@ table_at.rs
 = build.rs, build/*: writers; TestPatternPacket::decode tests its length first
 Recursion: no other parser recurses on nested boxes or elements (each level is its own function).
 
-LIMITS A WELL-FORMED FILE COULD MEET: 512 tracks; a stripped header of 64 KiB; more samples than the file has bytes.
+ROUND 2 (after the review of 11ee34c25). The bound of each count, by table (mp4.rs unless named; table_at.rs the same):
+ stsz, a size each    box payload / 4            stz2   payload x 8 / field size     stco  / 4     co64  / 8
+ stsc  / 12           stts  / 8                  ctts  / 8                           stss  / 4     sdtp  one byte each
+ trun, own fields     payload / (4 x the fields its flags name)
+ one size above 0     (stsz, trun) samples together at most the file's length; in stsz also inside the chunks named
+ one size of 0        (trun; a Matroska fixed lace of empty frames) OpenOptions::run_max, 1,048,576, before any allocation
+ Expanded entries: 1 GiB (19,173,961) a track; a progressive file in hand past 1 GiB in all is opened paged instead.
+ Paged: a constant size is a run; walk_once steps from run to run; its checkpoints are no more than the runs + 1 a list.
+ frames_of            at most one frame a byte of the segment + 65,536
+ qt_chapters          only the chapter track's table is expanded
+ try_survey           no per-sample list for a track past 19,173,961 samples
+ load_next and the walk: one Room over the window: samples, and 8 x the file + 1 MiB of bytes read (SR10608)
+ visits_before, scan  every Cluster met is kept (at most 4,194,304), each scan back twice the last (SR10603)
+ kernel iso_walk      the offset held against the size by subtraction (SR10609)
+
+LIMITS A WELL-FORMED FILE COULD MEET: 512 tracks; a stripped header of 64 KiB; 1,048,576 samples of no bytes and no table;
+19,173,961 samples a track in a whole open of a fragmented file (QUEUE DEMUXFRAGRUNS).
 
 LEFT (LEDGER SR10607, QUEUE DEMUXSIZELEFT): out-of-order MSE appends scan every frame held; Heif::item is a linear search
 per call; small infallible allocations behind a table that was admitted.
@@ -92,3 +108,11 @@ sr2063_stsc_entries_by_chunks: past 2s
 sr2064_buffered_times: exit status: 101: src/fragment.rs:466:77: | attempt to add with overflow
 sr2064_clean_aperture: exit status: 101: src/heif.rs:69:41: | attempt to multiply with overflow
 sr2064_vtt_hours: exit status: 101: src/vtt.rs:69:12: | attempt to multiply with overflow
+
+RED ON 11ee34c25 (its src under this tests/demuxsize.rs; the cases of round 2):
+cueless_seek_back_through_small_clusters: past 2s
+cues_name_clusters_inside_each_other: past 2s
+empty_samples_in_a_run: opens: Truncated
+pcm_in_hand_past_a_table_of_samples: opens: Unsupported("no memory for the file's tables")
+pcm_of_twelve_hours_and_eight_tracks: opens: Unsupported("a sample table larger than 1 GiB")
+Green there too: empty_samples_in_a_table, film_of_four_hours_and_thirty_nine_tracks, counts_without_a_table_allocate_nothing.

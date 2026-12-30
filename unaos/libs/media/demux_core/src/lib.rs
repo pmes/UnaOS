@@ -359,11 +359,15 @@ impl Demuxer {
 
     /// DEMUX-READ-SPANS (SR1423): THE open, over either store, through one [`at::Fetch`].
     pub(crate) fn open_store(store: at::Store, opts: OpenOptions, partial: bool, wav: bool) -> Result<Demuxer, Error> {
-        let mut f = at::Fetch::source(store.src(), opts.head_max)?;
+        let mut f = at::Fetch::source(store.src(), &opts)?;
         let kind = probe(f.get(0, f.len().min(8))?);
         let paged = (opts.paged_table && !partial).then(|| store.src()); // DEMUX-READ-TABLE (SR1476): opt-in
         let (parsed, tables) = match kind {
-            Some(Format::Mp4) => mp4::parse(&mut f, partial, paged)?,
+            // DEMUXSIZE (SR10602): bytes in hand whose table is too big to expand are read where the table lies, as a source is
+            Some(Format::Mp4) => match mp4::parse(&mut f, partial, paged) {
+                Err(e) if !partial && store.mem().is_some() && (e == NO_ROOM || table_room(0, usize::MAX) == Err(e.clone())) => mp4::parse(&mut f, false, Some(store.src())).map_err(|_| e)?,
+                r => r?,
+            },
             Some(_) => (mkv::parse(&mut f)?, None),
             None if wav => (wav::parse(&mut f, partial)?, None), // STRIAIMPORTWAV (SR889): open_wav's door; STRIAWAVPARTIAL (SR9951): a partial open clamps the data chunk
             None => return Err(Error::UnknownFormat),
@@ -765,6 +769,9 @@ struct Lazy {
     visits: Vec<mkv::Visit>,
     /// NOCUES-VISITED (LEDGER SR1534): a cue-less open's walked prefix ([`walk`]); empty until walked.
     walk: walk::Record,
+    /// DEMUXSIZE (SR10608): what the loaded window may still take: one room from its first span to its last, whatever the spans
+    /// overlap; a window that replaces it starts a new one.
+    room: Option<Room>,
 }
 
 impl Demuxer {
@@ -819,7 +826,7 @@ impl Demuxer {
     /// DEMUX-READ-SPANS (SR1423): THE index open, over either store. A read fault refuses the open (it is never "no
     /// index"); any other refusal of the index opens the file whole, as before.
     fn open_indexed_store(store: at::Store, opts: OpenOptions) -> Result<Demuxer, Error> {
-        let mut f = at::Fetch::source(store.src(), opts.head_max)?;
+        let mut f = at::Fetch::source(store.src(), &opts)?;
         let kind = probe(f.get(0, f.len().min(8))?);
         let io = match kind {
             Some(Format::Mp4) => mp4::parse_index(&mut f),
@@ -852,7 +859,7 @@ impl Demuxer {
             decode_time,
             edits,
             index,
-            lazy: Some(Lazy { spans, loaded: 0..0, reader, visits, walk: Default::default() }),
+            lazy: Some(Lazy { spans, loaded: 0..0, reader, visits, walk: Default::default(), room: None }),
             paged: None,
         })
     }
@@ -890,11 +897,13 @@ impl Demuxer {
         if k >= lz.spans.len() {
             return Ok(());
         }
-        let per = self.read_span(k).inspect_err(|e| self.note_span_error(e))?;
+        let mut room = self.fresh_room();
+        let per = self.read_span(k, &mut room).inspect_err(|e| self.note_span_error(e))?;
         self.order = merge(&self.tracks, per)?;
         self.pos = 0;
         if let Some(lz) = self.lazy.as_mut() {
             lz.loaded = k..k + 1;
+            lz.room = Some(room);
         }
         Ok(())
     }
@@ -910,7 +919,10 @@ impl Demuxer {
         if k >= lz.spans.len() {
             return Ok(());
         }
-        let per = match self.read_span(k) {
+        let mut room = self.window_room();
+        let read = self.read_span(k, &mut room);
+        self.keep_room(room);
+        let per = match read {
             Ok(per) => per,
             Err(e @ Error::Read(_)) => return Err(e), // DEMUX-READ-SPANS (SR1423): a fault never ends the stream
             Err(e) => {
@@ -922,6 +934,7 @@ impl Demuxer {
             }
         };
         let more = merge(&self.tracks, per)?;
+        table_room(self.order.len(), more.len())?;
         grow(&mut self.order, more.len())?;
         self.order.extend(more);
         if let Some(lz) = self.lazy.as_mut() {
@@ -936,16 +949,30 @@ impl Demuxer {
 
     /// One span's samples per track, through the format's own Cluster / moof reader; a `Derived` track's dts derived over
     /// the span (a span begins at an index position, a sync sample).
-    fn read_span(&self, k: usize) -> Result<Vec<Vec<Sample>>, Error> {
+    fn read_span(&self, k: usize, room: &mut Room) -> Result<Vec<Vec<Sample>>, Error> {
         let lz = self.lazy.as_ref().ok_or(Error::Invalid("not an indexed open"))?;
         let (from, to) = lz.spans[k];
         let last = k + 1 == lz.spans.len();
         let mut per = match &lz.reader {
-            SpanReader::Mkv(sp) => mkv::load_span(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, from as usize, to as usize, last)?,
-            SpanReader::Mp4(sp) => mp4::load_span(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, from as usize, to as usize)?,
+            SpanReader::Mkv(sp) => mkv::load_span(&mut at::Fetch::source(self.store.src(), &self.opts)?, sp, from as usize, to as usize, last, room)?,
+            SpanReader::Mp4(sp) => mp4::load_span(&mut at::Fetch::source(self.store.src(), &self.opts)?, sp, from as usize, to as usize, room)?,
         };
         self.finish_span(&mut per)?;
         Ok(per)
+    }
+
+    /// DEMUXSIZE (SR10608): a new window's room; the loaded window's own (a new one before the first span); and that one put back.
+    fn fresh_room(&self) -> Room {
+        Room::over(usize::try_from(self.store.src().len()).unwrap_or(usize::MAX), self.opts.run_max, false)
+    }
+    fn window_room(&mut self) -> Room {
+        let kept = self.lazy.as_mut().and_then(|lz| if lz.loaded.is_empty() { None } else { lz.room.take() });
+        kept.unwrap_or_else(|| self.fresh_room())
+    }
+    fn keep_room(&mut self, room: Room) {
+        if let Some(lz) = self.lazy.as_mut() {
+            lz.room = Some(room);
+        }
     }
 
     /// A loaded span's decode times derived (Matroska) and every sample inside the file.
@@ -1020,7 +1047,7 @@ impl Demuxer {
     pub fn first_sample(&self, track_index: usize) -> Option<&[u8]> {
         let s = match self.order.iter().find(|s| s.track_index == track_index) {
             Some(s) => *s,
-            None if self.lazy.is_some() => *self.read_span(0).ok()?.get(track_index)?.first()?,
+            None if self.lazy.is_some() => *self.read_span(0, &mut self.fresh_room()).ok()?.get(track_index)?.first()?,
             None => return None,
         };
         Some(self.sample_data(&s)).filter(|b| !b.is_empty())
@@ -1109,12 +1136,53 @@ impl Demuxer {
         }
     }
 
+    /// DEMUXSIZE (SR10603): the visit list gains all of `found` in one merge ([`Demuxer::add_visit`] moves the lists once per
+    /// Cluster). At most [`mkv::VISITS_MAX`] are kept.
+    fn add_visits(&mut self, mut found: Vec<mkv::Visit>) -> Result<(), Error> {
+        found.sort_by_key(|v| v.pos);
+        let Some(lz) = self.lazy.as_mut() else { return Ok(()) };
+        if found.len() <= 4 {
+            for v in found {
+                self.add_visit(v);
+            }
+            return Ok(());
+        }
+        let n = lz.visits.len().saturating_add(found.len());
+        if n > mkv::VISITS_MAX {
+            return Err(Error::TooBig { what: "count of Clusters", asked: n as u64, cap: mkv::VISITS_MAX as u64 });
+        }
+        let (mut visits, mut spans) = (Vec::new(), Vec::new());
+        grow(&mut visits, n)?;
+        grow(&mut spans, n)?;
+        let (mut old, mut new) = (lz.visits.iter().copied().peekable(), found.into_iter().peekable());
+        let (at, len) = (lz.visits.get(lz.loaded.start).map(|v| v.pos), lz.loaded.len());
+        loop {
+            let mut v = match (old.peek(), new.peek()) {
+                (Some(a), Some(b)) if b.pos < a.pos => new.next(),
+                (None, _) => new.next(),
+                _ => old.next(),
+            };
+            let Some(x) = v.as_mut() else { break };
+            while let Some(y) = new.next_if(|y| y.pos == x.pos) {
+                x.end = x.end.or(y.end);
+            }
+            spans.push((x.pos, x.end.unwrap_or(u64::MAX)));
+            visits.push(*x);
+        }
+        if let (Some(at), true) = (at, len > 0) {
+            let i = visits.partition_point(|v: &mkv::Visit| v.pos < at);
+            lz.loaded = i..i + len;
+        }
+        (lz.visits, lz.spans) = (visits, spans);
+        Ok(())
+    }
+
     /// SR1474: visited Cluster `k` read into samples (its end recorded), checked as any span is.
-    fn read_cluster(&mut self, k: usize) -> Result<Vec<Vec<Sample>>, Error> {
+    fn read_cluster(&mut self, k: usize, room: &mut Room) -> Result<Vec<Vec<Sample>>, Error> {
         let lz = self.lazy.as_ref().ok_or(Error::Invalid("not an indexed open"))?;
         let SpanReader::Mkv(sp) = &lz.reader else { return Err(Error::Invalid("not a cue-less open")) };
         let pos = lz.spans.get(k).ok_or(Error::Invalid(mkv::NOT_A_CLUSTER))?.0;
-        let (mut per, end) = mkv::load_cluster(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, pos as usize)?;
+        let (mut per, end) = mkv::load_cluster(&mut at::Fetch::source(self.store.src(), &self.opts)?, sp, pos as usize, room)?;
         self.finish_span(&mut per)?;
         if let Some(lz) = self.lazy.as_mut() {
             lz.spans[k].1 = end;
@@ -1131,7 +1199,7 @@ impl Demuxer {
             let prev_end = lz.spans[k - 1].1;
             if lz.spans.get(k).is_none_or(|s| s.0 != prev_end) {
                 let SpanReader::Mkv(sp) = &lz.reader else { return Ok(()) };
-                let next = mkv::next_visit(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, prev_end as usize);
+                let next = mkv::next_visit(&mut at::Fetch::source(self.store.src(), &self.opts)?, sp, prev_end as usize);
                 match next {
                     Ok(Some(v)) => {
                         self.add_visit(v);
@@ -1149,7 +1217,10 @@ impl Demuxer {
         if k >= self.lazy.as_ref().map_or(0, |lz| lz.spans.len()) {
             return Ok(());
         }
-        let per = match self.read_cluster(k) {
+        let mut room = self.window_room();
+        let read = self.read_cluster(k, &mut room);
+        self.keep_room(room);
+        let per = match read {
             Ok(per) => per,
             Err(e @ Error::Read(_)) => return Err(e),
             Err(e) => {
@@ -1161,6 +1232,7 @@ impl Demuxer {
             }
         };
         let more = merge(&self.tracks, per)?;
+        table_room(self.order.len(), more.len())?;
         grow(&mut self.order, more.len())?;
         self.order.extend(more);
         if let Some(lz) = self.lazy.as_mut() {
@@ -1183,14 +1255,13 @@ impl Demuxer {
             }
             let target = (target_ns.max(0) as u64) / sp_scale(sp);
             let mut found = Vec::new();
-            let v = mkv::probe_find(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, &lz.visits, target, &mut found)?;
+            let v = mkv::probe_find(&mut at::Fetch::source(self.store.src(), &self.opts)?, sp, &lz.visits, target, &mut found)?;
             (v, found)
         };
-        for x in found {
-            self.add_visit(x);
-        }
+        self.add_visits(found)?;
+        let mut room = self.fresh_room();
         let mut k = self.add_visit(v);
-        let per = self.read_cluster(k)?;
+        let per = self.read_cluster(k, &mut room)?;
         self.order = merge(&self.tracks, per)?;
         self.pos = 0;
         if let Some(lz) = self.lazy.as_mut() {
@@ -1201,28 +1272,36 @@ impl Demuxer {
         // joined in front once at the end: the walk back is linear in what it reads.
         let is_key = |s: &Sample| tb.is_none_or(|tb| s.track_index == track_index && s.keyframe && tb.to_ns(s.pts) <= target_ns);
         let mut front: Vec<Vec<Sample>> = Vec::new();
+        // The bytes from `known` up to the Cluster in hand were scanned: every Cluster there is a visit. Each scan back is twice
+        // the last, so all of them together read what the walk covers a bounded number of times.
+        let (mut known, mut step) = (u64::MAX, 0usize);
         let mut has_key = tb.is_none() || self.order.iter().any(is_key);
         let end = loop {
             if has_key || k == 0 {
                 break Ok(());
             }
-            let prev = {
-                let lz = self.lazy.as_ref().ok_or(Error::Invalid("not an indexed open"))?;
-                let SpanReader::Mkv(sp) = &lz.reader else { break Ok(()) };
+            let (pos, first, size) = {
+                let Some(lz) = self.lazy.as_ref() else { break Err(Error::Invalid("not an indexed open")) };
                 let (pos, end) = lz.spans[k];
-                if lz.spans[k - 1].1 == pos {
-                    Some(lz.visits[k - 1])
-                } else {
-                    let hint = if end == u64::MAX { 0 } else { (end - pos) as usize };
-                    match at::Fetch::source(self.store.src(), self.opts.head_max).and_then(|mut f| mkv::prev_visit(&mut f, sp, lz.visits[0].pos as usize, pos as usize, hint)) {
-                        Ok(v) => v,
-                        Err(e) => break Err(e),
-                    }
-                }
+                (pos, lz.visits[0].pos, if end == u64::MAX { 0 } else { (end - pos) as usize })
             };
-            let Some(pv) = prev else { break Ok(()) };
+            let near = self.lazy.as_ref().is_some_and(|lz| lz.spans[k - 1].1 == pos || lz.spans[k - 1].0 >= known);
+            if !near {
+                step = step.saturating_mul(2).max(size).max(64 * 1024);
+                let back = {
+                    let Some(SpanReader::Mkv(sp)) = self.lazy.as_ref().map(|lz| &lz.reader) else { break Ok(()) };
+                    at::Fetch::source(self.store.src(), &self.opts).and_then(|mut f| mkv::visits_before(&mut f, sp, first as usize, pos as usize, &mut step, &mut room))
+                };
+                match back.and_then(|(from, found)| self.add_visits(found).map(|()| from)) {
+                    Ok(from) => known = from as u64,
+                    Err(e) => break Err(e),
+                }
+            }
+            let Some(lz) = self.lazy.as_ref() else { break Ok(()) };
+            let i = lz.visits.partition_point(|v| v.pos < pos);
+            let Some(pv) = i.checked_sub(1).map(|i| lz.visits[i]) else { break Ok(()) };
             k = self.add_visit(pv);
-            let o = match self.read_cluster(k).and_then(|per| merge(&self.tracks, per)) {
+            let o = match self.read_cluster(k, &mut room).and_then(|per| merge(&self.tracks, per)) {
                 Ok(o) => o,
                 Err(e) => break Err(e),
             };
@@ -1241,6 +1320,7 @@ impl Demuxer {
             o.append(&mut self.order);
             self.order = o;
         }
+        self.keep_room(room);
         end
     }
 }
@@ -1253,7 +1333,9 @@ impl Demuxer {
     /// DEMUX-NOCUES-LOADMIN (SR1532): the head's first Cluster (`visits[0]`, validated at open) as the window, the cursor
     /// at its start: one Cluster read and its duration peek, no probe.
     fn load_first_visit(&mut self) -> Result<(), Error> {
-        let per = self.read_cluster(0)?;
+        let mut room = self.fresh_room();
+        let per = self.read_cluster(0, &mut room)?;
+        self.keep_room(room);
         self.order = merge(&self.tracks, per)?;
         self.pos = 0;
         if let Some(lz) = self.lazy.as_mut() {
@@ -1310,27 +1392,65 @@ pub(crate) fn track_room(have: usize) -> Result<(), Error> {
     if have < TRACKS_MAX { Ok(()) } else { Err(Error::Unsupported("more than 512 tracks")) }
 }
 
-/// DEMUXSIZE (SR10602): the samples one parse may still make. A sample is at least one byte of the file (its payload's, or
-/// its entry's in a table), so a file of `len` bytes holds at most `len` of them, over every track and fragment.
+/// DEMUXSIZE (SR10602): what one parse may still make of samples, over every track, fragment and span it holds. Each kind of
+/// count has the bound its bytes give it:
+/// - a TABLE states each sample in bytes of its own box: the count is held against the box's payload where it is read
+///   ([`mp4::entries`], a lace's sizes);
+/// - a CONSTANT size above 0 costs no table: such samples are payload, so together they are no more than the file has bytes;
+/// - a constant size of 0 (empty timed text, skipped pictures) costs the file nothing: those, and what the payload does not
+///   back, come out of [`OpenOptions::run_max`].
+///
+/// What is EXPANDED into [`Sample`]s is capped apart, by [`table_room`]; a paged table expands nothing and is not asked.
+#[derive(Clone)]
 pub(crate) struct Room {
-    held: usize,
     pub(crate) len: usize,
+    payload: usize,
+    runs: usize,
+    run_max: usize,
+    /// The bytes of `moof`s, Clusters and scans one window may still read ([`READ_MAX`]).
+    read: u64,
+    /// The samples of progressive tables expanded so far.
+    held: usize,
     /// The file may be cut short: a table of one size for every sample keeps those that lie in the file.
     pub(crate) cut: bool,
+    /// Only this track's samples are made (a chapter track beside the film's own).
+    pub(crate) only: Option<u32>,
 }
 
+/// DEMUXSIZE (SR10608): the bytes one window of an indexed open may read, in lengths of the file: once as the span asked, once
+/// as the next one's peek, and what a walk back scans again. Spans that lie inside each other pass it.
+const READ_MAX: u64 = 8;
+
 impl Room {
-    pub(crate) fn new(len: usize, cut: bool) -> Room {
-        Room { held: 0, len, cut }
+    pub(crate) fn new(f: &at::Fetch, cut: bool) -> Room {
+        Room::over(f.len(), f.run_max(), cut)
     }
-    /// Room for `more` samples, asked before anything is allocated for them.
-    pub(crate) fn take(&mut self, more: usize) -> Result<(), Error> {
-        table_room(self.held, more)?;
-        let n = self.held + more;
-        if n > self.len {
-            return Err(Error::Truncated);
+    pub(crate) fn over(len: usize, run_max: u32, cut: bool) -> Room {
+        let read = (len as u64).saturating_mul(READ_MAX).saturating_add(1 << 20);
+        Room { len, payload: len, runs: run_max as usize, run_max: run_max as usize, read, held: 0, cut, only: None }
+    }
+    /// Room for `more` samples of one `size` that no table states, asked before anything is allocated or walked for them.
+    pub(crate) fn constant(&mut self, more: usize, size: u32) -> Result<(), Error> {
+        let paid = if size > 0 { more.min(self.payload) } else { 0 };
+        let bare = more - paid;
+        if bare > self.runs {
+            table_room(0, more)?;
+            return Err(Error::TooBig { what: "count of samples without bytes", asked: (self.run_max - self.runs).saturating_add(bare) as u64, cap: self.run_max as u64 });
         }
-        self.held = n;
+        self.payload -= paid;
+        self.runs -= bare;
+        Ok(())
+    }
+    /// Room for a progressive table of `more` samples expanded. A whole open that asks too much is opened paged instead
+    /// ([`Demuxer::open_store`]), so there every table counts; a cut one has only this road: each track by itself.
+    pub(crate) fn expanded(&mut self, more: usize) -> Result<(), Error> {
+        table_room(if self.cut { 0 } else { self.held }, more)?;
+        self.held = self.held.saturating_add(more);
+        Ok(())
+    }
+    /// `n` bytes of the file read for this window.
+    pub(crate) fn read(&mut self, n: usize) -> Result<(), Error> {
+        self.read = self.read.checked_sub(n as u64).ok_or(Error::Unsupported("the index's spans lie inside each other"))?;
         Ok(())
     }
 }

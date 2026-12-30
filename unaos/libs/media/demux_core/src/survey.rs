@@ -41,6 +41,8 @@ pub struct StreamSurvey {
     pub keyframes: Vec<i64>,
     /// pts − dts of every sample, in decode order (MP4 `ctts` / `trun` less the edit shift; in Matroska 0 while
     /// [`StreamSurvey::decode_time`] is `Presentation`, the derived reorder once it is `Derived`).
+    /// DEMUXSIZE (SR10602): this list and `keyframes` are empty for a paged track of more than [`crate::TABLE_MAX`] samples
+    /// (hours of PCM); `frame_count` still says how many there are.
     pub composition_offsets: Vec<i64>,
     /// The samples say decode order is not presentation order: some pts − dts is non-zero, or pts is not
     /// monotone in decode order. Read from the samples, never from the codec name.

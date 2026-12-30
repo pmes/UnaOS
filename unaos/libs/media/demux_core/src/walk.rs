@@ -45,6 +45,8 @@ pub(crate) struct Record {
     /// DEMUXSIZE (SR10603): the latest Timestamp of the Clusters before `ts_to`.
     last_ts: u64,
     ts_to: u64,
+    /// DEMUXSIZE (SR10608): what the walk may still take, one room over all of it.
+    room: Option<crate::Room>,
     /// The walk reached the Segment's end.
     done: bool,
     /// A Cluster that would not validate (or a Timestamp that went back) stopped the walk: every later call answers it.
@@ -137,14 +139,16 @@ impl Demuxer {
 
     /// One Cluster: the next after the prefix (the head's first, then by the Segment's sizes), read and recorded.
     fn walk_one(&mut self, video: &[usize]) -> Result<(), Error> {
+        let kept = self.lazy.as_mut().and_then(|lz| lz.walk.room.take());
+        let mut room = kept.unwrap_or_else(|| self.fresh_room());
         let read = {
             let src = self.store.src();
-            let head_max = self.opts.head_max;
+            let opts = &self.opts;
             let lz = self.lazy.as_ref().ok_or(Error::Invalid("not an indexed open"))?;
             let SpanReader::Mkv(sp) = &lz.reader else { return Err(Error::Invalid("not a cue-less open")) };
             let next = match lz.walk.clusters.last() {
                 None => Some(lz.visits[0]),
-                Some(&(_, end)) => mkv::next_visit(&mut at::Fetch::source(src, head_max)?, sp, end as usize)?,
+                Some(&(_, end)) => mkv::next_visit(&mut at::Fetch::source(src, opts)?, sp, end as usize)?,
             };
             match next {
                 None => None,
@@ -155,7 +159,7 @@ impl Demuxer {
                     if v.ts < last_ts {
                         return Err(Error::Invalid(mkv::CLUSTERS_OUT_OF_ORDER));
                     }
-                    Some((v, last_ts, mkv::load_cluster(&mut at::Fetch::source(src, head_max)?, sp, v.pos as usize)?))
+                    Some((v, last_ts, mkv::load_cluster(&mut at::Fetch::source(src, opts)?, sp, v.pos as usize, &mut room)?))
                 }
             }
         };
@@ -171,6 +175,9 @@ impl Demuxer {
             }
             return Ok(());
         };
+        if let Some(lz) = self.lazy.as_mut() {
+            lz.walk.room = Some(room);
+        }
         let tbs: Vec<_> = self.tracks.iter().map(|t| t.timebase).collect();
         self.add_visit(mkv::Visit { end: Some(end), ..v });
         let n = self.tracks.len();

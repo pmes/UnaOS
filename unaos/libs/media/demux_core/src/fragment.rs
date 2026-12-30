@@ -157,6 +157,11 @@ fn frames_of(d: &Demuxer) -> Result<Vec<CodedFrame>, Error> {
     if asked > cap {
         return Err(Error::TooBig { what: "media segment's frames", asked, cap });
     }
+    // frames of no bytes are stated for nothing and held for good
+    let (frames, most) = (d.samples().len() as u64, d.file_len().saturating_add(FRAMES_FREE));
+    if frames > most {
+        return Err(Error::TooBig { what: "media segment's frames", asked: frames, cap: most });
+    }
     let mut out = Vec::new();
     crate::grow(&mut out, d.samples().len())?;
     for s in d.samples() {
@@ -182,6 +187,8 @@ fn frames_of(d: &Demuxer) -> Result<Vec<CodedFrame>, Error> {
 /// DEMUXSIZE (SR10602): what a media segment's frames may copy, in lengths of the segment behind its initialization segment
 /// (each byte once, and a stripped header in front of each frame no longer than three times the frame).
 const COPIES_MAX: u64 = 4;
+/// DEMUXSIZE (SR10602): the frames one media segment may hold beside one a byte (each is held as a [`CodedFrame`]).
+const FRAMES_FREE: u64 = 1 << 16;
 /// DEMUXSIZE (SR10603): the initialization bytes one append may parse again, in lengths of the bytes it holds, beside
 /// [`REPARSE_FREE`]: every media segment is demuxed behind its initialization segment, so segments of a few bytes behind a
 /// large one are quadratic.

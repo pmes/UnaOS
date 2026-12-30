@@ -258,7 +258,7 @@ pub(crate) fn parse(f: &mut Fetch) -> Result<Parsed, Error> {
     let mut scale: u64 = 1_000_000;
     let mut duration_ticks: Option<f64> = None;
     let mut tracks: Vec<TrackState> = Vec::new();
-    let mut room = Room::new(f.len(), false); // DEMUXSIZE (SR10602): one room over every track and Cluster
+    let mut room = Room::new(f, false); // DEMUXSIZE (SR10602): one room over every track and Cluster
     let mut p = seg.body;
     while p < seg.end {
         let e = el_at(f, p, seg.end)?;
@@ -585,7 +585,9 @@ fn block(
     }
 
     let n = sizes.len() as u64;
-    room.take(sizes.len())?;
+    // DEMUXSIZE (SR10602): a frame has bytes, or a size of its own in the lace; fixed lacing states empty frames for nothing
+    if lacing == 2 && sizes[0] == 0 { room.constant(sizes.len(), 0)? }
+    crate::table_room(ts.samples.len(), sizes.len())?;
     crate::grow(&mut ts.samples, sizes.len())?;
     crate::grow(&mut ts.has_duration, sizes.len())?; // DEMUX-LYING (SR1422): empty laced frames are backed by no bytes
     let mut off = from + r.pos();
@@ -826,7 +828,7 @@ pub(crate) fn parse_index(f: &mut Fetch, opts: &crate::OpenOptions) -> Result<Op
 /// DEMUXSEEK (SR200): one span `[from, to)` of an indexed open — its Clusters through [`parse_cluster`] (a Cues, Tags or
 /// Void child skipped), durations by [`fill_durations`] (the declared remainder only in the `last` span).
 /// DEMUX-READ-SPANS (SR1424): the span must begin a Cluster (the lazy index rule's check), else [`NOT_A_CLUSTER`].
-pub(crate) fn load_span(f: &mut Fetch, sp: &Spans, from: usize, to: usize, last: bool) -> Result<Vec<Vec<Sample>>, Error> {
+pub(crate) fn load_span(f: &mut Fetch, sp: &Spans, from: usize, to: usize, last: bool, room: &mut Room) -> Result<Vec<Vec<Sample>>, Error> {
     let mut ts: Vec<TrackState> = sp
         .tracks
         .iter()
@@ -836,12 +838,13 @@ pub(crate) fn load_span(f: &mut Fetch, sp: &Spans, from: usize, to: usize, last:
     if from >= sp.seg_end || !is_cluster(f, from, sp.seg_end)? {
         return Err(Error::Invalid(NOT_A_CLUSTER));
     }
-    let mut room = Room::new(f.len(), false);
     let mut p = from;
     while p < to.min(sp.seg_end) {
         let e = el_at(f, p, sp.seg_end)?;
         if e.id == ID_CLUSTER {
-            p = parse_cluster(f, &e, sp.seg_end, sp.scale, &mut ts, None, &mut room)?;
+            let at = p;
+            p = parse_cluster(f, &e, sp.seg_end, sp.scale, &mut ts, None, room)?;
+            room.read(p - at)?; // DEMUXSIZE (SR10608)
         } else if e.unknown {
             return Err(Error::Unsupported("unknown-size element other than Segment/Cluster"));
         } else {
@@ -1100,32 +1103,64 @@ pub(crate) fn cluster_at(f: &mut Fetch, p: usize, sp: &Spans) -> Result<Option<V
     Ok(Some(Visit { pos: p as u64, ts, end }))
 }
 
+/// DEMUXSIZE (SR10603): the most Clusters a cue-less open remembers (4,194,304 of 56 bytes, asked fallibly).
+pub(crate) const VISITS_MAX: usize = 1 << 22;
+
 /// SR1475: the first validated Cluster starting in `[from, to)`, scanned in `window`-byte reads (each candidate ID
 /// validated by [`cluster_at`]); past `max` bytes scanned the load is refused by name.
-pub(crate) fn resync(f: &mut Fetch, from: usize, to: usize, sp: &Spans) -> Result<Option<Visit>, Error> {
-    let Some(pr) = sp.probe.as_ref() else { return Ok(None) };
+/// DEMUXSIZE (SR10603): `near`: another Cluster was just found, so the first read is a [`crate::at::PEEK`] and each one after
+/// it four times the last, up to the window: a run of small Clusters costs what it is long, not a window each.
+pub(crate) fn resync(f: &mut Fetch, from: usize, to: usize, sp: &Spans, near: bool) -> Result<Option<Visit>, Error> {
+    let mut found = Vec::new();
+    scan(f, from, to, sp, near, true, &mut found)?;
+    Ok(found.pop())
+}
+
+/// The validated Clusters starting in `[from, to)`, into `found`: the `first` one, or each after the last one's end.
+fn scan(f: &mut Fetch, from: usize, to: usize, sp: &Spans, near: bool, first: bool, found: &mut Vec<Visit>) -> Result<(), Error> {
+    let Some(pr) = sp.probe.as_ref() else { return Ok(()) };
     let (window, max) = (pr.window.max(64), pr.max);
+    let mut ask = if near { crate::at::PEEK.min(window) } else { window };
     let to = to.min(sp.seg_end);
-    let mut p = from;
-    while p + 4 <= to {
-        if (p - from) as u64 > max {
+    let (mut p, mut since) = (from, from);
+    while p.saturating_add(4) <= to {
+        if p.saturating_sub(since) as u64 > max {
             return Err(Error::Invalid(NOT_A_CLUSTER));
         }
-        let n = (to - p + 3).min(window).min(sp.seg_end - p);
+        let n = (to - p + 3).min(ask).min(sp.seg_end - p);
+        ask = ask.saturating_mul(4).min(window);
         if n < 4 {
             break;
         }
-        let buf = f.region(p, n, "resync window")?.into_owned();
-        for i in 0..=n - 4 {
+        let buf = f.region(p, n, "resync window")?;
+        let (mut i, mut next) = (0usize, p + n - 3);
+        while i <= n - 4 {
             if buf[i..i + 4] == [0x1F, 0x43, 0xB6, 0x75] && p + i < to {
                 if let Some(v) = cluster_at(f, p + i, sp)? {
-                    return Ok(Some(v));
+                    if found.len() >= VISITS_MAX {
+                        return Err(Error::TooBig { what: "count of Clusters", asked: found.len() as u64 + 1, cap: VISITS_MAX as u64 });
+                    }
+                    crate::put(found, v)?;
+                    if first {
+                        return Ok(());
+                    }
+                    since = match v.end {
+                        Some(e) if (e as usize) < to => e as usize,
+                        _ => p + i + 4,
+                    };
+                    if since > p + n - 4 {
+                        next = since;
+                        break;
+                    }
+                    i = since - p;
+                    continue;
                 }
             }
+            i += 1;
         }
-        p += n - 3;
+        p = next;
     }
-    Ok(None)
+    Ok(())
 }
 
 /// SR1474: the next Cluster at or after `pos` by the Segment's own sizes (the full walk's rule: a Cluster where an element
@@ -1147,28 +1182,19 @@ pub(crate) fn next_visit(f: &mut Fetch, sp: &Spans, mut pos: usize) -> Result<Op
     Ok(None)
 }
 
-/// SR1475: the last validated Cluster starting before `before` and at or after `first` (scanned forward from an ever wider
-/// start: one Cluster's size, then doubling).
-pub(crate) fn prev_visit(f: &mut Fetch, sp: &Spans, first: usize, before: usize, size_hint: usize) -> Result<Option<Visit>, Error> {
-    let mut step = size_hint.max(64 * 1024);
+/// SR1475: the validated Clusters starting before `before` and at or after `first`, scanned forward from `step` bytes back,
+/// then from ever further until one is found: where that scan began, and all of them (DEMUXSIZE SR10603: it kept the last one
+/// and scanned the rest again for the next step back).
+pub(crate) fn visits_before(f: &mut Fetch, sp: &Spans, first: usize, before: usize, step: &mut usize, room: &mut Room) -> Result<(usize, Vec<Visit>), Error> {
     loop {
-        let start = before.saturating_sub(step).max(first);
-        let mut last = None;
-        let mut p = start;
-        while let Some(v) = resync(f, p, before, sp)? {
-            last = Some(v);
-            p = match v.end {
-                Some(e) if (e as usize) < before => e as usize,
-                _ => v.pos as usize + 4,
-            };
-            if p >= before {
-                break;
-            }
+        let start = before.saturating_sub(*step).max(first);
+        room.read(before - start)?;
+        let mut found = Vec::new();
+        scan(f, start, before, sp, false, false, &mut found)?;
+        if !found.is_empty() || start == first {
+            return Ok((start, found));
         }
-        if last.is_some() || start == first {
-            return Ok(last);
-        }
-        step = step.saturating_mul(2);
+        *step = step.saturating_mul(2);
     }
 }
 
@@ -1185,7 +1211,7 @@ pub(crate) fn probe_find(f: &mut Fetch, sp: &Spans, known: &[Visit], target: u64
         let hi_pos = hi.map_or(sp.seg_end as u64, |v| v.pos);
         let next_pos = match lo.end {
             Some(e) => e,
-            None => match resync(f, lo.pos as usize + 4, hi_pos as usize, sp)? {
+            None => match resync(f, lo.pos as usize + 4, hi_pos as usize, sp, true)? {
                 Some(v) => {
                     found.push(v);
                     if v.ts > target {
@@ -1233,7 +1259,7 @@ pub(crate) fn probe_find(f: &mut Fetch, sp: &Spans, known: &[Visit], target: u64
         }
         .clamp(next_pos, hi_pos - 1);
         probes += 1;
-        match resync(f, guess as usize, hi_pos as usize, sp)? {
+        match resync(f, guess as usize, hi_pos as usize, sp, false)? {
             None => hi = Some(Visit { pos: guess, ts: u64::MAX, end: None }),
             Some(v) => {
                 found.push(v);
@@ -1253,7 +1279,7 @@ pub(crate) fn probe_find(f: &mut Fetch, sp: &Spans, known: &[Visit], target: u64
 /// SR1474: one Cluster at `pos` read into its tracks' samples, and where it ends. Each track's last sample takes the
 /// full walk's duration: the next Cluster's first block per track is peeked ([`PEEK_BLOCKS`] at most); the last Cluster's
 /// take the declared Duration's rule, as the full walk's do.
-pub(crate) fn load_cluster(f: &mut Fetch, sp: &Spans, pos: usize) -> Result<(Vec<Vec<Sample>>, u64), Error> {
+pub(crate) fn load_cluster(f: &mut Fetch, sp: &Spans, pos: usize, room: &mut Room) -> Result<(Vec<Vec<Sample>>, u64), Error> {
     let mut ts: Vec<TrackState> = sp
         .tracks
         .iter()
@@ -1264,15 +1290,15 @@ pub(crate) fn load_cluster(f: &mut Fetch, sp: &Spans, pos: usize) -> Result<(Vec
     if e.id != ID_CLUSTER {
         return Err(Error::Invalid(NOT_A_CLUSTER));
     }
-    let mut room = Room::new(f.len(), false);
-    let end = parse_cluster(f, &e, sp.seg_end, sp.scale, &mut ts, None, &mut room)?;
+    let end = parse_cluster(f, &e, sp.seg_end, sp.scale, &mut ts, None, room)?;
+    room.read(end - pos)?; // DEMUXSIZE (SR10608)
     let counts: Vec<usize> = ts.iter().map(|t| t.samples.len()).collect();
     let mut last = true;
     let mut q = end;
     while q + 4 <= sp.seg_end {
         let Some(n) = soft(el_at(f, q, sp.seg_end))? else { break };
         if n.id == ID_CLUSTER {
-            parse_cluster(f, &n, sp.seg_end, sp.scale, &mut ts, Some(&counts), &mut room)?;
+            parse_cluster(f, &n, sp.seg_end, sp.scale, &mut ts, Some(&counts), room)?;
             last = false;
             break;
         }
@@ -1350,7 +1376,7 @@ fn probed_open(
             }
         };
         if let Some(v) = last {
-            let (per, _) = load_cluster(f, &sp, v.pos as usize)?;
+            let (per, _) = load_cluster(f, &sp, v.pos as usize, &mut Room::new(f, false))?;
             scanned_ns = per
                 .iter()
                 .zip(&sp.tracks)
