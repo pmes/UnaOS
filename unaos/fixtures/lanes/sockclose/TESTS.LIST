@@ -1,2 +1,0 @@
-# The boot list of `./arroyo test-sockclose` (SOCKCLOSE, LEDGER SR10742): one fixture, run when the desktop is built.
-sockclose

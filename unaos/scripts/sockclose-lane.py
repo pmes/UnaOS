@@ -4,7 +4,7 @@
 serve  a server on 127.0.0.1: answers "hi?\\n" with "yes\\n", then waits for the other end to hang up
 relay  one guest connection (QEMU's guestfwd runs it): stdin/stdout to the server and back
 check  -- the arguments of a QEMU: "isolated", or why not (exit 3)
-drive  looks at the running QEMU, lets it go, types the first-user form, waits for the test's line, judges it and the wire
+drive  looks at the running QEMU, lets it go, types the first-user form and the test's name, waits for its line, judges it and the wire
 judge  a capture alone: every connection the guest opened to the server, and how the guest ended it
 """
 import argparse, os, re, select, socket, struct, sys, threading, time
@@ -171,7 +171,21 @@ def drive(a):
         keys([q.qcode(c) for c in "una"] + ["tab"] + word + ["tab"] + word + ["ret"])
         if see("[login] recovery words shown", "[desktop] built") == "[login] recovery words shown":
             keys(["ret"])
-        ok = bool(see(LINE)) and bool(see(":: BOOTLIST: ran="))
+        ok = bool(see("[desktop] built"))
+    if ok:
+        time.sleep(30)  # the start-up self-tests of the process model end first: they count programs and handles too
+        w, h = map(int, re.search(r"\[display\] gop (\d+)x(\d+)", log()).groups())
+        at = [q.move_event("abs", ax, v * q.ABS_MAX // size) for ax, v, size in (("x", 802, 1280), ("y", 762, 800))]
+        for ev in (at, [q.btn_event("left", True)], [q.btn_event("left", False)]):  # the shell's tile in the dock (R88)
+            qmp.execute("input-send-event", {"events": ev})
+            time.sleep(0.15)
+        print("panel %dx%d (the tile is known for 1280x800)" % (w, h), flush=True)
+        ok = bool(see("[dock] press"))
+    if ok:
+        keys([q.qcode(c) for c in "tests sockclose"] + ["ret"])
+        ok = bool(see(LINE))
+    if not ok:
+        qmp.execute("screendump", {"filename": a.pcap + ".ppm"})
     time.sleep(3)
     try:
         qmp.execute("quit")
@@ -179,7 +193,7 @@ def drive(a):
         pass  # it is gone before it has answered
     time.sleep(1)
     for l in log().splitlines():
-        if LINE in l or ":: BOOTLIST: ran=" in l or "panicked" in l:
+        if LINE in l or "panicked" in l:
             print("SERIAL: " + l, flush=True)
             ok = ok and "panicked" not in l and (LINE not in l or "-> PASS ::" in l)
     with open(a.server_log) as f:

@@ -10859,9 +10859,8 @@ test_ptr() {
 
 # SOCKCLOSE (LEDGER SR10742): `./arroyo test-sockclose [secs]` — ring-3 programs open, close, end and are killed with sockets, against a
 # stand-in server on 127.0.0.1, in a guest that reaches no other machine. scripts/sockclose-lane.py looks at the running QEMU's network
-# arguments before the guest's first instruction (-S), types the first-user form and judges the serial line, the server's count and the
-# wire (every connection must be ended by the guest). The fixture runs off the lane's boot list. The desktop lights as test-zenbook's
-# does. UNAOS_TESTF=0: the builder gets its media samples with curl, and this lane fetches nothing.
+# arguments before the guest's first instruction (-S), types the first-user form and `tests sockclose`, and judges the serial line, the server's count and the
+# wire (every connection must be ended by the guest). The desktop lights as test-zenbook's does. UNAOS_TESTF=0: the builder gets its media samples with curl, and this lane fetches nothing.
 # Serial: target/serial-sockclose.log; the server's log and the capture: target/sockclose/.
 test_sockclose() {
     local secs="${1:-420}" d="${WORKSPACE_DIR}/target/sockclose" log="${WORKSPACE_DIR}/target/serial-sockclose.log" py srv="" bld="" port="" qmp=4564 rc=0
@@ -10881,7 +10880,7 @@ test_sockclose() {
     port="$(cat "$d/port")"
     while lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do qmp=$((qmp + 1)); done
     (cd "$WORKSPACE_DIR/builder" && exec setsid env UNAOS_NET=isolated UNAOS_NET_FWD="${py} -I ${WORKSPACE_DIR}/scripts/sockclose-lane.py relay ${port}" \
-        UNAOS_BOOTLIST_STAGE="${WORKSPACE_DIR}/fixtures/lanes/sockclose" UNAOS_SERIAL_LOG="$log" UNAOS_TEST_SECS="$((secs + 900))" \
+        UNAOS_SERIAL_LOG="$log" UNAOS_TEST_SECS="$((secs + 900))" \
         UNAOS_QEMU_EXTRA="-S -qmp tcp:127.0.0.1:${qmp},server,nowait -object filter-dump,id=sc0,netdev=n0,file=${d}/net.pcap" cargo run --release) & bld=$!
     while ! lsof -iTCP:"$qmp" -sTCP:LISTEN >/dev/null 2>&1; do
         kill -0 "$bld" 2>/dev/null || { kill "$srv" 2>/dev/null || true; echo -e "${COLOR_RED}✖ test-sockclose: the builder ended before QEMU ran${COLOR_RESET}"; return 1; }
