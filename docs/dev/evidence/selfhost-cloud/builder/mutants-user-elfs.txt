@@ -40,6 +40,5 @@ RED   flat program from any byte ['a_program_is_stamped_after_the_strip_and_a_wr
 RED   not stamped ['a_program_is_stamped_after_the_strip_and_a_wrong_one_is_refused']
 RED   an unknown name passed over ['a_failed_build_leaves_no_older_program']
 restored True ['test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 1.32s']
-# the one that did not compile, spelled again
-COMPILE-FAIL GREEN a name past its room dropped []
-restored True ['test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.34s']
+# the one that did not compile above, in a form that does
+RED   a name past its room dropped ['small_programs_come_out_as_the_tools_make_them']

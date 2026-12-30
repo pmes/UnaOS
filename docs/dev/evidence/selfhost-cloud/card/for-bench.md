@@ -129,3 +129,10 @@ STEP 3. The ring-3 programs. `builder user-elfs [NAME...]`
     user-* lock names. A fetch for a .json target must say
       -Z json-target-spec -Z build-std=core,compiler_builtins,alloc
     or it fails. The vendor step has to bring the same.
+
+THE CARD, after your reading of 4ddd9daaa (your (52)).
+ a. The emoji name. The mcopy leg leaves out that one name, by
+    name and in print; fsck.fat still judges the volume it is
+    on. mtools is not here, so your run is the judge:
+      cargo test -p amber_core -p una-card
+ b. A digest per file for your extractor: see STEP 5b, point 2.

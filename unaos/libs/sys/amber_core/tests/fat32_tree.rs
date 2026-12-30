@@ -26,6 +26,10 @@ fn bytes(seed: usize, n: usize) -> Vec<u8> {
     (0..n).map(|i| (i.wrapping_mul(31) ^ (i >> 9) ^ seed) as u8).collect()
 }
 
+/// A name with a character past U+FFFF, two UTF-16 units. mtools cannot match it, on a volume of mkfs.vfat's own neither (the
+/// kernel seat's host, 2026-12-30), so its bytes are judged by our reader alone; fsck.fat judges the volume it is on.
+const NOT_FOR_MTOOLS: &str = "caf\u{e9} \u{4e00}\u{1f600}.txt";
+
 fn card() -> Files {
     let mut f = Files::new();
     for (i, (p, n)) in [
@@ -39,7 +43,7 @@ fn card() -> Files {
         (".cargo/config.toml", 5),
         ("a.b.c", 6),
         ("system/trust/roots.pem", 700),
-        ("caf\u{e9} \u{4e00}\u{1f600}.txt", 9),
+        (NOT_FOR_MTOOLS, 9),
         ("thirteen.char", 13),
         ("thirteen.chars", 14),
         ("UPPER", 1),
@@ -351,7 +355,7 @@ fn run(tool: &Path, args: &[&str]) -> String {
     t
 }
 
-/// fsck.fat finds nothing, mtools copies every file out equal, and mkfs.vfat gives a volume of this size the same cluster
+/// fsck.fat finds nothing, mtools copies every file out equal but the one it cannot name ([`NOT_FOR_MTOOLS`]), and mkfs.vfat gives a volume of this size the same cluster
 /// size and reserved sectors.
 #[test]
 fn dosfstools_and_mtools_read_the_volume() {
@@ -372,7 +376,9 @@ fn dosfstools_and_mtools_read_the_volume() {
         let c = check(&mut vol).unwrap();
         let t = run(&fsck, &["-n", "-v", ours.to_str().unwrap()]);
         assert!(!t.contains("differ") && !t.contains("wrong") && !t.contains("Dirty"), "{t}");
-        for (p, d) in &files {
+        assert!(files.contains_key(NOT_FOR_MTOOLS) && c.files.iter().any(|f| f.path == NOT_FOR_MTOOLS));
+        println!("{mib} MiB: {} files by mcopy; not {NOT_FOR_MTOOLS:?}, a name mtools cannot match", files.len() - 1);
+        for (p, d) in files.iter().filter(|(p, _)| *p != NOT_FOR_MTOOLS) {
             let to = dir.join("out/f");
             run(&mcopy, &["-n", "-o", "-i", ours.to_str().unwrap(), &format!("::/{p}"), to.to_str().unwrap()]);
             assert!(std::fs::read(&to).unwrap() == *d, "{p}");
