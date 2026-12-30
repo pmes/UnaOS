@@ -12,6 +12,10 @@ use super::geom::{Matrix, P};
 use font_core::raster::Rasterizer;
 use std::f64::consts::PI;
 
+/// What one fill may cost, in font_core's steps: 200 an edge, 100 for each row and column it passes. The path is the page's script's,
+/// or a web font's glyph; one past it leaves no coverage (FONTSIZE, SR10612).
+const FILL_STEPS: u64 = 1 << 30;
+
 /// A coverage region: `w × h` values in 0..=1 placed at (`x`, `y`) on the canvas.
 #[derive(Clone, Debug, Default)]
 pub struct Coverage {
@@ -57,7 +61,7 @@ pub fn fill(polys: &[(Vec<P>, bool)], evenodd: bool, w: usize, h: usize) -> Opti
         return None;
     }
     let (cw, ch) = (bx1 - bx0, by1 - by0);
-    let mut r = Rasterizer::new(cw, ch)?;
+    let mut r = Rasterizer::with_budget(cw, ch, FILL_STEPS)?;
     r.snap_26_6 = false;
     let (ox, oy) = (bx0 as f64, by0 as f64);
     // Keep coordinates in a range f32 holds exactly enough; far-off points clamp (winding is preserved by the

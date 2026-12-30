@@ -3,10 +3,12 @@
 //! a [`Work`], and one that is spent ends the walk: the glyph is drawn as the missing glyph, the lookup is skipped, shaping
 //! returns what it has. FreeType and HarfBuzz hold hostile fonts the same way, by counts beside depths.
 //!
-//! Where the values come from: a format's own limit where it has one; else TIME. Hostile fonts were timed at the edge of each budget
-//! in a build with the x86_64 kernel's software float, and the budget set so that one glyph up to 100 px stays under 5 ms and one
-//! shaped line of 1,000 characters under 50 ms there, and above the most any glyph or text of the four faces of the tree and 295
-//! faces of the build host needs (docs/dev/evidence/fontsize: sites.txt has the shares, softfloat/timing.txt the times).
+//! Where the values come from: a format's own limit where it has one; else REAL FONTS. Each budget is at least four times the most any
+//! glyph, line or text of the corpus needs (the tree's faces and every face of the build host's font directories, sizes from 6 to
+//! 2,000 px, texts to 10,000 characters: docs/dev/evidence/fontsize/sites.txt has the corpus and the shares), and grows with
+//! what was asked for, the pixel size or the length of the text, never with what the font says of itself. At its edge one glyph of
+//! 100 px takes some 11 ms and a line some 0.4 s with the x86_64 kernel's software float (softfloat/timing.txt there); a font
+//! pays that once, because [`crate::trust`] remembers it.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -111,9 +113,9 @@ impl GlyphWork {
 /// Component records read for one glyph.
 pub(crate) const COMPONENTS: u64 = 1024;
 /// Steps of one glyph's outline.
-pub(crate) const OUTLINE: u64 = 600_000;
+pub(crate) const OUTLINE: u64 = 1_200_000;
 /// Steps of one advance or one metric at a variation instance.
-pub(crate) const ITEM: u64 = 200_000;
+pub(crate) const ITEM: u64 = 400_000;
 /// Tables of a font, and subtables of its `cmap`, that are looked at: a font has some twenty of the one and ten of the other.
 pub(crate) const TABLES: u16 = 256;
 /// Segments of one axis's `avar` map; one with more is no map.
@@ -125,30 +127,35 @@ pub(crate) const MAX_UNITS: i64 = 1 << 20;
 /// The largest hinted coordinate, in 26.6: 2^22 px.
 pub(crate) const MAX_26_6: i64 = 1 << 28;
 
-/// Pixels a canvas may have.
-pub(crate) const PIXELS: u64 = 1 << 22;
+/// Pixels a glyph's canvas may have, whatever its size: memory, not time. The largest box known of a real glyph reaches it at 2,400 px.
+pub(crate) const PIXELS: u64 = 1 << 26;
+/// The largest box of a glyph, in square ems of the size asked for, and pixels beside them for the margins of a small one.
+pub(crate) const GLYPH_EM2: f32 = 48.0;
+pub(crate) const GLYPH_MARGIN: u64 = 4096;
 /// How far from its origin a glyph is drawn, in ems of the size asked for: what lies further out is cut off.
-pub(crate) const EMS_X: f32 = 10.0;
-pub(crate) const EMS_Y: f32 = 5.0;
-/// Steps of drawing one glyph: so many, and so many more for each px of the size asked for.
-pub(crate) const RASTER: u64 = 600_000;
-pub(crate) const RASTER_PER_PX: u64 = 20_000;
+pub(crate) const EMS_X: f32 = 32.0;
+pub(crate) const EMS_Y: f32 = 16.0;
+/// Steps of drawing one glyph: so many, so many more for each px of the size asked for, and for each px of its square.
+pub(crate) const RASTER: u64 = 2_000_000;
+pub(crate) const RASTER_PER_PX: u64 = 50_000;
+pub(crate) const PER_SQUARE_PX: u64 = 96;
 /// Steps of drawing one line of text whose glyphs are not in the cache: those of so many glyphs, and so many a character, more for
-/// each px of the size.
+/// each px of the size and of its square.
 pub(crate) const LINE: u64 = 4;
-pub(crate) const LINE_PER_CHAR: u64 = 200_000;
-pub(crate) const LINE_PER_CHAR_PX: u64 = 3_500;
+pub(crate) const LINE_PER_CHAR: u64 = 800_000;
+pub(crate) const LINE_PER_CHAR_PX: u64 = 10_000;
 /// Steps of one pixel cleared, summed up and trimmed.
 pub(crate) const PIXEL: u64 = 2;
-/// Pixels of a caller's own canvas, and the most steps drawing on it may take: some 21,000 edges each 1,000 rows high.
+/// Pixels of a caller's own canvas, and the steps of drawing on it when the caller names none: so many, and so many a pixel.
 pub(crate) const CANVAS_PIXELS: u64 = 1 << 26;
-pub(crate) const CANVAS: u64 = 1 << 31;
+pub(crate) const CANVAS: u64 = 1 << 25;
+pub(crate) const CANVAS_PER_PIXEL: u64 = 24;
 
 // ---- One shaping call.
 
 /// Shaping steps for one call: a floor, and so many a character of text.
-pub(crate) const SHAPE: u64 = 2_000_000;
-pub(crate) const SHAPE_PER_CHAR: u64 = 25_000;
+pub(crate) const SHAPE: u64 = 3_000_000;
+pub(crate) const SHAPE_PER_CHAR: u64 = 100_000;
 /// Glyphs a font may add to the text in one shaping call: a floor, and so many a character.
 pub(crate) const GROWTH: u64 = 2048;
 pub(crate) const GROWTH_PER_CHAR: u64 = 16;
@@ -170,6 +177,10 @@ impl ShapeWork {
         let w = ShapeWork { steps: Work::new(SHAPE), growth: Work::new(GROWTH) };
         w.more(text);
         w
+    }
+    /// Whether the font asked for more than there was.
+    pub fn over(&self) -> bool {
+        self.steps.spent() || self.growth.spent()
     }
     /// `text` is to be shaped too.
     pub fn more(&self, text: &str) {

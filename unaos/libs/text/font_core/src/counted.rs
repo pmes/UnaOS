@@ -18,10 +18,17 @@ pub fn shape(font: &Font, text: &str) -> (Vec<GlyphPos>, Count) {
     (out, work.steps.count())
 }
 
+/// The glyphs added by the font.
+pub fn growth(font: &Font, text: &str) -> Count {
+    let work = ShapeWork::of(text);
+    shape_dir_in(font, text, &ShapeOptions::default(), crate::Direction::Auto, &work);
+    work.growth.count()
+}
+
 /// The outline and the drawing together, the missing glyph's too when that is what was drawn.
 pub fn glyph(font: &Font, gid: u16, size: f32) -> (Option<GlyphBitmap>, Count) {
-    let (b, spent) = rasterize_glyph_on(font, gid, size, 0.25, 0.0, RenderMode::SkiaAaa);
-    (b, (spent, OUTLINE + glyph_steps(size)))
+    let d = rasterize_glyph_on(font, gid, size, 0.25, 0.0, RenderMode::SkiaAaa);
+    (d.bitmap, (d.steps, OUTLINE + glyph_steps(size)))
 }
 
 /// Whether the glyph has an outline, its component records, its steps.

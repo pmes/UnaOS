@@ -217,12 +217,12 @@ pub fn costly_glyphs() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 /// Letters whose glyphs each cost near the most and leave a bitmap as large as there can be, so few stay in a cache: 95 glyphs at the
-/// one place in `glyf`, each letter its own.
-pub fn uncached(edges: usize) -> Vec<u8> {
+/// one place in `glyf`, each letter its own, in a box of `2 * x` by `2 * y` sixteenths of an em.
+pub fn boxed(edges: usize, x: i16, y: i16) -> Vec<u8> {
     let (mut g, mut last) = (w(&[1, 0, 0, 1, 1, edges as u16 - 1, 0]), 0i16);
     g.extend(vec![1; edges]);
-    let ys = (0..edges).map(|k| if k % 2 == 0 { -79i16 } else { 79 });
-    let xs = (0..edges).map(|k| if k % 4 < 2 { -159i16 } else { 159 });
+    let ys = (0..edges).map(|k| if k % 2 == 0 { -y } else { y });
+    let xs = (0..edges).map(|k| if k % 4 < 2 { -x } else { x });
     for v in xs.chain([i16::MIN]).chain(ys) {
         if v == i16::MIN {
             last = 0;

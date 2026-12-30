@@ -62,13 +62,15 @@ pub extern "C" fn fs_glyph(p: *const u8, n: usize, wght: u32, gid: u32, px: u32)
 pub extern "C" fn fs_shape(p: *const u8, n: usize, wght: u32, t: *const u8, tn: usize) -> usize {
     font_core::shape(&face(p, n, wght), core::str::from_utf8(bytes(t, tn)).unwrap(), &ShapeOptions::default()).len()
 }
-/// One line shaped and drawn by the desktop's engine, nothing cached.
+/// One line shaped and drawn by the desktop's engine, nothing cached; drawn `times` over.
 #[no_mangle]
-pub extern "C" fn fs_draw(p: *const u8, n: usize, t: *const u8, tn: usize, px: u32) -> usize {
+pub extern "C" fn fs_draw(p: *const u8, n: usize, t: *const u8, tn: usize, px: u32, times: usize) -> usize {
     let mut e = Engine::new(2 << 20);
     e.add_face("f", Role::Sans, false, face(p, n, 0));
     let mut dots = 0usize;
-    e.draw_with(bytes(t, tn), Style::new(Role::Sans, false, px as f32), 0.0, 40.0, None, None, 0, &mut |_, _, a| dots += a as usize);
+    for _ in 0..times {
+        e.draw_with(bytes(t, tn), Style::new(Role::Sans, false, px as f32), 0.0, 40.0, None, None, 0, &mut |_, _, a| dots += a as usize);
+    }
     dots
 }
 /// The same line as a strip painter draws it: once for each of `px` + 10 rows, the baseline at row `px`.

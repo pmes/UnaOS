@@ -251,13 +251,13 @@ pub fn rasterize(face: &Face, gid: u16, size: f32, sub: u8) -> Option<GlyphMask>
     if w * h > 1 << 22 {
         return None;
     }
-    let Some(mut r) = Rasterizer::for_glyph(w, h, size) else { return missing(face, gid, size, sub) };
+    let Some(mut r) = Rasterizer::for_glyph(w, h, size) else { return over(face, gid, size, sub) };
     r.mode = RenderMode::SkiaAaa;
     {
         let mut s = Scaled { r: &mut r, scale, ox: sub_x - x0 as f32, oy: -(y0 as f32) };
         path.replay(&mut s);
     }
-    let Some(data) = r.finish() else { return missing(face, gid, size, sub) };
+    let Some(data) = r.finish() else { return over(face, gid, size, sub) };
     if data.iter().all(|&v| v == 0) {
         return None;
     }
@@ -267,6 +267,16 @@ pub fn rasterize(face: &Face, gid: u16, size: f32, sub: u8) -> Option<GlyphMask>
 /// What a glyph the font has no sound outline for, or one past its budget, is drawn as: the face's glyph 0.
 fn missing(face: &Face, gid: u16, size: f32, sub: u8) -> Option<GlyphMask> {
     if gid == 0 || gid >= face.font.num_glyphs { None } else { rasterize(face, 0, size, sub) }
+}
+
+/// [`missing`] for a glyph past its drawing budget, which the face's record remembers (FONTSIZE, SR10610).
+fn over(face: &Face, gid: u16, size: f32, sub: u8) -> Option<GlyphMask> {
+    TRUST.with(|t| t.borrow_mut().entry(face.id).or_default().strike(over_key(gid, size)));
+    missing(face, gid, size, sub)
+}
+
+fn over_key(gid: u16, size: f32) -> u64 {
+    font_core::trust::key(&[gid as u64, size.to_bits() as u64], b"")
 }
 
 /// The light-hinted outline of a glyph in pixels (y up), through a per-face auto-hinter.
@@ -288,6 +298,8 @@ type Key = (u32, u16, u32, u8);
 
 thread_local! {
     static GLYPHS: std::cell::RefCell<HashMap<Key, Option<Rc<GlyphMask>>>> = std::cell::RefCell::new(HashMap::new());
+    /// The faces that went over a budget: one glyph is not tried twice, nor any glyph of a face with too many of them.
+    static TRUST: std::cell::RefCell<HashMap<u32, font_core::trust::Trust>> = std::cell::RefCell::new(HashMap::new());
 }
 
 const GLYPH_CAP: usize = 32_768;
@@ -299,7 +311,12 @@ pub fn glyph(face: &Face, gid: u16, size: f32, sub: u8) -> Option<Rc<GlyphMask>>
     if let Some(g) = GLYPHS.with(|c| c.borrow().get(&key).cloned()) {
         return g;
     }
-    let g = rasterize(face, gid, size_64 as f32 / 64.0, sub & 3).map(Rc::new);
+    let size = size_64 as f32 / 64.0;
+    let (trusted, known) = TRUST.with(|t| t.borrow().get(&face.id).map_or((true, false), |t| (t.trusted(), t.knows(over_key(gid, size)))));
+    if !trusted {
+        return None;
+    }
+    let g = if known { missing(face, gid, size, sub & 3) } else { rasterize(face, gid, size, sub & 3) }.map(Rc::new);
     GLYPHS.with(|c| {
         let mut c = c.borrow_mut();
         if c.len() >= GLYPH_CAP {

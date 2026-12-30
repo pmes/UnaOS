@@ -17,7 +17,7 @@
 //! it: Chromium's vertical edge coverage comes in exact quarters while horizontal coverage is continuous).
 
 use crate::budget::{
-    GlyphWork, Work, CANVAS, CANVAS_PIXELS, COLUMN, EDGE, EMS_X, EMS_Y, OUTLINE, PIXELS, PIXEL, RASTER, RASTER_PER_PX, ROW,
+    GlyphWork, Work, CANVAS, CANVAS_PER_PIXEL, CANVAS_PIXELS, COLUMN, EDGE, EMS_X, EMS_Y, GLYPH_EM2, GLYPH_MARGIN, OUTLINE, PER_SQUARE_PX, PIXELS, PIXEL, RASTER, RASTER_PER_PX, ROW,
 };
 use crate::fmath::{ceil, floor, round, sqrt};
 use crate::path::OutlineSink;
@@ -71,22 +71,28 @@ pub struct Rasterizer {
 const FLATTEN_TOL: f32 = 1.0 / 32.0;
 
 impl Rasterizer {
-    /// A canvas for a caller's own polygons (a glyph has [`Rasterizer::for_glyph`]): `None` past [`CANVAS_PIXELS`] or when the heap
-    /// has no room. There is no canvas without a budget: this one is [`CANVAS`], and when it is spent [`Rasterizer::finish`] and
-    /// [`Rasterizer::signed_area`] answer `None`.
+    /// [`Rasterizer::with_budget`] for a caller that has none of its own, on a small one that follows the canvas asked for.
     pub fn new(w: usize, h: usize) -> Option<Self> {
+        Self::with_budget(w, h, CANVAS + CANVAS_PER_PIXEL * (w as u64).saturating_mul(h as u64).min(CANVAS_PIXELS))
+    }
+
+    /// A canvas for a caller's own polygons (a glyph has [`Rasterizer::for_glyph`]) that may cost `steps`: 200 an edge or a piece of a
+    /// curve, 100 for each row and each column it passes. `None` past [`CANVAS_PIXELS`] or when the heap has no room. There is no
+    /// canvas without a budget; when it is spent [`Rasterizer::finish`] and [`Rasterizer::signed_area`] answer `None`.
+    pub fn with_budget(w: usize, h: usize, steps: u64) -> Option<Self> {
         (w as u64).checked_mul(h as u64).filter(|&a| a <= CANVAS_PIXELS)?;
-        Self::over(w, h, CANVAS)
+        Self::over(w, h, steps)
     }
 
     /// The canvas of one glyph asked for at `size` px an em, its box from [`glyph_box`].
     pub fn for_glyph(w: usize, h: usize, size: f32) -> Option<Self> {
-        Self::of_glyph(w, h, glyph_steps(size))
+        Self::of_glyph(w, h, size, glyph_steps(size))
     }
 
     /// The canvas of one glyph on a budget of `steps`, its pixels paid for before they are asked of the heap.
-    fn of_glyph(w: usize, h: usize, steps: u64) -> Option<Self> {
-        let pay = (w as u64).checked_mul(h as u64).filter(|&a| a <= PIXELS)? * PIXEL;
+    fn of_glyph(w: usize, h: usize, size: f32, steps: u64) -> Option<Self> {
+        let most = (GLYPH_EM2 * size * size) as u64 + GLYPH_MARGIN;
+        let pay = (w as u64).checked_mul(h as u64).filter(|&a| a <= PIXELS.min(most))? * PIXEL;
         Self::over(w, h, steps.checked_sub(pay)?)
     }
 
@@ -356,39 +362,47 @@ pub fn rasterize_glyph_mode(
     if size.is_nan() || size <= 0.0 || size > 4096.0 {
         return None;
     }
-    rasterize_glyph_on(font, gid, size, sub_x, sub_y, mode).0
+    rasterize_glyph_on(font, gid, size, sub_x, sub_y, mode).bitmap
 }
 
 /// The steps one glyph asked for at `size` px an em may be drawn in.
 pub(crate) fn glyph_steps(size: f32) -> u64 {
-    RASTER + RASTER_PER_PX * ceil(size.clamp(0.0, 4096.0)) as u64
+    let px = ceil(size.clamp(0.0, 4096.0)) as u64;
+    RASTER + (RASTER_PER_PX + PER_SQUARE_PX * px) * px
 }
 
-/// [`rasterize_glyph_mode`] and the steps it took. A glyph the font has but whose outline is malformed
-/// or past its budget is drawn as the missing glyph (SR2068), on a quarter of the budget.
-pub(crate) fn rasterize_glyph_on(font: &crate::Font, gid: u16, size: f32, sub_x: f32, sub_y: f32, mode: RenderMode) -> (Option<GlyphBitmap>, u64) {
+/// A glyph drawn: its bitmap, the steps it took, and whether it was past its budget.
+pub(crate) struct Drawn {
+    pub bitmap: Option<GlyphBitmap>,
+    pub steps: u64,
+    pub over: bool,
+}
+
+/// [`rasterize_glyph_mode`] with its account. A glyph the font has but whose outline is malformed or past its budget is drawn as
+/// the missing glyph (SR2068), on a quarter of the budget.
+pub(crate) fn rasterize_glyph_on(font: &crate::Font, gid: u16, size: f32, sub_x: f32, sub_y: f32, mode: RenderMode) -> Drawn {
     let steps = glyph_steps(size);
-    let draw = |gid: u16, steps: u64, points: u64| -> (Result<Option<GlyphBitmap>, ()>, u64) {
+    let draw = |gid: u16, steps: u64, points: u64| -> (Result<Option<GlyphBitmap>, bool>, u64) {
         let work = GlyphWork { steps: Work::new(points), ..GlyphWork::new() };
         let path = font.glyph_path_in(gid, &work);
         let read = work.steps.count().0;
         match path {
-            None => (Err(()), read),
+            None => (Err(work.steps.spent() || work.components.spent()), read),
             Some(p) if p.is_empty() => (Ok(None), read),
             Some(p) => {
                 let (b, drawn) = rasterize_path(&p, size / font.units_per_em as f32, size, sub_x, sub_y, mode, steps);
-                (b, read + drawn)
+                (b.map_err(|_| true), read + drawn)
             }
         }
     };
     let (b, spent) = draw(gid, steps, OUTLINE);
     match b {
-        Ok(b) => (b, spent),
-        Err(()) if gid != 0 && gid < font.num_glyphs => {
+        Ok(bitmap) => Drawn { bitmap, steps: spent, over: false },
+        Err(over) if gid != 0 && gid < font.num_glyphs => {
             let (b, more) = draw(0, steps / 4, OUTLINE / 4);
-            (b.ok().flatten(), spent + more)
+            Drawn { bitmap: b.ok().flatten(), steps: spent + more, over }
         }
-        Err(()) => (None, spent),
+        Err(over) => Drawn { bitmap: None, steps: spent, over },
     }
 }
 
@@ -411,7 +425,7 @@ fn rasterize_path(path: &crate::Path, scale: f32, size: f32, sub_x: f32, sub_y: 
     if w as u64 * h as u64 > PIXELS {
         return (Ok(None), 0);
     }
-    let Some(mut r) = Rasterizer::of_glyph(w, h, steps) else { return (Err(()), 0) };
+    let Some(mut r) = Rasterizer::of_glyph(w, h, size, steps) else { return (Err(()), 0) };
     r.mode = mode;
     path.replay(&mut Scaled { r: &mut r, scale, ox: sub_x - left as f32, oy: sub_y - top as f32 });
     let b = r.finish().map(|data| trim(GlyphBitmap { left, top, width: w as u32, height: h as u32, data }));
@@ -443,13 +457,22 @@ pub fn rasterize_glyph_hinted(
 ) -> Option<GlyphBitmap> {
     // FONTSCRAFT (B640): the auto-hinter reads the stored (default-master) points; an instanced variable face draws
     // its varied outline unhinted (DESIGN-LANGUAGE §2.2: no hinting at scale >= 2) rather than the wrong master.
-    if hinting == crate::hint::Hinting::None || !hinter.hintable || font.is_instanced() {
-        return rasterize_glyph_mode(font, gid, size, sub_x, sub_y, mode);
+    if size.is_nan() || size <= 0.0 || size > 4096.0 {
+        return None;
     }
-    match hinter.hint(font, gid, size) {
-        Some(o) => rasterize_path_px(&o.to_path_26_6(), size, sub_x, sub_y, mode),
-        None => rasterize_glyph_mode(font, gid, size, sub_x, sub_y, mode),
+    rasterize_glyph_hinted_on(font, hinter, gid, size, sub_x, sub_y, mode, hinting).bitmap
+}
+
+/// [`rasterize_glyph_hinted`] with its account, the hinter's own work not in it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rasterize_glyph_hinted_on(font: &crate::Font, hinter: &mut crate::hint::autofit::AutoHinter, gid: u16, size: f32, sub_x: f32, sub_y: f32, mode: RenderMode, hinting: crate::hint::Hinting) -> Drawn {
+    let hinted = if hinting == crate::hint::Hinting::None || !hinter.hintable || font.is_instanced() { None } else { hinter.hint(font, gid, size) };
+    let Some(path) = hinted.map(|o| o.to_path_26_6()) else { return rasterize_glyph_on(font, gid, size, sub_x, sub_y, mode) };
+    if path.is_empty() {
+        return Drawn { bitmap: None, steps: 0, over: false };
     }
+    let (b, steps) = rasterize_path(&path, 1.0, size, sub_x, sub_y, mode, glyph_steps(size));
+    Drawn { over: b.is_err(), bitmap: b.ok().flatten(), steps }
 }
 
 /// `n` zeroes, or `None` when the heap has no room for them.

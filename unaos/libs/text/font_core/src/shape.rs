@@ -702,6 +702,12 @@ pub fn shape_fallback(fonts: &[&Font], text: &str, opts: &ShapeOptions, dir: Dir
 
 /// [`shape_fallback`] with user features `extra` (FONTSCRAFT, B640); AETHERFONTFACEURANGESHAPING (SR1260): a font draws a cluster only where `usable(font index, char)`.
 pub fn shape_fallback_masked(fonts: &[&Font], text: &str, opts: &ShapeOptions, dir: Direction, extra: &[Tag], usable: &dyn Fn(usize, char) -> bool) -> Vec<(usize, GlyphPos)> {
+    let works: Vec<ShapeWork> = fonts.iter().map(|_| ShapeWork::of("")).collect();
+    shape_fallback_on(fonts, text, opts, dir, extra, usable, &works)
+}
+
+/// [`shape_fallback_masked`] with a budget for each face, by the text it shapes: one that spends its own leaves the next what it had.
+pub(crate) fn shape_fallback_on(fonts: &[&Font], text: &str, opts: &ShapeOptions, dir: Direction, extra: &[Tag], usable: &dyn Fn(usize, char) -> bool, works: &[ShapeWork]) -> Vec<(usize, GlyphPos)> {
     let mut out = Vec::new();
     if text.is_empty() || fonts.is_empty() {
         return out;
@@ -713,9 +719,8 @@ pub fn shape_fallback_masked(fonts: &[&Font], text: &str, opts: &ShapeOptions, d
             .position(|(i, f)| text[s..e].chars().filter(|&c| need(c)).all(|c| f.glyph_index(c) != 0 && usable(i, c)))
             .unwrap_or(0)
     };
-    // A budget for each face, by the text it shapes: one that spends its own leaves the next what it had.
-    let works: Vec<_> = fonts.iter().map(|_| (ShapeWork::of(""), Lookups::default())).collect();
-    let mut calls: Vec<Call> = works.iter().map(|(w, l)| Call::new(w, l)).collect();
+    let lookups: Vec<_> = fonts.iter().map(|_| Lookups::default()).collect();
+    let mut calls: Vec<Call> = works.iter().zip(&lookups).map(|(w, l)| Call::new(w, l)).collect();
     let bidi = BidiInfo::new(text, dir);
     for &(ps, pe, _) in &bidi.paragraphs {
         for (rs, re, level) in bidi.visual_runs(ps, pe) {

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The Architect & Una
 //
 // FONTSIZE (LEDGER SR10610): times lib.rs. One line of input a job: `open FILE`, `glyph FILE WGHT GID PX`, `glyphs FILE WGHT PX`
-// (every glyph, the worst named), `shape FILE WGHT TEXTFILE`, `draw FILE TEXTFILE PX` (cold), `rows FILE TEXTFILE PX` (row by row). CPU time of this thread, the least of
+// (every glyph, the worst named), `shape FILE WGHT TEXTFILE`, `draw FILE TEXTFILE PX` (cold), `twice FILE TEXTFILE PX` (and once more), `rows FILE TEXTFILE PX` (row by row). CPU time of this thread, the least of
 // `runs` runs, so another process on the host adds little.
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -13,7 +13,7 @@ typedef unsigned char u8;
 size_t fs_open(const u8 *, size_t), fs_glyphs(const u8 *, size_t);
 size_t fs_glyph(const u8 *, size_t, unsigned, unsigned, unsigned);
 size_t fs_shape(const u8 *, size_t, unsigned, const u8 *, size_t);
-size_t fs_draw(const u8 *, size_t, const u8 *, size_t, unsigned), fs_rows(const u8 *, size_t, const u8 *, size_t, unsigned);
+size_t fs_draw(const u8 *, size_t, const u8 *, size_t, unsigned, size_t), fs_rows(const u8 *, size_t, const u8 *, size_t, unsigned);
 static double now(void) {
     struct timespec t;
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
@@ -59,9 +59,9 @@ int main(void) {
             u8 *t = slurp(b, &tn);
             BEST(ms, r, 5, fs_shape(f, n, w, t, tn));
             printf("shape  %-44s wght=%-3u %-22s %6zu B %10.3f ms  glyphs=%zu\n", name, w, strrchr(b, '/') + 1, tn, ms, r);
-        } else if ((!strcmp(op, "draw") || !strcmp(op, "rows")) && sscanf(line, "%*s %*s %2047s %u", b, &px) == 2) {
+        } else if ((!strcmp(op, "draw") || !strcmp(op, "twice") || !strcmp(op, "rows")) && sscanf(line, "%*s %*s %2047s %u", b, &px) == 2) {
             u8 *t = slurp(b, &tn);
-            BEST(ms, r, 3, (*op == 'd' ? fs_draw : fs_rows)(f, n, t, tn, px));
+            BEST(ms, r, 3, *op == 'r' ? fs_rows(f, n, t, tn, px) : fs_draw(f, n, t, tn, px, *op == 't' ? 2 : 1));
             printf("%-6s %-44s %-22s %6zu B %4u px %10.3f ms  ink=%zu\n", op, name, strrchr(b, '/') + 1, tn, px, ms, r);
         }
         fflush(stdout);

@@ -44,9 +44,10 @@
 use crate::bidi::Direction;
 use crate::cache::{split_position, CacheKey, SUBPIXEL_STEPS};
 use crate::fmath::{floor, round};
-use crate::budget::{Work, ITEM, LINE, LINE_PER_CHAR, LINE_PER_CHAR_PX, LOOK};
-use crate::raster::{glyph_steps, rasterize_glyph_on, GlyphBitmap, RenderMode};
-use crate::shape::{shape_fallback_with, ShapeOptions};
+use crate::budget::{ShapeWork, Work, ITEM, LINE, LINE_PER_CHAR, LINE_PER_CHAR_PX, LOOK, OUTLINE, PER_SQUARE_PX};
+use crate::raster::{glyph_steps, rasterize_glyph_hinted_on, rasterize_glyph_on, GlyphBitmap, RenderMode};
+use crate::shape::{shape_fallback_on, ShapeOptions};
+use crate::trust::{self, Trust};
 use crate::Font;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -182,6 +183,16 @@ struct Run {
     width: f32,
     /// A strip painter's pass over this text: its baseline, the last row, and the steps left for glyphs the cache does not hold.
     pass: (i32, i32, u64),
+    made: Vec<Made>,
+}
+
+/// What a face has had made for one line: bytes of bitmaps, those of them in boxes no real glyph has, steps.
+#[derive(Clone, Copy)]
+struct Made {
+    face: u8,
+    bytes: u64,
+    vast: u64,
+    steps: u64,
 }
 
 /// Counters the kernel's witness prints.
@@ -228,6 +239,12 @@ struct Atlas {
 /// The engine: faces, the per-role atlases (one byte bound over all of them), the run cache, the counters.
 pub struct Engine<'a> {
     slots: Vec<Slot<'a>>,
+    /// One for each slot: what is remembered of a face that went over a budget (FONTSIZE, SR10610).
+    trust: Vec<Trust>,
+    /// Faces no longer trusted when the runs were shaped.
+    left_out: usize,
+    /// The line being drawn.
+    made: Vec<Made>,
     atlases: Vec<Atlas>,
     tick: u64,
     runs: Vec<Run>,
@@ -253,6 +270,9 @@ impl<'a> Engine<'a> {
     pub fn new(cap_bytes: usize) -> Self {
         Engine {
             slots: Vec::new(),
+            trust: Vec::new(),
+            left_out: 0,
+            made: Vec::new(),
             atlases: Vec::new(),
             tick: 0,
             runs: Vec::new(),
@@ -269,6 +289,7 @@ impl<'a> Engine<'a> {
     pub fn add_face(&mut self, name: &'static str, role: Role, bold: bool, font: Font<'a>) {
         if self.slots.len() < 255 {
             self.slots.push(Slot { name, role, bold, font });
+            self.trust.push(Trust::default());
             self.runs.clear();
             self.run_next = 0;
         }
@@ -280,6 +301,23 @@ impl<'a> Engine<'a> {
 
     pub fn slots(&self) -> &[Slot<'a>] {
         &self.slots
+    }
+
+    /// Whether slot `i` is still asked: a face that went over its budgets [`trust::STRIKES`] times is not, for as long as the
+    /// engine lives, and the next face of the chain serves in its place.
+    pub fn trusted(&self, i: usize) -> bool {
+        self.trust.get(i).is_some_and(Trust::trusted)
+    }
+
+    /// How often slot `i` went over a budget.
+    pub fn strikes(&self, i: usize) -> usize {
+        self.trust.get(i).map_or(0, Trust::strikes)
+    }
+
+    /// The steps slot `i` has been charged for: shaping, advances, glyphs. Pixels copied from the cache are not in it.
+    #[doc(hidden)]
+    pub fn steps(&self, i: usize) -> u64 {
+        self.trust.get(i).map_or(0, |t| t.paid.get())
     }
 
     /// A regular face of `role` is loaded.
@@ -314,11 +352,8 @@ impl<'a> Engine<'a> {
     }
 
     fn primary(&self, role: Role, bold: bool) -> Option<usize> {
-        self.slots
-            .iter()
-            .position(|s| s.role == role && s.bold == bold)
-            .or_else(|| self.slots.iter().position(|s| s.role == role && !s.bold))
-            .or_else(|| self.slots.iter().position(|s| s.role == role))
+        let first = |ok: &dyn Fn(&Slot) -> bool| self.slots.iter().zip(&self.trust).position(|(s, t)| s.role == role && t.trusted() && ok(s));
+        first(&|s| s.bold == bold).or_else(|| first(&|s| !s.bold)).or_else(|| first(&|_| true))
     }
 
     /// The fallback stack for a style: its primary, then (for serif/mono) the sans face of the same weight, then
@@ -337,7 +372,7 @@ impl<'a> Engine<'a> {
                 }
             }
         }
-        for (i, s) in self.slots.iter().enumerate() {
+        for (i, s) in self.slots.iter().enumerate().filter(|&(i, _)| self.trusted(i)) {
             let fallback = s.role == Role::Fallback && (s.bold == bold || (!s.bold && s.font.has_axis(WGHT)));
             if (fallback || s.role == Role::Script) && !v.contains(&i) {
                 v.push(i);
@@ -434,6 +469,7 @@ impl<'a> Engine<'a> {
         let upem = f.units_per_em.max(1) as f32;
         let work = Work::new(4 * ITEM); // the letters' together
         let sum: u32 = ('a'..='z').map(|c| f.advance_in(f.glyph_index(c), &work) as u32).sum();
+        self.charge(p, trust::key(&[1], b""), &work);
         let mean = sum as f32 / 26.0 / upem;
         if mean <= 0.0 {
             return Some(size);
@@ -462,6 +498,11 @@ impl<'a> Engine<'a> {
     /// cached. `None` when no face of the role (or sans) is loaded.
     fn shape_run(&mut self, text: &[u8], style: Style) -> Option<usize> {
         let size_64 = floor(style.size * 64.0 + 0.5) as u32;
+        let left_out = self.trust.iter().filter(|t| !t.trusted()).count();
+        if left_out != self.left_out {
+            self.left_out = left_out;
+            self.forget_runs();
+        }
         if let Some(i) = self.runs.iter().position(|r| {
             r.size_64 == size_64
                 && r.style.role == style.role
@@ -477,7 +518,7 @@ impl<'a> Engine<'a> {
         let (resolved, pen) = self.shape_glyphs(text, style, size_64)?;
         let glyphs = resolved.into_iter().map(|r| Placed { face: r.face, glyph: r.glyph, x: r.x, y: r.y, adv: r.adv }).collect();
         self.stats.runs_shaped += 1;
-        let run = Run { style, size_64, text: text.to_vec(), glyphs, width: pen, pass: (0, i32::MAX, 0) };
+        let run = Run { style, size_64, text: text.to_vec(), glyphs, width: pen, pass: (0, i32::MAX, 0), made: Vec::new() };
         let i = if self.runs.len() < RUN_CAP {
             self.runs.push(run);
             self.runs.len() - 1
@@ -490,15 +531,52 @@ impl<'a> Engine<'a> {
         Some(i)
     }
 
+    fn forget_runs(&mut self) {
+        self.runs.clear();
+        self.run_next = 0;
+    }
+
+    /// `work` is what slot `face` was charged for the thing named `key`: past its budget is a strike, a dear one is noted.
+    fn charge(&self, face: usize, key: u64, work: &Work) {
+        let ((paid, had), t) = (work.count(), &self.trust[face]);
+        t.pay(paid);
+        if work.spent() {
+            t.strike(key);
+        } else if trust::dear(paid, had) {
+            t.made(key, paid);
+        }
+    }
+
+    /// The name a face's record has a text by.
+    fn text_key(text: &[u8], style: &Style) -> u64 {
+        trust::key(&[2, style.size.to_bits() as u64, style.opsz.to_bits() as u64, style.weight as u64 | (style.features as u64) << 16 | (style.bold as u64) << 24], text)
+    }
+
     /// The one shaping path (bidi, script runs, per-cluster fallback over [`Engine::stack`], variable instances,
     /// features, tracking): the glyphs in visual order with the source cluster each came from, and the pen advance.
     /// `None` when no face of the role (or sans) is loaded. [`Engine::shape_run`] caches it; [`Engine::resolve`]
     /// hands it out with the clusters (GLYPHS, B676).
     fn shape_glyphs(&self, text: &[u8], style: Style, size_64: u32) -> Option<(Vec<Resolved>, f32)> {
-        let stack = self.stack(style.role, style.bold);
-        if stack.is_empty() {
-            return None;
+        let name = Self::text_key(text, &style);
+        let mut out = None;
+        // A face that goes over its budget on this text is left out of it, now and every time after.
+        for _ in 0..2 {
+            let mut stack = self.stack(style.role, style.bold);
+            stack.retain(|&i| !self.trust[i].knows(name));
+            if stack.is_empty() {
+                break;
+            }
+            let (glyphs, pen, over) = self.shape_stack(&stack, text, style, size_64, name);
+            out = Some((glyphs, pen));
+            if !over {
+                break;
+            }
         }
+        out
+    }
+
+    /// `text` shaped by the slots of `stack`, and whether one of them went over its budget.
+    fn shape_stack(&self, stack: &[usize], text: &[u8], style: Style, size_64: u32, name: u64) -> (Vec<Resolved>, f32, bool) {
         let s = match core::str::from_utf8(text) {
             Ok(s) => alloc::borrow::Cow::Borrowed(s),
             Err(_) => alloc::borrow::Cow::Owned(text.iter().map(|&b| if b < 0x80 { b as char } else { '?' }).collect()),
@@ -511,7 +589,8 @@ impl<'a> Engine<'a> {
         let track = style.tracking * size;
         let mut pen = 0f32;
         let mut glyphs = Vec::new();
-        for (fi, g) in shape_fallback_with(&fonts, &s, &ShapeOptions::default(), Direction::Auto, &extra) {
+        let works: Vec<ShapeWork> = stack.iter().map(|_| ShapeWork::of("")).collect();
+        for (fi, g) in shape_fallback_on(&fonts, &s, &ShapeOptions::default(), Direction::Auto, &extra, &|_, _| true, &works) {
             let f = fonts[fi];
             let sc = size / f.units_per_em.max(1) as f32;
             let mut adv = g.x_advance as f32 * sc;
@@ -521,7 +600,15 @@ impl<'a> Engine<'a> {
             glyphs.push(Resolved { face: stack[fi] as u8, glyph: g.glyph, cluster: g.cluster, x: pen + g.x_offset as f32 * sc, y: -(g.y_offset as f32) * sc, adv });
             pen += adv;
         }
-        Some((glyphs, pen))
+        let mut over = false;
+        for (&i, w) in stack.iter().zip(&works) {
+            self.charge(i, name, &w.steps);
+            if w.over() {
+                self.trust[i].strike(name);
+                over = true;
+            }
+        }
+        (glyphs, pen, over)
     }
 
     /// GLYPHS (B676): `text` in `style` resolved glyph by glyph through the fallback chain — the slot each glyph
@@ -592,12 +679,16 @@ impl<'a> Engine<'a> {
     /// What drawing `chars` characters at `size` px may cost: a font may make many glyphs of one character, each past the cache.
     pub(crate) fn line_work(size: f32, chars: usize) -> Work {
         let px = floor(size.clamp(0.0, 4096.0)) as u64;
-        Work::new(LINE * glyph_steps(size) + (LINE_PER_CHAR + LINE_PER_CHAR_PX * px) * chars as u64)
+        Work::new(LINE * glyph_steps(size) + (LINE_PER_CHAR + (LINE_PER_CHAR_PX + PER_SQUARE_PX * px) * px) * chars as u64)
     }
 
     /// The coverage bitmap of one glyph of slot `face` in `style`, through atlas `ai` (byte-bounded overall); a new one is paid
-    /// from `line`, and none is made, or remembered as missing, when that is spent.
+    /// from `line`, and none is made, or remembered as missing, when that is spent. One that went over its budget before is the missing
+    /// glyph without a look at the font, and a face that is not trusted has none.
     fn glyph(&mut self, ai: usize, face: u8, glyph: u16, style: &Style, sub_x: u8, line: &Work) -> Option<&GlyphBitmap> {
+        if !self.trusted(face as usize) {
+            return None;
+        }
         let w = self.weight_for(face as usize, style);
         let key = CacheKey {
             font: face as u32 | (w as u32) << 8,
@@ -609,26 +700,46 @@ impl<'a> Engine<'a> {
         };
         if self.atlases[ai].map.contains_key(&key) {
             self.stats.hits += 1;
+            self.trust[face as usize].hit();
         } else {
             self.stats.misses += 1;
-            if face as usize >= self.slots.len() || line.spent() {
+            let name = [3, glyph as u64, key.size_64 as u64, w as u64 | (style.opsz.to_bits() as u64) << 16];
+            let over = trust::key(&name, b"");
+            if self.trust[face as usize].knows(over) {
+                return if glyph == 0 { None } else { self.glyph(ai, face, 0, style, sub_x, line) };
+            }
+            if line.spent() {
                 return None;
             }
             let step = 1.0 / SUBPIXEL_STEPS as f32;
             let (size_q, sx) = (key.size_64 as f32 / 64.0, key.sub_x as f32 * step);
             let font = self.instance(face as usize, &Style { size: size_q, ..*style });
-            let bm = match self.hinting {
-                crate::hint::Hinting::None => {
-                    let (bm, spent) = rasterize_glyph_on(&font, glyph, size_q, sx, 0.0, self.mode);
-                    line.take(spent as usize);
-                    bm
-                }
+            let d = match self.hinting {
+                crate::hint::Hinting::None => rasterize_glyph_on(&font, glyph, size_q, sx, 0.0, self.mode),
                 h => {
                     let hinter = self.hinters.entry(face).or_insert_with(|| crate::hint::autofit::AutoHinter::new(&font));
-                    crate::raster::rasterize_glyph_hinted(&font, hinter, glyph, size_q, sx, 0.0, self.mode, h)
+                    rasterize_glyph_hinted_on(&font, hinter, glyph, size_q, sx, 0.0, self.mode, h)
                 }
             };
+            line.take(d.steps as usize);
+            let bm = d.bitmap;
             let cost = ENTRY_OVERHEAD + bm.as_ref().map_or(0, |b| b.data.len());
+            let vast = (cost - ENTRY_OVERHEAD) as f32 > trust::VAST_EM2 * size_q * size_q + trust::VAST_MARGIN;
+            let t = &self.trust[face as usize];
+            t.pay(d.steps);
+            if d.over {
+                t.strike(over);
+            } else if vast || trust::dear(d.steps, OUTLINE + glyph_steps(size_q)) {
+                t.made(trust::key(&name, &[key.sub_x]), d.steps);
+            }
+            let at = self.made.iter().position(|m| m.face == face).unwrap_or(self.made.len());
+            if at == self.made.len() {
+                self.made.push(Made { face, bytes: 0, vast: 0, steps: 0 });
+            }
+            let m = &mut self.made[at];
+            m.bytes += cost as u64;
+            m.vast += if vast { cost as u64 } else { 0 };
+            m.steps += d.steps;
             self.make_room(ai, cost);
             self.stats.cache_bytes += cost;
             let a = &mut self.atlases[ai];
@@ -636,6 +747,22 @@ impl<'a> Engine<'a> {
             a.map.insert(key, bm);
         }
         self.atlases[ai].map.get(&key).and_then(|b| b.as_ref())
+    }
+
+    /// The face to blame when the line drawn so far, `pen` px long, is past what a line may be: its budget is spent, or a face's own
+    /// bitmaps for it overflow the cache, so that every redraw would make them again, and are far more than the line's area or in boxes
+    /// no real glyph has.
+    fn blame(&self, pen: f32, size: f32, line: &Work) -> Option<u8> {
+        if self.made.is_empty() {
+            return None;
+        }
+        if line.spent() {
+            return self.made.iter().max_by_key(|m| m.steps).map(|m| m.face);
+        }
+        let (cap, area) = (self.stats.cap_bytes as u64, (8.0 * pen.max(size) * size) as u64);
+        // One large ligature in a title is not enough: eight of the smallest vast boxes are.
+        let vast = cap.max((8.0 * trust::VAST_EM2 * size * size) as u64);
+        self.made.iter().find(|m| m.vast > vast || m.bytes > cap && m.bytes > area).map(|m| m.face)
     }
 
     /// Composite `text` with its pen origin at (`x`, `baseline`) px: `put(px, py, coverage)` for every
@@ -661,12 +788,16 @@ impl<'a> Engine<'a> {
         let iy = round(baseline) as i32;
         // A strip painter comes once for every row: its rows share one budget, or a line whose glyphs do not stay in the cache would
         // be made anew for each. A row above the last begins the next pass.
+        self.made.clear();
         let whole = Self::line_work(style.size, core::str::from_utf8(text).map_or(text.len(), |t| t.chars().count()));
         let line = match (row, self.runs[ri].pass) {
-            (Some(r), (at, last, left)) if at == iy && r >= last => Work::new(left),
+            (Some(r), (at, last, left)) if at == iy && r >= last => {
+                self.made = core::mem::take(&mut self.runs[ri].made);
+                Work::new(left)
+            }
             _ => whole.clone(),
         };
-        let mut pen = 0f32;
+        let (mut pen, mut out) = (0f32, None);
         for p in &glyphs {
             if let Some(m) = max_x {
                 if x + pen + p.adv > m + 0.01 {
@@ -678,7 +809,8 @@ impl<'a> Engine<'a> {
             if row.map_or(true, |r| r == iy) {
                 self.stats.glyphs_drawn += 1;
             }
-            if let Some(bm) = self.glyph(ai, p.face, p.glyph, &style, sx, &line) {
+            let bm = if out == Some(p.face) { None } else { self.glyph(ai, p.face, p.glyph, &style, sx, &line) };
+            if let Some(bm) = bm {
                 let (w, h) = (bm.width as i32, bm.height as i32);
                 let (mut r0, mut r1) = match row {
                     Some(r) => {
@@ -705,10 +837,20 @@ impl<'a> Engine<'a> {
                 }
             }
             pen += p.adv;
+            if let (None, Some(f)) = (out, self.blame(pen, style.size, &line)) {
+                self.trust[f as usize].strike(Self::text_key(text, &style));
+                out = Some(f);
+            }
+        }
+        if out.is_some() {
+            // Shaped again without that face the next time.
+            self.forget_runs();
+            return pen;
         }
         self.runs[ri].glyphs = glyphs;
         if let Some(r) = row {
             self.runs[ri].pass = (iy, r, line.left());
+            self.runs[ri].made = core::mem::take(&mut self.made);
         }
         pen
     }
@@ -727,7 +869,10 @@ impl<'a> Engine<'a> {
             })
             .unwrap_or((first, 0));
         let f = self.instance(face, &style);
-        let adv = f.advance(gid) as f32 * style.size / f.units_per_em.max(1) as f32;
+        let work = Work::new(ITEM);
+        let adv = f.advance_in(gid, &work) as f32 * style.size / f.units_per_em.max(1) as f32;
+        self.charge(face, trust::key(&[4, gid as u64], b""), &work);
+        self.made.clear();
         let lut = if luma(ink) < 128 { &PREBLEND_DARK } else { &PREBLEND_LIGHT };
         let (ix, sx) = split_position(x);
         let iy = round(baseline) as i32;
@@ -880,11 +1025,11 @@ impl<'a> Engine<'a> {
         let at = at.min(self.slots.len());
         let shifted = at < self.slots.len();
         self.slots.insert(at, Slot { name, role, bold, font });
+        self.trust.insert(at, Trust::default());
         if shifted {
             self.flush_all();
             self.hinters.clear();
         }
-        self.runs.clear();
-        self.run_next = 0;
+        self.forget_runs();
     }
 }
