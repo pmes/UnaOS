@@ -18,3 +18,24 @@ GORED strip.rs: 'info.rate.min(MAX_RATE)' -> 'info.rate'
     test a_sound_of_a_real_rate_is_drawn ... ok
     error: test failed, to rerun pass `-p thumb_core --test sizes_thumb`
     reverted, bytes equal: True
+
+SR2078
+GORED mod.rs: 'piece.len() > cap - body.len()' -> 'false && cap < body.len()'
+    test a_length_that_lies_is_held ... ok
+    test a_page_whose_sheet_never_ends_is_opened ... FAILED
+    test a_long_response_is_refused_at_the_cap ... FAILED
+    test a_response_of_the_whole_cap_is_read ... ok
+    test a_small_response_without_a_length_is_read ... ok
+    test a_page_whose_script_never_ends_is_opened ... FAILED
+    test a_response_that_never_ends_is_refused_at_the_cap ... FAILED
+    test an_answer_to_a_form_that_never_ends_is_refused_at_the_cap ... FAILED
+    test a_page_a_worker_sends_on_that_never_ends_is_refused_at_the_cap ... FAILED
+    RED a_page_whose_sheet_never_ends_is_opened: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 134217728 bytes failed
+    RED a_long_response_is_refused_at_the_cap: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 267591680 bytes failed
+    RED a_page_whose_script_never_ends_is_opened: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 267591680 bytes failed
+    RED a_response_that_never_ends_is_refused_at_the_cap: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 267591680 bytes failed
+    RED an_answer_to_a_form_that_never_ends_is_refused_at_the_cap: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 267591680 bytes failed
+    RED a_page_a_worker_sends_on_that_never_ends_is_refused_at_the_cap: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 134217728 bytes failed
+    test result: FAILED. 3 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.12s
+    error: test failed, to rerun pass `-p aether --test sizes_net`
+    reverted, bytes equal: True

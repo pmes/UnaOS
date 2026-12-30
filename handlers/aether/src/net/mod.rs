@@ -321,10 +321,7 @@ async fn network_document(url: &str, from: &Initiator) -> Result<(String, String
     let final_url = response.url().to_string();
     let doc_headers: Vec<(String, String)> = response.headers().iter().map(|(k, v)| (k.to_ascii_lowercase(), v.to_string())).collect();
     crate::security::set_document_headers(&final_url, &doc_headers);
-    let bytes = response.bytes().await.context("Failed to read body")?;
-    if bytes.len() > 10 * 1024 * 1024 {
-        anyhow::bail!("Response body exceeds size limit");
-    }
+    let bytes = body_within(response, MAX_BODY).await?;
     Ok((String::from_utf8(bytes).context("Invalid UTF-8")?, final_url))
 }
 
@@ -392,10 +389,7 @@ pub async fn post_document_from(url: &str, content_type: &str, body: &str, from:
     // SR1897: the answer to a form is a document like any other.
     let doc_headers: Vec<(String, String)> = response.headers().iter().map(|(k, v)| (k.to_ascii_lowercase(), v.to_string())).collect();
     crate::security::set_document_headers(&final_url, &doc_headers);
-    let bytes = response.bytes().await.context("Failed to read body")?;
-    if bytes.len() > 10 * 1024 * 1024 {
-        anyhow::bail!("Response body exceeds size limit");
-    }
+    let bytes = body_within(response, MAX_BODY).await?;
     Ok((String::from_utf8(bytes).context("Invalid UTF-8")?, final_url))
 }
 
@@ -810,6 +804,26 @@ pub(crate) fn inline_style_blocks(html: &str) -> Vec<String> {
     out
 }
 
+/// The most a sheet, a script, a font or the answer to a form may be.
+const MAX_BODY: usize = 10 * 1024 * 1024;
+
+/// AETHER-BODY-WITHIN (LEDGER SR2078): a response's body, never holding more than `cap` of it. A length the server states is
+/// refused before a byte is read; what it does not state, or states falsely, is counted as it comes, and the reading stops
+/// (the response is dropped, and with it the connection) at the piece that would pass the cap.
+async fn body_within(mut response: http::Response, cap: usize) -> Result<Vec<u8>> {
+    if response.content_length().is_some_and(|n| n > cap as u64) {
+        anyhow::bail!("Response exceeds size limit");
+    }
+    let mut body = Vec::new();
+    while let Some(piece) = response.chunk().await.context("Failed to read body")? {
+        if piece.len() > cap - body.len() {
+            anyhow::bail!("Response body exceeds size limit");
+        }
+        body.extend_from_slice(&piece);
+    }
+    Ok(body)
+}
+
 /// Text of a subresource (a sheet or a script): success status, 10 MB cap, UTF-8.
 /// A script of the page. One that a redirect took to another origin is left to the page, which knows then whose it is (SR2015).
 async fn fetch_script_p(url: &str, partition: Option<&str>, ctx: RequestContext) -> Result<String> {
@@ -829,13 +843,7 @@ async fn text_of(response: http::Response) -> Result<String> {
     if !response.status().is_success() {
         anyhow::bail!("HTTP Error: {}", response.status());
     }
-    if response.content_length().unwrap_or(0) > 10 * 1024 * 1024 {
-        anyhow::bail!("Response exceeds size limit");
-    }
-    let bytes = response.bytes().await.context("Failed to read body")?;
-    if bytes.len() > 10 * 1024 * 1024 {
-        anyhow::bail!("Response body exceeds size limit");
-    }
+    let bytes = body_within(response, MAX_BODY).await?;
     String::from_utf8(bytes).context("Invalid UTF-8")
 }
 
@@ -849,11 +857,7 @@ async fn fetch_bytes_p(url: &str, pri: Priority, partition: Option<&str>, ctx: R
     if !response.status().is_success() {
         anyhow::bail!("HTTP Error: {}", response.status());
     }
-    let bytes = response.bytes().await.context("Failed to read body")?;
-    if bytes.len() > 10 * 1024 * 1024 {
-        anyhow::bail!("Response body exceeds size limit");
-    }
-    Ok(bytes)
+    body_within(response, MAX_BODY).await
 }
 
 /// Identifies image bytes by magic number. `None` = not an image we decode.
