@@ -54,6 +54,7 @@ pub mod selfbuild5; // SELFBUILD5 (B357): `tests selfbuild5`
 pub mod ldso; // SELFBUILD6 (B360): PT_INTERP programs through the shared loader core (ldso_core)
 #[cfg(feature = "unafs")]
 pub mod history; // UNLINKRING-SAVE (SR10262): `tests linuxhistory`
+pub mod writeyield; // SR10885: `tests writeyield`
 #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
 pub mod writepause; // WRITEPAUSED (SR10431): `tests writepaused`
 pub mod selfbuild6; // SELFBUILD6 (B360): `tests selfbuild6`
@@ -740,6 +741,7 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     f("selfbuild10", selfbuild8::kernel);
     f("selfbuild11", selfbuild8::kernel_image);
     f("linuxmem", linuxmem::selftest);
+    f("writeyield", writeyield::selftest);
     #[cfg(feature = "witness")]
     f("keptpages", keptpages::selftest);
 }

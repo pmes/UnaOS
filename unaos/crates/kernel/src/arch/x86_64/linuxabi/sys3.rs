@@ -205,18 +205,24 @@ pub type Meta = (u32, u64, u64, super::meta::Times);
 pub fn fd_meta(p: &LinuxProc, fdn: u64) -> Result<Meta, i64> {
     let none = super::meta::Times::default();
     let d = sys::get(p, fdn).ok_or(-EBADF)?;
+    let open = match &*fd::lk(&d.k) {
+        Kind::File { pin, .. } => Some((pin.clone(), false)),
+        Kind::Dir { pin, .. } => Some((pin.clone(), true)),
+        _ => None,
+    };
+    if let Some((pin, was_dir)) = open {
+        // PATHAUTH3 R2.5/R2.14: the open object
+        let (dir, size, mtime) = match sys::pin(|| crate::fs::openobj::stat_obj(&pin)) {
+            Ok(s) => s,
+            Err(crate::fs::vfs::VfsError::NoSuchPath) => (was_dir, 0, None),
+            Err(e) => return Err(sys::obj_errno(e)),
+        };
+        return Ok((super::dev::mode(&pin.path, dir, &p.principal), if dir { 0 } else { size }, crate::fs::openobj::ino(&pin), super::meta::times_of(super::meta::native_id(&pin), mtime)?));
+    }
     let k = fd::lk(&d.k);
     Ok(match &*k {
         Kind::Console => (0o020620, 0, 1, none),
-        // PATHAUTH3 R2.5/R2.14: the open object
-        Kind::File { pin, .. } | Kind::Dir { pin, .. } => {
-            let (dir, size, mtime) = match sys::pin(|| crate::fs::openobj::stat_obj(pin)) {
-                Ok(s) => s,
-                Err(crate::fs::vfs::VfsError::NoSuchPath) => (matches!(&*k, Kind::Dir { .. }), 0, None),
-                Err(e) => return Err(sys::obj_errno(e)),
-            };
-            (super::dev::mode(&pin.path, dir, &p.principal), if dir { 0 } else { size }, crate::fs::openobj::ino(pin), super::meta::times_of(super::meta::native_id(pin), mtime)?)
-        }
+        Kind::File { .. } | Kind::Dir { .. } => return Err(-EBADF), // answered above
         Kind::PipeR(pp) | Kind::PipeW(pp) => (0o010600, fd::lk(&pp.buf).len() as u64, 2, none),
         Kind::Ext(x) => (mode(x), 0, 3, none),
     })
@@ -310,6 +316,9 @@ const STEP: u64 = 1 << 20;
 fn put(pin: &crate::fs::openobj::Pin, at: u64, bytes: &[u8]) -> i64 {
     let mut done = 0usize;
     while done < bytes.len() {
+        if done > 0 && crate::fs::diskwait::pause() {
+            return -EINTR;
+        }
         let n = (bytes.len() - done).min(sys::WRITE_PIECE);
         match sys::pin(|| crate::fs::openobj::write_obj(pin, at + done as u64, &bytes[done..done + n])) {
             Ok(w) if w > 0 => done += w,
@@ -613,16 +622,18 @@ fn sendfile(p: &mut LinuxProc, out: u64, inp: u64, offp: u64, count: u64) -> i64
     if offp != 0 && !p.asp.copy_in(offp, &mut off) {
         return -EFAULT;
     }
-    let (chunk, start) = match &*fd::lk(&din.k) {
-        Kind::File { pin, pos, read: true, .. } => {
-            let start = if offp != 0 { u64::from_le_bytes(off) } else { *pos };
-            match sys::obj_read(pin, start, cnt) {
-                Ok(v) => (v, start), // SELFBUILD3: from the VFS, not a slurped copy
-                Err(e) => return e,
-            }
-        }
+    let turn = if offp == 0 && !Arc::ptr_eq(&din, &dout) { din.turn() } else { None }; // one descriptor for both: the write takes the turn
+    if offp == 0 && turn.is_none() && !Arc::ptr_eq(&din, &dout) {
+        return if matches!(&*fd::lk(&din.k), Kind::File { .. }) { sys::RETRY } else { -EINVAL };
+    }
+    let (pin, start) = match &*fd::lk(&din.k) {
+        Kind::File { pin, pos, read: true, .. } => (pin.clone(), if offp != 0 { u64::from_le_bytes(off) } else { *pos }),
         Kind::File { .. } => return -EBADF,
         _ => return -EINVAL,
+    };
+    let chunk = match sys::read_pieces(&pin, start, cnt) {
+        Ok(v) => v, // SELFBUILD3: from the VFS, not a slurped copy
+        Err(e) => return e,
     };
     if chunk.is_empty() {
         return 0;

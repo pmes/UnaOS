@@ -146,8 +146,8 @@ pub fn resolve(p: &LinuxProc, dirfd: i64, va: u64) -> Result<String, i64> {
         p.cwd.clone()
     } else {
         match get(p, dirfd as u64) {
-            Some(d) => match &*fd::lk(&d.k) {
-                Kind::Dir { pin, .. } => crate::fs::openobj::current_path(pin).map_err(|_| -ENOENT)?, // PATHAUTH3 R2.14: where the opened directory is now
+            Some(d) => match { let k = fd::lk(&d.k); if let Kind::Dir { pin, .. } = &*k { Some(pin.clone()) } else { None } } {
+                Some(pin) => crate::fs::openobj::current_path(&pin).map_err(|_| -ENOENT)?, // PATHAUTH3 R2.14: where the opened directory is now
                 _ => return Err(-ENOTDIR),
             },
             None => return Err(-EBADF),
@@ -467,6 +467,39 @@ fn console_out(v: &[u8]) -> usize {
     at
 }
 
+/// The file's place; with `to`, set to it.
+fn place(d: &Desc, to: Option<u64>) -> u64 {
+    match &mut *fd::lk(&d.k) {
+        Kind::File { pos, .. } => {
+            *pos = to.unwrap_or(*pos);
+            *pos
+        }
+        _ => 0,
+    }
+}
+
+/// The longest `write` of a file, in microseconds, and whether the core is kept between its pieces (`tests writeyield`).
+pub static WRITE_MAX_US: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static WRITE_WHOLE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Between two pieces of a long read or write, with no descriptor's lock held: the core's other tasks run (SR10885). `true` = the program
+/// is being ended.
+fn between() -> bool {
+    if WRITE_WHOLE.load(Ordering::Relaxed) { crate::arch::sched::current_kill_armed() } else { crate::fs::diskwait::pause() }
+}
+
+/// [`obj_read`], a piece at a time.
+pub fn read_pieces(pin: &crate::fs::openobj::Pin, at: u64, cnt: usize) -> Result<Vec<u8>, i64> {
+    let mut v = obj_read(pin, at, cnt.min(WRITE_PIECE))?;
+    while v.len() < cnt && v.len() % WRITE_PIECE == 0 && !v.is_empty() && !between() {
+        match obj_read(pin, at + v.len() as u64, (cnt - v.len()).min(WRITE_PIECE)) {
+            Ok(more) if !more.is_empty() => v.extend_from_slice(&more),
+            _ => break, // what was read is the answer
+        }
+    }
+    Ok(v)
+}
+
 pub fn do_read(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>) -> i64 {
     let Some(d) = get(p, fd) else { return -EBADF };
     let cnt = cnt.min(1 << 20) as usize;
@@ -477,7 +510,26 @@ pub fn do_read(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>)
         return -EFAULT; // validated BEFORE a pipe/stdin read consumes anything
     }
     let nb = d.nonblock();
-    let data: Vec<u8> = {
+    let file = match &*fd::lk(&d.k) {
+        Kind::File { read: false, .. } => return -EBADF,
+        Kind::File { pin, .. } => Some(pin.clone()),
+        _ => None,
+    };
+    let data: Vec<u8> = if let Some(pin) = file {
+        let turn = if off.is_none() { d.turn() } else { None };
+        if off.is_none() && turn.is_none() {
+            return RETRY;
+        }
+        let at = off.unwrap_or_else(|| place(&d, None));
+        let v = match read_pieces(&pin, at, cnt) {
+            Ok(v) => v,
+            Err(e) => return e,
+        };
+        if off.is_none() {
+            place(&d, Some(at + v.len() as u64));
+        }
+        v
+    } else {
         let mut k = fd::lk(&d.k);
         match &mut *k {
             Kind::Console => {
@@ -490,19 +542,7 @@ pub fn do_read(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>)
                 }
                 v
             }
-            Kind::File { pin, pos, read, .. } => {
-                if !*read {
-                    return -EBADF;
-                }
-                let v = match obj_read(pin, off.unwrap_or(*pos), cnt) {
-                    Ok(v) => v,
-                    Err(e) => return e,
-                };
-                if off.is_none() {
-                    *pos += v.len() as u64;
-                }
-                v
-            }
+            Kind::File { .. } => return -EBADF, // answered above
             Kind::Dir { .. } => return -EISDIR,
             Kind::PipeR(pp) => {
                 let mut b = fd::lk(&pp.buf);
@@ -546,53 +586,61 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
     let cnt = v.len();
     let nb = d.nonblock();
     let append = d.flags.load(Ordering::Relaxed) & O_APPEND != 0;
+    let file = match &*fd::lk(&d.k) {
+        Kind::File { write: false, .. } => return -EBADF,
+        Kind::File { pin, .. } => Some(pin.clone()),
+        _ => None,
+    };
+    if let Some(pin) = &file {
+        let by_place = append || off.is_none();
+        let turn = if by_place { d.turn() } else { None };
+        if by_place && turn.is_none() {
+            return RETRY;
+        }
+        let t0 = crate::hidstall::now_us();
+        let _park = crate::fs::diskwait::kept(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
+        let at = if append {
+            match obj_size(pin) {
+                Ok(n) => n as usize,
+                Err(e) => return e, // an append at a guessed end would write over the file's start
+            }
+        } else {
+            off.unwrap_or_else(|| place(d, None)) as usize
+        };
+        super::meta::coarse(pin);
+        let _ = who; // PATHAUTH3 R2.5: a file write goes as the pin's opener (the principal captured at its open)
+        let (mut done, mut why) = (0usize, -EIO);
+        while done < v.len() {
+            if if done > 0 { between() } else { crate::arch::sched::current_kill_armed() } {
+                why = -EINTR; // F66 (SR10523): what is written is the answer
+                break;
+            }
+            let n = (v.len() - done).min(WRITE_PIECE); // each piece is a commit of the volume (SR10795)
+            match crate::fs::diskwait::run(|| crate::fs::openobj::write_obj(pin, (at + done) as u64, &v[done..done + n])) { // PATHAUTH3 R2.5: the open object, as its opener
+                Ok(w) if w > 0 => done += w,
+                Err(e) => {
+                    why = errno(e, -EIO);
+                    write_refused_said((at + done) as u64, n, why);
+                    break;
+                }
+                _ => break,
+            }
+        }
+        #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
+        super::writepause::note(&pin.path, at, v, if done == 0 { why } else { done as i64 });
+        WRITE_MAX_US.fetch_max(crate::hidstall::now_us().saturating_sub(t0), Ordering::Relaxed);
+        if done == 0 {
+            return why;
+        }
+        if off.is_none() {
+            place(d, Some((at + done) as u64));
+        }
+        return done as i64;
+    }
     let mut k = fd::lk(&d.k);
     match &mut *k {
         Kind::Console => {
             console_out(v) as i64
-        }
-        Kind::File { pin, pos, write, .. } => {
-            if !*write {
-                return -EBADF;
-            }
-            let _park = crate::fs::diskwait::kept(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
-            let at = if append {
-                match obj_size(pin) {
-                    Ok(n) => n as usize,
-                    Err(e) => return e, // an append at a guessed end would write over the file's start
-                }
-            } else {
-                off.unwrap_or(*pos) as usize
-            };
-            super::meta::coarse(pin);
-            let _ = who; // PATHAUTH3 R2.5: a file write goes as the pin's opener (the principal captured at its open)
-            let (mut done, mut why) = (0usize, -EIO);
-            while done < v.len() {
-                if crate::arch::sched::current_kill_armed() {
-                    why = -EINTR; // F66 (SR10523): what is written is the answer
-                    break;
-                }
-                let n = (v.len() - done).min(WRITE_PIECE); // each piece is a commit of the volume (SR10795)
-                match crate::fs::diskwait::run(|| crate::fs::openobj::write_obj(pin, (at + done) as u64, &v[done..done + n])) { // PATHAUTH3 R2.5: the open object, as its opener
-                    Ok(w) if w > 0 => done += w,
-                    Err(e) => {
-                        why = errno(e, -EIO);
-                        write_refused_said((at + done) as u64, n, why);
-                        break;
-                    }
-                    _ => break,
-                }
-            }
-            #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
-            super::writepause::note(&pin.path, at, v, if done == 0 { why } else { done as i64 });
-            if done == 0 {
-                return why;
-            }
-            let end = at + done;
-            if off.is_none() {
-                *pos = end as u64;
-            }
-            done as i64
         }
         Kind::PipeW(pp) => {
             if pp.readers.load(Ordering::Acquire) == 0 {
@@ -660,8 +708,17 @@ fn getdents(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64) -> i64 {
             break;
         }
         n += 1;
+        // The next name; its number is asked of the disk without the lock (SR10885).
+        let next = match &*fd::lk(&d.k) {
+            Kind::Dir { path, ents, pos, .. } => ents.get(*pos).map(|(name, _)| (*pos, join(path, name))),
+            _ => return -ENOTDIR,
+        };
+        let ino = next.as_ref().map_or(0, |(_, full)| ino_of(full));
         let mut k = fd::lk(&d.k);
-        let Kind::Dir { path, ents, pos, .. } = &mut *k else { return -ENOTDIR };
+        let Kind::Dir { ents, pos, .. } = &mut *k else { return -ENOTDIR };
+        if next.is_some_and(|(at, _)| at != *pos) {
+            continue; // another thread took that name
+        }
         if *pos < ents.len() {
             let (name, is_dir) = &ents[*pos];
             let reclen = (19 + name.len() + 1 + 7) & !7;
@@ -671,7 +728,6 @@ fn getdents(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64) -> i64 {
                 }
                 break;
             }
-            let ino = ino_of(&join(path, name));
             let at = out.len();
             out.resize(at + reclen, 0);
             out[at..at + 8].copy_from_slice(&ino.to_le_bytes());
@@ -692,6 +748,18 @@ fn getdents(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64) -> i64 {
 
 fn do_lseek(p: &mut LinuxProc, fd: u64, off: i64, whence: u64) -> i64 {
     let Some(d) = get(p, fd) else { return -EBADF };
+    let file = if let Kind::File { pin, .. } = &*fd::lk(&d.k) { Some(pin.clone()) } else { None };
+    let turn = file.as_ref().and_then(|_| d.turn());
+    if file.is_some() && turn.is_none() {
+        return RETRY;
+    }
+    let size = match file {
+        Some(pin) if whence == 2 => match obj_size(&pin) {
+            Ok(n) => n as i64,
+            Err(e) => return e,
+        },
+        _ => 0,
+    };
     let mut k = fd::lk(&d.k);
     match &mut *k {
         Kind::Console | Kind::PipeR(_) | Kind::PipeW(_) | Kind::Ext(_) => -ESPIPE,
@@ -703,14 +771,11 @@ fn do_lseek(p: &mut LinuxProc, fd: u64, off: i64, whence: u64) -> i64 {
                 -EINVAL
             }
         }
-        Kind::File { pin, pos, .. } => {
+        Kind::File { pos, .. } => {
             let base = match whence {
                 0 => 0i64,
                 1 => *pos as i64,
-                2 => match obj_size(pin) {
-                    Ok(n) => n as i64,
-                    Err(e) => return e,
-                },
+                2 => size,
                 _ => return -EINVAL,
             };
             match base.checked_add(off) {

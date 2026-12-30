@@ -4422,12 +4422,12 @@ selfbuild_expect() {
             "mkdir -p $h/tmp && cd /lib/src/unaos/$dir && HOME=$h TMPDIR=$h/tmp CARGO_HOME=$h/ch CARGO_TARGET_DIR=$h/target RUSTC=/lib/rustc/bin/rustc RUSTFLAGS='-C panic=abort -C force-frame-pointers=yes' \
              /lib/rustc/bin/cargo build --offline --locked --release -Z build-std=core,compiler_builtins,alloc -Z build-std-features=compiler-builtins-mem $args" < /dev/null > "$sb/$what.log" 2>&1 \
             || { echo -e "${COLOR_RED}✖ selfbuild-expect: $what did not build; $sb/$what.log${COLOR_RESET}"; tail -15 "$sb/$what.log"; return 1; }
-        sum="$(sha256_of "$root$h/target/$out")"
-        cp "$root$h/target/$out" "$sb/$what.out"; rm -rf "$root$h/target" "$root$h/ch" "$root$h/tmp"
+        f="$(compgen -G "$root$h/target/$out")" && cp "$f" "$sb/$what.out" || { echo -e "${COLOR_RED}✖ selfbuild-expect: $what: no $out${COLOR_RESET}"; return 1; }   # one file: a library's name ends in its hash
+        sum="$(sha256_of "$sb/$what.out")"; rm -rf "$root$h/target" "$root$h/ch" "$root$h/tmp"
         awk -v w="$what" '$1 != w' "$sb/EXPECT" > "$sb/EXPECT.new"; echo "$what $sum" >> "$sb/EXPECT.new"; mv "$sb/EXPECT.new" "$sb/EXPECT"
         echo "   SELFBUILD8: expect $what sha256=$sum bytes=$(wc -c < "$sb/$what.out") host_s=$(( $(date +%s) - t0 ))"
     done <<'STEPS'
-elf_core crates/kernel x86_64-unaos/release/libelf_core.rlib -p elf_core --target ../../x86_64-unaos.json
+elf_core crates/kernel x86_64-unaos/release/build/elf_core/*/out/libelf_core-*.rlib -p elf_core --target ../../x86_64-unaos.json
 bootloader crates/bootloader x86_64-unknown-uefi/release/bootloader.efi --target x86_64-unknown-uefi --features unaos_ivb
 kernel crates/kernel x86_64-unaos/release/unaos-kernel --target ../../x86_64-unaos.json
 kernel-image crates/kernel x86_64-unaos/release/unaos-kernel --target ../../x86_64-unaos.json --features $(cat /lib/src/features)

@@ -6,6 +6,7 @@
  *   two    two children: 200 MiB, and all that is left; "memhog holding" while both hold it for 20 s; both end well. "memhog ok two"
  *   small  a child takes all there is and rests; this one then touches 64 MiB it mapped before: the child, the largest, is ended by
  *          signal 9 and this one goes on with all its bytes. "memhog ok small"
+ *   write <file>  64 MiB in one writev of 64 pieces, then the length and the last bytes looked at. "memhog ok write"
  * Else "memhog fail at=<id> rc=<errno> ..." and exit 1.
  */
 typedef unsigned long u64;
@@ -115,14 +116,29 @@ static void small(void)
     out(bad ? "memhog fail small at=" : "memhog ok small\n");
 }
 
+static void writes(const char *file)
+{
+    static u64 v[128];
+    u64 b[2] = { 0, 0 };
+    i64 m = sc6(9, 0, 1 << 20, 3, 0x22, -1, 0), f = S3(2, file, 01102, 0644), r;
+    if (m < 0 || f < 0) { fail(40, m < 0 ? m : f); return; }
+    for (u64 i = 0; i < 1 << 20; i += 8) *(volatile u64 *)(m + i) = i ^ 0x5a5a;
+    for (int i = 0; i < 64; i++) { v[2 * i] = (u64)m; v[2 * i + 1] = 1 << 20; }
+    r = S3(20, f, v, 64);
+    if (r != 64 << 20) fail(41, r);
+    if (sc6(17, f, (i64)b, 16, (64 << 20) - 8, 0, 0) != 8 || b[0] != (((1 << 20) - 8) ^ 0x5a5a)) fail(42, 0);
+    S1(3, f);
+    out(bad ? "memhog fail write at=" : "memhog ok write\n");
+}
+
 void cmain(u64 *sp)
 {
     u64 want = 0;
     i64 pid[15], p[1], st;
     int fd[2];
     const char *a = sp[0] > 1 ? (const char *)sp[2] : "0";
-    if (*a == 't' || *a == 's') {
-        if (*a == 't') two(); else small();
+    if (*a == 't' || *a == 's' || *a == 'w') {
+        if (*a == 't') two(); else if (*a == 's') small(); else writes((const char *)sp[3]);
         if (bad) { outn((u64)bad); out(" rc="); outn((u64)(bad_rc < 0 ? -bad_rc : bad_rc)); out("\n"); }
         S1(231, bad ? 1 : 0);
     }

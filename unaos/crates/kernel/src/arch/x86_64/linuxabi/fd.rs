@@ -8,7 +8,7 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 pub const PIPE_CAP: usize = 64 * 1024;
 pub const O_NONBLOCK: u32 = 0o4000;
@@ -38,15 +38,31 @@ pub struct Desc {
     pub flags: AtomicU32,
     /// The resets of the file's disk that this description has been told of (`sys::losses`).
     pub seen: AtomicU32,
+    /// A call that goes by the file's place and moves it is under way ([`Desc::turn`]).
+    going: AtomicBool,
+}
+
+/// The turn of [`Desc::turn`], given back when dropped.
+pub struct Turn<'a>(&'a Desc);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.going.store(false, Ordering::Release);
+    }
 }
 
 impl Desc {
+    /// The file's place belongs to one call at a time, as under Linux's `f_pos_lock`. `None`: another thread's call has it, ask again.
+    /// It is not a lock: `k` is never held while a disk is asked (SR10885).
+    pub fn turn(&self) -> Option<Turn<'_>> {
+        self.going.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).ok().map(|_| Turn(self))
+    }
     pub fn new(k: Kind, flags: u32) -> Arc<Desc> {
         let seen = match &k {
             Kind::File { pin, .. } | Kind::Dir { pin, .. } => super::sys::losses(pin),
             _ => 0,
         };
-        Arc::new(Desc { k: crate::sync::Mutex::new(k), flags: AtomicU32::new(flags), seen: AtomicU32::new(seen) })
+        Arc::new(Desc { k: crate::sync::Mutex::new(k), flags: AtomicU32::new(flags), seen: AtomicU32::new(seen), going: AtomicBool::new(false) })
     }
     pub fn nonblock(&self) -> bool {
         self.flags.load(Ordering::Relaxed) & O_NONBLOCK != 0

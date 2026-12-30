@@ -28,7 +28,7 @@ struct Step {
 }
 
 const STEPS: [Step; 4] = [
-    Step { n: 8, what: "elf_core", dir: "crates/kernel", args: "-p elf_core --target ../../x86_64-unaos.json", out: "x86_64-unaos/release/libelf_core.rlib" },
+    Step { n: 8, what: "elf_core", dir: "crates/kernel", args: "-p elf_core --target ../../x86_64-unaos.json", out: "x86_64-unaos/release/build/elf_core/*/out/libelf_core-*.rlib" },
     Step { n: 9, what: "bootloader", dir: "crates/bootloader", args: "--target x86_64-unknown-uefi --features unaos_ivb", out: "x86_64-unknown-uefi/release/bootloader.efi" },
     Step { n: 10, what: "kernel", dir: "crates/kernel", args: "--target ../../x86_64-unaos.json", out: "x86_64-unaos/release/unaos-kernel" },
     Step { n: 11, what: "kernel-image", dir: "crates/kernel", args: "--target ../../x86_64-unaos.json --features $(cat /lib/src/features)", out: "x86_64-unaos/release/unaos-kernel" },
