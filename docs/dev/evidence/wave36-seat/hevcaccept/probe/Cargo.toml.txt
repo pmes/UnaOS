@@ -1,0 +1,14 @@
+[package]
+name = "probe_run"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+hevc_core = { path = "/home/user/exec/hevcaccept/unaos/libs/media/hevc_core", features = ["std"] }
+h264_core = { path = "/home/user/exec/hevcaccept/unaos/libs/media/h264_core" }
+old = { package = "hevc_core", path = "/root/unaos-bench/scratch/cloud/wave36/hevcaccept/probe/old/unaos/libs/media/hevc_core", features = ["std"] }
+[profile.release]
+opt-level = 2
+overflow-checks = true
+debug-assertions = true
+debug = "line-tables-only"
+[workspace]

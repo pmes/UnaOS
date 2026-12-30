@@ -1,0 +1,6 @@
+old 20000 pictures, 180067 bytes: 852.53762ms, 20000 frames, counted 0 B, resident +8 MB, None
+tip 20000 pictures, 180067 bytes: 2.749995336s, 20000 frames, counted 1282950 B, resident +9 MB, None
+old 40000 pictures, 360067 bytes: 4.035354278s, 40000 frames, counted 0 B, resident +17 MB, None
+tip 40000 pictures, 360067 bytes: 17.421279129s, 40000 frames, counted 2562950 B, resident +17 MB, None
+old 80000 pictures, 720067 bytes: 16.925188867s, 80000 frames, counted 0 B, resident +32 MB, None
+tip 80000 pictures, 720067 bytes: 78.599430664s, 80000 frames, counted 5122950 B, resident +32 MB, None
