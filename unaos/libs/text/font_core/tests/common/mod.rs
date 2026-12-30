@@ -120,7 +120,7 @@ pub fn signed_area(cmds: &[PathCmd]) -> f64 {
 
 /// A UCD / test-vector file by name: `$FONTBIDI_UCD_DIR/<name>` if set, else a cached copy under the cargo target
 /// tmpdir, else fetched with `curl` from `url`, only with `UNAOS_TEST_FETCH=1` (LEDGER SR10575). The sha256 must match. `None` (the
-/// test is noted as skipped) otherwise. The two addresses below name a branch (`main`), not a commit: the sha256 is the only pin.
+/// test is noted as skipped) otherwise. The font address below names a branch (`main`), not a commit: the sha256 is the only pin.
 pub fn vector_file(name: &str, url: &str, sha: &str) -> Option<Vec<u8>> {
     let check = |d: Vec<u8>| if sha256_hex(&d) == sha { Some(d) } else { test_fetch::skipped(&format!("{name}: sha256 mismatch")); None };
     if let Ok(dir) = std::env::var("FONTBIDI_UCD_DIR") {
@@ -153,8 +153,8 @@ pub fn vector_file(name: &str, url: &str, sha: &str) -> Option<Vec<u8>> {
     check(std::fs::read(&p).ok()?)
 }
 
-/// The unicodetools repository's UCD 17.0.0 directory (www.unicode.org is refused by this host's egress proxy).
-pub const UCD_BASE: &str = "https://raw.githubusercontent.com/unicode-org/unicodetools/main/unicodetools/data/ucd/17.0.0/";
+/// The released UCD 18.0.0 directory.
+pub const UCD_BASE: &str = "https://www.unicode.org/Public/18.0.0/ucd/";
 
 /// The Noto fonts the FONTBIDI oracles use (notofonts.github.io, unhinted TTF), fetched at test time and pinned.
 pub fn noto_font(name: &str, sha: &str) -> Option<Vec<u8>> {

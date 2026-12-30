@@ -17,7 +17,7 @@
 //!   complex shapers (Arabic joining, Devanagari, Thai, Hebrew) cover; font fallback stacks; measuring, line
 //!   layout, drawing. Glyph- and cluster-identical to HarfBuzz on the FONTBIDI KATs.
 //! - [`bidi`] (UAX #9), [`grapheme`] (UAX #29), [`script`] (Scripts + Script_Extensions itemizer),
-//!   [`normalize`] (UAX #15 NFC/NFD), [`linebreak`] (UAX #14, every class) — tables generated from UCD 17.0.0
+//!   [`normalize`] (UAX #15 NFC/NFD), [`linebreak`] (UAX #14, every class) — tables generated from UCD 18.0.0
 //!   ([`ucd`]) and proven on Unicode's conformance files in full (FONTBIDI, SR56).
 //! - [`var`] (FONTSCRAFT, B640): variable fonts — `fvar` axes, `avar` maps, `gvar` outlines, `HVAR` advances,
 //!   GPOS/GDEF device deltas — instanced per [`Font`] with [`Font::set_variation`] / [`Font::with_variations`];

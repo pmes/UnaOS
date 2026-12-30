@@ -1,5 +1,5 @@
-//! FONTBIDI M1: UAX #9 against Unicode's own conformance files, in full — BidiTest-17.0.0.txt (every class
-//! sequence × every paragraph direction in its bitset: levels and visual order) and BidiCharacterTest-17.0.0.txt
+//! FONTBIDI M1: UAX #9 against Unicode's own conformance files, in full — BidiTest-18.0.0.txt (every class
+//! sequence × every paragraph direction in its bitset: levels and visual order) and BidiCharacterTest-18.0.0.txt
 //! (code points incl. paired brackets: paragraph level, levels, visual order). Fetched at test time (sha-pinned,
 //! SKIP offline); `FONTBIDI_UCD_DIR` points at a local copy instead.
 
@@ -39,7 +39,7 @@ fn parse_order(s: &str) -> Vec<usize> {
 #[test]
 fn bidi_test_txt_in_full() {
     let Some(data) = vector_file("BidiTest.txt", &format!("{UCD_BASE}BidiTest.txt"),
-        "888bdfc8090652272d1f859cdb00ae659e2dc6c26740be61ef1d03998a687620") else { return };
+        "9af2f882a4ab50912e388f069a673b94eacd82fa6d07d20a3ff7f3c759e905aa") else { return };
     let text = String::from_utf8(data).unwrap();
     let (mut levels, mut order) = (Vec::new(), Vec::new());
     let (mut pass, mut total) = (0usize, 0usize);
@@ -88,7 +88,7 @@ fn bidi_test_txt_in_full() {
 #[test]
 fn bidi_character_test_txt_in_full() {
     let Some(data) = vector_file("BidiCharacterTest.txt", &format!("{UCD_BASE}BidiCharacterTest.txt"),
-        "a3e6e905ab5afbe318a96df5401d0372a04cd73ef139ab5e3cf0ae241c255488") else { return };
+        "045b24d2c8ab066951bd32fe8c6b4de34647f72b5b1c7df0265f24ab53573e01") else { return };
     let text = String::from_utf8(data).unwrap();
     let (mut pass, mut total) = (0usize, 0usize);
     let mut fails = Vec::new();

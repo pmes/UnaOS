@@ -1,5 +1,5 @@
-//! FONTBIDI M2: UAX #29 grapheme clusters on GraphemeBreakTest-17.0.0.txt in full, UAX #15 NFD/NFC on
-//! NormalizationTest-17.0.0.txt in full (parts 0–3 plus the invariance of every code point outside part 1), and
+//! FONTBIDI M2: UAX #29 grapheme clusters on GraphemeBreakTest-18.0.0.txt in full, UAX #15 NFD/NFC on
+//! NormalizationTest-18.0.0.txt in full (parts 0–3 plus the invariance of every code point outside part 1), and
 //! known-answer runs for the script itemizer.
 
 mod common;
@@ -9,7 +9,7 @@ use font_core::{grapheme, normalize, script};
 #[test]
 fn grapheme_break_test_in_full() {
     let Some(data) = vector_file("GraphemeBreakTest.txt", &format!("{UCD_BASE}auxiliary/GraphemeBreakTest.txt"),
-        "e2d134d2c52919bace503ebb6a551c1855fe1a1faec18478c78fff254a1793ec") else { return };
+        "b0cf047ee94485bbdc846de2b902f5f8a815f6b674f9d04223cddadd91c9df31") else { return };
     let text = String::from_utf8(data).unwrap();
     let (mut pass, mut total) = (0, 0);
     let mut fails = Vec::new();
@@ -46,7 +46,7 @@ fn grapheme_break_test_in_full() {
 #[test]
 fn normalization_test_in_full() {
     let Some(data) = vector_file("NormalizationTest.txt", &format!("{UCD_BASE}NormalizationTest.txt"),
-        "5019ffd530751a741900c849c0e010332f142a3612234639bd200b82138a87db") else { return };
+        "25a50d816764b04abfb4a646d3eb2b2a803284c3873d9a06757b94fe4513dde3") else { return };
     let text = String::from_utf8(data).unwrap();
     let parse = |f: &str| -> String {
         f.split_whitespace().map(|h| char::from_u32(u32::from_str_radix(h, 16).unwrap()).unwrap()).collect()

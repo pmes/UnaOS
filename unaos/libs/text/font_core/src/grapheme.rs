@@ -1,6 +1,6 @@
-//! UAX #29 extended grapheme clusters (Unicode 17.0.0): rules GB3–GB13 incl. GB9c (Indic conjunct breaks) and
+//! UAX #29 extended grapheme clusters (Unicode 18.0.0): rules GB3–GB13 incl. GB9c (Indic conjunct breaks) and
 //! GB11 (emoji ZWJ sequences), from Grapheme_Cluster_Break, Indic_Conjunct_Break and Extended_Pictographic
-//! (`ucd::grapheme`, generated). `tests/grapheme.rs` runs GraphemeBreakTest-17.0.0.txt in full.
+//! (`ucd::grapheme`, generated). `tests/grapheme.rs` runs GraphemeBreakTest-18.0.0.txt in full.
 
 use crate::ucd::{self, in_set, lookup, Gcb, InCb};
 use alloc::vec::Vec;
@@ -29,8 +29,7 @@ pub fn boundaries(text: &str) -> Vec<bool> {
     out[0] = true;
     out[n] = true;
     let p: Vec<Gcb> = chars.iter().map(|&c| grapheme_break_property(c)).collect();
-    // GB9c state: seen InCB=Consonant followed only by Extend/Linker, and whether a Linker occurred.
-    let mut conj_consonant = false;
+    // GB9c state (Unicode 18): seen InCB=Linker followed only by Extend.
     let mut conj_linker = false;
     // GB11 state: ExtPict Extend* (then ZWJ).
     let mut pict = false;
@@ -38,21 +37,14 @@ pub fn boundaries(text: &str) -> Vec<bool> {
     let mut ri = 0usize;
     for i in 0..n {
         if i > 0 {
-            out[i] = decide(p[i - 1], p[i], chars[i], conj_consonant && conj_linker, pict, ri);
+            out[i] = decide(p[i - 1], p[i], chars[i], conj_linker, pict, ri);
         }
         // Update states with char i.
         let c = chars[i];
         match indic_conjunct_break(c) {
-            InCb::Consonant => {
-                conj_consonant = true;
-                conj_linker = false;
-            }
-            InCb::Linker if conj_consonant => conj_linker = true,
-            InCb::Extend if conj_consonant => {}
-            _ => {
-                conj_consonant = false;
-                conj_linker = false;
-            }
+            InCb::Linker => conj_linker = true,
+            InCb::Extend => {}
+            _ => conj_linker = false,
         }
         if is_extended_pictographic(c) {
             pict = true;

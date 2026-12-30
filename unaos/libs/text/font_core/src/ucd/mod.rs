@@ -1,4 +1,4 @@
-//! Unicode Character Database 17.0.0 properties, generated into the crate by `oracle/gen_ucd.py` (data only; the
+//! Unicode Character Database 18.0.0 properties, generated into the crate by `oracle/gen_ucd.py` (data only; the
 //! source files and their sha256 are named at the top of each table module and in `oracle/vectors.txt`).
 
 #![allow(non_camel_case_types)]

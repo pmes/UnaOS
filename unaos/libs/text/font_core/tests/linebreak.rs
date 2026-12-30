@@ -1,5 +1,5 @@
 //! UAX #14 against the official conformance file: FONTCORE's committed subset (tests/data/lbtest_subset.txt) and,
-//! since FONTBIDI (SR56), LineBreakTest-17.0.0.txt in full (fetched at test time, sha-pinned, SKIP offline).
+//! since FONTBIDI (SR56), LineBreakTest-18.0.0.txt in full (fetched at test time, sha-pinned, SKIP offline).
 
 mod common;
 use common::{vector_file, UCD_BASE};
@@ -36,7 +36,7 @@ fn check(data: &str) -> (usize, usize, Vec<String>) {
 #[test]
 fn line_break_test_in_full() {
     let Some(data) = vector_file("LineBreakTest.txt", &format!("{UCD_BASE}auxiliary/LineBreakTest.txt"),
-        "e69884e0dde6a8724873f885d68c52dc14518abf9ae4ca9e2283b8773db3b752") else { return };
+        "fd9ff9eca411080085b41471bba79ae19d9db2e16924f9770b8509f1affd3f95") else { return };
     let (pass, total, fails) = check(&String::from_utf8(data).unwrap());
     eprintln!("UAX14 full: {pass}/{total} LineBreakTest lines");
     for f in &fails {

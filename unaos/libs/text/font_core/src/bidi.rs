@@ -1,4 +1,4 @@
-//! UAX #9, the Unicode Bidirectional Algorithm (Unicode 17.0.0): paragraph levels (P2/P3), explicit embeddings,
+//! UAX #9, the Unicode Bidirectional Algorithm (Unicode 18.0.0): paragraph levels (P2/P3), explicit embeddings,
 //! overrides and isolates (X1–X8, depth 125), X9 removal, isolating run sequences (X10, BD13), weak types (W1–W7),
 //! paired brackets (BD16, N0), neutrals (N1/N2), implicit levels (I1/I2), the line rules L1 and L2, and mirroring
 //! (L4 via Bidi_Mirroring_Glyph). Bidi_Class, Bidi_Paired_Bracket(_Type) and Bidi_Mirroring_Glyph come from the UCD

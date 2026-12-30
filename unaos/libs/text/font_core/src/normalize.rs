@@ -1,7 +1,7 @@
-//! UAX #15 normalization forms NFD and NFC (Unicode 17.0.0): canonical decomposition (recursive, Hangul
+//! UAX #15 normalization forms NFD and NFC (Unicode 18.0.0): canonical decomposition (recursive, Hangul
 //! algorithmic), the canonical ordering algorithm by Canonical_Combining_Class, and canonical composition with
 //! the blocking rule, excluding Full_Composition_Exclusion. Tables in `ucd::norm` are generated from
-//! UnicodeData.txt and DerivedNormalizationProps.txt. `tests/normalize.rs` runs NormalizationTest-17.0.0.txt.
+//! UnicodeData.txt and DerivedNormalizationProps.txt. `tests/normalize.rs` runs NormalizationTest-18.0.0.txt.
 
 use crate::ucd::{self, lookup};
 use alloc::string::String;

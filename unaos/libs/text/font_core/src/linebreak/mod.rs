@@ -1,16 +1,16 @@
-//! UAX #14 (Unicode Line Breaking Algorithm, Unicode 17.0.0), every class and every rule LB1–LB31 including
+//! UAX #14 (Unicode Line Breaking Algorithm, Unicode 18.0.0), every class and every rule LB1–LB31 including
 //! LB15a–d, LB19/LB19a with East_Asian_Width, LB20 CB, LB20a/LB21a (HY/HH), LB23a, LB25, LB26/27 (Hangul),
 //! LB28a (Brahmic orthographic syllables, U+25CC), LB30 (non-East-Asian OP/CP), LB30a (regional indicators) and
 //! LB30b (emoji modifiers, unassigned Extended_Pictographic). Line_Break and East_Asian_Width come from the UCD
 //! (`ucd::linebreak`, generated); SA is resolved by LB1 (no dictionary segmentation for Thai/Lao/Khmer/Myanmar
-//! — the conformance file assumes none). `tests/linebreak.rs` runs LineBreakTest-17.0.0.txt in full.
+//! — the conformance file assumes none). `tests/linebreak.rs` runs LineBreakTest-18.0.0.txt in full.
 
 use crate::grapheme::is_extended_pictographic;
 use crate::ucd::{self, general_category, in_set, lookup, Gc};
 
 use alloc::vec::Vec;
 
-/// Line_Break property values (all of Unicode 17.0's).
+/// Line_Break property values (all of Unicode 18.0's).
 #[allow(clippy::upper_case_acronyms)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lb {
@@ -18,7 +18,7 @@ pub enum Lb {
     JT, JV, LF, NL, NS, NU, OP, PO, PR, QU, RI, SA, SG, SP, SY, VF, VI, WJ, XX, ZW, ZWJ,
 }
 
-/// Raw Line_Break class of a code point (LineBreak-17.0.0.txt; unlisted code points are `XX`).
+/// Raw Line_Break class of a code point (LineBreak-18.0.0.txt; unlisted code points are `XX`).
 pub fn class(c: char) -> Lb {
     lookup(ucd::linebreak::LINE_BREAK, c as u32).unwrap_or(Lb::XX)
 }
@@ -174,7 +174,7 @@ fn decide(u: &[Unit], j: usize) -> Break {
     if a == GL {
         return Break::None;
     }
-    if b == GL && !matches!(a, SP | BA | HY | HH) {
+    if b == GL && !matches!(a, SP | HY | HH) {
         return Break::None;
     }
     // LB13
