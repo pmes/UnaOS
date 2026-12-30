@@ -33,12 +33,21 @@ pub struct Pic {
 }
 
 /// STRIAEDLBADPKT: the damaged packets the runs met and went on from, counted across every run; the first three are said.
+/// SR10635: and how many of them were not damaged but refused for what they would take.
 #[derive(Clone, Default)]
-pub struct Damaged(Rc<Cell<u64>>);
+pub struct Damaged(Rc<Cell<u64>>, Rc<Cell<u64>>);
 
 impl Damaged {
     pub fn count(&self) -> u64 {
         self.0.get()
+    }
+    /// Every one of them was refused for what it would take.
+    pub fn all_large(&self) -> bool {
+        self.1.get() == self.0.get()
+    }
+    fn refused(&self, pts_ns: Option<i64>, e: &media::Refused) {
+        self.1.set(self.1.get() + e.large as u64);
+        self.note(b"picture", pts_ns, &e.why);
     }
     fn note(&self, half: &[u8], pts_ns: Option<i64>, why: &str) {
         let n = self.0.get() + 1;
@@ -370,7 +379,7 @@ impl VideoRun for VRun {
                 Ok(Some(pl)) => return Ok(Some(self.hand(pl))),
                 Ok(None) => continue,
                 Err(e) => {
-                    self.damaged.note(b"picture", Some(pts - self.origin), &e);
+                    self.damaged.refused(Some(pts - self.origin), &e);
                     return Ok(Some(self.hold(pts)));
                 }
             }
@@ -381,7 +390,7 @@ impl VideoRun for VRun {
                 match dec.decode_pic(&[], 0) {
                     Ok(Some(pl)) => return Ok(Some(self.hand(pl))),
                     Ok(None) => {}
-                    Err(e) => self.damaged.note(b"picture", None, &e),
+                    Err(e) => self.damaged.refused(None, &e),
                 }
             }
             self.drained = true;

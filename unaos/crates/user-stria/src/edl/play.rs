@@ -205,6 +205,8 @@ pub fn render_refusal(e: render::Error) -> Refusal {
 
 /// STRIAEDLBADPKT: what the window says at the end of an edit that went on past damaged packets.
 const DAMAGED_WORDS: &str = "Parts of this edit are damaged and could not be shown or heard.";
+/// SR10635: the same when nothing was damaged: a decoder was refused the room or the work.
+const LARGE_WORDS: &str = "Parts of this edit need more memory or work than there is, and could not be shown.";
 
 /// STRIAEDLBADPKT: why an edit could not go on, for the person at the window (the wire has the error itself).
 fn stop_words(e: &render::Error) -> String {
@@ -710,7 +712,7 @@ impl Player {
                 self.audio_stop();
                 self.now_t = self.end;
                 if self.reels.damaged.count() > 0 {
-                    self.say = Some(String::from(DAMAGED_WORDS));
+                    self.say = Some(String::from(if self.reels.damaged.all_large() { LARGE_WORDS } else { DAMAGED_WORDS }));
                 }
                 let mut l = Line::new(b":: STRIA: edl end shown=");
                 l.dec(self.shown as i64).put(b" dropped=").dec(self.dropped as i64).put(b" refusals=").dec(self.refusals_said as i64);
