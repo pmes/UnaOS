@@ -1,4 +1,4 @@
-//! UTS #46 (Unicode IDNA Compatibility Processing, revision for Unicode 16.0) as the URL Standard calls it from
+//! UTS #46 (Unicode IDNA Compatibility Processing, revision for Unicode 18.0) as the URL Standard calls it from
 //! §3.3 "domain to ASCII": Unicode ToASCII with CheckHyphens = false, CheckBidi = true, CheckJoiners = true,
 //! UseSTD3ASCIIRules = beStrict, Transitional_Processing = false, VerifyDnsLength = beStrict,
 //! IgnoreInvalidPunycode = false.
