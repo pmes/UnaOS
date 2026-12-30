@@ -26,10 +26,11 @@ pub struct Budget {
 
 impl Budget {
     /// One page in a ring-3 program on the metal: under a second of the bench host for the worst page, and 32 MiB in all:
-    /// 12 for reading, 14 for drawing, and three eighths of the reading figure again for a list of pages handed out.
+    /// 12 for reading, 14 for drawing, and three eighths of the reading figure again for a list of pages handed out. The stack
+    /// is half of AETHER.ELF's 256 KiB (1 MiB with SR10595).
     pub const PAGE: Budget = Budget {
-        read: Limits { work: 250_000_000, mem: 12 << 20, stack: 256 << 10 },
-        draw: Limits { work: 430_000_000, mem: 14 << 20, stack: 256 << 10 },
+        read: Limits { work: 250_000_000, mem: 12 << 20, stack: 128 << 10 },
+        draw: Limits { work: 430_000_000, mem: 14 << 20, stack: 128 << 10 },
         stream: 8 << 20,
     };
     /// A hosted program, which reads documents of hundreds of megabytes.

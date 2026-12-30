@@ -173,16 +173,16 @@ fn contents_come_later_when_they_do_not_fit() {
     assert_eq!((pages[3000].contents.len(), d.contents_of(&pages[3000]).len()), (0, 4 << 20));
 }
 
-/// Reading and drawing fit 300 KiB of stack, of the 1 MiB AETHER.ELF has; unoptimised frames are given twelve times that,
+/// Reading and drawing fit 200 KiB of stack, of the 256 AETHER.ELF has (1 MiB with SR10595); unoptimised frames are given twelve times that,
 /// the scale svg_core's meter uses. An overflow kills the process, so it is a child's.
 #[test]
-fn a_third_of_a_ring_3_stack_is_enough() {
+fn part_of_a_ring_3_stack_is_enough() {
     let scale = if cfg!(debug_assertions) { 12 } else { 1 };
-    sizes_kit::within("a_third_of_a_ring_3_stack_is_enough", 300, 0, Vec::new, |_| {
+    sizes_kit::within("part_of_a_ring_3_stack_is_enough", 300, 0, Vec::new, |_| {
         for (name, b) in hostile::cases() {
             eprintln!("{name}");
             let b = b();
-            std::thread::Builder::new().stack_size(scale * (300 << 10)).spawn(move || hostile::exercise(&b)).unwrap().join().unwrap();
+            std::thread::Builder::new().stack_size(scale * (200 << 10)).spawn(move || hostile::exercise(&b)).unwrap().join().unwrap();
         }
     });
 }
