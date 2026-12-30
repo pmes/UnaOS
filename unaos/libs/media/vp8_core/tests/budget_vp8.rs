@@ -41,7 +41,8 @@ fn a_still_and_its_rgba_are_held_to_one_budget() {
     assert_eq!((y.y.len(), y.u.len(), y.v.len()), (64 * 48, 32 * 24, 32 * 24));
     let all = (64 * 48 * 4 + y.y.capacity() + y.u.capacity() + y.v.capacity()) as u64;
     assert!(to_rgba_within(&y, &Budget::new(1 << 28, all - 1, 5 << 35)).unwrap_err().over_budget());
-    assert_eq!(to_rgba_within(&y, &Budget::new(1 << 28, all, 5 << 35)).unwrap(), vp8_core::yuv::to_rgba(&y));
+    let whole = to_rgba_within(&y, &Budget::for_host_of(16 << 30)).unwrap();
+    assert_eq!((to_rgba_within(&y, &Budget::new(1 << 28, all, 5 << 35)).unwrap(), whole.len()), (whole, 64 * 48 * 4));
 }
 
 /// An inter frame of zeros over a 64 by 64 key frame: every macroblock is read, predicted and filtered from 260 bytes.
@@ -140,17 +141,17 @@ fn no_stretch_of_work_goes_unasked() {
     assert!(widest > 0 && widest <= vp8_core::budget::STEP, "{widest}");
 }
 
-/// CODECSIZE (SR10640, C40): the kernel's WebP road is held to about a second of work: a still of 12 Mpx is read whole, one of
-/// 64 Mpx ends as too much work, whatever its bytes say.
-#[cfg(not(feature = "host"))]
+/// CODECSIZE (SR10640, C40): about a second of the kernel's work reads a still of 12 Mpx whole, and ends one of 64 Mpx as too
+/// much work, whatever its bytes say.
 #[test]
 fn a_kernel_still_is_a_second_of_work() {
     let key = |w: u16, h: u16, n: usize| {
         let tag = (1u32 << 4 | (n as u32 / 2).min((1 << 19) - 1) << 5).to_le_bytes();
         [&tag[..3], &[0x9D, 0x01, 0x2A], &w.to_le_bytes(), &h.to_le_bytes(), &vec![0; n]].concat()
     };
-    let y = vp8_core::decode_key_frame_strict(&key(4_000, 3_000, 1 << 20)).unwrap();
+    let second = Budget::new(2 << 26, 6 << 26, 500_000_000);
+    let y = decode_key_frame_within(&key(4_000, 3_000, 1 << 20), &second).unwrap();
     assert_eq!((y.width, y.height), (4_000, 3_000));
-    assert_eq!(vp8_core::decode_key_frame_strict(&key(8_192, 8_192, 8 << 20)).map(|_| ()), Err(vp8_core::Refused::Work.into()));
+    assert_eq!(decode_key_frame_within(&key(8_192, 8_192, 8 << 20), &second).map(|_| ()), Err(vp8_core::Refused::Work.into()));
     assert!(3 * vp8_core::picture_work(4_000, 3_000) < 500_000_000);
 }

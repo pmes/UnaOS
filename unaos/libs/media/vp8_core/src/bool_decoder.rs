@@ -12,7 +12,7 @@
 //! [`BoolDecoder::eof`] (ANIMWEBP) records libwebp's `eof_`: set the first time a read needs a byte
 //! the partition does not have (fewer than 8 real bits left in the window at the start of a read),
 //! or at once for an empty partition. libvpx ignores it; libwebp turns it into "Premature end-of-file"
-//! — `decode_key_frame_strict` is that WebP contract.
+//! — `decode_key_frame_within` is that WebP contract.
 
 pub struct BoolDecoder<'a> {
     data: &'a [u8],

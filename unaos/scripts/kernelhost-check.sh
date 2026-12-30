@@ -5,8 +5,8 @@
 # kernelhost-check — GATE-KERNELHOST (LEDGER SR10644): no build of the kernel turns on a feature that is a host's alone.
 #   kernelhost-check.sh [<repo root>]
 #
-# vp8_core's `host` gives a WebP four times the work of a 64 Mpx still, for a machine with a person's memory and speed; the
-# kernel has a second of work (SR10640). gneiss_pal turns it on. Cargo joins the features of one crate over everything a build
+# pixel_core's `host` has the names that take a host's room unasked, for a machine with a person's memory and speed; the kernel
+# states its own (SR10620). It is on by default, and the kernel turns defaults off. Cargo joins the features of one crate over everything a build
 # resolves, so one dependency line, however far from the kernel, could turn it on in ring 0, and nothing would fail.
 #
 # Read from cargo's own resolution, offline, in two selections: the kernel alone (`-p unaos-kernel`, as arroyo builds it), and
@@ -20,7 +20,7 @@
 # green for ever.
 set -u
 R="$(cd "${1:-$(dirname "$0")/../..}" && pwd)" || exit 2
-HOST_ONLY="vp8_core:host ldso_core:host pixel_core:svg-std" # <crate>:<feature>, one a word
+HOST_ONLY="pixel_core:host ldso_core:host pixel_core:svg-std" # <crate>:<feature>, one a word
 bad=0; seen=0
 for sel in "-p unaos-kernel" "--workspace"; do
     # shellcheck disable=SC2086

@@ -138,17 +138,6 @@ impl Yuv420 {
     }
 }
 
-/// [`decode_key_frame_strict`]'s work: a kernel's second, or (feature `host`) four times a picture of 2^26 pixels.
-const STILL_WORK: u64 = if cfg!(feature = "host") { 4 * picture_work(8192, 8192) } else { 500_000_000 };
-
-/// For pixel_core's `webp.rs` only, until it states its own room (QUEUE CODECSIZE-WEBP-BUDGET): the budget is one still of
-/// that crate's 2^26 pixels, and about a second of work on the slowest machine the kernel runs on (QUEUE CODECSIZE-KERNEL-RATE has
-/// the sum): a picture of 12 Mpx takes half of it.
-#[doc(hidden)]
-pub fn decode_key_frame_strict(data: &[u8]) -> Result<Yuv420> {
-    decode_key_frame_within(data, &Budget::new(2 << 26, 6 << 26, STILL_WORK))
-}
-
 /// CODECSIZE (SR10630): decode a single key frame (a WebP `VP8 ` chunk payload) to an owned I420 picture within `budget`,
 /// under libwebp's contract (ANIMWEBP): a frame whose partition 0 or token partition runs out before the last macroblock is
 /// refused as [`Error::Truncated`], as libwebp refuses it ("Premature end-of-file encountered") and Blink then fails that

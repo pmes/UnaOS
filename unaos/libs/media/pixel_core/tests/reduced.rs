@@ -286,7 +286,7 @@ fn a_lossy_webp_is_what_it_was_and_shows_its_mean() {
 }
 
 /// C1: a good photo's size as a lossy WebP. It is shown where its planes fit, and is refused, never a stopped machine, where
-/// they do not: this vp8_core holds ten bytes a pixel.
+/// they do not: vp8_core is given what the job has left (CODECSIZE-WEBP-BUDGET), and holds one frame of a still.
 #[test]
 fn a_large_lossy_webp_is_shown_or_refused() {
     within("a_large_lossy_webp_is_shown_or_refused", 120, 128, || lossy_webp(4000, 3000, |_| 0, None), |b| {
@@ -299,5 +299,10 @@ fn a_large_lossy_webp_is_shown_or_refused() {
         assert!(held <= FIXED, "{held}");
         let small = lossy_webp(1400, 1000, |_| 0, None);
         assert_eq!(decode_reduced_within(&small, SCREEN, &show_on(PI)).map(|r| r.denom), Ok(1));
+        for (w, h) in [(3000, 2000), (3400, 2500)] {
+            let b = lossy_webp(w, h, |_| 0, None);
+            let (r, held) = peak_of(|| decode_reduced_within(&b, SCREEN, &show_on(PI)).map(|r| (r.denom, r.full)));
+            assert!(matches!(r, Ok((_, full)) if full == (w, h)) && held <= 16 * MIB, "{w}x{h}: {r:?} {held}");
+        }
     });
 }

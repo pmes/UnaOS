@@ -39,7 +39,7 @@ fn a_frame_is_held_to_its_bytes() {
 #[test]
 fn a_still_is_one_frame_and_ends_with_its_bytes() {
     within("a_still_is_one_frame_and_ends_with_its_bytes", 20, 160, || key(8_192, 8_192, 64), |b| {
-        assert_eq!(vp8_core::decode_key_frame_strict(b).map(|_| ()), Err(vp8_core::Error::Truncated));
+        assert_eq!(vp8_core::decode_key_frame_within(b, &Budget::new(2 << 26, 6 << 26, 1 << 40)).map(|_| ()), Err(vp8_core::Error::Truncated));
         assert_eq!(Decoder::with_budget(Budget::for_host_of(16 << 30)).decode(b).map(|_| ()), Err(vp8_core::Error::Truncated));
     });
 }

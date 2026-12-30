@@ -368,19 +368,21 @@ fn lossy_size(vp8: &[u8], canvas: Option<(u32, u32)>) -> Result<(u32, u32), Erro
 }
 
 /// PIXELSIZE (SR10620): the ONE call of vp8_core's decoder: the frame's I420 planes, counted by `budget` until [`unplane`].
-/// This vp8_core takes its buffers infallibly (five padded frames, the macroblock rows, the cropped copy), so all of them are
-/// held to the budget and the live heap is asked, and the allocator, first. CODECSIZE-WEBP-BUDGET (QUEUE) says what goes here when
-/// its budget is in.
+/// It is given what this job has left: the bytes, the heap itself (asked at each of its buffers, `keep` left free) and the stop.
+/// Its work was paid for here, in this crate's units; in its own it may do twice what a picture and a file of this size take.
 fn planes(vp8: &[u8], budget: &Budget) -> Result<Yuv420, Error> {
     let tag = vp8_core::parse_tag(vp8).map_err(vp8_err)?;
     let (w, h) = (tag.width as u64, tag.height as u64);
     let pad = w.next_multiple_of(16) * h.next_multiple_of(16);
     budget.work(&[(pad, cost::WEBP_PIXEL), (vp8.len() as u64, cost::WEBP_IN)])?;
-    let need = pad * 10 + (w + h + 32) * 16;
-    budget.free(budget.empty::<u8>(need as usize)?);
-    budget.take(need)?;
-    let yuv = vp8_core::decode_key_frame_strict(vp8).map_err(vp8_err)?;
-    budget.give(need.saturating_sub(held(&yuv)));
+    let work = 2 * (vp8_core::picture_work(w as u32, h as u32) + vp8.len() as u64 * 16);
+    let room = vp8_core::Budget {
+        live: budget.heap().map(|h| vp8_core::budget::Live { free: h.free, keep: h.keep, account: None }),
+        stop: budget.stop(),
+        ..vp8_core::Budget::new(pad, budget.room(), work)
+    };
+    let yuv = vp8_core::decode_key_frame_within(vp8, &room).map_err(vp8_err)?;
+    budget.take(held(&yuv))?;
     Ok(yuv)
 }
 
@@ -398,7 +400,7 @@ fn lossy_work(p: &Yuv420, alph: Option<&[u8]>, budget: &Budget) -> Result<(), Er
     Ok(budget.work(&[(n, 2 * cost::PLAIN), (alph.map_or(0, |a| a.len() as u64), cost::WEBP_IN), (alph.map_or(0, |_| n), cost::PLAIN)])?)
 }
 
-/// Rows `from..to` of the planes, `from` even, as [`vp8_core::yuv::to_rgba`] makes them (its one loop, over a buffer of ours).
+/// Rows `from..to` of the planes, `from` even, as [`vp8_core::yuv::to_rgba_within`] makes them (its one loop, over a buffer of ours).
 fn paint(p: &Yuv420, from: usize, to: usize, out: &mut [u8]) {
     let (w, cw) = (p.width as usize, p.chroma_width() as usize);
     let c = from / 2 * cw;
@@ -444,6 +446,16 @@ fn lossy_reduced(vp8: &[u8], alph: Option<&[u8]>, canvas: Option<(u32, u32)>, sh
 }
 
 fn vp8_err(e: vp8_core::Error) -> Error {
+    use vp8_core::Refused;
+    if let Some(r) = e.refusal() {
+        return Error::from(crate::Over(match r {
+            Refused::Output => crate::Limit::Pixels,
+            Refused::Bytes => crate::Limit::Bytes,
+            Refused::Work => crate::Limit::Work,
+            Refused::Memory => crate::Limit::Memory,
+            Refused::Stopped => crate::Limit::Stopped,
+        }));
+    }
     match e {
         vp8_core::Error::Truncated => Error::Truncated,
         vp8_core::Error::Malformed(m) => Error::Malformed(m),

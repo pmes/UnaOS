@@ -53,7 +53,7 @@ infer_core = { path = "../../unaos/libs/ml/infer_core", optional = true, feature
 # PLAYBACK (SR26): the container core `dsp::demux` re-exports (`no_std`, no dependencies).
 demux_core = { path = "../../unaos/libs/media/demux_core" }
 # VP8CORE (SR40): the from-spec VP8 decoder behind `dsp::video::vp8` (`no_std`, no dependencies).
-vp8_core = { path = "../../unaos/libs/media/vp8_core", features = ["host"] }
+vp8_core = { path = "../../unaos/libs/media/vp8_core" }
 # VP9CORE (SR116): the from-spec VP9 decoder (profiles 0 and 2) behind `dsp::video::vp9` (`no_std`, no dependencies).
 vp9_core = { path = "../../unaos/libs/media/vp9_core" }
 # H264CORE (SR133): the from-spec H.264 / AVC decoder (Baseline, Main, High; 8-bit 4:2:0) behind `dsp::video::h264` (`no_std`, no dependencies).

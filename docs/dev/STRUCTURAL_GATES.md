@@ -2865,18 +2865,20 @@ ring-3 counterpart, held to a shrink-only baseline like this one.
 
 ## GATE-KERNELHOST (LEDGER SR10644) — no build of the kernel turns on a feature that is a host's alone
 
-**What it holds.** `vp8_core`'s feature `host` takes the bound of a second's work off a WebP picture; `gneiss_pal` turns it on for
-the desktop. Cargo joins the features of one crate over all that one build resolves, so a single dependency line, however far
+**What it holds.** `pixel_core`'s feature `host` has the names that decode in a host's room unasked; it is on by default, and the
+kernel turns defaults off. (Until `vp8_core` was given its caller's budget, the list had its `host`, now gone.) Cargo joins the features of one crate over all that one build resolves, so a single dependency line, however far
 from the kernel, would turn it on in ring 0, and nothing would fail to compile. `unaos/scripts/kernelhost-check.sh` reads
 `cargo tree --offline --locked --all-features --target all -e normal,build` twice, for `-p unaos-kernel` and for the kernel's whole
-workspace, and is red (rc 1) where a crate of its list has the feature. The list: `vp8_core:host`, `ldso_core:host`,
+workspace, and is red (rc 1) where a crate of its list has the feature. The list: `pixel_core:host`, `ldso_core:host`,
 `pixel_core:svg-std`. NO VERDICT (rc 2) when cargo fails, when the kernel or a listed crate is not in the resolution, or when a
 listed crate's Cargo.toml has no feature of that name, so a rename does not turn it green. It is the `kernelhost` row of `./arroyo gates`, so it runs in `./arroyo check`.
 
 **Red once.** With `features = ["host"]` put on `vp8_core`'s line in `pixel_core/Cargo.toml`, in the working tree only: `RED [host]
 -p unaos-kernel: vp8_core is built with `host` (features: default,host)`, the same for `--workspace`, `KERNELHOST: 2 of 2
 resolutions turn a host's feature on -> FAIL`, rc 1. Line restored: `2 resolutions read, none turns a host's feature on -> PASS`,
-rc 0. The same edit is the gate's plant in `./arroyo gates --selftest`. Later, each in the working tree only: `default-features
+rc 0. With `pixel_core:host` in the list: `default-features = false` taken off the kernel's `pixel_core` line, `RED [host]
+-p unaos-kernel: pixel_core is built with `host``, both resolutions, rc 1; that edit is the gate's plant in `./arroyo gates
+--selftest` (the selftest itself was not run with it). Each in the working tree only: `default-features
 = true` on the kernel's `ldso_core` line, `RED [host] -p unaos-kernel: ldso_core is built with `host``; `features = ["svg-std"]` on its
 `pixel_core` line, `RED [host] -p unaos-kernel: pixel_core is built with `svg-std``; `host` renamed in `vp8_core/Cargo.toml`,
 `KERNELHOST: NO VERDICT — vp8_core has no feature `host` any more`, rc 2. Lines restored: 6 resolutions, rc 0.

@@ -167,7 +167,11 @@ impl Budget {
         if self.stop.is_some_and(|s| s()) { Err(Over(Limit::Stopped)) } else { Ok(()) }
     }
 
-    /// The heap the job is on, for a decoder with a budget of its own.
+    /// The job's stop flag, for a decoder with a budget of its own.
+    pub fn stop(&self) -> Option<fn() -> bool> {
+        self.stop
+    }
+    /// The heap the job is on, for the same.
     pub fn heap(&self) -> Option<Heap> {
         self.heap
     }

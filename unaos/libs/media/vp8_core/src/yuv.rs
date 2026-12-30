@@ -6,6 +6,7 @@
 //! same RGB a browser shows. VP8COLOURONE (LEDGER SR356): both run in yuv_core's ONE loop, `Matrix::MultHi(WEBP)` with
 //! `Chroma::Fancy`; this module keeps only libwebp's constants and the picture shape.
 
+#[cfg(test)]
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -26,15 +27,7 @@ pub fn yuv_to_rgb(y: u8, u: u8, v: u8) -> [u8; 3] {
     [out[0], out[1], out[2]]
 }
 
-/// The whole picture to straight RGBA (alpha 255), fancy-upsampled. Takes its buffer infallibly: a caller with a stranger's
-/// picture and a small heap uses [`to_rgba_within`].
-pub fn to_rgba(p: &Yuv420) -> Vec<u8> {
-    let mut out = vec![0u8; p.width as usize * p.height as usize * 4]; // bounded: 4 bytes a pixel of a picture held already; infallible: `to_rgba_within` asks
-    paint(p, 0..p.height as usize, &mut out);
-    out
-}
-
-/// CODECSIZE (SR10630): [`to_rgba`] when the RGBA and the planes beside it are within `budget` and the heap has the room.
+/// CODECSIZE (SR10630): the whole picture to straight RGBA (alpha 255), fancy-upsampled, when the RGBA and the planes beside it are within `budget` and the heap has the room.
 pub fn to_rgba_within(p: &Yuv420, budget: &crate::Budget) -> crate::Result<Vec<u8>> {
     let n = p.width as u64 * p.height as u64;
     let meter = crate::budget::Meter::new(*budget);
@@ -58,6 +51,10 @@ fn paint(p: &Yuv420, rows: core::ops::Range<usize>, out: &mut [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn to_rgba(p: &Yuv420) -> Vec<u8> {
+        to_rgba_within(p, &crate::Budget::new(1 << 26, 6 << 26, u64::MAX)).unwrap()
+    }
 
     #[test]
     fn grey_and_primaries() {

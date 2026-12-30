@@ -18,8 +18,6 @@ yuv_core = { path = "../yuv_core" }
 default = []
 # `std` only adds `std::error::Error` for `Error`; the decoder itself never needs it.
 std = []
-# CODECSIZE (LEDGER SR10640): a WebP on a host has eight times the kernel's second of work (`decode_key_frame_strict`), so 64 Mpx open.
-host = []
 
 # CODECSIZE (LEDGER SR10630): the fixture hashes and the mutation run read their files through UnaOS's own demuxer. Test-only.
 [dev-dependencies]
