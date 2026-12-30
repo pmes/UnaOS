@@ -8,3 +8,7 @@ Agents (resumable by id): selfbuild a6486a2fc2bdc9b65, selfcut afffca79d87027cf3
 2026-12-30 CHANNEL LIVE: bench agreed (70) at exec-benchlog bfcc60678; last cloud note 106. Restart watch-bench.sh after each wake.
 2026-12-30 lanebench DONE 98983aee8; unite 607c20801; note 107 sent by file. hevcjoin f8e1a5065 ACCEPTED.
 2026-12-30 selfcut DONE b42f56288; unite cfb1494f3; note 110. Running: selfbuild (9 then 8), selfmusl.
+2026-12-30 selfmusl DONE a9dd5ec80 merged; unite 0a9ba5c2a; notes through 116. Running: selfbuild only (9 then 8). hevcjoin bbd6324f7 ACCEPTED (114).
+2026-12-30 selfbuild DONE 660e3189e (all steps); join with unite 0a9ba5c2a being made on selfcard; note 118.
+2026-12-30 selfcard JOIN 64d4ca9e5 (tip 285f40135) = card steps + unite 0a9ba5c2a, suites green; note 119. p2-straight step in work.
+2026-12-30 selfbuild FINISHED: selfcard 671d52ace = the one tree (join + p2 straight). Note 120. NO executors running. unite 0a9ba5c2a. Card tree off unite until metal.
