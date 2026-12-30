@@ -22,6 +22,8 @@ struct Disk {
     closed: fn() -> bool,
     reopen: fn() -> bool,
     write: fn() -> &'static str,
+    /// The disk as a FAT volume's.
+    fat: Option<crate::fs::fat::BlockSource>,
     /// The DMA buffer's first bytes, as one number.
     buffer: fn() -> u64,
     /// A sector the root's grant covers, read; its address.
@@ -56,6 +58,38 @@ fn other(_: usize) {
     });
     OTHER_MS.store(ms, Relaxed);
     OTHER.store(match r { Ok(()) => 1, Err(BlockError::Busy) => 2, Err(_) => 3 }, Release);
+}
+
+/// The program that holds the disk for [`HOG_MS`]: 1 = it has begun, 2 = it is done.
+static HOG: AtomicU8 = AtomicU8::new(0);
+
+fn hog(_: usize) {
+    let read = crate::arch::without_interrupts(|| *OTHER_READ.lock());
+    let mut b = [0u8; 4096];
+    inject::slow(HOG_MS, || {
+        HOG.store(1, Release);
+        read.map(|f| f(&mut b))
+    });
+    HOG.store(2, Release);
+}
+
+/// Run `f` while another program holds the disk. `None`: one core only.
+fn hogged(d: &Disk, f: impl FnOnce() -> bool) -> Option<bool> {
+    let c = super::diskcmd::another_core(crate::arch::percpu::this_cpu().cpu_index as usize)?;
+    HOG.store(0, Release);
+    crate::arch::without_interrupts(|| *OTHER_READ.lock() = Some(d.read));
+    crate::arch::sched::spawn("disksick-hog", hog, 0, c, crate::arch::sched::PRIO_NORMAL);
+    let until = |v: u8| {
+        let t = crate::arch::ms();
+        while HOG.load(Acquire) < v && crate::arch::ms().saturating_sub(t) < 10_000 {
+            crate::arch::sched::sleep_ms(20);
+        }
+    };
+    until(1);
+    crate::arch::sched::sleep_ms(200);
+    let r = f();
+    until(2);
+    Some(r)
 }
 
 fn root_sector(b: &mut [u8; 512]) -> Option<u64> {
@@ -160,6 +194,7 @@ fn ahci() -> Option<Disk> {
         closed: || at(true, |_, p| dongle::closed(p)),
         reopen: || at(false, dongle::reopen),
         write: || "skip(by-file)", // a SATA write needs the root's grant: the file leg makes it
+        fat: Some(crate::fs::fat::BlockSource::Ahci(port)),
         buffer: dongle::buffer_word,
         root_sector: |b| root_sector(b),
         #[cfg(feature = "ahciroot")]
@@ -182,6 +217,7 @@ fn nvme() -> Option<Disk> {
         closed: nvme::closed,
         reopen: nvme::reopen,
         write: nvme::retry_write_leg,
+        fat: Some(crate::fs::fat::BlockSource::Nvme),
         buffer: nvme::buffer_word,
         root_sector: |b| root_sector(b),
         put: |lba, b| block::write_sector_nvme(lba, b),
@@ -190,7 +226,7 @@ fn nvme() -> Option<Disk> {
 
 /// `tests disksick` (DISKBOUND SR10860, FLUSHDOUBT SR10861, BUFFEROWNED SR10862): what a call costs on a disk that has stopped
 /// answering, by the real bounds; what a flush says after a reset; and whose the DMA buffer is when the disk is closed.
-/// `:: DISKSICK: disk=ahci read=ok(<ms>) flush=ok(<ms>) draw=busy(<ms>) after=ok flush_missed=err write_missed=<told|skip> window=disk buffer=kept -> PASS ::`
+/// `:: DISKSICK: disk=ahci read=ok(<ms>) flush=ok(<ms>) draw=busy(<ms>) after=ok flush_missed=err write_missed=<told|skip> window=disk fat=busy-then-waits buffer=kept -> PASS ::`
 fn sick_legs(d: &Disk) {
     use alloc::format;
     const SLACK_MS: u64 = 700;
@@ -222,7 +258,20 @@ fn sick_legs(d: &Disk) {
         _ => ("skip", "skip"),
     };
 
-    // 5. The disk is closed with a command in it: a later write's bytes do not reach the buffer.
+    // 5. The FAT replace's barrier on a disk that another program has.
+    let fat = match d.fat {
+        None => "skip",
+        Some(src) => {
+            use crate::fs::fat::replace::barrier_leg;
+            match (hogged(d, || barrier_leg(src, false)), hogged(d, || barrier_leg(src, true))) {
+                (Some(true), Some(true)) => "busy-then-waits",
+                (None, _) | (_, None) => "skip(one-core)",
+                _ => "FAIL",
+            }
+        }
+    };
+
+    // 6. The disk is closed with a command in it: a later write's bytes do not reach the buffer.
     let mut sec = [0u8; 512];
     let buffer = match (d.root_sector)(&mut sec) {
         None => "skip",
@@ -242,12 +291,12 @@ fn sick_legs(d: &Disk) {
     let back = (d.reopen)() && read().is_ok();
     let fine = |w: &str| !w.starts_with("FAIL");
     let word = |ok: bool| if ok { "ok" } else { "FAIL" };
-    let pass = read_ok && flush_ok && draw_ok && after && flush_missed && flush_next && fine(write) && fine(window) && fine(buffer) && back;
+    let pass = read_ok && flush_ok && draw_ok && after && flush_missed && flush_next && fine(write) && fine(window) && fine(fat) && fine(buffer) && back;
     serial_println!(
-        ":: DISKSICK: disk={} read={}({}) flush={}({}) draw={} after={} flush_missed={} write_missed={} window={} buffer={} -> {} ::",
+        ":: DISKSICK: disk={} read={}({}) flush={}({}) draw={} after={} flush_missed={} write_missed={} window={} fat={} buffer={} -> {} ::",
         d.name, word(read_ok), r_ms, word(flush_ok), f_ms,
         if draw_ok { format!("busy({})", draw_ms) } else { format!("FAIL({:?},{})", said, draw_ms) },
-        word(after), if flush_missed && flush_next { "err" } else { "FAIL" }, write, window, buffer, if pass && fine(word(back)) { "PASS" } else { "FAIL" }
+        word(after), if flush_missed && flush_next { "err" } else { "FAIL" }, write, window, fat, buffer, if pass && fine(word(back)) { "PASS" } else { "FAIL" }
     );
 }
 

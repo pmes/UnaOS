@@ -584,7 +584,7 @@ impl ChainVolume for FatSwapVol<'_> {
     }
 
     fn barrier(&mut self) -> Result<(), Fault<FatError>> {
-        barrier_of(self.fs.source, self.since)
+        barrier_of(self.fs.source, self.since, self.published)
     }
 
     fn publish_if(&mut self, at: SlotAt, old: EntryFacts, first: u32, size: u32) -> Result<Publish, Fault<FatError>> {
@@ -677,15 +677,33 @@ pub(crate) fn barrier_kind_of(source: BlockSource) -> BarrierKind {
     }
 }
 
+/// `landed`: the new entry is written, so a busy disk is asked again (`block::landed`) and is never the reason that the old
+/// clusters are left unfreed (FATBARRIERBUSY SR10863); before that it is the caller's to say "busy".
 /// `since`: `block::losses` before the first write this barrier is for (FLUSHDOUBT SR10861).
-fn barrier_of(source: BlockSource, since: u32) -> Result<(), Fault<FatError>> {
+fn barrier_of(source: BlockSource, since: u32, landed: bool) -> Result<(), Fault<FatError>> {
     let disk = super::handle_of(source);
-    match crate::drivers::block::barrier(disk) {
-        Ok(_) if crate::drivers::block::losses(disk) != since => Err(dev(FatError::Io)),
-        Ok(_) => Ok(()),
+    let ask = || crate::drivers::block::barrier(disk).map(|_| ());
+    #[cfg(target_arch = "x86_64")]
+    let r = if landed { crate::drivers::block::landed(ask) } else { ask() };
+    #[cfg(not(target_arch = "x86_64"))]
+    let r = {
+        let _ = landed;
+        ask()
+    };
+    match r {
+        Ok(()) if crate::drivers::block::losses(disk) != since => Err(dev(FatError::Io)),
+        Ok(()) => Ok(()),
         Err(crate::drivers::block::BlockError::Busy) => Err(Fault::Busy),
         Err(_) => Err(dev(FatError::Io)),
     }
+}
+
+/// `tests disksick` (FATBARRIERBUSY SR10863), the disk held by another program meanwhile: before the entry is written a busy disk
+/// is "busy", after it the barrier waits its turn.
+#[cfg(all(target_arch = "x86_64", feature = "witness"))]
+pub fn barrier_leg(source: BlockSource, landed: bool) -> bool {
+    let r = barrier_of(source, crate::drivers::block::losses(super::handle_of(source)), landed);
+    if landed { r.is_ok() } else { matches!(r, Err(Fault::Busy)) }
 }
 
 /// Does an open descriptor still hold the old chain? aarch64 EL0 (the `Default` volume): the existing
