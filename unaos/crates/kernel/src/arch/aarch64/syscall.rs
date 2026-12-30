@@ -9556,22 +9556,26 @@ fn sys_unlink(handle: u64) -> i64 {
 /// not a mutation of the underlying object, so it requires NO capability right — `handle_resolve(asid, handle,
 /// 0)` admits any live handle the caller holds (kind + descriptor identity are still enforced). Semantics:
 ///   * a live `File` -> free descriptor + clear handle -> `0`;
-///   * a `Console`/`Socket`/`Child` kind -> `-EINVAL`, object table UNTOUCHED (not closeable this arc — never
+///   * a live `Socket` -> the connection is shut (a FIN, `net6::hang_up`), its slot is free at once -> `0`
+///     ([`net6_sys_close`], SOCKCLOSE SR10740);
+///   * a `Console`/`Child` kind -> `-EINVAL`, object table UNTOUCHED (not closeable this arc — never
 ///     corrupt it by freeing a File slot it does not own);
-///   * an unresolvable handle (Empty / out-of-range / RESERVING / revoked), or a `File` whose descriptor is
-///     already stale/closed (`file_desc_validate` fails) -> `-EBADF` — so a double-close returns cleanly and a
-///     use-after-close is denied.
+///   * an unresolvable handle (Empty / out-of-range / RESERVING / revoked), or a `File` or `Socket` that is
+///     already stale/closed (`file_desc_validate`, `net6::close_own`) -> `-EBADF` — so a double-close returns cleanly
+///     and a use-after-close is denied.
 /// Only the caller's OWN descriptor slot is freed; a file another process holds open is unaffected (the
 /// cross-process open lifetime is the open-file refcount). U11-M2: this drop decrements that refcount, and if it
 /// is the LAST close of an `unlink_pending` file the deferred chain-free runs HERE — block I/O is legal in
 /// syscall context (unlike teardown). The common case (a non-unlinked or not-last close) still does no I/O.
 fn sys_close(handle: u64) -> i64 {
     let asid = current_asid();
-    // Resolve for NO right (close is always permitted on a handle you hold). A non-File kind is refused without
+    // Resolve for NO right (close is always permitted on a handle you hold). A kind with no close is refused without
     // being touched; anything that does not resolve falls through to -EBADF (already closed / never opened).
     let file_id = match handle_resolve(asid, handle, 0) {
         Ok(HandleTarget::File(id)) => id,
-        Ok(_) => return EINVAL, // Console/Socket/Child — not a closeable File this arc; leave it intact
+        #[cfg(feature = "net6")]
+        Ok(HandleTarget::Socket(raw)) => return net6_sys_close(asid, handle as usize, raw),
+        Ok(_) => return EINVAL, // Console/Child — not closeable this arc; leave it intact
         Err(_) => return EBADF, // no such handle (already closed / never opened / oob / revoked)
     };
     // The handle is a live File, but its descriptor may already be gone (a sibling unlink freed the slot, or this
@@ -24613,6 +24617,20 @@ fn net6_sys_socket(domain: u64, ty: u64, proto: u64) -> i64 {
     handle_set_rights(asid, h, CAP_READ | una_abi::CAP_WRITE | una_abi::CAP_GRANT);
     handle_set(asid, h, net6_pack(sid));
     h as i64
+}
+
+/// SOCKCLOSE (SR10740): `sys_close` of a socket handle whose value word reads `raw` (resolved just now, so `idx` is in range):
+/// x86's `socket_close`. The handle is taken by compare-and-swap, so two threads closing it get one `0` and one `-EBADF`.
+#[cfg(feature = "net6")]
+fn net6_sys_close(asid: u64, idx: usize, raw: u64) -> i64 {
+    if HANDLES[asid as usize][idx].compare_exchange(raw, HANDLE_RESERVING, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return EBADF;
+    }
+    let closed = ((raw & 0xFFFF_FFFF) as usize)
+        .checked_sub(1)
+        .is_some_and(|sid| crate::net_phy::net6::close_own(crate::net_phy::net6::Sock::of(asid, sid, (raw >> 32) as u32)));
+    handle_clear(asid, idx);
+    if closed { 0 } else { EBADF }
 }
 
 /// SYS_BIND(handle, port) -> 0 / -errno. Names a local UDP port. Needs `CAP_WRITE` (binding is a

@@ -9587,9 +9587,9 @@ fn sys_accept(handle: u64) -> i64 {
             // socket-id `sid` remains armed and its handle valid). The connection occupies its own reg
             // slot + stream buffers; the listener was re-armed on a fresh buffer set inside `stack_accept`.
             let Some(h) = handle_install(row, HANDLE_RESERVING) else {
-                // No handle slot free — the peeled connection is owned by this row and reachable on the
-                // next accept-drained slot; ring 3 retries for a handle slot. (The connection is not lost:
-                // it lives in its reg slot until the row's teardown or an explicit close reaps it.)
+                // No handle slot free, so nothing could ever name this connection: close it (SOCKCLOSE SR10740; the
+                // aarch64 rule). It was left open, unreachable, until the program ended.
+                crate::smolnet::stack_close(conn_sid);
                 return EAGAIN;
             };
             handle_set_kind(row, h, KIND_SOCKET);
@@ -10062,21 +10062,25 @@ fn sys_seek(handle: u64, offset: u64) -> i64 {
 /// capability right — `handle_resolve(row, handle, 0)` admits any live handle the caller holds (kind + descriptor
 /// identity are still enforced). Semantics:
 ///   * a live `File` -> free descriptor + clear handle -> `0`;
-///   * a `Console`/`Socket`/`Child` kind -> `-EINVAL`, object table UNTOUCHED (not closeable this arc — never
+///   * a live `Socket` -> the connection is shut (a FIN, `smolnet::hang_up`), its slot is free at once -> `0`
+///     ([`socket_close`], SOCKCLOSE SR10740);
+///   * a `Console`/`Child` kind -> `-EINVAL`, object table UNTOUCHED (not closeable this arc — never
 ///     corrupt it by freeing a File slot it does not own);
-///   * an unresolvable handle (Empty / out-of-range / RESERVING / revoked), or a `File` whose descriptor is
-///     already stale/closed (`file_desc_validate` fails) -> `-EBADF` — so a double-close returns cleanly and a
-///     use-after-close is denied.
+///   * an unresolvable handle (Empty / out-of-range / RESERVING / revoked), or a `File` or `Socket` that is
+///     already stale/closed (`file_desc_validate`, `smolnet::close_own`) -> `-EBADF` — so a double-close returns
+///     cleanly and a use-after-close is denied.
 /// Only the caller's OWN descriptor slot is freed. x86 divergence from pi4: `files_free` DISCARDS any un-flushed
 /// dirty bytes (the staged write-back is a whole-task-teardown event, `clear_files_row`), so an explicit close of
 /// a dirty RW descriptor drops the un-flushed write exactly as a revoke does — the demo closes RO handles.
 fn sys_close(handle: u64) -> i64 {
     let row = caller_row();
-    // Resolve for NO right (close is always permitted on a handle you hold). A non-File kind is refused without
+    // Resolve for NO right (close is always permitted on a handle you hold). A kind with no close is refused without
     // being touched; anything that does not resolve falls through to -EBADF (already closed / never opened).
     let file_id = match handle_resolve(row, handle, 0) {
         Ok(HandleTarget::File(id)) => id,
-        Ok(_) => return EINVAL, // Console/Socket/Child — not a closeable File this arc; leave it intact
+        #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+        Ok(HandleTarget::Socket(raw)) => return socket_close(row, handle as usize, raw),
+        Ok(_) => return EINVAL, // Console/Child — not closeable this arc; leave it intact
         Err(_) => return EBADF, // no such handle (already closed / never opened / oob / revoked)
     };
     // The handle is a live File, but its descriptor may already be gone (a sibling revoke freed the slot, or this
@@ -10088,6 +10092,21 @@ fn sys_close(handle: u64) -> i64 {
     files_free(row, idx); // release the slot + its writable staging (if any) + bump the generation
     handle_clear(row, handle as usize);
     0
+}
+
+/// SOCKCLOSE (SR10740): `sys_close` of a socket handle whose value word reads `raw` (resolved just now, so `idx` is in
+/// range). The handle is taken first, by compare-and-swap: two threads closing it get one `0` and one `-EBADF`. A handle
+/// whose socket is not this program's any more (closed, or handed on by `SYS_XFER`) names nothing: it is given back, -EBADF.
+#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+fn socket_close(row: usize, idx: usize, raw: u64) -> i64 {
+    if HANDLES[row][idx].compare_exchange(raw, HANDLE_RESERVING, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return EBADF;
+    }
+    let closed = ((raw & 0xFFFF_FFFF) as usize)
+        .checked_sub(1)
+        .is_some_and(|sid| crate::smolnet::close_own(crate::smolnet::Sock::of(row, sid, (raw >> 32) as u32)));
+    handle_clear(row, idx);
+    if closed { 0 } else { EBADF }
 }
 
 /// SYS_UNLINK(handle) -> `0`, or a negative errno (U10 M3; the aarch64 pi4 U10 twin). DELETE the runtime-CREATED

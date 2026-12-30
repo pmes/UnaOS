@@ -369,6 +369,13 @@ const DNS_QUERY: &[u8] = &[
 /// backs EITHER a UDP or a TCP socket (never both at once — SOCK-3 shares the id space so
 /// the handle value word's socket-id maps to one registry, one generation counter).
 const NSOCK: usize = 4;
+/// SOCKCLOSE (SR10740): TCP connections whose socket is closed and whose goodbye is not over (the FIN is out, the peer's answer
+/// is awaited). They hold a stream-buffer set and a place in the socket set, never a `reg` slot.
+const NCLOSE: usize = 8;
+/// Stream-buffer sets: one per slot, one per closing connection.
+const NTCP: usize = NSOCK + NCLOSE;
+/// The socket set: every slot, every closing connection, the DHCP client.
+const NSET: usize = NTCP + 1;
 /// Per-socket packet-buffer capacities (datagrams / payload bytes). A DNS reply is
 /// well under 512 B; 1 KiB payload + 8 packets is ample headroom.
 const UDP_PKTS: usize = 8;
@@ -407,10 +414,9 @@ const PING_MAX_MS: i64 = 5_000;
 static DHCP_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 
 // --- static socket-set + per-socket packet-buffer storage (all BSS, `&'static mut`) ---
-// SOCK-5: NSOCK ring-3 socket slots + ONE reserved slot for the kernel-internal DHCP client
+// SOCK-5: NSOCK ring-3 socket slots + NCLOSE closing connections + ONE reserved slot for the kernel-internal DHCP client
 // socket (which never appears in `reg`, so `stack_open*` still sees exactly NSOCK free slots).
-static mut SOCK_SET_STORAGE: [SocketStorage<'static>; NSOCK + 1] =
-    [SocketStorage::EMPTY; NSOCK + 1];
+static mut SOCK_SET_STORAGE: [SocketStorage<'static>; NSET] = [SocketStorage::EMPTY; NSET];
 static mut UDP_RX_META: [[udp::PacketMetadata; UDP_PKTS]; NSOCK] =
     [[udp::PacketMetadata::EMPTY; UDP_PKTS]; NSOCK];
 static mut UDP_RX_DATA: [[u8; UDP_BUF]; NSOCK] = [[0u8; UDP_BUF]; NSOCK];
@@ -419,8 +425,8 @@ static mut UDP_TX_META: [[udp::PacketMetadata; UDP_PKTS]; NSOCK] =
 static mut UDP_TX_DATA: [[u8; UDP_BUF]; NSOCK] = [[0u8; UDP_BUF]; NSOCK];
 /// SOCK-3: per-slot TCP stream ring buffers (BSS, borrowed `&'static mut` exactly once when a
 /// TCP socket is built into free slot `sid`, released back when it is removed).
-static mut TCP_RX_DATA: [[u8; TCP_BUF]; NSOCK] = [[0u8; TCP_BUF]; NSOCK];
-static mut TCP_TX_DATA: [[u8; TCP_BUF]; NSOCK] = [[0u8; TCP_BUF]; NSOCK];
+static mut TCP_RX_DATA: [[u8; TCP_BUF]; NTCP] = [[0u8; TCP_BUF]; NTCP];
+static mut TCP_TX_DATA: [[u8; TCP_BUF]; NTCP] = [[0u8; TCP_BUF]; NTCP];
 
 /// SOCK-3: per-slot GENERATION counter — the recycled-slot fence carried into the socket handle's
 /// value word `(gen << 32) | (sid + 1)` (the U11x file-id discipline). Bumped every time a slot is
@@ -470,7 +476,9 @@ struct SmolStack {
     /// SOCK-7: which TCP stream-buffer sets are in use. Decoupled from the reg-slot index so a
     /// re-armed listener can take a FRESH buffer set while the peeled connection keeps the set its
     /// established socket already owns. `true` = the `TCP_RX_DATA`/`TCP_TX_DATA[i]` set is borrowed.
-    tcp_buf_used: [bool; NSOCK],
+    tcp_buf_used: [bool; NTCP],
+    /// SOCKCLOSE (SR10740): the closed connections still saying goodbye.
+    closing: [Option<Closing>; NCLOSE],
     /// SOCK-7: the port each reg slot listens on (recorded by `stack_listen`), so `stack_accept`'s
     /// re-arm knows which port to re-listen on after peeling an accepted connection. `0` = not a listener.
     listen_port: [u16; NSOCK],
@@ -479,6 +487,19 @@ struct SmolStack {
     /// build-time static config.
     dhcp: Option<SocketHandle>,
 }
+
+/// SOCKCLOSE (SR10740): one closed TCP connection: its smoltcp socket, the stream-buffer set that socket borrows, and when
+/// (`now_ms`) the wait for the peer ends.
+#[derive(Clone, Copy)]
+struct Closing {
+    handle: SocketHandle,
+    buf: usize,
+    until: i64,
+    reset: bool,
+}
+/// How long a peer has to answer a FIN (smoltcp's own TIME-WAIT is as long), and how long a reset then has to leave.
+const CLOSE_MS: i64 = 10_000;
+const RESET_MS: i64 = 1_000;
 
 static STACK: StackLock = StackLock(SpinMutex::new(None));
 
@@ -536,7 +557,7 @@ static ROWS_GONE: [AtomicU32; crate::procslot::SHARED_ROW / 32 + 1] = [const { A
 /// generation moves on, so each old handle is refused) and [`service_poll`] builds a new stack, which asks for its lease again.
 fn stack_broken(g: &mut Option<SmolStack>) {
     core::mem::forget(g.take()); // half-changed: its own Drop would walk it
-    for i in 0..=NSOCK {
+    for i in 0..NSET {
         // SAFETY: under `STACK`, and the only borrower was the stack forgotten above. Written, not assigned: no Drop runs.
         unsafe { core::ptr::write(core::ptr::addr_of_mut!(SOCK_SET_STORAGE).cast::<SocketStorage<'static>>().add(i), SocketStorage::EMPTY) };
     }
@@ -587,7 +608,7 @@ fn ensure_stack(guard: &mut Option<SmolStack>) -> bool {
     let storage: &'static mut [SocketStorage<'static>] =
         unsafe { &mut *core::ptr::addr_of_mut!(SOCK_SET_STORAGE) };
     let mut sockets = SocketSet::new(storage);
-    // The DHCP socket takes the reserved (NSOCK+1-th) storage slot and is NOT recorded in `reg`, so
+    // The DHCP socket takes the reserved (last) storage slot and is NOT recorded in `reg`, so
     // it never counts against ring-3 socket allocation and no `stack_open*`/`free_row_sockets` touches it.
     let dhcp_handle = sockets.add(dhcpv4::Socket::new()); { lease_buffer(&mut sockets, dhcp_handle); } // STATIONLEASE (B862): the DHCP socket keeps the last received payload, so the ACK's option 51 is readable (LINE-NEUTRAL). LEASERENEW (B888): every smolnet image, un-gated from wifi10 — smoltcp says a same-config renewal only with this buffer
     let mut stack = SmolStack {
@@ -595,7 +616,8 @@ fn ensure_stack(guard: &mut Option<SmolStack>) -> bool {
         sockets,
         dev,
         reg: [None; NSOCK],
-        tcp_buf_used: [false; NSOCK],
+        tcp_buf_used: [false; NTCP],
+        closing: [None; NCLOSE],
         listen_port: [0; NSOCK],
         dhcp: Some(dhcp_handle),
     };
@@ -784,9 +806,12 @@ fn poll_due(drive: bool) -> bool {
 /// scheduled from smoltcp's `poll_delay`. Split-borrows the `SmolStack` fields so `iface.poll` gets
 /// `&mut dev` + `&mut sockets` disjointly. Callers hold `STACK` and decided the poll is due (or kicked).
 fn poll_now(stack: &mut SmolStack) {
-    let SmolStack { iface, sockets, dev, .. } = stack;
     let now = now_ms();
+    closing_due(stack, now);
+    let SmolStack { iface, sockets, dev, .. } = &mut *stack;
     iface.poll(Instant::from_millis(now), dev, sockets);
+    closing_done(stack);
+    let SmolStack { iface, sockets, .. } = stack;
     crate::net_tick::note_poll();
     let after = now_ms();
     let delay = match iface.poll_delay(Instant::from_millis(after), sockets) {
@@ -1075,26 +1100,119 @@ pub fn stack_lock_free() -> bool {
     STACK.try_lock().is_some()
 }
 
-/// Remove socket `sid` from the persistent set (drops the udp socket, releasing its static
-/// buffers for reuse) and free its `reg` slot. No-op on an unknown/free sid.
+/// Close socket `sid` and free its `reg` slot. A connected TCP socket says goodbye first ([`close_in`]); the poll here sends
+/// it. No-op on an unknown/free sid.
 pub fn stack_close(sid: usize) {
     let mut g = STACK.lock();
-    if let Some(stack) = g.as_mut() { close_in(stack, sid); }
+    if let Some(stack) = g.as_mut() {
+        if close_in(stack, sid) { poll_now(stack); }
+    }
 }
-/// Close the kernel's own socket if the slot still holds it: slot and generation (SR10439).
-fn close_own(s: Sock) {
+/// Close a socket if the slot still holds it: slot, owning row, generation (SR10439). SOCKCLOSE (SR10740): `SYS_CLOSE`'s way
+/// in too. False: it is not the caller's (closed already, handed on, another program's), and nothing was touched.
+pub fn close_own(s: Sock) -> bool {
     let mut g = STACK.lock();
-    if let Some(stack) = g.as_mut().filter(|stack| live(stack, s).is_some()) { close_in(stack, s.sid); }
+    let Some(stack) = g.as_mut() else { return false };
+    if live(stack, s).is_none() {
+        return false;
+    }
+    if close_in(stack, s.sid) { poll_now(stack); }
+    true
 }
 
-fn close_in(stack: &mut SmolStack, sid: usize) {
-    if let Some(Some((handle, _, kind))) = stack.reg.get(sid).copied() {
+/// SOCKCLOSE (SR10740): end a TCP connection. True: it goes on in `closing` until the peer answered (the caller polls, or
+/// [`kick`] has the idle service do it). False: there is no peer to tell, and the socket is gone. Data the peer sent and the
+/// owner never read makes it a reset: a FIN would tell the peer that all of it was taken.
+fn hang_up(stack: &mut SmolStack, handle: SocketHandle, buf: usize) -> bool {
+    let sock = stack.sockets.get_mut::<tcp::Socket>(handle);
+    if matches!(sock.state(), tcp::State::Closed | tcp::State::Listen | tcp::State::SynSent) {
         stack.sockets.remove(handle);
+        free_tcp_buf(stack, buf);
+        return false;
+    }
+    let reset = sock.recv_queue() > 0;
+    if reset { sock.abort() } else { sock.close() }
+    let at = match stack.closing.iter().position(|c| c.is_none()) {
+        Some(i) => i,
+        None => closing_evict(stack),
+    };
+    let wait = if reset { RESET_MS } else { CLOSE_MS };
+    stack.closing[at] = Some(Closing { handle, buf, until: now_ms() + wait, reset });
+    kick();
+    true
+}
+
+/// The table is full: the connection nearest its end gives up its place. One in TIME-WAIT has said and heard everything;
+/// any other is forgotten, and smoltcp answers what its peer still sends with a reset (no socket matches it).
+fn closing_evict(stack: &mut SmolStack) -> usize {
+    let mut at = 0;
+    let mut best = (true, i64::MAX);
+    for i in 0..NCLOSE {
+        let Some(c) = stack.closing[i] else { return i };
+        let key = (stack.sockets.get::<tcp::Socket>(c.handle).state() != tcp::State::TimeWait, c.until);
+        if key < best {
+            (at, best) = (i, key);
+        }
+    }
+    closing_drop(stack, at);
+    at
+}
+
+fn closing_drop(stack: &mut SmolStack, i: usize) {
+    if let Some(c) = stack.closing[i].take() {
+        stack.sockets.remove(c.handle);
+        free_tcp_buf(stack, c.buf);
+    }
+}
+
+/// Before a poll: a peer that did not answer in time, or that still sends to a socket nobody reads, gets a reset.
+fn closing_due(stack: &mut SmolStack, now: i64) {
+    for i in 0..NCLOSE {
+        let Some(c) = stack.closing[i] else { continue };
+        let sock = stack.sockets.get_mut::<tcp::Socket>(c.handle);
+        let late = now >= c.until;
+        if late && (c.reset || sock.state() == tcp::State::TimeWait) {
+            closing_drop(stack, i);
+        } else if !c.reset && (late || sock.recv_queue() > 0) {
+            sock.abort();
+            stack.closing[i] = Some(Closing { until: now + RESET_MS, reset: true, ..c });
+        }
+    }
+}
+
+/// After a poll: a connection that is over (closed, and a reset it owed has left) gives its place and its buffers back.
+fn closing_done(stack: &mut SmolStack) {
+    for i in 0..NCLOSE {
+        let Some(c) = stack.closing[i] else { continue };
+        let sock = stack.sockets.get::<tcp::Socket>(c.handle);
+        if sock.state() == tcp::State::Closed && sock.remote_endpoint().is_none() {
+            closing_drop(stack, i);
+        }
+    }
+}
+
+/// SOCKCLOSE (SR10740): sockets `row` holds, sockets in use, connections still closing.
+pub fn sock_use(row: usize) -> (usize, usize, usize) {
+    let g = STACK.lock();
+    let Some(stack) = g.as_ref() else { return (0, 0, 0) };
+    (
+        stack.reg.iter().flatten().filter(|(_, owner, _)| *owner == row).count(),
+        stack.reg.iter().flatten().count(),
+        stack.closing.iter().flatten().count(),
+    )
+}
+
+/// Free slot `sid` at once: its handle goes stale and the next open may take it. True: a TCP connection is still saying
+/// goodbye ([`hang_up`]) and wants a poll. Waits for nothing, so a program's teardown may call it.
+fn close_in(stack: &mut SmolStack, sid: usize) -> bool {
+    let mut lingers = false;
+    if let Some(Some((handle, _, kind))) = stack.reg.get(sid).copied() {
         stack.reg[sid] = None;
         if sid < NSOCK { KERNEL_TID[sid].store(0, Ordering::Release); } // READSIDE13
-        // SOCK-7: release the socket's TCP stream-buffer set back to the free-list (decoupled from sid).
-        if let SockKind::Tcp(buf) = kind {
-            free_tcp_buf(stack, buf);
+        // SOCK-7: a TCP socket's stream-buffer set goes back to the free-list when the connection is over.
+        match kind {
+            SockKind::Tcp(buf) => lingers = hang_up(stack, handle, buf),
+            SockKind::Udp => { stack.sockets.remove(handle); }
         }
         if sid < NSOCK {
             stack.listen_port[sid] = 0;
@@ -1106,6 +1224,7 @@ fn close_in(stack: &mut SmolStack, sid: usize) {
             LOOKUP[sid].store(0, Ordering::Release);
         }
     }
+    lingers
 }
 
 /// Teardown hook: free every socket OWNED by HANDLES row `row` (the caller exited / was
@@ -1257,8 +1376,8 @@ pub enum AcceptOutcome {
 }
 
 /// SOCK-7: claim a free TCP stream-buffer set index (decoupled from the reg-slot index). `None` if all
-/// `NSOCK` sets are in use. INVARIANT: the count of used buffer sets equals the count of live TCP sockets,
-/// which is ≤ the count of used reg slots — so whenever a reg slot is free a buffer set is free too (the
+/// `NTCP` sets are in use. INVARIANT: the count of used buffer sets equals the count of TCP sockets, live
+/// (≤ the used reg slots) and closing (≤ `NCLOSE`) — so whenever a reg slot is free a buffer set is free too (the
 /// peel + re-arm never starves). Under the `STACK` lock (the caller holds it).
 fn alloc_tcp_buf(stack: &mut SmolStack) -> Option<usize> {
     let idx = stack.tcp_buf_used.iter().position(|&u| !u)?;
@@ -1268,7 +1387,7 @@ fn alloc_tcp_buf(stack: &mut SmolStack) -> Option<usize> {
 
 /// SOCK-7: release a TCP stream-buffer set (its owning socket was removed). Under the `STACK` lock.
 fn free_tcp_buf(stack: &mut SmolStack, idx: usize) {
-    if idx < NSOCK {
+    if idx < NTCP {
         stack.tcp_buf_used[idx] = false;
     }
 }
@@ -1548,14 +1667,14 @@ fn peel_and_rearm(stack: &mut SmolStack, lsid: usize) -> AcceptOutcome {
     // Build + arm the replacement listener on the SAME port, into a fresh smoltcp socket.
     let new_listener = build_tcp_socket(new_buf);
     // SOCK-7 review NOTE-3 (zeolite rider): `SOCK_SET_STORAGE` is an EXACT fit — `NSOCK` ring-3
-    // slots + 1 reserved DHCP socket — and `SocketSet::add` PANICS when full. This `add` is the
+    // slots + `NCLOSE` closing connections + 1 reserved DHCP socket — and `SocketSet::add` PANICS when full. This `add` is the
     // occupancy PEAK: the re-armed listener is inserted while the established socket is still in
     // the set (about to be repurposed as the peeled connection), so nothing is removed first. The
     // peel guard above (a free reg slot ⇒ a free buffer set ⇒ room) keeps it within capacity today;
     // assert the invariant so a future `NSOCK`/reserved-socket change trips HERE in a debug build
     // rather than panicking smoltcp in the field.
     debug_assert!(
-        stack.sockets.iter().count() < NSOCK + 1,
+        stack.sockets.iter().count() < NSET,
         "zeolite/SOCK-7: SocketSet at capacity before peel_and_rearm add — occupancy invariant broken"
     );
     let new_handle = stack.sockets.add(new_listener);
