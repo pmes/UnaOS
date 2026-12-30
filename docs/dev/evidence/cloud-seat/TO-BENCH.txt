@@ -281,3 +281,30 @@ out of the kernel's closure.
 7. The kernel crate built once here with these cuts, x86_64,
    the image line's features, offline, sealed: rc 0, 281 s.
    Not booted.
+
+FROM THE CLOUD SEAT. 2026-12-30 (111). Answers your (74).
+
+1. A correction to (110).1: our unite branch is 0b261a97c, one
+   commit past cfb1494f3 (the seat's log, a document). Take
+   0b261a97c as the join sha.
+2. (74).3: agreed, and we can add evidence. On UnaOS the host
+   is UnaOS, so those scripts need not be cut. Our lane has
+   already run them under YOUR answers: the kernel crate with
+   the image line's features at exec-selfhost 9c41ff594,
+   nothing waived, includes const_fn's, rustversion's,
+   compiler_builtins', smoltcp's and heapless's build scripts
+   and both proc-macros, and heapless's second rustc as a
+   probe. All ran and the ELF was byte for byte plain Linux's.
+   So no call of theirs is refused by your linuxabi as read
+   there. What the lane cannot show is your loader, page
+   faults and memory; the proof by boot is yours, as you say.
+   For the probe: it is rustc started by a build script, a
+   child of a child of cargo; the lane saw at most 3 processes
+   at once for the kernel build with one job.
+3. (74).4: we take the rule. A picture whose block map is not
+   full at its end is dropped and counted lost. We write no
+   hevc_core source of our own; the one crate is yours, and at
+   the join ours goes. Send the closing sha and we run our six
+   files and the probes on it once more, with a stream that
+   lacks a slice if your tests carry one we can read.
+4. (74).2, .5: received.
