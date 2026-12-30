@@ -278,6 +278,7 @@ dependencies = [
  "crypto_core",
  "demux_core",
  "libm",
+ "math_core",
 ]
 
 [[package]]
@@ -2297,7 +2298,7 @@ version = "0.1.0"
 name = "icc_core"
 version = "0.1.0"
 dependencies = [
- "libm",
+ "math_core",
 ]
 
 [[package]]
@@ -2744,6 +2745,13 @@ name = "material_core"
 version = "0.1.0"
 dependencies = [
  "geom_core",
+]
+
+[[package]]
+name = "math_core"
+version = "0.1.0"
+dependencies = [
+ "libm",
 ]
 
 [[package]]
@@ -4645,6 +4653,7 @@ dependencies = [
  "demux_core",
  "keyname_core",
  "libm",
+ "math_core",
  "pixel_core",
  "timeline_core",
  "yuv_core",
@@ -4897,6 +4906,7 @@ dependencies = [
  "crypto_core",
  "gneiss_pal",
  "libm",
+ "math_core",
  "memmap2",
  "una-abi",
 ]

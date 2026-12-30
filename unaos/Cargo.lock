@@ -12,7 +12,7 @@ version = "0.1.0"
 dependencies = [
  "crypto_core",
  "demux_core",
- "libm",
+ "math_core",
 ]
 
 [[package]]
@@ -175,7 +175,7 @@ dependencies = [
 name = "icc_core"
 version = "0.1.0"
 dependencies = [
- "libm",
+ "math_core",
 ]
 
 [[package]]
@@ -237,6 +237,10 @@ name = "managed"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ca88d725a0a943b096803bd34e73a4437208b6077654cc4ecb2947a5f91618d"
+
+[[package]]
+name = "math_core"
+version = "0.1.0"
 
 [[package]]
 name = "midden_core"
@@ -409,7 +413,7 @@ version = "0.1.0"
 dependencies = [
  "demux_core",
  "keyname_core",
- "libm",
+ "math_core",
  "pixel_core",
  "yuv_core",
 ]
@@ -507,7 +511,7 @@ name = "unafs"
 version = "0.1.0"
 dependencies = [
  "crypto_core",
- "libm",
+ "math_core",
 ]
 
 [[package]]
