@@ -226,6 +226,8 @@ struct Page {
     links: Vec<NodeId>,
     /// PDF4KERNEL (B999): the open PDF this page shows instead of its (empty) document; dropped with the page.
     pdf: Option<pdf::View>,
+    /// FONTSIZE (SR10610): the browser wrote this page, because nothing came from `path`.
+    own: bool,
 }
 
 impl Page {
@@ -250,6 +252,7 @@ impl Page {
             box_link: Vec::new(),
             links,
             pdf: None,
+            own: false,
         }
     }
 
@@ -496,6 +499,17 @@ fn fetch(path: &str) -> Result<(Vec<u8>, String), i64> {
     Err(err)
 }
 
+/// FONTSIZE (SR10610): THE road of everything a page holds, whatever its kind (this program has two: a picture, [`image_inputs`],
+/// and the page's icon, [`favicon`]): `href` resolved against the page at `page`, and fetched. What a page that came over `https`
+/// holds is asked for over `https` or not at all (`net::fetch_secure`), so nothing on a page without the header's mark came over
+/// `http`. None: `href` leads nowhere this program goes.
+fn subresource(page: &str, href: &str) -> Option<(String, Result<Vec<u8>, i64>)> {
+    let (src, _) = resolve(page, href).ok()?;
+    let secure = page.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("https:"));
+    let got = if secure && net::is_net(&src) { net::fetch_secure(&src) } else { fetch(&src) };
+    Some((src, got.map(|(bytes, _)| bytes)))
+}
+
 /// Load `path` as the page (`push` = a new history entry; Back/Forward move along the list instead).
 fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how: &[u8], push: bool) {
     let fetched = if path == chrome::NEWTAB { Ok((chrome::newtab_html(app).into_bytes(), String::from(path))) } else { fetch(path) }; // SR109
@@ -517,6 +531,7 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
     let read = got.is_some();
     let mut new = Page::open(&html, got.unwrap_or_else(|| String::from(path)), app.w, app.h);
     new.pdf = view; // PDF4KERNEL (B999)
+    new.own = !read;
     drop(html);
     let old = core::mem::replace(page, new);
     old.free(); image_inputs(page); // AETHERIMAGEINPUTELF (SR683): an image input's bitmap before lay, which sizes its box
@@ -550,7 +565,7 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
 
 /// AETHERSIDETABS2 (SR143): the page's icon — the first `<link>` whose `rel` names an icon (`icon`, `shortcut icon`,
 /// `apple-touch-icon[-precomposed]`; `data:` skipped), else `/favicon.ico` on a network page's origin (the host
-/// engine's `net::favicon_url` rule) — fetched ONCE through `fetch` (the volume or AETHERNET), decoded by pixel_core
+/// engine's `net::favicon_url` rule) — fetched ONCE through `subresource` (the volume or AETHERNET), decoded by pixel_core
 /// (the still-image core http_core already links: PNG, JPEG, GIF, BMP, QOI, WebP; an ICO is refused, no icon), and
 /// handed to the chrome as `sidetabs::favicon_tile`'s 16 px tile for the active tab — or `None`, the letter tile.
 /// Wire: `:: AETHER: favicon -> PASS w=<w> h=<h> src=<url> ::` / `SKIP reason=none ::` (no icon declared: not a failure,
@@ -570,14 +585,14 @@ fn favicon(app: &mut App, page: &Page) {
     let href = declared.or_else(|| net::is_net(&page.path).then(|| String::from("/favicon.ico")));
     let id = app.ch.strip.active();
     let mut l = Line::new(b":: AETHER: favicon -> ");
-    let Some(src) = href.and_then(|h| resolve(&page.path, &h).ok()).map(|(p, _)| p) else {
+    let Some((src, got)) = href.and_then(|h| subresource(&page.path, &h)) else {
         app.ch.set_icon(id, None);
         l.put(b"SKIP reason=none ::").wire(); // AETHERLANE (rmbp-ledger B1004): a page with no icon is not a failure
         return;
     };
-    let tile = match fetch(&src) {
+    let tile = match got {
         Err(_) => Err(b"fetch" as &[u8]),
-        Ok((bytes, _)) => pixel_core::decode(&bytes)
+        Ok(bytes) => pixel_core::decode(&bytes)
             .ok()
             .and_then(|i| chrome::sidetabs::favicon_tile(i.width, i.height, &i.rgba).map(|t| (i.width, i.height, t)))
             .ok_or(b"decode" as &[u8]),
@@ -1162,8 +1177,7 @@ fn open_arg(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts) {
 
 /// AETHERIMAGEINPUTELF (SR683): the host's `collect_image_urls` image-input leg (AETHERIMAGEINPUTFETCH SR461) on this ring.
 /// Every element layout_core's ONE `is_image_input` admits (at most 30, the host's cap), its trimmed `src` (empty and
-/// `data:` skipped) resolved against the page as `favicon` resolves its icon, read through the same `fetch` (the volume
-/// or AETHERNET) and decoded by pixel_core; the bitmaps replace `style`'s store ALWAYS (an empty map on a page with
+/// `data:` skipped) read through `subresource`, as `favicon` reads its icon (the volume or AETHERNET), and decoded by pixel_core; the bitmaps replace `style`'s store ALWAYS (an empty map on a page with
 /// none), before `lay`, so layout_core sizes the box by the decoded size (`ImgHost::img_intrinsic`) and paint.rs
 /// `image_blit` draws it; a failed or missing image leaves the AltText caption. Wire (only on a page with an image
 /// input): `:: AETHER: images -> n=<inputs> decoded=<k> fail=<n-k> ::`.
@@ -1181,9 +1195,9 @@ fn image_inputs(page: &Page) {
         n += 1;
         let src = doc.element(id).and_then(|e| e.attr("src")).map(str::trim).filter(|s| !s.is_empty() && !s.starts_with("data:"));
         let img = src
-            .and_then(|s| resolve(&page.path, s).ok())
-            .and_then(|(p, _)| fetch(&p).ok())
-            .and_then(|(bytes, _)| pixel_core::decode(&bytes).ok())
+            .and_then(|s| subresource(&page.path, s))
+            .and_then(|(_, got)| got.ok())
+            .and_then(|bytes| pixel_core::decode(&bytes).ok())
             .filter(|i| i.width > 0 && i.height > 0 && i.rgba.len() >= (i.width as usize) * (i.height as usize) * 4);
         if let Some(i) = img {
             got.insert(id.0, i);

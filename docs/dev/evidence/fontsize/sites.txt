@@ -120,6 +120,32 @@ SITES OF ROUND 4 (the review of 76125c9c2; W = the test in tests/sizes_work.rs)
  F21 budget.rs a line's budget           about one glyph's for each character               W a_line_of_dense_glyphs_has_four_times_its_need
  raster.rs Rasterizer::new and signed_area have the form they had on 48f9cd707 (blank, empty when refused), so svg_core is as it was.
 
+SITES OF ROUND 11 (the review of 67d152181; C = handlers/aether/tests/elf_chrome)
+ F52 main.rs subresource                 the one road of what a page holds. On a page that     C an_https_page_asks_for_nothing_over_http
+     net.rs fetch_secure, upgraded,      came over `https`: `http` becomes `https`, same       C an_http_page_is_as_it_was
+     Elf::next_hop                       host, path, query and named port; every redirect
+                                         too; what does not answer there has failed.
+     Roads (every caller of `fetch` in the program was read):
+       <img>                             main.rs image_inputs -> subresource; alt text
+       <input type=image>                main.rs image_inputs -> subresource; alt text
+       the icon, declared or /favicon.ico  main.rs favicon -> subresource; the letter tile
+     It loads no style sheet, script, font, frame, media or script fetch. The other callers fetch the page itself (load) or
+     read the volume (download, a file beside the page).
+     Seen, not changed: a page from the network may name a picture by a `file:` address, and the volume is read for it.
+ F53 chrome.rs Hot::Warn, paint_note     the pointer on the mark, or a click, shows under the  C the_mark_says_what_it_means
+                                         bar, whole, on as many lines as it takes: "Not
+                                         secure: others on the network can read and change
+                                         this page." The sentence is the owner's to approve
+ F54 main.rs Page::own, chrome.rs marked a page the browser wrote has no mark; each tab keeps  C the_browser_s_own_pages_are_not_marked
+                                         its own answer. The settings are a line at the foot,
+                                         no page. A PDF that does not open keeps its mark:
+                                         its bytes did come over `http`
+ F55 chrome.rs bar, wide, mark           a field with the keys: the buttons leave until 8 em   C what_is_typed_is_always_seen
+                                         are free; under 3 em the menu button leaves too, and
+                                         last the mark; the zoom badge is not shown. In every
+                                         window the compositor makes (160 px up) the mark
+                                         stays. Beside the side column under 160 px: not held
+
 SITES OF ROUND 10 (the review of 194500eb5; A = handlers/aether/tests/elf_text.rs, C = handlers/aether/tests/elf_chrome)
  F46 chrome.rs insecure, Glyph::Warn     a page that is neither `https` nor a file has a    C a_page_that_is_not_secure_is_marked
                                          triangle with an exclamation mark, drawn in the
@@ -292,6 +318,12 @@ tests/sizes_fuzz.rs     optimised, 20,000 cases for each of five faces and 19,73
 Callers                 svg_core, pdf_core: their suites pass. text_host: 85 passed, 1 failed (db.rs
                         resolution_and_fallback_vs_fontconfig, the order of the host's own fontconfig list); the same failure with the
                         same lists on 48f9cd707. aether: type-checked, its tests not run.
+
+RUNS OF ROUND 11 (2026-12-29)
+AETHER.ELF              handlers/aether/tests/elf_text.rs 10 passed; elf_chrome 29 passed. The network of the test is a list of answers
+                        (elf_chrome/stand.rs): no socket, no TLS. Least room for typed text from 160 px up: 38 px.
+Type checks             aether: x86_64 and aarch64. Not run in a kernel, on a machine or against a server; the new tests were not run
+                        on 67d152181, which lacks the names they use. ledger-check and the aether library's tests not run.
 
 RUNS OF ROUND 10 (2026-12-29)
 AETHER.ELF              handlers/aether/tests/elf_text.rs 10 passed; elf_chrome 24 passed; psl_core 3 passed. Dev build: 4 MB that do not

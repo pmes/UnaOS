@@ -161,6 +161,8 @@ fn field_r() -> i32 { ctl() / 2 }
 const FIELD_PAD: i32 = 10;
 /// FONTSIZE (SR10610): the room at the field's left for the mark of a page that is not secure ([`Glyph::Warn`]); no text enters it.
 const WARN_W: i32 = 14;
+/// What the mark means (the pointer on it, or a click).
+const NOT_SECURE: &str = "Not secure: others on the network can read and change this page.";
 const RING: i32 = 2;
 /// The drawn glyphs (chevrons, plus, minus, ×): half their extent and their stroke width.
 const GLYPH: f32 = 4.0;
@@ -230,6 +232,8 @@ enum Hot {
     Back,
     Fwd,
     Omni,
+    /// FONTSIZE (SR10610): the mark of a page that is not secure.
+    Warn,
     Star,
     ZoomOut,
     ZoomIn,
@@ -276,6 +280,9 @@ pub struct Chrome {
     menu_w: Cell<i32>,
     /// FONTSIZE (SR10610): the text the address field must hold to say whose the page is, px (as painted; [`Chrome::bar`]).
     field: Cell<i32>,
+    /// FONTSIZE (SR10610): the active page is the browser's own ([`Page::own`]), and whether a click on the mark holds its note open.
+    own: bool,
+    note: bool,
 }
 
 impl Chrome {
@@ -308,6 +315,8 @@ impl Chrome {
             menu_top: 0,
             menu_w: Cell::new(0),
             field: Cell::new(0),
+            own: false,
+            note: false,
         }
     }
 
@@ -453,7 +462,23 @@ impl Chrome {
 
     /// The address field's inset at its left: the mark of a page that is not secure stands in it.
     fn field_x(&self) -> i32 {
-        FIELD_PAD + if insecure(&self.url) { WARN_W } else { 0 }
+        FIELD_PAD + if self.mark() { WARN_W } else { 0 }
+    }
+
+    /// Whether the page is marked: not secure, and not one the browser wrote.
+    fn marked(&self) -> bool {
+        !self.own && insecure(&self.url)
+    }
+
+    /// Whether the mark is on view: at every width, but where a field with the keys has the whole bar and still no room for both the
+    /// mark and what is typed.
+    fn mark(&self) -> bool {
+        self.marked() && (self.omni.is_none() || self.pw - self.page_x() - 2 * EDGE - 2 * FIELD_PAD - WARN_W >= type_min())
+    }
+
+    /// Whether the field stands over the menu button too: it has the keys, and no room for what is typed beside it.
+    fn wide(&self) -> bool {
+        self.omni.is_some() && self.pw - self.page_x() - 3 * EDGE - ctl() - FIELD_PAD - self.field_x() < type_min()
     }
 
     /// Give the address field the keys, the URL selected; its start is on view, because the page has the say over its end.
@@ -627,6 +652,8 @@ pub fn loaded(app: &mut App, page: &Page, read: bool) {
         }
     }
     app.ch.url = url;
+    app.ch.own = page.own;
+    app.ch.note = false;
     app.dirty = true;
 }
 
@@ -710,6 +737,8 @@ fn unpark(app: &mut App, page: &mut Page, id: u64) -> bool {
         app.scroll = app.scroll.clamp(0.0, app.max_scroll(page));
     }
     app.ch.url = url_of(&page.path);
+    app.ch.own = page.own;
+    app.ch.note = false;
     true
 }
 
@@ -1162,6 +1191,7 @@ fn geo(ch: &Chrome) -> Geo {
     };
     let (back, fwd, reload) = (left(b.back), left(b.fwd), left(b.reload));
     let omni = if l > x0 + EDGE { l - GAP + EDGE } else { l };
+    let (r, menu) = if ch.wide() { (w - GAP, (w, 0)) } else { (r, (menu, ctl())) };
     Geo {
         tabs,
         plus,
@@ -1172,7 +1202,7 @@ fn geo(ch: &Chrome) -> Geo {
         star,
         zout,
         zin,
-        menu: (menu, ctl()),
+        menu,
     }
 }
 
@@ -1224,6 +1254,9 @@ fn hit(ch: &Chrome, x: i32, y: i32) -> Hot {
     if y < by || y >= by + ctl() {
         return Hot::None;
     }
+    if ch.mark() && within(x, (g.omni.0, ch.field_x())) {
+        return Hot::Warn;
+    }
     let opt = [(g.back, Hot::Back), (g.fwd, Hot::Fwd), (g.reload, Hot::Reload), (g.star, Hot::Star), (g.zout, Hot::ZoomOut), (g.zin, Hot::ZoomIn)];
     for (r, h) in [(g.omni, Hot::Omni), (g.menu, Hot::Menu)]
         .into_iter()
@@ -1273,6 +1306,7 @@ fn click(app: &mut App, page: &mut Page, fonts: &mut Fonts, h: Hot) {
         Hot::Side(SideHit::Close(id)) => click(app, page, fonts, Hot::Close(id)),
         Hot::Side(SideHit::Group(g)) => toggle_group(app, page, g),
         Hot::Side(SideHit::NewTab) => new_tab(app, page, fonts),
+        Hot::Warn => app.ch.note = !app.ch.note,
         Hot::Omni | Hot::None => {}
     }
 }
@@ -1280,6 +1314,12 @@ fn click(app: &mut App, page: &mut Page, fonts: &mut Fonts, h: Hot) {
 /// Every ring event, before main.rs's dispatch: `None` = the chrome took it; `Some(ev)` = main.rs handles `ev`.
 pub fn input(app: &mut App, page: &mut Page, fonts: &mut Fonts, ev: u64) -> Option<u64> {
     let p = input_ev_payload(ev);
+    // FONTSIZE (SR10610): a key, or a press anywhere but on the mark, puts the mark's note away.
+    let press = input_ev_type(ev) == INPUT_EV_BUTTON && p as u8 & 1 != 0 && app.buttons & 1 == 0;
+    if app.ch.note && (input_ev_type(ev) == INPUT_EV_KEY_DOWN || press && hit(&app.ch, app.ch.ptr.0, app.ch.ptr.1) != Hot::Warn) {
+        app.ch.note = false;
+        app.dirty = true;
+    }
     match input_ev_type(ev) {
         INPUT_EV_KEY_DOWN if app.ch.menu && p as u8 == KEY_ESC => {
             app.ch.menu = false; // AETHERSIDETABS2 (SR143): Esc closes the menu first
@@ -1412,7 +1452,7 @@ pub fn input(app: &mut App, page: &mut Page, fonts: &mut Fonts, ev: u64) -> Opti
                     } else {
                         app.ch.focus_omni();
                     }
-                } else if app.ch.omni.is_some() {
+                } else if app.ch.omni.is_some() && h != Hot::Warn {
                     app.ch.omni = None; // a press elsewhere on the chrome gives the page its keys back
                 }
                 app.dirty = true;
@@ -2005,10 +2045,12 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
         control(cv, ch, &sk, r, Hot::ZoomIn, ch.zoom < zoom::LEVELS[zoom::LEVELS.len() - 1], Glyph::Plus);
     }
     // The menu button: washed while its menu is open.
-    if ch.menu {
+    if ch.menu && g.menu.1 > 0 {
         rrect(cv, g.menu.0, by, g.menu.1, ctl(), CTL_R, sk.ctl_press, false);
     }
-    control(cv, ch, &sk, g.menu, Hot::Menu, true, Glyph::Dots);
+    if g.menu.1 > 0 {
+        control(cv, ch, &sk, g.menu, Hot::Menu, true, Glyph::Dots);
+    }
     // The bookmark star: the font's own star (a filled one in the accent when the page is bookmarked).
     if let Some(star) = g.star {
         let on = !ch.url.is_empty() && ch.bookmarks.contains(&ch.url);
@@ -2034,7 +2076,7 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
     rrect(cv, fx, ft, fw, fh, field_r(), if focused { sk.accent } else { sk.field_line }, false);
     rrect(cv, fx + 1, ft + 1, fw - 2, fh - 2, field_r() - 1, sk.field_bg, false);
     let mut x1 = fx + fw - FIELD_PAD;
-    if ch.zoom != 100 {
+    if ch.zoom != 100 && !focused {
         let z = alloc::format!("{}%", ch.zoom);
         let zw = fonts.ui().measure(&z, FontSel::default(), font_small());
         let zx = (fx + fw - FIELD_PAD) as f32 - zw;
@@ -2086,13 +2128,56 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
             label(cv, fonts, &s, tx0 as f32, ft, fh, sk.field_ink, tx0, x1);
         }
     }
-    // Over all that the field shows, at every width, with the keys or without.
-    if insecure(&ch.url) {
+    // Over all that the field shows ([`Chrome::mark`]).
+    if ch.mark() {
         glyph(cv, Glyph::Warn, (fx + FIELD_PAD + 3) as f32 + 0.5, ft as f32 + fh as f32 / 2.0 + 0.5, crate::theme::cur().warn);
     }
     // The hairline between the header and the page.
     cv.fill(x0, ch.page_y() - 1, cv.w - x0, 1, sk.rule);
+    if ch.mark() && (ch.note || ch.hot == Hot::Warn) {
+        paint_note(ch, cv, fonts, &sk);
+    }
     paint_menu(ch, cv, fonts, &sk);
+}
+
+/// FONTSIZE (SR10610): what the mark means, whole at every width: under the bar, as many lines as it takes.
+fn paint_note(ch: &Chrome, cv: &mut Canvas, fonts: &Fonts, sk: &Skin) {
+    let (x, y, w) = (ch.page_x() + EDGE, ch.page_y(), (ch.pw - ch.page_x() - 2 * EDGE).max(1));
+    let (tx, tw) = (x + EDGE, (w - 2 * EDGE).max(1));
+    let (mut size, mut lines) = (font(), Vec::new());
+    for s in [font(), font_small()] {
+        size = s;
+        lines = note_lines(tw as f32, &mut |t| fonts.ui().measure(t, FontSel::default(), s));
+        if y + note_row(s) * lines.len() as i32 + 2 * MENU_PAD < ch.ph {
+            break;
+        }
+    }
+    let h = note_row(size) * lines.len() as i32 + 2 * MENU_PAD;
+    rrect(cv, x - 1, y - 1, w + 2, h + 2, MENU_R + 1, sk.field_line, false);
+    rrect(cv, x, y, w, h, MENU_R, sk.bar, false);
+    for (k, s) in lines.iter().enumerate() {
+        label_at(cv, fonts, s, tx as f32, y + MENU_PAD + k as i32 * note_row(size), note_row(size), sk.ink, tx, x + w, size);
+    }
+}
+
+fn note_row(size: f32) -> i32 {
+    (size * 1.35) as i32 + 1
+}
+
+/// [`NOT_SECURE`] in lines of at most `w` px, broken between words.
+fn note_lines(w: f32, width: &mut dyn FnMut(&str) -> f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in NOT_SECURE.split(' ') {
+        if let Some(last) = lines.last_mut() {
+            let more = alloc::format!("{last} {word}");
+            if width(&more) <= w {
+                *last = more;
+                continue;
+            }
+        }
+        lines.push(String::from(word));
+    }
+    lines
 }
 
 /// One frame onto the surface: the page canvas (logical px) scaled into the page's rectangle — right of the side
@@ -2220,7 +2305,7 @@ impl Chrome {
 
     /// FONTSIZE (SR10610): the controls the bar carries: those `scale::Metrics::bar` gives it, but the zoom pair, the star, Reload,
     /// Forward and Back leave, in that order, as many as it takes for the field to hold the page's registrable domain. When it would
-    /// not hold it without them all, none leaves.
+    /// not hold it without them all, none leaves. A field with the keys keeps room for what is typed first of all.
     fn bar(&self) -> Bar {
         let bw = self.pw - self.page_x();
         let m = metrics().bar(bw);
@@ -2238,12 +2323,23 @@ impl Chrome {
             let left = b.back as i32 + b.fwd as i32 + b.reload as i32;
             let n = left + b.star as i32 + 2 * b.zoom as i32;
             let room = bw - 3 * EDGE - ctl() - n * (ctl() + GAP) - if left > 0 { EDGE - GAP } else { 0 } - FIELD_PAD - self.field_x();
-            if room >= self.field.get() {
+            let need = if self.omni.is_some() { self.field.get().max(type_room()) } else { self.field.get() };
+            if room >= need || step == 5 && self.omni.is_some() {
                 return b;
             }
         }
         all
     }
+}
+
+/// FONTSIZE (SR10610): what a field with the keys keeps for the typed text, px: this much while a button can leave the bar, and never
+/// less than [`type_min`], for which the menu button and then the mark leave.
+fn type_room() -> i32 {
+    (8.0 * font()) as i32
+}
+
+fn type_min() -> i32 {
+    (3.0 * font()) as i32
 }
 
 /// What the bar carries beside the field and the menu button ([`Chrome::bar`]).

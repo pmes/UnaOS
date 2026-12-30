@@ -311,3 +311,228 @@ fn a_click_lands_in_the_whole_address() {
         assert_eq!(o.buf.text().to_string(), url);
     }
 }
+
+// ---- round 11 -------------------------------------------------------------------------------------------------------
+
+use crate::net::stand::{asked, network, Answer};
+
+fn page_at(url: &str, html: &str) -> Answer {
+    Answer { url: String::from(url), to: None, body: html.as_bytes().to_vec() }
+}
+fn sent_on(url: &str, to: &str) -> Answer {
+    Answer { url: String::from(url), to: Some(String::from(to)), body: Vec::new() }
+}
+fn picture(url: &str) -> Answer {
+    Answer { url: String::from(url), to: None, body: pixel_core::png::encode::encode_rgba(2, 2, &[200; 16]).unwrap() }
+}
+
+impl Window {
+    fn load(&mut self, url: &str) {
+        crate::load(&mut self.app, &mut self.page, &mut self.fonts, url, b"test", true);
+    }
+    /// How many of the page's pictures came, and how many failed (their `alt` stands for them).
+    fn pictures(&self) -> (usize, usize) {
+        let doc = self.page.doc;
+        let of = |s: layout_core::ImgState| {
+            let all = doc.descendants(html_core::Document::ROOT).map(|id| crate::style::N { doc, id });
+            all.filter(crate::style::img_fetched).filter(|n| crate::style::img_state_of(n) == s).count()
+        };
+        (of(layout_core::ImgState::Loaded), of(layout_core::ImgState::Failed))
+    }
+    fn icon(&self) -> bool {
+        self.app.ch.icons.iter().any(|(id, _)| *id == self.app.ch.strip.active())
+    }
+    fn send(&mut self, ev: u64) {
+        input(&mut self.app, &mut self.page, &mut self.fonts, ev);
+    }
+    fn point(&mut self, x: i32, y: i32) {
+        self.send(input_ev_pack(INPUT_EV_MOUSE_ABS, una_abi::input_ev_xy_payload(x, y)));
+    }
+    fn click(&mut self) {
+        self.send(input_ev_pack(INPUT_EV_BUTTON, 1));
+        self.send(input_ev_pack(INPUT_EV_BUTTON, 0));
+    }
+}
+
+/// F52: each kind of thing a page holds, on a page that came over `https`: no request is made over `http`, whatever the page names and
+/// wherever the answers send it; what answers over `https` is shown, and what does not has failed.
+#[test]
+fn an_https_page_asks_for_nothing_over_http() {
+    let page = "https://a.example/";
+    let kinds: [(&str, &str); 3] = [("img", "<img alt=x src=\"@\">"), ("image input", "<input type=image alt=x src=\"@\">"), ("icon", "<link rel=icon href=\"@\">")];
+    // What the page names, the answers there are, what is asked for, and whether it comes.
+    let http = "http://b.example/p.png?q=1";
+    let https = "https://b.example/p.png?q=1";
+    let cases: Vec<(&str, Vec<Answer>, Vec<&str>, bool)> = vec![
+        (http, vec![picture(http), picture(https)], vec![https], true),
+        (http, vec![picture(http)], vec![https], false),
+        ("HTTP://b.example:80/p.png?q=1", vec![picture(https)], vec![https], true),
+        ("http://b.example:8080/p.png", vec![picture("http://b.example:8080/p.png")], vec!["https://b.example:8080/p.png"], false),
+        (https, vec![picture(https)], vec![https], true),
+        ("//b.example/p.png?q=1", vec![picture(https)], vec![https], true),
+        // Sent on to `http`: by another host, and by the host itself, which would send it round for ever.
+        ("https://c.example/", vec![sent_on("https://c.example/", http), picture(http), picture(https)], vec!["https://c.example/", https], true),
+        ("https://c.example/", vec![sent_on("https://c.example/", http), picture(http)], vec!["https://c.example/", https], false),
+        (https, vec![sent_on(https, http), picture(http)], vec![https], false),
+        (http, vec![sent_on(https, "ftp://b.example/"), picture(http)], vec![https], false),
+    ];
+    for (kind, tag) in kinds {
+        for (named, answers, asks, comes) in &cases {
+            let copy = |a: &Answer| Answer { url: a.url.clone(), to: a.to.clone(), body: a.body.clone() };
+            let html = alloc::format!("<p>text</p>{}", tag.replace('@', named));
+            let mut all: Vec<Answer> = answers.iter().map(copy).collect();
+            all.push(page_at(page, &html));
+            let net = network(all);
+            let mut w = Window::at("https://start.example/", "");
+            w.load(page);
+            let got = asked();
+            let what = alloc::format!("{kind}: {named}: {got:?}");
+            assert!(got.iter().all(|u| u.starts_with("https://")), "{what}");
+            let mut want = vec![page];
+            want.extend(asks);
+            if kind != "icon" {
+                want.push("https://a.example/favicon.ico");
+                assert_eq!(w.pictures(), if *comes { (1, 0) } else { (0, 1) }, "{what}");
+            } else {
+                assert_eq!(w.icon(), *comes, "{what}");
+            }
+            assert_eq!(got, want, "{what}");
+            assert!(!w.app.ch.marked(), "{what}");
+            drop(net);
+        }
+    }
+}
+
+/// A page that came over `http` is marked, and what it holds is asked for as it says.
+#[test]
+fn an_http_page_is_as_it_was() {
+    let (page, pic) = ("http://a.example/", "http://b.example/p.png");
+    let _net = network(vec![page_at(page, &alloc::format!("<img src={pic}><link rel=icon href={pic}>")), picture(pic)]);
+    let mut w = Window::at("https://start.example/", "");
+    w.load(page);
+    assert_eq!(asked(), [page, pic, pic]);
+    assert!(w.pictures() == (1, 0) && w.icon() && w.app.ch.marked());
+}
+
+/// F54: the pages the browser writes carry no mark: the one for an `http` address that did not answer, and a new tab; and each tab has
+/// its own answer when it is chosen again.
+#[test]
+fn the_browser_s_own_pages_are_not_marked() {
+    let (there, gone) = ("http://a.example/", "http://gone.example/");
+    let _net = network(vec![page_at(there, "<p>text")]);
+    let mut w = Window::at("https://start.example/", "");
+    w.load(there);
+    assert!(w.app.ch.marked());
+    let first = w.app.ch.strip.active();
+    new_tab(&mut w.app, &mut w.page, &mut w.fonts);
+    assert!(!w.app.ch.marked());
+    w.app.ch.omni = None;
+    w.load(gone);
+    assert!(!w.app.ch.marked() && w.app.ch.url == gone);
+    let red = 0xff00_0000 | crate::theme::cur().warn;
+    assert!(!w.paint()[..(MAX_W * w.app.ch.page_y()) as usize].contains(&red));
+    let second = w.app.ch.strip.active();
+    select_tab(&mut w.app, &mut w.page, first);
+    assert!(w.app.ch.marked());
+    select_tab(&mut w.app, &mut w.page, second);
+    assert!(!w.app.ch.marked());
+    w.load(there);
+    assert!(w.app.ch.marked());
+}
+
+/// F53: the pointer on the mark, and a click on it, show what it means, whole, at every width and in both layouts; a click elsewhere or
+/// a key puts it away, and what is being typed stays.
+#[test]
+fn the_mark_says_what_it_means() {
+    for side in [false, true] {
+        for pw in (160..=MAX_W).step_by(32) {
+            for keys in [false, true] {
+                let mut w = Window::at("http://a.example/", "");
+                w.app.ch.pw = pw;
+                if side {
+                    w.app.ch.layout = TabLayout::Side;
+                }
+                refit(&mut w.app);
+                if keys {
+                    w.app.ch.focus_omni();
+                    w.app.ch.omni.as_mut().unwrap().buf.insert("typed");
+                }
+                let bare = w.paint();
+                let (x, y) = (geo(&w.app.ch).omni.0 + FIELD_PAD + 3, w.app.ch.bar_y() + ctl() / 2);
+                w.point(x, y);
+                assert!(w.app.ch.hot == Hot::Warn);
+                let over = w.paint();
+                assert!(over != bare, "side={side} {pw}");
+                // The note holds every word, on lines that fit it.
+                let room = (pw - w.app.ch.page_x() - 4 * EDGE) as f32;
+                let lines = note_lines(room, &mut |s| w.width(s));
+                assert!(lines.join(" ") == NOT_SECURE && lines.iter().all(|l| w.width(l) <= room), "{pw}: {lines:?}");
+                assert!(w.app.ch.page_y() + lines.len() as i32 * note_row(font()) + 2 * MENU_PAD < w.app.ch.ph);
+                w.click();
+                let (mx, my) = (w.app.ch.page_x() + pw / 3, w.app.ch.page_y() + 150);
+                w.point(mx, my);
+                assert!(w.app.ch.note && w.paint() == over, "a click holds it");
+                assert_eq!(w.app.ch.omni.as_ref().map(|o| o.buf.text().to_string()), keys.then(|| String::from("typed")));
+                w.send(input_ev_pack(INPUT_EV_BUTTON, 1));
+                assert!(!w.app.ch.note);
+                // A key does the same.
+                w.app.ch.note = true;
+                w.send(input_ev_pack(INPUT_EV_KEY_DOWN, b'a' as u64));
+                assert!(!w.app.ch.note);
+            }
+        }
+    }
+    // No mark, no note.
+    let mut w = Window::at("https://a.example/", "");
+    w.point(geo(&w.app.ch).omni.0 + FIELD_PAD + 3, w.app.ch.bar_y() + ctl() / 2);
+    assert!(w.app.ch.hot == Hot::Omni);
+}
+
+/// F55: what is typed is seen while it is typed, with the caret: at every width, in both layouts, marked and not, at any zoom.
+#[test]
+fn what_is_typed_is_always_seen() {
+    let long = alloc::format!("{}.com/login", "a-bank-".repeat(8));
+    let mut least = i32::MAX;
+    for (side, from) in [(false, 64), (true, 160)] {
+        for scheme in ["http", "https"] {
+            for rest in ["a.example/", &long] {
+                for zoom in [100, 300] {
+                    for pw in (from..=MAX_W).step_by(8) {
+                        let shot = |typed: &str| {
+                            let mut w = Window::at(&alloc::format!("{scheme}://{rest}"), "");
+                            if side {
+                                w.app.ch.layout = TabLayout::Side;
+                            }
+                            w.app.ch.zoom = zoom;
+                            w.app.ch.pw = pw;
+                            refit(&mut w.app);
+                            w.app.ch.focus_omni();
+                            w.app.ch.omni.as_mut().unwrap().buf.insert(typed);
+                            let px = w.paint();
+                            let g = geo(&w.app.ch);
+                            let (x0, x1) = (g.omni.0 + w.app.ch.field_x(), g.omni.0 + g.omni.1 - FIELD_PAD);
+                            assert!(g.omni.0 >= w.app.ch.page_x() && g.omni.0 + g.omni.1 <= pw);
+                            // The text's own place in the field.
+                            let by = w.app.ch.bar_y();
+                            let text: Vec<u32> = (by + 5..by + ctl() - 5).flat_map(|y| (x0..=x1).map(move |x| (x, y))).map(|(x, y)| px[(y * MAX_W + x) as usize]).collect();
+                            (text, x1 - x0, w.app.ch.mark(), w.width(typed))
+                        };
+                        let what = alloc::format!("side={side} {scheme}://{rest} zoom={zoom} {pw}");
+                        let (a, room, mark, _) = shot("bank.com/ab");
+                        let (b, _, _, _) = shot("bank.com/xy");
+                        let caret = 0xff00_0000 | skin().accent;
+                        assert!(a != b && a.contains(&caret) && b.contains(&caret), "{what}");
+                        // Three letters and the caret at the least, and the mark wherever the window can be made this narrow.
+                        let (_, _, _, three) = shot("abc");
+                        assert!(room as f32 > three + 2.0, "{what}: {room} for {three}");
+                        assert_eq!(mark, scheme == "http" && (pw >= 160 || mark), "{what}");
+                        if pw >= 160 {
+                            least = least.min(room);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("the least room for typed text from 160 px up: {least} px");
+}

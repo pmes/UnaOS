@@ -42,8 +42,9 @@
 //    https request is one connection with `Connection: close`.
 //
 // SECURITY POLICY (SR86 AETHERORIGIN). Its CORS / CSP / mixed-content / SRI / Referrer modules live in
-// handlers/aether/src/security (std, host-only); they police subresource fetches and script, which this program does
-// not make. The parts of SR86 that live in the shared cores ARE the ones used: the RFC 6265bis jar (cookie.rs) and the
+// handlers/aether/src/security (std, host-only) and are not linked here. This program runs no script and fetches two kinds of
+// sub-resource, pictures and the page's icon; main.rs `subresource` decides for both, and its rule is [`fetch_secure`]
+// (FONTSIZE, SR10610): what a page that came over `https` holds is asked for over `https` or not at all. The parts of SR86 that live in the shared cores ARE the ones used: the RFC 6265bis jar (cookie.rs) and the
 // redirect credential rule (redirect.rs). Nothing is re-implemented here, so there is no second switch.
 //
 // WIRE, one line per navigation:
@@ -80,6 +81,10 @@ use crate::Line;
 mod fetchseq;
 use fetchseq::{fail, Fail, Gate, Session};
 pub use fetchseq::is_net_scheme;
+/// The host's test has no network: a list of answers stands for it, and the requests are written down.
+#[cfg(test)]
+#[path = "../../../../handlers/aether/tests/elf_chrome/stand.rs"]
+pub mod stand;
 
 /// The per-origin HTTP/1.1 connection cap: http_core's shared `MAX_H1_PER_ORIGIN` (NETDEBT SR97), the SAME constant
 /// the host transport's pool reads (NETDEBT2 SR113) — never a copy.
@@ -226,6 +231,8 @@ struct Req {
 struct Elf<'a> {
     tls: &'a mut Option<vein_ring3::TlsSetup>,
     jar: &'a mut CookieJar,
+    /// FONTSIZE (SR10610): no hop of this fetch leaves `https` ([`fetch_secure`]).
+    secure: bool,
 }
 
 impl fetchseq::Io for Elf<'_> {
@@ -328,23 +335,53 @@ impl fetchseq::Io for Elf<'_> {
     }
 
     fn next_hop(&mut self, r: &Resp, url: &Url) -> Option<Result<Url, ()>> {
-        redirect::next_hop(r.status, "GET", url, r.headers.get("location")).map(|h| h.map(|h| h.url).map_err(|_| ()))
+        let next = redirect::next_hop(r.status, "GET", url, r.headers.get("location"))?.map(|h| h.url).map_err(|_| ());
+        if !self.secure {
+            return Some(next);
+        }
+        // The `http` twin of the address that sent it there would come back to it.
+        Some(next.and_then(upgraded).and_then(|n| if n.serialize(true) == url.serialize(true) { Err(()) } else { Ok(n) }))
     }
 }
 
 // ---- the navigation ---------------------------------------------------------------------------------------
 
+/// FONTSIZE (SR10610): `u` over `https`: the same host, path and query, and the same port when it names one.
+fn upgraded(mut u: Url) -> Result<Url, ()> {
+    if u.scheme() == "http" {
+        u.set_protocol("https");
+    }
+    if u.scheme() == "https" { Ok(u) } else { Err(()) }
+}
+
+/// FONTSIZE (SR10610): [`fetch`] for what a page that came over `https` holds: an `http` address, the first or one it is sent on to,
+/// is asked for over `https`, and what does not answer there fails. No request is made over `http`.
+pub fn fetch_secure(url: &str) -> Result<(Vec<u8>, String), i64> {
+    let u = Url::parse(url).map_err(|_| ()).and_then(upgraded).map_err(|_| una_abi::EINVAL)?;
+    fetch_by(&u.serialize(false), true)
+}
+
 /// Fetch `url` (an absolute http/https URL) as a top-level navigation: `(body, final URL)` — the final URL without
 /// its fragment is the page's path (its relative hrefs resolve against it) — or the failure's code. Writes the
 /// `:: AETHER: net` line either way.
 pub fn fetch(url: &str) -> Result<(Vec<u8>, String), i64> {
+    fetch_by(url, false)
+}
+
+fn fetch_by(url: &str, secure: bool) -> Result<(Vec<u8>, String), i64> {
     let t0 = now_ms();
     DEADLINE.store(t0 + FETCH_MS, Ordering::Relaxed);
     vein_ring3::net::set_tick(Some(tick));
     let n = state();
-    let mut io = Elf { tls: &mut n.tls, jar: &mut n.jar };
+    let mut io = Elf { tls: &mut n.tls, jar: &mut n.jar, secure };
     // AETHERLIB (SR193): the model sequences the hops; the values below are the ones this line always read.
-    let fetchseq::Nav { cur, out, hops, last } = fetchseq::navigate(&mut io, &mut n.seq, url);
+    let fetchseq::Nav { cur, out, hops, last } = {
+        #[cfg(not(test))]
+        let nav = fetchseq::navigate(&mut io, &mut n.seq, url);
+        #[cfg(test)]
+        let nav = stand::navigate(&mut io, url);
+        nav
+    };
     n.ctype = out.as_ref().ok().and_then(|r| r.headers.get("content-type")).map(String::from); // PDF4KERNEL (B999)
     // Undo the content codings (gzip/deflate/br; any other is a named refusal).
     let mut coding: &[u8] = b"identity";
