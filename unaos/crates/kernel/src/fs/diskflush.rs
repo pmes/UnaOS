@@ -152,6 +152,13 @@ pub fn selftest() {
         pass &= ok;
     };
     let mut ssd = 0;
+    // The tests before this one may have reset a disk: its callers have then heard of it.
+    for w in fat::live_sources().into_iter().map(Which::Of).chain([Which::Root, Which::All]) {
+        let _ = run(w);
+    }
+    let mut seen = mark(Which::All).wrapping_sub(1);
+    let told = run_since(Which::All, &mut seen) == Err(Failed::Io) && run_since(Which::All, &mut seen).is_ok();
+    note("loss_told_once", told);
     #[cfg(any(feature = "ahciroot", feature = "nvme"))]
     for src in fat::live_sources() {
         let name = match src {

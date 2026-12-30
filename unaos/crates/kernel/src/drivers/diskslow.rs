@@ -11,7 +11,7 @@
 
 use super::diskcmd::inject;
 use crate::drivers::block::{self, BlockError, BlockHandle};
-use core::sync::atomic::{AtomicU64, AtomicU8, Ordering::*};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::*};
 
 struct Disk {
     name: &'static str,
@@ -60,35 +60,31 @@ fn other(_: usize) {
     OTHER.store(match r { Ok(()) => 1, Err(BlockError::Busy) => 2, Err(_) => 3 }, Release);
 }
 
-/// The program that holds the disk for [`HOG_MS`]: 1 = it has begun, 2 = it is done.
-static HOG: AtomicU8 = AtomicU8::new(0);
+/// The program that holds the disk for [`HOG_MS`] is done.
+static HOG_DONE: AtomicBool = AtomicBool::new(false);
 
 fn hog(_: usize) {
     let read = crate::arch::without_interrupts(|| *OTHER_READ.lock());
     let mut b = [0u8; 4096];
-    inject::slow(HOG_MS, || {
-        HOG.store(1, Release);
-        read.map(|f| f(&mut b))
-    });
-    HOG.store(2, Release);
+    inject::slow(HOG_MS, || read.map(|f| f(&mut b)));
+    HOG_DONE.store(true, Release);
 }
 
 /// Run `f` while another program holds the disk. `None`: one core only.
 fn hogged(d: &Disk, f: impl FnOnce() -> bool) -> Option<bool> {
     let c = super::diskcmd::another_core(crate::arch::percpu::this_cpu().cpu_index as usize)?;
-    HOG.store(0, Release);
+    HOG_DONE.store(false, Release);
     crate::arch::without_interrupts(|| *OTHER_READ.lock() = Some(d.read));
     crate::arch::sched::spawn("disksick-hog", hog, 0, c, crate::arch::sched::PRIO_NORMAL);
-    let until = |v: u8| {
+    let until = |ready: &dyn Fn() -> bool| {
         let t = crate::arch::ms();
-        while HOG.load(Acquire) < v && crate::arch::ms().saturating_sub(t) < 10_000 {
+        while !ready() && crate::arch::ms().saturating_sub(t) < 10_000 {
             crate::arch::sched::sleep_ms(20);
         }
     };
-    until(1);
-    crate::arch::sched::sleep_ms(200);
+    until(&super::diskcmd::stuck); // it has the disk
     let r = f();
-    until(2);
+    until(&|| HOG_DONE.load(Acquire));
     Some(r)
 }
 
@@ -263,7 +259,11 @@ fn sick_legs(d: &Disk) {
         None => "skip",
         Some(src) => {
             use crate::fs::fat::replace::barrier_leg;
-            match (hogged(d, || barrier_leg(src, false)), hogged(d, || barrier_leg(src, true))) {
+            let waits = || {
+                let (ok, ms) = ms_of(|| barrier_leg(src, true));
+                ok && ms > 1_500 // longer than one try of the driver's
+            };
+            match (hogged(d, || barrier_leg(src, false)), hogged(d, waits)) {
                 (Some(true), Some(true)) => "busy-then-waits",
                 (None, _) | (_, None) => "skip(one-core)",
                 _ => "FAIL",
