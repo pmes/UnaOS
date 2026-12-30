@@ -1,8 +1,8 @@
 //! M1 — the tokenizer (§13.2.5) against html5lib-tests `tokenizer/*.test` (fetched at test time, see vectors.txt).
 //!
-//! Suite `tok` (pin 9329e64, processing instructions OFF — what shipping Chromium does) and suite `tok-pi` (pin
-//! c777c40, the 2026 spec's processing-instruction states ON). Output tokens are compared exactly (character
-//! tokens coalesced, attributes as a map); parse-error codes/positions are not compared (not recorded).
+//! The suite is run twice: with processing instructions ON (the 2026 spec, which the suite is written to), and OFF
+//! (what shipping Chromium and Aether do) over the tests that hold no `<?`. Output tokens are compared exactly
+//! (character tokens coalesced, attributes as a map); parse-error codes/positions are not compared (not recorded).
 //! Tests whose input or output holds a lone UTF-16 surrogate cannot be expressed as a Rust `&str` and are
 //! counted separately as "unrepresentable".
 
@@ -117,8 +117,8 @@ fn render_expected(out: &[Json], dbl: bool) -> Option<Vec<String>> {
     Some(v)
 }
 
-fn run_suite(suite: &str, pi: bool) -> Option<(usize, usize, usize)> {
-    let files = vectors(suite);
+fn run_suite(pi: bool) -> Option<(usize, usize, usize)> {
+    let (files, suite) = (vectors("tok"), if pi { "PI on" } else { "PI off" });
     let (mut pass, mut total, mut unrep) = (0, 0, 0);
     for (url, sha) in &files {
         let Some(text) = fetch(url, sha) else { return None };
@@ -149,6 +149,9 @@ fn run_suite(suite: &str, pi: bool) -> Option<(usize, usize, usize)> {
                     fu += 1;
                     continue;
                 };
+                if !pi && input.contains("<?") {
+                    continue;
+                }
                 ft += 1;
                 let mut tz = Tokenizer::from_str(&input, TokenizerOpts { processing_instructions: pi });
                 tz.state = state_of(st);
@@ -183,13 +186,20 @@ fn run_suite(suite: &str, pi: bool) -> Option<(usize, usize, usize)> {
 
 #[test]
 fn html5lib_tokenizer_pi_off() {
-    let Some((pass, total, _)) = run_suite("tok", false) else { return };
+    let Some((pass, total, _)) = run_suite(false) else { return };
     assert_eq!(pass, total, "tokenizer vectors (PI off) must all pass");
+}
+
+/// PI off, `<?` opens a bogus comment that holds the `?` (§13.2.5.6 before 2026).
+#[test]
+fn pi_off_is_a_bogus_comment() {
+    let mut tz = Tokenizer::from_str("<?xml version='1'?><?>", TokenizerOpts { processing_instructions: false });
+    assert_eq!(render_ours(&[tz.next_token(), tz.next_token()]), ["Comment|?xml version='1'?", "Comment|?"]);
 }
 
 #[test]
 fn html5lib_tokenizer_pi_on() {
-    let Some((pass, total, _)) = run_suite("tok-pi", true) else { return };
+    let Some((pass, total, _)) = run_suite(true) else { return };
     assert_eq!(pass, total, "tokenizer vectors (PI on, 2026 spec) must all pass");
 }
 

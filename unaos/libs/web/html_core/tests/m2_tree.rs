@@ -1,5 +1,6 @@
-//! M2 — tree construction (§13.2.6) + the arena DOM against html5lib-tests `tree-construction/*.dat` (pin
-//! 9329e64, fetched at test time, see vectors.txt). The parser runs with scripting DISABLED: tests marked
+//! M2 — tree construction (§13.2.6) + the arena DOM against the html5lib tree tests, which live in
+//! web-platform-tests `html/syntax/parsing/resources/*.dat` (fetched at test time, see vectors.txt). Run with
+//! processing instructions ON, then OFF over the tests that hold no `<?`. The parser runs with scripting DISABLED: tests marked
 //! `#script-on` are skipped (counted), unmarked and `#script-off` tests run. Comparison is the html5lib dump
 //! format, exact. Parse errors are not compared.
 
@@ -9,8 +10,8 @@ use common::{fetch, file_name, parse_dat, vectors, DatTest};
 use html_core::serialize::html5lib_dump;
 use html_core::{parse_document, parse_fragment, Document, Namespace, ParseOpts, QuirksMode};
 
-pub fn run_one(t: &DatTest) -> String {
-    let opts = ParseOpts::default();
+pub fn run_one(t: &DatTest, pi: bool) -> String {
+    let opts = ParseOpts { processing_instructions: pi, ..ParseOpts::default() };
     match &t.fragment {
         None => {
             let doc = parse_document(&t.data, opts);
@@ -43,14 +44,19 @@ fn html5lib_tree_construction() {
                 fs += 1;
                 continue;
             }
-            ft += 1;
-            let got = std::panic::catch_unwind(|| run_one(t)).unwrap_or_else(|_| String::from("<PANIC>"));
             let want = t.document.trim_end_matches('\n');
-            if got.trim_end_matches('\n') == want {
-                fp += 1;
-            } else {
+            for pi in [true, false] {
+                if !pi && t.data.contains("<?") {
+                    continue;
+                }
+                ft += 1;
+                let got = std::panic::catch_unwind(|| run_one(t, pi)).unwrap_or_else(|_| String::from("<PANIC>"));
+                if got.trim_end_matches('\n') == want {
+                    fp += 1;
+                    continue;
+                }
                 all_fails.push(format!(
-                    "{fname}#{i} data={:?} ctx={:?}\n--- want\n{want}\n--- got\n{}",
+                    "{fname}#{i} pi={pi} data={:?} ctx={:?}\n--- want\n{want}\n--- got\n{}",
                     t.data,
                     t.fragment,
                     got.trim_end_matches('\n')

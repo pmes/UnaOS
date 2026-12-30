@@ -277,7 +277,7 @@ fn dump_node(doc: &Document, n: NodeId, depth: usize, out: &mut String, todo: &m
             out.push_str(target);
             out.push(' ');
             out.push_str(data);
-            out.push_str(">\n");
+            out.push_str("?>\n");
         }
         NodeData::Text(t) => {
             out.push('"');

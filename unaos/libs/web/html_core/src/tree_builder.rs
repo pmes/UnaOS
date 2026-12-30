@@ -532,6 +532,10 @@ impl TreeBuilder {
     fn template_in_stack(&self) -> bool {
         self.open_templates > 0
     }
+    /// "Parsing template contents" (§13.2.4.4): the form element pointer is not used there.
+    fn in_template_contents(&self) -> bool {
+        self.template_in_stack() || self.context.is_some_and(|c| self.is_html(c, "template"))
+    }
 
     fn has_flag(&self, n: NodeId, f: u8) -> bool {
         self.flags.get(n.0).is_some_and(|x| x & f != 0)
@@ -1993,7 +1997,7 @@ impl TreeBuilder {
                 self.frameset_ok = false;
             }
             "form" => {
-                let in_template = self.template_in_stack();
+                let in_template = self.in_template_contents();
                 if self.form.is_some() && !in_template {
                     return Res::Done;
                 }
@@ -2227,7 +2231,7 @@ impl TreeBuilder {
                 }
             }
             "form" => {
-                if !self.template_in_stack() {
+                if !self.in_template_contents() {
                     let node = self.form.take();
                     match node {
                         Some(n) if self.node_in_scope(n) => {
@@ -2400,11 +2404,14 @@ impl TreeBuilder {
                     Res::Done
                 }
                 "form" => {
-                    if self.form.is_some() || self.template_in_stack() {
+                    let in_template = self.in_template_contents();
+                    if self.form.is_some() && !in_template {
                         return Res::Done;
                     }
                     let el = self.insert_html(&t);
-                    self.form = Some(el);
+                    if !in_template {
+                        self.form = Some(el);
+                    }
                     self.pop();
                     Res::Done
                 }

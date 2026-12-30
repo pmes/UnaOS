@@ -275,7 +275,8 @@ pub struct DatTest {
 /// Split a .dat file into tests.
 pub fn parse_dat(text: &str) -> Vec<DatTest> {
     let mut out = Vec::new();
-    let body = text.strip_prefix("#data\n").unwrap_or(text);
+    // A `#description` belongs to the test after it: before the first `#data`, or at the end of the block before.
+    let body = text.split_once("#data\n").map_or(text, |(_, b)| b);
     for block in body.split("\n#data\n") {
         let mut data = String::new();
         let mut fragment = None;
@@ -286,6 +287,9 @@ pub fn parse_dat(text: &str) -> Vec<DatTest> {
             let header = line.trim_end_matches('\n');
             let is_header = section != "document"
                 && matches!(header, "#errors" | "#new-errors" | "#document-fragment" | "#script-off" | "#script-on" | "#document");
+            if section == "document" && header == "#description" {
+                break;
+            }
             if is_header {
                 section = header.trim_start_matches('#');
                 match section {
