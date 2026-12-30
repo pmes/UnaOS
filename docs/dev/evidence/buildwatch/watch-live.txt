@@ -1,0 +1,15 @@
+# this arroyo, its check) arm cut to one real step and a sleep: ./arroyo check > demo.log 2>&1
+
+# while it runs, in a tree with no view built: ./arroyo watch --once
+Builds   1 running in this tree
+check          exec-buildwatch          2b57e988  running        [##------] 1 of 3 steps   2 s            since 00:11         in long-step
+    live log: /home/pmes/src/github.com/pmes/exec/scratch/buildwatch/r7/demo.log
+This is the short form. The full view will be built when no build is running in this tree.
+rc=0
+
+# the same, with the view built
+Builds   1 running now, 1 went wrong today
+check          exec-buildwatch          2b57e988  running        [##------] 1 of 3 steps   1 s            since 00:11         in long-step
+    live log: /home/pmes/src/github.com/pmes/exec/scratch/buildwatch/r7/demo.log
+check          exec-buildwatch          2b57e988  stopped        [##------] 1 of 3 steps   2 s            ended 00:11         it was in long-step
+rc=0

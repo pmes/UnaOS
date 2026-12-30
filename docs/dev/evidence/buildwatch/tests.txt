@@ -1,4 +1,4 @@
-$ cargo test --offline --locked -p aule_core -p aule-watch -- --nocapture (summary lines)
+$ cargo test --offline --locked -p aule_core -p aule-watch (summary lines)
      Running unittests src/main.rs (target/debug/build/aule-watch/a414b438a8003802/out/aule_watch-a414b438a8003802)
 test reader::tests::a_zone_is_read ... ok
 test term::tests::keys_are_told_apart ... ok
@@ -17,50 +17,54 @@ test a_verb_whose_parts_are_not_recorded_is_never_passed ... ok
 test a_process_a_step_leaves_behind_is_heard_and_does_not_hold_the_build ... ok
 test an_exec_goes_on_with_its_run_and_a_nested_arroyo_does_not_end_it ... ok
 test no_run_for_an_unknown_verb_and_only_old_runs_are_tidied ... ok
+test the_view_is_built_only_when_it_must_be_and_never_beside_a_build ... ok
 test a_boot_verb_keeps_its_serial_log_and_counts_its_skipped_lines ... ok
+test a_serial_log_that_nothing_opened_is_not_there ... ok
 test a_killed_run_is_stopped_or_died_and_never_passed ... ok
 test turned_off_it_is_as_if_it_were_not_there ... ok
 test a_disk_that_fills_in_the_middle_of_a_step_costs_it_nothing ... ok
+test the_short_form_says_what_the_program_says ... ok
 test a_reader_that_goes_away_ends_the_step ... ok
 test two_runs_never_share_a_log_or_an_id ... ok
 test what_a_run_does_is_the_same_with_and_without_its_record ... ok
-test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.62s
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.71s
      Running unittests src/lib.rs (target/debug/build/aule_core/b5527bbde87e6f43/out/aule_core-b5527bbde87e6f43)
 test tests::a_clock_that_was_set_back_hurts_nothing ... ok
 test tests::a_log_is_a_plain_name ... ok
+test tests::a_line_still_being_written_is_no_damage_until_the_run_is_over ... ok
 test tests::a_log_that_starts_over_is_replaced_or_goes_away ... ok
 test tests::a_record_that_may_not_be_read_is_said ... ok
-test tests::a_line_still_being_written_is_no_damage_until_the_run_is_over ... ok
-test tests::another_form_is_not_read ... ok
 test tests::a_second_try_counts_and_the_first_is_kept ... ok
-test tests::every_state_has_a_word_of_its_own_and_every_key_a_row ... ok
 test tests::a_run_that_ends_between_two_looks_is_not_called_dead ... ok
-test tests::any_line_lost_or_spoiled_is_not_passed ... ok
-test tests::a_running_step_says_how_long_and_whether_it_is_quiet ... ok
+test tests::another_form_is_not_read ... ok
+test tests::every_state_has_a_word_of_its_own_and_every_key_a_row ... ok
 test tests::a_run_shows_its_red_first_and_not_run_beside_passed_and_failed ... ok
 test tests::nothing_harmful_is_left_in_a_text ... ok
-test tests::last_time_is_of_a_run_like_this_one ... ok
-test tests::it_follows_and_stops_when_one_scrolls_up ... ok
-test tests::passed_is_every_planned_step_passed_and_said_so ... ok
+test tests::any_line_lost_or_spoiled_is_not_passed ... ok
+test tests::a_running_step_says_how_long_and_whether_it_is_quiet ... ok
 test tests::a_step_shows_its_own_part_of_a_file ... ok
-test tests::times_and_days_read_well ... ok
 test tests::a_run_says_why_it_failed_and_what_is_missing ... ok
-test tests::without_an_end_the_process_decides ... ok
-test tests::two_runs_in_one_worktree_are_two_rows ... ok
-test tests::each_state_has_its_row ... ok
-test tests::the_colour_is_never_the_only_sign ... ok
 test tests::running_builds_come_first_then_todays_bad_ones_then_the_newest ... ok
+test tests::each_state_has_its_row ... ok
 test tests::every_fault_pattern_of_arroyo_marks_a_line ... ok
-test tests::unknown_kinds_and_keys_are_passed_over_and_damaged_lines_counted ... ok
 test tests::nothing_yet_and_every_refusal_have_a_sentence ... ok
+test tests::every_build_that_runs_or_failed_says_where_its_log_is ... ok
+test tests::times_and_days_read_well ... ok
+test tests::passed_is_every_planned_step_passed_and_said_so ... ok
+test tests::it_follows_and_stops_when_one_scrolls_up ... ok
+test tests::two_runs_in_one_worktree_are_two_rows ... ok
+test tests::the_colour_is_never_the_only_sign ... ok
+test tests::last_time_is_of_a_run_like_this_one ... ok
+test tests::without_an_end_the_process_decides ... ok
+test tests::unknown_kinds_and_keys_are_passed_over_and_damaged_lines_counted ... ok
 test tests::a_record_cut_at_any_byte_is_not_passed ... ok
 test tests::too_many_runs_are_said_to_be_too_many ... ok
 test tests::red_lines_are_gone_to_in_order ... ok
-test tests::no_line_is_read_more_than_a_few_times ... ok
 test tests::a_long_record_is_read_at_both_ends_and_never_passed ... ok
+test tests::no_line_is_read_more_than_a_few_times ... ok
 test tests::a_huge_number_of_steps_is_bounded ... ok
 test tests::no_record_can_panic_or_reach_the_screen_unclean ... ok
 test tests::one_endless_line_and_noise_are_bounded ... ok
 test tests::a_long_log_opens_at_its_end_and_is_read_in_bounded_turns ... ok
-test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.31s
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.16s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
