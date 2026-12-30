@@ -1,16 +1,52 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! BUDGETCORE (LEDGER SR10636): what one reader of a stranger's file may make, hold and do. The file is attacker-shaped, so
-//! no number read from it sizes a buffer or a loop before it is held to the caller's [`Budget`], by a [`Meter`]. Past it the
-//! answer is a [`Refused`], which says which limit, so a face can tell a person the truth.
+//! BUDGETCORE (LEDGER SR10636, SR10637): what one reader of a stranger's file may make, hold and do. The file is
+//! attacker-shaped, so no number read from it sizes a buffer or a loop before it is held to the caller's [`Budget`], by a
+//! [`Meter`]. Past it the answer is a [`Refused`], which says which limit.
 //!
-//! THERE IS NO DEFAULT. Every caller states its room: the kernel and a ring-3 program with a live heap ([`Budget::of_live`], or
-//! a [`Live`] of their own), a host program with `Budget::for_host` (the `std` feature).
+//! THERE IS NO DEFAULT. Every caller states its room: the kernel and a ring-3 program with a [`Live`] heap of their own, a
+//! host program with `Budget::for_host` (the `std` feature).
 //!
-//! THE UNIT OF WORK is one nanosecond of an optimised x86_64 host build on one desktop core, vector instructions allowed.
-//! Each core measures its costs in it and rounds up. A soft-float kernel build takes several times as long for the same count: a
-//! caller that means a time multiplies, and a core never states a second unit.
+//! THE UNIT OF WORK IS A COUNT, NOT A TIME. One unit is one basic step on one item: one sample, coefficient or decoded
+//! symbol is read, has one addition, multiplication, comparison or table look-up done to it, and is written; or eight plain
+//! bytes are cleared or copied. A core states what each of its pieces counts (a macroblock, a filtered block, a byte in) as
+//! constants, its dearest tools assumed. They are fixed: a faster or slower build does not change them, so a file is refused
+//! alike on every machine. How many units a machine does in a second is that machine's own measure. A caller that means a
+//! time has a clock and [`Budget::stop`].
+//!
+//! THE STOP RULE. A reader asks [`Meter::charge`] at least every [`STEP`] units, so whoever stops it is answered soon. A loop
+//! over rows or blocks takes them from [`Meter::steps`], which has each paid for before it is handed out. A buffer made is
+//! one step however long it is. Each core tests [`Meter::widest`].
+//!
+//! HOW A READER USES IT:
+//!
+//! ```
+//! use budget_core::{Budget, Meter, Refused};
+//!
+//! const ROW: u64 = 3; // units a sample
+//!
+//! fn read(m: &Meter, file: &[u8]) -> Result<Vec<u8>, Refused> {
+//!     m.begin()?;                                       // a new call: its work is counted from nothing
+//!     let (w, h) = (file[0] as usize, file[1] as usize);
+//!     m.pixels((w * h) as u64)?;                        // the picture is allowed at all
+//!     m.hold_total((w * h + w) as u64)?;                // early: all it will hold, before any of it is made
+//!     let mut line = m.filled(w, 0u8)?;                 // each buffer asks too, whatever was held
+//!     let mut out = m.room(w * h)?;
+//!     for y in m.steps(h, w as u64 * ROW) {             // a row is paid for before it is done
+//!         line.fill(file[2] ^ y? as u8);
+//!         out.extend_from_slice(&line);
+//!     }
+//!     m.give_back(line);                                // a buffer that goes before the call ends
+//!     m.release_to(out.capacity() as u64);              // the end: what is still held
+//!     Ok(out)
+//! }
+//!
+//! let m = Meter::new(Budget::new(1 << 16, 1 << 20, 1 << 20));
+//! assert_eq!(read(&m, &[4, 2, 9]).unwrap(), [9, 9, 9, 9, 8, 8, 8, 8]);
+//! let small = Meter::new(Budget::new(1 << 16, 7, 1 << 20));
+//! assert_eq!(read(&small, &[4, 2, 9]), Err(Refused::Bytes));
+//! ```
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -23,7 +59,8 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-const MIB: u64 = 1 << 20;
+/// The most units between two asks.
+pub const STEP: u64 = 10_000_000;
 
 /// The most one reader may make, hold and do.
 #[derive(Clone, Copy, Debug)]
@@ -50,7 +87,7 @@ pub struct Live {
 }
 
 /// One room several readers share: each [`Meter`] draws what its reader holds, and gives it back when the reader holds less
-/// or is dropped. Counted bytes, so nobody is promised what another has.
+/// or is dropped; anything else held is a [`Held`]. Counted bytes, so nobody is promised what another has.
 #[derive(Debug, Default)]
 pub struct Account {
     size: AtomicU64,
@@ -63,9 +100,17 @@ impl Account {
         Account { size: AtomicU64::new(0), out: AtomicU64::new(0) }
     }
 
-    /// `left` bytes may be drawn from now on, beside what is out already.
+    /// `left` bytes may be drawn from now on, beside what is out already. For a heap that says what it has left.
     pub fn refill(&self, left: u64) {
-        self.size.store(self.out.load(Relaxed).saturating_add(left), Relaxed);
+        self.size.store(self.out().saturating_add(left), Relaxed);
+    }
+
+    /// [`refill`](Self::refill), but only while nothing is out. For a host, whose free memory still counts what was drawn
+    /// and not yet written to.
+    pub fn refill_idle(&self, left: u64) {
+        if self.out() == 0 {
+            self.size.store(left, Relaxed);
+        }
     }
 
     /// Bytes drawn and not given back.
@@ -77,70 +122,64 @@ impl Account {
         self.size.load(Relaxed).saturating_sub(self.out())
     }
 
+    /// `n` bytes for something no [`Meter`] counts, until the guard is dropped. `None`: they are not there.
+    pub fn hold(&'static self, n: u64) -> Option<Held> {
+        self.draw(n).then(|| Held { n, of: self })
+    }
+
     /// `n` bytes drawn, or none.
-    pub fn draw(&self, n: u64) -> bool {
+    fn draw(&self, n: u64) -> bool {
         let size = self.size.load(Relaxed);
         self.out.try_update(Relaxed, Relaxed, |o| o.checked_add(n).filter(|&t| t <= size)).is_ok()
     }
 
-    pub fn give(&self, n: u64) {
-        let _ = self.out.try_update(Relaxed, Relaxed, |o| Some(o.saturating_sub(n)));
+    fn give(&self, n: u64) {
+        let was = self.out.fetch_sub(n, Relaxed);
+        debug_assert!(was >= n, "more given back than was drawn");
     }
 }
 
-/// What a machine keeps free and the most one still takes: a heap of 256 MiB, or (aarch64) of 48.
-const KEEP: u64 = if cfg!(target_arch = "aarch64") { 16 * MIB } else { 64 * MIB };
-const CAP: u64 = if cfg!(target_arch = "aarch64") { 16 * MIB } else { 128 * MIB };
+/// Bytes of an [`Account`], given back when it is dropped.
+#[derive(Debug)]
+pub struct Held {
+    n: u64,
+    of: &'static Account,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.of.give(self.n);
+    }
+}
 
 impl Budget {
-    /// The work of a kernel's still, and of one step of its animation (within the desktop's own pass).
-    pub const STILL_WORK: u64 = 3 << 29;
-    pub const STEP_WORK: u64 = 1 << 27;
-    /// The pixels of an animation a kernel plays: 1920 x 1088 and a little.
-    pub const STEP_PIXELS: u64 = 1 << 21;
-
-    /// All three limits, and no live heap.
+    /// All three limits; no live heap and nobody to stop it.
     pub const fn new(max_pixels: u64, max_bytes: u64, max_work: u64) -> Budget {
         Budget { max_pixels, max_bytes, max_work, live: None, stop: None }
     }
 
-    /// `n` bytes of a kernel's still: the output may be all of them, at four bytes a pixel.
-    pub const fn of_bytes(n: u64) -> Budget {
-        Self::new(n / 4, n, Self::STILL_WORK)
-    }
-
-    /// Of `free` bytes: half, or what is over `keep`, or `cap`, the least of them.
-    pub const fn of_free(free: u64, keep: u64, cap: u64) -> Budget {
+    /// A still out of a heap with `free` bytes free: half of them, or what is over `keep`, or `cap`, the least of them; four
+    /// bytes a pixel of output. The caller's own policy says `keep`, `cap` and `max_work`.
+    pub const fn of_free(free: u64, keep: u64, cap: u64, max_work: u64) -> Budget {
         let over = free.saturating_sub(keep);
         let n = if over < free / 2 { over } else { free / 2 };
-        Self::of_bytes(if n > cap { cap } else { n })
-    }
-
-    /// A kernel's, its heap having `free` bytes free: [`of_free`](Self::of_free) with 64 MiB kept and 128 at most, on
-    /// aarch64 16 and 16.
-    pub const fn of_heap(free: usize) -> Budget {
-        Self::of_free(free as u64, KEEP, CAP)
-    }
-
-    /// [`of_heap`](Self::of_heap) of what `free` answers now, and asked again at each allocation: what is kept stays free
-    /// though others take from the heap meanwhile.
-    pub fn of_live(free: fn() -> usize) -> Budget {
-        Self::of_heap(free()).with_live(Live { free, keep: KEEP, account: None })
+        let n = if n > cap { cap } else { n };
+        Self::new(n / 4, n, max_work)
     }
 
     /// A host's, `available` bytes of memory being free: half of them, 12 GiB at most; 2^28 pixels; and the work of the
-    /// dearest single unit any film core here takes four times over (AV1's: its `limits.rs`).
+    /// dearest single unit any film core here takes four times over (AV1's: its `limits.rs`). A caller that knows the size
+    /// of its picture states less work.
     pub const fn for_host_of(available: u64) -> Budget {
         let half = available / 2;
         Self::new(1 << 28, if half > 12 << 30 { 12 << 30 } else { half }, 5 << 35)
     }
 
-    /// [`for_host_of`](Self::for_host_of) what the machine says is available now, or 8 GiB where it cannot be asked.
+    /// [`for_host_of`](Self::for_host_of) what the machine says is available now (a container's own limit counts), or 2 GiB
+    /// where it cannot be asked.
     #[cfg(feature = "std")]
     pub fn for_host() -> Budget {
-        let said = std::fs::read_to_string("/proc/meminfo").ok();
-        let kib = said.as_deref().and_then(|s| s.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()));
-        Self::for_host_of(kib.map_or(8 << 30, |k| k.saturating_mul(1024)))
+        Self::for_host_of(host::available().unwrap_or(2 << 30))
     }
 
     pub const fn with_pixels(self, max_pixels: u64) -> Budget {
@@ -163,26 +202,43 @@ impl Budget {
         Budget { stop: Some(stop), ..self }
     }
 
-    /// For an animation the desktop's own pass steps: a screen's pixels, and little work a step.
-    pub fn stepped(self) -> Budget {
-        Budget { max_pixels: self.max_pixels.min(Self::STEP_PIXELS), max_work: self.max_work.min(Self::STEP_WORK), ..self }
-    }
-
     /// This one with `n` bytes held by something else.
     pub fn less(self, n: u64) -> Budget {
         self.with_bytes(self.max_bytes.saturating_sub(n))
     }
 }
 
-/// The work of a whole film, held to its length: each packet gets a share, out of an allowance that film time fills. So a
-/// million small packets are bounded as one large one is. A seek a person asked for begins anew ([`Allowance::new`]); one
-/// the program makes for itself does not, or a film could earn work by being late.
+#[cfg(feature = "std")]
+mod host {
+    use std::fs::read_to_string;
+    use std::string::String;
+
+    /// Bytes this process may still take: the machine's, or its control group's if that is less.
+    pub fn available() -> Option<u64> {
+        let machine = meminfo(&read_to_string("/proc/meminfo").ok()?)?;
+        let group = read_to_string("/proc/self/cgroup").ok().and_then(|s| {
+            let dir = String::from("/sys/fs/cgroup") + s.lines().find_map(|l| l.strip_prefix("0::"))?;
+            let of = |f: &str| read_to_string(dir.clone() + f).ok()?.trim().parse::<u64>().ok();
+            Some(of("/memory.max")?.saturating_sub(of("/memory.current")?))
+        });
+        Some(group.map_or(machine, |g| g.min(machine)))
+    }
+
+    pub fn meminfo(s: &str) -> Option<u64> {
+        let kib: u64 = s.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.trim().strip_suffix("kB")?.trim().parse().ok())?;
+        kib.checked_mul(1024)
+    }
+}
+
+/// The work of a whole film, held to the time it plays: each packet gets a share, out of an allowance the caller's clock
+/// fills. So a million small packets are bounded as one large one is. The clock is the player's own, never a time read from
+/// the file, which could say anything. A seek a person asked for begins anew ([`Allowance::new`]).
 #[derive(Clone, Copy, Debug)]
 pub struct Allowance {
     picture: u64,
     left: u64,
-    /// The latest packet time seen, ns.
-    high: Option<i64>,
+    /// The clock at the last packet, ms.
+    at: Option<u64>,
 }
 
 impl Allowance {
@@ -190,26 +246,24 @@ impl Allowance {
     pub const SHARE: u64 = 16;
     /// Shares in hand at the start, and the most kept.
     pub const BURST: u64 = 4;
-    /// Pictures' work a second of film adds.
+    /// Pictures' work a second of the clock adds.
     pub const RATE: u64 = 480;
 
     /// `picture`: the work of one picture of the film's size (each core's `picture_work`).
     pub const fn new(picture: u64) -> Allowance {
-        Allowance { picture, left: Self::most(picture), high: None }
+        Allowance { picture, left: Self::most(picture), at: None }
     }
 
     const fn most(picture: u64) -> u64 {
         picture.saturating_mul(Self::SHARE * Self::BURST)
     }
 
-    /// The work the packet at `pts_ns` may take ([`Budget::max_work`]). Times that go back add nothing.
-    pub fn packet(&mut self, pts_ns: i64) -> u64 {
-        let high = *self.high.get_or_insert(pts_ns);
-        if pts_ns > high {
-            let more = pts_ns.abs_diff(high) as u128 * (self.picture as u128 * Self::RATE as u128) / 1_000_000_000;
-            self.left = self.left.saturating_add(u64::try_from(more).unwrap_or(u64::MAX)).min(Self::most(self.picture));
-            self.high = Some(pts_ns);
-        }
+    /// The work the next packet may take ([`Budget::max_work`]), the caller's clock reading `now_ms`. A clock that goes back
+    /// adds nothing, and counts on from there.
+    pub fn packet(&mut self, now_ms: u64) -> u64 {
+        let gone = now_ms.saturating_sub(self.at.replace(now_ms).unwrap_or(now_ms));
+        let more = (self.picture as u128 * Self::RATE as u128).saturating_mul(gone as u128) / 1_000;
+        self.left = self.left.saturating_add(u64::try_from(more).unwrap_or(u64::MAX)).min(Self::most(self.picture));
         self.left.min(self.picture.saturating_mul(Self::SHARE))
     }
 
@@ -234,63 +288,82 @@ pub enum Refused {
     Stopped,
 }
 
-/// [`Refused::Memory`]'s words.
-pub const NO_MEMORY: &str = "out of memory";
-
 impl Refused {
+    /// For a log, never for a person: a face has its own sentence for each case.
     pub const fn words(self) -> &'static str {
         match self {
             Refused::Pixels => "over the decode budget: pixels",
             Refused::Bytes => "over the decode budget: bytes held",
             Refused::Work => "over the decode budget: work",
-            Refused::Memory => NO_MEMORY,
+            Refused::Memory => "out of memory",
             Refused::Stopped => "stopped by the caller",
         }
     }
-
-    /// The refusal these are the words of.
-    pub fn of(words: &str) -> Option<Refused> {
-        [Refused::Pixels, Refused::Bytes, Refused::Work, Refused::Memory, Refused::Stopped].into_iter().find(|r| r.words() == words)
-    }
 }
 
-/// A [`Budget`] and the running count against it. Every allocation and every piece of work asks it first.
+/// A [`Budget`] and the running count against it. Every buffer and every piece of work asks it first.
+///
+/// Bytes are counted as they are asked for: [`hold_total`](Self::hold_total) sets some aside for buffers to come, a buffer
+/// takes from those, and one past them asks for itself. So the early ask may be left out, or be too low, and nothing is held
+/// that was not allowed. Whatever is freed is counted until [`give_back`](Self::give_back) or
+/// [`release_to`](Self::release_to).
 #[derive(Debug)]
 pub struct Meter {
     budget: Budget,
     spent: Cell<u64>,
     spent_out: Cell<bool>,
-    /// Bytes drawn on the account.
-    drawn: Cell<u64>,
+    widest: Cell<u64>,
+    /// Bytes allowed, and drawn on the account.
+    allowed: Cell<u64>,
+    /// Of those, the bytes of the buffers made.
+    made: Cell<u64>,
+    /// Bytes taken in small pieces since the live heap was last asked.
+    small: Cell<u64>,
 }
 
-/// The same budget and count; what it holds is its own.
+/// The same budget and count of work; what it holds is its own.
 impl Clone for Meter {
     fn clone(&self) -> Meter {
-        Meter { budget: self.budget, spent: self.spent.clone(), spent_out: self.spent_out.clone(), drawn: Cell::new(0) }
+        let m = Meter::new(self.budget);
+        m.spent.set(self.spent.get());
+        m.spent_out.set(self.spent_out.get());
+        m
     }
 }
 
 impl Drop for Meter {
     fn drop(&mut self) {
-        self.held(0);
+        self.release_to(0);
     }
+}
+
+fn size<T>(n: usize) -> u64 {
+    n.saturating_mul(size_of::<T>()) as u64
 }
 
 impl Meter {
     pub fn new(budget: Budget) -> Meter {
-        Meter { budget, spent: Cell::new(0), spent_out: Cell::new(false), drawn: Cell::new(0) }
+        Meter { budget, spent: Cell::new(0), spent_out: Cell::new(false), widest: Cell::new(0), allowed: Cell::new(0), made: Cell::new(0), small: Cell::new(0) }
     }
 
     pub fn budget(&self) -> Budget {
         self.budget
     }
 
-    /// Another budget; one that had run out of work begins again. What is held stays drawn when the account is the same.
+    fn account(&self) -> Option<&'static Account> {
+        self.budget.live.and_then(|l| l.account)
+    }
+
+    /// Another budget; one that had run out of work begins again. What is held stays counted; over another account, it is
+    /// drawn there at the next ask.
     pub fn set(&mut self, budget: Budget) {
-        let account = |b: &Budget| b.live.and_then(|l| l.account).map(core::ptr::from_ref);
-        if account(&self.budget) != account(&budget) {
-            self.held(0);
+        let old = self.account();
+        let held = self.allowed.get();
+        if old.map(core::ptr::from_ref) != budget.live.and_then(|l| l.account).map(core::ptr::from_ref) {
+            if let Some(a) = old {
+                a.give(held);
+            }
+            self.allowed.set(0);
         }
         self.budget = budget;
         self.spent.set(0);
@@ -300,6 +373,11 @@ impl Meter {
     /// The work of the call going on, or of the last one.
     pub fn spent(&self) -> u64 {
         self.spent.get()
+    }
+
+    /// The most units between two asks so far, in every call: a core's test holds it to [`STEP`].
+    pub fn widest(&self) -> u64 {
+        self.widest.get()
     }
 
     fn stopped(&self) -> Result<(), Refused> {
@@ -315,9 +393,27 @@ impl Meter {
         self.stopped()
     }
 
-    /// `n` things at `cost` each are about to be done.
+    /// `n` things at `cost` each are about to be done, before the next ask: [`STEP`] units at most.
     pub fn charge(&self, n: usize, cost: u64) -> Result<(), Refused> {
-        let sum = self.spent.get().saturating_add((n as u64).saturating_mul(cost));
+        let units = (n as u64).saturating_mul(cost);
+        self.count(units)?;
+        self.widest.set(self.widest.get().max(units));
+        Ok(())
+    }
+
+    /// The same for work that is done bit by bit between later asks (the bytes of a packet, read all through its decode):
+    /// no step of its own.
+    pub fn prepay(&self, n: usize, cost: u64) -> Result<(), Refused> {
+        self.count((n as u64).saturating_mul(cost))
+    }
+
+    /// `0..n`, each step paid for (`cost` units) before it is handed out.
+    pub fn steps(&self, n: usize, cost: u64) -> impl Iterator<Item = Result<usize, Refused>> + '_ {
+        (0..n).map(move |i| self.charge(1, cost).map(|()| i))
+    }
+
+    fn count(&self, units: u64) -> Result<(), Refused> {
+        let sum = self.spent.get().saturating_add(units);
         if self.spent_out.get() || sum > self.budget.max_work {
             self.spent_out.set(true);
             return Err(Refused::Work);
@@ -331,193 +427,102 @@ impl Meter {
         if n > self.budget.max_pixels { Err(Refused::Pixels) } else { Ok(()) }
     }
 
-    /// `n` bytes are about to be held, all told: the account is drawn on up to that.
-    pub fn bytes(&self, n: u64) -> Result<(), Refused> {
+    /// `n` bytes ALL TOLD will be held, what is held now among them: asked before the first of them is made, so that a file
+    /// too large is refused early.
+    pub fn hold_total(&self, n: u64) -> Result<(), Refused> {
         if n > self.budget.max_bytes {
             return Err(Refused::Bytes);
         }
-        if let Some(a) = self.budget.live.and_then(|l| l.account)
-            && n > self.drawn.get()
-        {
-            if !a.draw(n - self.drawn.get()) {
+        let more = n.saturating_sub(self.allowed.get());
+        if more > 0 {
+            if self.account().is_some_and(|a| !a.draw(more)) {
                 return Err(Refused::Memory);
             }
-            self.drawn.set(n);
+            self.allowed.set(n);
         }
-        self.held(n);
         Ok(())
     }
 
-    /// No more than `n` bytes are held now: the rest goes back to the account.
-    pub fn held(&self, n: u64) {
-        if let Some(a) = self.budget.live.and_then(|l| l.account)
-            && n < self.drawn.get()
-        {
-            a.give(self.drawn.get() - n);
-            self.drawn.set(n);
+    /// `n` bytes ALL TOLD are held now, buffers that were given out not among them: the rest goes back.
+    pub fn release_to(&self, n: u64) {
+        self.made.set(n);
+        let over = self.allowed.get().saturating_sub(n);
+        if over > 0 {
+            if let Some(a) = self.account() {
+                a.give(over);
+            }
+            self.allowed.set(n);
         }
     }
 
-    /// `n` more bytes are about to be taken: the live heap keeps its own. (Under a page is not worth its lock.)
-    pub fn take(&self, n: usize) -> Result<(), Refused> {
-        match self.budget.live {
-            Some(l) if n >= 4096 && ((l.free)() as u64) < (n as u64).saturating_add(l.keep) => Err(Refused::Memory),
-            _ => Ok(()),
-        }
+    /// A buffer that goes before the call ends: later ones may have its room.
+    pub fn give_back<T>(&self, v: Vec<T>) {
+        self.made.set(self.made.get().saturating_sub(size::<T>(v.capacity())));
     }
 
-    /// Room for `n`, and nothing in it. The live heap is asked, and the filling is work (8 bytes a unit).
+    /// The one road to a buffer: `v` has room for `more`, and all of it was asked for.
+    fn grow<T>(&self, v: &mut Vec<T>, more: usize, exact: bool) -> Result<(), Refused> {
+        if v.capacity() - v.len() >= more {
+            return Ok(());
+        }
+        let want = v.len().saturating_add(more);
+        let to = if exact { want } else { want.max(v.capacity().saturating_mul(2)) };
+        let (old, new) = (size::<T>(v.capacity()), size::<T>(to));
+        self.count(new / 8)?; // cleared, copied or filled: eight bytes a unit
+        // both are held while it moves
+        let peak = self.made.get().saturating_add(new);
+        self.hold_total(peak.max(self.allowed.get()))?;
+        if let Some(l) = self.budget.live {
+            // small pieces are asked for a page at a time: the heap's lock is not worth more
+            let asked = self.small.get().saturating_add(new);
+            if asked >= 4096 {
+                if ((l.free)() as u64) < asked.saturating_add(l.keep) {
+                    return Err(Refused::Memory);
+                }
+                self.small.set(0);
+            } else {
+                self.small.set(asked);
+            }
+        }
+        v.try_reserve_exact(to - v.len()).map_err(|_| Refused::Memory)?;
+        self.made.set(peak - old);
+        Ok(())
+    }
+
+    /// Room for `n`, and nothing in it.
     pub fn room<T>(&self, n: usize) -> Result<Vec<T>, Refused> {
-        let bytes = n.saturating_mul(size_of::<T>());
-        self.charge(bytes / 8, 1)?;
-        self.take(bytes)?;
         let mut o = Vec::new();
-        o.try_reserve_exact(n).map_err(|_| Refused::Memory)?;
+        self.grow(&mut o, n, true)?;
         Ok(o)
     }
 
     /// `n` times `v`.
-    pub fn filled<T: Clone>(&self, n: usize, v: T) -> Result<Vec<T>, Refused> {
+    pub fn filled<T: Copy>(&self, n: usize, v: T) -> Result<Vec<T>, Refused> {
         let mut o = self.room(n)?;
         o.resize(n, v);
         Ok(o)
     }
 
-    pub fn copied<T: Clone>(&self, s: &[T]) -> Result<Vec<T>, Refused> {
+    pub fn copied<T: Copy>(&self, s: &[T]) -> Result<Vec<T>, Refused> {
         let mut o = self.room(s.len())?;
         o.extend_from_slice(s);
         Ok(o)
     }
 
-    /// `s` appended; the vector grows by doubling (at most three times its length is held while it moves).
+    /// `s` at the end of a list whose length is not known before; it grows by doubling.
     pub fn append<T: Copy>(&self, v: &mut Vec<T>, s: &[T]) -> Result<(), Refused> {
-        self.grow(v, s.len())?;
+        self.grow(v, s.len(), false)?;
         v.extend_from_slice(s);
         Ok(())
     }
 
-    /// `x` pushed, as [`append`](Self::append).
+    /// `x` at the end, as [`append`](Self::append).
     pub fn push<T>(&self, v: &mut Vec<T>, x: T) -> Result<(), Refused> {
-        self.grow(v, 1)?;
+        self.grow(v, 1, false)?;
         v.push(x);
         Ok(())
-    }
-
-    fn grow<T>(&self, v: &mut Vec<T>, more: usize) -> Result<(), Refused> {
-        if v.capacity() - v.len() < more {
-            let to = v.len().saturating_add(more).max(v.capacity().saturating_mul(2)).saturating_mul(size_of::<T>());
-            self.charge(to / 8, 1)?;
-            self.take(to)?;
-        }
-        v.try_reserve(more).map_err(|_| Refused::Memory)
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use core::sync::atomic::AtomicBool;
-
-    fn plenty() -> usize {
-        1 << 30
-    }
-
-    #[test]
-    fn readers_of_one_account_never_hold_more_than_it_has() {
-        static A: Account = Account::new();
-        A.refill(1000);
-        let b = Budget::new(1 << 20, 1 << 20, 1 << 20).with_live(Live { free: plenty, keep: 0, account: Some(&A) });
-        let (x, mut y) = (Meter::new(b), Meter::new(b));
-        x.bytes(700).unwrap();
-        assert_eq!(y.bytes(400), Err(Refused::Memory));
-        assert_eq!((A.out(), A.left()), (700, 300), "a refusal draws nothing");
-        x.held(500);
-        y.bytes(400).unwrap();
-        assert_eq!(x.bytes(700), Err(Refused::Memory), "what it gave back is another's now");
-        y.set(b);
-        assert_eq!(A.out(), 900, "another budget over the same account keeps what is held");
-        let z = x.clone();
-        drop(x);
-        assert_eq!(A.out(), 400);
-        z.bytes(600).unwrap();
-        A.refill(50);
-        assert_eq!(A.left(), 50);
-        drop((y, z));
-        assert_eq!(A.out(), 0);
-    }
-
-    #[test]
-    fn work_out_stays_out_and_a_stop_does_not() {
-        static STOP: AtomicBool = AtomicBool::new(false);
-        let b = Budget::new(10, 10, 100).with_stop(|| STOP.load(Relaxed));
-        let mut m = Meter::new(b);
-        m.charge(9, 10).unwrap();
-        STOP.store(true, Relaxed);
-        assert_eq!(m.charge(1, 1), Err(Refused::Stopped));
-        assert_eq!(m.begin(), Err(Refused::Stopped));
-        STOP.store(false, Relaxed);
-        m.begin().unwrap();
-        assert_eq!(m.charge(usize::MAX, u64::MAX), Err(Refused::Work));
-        assert_eq!(m.begin(), Err(Refused::Work));
-        assert_eq!(m.charge(0, 0), Err(Refused::Work));
-        m.set(b);
-        m.begin().unwrap();
-        assert_eq!((m.pixels(11), m.bytes(11)), (Err(Refused::Pixels), Err(Refused::Bytes)));
-    }
-
-    #[test]
-    fn the_live_heap_is_asked_at_each_allocation() {
-        let m = Meter::new(Budget::new(0, 1 << 20, 1 << 20).with_live(Live { free: || 10_000, keep: 2_000, account: None }));
-        assert_eq!(m.filled(8_000, 0u8).unwrap().len(), 8_000);
-        assert_eq!(m.filled(8_001, 0u8), Err(Refused::Memory));
-        let mut v = Vec::new();
-        assert_eq!(m.append(&mut v, &[0u8; 9_000]), Err(Refused::Memory));
-        m.push(&mut v, 7).unwrap();
-        assert_eq!(v, [7]);
-    }
-
-    #[test]
-    fn a_room_leaves_what_is_kept() {
-        assert_eq!(Budget::of_free(100, 80, 1000).max_bytes, 20);
-        assert_eq!(Budget::of_free(100, 10, 1000).max_bytes, 50);
-        assert_eq!(Budget::of_free(100, 10, 30).max_bytes, 30);
-        assert_eq!(Budget::of_free(100, 200, 30).max_bytes, 0);
-        assert_eq!(Budget::for_host_of(8 << 30).max_bytes, 4 << 30);
-        assert_eq!(Budget::for_host_of(u64::MAX).max_bytes, 12 << 30);
-        assert_eq!(Budget::of_bytes(100).less(200).max_bytes, 0);
-    }
-
-    #[test]
-    fn a_film_is_held_to_its_length() {
-        const P: u64 = 1_000;
-        // no film time goes by: the burst, and then nothing, however many packets
-        let mut a = Allowance::new(P);
-        let took = |a: &mut Allowance, t: i64| {
-            let w = a.packet(t);
-            a.spent(w);
-            w
-        };
-        assert_eq!(took(&mut a, 5), 16 * P);
-        assert_eq!((0..1000).map(|_| took(&mut a, 5)).sum::<u64>(), 48 * P);
-        assert_eq!(took(&mut a, i64::MIN), 0, "a time that goes back");
-        // a second of film is 480 pictures' work, at most the burst at once
-        assert_eq!((1..=1000).map(|ms| took(&mut a, 5 + ms * 1_000_000)).sum::<u64>(), 480 * P);
-        assert_eq!(took(&mut a, i64::MAX), 16 * P);
-        assert_eq!(a.left, 48 * P);
-        // 120 pictures a second, each four times the dearest one counted: never short
-        let mut a = Allowance::new(P);
-        for i in 0..1200 {
-            assert!(a.packet(i * 8_333_333) >= 4 * P, "{i}");
-            a.spent(39 * P / 10);
-        }
-        assert_eq!(Allowance::new(u64::MAX).packet(0), u64::MAX);
-    }
-
-    #[test]
-    fn a_refusal_is_known_by_its_words() {
-        for r in [Refused::Pixels, Refused::Bytes, Refused::Work, Refused::Memory, Refused::Stopped] {
-            assert_eq!(Refused::of(r.words()), Some(r));
-        }
-        assert_eq!(Refused::of("malformed"), None);
-    }
-}
+mod tests;
