@@ -1376,6 +1376,9 @@ fn main() {
         // SELFBUILD5 (B357): the mremap / alternate-stack KAT (syskat5.c) and a static ld.lld at the toolchain's LLVM release
         // (built from the pinned source by arroyo's build_selfbuild5_x86) — `tests selfbuild5` links RUST.LNX's objects with it.
         ("SYSKAT5.LNX", "SYSKAT5.LNX"),
+        // SELFBUILD7 (SR10791): the FIONBIO / FIONREAD KAT (syskat6.c) — `tests selfbuild7`.
+        ("SYSKAT6.LNX", "SYSKAT6.LNX"),
+        ("SYSKAT7.LNX", "SYSKAT7.LNX"),
         ("LLD.LNX", "LLD.LNX"),
     ] {
         let vug_elf = target_dir.join(src);

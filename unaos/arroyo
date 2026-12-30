@@ -4103,9 +4103,10 @@ build_selfbuild_x86() {
     build_selfbuild4_x86   # SELFBUILD4 (B356): SYSKAT4.LNX + RUST.LNX
     build_selfbuild5_x86   # SELFBUILD5 (B357): SYSKAT5.LNX + LLD.LNX + LIB/rust (RUST.LNX's objects, std rlibs, musl crt)
     build_selfbuild6_x86   # SELFBUILD6 (B360): LIB/dyn (libc.so, libgcc_s.so.1, the dyn probe) + LIB/rustc (default on, R87; UNAOS_SELFBUILD6_RUSTC=0 opts out)
+    build_selfbuild7_cargo # SELFBUILD7 (SR10797): LIB/rustc/bin/cargo + LIB/rustc/ws
     ( cd "${WORKSPACE_DIR}/target" && for _f in TCC.LNX PROBE.LNX SYSKAT.LNX SYSKAT2.LNX SYSKAT3.LNX SYSKAT4.LNX RUST.LNX HELLO.C PRINTF.C; do if [ -f "$_f" ]; then echo "   SELFBUILD1: sha256 $(sha256_of "$_f")  $_f"; fi; done )
     local _p _st="" _ns=""   # SMALLFIX (B380): one summary line; each not_staged entry has its own `not staged … reason=` line above
-    for _p in SYSKAT.LNX SYSKAT2.LNX SYSKAT3.LNX SYSKAT4.LNX SYSKAT5.LNX TCC.LNX PROBE.LNX RUST.LNX LLD.LNX LIB/libc.a LIB/rust LIB/dyn LIB/rustc; do
+    for _p in SYSKAT.LNX SYSKAT2.LNX SYSKAT3.LNX SYSKAT4.LNX SYSKAT5.LNX SYSKAT6.LNX SYSKAT7.LNX TCC.LNX PROBE.LNX RUST.LNX LLD.LNX LIB/libc.a LIB/rust LIB/dyn LIB/rustc LIB/rustc/lib/rustlib/src LIB/rustc/bin/cargo; do
         if [ -e "${WORKSPACE_DIR}/target/$_p" ]; then _st="$_st${_st:+,}$_p"; else _ns="$_ns${_ns:+,}$_p"; fi
     done
     echo "   SELFBUILD: staged=[$_st] not_staged=[$_ns]"
@@ -4172,6 +4173,22 @@ build_selfbuild5_x86() {
         cp "$sb/SYSKAT5.LNX" "${WORKSPACE_DIR}/target/SYSKAT5.LNX"
     else
         _sb_skip 5 SYSKAT5.LNX "$(_sb_kat_why "$sb/SYSKAT5.LNX")"; rm -f "${WORKSPACE_DIR}/target/SYSKAT5.LNX"
+    fi
+    # SYSKAT6.LNX (SELFBUILD7, SR10791): FIONBIO / FIONREAD / FIOCLEX on every kind of descriptor, utimensat, linkat, statfs, getrandom; argv: a non-empty file, a free path
+    rm -f "$sb/SYSKAT6.LNX"
+    if _lnx_kat "$sb/SYSKAT6.LNX" "$c/syskat6.c" -mno-red-zone \
+        && { _lnx_deferred 7 SYSKAT6.LNX || { rm -f "$sb/kat6.tmp"; "$sb/SYSKAT6.LNX" "$c/hello.c" "$sb/kat6.tmp" | grep -q "^syskat6 ok fionbio=ok fionread=ok cloexec=ok utimens=ok link=ok statfs=ok random=ok "; }; }; then
+        cp "$sb/SYSKAT6.LNX" "${WORKSPACE_DIR}/target/SYSKAT6.LNX"
+    else
+        _sb_skip 7 SYSKAT6.LNX "$(_sb_kat_why "$sb/SYSKAT6.LNX")"; rm -f "${WORKSPACE_DIR}/target/SYSKAT6.LNX"
+    fi
+    # SYSKAT7.LNX (SELFBUILD7, SR10799): 40 threads, a signal mask per thread, EINTR, close at execve, file times; argv: a free path
+    rm -f "$sb/SYSKAT7.LNX"
+    if _lnx_kat "$sb/SYSKAT7.LNX" "$c/syskat7.c" -mno-red-zone \
+        && { _lnx_deferred 7 SYSKAT7.LNX || { rm -f "$sb/kat7.tmp"; "$sb/SYSKAT7.LNX" "$sb/kat7.tmp" | grep -q "^syskat7 ok threads=40 sigmask=ok eintr=ok cloexec=ok mtime=ok dev=ok clock=ok "; }; }; then
+        cp "$sb/SYSKAT7.LNX" "${WORKSPACE_DIR}/target/SYSKAT7.LNX"
+    else
+        _sb_skip 7 SYSKAT7.LNX "$(_sb_kat_why "$sb/SYSKAT7.LNX")"; rm -f "${WORKSPACE_DIR}/target/SYSKAT7.LNX"
     fi
     # LLD.LNX: STATIC-PIE (WINDOW2, B361, R85 "relinked as PIE"): ET_DYN, no PT_INTERP, no DT_NEEDED — the shim places it at its
     # PIE base above the low window (a 68 MB ET_EXEC at 0x400000 overlays the kernel's low identity map), glibc's own
@@ -4308,12 +4325,44 @@ PY
 #   pinned rust-std tarball), fixtures/rustc/hello.rs, and pm/libpm.so (fixtures/rustc/pm.rs built by that rustc under ldrun) +
 #   pm/user.rs. Host proofs: rustc --version; hello.rs compiled (relocation-model=static, crt-static: an ET_EXEC the shim runs)
 #   and run; user.rs compiled against libpm.so and run.
-SELFBUILD6_RUSTC_DATE="2026-07-15"
-SELFBUILD6_RUSTC_COMMIT="da80ed070"
+SELFBUILD6_RUSTC_DATE="2026-10-26"        # rust-toolchain.toml's pin (SR10798): the kernel is built by this nightly alone
+SELFBUILD6_RUSTC_COMMIT="76456a688"
 SELFBUILD6_RUSTC_URL="https://static.rust-lang.org/dist/${SELFBUILD6_RUSTC_DATE}/rustc-nightly-x86_64-unknown-linux-musl.tar.xz"
-SELFBUILD6_RUSTC_SHA256="706b319322fe2d737c6c56ac5bf7ec0a4ce2e76c49c12220099c0a3f41aa4c10"
-SELFBUILD6_STD_URL="https://static.rust-lang.org/dist/${SELFBUILD6_RUSTC_DATE}/rust-std-nightly-x86_64-unknown-linux-musl.tar.xz"
-SELFBUILD6_STD_SHA256="778d9ca7f9cfed6accc3174e2f75a7a0d670e62d8e010f5cbff59b8af35eaae1"
+SELFBUILD6_RUSTC_SHA256="3d491411df85acc0e1e86446736457868ecb98566c7d9c9db7d8478029ddb100"   # upstream's channel manifest, xz_hash
+# SELFBUILD7 (LEDGER SR10797): cargo of the SAME nightly, musl host, beside rustc; sha256 from upstream's
+# channel manifest. Both archives are fetched once and kept.
+SELFBUILD7_CARGO_URL="https://static.rust-lang.org/dist/${SELFBUILD6_RUSTC_DATE}/cargo-nightly-x86_64-unknown-linux-musl.tar.xz"
+SELFBUILD7_CARGO_SHA256="2b6574ad5c388448c7c107ac17fb888a91640f90ced296069a2aab3233445534"
+# target/LIB/rustc/bin/cargo + target/LIB/rustc/ws (fixtures/rustc/ws: two crates, one path dependency, no registry). Cached in
+# target/selfbuild/sb7, fetched once.
+build_selfbuild7_cargo() {
+    local sb="${WORKSPACE_DIR}/target/selfbuild/sb7" rlib="${WORKSPACE_DIR}/target/LIB/rustc" dyn="${WORKSPACE_DIR}/target/LIB/dyn"
+    local ldrun="${WORKSPACE_DIR}/target/selfbuild/sb6/host/release/ldrun" tar="$sb/cargo-${SELFBUILD6_RUSTC_DATE}.tar.xz"
+    [ -f "$rlib/bin/rustc" ] || { _sb_skip 7 LIB/rustc/bin/cargo "needs LIB/rustc"; return 0; }
+    cp -r "$WORKSPACE_DIR/libs/sys/ldso_core/fixtures/rustc/ws" "$rlib/ws"
+    mkdir -p "$sb"
+    if [ ! -f "$tar" ] || ! echo "$SELFBUILD7_CARGO_SHA256  $tar" | sha256sum -c --quiet 2>/dev/null; then
+        curl -sSfL -o "$tar" "$SELFBUILD7_CARGO_URL" || { _sb_skip 7 LIB/rustc/bin/cargo "fetch failed $SELFBUILD7_CARGO_URL"; rm -f "$tar"; return 0; }
+    fi
+    echo "$SELFBUILD7_CARGO_SHA256  $tar" | sha256sum -c --quiet || { _sb_skip 7 LIB/rustc/bin/cargo "sha256 mismatch $SELFBUILD7_CARGO_URL"; return 0; }
+    rm -rf "$sb/x" && mkdir -p "$sb/x" && tar -xJf "$tar" -C "$sb/x" --strip-components=2 cargo-nightly-x86_64-unknown-linux-musl/cargo/bin
+    cp "$sb/x/bin/cargo" "$rlib/bin/cargo"; rm -rf "$sb/x"
+    if "$ldrun" -L "$dyn" "$rlib/bin/cargo" --version | grep -q "^cargo 1\."; then
+        # Host proof: the workspace built by this cargo and this rustc, both under ldrun, linked by ld.lld.
+        local w="$sb/w"; rm -rf "$w" && mkdir -p "$w" && cp -r "$rlib/ws" "$w/ws"
+        printf '#!/bin/sh\nexec "%s" -L "%s" "%s" "$@"\n' "$ldrun" "$dyn" "$rlib/bin/rustc" > "$w/rustc"; chmod +x "$w/rustc"
+        if ( cd "$w/ws" && env -u CARGO_TARGET_DIR -u RUSTUP_TOOLCHAIN CARGO_HOME="$w/home" RUSTC="$w/rustc" CARGO_BUILD_JOBS=1 \
+                CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="$(command -v ld.lld)" RUSTFLAGS="-Clinker-flavor=ld.lld -Clink-self-contained=yes -L$dyn" \
+                "$ldrun" -L "$dyn" "$rlib/bin/cargo" build --offline --quiet && ./target/debug/app | grep -q "^cargo built this: sum=55 macro=55 script=55" ); then
+            echo "   SELFBUILD7: LIB/rustc/bin/cargo staged; host: cargo --version and a workspace with a build script and a proc-macro under ldrun"
+        else
+            echo "   SELFBUILD7: LIB/rustc/bin/cargo staged; host: cargo --version under ldrun; the workspace did NOT build there"
+        fi
+        rm -rf "$w"
+    else
+        _sb_skip 7 LIB/rustc/bin/cargo "host proof failed cargo --version under ldrun"; rm -f "$rlib/bin/cargo"
+    fi
+}
 build_selfbuild6_x86() {
     local sb="${WORKSPACE_DIR}/target/selfbuild/sb6" core="$WORKSPACE_DIR/libs/sys/ldso_core"
     local dyn="${WORKSPACE_DIR}/target/LIB/dyn" rlib="${WORKSPACE_DIR}/target/LIB/rustc"
@@ -4347,7 +4396,7 @@ build_selfbuild6_x86() {
         _sb_skip 6 LIB/rustc "UNAOS_SELFBUILD6_RUSTC=0"
         return 0
     fi
-    local tar="$sb/rustc.tar.xz"
+    local tar="$sb/rustc-${SELFBUILD6_RUSTC_DATE}.tar.xz"
     if [ ! -f "$tar" ] || ! echo "$SELFBUILD6_RUSTC_SHA256  $tar" | sha256sum -c --quiet 2>/dev/null; then
         curl -sSfL -o "$tar" "$SELFBUILD6_RUSTC_URL" || { _sb_skip 6 LIB/rustc "$(_sb_missing curl || echo "fetch failed $SELFBUILD6_RUSTC_URL")"; rm -f "$tar"; return 0; }
     fi
@@ -4365,15 +4414,14 @@ build_selfbuild6_x86() {
     if rustc -vV | grep -q "^commit-hash: ${SELFBUILD6_RUSTC_COMMIT}" && [ -d "$hstd/self-contained" ]; then
         cp -r "$hstd" "$rlib/$tri/lib"
     else
-        local stdt="$sb/std.tar.xz"
-        curl -sSfL -o "$stdt" "$SELFBUILD6_STD_URL" && echo "$SELFBUILD6_STD_SHA256  $stdt" | sha256sum -c --quiet \
-            && tar -xJf "$stdt" -C "$sb" && cp -r "$sb/rust-std-nightly-x86_64-unknown-linux-musl/rust-std-x86_64-unknown-linux-musl/$tri/lib" "$rlib/$tri/lib" \
-            || { _sb_skip 6 LIB/rustc "fetch failed $SELFBUILD6_STD_URL (or its sha256)"; rm -rf "$rlib"; return 0; }
-        rm -rf "$sb/rust-std-nightly-x86_64-unknown-linux-musl" "$stdt"
+        _sb_skip 6 LIB/rustc "the toolchain has no musl std of ${SELFBUILD6_RUSTC_COMMIT}"; rm -rf "$rlib"; return 0
     fi
     # Trim what a plain compile never reads: the sanitizer runtimes and the profiler (about 75 MB of the 222 MB). The stand-alone
     # .rmeta files stay: without them the probe crates fail to resolve std items (E0425).
     rm -f "$rlib/$tri/lib/"librustc-nightly_rt.*.a "$rlib/$tri/lib/"libprofiler_builtins-*
+    # The library sources, for `-Z build-std` (the kernel's own targets have no built std).
+    local src; src="$(rustc --print sysroot)/lib/rustlib/src"
+    if [ -f "$src/rust/library/Cargo.lock" ]; then cp -r "$src" "$rlib/lib/rustlib/src"; else _sb_skip 6 LIB/rustc/lib/rustlib/src "component rust-src missing"; fi
     cp "$core/fixtures/rustc/hello.rs" "$rlib/hello.rs"
     cp "$core/fixtures/rustc/user.rs" "$rlib/pm/user.rs"
     # Host proofs, through ldrun. The linker on the host is ld.lld (LLD.LNX's stand-in: same flavour, same flags).
@@ -10561,14 +10609,14 @@ test_selfhost() {
     scan_serial_faults "$log"
 }
 
-# SELFHOSTMAP (LEDGER SR10790): `./arroyo test-selfbuild [secs]` — the six self-build rungs (`tests selfbuild` .. `tests selfbuild6`)
+# SELFHOSTMAP (LEDGER SR10790): `./arroyo test-selfbuild [secs]` — the seven self-build rungs (`tests selfbuild` .. `tests selfbuild7`)
 # RUN on UnaOS in one headless boot. It is the card road, not `test`'s: the payload with rustc is past what a `fat:rw:` directory
 # can carry, and `/lib` is a directory of the UnaFS root. `esp_x86` lays the card (UNAOS_UNAFS=1), the lane's own list
 # (fixtures/lanes/selfbuild/TESTS.LIST) rides the ESP through UNAOS_BOOTLIST_STAGE, and the kernel's own list runner (BOOTLIST
 # B817) runs it at `[desktop] built`: no typist, no `tests-at-boot` battery beside it. The guest has NO NIC (`-nic none`).
 # Knobs: UNAOS_SELFBUILD_MEM (guest RAM, default 6G), UNAOS_SELFBUILD_NOBUILD=1 (boot the card already laid), UNAOS_SELFBUILD_BUILDONLY=1 (lay it, no boot).
-# VERDICT: the six wire lines, read with awk. Fewer than six = TRUNCATED, never a pass; a rung that prints SKIP or FAIL, or an
-# `oom` probe (the kernel's own rung-6 verdict calls that PASS), is NOT-ALL-OK. rc 0 only when all six PASS with no `oom`/`skip`.
+# VERDICT: the seven wire lines, read with awk. Fewer than seven = TRUNCATED, never a pass; a rung that prints SKIP or FAIL, or an
+# `oom` probe (the kernel's own rung-6 verdict calls that PASS), is NOT-ALL-OK. rc 0 only when all seven PASS with no `oom`/`skip`.
 test_selfbuild() {
     local secs="${1:-3600}" p code="" vars="" t0 t=0 qpid n
     if [ -z "${UNAOS_SELFBUILDLANE:-}" ]; then   # re-exec: `_feats` is composed at script load (test_selfhost's note)
@@ -10580,7 +10628,7 @@ test_selfbuild() {
     if [ -z "${UNAOS_SELFBUILD_NOBUILD:-}" ]; then
         # esp_x86 lays the flight's TESTS.LIST last, over the carried one: this lane's list is the one its card must hold.
         bootlist_stage() { cp "${WORKSPACE_DIR}/fixtures/lanes/selfbuild/TESTS.LIST" "$1/TESTS.LIST" && echo "   SELFBUILDLANE: TESTS.LIST = fixtures/lanes/selfbuild (${1#${WORKSPACE_DIR}/})"; }
-        esp_x86 || return 1
+        esp_x86   # never `esp_x86 || …`: that turns `set -e` off inside it, and a kernel that did not compile leaves a card with the old one
     fi
     [ -z "${UNAOS_SELFBUILD_BUILDONLY:-}" ] || return 0
     [ -f "$card" ] || { echo -e "${COLOR_RED}✖ test-selfbuild: no card image at ${card}${COLOR_RESET}"; return 1; }
@@ -10607,16 +10655,16 @@ test_selfbuild() {
     kill "$qpid" 2>/dev/null || true; wait "$qpid" 2>/dev/null || true
     [ -n "${typist:-}" ] && { kill "$typist" 2>/dev/null || true; wait "$typist" 2>/dev/null || true; }
     [ -s "$log" ] || { echo -e "${COLOR_RED}✖ test-selfbuild: no serial bytes at ${log} — NO VERDICT (QEMU: target/selfbuild-qemu.out)${COLOR_RESET}"; return 4; }
-    awk 'match($0, /:: SELFBUILD[1-6]: /) { print "  " substr($0, RSTART) }' "$log"
-    n="$(awk 'match($0, /:: SELFBUILD[1-6]: /) { s[substr($0, RSTART + 12, 1)] = 1 } END { c = 0; for (k in s) c++; print c }' "$log")"
-    if [ "$n" -ne 6 ]; then
-        echo -e "${COLOR_RED}❌ SELFBUILDLANE: lines=${n}/6 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> TRUNCATED (rc=1)${COLOR_RESET}"; return 1
+    awk 'match($0, /:: SELFBUILD[1-7]: /) { print "  " substr($0, RSTART) }' "$log"
+    n="$(awk 'match($0, /:: SELFBUILD[1-7]: /) { s[substr($0, RSTART + 12, 1)] = 1 } END { c = 0; for (k in s) c++; print c }' "$log")"
+    if [ "$n" -ne 7 ]; then
+        echo -e "${COLOR_RED}❌ SELFBUILDLANE: lines=${n}/7 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> TRUNCATED (rc=1)${COLOR_RESET}"; return 1
     fi
     # each rung's LAST line is judged (the list runs rung 1 twice: the first verb after the sign-in can meet a busy volume)
-    if awk 'match($0, /:: SELFBUILD[1-6]: /) { r[substr($0, RSTART + 12, 1)] = substr($0, RSTART) } END { for (k in r) if (r[k] !~ /-> PASS ::/ || r[k] ~ /=(oom|skip|fail)/) bad = 1; exit bad }' "$log"; then
-        echo -e "${COLOR_GREEN}✅ SELFBUILDLANE: lines=6/6 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> ALL-OK${COLOR_RESET}"
+    if awk 'match($0, /:: SELFBUILD[1-7]: /) { t = substr($0, RSTART); sub(/ lld_dyn=skip\(window\)/, "", t); r[substr($0, RSTART + 12, 1)] = t } END { for (k in r) if (r[k] !~ /-> PASS ::/ || r[k] ~ /=(oom|skip|fail)/) bad = 1; exit bad }' "$log"; then
+        echo -e "${COLOR_GREEN}✅ SELFBUILDLANE: lines=7/7 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> ALL-OK${COLOR_RESET}"
     else
-        echo -e "${COLOR_RED}❌ SELFBUILDLANE: lines=6/6 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> NOT-ALL-OK (rc=1)${COLOR_RESET}"; return 1
+        echo -e "${COLOR_RED}❌ SELFBUILDLANE: lines=7/7 qemu_s=$(( $(date +%s) - t0 )) mem=${mem} -> NOT-ALL-OK (rc=1)${COLOR_RESET}"; return 1
     fi
 }
 
