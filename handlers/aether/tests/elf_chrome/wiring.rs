@@ -327,8 +327,32 @@ fn picture(url: &str) -> Answer {
 }
 
 impl Window {
+    /// The page as it is first shown.
+    fn open(&mut self, url: &str) {
+        crate::load(&mut self.app, &mut self.page, &mut self.fonts, url, b"test", true, Asker::Person);
+    }
+    /// The page with all its parts.
     fn load(&mut self, url: &str) {
-        crate::load(&mut self.app, &mut self.page, &mut self.fonts, url, b"test", true);
+        self.open(url);
+        self.settle();
+    }
+    /// Frames until nothing is on its way for the page.
+    fn settle(&mut self) {
+        let t0 = std::time::Instant::now();
+        while crate::parts::owes(self.page.id) {
+            crate::frame(&mut self.app, &mut self.page, &mut self.fonts);
+            assert!(t0.elapsed().as_secs() < 60);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+    /// One event as the program's loop has it: the chrome's, or the page's.
+    fn event(&mut self, ev: u64) {
+        if let Some(ev) = input(&mut self.app, &mut self.page, &mut self.fonts, ev) {
+            crate::page_input(&mut self.app, &mut self.page, &mut self.fonts, ev);
+        }
+    }
+    fn key(&mut self, k: u8) {
+        self.event(input_ev_pack(INPUT_EV_KEY_DOWN, k as u64));
     }
     /// How many of the page's pictures came, and how many failed (their `alt` stands for them).
     fn pictures(&self) -> (usize, usize) {
@@ -385,7 +409,7 @@ fn an_https_page_asks_for_nothing_over_http() {
             let net = network(all);
             let mut w = Window::at("https://start.example/", "");
             w.load(page);
-            let got = asked();
+            let mut got = asked();
             let what = alloc::format!("{kind}: {named}: {got:?}");
             assert!(got.iter().all(|u| u.starts_with("https://")), "{what}");
             let mut want = vec![page];
@@ -396,6 +420,8 @@ fn an_https_page_asks_for_nothing_over_http() {
             } else {
                 assert_eq!(w.icon(), *comes, "{what}");
             }
+            got.sort();
+            want.sort();
             assert_eq!(got, want, "{what}");
             assert!(!w.app.ch.marked(), "{what}");
             drop(net);
@@ -407,11 +433,18 @@ fn an_https_page_asks_for_nothing_over_http() {
 #[test]
 fn an_http_page_is_as_it_was() {
     let (page, pic) = ("http://a.example/", "http://b.example/p.png");
-    let _net = network(vec![page_at(page, &alloc::format!("<img src={pic}><link rel=icon href={pic}>")), picture(pic)]);
+    let only = "http://a.example/icon";
+    let _net = network(vec![page_at(page, &alloc::format!("<img src={pic}><link rel=icon href={pic}>")), page_at(only, &alloc::format!("<link rel=icon href={pic}>")), picture(pic)]);
     let mut w = Window::at("https://start.example/", "");
     w.load(page);
     assert_eq!(asked(), [page, pic, pic]);
     assert!(w.pictures() == (1, 0) && w.icon() && w.app.ch.marked());
+    // An icon alone is drawn when it comes.
+    w.open(only);
+    assert!(!w.icon(), "the last page's is gone");
+    w.app.dirty = false;
+    w.settle();
+    assert!(w.icon() && w.app.dirty);
 }
 
 /// F54: the pages the browser writes carry no mark: the one for an `http` address that did not answer, and a new tab; and each tab has
@@ -585,11 +618,11 @@ fn a_silent_host_is_asked_once() {
     for k in 0..12 {
         html.push_str(&alloc::format!("<img src=http://drops.example/{k}.png><img src=http://quiet.example/{k}.png>"));
     }
-    html.push_str("<img src=http://drops.example:8443/x.png><img src=https://b.example/p.png><img src=https://b.example/none.png><img src=https://c.example/p.png>");
+    html.push_str("<img src=http://drops.example:8443/x.png><img src=https://b.example/p.png><img src=https://b.example/none.png><img src=https://c.example/p.png><img src=https://b.example/last.png>");
     html.push_str("<link rel=icon href=http://drops.example/i.png>");
-    let _net = network(vec![page_at(page, &html), picture("https://b.example/p.png"), picture("https://c.example/p.png")]);
+    let _net = network(vec![page_at(page, &html), picture("https://b.example/p.png"), picture("https://c.example/p.png"), picture("https://b.example/last.png")]);
     let mut w = Window::at("https://start.example/", "");
-    let want = [
+    let mut want = [
         page,
         "https://drops.example/0.png",
         "https://quiet.example/0.png",
@@ -597,14 +630,19 @@ fn a_silent_host_is_asked_once() {
         "https://b.example/p.png",
         "https://b.example/none.png",
         "https://c.example/p.png",
+        "https://b.example/last.png",
     ];
+    want[1..].sort();
     for _ in 0..2 {
         w.load(page);
-        assert_eq!(asked(), want);
-        assert_eq!(w.pictures(), (2, 26));
+        // Which of a silent host's twelve is the one asked for is as the threads run.
+        let mut got: Vec<String> = asked().into_iter().map(|u| if u.contains("//drops.example/") || u.contains("//quiet.example/") { u[..u.rfind('/').unwrap()].to_string() + "/0.png" } else { u }).collect();
+        got[1..].sort();
+        assert_eq!(got, want);
+        assert_eq!(w.pictures(), (3, 26));
         assert!(!w.icon());
         let waits: Vec<u64> = sent().iter().map(|s| s.2).collect();
-        assert!(waits[0] == crate::net::FETCH_MS && waits[1..].iter().all(|&w| w <= 5_000), "{waits:?}");
+        assert!(waits[0] > crate::net::FETCH_MS - 1_000 && waits[1..].iter().all(|&w| w > 3_000 && w <= 4_000), "{waits:?}");
     }
 }
 
@@ -647,7 +685,7 @@ fn a_picture_carries_no_cookie_of_a_visit() {
     let bank = "https://bank60.example/";
     let with = |url: &str, c: &str| Answer { cookie: Some(String::from(c)), ..page_at(url, "<p>text<img src=/own.png>") };
     let evil = "https://evil60.example/";
-    let pics = "<img src=https://bank60.example/1.png><img src=https://bank60.example/2.png>";
+    let pics = "<img src=https://bank60.example/1.png><img src=https://bank60.example/2.png><a href=https://bank60.example/>x</a>";
     let _net = network(vec![
         with(bank, "strict=1; SameSite=Strict; Secure"),
         with("https://bank60.example/lax", "lax=1; SameSite=Lax; Secure"),
@@ -674,8 +712,359 @@ fn a_picture_carries_no_cookie_of_a_visit() {
     for p in ["1.png", "2.png"] {
         assert_eq!(all.iter().find(|s| s.0.ends_with(p)).unwrap().1, "none=1", "{p}");
     }
-    // From there to the bank: a visit from another site.
-    w.load(bank);
+    // From there to the bank, by its link: a visit from another site.
+    click_first_link(&mut w);
     let first = sent().into_iter().find(|s| s.0 == bank).unwrap().1;
     assert!(first.contains("lax=1") && !first.contains("strict=1") && !first.contains("sly"), "{first}");
+}
+
+// ---- AETHERLOAD (SR10730) ---------------------------------------------------------------------------------------------
+
+use std::time::{Duration, Instant};
+
+/// `n` pictures at `host`, each 40 x 30 by its attributes, a line of text after each.
+fn gallery(host: &str, n: usize) -> String {
+    (0..n).map(|k| alloc::format!("<p><img alt=x width=40 height=30 src=https://{host}/{k}.png> line {k} <a href=/{k}>to {k}</a></p>")).collect()
+}
+
+/// F61: thirty pictures of a host that takes the connection and says nothing. The page is there at once with its boxes; scrolling, typing
+/// in the address field, a new tab and Esc are each answered within a frame while they stall; Esc ends the loading and not the program.
+#[test]
+fn the_window_answers_while_pictures_stall() {
+    let page = "https://a.example/";
+    let _net = network(vec![page_at(page, &gallery("stalls.example", 30))]);
+    let mut w = Window::at("https://start.example/", "");
+    let mut worst = Duration::ZERO;
+    let mut timed = |w: &mut Window, what: &str, act: &mut dyn FnMut(&mut Window)| {
+        let t = Instant::now();
+        act(w);
+        crate::frame(&mut w.app, &mut w.page, &mut w.fonts);
+        let took = t.elapsed();
+        println!("{what}: {took:?}");
+        worst = worst.max(took);
+    };
+    timed(&mut w, "the page", &mut |w| w.open(page));
+    assert_eq!(w.page.links.len(), 30);
+    assert!(w.page.doc_h > 30.0 * 30.0, "the boxes have their size: {}", w.page.doc_h);
+    let id = w.page.id;
+    let t0 = Instant::now();
+    while crate::parts::now(id).0 < crate::thread::WORKERS || asked().is_empty() {
+        crate::frame(&mut w.app, &mut w.page, &mut w.fonts);
+        assert!(t0.elapsed().as_secs() < 10);
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    timed(&mut w, "a key down", &mut |w| w.key(KEY_DOWN));
+    assert_eq!(w.app.scroll, crate::STEP);
+    timed(&mut w, "the wheel", &mut |w| w.event(input_ev_pack(INPUT_EV_WHEEL, -1i8 as u8 as u64)));
+    assert_eq!(w.app.scroll, 4.0 * crate::STEP);
+    timed(&mut w, "ctrl+l", &mut |w| w.key(0x0c));
+    for c in b"b.example" {
+        timed(&mut w, "a letter", &mut |w| w.key(*c));
+    }
+    assert_eq!(w.app.ch.omni.as_ref().unwrap().buf.text().to_string(), "b.example");
+    timed(&mut w, "esc in the field", &mut |w| w.key(KEY_ESC));
+    assert!(w.app.ch.omni.is_none() && crate::parts::owes(id), "the field's Esc is the field's");
+    let first = w.app.ch.strip.active();
+    timed(&mut w, "a new tab", &mut |w| w.key(0x14));
+    timed(&mut w, "back to the first", &mut |w| select_tab(&mut w.app, &mut w.page, first));
+    assert!(w.page.id == id && crate::parts::owes(id), "another tab ends nothing");
+    timed(&mut w, "esc", &mut |w| w.key(KEY_ESC));
+    assert!(!crate::parts::owes(id));
+    assert_eq!(w.pictures(), (0, 30));
+    // Esc again, a moment later, was meant for the loading too: the program is there.
+    timed(&mut w, "esc again", &mut |w| w.key(KEY_ESC));
+    println!("the longest: {worst:?}");
+    // The host's build has no optimisation; laying the page out is most of it.
+    assert!(worst < Duration::from_millis(500), "{worst:?}");
+    // The workers leave, and only the first contact was ever made with the host.
+    let t0 = Instant::now();
+    while crate::parts::now(id).0 > 0 {
+        crate::frame(&mut w.app, &mut w.page, &mut w.fonts);
+        assert!(t0.elapsed().as_secs() < 10);
+    }
+}
+
+/// What a page left behind is dropped: its pictures are not the next page's, whose elements have the same numbers; and a closed tab's
+/// end with it.
+#[test]
+fn an_old_page_s_picture_is_nobody_s() {
+    let (old, new) = ("https://a.example/", "https://b.example/");
+    let same = |host: &str| alloc::format!("<img alt=x src=https://{host}/p.png>");
+    let _net = network(vec![page_at(old, &same("stalls.example")), page_at(new, &same("none.example"))]);
+    let mut w = Window::at("https://start.example/", "");
+    let wait = |w: &mut Window, on: bool| {
+        let t0 = Instant::now();
+        while (crate::parts::now(0).0 > 0) != on {
+            crate::frame(&mut w.app, &mut w.page, &mut w.fonts);
+            assert!(t0.elapsed().as_secs() < 10);
+        }
+    };
+    for how in ["a navigation", "a reload", "a closed tab"] {
+        if how == "a closed tab" {
+            new_tab(&mut w.app, &mut w.page, &mut w.fonts);
+        }
+        w.open(old);
+        let id = w.page.id;
+        wait(&mut w, true);
+        match how {
+            "a navigation" => w.open(new),
+            "a reload" => reload(&mut w.app, &mut w.page, &mut w.fonts),
+            _ => close_tab(&mut w.app, &mut w.page, &mut w.fonts),
+        }
+        assert!(w.page.id != id && !crate::parts::owes(id), "{how}");
+        if how == "a reload" {
+            assert!(crate::parts::owes(w.page.id));
+            w.key(KEY_ESC);
+        }
+        w.settle();
+        wait(&mut w, false);
+        if how != "a closed tab" {
+            assert_eq!(w.pictures(), (0, 1), "{how}");
+        }
+        // A result under the number of a page that is gone has no one to take it.
+        assert!(crate::parts::take(id).is_none());
+    }
+}
+
+/// The pictures come in batches and each batch lays the page out once; the reader's place and selection stay; a tab in the back keeps its
+/// own pictures.
+#[test]
+fn pictures_come_in_batches() {
+    let page = "https://a.example/";
+    let tall = pixel_core::png::encode::encode_rgba(20, 60, &[200; 4800]).unwrap();
+    let mut answers: Vec<Answer> = (0..30).map(|k| Answer { body: tall.clone(), ..picture(&alloc::format!("https://slow.example/{k}.png")) }).collect();
+    answers.push(page_at(page, &gallery("slow.example", 30).replace(" width=40 height=30", "")));
+    let _net = network(answers);
+    let mut w = Window::at("https://start.example/", "");
+    w.open(page);
+    let bare = w.page.doc_h;
+    for _ in 0..10 {
+        w.key(KEY_DOWN);
+    }
+    w.app.sel = Some((3, 9));
+    let at = w.page.boxes.iter().position(|b| b.bottom > w.app.scroll).unwrap();
+    let shown = w.page.boxes[at].top - w.app.scroll;
+    let t0 = Instant::now();
+    let mut layouts = 0;
+    while crate::parts::owes(w.page.id) {
+        let was = w.pictures();
+        crate::frame(&mut w.app, &mut w.page, &mut w.fonts);
+        layouts += (w.pictures() != was) as usize;
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let most = 1 + t0.elapsed().as_millis() as usize / crate::parts::BATCH_MS as usize;
+    println!("30 pictures in {:?}: {layouts} layouts, {most} at most; {bare} px high, then {}", t0.elapsed(), w.page.doc_h);
+    assert!(layouts <= most && layouts > 1 && w.pictures() == (30, 0) && w.page.doc_h > bare + 900.0);
+    assert_eq!(w.app.sel, Some((3, 9)));
+    assert!((w.page.boxes[at].top - w.app.scroll - shown).abs() < 0.5, "the line at the top stays");
+    assert_eq!(crate::parts::now(w.page.id).1, 30 * 4800);
+    // Another page in another tab, and back.
+    let first = w.app.ch.strip.active();
+    new_tab(&mut w.app, &mut w.page, &mut w.fonts);
+    w.load(page);
+    select_tab(&mut w.app, &mut w.page, first);
+    assert_eq!(w.pictures(), (30, 0));
+    // Pictures that come while the tab is in the back are there when it is chosen.
+    w.open(page);
+    let second = w.app.ch.strip.tabs().iter().map(|t| t.id).find(|&t| t != first).unwrap();
+    select_tab(&mut w.app, &mut w.page, second);
+    let t0 = Instant::now();
+    while w.app.ch.parked.iter().any(|p| crate::parts::owes(p.page.id)) {
+        crate::frame(&mut w.app, &mut w.page, &mut w.fonts);
+        assert!(t0.elapsed().as_secs() < 10);
+    }
+    select_tab(&mut w.app, &mut w.page, first);
+    assert!(w.app.relayout && w.pictures() == (30, 0));
+}
+
+/// A page's parts wait 20 s together; then the rest have failed without a request, until the page is loaded again. The clock is run
+/// down here to its last 300 ms.
+#[test]
+fn a_page_s_pictures_have_one_allowance() {
+    let page = "https://a.example/";
+    let html: String = (0..30).map(|k| alloc::format!("<img alt=x src=https://stalls.example:{}/p.png>", 1000 + k)).collect();
+    let _net = network(vec![page_at(page, &html)]);
+    let mut w = Window::at("https://start.example/", "");
+    for _ in 0..2 {
+        w.open(page);
+        crate::parts::leave_ms(w.page.id, 300);
+        let t0 = Instant::now();
+        w.settle();
+        assert!(t0.elapsed() > Duration::from_millis(250) && t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+        assert_eq!(w.pictures(), (0, 30));
+        assert_eq!(asked().len(), 1 + crate::thread::WORKERS, "the page, and what could wait side by side");
+    }
+}
+
+/// No thread is to be had: the pictures have failed, and nothing is fetched on the window's thread.
+#[test]
+fn without_a_thread_nothing_is_fetched() {
+    let page = "https://a.example/";
+    let _net = network(vec![page_at(page, &gallery("p.example", 3)), picture("https://p.example/0.png")]);
+    let mut w = Window::at("https://start.example/", "");
+    crate::thread::NONE_LEFT.store(true, std::sync::atomic::Ordering::Relaxed);
+    w.load(page);
+    crate::thread::NONE_LEFT.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(asked(), [page]);
+    assert_eq!(w.pictures(), (0, 3));
+}
+
+/// A page's pictures have one budget of memory, asked by what the file says it is; a large JPEG is made smaller and keeps its size on the
+/// page. The page's memory is given back with it.
+#[test]
+fn a_page_s_pictures_have_one_budget() {
+    let page = "https://a.example/";
+    let big = |url: &str, w: u32, h: u32| Answer { body: pixel_core::png::encode::encode_rgba(w, h, &vec![7; (w * h * 4) as usize]).unwrap(), ..picture(url) };
+    // 9 MiB each, and one that says it is 60000 x 60000.
+    let mut lie = picture("https://p.example/2.png");
+    lie.body[16..24].copy_from_slice(&[0, 0, 0xea, 0x60, 0, 0, 0xea, 0x60]);
+    let _net = network(vec![page_at(page, &gallery("p.example", 3)), big("https://p.example/0.png", 1536, 1536), big("https://p.example/1.png", 1536, 1536), lie]);
+    let mut w = Window::at("https://start.example/", "");
+    w.load(page);
+    assert_eq!(w.pictures(), (1, 2));
+    let id = w.page.id;
+    assert_eq!(crate::parts::now(id).1, 9 << 20);
+    w.open("https://gone.example/");
+    assert_eq!(crate::parts::now(id).1, 0);
+}
+
+/// A grey JPEG of 2400 x 1600 (one bit for each block's DC, one for its end), 15 MB in full, is held at half its size.
+#[test]
+fn a_large_jpeg_is_made_smaller() {
+    let page = "https://a.example/";
+    let mut b = vec![0xff, 0xd8, 0xff, 0xdb, 0, 67, 0];
+    b.extend([1u8; 64]);
+    b.extend([0xff, 0xc0, 0, 11, 8, 6, 64, 9, 96, 1, 1, 0x11, 0]);
+    for class in [0u8, 0x10] {
+        b.extend([0xff, 0xc4, 0, 20, class, 1]);
+        b.extend([0u8; 16]);
+    }
+    b.extend([0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0]);
+    b.extend(vec![0u8; 300 * 200 * 2 / 8]);
+    b.extend([0xff, 0xd9]);
+    let _net = network(vec![page_at(page, "<img src=/p.jpg>"), Answer { body: b, ..picture("https://a.example/p.jpg") }]);
+    let mut w = Window::at("https://start.example/", "");
+    w.load(page);
+    assert_eq!(w.pictures(), (1, 0));
+    assert_eq!(crate::parts::now(w.page.id).1, 1200 * 800 * 4);
+    let doc = w.page.doc;
+    let img = doc.descendants(html_core::Document::ROOT).map(|id| crate::style::N { doc, id }).find(crate::style::img_fetched).unwrap();
+    assert_eq!(crate::style::with_image(&img, |p| (p.size, p.img.width, p.img.height)), Some(((2400, 1600), 1200, 800)));
+}
+
+/// F66: a connection cut in the answer is that picture's fault: the others of its host are asked for.
+#[test]
+fn a_cut_answer_is_one_picture_s() {
+    let page = "https://a.example/";
+    let mut answers: Vec<Answer> = (0..20).filter(|k| *k != 3).map(|k| picture(&alloc::format!("https://p.example/{k}.png"))).collect();
+    answers.push(page_at(page, &gallery("p.example", 20)));
+    let _net = network(answers);
+    let mut w = Window::at("https://start.example/", "");
+    w.load(page);
+    assert_eq!(w.pictures(), (19, 1));
+    assert_eq!(asked().iter().filter(|u| u.contains("p.example/")).count(), 20);
+}
+
+/// F66: a page that loaded and could not be held says that there was no memory, not that it did not load.
+#[test]
+fn a_page_not_held_says_why() {
+    let page = "https://a.example/";
+    let _net = network(vec![page_at(page, "<p>text")]);
+    let mut w = Window::at("https://start.example/", "");
+    w.app.ch.home = Some(String::from("/home/x"));
+    w.load(page);
+    w.page.source = None;
+    w.key(0x13);
+    assert!(w.app.flash.as_ref().unwrap().text.starts_with("not saved, no memory"));
+}
+
+/// The cookies the last request for `url` carried, sorted.
+fn cookies(all: &[(String, String, u64)], url: &str) -> String {
+    let mut c: Vec<&str> = all.iter().rfind(|s| s.0 == url).unwrap_or_else(|| panic!("{url} was not asked for")).1.split("; ").collect();
+    c.sort();
+    c.join(" ")
+}
+
+fn click_first_link(w: &mut Window) {
+    w.app.focus = Some(0);
+    w.key(b'\n');
+    w.settle();
+}
+
+/// F63, F64, F65: a site is its scheme too; a chain that was elsewhere stays so; a link counts from the page it stands on; what the
+/// person types is its own site; a reload asks as the page was asked for.
+#[test]
+fn whose_page_asks_decides_the_cookies() {
+    let bank = "https://bank61.example/";
+    let with = |url: &str, c: &str| Answer { cookie: Some(String::from(c)), ..page_at(url, "<p>text") };
+    let all = "lax=1 strict=1";
+    let _net = network(vec![
+        with(bank, "strict=1; SameSite=Strict; Secure"),
+        with("https://bank61.example/lax", "lax=1; SameSite=Lax; Secure"),
+        page_at("https://bank61.example/act", "<p>done"),
+        picture("https://bank61.example/pic"),
+        // F63: the same name over http, which anyone on the way can write.
+        page_at("http://bank61.example/", "<img src=https://bank61.example/pic><a href=https://bank61.example/act>x</a>"),
+        // F64: a picture and a link that go away and come back.
+        page_at("https://bank61.example/forum", "<img src=https://evil61.example/hop><a href=https://evil61.example/hop2>x</a>"),
+        sent_on("https://evil61.example/hop", "https://bank61.example/pic"),
+        sent_on("https://evil61.example/hop2", "https://bank61.example/act"),
+        // F65.
+        page_at("https://evil61.example/", "<a href=https://bank61.example/act>x</a>"),
+        page_at("https://bank61.example/own", "<img src=/pic><a href=/act>x</a>"),
+    ]);
+    let (act, pic) = ("https://bank61.example/act", "https://bank61.example/pic");
+    let mut w = Window::at("https://start.example/", "");
+    w.load(bank);
+    w.load("https://bank61.example/lax");
+    sent();
+    // By hand, and from the site itself: every cookie.
+    w.load(act);
+    assert_eq!(cookies(&sent(), act), all, "typed");
+    w.load("https://bank61.example/own");
+    assert_eq!(cookies(&sent(), pic), all, "its own picture");
+    click_first_link(&mut w);
+    assert_eq!(cookies(&sent(), act), all, "its own link");
+    // F63.
+    w.load("http://bank61.example/");
+    assert_eq!(cookies(&sent(), pic), "", "a picture on the http page");
+    click_first_link(&mut w);
+    assert_eq!(cookies(&sent(), act), "lax=1", "a link on the http page");
+    // F64.
+    w.load("https://bank61.example/forum");
+    assert_eq!(cookies(&sent(), pic), "", "a picture sent away and back");
+    click_first_link(&mut w);
+    assert_eq!(cookies(&sent(), act), "lax=1", "a link sent away and back");
+    // F65: the bank is loaded in another tab before the link is followed.
+    w.load("https://evil61.example/");
+    let evil = w.app.ch.strip.active();
+    new_tab(&mut w.app, &mut w.page, &mut w.fonts);
+    w.app.ch.omni = None;
+    w.load(bank);
+    select_tab(&mut w.app, &mut w.page, evil);
+    sent();
+    click_first_link(&mut w);
+    assert_eq!(cookies(&sent(), act), "lax=1", "a link of the tab in the back");
+    reload(&mut w.app, &mut w.page, &mut w.fonts);
+    assert_eq!(cookies(&sent(), act), "lax=1", "its reload");
+}
+
+/// F66: a page of the volume has no partition: a `Partitioned` cookie is not kept as everyone's.
+#[test]
+fn a_volume_page_keeps_no_partitioned_cookie() {
+    let track = "https://track66.example/p.png";
+    let cookie = |c: &str, url: &str| Answer { cookie: Some(String::from(c)), ..picture(url) };
+    let _net = network(vec![
+        cookie("chip=1; Secure; SameSite=None; Partitioned", track),
+        cookie("plain=1; Secure; SameSite=None", "https://track66.example/q.png"),
+    ]);
+    let mut w = Window::at("https://start.example/", "");
+    let html = alloc::format!("<img src={track}><img src=https://track66.example/q.png>");
+    let page = Page::open(&html, String::from("/home/x/Desktop/saved.html"), w.app.w, w.app.h);
+    core::mem::replace(&mut w.page, page).free();
+    crate::begin_parts(&w.page, false);
+    w.settle();
+    assert_eq!(w.pictures(), (2, 0));
+    w.load(track);
+    assert_eq!(cookies(&sent(), track), "plain=1");
 }

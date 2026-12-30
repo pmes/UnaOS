@@ -62,7 +62,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use http_core::cookie::{CookieContext, CookieJar};
+use http_core::cookie::{parse_set_cookie, CookieContext, CookieJar};
 use http_core::encoding::{self, Coding};
 use http_core::h1::{self, BodyDecoder};
 use http_core::h2::H2Conn;
@@ -72,7 +72,8 @@ use vein_core::client::Transport as VeinTransport;
 use vein_core::prefs::Verify;
 use vein_ring3::net::{Tcp, ECANCELED};
 
-use crate::sys::now_ms;
+use crate::parts::{self, Host};
+use crate::thread::{self, Lock, WORKERS};
 use crate::Line;
 
 // AETHERLIB (SR193): the sequencer's model — the bytes the host test drives (handlers/aether/src/net/fetchseq.rs).
@@ -80,7 +81,7 @@ use crate::Line;
 #[path = "../../../../handlers/aether/src/net/fetchseq.rs"]
 mod fetchseq;
 use fetchseq::{fail, Fail, Gate, Session};
-pub use fetchseq::is_net_scheme;
+pub use fetchseq::{is_net_scheme, Asker};
 /// The host's test has no network: a list of answers stands for it, and the requests are written down.
 #[cfg(test)]
 #[path = "../../../../handlers/aether/tests/elf_chrome/stand.rs"]
@@ -113,34 +114,52 @@ pub fn arg_url() -> Option<String> {
     if is_net(u) { Some(String::from(u)) } else { None }
 }
 
-// ---- state (one thread: the program's) ----------------------------------------------------------------------
+// ---- state --------------------------------------------------------------------------------------------------
 
+/// What one thread fetches with. AETHERLOAD (SR10730): the window's thread has one, for navigations, and each worker takes one for its
+/// life ([`Worker::take`]): neither the setup of TLS nor a socket is shared between threads.
 struct Net {
     tls: Option<vein_ring3::TlsSetup>,
-    jar: CookieJar,
-    /// AETHERLIB (SR193): the answer cache, the parked sockets and the last page's site (the site-for-cookies of the
-    /// next navigation) — the model's state.
+    /// AETHERLIB (SR193): the answer cache and the parked sockets — the model's state.
     seq: fetchseq::Seq<Tcp>,
-    /// PDF4KERNEL (rmbp-ledger B999): the last navigation's final `Content-Type` (None after a failure) — what `load`'s
-    /// PDF branch (`pdf::take`) reads for a network page.
-    ctype: Option<String>,
-    /// FONTSIZE (SR10610): the hosts and ports that gave the parts of the page no answer, and the code ([`new_page`] clears it).
-    dead: Vec<(String, u16, i64)>,
 }
 
-static mut NET: Option<Net> = None;
-
-fn state() -> &'static mut Net {
-    // SAFETY: AETHER.ELF is single-threaded and nothing here re-enters `state` while a borrow is live (the tick hook
-    // reads only `DEADLINE`).
-    unsafe { (*core::ptr::addr_of_mut!(NET)).get_or_insert_with(|| Net { tls: None, jar: CookieJar::new(), seq: fetchseq::Seq::new(), ctype: None, dead: Vec::new() }) }
+impl Net {
+    const fn new() -> Net {
+        Net { tls: None, seq: fetchseq::Seq::new() }
+    }
 }
 
-static DEADLINE: AtomicU64 = AtomicU64::new(0);
+/// The window's own: the window's thread alone takes it.
+static NET: Lock<Net> = Lock::new(Net::new());
+/// PDF4KERNEL (rmbp-ledger B999): the last navigation's final `Content-Type` (None after a failure) — what `load`'s
+/// PDF branch (`pdf::take`) reads for a network page.
+static CTYPE: Lock<Option<String>> = Lock::new(None);
+/// The cookies, for every thread: taken for the reading of a request's and for the storing of an answer's.
+static JAR: Lock<Option<CookieJar>> = Lock::new(None);
+/// What the workers that left fetched with.
+static SPARE: Lock<Vec<Net>> = Lock::new(Vec::new());
 
-/// vein_ring3's wait hook: false (→ ECANCELED) once the navigation's deadline has passed.
+/// When each thread's fetch ends: the workers' by their slot, then the window's.
+static ENDS: [AtomicU64; WORKERS + 1] = [const { AtomicU64::new(0) }; WORKERS + 1];
+
+fn end() -> &'static AtomicU64 {
+    &ENDS[thread::me().unwrap_or(WORKERS)]
+}
+
+/// Milliseconds since boot; on a host, where the program's clock stands still, the host's own.
+#[cfg(not(test))]
+pub use crate::sys::now_ms as clock;
+#[cfg(test)]
+pub fn clock() -> u64 {
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+/// vein_ring3's wait hook, one for all threads: false (→ ECANCELED) once this thread's fetch has passed its deadline or the program
+/// ends, and for a worker once its part is no longer wanted.
 fn tick() -> bool {
-    now_ms() < DEADLINE.load(Ordering::Relaxed)
+    !thread::ended() && clock() < end().load(Ordering::Relaxed) && thread::me().is_none_or(parts::may_wait)
 }
 
 // ---- failure ----------------------------------------------------------------------------------------------
@@ -232,40 +251,69 @@ struct Req {
 /// `fetchseq::Io` over vein_ring3 (sockets, SYS_RESOLVE, TLS) and http_core (framing, the jar, the redirect rule).
 struct Elf<'a> {
     tls: &'a mut Option<vein_ring3::TlsSetup>,
-    jar: &'a mut CookieJar,
-    /// FONTSIZE (SR10610): set when what is fetched is a part of a page ([`fetch_sub`]).
+    at: Contact,
+}
+
+/// The host a fetch speaks to, and for whom.
+struct Contact {
+    /// FONTSIZE (SR10610): set when what is fetched is a part of a page ([`Worker::fetch_sub`]).
     sub: Option<Sub>,
-    dead: &'a mut Vec<(String, u16, i64)>,
     /// The host and port asked, until an answer came.
     asking: Option<(String, u16)>,
+    /// AETHERLOAD (SR10730): this is the page's first contact with it: the other workers wait for what it finds.
+    trying: bool,
+    /// It took the request: what goes wrong from here is not the host's silence.
+    reached: bool,
 }
 
 /// FONTSIZE (SR10610): the page a picture or an icon is fetched for.
 struct Sub {
+    /// The page's number (parts.rs), which knows the hosts it asked.
+    page: u64,
     /// The page came over `https`: no hop leaves it.
     secure: bool,
     /// The page's site, which decides what cookies go; a page of the volume has none.
     site: Option<String>,
 }
 
-impl Elf<'_> {
-    /// A host that gave the page's parts no answer once is not asked again for that page.
-    fn refused(&self) -> Result<(), i64> {
-        let gone = self.dead.iter().find(|d| self.asking.as_ref().is_some_and(|a| a.0 == d.0 && a.1 == d.1));
-        match gone {
-            Some(d) if self.sub.is_some() => Err(d.2),
-            _ => Ok(()),
+impl Contact {
+    /// A host that gave the page's parts no answer once is not asked again for that page; while one worker tries it, the others wait.
+    fn refused(&mut self) -> Result<(), i64> {
+        let (Some(sub), Some(at)) = (&self.sub, &self.asking) else { return Ok(()) };
+        while !self.trying {
+            match parts::host(sub.page, at) {
+                None => self.trying = true,
+                Some(Host::There) => break,
+                Some(Host::Gone(code)) => return Err(code),
+                Some(Host::Trying) if tick() => crate::sys::sleep_ms(10),
+                Some(Host::Trying) => return Err(ECANCELED),
+            }
+        }
+        Ok(())
+    }
+
+    /// The host took the connection (and, for TLS, the handshake).
+    fn reached(&mut self) {
+        self.reached = true;
+        if core::mem::take(&mut self.trying) {
+            self.found(Host::There);
+        }
+    }
+
+    fn found(&self, h: Host) {
+        if let (Some(sub), Some(at)) = (&self.sub, &self.asking) {
+            parts::host_is(sub.page, at, h);
         }
     }
 
     /// `f` connects: for a part of a page, in [`SUB_CONNECT_MS`] at most.
     fn connecting<T>(&self, f: impl FnOnce() -> T) -> T {
-        let end = DEADLINE.load(Ordering::Relaxed);
+        let (at, whole) = (end(), end().load(Ordering::Relaxed));
         if self.sub.is_some() {
-            DEADLINE.store(end.min(now_ms() + SUB_CONNECT_MS), Ordering::Relaxed);
+            at.store(whole.min(clock() + SUB_CONNECT_MS), Ordering::Relaxed);
         }
         let r = f();
-        DEADLINE.store(end, Ordering::Relaxed);
+        at.store(whole, Ordering::Relaxed);
         r
     }
 }
@@ -283,29 +331,31 @@ impl fetchseq::Io for Elf<'_> {
     const PER_ORIGIN: usize = MAX_PER_ORIGIN;
 
     fn now(&mut self) -> u64 {
-        now_ms()
+        clock()
     }
 
     fn resolve(&mut self, host: &str) -> Result<[u8; 4], i64> {
-        self.refused()?;
+        self.at.refused()?;
         vein_ring3::net::resolve(host)
     }
 
     fn connect(&mut self, ip: [u8; 4], port: u16) -> Result<Tcp, i64> {
-        self.refused()?;
-        self.connecting(|| Tcp::connect(ip, port))
+        self.at.reached = false; // a parked socket may have failed before
+        self.at.refused()?;
+        self.at.connecting(|| Tcp::connect(ip, port))
     }
 
     fn context(&mut self, cross_site: bool, partition: Option<String>) -> CookieContext {
-        match &self.sub {
+        match &self.at.sub {
             None => CookieContext { cross_site, top_level_navigation: true, safe_method: true, partition },
             // FONTSIZE (SR10610): `partition` is the site of the address asked; a part of a page is no navigation.
-            Some(s) => CookieContext { cross_site: partition.is_none() || partition != s.site, top_level_navigation: false, safe_method: true, partition: s.site.clone() },
+            Some(s) => CookieContext { cross_site, top_level_navigation: false, safe_method: true, partition: s.site.clone() },
         }
     }
 
     fn request(&mut self, url: &Url, tls: bool, ctx: &CookieContext) -> Option<Req> {
-        self.asking = Some((url.hostname(), url.port_or_default().unwrap_or(if tls { 443 } else { 80 })));
+        self.at.asking = Some((url.hostname(), url.port_or_default().unwrap_or(if tls { 443 } else { 80 })));
+        self.at.reached = false;
         let mut target = url.pathname();
         if target.is_empty() {
             target.push('/');
@@ -317,7 +367,7 @@ impl fetchseq::Io for Elf<'_> {
         let _ = h.set("Accept-Encoding", encoding::ACCEPT_ENCODING);
         let _ = h.set("Connection", if tls { "close" } else { "keep-alive" });
         let unix = vein_ring3::sys::unix_time().unwrap_or(0);
-        if let Some(c) = self.jar.cookie_header_in(url, unix, true, ctx) {
+        if let Some(c) = JAR.lock().get_or_insert_with(CookieJar::new).cookie_header_in(url, unix, true, ctx) {
             let _ = h.set("Cookie", &c);
         }
         let head = h1::encode_request_head("GET", &target, &url.host_str(), &h, None).ok()?;
@@ -325,6 +375,7 @@ impl fetchseq::Io for Elf<'_> {
     }
 
     fn exchange(&mut self, c: &mut Tcp, req: &Req) -> Result<(Resp, bool), Fail> {
+        self.at.reached();
         exchange(c, &req.head, false).map(|r| {
             let keep = r.keep;
             (r, keep)
@@ -351,7 +402,9 @@ impl fetchseq::Io for Elf<'_> {
         let host = url.hostname();
         let authority = url.host_str();
         // NETDEBT2 (SR113): offer h2 first; the server's choice picks the exchange.
+        let at = &mut self.at;
         let done = vein_ring3::tls::with_session_alpn(c, &host, &ctx_tls, vein_ring3::tls::ALPN_H2_HTTP1, |s, v| {
+            at.reached();
             let h2 = s.is_h2();
             let out = if h2 { exchange_h2(s, &authority, &req.target, &req.h) } else { exchange(s, &req.head, true) };
             Session { out, ver: s.version(), cipher: s.cipher(), h2, issuer: v, late: None }
@@ -366,10 +419,15 @@ impl fetchseq::Io for Elf<'_> {
     }
 
     fn store_cookies(&mut self, url: &Url, r: &Resp, ctx: &CookieContext) {
-        self.asking = None;
+        self.at.asking = None;
         let unix = vein_ring3::sys::unix_time().unwrap_or(0);
+        let mut jar = JAR.lock();
         for v in r.headers.get_all("set-cookie") {
-            self.jar.set_cookie_in(url, v, unix, true, ctx);
+            // AETHERLOAD (SR10734): a page of the volume has no partition: a cookie for one would be kept as everyone's.
+            if ctx.partition.is_none() && parse_set_cookie(v).is_some_and(|c| c.partitioned) {
+                continue;
+            }
+            jar.get_or_insert_with(CookieJar::new).set_cookie_in(url, v, unix, true, ctx);
         }
     }
 
@@ -379,7 +437,7 @@ impl fetchseq::Io for Elf<'_> {
 
     fn next_hop(&mut self, r: &Resp, url: &Url) -> Option<Result<Url, ()>> {
         let next = redirect::next_hop(r.status, "GET", url, r.headers.get("location"))?.map(|h| h.url).map_err(|_| ());
-        if !self.sub.as_ref().is_some_and(|s| s.secure) {
+        if !self.at.sub.as_ref().is_some_and(|s| s.secure) {
             return Some(next);
         }
         // An `https` address that sends to its own `http` twin would only be asked again. One that sends to itself, as with a cookie
@@ -404,58 +462,74 @@ fn upgraded(mut u: Url) -> Result<Url, ()> {
 /// FONTSIZE (SR10610): how long a part of a page waits for a connection.
 const SUB_CONNECT_MS: u64 = 4_000;
 
-/// FONTSIZE (SR10610): a page's parts are about to be fetched: every host may be asked again.
-pub fn new_page() {
-    state().dead.clear();
-}
+/// AETHERLOAD (SR10730): what a worker fetches with.
+pub struct Worker(Net);
 
-/// FONTSIZE (SR10610): [`fetch`] for a part of the page at `page` (a URL, or a path of the volume). When the page came over `https`, an
-/// `http` address, the first or one it is sent on to, is asked for over `https`, and what does not answer there fails: no request is
-/// made over `http`. Its cookies are those of a part of that page, not of a navigation, and it leaves no trace on the next navigation's.
-/// A host and port that gave no answer are not asked again until [`new_page`].
-pub fn fetch_sub(page: &str, url: &str) -> Result<(Vec<u8>, String), i64> {
-    let base = Url::parse(page).ok();
-    let secure = base.as_ref().is_some_and(|b| b.scheme() == "https");
-    let sub = Sub { secure, site: base.as_ref().and_then(fetchseq::site_of) };
-    if !secure {
-        return fetch_by(url, Some(sub));
+impl Worker {
+    pub fn take() -> Worker {
+        Worker(SPARE.lock().pop().unwrap_or(Net::new()))
     }
-    let u = Url::parse(url).map_err(|_| ()).and_then(upgraded).map_err(|_| una_abi::EINVAL)?;
-    fetch_by(&u.serialize(false), Some(sub))
+    pub fn give_back(self) {
+        SPARE.lock().push(self.0);
+    }
+
+    /// FONTSIZE (SR10610): [`fetch`] for a part of the page `id` at `page` (a URL, or a path of the volume). When the page came over
+    /// `https`, an `http` address, the first or one it is sent on to, is asked for over `https`, and what does not answer there fails: no
+    /// request is made over `http`. Its cookies are those of a part of that page, not of a navigation. A host and port that gave no
+    /// answer are not asked again for that page. The page's allowance runs while it waits (parts.rs).
+    pub fn fetch_sub(&mut self, id: u64, page: &str, url: &str) -> Result<(Vec<u8>, String), i64> {
+        let base = Url::parse(page).ok();
+        let secure = base.as_ref().is_some_and(|b| b.scheme() == "https");
+        let site = base.as_ref().and_then(fetchseq::site_of);
+        let by = Asker::Page(site.clone());
+        let mut to = String::from(url);
+        if secure {
+            to = Url::parse(url).map_err(|_| ()).and_then(upgraded).map_err(|_| una_abi::EINVAL)?.serialize(false);
+        }
+        parts::waits(id, true);
+        let r = fetch_by(&mut self.0, &to, &by, Some(Sub { page: id, secure, site }));
+        parts::waits(id, false);
+        r.map(|(body, shown, _)| (body, shown))
+    }
 }
 
-/// Fetch `url` (an absolute http/https URL) as a top-level navigation: `(body, final URL)` — the final URL without
+/// AETHERLOAD (SR10733): the page at `path` asks, by one of its links.
+pub fn asker(path: &str) -> Asker {
+    Asker::Page(Url::parse(path).ok().as_ref().and_then(fetchseq::site_of))
+}
+
+/// Fetch `url` (an absolute http/https URL) as a top-level navigation asked for by `by`: `(body, final URL)` — the final URL without
 /// its fragment is the page's path (its relative hrefs resolve against it) — or the failure's code. Writes the
 /// `:: AETHER: net` line either way.
-pub fn fetch(url: &str) -> Result<(Vec<u8>, String), i64> {
-    fetch_by(url, None)
+pub fn fetch(url: &str, by: &Asker) -> Result<(Vec<u8>, String), i64> {
+    *CTYPE.lock() = None;
+    let (body, shown, ctype) = fetch_by(&mut NET.lock(), url, by, None)?;
+    *CTYPE.lock() = ctype; // PDF4KERNEL (B999)
+    Ok((body, shown))
 }
 
-fn fetch_by(url: &str, sub: Option<Sub>) -> Result<(Vec<u8>, String), i64> {
-    let t0 = now_ms();
-    DEADLINE.store(t0 + FETCH_MS, Ordering::Relaxed);
-    vein_ring3::net::set_tick(Some(tick));
-    let n = state();
-    let kept = sub.is_some().then(|| n.seq.site.clone());
-    let mut io = Elf { tls: &mut n.tls, jar: &mut n.jar, sub, dead: &mut n.dead, asking: None };
+/// The body, the final URL and the `Content-Type`.
+fn fetch_by(n: &mut Net, url: &str, by: &Asker, sub: Option<Sub>) -> Result<(Vec<u8>, String, Option<String>), i64> {
+    let t0 = clock();
+    end().store(t0 + FETCH_MS, Ordering::Relaxed);
+    vein_ring3::net::set_tick(Some(tick)); // the one hook of all threads: it is never taken away
+    let mut io = Elf { tls: &mut n.tls, at: Contact { sub, asking: None, trying: false, reached: false } };
     // AETHERLIB (SR193): the model sequences the hops; the values below are the ones this line always read.
     let fetchseq::Nav { cur, out, hops, last } = {
         #[cfg(not(test))]
-        let nav = fetchseq::navigate(&mut io, &mut n.seq, url);
+        let nav = fetchseq::navigate(&mut io, &mut n.seq, by, url);
         #[cfg(test)]
-        let nav = stand::navigate(&mut io, &mut n.seq.site, url);
+        let nav = stand::navigate(&mut io, by, url);
         nav
     };
-    // What the host said wrongly is the picture's fault; that it said nothing is the host's.
-    if let (Some((host, port)), Err(f), Some(_)) = (io.asking.take(), &out, &kept) {
-        if !matches!(f.why, "body-too-large" | "http-framing" | "truncated" | "h2-protocol" | "bad-request") {
-            io.dead.push((host, port, f.code));
+    // AETHERLOAD (SR10734): a host is silent when its name, its connection or its handshake failed, or the time ran out. What went wrong
+    // after that, a connection cut in the answer too, is that picture's alone.
+    if let Err(f) = &out {
+        if io.at.trying || io.at.reached && f.why == "timeout" {
+            io.at.found(Host::Gone(f.code));
         }
     }
-    if let Some(site) = kept {
-        n.seq.site = site;
-    }
-    n.ctype = out.as_ref().ok().and_then(|r| r.headers.get("content-type")).map(String::from); // PDF4KERNEL (B999)
+    let ctype = out.as_ref().ok().and_then(|r| r.headers.get("content-type")).map(String::from); // PDF4KERNEL (B999)
     // Undo the content codings (gzip/deflate/br; any other is a named refusal).
     let mut coding: &[u8] = b"identity";
     let out = out.and_then(|r| {
@@ -472,8 +546,7 @@ fn fetch_by(url: &str, sub: Option<Sub>) -> Result<(Vec<u8>, String), i64> {
         }
         encoding::decode(&codings, &r.body).map(|b| (r.status, b)).map_err(|e| http_fail(&http_core::Error::Decode(e)))
     });
-    vein_ring3::net::set_tick(None);
-    let ms = now_ms().saturating_sub(t0);
+    let ms = clock().saturating_sub(t0);
     let shown = match &cur {
         Ok(u) => u.serialize(true),
         Err(_) => String::from(url),
@@ -510,13 +583,13 @@ fn fetch_by(url: &str, sub: Option<Sub>) -> Result<(Vec<u8>, String), i64> {
     }
     l.wire();
     match out {
-        Ok((_, body)) => Ok((body, shown)),
+        Ok((_, body)) => Ok((body, shown, ctype)),
         Err(f) => Err(if f.code != 0 { f.code } else { una_abi::EIO }),
     }
 }
 
 /// PDF4KERNEL (rmbp-ledger B999): the last navigation's final `Content-Type`, read by `pdf::take` right after `fetch`
-/// answers (a later fetch — the favicon — overwrites it).
+/// answers.
 pub fn last_ctype() -> Option<String> {
-    state().ctype.clone()
+    CTYPE.lock().clone()
 }

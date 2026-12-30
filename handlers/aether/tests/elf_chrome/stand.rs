@@ -3,7 +3,7 @@
 //
 //! FONTSIZE (LEDGER SR10610): the network of AETHER.ELF's host test: a list of answers. What decides where a fetch goes is the program's
 //! own (`net.rs`, `fetchseq.rs`, `http_core`'s redirect rule); the sockets and the sessions are stood in for.
-use super::fetchseq::{self, fail, Fail, Gate, Io, Nav, Seq, Session};
+use super::fetchseq::{self, fail, Asker, Fail, Gate, Io, Nav, Seq, Session};
 use super::*;
 use std::sync::{Mutex, MutexGuard};
 
@@ -21,9 +21,11 @@ static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static SENT: Mutex<Vec<(String, String, u64)>> = Mutex::new(Vec::new());
 static ONE: Mutex<()> = Mutex::new(());
 
-/// The network is `answers` while the guard lives; the program's network state is one for the process, so one test has it at a time.
+/// The network is `answers` while the guard lives; the program's network state is one for the process, so one test has it at a time, and
+/// nothing of the last one's pages is still on its way.
 pub fn network(answers: Vec<Answer>) -> MutexGuard<'static, ()> {
     let g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    crate::parts::rest();
     *ANSWERS.lock().unwrap() = answers;
     ASKED.lock().unwrap().clear();
     SENT.lock().unwrap().clear();
@@ -46,7 +48,23 @@ struct Stand<'a, 'b> {
 }
 
 impl Stand<'_, '_> {
+    /// Whether the host answers at all: it has an answer for some address of it over this scheme.
+    fn there(&self) -> bool {
+        let of = |u: &str| u.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
+        ANSWERS.lock().unwrap().iter().any(|a| of(&a.url) == of(&self.url))
+    }
+    /// The answer; a host that has none for this address cuts the connection. One that begins `stalls.` says nothing, until the program's
+    /// own wait hook ends the wait; one that begins `slow.` takes 60 ms.
     fn answer(&self) -> Result<Resp, Fail> {
+        if self.url.contains("//stalls.") {
+            while tick() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            return Err(fail("timeout", ECANCELED));
+        }
+        if self.url.contains("//slow.") {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
         let all = ANSWERS.lock().unwrap();
         let a = all.iter().find(|a| a.url == self.url).ok_or(fail("io", una_abi::EIO))?;
         let mut headers = Headers::new();
@@ -75,12 +93,13 @@ impl Io for Stand<'_, '_> {
         0
     }
     fn resolve(&mut self, _: &str) -> Result<[u8; 4], i64> {
-        self.elf.refused().map(|_| [0; 4])
+        self.elf.at.refused().map(|_| [0; 4])
     }
     fn connect(&mut self, _: [u8; 4], _: u16) -> Result<(), i64> {
-        self.elf.refused()?;
+        self.elf.at.reached = false;
+        self.elf.at.refused()?;
         ASKED.lock().unwrap().push(self.url.clone());
-        let wait = self.elf.connecting(|| DEADLINE.load(Ordering::Relaxed));
+        let wait = self.elf.at.connecting(|| end().load(Ordering::Relaxed).saturating_sub(clock()));
         SENT.lock().unwrap().push((self.url.clone(), self.cookies.clone(), wait));
         // A port that drops what is sent to it: the wait runs out.
         if self.url.contains("//drops.") { Err(ECANCELED) } else { Ok(()) }
@@ -94,6 +113,7 @@ impl Io for Stand<'_, '_> {
         Some(())
     }
     fn exchange(&mut self, _: &mut (), _: &()) -> Result<(Resp, bool), Fail> {
+        self.elf.at.reached();
         self.answer().map(|r| (r, false))
     }
     fn tls_ready(&mut self) -> Result<(), Gate> {
@@ -101,8 +121,11 @@ impl Io for Stand<'_, '_> {
     }
     fn tls_exchange(&mut self, _: &mut (), _: &Url, _: &()) -> Result<Session<Resp, ()>, (&'static str, i64)> {
         // A host that does not speak TLS: the handshake fails.
-        let r = self.answer().map_err(|f| ("transport", f.code))?;
-        Ok(Session { out: Ok(r), ver: 0x0304, cipher: "", h2: false, issuer: (), late: None })
+        if !self.there() && !self.url.contains("//stalls.") {
+            return Err(("transport", una_abi::EIO));
+        }
+        self.elf.at.reached();
+        Ok(Session { out: self.answer(), ver: 0x0304, cipher: "", h2: false, issuer: (), late: None })
     }
     fn store_cookies(&mut self, url: &Url, r: &Resp, ctx: &CookieContext) {
         self.elf.store_cookies(url, r, ctx);
@@ -115,13 +138,7 @@ impl Io for Stand<'_, '_> {
     }
 }
 
-pub fn navigate(elf: &mut Elf<'_>, site: &mut Option<String>, url: &str) -> Nav<Resp, vein_ring3::Verified> {
-    let Nav { cur, out, hops, .. } = {
-        let mut seq = Seq::new();
-        seq.site = site.take();
-        let nav = fetchseq::navigate(&mut Stand { elf, url: String::new(), cookies: String::new() }, &mut seq, url);
-        *site = seq.site;
-        nav
-    };
+pub fn navigate(elf: &mut Elf<'_>, by: &Asker, url: &str) -> Nav<Resp, vein_ring3::Verified> {
+    let Nav { cur, out, hops, .. } = fetchseq::navigate(&mut Stand { elf, url: String::new(), cookies: String::new() }, &mut Seq::new(), by, url);
     Nav { cur, out, hops, last: None }
 }

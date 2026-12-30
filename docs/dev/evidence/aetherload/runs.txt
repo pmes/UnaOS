@@ -1,0 +1,15 @@
+AETHERLOAD (LEDGER SR10730 to SR10734): what was run, on the build host, 2026-12-29.
+
+Tests    unshare -rn cargo test -p aether --test elf_text --test elf_chrome (no network): 10 and 47 passed, 0 failed. AETHER.ELF's own
+         code in a surface of the test's own; the sockets and TLS sessions are stood in for (handlers/aether/tests/elf_chrome/stand.rs),
+         the threads are the host's, and the wait hook that ends a stalled wait is the program's.
+Stall    the_window_answers_while_pictures_stall: 30 pictures of a host that takes the connection and says nothing. Time of each event
+         with the frame after it, unoptimised build, while both ELF files were being linked on the same machine: the page 169 ms; a new
+         tab 33 ms; Esc, which lays the page out with 30 failed pictures, 87 ms; every other event (a key down, the wheel, each letter
+         in the address field, Esc in the field, the first tab again) under 1 ms. An earlier run on a quieter machine: 74 ms for the page.
+         Laying a page out is the window's own work, at 16 ms or more a frame here; no event waited for the network.
+Batches  pictures_come_in_batches: 30 pictures of 60 ms each came in 0.78 s and laid the page out 4 times.
+Builds   AETHER.ELF type-checked and linked in release for x86_64 and aarch64 with unaos/arroyo's flags (x86_64: 4,725,200 bytes, elf-entry-check PASS;
+         aarch64: 4,781,688 bytes, which that check does not take); no relocations left, stack 256 KiB in both.
+Not run  the real thread calls, sockets and TLS from a worker; any real network; QEMU; metal; ./arroyo check or gates; the aether
+         library's tests; the page's 20 s in full (its arithmetic is tested, and the run with 300 ms left).

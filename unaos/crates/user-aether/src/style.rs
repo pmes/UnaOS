@@ -16,6 +16,8 @@
 //   builder's tag defaults, as on the host.
 
 use alloc::collections::BTreeMap;
+use crate::parts::Picture;
+use crate::thread::Lock;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -112,7 +114,7 @@ impl layout_core::Host for ImgHost {
     type Node = N;
     type Gradient = ();
     type Shadow = ();
-    fn img_intrinsic(node: &N) -> Option<(f32, f32)> { with_image(node, |i| (i.width as f32, i.height as f32)) } // AETHERIMAGEINPUTELF (SR683): an image input's decoded size, layout_core's img rule
+    fn img_intrinsic(node: &N) -> Option<(f32, f32)> { with_image(node, |p| (p.size.0 as f32, p.size.1 as f32)) } // AETHERIMAGEINPUTELF (SR683): an image input's decoded size, layout_core's img rule
     fn img_state(node: &N) -> layout_core::ImgState { img_state_of(node) } // AETHERIMGALTELF (SR695): Loaded / Failed / Pending from the store, layout_core's alt rule
 }
 
@@ -262,32 +264,38 @@ pub fn compute(doc: &Document, vw: f32, vh: f32) -> Styled {
 
 // ---- AETHERIMAGEINPUTELF (LEDGER SR683): the page's decoded image-input bitmaps (named tail block) ----
 
-/// AETHERIMAGEINPUTELF (SR683): the open page's decoded image-input bitmaps by html_core node index, and the address of
-/// the document they belong to (a tab's other page never reads them). ONE writer, main.rs `image_inputs` (once per page
-/// open, before `lay`, replacing the map so the old page's bitmaps drop); readers `ImgHost::img_intrinsic` (layout_core's
-/// img sizing rule) and paint.rs `image_blit`, through [`with_image`] only. Single-threaded program: net.rs `NET`'s idiom.
-static mut IMAGES: (usize, BTreeMap<usize, pixel_core::Image>, alloc::collections::BTreeSet<usize>) = (0, BTreeMap::new(), alloc::collections::BTreeSet::new()); // AETHERIMGALTELF (SR695): + the admitted nodes that got no bitmap
+/// The pictures of one document by html_core node index; `None`: admitted, and it got no bitmap (AETHERIMGALTELF SR695).
+type Pictures = BTreeMap<usize, Option<Picture>>;
 
-/// AETHERIMAGEINPUTELF (SR683): the bitmaps of `doc`'s image inputs replace the store (an empty map on a page with none).
-pub fn set_images(doc: &Document, m: BTreeMap<usize, pixel_core::Image>, failed: alloc::collections::BTreeSet<usize>) { // AETHERIMGALTELF (SR695): the failed set beside the map
-    // SAFETY: one thread; no reference into the store outlives a `with_image` call.
-    unsafe { *core::ptr::addr_of_mut!(IMAGES) = (doc as *const Document as usize, m, failed) };
+/// AETHERIMAGEINPUTELF (SR683), AETHERLOAD (SR10730): the decoded pictures of every open page, by the address of its document, so each
+/// tab keeps its own. Written by main.rs with what parts.rs brought ([`put_image`]) and when a page is freed ([`forget_images`]); readers
+/// `ImgHost::img_intrinsic` (layout_core's img sizing rule) and paint.rs `image_blit`, through [`with_image`] only. The window's thread
+/// alone takes it.
+static IMAGES: Lock<BTreeMap<usize, Pictures>> = Lock::new(BTreeMap::new());
+
+fn key(doc: &Document) -> usize {
+    doc as *const Document as usize
 }
 
-/// AETHERIMAGEINPUTELF (SR683): `f` over `node`'s decoded bitmap, when the store holds one for its document.
-pub fn with_image<R>(node: &N, f: impl FnOnce(&pixel_core::Image) -> R) -> Option<R> {
-    // SAFETY: one thread; the shared borrow ends with this call and no writer runs inside `f`.
-    let store = unsafe { &*core::ptr::addr_of!(IMAGES) };
-    if store.0 != node.doc as *const Document as usize {
-        return None;
-    }
-    store.1.get(&node.id.0).map(f)
+/// What came for the element `id` of `doc`.
+pub fn put_image(doc: &Document, id: usize, p: Option<Picture>) {
+    IMAGES.lock().entry(key(doc)).or_default().insert(id, p);
+}
+
+/// `doc` is about to be freed.
+pub fn forget_images(doc: &Document) {
+    IMAGES.lock().remove(&key(doc));
+}
+
+/// AETHERIMAGEINPUTELF (SR683): `f` over `node`'s decoded picture, when there is one. `f` asks for no other.
+pub fn with_image<R>(node: &N, f: impl FnOnce(&Picture) -> R) -> Option<R> {
+    IMAGES.lock().get(&key(node.doc))?.get(&node.id.0)?.as_ref().map(f)
 }
 
 // ---- AETHERIMGELF (LEDGER SR685): an img rides the image input's store, fetch and blit (named tail block) ----
 
 /// AETHERIMGELF (SR685): whether `node` takes this ring's image road: an `<img>` or an element layout_core's ONE
-/// `is_image_input` admits (the pair layout_core's img sizing rule reads). The ONE predicate main.rs's fetch
+/// `is_image_input` admits (the pair layout_core's img sizing rule reads). The ONE predicate parts.rs's fetch
 /// (through [`img_fetched`]) and paint.rs `caption`'s blit arm call.
 pub fn img_like(node: &N) -> bool {
     node.doc.element(node.id).is_some_and(|e| e.local == "img") || layout_core::is_image_input(node)
@@ -304,18 +312,13 @@ pub fn img_fetched(node: &N) -> bool {
 // ---- AETHERIMGALTELF (LEDGER SR695): an img's load state for layout_core's alt rule (named tail block) ----
 
 /// AETHERIMGALTELF (SR695): where `node`'s image stands for layout_core's ONE alt rule (`img_fallback_of`, SR681): Loaded
-/// when the store holds its bitmap, Failed when main.rs `image_inputs` admitted it and fetched or decoded nothing (no src,
-/// a data: src, a resolve / fetch / decode error), Pending otherwise (a `loading=lazy` img this ring never fetches, one
+/// when the store holds its bitmap, Failed when parts.rs admitted it and fetched or decoded nothing (no src, a data: src,
+/// a resolve / fetch / decode error, stopped), Pending otherwise (on its way, a `loading=lazy` img this ring never fetches, one
 /// past the 30-node cap: AETHER-IMG-ALT-ELF-CAP owed). The host's `img_state` rule (aether layout/mod.rs) on this ring.
 pub fn img_state_of(node: &N) -> layout_core::ImgState {
-    if with_image(node, |_| ()).is_some() {
-        return layout_core::ImgState::Loaded;
-    }
-    // SAFETY: one thread; the shared borrow ends with this read and no writer runs inside it.
-    let store = unsafe { &*core::ptr::addr_of!(IMAGES) };
-    if store.0 == node.doc as *const Document as usize && store.2.contains(&node.id.0) {
-        layout_core::ImgState::Failed
-    } else {
-        layout_core::ImgState::Pending
+    match IMAGES.lock().get(&key(node.doc)).and_then(|p| p.get(&node.id.0)) {
+        Some(Some(_)) => layout_core::ImgState::Loaded,
+        Some(None) => layout_core::ImgState::Failed,
+        None => layout_core::ImgState::Pending,
     }
 }

@@ -88,6 +88,7 @@ use una_abi::{
     KEY_DOWN, KEY_ESC, KEY_LEFT, KEY_RIGHT, KEY_UP,
 };
 
+use crate::net::Asker;
 use crate::paint::Canvas;
 use crate::sys::sys;
 use crate::txt::{Fonts, Part};
@@ -380,7 +381,7 @@ impl Chrome {
         self.menu && x >= mx && x < mx + mw && y >= my && y < my + mh
     }
 
-    fn over(&self) -> bool {
+    pub fn over(&self) -> bool {
         let (x, y) = self.ptr;
         x >= 0 && y >= 0 && x < self.pw && y < self.ph && (y < self.page_y() || x < self.page_x() || self.in_menu(x, y) || self.in_note(x, y))
     }
@@ -673,7 +674,8 @@ pub fn traverse(app: &mut App, page: &mut Page, fonts: &mut crate::txt::Fonts, d
     match app.hist.go(delta) {
         Some(Traversal::CrossDocument { url }) => {
             let (path, frag) = split_frag(&url);
-            crate::load(app, page, fonts, &path, how, false);
+            let by = crate::asker(page); // AETHERLOAD (SR10733): from the page left, as before, but this tab's
+            crate::load(app, page, fonts, &path, how, false, by);
             app.hist.commit_traversal_load(&url);
             if let Some(f) = frag {
                 crate::scroll_to_frag(app, page, &f);
@@ -752,6 +754,19 @@ fn unpark(app: &mut App, page: &mut Page, id: u64) -> bool {
     true
 }
 
+/// AETHERLOAD (SR10730): what came for the pages of the other tabs: their icons show, and their pictures when the tab is chosen.
+pub fn parked_parts(app: &mut App) {
+    let mut parked = core::mem::take(&mut app.ch.parked);
+    for p in &mut parked {
+        let came = crate::take_parts(&mut app.ch, p.id, &p.page);
+        app.dirty |= came.is_some();
+        if came == Some(true) {
+            p.w = 0; // laid out at no size the window has: `unpark` lays it out again
+        }
+    }
+    app.ch.parked = parked;
+}
+
 fn placeholder(app: &App) -> Page {
     Page::open("", String::from(NEWTAB), app.w, app.h)
 }
@@ -763,7 +778,7 @@ fn new_tab(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
     park(app, page, ph, id);
     app.ch.strip.open();
     app.ch.omni = None;
-    crate::load(app, page, fonts, NEWTAB, b"newtab", true);
+    crate::load(app, page, fonts, NEWTAB, b"newtab", true, Asker::Person);
     app.ch.focus_omni();
     tab_wire(app, b"new");
 }
@@ -779,7 +794,7 @@ fn close_tab(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
                 app.ch.strip.open();
             }
             app.hist = SessionHistory::new();
-            crate::load(app, page, fonts, NEWTAB, b"newtab", true);
+            crate::load(app, page, fonts, NEWTAB, b"newtab", true, Asker::Person);
             app.ch.focus_omni();
         }
     }
@@ -840,7 +855,8 @@ fn toggle_group(app: &mut App, page: &mut Page, g: tabs::GroupId) {
 fn reload(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
     app.ch.omni = None;
     let path = page.path.clone();
-    crate::load(app, page, fonts, &path, b"reload", false);
+    let by = page.by.clone();
+    crate::load(app, page, fonts, &path, b"reload", false, by);
 }
 
 /// AETHERSIDETABS2 (SR143): one of the menu's rows (`MENU`'s order).
@@ -851,7 +867,7 @@ fn menu_item(app: &mut App, page: &mut Page, fonts: &mut Fonts, i: usize) {
     match i {
         0 => new_tab(app, page, fonts),
         1 => bookmark(app, page),
-        2 => crate::load(app, page, fonts, NEWTAB, b"menu", true),
+        2 => crate::load(app, page, fonts, NEWTAB, b"menu", true, Asker::Person),
         3 => {
             let d = &app.ch.downloads;
             let msg = match d.items().last() {
@@ -960,7 +976,9 @@ pub fn download(app: &mut App, path: &str, how: &[u8]) {
 /// again.
 fn save_page(app: &mut App, page: &Page) {
     if crate::net::is_net(&page.path) {
-        save(app, &page.path, b"save", || page.source.as_deref().map(Cow::Borrowed).ok_or(una_abi::ENOENT));
+        // AETHERLOAD (SR10734): a page that did load, and of which no copy could be kept.
+        let none = if page.own { una_abi::ENOENT } else { una_abi::ENOMEM };
+        save(app, &page.path, b"save", || page.source.as_deref().map(Cow::Borrowed).ok_or(none));
     } else {
         download(app, &page.path, b"save");
     }
@@ -982,7 +1000,12 @@ fn save<'a>(app: &mut App, path: &str, how: &[u8], read: impl FnOnce() -> Result
         Ok(b) => b,
         Err(e) => {
             fail(&mut l, b"unreadable", e);
-            app.flash_address(if crate::net::is_net(path) { "not saved, did not load: " } else { "download: cannot read " }, url, None);
+            let why = match e {
+                _ if !crate::net::is_net(path) => "download: cannot read ",
+                una_abi::ENOMEM => "not saved, no memory: ",
+                _ => "not saved, did not load: ",
+            };
+            app.flash_address(why, url, None);
             return;
         }
     };
@@ -1069,7 +1092,7 @@ fn omni_enter(app: &mut App, page: &mut Page, fonts: &mut Fonts) {
     let mut l = Line::new(b":: AETHER: omnibox -> PASS how=enter kind=");
     l.put(kind).put(b" text=").put(cut(t.as_bytes(), 64)).put(b" ::");
     l.wire();
-    crate::follow(app, page, fonts, &target, b"omnibox");
+    crate::follow(app, page, fonts, &target, b"omnibox", Asker::Person);
 }
 
 /// A key while the field has the keys.
@@ -2273,7 +2296,7 @@ pub fn blit(app: &App, cv: &Canvas, fonts: &Fonts) {
 pub fn open_arg_tab(app: &mut App, page: &mut Page, fonts: &mut Fonts, arg: &str) {
     new_tab(app, page, fonts);
     app.ch.omni = None;
-    crate::follow(app, page, fonts, arg, b"open-arg");
+    crate::follow(app, page, fonts, arg, b"open-arg", Asker::Person);
     app.dirty = true;
     Line::new(b":: AETHER: open_arg n=").dec(arg.len() as i64).put(b" tabs=").dec(app.ch.strip.len() as i64).put(b" ::").wire();
 }

@@ -64,7 +64,17 @@ pub fn now_ms() -> u64 {
     una_abi::getinfo_ticks_to_ms(info[1])
 }
 
+/// The program's end, from any thread: a worker's (its panic) leaves the status for the window's thread (thread.rs).
 pub fn exit(code: u64) -> ! {
+    #[cfg(test)]
+    panic!("exit {code}");
+    #[cfg(not(test))]
+    exit_all(code)
+}
+
+#[cfg(not(test))]
+fn exit_all(code: u64) -> ! {
+    crate::thread::ending(code);
     sys(una_abi::SYS_EXIT, code, 0, 0, 0);
     loop {
         core::hint::spin_loop();
