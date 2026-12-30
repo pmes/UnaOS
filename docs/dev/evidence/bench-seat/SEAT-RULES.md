@@ -13,3 +13,9 @@
 5. Designs, measurements, review records and the seat's notes are committed in the tree (this folder), never
    only in scratch. Long runs save progress in committed chunks.
 6. After any restart the seat lists what was lost before rebuilding.
+7. A branch belongs to the session or executor that made it. Nobody else modifies it without coordination:
+   no commit on it, no push of it, no reset, no delete, no merge into it. (The owner, 2026-12-30: "it should
+   be obvious if another session or an executor has a branch one should not modify it without coordination.")
+   The bench seat pushes only branches its own builders made in the present work (the list in
+   `push-branches.txt`). Another seat's branch is read by sha, never written. An old branch whose maker is
+   not this seat is listed for its owner, not pushed.
