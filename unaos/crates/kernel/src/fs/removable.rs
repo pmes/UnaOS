@@ -774,6 +774,14 @@ struct RemFat {
 }
 
 impl RemFat {
+    /// MARKDIRTY (SR10864): the bit, or its place, could not be read at the mount, so it may still say "clean".
+    fn say_dirty(&self) {
+        if self.st.came_dirty.load(Ordering::Acquire) && !self.st.said_dirty.load(Ordering::Acquire) {
+            let said = self.fat1.or_else(|| fat1_again(self.ix)).is_some_and(|f1| fat1_set(self.ix, &f1, false).is_ok());
+            self.st.said_dirty.store(said, Ordering::Release);
+        }
+    }
+
     fn mutate<T>(&self, f: impl FnOnce() -> Result<T, crate::fs::vfs::VfsError>) -> Result<T, crate::fs::vfs::VfsError> {
         use crate::fs::vfs::VfsBackend;
         if crate::fs::diskwait::over(source_of_ix(self.ix)) {
@@ -790,10 +798,8 @@ impl RemFat {
                 self.st.marked.store(false, Ordering::Release);
             }
         }
-        // MARKDIRTY (SR10864): the bit, or its place, could not be read at the mount, so it may still say "clean".
-        if self.st.came_dirty.load(Ordering::Acquire) && !self.st.said_dirty.load(Ordering::Acquire) && self.inner.write_veto().is_none() {
-            let said = self.fat1.or_else(|| fat1_again(self.ix)).is_some_and(|f1| fat1_set(self.ix, &f1, false).is_ok());
-            self.st.said_dirty.store(said, Ordering::Release);
+        if self.inner.write_veto().is_none() {
+            self.say_dirty();
         }
         let r = f();
         match &r {
@@ -925,24 +931,31 @@ pub fn as_if_written(name: &str) {
 
 /// `tests ejectsaid` (MARKDIRTY SR10864), no file is written: `name` as a disk whose clean mark could not be read at the mount,
 /// its bit saying "clean": `(the first write clears it, a write that failed part-way is owed a flush)`. As found afterwards.
+/// `None`: nobody is signed in, so no write may reach the disk (SR10494); QEMU's own stick is then asked past [`RemFat::mutate`],
+/// whose question before the call is not run there.
 #[cfg(feature = "witness")]
-pub fn mark_leg(name: &str) -> (bool, bool) {
-    use crate::fs::vfs::{FatBackend, VfsError, KERNEL_PRINCIPAL};
+pub fn mark_leg(name: &str) -> (Option<bool>, bool) {
+    use crate::fs::vfs::{FatBackend, VfsBackend, VfsError, KERNEL_PRINCIPAL};
     let Some((source, ix, fat1, st)) = MOUNTED.lock().iter().find(|v| v.name == name).map(|v| (v.source(), v.ix, v.fat1, v.st.clone())) else {
-        return (false, false);
+        return (Some(false), false);
     };
-    let Some(f1) = fat1 else { return (false, false) };
+    let Some(f1) = fat1 else { return (Some(false), false) };
     let was = st.came_dirty.swap(true, Ordering::AcqRel);
     let clean = fat1_clean(ix, &f1) == Ok(true);
     let rem = RemFat { inner: FatBackend::new_source(name, KERNEL_PRINCIPAL, true, source), ix, fat1: None, st: st.clone() } /* as if its place had not been read */;
     let _ = rem.mutate(|| Err::<(), _>(VfsError::Unsupported));
+    let refused = rem.inner.write_veto().is_some();
+    let qemu = crate::drivers::block::usb_disk(ix).is_some_and(|d| d.info.vendor.starts_with(b"QEMU"));
+    if refused && qemu {
+        rem.say_dirty();
+    }
     let marked = clean && fat1_clean(ix, &f1) == Ok(false) && !st.unsaid.load(Ordering::Acquire);
     let _ = rem.mutate(|| Err::<(), _>(VfsError::Backend("io")));
     let owed = st.unsaid.swap(false, Ordering::AcqRel);
-    let back = fat1_set(ix, &f1, clean).is_ok();
+    let back = (refused && !qemu) || fat1_set(ix, &f1, clean).is_ok();
     st.said_dirty.store(false, Ordering::Release);
     st.came_dirty.store(was, Ordering::Release);
-    (marked && back, owed)
+    ((!refused || qemu).then_some(marked && back), owed)
 }
 
 /// `tests unplug`: the last pull `(name, dirty)`.

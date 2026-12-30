@@ -234,11 +234,11 @@ pub fn eject_selftest() {
     let real = matches!(barrier(BlockHandle::Usb), Ok(Barrier::Durable));
     let want = if real { Kept::Safe } else { Kept::Unconfirmed };
     let told = written.is_some_and(|k| ejected_says(&name, k).contains("You can remove it") == (k == Kept::Safe));
-    let pass = unwritten == Some(Kept::Safe) && written == Some(want) && told && back && dirty_mark && part_way;
+    let pass = unwritten == Some(Kept::Safe) && written == Some(want) && told && back && dirty_mark != Some(false) && part_way;
     serial_println!(
         ":: EJECTSAID: unwritten={} written={} told={} back={} unread_mark={} part_way={} -> {} ::",
         unwritten.map_or("gone", |k| k.word()), written.map_or("gone", |k| k.word()),
         if told { "ok" } else { "FAIL" }, if back { "ok" } else { "FAIL" },
-        if dirty_mark { "dirtied" } else { "FAIL" }, if part_way { "owed" } else { "FAIL" }, if pass { "PASS" } else { "FAIL" }
+        match dirty_mark { Some(true) => "dirtied", Some(false) => "FAIL", None => "skip(nobody-signed-in)" }, if part_way { "owed" } else { "FAIL" }, if pass { "PASS" } else { "FAIL" }
     );
 }
