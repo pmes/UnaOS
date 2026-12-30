@@ -66,13 +66,15 @@ pub(crate) fn each_denom(w: u32, h: u32, show: (u32, u32), budget: &Budget, mut 
     let (mut k, held) = (denom_for(w, h, show), budget.held());
     let mut last = Error::OverBudget(Limit::Bytes);
     loop {
-        match make(k) {
+        // (A decoder that saw an end of the file where a read was refused has made something too.)
+        match make(k).and_then(|i| budget.go_on().map(|()| i).map_err(Error::from)) {
             Ok(Some(i)) => return Ok((i, k)),
             Ok(None) => {}
             Err(e) if smaller_may_do(&e) => last = e,
             Err(e) => return Err(e),
         }
         budget.give_to(held);
+        budget.lap(budget.left());
         if k >= w.max(h) as usize {
             return Err(last);
         }
@@ -263,11 +265,16 @@ pub fn decode_reduced_within(bytes: &[u8], show: (u32, u32), budget: &Budget) ->
         Some(Format::Svg) => crate::svg::decode_reduced(bytes, show, budget),
         None if crate::raw::is_raw(bytes) => {
             let before = budget.held();
-            match crate::tiff::decode_reduced(&bytes, show, budget) {
-                Err(Error::Unsupported(_) | Error::Malformed(_) | Error::Truncated) => budget.give_to(before),
+            let why = match crate::tiff::decode_reduced(&bytes, show, budget) {
+                Err(e @ (Error::Unsupported(_) | Error::Malformed(_) | Error::Truncated)) => e,
                 r => return r,
-            }
-            crate::raw::decode_reduced(bytes, show, budget)
+            };
+            budget.give_to(before);
+            // Of a TIFF that is no camera's, the TIFF reader knows what it is that is not read.
+            crate::raw::decode_reduced(bytes, show, budget).map_err(|e| match why {
+                Error::Unsupported(s) if !crate::tiff::A_CAMERAS.contains(&s) && !e.is_too_large() => why,
+                _ => e,
+            })
         }
         _ => held(crate::decode_first_frame_within(bytes, budget)?, show, budget),
     }

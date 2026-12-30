@@ -40,6 +40,10 @@ pub(crate) const RAW_PIXEL: u64 = 60;
 /// A pixel of a BMP or a QOI, or of a canvas cleared or copied, or added to a smaller picture.
 pub(crate) const PLAIN: u64 = 5;
 
+/// One read of a file (its path is looked up again), and a byte of it.
+pub const READ: u64 = 25_000;
+pub(crate) const READ_BYTE: u64 = 1;
+
 /// What a program that streams a picture itself charges: the rows of a PNG, `row` bytes each, inflated and made pixels.
 pub const fn png_rows(row: u64, w: u64, h: u64) -> u64 {
     h.saturating_mul(row.saturating_add(1).saturating_mul(DEFLATE_OUT).saturating_add(w.saturating_mul(PNG_PIXEL)))
@@ -59,8 +63,9 @@ pub fn still_on(heap: Heap) -> Budget {
 /// words, so its pixels are a quarter of the bytes. Of the least cap a desktop has, 16 MiB = 16,777,216 bytes, a screen of
 /// 1920 x 1200 takes 9,216,000 and 7,561,216 are left to make it with.
 pub fn show_on(heap: impl Into<Heap>) -> Budget {
-    let heap = heap.into();
-    Budget::on_heap(heap.share() / 4, heap, SHOW_WORK)
+    let b = Budget::on_heap(0, heap.into(), SHOW_WORK);
+    let n = b.room() / 4;
+    b.with_output(n)
 }
 /// An animation for a desktop on `heap`, whose own pass may step it.
 pub fn play_on(heap: impl Into<Heap>) -> Budget {

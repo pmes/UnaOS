@@ -337,6 +337,8 @@ fn all_facts() {
                 }
             }
         };
+        #[cfg(feature = "facet")]
+        crate::video::wallpaper::breathe();
         let Ok(mt) = Actor::person() else { return nobody() };
         match mt.refresh_facts(&p, false) {
             af::Refresh::Wrote(n) => {

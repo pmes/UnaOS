@@ -2876,6 +2876,7 @@ impl FatFs {
         let need = (remaining + clus_bytes - 1) / clus_bytes;
         let clusters = self.collect_chain(de.first_cluster, need)?;
         remaining = core::cmp::min(remaining, clusters.len().saturating_mul(clus_bytes));
+        out.try_reserve_exact(remaining).map_err(|_| FatError::NoMemory)?; // PIXELSIZE (SR10624): as `read_at`
         self.read_span(&clusters, 0, remaining, out)?;
         Ok(())
     }
@@ -2935,6 +2936,9 @@ impl FatFs {
             return Ok(()); // the chain ends before `start` — a legal short (empty) read
         }
         want = core::cmp::min(want, covered - start as usize);
+        // PIXELSIZE (SR10624): room for all of it, once, or an error the caller can say. Growing run by run took twice the
+        // file, and a heap without that much stopped the machine.
+        out.try_reserve_exact(want).map_err(|_| FatError::NoMemory)?;
         self.read_span(&clusters, start as usize, want, out)?;
         Ok(())
     }
@@ -2986,6 +2990,7 @@ impl FatFs {
         let mut cluster = first;
         let mut hops = 0u32;
         loop {
+            out.try_reserve(1).map_err(|_| FatError::NoMemory)?; // PIXELSIZE (SR10624)
             out.push(cluster);
             if out.len() >= max_clusters {
                 return Ok(out);

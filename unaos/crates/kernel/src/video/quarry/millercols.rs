@@ -274,6 +274,12 @@ fn paint_preview(g: &Geom, px: &mut [u32], r: Rect, path: &str) {
     *WANT.lock() = Some((String::from(path), w, h));
 }
 
+/// Is `path` on the card, or about to be?
+#[cfg(feature = "facet")]
+pub(super) fn wants(path: &str) -> bool {
+    super::toolbar::view() == super::toolbar::View::Columns && (PREV.lock().as_ref().is_some_and(|p| p.path == path) || WANT.lock().as_ref().is_some_and(|w| w.0 == path))
+}
+
 /// Quarry's service pass: render the latched preview card (Quick Look's renderer; I/O, never in the router), then
 /// repaint so the card shows.
 pub(super) fn service() {

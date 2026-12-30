@@ -75,8 +75,14 @@ impl FrameDecoder for PixelCore {
         }
     }
     fn open(&self, bytes: Vec<u8>) -> Result<Stream, FacetError> {
-        pixel_core::Animation::new_stepped(bytes, pixel_core::play_on(crate::allocator::ROOM), pixel_core::cost::STEP_WORK).map_err(FacetError::Pixel)
+        pixel_core::Animation::new_stepped(bytes, pixel_core::play_on(crate::allocator::ROOM).with_stop(breathes), pixel_core::cost::STEP_WORK).map_err(FacetError::Pixel)
     }
+}
+
+/// (An animation is ended by its window, between two frames.)
+fn breathes() -> bool {
+    crate::video::wallpaper::breathe();
+    false
 }
 
 static PIXEL_CORE: PixelCore = PixelCore;
@@ -288,6 +294,7 @@ pub(super) fn open_frames(path: &str, bytes: u64, mut src: Stream, era: u32) -> 
     };
     if n > 1 {
         let due = crate::arch::ms() + played(f0.delay_ms);
+        T_ON.store(true, Ordering::Relaxed); // (a close that ended late may have put it out)
         *ANIM.lock() = Some(Anim { path: String::from(path), src, k, bw, bh, due, plays: 0, rest: false, paused_at: None, steps: 0, icc });
     }
     Ok(o)
@@ -366,6 +373,11 @@ pub fn tick() {
     if a.rest {
         return;
     }
+    // (One processor: the road is taken for each frame when it is due, so another picture can have it between them.)
+    #[cfg(target_arch = "x86_64")]
+    if a.due > now && crate::arch::smp::online_aps().is_empty() {
+        return;
+    }
     drop(g);
     if !PLAYING.swap(true, Ordering::AcqRel) && !crate::video::wallpaper::apart("facet-play", play) {
         PLAYING.store(false, Ordering::Release); // asked again on the next pass
@@ -381,6 +393,8 @@ fn play(_: usize) {
     while let Some(ms) = due() {
         if ms == 0 {
             step();
+        } else if crate::video::wallpaper::in_slices() {
+            break;
         } else {
             nap(ms.min(50));
         }
@@ -397,7 +411,7 @@ fn due() -> Option<u64> {
 
 #[cfg(target_arch = "x86_64")]
 pub(super) fn nap(ms: u64) {
-    crate::arch::sched::sleep_ms(ms);
+    crate::arch::sched::sleep_ms(ms); // (nothing on a machine of one processor, whose callers poll)
 }
 #[cfg(target_arch = "aarch64")]
 pub(super) fn nap(ms: u64) {

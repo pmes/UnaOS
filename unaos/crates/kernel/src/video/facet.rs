@@ -252,6 +252,33 @@ pub enum FacetError {
 }
 
 impl FacetError {
+    /// Why, for the person who asked to see the picture.
+    pub fn says(&self) -> String {
+        use pixel_core::{Error as P, Limit as L};
+        const MEMORY: &str = "there is not enough free memory to open it";
+        String::from(match self {
+            FacetError::Vfs(s) => match s.as_str() {
+                "eacces" => "you may not read this file",
+                "enoent" | "no-such-volume" => "the file is not there any more",
+                "eisdir" => "it is a folder",
+                "backend(no memory to hold it)" | "backend(no-memory)" => MEMORY,
+                "backend(busy)" => "the disk is busy; try again",
+                _ => "the file could not be read",
+            },
+            FacetError::Size(0, _) => "the file is empty",
+            FacetError::Size(..) => "the file is too large",
+            FacetError::NotPng | FacetError::Pixel(P::UnknownFormat) => "it is not a kind of picture that can be shown here",
+            FacetError::Pixel(P::Unsupported(s)) => return alloc::format!("this kind of picture cannot be shown here ({})", s),
+            FacetError::Truncated | FacetError::Pixel(P::Truncated) => "the end of the file is missing",
+            FacetError::OutOfMemory(_) | FacetError::Pixel(P::OutOfMemory | P::OverBudget(L::Bytes | L::Memory | L::Pixels)) => MEMORY,
+            FacetError::Pixel(P::OverBudget(L::Work)) => "it would take too long to open",
+            FacetError::Pixel(P::OverBudget(L::Stopped)) => "it is not wanted any more",
+            FacetError::Pixel(P::TooLarge) => "the picture is too large",
+            FacetError::NoWindow(_) => "its window could not be opened",
+            _ => "the file is damaged",
+        })
+    }
+
     /// The `reason=` token for the refusal line. Stable, lower-case, hyphenated — a token a spec or
     /// an `awk` can match on, not prose.
     pub fn reason(&self) -> String {
@@ -814,6 +841,7 @@ fn index_chunks(
         if at + 8 > size {
             return Err(FacetError::Truncated);
         }
+        b.spend(pixel_core::cost::READ).map_err(over)?; // PIXELSIZE (SR10626): a file of empty chunks is 4 million reads
         b.go_on().map_err(over)?;
         let hdr = mt.read(path, at, 8).map_err(|e| FacetError::Vfs(vfs_why(e)))?;
         if hdr.len() < 8 {
@@ -1071,7 +1099,11 @@ fn push_cmd(c: Cmd) {
 /// PIXELSIZE (SR10623): a picture is opened on a task of its own ([`open_job`]): seconds of a large one are not the desktop's,
 /// and without a core for it it waits. While it runs nothing else of the viewer does, so what it shares with a pass it has
 /// alone; another picture asked for ends it.
+///
+/// Where there is no core at all for it ([`super::wallpaper::breathe`]) it runs in slices from here, between the passes.
 pub fn service() {
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::sched::aside::turn(|_| true);
     if anim::stepping() && !OPENS.busy() {
         return;
     }
@@ -1088,14 +1120,58 @@ pub fn service() {
             _ => *a = Some(Ask { path: want, step, delete, era }),
         });
     }
-    if OPENS.pass() {
+    let busy = OPENS.pass();
+    let waits = OPENS.waiting();
+    if busy && waits.is_none() {
         return;
     }
-    cmds.into_iter().for_each(apply);
+    cmds.into_iter().for_each(apply); // (what is up is the person's until another begins to be opened)
     if DRAG_ON.load(Ordering::Relaxed) {
         drag_poll();
     }
-    anim::tick(); // QUARRY2 (B336): step an animated image's frames
+    match waits {
+        Some((ms, never)) => still_waiting(ms, never),
+        None => anim::tick(), // QUARRY2 (B336): step an animated image's frames
+    }
+}
+
+/// A picture asked for that no core has taken yet: the sign says that it is being opened, [`open_path_in`] takes the sign over
+/// when one does, and closing it takes the request back. Where none ever will, a sentence says so. (No job runs: this pass is
+/// what starts them.)
+fn still_waiting(ms: u64, never: bool) {
+    let sign = SIGN.load(Ordering::Acquire);
+    if sign != wm::WIN_NONE && WIN.load(Ordering::Acquire) != sign {
+        SIGN.store(wm::WIN_NONE, Ordering::Release);
+        return OPENS.ask(true, |a| *a = None);
+    }
+    let late = never && ms > super::wallpaper::NO_CORE_MS;
+    if !late && (ms <= SIGN_MS || sign != wm::WIN_NONE) {
+        return;
+    }
+    let mut ask = (String::new(), 0, 0, false);
+    OPENS.ask(false, |a| {
+        if let Some(q) = a {
+            // A step is counted from what is up, which the sign replaces.
+            let path = q.path.get_or_insert_with(|| Some(NOW.lock().clone()).filter(|n| !n.is_empty()).unwrap_or_else(shown));
+            ask = (path.clone(), q.step, q.era, q.delete);
+        }
+        if late {
+            *a = None;
+        }
+    });
+    let (path, step, era, delete) = ask;
+    if delete && !late {
+        return; // the picture stays up until it goes
+    }
+    let name = if step == 0 { title_of(&path) } else { String::from("the next picture") };
+    if late {
+        SIGN.store(wm::WIN_NONE, Ordering::Release);
+        show_message(&path, &alloc::format!("Cannot {} {}", if delete { "delete" } else { "show" }, name), super::wallpaper::NO_CORE, era);
+    } else {
+        if let Some(id) = show_message(&path, &alloc::format!("Opening {}...", name), "", era) {
+            SIGN.store(id, Ordering::Release);
+        }
+    }
 }
 
 /// What the viewer's task is to do: open `path` (`None`: what is up, or was being opened), or the file `step` places on from
@@ -1127,16 +1203,29 @@ pub fn shown() -> String {
 }
 
 /// Close the window and free the surface and the base image.
+///
+/// PIXELSIZE (SR10626): another task may open the next picture while `wm::close` waits here, so this frees the surface of the
+/// window it closed and no other.
 pub fn close() {
-    let id = WIN.swap(wm::WIN_NONE, Ordering::Relaxed);
-    if id == wm::WIN_NONE {
-        return;
+    if let Some(c) = close_begin() {
+        close_end(c);
     }
+}
+
+/// The window is nobody's any more: its id and its surface. (Under [`SURF`]: a surface is seated only by an open whose own
+/// [`close`] found no window, so this one is that window's.)
+fn close_begin() -> Option<(wm::WinId, usize)> {
+    let s = SURF.lock();
+    let id = WIN.swap(wm::WIN_NONE, Ordering::AcqRel);
+    (id != wm::WIN_NONE).then(|| (id, s.as_ptr() as usize))
+}
+
+fn close_end((id, surf): (wm::WinId, usize)) {
     DRAG_ON.store(false, Ordering::Relaxed);
     // `wm::close` FIRST — the row must stop naming the buffer before the buffer goes away. It spins
     // on the drain barrier, so it is called with no lock of ours held.
     wm::close(id);
-    closed_free(); // WMCLOSEHOOK (rmbp-ledger B1038): the view, the surface, the shown name and the animation, ONE fn (file tail) this close and wm's close hook both run
+    closed_free(surf); // WMCLOSEHOOK (rmbp-ledger B1038): the view, the surface, the shown name and the animation, ONE fn (file tail) this close and wm's close hook both run
     serial_println!("[facet] closed win={} paints={}", id, PAINTS.load(Ordering::Relaxed));
 }
 
@@ -1275,20 +1364,38 @@ fn refresh(v: &mut View) {
 }
 
 /// Mint the window over the already-filled [`SURF`] (`vw x vh`). Centred in the work area.
+/// The surface is the window's from here on: freed by who closes it, or here when there will be none.
 fn mint(title: &str, vw: usize, vh: usize, era: u32) -> Result<wm::WinId, FacetError> {
+    mint_row(title, vw, vh, era).map_err(|(e, base)| {
+        if base != 0 {
+            closed_free(base);
+        }
+        e
+    })
+}
+
+/// The error's number: the surface no window names (0: a window did, and its closing frees it).
+fn mint_row(title: &str, vw: usize, vh: usize, era: u32) -> Result<wm::WinId, (FacetError, usize)> {
+    let (base, len) = {
+        let s = SURF.lock();
+        (s.as_ptr() as usize, s.len())
+    };
+    let no = |why: &'static str| Err((FacetError::NoWindow(why), base));
+    if len != vw * vh {
+        return no("surface"); // never a row over fewer words than it says
+    }
     if ERA.load(Ordering::SeqCst) != era {
-        return Err(FacetError::NoWindow("signed-out"));
+        return no("signed-out");
     }
     let (pw, ph, _) = crate::video::panel_wh_held(); // PIXELSIZE (SR10623): a picture that is made is shown, whoever has the panel
     let (pw, ph) = (pw as usize, ph as usize);
     let Some((_scale, ow, oh)) = wm::spawn_geometry(vw, vh) else {
-        return Err(FacetError::NoWindow("geometry-unavailable"));
+        return no("geometry-unavailable");
     };
     let wtop = crate::ui_status::top_chrome_h(pw, ph);
     let ox = pw.saturating_sub(ow) / 2;
     let oy = wtop
         + ph.saturating_sub(wtop).saturating_sub(crate::ui_status::chrome_h(ph)).saturating_sub(oh) / 2;
-    let base = SURF.lock().as_ptr() as usize;
     let id = wm::create_at(
         OWNER,
         base,
@@ -1301,13 +1408,16 @@ fn mint(title: &str, vw: usize, vh: usize, era: u32) -> Result<wm::WinId, FacetE
         oy + wm::TITLE_H() + wm::BORDER(),
     );
     if id == wm::WIN_NONE {
-        return Err(FacetError::NoWindow("create-failed"));
+        return no("create-failed");
     }
     WIN.store(id, Ordering::SeqCst);
     wm::winid_register_close_hook(&WIN, "facet", close_hook); // WMCLOSEHOOK (rmbp-ledger B1038): a close behind facet's back runs `closed_free` (file tail)
     if ERA.load(Ordering::SeqCst) != era {
         close();
-        return Err(FacetError::NoWindow("signed-out"));
+        return Err((FacetError::NoWindow("signed-out"), 0));
+    }
+    if wm::info(id).is_none() && WIN.compare_exchange(id, wm::WIN_NONE, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        return no("closed"); // behind our back, before the hook knew this window
     }
     wm::focus_changed(OWNER);
     Ok(id)
@@ -1323,6 +1433,7 @@ const SIGN_MS: u64 = 300;
 /// The stop flag of what [`open_path_in`] does, asked on its own task: another picture was chosen, the person logged out, or the
 /// sign's window was closed. The first time it is asked after [`SIGN_MS`] it puts the sign up.
 fn unwanted() -> bool {
+    super::wallpaper::breathe();
     let since = SINCE.load(Ordering::Acquire);
     if since == 0 {
         return false;
@@ -1333,8 +1444,9 @@ fn unwanted() -> bool {
     }
     if crate::arch::ms().saturating_sub(since) > SIGN_MS && !SIGNED.swap(true, Ordering::AcqRel) {
         let path = NOW.lock().clone();
-        show_message(&path, &alloc::format!("Opening {}...", title_of(&path)), "", ERA.load(Ordering::SeqCst));
-        SIGN.store(WIN.load(Ordering::Acquire), Ordering::Release);
+        if let Some(id) = show_message(&path, &alloc::format!("Opening {}...", title_of(&path)), "", ERA.load(Ordering::SeqCst)) {
+            SIGN.store(id, Ordering::Release);
+        }
     }
     false
 }
@@ -1347,28 +1459,22 @@ fn sign_off() {
 }
 
 /// M3 — a decode failure is shown IN a window: the file name and the reason.
-fn show_message(path: &str, l1: &str, l2: &str, era: u32) {
+/// Its window, though it may be closed again by now.
+fn show_message(path: &str, l1: &str, l2: &str, era: u32) -> Option<wm::WinId> {
     close();
     let (vw, vh) = (460usize, 64usize);
     let mut surf: Vec<u32> = Vec::new();
-    if surf.try_reserve_exact(vw * vh).is_err() {
-        return;
-    }
+    surf.try_reserve_exact(vw * vh).ok()?;
     surf.resize(vw * vh, crate::video::theme::opaque(crate::video::theme::surface_content()));
     let face = crate::video::text::Face::Body;
     let ch = face.cell_h();
     crate::video::text::draw_text(&mut surf, vw, vw - 8, vh, 8, 8, l1.as_bytes(), crate::video::theme::text_primary(), false, face);
     crate::video::text::draw_text(&mut surf, vw, vw - 8, vh, 8, 8 + ch + 4, l2.as_bytes(), crate::video::theme::ink_critical(), false, face);
-    *SURF.lock() = surf;
-    match mint(&title_of(path), vw, vh, era) {
-        Ok(id) => {
-            *SHOWN.lock() = String::from(path);
-            let _ = wm::present(id);
-        }
-        Err(_) => {
-            *SURF.lock() = Vec::new();
-        }
-    }
+    seat(surf);
+    let id = mint(&title_of(path), vw, vh, era).ok()?;
+    *SHOWN.lock() = String::from(path);
+    let _ = wm::present(id);
+    Some(id)
 }
 
 /// What a successful open reports.
@@ -1399,7 +1505,7 @@ fn open_path_in(path: &str, era: u32) {
         return;
     }
     *NOW.lock() = String::from(path);
-    SIGNED.store(false, Ordering::Release);
+    SIGNED.store(SIGN.load(Ordering::Acquire) != wm::WIN_NONE, Ordering::Release); // ([`still_waiting`] put it up)
     SINCE.store(crate::arch::ms().max(1), Ordering::Release);
     let r = open_inner(path, era);
     SINCE.store(0, Ordering::Release);
@@ -1428,7 +1534,7 @@ fn open_path_in(path: &str, era: u32) {
             let why = e.reason();
             serial_println!("[facet] refuse path={} reason={}", path, why);
             serial_println!("[facet] decode refused reason={} path={}", why, path);
-            show_message(path, &alloc::format!("Cannot show {}", title_of(path)), &alloc::format!("reason: {}", why), era);
+            show_message(path, &alloc::format!("Cannot show {}", title_of(path)), &e.says(), era);
         }
     }
 }
@@ -1446,7 +1552,10 @@ fn open_inner(path: &str, era: u32) -> Result<Opened, FacetError> {
     }
     // One canvas, and one base image at a time: the old window and its base go BEFORE the decode, so the peak is a single
     // base (a failed decode then shows the message window in its place), and the budget is asked for after they went.
-    close();
+    // (The sign that this is being opened stays.)
+    if SIGN.load(Ordering::Acquire) == wm::WIN_NONE {
+        close();
+    }
     if let Some(d) = anim::probe(&mt, path) { return anim::open_frames(path, st.size, d, era); } // QUARRY2 (B336) + FACETANIM (B358): GIF / animated WebP / APNG stream through the pixel_core adapter
     // PIXELCORE (SR25): a file whose first eight bytes are not the PNG signature goes to
     // `pixel_core::decode` whole (JPEG, GIF frame 0, BMP, QOI, WebP lossless) and is box-reduced into
@@ -1498,7 +1607,7 @@ fn open_base(path: &str, bytes: u64, ihdr: Ihdr, k: usize, bw: usize, bh: usize,
         return Err(FacetError::OutOfMemory(vw * vh * 4));
     }
     surf.resize(vw * vh, BG);
-    *SURF.lock() = surf;
+    seat(surf);
     let mut v = View {
         path: String::from(path),
         px,
@@ -1519,19 +1628,14 @@ fn open_base(path: &str, bytes: u64, ihdr: Ihdr, k: usize, bw: usize, bh: usize,
         info: false,
     };
     render(&mut v);
-    let id = match mint(&title_for(&v), vw, vh, era) {
-        Ok(id) => id,
-        Err(e) => {
-            *SURF.lock() = Vec::new();
-            return Err(e);
-        }
-    };
+    let id = mint(&title_for(&v), vw, vh, era)?;
     *SHOWN.lock() = String::from(path);
     let fit_flag = zf < 100;
     let out = Opened { id, ihdr, k, zoom: zf, fit: fit_flag, browse_n: list.len(), out_w: vw, out_h: vh };
     *VIEW.lock() = Some(v);
     if WIN.load(Ordering::SeqCst) != id {
-        closed_free(); // closed while this was written, from another task
+        *VIEW.lock() = None; // closed while this was written, from another task, which frees the surface
+        SHOWN.lock().clear();
         return Err(FacetError::NoWindow("closed"));
     }
     let _ = wm::present(id);
@@ -2203,6 +2307,21 @@ pub fn imgview_selftest() {
         open_path(&junk);
         is_open() && shown() == junk && VIEW.lock().is_none()
     };
+    // PIXELSIZE (SR10626): A is up, its close is under way on another task, B is opened, and only then does that close end.
+    open_path(&pa);
+    let late = close_begin();
+    open_path(&pb);
+    let (id, base) = (WIN.load(Ordering::Acquire), SURF.lock().as_ptr() as usize);
+    let held = LEAVING.lock().iter().any(|v| late.is_some_and(|l| l.1 == v.as_ptr() as usize));
+    if let Some(l) = late {
+        close_end(l);
+    }
+    let kept = late.is_some() && WIN.load(Ordering::Acquire) == id && wm::info(id).is_some() && shown() == pb
+        && { let s = SURF.lock(); s.as_ptr() as usize == base && !s.is_empty() } && view(&|v| v.src_w == 16);
+    let freed = LEAVING.lock().is_empty();
+    serial_println!("[facet] late close: old surface held={} next picture kept={} old surface freed={}", held as u8, kept as u8, freed as u8);
+    close();
+    let late_ok = held && kept && freed && !is_open() && SURF.lock().is_empty();
     // PIXELSIZE (SR10623): by the person's road: asked for, made on the viewer's task, put up by it.
     request_open(&pa);
     let t0 = crate::arch::ms();
@@ -2215,7 +2334,7 @@ pub fn imgview_selftest() {
     close();
     let closed = !is_open();
     let _ = fx.close(&mt);
-    let ok = opened && zoomed && fitted && browsed && pal_ok && back && junk_ok && closed;
+    let ok = opened && zoomed && fitted && browsed && pal_ok && back && junk_ok && closed && late_ok;
     serial_println!(
         ":: IMGVIEW: path={} WxH=64x64 zoom={} fit={} browse_n={} colour=rgba pal={} refusal-window={} -> {} ::",
         pa, zoom, fitted as u8, n, pal_ok as u8, junk_ok as u8, if ok { "PASS" } else { "FAIL" }
@@ -2357,18 +2476,38 @@ fn narrow16(v: u16) -> u8 {
 // after the drain with no wm lock held, runs [`close_hook`], which frees what [`close`] frees through [`closed_free`].
 
 /// What a close frees, on either door. FACETANIM (B358): the animation ends with its window.
-fn closed_free() {
-    *VIEW.lock() = None;
-    *SURF.lock() = Vec::new();
+///
+/// PIXELSIZE (SR10626): `surf` is the surface of the window that is gone. When the next picture has its own by now, only that
+/// surface goes: the view, the name and the animation are the next one's.
+fn closed_free(surf: usize) {
+    let (mut view, mut s, mut l) = (VIEW.lock(), SURF.lock(), LEAVING.lock());
+    if s.as_ptr() as usize != surf {
+        l.retain(|v| v.as_ptr() as usize != surf);
+        return;
+    }
+    *view = None;
+    *s = Vec::new();
     SHOWN.lock().clear();
     anim::stop();
 }
 
-/// wm's close hook: free only the buffer the closed row seated, and only while no reopen has published a new `WIN`.
-fn close_hook(_id: wm::WinId, surf: usize) {
-    let seated = WIN.load(Ordering::Acquire) == wm::WIN_NONE && SURF.lock().as_ptr() as usize == surf;
-    if seated {
-        DRAG_ON.store(false, Ordering::Relaxed);
-        closed_free();
+/// Surfaces of windows still being closed when the next picture was put up: each is freed by who closes its window.
+static LEAVING: crate::sync::Mutex<Vec<Vec<u32>>> = crate::sync::Mutex::new(Vec::new());
+
+/// `surf` is the next window's. One that is there still has a row that names it.
+fn seat(surf: Vec<u32>) {
+    let (mut view, mut s, mut l) = (VIEW.lock(), SURF.lock(), LEAVING.lock());
+    *view = None;
+    let old = core::mem::replace(&mut *s, surf);
+    if !old.is_empty() {
+        l.push(old);
     }
+}
+
+/// wm's close hook: free only the buffer the closed row seated.
+fn close_hook(_id: wm::WinId, surf: usize) {
+    if surf != 0 && SURF.lock().as_ptr() as usize == surf {
+        DRAG_ON.store(false, Ordering::Relaxed);
+    }
+    closed_free(surf);
 }

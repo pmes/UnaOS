@@ -9,6 +9,8 @@ use crate::reduce::{Reduced, Reducer, each_denom};
 use crate::source::{Feed, Source};
 use crate::{Budget, Error, cost};
 
+/// The refusals that a camera's raw file is met with.
+pub(crate) const A_CAMERAS: [&str; 2] = ["TIFF whose first picture is a thumbnail", "TIFF with pictures inside"];
 const CUT: Error = Error::Truncated;
 
 struct Bytes<'f, 'a> {
@@ -58,8 +60,8 @@ pub fn decode_reduced(src: &dyn Source, show: (u32, u32), budget: &Budget) -> Re
         let at = if n as u64 * size as u64 <= 4 { e + 8 } else { b.num(e + 8, 4)? as u64 };
         let l = List { n, size, at };
         match tag {
-            254 if l.get(&mut b, 0)? & 1 != 0 => return Err(Error::Unsupported("TIFF whose first picture is a thumbnail")),
-            330 => return Err(Error::Unsupported("TIFF with pictures inside")),
+            254 if l.get(&mut b, 0)? & 1 != 0 => return Err(Error::Unsupported(A_CAMERAS[0])),
+            330 => return Err(Error::Unsupported(A_CAMERAS[1])),
             322 | 324 => return Err(Error::Unsupported("tiled TIFF")),
             256 => w = l.get(&mut b, 0)?,
             257 => h = l.get(&mut b, 0)?,
@@ -110,6 +112,7 @@ pub fn decode_reduced(src: &dyn Source, show: (u32, u32), budget: &Budget) -> Re
             if out.full() {
                 break;
             }
+            budget.go_on()?;
             budget.work(&[(wide as u64, 2 * cost::PLAIN)])?;
             if y % per == 0 {
                 strip = strips.get(&mut b, y / per)? as u64;

@@ -93,9 +93,9 @@ fn the_pixels_are_the_frames_too() {
 fn a_heap_bears_what_its_budget_says() {
     let of = |free: fn() -> usize, keep: u64, cap: u64| Heap { free, keep: keep << 20, cap: cap << 20 }.share() >> 20;
     let x86: [fn() -> usize; 6] = [|| 256 << 20, || 200 << 20, || 128 << 20, || 100 << 20, || 64 << 20, || 10 << 20];
-    assert_eq!(x86.map(|f| of(f, 64, 128)), [128, 100, 64, 36, 0, 0]);
+    assert_eq!(x86.map(|f| of(f, 64, 128)), [128, 100, 64, 36, 1, 1]);
     let arm: [fn() -> usize; 4] = [|| 48 << 20, || 32 << 20, || 24 << 20, || 16 << 20];
-    assert_eq!(arm.map(|f| of(f, 16, 16)), [16, 16, 8, 0]);
+    assert_eq!(arm.map(|f| of(f, 16, 16)), [16, 16, 8, 1]);
     let b = still_on(Heap { free: || 256 << 20, keep: 64 << 20, cap: 128 << 20 });
     assert_eq!((b.room(), b.left(), b.held(), b.spent()), (128 << 20, pixel_core::cost::STILL_WORK, 0, 0));
 }
@@ -119,12 +119,15 @@ fn a_budget_counts() {
     b.free(v);
     b.free(w);
     assert_eq!(b.held(), 0);
-    assert_eq!((b.spend(999), b.spend(2), b.spend(1), b.spent(), b.left()), (Ok(()), Err(pixel_core::Over(Limit::Work)), Ok(()), 1000, 0));
+    let no = Err(pixel_core::Over(Limit::Work));
+    assert_eq!((b.spend(999), b.go_on(), b.spend(2), b.spend(1), b.go_on()), (Ok(()), Ok(()), no, no, no), "refused once, refused until the next lap");
+    b.lap(b.left());
+    assert_eq!((b.go_on(), b.spend(1), b.spent(), b.left()), (Ok(()), Ok(()), 1000, 0));
     let b = Budget::of_work(1000);
     b.lap(600);
     assert!(b.spend(600).is_ok() && b.spend(1).is_err());
     b.lap(600);
-    assert_eq!((b.left(), b.spend(401).is_err(), b.spend(400)), (400, true, Ok(())));
+    assert_eq!((b.left(), b.spend(400), b.spend(1).is_err()), (400, Ok(()), true));
     b.restart();
     assert_eq!((b.spent(), b.left()), (0, 1000));
     assert_eq!((Budget::of_bytes(5).room(), Budget::of_work(7).left(), Budget::of_output(3).makes(4).is_err()), (5, 7, true));

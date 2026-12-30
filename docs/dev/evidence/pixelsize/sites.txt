@@ -106,6 +106,8 @@ THE FOURTH ROUND (tests/sizes_round4.rs)
                       12,139,264; qoi 9,547,264; lossless webp 14,817,150
   file                source.rs `Source`: JPEG, PNG, BMP, QOI, GIF, WebP, raw and TIFF ask for ranges of it; the window it keeps is
                       counted. A 43.8 MB JPEG held 3,554,163 bytes
+                      Each read costs 25,000 units and one a byte; the window is 4 KiB and doubles to 256 KiB while reads go one way
+                      (forward or backward); all reads together are at most 16 times the file and 16 MiB, past it Limit::Work
   tiff.rs             <= 256 tags; strips in checked u64 against the file; rows <= height; uncompressed 8 and 16 bit grey, RGB, RGBA only
   stop                asked where work is counted (each 2^20 units) and between rows; reported as Limit::Stopped, and nobody is told
 

@@ -132,6 +132,7 @@ fn generate_sized(pw: usize, ph: usize, tap: Option<&mut dyn FnMut(&[u32])>) -> 
     buf.resize(pw * ph, DESKTOP_BG);
     let scene = crate::video::wm::desktop::wall_gen(&mut buf, pw, ph);
     let wall_ms = crate::arch::ms().saturating_sub(t0);
+    breathe();
     let (veil, vw, vh) = crate::video::wm::desktop::veil_gen(&buf, pw, ph)?;
     if OFF.load(Ordering::Relaxed) || (active() && !PROCEDURAL.load(Ordering::Relaxed)) {
         return None; // `wallpaper off`, or a picture file, arrived while this ran
@@ -222,6 +223,20 @@ pub fn take_stale() -> bool {
     regen_on_theme(); veil_login_witness(); // MENUSCRAFT (B642): a theme or accent change redraws the generated default and its VEIL
     poll();
     ROAD.pass();
+    if ROAD.waiting().is_some_and(|(ms, never)| never && ms > NO_CORE_MS) {
+        let mut chosen = None;
+        ROAD.ask(false, |w| {
+            if let Some(Want::Chosen(_, path, _)) = w {
+                chosen = Some(core::mem::take(path));
+                *w = None;
+            }
+        });
+        if let Some(path) = chosen {
+            cannot(&path, NO_CORE);
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::sched::aside::turn(|n| n.starts_with("wall")); // before a login nothing else turns these
     owns_backdrop() && STALE.swap(false, Ordering::AcqRel) // STARTSCENE (B662): from the splash on, not only after REALDESK's latch
 }
 
@@ -251,7 +266,7 @@ fn poll() {
     // only posts it and later picks up `STALE`. Inline (stamped) where there is no worker core.
     // PIXELSIZE (SR10623): on aarch64 too, a decode of seconds is not the flush's: it waits for a core ([`Road`]).
     if !ROAD.busy() {
-        ROAD.ask(false, |w| *w = Some(Want::Probe));
+        ROAD.ask(false, |w| *w = w.take().or(Some(Want::Probe))); // (never over a picture chosen since)
     }
 }
 
@@ -275,11 +290,15 @@ fn make(cpu: usize) {
                 }
             }
             Err(e) if !ROAD.unwanted() => {
-                let _ = crate::video::notify(b"wallpaper", b"Cannot use this picture as the wallpaper", alloc::format!("{}: {}", path, e).as_bytes(), b"", 0, b"");
+                cannot(&path, &e);
             }
             Err(_) => {}
         },
     });
+}
+
+fn cannot(path: &str, why: &str) {
+    let _ = crate::video::notify(b"wallpaper", b"Cannot use this picture as the wallpaper", alloc::format!("{}: {}", path, why).as_bytes(), b"", 0, b"");
 }
 
 /// Log Out: a picture chosen and not up yet is not the next person's.
@@ -298,17 +317,27 @@ pub struct Road<T> {
     /// Moved when what is being done is no longer wanted; what it was when that was begun.
     now: AtomicU32,
     at: AtomicU32,
+    /// When what is owed was asked for (ms), and whether the last pass found that no core here can ever take it.
+    since: AtomicU64,
+    never: AtomicBool,
 }
+
+/// How long a request waits where no core will come for it before the person is told, and what they are told.
+pub const NO_CORE_MS: u64 = 5_000;
+pub const NO_CORE: &str = "no processor core is free for it";
 
 impl<T> Road<T> {
     /// `run` calls [`work`](Self::work).
     pub const fn new(name: &'static str, run: fn(usize)) -> Self {
-        Road { name, run, want: crate::sync::Mutex::new(None), owed: AtomicBool::new(false), runs: AtomicBool::new(false), now: AtomicU32::new(0), at: AtomicU32::new(0) }
+        Road { name, run, want: crate::sync::Mutex::new(None), owed: AtomicBool::new(false), runs: AtomicBool::new(false), now: AtomicU32::new(0), at: AtomicU32::new(0), since: AtomicU64::new(0), never: AtomicBool::new(false) }
     }
     /// Change the request; `instead`: of what is being done, too.
     pub fn ask(&self, instead: bool, f: impl FnOnce(&mut Option<T>)) {
         let mut w = self.want.lock();
         f(&mut w);
+        if instead || !self.owed.load(Ordering::Acquire) {
+            self.since.store(crate::arch::ms(), Ordering::Release);
+        }
         self.owed.store(w.is_some(), Ordering::Release);
         if instead {
             self.now.fetch_add(1, Ordering::AcqRel);
@@ -316,10 +345,19 @@ impl<T> Road<T> {
     }
     /// Each pass: start what is owed, when there is a core for it. Is there anything of it still to be done?
     pub fn pass(&self) -> bool {
-        if self.owed.load(Ordering::Acquire) && !self.runs.swap(true, Ordering::AcqRel) && !apart(self.name, self.run) {
-            self.runs.store(false, Ordering::Release);
+        if self.owed.load(Ordering::Acquire) && !self.runs.swap(true, Ordering::AcqRel) {
+            let p = place(self.name, self.run);
+            self.never.store(p == Place::Never, Ordering::Release);
+            if p != Place::Started {
+                self.runs.store(false, Ordering::Release);
+            }
         }
         self.busy()
+    }
+    /// For how long what is owed has waited (ms), and whether no core here can take it; `None`: nothing waits. Asked by the pass.
+    pub fn waiting(&self) -> Option<(u64, bool)> {
+        let waits = self.owed.load(Ordering::Acquire) && !self.runs.load(Ordering::Acquire);
+        waits.then(|| (crate::arch::ms().saturating_sub(self.since.load(Ordering::Acquire)), self.never.load(Ordering::Acquire)))
     }
     pub fn busy(&self) -> bool {
         self.runs.load(Ordering::Acquire) || self.owed.load(Ordering::Acquire)
@@ -348,16 +386,77 @@ impl<T> Road<T> {
     }
 }
 
+/// What came of [`place`]: nothing is started when it is `Later` (another job has the one road there is) or `Never` (there is
+/// none on this machine, as it runs now).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Started,
+    Later,
+    Never,
+}
+
 /// PIXELSIZE (SR10623): run `f(cpu)` once on a task of its own, on a core the desktop does not draw on, so a pass is not held
-/// up by it. `false`: there is no such core, and nothing was started. The stack is the render task's: a decode, and a window's
-/// minting, ran there before.
+/// up by it. The stack is the render task's: a decode, and a window's minting, ran there before.
 /// It never runs `f` itself: a caller without a core waits ([`Road`]).
-pub fn apart(name: &'static str, f: fn(usize)) -> bool {
+fn place(name: &'static str, f: fn(usize)) -> Place {
     use crate::arch::sched as s;
     #[cfg(target_arch = "x86_64")]
-    return crate::arch::smp::worker_cpu(0).map(|c| s::spawn_stack(name, f, c, c, s::PRIO_NORMAL, s::RENDER_PATH_STACK_SIZE)).is_some();
+    {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        use crate::arch::smp;
+        // Never the core that draws, nor the one that serves the USB controller: both take raw locks this work takes too (two
+        // takers on one core, the holder preempted, stand still for good). The boot core is neither once it has joined. Before
+        // the roles are given the first cores are the ones to get them, so the last is taken.
+        let cpu = match (smp::render_cpu(), smp::service_cpu()) {
+            // (Each of the roads on another core, while there are several.)
+            (Some(r), Some(u)) => smp::worker_cpu(NEXT.fetch_add(1, Ordering::Relaxed) as usize % smp::worker_pool_len().max(1)).filter(|c| *c != r && *c != u).or((r != 0 && u != 0 && s::dispatches(0)).then_some(0)),
+            _ => smp::worker_cpu(smp::worker_pool_len().wrapping_sub(1)),
+        };
+        match cpu {
+            Some(c) => {
+                s::spawn_stack(name, f, c, c, s::PRIO_NORMAL, s::RENDER_PATH_STACK_SIZE);
+                Place::Started
+            }
+            // One processor: in slices, between the desktop's passes ([`breathe`]).
+            None => match s::aside::start(name, f) {
+                Some(true) => Place::Started,
+                Some(false) => Place::Later,
+                None => Place::Never,
+            },
+        }
+    }
     #[cfg(target_arch = "aarch64")]
-    return s::worker_cpu_apart().map(|c| s::spawn_stack(name, f, c, c, s::PASS_STACK_SIZE)).is_some();
+    match s::worker_cpu_apart() {
+        Some(c) => {
+            s::spawn_stack(name, f, c, c, s::PASS_STACK_SIZE);
+            Place::Started
+        }
+        None => Place::Never,
+    }
+}
+
+/// [`place`], for work that is asked for again until it is `true`.
+pub fn apart(name: &'static str, f: fn(usize)) -> bool {
+    place(name, f) == Place::Started
+}
+
+/// What a decode does each time it asks whether to stop: on a machine of one processor, let the desktop have a turn when this
+/// one has lasted a few milliseconds. It holds no lock there.
+pub fn breathe() {
+    #[cfg(target_arch = "x86_64")]
+    if crate::arch::sched::aside::ran() >= SLICE_MS {
+        crate::arch::sched::aside::pause();
+    }
+}
+#[cfg(target_arch = "x86_64")]
+const SLICE_MS: u64 = 4;
+
+/// Is this work done in the desktop's own time (so it may not wait here, only [`breathe`])?
+pub fn in_slices() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return crate::arch::sched::aside::on();
+    #[cfg(target_arch = "aarch64")]
+    false
 }
 
 /// One default-probe try, on the worker core `cpu`.
@@ -426,7 +525,10 @@ fn load_as(a: &Actor, path: &str) -> Result<(), String> {
         return Err(String::from("panel busy"));
     }
     let stopped = || Err(String::from("no longer wanted"));
-    let (px, sw, sh, iw, ih) = match crate::video::facet::decode_file_as(a, path, CAP, pw, ph, || ROAD.unwanted()) {
+    let (px, sw, sh, iw, ih) = match crate::video::facet::decode_file_as(a, path, CAP, pw, ph, || {
+        breathe();
+        ROAD.unwanted()
+    }) {
         Ok(t) => t,
         Err(_) if ROAD.unwanted() => return stopped(),
         Err(e) => {
@@ -435,7 +537,7 @@ fn load_as(a: &Actor, path: &str) -> Result<(), String> {
                 ":: WALLPAPER: src={} WxH=0x0 scaled=0x0 letterbox=0 ms={} reason={} -> FAIL ::",
                 path, crate::arch::ms().saturating_sub(t0), why
             );
-            return Err(why);
+            return Err(e.says());
         }
     };
     // PIXELSIZE (SR10623): a picture of the panel's size IS the backdrop; another is laid on one, if there is room for both.
@@ -453,7 +555,10 @@ fn load_as(a: &Actor, path: &str) -> Result<(), String> {
         buf
     };
     let letterbox = (sw != pw || sh != ph) as u32;
-    let (veil, vw, vh) = crate::video::wm::desktop::veil_gen(&buf, pw, ph).unwrap_or((Vec::new(), 0, 0)); // DESKTOPCRAFT (B631): the VEIL, once per picture
+    // DESKTOPCRAFT (B631): the VEIL, once per picture. PIXELSIZE (SR10623): made in less than a byte a pixel, asked for first;
+    // without it the furniture is drawn on the flat colour.
+    let room = pixel_core::show_on(crate::allocator::ROOM).fits((pw * ph) as u64).is_ok();
+    let (veil, vw, vh) = room.then(|| crate::video::wm::desktop::veil_gen(&buf, pw, ph)).flatten().unwrap_or((Vec::new(), 0, 0));
     if ROAD.unwanted() {
         return stopped();
     }

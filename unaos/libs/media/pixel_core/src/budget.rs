@@ -65,12 +65,22 @@ impl From<(fn() -> usize, u64, u64)> for Heap {
 }
 
 impl Heap {
-    /// What a job is promised now: half of what is free, or what is over `keep`, or `cap`, the least of them.
+    /// What a job is promised now: half of what is free, or what is over `keep`, or `cap`, the least of them; but where there
+    /// is little, a small job's [`SMALL`] while that leaves [`SMALL_KEEP`].
     pub fn share(&self) -> u64 {
-        let free = (self.free)() as u64;
-        (free / 2).min(free.saturating_sub(self.keep)).min(self.cap)
+        self.now((self.free)() as u64).1
+    }
+    /// The heap as a job begun with `free` bytes free has it, and its promise: a small job keeps less free as it goes on, too.
+    fn now(&self, free: u64) -> (Heap, u64) {
+        let large = (free / 2).min(free.saturating_sub(self.keep)).min(self.cap);
+        let small = SMALL.min(free.saturating_sub(SMALL_KEEP));
+        if small > large { (Heap { keep: SMALL_KEEP.min(self.keep), cap: SMALL.min(self.cap), ..*self }, small) } else { (*self, large) }
     }
 }
+
+/// A picture of 256 x 256 can be made in this, and is on a heap in use. (SR10620)
+const SMALL: u64 = 1 << 20;
+const SMALL_KEEP: u64 = 4 << 20;
 
 /// The heap is asked again each time this many more bytes were taken.
 const ASK_EACH: u64 = 64 << 10;
@@ -91,6 +101,8 @@ pub struct Budget {
     /// `spent` ends here until the next [`lap`](Self::lap).
     end: Cell<u64>,
     spent: Cell<u64>,
+    /// Work was refused in this lap: all of it is, from there on.
+    refused: Cell<bool>,
     held: Cell<u64>,
     most: Cell<u64>,
     unasked: Cell<u64>,
@@ -107,7 +119,7 @@ impl Budget {
 
     /// All three limits.
     pub const fn new(output: u64, bytes: u64, work: u64) -> Budget {
-        Budget { output, bytes, work, heap: None, stop: None, unlooked: Cell::new(0), end: Cell::new(work), spent: Cell::new(0), held: Cell::new(0), most: Cell::new(0), unasked: Cell::new(0) }
+        Budget { output, bytes, work, heap: None, stop: None, unlooked: Cell::new(0), end: Cell::new(work), spent: Cell::new(0), refused: Cell::new(false), held: Cell::new(0), most: Cell::new(0), unasked: Cell::new(0) }
     }
     /// `n` units of output; [`BYTES`](Self::BYTES) and [`WORK`](Self::WORK).
     #[cfg(any(test, feature = "host"))]
@@ -132,17 +144,26 @@ impl Budget {
     }
     /// A job on `heap`: its bytes are what the heap promises now, and the heap is asked again as they are taken.
     pub fn on_heap(output: u64, heap: Heap, work: u64) -> Budget {
-        Budget { heap: Some(heap), ..Self::new(output, heap.share(), work) }
+        let (heap, bytes) = heap.now((heap.free)() as u64);
+        Budget { heap: Some(heap), ..Self::new(output, bytes, work) }
     }
 
+    /// This job, `n` units of output.
+    pub fn with_output(self, n: u64) -> Budget {
+        Budget { output: n, ..self }
+    }
     /// This job, ended when `stop` answers true (a person closed the window): [`Limit::Stopped`]. It is asked often, from the
     /// job's own thread, so it only looks at something.
     pub fn with_stop(self, stop: fn() -> bool) -> Budget {
         Budget { stop: Some(stop), ..self }
     }
-    /// Ask it now: in a loop whose work was charged before it.
+    /// Ask it now: in a loop whose work was charged before it. (And whether work was refused where nobody could say so: a
+    /// file's bytes that were not read look like its end.)
     pub fn go_on(&self) -> Result<(), Over> {
         self.unlooked.set(0);
+        if self.refused.get() {
+            return Err(Over(Limit::Work));
+        }
         if self.stop.is_some_and(|s| s()) { Err(Over(Limit::Stopped)) } else { Ok(()) }
     }
 
@@ -173,22 +194,29 @@ impl Budget {
     #[inline]
     pub fn spend(&self, n: u64) -> Result<(), Over> {
         let sum = self.spent.get().saturating_add(n);
-        if sum > self.end.get() {
-            return Err(Over(Limit::Work));
+        if sum > self.end.get() || self.refused.get() {
+            return Err(self.refuse());
         }
         self.spent.set(sum);
         let u = self.unlooked.get().saturating_add(n);
         self.unlooked.set(u);
         if u >= LOOK_EACH { self.go_on() } else { Ok(()) }
     }
+    /// No more work in this lap.
+    pub(crate) fn refuse(&self) -> Over {
+        self.refused.set(true);
+        Over(Limit::Work)
+    }
     /// Begin a step of a job done in steps: it may do `n` units, and the whole job no more than its own work.
     pub fn lap(&self, n: u64) {
         self.end.set(self.spent.get().saturating_add(n).min(self.work));
+        self.refused.set(false);
     }
     /// Begin the whole job's work again (an animation that plays from its start).
     pub fn restart(&self) {
         self.spent.set(0);
         self.end.set(self.work);
+        self.refused.set(false);
     }
 
     /// `n` units of output are asked for.

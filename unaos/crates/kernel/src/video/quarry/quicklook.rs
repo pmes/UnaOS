@@ -271,7 +271,7 @@ pub(super) fn render_into(path: &str, px: &mut [u32], w: usize, h: usize, live: 
             match picture_of(key, live, |img, ow, oh| blit(px, w, h, img, ow, oh, bx + bw.saturating_sub(ow) / 2, by + bh.saturating_sub(oh) / 2)) {
                 Some(Ok(())) => "facet",
                 Some(Err(e)) => {
-                    why = Some(alloc::format!("Facet: {}", e));
+                    why = Some(alloc::format!("Cannot show it: {}", e));
                     "card"
                 }
                 None => {
@@ -419,13 +419,16 @@ fn show(path: &str) {
 /// panel when Quarry has gone.
 pub(super) fn service() {
     super::millercols::service(); // COLUMNSVIEW (B436): the columns view's preview card renders on the same pass
-    if is_open() && !super::is_open() {
+    let gone = is_open() && !super::is_open();
+    if gone {
         close("quarry-closed");
+    }
+    #[cfg(feature = "facet")]
+    make_or_stop();
+    if gone {
         return;
     }
     super::poster::service();
-    #[cfg(feature = "facet")]
-    MAKING.pass();
     let n = landed();
     if POSTERS.swap(n, Ordering::AcqRel) != n && is_open() {
         rerender(); // STRIACUT (SR10301): a film's poster landed
@@ -546,7 +549,7 @@ fn picture_of(key: PicKey, live: bool, f: impl FnOnce(&[u32], usize, usize)) -> 
     if let Some((_, r)) = g.made.iter().find(|m| m.0 == key) {
         return Some(draw(r));
     }
-    if g.now.as_ref() != Some(&key) {
+    if g.now.as_ref() != Some(&key) || MAKING.unwanted() {
         MAKING.ask(false, |w| *w = Some(key));
     }
     None
@@ -554,28 +557,58 @@ fn picture_of(key: PicKey, live: bool, f: impl FnOnce(&[u32], usize, usize)) -> 
 
 #[cfg(feature = "facet")]
 fn make(k: &PicKey, stop: fn() -> bool) -> Result<(Vec<u32>, usize, usize), String> {
-    let a = crate::fs::pathauth::Actor::at_glass().map_err(|e| crate::video::facet::FacetError::Vfs(e).reason())?;
-    crate::video::facet::decode_file_as(&a, &k.0, u64::MAX, k.3, k.4, stop).map(|(p, w, h, _, _)| (p, w, h)).map_err(|e| e.reason())
+    let a = crate::fs::pathauth::Actor::at_glass().map_err(|e| crate::video::facet::FacetError::Vfs(e).says())?;
+    crate::video::facet::decode_file_as(&a, &k.0, u64::MAX, k.3, k.4, stop).map(|(p, w, h, _, _)| (p, w, h)).map_err(|e| e.says())
+}
+
+/// Each pass: a picture nobody looks at any more (the panel was closed, the selection moved on) is not made to its end nor
+/// begun, and one that no core will ever make says so on its card.
+#[cfg(feature = "facet")]
+fn make_or_stop() {
+    let looked_at = |k: &PicKey| (super::is_open() && super::millercols::wants(&k.0)) || (is_open() && PANEL.lock().as_ref().is_some_and(|p| p.path == k.0));
+    if PICS.lock().now.clone().is_some_and(|k| !looked_at(&k)) && !MAKING.unwanted() {
+        MAKING.ask(true, |_| {});
+    }
+    MAKING.pass();
+    let Some((ms, never)) = MAKING.waiting() else { return };
+    MAKING.ask(false, |w| {
+        if w.as_ref().is_some_and(|k| !looked_at(k)) {
+            *w = None;
+        }
+        if never && ms > crate::video::wallpaper::NO_CORE_MS {
+            if let Some(k) = w.take() {
+                made(&mut PICS.lock(), k, Err(String::from(crate::video::wallpaper::NO_CORE)));
+            }
+        }
+    });
+}
+
+#[cfg(feature = "facet")]
+fn made(g: &mut Pics, k: PicKey, r: Result<(Vec<u32>, usize, usize), String>) {
+    if g.made.len() > 1 {
+        drop(g.made.remove(0));
+    }
+    g.made.push((k, r));
+    PICS_LANDED.fetch_add(1, Ordering::AcqRel);
 }
 
 #[cfg(feature = "facet")]
 fn make_all(_: usize) {
     MAKING.work(|k| {
         FOR.store(k.5, Ordering::Release);
-        let ended = || crate::prefs::session_gen() != FOR.load(Ordering::Acquire);
+        let ended = || MAKING.unwanted() || crate::prefs::session_gen() != FOR.load(Ordering::Acquire);
         if ended() {
             return;
         }
         PICS.lock().now = Some(k.clone());
-        let r = make(&k, ended);
+        let r = make(&k, || {
+            crate::video::wallpaper::breathe();
+            MAKING.unwanted() || crate::prefs::session_gen() != FOR.load(Ordering::Acquire)
+        });
         let mut g = PICS.lock();
         g.now = None;
         if !ended() {
-            if g.made.len() > 1 {
-                g.made.remove(0);
-            }
-            g.made.push((k, r));
-            PICS_LANDED.fetch_add(1, Ordering::AcqRel);
+            made(&mut g, k, r);
         }
     });
 }
