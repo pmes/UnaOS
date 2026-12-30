@@ -137,12 +137,15 @@ fn times_of(m: &std::fs::Metadata) -> Times {
 /// `runs` (dev.rs): would `execve` there run the file? By its name, then its first bytes.
 fn runs(path: &str) -> bool {
     use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
     let named = match path.rsplit('/').next().unwrap_or("").rsplit_once('.') {
         None => true,
         Some((stem, ext)) => !stem.is_empty() && ["lnx", "so", "sh"].iter().any(|e| ext.eq_ignore_ascii_case(e)),
     };
     let mut b = Vec::new();
-    named && std::fs::File::open(path).is_ok_and(|f| f.take(4).read_to_end(&mut b).is_ok()) && (b.starts_with(b"\x7fELF") || b.starts_with(b"#!"))
+    // the lane's own look must not move the access time the program is told
+    let f = || std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOATIME).open(path);
+    named && f().is_ok_and(|f| f.take(4).read_to_end(&mut b).is_ok()) && (b.starts_with(b"\x7fELF") || b.starts_with(b"#!"))
 }
 
 fn uptime() -> (u64, u64) {
@@ -824,6 +827,9 @@ impl Sup<'_> {
             Ok(p) => p,
             Err(e) => return Reply::Value(e),
         };
+        if place && fl & O_CREAT != 0 && self.hidden(&path) {
+            return self.differs("open.write", c, format!("{} \"{path}\" flags {fl:#o}", names::name(c.nr)), -EACCES, cite);
+        }
         if let Some(r) = self.absent(c, &path) {
             return r;
         }

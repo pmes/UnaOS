@@ -136,6 +136,117 @@ fn a_shape_the_reader_cannot_follow_is_named() {
     assert!(p.iter().any(|l| l.contains("/dev/urandom")), "{p:#?}");
 }
 
+/// What this tree's copy answers does not move unless its own source or hand.tsv does. Line numbers may.
+#[test]
+fn this_trees_table_is_the_one_written_down() {
+    let t = una_lane::report::table_text(&table(&crates().join(ABI), &hand()).unwrap());
+    let bare = |s: &str| {
+        let mut o = String::new();
+        for p in s.split(".rs:") {
+            o.push_str(if o.is_empty() { p } else { p.trim_start_matches(|c: char| c.is_ascii_digit()) });
+            o.push_str(".rs:");
+        }
+        o.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>()
+    };
+    let (now, then) = (bare(&t), bare(include_str!("ours.table")));
+    for (a, b) in now.iter().zip(&then) {
+        assert_eq!(a, b, "write tests/ours.table anew (una-lane table) if this was meant");
+    }
+    assert_eq!(now.len(), then.len());
+}
+
+const FCNTL: (&str, &str, &str) = ("sys.rs", "        72 => do_fcntl(", "        72 if (5..=7).contains(&a[1]) => locks(p, a),\n        72 => do_fcntl(");
+
+/// The line a complaint asks for: its fingerprint stands last, between brackets.
+fn print_of(p: &[String], key: &str) -> String {
+    let l = p.iter().find(|l| l.contains(&format!("no line `{key}`"))).unwrap_or_else(|| panic!("{key}: {p:#?}"));
+    l.rsplit('(').next().unwrap().trim_end_matches(')').to_string()
+}
+
+#[test]
+fn an_arm_with_a_condition_wants_its_own_line() {
+    let d = changed("guard", &[FCNTL]);
+    let p = table(&d, &hand()).unwrap_err();
+    // the condition is told, and nothing else is: the plain arm below is found as before
+    assert_eq!(p.len(), 1, "{p:#?}");
+    assert!(p[0].contains("call 72 (fcntl)") && p[0].contains("`if (5 ..= 7) . contains (& a [1])`"), "{p:#?}");
+    let f = print_of(&p, "72-if");
+    let getfd = hand().lines().find(|l| l.starts_with("72\t")).unwrap().split('\t').nth(4).unwrap().to_string();
+    let h = format!("{}72-if\tnote\tsys.rs:1\tguard\t{f}\tread\tlocks\n72/5,72/6,72/7\tlinux\tsys.rs:1\tdo_fcntl\t{getfd}\t-\tlocks\n", hand());
+    let t = table(&d, &h).unwrap_or_else(|p| panic!("{}", p.join("\n")));
+    assert_eq!(t.guards["72-if"].1, "(5 ..= 7) . contains (& a [1])");
+    assert_eq!((t.sub[&(72, 6)].kind.clone(), t.sub[&(72, 1)].kind.clone()), (Kind::Linux, Kind::Linux));
+    assert!(una_lane::report::table_text(&t).contains("first, if (5 ..= 7) . contains (& a [1]): sys.rs:"));
+    // another condition is another arm
+    let d = changed("guard2", &[(FCNTL.0, FCNTL.1, "        72 if (6..=7).contains(&a[1]) => locks(p, a),\n        72 => do_fcntl(")]);
+    let p = table(&d, &h).unwrap_err();
+    assert!(p.len() == 1 && p[0].contains("this arm changed") && p[0].contains("`72-if`"), "{p:#?}");
+    // a line for an arm that is not there
+    let p = table(&crates().join(ABI), &h).unwrap_err();
+    assert!(p.iter().any(|l| l.contains("`72-if`: no arm with a condition")), "{p:#?}");
+}
+
+#[test]
+fn a_condition_does_not_stand_for_the_number() {
+    // alone: what the call answers otherwise is not known; on every number: nothing below it is
+    let d = changed("alone", &[("sys.rs", "        63 => {", "        137 if a[0] == 0 => 0,\n        63 => {"), ("sys2.rs", "        _ => return super::sys3::handle(", "        n if n > 400 => 0,\n        _ => return super::sys3::handle(")]);
+    let p = table(&d, &hand()).unwrap_err();
+    assert!(p.iter().any(|l| l.contains("call 137 (statfs) is served only `if a [0] == 0`")), "{p:#?}");
+    assert!(p.iter().any(|l| l.contains("does not know: `n if n > 400")), "{p:#?}");
+}
+
+/// The bench's copy has a fourth table; a list of three files hid it.
+#[test]
+fn every_table_is_followed() {
+    let d = changed("fourth", &[("sys3.rs", "        _ => return None,\n    })\n}", "        _ => return super::fpu::handle(p, nr, a),\n    })\n}\n")]);
+    let f = d.join("fpu.rs");
+    let b = std::fs::read_to_string(&f).unwrap();
+    std::fs::write(&f, format!("{b}\npub fn handle(p: &P, nr: u64, a: [u64; 6]) -> Option<i64> {{\n    Some(match nr {{\n        137 => statfs(p, a[0], a[1]),\n        _ => return None,\n    }})\n}}\n")).unwrap();
+    let p = table(&d, &hand()).unwrap_err();
+    assert!(p.len() == 1 && p[0].contains("fpu.rs:") && p[0].contains("call 137 (statfs) is served here"), "{p:#?}");
+}
+
+#[test]
+fn a_helper_of_ioctl_and_one_bound_for_all_strings_are_read() {
+    let ioctl = ("sys.rs", "        16 => {", "        16 => {\n            if let Some(r) = super::sys3::fd_ioctl(p, a[0], a[1] as u32, a[2]) {\n                return r;\n            }");
+    let help = ("sys3.rs", "/// `st_mode`", "pub fn fd_ioctl(p: &P, f: u64, req: u32, v: u64) -> Option<i64> {\n    Some(match req {\n        0x5421 => nb(p, f, v),\n        _ => return None,\n    })\n}\n/// `st_mode`");
+    let args = ("proc.rs", "/// Children of", "const ARG_BYTES: usize = 384 << 10;\n/// Children of");
+    let dev = ("fd.rs", "/// A fresh pipe:", "pub const NULL: &str = \"/dev/null\";\npub const TTY: &str = \"/dev/tty\";\n/// A fresh pipe:");
+    let d = changed("bench", &[ioctl, help, args, dev]);
+    let p = table(&d, &hand()).unwrap_err();
+    assert!(p.iter().any(|l| l.contains("ioctl request 0x5421 is served and hand.tsv has no line `16/0x5421`")), "{p:#?}");
+    let new = |k: &str| p.iter().find(|l| l.contains(&format!("hand.tsv `{k}` was written"))).unwrap().split(" -> ").nth(1).unwrap()[..16].to_string();
+    let old = |k: &str| hand().lines().find(|l| l.starts_with(&format!("{k}\t"))).unwrap().split('\t').nth(4).unwrap().to_string();
+    let (arm, pipe) = (new("16"), old("pipe"));
+    let h = format!(
+        "{}16/0x5421\tlinux\tsys.rs:1\tarm\t{arm}\t-\tFIONBIO\npath:/dev/null\tlinux\tfd.rs:1\tnew_pipe\t{pipe}\tread\tthere\npath:/dev/tty\tnote\tfd.rs:1\tnew_pipe\t{pipe}\tread\tknown, not there\n",
+        hand().replace(&old("16"), &arm)
+    );
+    let h = h.replace("16/0x5421\tlinux\tsys.rs:1\tarm", "16/0x5421\tlinux\tsys.rs:1\tarm");
+    let t = table(&d, &h).unwrap_or_else(|p| panic!("{}", p.join("\n")));
+    assert_eq!(t.sub[&(16, 0x5421)].kind, Kind::Linux);
+    assert_eq!((t.limits.exec_bytes, t.limits.exec_each, t.limits.exec_joint), (384 << 10, 1, true));
+    assert_eq!(t.special, ["/dev/null", "/proc/self/exe"]);
+}
+
+/// The hand file for the bench's copy, whose source is on another branch: its form alone is judged here.
+#[test]
+fn the_benchs_hand_file_is_well_formed() {
+    let b = std::fs::read_to_string(manifest().join("hand-bench.tsv")).unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for l in b.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
+        let c: Vec<&str> = l.split('\t').collect();
+        assert_eq!(c.len(), 7, "{l}");
+        assert!(matches!(c[1], "linux" | "absent" | "note") || una_lane::read::SHAPES.contains(&c[1]), "{l}");
+        assert!(c[4].len() == 16 && c[4].bytes().all(|b| b.is_ascii_hexdigit()) && c[4] != "0".repeat(16), "{l}");
+        assert!(c[2].rsplit_once(':').is_some_and(|(_, n)| n.parse::<u32>().is_ok_and(|n| n > 1)), "{l}");
+        for k in c[0].split(',') {
+            assert!(seen.insert(k.to_string()), "two lines for {k}");
+        }
+    }
+    assert!(seen.len() > 150);
+}
+
 #[test]
 fn names_are_in_order() {
     assert_eq!((names::name(0), names::name(332), names::name(435), names::name(999)), ("read", "statx", "clone3", "?"));
