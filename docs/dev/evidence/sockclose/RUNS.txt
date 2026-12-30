@@ -63,3 +63,15 @@ GATE-KERNELWALL: deps=45 kernel=25 app-debt=20 files=465 app-debt-files=279 app-
 SERIAL: :: SOCKCLOSE: arch=aarch64 table=32 per_program=6 cycled=40 want=40 left=0 ended_holding=6/6 last=1560 left=0 threads=1560/1560 left=0 crowd=24 next=23 net_tick=true ping=18/20 arp=5/5 handles_wiped=59511/400000 closing=16->40 left=0 idle_polls=24 net_tick_ended=true restarted=true lookups=true in_use=0->0 closing=0 ms=37189 -> FAIL ::
 LANE rc=1
 An earlier planted run, in which net-tick shared core 0 with four programs, lost no ping (20/20); the lane now polls as often as net-tick does alone.
+
+# Closing round, both lanes once at 8551f4a8e, 2026-12-30
+SERIAL: :: SOCKCLOSE: table=32 per_program=6 cycled=40 want=40 left=0 ended_holding=6/6 last=1560 left=0 killed_holding=6 left=0 kill="killed, row reaped" threads=1560/1560 left=0 crowd=24 next=23 closing=16->40 left=0 foreign=refused handover=true lookups=true in_use=0->0 closing=0 ms=12972 -> PASS ::
+SERVER: last line: close now=0 most=21 served=107 byes=39
+WIRE: guest_connections=107 ended_by_fin=106 ended_by_reset=1 never_ended=0
+LANE rc=0
+SERIAL: :: SOCKCLOSE: arch=aarch64 table=32 per_program=6 cycled=40 want=40 left=0 ended_holding=6/6 last=1560 left=0 threads=1560/1560 left=0 crowd=24 next=23 net_tick=true ping=20/20 arp=5/5 handles_wiped=0/400000 closing=16->40 left=0 idle_polls=28 net_tick_ended=true restarted=true lookups=true in_use=0->0 closing=0 ms=38514 -> PASS ::
+SERVER: last line: close now=0 most=24 served=107 byes=39
+WIRE: guest_connections=107 ended_by_fin=106 ended_by_reset=1 never_ended=0
+LANE rc=0
+kernelwall:
+GATE-KERNELWALL: deps=45 kernel=25 app-debt=20 files=465 app-debt-files=279 app-debt-bytes=9215178 red=34
