@@ -26,7 +26,7 @@ use crate::inter::InterCtx;
 use crate::limits;
 use crate::nal::{self, NalHeader, AUD_NUT, CRA_NUT, EOB_NUT, EOS_NUT, PPS_NUT, SPS_NUT, SUFFIX_SEI_NUT, VPS_NUT};
 use crate::out::Out;
-use crate::picture::{Picture, SliceInfo};
+use crate::picture::{Picture, SliceInfo, NO_SLICE};
 use crate::ps::{parse_pps, parse_sps, parse_vps, Geometry, Pps, Sps, Vps, MAX_DPB};
 use crate::sao::sao_within;
 use crate::sei::{self, HashCheck, PictureHash};
@@ -46,6 +46,16 @@ struct CurPic {
     lists: [RefList; 2],
     /// HEVCCONF (SR321): the picture's decoded picture hash (a suffix SEI of its access unit), checked at its end.
     hash: Option<PictureHash>,
+    /// The first unit that failed since the picture began, other than one of its slices (such a one drops it at once): a picture that is not whole at its
+    /// end is dropped for it (SR10871).
+    torn: Option<Error>,
+}
+
+impl CurPic {
+    /// Every coding tree block was decoded.
+    fn is_whole(&self) -> bool {
+        self.pic.ctb_slice.iter().all(|&s| s != NO_SLICE)
+    }
 }
 
 /// An H.265 decoder for one stream.
@@ -234,13 +244,26 @@ impl Decoder {
         self.tag = tag;
     }
 
-    /// Decode an Annex B byte stream chunk (whole NAL units with start codes).
+    /// Decode an Annex B byte stream chunk (whole NAL units with start codes). It ends at the first unit that fails, and the units after that are not
+    /// read: a picture they may have had slices of is dropped if it is not whole, and the error is the word of it (SR10871). A picture lost at its end
+    /// is an earlier one's matter: it is told when the chunk is read.
     pub fn decode_annexb(&mut self, data: &[u8]) -> Result<()> {
         self.dpb.meter.begin(self.held_bytes())?;
-        for u in nal::annexb_units(data) {
-            self.unit(u)?;
+        let units = nal::annexb_units(data);
+        let mut lost = None;
+        for (i, u) in units.iter().enumerate() {
+            let r = self.nal(u);
+            if r.is_err() && i + 1 < units.len() && !self.whole && self.cur.as_ref().is_some_and(|c| !c.is_whole()) {
+                self.cur = None;
+            }
+            self.settle();
+            let l = self.take_lost();
+            if let Err(e) = r {
+                return Err(lost.unwrap_or(e));
+            }
+            lost = lost.or(l);
         }
-        Ok(())
+        lost.map_or(Ok(()), Err)
     }
 
     /// Decode one length-prefixed sample (one access unit, ISO/IEC 14496-15) and finish its picture.
@@ -369,6 +392,9 @@ impl Decoder {
                 self.cur = None;
             }
         }
+        if let (Err(e), Some(cur), false) = (&r, self.cur.as_mut(), self.whole) {
+            cur.torn.get_or_insert_with(|| e.clone());
+        }
         r
     }
 
@@ -406,15 +432,13 @@ impl Decoder {
         match h.nal_type {
             0..=9 | 16..=21 => self.decode_slice(h, rbsp),
             VPS_NUT => {
-                self.finish_picture();
-                let v = parse_vps(rbsp)?;
+                let v = self.ends_before(parse_vps(rbsp))?;
                 let id = v.id as usize;
                 self.vps[id] = Some(v);
                 Ok(())
             }
             SPS_NUT => {
-                self.finish_picture();
-                let s = parse_sps(rbsp)?;
+                let s = self.ends_before(parse_sps(rbsp))?;
                 let id = s.id as usize;
                 self.sps[id] = Some(s);
                 Ok(())
@@ -449,6 +473,15 @@ impl Decoder {
             // Prefix SEI, filler data, reserved and unspecified types.
             _ => Ok(()),
         }
+    }
+
+    /// A parameter set that ends the picture before it (7.4.2.4.4), read or not: a broken one may stand among the picture's slices.
+    fn ends_before<T>(&mut self, set: Result<T>) -> Result<T> {
+        if let (Err(e), Some(cur)) = (&set, self.cur.as_mut()) {
+            cur.torn.get_or_insert_with(|| e.clone());
+        }
+        self.finish_picture();
+        set
     }
 
     fn decode_slice(&mut self, nal: &NalHeader, rbsp: &[u8]) -> Result<()> {
@@ -592,7 +625,7 @@ impl Decoder {
         // versions; where no loop filter may be on the one it has is both (SR10780).
         self.dpb.make_room(reorder, latency, max_dec.saturating_sub(pps.two_versions(&sps) as u32), &mut self.out);
         self.lists_log.clear();
-        self.cur = Some(CurPic { pic, sps, pps, geo, store: Storage::default(), indep: None, rps, lists: Default::default(), hash: None });
+        self.cur = Some(CurPic { pic, sps, pps, geo, store: Storage::default(), indep: None, rps, lists: Default::default(), hash: None, torn: None });
         Ok(())
     }
 
@@ -664,7 +697,15 @@ impl Decoder {
         sao_within(&self.dpb.meter, &mut cur.pic, &cur.geo, &cur.sps, &cur.pps)
     }
 
+    /// The picture under decoding has its last slice: it is filtered and stored. One that is not whole, and among whose units one failed, is dropped and
+    /// counted lost: which of its slices are missing nobody can say, and it would be shown, and referred to, with a hole. A picture that got all its
+    /// slices is kept, whatever came between them (SR10871).
     fn finish_picture(&mut self) {
+        if self.cur.as_ref().is_some_and(|c| c.torn.is_some() && !c.is_whole()) {
+            self.whole = false;
+            self.lost = self.cur.take().and_then(|c| c.torn);
+            return;
+        }
         if self.whole && self.cur.is_some() && self.dpb.meter.prepay(0, 0) == Err(Refused::Work) {
             return;
         }

@@ -539,3 +539,62 @@ fn a_film_whose_frames_wait_fits_its_room() {
     }
     assert_eq!(shown, 15, "four wait, and one is under decoding");
 }
+
+/// HEVCJOIN (SR10871): a broken parameter set between the two slices of a picture. A caller who goes no further has half a picture, and it was stored
+/// and shown as a whole one. It is dropped, and said to be lost; a caller who reads on has all of it.
+#[test]
+fn half_a_picture_with_a_broken_set_behind_it_is_dropped() {
+    let slice = |poc_lsb, segment| {
+        let mut e = CabacEnc::new(common::slice_header(&common::SliceCfg { nal_type: 1, slice_type: 2, poc_lsb, segment, ..Default::default() }), 0, 26);
+        for k in 0..2 {
+            e.split_cu(0, false);
+            e.dc_cu(1);
+            if k == 0 {
+                e.terminate(0);
+            }
+        }
+        nal(1, &e.finish().out)
+    };
+    let picture = |poc| [slice(poc, None), slice(poc, Some((2, 2, None)))];
+    let cfg = SpsCfg { width: 32, height: 32, log2_ctb: 4, log2_max_tb: 4, ..Default::default() };
+    let sets = [vps(false), sps(&cfg), pps(&PpsCfg { init_qp: 26, ..Default::default() })].concat();
+    let ([one, two], next) = (picture(0), picture(1).concat());
+    let sample = |b: &[u8]| hevc_core::nal::annexb_units(b).iter().flat_map(|u| [&(u.len() as u32).to_be_bytes()[..], u].concat()).collect::<Vec<u8>>();
+    let new = || Decoder::new(Budget::for_host_of(64 << 20));
+    let shown = |d: &mut Decoder| {
+        d.flush();
+        d.take_frames().iter().map(|f| f.poc).collect::<Vec<_>>()
+    };
+    for kind in [32, 33, 34] {
+        let bad = nal(kind, &[0x80]);
+        let half = [&sets[..], &one, &bad].concat();
+        let all = [&half[..], &two].concat();
+        // the call ends there; the next picture is well
+        let mut d = new();
+        let e = d.decode_annexb(&all).unwrap_err();
+        assert_eq!((d.take_lost(), d.decode_annexb(&next)), (None, Ok(())), "{kind}: told once");
+        assert_eq!(shown(&mut d), [1], "{kind}");
+        // unit by unit, and no more comes: it is lost at its end. A video or sequence set is its end, and is the answer itself
+        let mut d = new();
+        let mut last = Ok(());
+        for u in hevc_core::nal::annexb_units(&half) {
+            last = d.decode_nal(u);
+        }
+        assert_eq!(last, Err(e.clone()));
+        assert_eq!(shown(&mut d), [0i32; 0], "{kind}");
+        assert_eq!(d.take_lost(), (kind == 34).then(|| e.clone()));
+        // the loss is told with the next picture, which is read to its end
+        let mut d = new();
+        hevc_core::nal::annexb_units(&half).iter().for_each(|u| drop(d.decode_nal(u)));
+        assert_eq!(d.decode_annexb(&next), if kind == 34 { Err(e.clone()) } else { Ok(()) });
+        assert_eq!(shown(&mut d), [1], "{kind}");
+        // a sample is read on: behind a picture set the other slice is there
+        let mut d = new();
+        assert_eq!(d.decode_sample(&sample(&all)), Err(e.clone()));
+        assert_eq!(shown(&mut d).len(), (kind == 34) as usize, "{kind}");
+        // a picture that has all its slices is nobody's loss
+        let mut d = new();
+        assert_eq!(d.decode_annexb(&[&sets[..], &one, &two, &bad, &next].concat()), Err(e));
+        assert_eq!(shown(&mut d), [0], "{kind}");
+    }
+}
