@@ -22,29 +22,30 @@ use sketch_core::Profile;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::f64::consts::PI;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
 struct Counting;
-static CUR: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
 thread_local! {
     static ON: Cell<bool> = const { Cell::new(false) };
+    // HEAP-PER-THREAD (SR1978): each thread's own. Two tests count here, and one count for both had the other's heap in it. The product starts no thread.
+    static CUR: Cell<usize> = const { Cell::new(0) };
+    static PEAK: Cell<usize> = const { Cell::new(0) };
 }
-// SAFETY: forwards to the system allocator unchanged; the counters are relaxed atomics read only by this test.
+// SAFETY: forwards to the system allocator unchanged; the counters are this thread's cells, which allocate nothing.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         let p = unsafe { System.alloc(l) };
         if !p.is_null() && ON.with(|o| o.get()) {
-            let c = CUR.fetch_add(l.size(), Relaxed) + l.size();
-            PEAK.fetch_max(c, Relaxed);
+            let c = CUR.get().wrapping_add(l.size());
+            CUR.set(c);
+            PEAK.set(PEAK.get().max(c));
         }
         p
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         unsafe { System.dealloc(p, l) };
         if ON.with(|o| o.get()) {
-            CUR.fetch_sub(l.size(), Relaxed);
+            CUR.set(CUR.get().wrapping_sub(l.size()));
         }
     }
 }
@@ -230,7 +231,7 @@ fn a_stop_holds_nothing() {
     let m = bar(200.0, 10.0, 10.0);
     let s = cantilever(&m, &mat);
     ON.with(|o| o.set(true));
-    let base = CUR.load(Relaxed);
+    let base = CUR.get();
     let mut step1 = false;
     let e = run_modal_watched(&s, 4, &mut |p| {
         if p.stage == (Stage::Modes { step: 1 }) {
@@ -242,7 +243,7 @@ fn a_stop_holds_nothing() {
     });
     ON.with(|o| o.set(false));
     assert!(matches!(e, Err(FeaError::Stopped { stage: Stage::Modes { .. } })), "{e:?}");
-    assert_eq!(CUR.load(Relaxed), base, "a stopped study held something");
+    assert_eq!(CUR.get(), base, "a stopped study held something");
     assert!(step1, "the progress says its step");
 }
 
@@ -267,10 +268,10 @@ fn the_stated_bytes_are_the_counted_heap() {
         let m = bar(200.0, 10.0, h);
         let s = cantilever(&m, &mat);
         ON.with(|o| o.set(true));
-        let base = CUR.load(Relaxed);
-        PEAK.store(base, Relaxed);
+        let base = CUR.get();
+        PEAK.set(base);
         let r = run_modal_watched(&s, 4, &mut |_| true).unwrap();
-        let peak = PEAK.load(Relaxed) - base;
+        let peak = PEAK.get() - base;
         ON.with(|o| o.set(false));
         println!("h {h}: {} DOF: counted {peak} B, stated {} B ({:+.3} %)", r.dofs, r.bytes, 100.0 * (r.bytes as f64 - peak as f64) / peak as f64);
         // THE STATED BOUND: the figure is never under the counted heap and at most 3 % over it (measured +1.4 to +2.1 %:
