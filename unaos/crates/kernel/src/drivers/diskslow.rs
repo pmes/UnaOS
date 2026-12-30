@@ -29,6 +29,7 @@ struct Disk {
     /// A sector the root's grant covers, read; its address.
     root_sector: fn(&mut [u8; 512]) -> Option<u64>,
     put: fn(u64, &[u8]) -> Result<(), BlockError>,
+    health: &'static super::diskcmd::Health,
 }
 
 /// Slower than the second that used to close the disk.
@@ -197,6 +198,7 @@ fn ahci() -> Option<Disk> {
         put: |lba, b| at(Err(BlockError::NotReady), |_, p| block::write_block_ahci_port(p, lba, b)),
         #[cfg(not(feature = "ahciroot"))]
         put: |_, _| Err(BlockError::Denied),
+        health: super::diskcmd::health(port as usize),
     })
 }
 
@@ -217,12 +219,13 @@ fn nvme() -> Option<Disk> {
         buffer: nvme::buffer_word,
         root_sector: |b| root_sector(b),
         put: |lba, b| block::write_sector_nvme(lba, b),
+        health: super::diskcmd::health(super::diskcmd::NVME),
     })
 }
 
 /// `tests disksick` (DISKBOUND SR10860, FLUSHDOUBT SR10861, BUFFEROWNED SR10862): what a call costs on a disk that has stopped
 /// answering, by the real bounds; what a flush says after a reset; and whose the DMA buffer is when the disk is closed.
-/// `:: DISKSICK: disk=ahci read=ok(<ms>) flush=ok(<ms>) draw=busy(<ms>) after=ok flush_missed=err write_missed=<told|skip> window=disk fat=busy-then-waits buffer=kept -> PASS ::`
+/// `:: DISKSICK: disk=ahci read=ok(<ms>) flush=ok(<ms>) draw=busy(<ms>) after=ok flush_missed=err write_missed=<told|skip> window=disk fat=busy-then-waits buffer=kept slow_reset=ok(ms=<ms> calls=<n> resets=1) -> PASS ::`
 fn sick_legs(d: &Disk) {
     use alloc::format;
     const SLACK_MS: u64 = 700;
@@ -289,14 +292,29 @@ fn sick_legs(d: &Disk) {
         }
     };
     let back = (d.reopen)() && read().is_ok();
+
+    // 7. A reset that takes seven seconds: callers get errors meanwhile, it is one reset, and the disk is open at its end.
+    let resets = d.health.resets();
+    let mut calls = 0;
+    let (came, reset_ms) = inject::slow_reset(7_000, || ms_of(|| loop {
+        calls += 1;
+        match read() {
+            Ok(()) => break true,
+            _ if (d.closed)() || calls >= 12 => break false,
+            _ => {}
+        }
+    }));
+    let resets = d.health.resets() - resets;
+    let slow_reset = if came && reset_ms >= 7_000 && resets == 1 && !(d.closed)() { "ok" } else { "FAIL" };
+    let back = (!(d.closed)() || (d.reopen)()) && read().is_ok() && back;
     let fine = |w: &str| !w.starts_with("FAIL");
     let word = |ok: bool| if ok { "ok" } else { "FAIL" };
-    let pass = read_ok && flush_ok && draw_ok && after && flush_missed && flush_next && fine(write) && fine(window) && fine(fat) && fine(buffer) && back;
+    let pass = read_ok && flush_ok && draw_ok && after && flush_missed && flush_next && fine(write) && fine(window) && fine(fat) && fine(buffer) && fine(slow_reset) && back;
     serial_println!(
-        ":: DISKSICK: disk={} read={}({}) flush={}({}) draw={} after={} flush_missed={} write_missed={} window={} fat={} buffer={} -> {} ::",
+        ":: DISKSICK: disk={} read={}({}) flush={}({}) draw={} after={} flush_missed={} write_missed={} window={} fat={} buffer={} slow_reset={}(ms={} calls={} resets={}) -> {} ::",
         d.name, word(read_ok), r_ms, word(flush_ok), f_ms,
         if draw_ok { format!("busy({})", draw_ms) } else { format!("FAIL({:?},{})", said, draw_ms) },
-        word(after), if flush_missed && flush_next { "err" } else { "FAIL" }, write, window, fat, buffer, if pass && fine(word(back)) { "PASS" } else { "FAIL" }
+        word(after), if flush_missed && flush_next { "err" } else { "FAIL" }, write, window, fat, buffer, slow_reset, reset_ms, calls, resets, if pass && fine(word(back)) { "PASS" } else { "FAIL" }
     );
 }
 
