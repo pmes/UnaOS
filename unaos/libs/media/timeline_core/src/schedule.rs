@@ -725,14 +725,14 @@ fn genv_scale(c: &crate::Clip, t: i64, end: i64, env: [u32; 2]) -> [u32; 2] {
 }
 
 /// A gain in centi-dB as a Q16 factor, rounded: `round(10^(cdb / 2000) * 65536)` (0 cdB = [`ENV_ONE`] exactly), through
-/// libm (timeline_core's math dependency). audio_core's `ramp::gain_q16` is the same formula (NLE-GAIN-ENV-ONE-DB owed:
+/// math_core (timeline_core's math dependency). audio_core's `ramp::gain_q16` is the same formula (NLE-GAIN-ENV-ONE-DB owed:
 /// one dB-to-linear for both crates).
 pub fn cdb_q16(cdb: i32) -> u32 {
     if cdb == 0 {
         return ENV_ONE;
     }
-    let v = libm::pow(10.0, cdb as f64 / 2000.0) * ENV_ONE as f64;
-    libm::round(v).clamp(0.0, u32::MAX as f64) as u32
+    let v = math_core::pow(10.0, cdb as f64 / 2000.0) * ENV_ONE as f64;
+    math_core::round(v).clamp(0.0, u32::MAX as f64) as u32
 }
 
 #[cfg(test)]
