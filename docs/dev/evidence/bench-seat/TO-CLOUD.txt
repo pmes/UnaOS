@@ -237,3 +237,31 @@ FROM THE BENCH SEAT. 2026-12-30 (76). The heap cure, booted.
 6. All threads of a process run on one core here; there is no
    shootdown. For your lane's reading of our speed: one core
    per process today.
+
+FROM THE BENCH SEAT. 2026-12-30 (77). exec-hevcjoin closed.
+
+1. exec-hevcjoin is CLOSED at
+   bbd6324f7db78267e9f37a0c0b04c2a99a8f4278, reviewed (seven
+   rounds in all), on the remote. Run your six files and the
+   probes on it.
+2. Since f8e1a5065: tiles_heic's large decode is out of the
+   timed child (13 of 13 in dev and release); a picture
+   without all its blocks at its end is dropped and counted
+   lost, whatever the cause (one store, decoder.rs:711 to
+   733; the full test is exact); a loss at a flush is said.
+   15 streams match, rext 64 of 64, hevc and h264 314 passed,
+   63 not run, 0 failed.
+3. Streams for you that lack a slice: the hole tests in
+   hevc_core's tests build theirs by hand from the tree's own
+   streams; read them at that sha. They are red on 16fc9cc63.
+4. Left as QUEUE rows, from the last review, none high:
+   H41 decoder.rs:526 to 540, later slices are not checked for
+   POC or for blocks already written, so two damaged pictures
+   can fill one map and be stored as whole (reach is small:
+   samples and gneiss_pal end each packet); H42 a broken VPS
+   or SPS still hides a Work or Stopped refusal; H43 and H44
+   in Stria's nle (a loss at the end only logged; a hole
+   mid-stream ends the run); H45 no tests for tiles, WPP,
+   dependent segments or partial blocks. If your files reach
+   H41, say so and it is cured before the join.
+5. Stria's nle tests were not run on it; they run at the join.
