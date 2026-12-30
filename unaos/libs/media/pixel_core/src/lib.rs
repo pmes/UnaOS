@@ -50,10 +50,13 @@ pub mod qoi;
 pub mod raw;
 mod rect;
 pub mod reduce;
-pub use reduce::{Reduced, decode_reduced_within};
+pub use reduce::{Reduced, decode_reduced_from, decode_reduced_within};
+pub mod source;
+pub use source::Source;
 mod steps;
 #[cfg(feature = "svg")]
 pub mod svg;
+pub mod tiff;
 pub mod webp;
 
 pub use anim::{Animation, FrameInfo, decode_first_frame_within};
@@ -184,7 +187,8 @@ pub fn sniff(bytes: &[u8]) -> Option<Format> {
 }
 
 /// [`decode_within`] in a host's room ([`Budget::for_host`]). Every caller states its room; this name and [`jpeg::decode`] stay
-/// only until the last two that do not (svg_core's tests, pdf_core's render/image.rs) do.
+/// only until the last two that do not (svg_core's tests, pdf_core's render/image.rs) do, and behind the feature `host`.
+#[cfg(any(test, feature = "host"))]
 pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
     decode_within(bytes, &Budget::for_host())
 }
@@ -220,6 +224,7 @@ pub fn decode_jpeg_on(bytes: &[u8], heap: impl Into<Heap>) -> Result<Image, Erro
 }
 /// JPEG-DCT-SCALE (SR1489): a JPEG at 1/2, 1/4 or 1/8 of its size, the smallest that still covers `at_least`
 /// ([`jpeg::decode_scaled`]); [`decode_jpeg_within`] is unchanged.
+#[cfg(any(test, feature = "host"))]
 pub fn decode_jpeg_scaled(bytes: &[u8], at_least: (u32, u32), limits: jpeg::ScaleLimits) -> Result<jpeg::Scaled, Error> {
     jpeg::decode_scaled(bytes, at_least, limits)
 }
@@ -373,11 +378,6 @@ pub(crate) fn sides(width: u32, height: u32) -> Result<(), Error> {
     if width > MAX_DIM || height > MAX_DIM { Err(Error::TooLarge) } else { Ok(()) }
 }
 
-/// The size [`facts_of`] reads, for the choice of a scale.
-pub(crate) fn size_of(bytes: &[u8]) -> Option<(u32, u32)> {
-    facts_of(bytes).map(|f| (f.width, f.height))
-}
-
 /// A whole-slice [`inflate::ByteSource`].
 pub(crate) struct SliceSource<'a> {
     data: &'a [u8],
@@ -431,6 +431,7 @@ impl inflate::Sink for CappedSink<'_> {
 /// ([`inflate::zlib_inflate`]) the kernel also uses. A stream that ends within `cap` has its Adler-32 checked; one with
 /// more is stopped at the first byte past it and answers its first `cap` (libpng's "extra compressed data"), so a caller
 /// that must tell the two apart passes one more than it wants. What is reserved is held to what `data` can inflate to.
+#[cfg(any(test, feature = "host"))]
 pub fn zlib_decompress(data: &[u8], cap: usize) -> Result<Vec<u8>, Error> {
     zlib_within(data, cap, &Budget::for_host())
 }
@@ -442,7 +443,7 @@ pub(crate) fn zlib_within(data: &[u8], cap: usize, budget: &Budget) -> Result<Ve
     let r = inflate::zlib_inflate(&mut src, &mut sink);
     budget.give(inflate::WINDOW as u64);
     let e = match r {
-        _ if src.over || sink.over => Error::OverBudget(Limit::Work),
+        _ if src.over.is_some() || sink.over => src.over.unwrap_or(Over(budget.go_on().err().map_or(Limit::Work, |o| o.0))).into(),
         Err(inflate::InflateError::OutOfMemory) => Error::OutOfMemory,
         // `CappedSink` refuses a byte it can pay for when it is full.
         Ok(_) | Err(inflate::InflateError::SinkRejected) => return Ok(sink.out),
@@ -458,12 +459,12 @@ pub struct Metered<'b, S> {
     src: S,
     paid: u32,
     budget: &'b Budget,
-    pub over: bool,
+    pub over: Option<Over>,
 }
 
 impl<'b, S> Metered<'b, S> {
     pub fn new(src: S, budget: &'b Budget) -> Self {
-        Metered { src, paid: 0, budget, over: false }
+        Metered { src, paid: 0, budget, over: None }
     }
 }
 
@@ -471,8 +472,8 @@ impl<S: inflate::ByteSource> inflate::ByteSource for Metered<'_, S> {
     #[inline]
     fn next(&mut self) -> Option<u8> {
         if self.paid == 0 {
-            if self.budget.spend(4096 * cost::DEFLATE_IN).is_err() {
-                self.over = true;
+            if let Err(e) = self.budget.spend(4096 * cost::DEFLATE_IN) {
+                self.over = Some(e);
                 return None;
             }
             self.paid = 4096;

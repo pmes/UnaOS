@@ -1160,6 +1160,7 @@ fn image_inputs(page: &Page) {
         }
         n += 1;
         let src = doc.element(id).and_then(|e| e.attr("src")).map(str::trim).filter(|s| !s.is_empty() && !s.starts_with("data:"));
+        room.lap(pixel_core::cost::STILL_WORK.saturating_sub(room.spent()) / 2); // one that takes for ever leaves the others their time
         let img = src
             .and_then(|s| resolve(&page.path, s).ok())
             .and_then(|(p, _)| fetch(&p).ok())

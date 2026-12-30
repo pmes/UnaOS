@@ -37,7 +37,8 @@ use alloc::vec::Vec;
 
 use vp8_core::Yuv420;
 
-use crate::reduce::{Reducer, each_denom};
+use crate::reduce::{Reduced, Reducer, Small, each_denom};
+use crate::source::{Feed, Source};
 use crate::{Budget, Error, Frame, Image, cost, le32};
 
 /// Decode a WebP file: lossless (VP8L) or lossy (VP8, with optional ALPH alpha).
@@ -409,12 +410,12 @@ fn paint(p: &Yuv420, from: usize, to: usize, out: &mut [u8]) {
 const STRIP: usize = 32;
 
 /// PIXELSIZE (SR10620): a lossy still at `1/k`: its planes are held (a prediction needs them), its RGBA never.
-fn lossy_reduced(vp8: &[u8], alph: Option<&[u8]>, canvas: Option<(u32, u32)>, show: (u32, u32), budget: &Budget) -> Result<(Image, usize, (u32, u32)), Error> {
+fn lossy_reduced(vp8: &[u8], alph: Option<&[u8]>, canvas: Option<(u32, u32)>, show: (u32, u32), budget: &Budget) -> Result<((Small, usize), (u32, u32)), Error> {
     let size = lossy_size(vp8, canvas)?;
     crate::rgba_len(size.0, size.1)?;
     let (w, h) = (size.0 as usize, size.1 as usize);
     let yuv = planes(vp8, budget)?;
-    let (img, k) = each_denom(size.0, size.1, show, budget, |k| {
+    let made = each_denom(size.0, size.1, show, budget, |k| {
         lossy_work(&yuv, alph, budget)?;
         let mut out = Reducer::new(w, h, 1, k, budget)?;
         let mut buf = budget.zeroed(w * 4 * (STRIP + 4).min(h))?;
@@ -439,7 +440,7 @@ fn lossy_reduced(vp8: &[u8], alph: Option<&[u8]>, canvas: Option<(u32, u32)>, sh
         Ok(Some(out.done(budget)))
     })?;
     unplane(yuv, budget);
-    Ok((img, k, size))
+    Ok((made, size))
 }
 
 fn vp8_err(e: vp8_core::Error) -> Error {
@@ -482,7 +483,7 @@ fn alpha_rows(d: &[u8], w: usize, h: usize, budget: &Budget, mut out: impl FnMut
             let raw = d.get(1..1 + w * h).ok_or(Error::Truncated)?;
             raw.chunks_exact(w).for_each(|r| row(&mut r.iter().copied()));
         }
-        1 => decode_vp8l_stream(&mut Bits::new(&d[1..]), w, h, budget, |r| row(&mut r.iter().map(|p| (p >> 8) as u8)))?,
+        1 => decode_vp8l_stream(&mut Bits::new(Feed::new(&&d[1..], budget)?), w, h, budget, |r| row(&mut r.iter().map(|p| (p >> 8) as u8)))?,
         _ => return Err(Error::Malformed("webp ALPH compression method")),
     }
     budget.free(above);
@@ -492,7 +493,7 @@ fn alpha_rows(d: &[u8], w: usize, h: usize, budget: &Budget, mut out: impl FnMut
 
 /// LSB-first bit reader (§3.1).
 struct Bits<'a> {
-    d: &'a [u8],
+    d: Feed<'a>,
     pos: usize,
     buf: u64,
     n: u32,
@@ -500,14 +501,14 @@ struct Bits<'a> {
 }
 
 impl<'a> Bits<'a> {
-    fn new(d: &'a [u8]) -> Self {
+    fn new(d: Feed<'a>) -> Self {
         Bits { d, pos: 0, buf: 0, n: 0, overrun: false }
     }
     #[inline]
     fn fill(&mut self) {
         while self.n <= 56 {
             let b = match self.d.get(self.pos) {
-                Some(&b) => b,
+                Some(b) => b,
                 None => {
                     if self.pos >= self.d.len() + 8 {
                         self.overrun = true;
@@ -814,6 +815,7 @@ fn decode_image(br: &mut Bits, w: usize, h: usize, budget: &Budget, mut row: Opt
     while pos < n {
         if let Some(row) = row.as_mut() {
             while given + w <= pos {
+                budget.go_on()?;
                 row(&out[given - base..given - base + w]);
                 given += w;
             }
@@ -911,11 +913,11 @@ enum Transform {
 }
 
 /// A VP8L chunk's size, and its bits after the header.
-fn vp8l_header(d: &[u8]) -> Result<(usize, usize, Bits<'_>), Error> {
-    if d.len() < 5 || d[0] != 0x2F {
+fn vp8l_header(mut d: Feed) -> Result<(usize, usize, Bits), Error> {
+    if d.len() < 5 || d.get(0) != Some(0x2F) {
         return Err(Error::Malformed("vp8l signature"));
     }
-    let mut br = Bits::new(&d[1..]);
+    let mut br = Bits { pos: 1, ..Bits::new(d) };
     let w = br.read(14) as usize + 1;
     let h = br.read(14) as usize + 1;
     let _alpha_hint = br.read(1);
@@ -931,7 +933,7 @@ fn argb(o: &mut [u8], p: u32) {
 
 /// `frame`: the size it must have, checked before anything is decoded.
 fn decode_vp8l(d: &[u8], frame: Option<(u32, u32)>, budget: &Budget) -> Result<Image, Error> {
-    let (w, h, mut br) = vp8l_header(d)?;
+    let (w, h, mut br) = vp8l_header(Feed::new(&d, budget)?)?;
     if frame.is_some_and(|f| f != (w as u32, h as u32)) {
         return Err(Error::Malformed("webp ANMF frame size differs from its bitstream"));
     }
@@ -975,31 +977,57 @@ pub(crate) fn is_still(b: &[u8]) -> bool {
     still(b).is_some()
 }
 
+/// PIXELSIZE (SR10620): a lossless still of a file not in memory, its bits read a window at a time. `None`: it is another kind,
+/// or has a profile, and is to be read whole.
+pub(crate) fn lossless_from(src: &dyn Source, show: (u32, u32), budget: &Budget) -> Result<Option<Reduced>, Error> {
+    let mut p = 12u64;
+    for _ in 0..64 {
+        let mut head = [0u8; 18];
+        let n = src.len().saturating_sub(p).min(18) as usize;
+        if n < 8 || !src.read(p, &mut head[..n]) {
+            return Ok(None);
+        }
+        let size = le32(&head, 4) as u64;
+        match &head[..4] {
+            b"VP8L" => {
+                let (made, full) = lossless_reduced(src, (p + 8, size), show, budget)?;
+                return Ok(Some(Reduced::of(made, full, None, 1)));
+            }
+            b"VP8 " | b"ANIM" | b"ANMF" | b"ICCP" => return Ok(None),
+            _ => p += 8 + size + (size & 1),
+        }
+    }
+    Ok(None)
+}
+
 /// PIXELSIZE (SR10620): a still at `1/k` ([`crate::reduce`]).
-pub(crate) fn decode_reduced(b: &[u8], show: (u32, u32), budget: &Budget) -> Result<(Image, usize, (u32, u32)), Error> {
-    let (img, k, full) = match still(b).ok_or(Error::Malformed("webp without an image chunk"))? {
-        Still::Lossless(d) => lossless_reduced(d, show, budget)?,
+pub(crate) fn decode_reduced(b: &[u8], show: (u32, u32), budget: &Budget) -> Result<Reduced, Error> {
+    let (made, full) = match still(b).ok_or(Error::Malformed("webp without an image chunk"))? {
+        Still::Lossless(d) => lossless_reduced(&d, (0, d.len() as u64), show, budget)?,
         Still::Lossy(d, alph, canvas) => lossy_reduced(d, alph, canvas, show, budget)?,
     };
     let icc = if b.get(12..16) == Some(&b"VP8X"[..]) && b.get(20).is_some_and(|f| f & 0x20 != 0) { iccp_after(b, 30, b.len(), budget)? } else { None };
-    Ok((img.with_icc(icc), k, full))
+    Ok(Reduced::of(made, full, icc, 1))
 }
 
-fn lossless_reduced(d: &[u8], show: (u32, u32), budget: &Budget) -> Result<(Image, usize, (u32, u32)), Error> {
-    let (w, h, _) = vp8l_header(d)?;
-    let (img, k) = each_denom(w as u32, h as u32, show, budget, |k| {
-        let (_, _, mut br) = vp8l_header(d)?;
+/// `at` and `len`: where the VP8L chunk's data is.
+fn lossless_reduced(src: &dyn Source, (at, len): (u64, u64), show: (u32, u32), budget: &Budget) -> Result<((Small, usize), (u32, u32)), Error> {
+    let (w, h, br) = vp8l_header(Feed::part(src, at, len, budget)?)?;
+    br.d.close(budget);
+    let made = each_denom(w as u32, h as u32, show, budget, |k| {
+        let (_, _, mut br) = vp8l_header(Feed::part(src, at, len, budget)?)?;
         let mut out = Reducer::new(w, h, 1, k, budget)?;
-        budget.work(&[((w * h) as u64, cost::WEBP_PIXEL + cost::PLAIN), (d.len() as u64, cost::WEBP_IN)])?;
+        budget.work(&[((w * h) as u64, cost::WEBP_PIXEL + cost::PLAIN), (len, cost::WEBP_IN)])?;
         let mut line = budget.zeroed(w * 4)?;
         decode_vp8l_stream(&mut br, w, h, budget, |row| {
             line.chunks_exact_mut(4).zip(row).for_each(|(o, &p)| argb(o, p));
             out.row(&line);
         })?;
         budget.free(line);
+        br.d.close(budget);
         Ok(Some(out.done(budget)))
     })?;
-    Ok((img, k, (w as u32, h as u32)))
+    Ok((made, (w as u32, h as u32)))
 }
 
 /// A VP8L image-stream of known dimensions (§3.2 onward, after the header): transforms, then the

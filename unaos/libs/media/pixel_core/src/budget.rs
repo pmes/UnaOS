@@ -26,6 +26,8 @@ pub enum Limit {
     Work,
     /// The machine's memory, which had no room now though the job was within its bytes.
     Memory,
+    /// Not a limit: nobody wants the job any more ([`Budget::with_stop`]).
+    Stopped,
 }
 
 /// The one error of this file: the job is over its budget, at this limit.
@@ -39,6 +41,7 @@ impl core::fmt::Display for Over {
             Limit::Bytes => "over budget: memory",
             Limit::Work => "over budget: work",
             Limit::Memory => "out of memory",
+            Limit::Stopped => "stopped",
         })
     }
 }
@@ -71,6 +74,8 @@ impl Heap {
 
 /// The heap is asked again each time this many more bytes were taken.
 const ASK_EACH: u64 = 64 << 10;
+/// Whether to stop is asked each time this much more work was charged.
+const LOOK_EACH: u64 = 1 << 20;
 
 /// One job's limits and what it has used of them. See the file's own words.
 #[derive(Debug)]
@@ -79,8 +84,12 @@ pub struct Budget {
     bytes: u64,
     work: u64,
     heap: Option<Heap>,
-    /// `spent` stops here until the next [`lap`](Self::lap).
-    stop: Cell<u64>,
+    /// Asked while the job is done: does nobody want it any more?
+    stop: Option<fn() -> bool>,
+    /// Work charged since it was asked.
+    unlooked: Cell<u64>,
+    /// `spent` ends here until the next [`lap`](Self::lap).
+    end: Cell<u64>,
     spent: Cell<u64>,
     held: Cell<u64>,
     most: Cell<u64>,
@@ -89,34 +98,52 @@ pub struct Budget {
 
 impl Budget {
     /// The limits a constructor of one limit gives the other two: 64 Mi units, 256 MiB, 4 Gi units.
+    #[cfg(any(test, feature = "host"))]
     pub const OUTPUT: u64 = 1 << 26;
+    #[cfg(any(test, feature = "host"))]
     pub const BYTES: u64 = 1 << 28;
+    #[cfg(any(test, feature = "host"))]
     pub const WORK: u64 = 1 << 32;
 
     /// All three limits.
     pub const fn new(output: u64, bytes: u64, work: u64) -> Budget {
-        Budget { output, bytes, work, heap: None, stop: Cell::new(work), spent: Cell::new(0), held: Cell::new(0), most: Cell::new(0), unasked: Cell::new(0) }
+        Budget { output, bytes, work, heap: None, stop: None, unlooked: Cell::new(0), end: Cell::new(work), spent: Cell::new(0), held: Cell::new(0), most: Cell::new(0), unasked: Cell::new(0) }
     }
     /// `n` units of output; [`BYTES`](Self::BYTES) and [`WORK`](Self::WORK).
+    #[cfg(any(test, feature = "host"))]
     pub const fn of_output(n: u64) -> Budget {
         Self::new(n, Self::BYTES, Self::WORK)
     }
     /// `n` bytes at one moment; [`OUTPUT`](Self::OUTPUT) and [`WORK`](Self::WORK).
+    #[cfg(any(test, feature = "host"))]
     pub const fn of_bytes(n: u64) -> Budget {
         Self::new(Self::OUTPUT, n, Self::WORK)
     }
     /// `n` units of work; [`OUTPUT`](Self::OUTPUT) and [`BYTES`](Self::BYTES).
+    #[cfg(any(test, feature = "host"))]
     pub const fn of_work(n: u64) -> Budget {
         Self::new(Self::OUTPUT, Self::BYTES, n)
     }
     /// For a program on a host with gigabytes and a person who can stop it, and for nothing else: 128 Mi units of output,
-    /// 1.5 GiB, 64 Gi units of work.
+    /// 1.5 GiB, 64 Gi units of work. (The kernel builds this crate without the feature these four need.)
+    #[cfg(any(test, feature = "host"))]
     pub const fn for_host() -> Budget {
         Self::new(1 << 27, 3 << 29, 1 << 36)
     }
     /// A job on `heap`: its bytes are what the heap promises now, and the heap is asked again as they are taken.
     pub fn on_heap(output: u64, heap: Heap, work: u64) -> Budget {
         Budget { heap: Some(heap), ..Self::new(output, heap.share(), work) }
+    }
+
+    /// This job, ended when `stop` answers true (a person closed the window): [`Limit::Stopped`]. It is asked often, from the
+    /// job's own thread, so it only looks at something.
+    pub fn with_stop(self, stop: fn() -> bool) -> Budget {
+        Budget { stop: Some(stop), ..self }
+    }
+    /// Ask it now: in a loop whose work was charged before it.
+    pub fn go_on(&self) -> Result<(), Over> {
+        self.unlooked.set(0);
+        if self.stop.is_some_and(|s| s()) { Err(Over(Limit::Stopped)) } else { Ok(()) }
     }
 
     /// The heap the job is on, for a decoder with a budget of its own.
@@ -139,27 +166,29 @@ impl Budget {
         self.spent.get()
     }
     pub fn left(&self) -> u64 {
-        self.stop.get().saturating_sub(self.spent.get())
+        self.end.get().saturating_sub(self.spent.get())
     }
 
     /// Charge `n` units of work, before they are done.
     #[inline]
     pub fn spend(&self, n: u64) -> Result<(), Over> {
         let sum = self.spent.get().saturating_add(n);
-        if sum > self.stop.get() {
+        if sum > self.end.get() {
             return Err(Over(Limit::Work));
         }
         self.spent.set(sum);
-        Ok(())
+        let u = self.unlooked.get().saturating_add(n);
+        self.unlooked.set(u);
+        if u >= LOOK_EACH { self.go_on() } else { Ok(()) }
     }
     /// Begin a step of a job done in steps: it may do `n` units, and the whole job no more than its own work.
     pub fn lap(&self, n: u64) {
-        self.stop.set(self.spent.get().saturating_add(n).min(self.work));
+        self.end.set(self.spent.get().saturating_add(n).min(self.work));
     }
     /// Begin the whole job's work again (an animation that plays from its start).
     pub fn restart(&self) {
         self.spent.set(0);
-        self.stop.set(self.work);
+        self.end.set(self.work);
     }
 
     /// `n` units of output are asked for.
@@ -191,6 +220,7 @@ impl Budget {
     }
     /// `n` bytes taken before are free again.
     pub fn give(&self, n: u64) {
+        debug_assert!(n <= self.held.get(), "{n} bytes given back of {} held", self.held.get());
         self.held.set(self.held.get().saturating_sub(n));
     }
     /// Give back everything taken since [`held`](Self::held) answered `held` (all of it dropped already).

@@ -90,14 +90,14 @@ pub fn decoder() -> &'static dyn FrameDecoder {
 /// ancillary chunks.
 const HEAD: usize = 4096;
 
-/// `path`'s size (bounded by Facet's non-PNG cap) when the decoder takes its head.
+/// `path`'s size when the decoder takes its head.
 fn taken(mt: &crate::fs::pathauth::Actor, path: &str) -> Option<u64> {
     let head = mt.read(path, 0, HEAD).ok()?;
     if !decoder().takes(&head) {
         return None;
     }
     let st = mt.stat(path).ok()?;
-    if st.size == 0 || st.size > super::MAX_FOREIGN {
+    if st.size == 0 {
         return None;
     }
     Some(st.size)
@@ -105,8 +105,11 @@ fn taken(mt: &crate::fs::pathauth::Actor, path: &str) -> Option<u64> {
 
 fn read_whole(mt: &crate::fs::pathauth::Actor, path: &str, size: u64) -> Option<Vec<u8>> {
     // PIXELSIZE (SR10623): within what one picture may take, asked before the file is read; the stream's budget is asked after.
-    let mut out: Vec<u8> = super::budget().empty(size as usize).ok()?;
+    let mut out: Vec<u8> = super::budget(|| false).empty(size as usize).ok()?;
     while (out.len() as u64) < size {
+        if super::unwanted() {
+            return None;
+        }
         let c = mt.read(path, out.len() as u64, 256 * 1024).ok()?;
         if c.is_empty() {
             break;
@@ -118,10 +121,8 @@ fn read_whole(mt: &crate::fs::pathauth::Actor, path: &str, size: u64) -> Option<
 
 /// The stream for `path`, frame 0 composited, through [`decoder`]; `None` = not a file the decoder
 /// takes, or one it could not open (Facet's own path then runs and names the reason).
-/// PIXELSIZE (SR10623): the picture on the glass is given back before this one is read, so the heap's budget is one picture's.
 pub fn probe(mt: &crate::fs::pathauth::Actor, path: &str) -> Option<Stream> {
     let size = taken(mt, path)?;
-    super::close();
     let bytes = read_whole(mt, path, size)?;
     match decoder().open(bytes) {
         Ok(s) => Some(s),
@@ -304,7 +305,7 @@ fn loop_name(l: Option<u16>) -> String {
 /// = frame `i` is up; `Ok(None)` = the animation has played out and rests. Shared by [`tick`] and
 /// `tests facetanim`, so the fixture drives the viewer's own step.
 ///
-/// PIXELSIZE (SR10623): [`step`] runs it on a task of its own.
+/// PIXELSIZE (SR10623): [`play`] runs it on a task of its own.
 fn advance(src: &mut Stream, plays: &mut u32, icc: Option<&icc_core::Transform>, k: usize, bw: usize, bh: usize, px: &mut [u32]) -> Result<Option<(usize, u32)>, FacetError> {
     let f = match src.next_frame() {
         Some(Ok(f)) => f,
@@ -337,11 +338,8 @@ fn advance(src: &mut Stream, plays: &mut u32, icc: Option<&icc_core::Transform>,
 /// Facet's service pass: step the frame when its delay has run out. A closed or replaced view ends
 /// the animation. Quiet pass = one uncontended lock and a clock read.
 ///
-/// PIXELSIZE (SR10623): the frame is made by [`step`] on a core the desktop does not draw on; until it is, this does nothing.
+/// PIXELSIZE (SR10623): the frames are made by [`play`] on a core the desktop does not draw on.
 pub fn tick() {
-    if stepping() {
-        return;
-    }
     let mut g = ANIM.lock();
     let Some(a) = g.as_mut() else { return };
     if !super::is_open() || super::shown() != a.path {
@@ -365,14 +363,47 @@ pub fn tick() {
             super::refresh(view);
         }
     }
-    if a.rest || now < a.due {
+    if a.rest {
         return;
     }
     drop(g);
-    STEPPING.store(true, Ordering::Release);
-    if !crate::video::wallpaper::apart("facet-frame", step) {
-        step(0);
+    if !PLAYING.swap(true, Ordering::AcqRel) && !crate::video::wallpaper::apart("facet-play", play) {
+        PLAYING.store(false, Ordering::Release); // asked again on the next pass
     }
+}
+
+/// PIXELSIZE (SR10623): the animation's one task lives.
+static PLAYING: AtomicBool = AtomicBool::new(false);
+
+/// The task: each frame when it is due, until none is; [`tick`] starts another when one is again (a pause that ends, the next
+/// animation).
+fn play(_: usize) {
+    while let Some(ms) = due() {
+        if ms == 0 {
+            step();
+        } else {
+            nap(ms.min(50));
+        }
+    }
+    PLAYING.store(false, Ordering::Release);
+}
+
+/// How long until the next frame; `None`: nothing plays.
+fn due() -> Option<u64> {
+    let g = ANIM.lock();
+    let a = g.as_ref().filter(|a| !a.rest && !PAUSED.load(Ordering::Relaxed) && super::is_open() && super::shown() == a.path)?;
+    Some(a.due.saturating_sub(crate::arch::ms()))
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(super) fn nap(ms: u64) {
+    crate::arch::sched::sleep_ms(ms);
+}
+#[cfg(target_arch = "aarch64")]
+pub(super) fn nap(ms: u64) {
+    use crate::arch::{sched, timer};
+    // (A core without a tick, QEMU's, would not wake.)
+    if timer::is_live() { sched::sleep_ticks((ms * timer::TICK_HZ / 1000).max(1)) } else { sched::yield_now() }
 }
 
 static STEPPING: AtomicBool = AtomicBool::new(false);
@@ -384,7 +415,8 @@ pub(super) fn stepping() -> bool {
 
 /// One frame: the stream and the base words are taken out of their locks, so nobody waits for the decode, and put back unless
 /// the window went or shows something else by then.
-fn step(_: usize) {
+fn step() {
+    STEPPING.store(true, Ordering::Release);
     let a = ANIM.lock().take();
     let px = super::VIEW.lock().as_mut().map(|v| core::mem::take(&mut v.px));
     if let (Some(mut a), Some(mut px)) = (a, px) {
@@ -393,8 +425,9 @@ fn step(_: usize) {
         let mut v = super::VIEW.lock();
         if let Some(view) = v.as_mut().filter(|v| v.px.is_empty() && v.path == a.path) {
             view.px = px;
-            if let Some(made) = made {
-                show(&mut a, view, made, now);
+            match made {
+                Some(made) => show(&mut a, view, made, now),
+                None => a.rest = true,
             }
             drop(v);
             let mut g = ANIM.lock();
@@ -419,7 +452,6 @@ fn show(a: &mut Anim, view: &mut super::View, made: Result<Option<(usize, u32)>,
             if a.steps % 64 == 1 {
                 serial_println!("[facet] anim step={} frame={}/{} path={}", a.steps, i + 1, a.src.frame_count(), a.path);
             }
-            super::refresh(view);
         }
         Ok(None) => {
             a.rest = true;
@@ -430,6 +462,7 @@ fn show(a: &mut Anim, view: &mut super::View, made: Result<Option<(usize, u32)>,
             serial_println!("[facet] anim end plays={} broke={} path={}", a.plays, e.reason(), a.path);
         }
     }
+    super::refresh(view); // with what a key did meanwhile
 }
 
 /// A two-frame 1x1 GIF89a (graphic-control extensions with 100 ms and 50 ms delays).

@@ -112,8 +112,8 @@ pub fn back() -> Option<crate::video::wm::desktop::Back<'static>> {
 /// file was found. Off the paint path (the
 /// default probe's worker on x86). Witness: `:: WALLPAPER: src=procedural WxH=<w>x<h> scaled=<w>x<h> letterbox=0 ms=<n> -> PASS ::`.
 fn generate() -> bool {
-    let Some(pi) = crate::video::panel_info_nonblocking() else { return false };
-    generate_sized(pi.width, pi.height, None).is_some()
+    let (pw, ph, _) = crate::video::panel_wh_held();
+    generate_sized(pw as usize, ph as usize, None).is_some()
 }
 
 /// The generation itself at `pw` x `ph`; `tap` sees the finished picture before it is installed (STARTSCENE: the boot
@@ -221,6 +221,7 @@ pub fn paint(fb: &FrameBuffer) {
 pub fn take_stale() -> bool {
     regen_on_theme(); veil_login_witness(); // MENUSCRAFT (B642): a theme or accent change redraws the generated default and its VEIL
     poll();
+    ROAD.pass();
     owns_backdrop() && STALE.swap(false, Ordering::AcqRel) // STARTSCENE (B662): from the splash on, not only after REALDESK's latch
 }
 
@@ -248,18 +249,109 @@ fn poll() {
     // 1.3–1.9 s in `Screen::flush` with zero passes, every RETRY_MS, while the jobs worker's registry build held the
     // UnaFS volume. On x86 the try runs on a one-shot `wall-probe` task on a worker core (JOBSCAN's shape); the flush
     // only posts it and later picks up `STALE`. Inline (stamped) where there is no worker core.
-    // PIXELSIZE (SR10623): on aarch64 too, a decode of seconds is not the flush's.
-    if PROBING.swap(true, Ordering::AcqRel) || apart("wall-probe", probe_task) {
-        return;
+    // PIXELSIZE (SR10623): on aarch64 too, a decode of seconds is not the flush's: it waits for a core ([`Road`]).
+    if !ROAD.busy() {
+        ROAD.ask(false, |w| *w = Some(Want::Probe));
     }
-    let _w = crate::video::loginrender::stamp(crate::video::loginrender::W_WALLPAPER);
-    probe(None);
-    PROBING.store(false, Ordering::Release);
+}
+
+/// What the wallpaper's task is to do: look for the default, or make the backdrop of the picture a person chose, read as they
+/// were when they chose it; `keep`: and remember it when it is one.
+enum Want {
+    Probe,
+    Chosen(Actor, String, bool),
+}
+static ROAD: Road<Want> = Road::new("wallpaper", make);
+
+fn make(cpu: usize) {
+    crate::video::loginrender::moved(crate::video::loginrender::W_WALLPAPER);
+    ROAD.work(|w| match w {
+        Want::Probe => probe(cpu),
+        Want::Chosen(a, path, keep) => match load_as(&a, &path) {
+            Ok(()) => {
+                DONE.store(true, Ordering::Release); // the default does not take its place
+                if keep {
+                    crate::prefs_client::sys_set(crate::prefs::key::WALLPAPER, crate::prefs::PrefValue::Str(path));
+                }
+            }
+            Err(e) if !ROAD.unwanted() => {
+                let _ = crate::video::notify(b"wallpaper", b"Cannot use this picture as the wallpaper", alloc::format!("{}: {}", path, e).as_bytes(), b"", 0, b"");
+            }
+            Err(_) => {}
+        },
+    });
+}
+
+/// Log Out: a picture chosen and not up yet is not the next person's.
+pub fn session_end() {
+    ROAD.ask(true, |w| *w = None);
+}
+
+/// PIXELSIZE (SR10623): work that is not the desktop's pass's: one task at a time, off the desktop's core, and room for ONE
+/// request, of which a newer one takes the place. While there is no core for it the request waits, and each pass asks again.
+pub struct Road<T> {
+    name: &'static str,
+    run: fn(usize),
+    want: crate::sync::Mutex<Option<T>>,
+    owed: AtomicBool,
+    runs: AtomicBool,
+    /// Moved when what is being done is no longer wanted; what it was when that was begun.
+    now: AtomicU32,
+    at: AtomicU32,
+}
+
+impl<T> Road<T> {
+    /// `run` calls [`work`](Self::work).
+    pub const fn new(name: &'static str, run: fn(usize)) -> Self {
+        Road { name, run, want: crate::sync::Mutex::new(None), owed: AtomicBool::new(false), runs: AtomicBool::new(false), now: AtomicU32::new(0), at: AtomicU32::new(0) }
+    }
+    /// Change the request; `instead`: of what is being done, too.
+    pub fn ask(&self, instead: bool, f: impl FnOnce(&mut Option<T>)) {
+        let mut w = self.want.lock();
+        f(&mut w);
+        self.owed.store(w.is_some(), Ordering::Release);
+        if instead {
+            self.now.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+    /// Each pass: start what is owed, when there is a core for it. Is there anything of it still to be done?
+    pub fn pass(&self) -> bool {
+        if self.owed.load(Ordering::Acquire) && !self.runs.swap(true, Ordering::AcqRel) && !apart(self.name, self.run) {
+            self.runs.store(false, Ordering::Release);
+        }
+        self.busy()
+    }
+    pub fn busy(&self) -> bool {
+        self.runs.load(Ordering::Acquire) || self.owed.load(Ordering::Acquire)
+    }
+    /// A decode's stop flag.
+    pub fn unwanted(&self) -> bool {
+        self.now.load(Ordering::Acquire) != self.at.load(Ordering::Acquire)
+    }
+    /// What is done from here on is wanted.
+    pub fn begin(&self) {
+        self.at.store(self.now.load(Ordering::Acquire), Ordering::Release);
+    }
+    /// The task's body.
+    pub fn work(&self, mut f: impl FnMut(T)) {
+        loop {
+            let t = {
+                let mut w = self.want.lock();
+                self.owed.store(false, Ordering::Release);
+                self.begin();
+                w.take()
+            };
+            let Some(t) = t else { break };
+            f(t);
+        }
+        self.runs.store(false, Ordering::Release); // a request since then is owed, and the next pass sees it
+    }
 }
 
 /// PIXELSIZE (SR10623): run `f(cpu)` once on a task of its own, on a core the desktop does not draw on, so a pass is not held
 /// up by it. `false`: there is no such core, and nothing was started. The stack is the render task's: a decode, and a window's
 /// minting, ran there before.
+/// It never runs `f` itself: a caller without a core waits ([`Road`]).
 pub fn apart(name: &'static str, f: fn(usize)) -> bool {
     use crate::arch::sched as s;
     #[cfg(target_arch = "x86_64")]
@@ -268,18 +360,8 @@ pub fn apart(name: &'static str, f: fn(usize)) -> bool {
     return s::worker_cpu_apart().map(|c| s::spawn_stack(name, f, c, c, s::PASS_STACK_SIZE)).is_some();
 }
 
-/// LOGINRENDER (B514): a default-probe try is in flight on its worker.
-static PROBING: AtomicBool = AtomicBool::new(false);
-
-/// LOGINRENDER (B514): the `wall-probe` task — one try, then exit.
-fn probe_task(cpu: usize) {
-    crate::video::loginrender::moved(crate::video::loginrender::W_WALLPAPER);
-    probe(Some(cpu));
-    PROBING.store(false, Ordering::Release);
-}
-
-/// One default-probe try. `cpu` = the worker core it ran on (`None` = inline).
-fn probe(cpu: Option<usize>) {
+/// One default-probe try, on the worker core `cpu`.
+fn probe(cpu: usize) {
     let t0 = crate::arch::ms();
     // An empty namespace COUNTS as a try (a QEMU boot with no disk must still reach the `src=none`
     // witness after MAX_TRIES * RETRY_MS); painting is what `desktop_scene_owns_backdrop` gates, not probing.
@@ -288,9 +370,9 @@ fn probe(cpu: Option<usize>) {
     // STARTSCENE (B662): the generated picture already installed at this panel's size (the boot splash's) is KEPT —
     // `!active()` above declines the second generation; a theme change is `regen_on_theme`'s, by epoch.
     let kept = if !found && PROCEDURAL.load(Ordering::Relaxed) && fits_panel() { " kept=generated" } else { "" };
-    match cpu {
-        Some(c) => serial_println!("[wallpaper] probe try={} found={}{} on=worker cpu={} ms={}", n, found as u8, kept, c, crate::arch::ms().saturating_sub(t0)),
-        None => serial_println!("[wallpaper] probe try={} found={}{} on=inline ms={}", n, found as u8, kept, crate::arch::ms().saturating_sub(t0)),
+    serial_println!("[wallpaper] probe try={} found={}{} on=worker cpu={} ms={}", n, found as u8, kept, cpu, crate::arch::ms().saturating_sub(t0));
+    if ROAD.unwanted() {
+        return; // another picture was chosen while this looked
     }
     if found || n >= MAX_TRIES {
         DONE.store(true, Ordering::Release);
@@ -330,19 +412,23 @@ pub fn load_default() -> bool {
     k.stat(MACHINE_WALL).is_ok() && load_as(&k, MACHINE_WALL).is_ok()
 }
 
-/// Decode `path`, read as the person at the glass, and make it the backdrop. Emits the witness line either way.
+/// Decode `path`, read as the person at the glass, and make it the backdrop, HERE (a fixture's). Emits the witness line either way.
 pub fn load(path: &str) -> Result<(), String> {
+    ROAD.begin();
     load_as(&Actor::at_glass()?, path)
 }
 
 fn load_as(a: &Actor, path: &str) -> Result<(), String> {
     let t0 = crate::arch::ms(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _ct = crate::allocator::census::enter(crate::allocator::census::WALLPAPER); // MEMLINE2 (B821): the picture is tagged for the owner census. LINE-NEUTRAL append, code first
-    let Some(pi) = crate::video::panel_info_nonblocking() else {
+    let (pw, ph, _) = crate::video::panel_wh_held();
+    let (pw, ph) = (pw as usize, ph as usize);
+    if pw * ph == 0 {
         return Err(String::from("panel busy"));
-    };
-    let (pw, ph) = (pi.width, pi.height);
-    let (px, sw, sh, iw, ih) = match crate::video::facet::decode_file_as(a, path, CAP, pw, ph) {
+    }
+    let stopped = || Err(String::from("no longer wanted"));
+    let (px, sw, sh, iw, ih) = match crate::video::facet::decode_file_as(a, path, CAP, pw, ph, || ROAD.unwanted()) {
         Ok(t) => t,
+        Err(_) if ROAD.unwanted() => return stopped(),
         Err(e) => {
             let why = e.reason();
             serial_println!(
@@ -352,18 +438,25 @@ fn load_as(a: &Actor, path: &str) -> Result<(), String> {
             return Err(why);
         }
     };
-    let mut buf: Vec<u32> = Vec::new();
-    if buf.try_reserve_exact(pw * ph).is_err() {
-        return Err(String::from("out of memory"));
-    }
-    buf.resize(pw * ph, DESKTOP_BG);
-    let (ox, oy) = ((pw - sw) / 2, (ph - sh) / 2);
-    for y in 0..sh {
-        let d = (oy + y) * pw + ox;
-        buf[d..d + sw].copy_from_slice(&px[y * sw..(y + 1) * sw]);
-    }
+    // PIXELSIZE (SR10623): a picture of the panel's size IS the backdrop; another is laid on one, if there is room for both.
+    let buf = if (sw, sh) == (pw, ph) {
+        px
+    } else {
+        let Ok(mut buf) = pixel_core::show_on(crate::allocator::ROOM).filled(pw * ph, DESKTOP_BG) else {
+            return Err(String::from("out of memory"));
+        };
+        let (ox, oy) = ((pw - sw) / 2, (ph - sh) / 2);
+        for y in 0..sh {
+            let d = (oy + y) * pw + ox;
+            buf[d..d + sw].copy_from_slice(&px[y * sw..(y + 1) * sw]);
+        }
+        buf
+    };
     let letterbox = (sw != pw || sh != ph) as u32;
     let (veil, vw, vh) = crate::video::wm::desktop::veil_gen(&buf, pw, ph).unwrap_or((Vec::new(), 0, 0)); // DESKTOPCRAFT (B631): the VEIL, once per picture
+    if ROAD.unwanted() {
+        return stopped();
+    }
     install(Some(Wall { w: pw, h: ph, px: buf, veil, vw, vh, shim: None }));
     PROCEDURAL.store(false, Ordering::Relaxed);
     OFF.store(false, Ordering::Relaxed);
@@ -392,6 +485,7 @@ pub fn shimmer_with<R>(f: impl FnOnce(&crate::video::wm::desktop::Shimmer, *mut 
 
 /// Restore the flat colour.
 pub fn off() {
+    session_end();
     OFF.store(true, Ordering::Relaxed);
     install(None);
     PROCEDURAL.store(false, Ordering::Relaxed);
@@ -410,14 +504,18 @@ fn repaint() {
     crate::video::wm::desktop_repaint();
 }
 
-/// Shell verb body: `wallpaper <path>` / `wallpaper off`. Returns the operator line.
-pub fn cmd(arg: &str, resolved: &str) -> String {
+/// Shell verb body: `wallpaper <path>` / `wallpaper off`. Returns the operator line. The picture is made behind the desktop, and
+/// `keep`: is the setting once it is up.
+pub fn cmd(arg: &str, resolved: &str, keep: bool) -> String {
     if arg == "off" {
         off();
         return String::from("wallpaper: off (flat desktop colour)");
     }
-    match load(resolved) {
-        Ok(()) => alloc::format!("wallpaper: {}", resolved),
+    match Actor::at_glass() {
+        Ok(a) => {
+            ROAD.ask(true, |w| *w = Some(Want::Chosen(a, String::from(resolved), keep)));
+            alloc::format!("wallpaper: opening {}", resolved)
+        }
         Err(e) => alloc::format!("wallpaper: {}: {}", resolved, e),
     }
 }
@@ -473,16 +571,12 @@ fn regen_on_theme() {
     }
     REGEN_MS.store(now.max(1), Ordering::Relaxed);
     serial_println!("[wallpaper] regen epoch={}->{} src=procedural", had, crate::video::theme::epoch());
-    #[cfg(target_arch = "x86_64")]
-    if apart("wall-regen", regen_task) {
-        return;
+    if !apart("wall-regen", regen_task) {
+        REGENERATING.store(false, Ordering::Release); // tried again at the next RETRY_MS
     }
-    let _ = generate();
-    REGENERATING.store(false, Ordering::Release);
 }
 
 /// The `wall-regen` task — one generation, then exit.
-#[cfg(target_arch = "x86_64")]
 fn regen_task(_cpu: usize) {
     let _ = generate();
     REGENERATING.store(false, Ordering::Release);
@@ -532,9 +626,9 @@ pub fn owns_backdrop() -> bool {
 /// The installed picture is the panel's size.
 fn fits_panel() -> bool {
     let p = SNAP.load(Ordering::Acquire);
-    let Some(pi) = crate::video::panel_info_nonblocking() else { return false };
+    let (w, h, _) = crate::video::panel_wh_held();
     // SAFETY: a published `Snap` is never freed (see [`Snap`]).
-    !p.is_null() && unsafe { (*p).w == pi.width && (*p).h == pi.height }
+    !p.is_null() && unsafe { (*p).w == w as usize && (*p).h == h as usize }
 }
 
 /// **`tests startscene`** (R80: a verb, never at boot) — the start scene was ONE picture: generated once (the

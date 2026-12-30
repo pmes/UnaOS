@@ -12,8 +12,8 @@ pub const STEP_WORK: u64 = 1 << 27;
 pub const PLAY_WORK: u64 = 1 << 40;
 /// The work of a picture a person asked to see, on a task of its own: a 12,000 x 9,000 PNG of 16 bits is 5.6e9.
 pub const SHOW_WORK: u64 = 1 << 33;
-/// The pixels of an animation such a desktop plays: 1920 x 1088 and a little.
-pub const STEP_PIXELS: u64 = 1 << 21;
+/// The pixels of an animation such a desktop plays: a screen of 1920 x 1200.
+pub const STEP_PIXELS: u64 = 1920 * 1200;
 
 /// A byte of DEFLATE, a byte it makes, a pixel made of those.
 pub(crate) const DEFLATE_IN: u64 = 24;
@@ -55,11 +55,12 @@ pub const ICC_PIXEL: u64 = 150;
 pub fn still_on(heap: Heap) -> Budget {
     Budget::on_heap(heap.cap / 4, heap, STILL_WORK)
 }
-/// A picture a person asked to see, on a task that holds up nothing else. It is made twice, as this crate's bytes and as the
-/// viewer's words, so its pixels are an eighth of the bytes.
+/// A picture a person asked to see, on a task that holds up nothing else ([`crate::reduce`]): it is made once, as the viewer's
+/// words, so its pixels are a quarter of the bytes. Of the least cap a desktop has, 16 MiB = 16,777,216 bytes, a screen of
+/// 1920 x 1200 takes 9,216,000 and 7,561,216 are left to make it with.
 pub fn show_on(heap: impl Into<Heap>) -> Budget {
     let heap = heap.into();
-    Budget::on_heap(heap.share() / 8, heap, SHOW_WORK)
+    Budget::on_heap(heap.share() / 4, heap, SHOW_WORK)
 }
 /// An animation for a desktop on `heap`, whose own pass may step it.
 pub fn play_on(heap: impl Into<Heap>) -> Budget {

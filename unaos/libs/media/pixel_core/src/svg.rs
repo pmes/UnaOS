@@ -70,13 +70,20 @@ pub fn decode_within(bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
 }
 
 /// PIXELSIZE (SR10620): drawn at `1/k` of its size ([`crate::reduce`]).
-pub(crate) fn decode_reduced(bytes: &[u8], show: (u32, u32), budget: &Budget) -> Result<(Image, usize, (u32, u32)), Error> {
+pub(crate) fn decode_reduced(bytes: &[u8], show: (u32, u32), budget: &Budget) -> Result<crate::Reduced, Error> {
     let svg = svg_core::Svg::parse(bytes).map_err(map_err)?;
     let (w, h) = svg.size();
-    let (img, k) = crate::reduce::each_denom(w, h, show, budget, |k| render(&svg, (w / k as u32).max(1), (h / k as u32).max(1), system_fonts(), budget).map(Some))?;
-    Ok((img, k, (w, h)))
+    let made = crate::reduce::each_denom(w, h, show, budget, |k| {
+        let img = render(&svg, (w / k as u32).max(1), (h / k as u32).max(1), system_fonts(), budget)?;
+        let mut px = budget.empty(img.rgba.len() / 4)?;
+        px.extend(img.rgba.chunks_exact(4).map(crate::reduce::word));
+        budget.free(img.rgba);
+        Ok(Some(crate::reduce::Small { w: img.width as usize, h: img.height as usize, px }))
+    })?;
+    Ok(crate::Reduced::of(made, (w, h), None, 1))
 }
 
+#[cfg(any(test, feature = "host"))]
 /// Render at a requested size (`None` = intrinsic) with the given fonts for `<text>`.
 pub fn decode_at(bytes: &[u8], size: Option<(u32, u32)>, fonts: Option<&FontSet>) -> Result<Image, Error> {
     let svg = svg_core::Svg::parse(bytes).map_err(map_err)?;

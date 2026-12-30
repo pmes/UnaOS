@@ -424,6 +424,8 @@ pub(super) fn service() {
         return;
     }
     super::poster::service();
+    #[cfg(feature = "facet")]
+    MAKING.pass();
     let n = landed();
     if POSTERS.swap(n, Ordering::AcqRel) != n && is_open() {
         rerender(); // STRIACUT (SR10301): a film's poster landed
@@ -519,67 +521,61 @@ type PicKey = (String, u64, i64, usize, usize, u32);
 
 #[cfg(feature = "facet")]
 struct Pics {
-    want: Option<PicKey>,
     /// The last two (the panel's and the columns' card's).
     made: Vec<(PicKey, Result<(Vec<u32>, usize, usize), String>)>,
-    making: bool,
+    now: Option<PicKey>,
 }
 
 #[cfg(feature = "facet")]
-static PICS: crate::sync::Mutex<Pics> = crate::sync::Mutex::new(Pics { want: None, made: Vec::new(), making: false });
+static PICS: crate::sync::Mutex<Pics> = crate::sync::Mutex::new(Pics { made: Vec::new(), now: None });
+/// What is wanted next: of a selection that moves on, the last.
+#[cfg(feature = "facet")]
+static MAKING: crate::video::wallpaper::Road<PicKey> = crate::video::wallpaper::Road::new("quicklook-pic", make_all);
+/// The session the picture being made is for.
+#[cfg(feature = "facet")]
+static FOR: AtomicU32 = AtomicU32::new(0);
 
 /// `f` over the picture of `key`; `None`: it is being made, and [`landed`] moves when it is. Not `live` (a fixture): made here.
 #[cfg(feature = "facet")]
 fn picture_of(key: PicKey, live: bool, f: impl FnOnce(&[u32], usize, usize)) -> Option<Result<(), String>> {
     let draw = |r: &Result<(Vec<u32>, usize, usize), String>| r.as_ref().map(|(p, w, h)| f(p, *w, *h)).map_err(|e| e.clone());
     if !live {
-        return Some(draw(&make(&key)));
+        return Some(draw(&make(&key, || false)));
     }
-    let start = {
-        let mut g = PICS.lock();
-        if let Some((_, r)) = g.made.iter().find(|m| m.0 == key) {
-            return Some(draw(r));
-        }
-        g.want = Some(key);
-        !core::mem::replace(&mut g.making, true)
-    };
-    if start && !crate::video::wallpaper::apart("quicklook-pic", make_all) {
-        make_all(0);
+    let g = PICS.lock();
+    if let Some((_, r)) = g.made.iter().find(|m| m.0 == key) {
+        return Some(draw(r));
+    }
+    if g.now.as_ref() != Some(&key) {
+        MAKING.ask(false, |w| *w = Some(key));
     }
     None
 }
 
 #[cfg(feature = "facet")]
-fn make(k: &PicKey) -> Result<(Vec<u32>, usize, usize), String> {
-    crate::video::facet::decode_file(&k.0, u64::MAX, k.3, k.4).map(|(p, w, h, _, _)| (p, w, h)).map_err(|e| e.reason())
+fn make(k: &PicKey, stop: fn() -> bool) -> Result<(Vec<u32>, usize, usize), String> {
+    let a = crate::fs::pathauth::Actor::at_glass().map_err(|e| crate::video::facet::FacetError::Vfs(e).reason())?;
+    crate::video::facet::decode_file_as(&a, &k.0, u64::MAX, k.3, k.4, stop).map(|(p, w, h, _, _)| (p, w, h)).map_err(|e| e.reason())
 }
 
-/// What is wanted now, until nothing is: a selection that moved on leaves only the last.
 #[cfg(feature = "facet")]
 fn make_all(_: usize) {
-    loop {
-        let k = {
-            let mut g = PICS.lock();
-            match g.want.take() {
-                Some(k) => k,
-                None => {
-                    g.making = false;
-                    return;
-                }
-            }
-        };
-        let mine = || crate::prefs::session_gen() == k.5;
-        if !mine() {
-            continue;
+    MAKING.work(|k| {
+        FOR.store(k.5, Ordering::Release);
+        let ended = || crate::prefs::session_gen() != FOR.load(Ordering::Acquire);
+        if ended() {
+            return;
         }
-        let r = make(&k);
-        if mine() {
-            let mut g = PICS.lock();
+        PICS.lock().now = Some(k.clone());
+        let r = make(&k, ended);
+        let mut g = PICS.lock();
+        g.now = None;
+        if !ended() {
             if g.made.len() > 1 {
                 g.made.remove(0);
             }
             g.made.push((k, r));
             PICS_LANDED.fetch_add(1, Ordering::AcqRel);
         }
-    }
+    });
 }

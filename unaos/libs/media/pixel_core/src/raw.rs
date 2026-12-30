@@ -10,7 +10,8 @@
 //!
 //! [`decode`] is FULL when a raw strip is present, else the preview (a plain TIFF this core reads only so far).
 
-use crate::reduce::each_denom;
+use crate::reduce::{Reduced, Small, denom_for, each_denom, held, smaller_may_do, word};
+use crate::source::Feed;
 use crate::{Budget, Error, Image, cost};
 
 pub use raw_core;
@@ -99,19 +100,26 @@ fn develop_of(info: &raw_core::RawInfo, bytes: &[u8], budget: &Budget) -> Result
 
 /// PIXELSIZE (SR10620): at `1/k` ([`crate::reduce`]): each pixel the mean of its block's samples of each colour, one row of
 /// the mosaic held; of a file without a strip, its preview.
-pub(crate) fn decode_reduced(bytes: &[u8], show: (u32, u32), budget: &Budget) -> Result<(Image, usize, (u32, u32)), Error> {
+pub(crate) fn decode_reduced(bytes: &[u8], show: (u32, u32), budget: &Budget) -> Result<Reduced, Error> {
     let info = raw_core::parse(bytes).map_err(map_err)?;
     if info.strip.is_none() {
         let (o, l) = info.preview_in(bytes.len() as u64).ok_or(map_err(raw_core::Error::NoPreview))?;
-        let (mut img, k, full) = crate::jpeg::reduced::decode(&bytes[o as usize..(o + l) as usize], show, budget)?;
-        if img.orientation == 1 {
-            img.orientation = info.orientation;
+        let mut r = crate::jpeg::reduced::decode(Feed::part(&bytes, o, l, budget)?, show, budget)?;
+        if r.orientation == 1 {
+            r.orientation = info.orientation;
         }
-        return Ok((img, k, full));
+        return Ok(r);
     }
     let (s, strip, d) = strip_of(&info, bytes)?;
     let (w, h) = (d.width as u32, d.height as u32);
-    let (mut img, k) = each_denom(w, h, show, budget, |k| {
+    if denom_for(w, h, show) == 1 {
+        let before = budget.held();
+        match develop_of(&info, bytes, budget) {
+            Err(e) if smaller_may_do(&e) => budget.give_to(before),
+            r => return held(r?, show, budget),
+        }
+    }
+    let made = each_denom(w, h, show, budget, |k| {
         if k == 1 {
             return Ok(None); // a sample alone has one colour
         }
@@ -123,10 +131,12 @@ pub(crate) fn decode_reduced(bytes: &[u8], show: (u32, u32), budget: &Budget) ->
         let mut bin = raw_core::Binner::new(k, ow, oh, s.cfa).map_err(map_err)?;
         d.stream(&mut raw_core::SliceSource(strip), oh * k, |y, row| bin.row(y, row, &tone)).map_err(map_err)?;
         budget.give((ow * 36) as u64 + BESIDE);
-        Ok(Some(Image::still(ow as u32, oh as u32, bin.rgba)))
+        let mut px = budget.empty(ow * oh)?;
+        px.extend(bin.rgba.chunks_exact(4).map(word));
+        budget.free(bin.rgba);
+        Ok(Some(Small { w: ow, h: oh, px }))
     })?;
-    img.orientation = info.orientation;
-    Ok((img, k, (w, h)))
+    Ok(Reduced::of(made, (w, h), None, info.orientation))
 }
 
 /// FULL when the file has a raw strip, else its preview; within `budget`.

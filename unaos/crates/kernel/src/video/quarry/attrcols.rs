@@ -69,7 +69,7 @@ pub struct AttrState {
     media: VecDeque<(String, u64, i64)>,
     queued_dir: String,
     wrote: u32,
-    /// [`read_all`] is running; it has ended since the last pass.
+    /// [`all_facts`] is running; it has ended since the last pass.
     reading: bool,
     ran: bool,
 }
@@ -265,7 +265,7 @@ pub fn queue_open(path: &str) {
 }
 
 /// Quarry's service pass (chained from `columns::service`): when files are queued their facts are read behind the listing
-/// ([`read_all`]); when the queue is drained after a write, the listing is read again so the values show.
+/// ([`all_facts`]); when the queue is drained after a write, the listing is read again so the values show.
 pub fn service() {
     if !POSTED.open() { return; } // SVCLATCH (B462): a quiet pass is one atomic load, no lock
     let start = {
@@ -279,12 +279,16 @@ pub fn service() {
         st.reading
     };
     if start {
-        // PIXELSIZE (SR10623): sixteen files of 4 MiB each are not a pass's to read. No core for a task: a few milliseconds here.
+        // PIXELSIZE (SR10623): sixteen files of 4 MiB each are not a pass's to read. No core for a task: they wait for one.
         #[cfg(feature = "facet")]
-        if crate::video::wallpaper::apart("quarry-facts", |_| read_all(0)) {
-            return;
+        if !crate::video::wallpaper::apart("quarry-facts", |_| all_facts()) {
+            ATTRS.lock().reading = false;
+            POSTED.post();
         }
-        read_all(PASS_MS);
+        #[cfg(feature = "facet")]
+        return;
+        #[cfg(not(feature = "facet"))]
+        all_facts();
     }
     let Ok(mt) = Actor::person() else { return nobody() };
     let mut wrote = 0u32;
@@ -307,9 +311,6 @@ pub fn service() {
     }
 }
 
-/// The most one pass reads facts for, ms, where there is no core for a task.
-const PASS_MS: usize = 4;
-
 /// QUARRYPRINCIPAL C3 (SR10298): nobody at the glass: nothing is read and no program runs for the index. The folder is queued
 /// again when it is next listed.
 fn nobody() {
@@ -321,14 +322,12 @@ fn nobody() {
     POSTED.settle(st.owes());
 }
 
-/// The queued files' facts, one after the other, as whoever is at the glass when each is read; for `most` ms (0: all of them).
-fn read_all(most: usize) {
-    let t0 = crate::arch::ms();
+/// The queued files' facts, one after the other, as whoever is at the glass when each is read.
+fn all_facts() {
     loop {
         let p = {
             let mut st = ATTRS.lock();
-            let late = most > 0 && crate::arch::ms().saturating_sub(t0) >= most as u64;
-            match if late { None } else { st.pending.pop_front() } {
+            match st.pending.pop_front() {
                 Some(p) => p,
                 None => {
                     st.reading = false;

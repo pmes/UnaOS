@@ -22,3 +22,6 @@ svg_core = { path = "../../media/svg_core", default-features = false } # VUGPHOT
 default = ["std"]
 # The seam only: nothing in `src/` is std-gated (midden_core's spelling, so a kernel `default-features = false` is honest).
 std = []
+
+[dev-dependencies]
+pixel_core = { path = "../../media/pixel_core" } # the tests' `for_host`

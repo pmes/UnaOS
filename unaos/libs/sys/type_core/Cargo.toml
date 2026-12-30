@@ -15,6 +15,6 @@ elf_core = { path = "../elf_core" }
 # The KATs check this table's strings against the decoding cores' own (`mime_of`), host-only.
 [dev-dependencies]
 una-abi = { path = "../../../crates/una-abi" }
-pixel_core = { path = "../../media/pixel_core" }
+pixel_core = { path = "../../media/pixel_core", default-features = false }
 audio_core = { path = "../../media/audio_core" }
 demux_core = { path = "../../media/demux_core" }

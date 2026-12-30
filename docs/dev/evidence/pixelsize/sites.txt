@@ -94,8 +94,20 @@ REDUCED (reduce.rs, jpeg/reduced.rs; tests/reduced.rs)
                       larger k when that does not fit the budget: a good picture is shown smaller, not refused
   JPEG                1/8, 1/4, 1/2 in the inverse transform, then means of pixels; a baseline file's rows are never held
   PNG, WebP, QOI, BMP, raw  rows (WebP lossy: strips of 32) into an accumulator of one output row. A lossless WebP holds its words
-                      (its own references need them), a lossy one its planes, an interlaced PNG its rows
-  progressive JPEG    all its coefficients when they fit, else each block's mean: 1/8 and smaller
+                      (its own references need them; 5 MiB of them), a lossy one its planes. An interlaced PNG's pixels are each added
+                      to the sum of the output pixel they fall in (reduce.rs Scatter)
+  progressive JPEG    all its coefficients when they fit, else the lowest 2 x 2 of each block and a bit for each seen: 1/4 and smaller
+
+THE FOURTH ROUND (tests/sizes_round4.rs)
+  pixels              4 bytes each, the word the viewer draws (was 4 of RGBA and 4 of the viewer's): at the size asked for they are the
+                      only picture held. 1920 x 1200 at aarch64's room of 16,777,216 bytes (when 32 MiB are free: QUEUE PI-HEAP-PICTURES): 9,216,000 for the picture, 7,561,216 left
+                      to make it with. Held in all, measured: jpeg 4:2:0 9,972,726, 4:4:4 9,867,126, progressive 4:2:0 16,758,808,
+                      4:4:4 16,721,462, CMYK 16,758,174; png 10,759,404, interlaced 13,789,959; gif 12,174,921; bmp 9,553,024, RLE
+                      12,139,264; qoi 9,547,264; lossless webp 14,817,150
+  file                source.rs `Source`: JPEG, PNG, BMP, QOI, GIF, WebP, raw and TIFF ask for ranges of it; the window it keeps is
+                      counted. A 43.8 MB JPEG held 3,554,163 bytes
+  tiff.rs             <= 256 tags; strips in checked u64 against the file; rows <= height; uncompressed 8 and 16 bit grey, RGB, RGBA only
+  stop                asked where work is counted (each 2^20 units) and between rows; reported as Limit::Stopped, and nobody is told
 
 INFALLIBLE ALLOCATIONS LEFT (swept: vec!, with_capacity, to_vec, collect, resize, extend, Box::new). None grows with the file:
   gif palette <= 256; jpeg components <= 4, icc_part's list <= 255, scaled's index table <= 64; webp transforms <= 4; raw_core ids
@@ -120,19 +132,21 @@ RAW_CORE (SR2067; T = tests/sizes_raw.rs). Fixed limits, no Budget: it holds no 
   tone curve          4 knots, F; demosaic: dimensions checked against the slice given
 
 LISTING A FOLDER (video/quarry/attrcols.rs, fs/attrfacts.rs) calls pixel_core::facts_of and raw::facts for each file: on the task
-`quarry-facts`, behind the listing; with no core for a task, for 4 ms a pass, checked between files. No pixels are decoded and no
+`quarry-facts`, behind the listing; with no core for a task it waits for one. No pixels are decoded and no
 thumbnail is made. A raw is parsed twice, each a small fixed cost now. A file of up to 4 MiB is read whole there, a longer one's first 256 KiB.
 
-WHERE THE KERNEL DECODES (wallpaper::apart: a task on a core the desktop does not draw on; with no such core, in place)
-  Facet, opening      facet.rs `service` -> `open_job`, task facet-open: still, streamed PNG, raw, first frame
-  Facet, a frame      facet_anim.rs `tick` -> `step`, task facet-frame; no lock is held while it decodes
-  Quick Look, columns quicklook.rs `picture_of` -> `make_all`, task quicklook-pic; a card until it is there
-  wallpaper           wallpaper.rs `poll`, task wall-probe (aarch64 too, now); the shell's verb: the shell's task
+WHERE THE KERNEL DECODES (wallpaper::Road: a task on a core the desktop does not draw on, one at a time, the newest request waiting in
+one place; with no such core it waits)
+  Facet, opening      facet.rs `service` -> OPENS, task facet-open: still, streamed PNG, raw, first frame. After 0.3 s a window says
+                      `Opening <name>...`; closing it, another picture or a Log Out sets the stop flag (Limit::Stopped)
+  Facet, a frame      facet_anim.rs `tick` -> `play`, one task for as long as the animation plays; no lock is held while it decodes
+  Quick Look, columns quicklook.rs MAKING, task quicklook-pic; a card until it is there
+  wallpaper           wallpaper.rs ROAD: the default (probe), Settings' and the shell's verb
   camera              uvc.rs, the camera's own task
   dock icons          appres.rs `render`, on the pass: at most 1,024 a side and a step's work (0.09 s); once an icon and size, and a
                       refused one again after a minute
 
-WORST TIMES (x86_64-unaos.json's soft float, release, a Linux process on a Ryzen AI 9 365 with other builders running; made files;
+WORST TIMES of the third round, not measured again in the fourth (x86_64-unaos.json's soft float, release, a Linux process on a Ryzen AI 9 365 with other builders running; made files;
 best of three; the heap says 256 MiB free / 48 MiB free; the box is the viewer's 2048x1536)
   jpeg 24 Mpx 4:2:0              0.47 s at 1/3 / 0.13 s at 1/4      the same, progressive   0.45 s at 1/3 / 0.04 s at 1/8
   jpeg 24 Mpx of noise, 45 MB    1.0 s at 1/3 / 0.53 s at 1/4       jpeg 48 Mpx progressive 0.10 s at 1/8 / 0.12 s

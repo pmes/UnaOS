@@ -159,10 +159,11 @@ fn source(p: &str) -> String {
 /// P2: the kernel's viewer gives the old picture back before the new animation is opened, and before a still is decoded.
 #[test]
 fn the_viewer_closes_before_it_decodes() {
-    let s = source("kernel/src/video/facet_anim.rs");
-    let probe = after(&s, "pub fn probe(");
-    let at = |k: &str| probe.find(k).unwrap_or(usize::MAX);
-    assert!(at("super::close()") < at("PixelCore::open"), "probe opens the new file first");
+    let s = source("kernel/src/video/facet.rs");
+    let open = after(&s, "fn open_inner(");
+    let at = |k: &str| open.find(k).unwrap_or_else(|| panic!("no {k:?}"));
+    let closed = at("    close();");
+    assert!(closed < at("anim::probe(") && closed < at("budget(unwanted)"), "the old picture is still held while the new one is read");
 }
 
 /// P3: AETHER.ELF's old page gives its pictures back before the new page's are decoded.

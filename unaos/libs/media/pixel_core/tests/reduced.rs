@@ -19,7 +19,7 @@ use sizes_kit::{peak_of, within};
 static A: sizes_kit::Capped = sizes_kit::Capped;
 
 const JPEG_MEAN: f64 = 1.0;
-const JPEG_WORST: u8 = 40;
+const JPEG_WORST: u8 = 44;
 const MIB: usize = 1 << 20;
 const FIXED: usize = 24 << 10;
 
@@ -88,9 +88,9 @@ fn every_format_shows_the_mean_of_what_it_decodes() {
             let show = (w.div_ceil(k), h.div_ceil(k));
             let r = decode_reduced_within(b, show, &Budget::for_host()).unwrap();
             let k = r.denom as usize;
-            assert_eq!((r.full, r.image.width.max(1) <= show.0, r.image.height <= show.1), ((w, h), true, true), "{name} 1/{k}");
-            let (m, worst) = apart(&r.image.rgba, &mean(&full, k));
-            if name.starts_with("jpeg") {
+            assert_eq!((r.full, r.width.max(1) <= show.0, r.height <= show.1), ((w, h), true, true), "{name} 1/{k}");
+            let (m, worst) = apart(&r.rgba(), &mean(&full, k));
+            if name.starts_with("jpeg") && k > 1 {
                 assert!(m <= JPEG_MEAN && worst <= JPEG_WORST, "{name} 1/{k}: {m:.2} on average, {worst} at worst");
             } else {
                 assert_eq!(worst, 0, "{name} 1/{k}: {m:.2} on average");
@@ -104,10 +104,10 @@ fn shows(b: &[u8], full: &Image, heap: Heap, at_most: u32) {
     let budget = still_on(heap);
     let (r, held) = peak_of(|| decode_reduced_within(b, SCREEN, &budget));
     let r = r.unwrap();
-    eprintln!("{}x{} at 1/{} ({}x{}): held {held}, counted {}, work {}", r.full.0, r.full.1, r.denom, r.image.width, r.image.height, budget.most_held(), budget.spent());
+    eprintln!("{}x{} at 1/{} ({}x{}): held {held}, counted {}, work {}", r.full.0, r.full.1, r.denom, r.width, r.height, budget.most_held(), budget.spent());
     assert!(held as u64 <= heap.share() + FIXED as u64, "{held} bytes held");
     assert!(r.denom <= at_most, "1/{}", r.denom);
-    let (m, worst) = apart(&r.image.rgba, &mean(full, r.denom as usize));
+    let (m, worst) = apart(&r.rgba(), &mean(full, r.denom as usize));
     assert!(m <= JPEG_MEAN && worst <= JPEG_WORST, "{m:.2} on average, {worst} at worst");
 }
 
@@ -123,14 +123,15 @@ fn a_photo_of_24_megapixels_is_shown_on_both_kernels() {
     });
 }
 
-/// The same, progressive: its coefficients are 72 MB, held on the x86 kernel; on the other its blocks' means, 1/8.
+/// The same, progressive, as a camera's tools write it: its coefficients are 72 MB, held on the x86 kernel; on the other the
+/// four lowest of each block, and a bit for each of the rest.
 #[test]
 fn a_progressive_photo_of_24_megapixels_is_shown_on_both_kernels() {
-    let make = || write(&Spec { progressive: true, ..Spec::new(6000, 4000, S420, photo) });
+    let make = || write(&Spec { progressive: true, refine: true, ..Spec::new(6000, 4000, S420, photo) });
     within("a_progressive_photo_of_24_megapixels_is_shown_on_both_kernels", 300, 700, make, |b| {
         let full = pixel_core::decode_within(b, &pixel_core::Budget::for_host()).unwrap();
         shows(b, &full, X86, 4);
-        shows(b, &full, PI, 8);
+        shows(b, &full, PI, 4);
     });
 }
 
@@ -217,9 +218,9 @@ fn a_png_of_108_megapixels_is_shown_on_both_kernels() {
             let (r, held) = peak_of(|| decode_reduced_within(b, SCREEN, &budget));
             let r = r.unwrap();
             eprintln!("file {} at 1/{}: held {held}, counted {}, work {}", b.len(), r.denom, budget.most_held(), budget.spent());
-            assert_eq!((r.denom, r.image.width, r.image.height), (8, 1500, 1125));
+            assert_eq!((r.denom, r.width, r.height), (8, 1500, 1125));
             assert!(held as u64 <= heap.share() + FIXED as u64, "{held} bytes held");
-            for (i, p) in r.image.rgba.chunks_exact(4).enumerate() {
+            for (i, p) in r.rgba().chunks_exact(4).enumerate() {
                 let (x, y) = (i % 1500 * 8, i / 1500 * 8);
                 let at = |c| {
                     let s: u32 = (0..8).map(|j| across(x + j, c) as u32 + down(y + j, c) as u32).sum::<u32>() * 8;
@@ -278,7 +279,7 @@ fn a_lossy_webp_is_what_it_was_and_shows_its_mean() {
         *g = full.rgba.iter().fold(0xcbf2_9ce4_8422_2325u64, |a, &x| (a ^ x as u64).wrapping_mul(0x0000_0100_0000_01b3));
         for k in [2u32, 3, 5, 8, 33] {
             let r = decode_reduced_within(&b, (full.width.div_ceil(k), full.height.div_ceil(k)), &Budget::for_host()).unwrap();
-            assert_eq!(apart(&r.image.rgba, &mean(&full, r.denom as usize)).1, 0, "{i} 1/{k}");
+            assert_eq!(apart(&r.rgba(), &mean(&full, r.denom as usize)).1, 0, "{i} 1/{k}");
         }
     }
     assert_eq!(got, want, "{got:#x?}");

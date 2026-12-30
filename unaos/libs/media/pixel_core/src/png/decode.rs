@@ -38,7 +38,7 @@ use alloc::vec::Vec;
 
 use crate::budget::{Limit, Over};
 use crate::inflate::{ByteSource, InflateError, Sink};
-use crate::reduce::{Reducer, each_denom};
+use crate::reduce::{Reduced, Reducer, Scatter, Small, each_denom};
 use crate::{Budget, Error, Frame, Image, be32, cost, crc};
 
 const SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
@@ -124,34 +124,52 @@ pub fn decode(bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
     p.still(bytes, budget)
 }
 
-/// PIXELSIZE (SR10620): a still at `1/k` ([`crate::reduce`]), and `k`; its size. (An animation's own picture: the caller has asked [`is_animated`].)
-pub(crate) fn decode_reduced(bytes: &[u8], show: (u32, u32), budget: &Budget) -> Result<(Image, usize, (u32, u32)), Error> {
+/// PIXELSIZE (SR10620): a still at `1/k` ([`crate::reduce`]). (Of an animation, the picture a viewer without animations shows.)
+pub(crate) fn decode_reduced(bytes: &[u8], show: (u32, u32), budget: &Budget) -> Result<Reduced, Error> {
     let p = parse_any(bytes, budget)?;
     let (w, h) = (p.h.width, p.h.height);
-    let (img, k) = each_denom(w as u32, h as u32, show, budget, |k| {
-        // An interlaced file's first passes are the picture at 1/8, 1/4 and 1/2; the largest of these that divides `k` is
-        // held, and the rest averaged.
-        let s = if p.h.interlace { [8, 4, 2].into_iter().find(|s| k % s == 0).unwrap_or(1) } else { 1 };
-        let mut out = Reducer::new(w, h, s, k, budget)?;
-        if p.h.interlace {
-            let gw = w.div_ceil(s);
-            let mut grid = budget.zeroed(gw * h.div_ceil(s) * 4)?;
-            p.rows(bytes, budget, [7, 5, 3, 1][s.trailing_zeros() as usize], |pass, py, line| {
-                let (x0, y0, dx, dy) = ADAM7[pass];
-                let at = (y0 + py * dy) / s * gw * 4;
-                for (px, c) in line.chunks_exact(4).enumerate() {
-                    let x = at + (x0 + px * dx) / s * 4;
-                    grid[x..x + 4].copy_from_slice(c);
-                }
-            })?;
-            grid.chunks_exact(gw * 4).for_each(|r| out.row(r));
-            budget.free(grid);
-        } else {
-            p.rows(bytes, budget, 1, |_, _, line| out.row(line))?;
-        }
-        Ok(Some(out.done(budget)))
+    let made = each_denom(w as u32, h as u32, show, budget, |k| small(&p.h, &p.palette, &p.trns, p.idat(bytes), p.idat_len, k, budget).map(Some))?;
+    Ok(Reduced::of(made, (w as u32, h as u32), p.icc, 1))
+}
+
+/// The picture at `1/k`: every pixel of it is in a mean, those of an interlaced one in the order they come.
+fn small(h: &Header, pal: &[[u8; 4]], trns: &Trns, src: impl ByteSource, len: usize, k: usize, budget: &Budget) -> Result<Small, Error> {
+    if !h.interlace {
+        let mut out = Reducer::new(h.width, h.height, 1, k, budget)?;
+        rows(h, pal, trns, src, len, budget, |_, _, line| out.row(line))?;
+        return Ok(out.done(budget));
+    }
+    let mut out = Scatter::new(h.width, h.height, k, budget)?;
+    rows(h, pal, trns, src, len, budget, |pass, py, line| {
+        let (x0, y0, dx, dy) = ADAM7[pass];
+        out.row(y0 + py * dy, (x0, dx), line);
     })?;
-    Ok((img.with_icc(p.icc).with_text(p.text), k, (w as u32, h as u32)))
+    Ok(out.done(budget))
+}
+
+/// PIXELSIZE (SR10623): an interlaced picture whose chunks the caller has walked, at `1/k`, for a program that reads the file
+/// by ranges: IHDR's `(width, height, depth, colour type)`, PLTE's bytes, and the `len` bytes of IDAT data, which `open`
+/// begins again for each scale tried.
+pub fn interlaced<S: ByteSource>((width, height, depth, ctype): (u32, u32, u8, u8), plte: &[u8], len: u64, mut open: impl FnMut() -> S, show: (u32, u32), budget: &Budget) -> Result<Reduced, Error> {
+    crate::sides(width, height)?;
+    if !matches!((ctype, depth), (0, 1 | 2 | 4 | 8 | 16) | (2, 8 | 16) | (3, 1 | 2 | 4 | 8) | (4, 8 | 16) | (6, 8 | 16)) {
+        return Err(Error::Malformed("IHDR colour type / bit depth"));
+    }
+    let h = Header { width: width as usize, height: height as usize, depth, ctype, interlace: true };
+    let mut pal = budget.empty(256)?;
+    pal.extend(plte.chunks_exact(3).take(256).map(|c| [c[0], c[1], c[2], 255]));
+    let len = usize::try_from(len).unwrap_or(usize::MAX);
+    let made = each_denom(width, height, show, budget, |k| small(&h, &pal, &Trns::None, open(), len, k, budget).map(Some))?;
+    budget.free(pal);
+    Ok(Reduced::of(made, (width, height), None, 1))
+}
+
+/// The first frame of an animation is the picture its IDAT holds.
+pub(crate) fn first_is_default(bytes: &[u8], budget: &Budget) -> Result<bool, Error> {
+    let held = budget.held();
+    let yes = parse_any(bytes, budget)?.default_is_frame;
+    budget.give_to(held);
+    Ok(yes)
 }
 
 /// An APNG of more than one frame.
@@ -195,18 +213,13 @@ impl Parsed {
         self.icc.take()
     }
 
-    /// The IDAT image's rows ([`rows`]).
-    fn rows(&self, bytes: &[u8], budget: &Budget, passes: usize, out: impl FnMut(usize, usize, &[u8])) -> Result<(), Error> {
-        rows(&self.h, &self.palette, &self.trns, self.idat(bytes), self.idat_len, budget, passes, out)
-    }
-
     /// One image (the IDAT, or an APNG frame's data) at the size `h` states, to straight RGBA8.
     fn pixels(&self, h: &Header, src: impl ByteSource, len: usize, budget: &Budget) -> Result<Vec<u8>, Error> {
         // PIXELSIZE (SR10621): a stream that cannot hold the picture is not worth a buffer of the picture's size.
         holds(h, len)?;
         let w = h.width;
         let mut rgba = budget.zeroed(w * h.height * 4)?;
-        rows(h, &self.palette, &self.trns, src, len, budget, 7, |pass, py, line| {
+        rows(h, &self.palette, &self.trns, src, len, budget, |pass, py, line| {
             if !h.interlace {
                 rgba[py * w * 4..(py + 1) * w * 4].copy_from_slice(line);
                 return;
@@ -452,16 +465,15 @@ fn holds(h: &Header, n: usize) -> Result<(), Error> {
 }
 
 /// Inflate one image's zlib stream (the IDAT, or one APNG frame's fdAT data: `len` bytes) at the size `h` states and hand
-/// each row to `out` as RGBA8, with its pass (0 of a picture not interlaced) and its number in it: the first `passes`
-/// passes. PIXELSIZE (SR10620): two rows are held, never the picture.
+/// each row to `out` as RGBA8, with its pass (0 of a picture not interlaced) and its number in it. PIXELSIZE (SR10620): two rows are held, never the picture.
 #[allow(clippy::too_many_arguments)]
-fn rows(h: &Header, pal: &[[u8; 4]], trns: &Trns, src: impl ByteSource, len: usize, budget: &Budget, passes: usize, out: impl FnMut(usize, usize, &[u8])) -> Result<(), Error> {
+fn rows(h: &Header, pal: &[[u8; 4]], trns: &Trns, src: impl ByteSource, len: usize, budget: &Budget, out: impl FnMut(usize, usize, &[u8])) -> Result<(), Error> {
     holds(h, len)?;
-    let passes = if h.interlace { passes.min(7) } else { 1 };
+    let passes = if h.interlace { 7 } else { 1 };
     // What it comes to is refused before it is begun; it is charged as it is done.
-    let sum = (0..passes).fold(if passes == 7 || !h.interlace { len as u64 * cost::DEFLATE_IN } else { 0 }, |n, p| {
+    let sum = (0..passes).fold((len as u64).saturating_mul(cost::DEFLATE_IN), |n, p| {
         let (w, rows) = pass_of(h, p);
-        n + rows as u64 * row_cost(h, w)
+        n.saturating_add(rows as u64 * row_cost(h, w))
     });
     if sum > budget.left() {
         return Err(Over(Limit::Work).into());
@@ -477,11 +489,11 @@ fn rows(h: &Header, pal: &[[u8; 4]], trns: &Trns, src: impl ByteSource, len: usi
     budget.give_to(held);
     match r {
         _ if stop.is_some() => Err(stop.unwrap_or(Error::Truncated)),
-        _ if src.over && !whole => Err(Over(Limit::Work).into()),
+        _ if src.over.is_some() && !whole => Err(src.over.unwrap_or(Over(Limit::Work)).into()),
         Err(InflateError::OutOfMemory) => Err(Error::OutOfMemory),
         // Data past the last row (libpng's "extra compressed data") is not read.
         Ok(_) | Err(InflateError::SinkRejected) => if whole { Ok(()) } else { Err(Error::Truncated) },
-        Err(_) if whole && src.over => Ok(()),
+        Err(_) if whole && src.over.is_some() => Ok(()),
         Err(e) => Err(Error::Inflate(e)),
     }
 }

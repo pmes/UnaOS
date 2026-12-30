@@ -18,6 +18,7 @@
 
 use alloc::vec::Vec;
 
+use crate::reduce::{Reduced, Reducer, each_denom};
 use crate::{Budget, Error, Frame, Image, cost, le16};
 
 /// Decode a GIF to RGBA8 (first frame) plus every composited frame when animated. Built on
@@ -48,6 +49,77 @@ pub fn decode(b: &[u8], budget: &Budget) -> Result<Image, Error> {
         img.loop_count = s.loop_count;
     }
     Ok(img)
+}
+
+/// PIXELSIZE (SR10620): the first frame at `1/k` ([`crate::reduce`]), a byte a pixel of the frame held and no canvas.
+pub(crate) fn decode_reduced(b: &[u8], show: (u32, u32), budget: &Budget) -> Result<Reduced, Error> {
+    let (mut w, mut h, gct, mut p) = header(b)?;
+    let mut transparent = None;
+    let (fx, fy, fw, fh, ip, lct, min_code, data) = loop {
+        match next_event(b, &mut p)? {
+            Event::End => return Err(Error::Malformed("gif without an image")),
+            Event::Loop(_) => {}
+            Event::Gce(_, t, _) => transparent = t,
+            Event::Image { fx, fy, fw, fh, ip, lct, min_code, data } => break (fx, fy, fw, fh, ip, lct, min_code, data),
+        }
+    };
+    if w == 0 || h == 0 {
+        (w, h) = ((fx + fw) as u32, (fy + fh) as u32);
+    }
+    crate::sides(w, h)?;
+    if !(1..=11).contains(&min_code) {
+        return Err(Error::Malformed("gif LZW minimum code size"));
+    }
+    let interlaced = ip & 0x40 != 0;
+    let held = skip_sub_blocks(b, data) - data;
+    let n = (fw * shown_rows(fh, interlaced, (h as usize).saturating_sub(fy))).min(lzw_most(held, min_code as u32));
+    budget.work(&[(held as u64, cost::GIF_IN), (n as u64, cost::GIF_PIXEL)])?;
+    let mut table = budget.filled(4096, Entry::default())?;
+    let mut code = budget.empty(held)?;
+    sub_blocks(b, data, &mut code)?;
+    let mut idx = budget.zeroed(n)?;
+    let got = lzw(&code, min_code as u32, &mut idx, &mut table);
+    budget.free(code);
+    budget.free(table);
+    // Which stored row each row of the frame is, where the rows are not in order.
+    let mut from = budget.filled(if interlaced { fh } else { 0 }, 0u32)?;
+    if interlaced {
+        (0..fh).for_each(|i| from[stored_row(fh, true, i)] = i as u32);
+    }
+    let mut line = budget.zeroed(w as usize * 4)?;
+    let made = each_denom(w, h, show, budget, |k| {
+        budget.work(&[(w as u64 * h as u64, 2 * cost::PLAIN)])?;
+        let mut out = Reducer::new(w as usize, h as usize, 1, k, budget)?;
+        for y in 0..h as usize {
+            budget.go_on()?;
+            line.fill(0);
+            if y >= fy && y < fy + fh {
+                let i = from.get(y - fy).map_or(y - fy, |&i| i as usize);
+                let row = idx[..got].get(i * fw..).unwrap_or(&[]);
+                for (o, &ci) in line.chunks_exact_mut(4).skip(fx).zip(row.iter().take(fw)) {
+                    if Some(ci) != transparent {
+                        let c = colour(b, lct, &gct, ci as usize);
+                        o.copy_from_slice(&[c[0], c[1], c[2], 255]);
+                    }
+                }
+            }
+            out.row(&line);
+        }
+        Ok(Some(out.done(budget)))
+    })?;
+    budget.free(idx);
+    budget.free(line);
+    budget.free(from);
+    Ok(Reduced::of(made, (w, h), None, 1))
+}
+
+/// Colour `i` of an image's own table, or of the file's; black past the end.
+fn colour(b: &[u8], lct: Option<(usize, usize)>, gct: &[[u8; 3]], i: usize) -> [u8; 3] {
+    match lct {
+        Some((at, n)) if i < n => [b[at + 3 * i], b[at + 3 * i + 1], b[at + 3 * i + 2]],
+        Some(_) => [0, 0, 0],
+        None => gct.get(i).copied().unwrap_or([0, 0, 0]),
+    }
 }
 
 /// The block walk both the compositor and [`scan`] use: one event per Extension or Image Descriptor.
@@ -276,11 +348,6 @@ impl Stepper {
         transparent: Option<u8>,
         budget: &Budget,
     ) -> Result<(), Error> {
-        let colour = |t: &[[u8; 3]], i: usize| match lct {
-            Some((at, n)) if i < n => [b[at + 3 * i], b[at + 3 * i + 1], b[at + 3 * i + 2]],
-            Some(_) => [0, 0, 0],
-            None => t.get(i).copied().unwrap_or([0, 0, 0]),
-        };
         if self.first && (self.cw == 0 || self.ch == 0) {
             self.cw = (fx + fw) as u32;
             self.ch = (fy + fh) as u32;
@@ -335,7 +402,7 @@ impl Stepper {
                 if Some(ci) == transparent {
                     continue;
                 }
-                let c = colour(&self.gct, ci as usize);
+                let c = colour(b, lct, &self.gct, ci as usize);
                 let o = (y * cw + x) * 4;
                 self.canvas[o..o + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
             }
