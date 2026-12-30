@@ -26,7 +26,9 @@
 //!
 //! NOT decoded: the horizontal / vertical scale bits are reported but not applied (they are a
 //! display hint); `color_space` = 1 (reserved) is decoded as 0; corrupt-partition concealment is
-//! not attempted (a truncated partition decodes on zeros, as the reference decoder does).
+//! not attempted (a frame that uses more bits than a partition holds is [`Error::Truncated`]).
+//!
+//! CODECSIZE (LEDGER SR10630): nothing a frame states sizes a buffer before it is held to the caller's [`Budget`].
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -38,14 +40,18 @@ extern crate alloc;
 extern crate std;
 
 mod bool_decoder;
+pub use budget_core as budget;
 pub mod consts;
 mod decoder;
 mod idct;
+pub mod limits;
 mod loopfilter;
 mod predict;
 mod tables;
 pub mod yuv;
 
+pub use budget_core::{Budget, Refused};
+pub use limits::picture_work;
 pub use decoder::{Decoder, FrameTag, Mv, Picture, parse_tag};
 
 use alloc::vec::Vec;
@@ -60,8 +66,34 @@ impl core::fmt::Display for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Error::Truncated => f.write_str("vp8: truncated"),
-            Error::Malformed(s) => write!(f, "vp8: malformed ({s})"),
+            Error::Malformed(s) => match self.refusal() {
+                Some(r) => write!(f, "vp8: {}", r.words()),
+                None => write!(f, "vp8: malformed ({s})"),
+            },
         }
+    }
+}
+
+impl From<Refused> for Error {
+    fn from(r: Refused) -> Error {
+        Error::Malformed(r.words())
+    }
+}
+
+impl Error {
+    /// Whether the frame was refused for what it would take, not for what it says, and by which limit. (It rides in
+    /// [`Error::Malformed`], by its words, until pixel_core's whole match of this type may change: QUEUE
+    /// CODECSIZE-WEBP-BUDGET. Then it is a variant of its own, as in the other cores.)
+    pub fn refusal(&self) -> Option<Refused> {
+        match self {
+            Error::Malformed(s) => [Refused::Output, Refused::Bytes, Refused::Work, Refused::Memory, Refused::Stopped].into_iter().find(|r| r.words() == *s),
+            Error::Truncated => None,
+        }
+    }
+
+    /// The frame was refused by the caller's [`Budget`].
+    pub fn over_budget(&self) -> bool {
+        self.refusal().is_some_and(|r| r != Refused::Memory)
     }
 }
 
@@ -90,9 +122,9 @@ impl Yuv420 {
         let (w, h) = (p.width as usize, p.height as usize);
         let (cw, ch) = (p.chroma_width() as usize, p.chroma_height() as usize);
         let crop = |src: &[u8], stride: usize, w: usize, h: usize| {
-            let mut v = Vec::with_capacity(w * h);
+            let mut v = Vec::with_capacity(w * h); // bounded: the picture held already; for hosts and tests
             for r in 0..h {
-                v.extend_from_slice(&src[r * stride..r * stride + w]);
+                v.extend_from_slice(&src[r * stride..r * stride + w]); // bounded: in the room made above
             }
             v
         };
@@ -106,30 +138,33 @@ impl Yuv420 {
     }
 }
 
-/// Decode a single key frame (a WebP `VP8 ` chunk payload) to an owned I420 picture.
-pub fn decode_key_frame(data: &[u8]) -> Result<Yuv420> {
-    let tag = parse_tag(data)?;
-    if !tag.key_frame {
-        return Err(Error::Malformed("vp8: not a key frame"));
-    }
-    let mut d = Decoder::new();
-    let pic = d.decode(data)?.ok_or(Error::Malformed("vp8: key frame not shown"))?;
-    Ok(Yuv420::from_picture(&pic))
+/// [`decode_key_frame_strict`]'s work: a kernel's second, or (feature `host`) four times a picture of 2^26 pixels.
+const STILL_WORK: u64 = if cfg!(feature = "host") { 4 * picture_work(8192, 8192) } else { 500_000_000 };
+
+/// For pixel_core's `webp.rs` only, until it states its own room (QUEUE CODECSIZE-WEBP-BUDGET): the budget is one still of
+/// that crate's 2^26 pixels, and about a second of work on the slowest machine the kernel runs on (QUEUE CODECSIZE-KERNEL-RATE has
+/// the sum): a picture of 12 Mpx takes half of it.
+#[doc(hidden)]
+pub fn decode_key_frame_strict(data: &[u8]) -> Result<Yuv420> {
+    decode_key_frame_within(data, &Budget::new(2 << 26, 6 << 26, STILL_WORK))
 }
 
-/// [`decode_key_frame`] under libwebp's contract (ANIMWEBP): a frame whose partition 0 or token
-/// partition runs out before the last macroblock is refused as [`Error::Truncated`], as libwebp
-/// refuses it ("Premature end-of-file encountered") and Blink then fails that WebP image or frame.
-pub fn decode_key_frame_strict(data: &[u8]) -> Result<Yuv420> {
+/// CODECSIZE (SR10630): decode a single key frame (a WebP `VP8 ` chunk payload) to an owned I420 picture within `budget`,
+/// under libwebp's contract (ANIMWEBP): a frame whose partition 0 or token partition runs out before the last macroblock is
+/// refused as [`Error::Truncated`], as libwebp refuses it ("Premature end-of-file encountered") and Blink then fails that
+/// WebP image or frame. What is returned is the decoder's one frame buffer, cropped in place.
+pub fn decode_key_frame_within(data: &[u8], budget: &Budget) -> Result<Yuv420> {
     let tag = parse_tag(data)?;
     if !tag.key_frame {
         return Err(Error::Malformed("vp8: not a key frame"));
     }
-    let mut d = Decoder::new();
-    let pic = d.decode(data)?.ok_or(Error::Malformed("vp8: key frame not shown"))?;
-    let yuv = Yuv420::from_picture(&pic);
+    if !tag.show_frame {
+        return Err(Error::Malformed("vp8: key frame not shown"));
+    }
+    let mut d = Decoder::with_budget(*budget);
+    d.decode(data)?;
     if d.overran() {
         return Err(Error::Truncated);
     }
-    Ok(yuv)
+    d.into_shown().ok_or(Error::Malformed("vp8: key frame not shown"))
 }

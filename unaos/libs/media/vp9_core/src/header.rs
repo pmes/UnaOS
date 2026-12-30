@@ -359,9 +359,6 @@ pub fn parse_uncompressed(data: &[u8], st: &mut HeaderState) -> Result<FrameHead
     if h.compressed_size == 0 {
         return Err(Error::Invalid("header_size_in_bytes is 0"));
     }
-    if h.width == 0 || h.height == 0 {
-        return Err(Error::Invalid("frame size"));
-    }
     Ok(h)
 }
 
@@ -567,7 +564,7 @@ pub fn superframe_frames(data: &[u8]) -> alloc::vec::Vec<&[u8]> {
                         break;
                     }
                     if sz > 0 {
-                        out.push(&data[off..off + sz]);
+                        out.push(&data[off..off + sz]); // bounded: 8 frames
                     }
                     off += sz;
                 }
@@ -575,7 +572,7 @@ pub fn superframe_frames(data: &[u8]) -> alloc::vec::Vec<&[u8]> {
             }
         }
     }
-    out.push(data);
+    out.push(data); // bounded: 8 frames
     out
 }
 

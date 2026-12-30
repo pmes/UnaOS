@@ -3,12 +3,13 @@
 //! field, sorting, the extra search, context derivation and clamping), the global-motion MV,
 //! has_overlappable_candidates and find_warp_samples.
 
+use crate::budget::Meter;
 use crate::decode::{block_height, block_width, Dec, FrameState};
 use crate::modeinfo::has_newmv;
 use crate::obu::{get_relative_dist, FrameHeader, SequenceHeader};
 use crate::refs::{Mv, RefStore};
 use crate::tables::*;
-use alloc::vec;
+use crate::{limits, Result};
 
 const INVALID_MV: i32 = -(1 << 15);
 const INTRA: i32 = INTRA_FRAME as i32;
@@ -63,18 +64,19 @@ fn project(v8: i32, delta: i32, dst_sign: i32, max8: i32, max_off8: i32, valid: 
 }
 
 /// The projection process (§7.9.2). Returns whether the source frame could be used.
-fn projection(seq: &SequenceHeader, h: &FrameHeader, refs: &RefStore, fs: &mut FrameState, src: usize, dst_sign: i32) -> bool {
+fn projection(m: &Meter, seq: &SequenceHeader, h: &FrameHeader, refs: &RefStore, fs: &mut FrameState, src: usize, dst_sign: i32) -> Result<bool> {
     let src_idx = h.ref_frame_idx[src - LAST_FRAME];
     let w8 = (fs.mi_cols >> 1) as i32;
     let h8 = (fs.mi_rows >> 1) as i32;
     let f = match &refs.frames[src_idx] {
-        Some(f) => f.clone(),
-        None => return false,
+        Some(f) => f.clone(), // bounded: an `Arc`, no copy
+        None => return Ok(false),
     };
     if f.mi_rows as usize != fs.mi_rows || f.mi_cols as usize != fs.mi_cols || f.frame_type == INTRA_ONLY_FRAME as u8 || f.frame_type == KEY_FRAME as u8 {
-        return false;
+        return Ok(false);
     }
     for y8 in 0..h8 {
+        m.charge(w8 as usize, limits::PROJECT)?;
         for x8 in 0..w8 {
             let row = (2 * y8 + 1) as usize;
             let col = (2 * x8 + 1) as usize;
@@ -102,36 +104,37 @@ fn projection(seq: &SequenceHeader, h: &FrameHeader, refs: &RefStore, fs: &mut F
             }
         }
     }
-    true
+    Ok(true)
 }
 
 /// motion_field_estimation() (§7.9.1)
-pub fn motion_field_estimation(seq: &SequenceHeader, h: &FrameHeader, refs: &RefStore, fs: &mut FrameState) {
+pub fn motion_field_estimation(m: &Meter, seq: &SequenceHeader, h: &FrameHeader, refs: &RefStore, fs: &mut FrameState) -> Result<()> {
     let w8 = fs.mi_cols >> 1;
     let h8 = fs.mi_rows >> 1;
     for rf in LAST_FRAME..=ALTREF_FRAME {
-        fs.motion_field_mvs[rf] = vec![[INVALID_MV, INVALID_MV]; w8 * h8];
+        fs.motion_field_mvs[rf] = m.filled(w8 * h8, [INVALID_MV, INVALID_MV])?;
     }
     let last_idx = h.ref_frame_idx[0];
     let cur_gold_order_hint = h.order_hints[GOLDEN_FRAME];
     let last_alt_order_hint = refs.frames[last_idx].as_ref().map(|f| f.saved_order_hints[ALTREF_FRAME]).unwrap_or(0);
     let use_last = last_alt_order_hint != cur_gold_order_hint;
     if use_last {
-        projection(seq, h, refs, fs, LAST_FRAME, -1);
+        projection(m, seq, h, refs, fs, LAST_FRAME, -1)?;
     }
     let mut ref_stamp = MFMV_STACK_SIZE as i32 - 2;
-    if get_relative_dist(seq, h.order_hints[BWDREF_FRAME], h.order_hint) > 0 && projection(seq, h, refs, fs, BWDREF_FRAME, 1) {
+    if get_relative_dist(seq, h.order_hints[BWDREF_FRAME], h.order_hint) > 0 && projection(m, seq, h, refs, fs, BWDREF_FRAME, 1)? {
         ref_stamp -= 1;
     }
-    if get_relative_dist(seq, h.order_hints[ALTREF2_FRAME], h.order_hint) > 0 && projection(seq, h, refs, fs, ALTREF2_FRAME, 1) {
+    if get_relative_dist(seq, h.order_hints[ALTREF2_FRAME], h.order_hint) > 0 && projection(m, seq, h, refs, fs, ALTREF2_FRAME, 1)? {
         ref_stamp -= 1;
     }
-    if get_relative_dist(seq, h.order_hints[ALTREF_FRAME], h.order_hint) > 0 && ref_stamp >= 0 && projection(seq, h, refs, fs, ALTREF_FRAME, 1) {
+    if get_relative_dist(seq, h.order_hints[ALTREF_FRAME], h.order_hint) > 0 && ref_stamp >= 0 && projection(m, seq, h, refs, fs, ALTREF_FRAME, 1)? {
         ref_stamp -= 1;
     }
     if ref_stamp >= 0 {
-        projection(seq, h, refs, fs, LAST2_FRAME, -1);
+        projection(m, seq, h, refs, fs, LAST2_FRAME, -1)?;
     }
+    Ok(())
 }
 
 impl<'a, 'f> Dec<'a, 'f> {

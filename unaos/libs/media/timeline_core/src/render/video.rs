@@ -37,6 +37,8 @@ pub(crate) struct Run<V: VideoRun> {
     /// not reopen it; a retried step's picture is the one `show` holds, never another pull).
     growing: bool,
     opened_at: Option<i64>,
+    /// CODECSIZE (SR10639): `back` is being refilled, and the source answered "not yet" on the way: the same step goes on with it.
+    refill: bool,
     track: (u32, u32),
     done: bool,
 }
@@ -368,7 +370,7 @@ fn frame<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: 
         let track = v.track_size();
         let size = v.proxied().then_some(track);
         let fit = run_fit(cx, id);
-        *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size, track, done: false, live: cx.live, growing, opened_at: Some(cx.out_t) });
+        *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size, track, done: false, live: cx.live, growing, opened_at: Some(cx.out_t), refill: false });
         cx.report.seeks += 1;
     }
     let r = slot.as_mut().expect("opened above");
@@ -441,6 +443,9 @@ fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: S
     let target = cx.tl.tb.to_ns(src_t);
     let tol = cx.tol;
     let Some(r) = slot.as_mut().filter(|r| r.src == id && seek.is_none()) else { return Ok(None) };
+    if r.refill && r.opened_at == Some(cx.out_t) {
+        return refill(cx, slot, src, id, target);
+    }
     let Some(shown) = r.last.as_ref().map(|f| rel(f.pts_ns(), r.origin)) else { return Ok(None) };
     let origin = r.origin;
     match back_step(target, shown, tol, r.back.front().map(|f| rel(f.pts_ns(), origin))) {
@@ -464,21 +469,31 @@ fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: S
     if cx.growing.contains(&id) {
         return Err(Error::Growing { src: id, what: "reverse" });
     }
-    // The cache's depth is what the budget holds beside the other runs (never a pixel changed: a shallower cache refills
-    // more often); not one picture is `Error::Room`.
-    let per = pic_bytes(cx, src, id).max(1);
-    let depth = BACK_CACHE.min(cx.budget.free(0).saturating_sub(cx.raster()) / per);
-    if depth == 0 {
-        return Err(Error::Room { what: "reverse", need: per, free: cx.budget.free(0) });
+    if depth(cx, src, id) == 0 {
+        return Err(Error::Room { what: "reverse", need: pic_bytes(cx, src, id).max(1), free: cx.budget.free(0) });
     }
     let key = src.keyframe_ns(id, Kind::Video, target).ok_or(Error::NoStream(id, Kind::Video))?;
     *slot = None;
     let v = src.open_video(id, key, false)?;
     let track = v.track_size();
     let fit = run_fit(cx, id);
-    *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size: None, track, done: false, live: cx.live, growing: false, opened_at: Some(cx.out_t) });
+    *slot = Some(Run { src: id, origin: v.origin_ns(), v, peeked: None, last: None, back: VecDeque::new(), fit, size: None, track, done: false, live: cx.live, growing: false, opened_at: Some(cx.out_t), refill: true });
     cx.report.seeks += 1;
-    let r = slot.as_mut().expect("opened above");
+    refill(cx, slot, src, id, target)
+}
+
+/// The pictures of `id` a backward cache holds: what the budget holds beside the other runs (never a pixel changed: a
+/// shallower cache refills more often); not one is `Error::Room`.
+fn depth<S: Source>(cx: &Cx, src: &S, id: SourceId) -> usize {
+    let per = pic_bytes(cx, src, id).max(1);
+    BACK_CACHE.min(cx.budget.free(0).saturating_sub(cx.raster()) / per)
+}
+
+/// The backward cache filled up to `target`, from where the run stands (its keyframe, or where the source said "not yet").
+fn refill<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: SourceId, target: i64) -> Result<Option<Held<<S::V as VideoRun>::Pic>>, Error> {
+    let tol = cx.tol;
+    let depth = depth(cx, src, id).max(1);
+    let r = slot.as_mut().expect("the run being refilled");
     loop {
         if r.peeked.is_none() {
             r.peeked = pull(r, cx.budget)?;
@@ -504,7 +519,7 @@ fn back<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: S
         }
         None => r.peeked.clone().ok_or(Error::Short(id))?,
     };
-    r.last = Some(f.clone());
+    (r.last, r.refill) = (Some(f.clone()), false);
     if r.v.stood_in() {
         src.event(Event::StandIn(id));
     }

@@ -109,7 +109,7 @@ fn a_pass2_qps_spends_where_the_complexity_is() {
 /// Encode N frames under `cfg` (planned from `plan`), decoding each through h264_core against the reconstruction.
 fn run(cfg: Config, plan: &[PicStat]) -> (Vec<u64>, Vec<PicStat>) {
     let mut enc = Encoder::new(cfg).unwrap().planned(plan).unwrap();
-    let mut dec = Decoder::new();
+    let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
     let mut sizes = Vec::new();
     for t in 0..N {
         let p = scene(t);
@@ -313,7 +313,7 @@ fn h_range_planned_from_whole_pass_lands_within_3_percent() {
     const M: usize = 15;
     let encode = |kbps: u32, plan: &[PicStat], n: usize| -> (u64, Vec<u8>) {
         let mut enc = Encoder::new(base(Some(RateControl::two_pass(kbps, (FPS, 1))))).unwrap().planned(plan).unwrap();
-        let mut dec = Decoder::new();
+        let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
         let (mut bits, mut bytes) = (0u64, Vec::new());
         for t in 0..n {
             let p = scene(t);

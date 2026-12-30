@@ -2051,6 +2051,8 @@ mod tests {
             b64(svg),
         );
         let mut tree = layout::compute_layout(&dom::parse_html(&html));
+        data_pictures_in();
+        tree = layout::compute_layout(&dom::parse_html(&html));
         css::apply_css(&mut tree, "");
         let mut surface = vec![255u8; 200 * 200 * 4];
         render::render_frame(&tree, &mut surface, 200, 200, 0.0, 0.0, &[(0, 0, 200, 200)]);
@@ -2892,6 +2894,7 @@ mod tests {
         e.handle_event(crate::api::events::Event::Resize(400, 200));
         e.load_html("file:///sel.html", html, true);
         e.render_frame();
+        pictures_come(&mut e);
         e
     }
 
@@ -3013,9 +3016,27 @@ mod tests {
 
     fn gen_tree(html: &str, css_text: &str) -> layout::LayoutTree {
         let doc = dom::parse_html(html);
-        let mut t = layout::build_tree(&doc, 800.0, 600.0);
-        css::apply_stylesheets(&mut t, &[css_text.to_string()]);
+        let tree = || {
+            let mut t = layout::build_tree(&doc, 800.0, 600.0);
+            css::apply_stylesheets(&mut t, &[css_text.to_string()]);
+            t
+        };
+        let t = tree();
+        if crate::images::data_pending() {
+            data_pictures_in();
+            return tree();
+        }
         t
+    }
+
+    /// CODECSIZE (SR10645): what a layout asked for of the `data:` pictures is decoded and stored: for a test without an engine.
+    fn data_pictures_in() {
+        let t = std::time::Instant::now();
+        while crate::images::data_pending() {
+            assert!(t.elapsed().as_secs() < 20, "a data: picture never came");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            crate::images::take_lazy_loaded();
+        }
     }
 
     fn tid_of(tree: &layout::LayoutTree, id: &str) -> taffy::NodeId {
@@ -4261,6 +4282,7 @@ mod tests {
         engine.handle_event(crate::api::events::Event::Resize(400, 200));
         engine.load_html("https://example.com/", &html, true);
         engine.render_frame();
+        pictures_come(&mut engine);
         let rect = |e: &mut crate::AetherEngine, id: &str| -> (f64, f64, f64, f64) {
             let r = |e: &mut crate::AetherEngine, k: &str| js_num(e, &format!("document.getElementById('{id}').getBoundingClientRect().{k}"));
             (r(e, "left"), r(e, "top"), r(e, "width"), r(e, "height"))
@@ -6994,6 +7016,7 @@ mod tests {
         engine.handle_event(crate::api::events::Event::Resize(400, 600));
         engine.load_html("https://example.com/", &html, true);
         engine.render_frame();
+        pictures_come(&mut engine);
         engine
     }
 
@@ -17759,6 +17782,19 @@ hello!</pre>
 
     // ---- AETHERLIVELOOPAUDIT (LEDGER SR1216): every event-loop step the settle driver runs is reached by the live frame loop alone (named tail block) ----
 
+    /// CODECSIZE (SR10645): the page's `data:` pictures are decoded beside its thread: ticks until they are in, and their load
+    /// events and the window's gone out. A page without one is not ticked.
+    fn pictures_come(e: &mut crate::AetherEngine) {
+        let (t, mut after) = (std::time::Instant::now(), 0);
+        while crate::images::data_pending() || (1..4).contains(&after) {
+            after = if crate::images::data_pending() { 1 } else { after + 1 };
+            assert!(t.elapsed().as_secs() < 20, "a data: picture never came");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            e.tick();
+            e.render_frame();
+        }
+    }
+
     /// AETHERLIVELOOPAUDIT (SR1216): a 400x300 page loaded as the shell loads it, `L(x)` logging into `<html data-log>`
     /// (read from Rust, so no probe script's checkpoint can deliver anything), then `setup` evaluated after load.
     fn live_loop_engine(head: &str, body: &str, setup: &str) -> crate::AetherEngine {
@@ -17769,6 +17805,7 @@ hello!</pre>
         e.handle_event(crate::api::events::Event::Resize(400, 300));
         e.load_html("https://example.com/", &html, true);
         e.render_frame();
+        pictures_come(&mut e);
         e.js_engine.as_mut().unwrap().eval_string(&format!("{setup}; ''")).unwrap();
         e
     }
@@ -18327,6 +18364,7 @@ hello!</pre>
     fn img_load_event_settle_driver() {
         let mut e = live_loop_engine("", "", &IMG_LOAD_NEW.replace("SRC", &format!("'{IMG_LOAD_GIF}'")));
         crate::event_loop::settle(e.js_engine.as_mut().unwrap(), 200);
+        pictures_come(&mut e); // CODECSIZE (SR10645)
         assert_eq!(live_loop_log(&e), "set,load:true:1x1");
     }
 
@@ -20716,6 +20754,7 @@ hello!</pre>
         e.set_zoom_pct(zoom);
         e.load_html("https://example.com/", &html, true);
         e.render_frame();
+        pictures_come(&mut e);
         img_density_dpr_read(&mut e, w, ids)
     }
 
@@ -25330,6 +25369,7 @@ hello!</pre>
         e.set_zoom_pct(zoom);
         e.load_html("https://example.com/", &html, true);
         e.render_frame();
+        pictures_come(&mut e);
         e
     }
 
@@ -25445,6 +25485,10 @@ hello!</pre>
         let mut got = Vec::new();
         for (tag, y) in [("a", 5.0), ("b", 25.0), ("c", 45.0), ("d", 65.0), ("f", 85.0)] {
             e.handle_event(crate::api::events::Event::MouseMove(5.0, y));
+            let _ = e.cursor_image(); // CODECSIZE (SR10645): the first look asks for its pictures
+            pictures_come(&mut e);
+            let _ = e.cursor_image();
+            pictures_come(&mut e);
             let img = e.cursor_image().map(|(i, h)| format!("{}x{}@{},{}", i.width(), i.height(), h.0, h.1)).unwrap_or("-".into());
             got.push(format!("{tag}:{}:{img}", e.cursor()));
         }
@@ -25487,6 +25531,7 @@ hello!</pre>
         e.handle_event(crate::api::events::Event::Resize(400, 300));
         e.load_html_styled("http://127.0.0.1:9/page", &html, &[], true);
         e.render_frame();
+        pictures_come(&mut e);
         e
     }
 

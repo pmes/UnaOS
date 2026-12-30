@@ -58,7 +58,7 @@ fn cbr400(gop: u32) -> Config {
 /// every access unit (bframes 0) and it must equal the reconstruction.
 fn run_src(cfg: Config, n: usize, decode: bool, src: fn(usize) -> [Vec<u8>; 3]) -> Vec<Access> {
     let mut enc = Encoder::new(cfg).unwrap();
-    let mut dec = Decoder::new();
+    let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
     let mut out = Vec::new();
     for t in 0..n {
         let p = src(t);
@@ -107,7 +107,7 @@ struct Sei {
 
 /// h264_core's decoder fed every access unit's SPS / PPS / SEI NAL units: its HRD notes, per access unit.
 fn seis(aus: &[Access]) -> Vec<Sei> {
-    let mut dec = Decoder::new();
+    let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
     aus.iter()
         .map(|au| {
             for n in au.nals.iter().filter(|n| matches!(n[0] & 0x1f, NAL_SPS | NAL_PPS | NAL_SEI)) {

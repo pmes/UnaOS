@@ -3,15 +3,16 @@
 //! reader), and `planes_to_rgba`, which converts the decoded Y'CbCr planes to 8-bit RGBA using the AVIF `colr`/nclx
 //! (or sequence header) matrix.
 
+use crate::budget::{Budget, Meter};
 use crate::cdf::CdfContext;
-use crate::decode::{Dec, FrameState, ToolStats};
+use crate::limits;
+use crate::decode::{tile_group_range, Dec, FrameState, Plane, ToolStats};
 use crate::obu::*;
 use crate::refs::{RefFrame, RefStore};
 use crate::tables::*;
 use crate::{Error, Result};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
-use alloc::vec;
 use alloc::vec::Vec;
 
 /// Post-filter switches. A conformant decode uses `Filters::default()` (all on); the oracle
@@ -69,57 +70,104 @@ pub struct Image {
     pub rgba: Vec<u8>,
 }
 
-/// Decode the first shown frame of an AV1 OBU stream. `config_obus` (from `av1C`) supply
+/// Decode the first shown frame of an AV1 OBU stream within `budget`. `config_obus` (from `av1C`) supply
 /// the sequence header when the stream itself lacks one.
-pub fn decode_obus(data: &[u8], config_obus: &[u8], filters: Filters) -> Result<Planes> {
-    let mut d = Decoder::new();
+pub fn decode_obus_within(data: &[u8], config_obus: &[u8], filters: Filters, budget: Budget) -> Result<Planes> {
+    let mut d = Decoder::with_budget(budget);
     d.filters = filters;
-    if !config_obus.is_empty() {
-        for o in split_obus(config_obus)? {
-            if o.obu_type == OBU_SEQUENCE_HEADER_T {
-                d.seq = Some(SequenceHeader::parse(o.payload)?);
-            }
-        }
-    }
-    let mut frames = d.decode(data, true)?;
-    if frames.is_empty() {
-        return Err(Error::Invalid("no shown frame"));
-    }
-    Ok(frames.swap_remove(0))
+    d.configure(config_obus)?;
+    d.first(data)
 }
 
 /// The general decoding process (§7.2) over a sequence of OBUs: the sequence header, the
 /// reference frame store, and every frame type (key, intra-only, inter, switch,
 /// show_existing_frame).
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Decoder {
     pub seq: Option<SequenceHeader>,
     pub refs: RefStore,
     pub filters: Filters,
     pub meta: (Option<(u16, u16)>, Option<([[u16; 2]; 3], [u16; 2], u32, u32)>), // AV1INBANDSWITCH (SR373): the last in-band HDR_CLL / HDR_MDCV
+    meter: Meter,
 }
 
 impl Decoder {
-    pub fn new() -> Decoder {
-        Decoder { seq: None, refs: RefStore::default(), filters: Filters::default(), meta: (None, None) }
+    /// A decoder that never holds more than `budget` nor does more work a call; a frame past it is an [`Error::over_budget`].
+    pub fn with_budget(budget: Budget) -> Decoder {
+        Decoder { seq: None, refs: RefStore::default(), filters: Filters::default(), meta: Default::default(), meter: Meter::new(budget) }
+    }
+
+    pub fn budget(&self) -> Budget {
+        self.meter.budget()
+    }
+
+    /// Another budget from the next call on. A decoder whose work had run out goes on only through this.
+    pub fn set_budget(&mut self, budget: Budget) {
+        self.meter.set(budget);
+    }
+
+    /// The work of the last [`Self::decode`], in [`Budget::max_work`]'s units.
+    pub fn work_done(&self) -> u64 {
+        self.meter.spent()
+    }
+
+    /// The most units of work between two asks so far ([`crate::budget::STEP`]).
+    pub fn widest_step(&self) -> u64 {
+        self.meter.widest()
+    }
+
+    /// The bytes the reference frames hold between two calls, as [`Budget::max_bytes`] counts them.
+    pub fn held_bytes(&self) -> u64 {
+        limits::references(&self.refs)
+    }
+
+    /// The sequence header of a container's configOBUs, if they hold one.
+    fn configure(&mut self, config_obus: &[u8]) -> Result<()> {
+        for o in obus(config_obus) {
+            let o = o?;
+            if o.obu_type == OBU_SEQUENCE_HEADER_T {
+                self.seq = Some(SequenceHeader::parse(o.payload)?);
+            }
+        }
+        Ok(())
     }
 
     /// Decode every OBU in `data`; returns the shown frames in output order. With
     /// `first_only` it stops after the first shown frame.
     pub fn decode(&mut self, data: &[u8], first_only: bool) -> Result<Vec<Planes>> {
-        let obus = split_obus(data)?;
+        self.meter.begin(self.held_bytes())?;
+        let r = self.more(data, first_only);
+        self.meter.release_to(self.held_bytes());
+        r
+    }
+
+    /// The first shown frame.
+    fn first(&mut self, data: &[u8]) -> Result<Planes> {
+        let mut frames = self.decode(data, true)?;
+        if frames.is_empty() {
+            return Err(Error::Invalid("no shown frame"));
+        }
+        Ok(frames.swap_remove(0))
+    }
+
+    /// [`Self::decode`], its work added to the call going on.
+    fn more(&mut self, data: &[u8], first_only: bool) -> Result<Vec<Planes>> {
+        self.meter.prepay(data.len(), limits::IN)?; // read all through the tiles, each superblock a step
+        for o in obus(data) {
+            o?; // a unit that does not split is refused whole
+        }
+        let mut obus = obus(data);
         let mut out = Vec::new();
-        let mut i = 0;
-        while i < obus.len() {
-            let o = obus[i];
-            i += 1;
+        let mut held = 0; // the bytes of `out`
+        while let Some(o) = obus.next() {
+            let o = o?;
             match o.obu_type {
                 OBU_SEQUENCE_HEADER_T => {
                     let s = SequenceHeader::parse(o.payload)?;
                     self.sequence(s); // AV1INBANDSIZE (SR379): a really-changed header starts a new coded video sequence (§7.5): the refs drop
                 }
                 OBU_FRAME_T | OBU_FRAME_HEADER_T => {
-                    let s = self.seq.clone().ok_or(Error::Invalid("frame before sequence header"))?;
+                    let s = self.seq.clone().ok_or(Error::Invalid("frame before sequence header"))?; // bounded: one sequence header: 32 operating points
                     if s.operating_point_idc != 0 && o.has_extension {
                         let in_t = (s.operating_point_idc >> o.temporal_id) & 1;
                         let in_s = (s.operating_point_idc >> (o.spatial_id + 8)) & 1;
@@ -127,9 +175,12 @@ impl Decoder {
                             continue;
                         }
                     }
+                    self.meter.charge(1, limits::HEADER)?;
                     let hdr = parse_frame_header_with_refs(o.payload, &s, o.temporal_id, o.spatial_id, &mut self.refs)?;
                     if hdr.show_existing_frame {
-                        out.push(self.show_existing(&s, &hdr)?);
+                        let p = self.show_existing(&s, &hdr, held)?;
+                        held += limits::picture(&p);
+                        out.push(p); // bounded: an entry a frame header of the packet, each charged
                         if first_only {
                             return Ok(out);
                         }
@@ -138,25 +189,26 @@ impl Decoder {
                     // collect the tile groups of this frame
                     let mut groups: Vec<&[u8]> = Vec::new();
                     let mut done = false;
+                    let mut next = 0;
                     if o.obu_type == OBU_FRAME_T {
                         let g = &o.payload[hdr.header_bytes..];
-                        done = tile_group_ends_frame(g, &hdr)?;
-                        groups.push(g);
+                        done = tile_group_ends_frame(g, &hdr, &mut next)?;
+                        groups.push(g); // bounded: a tile group has a tile of its own: 4,096
                     }
                     while !done {
-                        let t = obus.get(i).ok_or(Error::Truncated)?;
-                        i += 1;
+                        let t = obus.next().ok_or(Error::Truncated)??;
                         if t.obu_type == OBU_TILE_GROUP_T {
-                            done = tile_group_ends_frame(t.payload, &hdr)?;
-                            groups.push(t.payload);
+                            done = tile_group_ends_frame(t.payload, &hdr, &mut next)?;
+                            groups.push(t.payload); // bounded: a tile group has a tile of its own: 4,096
                         } else if t.obu_type == OBU_REDUNDANT_FRAME_HEADER_T || t.obu_type == OBU_METADATA_T || t.obu_type == OBU_PADDING_T {
                             continue;
                         } else {
                             return Err(Error::Invalid("missing tile group"));
                         }
                     }
-                    if let Some(p) = self.decode_frame(&s, &hdr, &groups)? {
-                        out.push(p);
+                    if let Some(p) = self.decode_frame(&s, &hdr, &groups, held)? {
+                        held += limits::picture(&p);
+                        out.push(p); // bounded: an entry a frame header of the packet, each charged
                         if first_only {
                             return Ok(out);
                         }
@@ -169,9 +221,18 @@ impl Decoder {
     }
 
     /// show_existing_frame (§7.21 when it is a key frame, then §7.20 and the output process).
-    fn show_existing(&mut self, seq: &SequenceHeader, hdr: &FrameHeader) -> Result<Planes> {
+    fn show_existing(&mut self, seq: &SequenceHeader, hdr: &FrameHeader, shown: u64) -> Result<Planes> {
         let idx = hdr.frame_to_show_map_idx as usize;
-        let f = self.refs.frames[idx].clone().ok_or(Error::Invalid("show_existing_frame of an empty slot"))?;
+        let f = self.refs.frames[idx].clone().ok_or(Error::Invalid("show_existing_frame of an empty slot"))?; // bounded: an `Arc`, no copy
+        let mut fh = hdr.clone(); // bounded: one frame header: 64 tiles a side, and the end
+        fh.upscaled_width = f.upscaled_width;
+        fh.frame_width = f.frame_width;
+        fh.frame_height = f.frame_height;
+        fh.render_width = f.render_width;
+        fh.render_height = f.render_height;
+        fh.order_hint = f.order_hint;
+        self.meter.release_to(self.held_bytes() + shown); // what the frame before this one gave back
+        self.meter.hold_total(self.held_bytes() + shown + limits::output(seq, &fh, self.filters))?;
         if hdr.frame_type == KEY_FRAME as u8 {
             // reference frame loading process + update with refresh_frame_flags = allFrames
             let order_hint = self.refs.order_hint[idx];
@@ -180,28 +241,26 @@ impl Decoder {
                 self.refs.valid[i] = true;
                 self.refs.order_hint[i] = order_hint;
                 self.refs.frame_id[i] = frame_id;
-                self.refs.frames[i] = Some(f.clone());
+                self.refs.frames[i] = Some(f.clone()); // bounded: an `Arc`, no copy
             }
         }
-        let mut fh = hdr.clone();
-        fh.upscaled_width = f.upscaled_width;
-        fh.frame_width = f.frame_width;
-        fh.frame_height = f.frame_height;
-        fh.render_width = f.render_width;
-        fh.render_height = f.render_height;
-        fh.order_hint = f.order_hint;
-        Ok(output_planes(seq, &fh, &f.planes, ToolStats::default(), self.filters))
+        output_planes(&self.meter, seq, &fh, &f.planes, ToolStats::default(), self.filters)
     }
 
-    /// Decode one frame (header already parsed) from its tile groups; returns the output if shown.
-    fn decode_frame(&mut self, seq: &SequenceHeader, hdr: &FrameHeader, groups: &[&[u8]]) -> Result<Option<Planes>> {
-        let mut fs = FrameState::new(seq, hdr);
+    /// Decode one frame (header already parsed) from its tile groups; returns the output if shown. `shown` is what the
+    /// pictures already shown in this call hold.
+    fn decode_frame(&mut self, seq: &SequenceHeader, hdr: &FrameHeader, groups: &[&[u8]], shown: u64) -> Result<Option<Planes>> {
+        self.meter.output(hdr.upscaled_width as u64 * hdr.frame_height as u64)?;
+        self.meter.release_to(self.held_bytes() + shown); // what the frame before this one gave back
+        self.meter.hold_total(self.held_bytes() + shown + limits::frame(seq, hdr, self.filters))?;
+        let meter = &self.meter;
+        let mut fs = FrameState::new(meter, seq, hdr)?;
         // the frame CDFs: init_non_coeff_cdfs + init_coeff_cdfs, or load_cdfs(prev)
         let frame_cdf = match hdr.prev_frame {
             None => CdfContext::new(hdr.base_q_idx),
             Some(prev) => {
                 let f = self.refs.frames[prev].as_ref().ok_or(Error::Invalid("primary_ref_frame slot empty"))?;
-                let mut c = (*f.cdfs).clone();
+                let mut c = (*f.cdfs).clone(); // bounded: one set of the format's tables, of fixed size
                 c.reset_counts();
                 c
             }
@@ -214,13 +273,13 @@ impl Decoder {
             }
         }
         if hdr.use_ref_frame_mvs {
-            crate::mvpred::motion_field_estimation(seq, hdr, &self.refs, &mut fs);
+            crate::mvpred::motion_field_estimation(meter, seq, hdr, &self.refs, &mut fs)?;
         }
         let saved_cdf;
         {
             let refs = &self.refs;
-            let mut dec = Dec::new(seq, hdr, &mut fs, self.filters, refs, frame_cdf.clone());
-            dec.init_lr();
+            let mut dec = Dec::new(meter, seq, hdr, &mut fs, self.filters, refs, frame_cdf.clone())?; // bounded: one set of the format's tables, of fixed size
+            dec.init_lr()?;
             for g in groups {
                 dec.decode_tile_group(g)?;
             }
@@ -229,12 +288,15 @@ impl Decoder {
         // frame_end_update_cdf (§7.4)
         let final_cdf = if !hdr.disable_frame_end_update_cdf { saved_cdf.unwrap_or(frame_cdf) } else { frame_cdf };
         // decode_frame_wrapup (§7.4): post filters
-        let lr = postfilter(hdr, &mut fs, self.filters);
+        let lr = postfilter(meter, hdr, &mut fs, self.filters)?;
         // motion field motion vector storage (§7.19)
         let n = fs.mi_rows * fs.mi_cols;
-        let mut mf_ref_frames = vec![NONE as i8; n];
-        let mut mf_mvs = vec![[0i32; 2]; n];
+        let mut mf_ref_frames = meter.filled(n, NONE as i8)?;
+        let mut mf_mvs = meter.filled(n, [0i32; 2])?;
         for k in 0..n {
+            if k % fs.mi_cols == 0 {
+                meter.charge(fs.mi_cols, limits::MOTION)?;
+            }
             for list in 0..2 {
                 let r = fs.ref_frames[k][list] as i32;
                 if r > INTRA_FRAME as i32 {
@@ -254,11 +316,11 @@ impl Decoder {
             fs.segment_ids.copy_from_slice(&fs.prev_segment_ids);
         }
         let cc = &seq.color_config;
-        let stats = fs.stats.clone();
-        let out = if hdr.show_frame { Some(output_planes(seq, hdr, &lr, stats, self.filters)) } else { None };
+        let stats = fs.stats.clone(); // bounded: counters, of fixed size
+        let out = if hdr.show_frame { Some(output_planes(meter, seq, hdr, &lr, stats, self.filters)?) } else { None };
         // reference frame update process (§7.20)
         if hdr.refresh_frame_flags != 0 {
-            let rf = Arc::new(RefFrame {
+            let rf = Arc::new(RefFrame { // bounded: one frame's head; its planes were asked for
                 frame_type: hdr.frame_type,
                 upscaled_width: hdr.upscaled_width,
                 frame_width: hdr.frame_width,
@@ -277,8 +339,8 @@ impl Decoder {
                 mf_mvs,
                 gm_params: hdr.gm_params,
                 segment_ids: core::mem::take(&mut fs.segment_ids),
-                cdfs: Box::new(final_cdf),
-                film_grain: hdr.film_grain.clone(),
+                cdfs: Box::new(final_cdf), // bounded: one set of the format's tables, of fixed size
+                film_grain: hdr.film_grain.clone(), // bounded: film grain's points, 14 at most, and 25 coefficients a plane
                 loop_filter_ref_deltas: hdr.loop_filter_ref_deltas,
                 loop_filter_mode_deltas: hdr.loop_filter_mode_deltas,
                 feature_enabled: hdr.feature_enabled,
@@ -290,7 +352,7 @@ impl Decoder {
                     self.refs.valid[i] = true;
                     self.refs.frame_id[i] = hdr.current_frame_id;
                     self.refs.order_hint[i] = hdr.order_hint;
-                    self.refs.frames[i] = Some(rf.clone());
+                    self.refs.frames[i] = Some(rf.clone()); // bounded: an `Arc`, no copy
                 }
             }
         }
@@ -298,28 +360,17 @@ impl Decoder {
     }
 }
 
-/// Whether a tile group's tg_end is the last tile (it then ends the frame, §5.11.1).
-fn tile_group_ends_frame(g: &[u8], hdr: &FrameHeader) -> Result<bool> {
+/// Whether a tile group's tg_end is the last tile (it then ends the frame, §5.11.1). `next` is the tile it must start with.
+fn tile_group_ends_frame(g: &[u8], hdr: &FrameHeader, next: &mut u32) -> Result<bool> {
     let ti = &hdr.tile_info;
-    let num_tiles = ti.tile_cols * ti.tile_rows;
-    let mut r = crate::bits::BitReader::new(g);
-    let mut flag = false;
-    if num_tiles > 1 {
-        flag = r.flag()?;
-    }
-    let end = if num_tiles == 1 || !flag {
-        num_tiles - 1
-    } else {
-        let bits = ti.tile_cols_log2 + ti.tile_rows_log2;
-        r.f(bits)?;
-        r.f(bits)?
-    };
-    Ok(end == num_tiles - 1)
+    let (_, end) = tile_group_range(&mut crate::bits::BitReader::new(g), ti, *next)?;
+    *next = end + 1;
+    Ok(*next == ti.tile_cols * ti.tile_rows)
 }
 
 /// A decoder for a stream of temporal units (one per container packet), keeping the sequence
 /// header and the reference frames across them — the shape a video player's decoder seam needs.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct StreamDecoder {
     pub dec: Decoder,
     pub filters: Filters,
@@ -328,16 +379,11 @@ pub struct StreamDecoder {
 
 impl StreamDecoder {
     /// `av1c` is the container's AV1CodecConfigurationRecord body (MP4 `av1C`, Matroska
-    /// CodecPrivate) or empty.
-    pub fn new(av1c: &[u8]) -> Result<StreamDecoder> {
-        let mut d = StreamDecoder { dec: Decoder::new(), filters: Filters::default(), inband: InBand::default() };
+    /// CodecPrivate) or empty. The decoder never holds more than `budget` nor does more work a unit.
+    pub fn with_budget(av1c: &[u8], budget: Budget) -> Result<StreamDecoder> {
+        let mut d = StreamDecoder { dec: Decoder::with_budget(budget), filters: Filters::default(), inband: InBand::default() };
         if !av1c.is_empty() {
-            let cfg = crate::avif::Av1Config::parse(av1c)?;
-            for o in split_obus(&cfg.config_obus)? {
-                if o.obu_type == OBU_SEQUENCE_HEADER_T {
-                    d.dec.seq = Some(SequenceHeader::parse(o.payload)?);
-                }
-            }
+            d.dec.configure(&crate::avif::Av1Config::parse(av1c)?.config_obus)?;
         }
         Ok(d)
     }
@@ -355,51 +401,61 @@ impl StreamDecoder {
     /// sequence header stays valid.
     pub fn reset(&mut self) {
         self.dec.refs.clear();
+        self.dec.meter.release_to(0);
     }
 }
 
-/// decode_frame_wrapup (§7.4) steps 1–5: deblock → CDEF → superres upscaling → loop restoration.
-fn postfilter(hdr: &FrameHeader, fs: &mut FrameState, filters: Filters) -> [crate::decode::Plane; 3] {
+/// decode_frame_wrapup (§7.4) steps 1–5: deblock → CDEF → superres upscaling → loop restoration. Takes the frame's planes.
+fn postfilter(m: &Meter, hdr: &FrameHeader, fs: &mut FrameState, filters: Filters) -> Result<[Plane; 3]> {
     if filters.deblock && (hdr.loop_filter_level[0] != 0 || hdr.loop_filter_level[1] != 0) {
-        crate::loopfilter::loop_filter_frame(fs, hdr);
+        crate::loopfilter::loop_filter_frame(m, fs, hdr)?;
     }
-    let cdef_planes = if filters.cdef {
-        crate::cdef::cdef_frame(fs, hdr)
+    let cdef_planes = if filters.cdef { crate::cdef::cdef_frame(m, fs, hdr)? } else { Plane::copies(m, &fs.planes)? };
+    let up_cdef = if hdr.use_superres {
+        let up = crate::superres::upscale(m, fs, hdr, &cdef_planes)?;
+        Plane::give_back(m, cdef_planes);
+        up
     } else {
-        [fs.planes[0].clone(), fs.planes[1].clone(), fs.planes[2].clone()]
+        cdef_planes
     };
-    let up_cdef = crate::superres::upscale(fs, hdr, &cdef_planes);
-    if filters.restoration && hdr.uses_lr {
-        let up_cur = crate::superres::upscale(fs, hdr, &fs.planes);
-        crate::restoration::lr_frame(fs, hdr, &up_cur, &up_cdef)
-    } else {
+    let lr = if !(filters.restoration && hdr.uses_lr) {
         up_cdef
+    } else {
+        let up = if hdr.use_superres { Some(crate::superres::upscale(m, fs, hdr, &fs.planes)?) } else { None };
+        let lr = crate::restoration::lr_frame(m, fs, hdr, up.as_ref().unwrap_or(&fs.planes), &up_cdef)?;
+        up.into_iter().chain([up_cdef]).for_each(|p| Plane::give_back(m, p));
+        lr
+    };
+    for p in &mut fs.planes {
+        m.give_back(core::mem::take(&mut p.data));
     }
+    Ok(lr)
 }
 
 /// The output process (§7.18): crop the planes to UpscaledWidth x FrameHeight.
-fn output_planes(seq: &SequenceHeader, hdr: &FrameHeader, lr: &[crate::decode::Plane; 3], stats: ToolStats, filters: Filters) -> Planes {
+fn output_planes(m: &Meter, seq: &SequenceHeader, hdr: &FrameHeader, lr: &[Plane; 3], stats: ToolStats, filters: Filters) -> Result<Planes> {
     let cc = &seq.color_config;
     let w = hdr.upscaled_width;
     let h = hdr.frame_height;
     let (ssx, ssy) = (cc.subsampling_x, cc.subsampling_y);
-    let crop = |p: &crate::decode::Plane, pw: u32, ph: u32| -> Vec<u16> {
-        let mut v = Vec::with_capacity((pw * ph) as usize);
-        for y in 0..ph as usize {
-            v.extend_from_slice(&p.data[y * p.stride..y * p.stride + pw as usize]);
+    let crop = |p: &Plane, pw: u32, ph: u32| -> Result<Vec<u16>> {
+        let mut v = m.room(pw as usize * ph as usize)?;
+        for y in m.steps(ph as usize, pw as u64 * limits::SHOW) {
+            let y = y?;
+            v.extend_from_slice(&p.data[y * p.stride..y * p.stride + pw as usize]); // bounded: the picture held already; for hosts and tests
         }
-        v
+        Ok(v)
     };
     let (cw, ch) = ((w + ssx) >> ssx, (h + ssy) >> ssy);
-    let mut y = crop(&lr[0], w, h);
-    let mut u = if cc.mono_chrome { Vec::new() } else { crop(&lr[1], cw, ch) };
-    let mut v = if cc.mono_chrome { Vec::new() } else { crop(&lr[2], cw, ch) };
+    let mut y = crop(&lr[0], w, h)?;
+    let mut u = if cc.mono_chrome { Vec::new() } else { crop(&lr[1], cw, ch)? };
+    let mut v = if cc.mono_chrome { Vec::new() } else { crop(&lr[2], cw, ch)? };
     let mut stats = stats;
     if seq.film_grain_params_present && hdr.film_grain.apply_grain && filters.film_grain {
-        crate::filmgrain::apply(&hdr.film_grain, cc.bit_depth, cc.mono_chrome, ssx, ssy, cc.matrix_coefficients, w as usize, h as usize, &mut y, &mut u, &mut v);
+        crate::filmgrain::apply(m, &hdr.film_grain, cc.bit_depth, cc.mono_chrome, ssx, ssy, cc.matrix_coefficients, w as usize, h as usize, &mut y, &mut u, &mut v)?;
         stats.film_grain = true;
     }
-    Planes {
+    Ok(Planes {
         width: w,
         height: h,
         bit_depth: cc.bit_depth,
@@ -413,10 +469,10 @@ fn output_planes(seq: &SequenceHeader, hdr: &FrameHeader, lr: &[crate::decode::P
         transfer_characteristics: cc.transfer_characteristics,
         matrix_coefficients: cc.matrix_coefficients,
         full_range: cc.color_range,
-        seq: seq.clone(),
-        frame: hdr.clone(),
+        seq: seq.clone(), // bounded: one sequence header: 32 operating points
+        frame: hdr.clone(), // bounded: one frame header: 64 tiles a side, and the end
         stats,
-    }
+    })
 }
 
 /// HEIFONE (LEDGER SR303): decode one `av01` image item's bytes (a low-overhead OBU stream) to planes, whatever read the
@@ -424,13 +480,14 @@ fn output_planes(seq: &SequenceHeader, hdr: &FrameHeader, lr: &[crate::decode::P
 /// AV1CodecConfigurationRecord (parsed here for its configOBUs, [`crate::avif::Av1Config`]); `ispe` the item's spatial
 /// extents (a width of 0 is no `ispe`) — when the first shown frame is not that size the item is a layered image and the
 /// last shown frame of the `ispe` size is presented; `nclx` the container's `colr` (primaries, transfer, matrix, full
-/// range), which is authoritative for presentation (AVIF §2.2.1). A container caller only forwards its item's fields.
-pub fn decode_item_planes(
+/// range), which is authoritative for presentation (AVIF §2.2.1). A container caller only forwards its item's fields, and states its `budget`.
+pub fn decode_item_planes_within(
     data: &[u8],
     av1c: Option<&[u8]>,
     ispe: Option<(u32, u32)>,
     nclx: Option<(u16, u16, u16, bool)>,
     filters: Filters,
+    budget: Budget,
 ) -> Result<Planes> {
     let config_obus = match av1c {
         Some(rec) => crate::avif::Av1Config::parse(rec)?.config_obus,
@@ -438,21 +495,19 @@ pub fn decode_item_planes(
     };
     let cfg = config_obus.as_slice();
     let ispe = ispe.filter(|&(w, _)| w != 0);
-    let mut p = decode_obus(data, cfg, filters)?;
+    let mut d = Decoder::with_budget(budget);
+    d.filters = filters;
+    d.configure(cfg)?;
+    let mut p = d.first(data)?;
     if let Some((iw, ih)) = ispe.filter(|&(iw, ih)| iw != p.width || ih != p.height) {
         // A layered image (a1lx / a1op / lsel): the item holds several frames, the upper spatial
         // layers predicted from the lower ones. Decode them all (operating point 0) and present the
         // highest layer — the last shown frame at the image's own size (ispe).
-        let mut d = Decoder::new();
-        d.filters = filters;
-        if !cfg.is_empty() {
-            for o in split_obus(cfg)? {
-                if o.obu_type == OBU_SEQUENCE_HEADER_T {
-                    d.seq = Some(SequenceHeader::parse(o.payload)?);
-                }
-            }
-        }
-        let frames = d.decode(data, false)?;
+        drop(p);
+        // It is one item: the work goes on being counted.
+        (d.seq, d.refs, d.meta) = (None, RefStore::default(), Default::default());
+        d.configure(cfg)?;
+        let frames = d.more(data, false)?;
         p = frames
             .into_iter()
             .filter(|f| f.width == iw && f.height == ih)
@@ -466,6 +521,7 @@ pub fn decode_item_planes(
         p.matrix_coefficients = matrix as u8;
         p.full_range = full_range;
     }
+    p.stats.work = d.work_done();
     Ok(p)
 }
 
@@ -494,15 +550,16 @@ pub enum Conversion {
 }
 
 /// Convert planes to 8-bit RGBA (H.273 equations, Stria's one integer kernel).
-pub fn planes_to_rgba(p: &Planes, up: Upsampling) -> Image {
-    planes_to_rgba_with(p, up, Conversion::Exact)
+pub fn planes_to_rgba(p: &Planes, up: Upsampling, budget: &Budget) -> Result<Image> {
+    planes_to_rgba_with(p, up, Conversion::Exact, budget)
 }
 
 /// Convert planes to 8-bit RGBA with an explicit [`Conversion`]. AV1COLOURONE (LEDGER SR340): the f64 converter retired
 /// onto `yuv_core::to_rgba`, the kernel gneiss_pal's `Frame::to_rgba_colour` runs. The matrix pick is the stills
 /// convention, unchanged: 0 identity (GBR), 8 YCgCo (MATRIX-MORE; before SR340 it fell to BT.601), 10 (BT.2020
 /// constant-luminance) as BT.2020's Kr / Kb, 2 (unspecified) and every matrix without a stated Kr / Kb BT.601 (as libavif).
-pub fn planes_to_rgba_with(p: &Planes, up: Upsampling, conv: Conversion) -> Image {
+/// The RGBA and the planes beside it are held to `budget` (SR10636).
+pub fn planes_to_rgba_with(p: &Planes, up: Upsampling, conv: Conversion, budget: &Budget) -> Result<Image> {
     use yuv_core::{Chroma, Matrix};
     let (w, h) = (p.width as usize, p.height as usize);
     let m = match p.matrix_coefficients {
@@ -521,9 +578,15 @@ pub fn planes_to_rgba_with(p: &Planes, up: Upsampling, conv: Conversion) -> Imag
         Upsampling::Nearest => Chroma::Nearest,
         Upsampling::Bilinear => Chroma::Bilinear,
     };
-    let mut rgba = vec![0u8; w * h * 4];
-    yuv_core::to_rgba(&pic, m, chroma, false, &mut rgba);
-    Image { w: p.width, h: p.height, rgba }
+    let meter = Meter::new(*budget);
+    meter.output(w as u64 * h as u64)?;
+    meter.hold_total(limits::picture(p) + w as u64 * h as u64 * 4)?;
+    let mut rgba = meter.filled(w * h * 4, 0u8)?;
+    for y in meter.steps(h, w as u64 * limits::PAINT) {
+        let y = y?;
+        yuv_core::to_rgba_rows(&pic, y, y + 1, m, chroma, false, &mut rgba[y * w * 4..(y + 1) * w * 4]);
+    }
+    Ok(Image { w: p.width, h: p.height, rgba })
 }
 
 /// AV1COLOURONE (LEDGER SR340): decoded planes as the one kernel's `yuv_core::Picture` (luma `width` per row, chroma
@@ -599,10 +662,16 @@ pub fn av1c_codes(av1c: &[u8]) -> Option<Av1Codes> {
 /// configOBUs or a temporal unit as MP4 / Matroska store it) and every METADATA OBU in the run that parses. `None` when the run
 /// does not split or holds no sequence header that parses.
 pub fn obus_colour(obus: &[u8]) -> Option<(ColorConfig, Vec<Metadata>)> {
-    let obus = split_obus(obus).ok()?;
-    let o = obus.iter().find(|o| o.obu_type == OBU_SEQUENCE_HEADER_T)?;
-    let seq = SequenceHeader::parse(o.payload).ok()?;
-    let meta = obus.iter().filter(|o| o.obu_type == OBU_METADATA_T).filter_map(|o| parse_metadata(o.payload).ok()).collect();
+    if crate::obu::obus(obus).any(|o| o.is_err()) {
+        return None;
+    }
+    let of = |t: u8| crate::obu::obus(obus).flatten().filter(move |o| o.obu_type == t);
+    let seq = SequenceHeader::parse(of(OBU_SEQUENCE_HEADER_T).next()?.payload).ok()?;
+    let mut meta = Vec::new();
+    for m in of(OBU_METADATA_T).filter_map(|o| parse_metadata(o.payload).ok()) {
+        meta.try_reserve(1).ok()?; // bounded: one more; the packet's metadata
+        meta.push(m); // bounded: room for one was asked for above; the packet's metadata
+    }
     Some((seq.color_config, meta))
 }
 
@@ -704,7 +773,7 @@ impl Decoder {
 /// operating point's operating_parameters_info (`decoder_buffer_delay`, `encoder_buffer_delay`, `low_delay_mode_flag`).
 pub fn same_sequence(a: &SequenceHeader, b: &SequenceHeader) -> bool {
     let strip = |s: &SequenceHeader| {
-        let mut s = s.clone();
+        let mut s = s.clone(); // bounded: one sequence header: 32 operating points
         for op in &mut s.operating_points {
             op.decoder_buffer_delay = 0;
             op.encoder_buffer_delay = 0;

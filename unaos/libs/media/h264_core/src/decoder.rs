@@ -14,14 +14,15 @@
 //!   reconstruction of each macroblock (8.3 intra, 8.4 inter, 8.5 residual).
 //! - Picture end: deblocking (8.7), marking (8.2.5), DPB storage and output (C.4).
 
-use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::bits::BitReader;
+use crate::budget::{Budget, Meter, Refused};
 use crate::cabac::Cabac;
-use crate::deblock::{deblock_picture, SliceDeblock};
-use crate::dpb::{Dpb, PocResult, PocState};
+use crate::deblock::{deblock_row, SliceDeblock};
+use crate::dpb::{Dpb, Outbox, PocResult, PocState};
+use crate::limits;
 use crate::intra::{filter_8x8_edges, pred_16x16, pred_chroma, pred_nxn, Edges};
 use crate::mb::{Entropy, Mb, SliceCtx};
 use crate::nal::{self, NAL_IDR, NAL_SLICE};
@@ -30,6 +31,7 @@ use crate::ps::{self, Pps, SliceHeader, SliceType, Sps};
 use crate::tables::QPC;
 use crate::transform::{chroma_dc, idct4_add, idct8_add, luma_dc, scale4, scale8, LevelScale};
 use crate::{Error, Frame, Result};
+use alloc::sync::Arc;
 
 /// The picture under decoding.
 struct CurPic {
@@ -51,7 +53,7 @@ pub struct Decoder {
     dpb: Dpb,
     poc: PocState,
     cur: Option<CurPic>,
-    out: VecDeque<Frame>,
+    out: Outbox,
     tag: i64,
     next_id: i32,
     nal_length_size: usize,
@@ -61,21 +63,17 @@ pub struct Decoder {
     rbsp: Vec<u8>, hrd: HrdNotes,
 }
 
-impl Default for Decoder {
-    fn default() -> Self {
-        Decoder::new()
-    }
-}
-
 impl Decoder {
-    pub fn new() -> Decoder {
+    /// CODECSIZE (SR10631): a decoder that never holds more than `budget` nor does more work a call: a picture past it is an
+    /// [`Error::over_budget`], before anything is taken or done for it.
+    pub fn with_budget(budget: Budget) -> Decoder {
         Decoder {
-            sps: vec![None; 32],
-            pps: vec![None; 256],
+            sps: vec![None; 32], // bounded: its size stands here
+            pps: vec![None; 256], // bounded: its size stands here
             dpb: Dpb::new(),
             poc: PocState::default(),
             cur: None,
-            out: VecDeque::new(),
+            out: Outbox::new(Meter::new(budget)),
             tag: 0,
             next_id: 0,
             nal_length_size: 4,
@@ -85,12 +83,29 @@ impl Decoder {
         }
     }
 
-    /// Forget every picture (after a seek); parameter sets and the avcC configuration stay.
+    pub fn budget(&self) -> Budget {
+        self.out.meter.budget()
+    }
+
+    /// Another budget from the next call on. A decoder whose work had run out goes on only through this.
+    pub fn set_budget(&mut self, budget: Budget) {
+        self.out.meter.set(budget);
+    }
+
+    /// The work of the last [`Self::decode_annexb`], [`Self::decode_sample`] or [`Self::decode_nal`], with what
+    /// [`Self::end_access_unit`] and [`Self::flush`] added to it, in [`Budget::max_work`]'s units.
+    pub fn work_done(&self) -> u64 {
+        self.out.meter.spent()
+    }
+
+    /// Forget every picture (after a seek); parameter sets, the avcC configuration and the budget (with its having run out
+    /// of work) stay.
     pub fn reset(&mut self) {
         self.dpb = Dpb::new();
         self.poc.reset();
         self.cur = None;
         self.out.clear();
+        self.out.meter.release_to(self.held_bytes());
         self.prev_ref_frame_num = 0;
         self.dims = None;
     }
@@ -100,8 +115,9 @@ impl Decoder {
     pub fn configure_avcc(&mut self, avcc: &[u8]) -> Result<()> {
         let c = nal::parse_avcc(avcc)?;
         self.nal_length_size = c.nal_length_size;
+        self.out.meter.begin(self.held_bytes())?;
         for s in c.sps.iter().chain(c.pps.iter()) {
-            self.decode_nal(s)?;
+            self.unit(s)?;
         }
         Ok(())
     }
@@ -116,24 +132,34 @@ impl Decoder {
     ///
     /// [`flush`]: Decoder::flush
     pub fn decode_annexb(&mut self, data: &[u8]) -> Result<()> {
-        for u in nal::annexb_units(data) {
-            self.decode_nal(u)?;
-        }
-        Ok(())
+        self.out.meter.begin(self.held_bytes())?;
+        let r = nal::annexb_iter(data).try_for_each(|u| self.unit(u));
+        self.settle();
+        r
     }
 
     /// Decode one length-prefixed sample (one access unit, ISO/IEC 14496-15) and finish its
     /// picture.
     pub fn decode_sample(&mut self, data: &[u8]) -> Result<()> {
-        let units = nal::length_prefixed_units(data, self.nal_length_size)?;
+        self.out.meter.begin(self.held_bytes())?;
+        // Every length is read before the first unit is decoded: a sample cut short decodes nothing.
+        nal::each_length_prefixed(data, self.nal_length_size, |_| ())?;
         let mut first_err = None;
-        for u in units {
-            if let Err(e) = self.decode_nal(u) {
+        nal::each_length_prefixed(data, self.nal_length_size, |u| {
+            // A unit past the work, or that the caller stopped, is the last one looked at.
+            let last = |e: &Error| matches!(e.refusal(), Some(Refused::Work | Refused::Stopped));
+            if first_err.as_ref().is_some_and(last) {
+                return;
+            }
+            if let Err(e) = self.unit(u) {
+                if last(&e) {
+                    first_err = None;
+                }
                 first_err.get_or_insert(e);
             }
-        }
+        })?;
         self.end_access_unit();
-        match first_err {
+        match first_err.or_else(|| self.take_lost()) {
             Some(e) => Err(e),
             None => Ok(()),
         }
@@ -142,30 +168,93 @@ impl Decoder {
     /// The current access unit is complete: finish its picture.
     pub fn end_access_unit(&mut self) {
         self.finish_picture();
+        self.settle();
     }
 
     /// End of stream: finish the current picture and output every frame still held.
     pub fn flush(&mut self) {
         self.finish_picture();
         self.dpb.flush(&mut self.out);
+        self.settle();
+    }
+
+    /// What is not held any more goes back to the account.
+    fn settle(&self) {
+        self.out.meter.release_to(self.held_bytes());
+    }
+
+    /// Why an output frame was dropped (past the budget, or no memory), once. [`Self::decode_nal`] and
+    /// [`Self::decode_sample`] answer it themselves; after [`Self::end_access_unit`] or [`Self::flush`] ask here.
+    pub fn take_lost(&mut self) -> Option<Error> {
+        self.out.lost.take()
+    }
+
+    /// Bytes of pictures, macroblock records, output frames and the unit read last held now.
+    pub fn held_bytes(&self) -> u64 {
+        let cur = self.cur.as_ref().map_or(0, |c| (c.pic.mb_w * c.pic.mb_h * (Picture::MB + PicState::MB)) as u64);
+        self.dpb.bytes() + self.out.bytes() + cur + self.out.beside
+    }
+
+    /// Whether [`Self::next_frame`] has one.
+    pub fn frame_ready(&self) -> bool {
+        self.out.bytes() > 0
+    }
+
+    /// The most units of work between two asks so far ([`crate::budget::STEP`]).
+    pub fn widest_step(&self) -> u64 {
+        self.out.meter.widest()
     }
 
     /// The next frame in output order, if one is ready.
     pub fn next_frame(&mut self) -> Option<Frame> {
-        self.out.pop_front()
+        let f = self.out.pop();
+        self.settle();
+        f
     }
 
     /// Every frame ready for output, in output order.
     pub fn take_frames(&mut self) -> Vec<Frame> {
-        self.out.drain(..).collect()
+        core::iter::from_fn(|| self.next_frame()).collect() // bounded: the frames held already
     }
 
     /// Decode one NAL unit (header byte first, no start code or length prefix).
     pub fn decode_nal(&mut self, data: &[u8]) -> Result<()> {
+        self.out.meter.begin(self.held_bytes())?;
+        let r = self.unit(data);
+        self.settle();
+        r
+    }
+
+    /// One unit of the call going on.
+    fn unit(&mut self, data: &[u8]) -> Result<()> {
+        let r = self.nal(data);
+        match self.take_lost() {
+            Some(e) => r.and(Err(e)),
+            None => r,
+        }
+    }
+
+    /// The unit's RBSP buffer, with room for `n` bytes: [`nal::unescape`] then takes none.
+    fn rbsp_room(&mut self, n: usize) -> Result<()> {
+        self.rbsp.clear();
+        if self.rbsp.capacity() < n {
+            let old = core::mem::take(&mut self.rbsp);
+            let room = n.max(old.capacity() * 2);
+            self.out.meter.give_back(old);
+            self.out.beside = 0;
+            self.rbsp = self.out.meter.room(room)?;
+            self.out.beside = self.rbsp.capacity() as u64;
+        }
+        Ok(())
+    }
+
+    fn nal(&mut self, data: &[u8]) -> Result<()> {
         if data.is_empty() {
             return Ok(());
         }
+        self.out.meter.prepay(data.len(), limits::IN)?; // read all through the slices, each macroblock a step
         let h = nal::parse_header(data[0])?;
+        self.rbsp_room(data.len())?;
         match h.nal_type {
             NAL_SLICE | NAL_IDR => self.decode_slice_nal(h.nal_type, h.ref_idc, &data[1..]),
             nal::NAL_SLICE_DPA..=nal::NAL_SLICE_DPC => Err(Error::Unsupported("data partitioning (Extended profile)")),
@@ -233,8 +322,8 @@ impl Decoder {
     /// 7.4.1.2.4 is not repeated for the slices of the picture; the parameter sets are those the
     /// first slice activated.
     fn start_picture(&mut self, sh: &SliceHeader) -> Result<()> {
-        let pps = self.pps[sh.pps_id as usize].clone().ok_or(Error::Invalid("missing PPS"))?;
-        let sps = self.sps[pps.sps_id as usize].clone().ok_or(Error::Invalid("missing SPS"))?;
+        let pps = self.pps[sh.pps_id as usize].clone().ok_or(Error::Invalid("missing PPS"))?; // bounded: one parameter set, of fixed size
+        let sps = self.sps[pps.sps_id as usize].clone().ok_or(Error::Invalid("missing SPS"))?; // bounded: one parameter set: 255 offsets at most
         let dims = (sps.width_mbs, sps.height_mbs());
         if self.dims != Some(dims) {
             // A new frame size: everything held is output first (C.4.4, inferred
@@ -243,6 +332,7 @@ impl Decoder {
             self.dpb.pics.clear();
             self.dims = Some(dims);
         }
+        self.out.meter.output(dims.0 as u64 * dims.1 as u64 * 256)?;
         if !sh.idr && self.dpb.pics.iter().all(|p| !p.is_ref()) && sh.slice_type != SliceType::I && self.prev_ref_frame_num == 0 && self.next_id == 0 {
             return Err(Error::Invalid("stream starts with a predicted picture"));
         }
@@ -253,10 +343,11 @@ impl Decoder {
         if sh.idr {
             self.prev_ref_frame_num = 0;
         } else if sh.frame_num != self.prev_ref_frame_num && sh.frame_num != (self.prev_ref_frame_num + 1) % max_frame_num {
-            self.fill_frame_num_gap(&sps, sh, mb_w, mb_h);
+            self.fill_frame_num_gap(&sps, sh, mb_w, mb_h)?;
         }
-        let poc = self.poc.compute(&sps, sh);
-        let mut pic = Picture::new(mb_w, mb_h, self.next_id);
+        let poc = self.poc.compute(&sps, sh)?;
+        let mut pic = self.picture(mb_w, mb_h)?;
+        let st = PicState::new(&self.out.meter, mb_w, mb_h)?;
         self.next_id = self.next_id.wrapping_add(1);
         pic.top_poc = poc.top;
         pic.bottom_poc = poc.bottom;
@@ -267,60 +358,85 @@ impl Decoder {
         pic.crop = sps.crop_rect();
         pic.full_range = sps.full_range;
         let scale = LevelScale::new(&pps.scaling(&sps));
-        self.cur = Some(CurPic { pic, st: PicState::new(mb_w, mb_h), sh: sh.clone(), sps, pps, poc, slices: Vec::new(), scale });
+        self.cur = Some(CurPic { pic, st, sh: sh.clone(), sps, pps, poc, slices: Vec::new(), scale }); // bounded: one slice header: 67 operations a list
         Ok(())
+    }
+
+    /// An empty picture with the next id, when it is within the budget beside all that is held, with room for its records and,
+    /// when those are gone, its output frame.
+    fn picture(&self, mb_w: usize, mb_h: usize) -> Result<Picture> {
+        self.settle(); // what the pictures before this one gave back
+        self.out.meter.hold_total(self.held_bytes() + (mb_w * mb_h * (Picture::MB + PicState::MB.max(384))) as u64)?;
+        Picture::new(&self.out.meter, mb_w, mb_h, self.next_id)
     }
 
     /// 8.2.5.2: frames for the skipped frame_num values, short-term references by the sliding
     /// window, never output. Only the last max_num_ref_frames of a long gap can survive the
-    /// window, so only those are allocated.
-    fn fill_frame_num_gap(&mut self, sps: &Sps, sh: &SliceHeader, mb_w: usize, mb_h: usize) {
+    /// window, so only those are made, and they share one picture's samples.
+    fn fill_frame_num_gap(&mut self, sps: &Sps, sh: &SliceHeader, mb_w: usize, mb_h: usize) -> Result<()> {
         let max = 1u32 << sps.log2_max_frame_num;
+        // The previous reference frame may have been numbered under another parameter set.
+        self.prev_ref_frame_num %= max;
         let gap = (sh.frame_num + max - self.prev_ref_frame_num - 1) % max;
         let keep = (sps.max_num_ref_frames.max(1)).min(gap);
-        for k in 0..gap {
+        if gap > keep {
+            self.prev_ref_frame_num = (self.prev_ref_frame_num + gap - keep) % max;
+            if sps.poc_type != 0 {
+                self.poc.skip_to(self.prev_ref_frame_num, max);
+            }
+        }
+        let mut fake = SliceHeader { nal_ref_idc: 1, idr: false, delta_poc: [0, 0], delta_poc_bottom: 0, ..sh.clone() }; // bounded: one slice header: 67 operations a list
+        for _ in 0..keep {
             let n = (self.prev_ref_frame_num + 1) % max;
-            let mut fake = sh.clone();
             fake.frame_num = n;
-            fake.nal_ref_idc = 1;
-            fake.idr = false;
-            fake.delta_poc = [0, 0];
-            fake.delta_poc_bottom = 0;
             let mut poc = 0;
             if sps.poc_type != 0 {
-                let r = self.poc.compute(sps, &fake);
+                let r = self.poc.compute(sps, &fake)?;
                 poc = r.top.min(r.bottom);
                 self.poc.finish(sps, &fake, &r, false, 0);
             }
-            if k >= gap - keep {
-                let mut p = Picture::new(mb_w, mb_h, self.next_id);
-                self.next_id = self.next_id.wrapping_add(1);
-                p.frame_num = n;
-                p.poc = poc;
-                p.top_poc = poc;
-                p.bottom_poc = poc;
-                p.non_existing = true;
-                self.dpb.sliding_window(sps, n);
-                p.reference = crate::picture::RefState::Short;
-                self.dpb.store(p, &mut self.out);
-            }
+            self.dpb.sliding_window(sps, n);
+            self.dpb.prune();
+            self.out.meter.charge(1, limits::GAP)?;
+            let blank = match self.dpb.blank().filter(|b| (b.mb_w, b.mb_h) == (mb_w, mb_h)) {
+                Some(b) => b.clone(), // bounded: an `Arc`, no copy
+                None => Arc::new(self.picture(mb_w, mb_h)?), // bounded: one blank picture's head; `picture` asked for its planes
+            };
+            let mut p = Picture::inferred(blank, self.next_id);
+            self.next_id = self.next_id.wrapping_add(1);
+            p.frame_num = n;
+            p.poc = poc;
+            p.top_poc = poc;
+            p.bottom_poc = poc;
+            p.reference = crate::picture::RefState::Short;
+            self.dpb.store(p, &mut self.out);
             self.prev_ref_frame_num = n;
         }
+        Ok(())
     }
 
     /// Deblock, mark and store the picture under decoding.
     fn finish_picture(&mut self) {
         let Some(mut cur) = self.cur.take() else { return };
         let (mb_w, mb_h) = (cur.pic.mb_w, cur.pic.mb_h);
-        deblock_picture(&mut cur.pic.planes, &cur.pic.motion, &cur.st.info, &cur.slices, mb_w, mb_h, cur.pps.chroma_qp_offset);
+        for row in self.out.meter.steps(mb_h, mb_w as u64 * limits::END) {
+            match row {
+                Ok(y) => deblock_row(&mut cur.pic.planes, &cur.pic.motion, &cur.st.info, &cur.slices, mb_w, y, cur.pps.chroma_qp_offset),
+                Err(e) => {
+                    self.out.lost = Some(e.into()); // bounded: an error, no buffer
+                    return;
+                }
+            }
+        }
+        drop(cur.st);
         self.dpb.mark(&mut cur.pic, &cur.sh, &cur.sps);
         let mmco5 = cur.pic.mmco5;
         let mut top_after = cur.pic.top_poc;
         if mmco5 {
             // 8.2.1: tempPicOrderCnt = PicOrderCnt(CurrPic) is subtracted after decoding.
             let t = cur.pic.poc;
-            cur.pic.top_poc -= t;
-            cur.pic.bottom_poc -= t;
+            cur.pic.top_poc = cur.pic.top_poc.saturating_sub(t);
+            cur.pic.bottom_poc = cur.pic.bottom_poc.saturating_sub(t);
             cur.pic.poc = 0;
             top_after = cur.pic.top_poc;
         }
@@ -332,7 +448,10 @@ impl Decoder {
             if cur.sh.idr && cur.sh.no_output_of_prior_pics {
                 self.dpb.pics.clear();
             } else {
+                let own = (mb_w * mb_h * Picture::MB) as u64;
+                self.out.beside += own;
                 self.dpb.flush(&mut self.out);
+                self.out.beside -= own;
             }
         }
         cur.pic.output_needed = true;
@@ -345,11 +464,17 @@ impl Decoder {
         let cur_poc = self.cur.as_ref().map_or(0, |c| c.pic.poc);
         let lists = if sh.slice_type == SliceType::I { [Vec::new(), Vec::new()] } else { self.dpb.ref_lists(sh, cur_poc, max_frame_num)? };
         let cur = self.cur.as_mut().ok_or(Error::Invalid("slice without a picture"))?;
+        // Every slice begins at a macroblock no other has (decode_slice), so there are never more than macroblocks.
+        if cur.slices.len() >= cur.st.info.len() {
+            return Err(Error::Invalid("more slices than macroblocks"));
+        }
         let slice = cur.slices.len() as u32;
-        cur.slices.push(SliceDeblock { disable: sh.disable_deblocking, alpha_offset: sh.alpha_offset, beta_offset: sh.beta_offset });
+        cur.slices.push(SliceDeblock { disable: sh.disable_deblocking, alpha_offset: sh.alpha_offset, beta_offset: sh.beta_offset }); // bounded: a slice a macroblock at most, asked above
         let (mb_w, mb_h) = (cur.pic.mb_w, cur.pic.mb_h);
         let total = mb_w * mb_h;
         let scale = &cur.scale;
+        let meter = &self.out.meter;
+        meter.charge(1, limits::SLICE)?;
         let mut ctx = SliceCtx {
             sps: &cur.sps,
             pps: &cur.pps,
@@ -374,6 +499,7 @@ impl Decoder {
                 if addr >= total {
                     return Err(Error::Invalid("slice data runs past the picture"));
                 }
+                undecoded(&ctx, meter, addr)?;
                 let skip = match &mut e {
                     Entropy::Cabac(c) => !is_i && ctx.cabac_skip(c, addr),
                     _ => false,
@@ -382,11 +508,12 @@ impl Decoder {
                 reconstruct(&mut ctx, scale, addr, &mb)?;
                 addr += 1;
                 let Entropy::Cabac(c) = &mut e else { unreachable!() };
-                if c.terminate() == 1 {
-                    break;
-                }
+                let end = c.terminate() == 1;
                 if c.overran() {
                     return Err(Error::Truncated);
+                }
+                if end {
+                    break;
                 }
             }
         } else {
@@ -401,6 +528,7 @@ impl Decoder {
                         return Err(Error::Invalid("mb_skip_run past the picture"));
                     }
                     for _ in 0..run {
+                        undecoded(&ctx, meter, addr)?;
                         let mb = ctx.skip_mb(addr);
                         reconstruct(&mut ctx, scale, addr, &mb)?;
                         addr += 1;
@@ -413,6 +541,7 @@ impl Decoder {
                 if addr >= total {
                     return Err(Error::Invalid("slice data runs past the picture"));
                 }
+                undecoded(&ctx, meter, addr)?;
                 let mb = ctx.parse_mb(&mut e, addr)?;
                 reconstruct(&mut ctx, scale, addr, &mb)?;
                 addr += 1;
@@ -424,6 +553,14 @@ impl Decoder {
         }
         Ok(())
     }
+}
+
+/// CODECSIZE (SR10631): a macroblock is in one slice of a primary coded picture (7.4.1.2.4). Without this a picture's slices,
+/// each begun one macroblock before the last and run to the end, decode it over and over: the area squared from ten bytes each.
+/// And here each one, whatever road leads to it, is counted.
+fn undecoded(ctx: &SliceCtx, meter: &Meter, addr: usize) -> Result<()> {
+    meter.charge(1, limits::MB)?;
+    if ctx.st.info[addr].slice == u32::MAX { Ok(()) } else { Err(Error::Invalid("slice data runs into another slice")) }
 }
 
 /// 7.4.1.2.4: does slice header `b` begin a new primary coded picture after `a`?
@@ -530,7 +667,7 @@ fn reconstruct(ctx: &mut SliceCtx, ls: &LevelScale, addr: usize, mb: &Mb) -> Res
     if mb.kind == MbKind::IPcm {
         for c in 0..3 {
             let (n, x0, y0, off) = if c == 0 { (16, mx, my, 0) } else { (8, mx / 2, my / 2, 256 + (c - 1) * 64) };
-            let src: Vec<i32> = mb.pcm[off..off + n * n].iter().map(|&v| v as i32).collect();
+            let src: Vec<i32> = mb.pcm[off..off + n * n].iter().map(|&v| v as i32).collect(); // bounded: one block, 16x16
             write_block(ctx, c, x0, y0, n, &src);
         }
         return Ok(());
@@ -646,6 +783,9 @@ fn reconstruct(ctx: &mut SliceCtx, ls: &LevelScale, addr: usize, mb: &Mb) -> Res
 
 // ---- H264COREHRD (LEDGER SR708): buffering_period / pic_timing SEI notes (named tail block) ----
 
+/// The most HRD notes kept until they are taken: a note is at most 600 bytes, so 2.4 MB at the most.
+const MAX_NOTES: usize = 1 << 12;
+
 /// The HRD SEI messages read so far (drained by [`Decoder::take_hrd_notes`]) and the SPS the last buffering_period named.
 #[derive(Default)]
 struct HrdNotes {
@@ -701,7 +841,10 @@ impl Decoder {
                 _ => None,
             };
             if let Some(kind) = kind {
-                self.hrd.notes.push(HrdNote { pic: self.next_id, tag: self.tag, kind });
+                // CODECSIZE (SR10631): a caller that never takes the notes holds at most MAX_NOTES of them, the oldest.
+                if self.hrd.notes.len() < MAX_NOTES {
+                    self.hrd.notes.push(HrdNote { pic: self.next_id, tag: self.tag, kind }); // bounded: MAX_NOTES, asked above
+                }
             }
         }
         self.rbsp = rbsp;
@@ -716,7 +859,7 @@ impl Decoder {
             let mut v = Vec::new();
             if let Some(h) = h {
                 for _ in 0..h.cpb_cnt.min(32) {
-                    v.push((r.u(h.initial_cpb_removal_delay_len), r.u(h.initial_cpb_removal_delay_len)));
+                    v.push((r.u(h.initial_cpb_removal_delay_len), r.u(h.initial_cpb_removal_delay_len))); // bounded: 32
                 }
             }
             v

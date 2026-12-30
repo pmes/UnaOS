@@ -180,6 +180,18 @@ impl Dpb {
         Ok(Rps { st_curr_before: before, st_curr_after: after, lt_curr: lt_curr_poc, curr: None })
     }
 
+    /// CODECSIZE (SR10637): how many pictures [`Self::apply_rps`] will make for `sh`: the references it uses that are not here (a
+    /// long-term one told by its low bits alone).
+    pub fn missing(&self, sh: &SliceHeader, sps: &Sps, poc: i32, irap_no_rasl: bool) -> usize {
+        let mask = (1i32 << sps.log2_max_poc_lsb) - 1;
+        let here = |p: i32, m: i32| !irap_no_rasl && self.pics.iter().any(|d| d.is_ref() && d.pic.poc & m == p & m);
+        let short = sh.rps(sps).map_or(0, |r| {
+            let of = |d: &[i32], u: &[bool]| d.iter().zip(u).filter(|&(&d, &u)| u && !here(poc + d, -1)).count();
+            of(&r.delta_poc_s0, &r.used_s0) + of(&r.delta_poc_s1, &r.used_s1)
+        });
+        short + sh.long_term.iter().filter(|l| l.used && !here(l.poc_lsb as i32, mask)).count()
+    }
+
     fn ref_index(&self, poc: i32) -> Option<usize> {
         self.pics.iter().position(|d| d.is_ref() && d.pic.poc == poc)
     }

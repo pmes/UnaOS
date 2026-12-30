@@ -449,13 +449,13 @@ impl Tab {
             }
             Some(chrome::host::Probe::Document) => self.load(url, true).await,
         }
-        self.set_loading(false);
+        self.set_loading(self.engine.images_loading());
     }
 
     /// Fetch and show `url`; `add_history` false for a traversal or reload.
     async fn load(&mut self, url: String, add_history: bool) {
         self.set_loading(true);
-        let fetched = self.cancellable(aether::net::fetch_page(&url)).await;
+        let fetched = self.cancellable(aether::net::fetch_page_first(&url)).await;
         match fetched {
             None => {}
             Some(Ok(page)) => {
@@ -465,7 +465,7 @@ impl Tab {
             Some(Err(e)) if add_history => self.engine.load_error_page(&url, &e.to_string()),
             Some(Err(e)) => self.engine.load_html(&url, &error_html(&url, &e.to_string()), false),
         }
-        self.set_loading(false);
+        self.set_loading(self.engine.images_loading());
     }
 
     async fn handle(&mut self, msg: SMessage) {
@@ -522,7 +522,8 @@ impl Tab {
                 }
             }
             // A stop with no load in flight has nothing to stop.
-            SMessage::BrowserNavStop => {}
+            // The page is here; its pictures still to come are what Stop ends (CODECSIZE, LEDGER SR10642).
+            SMessage::BrowserNavStop => self.engine.stop_images(),
             // The chrome speaks device pixels; the page lays out in CSS pixels (zoom).
             SMessage::BrowserScroll(dx, dy, _) => {
                 let (dx, dy) = self.engine.to_css(dx, dy);
@@ -654,6 +655,7 @@ impl Tab {
 
     /// After every turn: Stria's requests, the cursor, and the chrome mirrors.
     fn after_turn(&mut self) {
+        self.set_loading(self.engine.images_loading()); // CODECSIZE (SR10642): Stop is offered until the last picture is in
         // Media requests the turn queued (posters on load, play/pause on a click, stops on navigation)
         // go to Stria — the page's own streams, no site code — active tab or not.
         for req in self.engine.take_media_requests() {

@@ -63,7 +63,7 @@ fn round_trip(gop: u32, n: usize, src: impl Fn(usize) -> [Vec<u8>; 3]) -> Vec<Ac
 fn round_trip_cfg(cfg: Config, n: usize, src: impl Fn(usize) -> [Vec<u8>; 3], floor: f64) -> (Vec<Access>, f64) {
     let gop = cfg.gop;
     let mut enc = Encoder::new(cfg).unwrap();
-    let mut dec = Decoder::new();
+    let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
     let mut aus = Vec::new();
     let mut sum_db = 0.0;
     for t in 0..n {

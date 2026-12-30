@@ -10,9 +10,11 @@ description = "VP9CORE (SR116): a from-specification VP9 decoder (VP9 Bitstream 
 # decoder's tables (libvpx, BSD-3-Clause: third_party/LICENSE-libvpx). gneiss_pal's `dsp::video` (WebM V_VP9, MP4
 # vp09) links it; the kernel may link it by path.
 [dependencies]
+# BUDGETCORE (SR10636): the caller's room and the count against it (no_std, zero deps).
+budget_core = { path = "../../sys/budget_core" }
 
 # The KATs read the libvpx conformance vectors' WebM container through UnaOS's own demuxer. Test-only; the crate
-# itself keeps NO dependencies.
+# itself links only budget_core.
 [dev-dependencies]
 demux_core = { path = "../demux_core" }
 

@@ -171,7 +171,7 @@ pub fn why(code: i64) -> String {
     match code {
         una_abi::EACCES | una_abi::EPERM => String::from("you may not write there"),
         una_abi::ENOSPC => String::from("the disk is full"),
-        c => alloc::format!("code {}", c),
+        _ => String::from("it could not be written"),
     }
 }
 
@@ -191,6 +191,6 @@ pub fn words(name: &str, r: &Refused) -> String {
     if r.kept {
         alloc::format!("Not saved: {} ({}). The file is as it was.", name, why)
     } else {
-        alloc::format!("Not saved: {} ({}). The edit is in {}{}.", name, why, name, NEW)
+        alloc::format!("Not saved: {} ({}). {} may be damaged. Your edit is safe in {}{}, and Stria uses it when you open {} again.", name, why, name, name, NEW, name)
     }
 }

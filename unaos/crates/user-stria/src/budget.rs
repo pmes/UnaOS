@@ -9,14 +9,18 @@
 // ROOM = what the heap holds and has not handed out (`HEAP.spare()`) plus what the kernel says SYS_SBRK may still take
 // (`SYS_MEM_ROOM(MEM_ROOM_HEAP)`, MEMROOM SR10268: the lesser of the window's rest and what all programs together may
 // take, on both arches). STRIACUT: that answer replaces the x86 window arithmetic (an upper bound the kernel's own
-// ceiling undercut) and aarch64's 16 MiB interim cap. An allocation the heap cannot serve ends the program with
+// ceiling undercut) and aarch64's 16 MiB interim cap. An infallible allocation the heap cannot serve ends the program with
 // EXIT_OOM, named by the panic handler (`:: STRIA: oom used= what= ::`).
 
-use core::sync::atomic::{AtomicUsize, Ordering};
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use budget_core::{Account, Budget, Held, Live};
 
 /// STRIAHOME R5.1(d): the side allowance every admission adds, an ESTIMATE (not measured until the self-test's
 /// `live_kib=` / `edl_heap_peak_kib=` print it): the audio decoder's state (Vorbis setup and codebooks; at most two audio runs open) and the sinc's tables, the
 /// `run_pcm` / `sound` chunk buffers and the live leg's sound ring. An under-estimate ends in the named oom.
+/// The heap keeps it as its reserve.
 pub const SIDE: usize = 1 << 20;
 
 /// STRIAHOME (DEMUX-READ-SPANS SR1425): one cursor over a file read at an offset: demux_core's read-ahead, one window
@@ -30,9 +34,10 @@ pub const FACE: usize = 5 << 20;
 
 static BRK0: AtomicUsize = AtomicUsize::new(0);
 
-/// The break before any allocation: `_start`'s FIRST statement.
+/// The break before any allocation, and the heap's reserve (SIDE): `_start`'s FIRST statement.
 pub fn init() {
     BRK0.store(crate::sys::sys(una_abi::SYS_SBRK, 0, 0, 0, 0).max(0) as usize, Ordering::Relaxed);
+    crate::HEAP.reserve(SIDE);
 }
 
 pub fn brk0() -> usize {
@@ -57,12 +62,67 @@ pub fn class_checked(n: usize) -> Option<usize> {
     n.max(16).checked_next_power_of_two()
 }
 
-/// What a new open may still take: the heap's own spare and the kernel's answer. A kernel without SYS_MEM_ROOM answers
-/// a negative errno: only the spare is counted then.
+/// What a new open may still take: the heap's own spare, its reserve and the kernel's answer. A kernel without SYS_MEM_ROOM
+/// answers a negative errno: only the heap's own is counted then.
 pub fn room() -> usize {
     let kernel = crate::sys::sys(una_abi::SYS_MEM_ROOM, una_abi::MEM_ROOM_HEAP, 0, 0, 0).max(0) as usize;
-    crate::HEAP.spare().saturating_add(kernel)
+    crate::HEAP.spare().saturating_add(crate::HEAP.reserved()).saturating_add(kernel)
 }
+
+/// CODECSIZE (SR10636): the one account every picture decoder, and every picture kept from one, draws the bytes it holds from
+/// and gives them back to. The admission goes by the size the CONTAINER states; this holds the stream's own. Filled at each
+/// decoder's open with the room of that moment, less SIDE.
+pub static ROOM: Account = Account::new();
+
+/// The second check, asked at each allocation: the largest single one the heap may serve now, by heap class. SIDE is not in
+/// it: that is the heap's reserve ([`init`]), which only small blocks are served from, so what the decoders take never ends
+/// the program at its next small allocation.
+fn free() -> usize {
+    let n = room().saturating_sub(SIDE);
+    if n == 0 { 0 } else { 1 << n.ilog2() }
+}
+
+/// Nobody waits any more for the packet the worker decodes: a seek, a clip left ([`cancel`]), or the film's or the edit's end
+/// ([`leave`]).
+static CANCEL: AtomicBool = AtomicBool::new(false);
+static LEAVE: AtomicBool = AtomicBool::new(false);
+
+pub fn cancel(on: bool) {
+    CANCEL.store(on, Ordering::Release);
+}
+/// Apart from `cancel`: the worker clears that one when it takes the seek up.
+pub fn leave(on: bool) {
+    LEAVE.store(on, Ordering::Release);
+}
+
+/// Every decoder's meter asks this. The window's thread decodes only what the program itself brought (the self-test's reel) and
+/// a poster, where no window waits.
+fn stop() -> bool {
+    crate::sys::on_worker() && (CANCEL.load(Ordering::Acquire) || LEAVE.load(Ordering::Acquire) || crate::sys::ended())
+}
+
+/// What a picture decoder opened now may make and hold. Its work is set for each packet (media.rs `VDec`).
+pub fn decoder() -> Budget {
+    ROOM.refill(room().saturating_sub(SIDE) as u64);
+    let live = Live { free, keep: 0, account: Some(&ROOM) };
+    Budget::new(1 << 26, una_abi::USER_WINDOW_BYTES as u64, 0).with_live(live).with_stop(stop)
+}
+
+/// `n` bytes of a picture kept, drawn on [`ROOM`] while the answer lives. `None`: the account or the heap has not the room.
+pub fn held(n: usize) -> Option<Held> {
+    if free() >= n { ROOM.hold(n as u64) } else { None }
+}
+
+/// `n` times `v`, or `None` where the heap has not the room.
+pub fn filled<T: Clone>(n: usize, v: T) -> Option<Vec<T>> {
+    let mut o = Vec::new();
+    o.try_reserve_exact(n).ok()?;
+    o.resize(n, v);
+    Some(o)
+}
+
+/// What a person is told: every sentence about a file, an edit or an export that is not whole.
+pub mod words;
 
 /// THE rule: `cost` against `room` (the program's `room()`, or a caller's override). `Err((need, room))` refuses.
 pub fn admit(cost: usize, room: usize) -> Result<(), (usize, usize)> {

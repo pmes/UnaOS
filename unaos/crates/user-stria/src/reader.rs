@@ -93,6 +93,18 @@ impl FileAt {
     }
 }
 
+/// What a person is told where a container did not open for `e`: a read that failed comes first, for then nothing it says of the
+/// file is to be believed; then a table over the room; else it is the file.
+pub fn unopened(file: Option<&FileAt>, e: &demux_core::Error) -> &'static str {
+    use crate::budget::words;
+    match e {
+        _ if file.is_some_and(|f| f.fault() != 0) => words::OPEN_READ,
+        demux_core::Error::Read(_) => words::OPEN_READ,
+        demux_core::Error::TooBig { .. } => words::OPEN_ROOM,
+        _ => words::OPEN_KIND,
+    }
+}
+
 impl ReadAt for FileAt {
     fn len(&self) -> u64 {
         self.at_open.size

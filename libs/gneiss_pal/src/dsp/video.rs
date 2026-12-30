@@ -96,6 +96,19 @@ pub enum DecodeError {
     Unsupported(String),
     /// The bitstream is malformed.
     Corrupt(String),
+    /// CODECSIZE (LEDGER SR10640): this packet asked for more than its share of work, or was stopped. The decoder is whole: the
+    /// last picture stands, the next packet has its own share, and the pictures are right again from the next keyframe.
+    Heavy(String),
+}
+
+/// CODECSIZE (SR10640): what a core refused by the caller's budget is to a player: a packet left out, or (its picture too
+/// large, no memory for it) a stream it cannot play.
+fn over(r: budget_core::Refused, why: impl std::fmt::Display) -> DecodeError {
+    use budget_core::Refused::*;
+    match r {
+        Work | Stopped => DecodeError::Heavy(why.to_string()),
+        Output | Bytes | Memory => DecodeError::Unsupported(why.to_string()),
+    }
 }
 
 impl std::fmt::Display for DecodeError {
@@ -103,6 +116,7 @@ impl std::fmt::Display for DecodeError {
         match self {
             DecodeError::Unsupported(s) => write!(f, "no decoder: {s}"),
             DecodeError::Corrupt(s) => write!(f, "corrupt bitstream: {s}"),
+            DecodeError::Heavy(s) => write!(f, "too heavy: {s}"),
         }
     }
 }

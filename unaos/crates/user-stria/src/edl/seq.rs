@@ -117,7 +117,7 @@ impl Seq {
         let refuse = |code: &str, say: String| err(alloc::format!("{} reel={}", code, s.reel), say);
         let (stem, shape) = match &s.seq_path {
             Some(p) => {
-                let (stem, w, x) = pattern(p).ok_or_else(|| refuse("seq-refused", alloc::format!("Reel {}: {} is not a file pattern.", s.reel, p)))?;
+                let (stem, w, x) = pattern(p).ok_or_else(|| refuse("seq-refused", alloc::format!("Reel {}: {} is not the name of numbered pictures.", s.reel, p)))?;
                 (if stem.starts_with('/') { String::from(stem) } else { alloc::format!("{}/{}", dir, stem) }, Some((w, String::from(x))))
             }
             None => {
@@ -129,15 +129,17 @@ impl Seq {
             }
         };
         let Some((width, suffix, first, last)) = find(&stem, shape) else {
-            return Err(refuse("seq-refused", alloc::format!("Reel {}: no numbered pictures in {}.", s.reel, stem)));
+            return Err(refuse("seq-refused", alloc::format!("Reel {}: there are no numbered pictures in {}.", s.reel, stem)));
         };
-        let fine = || refuse("seq-rate", alloc::format!("Reel {}: its rate is too fine for this edit.", s.reel));
+        let fine = || refuse("seq-rate", alloc::format!("The frame rate of reel {} does not fit this edit.", s.reel));
         let rate = seq::rate_tick(seq::source_rate(s), tb).map_err(|()| fine())?;
         let mut q = Seq { id: s.id, reel: s.reel.clone(), stem, width, suffix, first, last, w: 0, h: 0, rate, hold: s.seq_holes, kept: Kept(Vec::new(), 0), bad: Vec::new() };
         if s.duration > q.ticks() {
-            return Err(refuse("seq-length", alloc::format!("Reel {}: the edit uses {} frames, {} to {} are {}.", s.reel, s.duration, first, last, q.ticks())));
+            return Err(refuse("seq-length", alloc::format!("This edit uses {} frames of reel {}, which has {}.", s.duration, s.reel, q.ticks())));
         }
-        let (w, h, _) = q.read(first).map_err(|e| refuse("seq-read", alloc::format!("Reel {}: {}", s.reel, words(&e))))?;
+        let d = q.file(first).read().map_err(|e| refuse(&alloc::format!("seq-read ({})", words(&e)), alloc::format!("Reel {}: its first picture could not be read or shown.", s.reel)))?;
+        q.keep(first, &d);
+        let (w, h) = (d.w, d.h);
         (q.w, q.h) = (w, h);
         let mut l = Line::new(b":: STRIA: edl reel ");
         l.put(s.reel.as_bytes()).put(b" path=").put(q.path(first).as_bytes()).put(b" codec=seq frames=").dec((last - first + 1) as i64);
@@ -188,6 +190,11 @@ impl Seq {
         self.bad.iter().any(|b| b.0 == n && stamp(&self.path(n)) == Ok(b.1))
     }
 
+    /// No file is known bad.
+    pub fn forget(&mut self) {
+        self.bad.clear();
+    }
+
     /// Remember file `n` as bad: `false` when it already was.
     pub fn skip(&mut self, n: u64, e: &Error) -> bool {
         if self.skipped(n) {
@@ -210,10 +217,37 @@ impl Seq {
         Some((w, h, (*px).clone()))
     }
 
-    /// File `n` read, decoded upright, and kept when there is room for it.
-    pub fn read(&mut self, n: u64) -> Result<(u32, u32, Vec<u8>), Error> {
-        let p = self.path(n);
-        let Ok(st) = stamp(&p) else { return Err(Error::Demux(alloc::format!("{} is missing", p))) };
+    /// File `n`, to be read.
+    pub fn file(&self, n: u64) -> File {
+        File { path: self.path(n), suffix: self.suffix.clone() }
+    }
+
+    /// File `n`'s picture kept, when there is room for it.
+    pub fn keep(&mut self, n: u64, d: &Decoded) {
+        if d.rgba.len() <= self.kept.1 {
+            self.kept.put(n, d.w, d.h, Arc::new(d.rgba.clone()), d.stamp);
+        }
+    }
+}
+
+/// One file of a sequence, for whoever reads it.
+pub struct File {
+    path: String,
+    suffix: String,
+}
+
+/// A file's picture, upright, and its stamp from before it was read.
+pub struct Decoded {
+    pub w: u32,
+    pub h: u32,
+    pub rgba: Vec<u8>,
+    stamp: Option<Stamp>,
+}
+
+impl File {
+    pub fn read(&self) -> Result<Decoded, Error> {
+        let p = &self.path;
+        let Ok(stamp) = stamp(p) else { return Err(Error::Demux(alloc::format!("{} is missing", p))) };
         let bytes = read_file(p.as_bytes(), crate::FILE_CAP).map_err(|e| Error::Demux(alloc::format!("{} (code {})", p, e)))?;
         let (fmt, kind) = seq::format(&self.suffix).ok_or_else(|| Error::Decode(alloc::format!("{} is not a picture a sequence takes", p)))?;
         if pixel_core::sniff(&bytes) != Some(fmt) {
@@ -221,10 +255,7 @@ impl Seq {
         }
         let img = seq::decode(&bytes).map_err(|e| Error::Decode(alloc::format!("{}: {}", p, e)))?;
         drop(bytes);
-        if img.rgba.len() <= self.kept.1 {
-            self.kept.put(n, img.width, img.height, Arc::new(img.rgba.clone()), st);
-        }
-        Ok((img.width, img.height, img.rgba))
+        Ok(Decoded { w: img.width, h: img.height, rgba: img.rgba, stamp })
     }
 }
 

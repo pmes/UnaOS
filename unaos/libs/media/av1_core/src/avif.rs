@@ -41,7 +41,7 @@ impl Av1Config {
             chroma_subsampling_x: b[2] & 0x08 != 0,
             chroma_subsampling_y: b[2] & 0x04 != 0,
             chroma_sample_position: b[2] & 3,
-            config_obus: b[4..].to_vec(),
+            config_obus: b[4..].to_vec(), // bounded: a box of the file
         })
     }
 }

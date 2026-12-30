@@ -64,7 +64,7 @@ fn m3_ten_frames_through_mp4_demux_and_decode() {
     assert_eq!(tr.config, enc.avcc(), "the avcC box carries the encoder's record verbatim");
     assert_eq!(tr.sample_count, 10);
 
-    let mut dec = Decoder::new();
+    let mut dec = Decoder::with_budget(h264_core::Budget::for_host_of(16 << 30));
     dec.configure_avcc(&tr.config).unwrap();
     let samples: Vec<_> = d.track_samples(0).copied().collect();
     assert_eq!(samples.len(), 10);

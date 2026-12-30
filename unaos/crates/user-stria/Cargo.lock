@@ -15,8 +15,13 @@ dependencies = [
 name = "av1_core"
 version = "0.1.0"
 dependencies = [
+ "budget_core",
  "yuv_core",
 ]
+
+[[package]]
+name = "budget_core"
+version = "0.1.0"
 
 [[package]]
 name = "crypto_core"
@@ -56,6 +61,9 @@ version = "0.1.0"
 [[package]]
 name = "h264_core"
 version = "0.1.0"
+dependencies = [
+ "budget_core",
+]
 
 [[package]]
 name = "h264enc_core"
@@ -121,6 +129,7 @@ version = "0.1.0"
 dependencies = [
  "audio_core",
  "av1_core",
+ "budget_core",
  "demux_core",
  "export_core",
  "font8x8",
@@ -148,12 +157,16 @@ dependencies = [
 name = "vp8_core"
 version = "0.1.0"
 dependencies = [
+ "budget_core",
  "yuv_core",
 ]
 
 [[package]]
 name = "vp9_core"
 version = "0.1.0"
+dependencies = [
+ "budget_core",
+]
 
 [[package]]
 name = "wholefile_core"

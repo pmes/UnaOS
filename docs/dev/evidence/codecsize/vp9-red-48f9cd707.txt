@@ -1,0 +1,10 @@
+test the_films_in_the_tree_decode_as_before ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.05s
+test a_small_frame_is_read ... ok
+RED a_frame_past_every_level_is_refused: signal: 6 (SIGABRT) (core dumped): SIZES file=94 B | memory allocation of 8589934592 bytes failed
+test a_frame_past_every_level_is_refused ... FAILED
+RED a_tile_ends_where_its_bytes_do: exit status: 101: SIZES file=32 B | thread 'a_tile_ends_where_its_bytes_do' (1207214) panicked at unaos/libs/media/vp9_core/tests/sizes_vp9.rs:63:65: | assertion `left == right` failed |   left: Ok(Some(Frame { width: 4096, 
+test a_tile_ends_where_its_bytes_do ... FAILED
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+error: test failed, to rerun pass `-p vp9_core --test sizes_vp9`
+error: 1 target failed:

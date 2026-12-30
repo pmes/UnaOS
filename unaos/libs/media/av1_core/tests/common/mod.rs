@@ -463,8 +463,8 @@ pub fn avif_item(file: &[u8]) -> Result<AvifItem, String> {
     Ok(AvifItem { data, av1c: it.av1c.clone(), ispe: it.ispe, pixi: it.pixi.clone(), nclx })
 }
 
-/// An AVIF file's primary item decoded to planes: [`avif_item`]'s fields forwarded to av1_core's `decode_item_planes`.
+/// An AVIF file's primary item decoded to planes: [`avif_item`]'s fields forwarded to av1_core's `decode_item_planes_within`.
 pub fn avif_planes(file: &[u8], filters: av1_core::image::Filters) -> Result<av1_core::image::Planes, String> {
     let it = avif_item(file)?;
-    av1_core::image::decode_item_planes(&it.data, it.av1c.as_deref(), it.ispe, it.nclx, filters).map_err(|e| format!("{e}"))
+    av1_core::image::decode_item_planes_within(&it.data, it.av1c.as_deref(), it.ispe, it.nclx, filters, av1_core::Budget::for_host_of(16 << 30)).map_err(|e| format!("{e}"))
 }

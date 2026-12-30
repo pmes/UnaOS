@@ -285,7 +285,8 @@ pub enum Growth {
 }
 
 /// LIVEGROW (SR1431): the internal "not yet" (`Error::Growing { what: NOT_YET }`), answered as `Video::Waiting` /
-/// `Sound::Waiting` by the calls a face makes; it never leaves them.
+/// `Sound::Waiting` by the calls a face makes; it never leaves them. CODECSIZE (SR10639): a `Fixed` source whose pictures are
+/// decoded elsewhere answers it too, from `pull` or `seq_read` (never offline: there it waits itself).
 pub const NOT_YET: &str = "not yet";
 
 pub(crate) fn not_yet(src: SourceId) -> Error {

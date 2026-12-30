@@ -2,22 +2,18 @@
 //! resampled horizontally to UpscaledWidth with the 8-tap Upscale_Filter at 1/64-sample phases,
 //! stepping in units of 1/16384 sample from an initial offset that centres the error.
 
+use crate::budget::Meter;
 use crate::decode::{round2, FrameState, Plane};
 use crate::obu::FrameHeader;
 use crate::tables::*;
+use crate::{limits, Result};
 
-/// Upscale `input` (CurrFrame or CdefFrame) to UpscaledWidth. Returns the input when
-/// use_superres is 0.
-pub fn upscale(fs: &FrameState, h: &FrameHeader, input: &[Plane; 3]) -> [Plane; 3] {
-    if !h.use_superres {
-        return [input[0].clone(), input[1].clone(), input[2].clone()];
-    }
+/// Upscale `input` (CurrFrame or CdefFrame) to UpscaledWidth, for a frame with use_superres (without it the upscaled
+/// planes are the input).
+pub fn upscale(m: &Meter, fs: &FrameState, h: &FrameHeader, input: &[Plane; 3]) -> Result<[Plane; 3]> {
     let maxv = (1i64 << fs.bit_depth) - 1;
-    let mk = |plane: usize| -> Plane {
-        let (sub_x, _) = if plane == 0 { (0, 0) } else { (fs.ss_x, fs.ss_y) };
-        Plane::new(((h.upscaled_width as usize + sub_x) >> sub_x) + 160, input[plane].rows)
-    };
-    let mut out = [mk(0), mk(1), mk(2)];
+    let mk = |plane: usize| Plane::new(m, limits::upscaled(h.upscaled_width, fs.ss_x, plane), input[plane].rows);
+    let mut out = [mk(0)?, mk(1)?, mk(2)?];
     for plane in 0..fs.num_planes {
         let (sub_x, sub_y) = if plane == 0 { (0u32, 0u32) } else { (fs.ss_x as u32, fs.ss_y as u32) };
         let downscaled_plane_w = round2(h.frame_width as i64, sub_x);
@@ -35,7 +31,8 @@ pub fn upscale(fs: &FrameState, h: &FrameHeader, input: &[Plane; 3]) -> [Plane; 
         let max_x = mi_w * MI_SIZE as i64 - 1;
         let src = &input[plane];
         let dst = &mut out[plane];
-        for y in 0..plane_h as usize {
+        for y in m.steps(plane_h as usize, upscaled_plane_w as u64 * limits::SUPERRES) {
+            let y = y?;
             for x in 0..upscaled_plane_w {
                 let src_x = -(1i64 << sb) + initial_subpel_x + x * step_x;
                 let src_x_px = src_x >> sb;
@@ -49,5 +46,5 @@ pub fn upscale(fs: &FrameState, h: &FrameHeader, input: &[Plane; 3]) -> [Plane; 
             }
         }
     }
-    out
+    Ok(out)
 }

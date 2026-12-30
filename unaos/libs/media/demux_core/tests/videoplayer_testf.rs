@@ -48,8 +48,8 @@ fn testf_video_decodes() {
         let mut d = Demuxer::open(b).unwrap();
         let vt = d.video_track().unwrap().clone();
         assert_eq!(vt.codec, codec, "{name}");
-        let mut vp8 = vp8_core::Decoder::new();
-        let mut av1 = (codec == Codec::Av1).then(|| av1_core::image::StreamDecoder::new(&vt.config).unwrap());
+        let mut vp8 = vp8_core::Decoder::with_budget(vp8_core::Budget::for_host_of(16 << 30));
+        let mut av1 = (codec == Codec::Av1).then(|| av1_core::image::StreamDecoder::with_budget(&vt.config, av1_core::Budget::for_host_of(16 << 30)).unwrap());
         let mut shown = 0u64;
         while let Some(p) = d.next_packet() {
             if p.track != vt.id {
@@ -57,7 +57,7 @@ fn testf_video_decodes() {
             }
             let (w, h) = match av1.as_mut() {
                 Some(a) => {
-                    let img = av1_core::image::planes_to_rgba(&a.decode_temporal_unit(&p.data).unwrap(), av1_core::image::Upsampling::Bilinear);
+                    let img = av1_core::image::planes_to_rgba(&a.decode_temporal_unit(&p.data).unwrap(), av1_core::image::Upsampling::Bilinear, &av1_core::Budget::for_host_of(16 << 30)).unwrap();
                     (img.w, img.h)
                 }
                 None => match vp8.decode(&p.data).unwrap() {

@@ -65,6 +65,8 @@ pub enum Swap {
 pub struct Decoded {
     pub frames: Vec<Frame>,
     pub swap: Option<Swap>,
+    /// CODECSIZE (SR10640): the packet was too heavy and is left out: the last picture stands again at this time (ns).
+    pub again: Option<i64>,
 }
 
 impl DecodeSwap {
@@ -82,7 +84,7 @@ impl DecodeSwap {
                     Ok(f) => {
                         *dec = real;
                         log::info!("[STRIA] :: video decode: swapped back at {}", track.to_ns(p.pts));
-                        return Ok(Decoded { frames: f.into_iter().collect(), swap: Some(Swap::Back) });
+                        return Ok(Decoded { frames: f.into_iter().collect(), swap: Some(Swap::Back), again: None });
                     }
                     Err(_) => {
                         real.reset();
@@ -95,7 +97,13 @@ impl DecodeSwap {
             self.last_at = Some(track.to_ns(p.dts));
         }
         match dec.decode(p) {
-            Ok(f) => Ok(Decoded { frames: f.into_iter().collect(), swap: None }),
+            Ok(f) => Ok(Decoded { frames: f.into_iter().collect(), swap: None, again: None }),
+            // as STRIA.ELF does (user-stria media.rs `VDec::decode`): no stand-in, no reset, the next packet as it comes
+            Err(DecodeError::Heavy(why)) => {
+                let at = track.to_ns(p.pts);
+                log::warn!("[STRIA] :: video decode: packet at {at} left out: {why}");
+                Ok(Decoded { frames: Vec::new(), swap: None, again: Some(at) })
+            }
             Err(e @ DecodeError::Unsupported(_)) if dec.is_real() => {
                 let mut frames = dec.flush();
                 let mut real = std::mem::replace(dec, Box::new(TestPattern::stand_in(track)));
@@ -105,7 +113,7 @@ impl DecodeSwap {
                 if let Ok(Some(f)) = dec.decode(p) {
                     frames.push(f);
                 }
-                Ok(Decoded { frames, swap: Some(Swap::ToStandIn) })
+                Ok(Decoded { frames, swap: Some(Swap::ToStandIn), again: None })
             }
             Err(e) => Err(e),
         }

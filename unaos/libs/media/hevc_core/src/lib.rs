@@ -90,6 +90,7 @@ pub mod dpb;
 pub mod inter;
 pub mod intra;
 pub mod level;
+pub mod limits;
 pub mod nal;
 pub mod palette;
 pub mod picture;
@@ -101,7 +102,9 @@ pub mod tables;
 pub mod transform;
 
 pub use decoder::Decoder;
-pub use h264_core::Frame;
+pub use h264_core::budget::{self, Budget, Refused};
+pub use h264_core::{ChromaFormat, Frame};
+pub use limits::picture_work;
 
 /// Every way a parse or decode can fail.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +116,24 @@ pub enum Error {
     /// A valid stream this decoder refuses by name (high bit depth, 4:2:2 / 4:4:4, range extensions, constrained intra
     /// prediction in inter slices).
     Unsupported(&'static str),
+    /// CODECSIZE (SR10637): perhaps a good stream, but past the caller's [`Budget`], out of memory, or stopped.
+    Refused(Refused),
+}
+
+impl From<Refused> for Error {
+    fn from(r: Refused) -> Error {
+        Error::Refused(r)
+    }
+}
+
+impl Error {
+    /// Whether the picture was refused for what it would take, not for what it says, and by which limit.
+    pub fn refusal(&self) -> Option<Refused> {
+        match self {
+            Error::Refused(r) => Some(*r),
+            _ => None,
+        }
+    }
 }
 
 impl core::fmt::Display for Error {
@@ -121,6 +142,7 @@ impl core::fmt::Display for Error {
             Error::Truncated => f.write_str("hevc: truncated"),
             Error::Invalid(s) => write!(f, "hevc: invalid ({s})"),
             Error::Unsupported(s) => write!(f, "hevc: unsupported ({s})"),
+            Error::Refused(r) => write!(f, "hevc: {}", r.words()),
         }
     }
 }
@@ -134,6 +156,7 @@ impl From<h264_core::Error> for Error {
             h264_core::Error::Truncated => Error::Truncated,
             h264_core::Error::Invalid(s) => Error::Invalid(s),
             h264_core::Error::Unsupported(s) => Error::Unsupported(s),
+            h264_core::Error::Refused(r) => Error::Refused(r),
         }
     }
 }

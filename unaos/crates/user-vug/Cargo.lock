@@ -13,6 +13,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "budget_core"
+version = "0.1.0"
+
+[[package]]
 name = "crypto_core"
 version = "0.1.0"
 
@@ -191,6 +195,7 @@ dependencies = [
 name = "vp8_core"
 version = "0.1.0"
 dependencies = [
+ "budget_core",
  "yuv_core",
 ]
 

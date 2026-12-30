@@ -418,6 +418,15 @@ fn samples(ns: i64, rate: u32) -> i64 {
     (if n >= 0 { (n + 500_000_000) / 1_000_000_000 } else { (n - 500_000_000) / 1_000_000_000 }) as i64
 }
 
+/// CODECSIZE (SR10640): what stands where a run's very first packet was too heavy: grey, in the track's shape.
+fn grey(t: &Track, pts_ns: i64) -> Frame {
+    let s = (0..16).find(|s| t.width.max(t.height) >> s <= 256).unwrap_or(16);
+    let (w, h) = ((t.width >> s).max(1), (t.height >> s).max(1));
+    let (cw, ch) = (w.div_ceil(2) as usize, h.div_ceil(2) as usize);
+    let of = |n: usize| vec![128u8; n];
+    Frame { width: w, height: h, pts_ns, pixels: gneiss_pal::dsp::video::Pixels::I420 { y: of(w as usize * h as usize), u: of(cw * ch), v: of(cw * ch), y_stride: w as usize, uv_stride: cw } }
+}
+
 /// A video decode run from one keyframe.
 pub(crate) struct Vid {
     origin: i64,
@@ -430,7 +439,9 @@ pub(crate) struct Vid {
     stood_in: bool,
     /// SWAPBACK-NLECACHE (SR388): the reel's slot this run's decoder and swap go back to when it closes.
     park: ReelPark,
-    pending: VecDeque<Frame>,
+    pending: VecDeque<Result<Frame, i64>>,
+    /// CODECSIZE (SR10640): the last picture handed out: what an `Err(time)` in `pending` shows again.
+    held: Option<Arc<Frame>>,
     /// PLAYERFACE (SR1454): per pending frame, whether the real decoder made it (not the stand-in); the last popped one's.
     pending_real: VecDeque<bool>,
     last_real: bool,
@@ -472,13 +483,23 @@ impl Vid {
         if let Some(hit) = swap.reseed(&mut dec, track, &cursor, origin + key_ns) { // SWAPBACKSEEK (SR353): the run's keyframe with every set in effect there
             log::info!("[STRIA] :: nle reseed reel={} cache={}", src.0, if hit { "hit" } else { "miss" });
         }
-        Ok(Vid { origin, track_id: track.id, cursor, track: track.clone(), swap, stood_in: !dec.is_real(), park: m.park.clone(), dec, pending: VecDeque::new(), pending_real: VecDeque::new(), last_real: true, shown: None, busy_waits: false, busy: false, src, live: m.live.clone().map(|s| LiveRun::new(s, i, origin + key_ns)), done: false, proxied: false, planes: false })
+        Ok(Vid { origin, track_id: track.id, cursor, track: track.clone(), swap, stood_in: !dec.is_real(), park: m.park.clone(), dec, pending: VecDeque::new(), held: None, pending_real: VecDeque::new(), last_real: true, shown: None, busy_waits: false, busy: false, src, live: m.live.clone().map(|s| LiveRun::new(s, i, origin + key_ns)), done: false, proxied: false, planes: false })
     }
-    fn pull(&mut self) -> Result<Option<Frame>, RenderError> {
+    /// The next picture and its time.
+    fn pull(&mut self) -> Result<Option<(Arc<Frame>, i64)>, RenderError> {
         loop {
             if let Some(f) = self.pending.pop_front() {
                 self.last_real = self.pending_real.pop_front().unwrap_or(true);
-                return Ok(Some(f));
+                let (f, at) = match (f, &self.held) {
+                    (Ok(f), _) => {
+                        let at = f.pts_ns;
+                        (Arc::new(f), at)
+                    }
+                    (Err(at), Some(last)) => (last.clone(), at),
+                    (Err(at), None) => (Arc::new(grey(&self.track, at)), at),
+                };
+                self.held = Some(f.clone());
+                return Ok(Some((f, at)));
             }
             if self.done {
                 return Ok(None);
@@ -498,8 +519,8 @@ impl Vid {
                     let d = self.swap.decode(&mut self.dec, &self.track, &p).map_err(|e| RenderError::Decode(e.to_string()))?;
                     self.stood_in |= d.swap == Some(Swap::ToStandIn);
                     let real = self.dec.is_real();
-                    self.pending_real.extend(d.frames.iter().map(|_| real));
-                    self.pending.extend(d.frames);
+                    self.pending_real.extend(d.frames.iter().map(|_| real).chain(d.again.map(|_| real)));
+                    self.pending.extend(d.frames.into_iter().map(Ok).chain(d.again.map(Err)));
                 }
                 Some(_) => {}
                 None if self.live.is_some() => match self.live.as_mut().expect("live").resume(&mut self.cursor) {
@@ -516,7 +537,7 @@ impl Vid {
                     self.done = true;
                     let (real, tail) = (self.dec.is_real(), self.dec.flush());
                     self.pending_real.extend(tail.iter().map(|_| real));
-                    self.pending.extend(tail);
+                    self.pending.extend(tail.into_iter().map(Ok));
                 }
             }
         }

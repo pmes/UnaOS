@@ -498,7 +498,7 @@ impl<'a, 'f> Dec<'a, 'f> {
         let flip_ud = matches!(t, FLIPADST_DCT | FLIPADST_ADST | V_FLIPADST | FLIPADST_FLIPADST);
         let flip_lr = matches!(t, DCT_FLIPADST | ADST_FLIPADST | H_FLIPADST | FLIPADST_FLIPADST);
         let bd = self.fs.bit_depth;
-        let mut dequant = alloc::vec![0i32; 64 * 64];
+        let mut dequant = alloc::vec![0i32; 64 * 64]; // bounded: its size stands here
         let dcq = self.get_dc_quant(plane) as i64;
         let acq = self.get_ac_quant(plane) as i64;
         let qm_level = if self.hdr.using_qmatrix { self.hdr.seg_qm_level[plane][self.segment_id] } else { 15 };
@@ -521,7 +521,7 @@ impl<'a, 'f> Dec<'a, 'f> {
                 dequant[i * 64 + j] = dq2.clamp(-lim, lim - 1) as i32;
             }
         }
-        let mut residual = alloc::vec![0i32; 64 * 64];
+        let mut residual = alloc::vec![0i32; 64 * 64]; // bounded: its size stands here
         inverse_transform_2d(&dequant, &mut residual, tx_sz, t, self.lossless, bd);
         let maxv = (1i32 << bd) - 1;
         let p = &mut self.fs.planes[plane];

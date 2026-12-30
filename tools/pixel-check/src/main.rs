@@ -163,7 +163,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let theirs = read(args.get(2).ok_or("missing .i420")?)?;
             let b = read(input)?;
             let vp8 = riff_chunk(&b, b"VP8 ").ok_or("no VP8 chunk")?;
-            let y = vp8_core::decode_key_frame(vp8).map_err(|e| e.to_string())?;
+            let y = vp8_core::decode_key_frame_within(vp8, &budget_core::Budget::for_host()).map_err(|e| e.to_string())?;
             let ours: Vec<u8> = [y.y.as_slice(), &y.u, &y.v].concat();
             if ours.len() != theirs.len() {
                 return Err(format!("size {} vs chromium {}", ours.len(), theirs.len()));

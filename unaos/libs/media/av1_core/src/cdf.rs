@@ -240,7 +240,7 @@ impl CdfContext {
     /// The per-tile copy made by init_symbol (§8.2.2): every array is copied from the frame
     /// CDFs except TileIntraFrameYModeCdf, which always starts from the default.
     pub fn for_tile(frame: &CdfContext) -> CdfContext {
-        let mut t = frame.clone();
+        let mut t = frame.clone(); // bounded: one set of the format's tables, of fixed size
         t.intra_frame_y_mode = DEFAULT_INTRA_FRAME_Y_MODE_CDF;
         t
     }

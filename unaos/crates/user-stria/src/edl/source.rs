@@ -9,40 +9,74 @@
 // Player's (vplay.rs `Reels`): whole ticks with 1 µs of slack; a keyframe before `origin + t`.
 
 use alloc::boxed::Box;
-use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::cell::Cell;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use demux_core::{Demuxer, Track};
-use timeline_core::render::{AudioFacts, AudioRun, Error, Event, Facts, Picture, Source, VideoFacts, VideoRun};
+use timeline_core::render::{NOT_YET, AudioFacts, AudioRun, Error, Event, Facts, Picture, Source, VideoFacts, VideoRun};
 use timeline_core::{Kind, SourceId, SourceIndex, Timebase, Timeline, TitleStyle};
 
+use crate::budget::words::{self, LeftOut, Cause};
 use crate::media::{self, Planes, VDec};
 use crate::reader::{seek, table_cost, FileAt, Found, Given};
-use super::seq::Seq;
+use super::seq::{Decoded, File, Seq};
+use crate::desk::{Desk, Got, Seat, Work};
 use crate::Line;
 
 /// A picture the core holds: the planes behind one `Rc`, so `peeked` / `last` clones never copy them, and the time it is
 /// shown at (its own, or a damaged packet's it stands for).
 #[derive(Clone)]
 pub struct Pic {
-    planes: Rc<Planes>,
+    planes: Arc<Planes>,
     pts_ns: i64,
 }
 
 /// STRIAEDLBADPKT: the damaged packets the runs met and went on from, counted across every run; the first three are said.
+/// SR10635: and how many of them were not damaged but refused for what they would take.
 #[derive(Clone, Default)]
-pub struct Damaged(Rc<Cell<u64>>);
+pub struct Damaged {
+    all: Arc<AtomicU64>,
+    large: Arc<AtomicU64>,
+    /// Of a kind no decoder here has, or for a reason that is not known.
+    other: Arc<AtomicU64>,
+    /// The clips no decoder here takes, a run each.
+    grey: Arc<AtomicU64>,
+    /// The clips whose sound was given up as damaged before its end.
+    cut: Arc<AtomicU64>,
+}
 
 impl Damaged {
     pub fn count(&self) -> u64 {
-        self.0.get()
+        self.all.load(Relaxed)
+    }
+    /// What a person is told of them (budget.rs `words`).
+    pub fn left(&self) -> LeftOut {
+        let (n, large, other) = (self.count(), self.large.load(Relaxed), self.other.load(Relaxed));
+        let why = match (large, other) {
+            (0, 0) => Cause::Damaged,
+            (_, 0) if large == n => Cause::Large,
+            _ => Cause::Mixed,
+        };
+        LeftOut { n, why, grey: self.grey.load(Relaxed) > 0, cut: self.cut.load(Relaxed) > 0 }
+    }
+    /// A sequence's file that did not decode: why is only in words.
+    fn file(&self) {
+        self.other.fetch_add(1, Relaxed);
+        self.all.fetch_add(1, Relaxed);
+    }
+    fn refused(&self, pts_ns: Option<i64>, e: &media::Refused) {
+        self.large.fetch_add(e.large as u64, Relaxed);
+        self.other.fetch_add((e.unsupported && !e.large) as u64, Relaxed);
+        self.note(b"picture", pts_ns, &e.why);
+    }
+    /// Sound that is silent since it was given up, by the block.
+    fn silent(&self, blocks: usize) {
+        self.all.fetch_add(blocks as u64, Relaxed);
     }
     fn note(&self, half: &[u8], pts_ns: Option<i64>, why: &str) {
-        let n = self.0.get() + 1;
-        self.0.set(n);
+        let n = self.all.fetch_add(1, Relaxed) + 1;
         if n <= 3 {
             let mut l = Line::new(b":: STRIA: edl decode error half=");
             l.put(half).put(b" src_ms=");
@@ -63,7 +97,7 @@ impl Picture for Pic {
     fn size(&self) -> (u32, u32) {
         (self.planes.w, self.planes.h)
     }
-    /// The class cost of its planes plus the `Rc` box: a picture held twice is counted twice (over, never under).
+    /// The class cost of its planes plus the `Arc` box: a picture held twice is counted twice (over, never under).
     fn bytes(&self) -> usize {
         self.planes.bytes()
     }
@@ -102,7 +136,7 @@ pub struct Reel {
     pub demux: Demuxer,
     pub video: Option<VInfo>,
     pub audio: Option<AInfo>,
-    said_stand_in: bool,
+    said_stand_in: Arc<AtomicBool>,
     /// The file read at an offset (`None`: held whole): its first fault.
     file: Option<Arc<FileAt>>,
 }
@@ -113,10 +147,20 @@ pub struct Reels {
     pub reels: Vec<Reel>,
     pub seqs: Vec<Seq>,
     pub titles: Option<Titles>,
+    /// Since the edit was last started ([`Reels::anew`]).
     pub damaged: Damaged,
+    /// What the editor's small pictures met: on the wire, and in nobody's sentence.
+    aside: Damaged,
+    /// Where the pictures are decoded, once the edit is admitted ([`Reels::staff`]).
+    desk: Option<Desk<Task>>,
+    /// The sequence files asked for.
+    files: Vec<(SourceId, u64, Seat<Task>)>,
 }
 
 /// Why a reel did not open (the open line's `reason=` and the window's words).
+/// The most sequence files asked for at once: a clip's, the one's it dissolves from, two layers', and one to spare.
+const FILES: usize = 5;
+
 pub struct OpenErr {
     pub reason: String,
     pub say: String,
@@ -167,7 +211,7 @@ impl Reels {
     /// by x86's APPFAULT kill or an oom. A stated size is the core's to judge (RENDERGUARD SR1400, `play::guard_probe`);
     /// `media::pic_cost` here is checked (an overflow is `usize::MAX`, over any room).
     pub fn load(tl: &Timeline, dir: &str, given: Option<Given>, room: usize) -> Result<Reels, OpenErr> {
-        let mut reels = Reels { tb: tl.tb, reels: Vec::new(), seqs: Vec::new(), titles: None, damaged: Damaged::default() };
+        let mut reels = Reels { tb: tl.tb, reels: Vec::new(), seqs: Vec::new(), titles: None, damaged: Damaged::default(), aside: Damaged::default(), desk: None, files: Vec::new() };
         let mut files = 0usize; // the reels opened so far, by cost
         for s in &tl.sources {
             if s.title.is_some() {
@@ -187,7 +231,7 @@ impl Reels {
                     reels.seqs.push(q);
                     continue;
                 }
-                return Err(err(alloc::format!("reel-missing reel={} codes={}", s.reel, codes), alloc::format!("No file for reel {} beside the EDL.", s.reel)));
+                return Err(err(alloc::format!("reel-missing reel={} codes={}", s.reel, codes), alloc::format!("There is no file for reel {} beside this edit.", s.reel)));
             };
             let (demux, cost, file) = match given.filter(|g| g.0 == path) {
                 Some((_, d, f)) => (d.share(), 0, f.cloned()),
@@ -195,13 +239,13 @@ impl Reels {
                     // condition 4: this reel's cost against the room, with the reels already open, before reading it
                     let over = |need: usize| err(
                         alloc::format!("over-room reel={} need_kib={} room_kib={}", s.reel, need / 1024, room / 1024),
-                        alloc::format!("The edit's reels need {} KiB before playing; the room is {} KiB.", need / 1024, room / 1024),
+                        String::from(words::EDIT_ROOM),
                     );
                     let unread = |e: i64| if e == una_abi::E2BIG {
                         // the film's words for the same cap (main.rs `Session::open`)
-                        err(alloc::format!("over-file-cap reel={} cap_kib={}", s.reel, crate::FILE_CAP / 1024), alloc::format!("{}: Over the {} MiB file cap.", path, crate::FILE_CAP >> 20))
+                        err(alloc::format!("over-file-cap reel={} cap_kib={}", s.reel, crate::FILE_CAP / 1024), alloc::format!("{}: {}", path, words::OPEN_LONG))
                     } else {
-                        err(alloc::format!("reel-read reel={} code={}", s.reel, e), alloc::format!("Could not read {} (code {}).", path, e))
+                        err(alloc::format!("reel-read reel={} code={}", s.reel, e), alloc::format!("{}: {}", path, words::OPEN_READ))
                     };
                     let found = Found::new(&path).map_err(unread)?;
                     let cost = found.cost();
@@ -210,7 +254,8 @@ impl Reels {
                         return Err(over(need));
                     }
                     let src = found.open().map_err(unread)?;
-                    let bad = |e: demux_core::Error| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, e));
+                    let file = src.file.clone();
+                    let bad = |e: demux_core::Error| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, crate::reader::unopened(file.as_deref(), &e)));
                     let mut d = src.demux(room, true).map_err(bad)?;
                     media::open_colour(&mut d).map_err(bad)?;
                     // the reel's own table stays; the audio probe below opens (and drops) one share and one sound
@@ -223,7 +268,7 @@ impl Reels {
                     (d, cost, src.file)
                 }
             };
-            let table = |e: demux_core::Error| err(alloc::format!("reel-table reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, e));
+            let table = |e: demux_core::Error| err(alloc::format!("reel-table reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, crate::reader::unopened(file.as_deref(), &e)));
             let video = match demux.video_track().and_then(|t| demux.track_index(t.id).map(|i| (i, t.clone()))) {
                 Some((i, t)) => {
                     let o = origin(&demux, i).map_err(table)?;
@@ -252,17 +297,75 @@ impl Reels {
             l.put(s.reel.as_bytes()).put(b" path=").put(path.as_bytes()).put(b" v=").put(video.as_ref().map_or("none", |v| media::tok(&v.track.codec)).as_bytes());
             l.put(b" a=").put(demux.audio_track().map_or("none", |t| media::tok(&t.codec)).as_bytes()).put(b" ::");
             l.wire();
-            reels.reels.push(Reel { id: s.id, name: s.reel.clone(), path, cost, demux, video, audio, said_stand_in: false, file });
+            reels.reels.push(Reel { id: s.id, name: s.reel.clone(), path, cost, demux, video, audio, said_stand_in: Arc::default(), file });
         }
         // the probes above answer a failed read with the container's figures (an SBR stream's rate is then half the real
         // one, and `open_audio` keeps it): any fault met while loading refuses the reel by name
         for r in &reels.reels {
             let code = r.file.as_ref().map_or(0, |f| f.fault());
             if code != 0 {
-                return Err(err(alloc::format!("reel-read reel={} code={}", r.name, code), alloc::format!("Could not read {} (code {}).", r.path, code)));
+                return Err(err(alloc::format!("reel-read reel={} code={}", r.name, code), alloc::format!("{}: {}", r.path, words::OPEN_READ)));
             }
         }
         Ok(reels)
+    }
+
+    /// The edit is admitted: its worker. `false`: there is no thread for it.
+    pub fn staff(&mut self) -> bool {
+        self.desk = Desk::new();
+        self.desk.is_some()
+    }
+    /// The edit starts, or starts from another place: what is left out is counted from here. A run given up counts on by itself.
+    /// A sequence's file known bad is tried again, and counted again.
+    pub fn anew(&mut self) {
+        self.damaged = Damaged::default();
+        self.seqs.iter_mut().for_each(Seq::forget);
+    }
+    /// A pass of the window's loop begins (desk.rs).
+    pub fn pass(&self) {
+        self.desk.iter().for_each(Desk::pass);
+    }
+    /// Whoever asks for a picture waits for it, until the next [`Self::pass`].
+    pub fn offline(&self) {
+        self.desk.iter().for_each(Desk::offline);
+    }
+    /// Until the decoders given up are gone.
+    pub fn settle(&mut self) {
+        self.files.clear();
+        self.desk.iter().for_each(Desk::settle);
+    }
+    /// The step on screen is whole: a file asked for and not shown is not wanted any more.
+    pub fn stepped(&mut self) {
+        self.files.clear();
+    }
+
+    /// A run of `src` from the keyframe at `key_ns`. `low`: after everything the player asks for.
+    pub fn clip(&self, src: SourceId, key_ns: i64, low: bool) -> Result<VRun, Error> {
+        let desk = self.desk.as_ref().ok_or(Error::NoSource(src))?;
+        let r = self.get(src).ok_or(Error::NoSource(src))?;
+        let v = r.video.as_ref().ok_or(Error::NoStream(src, Kind::Video))?;
+        let none = Arc::new(AtomicBool::new(false));
+        let (size, origin) = ((v.track.width, v.track.height), v.origin);
+        let film = Film {
+            dmx: r.demux.share(),
+            track: v.track.clone(),
+            name: r.name.clone(),
+            from: Some((v.i, v.origin.saturating_add(key_ns))),
+            dec: None,
+            none: none.clone(),
+            said: r.said_stand_in.clone(),
+            origin,
+            drained: false,
+            held: None,
+            damaged: if low { self.aside.clone() } else { self.damaged.clone() },
+        };
+        Ok(VRun { seat: desk.seat(Task::Film(film), low), src, size, origin, none })
+    }
+
+    /// Sequence `src`'s file `n`, at a seat of its own.
+    pub fn file(&self, src: SourceId, n: u64, low: bool) -> Result<Seat<Task>, Error> {
+        let desk = self.desk.as_ref().ok_or(Error::NoSource(src))?;
+        Ok(desk.seat(Task::File(self.seq(src).ok_or(Error::NoSource(src))?.file(n)), low))
     }
 
     /// The program's glyphs, read on the first ask.
@@ -299,9 +402,6 @@ impl Reels {
     pub fn size(&self, id: SourceId) -> Option<(u32, u32)> {
         self.seq(id).map(|q| (q.w, q.h)).or_else(|| self.get(id)?.video.as_ref().map(|v| (v.track.width, v.track.height)))
     }
-    fn get_mut(&mut self, id: SourceId) -> Option<&mut Reel> {
-        self.reels.iter_mut().find(|r| r.id == id)
-    }
 }
 
 // SOURCEINDEX-ONE (LEDGER SR1401): demux_core's ONE answer over a demuxed reel (`key`), which the host's `Sources` calls
@@ -325,22 +425,107 @@ impl SourceIndex for Reels {
     }
 }
 
-/// One video decode run from a keyframe (or a stand-in when the app has no decoder for the codec).
+/// CODECSIZE (SR10639): what the edit's worker does (desk.rs).
+pub enum Task {
+    Film(Film),
+    File(File),
+}
+
+/// And what comes of it: a run's next picture, or a file's picture and the stamp it had.
+pub enum Made {
+    Film(Result<Option<Pic>, Error>),
+    File(Result<Decoded, Error>),
+}
+
+impl Work for Task {
+    type Out = Made;
+    fn next(&mut self) -> Made {
+        match self {
+            Task::Film(f) => Made::Film(f.pull()),
+            Task::File(f) => Made::File(f.read()),
+        }
+    }
+}
+
+/// The core's "not yet" for reel `src` (timeline_core render.rs `NOT_YET`): the step waits, and the next pass asks again.
+fn not_yet(src: SourceId) -> Error {
+    Error::Growing { src, what: NOT_YET }
+}
+
+/// What a person ended while it waited for a picture (an export): the caller asks the events why.
+fn left() -> Error {
+    Error::Decode(String::from("stopped"))
+}
+
+/// One video decode run from a keyframe: the window's end of it. Dropped, its decoder stops and goes.
 pub struct VRun {
+    seat: Seat<Task>,
+    src: SourceId,
+    size: (u32, u32),
+    origin: i64,
+    /// No decoder here takes the track: it is grey.
+    none: Arc<AtomicBool>,
+}
+
+impl VideoRun for VRun {
+    type Pic = Pic;
+    fn pull(&mut self) -> Result<Option<Pic>, Error> {
+        match self.seat.next() {
+            Got::Ready(Made::Film(r)) => r,
+            Got::Ready(Made::File(_)) | Got::Left => Err(left()),
+            Got::Wait => Err(not_yet(self.src)),
+        }
+    }
+    fn track_size(&self) -> (u32, u32) {
+        self.size
+    }
+    fn origin_ns(&self) -> i64 {
+        self.origin
+    }
+    fn stood_in(&self) -> bool {
+        self.none.load(Relaxed)
+    }
+}
+
+/// The worker's end: the reel's cursor and the decoder, opened at the first picture asked for (by then the decoder given up
+/// before it is gone).
+pub struct Film {
     dmx: Demuxer,
     track: Track,
+    name: String,
+    /// The stream to go to and the time there, until it is there.
+    from: Option<(usize, i64)>,
     dec: Option<VDec>,
+    none: Arc<AtomicBool>,
+    said: Arc<AtomicBool>,
     origin: i64,
     drained: bool,
     /// The last picture handed out: what a damaged packet shows again (`play::sums` counts it).
-    held: Option<Rc<Planes>>,
+    held: Option<Arc<Planes>>,
     damaged: Damaged,
 }
 
-impl VRun {
+impl Film {
+    /// At the keyframe, with its decoder.
+    fn open(&mut self) -> Result<(), Error> {
+        let Some((i, at)) = self.from else { return Ok(()) };
+        seek(&mut self.dmx, i, at).map_err(|e| Error::Demux(alloc::format!("{}", e)))?;
+        self.from = None;
+        match VDec::new(&self.track) {
+            Ok(d) => self.dec = Some(d),
+            Err(why) => {
+                self.none.store(true, Relaxed);
+                self.damaged.grey.fetch_add(1, Relaxed); // the whole clip
+                if !self.said.swap(true, Relaxed) {
+                    Line::new(b":: STRIA: edl standin reel=").put(self.name.as_bytes()).put(b" why=").put(crate::ui::fit(&why, 80).as_bytes()).put(b" ::").wire();
+                }
+            }
+        }
+        Ok(())
+    }
     fn hand(&mut self, p: Planes) -> Pic {
         let pts_ns = p.pts_ns;
-        let planes = Rc::new(p);
+        let planes = Arc::new(p);
         self.held = Some(planes.clone());
         Pic { planes, pts_ns }
     }
@@ -352,11 +537,8 @@ impl VRun {
             None => self.hand(Planes::grey(self.track.width.max(1), self.track.height.max(1), pts)),
         }
     }
-}
-
-impl VideoRun for VRun {
-    type Pic = Pic;
     fn pull(&mut self) -> Result<Option<Pic>, Error> {
+        self.open()?;
         loop {
             // a read fault is the run's error (`edl stop`), never its end
             let Some(p) = self.dmx.try_next_packet().map_err(|e| Error::Demux(alloc::format!("{}", e)))? else { break };
@@ -370,7 +552,10 @@ impl VideoRun for VRun {
                 Ok(Some(pl)) => return Ok(Some(self.hand(pl))),
                 Ok(None) => continue,
                 Err(e) => {
-                    self.damaged.note(b"picture", Some(pts - self.origin), &e);
+                    // stopped: the clip was given up, so nobody sees this, and nothing is damaged
+                    if !e.stopped {
+                        self.damaged.refused(Some(pts - self.origin), &e);
+                    }
                     return Ok(Some(self.hold(pts)));
                 }
             }
@@ -381,21 +566,13 @@ impl VideoRun for VRun {
                 match dec.decode_pic(&[], 0) {
                     Ok(Some(pl)) => return Ok(Some(self.hand(pl))),
                     Ok(None) => {}
-                    Err(e) => self.damaged.note(b"picture", None, &e),
+                    Err(e) if e.stopped => {}
+                    Err(e) => self.damaged.refused(None, &e),
                 }
             }
             self.drained = true;
         }
         Ok(None)
-    }
-    fn track_size(&self) -> (u32, u32) {
-        (self.track.width, self.track.height)
-    }
-    fn origin_ns(&self) -> i64 {
-        self.origin
-    }
-    fn stood_in(&self) -> bool {
-        self.dec.is_none()
     }
 }
 
@@ -413,6 +590,8 @@ pub struct ARun {
     /// The last good block's frames: what a damaged one is silent for; the damaged ones in a row.
     block: usize,
     bad: u32,
+    /// The frames of silence since it was given up that are not a whole block yet.
+    silent: usize,
 }
 
 /// The damaged blocks in a row after which a clip's sound is silent to its end: a PCM unit that cannot be cut out is not
@@ -443,6 +622,12 @@ impl AudioRun for ARun {
                 // the run's first time
                 let k = out.len() / ch;
                 out[..k * ch].fill(0.0);
+                if self.bad >= BAD_MAX {
+                    // each block of it is left out as the ones before were (C67)
+                    self.silent += k;
+                    self.damaged.silent(self.silent / self.block.max(1));
+                    self.silent %= self.block.max(1);
+                }
                 return Ok(Some((self.first.take(), k)));
             };
             let mut n = 0;
@@ -458,6 +643,7 @@ impl AudioRun for ARun {
                     self.bad += 1;
                     if self.bad >= BAD_MAX {
                         self.src = None;
+                        self.damaged.cut.fetch_add(1, Relaxed);
                         continue;
                     }
                 }
@@ -497,7 +683,7 @@ impl AudioRun for ARun {
         }
     }
     fn stood_in(&self) -> bool {
-        self.src.is_none()
+        self.src.is_none() && self.bad < BAD_MAX // sound given up as damaged is not of a kind Stria cannot play
     }
 }
 
@@ -514,23 +700,7 @@ impl Source for Reels {
         Some(Facts { video, audio, seq: None })
     }
     fn open_video(&mut self, src: SourceId, key_ns: i64, _proxy: bool) -> Result<VRun, Error> {
-        let r = self.get(src).ok_or(Error::NoSource(src))?;
-        let v = r.video.as_ref().ok_or(Error::NoStream(src, Kind::Video))?;
-        let mut dmx = r.demux.share();
-        seek(&mut dmx, v.i, v.origin + key_ns).map_err(|e| Error::Demux(alloc::format!("{}", e)))?;
-        let (track, origin) = (v.track.clone(), v.origin);
-        let dec = match VDec::new(&track) {
-            Ok(d) => Some(d),
-            Err(why) => {
-                let reel = self.get_mut(src).expect("found above");
-                if !reel.said_stand_in {
-                    reel.said_stand_in = true;
-                    Line::new(b":: STRIA: edl standin reel=").put(reel.name.as_bytes()).put(b" why=").put(crate::ui::fit(&why, 80).as_bytes()).put(b" ::").wire();
-                }
-                None
-            }
-        };
-        Ok(VRun { dmx, track, dec, origin, drained: false, held: None, damaged: self.damaged.clone() })
+        self.clip(src, key_ns, false)
     }
     fn open_audio(&mut self, src: SourceId, key_ns: i64, _channels: u16) -> Result<ARun, Error> {
         // STRIA-CHANNEL-MAP (SR1393): `_channels` is the project's count, a hint only — the render core maps the reel's
@@ -539,7 +709,7 @@ impl Source for Reels {
         let a = r.audio.as_ref().ok_or(Error::NoStream(src, Kind::Audio))?;
         let (origin, rate, mut ch) = (a.origin, a.rate, a.channels as usize);
         if !a.plays {
-            return Ok(ARun { src: None, pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(origin), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0 });
+            return Ok(ARun { src: None, pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(origin), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0, silent: 0 });
         }
         let mut s = audio_core::container::open_demuxed(r.demux.share()).map_err(|e| Error::Decode(alloc::format!("{:?}", e)))?;
         ch = (s.info().channels as usize).max(1); // what the decoder delivers (`channels()`), not what the container said
@@ -550,7 +720,7 @@ impl Source for Reels {
             Ok(None) => origin,
             Err(e) => return Err(Error::Decode(alloc::format!("{:?}", e))),
         };
-        Ok(ARun { src: Some(s), pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(first), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0 })
+        Ok(ARun { src: Some(s), pcm: audio_core::Pcm::default(), origin, rate, ch, first: Some(first), rest: Vec::new(), damaged: self.damaged.clone(), block: 1024, bad: 0, silent: 0 })
     }
     fn title(&mut self, text: &str, style: &TitleStyle, w: u32, h: u32) -> timeline_core::view::Still {
         self.titles().card(text, style, w, h)
@@ -565,13 +735,36 @@ impl Source for Reels {
         self.seq(src).is_some_and(|q| q.skipped(n))
     }
     fn seq_skip(&mut self, src: SourceId, n: u64, e: &Error) -> bool {
-        self.seq_mut(src).is_some_and(|q| q.skip(n, e))
+        let new = self.seq_mut(src).is_some_and(|q| q.skip(n, e));
+        if new {
+            self.damaged.file();
+        }
+        new
     }
     fn seq_kept(&mut self, src: SourceId, n: u64, _: usize) -> Option<(u32, u32, Vec<u8>)> {
         self.seq_mut(src)?.kept(n)
     }
     fn seq_read(&mut self, src: SourceId, n: u64, _: usize) -> Result<(u32, u32, Vec<u8>), Error> {
-        self.seq_mut(src).ok_or(Error::NoSource(src))?.read(n)
+        let i = match self.files.iter().position(|f| (f.0, f.1) == (src, n)) {
+            Some(i) => i,
+            None => {
+                if self.files.len() == FILES {
+                    self.files.remove(0);
+                }
+                let seat = self.file(src, n, false)?;
+                self.files.push((src, n, seat));
+                self.files.len() - 1
+            }
+        };
+        let r = match self.files[i].2.next() {
+            Got::Wait => return Err(not_yet(src)),
+            Got::Ready(Made::File(r)) => r,
+            Got::Ready(Made::Film(_)) | Got::Left => Err(left()),
+        };
+        self.files.remove(i);
+        let d = r?;
+        self.seq_mut(src).ok_or(Error::NoSource(src))?.keep(n, &d);
+        Ok((d.w, d.h, d.rgba))
     }
     fn event(&mut self, e: Event) {
         match e {

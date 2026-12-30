@@ -26,13 +26,33 @@ pub fn yuv_to_rgb(y: u8, u: u8, v: u8) -> [u8; 3] {
     [out[0], out[1], out[2]]
 }
 
-/// The whole picture to straight RGBA (alpha 255), fancy-upsampled.
+/// The whole picture to straight RGBA (alpha 255), fancy-upsampled. Takes its buffer infallibly: a caller with a stranger's
+/// picture and a small heap uses [`to_rgba_within`].
 pub fn to_rgba(p: &Yuv420) -> Vec<u8> {
+    let mut out = vec![0u8; p.width as usize * p.height as usize * 4]; // bounded: 4 bytes a pixel of a picture held already; infallible: `to_rgba_within` asks
+    paint(p, 0..p.height as usize, &mut out);
+    out
+}
+
+/// CODECSIZE (SR10630): [`to_rgba`] when the RGBA and the planes beside it are within `budget` and the heap has the room.
+pub fn to_rgba_within(p: &Yuv420, budget: &crate::Budget) -> crate::Result<Vec<u8>> {
+    let n = p.width as u64 * p.height as u64;
+    let meter = crate::budget::Meter::new(*budget);
+    meter.output(n)?;
+    meter.hold_total(n * 4 + (p.y.capacity() + p.u.capacity() + p.v.capacity()) as u64)?;
+    let mut out = meter.filled(n as usize * 4, 0u8)?;
+    let row = p.width as usize * 4;
+    for y in meter.steps(p.height as usize, p.width as u64 * crate::limits::PAINT) {
+        let y = y?;
+        paint(p, y..y + 1, &mut out[y * row..(y + 1) * row]);
+    }
+    Ok(out)
+}
+
+fn paint(p: &Yuv420, rows: core::ops::Range<usize>, out: &mut [u8]) {
     let (w, h) = (p.width as usize, p.height as usize);
     let pic = Picture { w, h, y: &p.y[..], u: &p.u[..], v: &p.v[..], y_stride: w, uv_stride: p.chroma_width() as usize, ss: (1, 1), mono: false, bit_depth: 8, full: false };
-    let mut out = vec![0u8; w * h * 4];
-    yuv_core::to_rgba(&pic, Matrix::MultHi(WEBP), Chroma::Fancy, false, &mut out);
-    out
+    yuv_core::to_rgba_rows(&pic, rows.start, rows.end, Matrix::MultHi(WEBP), Chroma::Fancy, false, out);
 }
 
 #[cfg(test)]

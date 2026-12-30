@@ -14,12 +14,13 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use audio_core::AudioDecoder as _;
-use timeline_core::render::{Picture, Source, VideoRun};
+use timeline_core::render::{Error, Picture, VideoRun, NOT_YET};
 use timeline_core::view::{self, Canvas, Layout, Order, PeakSource, Peaks, Still, PEAKS_PER_SEC};
 use timeline_core::{Kind, SizePolicy, SourceId, SourceIndex, Timeline};
 
 use crate::edl::play::Player;
-use crate::edl::source::{Reels, VRun};
+use crate::desk::{Got, Seat};
+use crate::edl::source::{Made, Reels, Task, VRun};
 use crate::sys::now_ms;
 use crate::{budget, media};
 
@@ -32,6 +33,11 @@ const PEAK_MAX: u64 = 360_000;
 const PAINT_MS: u64 = 100;
 
 type Pic = <VRun as VideoRun>::Pic;
+
+/// The worker has not got to it: the next pass asks again.
+fn later(e: &Error) -> bool {
+    matches!(e, Error::Growing { what: NOT_YET, .. })
+}
 
 /// A clip's first picture being made: decoded from its keyframe, one picture a slice.
 struct PicRun {
@@ -61,6 +67,8 @@ pub struct Scan {
     bytes: usize,
     seq: u64,
     pic: Option<PicRun>,
+    /// A sequence's file being read for one.
+    file: Option<((SourceId, i64), Seat<Task>)>,
     /// What the live picture's decoder may hold (bytes), and the longest slice of one (ms).
     pic_need: usize,
     pic_ms: u64,
@@ -92,10 +100,10 @@ impl PeakSource for Scan {
 impl Scan {
     /// The picture being made may be kept while the player works: all it was admitted at is still free beside it.
     pub fn may_stay(&self, p: &Player) -> bool {
-        self.pic.is_none() || budget::room() >= p.adm.need
+        (self.pic.is_none() && self.file.is_none()) || budget::room() >= p.adm.need
     }
     pub fn drop_picture(&mut self) {
-        self.pic = None;
+        (self.pic, self.file) = (None, None);
     }
 
     /// One slice. `shown`: this pass showed a picture, so the next is a frame away. `true`: the band has something new.
@@ -132,6 +140,20 @@ impl Scan {
 
     /// A step of the picture being made, or the next one asked for. `None`: none is wanted.
     fn picture(&mut self, p: &mut Player, l: &Layout, idle: bool) -> Option<bool> {
+        if let Some((key, seat)) = self.file.take() {
+            let made = match seat.next() {
+                Got::Wait => {
+                    self.file = Some((key, seat));
+                    return Some(false);
+                }
+                Got::Ready(Made::File(r)) => r.ok(),
+                _ => None,
+            };
+            let fit = p.st.timeline.source(key.0).map_or(SizePolicy::Letterbox, |s| s.size_policy);
+            let still = made.and_then(|d| head(&Still { width: d.w, height: d.h, rgba: d.rgba }, p.prog(), fit));
+            self.keep(key, still);
+            return Some(true);
+        }
         let Some(mut r) = self.pic.take() else {
             let key = view::thumb_want(&p.st.timeline, l, &|s, k| self.thumbs.get(&(s, k)).map(|e| e.1.as_ref().map(|s| s.width as i64)))?;
             let goal = p.st.timeline.tb.to_ns(key.1);
@@ -142,10 +164,11 @@ impl Scan {
                     }
                     return idle.then_some(false);
                 }
-                let fit = p.st.timeline.source(key.0).map_or(SizePolicy::Letterbox, |s| s.size_policy);
-                let still = p.reels.seq_read(key.0, n, 0).ok().and_then(|(width, height, rgba)| head(&Still { width, height, rgba }, p.prog(), fit));
-                self.keep(key, still);
-                return Some(true);
+                match p.reels.file(key.0, n, true) {
+                    Ok(seat) => self.file = Some((key, seat)),
+                    Err(_) => self.keep(key, None),
+                }
+                return Some(false);
             }
             let v = p.reels.get(key.0).and_then(|r| r.video.as_ref()).map(|v| (v.track.width as usize, v.track.height as usize, media::bytes_per_px(&v.track.codec), v.pic_bytes));
             let Some((w, h, per, pic)) = v else {
@@ -164,7 +187,7 @@ impl Scan {
                 }
             }
             let from = p.reels.keyframe_ns(key.0, Kind::Video, goal).unwrap_or(0);
-            match p.reels.open_video(key.0, from, false) {
+            match p.reels.clip(key.0, from, true) {
                 Ok(run) => self.pic = Some(PicRun { key, run, goal, last: None }),
                 Err(_) => self.keep(key, None),
             }
@@ -179,6 +202,7 @@ impl Scan {
                 }
                 t >= r.goal
             }
+            Err(e) if later(&e) => false,
             Ok(None) | Err(_) => true,
         };
         if !done {

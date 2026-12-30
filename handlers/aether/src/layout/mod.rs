@@ -401,8 +401,8 @@ impl layout_core::Host for AetherHost {
     fn img_intrinsic(node: &NodeRef) -> Option<(f32, f32)> {
         crate::images::img_density_size(node, crate::images::SELECTION_VIEWPORT) // AETHERMEDIA SR107: <picture>; AETHERIMGDENSITYCORRECTED (SR1229): the selected source's decoded size / its pixel density
     }
-    /// AETHERIMGALT (SR681): the page's eager images are fetched and decoded before `images::set_page`, so one absent
-    /// from the store has failed (fetch / decode error, refused, over the fetch cap, no source); a `loading=lazy` one
+    /// AETHERIMGALT (SR681): an eager image absent from the store and not in flight (`images::pending`, CODECSIZE SR10642)
+    /// has failed (fetch / decode error, refused, over the fetch cap, no source); a `loading=lazy` one
     /// absent is still pending (`images::request_lazy` installs it later) until it settles failed (AETHERIMGLAZYBROKEN SR1228).
     fn img_state(node: &NodeRef) -> layout_core::ImgState {
         let Some(src) = crate::images::img_source(node, crate::images::SELECTION_VIEWPORT) else { return layout_core::ImgState::Failed };
@@ -410,7 +410,8 @@ impl layout_core::Host for AetherHost {
             return layout_core::ImgState::Loaded;
         }
         let lazy = node.as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow()));
-        if lazy && !crate::images::failed(&crate::images::resolve(&crate::images::page_base(), &src)) { layout_core::ImgState::Pending } else { layout_core::ImgState::Failed } // AETHERIMGLAZYBROKEN (SR1228): a settled-failed lazy img is broken: its alt text shows
+        let abs = crate::images::resolve(&crate::images::page_base(), &src);
+        if crate::images::pending(&abs) || lazy && !crate::images::failed(&abs) { layout_core::ImgState::Pending } else { layout_core::ImgState::Failed } // AETHERIMGLAZYBROKEN (SR1228): a settled-failed lazy img is broken: its alt text shows
     }
     fn option_selected(node: &NodeRef) -> Option<bool> {
         crate::js::option_selectedness(node)
