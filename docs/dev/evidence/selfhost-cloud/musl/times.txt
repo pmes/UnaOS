@@ -1,0 +1,26 @@
+== glibc
+  dep-info: 8 by descriptor, statx, in cargo (or a thread)
+  dep-info: 6 by path, statx, in cargo (or a thread)
+  invoked.timestamp: 4 by path, statx, in cargo (or a thread)
+  rlib, rmeta: 1 by descriptor, fstat, in rust-lld (or a thread)
+  rlib, rmeta: 9 by descriptor, statx, in cargo (or a thread)
+  rlib, rmeta: 17 by path, statx, in cargo (or a thread)
+  source: 6 by descriptor, statx, in cargo (or a thread)
+  source: 10 by path, statx, in cargo (or a thread)
+  SET utimensat path 5f1a1e61310aa111/fingerprint/dep-build-script-build-script-build [{tv_sec=1798653785, tv_nsec=118576256} /* 2026-12-30T18:03:05.118576256+0000 */, {tv_sec=1798653785, tv_nsec=118576256} /* 2026-12-30T18:03:05.118576256+0000 */], 0) = 0
+  SET utimensat path 19fd926f8dc40fd9/run/stdout [{tv_sec=1798653785, tv_nsec=406576273} /* 2026-12-30T18:03:05.406576273+0000 */, {tv_sec=1798653785, tv_nsec=406576273} /* 2026-12-30T18:03:05.406576273+0000 */], 0) = 0
+  SET utimensat path 560d7aa4f6044938/fingerprint/dep-lib-proj [{tv_sec=1798653785, tv_nsec=414576274} /* 2026-12-30T18:03:05.414576274+0000 */, {tv_sec=1798653785, tv_nsec=414576274} /* 2026-12-30T18:03:05.414576274+0000 */], 0) = 0
+  SET utimensat path dc62eca41743adca/fingerprint/dep-bin-proj [{tv_sec=1798653785, tv_nsec=538971847} /* 2026-12-30T18:03:05.538971847+0000 */, {tv_sec=1798653785, tv_nsec=538971847} /* 2026-12-30T18:03:05.538971847+0000 */], 0) = 0
+== musl
+  dep-info: 8 by descriptor, fstat, in cargo (or a thread)
+  dep-info: 6 by path, stat, in cargo (or a thread)
+  invoked.timestamp: 4 by path, stat, in cargo (or a thread)
+  rlib, rmeta: 9 by descriptor, fstat, in cargo (or a thread)
+  rlib, rmeta: 1 by descriptor, fstat, in rust-lld (or a thread)
+  rlib, rmeta: 17 by path, stat, in cargo (or a thread)
+  source: 6 by descriptor, fstat, in cargo (or a thread)
+  source: 10 by path, stat, in cargo (or a thread)
+  SET utimensat path 37ee07379065587c/fingerprint/dep-build-script-build-script-build [{tv_sec=1798653786, tv_nsec=446576335} /* 2026-12-30T18:03:06.446576335+0000 */, {tv_sec=1798653786, tv_nsec=446576335} /* 2026-12-30T18:03:06.446576335+0000 */], 0) = 0
+  SET utimensat path ff5fea90f9cc905f/run/stdout [{tv_sec=1798653786, tv_nsec=842576359} /* 2026-12-30T18:03:06.842576359+0000 */, {tv_sec=1798653786, tv_nsec=842576359} /* 2026-12-30T18:03:06.842576359+0000 */], 0) = 0
+  SET utimensat path 9f0864a5aa865224/fingerprint/dep-lib-proj [{tv_sec=1798653786, tv_nsec=850576359} /* 2026-12-30T18:03:06.850576359+0000 */, {tv_sec=1798653786, tv_nsec=850576359} /* 2026-12-30T18:03:06.850576359+0000 */], 0) = 0
+  SET utimensat path fd35a5ca0b463cef/fingerprint/dep-bin-proj [{tv_sec=1798653787, tv_nsec=34576370} /* 2026-12-30T18:03:07.034576370+0000 */, {tv_sec=1798653787, tv_nsec=34576370} /* 2026-12-30T18:03:07.034576370+0000 */], 0) = 0
