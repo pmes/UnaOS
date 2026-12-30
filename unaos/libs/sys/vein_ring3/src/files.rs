@@ -894,6 +894,11 @@ pub fn unlink(path: &[u8]) -> i64 {
     sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, n as u64, 0, 0)
 }
 
+/// [`unlink`], a busy disk asked again within the one bound. One that landed and answered busy is `-ENOENT` then: gone too.
+pub fn unlink_waiting(path: &[u8]) -> i64 {
+    retry_busy(|| unlink(path))
+}
+
 #[cfg(test)]
 mod save_tests {
     use super::*;

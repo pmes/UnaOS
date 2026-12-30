@@ -88,6 +88,7 @@ mod txt;
 mod ui;
 mod chrome; // AETHERMETAL4 (SR109): the chrome (tabs, omnibox, history, bookmarks, downloads, zoom)
 mod store; // AETHERMETAL4 (SR109): the chrome's files under the home (SYS_WHOAMI + SYS_PATH_*)
+mod spool; // PDFRANGES (SR10656): where a network PDF too long to hold lies, sealed, while it is open
 mod pdf; // PDF4KERNEL (rmbp-ledger B999): a PDF opens over pdf_core — the pdf module's head has the mechanism
 
 use alloc::string::String;
@@ -475,6 +476,7 @@ fn fetch(path: &str) -> Result<(Vec<u8>, String), i64> {
 
 /// Load `path` as the page (`push` = a new history entry; Back/Forward move along the list instead).
 fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how: &[u8], push: bool) {
+    page.pdf = None; // SR10656: whatever comes takes this page's place; its file goes, and its room, before another is read
     let fetched = if path == chrome::NEWTAB { (Ok((pdf::Got::Bytes(chrome::newtab_html(app).into_bytes()), String::from(path))), None) } else { pdf::fetch(path) }; // SR109
     let (fetched, view) = pdf::take(path, fetched, fonts, app.w, app.h - paint::status_h()); // PDF4KERNEL (B999): a PDF opens as a pdf::View
     let (html, got, code) = match fetched {
@@ -756,6 +758,7 @@ pub extern "C" fn _start() -> ! {
         l.wire();
         exit(1);
     }
+    pdf::begin(); // SR10656: what an Aether that did not end well left on the disk, and how much memory there is with no page open
     let mut app = App {
         win,
         surf: (base + 0x5000) as *mut u8,
@@ -896,7 +899,7 @@ pub extern "C" fn _start() -> ! {
                         app.focus = None;
                         app.dirty = true;
                     }
-                    KEY_ESC => exit(0),
+                    KEY_ESC => quit(0),
                     KEY_UP => app.scroll_to(app.scroll - STEP, &page),
                     KEY_DOWN => app.scroll_to(app.scroll + STEP, &page),
                     b' ' => app.scroll_to(app.scroll + page_step, &page),
@@ -1017,7 +1020,7 @@ pub extern "C" fn _start() -> ! {
                         app.dirty = true;
                     }
                 }
-                INPUT_EV_CLOSE_REQ => exit(0), // the WM asks us to quit: nothing unsaved
+                INPUT_EV_CLOSE_REQ => quit(0), // the WM asks us to quit: nothing unsaved
                 _ => {}
             }
             k += 1;
@@ -1100,9 +1103,16 @@ fn report(path: &[u8], read: bool, p: &Page, cv: &paint::Canvas, ms: u64, total_
     let _ = p.doc;
 }
 
+/// The one way out of a running browser: what it put on the disk for its open pages goes first (spool.rs, SR10656).
+fn quit(code: u64) -> ! {
+    spool::remove_all();
+    exit(code)
+}
+
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     write(b":: AETHER: panic ::\n");
+    spool::remove_all();
     exit(vein_ring3::heap::exit_status(3)) // MEMROOM (§S5, CONDITIONS-R3 5): EXIT_OOM when the last allocation failed
 }
 

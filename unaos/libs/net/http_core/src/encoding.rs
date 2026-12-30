@@ -35,6 +35,8 @@ pub enum DecodeError {
     Brotli(&'static str),
     /// The source failed mid-stream (the transport's error is reported by the caller).
     Source,
+    /// It decodes to more than the caller takes, or than there is memory for ([`decode_within`]).
+    TooLarge,
 }
 
 impl fmt::Display for DecodeError {
@@ -44,6 +46,7 @@ impl fmt::Display for DecodeError {
             DecodeError::Inflate(r) => write!(f, "content decoding failed: {r}"),
             DecodeError::Brotli(r) => write!(f, "content decoding failed (br): {r}"),
             DecodeError::Source => f.write_str("body read failed during decoding"),
+            DecodeError::TooLarge => f.write_str("content decodes to more than is taken"),
         }
     }
 }
@@ -156,6 +159,45 @@ pub fn decode(codings: &[Coding], body: &[u8]) -> Result<Vec<u8>, DecodeError> {
     for c in codings.iter().rev() {
         let mut out = Vec::with_capacity(cur.len() * 3);
         decode_stream(c, &mut Slice(&cur, 0), &mut VecSink(&mut out))?;
+        cur = out;
+    }
+    Ok(cur)
+}
+
+/// A sink that takes `most` bytes, and asks for memory before it takes it.
+struct Within<'a> {
+    out: &'a mut Vec<u8>,
+    most: usize,
+    full: bool,
+}
+impl Sink for Within<'_> {
+    fn push(&mut self, b: u8) -> Result<(), ()> {
+        let n = self.out.len();
+        if n == self.out.capacity() && n < self.most {
+            let more = n.max(4096).min(self.most - n);
+            self.full = self.out.try_reserve_exact(more).is_err();
+        }
+        self.full |= n >= self.most;
+        if self.full {
+            return Err(());
+        }
+        self.out.push(b);
+        Ok(())
+    }
+}
+
+/// [`decode`] of a body nobody vouches for: what each coding makes is `most` bytes at most, else [`DecodeError::TooLarge`]. A few
+/// kilobytes can stand for gigabytes.
+pub fn decode_within(codings: &[Coding], body: Vec<u8>, most: usize) -> Result<Vec<u8>, DecodeError> {
+    let mut cur = body;
+    for c in codings.iter().rev() {
+        let mut out = Vec::new();
+        let mut sink = Within { out: &mut out, most, full: false };
+        let r = decode_stream(c, &mut Slice(&cur, 0), &mut sink);
+        if sink.full {
+            return Err(DecodeError::TooLarge);
+        }
+        r?;
         cur = out;
     }
     Ok(cur)
@@ -662,6 +704,9 @@ impl<K: Sink> BrOut<'_, K> {
     fn put(&mut self, c: u8) -> BrResult<()> {
         self.sink.push(c).map_err(|_| BrErr::Sink)?;
         if self.hist.len() < self.cap {
+            if self.hist.len() == self.hist.capacity() {
+                self.hist.try_reserve(1).map_err(|_| BrErr::Sink)?;
+            }
             self.hist.push(c);
         } else {
             let k = (self.pos as usize) & (self.cap - 1);
@@ -949,6 +994,21 @@ mod tests {
 
     fn unhex(s: &str) -> Vec<u8> {
         (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    /// A bomb ends at what the caller takes, whatever it is packed in, and what fits comes out as [`decode`] has it.
+    #[test]
+    fn what_a_body_becomes_is_bounded() {
+        let zeros = alloc::vec![0u8; 1 << 24];
+        let z = pixel_core::deflate::compress(&zeros).unwrap();
+        assert!(z.len() < 1 << 17, "{}", z.len());
+        assert_eq!(decode_within(&[Coding::Deflate], z.clone(), 1 << 20), Err(DecodeError::TooLarge));
+        assert_eq!(decode_within(&[Coding::Deflate], z.clone(), zeros.len() - 1), Err(DecodeError::TooLarge));
+        assert!(decode_within(&[Coding::Deflate], z.clone(), zeros.len()).unwrap() == zeros);
+        // Twice packed: the inner stage is bounded too.
+        let zz = pixel_core::deflate::compress(&z).unwrap();
+        assert_eq!(decode_within(&[Coding::Deflate, Coding::Deflate], zz, 1 << 20), Err(DecodeError::TooLarge));
+        assert_eq!(decode_within(&[Coding::Deflate], z[..z.len() / 2].to_vec(), 1 << 25).err(), decode(&[Coding::Deflate], &z[..z.len() / 2]).err());
     }
 
     fn br(hex: &str) -> Result<Vec<u8>, DecodeError> {

@@ -63,6 +63,9 @@ pixel_core = { path = "../../libs/media/pixel_core" }
 # + `GlyphSink`, BP-handlers-4). Its deps are already here (pixel_core, font_core, crypto_core / tls_core through
 # vein_ring3) or no_std (svg_core, icc_core); svg_core's Pixmap comes through pdf_core's re-export, so no second line.
 pdf_core = { path = "../../libs/web/pdf_core", default-features = false }
+# PDFRANGES (SR10656): the cipher over a network PDF that lies on the disk while it is open (spool.rs). In the ELF already, under
+# pdf_core and vein_ring3.
+crypto_core = { path = "../../libs/sys/crypto_core" }
 
 # AETHERNET (SR110): `cryptocore` is the product crypto provider under tls_core (Lumen's line). It is ON BY DEFAULT here
 # because arroyo's build_user_aether_x86 / _aarch64 pass no --features (Lumen's builds pass `--features cryptocore`):

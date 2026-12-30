@@ -86,7 +86,7 @@ pub use fetchseq::is_net_scheme;
 pub const MAX_PER_ORIGIN: usize = http_core::MAX_H1_PER_ORIGIN;
 /// Every navigation (all hops, DNS, connect, TLS, body) finishes inside this or ends `timeout`.
 pub const FETCH_MS: u64 = 30_000;
-/// The largest body read (still content-coded) and decoded; Aether's file pages stop at 1 MiB, the network at 4.
+/// The largest body read, and the most one decodes to; Aether's file pages stop at 1 MiB, the network at 4.
 pub(crate) const BODY_MAX: usize = 4 * 1024 * 1024; // PDF4KERNEL (B999): a PDF off the network too (pdf.rs CAP)
 const UA: &str = "Mozilla/5.0 (UnaOS) Aether/1";
 const ACCEPT: &str = "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8";
@@ -172,7 +172,7 @@ struct Resp {
 
 // ---- a PDF too long to hold (PDFRANGES, LEDGER SR10656) ---------------------------------------------------------
 
-/// The longest PDF taken off the network, onto the disk.
+/// The longest PDF taken off the network, onto the disk, and the most that all of them there take together (`spool::Own`).
 pub const SPOOL_MAX: u64 = 512 << 20;
 /// All of its loading ends inside this; no byte for [`FETCH_MS`] ends it sooner. (Aether answers nothing meanwhile: QUEUE
 /// PDFNETPROGRESS.)
@@ -196,6 +196,8 @@ struct Body<'a> {
     ctype: String,
     coded: bool,
     whole: bool,
+    /// How long the answer says it is.
+    said: Option<u64>,
     req: Vec<u8>,
 }
 
@@ -203,39 +205,56 @@ impl<'a> Body<'a> {
     fn new(long: &'a mut Long, status: u16, h: &Headers) -> Body<'a> {
         (long.file, long.why) = (None, None);
         let ctype = h.get("content-type").map(String::from).unwrap_or_default();
-        Body { kept: Vec::new(), long, ctype, coded: !encoding::content_codings(h).is_empty(), whole: status == 200, req: Vec::new() }
+        let said = h.get("content-length").and_then(|v| v.trim().parse().ok());
+        Body { kept: Vec::new(), long, ctype, coded: !encoding::content_codings(h).is_empty(), whole: status == 200, said, req: Vec::new() }
     }
 
     fn is_pdf(&self) -> bool {
         self.long.file.is_some() || crate::pdf::is_pdf(&self.ctype, &self.kept)
     }
 
-    fn add(&mut self, chunk: &[u8]) -> Result<(), Fail> {
+    fn add(&mut self, mut chunk: Vec<u8>) -> Result<(), Fail> {
+        if self.long.may && self.whole && self.is_pdf() {
+            // It is coming in: longer than a page may take, not for ever.
+            DEADLINE.store((now_ms() + FETCH_MS).min(self.long.began + SPOOL_MS), Ordering::Relaxed);
+        }
         let len = self.kept.len() + chunk.len();
         if self.long.file.is_none() && len <= BODY_MAX {
-            self.kept.extend_from_slice(chunk);
+            self.kept.try_reserve(chunk.len()).map_err(|_| fail("body-memory", una_abi::ENOMEM))?;
+            self.kept.extend_from_slice(&chunk);
             return Ok(());
         }
         if self.long.file.is_none() {
-            if !self.long.may || !self.whole || self.coded || !self.is_pdf() {
+            // Its first bytes say it is one, whatever its type says: no other answer goes to the disk.
+            let head = &self.kept[..self.kept.len().min(1024)];
+            if !self.long.may || !self.whole || self.coded || !head.windows(5).any(|w| w == b"%PDF-") {
                 return Err(fail("body-too-large", BODY_MAX as i64));
             }
-            self.long.file = Some(crate::pdf::Volume::spool().map_err(|e| fail("pdf-no-home", e))?);
-            let kept = core::mem::take(&mut self.kept);
-            self.write(&kept)?;
+            let said = self.said.unwrap_or(0);
+            if said > SPOOL_MAX {
+                return Err(fail("pdf-too-large", una_abi::E2BIG));
+            }
+            let f = self.long.file.insert(crate::pdf::Volume::spool().map_err(|why| fail(why, una_abi::EIO))?);
+            if said > f.most() {
+                return Err(fail("pdf-no-room", una_abi::E2BIG));
+            }
+            let mut kept = core::mem::take(&mut self.kept);
+            self.write(&mut kept)?;
         }
-        self.write(chunk)
+        self.write(&mut chunk)
     }
 
-    fn write(&mut self, b: &[u8]) -> Result<(), Fail> {
+    /// `b` is sealed where it stands, and written.
+    fn write(&mut self, b: &mut [u8]) -> Result<(), Fail> {
         let Some(f) = &mut self.long.file else { return Ok(()) };
-        if f.len + b.len() as u64 > SPOOL_MAX {
+        let len = f.len + b.len() as u64;
+        if len > SPOOL_MAX {
             return Err(fail("pdf-too-large", una_abi::E2BIG));
         }
-        f.append(b, &mut self.req).map_err(|e| fail("pdf-disk", e))?;
-        // It is coming in: longer than a page may take, not for ever.
-        DEADLINE.store((now_ms() + FETCH_MS).min(self.long.began + SPOOL_MS), Ordering::Relaxed);
-        Ok(())
+        if len > f.most() {
+            return Err(fail("pdf-no-room", una_abi::E2BIG));
+        }
+        f.append(b, &mut self.req).map_err(|e| fail("pdf-disk", e))
     }
 
     /// The body, or its failure told to the page that stands in for a PDF.
@@ -246,7 +265,9 @@ impl<'a> Body<'a> {
             self.long.why = pdf.then_some(match f.why {
                 "body-too-large" if self.coded => "net-compressed",
                 "body-too-large" => "net-too-large",
+                "body-memory" => "net-memory",
                 "pdf-too-large" => "net-over-cap",
+                "pdf-no-room" => "net-no-room",
                 "pdf-no-home" => "net-no-home",
                 "pdf-disk" => "net-disk",
                 "timeout" => "net-timeout",
@@ -266,7 +287,7 @@ fn exchange<T: VeinTransport + ?Sized>(t: &mut T, head: &[u8], said_close: bool,
     let r = loop {
         match c.read_body(&mut dec).map_err(|e| http_fail(&e)) {
             Ok(Some(chunk)) => {
-                if let Err(e) = body.add(&chunk) {
+                if let Err(e) = body.add(chunk) {
                     break Err(e);
                 }
             }
@@ -294,7 +315,7 @@ fn exchange_h2<T: VeinTransport + ?Sized>(t: &mut T, authority: &str, target: &s
     let r = loop {
         match c.read_data(id).map_err(h2_fail) {
             Ok(Some(chunk)) => {
-                if let Err(e) = body.add(&chunk) {
+                if let Err(e) = body.add(chunk) {
                     let _ = c.cancel(id);
                     break Err(e);
                 }
@@ -455,7 +476,7 @@ fn go(url: &str, may: bool) -> (Result<(Vec<u8>, Option<crate::pdf::Volume>, Str
     let mut io = Elf { tls: &mut n.tls, jar: &mut n.jar, long: Long { may, began: t0, ..Long::default() } };
     // AETHERLIB (SR193): the model sequences the hops; the values below are the ones this line always read.
     let fetchseq::Nav { cur, out, hops, last } = fetchseq::navigate(&mut io, &mut n.seq, url);
-    let Long { file, why, .. } = io.long;
+    let Long { file, mut why, .. } = io.long;
     n.ctype = out.as_ref().ok().and_then(|r| r.headers.get("content-type")).map(String::from); // PDF4KERNEL (B999)
     // Undo the content codings (gzip/deflate/br; any other is a named refusal).
     let mut coding: &[u8] = b"identity";
@@ -471,7 +492,14 @@ fn go(url: &str, may: bool) -> (Result<(Vec<u8>, Option<crate::pdf::Volume>, Str
         if codings.is_empty() {
             return Ok((r.status, r.body));
         }
-        encoding::decode(&codings, &r.body).map(|b| (r.status, b)).map_err(|e| http_fail(&http_core::Error::Decode(e)))
+        // SR10656: the one place a body is decoded in this program.
+        encoding::decode_within(&codings, r.body, BODY_MAX).map(|b| (r.status, b)).map_err(|e| {
+            let large = e == encoding::DecodeError::TooLarge;
+            if crate::pdf::is_pdf(r.headers.get("content-type").unwrap_or(""), b"") {
+                why = Some(if large { "net-compressed" } else { "net-lost" });
+            }
+            if large { fail("body-too-large", BODY_MAX as i64) } else { http_fail(&http_core::Error::Decode(e)) }
+        })
     });
     vein_ring3::net::set_tick(None);
     let ms = now_ms().saturating_sub(t0);

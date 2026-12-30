@@ -19,9 +19,11 @@
 //
 // SIZE (PDFRANGES, LEDGER SR10656). A file off a volume is read by ranges ([`Volume`], pdf_core's `Source` over SYS_PATH_READ): it
 // may be of any size, what is held of it is in the 32 MiB below. One off the network is held up to `net::BODY_MAX` (4 MiB) and
-// from there on written to the home's `.cache/aether` as it comes in, up to `net::SPOOL_MAX` (512 MiB), opened from there like
-// any other and unlinked with its page. (The server could be asked for ranges instead; not every one gives them, and each is a
-// round trip an object: QUEUE PDFNETPROGRESS.)
+// from there on written, sealed, to a file of our own as it comes in, up to `net::SPOOL_MAX` (512 MiB), opened from there like any
+// other and removed with its page or with the program: spool.rs has the rules. (The server could be asked for ranges instead; not
+// every one gives them, and each is a round trip an object: QUEUE PDFNETPROGRESS.)
+//
+// SENTENCES. Each stands in docs/dev/evidence/docsize/sentences.md with exactly when it shows; the two change together.
 //
 // NAMED DUPLICATION (PDF4-KERNEL-ONE owed): [`is_pdf`] and the stack geometry (GAP, BACKDROP, the tops, `page_at`,
 // "Page p / n") restate handlers/aether/src/pdf/mod.rs :70, :182-187, :259-266, whose file is std; they move to one
@@ -39,7 +41,7 @@
 // `:: AETHER: pdf -> PASS pages=<n> page=<p>/<n> dpi=<d> w=<px> h=<px> painted=<n> bytes=<n> ::` — page 1 rendered at
 // the fit dpi, `w`/`h` its pixmap, `painted` its non-white pixels; `PART` for `PASS`, with `lost=<pages that cannot be read>` and
 // `refused=<what>,<what>` before `bytes`, when there are any or something of page 1 was not drawn as the file asks; or `:: AETHER: pdf -> FAIL reason=<why> bytes=<n> ::`
-// (syntax, encrypted, unsupported, depth, too-large, loop, missing, inflate, password, read, no-pages, and of the network net-*), the window
+// (syntax, encrypted, unsupported, depth, too-large, memory, loop, missing, inflate, password, read, no-pages, and of the network net-*), the window
 // then showing a page that names the refusal.
 
 use alloc::boxed::Box;
@@ -79,13 +81,27 @@ pub enum Got {
 pub struct Volume {
     path: String,
     pub len: u64,
-    own: bool,
+    own: Option<crate::spool::Own>,
+    was: Option<Seen>,
 }
 
-/// Where a PDF off the network lies while it is open, below the home.
-const SPOOL_DIR: &str = "/.cache/aether";
-/// One that was left behind by a program that did not end well goes after a day.
-const SPOOL_OLD: u64 = 24 * 3600;
+/// A file of the person's as it was when it was opened.
+struct Seen {
+    path: String,
+    size: u64,
+    id: u64,
+    mtime: u64,
+}
+
+impl Seen {
+    /// It was saved anew since, or removed. (A disk that does not answer says so when it is read.)
+    fn changed(&self) -> bool {
+        match vein_ring3::files::stat(self.path.as_bytes()) {
+            Ok(s) => (s.size, s.id, s.mtime) != (self.size, self.id, self.mtime),
+            Err(e) => e == una_abi::ENOENT,
+        }
+    }
+}
 
 impl Volume {
     /// The PDF at `path`; `None`: there is none.
@@ -96,22 +112,27 @@ impl Volume {
             return None;
         }
         let s = vein_ring3::files::stat(path.as_bytes()).ok()?;
-        Some(Volume { path: String::from(path), len: s.size, own: false })
+        let was = Seen { path: String::from(path), size: s.size, id: s.id, mtime: s.mtime };
+        Some(Volume { path: String::from(path), len: s.size, own: None, was: Some(was) })
     }
 
     /// An empty file of our own, made by the first [`Volume::append`].
-    pub fn spool() -> Result<Volume, i64> {
-        static MADE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
-        let dir = crate::store::home()? + SPOOL_DIR;
-        let no = MADE.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        if no == 0 {
-            sweep(&dir);
-        }
-        Ok(Volume { path: alloc::format!("{dir}/pdf-{:x}-{no}", crate::sys::now_ms()), len: 0, own: true })
+    pub fn spool() -> Result<Volume, &'static str> {
+        let (path, own) = crate::spool::Own::new()?;
+        Ok(Volume { path, len: 0, own: Some(own), was: None })
     }
 
-    pub fn append(&mut self, b: &[u8], req: &mut Vec<u8>) -> Result<(), i64> {
+    /// How long one of our own may become.
+    pub fn most(&self) -> u64 {
+        self.own.as_ref().map_or(0, |o| o.most)
+    }
+
+    /// `b` at the end of the file; it is sealed in its place first.
+    pub fn append(&mut self, b: &mut [u8], req: &mut Vec<u8>) -> Result<(), i64> {
         use una_abi::{PATH_IO_HDR_LEN, PATH_IO_MAX};
+        if let Some(own) = &self.own {
+            own.seal(self.len, b);
+        }
         let need = PATH_IO_HDR_LEN + self.path.len() + PATH_IO_MAX;
         if req.len() < need {
             req.try_reserve_exact(need - req.len()).map_err(|_| una_abi::ENOMEM)?;
@@ -130,8 +151,8 @@ impl Volume {
 
 impl Drop for Volume {
     fn drop(&mut self) {
-        if self.own {
-            vein_ring3::files::unlink(self.path.as_bytes());
+        if let Some(own) = &self.own {
+            own.close(&self.path);
         }
     }
 }
@@ -141,18 +162,11 @@ impl pdf_core::source::Source for Volume {
         self.len
     }
     fn read_at(&self, at: u64, out: &mut [u8]) -> bool {
-        vein_ring3::files::read(vein_ring3::files::Files::Path, self.path.as_bytes(), at, out) == out.len() as i64
-    }
-}
-
-fn sweep(dir: &str) {
-    let (Ok(names), Ok(now)) = (vein_ring3::files::list_whole(dir.as_bytes(), 16 << 10), vein_ring3::sys::unix_time()) else { return };
-    for name in names.split(|&b| b == b'\n').filter_map(|n| core::str::from_utf8(n).ok()).filter(|n| n.starts_with("pdf-")) {
-        let at = alloc::format!("{dir}/{name}");
-        let old = |s: vein_ring3::files::Stat| s.flags & una_abi::STAT_HAS_MTIME != 0 && s.mtime.saturating_add(SPOOL_OLD) < now as u64;
-        if vein_ring3::files::stat(at.as_bytes()).is_ok_and(old) {
-            vein_ring3::files::unlink(at.as_bytes());
+        let ok = vein_ring3::files::read(vein_ring3::files::Files::Path, self.path.as_bytes(), at, out) == out.len() as i64;
+        if let (true, Some(own)) = (ok, &self.own) {
+            own.seal(at, out);
         }
+        ok
     }
 }
 
@@ -200,13 +214,27 @@ fn free() -> usize {
 
 /// The room there is for a document now, `held` bytes of it taken by its file.
 fn budget(held: usize) -> Budget {
-    let room = ROOM.min(free().saturating_sub(KEEP) / 2).saturating_sub(held);
+    let room = room().saturating_sub(held);
     Budget::of_live(room, BLOCK, STACK, Live { free, keep: KEEP })
 }
 
-/// A document would not get all of [`ROOM`] now: other programs, or other tabs, have it.
+/// What there is for a document now.
+fn room() -> usize {
+    ROOM.min(free().saturating_sub(KEEP) / 2)
+}
+
+/// [`room`] before any page was opened: this program's window is 64 MiB with the program in it, so it is less than [`ROOM`].
+static AT_FIRST: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// At the program's start, before the first page.
+pub fn begin() {
+    AT_FIRST.store(room(), core::sync::atomic::Ordering::Relaxed);
+    crate::spool::sweep();
+}
+
+/// A document gets less than half of what one alone got: other tabs, or other programs, have the memory.
 fn short() -> bool {
-    free().saturating_sub(KEEP) / 2 < ROOM
+    room() < AT_FIRST.load(core::sync::atomic::Ordering::Relaxed) / 2
 }
 
 /// A page as it was drawn, and what was not.
@@ -216,16 +244,29 @@ struct Drawn {
     refused: Vec<&'static str>,
     /// Nothing of it was drawn: what the page says instead.
     sorry: Option<&'static str>,
+    /// The disk did not give it: it is asked again when the page comes back to the window.
+    again: bool,
 }
 
-/// What stands on a page that cannot be shown.
-fn sorry(e: &pdf_core::Error) -> &'static str {
+impl Drawn {
+    fn none(page: usize, sorry: Option<&'static str>, why: &'static str) -> Drawn {
+        Drawn { page, pixmap: Pixmap { w: 0, h: 0, data: Vec::new() }, refused: alloc::vec![why], sorry, again: false }
+    }
+}
+
+/// What stands on a page that cannot be shown. `short`: there was little memory when it was drawn. `damaged`: the document is.
+fn sorry(e: &pdf_core::Error, short: bool, damaged: bool) -> &'static str {
     match e {
-        pdf_core::Error::TooLarge if short() => "There is not enough free memory to show this page. Closing other programs may help.",
+        pdf_core::Error::TooLarge if short => "There may be too little free memory to show this page. Closing other tabs or programs may help.",
         pdf_core::Error::TooLarge => "This page is too large or complex for Aether to show.",
+        pdf_core::Error::Read => UNREAD,
+        pdf_core::Error::Missing if damaged => "This PDF is damaged. Aether cannot find this page in it.",
         _ => "Aether cannot read this page.",
     }
 }
+
+const UNREAD: &str = "This page could not be read from the disk.";
+const CHANGED: &str = "This PDF was changed or removed after you opened it. Open it again.";
 
 /// What the page says in place of a PDF that cannot be opened.
 fn refusal(why: &str) -> String {
@@ -234,12 +275,13 @@ fn refusal(why: &str) -> String {
     String::from(match why {
         "net-over-cap" => return alloc::format!("This PDF is larger than {} MB, the most Aether opens from the network. Aether opens larger ones from a disk.", mb(crate::net::SPOOL_MAX)),
         "net-compressed" => return alloc::format!("This PDF is larger than {held} MB and the server sent it compressed. Aether opens such PDFs only up to {held} MB."),
-        "net-no-home" => return alloc::format!("This PDF is larger than {held} MB. Aether saves such PDFs in your home folder while they are open, and there is none now."),
-        "net-too-large" => return alloc::format!("The server's answer is larger than {held} MB and is not a complete PDF."),
+        "net-no-room" => return alloc::format!("Aether keeps at most {} MB of PDFs from the network at once, and this one does not fit beside those that are open. Close one of them and try again.", mb(crate::net::SPOOL_MAX)),
+        "net-no-home" => return alloc::format!("This PDF is larger than {held} MB. To open it, Aether must keep it in your home folder for a while, and nobody is signed in."),
+        "net-too-large" => "The server did not send the PDF you asked for.",
         "net-disk" => "This PDF could not be saved to the disk while it was loading. The disk may be full.",
         "net-timeout" => "This PDF took too long to load.",
-        "net-lost" => "The connection was lost while this PDF was loading.",
-        "too-large" if short() => "There is not enough free memory to open this PDF. Closing other programs may help.",
+        "net-lost" => "This PDF did not arrive completely. Try again.",
+        "memory" | "net-memory" => "There may be too little free memory to open this PDF. Closing other tabs or programs may help.",
         "too-large" => "This PDF is too large or complex for Aether to open.",
         "password" => "This PDF needs a password. Aether does not open password-protected PDFs yet.",
         "encrypted" => "This PDF uses a kind of protection that Aether does not support.",
@@ -252,6 +294,8 @@ fn refusal(why: &str) -> String {
 /// An open PDF: the document, the stack of its pages at the current fit, and the rendered pages.
 pub struct View {
     doc: Document,
+    /// The file it is read from, when that is the person's.
+    was: Option<Seen>,
     /// Each page's size in points as rendered (/CropBox, /Rotate applied — the host's `sizes`).
     sizes: Vec<(f32, f32)>,
     /// Each page's top in document px at the current fit.
@@ -269,13 +313,19 @@ pub struct View {
 impl View {
     /// Open what `got` is (pdf_core) and read its page tree; the refusal's name otherwise.
     pub fn open(got: Got, faces: Fallback<'static>) -> Result<View, &'static str> {
-        let (src, held): (Box<dyn pdf_core::source::Source>, usize) = match got {
+        let (src, held, was): (Box<dyn pdf_core::source::Source>, usize, _) = match got {
             Got::Bytes(b) => {
                 let held = b.capacity();
-                (Box::new(b), held)
+                (Box::new(b), held, None)
             }
-            Got::File(f) => (Box::new(f), 0),
+            Got::File(mut f) => {
+                let was = f.was.take();
+                (Box::new(f), 0, was)
+            }
         };
+        // Asked before: what a failed one held is free again after it.
+        let few = short();
+        let why = |e| if few && e == pdf_core::Error::TooLarge { "memory" } else { why(e) };
         let doc = Document::parse_source(src, b"", &budget(held)).map_err(why)?;
         let sizes = doc.page_sizes().map_err(why)?;
         if sizes.is_empty() {
@@ -283,7 +333,7 @@ impl View {
         }
         let mut tops = Vec::new();
         tops.try_reserve_exact(sizes.len()).map_err(|_| "too-large")?;
-        Ok(View { doc, sizes, tops, scale: 0.0, w: 0, cache: Vec::new(), faces })
+        Ok(View { doc, was, sizes, tops, scale: 0.0, w: 0, cache: Vec::new(), faces })
     }
 
     /// Stack the pages for a window `w` px wide (the widest page fills it less two gaps); the stack's height, which
@@ -351,12 +401,18 @@ impl View {
             Some(at) => at,
             None if sum.left() < self.doc.budget().page_work() => return None,
             None => {
-                let mut sink = GlyphSink::new(&self.doc, self.faces);
-                let drawn = self.doc.page(i).and_then(|p| p.render_on(&self.doc, self.dpi(), &mut sink, sum));
-                drop(sink);
-                let d = match drawn {
-                    Ok(r) => Drawn { page: i, pixmap: r.pixmap, refused: r.refused, sorry: None },
-                    Err(e) => Drawn { page: i, pixmap: Pixmap { w: 0, h: 0, data: Vec::new() }, sorry: Some(sorry(&e)), refused: alloc::vec![why(e)] },
+                let few = short();
+                let d = if self.was.as_ref().is_some_and(Seen::changed) {
+                    // What is known of the old file says nothing of the bytes of the new one.
+                    Drawn { again: true, ..Drawn::none(i, Some(CHANGED), "changed") }
+                } else {
+                    let mut sink = GlyphSink::new(&self.doc, self.faces);
+                    let drawn = self.doc.page(i).and_then(|p| p.render_on(&self.doc, self.dpi(), &mut sink, sum));
+                    drop(sink);
+                    match drawn {
+                        Ok(r) => Drawn { page: i, pixmap: r.pixmap, again: r.refused.contains(&"file not read"), refused: r.refused, sorry: None },
+                        Err(e) => Drawn { again: e == pdf_core::Error::Read, ..Drawn::none(i, Some(sorry(&e, few, self.doc.damaged())), why(e)) },
+                    }
                 };
                 sum.hold(d.pixmap.data.len());
                 self.cache.push(d);
@@ -374,7 +430,7 @@ impl View {
             return false; // not fitted yet
         }
         let (a, b) = (self.page_at(scroll as f64), self.page_at(scroll as f64 + cv.h as f64));
-        self.cache.retain(|d| d.page + 1 >= a && d.page <= b + 1);
+        self.cache.retain(|d| (d.page + 1 >= a && d.page <= b + 1) && !(d.again && !(a..=b).contains(&d.page)));
         let sum = self.frame();
         let mut waits = false;
         for i in a..=b {
@@ -488,7 +544,8 @@ pub fn take(
             let dpi = (v.dpi() + 0.5) as i64;
             let sum = v.frame();
             let lost = v.doc.pages_lost().unwrap_or(0) as i64;
-            let none = Drawn { page: 0, pixmap: Pixmap { w: 0, h: 0, data: Vec::new() }, refused: Vec::new(), sorry: None };
+            let damaged = v.doc.damaged();
+            let none = Drawn::none(0, None, "later");
             let d = v.render(0, &sum).unwrap_or(&none);
             let painted = d.pixmap.data.chunks_exact(4).filter(|p| !(p[0] == 255 && p[1] == 255 && p[2] == 255)).count();
             l.put(if d.refused.is_empty() && d.pixmap.w > 0 && lost == 0 { b"PASS pages=" } else { b"PART pages=" }).dec(pages);
@@ -496,6 +553,9 @@ pub fn take(
             l.put(b" dpi=").dec(dpi).put(b" w=").dec(d.pixmap.w as i64).put(b" h=").dec(d.pixmap.h as i64).put(b" painted=").dec(painted as i64);
             if lost > 0 {
                 l.put(b" lost=").dec(lost);
+            }
+            if damaged {
+                l.put(b" damaged=1");
             }
             for (i, what) in d.refused.iter().enumerate() {
                 l.put(if i == 0 { b" refused=" } else { b"," });
