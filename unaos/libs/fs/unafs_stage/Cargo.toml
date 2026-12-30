@@ -13,5 +13,5 @@ jobs_core = { path = "../../sys/jobs_core", default-features = false }
 type_registry_core = { path = "../../sys/type_registry_core" }
 
 [features]
-# The half that reads the host's folders and holds a volume in a file. Without it the crate is no_std.
+# The half that reads the host's folders. Without it the crate is no_std.
 std = []

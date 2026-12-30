@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-// SELFSTAGE (LEDGER SR2227): `builder card [-o <card>] [--bootlist]` lays the x86 card out of target/x86_64_esp and
+// SELFSTAGE (LEDGER SR2227): `builder card [-o <card>] [--bootlist] [--dry] [--erase-foreign-disk]` lays the x86 card out of target/x86_64_esp and
 // target/x86_64_data: p1 the boot files, p2 a UnaFS volume with the programs, the libraries, /system, the FILETYPES registry
 // and the jobs. It does what arroyo's esp_x86_unafs_card did with thirteen `cargo run`s, in its order and with its lines, and
 // starts no program: the volume is filled by unafs_stage, which tools/unafs and handlers/mica call too, and the card is laid
@@ -10,8 +10,11 @@
 // Knobs, as arroyo reads them: UNAOS_X86_UNAFS_MB, UNAOS_NETRING3 and UNAOS_LUMEN (they ask for the trust bundle),
 // UNAOS_AUTOLOCK_FIXTURE, UNAOS_WIFI_FW_PATH, UNAOS_MT7925_FW_PATH, UNAOS_KEPLER_FW_PATH, UNAOS_NVME_4K.
 //
-// After a refusal there is no card and no volume. The card goes where `-o` says; a device is used only if `-o` names it, and
-// then it gets an identity of its own (una-card, SELFFAT-TWINS). The volume is a second file beside the build's others.
+// One file is written, the card: the volume is made in its place in it, through amber_core's Window under unafs's own
+// BlockAdapter (CARDSTRAIGHT, LEDGER SR2228). What can refuse without writing is asked first and leaves the older card as it was.
+// Then the card is made as <card>.part, opened again, its volume found by its table, mounted only to read, checked by fsck, and
+// every job read back; the rename is last. After a run that stops there is no card. A device is used only if `-o` names it:
+// what una-card asks of it stands in its device.rs, and it gets an identity of its own (SELFFAT-TWINS).
 
 use std::fs;
 use std::io::{ErrorKind, Read};
@@ -19,9 +22,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crypto_core::sha2::Sha256;
-use unafs::{AttributeValue, UnaFS};
-use unafs_stage::host::{self, FileVolume};
-use unafs_stage::{Error, jobs, volume};
+use amber_core::block::Block;
+use unafs::{AttributeValue, BlockAdapter, SectorDevice, SectorError, UnaFS};
+use unafs_stage::host;
+use unafs_stage::{Error, jobs, jobs_core, volume};
 
 use crate::src_along;
 
@@ -84,6 +88,10 @@ struct Ask<'a> {
     date: Option<u64>,
     knob: &'a dyn Fn(&str) -> Option<String>,
     room: (u64, u64),
+    /// Say it and write nothing.
+    dry: bool,
+    /// A device may hold something else than a card of ours, and lose it.
+    erase_foreign: bool,
     say: &'a dyn Fn(&str),
 }
 
@@ -111,12 +119,6 @@ fn sha256_of(p: &Path) -> Res<String> {
             0 => return Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect()),
             n => h.update(&buf[..n]),
         }
-    }
-}
-fn remove(p: &Path) -> Res<()> {
-    match fs::remove_file(p) {
-        Err(e) if e.kind() != ErrorKind::NotFound => Err(io(p, e)),
-        _ => Ok(()),
     }
 }
 
@@ -157,18 +159,32 @@ fn trust(a: &Ask) -> Res<()> {
     Ok(())
 }
 
+/// A set that was asked for, read whole.
+struct Set {
+    of: &'static Firmware,
+    from: PathBuf,
+    files: Vec<Vec<u8>>,
+}
+
 impl Firmware {
-    /// The files into a folder of their own and onto the ESP; that folder, if the knob is set.
-    fn stage(&self, a: &Ask) -> Res<Option<PathBuf>> {
+    /// Its files, if the knob is set. Nothing is written.
+    fn read(&'static self, a: &Ask) -> Res<Option<Set>> {
         let Some(from) = (a.knob)(self.knob).filter(|v| !v.is_empty()) else { return Ok(None) };
         let (tag, from) = (self.tag, PathBuf::from(from));
         if !from.is_absolute() {
             return Err(format!("{tag}: {} must be absolute: {}", self.knob, from.display()));
         }
-        let (stage, esp) = (a.target.join(tag.to_lowercase()), a.target.join("x86_64_esp").join(self.esp));
-        // All are read before any is written.
         let read = |f: &str| fs::read(from.join(f)).map_err(|e| format!("{tag}: {} missing or unreadable ({e})", from.join(f).display()));
-        let files: Vec<Vec<u8>> = self.files.iter().map(|(f, _)| read(f)).collect::<Res<_>>()?;
+        let files = self.files.iter().map(|(f, _)| read(f)).collect::<Res<_>>()?;
+        Ok(Some(Set { of: self, from, files }))
+    }
+}
+
+impl Set {
+    /// Into a folder of their own, which is returned, and onto the ESP tree; with their digests beside the pins.
+    fn stage(&self, a: &Ask) -> Res<PathBuf> {
+        let (of, tag) = (self.of, self.of.tag);
+        let (stage, esp) = (a.target.join(tag.to_lowercase()), a.target.join("x86_64_esp").join(of.esp));
         match fs::remove_dir_all(&stage) {
             Err(e) if e.kind() != ErrorKind::NotFound => return Err(io(&stage, e)),
             _ => {}
@@ -176,10 +192,10 @@ impl Firmware {
         for d in [&stage, &esp] {
             fs::create_dir_all(d).map_err(|e| format!("{tag}: {}", io(d, e)))?;
         }
-        say!(a, "⚡ {tag}: {} files from {} onto the ESP at {}/ ({}; bench-only, never in-tree)", files.len(), from.display(), self.esp, self.knob);
-        let pins = fs::read_to_string(a.root.join("unaos/firmware").join(self.pins)).unwrap_or_default();
+        say!(a, "⚡ {tag}: {} files from {} onto the ESP at {}/ ({}; bench-only, never in-tree)", self.files.len(), self.from.display(), of.esp, of.knob);
+        let pins = fs::read_to_string(a.root.join("unaos/firmware").join(of.pins)).unwrap_or_default();
         let mut state = "MATCH";
-        for ((f, role), bytes) in self.files.iter().zip(&files) {
+        for ((f, role), bytes) in of.files.iter().zip(&self.files) {
             for d in [&stage, &esp] {
                 fs::write(d.join(f), bytes).map_err(|e| format!("{tag}: {}", io(&d.join(f), e)))?;
             }
@@ -192,8 +208,8 @@ impl Firmware {
                 _ => {}
             }
         }
-        say!(a, "⚡ {tag}: firmware/{} vs the staged set -> {state} (the kernel accepts only a pinned match; UNPINNED/MISMATCH read unpinned/mismatch on its wire)", self.pins);
-        Ok(Some(stage))
+        say!(a, "⚡ {tag}: firmware/{} vs the staged set -> {state} (the kernel accepts only a pinned match; UNPINNED/MISMATCH read unpinned/mismatch on its wire)", of.pins);
+        Ok(stage)
     }
 }
 
@@ -206,21 +222,42 @@ fn now() -> u64 {
     }
 }
 
-/// Files that must not outlive a refusal.
-struct Unfinished<'a>(Vec<&'a Path>);
-impl Drop for Unfinished<'_> {
-    fn drop(&mut self) {
-        self.0.iter().for_each(|p| drop(fs::remove_file(p)));
+/// amber_core's seam for a stretch of a disk, seen as the one unafs's adapter stands on.
+struct OnBlock<'a>(&'a mut dyn Block);
+
+fn told(e: amber_core::block::BlockError) -> SectorError {
+    SectorError::Io(e.to_string())
+}
+
+impl SectorDevice for OnBlock<'_> {
+    fn read_sector(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> {
+        self.0.read(lba, buf).map_err(told)
+    }
+    fn write_sector(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
+        self.0.write(lba, buf).map_err(told)
+    }
+    fn sector_count(&self) -> u64 {
+        self.0.sectors()
+    }
+    fn flush(&mut self) -> Result<(), SectorError> {
+        self.0.flush().map_err(told)
+    }
+    // A block of the volume is eight sectors: one call.
+    fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> {
+        self.0.read(lba, buf).map_err(told)
+    }
+    fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
+        self.0.write(lba, buf).map_err(told)
     }
 }
 
 /// The volume, mounted for one step, as each of the tools mounted it: what they wrote is what this writes.
-fn mount(vol: &Path) -> Res<UnaFS<FileVolume>> {
-    UnaFS::mount(FileVolume::open(vol).map_err(|e| io(vol, e))?).map_err(|e| format!("{}: {e}", vol.display()))
+fn mount(vol: &mut dyn Block) -> Res<UnaFS<BlockAdapter<OnBlock<'_>>>> {
+    UnaFS::mount(BlockAdapter::whole(OnBlock(vol))).map_err(|e| format!("the volume: {e}"))
 }
 
-/// Fill the volume at `vol`.
-fn fill(a: &Ask, vol: &Path) -> Res<()> {
+/// Fill the volume.
+fn fill(a: &Ask, vol: &mut dyn Block, jobs: &Jobs) -> Res<()> {
     let (esp, data) = (a.target.join("x86_64_esp"), a.target.join("x86_64_data"));
     // The programs and the libraries, and `system/`: the boot partition is no place for them (R94, R99).
     for (from, to) in [(esp.join("APPS"), "/apps"), (data.join("APPS"), "/apps"), (esp.join("LIB"), "/lib"), (esp.join("system"), "/system"), (data.join("system"), "/system")] {
@@ -245,88 +282,135 @@ fn fill(a: &Ask, vol: &Path) -> Res<()> {
             say!(a, "⚡ ROOTACL: {tree} owner=system");
         }
     }
-    the_jobs(a, vol).map_err(|e| format!("UNAOSVOLUME: {}", whole(e)))
+    jobs.put(a, vol).map_err(|e| format!("UNAOSVOLUME: {}", whole(e)))
 }
 
 /// Said where the source carries no evidence, which a card's does not (src_along.rs).
 const NO_PAPERS: &str = "This source has no flight papers, so the card does not say what the last flight still owed.";
 
-fn the_jobs(a: &Ask, vol: &Path) -> unafs_stage::Result<()> {
-    let root = a.root;
-    let src = jobs::Sources::read(root)?;
-    let recs = src.records()?;
-    let mut fs = mount(vol).map_err(Error::new)?;
-    jobs::populate(&mut fs, &recs)?;
-    let w = if root.join("docs/dev/evidence").is_dir() {
-        let (flight, owed) = host::owed_from_repo(root, None)?;
-        jobs::write_owed(&mut fs, &flight, &owed)?;
-        host::witness_on(root, &src, &mut fs)?
-    } else {
-        say!(a, "[jobs] {NO_PAPERS}");
-        say!(a, "[jobs] The lines that claims quote from flights were not checked, for the same reason.");
-        jobs::read_back(&src, &mut fs)?.1
-    };
-    w.failed.iter().for_each(|id| say!(a, "[jobs] verify FAILED {id}"));
-    say!(a, "[jobs] built {} volume=/jobs records={}", vol.display(), recs.len());
-    say!(a, "{}", w.line());
-    if w.identical { Ok(()) } else { Err(Error::new("the volume's export differs from the git text")) }
+/// The jobs as the source's text has them, and what is needed of the evidence.
+struct Jobs {
+    src: jobs::Sources,
+    recs: Vec<jobs_core::Record>,
+    /// The last flight and what it owed; none without evidence.
+    owed: Option<(String, Vec<String>)>,
+}
+
+impl Jobs {
+    fn read(root: &Path) -> unafs_stage::Result<Jobs> {
+        let src = jobs::Sources::read(root)?;
+        let recs = src.records()?;
+        let owed = if root.join("docs/dev/evidence").is_dir() { Some(host::owed_from_repo(root, None)?) } else { None };
+        Ok(Jobs { src, recs, owed })
+    }
+
+    fn put(&self, a: &Ask, vol: &mut dyn Block) -> unafs_stage::Result<()> {
+        let mut fs = mount(vol).map_err(Error::new)?;
+        jobs::populate(&mut fs, &self.recs)?;
+        let w = if let Some((flight, owed)) = &self.owed {
+            jobs::write_owed(&mut fs, flight, owed)?;
+            host::witness_on(a.root, &self.src, &mut fs)?
+        } else {
+            say!(a, "[jobs] {NO_PAPERS}");
+            say!(a, "[jobs] The lines that claims quote from flights were not checked, for the same reason.");
+            jobs::read_back(&self.src, &mut fs)?.1
+        };
+        w.failed.iter().for_each(|id| say!(a, "[jobs] verify FAILED {id}"));
+        say!(a, "[jobs] built volume=/jobs records={}", self.recs.len());
+        say!(a, "{}", w.line());
+        self.whole(&w)
+    }
+
+    fn whole(&self, w: &jobs::Witness) -> unafs_stage::Result<()> {
+        if w.identical && w.census.records == self.recs.len() { Ok(()) } else { Err(Error::new("the volume's export differs from the git text")) }
+    }
+}
+
+/// p2 of the finished card: its own check, and every job as the source has it.
+fn check(a: &Ask, vol: &mut dyn Block, jobs: &Jobs) -> Res<()> {
+    let mut fs = mount(vol)?;
+    let r = fs.fsck(false).map_err(|e| format!("fsck: {e}"))?;
+    if !r.is_clean() {
+        return Err(format!("fsck: the volume is not clean: {r:?}"));
+    }
+    let (back, w) = jobs::read_back(&jobs.src, &mut fs).map_err(|e| format!("the jobs: {}", whole(e)))?;
+    jobs.whole(&w).map_err(|e| format!("the jobs: {}", whole(e)))?;
+    say!(a, "⚡ CARDSTRAIGHT: the finished card was opened again: fsck clean, {} blocks in use, {} jobs read back", r.blocks_in_use, back.len());
+    Ok(())
+}
+
+/// The volume from nothing, on zeros.
+fn make(a: &Ask, vol: &mut dyn Block, mib: u64, jobs: &Jobs, staged: &[(&Firmware, PathBuf)]) -> Res<()> {
+    say!(a, "⚡ UNAFSX86: formatting the x86 UnaFS system volume ({mib} MiB)...");
+    let made = unafs::format(&mut BlockAdapter::whole(OnBlock(&mut *vol)), &unafs::FormatParams::sized_mb(mib)).map_err(|e| format!("UNAFSX86: {e}"))?;
+    say!(a, "   v{} · {} blocks · generation {} · {} free", made.version, made.blocks, made.generation, made.free_blocks);
+    fill(a, &mut *vol, jobs)?;
+    for (f, from) in staged {
+        let Some(to) = f.volume else { continue };
+        host::put_tree(&mut mount(&mut *vol)?, from, to).map_err(|e| format!("{}: {}", f.tag, whole(e)))?;
+        say!(a, "⚡ {}: target/{} onto the UnaFS root at {to}/ (bench-only, never in-tree)", f.tag, f.tag.to_lowercase());
+    }
+    Ok(())
 }
 
 fn lay(a: &Ask) -> Res<()> {
     let (esp, data) = (a.target.join("x86_64_esp"), a.target.join("x86_64_data"));
-    let device = una_card::twins::is_device(a.out);
-    let vol = a.target.join("unafs-x86.img");
-    // The old ones go first, whatever comes.
-    remove(&vol)?;
-    if !device {
-        remove(a.out)?;
-    }
+    // What can refuse without writing.
     if !esp.join("kernel.elf").is_file() {
         return Err(format!("{}: no kernel.elf there, so there is nothing to boot", esp.display()));
-    }
-    if a.bootlist {
-        for f in ["TESTS.LIST", "TESTS.HEAVY"] {
-            let from = a.root.join("unaos/fixtures").join(f);
-            if from.is_file() {
-                fs::copy(&from, esp.join(f)).map_err(|e| io(&esp.join(f), e))?;
-                say!(a, "   BOOTLIST (B817/B874): staged {f} onto target/x86_64_esp (the kernel runs it at [desktop] built; @board lines filtered there)");
-            }
-        }
     }
     let on_volume = ON_VOLUME.iter().flat_map(|n| [esp.join(n), data.join(n)]).filter(|d| d.is_dir());
     let content = on_volume.map(|d| takes_kib(&d)).sum::<Res<u64>>()? / 1024;
     let mib = volume_mib(content, (a.knob)("UNAOS_X86_UNAFS_MB").as_deref(), a.room);
     say!(a, "⚡ ROOTDISK2: UnaFS volume {mib} MiB (content {content} MiB: apps + lib + system; floor {})", a.room.1);
     trust(a)?;
+    let sets: Vec<Set> = FIRMWARE.iter().filter_map(|f| f.read(a).transpose()).collect::<Res<_>>()?;
+    let jobs = Jobs::read(a.root).map_err(|e| format!("UNAOSVOLUME: {}", whole(e)))?;
 
-    let mut unfinished = Unfinished(vec![&vol]);
-    if !device {
-        unfinished.0.push(a.out);
-    }
-    say!(a, "⚡ UNAFSX86: formatting the x86 UnaFS system volume ({mib} MiB)...");
-    let made = FileVolume::create(&vol, mib << 20).map_err(|e| io(&vol, e)).and_then(|mut v| unafs::format(&mut v, &unafs::FormatParams::sized_mb(mib)).map_err(|e| format!("UNAFSX86: {e}")))?;
-    say!(a, "   v{} · {} blocks · generation {} · {} free", made.version, made.blocks, made.generation, made.free_blocks);
-    fill(a, &vol)?;
-    for f in &FIRMWARE {
-        if let (Some(from), Some(to)) = (f.stage(a)?, f.volume) {
-            host::put_tree(&mut mount(&vol)?, &from, to).map_err(|e| format!("{}: {}", f.tag, whole(e)))?;
-            say!(a, "⚡ {}: target/{} onto the UnaFS root at {to}/ (bench-only, never in-tree)", f.tag, f.tag.to_lowercase());
+    // The build's own trees get what still goes on them; the card is not touched yet.
+    let mut staged: Vec<(&Firmware, PathBuf)> = Vec::new();
+    if a.dry {
+        sets.iter().for_each(|s| say!(a, "⚡ {}: {} files would go onto the ESP at {}/; p1 below is counted without them", s.of.tag, s.files.len(), s.of.esp));
+    } else {
+        if a.bootlist {
+            for f in ["TESTS.LIST", "TESTS.HEAVY"] {
+                let from = a.root.join("unaos/fixtures").join(f);
+                if from.is_file() {
+                    fs::copy(&from, esp.join(f)).map_err(|e| io(&esp.join(f), e))?;
+                    say!(a, "   BOOTLIST (B817/B874): staged {f} onto target/x86_64_esp (the kernel runs it at [desktop] built; @board lines filtered there)");
+                }
+            }
+        }
+        for s in &sets {
+            staged.push((s.of, s.stage(a)?));
         }
     }
+
     let lba = if (a.knob)("UNAOS_NVME_4K").is_some_and(|v| !v.is_empty()) { 4096 } else { 512 };
-    let order = una_card::Order { trees: &[esp, data], unafs: &vol, out: a.out, fat_mb: 0, skip: &ON_VOLUME.map(String::from), date: a.date, lba };
-    una_card::make(&order).map_err(|e| format!("UNAFSX86: {e}"))?.iter().for_each(|l| (a.say)(l));
+    let order = una_card::Order {
+        trees: &[esp, data],
+        p2: una_card::P2::Made { bytes: mib << 20, fill: &mut |vol| make(a, vol, mib, &jobs, &staged), check: &mut |vol| check(a, vol, &jobs) },
+        out: a.out,
+        fat_mb: 0,
+        skip: &ON_VOLUME.map(String::from),
+        date: a.date,
+        lba,
+        erase_foreign: a.erase_foreign,
+        dry: a.dry,
+    };
+    una_card::make(order).map_err(|e| format!("UNAFSX86: {e}"))?.iter().for_each(|l| (a.say)(l));
+    if a.dry {
+        return Ok(());
+    }
     say!(a, "✅ x86 CARD (UnaFS root): {}", a.out.display());
-    if !device {
+    if !una_card::twins::is_device(a.out) {
         say!(a, "   sha256: {}", sha256_of(a.out)?);
     }
     say!(a, "   p1 = ESP (FAT32, loader + kernel + firmware + EL0 fixtures; R99: no APPS/LIB/system) · p2 = UnaFS system volume ({mib} MiB: /apps /lib /system)");
-    // The card is whole; only the volume goes.
-    unfinished.0.truncate(1);
     Ok(())
 }
 
-/// `builder card [-o <card>] [--bootlist]`: true if this was that command.
+/// `builder card [-o <card>] [--bootlist] [--dry] [--erase-foreign-disk]`: true if this was that command.
 pub fn command() -> bool {
     let a: Vec<String> = std::env::args().skip(1).collect();
     if a.first().map(String::as_str) != Some("card") {
@@ -334,7 +418,7 @@ pub fn command() -> bool {
     }
     // The builder runs in unaos/builder.
     let target = Path::new("../target");
-    let (mut out, mut bootlist, mut good, mut rest) = (target.join("unaos-x86-card.img"), false, true, a[1..].iter());
+    let (mut out, mut bootlist, mut dry, mut erase_foreign, mut good, mut rest) = (target.join("unaos-x86-card.img"), false, false, false, true, a[1..].iter());
     while let Some(x) = rest.next() {
         match (x.as_str(), rest.as_slice()) {
             ("-o", [o, ..]) => {
@@ -342,18 +426,20 @@ pub fn command() -> bool {
                 rest.next();
             }
             ("--bootlist", _) => bootlist = true,
+            ("--dry", _) => dry = true,
+            (una_card::device::ERASE, _) => erase_foreign = true,
             _ => good = false,
         }
     }
     if !good {
-        eprintln!("usage: builder card [-o <card>] [--bootlist]");
+        eprintln!("usage: builder card [-o <card>] [--bootlist] [--dry] [--erase-foreign-disk]");
         std::process::exit(2);
     }
     let root = Path::new("../..");
     unafs::clock::set_clock_hook(now);
-    let done = src_along::commit_time(root).and_then(|t| lay(&Ask { root, target, out: &out, bootlist, date: Some(t), knob: &|k| std::env::var(k).ok(), room: ROOM, say: &|l| println!("{l}") }));
+    let done = src_along::commit_time(root).and_then(|t| lay(&Ask { root, target, out: &out, bootlist, date: Some(t), knob: &|k| std::env::var(k).ok(), room: ROOM, dry, erase_foreign, say: &|l| println!("{l}") }));
     if let Err(e) = done {
-        eprintln!("❌ {e} — no card image");
+        eprintln!("❌ {e} — no new card");
         std::process::exit(1);
     }
     true

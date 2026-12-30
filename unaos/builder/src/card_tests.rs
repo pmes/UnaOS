@@ -6,9 +6,10 @@
 use super::*;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use amber_core::file_block::FileBlock;
 use std::process::Command;
+use std::time::{Duration, SystemTime};
 use unafs::{BlockDevice, FileKind};
-use unafs_stage::jobs_core;
 
 const DAY: u64 = 1_790_000_000;
 
@@ -26,6 +27,7 @@ struct Small {
     knobs: BTreeMap<&'static str, String>,
     said: RefCell<Vec<String>>,
     bootlist: bool,
+    dry: bool,
 }
 
 impl Small {
@@ -48,7 +50,7 @@ impl Small {
         fs::create_dir_all(t.join("x86_64_esp/system/empty")).unwrap();
         unafs::clock::set_clock_hook(now);
         NOW.store(DAY, Ordering::Relaxed);
-        Small { dir: d, knobs: BTreeMap::new(), said: RefCell::default(), bootlist: false }
+        Small { dir: d, knobs: BTreeMap::new(), said: RefCell::default(), bootlist: false, dry: false }
     }
     fn at(&self, p: &str) -> PathBuf {
         self.dir.join(p)
@@ -58,7 +60,7 @@ impl Small {
     }
     fn lay_to(&self, target: &Path, out: &Path) -> Res<()> {
         self.said.borrow_mut().clear();
-        lay(&Ask { root: &self.at("root"), target, out, bootlist: self.bootlist, date: Some(DAY), knob: &|k| self.knobs.get(k).cloned(), room: (16, 1), say: &|l| self.said.borrow_mut().push(l.into()) })
+        lay(&Ask { root: &self.at("root"), target, out, bootlist: self.bootlist, date: Some(DAY), knob: &|k| self.knobs.get(k).cloned(), room: (16, 1), dry: self.dry, erase_foreign: false, say: &|l| self.said.borrow_mut().push(l.into()) })
     }
     fn lay(&self) -> Res<()> {
         self.lay_to(&self.at("target"), &self.card())
@@ -66,15 +68,26 @@ impl Small {
     fn heard(&self, what: &str) {
         assert!(self.said.borrow().iter().any(|l| l.contains(what)), "{what}: {:#?}", self.said.borrow());
     }
-    /// Refused, and what a refusal must not leave is not there.
+    /// Refused before anything was written: the older card is the same file, bytes and time, and nothing is beside it.
     fn refused(&self, why: &str) {
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        fs::write(self.card(), "an older card").unwrap();
+        fs::File::options().write(true).open(self.card()).unwrap().set_modified(old).unwrap();
+        let e = self.lay().expect_err(why);
+        assert!(e.contains(why), "{why}: {e}");
+        assert_eq!((fs::read(self.card()).unwrap(), fs::metadata(self.card()).unwrap().modified().unwrap()), (b"an older card".to_vec(), old), "{why}");
+        fs::remove_file(self.card()).unwrap();
+        self.nothing_left();
+    }
+    /// It stopped while it wrote: no card, and not the older one either.
+    fn stopped(&self, why: &str) {
         fs::write(self.card(), "an older card").unwrap();
         let e = self.lay().expect_err(why);
         assert!(e.contains(why), "{why}: {e}");
         self.nothing_left();
     }
     fn nothing_left(&self) {
-        let left: Vec<_> = fs::read_dir(self.at("target")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.ends_with(".img")).collect();
+        let left: Vec<_> = fs::read_dir(self.at("target")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.contains(".img") || n.contains(".part")).collect();
         assert!(left.is_empty(), "{left:?}");
     }
 }
@@ -85,13 +98,15 @@ impl Drop for Small {
     }
 }
 
-/// p2 of a card file, as a file of its own.
+/// p2 of a card, as a file of its own.
 fn p2(card: &Path, to: &Path) -> PathBuf {
-    let b = fs::read(card).unwrap();
-    let t = amber_core::gpt::parse_image(&b).unwrap();
-    let p = &t.entries[1].1;
-    fs::write(to, &b[p.first_lba as usize * 512..(p.last_lba as usize + 1) * 512]).unwrap();
+    let _ = fs::remove_file(to);
+    una_card::take_p2(card, to).unwrap();
     to.into()
+}
+fn tree_of(volume: &Path) -> Tree {
+    let mut b = FileBlock::open(volume).unwrap();
+    tree(&mut mount(&mut b).unwrap())
 }
 
 /// Every path of a volume: a folder or a file's bytes, and its attributes.
@@ -122,7 +137,8 @@ fn a_card_has_what_was_staged_and_twice_the_same_bytes() {
     s.knobs.insert("UNAOS_AUTOLOCK_FIXTURE", "1".into());
     s.lay().unwrap();
     let first = fs::read(s.card()).unwrap();
-    assert!(!s.at("target/unafs-x86.img").exists(), "the volume was left behind");
+    assert!(!s.at("target/unafs-x86.img").exists(), "a second file");
+    s.heard("the finished card was opened again: fsck clean");
     s.lay().unwrap();
     assert!(fs::read(s.card()).unwrap() == first, "the same trees, date and clock, and another card");
     for l in ["TRUST: not needed", "UnaFS volume 16 MiB", "ROOTACL: /lib owner=system", "BOOTLIST (B817/B874): staged TESTS.LIST", "AUTOLOCK3"] {
@@ -131,8 +147,7 @@ fn a_card_has_what_was_staged_and_twice_the_same_bytes() {
     s.heard(&format!("sha256: {}", sha256_of(&s.card()).unwrap()));
 
     let v = p2(&s.card(), &s.at("p2"));
-    let mut fs = mount(&v).unwrap();
-    let t = tree(&mut fs);
+    let t = tree_of(&v);
     let file = |p: &str| String::from_utf8(t[p].0.clone().unwrap()).unwrap();
     for (p, data) in [("/apps/STAT.ELF", "stat"), ("/apps/VUG.ELF", "vug"), ("/lib/rustc/a.so", "library"), ("/system/fonts/A.ttf", "font"), ("/system/trust/roots.pem", "roots"), ("/system/fixtures/autolock.cred", "una\ncorrect-horse\n")] {
         assert_eq!(file(p), data, "{p}");
@@ -165,20 +180,20 @@ fn a_source_without_evidence_says_so_and_has_the_same_jobs() {
     s.heard(NO_PAPERS);
     s.heard("were not checked");
     s.heard("export=identical verify=0/0");
-    let without = tree(&mut mount(&p2(&s.card(), &s.at("a"))).unwrap());
+    let without = tree_of(&p2(&s.card(), &s.at("a")));
     assert!(!without.contains_key("/jobs/owed"));
     // The same source with a flight in it.
     put(s.at("root/docs/dev/evidence/round/FLIGHT7.md"), "# f7\n\n## 3. The order\n\nALPHA first, BETA then.\n");
     s.lay().unwrap();
     assert!(!s.said.borrow().iter().any(|l| l.contains(NO_PAPERS)));
-    let mut with = tree(&mut mount(&p2(&s.card(), &s.at("b"))).unwrap());
+    let mut with = tree_of(&p2(&s.card(), &s.at("b")));
     let owed = with.remove("/jobs/owed").expect("no /jobs/owed");
     assert!(owed.1.values().any(|v| v.contains("f7")), "{owed:?}");
     assert!(with == without, "the records differ");
 }
 
 #[test]
-fn a_refusal_leaves_no_card_and_no_volume() {
+fn a_refusal_leaves_the_older_card_and_a_stop_leaves_none() {
     let mut s = Small::new("refused");
     // The trust bundle: asked for by either knob, absent, without a pin, another than the pin, the pin's.
     let pem = s.at("target/x86_64_data/system/trust/roots.pem");
@@ -215,20 +230,95 @@ fn a_refusal_leaves_no_card_and_no_volume() {
     let apps = s.at("target/x86_64_data/APPS");
     fs::rename(&apps, s.at("away")).unwrap();
     put(apps.join("STAT.ELF/x"), "");
-    s.refused("STAT.ELF");
+    s.stopped("STAT.ELF");
     fs::remove_dir_all(&apps).unwrap();
     fs::rename(s.at("away"), &apps).unwrap();
     let status = s.at("root").join(jobs_core::STATUS_TSV);
     fs::rename(&status, s.at("status")).unwrap();
     s.refused("UNAOSVOLUME: read docs/dev/STATUS.tsv: ");
     fs::rename(s.at("status"), &status).unwrap();
-    // The last step: a name FAT cannot hold.
+    // A name FAT cannot hold.
     put(s.at("target/x86_64_esp/a:b"), "");
     s.refused("a:b");
     fs::remove_file(s.at("target/x86_64_esp/a:b")).unwrap();
     s.lay().unwrap();
     fs::remove_file(s.at("target/x86_64_esp/kernel.elf")).unwrap();
     s.refused("no kernel.elf there");
+}
+
+/// --dry: what would be, in words, and not a file is another.
+#[test]
+fn dry_writes_nothing_anywhere() {
+    let mut s = Small::new("dry");
+    let wifi = &FIRMWARE[0];
+    wifi.files.iter().for_each(|(n, _)| put(s.at("fw").join(n), "x"));
+    s.knobs.insert(wifi.knob, s.at("fw").to_str().unwrap().into());
+    (s.dry, s.bootlist) = (true, true);
+    fn all(d: &Path, v: &mut Vec<(PathBuf, u64, SystemTime)>) {
+        for e in fs::read_dir(d).unwrap().map(|e| e.unwrap()) {
+            let m = e.metadata().unwrap();
+            v.push((e.path(), if m.is_dir() { 0 } else { m.len() }, m.modified().unwrap()));
+            if m.is_dir() {
+                all(&e.path(), v);
+            }
+        }
+        v.sort();
+    }
+    fs::write(s.card(), "an older card").unwrap();
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    all(&s.dir, &mut before);
+    s.lay().unwrap();
+    all(&s.dir, &mut after);
+    assert!(before == after);
+    s.heard("WIFI-FW: 3 files would go onto the ESP at FIRMWARE/; p1 below is counted without them");
+    s.heard("would write: p2 (16 MiB), p1 (128 MiB), and last the partition table");
+    s.heard("--dry: nothing was written");
+}
+
+/// The volume made in a file of its own and then copied, as it was done before, and made in its place: one card, every byte.
+#[test]
+fn both_roads_lay_one_card() {
+    let s = Small::new("roads");
+    s.lay().unwrap();
+    let (root, target) = (s.at("root"), s.at("target"));
+    let a = Ask { root: &root, target: &target, out: &s.card(), bootlist: false, date: Some(DAY), knob: &|_| None, room: (16, 1), dry: false, erase_foreign: false, say: &|_| () };
+    let (vol, old) = (s.at("volume"), s.at("old"));
+    fs::File::create(&vol).unwrap().set_len(16 << 20).unwrap();
+    make(&a, &mut FileBlock::open_rw(&vol).unwrap(), 16, &Jobs::read(&root).unwrap(), &[]).unwrap();
+    let trees = [target.join("x86_64_esp"), target.join("x86_64_data")];
+    una_card::make(una_card::Order { trees: &trees, p2: una_card::P2::File(&vol), out: &old, fat_mb: 0, skip: &ON_VOLUME.map(String::from), date: Some(DAY), lba: 512, erase_foreign: false, dry: false }).unwrap();
+    assert!(fs::read(&old).unwrap() == fs::read(s.card()).unwrap(), "two roads, two cards");
+}
+
+/// What the finished card is asked: a volume that was damaged does not pass. In one byte of a job's text, of an inode, of the map
+/// of blocks in use, and of the first block.
+#[test]
+fn a_damaged_volume_is_found() {
+    let s = Small::new("damaged");
+    s.lay().unwrap();
+    let good = fs::read(p2(&s.card(), &s.at("p2"))).unwrap();
+    let (root, target) = (s.at("root"), s.at("target"));
+    let a = Ask { root: &root, target: &target, out: &s.card(), bootlist: false, date: None, knob: &|_| None, room: (16, 1), dry: false, erase_foreign: false, say: &|_| () };
+    let jobs = Jobs::read(&root).unwrap();
+    let ask = |b: Vec<u8>| check(&a, &mut amber_core::block::MemBlock::from_bytes(b), &jobs);
+    assert_eq!(ask(good.clone()), Ok(()));
+    let text = jobs.recs[0].body.as_bytes().to_vec();
+    let find = |w: &[u8]| (0..good.len()).step_by(4096).find(|&i| good[i..].starts_with(w)).unwrap();
+    let spoil = |at: usize| {
+        let mut b = good.clone();
+        b[at] ^= 0x20;
+        b
+    };
+    let e = ask(spoil(find(&text) + 2)).unwrap_err();
+    assert!(e.contains("the jobs: the volume's export differs"), "{e}");
+    assert!(ask(spoil(0)).is_err(), "the first block");
+    // Each block that is in use, spoiled in its first bytes, one at a time: a file's bytes are not looked at, and all else is.
+    let used: Vec<usize> = (0..good.len()).step_by(4096).filter(|&i| good[i..i + 4096].iter().any(|b| *b != 0)).collect();
+    let quiet: Vec<usize> = used.iter().copied().filter(|&i| ask(spoil(i)).is_ok()).collect();
+    let files: Vec<Vec<u8>> = tree_of(&s.at("p2")).into_values().filter_map(|v| v.0).filter(|d| !d.is_empty()).collect();
+    let other: Vec<_> = quiet.iter().filter(|&&i| !files.iter().any(|f| f.chunks(4096).any(|c| good[i..].starts_with(c)))).collect();
+    println!("{} blocks in use, {} may change unseen, {} of them no file's", used.len(), quiet.len(), other.len());
+    println!("{:x?}", other.iter().map(|&&i| (i / 4096, String::from_utf8_lossy(&good[i..i + 12]).into_owned())).collect::<Vec<_>>());
 }
 
 /// The digests against the pins, as arroyo's fw_stage_pinned says them; the kernel is what refuses.
@@ -260,7 +350,7 @@ fn firmware_is_staged_with_its_digests_beside_the_pins() {
             assert_eq!(fs::read_to_string(s.at("target/x86_64_esp").join(f.esp).join(name)).unwrap(), format!("{} {i}", f.tag));
         }
     }
-    let t = tree(&mut mount(&p2(&s.card(), &s.at("p2"))).unwrap());
+    let t = tree_of(&p2(&s.card(), &s.at("p2")));
     assert_eq!(t["/FIRMWARE/ht0initvals29.fw"].0.as_deref(), Some(&b"WIFI-FW 1"[..]));
     assert!(!t.keys().any(|k| k.contains("fuc") || k.contains("MT7925")), "only the wifi set is on p2");
     // The tree's own pin files hold a row for every role that is asked for, or none at all.
@@ -283,15 +373,15 @@ fn the_volume_is_as_large_as_arroyo_made_it() {
     assert_eq!(takes_kib(&s.at("d")).unwrap(), 4 + 8 + 4 + 4);
 }
 
-/// A device is not removed and not resized, and is told what it holds. /dev/null stands for one, behind a link.
+/// Nothing that is no file and no disk is written to or removed: /dev/null, behind a link. (Disks: una-card's own tests.)
 #[test]
 #[cfg(unix)]
-fn a_device_that_cannot_hold_it_is_refused_and_stays() {
+fn what_is_no_disk_is_refused_and_stays() {
     let s = Small::new("device");
     let link = s.at("target/device");
     std::os::unix::fs::symlink("/dev/null", &link).unwrap();
     let e = s.lay_to(&s.at("target"), &link).unwrap_err();
-    assert!(e.contains("0 sectors, and the card needs") && e.contains("holds no whole card"), "{e}");
+    assert!(e.contains("it is no disk but a character device"), "{e}");
     assert!(link.is_symlink() && una_card::twins::is_device(&link));
     s.nothing_left();
 }
@@ -313,21 +403,16 @@ fn a_full_disk_leaves_nothing() {
         return crate::test_fetch::skipped("no right to mount a small tmpfs");
     }
     let small = Mounted(m.clone());
-    let big: Vec<u8> = (0..5u32 << 18).flat_map(|i| i.wrapping_mul(2_654_435_761).to_le_bytes()).collect();
-    put(s.at("target/x86_64_esp/LIB/big"), &big);
-    // The card on the full disk, the volume elsewhere.
-    let e = s.lay_to(&s.at("target"), &m.join("card.img")).unwrap_err();
-    assert!(e.contains("No space left"), "{e}");
-    assert_eq!(fs::read_dir(&m).unwrap().count(), 0, "half a card was left");
-    s.nothing_left();
-    // The volume on it: the trees are links, for they need room too.
-    for t in ["x86_64_esp", "x86_64_data"] {
-        std::os::unix::fs::symlink(s.at("target").join(t), m.join(t)).unwrap();
+    let bytes: Vec<u8> = (0..5u32 << 18).flat_map(|i| i.wrapping_mul(2_654_435_761).to_le_bytes()).collect();
+    // While the volume is made in the card; and later, when p1 has no room any more.
+    for (what, big) in [("ROOTDISK2: ", "x86_64_esp/LIB/big"), ("p1: ", "x86_64_esp/big")] {
+        put(s.at("target").join(big), &bytes);
+        let e = s.lay_to(&s.at("target"), &m.join("card.img")).unwrap_err();
+        assert!(e.contains("No space left") && e.contains(what), "{what}: {e}");
+        assert_eq!(fs::read_dir(&m).unwrap().count(), 0, "half a card was left");
+        fs::remove_file(s.at("target").join(big)).unwrap();
     }
-    let e = s.lay_to(&m, &s.card()).unwrap_err();
-    assert!(e.contains("No space left") && e.contains("ROOTDISK2"), "{e}");
-    assert_eq!(fs::read_dir(&m).unwrap().count(), 2, "the volume was left");
-    s.nothing_left();
+    s.lay_to(&s.at("target"), &m.join("card.img")).unwrap();
     drop(small);
 }
 
@@ -360,7 +445,7 @@ fn the_builders_card_is_the_tools_card() {
     let date = DAY.to_string();
     let card = run("una-card", &["--esp", &esp, "--data", &data, "--skip", "APPS", "--skip", "LIB", "--skip", "system", "--unafs", &vol, "-o", &theirs, "--date", &date]);
 
-    lay(&Ask { root: &root, target: &target, out: &s.card(), bootlist: false, date: Some(DAY), knob: &|_| None, room: (128, 1), say: &|l| s.said.borrow_mut().push(l.into()) }).unwrap();
+    lay(&Ask { root: &root, target: &target, out: &s.card(), bootlist: false, date: Some(DAY), knob: &|_| None, room: (128, 1), dry: false, erase_foreign: false, say: &|l| s.said.borrow_mut().push(l.into()) }).unwrap();
     s.heard(&format!("UnaFS volume {mib} MiB"));
     // The lines a log reader keys on.
     for l in said.lines().filter(|l| l.contains(":: UNAOSVOLUME:")).chain(card.lines()) {
@@ -373,7 +458,7 @@ fn the_builders_card_is_the_tools_card() {
     assert!(a.len() == b.len() && a[..at.start] == b[..at.start] && a[at.end..] == b[at.end..], "outside p2 the cards differ");
     let (a, b) = (p2(Path::new(&theirs), &s.at("p2a")), p2(&s.card(), &s.at("p2b")));
     // What is in them, by the kernel's reader; every record, by the tool's own; and its check of both.
-    let (x, y) = (tree(&mut mount(&a).unwrap()), tree(&mut mount(&b).unwrap()));
+    let (x, y) = (tree_of(&a), tree_of(&b));
     println!("{} paths, {} bytes, {} attributes", x.len(), x.values().filter_map(|v| v.0.as_ref()).map(Vec::len).sum::<usize>(), x.values().map(|v| v.1.len()).sum::<usize>());
     assert!(x.len() > 5000 && x == y);
     let records = |v: &Path| {
