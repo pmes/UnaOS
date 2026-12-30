@@ -1762,14 +1762,21 @@ impl Inner {
     }
 }
 
+/// The work an `<image>`'s raster is charged before the caller's decoder sees it, so the most the decoder may do: some fifty units
+/// a pixel, its bytes, and what the smallest costs (tables, a block of input).
+pub fn picture_work(data: &[u8]) -> Option<u64> {
+    let (w, h) = crate::image::raster_size(data)?;
+    Some((w as u64).saturating_mul(h as u64).saturating_mul(60).saturating_add((data.len() as u64).saturating_mul(24)).saturating_add(120_000))
+}
+
 /// Weighed by the size its header names before the caller's decoder sees it. `None`: not a picture of a kind we know.
 pub(crate) fn raster_image(dec: crate::ImageDecoder, data: &[u8], m: &Rc<Meter>) -> Option<Inner> {
     let (w, h) = crate::image::raster_size(data).filter(|&(w, h)| w > 0 && h > 0)?;
     let grey = Inner { pix: None, size: (w as f64, h as f64), k: 1.0 };
-    // The decoder's own work is some fifty units a pixel; its planes and the picture live together for a moment. What does not
+    // The decoder's planes and the picture live together for a moment. What does not
     // fit is not asked of the meter, which would call the whole drawing refused: it is one grey box in it.
     let n = (w as u64).saturating_mul(h as u64);
-    let work = n.saturating_mul(60).saturating_add((data.len() as u64).saturating_mul(cost::TEXT));
+    let work = picture_work(data)?;
     let fits = usize::try_from(n).ok().and_then(|n| n.checked_mul(12)).is_some_and(|n| m.has(n));
     if WHOLE_ONLY && !fits || work > m.left() / 8 * 7 || !m.spend(work) {
         return Some(grey);

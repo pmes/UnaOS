@@ -256,7 +256,7 @@ fn a_picture_inside_is_never_nothing() {
             format!("<image x='50' y='50' width='40' height='30' href='data:image/png;base64,{url}'/>"),
             format!("<filter id='f' x='0' y='0' width='1' height='1'><feImage x='50' y='50' width='40' height='30' href='data:image/png;base64,{url}'/></filter><rect width='200' height='150' filter='url(#f)'/>"),
         ] {
-            let (stop, pix) = held(name, &fixtures::picture(&(s + "<rect width='20' height='20' fill='lime'/>")), SMALL, 4 << 20);
+            let (stop, pix) = held(name, &fixtures::picture(&(s + "<rect width='20' height='20' fill='lime'/>")), Budget { work: 1 << 33, ..SMALL }, 4 << 20);
             let pix = pix.unwrap();
             let at = |x: usize, y: usize| pix.data[(y * pix.w + x) * 4];
             assert_eq!(stop, None, "{name}");

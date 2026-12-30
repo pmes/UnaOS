@@ -571,8 +571,8 @@ fn jpeg_pix(data: &[u8], said: (usize, usize), shown: (f64, f64), masked: bool, 
     if denom > 1 {
         *size = Some((full.0 as f64 / denom as f64, full.1 as f64 / denom as f64));
     }
-    let bytes = img.rgba.len();
-    m.keep(Pixmap { w: img.width as usize, h: img.height as usize, data: img.rgba }, bytes).ok_or(TOO_LARGE)
+    let bytes = img.data.len();
+    m.keep(img, bytes).ok_or(TOO_LARGE)
 }
 
 /// THE one call of the JPEG decoder: the picture within `spare` bytes and what is left of the work, the 1/`denom` it is made at,
@@ -580,7 +580,7 @@ fn jpeg_pix(data: &[u8], said: (usize, usize), shown: (f64, f64), masked: bool, 
 ///
 /// Until then a picture whose full size does not fit is read at a half, a quarter or an eighth of it, the scans are counted here
 /// (each may go over every block again for a dozen bytes), and a progressive one whose coefficients do not fit is a grey box.
-fn jpeg_at(data: &[u8], (w, h): (usize, usize), _shown: (f64, f64), spare: u64, m: &Rc<Meter>) -> Result<(pixel_core::Image, u32, (u32, u32)), &'static str> {
+fn jpeg_at(data: &[u8], (w, h): (usize, usize), _shown: (f64, f64), spare: u64, m: &Rc<Meter>) -> Result<(Pixmap, u32, (u32, u32)), &'static str> {
     use pixel_core::jpeg::{ScaleLimits, decode_scaled};
     m.spend_n(data.len(), JPEG_BYTE).then_some(()).ok_or(TOO_LARGE)?;
     let scans = data.windows(2).filter(|b| *b == [0xFF, 0xDA]).count() as u64;
@@ -599,7 +599,7 @@ fn jpeg_at(data: &[u8], (w, h): (usize, usize), _shown: (f64, f64), spare: u64, 
                 // The coefficients went by the file's size, not the scaled one's.
                 pay(m, w as usize, h as usize, JPEG_PIXEL).ok_or(TOO_LARGE)?;
                 m.spend(w as u64 * h as u64 * (s.denom as u64).pow(2) * scans * JPEG_SCAN).then_some(()).ok_or(TOO_LARGE)?;
-                return Ok((s.image, s.denom, (w * s.denom, h * s.denom)));
+                return Ok((Pixmap { w: w as usize, h: h as usize, data: s.image.rgba }, s.denom, (w * s.denom, h * s.denom)));
             }
             Err(pixel_core::Error::TooLarge) => {}
             Err(_) => return Err("DCTDecode"),

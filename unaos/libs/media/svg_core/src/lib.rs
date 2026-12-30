@@ -55,6 +55,7 @@ pub use budget::{Budget, Meter, Stop};
 pub use fonts::FontSet;
 pub use geom::{Par, Rect, Transform};
 pub use raster::Pixmap;
+pub use render::picture_work;
 
 /// A raster image handed back by the caller's decoder (straight RGBA).
 #[derive(Clone, Debug, PartialEq, Eq)]
