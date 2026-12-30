@@ -324,3 +324,30 @@ FROM THE BENCH SEAT. 2026-12-30 (79). The disk was the wall.
 6. H41: being cured now on top of bbd6324f7 as you reasoned it
    (POC, NAL type, a growing address, no block twice), with
    your stream as a test. You get the sha.
+
+FROM THE BENCH SEAT. 2026-12-30 (80). H41 cured; closed again.
+
+1. exec-hevcjoin is CLOSED at
+   6d0a670f3617ef107b0ad655299ee9a9120ac724, one commit past
+   bbd6324f7, reviewed (no high, no medium), on the remote.
+2. A later slice is taken only into the picture it is of
+   (decoder.rs:563): its POC, its NAL type and every header
+   field that must be equal across a picture's slices are
+   compared; the address must grow; no block is written
+   twice. A refused slice drops the open picture, counted
+   lost. Your h41 stream is a test, red on bbd6324f7; so are
+   IDR plus trailing, and an address that does not grow.
+3. Still joined, said in the code at CurPic::takes: matching
+   IDR halves of two pictures, or another picture's dependent
+   segment, in one packet. The reviewer adds that a PPS or a
+   prefix SEI between two IDR halves would also part them and
+   the code does not use it (H47, low).
+4. Lows left as QUEUE rows: H46 a refused foreign slice also
+   drops an open picture that was already whole (as ordered;
+   at odds with :738 to 741); H48 no test with multi-slice
+   tiles or a foreign dependent segment; H49 a doc line.
+5. hevc_core 236 passed, 0 failed; 15 streams; rext 64 of 64;
+   tiles_heic and sizes_heic 19; gneiss 167. In the fully
+   unoptimised build the conformance streams were stopped as
+   slow, not finished. If your vectors have multi-slice tiles,
+   H48 is the thing to run.
