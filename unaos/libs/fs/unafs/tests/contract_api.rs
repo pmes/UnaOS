@@ -94,6 +94,8 @@ const CLASSES: &[(&str, Class)] = &[
     ("flush_settled", Accessor),
     ("flush_held", Accessor),
     ("mount_instance", Accessor),
+    ("change_of", Accessor), // KEPTPAGES (SR10795)
+    ("view_number", Accessor),
     ("root_write_in_doubt", Accessor),
     ("ram_clean", Accessor),
     ("free::grow", Lifecycle),
@@ -159,12 +161,14 @@ const CLASSES: &[(&str, Class)] = &[
     ("read_inode", Read),
     ("read_data", Read),
     ("ls", Read),
+    ("ls_visit", Read),
     ("resolve_path", Read),
     ("get_attribute", Read),
     ("snapshot_index", Read),
     ("open_snapshot", Read),
     ("reclaim_queue", Read),
     ("query", Read),
+    ("query_limited", Read),
     ("query_inodes", Read),
     ("catalog_record", Read),
     ("path_of", Read),
@@ -188,7 +192,7 @@ const CLASSES: &[(&str, Class)] = &[
 
 /// Pinned counts per class: a change here is a deliberate classification, never an accident.
 const PINNED: &[(Class, usize)] =
-    &[(Mutate, 42), (Read, 29), (Accessor, 28), (Config, 8), (Lifecycle, 14), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
+    &[(Mutate, 42), (Read, 31), (Accessor, 30), (Config, 8), (Lifecycle, 14), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
 
 /// UNAFSCONTRACT3 (SR10250): names that must not exist on the type — an instance-level doubt or resolve could hand a
 /// caller another commit's fate as its own (D1); `last_commit` was SR10246's.
@@ -1085,6 +1089,15 @@ fn reads(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, ReadOp)> {
         ("snapshot_index", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.snapshot_index()))),
         ("open_snapshot", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.open_snapshot(1).map(|v| v.generation())))),
         ("reclaim_queue", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.reclaim_queue()))),
+        ("query_limited", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.query_limited("owner == \"alice\"", 9)))),
+        ("ls_visit", Box::new(move |fs: &mut UnaFS<Dev>| {
+            let mut seen = Vec::new();
+            let r = fs.ls_visit(root, |n, k| {
+                seen.push((n.to_string(), k));
+                true
+            });
+            format!("{r:?} {seen:?}")
+        })),
         ("query", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.query("owner == \"alice\"")))),
         ("query_inodes", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.query_inodes("owner == \"alice\"")))),
         ("catalog_record", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.catalog_record()))),

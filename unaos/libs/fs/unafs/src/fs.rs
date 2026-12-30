@@ -469,6 +469,15 @@ struct LoadedState {
     grow_lag: bool,
 }
 
+/// The most changed inodes numbered one by one; past it the whole view gets a new number.
+const CHANGES_MOST: usize = 16384;
+
+/// A number no change of any mount has had since boot.
+fn next_change() -> u64 {
+    static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed)
+}
+
 pub struct UnaFS<D: BlockDevice> {
     /// UNAFSCONTRACT3 (SR10250): crate-private — read through [`device`](Self::device) (`&`), taken by
     /// [`into_device`](Self::into_device); no shipped build has a mutable route to it (the crate's own tests use
@@ -554,6 +563,10 @@ pub struct UnaFS<D: BlockDevice> {
     unwinds: u64,
     /// UNAFSWRITE2 (rmbp-ledger B844): [`hold_fresh`](Self::hold_fresh) is on — `write_fresh` keeps its blocks in RAM.
     fresh_hold: bool,
+    /// KEPTPAGES (SR10795): inode id -> the number of its last change in this view ([`change_of`](Self::change_of)).
+    changes: BTreeMap<u64, u64>,
+    /// The number of the whole tree itself.
+    tree_no: u64,
     /// UNAFSWRITE2 (B844): the held blocks (block, bytes), newest copy per block. Every read of a write_fresh-class block
     /// looks here first ([`read_held`]); a commit writes them before its barrier, a [`stage`](Self::stage) copies them
     /// into its capture; cleared where a commit LANDS (`commit_flip`) and by `txn_unwind`.
@@ -1396,6 +1409,8 @@ impl<D: BlockDevice> UnaFS<D> {
             superblock,
             refmap,
             imap: alloc::vec![0u64; 1], // id 0 reserved/invalid
+            changes: BTreeMap::new(),
+            tree_no: next_change(),
             root: RootRecord {
                 generation: 0,
                 imap_block: 0,
@@ -1600,6 +1615,8 @@ impl<D: BlockDevice> UnaFS<D> {
             superblock,
             refmap: loaded.refmap,
             imap: loaded.imap,
+            changes: BTreeMap::new(),
+            tree_no: next_change(),
             root: loaded.root,
             active_slot: loaded.active_slot,
             imap_tree: loaded.imap_tree,
@@ -1989,6 +2006,7 @@ impl<D: BlockDevice> UnaFS<D> {
         self.root = loaded.root;
         self.active_slot = loaded.active_slot;
         self.imap = loaded.imap;
+        self.new_view();
         self.imap_undo.clear();
         self.imap_tree = loaded.imap_tree;
         self.refmap = loaded.refmap;
@@ -2070,8 +2088,32 @@ impl<D: BlockDevice> UnaFS<D> {
         self.imap_tree.block_total() + self.refmap.tree().block_total()
     }
 
-    /// Mark the inode-map leaf holding `id` dirty.
+    /// KEPTPAGES (SR10795): the number of the last change to inode `id`, and whether an open transaction holds changes (of
+    /// this file or another) that have not landed. Every change of a file (create, write, truncate, stamp, attribute, rename, delete), by whatever writer, is a
+    /// change of its inode-map entry, and [`imap_touch`](Self::imap_touch) numbers it there. A number is never given twice in
+    /// a boot, over all mounts: whoever keeps bytes of the file under a number read in the same hold, with `false` beside it,
+    /// has the bytes the file has for as long as the answer is that number.
+    pub fn change_of(&self, id: u64) -> (u64, bool) {
+        (self.changes.get(&id).copied().unwrap_or(self.tree_no), self.has_staged())
+    }
+
+    /// The number this instance's whole tree was taken under: another number, and nothing kept of any file or name stands.
+    pub fn view_number(&self) -> u64 {
+        self.tree_no
+    }
+
+    /// The inode map was replaced whole.
+    fn new_view(&mut self) {
+        self.changes.clear();
+        self.tree_no = next_change();
+    }
+
+    /// Mark the inode-map leaf holding `id` dirty, and number the change.
     fn imap_touch(&mut self, id: u64) {
+        if self.changes.len() >= CHANGES_MOST {
+            self.new_view();
+        }
+        self.changes.insert(id, next_change());
         self.imap_tree.dirty.insert(id / IMAP_ENTRIES_PER_LEAF);
     }
 
@@ -4373,6 +4415,7 @@ impl<D: BlockDevice> UnaFS<D> {
     ) -> Result<(), FileSystemError> {
         use crate::codec::{Decode, DecodeErrorKind, Reader, MAX_RECORD_BYTES};
         const PIECE: u64 = 64 * 1024;
+        self.read_gate()?; // as `ls`: the committed tree only
         let bc = self.superblock.block_count;
         let inode = Self::read_inode_via(&mut self.device, &self.fresh_held, bc, &self.imap, inode_id)?;
         if inode.kind != FileKind::Directory {
@@ -5790,6 +5833,7 @@ impl<D: BlockDevice> UnaFS<D> {
         self.root = loaded.root;
         self.active_slot = loaded.active_slot;
         self.imap = loaded.imap;
+        self.new_view();
         self.imap_undo.clear();
         self.imap_tree = loaded.imap_tree;
         self.refmap = loaded.refmap.carrying(&self.refmap);
@@ -5950,6 +5994,7 @@ impl<D: BlockDevice> UnaFS<D> {
             return;
         }
         self.imap.truncate(self.root.next_inode as usize);
+        self.new_view();
         for (id, old) in core::mem::take(&mut self.imap_undo) {
             if let (false, Some(e)) = (landed, self.imap.get_mut(id as usize)) {
                 *e = old;

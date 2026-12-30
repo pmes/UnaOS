@@ -63,6 +63,8 @@ pub mod meta; // SELFBUILD7 (SR10796): utimensat, linkat, statfs, getrandom
 pub mod pages; // SELFBUILD7 (SR10795): mapped files' pages, kept between runs
 pub mod cost; // SELFBUILD7 (SR10795): where a program's time goes
 pub mod calls; // SELFBUILD7 (SR10792): the last file calls that failed
+#[cfg(feature = "witness")]
+pub mod keptpages; // SELFBUILD7 (SR10795): `tests keptpages`
 pub mod selfbuild7; // SELFBUILD7 (SR10794): `tests selfbuild7`
 pub mod filewait; // LNXZEROPAGE (SR10336): a page's file reads, and `tests filewait`
 
@@ -674,6 +676,8 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     f("selfbuild5", selfbuild5::selftest);
     f("selfbuild6", selfbuild6::selftest);
     f("selfbuild7", selfbuild7::selftest);
+    #[cfg(feature = "witness")]
+    f("keptpages", keptpages::selftest);
 }
 
 // ---- LINUXABI3 M5: syscall trace + "which syscall is it stuck in" ----

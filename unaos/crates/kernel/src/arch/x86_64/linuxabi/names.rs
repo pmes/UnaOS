@@ -20,7 +20,7 @@ pub type Seen = Result<(bool, u64, u64), i64>;
 const MOST: usize = 4096;
 
 struct Names {
-    root: u64,
+    root: (u64, u64),
     who: String,
     seen: BTreeMap<String, Seen>,
     runs: BTreeMap<String, bool>,
@@ -28,7 +28,7 @@ struct Names {
 
 impl Names {
     /// Start again for `root` and `who` unless this is still theirs.
-    fn turn(&mut self, root: u64, who: &str) {
+    fn turn(&mut self, root: (u64, u64), who: &str) {
         if self.root != root || self.who != who || self.seen.len() + self.runs.len() >= MOST {
             self.seen.clear();
             self.runs.clear();
@@ -38,7 +38,7 @@ impl Names {
     }
 }
 
-static NAMES: crate::sync::Mutex<Names> = crate::sync::Mutex::new(Names { root: 0, who: String::new(), seen: BTreeMap::new(), runs: BTreeMap::new() });
+static NAMES: crate::sync::Mutex<Names> = crate::sync::Mutex::new(Names { root: (0, 0), who: String::new(), seen: BTreeMap::new(), runs: BTreeMap::new() });
 pub static HITS: AtomicU64 = AtomicU64::new(0);
 
 fn names<R>(f: impl FnOnce(&mut Names) -> R) -> R {
@@ -65,7 +65,7 @@ pub fn of(path: &str, who: &str, ask: impl FnOnce() -> Seen) -> Seen {
     s
 }
 
-fn native(path: &str) -> bool {
+pub fn native(path: &str) -> bool {
     crate::fs::bootdisk::live_table().volume_name(path).is_ok_and(|v| v == "native")
 }
 

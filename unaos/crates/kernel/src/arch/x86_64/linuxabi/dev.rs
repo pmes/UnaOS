@@ -77,7 +77,15 @@ fn runs(path: &str, who: &str) -> bool {
 /// Wall clock minus time since boot, ms, latched so that the wall clock never steps back by a fraction of a second.
 static AHEAD: AtomicI64 = AtomicI64::new(0);
 
+/// `tests keptpages`: the clock as one whose lock another task holds.
+#[cfg(feature = "witness")]
+pub static HELD: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 fn ahead() -> i64 {
+    #[cfg(feature = "witness")]
+    if HELD.load(Relaxed) {
+        return AHEAD.load(Relaxed);
+    }
     let Some(unix) = crate::clock::try_unix_now() else { return AHEAD.load(Relaxed) };
     // `unix` is whole seconds: this is short of the truth by less than one, so the largest seen is the nearest.
     let seen = (unix * 1000) as i64 - crate::arch::ms() as i64;

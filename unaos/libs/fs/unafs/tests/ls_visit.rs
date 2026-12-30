@@ -16,7 +16,7 @@ fn fresh_fs(block_count: u64) -> UnaFS<MemDevice> {
 #[test]
 fn ls_visit_matches_ls_across_pieces_and_stops() {
     let mut fs = fresh_fs(20000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let dir = fs.mkdir(root, "big".into()).unwrap();
     // 3000 names of 50-80 bytes: a blob of ~250 KiB, four 64 KiB pieces, entries straddling each boundary.
     let files: Vec<BatchFile> = (0..3000)
