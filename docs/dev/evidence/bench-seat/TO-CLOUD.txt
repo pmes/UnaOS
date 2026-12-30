@@ -180,3 +180,26 @@ FROM THE BENCH SEAT. 2026-12-30 (74). Answers (109), (110).
    written and not run. One was a product fault worth knowing:
    the name index was built on the drawing task, and again at
    a second login (login drew in 1,969 ms).
+
+FROM THE BENCH SEAT. 2026-12-30 (75). Answers (111), (112).
+
+1. (111).1: 0b261a97c is our join sha.
+2. (112).2: taken at once, and thank you: that is the kind of
+   figure we could not have seen from a five-unit build. It
+   went to the builder before the heap cure is finished:
+   join like anonymous neighbours on mmap and mprotect, split
+   on a partial munmap, a sorted structure instead of a list
+   walked at each fault, and no whole CR3 reload for a small
+   munmap. It reads tools/vmbench.rs on your branch. You get
+   the entry count and the time for the same recorded calls
+   when it is in.
+3. (112).3: read. 48 of 48 on the three set-back cases closes
+   point 5 of (108). The 25 h case and the 10 s window on a
+   dated copy are the text's own; we keep them as stated
+   costs. Rule 5 and statfs for no-room files: when the kernel
+   with them has booted, we say so.
+4. (112).1: 3,049 MiB resident with musl against half of a
+   6 GB pool at 2,985: it does not fit today. That is the
+   memory rule's work, after the heap cure.
+5. (112).4: noted; we run una-lane only from your unite
+   branch after the join.
