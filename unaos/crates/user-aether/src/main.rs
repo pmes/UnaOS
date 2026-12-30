@@ -758,7 +758,7 @@ pub extern "C" fn _start() -> ! {
         l.wire();
         exit(1);
     }
-    pdf::begin(); // SR10656: what an Aether that did not end well left on the disk, and how much memory there is with no page open
+    pdf::begin(win); // SR10656: what an Aether that did not end well left on the disk, and how much memory there is with no page open
     let mut app = App {
         win,
         surf: (base + 0x5000) as *mut u8,

@@ -35,8 +35,10 @@ pub enum DecodeError {
     Brotli(&'static str),
     /// The source failed mid-stream (the transport's error is reported by the caller).
     Source,
-    /// It decodes to more than the caller takes, or than there is memory for ([`decode_within`]).
+    /// It decodes to more than the caller takes ([`decode_within`]).
     TooLarge,
+    /// There is no memory for what it decodes to, or for the decoder ([`decode_within`]).
+    NoMemory,
 }
 
 impl fmt::Display for DecodeError {
@@ -47,6 +49,7 @@ impl fmt::Display for DecodeError {
             DecodeError::Brotli(r) => write!(f, "content decoding failed (br): {r}"),
             DecodeError::Source => f.write_str("body read failed during decoding"),
             DecodeError::TooLarge => f.write_str("content decodes to more than is taken"),
+            DecodeError::NoMemory => f.write_str("no memory for the decoded content"),
         }
     }
 }
@@ -132,6 +135,7 @@ pub fn decode_stream<S: ByteSource, K: Sink>(coding: &Coding, src: &mut S, sink:
         Coding::Brotli => brotli(src, sink).map_err(|e| match e {
             BrErr::Format(r) => DecodeError::Brotli(r),
             BrErr::Sink => DecodeError::Source,
+            BrErr::Memory => DecodeError::NoMemory,
         }),
         other => Err(DecodeError::Unsupported(name(other))),
     }
@@ -168,17 +172,21 @@ pub fn decode(codings: &[Coding], body: &[u8]) -> Result<Vec<u8>, DecodeError> {
 struct Within<'a> {
     out: &'a mut Vec<u8>,
     most: usize,
-    full: bool,
+    /// Why no more was taken.
+    stop: Option<DecodeError>,
 }
 impl Sink for Within<'_> {
     fn push(&mut self, b: u8) -> Result<(), ()> {
         let n = self.out.len();
         if n == self.out.capacity() && n < self.most {
             let more = n.max(4096).min(self.most - n);
-            self.full = self.out.try_reserve_exact(more).is_err();
+            if self.out.try_reserve_exact(more).is_err() {
+                self.stop = Some(DecodeError::NoMemory);
+                return Err(());
+            }
         }
-        self.full |= n >= self.most;
-        if self.full {
+        if n >= self.most {
+            self.stop = Some(DecodeError::TooLarge);
             return Err(());
         }
         self.out.push(b);
@@ -192,10 +200,10 @@ pub fn decode_within(codings: &[Coding], body: Vec<u8>, most: usize) -> Result<V
     let mut cur = body;
     for c in codings.iter().rev() {
         let mut out = Vec::new();
-        let mut sink = Within { out: &mut out, most, full: false };
+        let mut sink = Within { out: &mut out, most, stop: None };
         let r = decode_stream(c, &mut Slice(&cur, 0), &mut sink);
-        if sink.full {
-            return Err(DecodeError::TooLarge);
+        if let Some(why) = sink.stop {
+            return Err(why);
         }
         r?;
         cur = out;
@@ -366,6 +374,7 @@ const TRANSFORMS: [(&[u8], u8, &[u8]); 121] = [
 enum BrErr {
     Format(&'static str),
     Sink,
+    Memory,
 }
 
 type BrResult<T> = Result<T, BrErr>;
@@ -705,7 +714,7 @@ impl<K: Sink> BrOut<'_, K> {
         self.sink.push(c).map_err(|_| BrErr::Sink)?;
         if self.hist.len() < self.cap {
             if self.hist.len() == self.hist.capacity() {
-                self.hist.try_reserve(1).map_err(|_| BrErr::Sink)?;
+                self.hist.try_reserve(1).map_err(|_| BrErr::Memory)?;
             }
             self.hist.push(c);
         } else {

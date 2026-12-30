@@ -15,8 +15,9 @@
 //! Request layout: una-abi's SELFDIAG PATH_IO block, parsed by `pathauth_core::parse_request` (x86's rules: a read
 //! carries no data and no flag but LIST; `/` is a path only for a listing). Reads open AS THE CALLER before a byte
 //! moves (`open_read`); a listing is `list_as`; TRUNC truncates IN PLACE (an unlink + create would drop the file's
-//! owner and `grants:` rows); UNLINK is the flag alone; RENAME is `vfs::ring3_rename`. Wire, every write:
-//! `[pathwrite] path=<p> principal=<who> flags=<f> off=<o> bytes=<n> -> ok=<n>|errno=<e>`.
+//! owner and `grants:` rows); UNLINK is the flag alone; RENAME is `vfs::ring3_rename`. Wire:
+//! `[pathwrite] path=<p> principal=<who> flags=<f> off=<o> bytes=<n> -> ok=<n>|errno=<e>`, for the first write of a file (`off` 0) and
+//! each that is refused.
 
 use alloc::vec::Vec;
 
@@ -39,7 +40,11 @@ pub fn fulfil(nr: u64, inb: &[u8], caller: &str, cap: usize) -> Result<(Vec<u8>,
     }
     let r = write_as(q.path, q.flags, q.off, q.data, caller);
     if r >= 0 {
-        serial_println!("[pathwrite] path={} principal={} flags={:#x} off={} bytes={} -> ok={}", q.path, caller, q.flags, q.off, q.data.len(), r);
+        // PDFRANGES (SR10656): a file is named once, at its beginning, not again for each 32 KiB after it (a long one is thousands of
+        // writes, and a line on a real port some 10 ms).
+        if q.off == 0 {
+            serial_println!("[pathwrite] path={} principal={} flags={:#x} off={} bytes={} -> ok={}", q.path, caller, q.flags, q.off, q.data.len(), r);
+        }
         Ok((Vec::new(), r))
     } else {
         serial_println!("[pathwrite] path={} principal={} flags={:#x} off={} bytes={} -> errno={}", q.path, caller, q.flags, q.off, q.data.len(), r);

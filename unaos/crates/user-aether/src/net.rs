@@ -494,11 +494,15 @@ fn go(url: &str, may: bool) -> (Result<(Vec<u8>, Option<crate::pdf::Volume>, Str
         }
         // SR10656: the one place a body is decoded in this program.
         encoding::decode_within(&codings, r.body, BODY_MAX).map(|b| (r.status, b)).map_err(|e| {
-            let large = e == encoding::DecodeError::TooLarge;
+            let (said, f) = match e {
+                encoding::DecodeError::TooLarge => ("net-compressed", fail("body-too-large", BODY_MAX as i64)),
+                encoding::DecodeError::NoMemory => ("net-memory", fail("body-memory", una_abi::ENOMEM)),
+                e => ("net-lost", http_fail(&http_core::Error::Decode(e))),
+            };
             if crate::pdf::is_pdf(r.headers.get("content-type").unwrap_or(""), b"") {
-                why = Some(if large { "net-compressed" } else { "net-lost" });
+                why = Some(said);
             }
-            if large { fail("body-too-large", BODY_MAX as i64) } else { http_fail(&http_core::Error::Decode(e)) }
+            f
         })
     });
     vein_ring3::net::set_tick(None);

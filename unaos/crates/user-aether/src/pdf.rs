@@ -94,11 +94,15 @@ struct Seen {
 }
 
 impl Seen {
-    /// It was saved anew since, or removed. (A disk that does not answer says so when it is read.)
-    fn changed(&self) -> bool {
+    /// Why its pages cannot be read any more, and the word for the wire: it was saved anew since, it is gone, or its disk is. (One
+    /// that is there and does not answer says so when it is read.)
+    fn changed(&self) -> Option<(&'static str, &'static str)> {
         match vein_ring3::files::stat(self.path.as_bytes()) {
-            Ok(s) => (s.size, s.id, s.mtime) != (self.size, self.id, self.mtime),
-            Err(e) => e == una_abi::ENOENT,
+            Ok(s) => ((s.size, s.id, s.mtime) != (self.size, self.id, self.mtime)).then_some((CHANGED, "changed")),
+            Err(una_abi::ENOENT) => Some((REMOVED, "removed")),
+            // A volume that was taken out: the kernel says so for every name on it until it is back.
+            Err(una_abi::ENODEV) => Some((NO_DISK, "no-disk")),
+            Err(_) => None,
         }
     }
 }
@@ -144,6 +148,9 @@ impl Volume {
                 n if n < 0 => return Err(n),
                 _ => return Err(una_abi::EIO),
             }
+        }
+        if let Some(own) = &mut self.own {
+            own.grown(&self.path, self.len);
         }
         Ok(())
     }
@@ -227,9 +234,9 @@ fn room() -> usize {
 static AT_FIRST: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
 /// At the program's start, before the first page.
-pub fn begin() {
+pub fn begin(win: i64) {
     AT_FIRST.store(room(), core::sync::atomic::Ordering::Relaxed);
-    crate::spool::sweep();
+    crate::spool::begin(win);
 }
 
 /// A document gets less than half of what one alone got: other tabs, or other programs, have the memory.
@@ -259,14 +266,17 @@ fn sorry(e: &pdf_core::Error, short: bool, damaged: bool) -> &'static str {
     match e {
         pdf_core::Error::TooLarge if short => "There may be too little free memory to show this page. Closing other tabs or programs may help.",
         pdf_core::Error::TooLarge => "This page is too large or complex for Aether to show.",
-        pdf_core::Error::Read => UNREAD,
         pdf_core::Error::Missing if damaged => "This PDF is damaged. Aether cannot find this page in it.",
         _ => "Aether cannot read this page.",
     }
 }
 
 const UNREAD: &str = "This page could not be read from the disk.";
-const CHANGED: &str = "This PDF was changed or removed after you opened it. Open it again.";
+/// The same of a file of our own: the person never put it on a disk.
+const UNREAD_OWN: &str = "Aether could not read back its copy of this PDF. Load it again.";
+const CHANGED: &str = "This PDF was changed after you opened it. Open it again.";
+const REMOVED: &str = "This PDF was moved or removed after you opened it.";
+const NO_DISK: &str = "The disk that this PDF is on is no longer there.";
 
 /// What the page says in place of a PDF that cannot be opened.
 fn refusal(why: &str) -> String {
@@ -276,7 +286,7 @@ fn refusal(why: &str) -> String {
         "net-over-cap" => return alloc::format!("This PDF is larger than {} MB, the most Aether opens from the network. Aether opens larger ones from a disk.", mb(crate::net::SPOOL_MAX)),
         "net-compressed" => return alloc::format!("This PDF is larger than {held} MB and the server sent it compressed. Aether opens such PDFs only up to {held} MB."),
         "net-no-room" => return alloc::format!("Aether keeps at most {} MB of PDFs from the network at once, and this one does not fit beside those that are open. Close one of them and try again.", mb(crate::net::SPOOL_MAX)),
-        "net-no-home" => return alloc::format!("This PDF is larger than {held} MB. To open it, Aether must keep it in your home folder for a while, and nobody is signed in."),
+        "net-no-home" => return alloc::format!("This PDF is larger than {held} MB. To open it, Aether must keep it in your home folder for a while, and this session has none."),
         "net-too-large" => "The server did not send the PDF you asked for.",
         "net-disk" => "This PDF could not be saved to the disk while it was loading. The disk may be full.",
         "net-timeout" => "This PDF took too long to load.",
@@ -287,6 +297,7 @@ fn refusal(why: &str) -> String {
         "encrypted" => "This PDF uses a kind of protection that Aether does not support.",
         "no-pages" => "This PDF has no pages.",
         "read" => "This PDF could not be read from the disk.",
+        "read-own" => UNREAD_OWN,
         _ => "Aether cannot read this PDF. It may be damaged.",
     })
 }
@@ -313,6 +324,7 @@ pub struct View {
 impl View {
     /// Open what `got` is (pdf_core) and read its page tree; the refusal's name otherwise.
     pub fn open(got: Got, faces: Fallback<'static>) -> Result<View, &'static str> {
+        let own = matches!(&got, Got::File(f) if f.own.is_some());
         let (src, held, was): (Box<dyn pdf_core::source::Source>, usize, _) = match got {
             Got::Bytes(b) => {
                 let held = b.capacity();
@@ -325,7 +337,11 @@ impl View {
         };
         // Asked before: what a failed one held is free again after it.
         let few = short();
-        let why = |e| if few && e == pdf_core::Error::TooLarge { "memory" } else { why(e) };
+        let why = |e| match e {
+            pdf_core::Error::TooLarge if few => "memory",
+            pdf_core::Error::Read if own => "read-own",
+            e => why(e),
+        };
         let doc = Document::parse_source(src, b"", &budget(held)).map_err(why)?;
         let sizes = doc.page_sizes().map_err(why)?;
         if sizes.is_empty() {
@@ -402,16 +418,17 @@ impl View {
             None if sum.left() < self.doc.budget().page_work() => return None,
             None => {
                 let few = short();
-                let d = if self.was.as_ref().is_some_and(Seen::changed) {
+                let d = if let Some((s, word)) = self.was.as_ref().and_then(Seen::changed) {
                     // What is known of the old file says nothing of the bytes of the new one.
-                    Drawn { again: true, ..Drawn::none(i, Some(CHANGED), "changed") }
+                    Drawn { again: true, ..Drawn::none(i, Some(s), word) }
                 } else {
                     let mut sink = GlyphSink::new(&self.doc, self.faces);
                     let drawn = self.doc.page(i).and_then(|p| p.render_on(&self.doc, self.dpi(), &mut sink, sum));
                     drop(sink);
                     match drawn {
                         Ok(r) => Drawn { page: i, pixmap: r.pixmap, again: r.refused.contains(&"file not read"), refused: r.refused, sorry: None },
-                        Err(e) => Drawn { again: e == pdf_core::Error::Read, ..Drawn::none(i, Some(sorry(&e, few, self.doc.damaged())), why(e)) },
+                        Err(e @ pdf_core::Error::Read) => Drawn { again: true, ..Drawn::none(i, Some(if self.was.is_some() { UNREAD } else { UNREAD_OWN }), why(e)) },
+                        Err(e) => Drawn::none(i, Some(sorry(&e, few, self.doc.damaged())), why(e)),
                     }
                 };
                 sum.hold(d.pixmap.data.len());
