@@ -217,4 +217,4 @@ pub fn only(file: &[u8], section: &str) -> Res<Vec<u8>> {
 
 #[cfg(test)]
 #[path = "elf_out_tests.rs"]
-mod tests;
+pub(crate) mod tests;

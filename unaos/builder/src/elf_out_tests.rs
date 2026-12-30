@@ -13,7 +13,7 @@ fn run(program: &Path, args: &[&str]) -> Option<Vec<u8>> {
 }
 
 /// The folder of the toolchain's LLVM tools.
-fn tools() -> Option<PathBuf> {
+pub(crate) fn tools() -> Option<PathBuf> {
     let say = |a: &[&str]| run(Path::new("rustc"), a).map(|o| String::from_utf8(o).unwrap());
     let host = say(&["-vV"])?.lines().find_map(|l| l.strip_prefix("host: ").map(String::from))?;
     Some(PathBuf::from(say(&["--print", "sysroot"])?.trim()).join("lib/rustlib").join(host).join("bin")).filter(|b| b.join("llvm-objcopy").is_file())
