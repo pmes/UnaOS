@@ -14,7 +14,7 @@ bandy = { path = "../../../../libs/bandy", optional = true }
 # Pure-Rust no_std float math for the query engine's cosine similarity. Used
 # unconditionally (std builds too) so host and kernel score along ONE code
 # path and results stay bit-identical.
-libm = { version = "0.2", default-features = false }
+math_core = { path = "../../sys/math_core" } # SR2197: libm 0.2.16's bits with no build script
 anyhow = { version = "1.0.104", optional = true }
 # VOLKEY (rmbp-ledger B684): the key slot's arithmetic (Argon2id, HKDF-SHA256, ChaCha20-Poly1305) is
 # CRYPTOCORE's — no_std, zero dependencies, already linked by the kernel. No features: the slot reserves the
@@ -37,3 +37,5 @@ std = [
 # GATE-ATTRKEYS (B452): host-only pin of this core's mirrored keys to `una_abi::attr_keys` (dev-dep; the release shape stays dependency-free).
 [dev-dependencies]
 una-abi = { path = "../../../crates/una-abi" }
+# tests/query_kats.rs says its score with libm's own root.
+libm = { version = "0.2", default-features = false }

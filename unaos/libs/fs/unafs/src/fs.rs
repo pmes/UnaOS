@@ -3604,7 +3604,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// Semantic query engine (F4, B302): parse, gather index candidates,
     /// verify every candidate against the inode's real values, and name each
     /// hit by its path. no_std-capable: the similarity path routes its
-    /// floating-point `sqrt` through `libm`, so kernel (`no_std`) and host
+    /// floating-point `sqrt` through `math_core`, so kernel (`no_std`) and host
     /// (`std`) builds score along the same code path. Hits are in ascending
     /// inode-id order.
     pub fn query(&mut self, query_str: &str) -> Result<Vec<QueryHit>, FileSystemError> {
@@ -3836,10 +3836,10 @@ impl<D: BlockDevice> BandyMember for UnaFS<D> {
 
 /// Cosine similarity between two `f32` vectors.
 ///
-/// The square roots go through [`libm::sqrtf`] on every build — `std` and
+/// The square roots go through [`math_core::sqrtf`] on every build — `std` and
 /// `no_std` alike — so there is exactly ONE scoring path: a query answered by
 /// the kernel over a mounted volume and the same query answered by a host
-/// tool produce bit-identical scores. (`libm::sqrtf` is correctly rounded per
+/// tool produce bit-identical scores. (`math_core::sqrtf` is correctly rounded per
 /// IEEE 754, matching `f32::sqrt` on hosts; `tests/query_kats.rs` pins both
 /// facts with golden vectors.)
 ///
@@ -3849,8 +3849,8 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
         return 0.0;
     }
     let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
-    let mag_a: f32 = libm::sqrtf(a.iter().map(|x| x * x).sum::<f32>());
-    let mag_b: f32 = libm::sqrtf(b.iter().map(|x| x * x).sum::<f32>());
+    let mag_a: f32 = math_core::sqrtf(a.iter().map(|x| x * x).sum::<f32>());
+    let mag_b: f32 = math_core::sqrtf(b.iter().map(|x| x * x).sum::<f32>());
     if mag_a == 0.0 || mag_b == 0.0 {
         return 0.0;
     }

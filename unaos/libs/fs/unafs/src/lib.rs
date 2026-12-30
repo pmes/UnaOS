@@ -25,7 +25,7 @@
 //! the [`codec`] serialization seam, the [`storage::BlockDevice`] trait, the
 //! in-memory [`storage::MemDevice`], and the semantic query engine
 //! ([`Query`] parsing, [`UnaFS::query`], and [`cosine_similarity`] — FP `sqrt`
-//! routed through `libm`) compile without `std`. The host-native backends —
+//! routed through `math_core`) compile without `std`. The host-native backends —
 //! the `FileDevice` file backend, the [`io`] memory-map reader, and the bandy
 //! event bus — live behind the default-on `std` feature.
 
