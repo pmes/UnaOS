@@ -14,7 +14,7 @@
 //! | [`header`]        | §6.2 uncompressed header, §6.3 compressed header, Annex B index   |
 //! | [`probs`]         | §10.5 defaults, §8.4 backward adaptation                          |
 //! | [`modeinfo`]      | §6.4 mode info + §9.3 contexts, §6.4.22 MV prediction             |
-//! | [`budget`]        | what one decoder may hold (LEDGER SR10633)                        |
+//! | [`budget`]        | what one decoder may hold and do (LEDGER SR10633)                 |
 //! | [`decoder`]       | §8 frame decode: refs, tiles, partitions, tokens, reconstruction  |
 //! | [`intra`]         | §8.5.1 intra prediction                                           |
 //! | [`inter`]         | §8.5.2 inter prediction, reference scaling, 8-tap filters         |
@@ -47,6 +47,8 @@ extern crate std;
 
 pub mod bits;
 pub mod bool_decoder;
+#[allow(dead_code)]
+#[path = "../../vp8_core/src/budget.rs"]
 pub mod budget;
 pub mod consts;
 pub mod decoder;
@@ -54,6 +56,7 @@ pub mod frame;
 pub mod header;
 pub mod inter;
 pub mod intra;
+pub mod limits;
 pub mod loopfilter;
 pub mod modeinfo;
 pub mod probs;
@@ -71,10 +74,25 @@ pub enum Error {
     Unsupported(&'static str),
 }
 
+impl From<Refused> for Error {
+    fn from(r: Refused) -> Error {
+        Error::Unsupported(r.words())
+    }
+}
+
 impl Error {
-    /// The stream is in order and asks more than its caller's [`Budget`].
+    /// Whether the frame was refused for what it would take, not for what it says, and by which limit. (It rides in
+    /// [`Error::Unsupported`] so that a caller's whole match still holds.)
+    pub fn refusal(&self) -> Option<Refused> {
+        match self {
+            Error::Unsupported(s) => Refused::of(s),
+            _ => None,
+        }
+    }
+
+    /// The frame was refused by the caller's [`Budget`].
     pub fn over_budget(&self) -> bool {
-        *self == Error::Unsupported(budget::OVER_BUDGET)
+        self.refusal().is_some_and(|r| r != Refused::Memory)
     }
 }
 
@@ -83,7 +101,10 @@ impl core::fmt::Display for Error {
         match self {
             Error::Truncated => f.write_str("vp9: truncated"),
             Error::Invalid(s) => write!(f, "vp9: invalid ({s})"),
-            Error::Unsupported(s) => write!(f, "vp9: unsupported ({s})"),
+            Error::Unsupported(s) => match self.refusal() {
+                Some(r) => write!(f, "vp9: {}", r.words()),
+                None => write!(f, "vp9: unsupported ({s})"),
+            },
         }
     }
 }
@@ -93,7 +114,7 @@ impl std::error::Error for Error {}
 
 pub type Result<T> = core::result::Result<T, Error>;
 
-pub use budget::Budget;
+pub use budget::{Budget, Refused};
 pub use decoder::Decoder;
 pub use header::superframe_frames;
 
@@ -117,11 +138,11 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub fn from_buf(b: &frame::FrameBuf) -> Result<Frame> {
+    pub fn from_buf(b: &frame::FrameBuf, m: &budget::Meter) -> Result<Frame> {
         let crop = |p: usize| -> Result<Vec<u16>> {
             let (w, h) = b.plane_size(p);
             let pl = &b.planes[p];
-            let mut v = budget::with_room(w * h)?;
+            let mut v = m.room(w * h)?;
             for r in 0..h {
                 v.extend_from_slice(&pl.data[r * pl.stride..r * pl.stride + w]);
             }

@@ -10,7 +10,8 @@
 //! decoder, a chunk presents at most one picture — its last frame, when that frame is shown.
 
 use crate::bool_decoder::BoolDecoder;
-use crate::budget::{self, Budget, filled, with_room};
+use crate::budget::{Budget, Meter};
+use crate::limits;
 use crate::consts::*;
 use crate::frame::{FrameBuf, Mv, MvRef};
 use crate::header::{self, CompressedHeader, FrameHeader, HeaderState, Segmentation};
@@ -44,7 +45,7 @@ pub struct Decoder {
     intra_only: bool,
     started: bool,
     counts: Box<Counts>,
-    budget: Budget,
+    meter: Meter,
 }
 
 impl Default for Decoder {
@@ -59,10 +60,10 @@ impl Decoder {
         Self::with_budget(Budget::DEFAULT)
     }
 
-    /// A decoder that never holds more than `budget`: a frame that would is [`Error::over_budget`].
+    /// A decoder that never holds more than `budget` nor does more work a call: a frame that would is [`Error::over_budget`].
     pub fn with_budget(budget: Budget) -> Decoder {
         Decoder {
-            budget,
+            meter: Meter::new(budget),
             hs: HeaderState::default(),
             refs: Default::default(),
             contexts: Box::new([FrameContext::default(), FrameContext::default(), FrameContext::default(), FrameContext::default()]),
@@ -80,32 +81,63 @@ impl Decoder {
         }
     }
 
-    /// Forget every reference (after a seek; the next chunk must start with a key frame).
+    /// Forget every reference (after a seek; the next chunk must start with a key frame). The budget stays, and so does its
+    /// having run out of work.
     pub fn reset(&mut self) {
-        *self = Decoder::with_budget(self.budget);
+        let meter = core::mem::take(&mut self.meter);
+        *self = Decoder { meter, ..Decoder::new() };
+    }
+
+    pub fn budget(&self) -> Budget {
+        self.meter.budget()
+    }
+
+    /// Another budget from the next chunk on. A decoder whose work had run out goes on only through this.
+    pub fn set_budget(&mut self, budget: Budget) {
+        self.meter.set(budget);
+    }
+
+    /// The work of the last [`Self::decode`], in [`Budget::max_work`]'s units.
+    pub fn work_done(&self) -> u64 {
+        self.meter.spent()
     }
 
     /// The bytes held between frames, a buffer in several slots counted once.
     pub fn held_bytes(&self) -> u64 {
         let all = || self.refs.iter().chain([&self.prev]).flatten();
         let each = all().enumerate().filter(|(i, f)| !all().take(*i).any(|g| Arc::ptr_eq(g, f)));
-        each.map(|(_, f)| budget::buffer(f)).sum::<u64>() + self.last_seg_map.len() as u64
+        each.map(|(_, f)| limits::buffer(f)).sum::<u64>() + self.last_seg_map.len() as u64
     }
 
     /// Decode one chunk; returns the picture it presents, if any.
     pub fn decode(&mut self, chunk: &[u8]) -> Result<Option<Frame>> {
+        let Some(f) = self.decode_shared(chunk)? else { return Ok(None) };
+        self.meter.bytes(self.held_bytes() + limits::picture(f.width, f.height, f.ss_x, f.ss_y))?;
+        self.meter.charge(f.width as usize * f.height as usize, limits::SHOW)?;
+        Frame::from_buf(&f, &self.meter).map(Some)
+    }
+
+    /// [`Self::decode`] without the copy: the picture as the decoder holds it.
+    pub fn decode_shared(&mut self, chunk: &[u8]) -> Result<Option<Arc<FrameBuf>>> {
+        self.meter.begin()?;
         let mut shown = None;
         for data in header::superframe_frames(chunk) {
             drop(shown.take()); // it may be in no slot, and is not counted
-            shown = self.decode_frame(data)?;
+            shown = self.frame(data)?;
         }
-        let Some(f) = shown else { return Ok(None) };
-        self.budget.bytes(self.held_bytes() + budget::picture(f.width, f.height, f.ss_x, f.ss_y))?;
-        Frame::from_buf(&f).map(Some)
+        Ok(shown)
     }
 
     /// Decode one frame; returns the frame buffer when the frame is shown.
     pub fn decode_frame(&mut self, data: &[u8]) -> Result<Option<Arc<FrameBuf>>> {
+        self.meter.begin()?;
+        self.frame(data)
+    }
+
+    /// A frame of the call going on.
+    fn frame(&mut self, data: &[u8]) -> Result<Option<Arc<FrameBuf>>> {
+        self.meter.charge(data.len(), limits::IN)?;
+        self.meter.charge(1, limits::HEADER)?;
         let last_key = self.last_key;
         let last_intra_only = self.intra_only;
         let h = header::parse_uncompressed(data, &mut self.hs)?;
@@ -125,8 +157,8 @@ impl Decoder {
         }
         let (bd, ssx, ssy) = (self.hs.bit_depth, self.hs.ss_x, self.hs.ss_y);
 
-        self.budget.pixels(h.width as u64 * h.height as u64)?;
-        self.budget.bytes(self.held_bytes() + budget::frame(h.width, h.height, ssx, ssy, h.show_frame))?;
+        self.meter.pixels(h.width as u64 * h.height as u64)?;
+        self.meter.bytes(self.held_bytes() + limits::frame(h.width, h.height, ssx, ssy, h.show_frame))?;
 
         // Active references and their scale factors.
         let mut refs: [Option<Arc<FrameBuf>>; 3] = [None, None, None];
@@ -151,7 +183,7 @@ impl Decoder {
         let mi_rows = h.height.div_ceil(8) as usize;
         if h.width != self.width || h.height != self.height || self.last_seg_map.len() != mi_cols * mi_rows {
             self.last_seg_map = Vec::new();
-            self.last_seg_map = filled(mi_cols * mi_rows, 0)?;
+            self.last_seg_map = self.meter.filled(mi_cols * mi_rows, 0)?;
         }
         self.width = h.width;
         self.height = h.height;
@@ -179,7 +211,7 @@ impl Decoder {
         let use_prev = !h.error_resilient && h.width == self.last_width && h.height == self.last_height && !last_intra_only && self.last_show_frame && !last_key;
         let prev = if use_prev { self.prev.clone().filter(|p| p.mi_cols == mi_cols && p.mi_rows == mi_rows) } else { None };
 
-        let mut cur = FrameBuf::new(h.width, h.height, ssx, ssy, bd)?;
+        let mut cur = FrameBuf::new(&self.meter, h.width, h.height, ssx, ssy, bd)?;
         cur.render_width = h.render_width;
         cur.render_height = h.render_height;
         cur.color_space = self.hs.color_space;
@@ -187,13 +219,14 @@ impl Decoder {
 
         *self.counts = Counts::default();
         let seg = self.hs.seg;
-        let mut cur_seg_map = if seg.enabled { filled(mi_cols * mi_rows, 0u8)? } else { Vec::new() };
+        let mut cur_seg_map = if seg.enabled { self.meter.filled(mi_cols * mi_rows, 0u8)? } else { Vec::new() };
         {
-            let mut fd = FrameDecoder::new(&h, &ch, &fc, &mut self.counts, &seg, &self.last_seg_map, &mut cur_seg_map, &mut cur, &refs, &sfs, prev.as_deref())?;
+            let mut fd = FrameDecoder::new(&self.meter, &h, &ch, &fc, &mut self.counts, &seg, &self.last_seg_map, &mut cur_seg_map, &mut cur, &refs, &sfs, prev.as_deref())?;
             fd.decode_tiles(&data[cend..])?;
             if self.hs.lf.level != 0 {
+                self.meter.charge(fd.grid.len(), limits::FILTER)?;
                 let lvl = loopfilter::levels(&self.hs.lf, &seg);
-                let mut cells: Vec<LfCell> = with_room(fd.grid.len())?;
+                let mut cells: Vec<LfCell> = self.meter.room(fd.grid.len())?;
                 cells.extend(fd.grid.iter().map(|&i| {
                     let m = fd.mis.get(i as usize).copied().unwrap_or_default();
                     LfCell {
@@ -245,6 +278,7 @@ fn tile_offset(idx: usize, mis: usize, log2: u8) -> usize {
 }
 
 struct FrameDecoder<'a> {
+    meter: &'a Meter,
     h: &'a FrameHeader,
     ch: &'a CompressedHeader,
     fc: &'a FrameContext,
@@ -275,6 +309,7 @@ struct FrameDecoder<'a> {
 
 impl<'a> FrameDecoder<'a> {
     fn new(
+        meter: &'a Meter,
         h: &'a FrameHeader,
         ch: &'a CompressedHeader,
         fc: &'a FrameContext,
@@ -308,6 +343,7 @@ impl<'a> FrameDecoder<'a> {
         }
         let ssx = cur.ss_x as usize;
         Ok(FrameDecoder {
+            meter,
             h,
             ch,
             fc,
@@ -320,17 +356,17 @@ impl<'a> FrameDecoder<'a> {
             prev,
             mi_rows,
             mi_cols,
-            mis: with_room(mi_rows * mi_cols)?,
-            grid: filled(mi_rows * mi_cols, u32::MAX)?,
-            above_ctx: [filled(aligned_cols * 2 + 16, 0)?, filled(((aligned_cols * 2) >> ssx) + 16, 0)?, filled(((aligned_cols * 2) >> ssx) + 16, 0)?],
+            mis: meter.room(mi_rows * mi_cols)?,
+            grid: meter.filled(mi_rows * mi_cols, u32::MAX)?,
+            above_ctx: [meter.filled(aligned_cols * 2 + 16, 0)?, meter.filled(((aligned_cols * 2) >> ssx) + 16, 0)?, meter.filled(((aligned_cols * 2) >> ssx) + 16, 0)?],
             left_ctx: [[0; 16]; 3],
-            above_part: filled(aligned_cols + 8, 0)?,
+            above_part: meter.filled(aligned_cols + 8, 0)?,
             left_part: [0; 8],
             tile_col_start: 0,
             tile_col_end: 0,
             y_dq,
             uv_dq,
-            coefs: filled(1024, 0)?,
+            coefs: meter.filled(1024, 0)?,
             intra: h.intra(),
             cur,
         })
@@ -369,6 +405,9 @@ impl<'a> FrameDecoder<'a> {
                     self.left_ctx = [[0; 16]; 3];
                     self.left_part = [0; 8];
                     for mi_col in (self.tile_col_start..self.tile_col_end).step_by(8) {
+                        // A superblock, the part of it inside the frame and one row of blocks more.
+                        let inside = (self.mi_rows - mi_row).min(8) * (self.mi_cols - mi_col).min(8);
+                        self.meter.charge(inside + 8, limits::MI)?;
                         self.decode_partition(&mut r, mi_row, mi_col, BLOCK_64X64, 4)?;
                     }
                 }

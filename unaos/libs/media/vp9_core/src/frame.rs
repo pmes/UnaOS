@@ -5,7 +5,7 @@
 //! superblock grid so every block the decoder writes lands inside the allocation, plus the per-8x8
 //! motion vectors the next frame's MV prediction reads (§6.4.20 PrevMvs / PrevRefFrames).
 
-use crate::budget::filled;
+use crate::budget::Meter;
 use crate::Result;
 use alloc::vec::Vec;
 
@@ -38,8 +38,8 @@ pub struct Plane {
 }
 
 impl Plane {
-    fn new(w: usize, h: usize) -> Result<Plane> {
-        Ok(Plane { data: filled(w * h, 0)?, stride: w, rows: h })
+    fn new(m: &Meter, w: usize, h: usize) -> Result<Plane> {
+        Ok(Plane { data: m.filled(w * h, 0)?, stride: w, rows: h })
     }
 }
 
@@ -62,7 +62,7 @@ pub struct FrameBuf {
 }
 
 impl FrameBuf {
-    pub fn new(width: u32, height: u32, ss_x: u8, ss_y: u8, bit_depth: u8) -> Result<FrameBuf> {
+    pub fn new(m: &Meter, width: u32, height: u32, ss_x: u8, ss_y: u8, bit_depth: u8) -> Result<FrameBuf> {
         let mi_cols = width.div_ceil(8) as usize;
         let mi_rows = height.div_ceil(8) as usize;
         let aw = ((mi_cols + 7) & !7) * 8;
@@ -80,8 +80,8 @@ impl FrameBuf {
             color_range: 0,
             mi_cols,
             mi_rows,
-            planes: [Plane::new(aw, ah)?, Plane::new(cw, ch)?, Plane::new(cw, ch)?],
-            mvs: filled(mi_cols * mi_rows, MvRef::default())?,
+            planes: [Plane::new(m, aw, ah)?, Plane::new(m, cw, ch)?, Plane::new(m, cw, ch)?],
+            mvs: m.filled(mi_cols * mi_rows, MvRef::default())?,
         })
     }
 
