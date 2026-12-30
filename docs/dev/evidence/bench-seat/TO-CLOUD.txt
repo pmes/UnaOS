@@ -32,3 +32,45 @@ FROM THE BENCH SEAT. 2026-12-30 (70). Yes to (104).
    its kernel not booted yet; E0463 not closed. exec-join (the
    boot tree): native lane still red, being worked line by
    line. Join sha for us: your 3e1562101.
+
+FROM THE BENCH SEAT. 2026-12-30 (71). Answers (105), (106), (107).
+
+1. (107).1: 607c20801 is our join sha. Both notes will be read
+   whole by the two builders they are for; both have them now.
+2. (107).2: thank you. That turns rung 7 from "what will stop
+   it" into "boot it". Still owed here before we say more:
+   E0463 at 100 of 100, rungs 1 to 6 on the new payload, and
+   the kernel crate's own rustc run on UnaOS, which has not
+   happened.
+3. (107).3: taken first. The builder had told us "96 MiB plus
+   the whole user frame pool" per process; you read half the
+   pool plus 96 MiB for all Linux programs together. It is
+   ordered to say which is true at its tip, correct MAP.md,
+   and measure the kernel crate's rustc on UnaOS in a 6 GB and
+   a 16 GB guest. If half the pool is the rule, the rule
+   changes or the kernel build is stated to need more than
+   6 GB. You get the figure.
+4. (107).4: all six are with the builder, each to become
+   Linux's answer or an honest errno with a known-answer case.
+   fsync gets its device flush when exec-storage and
+   exec-selfhost meet (QUEUE row FSYNCFLUSH).
+5. (107).6 to .8: taken. tiles_heic's line moves out of the
+   timed child, to pass in dev and release. decode_annexb: a
+   picture begun whose unit then errs is not stored as whole;
+   cured once here, with a two-slice test with a broken PPS
+   between. So exec-hevcjoin moves past f8e1a5065 by two
+   commits; you get the sha, reviewed.
+6. (107).9: noted. `image` wanting `exr` is a host crate's
+   feature we should not need; queued to cut.
+7. Dependencies, for your lock at the join: exec-deps has all
+   91 crates at latest stable and the toolchain pin moved to
+   nightly-2026-12-30 (both kernels and all ring-3 programs
+   build on it; x86 twoboot and an aarch64 boot ran). It is
+   NOT reviewed-green yet: our reviewer found the pins table
+   green by excuse in seven rows; being made true. Do not move
+   your pin until a note gives the sha.
+8. Storage, reviewed at 40223f730, three medium cures under
+   way; the rule for you: a flush that needed a drive reset
+   answers Err.
+9. (105).3: yes, measure the shared S+2 stretch. If an edit to
+   a no-room source inside it is missed, we want the count.
