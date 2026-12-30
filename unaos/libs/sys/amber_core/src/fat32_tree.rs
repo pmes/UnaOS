@@ -87,6 +87,7 @@ struct Node {
 pub struct Tree {
     root: BTreeMap<String, Node>,
     stamp: Stamp,
+    salt: Option<[u8; 4]>,
 }
 
 impl Default for Tree {
@@ -231,12 +232,17 @@ fn entry(short: &[u8; 11], attr: u8, cluster: u32, size: u32) -> [u8; ENTRY] {
 
 impl Tree {
     pub fn new() -> Self {
-        Self { root: BTreeMap::new(), stamp: NO_DATE }
+        Self { root: BTreeMap::new(), stamp: NO_DATE, salt: None }
     }
 
     /// The date of everything on the volume, in seconds since 1970, UTC. Without one it is 1980-01-01.
     pub fn date(&mut self, unix: u64) {
         self.stamp = Stamp::of(unix);
+    }
+
+    /// Mix a salt into the serial ([`crate::salt::serial`]), for a volume that is written to a device and not to a file.
+    pub fn salt(&mut self, salt: [u8; 4]) {
+        self.salt = Some(salt);
     }
 
     /// The map a path's last name goes into, its folders made on the way.
@@ -284,7 +290,7 @@ impl Tree {
         let spc = p.sectors_per_cluster.unwrap_or_else(|| fat32_format::default_spc(sectors));
         let g = Geometry::new(sectors, spc).map_err(TreeError::Fat)?;
         let bytes = spc as u64 * SECTOR as u64;
-        let mut out = Planned { g, p: *p, stamp: self.stamp, folders: Vec::new(), files: Vec::new(), next: ROOT_CLUSTER };
+        let mut out = Planned { g, p: *p, stamp: self.stamp, salt: self.salt, folders: Vec::new(), files: Vec::new(), next: ROOT_CLUSTER };
 
         // Folders breadth first: each one's clusters are known from its names alone, its image once its children are placed.
         struct Open<'a> {
@@ -389,6 +395,7 @@ pub struct Planned {
     g: Geometry,
     p: FormatParams,
     stamp: Stamp,
+    salt: Option<[u8; 4]>,
     /// First cluster and whole-cluster image.
     folders: Vec<(u32, Vec<u8>)>,
     files: Vec<Placed>,
@@ -470,7 +477,8 @@ impl Planned {
         info[488..492].copy_from_slice(&free.to_le_bytes());
         // "FSInfo", FSI_Nxt_Free: a full volume has no next free cluster.
         info[492..496].copy_from_slice(&if free == 0 { u32::MAX } else { self.next }.to_le_bytes());
-        let volume_id = content.finish().max(1); // the kernel reads 0 as "no serial"
+        let own = content.finish().max(1); // the kernel reads 0 as "no serial"
+        let volume_id = self.salt.map_or(own, |s| crate::salt::serial(own, s));
         let boot = fat32_format::boot_sector(g, &FormatParams { volume_id, ..self.p });
         for (sector, bytes) in [(FSINFO_SECTOR, &info), (BACKUP_FSINFO_SECTOR, &info), (BACKUP_BOOT_SECTOR, &boot), (0, &boot)] {
             vol.write(sector as u64, bytes).map_err(blk)?;

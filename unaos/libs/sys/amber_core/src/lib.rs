@@ -41,6 +41,7 @@ pub mod kat_write;
 pub mod mbr;
 pub mod plan_apply;
 pub mod recover;
+pub mod salt;
 pub mod verify;
 
 pub use clone::ClonePlan;
