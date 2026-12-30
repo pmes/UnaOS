@@ -20,6 +20,7 @@ mod test_fetch;
 use std::process::{Command, Stdio};
 
 mod elf_out;
+mod card;
 mod entry_check;
 mod kernel_gates;
 mod src_along;
@@ -344,7 +345,7 @@ fn stage_testf(list: &std::path::Path, cache: &std::path::Path, volume: &std::pa
 }
 
 fn main() {
-    if src_along::command() || witness_owners::command() || user_elfs::command() || vendor_along::command() || kernel_gates::command() || entry_check::command() { return; }
+    if src_along::command() || witness_owners::command() || user_elfs::command() || vendor_along::command() || kernel_gates::command() || entry_check::command() || card::command() { return; }
     let workspace_dir = std::fs::canonicalize("..").unwrap();
     let target_dir = workspace_dir.join("target");
     let esp_dir = target_dir.join("x86_64_esp");

@@ -4,15 +4,18 @@
 //! The half that reads a host's folders: a tree onto a volume (from tools/unafs), and the jobs' sources and the flights'
 //! evidence in a checkout (from handlers/mica).
 
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::string::{String, ToString};
 use std::vec::Vec;
 use std::format;
 
 use jobs_core::{self as jc, Kind, Record};
-use unafs::{BlockDevice, UnaFS};
+use unafs::storage::Error as DeviceError;
+use unafs::{BLOCK_SIZE, BlockDevice, UnaFS};
 
-use crate::jobs::{Sources, Witness, load, mem_volume, populate, size_mb_for};
+use crate::jobs::{Sources, Witness, mem_volume, populate, read_back, size_mb_for};
 use crate::volume::mkdir_p;
 use crate::{Context, Result};
 
@@ -133,9 +136,9 @@ pub fn verify_all(repo: &Path, records: &[Record]) -> (usize, usize, Vec<String>
 
 /// Round-trip the repo through a volume (`fs`, already holding the records or about to): load back, export, compare.
 pub fn witness_on<D: BlockDevice>(repo: &Path, src: &Sources, fs: &mut UnaFS<D>) -> Result<Witness> {
-    let back = load(fs)?;
+    let (back, w) = read_back(src, fs)?;
     let (verified, quoted, failed) = verify_all(repo, &back);
-    Ok(Witness { census: jc::census(&back), identical: src.identical(&back), verified, quoted, failed })
+    Ok(Witness { verified, quoted, failed, ..w })
 }
 
 /// `mica jobs witness`: the whole round trip in memory.
@@ -237,4 +240,55 @@ pub fn put_tree<D: BlockDevice>(fs: &mut UnaFS<D>, src: &Path, dest: &str) -> Re
     }
     fs.set_autocommit(true);
     Ok((dirs, files, bytes))
+}
+
+/// A volume in a file. unafs has one of its own behind its `std` feature, which the machine cannot build (Cargo.toml).
+pub struct FileVolume {
+    file: File,
+    blocks: u64,
+}
+
+impl FileVolume {
+    /// A new file of `bytes`, all holes.
+    pub fn create(path: &Path, bytes: u64) -> io::Result<FileVolume> {
+        let file = File::options().read(true).write(true).create(true).truncate(true).open(path)?;
+        file.set_len(bytes)?;
+        Ok(FileVolume { file, blocks: bytes / BLOCK_SIZE })
+    }
+    /// One that is there.
+    pub fn open(path: &Path) -> io::Result<FileVolume> {
+        let file = File::options().read(true).write(true).open(path)?;
+        let blocks = file.metadata()?.len() / BLOCK_SIZE;
+        Ok(FileVolume { file, blocks })
+    }
+    /// The file at block `id`, for a buffer of one block. Nothing is read or written past the end: the file never grows.
+    fn at(&mut self, id: u64, len: usize) -> core::result::Result<&mut File, DeviceError> {
+        if len as u64 != BLOCK_SIZE {
+            return Err(DeviceError::BadBlockSize(len, BLOCK_SIZE));
+        }
+        if id >= self.blocks {
+            return Err(DeviceError::OutOfBounds(id));
+        }
+        self.file.seek(SeekFrom::Start(id * BLOCK_SIZE)).map_err(told)?;
+        Ok(&mut self.file)
+    }
+}
+
+fn told(e: io::Error) -> DeviceError {
+    DeviceError::Io(e.to_string())
+}
+
+impl BlockDevice for FileVolume {
+    fn read_block(&mut self, id: u64, buf: &mut [u8]) -> core::result::Result<(), DeviceError> {
+        self.at(id, buf.len())?.read_exact(buf).map_err(told)
+    }
+    fn write_block(&mut self, id: u64, buf: &[u8]) -> core::result::Result<(), DeviceError> {
+        self.at(id, buf.len())?.write_all(buf).map_err(told)
+    }
+    fn block_count(&self) -> u64 {
+        self.blocks
+    }
+    fn flush(&mut self) -> core::result::Result<(), DeviceError> {
+        self.file.sync_all().map_err(told)
+    }
 }

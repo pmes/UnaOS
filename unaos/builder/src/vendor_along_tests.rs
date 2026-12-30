@@ -177,7 +177,7 @@ fn what_cannot_be_packed_is_named() {
     assert!(e.contains("one-1.0.0: ") && e.contains("not the archive the lock names"), "{e}");
     let std_lock = |sum: &str| lock(&[("stdown", "0.1.0", &"a".repeat(64)), ("one", "1.0.0", sum)]);
     let lib = "rustup/toolchains/nightly-2001-01-01-host/lib/rustlib/src/rust/library";
-    let mut put_one = |gz: &[u8]| {
+    let put_one = |gz: &[u8]| {
         put(one.clone(), gz);
         put(tree("unaos/Cargo.lock"), lock(&[("one", "1.0.0", &hex(gz))]));
         put(s.at(lib).join("Cargo.lock"), std_lock(&hex(gz)));

@@ -23,6 +23,10 @@ demangle_core = { path = "../libs/sys/demangle_core" }
 una-res = { path = "../../tools/una-res" }
 # SELFELFS (SR2187): the ring-3 window's numbers, from the one place that has them.
 una-abi = { path = "../crates/una-abi" }
+# The card (SR2227). unafs without `std`, as the kernel links it: that feature brings 120 crates the machine's lock has not.
+unafs = { path = "../libs/fs/unafs", default-features = false }
+unafs_stage = { path = "../libs/fs/unafs_stage", features = ["std"] }
+una-card = { path = "../../tools/una-card" }
 
 [dev-dependencies]
 # A FAT reader that is not ours, to read the image back with.

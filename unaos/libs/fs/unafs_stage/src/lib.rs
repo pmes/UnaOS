@@ -24,6 +24,8 @@ pub mod host;
 pub mod jobs;
 pub mod volume;
 
+pub use jobs_core;
+
 /// What went wrong, and what that came from.
 #[derive(Debug)]
 pub struct Error {

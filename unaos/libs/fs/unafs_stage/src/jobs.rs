@@ -226,6 +226,13 @@ impl Witness {
     }
 }
 
+/// The volume's records read back, and the witness of them without a look at the quoted lines: none is counted, none failed.
+pub fn read_back<D: BlockDevice>(src: &Sources, fs: &mut UnaFS<D>) -> Result<(Vec<Record>, Witness)> {
+    let back = load(fs)?;
+    let w = Witness { census: jc::census(&back), identical: src.identical(&back), verified: 0, quoted: 0, failed: Vec::new() };
+    Ok((back, w))
+}
+
 fn owed_path() -> String {
     format!("{}/{}", jc::ROOT, jc::OWED_FILE)
 }
