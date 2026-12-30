@@ -262,7 +262,7 @@ impl Dpb {
 
     /// C.5.2.2 before a picture that is not an IRAP with NoRaslOutputFlag 1 (after its RPS is applied): remove what is
     /// neither waiting nor referenced, then bump while too many pictures wait, one waited too long, or the DPB is full.
-    /// HEVCSCCTAIL (SR365, HEVCREXT-SCC-DPB): a picture with pps_curr_pic_ref_enabled_flag holds a slot of its own while it
+    /// HEVCSCCTAIL (SR365, HEVCREXT-SCC-DPB): a picture held in two versions (`Pps::two_versions`) has a slot of its own while it
     /// is decoded (A.4.2's maxDpbPicBuf 7), so the decoder passes `max_dec` less that slot.
     pub fn make_room(&mut self, reorder: u32, latency: u32, max_dec: u32, out: &mut VecDeque<Frame>) {
         self.prune();

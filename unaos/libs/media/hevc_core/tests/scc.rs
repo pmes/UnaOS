@@ -452,15 +452,16 @@ fn h2_the_weight_table_reads_the_short_term_entry_and_skips_the_current_picture(
 }
 
 /// HEVCSCCTAIL (SR365): an IDR (POC 0) then a TRAIL_R (POC 1, empty RPS) 16x16 pcm I picture under an SPS of
-/// sps_max_dec_pic_buffering_minus1 1 and sps_max_num_reorder_pics 1, the PPS's curr_pic_ref `curr`.
-fn two_pictures(curr: bool) -> (Vec<u8>, Vec<u8>) {
+/// sps_max_dec_pic_buffering_minus1 1 and sps_max_num_reorder_pics 1, the PPS's curr_pic_ref `curr`, its
+/// deblocking on with `filter`.
+fn two_pictures(curr: bool, filter: bool) -> (Vec<u8>, Vec<u8>) {
     let cfg = SpsCfg { width: 16, height: 16, log2_ctb: 4, log2_max_tb: 4, pcm: Some((8, 8, 3, 4, true)), ..Default::default() };
     let x = InterSps { max_dec_pic_buffering_minus1: 1, max_num_reorder_pics: 1, ..Default::default() };
     let mut s = vps(false);
     s.extend(nal(33, &sps_rbsp_scc(&cfg, &x, Some(&SpsScc { curr_pic_ref: true, ..Default::default() }))));
-    s.extend(nal(34, &pps_rbsp_scc(&pps_qp(26), &PpsInter::default(), &PpsRext::default(), Some(&PpsScc { curr_pic_ref: curr, ..Default::default() }))));
+    s.extend(nal(34, &pps_rbsp_scc(&PpsCfg { init_qp: 26, deblocking_disabled: !filter, ..Default::default() }, &PpsInter::default(), &PpsRext::default(), Some(&PpsScc { curr_pic_ref: curr, ..Default::default() }))));
     let pic = |nal_type: u8, poc_lsb: u32, v: u16| {
-        let sl = SliceCfg { nal_type, slice_type: 2, poc_lsb, deblocking_disabled: true, ..Default::default() };
+        let sl = SliceCfg { nal_type, slice_type: 2, poc_lsb, deblocking_disabled: !filter, ..Default::default() };
         let mut e = CabacEnc::new(slice_header(&sl), 0, 26);
         e.pcm_cu_fmt(0, 4, 8, 8, &[v; 256], &[v; 64], &[v; 64], (2, 2));
         nal(nal_type, &e.finish().out)
@@ -471,17 +472,18 @@ fn two_pictures(curr: bool) -> (Vec<u8>, Vec<u8>) {
 
 #[test]
 fn i_the_current_picture_takes_a_dpb_slot_of_its_own() {
-    for (curr, early) in [(true, 1), (false, 0)] {
-        let (first, second) = two_pictures(curr);
+    // the slot is the second version's: without a loop filter there is none (SR10780)
+    for (curr, filter, early) in [(true, true, 1), (true, false, 0), (false, true, 0), (false, false, 0)] {
+        let (first, second) = two_pictures(curr, filter);
         let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
         d.decode_annexb(&first).expect("first");
         d.decode_annexb(&second).expect("second");
         // C.5.2.2 before POC 1: POC 0 waits for output (reorder 1); the DPB of 2 is full only with POC 1's own slot.
         let mut frames = d.take_frames();
-        assert_eq!(frames.len(), early, "curr_pic_ref {curr}");
+        assert_eq!(frames.len(), early, "curr_pic_ref {curr}, filter {filter}");
         d.flush();
         frames.extend(d.take_frames());
-        assert_eq!(frames.iter().map(|f| (f.poc, f.planes[0][0])).collect::<Vec<_>>(), vec![(0, 10), (1, 20)], "curr_pic_ref {curr}");
+        assert_eq!(frames.iter().map(|f| (f.poc, f.planes[0][0])).collect::<Vec<_>>(), vec![(0, 10), (1, 20)], "curr_pic_ref {curr}, filter {filter}");
     }
 }
 

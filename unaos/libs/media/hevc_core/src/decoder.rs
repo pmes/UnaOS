@@ -581,9 +581,9 @@ impl Decoder {
         self.dpb.beside = self.held_bytes() - self.dpb.bytes() + need;
         let rps = self.dpb.apply_rps(sh, &sps, &geo, poc, nal.is_irap() && self.skip_rasl)?.with_curr(pps.scc.curr_pic_ref_enabled_flag, poc);
         let (reorder, latency, max_dec) = self.bump;
-        // HEVCSCCTAIL (SR365, HEVCREXT-SCC-DPB; SPEC-CHECK): C.5.2.2 with the current picture's own slot when it is a
-        // reference of its own slices (pps_curr_pic_ref_enabled_flag).
-        self.dpb.make_room(reorder, latency, max_dec.saturating_sub(pps.scc.curr_pic_ref_enabled_flag as u32), &mut self.out);
+        // HEVCSCCTAIL (SR365, HEVCREXT-SCC-DPB; SPEC-CHECK): C.5.2.2 with a slot more for the current picture where it is held in two
+        // versions; where no loop filter may be on the one it has is both (SR10780).
+        self.dpb.make_room(reorder, latency, max_dec.saturating_sub(pps.two_versions(&sps) as u32), &mut self.out);
         self.lists_log.clear();
         self.cur = Some(CurPic { pic, sps, pps, geo, store: Storage::default(), indep: None, rps, lists: Default::default(), hash: None });
         Ok(())

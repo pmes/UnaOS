@@ -1144,13 +1144,11 @@ impl<'a> SliceDecoder<'a> {
             }
             m
         };
-        // SCCIBC (SR10774): where the current picture may be referred to, an 8x8 block of two different vectors, neither of whole samples, keeps
-        // the first alone, merged or coded. HEVCJOIN (SR10780): and only where a loop filter may be on, so that the picture is held twice
-        // (TwoVersionsOfCurrDecPicFlag, as two readers remember it; a filter may be on in every conformance stream that comes here).
-        let filters = self.sps.sample_adaptive_offset_enabled_flag || !self.pps.pps_deblocking_filter_disabled_flag || self.pps.deblocking_filter_override_enabled_flag;
+        // SCCIBC (SR10774, SR10780): where the current picture is held in two versions, an 8x8 block of two different vectors, neither of whole
+        // samples, keeps the first alone, merged or coded.
         let whole = |v: [i32; 2]| (v[0] | v[1]) & 3 == 0;
         let [a, b] = motion.mv;
-        if motion.pred == 3 && (pb.w, pb.h) == (8, 8) && self.pps.scc.curr_pic_ref_enabled_flag && filters && !whole(a) && !whole(b) && (a != b || motion.ref_poc[0] != motion.ref_poc[1]) {
+        if motion.pred == 3 && (pb.w, pb.h) == (8, 8) && self.pps.two_versions(self.sps) && !whole(a) && !whole(b) && (a != b || motion.ref_poc[0] != motion.ref_poc[1]) {
             motion.pred = 1;
             ctx.complete(&mut motion);
         }

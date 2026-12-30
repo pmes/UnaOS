@@ -122,8 +122,10 @@ and what the streams say of it, as asked first (the line numbers are those of 9b
   stream tells.
 - **H11: applied, and all 15 match, both ways.** The transform's offsets stand in the place of the ordinary ones. No stream has both kinds other than 0, so
   none tells; the recalled rule is kept on that footing.
-- Still as it was: decoder.rs:586, the picture's own place in the DPB, asks pps_curr_pic_ref_enabled_flag alone. By the same memory it would ask for a loop
-  filter too. Nobody was asked about that line.
+- **One function since: `Pps::two_versions` in ps.rs**, asked by the 8x8 rule and by the picture's own place in the DPB (decoder.rs, which asked
+  pps_curr_pic_ref_enabled_flag alone). The place is the second version's by its nature: without a loop filter the picture that is decoded is the one that is
+  kept, and has its ordinary place. All 15 match again. The other places that ask the shorter question ask another thing, whether the current picture stands in
+  the reference lists: decoder.rs (`with_curr`), slice.rs.
 
 Both readings of each were built and run over the fifteen streams: the twelve that carry hashes match them by both,
 and the luma sums of the other three are equal. So **none of the
@@ -133,7 +135,7 @@ fifteen tells the readings apart**, and only the text can.
    The code asked pps_curr_pic_ref_enabled_flag and no more. The reviewer remembers TwoVersionsOfCurrDecPicFlag: that flag, and SAO enabled, or deblocking not
    disabled in the PPS, or its override allowed. Counted: the rule was applied 9 times in Bipred_8by8_A_Qualcomm_2, 245 in HT_A_SCC_Apple_2, 5 in
    MVRESIDC_A_MS_2, in no other; a loop filter may be on in all three. What would tell: a B picture with SAO off and deblocking disabled without override.
-   decoder.rs:586 has the same shortening for the picture's own place in the DPB, with a SPEC-CHECK mark since SR365.
+   decoder.rs:586 had the same shortening for the picture's own place in the DPB, with a SPEC-CHECK mark since SR365.
 2. **H11, ctu.rs:1374-1389: do the colour transform's chroma QP offsets stand beside pps and slice cb/cr offsets, or in their place?** (Now: in their place.) The code added
    PpsActQpOffset + slice_act_qp_offset after the ordinary offsets, the clip and the table. The reviewer remembers them in place of the ordinary two, inside the
    clip. Counted, lossy chroma blocks with tu_residual_act_flag 1: Slice_ACT_QP_Offsets_A 2926, HT_A 232, HT_C 219, HT_B 189, Zero_and_One_Palette_Size_A 121,
