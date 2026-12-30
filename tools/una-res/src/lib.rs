@@ -16,14 +16,12 @@
 //!
 //! The version gets `+<build>` appended when it has none: `--build <id>`, else `$UNAOS_GIT_SHA` (arroyo
 //! exports it), else nothing.
+//!
+//! The library is what makes the block and stamps it; `src/main.rs` is the command line. `unaos/builder` links the library
+//! (SELFRES, LEDGER SR2186), so a build of the ring-3 programs starts no second program for it.
 use std::path::Path;
 
 use midden_core as mc;
-
-fn die(msg: &str) -> ! {
-    eprintln!("una-res: {msg}");
-    std::process::exit(1);
-}
 
 /// Parse `app.res`: `key = value` lines, `#` comments.
 fn parse_app_res(text: &str) -> Result<Vec<(String, String)>, String> {
@@ -163,49 +161,6 @@ pub fn stamp(elf: &[u8], block: &[u8]) -> Result<Vec<u8>, String> {
     // The program headers are untouched: every PT_LOAD still names the same bytes.
     let _ = rd32;
     Ok(out)
-}
-
-fn show(bytes: &[u8]) {
-    let block = mc::app_res(bytes).unwrap_or(bytes);
-    let Some(recs) = mc::res_records(block) else { die("no resource block") };
-    for (k, v) in recs {
-        match std::str::from_utf8(v) {
-            Ok(s) if !k.starts_with(midden_core::RES_KEY_ICON_PREFIX) => println!("{k} = {}", s.replace('\n', ", ")),
-            _ => println!("{k} = <{} bytes>", v.len()),
-        }
-    }
-}
-
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut build: Option<String> = std::env::var("UNAOS_GIT_SHA").ok();
-    let mut pos: Vec<&str> = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == "--build" {
-            build = args.get(i + 1).cloned();
-            i += 2;
-            continue;
-        }
-        pos.push(&args[i]);
-        i += 1;
-    }
-    match pos.as_slice() {
-        ["stamp", dir, elf] => {
-            let block = build_block(Path::new(dir), build.as_deref()).unwrap_or_else(|e| die(&e));
-            let bytes = std::fs::read(elf).unwrap_or_else(|e| die(&format!("{elf}: {e}")));
-            let out = stamp(&bytes, &block).unwrap_or_else(|e| die(&format!("{elf}: {e}")));
-            std::fs::write(elf, &out).unwrap_or_else(|e| die(&format!("{elf}: {e}")));
-            println!("una-res: stamped {elf} block={} bytes file={} -> {}", block.len(), bytes.len(), out.len());
-        }
-        ["pack", dir, out] => {
-            let block = build_block(Path::new(dir), build.as_deref()).unwrap_or_else(|e| die(&e));
-            std::fs::write(out, &block).unwrap_or_else(|e| die(&format!("{out}: {e}")));
-            println!("una-res: packed {out} block={} bytes", block.len());
-        }
-        ["show", f] => show(&std::fs::read(f).unwrap_or_else(|e| die(&format!("{f}: {e}")))),
-        _ => die("usage: una-res [--build <id>] stamp <res-dir> <elf> | pack <res-dir> <out> | show <elf|block>"),
-    }
 }
 
 #[cfg(test)]
