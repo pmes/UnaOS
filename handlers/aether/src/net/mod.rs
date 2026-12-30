@@ -808,7 +808,7 @@ pub(crate) fn inline_style_blocks(html: &str) -> Vec<String> {
 }
 
 /// The most a sheet, a script, a font or the answer to a form may be.
-const MAX_BODY: usize = 10 * 1024 * 1024;
+pub(crate) const MAX_BODY: usize = 10 * 1024 * 1024;
 
 /// AETHER-BODY-WITHIN (LEDGER SR2078): a response's body, never holding more than `cap` of it. A length the server states is
 /// refused before a byte is read; what it does not state, or states falsely, is counted as it comes, and the reading stops
@@ -821,6 +821,25 @@ async fn body_within(mut response: http::Response, cap: usize) -> Result<Vec<u8>
     while let Some(piece) = response.chunk().await.context("Failed to read body")? {
         if piece.len() > cap - body.len() {
             anyhow::bail!("Response body exceeds size limit");
+        }
+        body.extend_from_slice(&piece);
+    }
+    Ok(body)
+}
+
+/// The most a script may be, and a picture on the roads that had no such cap: a lazy one, and one asked for with CORS (LEDGER SR2106).
+pub(crate) const SCRIPT_MAX: usize = 4 << 20;
+pub(crate) const PICTURE_MAX: usize = 64 << 20;
+
+/// [`body_within`] for a thread's own client (LEDGER SR2106): the same rule for the roads that a page's scripts open.
+pub(crate) fn read_within(response: &mut http::blocking::Response, cap: usize) -> std::result::Result<Vec<u8>, String> {
+    if response.content_length().is_some_and(|n| n > cap as u64) {
+        return Err(format!("larger than {} MiB", cap >> 20));
+    }
+    let mut body = Vec::new();
+    while let Some(piece) = response.chunk().map_err(|e| e.to_string())? {
+        if piece.len() > cap - body.len() {
+            return Err(format!("larger than {} MiB", cap >> 20));
         }
         body.extend_from_slice(&piece);
     }

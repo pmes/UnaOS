@@ -199,7 +199,7 @@ fn load(key: u32) {
             .name("aether-track-fetch".into())
             .spawn(move || {
                 let r = super::fetch_to_cache(&s, &dest, super::FETCH_CHUNK, ctx)
-                    .and_then(|_| std::fs::read(&dest).map_err(|e| e.to_string()))
+                    .and_then(|rep| if rep.bytes > crate::net::MAX_BODY as u64 { Err(format!("{s}: larger than 10 MiB")) } else { std::fs::read(&dest).map_err(|e| e.to_string()) })
                     .map(|b| String::from_utf8_lossy(&b).into_owned());
                 FETCHED.lock().unwrap().push((s, r));
             })

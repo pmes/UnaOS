@@ -1,0 +1,37 @@
+# SIZEREAD2: each cure's line taken out, the named tests red, the file put back and compared byte for byte
+
+GORED mod.rs: '    while let Some(piece) = response.chunk().map_err(|e| e.to_string())? {\n     ' -> '    while let Some(piece) = response.chunk().map_err(|e| e.t'
+    test a_films_part_that_never_ends_is_refused ... ok
+    test a_lazy_picture_that_never_ends_is_refused ... FAILED
+    test a_picture_asked_for_with_cors_that_never_ends_is_refused ... FAILED
+    test a_picture_refused_with_cors_is_an_error_to_the_page ... FAILED
+    test a_redirect_whose_body_never_ends_is_followed ... ok
+    test a_refused_film_is_an_error_to_the_page ... ok
+    test a_refused_picture_is_an_error_to_the_page ... FAILED
+    test a_script_a_script_adds_that_never_ends_is_refused ... FAILED
+    test a_sheet_a_script_adds_that_never_ends_is_refused ... FAILED
+    test a_text_track_past_its_room_is_an_error ... ok
+    test a_workers_script_that_never_ends_is_refused ... FAILED
+    test small_answers_are_read_on_every_road ... ok
+    test the_beginning_of_a_refused_answer_is_not_used ... FAILED
+    RED a_lazy_picture_that_never_ends_is_refused: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 268632064 bytes faile
+    RED a_picture_asked_for_with_cors_that_never_ends_is_refused: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 268632
+    RED a_picture_refused_with_cors_is_an_error_to_the_page: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 268632064 bytes failed
+    RED a_refused_picture_is_an_error_to_the_page: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 268632064 bytes faile
+    RED a_script_a_script_adds_that_never_ends_is_refused: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 268632064 bytes failed
+    RED a_sheet_a_script_adds_that_never_ends_is_refused: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 267460608 byte
+    RED a_workers_script_that_never_ends_is_refused: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 267403264 bytes fa
+    RED the_beginning_of_a_refused_answer_is_not_used: signal: 6 (SIGABRT): SIZES file=0 B | memory allocation of 134447104 bytes failed
+    test result: FAILED. 5 passed; 8 failed; 1 ignored; 0 measured; 0 filtered out; finished in 8.17s
+    reverted, bytes equal: True
+GORED leave.rs: 'if *have > end {' -> 'if false && *have > end {'
+    test a_films_part_that_never_ends_is_refused ... FAILED
+    test a_refused_film_is_an_error_to_the_page ... FAILED
+    RED a_films_part_that_never_ends_is_refused: exit status: 101: SIZES file=0 B | thread 'a_films_part_that_never_ends_is_refused' (22967) panicked at handlers/aether/tests/sizes_roads.rs:29:9: | 1027 MiB were taken where 1 may be
+    RED a_refused_film_is_an_error_to_the_page: exit status: 101: SIZES file=0 B | thread 'a_refused_film_is_an_error_to_the_page' 
+    test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 12 filtered out; finished in 3.94s
+    reverted, bytes equal: True
+GORED tracks.rs: 'if rep.bytes > crate::net::MAX_BODY as u64' -> 'if rep.bytes > u64::MAX - 1'
+    test a_text_track_past_its_room_is_an_error ... FAILED
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.55s
+    reverted, bytes equal: True

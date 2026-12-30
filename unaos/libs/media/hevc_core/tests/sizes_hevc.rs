@@ -503,3 +503,138 @@ fn a_reorder_depth_past_the_dpb_does_not_keep_every_picture() {
         d.flush();
     });
 }
+
+// ---- SIZEREAD-2: the cure read again by another hand ----
+
+/// An 8K film with every reference its level allows (six, level 6.2), ten bits, is decoded in the desktop's room. Asked at a sixteenth of the size
+/// with a sixteenth of the room: everything that is held is counted by the picture's samples.
+#[test]
+fn a_film_with_every_reference_of_its_level_is_decoded() {
+    let (w, h) = (2048, 1088);
+    let make = || {
+        let cfg = SpsCfg { width: w, height: h, log2_ctb: 5, bit_depth: 10, ..Default::default() };
+        let x = common::InterSps { max_dec_pic_buffering_minus1: 6, max_num_reorder_pics: 2, ..Default::default() };
+        let mut s = [vps(false), nal(33, &common::sps_rbsp_ext(&cfg, &x)), pps(&PpsCfg { init_qp: 26, ..Default::default() })].concat();
+        for poc in 0..10u32 {
+            // I pictures that keep the six before them: what is held is the same as for P.
+            let neg = (1..=poc.min(6) as i32).map(|k| (-k, true)).collect();
+            let mut e = CabacEnc::new(common::slice_header(&common::SliceCfg { nal_type: 1, slice_type: 2, poc_lsb: poc, neg, ..Default::default() }), 0, 26);
+            for k in 0..(w / 32) * (h / 32) {
+                if k > 0 {
+                    e.terminate(0);
+                }
+                e.split_cu(0, false);
+                e.dc_cu(1);
+            }
+            s.extend(nal(1, &e.finish().out));
+        }
+        s
+    };
+    within("a_film_with_every_reference_of_its_level_is_decoded", 60, 256, make, |b| {
+        let host = Budget::for_host();
+        for (part, ok) in [(16, true), (16 * 3, false)] {
+            let mut d = Decoder::new(Budget { max_bytes: host.max_bytes / part, ..host });
+            let r: Result<(), _> = hevc_core::nal::annexb_units(b).into_iter().try_for_each(|u| {
+                let r = d.decode_nal(u);
+                d.take_frames();
+                r
+            });
+            assert_eq!(r.is_ok(), ok, "a {part}th of the room: {r:?}");
+        }
+    });
+}
+
+/// SR2109: a picture of order 2^30 predicted from one of order -2^30: the two differ by 2^31, which no i32 holds. A build with checks panics.
+#[test]
+#[ignore = "red: LEDGER SR2109"]
+fn two_picture_orders_at_the_ends_do_not_wrap() {
+    let sps = || {
+        let mut b = BitWriter::default();
+        b.u(0, 4);
+        b.u(0, 3);
+        b.bit(1);
+        common::ptl(&mut b, 0);
+        for v in [0, 1, 32, 32] {
+            b.ue(v);
+        }
+        b.bit(0);
+        for v in [0, 0, 12] {
+            b.ue(v); // log2_max_pic_order_cnt_lsb 16
+        }
+        b.bit(1);
+        for v in [4, 0, 0, 0, 1, 0, 2, 0, 0] {
+            b.ue(v); // coding blocks 8 to 16, transform blocks 4 to 16
+        }
+        b.u(0, 4); // scaling lists, amp, sao, pcm
+        b.ue(0);
+        b.bit(1); // long-term pictures, none in the SPS
+        b.ue(0);
+        b.bit(1); // temporal motion vectors
+        b.u(0, 3);
+        b.trailing();
+        nal(33, &b.out)
+    };
+    // A TRAIL_R slice of order `lsb`; `lt`: (lsb, the cycles of its msb if they are said), P if there are any.
+    let slice = |lsb: u64, lt: &[(u64, Option<u32>)]| {
+        let mut b = BitWriter::default();
+        b.bit(1);
+        b.ue(0);
+        b.ue(if lt.is_empty() { 2 } else { 1 });
+        b.u(lsb, 16);
+        b.bit(0);
+        b.ue(0);
+        b.ue(0);
+        b.ue(lt.len() as u32);
+        for &(p, cycle) in lt {
+            b.u(p, 16);
+            b.bit(1);
+            b.flag(cycle.is_some());
+            if let Some(c) = cycle {
+                b.ue(c);
+            }
+        }
+        b.bit(1); // slice_temporal_mvp_enabled_flag
+        if !lt.is_empty() {
+            b.bit(1);
+            b.ue(lt.len() as u32 - 1);
+            if lt.len() > 1 {
+                b.ue(1); // collocated_ref_idx
+            }
+            b.ue(4); // one merge candidate
+        }
+        b.se(0);
+        b.bit(1); // loop filter across slices
+        b.trailing();
+        let mut e = CabacEnc::new(b, if lt.is_empty() { 0 } else { 1 }, 26);
+        if !lt.is_empty() {
+            return nal(1, &common::skip_picture(e));
+        }
+        for k in 0..4 {
+            e.split_cu(0, false);
+            e.dc_cu(1);
+            if k < 3 {
+                e.terminate(0);
+            }
+        }
+        nal(1, &e.finish().out)
+    };
+    let make = || {
+        let mut s = [vps(false), sps(), pps(&PpsCfg { init_qp: 26, ..Default::default() })].concat();
+        let (even, odd) = (slice(0, &[]), slice(32_768, &[]));
+        for k in 0..32_768 {
+            s.extend(if k % 2 == 0 { &even } else { &odd }); // order 32,768 k
+        }
+        s.extend(slice(65_535, &[(0, Some(32_767))])); // 2^30 - 1, from -2^30
+        s.extend(slice(0, &[(0, Some(32_768)), (65_535, None)])); // 2^30, from -2^30 and the last
+        s
+    };
+    within("two_picture_orders_at_the_ends_do_not_wrap", 120, 64, make, |b| {
+        let mut d = Decoder::new(Budget::for_host());
+        let mut last = Ok(());
+        for u in hevc_core::nal::annexb_units(b) {
+            last = d.decode_nal(u);
+            d.take_frames();
+        }
+        eprintln!("the last: {last:?}, made {:?}", d.take_generated_refs());
+    });
+}

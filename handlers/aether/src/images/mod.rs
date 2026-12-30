@@ -469,8 +469,7 @@ pub fn request_lazy(abs: &str) {
     std::thread::Builder::new()
         .name("aether-lazy-img".into())
         .spawn(move || {
-            use std::io::Read;
-            let fetched = if let Some(b) = blob { b } else if let Some(a) = asking { a.get(&url, None).and_then(|r| if (200..300).contains(&r.status) { Ok(r.body) } else { Err(format!("HTTP {}", r.status)) }) } else { (|| -> Result<Vec<u8>, String> {
+            let fetched = if let Some(b) = blob { b } else if let Some(a) = asking { a.get(&url, None).and_then(|r| if (200..300).contains(&r.status) { r.whole(crate::net::PICTURE_MAX) } else { Err(format!("HTTP {}", r.status)) }) } else { (|| -> Result<Vec<u8>, String> {
                 let client = crate::net::blocking_client_builder(ctx).build().map_err(|e| e.to_string())?;
                 let mut resp = client.get(&url).send().map_err(|e| e.to_string())?;
                 whose::came_from(&asked, &resp.url().to_string());
@@ -478,9 +477,7 @@ pub fn request_lazy(abs: &str) {
                 if !(200..300).contains(&status) {
                     return Err(format!("HTTP {status}"));
                 }
-                let mut body = Vec::new();
-                resp.read_to_end(&mut body).map_err(|e| e.to_string())?;
-                Ok(body)
+                crate::net::read_within(&mut resp, crate::net::PICTURE_MAX)
             })() };
             match fetched {
                 Ok(bytes) => match decode_raster(&bytes).or_else(|| decode_svg(&bytes)) {

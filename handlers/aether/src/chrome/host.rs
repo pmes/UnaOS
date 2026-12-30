@@ -518,13 +518,12 @@ fn fetch_once(ctx: &crate::security::RequestContext, url: &str, site: &str, left
     if !site.is_empty() {
         rb = rb.partition(site);
     }
-    let resp = rb.send().ok()?;
-    if !resp.status().is_success() || resp.content_length().unwrap_or(0) > 10 << 20 {
+    let mut resp = rb.send().ok()?;
+    if !resp.status().is_success() {
         return None;
     }
     let content_type = resp.headers().get("content-type").unwrap_or("application/octet-stream").to_string();
-    let body = resp.bytes().ok()?;
-    (body.len() <= 10 << 20).then_some((content_type, body))
+    Some((content_type, crate::net::read_within(&mut resp, crate::net::MAX_BODY).ok()?))
 }
 
 /// PAGESAVECOMPLETE (SR398): each nested document of the frame tree (`frames::all`, an http(s) context) as a `text/html`
@@ -1243,4 +1242,21 @@ pub(crate) fn read_part(url: &str) -> anyhow::Result<Vec<u8>> {
 /// files: absolute, `data:` and `#…` refs stay). None: nothing changed.
 pub(crate) fn css_urls_absolute(css: &str, base: &str) -> Option<String> {
     rewrite_css_urls(css, base, &std::collections::HashMap::new(), "", &mut CssTally::default())
+}
+
+/// SR2106: a part of a page that is saved, from a server that never stops, is left out at its 10 MiB.
+#[cfg(test)]
+#[test]
+fn a_saved_part_that_never_ends_is_left_out() {
+    use std::io::Write;
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}/x", l.local_addr().unwrap());
+    let sent = std::thread::spawn(move || {
+        let (mut c, _) = l.accept().unwrap();
+        let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+        (0..1024).take_while(|_| c.write_all(&[b' '; 65536]).is_ok()).count() >> 4
+    });
+    assert!(fetch_once(&crate::security::RequestContext::none(), &at, "", Duration::from_secs(20)).is_none());
+    let mib = sent.join().unwrap();
+    assert!(mib <= 32, "{mib} of 64 MiB were taken");
 }
