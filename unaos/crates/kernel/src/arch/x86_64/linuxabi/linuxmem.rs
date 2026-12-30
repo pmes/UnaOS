@@ -10,8 +10,9 @@
 //! 2. Two programs hold 200 MiB and all the rest; `STAT.ELF`, and `LUMEN.ELF`, whose image is asked of the frames, are started
 //!    meanwhile and must run.
 //! 3. A small program touches new memory beside a large one when all is taken: the large one is ended, the small one goes on.
+//! 4. Before that the person is told, by a card and in the terminal; the card's button ends the run; Activity lists all three programs.
 //!
-//! `:: LINUXMEM: held_mib= forked= half_mib= half_forked= heap_paid_kb= frames_back= after= desktop_program= largest_ends= -> PASS ::`
+//! `:: LINUXMEM: held_mib= forked= half_mib= half_forked= heap_paid_kb= frames_back= after= desktop_program= largest_ends= card= -> PASS ::`
 
 use alloc::string::String;
 use core::sync::atomic::Ordering;
@@ -62,7 +63,7 @@ pub fn selftest() {
             cap.push_str(l);
             cap.push('\n');
         });
-        (matches!(r, Ok(rep) if rep.pass && rep.exit == "0") && cap.starts_with("memhog ok "), cap)
+        (matches!(r, Ok(rep) if rep.pass && rep.exit == "0") && cap.lines().any(|l| l.starts_with("memhog ok ")), cap)
     };
     let (used, heap) = (vm::POOL_PAGES_USED.load(Ordering::Acquire), crate::allocator::heap_free());
     vm::HEAP_LEAST.store(usize::MAX, Ordering::Release);
@@ -70,7 +71,7 @@ pub fn selftest() {
     let held = word(&cap, "held_mib=");
     let (ok2, cap2) = run(alloc::format!("{}", held / 2).as_str());
     let paid = heap.saturating_sub(vm::HEAP_LEAST.load(Ordering::Acquire));
-    for l in cap.lines().take(4).chain(cap2.lines().take(4)) {
+    for l in cap.lines().take(6).chain(cap2.lines().take(6)) {
         serial_println!("[linuxmem] {}", l);
     }
     // The kept pages of files went to make room and may have come back: fewer frames in use than before is no loss.
@@ -93,12 +94,28 @@ pub fn selftest() {
     let mut told = false;
     let small = run_path(HOG, &[HOG, "small"], 300_000, false, &mut |l| {
         serial_println!("[linuxmem] {}", l);
-        told |= l.starts_with("A program was stopped");
+        told |= l.contains(" was stopped: the memory for programs is full.");
     });
     let small = matches!(small, Ok(rep) if rep.pass && rep.exit == "0") && told && super::oom::ENDED.load(Ordering::Acquire) == ends + 1;
-    let pass = ok && ok2 && word(&cap2, "forked=") == 15 && two && stat == "ok" && small && after && back && held > 256 && paid < HEAP_MOST;
+    // 4: the button is pressed when the terminal says so.
+    let (cards, mut said, mut stopped, mut listed) = (super::memcard::CARDS.load(Ordering::Acquire), 0, false, 0);
+    let t0 = crate::arch::ms();
+    let card = run_path(HOG, &[HOG, "two"], 300_000, false, &mut |l| {
+        serial_println!("[linuxmem] {}", l);
+        stopped |= l.ends_with(" was stopped from the memory card.");
+        if l.starts_with("Memory is almost full: ") {
+            said += 1;
+            listed = crate::video::activity::linux_listed();
+            serial_println!("[linuxmem] the card's button after {} ms: {}", crate::arch::ms() - t0, super::memcard::press());
+        }
+    });
+    let gone = super::proc::snapshot().iter().all(|i| !i.is_live());
+    let cards = super::memcard::CARDS.load(Ordering::Acquire) - cards;
+    serial_println!("[linuxmem] card: posted={} said={} stopped={} listed={} gone={} ms={}", cards, said, stopped, listed, gone, crate::arch::ms() - t0);
+    let card = !matches!(card, Ok(rep) if rep.pass) && cards == 1 && said == 1 && stopped && listed == 3 && gone;
+    let pass = card && ok && ok2 && word(&cap2, "forked=") == 15 && two && stat == "ok" && small && after && back && held > 256 && paid < HEAP_MOST;
     serial_println!(
-        ":: LINUXMEM: held_mib={} forked={} half_mib={} half_forked={} heap_paid_kb={} frames_back={} after={} desktop_program={} largest_ends={} -> {} ::",
-        held, word(&cap, "forked="), word(&cap2, "held_mib="), word(&cap2, "forked="), paid >> 10, if back { "yes" } else { "no" }, if after { "ok" } else { "fail" }, stat, if small { "ok" } else { "fail" }, if pass { "PASS" } else { "FAIL" }
+        ":: LINUXMEM: held_mib={} forked={} half_mib={} half_forked={} heap_paid_kb={} frames_back={} after={} desktop_program={} largest_ends={} card={} -> {} ::",
+        held, word(&cap, "forked="), word(&cap2, "held_mib="), word(&cap2, "forked="), paid >> 10, if back { "yes" } else { "no" }, if after { "ok" } else { "fail" }, stat, if small { "ok" } else { "fail" }, if card { "ok" } else { "fail" }, if pass { "PASS" } else { "FAIL" }
     );
 }

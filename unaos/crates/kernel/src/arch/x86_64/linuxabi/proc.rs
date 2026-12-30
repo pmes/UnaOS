@@ -46,6 +46,8 @@ pub struct ProcInfo {
     /// LNXZEROPAGE (SR10336): `arch::ms` of the first busy disk answer in the syscall that holds `lp` now, 0 = none: all its
     /// waits for the disk share one bound (`diskwait::Wait`). Set back at the start and end of each pass (`dispatch`).
     pub wait_t0: AtomicU64,
+    /// The program file it runs, readable without its lock.
+    pub name: crate::sync::Mutex<String>,
     /// The pages it holds (`AddrSpace::pages`).
     pub held: Arc<core::sync::atomic::AtomicUsize>,
     /// SR10809: `arch::ms` when it was ended because the machine's memory was full, 0 = not ([`super::oom`]).
@@ -264,6 +266,7 @@ pub fn make_info(
         owner: lp.principal.clone(),
         wait_t0: AtomicU64::new(0),
         call: InCall::new(),
+        name: crate::sync::Mutex::new(lp.exe.clone()),
         held,
         oom: AtomicU64::new(0),
         lp: Arc::new(crate::sync::Mutex::new(lp)),
@@ -526,6 +529,7 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
     p.mmap_next = MMAP_BASE;
     p.fs_base = 0;
     p.exe = full.clone();
+    *info.name.lock() = full.clone();
     p.exe_obj = Some(pin); // PATHAUTH3 R2.4 (SR10269): what `/proc/self/exe` executes
     super::fs_tab_clear(super::thread::key_for(info.pml4)); // SELFBUILD2: the calling thread's key
     super::thread::exec_kill_others(info); // SELFBUILD2: exec de-threads the process

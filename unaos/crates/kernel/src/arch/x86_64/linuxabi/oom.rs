@@ -63,7 +63,7 @@ fn end(i: &Arc<ProcInfo>) {
     ENDED.fetch_add(1, Ordering::Relaxed);
     i.killsig.store(9, Ordering::Release);
     serial_println!("[linuxabi] memory full: pid={} ended, held_mib={} pool_pages={} free_mib={}", i.pid, mib, vm::POOL_PAGES_USED.load(Ordering::Relaxed), crate::frames::free_bytes() >> 20);
-    fd::out_push(alloc::format!("A program was stopped: the memory for programs is full. It held {} MB, the most of all.\n", mib).as_bytes());
+    fd::out_push(super::memcard::ended(i).as_bytes());
     i.kill.request();
     thread::kill_group(i.pid);
 }

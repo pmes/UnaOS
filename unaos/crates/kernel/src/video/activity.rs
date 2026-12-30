@@ -53,7 +53,7 @@ pub fn note_present(id: usize) {
 }
 
 #[derive(Clone, Copy)]
-struct ProcRow { pid: u64, slot: u64, running: bool, cpu: i8, name: [u8; 16], nlen: u8 }
+struct ProcRow { pid: u64, slot: u64, running: bool, cpu: i8, name: [u8; 16], nlen: u8, /* a Linux program and what it holds */ linux_mb: Option<u32> }
 
 /// One census: fixed arrays only (no allocation).
 #[derive(Clone, Copy)]
@@ -78,7 +78,7 @@ struct Census {
     stage: &'static str,
 }
 
-const ZROW: ProcRow = ProcRow { pid: 0, slot: 0, running: false, cpu: -1, name: [0; 16], nlen: 0 };
+const ZROW: ProcRow = ProcRow { pid: 0, slot: 0, running: false, cpu: -1, name: [0; 16], nlen: 0, linux_mb: None };
 
 struct State {
     w: usize,
@@ -121,6 +121,13 @@ fn cpu_count() -> usize {
     { crate::arch::percpu::NUM_CPUS.min(MAXC) }
 }
 
+/// How many Linux programs a census lists (`tests linuxmem`).
+#[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+pub fn linux_listed() -> usize {
+    let c = take_census(&mut [0; NPRES], 1);
+    c.procs[..c.n_proc].iter().filter(|p| p.linux_mb.is_some()).count()
+}
+
 fn take_census(prev_pres: &mut [u32; NPRES], dt_ms: u64) -> Census {
     let mut c = Census {
         n_cpu: cpu_count(), busy: [-1; MAXC], runq: [0; MAXC], migr_total: 0, n_proc: 0, procs: [ZROW; MAXP],
@@ -155,11 +162,22 @@ fn take_census(prev_pres: &mut [u32; NPRES], dt_ms: u64) -> Census {
                 p.nlen = tag.len() as u8;
             }
             p.cpu = -1;
+            p.linux_mb = None;
             for cpu in 0..c.n_cpu {
                 if crate::arch::sched::current_task_id(cpu) == Some(r.pid) { p.cpu = cpu as i8; break; }
             }
             c.n_proc += 1;
         }
+    }
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    for i in crate::arch::linuxabi::proc::snapshot().iter().filter(|i| i.is_live()) {
+        use crate::arch::linuxabi::memcard;
+        let Some(p) = c.procs.get_mut(c.n_proc) else { break };
+        let mut b = Buf::new();
+        let _ = write!(b, "{:.8} (Linux)", memcard::name(i));
+        *p = ProcRow { pid: i.pid as u64, slot: 0, running: true, cpu: -1, name: ZROW.name, nlen: b.n.min(16) as u8, linux_mb: Some((memcard::held(i) >> 20) as u32) };
+        p.name[..b.n.min(16)].copy_from_slice(&b.b[..b.n.min(16)]);
+        c.n_proc += 1;
     }
     let h = crate::allocator::heap_census(4096);
     c.heap_used = h.used;
@@ -271,7 +289,7 @@ fn paint(st: &mut State) {
         let mut b = Buf::new();
         let nm = core::str::from_utf8(&p.name[..p.nlen as usize]).unwrap_or("?");
         let _ = write!(b, "{:<4} {:<16} {:>4} {:<7} ", p.pid, nm, p.slot, if p.running { "run" } else { "exited" });
-        if p.cpu >= 0 { let _ = write!(b, "{}", p.cpu); } else { let _ = write!(b, "-"); }
+        if let Some(mb) = p.linux_mb { let _ = write!(b, "{} MB", mb); } else if p.cpu >= 0 { let _ = write!(b, "{}", p.cpu); } else { let _ = write!(b, "-"); }
         if i == st.sel {
             rect(&mut st.surf, w, h, 0, y, w, ch, theme::accent());
             line(&mut st.surf, &mut y, &b, theme::surface_content());
@@ -428,11 +446,14 @@ fn kill_selected() {
     {
         let pid = {
             let g = STATE.lock();
-            g.as_ref().and_then(|s| if s.sel < s.cen.n_proc { Some(s.cen.procs[s.sel].pid) } else { None })
+            g.as_ref().and_then(|s| if s.sel < s.cen.n_proc { Some((s.cen.procs[s.sel].pid, s.cen.procs[s.sel].linux_mb.is_some())) } else { None })
         };
-        let Some(pid) = pid else { return };
+        let Some((pid, linux)) = pid else { return };
         // The kill yields while the scheduler confirms the reap: never hold STATE across it.
-        let v = crate::arch::syscall::act_kill(pid);
+        #[cfg(feature = "linuxabi")]
+        let v = if linux { crate::arch::linuxabi::memcard::stop_from_list() } else { crate::arch::syscall::act_kill(pid) };
+        #[cfg(not(feature = "linuxabi"))]
+        let v = { let _ = linux; crate::arch::syscall::act_kill(pid) };
         serial_println!("[activity] kill pid={} -> {}", pid, v);
         if let Some(st) = STATE.lock().as_mut() { st.verdict = v; }
         repaint_now();

@@ -67,6 +67,7 @@ pub mod calls; // SELFBUILD7 (SR10792): the last file calls that failed
 #[cfg(feature = "witness")]
 pub mod keptpages; // SELFBUILD7 (SR10795): `tests keptpages`
 pub mod linuxmem;
+pub mod memcard;
 mod oom;
 pub mod selfbuild7; // SELFBUILD7 (SR10794): `tests selfbuild7`
 pub mod filewait; // LNXZEROPAGE (SR10336): a page's file reads, and `tests filewait`
@@ -992,6 +993,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         serial_println!("[linuxabi] pid={} not started: its session ended while it was loaded", pid);
         return Err(String::from(CLOSED));
     }
+    memcard::begin();
     let t0 = crate::arch::ms();
     // Pinned to THIS core (not CPU_AUTO): FS_BASE is per-core state; the dispatch hook re-asserts it per switch-in.
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
@@ -1003,8 +1005,9 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     while root.is_live() && crate::arch::ticks() < deadline && !ctrl_c && !proc::is_left(&root) {
         proc::gc();
         drain_out(&mut pend, out, false);
+        ctrl_c = memcard::look();
         if interactive {
-            ctrl_c = pump_keys(&mut edit, &mut pend, out);
+            ctrl_c |= pump_keys(&mut edit, &mut pend, out);
             // LINUXABI3 M5: a program waiting on stdin is not a hang — say so once, after 1 s, with any half-printed prompt shown.
             if !hinted && edit.is_empty() && BLOCKED.load(Ordering::Acquire) == 1 && BLOCKED_A0.load(Ordering::Acquire) == 0
                 && !fd::stdin_has_data() && crate::arch::ms().saturating_sub(BLOCKED_T.load(Ordering::Acquire)) >= 1000

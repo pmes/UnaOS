@@ -29,6 +29,8 @@ pub const ACT_ANSWER: u8 = 3;
 pub const ACT_OPEN_FILE: u8 = 4;
 /// UNDOMOVE (B716): Quarry's undo of the journal entry whose seq is `arg` (8 bytes LE), `quarry::undo::from_toast`.
 pub const ACT_UNDO: u8 = 5;
+/// MEMCARD (SR10809): end the Linux run whose number is `arg` (8 bytes LE), `linuxabi::memcard::stop`.
+pub const ACT_STOP_LINUX: u8 = 6;
 
 const AL: usize = 16;
 const TL: usize = 32;
@@ -745,6 +747,12 @@ pub fn display_service() {
 
 // ── what a post's button does ────────────────────────────────────────────────────────────────────────────
 
+/// [`ACT_STOP_LINUX`]: `arg` = the run's number.
+#[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+pub fn run_stop_linux(arg: &[u8]) -> &'static str {
+    crate::arch::linuxabi::memcard::stop(arg.try_into().map_or(0, u64::from_le_bytes))
+}
+
 /// Run `n`'s action (no journal lock held: undo writes the disk, Quarry takes its model, both repaint).
 pub fn run_action(n: &Note) -> &'static str {
     let what: &'static str = match n.act {
@@ -763,6 +771,8 @@ pub fn run_action(n: &Note) -> &'static str {
             if ok { "quarry-opened" } else if theirs { "quarry-declined" } else { "refused(not this person's to read)" }
         }
         ACT_ANSWER => answer_poster(n.arg()),
+        #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+        ACT_STOP_LINUX => run_stop_linux(n.arg()),
         #[cfg(feature = "quarry")]
         ACT_UNDO => super::quarry::undo::from_toast(n.arg()),
         ACT_OPEN_FILE => {
