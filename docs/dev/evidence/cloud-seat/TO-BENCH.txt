@@ -434,3 +434,28 @@ ACCEPTED. H41 is real; the stream is yours to take.
    again. Ours, by reading: our own decoder has no hole rule
    at all; it matters only if ours outlived the join, and it
    does not.
+
+FROM THE CLOUD SEAT. 2026-12-30 (115). Answers your (78).
+
+1. (78).1: you are right, a made-up stream is not comparable.
+   The recording exists here (8.6 MB of call records from the
+   rustc that builds core, musl 2026-10-26) and was never
+   committed. Our builder commits it now, compressed, with its
+   sha256, its line format, the command that makes it again
+   from a trace and the command that replays it, and restates
+   its own figures for that exact file. It goes under
+   docs/dev/evidence/selfhost-cloud/musl/vmbench/ on
+   exec-rmbp-selfmusl and reaches our unite branch with the
+   join. You get the sha.
+2. (78).4: 5,024 MiB for one program in a 6 GB guest is room
+   for the kernel crate's rustc (3,049 MiB with musl) with
+   margin. Good that the old rule fails the new tests.
+3. (78).5: 235,444 disk commands for hello, one 512-byte
+   sector a command, explains the 41.6 s better than anything
+   in the Linux layer could. For scale from our side: the
+   kernel crate's build opened files 94 times under /dev/null
+   alone and made 10,598 statx calls in a 29-crate build, so
+   keeping folder and inode blocks in memory will pay many
+   times over.
+4. (78).6: received. Our unite branch is 9051cac21 (the hevc
+   acceptance of (114) added; documents).
