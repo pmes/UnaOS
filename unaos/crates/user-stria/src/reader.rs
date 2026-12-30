@@ -34,12 +34,10 @@ pub const CHANGED: i64 = 1;
 /// The blocks one file keeps: a picture's cursors (at most four runs) and the sound's, each in its own place.
 const BLOCKS: usize = 8;
 
-/// STRIATABLECAP (SR10301): the most samples one fragment may list. demux_core holds a long fragmented MP4 a fragment at a time (a
-/// progressive one's table stays in the file), so this bounds what is HELD, never the film's length (DEMUXSIZE SR10602); it is asked
-/// before the open, which reads each fragment once. A `trun` of one size is one entry however many samples it states.
-/// A Matroska's table is built in memory before an open can be admitted: the file's size bounds it (EXPANDED_MAX: the kernel Player's
-/// own file limit).
-const TABLE_SAMPLES_MAX: u64 = (16 << 20) / core::mem::size_of::<demux_core::Sample>() as u64;
+/// STRIATABLECAP (SR10301; DEMUXSIZE SR10602, SR10603): no film's length is refused: a long MP4's table stays in the file, a Matroska
+/// is held a Cluster at a time. The samples of one its window keeps (229 KB; a minute of film):
+const WINDOW: u32 = 1 << 12;
+/// and the longest Matroska whose table is built in memory when no Cluster of it can be found by its head.
 const EXPANDED_MAX: u64 = 96 << 20;
 
 /// The kept blocks, the one read last at the end, and what reading them cost (the closing wire line).
@@ -214,11 +212,6 @@ impl Found {
 }
 
 impl Src {
-    /// The source itself, for a demuxer opened another way (poster.rs).
-    pub fn at(&self) -> Arc<dyn ReadAt> {
-        self.at.clone()
-    }
-
     /// The file's first bytes (at most `n`).
     pub fn head(&self, n: usize) -> Result<Vec<u8>, String> {
         self.part(0, n)
@@ -242,40 +235,16 @@ impl Src {
     /// The container's demuxer over this source, no header element over half of `room` read whole (`TooBig` names it).
     /// `wav`: a RIFF/WAVE file opens as demux_core's one-track PCM table (a reel; the film road plays it bare).
     pub fn demux(&self, room: usize, wav: bool) -> Result<Demuxer, demux_core::Error> {
-        self.table_cap()?;
         let d = OpenOptions::default();
-        let opts = OpenOptions { head_max: d.head_max.min(room as u64 / 2), ..d };
+        let opts = OpenOptions { head_max: d.head_max.min(room as u64 / 2), by_cluster: true, whole_max: EXPANDED_MAX, window_max: WINDOW, ..d };
+        let mut h = [0u8; 4];
+        if self.at.read_at(0, &mut h).map_err(demux_core::Error::Read)? == 4 && h == [0x1A, 0x45, 0xDF, 0xA3] {
+            return Demuxer::open_indexed_at(self.at.clone(), opts);
+        }
         if wav && demux_core::wav::is_wav_at(&*self.at)? {
             return Demuxer::open_wav_at(self.at.clone(), opts);
         }
         Demuxer::open_at(self.at.clone(), opts)
-    }
-
-    /// STRIATABLECAP: refuse a table, or a fragment of one, this program will not hold, before demux_core builds it.
-    fn table_cap(&self) -> Result<(), demux_core::Error> {
-        let get = |at: u64, b: &mut [u8]| -> Result<bool, demux_core::Error> {
-            let mut k = 0;
-            while k < b.len() {
-                match self.at.read_at(at + k as u64, &mut b[k..]).map_err(demux_core::Error::Read)? {
-                    0 => return Ok(false),
-                    n => k += n,
-                }
-            }
-            Ok(true)
-        };
-        let too_long = Err(demux_core::Error::Unsupported("its sample table is larger than this program holds"));
-        let len = self.at.len();
-        let mut h = [0u8; 16];
-        if !get(0, &mut h[..8])? {
-            return Ok(()); // the demuxer says what is wrong with it
-        }
-        if h[..4] == [0x1A, 0x45, 0xDF, 0xA3] {
-            return if len > EXPANDED_MAX { too_long } else { Ok(()) };
-        }
-        if &h[4..8] != b"ftyp" {
-            return Ok(());
-        }
-        if demux_core::most_listed(&*self.at)? > TABLE_SAMPLES_MAX { too_long } else { Ok(()) }
     }
 
     /// A bare sound file's decoder, reading forward through this source.
@@ -286,15 +255,15 @@ impl Src {
 
 /// The heap sample tables take, by class. `copies`: the demuxers held over one open (`Demuxer::share` clones an expanded
 /// table whole; a paged open's stays in the file, each demuxer holding a
-/// fragment of a long fragmented film). `sounds`: the sound decoders held; each collects its
+/// fragment of a long fragmented film; a Matroska's holds its window of Clusters). `sounds`: the sound decoders held; each collects its
 /// track's samples into a list of its own (audio_core container.rs `units_of`), but on a paged open for AAC and for PCM of one size
-/// of sample, whose units it asks of the table.
-/// It is asked of an OPEN demuxer: the first table is already allocated, up to STRIATABLECAP's bound, when it is admitted.
+/// of sample, whose units it asks of the table, and on a Matroska held by Cluster, whose packets it reads as they come.
+/// It is asked of an OPEN demuxer: the first table is already allocated when it is admitted.
 pub fn table_cost(d: &Demuxer, copies: usize, sounds: usize) -> usize {
     let bytes = |n: u64| usize::try_from(n).ok().and_then(|n| budget::mul(n, core::mem::size_of::<demux_core::Sample>())).map_or(usize::MAX, budget::class);
     let all = d.tracks().iter().fold(0u64, |n, t| n.saturating_add(t.sample_count));
-    let table = if d.paged() { usize::try_from(d.window_bytes()).unwrap_or(usize::MAX) } else { bytes(all) };
-    let list = d.audio_track().map_or(0, |t| {
+    let table = if d.paged() || d.indexed() { usize::try_from(d.window_bytes()).unwrap_or(usize::MAX) } else { bytes(all) };
+    let list = d.audio_track().filter(|_| !d.indexed()).map_or(0, |t| {
         let even = matches!(t.codec, demux_core::Codec::Pcm { .. }) && d.track_index(t.id).is_some_and(|i| d.one_size(i).is_some());
         if even || d.paged() && t.codec == demux_core::Codec::Aac { 0 } else { bytes(t.sample_count) }
     });
@@ -302,18 +271,25 @@ pub fn table_cost(d: &Demuxer, copies: usize, sounds: usize) -> usize {
 }
 
 /// Seek `d` to track `i`'s keyframe at or before `ns`. `Ok(None)`: the track has no keyframe (the cursor at the top).
-/// demux_core's `seek_track` answers `None` for a table read that failed too, and leaves the cursor: that is the `Err`.
+/// A table or a Cluster that would not read is the `Err`.
 pub fn seek(d: &mut Demuxer, i: usize, ns: i64) -> Result<Option<i64>, demux_core::Error> {
-    if let Some(k) = d.seek_track(i, ns) {
-        return Ok(Some(k));
-    }
-    match d.keyframe_at_or_before(i, ns)? {
-        None => {
-            d.rewind();
-            Ok(None)
-        }
-        Some(_) => Err(demux_core::Error::Read(ReadFault::Gone(String::from("the seek's table read failed")))),
-    }
+    d.try_seek_track(i, ns)
+}
+
+/// Why a film did not open, for the person: the wire line has the demuxer's own words.
+pub fn say(e: &demux_core::Error) -> String {
+    use demux_core::Error;
+    String::from(match e {
+        Error::Read(_) => "The file could not be read.",
+        Error::TooBig { .. } => "There is not enough free memory to open this film.",
+        Error::Truncated | Error::Invalid(_) => "The file is damaged, so it cannot be played.",
+        Error::Unsupported(_) | Error::UnknownFormat => "Stria cannot play this kind of file.",
+    })
+}
+
+/// The film's own data needs `need` bytes, over `room`.
+pub fn say_room(need: usize, room: usize) -> String {
+    alloc::format!("This film needs {} MiB of memory to open; {} MiB is free.", need.div_ceil(1 << 20), room >> 20)
 }
 
 /// audio_core's byte source over a [`ReadAt`] (the host's is `file_at::Reader`, std). A fault is `Io` there; its words

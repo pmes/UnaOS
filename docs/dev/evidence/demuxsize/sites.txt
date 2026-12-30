@@ -137,3 +137,16 @@ ROUND 4, bytes held at most (allocator count, debug, this host):
 audio_core pcm_long, 6 h fragmented film (1,296,000 pictures, 1,012,500 AAC units, 2 s a fragment): 8,699,412 at the open,
 1,647,464 in play (pictures and sound, the decoder with them); a reader's window 30,816
 thumb_core long_sound, thumbnailer over 12 h of stereo PCM: 323,975 held, 2,723,840 read
+
+ROUND 5 (review of 812e2d164: D13, D15-D20), bytes by allocator count and by reads of a made source, debug, this host:
+audio_core mkv_long, 3 h Matroska, 259,200 pictures, 48 kHz PCM, a Cluster 5 s, a keyframe 10 s, window 4,096 samples:
+  with Cues (4,492,867,297 B):    174,958 held and 12,151,196 read at the open; 664,788 held in play; 7,939,072 read by a seek at most
+  without   (4,492,800,253 B):     90,372 held and 16,076,477 read at the open; 592,452 held in play; 10,329,636 read by a seek at most
+  (a seek's figure is a `key_time` and a `try_seek_track`: two searches, each with the Clusters from the keyframe on)
+demux_core by_fragment, a text sample now and then in a 9,680,334 B film: 66,048 read by a seek at most
+demux_core by_fragment, 4 h in one fragment (6,220,904 B): 1,179,648 held; 197,120 read by a seek and 2 s of play
+user-stria `table_cap` and `demux_core::most_listed` are removed: nothing is refused by a count, so what is held is tested instead.
+The join with 5471bbbde: MERGE-5471bbbde.md.
+Last run (host, debug): demux_core, audio_core and thumb_core, 59 suites, 353 passed, 4 failed, 4 ignored. Three are thumb_core's `thumbs` cases
+whose vectors are not staged here (on the base too); the fourth was a wrong fixture of a new test in pcm_long, corrected and run again alone: 7 passed.
+Type-checked: kernel and user-stria on both arches, export_core, timeline_core, gneiss_pal, stria, facet. Not run: the player, any boot.

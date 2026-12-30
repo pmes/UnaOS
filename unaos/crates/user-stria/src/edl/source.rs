@@ -210,7 +210,7 @@ impl Reels {
                         return Err(over(need));
                     }
                     let src = found.open().map_err(unread)?;
-                    let bad = |e: demux_core::Error| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, e));
+                    let bad = |e: demux_core::Error| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, crate::reader::say(&e)));
                     let mut d = src.demux(room, true).map_err(bad)?;
                     media::open_colour(&mut d).map_err(bad)?;
                     // the reel's own table stays; the audio probe below opens (and drops) one share and one sound
@@ -223,7 +223,7 @@ impl Reels {
                     (d, cost, src.file)
                 }
             };
-            let table = |e: demux_core::Error| err(alloc::format!("reel-table reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, e));
+            let table = |e: demux_core::Error| err(alloc::format!("reel-table reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, crate::reader::say(&e)));
             let video = match demux.video_track().and_then(|t| demux.track_index(t.id).map(|i| (i, t.clone()))) {
                 Some((i, t)) => {
                     let o = origin(&demux, i).map_err(table)?;

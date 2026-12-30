@@ -78,13 +78,17 @@ impl Demuxer {
 
     /// SR1534: true for a cue-less open by its head (the only open with a walk).
     pub fn cueless(&self) -> bool {
-        self.lazy.as_ref().is_some_and(|lz| !lz.visits.is_empty())
+        self.walked_lazy().is_some()
+    }
+    /// The state of that open; `None` for every other one (one held by Cluster that has Cues too: SR10603).
+    fn walked_lazy(&self) -> Option<&crate::Lazy> {
+        self.lazy.as_ref().filter(|lz| !lz.visits.is_empty() && self.index.is_empty())
     }
 
     /// SR1534: does the record answer `from_ns..to_ns` (ns on the tracks' clock) exactly? `Whole` on every open but a
     /// cue-less one; there `Whole` when `to_ns` is at or below the covered time (the cover rule), else `NotYet` with it.
     pub fn walked(&self, _from_ns: i64, to_ns: i64) -> Walked {
-        let Some(lz) = self.lazy.as_ref().filter(|lz| !lz.visits.is_empty()) else { return Walked::Whole };
+        let Some(lz) = self.walked_lazy() else { return Walked::Whole };
         let at_ns = lz.walk.covered(&self.video_tracks());
         if to_ns <= at_ns { Walked::Whole } else { Walked::NotYet { at_ns } }
     }
@@ -210,7 +214,7 @@ impl Demuxer {
     /// SR1534: track `track`'s picture times (ns) in `from_ns..to_ns`, sorted: from the record when the stretch is walked,
     /// `None` when it is not yet (never a partial list). Not a cue-less open: `None` (its own table answers).
     pub fn walked_times(&self, track: usize, from_ns: i64, to_ns: i64) -> Option<Vec<i64>> {
-        let lz = self.lazy.as_ref().filter(|lz| !lz.visits.is_empty())?;
+        let lz = self.walked_lazy()?;
         (self.walked(from_ns, to_ns) == Walked::Whole).then_some(())?;
         let mut v: Vec<i64> = lz.walk.pics.get(track).into_iter().flatten().copied().filter(|&p| p >= from_ns && p < to_ns).collect();
         v.sort_unstable();
@@ -220,7 +224,7 @@ impl Demuxer {
     /// SR1534: track `track`'s keyframe samples whose pts (ns) lie in `from_ns..to_ns`, in decode order: from the record
     /// when the stretch is walked, `None` when it is not yet. Not a cue-less open: `None`.
     pub fn walked_keys(&self, track: usize, from_ns: i64, to_ns: i64) -> Option<Vec<Sample>> {
-        let lz = self.lazy.as_ref().filter(|lz| !lz.visits.is_empty())?;
+        let lz = self.walked_lazy()?;
         (self.walked(from_ns, to_ns) == Walked::Whole).then_some(())?;
         let tb = self.tracks.get(track)?.timebase;
         Some(lz.walk.keys.get(track).into_iter().flatten().copied().filter(|s| (from_ns..to_ns).contains(&tb.to_ns(s.pts))).collect())
@@ -235,7 +239,7 @@ impl Demuxer {
     /// Cluster's end): `crate::facts::chapters_at` reads the top level after the Clusters from there. `None` until then
     /// and on every open but a cue-less one.
     pub fn walked_past(&self) -> Option<u64> {
-        let w = &self.lazy.as_ref().filter(|lz| !lz.visits.is_empty())?.walk;
+        let w = &self.walked_lazy()?.walk;
         if w.done { w.clusters.last().map(|c| c.1) } else { None }
     }
 

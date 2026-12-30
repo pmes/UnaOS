@@ -196,7 +196,7 @@ impl Pics {
         self.look_at = media + JUMP_MS;
         let Some(i) = self.d.track_index(self.vt.id) else { return };
         let clock = self.vt.to_ns(self.vpts0) + media as i64 * 1_000_000;
-        let Ok(Some((_, key))) = self.d.keyframe_at_or_before(i, clock) else { return };
+        let Ok(Some(key)) = self.d.key_time(i, clock) else { return };
         let to = self.ms(key);
         if to <= at + self.frame_ms || !matches!(reader::seek(&mut self.d, i, clock), Ok(Some(_))) {
             return;

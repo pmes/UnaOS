@@ -121,7 +121,20 @@ pub struct OpenOptions {
     /// file backs: a `trun` of a constant size 0 ([`RUN_MAX`]). They are held as runs, so the cap is not on memory: it keeps a
     /// count a file only states from being walked for ever. Past it the caller is told: [`Error::TooBig`].
     pub run_max: u32,
+    /// DEMUXSIZE (LEDGER SR10603): a Matroska / WebM is opened by its head whether it has Cues or not, and held a Cluster at a time
+    /// ([`crate::Demuxer::by_cluster`]): the Cues, when there are any, say where a seek begins to look, and a Cue that lies costs a
+    /// search, not the open. What such an open holds does not grow with the film: a player's open.
+    pub by_cluster: bool,
+    /// SR10603: with `by_cluster`, the longest file that is opened whole when no Cluster can be read by the head; a longer one is
+    /// refused.
+    pub whole_max: u64,
+    /// DEMUXSIZE (SR10608): the most samples an index open's playing window keeps: past it the ones already played are let go
+    /// ([`WINDOW_MAX`]).
+    pub window_max: u32,
 }
+
+/// DEMUXSIZE (SR10608): the default of [`OpenOptions::window_max`] (56 MiB; 2 hours of a film, 21 s of PCM stated a frame at a time).
+pub const WINDOW_MAX: u32 = 1 << 20;
 
 /// DEMUXSIZE (SR10602): the default of [`OpenOptions::run_max`]: 67,108,864 samples, six times 48 hours at 60 a second.
 pub const RUN_MAX: u32 = 1 << 26;
@@ -135,7 +148,7 @@ pub const LAST_SCAN: u64 = 8 << 20;
 
 impl Default for OpenOptions {
     fn default() -> Self {
-        OpenOptions { head_max: HEAD_MAX, cueless_lazy: false, resync_window: RESYNC_WINDOW, resync_max: RESYNC_MAX, last_scan: LAST_SCAN, paged_table: true, page_cache: crate::table_at::PAGE_CACHE, run_max: RUN_MAX }
+        OpenOptions { head_max: HEAD_MAX, cueless_lazy: false, resync_window: RESYNC_WINDOW, resync_max: RESYNC_MAX, last_scan: LAST_SCAN, paged_table: true, page_cache: crate::table_at::PAGE_CACHE, run_max: RUN_MAX, by_cluster: false, whole_max: u64::MAX, window_max: WINDOW_MAX }
     }
 }
 
@@ -386,13 +399,36 @@ impl crate::Demuxer {
         if self.paged.is_some() {
             return self.paged_next(); // DEMUX-READ-TABLE (SR1476): the k-way merge over the paged tables
         }
-        if self.pos >= self.order.len() && self.lazy.is_some() {
-            self.load_next()?; // DEMUXSEEK (SR200): an indexed open reads the next span at the window's end
-        }
+        // DEMUXSEEK (SR200): an indexed open reads the next span at the window's end (a Cluster of no block is passed over)
+        while self.pos >= self.order.len() && self.lazy.is_some() && self.load_next()? {}
         let Some(&s) = self.order.get(self.pos) else { return Ok(None) };
         let p = self.packet_of(s)?;
         self.pos += 1;
         Ok(Some(p))
+    }
+
+    /// DEMUXSIZE (SR10603): the next sample of track `ti` from the cursor on, the cursor moved past it; the other tracks' before it are
+    /// passed over, their bytes never read (a sound beside a film's pictures). `Err`: a read fault, as [`crate::Demuxer::try_next_packet`]'s.
+    pub fn try_next_of(&mut self, ti: usize) -> Result<Option<crate::Sample>, Error> {
+        loop {
+            if let Some(pg) = self.paged.as_mut() {
+                let Some(s) = pg.pick(&self.tracks, self.store.src())? else { return Ok(None) };
+                pg.step(s.track_index, self.store.src());
+                if s.track_index == ti {
+                    return Ok(Some(s));
+                }
+                continue;
+            }
+            while let Some(&s) = self.order.get(self.pos) {
+                self.pos += 1;
+                if s.track_index == ti {
+                    return Ok(Some(s));
+                }
+            }
+            if self.lazy.is_none() || !self.load_next()? {
+                return Ok(None);
+            }
+        }
     }
 
     /// Sample `s`'s packet through this cursor's per-track read-ahead (DEMUX-READ-TABLE SR1476: the paged cursor's too).

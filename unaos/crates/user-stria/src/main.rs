@@ -644,17 +644,17 @@ impl Session {
             s.sound = Some(snd);
             return Ok(s);
         }
-        let mut d = src.demux(room, false).map_err(|e| refuse(alloc::format!("demux ({})", e), alloc::format!("{}", e)))?;
+        let mut d = src.demux(room, false).map_err(|e| refuse(alloc::format!("demux ({})", e), reader::say(&e)))?;
         // three demuxers are held over this open (the picture's, `share`, the sound's own) and one sound
         let held = held.saturating_add(reader::table_cost(&d, 3, 1));
         s.need = held.saturating_add(budget::SIDE);
         if let Err((need, room)) = budget::admit(s.need, room) {
             return Err(refuse(
                 alloc::format!("over-room need_kib={} room_kib={}", need / 1024, room / 1024),
-                alloc::format!("Its sample tables need {} KiB; the room is {} KiB.", need / 1024, room / 1024),
+                reader::say_room(need, room),
             ));
         }
-        media::open_colour(&mut d).map_err(|e| refuse(alloc::format!("demux ({})", e), alloc::format!("{}", e)))?;
+        media::open_colour(&mut d).map_err(|e| refuse(alloc::format!("demux ({})", e), reader::say(&e)))?;
         s.dur_ms = d.duration_ns() / 1_000_000;
         let mut video = None;
         if let Some(v) = d.video_track().cloned() {
@@ -687,9 +687,11 @@ impl Session {
                 dec
             });
             let first = d.track_index(v.id).map_or(Ok(None), |i| d.first_pts(i));
-            let vpts0 = first.map_err(|e| refuse(alloc::format!("demux ({})", e), alloc::format!("{}", e)))?.unwrap_or(0);
+            let vpts0 = first.map_err(|e| refuse(alloc::format!("demux ({})", e), reader::say(&e)))?.unwrap_or(0);
             if v.sample_count > 0 && v.duration_ns > 0 {
                 s.frame_ms = (v.duration_ns / v.sample_count / 1_000_000).clamp(1, 1000);
+            } else if let rate @ 1.. = poster::rate(&mut d, &v) {
+                s.frame_ms = (100_000 / rate).clamp(1, 1000); // a Matroska held by Cluster counts no samples
             }
             video = Some((dec, v, vpts0));
         }

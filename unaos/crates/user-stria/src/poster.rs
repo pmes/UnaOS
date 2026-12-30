@@ -17,7 +17,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use demux_core::{Demuxer, Format, OpenOptions, Packet, Track};
+use demux_core::{Demuxer, Packet, Track};
 use thumb_core::{FirstPicture, Rgba};
 
 use crate::media::{self, Dst, Out, Sound, VDec};
@@ -102,8 +102,8 @@ fn facts(path: &str) -> Option<String> {
     let src = Found::new(path).and_then(|f| f.open()).ok()?;
     let mut out = String::from("facts");
     let mut put = |k: &str, v: &dyn core::fmt::Display| out.push_str(&alloc::format!("\n{}={}", k, v));
-    if let Some(format) = demux_core::probe(&src.head(16).ok()?) {
-        let d = match open(&src, format, budget::room()) {
+    if demux_core::probe(&src.head(16).ok()?).is_some() {
+        let d = match src.demux(budget::room(), false) {
             Ok(d) => Some(d),
             Err(demux_core::Error::Read(_)) => return None,
             Err(_) => None,
@@ -165,13 +165,13 @@ fn look(path: &str, w: usize, h: usize) -> (String, Option<Picture>) {
         Ok(h) => h,
         Err(e) => return (alloc::format!("Could not read it ({}).", e), None),
     };
-    let Some(format) = demux_core::probe(&head) else {
+    if demux_core::probe(&head).is_none() {
         let Some(snd) = src.sound().ok().and_then(|d| Sound::new(d).ok()) else { return (String::from("Not a format Stria plays."), None) };
         return (sound_lines(&snd, sound_ms(path, &src, &snd)), None);
-    };
-    let mut d = match open(&src, format, room) {
+    }
+    let mut d = match src.demux(room, false) {
         Ok(d) => d,
-        Err(e) => return (alloc::format!("{}", e), None),
+        Err(e) => return (reader::say(&e), None),
     };
     let Some(vt) = d.video_track().cloned() else {
         let snd = audio_core::container::open_demuxed(d.share()).ok().map(audio_core::Decoder::from_source).and_then(|d| Sound::new(d).ok());
@@ -201,15 +201,6 @@ fn look(path: &str, w: usize, h: usize) -> (String, Option<Picture>) {
     (lines, one.pic)
 }
 
-/// A Matroska by its head (thumb_core's rule, SR1527); an MP4 as the player opens it, its fragments' counts capped.
-fn open(src: &Src, format: Format, room: usize) -> Result<Demuxer, demux_core::Error> {
-    if format != Format::Matroska {
-        return src.demux(room, false);
-    }
-    let d = OpenOptions::default();
-    Demuxer::open_indexed_at(src.at(), OpenOptions { cueless_lazy: true, head_max: d.head_max.min(room as u64 / 2), ..d })
-}
-
 /// How long a bare sound file plays, in ms (0: not known). Its decoder says so from the headers; an Ogg's says nothing until it
 /// has played, so the length stored with the file (`media:duration_ms`, when it is of this mtime), and with none stored, or on a
 /// volume without attributes, its last page.
@@ -231,7 +222,7 @@ fn sound_lines(s: &Sound, ms: u64) -> String {
 }
 
 /// Frames per 100 s: the table's count over the track's length, else read off the first packets' times.
-fn rate(d: &mut Demuxer, vt: &Track) -> u64 {
+pub fn rate(d: &mut Demuxer, vt: &Track) -> u64 {
     let ns = if vt.duration_ns > 0 { vt.duration_ns } else { d.duration_ns() };
     if vt.sample_count > 0 && ns > 0 {
         return (vt.sample_count as u128 * 100_000_000_000 / ns as u128) as u64;

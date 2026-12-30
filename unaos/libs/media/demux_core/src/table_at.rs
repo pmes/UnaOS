@@ -35,7 +35,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use crate::at::{Fetch, ReadAt, read_exact};
 use crate::build::table::{Blocks, Runs};
 use crate::mp4::{self, BoxHeader};
-use crate::frags::{Frags, Held};
+use crate::frags::{Frags, Held, Place};
 use crate::runs::RunList;
 use crate::{Error, Packet, Sample, Timebase};
 
@@ -543,12 +543,12 @@ impl TableAt {
     /// THE keyframe search ([`crate::Demuxer`]'s `key_at_or_before` on this table): the last sync sample presented at or
     /// before `target_ns` (the later on a tie), else the first one; (its index in the track, its pts in ns). From memory
     /// when the file has `stss`; else every sample is one, found by bisection when pts never goes back, else by a walk.
-    pub(crate) fn key_at(&self, src: &dyn ReadAt, tb: Timebase, target_ns: i64) -> Result<Option<(u64, i64)>, Error> {
+    pub(crate) fn key_at(&self, src: &dyn ReadAt, c: &mut Cache, tb: Timebase, target_ns: i64) -> Result<Option<(u64, i64)>, Error> {
         if let Some(l) = &self.runs {
             return Ok(l.key_at(tb, target_ns));
         }
         if let Some(l) = &self.frags {
-            return l.key_at(src, &mut None, tb, target_ns);
+            return l.key_at(src, &mut c.held, tb, target_ns);
         }
         if let Some(keys) = &self.keys {
             let mut best: Option<(u64, i64)> = None;
@@ -564,19 +564,18 @@ impl TableAt {
         if self.n == 0 {
             return Ok(None);
         }
-        let mut c = Cache::default();
         if self.monotone {
             let (mut lo, mut hi) = (0u64, self.n);
             while lo < hi {
                 let mid = lo + (hi - lo) / 2;
-                if tb.to_ns(self.pts_at(src, &mut c, mid)?) <= target_ns {
+                if tb.to_ns(self.pts_at(src, c, mid)?) <= target_ns {
                     lo = mid + 1;
                 } else {
                     hi = mid;
                 }
             }
             let k = lo.saturating_sub(1);
-            return Ok(Some((k, tb.to_ns(self.pts_at(src, &mut c, k)?))));
+            return Ok(Some((k, tb.to_ns(self.pts_at(src, c, k)?))));
         }
         let mut best: Option<(u64, i64)> = None;
         let mut first: Option<(u64, i64)> = None;
@@ -591,9 +590,9 @@ impl TableAt {
     }
 
     /// How many samples decode before `ns` (`le`: at or before), from memory (a fragmented track's: one block).
-    fn count_dts(&self, src: &dyn ReadAt, c: &mut Cache, tb: Timebase, ns: i64, le: bool) -> Result<u64, Error> {
+    fn count_dts(&self, src: &dyn ReadAt, c: &mut Cache, tb: Timebase, ns: i64, le: bool, near: Option<Place>) -> Result<u64, Error> {
         if let Some(l) = &self.frags {
-            return l.count_dts(src, &mut c.held, tb, ns, le);
+            return l.count_dts(src, &mut c.held, tb, ns, le, near);
         }
         let (mut lo, mut hi) = (0u64, self.n);
         while lo < hi {
@@ -820,8 +819,8 @@ fn build(sk: &[u8], stbl: &[BoxHeader], refs: &[Ref], shift: i64, src: &dyn Read
         let (cnt, d) = (r.u32()?, r.u32()?);
         if cnt > 0 {
             t.last_dur = d;
+            t.stts.push((cnt, d)); // DEMUXSIZE (SR10603): a run of none is no step of any walk
         }
-        t.stts.push((cnt, d));
     }
     // composition offsets: held when small, else paged
     if let Some(b) = mp4::child(stbl, b"ctts") {
@@ -1026,17 +1025,22 @@ impl Paged {
     pub(crate) fn seek(&mut self, tracks: &[crate::Track], src: &dyn ReadAt, ref_idx: usize, target_ns: i64) -> Option<i64> {
         let tb = tracks.get(ref_idx)?.timebase;
         let tab = self.tables.get(ref_idx)?;
-        let (k, p) = tab.key_at(src, tb, target_ns).ok()??;
         let mut c = Cache::default();
+        let (k, p) = tab.key_at(src, &mut c, tb, target_ns).ok()??;
         let d = tb.to_ns(tab.dts_at(src, &mut c, k).ok()?.0);
         let tie = k > 0 && tb.to_ns(tab.dts_at(src, &mut c, k - 1).ok()?.0) == d;
+        let near = tab.frags.as_ref().and_then(|l| l.place(k));
         let mut next = Vec::with_capacity(self.tables.len());
+        let mut held = Vec::with_capacity(self.tables.len());
         for (j, t) in self.tables.iter().enumerate() {
-            let mut c = Cache::default();
-            let at = if j == ref_idx { k } else { t.count_dts(src, &mut c, tracks[j].timebase, d, j < ref_idx && tie).ok()? };
+            let mut c = if j == ref_idx { core::mem::take(&mut c) } else { Cache::default() };
+            let at = if j == ref_idx { k } else { t.count_dts(src, &mut c, tracks[j].timebase, d, j < ref_idx && tie, near).ok()? };
             next.push(self.pos_at(src, &mut c, j, at).ok()?);
+            held.push(c.held);
         }
         self.cur = next;
+        // the blocks the search read are the ones the cursor stands in
+        self.walks.iter_mut().zip(held).for_each(|(w, h)| w.1[SIZES].held = h);
         Some(p)
     }
     /// The merge's next sample: the track whose next sample decodes first in ns (ties: the lower track index). [`Paged::step`]
@@ -1160,7 +1164,12 @@ impl crate::Demuxer {
 
     /// DEMUXSIZE (SR10602): the bytes of samples one reader of a paged open ([`crate::Demuxer::share`]) holds at most: of a long
     /// fragmented film the largest fragment of each track; of a progressive one nothing but its pages.
+    /// Of an index open, the window and the list of Clusters met so far.
     pub fn window_bytes(&self) -> u64 {
+        if let Some(lz) = &self.lazy {
+            let window = 2 * (self.opts.window_max as u64).max(self.order.capacity() as u64) * core::mem::size_of::<Sample>() as u64;
+            return window + (lz.visits.capacity() * 64 + self.index.capacity() * core::mem::size_of::<crate::IndexPoint>()) as u64;
+        }
         self.paged.iter().flat_map(|p| p.tables.iter()).filter_map(|t| t.frags.as_ref()).fold(0, |a, l| a.saturating_add(l.held_max()))
     }
 
@@ -1199,7 +1208,7 @@ impl crate::Demuxer {
         let pos = (pos as u64).min(total);
         let src = self.store.src();
         let mut held: Vec<Cache> = tbs.iter().map(|_| Cache::default()).collect();
-        let mut before = |ns: i64, le: bool| -> Option<Vec<u64>> { pg.tables.iter().zip(&tbs).zip(&mut held).map(|((t, &tb), c)| t.count_dts(src, c, tb, ns, le).ok()).collect() };
+        let mut before = |ns: i64, le: bool| -> Option<Vec<u64>> { pg.tables.iter().zip(&tbs).zip(&mut held).map(|((t, &tb), c)| t.count_dts(src, c, tb, ns, le, None).ok()).collect() };
         let (mut lo, mut hi) = (i64::MIN, i64::MAX);
         while lo < hi {
             let mid = (lo as i128 + hi as i128 + 1).div_euclid(2) as i64;
@@ -1337,7 +1346,7 @@ impl crate::Demuxer {
         self.whole_table()?;
         let Some(tr) = self.tracks.get(ti) else { return Ok(0) };
         match self.table(ti) {
-            Some(t) => t.count_dts(self.store.src(), &mut Cache::default(), tr.timebase, ns, false),
+            Some(t) => t.count_dts(self.store.src(), &mut Cache::default(), tr.timebase, ns, false, None),
             None => Ok(self.order.iter().filter(|s| s.track_index == ti && tr.timebase.to_ns(s.dts) < ns).count() as u64),
         }
     }
@@ -1350,7 +1359,7 @@ impl crate::Demuxer {
         self.whole_table()?;
         let Some(tr) = self.tracks.get(ti) else { return Ok(None) };
         if let Some(t) = self.table(ti) {
-            return t.key_at(self.store.src(), tr.timebase, ns);
+            return t.key_at(self.store.src(), &mut Cache::default(), tr.timebase, ns);
         }
         Ok(self.key_at_or_before(ti, ns).map(|(i, p)| (self.order[..i].iter().filter(|s| s.track_index == ti).count() as u64, p)))
     }
@@ -1501,7 +1510,11 @@ impl crate::Demuxer {
 
     /// TABLE-FIRST-PTS (SR1486): track `ti`'s earliest presentation time in its ticks ([`crate::Demuxer::pts_range`]'s low
     /// end); `None` for a track with no sample; an index open is refused ([`WINDOW`]).
+    /// DEMUXSIZE (SR10603): on a by-Cluster open the earliest of the first Cluster that has the track.
     pub fn first_pts(&self, ti: usize) -> Result<Option<i64>, Error> {
+        if self.by_cluster() {
+            return self.first_by_cluster(ti);
+        }
         Ok(self.pts_range(ti)?.map(|r| r.0))
     }
 }

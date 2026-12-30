@@ -764,8 +764,16 @@ pub(crate) fn parse_index(f: &mut Fetch, opts: &crate::OpenOptions) -> Result<Op
     }
     let (Some(cues), Some(cs)) = (cues, cues_start) else {
         // DEMUX-MKV-NOCUES (SR1474): no Cues: open by the head when the caller opted in, else the whole walk (today's)
-        return if opts.cueless_lazy { probed_open(f, opts, format, seg.end, first_cluster, scale, duration_ticks, tracks) } else { Ok(None) };
+        return if opts.cueless_lazy || opts.by_cluster { probed_open(f, opts, format, seg.end, first_cluster, scale, duration_ticks, tracks, Vec::new()) } else { Ok(None) };
     };
+    if opts.by_cluster {
+        // DEMUXSIZE (SR10603): the Cues are hints there: what cannot be read of them is not used
+        let index = match cue_hints(f, &cues, cs, &seg, first_cluster, scale, &tracks) {
+            Err(e @ Error::Read(_)) => return Err(e),
+            r => r.unwrap_or_default(),
+        };
+        return probed_open(f, opts, format, seg.end, first_cluster, scale, duration_ticks, tracks, index);
+    }
     let data = f.region(cs, cues.end - cs, "Cues")?;
     let cues = rel(&cues, cs);
 
@@ -823,6 +831,32 @@ pub(crate) fn parse_index(f: &mut Fetch, opts: &crate::OpenOptions) -> Result<Op
         edits: alloc::vec![Vec::new(); n],
     };
     Ok(Some(IndexedOpen { parsed, index, spans, reader: SpanReader::Mkv(sp), visits: Vec::new(), scanned_ns: None }))
+}
+
+/// DEMUXSIZE (SR10603): the Cues of a by-Cluster open: every point of a declared track that names a place among the Clusters. Whether
+/// one is there is asked when a seek goes by it.
+fn cue_hints(f: &mut Fetch, cues: &El, at: usize, seg: &El, first_cluster: usize, scale: u64, tracks: &[TrackState]) -> Result<Vec<IndexPoint>, Error> {
+    let data = f.region(at, cues.end - at, "Cues")?;
+    let cues = rel(cues, at);
+    let mut index = Vec::new();
+    let mut p = cues.body;
+    while p < cues.end {
+        let cp = read_el(&data, p, cues.end)?;
+        p = cp.end;
+        if cp.id != ID_CUE_POINT {
+            continue;
+        }
+        let (time, at) = cue_point(&data, &cp)?;
+        let Some(time) = time else { continue };
+        for (trk, rel) in at {
+            let Some(ti) = tracks.iter().position(|t| t.track.id as u64 == trk) else { continue };
+            let pos = (seg.body as u64).saturating_add(rel);
+            if pos >= first_cluster as u64 && pos < seg.end as u64 {
+                crate::put(&mut index, IndexPoint { track_index: ti, pts_ns: (time.min(i64::MAX as u64) as i64).saturating_mul(scale as i64), pos })?;
+            }
+        }
+    }
+    Ok(index)
 }
 
 /// DEMUXSEEK (SR200): one span `[from, to)` of an indexed open — its Clusters through [`parse_cluster`] (a Cues, Tags or
@@ -1021,6 +1055,9 @@ pub(crate) struct Probe {
     pub window: usize,
     pub max: u64,
     pub numbers: Vec<u64>,
+    /// DEMUXSIZE (SR10603): a by-Cluster open ([`crate::OpenOptions::by_cluster`]): a Cluster where the one before it ends is one whatever
+    /// its first block is, as the whole walk takes it.
+    pub trust: bool,
 }
 
 /// Read errors pass; every other refusal of a candidate is "not a Cluster here".
@@ -1177,15 +1214,42 @@ pub(crate) fn next_visit(f: &mut Fetch, sp: &Spans, mut pos: usize) -> Result<Op
     while pos.saturating_add(4) <= sp.seg_end { // DEMUXSIZE (SR10606): a span not yet read may have no end (u64::MAX)
         let Some(e) = soft(el_at(f, pos, sp.seg_end))? else { return Ok(None) };
         if e.id == ID_CLUSTER {
-            return match cluster_at(f, pos, sp)? {
-                Some(v) => Ok(Some(v)),
-                None => Err(Error::Invalid(NOT_A_CLUSTER)),
-            };
+            if let Some(v) = cluster_at(f, pos, sp)? {
+                return Ok(Some(v));
+            }
+            if !sp.probe.as_ref().is_some_and(|p| p.trust) {
+                return Err(Error::Invalid(NOT_A_CLUSTER));
+            }
+            if let Some(ts) = cluster_ts(f, &e)? {
+                return Ok(Some(Visit { pos: pos as u64, ts, end: (!e.unknown).then_some(e.end as u64) }));
+            }
+            if e.unknown {
+                return Err(Error::Invalid(NOT_A_CLUSTER));
+            }
         }
         if e.unknown {
             return Ok(None);
         }
         pos = e.end;
+    }
+    Ok(None)
+}
+
+/// The Timestamp of the Cluster `e`, among its first children.
+fn cluster_ts(f: &mut Fetch, e: &El) -> Result<Option<u64>, Error> {
+    let mut q = e.body;
+    for _ in 0..16 {
+        if q >= e.end {
+            break;
+        }
+        let Some(c) = soft(el_at(f, q, e.end))? else { break };
+        if c.id == ID_CLUSTER_TIMESTAMP {
+            return soft(uint_at(f, &c));
+        }
+        if c.unknown {
+            break;
+        }
+        q = c.end;
     }
     Ok(None)
 }
@@ -1361,6 +1425,7 @@ fn probed_open(
     scale: u64,
     duration_ticks: Option<f64>,
     tracks: Vec<TrackState>,
+    index: Vec<IndexPoint>,
 ) -> Result<Option<IndexedOpen>, Error> {
     let declared = duration_ticks.map(|d| round_f64(d * scale as f64));
     let sp = Spans {
@@ -1369,9 +1434,22 @@ fn probed_open(
         tracks: tracks.iter().map(|t| t.track.bare()).collect(),
         default_durations: tracks.iter().map(|t| t.default_duration).collect(),
         declared,
-        probe: Some(Probe { window: opts.resync_window as usize, max: opts.resync_max, numbers: tracks.iter().map(|t| t.track.id as u64).collect() }),
+        probe: Some(Probe { window: opts.resync_window as usize, max: opts.resync_max, numbers: tracks.iter().map(|t| t.track.id as u64).collect(), trust: opts.by_cluster }),
     };
-    let Some(first) = cluster_at(f, first_cluster, &sp)? else { return Ok(None) };
+    let first = match cluster_at(f, first_cluster, &sp)? {
+        Some(v) => v,
+        None if !opts.by_cluster => return Ok(None),
+        None => {
+            // DEMUXSIZE (SR10603): the first Cluster there is, by the Segment's sizes, else by its bytes
+            let by_size = soft(next_visit(f, &sp, first_cluster))?.flatten();
+            let v = match by_size {
+                Some(v) => Some(v),
+                None => soft(resync(f, first_cluster.saturating_add(4), seg_end, &sp, false))?.flatten(),
+            };
+            let Some(v) = v else { return Ok(None) };
+            v
+        }
+    };
     let mut visits = alloc::vec![first];
     let mut scanned_ns = None;
     if declared.is_none() {
@@ -1405,7 +1483,7 @@ fn probed_open(
         declared_duration_ns: declared,
         edits: alloc::vec![Vec::new(); n],
     };
-    Ok(Some(IndexedOpen { parsed, index: Vec::new(), spans, reader: SpanReader::Mkv(sp), visits, scanned_ns }))
+    Ok(Some(IndexedOpen { parsed, index, spans, reader: SpanReader::Mkv(sp), visits, scanned_ns }))
 }
 
 // ---- CHAPTERS-AT-SCAN (LEDGER SR1546): the SeekHead and CuePoint parses (named tail block) ----

@@ -181,6 +181,87 @@ fn listed_sizes_play_the_same() {
     }
 }
 
+/// Every other layout of PCM, by the stretch: each frame is what `pcm_sample` reads at its bytes.
+#[test]
+fn every_layout_plays_its_own_samples() {
+    const N: usize = 5000;
+    for (kind, bits, float, be) in [
+        (b"sowt", 8, false, false), (b"twos", 8, false, true), (b"twos", 16, false, true), (b"sowt", 24, false, false), (b"twos", 24, false, true),
+        (b"sowt", 32, false, false), (b"twos", 32, false, true), (b"ipcm", 24, false, true), (b"ipcm", 32, false, false),
+        (b"fpcm", 32, true, false), (b"fpcm", 32, true, true), (b"fpcm", 64, true, false), (b"fpcm", 64, true, true),
+    ] {
+        let (ch, bps) = (2usize, bits as usize / 8);
+        // values that differ in every byte
+        let sound: Vec<u8> = (0..N * ch).flat_map(|i| {
+            let v = i as f64 * 1.000_061 / 12_345.0 - 0.4;
+            let b: Vec<u8> = match (float, bits) {
+                (true, 32) => (v as f32).to_be_bytes().to_vec(),
+                (true, _) => v.to_be_bytes().to_vec(),
+                _ => (i as u32).wrapping_mul(0x9E37_79B1).to_be_bytes()[..bps].to_vec(),
+            };
+            if be { b } else { b.into_iter().rev().collect() }
+        }).collect();
+        let mut entry = [&[0u8; 6][..], &[0, 1], &[0; 8], &[0, ch as u8], &[0, bits], &[0; 4], &w32(&[(RATE as u32) << 16])].concat();
+        if kind == b"ipcm" || kind == b"fpcm" {
+            entry.extend(bx(b"pcmC", &[0, 0, 0, 0, !be as u8, bits]));
+        }
+        let head = |data: u32| {
+            let t = [bx(b"stsz", &w32(&[0, (ch * bps) as u32, N as u32])), bx(b"stts", &w32(&[0, 1, N as u32, 1])), bx(b"stsc", &w32(&[0, 1, 1, N as u32, 1])), bx(b"stco", &w32(&[0, 1, data]))];
+            let mut m = moov(ch as u16, &t);
+            // the entry given in place of `moov`'s own, with every size around it
+            let old = m.windows(4).position(|w| w == b"sowt").expect("the entry") - 4;
+            let grown = bx(kind, &entry);
+            let more = grown.len() as u32 - 36;
+            m.splice(old..old + 36, grown);
+            for name in [b"moov", b"trak", b"mdia", b"minf", b"stbl", b"stsd"] {
+                let at = m.windows(4).position(|w| w == name).expect("the box") - 4;
+                let size = u32::from_be_bytes(m[at..at + 4].try_into().unwrap()) + more;
+                m[at..at + 4].copy_from_slice(&size.to_be_bytes());
+            }
+            [m, w32(&[sound.len() as u32 + 8]), b"mdat".to_vec()].concat()
+        };
+        let file = [head(head(0).len() as u32), sound.clone()].concat();
+        let d = Demuxer::open(file).expect("opens");
+        assert_eq!(d.tracks()[0].codec, demux_core::Codec::Pcm { bits: bits as u16, float, big_endian: be });
+        let mut s = open_demuxed(d).expect("the door opens");
+        assert_eq!(s.info().frames, Some(N as u64));
+        for from in [0, 1234] {
+            assert_eq!(s.seek(from as u64).expect("seeks").expect("a place").sample, from as u64);
+            let (mut pcm, mut at) = (Pcm::default(), from);
+            while s.block(&mut pcm).expect("a block") {
+                for i in 0..pcm.frames {
+                    for c in 0..ch {
+                        let b = ((at + i) * ch + c) * bps;
+                        let want = audio_core::container::pcm_sample(&sound[b..b + bps], bits as u16, float, be);
+                        assert_eq!(pcm.flt[c][i].to_bits(), want.to_bits(), "{} bits, float {float}, big-endian {be}: frame {}", bits, at + i);
+                    }
+                }
+                at += pcm.frames;
+            }
+            assert_eq!(at, N);
+        }
+    }
+}
+
+/// Bytes in hand whose table is too long to expand give their first sample too.
+#[test]
+fn a_long_table_in_hand_gives_its_first_sample() {
+    let f = fragmented(1, 2);
+    let mut b = vec![0; f.len() as usize];
+    assert_eq!(f.read_at(0, &mut b).expect("made"), b.len());
+    let d = Demuxer::open(b).expect("opens");
+    assert_eq!((d.paged(), d.first_sample(0)), (true, Some(&[0u8, 0][..])));
+}
+
+/// A size of one byte for frames of two holds no whole frame: said, not played as silence.
+#[test]
+fn samples_smaller_than_a_frame_are_refused() {
+    let t = [bx(b"stsz", &w32(&[0, 1, 800])), bx(b"stts", &w32(&[0, 1, 800, 1])), bx(b"stsc", &w32(&[0, 1, 1, 800, 1])), bx(b"stco", &w32(&[0, 1, 0]))];
+    let f = made([moov(1, &t), w32(&[0]), b"mdat".to_vec()].concat(), 1, 1);
+    let d = Demuxer::open_at(f, OpenOptions::default()).expect("opens");
+    assert_eq!(open_demuxed(d).err(), Some(Error::Unsupported("pcm: samples smaller than a frame")));
+}
+
 /// A coded track may state any count of one-byte units: it is refused before they are listed.
 #[test]
 fn a_coded_track_of_too_many_units_is_refused() {

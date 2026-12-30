@@ -119,12 +119,12 @@ pub(crate) fn full(r: &mut Reader) -> Result<(u8, u32), Error> {
 }
 
 #[derive(Default, Clone, Copy)]
-struct Trex {
-    track_id: u32,
+pub(crate) struct Trex {
+    pub(crate) track_id: u32,
     sdi: u32,
-    duration: u32,
-    size: u32,
-    flags: u32,
+    pub(crate) duration: u32,
+    pub(crate) size: u32,
+    pub(crate) flags: u32,
 }
 
 struct TrakState {
@@ -140,7 +140,7 @@ struct TrakState {
     edits: Vec<EditSegment>,
 }
 
-const NON_SYNC: u32 = 0x0001_0000;
+pub(crate) const NON_SYNC: u32 = 0x0001_0000;
 
 /// MP4ONE (rmbp B464): the top level of a file cut short — the last box clamped to the end of the data.
 fn boxes_partial(f: &mut Fetch) -> Result<Vec<BoxHeader>, Error> {
@@ -149,40 +149,92 @@ fn boxes_partial(f: &mut Fetch) -> Result<Vec<BoxHeader>, Error> {
 
 /// [`boxes_partial`], stopping after the first box of kind `stop` (CHAPTERS-AT-SCAN SR1546: the chapters' walk to the `moov`).
 fn boxes_partial_to(f: &mut Fetch, stop: Option<&[u8; 4]>) -> Result<Vec<BoxHeader>, Error> {
-    let len = f.len();
     let mut out = Vec::new();
     let mut p = 0usize;
-    while len - p >= 8 {
-        let mut r = Reader::new(f.get(p, (len - p).min(32))?); // DEMUX-READ-SPANS (SR1423): the header through the window
-        let (Ok(size32), Ok(kind)) = (r.u32(), r.fourcc()) else { break };
-        let (size, hdr) = match size32 {
-            0 => ((len - p) as u64, 8usize),
-            1 => match r.u64() {
-                Ok(s) => (s, 16usize),
-                Err(_) => break,
-            },
-            n => (n as u64, 8usize),
-        };
-        let hdr = if &kind == b"uuid" { hdr + 16 } else { hdr };
-        if size < hdr as u64 || hdr > len - p {
+    while let Some(b) = head_partial(f, p)? {
+        crate::put(&mut out, b)?;
+        if stop == Some(&b.kind) {
             break;
         }
-        let end = p + (size.min((len - p) as u64) as usize);
-        crate::put(&mut out, BoxHeader { kind, start: p, body: p + hdr, end })?;
-        if stop == Some(&kind) {
-            break;
-        }
-        p = end;
+        p = b.end;
     }
     Ok(out)
+}
+
+/// The box at `p` of the top level of a file cut short, its end clamped to the file's; `None`: no more boxes.
+fn head_partial(f: &mut Fetch, p: usize) -> Result<Option<BoxHeader>, Error> {
+    let len = f.len();
+    if len - p < 8 {
+        return Ok(None);
+    }
+    let mut r = Reader::new(f.get(p, (len - p).min(32))?); // DEMUX-READ-SPANS (SR1423): the header through the window
+    let (Ok(size32), Ok(kind)) = (r.u32(), r.fourcc()) else { return Ok(None) };
+    let (size, hdr) = match size32 {
+        0 => ((len - p) as u64, 8usize),
+        1 => match r.u64() {
+            Ok(s) => (s, 16usize),
+            Err(_) => return Ok(None),
+        },
+        n => (n as u64, 8usize),
+    };
+    let hdr = if &kind == b"uuid" { hdr + 16 } else { hdr };
+    if size < hdr as u64 || hdr > len - p {
+        return Ok(None);
+    }
+    Ok(Some(BoxHeader { kind, start: p, body: p + hdr, end: p + (size.min((len - p) as u64) as usize) }))
+}
+
+/// DEMUXSIZE (SR10602): what an open keeps of the top level: the `moov`, and where the `moof`s are. A live recording has hundreds of
+/// boxes a second: they are walked again, never listed.
+#[derive(Default)]
+struct Top {
+    moov: Option<BoxHeader>,
+    /// The file offsets of the first `moof` and the last.
+    moofs: Option<(usize, usize)>,
+    /// Where the file stops being whole.
+    whole: usize,
+    /// The boxes are read as [`head_partial`] reads them.
+    partial: bool,
+}
+
+impl Top {
+    fn see(&mut self, b: &BoxHeader) {
+        match &b.kind {
+            b"moov" if self.moov.is_none() => self.moov = Some(*b),
+            b"moof" => self.moofs = Some((self.moofs.map_or(b.start, |m| m.0), b.start)),
+            _ => {}
+        }
+    }
+    fn partial(f: &mut Fetch) -> Result<Top, Error> {
+        let mut t = Top { whole: f.len(), partial: true, ..Default::default() };
+        let mut p = 0;
+        while let Some(b) = head_partial(f, p)? {
+            t.see(&b);
+            p = b.end;
+        }
+        Ok(t)
+    }
+    /// The first `moof` at or after `p`, and whether it is the last.
+    fn moof(&self, f: &mut Fetch, p: usize) -> Result<Option<(BoxHeader, bool)>, Error> {
+        let Some((first, last)) = self.moofs else { return Ok(None) };
+        let mut p = p.max(first);
+        while p <= last {
+            let b = if self.partial { head_partial(f, p)?.ok_or(Error::Truncated)? } else { head_at(f, p, f.len())? };
+            if &b.kind == b"moof" {
+                return Ok(Some((b, b.start == last)));
+            }
+            p = b.end;
+        }
+        Ok(None)
+    }
 }
 
 /// DEMUX-TORN-MOOF (SR1405): the top level and where the file stops being whole. After the `moov`, a fragment's box that
 /// runs past the end (`moof`, `mdat`, `mfra`, `sidx`, `free`, `skip`), a header cut short, or zeros from a box boundary to the end
 /// are the tear of a file cut while it was written: the boxes before it, and its offset. A `moov` cut short and a
 /// zero-filled hole with bytes after it are refused by name; any other box past the end is refused as before.
-fn top_whole(f: &mut Fetch) -> Result<(Vec<BoxHeader>, usize), Error> {
-    let (len, mut out, mut p, mut moov) = (f.len(), Vec::new(), 0usize, false);
+fn top_whole(f: &mut Fetch) -> Result<Top, Error> {
+    let (len, mut out, mut p) = (f.len(), Top::default(), 0usize);
     while p < len {
         if f.get(p, (len - p).min(8))?.iter().all(|&x| x == 0) {
             if f.all_zero(p)? {
@@ -195,9 +247,8 @@ fn top_whole(f: &mut Fetch) -> Result<(Vec<BoxHeader>, usize), Error> {
         }
         match head_at(f, p, len) {
             Ok(b) => {
-                moov |= &b.kind == b"moov";
                 p = b.end;
-                crate::put(&mut out, b)?;
+                out.see(&b);
             }
             Err(e @ Error::Read(_)) => return Err(e), // DEMUX-READ-SPANS (SR1423): a fault is never a tear
             Err(e) => {
@@ -206,14 +257,15 @@ fn top_whole(f: &mut Fetch) -> Result<(Vec<BoxHeader>, usize), Error> {
                 if kind == b"moov" {
                     return Err(Error::Invalid("the moov is cut short"));
                 }
-                if moov && [b"moof", b"mdat", b"mfra", b"sidx", b"free", b"skip"].iter().any(|k| kind == &k[..]) {
+                if out.moov.is_some() && [b"moof", b"mdat", b"mfra", b"sidx", b"free", b"skip"].iter().any(|k| kind == &k[..]) {
                     break;
                 }
                 return Err(e);
             }
         }
     }
-    Ok((out, p))
+    out.whole = p;
+    Ok(out)
 }
 
 /// What `moov` says: the movie timescale and duration, `trex` defaults, `mehd`, and every `trak` with its progressive table.
@@ -228,34 +280,33 @@ struct Moov {
 /// DEMUX-READ-TABLE (SR1476): `paged` (the open's source and page cap, [`crate::OpenOptions::paged_table`]) reads a
 /// progressive file's tables where they lie ([`crate::table_at`]); a file with fragments opens whole as before.
 pub(crate) fn parse(f: &mut Fetch, partial: bool, paged: Option<&dyn crate::ReadAt>) -> Result<(Parsed, Option<Vec<crate::table_at::TableAt>>), Error> {
-    let (top, whole) = match top_whole(f) {
+    let top = match top_whole(f) {
         Ok(t) => t,
         Err(e @ Error::Read(_)) => return Err(e),
-        Err(crate::NO_ROOM) => return Err(crate::NO_ROOM),
         Err(e @ Error::Invalid("the moov is cut short" | "a zero-filled hole inside the file")) => return Err(e),
-        Err(_) if partial => (boxes_partial(f)?, f.len()),
+        Err(_) if partial => Top::partial(f)?,
         Err(e) => return Err(e),
     };
-    let moov = *child(&top, b"moov").ok_or(Error::Invalid("no moov box"))?;
-    if let Some(src) = paged.filter(|_| !top.iter().any(|b| &b.kind == b"moof")) {
+    let moov = top.moov.ok_or(Error::Invalid("no moov box"))?;
+    if let Some(src) = paged.filter(|_| top.moofs.is_none()) {
         return parse_paged(f, &moov, src); // DEMUX-READ-TABLE (SR1476)
     }
     if paged.is_some() {
         // DEMUXSIZE (SR10602): a short film's samples are made at once, a long one's a fragment at a time
-        match parse_whole(f, partial, &top, &moov, whole, false, true) {
-            Err(e) if crate::spills(&e) => if let Some(r) = parse_frags(f, &top, &moov, whole)? { return Ok(r) },
+        match parse_whole(f, partial, &top, &moov, false, true) {
+            Err(e) if crate::spills(&e) => if let Some(r) = parse_frags(f, &top, &moov)? { return Ok(r) },
             r => return r,
         }
     }
-    match parse_whole(f, partial, &top, &moov, whole, false, false) {
+    match parse_whole(f, partial, &top, &moov, false, false) {
         // DEMUXSIZE (SR10602): fragments that state more samples than are expanded: read again, held as runs
-        Err(e) if crate::spills(&e) && top.iter().any(|b| &b.kind == b"moof") => parse_whole(f, partial, &top, &moov, whole, true, false),
+        Err(e) if crate::spills(&e) && top.moofs.is_some() => parse_whole(f, partial, &top, &moov, true, false),
         r => r,
     }
 }
 
 /// The whole file's tracks and samples: expanded, or (`runs`) as tables of runs.
-fn parse_whole(f: &mut Fetch, partial: bool, top: &[BoxHeader], moov: &BoxHeader, whole: usize, runs: bool, every: bool) -> Result<(Parsed, Option<Vec<crate::table_at::TableAt>>), Error> {
+fn parse_whole(f: &mut Fetch, partial: bool, top: &Top, moov: &BoxHeader, runs: bool, every: bool) -> Result<(Parsed, Option<Vec<crate::table_at::TableAt>>), Error> {
     let mv = f.region(moov.start, moov.end - moov.start, "moov")?; // DEMUX-READ-SPANS (SR1423): the moov, one region
     let moov_rel = rel(moov);
     let mut room = Room::new(f, partial); // DEMUXSIZE (SR10602): one room over every track and fragment
@@ -269,14 +320,19 @@ fn parse_whole(f: &mut Fetch, partial: bool, top: &[BoxHeader], moov: &BoxHeader
 
     // Fragments, in file order. DEMUX-TORN-MOOF (SR1405): the LAST one is dropped whole when its samples run past the
     // whole file (the tear cut its mdat, or came right after its moof); an earlier one past the end refuses as before.
-    let moofs: Vec<&BoxHeader> = top.iter().filter(|b| &b.kind == b"moof").collect();
+    let whole = top.whole;
     let mut before: Vec<(usize, u64)> = Vec::new();
-    for (i, m) in moofs.iter().enumerate() {
-        if i + 1 == moofs.len() {
+    let mut p = 0;
+    while let Some((m, last)) = top.moof(f, p)? {
+        p = m.end;
+        if every && m.end - m.start > MOOF_WHOLE {
+            return Err(crate::SPILL);
+        }
+        if last {
             before = traks.iter().map(|t| t.runs.as_ref().map_or((t.samples.len(), 0), |l| l.mark())).collect();
         }
         let mf = f.region(m.start, m.end - m.start, "moof")?;
-        parse_moof(&mf, &rel(m), &mut traks, &trex, m.start, &mut room)?;
+        parse_moof(&mf, &rel(&m), &mut traks, &trex, m.start, &mut room)?;
     }
     let torn = |t: &TrakState, m: (usize, u64)| match &t.runs {
         Some(l) => l.past(m, whole as u64),
@@ -309,9 +365,12 @@ fn parse_whole(f: &mut Fetch, partial: bool, top: &[BoxHeader], moov: &BoxHeader
     Ok((Parsed { format: Format::Mp4, tracks, samples, declared_duration_ns: declared, edits }, tables))
 }
 
-/// DEMUXSIZE (SR10602): a fragmented file's tracks by fragment ([`crate::frags`]): every `moof` read once, none kept. `None`: the
-/// `moov` has samples of its own beside the fragments.
-fn parse_frags(f: &mut Fetch, top: &[BoxHeader], moov: &BoxHeader, whole: usize) -> Result<Option<(Parsed, Option<Vec<crate::table_at::TableAt>>)>, Error> {
+/// DEMUXSIZE (SR10602): a longer `moof` than this is never read whole over a source: the film is read by block.
+const MOOF_WHOLE: usize = 1 << 20;
+
+/// DEMUXSIZE (SR10602): a fragmented file's tracks by block ([`crate::frags`]): every `moof` read once through the window, none kept.
+/// `None`: the `moov` has samples of its own beside the fragments.
+fn parse_frags(f: &mut Fetch, top: &Top, moov: &BoxHeader) -> Result<Option<(Parsed, Option<Vec<crate::table_at::TableAt>>)>, Error> {
     let mv = f.region(moov.start, moov.end - moov.start, "moov")?;
     let moov_rel = rel(moov);
     let mut room = Room::new(f, false);
@@ -322,50 +381,28 @@ fn parse_frags(f: &mut Fetch, top: &[BoxHeader], moov: &BoxHeader, whole: usize)
     let opts = crate::OpenOptions { head_max: f.head_max(), run_max: f.run_max(), ..Default::default() };
     let sp = alloc::sync::Arc::new(Spans { trex, tracks: traks.iter().map(|t| (t.track.bare(), t.shift)).collect() });
     let mut frags: Vec<crate::frags::Frags> = (0..traks.len()).map(|i| crate::frags::Frags::new(i, sp.clone(), opts)).collect();
-    let mut moofs = top.iter().filter(|b| &b.kind == b"moof").peekable();
-    while let Some(m) = moofs.next() {
-        for t in traks.iter_mut() {
-            t.runs = Some(RunList::default());
+    let mut w = crate::moof_at::Walk { only: None, sums: false, next: alloc::vec![0; traks.len()], room };
+    let past = |r: &crate::moof_at::Row| r.n.checked_mul(r.s.size as u64).and_then(|b| b.checked_add(r.s.offset)).is_none_or(|e| e > top.whole as u64);
+    let (mut p, mut no) = (0, 0);
+    while let Some((m, last)) = top.moof(f, p)? {
+        if last && !crate::moof_at::rows(f, &m, &sp, &mut w.clone(), None, &mut |_, r| Ok(!past(&r)))? {
+            break; // DEMUX-TORN-MOOF (SR1405): the last one is dropped whole
         }
-        let mf = f.region(m.start, m.end - m.start, "moof")?;
-        parse_moof(&mf, &rel(m), &mut traks, &sp.trex, m.start, &mut room)?;
-        if traks.iter().any(|t| t.runs.as_ref().is_some_and(|l| l.past((0, 0), whole as u64))) {
-            if moofs.peek().is_none() {
-                break; // DEMUX-TORN-MOOF (SR1405): the last one is dropped whole
+        crate::moof_at::rows(f, &m, &sp, &mut w, None, &mut |ti, r| {
+            if past(&r) {
+                return Err(Error::Truncated);
             }
-            return Err(Error::Truncated);
-        }
-        for (t, fr) in traks.iter().zip(&mut frags) {
-            t.runs.as_ref().map_or(Ok(()), |l| fr.take(l, m.start as u64, m.end as u64))?;
-        }
+            frags[ti].take(&r, &m, no).map(|()| true)
+        })?;
+        (p, no) = (m.end, no + 1);
     }
+    frags.iter_mut().for_each(|l| l.taken());
     let declared = declared_ns(movie_ts, movie_dur, fragment_dur);
     apply_smpb(&mv, &moov_rel, &mut traks, None);
     let samples = alloc::vec![Vec::new(); traks.len()];
     let (tracks, edits) = traks.into_iter().map(|t| (t.track, t.edits)).unzip();
     let tables = frags.into_iter().map(crate::table_at::TableAt::of_frags).collect();
     Ok(Some((Parsed { format: Format::Mp4, tracks, samples, declared_duration_ns: declared, edits }, Some(tables))))
-}
-
-/// DEMUXSIZE (SR10602): track `ti`'s samples in the `moof`s of `[from, to)`, the first of them decoded at `dts`.
-pub(crate) fn load_block(f: &mut Fetch, sp: &Spans, ti: usize, from: usize, to: usize, dts: i64) -> Result<RunList, Error> {
-    let mut traks: Vec<TrakState> = sp
-        .tracks
-        .iter()
-        .map(|(t, shift)| TrakState { track: t.clone(), shift: *shift, samples: Vec::new(), runs: Some(RunList::default()), next_dts: dts, edits: Vec::new() })
-        .collect();
-    let mut room = Room::new(f, false);
-    room.only = traks.get(ti).map(|t| t.track.id);
-    let (mut p, len) = (from, f.len());
-    while p < to {
-        let b = head_at(f, p, len)?;
-        if &b.kind == b"moof" {
-            let r = f.region(b.start, b.end - b.start, "moof")?;
-            parse_moof(&r, &rel(&b), &mut traks, &sp.trex, b.start, &mut room)?;
-        }
-        p = b.end;
-    }
-    Ok(traks.get_mut(ti).and_then(|t| t.runs.take()).unwrap_or_default())
 }
 
 impl TrakState {
@@ -1224,8 +1261,8 @@ fn edit_segments(raw: &[(i64, i64, i32)], movie_ts: u32, shift: i64) -> Result<V
 /// DEMUXSEEK (SR200): what a span load needs of `moov`.
 #[derive(Clone)]
 pub(crate) struct Spans {
-    trex: Vec<Trex>,
-    tracks: Vec<(Track, i64)>,
+    pub(crate) trex: Vec<Trex>,
+    pub(crate) tracks: Vec<(Track, i64)>,
 }
 
 /// DEMUXSEEK (SR200): the open by a fragmented file's index. The top level is read only up to the first `moof`; the index
@@ -1241,7 +1278,7 @@ pub(crate) fn parse_index(f: &mut Fetch) -> Result<Option<IndexedOpen>, Error> {
     let lazy = !f.is_mem();
     if !lazy {
         match top_whole(f) {
-            Ok((_, whole)) if whole >= len => {}
+            Ok(t) if t.whole >= len => {}
             Err(e @ Error::Read(_)) => return Err(e),
             _ => return Ok(None), // DEMUX-TORN-MOOF (SR1405): a file cut short (or refused) opens whole, not by an index it lost
         }
@@ -1644,7 +1681,7 @@ pub(crate) fn pts_of(dts: i64, cto: i64, shift: i64) -> Result<i64, Error> {
 // ---- DEMUX-READ-SPANS (LEDGER SR1423): the file walk through the window (named tail block) ----
 
 /// The box whose header starts at `p` of the file (inside `[.., to)`), its header read through the window.
-fn head_at(f: &mut Fetch, p: usize, to: usize) -> Result<BoxHeader, Error> {
+pub(crate) fn head_at(f: &mut Fetch, p: usize, to: usize) -> Result<BoxHeader, Error> {
     box_head(f.get(p, (to - p).min(32))?, p, to)
 }
 

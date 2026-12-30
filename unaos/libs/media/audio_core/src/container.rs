@@ -62,6 +62,9 @@ pub fn open_demuxed(d: Demuxer) -> Result<Box<dyn Source>> {
         if !d.indexed() && d.tracks()[i].frame_prefix.is_empty() {
             return Ok(Box::new(PcmRuns::new(d, i)?)); // DEMUXSIZE (SR10602): by the stretch, never an entry a sample (file tail)
         }
+        if d.indexed() && d.format() != DFormat::Mp4 {
+            return Ok(Box::new(MkvPcm::new(d, i)?)); // DEMUXSIZE (SR10603): by Cluster (file tail)
+        }
         return Ok(Box::new(PcmSource::new(d, i)?)); // NLE6MIXAUDIO (B953): the PCM door (file tail)
     }
     match d.format() {
@@ -164,7 +167,7 @@ impl Read for UnitReader {
 
 /// One Matroska audio track read in place: its samples, each packet's decoded-sample start (from the packets
 /// themselves), the cursor, and each packet's `DiscardPadding` in samples.
-struct MkvTrack {
+struct MkvList {
     d: Demuxer,
     /// DEMUX-READ-SPANS (SR1426): the packet read over a face's source, and whether the last read failed.
     buf: Vec<u8>,
@@ -177,8 +180,8 @@ struct MkvTrack {
     last_discard: u64,
 }
 
-impl MkvTrack {
-    fn new(d: Demuxer, idx: usize, rate: u32, len_of: impl Fn(&[u8], Option<&[u8]>) -> u64) -> Result<MkvTrack> {
+impl MkvList {
+    fn new(d: Demuxer, idx: usize, rate: u32, len_of: &LenOf) -> Result<MkvList> {
         let samples: Vec<Sample> = units_of(&d, idx)?; // TABLE-CALLERS (SR1487)
         let mut starts = Vec::with_capacity(samples.len() + 1);
         let mut acc = 0u64;
@@ -203,7 +206,7 @@ impl MkvTrack {
         // the end padding (the last packet's DiscardPadding) is not part of the stream's length
         let pad = samples.last().map(|s| ns_to(s.discard_ns, rate as u64)).unwrap_or(0);
         starts.push(acc.saturating_sub(pad));
-        Ok(MkvTrack { d, buf: Vec::new(), failed: false, samples, starts, next: 0, rate: rate as u64, last_discard: 0 })
+        Ok(MkvList { d, buf: Vec::new(), failed: false, samples, starts, next: 0, rate: rate as u64, last_discard: 0 })
     }
     /// The next packet; over a face's source a read fault answers `None` with `failed` set and the cursor kept.
     fn packet(&mut self) -> Option<&[u8]> {
@@ -227,15 +230,79 @@ impl MkvTrack {
         Some((self.starts[k], self.samples[k].offset))
     }
     fn total(&self) -> u64 { *self.starts.last().unwrap_or(&0) }
+    /// The cursor one packet before the last one `k ≥ 1` whose start is ≤ `t` (its overlap): where `k` starts, the cursor's byte.
+    fn seek_overlap(&mut self, t: u64) -> Option<(u64, u64)> {
+        let n = self.samples.len();
+        if n < 2 { return None; }
+        let k = self.starts[1..n].partition_point(|&s| s <= t).max(1); // index into starts[1..]: packet k ≥ 1
+        self.next = k - 1;
+        self.last_discard = 0;
+        Some((self.starts[k], self.samples[k - 1].offset))
+    }
+}
+
+/// How many samples a packet decodes to, after the one before it.
+type LenOf = Box<dyn Fn(&[u8], Option<&[u8]>) -> u64 + Send>;
+
+/// The packets of a Matroska sound: listed, or (DEMUXSIZE SR10603: an index open) read by Cluster.
+enum MkvTrack {
+    List(MkvList),
+    Clusters(Box<ByCluster>),
+}
+
+impl MkvTrack {
+    /// `step`: every packet starts on a multiple of it.
+    fn new(d: Demuxer, idx: usize, rate: u32, step: u64, len_of: LenOf) -> Result<MkvTrack> {
+        if d.indexed() {
+            return Ok(MkvTrack::Clusters(Box::new(ByCluster::new(d, idx, rate, step, len_of)?)));
+        }
+        MkvList::new(d, idx, rate, &len_of).map(MkvTrack::List)
+    }
+    fn packet(&mut self) -> Option<&[u8]> {
+        match self {
+            MkvTrack::List(l) => l.packet(),
+            MkvTrack::Clusters(c) => c.packet(),
+        }
+    }
+    fn failed(&self) -> bool {
+        match self {
+            MkvTrack::List(l) => l.failed,
+            MkvTrack::Clusters(c) => c.failed,
+        }
+    }
+    fn last_discard(&self) -> u64 {
+        match self {
+            MkvTrack::List(l) => l.last_discard,
+            MkvTrack::Clusters(c) => c.last_discard,
+        }
+    }
+    fn total(&self) -> u64 {
+        match self {
+            MkvTrack::List(l) => l.total(),
+            MkvTrack::Clusters(c) => c.total,
+        }
+    }
+    fn seek_to(&mut self, at: u64) -> Result<Option<(u64, u64)>> {
+        match self {
+            MkvTrack::List(l) => Ok(l.seek_to(at, 0)),
+            MkvTrack::Clusters(c) => c.seek(at, false),
+        }
+    }
+    fn seek_overlap(&mut self, t: u64) -> Result<Option<(u64, u64)>> {
+        match self {
+            MkvTrack::List(l) => Ok(l.seek_overlap(t)),
+            MkvTrack::Clusters(c) => c.seek(t, true),
+        }
+    }
 }
 
 fn ns_to(ns: u64, rate: u64) -> u64 { ((ns as u128 * rate as u128 + 500_000_000) / 1_000_000_000) as u64 }
 
 impl crate::opus::Packets for MkvTrack {
     fn next_packet(&mut self) -> Option<Vec<u8>> { self.packet().map(|p| p.to_vec()) }
-    fn fault(&self) -> bool { self.failed } // DEMUX-READ-SPANS (SR1426)
-    fn discard(&self) -> u64 { self.last_discard }
-    fn seek_packet(&mut self, at: u64) -> Option<(u64, u64)> { self.seek_to(at, 0) }
+    fn fault(&self) -> bool { self.failed() } // DEMUX-READ-SPANS (SR1426)
+    fn discard(&self) -> u64 { self.last_discard() }
+    fn seek_packet(&mut self, at: u64) -> Option<(u64, u64)> { self.seek_to(at).ok().flatten() }
     fn total(&self) -> Option<u64> { Some(MkvTrack::total(self)) }
     fn table(&self) -> &'static str { "matroska" }
 }
@@ -250,25 +317,26 @@ fn open_mkv(d: Demuxer) -> Result<Box<dyn Source>> {
             None => Error::Unsupported("matroska: no audio track"),
         })?;
     let t = d.tracks()[idx].clone();
-    if t.sample_count == 0 { return Err(Error::Invalid("matroska: no audio packets")); }
+    if t.sample_count == 0 && !d.indexed() { return Err(Error::Invalid("matroska: no audio packets")); }
     if t.codec == DCodec::Opus {
-        let len = |p: &[u8], _: Option<&[u8]>| match crate::opus::decoder::parse_packet(p) {
+        let len: LenOf = Box::new(|p: &[u8], _: Option<&[u8]>| match crate::opus::decoder::parse_packet(p) {
             Ok((toc, _, sizes)) => sizes.len() as u64 * crate::opus::decoder::packet_samples_per_frame(toc, 48_000) as u64,
             Err(_) => 960, // a corrupt packet is concealed as one 20 ms frame (OpusPackets' rule)
-        };
-        let tr = MkvTrack::new(d, idx, 48_000, len)?;
+        });
+        let tr = MkvTrack::new(d, idx, 48_000, 120, len)?; // the shortest Opus frame, 2.5 ms
         return Ok(Box::new(crate::opus::OpusPackets::new(&t.config, t.codec_delay_ns, Box::new(tr))?));
     }
     let h = xiph_split(&t.config).filter(|h| h.len() == 3).ok_or(Error::Invalid("matroska: Vorbis CodecPrivate (Xiph lacing)"))?;
     let setup = crate::vorbis::Setup::parse(h[0], h[2])?;
-    let len = {
-        let s = &setup;
-        move |p: &[u8], prev: Option<&[u8]>| match (prev.and_then(|q| s.packet_blocksize(q)), s.packet_blocksize(p)) {
-            (Some(a), Some(b)) => (a / 4 + b / 4) as u64,
-            _ => 0, // the first packet primes the overlap (Vorbis I §4.3.8); a non-audio packet decodes to nothing
-        }
-    };
-    let tr = MkvTrack::new(d, idx, setup.rate, len)?;
+    // a second setup for the block sizes alone: the lengths are asked while the decoder decodes
+    let sizes = crate::vorbis::Setup::parse(h[0], h[2])?;
+    let [short, long] = setup.blocksize.map(|b| b as u64);
+    let step = if short == long { short / 2 } else { short / 4 }; // (a / 4 + b / 4) of any two blocks is a multiple of it
+    let len: LenOf = Box::new(move |p: &[u8], prev: Option<&[u8]>| match (prev.and_then(|q| sizes.packet_blocksize(q)), sizes.packet_blocksize(p)) {
+        (Some(a), Some(b)) => (a / 4 + b / 4) as u64,
+        _ => 0, // the first packet primes the overlap (Vorbis I §4.3.8); a non-audio packet decodes to nothing
+    });
+    let tr = MkvTrack::new(d, idx, setup.rate, step, len)?;
     Ok(Box::new(MkvVorbis { tr, dec: crate::vorbis::VorbisDecoder::new(setup), out: Vec::new() }))
 }
 
@@ -311,9 +379,9 @@ impl Source for MkvVorbis {
     }
     fn block(&mut self, pcm: &mut Pcm) -> Result<bool> {
         loop {
-            let Some(p) = self.tr.packet() else { return if self.tr.failed { Err(Error::Io) } else { Ok(false) } }; // DEMUX-READ-SPANS (SR1426)
+            let Some(p) = self.tr.packet() else { return if self.tr.failed() { Err(Error::Io) } else { Ok(false) } }; // DEMUX-READ-SPANS (SR1426)
             let n = self.dec.decode(p, &mut self.out).unwrap_or(0); // a corrupt packet decodes to nothing (OggVorbis's rule)
-            let n = n.saturating_sub(self.tr.last_discard as usize); // DiscardPadding: the tail is padding
+            let n = n.saturating_sub(self.tr.last_discard() as usize); // DiscardPadding: the tail is padding
             if n == 0 { continue; }
             let planes: Vec<Vec<f32>> = self.out.iter().map(|c| c[..n.min(c.len())].to_vec()).collect();
             let planes = crate::vorbis::wave_order(planes);
@@ -328,12 +396,7 @@ impl Source for MkvVorbis {
     /// The packet index: packet `k`'s output starts at `starts[k]` (the block-size walk); a fresh decoder decodes
     /// packet `k − 1` as the overlap pre-roll (its output is none) — bit-exact with the full decode.
     fn seek(&mut self, t: u64) -> Result<Option<SeekPoint>> {
-        let n = self.tr.samples.len();
-        if n < 2 { return Ok(None); }
-        let k = self.tr.starts[1..n].partition_point(|&s| s <= t).max(1); // index into starts[1..]: packet k ≥ 1
-        let (sample, byte) = (self.tr.starts[k], self.tr.samples[k - 1].offset);
-        self.tr.next = k - 1;
-        self.tr.last_discard = 0;
+        let Some((sample, byte)) = self.tr.seek_overlap(t)? else { return Ok(None) };
         self.dec.reset();
         Ok(Some(SeekPoint { byte, sample, exact: true, table: "matroska", landed: sample }))
     }
@@ -566,6 +629,9 @@ impl PcmRuns {
                 (Frames::Listed(l.v), l.total)
             }
         };
+        if total == 0 {
+            return Err(Error::Unsupported("pcm: samples smaller than a frame")); // some old QuickTime files state 1 for every size
+        }
         Ok(PcmRuns { d, ti, frames, frame, total, at: 0, buf: Vec::new(), bits, float, big_endian, rate, ch })
     }
     /// Where frame `at` (inside the track) lies, and how many frames from it on lie end to end.
@@ -603,6 +669,9 @@ impl Listed {
             let (off, frames) = (s.offset + i * s.size as u64, if whole { n * per } else { per });
             if frames > 0 {
                 if self.v.is_empty() || off != self.end {
+                    if self.v.len() >= demux_core::TABLE_MAX {
+                        return Err(Error::Unsupported("container: more samples than one table may hold"));
+                    }
                     self.v.try_reserve(1).map_err(|_| Error::Unsupported(NO_LIST))?;
                     self.v.push((off, self.total));
                 }
@@ -689,5 +758,254 @@ impl Units {
             Units::List(v) => v,
             Units::Table(..) => Vec::new(),
         }
+    }
+}
+
+// ---- DEMUXSIZE (LEDGER SR10603): a Matroska sound read by Cluster (named tail block) ----
+
+/// A Matroska track's packets over an index open: read as they are played, none listed. A packet's place in the sound is counted from
+/// the first one while it plays; after a seek it is found from the packets' times: they are rounded to the file's tick (1 ms), so the
+/// times of a few in a row are taken together and the place is put on the codec's own grid (`step`), where it is exact.
+struct ByCluster {
+    d: Demuxer,
+    ti: usize,
+    rate: u64,
+    step: u64,
+    len_of: LenOf,
+    /// A packet's time (in samples) less its place in the sound: where it begins, and where it ends.
+    skew: [i64; 2],
+    /// Which of the two the times are of.
+    ends: bool,
+    total: u64,
+    /// The first packet's byte, and the last one's once it is known.
+    first: u64,
+    last: Option<u64>,
+    /// DiscardPadding is cut from the end (PCM plays whole).
+    trims: bool,
+    /// Packets already met, to be played next.
+    queue: alloc::collections::VecDeque<Sample>,
+    buf: Vec<u8>,
+    failed: bool,
+    last_discard: u64,
+}
+
+/// A packet met on a search: its place after the first one met, and its length.
+struct Met {
+    s: Sample,
+    at: u64,
+    len: u64,
+}
+
+/// How far before its target a search lands, and the packets it takes at least (the last one met ends it too).
+const BEFORE_NS: i64 = 150_000_000;
+const TAKEN: usize = 8;
+/// The packets the open takes the skew from.
+const FIRST: usize = 64;
+
+impl ByCluster {
+    fn new(d: Demuxer, ti: usize, rate: u32, step: u64, len_of: LenOf) -> Result<ByCluster> {
+        if rate == 0 {
+            return Err(Error::Unsupported("matroska: a sound of no rate"));
+        }
+        if d.by_cluster() && d.first_pts(ti).map_err(err)?.is_none() {
+            return Err(Error::Invalid("matroska: no audio packets"));
+        }
+        let mut t = ByCluster { d, ti, rate: rate as u64, step: step.max(1), len_of, skew: [0; 2], ends: false, total: 0, first: u64::MAX, last: None, trims: step > 0, queue: Default::default(), buf: Vec::new(), failed: false, last_discard: 0 };
+        let met = t.meet(i64::MIN, i64::MIN, FIRST)?;
+        let Some(m) = met.first() else { return Err(Error::Invalid("matroska: no audio packets")) };
+        t.first = m.s.offset;
+        if step == 0 {
+            // PCM: the packets are of one length, or on no grid
+            t.step = if m.len > 0 && met[..met.len() - 1].iter().all(|x| x.len == m.len) { m.len } else { 1 };
+        }
+        t.settle(&met);
+        t.skew = [t.apart(&met, false).0, t.apart(&met, true).0];
+        t.total = match t.length() {
+            Ok(n) => n,
+            Err(Error::Io) => return Err(Error::Io),
+            Err(_) => (t.samples_of(t.d.duration_ns().min(i64::MAX as u64) as i64) - t.skew[t.ends as usize]).max(0) as u64,
+        };
+        t.queue.clear();
+        t.d.rewind();
+        Ok(t)
+    }
+    fn samples_of(&self, ns: i64) -> i64 {
+        ((ns as i128 * self.rate as i128 + 500_000_000).div_euclid(1_000_000_000)).clamp(i64::MIN as i128, i64::MAX as i128) as i64
+    }
+    fn ns(&self, s: &Sample) -> i64 {
+        self.d.tracks()[self.ti].to_ns(s.pts)
+    }
+    fn next(&mut self) -> Result<Option<Sample>> {
+        match self.queue.pop_front() {
+            Some(s) => Ok(Some(s)),
+            None => self.d.try_next_of(self.ti).map_err(err),
+        }
+    }
+    /// The packets from the one at or before `from` (ns) to the first at or after `to`, at least `least` of them.
+    fn meet(&mut self, from: i64, to: i64, least: usize) -> Result<Vec<Met>> {
+        self.queue.clear();
+        self.d.try_seek_track(self.ti, from).map_err(err)?;
+        let (mut met, mut at): (Vec<Met>, u64) = (Vec::new(), 0);
+        let mut prev: Option<Vec<u8>> = None;
+        while let Some(s) = self.next()? {
+            let p = self.d.try_packet_at(&s).map_err(err)?.data;
+            let len = (self.len_of)(&p, prev.as_deref());
+            prev = Some(p);
+            met.try_reserve(1).map_err(|_| Error::Unsupported(NO_LIST))?;
+            met.push(Met { s, at, len });
+            at = at.saturating_add(len);
+            if self.last == Some(s.offset) || met.len() >= least && self.ns(&s) >= to {
+                break;
+            }
+        }
+        Ok(met)
+    }
+    /// The packets' times less their places, as one number: the middle of what rounding spreads them over; and that spread.
+    /// `ends`: the times are of where a packet's sound ends.
+    fn apart(&self, met: &[Met], ends: bool) -> (i64, i64) {
+        // the first one met has no packet before it: what it decodes to is not known, and muxers differ on a sound's very first
+        let from = usize::from(met.len() > 1);
+        let mut v: Vec<i64> = Vec::new();
+        for (i, m) in met.iter().enumerate().skip(from) {
+            if i == 0 || met[i - 1].s.pts != m.s.pts {
+                let at = m.at + if ends { m.len } else { 0 };
+                v.push(self.samples_of(self.ns(&m.s)).saturating_sub(at as i64));
+            }
+        }
+        let late = v.last().copied().unwrap_or(0);
+        v.sort_unstable();
+        match (v.first(), v.last()) {
+            (Some(a), Some(b)) if b.saturating_sub(*a) <= self.rounding() => (a + (b - a) / 2, b - a),
+            _ => (late, i64::MAX), // a hole in the sound: the packets nearest the target are right
+        }
+    }
+    /// The most rounding to a 1 ms tick spreads the times over, and some.
+    fn rounding(&self) -> i64 {
+        self.rate as i64 / 400
+    }
+    /// Vorbis packets of two lengths tell whether a file's times are of where a packet's sound begins or ends: both are written.
+    fn settle(&mut self, met: &[Met]) {
+        let [begins, ends] = [false, true].map(|e| self.apart(met, e).1 <= self.rounding());
+        if begins != ends {
+            self.ends = ends;
+        }
+    }
+    /// Where the first packet met starts in the sound.
+    fn base(&mut self, met: &[Met]) -> u64 {
+        if met.first().is_none_or(|m| m.s.offset == self.first) {
+            return 0;
+        }
+        self.settle(met);
+        let (at, step) = (self.apart(met, self.ends).0.saturating_sub(self.skew[self.ends as usize]).max(0) as u64, self.step);
+        at.saturating_add(step / 2) / step * step
+    }
+    /// The decoded length: where the last packet ends, its padding cut.
+    fn length(&mut self) -> Result<u64> {
+        let Some(end) = self.d.try_seek_track(self.ti, i64::MAX).map_err(err)? else { return Err(Error::Invalid("matroska: no audio packets")) };
+        let mut back = BEFORE_NS;
+        let met = loop {
+            let met = self.meet(end.saturating_sub(back), i64::MAX, 1)?; // to its last: frames of one block have one time
+            // the first one met is a start, not a length: one more before it when it is alone
+            if met.len() > 1 || met.first().is_none_or(|m| m.s.offset == self.first) {
+                break met;
+            }
+            back = back.saturating_mul(4);
+        };
+        let Some(l) = met.last() else { return Err(Error::Invalid("matroska: no audio packets")) };
+        self.last = Some(l.s.offset);
+        let cut = if self.trims { ns_to(l.s.discard_ns, self.rate) } else { 0 };
+        Ok(self.base(&met).saturating_add(l.at + l.len).saturating_sub(cut))
+    }
+    /// The next packet; a read fault answers `None` with `failed` set and the packet kept.
+    fn packet(&mut self) -> Option<&[u8]> {
+        self.failed = false;
+        let s = match self.next() {
+            Ok(s) => s?,
+            Err(_) => {
+                self.failed = true;
+                return None;
+            }
+        };
+        match self.d.try_packet_at(&s) {
+            Ok(p) => self.buf = p.data,
+            Err(_) => {
+                self.queue.push_front(s);
+                self.failed = true;
+                return None;
+            }
+        }
+        self.last_discard = ns_to(s.discard_ns, self.rate);
+        Some(&self.buf)
+    }
+    /// The last packet that starts at or before `at` is the next one, or (`overlap`) the one before it is: where the packet starts, and
+    /// the next one's byte.
+    fn seek(&mut self, at: u64, overlap: bool) -> Result<Option<(u64, u64)>> {
+        let at = at.min(self.total);
+        let ns = ((at as i128 + self.skew[0] as i128) * 1_000_000_000 / self.rate as i128) as i64;
+        // past the target by more than the rounding: the packet after it is met too
+        let least = overlap as usize;
+        let mut back = BEFORE_NS;
+        let (met, base) = loop {
+            let met = self.meet(ns.saturating_sub(back), ns.saturating_add(3_000_000), TAKEN)?;
+            let base = self.base(&met);
+            // long packets: the search began inside the one asked for
+            if met.first().is_none_or(|m| m.s.offset == self.first) || met.get(least).is_some_and(|m| base + m.at <= at) {
+                break (met, base);
+            }
+            back = back.saturating_mul(4);
+        };
+        if met.len() <= least {
+            return Ok(None);
+        }
+        let k = met.iter().rposition(|m| base + m.at <= at).unwrap_or(0).max(least);
+        let from = k - overlap as usize;
+        self.last_discard = 0;
+        self.failed = false;
+        self.queue = met[from..].iter().map(|m| m.s).collect();
+        Ok(Some((base + met[k].at, met[from].s.offset)))
+    }
+}
+
+/// An uncompressed Matroska track over an index open: a block a packet.
+struct MkvPcm {
+    t: ByCluster,
+    bits: u16,
+    float: bool,
+    big_endian: bool,
+    ch: u16,
+}
+
+impl MkvPcm {
+    fn new(d: Demuxer, ti: usize) -> Result<MkvPcm> {
+        let t = &d.tracks()[ti];
+        let (rate, ch) = (t.sample_rate, t.channels);
+        let DCodec::Pcm { bits, float, big_endian } = t.codec else { return Err(Error::Invalid("pcm: not a PCM track")) };
+        if !pcm_ok(bits, float) || ch == 0 || rate == 0 {
+            return Err(Error::Unsupported("pcm: sample layout (8/16/24/32-bit integer or 32/64-bit float)"));
+        }
+        let frame = bits as usize / 8 * ch as usize;
+        let t = ByCluster::new(d, ti, rate, 0, Box::new(move |p, _| (p.len() / frame) as u64))?;
+        Ok(MkvPcm { t, bits, float, big_endian, ch })
+    }
+}
+
+impl Source for MkvPcm {
+    fn info(&self) -> Info {
+        Info { rate: self.t.rate as u32, channels: self.ch, bits: self.bits, frames: Some(self.t.total), format: Format::Unknown, codec: Codec::Pcm, float: self.float }
+    }
+    fn block(&mut self, pcm: &mut Pcm) -> Result<bool> {
+        let (bits, float, be, ch) = (self.bits, self.float, self.big_endian, self.ch as usize);
+        let Some(p) = self.t.packet() else { return if self.t.failed { Err(Error::Io) } else { Ok(false) } };
+        let bps = bits as usize / 8;
+        pcm.set_float(ch, p.len() / (bps * ch));
+        for (i, f) in p.chunks_exact(bps * ch).enumerate() {
+            for (c, s) in f.chunks_exact(bps).enumerate() {
+                pcm.flt[c][i] = pcm_sample(s, bits, float, be);
+            }
+        }
+        Ok(true)
+    }
+    fn seek(&mut self, target: u64) -> Result<Option<SeekPoint>> {
+        Ok(self.t.seek(target, false)?.map(|(sample, byte)| SeekPoint { byte, sample, exact: true, table: "pcm", landed: 0 }))
     }
 }

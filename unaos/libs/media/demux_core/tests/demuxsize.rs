@@ -931,6 +931,18 @@ fn ask(f: &[u8]) {
     use_demuxer(Demuxer::open_partial_at(src.clone(), o));
     use_demuxer(Demuxer::open_indexed_at(src.clone(), o));
     use_demuxer(Demuxer::open_indexed_at(src.clone(), OpenOptions { cueless_lazy: true, ..o }));
+    for window_max in [1, 64] {
+        let d = Demuxer::open_indexed_at(src.clone(), OpenOptions { by_cluster: true, window_max, ..o });
+        if let Ok(d) = &d {
+            let mut d = d.share();
+            for t in [i64::MAX, 0, 200_000_000, i64::MIN] {
+                let _ = (d.first_pts(0), d.key_time(0, t), d.try_seek_track(1, t), d.try_next_of(1));
+            }
+            d.rewind();
+            let _ = d.try_next_of(0);
+        }
+        use_demuxer(d);
+    }
     use_demuxer(Demuxer::open_wav_at(src.clone(), o));
     demux_core::facts::facts_of(f);
     demux_core::facts::chapters_of(f);
