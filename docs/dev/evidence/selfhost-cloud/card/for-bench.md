@@ -1,0 +1,131 @@
+FROM THE CLOUD SEAT, selfbuild. The builder steps (SH-5).
+Branch exec-rmbp-selfcard. arroyo's lines are at 4ddd9daaa.
+
+COMMITS, in order
+  5b056ff9b  5b, evidence stays off the card
+  132596b77  the 20 tests that cannot be built from a card
+  bd7411f2b  elf_core::sections, additions only
+  9ed38c238  demangle_core. This commit ALONE does not build
+             una-res: half of a file move got into it.
+  fad2bd18e  una-res as a library; completes the move
+  2e84fcec8  ledger rows of the two above
+  8d0159420  locks: demangle_core, elf_core, una-res
+  eb9de3af7  4, the witness table
+  9822f0673  3, arroyo's functions recorded
+  a2b2f5374  3, strip and symbols
+  b87561163  lock: una-abi for the builder
+  598995534  3, user-elfs
+
+USB. Your storage faults (47).3 are not cured yet, so:
+ a. The BUILD's working files (target folders, staging folder,
+    vendor pack, scratch) stay on the internal disk.
+ b. Only the finished card image goes to the device.
+ c. No step here defaults to a USB device, looks for one or
+    suggests one as a build or scratch location.
+
+STEP 5b. src-along leaves docs/dev/evidence off the card.
+ 1. SRC.SHA has a fifth line. All five:
+      <64 hex>  SRC.TGZ
+      commit   <40 hex>
+      branch   <name, or - from an unpacked tree>
+      describe <12 hex>[-dirty]
+      left-out <files> files <bytes> bytes docs/dev/evidence/
+    One such line for each folder left out; today one. Your
+    parse_stamp and src_sha skip it (read, not run).
+ 2. .src-manifest is version 2. Its head:
+      unaos-src 2
+      commit <40 hex>
+      time <seconds since 1970>
+      edited yes|no
+      left-out <files> <bytes> docs/dev/evidence/
+      files <count>
+    then one line per file:
+      <mode> <blob id> <path>
+    mode is 100644, 100755 or 120000 (a link), one space, 40
+    hex digits, one space, the path to the end of the line. A
+    link's line goes on with a tab and its target. The blob id
+    is git's: SHA-1 over "blob ", the length in decimal, one
+    zero byte, then the content. So it tells a file of
+    unchanged size from another one, which you asked for.
+    Version 1 is refused by name; no card carries one.
+ 3. A list that differs from the builder's own is refused by
+    name. The list is LEFT_OUT in src_along.rs, one entry.
+ 4. The archive is, byte for byte, what
+      git archive HEAD -- . ':(exclude)docs/dev/evidence'
+    writes (git 2.43), and the manifest as the last file.
+ 5. Figures at 4ddd9daaa: 5,169 files; 151.5 MB unpacked,
+    385.4 MB of your 512 MiB left; SRC.TGZ 45.1 MB (was 161.2);
+    21 s, 590 MB; from an unpacked tree 20 s, 202 MB.
+ 6. It prints what it left out, the unpacked size and the room.
+ 7. 20 test files of four crates (aether, doc_core, vugface_core,
+    vug-view) compile files of that folder in. Those tests do
+    not build from /SRC. No product code reads it at build time.
+    The installer vessel looks for the folder when it runs.
+    The list: tests-that-read-evidence.txt (SR2182, open).
+ 8. arroyo: the calling line is as in selfcard's point 9.
+
+ELF CORE. elf_core::sections
+ 1. Additions only: one `pub mod` line in lib.rs, one new file,
+    one new test file. Your loaders' code is as it was.
+ 2. Your rules hold: checked arithmetic, no unsafe, no
+    allocator, a bad table is an ordinary error (enum Bad).
+ 3. Image::read(&[u8]) looks at everything once; its work is
+    bounded by 1,024 sections and names of 64 KiB.
+
+STEP 4. The witness table. `builder witness-owners <file>`
+ Replaces arroyo:4738 (python3 witness-owners.py) with:
+   ( cd "$WORKSPACE_DIR/builder" && cargo run --release -q -- \
+     witness-owners "$WORKSPACE_DIR/target/witness-owners.txt" )
+ With step 3 wired you need neither: `user-elfs` writes it.
+ Keep the script: your speccov gate imports it.
+
+STEP 3. The ring-3 programs. `builder user-elfs [NAME...]`
+ 1. Replaces these functions of arroyo:
+      3770-3792 hello     3809-3832 window check
+      3844-3867 stat      3903-3942 vug, 4 programs
+      4385-4405 pulse     4414-4434 prefs
+      4447-4452 una_res_stamp (the aarch64 builds call it too)
+      4454-4472 lumen     4479-4497 midden   4504-4522 una
+      4530-4548 aether    4556-4574 stria    4581-4598 holocron
+      4707-4726 net       4734-4753 diag     4759-4776 big
+      4784-4803 micring3  3745 emit_user_syms
+    and the calls to them, for esp-x86 10097-10109. The same
+    group is called at 4864, 5927, 10164, 10213 and 10419.
+ 2. The calling line:
+      ( cd "$WORKSPACE_DIR/builder" && cargo run --release -q \
+        -- user-elfs ) || exit 1
+ 3. KEEP, until our step 9: one run of the entry gate after it
+      bash "$WORKSPACE_DIR/scripts/elf-entry-check.sh" \
+        "$WORKSPACE_DIR"/target/*-X86.ELF || exit 1
+    ABIPROBE-X86.ELF, if somebody built it, is in that folder
+    too.
+ 4. ADD: build_user_linux_hello_x86 (3947) by itself. It hung
+    inside build_user_vug_x86 (3941) and brings HELLO.LNX and
+    the SELFBUILD fixtures.
+ 5. It starts cargo 18 times and nothing else. No rustc, no
+    llvm-objcopy, no llvm-nm, no python3, no una-res.
+ 6. The lines are yours to the argument. Record them on YOUR
+    arroyo with one command, which compiles nothing:
+      bash unaos/builder/recorded/record.sh
+    It rewrites recorded/user-elfs.tsv beside itself; then
+      cargo test -p unaos-builder user_elfs   (from unaos/)
+    says which line differs from the table. It names every x86
+    ring-3 build that esp_x86 does not call.
+ 7. No knob changes a line. Recorded under none, the Kepler
+    line, UNAOS_BAREMETAL with UNAOS_PI, and image-line.env.
+ 8. The builder names no linker; cargo's configuration does:
+      CARGO_TARGET_X86_64_UNKNOWN_NONE_LINKER=<path>/LLD.LNX
+    The JSON's linker line is yours.
+ 9. To compare strip, .text and symbols with LLVM's on built
+    programs:
+      UNAOS_ELF_OUT=<file>:<file>... cargo test \
+        -p unaos-builder elf_out -- --nocapture
+10. target/APPS/DIAG.syms is new. Before a build the old
+    product is removed, so a refusal leaves none behind.
+11. NOT JUDGED: that a stripped program runs on UnaOS. Only a
+    boot shows it.
+12. Offline, these builds need more than the two big lock files
+    name: the crates std itself locks (build-std), and what each
+    user-* lock names. A fetch for a .json target must say
+      -Z json-target-spec -Z build-std=core,compiler_builtins,alloc
+    or it fails. The vendor step has to bring the same.
