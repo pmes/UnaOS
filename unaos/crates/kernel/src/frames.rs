@@ -424,10 +424,11 @@ pub fn source() -> Source {
 // Building the pool: raw RAM, cuts (rounded OUT to 2 MiB), then round IN, sort, merge, cap
 // ---------------------------------------------------------------------------------------------------------------
 
-struct Build { raw: [(u64, u64); RAW_MAX], n: usize, capped: bool, names: [&'static str; 8], nn: usize }
+#[derive(Clone, Copy)]
+struct Build { raw: [(u64, u64); RAW_MAX], n: usize, capped: bool, names: [&'static str; 12], nn: usize }
 
 impl Build {
-    fn new() -> Self { Build { raw: [(0, 0); RAW_MAX], n: 0, capped: false, names: [""; 8], nn: 0 } }
+    const fn new() -> Self { Build { raw: [(0, 0); RAW_MAX], n: 0, capped: false, names: [""; 12], nn: 0 } }
 
     fn ram(&mut self, a: u64, b: u64) {
         if a >= b { return; }
@@ -644,13 +645,45 @@ fn sources(b: &mut Build) -> Source {
     Source::Uefi
 }
 
-/// Pi 4: RAM from the DTB `/memory` banks, else the firmware's ARM-memory tag (inside the first GiB), else none. Cuts:
-/// `[0, 96 MiB)` (armstub, spin table, image, `.bss`, boot stack, heap region), the `L2_USER` block, the DTB blob,
-/// `/reserved-memory` (whenever a DTB is present; an entry it cannot keep empties the pool),
-/// the VideoCore carve-out, the firmware framebuffer when it lies in a bank, and everything from 3 GiB up (the identity
-/// map ends there).
+/// The Pi's RAM less every range that is not ours to take, before the heap has a place: what `heap_window` picks from
+/// and `sources` starts from. `ram` = the banks' sum before the cuts.
+#[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+struct Base { b: Build, src: Source, ram: u64, done: bool }
+#[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+static BASE: Shared<Base> = Shared(UnsafeCell::new(Base { b: Build::new(), src: Source::None, ram: 0, done: false }));
+
+/// Built once, by the first of `heap_window` and `sources` (boot core, before SMP: `STAGE`'s rule), so the mailbox and
+/// the DTB are read once. After `stage`.
+#[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+fn base() -> &'static Base {
+    let s = unsafe { &mut *BASE.0.get() }; // one writer: `STAGE`'s single-threaded boot window
+    if !s.done {
+        s.done = true;
+        s.src = reserved(&mut s.b, &mut s.ram);
+    }
+    s
+}
+
+/// The Pi's pool: the base list less the first 96 MiB (the low cut it always had) and the heap.
 #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
 fn sources(b: &mut Build) -> Source {
+    let s = base();
+    *b = s.b;
+    b.cut(0, 96 << 20); b.name("low96");
+    let (h0, h1) = crate::allocator::heap_bounds();
+    b.cut(h0 as u64, h1 as u64); b.name("heap");
+    #[cfg(feature = "heapprobe")]
+    { b.cut(crate::heapprobe::LO, crate::heapprobe::HI); b.name("probe"); }
+    s.src
+}
+
+/// Pi 4: RAM from the DTB `/memory` banks, else the firmware's ARM-memory tag (inside the first GiB), else none. Cuts:
+/// `[0, 32 MiB)` (armstub, spin table, image, `.bss`, boot stack: the linker refuses an image past it), the `L2_USER`
+/// block, the DTB blob, its `/memreserve/` list and `/reserved-memory` (an entry of either it cannot keep empties the
+/// pool; a child with no `reg` marks no range and is printed), the VideoCore carve-out (`novc`: the firmware gave none),
+/// the firmware framebuffer when it lies in a bank, and everything from 3 GiB up (the identity map ends there).
+#[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+fn reserved(b: &mut Build, ram: &mut u64) -> Source {
     use crate::arch::{fdt_tegra, mailbox};
     unsafe extern "C" { static __stack_top: u8; }
     let s = unsafe { &*STAGE.0.get() };
@@ -667,9 +700,9 @@ fn sources(b: &mut Build) -> Source {
         return Source::None;
     };
     b.capped |= capped;
-    for &(a, l) in &banks[..nb] { b.ram(a, a.saturating_add(l)); }
+    for &(a, l) in &banks[..nb] { b.ram(a, a.saturating_add(l)); *ram = ram.saturating_add(l); }
     let top = ((&raw const __stack_top as u64) + GRANULE - 1) & !(GRANULE - 1);
-    b.cut(0, top.max(96 << 20)); b.name("low96");
+    b.cut(0, top.max(HEAP_LO)); b.name("low32");
     let (x, e) = crate::arch::boot::user_l2_block(); b.cut(x, e); b.name("l2user");
     b.cut(s.dtb.0, s.dtb.0 + s.dtb.1 as u64); b.name("dtb");
     if s.dtb.1 > 0 {
@@ -683,12 +716,166 @@ fn sources(b: &mut Build) -> Source {
         }
         for &(x, l) in &rv[..n] { b.cut(x, x.saturating_add(l)); }
         b.name("resv");
+        let n = fdt_tegra::mem_reserve(s.dtb.0, s.dtb.1, &mut rv, &mut c);
+        if c {
+            b.capped = true;
+            return Source::None;
+        }
+        for &(x, l) in &rv[..n] { b.cut(x, x.saturating_add(l)); }
+        b.name("memresv");
+        fdt_tegra::reserved_unplaced(s.dtb.0, s.dtb.1, |name, size| serial_println!("[frames] resv-unplaced name={} size={:#x} (no reg: it asks for a place and marks none; nothing cut)", name, size));
     }
-    if let Some((x, l)) = mailbox::get_vc_memory() { b.cut(x, x + l); b.name("vc"); }
+    if let Some((x, l)) = mailbox::get_vc_memory() { b.cut(x, x + l); b.name("vc"); } else { b.name("novc"); }
     let (fa, fl) = (s.fb.0, s.fb.0 + s.fb.1 as u64);
     if s.fb.1 > 0 && banks[..nb].iter().any(|&(a, l)| fa < a.saturating_add(l) && fl > a) { b.cut(fa, fl); b.name("fb"); }
     b.cut(3 << 30, u64::MAX); b.name("above3g");
     src
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// HEAPSIZE (LEDGER SR10720): where the aarch64 kernel heap goes, and the `[heap]` line
+// ---------------------------------------------------------------------------------------------------------------
+
+/// The heap's search window on the Pi: above the image, inside the first GiB.
+#[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+const HEAP_LO: u64 = 32 << 20;
+#[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+const HEAP_HI: u64 = 1 << 30;
+
+/// The lowest 2 MiB-aligned `[start, start + size)` that lies in one free range of `b`, inside `[HEAP_LO, HEAP_HI)`.
+#[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+fn lowest(b: &Build, size: u64) -> Option<u64> {
+    b.raw[..b.n].iter().filter_map(|&(s, e)| {
+        let s = s.max(HEAP_LO).checked_add(GRANULE - 1)? & !(GRANULE - 1);
+        (s.checked_add(size)? <= e.min(HEAP_HI)).then_some(s)
+    }).min()
+}
+
+/// THE RULE: 256 MiB on a board with at least 900 MiB, else the largest of 128, 64 and 48 MiB that fits, at the lowest
+/// free place. `held`: 48 MiB whatever the board has. `(start, size, why)`; `None` when not even 48 MiB fits.
+#[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+fn pick(b: &Build, ram: u64, held: bool) -> Option<(u64, u64, &'static str)> {
+    let sizes: &[u64] = if held { &[48] } else if ram >= 900 << 20 { &[256, 128, 64, 48] } else { &[128, 64, 48] };
+    for (i, &mib) in sizes.iter().enumerate() {
+        if let Some(s) = lowest(b, mib << 20) {
+            return Some((s, mib << 20, if held { "held" } else if i == 0 { "rule" } else { "gap" }));
+        }
+    }
+    None
+}
+
+/// Why the heap `memory::init` placed is that size; read by `heap_say`.
+#[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+static HEAP_WHY: Shared<&'static str> = Shared(UnsafeCell::new("fallback"));
+
+/// The Pi's heap window, for `arch::memory::init` (after `stage`, before the heap: allocates nothing). It grows only
+/// where the RAM figure is the firmware's mailbox tag and x0 named no DTB: what QEMU raspi4b hands us. A real board
+/// passes a DTB, and there it stays 48 MiB until the bench boot of `heapprobe` has been read (QUEUE HEAPMETAL). A DTB
+/// pointer above the image whose header was refused also holds: a blob of unknown length lies there, uncut.
+/// `None` (no RAM source, or no 48 MiB hole): the caller takes the boot region it always took.
+#[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+pub fn heap_window() -> Option<(u64, usize)> {
+    #[cfg(feature = "heapprobe")]
+    { let s = unsafe { &*STAGE.0.get() }; crate::heapprobe::report(s.dtb, s.fb); }
+    let s = base();
+    if s.src == Source::None {
+        return None;
+    }
+    let dtb = unsafe { (*STAGE.0.get()).dtb }; // written by `stage`, same core, before this call
+    let grows = s.src == Source::Mailbox && dtb.1 == 0 && dtb.0 < HEAP_LO;
+    let (start, size, why) = pick(&s.b, s.ram, !grows)?;
+    unsafe { *HEAP_WHY.0.get() = why }; // before SMP; only read afterwards
+    Some((start, size as usize))
+}
+
+/// The one `[heap]` line, at boot (right after the heap exists) and again with the desktop up: where the RAM figure came
+/// from, the window, and what is free. QEMU virt keeps the first Usable region that holds 48 MiB (`why=held`).
+#[cfg(all(target_arch = "aarch64", not(feature = "tegra")))]
+pub fn heap_say(at: &str) {
+    #[cfg(feature = "baremetal")]
+    let (src, ram, why) = { let s = base(); (s.src, s.ram, unsafe { *HEAP_WHY.0.get() }) };
+    #[cfg(not(feature = "baremetal"))]
+    let (src, ram, why) = {
+        let s = unsafe { &*STAGE.0.get() };
+        (if s.n > 0 { Source::Uefi } else { Source::None }, s.regs[..s.n].iter().map(|&(a, e)| e - a).sum::<u64>(), "held")
+    };
+    let (lo, hi) = crate::allocator::heap_bounds();
+    serial_println!(
+        "[heap] source={} ram_mib={} window=[{:#x},{:#x}) mib={} why={} free_kb={} at={}",
+        src.name(), ram >> 20, lo, hi, crate::allocator::heap_size() >> 20, why, crate::allocator::heap_free() >> 10, at
+    );
+}
+
+/// Milliseconds on the architected counter (it runs before any timer is armed).
+#[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+pub fn cnt_ms() -> u64 {
+    crate::arch::timer::cntpct() / (crate::arch::timer::cntfrq() / 1000).max(1)
+}
+
+/// `cnt_ms` when the Pi's desktop came up (0 = not yet), and whether its `[heap]` line is out.
+#[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+static DESK_MS: AtomicU64 = AtomicU64::new(0);
+#[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+static DESK_SAID: AtomicBool = AtomicBool::new(false);
+
+/// The Pi's render task, on its first pass with the desktop armed.
+#[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+pub fn desktop_up() {
+    let _ = DESK_MS.compare_exchange(0, cnt_ms().max(1), Ordering::Relaxed, Ordering::Relaxed);
+}
+
+/// The render task's paced pass: ten seconds after `desktop_up`, the `[heap]` line once more.
+#[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+pub fn desktop_tick() {
+    let up = DESK_MS.load(Ordering::Relaxed);
+    #[cfg(feature = "heapprobe")]
+    crate::heapprobe::tick(up);
+    if up != 0 && !DESK_SAID.load(Ordering::Relaxed) && cnt_ms().saturating_sub(up) >= 10_000 && !DESK_SAID.swap(true, Ordering::Relaxed) {
+        heap_say("desktop");
+    }
+}
+
+/// HEAPPROBE: the parts of `[lo, hi)` that are free RAM and not the heap, as page-aligned `(start, end)` in `out`; the
+/// count. Those parts are in no pool: `sources` cuts all of `[lo, hi)` under the knob.
+#[cfg(all(target_arch = "aarch64", feature = "heapprobe"))]
+pub fn probe_pieces(lo: u64, hi: u64, out: &mut [(u64, u64)]) -> usize {
+    let s = base();
+    if s.src == Source::None {
+        return 0;
+    }
+    let mut b = s.b;
+    let (h0, h1) = crate::allocator::heap_bounds();
+    b.cut(h0 as u64, h1 as u64);
+    b.cut(0, lo);
+    b.cut(hi, u64::MAX);
+    let mut n = 0;
+    for &(a, e) in &b.raw[..b.n] {
+        let (a, e) = ((a + PAGE - 1) & !(PAGE - 1), e & !(PAGE - 1));
+        if a < e && n < out.len() { out[n] = (a, e); n += 1; }
+    }
+    n
+}
+
+/// The `window=` leg of `tests frames`: `pick` on made-up boards whose maps are built through `Build::cut`, as the real
+/// one is. QEMU has one board; these are the others.
+#[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+fn window_leg() -> bool {
+    const M: u64 = 1 << 20;
+    let board = |banks: &[(u64, u64)], cuts: &[(u64, u64)], held: bool| {
+        let (mut b, mut ram) = (Build::new(), 0);
+        for &(a, l) in banks { b.ram(a * M, (a + l) * M); ram += l * M; }
+        b.cut(0, HEAP_LO);
+        for &(a, l) in cuts { b.cut(a * M, (a + l) * M); }
+        pick(&b, ram, held).map(|(s, l, why)| (s / M, l / M, why))
+    };
+    board(&[(0, 948)], &[(752, 1)], false) == Some((32, 256, "rule"))
+        && board(&[(0, 948), (1024, 7104)], &[(752, 1)], true) == Some((32, 48, "held"))
+        && board(&[(0, 948)], &[(200, 1)], false) == Some((202, 256, "rule")) // a cut inside the lowest window moves it
+        && board(&[(0, 948)], &[(50, 1)], true) == Some((52, 48, "held"))
+        && board(&[(0, 948)], &[(200, 1), (400, 1), (600, 1), (800, 1)], false) == Some((32, 128, "gap"))
+        && board(&[(0, 448)], &[], false) == Some((32, 128, "rule"))
+        && board(&[(0, 100)], &[], false) == Some((32, 64, "gap"))
+        && board(&[(0, 60)], &[], false).is_none()
 }
 
 /// A `pi` build without the bare-metal boot path has no RAM source here.
@@ -716,6 +903,8 @@ pub fn init() {
     }
     let (nr, ng, capped) = b.publish();
     SOURCE.store(src as u8, Ordering::Relaxed);
+    #[cfg(all(feature = "heapprobe", target_arch = "aarch64"))]
+    crate::heapprobe::fill();
     if src == Source::None {
         crate::bootlog_println!("[frames] pool source=none ranges=0 granules=0 mib=0 cut=- capped={}", none_capped as u8); // capped=1: a fail-closed source
     } else {
@@ -837,12 +1026,17 @@ pub fn selftest() {
     let end = free_bytes();
     fail("end", end == f0 && !split_bit(hi_g));
     let refuse = map_refused && whole_refused && double_refused;
+    #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
+    let window = window_leg();
+    #[cfg(not(all(target_arch = "aarch64", feature = "baremetal")))]
+    let window = true;
+    fail("window", window);
     serial_println!(
-        ":: FRAMES: src={} granules={} lo={:#x} hi={:#x} runs={} pages={} rejoin={} refuse={} pagerun={} zero={} free_kb={}->{} -> {} ::",
+        ":: FRAMES: src={} granules={} lo={:#x} hi={:#x} runs={} pages={} rejoin={} refuse={} pagerun={} zero={} window={} free_kb={}->{} -> {} ::",
         src.name(), ng, lo, hi,
         if runs_ok { "bottom-contig" } else { "bad" },
         if pages_ok { "top" } else { "bad" },
-        rejoin as u8, refuse as u8, pagerun as u8, zero as u8, f0 / 1024, end / 1024,
+        rejoin as u8, refuse as u8, pagerun as u8, zero as u8, window as u8, f0 / 1024, end / 1024,
         if why.is_empty() { alloc::string::String::from("PASS") } else { alloc::format!("FAIL reason={}", why) }
     );
 }

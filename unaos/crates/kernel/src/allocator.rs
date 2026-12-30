@@ -33,9 +33,8 @@ pub const HEAP_START: usize = 0x_4444_4444_0000;
 // QEMU test configs' -m 1G. The x86 heap is carved from the first >=16 MiB Usable region that can
 // hold it (arch/x86_64/memory.rs) on the identity map — no page-table cost to the raise.
 //
-// aarch64 keeps 48 MiB: its heap region is HAND-PLACED at 32 MiB, 64 MiB long
-// (arch/aarch64/boot.rs), so a shared raise past 64 MiB would leave the Pi with NO heap at all.
-// Widening that region belongs to the aarch64 lane; this split keeps its build byte-identical.
+// aarch64: 48 MiB is the smallest heap, and the base every size cap is still taken from. The window itself is
+// `heap_size()`, chosen at boot (HEAPSIZE, LEDGER SR10720: `frames::heap_window`); the caps move one at a time (QUEUE HEAPCAPS).
 #[cfg(target_arch = "x86_64")]
 pub const HEAP_SIZE: usize = 256 * 1024 * 1024; // 256 MiB
 #[cfg(not(target_arch = "x86_64"))]
@@ -97,6 +96,13 @@ static HEAP_HI: AtomicUsize = AtomicUsize::new(0);
 /// `init_heap_raw` has run.
 pub fn heap_bounds() -> (usize, usize) {
     (HEAP_LO.load(Ordering::Relaxed), HEAP_HI.load(Ordering::Relaxed))
+}
+
+/// The heap window `init_heap_raw` was given, in bytes (0 before it). NOT `HEAP_SIZE`, the base of the caps.
+#[cfg(target_arch = "aarch64")]
+pub fn heap_size() -> usize {
+    let (lo, hi) = heap_bounds();
+    hi - lo
 }
 
 pub unsafe fn init_heap_raw(heap_start: *mut u8, heap_size: usize) {

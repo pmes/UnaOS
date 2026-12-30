@@ -1233,7 +1233,7 @@ unsafe extern "C" {
 
 // --- BootInfo for the bare-metal path (no UEFI to provide one). ---
 
-/// A usable RAM region for the kernel heap. Placed at 32 MiB, 64 MiB long (≥ the 48 MiB HEAP_SIZE),
+/// The heap's FALLBACK region (`frames::heap_window` picks the place when the board's RAM is known). 32 MiB, 64 MiB long,
 /// which clears the kernel image + stack (at 0x80000, a few MiB) and the firmware/DTB structures in
 /// low memory. The Pi 4 has ≥ 1 GiB, so this is always backed.
 static mut MEM_REGIONS: [MemoryRegion; 1] = [MemoryRegion {

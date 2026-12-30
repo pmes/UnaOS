@@ -2726,8 +2726,18 @@ pub fn enumerate() {
     for line in xhci::usb_summary() {
         serial_println!("{}   {} ::", P, line);
     }
+    #[cfg(feature = "heapprobe")]
+    ENUMERATED.store(true, Ordering::Release);
     match armed {
         Some((slot, port)) => serial_println!("{} enumerate: DONE — keyboard armed (slot {}, port {}); enumeration + HID arming complete ::", P, slot, port),
         None => serial_println!("{} enumerate: DONE — no keyboard armed within the bounded window (honest result; see topology above) ::", P),
     }
+}
+
+/// HEAPPROBE (LEDGER SR10721): the bring-up reached its `enumerate: DONE` line, so the controller runs on heap rings.
+#[cfg(feature = "heapprobe")]
+static ENUMERATED: AtomicBool = AtomicBool::new(false);
+#[cfg(feature = "heapprobe")]
+pub fn enumerated() -> bool {
+    ENUMERATED.load(Ordering::Acquire)
 }

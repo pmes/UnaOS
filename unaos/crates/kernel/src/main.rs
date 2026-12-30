@@ -5604,7 +5604,7 @@ fn render_pass<W: RenderWait>(w: &mut W) {
             // PULSE-STRIP: the paced path. `tick` samples the per-core meters at most once a second
             // and returns whether it actually drew; an unchanged strip on an unchanged panel adds no
             // present at all, which is what keeps the always-running pulse off the render core's back.
-            dirty |= unaos_kernel::ui_status::tick(&mut pal); #[cfg(feature = "desktop_firmware")] unaos_kernel::video::pulsewin::service(); // PULSEWIN — the pulse WINDOW is a second VIEW of the numbers `tick` has just published, so it repaints on the same cadence from the same envelope and never takes a second sample. It presents through its own `wm` row, not through `pal`, so it neither reads nor sets `dirty`. ⚠ FOLDED onto this line rather than added below it: `main.rs` is compiled into the knob-off `kernel8.img` whose byte-identity is this track's standing proof and panic `Location` records embed line numbers — PARITY.md §5.3.
+            dirty |= unaos_kernel::ui_status::tick(&mut pal); #[cfg(feature = "desktop_firmware")] unaos_kernel::video::pulsewin::service(); #[cfg(feature = "baremetal")] unaos_kernel::frames::desktop_tick(); /* HEAPSIZE (SR10720): the [heap] line with the desktop up */ // PULSEWIN — the pulse WINDOW is a second VIEW of the numbers `tick` has just published, so it repaints on the same cadence from the same envelope and never takes a second sample. It presents through its own `wm` row, not through `pal`, so it neither reads nor sets `dirty`. ⚠ FOLDED onto this line rather than added below it: `main.rs` is compiled into the knob-off `kernel8.img` whose byte-identity is this track's standing proof and panic `Location` records embed line numbers — PARITY.md §5.3.
         }
         // SHELLWIN-PI — MINT THE SHELL WINDOW, once, on the first pass after the desktop is armed.
         //
@@ -5630,7 +5630,7 @@ fn render_pass<W: RenderWait>(w: &mut W) {
             && !shell_declined
             && unaos_kernel::video::desktop_firmware::armed()
         {
-            let info = front_fb.info(); rast_demo_armed_once(); // RASTWIN-ARMED (PISPEC, PI23) — SAME-LINE fold, line-NEUTRAL: the first pass where `desktop_firmware::armed()` reads true starts the Pi cube ONCE on its own kernel task (never inline: 90 paced frames would stall this pass)
+            let info = front_fb.info(); rast_demo_armed_once(); #[cfg(feature = "baremetal")] unaos_kernel::frames::desktop_up(); /* HEAPSIZE (SR10720) */ // RASTWIN-ARMED (PISPEC, PI23) — SAME-LINE fold, line-NEUTRAL: the first pass where `desktop_firmware::armed()` reads true starts the Pi cube ONCE on its own kernel task (never inline: 90 paced frames would stall this pass)
             match open_shell_window(info.width, info.height) {
                 Some((store, fb, id)) => {
                     // SHELLWIN-PI — the BACKDROP hand-off, in the SAME PASS as the window. Until this

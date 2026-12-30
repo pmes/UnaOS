@@ -60,6 +60,10 @@ OPTIONAL :: BOOTLIST: ran=[0-9]+ pass=[0-9]+
 OPTIONAL \[keyboot\] unlock form up kdf_pending=1
 OPTIONAL \[keyboot\] unlock kdf_ms=[0-9]+ -> ok
 
+# HEAPSIZE (LEDGER SR10720): the same line ten seconds after the desktop is armed. On QEMU's 256 MiB window at least 100,000 kB
+# is free (at 48 MiB it was 5 to 8 thousand); a real board is held at 48 MiB for now and its figure is only read.
+REQUIRE \[heap\] source=(mailbox ram_mib=960 .* mib=256 why=rule free_kb=[0-9]{6}|dtb .* mib=48 why=held free_kb=[0-9]+) at=desktop
+
 # ── CONTRACT (SPECRUN, pi4-regression.spec's tail) ───────────────────────────────────────────────────
 # A PINNED LINE IN THIS FILE IS CHANGED TOGETHER WITH THE KERNEL LINE IT PINS, IN THE SAME COMMIT. New rows
 # go at the tail (rows elsewhere cite spec lines positionally).

@@ -32,7 +32,18 @@ pub fn init(boot_info: &'static mut BootInfo) {
         let mut heap_start = 0;
         let mut heap_size = 0;
 
+        // HEAPSIZE (LEDGER SR10720): the Pi's window comes from the frames pool's own list of what is free (the rule is
+        // `frames::pick`). With no RAM figure there is no list, and the boot region below serves, as it always did.
+        #[cfg(feature = "baremetal")]
+        if let Some((s, l)) = crate::frames::heap_window() {
+            heap_start = s;
+            heap_size = l;
+        }
+
         for region in regions {
+            if heap_size > 0 {
+                break;
+            }
             if region.kind == MemoryRegionKind::Usable {
                 let size = (region.page_count * 4096) as usize;
                 if size >= crate::allocator::HEAP_SIZE {
@@ -47,6 +58,7 @@ pub fn init(boot_info: &'static mut BootInfo) {
             unsafe {
                 crate::allocator::init_heap_raw(heap_start as *mut u8, heap_size);
             }
+            crate::frames::heap_say("boot");
         } else {
             panic!("Failed to find usable memory for heap");
         }

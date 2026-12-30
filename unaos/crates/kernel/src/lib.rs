@@ -353,3 +353,5 @@ pub mod frames; // BIGWIN F1: the physical-frames allocator (granule bitmaps, sp
 pub mod usermem;
 // CALLOUT (SR10671): the kernel's calls out to desktop code, by registered function. Tail statement, so no existing line moves.
 pub mod callout;
+// HEAPSIZE (LEDGER SR10721): the bench's one-boot memory measurement, off unless UNAOS_HEAPPROBE. Tail statement, so no existing line moves.
+#[cfg(all(feature = "heapprobe", target_arch = "aarch64"))] pub mod heapprobe;

@@ -2234,6 +2234,11 @@ v3d_singleseg = ["v3d_vpmprobe"]
 # absence and degrades gracefully; positive verification is attended metal. Enable via `UNAOS_PIUSB=1
 # UNAOS_PI=1 ./arroyo kernel8`. See arch_arm64.md §PI-USB and scripts/pi-usb1-bench.md.
 piusb = ["baremetal"]
+# HEAPPROBE (LEDGER SR10721): one measuring boot of the bench Pi (src/heapprobe.rs). It prints the firmware's memory map,
+# keeps 96..288 MiB out of the frames pool, fills what is free there with a pattern and reads it back a minute after the
+# desktop, USB and the network are up. Default OFF: the module and its call sites vanish. `UNAOS_HEAPPROBE=1`; how to run
+# it is docs/dev/evidence/heapsize/metal.md.
+heapprobe = ["baremetal"]
 
 # PI-GENET: the BCM2711 on-board Gigabit Ethernet (Broadcom GENET v5) driver + smoltcp bind
 # (arch/aarch64/genet.rs) — the Pi's FIRST network path. DTB-resolves the `ethernet@7d580000` register

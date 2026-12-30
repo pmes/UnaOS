@@ -1924,3 +1924,72 @@ pub fn mem_banks(dtb_addr: u64, dtb_size: usize, reserved: bool, out: &mut [(u64
     });
     n
 }
+
+/// HEAPSIZE (LEDGER SR10720): the `/memreserve/` list of a DTB (its header's memory reservation block: big-endian 64-bit
+/// `(address, size)` pairs ended by a zero pair) as `(base, size)` in `out`; returns the count. `*capped` is set when the
+/// list runs off the blob, has no end, or does not fit `out`: an entry it could not report.
+pub fn mem_reserve(dtb_addr: u64, dtb_size: usize, out: &mut [(u64, u64)], capped: &mut bool) -> usize {
+    if dtb_addr == 0 || dtb_size == 0 || dtb_size > 4 * 1024 * 1024 {
+        return 0;
+    }
+    // The blob `Fdt::new` checks next; the caller hands the header's own `totalsize` (as `mem_banks`).
+    let blob = unsafe { core::slice::from_raw_parts(dtb_addr as *const u8, dtb_size) };
+    let Some(fdt) = Fdt::new(blob) else { return 0 };
+    let word = |off: usize| -> Option<u64> { Some(((be32(fdt.d, off)? as u64) << 32) | be32(fdt.d, off + 4)? as u64) };
+    let mut off = be32(fdt.d, 16).unwrap_or(u32::MAX) as usize;
+    let mut n = 0usize;
+    loop {
+        let (Some(base), Some(size)) = (word(off), word(off + 8)) else {
+            *capped = true;
+            return n;
+        };
+        if base == 0 && size == 0 {
+            return n;
+        }
+        if size != 0 {
+            if n == out.len() {
+                *capped = true;
+                return n;
+            }
+            out[n] = (base, size);
+            n += 1;
+        }
+        off += 16;
+    }
+}
+
+/// HEAPSIZE (LEDGER SR10720): every `/reserved-memory` child that has no `reg`, as `f(name, size)`. Such a child asks the
+/// OS to choose a place (Linux's CMA is one); it marks no range, so there is nothing to cut and the caller says so.
+pub fn reserved_unplaced(dtb_addr: u64, dtb_size: usize, mut f: impl FnMut(&str, u64)) {
+    if dtb_addr == 0 || dtb_size == 0 || dtb_size > 4 * 1024 * 1024 {
+        return;
+    }
+    let blob = unsafe { core::slice::from_raw_parts(dtb_addr as *const u8, dtb_size) };
+    let Some(fdt) = Fdt::new(blob) else { return };
+    const PRE: &[u8] = b"/reserved-memory/";
+    let (mut cur, mut len, mut has_reg, mut size) = ([0u8; MAX_PATH], 0usize, false, 0u64);
+    let mut flush = |cur: &[u8], has_reg: bool, size: u64| {
+        if !cur.is_empty() && !has_reg {
+            f(core::str::from_utf8(&cur[PRE.len()..]).unwrap_or("?"), size);
+        }
+    };
+    fdt.for_each_prop(|e| {
+        if e.depth != 3 || e.path.len() <= PRE.len() || &e.path[..PRE.len()] != PRE {
+            return;
+        }
+        if &cur[..len] != e.path {
+            flush(&cur[..len], has_reg, size);
+            len = e.path.len();
+            cur[..len].copy_from_slice(e.path);
+            has_reg = false;
+            size = 0;
+        }
+        if e.name == b"reg" {
+            has_reg = true;
+        } else if e.name == b"size" {
+            let hi = be32(blob, e.val_off).unwrap_or(0) as u64;
+            size = if e.val_len >= 8 { (hi << 32) | be32(blob, e.val_off + 4).unwrap_or(0) as u64 } else { hi };
+        }
+    });
+    flush(&cur[..len], has_reg, size);
+}
