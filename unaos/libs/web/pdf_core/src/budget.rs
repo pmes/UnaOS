@@ -9,6 +9,7 @@
 //!   object streams, the page index and whatever is being decoded, for as long as the document lives.
 //! * [`Budget::draw`]: one page's drawing. Operators, paths, glyphs, pixels; the canvas, layers, clips and images held.
 //!   Its `pixels` is also the largest single block the heap gives: no canvas and no picture is made larger.
+//! * [`Budget::pictures`]: what a page may do beside that to go over its pictures' samples, each of them lent by its size.
 //! * [`Budget::stream`]: the most bytes one filter stage may hold at once. A picture's samples are not held: they pass by
 //!   rows ([`crate::filters::rows_in`]).
 //!
@@ -28,6 +29,8 @@ pub use svg_core::budget::{Budget as Limits, Kept, Live, Meter, Stop};
 pub struct Budget {
     pub read: Limits,
     pub draw: Limits,
+    /// Work beside `draw`'s, for the samples of pictures as they come out of their filter and nothing else.
+    pub pictures: u64,
     pub stream: usize,
 }
 
@@ -36,6 +39,9 @@ impl Budget {
     /// host for the worst page.
     pub const READ_WORK: u64 = 250_000_000;
     pub const DRAW_WORK: u64 = 600_000_000;
+    /// The samples of one A4 page scanned at 600 dpi in four inks (139 MB, which no page can be shown without going over):
+    /// [`cost::STREAMED`] a byte, lent to each picture by its own size and never more than this for a page.
+    pub const PICTURE_WORK: u64 = 140_000_000 * cost::STREAMED;
 
     /// A program with `room` bytes for one document, the largest single block of its heap `block`, on a stack of at least
     /// twice `stack`: three eighths of the room for reading, seven sixteenths for drawing, the rest for what a call hands out.
@@ -45,8 +51,14 @@ impl Budget {
         Budget {
             read: Limits { pixels: 0, work: Self::READ_WORK, mem: read, stack, live: None },
             draw: Limits { pixels: block as u64 / 4, work: Self::DRAW_WORK, mem: draw, stack, live: None },
+            pictures: Self::PICTURE_WORK,
             stream: if read / 3 * 2 < block { read / 3 * 2 } else { block },
         }
+    }
+
+    /// The most work one page's reading and drawing are given.
+    pub const fn page_work(&self) -> u64 {
+        self.read.work + self.draw.work + self.pictures
     }
 
     /// [`Budget::of_room`] in a heap other parts of the program take from too: it is asked again at each allocation.
@@ -60,7 +72,7 @@ impl Budget {
     /// A hosted program, which reads documents of hundreds of megabytes.
     pub const fn for_host() -> Budget {
         let l = Limits { pixels: 1 << 28, work: 8_000_000_000, mem: 2 << 30, stack: 512 << 10, live: None };
-        Budget { read: l, draw: l, stream: crate::MAX_DECODED }
+        Budget { read: l, draw: l, pictures: 0, stream: crate::MAX_DECODED }
     }
 }
 
@@ -98,6 +110,8 @@ pub mod cost {
     pub const FACE: u64 = 4000;
     /// An image sample taken to RGB.
     pub const SAMPLE: u64 = 10;
+    /// A byte of a picture's samples on its way: out of its filter, through its predictor, into a sum.
+    pub const STREAMED: u64 = OUT / 2 + 2 * BYTE + GATHER;
     /// A sample, or a run of 24 bits, added to a reduced picture's sums.
     pub const GATHER: u64 = 2;
     /// One evaluation of a function's operator or sample corner.

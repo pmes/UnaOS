@@ -110,6 +110,8 @@ pub struct Meter {
     left: Cell<u64>,
     /// What `left` was at the last [`Meter::renew`].
     began: Cell<u64>,
+    /// Work for one kind of thing only ([`Meter::set_aside`]): not in `left`.
+    aside: Cell<u64>,
     live: Cell<usize>,
     peak: Cell<usize>,
     base: Cell<usize>,
@@ -132,7 +134,7 @@ impl Meter {
 
     /// [`Meter::new`] for an owner that lends it out by reference (it may move to another thread).
     pub fn owned(budget: Budget) -> Meter {
-        Meter { budget, left: Cell::new(budget.work), began: Cell::new(budget.work), live: Cell::new(0), peak: Cell::new(0), base: Cell::new(stack_here()), deep: Cell::new(0), stop: Cell::new(None) }
+        Meter { budget, left: Cell::new(budget.work), began: Cell::new(budget.work), aside: Cell::new(0), live: Cell::new(0), peak: Cell::new(0), base: Cell::new(stack_here()), deep: Cell::new(0), stop: Cell::new(None) }
     }
 
     /// A new piece of work: the whole of the work again, the stack measured from here, nothing refused yet. What is held stays held.
@@ -147,6 +149,26 @@ impl Meter {
         self.began.set(n);
         self.base.set(stack_here());
         self.stop.set(None);
+    }
+
+    /// `n` units beside the budget's, for what [`Meter::lend`] is asked for and nothing else.
+    pub fn set_aside(&self, n: u64) {
+        self.aside.set(n);
+    }
+
+    /// `f` with up to `n` of the units set aside, which it uses first. What it does not use goes back.
+    pub fn lend<T>(&self, n: u64, f: impl FnOnce() -> T) -> T {
+        let lent = n.min(self.aside.get());
+        let move_ = |to: u64, from: u64| {
+            self.left.set((self.left.get() + to).saturating_sub(from));
+            self.began.set((self.began.get() + to).saturating_sub(from));
+            self.aside.set((self.aside.get() + from).saturating_sub(to));
+        };
+        move_(lent, 0);
+        let before = self.left.get();
+        let out = f();
+        move_(0, lent.saturating_sub(before.saturating_sub(self.left.get())).min(self.left.get()));
+        out
     }
 
     /// Units not used yet.

@@ -64,6 +64,8 @@ struct ObjStm {
 pub struct Document {
     buf: Vec<u8>,
     entries: BTreeMap<u32, XrefEntry>,
+    /// There was no room for all of them: an object that is not there is refused, not null.
+    short: Cell<bool>,
     trailer: Dict,
     kind: XrefKind,
     version: String,
@@ -133,8 +135,11 @@ impl Document {
             }
             None => String::new(),
         };
-        if let Ok(loaded) = xref::load_in(bytes, meter, limit.stream) {
+        // Half of the work at most, and then three quarters of what is left, so that a file whose tables cost too much is still
+        // opened by what was found of it.
+        if let Ok(loaded) = meter.within(meter.left() / 2, || xref::load_in(bytes, meter, limit.stream)) {
             let mut doc = Document::new(bytes, loaded.entries, loaded.trailer, loaded.kind, version.clone(), limit, meter)?;
+            doc.short.set(loaded.short);
             if doc.is_encrypted() {
                 doc.open_crypt(password).map_err(|e| if doc.meter.spent() { Error::TooLarge } else { e })?;
             }
@@ -169,6 +174,7 @@ impl Document {
         Ok(Document {
             buf,
             entries,
+            short: Cell::new(false),
             trailer,
             kind,
             version,
@@ -273,11 +279,12 @@ impl Document {
 
     /// The reconstruction path: scan for objects, add every object stream's members, find /Root.
     fn rebuild(bytes: &[u8], version: String, password: &[u8], limit: &Budget, meter: &mut Meter) -> Result<Document, Error> {
-        let (entries, trailer) = xref::reconstruct_in(bytes, meter);
+        let (entries, trailer, short) = meter.within(meter.left() / 4 * 3, || xref::reconstruct_in(bytes, meter));
         let mut doc = Document::new(bytes, entries, trailer, XrefKind::Rebuilt, version, limit, meter)?;
+        doc.short.set(short);
         match doc.find_root(password) {
             Ok(()) => Ok(doc),
-            Err(_) if doc.meter.spent() => Err(Error::TooLarge),
+            Err(_) if doc.meter.spent() || doc.short.get() => Err(Error::TooLarge),
             Err(e) => Err(e),
         }
     }
@@ -398,6 +405,10 @@ impl Document {
 
     fn load(&self, r: Ref, depth: usize) -> Result<Object, Error> {
         match self.entries.get(&r.num).copied() {
+            None if self.short.get() => {
+                self.meter.note(crate::budget::Stop::Memory);
+                Err(Error::TooLarge)
+            }
             None | Some(XrefEntry::Free) => Ok(Object::Null),
             Some(XrefEntry::InFile { offset, .. }) => {
                 if offset >= self.buf.len() {
@@ -473,20 +484,24 @@ impl Document {
 
     /// Follow references (up to [`MAX_DEPTH`]) to a direct object; anything unresolvable is null.
     pub fn get(&self, o: &Object) -> Object {
+        self.fetch(o).unwrap_or(Object::Null)
+    }
+
+    /// [`Document::get`], and why there is nothing.
+    pub(crate) fn fetch(&self, o: &Object) -> Result<Object, Error> {
         let _turn = self.turn();
         let mut r = match o {
             Object::Ref(r) => *r,
-            Object::Null | Object::Bool(_) | Object::Int(_) | Object::Real(_) => return o.clone(),
-            o => return self.copy(o, &o.weight()).unwrap_or(Object::Null),
+            Object::Null | Object::Bool(_) | Object::Int(_) | Object::Real(_) => return Ok(o.clone()),
+            o => return self.copy(o, &o.weight()),
         };
         for _ in 1..MAX_DEPTH {
-            match self.resolve_depth(r, 0) {
-                Ok(Object::Ref(n)) => r = n,
-                Ok(o) => return o,
-                Err(_) => return Object::Null,
+            match self.resolve_depth(r, 0)? {
+                Object::Ref(n) => r = n,
+                o => return Ok(o),
             }
         }
-        Object::Null
+        Err(Error::Depth)
     }
 
     /// Undo a stream's filters, resolving indirect filter parameters through this document.
@@ -509,7 +524,7 @@ impl Document {
             Some(room) => self.page_contents(node.get(b"Contents"), room),
             None => (Vec::new(), node.get(b"Contents").cloned()),
         };
-        if self.meter.spent() {
+        if self.meter.spent() || inh.short {
             return Err(Error::TooLarge);
         }
         Ok(Page {
@@ -530,15 +545,21 @@ impl Document {
         let mut out: Vec<u8> = Vec::new();
         let mut add = |o: Object| {
             let Object::Stream(s) = o else { return true };
-            if let Ok(d) = self.decode(&s) {
-                let n = d.data.len() + 1;
-                if out.len() + n > self.limit.stream || !self.meter.grow_beside(&mut out, n, d.data.len()) {
-                    return false;
+            match self.decode(&s) {
+                Ok(d) => {
+                    let n = d.data.len() + 1;
+                    if out.len() + n > self.limit.stream || !self.meter.grow_beside(&mut out, n, d.data.len()) {
+                        self.meter.note(crate::budget::Stop::Memory);
+                        return false;
+                    }
+                    if !out.is_empty() {
+                        out.push(b'\n');
+                    }
+                    out.extend_from_slice(&d.data);
                 }
-                if !out.is_empty() {
-                    out.push(b'\n');
-                }
-                out.extend_from_slice(&d.data);
+                // The page says that a part of it is not there.
+                Err(Error::TooLarge) => self.meter.note(crate::budget::Stop::Memory),
+                Err(_) => {}
             }
             !self.meter.spent()
         };
@@ -614,17 +635,33 @@ impl Document {
     /// already has wins), and the catalog and an xref-stream dictionary that names /Root, when found.
     fn scan_members(&mut self) -> (Option<u32>, Option<Dict>) {
         let nums: Vec<u32> = self.entries.keys().copied().collect();
+        // A quarter of the work is kept to open what was found.
+        let keep = self.meter.left() / 4;
         let mut extra = Vec::new();
         let mut catalog = None;
         let mut xref_dict = None;
         for num in nums {
-            let Ok(obj) = self.resolve(Ref { num, generation: 0 }) else { continue };
+            if self.meter.left() < keep {
+                self.short.set(true);
+                break;
+            }
+            let obj = match self.resolve(Ref { num, generation: 0 }) {
+                Ok(o) => o,
+                Err(e) => {
+                    self.short.set(self.short.get() || e == Error::TooLarge);
+                    continue;
+                }
+            };
             let Some(d) = obj.as_dict() else { continue };
             match d.name(b"Type") {
                 Some(b"ObjStm") => {
-                    if self.load_objstm(num, 0).is_ok() {
+                    let read = self.load_objstm(num, 0);
+                    self.short.set(self.short.get() || read == Err(Error::TooLarge));
+                    if read.is_ok() {
                         if let Some(o) = self.objstms.borrow().get(&num) {
-                            if !self.meter.grow(&mut extra, o.pairs.len()) || !self.meter.spend_n(o.pairs.len(), cost::NODE) {
+                            let n = self.entries.len() + extra.len() + o.pairs.len();
+                            if !xref::entries_fit(&self.meter, n, 0) || !self.meter.grow(&mut extra, o.pairs.len()) || !self.meter.spend_n(o.pairs.len(), cost::NODE) {
+                                self.short.set(true);
                                 break;
                             }
                             for (idx, (n, _)) in o.pairs.iter().enumerate() {
@@ -696,14 +733,18 @@ pub(crate) struct Inherit {
     media: Option<[f64; 4]>,
     crop: Option<[f64; 4]>,
     rotate: Option<i64>,
+    /// The /Resources that count are there and could not be read: a page without them would be wrong.
+    short: bool,
 }
 
 impl Inherit {
     /// What `node` says itself wins; its /Resources only when they are wanted.
     pub(crate) fn take(&mut self, doc: &Document, node: &Dict, resources: bool) {
         if resources {
-            if let Object::Dict(d) = doc.get(node.get(b"Resources").unwrap_or(&Object::Null)) {
-                self.resources = Some(Rc::new(d));
+            match doc.fetch(node.get(b"Resources").unwrap_or(&Object::Null)) {
+                Ok(Object::Dict(d)) => (self.resources, self.short) = (Some(Rc::new(d)), false),
+                Err(Error::TooLarge) => self.short = true,
+                _ => {}
             }
         }
         if let Some(b) = doc.rect(node.get(b"MediaBox")) {

@@ -3,7 +3,8 @@
 //
 //! DOCSIZE (LEDGER SR10655): the page tree (ISO 32000-1 §7.7.3), read once into an index of some thirty bytes a page. A
 //! [`Page`] is made from the file when it is asked for ([`Document::page`]), so how many there are costs next to nothing, and
-//! none is left out without a word: a tree the budget cannot walk is [`Error::TooLarge`], whole.
+//! none is left out without a word: one that cannot be read keeps its place, [`Document::page`] says why, and where the walk
+//! ends early the tree's own /Count says how many are missing. Only a tree whose root cannot be read has no pages at all.
 
 use alloc::collections::BTreeSet;
 use alloc::rc::Rc;
@@ -29,6 +30,9 @@ struct Leaf {
     size: [f32; 2],
 }
 
+/// `Leaf::node` of a page that is there and cannot be read.
+const LOST: u32 = u32::MAX;
+
 /// Where the pages are.
 #[derive(Debug, Default)]
 pub(crate) struct Index {
@@ -36,6 +40,24 @@ pub(crate) struct Index {
     leaves: Vec<Leaf>,
     /// /Pages is itself a page.
     lone: bool,
+    /// Pages past `leaves` that the walk did not come to.
+    tail: usize,
+    /// The first thing that kept a page from being read.
+    why: Option<Error>,
+    /// The first that is not only damage to one page: with it there is no list of them all.
+    hard: Option<Error>,
+}
+
+impl Index {
+    fn count(&self) -> usize {
+        self.leaves.len() + self.tail
+    }
+    fn lost(&mut self, why: Error, hard: bool) {
+        if hard {
+            self.hard.get_or_insert(why.clone());
+        }
+        self.why.get_or_insert(why);
+    }
 }
 
 /// One node's /Kids and what they inherit: kept while pages under it are asked for.
@@ -58,24 +80,33 @@ fn is_tree(d: &Dict) -> bool {
 }
 
 impl Document {
-    /// How many pages there are.
+    /// How many pages there are, those that cannot be read among them.
     pub fn page_count(&self) -> Result<usize, Error> {
-        Ok(self.index()?.leaves.len())
+        Ok(self.index()?.count())
+    }
+
+    /// How many of them cannot be read ([`Document::page`] says why).
+    pub fn pages_lost(&self) -> Result<usize, Error> {
+        let ix = self.index()?;
+        Ok(ix.tail + ix.leaves.iter().filter(|l| l.node == LOST).count())
     }
 
     /// Each page's size in points as it is drawn: /CropBox, /Rotate applied.
     pub fn page_sizes(&self) -> Result<Vec<(f32, f32)>, Error> {
         let ix = self.index()?;
-        let mut v = self.meter().list(ix.leaves.len()).ok_or(Error::TooLarge)?;
+        let mut v = self.meter().list(ix.count()).ok_or(Error::TooLarge)?;
         v.extend(ix.leaves.iter().map(|l| (l.size[0], l.size[1])));
+        // Those that were not come to: as the last one that was.
+        let last = v.last().copied().unwrap_or((612.0, 792.0));
+        v.resize(ix.count(), last);
         Ok(v)
     }
 
-    /// Each page object's reference, in page order: what a destination is resolved against.
+    /// Each page object's reference, as [`Document::pages`] lists them: what a destination is resolved against.
     pub fn page_refs(&self) -> Result<Vec<Option<Ref>>, Error> {
         let ix = self.index()?;
         let mut v = self.meter().list(ix.leaves.len()).ok_or(Error::TooLarge)?;
-        v.extend(ix.leaves.iter().map(|l| l.obj));
+        v.extend(ix.leaves.iter().filter(|l| l.node != LOST).map(|l| l.obj));
         Ok(v)
     }
 
@@ -83,19 +114,28 @@ impl Document {
     pub fn page(&self, i: usize) -> Result<Page, Error> {
         let _turn = self.turn();
         let ix = self.index()?;
-        let leaf = *ix.leaves.get(i).ok_or(Error::Missing)?;
+        let why = ix.why.clone().unwrap_or(Error::Missing);
+        let leaf = match ix.leaves.get(i) {
+            Some(l) if l.node != LOST => *l,
+            _ if i < ix.count() => return Err(why),
+            _ => return Err(Error::Missing),
+        };
         let (d, inherit) = self.leaf(&ix, &leaf)?;
         self.page_of(d, leaf.obj, inherit, None)
     }
 
-    /// Every page in order, for a caller with room for them all; else [`Error::TooLarge`], never some of them.
+    /// Every page in order, for a caller with room for them all; else an error, never
+    /// some of them. (One whose object is damaged is not a page here; [`Document::page_count`] counts it.)
     pub fn pages(&self) -> Result<Vec<Page>, Error> {
         let _turn = self.turn();
         let ix = self.index()?;
+        if let Some(why) = &ix.hard {
+            return Err(why.clone());
+        }
         let mut contents = self.budget().read.mem / 8;
         let mut out = Vec::new();
         out.try_reserve_exact(ix.leaves.len()).map_err(|_| Error::TooLarge)?;
-        for leaf in &ix.leaves {
+        for leaf in ix.leaves.iter().filter(|l| l.node != LOST) {
             let (d, inherit) = self.leaf(&ix, leaf)?;
             out.push(self.page_of(d, leaf.obj, inherit, Some(&mut contents))?);
         }
@@ -108,19 +148,17 @@ impl Document {
             return Ok((self.root_node()?.0, Inherit::default()));
         }
         let level = self.level_of(ix, leaf.node)?;
-        match self.get(level.kids.get(leaf.kid as usize).ok_or(Error::Missing)?) {
+        match self.fetch(level.kids.get(leaf.kid as usize).ok_or(Error::Missing)?)? {
             Object::Dict(d) => Ok((d, level.inherit.clone())),
-            // It was a dictionary when the tree was read: there is no room for it now.
-            _ => Err(Error::TooLarge),
+            _ => Err(Error::Missing),
         }
     }
 
     fn root_node(&self) -> Result<(Dict, Option<Ref>), Error> {
         let cat = self.catalog().ok_or(Error::Missing)?;
         let root = cat.get(b"Pages").ok_or(Error::Missing)?;
-        match self.get(root) {
+        match self.fetch(root)? {
             Object::Dict(d) => Ok((d, root.as_ref())),
-            _ if self.meter().spent() => Err(Error::TooLarge),
             _ => Err(Error::Missing),
         }
     }
@@ -150,68 +188,127 @@ impl Document {
         let mut ix = Index::default();
         if !is_tree(&root) {
             ix.lone = true;
-            self.list(&mut ix, Leaf { node: 0, kid: 0, obj: me, size: self.size_of(&root, &Inherit::default()) })?;
-        } else {
-            let mut seen = BTreeSet::new();
-            seen.extend(me);
-            if !self.meter().hold(seen.len() * SEEN) {
-                return Err(Error::TooLarge);
-            }
-            ix.nodes.push(Node { parent: 0, kid: 0 });
-            let level = self.level(root, Inherit::default(), 0)?;
-            self.walk(&level, 0, &mut seen, &mut ix)?;
-            self.meter().free(level.held + seen.len() * SEEN);
+            let page = Leaf { node: 0, kid: 0, obj: me, size: self.size_of(&root, &Inherit::default()) };
+            return if self.list(&mut ix, page) { Ok(ix) } else { Err(Error::TooLarge) };
         }
-        // A page read while something ran out may have looked like none.
+        let said = self.count_of(&root);
+        let mut seen = BTreeSet::new();
+        seen.extend(me);
+        if !self.meter().hold(seen.len() * SEEN) {
+            return Err(Error::TooLarge);
+        }
+        ix.nodes.push(Node { parent: 0, kid: 0 });
+        let mut whole = true;
+        match self.level(root, Inherit::default(), 0) {
+            Ok(level) => {
+                whole = self.walk(&level, 0, &mut seen, &mut ix);
+                self.meter().free(level.held);
+            }
+            Err(e) => {
+                let hard = e == Error::TooLarge;
+                ix.lost(e, hard);
+            }
+        }
+        self.meter().free(seen.len() * SEEN);
+        // Something about a page was not read: a box, what it inherits. It may be asked for again, with all of a call's work.
         if self.meter().stopped().is_some() {
-            return Err(Error::TooLarge);
+            ix.lost(Error::TooLarge, true);
         }
-        Ok(ix)
+        if ix.why.is_some() {
+            // Where the walk ended early there is one more at least, whatever the file says.
+            ix.tail = said.saturating_sub(ix.leaves.len()).max(!whole as usize);
+        }
+        if ix.count() == 0 { ix.why.map_or(Ok(Index::default()), Err) } else { Ok(ix) }
     }
 
-    fn list(&self, ix: &mut Index, leaf: Leaf) -> Result<(), Error> {
+    /// The /Count of a node, no more than there are objects in the file.
+    fn count_of(&self, d: &Dict) -> usize {
+        let n = d.get(b"Count").and_then(|o| self.get(o).as_int()).unwrap_or(0);
+        n.clamp(0, MAX_PAGES.min(self.object_count()) as i64) as usize
+    }
+
+    /// `false`: there is no room for it, nor for any after it.
+    fn list(&self, ix: &mut Index, leaf: Leaf) -> bool {
         let had = ix.leaves.capacity();
-        if ix.leaves.len() >= MAX_PAGES || !self.meter().grow(&mut ix.leaves, 1) {
-            return Err(Error::TooLarge);
+        let ok = ix.leaves.len() < MAX_PAGES
+            && self.meter().grow(&mut ix.leaves, 1)
+            && self.meter().hold((ix.leaves.capacity() - had) * core::mem::size_of::<Leaf>());
+        if ok {
+            ix.leaves.push(leaf);
+        } else {
+            ix.lost(Error::TooLarge, true);
         }
-        if !self.meter().hold((ix.leaves.capacity() - had) * core::mem::size_of::<Leaf>()) {
-            return Err(Error::TooLarge);
-        }
-        ix.leaves.push(leaf);
-        Ok(())
+        ok
     }
 
-    fn walk(&self, level: &Level, depth: usize, seen: &mut BTreeSet<Ref>, ix: &mut Index) -> Result<(), Error> {
-        if depth >= MAX_DEPTH || !self.meter().level() {
-            return Err(Error::Depth);
-        }
+    /// `n` pages that cannot be read, in their place.
+    fn lose(&self, ix: &mut Index, n: usize, why: Error, hard: bool, inherit: &Inherit) -> bool {
+        let hard = hard || why == Error::TooLarge;
+        ix.lost(why, hard);
+        let size = self.size_of(&Dict::new(), inherit);
+        (0..n).all(|_| self.pay(cost::KEY) && self.list(ix, Leaf { node: LOST, kid: 0, obj: None, size }))
+    }
+
+    /// The pages under an open node. `false`: the walk is over, whatever is left of the tree.
+    fn walk(&self, level: &Level, depth: usize, seen: &mut BTreeSet<Ref>, ix: &mut Index) -> bool {
         for (k, kid) in level.kids.iter().enumerate() {
-            if let Some(r) = kid.as_ref() {
-                if !seen.insert(r) {
-                    return Err(Error::Loop);
-                }
-                if !self.meter().hold(SEEN) {
-                    return Err(Error::TooLarge);
-                }
-            }
             if !self.pay(cost::RESOLVE) {
-                return Err(Error::TooLarge);
+                ix.lost(Error::TooLarge, true);
+                return false;
             }
-            let Object::Dict(d) = self.get(kid) else { continue };
-            if !is_tree(&d) {
-                let size = self.size_of(&d, &level.inherit);
-                self.list(ix, Leaf { node: level.node, kid: k as u32, obj: kid.as_ref(), size })?;
-                continue;
+            let mut again = false;
+            if let Some(r) = kid.as_ref() {
+                again = !seen.insert(r);
+                if !again && !self.meter().hold(SEEN) {
+                    seen.remove(&r);
+                    ix.lost(Error::TooLarge, true);
+                    return false;
+                }
             }
-            if ix.nodes.len() >= MAX_PAGES || !self.meter().grow(&mut ix.nodes, 1) || !self.meter().hold(core::mem::size_of::<Node>()) {
-                return Err(Error::TooLarge);
+            let on = match self.fetch(kid) {
+                Ok(Object::Dict(d)) if !is_tree(&d) => {
+                    if again {
+                        // Shown twice, as the file says; but no one page is then the object's.
+                        ix.lost(Error::Loop, true);
+                    }
+                    let size = self.size_of(&d, &level.inherit);
+                    self.list(ix, Leaf { node: level.node, kid: k as u32, obj: kid.as_ref(), size })
+                }
+                // A node inside itself, or in two places: its pages are listed once.
+                Ok(Object::Dict(_)) if again => {
+                    ix.lost(Error::Loop, true);
+                    true
+                }
+                Ok(Object::Dict(d)) => {
+                    let n = self.count_of(&d);
+                    let id = ix.nodes.len() as u32;
+                    if ix.nodes.len() >= MAX_PAGES || !self.meter().grow(&mut ix.nodes, 1) || !self.meter().hold(core::mem::size_of::<Node>()) {
+                        ix.lost(Error::TooLarge, true);
+                        return false;
+                    }
+                    ix.nodes.push(Node { parent: level.node, kid: k as u32 });
+                    if depth + 1 >= MAX_DEPTH || !self.meter().level() {
+                        self.lose(ix, n, Error::Depth, true, &level.inherit)
+                    } else {
+                        match self.level(d, level.inherit.clone(), id) {
+                            Ok(below) => {
+                                let on = self.walk(&below, depth + 1, seen, ix);
+                                self.meter().free(below.held);
+                                on
+                            }
+                            Err(e) => self.lose(ix, n, e, false, &level.inherit),
+                        }
+                    }
+                }
+                // What is not a dictionary is no page.
+                Ok(_) => true,
+                Err(e) => self.lose(ix, 1, e, false, &level.inherit),
+            };
+            if !on {
+                return false;
             }
-            ix.nodes.push(Node { parent: level.node, kid: k as u32 });
-            let below = self.level(d, level.inherit.clone(), ix.nodes.len() as u32 - 1)?;
-            self.walk(&below, depth + 1, seen, ix)?;
-            self.meter().free(below.held);
         }
-        Ok(())
+        true
     }
 
     /// A /Pages node opened: held until its `held` is freed.
@@ -220,7 +317,7 @@ impl Document {
             return Err(Error::TooLarge);
         }
         inherit.take(self, &node, true);
-        let kids = match self.get(node.get(b"Kids").unwrap_or(&Object::Null)) {
+        let kids = match self.fetch(node.get(b"Kids").unwrap_or(&Object::Null))? {
             Object::Array(a) => a,
             _ => Vec::new(),
         };
@@ -249,9 +346,10 @@ impl Document {
         }
         let mut level = self.level(self.root_node()?.0, Inherit::default(), 0)?;
         for &(id, kid) in way.iter().rev() {
-            let next = match self.get(level.kids.get(kid as usize).ok_or(Error::Missing)?) {
-                Object::Dict(d) => self.level(d, level.inherit.clone(), id),
-                _ => Err(Error::TooLarge),
+            let next = match self.fetch(level.kids.get(kid as usize).ok_or(Error::Missing)?) {
+                Ok(Object::Dict(d)) => self.level(d, level.inherit.clone(), id),
+                Ok(_) => Err(Error::Missing),
+                Err(e) => Err(e),
             };
             self.meter().free(level.held);
             level = next?;

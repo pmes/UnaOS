@@ -12,9 +12,9 @@
 //!
 //! DOCSIZE (SR10658): a picture is never held whole beside its pixels: its rows pass through [`Reduce`] into them. One whose
 //! pixels are too many for the room there is keeps the mean of every k x k of its samples, k the least that fits and no less
-//! than what the page shows of it; a JPEG and a JPEG 2000 picture are decoded at a lower scale of their own. What the work
-//! ends in the middle of is drawn as far as it came, the rest grey. What cannot be decoded at all is [`Img::Refused`], a grey
-//! box: nothing is left out without a mark.
+//! than what the page shows of it; a JPEG and a JPEG 2000 picture are decoded at a lower scale of their own. Going over
+//! its samples is work of its own ([`crate::Budget::pictures`]). What cannot be decoded, or is not come through when the room or
+//! the work ends, is [`Img::Refused`], a grey box: a part of a picture is never shown as the picture.
 
 use alloc::rc::Rc;
 use alloc::vec;
@@ -23,8 +23,7 @@ use alloc::vec::Vec;
 use svg_core::raster::Pixmap;
 
 use super::colour::ColourSpace;
-use crate::budget::{Kept, Meter, Stop, cost};
-use core::cell::Cell;
+use crate::budget::{Kept, Meter, cost};
 use crate::doc::Document;
 use crate::filters;
 use svg_core::budget::cost as paint;
@@ -69,12 +68,7 @@ pub fn xobject(s: &Stream, res: &Dict, doc: &Document, m: &Rc<Meter>, shown: (f6
     // Work is left to paint what came of it, and for the rest of the page.
     let paint = (shown.0 * shown.1).min(m.budget.pixels as f64) as u64 * (paint::IMAGE + 2 * paint::COVER);
     let share = (m.left() / 16 * 15).saturating_sub(paint).max(m.left() / 2);
-    let cut = Cell::new(false);
-    let img = m.within(share, || decode(s, res, doc, m, shown, 0, &cut)).unwrap_or_else(Img::Refused);
-    if cut.get() {
-        m.note(Stop::Work);
-    }
-    img
+    m.within(share, || decode(s, res, doc, m, shown, 0)).unwrap_or_else(Img::Refused)
 }
 
 /// `n` samples through a table or a colour space, `each` units apiece.
@@ -94,8 +88,6 @@ fn refusal(e: crate::Error) -> &'static str {
 }
 
 /// Every picture is paid for again each time it is drawn.
-///
-/// `cut`: set when the work ended in the middle of it.
 fn decode(
     s: &Stream,
     res: &Dict,
@@ -103,7 +95,6 @@ fn decode(
     m: &Rc<Meter>,
     shown: (f64, f64),
     depth: usize,
-    cut: &Cell<bool>,
 ) -> Result<Img, &'static str> {
     let d = &s.dict;
     let get = |k: &[u8]| d.get(k).map(|o| doc.get(o));
@@ -126,9 +117,9 @@ fn decode(
             let _held = m.keep((), dec.data.len()).ok_or(TOO_LARGE)?;
             if name == b"DCTDecode" {
                 // The JPEG's own size wins over /Width /Height (the dictionary is sometimes stale).
-                jpeg_pix(&dec.data, w, h, masks, m)?
+                jpeg_pix(&dec.data, (w, h), shown, masks, m, &mut size)?
             } else {
-                jpx_pix(&dec.data, d, res, doc, m, shown, &mut size, cut)?
+                jpx_pix(&dec.data, d, res, doc, m, shown, &mut size)?
             }
         }
         _ => {
@@ -156,7 +147,9 @@ fn decode(
                         filters::bilevel_rows(&dec, &|o| doc.get(o), w, h, m, &mut take)
                     })
             } else {
-                filters::rows_in(s, &|o| doc.get(o), doc.budget().stream, row, m, &mut take).map(|_| 0)
+                // The work of going over its samples, by the size it says it has.
+                let whole = (row as u64).saturating_mul(h as u64).saturating_mul(cost::STREAMED);
+                m.lend(whole, || filters::rows_in(s, &|o| doc.get(o), doc.budget().stream, row, m, &mut take)).map(|_| 0)
             };
             let to = match to {
                 Some(to) => to?,
@@ -164,7 +157,7 @@ fn decode(
             };
             smooth |= to.k > 1;
             size = Some(to.size());
-            to.end(ended.map_err(|e| (matches!(e, crate::Error::TooLarge), refusal(e))), cut)?
+            to.end(ended.map_err(refusal))?
         }
     };
     if stencil && coded.is_none_or(|n| n != b"DCTDecode" && n != b"JPXDecode") {
@@ -175,9 +168,14 @@ fn decode(
     if masks {
         if let Some(Object::Stream(mut sm)) = get(b"SMask") {
             sm.dict.insert(b"ColorSpace".to_vec(), Object::Name(b"DeviceGray".to_vec()));
-            if let Ok(Img::Pix { pix: mask, .. }) = decode(&sm, res, doc, m, shown, depth + 1, cut) {
-                pay(m, pix.w, pix.h, cost::SAMPLE / 2).ok_or(TOO_LARGE)?;
-                apply_alpha(&mut pix, &mask);
+            match decode(&sm, res, doc, m, shown, depth + 1) {
+                Ok(Img::Pix { pix: mask, .. }) => {
+                    pay(m, pix.w, pix.h, cost::SAMPLE / 2).ok_or(TOO_LARGE)?;
+                    apply_alpha(&mut pix, &mask);
+                }
+                // What it was to hide is not shown.
+                Err(TOO_LARGE) => return Err(TOO_LARGE),
+                _ => {}
             }
         }
     }
@@ -298,9 +296,6 @@ struct Reduce<'m> {
 /// The widest box: the sum of its samples, 255 each, is a u32.
 const MOST: usize = 4096;
 
-/// What the samples that never came look like in a picture cut short.
-const MISSING: u8 = 128;
-
 impl<'m> Reduce<'m> {
     /// `masked`: a mask of its size will want room too.
     fn new(w: usize, h: usize, kind: Kind, shown: (f64, f64), masked: bool, m: &'m Rc<Meter>) -> Result<Reduce<'m>, &'static str> {
@@ -310,7 +305,9 @@ impl<'m> Reduce<'m> {
             (ow, oh, ow.saturating_mul(oh).saturating_mul(4))
         };
         let whole = small(1).2;
-        let fits = |n: usize, room: usize| n <= room && n as u64 / 4 <= m.budget.pixels;
+        // Each pixel goes through the colour space once: a costly one is given fewer.
+        let each = if let Kind::Samples { n, each, .. } = &kind { each.saturating_add(cost::SAMPLE * 2 * *n as u64) } else { cost::SAMPLE };
+        let fits = |n: usize, room: usize| n <= room && n as u64 / 4 <= m.budget.pixels && (n as u64 / 4).saturating_mul(each) <= m.left() / 2;
         let mut k = 1;
         // Most of the room: reduced to what is shown of it, so that the rest of the page has some, and none of it is skipped.
         if whole > spare / 4 || !fits(whole, spare / (1 + masked as usize)) {
@@ -479,40 +476,28 @@ impl<'m> Reduce<'m> {
         true
     }
 
-    /// The rows have ended: `Ok` with the byte those that did not come are made of; `Err`: (for want of room or work, why).
-    fn end(mut self, r: Result<u8, (bool, &'static str)>, cut: &Cell<bool>) -> Result<Kept<Pixmap>, &'static str> {
-        match r {
-            Err((false, why)) => return Err(why),
-            Err((true, why)) if self.y == 0 => return Err(why),
-            Ok(b) if self.y < self.h && !self.m.spent() => {
-                let row = self.kind.row_bytes(self.w).filter(|&n| self.m.room(n)).and_then(svg_core::budget::zeroed);
-                if let Some(mut row) = row {
-                    row.fill(b);
-                    while self.row(&row) {}
-                }
-            }
-            _ => {}
+    /// The rows have ended: `Ok` with the byte those the data has not got are made of (ISO 32000-1 has no word for them; they are
+    /// black, or white in a fax).
+    fn end(mut self, r: Result<u8, &'static str>) -> Result<Kept<Pixmap>, &'static str> {
+        let b = r?;
+        if self.y < self.h && !self.m.spent() {
+            let row = self.kind.row_bytes(self.w).filter(|&n| self.m.room(n)).and_then(svg_core::budget::zeroed);
+            let mut row = row.ok_or(TOO_LARGE)?;
+            row.fill(b);
+            while self.row(&row) {}
         }
-        if self.y < self.h {
-            // Cut short: the row of boxes begun is what came of it, the rest is grey, and the page says so.
-            cut.set(true);
-            let from = (self.y / self.k) * self.pix.w * 4;
-            if !matches!(self.kind, Kind::Stencil { .. }) {
-                self.pix.data[from..].chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[MISSING, MISSING, MISSING, 255]));
-            }
-        }
-        Ok(self.pix)
+        if self.y < self.h { Err(TOO_LARGE) } else { Ok(self.pix) }
     }
 }
 
 /// 8-bit samples held whole (a JPEG 2000 picture's) to an opaque pixmap, and how many of them one of its pixels is across.
-fn raw(data: &[u8], w: usize, h: usize, cs: ColourSpace, m: &Rc<Meter>, cut: &Cell<bool>) -> Result<(Kept<Pixmap>, usize), &'static str> {
+fn raw(data: &[u8], w: usize, h: usize, cs: ColourSpace, m: &Rc<Meter>) -> Result<(Kept<Pixmap>, usize), &'static str> {
     let kind = Kind::of(8, cs, None, m)?;
     let n = kind.row_bytes(w).ok_or(TOO_LARGE)?;
     let mut to = Reduce::new(w, h, kind, (w as f64, h as f64), false, m)?;
     let k = to.k;
     data.chunks(n.max(1)).all(|r| to.row(r));
-    Ok((to.end(Ok(0), cut)?, k))
+    Ok((to.end(Ok(0))?, k))
 }
 
 /// Multiply an opaque pixmap by a grey mask (its red channel), nearest-resampled; the result stays premultiplied.
@@ -530,17 +515,29 @@ fn apply_alpha(pix: &mut Pixmap, m: &Pixmap) {
     }
 }
 
-/// DCTDecode through `pixel_core::jpeg`, held to what is left of the budget: a picture whose full size does not fit is
-/// read at a half, a quarter or an eighth of it, and one that does not fit then is a grey box. pixel_core's own work count
-/// is not in this tree yet, so the scans are counted here: each may go over every block again for a dozen bytes.
-fn jpeg_pix(data: &[u8], w: usize, h: usize, masked: bool, m: &Rc<Meter>) -> Result<Kept<Pixmap>, &'static str> {
+/// DCTDecode. The JPEG's own size wins over /Width /Height. `size`: the whole picture's in the pixels it has.
+fn jpeg_pix(data: &[u8], said: (usize, usize), shown: (f64, f64), masked: bool, m: &Rc<Meter>, size: &mut Option<(f64, f64)>) -> Result<Kept<Pixmap>, &'static str> {
+    let spare = m.spare() as u64 / (1 + masked as u64);
+    let (img, denom, full) = jpeg_at(data, said, shown, spare, m)?;
+    if denom > 1 {
+        *size = Some((full.0 as f64 / denom as f64, full.1 as f64 / denom as f64));
+    }
+    let bytes = img.rgba.len();
+    m.keep(Pixmap { w: img.width as usize, h: img.height as usize, data: img.rgba }, bytes).ok_or(TOO_LARGE)
+}
+
+/// THE one call of the JPEG decoder: the picture within `spare` bytes and what is left of the work, the 1/`denom` it is made at,
+/// and its full size. QUEUE row PDFJPEGWORK has this function's body for the day exec-pixelsize is in the tree.
+///
+/// Until then a picture whose full size does not fit is read at a half, a quarter or an eighth of it, the scans are counted here
+/// (each may go over every block again for a dozen bytes), and a progressive one whose coefficients do not fit is a grey box.
+fn jpeg_at(data: &[u8], (w, h): (usize, usize), _shown: (f64, f64), spare: u64, m: &Rc<Meter>) -> Result<(pixel_core::Image, u32, (u32, u32)), &'static str> {
     use pixel_core::jpeg::{ScaleLimits, decode_scaled};
     m.spend_n(data.len(), JPEG_BYTE).then_some(()).ok_or(TOO_LARGE)?;
     let scans = data.windows(2).filter(|b| *b == [0xFF, 0xDA]).count() as u64;
     let each = JPEG_PIXEL + scans * JPEG_SCAN;
     // A pixel of three full components is six bytes of coefficients, three of planes and four of colour; of a photograph's,
     // half of the first two.
-    let spare = m.spare() as u64 / (1 + masked as u64);
     let most = (spare / 9).min(m.left() / each).min(m.budget.pixels);
     for part in [0u32, 2, 4, 8] {
         // At an eighth the coefficients are nearly all there is (a progressive picture's are of its full size).
@@ -549,18 +546,16 @@ fn jpeg_pix(data: &[u8], w: usize, h: usize, masked: bool, m: &Rc<Meter>) -> Res
         let at_least = if part == 0 { (u32::MAX, u32::MAX) } else { ((w as u32).div_ceil(part), (h as u32).div_ceil(part)) };
         match decode_scaled(data, at_least, limits) {
             Ok(s) => {
-                let (w, h) = (s.image.width as usize, s.image.height as usize);
+                let (w, h) = (s.image.width, s.image.height);
                 // The coefficients went by the file's size, not the scaled one's.
-                pay(m, w, h, JPEG_PIXEL).ok_or(TOO_LARGE)?;
-                m.spend((w * h) as u64 * (s.denom as u64).pow(2) * scans * JPEG_SCAN).then_some(()).ok_or(TOO_LARGE)?;
-                let bytes = s.image.rgba.len();
-                return m.keep(Pixmap { w, h, data: s.image.rgba }, bytes).ok_or(TOO_LARGE);
+                pay(m, w as usize, h as usize, JPEG_PIXEL).ok_or(TOO_LARGE)?;
+                m.spend(w as u64 * h as u64 * (s.denom as u64).pow(2) * scans * JPEG_SCAN).then_some(()).ok_or(TOO_LARGE)?;
+                return Ok((s.image, s.denom, (w * s.denom, h * s.denom)));
             }
             Err(pixel_core::Error::TooLarge) => {}
             Err(_) => return Err("DCTDecode"),
         }
     }
-    m.note(Stop::Memory);
     Err(TOO_LARGE)
 }
 
@@ -586,7 +581,6 @@ fn jpx_pix(
     m: &Rc<Meter>,
     shown: (f64, f64),
     size: &mut Option<(f64, f64)>,
-    cut: &Cell<bool>,
 ) -> Result<Kept<Pixmap>, &'static str> {
     use crate::filters::jpx::{self, Space};
     let (w, h, n) = jpx::size(data).unwrap_or((1, 1, 1));
@@ -630,7 +624,7 @@ fn jpx_pix(
     let _held = m.keep((), img.data.len() * if img.comps > n { 2 } else { 1 }).ok_or("JPXDecode")?;
     pay(m, img.w, img.h, img.comps as u64 * 2).ok_or("JPXDecode")?;
     let picked: Option<Vec<u8>> = (img.comps > n).then(|| img.data.chunks_exact(img.comps).flat_map(|px| px[..n].iter().copied()).collect());
-    let (mut pix, k) = raw(picked.as_deref().unwrap_or(&img.data), img.w, img.h, cs, m, cut)?;
+    let (mut pix, k) = raw(picked.as_deref().unwrap_or(&img.data), img.w, img.h, cs, m)?;
     if less > 0 || k > 1 {
         let part = (k as u64 * (1u64 << less)) as f64;
         *size = Some((w as f64 / part, h as f64 / part));

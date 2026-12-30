@@ -17,9 +17,9 @@
 // unchanged. The frame paints [`View::paint`] in place of the layout tree (pages rendered on demand, the ones off the
 // window dropped); the status line shows [`View::status`] ("Page p / n", the host's shape, without the zoom).
 //
-// CAP. [`MAX_BYTES`] = `net::BODY_MAX` (4 MiB), ONE const: the host's 64 MiB (`handlers/aether/src/pdf/mod.rs`
-// MAX_BYTES, a std crate) is unreachable here — heap.rs's largest size class is 8 MiB and pdf_core keeps its own copy
-// of the body (PDF4-KERNEL-CAP owed). A volume read stops at `PAGE_MAX` (1 MiB): [`widen`] re-reads a `%PDF-` file over
+// CAP. A file off a volume is opened up to [`MAX_BYTES`] (8 MiB: pdf_core keeps its own copy of the body, and both are in the
+// 32 MiB below), one off the network up to `net::BODY_MAX` (4 MiB); the host's cap is 64 MiB (`handlers/aether/src/pdf/mod.rs`
+// MAX_BYTES, a std crate; PDF4-KERNEL-CAP owed). A volume read stops at `PAGE_MAX` (1 MiB): [`widen`] re-reads a `%PDF-` file over
 // filled it, up to the cap.
 //
 // NAMED DUPLICATION (PDF4-KERNEL-ONE owed): [`is_pdf`] and the stack geometry (GAP, BACKDROP, the tops, `page_at`,
@@ -28,15 +28,16 @@
 //
 // ROOM (DOCSIZE, LEDGER SR10655-SR10661): a document has at most 32 MiB of what the heap and the kernel can still give, half
 // of it because a block takes the next power of two; no block over 8 MiB. The page tree is an index and a page is read when it
-// is drawn, so a book opens; one that does not fit is refused in words, never shown short of pages. All that one frame draws
+// is drawn, so a book opens, and a page that cannot be read or drawn is in its place with a sentence on it ([`sorry`]): the
+// document itself is refused only when the way to its first page cannot be read. All that one frame draws
 // is paid from one sum: a page waits for the next frame, white, when the frame has not a whole page's work left. A picture is
 // shown from fewer samples where it does not fit; what a page asked for and did not get is named (`refused=`, and in the
 // status line), and that page is never PASS.
 //
 // WIRE, once per PDF navigation (before its `:: AETHER: nav` line):
 // `:: AETHER: pdf -> PASS pages=<n> page=<p>/<n> dpi=<d> w=<px> h=<px> painted=<n> bytes=<n> ::` — page 1 rendered at
-// the fit dpi, `w`/`h` its pixmap, `painted` its non-white pixels; `PART` for `PASS`, with `refused=<what>,<what>` before
-// `bytes`, when something of page 1 was not drawn as the file asks; or `:: AETHER: pdf -> FAIL reason=<why> bytes=<n> ::`
+// the fit dpi, `w`/`h` its pixmap, `painted` its non-white pixels; `PART` for `PASS`, with `lost=<pages that cannot be read>` and
+// `refused=<what>,<what>` before `bytes`, when there are any or something of page 1 was not drawn as the file asks; or `:: AETHER: pdf -> FAIL reason=<why> bytes=<n> ::`
 // (over-cap, syntax, encrypted, unsupported, depth, too-large, loop, missing, inflate, password, no-pages), the window
 // then showing a page that names the refusal.
 
@@ -51,8 +52,8 @@ use pdf_core::{Budget, Document};
 use crate::paint::Canvas;
 use crate::Line;
 
-/// The largest PDF this program opens: the network body cap, ONE const (see CAP above).
-pub const MAX_BYTES: usize = crate::net::BODY_MAX;
+/// The largest PDF this program opens (see CAP above).
+pub const MAX_BYTES: usize = 8 << 20;
 /// Device px between pages and around the stack (the host's GAP, CSS px at 100 %).
 const GAP: f64 = 8.0;
 /// The backdrop behind the pages (the host's BACKDROP, Chromium's PDF viewer grey), 0x00RRGGBB.
@@ -119,6 +120,29 @@ struct Drawn {
     page: usize,
     pixmap: Pixmap,
     refused: Vec<&'static str>,
+    /// Nothing of it was drawn: what the page says instead.
+    sorry: Option<&'static str>,
+}
+
+/// What stands on a page that cannot be shown.
+fn sorry(e: &pdf_core::Error) -> &'static str {
+    match e {
+        pdf_core::Error::TooLarge => "This page cannot be shown: it needs more memory or time than Aether has for one page here.",
+        _ => "This page cannot be shown: the file is damaged here.",
+    }
+}
+
+/// What the page says in place of a PDF that cannot be opened, `len` bytes of it (0: not known).
+fn refusal(why: &str, len: usize) -> String {
+    match why {
+        "over-cap" => alloc::format!("This PDF is too large a file: Aether opens PDFs of up to {} MB from a disk and {} MB from the network.", MAX_BYTES >> 20, crate::net::BODY_MAX >> 20),
+        "too-large" => String::from("There is not enough free memory to open this PDF. Close something and try again."),
+        "password" => String::from("This PDF is locked with a password, and Aether cannot ask for one here."),
+        "encrypted" => String::from("This PDF is locked in a way that Aether cannot open."),
+        "no-pages" => String::from("This PDF has no pages."),
+        _ if len > 0 => String::from("This PDF is damaged: Aether can find no page in it."),
+        _ => String::from("This PDF could not be read."),
+    }
 }
 
 /// An open PDF: the document, the stack of its pages at the current fit, and the rendered pages.
@@ -198,31 +222,32 @@ impl View {
         (((self.w as f64 - pw) / 2.0) as i32, self.tops[i] as i32, pw as i32, ph as i32)
     }
 
-    /// What one frame's pages may cost together, with what is kept of them: one page's room, and half as much again of its work.
+    /// What one frame's pages may cost together, with what is kept of them: one page's room, and its work with half as much again
+    /// of what is not for its pictures.
     fn frame(&self) -> Meter {
         let b = self.doc.budget();
-        let sum = Meter::owned(Limits { work: page_work(b) / 2 * 3, ..b.draw });
+        let sum = Meter::owned(Limits { work: b.page_work() + (b.read.work + b.draw.work) / 2, ..b.draw });
         self.cache.iter().for_each(|d| drop(sum.hold(d.pixmap.data.len())));
         sum
     }
 
     /// Page `i` rendered at the current fit (pdf_core `Page::render_on` through `GlyphSink`, the host's pixmap call), once; a
-    /// page the renderer refused is kept as a 0 x 0 pixmap and painted white (the host's rule). `None`: it waits, `sum` has
+    /// page the renderer refused is kept as a 0 x 0 pixmap and says so. `None`: it waits, `sum` has
     /// not a whole page's work left.
     fn render(&mut self, i: usize, sum: &Meter) -> Option<&Drawn> {
         let at = match self.cache.iter().position(|d| d.page == i) {
             Some(at) => at,
-            None if sum.left() < page_work(self.doc.budget()) => return None,
+            None if sum.left() < self.doc.budget().page_work() => return None,
             None => {
                 let mut sink = GlyphSink::new(&self.doc, self.faces);
                 let drawn = self.doc.page(i).and_then(|p| p.render_on(&self.doc, self.dpi(), &mut sink, sum));
                 drop(sink);
-                let (pixmap, refused) = match drawn {
-                    Ok(r) => (r.pixmap, r.refused),
-                    Err(e) => (Pixmap { w: 0, h: 0, data: Vec::new() }, alloc::vec![why(e)]),
+                let d = match drawn {
+                    Ok(r) => Drawn { page: i, pixmap: r.pixmap, refused: r.refused, sorry: None },
+                    Err(e) => Drawn { page: i, pixmap: Pixmap { w: 0, h: 0, data: Vec::new() }, sorry: Some(sorry(&e)), refused: alloc::vec![why(e)] },
                 };
-                sum.hold(pixmap.data.len());
-                self.cache.push(Drawn { page: i, pixmap, refused });
+                sum.hold(d.pixmap.data.len());
+                self.cache.push(d);
                 self.cache.len() - 1
             }
         };
@@ -231,7 +256,7 @@ impl View {
 
     /// The frame: the backdrop, then every page on the window (`scroll` = the document y at its top), rendered on
     /// demand; pages more than one away from the window give their pixmaps back. `true`: a page waits for another frame.
-    pub fn paint(&mut self, cv: &mut Canvas, scroll: f32) -> bool {
+    pub fn paint(&mut self, cv: &mut Canvas, scroll: f32, fonts: &crate::txt::Fonts) -> bool {
         cv.fill(0, 0, cv.w, cv.h, BACKDROP);
         if self.tops.len() != self.sizes.len() {
             return false; // not fitted yet
@@ -245,6 +270,7 @@ impl View {
             let y = y - scroll as i32;
             cv.fill(x, y, w, h, PAPER);
             match self.render(i, &sum) {
+                Some(Drawn { sorry: Some(s), .. }) => words(cv, fonts, s, (x, y, w, h)),
                 Some(d) => blit(cv, &d.pixmap, x, y),
                 None => waits = true,
             }
@@ -261,9 +287,32 @@ impl View {
     }
 }
 
-/// The most work one page is given: its reading and its drawing.
-fn page_work(b: &Budget) -> u64 {
-    b.read.work + b.draw.work
+/// `s` in lines at the top of a page's box.
+fn words(cv: &mut Canvas, fonts: &crate::txt::Fonts, s: &str, (x, y, w, h): (i32, i32, i32, i32)) {
+    const INK: u32 = 0x005A_1010;
+    let (sel, size, gap) = (layout_core::FontSel::default(), crate::chrome::font(), 6);
+    let mut t = fonts.0.borrow_mut();
+    let (up, down, lead) = t.line_metrics(sel, size);
+    let mut base = (y + gap) as f32 + up;
+    let mut rest = s;
+    while !rest.is_empty() && base + down <= (y + h) as f32 {
+        // As many words as fit, and one at least.
+        let mut end = rest.find(' ').unwrap_or(rest.len());
+        while end < rest.len() {
+            let next = rest[end + 1..].find(' ').map_or(rest.len(), |n| end + 1 + n);
+            if t.measure(&rest[..next], sel, size) > (w - 2 * gap) as f32 {
+                break;
+            }
+            end = next;
+        }
+        t.draw((x + gap) as f32, base, &rest[..end], sel, size, INK, &mut |gx, gy, cov| {
+            if gx >= x && gx < x + w {
+                cv.blend(gx, gy, INK, cov)
+            }
+        });
+        rest = rest[end..].trim_start();
+        base += up + down + lead;
+    }
 }
 
 /// A premultiplied RGBA pixmap over white onto the canvas at (`x0`, `y0`), clipped.
@@ -297,6 +346,11 @@ pub fn take(
 ) -> (Result<(Vec<u8>, String), i64>, Option<View>) {
     let (bytes, got) = match fetched {
         Ok(t) => t,
+        // A file past the cap is not one that is not there.
+        Err(e) if (e == una_abi::E2BIG || e == crate::net::BODY_MAX as i64) && says_pdf(path) => {
+            Line::new(b":: AETHER: pdf -> ").put(b"FAIL reason=over-cap bytes=0 ::").wire();
+            return (Ok((refused_page(path, "over-cap", 0), String::from(path))), None);
+        }
         Err(e) => return (Err(e), None),
     };
     let ctype = if crate::net::is_net(path) { crate::net::last_ctype() } else { crate::chrome::content_type(&got).map(String::from) };
@@ -317,12 +371,16 @@ pub fn take(
             let shown = v.page_at(vh as f64 / 2.0) as i64 + 1;
             let dpi = (v.dpi() + 0.5) as i64;
             let sum = v.frame();
-            let none = Drawn { page: 0, pixmap: Pixmap { w: 0, h: 0, data: Vec::new() }, refused: Vec::new() };
+            let lost = v.doc.pages_lost().unwrap_or(0) as i64;
+            let none = Drawn { page: 0, pixmap: Pixmap { w: 0, h: 0, data: Vec::new() }, refused: Vec::new(), sorry: None };
             let d = v.render(0, &sum).unwrap_or(&none);
             let painted = d.pixmap.data.chunks_exact(4).filter(|p| !(p[0] == 255 && p[1] == 255 && p[2] == 255)).count();
-            l.put(if d.refused.is_empty() && d.pixmap.w > 0 { b"PASS pages=" } else { b"PART pages=" }).dec(pages);
+            l.put(if d.refused.is_empty() && d.pixmap.w > 0 && lost == 0 { b"PASS pages=" } else { b"PART pages=" }).dec(pages);
             l.put(b" page=").dec(shown).put(b"/").dec(pages);
             l.put(b" dpi=").dec(dpi).put(b" w=").dec(d.pixmap.w as i64).put(b" h=").dec(d.pixmap.h as i64).put(b" painted=").dec(painted as i64);
+            if lost > 0 {
+                l.put(b" lost=").dec(lost);
+            }
             for (i, what) in d.refused.iter().enumerate() {
                 l.put(if i == 0 { b" refused=" } else { b"," });
                 what.split(' ').enumerate().for_each(|(i, w)| {
@@ -337,19 +395,25 @@ pub fn take(
         Err(r) => {
             l.put(b"FAIL reason=").put(r.as_bytes()).put(b" bytes=").dec(n as i64).put(b" ::");
             l.wire();
-            let said = match r {
-                "too-large" | "over-cap" => "This PDF is too large for Aether to open here: it needs more memory or time than one document is allowed. Nothing of it is shown.",
-                _ => "This PDF could not be opened.",
-            };
-            let html = alloc::format!(
-                "<!doctype html><title>Aether</title><style>body{{color:#5a1010}}</style><h1>PDF refused</h1>\
-<p>{}</p><p><code>{}</code>: {} ({} bytes).</p><p>Backspace goes back.</p>",
-                said,
-                crate::esc(&got),
-                r,
-                n
-            );
-            (Ok((html.into_bytes(), got)), None)
+            let html = refused_page(&got, r, n);
+            (Ok((html, got)), None)
         }
     }
+}
+
+/// A path that says it is a PDF's (`net`'s refusal of a long body has the cap for its code).
+fn says_pdf(path: &str) -> bool {
+    crate::chrome::content_type(path).is_some_and(|t| is_pdf(t, b""))
+}
+
+/// The page in place of a PDF that was refused.
+fn refused_page(got: &str, why: &str, n: usize) -> Vec<u8> {
+    alloc::format!(
+        "<!doctype html><title>Aether</title><style>body{{color:#5a1010}}</style><h1>This PDF cannot be opened</h1>\
+<p>{}</p><p><code>{}</code> ({})</p><p>Backspace goes back.</p>",
+        refusal(why, n),
+        crate::esc(got),
+        why
+    )
+    .into_bytes()
 }

@@ -162,13 +162,13 @@ fn too_large_is_an_error() {
     assert_eq!(*d.budget(), ROOM);
 }
 
-/// A document of any number of pages opens, each read when it is asked for; one there is no room for is refused whole.
+/// A document of any number of pages opens, each read when it is asked for; what there is no room for keeps its place.
 #[test]
-fn a_book_is_all_there_or_refused() {
+fn a_book_is_all_there_or_says_so() {
     let book = |n: usize| {
         let mut b = common::PdfBuilder::new(1);
         b.obj(1, "<</Type/Catalog/Pages 2 0 R>>");
-        b.obj(2, &format!("<</Type/Pages/MediaBox[0 0 9 9]/Kids[{}]>>", (0..n.div_ceil(100)).map(|i| format!("{} 0 R ", 10 + i)).collect::<String>()));
+        b.obj(2, &format!("<</Type/Pages/Count {n}/MediaBox[0 0 9 9]/Kids[{}]>>", (0..n.div_ceil(100)).map(|i| format!("{} 0 R ", 10 + i)).collect::<String>()));
         for i in 0..n.div_ceil(100) {
             let kids: String = (i * 100..n.min(i * 100 + 100)).map(|p| format!("{} 0 R ", 2000 + p)).collect();
             b.obj(10 + i as u32, &format!("<</Type/Pages/Rotate {}/Kids[{kids}]>>", i % 2 * 90));
@@ -198,17 +198,71 @@ fn a_book_is_all_there_or_refused() {
             eprintln!("{n} pages: {} bytes, {} KiB to open, {} KiB to read some", b.len(), p >> 10, q >> 10);
         }
     }
+    // With less room or work: every page keeps its place, and is right or says that it cannot be read.
     let b = book(20_000).classic();
-    for (mem, work) in [(2 << 20, ROOM.read.work), (ROOM.read.mem, 40_000_000)] {
+    let mut some = 0;
+    for (mem, work) in [(4 << 20, ROOM.read.work), (3 << 20, ROOM.read.work), (ROOM.read.mem, 60_000_000), (ROOM.read.mem, 40_000_000)] {
         let mut less = ROOM;
         (less.read.mem, less.read.work) = (mem, work);
-        match Document::parse(&b, &less) {
-            Err(e) => assert_eq!(e, Error::TooLarge),
-            Ok(d) => {
-                assert_eq!((d.page_count(), d.pages().map(|p| p.len())), (Err(Error::TooLarge), Err(Error::TooLarge)));
-                assert_eq!(d.page(0).map(|_| ()), Err(Error::TooLarge));
+        let d = Document::parse(&b, &less).unwrap_or_else(|e| panic!("{mem} {work}: {e:?}"));
+        assert_eq!((d.page_count(), d.pages().map(|p| p.len())), (Ok(20_000), Err(Error::TooLarge)), "{mem} {work}");
+        let lost = d.pages_lost().unwrap();
+        let mut read = 0;
+        for i in (0..20_000).step_by(97) {
+            match d.page(i) {
+                Ok(p) => {
+                    assert_eq!(p.obj.unwrap().num as usize, 2000 + i);
+                    read += 1;
+                }
+                Err(e) => assert_eq!(e, Error::TooLarge),
             }
         }
+        eprintln!("{mem} bytes, {work} units: {lost} of 20000 lost, {read} of 207 read");
+        assert!(lost > 0 && lost < 20_000 && read > 0);
+        some += 1;
+    }
+    assert_eq!(some, 4);
+}
+
+/// What is damaged or too large costs its own page, not the document.
+#[test]
+fn one_bad_page_is_one_page() {
+    let mut b = common::PdfBuilder::new(1);
+    b.obj(1, "<</Type/Catalog/Pages 2 0 R>>");
+    b.obj(2, "<</Type/Pages/Count 7/MediaBox[0 0 9 9]/Kids[3 0 R 4 0 R 5 0 R 6 0 R 7 0 R]>>");
+    b.obj(3, "<</Type/Page/Rotate 90>>");
+    b.obj(4, "<</Type/Page/Oops )");
+    // A node inside itself, and one whose list is not there.
+    b.obj(5, "<</Type/Pages/Count 1/Kids[8 0 R 5 0 R]>>").obj(8, "<</Type/Page/Rotate 180>>");
+    b.obj(6, &format!("<</Type/Page/Junk[{}]>>", "[] ".repeat(200_000)));
+    b.obj(7, "<</Type/Page/Rotate 270>>");
+    let d = Document::parse(&b.classic(), &ROOM).unwrap();
+    let turns: Vec<_> = (0..d.page_count().unwrap()).map(|i| d.page(i).map(|p| p.rotate).ok()).collect();
+    assert_eq!(turns, [Some(90), None, Some(180), None, Some(270), None, None], "{:?}", d.pages_lost());
+    assert_eq!((d.pages_lost(), d.page_sizes().unwrap().len()), (Ok(4), 7));
+}
+
+/// More objects than there is room to know of: the pages that are known are shown, the others say so.
+#[test]
+fn a_table_past_the_room_is_not_the_end() {
+    let mut b = common::PdfBuilder::new(1);
+    b.obj(1, "<</Type/Catalog/Pages 2 0 R>>");
+    b.obj(2, "<</Type/Pages/Count 2/Kids[3 0 R 60000 0 R]>>").obj(3, "<</Type/Page/Rotate 90>>").obj(60_000, "<</Type/Page/Rotate 180>>");
+    for i in 4..60_000 {
+        b.obj(i, "0");
+    }
+    let mut less = ROOM;
+    less.read.mem = 2 << 20;
+    for (name, file) in [("table", b.classic()), ("stream", b.compressed()), ("broken", [&b.classic()[..], b"startxref 7"].concat())] {
+        if name == "stream" {
+            // Everything is in object streams, and their own numbers are the ones left out.
+            assert_eq!(Document::parse(&file, &less).err(), Some(Error::TooLarge));
+            continue;
+        }
+        let d = Document::parse(&file, &less).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!((d.page_count(), d.page(0).map(|p| p.rotate), d.page(1).map(|p| p.rotate)), (Ok(2), Ok(90), Err(Error::TooLarge)), "{name}");
+        let d = Document::parse(&file, &ROOM).unwrap();
+        assert_eq!((d.page(1).map(|p| p.rotate), d.pages_lost()), (Ok(180), Ok(0)), "{name}");
     }
 }
 
@@ -223,7 +277,7 @@ fn many_pages_share_one_sum() {
     ];
     o.extend((0..36).map(|i| (100 + i, b"<</Type/Page/Contents 3 0 R>>".to_vec())));
     let d = Document::parse(&hostile::pdf(&o), &ROOM).unwrap();
-    let one = ROOM.read.work + ROOM.draw.work;
+    let one = ROOM.page_work();
     let sum = Meter::owned(Limits { work: one, ..ROOM.draw });
     let (mut spent, mut whole) = (0, 0);
     for i in 0..36 {

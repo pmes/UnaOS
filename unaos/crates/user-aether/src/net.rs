@@ -87,7 +87,7 @@ pub const MAX_PER_ORIGIN: usize = http_core::MAX_H1_PER_ORIGIN;
 /// Every navigation (all hops, DNS, connect, TLS, body) finishes inside this or ends `timeout`.
 pub const FETCH_MS: u64 = 30_000;
 /// The largest body read (still content-coded) and decoded; Aether's file pages stop at 1 MiB, the network at 4.
-pub(crate) const BODY_MAX: usize = 4 * 1024 * 1024; // PDF4KERNEL (B999): also pdf.rs's MAX_BYTES, ONE cap
+pub(crate) const BODY_MAX: usize = 4 * 1024 * 1024; // PDF4KERNEL (B999): a PDF off the network too (pdf.rs CAP)
 const UA: &str = "Mozilla/5.0 (UnaOS) Aether/1";
 const ACCEPT: &str = "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8";
 

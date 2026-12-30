@@ -37,7 +37,7 @@ pub use svg_core::raster::Pixmap;
 use self::colour::{Colour, ColourSpace};
 use self::image::Img;
 use self::state::{GState, TextMatrices, TextState, refuse};
-use crate::budget::{Budget, Kept, Limits, Meter, cost};
+use crate::budget::{Kept, Limits, Meter, cost};
 use crate::content::{Op, each_in};
 use crate::doc::{Document, Page};
 use crate::object::{Dict, Object, Stream};
@@ -128,8 +128,7 @@ impl Page {
     /// Within the document's budget ([`crate::Budget::read`] and [`crate::Budget::draw`], the whole of both for each
     /// page): when it runs out, the page is what was drawn so far, and `refused` says "budget".
     pub fn render(&self, doc: &Document, dpi: f64, sink: &mut dyn TextSink) -> Result<Rendered, Error> {
-        let Budget { read, draw, .. } = *doc.budget();
-        let whole = Limits { work: read.work.saturating_add(draw.work), ..draw };
+        let whole = Limits { work: doc.budget().page_work(), ..doc.budget().draw };
         self.render_on(doc, dpi, sink, &Meter::owned(whole))
     }
 
@@ -141,6 +140,7 @@ impl Page {
         limits.work = limits.work.min(sum.left());
         limits.mem = limits.mem.min(sum.spare());
         let m = Meter::new(limits);
+        m.set_aside(doc.budget().pictures.min(sum.left() - limits.work));
         let r = self.draw(doc, dpi, sink, &m);
         sum.spend(m.used().0.saturating_add(doc.meter().used().0).min(sum.left()));
         r

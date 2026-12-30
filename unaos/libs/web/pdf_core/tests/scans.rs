@@ -7,6 +7,9 @@
 mod common;
 #[path = "hostile/open.rs"]
 mod open;
+#[allow(dead_code)]
+#[path = "../../../media/pixel_core/tests/common/jpeg_synth.rs"]
+mod jpeg_synth;
 
 use common::PdfBuilder;
 use common::fax::ccitt_encode;
@@ -241,15 +244,78 @@ fn a_picture_that_cannot_be_drawn_is_a_box() {
         let px = &r.pixmap.data[(20 * 40 + 20) * 4..][..3];
         assert!(px[0] < 250 && px[0] == px[1] && px[1] == px[2], "{dict}: {px:?}");
     }
-    // The rows a work budget ends in the middle of: what came is drawn, the rest is grey, and it is said.
+    // One the work ends in the middle of: not the part that came, but the box.
     let s = a4(300, 3);
-    let mut less = ROOM;
-    less.draw.work = 150_000_000;
     let b = page(&s, "/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode", &zip(&s.flat()), 595.0, 842.0);
+    let mut less = ROOM;
+    (less.draw.work, less.pictures) = (150_000_000, 0);
     let r = draw(&b, &less, 96.0);
-    assert_eq!(r.refused, ["budget"]);
-    let last = &r.pixmap.data[(1100 * r.pixmap.w + 400) * 4..][..3];
-    assert!(r.pixmap.data[0] > 150 && last == [128; 3], "{last:?}");
+    assert_eq!(r.refused, ["image too large"]);
+    for y in [10, 500, 1100] {
+        let px = &r.pixmap.data[(y * r.pixmap.w + 400) * 4..][..3];
+        assert!(px[0] < 250 && px == &r.pixmap.data[..3], "row {y}: {px:?}");
+    }
+}
+
+/// A4 at 600 dpi in colour, 104 MB of samples and in four inks 139: all of it is there, from fewer samples.
+#[test]
+fn a_colour_scan_of_600_dpi_is_shown_whole() {
+    let s = a4(600, 3);
+    let rgb = "/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode";
+    for (name, dict, data) in [
+        ("Flate, RGB, 600 dpi", rgb.to_string(), zip(&s.flat())),
+        ("Flate, RGB, Up, 600 dpi", format!("{rgb}/DecodeParms<</Predictor 12/Colors 3/Columns {}>>", s.w), zip(&s.up())),
+    ] {
+        let b = page(&s, &dict, &data, 595.0, 842.0);
+        let t = std::time::Instant::now();
+        draw(&b, &ROOM, 96.0);
+        eprintln!("{name}: drawn in {} ms", t.elapsed().as_millis());
+        like(name, &s, &b, 96.0, 14.0);
+    }
+    // Four inks, each its own: only that the picture is whole, the same on its last rows as a small one of the same colours.
+    let ink = |w: usize, h: usize| (0..h).flat_map(|y| (0..w).flat_map(move |x| [(x * 200 / w) as u8, (y * 200 / h) as u8, 40, 10])).collect::<Vec<u8>>();
+    let drawn = |w: usize, h: usize| {
+        let mut up = Vec::new();
+        for (y, r) in ink(w, h).chunks(4 * w).enumerate() {
+            up.push(2);
+            up.extend(r.iter().enumerate().map(|(i, &v)| v.wrapping_sub(if y > 0 { ((if i % 4 == 1 { (y - 1) * 200 / h } else { v as usize }) & 255) as u8 } else { 0 })));
+        }
+        let s = Scan { w, h, n: 4, rows: vec![] };
+        let b = page(&s, &format!("/ColorSpace/DeviceCMYK/BitsPerComponent 8/Filter/FlateDecode/DecodeParms<</Predictor 12/Colors 4/Columns {w}>>"), &zip(&up), 595.0, 842.0);
+        let t = std::time::Instant::now();
+        let r = draw(&b, &ROOM, 96.0);
+        eprintln!("{w}x{h} in four inks: {} ms", t.elapsed().as_millis());
+        assert!(r.refused.is_empty(), "{:?}", r.refused);
+        r.pixmap
+    };
+    let (large, small) = (drawn(4960, 7015), drawn(794, 1123));
+    let off = large.data.iter().zip(&small.data).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert!((large.w, large.h) == (small.w, small.h) && off <= 6, "off by {off}");
+}
+
+/// A progressive JPEG of 12 megapixels, as cameras and the web make them, is shown smaller. Needs the reader of exec-pixelsize
+/// (QUEUE row PDFJPEGWORK): judged as soon as that is in the tree.
+#[test]
+fn a_progressive_jpeg_of_12_megapixels_is_shown() {
+    if !std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../media/pixel_core/src/jpeg/reduced.rs")).exists() {
+        println!("NOT RUN pdf_core::a_progressive_jpeg_of_12_megapixels_is_shown: pixel_core reads a JPEG at a reduced scale only on exec-pixelsize");
+        return;
+    }
+    use jpeg_synth::{S420, Spec, photo, write};
+    let (w, h) = (4000, 3000);
+    let at = |progressive| {
+        let s = Scan { w, h, n: 3, rows: vec![] };
+        let jpeg = write(&Spec { progressive, ..Spec::new(w, h, S420, photo) });
+        let r = draw(&page(&s, "/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode", &jpeg, 600.0, 450.0), &ROOM, 96.0);
+        assert!(r.refused.is_empty(), "progressive {progressive}: {:?}", r.refused);
+        r.pixmap
+    };
+    // The same picture in one scan, which is read a row of blocks at a time, is what it is held to.
+    let (one, many) = (at(false), at(true));
+    let off = one.data.iter().zip(&many.data).map(|(a, b)| a.abs_diff(*b) as u64).sum::<u64>() as f64 / one.data.len() as f64;
+    let spread = many.data.chunks(4).map(|p| p[1]).max().unwrap() - many.data.chunks(4).map(|p| p[1]).min().unwrap();
+    eprintln!("progressive, 12 Mpx: off by {off:.2} a sample");
+    assert!(off <= 6.0 && spread > 100, "off by {off}, spread {spread}");
 }
 
 /// The largest picture there is, on one point of the page: its sums do not run over.
