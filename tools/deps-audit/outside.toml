@@ -767,10 +767,10 @@ how = "tag; its decodes are in the tree"
 
 [[outside]]
 name = "FFmpeg (audio_core HE-AAC answers)"
-pinned = "6.1.1"
+pinned = "9.1"
 latest = "9.1"
 file = "unaos/libs/media/audio_core/oracle/gen-aac.sh"
-at = "FFmpeg 6.1.1"
+at = "FFmpeg 9.1"
 read = "https://github.com/FFmpeg/FFmpeg.git"
 probe = "tags"
 match = 'n(\d+\.\d+(?:\.\d+)?)'
