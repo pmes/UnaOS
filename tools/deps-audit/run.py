@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 """DEPS audit (SR31, R83; LAWS §Dependencies).
 
-Walks every Cargo.toml in the tree, resolves each third-party dependency against
-crates.io's sparse index (latest stable, latest pre-release when newer), reads the
-version each workspace's Cargo.lock actually resolved, classifies the crate as
-UTILITY or CHICKEN-WIRE (tools/deps-audit/classify.toml), and writes docs/dev/DEPS.md.
+Walks every Cargo.toml in the tree, compares each third-party dependency with the latest
+stable (and newer pre-release) that the last refresh saved, reads the version each
+workspace's Cargo.lock actually resolved, classifies the crate as UTILITY or CHICKEN-WIRE
+(tools/deps-audit/classify.toml), and writes docs/dev/DEPS.md.
 
+    run.py --refresh       THE ONLY PART THAT FETCHES (SR10829): asks crates.io and every upstream
+                           in outside.toml, and saves the answers and the date in crates.json and
+                           outside.toml. One that does not answer makes the gate red until a
+                           whole refresh passes.
     run.py                 write docs/dev/DEPS.md
-    run.py --check         gate: exit 1 when a dependency is behind latest stable
-                           beyond --policy (default `any`), unless pinned in
-                           tools/deps-audit/pins.toml (reason + ledger id)
+    run.py --check         gate, offline: exit 1 when a crate is behind latest stable beyond --policy
+                           (default `any`) and not held in tools/deps-audit/pins.toml, when an outside
+                           pin is (outside.toml: toolchain, C sources, fonts, firmware, data), or
+                           when the saved answers are older than outside.MAX_AGE days. Held pins are printed.
     run.py --policy major  only a semver-incompatible lag fails the gate
-    run.py --offline       use the index cache only (tools/deps-audit/.cache/)
-    run.py --refresh       ignore the cache's age and refetch every crate
     run.py --stdout        print the report instead of writing DEPS.md
-    run.py --refresh-outside  ask every upstream in outside.toml for its latest stable (SR10820)
     run.py --outside-md    write docs/dev/evidence/deps/PINS.md from outside.toml
-
---check also reads outside.toml (toolchain, C sources, fonts, firmware, test data), offline.
 
 Policy `any` fails a row when EITHER the declared requirement does not admit the
 latest stable (a manifest edit is owed) OR the workspace lockfile resolved an
@@ -33,10 +33,9 @@ import re
 import ssl
 import subprocess
 import sys
-import time
 import tomllib
-import urllib.request
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -45,8 +44,7 @@ sys.dont_write_bytecode = True  # no __pycache__ beside the tool
 import outside  # noqa: E402  (SR10820: the pins that are not crates)
 
 ROOT = HERE.parent.parent
-CACHE = HERE / ".cache" / "index"
-CACHE_TTL = 24 * 3600
+SAVED = HERE / "crates.json"   # the last refresh's answers: {"asked", "failed", "crates": {name: [stable, pre]}}
 OUT = ROOT / "docs" / "dev" / "DEPS.md"
 SKIP_DIRS = {"target", ".git", ".claude", "node_modules", "envytools"}
 SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
@@ -190,40 +188,38 @@ def index_path(name: str) -> str:
     return f"{n[:2]}/{n[2:4]}/{n}"
 
 
-def fetch_versions(name: str, offline: bool, refresh: bool) -> list[Ver] | None:
-    CACHE.mkdir(parents=True, exist_ok=True)
-    cp = CACHE / f"{name.lower()}.json"
-    if cp.exists() and (offline or (not refresh and time.time() - cp.stat().st_mtime < CACHE_TTL)):
-        data = json.loads(cp.read_text())
-    elif offline:
-        return None
-    else:
-        url = f"https://index.crates.io/{index_path(name)}"
-        req = urllib.request.Request(url, headers={"User-Agent": "deps-audit"})
+def ask_crate(name: str, ctx) -> list[str | None]:
+    """[latest stable, latest pre-release when newer] from crates.io's sparse index; yanked releases do not count"""
+    vs = [v for ln in outside.get(f"https://index.crates.io/{index_path(name)}", ctx).decode().splitlines() if ln.strip()
+          for j in [json.loads(ln)] if not j.get("yanked") and (v := Ver.parse(j["vers"]))]
+    stable = max((v for v in vs if not v.is_pre), key=Ver.key, default=None)
+    pre = max((v for v in vs if v.is_pre and (stable is None or v.key() > stable.key())), key=Ver.key, default=None)
+    if stable is None and pre is None:
+        raise ValueError("no release in the index")
+    return [str(stable) if stable else None, str(pre) if pre else None]
+
+
+def refresh_crates(ctx) -> int:
+    """fetches: a crate that did not answer keeps its saved answer and is named in `failed`"""
+    saved = json.loads(SAVED.read_text()) if SAVED.exists() else {}
+    old, new, silent = saved.get("crates", {}), {}, []
+    for name in sorted({u.crate for u in collect()}, key=str.lower):
         try:
-            with urllib.request.urlopen(req, context=_ssl_ctx(), timeout=30) as r:
-                body = r.read().decode()
+            new[name] = ask_crate(name, ctx)
         except Exception as e:  # noqa: BLE001
-            if cp.exists():
-                data = json.loads(cp.read_text())
-            else:
-                print(f"deps-audit: cannot fetch {name}: {e}", file=sys.stderr)
-                return None
+            silent.append(name)
+            print(f"NO ANSWER {name}: {e}")
+            if name in old:
+                new[name] = old[name]
         else:
-            data = []
-            for line in body.splitlines():
-                if line.strip():
-                    j = json.loads(line)
-                    data.append({"v": j["vers"], "y": j.get("yanked", False)})
-            cp.write_text(json.dumps(data))
-    out = []
-    for d in data:
-        if d["y"]:
-            continue
-        v = Ver.parse(d["v"])
-        if v:
-            out.append(v)
-    return out
+            if old.get(name) and old[name][0] != new[name][0]:
+                print(f"  {name}: latest {old[name][0]} -> {new[name][0]}")
+    today = date.today().isoformat()
+    rows = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in new.items())
+    SAVED.write_text(f'{{"asked": {json.dumps(saved.get("asked", "") if silent else today)},\n'
+                     f' "failed": {json.dumps(f"{today}: " + ", ".join(silent) if silent else "")},\n "crates": {{\n{rows}\n}}}}\n')
+    print(f"crates.json refreshed, {len(new)} crates, {len(silent)} without an answer")
+    return 1 if silent else 0
 
 
 # ----------------------------------------------------------------------------- tree walk
@@ -303,12 +299,22 @@ def selftest() -> int:
         (ROOT / "b/Cargo.toml").write_text('[package]\nname="b"\n[dependencies]\nserde = \n')
         collect()
         (ROOT / "f").write_text('PIN="1.2.9"\n')
-        row = '[[outside]]\nname = "p"\npinned = "1.2.9"\nlatest = "%s"\nfile = "f"\nat = "%s"\nread = "x"\nprobe = "tags"\nmatch = "x"\n'
+        today, old = date.today().isoformat(), (date.today() - timedelta(days=outside.MAX_AGE + 1)).isoformat()
+        row = 'asked = "%s"\nfailed = "%s"\n[[outside]]\nname = "p"\npinned = "1.2.9"\nlatest = "%s"\nfile = "f"\nat = "%s"\n%s\n'
+        tags, hold = 'probe = "tags"', 'needs = "a real machine"\nreleases = "the owner"\nsince = "2026-12-30"\nheld = "%s"'
         out = []
-        for latest, at in (("1.2.9", "1.2.9"), ("1.2.10", "1.2.9"), ("1.2.9", "1.2.8")):  # current / behind / the row left behind
-            (ROOT / "t.toml").write_text(row % (latest, at))
-            out.append(outside.check(ROOT, ROOT / "t.toml"))
-    ok = out == [0, 1, 1] and any("git dependency" in u for u in UNSEEN) and any("unparsable" in u for u in UNSEEN)
+        for want, *cell in (((0, 0), today, "", "1.2.9", "1.2.9", tags),            # current
+                            ((1, 0), today, "", "1.2.10", "1.2.9", tags),           # behind
+                            ((1, 0), today, "", "1.2.9", "1.2.8", tags),            # the pin moved and the row did not
+                            ((1, 0), old, "", "1.2.9", "1.2.9", tags),              # nobody refreshed
+                            ((1, 0), today, "x", "1.2.9", "1.2.9", tags),           # the last refresh failed
+                            ((1, 0), today, "", "1.2.9", "1.2.9", 'none = "x"'),    # exempt by a sentence
+                            ((0, 1), today, "", "1.2.10", "1.2.9", hold % "why"),   # held
+                            ((1, 0), today, "", "1.2.10", "1.2.9", hold % ""),      # held with no reason
+                            ((1, 0), today, "", "1.2.10", "1.2.9", hold.replace("a real machine", "patience") % "why")):
+            (ROOT / "t.toml").write_text(row % tuple(cell))
+            out.append(outside.check(ROOT, ROOT / "t.toml") == want)
+    ok = all(out) and any("git dependency" in u for u in UNSEEN) and any("unparsable" in u for u in UNSEEN)
     print(f"deps-audit selftest: {UNSEEN} -> {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 
@@ -397,20 +403,15 @@ class Row:
                     self.worst = "lock"
 
 
-def build_rows(offline: bool, refresh: bool, policy: str) -> list[Row]:
+def build_rows(policy: str) -> list[Row]:
     cls = load_toml(HERE / "classify.toml").get("chicken_wire", {})
+    saved = json.loads(SAVED.read_text())["crates"]
     by: dict[str, list[Use]] = {}
     for u in collect():
         by.setdefault(u.crate, []).append(u)
     rows = []
     for name in sorted(by, key=str.lower):
-        vs = fetch_versions(name, offline, refresh)
-        stable = pre = None
-        if vs:
-            st = [v for v in vs if not v.is_pre]
-            stable = max(st, key=Ver.key) if st else None
-            pr = [v for v in vs if v.is_pre and (stable is None or v.key() > stable.key())]
-            pre = max(pr, key=Ver.key) if pr else None
+        stable, pre = (Ver.parse(v) if v else None for v in saved.get(name, (None, None)))
         c = cls.get(name)
         r = Row(name, by[name], stable, pre, "CHICKEN-WIRE" if c else "UTILITY", (c or {}).get("capability", ""))
         r.evaluate(policy)
@@ -451,10 +452,10 @@ def render(rows: list[Row]) -> str:
     L.append("# DEPS — every third-party dependency in the tree\n")
     L.append("Generated by `tools/deps-audit/run.py` (SR31; R83; LAWS §Dependencies). **Do not hand-edit**: change")
     L.append("`tools/deps-audit/classify.toml` (chicken-wire verdicts) or `tools/deps-audit/pins.toml` (rows that must")
-    L.append("wait, each with a reason and a ledger id) and rerun. The gate is `tools/deps-audit/run.py --check`.\n")
-    L.append(f"Tree at `{sha}`, index read {time.strftime('%Y-%m-%d', time.gmtime())}. {len(rows)} crates.io crates, "
+    L.append("are held, each with a reason, a date and who releases it) and rerun. The gate is `tools/deps-audit/run.py --check`.\n")
+    L.append(f"Tree at `{sha}`, index read {json.loads(SAVED.read_text())['asked']}. {len(rows)} crates.io crates, "
              f"{nuses} declarations across {nman} manifests; {len(cw)} CHICKEN-WIRE, {len(rows) - len(cw)} UTILITY; "
-             f"{len(lag)} behind latest stable ({sum(1 for r in lag if pinned(r, pins))} of them pinned).\n")
+             f"{len(lag)} behind latest stable ({sum(1 for r in lag if pinned(r, pins))} of them held).\n")
     L.append("Columns: **declared** is the manifest requirement (several when consumers differ); **locked** is what the")
     L.append("consumer's workspace `Cargo.lock` resolved (`—` = optional/target-gated dep not in the lock, or a manifest")
     L.append("outside any workspace); **stable** / **pre** are crates.io's latest non-yanked release and newer pre-release;")
@@ -469,7 +470,7 @@ def render(rows: list[Row]) -> str:
         cons = sorted({u.consumer + (" (dev)" if u.section.startswith("dev") else " (build)" if u.section.startswith("build") else "") for u in r.uses})
         delta = {"none": "=", "lock": "lock"}.get(r.worst, r.worst)
         if pinned(r, pins) and r.behind:
-            delta += " (pinned)"
+            delta += " (held)"
         L.append(f"| `{r.crate}` | {r.kind} | {md_escape(', '.join(decl))} | {', '.join(locked) or '—'} | "
                  f"{r.stable or '?'} | {r.pre or ''} | {delta} | {', '.join(cons)} |")
     L.append("\n## Chicken-wire table\n")
@@ -491,21 +492,21 @@ def render(rows: list[Row]) -> str:
         cons = ", ".join(sorted({u.consumer for u in r.uses}))
         L.append(f"| `{r.crate}` {r.stable or ''} | {md_escape(c['capability'])} | {cons} | **{c['verdict']}** | "
                  f"{md_escape(c.get('replacement', ''))} |")
-    L.append("\n## Pins (`tools/deps-audit/pins.toml`)\n")
+    L.append("\n## Held (`tools/deps-audit/pins.toml`)\n")
     if not pins:
         L.append("None.\n")
     else:
-        L.append("| crate | consumers | until | ledger | reason |")
-        L.append("|---|---|---|---|---|")
+        L.append("| crate | consumers | since | needs | who releases it | reason |")
+        L.append("|---|---|---|---|---|---|")
         for p in pins:
-            L.append(f"| `{p.get('crate')}` | {', '.join(p.get('consumers', [])) or 'all'} | {p.get('until', '')} | "
-                     f"{p.get('ledger', '')} | {md_escape(p.get('reason', ''))} |")
+            L.append(f"| `{p.get('crate')}` | {', '.join(p.get('consumers', [])) or 'all'} | {p.get('since', '')} | {p.get('needs', '')} | "
+                     f"{md_escape(p.get('releases', ''))} | {md_escape(p.get('held', ''))} |")
     L.append("\n## Rows behind latest stable\n")
     if not lag:
         L.append("None.\n")
     for r in lag:
         p = pinned(r, pins)
-        tag = f" — PINNED ({p.get('ledger', '?')}): {p.get('reason', '')}" if p else ""
+        tag = f" — HELD since {p.get('since')}: {p.get('held')} ({p.get('releases')})" if p else ""
         L.append(f"- `{r.crate}` → {r.stable}{md_escape(tag)}")
         for b in r.behind:
             L.append(f"  - {md_escape(b)}")
@@ -517,24 +518,23 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--policy", choices=("any", "major"), default="any")
-    ap.add_argument("--offline", action="store_true")
     ap.add_argument("--refresh", action="store_true")
     ap.add_argument("--stdout", action="store_true")
     ap.add_argument("--json", action="store_true", help="dump rows as JSON (for tooling)")
     ap.add_argument("--selftest", action="store_true")
-    ap.add_argument("--refresh-outside", action="store_true")
     ap.add_argument("--outside-md", action="store_true")
     a = ap.parse_args()
     if a.selftest:
         return selftest()
-    if a.refresh_outside:
-        return outside.refresh(_ssl_ctx())
+    if a.refresh:
+        ctx = _ssl_ctx()
+        return refresh_crates(ctx) | outside.refresh(ctx, ROOT)
     if a.outside_md:
         (ROOT / outside.MD).parent.mkdir(parents=True, exist_ok=True)
         (ROOT / outside.MD).write_text(outside.markdown(ROOT))
         print(f"wrote {outside.MD}")
         return 0
-    rows = build_rows(a.offline, a.refresh, a.policy)
+    rows = build_rows(a.policy)
     if a.json:
         print(json.dumps([{"crate": r.crate, "stable": str(r.stable) if r.stable else None,
                            "pre": str(r.pre) if r.pre else None, "kind": r.kind, "worst": r.worst,
@@ -547,8 +547,17 @@ def main() -> int:
         pins = load_toml(HERE / "pins.toml").get("pin", [])
         bad = 0
         unknown = [r.crate for r in rows if r.stable is None]
+        why = outside.age_fault(json.loads(SAVED.read_text()), SAVED.name)
+        if why:
+            bad += 1
+            print(f"STALE {why}")
+        held = 0
         for r in rows:
-            if r.behind and not pinned(r, pins):
+            p = pinned(r, pins) if r.behind else None
+            if p and not outside.hold_fault(p):
+                held += 1
+                print(outside.hold_line(r.crate, ", ".join(sorted({u.req for u in r.uses})), str(r.stable), p))
+            elif r.behind and not p:
                 bad += 1
                 print(f"BEHIND {r.crate} (latest stable {r.stable}):")
                 for b in r.behind:
@@ -556,19 +565,18 @@ def main() -> int:
         for p in pins:
             r = next((r for r in rows if r.crate == p.get("crate")), None)
             if r is None or not r.behind:
-                print(f"note: pin for `{p.get('crate')}` ({p.get('ledger')}) is stale — the row is current or gone")
-        for p in pins:
-            if not p.get("reason") or not p.get("ledger"):
-                print(f"PIN WITHOUT REASON/LEDGER: {p.get('crate')}")
+                print(f"note: held row for `{p.get('crate')}` is stale — the crate is current or gone")
+            if fault := outside.hold_fault(p):
+                print(f"PIN {p.get('crate')}: {fault}")
                 bad += 1
         for u in UNSEEN:
             print(f"UNAUDITED {u}")
             bad += 1
         if unknown:
-            print(f"UNRESOLVED (index unreachable, no cache): {', '.join(unknown)}")
+            print(f"UNRESOLVED (no saved answer; {outside.REFRESH}): {', '.join(unknown)}")
             bad += len(unknown)
-        bad_out = outside.check(ROOT)
-        print(f"deps-audit --check (policy {a.policy}): {len(rows)} crates, {bad} failing; outside pins, {bad_out} failing")
+        bad_out, held_out = outside.check(ROOT)
+        print(f"deps-audit --check (policy {a.policy}): {len(rows)} crates, {bad} failing, {held} held; outside pins, {bad_out} failing, {held_out} held")
         bad += bad_out
         return 1 if bad else 0
     text = render(rows)

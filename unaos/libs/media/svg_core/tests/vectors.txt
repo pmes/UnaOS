@@ -1,4 +1,4 @@
-# resvg test suite @ 1fe3cfe88bc692612f1ccd4403ba3476b2cdd813: https://raw.githubusercontent.com/linebender/resvg/1fe3cfe88bc692612f1ccd4403ba3476b2cdd813/crates/resvg/tests/<relpath>
+# resvg test suite @ b923c756ac3fbbbac9d456a1485bdd8158438b7f: https://raw.githubusercontent.com/linebender/resvg/b923c756ac3fbbbac9d456a1485bdd8158438b7f/crates/resvg/tests/<relpath>
 shapes	tests/shapes/rect/cap-values.svg	765febb22377aecf15b98ba46df8c81245d56c276e75c52757ca2cdb06758d67	300	300
 shapes	tests/shapes/rect/ch-values.svg	da78ff6b4925ddb22908e75c75254758560972ae0ddb06d59b47c3d1c34eaec9	300	300
 shapes	tests/shapes/rect/em-values.svg	0899d989a9c15789d85875095be27a5775ea013edccb9f53d10c296a80ef283b	300	300

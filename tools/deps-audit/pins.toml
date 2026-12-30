@@ -1,29 +1,37 @@
-# DEPS (SR31, R83): rows that MUST wait behind crates.io's latest stable.
+# DEPS (SR31, R83): crates that are HELD behind crates.io's latest stable.
 #
-# `tools/deps-audit/run.py --check` fails on every dependency behind latest stable (policy `any`)
-# EXCEPT the crates pinned here. Each pin carries:
-#   crate    the crates.io name
-#   reason   why it cannot move yet (one sentence, it lands in docs/dev/DEPS.md)
-#   ledger   the ledger row that owns the wait (the pin dies with that row)
-#   until    optional: the newest stable this pin anticipated; a newer release re-opens the gate
-#   consumers optional: the pin covers only these consumers; any other lagging consumer re-opens it
+# `tools/deps-audit/run.py --check` fails on every dependency behind latest stable (policy `any`) EXCEPT the crates
+# held here, and prints each held one on every run with their count (SR10829). A row carries:
+#   crate     the crates.io name
+#   held      why it cannot move here (one sentence; it lands in docs/dev/DEPS.md)
+#   needs     "a real machine" | "the owner's files" | "a missing SDK": nothing else can be held
+#   releases  who releases it, and when
+#   since     the date it was held
+#   until     optional: the newest stable the hold anticipated; a newer release makes the gate red again
+#   consumers optional: the hold covers only these consumers; any other lagging consumer makes the gate red
 #
-# A pin whose row has become current is reported as stale by --check: delete it.
+# A row whose crate has become current is reported as stale by --check: delete it.
 
 [[pin]]
 crate = "cxx-qt"
-reason = "Quartzite's optional `qt` embassy: 0.9 -> 0.10 changes the bridge macros and cxx-qt-build runs qmake, and no Qt 6 SDK exists in the audit container to prove the callers; the bump is owed on a Qt-equipped host"
-ledger = "SR31"
+held = "Quartzite's optional `qt` part: 0.10 changes the bridge macros and its build runs qmake; no host here has the Qt 6 SDK, so its callers cannot be compiled"
+needs = "a missing SDK"
+releases = "the seat, on the first host with Qt 6"
+since = "2026-10-05"
 until = "0.10.0"
 
 [[pin]]
 crate = "cxx-qt-lib"
-reason = "moves with cxx-qt (Quartzite `qt` embassy; no Qt 6 SDK to prove the callers here)"
-ledger = "SR31"
+held = "moves with cxx-qt"
+needs = "a missing SDK"
+releases = "the seat, on the first host with Qt 6"
+since = "2026-10-05"
 until = "0.10.0"
 
 [[pin]]
 crate = "cxx-qt-build"
-reason = "moves with cxx-qt (Quartzite `qt` embassy build script runs qmake; no Qt 6 SDK here)"
-ledger = "SR31"
+held = "moves with cxx-qt; its build script runs qmake"
+needs = "a missing SDK"
+releases = "the seat, on the first host with Qt 6"
+since = "2026-10-05"
 until = "0.10.0"

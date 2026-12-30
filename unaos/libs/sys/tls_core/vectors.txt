@@ -4,23 +4,23 @@
 # was taken from two independent transcriptions and the KAT values cross-check each other:
 
 # 1. RFC 8448 traces as hex records/messages (copied, with a provenance header, to tests/data/rfc8448.vec)
-https://raw.githubusercontent.com/randombit/botan/master/src/tests/data/tls_13_rfc8448/transcripts.vec
+https://raw.githubusercontent.com/randombit/botan/43e24fd771edaa4964e1338af64f99e036e294a9/src/tests/data/tls_13_rfc8448/transcripts.vec
 sha256 aff741f819c2742905af5e5221701074a1456720b2b542bdec62ae9697350fd5
 
 # 2. RFC 8448 section 3 intermediate secrets (quoted RFC text inside the test; values transcribed into
 #    tests/m1_records_key_schedule.rs mod rfc)
-https://raw.githubusercontent.com/aws/s2n-tls/main/tests/unit/s2n_tls13_secrets_rfc8448_test.c
+https://raw.githubusercontent.com/aws/s2n-tls/dcbec3ea679397cd5270fda606701f77ca078cfe/tests/unit/s2n_tls13_secrets_rfc8448_test.c
 sha256 a1b2b9b9d1bd023d70ddc962ae79cf9473f4ade40bad889b43a482aaa08ee50e
 
 # 3. RFC 8448 traffic keys/IVs and record-protection vectors (cross-check of 2)
-https://raw.githubusercontent.com/Mbed-TLS/mbedtls/development/tests/suites/test_suite_ssl.data
-sha256 e9d3bd3f145fbd77c4c788841636241879731b4e5f738a2173c8566d3ed537b3
+https://raw.githubusercontent.com/Mbed-TLS/mbedtls/v4.3.0/tests/suites/test_suite_ssl.data
+sha256 1deba045f5a6273a7513ecd686e0bbc4341ae237d942fc4ec04fbf28bab4528e
 
 # NOT used: the tlswg gh-pages rendering of draft-ietf-tls-tls13-vectors-latest is a regenerated trace with
 # different keys (its handshake secret is f2c66e28..., RFC 8448's is 1dc826e9...).
 
 # 4. Wycheproof ECDSA P-256/SHA-256 (fetched at test time by tests/m3_x509.rs; skipped offline)
-https://raw.githubusercontent.com/C2SP/wycheproof/main/testvectors_v1/ecdsa_secp256r1_sha256_test.json
+https://raw.githubusercontent.com/C2SP/wycheproof/878e5366008753df2064d40c49f8e2f50f9c6af7/testvectors_v1/ecdsa_secp256r1_sha256_test.json
 sha256 182db4f3e230f6f9fa9f800d2a614dede30284b8e8438bbfe1171905402e9332
 
 # 5. Mozilla CA bundle (tools/trust-bundle -> system/trust/roots.pem, NOT committed: 240 KB > 200 KB rule)
