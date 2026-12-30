@@ -46,7 +46,7 @@ fn ls_visit_matches_ls_across_pieces_and_stops() {
     .unwrap();
     assert_eq!(seen, 1234, "visit returning true stops the walk");
 
-    let mut none = 0usize;
+    let mut none = 0;
     let empty = fs.mkdir(root, "empty".into()).unwrap();
     fs.ls_visit(empty, |_, _| {
         none += 1;
