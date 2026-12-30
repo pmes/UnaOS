@@ -196,6 +196,10 @@ impl Found {
         let held = if self.whole { budget::class(self.stat.map_or(FILE_CAP, |s| s.size as usize)) } else { BLOCKS * PATH_IO_MAX };
         held.saturating_add(budget::CURSOR)
     }
+    /// The file is read where it lies: what an open costs does not follow from its length.
+    pub fn stat_only(&self) -> bool {
+        !self.whole
+    }
     /// A file SYS_STAT says holds nothing.
     pub fn empty(&self) -> bool {
         self.stat.is_some_and(|s| s.size == 0)
@@ -276,20 +280,61 @@ pub fn seek(d: &mut Demuxer, i: usize, ns: i64) -> Result<Option<i64>, demux_cor
     d.try_seek_track(i, ns)
 }
 
-/// Why a film did not open, for the person: the wire line has the demuxer's own words.
-pub fn say(e: &demux_core::Error) -> String {
-    use demux_core::Error;
-    String::from(match e {
-        Error::Read(_) => "The file could not be read.",
-        Error::TooBig { .. } => "There is not enough free memory to open this film.",
-        Error::Truncated | Error::Invalid(_) => "The file is damaged, so it cannot be played.",
-        Error::Unsupported(_) | Error::UnknownFormat => "Stria cannot play this kind of file.",
-    })
+/// Not enough memory for a file, and for an edit: what is asked is not known, or the file states it.
+pub const NO_MEMORY: &str = "There is not enough free memory to open this file. Close something and try again.";
+pub const NO_MEMORY_EDIT: &str = "There is not enough free memory to open this edit. Close something and try again.";
+/// Damage a film went on past ([`demux_core::Demuxer::damage`]): said once a film.
+pub const DAMAGE: &str = "Part of this file is damaged. That part is skipped.";
+
+/// Why a file did not open, for the person: the wire line has the demuxer's own words.
+pub fn say(e: &demux_core::Error) -> &'static str {
+    use demux_core::Why;
+    match e.why() {
+        Why::Unread => "The file could not be read.",
+        Why::Memory => NO_MEMORY,
+        Why::TooLarge => "This file is too large for Stria to open.",
+        Why::Damaged => "The file is damaged, so it cannot be played.",
+        Why::Kind => "Stria cannot play this kind of file.",
+    }
 }
 
-/// The film's own data needs `need` bytes, over `room`.
-pub fn say_room(need: usize, room: usize) -> String {
-    alloc::format!("This film needs {} MiB of memory to open; {} MiB is free.", need.div_ceil(1 << 20), room >> 20)
+/// Why a film that was playing stopped.
+pub fn say_stop(e: &demux_core::Error) -> &'static str {
+    use demux_core::Why;
+    match e.why() {
+        Why::Unread => "The film stopped: the file could not be read any further.",
+        Why::Memory => "The film stopped: there is not enough free memory to go on.",
+        Why::TooLarge => "The film stopped: what comes next is too large for Stria.",
+        Why::Damaged | Why::Kind => "The film stopped: what comes next in the file is damaged.",
+    }
+}
+
+/// Why the sound of a file does not play.
+pub fn say_sound(e: &audio_core::Error) -> &'static str {
+    use demux_core::Why;
+    match audio_core::container::why(e) {
+        Why::Unread => "The sound could not be read.",
+        Why::Memory => "There is not enough free memory to play the sound.",
+        Why::TooLarge => "The sound is too large for Stria to play.",
+        Why::Damaged => "The sound is damaged, so it cannot be played.",
+        Why::Kind => "Stria cannot play this kind of sound.",
+    }
+}
+
+/// The most a sentence says is needed: past it the figure is no help.
+const SAID_MAX: usize = 1 << 30;
+
+/// The file's own data needs `need` bytes, over `room`. `ours`: `need` is what this program will hold, not a count the file states.
+pub fn say_room(need: usize, room: usize, ours: bool) -> String {
+    if !ours || need > SAID_MAX {
+        return String::from(NO_MEMORY);
+    }
+    alloc::format!("This file needs {} MiB of memory to open; {} MiB is free.", need.div_ceil(1 << 20), room >> 20)
+}
+
+/// [`table_cost`] of `d` is what its readers hold: no list by a count the file states is in it.
+pub fn cost_is_ours(d: &Demuxer) -> bool {
+    (d.paged() || d.indexed()) && table_cost(d, 0, 1) == 0
 }
 
 /// audio_core's byte source over a [`ReadAt`] (the host's is `file_at::Reader`, std). A fault is `Io` there; its words

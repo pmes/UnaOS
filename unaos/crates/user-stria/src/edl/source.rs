@@ -195,7 +195,7 @@ impl Reels {
                     // condition 4: this reel's cost against the room, with the reels already open, before reading it
                     let over = |need: usize| err(
                         alloc::format!("over-room reel={} need_kib={} room_kib={}", s.reel, need / 1024, room / 1024),
-                        alloc::format!("The edit's reels need {} KiB before playing; the room is {} KiB.", need / 1024, room / 1024),
+                        alloc::string::String::from(crate::reader::NO_MEMORY_EDIT),
                     );
                     let unread = |e: i64| if e == una_abi::E2BIG {
                         // the film's words for the same cap (main.rs `Session::open`)
@@ -263,6 +263,11 @@ impl Reels {
             }
         }
         Ok(reels)
+    }
+
+    /// DEMUXSIZE (SR10603): a reel's demuxer went on past damage.
+    pub fn passed_over(&self) -> bool {
+        self.reels.iter().filter_map(|r| r.demux.damage()).any(|d| d.load(core::sync::atomic::Ordering::Relaxed))
     }
 
     /// The program's glyphs, read on the first ask.

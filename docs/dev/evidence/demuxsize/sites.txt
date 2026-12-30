@@ -150,3 +150,64 @@ The join with 5471bbbde: MERGE-5471bbbde.md.
 Last run (host, debug): demux_core, audio_core and thumb_core, 59 suites, 353 passed, 4 failed, 4 ignored. Three are thumb_core's `thumbs` cases
 whose vectors are not staged here (on the base too); the fourth was a wrong fixture of a new test in pcm_long, corrected and run again alone: 7 passed.
 Type-checked: kernel and user-stria on both arches, export_core, timeline_core, gneiss_pal, stria, facet. Not run: the player, any boot.
+
+ROUND 6 (review of 3c537aa2e: D21-D29). EVERY LOOP ADDED IN ROUNDS 3 TO 6, and why it ends. "Forward" = the place in the file, or the
+sample's number, grows by at least one each turn and has an end.
+
+audio_core container.rs
+  length, seek        a start earlier than the last turn's or the end (`Back`: LOST); turns at most 8 + the bits of the file's length.
+                      At 3c537aa2e both kept the same start for ever once the times were past 64 bits (D21).
+  meet                each turn takes one packet of the cursor: forward to the end of the track
+  PcmRuns::new        k += m, and run_at answers m >= 1; a list over the table's samples
+  PcmRuns::block      done += k, k >= 1: `find` answers the frames left of a stretch the cursor is inside
+  Listed::push, apart, the blocks' and channels' loops: over a list in hand
+demux_core mkv.rs
+  probe_find          a turn returns, or `lo` moves forward by a Cluster (its next place is past its own start), or `hi` back by a byte or
+                      more (a probe begins before `hi`); at most PROBES = 128 turns bisect, then the Clusters are walked. Every
+                      probe's scan is of bytes `lo` or `hi` then leaves behind, but for one second look
+  its last walk       by the Clusters' own ends: forward, up to `lo`
+  scan                the window moves forward by all it read but 3 bytes (n >= 4), or past the Cluster found; inside it `i` grows
+  step (next_visit)   pos = the element's end, past its head
+  parse_cluster       p, q = the element's end, past its head
+  load_cluster        q = the element's end; the damage's end is past the Cluster's head
+  cluster_ts, cluster_in  at most 16 and 8 children
+  visits_before       the step doubles, and the scan from the first Cluster ends it
+  last_visit          hi = lo, a window (>= 64 B) further back
+  cue_hints, chapters p = the element's end; k += 1 over at most HEADS_MAX SeekHeads
+  fill_durations, derive_dts   over a list in hand
+demux_core lib.rs, at.rs, table_at.rs
+  try_next_packet, try_next_of   a sample taken, or load_next: one span or Cluster forward, else it says there is no more
+  first_by_cluster    load_next forward; 16 places asked once
+  load_at_probed      the walk back: k is the Cluster before `pos`, strictly earlier in the file; none before the first
+  load_next_probed    no loop; the next Cluster begins at or after the end of this one
+  refill              REFILL turns
+  add_visits          a merge: one entry of either list a turn; `thin`: two passes over the list
+  table_at open       k += m, m >= 1 (what is left to the next checkpoint and of the runs, none of them empty)
+  table_at chapters, picks, times: over a list, or `entries` held against its box
+demux_core frags.rs, moof_at.rs, runs.rs, mp4.rs
+  Frags::block        p = the box's end, past its head, up to the block's end
+  rows, head          the boxes of a moof and a traf: p, q = the box's end
+  trun                k += n, n >= 1 (a window holds at least one row)
+  count_dts, key_at   bisections of [lo, hi): lo = mid + 1 or hi = mid
+  Top, moof, boxes_partial, open's walks   p = the box's end, at least 8 bytes on (a size under 8 is refused or ends the walk)
+  build_table         over stsc once, forward; samples and chunks counted against their boxes
+demux_core fragment.rs, wav.rs   over lists in hand; j += 1 stops at a frame already gone
+user-stria
+  FileAt::read_at     waits for the other thread, whose read has an end; leaves when the program ends
+  FileAt::fill, Src::part   n grows by what was read; no bytes is an error or the end
+  Pics::step          one packet of the film a turn, to the first picture packet or the end
+  Shared::work        until it is told to stop; it sleeps when there is nothing to do
+  poster::rate        8 * RATE_PACKETS packets at most
+  selftest reference  try_next_of, forward
+
+Red before, green now: a_sound_whose_times_cannot_be_searched_is_refused_in_bounded_steps
+(with the two rules of `Back` switched off it had made 5,001 reads and no end; with them 38).
+ROUND 6, audio_core mkv_long, the 3 h film in eight ways, bytes read at the open / by a seek at most (a `key_time` and a `try_seek_track`):
+  Cues                                          12,151,196 /   7,939,072
+  no Cues, no Duration                          16,076,477 /   9,883,588
+  no Cues, no Duration, Clusters of no size     18,156,159 /  22,788,253
+  no Cues, Clusters of no size                  27,761,090 /  19,749,317
+  a SeekHead that lies (two places)             19,259,924 /  14,000,144
+  Clusters of 20 MiB (45 GB), no Cues, no Duration      33,443,073 /  15,041,987
+  Clusters of 20 MiB (45 GB) of no size, no Cues       169,669,521 / 172,109,204
+Last run (host, debug): demux_core, audio_core and thumb_core, 59 suites, 364 passed, 3 failed (thumb_core's vectors not staged, as before), 4 ignored.

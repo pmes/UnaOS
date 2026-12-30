@@ -163,7 +163,7 @@ fn look(path: &str, w: usize, h: usize) -> (String, Option<Picture>) {
     };
     let head = match src.head(16) {
         Ok(h) => h,
-        Err(e) => return (alloc::format!("Could not read it ({}).", e), None),
+        Err(_) => return (String::from("The file could not be read."), None),
     };
     if demux_core::probe(&head).is_none() {
         let Some(snd) = src.sound().ok().and_then(|d| Sound::new(d).ok()) else { return (String::from("Not a format Stria plays."), None) };
@@ -171,11 +171,14 @@ fn look(path: &str, w: usize, h: usize) -> (String, Option<Picture>) {
     }
     let mut d = match src.demux(room, false) {
         Ok(d) => d,
-        Err(e) => return (reader::say(&e), None),
+        Err(e) => return (String::from(reader::say(&e)), None),
     };
     let Some(vt) = d.video_track().cloned() else {
-        let snd = audio_core::container::open_demuxed(d.share()).ok().map(audio_core::Decoder::from_source).and_then(|d| Sound::new(d).ok());
-        return (snd.map_or(String::from("Not a format Stria plays."), |s| sound_lines(&s, d.duration_ns() / 1_000_000)), None);
+        let words = match audio_core::container::open_demuxed(d.share()).map(audio_core::Decoder::from_source) {
+            Ok(s) => Sound::new(s).map_or_else(|e| e, |s| sound_lines(&s, d.duration_ns() / 1_000_000)),
+            Err(e) => String::from(reader::say_sound(&e)),
+        };
+        return (words, None);
     };
     let sound = d.audio_track().map_or("none", |a| media::tok(&a.codec));
     let fps = match rate(&mut d, &vt) {
@@ -241,7 +244,7 @@ pub fn rate(d: &mut Demuxer, vt: &Track) -> u64 {
     t.sort_unstable();
     // presentation times out of order at the end of the run read: the first half stands
     let n = t.len() / 2;
-    if n == 0 || t[n] <= t[0] { 0 } else { (n as u128 * 100_000_000_000 / (t[n] - t[0]) as u128) as u64 }
+    if n == 0 || t[n] <= t[0] { 0 } else { (n as u128 * 100_000_000_000 / t[n].saturating_sub(t[0]) as u128) as u64 }
 }
 
 /// The rule's decoder: the picture goes straight to the box; a stand-in is no picture.

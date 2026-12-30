@@ -635,6 +635,8 @@ pub struct Sound {
     /// Source frames still to drop (a seek with no table decodes from the top).
     skip: u64,
     pub eos: bool,
+    /// Why it ended before its end, in words for the person.
+    pub said: Option<&'static str>,
 }
 
 fn codec_name(c: audio_core::Codec) -> &'static str {
@@ -672,6 +674,7 @@ impl Sound {
             phase: 0,
             skip: 0,
             eos: false,
+            said: None,
         })
     }
 
@@ -710,7 +713,10 @@ impl Sound {
         }
         let n = match self.dec.next_i32(&mut self.buf) {
             Ok(n) => n,
-            Err(_) => 0,
+            Err(e) => {
+                self.said = Some(crate::reader::say_sound(&e));
+                0
+            }
         };
         if n == 0 {
             self.eos = true;

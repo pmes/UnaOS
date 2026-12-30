@@ -1,5 +1,7 @@
 # Joining exec-demuxsize (round 5) with 5471bbbde (exec-benchowed)
 
+**INCOMPLETE: this note covers eleven of the twenty files that conflict, and following it loses part of SR1581. The join with 5471bbbde needs its own builder and review.**
+
 Read from `git merge-file` of each file against the merge base 544e84121. No merge was made and nothing here was compiled joined.
 a656c0a5a (exec-rmbp-benchjoin) had the same conflicts at 812e2d164. "Ours" is exec-demuxsize, "theirs" is 5471bbbde.
 

@@ -38,7 +38,7 @@ fn err(e: demux_core::Error) -> Error {
         demux_core::Error::Truncated => Error::Invalid("mp4: truncated container"),
         demux_core::Error::UnknownFormat => Error::Invalid("mp4: not an ISOBMFF file"),
         demux_core::Error::Read(_) => Error::Io, // DEMUX-READ-SPANS (SR1423): the byte source failed
-        demux_core::Error::TooBig { .. } => Error::Unsupported("container: an element above the open's cap"),
+        demux_core::Error::TooBig { .. } => Error::Unsupported(if e.why() == demux_core::Why::Memory { NO_LIST } else { TOO_BIG }),
     }
 }
 
@@ -282,6 +282,13 @@ impl MkvTrack {
             MkvTrack::Clusters(c) => c.total,
         }
     }
+    /// Whether the last seek's place is the packet's own, to the sample.
+    fn exact(&self) -> bool {
+        match self {
+            MkvTrack::List(_) => true,
+            MkvTrack::Clusters(c) => c.exact,
+        }
+    }
     fn seek_to(&mut self, at: u64) -> Result<Option<(u64, u64)>> {
         match self {
             MkvTrack::List(l) => Ok(l.seek_to(at, 0)),
@@ -302,7 +309,17 @@ impl crate::opus::Packets for MkvTrack {
     fn next_packet(&mut self) -> Option<Vec<u8>> { self.packet().map(|p| p.to_vec()) }
     fn fault(&self) -> bool { self.failed() } // DEMUX-READ-SPANS (SR1426)
     fn discard(&self) -> u64 { self.last_discard() }
-    fn seek_packet(&mut self, at: u64) -> Option<(u64, u64)> { self.seek_to(at).ok().flatten() }
+    /// `None` with `fault` set: the search did not read (DEMUXSIZE SR10603).
+    fn seek_packet(&mut self, at: u64) -> Option<(u64, u64)> {
+        let r = self.seek_to(at);
+        let failed = match self {
+            MkvTrack::List(l) => &mut l.failed,
+            MkvTrack::Clusters(c) => &mut c.failed,
+        };
+        *failed = r.is_err();
+        r.ok().flatten()
+    }
+    fn exact(&self) -> bool { MkvTrack::exact(self) }
     fn total(&self) -> Option<u64> { Some(MkvTrack::total(self)) }
     fn table(&self) -> &'static str { "matroska" }
 }
@@ -398,7 +415,7 @@ impl Source for MkvVorbis {
     fn seek(&mut self, t: u64) -> Result<Option<SeekPoint>> {
         let Some((sample, byte)) = self.tr.seek_overlap(t)? else { return Ok(None) };
         self.dec.reset();
-        Ok(Some(SeekPoint { byte, sample, exact: true, table: "matroska", landed: sample }))
+        Ok(Some(SeekPoint { byte, sample, exact: self.tr.exact(), table: "matroska", landed: sample }))
     }
 }
 
@@ -555,7 +572,7 @@ fn units_of(d: &Demuxer, idx: usize) -> Result<Vec<Sample>> {
     if d.indexed() { return Ok(d.track_samples(idx).copied().collect()); } // an index open: its loaded window
     // DEMUXSIZE (SR10602): a run states any count; a list is made of as many as one table may hold (113 hours of AAC), asked fallibly
     if d.tracks()[idx].sample_count > demux_core::TABLE_MAX as u64 {
-        return Err(Error::Unsupported("container: more samples than one table may hold"));
+        return Err(Error::Unsupported(TOO_MANY));
     }
     let mut v = Vec::new();
     for s in d.try_track_samples(idx) {
@@ -568,6 +585,8 @@ fn units_of(d: &Demuxer, idx: usize) -> Result<Vec<Sample>> {
 // ---- DEMUXSIZE (LEDGER SR10602): PCM read by the stretch (named tail block) ----
 
 const NO_LIST: &str = "container: no memory for the track's samples";
+const TOO_MANY: &str = "container: more samples than one table may hold";
+const TOO_BIG: &str = "container: an element above the open's cap";
 
 /// The most bytes one block reads (a frame of more channels than that holds is read alone).
 const BLOCK_BYTES: u64 = 16 << 10;
@@ -670,7 +689,7 @@ impl Listed {
             if frames > 0 {
                 if self.v.is_empty() || off != self.end {
                     if self.v.len() >= demux_core::TABLE_MAX {
-                        return Err(Error::Unsupported("container: more samples than one table may hold"));
+                        return Err(Error::Unsupported(TOO_MANY));
                     }
                     self.v.try_reserve(1).map_err(|_| Error::Unsupported(NO_LIST))?;
                     self.v.push((off, self.total));
@@ -787,6 +806,8 @@ struct ByCluster {
     buf: Vec<u8>,
     failed: bool,
     last_discard: u64,
+    /// The last seek's place is exact: counted from the first packet, or on a grid wider than the times' tick.
+    exact: bool,
 }
 
 /// A packet met on a search: its place after the first one met, and its length.
@@ -802,6 +823,45 @@ const TAKEN: usize = 8;
 /// The packets the open takes the skew from.
 const FIRST: usize = 64;
 
+/// The times of a sound whose packets cannot be found by them.
+const LOST: Error = Error::Invalid("matroska: a sound's times cannot be searched");
+
+/// The places a search starts at, each four times as far before `to` as the last. It ends ([`LOST`]) when a start would not lie before
+/// the last one, and after a number of turns the file's length gives: a file that says its packets' times truly has met its first
+/// packet by then (14 turns of 100 bytes reach back 466 days).
+struct Back {
+    to: i64,
+    back: i64,
+    last: Option<i64>,
+    turns: u32,
+}
+
+impl Back {
+    fn new(to: i64, file: u64) -> Back {
+        Back { to, back: BEFORE_NS, last: None, turns: 8 + u64::BITS - file.leading_zeros() }
+    }
+    fn from(&mut self) -> Result<i64> {
+        let from = self.to.saturating_sub(self.back);
+        if self.turns == 0 || self.last.is_some_and(|l| from >= l) {
+            return Err(LOST);
+        }
+        (self.turns, self.last, self.back) = (self.turns - 1, Some(from), self.back.saturating_mul(4));
+        Ok(from)
+    }
+}
+
+/// DEMUXSIZE (SR10603): what an error of [`open_demuxed`], or of the sound it opened, comes to ([`demux_core::Error::why`]'s words).
+pub fn why(e: &Error) -> demux_core::Why {
+    use demux_core::Why;
+    match e {
+        Error::Io => Why::Unread,
+        Error::Eof | Error::Invalid(_) | Error::Checksum(_) => Why::Damaged,
+        Error::Unsupported(m) if *m == NO_LIST => Why::Memory,
+        Error::Unsupported(m) if *m == TOO_BIG || *m == TOO_MANY => Why::TooLarge,
+        Error::Unsupported(m) => demux_core::Error::Unsupported(m).why(),
+    }
+}
+
 impl ByCluster {
     fn new(d: Demuxer, ti: usize, rate: u32, step: u64, len_of: LenOf) -> Result<ByCluster> {
         if rate == 0 {
@@ -810,7 +870,7 @@ impl ByCluster {
         if d.by_cluster() && d.first_pts(ti).map_err(err)?.is_none() {
             return Err(Error::Invalid("matroska: no audio packets"));
         }
-        let mut t = ByCluster { d, ti, rate: rate as u64, step: step.max(1), len_of, skew: [0; 2], ends: false, total: 0, first: u64::MAX, last: None, trims: step > 0, queue: Default::default(), buf: Vec::new(), failed: false, last_discard: 0 };
+        let mut t = ByCluster { d, ti, rate: rate as u64, step: step.max(1), len_of, skew: [0; 2], ends: false, total: 0, first: u64::MAX, last: None, trims: step > 0, queue: Default::default(), buf: Vec::new(), failed: false, last_discard: 0, exact: true };
         let met = t.meet(i64::MIN, i64::MIN, FIRST)?;
         let Some(m) = met.first() else { return Err(Error::Invalid("matroska: no audio packets")) };
         t.first = m.s.offset;
@@ -822,8 +882,8 @@ impl ByCluster {
         t.skew = [t.apart(&met, false).0, t.apart(&met, true).0];
         t.total = match t.length() {
             Ok(n) => n,
-            Err(Error::Io) => return Err(Error::Io),
-            Err(_) => (t.samples_of(t.d.duration_ns().min(i64::MAX as u64) as i64) - t.skew[t.ends as usize]).max(0) as u64,
+            Err(e @ (Error::Io | LOST)) => return Err(e),
+            Err(_) => t.samples_of(t.d.duration_ns().min(i64::MAX as u64) as i64).saturating_sub(t.skew[t.ends as usize]).max(0) as u64,
         };
         t.queue.clear();
         t.d.rewind();
@@ -902,14 +962,13 @@ impl ByCluster {
     /// The decoded length: where the last packet ends, its padding cut.
     fn length(&mut self) -> Result<u64> {
         let Some(end) = self.d.try_seek_track(self.ti, i64::MAX).map_err(err)? else { return Err(Error::Invalid("matroska: no audio packets")) };
-        let mut back = BEFORE_NS;
+        let mut back = Back::new(end, self.d.file_len());
         let met = loop {
-            let met = self.meet(end.saturating_sub(back), i64::MAX, 1)?; // to its last: frames of one block have one time
+            let met = self.meet(back.from()?, i64::MAX, 1)?; // to its last: frames of one block have one time
             // the first one met is a start, not a length: one more before it when it is alone
             if met.len() > 1 || met.first().is_none_or(|m| m.s.offset == self.first) {
                 break met;
             }
-            back = back.saturating_mul(4);
         };
         let Some(l) = met.last() else { return Err(Error::Invalid("matroska: no audio packets")) };
         self.last = Some(l.s.offset);
@@ -941,18 +1000,17 @@ impl ByCluster {
     /// the next one's byte.
     fn seek(&mut self, at: u64, overlap: bool) -> Result<Option<(u64, u64)>> {
         let at = at.min(self.total);
-        let ns = ((at as i128 + self.skew[0] as i128) * 1_000_000_000 / self.rate as i128) as i64;
+        let ns = ((at as i128 + self.skew[0] as i128) * 1_000_000_000 / self.rate as i128).clamp(i64::MIN as i128, i64::MAX as i128) as i64;
         // past the target by more than the rounding: the packet after it is met too
         let least = overlap as usize;
-        let mut back = BEFORE_NS;
+        let mut back = Back::new(ns, self.d.file_len());
         let (met, base) = loop {
-            let met = self.meet(ns.saturating_sub(back), ns.saturating_add(3_000_000), TAKEN)?;
+            let met = self.meet(back.from()?, ns.saturating_add(3_000_000), TAKEN)?;
             let base = self.base(&met);
             // long packets: the search began inside the one asked for
             if met.first().is_none_or(|m| m.s.offset == self.first) || met.get(least).is_some_and(|m| base + m.at <= at) {
                 break (met, base);
             }
-            back = back.saturating_mul(4);
         };
         if met.len() <= least {
             return Ok(None);
@@ -961,6 +1019,7 @@ impl ByCluster {
         let from = k - overlap as usize;
         self.last_discard = 0;
         self.failed = false;
+        self.exact = met[0].s.offset == self.first || self.step.saturating_mul(1000) > self.rate; // a tick is 1 ms, but where a file says
         self.queue = met[from..].iter().map(|m| m.s).collect();
         Ok(Some((base + met[k].at, met[from].s.offset)))
     }
@@ -1006,6 +1065,7 @@ impl Source for MkvPcm {
         Ok(true)
     }
     fn seek(&mut self, target: u64) -> Result<Option<SeekPoint>> {
-        Ok(self.t.seek(target, false)?.map(|(sample, byte)| SeekPoint { byte, sample, exact: true, table: "pcm", landed: 0 }))
+        let to = self.t.seek(target, false)?;
+        Ok(to.map(|(sample, byte)| SeekPoint { byte, sample, exact: self.t.exact, table: "pcm", landed: 0 }))
     }
 }

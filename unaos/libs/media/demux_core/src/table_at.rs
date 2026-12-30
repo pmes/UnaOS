@@ -1168,7 +1168,9 @@ impl crate::Demuxer {
     pub fn window_bytes(&self) -> u64 {
         if let Some(lz) = &self.lazy {
             let window = 2 * (self.opts.window_max as u64).max(self.order.capacity() as u64) * core::mem::size_of::<Sample>() as u64;
-            return window + (lz.visits.capacity() * 64 + self.index.capacity() * core::mem::size_of::<crate::IndexPoint>()) as u64;
+            // a by-Cluster open goes on meeting Clusters: as many as it keeps, or as the file can have
+            let met = if self.opts.by_cluster { (self.file_len() / 32).min(crate::VISITS_KEPT as u64) as usize * 2 } else { lz.visits.capacity() };
+            return window + (met * 64 + self.index.capacity() * core::mem::size_of::<crate::IndexPoint>()) as u64;
         }
         self.paged.iter().flat_map(|p| p.tables.iter()).filter_map(|t| t.frags.as_ref()).fold(0, |a, l| a.saturating_add(l.held_max()))
     }

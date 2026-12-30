@@ -115,3 +115,214 @@ fn a_file_without_a_cluster_is_refused_past_its_limit() {
     let whole = Demuxer::open_at(Src::new(none.clone(), 32 << 10), OpenOptions::default());
     assert_eq!(open(1 << 20).map(|d| d.duration_ns()), whole.map(|d| d.duration_ns()));
 }
+
+const CLUSTER_ID: [u8; 4] = [0x1F, 0x43, 0xB6, 0x75];
+
+fn clusters(f: &[u8]) -> Vec<usize> {
+    (0..f.len() - 4).filter(|&i| f[i..i + 4] == CLUSTER_ID).collect()
+}
+
+fn held(f: Vec<u8>) -> Demuxer {
+    let d = Demuxer::open_indexed_at(Src::new(f, 32 << 10), opts(1 << 12)).expect("opens");
+    assert!(d.by_cluster());
+    d
+}
+
+fn hurt(d: &Demuxer) -> bool {
+    d.damage().expect("by Cluster").load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Damage in the middle: the film goes on at the next good Cluster, says so once it was met, and is not an error; a seek past it lands.
+#[test]
+fn a_damaged_cluster_is_passed_over_and_said() {
+    for o in [MkvOptions { cluster_blocks: 25, ..Default::default() }, MkvOptions { cluster_blocks: 25, cues: true, ..Default::default() }, MkvOptions { cluster_blocks: 25, unknown_size_cluster: true, unknown_size_segment: true, duration: false, ..Default::default() }] {
+        let good = film(&o, 25);
+        let at = clusters(&good);
+        let all = packets(&mut held(good.clone()), usize::MAX);
+        let k = at.len() / 2;
+        // a Block's size in Cluster k: past the Cluster's end
+        let whole = Demuxer::open(good.clone()).expect("opens");
+        let block = whole.samples().iter().find(|s| s.track_index == 1 && s.offset as usize > at[k + 1] - 9000).expect("a block").offset as usize - 7;
+        let mut size = good.clone();
+        assert_eq!(size[block], 0xA3);
+        size[block + 1..block + 3].copy_from_slice(&[0x7F, 0xF0]);
+        // zeros over the edge between two Clusters; and over a Cluster's head alone
+        let mut edge = good.clone();
+        edge[at[k] - 300..at[k] + 300].fill(0);
+        let mut head = good.clone();
+        head[at[k]..at[k] + 12].fill(0);
+        for (name, f) in [("a size", size), ("an edge", edge), ("a head", head)] {
+            let mut d = held(f);
+            let got = packets(&mut d, usize::MAX);
+            assert!(got.len() >= all.len() - 60 && got.len() < all.len(), "{name}: {} of {}", got.len(), all.len());
+            assert_eq!(got.last(), all.last(), "{name}");
+            // the zeros over an edge lie in the bytes of one packet too, and a Block that runs on into Clusters of no stated end is one
+            let other = got.iter().filter(|p| !all.iter().any(|q| (q.pts, q.track, &q.data) == (p.pts, p.track, &p.data))).count();
+            assert!(other <= usize::from(name == "an edge" || name == "a size" && o.unknown_size_cluster), "{name}: {other} packets that are not the film's");
+            assert!(hurt(&d), "{name}");
+            assert!(d.try_next_packet().expect("the end").is_none());
+            for t in [9_500_000_000i64, 1_500_000_000, 8_000_000_000] {
+                assert_eq!(d.try_seek_track(0, t), Ok(Some(t / 1_000_000_000 * 1_000_000_000)), "{name}");
+                assert_eq!(d.try_next_packet().expect("reads").map(|p| p.pts / 1_000_000_000), Some(t / 1_000_000_000), "{name}");
+            }
+        }
+        let mut d = held(good);
+        packets(&mut d, usize::MAX);
+        assert!(!hurt(&d));
+    }
+}
+
+/// A recording cut inside its last Cluster, no Duration: it opens, and plays to the cut.
+#[test]
+fn a_recording_cut_in_its_last_cluster_plays_to_the_cut() {
+    let f = film(&MkvOptions { unknown_size_cluster: true, unknown_size_segment: true, duration: false, ..Default::default() }, 25);
+    let last = *clusters(&f).last().expect("a Cluster");
+    let all = packets(&mut held(f.clone()), usize::MAX);
+    for cut in [last + 40, last + 1000, last + 5000, f.len() - 7] {
+        let mut d = held(f[..cut].to_vec());
+        let got = packets(&mut d, usize::MAX);
+        assert!(got.len() > all.len() - 40 && got.len() < all.len() && got.iter().zip(&all).all(|(a, b)| a.data == b.data), "cut at {cut} of {}: {} of {}", f.len(), got.len(), all.len());
+        assert!(d.duration_ns() > 9_000_000_000);
+    }
+}
+
+/// A sound that begins after 64 Clusters and is not in the last one is found; one that is only declared is not.
+#[test]
+fn a_late_sound_is_found() {
+    let pcm: Vec<i16> = (0..48_000).map(|i| i as i16).collect();
+    let mut late = build::pcm16_track(2, 48_000, 1, &pcm, 960);
+    for s in late.samples.iter_mut() {
+        s.pts += 6 * 48_000;
+        s.dts += 6 * 48_000;
+    }
+    let mut none = late.clone();
+    none.samples.clear();
+    let of = |t| build::mkv(&[build::test_pattern_track(1, 160, 120, 25, 250, 25), t], &MkvOptions { cluster_blocks: 1, ..Default::default() });
+    assert_eq!(held(of(late)).first_pts(1), Ok(Some(6_000_000_000)));
+    assert_eq!(held(of(none)).first_pts(1), Ok(None));
+}
+
+/// Two recordings joined, 0-100 s and 0-20 s: a time only the first has is found in the first, from a fresh open and after the second
+/// was visited.
+#[test]
+fn joined_recordings_are_sought_in_the_one_that_has_the_time() {
+    let of = |n, cues| build::mkv(&[build::test_pattern_track(1, 160, 120, 1, n, 5)], &MkvOptions { cluster_blocks: 5, unknown_size_segment: true, cues, ..Default::default() });
+    for cues in [false, true] {
+        let (a, b) = (of(100, cues), of(20, false));
+        let f = [&a[..], &b[clusters(&b)[0]..]].concat();
+        let mut one = held(f.clone());
+        packets(&mut one, usize::MAX);
+        for t in (7..33i64).rev().map(|i| i * 3) {
+            let ns = t * 1_000_000_000;
+            for (how, d) in [("fresh", &mut held(f.clone())), ("played", &mut one)] {
+                assert_eq!(d.try_seek_track(0, ns), Ok(Some(t / 5 * 5_000_000_000)), "{how}, cues={cues}, to {t} s");
+                let left = packets(d, usize::MAX).len() as i64;
+                assert_eq!(left, 100 - t / 5 * 5 + 20, "{how}, cues={cues}, to {t} s");
+            }
+        }
+        // to the end of the file, not of the first one
+        one.try_seek_track(0, i64::MAX).expect("seeks");
+        assert!(packets(&mut one, usize::MAX).len() <= 20);
+    }
+}
+
+/// A Cue that names what looks like a Cluster inside a Block: the film from its start on is the film.
+#[test]
+fn a_cue_into_a_block_is_not_played_in_the_film() {
+    let el = |id: &[u8], body: &[u8]| [id, &(0x4000 | body.len() as u16).to_be_bytes(), body].concat();
+    let fake = [el(&CLUSTER_ID, &[el(&[0xE7], &[5, 220]), el(&[0xA3], &[0x81, 0, 0, 0x80, 1, 2, 3, 4])].concat()), CLUSTER_ID.to_vec()].concat();
+    let mut pcm: Vec<i16> = (0..480_000).map(|i| i as i16).collect();
+    // in every 5th block of the sound
+    for b in (0..500).step_by(5) {
+        for (i, c) in fake.chunks(2).enumerate() {
+            pcm[b * 960 + 20 + i] = i16::from_le_bytes([c[0], c.get(1).copied().unwrap_or(0)]);
+        }
+    }
+    let good = build::mkv(&[build::test_pattern_track(1, 160, 120, 25, 250, 25), build::pcm16_track(2, 48_000, 1, &pcm, 960)], &MkvOptions { cues: true, ..Default::default() });
+    let cues = good.windows(4).rposition(|w| w == [0x1C, 0x53, 0xBB, 0x6B]).expect("Cues");
+    let fakes: Vec<usize> = good.windows(fake.len()).enumerate().filter(|(_, w)| *w == fake).map(|x| x.0).collect();
+    let seg = good.windows(4).position(|w| w == [0x18, 0x53, 0x80, 0x67]).expect("a Segment");
+    let body = seg + 4 + good[seg + 4].leading_zeros() as usize + 1;
+    let (mut f, mut n, mut p) = (good.clone(), 0, cues + 5);
+    while p + 2 < f.len() {
+        if f[p] == 0xF1 && (0x82..=0x84).contains(&f[p + 1]) {
+            let w = (f[p + 1] & 15) as usize;
+            let old = f[p + 2..p + 2 + w].iter().fold(0usize, |a, &b| a << 8 | b as usize);
+            if let Some(at) = fakes.iter().map(|x| x - body).find(|&x| x > old && x < 1 << (8 * w)) {
+                f[p + 2..p + 2 + w].copy_from_slice(&at.to_be_bytes()[8 - w..]);
+                n += 1;
+            }
+            p += w + 1;
+        }
+        p += 1;
+    }
+    assert!(n >= 5, "{n} Cues of {} false Clusters", fakes.len());
+    let want = packets(&mut held(good), usize::MAX);
+    let mut d = held(f);
+    for t in 0..10 {
+        d.try_seek_track(0, t * 1_000_000_000).expect("seeks");
+        packets(&mut d, 10);
+    }
+    d.rewind();
+    assert!(packets(&mut d, usize::MAX) == want);
+}
+
+/// Blocks timed before their Cluster's own time.
+#[test]
+fn negative_relative_times_by_cluster_are_the_walks() {
+    let mut f = film(&MkvOptions { cluster_blocks: 20, unknown_size_segment: true, ..Default::default() }, 25);
+    let ends: Vec<usize> = clusters(&f).into_iter().skip(1).collect();
+    for (i, &at) in ends.iter().enumerate() {
+        // the Timestamp is the first child: 100 more there, 100 less in each Block
+        let mut p = at + 4 + f[at + 4].leading_zeros() as usize + 1;
+        let n = (f[p + 1] & 15) as usize;
+        assert!(f[p] == 0xE7 && n > 0);
+        let v = f[p + 2..p + 2 + n].iter().fold(0u64, |a, &b| a << 8 | b as u64) + 100;
+        if v >> (8 * n) != 0 {
+            continue;
+        }
+        f[p + 2..p + 2 + n].copy_from_slice(&v.to_be_bytes()[8 - n..]);
+        p += 2 + n;
+        let to = ends.get(i + 1).copied().unwrap_or(f.len());
+        while p < to && f[p] == 0xA3 {
+            let w = f[p + 1].leading_zeros() as usize + 1;
+            let size = f[p + 1..p + 1 + w].iter().fold(0usize, |a, &b| a << 8 | b as usize) & ((1 << (7 * w)) - 1);
+            let b = p + 1 + w;
+            let rel = i16::from_be_bytes([f[b + 1], f[b + 2]]) - 100;
+            f[b + 1..b + 3].copy_from_slice(&rel.to_be_bytes());
+            p = b + size;
+        }
+    }
+    let mut walk = Demuxer::open(f.clone()).expect("opens");
+    let mut d = held(f);
+    assert!(packets(&mut d, usize::MAX) == packets(&mut walk, usize::MAX));
+    // a Cluster is found by its own time, so a key may be an earlier one than the walk's, and never a later one
+    for t in (0..99).rev().map(|i| i * 100_000_000i64) {
+        for ti in 0..2 {
+            let (a, b) = (d.try_seek_track(ti, t).expect("seeks").expect("a key"), walk.seek_track(ti, t).expect("a key"));
+            assert!(a <= b && b - a <= 1_000_000_000, "track {ti} to {t}: {a}, the walk {b}");
+        }
+    }
+}
+
+/// What a person is told comes from the cause, not from the error's kind: a lack of memory is no wrong kind of file.
+#[test]
+fn an_error_names_its_cause() {
+    use demux_core::{Error, ReadFault, Why};
+    let big = |what, asked, cap| Error::TooBig { what, asked, cap };
+    for (e, why) in [
+        (Error::Read(ReadFault::Busy("x".into())), Why::Unread),
+        (Error::Truncated, Why::Damaged),
+        (Error::Invalid("x"), Why::Damaged),
+        (Error::Unsupported("too many false Clusters"), Why::Damaged),
+        (Error::Unsupported("no memory for the file's tables"), Why::Memory),
+        (big("Tracks", 5 << 20, 1 << 20), Why::Memory),
+        (big("Tracks", 65 << 20, 64 << 20), Why::TooLarge),
+        (big("count of Clusters", 5000, 4000), Why::TooLarge),
+        (Error::Unsupported("a sample table larger than 1 GiB"), Why::TooLarge),
+        (Error::Unsupported("encrypted Matroska track"), Why::Kind),
+        (Error::UnknownFormat, Why::Kind),
+    ] {
+        assert_eq!(e.why(), why, "{e}");
+    }
+}

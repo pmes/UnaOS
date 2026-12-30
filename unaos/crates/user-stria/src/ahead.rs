@@ -74,6 +74,8 @@ pub struct Counts {
     pub eos: bool,
     /// The pictures stopped on a read error, not at the end.
     pub cut: bool,
+    /// Why, in words for the person ([`reader::say_stop`]).
+    pub said: Option<&'static str>,
     /// Wall ms spent reading, decoding, and scaling and converting.
     pub read_ms: u64,
     pub dec_ms: u64,
@@ -133,6 +135,7 @@ impl Pics {
                         Line::new(b":: STRIA: packet error ").put(ui::fit(&alloc::format!("{}", e), 120).as_bytes()).put(b" ::").wire();
                     }
                     self.n.cut = true;
+                    self.n.said = Some(reader::say_stop(&e));
                     ended = true;
                     break None;
                 }
@@ -215,6 +218,9 @@ impl Pics {
         // a seek whose table would not read leaves the cursor where it was: no picture from there is shown as `ms`
         self.n.eos = key.is_err();
         self.n.cut |= key.is_err();
+        if let Err(e) = &key {
+            self.n.said = Some(reader::say_stop(e));
+        }
         self.n.seen_ms = ms;
         (self.skip, self.last, self.look_at) = (ms, None, 0);
         key.ok().flatten().map(|k| (k - target) / 1_000_000 + ms as i64)

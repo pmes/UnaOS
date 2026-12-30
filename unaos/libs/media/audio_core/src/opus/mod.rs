@@ -180,6 +180,8 @@ pub trait Packets: Send {
     /// counted from the track's first packet, pre-skip included); `Some((its start, its byte offset))`. `None` = no
     /// index here (nothing moved).
     fn seek_packet(&mut self, _at: u64) -> Option<(u64, u64)> { None }
+    /// Whether the last [`Packets::seek_packet`]'s place is the packet's own, to the sample (else as near as the times say).
+    fn exact(&self) -> bool { true }
     /// The decoded length (48 kHz, pre-skip included, the end padding cut) when the index knows it.
     fn total(&self) -> Option<u64> { None }
     /// The index that answers [`Packets::seek_packet`] (`matroska`).
@@ -241,16 +243,16 @@ impl Source for OpusPackets {
     /// first 80 ms restarts from the top with the pre-skip.
     fn seek(&mut self, t: u64) -> Result<Option<SeekPoint>> {
         let want = (t + self.skip0).saturating_sub(SEEK_PREROLL);
-        let Some((start, byte)) = self.src.seek_packet(want) else { return Ok(None) };
+        let Some((start, byte)) = self.src.seek_packet(want) else { return if self.src.fault() { Err(Error::Io) } else { Ok(None) } }; // DEMUXSIZE (SR10603)
         self.dec = OpusDecoder::new(self.head.channels);
         self.dec.decode_gain = self.head.output_gain as i32;
         let table = self.src.table();
         if start >= self.skip0 {
             self.skip = 0;
             let sample = start - self.skip0;
-            return Ok(Some(SeekPoint { byte, sample, exact: true, table, landed: sample }));
+            return Ok(Some(SeekPoint { byte, sample, exact: self.src.exact(), table, landed: sample }));
         }
-        let Some((_, byte)) = self.src.seek_packet(0) else { return Ok(None) };
+        let Some((_, byte)) = self.src.seek_packet(0) else { return if self.src.fault() { Err(Error::Io) } else { Ok(None) } };
         self.skip = self.skip0;
         Ok(Some(SeekPoint { byte, sample: 0, exact: true, table, landed: 0 }))
     }

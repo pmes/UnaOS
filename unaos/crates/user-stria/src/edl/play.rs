@@ -306,14 +306,14 @@ impl Player {
         let Some(sm) = sm else {
             return Err(refuse(
                 alloc::format!("over-room need_kib=overflow room_kib={}", room / 1024),
-                alloc::format!("The edit needs more memory than can be counted; the room is {} KiB.", room / 1024),
+                String::from(crate::reader::NO_MEMORY_EDIT),
             ));
         };
         let need = sm.need;
         if let Err((need, room)) = budget::admit(need, room) {
             return Err(refuse(
                 alloc::format!("over-room need_kib={} room_kib={}", need / 1024, room / 1024),
-                alloc::format!("The edit needs {} KiB; the room is {} KiB.", need / 1024, room / 1024),
+                String::from(crate::reader::NO_MEMORY_EDIT),
             ));
         }
         // need <= room, and need = outside + core with core >= slack (slack is c + 3(c - raw) <= 4c <= core): no underflow
@@ -493,7 +493,7 @@ impl Player {
         let sm = sums(self.parts.files, &self.parts.vids, self.adm.runs, self.parts.prog, None);
         let need = enc.zip(sm.as_ref()).and_then(|(e, s)| budget::add(e, s.need)).unwrap_or(usize::MAX);
         if budget::admit(need, self.adm.room).is_err() {
-            return Err(alloc::format!("it needs {} KiB; the room is {} KiB", need / 1024, self.adm.room / 1024));
+            return Err(String::from("there is not enough free memory for it"));
         }
         let sm = sm.expect("need is a sum of it");
         self.lent_b = self.adm.room.saturating_sub(sm.outside).saturating_sub(sm.slack).saturating_sub(enc.unwrap_or(0));
@@ -709,7 +709,7 @@ impl Player {
                 self.rate = 1;
                 self.audio_stop();
                 self.now_t = self.end;
-                if self.reels.damaged.count() > 0 {
+                if self.reels.damaged.count() > 0 || self.reels.passed_over() {
                     self.say = Some(String::from(DAMAGED_WORDS));
                 }
                 let mut l = Line::new(b":: STRIA: edl end shown=");
