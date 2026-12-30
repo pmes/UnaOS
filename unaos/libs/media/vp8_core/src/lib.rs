@@ -82,10 +82,11 @@ impl From<Refused> for Error {
 
 impl Error {
     /// Whether the frame was refused for what it would take, not for what it says, and by which limit. (It rides in
-    /// [`Error::Malformed`] so that a caller's whole match still holds.)
+    /// [`Error::Malformed`], by its words, until pixel_core's whole match of this type may change: QUEUE
+    /// CODECSIZE-WEBP-BUDGET. Then it is a variant of its own, as in the other cores.)
     pub fn refusal(&self) -> Option<Refused> {
         match self {
-            Error::Malformed(s) => Refused::of(s),
+            Error::Malformed(s) => [Refused::Pixels, Refused::Bytes, Refused::Work, Refused::Memory, Refused::Stopped].into_iter().find(|r| r.words() == *s),
             Error::Truncated => None,
         }
     }
@@ -138,10 +139,10 @@ impl Yuv420 {
 }
 
 /// For pixel_core's `webp.rs` only, until it states its own room (QUEUE CODECSIZE-WEBP-BUDGET): the budget is one still of
-/// that crate's 2^26 pixels.
+/// that crate's 2^26 pixels, and four times its work.
 #[doc(hidden)]
 pub fn decode_key_frame_strict(data: &[u8]) -> Result<Yuv420> {
-    decode_key_frame_within(data, &Budget::new(2 << 26, 6 << 26, Budget::STILL_WORK))
+    decode_key_frame_within(data, &Budget::new(2 << 26, 6 << 26, 4 * picture_work(8192, 8192)))
 }
 
 /// CODECSIZE (SR10630): decode a single key frame (a WebP `VP8 ` chunk payload) to an owned I420 picture within `budget`,

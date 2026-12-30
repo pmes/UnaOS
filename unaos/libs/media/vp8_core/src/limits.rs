@@ -3,7 +3,6 @@
 //
 //! CODECSIZE (LEDGER SR10630, SR10635): VP8's own numbers for [`crate::budget`].
 
-
 /// The largest real use assumed: a film of 7,680 by 4,320 (five frame buffers and the records: 262 MB; a frame of
 /// 2 MB: 4 x 10^8 of work) and a WebP of 64 Mpx (one buffer). VP8 has no levels, so nothing else bounds a frame.
 ///
@@ -12,10 +11,12 @@ pub const fn picture_work(w: u32, h: u32) -> u64 {
     (w.div_ceil(16) as u64 * h.div_ceil(16) as u64) * (MB + FILTER) + w as u64 * h as u64 / 8 * IN
 }
 
-// Measured on the WebM in the tree at 48f9cd707 + SR10635, optimised: 2,000 to 2,300 ns a macroblock, filter and all.
-/// A macroblock of modes, residual and prediction.
+// Counts of basic steps (budget_core's unit), the dearest tools assumed; fixed, whatever a build does in a second.
+/// A macroblock's record cleared.
+pub(crate) const CLEAR: u64 = 16;
+/// A macroblock of modes, residual and prediction (384 samples, some five steps each).
 pub(crate) const MB: u64 = 2_000;
-/// A macroblock of loop filter.
+/// A macroblock of loop filter (two steps a sample).
 pub(crate) const FILTER: u64 = 800;
 /// A byte of the compressed frame.
 pub(crate) const IN: u64 = 16;

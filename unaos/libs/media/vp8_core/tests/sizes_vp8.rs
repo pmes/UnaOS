@@ -56,6 +56,6 @@ fn a_partition_that_runs_out_is_refused() {
 #[test]
 fn a_heap_that_is_full_is_an_answer() {
     within("a_heap_that_is_full_is_an_answer", 10, 32, || key(8_192, 8_192, 64), |b| {
-        assert_eq!(Decoder::with_budget(Budget::for_host_of(16 << 30)).decode(b).map(|_| ()), Err(vp8_core::Error::Malformed(vp8_core::budget::NO_MEMORY)));
+        assert_eq!(Decoder::with_budget(Budget::for_host_of(16 << 30)).decode(b).map(|_| ()), Err(vp8_core::Refused::Memory.into()));
     });
 }

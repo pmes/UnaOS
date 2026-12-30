@@ -26,7 +26,7 @@ fn a_frame_is_held_to_the_callers_bytes_and_pixels() {
 
 #[test]
 fn a_refused_frame_leaves_no_reference() {
-    let mut d = Decoder::with_budget(Budget::of_bytes(1 << 16));
+    let mut d = Decoder::with_budget(Budget::of_free(u64::MAX, 0, 1 << 16, 5 << 35));
     assert!(d.decode(&key(64, 64, 512)).is_ok());
     assert!(d.decode(&key(640, 480, 512)).unwrap_err().over_budget());
     assert_eq!((d.width(), d.held_bytes()), (0, 0));
@@ -40,8 +40,8 @@ fn a_still_and_its_rgba_are_held_to_one_budget() {
     let y = decode_key_frame_within(&b, &Budget::for_host_of(16 << 30)).unwrap();
     assert_eq!((y.y.len(), y.u.len(), y.v.len()), (64 * 48, 32 * 24, 32 * 24));
     let all = (64 * 48 * 4 + y.y.capacity() + y.u.capacity() + y.v.capacity()) as u64;
-    assert!(to_rgba_within(&y, &Budget::of_bytes(all - 1)).unwrap_err().over_budget());
-    assert_eq!(to_rgba_within(&y, &Budget::of_bytes(all)).unwrap(), vp8_core::yuv::to_rgba(&y));
+    assert!(to_rgba_within(&y, &Budget::of_free(u64::MAX, 0, all - 1, 5 << 35)).unwrap_err().over_budget());
+    assert_eq!(to_rgba_within(&y, &Budget::of_free(u64::MAX, 0, all, 5 << 35)).unwrap(), vp8_core::yuv::to_rgba(&y));
 }
 
 /// An inter frame of zeros over a 64 by 64 key frame: every macroblock is read, predicted and filtered from 260 bytes.
@@ -128,4 +128,14 @@ fn decoders_share_one_room() {
     drop(a);
     ROOM.store(whole, Relaxed);
     b.decode(&key(256, 256, 4096)).unwrap();
+}
+
+/// Whoever stops the decoder is answered within one step (budget_core's rule), whatever the picture's size: the widest a frame
+/// can be is 16,383.
+#[test]
+fn no_stretch_of_work_goes_unasked() {
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
+    d.decode(&key(16_383, 32, 4096)).unwrap();
+    let widest = d.widest_step();
+    assert!(widest > 0 && widest <= vp8_core::budget::STEP, "{widest}");
 }

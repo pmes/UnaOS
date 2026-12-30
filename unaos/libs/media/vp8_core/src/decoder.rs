@@ -313,7 +313,7 @@ impl Decoder {
     pub fn reset(&mut self) {
         let new = Decoder::with_budget(self.budget());
         self.meter = core::mem::replace(self, new).meter;
-        self.meter.held(0);
+        self.meter.release_to(0);
     }
 
     pub fn budget(&self) -> Budget {
@@ -359,13 +359,13 @@ impl Decoder {
     pub fn decode(&mut self, data: &[u8]) -> Result<Option<Picture<'_>>> {
         self.meter.begin()?;
         let r = self.frame(data);
-        self.meter.held(self.held_bytes());
+        self.meter.release_to(self.held_bytes());
         Ok(if r? { self.picture() } else { None })
     }
 
     /// One frame of the call going on: whether it is shown.
     fn frame(&mut self, data: &[u8]) -> Result<bool> {
-        self.meter.charge(data.len(), limits::IN)?;
+        self.meter.prepay(data.len(), limits::IN)?; // read all through the macroblocks, each a step
         let tag = parse_tag(data)?;
         let hdr_len = if tag.key_frame { 10 } else { 3 };
         if !tag.key_frame && self.last == NO_BUF {
@@ -445,8 +445,7 @@ impl Decoder {
         self.overran = bd.eof() || parts.iter().any(|p| p.eof());
         let r = r.and_then(|()| {
             if h.filter_level > 0 {
-                self.meter.charge(lf.len(), limits::FILTER)?;
-                self.loop_filter(&mut fb, h, &lf);
+                self.loop_filter(&mut fb, h, &lf)?;
             }
             Ok(())
         });
@@ -458,7 +457,7 @@ impl Decoder {
     /// Bytes held with `bufs` frame buffers of `cols x rows` macroblocks (at most 1,024 a side: 14-bit sizes).
     pub(crate) fn need(cols: usize, rows: usize, bufs: usize) -> u64 {
         let (mbs, info) = (cols * rows, (cols + 1) * (rows + 1) * size_of::<MbInfo>());
-        (mbs * (FrameBuffer::MB * bufs + 1 + size_of::<(u8, bool)>()) + info + cols * 9) as u64
+        (mbs * (FrameBuffer::MB * bufs + 1 + size_of::<(u8, bool)>()) + info + cols * 9 + 5 * size_of::<FrameBuffer>()) as u64
     }
 
     /// The buffers of a new frame size but the frame buffers, which [`Self::free_buffer`] makes. A refusal leaves the
@@ -469,8 +468,9 @@ impl Decoder {
         (self.width, self.height, self.mb_cols, self.mb_rows) = (0, 0, 0, 0);
         (self.last, self.golden, self.altref, self.shown) = (NO_BUF, NO_BUF, NO_BUF, NO_BUF);
         (self.bufs, self.segment_map, self.mbs, self.lf, self.above_ctx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        self.meter.release_to(0);
         self.meter.pixels((cols * rows * 256) as u64)?;
-        self.meter.bytes(Self::need(cols, rows, 1))?;
+        self.meter.hold_total(Self::need(cols, rows, 1))?;
         self.segment_map = self.meter.filled(cols * rows, 0)?;
         self.mbs = self.meter.filled((cols + 1) * (rows + 1), MbInfo::default())?;
         self.lf = self.meter.filled(cols * rows, (0, false))?;
@@ -487,15 +487,20 @@ impl Decoder {
         if let Some(i) = (0..self.bufs.len()).find(|i| !held.contains(i)) {
             return Ok(i);
         }
-        self.meter.bytes(Self::need(self.mb_cols, self.mb_rows, self.bufs.len() + 1))?;
+        self.meter.hold_total(Self::need(self.mb_cols, self.mb_rows, self.bufs.len() + 1))?;
         self.bufs.push(FrameBuffer::new(&self.meter, self.mb_cols, self.mb_rows)?);
         Ok(self.bufs.len() - 1)
+    }
+
+    /// The most units of work between two asks so far ([`crate::budget::STEP`]).
+    pub fn widest_step(&self) -> u64 {
+        self.meter.widest()
     }
 
     /// Bytes of picture buffers and macroblock records held now.
     pub fn held_bytes(&self) -> u64 {
         let planes: usize = self.bufs.iter().map(|b| b.y.data.capacity() + b.u.data.capacity() + b.v.data.capacity()).sum();
-        (planes + self.segment_map.capacity() + self.mbs.capacity() * size_of::<MbInfo>() + self.lf.capacity() * size_of::<(u8, bool)>() + self.above_ctx.capacity() * 9) as u64
+        (planes + self.segment_map.capacity() + self.mbs.capacity() * size_of::<MbInfo>() + self.lf.capacity() * size_of::<(u8, bool)>() + self.above_ctx.capacity() * 9 + self.bufs.capacity() * size_of::<FrameBuffer>()) as u64
     }
 
     /// The shown picture as owned planes, cropped in place: no second copy is taken.
@@ -689,10 +694,11 @@ impl Decoder {
         let (cols, rows) = (self.mb_cols, self.mb_rows);
         let ms = cols + 1;
         // Cleared for every frame, however short it is (C19).
-        self.meter.charge(self.mbs.len() * size_of::<MbInfo>() + self.above_ctx.len() * 9, 1)?;
         // The border entries (row -1, column -1) stay "intra, DC_PRED, zero motion".
-        for m in self.mbs.iter_mut() {
-            *m = MbInfo::default();
+        let clear = self.meter.steps(rows + 1, limits::CLEAR * ms as u64);
+        for (row, paid) in self.mbs.chunks_mut(ms).zip(clear) {
+            paid?;
+            row.fill(MbInfo::default());
         }
         self.above_ctx.fill([0; 9]);
         let bilinear = version != 0;
@@ -1177,9 +1183,10 @@ impl Decoder {
 
     /// §15: every macroblock in raster order — left edge, inner vertical edges, top edge, inner
     /// horizontal edges.
-    fn loop_filter(&self, fb: &mut FrameBuffer, h: &Header, lf: &[(u8, bool)]) {
+    fn loop_filter(&self, fb: &mut FrameBuffer, h: &Header, lf: &[(u8, bool)]) -> Result<()> {
         let mut cache = [None; 64];
-        for r in 0..self.mb_rows {
+        for r in self.meter.steps(self.mb_rows, self.mb_cols as u64 * limits::FILTER) {
+            let r = r?;
             for c in 0..self.mb_cols {
                 let (level, inner) = lf[r * self.mb_cols + c];
                 if level == 0 {
@@ -1236,6 +1243,7 @@ impl Decoder {
                 }
             }
         }
+        Ok(())
     }
 }
 
