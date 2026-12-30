@@ -46,10 +46,13 @@ struct CurPic {
     lists: [RefList; 2],
     /// HEVCCONF (SR321): the picture's decoded picture hash (a suffix SEI of its access unit), checked at its end.
     hash: Option<PictureHash>,
-    /// The first unit that failed since the picture began, other than one of its slices (such a one drops it at once): a picture that is not whole at its
-    /// end is dropped for it (SR10871).
+    /// The first unit that failed since the picture began, other than one of its slices (such a one drops it at once): what is said of the picture if it
+    /// is not whole at its end (SR10871).
     torn: Option<Error>,
 }
+
+/// Said of a picture that ended without all its blocks and without a unit that failed.
+const HOLE: &str = "a picture without all its slices";
 
 impl CurPic {
     /// Every coding tree block was decoded.
@@ -259,11 +262,13 @@ impl Decoder {
             self.settle();
             let l = self.take_lost();
             if let Err(e) = r {
-                return Err(lost.unwrap_or(e));
+                return first(lost, Some(e));
             }
-            lost = lost.or(l);
+            // A picture lost for want of work, or because the caller stopped, does not end the chunk here: the meter does. It refuses whatever is asked
+            // after that until the next call, so the next unit is refused before it is read, and that ends it.
+            lost = first(lost, l).err();
         }
-        lost.map_or(Ok(()), Err)
+        first(lost, None)
     }
 
     /// Decode one length-prefixed sample (one access unit, ISO/IEC 14496-15) and finish its picture.
@@ -288,10 +293,7 @@ impl Decoder {
         })?;
         self.end_access_unit();
         let lost = self.take_lost(); // told now or not at all: it is not the next sample's (SR10761)
-        match first_err.or(lost) {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
+        first(first_err, lost)
     }
 
     /// The current access unit is complete: finish its picture.
@@ -702,13 +704,14 @@ impl Decoder {
         sao_within(&self.dpb.meter, &mut cur.pic, &cur.geo, &cur.sps, &cur.pps)
     }
 
-    /// The picture under decoding has its last slice: it is filtered and stored. One that is not whole, and among whose units one failed, is dropped and
-    /// counted lost: which of its slices are missing nobody can say, and it would be shown, and referred to, with a hole. A picture that got all its
-    /// slices is kept, whatever came between them (SR10871).
+    /// The picture under decoding has its last slice: it is filtered and stored. One rule for every road here: a picture that has not all its blocks is
+    /// dropped and counted lost, whatever the cause (a slice that never came, an address that skips some, a parameter set among its slices): it would be
+    /// shown, and referred to, with a hole. What refers to it gets what a missing reference gets. One that has them all is kept, whatever came between
+    /// its slices (SR10871, SR10872).
     fn finish_picture(&mut self) {
-        if self.cur.as_ref().is_some_and(|c| c.torn.is_some() && !c.is_whole()) {
+        if let Some(c) = self.cur.take_if(|c| !c.is_whole()) {
             self.whole = false;
-            self.lost = self.cur.take().and_then(|c| c.torn);
+            self.lost = Some(c.torn.unwrap_or(Error::Invalid(HOLE)));
             return;
         }
         if self.whole && self.cur.is_some() && self.dpb.meter.prepay(0, 0) == Err(Refused::Work) {
@@ -732,6 +735,16 @@ impl Decoder {
     /// C.5.2.4 "bumping" until nothing waits for output.
     fn bump_all(&mut self) {
         self.dpb.bump_all(&mut self.out);
+    }
+}
+
+/// What a call answers of two things that went wrong in it, `a` before `b`: the first, but a refusal for work or a caller who stopped before all, for
+/// what follows was not read (SR10872).
+fn first(a: Option<Error>, b: Option<Error>) -> Result<()> {
+    let ends = |e: &Error| matches!(e.refusal(), Some(Refused::Work | Refused::Stopped));
+    match (a, b) {
+        (Some(a), Some(b)) => Err(if ends(&b) && !ends(&a) { b } else { a }),
+        (a, b) => a.or(b).map_or(Ok(()), Err),
     }
 }
 

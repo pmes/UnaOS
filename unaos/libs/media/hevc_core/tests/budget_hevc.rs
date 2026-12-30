@@ -100,8 +100,13 @@ fn the_frames_of_waiting_pictures_are_counted() {
         for poc in 0..15u32 {
             let neg = (1..=poc as i32).map(|k| (-k, true)).collect();
             let mut e = CabacEnc::new(common::slice_header(&common::SliceCfg { nal_type: 1, slice_type: 2, poc_lsb: poc, neg, ..Default::default() }), 0, 26);
-            e.split_cu(0, false);
-            e.dc_cu(1);
+            for k in 0..16 * 16 {
+                if k > 0 {
+                    e.terminate(0);
+                }
+                e.split_cu(0, false);
+                e.dc_cu_fmt(1, 3);
+            }
             s.extend(nal(1, &e.finish().out));
         }
         s
@@ -596,5 +601,99 @@ fn half_a_picture_with_a_broken_set_behind_it_is_dropped() {
         let mut d = new();
         assert_eq!(d.decode_annexb(&[&sets[..], &one, &two, &bad, &next].concat()), Err(e));
         assert_eq!(shown(&mut d), [0], "{kind}");
+    }
+}
+
+/// HEVCJOIN (SR10872): a picture that ends without all its blocks is not one, whatever the cause, and no unit need have failed.
+#[test]
+fn a_picture_with_a_hole_is_dropped() {
+    // `n` of the four blocks from `at` on
+    let slice = |poc_lsb, at: u32, n| {
+        let mut e = CabacEnc::new(common::slice_header(&common::SliceCfg { nal_type: 1, slice_type: 2, poc_lsb, segment: (at > 0).then_some((at, 2, None)), ..Default::default() }), 0, 26);
+        for k in 0..n {
+            e.split_cu(0, false);
+            e.dc_cu(1);
+            if k + 1 < n {
+                e.terminate(0);
+            }
+        }
+        nal(1, &e.finish().out)
+    };
+    let cfg = SpsCfg { width: 32, height: 32, log2_ctb: 4, log2_max_tb: 4, ..Default::default() };
+    let set = || pps(&PpsCfg { init_qp: 26, ..Default::default() });
+    let sets = [vps(false), sps(&cfg), set()].concat();
+    let host = Budget::for_host_of(64 << 20);
+    let hole = Err(Error::Invalid("a picture without all its slices"));
+    let shown = |d: &mut Decoder| {
+        d.flush();
+        d.take_frames().iter().map(|f| f.poc).collect::<Vec<_>>()
+    };
+    let next = slice(1, 0, 4);
+    for (what, units, answer, want) in [
+        ("all four", vec![slice(0, 0, 1), slice(0, 1, 1), slice(0, 2, 2), next.clone()], Ok(()), vec![0, 1]),
+        ("the middle slice is missing", vec![slice(0, 0, 1), slice(0, 2, 2), next.clone()], hole.clone(), vec![1]),
+        ("an address skips a block", vec![slice(0, 0, 2), slice(0, 3, 1), next.clone()], hole.clone(), vec![1]),
+        ("the last slice is missing, and a delimiter ends it", vec![slice(0, 0, 2), nal(35, &[0x50]), next.clone()], hole.clone(), vec![1]),
+        ("and an end of sequence", vec![slice(0, 0, 2), nal(36, &[]), next.clone()], hole.clone(), vec![1]),
+        ("a good video set among its slices", vec![slice(0, 0, 2), vps(false), slice(0, 2, 2)], hole.clone(), vec![]),
+        ("a good sequence set", vec![slice(0, 0, 2), sps(&cfg), slice(0, 2, 2)], hole.clone(), vec![]),
+        ("a good picture set ends nothing", vec![slice(0, 0, 2), set(), slice(0, 2, 2)], Ok(()), vec![0]),
+    ] {
+        let mut d = Decoder::new(host);
+        assert_eq!(d.decode_annexb(&[&sets[..], &units.concat()].concat()), answer, "{what}");
+        assert_eq!((shown(&mut d), d.take_lost()), (want, None), "{what}: told once");
+    }
+    // half a picture, and the stream, the access unit or the sample ends
+    let half = [&sets[..], &slice(0, 0, 2)].concat();
+    let mut d = Decoder::new(host);
+    assert_eq!(d.decode_annexb(&half), Ok(()));
+    assert_eq!((shown(&mut d), d.take_lost().map_or(Ok(()), Err)), (vec![], hole.clone()));
+    let mut d = Decoder::new(host);
+    assert_eq!(d.decode_annexb(&half), Ok(()));
+    d.end_access_unit();
+    assert_eq!((d.take_lost().map_or(Ok(()), Err), shown(&mut d)), (hole.clone(), vec![]));
+    let sample: Vec<u8> = hevc_core::nal::annexb_units(&half).iter().flat_map(|u| [&(u.len() as u32).to_be_bytes()[..], u].concat()).collect();
+    assert_eq!(Decoder::new(host).decode_sample(&sample), hole);
+    // a broken unit is the last of its chunk, and the other slice comes in the next one: all of it is there
+    let mut d = Decoder::new(host);
+    assert!(d.decode_annexb(&[&half[..], &nal(34, &[0x80])].concat()).is_err());
+    assert_eq!((d.decode_annexb(&slice(0, 2, 2)), shown(&mut d)), (Ok(()), vec![0]));
+    // the next picture's first slice is too long to read: that makes no whole picture of the half before it
+    let long = [&slice(1, 0, 4)[..], &[0x55; 1 << 20]].concat();
+    let mut d = Decoder::new(host);
+    d.decode_annexb(&half).unwrap();
+    d.set_budget(host.with_bytes(d.held_bytes() + (512 << 10)));
+    assert_eq!(d.decode_annexb(&long), Err(Error::Refused(Refused::Bytes)));
+    d.set_budget(host);
+    assert_eq!(shown(&mut d), [0i32; 0]);
+    // the first picture is lost, and after it the work runs out: the caller hears of the work
+    let two = [&half[..], &slice(1, 0, 4)].concat();
+    let mut d = Decoder::new(host);
+    assert_eq!(d.decode_annexb(&two), hole);
+    d.set_budget(host.with_work(d.work_done() + 100));
+    d.reset();
+    assert_eq!(d.decode_annexb(&[&two[..], &long].concat()), Err(Error::Refused(Refused::Work)));
+}
+
+/// A picture that refers to one that was dropped gets what a missing reference gets: it is made, and said to be.
+#[test]
+fn a_picture_behind_a_dropped_one_has_a_missing_reference() {
+    let cfg = SpsCfg { width: 32, height: 32, log2_ctb: 4, log2_max_tb: 4, ..Default::default() };
+    let sets = [vps(false), sps(&cfg), pps(&PpsCfg { init_qp: 26, deblocking_disabled: true, ..Default::default() })].concat();
+    let p = common::picture(&common::p_slice(1, vec![(-1, true)]), common::skip_picture);
+    for (blocks, made, shown) in [(4, vec![], vec![0, 1]), (3, vec![0], vec![1])] {
+        let mut e = CabacEnc::new(common::slice_header(&common::SliceCfg { nal_type: 1, slice_type: 2, deblocking_disabled: true, ..Default::default() }), 0, 26);
+        for k in 0..blocks {
+            e.split_cu(0, false);
+            e.dc_cu(1);
+            if k + 1 < blocks {
+                e.terminate(0);
+            }
+        }
+        let mut d = Decoder::new(Budget::for_host_of(64 << 20));
+        assert_eq!(d.decode_annexb(&[&sets[..], &nal(1, &e.finish().out), &p].concat()).is_ok(), made.is_empty());
+        d.flush();
+        assert_eq!(d.take_frames().iter().map(|f| f.poc).collect::<Vec<_>>(), shown);
+        assert_eq!(d.take_generated_refs(), made);
     }
 }
