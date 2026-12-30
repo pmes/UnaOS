@@ -55,7 +55,7 @@ pub fn service() {
     })).is_ok() {
         return;
     }
-    step(); // no worker core
+    step(); // no worker core, or its last job is not taken yet
     BUSY.store(false, Ordering::Release);
 }
 
@@ -73,6 +73,7 @@ fn step() -> bool {
         match crate::fs::unafs::with_unafs_read(|fs| fs.name_index_ready()) {
             Ok(Ok(true)) => {
                 serial_println!("[unafs] name-index ready (marked)");
+                STARTED.store(false, Ordering::Release); // the next login asks again: it would index the whole volume anew
                 OWED.store(false, Ordering::Release);
                 return false;
             }
@@ -84,6 +85,7 @@ fn step() -> bool {
             }
             Ok(Err(e)) => {
                 serial_println!("[unafs] name-index check FAILED err={:?}", e);
+                STARTED.store(false, Ordering::Release);
                 OWED.store(false, Ordering::Release);
                 return false;
             }
@@ -105,7 +107,7 @@ fn step() -> bool {
             let chunks = CHUNKS.fetch_add(1, Ordering::AcqRel) + 1;
             if done {
                 serial_println!("[unafs] name-index built names={} ms={} chunks={}", total, crate::arch::ms().saturating_sub(T0.load(Ordering::Acquire)), chunks);
-                STARTED.store(false, Ordering::Release); // the next login asks the volume again
+                STARTED.store(false, Ordering::Release);
                 OWED.store(false, Ordering::Release);
             }
             return !done;
