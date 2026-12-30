@@ -1,0 +1,42 @@
+== go-red f64 root truncated, not rounded: sqrt.rs '    m += d1 >> 63;' -> '' rc=101
+pow(0x0000000000000002, 0x3fe0000000000000): 0x1e66a09e667f3bcc, libm 0x1e66a09e667f3bcd
+pow(0x4024000000000000, 0x3fe0000000000000): 0x40094c583ada5b52, libm 0x40094c583ada5b53
+sqrt(1.0743980398119448e0 = 0x3ff130bbffbe0f9a): 0x3ff095a24d38b8f9, libm 0x3ff095a24d38b8fa
+sqrt(5e-324 = 0x0000000000000001): 0x1e6fffffffffffff, libm 0x1e60000000000000
+test f64_edges_and_every_exponent ... FAILED
+test pairs_edges_and_every_exponent ... FAILED
+test result: FAILED. 2 passed; 4 failed; 15 ignored; 0 measured; 0 filtered out; finished in 0.35s
+test used_audio_tables ... FAILED
+== go-red the large-angle reduction: rem_pio2_large.rs '(e0 - 3) / 24' -> 'e0 - 3 / 24' rc=101
+sinf(4.2246458e8 = 0x4dc97262): 0x11ee6219, libm 0xbea32b87
+test f32_every_exponent ... FAILED
+test f64_edges_and_every_exponent ... FAILED
+test result: FAILED. 4 passed; 2 failed; 15 ignored; 0 measured; 0 filtered out; finished in 0.39s
+== go-red one ulp in a sine coefficient: k_sin.rs 'S2: f64 = 8.33333333332248946124e-03' -> 'S2: f64 = 8.33333333332249120000e-03' rc=101
+error: test failed, to rerun pass `-p math_core --test against_libm`
+sin(-2.604380309825938e0 = 0xc004d5c5580863d8): 0xbfe06032db2e5653, libm 0xbfe06032db2e5652
+sin(1.0000000000000003e300 = 0x7e37e43c8800759e): 0xbfe45dffa43dd11a, libm 0xbfe45dffa43dd119
+sin(1.9634954084936208e1 = 0x4033a28c59d5433b): 0x3fe6a09e667f3bce, libm 0x3fe6a09e667f3bcd
+test f64_edges_and_every_exponent ... FAILED
+test result: FAILED. 3 passed; 3 failed; 15 ignored; 0 measured; 0 filtered out; finished in 0.32s
+test used_audio_tables ... FAILED
+test used_ranges_sampled ... FAILED
+== go-red round's half without its guard: round.rs '(0.5 - 0.25 * <$f>::EPSILON)' -> '(0.5 as $f)' rc=101
+error: test failed, to rerun pass `-p math_core --test against_libm`
+round(-4.990108778606621e15 = 0xc331ba7a3d23b01d): 0xc331ba7a3d23b01e, libm 0xc331ba7a3d23b01d
+round(4.9999999999999994e-1 = 0x3fdfffffffffffff): 0x3ff0000000000000, libm 0x0000000000000000
+roundf(8.412235e6 = 0x4b005c4b): 0x4b005c4c, libm 0x4b005c4b
+test f32_every_exponent ... FAILED
+test f64_edges_and_every_exponent ... FAILED
+test result: FAILED. 3 passed; 3 failed; 15 ignored; 0 measured; 0 filtered out; finished in 0.42s
+test used_ranges_sampled ... FAILED
+
+== two NaNs: libm 0.2.16 alone, eight builds; a = ..01, b = ..02, each function as f(a, b) then f(b, a)
+libm O0 lto=off: a=..01 b=..02  atan2 fff8000000000002 7ff8000000000001  pow 7ff8000000000001 fff8000000000002  hypot 7ff8000000000001 7ff8000000000001   powf 7fc00001 ffc00002 
+libm O0 lto=fat: a=..01 b=..02  atan2 fff8000000000002 7ff8000000000001  pow 7ff8000000000001 fff8000000000002  hypot 7ff8000000000001 7ff8000000000001   powf 7fc00001 ffc00002 
+libm O1 lto=off: a=..01 b=..02  atan2 7ff8000000000001 fff8000000000002  pow 7ff8000000000001 fff8000000000002  hypot 7ff8000000000001 7ff8000000000001   powf 7fc00001 ffc00002 
+libm O1 lto=fat: a=..01 b=..02  atan2 7ff8000000000001 fff8000000000002  pow 7ff8000000000001 fff8000000000002  hypot 7ff8000000000001 7ff8000000000001   powf 7fc00001 ffc00002 
+libm O2 lto=off: a=..01 b=..02  atan2 7ff8000000000001 fff8000000000002  pow 7ff8000000000001 fff8000000000002  hypot 7ff8000000000001 7ff8000000000001   powf 7fc00001 ffc00002 
+libm O2 lto=fat: a=..01 b=..02  atan2 7ff8000000000001 fff8000000000002  pow 7ff8000000000001 fff8000000000002  hypot 7ff8000000000001 7ff8000000000001   powf 7fc00001 ffc00002 
+libm O3 lto=off: a=..01 b=..02  atan2 7ff8000000000001 fff8000000000002  pow 7ff8000000000001 fff8000000000002  hypot 7ff8000000000001 7ff8000000000001   powf 7fc00001 ffc00002 
+libm O3 lto=fat: a=..01 b=..02  atan2 7ff8000000000001 fff8000000000002  pow 7ff8000000000001 fff8000000000002  hypot 7ff8000000000001 7ff8000000000001   powf 7fc00001 ffc00002 

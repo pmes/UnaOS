@@ -1,0 +1,12 @@
+[package]
+name="soft"
+version="0.1.0"
+edition="2024"
+[lib]
+crate-type=["staticlib"]
+[dependencies]
+libm={version="0.2",default-features=false}
+math_core={path="/home/user/exec/selfcut/unaos/libs/sys/math_core"}
+[profile.release]
+panic="abort"
+[workspace]

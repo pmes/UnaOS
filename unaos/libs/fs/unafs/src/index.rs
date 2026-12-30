@@ -289,12 +289,12 @@ pub fn ordered_scans(
         // Int tag: integer bounds widened outward (floor / ceil, saturating).
         let int_lo = lo.map(|v| match v {
             V::Int(i) => *i,
-            V::Float(f) => f64_to_i64_sat(libm::floor(*f)),
+            V::Float(f) => f64_to_i64_sat(math_core::floor(*f)),
             _ => i64::MIN,
         });
         let int_hi = hi.map(|v| match v {
             V::Int(i) => *i,
-            V::Float(f) => f64_to_i64_sat(libm::ceil(*f)),
+            V::Float(f) => f64_to_i64_sat(math_core::ceil(*f)),
             _ => i64::MAX,
         });
         // Float tag: bounds widened one step outward in total-order space so

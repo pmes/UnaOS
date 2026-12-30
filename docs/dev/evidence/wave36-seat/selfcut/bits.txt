@@ -1,0 +1,55 @@
+Each line: a long comparison of math_core with libm 0.2.16 that ended with no difference (release, this host).
+[dense_f64]
+sqrt: 67108864 equal
+sin: 67108864 equal
+cos: 67108864 equal
+sincos.0: 67108864 equal
+sincos.1: 67108864 equal
+tan: 67108864 equal
+exp: 67108864 equal
+exp2: 67108864 equal
+log: 67108864 equal
+log2: 67108864 equal
+log10: 67108864 equal
+atan: 67108864 equal
+acos: 67108864 equal
+floor: 67108864 equal
+ceil: 67108864 equal
+trunc: 67108864 equal
+round: 67108864 equal
+fabs: 67108864 equal
+pow(x,4/3): 67108864 equal
+pow(10,x): 67108864 equal
+pow: 50331648 pairs equal
+atan2: 50331648 pairs equal
+hypot: 50331648 pairs equal
+powf: 134217728 pairs equal
+the callers' ranges: 345680082 equal
+[sqrtf]
+sqrtf: all 4294967296 equal
+[sinf]
+sinf: all 4294967296 equal
+[cosf]
+cosf: all 4294967296 equal
+[expf]
+expf: all 4294967296 equal
+[exp2f]
+exp2f: all 4294967296 equal
+[log2f]
+log2f: all 4294967296 equal
+[cbrtf]
+cbrtf: all 4294967296 equal
+[floorf]
+floorf: all 4294967296 equal
+[ceilf]
+ceilf: all 4294967296 equal
+[roundf]
+roundf: all 4294967296 equal
+[fabsf]
+fabsf: all 4294967296 equal
+[powf_encode]
+powf(x,1/2.4): all 4294967296 equal
+[powf_decode]
+powf(x,2.4): all 4294967296 equal
+[powf_2_2]
+powf(x,2.2): all 4294967296 equal
