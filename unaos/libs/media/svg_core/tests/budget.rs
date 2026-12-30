@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! DOCSIZE (LEDGER SR10650-SR10654): what a picture uses is counted, and held to `Budget::PICTURE`, the kernel's. The
+//! DOCSIZE (LEDGER SR10650-SR10654): what a picture uses is counted, and held to the kernel's room, x86_64's and aarch64's. The
 //! memory is counted twice: by the crate, and by this binary's allocator, which the crate does not know of.
 
 #[path = "hostile/fixtures.rs"]
@@ -53,42 +53,38 @@ unsafe impl GlobalAlloc for Counted {
 #[global_allocator]
 static A: Counted = Counted;
 
+/// The most the kernel gives one picture: on aarch64, and on x86_64.
+const SMALL: Budget = Budget::of_bytes(16 << 20, Budget::PICTURE_WORK);
+const LARGE: Budget = Budget::of_bytes(128 << 20, Budget::PICTURE_WORK);
+
 fn dec(b: &[u8]) -> Option<DecodedImage> {
     let i = pixel_core::decode_first_frame(b).ok()?;
     Some(DecodedImage { width: i.width as usize, height: i.height as usize, rgba: i.rgba })
 }
 
-/// What the two halves of drawing `b` used, asserted against `budget`: the crate's count and the allocator's.
+/// What reading and drawing `b` used on ONE count, the file's own bytes on it, asserted against `budget`: the crate's
+/// count and the allocator's.
 fn held(name: &str, b: &[u8], budget: Budget, slack: usize) -> (Option<Stop>, Option<svg_core::Pixmap>) {
     let opts = Options { image_decoder: Some(dec), languages: vec!["en"], ..Options::default() };
-    let peak = |f: &mut dyn FnMut()| {
-        let before = LIVE.get();
-        PEAK.set(before);
-        f();
-        (PEAK.get() - before) as usize
-    };
-    let check = |what: &str, m: &Meter, peak: usize| {
-        let (work, mem, _) = m.used();
-        assert!(work <= budget.work && mem <= budget.mem, "{name}: {what} used {work} units, {mem} bytes");
-        assert!(peak <= budget.mem + slack, "{name}: {what} held {peak} bytes of the heap; counted {mem}, allowed {} and {slack}", budget.mem);
-    };
     let m = Meter::new(budget);
-    let mut svg = None;
-    let p = peak(&mut || svg = Svg::parse_with(b, &m).ok());
-    check("the parse", &m, p);
-    let Some(svg) = svg else { return (m.stopped(), None) };
-    let (w, h) = svg.size();
-    let m = Meter::new(budget);
-    let mut pix = None;
-    let p = peak(&mut || pix = svg.render_with(w, h, &opts, &m).ok());
-    check("the render", &m, p);
+    if !m.hold(b.len()) {
+        return (m.stopped(), None);
+    }
+    let before = LIVE.get();
+    PEAK.set(before);
+    let pix = Svg::parse_with(b, &m).ok().and_then(|s| s.render_with(s.size().0, s.size().1, &opts, &m).ok());
+    let peak = (PEAK.get() - before) as usize + b.len();
+    let (work, mem, _) = m.used();
+    assert!(work <= budget.work && mem <= budget.mem, "{name}: used {work} units, {mem} bytes");
+    assert!(peak <= budget.mem + slack, "{name}: held {peak} bytes of the heap; counted {mem}, allowed {} and {slack}", budget.mem);
     (m.stopped(), pix)
 }
 
 #[test]
 fn every_hostile_picture_stays_within_the_kernels_budget() {
     for (name, b) in hostile::cases() {
-        let (stop, _) = held(name, &b, Budget::PICTURE, 4 << 20);
+        // What small allocations and the lists of text take beside the count: over the kernel's 16 MiB it keeps as much free.
+        let stop = [SMALL, LARGE].map(|m| held(name, &b, m, 4 << 20).0);
         eprintln!("{name}: {} bytes, refused {stop:?}", b.len());
     }
 }
@@ -97,7 +93,7 @@ fn every_hostile_picture_stays_within_the_kernels_budget() {
 #[test]
 fn every_fixture_is_drawn_whole() {
     for (name, body) in fixtures::FIXTURES {
-        let (stop, pix) = held(name, &fixtures::picture(body), Budget::PICTURE, 1 << 20);
+        let (stop, pix) = held(name, &fixtures::picture(body), SMALL, 1 << 20);
         assert_eq!(stop, None, "{name}");
         // Text needs fonts, which no caller on the metal gives.
         assert!(*name == "text" || pix.unwrap().data.iter().any(|&v| v != 0), "{name} is blank");
@@ -109,15 +105,34 @@ fn every_fixture_is_drawn_whole() {
 fn what_was_drawn_stays() {
     let mut s = String::from("<rect width='20' height='150' fill='lime'/>");
     s += &"<rect x='50' width='150' height='150' fill='red'/>".repeat(4000);
-    let (stop, pix) = held("what_was_drawn_stays", &fixtures::picture(&s), Budget::PICTURE, 1 << 20);
+    let (stop, pix) = held("what_was_drawn_stays", &fixtures::picture(&s), SMALL, 1 << 20);
     assert_eq!(stop, Some(Stop::Work));
     let pix = pix.unwrap();
     assert_eq!(pix.data[..4], [0, 255, 0, 255]);
     // A raster of an absurd size is refused by itself: what comes after it is drawn.
     let s = "<rect width='9' height='9' style='filter:url(#f)' transform='matrix(1 1 1 1.0000001 0 0)'/><filter id='f'><feOffset/></filter><rect width='200' height='150' fill='lime'/>";
-    let (stop, pix) = held("absurd", &fixtures::picture(s), Budget::PICTURE, 1 << 20);
-    assert_eq!(stop, Some(Stop::Memory));
+    let (stop, pix) = held("absurd", &fixtures::picture(s), SMALL, 1 << 20);
+    assert_eq!(stop, Some(Stop::Pixels));
     assert_eq!(pix.unwrap().data[..4], [0, 255, 0, 255]);
+}
+
+/// The heap is asked, and not the figure alone: what others take from it meanwhile is not this picture's to have.
+#[test]
+fn a_heap_others_use_is_asked_again() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    static FREE: AtomicUsize = AtomicUsize::new(256 << 20);
+    let budget = Budget::of_live(|| FREE.load(Relaxed));
+    assert_eq!(budget.mem, if cfg!(target_arch = "aarch64") { 16 << 20 } else { 128 << 20 });
+    let b = fixtures::picture(fixtures::FIXTURES[0].1);
+    let s = Svg::parse_within(&b, &budget).unwrap();
+    assert!(s.render_within(200, 150, &Options::default(), &budget).is_ok());
+    let keep = budget.live.unwrap().keep;
+    FREE.store(keep + 100_000, Relaxed);
+    let m = Meter::new(budget);
+    assert!(s.render_with(200, 150, &Options::default(), &m).is_err() && m.stopped() == Some(Stop::Memory));
+    // Half of what is free, and never into what is kept.
+    assert_eq!(Budget::of_heap(keep).mem, 0);
+    assert_eq!(Budget::of_heap(keep + 5).mem, 5);
 }
 
 /// A region larger than the memory left is made in bands of rows, and is the same picture.
@@ -125,8 +140,8 @@ fn what_was_drawn_stays() {
 fn bands_are_the_same_picture() {
     let b = fixtures::picture(fixtures::FIXTURES[1].1);
     let s = Svg::parse(&b).unwrap();
-    let whole = s.render(800, 600, &Options::default()).unwrap();
-    let m = Meter::new(Budget { mem: 800 * 600 * 5 + 1_200_000, ..Budget::PICTURE });
+    let whole = s.render_within(800, 600, &Options::default(), &Budget::for_host()).unwrap();
+    let m = Meter::new(Budget { mem: 800 * 600 * 5 + 1_200_000, ..SMALL });
     let banded = s.render_with(800, 600, &Options::default(), &m).unwrap();
     assert_eq!(m.stopped(), None);
     let far = whole.data.iter().zip(&banded.data).filter(|(a, b)| a.abs_diff(**b) > 1).count();
@@ -145,8 +160,8 @@ fn a_kernel_threads_stack_is_enough() {
             eprintln!("{name}");
             let draw = move || {
                 // The decoder's own stack is not this crate's.
-                let Ok(s) = Svg::parse_within(&b, &Budget::PICTURE) else { return };
-                let _ = s.render_within(s.size().0, s.size().1, &Options::default(), &Budget::PICTURE);
+                let Ok(s) = Svg::parse_within(&b, &LARGE) else { return };
+                let _ = s.render_within(s.size().0, s.size().1, &Options::default(), &LARGE);
             };
             std::thread::Builder::new().stack_size(scale * (48 << 10)).spawn(draw).unwrap().join().unwrap();
         }
@@ -166,7 +181,7 @@ fn mutated_pictures_stay_within_the_budget() {
     let words: &[&str] = &[
         "9e30", "-1e-30", "0", "1e308", "-9e9", "NaN", "4294967296", "%", "url(#g)", "url(#m)", "url(#f)", "#s", "data:image/svg+xml,", "<use href='#g'/>", "<g opacity='.5'>", "</g>", ")(", "\u{e9}", "&#", "'", "/>",
     ];
-    let budget = Budget { work: 6_000_000, mem: 12 << 20, ..Budget::PICTURE };
+    let budget = Budget { work: 6_000_000, mem: 12 << 20, ..SMALL };
     let t = Instant::now();
     let mut n = 0;
     while n < 6000 && t.elapsed() < Duration::from_secs(60) {

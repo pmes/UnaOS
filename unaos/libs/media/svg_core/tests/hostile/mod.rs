@@ -123,6 +123,36 @@ pub fn cases() -> Vec<(&'static str, Vec<u8>)> {
         let ns: String = (0..30_000).map(|i| format!("xmlns:a{i}='u' ")).collect();
         svg(&format!("<g {ns}>{}</g>", "<a/>".repeat(200_000)))
     }));
+    v.push(("entities_declared", {
+        // Six mebibytes of declarations and nothing else.
+        let mut s = String::from("<!DOCTYPE svg [");
+        for i in 0..340_000 {
+            s += &format!("<!ENTITY {i:x} \"\">");
+        }
+        s += "]>";
+        let mut s = s.into_bytes();
+        s.extend(svg("<rect width='9' height='9'/>"));
+        s
+    }));
+    v.push(("one_long_entity", {
+        let mut s = format!("<!DOCTYPE svg [<!ENTITY e \"{}\">]>", "a".repeat(6 << 20)).into_bytes();
+        s.extend(svg("<rect id='&e;' width='9' height='9'/>"));
+        s
+    }));
+    v.push(("entities_of_entities", {
+        let mut s = String::from("<!DOCTYPE svg [<!ENTITY a0 \"<g/>\">");
+        for i in 1..8 {
+            s += &format!("<!ENTITY a{i} \"{}\">", format!("&a{};", i - 1).repeat(10));
+        }
+        s += "]>";
+        let mut s = s.into_bytes();
+        s.extend(svg("&a7;"));
+        s
+    }));
+    v.push(("undrawn_children", svg(&format!("<defs><g id='a' xmlns:x='u'>{}</g></defs>{}", "<x:b/>".repeat(60_000), "<use href='#a'/>".repeat(7_000)))));
+    v.push(("undrawn_children_of_a_clip", svg(&format!("<clipPath id='a' xmlns:x='u'>{}</clipPath>{}", "<x:b/>".repeat(60_000), "<rect width='9' height='9' clip-path='url(#a)'/>".repeat(7_000)))));
+    v.push(("languages", svg(&format!("<defs><g id='a' systemLanguage='{}'/></defs>{}", "x,".repeat(1_000_000), "<use href='#a'/>".repeat(20_000)))));
+    v.push(("a_path_for_every_node", svg(&format!("<style>path{{d:M0 0h9{}}}</style>{}", " ".repeat(1) + &"h1".repeat(500_000), "<path/>".repeat(40_000)))));
     v.push(("references_without_end", {
         let mut s = format!("<!DOCTYPE svg [<!ENTITY e \"{}\">]>", "&#".repeat(2_000_000)).into_bytes();
         s.extend(svg("<rect width='9' height='9'/>"));

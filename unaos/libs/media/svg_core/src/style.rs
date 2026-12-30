@@ -32,15 +32,18 @@ const CSS_ONLY_OK: &[&str] = &["font", "marker", "transform", "background-color"
 
 pub type Props = Vec<(String, String)>;
 
-fn set(p: &mut Props, n: &str, v: &str) {
+/// The value is a copy held on `m` ([`Meter::stopped`] when it does not fit); the one it takes the place of is let go.
+fn set(p: &mut Props, n: &str, v: &str, m: &Meter) {
+    let Some(v) = m.text(v) else { return };
     if let Some(e) = p.iter_mut().find(|e| e.0 == n) {
-        e.1 = v.to_string();
-    } else {
-        p.push((n.to_string(), v.to_string()));
+        m.free(e.1.len());
+        e.1 = v;
+    } else if m.hold(2 * core::mem::size_of::<(String, String)>() + n.len()) {
+        p.push((n.to_string(), v));
     }
 }
 
-fn apply_decl(p: &mut Props, d: &Declaration) {
+fn apply_decl(p: &mut Props, d: &Declaration, m: &Meter) {
     match d.name.as_str() {
         "font" => {
             // font: [style] [variant] [weight] size[/line-height] family
@@ -61,32 +64,27 @@ fn apply_decl(p: &mut Props, d: &Declaration) {
             }
             let Some((size, fam)) = rest.split_once(char::is_whitespace) else { return };
             let size = size.split('/').next().unwrap_or(size);
-            set(p, "font-style", style);
-            set(p, "font-weight", weight);
-            set(p, "font-size", size);
-            set(p, "font-family", fam.trim());
+            set(p, "font-style", style, m);
+            set(p, "font-weight", weight, m);
+            set(p, "font-size", size, m);
+            set(p, "font-family", fam.trim(), m);
         }
         "marker" => {
             for n in ["marker-start", "marker-mid", "marker-end"] {
-                set(p, n, &d.value);
+                set(p, n, &d.value, m);
             }
         }
         n => {
             if PRESENTATION.contains(&n) || CSS_ONLY_OK.contains(&n) {
-                set(p, n, &d.value);
+                set(p, n, &d.value, m);
             }
         }
     }
 }
 
-/// Resolve the cascade for every element; index = node id.
-pub fn cascade(doc: &Document) -> Vec<Props> {
-    cascade_in(doc, &Meter::new(crate::Budget::DEFAULT))
-}
-
-/// [`cascade`] within a budget. Every element is tried against every rule and copies the values it takes, so both the
+/// Resolve the cascade for every element, index = node id, within a budget. Every element is tried against every rule and copies the values it takes, so both the
 /// tries and the copies are paid for; past the budget ([`Meter::stopped`]) the styles are not whole.
-pub fn cascade_in(doc: &Document, m: &Meter) -> Vec<Props> {
+pub fn cascade(doc: &Document, m: &Meter) -> Vec<Props> {
     let mut sheet = Stylesheet::default();
     for (i, n) in doc.nodes.iter().enumerate() {
         if n.is_svg("style") {
@@ -96,15 +94,20 @@ pub fn cascade_in(doc: &Document, m: &Meter) -> Vec<Props> {
             }
             let mut text = String::new();
             for &c in &doc.nodes[i].children {
-                if let Some(t) = doc.nodes[c].text() {
-                    text.push_str(t);
+                if let Some(t) = doc.nodes[c].text()
+                    && !m.append(&mut text, t)
+                {
+                    return Vec::new();
                 }
             }
-            sheet.parse_into_in(&text, m);
+            sheet.parse_into(&text, m);
         }
     }
-    let mut rules: Vec<&css::Rule> = sheet.rules.iter().collect();
-    rules.sort_by(|a, b| a.selector.specificity.cmp(&b.selector.specificity).then(a.order.cmp(&b.order)));
+    let Some(mut rules) = m.list::<&css::Rule>(sheet.rules.len()) else { return Vec::new() };
+    rules.extend(sheet.rules.iter());
+    let mut matched: Vec<&css::Rule> = Vec::new();
+    // No two are equal: the order is part of what is compared. In place, so nothing is allocated for it.
+    rules.sort_unstable_by(|a, b| a.selector.specificity.cmp(&b.selector.specificity).then(a.order.cmp(&b.order)));
     let mut out = Vec::new();
     if !m.hold(doc.nodes.len().saturating_mul(core::mem::size_of::<Props>())) || m.got(out.try_reserve_exact(doc.nodes.len()).ok()).is_none() {
         return out;
@@ -120,38 +123,47 @@ pub fn cascade_in(doc: &Document, m: &Meter) -> Vec<Props> {
         }
         for a in &n.attrs {
             if a.ns == Ns::None && PRESENTATION.contains(&a.name.as_str()) {
-                set(&mut p, &a.name, a.value.trim());
+                set(&mut p, &a.name, a.value.trim(), m);
             }
             if a.ns == Ns::Xml && a.name == "space" {
-                set(&mut p, "xml:space", a.value.trim());
+                set(&mut p, "xml:space", a.value.trim(), m);
             }
         }
-        let matched: Vec<&css::Rule> = rules.iter().copied().filter(|r| r.selector.matches_in(doc, i, m)).collect();
+        matched.clear();
+        for r in rules.iter().copied() {
+            if r.selector.matches_in(doc, i, m) && m.grow(&mut matched, 1) {
+                matched.push(r);
+            }
+        }
         let style = n.attr("style").unwrap_or("");
         // Setting a property is a walk over those set so far (some 90 at most) and a copy of its value.
         let taken = matched.iter().flat_map(|r| r.decls.iter()).fold(0u64, |n, d| n + 250 + d.value.len() as u64 / 4);
-        if !m.spend_n(style.len(), 40) || !m.room(style.len().saturating_mul(16)) || !m.spend(taken) {
+        if !m.spend_n(style.len(), 40) || !m.spend(taken) {
             return out;
         }
-        let inline = css::parse_declarations(style);
+        let mark = m.held();
+        let Some(inline) = css::parse_declarations(style, m) else { return out };
+        // Let go with this element; what it gives the element is held as that is set.
+        let copied = m.held() - mark;
         for r in &matched {
             for d in r.decls.iter().filter(|d| !d.important) {
-                apply_decl(&mut p, d);
+                apply_decl(&mut p, d, m);
             }
         }
         for d in inline.iter().filter(|d| !d.important) {
-            apply_decl(&mut p, d);
+            apply_decl(&mut p, d, m);
         }
         for r in &matched {
             for d in r.decls.iter().filter(|d| d.important) {
-                apply_decl(&mut p, d);
+                apply_decl(&mut p, d, m);
             }
         }
         for d in inline.iter().filter(|d| d.important) {
-            apply_decl(&mut p, d);
+            apply_decl(&mut p, d, m);
         }
         let bytes: usize = p.iter().map(|e| e.0.len() + e.1.len() + 2 * core::mem::size_of::<(String, String)>()).sum();
-        if !m.hold(bytes) || !m.spend_n(bytes, 1) {
+        m.free(copied);
+        if !m.spend_n(bytes, 1) {
             return out;
         }
         out.push(p);
@@ -264,6 +276,7 @@ pub fn parse_length_list(s: &str) -> Option<Vec<Length>> {
         if i >= b.len() {
             break;
         }
+        out.try_reserve(1).ok()?;
         out.push(length_at(b, &mut i)?);
         if i < b.len() && !(b[i].is_ascii_whitespace() || b[i] == b',') {
             return None;
@@ -851,7 +864,7 @@ mod tests {
             <rect id="r" fill="yellow" stroke="black" style="fill: purple; stroke: white"/><rect id="s" fill="yellow"/></svg>"##,
         )
         .unwrap();
-        let p = cascade(&doc);
+        let p = cascade(&doc, &Meter::owned(crate::Budget::for_host()));
         let r = doc.by_id("r").unwrap();
         let s = doc.by_id("s").unwrap();
         assert_eq!(get(&p[r], "fill"), Some("purple"));
@@ -863,12 +876,13 @@ mod tests {
     fn computed_values() {
         let root = Style::default();
         let mut p: Props = Vec::new();
-        set(&mut p, "font-size", "2em");
-        set(&mut p, "fill", "url(#g) red");
-        set(&mut p, "color", "lime");
-        set(&mut p, "stroke", "currentColor");
-        set(&mut p, "opacity", "50%");
-        set(&mut p, "paint-order", "stroke");
+        let m = Meter::owned(crate::Budget::for_host());
+        set(&mut p, "font-size", "2em", &m);
+        set(&mut p, "fill", "url(#g) red", &m);
+        set(&mut p, "color", "lime", &m);
+        set(&mut p, "stroke", "currentColor", &m);
+        set(&mut p, "opacity", "50%", &m);
+        set(&mut p, "paint-order", "stroke", &m);
         let s = Style::compute(&root, &p);
         assert_eq!(s.font_size, 32.0);
         assert_eq!(s.fill, Paint::Url("g".into(), Some(alloc::boxed::Box::new(Paint::Color(Color::rgb(255, 0, 0))))));

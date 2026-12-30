@@ -3,7 +3,7 @@
 //! center parameterization (SVG 1.1 Appendix F.6.5, out-of-range radii corrected per F.6.6) and then to cubic
 //! Béziers, tight bounding boxes (curve extrema), and flattening to polylines.
 
-use crate::budget::{Budget, Meter, cost};
+use crate::budget::{Meter, cost};
 use crate::fmath::{acos, ceil, hypot, sin_cos, sqrt, tan};
 use alloc::vec::Vec;
 use core::f64::consts::PI;
@@ -164,6 +164,8 @@ pub fn number_list(s: &str) -> Option<Vec<f64>> {
         if i >= b.len() {
             break;
         }
+        // The caller has asked for its room; a list the heap cannot hold is not a list.
+        out.try_reserve(1).ok()?;
         out.push(number(b, &mut i)?);
         comma_wsp(b, &mut i);
     }
@@ -429,29 +431,30 @@ impl Path {
     }
 
     pub fn transform(&self, t: &Transform) -> Path {
+        let mut segs = Vec::with_capacity(self.segs.len());
+        self.transform_to(t, &mut segs);
+        Path { segs }
+    }
+
+    fn transform_to(&self, t: &Transform, to: &mut Vec<Seg>) {
         let m = |p: P| t.apply(p.0, p.1);
-        Path {
-            segs: self
-                .segs
-                .iter()
-                .map(|s| match *s {
-                    Seg::Move(p) => Seg::Move(m(p)),
-                    Seg::Line(p) => Seg::Line(m(p)),
-                    Seg::Quad(a, p) => Seg::Quad(m(a), m(p)),
-                    Seg::Cubic(a, b, p) => Seg::Cubic(m(a), m(b), m(p)),
-                    Seg::Close => Seg::Close,
-                })
-                .collect(),
-        }
+        to.extend(self.segs.iter().map(|s| match *s {
+            Seg::Move(p) => Seg::Move(m(p)),
+            Seg::Line(p) => Seg::Line(m(p)),
+            Seg::Quad(a, p) => Seg::Quad(m(a), m(p)),
+            Seg::Cubic(a, b, p) => Seg::Cubic(m(a), m(b), m(p)),
+            Seg::Close => Seg::Close,
+        }));
     }
 
     /// [`Path::transform`], counted and allocated fallibly.
     pub fn transform_in(&self, t: &Transform, m: &Meter) -> Option<Path> {
-        if !m.spend_n(self.segs.len(), 4) || !m.room(self.segs.len().saturating_mul(core::mem::size_of::<Seg>())) {
+        if !m.spend_n(self.segs.len(), 4) {
             return None;
         }
-        m.got(Vec::<Seg>::new().try_reserve_exact(self.segs.len()).ok())?;
-        Some(self.transform(t))
+        let mut segs = m.list(self.segs.len())?;
+        self.transform_to(t, &mut segs);
+        Some(Path { segs })
     }
 
     pub fn extend(&mut self, o: &Path) {
@@ -492,8 +495,9 @@ impl Path {
 
     /// Flatten to polylines: one `(points, closed)` per subpath, curves subdivided so the chord error stays
     /// below `tol` (in the path's own units).
+    #[cfg(test)]
     pub fn flatten(&self, tol: f64) -> Vec<(Vec<P>, bool)> {
-        self.flatten_in(tol, &Meter::new(Budget::DEFAULT)).unwrap_or_default()
+        self.flatten_in(tol, &Meter::owned(crate::Budget::for_host())).unwrap_or_default()
     }
 
     /// [`Path::flatten`] within a budget: a curve is at most 1000 points, and the points of the whole path are paid for
@@ -679,8 +683,9 @@ pub fn arc_to(path: &mut Path, p0: P, rx: f64, ry: f64, phi_deg: f64, large: boo
 }
 
 /// Path data (`d`). Parsing stops at the first error, keeping everything before it (SVG 2 §9.5.4).
+#[cfg(test)]
 pub fn parse_path(d: &str) -> Path {
-    parse_path_in(d, &Meter::new(Budget::DEFAULT))
+    parse_path_in(d, &Meter::owned(crate::Budget::for_host()))
 }
 
 /// [`parse_path`] within a budget. A segment of two letters is 56 bytes in memory: where they no longer fit, the path

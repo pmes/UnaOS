@@ -147,8 +147,9 @@ pub struct Svg {
 }
 
 impl Svg {
+    /// For pixel_core and layout_core until they state their room ([`Budget::unstated`]); no one else.
     pub fn parse(bytes: &[u8]) -> Result<Svg, Error> {
-        Self::parse_within(bytes, &Budget::DEFAULT)
+        Self::parse_within(bytes, &Budget::unstated())
     }
 
     /// [`Svg::parse`] within a budget of the caller's. A document past it is `Error::Xml(TooLarge)`: half a document has
@@ -166,7 +167,7 @@ impl Svg {
         if !doc.nodes[root].is_svg("svg") {
             return Err(Error::NotSvg);
         }
-        let props = style::cascade_in(&doc, m);
+        let props = style::cascade(&doc, m);
         whole(m)?;
         let n = &doc.nodes[root];
         let view_box = n.attr("viewBox").and_then(geom::parse_view_box).filter(|v| v.w > 0.0 && v.h > 0.0);
@@ -209,11 +210,8 @@ impl Svg {
 
     /// Render onto a new `w × h` premultiplied canvas. The viewBox (or, without one, the intrinsic size) is
     /// mapped onto the canvas with the root's `preserveAspectRatio`.
-    pub fn render(&self, w: u32, h: u32, opts: &Options) -> Result<Pixmap, Error> {
-        self.render_within(w, h, opts, &Budget::DEFAULT)
-    }
-
-    /// [`Svg::render`] within a budget of the caller's: past it nothing more is drawn, and what was drawn is returned.
+    ///
+    /// Within a budget of the caller's: past it nothing more is drawn, and what was drawn is returned.
     /// `BadSize` when the canvas alone does not fit.
     pub fn render_within(&self, w: u32, h: u32, opts: &Options, budget: &Budget) -> Result<Pixmap, Error> {
         self.render_with(w, h, opts, &Meter::new(*budget))
@@ -246,8 +244,8 @@ impl Svg {
         r.render_root(self.root, &ctx, canvas);
     }
 
-    /// Render to straight (non-premultiplied) RGBA bytes.
+    /// Render to straight (non-premultiplied) RGBA bytes. For pixel_core until it states its room ([`Budget::unstated`]).
     pub fn render_rgba(&self, w: u32, h: u32, opts: &Options) -> Result<Vec<u8>, Error> {
-        Ok(self.render(w, h, opts)?.into_straight())
+        Ok(self.render_within(w, h, opts, &Budget::unstated())?.into_straight())
     }
 }

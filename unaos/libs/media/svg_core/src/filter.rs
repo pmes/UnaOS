@@ -440,7 +440,7 @@ pub fn apply_css_filter(layer: &Pixmap, value: &str, cx: &CssFilterContext) -> O
     }
     let t = Transform::scale(cx.scale, cx.scale);
     // Out of the budget the layer stays as it was, like a filter that is not understood.
-    let m = Meter::new(Budget::DEFAULT);
+    let m = Meter::new(Budget::unstated());
     if !m.room(layer.data.len()) {
         return None;
     }
@@ -466,7 +466,8 @@ fn run_function(op: &FilterFn, wft: Transform, src: Kept<Pixmap>, m: &Rc<Meter>)
     let ok = match op {
         FilterFn::Blur(sd) => m.spend(blur_cost(src.w, src.h, fe::box_size(sd * kx), fe::box_size(sd * ky))),
         FilterFn::DropShadow { sd, .. } => m.spend(blur_cost(src.w, src.h, fe::box_size(sd * kx), fe::box_size(sd * ky))) && m.spend_n(n, cost::FE * 2),
-        FilterFn::Matrix(_) | FilterFn::Transfer(_) => m.spend_n(n, cost::FE),
+        FilterFn::Matrix(_) => m.spend_n(n, cost::FE),
+        FilterFn::Transfer(_) => m.spend(4 * cost::TABLE) && m.spend_n(n, cost::FE),
         FilterFn::Url(_) => true,
     };
     // The most any of them holds beside its input: the shadow, its offset and its colour.
@@ -515,7 +516,7 @@ fn reach(r: &Renderer, op: &FilterFn, bbox: Option<Rect>, k: f64) -> Option<f64>
             let obb = r.doc.nodes[f].attr("primitiveUnits").map(|v| v.trim() == "objectBoundingBox").unwrap_or(false);
             let u = if obb { bbox.map(|b| b.w.max(b.h)).unwrap_or(0.0) } else { 1.0 } * k;
             let mut total = 0.0;
-            for p in r.doc.elements(f) {
+            for p in r.kids(f) {
                 let nd = &r.doc.nodes[p];
                 if !r.m.spend(200 + nd.attrs.iter().map(|a| a.value.len() as u64).sum::<u64>().saturating_mul(cost::TEXT)) {
                     return Some(0.0);
@@ -671,7 +672,7 @@ fn run_filter(r: &mut Renderer, f: usize, bbox: Option<Rect>, ectx: &Ctx, ft: Tr
     let chain = filter_chain(r, f);
     let obb = chain_attr(r, &chain, "primitiveUnits").map(|v| v.trim() == "objectBoundingBox").unwrap_or(false);
     // The primitives: this filter's own children.
-    let prims: Vec<usize> = r.doc.elements(f).filter(|&c| {
+    let prims: Vec<usize> = r.kids(f).filter(|&c| {
         let nd = &r.doc.nodes[c];
         nd.is_svg_element() && nd.name().starts_with("fe")
     }).collect();
@@ -841,7 +842,7 @@ impl Run<'_, '_, '_> {
     fn primitive(&mut self, n: usize) -> Option<()> {
         // Its attributes and its children's are read here; an input's name is looked for among those given so far.
         let text = |k: usize| self.r.doc.nodes[k].attrs.iter().map(|a| a.value.len() as u64 + 5).sum::<u64>();
-        let read = self.r.doc.elements(n).fold(text(n), |t, k| t.saturating_add(text(k)).saturating_add(20 * self.names.len() as u64 + 20));
+        let read = self.r.kids(n).fold(text(n), |t, k| t.saturating_add(text(k)).saturating_add(20 * self.names.len() as u64 + 20));
         if !self.r.m.spend(cost::ELEMENT + 40 * self.names.len() as u64 + read.saturating_mul(cost::TEXT)) || !self.r.m.room(read.saturating_mul(16) as usize) {
             return None;
         }
@@ -919,7 +920,7 @@ impl Run<'_, '_, '_> {
                 self.push(n, img, linear, sub, px)?;
             }
             "feMerge" => {
-                let nodes: Vec<usize> = self.r.doc.elements(n).filter(|&k| self.r.doc.nodes[k].is_svg("feMergeNode")).collect();
+                let nodes: Vec<usize> = self.r.kids(n).filter(|&k| self.r.doc.nodes[k].is_svg("feMergeNode")).collect();
                 let ins: Vec<In> = nodes.iter().map(|&k| self.input_of(k, "in")).collect();
                 let sub = self.subregion(n, &ins, false);
                 let px = self.px_of(&sub);
@@ -999,7 +1000,7 @@ impl Run<'_, '_, '_> {
                 let px = self.px_of(&sub);
                 let (img, _, _) = self.image(ins[0], linear)?;
                 let mut fns = [TransferFn::Identity, TransferFn::Identity, TransferFn::Identity, TransferFn::Identity];
-                let kids: Vec<usize> = self.r.doc.elements(n).collect();
+                let kids: Vec<usize> = self.r.kids(n).collect();
                 for k in kids {
                     let kn = &self.r.doc.nodes[k];
                     let slot = match kn.name() {
@@ -1024,6 +1025,9 @@ impl Run<'_, '_, '_> {
                         },
                         _ => TransferFn::Identity,
                     };
+                }
+                if !self.r.m.spend(4 * cost::TABLE) {
+                    return None;
                 }
                 let t = [fns[0].table(), fns[1].table(), fns[2].table(), fns[3].table()];
                 self.pay(&px, cost::FE)?;
@@ -1110,7 +1114,7 @@ impl Run<'_, '_, '_> {
                     // baseFrequency is not scaled by primitiveUnits (Chromium); the seed is truncated (spec).
                     let octaves = octaves.min(32);
                     self.pay(&px, cost::FE + 4 * octaves as u64 * cost::NOISE)?;
-                    fe::turbulence(&mut img, &px, &map, seed as i64, fx, fy, octaves, fractal, tile);
+                    fe::turbulence(&mut img, &px, &map, seed as i64, fx, fy, octaves, fractal, tile, &self.r.m)?;
                 }
                 self.push(n, img, linear, sub, px)?;
             }
@@ -1209,7 +1213,7 @@ impl Run<'_, '_, '_> {
 
     fn lighting(&self, n: usize, name: &str, img: &Pixmap, px: &IRect, st: &style::Style, linear: bool) -> Option<Pixmap> {
         let r = &*self.r;
-        let light_node = r.doc.elements(n).find(|&k| matches!(r.doc.nodes[k].name(), "feDistantLight" | "fePointLight" | "feSpotLight"))?;
+        let light_node = r.kids(n).find(|&k| matches!(r.doc.nodes[k].name(), "feDistantLight" | "fePointLight" | "feSpotLight"))?;
         let ln = &r.doc.nodes[light_node];
         let na = |a: &str, d: f64| num_attr(r, light_node, a, d);
         // Positions: user space → working pixels; z scales by the mean of the axis scales.
@@ -1266,8 +1270,9 @@ impl Run<'_, '_, '_> {
     fn fe_image(&mut self, n: usize, sub: &Rect) -> Option<Pixmap> {
         let inv = self.ft.invert()?;
         let dst = sub.transform(&inv);
-        let href = self.r.doc.nodes[n].href()?.trim().to_string();
-        if !self.r.m.level() || !self.r.m.spend_n(href.len(), cost::TEXT) || !self.r.m.room(href.len().saturating_mul(3)) {
+        let doc = self.r.doc;
+        let href = doc.nodes[n].href()?.trim();
+        if !self.r.m.level() || !self.r.m.spend_n(href.len(), cost::TEXT) {
             return None;
         }
         let mut out = self.blank()?;
@@ -1291,9 +1296,10 @@ impl Run<'_, '_, '_> {
             return Some(out);
         }
         // A data: image (an external file is never fetched).
-        let (mime, data) = crate::image::parse_data_url(&href)?;
+        let (is_svg, data) = crate::image::parse_data_url(href, &self.r.m)?;
+        let data = self.r.m.keep(data, href.len())?;
         let par = self.r.doc.nodes[n].attr("preserveAspectRatio").map(parse_par).unwrap_or_default();
-        if mime.contains("svg") {
+        if is_svg {
             let m = self.r.m.clone();
             let mark = m.held();
             let svg = match crate::Svg::parse_with(&data, &m) {

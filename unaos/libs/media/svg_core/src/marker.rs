@@ -223,7 +223,7 @@ fn draw_marker(r: &mut Renderer, m: usize, v: &Vertex, is_start: bool, sw: f64, 
         r.depth_release();
         return;
     };
-    for k in doc.elements(m) {
+    for k in r.kids(m) {
         r.render(k, &cctx, &mut layer);
     }
     r.depth_release();

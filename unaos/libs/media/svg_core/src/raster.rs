@@ -6,9 +6,9 @@
 //! pixel. Nonzero coverage is `min(1, |a|)`; even-odd folds it, `a mod 2` reflected about 1 — the rule
 //! FreeType's gray rasterizer uses. Curves are flattened here in device space to 1/20 px.
 
-use crate::budget::{Budget, Meter, cost, zeroed};
+use crate::budget::{Meter, cost, zeroed};
 use crate::fmath::{ceil, floor};
-use crate::geom::{Path, Rect};
+use crate::geom::Path;
 use crate::paint::Shader;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -201,43 +201,28 @@ impl Mask {
             }
         }
     }
-    /// Keep only the inside of an axis-aligned device rectangle (anti-aliased edges).
-    pub fn clip_rect(&mut self, r: &Rect) {
-        let mut p = Path::new();
-        p.move_to(r.x, r.y);
-        p.line_to(r.right(), r.y);
-        p.line_to(r.right(), r.bottom());
-        p.line_to(r.x, r.bottom());
-        p.close();
-        let mut m = Mask::new(self.w, self.h, 0);
-        if let Some(c) = fill_coverage(&p, FillRule::NonZero, self.w, self.h, true) {
-            m.union_coverage(&c);
-        }
-        self.multiply(&m);
-    }
 }
 
-/// Rasterize a device-space path to coverage, clipped to the `w × h` canvas. `None` if nothing is covered.
+#[cfg(test)]
 pub fn fill_coverage(path: &Path, rule: FillRule, w: usize, h: usize, aa: bool) -> Option<Coverage> {
-    fill_coverage_in(path, rule, w, h, aa, &Meter::new(Budget::DEFAULT))
+    fill_coverage_in(path, rule, w, h, aa, &Meter::owned(crate::Budget::for_host()))
 }
 
-/// [`fill_coverage`] within a budget: `None` also when it runs out.
+/// Rasterize a device-space path to coverage, clipped to the `w × h` canvas. `None` if nothing is covered, and when the
+/// budget runs out.
 pub fn fill_coverage_in(path: &Path, rule: FillRule, w: usize, h: usize, aa: bool, m: &Meter) -> Option<Coverage> {
     fill_polys_in(&path.flatten_in(FLATTEN_TOL, m)?, rule, w, h, aa, false, m)
 }
 
+#[cfg(test)]
 pub fn fill_polys(polys: &[(Vec<(f64, f64)>, bool)], rule: FillRule, w: usize, h: usize, aa: bool) -> Option<Coverage> {
-    fill_polys_mode(polys, rule, w, h, aa, false)
+    fill_polys_in(polys, rule, w, h, aa, false, &Meter::owned(crate::Budget::for_host()))
 }
 
-/// [`fill_polys`] with font_core's Skia-analytic-AA mode (edge y snapped to quarter pixels), which is how
+/// Polygons to coverage. `skia_aaa`: font_core's Skia-analytic-AA mode (edge y snapped to quarter pixels), which is how
 /// Chromium rasterizes glyph masks.
-pub fn fill_polys_mode(polys: &[(Vec<(f64, f64)>, bool)], rule: FillRule, w: usize, h: usize, aa: bool, skia_aaa: bool) -> Option<Coverage> {
-    fill_polys_in(polys, rule, w, h, aa, skia_aaa, &Meter::new(Budget::DEFAULT))
-}
-
-/// [`fill_polys_mode`] within a budget. An edge costs the rows and columns of the region it crosses, so a zigzag of a few
+///
+/// Within a budget. An edge costs the rows and columns of the region it crosses, so a zigzag of a few
 /// letters a stroke is paid for before it is walked; a region that cannot be paid for whole is not drawn at all (half the
 /// edges of an outline cover the wrong pixels).
 pub fn fill_polys_in(polys: &[(Vec<(f64, f64)>, bool)], rule: FillRule, w: usize, h: usize, aa: bool, skia_aaa: bool, m: &Meter) -> Option<Coverage> {
@@ -280,7 +265,8 @@ pub fn fill_polys_in(polys: &[(Vec<(f64, f64)>, bool)], rule: FillRule, w: usize
     // font_core's rasterizer takes two buffers of f32, one of them two columns wider, and takes them infallibly, so the
     // heap is asked first. Where the whole region does not fit, it is made in bands of rows.
     let line = (cw + 2).checked_mul(8)?;
-    let fits = (m.spare().saturating_sub(own) / line).min(ch);
+    // A band is no more than font_core's rasterizer takes, 2^26 pixels (exec-fontsize, SR10610).
+    let fits = (m.spare().saturating_sub(own) / line).min(ch).min((1 << 26) / cw);
     if fits == 0 || fits.saturating_mul(16) < ch {
         m.room(usize::MAX);
         return None;

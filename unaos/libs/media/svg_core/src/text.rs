@@ -54,11 +54,12 @@ struct Collector<'r, 'a> {
 
 impl Collector<'_, '_> {
     fn lens(&self, node: usize, a: &str, axis: Axis, st: &Style) -> Vec<f64> {
-        self.r.doc.nodes[node]
-            .attr(a)
-            .and_then(parse_length_list)
-            .map(|v| v.into_iter().map(|l| self.r.len(l, axis, self.ctx, st)).collect())
-            .unwrap_or_default()
+        let m = &self.r.m;
+        // A number is two bytes at least, and is held twice for a moment. Its text was paid for with the element's style.
+        let Some(v) = self.r.doc.nodes[node].attr(a).filter(|v| m.room(v.len().saturating_mul(24))).and_then(parse_length_list) else { return Vec::new() };
+        let Some(mut out) = m.list(v.len()) else { return Vec::new() };
+        out.extend(v.into_iter().map(|l| self.r.len(l, axis, self.ctx, st)));
+        out
     }
 
     fn push_char(&mut self, c: char, style: usize, decor: u8, decor_style: usize, bshift: f64) {
@@ -111,7 +112,7 @@ impl Collector<'_, '_> {
             ys: self.lens(node, "y", Axis::Y, &st),
             dxs: self.lens(node, "dx", Axis::X, &st),
             dys: self.lens(node, "dy", Axis::Y, &st),
-            rots: n.attr("rotate").and_then(crate::geom::number_list).unwrap_or_default(),
+            rots: n.attr("rotate").filter(|v| self.r.m.room(v.len().saturating_mul(12))).and_then(crate::geom::number_list).unwrap_or_default(),
             count: 0,
         };
         self.frames.push(frame);
@@ -287,8 +288,9 @@ pub fn layout(r: &Renderer, node: usize, ctx: &Ctx, parent: &Style) -> Option<La
         return Some(Layout { styles, nodes, parents, runs: Vec::new(), bbox: None });
     }
     // Font face per character (with fallback).
-    let mut faces = Vec::with_capacity(chars.len());
-    let mut primary_cache: Vec<Option<usize>> = alloc::vec![None; styles.len()];
+    let mut faces = r.m.list(chars.len())?;
+    let mut primary_cache: Vec<Option<usize>> = r.m.list(styles.len())?;
+    primary_cache.resize(styles.len(), None);
     for ch in &chars {
         let st = &styles[ch.style];
         let p = match primary_cache[ch.style] {
@@ -378,6 +380,9 @@ pub fn layout(r: &Renderer, node: usize, ctx: &Ctx, parent: &Style) -> Option<La
                     adv += st0.word_spacing;
                 }
             }
+            if !r.m.grow(&mut placed, 1) {
+                return None;
+            }
             placed.push(Placed { ch: ci, face: faces[i], glyph: g.glyph, x: px + g.x_offset as f64 * scale, y: py - g.y_offset as f64 * scale + bo, advance: adv, chunk });
             px += adv;
         }
@@ -385,10 +390,11 @@ pub fn layout(r: &Renderer, node: usize, ctx: &Ctx, parent: &Style) -> Option<La
     }
     // text-anchor per chunk.
     let nchunks = chunk + 1;
-    let mut chunk_end = alloc::vec![0.0f64; nchunks];
-    let mut chunk_begin = alloc::vec![f64::INFINITY; nchunks];
-    let mut chunk_anchor = alloc::vec![Anchor::Start; nchunks];
-    let mut seen = alloc::vec![false; nchunks];
+    let (mut chunk_end, mut chunk_begin, mut chunk_anchor, mut seen) = (r.m.list(nchunks)?, r.m.list(nchunks)?, r.m.list(nchunks)?, r.m.list(nchunks)?);
+    chunk_end.resize(nchunks, 0.0f64);
+    chunk_begin.resize(nchunks, f64::INFINITY);
+    chunk_anchor.resize(nchunks, Anchor::Start);
+    seen.resize(nchunks, false);
     for p in &placed {
         let c = p.chunk;
         if !seen[c] {

@@ -7,6 +7,7 @@
 
 use crate::budget::{Budget, Meter};
 use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -110,6 +111,10 @@ const MAX_DEPTH: usize = 256;
 const MAX_ENTITY_DEPTH: usize = 8;
 const MAX_EXPANSION: usize = 4 << 20;
 const MAX_NODES: usize = 1 << 20;
+/// Entities declared; HTML's own set is 253.
+const MAX_ENTITIES: usize = 4096;
+/// Entity text may be this many times the file (and 64 KiB): Illustrator's namespaces are read once each.
+const MAX_FACTOR: usize = 8;
 
 struct Parser<'m> {
     m: &'m Meter,
@@ -117,13 +122,15 @@ struct Parser<'m> {
     stack: Vec<usize>,
     /// Namespace bindings in scope: (prefix, uri, depth-of-stack when bound).
     bindings: Vec<(String, String, usize)>,
-    entities: BTreeMap<String, String>,
+    entities: BTreeMap<String, Rc<String>>,
+    /// Entity text read so far, at every level it was read at, and the most there may be.
+    most: usize,
     expanded: usize, qnames: bool, // VUGPHOTOCROPMETAXMP (SR631): `qnames` set by `Document::parse_qualified` alone
 }
 
 impl Document {
     pub fn parse(bytes: &[u8]) -> Result<Document, Error> { Self::parse_with(bytes, false) } // VUGPHOTOCROPMETAXMP (SR631): the default parse, unchanged
-    fn parse_with(bytes: &[u8], qnames: bool) -> Result<Document, Error> { Self::parse_in(bytes, qnames, &Meter::new(Budget::XML)) }
+    fn parse_with(bytes: &[u8], qnames: bool) -> Result<Document, Error> { Self::parse_in(bytes, qnames, &Meter::owned(Budget { mem: Budget::unstated().mem.max(if cfg!(target_os = "none") { 0 } else { 1 << 30 }), work: 1 << 34, ..Budget::unstated() })) }
     /// [`Document::parse`] within a budget (`TooLarge` past it): the bytes read, the nodes and attributes made (a
     /// four-byte `<a/>` is some 300 bytes in memory), and the namespace bindings and attribute names searched.
     pub fn parse_in(bytes: &[u8], qnames: bool, m: &Meter) -> Result<Document, Error> {
@@ -141,16 +148,19 @@ impl Document {
                 ("xlink".to_string(), NS_XLINK.to_string(), 0)
             ],
             entities: BTreeMap::new(),
+            most: bytes.len().saturating_mul(MAX_FACTOR).saturating_add(64 << 10).min(MAX_EXPANSION).min(m.budget.mem / 4),
             expanded: 0, qnames, // VUGPHOTOCROPMETAXMP (SR631)
         };
         p.content(s, 0)?;
         let mut ids = BTreeMap::new();
         for (i, n) in p.nodes.iter().enumerate() {
             if let Some(id) = n.attr("id") {
-                if !m.spend_n(id.len(), 40) || !m.hold(id.len() + 64) {
+                if !m.spend_n(id.len(), 40) || !m.hold(64) {
                     return Err(Error::TooLarge);
                 }
-                ids.entry(id.to_string()).or_insert(i);
+                if !ids.contains_key(id) {
+                    ids.insert(m.text(id).ok_or(Error::TooLarge)?, i);
+                }
             }
         }
         Ok(Document { nodes: p.nodes, ids })
@@ -191,27 +201,43 @@ impl Parser<'_> {
 
     /// A node of `n` more bytes; `TooLarge` past the budget.
     fn node(&mut self, n: usize) -> Result<(), Error> {
-        let ok = self.m.spend(300) && self.m.hold(core::mem::size_of::<Node>() + n) && self.m.grow(&mut self.nodes, 1);
+        let (m, cur) = (self.m, self.cur());
+        let ok = m.spend(300) && m.hold(core::mem::size_of::<Node>() + 16 + n) && m.grow(&mut self.nodes, 1) && m.grow(&mut self.nodes[cur].children, 1);
         if ok { Ok(()) } else { Err(Error::TooLarge) }
+    }
+
+    fn text(&self, t: &str) -> Result<String, Error> {
+        self.m.text(t).ok_or(Error::TooLarge)
+    }
+
+    /// The entity's text, counted for being read once more: at every level, so what entities in entities come to is held
+    /// to a few times the file, however they are nested (SR10662).
+    fn entity(&mut self, name: &str) -> Result<Rc<String>, Error> {
+        if !self.m.spend_n(name.len(), 4) {
+            return Err(Error::TooLarge);
+        }
+        let v = self.entities.get(name).cloned().ok_or(Error::Malformed("undeclared entity"))?;
+        self.expanded += v.len() + 16;
+        if self.expanded > self.most || !self.m.spend_n(v.len() + 16, 8) {
+            return Err(Error::TooLarge);
+        }
+        Ok(v)
     }
 
     fn push_text(&mut self, t: &str) -> Result<(), Error> {
         if t.is_empty() {
             return Ok(());
         }
-        if !self.m.hold(t.len()) {
-            return Err(Error::TooLarge);
-        }
         let cur = self.cur();
         if let Some(&last) = self.nodes[cur].children.last() {
             if let Kind::Text(s) = &mut self.nodes[last].kind {
-                s.push_str(t);
-                return Ok(());
+                return if self.m.append(s, t) && self.m.hold(t.len()) { Ok(()) } else { Err(Error::TooLarge) };
             }
         }
         self.node(32)?;
         let id = self.nodes.len();
-        self.nodes.push(Node { kind: Kind::Text(t.to_string()), attrs: Vec::new(), children: Vec::new(), parent: Some(cur) });
+        let t = self.text(t)?;
+        self.nodes.push(Node { kind: Kind::Text(t), attrs: Vec::new(), children: Vec::new(), parent: Some(cur) });
         self.nodes[cur].children.push(id);
         Ok(())
     }
@@ -244,14 +270,9 @@ impl Parser<'_> {
                     if self.stack.len() > 1 {
                         self.push_text(t)?;
                     }
-                } else if let Some(v) = self.entities.get(name).cloned() {
-                    self.expanded += v.len();
-                    if self.expanded > MAX_EXPANSION || !self.m.spend_n(v.len(), 8) {
-                        return Err(Error::TooLarge);
-                    }
-                    self.content(&v, edepth + 1)?;
                 } else {
-                    return Err(Error::Malformed("undeclared entity"));
+                    let v = self.entity(name)?;
+                    self.content(&v, edepth + 1)?;
                 }
                 continue;
             }
@@ -373,8 +394,15 @@ impl Parser<'_> {
                 let e = rest[j..].find('>').ok_or(Error::Malformed("unterminated ENTITY"))?;
                 if let (false, Some(v)) = (param, value) {
                     // Character references in an entity value are expanded at declaration (§4.5).
-                    let v = expand_char_refs(v);
-                    self.entities.entry(name.to_string()).or_insert(v);
+                    if self.entities.len() >= MAX_ENTITIES || !self.m.spend(400) || !self.m.spend_n(name.len(), 40) || !self.m.hold(160) {
+                        return Err(Error::TooLarge);
+                    }
+                    // The first declaration of a name is the one that counts.
+                    if !self.entities.contains_key(name) {
+                        let v = self.m.string(v.len()).map(|to| expand_char_refs(v, to)).filter(|v| self.m.hold(v.capacity())).ok_or(Error::TooLarge)?;
+                        let name = self.text(name)?;
+                        self.entities.insert(name, Rc::new(v));
+                    }
                 }
                 i += j + e + 1;
             } else if rest.starts_with("<!") || rest.starts_with("<?") {
@@ -414,7 +442,7 @@ impl Parser<'_> {
         if qname.is_empty() {
             return Err(Error::Malformed("bad start tag"));
         }
-        let mut raw_attrs: Vec<(String, String)> = Vec::new();
+        let (mut raw_attrs, mut names) = (Vec::<(String, String)>::new(), qname.len());
         let self_closing;
         loop {
             while i < b.len() && b[i].is_ascii_whitespace() {
@@ -463,13 +491,13 @@ impl Parser<'_> {
             i += e + 2;
             let v = self.attr_value(raw, 0)?;
             // Looking for a double is a walk over those so far.
-            if !self.m.spend_n(raw_attrs.len() + 4, 6) || !self.m.hold(aname.len() + v.len() + core::mem::size_of::<Attr>()) {
+            if !self.m.spend_n(raw_attrs.len() + 4, 6 + aname.len() as u64 / 16) || !self.m.hold(v.len() + core::mem::size_of::<Attr>()) || !self.m.grow(&mut raw_attrs, 1) {
                 return Err(Error::TooLarge);
             }
             if raw_attrs.iter().any(|(n, _)| n == aname) {
                 return Err(Error::Malformed("duplicate attribute"));
             }
-            raw_attrs.push((aname.to_string(), v));
+            raw_attrs.push((self.text(aname)?, v)); names += aname.len();
         }
         if self.stack.len() > MAX_DEPTH {
             return Err(Error::TooDeep);
@@ -481,16 +509,16 @@ impl Parser<'_> {
             return Err(Error::Malformed("more than one root element"));
         }
         self.node(qname.len() * 2 + core::mem::size_of::<Attr>() + 80)?;
-        if !self.m.spend_n(self.bindings.len().saturating_mul(1 + raw_attrs.len()), 6) {
+        if !self.m.spend_n(self.bindings.len().saturating_mul(1 + raw_attrs.len() + names / 16), 6) || !self.m.grow(&mut self.bindings, raw_attrs.len()) {
             return Err(Error::TooLarge);
         }
         // Namespace declarations first (they scope this element too).
         let depth = self.stack.len() + 1;
         for (n, v) in &raw_attrs {
             if n == "xmlns" {
-                self.bindings.push((String::new(), v.clone(), depth));
+                self.bindings.push((String::new(), self.m.text(v).ok_or(Error::TooLarge)?, depth));
             } else if let Some(p) = n.strip_prefix("xmlns:") {
-                self.bindings.push((p.to_string(), v.clone(), depth));
+                self.bindings.push((self.m.text(p).ok_or(Error::TooLarge)?, self.m.text(v).ok_or(Error::TooLarge)?, depth));
             }
         }
         let resolve = |bindings: &[(String, String, usize)], prefix: &str| -> Option<Ns> {
@@ -500,21 +528,21 @@ impl Parser<'_> {
             Some((p, l)) => (resolve(&self.bindings, p).ok_or(Error::Malformed("unbound prefix"))?, l),
             None => (resolve(&self.bindings, "").unwrap_or(Ns::None), qname),
         };
-        let mut attrs = Vec::with_capacity(raw_attrs.len() + 1); let qnames = self.qnames; // VUGPHOTOCROPMETAXMP (SR631)
+        let mut attrs = self.m.list(raw_attrs.len() + 1).ok_or(Error::TooLarge)?; let qnames = self.qnames; // VUGPHOTOCROPMETAXMP (SR631)
         for (n, v) in raw_attrs {
             if n == "xmlns" || n.starts_with("xmlns:") {
                 continue;
             }
             let (ans, an) = match n.split_once(':') {
-                Some((p, l)) => { let ns = resolve(&self.bindings, p).unwrap_or(Ns::Other); let an = if qnames && ns == Ns::Other { n.clone() } else { l.to_string() }; (ns, an) } // VUGPHOTOCROPMETAXMP (SR631): a qualified parse names a foreign attribute by its qname
+                Some((p, l)) => { let ns = resolve(&self.bindings, p).unwrap_or(Ns::Other); let an = if qnames && ns == Ns::Other { n } else { self.text(l)? }; (ns, an) } // VUGPHOTOCROPMETAXMP (SR631): a qualified parse names a foreign attribute by its qname
                 None => (Ns::None, n),
             };
             attrs.push(Attr { ns: ans, name: an, value: v });
         }
-        attrs.push(Attr { ns: Ns::Other, name: "\u{0}qname".to_string(), value: qname.to_string() });
+        attrs.push(Attr { ns: Ns::Other, name: "\u{0}qname".to_string(), value: self.text(qname)? });
         let parent = self.cur();
         let id = self.nodes.len();
-        self.nodes.push(Node { kind: Kind::Element { ns: ens, name: lname.to_string() }, attrs, children: Vec::new(), parent: Some(parent) });
+        self.nodes.push(Node { kind: Kind::Element { ns: ens, name: self.text(lname)? }, attrs, children: Vec::new(), parent: Some(parent) });
         self.nodes[parent].children.push(id);
         self.stack.push(id);
         if self_closing {
@@ -527,7 +555,8 @@ impl Parser<'_> {
         if edepth > MAX_ENTITY_DEPTH {
             return Err(Error::TooDeep);
         }
-        let mut out = String::with_capacity(raw.len());
+        // What a reference stands for is shorter than the reference, but for an entity's text, which is asked for by itself.
+        let mut out = self.m.string(raw.len()).ok_or(Error::TooLarge)?;
         let mut i = 0;
         let b = raw.as_bytes();
         while i < b.len() {
@@ -539,15 +568,12 @@ impl Parser<'_> {
                     out.push(ch);
                 } else if let Some(t) = predefined(name) {
                     out.push_str(t);
-                } else if let Some(v) = self.entities.get(name).cloned() {
-                    self.expanded += v.len();
-                    if self.expanded > MAX_EXPANSION || !self.m.spend_n(v.len(), 8) {
+                } else {
+                    let v = self.entity(name)?;
+                    let e = self.attr_value(&v, edepth + 1)?;
+                    if !self.m.append(&mut out, &e) {
                         return Err(Error::TooLarge);
                     }
-                    let e = self.attr_value(&v, edepth + 1)?;
-                    out.push_str(&e);
-                } else {
-                    return Err(Error::Malformed("undeclared entity"));
                 }
                 i = end + 1;
                 continue;
@@ -583,8 +609,8 @@ fn char_ref(name: &str) -> Option<char> {
     char::from_u32(v)
 }
 
-fn expand_char_refs(v: &str) -> String {
-    let mut out = String::new();
+/// Into `out`, which has room for `v`: a character is shorter than its reference.
+fn expand_char_refs(v: &str, mut out: String) -> String {
     let mut rest = v;
     while let Some(p) = rest.find("&#") {
         out.push_str(&rest[..p]);

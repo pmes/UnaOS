@@ -2,14 +2,13 @@
 //! percent-encoded payloads. External references are not fetched — an SVG used as an image has no network
 //! or file access (the same rule browsers apply to SVG in `<img>`).
 
-use alloc::string::{String, ToString};
+use crate::budget::Meter;
 use alloc::vec::Vec;
 
-pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+fn base64_decode(s: impl Iterator<Item = u8>, out: &mut Vec<u8>) -> Option<()> {
     let mut acc = 0u32;
     let mut bits = 0;
-    for c in s.bytes() {
+    for c in s {
         let v = match c {
             b'A'..=b'Z' => c - b'A',
             b'a'..=b'z' => c - b'a' + 26,
@@ -28,40 +27,45 @@ pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
             acc &= (1 << bits) - 1;
         }
     }
-    Some(out)
+    Some(())
 }
 
-fn percent_decode(s: &str) -> Vec<u8> {
+/// The bytes of `s`, `%XX` taken as one.
+fn percent_decode(s: &str) -> impl Iterator<Item = u8> + '_ {
     let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
+    core::iter::from_fn(move || {
+        let c = *b.get(i)?;
+        if c == b'%' && i + 2 < b.len() {
             let h = |c: u8| (c as char).to_digit(16);
             if let (Some(a), Some(c)) = (h(b[i + 1]), h(b[i + 2])) {
-                out.push((a * 16 + c) as u8);
                 i += 3;
-                continue;
+                return Some((a * 16 + c) as u8);
             }
         }
-        out.push(b[i]);
         i += 1;
-    }
-    out
+        Some(c)
+    })
 }
 
-/// `(media type, bytes)` of a `data:` URL.
-pub fn parse_data_url(url: &str) -> Option<(String, Vec<u8>)> {
+/// `(it is SVG, bytes)` of a `data:` URL. The bytes are asked for on `m` and not held; `None` also where they do not fit.
+pub fn parse_data_url(url: &str, m: &Meter) -> Option<(bool, Vec<u8>)> {
     let u = url.trim();
     let rest = u.strip_prefix("data:").or_else(|| u.get(..5).filter(|p| p.eq_ignore_ascii_case("data:")).map(|_| &u[5..]))?;
     let comma = rest.find(',')?;
     let meta = &rest[..comma];
     let payload = &rest[comma + 1..];
-    let mut parts = meta.split(';');
-    let mime = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+    let mime = meta.split(';').next().unwrap_or("").trim();
+    let svg = mime.as_bytes().windows(3).any(|w| w.eq_ignore_ascii_case(b"svg"));
+    // Neither form is longer than what it is written as.
     let b64 = meta.split(';').any(|p| p.trim().eq_ignore_ascii_case("base64"));
-    let data = if b64 { base64_decode(&String::from_utf8(percent_decode(payload)).ok()?)? } else { percent_decode(payload) };
-    Some((if mime.is_empty() { "text/plain".to_string() } else { mime }, data))
+    let mut data = m.list(if b64 { payload.len() / 4 * 3 + 3 } else { payload.len() })?;
+    if b64 {
+        base64_decode(percent_decode(payload), &mut data)?;
+    } else {
+        data.extend(percent_decode(payload));
+    }
+    Some((svg, data))
 }
 
 /// The size a raster file names in its header, for the formats an SVG `<image>` may hold (PNG, JPEG, GIF, BMP, QOI,
@@ -73,6 +77,10 @@ pub fn raster_size(b: &[u8]) -> Option<(usize, usize)> {
     let be32 = |i: usize| Some((be16(i)? << 16) | be16(i + 2)?);
     let le32 = |i: usize| Some((le16(i + 2)? << 16) | le16(i)?);
     if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        // The size is the header's, and that is the first chunk (a decoder may look further on for it).
+        if b.get(12..16)? != b"IHDR" {
+            return None;
+        }
         return Some((be32(16)?, be32(20)?));
     }
     if b.starts_with(b"GIF8") {
@@ -83,17 +91,33 @@ pub fn raster_size(b: &[u8]) -> Option<(usize, usize)> {
     }
     if b.starts_with(b"BM") {
         return match le32(14)? {
-            12 => Some((le16(18)?, le16(20)?)),
+            12 => Some((le16(18)?, (le16(20)? as i16).unsigned_abs() as usize)),
+            // The pixels are a JPEG or a PNG, whose own size is what is made.
+            40.. if matches!(le32(30)?, 4 | 5) => b.get(le32(10)?..).filter(|d| !d.starts_with(b"BM")).and_then(raster_size),
             _ => Some(((le32(18)? as u32 as i32).unsigned_abs() as usize, (le32(22)? as u32 as i32).unsigned_abs() as usize)),
         };
     }
     if b.starts_with(b"RIFF") && b.get(8..12)? == b"WEBP" {
         let le24 = |i: usize| Some(le16(i)? | ((*b.get(i + 2)? as usize) << 16));
-        return match b.get(12..16)? {
-            b"VP8X" => Some((le24(24)? + 1, le24(27)? + 1)),
-            b"VP8L" => le32(21).map(|v| ((v & 0x3fff) + 1, ((v >> 14) & 0x3fff) + 1)),
-            _ => Some((le16(26)? & 0x3fff, le16(28)? & 0x3fff)),
-        };
+        // Every chunk that names a size, up to and with the picture's own: a canvas of one pixel may hold a larger one.
+        let (mut i, mut most) = (12usize, (0, 0));
+        loop {
+            let kind = b.get(i..i.checked_add(4)?)?;
+            let (w, h) = match kind {
+                b"VP8X" => (le24(i + 12)? + 1, le24(i + 15)? + 1),
+                b"VP8L" => le32(i + 9).map(|v| ((v & 0x3fff) + 1, ((v >> 14) & 0x3fff) + 1))?,
+                b"VP8 " => (le16(i + 14)? & 0x3fff, le16(i + 16)? & 0x3fff),
+                // The frames of an animation lie within its canvas.
+                b"ANMF" => return Some(most),
+                _ => (0, 0),
+            };
+            most = (most.0.max(w), most.1.max(h));
+            if matches!(kind, b"VP8L" | b"VP8 ") {
+                return Some(most);
+            }
+            let n = le32(i + 4)?;
+            i = i.checked_add(8)?.checked_add(n)?.checked_add(n & 1)?;
+        }
     }
     if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
         let mut i = 2;
@@ -108,7 +132,7 @@ pub fn raster_size(b: &[u8]) -> Option<(usize, usize)> {
             i += 1;
             match k {
                 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => return Some((be16(i + 5)?, be16(i + 3)?)),
-                0x00 | 0x01 | 0xD0..=0xD8 => {}
+                0x01 | 0xD0..=0xD8 => {}
                 0xD9 | 0xDA => return None,
                 _ => i += be16(i)?.max(2),
             }
@@ -122,14 +146,20 @@ mod tests {
     use super::*;
     #[test]
     fn data_urls() {
-        assert_eq!(base64_decode("aGVsbG8=").unwrap(), b"hello");
-        assert_eq!(base64_decode("aGVs\nbG8").unwrap(), b"hello");
-        let (m, d) = parse_data_url("data:image/png;base64,iVBORw==").unwrap();
-        assert_eq!(m, "image/png");
+        let m = Meter::owned(crate::Budget::for_host());
+        let b64 = |t: &str| {
+            let mut v = Vec::new();
+            base64_decode(t.bytes(), &mut v).map(|_| v)
+        };
+        assert_eq!(b64("aGVsbG8=").unwrap(), b"hello");
+        assert_eq!(b64("aGVs\nbG8").unwrap(), b"hello");
+        assert!(b64("a*").is_none());
+        let (svg, d) = parse_data_url("data:image/png;base64,iVBORw==", &m).unwrap();
+        assert!(!svg);
         assert_eq!(d, [0x89, b'P', b'N', b'G']);
-        let (m, d) = parse_data_url("data:image/svg+xml;utf8,%3Csvg%3E").unwrap();
-        assert_eq!(m, "image/svg+xml");
+        let (svg, d) = parse_data_url("DATA:image/SVG+xml;utf8,%3Csvg%3E", &m).unwrap();
+        assert!(svg);
         assert_eq!(d, b"<svg>");
-        assert!(parse_data_url("image.png").is_none());
+        assert!(parse_data_url("image.png", &m).is_none());
     }
 }

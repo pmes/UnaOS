@@ -176,7 +176,7 @@ fn parse_css_transform(s: &str) -> Option<Transform> {
 
 impl<'a> Renderer<'a> {
     pub fn new(doc: &'a Document, props: &'a [Props], opts: &'a Options<'a>, w: usize, h: usize) -> Self {
-        Self::with_meter(doc, props, opts, w, h, Meter::new(Budget::DEFAULT))
+        Self::with_meter(doc, props, opts, w, h, Meter::new(Budget::unstated()))
     }
 
     /// [`Renderer::new`] within a budget.
@@ -265,6 +265,19 @@ impl<'a> Renderer<'a> {
 
     /// A resource (paint server, clip path, mask) inside a `display: none` subtree, or under an element whose
     /// conditional attributes fail, has no rendering object in a browser: references to it are invalid.
+    /// Element children of `n`. The walk over all its children is paid for before it starts, whatever they are (SR10662:
+    /// a `<g>` of 60,000 foreign elements, used 7,000 times, was looked through for minutes); no work left, no children.
+    pub(crate) fn kids(&self, n: usize) -> impl Iterator<Item = usize> + 'a {
+        let paid = self.m.spend_n(self.doc.nodes[n].children.len(), cost::CHILD);
+        self.doc.elements(n).take(if paid { usize::MAX } else { 0 })
+    }
+
+    /// The conditional attributes of `n` hold, each byte of them paid for.
+    fn passes(&self, n: &crate::xml::Node) -> bool {
+        let text = n.attr("systemLanguage").map_or(0, |v| v.len()) + n.attr("requiredFeatures").map_or(0, |v| v.len());
+        self.m.spend_n(n.attrs.len(), 12) && self.m.spend_n(text, cost::TEXT * (1 + self.opts.languages.len() as u64)) && conditions_pass(n, &self.opts.languages)
+    }
+
     pub fn resource_hidden(&self, node: usize) -> bool {
         let mut n = Some(node);
         while let Some(i) = n {
@@ -277,7 +290,7 @@ impl<'a> Renderer<'a> {
                     return true;
                 }
                 // Conditional attributes on the resource itself are ignored; on an ancestor they hide it.
-                if i != node && !conditions_pass(nd, &self.opts.languages) {
+                if i != node && !self.passes(nd) {
                     return true;
                 }
             }
@@ -335,7 +348,13 @@ impl<'a> Renderer<'a> {
     /// Transforms 1: lengths in px, angles in deg/rad/grad/turn; `transform-origin` defaults to 0 0 in SVG).
     #[inline(never)]
     pub fn element_transform(&self, node: usize) -> Transform {
-        let t = if let Some(css) = get(&self.props[node], "transform") {
+        let css = get(&self.props[node], "transform");
+        // Read here, and before the element itself is paid for.
+        let text = css.or(self.doc.nodes[node].attr("transform")).map_or(0, |t| t.len());
+        if !self.m.spend_n(text, cost::TEXT) || !self.m.room(text) {
+            return Transform::IDENTITY;
+        }
+        let t = if let Some(css) = css {
             if css.trim() == "none" {
                 return Transform::IDENTITY;
             }
@@ -354,7 +373,7 @@ impl<'a> Renderer<'a> {
                     _ => parse_length(v).map(|l| resolve(l, Axis::X, base, base, 16.0)).unwrap_or(0.0),
                 }
             };
-            let toks: Vec<&str> = o.split_whitespace().collect();
+            let toks: Vec<&str> = o.split_whitespace().take(3).collect();
             let vertical = |w: &str| w == "top" || w == "bottom";
             let (xs, ys) = match toks.len() {
                 0 => return t,
@@ -539,9 +558,8 @@ impl<'a> Renderer<'a> {
     }
 
     fn bbox_children(&mut self, node: usize, c: &Ctx, t: &Transform) -> Option<Rect> {
-        let doc = self.doc;
         let mut acc: Option<Rect> = None;
-        for k in doc.elements(node) {
+        for k in self.kids(node) {
             let kt = t.mul(&self.element_transform(k));
             if let Some(b) = self.bbox(k, c, &kt) {
                 acc = Some(acc.map(|a| a.union(&b)).unwrap_or(b));
@@ -685,10 +703,10 @@ impl<'a> Renderer<'a> {
     fn gradient_shader(&mut self, node: usize, bbox: Option<Rect>, ctx: &Ctx) -> Option<Shader> {
         let chain = self.href_chain(node, &["linearGradient", "radialGradient"]);
         // Stops: from the first element in the chain that has any.
-        let stop_owner = chain.iter().copied().find(|&n| self.doc.elements(n).any(|c| self.doc.nodes[c].is_svg("stop")));
+        let stop_owner = chain.iter().copied().find(|&n| self.kids(n).any(|c| self.doc.nodes[c].is_svg("stop")));
         let mut stops: Vec<Stop> = Vec::new();
         if let Some(o) = stop_owner {
-            for k in self.doc.elements(o).filter(|&c| self.doc.nodes[c].is_svg("stop")) {
+            for k in self.kids(o).filter(|&c| self.doc.nodes[c].is_svg("stop")) {
                 let ks = Box::new(self.doc_style(k));
                 if self.m.spent() || !self.m.grow(&mut stops, 1) {
                     return None;
@@ -776,7 +794,7 @@ impl<'a> Renderer<'a> {
             return None;
         }
         let chain = self.href_chain(node, &["pattern"]);
-        let content = chain.iter().copied().find(|&n| self.doc.elements(n).next().is_some());
+        let content = chain.iter().copied().find(|&n| self.kids(n).next().is_some());
         let obb = self.chain_attr(&chain, "patternUnits").map(|v| v.trim() != "userSpaceOnUse").unwrap_or(true);
         let cobb = self.chain_attr(&chain, "patternContentUnits").map(|v| v.trim() == "objectBoundingBox").unwrap_or(false);
         let pt = self.chain_attr(&chain, "patternTransform").and_then(parse_transform).unwrap_or(Transform::IDENTITY);
@@ -836,7 +854,7 @@ impl<'a> Renderer<'a> {
             let mut sub = self.sub(pw, ph);
             sub.active.push(node);
             let cctx = Ctx::bare(tile_ts, vb.map(|v| v.w).unwrap_or(ctx.vw), vb.map(|v| v.h).unwrap_or(ctx.vh), self.doc_style(c));
-            for k in self.doc.elements(c) {
+            for k in self.kids(c) {
                 sub.render(k, &cctx, &mut tile);
             }
         }
@@ -872,7 +890,7 @@ impl<'a> Renderer<'a> {
         self.active.push(cp);
         self.depth += 1;
         let base = Ctx::bare(ts, ctx.vw, ctx.vh, self.doc_style(cp));
-        for k in self.doc.elements(cp) {
+        for k in self.kids(cp) {
             self.clip_child(k, &base, &mut mask);
         }
         // The clipPath's own clip-path intersects.
@@ -1138,7 +1156,7 @@ impl<'a> Renderer<'a> {
         self.depth += 1;
         let alpha = mst.mask_alpha;
         let cctx = Ctx::bare(content_ts, ctx.vw, ctx.vh, *mst);
-        for k in self.doc.elements(mk) {
+        for k in self.kids(mk) {
             self.render(k, &cctx, &mut layer);
         }
         for q in 0..region.data.len() {
@@ -1228,7 +1246,7 @@ impl<'a> Renderer<'a> {
         ) {
             return;
         }
-        if !conditions_pass(n, &self.opts.languages) {
+        if !self.passes(n) {
             return;
         }
         // One level of the walk is this frame, `content`'s and `children`'s, and a picture nests as deep as it likes: what
@@ -1327,7 +1345,7 @@ impl<'a> Renderer<'a> {
     }
 
     fn children(&mut self, node: usize, ctx: &Ctx, canvas: &mut Pixmap) {
-        for k in self.doc.elements(node) {
+        for k in self.kids(node) {
             self.render(k, ctx, canvas);
         }
     }
@@ -1338,9 +1356,9 @@ impl<'a> Renderer<'a> {
         match name {
             "g" | "a" => self.children(node, ctx, canvas),
             "switch" => {
-                for k in self.doc.elements(node) {
+                for k in self.kids(node) {
                     let kn = &self.doc.nodes[k];
-                    if !kn.is_svg_element() || !conditions_pass(kn, &self.opts.languages) {
+                    if !kn.is_svg_element() || !self.passes(kn) {
                         continue;
                     }
                     // The first child whose conditions pass is chosen even if it has display: none.
@@ -1627,17 +1645,18 @@ impl<'a> Renderer<'a> {
         let n = &self.doc.nodes[node];
         let Some(href) = n.href() else { return };
         // Unescaped, then decoded: both are read whole, each time the element is drawn.
-        if !self.m.spend_n(href.len(), cost::TEXT) || !self.m.room(href.len().saturating_mul(3)) {
+        if !self.m.spend_n(href.len(), cost::TEXT) {
             return;
         }
-        let Some((mime, data)) = crate::image::parse_data_url(href) else { return };
+        let Some((is_svg, data)) = crate::image::parse_data_url(href, &self.m) else { return };
+        // Held while the picture in it is read and drawn.
+        let Some(data) = self.m.keep(data, href.len()) else { return };
         let x = self.attr_len(node, "x", Axis::X, ctx, st, 0.0);
         let y = self.attr_len(node, "y", Axis::Y, ctx, st, 0.0);
         let wa = get(&self.props[node], "width").or(n.attr("width")).filter(|v| v.trim() != "auto").and_then(parse_length);
         let ha = get(&self.props[node], "height").or(n.attr("height")).filter(|v| v.trim() != "auto").and_then(parse_length);
         let par = n.attr("preserveAspectRatio").map(parse_par).unwrap_or_default();
         // Raster formats are sniffed; SVG needs its media type (Chromium refuses an untyped SVG data URL).
-        let is_svg = mime.contains("svg");
         if is_svg {
             if self.depth > 8 {
                 return;

@@ -6,7 +6,7 @@
 //! construction, correct under the nonzero rule). Caps: `butt`, `round`, `square`; zero-length subpaths get
 //! round/square caps (SVG 2 §13.5.5). The result is filled nonzero in device space.
 
-use crate::budget::{Budget, Meter, cost};
+use crate::budget::{Meter, cost};
 use crate::fmath::{acos, ceil, hypot, sin_cos, sqrt};
 use crate::geom::{P, Path, Seg, Transform};
 use alloc::vec::Vec;
@@ -152,20 +152,21 @@ fn flatten_for_stroke(path: &Path, tol: f64, m: &Meter) -> Option<Vec<Poly>> {
 }
 
 /// Drop consecutive duplicate points (keeping the corner flag of either), and the closing duplicate.
+/// In place: nothing is allocated for it.
 fn dedup(p: &mut Poly, eps: f64) {
-    let mut pts: Vec<P> = Vec::with_capacity(p.pts.len());
-    let mut cor: Vec<bool> = Vec::with_capacity(p.pts.len());
-    for (i, &q) in p.pts.iter().enumerate() {
-        if let Some(&l) = pts.last() {
-            if hypot(q.0 - l.0, q.1 - l.1) <= eps {
-                let c = cor.last_mut().unwrap();
-                *c = *c || p.corner[i];
-                continue;
-            }
+    let (pts, cor) = (&mut p.pts, &mut p.corner);
+    let mut n = 0;
+    for i in 0..pts.len() {
+        let q = pts[i];
+        if n > 0 && hypot(q.0 - pts[n - 1].0, q.1 - pts[n - 1].1) <= eps {
+            cor[n - 1] = cor[n - 1] || cor[i];
+            continue;
         }
-        pts.push(q);
-        cor.push(p.corner[i]);
+        (pts[n], cor[n]) = (q, cor[i]);
+        n += 1;
     }
+    pts.truncate(n);
+    cor.truncate(n);
     if p.closed && pts.len() > 1 {
         let (f, l) = (pts[0], *pts.last().unwrap());
         if hypot(f.0 - l.0, f.1 - l.1) <= eps {
@@ -174,8 +175,6 @@ fn dedup(p: &mut Poly, eps: f64) {
             cor[0] = true;
         }
     }
-    p.pts = pts;
-    p.corner = cor;
 }
 
 /// Cut into dashes. `Ok(None)`: the polylines are to be drawn whole ([`MAX_DASHES`], or a pattern with no length).
@@ -199,8 +198,9 @@ fn dash_polys(polys: &[Poly], dashes: &[f64], offset: f64, m: &Meter) -> Option<
         if !m.spend_n(p.pts.len() + dashes.len(), cost::POINT) || !m.room(held.saturating_add(poly_bytes(p.pts.len() * 2))) {
             return None;
         }
-        let mut pts = p.pts.clone();
-        let mut cor = p.corner.clone();
+        let (mut pts, mut cor) = (m.list(p.pts.len() + 1)?, m.list(p.pts.len() + 1)?);
+        pts.extend_from_slice(&p.pts);
+        cor.extend_from_slice(&p.corner);
         if p.closed && !pts.is_empty() {
             pts.push(pts[0]);
             cor.push(true);
@@ -413,8 +413,9 @@ fn left(d: P) -> P {
 }
 
 /// The stroke outline of `path` (user space) as device-space polygons for nonzero filling.
+#[cfg(test)]
 pub fn stroke_polys(path: &Path, st: &StrokeStyle, ts: &Transform) -> Vec<(Vec<P>, bool)> {
-    stroke_polys_in(path, st, ts, &Meter::new(Budget::DEFAULT)).unwrap_or_default()
+    stroke_polys_in(path, st, ts, &Meter::owned(crate::Budget::for_host())).unwrap_or_default()
 }
 
 /// The points one join can add at most: a round one is up to 1000.
@@ -492,8 +493,9 @@ pub fn stroke_polys_in(path: &Path, st: &StrokeStyle, ts: &Transform, m: &Meter)
         if !m.room(held) {
             return None;
         }
-        let ds: Vec<P> = (0..segs).map(|i| dir(pts[i], pts[(i + 1) % n])).collect();
-        let ns: Vec<P> = ds.iter().map(|&d| left(d)).collect();
+        let (mut ds, mut ns) = (m.list::<P>(segs)?, m.list::<P>(segs)?);
+        ds.extend((0..segs).map(|i| dir(pts[i], pts[(i + 1) % n])));
+        ns.extend(ds.iter().map(|&d| left(d)));
         if p.closed && n >= 2 {
             let mut lft = Vec::new();
             let mut rgt = Vec::new();

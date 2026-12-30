@@ -4,37 +4,92 @@
 //! DOCSIZE (LEDGER SR10650): what one parse or one render may cost, whatever the file says. A caller names a
 //! [`Budget`]; a [`Meter`] counts against it. A picture that runs past its budget stops cleanly: what was drawn stays.
 //!
-//! * **work**: units of about a nanosecond of one core of the bench host in a release build. Elements, path segments,
-//!   dashes, edges by the rows they cross, and pixels by what is done to them are all charged BEFORE they are done.
-//!   Work that runs out stays out: nothing more is drawn.
-//! * **mem**: bytes held at once: the document, layers, masks, outlines. What does not fit is not drawn, and the
-//!   buffers whose size the file decides are allocated fallibly, so a full heap is the same answer.
+//! * **pixels**: of one canvas, layer or mask. More is refused by itself, and the rest of the picture is still drawn.
+//! * **mem**: bytes held at once: the document, layers, masks, outlines, and the file where the caller holds it on the same
+//!   count. What does not fit is not drawn, and the buffers whose size the file decides are allocated fallibly, so a full
+//!   heap is the same answer. Where the heap is shared the budget carries it ([`Live`]), and it is asked again each time.
+//! * **work**: a count of basic operations, one being about a nanosecond of one core of the bench host in a release build.
+//!   Elements, path segments, dashes, edges by the rows they cross, and pixels by what is done to them are all charged
+//!   BEFORE they are done. Work that runs out stays out: nothing more is drawn.
 //! * **stack**: bytes the recursion may go down from where the call began. Every self-calling walk asks first.
+//!
+//! There is no default: the caller states its room, [`Budget::of_live`] from the heap it has, or [`Budget::for_host`].
 
 use crate::raster::{Mask, Pixmap};
 use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::Cell;
 use core::ops::{Deref, DerefMut};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budget {
-    pub work: u64,
+    pub pixels: u64,
     pub mem: usize,
+    pub work: u64,
     pub stack: usize,
+    /// The heap itself, asked again at each allocation of a page or more.
+    pub live: Option<Live>,
 }
 
+/// A heap others take from too: `free` says what it has now, and `keep` bytes stay free whatever the budget says.
+#[derive(Clone, Copy, Debug)]
+pub struct Live {
+    pub free: fn() -> usize,
+    pub keep: usize,
+}
+
+impl PartialEq for Live {
+    fn eq(&self, o: &Live) -> bool {
+        self.keep == o.keep && self.free as usize == o.free as usize
+    }
+}
+impl Eq for Live {}
+
+/// What a kernel keeps free and the most one picture takes: a heap of 256 MiB, or (aarch64) of 48.
+const KEEP: usize = if cfg!(target_arch = "aarch64") { 16 << 20 } else { 64 << 20 };
+const CAP: usize = if cfg!(target_arch = "aarch64") { 16 << 20 } else { 128 << 20 };
+
 impl Budget {
-    /// One picture on the metal: under 100 ms of the bench host for the parse and the render, each; the kernel's memory
-    /// figure (128 MiB, 16 MiB on aarch64); half of its 64 KiB stack.
-    pub const PICTURE: Budget = Budget { work: 75_000_000, mem: if cfg!(target_arch = "aarch64") { 16 << 20 } else { 128 << 20 }, stack: 32 << 10 };
+    /// The work of one picture on the metal, its parse and its drawing together: under 100 ms of the bench host.
+    pub const PICTURE_WORK: u64 = 80_000_000;
+    /// Half of the 64 KiB stack the kernel's own pass and its picture worker have.
+    pub const PICTURE_STACK: usize = 32 << 10;
+
+    /// `mem` bytes, all of which may be pixels, and `work` operations.
+    pub const fn of_bytes(mem: usize, work: u64) -> Budget {
+        Budget { pixels: mem as u64 / 4, mem, work, stack: Self::PICTURE_STACK, live: None }
+    }
+
+    /// One picture out of a kernel's heap that has `free` bytes free: half, or what is over 64 MiB, or 128 MiB, the least
+    /// of them; on aarch64 half, over 16, or 16.
+    pub const fn of_heap(free: usize) -> Budget {
+        let (half, over) = (free / 2, free.saturating_sub(KEEP));
+        let n = if half < over { half } else { over };
+        Self::of_bytes(if n > CAP { CAP } else { n }, Self::PICTURE_WORK)
+    }
+
+    /// [`Budget::of_heap`] of what `free` answers now, and asked again at each allocation.
+    pub fn of_live(free: fn() -> usize) -> Budget {
+        Budget { live: Some(Live { free, keep: KEEP }), ..Self::of_heap(free()) }
+    }
+
     /// One picture in a hosted program, which draws on a thread of its own with a megabyte or more of stack.
-    pub const HOSTED: Budget = Budget { work: 900_000_000, mem: 512 << 20, stack: 256 << 10 };
-    /// What [`crate::Svg::parse`], [`crate::Svg::render`] and every call without a budget use: [`Budget::PICTURE`] where
-    /// there is no operating system underneath (the kernel, and the ring-3 programs), [`Budget::HOSTED`] elsewhere.
-    pub const DEFAULT: Budget = if cfg!(target_os = "none") { Budget::PICTURE } else { Budget::HOSTED };
-    /// XML that is not a picture ([`crate::xml::Document::parse`]: 3MF models, XMP): held by its node count and memory.
-    pub const XML: Budget = Budget { work: 1 << 34, mem: if cfg!(target_os = "none") { Budget::PICTURE.mem } else { 1 << 30 }, stack: 32 << 10 };
+    pub const fn for_host() -> Budget {
+        Budget { pixels: 1 << 28, mem: 512 << 20, work: 900_000_000, stack: 256 << 10, live: None }
+    }
+
+    /// XML that is not a picture (3MF models, XMP), read by a hosted program: held by its node count and its memory.
+    pub const fn xml_for_host() -> Budget {
+        Budget { pixels: 0, mem: 1 << 30, work: 1 << 34, stack: 32 << 10, live: None }
+    }
+
+    /// NOT a figure to use. What `Svg::parse`, `Svg::render_rgba`, `Renderer::new`, `apply_css_filter` and
+    /// `xml::Document::parse` still fall back on for the callers in crates other branches hold (pixel_core, layout_core,
+    /// mesh_core): QUEUE row SVGCALLERBUDGET. `tests/doors.rs` fails on any caller beyond those.
+    pub(crate) const fn unstated() -> Budget {
+        if cfg!(target_os = "none") { Self::of_bytes(CAP, Self::PICTURE_WORK) } else { Self::for_host() }
+    }
 }
 
 /// Unoptimised frames are many times larger than the ones that ship; the stack figure is for the latter.
@@ -43,6 +98,7 @@ const STACK_SCALE: usize = if cfg!(debug_assertions) { 12 } else { 1 };
 /// Why something was left out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
+    Pixels,
     Work,
     Memory,
     Stack,
@@ -147,9 +203,23 @@ impl Meter {
         ok
     }
 
+    /// `w x h` pixels are within what one canvas may be.
+    pub fn pixels(&self, w: usize, h: usize) -> bool {
+        let ok = (w as u64).saturating_mul(h as u64) <= self.budget.pixels;
+        if !ok {
+            self.note(Stop::Pixels);
+        }
+        ok
+    }
+
+    /// The shared heap has `n` bytes over what it keeps. (Under a page is not worth its lock: that is what it keeps some for.)
+    fn heap_has(&self, n: usize) -> bool {
+        self.budget.live.is_none_or(|l| n < 4096 || (l.free)() >= n.saturating_add(l.keep))
+    }
+
     /// `n` more bytes would fit now (a short-lived buffer; nothing is recorded but the peak).
     pub fn room(&self, n: usize) -> bool {
-        match self.live.get().checked_add(n).filter(|&v| v <= self.budget.mem) {
+        match self.live.get().checked_add(n).filter(|&v| v <= self.budget.mem && self.heap_has(n)) {
             Some(v) => {
                 self.peak.set(self.peak.get().max(v));
                 true
@@ -161,7 +231,22 @@ impl Meter {
         }
     }
 
-    /// Count `n` bytes as held for as long as the meter lives.
+    /// Count `n` bytes that have been taken from the heap already.
+    fn count(&self, n: usize) -> bool {
+        match self.live.get().checked_add(n).filter(|&v| v <= self.budget.mem) {
+            Some(v) => {
+                self.live.set(v);
+                self.peak.set(self.peak.get().max(v));
+                true
+            }
+            None => {
+                self.note(Stop::Memory);
+                false
+            }
+        }
+    }
+
+    /// Count `n` bytes about to be taken as held for as long as the meter lives.
     pub fn hold(&self, n: usize) -> bool {
         let ok = self.room(n);
         if ok {
@@ -186,7 +271,8 @@ impl Meter {
 
     /// The bytes that would still fit.
     pub fn spare(&self) -> usize {
-        self.budget.mem.saturating_sub(self.live.get())
+        let n = self.budget.mem.saturating_sub(self.live.get());
+        self.budget.live.map_or(n, |l| n.min((l.free)().saturating_sub(l.keep)))
     }
 
     /// Room for `n` more items in a buffer whose length the file decides: within the budget, and really allocated.
@@ -210,9 +296,46 @@ impl Meter {
         ok
     }
 
-    /// `v`, counted as `n` bytes until it is dropped.
+    /// An empty string with room for `n` bytes, not held.
+    pub fn string(&self, n: usize) -> Option<String> {
+        if !self.room(n) {
+            return None;
+        }
+        let mut s = String::new();
+        self.got(s.try_reserve_exact(n).ok())?;
+        Some(s)
+    }
+
+    /// A copy of `t`, held.
+    pub fn text(&self, t: &str) -> Option<String> {
+        let mut s = self.string(t.len())?;
+        s.push_str(t);
+        self.count(t.len()).then_some(s)
+    }
+
+    /// `t` at the end of `s` (doubling, the old bytes beside the new while they are copied); not held.
+    pub fn append(&self, s: &mut String, t: &str) -> bool {
+        let more = s.capacity() - s.len() < t.len();
+        if more && (!self.room((s.len() + t.len()).max(s.len() * 2).saturating_add(s.len())) || self.got(s.try_reserve(t.len()).ok()).is_none()) {
+            return false;
+        }
+        s.push_str(t);
+        true
+    }
+
+    /// An empty list with room for exactly `n`, not held.
+    pub fn list<T>(&self, n: usize) -> Option<Vec<T>> {
+        if !self.room(n.saturating_mul(core::mem::size_of::<T>())) {
+            return None;
+        }
+        let mut v = Vec::new();
+        self.got(v.try_reserve_exact(n).ok())?;
+        Some(v)
+    }
+
+    /// `v`, made already, counted as `n` bytes until it is dropped.
     pub fn keep<T>(self: &Rc<Self>, v: T, n: usize) -> Option<Kept<T>> {
-        self.hold(n).then(|| Kept { v, lease: Lease { m: self.clone(), n } })
+        self.count(n).then(|| Kept { v, lease: Lease { m: self.clone(), n } })
     }
 
     /// A transparent layer, charged and held.
@@ -220,7 +343,7 @@ impl Meter {
         // Memory first: one raster of an absurd size is refused by itself, and the rest of the picture is still drawn.
         let n = w.saturating_mul(h);
         let bytes = n.saturating_mul(4);
-        if !self.room(bytes) || !self.spend_n(n, cost::LAYER) {
+        if !self.pixels(w, h) || !self.room(bytes) || !self.spend_n(n, cost::LAYER) {
             return None;
         }
         let p = self.got(Pixmap::try_new(w, h))?;
@@ -230,7 +353,7 @@ impl Meter {
     /// An empty mask, charged and held.
     pub fn mask(self: &Rc<Self>, w: usize, h: usize) -> Option<Kept<Mask>> {
         let n = w.saturating_mul(h);
-        if !self.room(n) || !self.spend_n(n, cost::MASK) {
+        if !self.pixels(w, h) || !self.room(n) || !self.spend_n(n, cost::MASK) {
             return None;
         }
         let p = self.got(Mask::try_new(w, h, 0))?;
@@ -304,6 +427,8 @@ pub fn zeroed(n: usize) -> Option<Vec<u8>> {
 pub mod cost {
     /// Entering an element, computing its style, looking its attributes up.
     pub const ELEMENT: u64 = 1500;
+    /// A child of an element looked at, whatever comes of it.
+    pub const CHILD: u64 = 12;
     /// One byte of an attribute or property read again.
     pub const TEXT: u64 = 8;
     /// Clearing a layer pixel.
@@ -332,6 +457,8 @@ pub mod cost {
     pub const IMAGE: u64 = 60;
     /// A pixel taken through a transfer function of the colour spaces.
     pub const GAMMA: u64 = 120;
+    /// A table of 256 entries, a power each; the noise's lattice is two.
+    pub const TABLE: u64 = 15_000;
     /// A character laid out: its face, its shaping, its outline.
     pub const GLYPH: u64 = 1200;
     /// Filters: a pixel through an arithmetic primitive, a sample of a blurred line (four channels, three boxes), an octave

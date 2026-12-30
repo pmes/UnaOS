@@ -58,9 +58,9 @@ fn parse_app_res(text: &str) -> Result<Vec<(String, String)>, String> {
 
 /// Render `svg` at `px` square and encode it as an RGBA PNG.
 fn icon_png(svg: &[u8], px: u32) -> Result<Vec<u8>, String> {
-    let doc = svg_core::Svg::parse(svg).map_err(|e| format!("icon.svg: {e:?}"))?;
+    let doc = svg_core::Svg::parse_within(svg, &svg_core::Budget::for_host()).map_err(|e| format!("icon.svg: {e:?}"))?;
     let opts = svg_core::Options { fonts: None, image_decoder: None, languages: Vec::new() };
-    let rgba = doc.render_rgba(px, px, &opts).map_err(|e| format!("icon.svg at {px}: {e:?}"))?;
+    let rgba = doc.render_within(px, px, &opts, &svg_core::Budget::for_host()).map_err(|e| format!("icon.svg at {px}: {e:?}"))?.into_straight();
     pixel_core::png::encode::encode_rgba(px, px, &rgba).map_err(|e| format!("png {px}: {e:?}"))
 }
 

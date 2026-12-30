@@ -3,7 +3,7 @@
 //
 //! SIZEREAD (LEDGER SR2073), the cloud seat's tests, and DOCSIZE's (SR10650) for every further road: an SVG picture against
 //! the work it may ask for. Each picture is drawn in a child under a ceiling of memory and a clock, through the calls that
-//! have no budget in them, so the tests are the same before the cure and after it.
+//! were there before it had a budget, so the tests are the same before the cure and after it.
 
 mod hostile;
 mod sizes_kit;
@@ -15,14 +15,14 @@ use svg_core::{Options, Svg};
 static A: sizes_kit::Capped = sizes_kit::Capped;
 
 fn draw(b: &[u8]) {
-    let _ = Svg::parse(b).map(|s| s.render(16, 16, &Options::default()));
+    let _ = Svg::parse(b).map(|s| s.render_rgba(16, 16, &Options::default()));
 }
 
 /// Drawn at its own size, with a decoder.
 fn draw_whole(b: &[u8]) {
     let dec = |b: &[u8]| pixel_core::decode_first_frame(b).ok().map(|i| svg_core::DecodedImage { width: i.width as usize, height: i.height as usize, rgba: i.rgba });
     let opts = Options { image_decoder: Some(dec), ..Options::default() };
-    let _ = Svg::parse(b).map(|s| s.render(s.size().0, s.size().1, &opts));
+    let _ = Svg::parse(b).map(|s| s.render_rgba(s.size().0, s.size().1, &opts));
 }
 
 /// `levels` groups, each naming the one before it ten times.
@@ -39,8 +39,8 @@ fn uses(levels: usize) -> Vec<u8> {
 #[test]
 fn a_hundred_uses_are_drawn() {
     within("a_hundred_uses_are_drawn", 10, 32, || uses(2), |b| {
-        let p = Svg::parse(b).unwrap().render(16, 16, &Options::default()).unwrap();
-        assert_eq!(p.data[3], 255, "the square is drawn");
+        let p = Svg::parse(b).unwrap().render_rgba(16, 16, &Options::default()).unwrap();
+        assert_eq!(p[3], 255, "the square is drawn");
     });
 }
 
@@ -77,7 +77,8 @@ bounded! {
     dashes_that_never_end dash_list_times_subpaths curves_at_full_size round_joins zigzag path_of_letters markers_on_each_vertex
     layers_in_layers many_layers canvas_of_a_gigabyte pattern_tiles
     skewed_filter filter_results morphology turbulence kernel stitch offset_past_the_integers css_functions
-    selectors a_value_for_every_node a_block_for_every_selector rules_times_nodes attributes bindings references_without_end
+    selectors a_value_for_every_node a_block_for_every_selector rules_times_nodes attributes bindings entities_declared one_long_entity entities_of_entities undrawn_children undrawn_children_of_a_clip
+    languages a_path_for_every_node references_without_end
     paint_fallbacks gradient_stops transform_digits
     data_url_cut_in_a_letter brackets_the_wrong_way kernel_order_wraps image_point_past_the_integers
 }

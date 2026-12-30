@@ -1,7 +1,7 @@
 //! The gate's vector check: every resvg test-suite file in tests/vectors.txt rendered at its reference size and
 //! pinned by CRC-32 of the RGBA output in tests/digests.txt — the very renders the Chromium oracle scored
 //! (the frozen per-file scores ride in the same file). Vectors come from `fetch-vectors.sh`; set
-//! SVGCORE_VECTORS (default <repo>/target/svg-vectors). Missing vectors → SKIP. SVGCORE_DIGESTS_WRITE=1
+//! SVGCORE_VECTORS (default <repo>/target/svg-vectors). Missing vectors → NOT RUN. SVGCORE_DIGESTS_WRITE=1
 //! rewrites the CRC column (scores are kept) after an intended rendering change.
 mod common;
 
@@ -14,7 +14,7 @@ fn pinned_digests() {
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../target/svg-vectors")));
     if !dir.join("fonts").exists() {
-        eprintln!("SKIP: no vectors at {} (run fetch-vectors.sh)", dir.display());
+        eprintln!("NOT RUN svg_core::pinned_digests: no vectors at {} (run fetch-vectors.sh); tree_digests judges what is in the tree", dir.display());
         return;
     }
     let fonts = common::fonts_from(&dir.join("fonts"));
@@ -40,8 +40,8 @@ fn pinned_digests() {
             missing += 1;
             continue;
         };
-        let rgba = match svg_core::Svg::parse(&bytes) {
-            Ok(s) => s.render_rgba(w, h, &opts).unwrap(),
+        let rgba = match svg_core::Svg::parse_within(&bytes, &svg_core::Budget::for_host()) {
+            Ok(s) => s.render_within(w, h, &opts, &svg_core::Budget::for_host()).unwrap().into_straight(),
             Err(_) => vec![0; (w * h * 4) as usize],
         };
         let crc = format!("{:08x}", common::crc32_of(&rgba));
@@ -56,6 +56,10 @@ fn pinned_digests() {
         }
         let (m, s) = row.map(|p| (p.get(2).cloned().unwrap_or_default(), p.get(3).cloned().unwrap_or_default())).unwrap_or_default();
         out.push_str(&format!("{rel}\t{crc}\t{m}\t{s}\n"));
+    }
+    if checked == 0 {
+        eprintln!("NOT RUN svg_core::pinned_digests: none of the vectors is at {}", dir.display());
+        return;
     }
     eprintln!("digests: {checked} rendered, {missing} vectors missing, {} differ", bad.len());
     if write {

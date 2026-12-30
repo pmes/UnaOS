@@ -7,7 +7,7 @@
 //! intermediates, colour filters (matrix, component transfer, colour-space conversion) evaluated on
 //! unpremultiplied values, the blur as three box blurs summed in integers and rounded once per axis.
 
-use crate::budget::{Budget, Meter, cost};
+use crate::budget::{Meter, cost};
 use crate::fmath::{floor, powf, sin_cos, sqrt};
 use crate::raster::Pixmap;
 use alloc::vec;
@@ -79,14 +79,14 @@ pub fn linear_to_srgb(v: f32) -> f32 {
 
 /// Convert a premultiplied image between sRGB and linearRGB in place: unpremultiply, apply the transfer
 /// function exactly, premultiply, round (Skia's `SRGBToLinearGamma` / `LinearToSRGBGamma` colour filters).
-pub fn convert(img: &mut Pixmap, to_linear: bool) {
-    convert_in(img, to_linear, &Meter::new(Budget::DEFAULT));
-}
-
-/// [`convert`] within a budget: a translucent pixel is three powers, an opaque one three table reads, so the pixels of
+///
+/// Within a budget: a translucent pixel is three powers, an opaque one three table reads, so the pixels of
 /// each kind are counted as they come. `false`: it ran out, and the image is neither.
 pub fn convert_in(img: &mut Pixmap, to_linear: bool, m: &Meter) -> bool {
     let f = if to_linear { srgb_to_linear } else { linear_to_srgb };
+    if !m.spend(cost::TABLE) {
+        return false;
+    }
     let mut lut = [0u8; 256];
     for (i, l) in lut.iter_mut().enumerate() {
         *l = to8(f(i as f32 / 255.0));
@@ -729,8 +729,12 @@ struct Stitch {
 }
 
 impl Turbulence {
-    pub fn new(seed: i64) -> Turbulence {
-        let mut t = Turbulence { lattice: vec![0; BSIZE + BSIZE + 2], gradient: Vec::with_capacity(4) };
+    pub fn new(seed: i64, m: &Meter) -> Option<Turbulence> {
+        if !m.spend(2 * cost::TABLE) {
+            return None;
+        }
+        let mut t = Turbulence { lattice: m.list(BSIZE + BSIZE + 2)?, gradient: m.list(4)? };
+        t.lattice.resize(BSIZE + BSIZE + 2, 0);
         let mut s = setup_seed(seed);
         t.gradient.resize(4, [[0.0; 2]; BSIZE + BSIZE + 2]);
         for k in 0..4 {
@@ -760,7 +764,7 @@ impl Turbulence {
                 t.gradient[k][BSIZE + i] = t.gradient[k][i];
             }
         }
-        t
+        Some(t)
     }
 
     fn noise2(&self, ch: usize, vx: f64, vy: f64, st: Option<&Stitch>) -> f64 {
@@ -847,8 +851,8 @@ impl Turbulence {
 
 /// Fill `b` with noise; `map(x, y)` gives the point in the noise's (user) space for pixel (x, y).
 #[allow(clippy::too_many_arguments)]
-pub fn turbulence(img: &mut Pixmap, b: &IRect, map: &dyn Fn(usize, usize) -> (f64, f64), seed: i64, fx: f64, fy: f64, octaves: u32, fractal: bool, tile: Option<(f64, f64, f64, f64)>) {
-    let t = Turbulence::new(seed);
+pub fn turbulence(img: &mut Pixmap, b: &IRect, map: &dyn Fn(usize, usize) -> (f64, f64), seed: i64, fx: f64, fy: f64, octaves: u32, fractal: bool, tile: Option<(f64, f64, f64, f64)>, m: &Meter) -> Option<()> {
+    let t = Turbulence::new(seed, m)?;
     for y in b.y0..b.y1 {
         for x in b.x0..b.x1 {
             let p = map(x, y);
@@ -862,6 +866,7 @@ pub fn turbulence(img: &mut Pixmap, b: &IRect, map: &dyn Fn(usize, usize) -> (f6
             put(img, x, y, [to8(c[0] * a), to8(c[1] * a), to8(c[2] * a), to8(a)]);
         }
     }
+    Some(())
 }
 
 // ---------------------------------------------------------------- feDisplacementMap
@@ -1170,7 +1175,7 @@ mod tests {
         assert_eq!(to8(linear_to_srgb(55.0 / 255.0)), 128);
         let mut p = Pixmap::new(1, 1);
         p.data.copy_from_slice(&[64, 32, 0, 128]);
-        convert(&mut p, true);
+        convert_in(&mut p, true, &Meter::owned(crate::Budget::for_host()));
         // unpremultiplied (0.5, 0.25, 0) → linear (0.214, 0.0508, 0) → ×128/255 → (27.4, 6.5, 0)
         assert_eq!(p.data, vec![27, 7, 0, 128]);
     }
@@ -1213,7 +1218,7 @@ mod tests {
         // The reference generator: seed 0 → setup_seed → 1; first random(1) = 16807.
         assert_eq!(random(setup_seed(0)), 16807);
         assert_eq!(setup_seed(-20), 21);
-        let t = Turbulence::new(0);
+        let t = Turbulence::new(0, &Meter::owned(crate::Budget::for_host())).unwrap();
         // Gradients are unit vectors; the lattice is a permutation.
         for k in 0..4 {
             for i in 0..BSIZE {

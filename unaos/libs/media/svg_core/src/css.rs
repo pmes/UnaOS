@@ -10,6 +10,7 @@
 
 use crate::budget::Meter;
 use crate::xml::{Document, Kind, Ns};
+use alloc::borrow::Cow;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -21,23 +22,26 @@ pub struct Declaration {
     pub important: bool,
 }
 
-pub fn strip_comments(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
+fn strip_comments<'a>(s: &'a str, m: &Meter) -> Option<Cow<'a, str>> {
+    if !s.contains("/*") {
+        return Some(Cow::Borrowed(s));
+    }
+    let mut out = m.string(s.len())?;
     let mut rest = s;
     while let Some(p) = rest.find("/*") {
         out.push_str(&rest[..p]);
         match rest[p + 2..].find("*/") {
             Some(e) => rest = &rest[p + 2 + e + 2..],
-            None => return out,
+            None => return Some(Cow::Owned(out)),
         }
     }
     out.push_str(rest);
-    out
+    Some(Cow::Owned(out))
 }
 
-/// Split at top-level occurrences of `sep` (outside quotes and parentheses).
-fn split_top(s: &str, sep: char) -> Vec<&str> {
-    let mut out = Vec::new();
+/// What stands between top-level occurrences of `sep` (outside quotes and parentheses), one after another, until `each`
+/// wants no more.
+fn split_top<'a>(s: &'a str, sep: char, mut each: impl FnMut(&'a str) -> Option<()>) -> Option<()> {
     let mut depth = 0i32;
     let mut q: Option<char> = None;
     let mut start = 0;
@@ -53,41 +57,48 @@ fn split_top(s: &str, sep: char) -> Vec<&str> {
                 '(' => depth += 1,
                 ')' => depth -= 1,
                 _ if c == sep && depth <= 0 => {
-                    out.push(&s[start..i]);
+                    each(&s[start..i])?;
                     start = i + c.len_utf8();
                 }
                 _ => {}
             },
         }
     }
-    out.push(&s[start..]);
-    out
+    each(&s[start..])
 }
 
 /// `name: value; name: value !important; ...`
-pub fn parse_declarations(s: &str) -> Vec<Declaration> {
-    let s = strip_comments(s);
+///
+/// The bytes are the caller's to pay for; the copies are held on `m`, and `None` is that they did not fit.
+pub fn parse_declarations(s: &str, m: &Meter) -> Option<Vec<Declaration>> {
+    const BANG: &[u8] = b"!important";
+    let s = strip_comments(s, m)?;
     let mut out = Vec::new();
-    for d in split_top(&s, ';') {
-        let Some((n, v)) = d.split_once(':') else { continue };
-        let name = n.trim().to_ascii_lowercase();
-        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-            continue;
+    split_top(&s, ';', |d| {
+        let Some((n, v)) = d.split_once(':') else { return Some(()) };
+        let n = n.trim();
+        // No property's name is near as long.
+        if n.is_empty() || n.len() > 256 || !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            return Some(());
         }
         let mut value = v.trim();
         let mut important = false;
-        if let Some(p) = value.to_ascii_lowercase().rfind("!important") {
-            if value[p + 10..].trim().is_empty() {
+        if let Some(p) = value.as_bytes().windows(BANG.len()).rposition(|w| w.eq_ignore_ascii_case(BANG)) {
+            if value[p + BANG.len()..].trim().is_empty() {
                 important = true;
                 value = value[..p].trim_end();
             }
         }
         if value.is_empty() {
-            continue;
+            return Some(());
         }
-        out.push(Declaration { name, value: value.to_string(), important });
-    }
-    out
+        if !m.grow(&mut out, 1) || !m.hold(core::mem::size_of::<Declaration>() + n.len()) {
+            return None;
+        }
+        out.push(Declaration { name: n.to_ascii_lowercase(), value: m.text(value)?, important });
+        Some(())
+    })?;
+    Some(out)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -230,9 +241,12 @@ fn parse_compound(s: &str) -> Option<Compound> {
     Some(c)
 }
 
+/// The most bytes of one selector that is read: what it is taken apart into is small beside a page.
+const MAX_SELECTOR: usize = 4096;
+
 pub fn parse_selector(s: &str) -> Option<Selector> {
     let s = s.trim();
-    if s.is_empty() {
+    if s.is_empty() || s.len() > MAX_SELECTOR {
         return None;
     }
     // Tokenize into compounds and combinators.
@@ -295,7 +309,7 @@ pub fn parse_selector(s: &str) -> Option<Selector> {
 }
 
 fn compound_matches(c: &Compound, doc: &Document, n: usize, m: &Meter) -> bool {
-    if !m.spend(20) {
+    if !m.spend(24) {
         return false;
     }
     if c.never {
@@ -335,7 +349,7 @@ fn compound_matches(c: &Compound, doc: &Document, n: usize, m: &Meter) -> bool {
             AttrOp::Exists => true,
             AttrOp::Eq(x) => v == x,
             AttrOp::Word(x) => v.split_whitespace().any(|w| w == x),
-            AttrOp::Dash(x) => v == x || v.starts_with(&alloc::format!("{x}-")),
+            AttrOp::Dash(x) => v.strip_prefix(x.as_str()).is_some_and(|t| t.is_empty() || t.starts_with('-')),
             AttrOp::Prefix(x) => !x.is_empty() && v.starts_with(x.as_str()),
             AttrOp::Suffix(x) => !x.is_empty() && v.ends_with(x.as_str()),
             AttrOp::Substr(x) => !x.is_empty() && v.contains(x.as_str()),
@@ -355,7 +369,7 @@ fn compound_matches(c: &Compound, doc: &Document, n: usize, m: &Meter) -> bool {
 
 impl Selector {
     pub fn matches(&self, doc: &Document, n: usize) -> bool {
-        self.match_from(doc, n, 0, &Meter::new(crate::Budget::DEFAULT))
+        self.match_from(doc, n, 0, &Meter::owned(crate::Budget::for_host()))
     }
     /// [`Selector::matches`] within a budget: `false` when it runs out ([`Meter::stopped`] tells). Descendants of
     /// descendants are every way to choose them among the ancestors, so each step is paid for (SR10651).
@@ -392,16 +406,12 @@ impl Selector {
 }
 
 impl Stylesheet {
-    pub fn parse_into(&mut self, css: &str) {
-        self.parse_into_in(css, &Meter::new(crate::Budget::DEFAULT));
-    }
-
-    /// [`Stylesheet::parse_into`] within a budget: the rules read before it runs out are kept.
-    pub fn parse_into_in(&mut self, css: &str, m: &Meter) {
-        if !m.spend_n(css.len(), 30) || !m.room(css.len().saturating_mul(2)) {
+    /// Within a budget: the rules read before it runs out are kept.
+    pub fn parse_into(&mut self, css: &str, m: &Meter) {
+        if !m.spend_n(css.len(), 30) {
             return;
         }
-        let css = strip_comments(css);
+        let Some(css) = strip_comments(css, m) else { return };
         let b = css.as_bytes();
         let mut i = 0;
         while i < b.len() {
@@ -439,18 +449,25 @@ impl Stylesheet {
             let Some(open) = css[i..].find('{').map(|p| p + i) else { break };
             let Some(close) = css[open..].find('}').map(|p| p + open) else { break };
             let sel = &css[i..open];
-            // Read, a block is its bytes and a header a declaration (four bytes at least); a selector is some 200 more.
-            let block = (close - open).saturating_mul(1 + core::mem::size_of::<Declaration>() / 4);
+            // A selector is some 300 bytes, and four times its text while it is read.
             let list = sel.bytes().filter(|&c| c == b',' || c == b' ' || c == b'>').count() + 1;
-            if !m.hold(block.saturating_add(list.saturating_mul(320)).saturating_add(sel.len() * 4)) || !m.spend_n(list, 300) {
+            if !m.hold(list.saturating_mul(320).saturating_add(sel.len())) || !m.spend_n(list, 300) {
                 return;
             }
-            let decls = Rc::new(parse_declarations(&css[open + 1..close]));
+            let Some(decls) = parse_declarations(&css[open + 1..close], m) else { return };
+            let decls = Rc::new(decls);
             // An invalid selector in a list invalidates the whole rule (CSS Selectors §5).
-            let parsed: Option<Vec<Selector>> = split_top(sel, ',').into_iter().map(parse_selector).collect();
-            for selector in parsed.unwrap_or_default() {
-                let order = self.rules.len();
-                self.rules.push(Rule { selector, decls: decls.clone(), order });
+            let before = self.rules.len();
+            let whole = split_top(sel, ',', |one| {
+                let selector = parse_selector(one)?;
+                if !m.grow(&mut self.rules, 1) {
+                    return None;
+                }
+                self.rules.push(Rule { selector, decls: decls.clone(), order: self.rules.len() });
+                Some(())
+            });
+            if whole.is_none() {
+                self.rules.truncate(before);
             }
             i = close + 1;
         }
@@ -463,7 +480,7 @@ mod tests {
 
     #[test]
     fn declarations() {
-        let d = parse_declarations("fill: red; stroke:url(#a;b) ; /*x*/ opacity : 0.5 !important;;bad");
+        let d = parse_declarations("fill: red; stroke:url(#a;b) ; /*x*/ opacity : 0.5 !important;;bad", &Meter::owned(crate::Budget::for_host())).unwrap();
         assert_eq!(d.len(), 3);
         assert_eq!(d[1].value, "url(#a;b)");
         assert!(d[2].important);
@@ -493,7 +510,7 @@ mod tests {
         assert!(!t("rect:hover", r));
         assert_eq!(parse_selector("#a .b rect").unwrap().specificity, (1, 1, 1));
         let mut ss = Stylesheet::default();
-        ss.parse_into("@import url(x.css); @media print { rect { fill: red } } rect, .c { fill: green }");
+        ss.parse_into("@import url(x.css); @media print { rect { fill: red } } rect, .c { fill: green }", &Meter::owned(crate::Budget::for_host()));
         assert_eq!(ss.rules.len(), 2);
     }
 }
