@@ -8719,7 +8719,7 @@ impl XhciController {
         // address armed for the safety net to match against.
         self.bot_cbw_trb = 0;
         let (cbw_trb_phys, cbw_idx, cbw_wrapped) = {
-            let ring = self.slots[slot_id as usize].bulk_out_ring.as_mut().unwrap();
+            let ring = self.slots[slot_id as usize].bulk_out_ring.as_mut().ok_or(BotError::NoDevice)?;
             let base = ring.get_ptr();
             let idx = ring.push(Trb { parameter: cbw_phys, status: 31, control: (1 << 10) | (1 << 5) })
                 .map_err(|_| BotError::RingFull)?;
@@ -8751,9 +8751,9 @@ impl XhciController {
         if data_len > 0 {
             let (data_dci, data_trb_phys, data_trb_idx) = {
                 let ring = if data_out {
-                    self.slots[slot_id as usize].bulk_out_ring.as_mut().unwrap()
+                    self.slots[slot_id as usize].bulk_out_ring.as_mut().ok_or(BotError::NoDevice)?
                 } else {
-                    self.slots[slot_id as usize].bulk_in_ring.as_mut().unwrap()
+                    self.slots[slot_id as usize].bulk_in_ring.as_mut().ok_or(BotError::NoDevice)?
                 };
                 let base = ring.get_ptr();
                 // XHCI-COHERENCE: evict the data buffer to DRAM BEFORE the doorbell — for BOTH
@@ -8918,7 +8918,7 @@ impl XhciController {
         // BOT-PHASE fix 2: this ring's headroom was checked up front, with the others, BEFORE the
         // CBW was pushed — a refusal here would have stranded it.
         let csw_trb_phys = {
-            let ring = self.slots[slot_id as usize].bulk_in_ring.as_mut().unwrap();
+            let ring = self.slots[slot_id as usize].bulk_in_ring.as_mut().ok_or(BotError::NoDevice)?;
             let base = ring.get_ptr();
             let idx = ring.push(Trb { parameter: csw_phys, status: 13, control: (1 << 10) | (1 << 5) })
                 .map_err(|_| BotError::RingFull)?;
@@ -11474,6 +11474,11 @@ impl XhciController {
             self.bot_failed = pending;
         }
         pump?;
+        // The pump handles a disconnect inline: the disk may have left while this stage was awaited.
+        let s = &self.slots[slot_id as usize];
+        if s.bulk_in_ring.is_none() || s.bulk_out_ring.is_none() {
+            return Err(BotError::NoDevice);
+        }
         let p = pending.ok_or(BotError::Timeout)?;
         // BPACE: the first BOT stage this boot ever completed. One-shot — this function runs
         // thousands of times per boot, and the ledger wants the EDGE ("the mass-storage protocol
