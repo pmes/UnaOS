@@ -1,0 +1,135 @@
+diff --git a/unaos/libs/fs/unafs/src/codec.rs b/unaos/libs/fs/unafs/src/codec.rs
+index db7339acd..8b9cc7e95 100644
+--- a/unaos/libs/fs/unafs/src/codec.rs
++++ b/unaos/libs/fs/unafs/src/codec.rs
+@@ -355,11 +355,16 @@ impl<'a> Reader<'a> {
+     }
+ 
+     pub fn string(&mut self, field: &'static str) -> Result<String, DecodeError> {
++        self.text(field).map(String::from)
++    }
++
++    /// [`string`](Self::string) where it lies in the record: nothing is allocated.
++    pub fn text(&mut self, field: &'static str) -> Result<&'a str, DecodeError> {
+         let at = self.pos;
+         let n = self.len(field, 1)?;
+         let s = self.take(field, n as u64)?;
+         match core::str::from_utf8(s) {
+-            Ok(s) => Ok(String::from(s)),
++            Ok(s) => Ok(s),
+             Err(_) => Err(DecodeError {
+                 record: self.record,
+                 field,
+diff --git a/unaos/libs/fs/unafs/src/fs.rs b/unaos/libs/fs/unafs/src/fs.rs
+index 9bacfc969..a50a20ffc 100644
+--- a/unaos/libs/fs/unafs/src/fs.rs
++++ b/unaos/libs/fs/unafs/src/fs.rs
+@@ -4567,6 +4567,38 @@ impl<D: BlockDevice> UnaFS<D> {
+         Ok(entries)
+     }
+ 
++    /// DIRFIND (LEDGER SR10886): the first entry called `name` in a folder, as its inode's logical id: the bytes [`ls_via`](Self::ls_via) reads,
++    /// every entry looked at and refused for the same damage, but no `String` made of any (a folder of 3,816 files took 28 ms).
++    fn find_via(
++        device: &mut D,
++        held: &[(u64, Vec<u8>)],
++        block_count: u64,
++        imap: &[u64],
++        inode_id: u64,
++        name: &str,
++    ) -> Result<Option<u64>, FileSystemError> {
++        use crate::codec::{CodecError, Decode, ListName, Reader, MAX_RECORD_BYTES};
++        let inode = Self::read_inode_via(device, held, block_count, imap, inode_id)?;
++        if inode.kind != FileKind::Directory {
++            return Err(FileSystemError::NotADirectory);
++        }
++        if inode.size == 0 {
++            return Ok(None);
++        }
++        let data = Self::read_data_via(device, held, block_count, imap, inode_id, 0, inode.size)?;
++        let mut r = Reader::new(&data, MAX_RECORD_BYTES, DirEntry::LIST_NAME);
++        let mut found = None;
++        for _ in 0..r.len(DirEntry::LIST_FIELD, DirEntry::MIN_LEN).map_err(CodecError::from)? {
++            let is = r.text("DirEntry.name").map_err(CodecError::from)? == name;
++            let id = r.u64("DirEntry.inode_id").map_err(CodecError::from)?;
++            FileKind::decode_field(&mut r, "DirEntry.kind").map_err(CodecError::from)?;
++            if is && found.is_none() {
++                found = Some(id);
++            }
++        }
++        Ok(found)
++    }
++
+     /// MEMROOM (SBRKCEIL D1): [`ls`](Self::ls) one entry at a time. The blob is read in 64 KiB pieces and
+     /// decoded with a carry for an entry that straddles two; `visit(name, kind)` returns true to stop. No
+     /// `Vec<DirEntry>` and no buffer sized by the directory: the carry holds one piece plus at most one
+@@ -4848,18 +4880,14 @@ impl<D: BlockDevice> UnaFS<D> {
+                 continue;
+             }
+ 
+-            let entries = Self::ls_via(device, held, block_count, imap, current_id)?;
+-            let entry = entries
+-                .into_iter()
+-                .find(|e| e.name == part)
+-                .ok_or(FileSystemError::RootMissing)?;
++            let next = Self::find_via(device, held, block_count, imap, current_id, part)?.ok_or(FileSystemError::RootMissing)?;
+             // READSIDEFIX (LEDGER SR10249, F4): a name that EXISTS in its directory and names an inode the map does not
+             // hold is DAMAGE, never absence — read later it would be `NotFound` and every caller (the kernel's
+             // `native_miss`, `/system/USERS.DAT`) would take it for "no such file". Decided here, the one lookup.
+-            if imap.get(entry.inode_id as usize).copied().unwrap_or(0) == 0 {
++            if imap.get(next as usize).copied().unwrap_or(0) == 0 {
+                 return Err(FileSystemError::CorruptVolume("directory entry names an inode not in the map"));
+             }
+-            current_id = entry.inode_id;
++            current_id = next;
+         }
+ 
+         Ok(current_id)
+diff --git a/unaos/libs/fs/unafs/tests/path_logic.rs b/unaos/libs/fs/unafs/tests/path_logic.rs
+index 800320742..667a23961 100644
+--- a/unaos/libs/fs/unafs/tests/path_logic.rs
++++ b/unaos/libs/fs/unafs/tests/path_logic.rs
+@@ -155,3 +155,43 @@ fn fsck_detects_and_repairs_a_forged_parent_link() {
+     assert!(r.is_clean(), "{r:?}");
+     assert_eq!(fs.path_of(f).unwrap(), "/a/f");
+ }
++
++/// DIRFIND (SR10886): a path's look for a name answers what the folder's listing has, for every name and for one that is not there.
++#[test]
++fn a_path_finds_what_the_listing_shows() {
++    let mut fs = fresh_fs();
++    let root = fs.superblock().root_inode;
++    let d = fs.mkdir(root, "big".into()).unwrap();
++    let files = (0..1500).map(|i| BatchFile { name: format!("0x{i:x}_h16_wLight.txt"), data: Vec::new(), attributes: BTreeMap::new() }).collect();
++    fs.create_files_batch(d, files).unwrap();
++    let sub = fs.mkdir(d, "z\u{e9}ro".into()).unwrap();
++    fs.create_file(sub, "end".into()).unwrap();
++    let all = fs.ls(d).unwrap();
++    assert_eq!(all.len(), 1501);
++    let t = std::time::Instant::now();
++    for e in &all {
++        assert_eq!(fs.resolve_path(&format!("/big/{}", e.name)).unwrap(), e.inode_id);
++    }
++    println!("{} looks in {} ms", all.len(), t.elapsed().as_millis());
++    assert!(fs.resolve_path("/big/z\u{e9}ro/end").is_ok());
++    for no in ["/big/0x0", "/big/0x0_h16_wLight.txt2", "/big/z\u{e9}ro/en", "/big/z\u{e9}ro/end/x", "/big/0x0_h16_wLight.txt/x"] {
++        assert!(fs.resolve_path(no).is_err(), "{no}");
++    }
++}
++
++/// Damage behind the wanted name is still damage: the folder is read whole, as its listing is.
++#[test]
++fn a_look_refuses_a_folder_its_listing_refuses() {
++    let mut fs = fresh_fs();
++    let root = fs.superblock().root_inode;
++    let d = fs.mkdir(root, "d".into()).unwrap();
++    fs.create_file(d, "first".into()).unwrap();
++    fs.create_file(d, "last".into()).unwrap();
++    let size = fs.read_inode(d).unwrap().size;
++    let mut blob = fs.read_data(d, 0, size).unwrap();
++    let kind = blob.len() - 4;
++    blob[kind] = 9; // no such kind
++    fs.write_data(d, 0, &blob).unwrap();
++    let listed = fs.ls(d).map(|_| ()).unwrap_err().to_string();
++    assert_eq!(fs.resolve_path("/d/first").unwrap_err().to_string(), listed);
++}

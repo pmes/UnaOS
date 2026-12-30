@@ -26,6 +26,7 @@
  *           72 a sleep that a signal ends says -EINTR and what was left   73 a file without the execute bit, and a folder, are
  *           -EACCES to execve, the file to access(X_OK) too   74 a `#!` file runs its program with the line's argument and its own
  *           name   75 fsync of a file is 0, of a pipe -EINVAL, of no descriptor -EBADF; sync and syncfs answer 0
+ *           78 fsync of a folder
  *           77 a rename onto a file that is open and mapped: the name is the new file's, the descriptor and the map keep the old bytes
  *           76 chmod 0444 is -EPERM (on UnaOS only: the volume keeps no mode)
  *   clock   55 REALTIME is a real date and agrees with a file written now   56 MONOTONIC does not go back   57 a bad id is -EINVAL
@@ -481,6 +482,15 @@ static void t_ask(const char *file)
         CHECK(g_as, 77, S2(4, file, sb) == 0 && sb[6] == 5 && S4(18, o, "OLD", 3, 0) == 3 && S1(3, o) == 0 && S1(3, f) == 0);
         f = S3(2, file, 0, 0);
         CHECK(g_as, 77, f >= 0 && S4(17, f, buf, 8, 0) == 5 && buf[0] == 'n' && S1(3, f) == 0 && S2(11, m, 4096) == 0);
+    }
+    {
+        char dir[300];
+        u64 n = slen(file);
+        while (n > 1 && file[n - 1] != '/') n--;
+        for (u64 i = 0; i < n; i++) dir[i] = file[i];
+        dir[n] = 0;
+        f = S3(2, dir, 0200000, 0);
+        CHECK(g_as, 78, f >= 0 && S1(74, f) == 0 && S1(75, f) == 0 && S1(306, f) == 0 && S1(3, f) == 0);
     }
     if (unaos()) CHECK(g_as, 76, S2(90, file, 0444) == -1);
 g_as_end:
