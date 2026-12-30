@@ -776,24 +776,44 @@ fn q_the_context_of_a_palette_run_goes_by_the_index_as_coded() {
     }
 }
 
-/// HEVCJOIN (SR10780): under the colour transform a chroma block's QP takes the transform's offsets in the place of pps_cb_qp_offset.
+/// HEVCJOIN (SR10780, SR10782): under the colour transform a chroma block's QP takes the transform's offsets, the PPS's and the slice's, in the place
+/// of the ordinary ones, the PPS's and the slice's, and inside the clip.
 #[test]
 fn r_act_offsets_stand_in_the_place_of_the_ordinary_ones() {
-    for (cb_qp_offset, act) in [(0, 0), (6, 0), (0, 6), (6, 6), (-12, 6)] {
-        let ps = PpsScc { act: Some((false, [0, act, 0])), ..Default::default() };
-        let mut s = hdr(&cfg444(8, 8), &InterSps::default(), &SpsScc::default(), &PpsCfg { cb_qp_offset, ..pps_qp(26) }, &PpsRext::default(), &ps);
-        let mut e = CabacEnc::new(idr_slice_header(false, false, false, true), 0, 26);
-        act_cu_head(&mut e, false);
-        e.cbf_chroma(0, true);
-        e.cbf_chroma(0, false);
-        e.cbf_luma(0, false);
-        e.decision(TU_ACT, 1);
-        dc(&mut e, 15, true, 5);
-        s.extend(nal(19, &e.finish().out));
-        let cg = dc_residual_8x8(5, 26 + act as i64);
-        let f = &decode(&s).expect("decode")[0];
-        for (c, want) in [cg, -cg, -cg].into_iter().enumerate() {
-            assert!(f.planes[c].iter().all(|&v| v as i32 == 128 + want), "plane {c}, {cb_qp_offset} and {act}: {want}, {:?}", &f.planes[c][..8]);
+    // QP, the ordinary offsets (PPS, slice), the transform's (PPS, slice), the level, and the QP it is scaled at
+    for (init_qp, own, act, level, qp) in [
+        (26, [0, 0], [0, 0], 5, 26),
+        (26, [6, 0], [0, 0], 5, 26),
+        (26, [0, 6], [0, 0], 5, 26),
+        (26, [0, 0], [6, 0], 5, 32),
+        (26, [0, 0], [0, 6], 5, 32),
+        (26, [-12, 5], [4, 2], 5, 32),
+        (51, [0, 0], [6, 0], 3, 51), // 51 inside the clip, 57 after it
+        (51, [0, 0], [0, -6], 3, 45),
+        (0, [0, 0], [-6, -6], 90, 0),
+    ] {
+        for c in [1, 2] {
+            let one = |v: i32| if c == 1 { [v, 0] } else { [0, v] };
+            let of = |v: i32| [0, one(v)[0], one(v)[1]];
+            let ps = PpsScc { act: Some((true, of(act[0]))), ..Default::default() };
+            let p = PpsCfg { cb_qp_offset: one(own[0])[0], cr_qp_offset: one(own[0])[1], slice_chroma_qp: true, ..pps_qp(init_qp) };
+            let mut s = hdr(&cfg444(8, 8), &InterSps::default(), &SpsScc::default(), &p, &PpsRext::default(), &ps);
+            let sl = SliceCfg { nal_type: 19, slice_type: 2, deblocking_disabled: true, chroma_qp_offset: Some(one(own[1])), ..Default::default() };
+            let mut e = CabacEnc::new(slice_header_scc(&sl, &SliceScc { act_qp_offset: Some(of(act[1])), ..Default::default() }), 0, init_qp);
+            act_cu_head(&mut e, false);
+            e.cbf_chroma(0, c == 1);
+            e.cbf_chroma(0, c == 2);
+            e.cbf_luma(0, false);
+            e.decision(TU_ACT, 1);
+            dc(&mut e, 15, true, level);
+            s.extend(nal(19, &e.finish().out));
+            let r = dc_residual_8x8(level as i64, qp);
+            assert!(r != 0 && r.abs() < 128, "{r}");
+            let f = &decode(&s).expect("decode")[0];
+            // Cg: G + r, B - r, R - r; Co: B - r, R + r
+            for (k, want) in (if c == 1 { [r, -r, -r] } else { [0, -r, r] }).into_iter().enumerate() {
+                assert!(f.planes[k].iter().all(|&v| v as i32 == 128 + want), "component {c}, QP {init_qp}, {own:?}, {act:?}, plane {k}: {want}, {:?}", &f.planes[k][..8]);
+            }
         }
     }
     assert_ne!(dc_residual_8x8(5, 26), dc_residual_8x8(5, 32));
