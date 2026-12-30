@@ -30,7 +30,11 @@ struct Vector {
     stream: Vec<u8>,
     md5: String,
     yuv: Yuv,
+    rgb: bool,
 }
+
+/// The stream whose listed md5 is of planes R, G, B: its zip says it was written with `--OutputColourSpaceConvert=GBRtoRGB`; it is coded G, B, R.
+const AS_RGB: &str = "rext/scc/Slice_ACT_QP_Offsets_A_Qualcomm_2";
 
 /// Read a frame at a time, once, by [`Seen`]: a whole one may be gigabytes.
 type Yuv = std::cell::RefCell<Option<Box<dyn std::io::Read>>>;
@@ -43,7 +47,7 @@ fn fetch(name: &str) -> Option<Vector> {
     let files = jvt::unpack(&zip, &rel)?;
     let stream = files.iter().find(|p| p.ends_with(bitstream)).unwrap_or_else(|| panic!("{rel}: {bitstream} is not in the zip"));
     let yuv = files.iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("yuv"))).and_then(|p| std::fs::File::open(p).ok()).map(|f| Box::new(f) as _);
-    Some(Vector { stream: std::fs::read(stream).unwrap(), md5: md5.clone(), yuv: yuv.into() })
+    Some(Vector { stream: std::fs::read(stream).unwrap(), md5: md5.clone(), yuv: yuv.into(), rgb: name == AS_RGB })
 }
 
 /// The room a stream is decoded in, 512 MB: the largest, 2560x1600 4:4:4 at 12 bits, holds 311 and asks for more beside them.
@@ -54,6 +58,7 @@ fn room() -> hevc_core::Budget {
 /// What is known of a vector's output as its frames go by. None is kept (SR10773): the 150 of ExplicitRdpcm_B_BBC_2 are 5 GB, and their bytes were
 /// made twice beside them.
 struct Seen {
+    rgb: bool,
     yuv: Option<Box<dyn std::io::Read>>,
     md5: crypto_core::md5::Md5,
     frames: usize,
@@ -63,11 +68,15 @@ struct Seen {
 
 impl Seen {
     fn new(v: &Vector) -> Seen {
-        Seen { yuv: v.yuv.take(), md5: crypto_core::md5::Md5::new(), frames: 0, at: None }
+        Seen { rgb: v.rgb, yuv: v.yuv.take(), md5: crypto_core::md5::Md5::new(), frames: 0, at: None }
     }
 
     fn frame(&mut self, f: &Frame) {
-        let b = yuv_bytes(f);
+        let mut b = yuv_bytes(f);
+        if self.rgb {
+            let n = b.len() / 3;
+            b.rotate_right(n);
+        }
         self.md5.update(&b);
         if let (Some(yuv), None) = (&mut self.yuv, &self.at) {
             let mut want = Vec::with_capacity(b.len());
@@ -367,7 +376,7 @@ fn frame8(y: [u8; 4]) -> Frame {
 
 fn vector(md5: &str, yuv: Option<Vec<u8>>) -> Vector {
     let yuv = yuv.map(|y| Box::new(std::io::Cursor::new(y)) as Box<dyn std::io::Read>);
-    Vector { stream: Vec::new(), md5: md5.into(), yuv: yuv.into() }
+    Vector { stream: Vec::new(), md5: md5.into(), yuv: yuv.into(), rgb: false }
 }
 
 #[test]
