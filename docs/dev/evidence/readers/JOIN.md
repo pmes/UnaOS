@@ -9,6 +9,9 @@ exec-docsize ee475f916 was merged after this was written: the same files conflic
 come to `load`; and in Aether's net.rs `go(url, may, sub)` is the one road, with `"body-memory"` in the list of failures that do not mark a
 host as silent.
 
+**DO NOT SHIP THIS TREE ALONE AS A BROWSER. ALONE, IT STILL LETS A WEB PAGE NAME LOCAL FILES (`<img src="file:///home/u/x.png">` IS READ AND
+SHOWN; `resolve` IN AETHER'S main.rs, AS IN 48f9cd707). ONLY exec-join's RULE (SR10590) CURES IT: J2 MUST HOLD IN THE JOIN.**
+
 **Taking git's result and curing only the marked conflicts does not give a right tree.** Do J1, J2 and J3 by hand.
 
 ## What git does not mark
@@ -55,10 +58,14 @@ where the view is emptied (not on its early return: that window is not the one u
   - The pictures: `net::picture`, the same fetch, then `decode_first_frame_within(&bytes, &room)`. `pixel_core::decode`, which has no budget, must
     not come back.
 - **user-aether/src/net.rs**: exec-join's `pageaddr` and what it exports (`is_net` too), and exec-readers' `stand` for the test. `is_net_scheme` stays exported
-  only if something still uses it. handlers/aether's test `elf_chrome` may need `reach` and `pageaddr` as well.
+  only if something still uses it. handlers/aether's test `elf_chrome` may need `reach` and `pageaddr` as well. It may not link either (R14; not tried): the test is
+  the whole of main.rs, exec-join's `_start` calls `stack_bytes()`, and its assembly names `__una_stack_bytes`, which only arroyo's link line
+  defines. Then: `#[cfg(not(test))]` on both forms of `stack_bytes`, and `#[cfg(test)] fn stack_bytes() -> u64 { style::NEED_STACK as u64 }`.
 - **scripts/kernelwall.registry**: exec-join's rows and its stricter checker. No side's sizes are right for the joined tree, so the gate is run there and its lines
-  read. The seat's decision for picture work stands: no ceiling is raised for facet, wallpaper, quicklook, millercols, filetype,
-  pixel_core or svg_core (LEDGER SR10750, SR10751, QUEUE KWALL-PICTURE-DEBT). To look at: settings, shell, fat, allocator, font_core; vp8_core (54568 in exec-join's
+  read. The seat's decision: no limit is raised for work that is not kernel business.
+  **The `raise` limits to keep are the base's (48f9cd707)**, which exec-join has too: facet 43405, facet_anim 11353, facet_raw 12574, wallpaper
+  21769, quicklook 11229, millercols 17374, attrcols 14246, appres 22045, fat 135798, `crate:pixel_core` 199302, and no `raise` row for font_core, raw_core or
+  svg_core; look at each, as git marks only some. They stay red (LEDGER SR10750, SR10751, QUEUE KWALL-PICTURE-DEBT). To look at: settings, shell, fat, allocator, font_core; vp8_core (54568 in exec-join's
   row; the review counts 74585 here, which would be a raise); pixel_core's features (`svg`, not `default,svg`). **budget_core needs the
   owner's ruling**: exec-join's SR10696 leaves no seat form for new app debt, so the row with `ceiling=40000` in OWED.md does not serve.
 
