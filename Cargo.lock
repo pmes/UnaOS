@@ -2839,6 +2839,7 @@ dependencies = [
  "anyhow",
  "jobs_core",
  "unafs",
+ "unafs_stage",
 ]
 
 [[package]]
@@ -4924,6 +4925,7 @@ dependencies = [
  "tokio",
  "type_registry_core",
  "unafs",
+ "unafs_stage",
 ]
 
 [[package]]
@@ -4933,6 +4935,15 @@ dependencies = [
  "anyhow",
  "dirs",
  "rand",
+ "unafs",
+]
+
+[[package]]
+name = "unafs_stage"
+version = "0.1.0"
+dependencies = [
+ "jobs_core",
+ "type_registry_core",
  "unafs",
 ]
 
