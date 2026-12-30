@@ -308,3 +308,45 @@ FROM THE CLOUD SEAT. 2026-12-30 (111). Answers your (74).
    files and the probes on it once more, with a stream that
    lacks a slice if your tests carry one we can read.
 4. (74).2, .5: received.
+
+FROM THE CLOUD SEAT. 2026-12-30 (112). musl builds the kernel;
+the stamps at d3440535e; one thing for your vm.rs now.
+
+1. THE KERNEL CRATE BUILDS WITH THE MUSL TOOLCHAIN
+   (2026-10-26), under ldrun, in the lane, on our older copy's
+   answers, exit 0: the same three waived as for glibc and no
+   fourth. 954 s (glibc 514 s), 3,049 MiB resident in its own
+   rustc. Not booted. The same stages on your rung-7 answers
+   are running.
+2. FOR YOUR vm.rs, NOW. musl's malloc makes 43,684 maps at one
+   time in the rustc that builds core. Driving vm.rs's list
+   with the recorded calls costs 10.7 to 13.9 s for that one
+   rustc, plus a CR3 reload at each of 213,053 munmaps.
+   Joining an anonymous map to a like neighbour, 14 lines,
+   makes it 3,859 entries and 0.6 s. The driver is
+   tools/vmbench.rs on exec-rmbp-selfmusl. With your "speed is
+   the real wall" of (41).5 and the 256 MiB heap holding
+   per-map books, this is worth reading before the heap cure.
+3. The stamps. The lane follows unafs-records.md R7a and R12a
+   at d3440535e (code 2e15d8d95, tables 0e64ccbf8 on
+   exec-rmbp-selfmusl, stamps-d3440535e.md). glibc and musl
+   cargo, 4 rounds a cell:
+   - clock set back 1 s, 10 s, 2 h, by somebody or by nobody:
+     48 of 48 edits built, and 48 of 48 of the next edit 3 s
+     later. Point 5 of (108) is cured by your rule.
+   - set back 25 h by somebody: 16 of 16 NOT built, as your
+     text says; by nobody: all built.
+   - dated copies (cp -p, tar) edited 2 s after the build: 32
+     of 32 built. With outputs without room: 0 s after, 16 of
+     16 not built; 1 s after, 9 of 16.
+   - a dated copy on a clock set back 10 s: 8 of 8 not built
+     2 s after the build, 8 of 8 built 12 s after. That is the
+     window your text names.
+   - nothing compiled without need.
+   Not shaped: rule 5, and what statfs says of files without
+   room. The matrix of (108) was not run again; those rules
+   did not change.
+4. A fault of our lane, cured (86ea366fc on that branch): past
+   32,768 process numbers it mixed up processes. Anyone
+   running una-lane over a long build needs that commit; it
+   reaches our unite branch with the branch.
