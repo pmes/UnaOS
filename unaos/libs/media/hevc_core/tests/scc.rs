@@ -717,3 +717,41 @@ fn p_a_half_is_not_copied_from_the_other_half_of_its_unit() {
     assert!(f.planes.iter().all(|p| p.iter().all(|&v| v == 77)));
     refused_region(&stream([16, -8]));
 }
+
+/// Rule 3: a run's first bin takes its context by the index as coded. Two entries by turns: after the first every index is coded 0, whichever entry it
+/// stands for, so all runs share one context. (In (e) the two contexts are too young to part.)
+#[test]
+fn q_the_context_of_a_palette_run_goes_by_the_index_as_coded() {
+    let runs: Vec<PalRun> = (0..32).map(|k| run(false, if k % 2 == 0 { 1 } else { 3 })).collect();
+    let mut map = [0u8; 64];
+    for pos in 0..64 {
+        let (x, y) = trav(3, pos, false);
+        map[y * 8 + x] = (pos % 4 > 0) as u8;
+    }
+    let (cfg, scc) = pal_sps(8, 8, 3, 3);
+    let mut s = hdr(&cfg, &InterSps::default(), &scc, &pps_qp(26), &PpsRext::default(), &PpsScc::default());
+    let mut e = CabacEnc::new(idr_slice_header(false, false, false, true), 0, 26);
+    e.decision(PALETTE_MODE, 1);
+    e.palette_coding(&PalCu {
+        log2: 3,
+        max_size: 4,
+        pred_size: 0,
+        reuse: &[],
+        new: &[E0, E1],
+        escape: false,
+        map: &map,
+        runs: &runs,
+        transpose: false,
+        esc: &[],
+        bypass_cu: false,
+        sub: (1, 1),
+        bit_depth: 8,
+    });
+    s.extend(nal(19, &e.finish().out));
+    let f = &decode(&s).expect("decode")[0];
+    for c in 0..3 {
+        for i in 0..64 {
+            assert_eq!(f.planes[c][i] as u16, [E0, E1][map[i] as usize][c], "plane {c} sample {i}");
+        }
+    }
+}
