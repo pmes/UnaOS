@@ -106,7 +106,7 @@ impl DiskTurn {
             // LOGINFIRST (SR10699): `tests pathauth` waits for the root on a task of its own, and signs people in too. Never the
             // usb-pump: it reads the accounts, and the login battery is posted after that.
             #[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
-            if name != "login" && DISK_TURN.load(Ordering::Acquire) != me && me != u64::MAX && !crate::sessionwedge::on_pump() && login_owed() {
+            if name != "login" && DISK_TURN.load(Ordering::Acquire) != me && me != u64::MAX && crate::arch::sched::current_name() != Some("usb-pump") && login_owed() {
                 crate::arch::sched::sleep_ticks(20);
                 continue;
             }
@@ -9166,10 +9166,13 @@ static JOBS: crate::drivers::masklock::MaskedMutex<(alloc::collections::VecDeque
 
 #[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
 static LOGIN_RAN: AtomicBool = AtomicBool::new(false);
+/// When it ended, in ms of the boot.
+#[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+static LOGIN_OVER: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 /// The batteries that sign nobody in or out, and the login's own (`login-end` alone: this boot has no accounts store).
 #[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
 const LOGIN_FREE: [&str; 4] = ["ladder", "aether", "login", "login-end"];
-/// Does the login battery still have to run, or the 30 s of the render task that its first sign-in opened (LOGINRENDER)? Asked for [`DISK_WAIT_MS`] of the boot at most; then the others go on, and it is said.
+/// Does the login battery still have to run, or the 30 s of the render task that a first sign-in in it opened (a witness of the desktop judges them alone)? Asked for [`DISK_WAIT_MS`] of the boot at most; then the others go on, and it is said.
 #[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
 fn login_owed() -> bool {
     if !cfg!(feature = "loginst") {
@@ -9177,7 +9180,7 @@ fn login_owed() -> bool {
     }
     let ran = LOGIN_RAN.load(Ordering::Acquire);
     if crate::arch::ms() < DISK_WAIT_MS {
-        return !ran || crate::video::loginrender::judging();
+        return !ran || crate::arch::ms().saturating_sub(LOGIN_OVER.load(Ordering::Acquire)) < 30_000;
     }
     if ran {
         return false;
@@ -9213,6 +9216,7 @@ pub fn off_pump(name: &'static str, f: fn()) {
             let t0 = crate::arch::ms();
             f();
             if name.starts_with("login") {
+                LOGIN_OVER.store(crate::arch::ms(), Ordering::Release);
                 LOGIN_RAN.store(true, Ordering::Release);
             }
             #[cfg(feature = "witness")]

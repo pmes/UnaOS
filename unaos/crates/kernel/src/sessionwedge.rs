@@ -91,11 +91,6 @@ pub fn stamp() {
     }
 }
 
-/// Is this the `usb-pump`'s own task?
-pub fn on_pump() -> bool {
-    crate::arch::sched::current_id().is_some_and(|t| t == PUMP_TID.load(Relaxed))
-}
-
 /// What the pump waits on, for the line: LOCKREG's `waits_on(pump)`, else the SMC conversation lock's holder while the
 /// pump is in its bounded wait, else `-`.
 fn holder(out: &mut Line) {
