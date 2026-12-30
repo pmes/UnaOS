@@ -482,3 +482,76 @@ Where a piece of the rim is missing the old sentence stands.
 | was said | is said now |
 |---|---|
 | line 9, small: the body would be in 2 pieces, and a body is one piece; change it so that it holds together | on opening a document, where moving that one line is all it takes: line 9, small: it does not touch rod yet, so the body would be in 2 pieces; line 19, web, reaches both: move line 9 to below line 19 |
+
+## W. Machining steps (SR1962 to SR1969)
+
+New refusals; each was no step at all before. `..` stands for a figure or a name.
+
+| in doc_core src | is said |
+|---|---|
+| follow.rs | .. has a countersink, and an end mill cuts no sloped wall; drill its bore with drill on=.., and cut the countersink with countersink on=.. |
+| rims.rs | tool .. has no cone at its end; name one with kind=chamfer, its dc=, tip= and angle= |
+| rims.rs | .. is .. degrees and tool .. is ..; use a tool within .. degrees of it, or change the drawing |
+| rims.rs | .. is not a hole; .. a hole that has one, or a pattern of it |
+| rims.rs | the countersink of .. is .. mm wide and tool .. is ..; use one as wide or wider |
+| rims.rs | tool .. is .. mm wide at its flat point, and the hole of .. is .. mm: the point would cut a step into it; use a tool with a smaller tip= |
+| rims.rs | .. is a slot, and its counterbore is one too; cut it with pocket on=.. |
+| rims.rs | the counterbore of .. is .. mm wide with a flat floor, and tool .. is not a flat end of .. mm; name one that is, or cut it with a narrower one by pocket on=.. |
+| rims.rs | a counterbore is fed straight down, and tool .. is not said to cut at its centre; write cc=yes on its line if it does, or cut the counterbore with pocket on=.. |
+| rims.rs | .. has no ..; give the hole .., or take this step out |
+| rims.rs | .. does not open upwards, so this machine cannot reach it from above; put this step after a side line (side <id> down=<the face it then stands on> zero=[x y z]) |
+| rims.rs | the holes of this pattern open at different heights; .. each on its own |
+| rims.rs | an edge .. eases does not lie level on this side, or another cut ends in it, and the tool runs level; chamfer that one by hand, or on a side where it lies level |
+| rims.rs | a round edge .. eases goes only part of the way round, and this step runs whole circles and straight edges; cut that one by hand |
+| rims.rs | .. is not a chamfer; bevel names the chamfer whose edges it runs along |
+| sides.rs | this side's frame cannot be read |
+| sides.rs | only a mill cuts a part again from another side here; a lathe or a printer is the first side, so put it before this line, or in a document of its own |
+| sides.rs | nothing is cut on this side; add an operation after its line, or take the line out |
+| sides.rs | .. is not flat, and a part is set down or set against a flat face; name another, or say which way is up with up= |
+| sides.rs | nothing says which way is up on this side |
+| sides.rs | up= is the way of the design that points up on this side, as [0 0 -1]; give it a length |
+| sides.rs | x= is the way of the design that lies along the machine's X, and this one points up or down, or nowhere; give one that lies flat |
+| sides.rs | the body cannot be laid out to see how it stands; change its shape a little |
+| sides.rs | the part cannot stand on ..: some of it reaches .. mm lower; name the face it stands on, or say which way is up with up= |
+| sides.rs | .. does not stand square to the machine's X or Y on this side, so nothing can be set against it; name another, or turn the part with x= |
+| turning.rs | there is no round hole in the middle of this end of the body; name the other end with flip=yes, or drill and bore only where there is one |
+| turning.rs | say how the cut ends: stub=<how thick a stub is left to break or saw>, or past=<how far past the centre the blade goes>, one of the two |
+| turning.rs | turning needs a lathe, and this document's machine is none; write kind=lathe2 on the machine's line, in a document of its own if the part is milled too |
+| turning.rs | .. is no thread that stands on the part; name a thread line that gave no fault |
+| turning.rs | .. is in a hole, and only a thread on the outside is cut here; tap it, by hand or on its own machine |
+| turning.rs | .. does not stand on the axis the part is turned about, so a lathe cannot cut it as the part is held |
+| turning.rs | an ISO metric thread's sides stand at 60 degrees and tool ..'s point is ..; use one within .. degrees of 60 |
+| turning.rs | the part is thicker than .. between the free end and the thread, so the tool cannot come to it from there; cut it from the other end with flip=yes, on a side of its own |
+| turning.rs | no hole is drilled for the boring bar to go into; put a drill <id> on=.. to=<how far in its point goes> before it |
+| words.rs | the document changed since the check; check it again |
+| words.rs | move .. runs .. into the fixture ..; move the fixture, use a longer tool, or .. |
+| words.rs | the hole is .. mm wide when tool .. goes in, and it needs .. mm; drill a wider one first, or use a slimmer boring bar |
+| words.rs | move .. takes tool .. into the bar at .. mm across, and the tool itself is up to .. mm wide; use a slimmer boring bar |
+| words.rs | the hole widens again .. mm from the free end, and a boring bar cuts none that is wider inside than at its mouth; stop before it with to=, or bore it from the other end, which is a second setup |
+| words.rs | move .. comes after the part was cut off its bar, and nothing holds it then; cut the part off last |
+| words.rs | tool .. is .. mm wide, and this thread's groove is .. mm at its full depth; use a wider one |
+| words.rs | at .. turns a minute this pitch is faster than the machine moves along the bar; turn at .. or slower |
+| words.rs | in= gives the tool .. mm ahead of the thread, and it needs .. mm to come up to speed clear of the bar; make in= larger, or turn slower |
+| words.rs | out= gives the tool .. mm past the thread to come out of the metal in, and it needs a pitch, .. mm; make out= larger |
+| words.rs | past the thread's end there are .. mm before the part gets thicker or ends, and the tool needs .. mm to come out in; draw a relief there, make the thread shorter, or use a smaller out= or a narrower tool |
+| words.rs | move .. cuts a thread from another place, at another pitch or at another speed than the pass before it, so it would cut across it; start every pass alike |
+| words.rs | this side cannot be checked, since the sides before it are not known; check the document from its first side |
+| words.rs | a drill on a lathe cuts on the centre line only; move it there |
+| words.rs | holder and nose shapes are checked on a mill only; take those lines out, and see to the holder by hand |
+| words.rs | each section of a holder or a nose is [bottom width, top width, height], all above 0 mm, and a holder has one at least; change it |
+| words.rs | shank= is [how far up the tool cuts, how wide it is above that], both above 0 mm, the first less than the tool's lf=; change it |
+| words.rs | a tool with a cone at its end cuts no upright wall and no flat floor; use an end mill here |
+| words.rs | that tool has no cone at its end; name one with kind=chamfer, its dc=, tip= and angle= |
+| words.rs | the chamfer is as high as the tool's cone or higher; use a wider tool |
+| words.rs | the hole is too narrow for this tool to go round inside it; use one with a smaller tip= |
+| words.rs | a tool has two holder lines; keep one |
+| words.rs | that tool is no boring bar; name one with kind=boring, its lead= angle from 90 to less than 180, its dmin= wider than its nose |
+| words.rs | that tool is no parting blade; name one with kind=parting, its width= and its lf=, how deep it reaches |
+| words.rs | stub= takes more than 0 mm and less than the bar is wide; change it, or use past= to cut right through |
+| words.rs | past= takes 0 mm to half the blade's width; change it |
+| words.rs | that tool cuts no thread; name one with kind=threading, its angle= under 180 and its width= above 0 |
+| words.rs | the thread has no length, no pitch, or is as deep as its shaft is thick; change the thread line |
+| words.rs | the tool's apmx= is the deepest pass it takes; give it more than 0 mm, and enough for 200 passes at the most |
+| words.rs | the machine has no axis along the bar; add its axis line |
+| words.rs | that tool is no drill; name one with kind=drill |
+| words.rs | the hole is no wider than the drill made it, so the boring bar has no metal to take; take this step out, or drill it narrower first |
