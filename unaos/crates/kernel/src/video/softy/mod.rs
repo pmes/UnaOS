@@ -31,7 +31,8 @@ pub mod taskbar;
 /// `:: SOFTY: switch=ok bar=<x>,<y>,<w>x<h> tiles=<n> start=open,close tile=<word> buttons=right(min,max,close) back=menubar,dock -> PASS ::`.
 #[cfg(feature = "witness")]
 pub fn selftest() {
-    use crate::video::{dock, look, menubar, wm};
+    use crate::video::{dock, look, menubar, notify, theme, wm};
+    use core::sync::atomic::Ordering::Relaxed;
     let was = look::current();
     let (pw, ph) = {
         let fb = *crate::video::WRITER.lock();
@@ -47,23 +48,34 @@ pub fn selftest() {
     };
     #[cfg(feature = "login")]
     if !crate::video::desktopbuild::built() {
-        serial_println!(":: SOFTY: -> SKIP :: reason=no-desktop (the furniture is built at login)");
+        serial_println!(":: SOFTY: -> SKIP :: reason=no-desktop");
         return;
     }
     let bar_was = menubar::strip_rect(pw, ph).is_some();
+    let stay = was == look::Look::Softy;
+    // A pass that another core's refuses is owed, not done: up to 2 s for the band to come, or to leave.
+    let pass = |here: bool| {
+        let end = crate::arch::ms() + 2_000;
+        while {
+            wm::composite();
+            (taskbar::painted_rect() == Some(want)) != here && crate::arch::ms() < end
+        } {
+            crate::arch::sched::yield_now();
+        }
+    };
     // 1. The switch: the dock tenant answers the taskbar's rect, the menu bar is absent, a pass paints the band.
     let switched = look::set(look::Look::Softy, "tests");
-    wm::composite();
+    pass(true);
     let tenant = dock::strip_rect(pw, ph);
     let painted = taskbar::painted_rect();
     let geo_ok = tenant == Some(want) && want.1 + want.3 == ph && want.2 == pw && want.3 == palette::px(palette::BAR_H) && menubar::strip_rect(pw, ph).is_none();
     // 2. Start: the button opens it, a second press closes it.
-    let start_btn = taskbar::probe(pw, ph, 0);
-    let (tiles, sx, sy) = start_btn.unwrap_or((0, 0, 0));
-    let open_ok = start_btn.is_some() && taskbar::press_at(sx as i32, sy as i32) && startmenu::open_kind() == 1 && startmenu::rect().map(|r| r.1 + r.3 < want.1).unwrap_or(false);
+    let btn0 = taskbar::probe(pw, ph, 0);
+    let (tiles, sx, sy) = btn0.unwrap_or((0, 0, 0));
+    let open_ok = btn0.is_some() && taskbar::press_at(sx as i32, sy as i32) && startmenu::open_kind() == 1 && startmenu::rect().map(|r| r.1 + r.3 < want.1).unwrap_or(false);
     let close_ok = taskbar::press_at(sx as i32, sy as i32) && startmenu::open_kind() == 0;
     // 3. A tile: the first pinned table app's tile, pressed (it launches directly or raises its window).
-    let p0 = taskbar::PRESSES.load(core::sync::atomic::Ordering::Relaxed);
+    let p0 = taskbar::PRESSES.load(Relaxed);
     let tile_word = match (1..tiles).find(|&i| taskbar::probe_pin(i).is_some()) {
         Some(i) => match taskbar::probe(pw, ph, i) {
             Some((_, x, y)) if taskbar::press_at(x as i32, y as i32) => dock::DP_PINS[taskbar::probe_pin(i).unwrap_or(0)].name,
@@ -71,7 +83,7 @@ pub fn selftest() {
         },
         None => "none",
     };
-    let tile_ok = tile_word == "none" || taskbar::PRESSES.load(core::sync::atomic::Ordering::Relaxed) == p0 + 1;
+    let tile_ok = tile_word == "none" || taskbar::PRESSES.load(Relaxed) == p0 + 1;
     // 4. The caption buttons: on the topmost window with controls, minimise / maximise / close sit at the RIGHT edge.
     let btn = buttons_probe();
     let btn_ok = btn != "fail";
@@ -100,8 +112,8 @@ pub fn selftest() {
     let dark_ok = named == palette::SEMS.len()
         && lum(d(S::SurfaceWindow)) < lum(d(S::SurfaceRaised)) && lum(d(S::SurfaceRaised)) < lum(d(S::SurfaceOverlay))
         && lum(d(S::TextPrimary)) > 4 * lum(d(S::SurfaceWindow))
-        && d(S::AccentFill) == crate::video::theme::accent();
-    let accent_ok = palette::ACCENT() == crate::video::theme::accent();
+        && d(S::AccentFill) == theme::accent();
+    let accent_ok = palette::ACCENT() == theme::accent();
     let (own, own_n) = palette::dark_own();
     // 9. The caption buttons' pressed state: a latched press on the focused window's close button reads back pressed.
     let pressed = match wm::wl_focused() {
@@ -116,29 +128,29 @@ pub fn selftest() {
     let s2_ok = keys_ok && q_open && q_close && c_open && c_close && band > 0 && dark_ok && accent_ok && pressed != "no" && own == own_n;
     // 10. SOFTY3 (B651): the clock's flyout asks the desktop program for the Center when it opens and lets it go when it
     //     closes: the leg reads the bell event each press latched (`tests elessar` reads the Center itself).
-    let center_was = crate::video::notify::center_open();
+    let center_was = notify::center_open();
     let clock_center = |want_open: bool| -> bool {
         let Some((x, y)) = taskbar::probe_hot(pw, ph, 2) else { return false };
         let _ = taskbar::press_at(x as i32, y as i32);
         let asked = if want_open { notice_core::wire::BELL_OPEN } else { notice_core::wire::BELL_CLOCK_CLOSED };
-        (startmenu::open_kind() == 2) == want_open && crate::video::notify::bell_last() == asked
+        (startmenu::open_kind() == 2) == want_open && notify::bell_last() == asked
     };
     let cc_open = clock_center(true);
     let cc_close = clock_center(false);
     if center_was {
-        crate::video::notify::request_center(true);
+        notify::request_center(true);
     }
     // 5. Back to the UnaOS look: the taskbar leaves, the dock and (when it was on) the menu bar return.
     let back = look::set(was, "tests");
-    wm::composite();
-    let gone = taskbar::painted_rect().is_none() || was == look::Look::Softy;
-    let dock_back = dock::strip_rect(pw, ph) != Some(want) || was == look::Look::Softy;
+    pass(stay);
+    let gone = taskbar::painted_rect().is_none() || stay;
+    let dock_back = dock::strip_rect(pw, ph) != Some(want) || stay;
     let bar_back = menubar::strip_rect(pw, ph).is_some() == bar_was;
-    let ok = (switched || was == look::Look::Softy) && geo_ok && painted == Some(want) && open_ok && close_ok && tile_ok && btn_ok && s2_ok && (back || was == look::Look::Softy) && gone && dock_back && bar_back;
+    let ok = (switched || stay) && geo_ok && painted == Some(want) && open_ok && close_ok && tile_ok && btn_ok && s2_ok && (back || stay) && gone && dock_back && bar_back;
     let yn = |b: bool| if b { "ok" } else { "no" };
     serial_println!(
         ":: SOFTY: switch={} bar={},{},{}x{} tiles={} start={},{} tile={} buttons={} keys=softy-mac:{},una-pc:{},tap:{},spoil:{} quick={} calendar={},{} shadow={} dark={}/{} own={}/{} accent={} pressed={} back={},{} -> {} ::",
-        if switched { "ok" } else { "no" }, want.0, want.1, want.2, want.3, tiles,
+        yn(switched), want.0, want.1, want.2, want.3, tiles,
         if open_ok { "open" } else { "no" }, if close_ok { "close" } else { "no" }, tile_word, btn,
         yn(k_mac), yn(k_pc), yn(k_tap), yn(k_spoil), q_word,
         if c_open { "open" } else { "no" }, if c_close { "close" } else { "no" }, band,

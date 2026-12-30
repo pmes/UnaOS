@@ -9640,6 +9640,12 @@ pub mod preemptoff {
         f()
     }
 
+    /// This CPU's number and its count of switches in one word: the same twice = nothing switched the caller out between.
+    pub fn switches() -> u64 {
+        let c = this_cpu();
+        ACCT.get(c).map_or(u64::MAX, |a| a.ctx_switches.load(Ordering::Relaxed) + ((c as u64) << 48))
+    }
+
     /// PREEMPTOFFSDHC (zenbook-ledger Z61): `(this CPU's preempt-off count is held, the current task id or u64::MAX)`,
     /// read masked so the CPU cannot change between the two words — the sdhc CARD span's witness.
     pub fn witness() -> (bool, u64) {
@@ -9753,14 +9759,9 @@ pub mod preemptoff {
         if cpu >= MAX_CPUS || tid == u64::MAX {
             return ("err", 0);
         }
-        let tid0 = SCHED[cpu].current_tid.load(Ordering::Relaxed);
-        let sw0 = ACCT[cpu].ctx_switches.load(Ordering::Relaxed);
         crate::drivers::sdhc::audit_arm(tid);
         let r = crate::drivers::sdhc::read_blocks_512(0, 128, &mut buf[..]);
-        let (irq, held) = crate::drivers::sdhc::audit_take();
-        let switched = (this_cpu() != cpu) as u64
-            + ACCT[cpu].ctx_switches.load(Ordering::Relaxed).wrapping_sub(sw0)
-            + (SCHED[cpu].current_tid.load(Ordering::Relaxed) != tid0) as u64;
+        let (irq, held, switched) = crate::drivers::sdhc::audit_take();
         let word = if r.is_err() {
             "err"
         } else if irq == 2 {
