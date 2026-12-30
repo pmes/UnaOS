@@ -390,7 +390,7 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64) -
     super::ldso::fork_copy(info.pml4, pml4); // SELFBUILD6: the child inherits the loader's tables (same objects, COW)
     super::fs_tab_set(pml4, fs_base);
     super::push_fork_regs(pml4, &regs);
-    super::signal::fork_copy(info.pid, pid); // SELFBUILD2: handlers + mask inherited
+    super::signal::fork_copy(info, pid); // SELFBUILD2: handlers + mask inherited
     super::remap::fork_copy(info, pid, pml4); // SELFBUILD5: the calling thread's alternate stack is inherited
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
     let _ = crate::arch::sched::spawn_user_preemptible(TASK_NAME, rip, usp, cpu, pml4, kill);
@@ -518,7 +518,7 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
     p.exe_obj = Some(pin); // PATHAUTH3 R2.4 (SR10269): what `/proc/self/exe` executes
     super::fs_tab_clear(super::thread::key_for(info.pml4)); // SELFBUILD2: the calling thread's key
     super::thread::exec_kill_others(info); // SELFBUILD2: exec de-threads the process
-    super::signal::exec_reset(info.pid); // caught signals back to SIG_DFL
+    super::signal::exec_reset(info); // caught signals back to SIG_DFL
     super::fpu::exec_reset(); // LINUXABI3: the new image starts from the Linux initial x87/SSE state
     for s in p.fds.iter_mut() {
         if s.as_ref().is_some_and(|e| e.cloexec) {
@@ -657,6 +657,19 @@ pub fn kill(me: &Arc<ProcInfo>, pid: i64, sig: u64) -> i64 {
         }
     }
     0
+}
+
+/// `tgkill` / `tkill`: a caught signal goes to THAT thread (rustc ends its own jobserver thread's `read` so); a default action
+/// takes the whole process, as on Linux.
+pub fn tgkill(me: &Arc<ProcInfo>, tgid: Option<u32>, tid: u32, sig: u64) -> i64 {
+    let pid = super::thread::tgid_of(tid).or_else(|| find(tid).map(|t| t.pid));
+    match pid {
+        _ if sig > 64 || tid == 0 => -EINVAL,
+        Some(pid) if tgid.is_none_or(|g| g == pid) => {
+            if super::signal::post_to(pid, Some(tid), sig) { 0 } else { kill(me, pid as i64, sig) }
+        }
+        _ => -ESRCH,
+    }
 }
 
 pub fn setpgid(me: &Arc<ProcInfo>, pid: u64, pgid: u64) -> i64 {

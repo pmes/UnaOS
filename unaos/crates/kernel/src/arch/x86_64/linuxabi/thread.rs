@@ -28,8 +28,11 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-/// Live non-leader threads per session (each takes an `FS_TAB` entry and an FXSAVE slot; 16 processes take the rest).
-pub const MAX_THREADS: usize = 12;
+/// Live non-leader threads per session. A cargo build with two jobs has 16 at once. Each costs a 32 KiB kernel stack of the heap,
+/// an `FS_TAB` entry and a 512-byte FXSAVE slot: 2 MiB for all 64. The program's own stack is its own memory.
+pub const MAX_THREADS: usize = 64;
+/// Entries of the per-task tables ([`KEYTAB`], `FS_TAB`, the FXSAVE slots): every thread, every process, and room.
+pub const TASKS: usize = MAX_THREADS + 2 * proc::MAX_PROCS;
 const EAGAIN: i64 = 11;
 const EFAULT: i64 = 14;
 const EINVAL: i64 = 22;
@@ -62,11 +65,13 @@ impl Thr {
 static THREADS: crate::sync::Mutex<Vec<Arc<Thr>>> = crate::sync::Mutex::new(Vec::new());
 static NTHR: AtomicUsize = AtomicUsize::new(0);
 /// Scheduler task id -> thread key, for non-leader threads (lock-free: read at the dispatch site).
-static KEYTAB: [(AtomicU64, AtomicU64); 32] = [const { (AtomicU64::new(0), AtomicU64::new(0)) }; 32];
+static KEYTAB: [(AtomicU64, AtomicU64); TASKS] = [const { (AtomicU64::new(0), AtomicU64::new(0)) }; TASKS];
 static NKEY: AtomicUsize = AtomicUsize::new(0);
 /// `set_tid_address` of a leader that has no thread entry yet: `(pid, va)`.
 static LEADER_CTID: crate::sync::Mutex<Vec<(u32, u64)>> = crate::sync::Mutex::new(Vec::new());
 pub static SPAWNED: AtomicU64 = AtomicU64::new(0);
+/// The most live non-leader threads at once since the last [`reset`].
+pub static PEAK: AtomicU64 = AtomicU64::new(0);
 pub static FUTEX_BLOCKED: AtomicU64 = AtomicU64::new(0);
 
 fn with<R>(f: impl FnOnce(&mut Vec<Arc<Thr>>) -> R) -> R {
@@ -258,7 +263,7 @@ pub fn clone_thread(
     }
     let _leader = ensure_leader(info);
     let used: Vec<u64> = with(|v| v.iter().filter(|t| t.pid == info.pid && t.key_live.load(Ordering::Acquire)).map(|t| t.key).collect());
-    let Some(idx) = (1..32u64).find(|i| !used.contains(&(info.pml4 + i))) else { return -EAGAIN };
+    let Some(idx) = (1..=MAX_THREADS as u64).find(|i| !used.contains(&(info.pml4 + i))) else { return -EAGAIN };
     let key = info.pml4 + idx;
     super::remap::forget_key(key); // SELFBUILD5: a new thread starts with no alternate stack
     let fs = if flags & SETTLS != 0 { tls } else { super::fs_tab_get(key_for(info.pml4)).unwrap_or(p.fs_base) };
@@ -300,6 +305,8 @@ pub fn clone_thread(
         call: super::proc::InCall::new(),
     });
     with(|v| v.push(t.clone()));
+    super::signal::thread_new(info, tid);
+    PEAK.fetch_max(live_threads() as u64, Ordering::AcqRel);
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
     // The key must be published before the task is first dispatched: same core, pinned, IF masked here.
     x86_64::instructions::interrupts::without_interrupts(|| {
@@ -384,6 +391,7 @@ pub fn on_exit(info: &Arc<ProcInfo>, group: bool) {
     };
     clear_tid_wake(info, &m);
     m.exited.store(true, Ordering::Release);
+    super::signal::thread_end(info.pid, m.tid);
     release_key(&m);
     crate::arch::sched::exit()
 }
@@ -520,6 +528,7 @@ pub fn reset() {
     x86_64::instructions::interrupts::without_interrupts(|| LEADER_CTID.lock().clear());
     fx(|v| v.clear());
     SPAWNED.store(0, Ordering::Release);
+    PEAK.store(0, Ordering::Release);
     FUTEX_BLOCKED.store(0, Ordering::Release);
 }
 

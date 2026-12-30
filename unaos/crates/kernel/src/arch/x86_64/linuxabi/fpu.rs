@@ -33,7 +33,7 @@ use super::super::gdt::MAX_CPUS;
 use crate::arch::sched::fpu::{core_init, fxrstor, fxsave, set_osfxsr, FpuArea as Area, INIT};
 pub use crate::arch::sched::fpu::{supported, CR4_FLIPS, MXCSR_INIT};
 
-const SLOTS: usize = 32;
+const SLOTS: usize = super::thread::TASKS;
 
 struct Slot {
     key: AtomicU64,

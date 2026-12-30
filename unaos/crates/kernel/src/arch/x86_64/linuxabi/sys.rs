@@ -368,7 +368,7 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
     }
 }
 
-fn put_stat(p: &LinuxProc, buf: u64, mode: u32, size: u64, ino: u64) -> i64 {
+fn put_stat(p: &LinuxProc, buf: u64, mode: u32, size: u64, ino: u64, mtime: u64) -> i64 {
     let mut s = [0u8; 144];
     s[8..16].copy_from_slice(&ino.to_le_bytes());
     s[16..24].copy_from_slice(&1u64.to_le_bytes()); // st_nlink
@@ -376,6 +376,9 @@ fn put_stat(p: &LinuxProc, buf: u64, mode: u32, size: u64, ino: u64) -> i64 {
     s[48..56].copy_from_slice(&size.to_le_bytes());
     s[56..64].copy_from_slice(&4096u64.to_le_bytes()); // st_blksize
     s[64..72].copy_from_slice(&size.div_ceil(512).to_le_bytes()); // st_blocks
+    for at in [72usize, 88, 104] {
+        s[at..at + 8].copy_from_slice(&mtime.to_le_bytes()); // st_atime / st_mtime / st_ctime, as statx (SR10796)
+    }
     if p.asp.copy_out(buf, &s, false) { 0 } else { -EFAULT }
 }
 
@@ -388,25 +391,17 @@ fn stat_path(p: &LinuxProc, dirfd: i64, path_va: u64, buf: u64) -> i64 {
         Ok(f) => f,
         Err(e) => return e,
     };
-    match stat_full(&full, &p.principal) {
-        Ok((dir, size)) => put_stat(p, buf, if dir { 0o040755 } else { 0o100644 }, size, ino_of(&full)),
+    match stat_meta(&full, &p.principal) {
+        Ok((dir, size, mtime)) => put_stat(p, buf, if dir { 0o040755 } else { 0o100644 }, size, ino_of(&full), mtime),
         Err(e) => e,
     }
 }
 
 fn fstat(p: &LinuxProc, fd: u64, buf: u64) -> i64 {
-    let Some(d) = get(p, fd) else { return -EBADF };
-    let (mode, size, ino) = match &*fd::lk(&d.k) {
-        Kind::Console => (0o020620u32, 0u64, 1),
-        Kind::File { pin, .. } => match obj_size(pin) { // PATHAUTH3 R2.5/R2.14: the open object
-            Ok(n) => (0o100644, n, crate::fs::openobj::ino(pin)),
-            Err(e) => return e,
-        },
-        Kind::Dir { pin, .. } => (0o040755, 0, crate::fs::openobj::ino(pin)),
-        Kind::PipeR(pp) | Kind::PipeW(pp) => (0o010600, fd::lk(&pp.buf).len() as u64, 2),
-        Kind::Ext(x) => (super::sys3::mode(x), 0, 3), // SELFBUILD2
-    };
-    put_stat(p, buf, mode, size, ino)
+    match super::sys3::fd_meta(p, fd) {
+        Ok((mode, size, ino, mtime)) => put_stat(p, buf, mode, size, ino, mtime),
+        Err(e) => e,
+    }
 }
 
 /// The bytes printed: all, or fewer when the task is being ended (F66). A piece ends between two characters.
@@ -1016,7 +1011,10 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
         13 => super::signal::sigaction(p, info, a), // SELFBUILD2: a per-process handler table (SELFBUILD1 accepted, never delivered)
         14 => super::signal::sigprocmask(p, info, a), // SELFBUILD2: a real blocked mask
         16 => {
-            // ioctl: TCGETS / TIOCGWINSZ on the console say "tty"; everything else is -ENOTTY
+            // ioctl: FIONBIO and its like on any descriptor (SR10791); TCGETS / TIOCGWINSZ on the console say "tty"; all else is -ENOTTY
+            if let Some(r) = super::sys3::fd_ioctl(p, a[0], a[1] as u32, a[2]) {
+                return r;
+            }
             let is_con = get(p, a[0]).is_some_and(|d| matches!(&*fd::lk(&d.k), Kind::Console));
             if is_con && a[1] == 0x5401 {
                 if p.asp.copy_out(a[2], &[0u8; 36], false) { 0 } else { -EFAULT }
@@ -1037,7 +1035,7 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
             }
         }
         21 => do_access(p, AT_FDCWD, a[0], a[1]),
-        269 => do_access(p, a[0] as i64, a[1], a[2]),
+        269 | 439 => do_access(p, a[0] as i64, a[1], a[2]), // 439: faccessat2, its flags as Linux's libc uses them
         22 => do_pipe(p, a[0], 0),
         293 => do_pipe(p, a[0], a[1]),
         24 => 0, // sched_yield
@@ -1072,7 +1070,8 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
         61 => proc::wait4(p, info, a[0] as i32 as i64, a[1], a[2]),
         247 => proc::waitid(p, info, a[0], a[1], a[2], a[3]),
         62 => proc::kill(info, a[0] as i32 as i64, a[1]),
-        200 | 234 => proc::kill(info, a[if nr == 234 { 1 } else { 0 }] as i32 as i64, a[if nr == 234 { 2 } else { 1 }]),
+        200 => proc::tgkill(info, None, a[0] as u32, a[1]),
+        234 => proc::tgkill(info, Some(a[0] as u32), a[1] as u32, a[2]),
         109 => proc::setpgid(info, a[0], a[1]),
         111 => info.pgid.load(Ordering::Acquire) as i64,
         121 => proc::getpgid(info, a[0]),
@@ -1170,19 +1169,6 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
         },
         228 => now_ts(p, a[1]),
         273 => 0, // set_robust_list
-        318 => {
-            // getrandom(buf, len, flags): not cryptographic (xorshift over the clock)
-            let n = a[1].min(4096) as usize;
-            let mut x = crate::arch::ms() ^ 0x9e37_79b9_7f4a_7c15 ^ (info.pid as u64) << 32;
-            let mut v = alloc::vec![0u8; n];
-            for b in v.iter_mut() {
-                x ^= x << 13;
-                x ^= x >> 7;
-                x ^= x << 17;
-                *b = x as u8;
-            }
-            if p.asp.copy_out(a[0], &v, false) { n as i64 } else { -EFAULT }
-        }
         102 | 104 | 107 | 108 | 105 | 106 | 113 | 114 => 0,
         74 | 75 => {
             // fsync / fdatasync: a `write` is written through; the file's changed mapped pages go home here (SR10442)

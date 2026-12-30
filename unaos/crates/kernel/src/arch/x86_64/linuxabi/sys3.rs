@@ -139,6 +139,48 @@ pub fn ready(x: &Ext) -> i16 {
     }
 }
 
+/// FIONBIO (SR10791): the ioctls every descriptor answers, whatever it is. `None` = not one of them.
+/// FIONBIO is `fcntl(F_SETFL)`'s O_NONBLOCK by another door: the same bit of the open description, so `dup`s share it and F_GETFL
+/// shows it. FIOCLEX / FIONCLEX are F_SETFD's close-on-exec. FIONREAD is the bytes a read would find now.
+pub fn fd_ioctl(p: &mut LinuxProc, fdn: u64, req: u32, arg: u64) -> Option<i64> {
+    const ENOTTY: i64 = 25;
+    let Some(d) = sys::get(p, fdn) else { return Some(-EBADF) };
+    Some(match req {
+        0x5421 => {
+            let mut v = [0u8; 4];
+            if !p.asp.copy_in(arg, &mut v) {
+                return Some(-EFAULT);
+            }
+            if v == [0; 4] {
+                d.flags.fetch_and(!fd::O_NONBLOCK, Ordering::Relaxed);
+            } else {
+                d.flags.fetch_or(fd::O_NONBLOCK, Ordering::Relaxed);
+            }
+            0
+        }
+        0x5450 | 0x5451 => {
+            if let Some(Some(e)) = p.fds.get_mut(fdn as usize) {
+                e.cloexec = req == 0x5451;
+            }
+            0
+        }
+        0x541B => {
+            let n = match &*fd::lk(&d.k) {
+                Kind::Console => x86_64::instructions::interrupts::without_interrupts(|| fd::STDIN.lock().len()) as u64,
+                Kind::PipeR(pp) | Kind::PipeW(pp) => fd::lk(&pp.buf).len() as u64,
+                Kind::Ext(Ext::Sock { rx, .. }) => fd::lk(&rx.buf).len() as u64,
+                Kind::File { pin, pos, .. } => match sys::obj_size(pin) {
+                    Ok(n) => n.saturating_sub(*pos),
+                    Err(e) => return Some(e),
+                },
+                _ => return Some(-ENOTTY),
+            };
+            if p.asp.copy_out(arg, &(n.min(i32::MAX as u64) as i32).to_le_bytes(), false) { 0 } else { -EFAULT }
+        }
+        _ => return None,
+    })
+}
+
 /// `st_mode` of an Ext descriptor: anonymous-inode files read 0600 (no type bits), a socket S_IFSOCK.
 pub fn mode(x: &Ext) -> u32 {
     match x {
@@ -151,16 +193,23 @@ pub fn mode(x: &Ext) -> u32 {
 // statx
 // ---------------------------------------------------------------------------------------------
 
-/// `(mode, size, ino)` of an open descriptor — `fstat`'s view.
-fn fd_meta(p: &LinuxProc, fdn: u64) -> Result<(u32, u64, u64), i64> {
+/// `(mode, size, ino, mtime)` of an open descriptor, for `fstat` and `statx`; mtime 0 = the medium keeps none.
+pub fn fd_meta(p: &LinuxProc, fdn: u64) -> Result<(u32, u64, u64, u64), i64> {
     let d = sys::get(p, fdn).ok_or(-EBADF)?;
     let k = fd::lk(&d.k);
     Ok(match &*k {
-        Kind::Console => (0o020620, 0, 1),
-        Kind::File { pin, .. } => (0o100644, sys::obj_size(pin)?, crate::fs::openobj::ino(pin)), // PATHAUTH3 R2.5/R2.14: the open object
-        Kind::Dir { pin, .. } => (0o040755, 0, crate::fs::openobj::ino(pin)),
-        Kind::PipeR(pp) | Kind::PipeW(pp) => (0o010600, fd::lk(&pp.buf).len() as u64, 2),
-        Kind::Ext(x) => (mode(x), 0, 3),
+        Kind::Console => (0o020620, 0, 1, 0),
+        // PATHAUTH3 R2.5/R2.14: the open object
+        Kind::File { pin, .. } | Kind::Dir { pin, .. } => {
+            let (dir, size, mtime) = match sys::pin(|| crate::fs::openobj::stat_obj(pin)) {
+                Ok(s) => s,
+                Err(crate::fs::vfs::VfsError::NoSuchPath) => (matches!(&*k, Kind::Dir { .. }), 0, None),
+                Err(e) => return Err(sys::obj_errno(e)),
+            };
+            (if dir { 0o040755 } else { 0o100644 }, if dir { 0 } else { size }, crate::fs::openobj::ino(pin), mtime.unwrap_or(0))
+        }
+        Kind::PipeR(pp) | Kind::PipeW(pp) => (0o010600, fd::lk(&pp.buf).len() as u64, 2, 0),
+        Kind::Ext(x) => (mode(x), 0, 3, 0),
     })
 }
 
@@ -178,7 +227,7 @@ fn statx(p: &mut LinuxProc, a: [u64; 6]) -> i64 {
             (0o040755, 0, sys::ino_of(&p.cwd), 0)
         } else {
             match fd_meta(p, dirfd as u64) {
-                Ok((m, s, i)) => (m, s, i, 0),
+                Ok(m) => m,
                 Err(e) => return e,
             }
         }
@@ -618,6 +667,6 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, nr: u64, a: [u64; 6]) -> 
             Err(e) => e,
         },
         40 => sendfile(p, a[0], a[1], a[2], a[3]),
-        _ => return None,
+        _ => return super::meta::handle(p, nr, a), // SELFBUILD7: utimensat, linkat, statfs, getrandom
     })
 }

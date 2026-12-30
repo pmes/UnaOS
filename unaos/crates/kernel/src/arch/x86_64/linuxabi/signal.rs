@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! CHARTER: Kernel — driver
-//! SELFBUILD2 M3 (B349) — Linux SIGNALS for the Linux ABI shim: a per-process handler table, a blocked mask, a pending set,
+//! SELFBUILD2 M3 (B349) — Linux SIGNALS for the Linux ABI shim: a per-process handler table, a blocked mask per THREAD (SR10799), a pending set,
 //! delivery of a caught signal at the SYSCALL boundary, and a real `rt_sigreturn`.
 //!
 //! Where SELFBUILD1 accepted `rt_sigaction` and never delivered, a caught signal now runs its handler ONCE:
@@ -18,7 +18,7 @@
 //!   to the interrupted point. A blocking syscall is interrupted with `-EINTR` unless the handler has SA_RESTART (then it keeps
 //!   blocking and the handler runs when it completes); `rt_sigsuspend`/`pause` always end in `-EINTR`.
 //!
-//! Limits (stated, not hidden): the mask is per PROCESS (not per thread); a blocked SIG_DFL signal is not queued (its default
+//! Limits (stated, not hidden): a blocked SIG_DFL signal is not queued (its default
 //! action applies at once); the alternate signal stack is SELFBUILD5's (`remap.rs`); no real-time queueing (one pending bit per signal); delivery happens at
 //! a syscall boundary only (a thread spinning in ring 3 sees its signal at its next syscall).
 
@@ -61,10 +61,43 @@ struct Act {
 struct SigProc {
     pid: u32,
     acts: [Act; 64],
+    /// Sent to the process: the first thread that does not block it takes it.
+    pending: u64,
+    threads: Vec<SigThr>,
+}
+
+/// SELFBUILD7 (SR10799): what a thread has alone. With one mask for all, a thread that ended with every signal blocked (as every
+/// libc does) left them blocked for the process: cargo then never saw SIGINT.
+#[derive(Clone, Copy, Default)]
+struct SigThr {
+    tid: u32,
     mask: u64,
+    /// Sent to this thread (`tgkill`).
     pending: u64,
     /// `rt_sigsuspend`'s saved mask while it waits (restored through the frame's `uc_sigmask`).
     suspend_saved: Option<u64>,
+}
+
+impl SigProc {
+    fn look(&self, tid: u32) -> SigThr {
+        self.threads.iter().find(|t| t.tid == tid).copied().unwrap_or(SigThr { tid, ..SigThr::default() })
+    }
+
+    fn thr(&mut self, tid: u32) -> &mut SigThr {
+        let i = match self.threads.iter().position(|t| t.tid == tid) {
+            Some(i) => i,
+            None => {
+                self.threads.push(SigThr { tid, ..SigThr::default() });
+                self.threads.len() - 1
+            }
+        };
+        &mut self.threads[i]
+    }
+}
+
+/// The calling thread's id.
+fn me(info: &ProcInfo) -> u32 {
+    super::thread::gettid(info) as u32
 }
 
 static SIGS: crate::sync::Mutex<Vec<SigProc>> = crate::sync::Mutex::new(Vec::new());
@@ -77,7 +110,7 @@ fn with<R>(pid: u32, f: impl FnOnce(&mut SigProc) -> R) -> R {
         let i = match g.iter().position(|s| s.pid == pid) {
             Some(i) => i,
             None => {
-                g.push(SigProc { pid, acts: [Act::default(); 64], mask: 0, pending: 0, suspend_saved: None });
+                g.push(SigProc { pid, acts: [Act::default(); 64], pending: 0, threads: Vec::new() });
                 g.len() - 1
             }
         };
@@ -133,13 +166,14 @@ pub fn sigaction(p: &mut LinuxProc, info: &ProcInfo, a: [u64; 6]) -> i64 {
             s.acts[(sig - 1) as usize] = n;
             if n.handler == 1 {
                 s.pending &= !bit(sig); // SIG_IGN discards a pending one
+                s.threads.iter_mut().for_each(|t| t.pending &= !bit(sig));
             }
         });
     }
     0
 }
 
-/// `rt_sigprocmask(how, set, oset, sigsetsize)` (14): a real blocked mask (per process).
+/// `rt_sigprocmask(how, set, oset, sigsetsize)` (14): the calling thread's blocked mask.
 pub fn sigprocmask(p: &mut LinuxProc, info: &ProcInfo, a: [u64; 6]) -> i64 {
     if a[3] != 8 {
         return -EINVAL;
@@ -155,16 +189,18 @@ pub fn sigprocmask(p: &mut LinuxProc, info: &ProcInfo, a: [u64; 6]) -> i64 {
         }
         set = Some(u64::from_le_bytes(b));
     }
-    let old = peek(info.pid, |s| s.map_or(0, |s| s.mask));
+    let tid = me(info);
+    let old = peek(info.pid, |s| s.map_or(0, |s| s.look(tid).mask));
     if a[2] != 0 && !p.asp.copy_out(a[2], &old.to_le_bytes(), false) {
         return -EFAULT;
     }
     if let Some(v) = set {
         let how = a[0];
         with(info.pid, |s| {
-            s.mask = match how {
-                0 => s.mask | v,
-                1 => s.mask & !v,
+            let t = s.thr(tid);
+            t.mask = match how {
+                0 => t.mask | v,
+                1 => t.mask & !v,
                 _ => v,
             } & !UNBLOCKABLE;
         });
@@ -175,7 +211,8 @@ pub fn sigprocmask(p: &mut LinuxProc, info: &ProcInfo, a: [u64; 6]) -> i64 {
 /// `rt_sigsuspend(mask, sigsetsize)` (130): swap the mask in and wait; the dispatch loop ends it with `-EINTR` at the first
 /// deliverable signal, and the delivery restores the old mask through the frame.
 pub fn sigsuspend(p: &mut LinuxProc, info: &ProcInfo, a: [u64; 6]) -> i64 {
-    if peek(info.pid, |s| s.is_some_and(|s| s.suspend_saved.is_some())) {
+    let tid = me(info);
+    if peek(info.pid, |s| s.is_some_and(|s| s.look(tid).suspend_saved.is_some())) {
         return sys::RETRY;
     }
     if a[1] != 8 {
@@ -187,8 +224,9 @@ pub fn sigsuspend(p: &mut LinuxProc, info: &ProcInfo, a: [u64; 6]) -> i64 {
     }
     let m = u64::from_le_bytes(b) & !UNBLOCKABLE;
     with(info.pid, |s| {
-        s.suspend_saved = Some(s.mask);
-        s.mask = m;
+        let t = s.thr(tid);
+        t.suspend_saved = Some(t.mask);
+        t.mask = m;
     });
     sys::RETRY
 }
@@ -196,6 +234,11 @@ pub fn sigsuspend(p: &mut LinuxProc, info: &ProcInfo, a: [u64; 6]) -> i64 {
 /// `kill`/`tgkill`: `true` = the signal was taken by this table (queued for a handler, or dropped by SIG_IGN) and must not
 /// take the default (fatal) path. A process that never touched its handlers has no entry: default action.
 pub fn post(pid: u32, sig: u64) -> bool {
+    post_to(pid, None, sig)
+}
+
+/// [`post`], to one thread when `tid` is given.
+pub fn post_to(pid: u32, tid: Option<u32>, sig: u64) -> bool {
     if sig == 0 || sig > 64 || pid == 0 {
         return false;
     }
@@ -206,18 +249,23 @@ pub fn post(pid: u32, sig: u64) -> bool {
             0 => false,
             1 => true,
             _ => {
-                s.pending |= bit(sig);
+                match tid {
+                    Some(t) => s.thr(t).pending |= bit(sig),
+                    None => s.pending |= bit(sig),
+                }
                 true
             }
         }
     })
 }
 
-/// The lowest pending unblocked signal of `pid` and whether its handler asked SA_RESTART.
-fn deliverable(pid: u32) -> Option<(u64, bool)> {
-    peek(pid, |s| {
+/// The lowest pending signal the calling thread does not block, and whether its handler asked SA_RESTART.
+fn deliverable(info: &ProcInfo) -> Option<(u64, bool)> {
+    let tid = me(info);
+    peek(info.pid, |s| {
         let s = s?;
-        let ready = s.pending & !s.mask;
+        let t = s.look(tid);
+        let ready = (s.pending | t.pending) & !t.mask;
         if ready == 0 {
             return None;
         }
@@ -228,7 +276,7 @@ fn deliverable(pid: u32) -> Option<(u64, bool)> {
 
 /// The dispatch RETRY loop asks this between tries: does a pending signal end this blocking syscall (`-EINTR`)?
 pub fn interrupts(info: &ProcInfo, nr: u64) -> bool {
-    match deliverable(info.pid) {
+    match deliverable(info) {
         Some((_, restart)) => nr == 130 || nr == 34 || !restart,
         None => false,
     }
@@ -262,18 +310,23 @@ fn ensure_tramp(p: &mut LinuxProc) -> bool {
 /// On the way out of syscall `a` (result `rc`): deliver the lowest pending unblocked caught signal, if any. Returns what rax
 /// must carry (0 into a handler, else `rc` unchanged).
 pub fn deliver(info: &ProcInfo, ktop: u64, a: [u64; 6], rc: i64) -> i64 {
-    let Some((sig, _)) = deliverable(info.pid) else { return rc };
+    let Some((sig, _)) = deliverable(info) else { return rc };
+    let tid = me(info);
     let (act, oldmask) = with(info.pid, |s| {
-        s.pending &= !bit(sig);
         let act = s.acts[(sig - 1) as usize];
-        let old = s.suspend_saved.take().unwrap_or(s.mask);
+        let t = s.thr(tid);
+        let old = t.suspend_saved.take().unwrap_or(t.mask);
+        let to_me = t.pending & bit(sig) != 0; // one of the two is taken: the thread's own first
+        t.pending &= !bit(sig);
+        t.mask = old;
         if act.handler > 1 {
-            s.mask = (old | act.mask | if act.flags & SA_NODEFER != 0 { 0 } else { bit(sig) }) & !UNBLOCKABLE;
+            t.mask = (old | act.mask | if act.flags & SA_NODEFER != 0 { 0 } else { bit(sig) }) & !UNBLOCKABLE;
             if act.flags & SA_RESETHAND != 0 {
                 s.acts[(sig - 1) as usize] = Act::default();
             }
-        } else {
-            s.mask = old;
+        }
+        if !to_me {
+            s.pending &= !bit(sig);
         }
         (act, old)
     });
@@ -361,7 +414,8 @@ pub fn sigreturn(p: &mut LinuxProc, info: &ProcInfo, ktop: u64) -> i64 {
     fset(ktop, 24, (mc(17) & 0xCD5) | 0x202); // CF PF AF ZF SF DF OF from the frame; IF on
     super::remap::sigreturn_restore(info, &uc[16..40]); // SELFBUILD5: re-arm an SS_AUTODISARM stack
     let mask = u64_at(&uc, 296) & !UNBLOCKABLE;
-    with(info.pid, |s| s.mask = mask);
+    let tid = me(info);
+    with(info.pid, |s| s.thr(tid).mask = mask);
     if fp_ok {
         super::fpu::restore_live(&img);
     }
@@ -370,19 +424,35 @@ pub fn sigreturn(p: &mut LinuxProc, info: &ProcInfo, ktop: u64) -> i64 {
     if rax == sys::RETRY { 0 } else { rax }
 }
 
-/// fork: the child inherits the handler table and the mask (not the pending set).
-pub fn fork_copy(parent: u32, child: u32) {
-    let st = peek(parent, |s| s.map(|s| (s.acts, s.mask)));
+/// fork: the child inherits the handler table and the calling thread's mask (not the pending set).
+pub fn fork_copy(parent: &ProcInfo, child: u32) {
+    let tid = me(parent);
+    let st = peek(parent.pid, |s| s.map(|s| (s.acts, s.look(tid).mask)));
     if let Some((acts, mask)) = st {
         with(child, |s| {
             s.acts = acts;
-            s.mask = mask;
+            s.thr(child).mask = mask;
         });
     }
 }
 
-/// execve: caught signals return to SIG_DFL (SIG_IGN and the mask survive, as on Linux).
-pub fn exec_reset(pid: u32) {
+/// clone: a new thread starts with its creator's mask and nothing pending.
+pub fn thread_new(info: &ProcInfo, tid: u32) {
+    let by = me(info);
+    with(info.pid, |s| {
+        let mask = s.look(by).mask;
+        s.thr(tid).mask = mask;
+    });
+}
+
+/// A thread ended: its mask ends with it.
+pub fn thread_end(pid: u32, tid: u32) {
+    with(pid, |s| s.threads.retain(|t| t.tid != tid));
+}
+
+/// execve: caught signals return to SIG_DFL (SIG_IGN and the calling thread's mask survive, as on Linux).
+pub fn exec_reset(info: &ProcInfo) {
+    let (pid, tid) = (info.pid, me(info));
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut g = SIGS.lock();
         if let Some(s) = g.iter_mut().find(|s| s.pid == pid) {
@@ -391,7 +461,8 @@ pub fn exec_reset(pid: u32) {
                     *a = Act::default();
                 }
             }
-            s.suspend_saved = None;
+            s.threads.retain(|t| t.tid == tid);
+            s.threads.iter_mut().for_each(|t| t.suspend_saved = None);
         }
     });
     super::remap::forget_pid(pid); // SELFBUILD5: execve drops the alternate stacks
