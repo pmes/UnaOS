@@ -1147,7 +1147,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         // this). Hiding the whole box would drop that image — only the
         // TEXT goes away. Small indents are ignored (no first-line
         // indent support).
-        "text-indent" => { style.paint.text_indent = text_indent_of(value, cx).or(style.paint.text_indent); // AETHERTEXTINDENTFIRSTLINE (SR1282): the first-line indent (inline::first_line_edges); the IR hide below is kept
+        "text-indent" => { style.paint.text_indent = text_indent_of(value, cx).or(style.paint.text_indent); // AETHERTEXTINDENTFIRSTLINE (SR1282): the first-line indent (inline::first_line_shift); the IR hide below is kept
             if let Some(px) = parse_px(value, cx) {
                 if px <= -999.0 {
                     style.paint.text_hidden = Some(true);
@@ -2925,7 +2925,7 @@ pub fn parse_viewport_length(v: &str, cx: &ParseCx) -> Option<f32> {
 /// `calc(var(--x) + 4px)` / `max(..., 10px)`; without this the declaration
 /// is dropped and the element collapses to its min-* floor.
 pub fn eval_length(value: &str, reference: Option<f32>, cx: &ParseCx) -> Option<f32> {
-    let mut p = MathParser { s: value.trim().as_bytes(), i: 0, reference, cx };
+    let mut p = MathParser { s: value.trim().as_bytes(), i: 0, reference, cx, depth: 0 };
     let v = p.expr()?;
     p.ws();
     if p.i != p.s.len() {
@@ -2934,8 +2934,15 @@ pub fn eval_length(value: &str, reference: Option<f32>, cx: &ParseCx) -> Option<
     v.is_finite().then_some(v)
 }
 
+/// How many parentheses and math functions may stand inside each other in a length; deeper is invalid. The value reaches
+/// here as text, so css_core's own bound on parsed values (the same number) does not cover every caller (AETHERDEEP,
+/// LEDGER SR10595).
+pub const MAX_CALC_NESTING: usize = 64;
+
 struct MathParser<'a> {
     cx: &'a ParseCx,
+    /// The parentheses and functions open here ([`MAX_CALC_NESTING`]).
+    depth: usize,
     s: &'a [u8],
     i: usize,
     reference: Option<f32>,
@@ -2996,14 +3003,21 @@ impl MathParser<'_> {
         }
     }
     fn unary(&mut self) -> Option<f32> {
-        self.ws();
-        if self.eat(b'-') {
-            return self.unary().map(|v| -v);
+        let mut sign = 1.0;
+        loop {
+            if self.eat(b'-') {
+                sign = -sign;
+            } else if !self.eat(b'+') {
+                break;
+            }
         }
-        if self.eat(b'+') {
-            return self.unary();
+        if self.depth >= MAX_CALC_NESTING {
+            return None;
         }
-        self.atom()
+        self.depth += 1;
+        let v = self.atom();
+        self.depth -= 1;
+        v.map(|v| sign * v)
     }
     /// atom := '(' sum ')' | function '(' args ')' | number [unit]
     fn atom(&mut self) -> Option<f32> {
@@ -6021,7 +6035,7 @@ fn line_break_facts_decl<H: Host>(prop: &str, value: &str, style: &mut Specified
 
 /// AETHERTEXTINDENTFIRSTLINE (SR1282): css-text-3 §7.1 `text-indent: <length-percentage> && hanging? && each-line?` as
 /// (value, is a percentage of the block's content width, hanging). `each-line` parses and is not built (owed
-/// AETHER-TEXT-INDENT-EACH-LINE). None for anything else. `inline::first_line_edges` applies it to the first line.
+/// AETHER-TEXT-INDENT-EACH-LINE). None for anything else. `inline::first_line_shift` applies it to the first line.
 pub fn text_indent_of(value: &str, cx: &ParseCx) -> Option<(f32, bool, bool)> {
     let (mut len, mut hanging) = (None, false);
     for t in value.split_whitespace() {

@@ -34,6 +34,7 @@ pub mod fmath;
 pub mod hit;
 pub mod inline;
 pub mod lines;
+mod flat;
 mod map;
 pub mod multicol;
 pub mod paint;
@@ -97,6 +98,17 @@ pub trait DomNode: Clone {
     fn parent(&self) -> Option<Self>;
     /// Identity.
     fn same(&self, other: &Self) -> bool;
+    /// A number of this node's own in its document, for [`DomNode::left`].
+    fn id(&self) -> u64 {
+        0
+    }
+    /// AETHERDEEP (SR10595): [`DomNode::id`] of the element the markup puts this node in, when the parser's depth bound
+    /// placed the node beside that element instead, after it (`html_core::Document::left`). The node is styled as that
+    /// element's child, and not rendered when that element is not. A document that never says so shows, past the bound,
+    /// what its page hid.
+    fn left(&self) -> Option<u64> {
+        None
+    }
     /// A doctype's (name, public id, system id).
     fn doctype(&self) -> Option<(String, String, String)>;
     /// Siblings before `self`, nearest first.
@@ -128,13 +140,14 @@ pub trait DomNode: Clone {
     /// Descendants in tree order, excluding `self`.
     fn descendants(&self) -> Vec<Self> {
         let mut out = Vec::new();
-        fn walk<N: DomNode>(n: &N, out: &mut Vec<N>) {
-            for c in n.children() {
-                out.push(c.clone());
-                walk(&c, out);
-            }
+        let mut todo = self.children();
+        todo.reverse();
+        while let Some(n) = todo.pop() {
+            let from = todo.len();
+            todo.extend(n.children());
+            todo[from..].reverse();
+            out.push(n);
         }
-        walk(self, &mut out);
         out
     }
     fn is_element(&self) -> bool {
@@ -164,6 +177,12 @@ pub trait Host: Sized + Clone + core::fmt::Debug + Default + 'static {
     type Gradient: Clone + core::fmt::Debug;
     /// A parsed box/text shadow layer (the host's `render::effects::Shadow`).
     type Shadow: Clone + core::fmt::Debug;
+
+    /// AETHERDEEP (SR10595): how many elements' boxes may stand inside each other on this face; what is nested deeper is laid
+    /// out beside the box at the limit. No box stands deeper than this and two (the document's, a text's): an anonymous box
+    /// that would push one there is left out. Every walk over the box tree recurses once per box, so a face whose stack is
+    /// smaller than the default's walks need says so here.
+    const MAX_BOX_DEPTH: usize = MAX_BOX_DEPTH;
 
     /// Records a CSS coverage gap (the host's `ledger::record_css`).
     fn record_css(_what: &str) {}

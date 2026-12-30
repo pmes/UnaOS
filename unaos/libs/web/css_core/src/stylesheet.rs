@@ -10,7 +10,7 @@ use crate::parser::{
     declarations_of, parse_block_contents, parse_component_values, parse_declaration_cvs, parse_rule_list_cvs, trim_ws, AtRule,
     BlockItem, BlockKind, Declaration, Rule, CV,
 };
-use crate::selectors::{parse_complex, parse_nested_selector_list, parse_selector_list, Namespaces, ParseContext, SelectorList};
+use crate::selectors::{parse_complex, parse_nested_selector_list, parse_selector_list, Namespaces, ParseContext, SelectorList, MAX_SHEET_COPIES};
 use crate::tokenizer::Token;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -93,6 +93,7 @@ pub struct Stylesheet {
 pub fn parse_stylesheet(css: &str) -> Stylesheet {
     let cvs = parse_component_values(css);
     let mut sheet = Stylesheet::default();
+    let mut room = MAX_SHEET_COPIES;
     let rules: Vec<Rule> = parse_rule_list_cvs(&cvs, true).into_iter().filter_map(|r| r.ok()).collect();
     // @import is valid only before any rule but @charset / @layer statements; @namespace before others.
     let mut phase = 0; // 0: imports allowed, 1: namespaces allowed, 2: body
@@ -126,7 +127,7 @@ pub fn parse_stylesheet(css: &str) -> Stylesheet {
         }
         phase = 2;
         let ns = sheet.namespaces.clone();
-        if let Some(c) = convert(r, &ns, None) {
+        if let Some(c) = convert(r, &ns, None, &mut room) {
             sheet.rules.push(c);
         }
     }
@@ -138,22 +139,27 @@ pub fn parse_style_attribute(s: &str) -> Vec<Declaration> {
     declarations_of(&parse_component_values(s))
 }
 
-fn convert(r: Rule, ns: &Namespaces, parent: Option<&SelectorList>) -> Option<CssRule> {
+fn convert(r: Rule, ns: &Namespaces, parent: Option<&SelectorList>, room: &mut usize) -> Option<CssRule> {
     match r {
         Rule::Qualified(q) => {
             let cx = ParseContext { nesting_parent: parent, ..ParseContext::new(ns) };
             let selectors = match parent {
                 None => parse_selector_list(&q.prelude, &cx).ok()?,
-                Some(_) => parse_nested_selector_list(&q.prelude, &cx).ok()?,
+                Some(_) if *room == 0 => return None,
+                Some(_) => {
+                    let list = parse_nested_selector_list(&q.prelude, &cx).ok()?;
+                    spend(&list, room)?;
+                    list
+                }
             };
-            Some(CssRule::Style(style_body(selectors, &q.block, ns)))
+            Some(CssRule::Style(style_body(selectors, &q.block, ns, room)))
         }
-        Rule::At(a) => at_rule(a, ns, parent),
+        Rule::At(a) => at_rule(a, ns, parent, room),
     }
 }
 
 /// A style rule's block: its declarations, then nested rules in order.
-fn style_body(selectors: SelectorList, block: &[CV], ns: &Namespaces) -> StyleRule {
+fn style_body(selectors: SelectorList, block: &[CV], ns: &Namespaces, room: &mut usize) -> StyleRule {
     let mut declarations = Vec::new();
     let mut children = Vec::new();
     let mut pending: Vec<Declaration> = Vec::new();
@@ -168,34 +174,47 @@ fn style_body(selectors: SelectorList, block: &[CV], ns: &Namespaces) -> StyleRu
             }
             BlockItem::Rule(r) => {
                 if !pending.is_empty() {
-                    children.push(nested_decls(&selectors, core::mem::take(&mut pending)));
+                    children.extend(nested_decls(&selectors, core::mem::take(&mut pending), room));
                 }
-                if let Some(c) = convert(r, ns, Some(&selectors)) {
+                if let Some(c) = convert(r, ns, Some(&selectors), room) {
                     children.push(c);
                 }
             }
         }
     }
     if !pending.is_empty() {
-        children.push(nested_decls(&selectors, pending));
+        children.extend(nested_decls(&selectors, pending, room));
     }
     StyleRule { selectors, declarations, children }
 }
 
-fn nested_decls(parent: &SelectorList, declarations: Vec<Declaration>) -> CssRule {
-    CssRule::Style(StyleRule { selectors: parent.clone(), declarations, children: Vec::new() })
+fn nested_decls(parent: &SelectorList, declarations: Vec<Declaration>, room: &mut usize) -> Option<CssRule> {
+    Some(CssRule::Style(StyleRule { selectors: copy(parent, room)?, declarations, children: Vec::new() }))
+}
+
+/// Takes what `list` costs from `room` (`selectors::MAX_SHEET_COPIES`); None, and nothing left, when it is not there.
+fn spend(list: &SelectorList, room: &mut usize) -> Option<()> {
+    let left = room.checked_sub(crate::selectors::weight_of(list));
+    *room = left.unwrap_or(0);
+    left.map(|_| ())
+}
+
+fn copy(list: &SelectorList, room: &mut usize) -> Option<SelectorList> {
+    spend(list, room)?;
+    Some(list.clone())
 }
 
 /// The contents of a conditional group rule: rules at the top level, or (nested in a style rule)
 /// block contents whose bare declarations apply to the parent.
-fn group_contents(block: &[CV], ns: &Namespaces, parent: Option<&SelectorList>) -> Vec<CssRule> {
+fn group_contents(block: &[CV], ns: &Namespaces, parent: Option<&SelectorList>, room: &mut usize) -> Vec<CssRule> {
     match parent {
-        None => parse_rule_list_cvs(block, false).into_iter().filter_map(|r| r.ok()).filter_map(|r| convert(r, ns, None)).collect(),
+        None => parse_rule_list_cvs(block, false).into_iter().filter_map(|r| r.ok()).filter_map(|r| convert(r, ns, None, room)).collect(),
         Some(p) => {
-            let body = style_body(p.clone(), block, ns);
+            let Some(selectors) = copy(p, room) else { return Vec::new() };
+            let body = style_body(selectors, block, ns, room);
             let mut out = Vec::new();
             if !body.declarations.is_empty() {
-                out.push(nested_decls(p, body.declarations));
+                out.extend(nested_decls(p, body.declarations, room));
             }
             out.extend(body.children);
             out
@@ -203,11 +222,11 @@ fn group_contents(block: &[CV], ns: &Namespaces, parent: Option<&SelectorList>) 
     }
 }
 
-fn at_rule(a: AtRule, ns: &Namespaces, parent: Option<&SelectorList>) -> Option<CssRule> {
+fn at_rule(a: AtRule, ns: &Namespaces, parent: Option<&SelectorList>, room: &mut usize) -> Option<CssRule> {
     let n = a.name.to_ascii_lowercase();
     match n.as_str() {
-        "media" => Some(CssRule::Media(parse_media_query_list(&a.prelude), group_contents(a.block.as_deref()?, ns, parent))),
-        "supports" => Some(CssRule::Supports(supports_condition(&a.prelude)?, group_contents(a.block.as_deref()?, ns, parent))),
+        "media" => Some(CssRule::Media(parse_media_query_list(&a.prelude), group_contents(a.block.as_deref()?, ns, parent, room))),
+        "supports" => Some(CssRule::Supports(supports_condition(&a.prelude)?, group_contents(a.block.as_deref()?, ns, parent, room))),
         "layer" => {
             let names = layer_names(&a.prelude)?;
             match &a.block {
@@ -216,13 +235,13 @@ fn at_rule(a: AtRule, ns: &Namespaces, parent: Option<&SelectorList>) -> Option<
                     if names.len() > 1 {
                         return None;
                     }
-                    Some(CssRule::LayerBlock(names.into_iter().next(), group_contents(b, ns, parent)))
+                    Some(CssRule::LayerBlock(names.into_iter().next(), group_contents(b, ns, parent, room)))
                 }
             }
         }
         "font-face" if parent.is_none() => Some(CssRule::FontFace(FontFace { descriptors: declarations_of(a.block.as_deref()?) })),
         "keyframes" | "-webkit-keyframes" if parent.is_none() => keyframes(&a),
-        "container" => Some(CssRule::Container(crate::container::parse_container_prelude(&a.prelude), group_contents(a.block.as_deref()?, ns, parent))),
+        "container" => Some(CssRule::Container(crate::container::parse_container_prelude(&a.prelude), group_contents(a.block.as_deref()?, ns, parent, room))),
         _ => Some(CssRule::Other(a)),
     }
 }

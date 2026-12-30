@@ -4543,8 +4543,8 @@ build_user_una_x86() {
 
 # AETHERMETAL (LEDGER SR66): build AETHER.ELF — Aether, the browser, as ONE ring-3 program (crates/user-aether linking
 # html_core + css_core + font_core: parse, cascade, a CSS2 block + inline formatter, paint into one compositor
-# window). The build_user_lumen_x86 shape: linked at the ELF-window VA (user-aether-x86.ld, no PHDRS, 256 KiB stack
-# from -z stack-size), syms before the strip, e_machine, the window check, the APPRES stamp (res/: name, icon).
+# window). The build_user_lumen_x86 shape: linked at the ELF-window VA (user-aether-x86.ld, no PHDRS, 1 MiB stack
+# from -z stack-size: una_abi::USER_STACK_MAX, SR10595), syms before the strip, e_machine, the window check, the APPRES stamp (res/: name, icon).
 # target/AETHER-X86.ELF, staged by the builder as APPS/AETHER.ELF with /system/doc/welcome.html. Inert until
 # launched; UNAOS_AETHER=1 adds the `tests aether` fixture.
 build_user_aether_x86() {
@@ -4552,7 +4552,7 @@ build_user_aether_x86() {
     echo -e "${COLOR_YELLOW}⚡ Building x86 ring-3 Aether app (crates/user-aether → target/AETHER-X86.ELF, ELF window)...${COLOR_RESET}"
     mkdir -p "${WORKSPACE_DIR}/target"
     cd "$WORKSPACE_DIR/crates/user-aether"
-    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-aether/user-aether-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000" \
+    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-aether/user-aether-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x100000 -C link-arg=--defsym=__una_stack_bytes=0x100000" \
       cargo build --release -Z json-target-spec --target "${WORKSPACE_DIR}/x86_64-unknown-none.json"
     cd "$WORKSPACE_DIR"
     emit_user_syms "${WORKSPACE_DIR}/crates/user-aether/target/x86_64-unknown-none/release/user-aether" AETHER  # PROFILE2 M3: target/APPS/<NAME>.syms, BEFORE the strip
@@ -4778,6 +4778,7 @@ build_user_xwin_aarch64() {   # $1 crate dir, $2 NAME, $3 what, $4 link script (
     mkdir -p "${WORKSPACE_DIR}/target"
     cd "$WORKSPACE_DIR/crates/${crate}"
     local stack=0x40000   # VUGF2 §R3.4: one number: the PT_GNU_STACK the loader reads and the symbol the program reads
+    [ "$crate" = user-aether ] && stack=0x100000   # AETHERDEEP (SR10595): una_abi::USER_STACK_MAX, as build_user_aether_x86: a page's nesting is held to what this carries
     RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/${crate}/${ld} -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=${stack} -C link-arg=--defsym=__una_stack_bytes=${stack}" \
       cargo build --release -Z json-target-spec --target-dir "$tdir" --bin "$exe" "$@"
     cd "$WORKSPACE_DIR"
@@ -6624,7 +6625,7 @@ USER_CHECK_MATRIX=(
   "user-lumen    x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-lumen/user-lumen-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-midden   x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-midden/user-midden-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-una      x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-una/user-una-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
-  "user-aether   x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-aether/user-aether-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
+  "user-aether   x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-aether/user-aether-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x100000 -C link-arg=--defsym=__una_stack_bytes=0x100000"
   "user-stria    x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-stria/user-stria-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-net      x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-net/user-net-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-diag     x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-diag/user-diag-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
@@ -6642,7 +6643,7 @@ USER_CHECK_MATRIX=(
   "user-elessar  aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-elessar/user-elessar.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-midden   aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-midden/user-midden.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-una      aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-una/user-una.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
-  "user-aether   aarch64 ${WORKSPACE_DIR}/aarch64-base.json        -C link-arg=-T${WORKSPACE_DIR}/crates/user-aether/user-aether.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
+  "user-aether   aarch64 ${WORKSPACE_DIR}/aarch64-base.json        -C link-arg=-T${WORKSPACE_DIR}/crates/user-aether/user-aether.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x100000 -C link-arg=--defsym=__una_stack_bytes=0x100000"
   "user-stria    aarch64 ${WORKSPACE_DIR}/aarch64-base.json        -C link-arg=-T${WORKSPACE_DIR}/crates/user-stria/user-stria.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
 )
 

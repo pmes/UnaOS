@@ -25,6 +25,8 @@ pub struct Node {
 /// The fixture document: node 0 is the Document.
 #[derive(Debug, Default)]
 pub struct Arena {
+    /// What the parser placed beside its element, and that element (`DomNode::left`).
+    pub left: std::collections::BTreeMap<usize, usize>,
     pub nodes: Vec<Node>,
 }
 
@@ -132,6 +134,12 @@ impl DomNode for N {
     }
     fn same(&self, other: &Self) -> bool {
         self == other
+    }
+    fn id(&self) -> u64 {
+        self.id as u64
+    }
+    fn left(&self) -> Option<u64> {
+        self.doc.left.get(&self.id).map(|&l| l as u64)
     }
     fn doctype(&self) -> Option<(String, String, String)> {
         None

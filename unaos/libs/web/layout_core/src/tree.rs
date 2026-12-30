@@ -64,6 +64,10 @@ pub struct LayoutTree<H: Host> {
     rule_align: NodeMap<taffy::style::AlignSelf>,
     /// AETHERCENTERRESTYLEITEMS (SR782): the container align_items / justify_content `propagate_text_align` wrote, per field (undone by `rule_items_undo` before each walk; an author fold drops its field in `rule_items_drop`).
     rule_items: NodeMap<(Option<taffy::style::AlignItems>, Option<taffy::style::JustifyContent>)>,
+    /// AETHERDEEP (SR10595): the boxes laid out beside their DOM parent's box ([`crate::Host::MAX_BOX_DEPTH`]), each with
+    /// that parent's box, parents first; and what [`crate::flat::carry`] wrote over.
+    pub(crate) flat: Vec<(taffy::NodeId, taffy::NodeId)>,
+    pub(crate) flat_was: Vec<crate::flat::Was<H>>,
 }
 
 /// The multicol displacement of box `id` (0, 0 when it is not in a balanced column).
@@ -279,7 +283,8 @@ pub fn build_tree<H: Host>(dom: &H::Node, vw: f32, vh: f32) -> LayoutTree<H> {
     let mut node_map = NodeMap::new();
     let mut paint_map = NodeMap::new();
 
-    let root_node = build_taffy_tree::<H>(dom, &mut taffy, &mut node_map, &mut paint_map, is_quirks(dom), &cx)
+    let mut flat = Vec::new();
+    let root_node = build_boxes::<H>(dom, &mut taffy, &mut node_map, &mut paint_map, &mut flat, is_quirks(dom), &cx)
         .unwrap_or_else(|| taffy.new_leaf(base_style()).unwrap());
 
     LayoutTree {
@@ -302,8 +307,15 @@ pub fn build_tree<H: Host>(dom: &H::Node, vw: f32, vh: f32) -> LayoutTree<H> {
         kept_token: 0,
         measured: NodeMap::new(),
         bw_pending: Vec::new(), rule_align: NodeMap::new(), rule_items: NodeMap::new(),
+        flat, flat_was: Vec::new(),
     }
 }
+
+/// The most elements whose boxes may stand inside each other on a face that does not say otherwise
+/// ([`crate::Host::MAX_BOX_DEPTH`]; AETHERDEEP, LEDGER SR10595; the cloud's SR2051). Every walk over the box tree recurses
+/// once per box, taffy's included, so this bounds them all ([`drop_deep_anonymous`] sees to the boxes of no element). The same number as `html_core::MAX_TREE_DEPTH`, so a parsed page
+/// is never flattened here; a script builds a document of any depth.
+pub const MAX_BOX_DEPTH: usize = 512;
 
 /// Builds the box (taffy node) subtree of one DOM node from TAG defaults and its `style` attribute;
 /// `None` when the node generates no box. (The host's generated-content boxes are built through it too.)
@@ -315,6 +327,157 @@ pub fn build_taffy_tree<H: Host>(
     quirks: bool,
     cx: &ParseCx,
 ) -> Option<taffy::NodeId> {
+    build_boxes::<H>(dom_node, taffy, node_map, paint_map, &mut Vec::new(), quirks, cx)
+}
+
+/// [`build_taffy_tree`], `flat` taking the boxes laid out beside their DOM parent's (`LayoutTree::flat`).
+///
+/// At [`crate::Host::MAX_BOX_DEPTH`] an element that holds elements keeps the text before the first of them. The elements in
+/// it follow it as its siblings, and the text after each stands in another box of the same element, as an inline box broken
+/// around a block does: everything is there, in document order, in its own element's style.
+///
+/// What the parser placed beside its element ([`crate::DomNode::left`]) goes the same way: an element is laid out beside its
+/// parent's box, a text stands in another box of its element. It has no box when that element has none or draws no children.
+fn build_boxes<H: Host>(
+    dom_node: &H::Node,
+    taffy: &mut taffy::TaffyTree,
+    node_map: &mut NodeMap<H::Node>,
+    paint_map: &mut NodeMap<PaintStyle<H>>,
+    flat: &mut Vec<(taffy::NodeId, taffy::NodeId)>,
+    quirks: bool,
+    cx: &ParseCx,
+) -> Option<taffy::NodeId> {
+    /// A node still to visit.
+    enum Next<N> {
+        Node(N),
+        /// An element past the limit, and its DOM parent (an index into `parents`).
+        Flat(N, usize),
+        /// More text of an element at or past the limit, and that element's DOM parent when it is past.
+        Rest(N, Vec<N>, Option<usize>),
+        /// A text in its element's box.
+        Own(N),
+    }
+    // AETHERDEEP (SR10595): the walk keeps its open elements in `open`, on the heap: one recursive frame was 5.9 KB, so
+    // 43 nested elements ended AETHER.ELF on its 256 KiB stack.
+    struct Open<N> {
+        node: N,
+        /// The children still to visit, the next one last (none under a textarea or a replaced element).
+        walk: Vec<Next<N>>,
+        kids: Vec<(taffy::NodeId, bool)>,
+        /// Its DOM parent, when it is laid out beside that.
+        up: Option<usize>,
+        /// Its own place in `parents`, when its elements are laid out beside it.
+        me: Option<usize>,
+    }
+    let limit = H::MAX_BOX_DEPTH.max(1);
+    // The elements at or past the limit that others stand beside: the box, once built.
+    let mut parents: Vec<Option<taffy::NodeId>> = Vec::new();
+    // The elements the parser placed nodes beside, by id: their place in `parents`, once they have a box, and their DOM
+    // parent's, when they are laid out beside it.
+    type Left<N> = BTreeMap<u64, Option<(N, usize, Option<usize>)>>;
+    let mut left: Left<H::Node> = BTreeMap::new();
+    let enter = |node: H::Node, up: Option<usize>| -> Option<Open<H::Node>> {
+        let walk = boxed_children(&node)?.into_iter().rev().map(Next::Node).collect();
+        Some(Open { node, walk, kids: Vec::new(), up, me: None })
+    };
+    let note = |walk: &[Next<H::Node>], left: &mut Left<H::Node>| {
+        for n in walk {
+            if let Next::Node(n) = n && let Some(l) = n.left() {
+                left.entry(l).or_default();
+            }
+        }
+    };
+    let mut open = vec![enter(dom_node.clone(), None)?];
+    note(&open[0].walk, &mut left);
+    let root_counts = dom_node.is_element() as usize;
+    loop {
+        let depth = open.len() + root_counts;
+        let top = open.last_mut()?;
+        if let Some(next) = top.walk.pop() {
+            let (node, up) = match next {
+                Next::Node(n) => (n, None),
+                Next::Own(n) => {
+                    let walk = boxed_children(&n).map(|_| Vec::new());
+                    open.extend(walk.map(|walk| Open { node: n, walk, kids: Vec::new(), up: None, me: None }));
+                    continue;
+                }
+                Next::Flat(n, up) => (n, Some(up)),
+                Next::Rest(node, text, up) => {
+                    let walk = text.into_iter().rev().map(Next::Own).collect();
+                    open.push(Open { node, walk, kids: Vec::new(), up, me: None });
+                    continue;
+                }
+            };
+            let up = match node.left() {
+                None => up,
+                Some(l) => match left.get(&l) {
+                    Some(Some((of, _, up))) if !node.is_element() => {
+                        let rest = Next::Rest(of.clone(), vec![node], *up);
+                        top.walk.push(rest);
+                        continue;
+                    }
+                    Some(Some((_, me, _))) => Some(*me),
+                    _ => continue,
+                },
+            };
+            let Some(mut o) = enter(node, up) else { continue };
+            note(&o.walk, &mut left);
+            let holds = |w: &[Next<H::Node>]| w.iter().any(|n| matches!(n, Next::Node(n) if n.is_element() && boxed_children(n).is_some()));
+            if depth >= limit && holds(&o.walk) {
+                let me = parents.len();
+                parents.push(None);
+                o.me = Some(me);
+                let (mut first, mut beside, mut text) = (None, Vec::new(), Vec::new());
+                let mut close = |text: &mut Vec<H::Node>, beside: &mut Vec<Next<H::Node>>| {
+                    let t = core::mem::take(text);
+                    if first.is_none() {
+                        first = Some(t);
+                    } else if t.iter().any(|n| boxed_children(n).is_some()) {
+                        beside.push(Next::Rest(o.node.clone(), t, up));
+                    }
+                };
+                for n in o.walk.drain(..).rev() {
+                    let Next::Node(n) = n else { continue };
+                    if n.is_element() || n.left().is_some() {
+                        close(&mut text, &mut beside);
+                        beside.push(Next::Flat(n, me));
+                    } else {
+                        text.push(n);
+                    }
+                }
+                close(&mut text, &mut beside);
+                o.walk = first.unwrap_or_default().into_iter().rev().map(Next::Node).collect();
+                top.walk.extend(beside.into_iter().rev());
+            }
+            open.push(o);
+            continue;
+        }
+        let done = open.pop()?;
+        let id = build_box::<H>(&done.node, done.kids, taffy, node_map, paint_map, quirks, cx);
+        if let Some(me) = done.me {
+            parents[me] = id;
+        }
+        if !left.is_empty() && id.is_some() && done.node.is_element() && !draws_no_children(&done.node) {
+            if let Some(slot) = left.get_mut(&done.node.id()).filter(|s| s.is_none()) {
+                let me = done.me.unwrap_or_else(|| {
+                    parents.push(id);
+                    parents.len() - 1
+                });
+                *slot = Some((done.node.clone(), me, done.up));
+            }
+        }
+        if let (Some(id), Some(up)) = (id, done.up.and_then(|u| parents[u])) {
+            flat.push((id, up));
+        }
+        let Some(parent) = open.last_mut() else { return id };
+        if let Some(id) = id {
+            parent.kids.push((id, is_inline_node(&done.node)));
+        }
+    }
+}
+
+/// The children of `dom_node` the box builder visits; `None` when the node itself generates no box.
+fn boxed_children<N: DomNode>(dom_node: &N) -> Option<Vec<N>> {
     let node_tag = dom_node.tag();
     if let Some(t) = node_tag.as_deref() {
         if is_non_rendered(t) {
@@ -350,21 +513,32 @@ pub fn build_taffy_tree<H: Host>(
             return None;
         }
     }
+    Some(if draws_no_children(dom_node) { Vec::new() } else { dom_node.children() })
+}
+
+/// Whether the element's children never get boxes though it has one.
+fn draws_no_children<N: DomNode>(dom_node: &N) -> bool {
     // <video>/<audio> are replaced elements: their <source>/<track>
     // children and fallback content never render; an <iframe>'s children are its fallback too
     // (HTML §4.8.5: never rendered when frames are supported — AETHERSUITE, SR131).
-    let replaced_media = node_tag.as_deref().is_some_and(|t| matches!(t, "video" | "audio" | "iframe" | "svg")); // AETHERSVGINLINEPAINT (SR1287): an svg's children are drawn by its rasterizer, never boxed
-
-    let mut kids: Vec<(taffy::NodeId, bool)> = Vec::new();
+    // AETHERSVGINLINEPAINT (SR1287): an svg's children are drawn by its rasterizer, never boxed
     // A textarea's text is its VALUE, painted inside the control, not
     // flow content (the control is a leaf with an intrinsic size).
-    let is_textarea = node_tag.as_deref() == Some("textarea");
+    dom_node.tag().is_some_and(|t| matches!(t.as_str(), "video" | "audio" | "iframe" | "svg" | "textarea"))
+}
+
+/// The box of one DOM node over the boxes of its children (`kids`: the box, and whether its node is inline).
+fn build_box<H: Host>(
+    dom_node: &H::Node,
+    kids: Vec<(taffy::NodeId, bool)>,
+    taffy: &mut taffy::TaffyTree,
+    node_map: &mut NodeMap<H::Node>,
+    paint_map: &mut NodeMap<PaintStyle<H>>,
+    quirks: bool,
+    cx: &ParseCx,
+) -> Option<taffy::NodeId> {
+    let node_tag = dom_node.tag();
     let dom_children = dom_node.children();
-    for child in dom_children.iter().filter(|_| !is_textarea && !replaced_media) {
-        if let Some(id) = build_taffy_tree::<H>(child, taffy, node_map, paint_map, quirks, cx) {
-            kids.push((id, is_inline_node(child)));
-        }
-    }
     let any_inline = kids.iter().any(|&(_, i)| i);
     let any_block = kids.iter().any(|&(_, i)| !i);
     // Mixed inline and block siblings: CSS wraps each run of consecutive
@@ -1537,6 +1711,52 @@ fn fix_display_contexts<H: Host>(tree: &mut LayoutTree<H>) {
     }
 }
 
+/// AETHERDEEP (SR10595): the box builder bounds the ELEMENTS on a path ([`crate::Host::MAX_BOX_DEPTH`]); an anonymous box
+/// between every two would double the boxes. Any that puts a box deeper than that many and two (the document's box and a
+/// text's) is dissolved into its parent, the deepest first: the inline boxes it held stand on lines of their own.
+fn drop_deep_anonymous<H: Host>(tree: &mut LayoutTree<H>) {
+    let limit = H::MAX_BOX_DEPTH.max(1) + 2;
+    let mut order: Vec<(taffy::NodeId, Option<usize>, usize)> = vec![(tree.root_node, None, 1)];
+    let (mut at, mut deepest) = (0, 1);
+    while let Some(&(id, _, depth)) = order.get(at) {
+        deepest = deepest.max(depth);
+        order.extend(tree.taffy.children(id).unwrap_or_default().into_iter().map(|k| (k, Some(at), depth + 1)));
+        at += 1;
+    }
+    if deepest <= limit {
+        return;
+    }
+    let anonymous = |tree: &LayoutTree<H>, id: taffy::NodeId| !tree.node_map.contains_key(&id);
+    // How deep the elements' own boxes go below each.
+    let mut below = vec![0usize; order.len()];
+    for i in (0..order.len()).rev() {
+        if let (id, Some(up), _) = order[i] {
+            below[up] = below[up].max(below[i] + !anonymous(tree, id) as usize);
+        }
+    }
+    let below: NodeMap<usize> = order.iter().zip(below).map(|(&(id, ..), b)| (id, b)).collect();
+    let mut todo = vec![(tree.root_node, 1usize)];
+    while let Some((id, depth)) = todo.pop() {
+        let mut kids: Vec<taffy::NodeId> = tree.taffy.children(id).unwrap_or_default();
+        kids.reverse();
+        let (mut out, mut dissolved) = (Vec::new(), false);
+        while let Some(k) = kids.pop() {
+            if anonymous(tree, k) && depth + 1 + below.get(&k).copied().unwrap_or(0) > limit {
+                let grand = tree.taffy.children(k).unwrap_or_default();
+                let _ = tree.taffy.set_children(k, &[]);
+                kids.extend(grand.into_iter().rev());
+                dissolved = true;
+            } else {
+                out.push(k);
+            }
+        }
+        if dissolved {
+            let _ = tree.taffy.set_children(id, &out);
+        }
+        todo.extend(out.into_iter().map(|k| (k, depth + 1)));
+    }
+}
+
 /// UA margins are `em` of the element's own font size: the builder set
 /// them against 16px; once font sizes are resolved, a margin side still
 /// holding the built value (no author rule replaced it) is rescaled.
@@ -1636,7 +1856,7 @@ fn computed_font_size<H: Host>(paint: Option<&PaintStyle<H>>, tag: &str, parent:
 
 /// The root element's computed font-size (16px unless the author sizes
 /// `html`; a rem there is of the initial 16px).
-fn root_font_size<H: Host>(tree: &LayoutTree<H>) -> f32 {
+pub(crate) fn root_font_size<H: Host>(tree: &LayoutTree<H>) -> f32 {
     let html = tree.node_map.iter().find_map(|(id, n)| n.tag().filter(|t| t == "html").map(|_| *id));
     let Some(p) = html.and_then(|h| tree.paint_map.get(&h)) else { return 16.0 };
     match p.font_size_rel {
@@ -1675,6 +1895,7 @@ fn reresolve_font_relative<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>,
 /// containers' auto-width items by content, and keeps an absolutely positioned box with no inset in flow (its
 /// static position). The host's `apply_stylesheets` and [`layout`] both end here.
 pub fn apply_specs<H: Host>(tree: &mut LayoutTree<H>, specs: &[(taffy::NodeId, Rc<SpecifiedStyle<H>>)]) {
+    crate::flat::undo(tree);
     // AETHERPAINTPERF2 (SR132): on a kept tree, the boxes this fold rewrites and the items `size_flex_items_by_content`
     // reads start from their specified style, as they always did (the block-width placeholders put back).
     if !tree.bw_pending.is_empty() {
@@ -1786,6 +2007,67 @@ pub fn remeasure<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, fonts: &F
     let _ = passes(tree, prep, fonts, true);
 }
 
+/// The text properties one box hands down: its parent's (`inherited`; `text` unused), its own and its tag's over them. Pass 1
+/// of [`prepass`] and [`crate::flat::carry`] take the same step.
+pub(crate) fn inherit_run<H: Host>(paint: Option<&PaintStyle<H>>, node: Option<&H::Node>, inherited: &TextRun, root_fs: f32) -> TextRun {
+    let mut size = inherited.clone(); if let Some(l) = paint.and_then(|p| p.text_align_last) { size.text_align_last = (l != 255).then_some(l); } if let Some(j) = paint.and_then(|p| p.text_justify) { size.text_justify = j; } // AETHERTEXTJUSTIFY (SR1156): text-justify inherits the same way; AETHERTEXTALIGNLAST (SR1062): 255 auto -> None
+    if let Some(ta) = paint.and_then(|p| p.text_align) {
+        // AETHERCENTERLAYOUT (SR421): the inline formatter sees -webkit-center / -webkit-right as center / right.
+        size.text_align = match ta { 5 => 1, 6 => 2, 7 => 4, a => a };
+    }
+    if let Some(dom_node) = node {
+        if let Some(tag) = dom_node.tag() {
+            let tag = tag.as_str();
+            let own_family = paint.and_then(|p| p.family).unwrap_or_else(|| crate::paint::or_tag(paint, crate::paint::INHERIT_FAMILY, inherited.family, |f| default_family::<H>(tag, f)));
+            size.font_size = computed_font_size(paint, tag, inherited.font_size, inherited.family, own_family, inherited.fs_absolute, root_fs);
+            match paint.and_then(|p| p.font_size_rel) {
+                Some((0, _)) => {}
+                Some(_) => size.fs_absolute = true,
+                None if paint.and_then(|p| p.font_size).is_some() => size.fs_absolute = true,
+                None => {}
+            }
+            if let Some(lh) = paint.and_then(|p| p.line_height) {
+                size.line_height = lh;
+            }
+            if let Some(nw) = paint.and_then(|p| p.nowrap) {
+                size.nowrap = nw;
+            }
+            size.mode.white_space = paint
+                .and_then(|p| p.white_space)
+                .unwrap_or_else(|| crate::css::white_space_halves(paint, crate::paint::or_tag(paint, crate::paint::INHERIT_WHITE_SPACE, inherited.mode.white_space, |w| default_white_space(tag, w))));
+            if let Some(v) = paint.and_then(|p| p.word_break) {
+                size.mode.word_break = v;
+            }
+            if let Some(v) = paint.and_then(|p| p.overflow_wrap) {
+                size.mode.overflow_wrap = v;
+            } if let Some(p) = paint { if let Some(v) = p.hyphens { size.mode.hyphens = v; } if let Some(v) = p.tab_size { size.mode.tab_size = Some(v); } if let Some(v) = p.line_break { size.mode.line_break = v; } } // AETHERLINEBREAKFACTS (SR1281): hyphens / tab-size / line-break ride the mode, inherited with `size`
+            if let Some(v) = paint.and_then(|p| p.letter_spacing) {
+                size.mode.letter_spacing = v;
+            }
+            if let Some(v) = paint.and_then(|p| p.word_spacing) {
+                size.mode.word_spacing = v;
+            }
+            size.family = paint.and_then(|p| p.family).unwrap_or_else(|| crate::paint::or_tag(paint, crate::paint::INHERIT_FAMILY, inherited.family, |f| default_family::<H>(tag, f)));
+            size.weight = paint
+                .and_then(|p| p.weight)
+                .map(|w| w.resolve(inherited.weight))
+                .unwrap_or_else(|| crate::paint::or_tag(paint, crate::paint::INHERIT_WEIGHT, inherited.weight, |w| default_weight(tag, w)));
+            size.italic = paint.and_then(|p| p.italic).unwrap_or_else(|| crate::paint::or_tag(paint, crate::paint::INHERIT_ITALIC, inherited.italic, |i| default_italic(tag, i))); size.caps = paint.map_or(inherited.caps, |p| p.caps(inherited.caps));
+            if let Some(st) = paint.and_then(|p| p.stretch) {
+                size.stretch = st;
+            }
+            size.mode.rtl = paint.and_then(|p| p.rtl).unwrap_or_else(|| crate::paint::or_tag(paint, crate::paint::INHERIT_DIRECTION, inherited.mode.rtl, |r| default_rtl(dom_node, r))); size.mode.rtl = plaintext_rtl(dom_node, unicode_bidi_tag(tag, paint.and_then(|p| p.unicode_bidi), dom_node), size.mode.rtl);
+            if let Some(tt) = paint.and_then(|p| p.text_transform) {
+                size.text_transform = tt;
+            }
+            if let Some(wm) = paint.and_then(|p| p.writing_mode) {
+                size.writing_mode = wm;
+            }
+        }
+    }
+    size
+}
+
 /// AETHERPAINTPERF2 (SR132): what the passes before the first taffy pass hand the taffy passes: the measure inputs
 /// (text runs, replaced and media sizes), the resolved element fonts, the rem basis, and the saved specified
 /// values the rewrites replaced for the layout run (vertical writing, block widths, collapsed margins).
@@ -1806,7 +2088,9 @@ struct Prep {
 /// re-resolution, UA margins, vertical writing, replaced sizes, block widths, margin collapsing). Reads and writes
 /// styles only — no box is laid out here, so a twin tree ([`retarget`]) can run them for a kept one.
 fn prepass<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, fonts: &F) -> Prep {
+    crate::flat::carry(tree); // AETHERDEEP (SR10595)
     fix_display_contexts(tree);
+    drop_deep_anonymous(tree);
     crate::scroll::prepare(tree);
     tree.col_shift.clear();
     tree.multicol.clear();
@@ -1837,23 +2121,11 @@ fn prepass<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, fonts: &F) -> P
         root_fs: f32,
         fonts: &F,
     ) {
-        let mut size = inherited.clone(); if let Some(l) = tree.paint_map.get(&node_id).and_then(|p| p.text_align_last) { size.text_align_last = (l != 255).then_some(l); } if let Some(j) = tree.paint_map.get(&node_id).and_then(|p| p.text_justify) { size.text_justify = j; } // AETHERTEXTJUSTIFY (SR1156): text-justify inherits the same way; AETHERTEXTALIGNLAST (SR1062): 255 auto -> None
-        if let Some(ta) = tree.paint_map.get(&node_id).and_then(|p| p.text_align) {
-            // AETHERCENTERLAYOUT (SR421): the inline formatter sees -webkit-center / -webkit-right as center / right.
-            size.text_align = match ta { 5 => 1, 6 => 2, 7 => 4, a => a };
-        }
+        let size = inherit_run(tree.paint_map.get(&node_id), tree.node_map.get(&node_id), &inherited, root_fs);
         if let Some(dom_node) = tree.node_map.get(&node_id) {
             if let Some(tag) = dom_node.tag() {
                 let tag = tag.as_str();
                 let paint = tree.paint_map.get(&node_id);
-                let own_family = paint.and_then(|p| p.family).unwrap_or_else(|| crate::paint::or_tag(paint, crate::paint::INHERIT_FAMILY, inherited.family, |f| default_family::<H>(tag, f)));
-                size.font_size = computed_font_size(paint, tag, inherited.font_size, inherited.family, own_family, inherited.fs_absolute, root_fs);
-                match paint.and_then(|p| p.font_size_rel) {
-                    Some((0, _)) => {}
-                    Some(_) => size.fs_absolute = true,
-                    None if paint.and_then(|p| p.font_size).is_some() => size.fs_absolute = true,
-                    None => {}
-                }
                 if paint.is_some_and(|p| p.ua_vmargin.is_some()) {
                     out.sizes.insert(node_id, size.font_size);
                 }
@@ -1862,43 +2134,6 @@ fn prepass<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, fonts: &F) -> P
                     // shift (the painter raises/lowers the glyphs by it);
                     // the parent's size is keyed negative-free by tag below.
                     out.sizes.insert(node_id, -inherited.font_size);
-                }
-                if let Some(lh) = paint.and_then(|p| p.line_height) {
-                    size.line_height = lh;
-                }
-                if let Some(nw) = paint.and_then(|p| p.nowrap) {
-                    size.nowrap = nw;
-                }
-                size.mode.white_space = paint
-                    .and_then(|p| p.white_space)
-                    .unwrap_or_else(|| crate::css::white_space_halves(paint, crate::paint::or_tag(paint, crate::paint::INHERIT_WHITE_SPACE, inherited.mode.white_space, |w| default_white_space(tag, w))));
-                if let Some(v) = paint.and_then(|p| p.word_break) {
-                    size.mode.word_break = v;
-                }
-                if let Some(v) = paint.and_then(|p| p.overflow_wrap) {
-                    size.mode.overflow_wrap = v;
-                } if let Some(p) = paint { if let Some(v) = p.hyphens { size.mode.hyphens = v; } if let Some(v) = p.tab_size { size.mode.tab_size = Some(v); } if let Some(v) = p.line_break { size.mode.line_break = v; } } // AETHERLINEBREAKFACTS (SR1281): hyphens / tab-size / line-break ride the mode, inherited with `size`
-                if let Some(v) = paint.and_then(|p| p.letter_spacing) {
-                    size.mode.letter_spacing = v;
-                }
-                if let Some(v) = paint.and_then(|p| p.word_spacing) {
-                    size.mode.word_spacing = v;
-                }
-                size.family = paint.and_then(|p| p.family).unwrap_or_else(|| crate::paint::or_tag(paint, crate::paint::INHERIT_FAMILY, inherited.family, |f| default_family::<H>(tag, f)));
-                size.weight = paint
-                    .and_then(|p| p.weight)
-                    .map(|w| w.resolve(inherited.weight))
-                    .unwrap_or_else(|| crate::paint::or_tag(paint, crate::paint::INHERIT_WEIGHT, inherited.weight, |w| default_weight(tag, w)));
-                size.italic = paint.and_then(|p| p.italic).unwrap_or_else(|| crate::paint::or_tag(paint, crate::paint::INHERIT_ITALIC, inherited.italic, |i| default_italic(tag, i))); size.caps = paint.map_or(inherited.caps, |p| p.caps(inherited.caps));
-                if let Some(st) = paint.and_then(|p| p.stretch) {
-                    size.stretch = st;
-                }
-                size.mode.rtl = paint.and_then(|p| p.rtl).unwrap_or_else(|| crate::paint::or_tag(paint, crate::paint::INHERIT_DIRECTION, inherited.mode.rtl, |r| default_rtl(dom_node, r))); size.mode.rtl = plaintext_rtl(dom_node, unicode_bidi_tag(tag, paint.and_then(|p| p.unicode_bidi), dom_node), size.mode.rtl);
-                if let Some(tt) = paint.and_then(|p| p.text_transform) {
-                    size.text_transform = tt;
-                }
-                if let Some(wm) = paint.and_then(|p| p.writing_mode) {
-                    size.writing_mode = wm;
                 }
                 let attr_px = |name: &str| dom_node.attr(name).and_then(|v| v.trim().parse::<f32>().ok());
                 if let Some((iw, ih)) = H::media_intrinsic(dom_node) {
@@ -1946,7 +2181,7 @@ fn prepass<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, fonts: &F) -> P
     }
     // The initial font: Chromium's default standard font, Times New Roman
     // (Liberation Serif) at 16px — an unstyled page is serif.
-    let root = TextRun { font_size: 16.0, family: crate::STANDARD, weight: 400, stretch: 100, ..Default::default() };
+    let root = TextRun::initial();
     let mut sizes: NodeMap<f32> = NodeMap::new();
     let mut elem_info: NodeMap<TextRun> = NodeMap::new();
     // The rem basis: the root element's computed font-size.
@@ -2142,12 +2377,12 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
     // the block pass settled; each root's height becomes the sum of its
     // line boxes, and the tree is laid out again until heights are stable
     // (an inline-block's height feeds the line that holds it).
-    let mut saved_heights: Vec<(taffy::NodeId, Dimension)> = Vec::new();
+    let mut saved_heights: NodeMap<Dimension> = NodeMap::new();
     let mut saved_min: Vec<(taffy::NodeId, LengthPercentageAuto)> = Vec::new();
     let is_cell = |tree: &LayoutTree<H>, id: taffy::NodeId| {
         tree.node_map.get(&id).and_then(|n| n.tag().map(|t| matches!(t.as_str(), "td" | "th"))).unwrap_or(false)
     };
-    let mut saved_widths: Vec<(taffy::NodeId, Dimension)> = Vec::new(); let alt_caps = img_alt_cap(tree, &text_info); if !alt_caps.is_empty() { run_pass(tree); } let mut float_saved = blockwidth::Saved::new(); // AETHERFLOATBFC (SR1292): `float_flow`'s writes
+    let mut saved_widths: NodeMap<Dimension> = NodeMap::new(); let alt_caps = img_alt_cap(tree, &text_info); if !alt_caps.is_empty() { run_pass(tree); } let mut float_saved = blockwidth::Saved::new(); // AETHERFLOATBFC (SR1292): `float_flow`'s writes
     for _ in 0..4 {
         let heights = inline::layout_all(tree, &text_info, &elem_info, fonts);
         let mut changed = false;
@@ -2166,8 +2401,8 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
                 if !has_width {
                     let want = Dimension::length(if bb { h + ex } else { h });
                     if st2.size.width != want {
-                        if !saved_widths.iter().any(|(s, _)| *s == id) {
-                            saved_widths.push((id, st.size.width));
+                        if !saved_widths.contains_key(&id) {
+                            saved_widths.insert(id, st.size.width);
                         }
                         st2.size.width = want;
                         if (l.size.width - ex - h).abs() >= 0.01 {
@@ -2175,12 +2410,12 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
                         }
                     }
                 }
-                let orig_h = saved_heights.iter().find(|(s, _)| *s == id).map(|(_, d)| *d).unwrap_or(st.size.height);
+                let orig_h = saved_heights.get(&id).copied().unwrap_or(st.size.height);
                 if block_auto(orig_h) {
                     let want = Dimension::length(if bb { ext + ey } else { ext });
                     if st2.size.height != want {
-                        if !saved_heights.iter().any(|(s, _)| *s == id) {
-                            saved_heights.push((id, st.size.height));
+                        if !saved_heights.contains_key(&id) {
+                            saved_heights.insert(id, st.size.height);
                         }
                         st2.size.height = want;
                         if (l.size.height - ey - ext).abs() >= 0.01 {
@@ -2216,7 +2451,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
                 }
                 continue;
             }
-            let saved = saved_heights.iter().find(|(s, _)| *s == id).map(|(_, d)| *d);
+            let saved = saved_heights.get(&id).copied();
             let orig = saved.unwrap_or(st.size.height);
             if !block_auto(orig) {
                 continue;
@@ -2229,7 +2464,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
                 continue;
             }
             if saved.is_none() {
-                saved_heights.push((id, st.size.height));
+                saved_heights.insert(id, st.size.height);
             }
             let mut st = st.clone();
             st.size.height = Dimension::length(want);
@@ -2303,14 +2538,14 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
             let _ = tree.taffy.set_style(id, st);
         }
     }
-    for (id, d) in saved_heights {
+    for (&id, &d) in &saved_heights {
         if let Ok(st) = tree.taffy.style(id) {
             let mut st = st.clone();
             st.size.height = d;
             let _ = tree.taffy.set_style(id, st);
         }
     }
-    for (id, d) in saved_widths {
+    for (&id, &d) in &saved_widths {
         if let Ok(st) = tree.taffy.style(id) {
             let mut st = st.clone();
             st.size.width = d;
@@ -2447,6 +2682,9 @@ fn boxes_of<H: Host>(tree: &LayoutTree<H>) -> (Vec<taffy::NodeId>, BTreeSet<u64>
 /// `kept`'s twin for [`remeasure_kept`]. Which kept box a fresh box lands on never changes a value (every box takes
 /// `fresh`'s), only which taffy caches survive.
 pub fn retarget<H: Host>(fresh: LayoutTree<H>, kept: &LayoutTree<H>, token: u64, key: &dyn Fn(&H::Node) -> u64) -> LayoutTree<H> {
+    if !fresh.flat.is_empty() || !kept.flat.is_empty() {
+        return fresh; // AETHERDEEP (SR10595): an element past the limit has several boxes, no key pairs them
+    }
     let mut by_key: BTreeMap<u64, Vec<taffy::NodeId>> = BTreeMap::new();
     for (id, n) in &kept.node_map {
         by_key.entry(key(n)).or_default().push(*id);
@@ -2527,6 +2765,7 @@ pub fn retarget<H: Host>(fresh: LayoutTree<H>, kept: &LayoutTree<H>, token: u64,
         kept_token: token,
         measured: NodeMap::new(),
         bw_pending: Vec::new(), rule_align: NodeMap::new(), rule_items: NodeMap::new(),
+        flat: Vec::new(), flat_was: Vec::new(),
     }
 }
 
@@ -2790,6 +3029,10 @@ pub(crate) struct TextRun {
 }
 
 impl TextRun {
+    /// What the root element inherits.
+    pub(crate) fn initial() -> TextRun {
+        TextRun { font_size: 16.0, family: crate::STANDARD, weight: 400, stretch: 100, ..Default::default() }
+    }
     /// The font selection of the run.
     pub(crate) fn sel(&self) -> FontSel {
         FontSel { family: self.family, weight: self.weight, italic: self.italic, stretch: self.stretch }
@@ -3766,9 +4009,14 @@ fn rule_items_drop<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId, spec: &
 /// are skipped). The values go through [`inherit_box`]'s patch, folded as any spec (`fold_into`, `merge_paint`); an
 /// inherited `position` joins `apply_specs`' static-position fallback. `computed_report` reads the result.
 fn inherit_box_pass<H: Host>(tree: &mut LayoutTree<H>, specs: &[(taffy::NodeId, Rc<SpecifiedStyle<H>>)], abs_nodes: &mut BTreeSet<u64>) {
-    let mut todo: Vec<(usize, taffy::NodeId, &SpecifiedStyle<H>)> = Vec::new();
+    let beside: NodeMap<(usize, taffy::NodeId)> = tree.flat.iter().enumerate().map(|(i, &(k, up))| (k, (i, up))).collect(); // AETHERDEEP (SR10595)
+    let mut todo: Vec<((usize, usize), taffy::NodeId, &SpecifiedStyle<H>)> = Vec::new();
     for (id, spec) in specs {
         if spec.inherits_box() == 0 {
+            continue;
+        }
+        if let Some(&(i, _)) = beside.get(id) {
+            todo.push(((usize::MAX, i), *id, &**spec));
             continue;
         }
         let mut depth = 0;
@@ -3777,11 +4025,11 @@ fn inherit_box_pass<H: Host>(tree: &mut LayoutTree<H>, specs: &[(taffy::NodeId, 
             depth += 1;
             cur = p;
         }
-        todo.push((depth, *id, &**spec));
+        todo.push(((depth, 0), *id, &**spec));
     }
     todo.sort_by_key(|t| t.0);
     for (_, id, spec) in todo {
-        let mut parent = tree.taffy.parent(id);
+        let mut parent = beside.get(&id).map(|&(_, up)| up).or_else(|| tree.taffy.parent(id));
         while let Some(p) = parent {
             if tree.node_map.get(&p).is_some_and(|n| n.is_element()) {
                 break;
@@ -3979,16 +4227,34 @@ fn system_color_pass<H: Host>(tree: &mut LayoutTree<H>) {
         .filter(|(_, p)| p.sys_color.is_some() || p.sys_background.is_some() || p.sys_border.is_some())
         .map(|(id, _)| *id)
         .collect();
-    for id in ids {
-        let mut scheme = None;
+    if ids.is_empty() {
+        return;
+    }
+    let up = |tree: &LayoutTree<H>, id: taffy::NodeId| {
         let mut cur = Some(id);
         while let Some(n) = cur {
             if let Some(s) = tree.paint_map.get(&n).and_then(|p| p.color_scheme) {
-                scheme = Some(s);
-                break;
+                return Some(s);
             }
             cur = tree.taffy.parent(n);
         }
+        None
+    };
+    // AETHERDEEP (SR10595): a box laid out beside its DOM parent's takes that one's scheme.
+    let mut beside: NodeMap<Option<u8>> = NodeMap::new();
+    for &(k, p) in &tree.flat {
+        let from = match beside.get(&p) {
+            Some(s) => *s,
+            None => {
+                let s = up(tree, p);
+                beside.insert(p, s);
+                s
+            }
+        };
+        beside.insert(k, tree.paint_map.get(&k).and_then(|p| p.color_scheme).or(from));
+    }
+    for id in ids {
+        let scheme = beside.get(&id).copied().unwrap_or_else(|| up(tree, id));
         if let Some(p) = tree.paint_map.get_mut(&id) {
             resolve_system_colors(p, scheme);
         }
@@ -4117,7 +4383,10 @@ pub fn plaintext_rtl<N: DomNode>(node: &N, ub: u8, rtl: bool) -> bool {
 /// `dir=`: [`unicode_bidi_tag`] 2 / 4 / 5 with no author value, and script / style), [`dir_auto_rtl`] HTML's auto list
 /// (SR1165). Bidi_Class is font_core's UCD table.
 pub fn first_strong_rtl<N: DomNode>(node: &N, skip: &dyn Fn(&str, &N) -> bool) -> Option<bool> {
-    for c in node.children() {
+    // The document, not the box tree, so of any depth: a list, not recursion (AETHERDEEP SR10595).
+    let mut todo = node.children();
+    todo.reverse();
+    while let Some(c) = todo.pop() {
         if c.is_text() {
             if let Some(r) = first_strong_text(&c.text()) { return Some(r); } // AETHERDIRAUTOINPUTVALUE (SR1199): the ONE char scanner, shared with a control's value
         } else if c.is_element() {
@@ -4125,9 +4394,9 @@ pub fn first_strong_rtl<N: DomNode>(node: &N, skip: &dyn Fn(&str, &N) -> bool) -
             if skip(tag.as_str(), &c) {
                 continue;
             }
-            if let Some(r) = first_strong_rtl(&c, skip) {
-                return Some(r);
-            }
+            let from = todo.len();
+            todo.extend(c.children());
+            todo[from..].reverse();
         }
     }
     None

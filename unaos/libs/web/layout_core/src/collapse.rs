@@ -119,20 +119,50 @@ fn in_flow_block<H: Host>(tree: &LayoutTree<H>, id: NodeId, st: &Style) -> bool 
     }
 }
 
-/// Collapses the margins of `id`'s subtree. `bfc_child` is true when `id`
+/// A box's effective (top, bottom) margins as [`settle`] says them, and whether the box is empty.
+type Effective = (Option<Adjoin>, Option<Adjoin>, bool);
+
+/// [`settle`] over the whole tree, children before their parent (AETHERDEEP SR10595: a list, not recursion). The list is in
+/// breadth-first order, so a box's children stand together and after it.
+fn walk<H: Host>(tree: &mut LayoutTree<H>, root: NodeId, saved: &mut Saved) {
+    let mut boxes = vec![(root, false, 0..0)];
+    let mut i = 0;
+    while i < boxes.len() {
+        let id = boxes[i].0;
+        let from = boxes.len();
+        if let Ok(st) = tree.taffy.style(id).cloned() {
+            let container = is_block_container(tree, id, &st);
+            for k in tree.taffy.children(id).unwrap_or_default() {
+                let block = container && tree.taffy.style(k).is_ok_and(|s| in_flow_block(tree, k, s));
+                boxes.push((k, block, 0..0));
+            }
+        }
+        boxes[i].2 = from..boxes.len();
+        i += 1;
+    }
+    let mut done: Vec<Effective> = vec![(None, None, false); boxes.len()];
+    for i in (0..boxes.len()).rev() {
+        let (id, bfc_child, kids) = boxes[i].clone();
+        let eff: Vec<_> = kids.map(|k| (boxes[k].0, done[k].0, done[k].1, done[k].2, boxes[k].1)).collect();
+        done[i] = settle(tree, id, bfc_child, &eff, saved);
+    }
+}
+
+/// Collapses the margins of `id`'s children, `eff`: each with its own effective margins, whether it is empty, and whether
+/// it is an in-flow block. `bfc_child` is true when `id`
 /// is an in-flow block of a block container (so its own margins may join
 /// its children's). Returns `id`'s effective (top, bottom) margins: its
 /// own, collapsed with whatever escaped from its first/last children, or
 /// None for a side that is not collapsible.
-fn walk<H: Host>(
+fn settle<H: Host>(
     tree: &mut LayoutTree<H>,
     id: NodeId,
     bfc_child: bool,
+    eff: &[(NodeId, Option<Adjoin>, Option<Adjoin>, bool, bool)],
     saved: &mut Saved,
-) -> (Option<Adjoin>, Option<Adjoin>, bool) {
+) -> Effective {
     let Ok(st) = tree.taffy.style(id).cloned() else { return (None, None, false) };
     let container = is_block_container(tree, id, &st);
-    let kids = tree.taffy.children(id).unwrap_or_default();
     let tag = tag_of(tree, id);
     let clipped = tree.paint_map.get(&id).and_then(|p| p.clip).unwrap_or(false);
     // Formatting-context roots keep their margins apart from their children.
@@ -141,15 +171,6 @@ fn walk<H: Host>(
         && !clipped && !crate::inline::is_bfc_root(tree, id) // AETHERFLOATBFC (SR1292): every BFC root (flow-root too) keeps its children's margins inside
         && st.position != Position::Absolute
         && tag.as_deref().is_some_and(|t| t != "html");
-
-    // Children first: their effective margins, then the sibling walk.
-    let mut eff: Vec<(NodeId, Option<Adjoin>, Option<Adjoin>, bool, bool)> = Vec::new();
-    for &k in &kids {
-        let kst = tree.taffy.style(k).cloned().ok();
-        let block = container && kst.as_ref().is_some_and(|s| in_flow_block(tree, k, s));
-        let (t, b, empty) = walk(tree, k, block, saved);
-        eff.push((k, t, b, empty, block));
-    }
 
     let own_top = px(st.margin.top).map(Adjoin::of);
     let own_bot = px(st.margin.bottom).map(Adjoin::of);
@@ -168,7 +189,7 @@ fn walk<H: Host>(
         let mut prev: Option<usize> = None; // index in `set` of the previous block
         let mut seen_content = false;
         let mut broke = false; // a non-collapsible margin interrupted the chain
-        for &(k, t, b, empty, block) in &eff {
+        for &(k, t, b, empty, block) in eff {
             if !block {
                 // An inline-level or out-of-flow box between blocks: an
                 // in-flow inline box is content and separates the margins.
@@ -236,7 +257,7 @@ fn walk<H: Host>(
         for (k, t, b) in set {
             write_margins(tree, k, t, b, saved);
         }
-    } else if kids.is_empty() {
+    } else if eff.is_empty() {
         // A leaf element with no content: empty if nothing gives it height.
         let leaf_el = tree.node_map.get(&id).and_then(|n| n.tag());
         is_empty_box = bfc_child
@@ -273,7 +294,7 @@ fn write_margins<H: Host>(tree: &mut LayoutTree<H>, id: NodeId, top: f32, bottom
 pub(crate) fn apply<H: Host>(tree: &mut LayoutTree<H>) -> Saved {
     let mut saved = Saved::new();
     let root = tree.root_node;
-    walk(tree, root, false, &mut saved);
+    walk(tree, root, &mut saved);
     saved
 }
 

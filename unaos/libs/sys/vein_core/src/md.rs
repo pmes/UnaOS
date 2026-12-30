@@ -29,6 +29,13 @@ pub enum Tint {
     Link,
 }
 
+/// Whether a link's address may be handed to the browser: http and https alone (LEDGER SR10590). A reply is a page, not the person:
+/// Aether opens a file for whoever starts it with one, so a `file:` link must stop at the window that shows the reply.
+pub fn web_link(url: &[u8]) -> bool {
+    let pre = |p: &[u8]| url.len() > p.len() && url[..p.len()].eq_ignore_ascii_case(p);
+    pre(b"http://") || pre(b"https://")
+}
+
 /// One styled range of the rendered line's display bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
@@ -573,6 +580,19 @@ mod tests {
     }
     fn styled(text: &str, spans: &[Span]) -> Vec<(String, Tint, bool, bool)> {
         spans.iter().map(|s| (String::from(&text[s.start as usize..s.end as usize]), s.tint, s.bold, s.italic)).collect()
+    }
+
+    #[test]
+    fn a_reply_hands_over_web_links_only() {
+        for u in ["http://a.test/", "https://a.test/x", "HTTPS://a.test/x"] {
+            assert!(web_link(u.as_bytes()), "{u}");
+        }
+        for u in [
+            "file:///home/u/x.html", "FILE:/x", " file:///x", "\x01file:///x", "fi\tle:///x", "/home/u/x.html", "x.html", "javascript:x", "data:,x",
+            "about:blank", " http://a.test/", "http:", "https://", "",
+        ] {
+            assert!(!web_link(u.as_bytes()), "{u:?}");
+        }
     }
 
     #[test]

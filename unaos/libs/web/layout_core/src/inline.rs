@@ -279,6 +279,16 @@ pub(crate) struct Ctx<'a, F: Fonts + ?Sized> {
     /// their border-box top).
     pub baselines: &'a NodeMap<f32>,
     pub fonts: &'a F,
+    /// Whether any box floats: [`outer_floats`] looks at every box before each line's ancestors (AETHERDEEP, SR10595).
+    pub floats: bool,
+    /// Whether any box has `box-decoration-break: clone` ([`clone_edge`] adds up every open box, for every box).
+    pub clones: bool,
+}
+
+impl<F: Fonts + ?Sized> Ctx<'_, F> {
+    fn clone_edge<H: Host>(&self, tree: &LayoutTree<H>, boxes: &[NodeId], end: bool) -> f32 {
+        if self.clones { clone_edge(tree, boxes, end) } else { 0.0 }
+    }
 }
 
 fn run_of<'a, F: Fonts + ?Sized>(ctx: &'a Ctx<F>, id: NodeId, fallback: &'a TextRun) -> &'a TextRun {
@@ -349,7 +359,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
     let mut parent_of: NodeMap<NodeId> = NodeMap::new();
 
     let mut out = InlineLayout::default();
-    let mut floats: Vec<Float> = outer_floats(tree, root); // AETHERFLOATBFC (SR1292): the floats of the block flows around this root
+    let mut floats: Vec<Float> = if ctx.floats { outer_floats(tree, root) } else { Vec::new() }; // AETHERFLOATBFC (SR1292): the floats of the block flows around this root
     let mut pending_floats: Vec<(NodeId, u8)> = Vec::new();
     let mut y = 0.0f32;
     let mut stack: Vec<NodeId> = Vec::new(); // open inline boxes
@@ -361,7 +371,10 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
     // css-text-3 §6.1: start/end resolve against the paragraph direction → 0 left, 1 center, 2 right.
     let mut align = align_code(root_run.text_align, root_run.mode.rtl); let mut last_align = last_line_align(align, root_run.text_align_last, root_run.mode.rtl); let plaintext = tree.node_map.get(&root).is_some_and(|n| crate::unicode_bidi_tag(&tag(tree, root).unwrap_or_default(), tree.paint_map.get(&root).and_then(|p| p.unicode_bidi), n) == 5); let mut para_rtl = root_run.mode.rtl; if plaintext { (align, last_align, para_rtl) = plaintext_align(tree, ctx, &root_run, &items, 0, 0); } // AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): its direction per line; AETHERBIDIPLAINTEXTPERLINE (SR1183): a plaintext root's first paragraph; AETHERTEXTALIGNLAST (SR1062): the map moved to align_code; the last / forced-break line's code
 
-    let edges = |floats: &[Float], y: f32| -> (f32, f32) { let (l, r) = float_edges(floats, y, avail_w); first_line_edges(tree, ctx, root, root_run.mode.rtl, avail_w, l, r, y) }; // AETHERTEXTINDENTFIRSTLINE (SR1282): the first formatted line's text-indent / inside marker (floats keep the float edge: `float_fit` does not pass here); AETHERFLOATBFC (SR1292): the one fit, shared with the block flow
+    // AETHERDEEP (SR10595): the first line's shift and the others', once: each is read from the inherited text-indent, a
+    // walk to the page's root, and `edges` is asked at every item.
+    let line_shift = [first_line_shift(tree, ctx, root, avail_w, 0.0), first_line_shift(tree, ctx, root, avail_w, 1.0)];
+    let edges = |floats: &[Float], y: f32| -> (f32, f32) { let (l, r) = float_edges(floats, y, avail_w); shifted_edges(line_shift[(y > 0.0) as usize], root_run.mode.rtl, l, r) }; // AETHERTEXTINDENTFIRSTLINE (SR1282): the first formatted line's text-indent / inside marker (floats keep the float edge: `float_fit` does not pass here); AETHERFLOATBFC (SR1292): the one fit, shared with the block flow
 
     let place_float = |floats: &mut Vec<Float>, out: &mut InlineLayout, id: NodeId, side: u8, y: f32| {
         let (w, h, _) = atomic_box(tree, ctx, id, &default_run);
@@ -471,18 +484,16 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
         };
         // Box fragment extents: from the box's open on this line (or the line
         // start) to its close (or the line's content end).
-        let box_frag = |node: NodeId, x0: f32, first: bool, pcs: &[Piece], from: usize| -> Frag {
-            let mut x1 = content_w + clone_edge(tree, stack.iter().position(|o| *o == node).map_or(&[][..], |i| &stack[i..]), true); // AETHERRANGERECTSCARETPOINT (SR1284): a cloned box ends with its own end edge on every line
-            let mut last = false;
-            for p in &pcs[from..] {
-                if let Piece::Close { node: n, x } = p {
-                    if *n == node {
-                        x1 = *x;
-                        last = true;
-                        break;
-                    }
-                }
-            }
+        // A box closes once.
+        let closes: BTreeMap<u64, f32> = pcs.iter().filter_map(|p| if let Piece::Close { node, x } = p { Some((u64::from(*node), *x)) } else { None }).collect();
+        let box_frag = |node: NodeId, x0: f32, first: bool| -> Frag {
+            let mut x1 = content_w + ctx.clone_edge(tree, stack.iter().position(|o| *o == node).map_or(&[][..], |i| &stack[i..]), true); // AETHERRANGERECTSCARETPOINT (SR1284): a cloned box ends with its own end edge on every line
+            let last = if let Some(x) = closes.get(&u64::from(node)) {
+                x1 = *x;
+                true
+            } else {
+                false
+            };
             let m = metrics(ctx.fonts, run_of(ctx, node, default_run));
             let s = shift.get(&node).copied().unwrap_or(0.0);
             let (pt, pb, bt, bb) = tree
@@ -496,12 +507,12 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
             Frag::Box { node, x: bx0, y: top_y, w: (bx1 - bx0).max(0.0), h: m.a + m.d + pt + pb + bt + bb, first: first || deco_clone(tree, node), last: last || deco_clone(tree, node) }
         };
         for &b in line_open {
-            out.frags.push(box_frag(b, clone_edge(tree, &line_open[..line_open.iter().position(|o| *o == b).unwrap_or(0)], false), false, &pcs, 0)); // AETHERRANGERECTSCARETPOINT (SR1284): inside the cloned start edges of the boxes around it
+            out.frags.push(box_frag(b, ctx.clone_edge(tree, &line_open[..line_open.iter().position(|o| *o == b).unwrap_or(0)], false), false)); // AETHERRANGERECTSCARETPOINT (SR1284): inside the cloned start edges of the boxes around it
         }
         let _ = stack;
-        for (i, p) in pcs.iter().enumerate() {
+        for p in &pcs {
             match p {
-                Piece::Open { node, x } => out.frags.push(box_frag(*node, *x, true, &pcs, i)),
+                Piece::Open { node, x } => out.frags.push(box_frag(*node, *x, true)),
                 Piece::Close { .. } => {}
                 Piece::Text { node, parent, text, x, w } => {
                     let s = shift.get(parent).copied().unwrap_or(0.0);
@@ -549,7 +560,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
                 place_float(&mut floats, &mut out, f, side, y);
             }
             line_open = stack.clone();
-            cur_x = clone_edge(tree, &stack, false); // AETHERRANGERECTSCARETPOINT (SR1284): a cloned box starts every line with its start edge
+            cur_x = ctx.clone_edge(tree, &stack, false); // AETHERRANGERECTSCARETPOINT (SR1284): a cloned box starts every line with its start edge
             has_content = false;
             forced = false;
             let _ = (has_content, forced); // a caller may overwrite them at once
@@ -675,7 +686,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
                         continue;
                     }
                 }
-                let k = if y <= 0.0 { first_line_shift(tree, ctx, root, avail_w, 0.0) - first_line_shift(tree, ctx, root, avail_w, 1.0) } else { 0.0 }; let (lines, nl_end) = break_marked(ctx.fonts, &run.text, &mode, &adv, line_w + k - clone_edge(tree, &stack, true) - clone_edge(tree, &stack, false), cur_x + k - clone_edge(tree, &stack, false), has_content); let (lines, nl_end) = match (lines.len() > 1 && lines[0].text.is_empty()).then(|| carry_open(tree, &mut pieces, &mut cur_x)).flatten() { Some(ids) => { break_line!(); reopen(tree, &ids, &mut pieces, &mut line_open, &mut cur_x, &mut has_content); let line_w = { let (l, r) = edges(&floats, y); r - l }; break_marked(ctx.fonts, &run.text, &crate::TextMode { break_before: false, ..mode }, &adv, line_w, cur_x, has_content) } None => (lines, nl_end) }; // AETHERLINEBREAKFACTS (SR1281): an inline box whose first content wraps starts on the next line; AETHERTEXTALIGNLASTPRE (SR1161): each line's preserved-newline mark
+                let k = if y <= 0.0 { line_shift[0] - line_shift[1] } else { 0.0 }; let (lines, nl_end) = break_marked(ctx.fonts, &run.text, &mode, &adv, line_w + k - ctx.clone_edge(tree, &stack, true) - ctx.clone_edge(tree, &stack, false), cur_x + k - ctx.clone_edge(tree, &stack, false), has_content); let (lines, nl_end) = match (lines.len() > 1 && lines[0].text.is_empty()).then(|| carry_open(tree, &mut pieces, &mut cur_x)).flatten() { Some(ids) => { break_line!(); reopen(tree, &ids, &mut pieces, &mut line_open, &mut cur_x, &mut has_content); let line_w = { let (l, r) = edges(&floats, y); r - l }; break_marked(ctx.fonts, &run.text, &crate::TextMode { break_before: false, ..mode }, &adv, line_w, cur_x, has_content) } None => (lines, nl_end) }; // AETHERLINEBREAKFACTS (SR1281): an inline box whose first content wraps starts on the next line; AETHERTEXTALIGNLASTPRE (SR1161): each line's preserved-newline mark
                 let preserved = matches!(mode.white_space, 2 | 3 | 5);
                 for (i, l) in lines.into_iter().enumerate() {
                     if i > 0 {
@@ -688,13 +699,13 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
                             place_float(&mut floats, &mut out, f, side, y);
                         }
                         line_open = stack.clone();
-                        cur_x = clone_edge(tree, &stack, false); // AETHERRANGERECTSCARETPOINT (SR1284): a cloned box starts every line with its start edge
+                        cur_x = ctx.clone_edge(tree, &stack, false); // AETHERRANGERECTSCARETPOINT (SR1284): a cloned box starts every line with its start edge
                         has_content = false;
                         forced = false;
                     }
                     let mut text = l.text;
                     let mut w = l.width;
-                    if !has_content && !preserved && cur_x <= clone_edge(tree, &stack, false) {
+                    if !has_content && !preserved && cur_x <= ctx.clone_edge(tree, &stack, false) {
                         // A collapsible space at the start of a line is removed.
                         let t = text.trim_start_matches(' ');
                         if t.len() != text.len() {
@@ -725,7 +736,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
                         place_float(&mut floats, &mut out, f, side, y);
                     }
                     line_open = stack.clone();
-                    cur_x = clone_edge(tree, &stack, false); // AETHERRANGERECTSCARETPOINT (SR1284): a cloned box starts every line with its start edge
+                    cur_x = ctx.clone_edge(tree, &stack, false); // AETHERRANGERECTSCARETPOINT (SR1284): a cloned box starts every line with its start edge
                     has_content = false;
                     forced = false;
                     continue; // re-place on the new line (edges may differ)
@@ -754,7 +765,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
                     place_float(&mut floats, &mut out, f, side, y);
                 }
                 line_open = stack.clone(); y = br_clear(tree, *br, &floats, y, crate::tree::is_rtl(tree, root)); // AETHERFLOATBFC (SR1292): a clearing <br> moves the next line below the floats
-                cur_x = clone_edge(tree, &stack, false); // AETHERRANGERECTSCARETPOINT (SR1284): a cloned box starts every line with its start edge
+                cur_x = ctx.clone_edge(tree, &stack, false); // AETHERRANGERECTSCARETPOINT (SR1284): a cloned box starts every line with its start edge
                 has_content = false;
                 forced = false;
             }
@@ -920,8 +931,11 @@ pub(crate) fn layout_all<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, t
     let mut baselines: NodeMap<f32> = NodeMap::new();
     let mut layouts: NodeMap<InlineLayout> = NodeMap::new();
     let mut heights = Vec::new();
+    let floats = tree.paint_map.values().any(|p| p.float.is_some_and(|f| f != 0));
+    let clones = tree.paint_map.values().any(|p| p.deco_clone == Some(true));
+    let is_root: BTreeSet<u64> = roots.iter().map(|&r| u64::from(r)).collect();
     for &r in &roots {
-        let ctx = Ctx { text, elems, baselines: &baselines, fonts };
+        let ctx = Ctx { text, elems, baselines: &baselines, fonts, floats, clones };
         let il = layout_root(tree, &ctx, r);
         if let (Some(b), Ok(l)) = (il.last_baseline, tree.taffy.layout(r)) {
             let b = b + l.border.top + l.padding.top;
@@ -942,7 +956,7 @@ pub(crate) fn layout_all<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, t
                     }
                     break;
                 }
-                if is_ifc_root(tree, p) {
+                if is_root.contains(&u64::from(p)) {
                     break;
                 }
                 a = p;
@@ -1469,13 +1483,13 @@ fn outer_floats<H: Host>(tree: &LayoutTree<H>, root: NodeId) -> Vec<Float> {
     while let Some(p) = tree.taffy.parent(cur) {
         let cl = *tree.taffy.unrounded_layout(cur);
         (ox, oy) = (ox + cl.location.x, oy + cl.location.y);
-        let rtl = crate::tree::is_rtl(tree, p);
+        let mut rtl = None; // AETHERDEEP (SR10595): `is_rtl` walks to the root: only for a float, or a line costs its depth squared
         for k in tree.taffy.children(p).unwrap_or_default().into_iter().take_while(|k| *k != cur) {
             let kl = *tree.taffy.unrounded_layout(k);
             if !crate::blockwidth::is_block_float(tree, k) {
                 continue;
             }
-            let side = crate::css::float_side(tree.paint_map.get(&k).and_then(|q| q.float).unwrap_or(0), rtl);
+            let side = crate::css::float_side(tree.paint_map.get(&k).and_then(|q| q.float).unwrap_or(0), *rtl.get_or_insert_with(|| crate::tree::is_rtl(tree, p)));
             out.push(Float { side, x: kl.location.x - kl.margin.left - ox, y: kl.location.y - kl.margin.top - oy, w: kl.size.width + kl.margin.left + kl.margin.right, h: kl.size.height + kl.margin.top + kl.margin.bottom });
         }
         if is_bfc_root(tree, p) {
@@ -1669,9 +1683,7 @@ pub(crate) fn first_line_shift<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>,
 /// AETHERTEXTINDENTFIRSTLINE (SR1282): `layout_root`'s `edges` (the float-shortened start `l` and end `r` of the line at
 /// top `y`) with [`first_line_shift`] taken off the start side: the left in LTR, the right in RTL. The breaker sees the
 /// shorter (or, negative, longer) line through `line_w`, and `finish_line` places the line from the moved edge.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn first_line_edges<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx: &Ctx<F>, root: NodeId, rtl: bool, avail_w: f32, l: f32, r: f32, y: f32) -> (f32, f32) {
-    let d = first_line_shift(tree, ctx, root, avail_w, y);
+pub(crate) fn shifted_edges(d: f32, rtl: bool, l: f32, r: f32) -> (f32, f32) {
     if rtl { (l, (r - d).max(l)) } else { (l + d, r.max(l + d)) }
 }
 

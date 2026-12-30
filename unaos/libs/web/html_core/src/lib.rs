@@ -25,5 +25,5 @@ pub mod tree_builder;
 pub mod url;
 
 pub use dom::{Attribute, Document, Element, Namespace, Node, NodeData, NodeId, QuirksMode};
-pub use tree_builder::{parse_document, parse_fragment, ParseOpts, Step, TreeBuilder};
+pub use tree_builder::{parse_document, parse_fragment, ParseOpts, Step, TreeBuilder, MAX_TREE_DEPTH};
 pub use tokenizer::{Tokenizer, TokenizerOpts};

@@ -86,6 +86,13 @@ impl DomNode for N {
     fn same(&self, other: &N) -> bool {
         self.id == other.id
     }
+    // AETHERDEEP (SR10595): what the parser placed beside its element is hidden with it.
+    fn id(&self) -> u64 {
+        self.id.0 as u64
+    }
+    fn left(&self) -> Option<u64> {
+        self.doc.left(self.id).map(|n| n.0 as u64)
+    }
     fn doctype(&self) -> Option<(String, String, String)> {
         match self.doc.data(self.id) {
             NodeData::Doctype { name, public_id, system_id } => Some((name.clone(), public_id.clone(), system_id.clone())),
@@ -104,6 +111,21 @@ impl layout_core::Dom for Doc {
     }
 }
 
+/// AETHERDEEP (LEDGER SR10595): how many elements' boxes stand inside each other on this ring; layout_core lays what is
+/// nested deeper beside the box at the limit (pages nest 30 to 60 deep), and holds every path of boxes, the anonymous ones
+/// counted, to this and two. Every walk over the boxes recurses once per box, on this program's stack. The deepest is
+/// taffy's layout of a grid in a grid: 82 boxes touch 448 KB (x86_64, opt-level s, measured; 22 mixed nestings touch no
+/// more), so [`LEVEL_STACK`] a box, and [`MARGIN`] times that fits the 1 MiB the build declares:
+/// x86_64  82 x 5,632 x 2 =   923,648 of 1,048,576;
+/// aarch64 62 x 5,632 x 3 = 1,047,552. Never run there: a guess, though the frames its build reserves are within 5% of
+/// x86_64's in the functions that cost most.
+pub const MAX_BOX_DEPTH: usize = if cfg!(target_arch = "aarch64") { 60 } else { 80 };
+/// Stack one box takes in the deepest walk, in bytes.
+pub const LEVEL_STACK: usize = 5632;
+const MARGIN: usize = if cfg!(target_arch = "aarch64") { 3 } else { 2 };
+/// The stack this program must have been given; `_start` holds the build to it.
+pub const NEED_STACK: usize = (MAX_BOX_DEPTH + 2) * LEVEL_STACK * MARGIN;
+
 /// This ring's `layout_core::Host`: the core's defaults (no gradient or shadow painter here yet).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ImgHost;
@@ -112,6 +134,7 @@ impl layout_core::Host for ImgHost {
     type Node = N;
     type Gradient = ();
     type Shadow = ();
+    const MAX_BOX_DEPTH: usize = MAX_BOX_DEPTH;
     fn img_intrinsic(node: &N) -> Option<(f32, f32)> { with_image(node, |i| (i.width as f32, i.height as f32)) } // AETHERIMAGEINPUTELF (SR683): an image input's decoded size, layout_core's img rule
     fn img_state(node: &N) -> layout_core::ImgState { img_state_of(node) } // AETHERIMGALTELF (SR695): Loaded / Failed / Pending from the store, layout_core's alt rule
 }
@@ -157,20 +180,22 @@ impl Element for El<'_> {
         }
         false
     }
+    // AETHERDEEP (SR10595): the tree as the markup has it, so a rule that hides what is in an element reaches what the
+    // parser placed beside it.
     fn parent_element(&self) -> Option<Self> {
-        self.doc.parent_element(self.id).map(|p| self.at(p))
+        self.doc.parent_in_markup(self.id).map(|p| self.at(p))
     }
     fn prev_sibling_element(&self) -> Option<Self> {
-        self.doc.prev_sibling_element(self.id).map(|p| self.at(p))
+        self.doc.prev_in_markup(self.id).map(|p| self.at(p))
     }
     fn next_sibling_element(&self) -> Option<Self> {
-        self.doc.next_sibling_element(self.id).map(|p| self.at(p))
+        self.doc.next_in_markup(self.id).map(|p| self.at(p))
     }
     fn first_child_element(&self) -> Option<Self> {
-        self.doc.element_children(self.id).next().map(|p| self.at(p))
+        self.doc.first_child_in_markup(self.id).map(|p| self.at(p))
     }
     fn is_empty(&self) -> bool {
-        self.doc.children(self.id).all(|c| match self.doc.data(c) {
+        self.doc.children(self.id).chain(self.doc.placed_beside(self.id)).all(|c| match self.doc.data(c) {
             NodeData::Element(_) => false,
             NodeData::Text(t) => t.is_empty(),
             _ => true,
@@ -198,6 +223,16 @@ fn value_text(v: &[CV]) -> String {
     css_core::serialize::to_css(css_core::parser::trim_ws(v))
 }
 
+/// AETHERDEEP (SR10595): how deep in its markup an element is styled. Each selector may climb that far for each element, and
+/// a page may open a hundred thousand. Under any stylesheet an element deeper than this is not drawn: whether a rule hides
+/// it is not known.
+const MAX_STYLED_DEPTH: usize = 1024;
+/// The component values `var()` may make on one page, in values of over [`FREE_VALUES`] each (a kilobyte of CSS can ask for
+/// 65,536 again and again; the program's window is 64 MiB), and the custom properties that one path of elements may hold.
+/// Past it a declaration with a `var()`, or an element's custom properties, are dropped, and the rest of the page stands.
+const MAX_PAGE_VALUES: usize = 1 << 18;
+const FREE_VALUES: usize = 256;
+
 /// Cascade every element of `doc` against the viewport `vw` x `vh` (media queries, `vw`/`vh` lengths).
 pub fn compute(doc: &Document, vw: f32, vh: f32) -> Styled {
     // Every sheet first (the RuleSet borrows them): each <style> in document order, author origin.
@@ -222,22 +257,45 @@ pub fn compute(doc: &Document, vw: f32, vh: f32) -> Styled {
 
     type Customs = Rc<BTreeMap<String, Vec<CV>>>;
     let empty: Customs = Rc::new(BTreeMap::new());
-    let mut customs: BTreeMap<usize, Customs> = BTreeMap::new();
+    // The open elements in the markup's tree: each with its custom properties and what those cost, when they are its own.
+    let mut path: Vec<(NodeId, Customs, usize)> = Vec::new();
+    let (mut held, mut made) = (0usize, 0usize);
+    let weight = |m: &BTreeMap<String, Vec<CV>>| m.values().map(|v| 2 + css_core::values::weight_of(v)).sum::<usize>();
     let mut out = Styled { by_node: BTreeMap::new(), rules: rules.entries.len(), elements: 0 };
     for id in doc.descendants(Document::ROOT) {
         let Some(e) = doc.element(id) else { continue };
         out.elements += 1;
+        let up = doc.parent_in_markup(id);
+        let above = path.iter().rposition(|(n, ..)| Some(*n) == up).or_else(|| path.iter().rposition(|(n, ..)| Some(*n) == doc.parent_element(id)));
+        for (_, _, cost) in path.drain(above.map_or(0, |i| i + 1)..) {
+            held -= cost;
+        }
+        let parent = path.last().map_or_else(|| empty.clone(), |(_, c, _)| c.clone());
+        if path.len() >= MAX_STYLED_DEPTH && !rules.entries.is_empty() {
+            let mut s = Spec::default();
+            apply_declaration("display", "none", &mut s, &cx);
+            out.by_node.insert(id.0, Rc::new(s));
+            path.push((id, parent, 0));
+            continue;
+        }
         let inline: Vec<Declaration> = e.attr("style").map(parse_style_attribute).unwrap_or_default();
         let el = El { doc, id };
         let applied = cascade(&rules, &el, &inline, None);
         // custom properties: inherited from the parent element, overridden by this element's own
-        let parent = doc.parent_element(id).and_then(|p| customs.get(&p.0)).cloned().unwrap_or_else(|| empty.clone());
         let own: Vec<(String, Vec<CV>)> = applied
             .iter()
             .filter(|a| a.declaration.name.starts_with("--"))
             .map(|a| (a.declaration.name.clone(), a.declaration.value.clone()))
             .collect();
-        let mine = if own.is_empty() { parent } else { Rc::new(compute_custom_properties(&own, &parent)) };
+        let (mut mine, mut cost) = (parent, 0);
+        if !own.is_empty() {
+            let own = compute_custom_properties(&own, &mine);
+            let w = weight(&own);
+            if held + w <= MAX_PAGE_VALUES {
+                (mine, cost) = (Rc::new(own), w);
+                held += w;
+            }
+        }
         let mut s = Spec::default();
         let mut any = false;
         for a in applied.iter().filter(|a| !a.declaration.name.starts_with("--")) {
@@ -246,6 +304,13 @@ pub fn compute(doc: &Document, vw: f32, vh: f32) -> Styled {
             any = true;
             if contains_var(&d.value) {
                 if let Ok(v) = substitute_vars(&d.value, &|n| mine.get(n).cloned()) {
+                    let w = css_core::values::weight_of(&v);
+                    if w > FREE_VALUES {
+                        if made + w > MAX_PAGE_VALUES {
+                            continue;
+                        }
+                        made += w;
+                    }
                     apply_declaration(&name, &value_text(&v), &mut s, &cx);
                 }
             } else {
@@ -255,7 +320,7 @@ pub fn compute(doc: &Document, vw: f32, vh: f32) -> Styled {
         if any {
             out.by_node.insert(id.0, Rc::new(s));
         }
-        customs.insert(id.0, mine);
+        path.push((id, mine, cost));
     }
     out
 }

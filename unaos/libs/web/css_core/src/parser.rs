@@ -95,26 +95,83 @@ pub enum ParseError {
 // §5.4.7–5.4.9 component values from tokens
 // ------------------------------------------------------------------------------------------------
 
-fn consume_cv(toks: &[Token], i: &mut usize) -> CV {
-    let t = toks[*i].clone();
-    *i += 1;
+/// How many blocks and functions may stand inside each other: `{}`, `[]`, `()` and `f()` counted together, in what is
+/// parsed and in what `var()` substitution makes; the same bound holds for a selector's nested lists. Everything this
+/// crate does with a value, a rule or a selector recurses once per level, so this bounds it all (AETHERDEEP, LEDGER
+/// SR10595; the cloud's SR2051). What stands deeper is invalid: a `{}` block there is empty, any other construct is an
+/// error token, which makes what holds it invalid as the grammar of that construct says.
+pub const MAX_NESTING: usize = 64;
+
+/// The token that closes what `t` opens.
+fn closer(t: &Token) -> Option<Token> {
     match t {
-        Token::LeftBrace => CV::Block(BlockKind::Brace, consume_until(toks, i, Token::RightBrace)),
-        Token::LeftBracket => CV::Block(BlockKind::Bracket, consume_until(toks, i, Token::RightBracket)),
-        Token::LeftParen => CV::Block(BlockKind::Paren, consume_until(toks, i, Token::RightParen)),
-        Token::Function(name) => CV::Function(name, consume_until(toks, i, Token::RightParen)),
-        t => CV::Token(t),
+        Token::LeftBrace => Some(Token::RightBrace),
+        Token::LeftBracket => Some(Token::RightBracket),
+        Token::LeftParen | Token::Function(_) => Some(Token::RightParen),
+        _ => None,
     }
 }
 
-fn consume_until(toks: &[Token], i: &mut usize, end: Token) -> Vec<CV> {
+/// Step over the rest of a construct that `end` closes, whatever stands inside it, without recursion.
+fn skip_until(toks: &[Token], i: &mut usize, end: Token) {
+    let mut open = alloc::vec![end];
+    while let (Some(t), Some(end)) = (toks.get(*i), open.last()) {
+        *i += 1;
+        if t == end {
+            open.pop();
+        } else if let Some(c) = closer(t) {
+            open.push(c);
+        }
+    }
+}
+
+/// `depth`: how many blocks and functions this value stands in.
+fn consume_cv(toks: &[Token], i: &mut usize, depth: usize) -> CV {
+    let t = toks[*i].clone();
+    *i += 1;
+    let Some(end) = closer(&t) else { return CV::Token(t) };
+    if depth >= MAX_NESTING {
+        skip_until(toks, i, end);
+        return if t == Token::LeftBrace { CV::Block(BlockKind::Brace, Vec::new()) } else { CV::Token(Token::BadString) };
+    }
+    let inner = consume_until(toks, i, end, depth + 1);
+    match t {
+        Token::LeftBrace => CV::Block(BlockKind::Brace, inner),
+        Token::LeftBracket => CV::Block(BlockKind::Bracket, inner),
+        Token::Function(name) => CV::Function(name, inner),
+        _ => CV::Block(BlockKind::Paren, inner),
+    }
+}
+
+/// What a copy of a token costs, in component values: one, and one more for every 32 bytes of its text.
+pub(crate) fn weight(t: &Token) -> usize {
+    1 + match t {
+        Token::Ident(s) | Token::Function(s) | Token::AtKeyword(s) | Token::String(s) | Token::Url(s) | Token::Dimension(_, s) => s.len() / 32,
+        Token::Hash { value, .. } => value.len() / 32,
+        _ => 0,
+    }
+}
+
+/// How many component values `v` holds, long texts counting for more ([`weight`]), and how deep its blocks and functions
+/// nest (0: none).
+pub(crate) fn measure(v: &[CV]) -> (usize, usize) {
+    v.iter().fold((0, 0), |(count, depth), c| match c {
+        CV::Token(t) => (count + weight(t), depth),
+        CV::Function(_, inner) | CV::Block(_, inner) => {
+            let (n, d) = measure(inner);
+            (count + 1 + n, depth.max(d + 1))
+        }
+    })
+}
+
+fn consume_until(toks: &[Token], i: &mut usize, end: Token, depth: usize) -> Vec<CV> {
     let mut out = Vec::new();
     while *i < toks.len() {
         if toks[*i] == end {
             *i += 1;
             return out;
         }
-        out.push(consume_cv(toks, i));
+        out.push(consume_cv(toks, i, depth));
     }
     out
 }
@@ -129,7 +186,7 @@ pub fn parse_component_values(input: &str) -> Vec<CV> {
     let mut i = 0;
     let mut out = Vec::new();
     while i < toks.len() {
-        out.push(consume_cv(&toks, &mut i));
+        out.push(consume_cv(&toks, &mut i, 0));
     }
     out
 }

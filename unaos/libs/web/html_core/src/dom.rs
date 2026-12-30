@@ -5,6 +5,7 @@
 //! "adjust foreign attributes" produces), text, comments, processing instructions, doctype, document fragments
 //! (template contents). Detached nodes stay in the arena (ids are never reused).
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -103,11 +104,16 @@ pub enum QuirksMode {
     Quirks,
 }
 
+/// How many siblings [`Document::prev_in_markup`] and [`Document::next_in_markup`] look at.
+const MARKUP_REACH: usize = 512;
+
 /// A document: the arena plus the root `Document` node (always `NodeId(0)`).
 #[derive(Clone, Debug)]
 pub struct Document {
     pub nodes: Vec<Node>,
     pub quirks_mode: QuirksMode,
+    /// See [`Document::left`].
+    left: BTreeMap<NodeId, NodeId>,
 }
 
 impl Default for Document {
@@ -120,7 +126,7 @@ impl Document {
     pub const ROOT: NodeId = NodeId(0);
 
     pub fn new() -> Document {
-        let mut d = Document { nodes: Vec::new(), quirks_mode: QuirksMode::NoQuirks };
+        let mut d = Document { nodes: Vec::new(), quirks_mode: QuirksMode::NoQuirks, left: BTreeMap::new() };
         d.create(NodeData::Document);
         d
     }
@@ -199,6 +205,77 @@ impl Document {
         Descendants { doc: self, root: id, next: self.first_child(id) }
     }
 
+    /// The element the markup puts `n` in, when the parser's depth bound (`MAX_TREE_DEPTH`) placed `n` beside that element
+    /// instead: an earlier sibling, itself perhaps placed so. What that element hides (`hidden`, `display: none`, a
+    /// `<noscript>`) is hidden in `n` too, and whoever draws the document must see to it. None once either was moved away
+    /// from the other; an element taken out of the tree still counts.
+    pub fn left(&self, n: NodeId) -> Option<NodeId> {
+        let from = *self.left.get(&n)?;
+        let at = self.parent(from);
+        (at.is_none() || at == self.parent(n)).then_some(from)
+    }
+
+    /// Whether any node was placed beside its element ([`Document::left`]).
+    pub fn any_left(&self) -> bool {
+        !self.left.is_empty()
+    }
+
+    // ---- the tree as the markup has it: what the parser placed beside its element is that element's child --------
+    //
+    // For a cascade: `.closed .panel { display: none }` hides the panel wherever the bound put it.
+
+    /// [`Document::parent_element`], in the markup's tree.
+    pub fn parent_in_markup(&self, n: NodeId) -> Option<NodeId> {
+        self.left(n).or_else(|| self.parent_element(n))
+    }
+    /// [`Document::prev_sibling_element`], in the markup's tree; it looks no further than [`MARKUP_REACH`].
+    pub fn prev_in_markup(&self, n: NodeId) -> Option<NodeId> {
+        if self.left.is_empty() {
+            return self.prev_sibling_element(n);
+        }
+        let from = self.left(n);
+        let before = core::iter::successors(self.prev_sibling(n), |&s| self.prev_sibling(s));
+        before.take(MARKUP_REACH).take_while(|&s| Some(s) != from).find(|&s| self.element(s).is_some() && self.left(s) == from)
+    }
+    /// [`Document::next_sibling_element`], in the markup's tree; it looks no further than [`MARKUP_REACH`].
+    pub fn next_in_markup(&self, n: NodeId) -> Option<NodeId> {
+        if self.left.is_empty() {
+            return self.next_sibling_element(n);
+        }
+        let from = self.left(n);
+        let after = core::iter::successors(self.next_sibling(n), |&s| self.next_sibling(s));
+        // A sibling that left nothing ends what `from` holds.
+        after.take(MARKUP_REACH).take_while(|&s| from.is_none() || self.left(s).is_some()).find(|&s| self.element(s).is_some() && self.left(s) == from)
+    }
+    /// The first element child in the markup's tree.
+    pub fn first_child_in_markup(&self, n: NodeId) -> Option<NodeId> {
+        self.element_children(n).next().or_else(|| self.next_sibling_element(n).filter(|&s| self.left(s) == Some(n)))
+    }
+    /// The nodes of `n` that were placed right after it.
+    pub fn placed_beside(&self, n: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        core::iter::successors(self.next_sibling(n), |&s| self.next_sibling(s)).take_while(move |&s| self.left(s) == Some(n))
+    }
+
+    pub(crate) fn set_left(&mut self, n: NodeId, from: Option<NodeId>) {
+        if let Some(from) = from {
+            self.left.insert(n, from);
+        }
+    }
+
+    /// The copies in `of` (original, copy) stand to each other as their originals do.
+    pub(crate) fn copy_left(&mut self, of: &BTreeMap<NodeId, NodeId>) {
+        if self.left.is_empty() {
+            return;
+        }
+        for (&n, &copy) in of {
+            // A copy whose element was not copied keeps the original: it is hidden with it.
+            let from = self.left(n).map(|f| of.get(&f).copied().unwrap_or(f));
+            if from.is_some() && self.left(copy).is_none() {
+                self.set_left(copy, from);
+            }
+        }
+    }
+
     /// The document element (the `Document`'s element child).
     pub fn document_element(&self) -> Option<NodeId> {
         self.children(Self::ROOT).find(|&c| self.element(c).is_some())
@@ -270,31 +347,43 @@ impl Document {
         }
     }
 
-    /// DOM "clone" with subtree: a detached deep copy of `n` (template contents included).
-    pub fn clone_subtree(&mut self, n: NodeId) -> NodeId {
-        let data = self.nodes[n.0].data.clone();
-        let copy = match data {
+    /// DOM "clone" without the subtree: a detached copy of `n` alone (a template's copy has empty contents).
+    pub fn clone_node(&mut self, n: NodeId) -> NodeId {
+        match self.nodes[n.0].data.clone() {
             NodeData::Element(e) => {
-                let c = self.create_element(e.ns, &e.local, e.attrs.clone());
+                let c = self.create_element(e.ns, &e.local, e.attrs);
                 if let Some(el) = self.element_mut(c) {
                     el.html_integration_point = e.html_integration_point;
-                }
-                if let (Some(src), Some(dst)) = (e.template_contents, self.element(c).and_then(|x| x.template_contents)) {
-                    let kids: Vec<NodeId> = self.children(src).collect();
-                    for k in kids {
-                        let kc = self.clone_subtree(k);
-                        self.append(dst, kc);
-                    }
                 }
                 c
             }
             other => self.create(other),
-        };
-        let kids: Vec<NodeId> = self.children(n).collect();
-        for k in kids {
-            let kc = self.clone_subtree(k);
-            self.append(copy, kc);
         }
+    }
+
+    /// DOM "clone" with subtree: a detached deep copy of `n` (template contents included). Iterative: the tree may be of
+    /// any depth.
+    pub fn clone_subtree(&mut self, n: NodeId) -> NodeId {
+        let copy = self.clone_node(n);
+        let mut todo = alloc::vec![(n, copy)];
+        let mut of = BTreeMap::new();
+        while let Some((src, dst)) = todo.pop() {
+            let contents = |d: &Document, n| d.element(n).and_then(|e| e.template_contents);
+            let mut pairs = alloc::vec![(src, dst)];
+            if let (Some(s), Some(d)) = (contents(self, src), contents(self, dst)) {
+                pairs.push((s, d));
+            }
+            for (from, to) in pairs {
+                let kids: Vec<NodeId> = self.children(from).collect();
+                for k in kids {
+                    let c = self.clone_node(k);
+                    self.append(to, c);
+                    todo.push((k, c));
+                    of.insert(k, c);
+                }
+            }
+        }
+        self.copy_left(&of);
         copy
     }
 

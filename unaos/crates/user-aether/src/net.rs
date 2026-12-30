@@ -79,7 +79,10 @@ use crate::Line;
 #[path = "../../../../handlers/aether/src/net/fetchseq.rs"]
 mod fetchseq;
 use fetchseq::{fail, Fail, Gate, Session};
-pub use fetchseq::is_net_scheme;
+// AETHER-ELF-FILE-REACH (SR10590): what a page's or the person's address resolves to, host-tested the same way.
+#[path = "../../../../handlers/aether/src/net/pageaddr.rs"]
+mod pageaddr;
+pub use pageaddr::{given, icon, is_net, link, picture, To};
 
 /// The per-origin HTTP/1.1 connection cap: http_core's shared `MAX_H1_PER_ORIGIN` (NETDEBT SR97), the SAME constant
 /// the host transport's pool reads (NETDEBT2 SR113) — never a copy.
@@ -91,18 +94,12 @@ pub(crate) const BODY_MAX: usize = 4 * 1024 * 1024; // PDF4KERNEL (B999): also p
 const UA: &str = "Mozilla/5.0 (UnaOS) Aether/1";
 const ACCEPT: &str = "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8";
 
-/// An absolute http(s) URL (what `fetch` takes and what a network page's `path` is).
-pub fn is_net(s: &str) -> bool {
-    let b = s.as_bytes();
-    let pre = |p: &[u8]| b.len() > p.len() && b[..p.len()].eq_ignore_ascii_case(p);
-    pre(b"http://") || pre(b"https://")
-}
-
-/// `aether <url>`: argv[1] when it is an http(s) URL — the page to open after the first one is reported.
+/// `aether <address>`: argv[1] when it is an http(s) URL, a `file:` address or a volume path (SR10590) — the page to open after
+/// the first one is reported.
 pub fn arg_url() -> Option<String> {
     let a = una_abi::args()?;
     let u = core::str::from_utf8(a.get(1)?).ok()?;
-    if is_net(u) { Some(String::from(u)) } else { None }
+    if pageaddr::opens_at_launch(u) { Some(String::from(u)) } else { None }
 }
 
 // ---- state (one thread: the program's) ----------------------------------------------------------------------

@@ -25,7 +25,18 @@ use taffy::style::{AlignSelf, LengthPercentageAuto, Position};
 
 pub(crate) type Saved = Vec<(NodeId, Style)>;
 
-fn walk<H: Host>(tree: &mut LayoutTree<H>, id: NodeId, saved: &mut Saved) {
+/// Every box, each before its children (AETHERDEEP SR10595: a list, not recursion; this frame was 3 KB a level).
+fn walk<H: Host>(tree: &mut LayoutTree<H>, root: NodeId, saved: &mut Saved) {
+    let mut todo = vec![root];
+    while let Some(id) = todo.pop() {
+        let from = todo.len();
+        widths(tree, id, saved, &mut todo);
+        todo[from..].reverse();
+    }
+}
+
+/// [`walk`]'s work on one box; its children go on `todo`.
+fn widths<H: Host>(tree: &mut LayoutTree<H>, id: NodeId, saved: &mut Saved, todo: &mut Vec<NodeId>) {
     let Ok(st) = tree.taffy.style(id).cloned() else { return };
     let kids = tree.taffy.children(id).unwrap_or_default();
     let block = crate::collapse::is_block_container_pub(tree, id, &st);
@@ -59,9 +70,7 @@ fn walk<H: Host>(tree: &mut LayoutTree<H>, id: NodeId, saved: &mut Saved) {
             let _ = tree.taffy.set_style(k, n);
         }
     }
-    for k in kids {
-        walk(tree, k, saved);
-    }
+    todo.extend(kids);
 }
 
 pub(crate) fn apply<H: Host>(tree: &mut LayoutTree<H>) -> Saved {
