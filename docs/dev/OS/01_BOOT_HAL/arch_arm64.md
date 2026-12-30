@@ -281,7 +281,9 @@ above, which was metal-confirmed fixed. Null hypothesis, as always: **our code**
   in `WFE` when the `SEV` lands still wakes on its next `WFE`.
 * **Low-RAM overlap.** Nothing the kernel places can land on the spin-table page: the image loads at
   `0x80000` with `__bss_end = 0x21B140` (~2.2 MiB) and `__stack_top = 0x29C000`, and the bare-metal
-  heap region is fixed at `0x0200_0000` (32 MiB) + 64 MiB. The parked cores execute armstub code in
+  heap never starts below `0x0200_0000` (32 MiB): `frames::heap_window` picks the lowest free place from there up,
+  after the DTB, its reserves, the VideoCore share and the framebuffer are cut (48 MiB on a board, 256 MiB on
+  QEMU raspi4b; LEDGER SR10720, the `[heap]` line). The parked cores execute armstub code in
   page 0 undisturbed, and the P47→P53 growth is nowhere near either boundary.
 * **Secondary stack arithmetic.** `_secondary_start` sets `SP = &SECONDARY_STACKS + (Aff0+1)*64 KiB`;
   slot 0 is unused, cores 1-3 take disjoint slots 1-3, core 3's top is the array end. No overlap,
