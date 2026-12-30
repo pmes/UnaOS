@@ -2223,6 +2223,7 @@ impl<D: BlockDevice> UnaFS<D> {
     }
 
     /// Was a file anywhere below the folder `dir` written without room for exact times in this mount? A build there can miss an edit.
+    /// Infallible: a file whose way up cannot be read (`MustRemount`, a failed device) counts as not below `dir`.
     pub fn no_room_under(&mut self, dir: u64) -> bool {
         let at: Vec<u64> = self.no_room.iter().copied().collect();
         at.into_iter().any(|mut id| {
