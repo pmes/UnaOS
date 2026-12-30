@@ -107,6 +107,10 @@ impl FrameBudget {
     pub fn frame() -> Self {
         Self::new(FRAME)
     }
+    /// A frame's budget that does not grow: what does not fit is asked for again after a wait of some two seconds, not at once.
+    pub fn steady() -> Self {
+        Self::of(FRAME, 0)
+    }
     pub fn document() -> Self {
         Self::of(DOCUMENT, DOCUMENT_DOUBLINGS)
     }

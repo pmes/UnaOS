@@ -11,6 +11,8 @@ extern crate self as una_abi;
 extern crate self as vein_ring3;
 #[path = "../../../unaos/crates/user-aether/src/txt.rs"]
 mod txt;
+#[path = "../../../unaos/crates/user-aether/src/elide.rs"]
+mod elide;
 
 use layout_core::FontSel;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,8 +32,9 @@ pub mod files {
     }
 }
 static NOW: AtomicU64 = AtomicU64::new(1);
+thread_local!(static CLOCK: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) });
 fn now_ms() -> u64 {
-    NOW.load(Ordering::Relaxed)
+    CLOCK.with(|c| c.get()).unwrap_or_else(|| NOW.load(Ordering::Relaxed))
 }
 
 const URL: &str = "https://example.com/where-am-i?q=1";
@@ -84,4 +87,78 @@ fn the_bar_never_asks_the_pages_engine() {
     let paint = include_str!("../../../unaos/crates/user-aether/src/paint.rs");
     let status = &paint[paint.find("pub fn status(").unwrap()..];
     assert!(!status[..status.find("\n}\n").unwrap()].contains("fonts.0"));
+}
+
+/// F35: the status line and the titles have a share each. One that is spent has the window painted again after two seconds, not at once,
+/// however many paints there are, and the other's words are there.
+#[test]
+fn a_spent_share_does_not_repaint_without_end() {
+    let fonts = Fonts::new(txt::load().0);
+    let start = 1 << 40;
+    let mut asked = 0;
+    for ms in (0..20_000u64).step_by(16) {
+        CLOCK.with(|c| c.set(Some(start + ms)));
+        if ms == 0 || fonts.owed_paint() {
+            asked += 1;
+            fonts.part(Part::Status, || {
+                for k in 0..40 {
+                    ink(&mut fonts.ui(), ["A", "W", "M", "Q", "B"][k % 5], 1900.0 + (k % 7) as f32);
+                }
+            });
+            assert!(!fonts.part(Part::Names, || ink(&mut fonts.ui(), "A title", 13.0)).is_empty());
+        }
+    }
+    CLOCK.with(|c| c.set(None));
+    println!("{asked} paints in 20 s");
+    assert!((2..=11).contains(&asked), "{asked}");
+}
+
+/// F36: of a link, an address or a title of any length no more is shaped than a window can show.
+#[test]
+fn a_long_text_is_shaped_no_further_than_it_shows() {
+    let long: String = "https://example.com/".chars().chain((0..5_000_000u32).map(|k| char::from(b'a' + (k * 7 % 26) as u8))).chain("/end".chars()).collect();
+    let fonts = Fonts::new(txt::load().0);
+    let (asked, calls) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+    let mut width = |s: &str| {
+        asked.set(asked.get() + s.chars().count());
+        calls.set(calls.get() + 1);
+        fonts.ui().measure(s, FontSel::default(), 13.0)
+    };
+    let t = elide::middle(&long, 600.0, &mut width);
+    assert!(t.starts_with("https://example.com/") && t.ends_with("/end") && t.contains('\u{2026}'));
+    assert!((560.0..=600.0).contains(&width(&t)), "{t}");
+    assert_eq!(elide::middle(URL, 600.0, &mut width), URL);
+    assert!(elide::middle("\u{416}\u{416}\u{416}", 1.0, &mut width).chars().count() == 1);
+    // The field: the caret anywhere, the part around it, and a click into it.
+    let mut from = 0;
+    for caret in [0, 500, 1023, 1024, 5000, 4990, 4000, long.len() / 2, long.len(), long.len() - 3, 0] {
+        let (a, b) = elide::window(&long, from, caret);
+        assert!(a <= caret && caret <= b && b - a <= elide::MOST, "{caret}: {a}..{b}");
+        assert!((a == 0 || a < caret) && (b == long.len() || caret < b));
+        assert_eq!(elide::window(&long, a, caret), (a, b), "it stays");
+        assert_eq!(elide::shown(&long, a), (a, b));
+        from = a;
+    }
+    elide::nearest(&long, 300.0, &mut width);
+    println!("{} characters measured in {} calls", asked.get(), calls.get());
+    assert!(asked.get() < 40_000);
+    // Text of more than a byte a character, cut anywhere.
+    let wide = "\u{416}\u{4e2d}a".repeat(2000);
+    for i in 0..40 {
+        let (a, b) = elide::window(&wide, i * 7, i * 211);
+        assert!(wide.is_char_boundary(a) && wide.is_char_boundary(b));
+    }
+    // The place a click finds is the one that measuring every place finds.
+    let short = "https://example.com/AVATAR/fi?q=To, W.";
+    for x in 0..300 {
+        let x = x as f32;
+        let all = (0..=short.len()).min_by(|&a, &b| (width(&short[..a]) - x).abs().total_cmp(&(width(&short[..b]) - x).abs())).unwrap();
+        assert_eq!(elide::nearest(short, x, &mut width), all, "{x}");
+    }
+    // The browser hands its long texts over that way.
+    let chrome = include_str!("../../../unaos/crates/user-aether/src/chrome.rs");
+    for has in ["elide::middle(&ch.url", "elide::window(&text", "elide::nearest(text", "let s = elide::head(s);"] {
+        assert!(chrome.contains(has), "{has}");
+    }
+    assert!(include_str!("../../../unaos/crates/user-aether/src/paint.rs").contains("crate::elide::middle(s"));
 }

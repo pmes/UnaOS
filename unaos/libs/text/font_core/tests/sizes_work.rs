@@ -242,7 +242,7 @@ fn a_console_does_not_read_an_advance_again() {
         println!("console of 20,000 cells, an advance {name}: steps {d:?}, strikes {}", e.strikes(0));
         assert!(d[0] > 0 && d[0] < 80_000_000 && d[1] == 0 && d[2] == 0, "{d:?}");
         assert_eq!(e.strikes(0) > 0, struck);
-        // Nobody tells the time, as in the kernel: what was struck is tried again now and then, ever more seldom.
+        // Nobody tells the time, as in the kernel: a cell is no question, or a screen of them would bring back what was struck.
         let mut e = Engine::new(2 << 20);
         e.add_face("mono", Role::Mono, false, Font::parse(&b).unwrap());
         let mut d = Vec::new();
@@ -254,7 +254,7 @@ fn a_console_does_not_read_an_advance_again() {
             d.push(e.steps(0) - before);
         }
         println!("  with no clock: {d:?}");
-        assert!(d[6..].iter().all(|&n| n <= d[0] / 2), "{d:?}");
+        assert!(d[1..].iter().all(|&n| n == 0), "cells brought it back: {d:?}");
     }
 }
 /// F13: what is drawn from the cache does not pay for what is made again: 70 texts, more than the cache of runs holds, each shaped at
@@ -387,6 +387,54 @@ fn nobody_tells_the_time() {
         println!("time told {told}: a face is back after {waits:?} questions");
         assert!(told || waits[0] <= FORGET_ASKED && waits[1] <= 2 * FORGET_ASKED + 2 && waits[2] <= 4 * FORGET_ASKED + 2);
     }
+}
+/// F32: a console's cells do not age a hostile face's record; texts do. F33: it is looked at in every question, so it comes back at
+/// the very one.
+#[test]
+fn cells_do_not_age_a_record() {
+    let b = costly("tall-edges");
+    let mut e = Engine::new(2 << 20);
+    e.add_face("bad", Role::Sans, false, Font::parse(&b).unwrap());
+    let good = plain();
+    e.add_face("good", Role::Mono, false, Font::parse(&good).unwrap());
+    let mut asked = 0;
+    while e.trusted(0) {
+        draw(&mut e, "A", Style { size: 20.0 + asked as f32, ..INK }, 1e6);
+        asked += 1;
+    }
+    let before = e.steps(0);
+    for k in 0..200_000u32 {
+        e.draw_char_with(char::from(33 + (k % 94) as u8), Style { role: Role::Mono, ..INK }, 0.0, 14.0, 0, &mut |_, _, _| ());
+    }
+    assert!(!e.trusted(0) && e.steps(0) == before);
+    let mut texts = 0;
+    while !e.trusted(0) {
+        e.measure(b"A", Style { role: Role::Mono, ..INK });
+        texts += 1;
+    }
+    println!("back after {texts} texts");
+    assert!((FORGET_ASKED - 1..=FORGET_ASKED).contains(&texts));
+}
+/// F34: another `bold_weight` is another width, of a text measured before too.
+#[test]
+fn a_kept_width_knows_the_bold_weight() {
+    let b = plain();
+    let engine = |w| {
+        let mut e = Engine::new(2 << 20);
+        e.add_face("noto", Role::Sans, false, Font::parse(&b).unwrap());
+        e.bold_weight = w;
+        e
+    };
+    let st = Style { bold: true, size: 20.0, ..INK };
+    let of = |e: &mut Engine| e.measure(b"Hamburgefonts", st);
+    let (six, nine) = (of(&mut engine(600)), of(&mut engine(900)));
+    assert!(nine > six);
+    let mut e = engine(600);
+    assert_eq!(of(&mut e), six);
+    e.bold_weight = 900;
+    assert_eq!(of(&mut e), nine);
+    e.bold_weight = 600;
+    assert_eq!(of(&mut e), six);
 }
 /// F15: fifty costly new lines over frames. No frame does more than its budget and the one thing at its edge, each gets on, the
 /// caller is told, and it ends. A sound face's page comes out as without frames.

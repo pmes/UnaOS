@@ -63,10 +63,12 @@ WHAT IS REMEMBERED (src/trust.rs), and for how long. "Once" was the word of roun
  to 2^6 times. So a hostile face costs its strikes again after each wait: 10 minutes, then 20, 40 ... some eleven hours. A debt that
  put no face out is kept 80 minutes. The clock is the caller's (Engine::set_now: AETHER.ELF, una, midden, lumen, the hosts).
  WHEN NOBODY TELLS THE TIME (the kernel), or the time stands still for 65,536 questions, the questions asked are the clock: a record is
- forgotten after 1,024 (FORGET_ASKED), then 2,048 ... at most 65,536. Every text, width and cell asked for counts, drawn or not, so a
- face comes back while the screen is used; a hostile one costs its strikes again as often.
+ forgotten after 1,024 (FORGET_ASKED), then 2,048 ... at most 65,536. Every text measured or drawn and every row of one counts, so a
+ face comes back while the screen is used; a hostile one costs its strikes again as often. A console's cell does not count (F32): a
+ screen of them is 20,000. So a screen that draws cells and no text at all gets no face back until something draws or measures a text.
  A heap with no room is no strike: nothing is drawn, nothing kept, Stats::no_room counts it, the next draw tries again.
- Advances, line metrics and widths of texts are kept in the engine (16,384 of each), whoever asks. The hosts share one Book of records
+ Advances, line metrics and widths of texts are kept in the engine (16,384 of each, some 340 KiB of heap for the widths; then all go),
+ whoever asks. The hosts share one Book of records
  between glyphs (text_host raster.rs), texts (line.rs, Aether fonts/shape.rs) and advances.
  What only a struck face has is still drawn from it, character by character, until it is out.
  Left: the first making of anything is free of debt, so new costly things cost what they cost, and only a FrameBudget bounds their
@@ -116,6 +118,20 @@ SITES OF ROUND 4 (the review of 76125c9c2; W = the test in tests/sizes_work.rs)
  F19 ui.rs can_draw_ui_text, can_draw_console_text                                          W whether_latin_can_be_drawn
  F21 budget.rs a line's budget           about one glyph's for each character               W a_line_of_dense_glyphs_has_four_times_its_need
  raster.rs Rasterizer::new and signed_area have the form they had on 48f9cd707 (blank, empty when refused), so svg_core is as it was.
+
+SITES OF ROUND 6 (the review of 1483eae0e; W = tests/sizes_work.rs, A = handlers/aether/tests/elf_text.rs)
+ F32 ui.rs draw_char_with                a console's cell ages no record                    W cells_do_not_age_a_record
+ F33 trust.rs forgive                    the date is kept with the record: one comparison   W cells_do_not_age_a_record (back at the 1,024th
+                                         a face at every question, and nothing else         text, to the one)
+ F34 ui.rs width_key, Run                bold_weight is in the key; 16,384 widths           W a_kept_width_knows_the_bold_weight
+ F35 AETHER.ELF's status line, titles    a share each, which does not grow; painted again   A a_spent_share_does_not_repaint_without_end
+                                         after two seconds, not at once
+ F36 AETHER.ELF's status line, address   1,024 characters of a text are looked at (its      A a_long_text_is_shaped_no_further_than_it_shows
+     field, caret_at                     elide.rs): a link and an address show both ends,
+                                         a field the part around the caret; a click
+                                         measures some 15 places and not all
+ F37 var.rs an advance from gvar         equal to the whole computation, and to HVAR        tests/fvar.rs
+                                                                                            phantom_advances_are_the_whole_computations
 
 SITES OF ROUND 5 (the review of 5d74ffe44; W = the test in tests/sizes_work.rs)
  F14 a fit loop measures every prefix    widths kept in the engine                          W prefixes_are_measured_one_time
@@ -213,6 +229,23 @@ tests/sizes_fuzz.rs     optimised, 20,000 cases for each of five faces and 19,73
 Callers                 svg_core, pdf_core: their suites pass. text_host: 85 passed, 1 failed (db.rs
                         resolution_and_fallback_vs_fontconfig, the order of the host's own fontconfig list); the same failure with the
                         same lists on 48f9cd707. aether: type-checked, its tests not run.
+
+RUNS OF ROUND 6 (2026-12-29)
+The crate's suite       optimised, no network: 123 passed, 1 failed (coverage_integrates_to_the_outline_area, KATRASTERSHARE, as before),
+                        4 ignored. In it tests/sizes_work.rs 31 of 31 (2 ignored, not run again: no budget or cost changed) and
+                        tests/sizes_font.rs 21 of 21.
+tests/fvar.rs           phantom_advances_are_the_whole_computations: Inter (2,937 glyphs at 12 places), JetBrains Mono (1,743 at 8), Noto
+                        Sans (3,877 at 8), HVAR hidden: equal to the whole computation, and to HVAR with nothing between them.
+tests/shipped_same.rs, shipped_scripts.rs   the same hashes: the tree's faces, 295 and 298 host files.
+tests/sizes_fuzz.rs     optimised, 20,000 cases for each of six faces, no panic, abort or case past 2 s (slowest 1,230 ms, the machine shared
+                        with other builds). A first run ended on its time after 19,357 cases of Inter and 19,935 of Noto Sans; this is
+                        the second, with more time. Dev build not run.
+AETHER.ELF's text       handlers/aether/tests/elf_text.rs, on the host: 4 passed. A status line whose share is spent: 10 paints in 20 s of
+                        told time. A link of 5,000,000 characters: 3,100 characters measured, in 30 calls, to elide it and find a click.
+Callers                 svg_core, pdf_core pass; text_host 85 passed, 1 failed; aether, the library's tests: 3,467 passed, 2 failed, 1
+                        ignored: the failures are those of round 5, which 48f9cd707 has too.
+Type checks             the kernel: x86_64 with wc, and the arm-pi-image leg, a placeholder for the user blob. aether, una, midden, lumen,
+                        elessar: x86_64 and aarch64. Not run in a kernel or on a machine. softfloat/timing.txt is of round 5.
 
 RUNS OF ROUND 5 (2026-12-29)
 The crate's suite       optimised, no network: 120 passed, 1 failed (coverage_integrates_to_the_outline_area, KATRASTERSHARE, as before),

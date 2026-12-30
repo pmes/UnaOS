@@ -120,6 +120,7 @@ pub mod zoom;
 #[path = "../../../../handlers/aether/src/chrome/sidetabs.rs"]
 pub mod sidetabs;
 
+use crate::elide;
 use crate::store;
 use history::{SessionHistory, Traversal};
 use sidetabs::{SideHit, SideStrip, TabLayout};
@@ -211,6 +212,8 @@ struct Omni {
     saved: String,
     /// The field's horizontal scroll (keeps the caret visible), px.
     scroll: Cell<f32>,
+    /// The byte the shown part of a long address starts at ([`elide::window`]); the scroll counts from there.
+    from: Cell<usize>,
 }
 
 /// A place on the chrome the pointer can be over.
@@ -446,7 +449,7 @@ impl Chrome {
         let t = self.url.clone();
         let mut buf = Buffer::new(&t);
         buf.set_selections(&[Selection::new(0, t.len())]);
-        self.omni = Some(Omni { buf, saved: t, scroll: Cell::new(0.0) });
+        self.omni = Some(Omni { buf, saved: t, scroll: Cell::new(0.0), from: Cell::new(0) });
     }
 }
 
@@ -1207,15 +1210,7 @@ fn hit(ch: &Chrome, x: i32, y: i32) -> Hot {
 
 /// The byte offset in `text` nearest x (field px from the text's origin).
 fn caret_at(fonts: &Fonts, text: &str, x: f32) -> usize {
-    let mut t = fonts.ui();
-    let mut best = (0usize, f32::MAX);
-    for (i, _) in text.char_indices().chain(core::iter::once((text.len(), ' '))) {
-        let d = (t.measure(&text[..i], FontSel::default(), font()) - x).abs();
-        if d < best.1 {
-            best = (i, d);
-        }
-    }
-    best.0
+    fonts.part(Part::Bar, || elide::nearest(text, x, &mut |s| fonts.ui().measure(s, FontSel::default(), font())))
 }
 
 /// A left click released on `h` (the press started on it too).
@@ -1384,7 +1379,8 @@ pub fn input(app: &mut App, page: &mut Page, fonts: &mut Fonts, ev: u64) -> Opti
                     if let Some(o) = app.ch.omni.as_mut() {
                         let text = o.buf.text().to_string();
                         let x = (app.ch.ptr.0 - g.omni.0 - FIELD_PAD) as f32 + o.scroll.get();
-                        let at = caret_at(fonts, &text, x);
+                        let (a, b) = elide::shown(&text, o.from.get());
+                        let at = a + caret_at(fonts, &text[a..b], x);
                         o.buf.set_cursor(at);
                     } else {
                         app.ch.focus_omni();
@@ -1621,6 +1617,7 @@ fn glyph(cv: &mut Canvas, g: Glyph, cx: f32, cy: f32, c: u32) {
 /// Draw `s` at x, vertically centred on the band [top, top + h), clipped to [x0, x1), at `size`; returns the pen's end.
 #[allow(clippy::too_many_arguments)]
 fn label_at(cv: &mut Canvas, fonts: &Fonts, s: &str, x: f32, top: i32, h: i32, ink: u32, x0: i32, x1: i32, size: f32) -> f32 {
+    let s = elide::head(s);
     let sel = FontSel::default();
     let mut t = fonts.ui();
     let (a, d, _) = t.line_metrics(sel, size);
@@ -1642,15 +1639,12 @@ fn label(cv: &mut Canvas, fonts: &Fonts, s: &str, x: f32, top: i32, h: i32, ink:
     label_at(cv, fonts, s, x, top, h, ink, x0, x1, font())
 }
 
-/// The most characters of an address or a title that are looked at: more do not fit a window, and a page may name millions.
-const LABEL_MAX: usize = 1024;
-
 /// `s` cut (with an ellipsis) to fit `w` px.
 fn fit(fonts: &Fonts, s: &str, w: f32) -> String {
     let mut t = fonts.ui();
-    let most = s.char_indices().nth(LABEL_MAX).map_or(s.len(), |(i, _)| i);
-    let whole = most == s.len();
-    let s = &s[..most];
+    let head = elide::head(s);
+    let whole = head.len() == s.len();
+    let s = head;
     if whole && t.measure(s, FontSel::default(), font()) <= w {
         return String::from(s);
     }
@@ -1987,9 +1981,13 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
         Some(o) => {
             let text = o.buf.text().to_string();
             let sel = o.buf.selections()[0];
+            // FONTSIZE (SR10610): of a long address the part around the caret is shaped, and no more.
+            let (from, to) = elide::window(&text, o.from.get(), sel.head);
+            o.from.set(from);
+            let text = &text[from..to];
             let (caret, s0, s1) = {
                 let mut t = fonts.ui();
-                let m = |t: &mut crate::txt::Txt, b: usize| t.measure(&text[..b.min(text.len())], FontSel::default(), font());
+                let m = |t: &mut crate::txt::Txt, b: usize| t.measure(&text[..b.clamp(from, to) - from], FontSel::default(), font());
                 (m(&mut *t, sel.head), m(&mut *t, sel.start()), m(&mut *t, sel.end()))
             };
             let vw = (x1 - tx0).max(8) as f32;
@@ -2009,7 +2007,7 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
                     cv.fill(a, ft + 4, b - a, fh - 8, sk.field_sel);
                 }
             }
-            label(cv, fonts, &text, ox, ft, fh, sk.field_ink, tx0, x1);
+            label(cv, fonts, text, ox, ft, fh, sk.field_ink, tx0, x1);
             let cx = (ox + caret) as i32;
             if cx >= tx0 && cx <= x1 {
                 cv.fill(cx, ft + 5, 1, fh - 10, sk.accent);
@@ -2019,7 +2017,7 @@ fn paint_bar(app: &App, cv: &mut Canvas, fonts: &Fonts, g: &Geo) {
             label(cv, fonts, PLACEHOLDER, tx0 as f32, ft, fh, sk.dim, tx0, x1);
         }
         None => {
-            let s = fit(fonts, &ch.url, (x1 - tx0) as f32);
+            let s = elide::middle(&ch.url, (x1 - tx0) as f32, &mut |s| fonts.ui().measure(s, FontSel::default(), font()));
             label(cv, fonts, &s, tx0 as f32, ft, fh, sk.field_ink, tx0, x1);
         }
     }

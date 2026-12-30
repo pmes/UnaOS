@@ -257,16 +257,18 @@ impl Txt {
 ///
 /// FONTSIZE (LEDGER SR10610): the page's text is the first; the browser's own ([`Fonts::ui`]: the address bar, the tabs, the menu, the
 /// status line) is drawn by an engine apart, with its own cache and allowance, so nothing a page does can leave the address blank.
-pub struct Fonts(pub RefCell<Txt>, RefCell<Txt>, RefCell<[Allowance; 4]>);
+pub struct Fonts(pub RefCell<Txt>, RefCell<Txt>, RefCell<[Allowance; 5]>);
 
 /// Who draws: each has an allowance for the new font work of one frame, and what is put off comes in a later turn of the main loop,
-/// so the keys and the pointer are read in between.
+/// so the keys and the pointer are read in between. The browser's own parts do not grow, and what they put off has the window painted
+/// again every two seconds at most.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Part {
     /// The page's layout, and its paint.
     Layout,
     Paint,
-    /// The browser's text that a page has a say in: tab titles, the status line's link.
+    /// The browser's text that a page has a say in: the status line's link, the tabs' titles.
+    Status,
     Names,
     /// The address and the browser's own words.
     Bar,
@@ -275,7 +277,7 @@ pub enum Part {
 impl Fonts {
     pub fn new(t: Txt) -> Self {
         let ui = t.apart(BAR_CACHE);
-        Fonts(RefCell::new(t), RefCell::new(ui), RefCell::new([const { FrameBudget::frame }; 4].map(|f| Allowance::new(f()))))
+        Fonts(RefCell::new(t), RefCell::new(ui), RefCell::new([FrameBudget::frame, FrameBudget::frame, FrameBudget::steady, FrameBudget::steady, FrameBudget::steady].map(|f| Allowance::new(f()))))
     }
     /// A new page starts with a frame's budget again.
     pub fn new_page(&self) {

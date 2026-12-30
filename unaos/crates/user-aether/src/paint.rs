@@ -483,7 +483,9 @@ pub fn status(cv: &mut Canvas, fonts: &Fonts, s: &str, accent: bool) {
     let ink = th.status_ink;
     let mut t = fonts.ui();
     let (a, _, _) = t.line_metrics(sel, crate::chrome::font());
-    t.draw(4.0, (y + 2) as f32 + a, s, sel, crate::chrome::font(), ink, &mut |gx, gy, cov| cv.blend(gx, gy, ink, cov));
+    // FONTSIZE (SR10610): a link may be megabytes long.
+    let s = crate::elide::middle(s, (cv.w - 8) as f32, &mut |s| t.measure(s, sel, crate::chrome::font()));
+    t.draw(4.0, (y + 2) as f32 + a, &s, sel, crate::chrome::font(), ink, &mut |gx, gy, cov| cv.blend(gx, gy, ink, cov));
 }
 
 // ---- AETHER-ELFCAPTION (SR434): a push button's caption ------------------------------------------------------

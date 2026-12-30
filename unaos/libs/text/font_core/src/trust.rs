@@ -51,6 +51,8 @@ pub struct Trust {
     debt: Cell<u64>,
     /// When the record was begun or last added to, in ms.
     since: Cell<u64>,
+    /// When it is to be forgotten: 0 for no record. All a sound face is asked at every question.
+    until: Cell<u64>,
     /// Records with a strike in them that were forgotten, and when the last was.
     rounds: Cell<u32>,
     forgiven: Cell<u64>,
@@ -85,6 +87,15 @@ impl Trust {
         if o.len() >= STRIKES {
             self.broken.set(true);
         }
+        drop(o);
+        self.date();
+    }
+    /// Says anew when the record is old enough.
+    fn date(&self) {
+        // A debt alone puts nothing out, so there is no haste to forget it.
+        let wait = if self.strikes() == 0 && self.trusted() { FORGET_MS * DEBT_WAITS } else { FORGET_MS << self.rounds.get().min(DOUBLINGS) };
+        let none = self.debt.get() == 0 && self.strikes() == 0 && self.trusted();
+        self.until.set(if none { 0 } else { self.since.get().saturating_add(wait) });
     }
     pub(crate) fn pay(&self, steps: u64) {
         self.paid.set(self.paid.get().saturating_add(steps));
@@ -107,6 +118,7 @@ impl Trust {
             }
         }
         *w |= b;
+        self.date();
     }
     /// `work` is what the thing named `key` was charged: past its budget is a strike, a dear one is noted. Whether it was over.
     pub(crate) fn charge(&self, key: u64, work: &Work, now: u64) -> bool {
@@ -121,9 +133,7 @@ impl Trust {
     }
     /// Forgets a record that is old enough. `true` when something was remembered as over, so what was kept in its place is to go too.
     pub fn forgive(&self, now: u64) -> bool {
-        // A debt alone puts nothing out, so there is no haste to forget it.
-        let wait = if self.strikes() == 0 && self.trusted() { FORGET_MS * DEBT_WAITS } else { FORGET_MS << self.rounds.get().min(DOUBLINGS) };
-        if self.debt.get() == 0 && self.strikes() == 0 && self.trusted() || now.saturating_sub(self.since.get()) < wait {
+        if self.until.get() == 0 || now < self.until.get() {
             return false;
         }
         let was = self.strikes() != 0 || !self.trusted();
@@ -131,6 +141,7 @@ impl Trust {
         self.seen.borrow_mut().clear();
         self.debt.set(0);
         self.broken.set(false);
+        self.until.set(0);
         if was {
             self.rounds.set(self.rounds.get().saturating_add(1));
             self.forgiven.set(now);
@@ -156,6 +167,7 @@ pub fn key(parts: &[u64], text: &[u8]) -> u64 {
 /// The time records age by. A caller that tells the time ([`Clock::set`]) is believed. For one that never does, or whose time stands
 /// still for [`STILL`] questions, the questions it asks are the clock: so many of them ([`FORGET_ASKED`]) are [`FORGET_MS`], few enough
 /// that a screen that hardly changes gets its face back while it is looked at, and enough that a hostile font's strikes are spread thin.
+/// A cell of a console is no question: a screen of them is 20,000, and would bring a hostile font back at every few lines of output.
 #[derive(Default)]
 pub(crate) struct Clock {
     now: u64,
@@ -168,7 +180,7 @@ pub(crate) struct Clock {
 /// A record is forgotten after so many questions when nobody tells the time.
 pub const FORGET_ASKED: u64 = 1024;
 const STILL: u64 = 1 << 16;
-/// How often the records are looked at.
+/// How often the records are looked at when the time is told. When it is not, at every question: one comparison for each face.
 const LOOK_MS: u64 = 1000;
 
 impl Clock {
@@ -193,7 +205,7 @@ impl Clock {
             return false;
         }
         self.now = self.now.saturating_add(FORGET_MS.div_ceil(FORGET_ASKED));
-        self.due()
+        true
     }
     fn due(&mut self) -> bool {
         let due = self.now >= self.looked.saturating_add(LOOK_MS);

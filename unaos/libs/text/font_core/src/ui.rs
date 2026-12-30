@@ -178,6 +178,8 @@ pub struct Resolved {
 
 struct Run {
     style: Style,
+    /// [`Engine::bold_weight`] when it was shaped.
+    bold_weight: u16,
     size_64: u32,
     text: Vec<u8>,
     glyphs: Vec<Placed>,
@@ -257,6 +259,7 @@ pub struct Engine<'a> {
     /// What new work may cost outside of frames ([`Engine::set_allowance`]).
     standing: Option<FrameBudget>,
     /// The width of each text measured, by [`Engine::width_key`]: `fit` loops ask for every prefix of a text at every redraw.
+    /// At most [`trust::KEPT`] (16,384, some 340 KiB of heap): then all go.
     widths: BTreeMap<u64, f32>,
     /// Advances and metrics, whoever asked for them: the console asks for one at every cell it draws.
     answers: RefCell<BTreeMap<Ask, [f32; 3]>>,
@@ -357,6 +360,7 @@ impl<'a> Engine<'a> {
         self.frame.as_ref().or(self.standing.as_ref())
     }
 
+    /// A text was measured, or drawn, or one row of it: what the records age by when nobody tells the time.
     fn asked(&mut self) {
         if self.clock.tick() {
             self.forgive();
@@ -636,6 +640,7 @@ impl<'a> Engine<'a> {
                 && r.style.features == style.features
                 && r.style.tracking == style.tracking
                 && r.style.opsz == style.opsz
+                && r.bold_weight == self.bold_weight
                 && r.text == text
                 && (r.how != Answer::PutOff || self.purse().is_some_and(|f| !f.left()))
         }) {
@@ -644,7 +649,7 @@ impl<'a> Engine<'a> {
         let (resolved, pen, how) = self.shape_glyphs(text, style, size_64)?;
         let glyphs = resolved.into_iter().map(|r| Placed { face: r.face, glyph: r.glyph, x: r.x, y: r.y, adv: r.adv }).collect();
         self.stats.runs_shaped += 1;
-        let run = Run { style, size_64, text: text.to_vec(), glyphs, width: pen, pass: (0, i32::MAX, 0), made: Vec::new(), how };
+        let run = Run { style, bold_weight: self.bold_weight, size_64, text: text.to_vec(), glyphs, width: pen, pass: (0, i32::MAX, 0), made: Vec::new(), how };
         let i = if self.runs.len() < RUN_CAP {
             self.runs.push(run);
             self.runs.len() - 1
@@ -715,8 +720,8 @@ impl<'a> Engine<'a> {
     }
 
     /// The name of a text in a style, all of it.
-    fn width_key(text: &[u8], style: &Style) -> u64 {
-        trust::key(&[Self::text_key(7, text, style), style.role as u64, style.tracking.to_bits() as u64], b"")
+    fn width_key(&self, text: &[u8], style: &Style) -> u64 {
+        trust::key(&[Self::text_key(7, text, style), style.role as u64, style.tracking.to_bits() as u64, self.bold_weight as u64], b"")
     }
 
     /// The one shaping path (bidi, script runs, per-cluster fallback over [`Engine::stack`], variable instances,
@@ -772,7 +777,7 @@ impl<'a> Engine<'a> {
 
     /// Advance width of `text` in px (unhinted, fractional). 0 when no face can draw it.
     pub fn measure(&mut self, text: &[u8], style: Style) -> f32 {
-        let name = Self::width_key(text, &style);
+        let name = self.width_key(text, &style);
         if let Some(&w) = self.widths.get(&name) {
             self.asked();
             // The records may have been forgotten just now, and the widths with them.
@@ -1032,7 +1037,6 @@ impl<'a> Engine<'a> {
     /// face of the style's stack whose cmap has it (the primary's .notdef when none does); its pen origin is
     /// (`x`, `baseline`). Pixels go to `put` like [`Engine::draw_with`]. Returns the advance in px.
     pub fn draw_char_with(&mut self, c: char, style: Style, x: f32, baseline: f32, ink: u32, put: &mut dyn FnMut(i32, i32, u8)) -> f32 {
-        self.asked();
         let stack = self.stack(style.role, style.bold);
         let Some(&first) = stack.first() else { return 0.0 };
         let (face, gid) = stack

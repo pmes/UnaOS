@@ -86,6 +86,7 @@ mod sys;
 mod theme;
 mod txt;
 mod ui;
+mod elide; // FONTSIZE (SR10610): how much of a long text is shaped to be shown
 mod chrome; // AETHERMETAL4 (SR109): the chrome (tabs, omnibox, history, bookmarks, downloads, zoom)
 mod store; // AETHERMETAL4 (SR109): the chrome's files under the home (SYS_WHOAMI + SYS_PATH_*)
 mod pdf; // PDF4KERNEL (rmbp-ledger B999): a PDF opens over pdf_core — the pdf module's head has the mechanism
@@ -1065,7 +1066,7 @@ pub extern "C" fn _start() -> ! {
                 report(path, src.is_some(), &page, &cv, now_ms().saturating_sub(t_parse), now_ms().saturating_sub(t0)); fixed_selftest(&mut fonts); // AETHERELFFIXEDSTICKY (SR9728)
             }
             wheel_wire(&app, &page, &cv); // AETHERELFPANELSCROLL (SR9729)
-            fonts.part(txt::Part::Names, || overlay(&app, &page, &mut cv, &fonts));
+            fonts.part(txt::Part::Status, || overlay(&app, &page, &mut cv, &fonts));
             chrome::blit(&app, &cv, &fonts); // SR109: the chrome on top, the page under it
         }
         if let Some(u) = start_url.take_if(|_| reported) {
