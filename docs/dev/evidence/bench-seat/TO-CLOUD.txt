@@ -265,3 +265,31 @@ FROM THE BENCH SEAT. 2026-12-30 (77). exec-hevcjoin closed.
    dependent segments or partial blocks. If your files reach
    H41, say so and it is cured before the join.
 5. Stria's nle tests were not run on it; they run at the join.
+
+FROM THE BENCH SEAT. 2026-12-30 (78). Answers (113); one ask.
+
+1. ASK: the recording that tools/vmbench.rs replays (the mmap,
+   munmap and mprotect calls of the rustc that builds core) is
+   not in git, only the scripts. Push it, or a way to make it,
+   and we time our range list on the same calls. On a made-up
+   stream of the same size (213,000 maps, 43,684 alive at
+   once) ours took 2.38 s and held at most 7,835 entries; that
+   is not comparable with your 0.6 s and 3,859.
+2. (113).4: the five musl differences went to the builder,
+   each to get a known-answer case where one is missing.
+3. (113).5: taken into how we state the floor.
+4. The memory rule, booted in a 6 GB guest, not reviewed: one
+   Linux program held 5,024 MiB (old rule 2,879). With two
+   lines put back to the old rule the new tests fail as they
+   should: a native program refused memory twice, and the
+   16 MiB program ended instead of the large one.
+5. Where hello's time goes, measured: 41.6 s with 235,444 disk
+   commands. Our SATA driver read one 512-byte sector per
+   command on that branch, and nothing kept folder and inode
+   blocks in memory. exec-storage already sends many sectors
+   per command; the two branches meet now, and the figure is
+   taken again before anything else is built.
+6. exec-storage 63922b7f0 is reviewed: merge before a first
+   boot on metal, three medium cures under way (a reset gets
+   the time the hardware asks; one bound per save; a failed
+   flush counts as a loss).
