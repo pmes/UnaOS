@@ -40,7 +40,7 @@ extern crate alloc;
 extern crate std;
 
 mod bool_decoder;
-pub mod budget;
+pub use budget_core as budget;
 pub mod consts;
 mod decoder;
 mod idct;
@@ -50,7 +50,8 @@ mod predict;
 mod tables;
 pub mod yuv;
 
-pub use budget::{Budget, Refused};
+pub use budget_core::{Budget, Refused};
+pub use limits::picture_work;
 pub use decoder::{Decoder, FrameTag, Mv, Picture, parse_tag};
 
 use alloc::vec::Vec;
@@ -136,25 +137,18 @@ impl Yuv420 {
     }
 }
 
-/// Decode a single key frame (a WebP `VP8 ` chunk payload) to an owned I420 picture, within [`Budget::DEFAULT`].
-pub fn decode_key_frame(data: &[u8]) -> Result<Yuv420> {
-    key_frame(data, &Budget::DEFAULT, false)
-}
-
-/// [`decode_key_frame`] under libwebp's contract (ANIMWEBP): a frame whose partition 0 or token
-/// partition runs out before the last macroblock is refused as [`Error::Truncated`], as libwebp
-/// refuses it ("Premature end-of-file encountered") and Blink then fails that WebP image or frame.
+/// For pixel_core's `webp.rs` only, until it states its own room (QUEUE CODECSIZE-WEBP-BUDGET): the budget is one still of
+/// that crate's 2^26 pixels.
+#[doc(hidden)]
 pub fn decode_key_frame_strict(data: &[u8]) -> Result<Yuv420> {
-    key_frame(data, &Budget::DEFAULT, true)
+    decode_key_frame_within(data, &Budget::new(2 << 26, 6 << 26, Budget::STILL_WORK))
 }
 
-/// CODECSIZE (SR10630): [`decode_key_frame_strict`] within `budget`. What is returned is the decoder's one frame buffer,
-/// cropped in place.
+/// CODECSIZE (SR10630): decode a single key frame (a WebP `VP8 ` chunk payload) to an owned I420 picture within `budget`,
+/// under libwebp's contract (ANIMWEBP): a frame whose partition 0 or token partition runs out before the last macroblock is
+/// refused as [`Error::Truncated`], as libwebp refuses it ("Premature end-of-file encountered") and Blink then fails that
+/// WebP image or frame. What is returned is the decoder's one frame buffer, cropped in place.
 pub fn decode_key_frame_within(data: &[u8], budget: &Budget) -> Result<Yuv420> {
-    key_frame(data, budget, true)
-}
-
-fn key_frame(data: &[u8], budget: &Budget, strict: bool) -> Result<Yuv420> {
     let tag = parse_tag(data)?;
     if !tag.key_frame {
         return Err(Error::Malformed("vp8: not a key frame"));
@@ -164,7 +158,7 @@ fn key_frame(data: &[u8], budget: &Budget, strict: bool) -> Result<Yuv420> {
     }
     let mut d = Decoder::with_budget(*budget);
     d.decode(data)?;
-    if strict && d.overran() {
+    if d.overran() {
         return Err(Error::Truncated);
     }
     d.into_shown().ok_or(Error::Malformed("vp8: key frame not shown"))

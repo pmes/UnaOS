@@ -14,7 +14,7 @@ fn run_named(name: &str) -> Option<(usize, usize)> {
     let ivf = common::load(&format!("vp8/{name}"))?;
     let md5s = common::load(&format!("vp8/{name}.md5"))?;
     let want: Vec<&str> = std::str::from_utf8(&md5s).unwrap().lines().filter_map(|l| l.split_whitespace().next()).collect();
-    let mut dec = vp8_core::Decoder::new();
+    let mut dec = vp8_core::Decoder::with_budget(vp8_core::Budget::for_host_of(16 << 30));
     let mut got = 0usize;
     let mut first_bad = None;
     for (i, f) in common::ivf_frames(&ivf).into_iter().enumerate() {

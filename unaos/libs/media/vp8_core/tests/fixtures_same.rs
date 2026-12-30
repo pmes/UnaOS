@@ -13,7 +13,7 @@ fn the_film_in_the_tree_decodes_as_before() {
     let mut d = Demuxer::open(FILM.to_vec()).unwrap();
     let t = d.video_track().unwrap().clone();
     assert_eq!(t.codec, Codec::Vp8);
-    let (mut dec, mut h, mut n) = (vp8_core::Decoder::new(), 0xcbf2_9ce4_8422_2325u64, 0u32);
+    let (mut dec, mut h, mut n) = (vp8_core::Decoder::with_budget(vp8_core::Budget::for_host_of(16 << 30)), 0xcbf2_9ce4_8422_2325u64, 0u32);
     while let Some(p) = d.next_packet() {
         if p.track != t.id {
             continue;

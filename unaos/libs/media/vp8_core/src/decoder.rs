@@ -228,11 +228,6 @@ pub struct Decoder {
     overran: bool,
 }
 
-impl Default for Decoder {
-    fn default() -> Self {
-        Self::new()
-    }
-}
 
 /// A decoded picture, borrowed from the decoder: the visible `width × height` window of
 /// macroblock-aligned planes.
@@ -273,11 +268,6 @@ impl Picture<'_> {
 }
 
 impl Decoder {
-    /// A decoder within [`Budget::DEFAULT`].
-    pub fn new() -> Decoder {
-        Self::with_budget(Budget::DEFAULT)
-    }
-
     /// CODECSIZE (SR10630): a decoder that never holds more than `budget` nor does more work a call: a frame past it is an
     /// [`Error::over_budget`], before anything is taken or done for it.
     pub fn with_budget(budget: Budget) -> Decoder {
@@ -321,8 +311,9 @@ impl Decoder {
     /// Forget every reference (after a seek: the next frame must be a key frame). The budget stays, and so does its having
     /// run out of work.
     pub fn reset(&mut self) {
-        let meter = core::mem::take(&mut self.meter);
-        *self = Decoder { meter, ..Decoder::new() };
+        let new = Decoder::with_budget(self.budget());
+        self.meter = core::mem::replace(self, new).meter;
+        self.meter.held(0);
     }
 
     pub fn budget(&self) -> Budget {
@@ -367,6 +358,13 @@ impl Decoder {
     /// (`show_frame` = 1), `None` for a hidden (alt-ref) frame.
     pub fn decode(&mut self, data: &[u8]) -> Result<Option<Picture<'_>>> {
         self.meter.begin()?;
+        let r = self.frame(data);
+        self.meter.held(self.held_bytes());
+        Ok(if r? { self.picture() } else { None })
+    }
+
+    /// One frame of the call going on: whether it is shown.
+    fn frame(&mut self, data: &[u8]) -> Result<bool> {
         self.meter.charge(data.len(), limits::IN)?;
         let tag = parse_tag(data)?;
         let hdr_len = if tag.key_frame { 10 } else { 3 };
@@ -427,10 +425,10 @@ impl Decoder {
         }
         if tag.show_frame {
             self.shown = cur;
-            Ok(self.picture())
+            Ok(true)
         } else {
             // A hidden frame leaves the shown picture alone unless it overwrote its buffer.
-            Ok(None)
+            Ok(false)
         }
     }
 
@@ -690,6 +688,8 @@ impl Decoder {
         let dq = self.dequant_factors(h);
         let (cols, rows) = (self.mb_cols, self.mb_rows);
         let ms = cols + 1;
+        // Cleared for every frame, however short it is (C19).
+        self.meter.charge(self.mbs.len() * size_of::<MbInfo>() + self.above_ctx.len() * 9, 1)?;
         // The border entries (row -1, column -1) stay "intra, DC_PRED, zero motion".
         for m in self.mbs.iter_mut() {
             *m = MbInfo::default();

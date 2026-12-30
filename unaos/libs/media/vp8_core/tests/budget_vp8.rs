@@ -15,10 +15,10 @@ fn key(w: u16, h: u16, n: usize) -> Vec<u8> {
 #[test]
 fn a_frame_is_held_to_the_callers_bytes_and_pixels() {
     let b = key(64, 64, 512);
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     d.decode(&b).unwrap();
     let held = d.held_bytes();
-    let of = |max_pixels, max_bytes| Decoder::with_budget(Budget { max_pixels, max_bytes, ..Budget::DEFAULT }).decode(&b).map(|p| p.is_some());
+    let of = |max_pixels, max_bytes| Decoder::with_budget(Budget { max_pixels, max_bytes, ..Budget::for_host_of(16 << 30) }).decode(&b).map(|p| p.is_some());
     assert_eq!(of(4096, held), Ok(true), "the bytes it holds are the bytes it counts");
     assert!(of(4096, held - 1).unwrap_err().over_budget());
     assert!(of(4095, held).unwrap_err().over_budget());
@@ -37,7 +37,7 @@ fn a_refused_frame_leaves_no_reference() {
 #[test]
 fn a_still_and_its_rgba_are_held_to_one_budget() {
     let b = key(64, 48, 512);
-    let y = decode_key_frame_within(&b, &Budget::DEFAULT).unwrap();
+    let y = decode_key_frame_within(&b, &Budget::for_host_of(16 << 30)).unwrap();
     assert_eq!((y.y.len(), y.u.len(), y.v.len()), (64 * 48, 32 * 24, 32 * 24));
     let all = (64 * 48 * 4 + y.y.capacity() + y.u.capacity() + y.v.capacity()) as u64;
     assert!(to_rgba_within(&y, &Budget::of_bytes(all - 1)).unwrap_err().over_budget());
@@ -52,12 +52,12 @@ fn inter() -> Vec<u8> {
 /// A call past the work is refused as work, and stays refused: whoever goes on with the film pays once.
 #[test]
 fn work_is_counted_and_a_decoder_that_ran_out_stays_out() {
-    let mut d = Decoder::new();
+    let mut d = Decoder::with_budget(Budget::for_host_of(16 << 30));
     d.decode(&key(64, 64, 512)).unwrap();
     let one = d.work_done();
     d.decode(&inter()).unwrap();
     assert!(one > 16 * 1000 && d.work_done() > 16 * 1000 && d.work_done() < 2 * one, "{one} {}", d.work_done());
-    let small = Budget { max_work: one, ..Budget::DEFAULT };
+    let small = Budget { max_work: one, ..Budget::for_host_of(16 << 30) };
     let mut d = Decoder::with_budget(small);
     d.decode(&key(64, 64, 512)).unwrap();
     d.decode(&inter()).unwrap();
@@ -78,16 +78,16 @@ fn a_refusal_says_which() {
         0
     }
     let of = [
-        of(Budget { max_pixels: 100, ..Budget::DEFAULT }),
-        of(Budget { max_bytes: 100, ..Budget::DEFAULT }),
-        of(Budget { max_work: 100, ..Budget::DEFAULT }),
-        of(Budget { live: Some(Live { free: none, keep: 0 }), ..Budget::DEFAULT }),
+        of(Budget { max_pixels: 100, ..Budget::for_host_of(16 << 30) }),
+        of(Budget { max_bytes: 100, ..Budget::for_host_of(16 << 30) }),
+        of(Budget { max_work: 100, ..Budget::for_host_of(16 << 30) }),
+        of(Budget { live: Some(Live { free: none, keep: 0, account: None }), ..Budget::for_host_of(16 << 30) }),
     ];
     assert_eq!(of.map(|e| e.refusal().unwrap()), [Refused::Pixels, Refused::Bytes, Refused::Work, Refused::Memory]);
     assert_eq!(of.map(|e| e.over_budget()), [true, true, true, false]);
     let words = ["vp8: over the decode budget: pixels", "vp8: over the decode budget: bytes held", "vp8: over the decode budget: work", "vp8: out of memory"];
     assert_eq!(of.map(|e| e.to_string()), words);
-    let bad = Decoder::new().decode(&[1, 0, 0]).map(|_| ()).unwrap_err();
+    let bad = Decoder::with_budget(Budget::for_host_of(16 << 30)).decode(&[1, 0, 0]).map(|_| ()).unwrap_err();
     assert_eq!((bad.refusal(), bad.to_string().starts_with("vp8: malformed")), (None, true));
 }
 
@@ -96,7 +96,7 @@ fn a_refusal_says_which() {
 fn a_real_film_at_8k_is_far_from_the_work() {
     let film = include_bytes!("../../demux_core/tests/data/wpt/test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm");
     let mut m = demux_core::Demuxer::open(film.to_vec()).unwrap();
-    let (id, mut d, mut most) = (m.video_track().unwrap().id, Decoder::new(), 0);
+    let (id, mut d, mut most) = (m.video_track().unwrap().id, Decoder::with_budget(Budget::for_host_of(16 << 30)), 0);
     while let Some(p) = m.next_packet() {
         if p.track == id {
             d.decode(&p.data).unwrap();
@@ -104,7 +104,7 @@ fn a_real_film_at_8k_is_far_from_the_work() {
         }
     }
     let times = 7680 * 4320 / (320 * 240);
-    assert!(most > 0 && 4 * times * most <= Budget::DEFAULT.max_work, "{most}");
+    assert!(most > 0 && 4 * times * most <= Budget::for_host_of(u64::MAX).max_work, "{most}");
 }
 
 /// Several films over one room (Stria's program): each decoder asks it at each allocation. The one that asks for more than is
@@ -117,7 +117,7 @@ fn decoders_share_one_room() {
         ROOM.load(Relaxed) as usize
     }
     let whole = 150_000; // one picture of 256 by 256 and its records are 125,000
-    let budget = Budget { live: Some(Live { free, keep: 0 }), ..Budget::DEFAULT };
+    let budget = Budget { live: Some(Live { free, keep: 0, account: None }), ..Budget::for_host_of(16 << 30) };
     let (mut a, mut b) = (Decoder::with_budget(budget), Decoder::with_budget(budget));
     ROOM.store(whole, Relaxed);
     a.decode(&key(256, 256, 4096)).unwrap();
