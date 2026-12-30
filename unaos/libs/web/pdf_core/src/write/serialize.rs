@@ -180,6 +180,35 @@ fn trailer_tail(out: &mut Vec<u8>, trailer: &Dict, xref_at: usize) {
     out.extend_from_slice(s.as_bytes());
 }
 
+/// Numbers a table may span for each object it has before it is written in runs.
+const DENSE: u64 = 16;
+
+/// The subsections of `rows` (ascending numbers): one for each run of consecutive ones.
+fn xref_runs(out: &mut Vec<u8>, rows: &[(u32, u16, usize)]) {
+    let mut i = 0;
+    while i < rows.len() {
+        let mut j = i + 1;
+        while j < rows.len() && rows[j - 1].0.checked_add(1) == Some(rows[j].0) {
+            j += 1;
+        }
+        let mut s = String::new();
+        let _ = write!(s, "{} {}\n", rows[i].0, j - i);
+        out.extend_from_slice(s.as_bytes());
+        for &(_, g, off) in &rows[i..j] {
+            xref_row(out, off, g, 'n');
+        }
+        i = j;
+    }
+}
+
+/// The number after `last`, or the lowest one not taken when there is none.
+fn next_number(last: Option<u32>, taken: impl Fn(u32) -> bool) -> u32 {
+    match last {
+        None => 1,
+        Some(n) => n.checked_add(1).unwrap_or_else(|| (1..u32::MAX).find(|&n| !taken(n)).unwrap_or(u32::MAX)),
+    }
+}
+
 /// THE file writer (save and the Builder): header, `objects` in order, one classic table `0 Size` (entry 0 and every
 /// number not written free), `trailer` with /Size, `startxref`, `%%EOF`. Object 0 is never written.
 pub(crate) fn write_file(version: &str, objects: &[(Ref, Object)], trailer: &Dict) -> Vec<u8> {
@@ -195,17 +224,25 @@ pub(crate) fn write_file(version: &str, objects: &[(Ref, Object)], trailer: &Dic
         offsets.insert(r.num, (out.len(), r.generation));
         write_indirect(&mut out, *r, o);
     }
-    let size = offsets.keys().next_back().map_or(1, |&n| n + 1);
+    let size = offsets.keys().next_back().map_or(1, |&n| n as u64 + 1);
     let xref_at = out.len();
     let mut s = String::new();
-    let _ = write!(s, "xref\n0 {size}\n");
-    out.extend_from_slice(s.as_bytes());
-    for n in 0..size {
-        match offsets.get(&n) {
-            _ if n == 0 => xref_row(&mut out, 0, 65535, 'f'),
-            Some(&(off, g)) => xref_row(&mut out, off, g, 'n'),
-            None => xref_row(&mut out, 0, 0, 'f'),
+    if size <= DENSE * (offsets.len() as u64 + 64) {
+        let _ = write!(s, "xref\n0 {size}\n");
+        out.extend_from_slice(s.as_bytes());
+        for n in 0..size as u32 {
+            match offsets.get(&n) {
+                _ if n == 0 => xref_row(&mut out, 0, 65535, 'f'),
+                Some(&(off, g)) => xref_row(&mut out, off, g, 'n'),
+                None => xref_row(&mut out, 0, 0, 'f'),
+            }
         }
+    } else {
+        // One object numbered 4294967295 is not four thousand million rows: a subsection for each run (§7.5.4).
+        out.extend_from_slice(b"xref\n0 1\n");
+        xref_row(&mut out, 0, 65535, 'f');
+        let rows: Vec<(u32, u16, usize)> = offsets.iter().map(|(&n, &(off, g))| (n, g, off)).collect();
+        xref_runs(&mut out, &rows);
     }
     let mut t = trailer.clone();
     t.insert(b"Size".to_vec(), Object::Int(size as i64));
@@ -331,8 +368,13 @@ impl<'a> Edit<'a> {
             }
         };
         let over = self.changed.keys().next_back().map_or(1, |&n| n.saturating_add(1));
-        let num = base.max(over);
+        let mut num = base.max(over);
         self.next = Some(num.saturating_add(1));
+        if num == u32::MAX {
+            // The numbers above are used up (a file may say it holds all of them): one that nothing has.
+            let used = self.collect();
+            num = next_number(Some(num), |n| used.contains_key(&n) || self.changed.contains_key(&n));
+        }
         let r = Ref { num, generation: 0 };
         self.set(r, obj);
         r
@@ -439,7 +481,7 @@ impl Edit<'_> {
         ks.fill(&mut id0);
         ks.fill(&mut id1);
         let objs = self.collect();
-        let enc_num = objs.keys().next_back().map_or(1, |&n| n.saturating_add(1));
+        let enc_num = next_number(objs.keys().next_back().copied(), |n| objs.contains_key(&n));
         let (h, enc) = Handler::create(user_pw, owner_pw, perms, cipher, &id0, Some(enc_num), &mut ks);
         let mut sealed: Vec<(Ref, Object)> = objs.into_values().map(|(r, o)| (r, h.encrypt_object(r, o, &mut ks))).collect();
         sealed.push((Ref { num: enc_num, generation: 0 }, Object::Dict(enc)));
@@ -496,20 +538,7 @@ impl Edit<'_> {
         }
         let xref_at = out.len();
         out.extend_from_slice(b"xref\n");
-        let mut i = 0;
-        while i < offs.len() {
-            let mut j = i + 1;
-            while j < offs.len() && offs[j].0 == offs[j - 1].0 + 1 {
-                j += 1;
-            }
-            let mut s = String::new();
-            let _ = write!(s, "{} {}\n", offs[i].0, j - i);
-            out.extend_from_slice(s.as_bytes());
-            for &(_, g, off) in &offs[i..j] {
-                xref_row(&mut out, off, g, 'n');
-            }
-            i = j;
-        }
+        xref_runs(&mut out, &offs);
         let old = self.doc.trailer().int(b"Size").filter(|&s| s > 0).unwrap_or(0);
         let new = offs.last().map_or(0, |o| o.0 as i64 + 1);
         let mut t = self.trailer.clone();

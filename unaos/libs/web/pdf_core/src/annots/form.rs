@@ -79,6 +79,7 @@ pub struct Form {
 /// `key` from `d` or the nearest /Parent that has it (non-null), up to [`MAX_DEPTH`] levels: the ONE inheritance walk
 /// (/FT /Ff /V /DV /DA /Q).
 pub fn inherited(doc: &Document, d: &Dict, key: &[u8]) -> Option<Object> {
+    let _turn = doc.turn();
     let mut cur = d.clone();
     for _ in 0..MAX_DEPTH {
         if let Some(o) = cur.get(key) {
@@ -98,11 +99,17 @@ pub fn inherited(doc: &Document, d: &Dict, key: &[u8]) -> Option<Object> {
 
 /// The fully qualified field name: every /T from the root down, joined by `.`.
 pub fn full_name(doc: &Document, d: &Dict) -> String {
+    let _turn = doc.turn();
     let mut parts = Vec::new();
+    let mut bytes = 0;
     let mut cur = d.clone();
     for _ in 0..MAX_DEPTH {
         let t = cur.get(b"T").map(|o| doc.get(o));
         if let Some(s) = t.as_ref().and_then(Object::as_str) {
+            bytes += 4 * s.len();
+            if !doc.meter().room(bytes) || !doc.pay(s.len() as u64) {
+                break;
+            }
             parts.push(text_string(s));
         }
         let parent = cur.get(b"Parent").map(|o| doc.get(o));
@@ -150,7 +157,9 @@ fn states(doc: &Document, w: &Dict) -> Vec<Vec<u8>> {
 
 impl Document {
     /// The AcroForm (`None` when the catalog has none).
+    /// The fields found before the budget ran out, with "budget" among the refused, when it does.
     pub fn form(&self) -> Option<Form> {
+        let _turn = self.turn();
         let cat = self.catalog()?;
         let af = self.get(cat.get(b"AcroForm")?);
         let af = af.as_dict()?;
@@ -166,13 +175,16 @@ impl Document {
         for f in fields.as_array().unwrap_or(&[]) {
             walk_field(self, f, 0, &mut seen, &mut form);
         }
+        if self.meter().stopped().is_some() {
+            form.refused.push("budget");
+        }
         Some(form)
     }
 }
 
 /// One node of the field tree: kids with /T are fields (recursed), kids without are this field's widgets.
 fn walk_field(doc: &Document, o: &Object, depth: usize, seen: &mut BTreeSet<Ref>, form: &mut Form) {
-    if depth > MAX_DEPTH || form.fields.len() >= MAX_FIELDS {
+    if depth > MAX_DEPTH || form.fields.len() >= MAX_FIELDS || !doc.meter().level() || !doc.pay(crate::budget::cost::FORM) {
         return;
     }
     if let Some(r) = o.as_ref() {
@@ -187,8 +199,13 @@ fn walk_field(doc: &Document, o: &Object, depth: usize, seen: &mut BTreeSet<Ref>
     let kids = doc.get(d.get(b"Kids").unwrap_or(&Object::Null));
     let mut child_fields = Vec::new();
     let mut widgets: Vec<(Option<Ref>, Dict)> = Vec::new();
+    let mut bytes = 0;
     for k in kids.as_array().unwrap_or(&[]) {
         if let Object::Dict(kd) = doc.get(k) {
+            bytes += kd.weight().held();
+            if !doc.meter().room(bytes) {
+                break;
+            }
             if kd.contains(b"T") {
                 child_fields.push(k.clone());
             } else {
@@ -209,6 +226,7 @@ fn walk_field(doc: &Document, o: &Object, depth: usize, seen: &mut BTreeSet<Ref>
     let flags = inherited(doc, &d, b"Ff").and_then(|o| o.as_int()).unwrap_or(0) as u32;
     let kind = kind_of(ft.as_ref().and_then(Object::as_name), flags);
     let opt = doc.get(d.get(b"Opt").unwrap_or(&Object::Null));
+    let mut bytes = 0;
     let options = opt
         .as_array()
         .unwrap_or(&[])
@@ -218,17 +236,28 @@ fn walk_field(doc: &Document, o: &Object, depth: usize, seen: &mut BTreeSet<Ref>
             Object::Array(pair) => pair.get(1).map(|x| doc.get(x)).and_then(|x| x.as_str().map(text_string)),
             _ => None,
         })
+        .take_while(|s: &String| {
+            bytes += s.len() + 24;
+            doc.meter().room(bytes)
+        })
         .collect();
     let on_state = if matches!(kind, FieldKind::Checkbox | FieldKind::Radio) {
         widgets.iter().flat_map(|(_, w)| states(doc, w)).find(|s| s.as_slice() != b"Off")
     } else {
         None
     };
+    let options: Vec<String> = options;
+    let name = full_name(doc, &d);
+    let value = inherited(doc, &d, b"V").unwrap_or(Object::Null);
+    let listed: usize = options.iter().map(|s| s.len() + 24).sum();
+    if !doc.give(listed + name.len() + value.weight().held() + widgets.len() * 8 + core::mem::size_of::<Field>()) {
+        return;
+    }
     form.fields.push(Field {
         obj: o.as_ref(),
-        name: full_name(doc, &d),
+        name,
         kind,
-        value: inherited(doc, &d, b"V").unwrap_or(Object::Null),
+        value,
         options,
         flags,
         rect: widgets.first().and_then(|(_, w)| doc.rect(w.get(b"Rect"))),
@@ -273,13 +302,14 @@ impl Form {
         let mut added: Vec<(Ref, Object)> = Vec::new();
         let size = doc.trailer().get(b"Size").map(|o| doc.get(o)).and_then(|o| o.as_int());
         let mut next = match size {
-            Some(n) if n > 0 && n <= u32::MAX as i64 => n as u32,
+            // Room above for one new number per widget (a file may say it holds all four thousand million).
+            Some(n) if n > 0 && n < (u32::MAX - (1 << 22)) as i64 => n as u32,
             _ => doc.object_count() as u32 + 1,
         };
         let mut new_ap = |added: &mut Vec<(Ref, Object)>, wd: &Dict| -> Result<Object, Error> {
             let s = appearance::generate(doc, wd).ok_or(Error::Unsupported("widget appearance"))?;
             let r = Ref { num: next, generation: 0 };
-            next += 1;
+            next = next.checked_add(1).ok_or(Error::TooLarge)?;
             added.push((r, Object::Stream(s)));
             let mut ap = Dict::new();
             ap.insert(b"N".to_vec(), Object::Ref(r));

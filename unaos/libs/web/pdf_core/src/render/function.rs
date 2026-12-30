@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 
 use svg_core::fmath::{atan2, ceil, cos, floor, ln, powf, sin, sqrt};
 
+use crate::budget::cost;
 use crate::doc::Document;
 use crate::lexer::{Lexer, Token};
 use crate::object::{Dict, Object};
@@ -24,6 +25,26 @@ pub const MAX_INPUTS: usize = 8;
 pub const MAX_STACK: usize = 100;
 /// The most calculator operators one evaluation may run.
 pub const MAX_STEPS: usize = 10_000;
+/// The most functions one function may be made of, whatever names them how often.
+pub const MAX_PARTS: usize = 4096;
+/// The most inputs or outputs one function may have.
+pub const MAX_WIDTH: usize = 64;
+
+/// What one parse has made so far.
+struct Made<'d> {
+    doc: &'d Document,
+    parts: usize,
+    bytes: usize,
+}
+
+impl Made<'_> {
+    /// One more part of `bytes`: a tree of functions names its parts by reference, so eight levels of ten are 10^8.
+    fn part(&mut self, bytes: usize) -> Option<()> {
+        self.parts += 1;
+        self.bytes = self.bytes.saturating_add(bytes + core::mem::size_of::<Function>());
+        (self.parts <= MAX_PARTS && self.doc.meter().level() && self.doc.meter().room(self.bytes)).then_some(())
+    }
+}
 
 /// A parsed function.
 #[derive(Clone, Debug)]
@@ -87,26 +108,60 @@ fn clip(v: f64, lo: f64, hi: f64) -> f64 {
 impl Function {
     /// Parse a function object (a dictionary or a stream; or an array of them).
     pub fn parse(o: &Object, doc: &Document) -> Option<Function> {
-        Self::parse_depth(o, doc, 0)
+        Self::parse_depth(o, &mut Made { doc, parts: 0, bytes: 0 }, 0)
     }
 
-    fn parse_depth(o: &Object, doc: &Document, depth: usize) -> Option<Function> {
+    /// The bytes it holds, and the work of evaluating it once.
+    pub fn weight(&self) -> (usize, u64) {
+        let own = core::mem::size_of::<Function>();
+        let many = |fs: &[Function]| fs.iter().map(Function::weight).fold((0, 0, 0), |(b, sum, max), (x, w)| (b + x, sum + w, max.max(w)));
+        match self {
+            Function::Sampled { domain, range, bps, samples, .. } => {
+                let (m, n) = (domain.len() / 2, range.len() / 2);
+                (own + samples.len() + 16 * (domain.len() + range.len()) * 2, cost::EVAL + (1u64 << m) * (10 * m as u64 + n as u64 * (10 + 2 * *bps as u64)))
+            }
+            Function::Exponential { c0, .. } => (own + 32 * c0.len(), 3 * cost::EVAL + 10 * c0.len() as u64),
+            Function::Stitching { functions, bounds, .. } => {
+                let (b, _, max) = many(functions);
+                (own + b + 24 * bounds.len(), 2 * cost::EVAL + bounds.len() as u64 + max)
+            }
+            Function::Calculator { program, .. } => {
+                let (n, wide) = count(program);
+                (own + n * 2 * core::mem::size_of::<Ps>(), 4 * cost::EVAL + n.min(MAX_STEPS) as u64 * cost::EVAL + wide.min(MAX_STEPS) as u64 * 3 * cost::EVAL)
+            }
+            Function::Array(fs) => {
+                let (b, sum, _) = many(fs);
+                (own + b, cost::EVAL + sum)
+            }
+        }
+    }
+
+    fn parse_depth(o: &Object, made: &mut Made<'_>, depth: usize) -> Option<Function> {
+        let doc = made.doc;
         if depth > MAX_NEST {
             return None;
         }
         let o = doc.get(o);
         if let Object::Array(a) = &o {
-            let fs: Option<Vec<Function>> = a.iter().map(|f| Self::parse_depth(f, doc, depth + 1)).collect();
+            made.part(0)?;
+            if a.len() > MAX_WIDTH {
+                return None;
+            }
+            let fs: Option<Vec<Function>> = a.iter().map(|f| Self::parse_depth(f, made, depth + 1)).collect();
             return fs.map(Function::Array);
         }
-        let (dict, data): (Dict, Option<Vec<u8>>) = match &o {
-            Object::Dict(d) => (d.clone(), None),
-            Object::Stream(s) => (s.dict.clone(), Some(doc.decode(s).ok()?.data)),
+        let (dict, data): (&Dict, Option<Vec<u8>>) = match &o {
+            Object::Dict(d) => (d, None),
+            Object::Stream(s) => (&s.dict, Some(doc.decode(s).ok()?.data)),
             _ => return None,
         };
         let ty = doc.get(dict.get(b"FunctionType")?).as_int()?;
         let domain = nums(doc, dict.get(b"Domain")).filter(|d| d.len() >= 2 && d.len() % 2 == 0)?;
         let range = nums(doc, dict.get(b"Range")).filter(|r| r.len() % 2 == 0).unwrap_or_default();
+        if domain.len() > 2 * MAX_WIDTH || range.len() > 2 * MAX_WIDTH {
+            return None;
+        }
+        made.part(data.as_ref().map_or(0, Vec::len) + 16 * (domain.len() + range.len()))?;
         match ty {
             0 => {
                 let m = domain.len() / 2;
@@ -134,7 +189,7 @@ impl Function {
             2 => {
                 let c0 = nums(doc, dict.get(b"C0")).unwrap_or_else(|| vec![0.0]);
                 let c1 = nums(doc, dict.get(b"C1")).unwrap_or_else(|| vec![1.0]);
-                if c0.len() != c1.len() {
+                if c0.len() != c1.len() || c0.len() > MAX_WIDTH {
                     return None;
                 }
                 let n = doc.get(dict.get(b"N")?).as_f64()?;
@@ -143,7 +198,7 @@ impl Function {
             3 => {
                 let fo = doc.get(dict.get(b"Functions")?);
                 let functions: Vec<Function> =
-                    fo.as_array()?.iter().map(|f| Self::parse_depth(f, doc, depth + 1)).collect::<Option<_>>()?;
+                    fo.as_array()?.iter().map(|f| Self::parse_depth(f, made, depth + 1)).collect::<Option<_>>()?;
                 let k = functions.len();
                 let bounds = nums(doc, dict.get(b"Bounds")).unwrap_or_default();
                 let encode = nums(doc, dict.get(b"Encode"))?;
@@ -153,7 +208,8 @@ impl Function {
                 Some(Function::Stitching { domain, range, functions, bounds, encode })
             }
             4 => {
-                let program = compile(&data?)?;
+                let program = compile_lx(Lexer::metered(&data?, 0, doc.meter()))?;
+                made.part(count(&program).0 * 2 * core::mem::size_of::<Ps>())?;
                 Some(Function::Calculator { domain, range, program })
             }
             _ => None,
@@ -257,12 +313,31 @@ fn clip_range(mut v: Vec<f64>, range: &[f64]) -> Vec<f64> {
 
 /// Compile a calculator program `{ ... }` into nested instructions.
 pub fn compile(src: &[u8]) -> Option<Vec<Ps>> {
-    let mut lx = Lexer::new(src);
+    compile_lx(Lexer::new(src))
+}
+
+/// A program's instructions, and how many of them work on the whole stack.
+fn count(p: &[Ps]) -> (usize, usize) {
+    p.iter().fold((0, 0), |(n, w), i| {
+        let (a, b) = match i {
+            Ps::If(a) => count(a),
+            Ps::IfElse(a, b) => (count(a).0 + count(b).0, count(a).1 + count(b).1),
+            Ps::Op(o) => (0, usize::from(matches!(&**o, b"roll" | b"copy"))),
+            _ => (0, 0),
+        };
+        (n + 1 + a, w + b)
+    })
+}
+
+fn compile_lx(mut lx: Lexer<'_>) -> Option<Vec<Ps>> {
     // A stack of open blocks; the outermost `{` opens the program.
     let mut blocks: Vec<Vec<Ps>> = Vec::new();
     // Blocks just closed and not yet consumed by `if` / `ifelse`.
     let mut pending: Vec<Vec<Ps>> = Vec::new();
     while let Some(t) = lx.next() {
+        if !lx.node(0) {
+            return None;
+        }
         match t {
             Token::Keyword(b"{") => {
                 blocks.push(Vec::new());
@@ -524,7 +599,9 @@ fn op_exec(op: &[u8], st: &mut Vec<Val>) -> Option<()> {
         b"bitshift" => {
             let Val::I(s) = st.pop()? else { return None };
             let Val::I(a) = st.pop()? else { return None };
-            let v = if s >= 0 { a.checked_shl(s as u32).unwrap_or(0) } else { a.checked_shr((-s) as u32).unwrap_or(0) };
+            // A shift of more places than there are bits (2^32 + 1 of them, or i64::MIN) leaves nothing.
+            let by = u32::try_from(s.unsigned_abs()).unwrap_or(u32::MAX);
+            let v = if s >= 0 { a.checked_shl(by).unwrap_or(0) } else { a.checked_shr(by).unwrap_or(0) };
             st.push(Val::I(v));
         }
         b"true" => st.push(Val::B(true)),

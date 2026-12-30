@@ -58,10 +58,19 @@ impl<'d, 'f> TextCollector<'d, 'f> {
 
     /// One shown string under `tm` x `ctm`; returns its tx (the renderer's advance).
     pub fn collect(&mut self, font: &Dict, bytes: &[u8], p: &TextParams, tm: &Matrix, ctm: &Matrix) -> f64 {
+        let doc = self.sink.doc();
         let (placed, advance) = self.sink.layout(font, bytes, p);
         let f = self.sink.font(font);
         let name = f.base_font.clone();
-        let chars: Vec<String> = placed.iter().map(|g| f.unicode(g.code).unwrap_or_else(|| String::from("\u{FFFD}"))).collect();
+        let mut bytes = 0;
+        let chars: Vec<String> = placed
+            .iter()
+            .map(|g| f.unicode(g.code).unwrap_or_else(|| String::from("\u{FFFD}")))
+            .take_while(|s| {
+                bytes += s.len() + 40;
+                doc.meter().room(bytes)
+            })
+            .collect();
         let m = mul(tm, ctm);
         let size = p.size.abs() * font_core::fmath::sqrt((m[2] * m[2] + m[3] * m[3]) as f32) as f64;
         for (g, ch) in placed.iter().zip(chars) {
@@ -70,6 +79,10 @@ impl<'d, 'f> TextCollector<'d, 'f> {
             let (bx0, by0) = apply(&m, g.pen, p.rise - 0.2 * p.size);
             let (bx1, by1) = apply(&m, g.pen + g.advance, p.rise + 0.8 * p.size);
             let bbox = [bx0.min(bx1), by0.min(by1), bx0.max(bx1), by0.max(by1)];
+            // A box for every character, and a name for every span.
+            if !doc.give(ch.len() + 64 * ch.chars().count() + name.len() + 96) {
+                break;
+            }
             self.push(&ch, x0, x1.max(x0), y, size, bbox, &name);
         }
         advance
@@ -146,6 +159,7 @@ impl Page {
     /// The page's text spans, in content order, through PDF2's interpreter (`Page::render` at 72 dpi with a
     /// [`TextCollector`] as its TextSink). A page the renderer refuses yields no spans.
     pub fn text(&self, doc: &Document, fallback: &Fallback<'_>) -> Vec<TextSpan> {
+        let _turn = doc.turn();
         let mut c = TextCollector::new(doc, *fallback);
         let _ = self.render(doc, 72.0, &mut c);
         c.finish()

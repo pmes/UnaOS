@@ -8,6 +8,7 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use crate::MAX_DEPTH;
+use crate::budget::cost;
 use crate::doc::Document;
 use crate::object::{Object, Ref};
 
@@ -34,6 +35,7 @@ pub struct Dest {
 
 /// A destination as written (an array, a name, a string, or a dictionary with /D) resolved against the page list.
 pub fn resolve(doc: &Document, o: &Object, page_refs: &[Option<Ref>]) -> Option<Dest> {
+    let _turn = doc.turn();
     let mut cur = doc.get(o);
     // A name or string -> its entry (an array or a << /D >> dictionary) -> the array.
     for _ in 0..4 {
@@ -52,6 +54,8 @@ pub fn resolve(doc: &Document, o: &Object, page_refs: &[Option<Ref>]) -> Option<
 /// a page index, as some writers do).
 pub fn explicit(doc: &Document, a: &[Object], page_refs: &[Option<Ref>]) -> Option<Dest> {
     let page = match a.first()? {
+        // Every link looks through every page.
+        Object::Ref(_) if !doc.pay(page_refs.len() as u64 * cost::KEY / 2) => return None,
         Object::Ref(r) => page_refs.iter().position(|p| *p == Some(*r))?,
         o => usize::try_from(doc.get(o).as_int()?).ok().filter(|&i| i < page_refs.len())?,
     };
@@ -72,6 +76,7 @@ pub fn explicit(doc: &Document, a: &[Object], page_refs: &[Option<Ref>]) -> Opti
 
 /// A named destination's entry (direct): the catalog's /Dests dictionary by name, then the /Names /Dests name tree.
 pub fn named(doc: &Document, name: &[u8]) -> Option<Object> {
+    let _turn = doc.turn();
     let cat = doc.catalog()?;
     if let Object::Dict(d) = doc.get(cat.get(b"Dests").unwrap_or(&Object::Null)) {
         if let Some(o) = d.get(name) {
@@ -90,7 +95,7 @@ pub fn named(doc: &Document, name: &[u8]) -> Option<Object> {
 /// Look `key` up in a name tree node: its /Names pairs, else its /Kids whose /Limits admit it (a kid reached twice is
 /// skipped).
 fn name_tree(doc: &Document, node: &Object, key: &[u8], depth: usize, seen: &mut BTreeSet<Ref>) -> Option<Object> {
-    if depth > MAX_DEPTH {
+    if depth > MAX_DEPTH || !doc.meter().level() || !doc.pay(cost::RESOLVE) {
         return None;
     }
     let d = node.as_dict()?;
@@ -126,6 +131,7 @@ fn name_tree(doc: &Document, node: &Object, key: &[u8], depth: usize, seen: &mut
 impl Document {
     /// A named destination resolved to its page and view.
     pub fn dest(&self, name: &[u8]) -> Option<Dest> {
+        let _turn = self.turn();
         let refs: Vec<Option<Ref>> = self.pages().ok()?.iter().map(|p| p.obj).collect();
         resolve(self, &Object::String(name.to_vec()), &refs)
     }

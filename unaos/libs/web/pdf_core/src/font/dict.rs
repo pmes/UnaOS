@@ -5,12 +5,14 @@
 //! drawing and text extraction need. It never fails: a part that does not read is left at its default (no program ->
 //! the [`Fallback`] face; no widths -> the program's advances), because a viewer draws what it can.
 
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::cmap::CMap;
-use super::encoding::{Base, Encoding};
+use super::encoding::{Base, Encoding, MAX_NAME};
 use super::{Fallback, Matrix};
+use crate::budget::cost;
 use crate::object::{Dict, Object};
 use crate::Document;
 use font_core::type1::Type1Font;
@@ -66,7 +68,7 @@ pub enum CidToGid {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Type3 {
     pub char_procs: Dict,
-    pub resources: Dict,
+    pub resources: Rc<Dict>,
 }
 
 /// A font resource, read.
@@ -91,6 +93,8 @@ pub struct PdfFont<'f> {
     /// CFF programs: (glyph name, gid) sorted by name, and (CID, gid) sorted by CID for CID-keyed CFF.
     pub cff_names: Vec<(String, u16)>,
     pub cff_cids: Vec<(u16, u16)>,
+    /// What a Type 1 program is counted as.
+    type1_bytes: usize,
 }
 
 /// Flags (§9.8.2 Table 123).
@@ -146,11 +150,16 @@ fn cid_widths(doc: &Document, a: &[Object]) -> Vec<(u32, u32, f64)> {
     let mut i = 0;
     while i < a.len() {
         let Some(first) = num(doc, &a[i]).map(|v| v as u32) else { break };
+        if !doc.pay(cost::NODE) || !doc.meter().room(out.len() * 32) {
+            break;
+        }
         match doc.get(a.get(i + 1).unwrap_or(&Object::Null)) {
             Object::Array(ws) => {
                 for (k, w) in ws.iter().enumerate() {
+                    // CIDs end at 65535; a list running past the end of the numbers says nothing.
+                    let Some(cid) = first.checked_add(k as u32) else { break };
                     if let Some(w) = num(doc, w) {
-                        out.push((first + k as u32, first + k as u32, w));
+                        out.push((cid, cid, w));
                     }
                 }
                 i += 2;
@@ -181,6 +190,8 @@ fn fallback<'f>(name: &str, flags: u32, weight: f64, fb: &Fallback<'f>) -> Progr
 impl<'f> PdfFont<'f> {
     /// Read a font dictionary.
     pub fn load(doc: &Document, d: &Dict, fb: &Fallback<'f>) -> PdfFont<'f> {
+        let _turn = doc.turn();
+        doc.pay(5 * cost::FACE);
         let kind = match d.name(b"Subtype") {
             Some(b"TrueType") => FontKind::TrueType,
             Some(b"Type0") => FontKind::Type0,
@@ -192,6 +203,8 @@ impl<'f> PdfFont<'f> {
             Some((tag, rest)) if tag.len() == 6 && tag.bytes().all(|b| b.is_ascii_uppercase()) => String::from(rest),
             _ => raw_name,
         };
+        // Every span of extracted text carries the name.
+        let base_font = if base_font.len() <= MAX_NAME { base_font } else { base_font.chars().take(MAX_NAME / 4).collect() };
         let mut f = PdfFont {
             kind,
             base_font,
@@ -199,36 +212,39 @@ impl<'f> PdfFont<'f> {
             flags: 0,
             encoding: None,
             widths: Widths { missing: 0.0, ..Widths::default() },
-            to_unicode: stream_data(doc, d.get(b"ToUnicode")).map(|(_, data)| CMap::parse(&data)),
+            to_unicode: stream_data(doc, d.get(b"ToUnicode")).map(|(_, data)| CMap::parse_in(&data, doc.meter())),
             cmap: None,
             cid_to_gid: CidToGid::Identity,
             font_matrix: [0.001, 0.0, 0.0, 0.001, 0.0, 0.0],
             type3: None,
             cff_names: Vec::new(),
             cff_cids: Vec::new(),
+            type1_bytes: 0,
         };
         // The dictionary that carries the descriptor and widths: the descendant CIDFont for Type 0.
+        let kid;
         let desc_font = if kind == FontKind::Type0 {
             f.cmap = Some(match doc.get(d.get(b"Encoding").unwrap_or(&Object::Null)) {
                 Object::Name(n) => CMap::predefined(&n),
-                Object::Stream(s) => doc.decode(&s).map(|x| CMap::parse(&x.data)).unwrap_or_else(|_| CMap::identity(false)),
+                Object::Stream(s) => doc.decode(&s).map(|x| CMap::parse_in(&x.data, doc.meter())).unwrap_or_else(|_| CMap::identity(false)),
                 _ => CMap::identity(false),
             });
             let kids = array(doc, d, b"DescendantFonts");
-            match kids.first().map(|k| doc.get(k)) {
+            kid = match kids.first().map(|k| doc.get(k)) {
                 Some(Object::Dict(k)) => k,
                 _ => Dict::new(),
-            }
+            };
+            &kid
         } else {
-            d.clone()
+            d
         };
-        let descriptor = get_dict(doc, &desc_font, b"FontDescriptor").unwrap_or_default();
+        let descriptor = get_dict(doc, desc_font, b"FontDescriptor").unwrap_or_default();
         f.flags = descriptor.int(b"Flags").and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
         let weight = descriptor.get(b"FontWeight").and_then(|o| num(doc, o)).unwrap_or(0.0);
 
         // Widths.
         if kind == FontKind::Type0 {
-            let w = array(doc, &desc_font, b"W");
+            let w = array(doc, desc_font, b"W");
             f.widths.present = !w.is_empty();
             f.widths.cid = cid_widths(doc, &w);
             f.widths.missing = desc_font.get(b"DW").and_then(|o| num(doc, o)).unwrap_or(1000.0);
@@ -250,7 +266,7 @@ impl<'f> PdfFont<'f> {
             }
             f.type3 = Some(Type3 {
                 char_procs: get_dict(doc, d, b"CharProcs").unwrap_or_default(),
-                resources: get_dict(doc, d, b"Resources").unwrap_or_default(),
+                resources: Rc::new(get_dict(doc, d, b"Resources").unwrap_or_default()),
             });
             let mut enc = Encoding::empty();
             if let Some(e) = get_dict(doc, d, b"Encoding") {
@@ -269,7 +285,8 @@ impl<'f> PdfFont<'f> {
                 _ => Program::Cff(data),
             };
         } else if let Some(Object::Stream(s)) = descriptor.get(b"FontFile").map(|o| doc.get(o)) {
-            if let Some(t1) = super::type1::load(doc, &s) {
+            if let Some((t1, n)) = super::type1::load(doc, &s) {
+                f.type1_bytes = n;
                 f.program = Program::Type1(t1);
             }
         }
@@ -283,7 +300,7 @@ impl<'f> PdfFont<'f> {
         if !readable {
             f.program = fallback(&f.base_font, f.flags, weight, fb);
         }
-        f.index_cff();
+        f.index_cff(doc);
 
         // Simple fonts: the encoding (§9.6.6).
         if kind != FontKind::Type0 {
@@ -313,16 +330,57 @@ impl<'f> PdfFont<'f> {
         f
     }
 
-    /// For a CFF program (bare or inside an OpenType sfnt): the name -> gid and CID -> gid indexes.
-    fn index_cff(&mut self) {
+    /// The bytes it holds (a fallback face is the caller's).
+    pub fn held(&self) -> usize {
+        let program = match &self.program {
+            Program::Sfnt(b) | Program::Cff(b) => b.len(),
+            Program::Type1(_) => self.type1_bytes,
+            _ => 0,
+        };
+        let names = |v: &[(String, u16)]| v.iter().map(|n| n.0.len() + 48).sum::<usize>();
+        let maps = [&self.to_unicode, &self.cmap].into_iter().flatten().map(|m| m.weight().0).sum::<usize>();
+        let procs = self.type3.as_ref().map_or(0, |t| t.char_procs.weight().held() + t.resources.weight().held());
+        let encoding = self.encoding.as_ref().map_or(0, |e| e.names.iter().map(|n| 24 + n.as_ref().map_or(0, |n| n.len() + 16)).sum());
+        let gids = if let CidToGid::Map(m) = &self.cid_to_gid { 2 * m.len() } else { 0 };
+        let widths = 8 * self.widths.widths.len() + 24 * self.widths.cid.len();
+        program + names(&self.cff_names) + 4 * self.cff_cids.len() + maps + procs + encoding + gids + widths + 1024
+    }
+
+    /// The work of taking one code to its glyph and width: the lists it is looked for in.
+    pub fn code_work(&self) -> u64 {
+        let listed: usize = [&self.to_unicode, &self.cmap].into_iter().flatten().map(|m| m.weight().1).sum();
+        cost::CODE + 2 * (listed + self.widths.cid.len()) as u64
+    }
+
+    /// Without its program: the fallback face draws it.
+    pub fn shed(&mut self, fb: &Fallback<'f>) {
+        self.program = fallback(&self.base_font, self.flags, 0.0, fb);
+        self.cff_names = Vec::new();
+        self.cff_cids = Vec::new();
+    }
+
+    /// For a CFF program (bare or inside an OpenType sfnt): the name -> gid and CID -> gid indexes. font_core walks the
+    /// charset from its start for every glyph, so the square of the glyphs is paid for; a font too large for that has its
+    /// CIDs read as glyph numbers.
+    fn index_cff(&mut self, doc: &Document) {
         let index = |c: &font_core::cff::Cff<'_>, names: &mut Vec<(String, u16)>, cids: &mut Vec<(u16, u16)>, cid_keyed: bool| {
-            for g in 0..c.glyph_count().min(65535) as u16 {
+            let n = c.glyph_count().min(65535) as u64;
+            if !doc.meter().room(n as usize * if cid_keyed { 8 } else { 80 }) || !doc.pay(n * (cost::NODE + n / 2)) {
+                return;
+            }
+            for g in 0..n as u16 {
                 if cid_keyed {
                     if let Some(cid) = c.glyph_sid(g) {
                         cids.push((cid, g));
                     }
                 } else if let Some(n) = c.glyph_name(g) {
-                    names.push((n, g));
+                    // One long name may be every glyph's.
+                    if !doc.pay(n.len() as u64 / 4) {
+                        return;
+                    }
+                    if n.len() <= MAX_NAME {
+                        names.push((n, g));
+                    }
                 }
             }
         };

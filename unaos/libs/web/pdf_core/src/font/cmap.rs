@@ -10,6 +10,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::budget::Meter;
 use crate::lexer::{Lexer, Token};
 
 /// A parsed CMap.
@@ -64,8 +65,11 @@ fn take_int(lx: &mut Lexer<'_>) -> Option<u32> {
     }
 }
 
+/// The most UTF-16 units one code stands for (Adobe's own limit is 512 bytes).
+const MAX_TEXT: usize = 512;
+
 fn utf16(b: &[u8]) -> Vec<u16> {
-    b.chunks(2).map(|c| if c.len() == 2 { u16::from_be_bytes([c[0], c[1]]) } else { c[0] as u16 }).collect()
+    b.chunks(2).take(MAX_TEXT).map(|c| if c.len() == 2 { u16::from_be_bytes([c[0], c[1]]) } else { c[0] as u16 }).collect()
 }
 
 fn utf16_string(u: &[u16]) -> String {
@@ -85,11 +89,33 @@ impl CMap {
 
     /// Parse an embedded CMap stream (already decoded). Malformed entries are skipped.
     pub fn parse(data: &[u8]) -> CMap {
+        CMap::read(Lexer::new(data))
+    }
+
+    /// [`CMap::parse`] within a budget: the entries read before it runs out.
+    pub fn parse_in(data: &[u8], m: &Meter) -> CMap {
+        CMap::read(Lexer::metered(data, 0, m))
+    }
+
+    /// The bytes it holds, and how many entries one code is looked for among.
+    pub fn weight(&self) -> (usize, usize) {
+        let ranges = self.codespace.len() + self.cids.len() + self.notdef.len();
+        let text: usize = self.bf.iter().map(|b| match &b.2 {
+            Dest::Base(u) => 2 * u.len(),
+            Dest::List(l) => l.iter().map(|s| s.len() + 40).sum(),
+        }).sum();
+        (16 * ranges + 56 * self.bf.len() + text, ranges + 4 * self.codespace.len() + self.bf.len())
+    }
+
+    fn read(mut lx: Lexer<'_>) -> CMap {
         let mut m = CMap::default();
-        let mut lx = Lexer::new(data);
         let mut prev: Option<Token<'_>> = None;
         let mut last_name: Option<Vec<u8>> = None;
         while let Some(t) = lx.next() {
+            // Every entry is an object's worth of memory.
+            if !lx.node(0) {
+                break;
+            }
             match &t {
                 Token::Name(n) => last_name = Some(n.clone()),
                 Token::Int(v) if prev.as_ref().is_some_and(|p| matches!(p, Token::Name(k) if k == b"WMode")) => {
@@ -103,7 +129,7 @@ impl CMap {
                     }
                 }
                 Token::Keyword(b"begincodespacerange") => {
-                    while let Some(lo) = take_str(&mut lx) {
+                    while let Some(lo) = take_str(&mut lx).filter(|_| lx.node(0)) {
                         let Some(hi) = take_str(&mut lx) else { break };
                         if let (Some((l, n)), Some((h, _))) = (code_of(&lo), code_of(&hi)) {
                             m.codespace.push((l, h, n));
@@ -112,7 +138,7 @@ impl CMap {
                 }
                 Token::Keyword(k @ (b"begincidrange" | b"beginnotdefrange")) => {
                     let notdef = *k == b"beginnotdefrange";
-                    while let Some(lo) = take_str(&mut lx) {
+                    while let Some(lo) = take_str(&mut lx).filter(|_| lx.node(0)) {
                         let (Some(hi), Some(cid)) = (take_str(&mut lx), take_int(&mut lx)) else { break };
                         if let (Some((l, _)), Some((h, _))) = (code_of(&lo), code_of(&hi)) {
                             if notdef { m.notdef.push((l, h, cid)) } else { m.cids.push((l, h, cid)) }
@@ -120,7 +146,7 @@ impl CMap {
                     }
                 }
                 Token::Keyword(b"begincidchar") => {
-                    while let Some(c) = take_str(&mut lx) {
+                    while let Some(c) = take_str(&mut lx).filter(|_| lx.node(0)) {
                         let Some(cid) = take_int(&mut lx) else { break };
                         if let Some((l, _)) = code_of(&c) {
                             m.cids.push((l, l, cid));
@@ -128,7 +154,7 @@ impl CMap {
                     }
                 }
                 Token::Keyword(b"beginbfchar") => {
-                    while let Some(c) = take_str(&mut lx) {
+                    while let Some(c) = take_str(&mut lx).filter(|c| lx.node(c.len())) {
                         let Some(dst) = lx.next() else { break };
                         let Some((l, _)) = code_of(&c) else { continue };
                         match dst {
@@ -144,14 +170,14 @@ impl CMap {
                     }
                 }
                 Token::Keyword(b"beginbfrange") => {
-                    while let Some(lo) = take_str(&mut lx) {
+                    while let Some(lo) = take_str(&mut lx).filter(|_| lx.node(0)) {
                         let Some(hi) = take_str(&mut lx) else { break };
                         let (Some((l, _)), Some((h, _))) = (code_of(&lo), code_of(&hi)) else { continue };
                         match lx.next() {
                             Some(Token::Str(d)) => m.bf.push((l, h, Dest::Base(utf16(&d)))),
                             Some(Token::ArrayOpen) => {
                                 let mut list = Vec::new();
-                                while let Some(d) = take_str(&mut lx) {
+                                while let Some(d) = take_str(&mut lx).filter(|d| lx.node(d.len())) {
                                     list.push(utf16_string(&utf16(&d)));
                                 }
                                 if matches!(lx.peek(), Some(Token::ArrayClose)) {
@@ -220,7 +246,7 @@ impl CMap {
     /// The CID of `code` (the last matching range wins, as later definitions override); notdef ranges, else 0.
     pub fn cid(&self, code: u32) -> u32 {
         if let Some(&(lo, _, c)) = self.cids.iter().rev().find(|r| r.0 <= code && code <= r.1) {
-            return c + (code - lo);
+            return c.wrapping_add(code - lo);
         }
         self.notdef.iter().rev().find(|r| r.0 <= code && code <= r.1).map(|r| r.2).unwrap_or(0)
     }

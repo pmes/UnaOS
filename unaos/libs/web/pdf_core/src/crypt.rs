@@ -409,6 +409,12 @@ impl Handler {
     }
 }
 
+/// DOCSIZE (SR10655), in work units: an object's key and schedule, each string's again, and a byte decrypted. The key
+/// derivations have no count of the file's choosing: Algorithm 2 is 50 rounds, and Algorithm 2.B ends by round 287.
+pub const OBJECT_WORK: u64 = 2000;
+pub const STRING_WORK: u64 = 2000;
+pub const BYTE_WORK: u64 = 40;
+
 /// Algorithm 2 step a: the first 32 bytes of the password, completed from [`PAD`].
 pub fn pad_password(password: &[u8]) -> [u8; 32] {
     let mut out = PAD;
@@ -449,7 +455,8 @@ fn aes_cbc_open(key: &[u8], data: Vec<u8>) -> Vec<u8> {
     let Ok(aes) = Aes::new(key) else { return data };
     let mut iv = [0u8; 16];
     iv.copy_from_slice(&data[..16]);
-    let mut body = data[16..].to_vec();
+    let mut body = data;
+    body.drain(..16);
     body.truncate(body.len() - body.len() % 16);
     if cbc::decrypt(&aes, &iv, &mut body).is_err() {
         return Vec::new();

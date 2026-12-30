@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use svg_core::geom::Transform;
 
 use super::form::{FieldKind, inherited, kind_of};
-use crate::content::ops;
+use crate::content::each_in;
 use crate::doc::{Document, Page};
 use crate::object::{Dict, Object, Stream, text_string};
 
@@ -47,27 +47,22 @@ fn matrix_of(doc: &Document, o: Option<&Object>) -> Option<Transform> {
 
 /// What a screen view paints after the page's content, in /Annots order: each visible annotation's normal appearance
 /// (a widget of a field without one: the generated appearance) with its §12.5.5 placement A.
-pub fn painted(page: &Page, doc: &Document) -> Vec<(Transform, Stream)> {
-    let mut out = Vec::new();
-    for a in page.annots_with(doc, &[]) {
+///
+/// One at a time: a page's annotations may all name one large appearance, and only the one being painted is held.
+pub fn painted<'d>(page: &Page, doc: &'d Document) -> impl Iterator<Item = (Transform, Stream)> + use<'d> {
+    super::each(page, doc).filter_map(|a| {
         if !a.visible() {
-            continue;
+            return None;
         }
         let s = match a.appearance {
             Some(s) => s,
-            None if a.subtype == b"Widget" && a.field.is_some() => match generate(doc, &a.dict) {
-                Some(s) => s,
-                None => continue,
-            },
-            None => continue,
+            None if a.subtype == b"Widget" && a.field.is_some() => generate(doc, &a.dict)?,
+            None => return None,
         };
-        let Some(bbox) = doc.rect(s.dict.get(b"BBox")) else { continue };
+        let bbox = doc.rect(s.dict.get(b"BBox"))?;
         let m = matrix_of(doc, s.dict.get(b"Matrix")).unwrap_or(Transform::IDENTITY);
-        if let Some(t) = placement(a.rect, bbox, m) {
-            out.push((t, s));
-        }
-    }
-    out
+        placement(a.rect, bbox, m).map(|t| (t, s))
+    })
 }
 
 /// The default appearance string's parts (§12.7.3.3): the font resource name, the size (0 = auto) and the colour
@@ -78,9 +73,9 @@ struct Da {
     colour: (Vec<f64>, Vec<u8>),
 }
 
-fn parse_da(b: &[u8]) -> Da {
+fn parse_da(b: &[u8], doc: &Document) -> Da {
     let mut da = Da { font: b"Helv".to_vec(), size: 0.0, colour: (alloc::vec![0.0], b"g".to_vec()) };
-    for op in ops(b) {
+    for op in each_in(b, doc.meter()) {
         match op.operator.as_slice() {
             b"Tf" => {
                 if let Some(n) = op.operands.first().and_then(Object::as_name) {
@@ -120,13 +115,21 @@ fn colour_op(c: &(Vec<f64>, Vec<u8>), stroke: bool) -> String {
 /// The bytes a value shows: a text string's own bytes (a UTF-16 or UTF-8 one mapped to Latin-1, `?` past it); a
 /// choice's first value; a name's bytes.
 fn value_bytes(doc: &Document, v: &Object) -> Vec<u8> {
+    let mut v = v;
+    let mut held;
+    // A choice's first value may itself be a list (a list may even hold itself): so many steps down, and no more.
+    for _ in 0..crate::MAX_DEPTH {
+        let Object::Array(a) = v else { break };
+        let Some(first) = a.first() else { return Vec::new() };
+        held = doc.get(first);
+        v = &held;
+    }
     match v {
         Object::String(s) if s.starts_with(&[0xFE, 0xFF]) || s.starts_with(&[0xEF, 0xBB, 0xBF]) => {
             text_string(s).chars().map(|c| if (c as u32) < 256 { c as u32 as u8 } else { b'?' }).collect()
         }
         Object::String(s) => s.clone(),
         Object::Name(nm) => nm.clone(),
-        Object::Array(a) => a.first().map(|o| value_bytes(doc, &doc.get(o))).unwrap_or_default(),
         _ => Vec::new(),
     }
 }
@@ -168,6 +171,7 @@ fn helvetica() -> Object {
 /// a stroked path) or a radio button's dot when its state is not /Off, an empty stream when it is. `None` for other
 /// kinds or an empty /Rect. /BBox [0 0 w h], so its placement is a translation onto /Rect.
 pub fn generate(doc: &Document, w: &Dict) -> Option<Stream> {
+    let _turn = doc.turn();
     let r = doc.rect(w.get(b"Rect"))?;
     let (wd, ht) = (r[2] - r[0], r[3] - r[1]);
     if !(wd > 0.0 && ht > 0.0) {
@@ -181,7 +185,7 @@ pub fn generate(doc: &Document, w: &Dict) -> Option<Stream> {
         .or_else(|| acro.get(b"DA").map(|o| doc.get(o)))
         .and_then(|o| o.as_str().map(<[u8]>::to_vec))
         .unwrap_or_else(|| b"/Helv 0 Tf 0 g".to_vec());
-    let da = parse_da(&da_bytes);
+    let da = parse_da(&da_bytes, doc);
     let mut body: Vec<u8> = Vec::new();
     let mut resources = Dict::new();
     match kind {

@@ -7,9 +7,10 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
+use crate::budget::{Budget, ENTRY_BYTES, Meter, cost};
 use crate::filters;
 use crate::lexer::{Lexer, Token, find, is_delim, is_white, rfind};
-use crate::object::{Dict, Object, parse_indirect, parse_object};
+use crate::object::{Dict, Object, parse_indirect_in, parse_object};
 use crate::{Error, MAX_OBJECTS};
 
 /// Where one object lives.
@@ -69,6 +70,16 @@ const MAX_SECTIONS: usize = 4096;
 /// merged map keeps its newer entry. A broken newest section is an error (the caller reconstructs); a broken older
 /// section ends the chain.
 pub fn load(buf: &[u8]) -> Result<Loaded, Error> {
+    load_in(buf, &Meter::owned(Budget::DEFAULT.read), Budget::DEFAULT.stream)
+}
+
+/// `n` more entries were read into a map of `len` beside one of `beside`.
+fn entries_fit(m: &Meter, len: usize, beside: usize) -> bool {
+    m.room((len + beside).saturating_mul(ENTRY_BYTES)) && m.spend(cost::RESOLVE)
+}
+
+/// [`load`], paid for by `m`; no xref stream decodes to more than `most` bytes.
+pub fn load_in(buf: &[u8], m: &Meter, most: usize) -> Result<Loaded, Error> {
     let start = find_startxref(buf).ok_or(Error::Syntax("no startxref", buf.len()))?;
     let mut entries = BTreeMap::new();
     let mut trailer = Dict::new();
@@ -80,15 +91,15 @@ pub fn load(buf: &[u8]) -> Result<Loaded, Error> {
         if !visited.insert(off) || visited.len() > MAX_SECTIONS {
             break;
         }
-        let (mut map, tr, is_stream) = match section(buf, off) {
+        let (mut map, tr, is_stream) = match section(buf, off, m, most, entries.len()) {
             Ok(s) => s,
-            Err(e) if first => return Err(e),
+            Err(e) if first || m.spent() => return Err(e),
             Err(_) => break,
         };
         // §7.5.8.4 hybrid file: the hidden xref stream supplies what the table leaves free.
         if let Some(x) = tr.int(b"XRefStm") {
             if x >= 0 && visited.insert(x as usize) {
-                if let Ok((hidden, _, _)) = section(buf, x as usize) {
+                if let Ok((hidden, _, _)) = section(buf, x as usize, m, most, entries.len() + map.len()) {
                     for (num, e) in hidden {
                         match map.get(&num) {
                             None | Some(XrefEntry::Free) => {
@@ -100,10 +111,11 @@ pub fn load(buf: &[u8]) -> Result<Loaded, Error> {
                 }
             }
         }
+        let paid = m.spend_n(map.len(), cost::NODE) && m.spend_n(tr.len() * (trailer.len() + 1), cost::KEY);
         for (num, e) in map {
             entries.entry(num).or_insert(e);
         }
-        if entries.len() > MAX_OBJECTS {
+        if !paid || entries.len() > MAX_OBJECTS {
             return Err(Error::TooLarge);
         }
         if first {
@@ -124,29 +136,32 @@ pub fn load(buf: &[u8]) -> Result<Loaded, Error> {
 type Section = (BTreeMap<u32, XrefEntry>, Dict, bool);
 
 /// One section at `off`: a classic table and its trailer, or an xref stream and its dictionary.
-fn section(buf: &[u8], off: usize) -> Result<Section, Error> {
+fn section(buf: &[u8], off: usize, m: &Meter, most: usize, beside: usize) -> Result<Section, Error> {
     if off >= buf.len() {
         return Err(Error::Syntax("xref offset past the end", off));
     }
-    let mut lx = Lexer::at(buf, off);
+    let mut lx = Lexer::metered(buf, off, m);
     lx.skip_ws();
+    if !m.spend_n(lx.pos - off, cost::BYTE) {
+        return Err(Error::TooLarge);
+    }
     if buf[lx.pos..].starts_with(b"xref") {
         lx.pos += 4;
-        let (map, tr) = table(&mut lx)?;
+        let (map, tr) = table(&mut lx, m, beside)?;
         return Ok((map, tr, false));
     }
-    let (_, obj) = parse_indirect(buf, lx.pos, &mut |_| None)?;
+    let (_, obj) = parse_indirect_in(buf, lx.pos, &mut |_| None, m)?;
     let Object::Stream(s) = obj else { return Err(Error::Syntax("startxref names neither xref nor a stream", off)) };
     if s.dict.name(b"Type") != Some(&b"XRef"[..]) {
         return Err(Error::Syntax("xref stream without /Type /XRef", off));
     }
-    let map = stream_entries(&s)?;
+    let map = stream_entries(&s, m, most, beside)?;
     Ok((map, s.dict, true))
 }
 
 /// §7.5.4: subsections `start count`, then `count` entries `offset gen n|f`. Read as tokens, so 19- and 21-byte
 /// rows (a wrong end-of-line) read like 20-byte ones.
-fn table(lx: &mut Lexer<'_>) -> Result<(BTreeMap<u32, XrefEntry>, Dict), Error> {
+fn table(lx: &mut Lexer<'_>, m: &Meter, beside: usize) -> Result<(BTreeMap<u32, XrefEntry>, Dict), Error> {
     let mut map = BTreeMap::new();
     loop {
         let at = lx.pos;
@@ -162,12 +177,15 @@ fn table(lx: &mut Lexer<'_>) -> Result<(BTreeMap<u32, XrefEntry>, Dict), Error> 
                 }
                 for i in 0..count {
                     let row = lx.pos;
+                    if i % 256 == 0 && !entries_fit(m, map.len(), beside) {
+                        return Err(Error::TooLarge);
+                    }
                     let (Some(Token::Int(o)), Some(Token::Int(g)), Some(Token::Keyword(k))) =
                         (lx.next(), lx.next(), lx.next())
                     else {
                         return Err(Error::Syntax("xref row", row));
                     };
-                    let num = start + i;
+                    let num = start.saturating_add(i);
                     if num > u32::MAX as i64 {
                         break;
                     }
@@ -188,8 +206,10 @@ fn table(lx: &mut Lexer<'_>) -> Result<(BTreeMap<u32, XrefEntry>, Dict), Error> 
 }
 
 /// §7.5.8.2-3: the rows of an xref stream (/W field widths, /Index subsections).
-fn stream_entries(s: &crate::object::Stream) -> Result<BTreeMap<u32, XrefEntry>, Error> {
-    let data = filters::decode(s, &|o| o.clone())?.data;
+fn stream_entries(s: &crate::object::Stream, m: &Meter, most: usize, beside: usize) -> Result<BTreeMap<u32, XrefEntry>, Error> {
+    let data = filters::decode_in(s, &|o| o.clone(), most, m)?.data;
+    // Its bytes are held while the entries are made from them.
+    let beside = beside + data.len() / ENTRY_BYTES;
     let w: Vec<usize> = s
         .dict
         .get(b"W")
@@ -217,12 +237,15 @@ fn stream_entries(s: &crate::object::Stream) -> Result<BTreeMap<u32, XrefEntry>,
             if pos + width > data.len() {
                 return Ok(map);
             }
+            if i % 64 == 0 && !(entries_fit(m, map.len(), beside) && m.spend(64 * cost::NODE)) {
+                return Err(Error::TooLarge);
+            }
             let row = &data[pos..pos + width];
             pos += width;
             let t = if w[0] == 0 { 1 } else { field(row, 0, w[0]) };
             let f2 = field(row, w[0], w[1]);
             let f3 = field(row, w[0] + w[1], w[2]);
-            let num = start + i;
+            let num = start.saturating_add(i);
             if num > u32::MAX as i64 {
                 break;
             }
@@ -243,14 +266,27 @@ fn stream_entries(s: &crate::object::Stream) -> Result<BTreeMap<u32, XrefEntry>,
 /// `trailer` dictionary merged (a later key wins). Object streams and a trailer-less file's catalog are found by
 /// the document, which can resolve objects.
 pub fn reconstruct(buf: &[u8]) -> (BTreeMap<u32, XrefEntry>, Dict) {
+    reconstruct_in(buf, &Meter::owned(Budget::DEFAULT.read))
+}
+
+/// How many times over the file's length its `trailer` dictionaries may be read. Each word is read on from where it
+/// stands, so in a file of nothing but unclosed trailers every one of them runs to the end.
+const TRAILER_PASSES: usize = 8;
+
+/// [`reconstruct`], paid for by `m`: where that runs out, what was found so far.
+pub fn reconstruct_in(buf: &[u8], m: &Meter) -> (BTreeMap<u32, XrefEntry>, Dict) {
     let mut entries = BTreeMap::new();
     let mut i = 0;
     while let Some(p) = find(buf, b"obj", i) {
+        if !m.spend_n(p + 3 - i, cost::FIND) {
+            break;
+        }
         i = p + 3;
         let after_ok = buf.get(p + 3).is_none_or(|&b| is_white(b) || is_delim(b));
         if !after_ok || p == 0 || !is_white(buf[p - 1]) {
             continue;
         }
+        // White space is walked back over from this word to the one before it, never past that.
         let mut j = p;
         while j > 0 && is_white(buf[j - 1]) {
             j -= 1;
@@ -281,16 +317,34 @@ pub fn reconstruct(buf: &[u8]) -> (BTreeMap<u32, XrefEntry>, Dict) {
             continue;
         }
         entries.insert(num as u32, XrefEntry::InFile { offset: ns, generation: generation as u16 });
-        if entries.len() > MAX_OBJECTS {
+        if entries.len() > MAX_OBJECTS || !entries_fit(m, entries.len(), 0) {
             break;
         }
     }
     let mut trailer = Dict::new();
     let mut t = 0;
+    let mut again = buf.len().saturating_mul(TRAILER_PASSES);
     while let Some(p) = find(buf, b"trailer", t) {
+        if !m.spend_n(p + 7 - t, cost::FIND) {
+            break;
+        }
         t = p + 7;
-        let mut lx = Lexer::at(buf, t);
-        if let Ok(Object::Dict(d)) = parse_object(&mut lx, 0) {
+        let mut lx = Lexer::metered(buf, t, m);
+        let d = parse_object(&mut lx, 0);
+        // A dictionary cut off where the work ran out is not the file's.
+        if m.spent() {
+            break;
+        }
+        // The next word is looked for from here again (a closed string may have run over it) while the passes last,
+        // then from where this one ended.
+        match again.checked_sub(lx.pos - t) {
+            Some(left) => again = left,
+            None => t = lx.pos,
+        }
+        if let Ok(Object::Dict(d)) = d {
+            if !m.spend_n(d.len() * (trailer.len() + 1), cost::KEY) {
+                break;
+            }
             for (k, v) in d.0 {
                 trailer.insert(k, v);
             }

@@ -99,11 +99,24 @@ impl Annot {
     pub fn visible(&self) -> bool {
         self.flags & (flags::HIDDEN | flags::NO_VIEW) == 0
     }
+
+    /// The bytes it holds.
+    fn bytes(&self) -> usize {
+        let look = self.appearance.as_ref().map_or(0, |s| s.data.len() + s.dict.weight().held());
+        let link = match &self.link {
+            Some(LinkAction::Uri(u)) => u.len(),
+            Some(LinkAction::Named(n)) => n.len(),
+            _ => 0,
+        };
+        let text = self.contents.as_ref().map_or(0, String::len) + self.field.as_ref().map_or(0, |f| f.name.len());
+        core::mem::size_of::<Annot>() + self.dict.weight().held() + self.subtype.len() + look + link + text
+    }
 }
 
 impl Page {
     /// The page's annotations in /Annots order (destinations resolved against `doc.pages()`, listed once).
     pub fn annots(&self, doc: &Document) -> Vec<Annot> {
+        let _turn = doc.turn();
         let refs: Vec<Option<Ref>> = doc.pages().map(|p| p.iter().map(|p| p.obj).collect()).unwrap_or_default();
         self.annots_with(doc, &refs)
     }
@@ -111,15 +124,32 @@ impl Page {
     /// The same with the document's page references already listed (`Document::pages`' `obj`s in order); an empty
     /// list resolves no destination (the renderer's call: painting needs none).
     pub fn annots_with(&self, doc: &Document, page_refs: &[Option<Ref>]) -> Vec<Annot> {
+        let _turn = doc.turn();
         let list = doc.get(&self.annots);
         let mut out = Vec::new();
         for o in list.as_array().unwrap_or(&[]).iter().take(MAX_ANNOTS) {
             if let Object::Dict(d) = doc.get(o) {
-                out.push(read(doc, o.as_ref(), d, page_refs));
+                let a = read(doc, o.as_ref(), d, page_refs);
+                if !doc.give(a.bytes()) {
+                    break;
+                }
+                out.push(a);
             }
         }
         out
     }
+}
+
+/// The page's annotations one at a time, no destination resolved.
+pub(crate) fn each<'d>(page: &Page, doc: &'d Document) -> impl Iterator<Item = Annot> + use<'d> {
+    let list = match doc.get(&page.annots) {
+        Object::Array(a) => a,
+        _ => Vec::new(),
+    };
+    list.into_iter().take(MAX_ANNOTS).filter_map(move |o| match doc.get(&o) {
+        Object::Dict(d) => Some(read(doc, o.as_ref(), d, &[])),
+        _ => None,
+    })
 }
 
 fn read(doc: &Document, obj: Option<Ref>, d: Dict, page_refs: &[Option<Ref>]) -> Annot {

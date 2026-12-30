@@ -18,6 +18,7 @@ use alloc::vec::Vec;
 
 use pixel_core::inflate::{self, ByteSource, InflateError, Sink};
 
+use crate::budget::{Budget, Meter, cost};
 use crate::object::{Dict, Object, Stream};
 use crate::{Error, MAX_DECODED};
 
@@ -37,12 +38,27 @@ pub struct Decoded {
     pub image_parms: Option<Dict>,
 }
 
+/// The longest /Filter chain undone. Each stage may hand the next a whole stream.
+pub const MAX_STAGES: usize = 16;
+
 /// Undo a stream's /Filter chain. `resolve` dereferences an indirect /Filter, /DecodeParms or parameter value.
 pub fn decode(stream: &Stream, resolve: &dyn Fn(&Object) -> Object) -> Result<Decoded, Error> {
+    decode_in(stream, resolve, Budget::DEFAULT.stream, &Meter::owned(Budget::DEFAULT.read))
+}
+
+/// [`decode`], no stage of it producing more than `most` bytes.
+pub fn decode_within(stream: &Stream, resolve: &dyn Fn(&Object) -> Object, most: usize) -> Result<Decoded, Error> {
+    decode_in(stream, resolve, most, &Meter::owned(Budget::DEFAULT.read))
+}
+
+/// [`decode_within`], paid for by `m` (DOCSIZE SR10655): a stage that runs past `most`, past the memory or past the
+/// work is [`Error::TooLarge`], and nothing of it is kept.
+pub fn decode_in(stream: &Stream, resolve: &dyn Fn(&Object) -> Object, most: usize, m: &Meter) -> Result<Decoded, Error> {
     let filter = resolve(stream.dict.get(b"Filter").unwrap_or(&Object::Null));
     let parms = resolve(stream.dict.get(b"DecodeParms").unwrap_or(&Object::Null));
     let names: Vec<Vec<u8>> = match &filter {
         Object::Name(n) => vec![n.clone()],
+        Object::Array(a) if a.len() > MAX_STAGES => return Err(Error::TooLarge),
         Object::Array(a) => a.iter().filter_map(|o| resolve(o).as_name().map(|n| n.to_vec())).collect(),
         _ => Vec::new(),
     };
@@ -53,41 +69,124 @@ pub fn decode(stream: &Stream, resolve: &dyn Fn(&Object) -> Object) -> Result<De
             _ => None,
         };
         p.and_then(|p| p.as_dict().cloned()).map(|d| {
+            // Only the parameters a filter here reads: a dictionary may name a million others.
             let mut out = Dict::new();
-            for (k, v) in d.iter() {
+            for (k, v) in d.iter().filter(|(k, _)| PARMS.contains(k)) {
                 out.insert(k.to_vec(), resolve(v));
             }
             out
         })
     };
-    let mut cur = stream.data.clone();
+    let first: &[u8] = &stream.data;
+    // `None`: still the stream's own bytes, not copied yet.
+    let mut held: Option<Vec<u8>> = None;
+    let own = |held: Option<Vec<u8>>| match held {
+        Some(v) => Ok(v),
+        None => copied(first, m),
+    };
     for (i, name) in names.iter().enumerate() {
         let parm = parm_of(i);
-        cur = match name.as_slice() {
-            b"FlateDecode" | b"Fl" => predict_with(flate(&cur)?, parm.as_ref())?,
+        let cur: &[u8] = held.as_deref().unwrap_or(first);
+        let beside = held.as_ref().map_or(0, Vec::len);
+        if !m.spend(cost::STAGE + cur.len() as u64 * cost::IN) {
+            return Err(Error::TooLarge);
+        }
+        let mut out = Out { v: Vec::new(), most, beside, m };
+        let next = match name.as_slice() {
+            b"FlateDecode" | b"Fl" => predict_with(flate_in(cur, out)?, parm.as_ref(), m, beside)?,
             b"LZWDecode" | b"LZW" => {
                 let early = parm.as_ref().and_then(|p| p.int(b"EarlyChange")).unwrap_or(1) != 0;
-                predict_with(lzw(&cur, early)?, parm.as_ref())?
+                lzw_in(cur, early, &mut out)?;
+                predict_with(out.v, parm.as_ref(), m, beside)?
             }
-            b"ASCIIHexDecode" | b"AHx" => ascii_hex(&cur)?,
-            b"ASCII85Decode" | b"A85" => ascii85(&cur)?,
-            b"RunLengthDecode" | b"RL" => run_length(&cur)?,
+            b"ASCIIHexDecode" | b"AHx" => {
+                hex_in(cur, &mut out)?;
+                out.v
+            }
+            b"ASCII85Decode" | b"A85" => {
+                a85_in(cur, &mut out)?;
+                out.v
+            }
+            b"RunLengthDecode" | b"RL" => {
+                run_in(cur, &mut out)?;
+                out.v
+            }
             b"DCTDecode" | b"DCT" | b"JPXDecode" | b"CCITTFaxDecode" | b"CCF" | b"JBIG2Decode" => {
                 let full: &[u8] = match name.as_slice() {
                     b"DCT" => b"DCTDecode",
                     b"CCF" => b"CCITTFaxDecode",
                     n => n,
                 };
-                return Ok(Decoded { data: cur, image_filter: Some(full.to_vec()), image_parms: parm });
+                return Ok(Decoded { data: own(held)?, image_filter: Some(full.to_vec()), image_parms: parm });
             }
-            b"Crypt" => cur, // PDFCRYPT (SR315): the security handler decrypted this stream on resolve (crypt.rs)
+            b"Crypt" => own(held)?, // PDFCRYPT (SR315): the security handler decrypted this stream on resolve (crypt.rs)
             _ => return Err(Error::Unsupported("stream filter")),
         };
-        if cur.len() > MAX_DECODED {
+        held = Some(next);
+    }
+    Ok(Decoded { data: own(held)?, image_filter: None, image_parms: None })
+}
+
+/// The /DecodeParms entries read by any filter here.
+const PARMS: [&[u8]; 14] = [
+    b"Predictor", b"Colors", b"BitsPerComponent", b"Columns", b"EarlyChange", b"K", b"Rows", b"BlackIs1",
+    b"EncodedByteAlign", b"EndOfLine", b"EndOfBlock", b"DamagedRowsBeforeError", b"JBIG2Globals", b"ColorTransform",
+];
+
+fn copied(b: &[u8], m: &Meter) -> Result<Vec<u8>, Error> {
+    let mut v = Vec::new();
+    if !m.spend(b.len() as u64 / 8) || !m.grow(&mut v, b.len()) {
+        return Err(Error::TooLarge);
+    }
+    v.extend_from_slice(b);
+    Ok(v)
+}
+
+/// One stage's output: never longer than `most`, grown within the memory left beside its input, and paid for as it
+/// grows (each time the buffer is full), so a bomb stops where the budget does.
+struct Out<'m> {
+    v: Vec<u8>,
+    most: usize,
+    beside: usize,
+    m: &'m Meter,
+}
+
+impl Out<'_> {
+    /// `n` more bytes may be pushed.
+    fn room(&mut self, n: usize) -> Result<(), Error> {
+        if self.v.capacity() - self.v.len() >= n {
+            return Ok(());
+        }
+        let had = self.v.capacity();
+        let ok = n <= self.most.saturating_sub(self.v.len())
+            && self.m.grow_beside(&mut self.v, n, self.beside)
+            && self.m.spend((self.v.capacity() - had) as u64 * cost::OUT / 2);
+        if ok { Ok(()) } else { Err(Error::TooLarge) }
+    }
+    fn put(&mut self, b: u8) -> Result<(), Error> {
+        self.room(1)?;
+        if self.v.len() >= self.most {
             return Err(Error::TooLarge);
         }
+        self.v.push(b);
+        Ok(())
     }
-    Ok(Decoded { data: cur, image_filter: None, image_parms: None })
+    fn all(&mut self, b: &[u8]) -> Result<(), Error> {
+        self.room(b.len())?;
+        if b.len() > self.most.saturating_sub(self.v.len()) {
+            return Err(Error::TooLarge);
+        }
+        self.v.extend_from_slice(b);
+        Ok(())
+    }
+}
+
+/// A single filter on its own, under the default budget.
+fn alone(f: impl FnOnce(&mut Out<'_>) -> Result<(), Error>) -> Result<Vec<u8>, Error> {
+    let m = Meter::owned(Budget::DEFAULT.read);
+    let mut out = Out { v: Vec::new(), most: MAX_DECODED, beside: 0, m: &m };
+    f(&mut out)?;
+    Ok(out.v)
 }
 
 struct SliceSrc<'a> {
@@ -105,17 +204,9 @@ impl ByteSource for SliceSrc<'_> {
     }
 }
 
-struct CapSink<'a> {
-    out: &'a mut Vec<u8>,
-}
-
-impl Sink for CapSink<'_> {
+impl Sink for Out<'_> {
     fn push(&mut self, byte: u8) -> Result<(), ()> {
-        if self.out.len() >= MAX_DECODED {
-            return Err(());
-        }
-        self.out.push(byte);
-        Ok(())
+        self.put(byte).map_err(|_| ())
     }
 }
 
@@ -131,17 +222,21 @@ fn settle(r: Result<(), InflateError>, out: Vec<u8>) -> Result<Vec<u8>, Error> {
 
 /// FlateDecode without predictor: zlib (RFC 1950), or a bare DEFLATE stream when the zlib header is refused.
 pub fn flate(data: &[u8]) -> Result<Vec<u8>, Error> {
-    let mut out = Vec::new();
-    let r = inflate::zlib_inflate(&mut SliceSrc { b: data, i: 0 }, &mut CapSink { out: &mut out }).map(|_| ());
-    if r == Err(InflateError::BadZlibHeader) {
-        let mut raw = Vec::new();
-        let r = inflate::inflate_raw(&mut SliceSrc { b: data, i: 0 }, &mut CapSink { out: &mut raw }).map(|_| ());
-        return settle(r, raw);
-    }
-    settle(r, out)
+    let m = Meter::owned(Budget::DEFAULT.read);
+    flate_in(data, Out { v: Vec::new(), most: MAX_DECODED, beside: 0, m: &m })
 }
 
-fn predict_with(data: Vec<u8>, parm: Option<&Dict>) -> Result<Vec<u8>, Error> {
+fn flate_in(data: &[u8], mut out: Out<'_>) -> Result<Vec<u8>, Error> {
+    let r = inflate::zlib_inflate(&mut SliceSrc { b: data, i: 0 }, &mut out).map(|_| ());
+    if r == Err(InflateError::BadZlibHeader) {
+        out.v.clear();
+        let r = inflate::inflate_raw(&mut SliceSrc { b: data, i: 0 }, &mut out).map(|_| ());
+        return settle(r, out.v);
+    }
+    settle(r, out.v)
+}
+
+fn predict_with(data: Vec<u8>, parm: Option<&Dict>, m: &Meter, beside: usize) -> Result<Vec<u8>, Error> {
     let Some(p) = parm else { return Ok(data) };
     let predictor = p.int(b"Predictor").unwrap_or(1);
     if predictor <= 1 {
@@ -153,22 +248,29 @@ fn predict_with(data: Vec<u8>, parm: Option<&Dict>) -> Result<Vec<u8>, Error> {
     if !(1..=32).contains(&colors) || !matches!(bpc, 1 | 2 | 4 | 8 | 16) || !(1..=1 << 24).contains(&columns) {
         return Err(Error::Syntax("predictor parameters", 0));
     }
-    predict(&data, predictor, colors as usize, bpc as usize, columns as usize)
+    // In place: no second copy.
+    if !m.room(data.len() + beside) || !m.spend_n(data.len(), cost::BYTE * 4) {
+        return Err(Error::TooLarge);
+    }
+    undo(data, predictor, colors as usize, bpc as usize, columns as usize)
 }
 
 /// §7.4.4.4: undo predictor `predictor` (1 none, 2 TIFF, 10-15 PNG with a per-row filter-type byte).
 pub fn predict(data: &[u8], predictor: i64, colors: usize, bpc: usize, columns: usize) -> Result<Vec<u8>, Error> {
-    let row = (colors * bpc * columns).div_ceil(8);
+    undo(data.to_vec(), predictor, colors, bpc, columns)
+}
+
+fn undo(data: Vec<u8>, predictor: i64, colors: usize, bpc: usize, columns: usize) -> Result<Vec<u8>, Error> {
+    let row = colors.checked_mul(bpc).and_then(|v| v.checked_mul(columns)).ok_or(Error::TooLarge)?.div_ceil(8);
     match predictor {
-        1 => Ok(data.to_vec()),
+        1 => Ok(data),
         2 => Ok(tiff(data, row, colors, bpc)),
         10..=15 => png(data, row, (colors * bpc).div_ceil(8).max(1)),
         _ => Err(Error::Unsupported("predictor")),
     }
 }
 
-fn tiff(data: &[u8], row: usize, colors: usize, bpc: usize) -> Vec<u8> {
-    let mut out = data.to_vec();
+fn tiff(mut out: Vec<u8>, row: usize, colors: usize, bpc: usize) -> Vec<u8> {
     if row == 0 {
         return out;
     }
@@ -214,9 +316,8 @@ fn tiff(data: &[u8], row: usize, colors: usize, bpc: usize) -> Vec<u8> {
 /// PNG predictors 10-15 through pixel_core's ONE unfilter. PDF policy around it: an unknown filter type reads as None
 /// (remapped to 0 first), a short trailing row is unfiltered and kept (the shared fn's last-row rule), and the
 /// filter-type bytes are dropped from the output.
-fn png(data: &[u8], row: usize, bpp: usize) -> Result<Vec<u8>, Error> {
+fn png(mut buf: Vec<u8>, row: usize, bpp: usize) -> Result<Vec<u8>, Error> {
     let stride = row + 1;
-    let mut buf = data.to_vec();
     for i in (0..buf.len()).step_by(stride) {
         if buf[i] > 4 {
             buf[i] = 0;
@@ -237,6 +338,10 @@ fn png(data: &[u8], row: usize, bpp: usize) -> Result<Vec<u8>, Error> {
 /// §7.4.4.2 LZWDecode: MSB-first codes of 9 to 12 bits, 256 = clear, 257 = end of data. With `early` the code width
 /// grows one code early (the default /EarlyChange 1).
 pub fn lzw(data: &[u8], early: bool) -> Result<Vec<u8>, Error> {
+    alone(|o| lzw_in(data, early, o))
+}
+
+fn lzw_in(data: &[u8], early: bool, out: &mut Out<'_>) -> Result<(), Error> {
     #[derive(Clone, Copy)]
     struct E {
         prefix: u16,
@@ -249,13 +354,12 @@ pub fn lzw(data: &[u8], early: bool) -> Result<Vec<u8>, Error> {
     let mut table: Vec<E> = (0..258u32)
         .map(|i| E { prefix: NONE, byte: i as u8, first: i as u8, len: if i < 256 { 1 } else { 0 } })
         .collect();
-    let mut out: Vec<u8> = Vec::new();
     let (mut acc, mut nbits, mut pos) = (0u32, 0u32, 0usize);
     let mut width = 9u32;
     let mut prev: Option<u16> = None;
     loop {
         while nbits < width {
-            let Some(&b) = data.get(pos) else { return Ok(out) };
+            let Some(&b) = data.get(pos) else { return Ok(()) };
             pos += 1;
             acc = (acc << 8) | b as u32;
             nbits += 8;
@@ -289,11 +393,13 @@ pub fn lzw(data: &[u8], early: bool) -> Result<Vec<u8>, Error> {
             }
         }
         // Emit the sequence by walking its prefix chain backwards.
-        let start = out.len();
+        let start = out.v.len();
         let len = entry.len as usize;
-        if start + len > MAX_DECODED {
+        if len > out.most.saturating_sub(start) {
             return Err(Error::TooLarge);
         }
+        out.room(len)?;
+        let out = &mut out.v;
         out.resize(start + len, 0);
         let mut c = if code < next { code as u16 } else { (table.len() - 1) as u16 };
         for k in (0..len).rev() {
@@ -305,12 +411,15 @@ pub fn lzw(data: &[u8], early: bool) -> Result<Vec<u8>, Error> {
         let n = table.len() as u32 + e;
         width = if n >= 2048 { 12 } else if n >= 1024 { 11 } else if n >= 512 { 10 } else { 9 };
     }
-    Ok(out)
+    Ok(())
 }
 
 /// §7.4.2 ASCIIHexDecode: `>` ends the data, white space is skipped, an odd final digit is followed by a 0.
 pub fn ascii_hex(data: &[u8]) -> Result<Vec<u8>, Error> {
-    let mut out = Vec::with_capacity(data.len() / 2);
+    alone(|o| hex_in(data, o))
+}
+
+fn hex_in(data: &[u8], out: &mut Out<'_>) -> Result<(), Error> {
     let mut hi: Option<u8> = None;
     for (i, &c) in data.iter().enumerate() {
         let v = match c {
@@ -322,27 +431,30 @@ pub fn ascii_hex(data: &[u8]) -> Result<Vec<u8>, Error> {
             _ => return Err(Error::Syntax("ASCIIHexDecode digit", i)),
         };
         match hi.take() {
-            Some(h) => out.push(h << 4 | v),
+            Some(h) => out.put(h << 4 | v)?,
             None => hi = Some(v),
         }
     }
     if let Some(h) = hi {
-        out.push(h << 4);
+        out.put(h << 4)?;
     }
-    Ok(out)
+    Ok(())
 }
 
 /// §7.4.3 ASCII85Decode: `z` is four zero bytes, `~>` ends the data, a final partial group of n characters is n-1
 /// bytes. A leading `<~` is tolerated.
 pub fn ascii85(data: &[u8]) -> Result<Vec<u8>, Error> {
+    alone(|o| a85_in(data, o))
+}
+
+fn a85_in(data: &[u8], out: &mut Out<'_>) -> Result<(), Error> {
     let body = if data.starts_with(b"<~") { &data[2..] } else { data };
-    let mut out = Vec::with_capacity(body.len() * 4 / 5);
     let mut group = [0u8; 5];
     let mut n = 0usize;
     for (i, &c) in body.iter().enumerate() {
         match c {
             b'~' => break,
-            b'z' if n == 0 => out.extend_from_slice(&[0, 0, 0, 0]),
+            b'z' if n == 0 => out.all(&[0, 0, 0, 0])?,
             b'!'..=b'u' => {
                 group[n] = c - b'!';
                 n += 1;
@@ -351,7 +463,7 @@ pub fn ascii85(data: &[u8]) -> Result<Vec<u8>, Error> {
                     if v > u32::MAX as u64 {
                         return Err(Error::Syntax("ASCII85Decode group overflow", i));
                     }
-                    out.extend_from_slice(&(v as u32).to_be_bytes());
+                    out.all(&(v as u32).to_be_bytes())?;
                     n = 0;
                 }
             }
@@ -364,15 +476,18 @@ pub fn ascii85(data: &[u8]) -> Result<Vec<u8>, Error> {
             *slot = 84;
         }
         let v = group.iter().fold(0u64, |acc, &d| acc * 85 + d as u64).min(u32::MAX as u64);
-        out.extend_from_slice(&(v as u32).to_be_bytes()[..n - 1]);
+        out.all(&(v as u32).to_be_bytes()[..n - 1])?;
     }
-    Ok(out)
+    Ok(())
 }
 
 /// §7.4.5 RunLengthDecode: length byte 0-127 copies the next n+1 bytes, 129-255 repeats the next byte 257-n times,
 /// 128 ends the data.
 pub fn run_length(data: &[u8]) -> Result<Vec<u8>, Error> {
-    let mut out = Vec::new();
+    alone(|o| run_in(data, o))
+}
+
+fn run_in(data: &[u8], out: &mut Out<'_>) -> Result<(), Error> {
     let mut i = 0;
     while let Some(&l) = data.get(i) {
         i += 1;
@@ -382,18 +497,15 @@ pub fn run_length(data: &[u8]) -> Result<Vec<u8>, Error> {
         if l < 128 {
             let n = l as usize + 1;
             let end = (i + n).min(data.len());
-            out.extend_from_slice(&data[i..end]);
+            out.all(&data[i..end])?;
             i = end;
         } else {
             let Some(&b) = data.get(i) else { break };
             i += 1;
-            out.extend(core::iter::repeat_n(b, 257 - l as usize));
-        }
-        if out.len() > MAX_DECODED {
-            return Err(Error::TooLarge);
+            out.all(&[b; 128][..257 - l as usize])?;
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// CCITTFaxDecode and JBIG2Decode (PDFFAX SR331): `dec` stopped at one of them (its `image_filter`); its bytes become
@@ -401,6 +513,11 @@ pub fn run_length(data: &[u8]) -> Result<Vec<u8>, Error> {
 /// sense (§7.4.6-7.4.7: black is 0, or 1 under CCITT /BlackIs1 true). The /JBIG2Globals stream is undone by
 /// [`decode`] itself; `resolve` dereferences its entries.
 pub fn bilevel(dec: &Decoded, resolve: &dyn Fn(&Object) -> Object, w: usize, h: usize) -> Result<Vec<u8>, Error> {
+    bilevel_in(dec, resolve, w, h, &Meter::owned(Budget::DEFAULT.draw))
+}
+
+/// [`bilevel`], paid for by `m`. No more fax rows are read than the `h` the picture has.
+pub fn bilevel_in(dec: &Decoded, resolve: &dyn Fn(&Object) -> Object, w: usize, h: usize, m: &Meter) -> Result<Vec<u8>, Error> {
     let parms = dec.image_parms.as_ref();
     let int = |k: &[u8]| parms.and_then(|p| p.get(k)).map(resolve).and_then(|o| o.as_int());
     let flag = |k: &[u8], dflt: bool| match parms.and_then(|p| p.get(k)).map(resolve) {
@@ -412,29 +529,37 @@ pub fn bilevel(dec: &Decoded, resolve: &dyn Fn(&Object) -> Object, w: usize, h: 
             let p = ccitt::Params {
                 k: int(b"K").unwrap_or(0),
                 columns: int(b"Columns").filter(|&c| c > 0).map_or(1728, |c| c as usize),
-                rows: int(b"Rows").filter(|&r| r > 0).map_or(0, |r| r as usize),
+                rows: int(b"Rows").filter(|&r| r > 0).map_or(h, |r| (r as usize).min(h)),
                 black_is_1: flag(b"BlackIs1", false),
                 byte_align: flag(b"EncodedByteAlign", false),
                 end_of_line: flag(b"EndOfLine", false),
                 end_of_block: flag(b"EndOfBlock", true),
             };
-            (ccitt::decode(&dec.data, &p)?, p.columns, !p.black_is_1)
+            (ccitt::decode_in(&dec.data, &p, m)?, p.columns, !p.black_is_1)
         }
         Some(b"JBIG2Decode") => {
             let globals = match parms.and_then(|p| p.get(b"JBIG2Globals")).map(resolve) {
-                Some(Object::Stream(g)) => Some(decode(&g, resolve)?.data),
+                Some(Object::Stream(g)) => Some(decode_in(&g, resolve, m.spare(), m)?.data),
                 _ => None,
             };
-            let bm = jbig2::decode(&dec.data, globals.as_deref())?;
+            let bm = jbig2::decode_in(&dec.data, globals.as_deref(), m)?;
+            let n = bm.w.div_ceil(8) * bm.h;
+            if !m.room(bm.data.len() + n) || !m.spend_n(bm.data.len(), 2) {
+                return Err(Error::TooLarge);
+            }
             (bm.pack(true), bm.w, true)
         }
         _ => return Err(Error::Unsupported("image codec")),
     };
     let (src, dst) = (bw.div_ceil(8), w.div_ceil(8));
-    if dst.saturating_mul(h) > MAX_DECODED {
+    let n = dst.saturating_mul(h);
+    if n > MAX_DECODED || !m.room(n.saturating_add(bits.len())) || !m.spend_n(n, 8) {
         return Err(Error::TooLarge);
     }
-    let mut out = vec![if white { 0xFF } else { 0 }; dst * h];
+    let mut out = svg_core::budget::zeroed(n).ok_or(Error::TooLarge)?;
+    if white {
+        out.fill(0xFF);
+    }
     let have = if src == 0 { 0 } else { (bits.len() / src).min(h) };
     for y in 0..have {
         let from = &bits[y * src..(y + 1) * src];

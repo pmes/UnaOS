@@ -30,14 +30,16 @@
 //! * [`write`]: PDF-WRITE (SR325) — `Document::save` / [`write::Edit`] (full and incremental save, classic xref, saving
 //!   decrypts) and [`write::Builder`] / [`write::from_rgba`] (print to PDF), through pixel_core's compressor.
 //!
-//! Everything is bounded: nesting and reference chains by [`MAX_DEPTH`], object counts by [`MAX_OBJECTS`], every
-//! decoded stream by [`MAX_DECODED`], the page tree by [`MAX_PAGES`] and a visited set.
+//! Everything is bounded: the work and the memory of every call by a [`budget`] (DOCSIZE SR10655), and beside it nesting
+//! and reference chains by [`MAX_DEPTH`], object counts by [`MAX_OBJECTS`], every decoded stream by [`MAX_DECODED`],
+//! the page tree by [`MAX_PAGES`] and a visited set.
 
 #![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
+pub mod budget;
 pub mod content;
 pub mod doc;
 pub mod filters;
@@ -51,6 +53,7 @@ pub mod annots;
 pub mod write;
 pub mod sig;
 
+pub use budget::Budget;
 pub use doc::{Document, Info, OutlineItem, Page, XrefKind};
 pub use object::{Dict, Object, Ref, Stream};
 pub use annots::{Annot, Field, Form};
@@ -76,7 +79,7 @@ pub enum Error {
     Unsupported(&'static str),
     /// Nesting or a reference chain deeper than [`MAX_DEPTH`].
     Depth,
-    /// A count or a decoded size over its cap.
+    /// A count or a decoded size over its cap, or a call past its [`budget`].
     TooLarge,
     /// A reference cycle (an object that needs itself, a page tree that loops).
     Loop,

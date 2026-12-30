@@ -16,6 +16,7 @@ use svg_core::paint::{Shader, Spread, Stop, premul};
 use super::colour::ColourSpace;
 use super::function::Function;
 use super::state::refuse;
+use crate::budget::Meter;
 use crate::doc::Document;
 use crate::object::{Dict, Object};
 
@@ -37,7 +38,7 @@ fn nums(doc: &Document, d: &Dict, k: &[u8]) -> Option<Vec<f64>> {
 }
 
 /// A shading dictionary (or stream) under `space` (shading space -> device).
-pub fn shading(o: &Object, space: Transform, res: &Dict, doc: &Document, refused: &mut Vec<&'static str>) -> Option<Painted> {
+pub fn shading(o: &Object, space: Transform, res: &Dict, doc: &Document, m: &Meter, refused: &mut Vec<&'static str>) -> Option<Painted> {
     let o = doc.get(o);
     let d = match &o {
         Object::Dict(d) => d.clone(),
@@ -49,6 +50,11 @@ pub fn shading(o: &Object, space: Transform, res: &Dict, doc: &Document, refused
     let func = d.get(b"Function").and_then(|f| Function::parse(f, doc));
     let domain = nums(doc, &d, b"Domain").filter(|v| v.len() >= 2).unwrap_or_else(|| alloc::vec![0.0, 1.0]);
     let bbox = nums(doc, &d, b"BBox").filter(|b| b.len() == 4).map(|b| [b[0].min(b[2]), b[1].min(b[3]), b[0].max(b[2]), b[1].max(b[3])]);
+    // Every colour below is one evaluation of the function and one of the space: the stops, the two ends, or the average.
+    let each = cs.weight().1.saturating_add(func.as_ref().map_or(0, |f| f.weight().1));
+    if !m.spend_n(if matches!(ty, 2 | 3) { STOPS + 2 } else { 1 }, each) {
+        return None;
+    }
     let colour = |t: f64| -> [f32; 3] {
         match &func {
             Some(f) => cs.to_rgb(&f.eval(&[t])),
@@ -143,7 +149,7 @@ pub fn shading(o: &Object, space: Transform, res: &Dict, doc: &Document, refused
 
 /// A pattern used as a fill or stroke colour (§8.7.3): its shader in device space. `base` is the CTM at the start of
 /// the content stream the pattern is used in (the pattern matrix maps pattern space onto it).
-pub fn pattern(o: &Object, base: Transform, res: &Dict, doc: &Document, refused: &mut Vec<&'static str>) -> Option<Shader> {
+pub fn pattern(o: &Object, base: Transform, res: &Dict, doc: &Document, meter: &Meter, refused: &mut Vec<&'static str>) -> Option<Shader> {
     let o = doc.get(o);
     let d = match &o {
         Object::Dict(d) => d.clone(),
@@ -155,7 +161,7 @@ pub fn pattern(o: &Object, base: Transform, res: &Dict, doc: &Document, refused:
         .map(|m| Transform::new(m[0], m[1], m[2], m[3], m[4], m[5]))
         .unwrap_or(Transform::IDENTITY);
     match doc.get(d.get(b"PatternType")?).as_int()? {
-        2 => shading(d.get(b"Shading")?, base.then_pre(&m), res, doc, refused).map(|p| p.shader),
+        2 => shading(d.get(b"Shading")?, base.then_pre(&m), res, doc, meter, refused).map(|p| p.shader),
         1 => {
             refuse(refused, "tiling pattern");
             Some(Shader::Solid(REFUSED_GREY))

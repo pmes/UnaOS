@@ -8,6 +8,7 @@ use alloc::vec;
 
 use super::super::mq::MqDecoder;
 use super::{byte, region_info, Bitmap};
+use crate::budget::{Meter, cost};
 use crate::Error;
 
 /// The refinement decoding parameters (6.3.2): template, TPGRON and the AT pixels (RA1 on the bitmap being decoded,
@@ -34,13 +35,17 @@ pub(super) fn refine(
     dx: i64,
     dy: i64,
     g: &Refine,
+    m: &Meter,
 ) -> Result<Bitmap, Error> {
-    let mut bm = Bitmap::new(w, h, 0)?;
+    let mut bm = Bitmap::new(w, h, 0, m)?;
     let sltp = if g.template == 0 { 0x100 } else { 0x080 };
     let a1 = (g.at[0].0 as isize, g.at[0].1 as isize);
     let a2 = (g.at[1].0 as isize, g.at[1].1 as isize);
     let mut ltp = 0u8;
     for y in 0..h {
+        if !m.spend(cost::PIXEL + w as u64 * cost::PIXEL) {
+            return Err(Error::TooLarge);
+        }
         if g.tpgron {
             ltp ^= dec.decode(&mut cx[sltp]);
         }
@@ -98,12 +103,12 @@ pub(super) fn at_pixels(b: &[u8], i: usize) -> Result<[(i32, i32); 2], Error> {
 
 /// 7.4.7: a refinement region segment's bitmap, refining `reference` (the referred intermediate region, or the page's
 /// area under the region) with GRREFERENCEDX = GRREFERENCEDY = 0.
-pub(super) fn region(b: &[u8], reference: &Bitmap) -> Result<Bitmap, Error> {
+pub(super) fn region(b: &[u8], reference: &Bitmap, m: &Meter) -> Result<Bitmap, Error> {
     let (w, h, ..) = region_info(b)?;
     let f = byte(b, 17)?;
     let template = f & 1;
     let (at, i) = if template == 0 { (at_pixels(b, 18)?, 22) } else { ([(0, 0); 2], 18) };
     let mut dec = MqDecoder::new(b.get(i..).unwrap_or(&[]));
     let mut cx = vec![0u8; CONTEXTS];
-    refine(&mut dec, &mut cx, w, h, reference, 0, 0, &Refine { template, tpgron: f & 2 != 0, at })
+    refine(&mut dec, &mut cx, w, h, reference, 0, 0, &Refine { template, tpgron: f & 2 != 0, at }, m)
 }

@@ -8,6 +8,8 @@
 
 use alloc::vec::Vec;
 
+use crate::budget::{Meter, NODE_BYTES, cost};
+
 /// One token.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token<'a> {
@@ -49,7 +51,16 @@ pub fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     if needle.is_empty() || from >= hay.len() || hay.len() - from < needle.len() {
         return None;
     }
-    hay[from..].windows(needle.len()).position(|w| w == needle).map(|p| p + from)
+    let mut at = from;
+    let last = hay.len() - needle.len();
+    while at <= last {
+        at += hay[at..=last].iter().position(|&b| b == needle[0])?;
+        if hay[at..at + needle.len()] == *needle {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
 }
 
 /// The last position where `needle` occurs in `hay`.
@@ -65,15 +76,54 @@ pub fn rfind(hay: &[u8], needle: &[u8]) -> Option<usize> {
 pub struct Lexer<'a> {
     pub buf: &'a [u8],
     pub pos: usize,
+    /// DOCSIZE (SR10655): who pays for the tokens, and the bytes the objects made from them take.
+    meter: Option<&'a Meter>,
+    made: usize,
 }
+
+/// The most bytes of objects one unmetered lexer makes.
+const MAX_MADE: usize = 1 << 29;
 
 impl<'a> Lexer<'a> {
     pub fn new(buf: &'a [u8]) -> Self {
-        Lexer { buf, pos: 0 }
+        Lexer::at(buf, 0)
     }
 
     pub fn at(buf: &'a [u8], pos: usize) -> Self {
-        Lexer { buf, pos }
+        Lexer { buf, pos, meter: None, made: 0 }
+    }
+
+    /// A lexer whose tokens are charged to `m`; when the work runs out it reads as the end of the data.
+    pub fn metered(buf: &'a [u8], pos: usize, m: &'a Meter) -> Self {
+        Lexer { buf, pos, meter: Some(m), made: 0 }
+    }
+
+    pub(crate) fn meter(&self) -> Option<&'a Meter> {
+        self.meter
+    }
+
+    /// One more object of `bytes` beside its own size: it fits, and is paid for.
+    pub(crate) fn node(&mut self, bytes: usize) -> bool {
+        self.made = self.made.saturating_add(NODE_BYTES + bytes);
+        match self.meter {
+            Some(m) => m.room(self.made) && m.spend(cost::NODE),
+            None => self.made <= MAX_MADE,
+        }
+    }
+
+    /// Room for one more item in a list: grown by a quarter, both copies counted while it moves.
+    pub(crate) fn slot<T>(&self, v: &mut Vec<T>) -> bool {
+        if v.len() < v.capacity() {
+            return true;
+        }
+        let add = (v.len() / 4).max(4);
+        let new = (v.len() + add) * core::mem::size_of::<T>();
+        self.meter.is_none_or(|m| m.room(self.made.saturating_add(new * 2 / 3))) && v.try_reserve_exact(add).is_ok()
+    }
+
+    /// One more level of nesting has stack.
+    pub(crate) fn level(&self) -> bool {
+        self.meter.is_none_or(Meter::level)
     }
 
     /// Skip white space and `%` comments (a comment runs to the end of its line).
@@ -102,6 +152,17 @@ impl<'a> Lexer<'a> {
     /// The next token, or `None` at the end of the buffer.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<Token<'a>> {
+        let Some(m) = self.meter else { return self.token() };
+        if m.spent() {
+            return None;
+        }
+        let from = self.pos;
+        let t = self.token();
+        m.spend(cost::TOKEN + (self.pos - from) as u64 * cost::BYTE);
+        t
+    }
+
+    fn token(&mut self) -> Option<Token<'a>> {
         self.skip_ws();
         let b = *self.buf.get(self.pos)?;
         match b {

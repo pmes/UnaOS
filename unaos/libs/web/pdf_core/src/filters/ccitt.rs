@@ -16,6 +16,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::budget::{Budget, Meter, cost};
 use crate::{Error, MAX_DECODED};
 
 /// The /DecodeParms of a CCITTFaxDecode filter (Table 11).
@@ -291,11 +292,35 @@ fn row_2d(b: &mut Bits, t: &Tables, refl: &[usize], cols: usize) -> Result<Vec<u
 /// `black_is_1` and as 0 otherwise. Rows decoded before a corrupt code are kept (the Flate rule); a stream whose
 /// first row is corrupt is refused.
 pub fn decode(data: &[u8], p: &Params) -> Result<Vec<u8>, Error> {
+    decode_in(data, p, &Meter::owned(Budget::DEFAULT.draw))
+}
+
+/// Black (`set`) or white pixels `from..to` of a packed row.
+fn fill(row: &mut [u8], from: usize, to: usize, set: bool) {
+    let mut put = |i: usize, m: u8| if set { row[i] |= m } else { row[i] &= !m };
+    if from >= to {
+        return;
+    }
+    let (a, b) = (from / 8, (to - 1) / 8);
+    let (head, tail) = (0xFFu8 >> (from % 8), 0xFFu8 << (7 - (to - 1) % 8));
+    if a == b {
+        return put(a, head & tail);
+    }
+    put(a, head);
+    put(b, tail);
+    row[a + 1..b].fill(if set { 0xFF } else { 0 });
+}
+
+/// [`decode`], paid for by `m`: a row by its width, whatever few bits it took, and the bits read.
+pub fn decode_in(data: &[u8], p: &Params, m: &Meter) -> Result<Vec<u8>, Error> {
     let cols = p.columns;
     if cols == 0 || cols > 1 << 20 {
         return Err(Error::Syntax("CCITTFaxDecode /Columns", 0));
     }
     let row_bytes = cols.div_ceil(8);
+    if !m.spend(cost::TABLES) {
+        return Err(Error::TooLarge);
+    }
     let t = Tables {
         white: run_table(&WHITE_TERM, &WHITE_MAKEUP),
         black: run_table(&BLACK_TERM, &BLACK_MAKEUP),
@@ -327,10 +352,17 @@ pub fn decode(data: &[u8], p: &Params) -> Result<Vec<u8>, Error> {
                         b.skip(1);
                     }
                 }
+                0 if !m.spend(cost::BIT) => return Err(Error::TooLarge),
                 0 => b.skip(1),
                 _ => break,
             }
         }
+        // The changes of this row and the one above it: a column each at most, and no more than there are bits.
+        let changes = (cols.min(b.left()) + refl.len()) * 2 * core::mem::size_of::<usize>();
+        if !m.grow_beside(&mut out, row_bytes, changes) || !m.room(out.len() + changes) || !m.spend(cost::ROW + 2 * row_bytes as u64) {
+            return Err(Error::TooLarge);
+        }
+        let at = b.pos;
         let two_d = if p.k > 0 {
             let tag = b.peek(1);
             b.skip(1);
@@ -345,7 +377,7 @@ pub fn decode(data: &[u8], p: &Params) -> Result<Vec<u8>, Error> {
             Err(_) if nrows > 0 => break,
             Err(_) => return Err(Error::Syntax("CCITTFaxDecode code", b.pos / 8)),
         };
-        if out.len() + row_bytes > MAX_DECODED {
+        if out.len() + row_bytes > MAX_DECODED || !m.spend_n(b.pos - at, cost::BIT) {
             return Err(Error::TooLarge);
         }
         let start = out.len();
@@ -354,14 +386,7 @@ pub fn decode(data: &[u8], p: &Params) -> Result<Vec<u8>, Error> {
         for pair in cur.chunks(2) {
             let from = pair[0];
             let to = pair.get(1).copied().unwrap_or(cols);
-            for x in from..to {
-                let m = 0x80u8 >> (x % 8);
-                if p.black_is_1 {
-                    row[x / 8] |= m;
-                } else {
-                    row[x / 8] &= !m;
-                }
-            }
+            fill(row, from, to, p.black_is_1);
         }
         refl = cur;
         nrows += 1;
@@ -370,9 +395,14 @@ pub fn decode(data: &[u8], p: &Params) -> Result<Vec<u8>, Error> {
 }
 
 /// JBIG2's MMR generic region (T.88 6.2.6): a T.6 picture `w` x `h`, 1 = black, rows white-padded to `h`.
-pub(crate) fn mmr(data: &[u8], w: usize, h: usize) -> Result<Vec<u8>, Error> {
+pub(crate) fn mmr(data: &[u8], w: usize, h: usize, m: &Meter) -> Result<Vec<u8>, Error> {
     let p = Params { k: -1, columns: w, rows: h, black_is_1: true, ..Params::default() };
-    let mut out = decode(data, &p)?;
-    out.resize(w.div_ceil(8) * h, 0);
+    // `rows` 0 would read to the end of the data: a picture of no rows has none.
+    let mut out = if h == 0 { Vec::new() } else { decode_in(data, &p, m)? };
+    let n = w.div_ceil(8).saturating_mul(h);
+    if !m.room(out.len().saturating_add(n)) || out.try_reserve(n.saturating_sub(out.len())).is_err() {
+        return Err(Error::TooLarge);
+    }
+    out.resize(n, 0);
     Ok(out)
 }

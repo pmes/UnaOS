@@ -6,6 +6,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::budget::{Meter, NODE_BYTES, cost};
 use crate::lexer::{Lexer, Token, find};
 use crate::{Error, MAX_DEPTH};
 
@@ -33,6 +34,31 @@ impl Dict {
             None => self.0.push((key, value)),
         }
     }
+    /// A dictionary from its pairs in file order: a repeated key keeps its first place and its last value, as
+    /// [`Dict::insert`] one by one does, without looking through every key for each.
+    pub fn from_pairs(mut pairs: Vec<(Vec<u8>, Object)>) -> Dict {
+        let mut by: Vec<usize> = (0..pairs.len()).collect();
+        by.sort_by(|&a, &b| pairs[a].0.cmp(&pairs[b].0)); // stable: equal keys stay in file order
+        let mut dead = alloc::vec![false; pairs.len()];
+        let mut i = 0;
+        while i < by.len() {
+            let mut j = i + 1;
+            while j < by.len() && pairs[by[j]].0 == pairs[by[i]].0 {
+                dead[by[j]] = true;
+                j += 1;
+            }
+            if j > i + 1 {
+                pairs[by[i]].1 = core::mem::replace(&mut pairs[by[j - 1]].1, Object::Null);
+            }
+            i = j;
+        }
+        let mut at = 0;
+        pairs.retain(|_| {
+            at += 1;
+            !dead[at - 1]
+        });
+        Dict(pairs)
+    }
     pub fn contains(&self, key: &[u8]) -> bool {
         self.get(key).is_some()
     }
@@ -52,6 +78,40 @@ impl Dict {
     /// The value at `key` when it is a direct number, as an integer.
     pub fn int(&self, key: &[u8]) -> Option<i64> {
         self.get(key).and_then(Object::as_int)
+    }
+}
+
+/// What an object is made of ([`Object::weight`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Weight {
+    pub nodes: usize,
+    pub bytes: usize,
+    /// How many of the objects are strings: each is decrypted under a key of its own.
+    pub strings: usize,
+}
+
+impl Weight {
+    /// The bytes it holds.
+    pub fn held(&self) -> usize {
+        self.nodes * NODE_BYTES + self.bytes
+    }
+    /// The work of copying it.
+    pub fn work(&self) -> u64 {
+        self.nodes as u64 * cost::COPY + self.bytes as u64 / 8
+    }
+}
+
+impl Dict {
+    fn weigh(&self, w: &mut Weight) {
+        for (k, v) in &self.0 {
+            w.bytes += k.len();
+            v.weigh(w);
+        }
+    }
+    pub fn weight(&self) -> Weight {
+        let mut w = Weight { nodes: 1, ..Weight::default() };
+        self.weigh(&mut w);
+        w
     }
 }
 
@@ -134,6 +194,32 @@ impl Object {
     pub fn is_null(&self) -> bool {
         matches!(self, Object::Null)
     }
+
+    /// Its objects and the bytes of its strings, names, keys and stream: what a copy of it costs. Parsed objects nest
+    /// to [`MAX_DEPTH`] at most.
+    pub fn weight(&self) -> Weight {
+        let mut w = Weight::default();
+        self.weigh(&mut w);
+        w
+    }
+
+    fn weigh(&self, w: &mut Weight) {
+        w.nodes += 1;
+        match self {
+            Object::String(b) => {
+                w.strings += 1;
+                w.bytes += b.len();
+            }
+            Object::Name(b) => w.bytes += b.len(),
+            Object::Array(a) => a.iter().for_each(|o| o.weigh(w)),
+            Object::Dict(d) => d.weigh(w),
+            Object::Stream(s) => {
+                w.bytes += s.data.len();
+                s.dict.weigh(w);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Parse one direct object at the lexer's position (no `stream` body: that needs the indirect wrapper).
@@ -165,39 +251,68 @@ pub fn parse_from(tok: Token<'_>, lx: &mut Lexer<'_>, depth: usize) -> Result<Ob
             Ok(Object::Int(n))
         }
         Token::Real(r) => Ok(Object::Real(r)),
-        Token::Str(s) => Ok(Object::String(s)),
-        Token::Name(n) => Ok(Object::Name(n)),
+        Token::Str(s) => {
+            if !lx.node(s.len()) {
+                return Err(Error::TooLarge);
+            }
+            Ok(Object::String(s))
+        }
+        Token::Name(n) => {
+            if !lx.node(n.len()) {
+                return Err(Error::TooLarge);
+            }
+            Ok(Object::Name(n))
+        }
         Token::ArrayOpen => {
+            if !lx.level() {
+                return Err(Error::Depth);
+            }
             let mut items = Vec::new();
             loop {
                 match lx.next() {
                     None | Some(Token::ArrayClose) => break,
-                    Some(t) => items.push(parse_from(t, lx, depth + 1)?),
+                    Some(t) => {
+                        if !lx.node(0) || !lx.slot(&mut items) {
+                            return Err(Error::TooLarge);
+                        }
+                        items.push(parse_from(t, lx, depth + 1)?)
+                    }
                 }
             }
             Ok(Object::Array(items))
         }
         Token::DictOpen => {
+            if !lx.level() {
+                return Err(Error::Depth);
+            }
             let mut d = Dict::new();
             loop {
                 match lx.next() {
                     None | Some(Token::DictClose) => break,
-                    Some(Token::Name(k)) => match lx.next() {
-                        None => break,
-                        Some(Token::DictClose) => {
-                            d.insert(k, Object::Null);
-                            break;
+                    Some(Token::Name(k)) => {
+                        if !lx.node(k.len()) || !lx.slot(&mut d.0) {
+                            return Err(Error::TooLarge);
                         }
-                        Some(t) => {
-                            let v = parse_from(t, lx, depth + 1)?;
-                            d.insert(k, v);
+                        match lx.next() {
+                            None => break,
+                            Some(Token::DictClose) => {
+                                d.0.push((k, Object::Null));
+                                break;
+                            }
+                            Some(t) => {
+                                let v = parse_from(t, lx, depth + 1)?;
+                                d.0.push((k, v));
+                            }
                         }
-                    },
+                    }
                     // A value with no key: skipped, as other readers do.
                     Some(_) => continue,
                 }
             }
-            Ok(Object::Dict(d))
+            if lx.meter().is_some_and(|m| !m.spend_n(d.len(), cost::NODE)) {
+                return Err(Error::TooLarge);
+            }
+            Ok(Object::Dict(Dict::from_pairs(d.0)))
         }
         Token::Keyword(k) => match k {
             b"true" => Ok(Object::Bool(true)),
@@ -217,7 +332,23 @@ pub fn parse_indirect(
     pos: usize,
     len_of: &mut dyn FnMut(Ref) -> Option<i64>,
 ) -> Result<(Ref, Object), Error> {
-    let mut lx = Lexer::at(buf, pos);
+    parse_indirect_at(Lexer::at(buf, pos), len_of)
+}
+
+/// [`parse_indirect`], paid for by `m`: the tokens, the search for a missing `endstream`, the copy of the stream.
+pub fn parse_indirect_in(
+    buf: &[u8],
+    pos: usize,
+    len_of: &mut dyn FnMut(Ref) -> Option<i64>,
+    m: &Meter,
+) -> Result<(Ref, Object), Error> {
+    let r = parse_indirect_at(Lexer::metered(buf, pos, m), len_of);
+    // An object cut short where the work ran out is not the file's object.
+    if m.spent() { Err(Error::TooLarge) } else { r }
+}
+
+fn parse_indirect_at(mut lx: Lexer<'_>, len_of: &mut dyn FnMut(Ref) -> Option<i64>) -> Result<(Ref, Object), Error> {
+    let (buf, pos, meter) = (lx.buf, lx.pos, lx.meter());
     let num = match lx.next() {
         Some(Token::Int(n)) if (0..=u32::MAX as i64).contains(&n) => n as u32,
         _ => return Err(Error::Syntax("object number expected", pos)),
@@ -270,6 +401,9 @@ pub fn parse_indirect(
         Some(e) => e,
         None => {
             let mut e = find(buf, b"endstream", start).unwrap_or(buf.len());
+            if meter.is_some_and(|m| !m.spend_n(e - start, cost::FIND)) {
+                return Err(Error::TooLarge);
+            }
             // The end-of-line before `endstream` is not data.
             if e > start && buf[e - 1] == b'\n' {
                 e -= 1;
@@ -280,7 +414,13 @@ pub fn parse_indirect(
             e
         }
     };
-    Ok((r, Object::Stream(Stream { dict, data: buf[start..end].to_vec() })))
+    let mut data = Vec::new();
+    let paid = meter.is_none_or(|m| m.room(end - start) && m.spend((end - start) as u64 / 8));
+    if !paid || data.try_reserve_exact(end - start).is_err() {
+        return Err(Error::TooLarge);
+    }
+    data.extend_from_slice(&buf[start..end]);
+    Ok((r, Object::Stream(Stream { dict, data })))
 }
 
 /// PDFDocEncoding (§D.2) bytes 0x18..=0x1F.

@@ -1,0 +1,283 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! DOCSIZE (LEDGER SR10655-SR10661): what a document uses is counted, and held to `Budget::PAGE`, AETHER.ELF's. The memory
+//! is counted twice: by the crate, and by this binary's allocator, which the crate does not know of.
+
+mod common;
+mod hostile;
+#[path = "../../../media/svg_core/tests/sizes_kit/mod.rs"]
+mod sizes_kit;
+
+use pdf_core::font::{Fallback, GlyphSink};
+use pdf_core::render::TextLog;
+use pdf_core::{Budget, Document, Error, Object};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::time::{Duration, Instant};
+
+thread_local! {
+    static LIVE: Cell<isize> = const { Cell::new(0) };
+    static PEAK: Cell<isize> = const { Cell::new(0) };
+}
+
+/// The system allocator, counting what each thread holds.
+struct Counted;
+
+fn count(n: isize) {
+    let _ = LIVE.try_with(|l| {
+        l.set(l.get() + n);
+        let _ = PEAK.try_with(|p| p.set(p.get().max(l.get())));
+    });
+}
+
+unsafe impl GlobalAlloc for Counted {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        count(l.size() as isize);
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        count(l.size() as isize);
+        unsafe { System.alloc_zeroed(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        count(-(l.size() as isize));
+        unsafe { System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        // As a move: both live for a moment.
+        count(n as isize);
+        count(-(l.size() as isize));
+        unsafe { System.realloc(p, l, n) }
+    }
+}
+
+#[global_allocator]
+static A: Counted = Counted;
+
+/// The most bytes the heap grew by in `f`.
+fn peak<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    let before = LIVE.get();
+    PEAK.set(before);
+    let r = f();
+    (r, (PEAK.get() - before) as usize)
+}
+
+/// Everything a program does with `b`, each call held to `budget` by the crate's count and by the allocator's. `most` bytes
+/// are allowed a call beside the document's own.
+fn held(name: &str, b: &[u8], budget: Budget, slack: usize) -> usize {
+    let mut top = 0;
+    let mut check = |d: &Document, what: &str, p: usize, allowed: usize| {
+        let (work, mem, _) = d.used();
+        assert!(work <= budget.read.work && mem <= budget.read.mem, "{name}: {what} used {work} units, {mem} bytes");
+        assert!(p <= allowed + slack, "{name}: {what} held {p} bytes of the heap, allowed {allowed} and {slack}");
+        top = top.max(p);
+    };
+    let (d, p) = peak(|| Document::parse_within(b, b"", &budget));
+    assert!(p <= budget.read.mem + b.len() + slack, "{name}: the parse held {p} bytes of the heap");
+    let Ok(d) = d else { return p };
+    // A list handed out is as large as what was counted for it, at most.
+    let (read, all) = (2 * budget.read.mem, budget.read.mem + budget.draw.mem);
+    let (pages, p) = peak(|| d.pages());
+    check(&d, "the list of pages", p, read);
+    for page in pages.iter().flatten().take(2) {
+        let (_, p) = peak(|| page.render(&d, 72.0, &mut GlyphSink::new(&d, Fallback::default())).map(|r| r.refused));
+        check(&d, "the render", p, all);
+        let (_, p) = peak(|| page.text(&d, &Fallback::default()));
+        check(&d, "the text", p, all + budget.read.mem);
+        let (_, p) = peak(|| page.annots(&d));
+        check(&d, "the annotations", p, read);
+    }
+    let (_, p) = peak(|| d.outlines());
+    check(&d, "the outline", p, read);
+    let (_, p) = peak(|| d.form());
+    check(&d, "the form", p, read);
+    let (_, p) = peak(|| (d.info(), d.dest(b"a")));
+    check(&d, "the names", p, read);
+    let (sigs, p) = peak(|| d.signatures(b));
+    check(&d, "the signatures", p, read);
+    for s in sigs.iter().take(3) {
+        let (_, p) = peak(|| s.verify(&d, b, None));
+        check(&d, "a signature", p, read);
+    }
+    top
+}
+
+#[test]
+fn every_hostile_document_stays_within_a_pages_budget() {
+    // Those that only the work stops are stopped sooner here: `examples/pdfcost.rs` gives them all of it.
+    let mut less = Budget::PAGE;
+    (less.read.work, less.draw.work) = (Budget::PAGE.read.work / 8, Budget::PAGE.draw.work / 8);
+    let heavy = hostile::heavy().into_iter().map(|c| (c, less));
+    for ((name, b), budget) in hostile::cases().into_iter().map(|c| (c, Budget::PAGE)).chain(heavy) {
+        let b = b();
+        let t = Instant::now();
+        let top = held(name, &b, budget, 1 << 20);
+        eprintln!("{name}: {} bytes, {} KiB, {} ms", b.len(), top >> 10, t.elapsed().as_millis());
+    }
+}
+
+/// Past the budget the page is what was drawn so far, and says so.
+#[test]
+fn what_was_drawn_stays() {
+    let b = hostile::one("0 0 500 500", "", &format!("0 1 0 rg 0 0 20 500 re f 1 0 0 rg {}", "50 0 400 500 re f ".repeat(60_000)), vec![]);
+    let d = Document::parse_within(&b, b"", &Budget::PAGE).unwrap();
+    let r = d.pages().unwrap()[0].render(&d, 72.0, &mut TextLog::default()).unwrap();
+    assert_eq!(r.refused, ["budget"]);
+    assert_eq!(r.pixmap.data[..4], [0, 255, 0, 255]);
+    assert_eq!(r.pixmap.data[100 * 4..100 * 4 + 4], [255, 0, 0, 255]);
+    // The next page has the whole budget again.
+    let b = hostile::one("0 0 500 500", "", "0 1 0 rg 0 0 20 500 re f", vec![]);
+    let d = Document::parse_within(&b, b"", &Budget::PAGE).unwrap();
+    for _ in 0..3 {
+        let r = d.pages().unwrap()[0].render(&d, 72.0, &mut TextLog::default()).unwrap();
+        assert!(r.refused.is_empty() && r.pixmap.data[..4] == [0, 255, 0, 255]);
+    }
+}
+
+/// A clip that cannot be made hides what it was to clip: a page never shows more than the file asks.
+#[test]
+fn a_clip_there_is_no_room_for_hides() {
+    let b = hostile::one("0 0 900 900", "", "q 0 0 9 9 re W n 0 0 900 900 re f Q 0 0 9 9 re f", vec![]);
+    let mut small = Budget::PAGE;
+    small.draw.mem = 900 * 900 * 4 + 200_000;
+    let d = Document::parse_within(&b, b"", &small).unwrap();
+    let r = d.pages().unwrap()[0].render(&d, 72.0, &mut TextLog::default()).unwrap();
+    assert_eq!(r.refused, ["budget"]);
+    let at = |x: usize, y: usize| r.pixmap.data[(y * 900 + x) * 4];
+    assert_eq!((at(2, 897), at(400, 400)), (0, 255));
+}
+
+/// A canvas that does not fit is an error, as a parse without the work is.
+#[test]
+fn too_large_is_an_error() {
+    let b = hostile::one("0 0 9000 9000", "", "", vec![]);
+    let d = Document::parse_within(&b, b"", &Budget::PAGE).unwrap();
+    assert!(matches!(d.pages().unwrap()[0].render(&d, 72.0, &mut TextLog::default()), Err(Error::TooLarge)));
+    let mut none = Budget::PAGE;
+    none.read.work = 1000;
+    assert!(matches!(Document::parse_within(&b, b"", &none), Err(Error::TooLarge)));
+    assert_eq!(*d.budget(), Budget::PAGE);
+}
+
+/// A list of pages without room for every page's content reads it when it is asked for.
+#[test]
+fn contents_come_later_when_they_do_not_fit() {
+    let (_, make) = hostile::cases().into_iter().find(|c| c.0 == "pages_that_share_their_contents").unwrap();
+    let mut b = Budget::PAGE;
+    b.read.mem = 40 << 20;
+    let d = Document::parse_within(&make(), b"", &b).unwrap();
+    let pages = d.pages().unwrap();
+    assert_eq!(pages.len(), 3001);
+    assert_eq!((pages[0].contents.len(), d.contents_of(&pages[0]).len()), (4 << 20, 4 << 20));
+    assert_eq!((pages[3000].contents.len(), d.contents_of(&pages[3000]).len()), (0, 4 << 20));
+}
+
+/// Reading and drawing fit 300 KiB of stack, of the 1 MiB AETHER.ELF has; unoptimised frames are given twelve times that,
+/// the scale svg_core's meter uses. An overflow kills the process, so it is a child's.
+#[test]
+fn a_third_of_a_ring_3_stack_is_enough() {
+    let scale = if cfg!(debug_assertions) { 12 } else { 1 };
+    sizes_kit::within("a_third_of_a_ring_3_stack_is_enough", 300, 0, Vec::new, |_| {
+        for (name, b) in hostile::cases() {
+            eprintln!("{name}");
+            let b = b();
+            std::thread::Builder::new().stack_size(scale * (300 << 10)).spawn(move || hostile::exercise(&b)).unwrap().join().unwrap();
+        }
+    });
+}
+
+/// The documents the mutations start from: this crate's own, one for each reader and renderer.
+fn seeds() -> Vec<Vec<u8>> {
+    let small = |n: &str| hostile::cases().into_iter().chain(hostile::heavy()).find(|c| c.0 == n).unwrap().1();
+    let mut v: Vec<Vec<u8>> = [
+        "groups_of_groups", "soft_masks_of_soft_masks", "type_3_glyphs_of_glyphs", "functions_of_functions", "a_jpx_of_tiny_tiles", "a_jbig2_region_of_every_size", "a_fax_of_endless_rows",
+        "a_value_that_holds_itself", "a_shift_past_all_bits", "widths_past_the_last_cid", "a_difference_past_all_codes",
+    ]
+    .iter()
+    .map(|n| small(n))
+    .collect();
+    let mut b = common::PdfBuilder::new(1);
+    b.obj(1, "<</Type/Catalog/Pages 2 0 R/Outlines 7 0 R/Names<</Dests<</Names[(a)[3 0 R/XYZ 1 2 3]]>>>>/AcroForm<</Fields[8 0 R]/DA(/Helv 9 Tf 0 g)>>>>")
+        .obj(2, "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 60 60]>>")
+        .obj(3, "<</Type/Page/Parent 2 0 R/Contents 4 0 R/Rotate 90/Annots[8 0 R 9 0 R]/Resources<</Font<</f 5 0 R>>/XObject<</a 6 0 R>>/ExtGState<</g<</ca .5/BM/Screen/D[[3 1]0]>>>>/ColorSpace<</s[/Separation/x/DeviceCMYK<</FunctionType 2/N 1/Domain[0 1]/C0[0 0 0 0]/C1[1 0 1 0]>>]/i[/Indexed/DeviceRGB 1<ff000000ff00>]>>/Shading<</h<</ShadingType 3/ColorSpace/DeviceRGB/Coords[0 0 1 9 9 20]/Function<</FunctionType 2/N 1/Domain[0 1]/C0[0 0 0]/C1[1 0 1]>>>>>>/Pattern<</p<</PatternType 2/Shading<</ShadingType 2/ColorSpace/DeviceGray/Coords[0 0 9 9]/Function<</FunctionType 3/Domain[0 1]/Functions[<</FunctionType 2/N 2/Domain[0 1]>><</FunctionType 2/N 1/Domain[0 1]>>]/Bounds[.5]/Encode[0 1 1 0]>>>>>>>>>>>>")
+        .stream(4, "", b"q 1 0 0 1 5 5 cm 0 0 30 30 re W n /g gs /s cs .5 scn 0 0 40 40 re B Q 2 w [3 1] 0 d 1 j 5 5 m 50 9 20 50 9 50 c s /Pattern cs /p scn 9 9 20 20 re f* /h sh BT /f 12 Tf 1 0 0 1 5 30 Tm (Ab) Tj [(a) -200 <62>] TJ 7 Tr (b) Tj ET q 20 0 0 20 30 30 cm /a Do Q BI /W 2 /H 2 /BPC 1 /CS /G /F /AHx ID 80 40> EI")
+        .obj(5, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/FirstChar 97/Widths[500 600]/ToUnicode 10 0 R/Encoding<</BaseEncoding/WinAnsiEncoding/Differences[65/uni0041/B_b]>>>>")
+        .stream(6, "/Subtype/Image/Width 4/Height 2/BitsPerComponent 2/ColorSpace[/Indexed/DeviceRGB 3<000000ff000000ff000000ff>]/Decode[0 3]/SMask 11 0 R", b"\x1B\xE4")
+        .obj(7, "<</First 12 0 R/Last 12 0 R/Count 1>>")
+        .obj(8, "<</Subtype/Widget/FT/Tx/T(a)/V(x)/Rect[1 1 30 9]/F 4>>")
+        .obj(9, "<</Subtype/Link/Rect[1 1 30 9]/A<</S/URI/URI(http://a)>>/AP<</N<</On 6 0 R>>>>/AS/On>>")
+        .stream(10, "", b"1 begincodespacerange <00><ff> endcodespacerange 1 beginbfrange <61><63><0041> endbfrange 1 beginbfchar <64><00410042> endbfchar")
+        .stream(11, "/Subtype/Image/Width 2/Height 1/BitsPerComponent 8/ColorSpace/DeviceGray/Filter/RunLengthDecode", b"\x01\x80\xFF\x80")
+        .obj(12, "<</Title(a)/Parent 7 0 R/Dest(a)>>");
+    v.push(b.classic());
+    v.push(b.compressed());
+    v.push(b.hybrid());
+    v
+}
+
+/// Fixed seed, own documents only: bytes changed, cut, doubled, and numbers, names and references swapped. By hand, a longer
+/// run from more seeds: PDF_SEEDS names a folder, PDF_SECONDS a time.
+#[test]
+fn mutated_documents_stay_within_the_budget() {
+    let mut x = 0x5EED_0106_5500_0001u64;
+    let mut rnd = move |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x >> 20) as usize % n.max(1)
+    };
+    let words: &[&str] = &[
+        "0", "-1", "65536", "4294967295", "4294967296", "9223372036854775807", "-9223372036854775808", "1e9", "99999999999999999999.9", "-.0000001", "/", "<<", ">>", "[", "]", "(", ")", "R", " 0 R ", "3 0 R", "6 0 R", "null",
+        "/FlateDecode", "/LZWDecode", "/ASCII85Decode", "/CCITTFaxDecode", "/JPXDecode", "/DCTDecode", "/JBIG2Decode", "/Type3", "/Type0", "/CIDFontType2", "endobj", "endstream", "stream\n", "obj", "q ", "Q ", "Do ", "trailer", "xref", "/DeviceN", "/Lab",
+    ];
+    let mut budget = Budget::PAGE;
+    (budget.read.work, budget.draw.work) = (8_000_000, 8_000_000);
+    (budget.read.mem, budget.draw.mem, budget.stream) = (3 << 20, 3 << 20, 1 << 20);
+    let mut seeds = seeds();
+    let more = std::env::var("PDF_SEEDS").ok().and_then(|p| std::fs::read_dir(p).ok());
+    let mut more: Vec<_> = more.into_iter().flatten().map(|e| e.unwrap().path()).collect();
+    more.sort();
+    seeds.extend(more.iter().map(|p| std::fs::read(p).unwrap()).filter(|b| !b.is_empty()));
+    let secs: Option<u64> = std::env::var("PDF_SECONDS").ok().and_then(|s| s.parse().ok());
+    let (most, secs) = (if secs.is_some() { usize::MAX } else { 6000 }, secs.unwrap_or(60));
+    let t = Instant::now();
+    let (mut n, mut drawn) = (0, 0);
+    while n < most && t.elapsed() < Duration::from_secs(secs) {
+        let mut b = seeds[rnd(seeds.len())].clone();
+        for _ in 0..1 + rnd(5) {
+            let at = rnd(b.len());
+            match rnd(6) {
+                0 => b[at] = rnd(256) as u8,
+                1 => b[at] = b"0123456789.-/<>[]() \nR"[rnd(22)],
+                2 => drop(b.drain(at..(at + rnd(20)).min(b.len()))),
+                3 => {
+                    let part = b[at..(at + rnd(300)).min(b.len())].to_vec();
+                    let to = rnd(b.len());
+                    b.splice(to..to, part.iter().copied().cycle().take(part.len() * (1 + rnd(9))));
+                }
+                4 => {
+                    // A number becomes another word.
+                    if let Some(s) = b[at..].iter().position(u8::is_ascii_digit).map(|p| p + at) {
+                        let e = b[s..].iter().position(|c| !c.is_ascii_digit()).map_or(b.len(), |p| p + s);
+                        b.splice(s..e, words[rnd(words.len())].bytes());
+                    }
+                }
+                _ => drop(b.splice(at..at, words[rnd(words.len())].bytes())),
+            }
+            if b.is_empty() {
+                b.push(b' ');
+            }
+        }
+        let name = format!("mutation {n}: {}", String::from_utf8_lossy(&b));
+        held(&name, &b, budget, 1 << 20);
+        drawn += Document::parse_within(&b, b"", &budget).is_ok_and(|d| d.pages().is_ok_and(|p| !p.is_empty())) as usize;
+        if let Ok(d) = Document::parse_within(&b, b"", &budget) {
+            assert!(d.save().len() < 40 * b.len() + 200_000, "{name}: saved");
+            let _ = d.resolve(pdf_core::Ref { num: rnd(20) as u32, generation: 0 }) == Ok(Object::Null);
+        }
+        n += 1;
+    }
+    eprintln!("{n} mutated documents, {drawn} with a page, in {} ms", t.elapsed().as_millis());
+    assert!(n >= 500, "NOT RUN pdf_core::mutated_documents_stay_within_the_budget: {n} documents in the time given");
+}
