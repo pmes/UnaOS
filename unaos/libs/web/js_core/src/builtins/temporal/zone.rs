@@ -1,6 +1,6 @@
 //! Time zones for Temporal (proposal-temporal 2025 §11): UTC and its aliases, offset zones (±HH:MM, minute
 //! precision), Etc/GMT±N, and every Zone and Link of the IANA database (INTLCLDR SR137: `crate::tzdata`, tzdata
-//! 2025b) with its HISTORICAL offsets — every transition through 2037, and `tz::PosixTz` (the zone's TZif
+//! 2026f) with its HISTORICAL offsets — every transition through 2037, and `tz::PosixTz` (the zone's TZif
 //! footer rule) after the last one. A Link keeps its own identifier and compares equal to its primary
 //! identifier. GetPossibleEpochNanoseconds,
 //! DisambiguatePossibleEpochNanoseconds, GetStartOfDay and GetNamedTimeZoneNext/PreviousTransition live here.

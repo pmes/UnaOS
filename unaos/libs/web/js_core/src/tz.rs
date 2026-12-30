@@ -2,7 +2,7 @@
 //! §8.3) gives LocalTZA without any OS time-zone database. The embedding sets the rule string; the default is UTC.
 //!
 //! INTLCLDR (SR137): `PosixTz::named("Europe/Berlin")` binds a rule to an IANA zone of `crate::tzdata` (tzdata
-//! 2025b): every historical transition of the zone answers up to its last one (2037 for zones that still
+//! 2026f): every historical transition of the zone answers up to its last one (2037 for zones that still
 //! change), its POSIX rule after it — Date's LocalTZA, DateTimeFormat and Temporal read the same table.
 
 use alloc::string::String;

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""INTLCLDR (LEDGER SR137): generate src/tzdata/zones.rs from the IANA time zone database, release 2025b.
+"""INTLCLDR (LEDGER SR137): generate src/tzdata/zones.rs from the IANA time zone database, release 2026f.
 
 Usage:
-  python3 -I tools/gen_tz.py fetch <dir>      sparse fetch of the tz source files (eggert/tz on GitHub, tag 2025b)
+  python3 -I tools/gen_tz.py fetch <dir>      sparse fetch of the tz source files (eggert/tz on GitHub, tag 2026f)
   python3 -I tools/gen_tz.py gen <dir>        compile <dir> with the reference compiler zic(8) and write the table
 
 The fetch is a generation-time step, never a test: the generated table is committed. `gen` runs
@@ -20,12 +20,13 @@ Links (the `backward` file and the Link lines of the others) map to their target
 under its own country is a primary identifier (ECMA-262 §21.4.1.20 note: a Link to a Zone of another country is a
 primary identifier), every other Link is an alias of its target.
 """
-import os, sys, struct, subprocess, urllib.request
+import hashlib, os, sys, struct, subprocess, urllib.request
 
-TAG = '2025b'
+TAG = '2026f'
 URL = 'https://raw.githubusercontent.com/eggert/tz/%s/' % TAG
 SOURCES = ['africa', 'antarctica', 'asia', 'australasia', 'europe', 'northamerica', 'southamerica', 'etcetera', 'backward']
 FILES = SOURCES + ['zone.tab', 'zone1970.tab']
+SHA256 = '7d20564f6a4eda857a9bcfd311f0f99819c334261a62fce32472954fc9c5c917'  # over FILES, in that order; `gen` checks it
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src', 'tzdata', 'zones.rs')
 
 
@@ -79,6 +80,9 @@ def rs_bytes(b):
 
 
 def gen(d):
+    h = hashlib.sha256(b''.join(open(os.path.join(d, f), 'rb').read() for f in FILES)).hexdigest()
+    if h != SHA256:
+        sys.exit('gen_tz: the files have sha256 %s, pinned %s' % (h, SHA256))
     zones, links = [], {}
     for f in SOURCES:
         for ln in open(os.path.join(d, f), encoding='utf-8'):

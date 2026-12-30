@@ -1,4 +1,4 @@
-//! INTLCLDR (LEDGER SR137): the IANA time zone database (tzdata 2025b, `js_core::tzdata`) through
+//! INTLCLDR (LEDGER SR137): the IANA time zone database (tzdata 2026f, `js_core::tzdata`) through
 //! `tz::PosixTz::named`, Date, Intl.DateTimeFormat and Temporal. The expected offsets are read off the tz
 //! source rules by hand: America/New_York's 2007 US rule change (Energy Policy Act of 2005), Europe/Moscow's
 //! permanent +04 of 2011-03-27 and return to +03 on 2014-10-26, Asia/Tokyo without daylight time since 1951,

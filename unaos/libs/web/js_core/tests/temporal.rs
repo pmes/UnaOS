@@ -1,6 +1,6 @@
 //! TEMPORAL (LEDGER SR117): known-answer checks of Temporal in js_core, one test per type, the cases taken
 //! from the proposal's documentation examples (tc39/proposal-temporal docs/*.md) and the spec's worked
-//! algorithms; the zone cases read the historical table (tzdata 2025b). Written for the fold (R107).
+//! algorithms; the zone cases read the historical table (tzdata 2026f). Written for the fold (R107).
 
 use js_core::vm::{NullHost, Value, Vm};
 

@@ -127,7 +127,7 @@ pub fn parse_zone(s: &str) -> Option<(ZoneRule, String)> {
         // Etc/GMT+5 is five hours WEST of Greenwich.
         return Some((ZoneRule::Fixed(-(sign * n) as f64 * 3_600_000.0), format!("Etc/GMT{}{}", if sign == 1 { '+' } else { '-' }, n)));
     }
-    // An IANA Zone or Link (tzdata 2025b): DateTimeFormat reports the primary identifier (ECMA-402 §11.1.2:
+    // An IANA Zone or Link (tzdata 2026f): DateTimeFormat reports the primary identifier (ECMA-402 §11.1.2:
     // [[TimeZone]] is the record's [[PrimaryIdentifier]]).
     let f = crate::tzdata::find(s)?;
     Some((ZoneRule::Named(PosixTz::of_zone(f.data)), String::from(f.primary_id)))
