@@ -4,8 +4,10 @@
 firmware, or a device, write in the 208 MiB it would newly take? QEMU cannot answer this. One boot of the real board can.
 
 **What the boot does.** It prints what the firmware says about memory. It fills the free part of that range with a pattern.
-It waits until the desktop, USB and the network have been up together for one minute. Then it reads the range back and
-prints one line. The heap stays at 48 MiB. Programs have 192 MiB less than usual on this boot, and the card carries no list of tests to run.
+From the desktop on it reads the range back every minute and prints one numbered line each time, for as long as the board is
+on. The last line is the strongest. The heap stays at 48 MiB. Programs have 192 MiB less than usual on this boot. The card
+carries no list of typed tests, so no test windows open by themselves after the desktop; the tests built into the kernel
+still draw on the screen before it.
 
 **What can go wrong.** If the firmware does use that memory, the pattern overwrites it, and the board may stop or lose its
 picture. That is an answer too: keep the capture and switch off. The probe writes nothing to the card. The rest of the
@@ -18,10 +20,22 @@ From `unaos/`:
     set -a; . scripts/image-line-pi.env; set +a
     UNAOS_HEAPPROBE=1 UNAOS_FBW=1920 UNAOS_FBH=1200 ./arroyo kernel8
 
-The line `⚡ kernel features:` must contain `heapprobe` and must not contain `heapgrow`. Then:
+The card build writes `target/UnaOS-pi4-card.img`. The test verbs write `target/UnaOS-pi4-qemu.img`, which must never go on a
+card. The build deletes the old card file first and ends with this line; without `PASS` there is no card file:
 
+    card check: UnaOS-pi4-card.img heapgrow=0 heapprobe=<not 0> control=<not 0> -> PASS
+
+Then look at the FILE yourself, and copy it only if it is right. Paste this as one piece:
+
+    SRC=target/UnaOS-pi4-card.img
     IMG=~/unaos-bench/flash/pi4/UnaOS-pi4-heapprobe-$(date -u +%Y%m%dT%H%MZ)-$(git rev-parse --short=7 HEAD).img
-    cp target/UnaOS-pi4-baremetal.img "$IMG"; sha256sum "$IMG"
+    test -s "$SRC" \
+      && LC_ALL=C grep -a -o -F '[heapprobe] mailbox' "$SRC" \
+      && ! LC_ALL=C grep -a -o -F '[heap] heapgrow image' "$SRC" \
+      && cp "$SRC" "$IMG" && sha256sum "$IMG" || echo "STOP: not a probe card, nothing to stage"
+
+It must print `[heapprobe] mailbox` (the probe is in the file), must not print `[heap] heapgrow image` (the big test heap is
+not), and must end with the checksum. If it says STOP, do not go on.
 
 Write the boot's question in `~/unaos-bench/PLAYBOOK-pi4.md`, run `~/unaos-bench/tools/stage-pi4.sh "$IMG"`, and add the
 line it asks for to `~/unaos-bench/flash/pi4/MANIFEST`. The card tool refuses an image that has no line there.
@@ -41,18 +55,24 @@ It must end with `FLASH VERIFIED`.
 
 ## 3. Boot
 
-1. Before power-on, plug in the serial probe, a network cable to a router that gives out addresses, a USB keyboard and
-   mouse, and a USB stick if you have one. USB things plugged in later do not count for this test.
+Do only what is listed here. The heap is small on this boot (about 5.7 MB was free at the desktop in QEMU), and opening
+windows or programs can use it up and stop the board before the answer.
+
+1. **Before power-on**, plug in the serial probe, a USB keyboard, a USB mouse, and a network cable to a router that gives out
+   addresses. Later does not count for the cable. Leave everything plugged in until the end.
 2. Check that the serial capture is running. Switch the board on from cold.
-3. Log in if it asks. Then use it: open a few windows, copy a file from the stick, use the network.
-4. **Leave it on until the line `[heapprobe] readback` appears in the capture.** Do not go by the clock.
-   - The minute starts at the line `[heapprobe] soak begins`. The readback comes one minute later.
-   - If USB or the network never comes up, the minute starts 5 minutes after the desktop.
-   - So the readback comes at most **6 minutes after the desktop appears** (`:: DESK: desktop armed` in the capture).
-   - Go easy: the heap is still small. In QEMU a heavy test used it up and stopped the machine. If the last lines say
-     `memory allocation of … failed`, that is the small heap, not the answer. Boot again and open less.
-   - How long this board takes to reach the desktop with this image has not been measured. If there is no desktop after 10
-     minutes, or no readback 8 minutes after the desktop, stop. That boot gave no answer. Keep the capture.
+3. For some time the screen shows boot text and test windows that open and close by themselves. Do nothing until that stops.
+4. The card is new, so it asks you to make an account: a name and a password, typed twice. Any will do for this boot. Do not
+   use a password you use elsewhere.
+5. At the desktop, move the pointer around for a few seconds, about once a minute. Open nothing.
+6. Go on for **ten minutes after you made the account**. Longer is better. Each minute the capture gets one more line that
+   starts `[heapprobe] readback`. The first comes one minute after the serial line `:: DESK: desktop armed`, not after you
+   see the desktop.
+7. Switch off, and read the last line.
+
+If the last lines say `memory allocation of … failed`, that is the small heap, not the answer. Keep the capture and boot again.
+How long this board takes to reach the desktop with this image has not been measured. If there is no desktop after 10 minutes,
+or no `readback` line 3 minutes after `:: DESK: desktop armed`, stop. That boot gave no answer. Keep the capture.
 
 ## 4. Read
 
@@ -65,20 +85,30 @@ First check two lines. If either is different, the boot measured something else;
     [heap] source=dtb ram_mib=… window=[0x2000000,0x5000000) mib=48 why=held … at=boot
     [heapprobe] filled bytes=0xd000000 range=[0x2000000,0x12000000); …
 
-A smaller `bytes=` means the firmware reserved something inside the range. The `filled [` lines show what was measured.
-`why=fallback`, or `capped=1` on the `[frames] pool` line, means the board's memory list could not be read.
+A different range means the firmware reserved something there and the test moved. A smaller `bytes=` means no free 256 MiB was
+found, or the board reported less than 900 MiB. The `filled [` lines show what was measured. `why=fallback`, or `capped=1` on
+the `[frames] pool` line, means the board's memory list could not be read.
 
-Then the answer, one line that starts `[heapprobe] readback`:
+Then the answer: the **last** line that starts `[heapprobe] readback`.
 
-| Line | What it means | What next |
+    awk 'index($0,"[heapprobe] readback")' <the capture> | tail -1
+
+The number after `readback` counts the minutes. `since_desktop_s=` is the time since the desktop was armed. `user=1` means
+somebody had logged in, `usb=1` that a keyboard, a mouse or a stick was in use, `net=1` that the cable was in and a router had
+given an address. Those three are only what was true at that readback, so look at the earlier lines too.
+
+| Last line | What it means | What next |
 |---|---|---|
-| `readback UNCHANGED … desktop=1 usb=1 net=1` | No write was seen in this boot, with a USB device in use and a network address leased. | The heap may grow, by a seat order (QUEUE HEAPMETAL). |
-| `readback UNCHANGED … WEAK: …` | No write was seen, but the line names what was not running: no USB device was used, or no address was leased. | Fix the cable or the device, and boot again. |
-| `readback CHANGED first=… words=…` | Something wrote there: the firmware, a device, or a fault of our own. `first=` is the lowest changed address, `last=` the highest, `words=` how many 8-byte words. `WEAK` does not matter here. | The heap must not grow over that address. Keep the capture. |
-| `readback SKIP` | Nothing was free to fill. | No answer. Tell the seat. |
+| `UNCHANGED … user=1 usb=1 net=1`, and at least ten lines in a row before it say the same | No write was seen in that time, with a person logged in, a USB device in use and a network address leased. | The heap may grow, by a seat order (QUEUE HEAPMETAL). |
+| `UNCHANGED … WEAK: …`, or fewer than ten such lines | No write was seen, but something was not running, and the line names it; or the time was short. | Fix it, and boot again. |
+| `CHANGED first=… words=… at_readback=…` | The memory itself changed: the firmware, a device, or a fault of our own that had already reached memory. `first=`, `words=`, `want=` and `got=` are from the readback that first saw it (`at_readback=`) and stay in every later line. `now_words=` and `now_last=` are from this readback. `WEAK` does not matter here. | The heap must not grow over that address. Keep the capture. |
+| `OURS first=… words=…` | One of our own cores wrote there, and the write was still in its cache: a fault of our own, not the firmware. | The heap must not grow yet. Keep the capture. |
+| `SKIP` | Nothing was free to fill. | No answer. Tell the seat. |
 | no `readback` line | The board stopped, or was switched off too early. | No answer, unless it stopped by itself: then the last line matters. |
 
-**What UNCHANGED does not say.** The probe sees a write only if it comes between the fill and the readback and changes the
+`ours_words=` in a CHANGED line counts writes of the `OURS` kind seen in the same boot.
+
+**What UNCHANGED does not say.** The probe sees a write only if it comes between the fill and a readback and changes the
 word. It does not see memory the firmware only reads, a write that was over before the fill, or something that writes less
 often than the board was on.
 

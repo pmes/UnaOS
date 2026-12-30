@@ -1,6 +1,6 @@
 # HEAPSIZE step 1 — what was run and what it printed (LEDGER SR10720)
 
-Round 1 (6998fa191) is first; round 2, which changed when the heap grows, is at the end.
+Round 1 (6998fa191) is first, then round 2, which changed when the heap grows, then round 3, which changed the probe.
 
 QEMU raspi4b, 1920x1200, `UNAOS_FBW=1920 UNAOS_FBH=1200 ./arroyo kernel8-test --desk <secs>`, one run each. The base is
 75e278347. Nothing here ran on a board.
@@ -109,7 +109,7 @@ These read the live heap and change by themselves: `video/wincap.rs` (windows an
 # Round 2: the knob, the probe in QEMU, and the two new reds
 
 The heap now grows only in a build that carries `heapgrow` (LEDGER SR10725): `kernel8-test` and `kernel8-run` set
-`UNAOS_HEAPGROW=1`, the card verbs refuse it.
+`UNAOS_HEAPGROW=1`, the card verbs refuse it. (Round 3 added the second condition back: see the end.)
 
 **The gate, red once.** `export UNAOS_HEAPGROW=1` was added to image-line-pi.env and taken out again:
 
@@ -124,17 +124,20 @@ GATE-HEAPGROW: files=329 places=13 red=1 -> FAIL
 same source. RACE counts the `[wc-g]` samples that end `-> RACE-PRESENT` or `-> RACE-BLIT`. Load is the host's, before and after;
 other work ran on the host throughout.
 
-| Run | Heap, MiB | `[wc-j] vacate` | `[wc-g]` RACE | Free at desktop, kB | End | Load |
-|---|---|---|---|---|---|---|
-| off1 | 48 held | PASS | 1 of 21 | 6730 | stopped: allocation of 4194304 bytes failed | 11.03->12.29 |
-| on1 | 256 rule | PASS | 0 of 24 | 215367 | full wall | 12.29->4.50 |
-| off2 | 48 held | PASS | 2 of 24 | 4966 | stopped: allocation of 4194304 bytes failed | 4.50->14.85 |
-| on2 | 256 rule | PASS | 1 of 24 | 214088 | full wall | 14.85->6.75 |
-| off3 | 48 held | PASS | 1 of 24 | 6735 | stopped: allocation of 4194304 bytes failed | 6.75->25.91 |
-| on3 | 256 rule | PASS | 1 of 24 | 215349 | full wall | 25.91->13.11 |
+| Run | Heap, MiB | `[wc-j] vacate` | `[wc-k]` AT-RISK | `[wc-g]` RACE | Free at desktop, kB | End | Load |
+|---|---|---|---|---|---|---|---|
+| off1 | 48 held | PASS | red | 1 of 21 | 6730 | stopped: allocation of 4194304 bytes failed | 11.03->12.29 |
+| on1 | 256 rule | PASS | red | 0 of 24 | 215367 | full wall | 12.29->4.50 |
+| off2 | 48 held | PASS | green | 2 of 24 | 4966 | stopped: allocation of 4194304 bytes failed | 4.50->14.85 |
+| on2 | 256 rule | PASS | red | 1 of 24 | 214088 | full wall | 14.85->6.75 |
+| off3 | 48 held | PASS | green | 1 of 24 | 6735 | stopped: allocation of 4194304 bytes failed | 6.75->25.91 |
+| on3 | 256 rule | PASS | red | 1 of 24 | 215349 | full wall | 25.91->13.11 |
 
-- `[wc-j] vacate` passed in all six. Its one red (round 1) did not come back with the big heap.
-- RACE came in all three runs with the 48 MiB heap and in two of three with the 256 MiB heap. The big heap is not its cause.
+- `[wc-j] vacate` passed in all six. Its one red (round 1) was not seen again in three runs on each side. That does not rule
+  out a rare effect of the big heap.
+- `[wc-k] … AT-RISK` was red in 3 of 3 runs with the big heap and in 1 of 3 without. In round 1 it was the other way round: red
+  on the base, green on the change. Together that is 3 of 4 with it and 2 of 4 without, which shows nothing either way.
+- RACE came in all three runs with the 48 MiB heap and in two of three with the 256 MiB heap. It does not need the big heap.
 - No spec row was red only with the knob on. Red only with it off: the two `[heap]` rows, which is their job, and in some runs
   `:: OVERLAYS:` and `[wc-h]` UNSTAGED.
 - All six are FAIL as whole runs (134 or 135 of 140, and 3 or 4 of 5), with the older reds listed in round 1.
@@ -203,3 +206,47 @@ With three words written at 0x5400000 when the soak began, by a line that was re
 ```
 [heapprobe] readback CHANGED first=0x5400000 words=3 last=0x5400010 want=0x5779843761b09669 got=0xbad0bad0 bytes=0xd000000 soak_s=60 desktop=1 usb=0 net=0 WEAK: no USB device was found and used, no network address was leased
 ```
+
+# Round 3: a readback every minute, and the card file
+
+**The probe.** `UNAOS_TESTF=0 UNAOS_HEAPPROBE=1 UNAOS_K8_SCRIPT= UNAOS_FBW=1920 UNAOS_FBH=1200 ./arroyo kernel8-test --desk <720, then
+560>`. In both runs a line that was removed afterwards and never committed wrote three words at 0x5400000 after the third
+readback. The first run asked `boot::desktop` and waited for the USB controller; the committed code asks `boot::services_up`
+and does not wait where no controller came up, so it was run again. Second run:
+
+```
+[heapprobe] readback 1 UNCHANGED bytes=0xd000000 since_desktop_s=60 user=1 usb=0 net=0 WEAK: no-usb-device-in-use no-network-lease
+[heapprobe] readback 2 UNCHANGED bytes=0xd000000 since_desktop_s=120 user=1 usb=0 net=0 WEAK: no-usb-device-in-use no-network-lease
+[heapprobe] readback 3 UNCHANGED bytes=0xd000000 since_desktop_s=180 user=1 usb=0 net=0 WEAK: no-usb-device-in-use no-network-lease
+[heapprobe] PLANT three words at 0x5400000
+[heapprobe] readback 4 CHANGED first=0x5400000 words=3 at_readback=4 want=0x5779843761b09669 got=0xdead now_words=3 now_last=0x5400010 ours_words=0 bytes=0xd000000 since_desktop_s=240 user=1 usb=0 net=0 WEAK: no-usb-device-in-use no-network-lease
+[heapprobe] readback 5 CHANGED first=0x5400000 words=3 at_readback=4 want=0x5779843761b09669 got=0xdead now_words=3 now_last=0x5400010 ours_words=0 bytes=0xd000000 since_desktop_s=300 user=1 usb=0 net=0 WEAK: no-usb-device-in-use no-network-lease
+```
+
+The specs are FAIL on these runs (rc 1): their `[heap]` rows want 256 MiB, and the older reds are there. QEMU has no USB
+controller, no lease and no data cache, so `usb=1`, `net=1` and `OURS` have not been seen, and the `login` feature is not in
+this image, so `user=0` has not either. In the card build that code is compiled and has not run.
+
+**The card file.** `UNAOS_TESTF=0 UNAOS_HEAPPROBE=1 ./arroyo kernel8` with image-line-pi.env, built and never booted, and the same
+check run by hand on the test image of the first probe run:
+
+```
+card check: UnaOS-pi4-card.img heapgrow=0 heapprobe=2 control=1 -> PASS
+card check: UnaOS-pi4-qemu.img heapgrow=1 heapprobe=2 control=1 -> FAIL
+```
+
+The copy step of metal.md, pasted, copied the first file and printed STOP for the second.
+
+**The gate, plants on a copy of the tree, one at a time.** Without a plant: PASS.
+
+| Plant | Answer |
+|---|---|
+| `export UNAOS_HEAPGROW=1` in image-line-pi.env | RED |
+| the kernel's `let grows =` without its `cfg!(feature = "heapgrow")` | RED |
+| a `build.rs` in the kernel that sets the feature | RED |
+| `unaos-kernel/heapgrow` in the bootloader's Cargo.toml | RED |
+| `--cfg feature="heapgrow"` in `.cargo/config.toml` | RED |
+| `echo x; K8_FEATS="${K8_FEATS},heapgrow"` in `kernel8()` | RED |
+| the same after `   # "; ` on another line | RED |
+| a second command after the allowed feature line | RED |
+| the call of `k8_card_check` replaced by `:` | NO VERDICT (exit 2) |
