@@ -42,6 +42,12 @@ impl fmt::Debug for FontHandle {
 }
 
 /// The face bytes and the renumbering so far.
+/// The segments a format 4 `cmap` has room for in its 16-bit length (SR10661: 8,191 different characters were an overflow).
+/// PDF readers go by /ToUnicode and the identity CIDs, not by this table.
+const MAX_SEGS: usize = (u16::MAX as usize - 16) / 8;
+/// The most components followed for one subset.
+const MAX_COMPONENTS: usize = 1 << 20;
+
 pub(crate) struct FontState {
     /// The resource name is `/F{id}`.
     pub(crate) id: u32,
@@ -106,8 +112,11 @@ impl FontState {
         let mut map = self.map.clone();
         map.insert(0, 0);
         let mut i = 0;
-        while i < order.len() {
-            for c in g.components(order[i]).unwrap_or_default() {
+        // DOCSIZE (SR10661): `loca` may send every glyph to one list of thousands of components.
+        let mut left = MAX_COMPONENTS;
+        while i < order.len() && left > 0 {
+            for c in g.components(order[i]).unwrap_or_default().into_iter().take(left) {
+                left -= 1;
                 if c.glyph < num_glyphs && !map.contains_key(&c.glyph) && order.len() < 0xFFFF {
                     map.insert(c.glyph, order.len() as u16);
                     order.push(c.glyph);
@@ -128,9 +137,10 @@ impl FontState {
         let mut hmtx = Vec::with_capacity(4 * order.len());
         for &old in &order {
             loca.extend_from_slice(&(glyf_t.len() as u32).to_be_bytes());
-            let data = g.glyph_data(old).unwrap_or(&[]);
+            // Glyphs may share bytes, all of them all of the table: past four times the file they are empty (SR10661).
+            let data = g.glyph_data(old).filter(|d| glyf_t.len() + d.len() <= self.data.len().saturating_mul(4)).unwrap_or(&[]);
             match g.components(old) {
-                Some(cs) if !cs.is_empty() => glyf_t.extend_from_slice(&renumber_components(data, &cs, &map)),
+                Some(cs) if !cs.is_empty() && !data.is_empty() => glyf_t.extend_from_slice(&renumber_components(data, &cs, &map)),
                 _ => glyf_t.extend_from_slice(data),
             }
             while glyf_t.len() % 4 != 0 {
@@ -181,6 +191,7 @@ impl FontState {
         let mut pairs: Vec<(u16, u16)> = self.uni.iter().filter(|&(_, &c)| (c as u32) < 0xFFFF).map(|(&g, &c)| (c as u32 as u16, g)).collect();
         pairs.sort_unstable();
         pairs.dedup_by_key(|p| p.0);
+        pairs.truncate(MAX_SEGS - 1);
         pairs.push((0xFFFF, 0));
         let segs = pairs.len() as u16;
         let (search, selector) = search_fields(segs, 2);
@@ -408,4 +419,17 @@ pub(crate) fn objects(st: &FontState, base: u32) -> Vec<(Ref, Object)> {
         (r(3), Object::Stream(flate_stream(ff, program))),
         (r(4), Object::Stream(flate_stream(Dict::new(), st.to_unicode()))),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cmap_of_every_character_is_as_long_as_it_says() {
+        let uni = (0x20..0xD000u32).filter_map(char::from_u32).enumerate().map(|(i, c)| (i as u16 + 1, c)).collect();
+        let st = FontState { id: 0, data: Vec::new(), gids: alloc::vec![0], map: BTreeMap::new(), uni };
+        let t = st.cmap_table();
+        assert_eq!(u16::from_be_bytes([t[14], t[15]]) as usize, t.len() - 12);
+    }
 }
