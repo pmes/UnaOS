@@ -2,11 +2,16 @@
 // Copyright (C) 2026 The Architect & Una
 //
 //! The reader: every member of an archive held in memory, in order, its data borrowed.
+//!
+//! Two forms are read: POSIX ustar with pax records, which git writes, and GNU's, which cargo writes (SELFTAR-GNU, LEDGER
+//! SR2192). Of GNU's own members only the long name (`L`) is known: a census of the 484 crates in the tree's cache found
+//! 30,244 GNU headers, 383 long names and nothing else. Every other type is refused by its letter. An archive is not
+//! trusted: what is wrong with it is an ordinary refusal, and nothing is allocated for a size it only claims.
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{BLOCK, Refusal, checksum, safe_path};
+use crate::{BLOCK, LONG_NAME, Refusal, checksum, safe_path};
 
 /// What a member is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,14 +78,19 @@ pub fn read(b: &[u8]) -> Result<Archive<'_>, Refusal> {
     let mut a = Archive::default();
     let mut at = 0;
     let mut pax: Vec<(String, String)> = Vec::new();
+    let mut long: Option<(usize, String)> = None;
     loop {
-        let h = b.get(at..at + BLOCK).ok_or(if at >= b.len() { Refusal::NoEnd } else { Refusal::Truncated })?;
+        // A long name belongs to the very next header, which is a member's.
+        let named = long.take();
+        let lone = |r: Refusal| named.as_ref().map_or(r, |(at, _)| Refusal::BadLongName { at: *at });
+        let h = b.get(at..at + BLOCK).ok_or_else(|| lone(if at >= b.len() { Refusal::NoEnd } else { Refusal::Truncated }))?;
         if h.iter().all(|&x| x == 0) {
             let zero = b[at..].iter().all(|&x| x == 0);
-            return if zero && b.len() - at >= 2 * BLOCK && pax.is_empty() { Ok(a) } else { Err(Refusal::NoEnd) };
+            return if zero && b.len() - at >= 2 * BLOCK && pax.is_empty() && named.is_none() { Ok(a) } else { Err(lone(Refusal::NoEnd)) };
         }
         let bad = Refusal::BadHeader { at };
-        if &h[257..263] != b"ustar\0" || octal(&h[148..156]) != Some(checksum(h)) {
+        let gnu = &h[257..265] == b"ustar  \0";
+        if !(gnu || &h[257..263] == b"ustar\0") || octal(&h[148..156]) != Some(checksum(h)) {
             return Err(bad);
         }
         let (Some(size), Some(mode), Some(mtime)) = (octal(&h[124..136]), octal(&h[100..108]), octal(&h[136..148])) else {
@@ -91,7 +101,16 @@ pub fn read(b: &[u8]) -> Result<Archive<'_>, Refusal> {
         let start = at + BLOCK;
         let data = start.checked_add(size).and_then(|end| b.get(start..end)).ok_or(Refusal::Truncated)?;
         at = start + size.next_multiple_of(BLOCK);
+        if named.is_some() && !matches!(kind, 0 | b'0' | b'2' | b'5') {
+            return Err(lone(Refusal::UnknownType(kind)));
+        }
         let kind = match kind {
+            b'L' if gnu => {
+                let name = data.strip_suffix(b"\0").filter(|n| (1..=LONG_NAME).contains(&n.len()) && !n.contains(&0));
+                let bad = Refusal::BadLongName { at: start - BLOCK };
+                long = Some((start - BLOCK, core::str::from_utf8(name.ok_or(bad.clone())?).map_err(|_| bad)?.to_string()));
+                continue;
+            }
             b'g' => {
                 for (k, v) in records(data)? {
                     if k == "comment" {
@@ -110,9 +129,13 @@ pub fn read(b: &[u8]) -> Result<Archive<'_>, Refusal> {
             t => return Err(Refusal::UnknownType(t)),
         };
         let (mut path, mut target) = (text(&h[..100])?, text(&h[157..257])?);
-        let prefix = text(&h[345..500])?;
+        // GNU keeps times and sparse maps where POSIX keeps the front of a path.
+        let prefix = if gnu { String::new() } else { text(&h[345..500])? };
         if !prefix.is_empty() {
             path = alloc::format!("{prefix}/{path}");
+        }
+        if let Some((_, name)) = named {
+            path = name;
         }
         for (k, v) in pax.drain(..) {
             match k.as_str() {

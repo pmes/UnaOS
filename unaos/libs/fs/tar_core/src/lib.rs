@@ -27,6 +27,8 @@ pub use read::{Archive, Kind, Member, read};
 pub use write::Writer;
 
 const BLOCK: usize = 512;
+/// The longest path a GNU long-name record may give, its NUL not counted. The longest in a crate of the tree is 135 bytes.
+pub const LONG_NAME: usize = 4096;
 
 /// Why an archive is refused, each by name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +47,8 @@ pub enum Refusal {
     UnknownType(u8),
     /// A pax record that does not parse.
     BadPax,
+    /// A GNU long name that is empty, longer than [`LONG_NAME`], not closed by a NUL, or not followed by its member.
+    BadLongName { at: usize },
     /// The archive does not end in two zero blocks.
     NoEnd,
     /// The gzip frame or its deflate stream is damaged.
@@ -61,6 +65,7 @@ impl core::fmt::Display for Refusal {
             Refusal::BadHeader { at } => write!(f, "no tar header at byte {at}"),
             Refusal::UnknownType(t) => write!(f, "unknown member type {t:#04x}"),
             Refusal::BadPax => f.write_str("a pax record does not parse"),
+            Refusal::BadLongName { at } => write!(f, "the long name at byte {at} is no name of a member"),
             Refusal::NoEnd => f.write_str("the archive has no end mark"),
             Refusal::BadGzip => f.write_str("the gzip stream is damaged"),
         }
