@@ -8522,7 +8522,8 @@ impl XhciController {
                 else { "cycle refused/failed — the surrender path owns what remains" });
         }
 
-        Some(BotResult { status, residue })
+        // Nothing of the data arrived, whatever the disk claims.
+        Some(BotResult { status, residue: data_len })
     }
 
     /// [usb41] boot24 — drain the IN pipe of replayed CSWs after a fold. Evidence chain, one
@@ -9038,6 +9039,9 @@ impl XhciController {
                 status = CswStatus::Failed;
                 BOT_FAULT_CC_ACTIVE.store(true, Ordering::Relaxed);
             }
+            // A read's missing bytes by the controller's count, not by the disk's claim: a data stage that stalled left old
+            // bytes in the buffer.
+            let residue = if data_out { residue } else { data_len.saturating_sub(data_moved) };
             Ok(BotResult { status, residue })
         }
     }

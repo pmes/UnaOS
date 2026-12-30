@@ -703,7 +703,7 @@ pub fn read_block_usb_ix(ix: usize, lba: u64, buf: &mut [u8]) -> Result<usize, B
     let mut xhci = claim_xhci_for_io()?;
     let mark = usbshort::lay(xhci.storage_data_ptr_on(dev.slot_id), dev.block_size as usize);
     match xhci.storage_read10_on(dev.slot_id, disk.lun, read10_lba32("read-usb", lba)?, 1) { // LBA32 (SR15): refuse, never truncate — see `read10_lba32` at the file tail.
-        Ok(res) if res.status == CswStatus::Passed => {}
+        Ok(res) if res.status == CswStatus::Passed && res.residue == 0 => {}
         other => {
             io_cause_witness("read-usb", lba, other);
             return Err(BlockError::Io);
@@ -1382,7 +1382,7 @@ pub fn read_block(lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> {
     let mut xhci = claim_xhci_for_io()?;
 
     match xhci.storage_read10(read10_lba32("read", lba)?, 1) { // LBA32 (SR15): refuse, never truncate — see `read10_lba32` at the file tail.
-        Ok(res) if res.status == CswStatus::Passed => {}
+        Ok(res) if res.status == CswStatus::Passed && res.residue == 0 => {}
         other => {
             // BOTEV: name the concrete SCSI/BOT cause once before it collapses into
             // `BlockError::Io` / `FatError::Io`.
@@ -1524,7 +1524,7 @@ pub fn read_blocks(lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> {
     let xhci = &mut *loan;
     let mark = usbshort::lay(xhci.storage_data_ptr(), buf.len());
     match xhci.storage_read10(read10_lba32("read", lba)?, count as u16) { // LBA32 (SR15): the COUNTED form truncated the head argument, so a wrap walked `count` sectors of the wrong disk.
-        Ok(res) if res.status == CswStatus::Passed => {}
+        Ok(res) if res.status == CswStatus::Passed && res.residue == 0 => {}
         other => {
             io_cause_witness("read", lba, other);
             return Err(BlockError::Io);
@@ -1596,7 +1596,7 @@ pub fn read_blocks_usb_ix(ix: usize, lba: u64, buf: &mut [u8]) -> Result<usize, 
     let xhci = &mut *loan;
     let mark = usbshort::lay(xhci.storage_data_ptr_on(dev.slot_id), buf.len());
     match xhci.storage_read10_on(dev.slot_id, disk.lun, read10_lba32("read-usb", lba)?, count as u16) { // LBA32 (SR15): counted form, same rule as the single-block twin above.
-        Ok(res) if res.status == CswStatus::Passed => {}
+        Ok(res) if res.status == CswStatus::Passed && res.residue == 0 => {}
         other => {
             io_cause_witness("read-usb", lba, other);
             return Err(BlockError::Io);
@@ -6234,7 +6234,7 @@ fn refused_sectors(dev: BlockDeviceInfo) -> usize {
 
 /// A stick may answer a READ with less than was asked and still say it passed; what is left of the driver's buffer is then
 /// the read before. The end of the buffer is marked before the command, and a mark that is still there after it is an
-/// error. The residue the stick reports is not asked: some sticks report one after a whole read. x86_64 only: DMA sees the
+/// error. The reads also refuse a residue: the driver gives the controller's count there, not the stick's claim. x86_64 only: DMA sees the
 /// CPU's stores there, and on aarch64 a mark in the cache could be written back over the data (QUEUE USBSHORTARM).
 pub mod usbshort {
     use super::BlockError;
