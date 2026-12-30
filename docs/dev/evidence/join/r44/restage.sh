@@ -8,6 +8,7 @@ dd if=$C of=$P bs=1M skip=129 count=4096 conv=sparse status=none
 for p in "$T/x86_64_esp/APPS:/apps" "$T/x86_64_data/APPS:/apps" "$T/x86_64_esp/LIB:/lib" "$T/x86_64_esp/system:/system" "$T/x86_64_data/system:/system" "$st/acct:/system"; do
  s=${p%:*}; [ -d "$s" ] || continue; $U put "$s" "${p##*:}" -i $P | tail -1; done
 $U filetypes -i $P | tail -1
+$U attr-set /system/USERS.DAT owner '"kernel"' -i $P >/dev/null   # an account of this machine, as its own kernel stores it
 for t in /apps /lib /system; do $U ls -p $t -i $P >/dev/null 2>&1 && $U attr-set $t owner '"system"' -i $P >/dev/null; done
 $U ls -p /system -i $P | tail -20
 dd if=$P of=$C bs=1M seek=129 conv=notrunc status=none

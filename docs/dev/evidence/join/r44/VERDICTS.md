@@ -13,3 +13,4 @@ A truncated run is not a pass. Reds are listed, not explained away.
 | gates | c28ece51c | GATES: 30 run 27 green -> FAIL (glassauth, deps, kernelwall red=76) |
 | native | c28ece51c | x86_64 test FAILED — the serial log carries fault text (24 red lines) |
 | gates | a23ebab78 | GATES: 30 run 28 green -> FAIL (deps 37 failing, kernelwall red=61) |
+| native | a23ebab78 | x86_64 test FAILED — the serial log carries fault text (20 red lines; the account staged on the card was refused, not kernel-owned) |
