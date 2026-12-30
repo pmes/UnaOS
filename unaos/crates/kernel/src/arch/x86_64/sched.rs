@@ -9484,6 +9484,29 @@ pub mod preemptoff {
         if code == 2 && !ENABLE_ZERO_SAID.swap(true, Ordering::AcqRel) {
             serial_println!("[sched] preempt_enable refused cpu={} — count already 0 (unpaired enable)", cpu);
         }
+        if code == 0 {
+            switch_if_due(cpu);
+        }
+    }
+
+    /// The last hold of this CPU was given back: a preempt that fell due under it happens now (INPUTSTALL, LEDGER SR10882). Left to
+    /// the next tick, it seldom came for a task that takes the count again at once: one that reads a disk command after command is
+    /// inside a hold at nearly every tick, and the input pump on its core waited up to 891 ms. Not with interrupts masked, and not on
+    /// another CPU's count: there the tick decides, as before. A caller here can be preempted by a tick at this very place anyway.
+    fn switch_if_due(cpu: usize) {
+        if !x86_64::instructions::interrupts::are_enabled() {
+            return;
+        }
+        let due = x86_64::instructions::interrupts::without_interrupts(|| {
+            let due = this_cpu() == cpu && OFF[cpu].load(Ordering::Relaxed) == 0 && PENDING[cpu].swap(false, Ordering::Relaxed);
+            if due {
+                FIRED[cpu].fetch_add(1, Ordering::Relaxed);
+            }
+            due
+        });
+        if due {
+            super::yield_now();
+        }
     }
 
     /// B1069: holds given back with a stale epoch this boot (the KAT's own given back): `stale_drop=`.
@@ -9493,17 +9516,20 @@ pub mod preemptoff {
 
     /// Release one hold. An enable with the count already 0 is refused by name (once a boot) and changes nothing.
     pub fn enable() {
-        let refused = x86_64::instructions::interrupts::without_interrupts(|| {
+        let r = x86_64::instructions::interrupts::without_interrupts(|| {
             let cpu = this_cpu();
             if cpu >= MAX_CPUS {
-                return None;
+                return Err(None);
             }
             match OFF[cpu].fetch_update(Ordering::AcqRel, Ordering::Relaxed, |n| n.checked_sub(1)) {
-                Ok(_) => None,
-                Err(_) => Some(cpu),
+                Ok(_) => Ok(cpu),
+                Err(_) => Err(Some(cpu)),
             }
         });
-        if let Some(cpu) = refused {
+        if let Ok(cpu) = r {
+            switch_if_due(cpu);
+        }
+        if let Err(Some(cpu)) = r {
             if !ENABLE_ZERO_SAID.swap(true, Ordering::AcqRel) {
                 serial_println!("[sched] preempt_enable refused cpu={} — count already 0 (unpaired enable)", cpu);
             }
