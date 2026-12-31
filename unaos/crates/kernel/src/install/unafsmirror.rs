@@ -13,12 +13,9 @@
 //! `SdSectorDevice` the live mount reads through, and writing through the caller's granted
 //! `InstallTarget`.
 //!
-//! CONSISTENCY OF A LIVE COPY. The source is the mounted root, so it may commit while the copy runs.
-//! UnaFS is copy-on-write: a transaction writes only FREE blocks and its single atomic point is the
-//! root-slot flip in block 1 (`unafs::root`, slots A/B = the first two sectors of that block). So if
-//! block 1's bytes are identical before and after the copy, no commit happened in between and every
-//! block reachable from the copied root was copied unchanged (writes to free blocks are unreachable
-//! residue). A changed fence FAILS the clone — it is never reported as a mirror.
+//! CONSISTENCY OF A LIVE COPY. The source is the mounted root and the system saves to it while the copy runs (it does so by
+//! itself about once a minute). `fs::copywatch` has what was written meanwhile copied again until nothing is left, so the copy is
+//! the volume at one instant. Only a volume written faster than it is copied FAILS the clone; it is never reported as a mirror.
 
 use super::{InstallError, InstallTarget};
 use crate::drivers::block;
@@ -93,39 +90,65 @@ fn fence(dev: &mut kunafs::SdSectorDevice, base: u64) -> Result<[u8; 1024], Inst
 pub enum CloneError {
     /// A read or write failed (no claim about what landed).
     Io,
-    /// The source committed during the copy (the root-slot fence moved): the copy is not a snapshot.
+    /// The source was written faster than it could be copied.
     SourceMoved,
 }
 
-/// Execute `cp`: copy the source span onto `t` in 64-sector chunks, fenced on the source's root block.
-/// Returns the elapsed milliseconds.
-pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan) -> Result<u64, CloneError> {
+/// What a finished clone took.
+pub struct Cloned {
+    pub ms: u64,
+    /// The system saved to the source meanwhile.
+    pub saved: bool,
+    pub rounds: usize,
+    /// Sectors copied again for it.
+    pub again: u64,
+}
+
+/// Execute `cp`: copy the source span onto `t` in 64-sector chunks, and again what the system wrote to it meanwhile.
+pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan) -> Result<Cloned, CloneError> {
+    use crate::fs::copywatch;
     const CHUNK: u64 = 64;
-    let mut dev = kunafs::SdSectorDevice::open_on(src.handle).map_err(|_| CloneError::Io)?;
+    let watch = copywatch::Watch::over(cp.src_first, cp.sectors).ok_or(CloneError::Io)?;
+    // A device of its own each round: its read-ahead must not hold what was there before.
+    let open = || kunafs::SdSectorDevice::open_on(src.handle).map_err(|_| CloneError::Io);
+    let mut dev = open()?;
     let before = fence(&mut dev, src.span.base_lba).map_err(|_| CloneError::Io)?;
     let t0 = crate::arch::ticks();
     let mut buf = alloc::vec![0u8; (CHUNK as usize) * 512];
     let mut done = 0u64;
     let mut next_report = cp.sectors / 8;
-    for (s, d, n) in cp.chunks(CHUNK) {
+    let mut one = |dev: &mut kunafs::SdSectorDevice, s: u64, d: u64, n: u64| {
         let b = &mut buf[..(n as usize) * 512];
         let failed = |what: &str, lba: u64| {
-            serial_println!("[install] unafs mirror: {} failed at lba {} (+{} of {} sectors)", what, lba, done, cp.sectors);
+            serial_println!("[install] unafs mirror: {} failed at lba {}", what, lba);
             CloneError::Io
         };
         dev.read_sectors(s, b).map_err(|_| failed("read", s))?;
-        t.write_sectors(d, b).map_err(|_| failed("write", d))?;
+        t.write_sectors(d, b).map_err(|_| failed("write", d))
+    };
+    for (s, d, n) in cp.chunks(CHUNK) {
+        one(&mut dev, s, d, n)?;
         done += n;
         if done >= next_report {
             serial_println!("[install] unafs mirror {}/{} MiB", amber_core::sectors_mib(done), amber_core::sectors_mib(cp.sectors));
             next_report = next_report.saturating_add(cp.sectors / 8).max(done + 1);
         }
     }
-    let after = fence(&mut dev, src.span.base_lba).map_err(|_| CloneError::Io)?;
-    if before != after {
-        return Err(CloneError::SourceMoved);
-    }
-    Ok(crate::arch::ticks().wrapping_sub(t0))
+    let (rounds, again) = copywatch::settle(&watch, |stretches| {
+        let mut dev = open()?;
+        for &(at, len) in stretches {
+            for off in (0..len).step_by(CHUNK as usize) {
+                one(&mut dev, cp.src_first + at + off, cp.dst_first + at + off, CHUNK.min(len - off))?;
+            }
+        }
+        Ok(())
+    }).map_err(|e| match e {
+        copywatch::Failed::Copy(e) => e,
+        copywatch::Failed::Restless => CloneError::SourceMoved,
+        copywatch::Failed::NoMemory => CloneError::Io,
+    })?;
+    let after = fence(&mut open()?, src.span.base_lba).map_err(|_| CloneError::Io)?;
+    Ok(Cloned { ms: crate::arch::ticks().wrapping_sub(t0), saved: before != after, rounds, again })
 }
 
 /// A granted `InstallTarget` seen as the unafs crate's `SectorDevice`, so the crate can mount the copy.

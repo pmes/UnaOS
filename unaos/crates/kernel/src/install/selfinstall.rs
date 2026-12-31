@@ -936,6 +936,8 @@ pub fn beside_rerun_leg() {
 /// written, by the file's name. `:: LONGNAMES: files=9/9 refused=7/7 named=7/7 stopped=named [..] -> PASS ::`
 #[cfg(all(feature = "ahci-write", feature = "witness"))]
 pub fn longnames_leg() {
+    #[cfg(feature = "unafs")]
+    crate::fs::copywatch::leg();
     use super::clone::{SnapDir, SnapFile, SnapTree};
     const FIRST: u64 = 2048;
     const SECTORS: u64 = 40 << 11;
@@ -1127,9 +1129,9 @@ fn mirror_unafs(
     };
     serial_println!("[install] unafs mirror: {} src={}", cp, super::unafsmirror::handle_name(s.handle));
     match super::unafsmirror::clone_span(disk, &s, &cp) {
-        Ok(ms) => serial_println!("[install] unafs mirror done {} MiB ms={}", amber_core::sectors_mib(cp.sectors), ms),
+        Ok(c) => serial_println!("[install] unafs mirror done {} MiB ms={} saved_meanwhile={} rounds={} again_kib={}", amber_core::sectors_mib(cp.sectors), c.ms, c.saved as u8, c.rounds, c.again / 2),
         Err(e) => {
-            serial_println!("[install] unafs mirror FAILED err={:?} (SourceMoved = the live volume committed during the copy; re-run when idle)", e);
+            serial_println!("[install] unafs mirror FAILED err={:?} (SourceMoved = the system wrote to its volume faster than it was copied)", e);
             out("install ssd --write: the UnaFS mirror FAILED — the SSD's UnaFS partition is not trustworthy");
             return (0, "skip", false);
         }
